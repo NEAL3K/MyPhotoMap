@@ -33,7 +33,7 @@ import { RouterLink } from 'vue-router'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useColorMode } from '../composables/colorMode'
-import { clusterMarkers, photosToMarkers, type ClusterPoint } from '../utils/clustering'
+import { photosToMarkers, type ClusterPoint, type PhotoMarker } from '../utils/clustering'
 import MapCluster from '../components/MapCluster.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
@@ -41,6 +41,7 @@ let map: mapboxgl.Map | null = null
 // 全局持有 DOM 标注，避免切换样式造成重复挂载
 const domMounted: Array<{ marker: mapboxgl.Marker; app: any; el: HTMLDivElement }> = []
 const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
+let markersData: PhotoMarker[] = []
 const colorMode = useColorMode()
 const toggle = colorMode.toggle
 const mapTheme = ref<'cosmos'|'day'|'night'>('cosmos')
@@ -102,7 +103,7 @@ onMounted(async () => {
 
     const res = await fetch('/api/photos/locations')
     const list = await res.json()
-    const markers = photosToMarkers(list)
+    markersData = photosToMarkers(list)
 
     // DOM 标注容器（Mapbox Marker + 挂载的 Vue 应用）
     const clearMounted = () => {
@@ -113,8 +114,10 @@ onMounted(async () => {
       domMounted.length = 0
     }
 
-    const updateMarkers = (clustered: ClusterPoint[], zoom: number) => {
+    const updateMarkers = (clustered: (ClusterPoint & { properties: any })[], zoom: number) => {
       clearMounted()
+      // 小的先渲染，大的最后渲染，保证大的在上层
+      clustered.sort((a, b) => (a.properties.point_count || 1) - (b.properties.point_count || 1))
       for (const pt of clustered) {
         const el = document.createElement('div')
         el.className = 'map-marker'
@@ -127,6 +130,7 @@ onMounted(async () => {
           clusteredPhotos: pt.properties.clusteredPhotos,
           title: pt.properties.marker?.title,
           zoom,
+          level: pt.properties.level || 0,
         })
         app.mount(el)
 
@@ -150,10 +154,75 @@ onMounted(async () => {
       }
     }
 
+    // 基于屏幕像素距离的层级聚合，直到稳定
+    const clusterByPixel = (items: PhotoMarker[], pxThreshold = 50) => {
+      type Node = { lon: number; lat: number; children: PhotoMarker[]; level: number }
+      let nodes: Node[] = items.map((m) => ({ lon: m.longitude, lat: m.latitude, children: [m], level: 0 }))
+      if (!map) return [] as any[]
+      while (true) {
+        const n = nodes.length
+        if (n <= 1) break
+        const pts = nodes.map((nd) => map!.project([nd.lon, nd.lat]))
+        // 并查集合并距离阈值内的点
+        const parent = new Array(n).fill(0).map((_, i) => i)
+        const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])))
+        const uni = (a: number, b: number) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[rb] = ra }
+        for (let i = 0; i < n; i++) {
+          for (let j = i + 1; j < n; j++) {
+            const dx = pts[i].x - pts[j].x
+            const dy = pts[i].y - pts[j].y
+            if (Math.hypot(dx, dy) < pxThreshold) uni(i, j)
+          }
+        }
+        const groups = new Map<number, number[]>()
+        for (let i = 0; i < n; i++) {
+          const r = find(i)
+          if (!groups.has(r)) groups.set(r, [])
+          groups.get(r)!.push(i)
+        }
+        // 如果没有产生合并则停止
+        if ([...groups.values()].every((arr) => arr.length === 1)) break
+        // 生成新一层节点
+        const next: Node[] = []
+        for (const arr of groups.values()) {
+          if (arr.length === 1) { next.push(nodes[arr[0]]); continue }
+          const mergedChildren: PhotoMarker[] = []
+          let sumLon = 0, sumLat = 0, maxLevel = 0
+          for (const idx of arr) {
+            const nd = nodes[idx]
+            sumLon += nd.lon; sumLat += nd.lat
+            mergedChildren.push(...nd.children)
+            if (nd.level > maxLevel) maxLevel = nd.level
+          }
+          const centerLon = sumLon / arr.length
+          const centerLat = sumLat / arr.length
+          next.push({ lon: centerLon, lat: centerLat, children: mergedChildren, level: maxLevel + 1 })
+        }
+        nodes = next
+      }
+      // 输出为 ClusterPoint 列表
+      const out: (ClusterPoint & { properties: any })[] = nodes.map((nd) => {
+        const isCluster = nd.children.length > 1
+        return {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [nd.lon, nd.lat] },
+          properties: {
+            cluster: isCluster || undefined,
+            point_count: nd.children.length,
+            point_count_abbreviated: String(nd.children.length),
+            marker: nd.children[0],
+            clusteredPhotos: isCluster ? nd.children : undefined,
+            level: nd.level,
+          },
+        }
+      })
+      return out
+    }
+
     const computeAndUpdate = () => {
       const z = map!.getZoom()
-      const clustered = clusterMarkers(markers, z)
-      updateMarkers(clustered, z)
+      const clustered = clusterByPixel(markersData, 50)
+      updateMarkers(clustered as any, z)
     }
 
     computeAndUpdate()
