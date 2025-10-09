@@ -1,25 +1,6 @@
 <template>
   <div class="page">
-    <header class="topbar">
-      <h1>世界足迹</h1>
-      <nav class="nav">
-        <RouterLink to="/">画廊</RouterLink>
-        <RouterLink to="/map">足迹</RouterLink>
-        <RouterLink to="/celestial">星图</RouterLink>
-      </nav>
-      <div class="tools">
-        <select class="select" v-model="mapTheme">
-          <option value="cosmos">宇宙</option>
-          <option value="day">日间</option>
-          <option value="night">夜间</option>
-        </select>
-        <select class="select" v-model="lang">
-          <option value="zh">中文</option>
-          <option value="en">English</option>
-        </select>
-        <button class="btn" @click="toggle()">{{ colorMode.value === 'dark' ? '夜间' : '日间' }}</button>
-      </div>
-    </header>
+    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" />
     <main class="main">
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
       <div ref="mapEl" class="map"></div>
@@ -29,12 +10,12 @@
 
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch, createApp } from 'vue'
-import { RouterLink } from 'vue-router'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useColorMode } from '../composables/colorMode'
 import { photosToMarkers, type ClusterPoint, type PhotoMarker } from '../utils/clustering'
 import MapCluster from '../components/MapCluster.vue'
+import PageTopBar from '../components/PageTopBar.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
@@ -247,14 +228,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .page { min-height: 100%; display: flex; flex-direction: column; }
-.topbar { position: sticky; top: 0; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--ui-border); background: color-mix(in oklab, var(--ui-bg), transparent 10%); backdrop-filter: blur(6px); }
-.topbar h1 { font-size: 18px; margin: 0; }
-.nav { display: flex; gap: 10px; margin-left: auto; margin-right: 8px; }
-.nav a { text-decoration: none; color: inherit; opacity: .9; }
-.tools { display: flex; gap: 8px; margin-left: 8px; }
-.select { border: 1px solid var(--ui-border); padding: 6px 8px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text); }
-.btn { border: 1px solid var(--ui-border); padding: 6px 10px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text); }
 .main { padding: 0; }
-.map { width: 100%; height: calc(100vh - 56px); }
+.map { width: 100%; height: calc(100vh - 64px); }
 .tip { padding: 12px 16px; color: #c60; }
 </style>
