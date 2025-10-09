@@ -28,15 +28,18 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch, createApp } from 'vue'
 import { RouterLink } from 'vue-router'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useColorMode } from '../composables/colorMode'
 import { clusterMarkers, photosToMarkers, type ClusterPoint } from '../utils/clustering'
+import MapCluster from '../components/MapCluster.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
+// 全局持有 DOM 标注，避免切换样式造成重复挂载
+const domMounted: Array<{ marker: mapboxgl.Marker; app: any; el: HTMLDivElement }> = []
 const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 const colorMode = useColorMode()
 const toggle = colorMode.toggle
@@ -101,71 +104,60 @@ onMounted(async () => {
     const list = await res.json()
     const markers = photosToMarkers(list)
 
+    // DOM 标注容器（Mapbox Marker + 挂载的 Vue 应用）
+    const clearMounted = () => {
+      for (const m of domMounted) {
+        try { m.marker.remove() } catch {}
+        try { m.app.unmount() } catch {}
+      }
+      domMounted.length = 0
+    }
+
+    const updateMarkers = (clustered: ClusterPoint[], zoom: number) => {
+      clearMounted()
+      for (const pt of clustered) {
+        const el = document.createElement('div')
+        el.className = 'map-marker'
+        const isCluster = !!pt.properties.cluster
+        const count = isCluster ? (pt.properties.point_count || pt.properties.clusteredPhotos?.length || 1) : 1
+        const app = createApp(MapCluster, {
+          marker: pt.properties.marker,
+          isCluster,
+          count,
+          clusteredPhotos: pt.properties.clusteredPhotos,
+          title: pt.properties.marker?.title,
+          zoom,
+        })
+        app.mount(el)
+
+        // 点击聚合点：缩放到包含范围
+        if (isCluster && pt.properties.clusteredPhotos?.length) {
+          el.addEventListener('click', () => {
+            const clustered = pt.properties.clusteredPhotos!
+            const lngs = clustered.map((p) => p.longitude)
+            const lats = clustered.map((p) => p.latitude)
+            const minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
+            const minLat = Math.min(...lats), maxLat = Math.max(...lats)
+            const bounds = new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat])
+            map!.fitBounds(bounds, { padding: 80, duration: 600 })
+          })
+        }
+
+        const m = new mapboxgl.Marker({ element: el, anchor: 'center' })
+          .setLngLat(pt.geometry.coordinates as [number, number])
+          .addTo(map!)
+        domMounted.push({ marker: m, app, el })
+      }
+    }
+
     const computeAndUpdate = () => {
       const z = map!.getZoom()
-      const clustered: ClusterPoint[] = clusterMarkers(markers, z)
-      const features = clustered.map((pt) => ({
-        type: 'Feature',
-        geometry: pt.geometry,
-        properties: pt.properties,
-      }))
-      const data = { type: 'FeatureCollection', features } as any
-      const src = map!.getSource('photos') as mapboxgl.GeoJSONSource | undefined
-      if (src) src.setData(data)
-      else map!.addSource('photos', { type: 'geojson', data })
+      const clustered = clusterMarkers(markers, z)
+      updateMarkers(clustered, z)
     }
 
     computeAndUpdate()
-
-    map!.addLayer({
-      id: 'clusters',
-      type: 'circle',
-      source: 'photos',
-      filter: ['==', ['get', 'cluster'], true],
-      paint: {
-        'circle-color': '#88b',
-        'circle-radius': [
-          'interpolate', ['linear'], ['zoom'],
-          1, 8,
-          4, 12,
-          8, 18,
-        ],
-        'circle-blur': 0.3,
-      },
-    })
-
-    map!.addLayer({
-      id: 'points',
-      type: 'circle',
-      source: 'photos',
-      filter: ['!=', ['get', 'cluster'], true],
-      paint: {
-        'circle-color': mapTheme.value === 'day' ? '#222' : '#fff',
-        'circle-radius': [
-          'interpolate', ['linear'], ['zoom'],
-          1, 1.2,
-          4, 2.5,
-          8, 5,
-        ],
-        'circle-opacity': 0.9,
-        'circle-blur': 0.3,
-      },
-    })
-
     map!.on('zoomend', computeAndUpdate)
-
-    map!.on('click', 'clusters', (e) => {
-      const f = e.features?.[0] as any
-      const group = f?.properties?.clusteredPhotos ? JSON.parse(f.properties.clusteredPhotos) : f?.properties?.clusteredPhotos
-      const clustered = Array.isArray(group) ? group : f?.properties?.clusteredPhotos
-      if (!clustered || !clustered.length) return
-      const lngs = clustered.map((p: any) => p.longitude)
-      const lats = clustered.map((p: any) => p.latitude)
-      const minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
-      const minLat = Math.min(...lats), maxLat = Math.max(...lats)
-      const bounds = new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat])
-      map!.fitBounds(bounds, { padding: 80, duration: 600 })
-    })
   })
 
   // Watchers
@@ -174,6 +166,11 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  for (const m of domMounted) {
+    try { m.marker.remove() } catch {}
+    try { m.app.unmount() } catch {}
+  }
+  domMounted.length = 0
   map?.remove()
   map = null
 })
