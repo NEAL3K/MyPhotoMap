@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --ui-text-dimmed: #9ca3af;
+  --ui-text-muted: #6b7280;
+  --ui-text-toned: #4b5563;
+  --ui-text: #374151;
+  --ui-text-highlighted: #111827;
+  --ui-text-inverted: #ffffff;
+
+  --ui-bg: #ffffff;
+  --ui-bg-muted: #f9fafb;
+  --ui-bg-elevated: #f3f4f6;
+  --ui-bg-accented: #e5e7eb;
+  --ui-bg-inverted: #111827;
+
+  --ui-border: #e5e7eb;
+  --ui-border-muted: #e5e7eb;
+  --ui-border-accented: #d1d5db;
+  --ui-border-inverted: #1f2937;
+}
+
+.dark {
+  --ui-text-dimmed: #6b7280;
+  --ui-text-muted: #9ca3af;
+  --ui-text-toned: #d1d5db;
+  --ui-text: #e5e7eb;
+  --ui-text-highlighted: #ffffff;
+  --ui-text-inverted: #111827;
+
+  --ui-bg: #111827;
+  --ui-bg-muted: #1f2937;
+  --ui-bg-elevated: #1f2937;
+  --ui-bg-accented: #374151;
+  --ui-bg-inverted: #ffffff;
+
+  --ui-border: #1f2937;
+  --ui-border-muted: #374151;
+  --ui-border-accented: #374151;
+  --ui-border-inverted: #ffffff;
+}
+
+html, body, #app { height: 100%; }
+

@@ -1,0 +1,42 @@
+import { Router } from 'express'
+import path from 'node:path'
+import fs from 'node:fs'
+import mime from 'mime'
+import { PATHS } from '../config'
+
+const normalizeKey = (key: string) => key.replace(/^\/+/, '').replace(/\\/g, '/')
+const safeJoin = (base: string, key: string) => {
+  const resolved = path.resolve(base, key)
+  const normalizedBase = path.resolve(base)
+  if (!resolved.startsWith(normalizedBase)) throw new Error('Path traversal detected')
+  return resolved
+}
+
+export const imagesRouter = Router()
+
+imagesRouter.get('/image/*', (req, res) => {
+  try {
+    const key = normalizeKey((req.params as any)[0] || '')
+    const file = safeJoin(PATHS.PHOTOS_BASE_PATH, key)
+    if (!fs.existsSync(file)) return res.status(404).end()
+    const type = mime.getType(file) || 'application/octet-stream'
+    res.setHeader('Content-Type', type)
+    fs.createReadStream(file).pipe(res)
+  } catch {
+    res.status(400).end()
+  }
+})
+
+imagesRouter.get('/thumb/*', (req, res) => {
+  try {
+    const key = normalizeKey((req.params as any)[0] || '')
+    const file = safeJoin(PATHS.THUMBS_BASE_PATH, key)
+    if (!fs.existsSync(file)) return res.status(404).end()
+    const type = mime.getType(file) || 'application/octet-stream'
+    res.setHeader('Content-Type', type)
+    fs.createReadStream(file).pipe(res)
+  } catch {
+    res.status(400).end()
+  }
+})
+
