@@ -44,17 +44,24 @@ const toggle = colorMode.toggle
 
 <style scoped>
 .topbar {
-  position: sticky;
-  top: 0;
+  position: fixed; /* 固定在顶部，覆盖在地图之上 */
+  top: 0; left: 0; right: 0;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
   min-height: 64px; /* 提供充足高度，避免标题发光被裁切 */
   border-bottom: 1px solid var(--ui-border);
-  background: color-mix(in oklab, var(--ui-bg), transparent 10%);
-  backdrop-filter: blur(6px);
+  /* 更明显的毛玻璃：增加模糊半径并确保背景半透明 */
+  background-color: rgba(255, 255, 255, 0.08); /* 回退色，保证有 alpha */
+  background-color: color-mix(in srgb, var(--ui-bg) 65%, transparent); /* 支持时使用变量混合 */
+  /* ↓↓↓ 就是这两行的blur控制模糊效果 ↓↓↓ */
+  backdrop-filter: blur(3px) saturate(120%);
+  -webkit-backdrop-filter: blur(3px) saturate(120%);
+  /* ↑↑↑ 就是这两行的blur控制模糊效果 ↑↑↑ */
+  z-index: 20;
 }
+
 
 /* 动态渐变炫彩 + 霓虹光晕（参考你的样式），并保持居中不裁切 */
 @keyframes gradient-flow {
@@ -74,9 +81,12 @@ const toggle = colorMode.toggle
   pointer-events: none; /* 不遮挡两侧控件点击 */
 
   /* 字体与排版（不过度限制具体字体，兼容中文） */
-  font-size: 32px;
+  font-size: 40px;
   font-weight: 800;
-  letter-spacing: 1px;
+  letter-spacing: .5px;
+  /* 优先使用本机已安装的方正新楷体_GBK，其次常见楷体作为后备 */
+  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
+               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
   line-height: 1.1;
 
   /* 文字本身的动态渐变填充 */
@@ -113,8 +123,28 @@ const toggle = colorMode.toggle
 }
 
 .nav { display: flex; gap: 10px; margin-left: auto; margin-right: 8px; }
-.nav a { text-decoration: none; color: inherit; opacity: .9; }
+.nav, .nav a {
+  text-decoration: none;
+  color: inherit;
+  opacity: .9;
+  /* 右侧链接使用与标题一致的楷体族（若本机安装） */
+  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
+               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
+  font-size: 20px;
+}
 .tools { display: flex; gap: 8px; margin-left: 8px; }
-.select { border: 1px solid var(--ui-border); padding: 6px 8px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text); }
-.btn { border: 1px solid var(--ui-border); padding: 6px 10px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text); }
+.select { 
+  border: 1px solid var(--ui-border); padding: 6px 8px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text);
+  /* 与标题一致的楷体，并放大字号以提升可读性 */
+  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
+               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
+  font-size: 20px;
+}
+.btn { 
+  border: 1px solid var(--ui-border); padding: 6px 10px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text);
+  /* 与标题一致的楷体，并放大字号以提升可读性 */
+  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
+               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
+  font-size: 20px;
+}
 </style>

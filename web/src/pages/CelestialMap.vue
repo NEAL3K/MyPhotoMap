@@ -53,7 +53,10 @@ onMounted(async () => {
     zoom: 1.5,
     projection: 'globe',
   })
+  // 容器采用 fixed + 100vh，初始化后触发一次尺寸同步
+  try { requestAnimationFrame(() => { try { map!.resize() } catch {} }) } catch {}
   map.on('style.load', async () => {
+    try { map!.resize() } catch {}
     // Apply theme-specific fog and preset
     try {
       if (mapTheme.value === 'day') {
@@ -176,9 +179,16 @@ function onClick() {
 </script>
 
 <style scoped>
-.page { min-height: 100%; display: flex; flex-direction: column; }
-.main { padding: 0; }
-.map { width: 100%; height: calc(100vh - 64px); cursor: none; position: relative; }
-.tip { padding: 12px 16px; color: #c60; }
+.page { min-height: 100%; background: transparent; }
+.main { padding-top: 64px; background: transparent; /* 让主区文字不被固定顶栏遮住，且不遮盖地图 */ }
+.map {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100vh; /* 铺满视口，顶栏背后有地图可被模糊 */
+  cursor: none;
+  z-index: 0;
+}
+.tip { position: relative; z-index: 21; padding: 12px 16px; color: #c60; }
 .cursor-ring { position: absolute; border: 2px dashed; border-radius: 999px; transform: translate(-50%, -50%); pointer-events: none; z-index: 9; backdrop-filter: blur(1px); }
 </style>

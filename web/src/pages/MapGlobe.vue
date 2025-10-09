@@ -77,8 +77,11 @@ onMounted(async () => {
     zoom: 1.5,
     projection: 'globe',
   })
+  // 由于容器改为 position: fixed + 100vh，初始化后主动触发一次尺寸同步
+  try { requestAnimationFrame(() => { try { map!.resize() } catch {} }) } catch {}
 
   map.on('style.load', async () => {
+    try { map!.resize() } catch {}
     applyFogAndPreset(map!)
     applyLanguage(map!)
 
@@ -227,8 +230,14 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.page { min-height: 100%; display: flex; flex-direction: column; }
-.main { padding: 0; }
-.map { width: 100%; height: calc(100vh - 64px); }
-.tip { padding: 12px 16px; color: #c60; }
+.page { min-height: 100%; background: transparent; }
+.main { padding-top: 64px; background: transparent; /* 让文本内容不被固定顶栏遮住，且不遮盖地图 */ }
+.map {
+  position: fixed;
+  inset: 0; /* top:0; right:0; bottom:0; left:0; */
+  width: 100%;
+  height: 100vh; /* 地图铺满整个视口，确保顶栏背后有内容可被模糊 */
+  z-index: 0;
+}
+.tip { position: relative; z-index: 21; padding: 12px 16px; color: #c60; }
 </style>
