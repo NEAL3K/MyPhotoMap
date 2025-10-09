@@ -50,7 +50,8 @@ export async function scanOnce(): Promise<ScanResult> {
       const height = exif?.ImageHeight || metadata.height || undefined
       const aspectRatio = width && height ? width / height : undefined
 
-      const thumbRel = normalizeKey(path.join('thumbs', rel.replace(/\.[^.]+$/, '.webp')))
+      // Store thumbnails directly under THUMBS_BASE_PATH mirroring original subdirs
+      const thumbRel = normalizeKey(rel.replace(/\.[^.]+$/, '.webp'))
       const thumbAbs = safeJoin(PATHS.THUMBS_BASE_PATH, thumbRel)
       await fsp.mkdir(path.dirname(thumbAbs), { recursive: true })
       const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(buf)

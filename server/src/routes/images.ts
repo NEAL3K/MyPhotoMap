@@ -30,8 +30,22 @@ imagesRouter.get('/image/*', (req, res) => {
 imagesRouter.get('/thumb/*', (req, res) => {
   try {
     const key = normalizeKey((req.params as any)[0] || '')
-    const file = safeJoin(PATHS.THUMBS_BASE_PATH, key)
-    if (!fs.existsSync(file)) return res.status(404).end()
+    const candidates: string[] = []
+    // Primary path (new scheme)
+    candidates.push(safeJoin(PATHS.THUMBS_BASE_PATH, key))
+    // Back-compat: old scheme had an extra leading `thumbs/`
+    if (key.startsWith('thumbs/')) {
+      candidates.push(safeJoin(PATHS.THUMBS_BASE_PATH, key.replace(/^thumbs\//, '')))
+    } else {
+      candidates.push(safeJoin(PATHS.THUMBS_BASE_PATH, `thumbs/${key}`))
+    }
+
+    let file: string | undefined
+    for (const c of candidates) {
+      if (fs.existsSync(c)) { file = c; break }
+    }
+    if (!file) return res.status(404).end()
+
     const type = mime.getType(file) || 'application/octet-stream'
     res.setHeader('Content-Type', type)
     fs.createReadStream(file).pipe(res)
@@ -39,4 +53,3 @@ imagesRouter.get('/thumb/*', (req, res) => {
     res.status(400).end()
   }
 })
-
