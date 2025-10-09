@@ -1,11 +1,11 @@
 <template>
   <div class="page">
     <header class="topbar">
-      <h1>地图（Celestial）</h1>
+      <h1>记忆星图</h1>
       <nav class="nav">
         <RouterLink to="/">画廊</RouterLink>
-        <RouterLink to="/map">Globe</RouterLink>
-        <RouterLink to="/celestial">Celestial</RouterLink>
+        <RouterLink to="/map">足迹</RouterLink>
+        <RouterLink to="/celestial">星图</RouterLink>
       </nav>
       <div class="tools">
         <select class="select" v-model="mapTheme">
