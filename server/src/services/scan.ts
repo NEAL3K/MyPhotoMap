@@ -6,6 +6,8 @@ import { PATHS, IMAGE } from '../config'
 import { extractExifData, extractDateTaken, type NeededExif } from './exif'
 import { generateThumbnail } from './thumbnail'
 import { getDB } from '../db'
+import { reverseGeocode } from './geo'
+import { MAPBOX } from '../config'
 
 const normalizeKey = (key: string) => key.replace(/^\/+/, '').replace(/\\/g, '/')
 const safeJoin = (base: string, key: string) => {
@@ -56,6 +58,16 @@ export async function scanOnce(): Promise<ScanResult> {
 
       const db = getDB()
       const exists = db.prepare('SELECT id FROM photos WHERE id = ?').get(id) as { id: string } | undefined
+      let country: string | null = null
+      let city: string | null = null
+      let locationName: string | null = null
+      if (exif?.GPSLongitude != null && exif?.GPSLatitude != null && MAPBOX.TOKEN) {
+        const geo = await reverseGeocode(exif.GPSLongitude, exif.GPSLatitude, 'zh')
+        country = geo.country ?? null
+        city = geo.city ?? null
+        locationName = geo.locationName ?? null
+      }
+
       const row = {
         id,
         title: path.basename(file, path.extname(file)),
@@ -75,9 +87,9 @@ export async function scanOnce(): Promise<ScanResult> {
         exif: JSON.stringify(exif || {} satisfies NeededExif),
         latitude: exif?.GPSLatitude,
         longitude: exif?.GPSLongitude,
-        country: null,
-        city: null,
-        locationName: null,
+        country,
+        city,
+        locationName,
         isLivePhoto: 0,
         livePhotoVideoUrl: null,
         livePhotoVideoKey: null,

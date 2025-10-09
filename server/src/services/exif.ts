@@ -26,7 +26,8 @@ const formatDate = (d?: string) => (d ? new Date(d).toISOString() : undefined)
 
 function inferColorSpace(metadata: Metadata): string | undefined {
   if (metadata.space) {
-    switch (metadata.space) {
+    const sp = String(metadata.space)
+    switch (sp) {
       case 'srgb':
         return 'sRGB'
       case 'rgb16':
@@ -104,4 +105,3 @@ export function extractDateTaken(fileName: string, exif?: NeededExif | null): st
   if (m) return new Date(m[1]).toISOString()
   return new Date().toISOString()
 }
-
