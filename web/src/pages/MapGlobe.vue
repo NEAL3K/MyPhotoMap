@@ -13,7 +13,7 @@
 import { onMounted, onBeforeUnmount, ref, watch, createApp } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
-import { useColorMode } from '../composables/colorMode'
+import { useMapCommon } from '../composables/useMapCommon'
 import { photosToMarkers, type ClusterPoint, type PhotoMarker } from '../utils/clustering'
 import MapCluster from '../components/MapCluster.vue'
 import PageTopBar from '../components/PageTopBar.vue'
@@ -25,12 +25,9 @@ let map: mapboxgl.Map | null = null
 const domMounted: Array<{ marker: mapboxgl.Marker; app: any; el: HTMLDivElement }> = []
 const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 let markersData: PhotoMarker[] = []
-const colorMode = useColorMode()
-const toggle = colorMode.toggle
-const mapTheme = ref<'day'|'night'>('day')
-const lang = ref<'zh'|'en'>('zh')
+const { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers } = useMapCommon()
 
-function applyLanguage(m: mapboxgl.Map) {
+function applyLanguageLegacy(m: mapboxgl.Map) {
   try {
     const style = m.getStyle()
     for (const layer of style.layers || []) {
@@ -48,7 +45,7 @@ function applyLanguage(m: mapboxgl.Map) {
   } catch {}
 }
 
-function applyFogAndPreset(m: mapboxgl.Map) {
+function applyFogAndPresetLegacy(m: mapboxgl.Map) {
   try {
     if (mapTheme.value === 'day') {
       // @ts-expect-error
@@ -61,7 +58,7 @@ function applyFogAndPreset(m: mapboxgl.Map) {
   } catch {}
 }
 
-function applyStyle(m: mapboxgl.Map) {
+function applyStyleLegacy(m: mapboxgl.Map) {
   if (mapTheme.value === 'night') m.setStyle('mapbox://styles/mapbox/dark-v11')
   else m.setStyle('mapbox://styles/mapbox/standard')
 }
@@ -81,7 +78,7 @@ onMounted(async () => {
 
   map.on('style.load', async () => {
     try { map!.resize() } catch {}
-    applyFogAndPreset(map!)
+    applyFog(map!)
     // Fine-tune fog for enhanced space aesthetics (方案2，减弱发光与蓝度)
     // 光轮范围：horizon-blend 
     // 发光强度：high-color 的 alpha
