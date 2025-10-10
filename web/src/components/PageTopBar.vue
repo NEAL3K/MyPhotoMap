@@ -7,7 +7,7 @@
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
-      <select class="select" v-model="modelLang">
+      <select class="select" :class="{ 'select--day': modelMapTheme === 'day' }" v-model="modelLang">
         <option value="zh">中文</option>
         <option value="en">English</option>
       </select>
@@ -47,7 +47,7 @@ const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang'
   /* border-bottom: 1px solid var(--ui-border); */
   /* 更明显的毛玻璃：增加模糊半径并确保背景半透明 */
   background-color: rgba(255, 255, 255, 0.08); /* 回退色，保证有 alpha */
-  background-color: color-mix(in srgb, var(--ui-bg) 15%, transparent); /* 支持时使用变量混合 */
+  background-color: color-mix(in srgb, var(--ui-bg) 20%, transparent); /* 支持时使用变量混合 */
   /* ↓↓↓ 就是这两行的blur控制模糊效果 ↓↓↓ */
   backdrop-filter: blur(1px) saturate(120%);
   -webkit-backdrop-filter: blur(1px) saturate(120%);
@@ -125,7 +125,8 @@ const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang'
 .nav, .nav a {
   text-decoration: none;
   color: inherit;
-  opacity: .9;
+  /* 透明度影响易读性 */
+  /* opacity: .9; */
   /* 右侧链接使用与标题一致的楷体族（若本机安装） */
   font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
                'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
@@ -156,7 +157,8 @@ const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang'
   transition: color 0.3s ease, text-shadow 0.3s ease;
 }
 
-.nav :deep(a:hover) { color: #ffffff; }
+/* 悬停时的颜色 */
+.nav :deep(a:hover) { color: #f6f9cc; }
 
 /* 从中间展开的下划线动画（星轨） */
 .nav :deep(a)::after {
@@ -198,6 +200,13 @@ const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang'
   font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
                'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
   font-size: 20px;
+}
+.select.select--day {
+  /* 日间模式下使用浅色方案，避免与夜间同色 */
+  background: rgba(255, 255, 255, 0.86);
+  color: #111827;
+  border-color: #e5e7eb;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 .btn { 
   border: 1px solid var(--ui-border); padding: 6px 10px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text);

@@ -51,16 +51,16 @@
 html, body, #app { height: 100%; }
 
 /* —— Overrides（方案1）：在地图背景上增强顶部栏与导航文字可读性 —— */
-header.topbar {
+/* header.topbar {
   color: var(--ui-text-over-map) !important;
   text-shadow: var(--ui-text-shadow-over-map) !important;
   background-color: color-mix(in srgb, var(--ui-bg) 26%, transparent) !important;
   backdrop-filter: blur(3px) saturate(120%) !important;
   -webkit-backdrop-filter: blur(3px) saturate(120%) !important;
-}
+} */
 
-.topbar .nav a {
-  color: inherit !important;
-  text-shadow: var(--ui-text-shadow-over-map) !important;
-}
+/* .topbar .nav a {
+  color: inherit;
+  text-shadow: var(--ui-text-shadow-over-map);
+} */
 
