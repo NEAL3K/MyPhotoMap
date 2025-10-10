@@ -27,7 +27,7 @@ const colorMode = useColorMode()
 const toggle = colorMode.toggle
 const router = useRouter()
 
-const mapTheme = ref<'cosmos'|'day'|'night'>('cosmos')
+const mapTheme = ref<'day'|'night'>('night')
 const lang = ref<'zh'|'en'>('zh')
 
 const ringRadius = ref(80) // px
@@ -48,7 +48,7 @@ onMounted(async () => {
   mapboxgl.accessToken = token
   map = new mapboxgl.Map({
     container: mapEl.value,
-    style: mapTheme.value === 'cosmos' ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/standard',
+    style: mapTheme.value === 'night' ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/standard',
     center: [0, 20],
     zoom: 1.5,
     projection: 'globe',
@@ -63,11 +63,8 @@ onMounted(async () => {
         // @ts-expect-error
         map!.setConfig?.({ lightPreset: 'day' })
         map!.setFog?.({ color: 'rgba(240,245,255,0.6)', 'high-color': 'rgba(180,210,255,0.2)', 'horizon-blend': 0.1 })
-      } else if (mapTheme.value === 'night') {
-        // @ts-expect-error
-        map!.setConfig?.({ lightPreset: 'night' })
-        map!.setFog?.({ color: 'rgba(20,24,32,0.9)', 'high-color': 'rgba(30,40,60,0.6)', 'space-color': '#000010', 'star-intensity': 0.15, 'horizon-blend': 0.02 })
       } else {
+        // 夜间沿用“宇宙”效果（深空+星空）
         map!.setFog?.({ color: '#000000', 'high-color': '#0a0a14', 'space-color': '#000014', 'star-intensity': 0.25 })
       }
     } catch {}
@@ -122,7 +119,7 @@ onMounted(async () => {
   })
 
   // Watchers
-  watch(mapTheme, () => { if (map) map.setStyle(mapTheme.value === 'cosmos' ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/standard') })
+  watch(mapTheme, () => { if (map) map.setStyle(mapTheme.value === 'night' ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/standard') })
   watch(lang, () => {
     if (!map) return
     try {

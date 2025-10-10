@@ -8,7 +8,6 @@
     </nav>
     <div class="tools">
       <select class="select" v-model="modelMapTheme">
-        <option value="cosmos">宇宙</option>
         <option value="day">日间</option>
         <option value="night">夜间</option>
       </select>
@@ -26,7 +25,7 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useColorMode } from '../composables/colorMode'
 
-type MapTheme = 'cosmos' | 'day' | 'night'
+type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
 
 const props = defineProps<{ title: string; mapTheme: MapTheme; lang: Lang }>()
