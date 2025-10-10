@@ -10,15 +10,12 @@ function apply(modeVal: 'light' | 'dark') {
 
 export function useColorMode() {
   onMounted(() => {
-    const saved = (localStorage.getItem('theme') as 'light' | 'dark' | null)
-    if (saved) mode.value = saved
-    else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) mode.value = 'dark'
+    // 不读取本地存储或系统偏好，由调用方（如 DayNightToggle）决定初始模式
     apply(mode.value)
   })
-  watch(mode, (v) => { localStorage.setItem('theme', v); apply(v) })
+  watch(mode, (v) => { apply(v) })
   return {
     value: mode,
     toggle: () => (mode.value = mode.value === 'dark' ? 'light' : 'dark'),
   }
 }
-

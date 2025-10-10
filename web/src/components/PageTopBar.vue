@@ -39,6 +39,7 @@ const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang'
   top: 0; left: 0; right: 0;
   display: flex;
   align-items: center;
+  justify-content: space-between; /* 两端对齐：nav 在左，tools 在右 */
   gap: 12px;
   padding: 12px 16px;
   min-height: 48px; /* 提供充足高度，避免标题发光被裁切 */
@@ -114,7 +115,13 @@ const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang'
   opacity: 0.8;
 }
 
-.nav { display: flex; gap: 10px; margin-left: auto; margin-right: 8px; }
+.nav {
+  display: flex;
+  gap: 24px; /* 增大间距，让链接更舒展 */
+  margin: 0; /* 由 topbar 的 space-between 控制布局 */
+  position: relative; /* 保证在标题光晕之上 */
+  z-index: 2;
+}
 .nav, .nav a {
   text-decoration: none;
   color: inherit;
@@ -124,7 +131,67 @@ const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang'
                'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
   font-size: 20px;
 }
-.tools { display: flex; gap: 8px; margin-left: 8px; }
+/* --- 方案一：优雅的辉光与动效（新增覆盖样式） --- */
+.nav {
+  display: flex;
+  gap: 24px; /* 增大间距，让链接更舒展 */
+  margin: 0; /* 由 topbar 的 space-between 控制布局 */
+  position: relative; /* 保证在标题光晕之上 */
+  z-index: 2;
+}
+
+/* 穿透 scoped，统一样式与动效 */
+.nav :deep(a) {
+  position: relative; /* 为下划线动画做准备 */
+  display: inline-flex;
+  align-items: center;
+  gap: 8px; /* 兼容图标+文字 */
+  text-decoration: none;
+  color: rgba(255, 255, 255, 0.7); /* 未选中时稍暗 */
+  /* 与标题一致的楷体族 */
+  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
+               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
+  font-size: 20px;
+  padding: 4px 12px; /* 统一水平内边距，避免激活态引发布局位移 */
+  transition: color 0.3s ease, text-shadow 0.3s ease;
+}
+
+.nav :deep(a:hover) { color: #ffffff; }
+
+/* 从中间展开的下划线动画（星轨） */
+.nav :deep(a)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 1px;
+  background-color: #f0e68c; /* 淡金色 */
+  transition: width 0.3s ease-in-out;
+}
+.nav :deep(a:hover)::after { width: 100%; }
+
+/* 精确激活态（更推荐）与兼容非精确激活 */
+.nav :deep(a.router-link-exact-active),
+.nav :deep(a.router-link-active) {
+  color: #f0e68c; /* 金色高亮 */
+  text-shadow: 0 0 8px rgba(240, 230, 140, 0.7); /* 柔和辉光 */
+}
+.nav :deep(a.router-link-exact-active)::after,
+.nav :deep(a.router-link-active)::after {
+  width: 100%;
+  height: 1px;
+  background-color: #f0e68c;
+}
+/* 方案三：沉浸式微光（星云感） */
+.nav :deep(a.router-link-exact-active),
+.nav :deep(a.router-link-active) {
+  background: radial-gradient(circle, rgba(240, 230, 140, 0.08) 0%, rgba(240, 230, 140, 0) 70%);
+  border-radius: 8px;
+  padding: 4px 12px; /* 留出背景空间 */
+}
+.tools { display: flex; gap: 8px; margin-left: 0; }
 .select { 
   border: 1px solid var(--ui-border); padding: 6px 8px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text);
   /* 与标题一致的楷体，并放大字号以提升可读性 */
