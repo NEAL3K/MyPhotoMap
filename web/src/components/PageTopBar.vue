@@ -50,14 +50,14 @@ const toggle = colorMode.toggle
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  min-height: 64px; /* 提供充足高度，避免标题发光被裁切 */
-  border-bottom: 1px solid var(--ui-border);
+  min-height: 48px; /* 提供充足高度，避免标题发光被裁切 */
+  /* border-bottom: 1px solid var(--ui-border); */
   /* 更明显的毛玻璃：增加模糊半径并确保背景半透明 */
   background-color: rgba(255, 255, 255, 0.08); /* 回退色，保证有 alpha */
-  background-color: color-mix(in srgb, var(--ui-bg) 65%, transparent); /* 支持时使用变量混合 */
+  background-color: color-mix(in srgb, var(--ui-bg) 15%, transparent); /* 支持时使用变量混合 */
   /* ↓↓↓ 就是这两行的blur控制模糊效果 ↓↓↓ */
-  backdrop-filter: blur(3px) saturate(120%);
-  -webkit-backdrop-filter: blur(3px) saturate(120%);
+  backdrop-filter: blur(1px) saturate(120%);
+  -webkit-backdrop-filter: blur(1px) saturate(120%);
   /* ↑↑↑ 就是这两行的blur控制模糊效果 ↑↑↑ */
   z-index: 20;
 }
@@ -81,7 +81,7 @@ const toggle = colorMode.toggle
   pointer-events: none; /* 不遮挡两侧控件点击 */
 
   /* 字体与排版（不过度限制具体字体，兼容中文） */
-  font-size: 40px;
+  font-size: 36px;
   font-weight: 800;
   letter-spacing: .5px;
   /* 优先使用本机已安装的方正新楷体_GBK，其次常见楷体作为后备 */
