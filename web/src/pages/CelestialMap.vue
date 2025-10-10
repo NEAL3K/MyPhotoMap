@@ -8,6 +8,7 @@
         <ThumbnailPreview v-if="groupThumbs.length" :urls="groupThumbs" :x="ringCenter.x" :y="ringCenter.y" />
       </div>
     </main>
+    <DayNightToggle small />
   </div>
 </template>
 
@@ -19,6 +20,7 @@ import 'mapbox-gl/dist/mapbox-gl.css'
 import { useColorMode } from '../composables/colorMode'
 import ThumbnailPreview from '../components/ThumbnailPreview.vue'
 import PageTopBar from '../components/PageTopBar.vue'
+import DayNightToggle from '../components/DayNightToggle.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
@@ -120,6 +122,8 @@ onMounted(async () => {
 
   // Watchers
   watch(mapTheme, () => { if (map) map.setStyle(mapTheme.value === 'night' ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/standard') })
+  // 跟随全局主题切换地图样式
+  watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })
   watch(lang, () => {
     if (!map) return
     try {

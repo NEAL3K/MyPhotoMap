@@ -5,6 +5,7 @@
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
       <div ref="mapEl" class="map"></div>
     </main>
+    <DayNightToggle small />
   </div>
 </template>
 
@@ -16,6 +17,7 @@ import { useColorMode } from '../composables/colorMode'
 import { photosToMarkers, type ClusterPoint, type PhotoMarker } from '../utils/clustering'
 import MapCluster from '../components/MapCluster.vue'
 import PageTopBar from '../components/PageTopBar.vue'
+import DayNightToggle from '../components/DayNightToggle.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
@@ -213,6 +215,8 @@ onMounted(async () => {
   // Watchers
   watch(mapTheme, () => { if (map) applyStyle(map) })
   watch(lang, () => { if (map) applyLanguage(map) })
+  // 跟随全局主题切换地图样式
+  watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })
 })
 
 onBeforeUnmount(() => {

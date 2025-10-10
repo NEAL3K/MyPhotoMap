@@ -7,15 +7,10 @@
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
-      <select class="select" v-model="modelMapTheme">
-        <option value="day">日间</option>
-        <option value="night">夜间</option>
-      </select>
       <select class="select" v-model="modelLang">
         <option value="zh">中文</option>
         <option value="en">English</option>
       </select>
-      
     </div>
   </header>
 </template>
