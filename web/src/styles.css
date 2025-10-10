@@ -9,6 +9,9 @@
   --ui-text: #374151;
   --ui-text-highlighted: #111827;
   --ui-text-inverted: #ffffff;
+  /* 在地图背景上方使用的文字与阴影（方案1） */
+  --ui-text-over-map: #22313f;
+  --ui-text-shadow-over-map: 0 0 3px rgba(255, 255, 255, 0.45);
 
   --ui-bg: #ffffff;
   --ui-bg-muted: #f9fafb;
@@ -29,6 +32,9 @@
   --ui-text: #e5e7eb;
   --ui-text-highlighted: #ffffff;
   --ui-text-inverted: #111827;
+  /* 夜间在地图背景上方使用的文字与阴影（方案1） */
+  --ui-text-over-map: #cfe4ff;
+  --ui-text-shadow-over-map: 0 0 3px rgba(0, 0, 0, 0.55);
 
   --ui-bg: #111827;
   --ui-bg-muted: #1f2937;
@@ -43,4 +49,18 @@
 }
 
 html, body, #app { height: 100%; }
+
+/* —— Overrides（方案1）：在地图背景上增强顶部栏与导航文字可读性 —— */
+header.topbar {
+  color: var(--ui-text-over-map) !important;
+  text-shadow: var(--ui-text-shadow-over-map) !important;
+  background-color: color-mix(in srgb, var(--ui-bg) 26%, transparent) !important;
+  backdrop-filter: blur(3px) saturate(120%) !important;
+  -webkit-backdrop-filter: blur(3px) saturate(120%) !important;
+}
+
+.topbar .nav a {
+  color: inherit !important;
+  text-shadow: var(--ui-text-shadow-over-map) !important;
+}
 

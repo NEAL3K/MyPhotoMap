@@ -82,6 +82,30 @@ onMounted(async () => {
   map.on('style.load', async () => {
     try { map!.resize() } catch {}
     applyFogAndPreset(map!)
+    // Fine-tune fog for enhanced space aesthetics (方案2，减弱发光与蓝度)
+    // 光轮范围：horizon-blend 
+    // 发光强度：high-color 的 alpha
+    // 背景蓝度：space-color
+    // 星点：star-intensity
+    try {
+      if (mapTheme.value === 'day') {
+        map!.setFog?.({
+          color: 'rgba(235,242,255,0.28)',
+          'high-color': 'rgba(120,170,240,0.12)',
+          'space-color': '#0a1122',
+          'horizon-blend': 0.06,
+          'star-intensity': 0.35,
+        })
+      } else {
+        map!.setFog?.({
+          color: 'rgba(8,12,20,0.65)',
+          'high-color': 'rgba(80,140,220,0.1)',
+          'space-color': '#0a1122',
+          'horizon-blend': 0.03,
+          'star-intensity': 0.7,
+        })
+      }
+    } catch {}
     applyLanguage(map!)
 
     const res = await fetch('/api/photos/locations')

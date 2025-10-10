@@ -71,6 +71,14 @@ onMounted(async () => {
       }
     } catch {}
 
+    // Fine-tune fog for enhanced space aesthetics (方案2，减弱发光与蓝度)
+    try {
+      if (mapTheme.value === 'day') {
+        map!.setFog?.({ color: 'rgba(235,242,255,0.28)', 'high-color': 'rgba(120,170,240,0.12)', 'space-color': '#0a1122', 'horizon-blend': 0.08, 'star-intensity': 0.06 })
+      } else {
+        map!.setFog?.({ color: 'rgba(8,12,20,0.65)', 'high-color': 'rgba(80,140,220,0.18)', 'space-color': '#091225', 'horizon-blend': 0.12, 'star-intensity': 0.16 })
+      }
+    } catch {}
     // Apply language
     try {
       const style = map!.getStyle()
