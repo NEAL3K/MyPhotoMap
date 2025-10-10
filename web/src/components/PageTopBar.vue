@@ -1,5 +1,5 @@
 <template>
-  <header class="topbar">
+  <header class="topbar dark">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
       <RouterLink to="/">画廊</RouterLink>
@@ -15,7 +15,7 @@
         <option value="zh">中文</option>
         <option value="en">English</option>
       </select>
-      <button class="btn" @click="toggle()">{{ colorMode.value === 'dark' ? '夜间' : '日间' }}</button>
+      
     </div>
   </header>
 </template>
@@ -23,7 +23,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import { useColorMode } from '../composables/colorMode'
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
@@ -37,8 +36,6 @@ const emit = defineEmits<{
 const modelMapTheme = computed({ get: () => props.mapTheme, set: v => emit('update:mapTheme', v) })
 const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang', v) })
 
-const colorMode = useColorMode()
-const toggle = colorMode.toggle
 </script>
 
 <style scoped>
@@ -50,6 +47,7 @@ const toggle = colorMode.toggle
   gap: 12px;
   padding: 12px 16px;
   min-height: 48px; /* 提供充足高度，避免标题发光被裁切 */
+  color: var(--ui-text);
   /* border-bottom: 1px solid var(--ui-border); */
   /* 更明显的毛玻璃：增加模糊半径并确保背景半透明 */
   background-color: rgba(255, 255, 255, 0.08); /* 回退色，保证有 alpha */
