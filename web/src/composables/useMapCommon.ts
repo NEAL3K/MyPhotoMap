@@ -7,7 +7,9 @@ export type Language = 'zh' | 'en'
 
 export function useMapCommon() {
   const colorMode = useColorMode()
-  const mapTheme = ref<MapTheme>(colorMode.value === 'dark' ? 'night' : 'day')
+  // 初始化时需要读取 colorMode 的实际值（ref 内部的值），
+  // 否则在已处于暗色模式时，mapTheme 会错误地初始化为 day
+  const mapTheme = ref<MapTheme>(colorMode.value.value === 'dark' ? 'night' : 'day')
   const lang = ref<Language>('zh')
 
   const applyStyle = (m: mapboxgl.Map) => {
