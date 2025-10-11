@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="page">
     <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" />
     <main class="main">
@@ -27,48 +27,55 @@ const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 let markersData: PhotoMarker[] = []
 const { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers } = useMapCommon()
 
-function applyLanguageLegacy(m: mapboxgl.Map) {
-  try {
-    const style = m.getStyle()
-    for (const layer of style.layers || []) {
-      if ((layer as any).type === 'symbol') {
-        const hasText = (layer as any).layout && ((layer as any).layout['text-field'] || (layer as any).layout['text-field'] === '')
-        if (hasText) {
-          m.setLayoutProperty(layer.id, 'text-field', [
-            'coalesce',
-            ['get', `name_${lang.value}`],
-            ['get', 'name']
-          ])
-        }
-      }
-    }
-  } catch {}
-}
+// function applyLanguageLegacy(m: mapboxgl.Map) {
+//   try {
+//     const style = m.getStyle()
+//     for (const layer of style.layers || []) {
+//       if ((layer as any).type === 'symbol') {
+//         const hasText = (layer as any).layout && ((layer as any).layout['text-field'] || (layer as any).layout['text-field'] === '')
+//         if (hasText) {
+//           m.setLayoutProperty(layer.id, 'text-field', [
+//             'coalesce',
+//             ['get', `name_${lang.value}`],
+//             ['get', 'name']
+//           ])
+//         }
+//       }
+//     }
+//   } catch {}
+// }
 
-function applyFogAndPresetLegacy(m: mapboxgl.Map) {
-  try {
-    if (mapTheme.value === 'day') {
-      // @ts-expect-error
-      m.setConfig?.({ lightPreset: 'day' })
-      m.setFog?.({ color: 'rgba(240,245,255,0.6)', 'high-color': 'rgba(180,210,255,0.2)', 'horizon-blend': 0.1 })
-    } else {
-      // 夜间沿用“宇宙”效果（深空+更强星空）
-      m.setFog?.({ color: '#000000', 'high-color': '#0a0a14', 'space-color': '#000014', 'star-intensity': 0.25 })
-    }
-  } catch {}
-}
+// function applyFogAndPresetLegacy(m: mapboxgl.Map) {
+//   try {
+//     if (mapTheme.value === 'day') {
+//       // @ts-expect-error
+//       m.setConfig?.({ lightPreset: 'day' })
+//       m.setFog?.({ color: 'rgba(240,245,255,0.6)', 'high-color': 'rgba(180,210,255,0.2)', 'horizon-blend': 0.1 })
+//     } else {
+//       // 夜间沿用“宇宙”效果（深空+更强星空）
+//       m.setFog?.({ color: '#000000', 'high-color': '#0a0a14', 'space-color': '#000014', 'star-intensity': 0.25 })
+//     }
+//   } catch {}
+// }
 
-function applyStyleLegacy(m: mapboxgl.Map) {
-  if (mapTheme.value === 'night') m.setStyle('mapbox://styles/mapbox/dark-v11')
-  else m.setStyle('mapbox://styles/mapbox/standard')
-}
+// function applyStyleLegacy(m: mapboxgl.Map) {
+//   if (mapTheme.value === 'night') m.setStyle('mapbox://styles/mapbox/dark-v11')
+//   else m.setStyle('mapbox://styles/mapbox/standard')
+// }
 
 onMounted(async () => {
   if (!mapEl.value || !token) return
   mapboxgl.accessToken = token
+  try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch {}
   map = new mapboxgl.Map({
     container: mapEl.value,
-    style: mapTheme.value === 'night' ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/standard',
+    style: 'mapbox://styles/mapbox/standard',
+    config: {
+      basemap: {
+        // Use lightPreset instead of switching styles
+        lightPreset: mapTheme.value === 'night' ? 'night' : 'day',
+      }
+    } as any,
     center: [0, 20],
     zoom: 1.5,
     projection: 'globe',
@@ -79,30 +86,6 @@ onMounted(async () => {
   map.on('style.load', async () => {
     try { map!.resize() } catch {}
     applyFog(map!)
-    // Fine-tune fog for enhanced space aesthetics (方案2，减弱发光与蓝度)
-    // 光轮范围：horizon-blend 
-    // 发光强度：high-color 的 alpha
-    // 背景蓝度：space-color
-    // 星点：star-intensity
-    try {
-      if (mapTheme.value === 'day') {
-        map!.setFog?.({
-          color: 'rgba(235,242,255,0.28)',
-          'high-color': 'rgba(120,170,240,0.12)',
-          'space-color': '#0a1122',
-          'horizon-blend': 0.06,
-          'star-intensity': 0.35,
-        })
-      } else {
-        map!.setFog?.({
-          color: 'rgba(8,12,20,0.65)',
-          'high-color': 'rgba(80,140,220,0.1)',
-          'space-color': '#0a1122',
-          'horizon-blend': 0.03,
-          'star-intensity': 0.7,
-        })
-      }
-    } catch {}
     applyLanguage(map!)
 
     const res = await fetch('/api/photos/locations')

@@ -13,7 +13,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, reactive, computed } from 'vue'
+import { onMounted, onBeforeUnmount, ref, reactive, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
@@ -44,9 +44,15 @@ const groupThumbs = computed(() => activeGroup.value.thumbs)
 onMounted(async () => {
   if (!mapEl.value || !token) return
   mapboxgl.accessToken = token
+  try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch {}
   map = new mapboxgl.Map({
     container: mapEl.value,
-    style: mapTheme.value === 'night' ? 'mapbox://styles/mapbox/dark-v11' : 'mapbox://styles/mapbox/standard',
+    style: 'mapbox://styles/mapbox/standard',
+    config: {
+      basemap: {
+        lightPreset: mapTheme.value === 'night' ? 'night' : 'day',
+      }
+    } as any,
     center: [0, 20],
     zoom: 1.5,
     projection: 'globe',
@@ -92,6 +98,17 @@ onMounted(async () => {
 
   // 主题/语言监听
   setupMapWatchers(() => map)
+
+  // 同步图层配色（避免仅底图切换导致点样式不变）
+  watch(mapTheme, () => {
+    try {
+      if (!map) return
+      const glow = mapTheme.value === 'day' ? '#3a5f7d' : '#bcd'
+      const core = mapTheme.value === 'day' ? '#222' : '#fff'
+      map.setPaintProperty('points-glow', 'circle-color', glow)
+      map.setPaintProperty('points-core', 'circle-color', core)
+    } catch {}
+  })
 })
 
 onBeforeUnmount(() => { map?.remove(); map = null })
