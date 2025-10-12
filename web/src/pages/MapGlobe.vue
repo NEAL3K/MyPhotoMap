@@ -27,42 +27,6 @@ const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 let markersData: PhotoMarker[] = []
 const { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers } = useMapCommon()
 
-// function applyLanguageLegacy(m: mapboxgl.Map) {
-//   try {
-//     const style = m.getStyle()
-//     for (const layer of style.layers || []) {
-//       if ((layer as any).type === 'symbol') {
-//         const hasText = (layer as any).layout && ((layer as any).layout['text-field'] || (layer as any).layout['text-field'] === '')
-//         if (hasText) {
-//           m.setLayoutProperty(layer.id, 'text-field', [
-//             'coalesce',
-//             ['get', `name_${lang.value}`],
-//             ['get', 'name']
-//           ])
-//         }
-//       }
-//     }
-//   } catch {}
-// }
-
-// function applyFogAndPresetLegacy(m: mapboxgl.Map) {
-//   try {
-//     if (mapTheme.value === 'day') {
-//       // @ts-expect-error
-//       m.setConfig?.({ lightPreset: 'day' })
-//       m.setFog?.({ color: 'rgba(240,245,255,0.6)', 'high-color': 'rgba(180,210,255,0.2)', 'horizon-blend': 0.1 })
-//     } else {
-//       // 夜间沿用“宇宙”效果（深空+更强星空）
-//       m.setFog?.({ color: '#000000', 'high-color': '#0a0a14', 'space-color': '#000014', 'star-intensity': 0.25 })
-//     }
-//   } catch {}
-// }
-
-// function applyStyleLegacy(m: mapboxgl.Map) {
-//   if (mapTheme.value === 'night') m.setStyle('mapbox://styles/mapbox/dark-v11')
-//   else m.setStyle('mapbox://styles/mapbox/standard')
-// }
-
 onMounted(async () => {
   if (!mapEl.value || !token) return
   mapboxgl.accessToken = token
@@ -216,11 +180,8 @@ onMounted(async () => {
     map!.on('zoomend', computeAndUpdate)
   })
 
-  // Watchers
-  watch(mapTheme, () => { if (map) applyStyle(map) })
-  watch(lang, () => { if (map) applyLanguage(map) })
-  // 跟随全局主题切换地图样式
-  watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })
+  // 主题/语言监听
+  setupMapWatchers(() => map)
 })
 
 onBeforeUnmount(() => {
