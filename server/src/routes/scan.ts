@@ -3,8 +3,9 @@ import { scanOnce } from '../services/scan'
 
 export const scanRouter = Router()
 
-scanRouter.post('/', async (_req, res) => {
-  const result = await scanOnce()
+scanRouter.post('/', async (req, res) => {
+  const { folderPath } = req.body || {}
+  const result = await scanOnce(folderPath)
   res.json({ ok: true, result })
 })
 

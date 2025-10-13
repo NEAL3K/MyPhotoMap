@@ -5,6 +5,7 @@ import { prepareDB } from './db'
 import { photosRouter } from './routes/photos'
 import { imagesRouter } from './routes/images'
 import { scanRouter } from './routes/scan'
+import { localImagesRouter } from './routes/local-images'
 
 prepareDB()
 
@@ -17,6 +18,7 @@ app.use('/api/scan', scanRouter)
 
 // Image routes
 app.use('/', imagesRouter)
+app.use('/local-image', localImagesRouter)
 
 // Health & info
 app.get('/health', (_req, res) => {

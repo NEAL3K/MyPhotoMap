@@ -31,17 +31,20 @@ async function* walk(dir: string): AsyncGenerator<string> {
 
 export type ScanResult = { added: number; updated: number; skipped: number; errors: number }
 
-export async function scanOnce(): Promise<ScanResult> {
+export async function scanOnce(folderPath?: string): Promise<ScanResult> {
   let added = 0, updated = 0, skipped = 0, errors = 0
-  const base = PATHS.PHOTOS_BASE_PATH
+  const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
 
   for await (const file of walk(base)) {
-    const rel = normalizeKey(path.relative(base, file))
-    if (!IMAGE.ALLOWED_EXT.test(rel)) continue
+    // 使用完整絕對路徑作為唯一標識，支持多磁盤
+    const absPath = normalizeKey(file)
+    if (!IMAGE.ALLOWED_EXT.test(absPath)) continue
     try {
       const buf = await fsp.readFile(file)
       const stat = await fsp.stat(file)
-      const storageKey = rel
+
+      // 存儲鍵使用完整路徑，確保跨磁盤唯一性
+      const storageKey = absPath
       const id = crypto.createHash('sha1').update(storageKey).digest('hex')
 
       const { exif, metadata } = await extractExifData(buf)
@@ -50,12 +53,15 @@ export async function scanOnce(): Promise<ScanResult> {
       const height = exif?.ImageHeight || metadata.height || undefined
       const aspectRatio = width && height ? width / height : undefined
 
-      // Store thumbnails directly under THUMBS_BASE_PATH mirroring original subdirs
-      const thumbRel = normalizeKey(rel.replace(/\.[^.]+$/, '.webp'))
-      const thumbAbs = safeJoin(PATHS.THUMBS_BASE_PATH, thumbRel)
+      // Store thumbnails with a safe filename based on absolute path
+      const thumbName = normalizeKey(absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '.webp'))
+      const thumbAbs = safeJoin(PATHS.THUMBS_BASE_PATH, thumbName)
       await fsp.mkdir(path.dirname(thumbAbs), { recursive: true })
       const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(buf)
       await fsp.writeFile(thumbAbs, thumbnailBuffer)
+
+      // 使用原始文件路徑，不複製文件
+      const originalUrl = `/local-image/${encodeURIComponent(absPath)}`
 
       const db = getDB()
       const exists = db.prepare('SELECT id FROM photos WHERE id = ?').get(id) as { id: string } | undefined
@@ -78,11 +84,11 @@ export async function scanOnce(): Promise<ScanResult> {
         aspectRatio,
         dateTaken,
         storageKey,
-        thumbnailKey: thumbRel,
+        thumbnailKey: thumbName,
         fileSize: stat.size,
         lastModified: stat.mtime.toISOString(),
-        originalUrl: `/image/${storageKey}`,
-        thumbnailUrl: `/thumb/${thumbRel}`,
+        originalUrl,
+        thumbnailUrl: `/thumb/${thumbName}`,
         thumbnailHash,
         tags: JSON.stringify([]),
         exif: JSON.stringify(exif || {} satisfies NeededExif),

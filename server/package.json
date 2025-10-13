@@ -8,21 +8,22 @@
     "start": "node --enable-source-maps dist/index.js",
     "build": "tsc -p tsconfig.json",
     "db:init": "tsx src/db/init.ts",
+    "db:reset": "tsx scripts/reset-db.ts",
     "scan": "tsx scripts/scan-once.ts",
     "dump": "tsx scripts/dump-photos.ts"
   },
   "dependencies": {
     "better-sqlite3": "^11.8.1",
     "dotenv": "^16.4.5",
-    "express": "^4.19.2",
     "exiftool-vendored": "^31.1.0",
+    "express": "^4.19.2",
     "mime": "^4.0.4",
     "sharp": "^0.33.5",
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "@types/express": "^4.17.21",
     "@types/better-sqlite3": "^7.6.12",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.7.5",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3"
