@@ -9,7 +9,8 @@ import { getDB } from '../db'
 import { reverseGeocode } from './geo'
 import { MAPBOX } from '../config'
 
-const normalizeKey = (key: string) => key.replace(/^\/+/, '').replace(/\\/g, '/')
+// 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
+const normalizeKey = (key: string) => key.replace(/\\/g, '/')
 const safeJoin = (base: string, key: string) => {
   const resolved = path.resolve(base, key)
   const normalizedBase = path.resolve(base)
@@ -54,9 +55,18 @@ export async function scanOnce(folderPath?: string): Promise<ScanResult> {
       const aspectRatio = width && height ? width / height : undefined
 
       // Store thumbnails with a safe filename based on absolute path
-      const thumbName = normalizeKey(absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '.webp'))
-      const thumbAbs = safeJoin(PATHS.THUMBS_BASE_PATH, thumbName)
+      // 將完整路徑轉換為安全的文件名，保留所有路徑信息
+      const thumbName = absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '.webp')
+      const thumbAbs = path.join(PATHS.THUMBS_BASE_PATH, thumbName)
       await fsp.mkdir(path.dirname(thumbAbs), { recursive: true })
+
+      console.log('生成縮略圖:', {
+        原始路徑: file,
+        絕對路徑: absPath,
+        縮略圖名稱: thumbName,
+        縮略圖路徑: thumbAbs
+      })
+
       const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(buf)
       await fsp.writeFile(thumbAbs, thumbnailBuffer)
 
