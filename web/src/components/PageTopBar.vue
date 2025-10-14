@@ -7,6 +7,9 @@
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
+      <button class="btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="handleScan" :disabled="scanning">
+        {{ scanning ? '扫描中...' : '扫描' }}
+      </button>
       <select class="select" :class="{ 'select--day': modelMapTheme === 'day' }" v-model="modelLang">
         <option value="zh">中文</option>
         <option value="en">English</option>
@@ -16,7 +19,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
 type MapTheme = 'day' | 'night'
@@ -30,6 +33,64 @@ const emit = defineEmits<{
 
 const modelMapTheme = computed({ get: () => props.mapTheme, set: v => emit('update:mapTheme', v) })
 const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang', v) })
+
+const scanning = ref(false)
+
+const handleScan = async () => {
+  if (scanning.value) return
+
+  try {
+    // 让用户手动输入绝对路径
+    const folderPath = prompt(
+      '请输入要扫描的文件夹完整路径：\n\n支持的路径示例：\n• C:\\Users\\YourName\\Pictures\n• D:\\Photos\\2023\n• E:\\Backup\\Family\n\n可以扫描任意磁盘上的文件夹',
+      'C:\\Users\\YourName\\Pictures'
+    )
+
+    if (!folderPath || folderPath.trim() === '') {
+      return // 用户取消了输入
+    }
+
+    const trimmedPath = folderPath.trim()
+
+    if (!confirm(`确定要扫描文件夹 "${trimmedPath}" 吗？\n\n这将：\n• 读取其中的图片文件\n• 提取EXIF信息和地理位置\n• 生成缩略图\n• 保存到数据库（不复制原图）`)) {
+      return
+    }
+
+    scanning.value = true
+
+    // 调用扫描API，传递完整路径
+    const response = await fetch('/api/scan', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        folderPath: trimmedPath
+      })
+    })
+
+    if (!response.ok) {
+      const errorText = await response.text()
+      throw new Error(errorText || '扫描失败')
+    }
+
+    const result = await response.json()
+    console.log('扫描结果:', result)
+
+    // 显示扫描结果
+    const scanMessage = `✅ 扫描完成！\n\n📊 统计结果：\n• 新增: ${result.result.added} 张照片\n• 更新: ${result.result.updated} 张照片\n• 跳过: ${result.result.skipped} 张文件\n• 错误: ${result.result.errors} 个文件\n\n🔄 页面即将刷新以显示新照片...`
+    alert(scanMessage)
+
+    // 扫描完成后自动刷新页面
+    window.location.reload()
+
+  } catch (error: any) {
+    console.error('扫描错误:', error)
+    alert('扫描失败: ' + (error.message || error))
+  } finally {
+    scanning.value = false
+  }
+}
 
 </script>
 
@@ -208,11 +269,33 @@ const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang'
   border-color: #e5e7eb;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
-.btn { 
+.btn {
   border: 1px solid var(--ui-border); padding: 6px 10px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text);
   /* 与标题一致的楷体，并放大字号以提升可读性 */
   font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
                'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
   font-size: 20px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.btn:hover:not(:disabled) {
+  background: var(--ui-bg-hover);
+  transform: translateY(-1px);
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+.btn.btn--day {
+  /* 日间模式下使用浅色方案，避免与夜间同色 */
+  background: rgba(255, 255, 255, 0.86);
+  color: #111827;
+  border-color: #e5e7eb;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.btn.btn--day:hover:not(:disabled) {
+  background: #f9fafb;
+  border-color: #d1d5db;
 }
 </style>

@@ -1,3 +1,43 @@
+# Test photos
 test_photos/
+
+# Node modules
 server/node_modules
 web/node_modules
+
+# 忽略 Claude 本地设置
+.claude/
+
+# Build outputs
+server/dist/
+web/dist/
+
+# Database files
+server/data/*.sqlite3
+server/data/*.sqlite3-shm
+server/data/*.sqlite3-wal
+server/data/.exif_workdir/
+
+# Generated thumbnails
+server/data/thumbs/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# IDE settings
+.claude/
+.vscode/
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
