@@ -257,12 +257,18 @@ const handleScan = async () => {
   padding: 4px 12px; /* 留出背景空间 */
 }
 .tools { display: flex; gap: 8px; margin-left: 0; }
-.select { 
+.select {
   border: 1px solid var(--ui-border); padding: 6px 8px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text);
   /* 与标题一致的楷体，并放大字号以提升可读性 */
   font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
                'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
   font-size: 20px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.select:hover {
+  background: var(--ui-bg-hover);
+  transform: translateY(-1px);
 }
 .select.select--day {
   /* 日间模式下使用浅色方案，避免与夜间同色 */
@@ -270,6 +276,10 @@ const handleScan = async () => {
   color: #111827;
   border-color: #e5e7eb;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.select.select--day:hover {
+  background: #f9fafb;
+  border-color: #d1d5db;
 }
 .btn {
   border: 1px solid var(--ui-border); padding: 6px 10px; border-radius: 6px; background: var(--ui-bg-elevated); color: var(--ui-text);
