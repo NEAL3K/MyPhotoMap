@@ -77,8 +77,10 @@ const handleScan = async () => {
     const result = await response.json()
     console.log('扫描结果:', result)
 
-    // 显示扫描结果
-    const scanMessage = `✅ 扫描完成！\n\n📊 统计结果：\n• 新增: ${result.result.added} 张照片\n• 更新: ${result.result.updated} 张照片\n• 跳过: ${result.result.skipped} 张文件\n• 错误: ${result.result.errors} 个文件\n\n🔄 页面即将刷新以显示新照片...`
+    // 显示扫描结果（若发生清理失效图片则提示）
+    const cleaned = Number(result?.result?.cleaned || 0)
+    const cleanedLine = cleaned > 0 ? `\n• 清理: ${cleaned} 张失效图片` : ''
+    const scanMessage = `✅ 扫描完成！\n\n📊 统计结果：\n• 新增: ${result.result.added} 张照片\n• 更新: ${result.result.updated} 张照片\n• 跳过: ${result.result.skipped} 张文件\n• 错误: ${result.result.errors} 个文件${cleanedLine}\n\n🔄 页面即将刷新以显示新照片...`
     alert(scanMessage)
 
     // 扫描完成后自动刷新页面

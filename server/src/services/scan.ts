@@ -30,24 +30,41 @@ async function* walk(dir: string): AsyncGenerator<string> {
   }
 }
 
-export type ScanResult = { added: number; updated: number; skipped: number; errors: number }
+export type ScanResult = { added: number; updated: number; skipped: number; errors: number; cleaned: number }
 
 export async function scanOnce(folderPath?: string): Promise<ScanResult> {
-  let added = 0, updated = 0, skipped = 0, errors = 0
+  let added = 0, updated = 0, skipped = 0, errors = 0, cleaned = 0
   const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
 
   for await (const file of walk(base)) {
     // 使用完整絕對路徑作為唯一標識，支持多磁盤
     const absPath = normalizeKey(file)
-    if (!IMAGE.ALLOWED_EXT.test(absPath)) continue
+    if (!IMAGE.ALLOWED_EXT.test(absPath)) { skipped++; continue }
     try {
-      const buf = await fsp.readFile(file)
+      // 先讀取 stat，便於與資料庫比對，避免不必要處理
       const stat = await fsp.stat(file)
 
       // 存儲鍵使用完整路徑，確保跨磁盤唯一性
       const storageKey = absPath
       const id = crypto.createHash('sha1').update(storageKey).digest('hex')
 
+      // 預計縮略圖文件名與路徑（由絕對路徑轉義）
+      const expectedThumbName = absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '.webp')
+      const expectedThumbAbs = path.join(PATHS.THUMBS_BASE_PATH, expectedThumbName)
+
+      // 如資料庫已存在且文件未變更，且縮略圖仍存在 => 跳過
+      const db0 = getDB()
+      const existing = db0.prepare('SELECT id, fileSize, lastModified, thumbnailKey FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string } | undefined
+      const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
+      const existingThumbName = existing?.thumbnailKey || expectedThumbName
+      const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
+      if (existing && sameMeta && hasThumb) {
+        skipped++
+        continue
+      }
+
+      // 需要處理（新增或變更）：再讀文件與提取 EXIF
+      const buf = await fsp.readFile(file)
       const { exif, metadata } = await extractExifData(buf)
       const dateTaken = extractDateTaken(path.basename(file), exif || undefined)
       const width = exif?.ImageWidth || metadata.width || undefined
@@ -56,8 +73,8 @@ export async function scanOnce(folderPath?: string): Promise<ScanResult> {
 
       // Store thumbnails with a safe filename based on absolute path
       // 將完整路徑轉換為安全的文件名，保留所有路徑信息
-      const thumbName = absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '.webp')
-      const thumbAbs = path.join(PATHS.THUMBS_BASE_PATH, thumbName)
+      const thumbName = expectedThumbName
+      const thumbAbs = expectedThumbAbs
       await fsp.mkdir(path.dirname(thumbAbs), { recursive: true })
 
       console.log('生成縮略圖:', {
@@ -138,21 +155,40 @@ export async function scanOnce(folderPath?: string): Promise<ScanResult> {
     }
   }
 
-  // Cleanup thumbs for deleted files (optional minimal pass)
+  // Cleanup for deleted files within the scanned folder only (no global cleanup)
   try {
     const db = getDB()
     const rows = db.prepare('SELECT id, storageKey, thumbnailKey FROM photos').all() as any[]
+    // Normalize scanned base to forward slashes for prefix checks
+    const baseAbs = path.resolve(base)
+    const baseNorm = normalizeKey(baseAbs)
     for (const r of rows) {
-      const src = safeJoin(PATHS.PHOTOS_BASE_PATH, r.storageKey)
-      if (!fs.existsSync(src)) {
+      const rawKey: string = r.storageKey
+      // Resolve to absolute path; tolerate old records that may be relative
+      let absKey = normalizeKey(rawKey)
+      if (!path.isAbsolute(absKey)) {
+        absKey = normalizeKey(path.resolve(baseAbs, absKey))
+      }
+      // Only clean records that are under the scanned base
+      if (!absKey.startsWith(baseNorm)) continue
+      // Check existence using the absolute key directly (no PHOTOS_BASE_PATH dependency)
+      const fsPath = path.normalize(absKey)
+      if (!fs.existsSync(fsPath)) {
         db.prepare('DELETE FROM photos WHERE id = ?').run(r.id)
-        const thumb = safeJoin(PATHS.THUMBS_BASE_PATH, r.thumbnailKey)
-        fs.existsSync(thumb) && fs.unlinkSync(thumb)
+        try {
+          const thumb = safeJoin(PATHS.THUMBS_BASE_PATH, r.thumbnailKey)
+          if (fs.existsSync(thumb)) {
+            fs.unlinkSync(thumb)
+            cleaned++
+          }
+        } catch {
+          // ignore thumb cleanup failures
+        }
       }
     }
   } catch (e) {
     // ignore cleanup failures
   }
 
-  return { added, updated, skipped, errors }
+  return { added, updated, skipped, errors, cleaned }
 }
