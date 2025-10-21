@@ -9,21 +9,22 @@
       <slot />
     </div>
 
-    <!-- 悬浮框：相对定位，但使用 JS 动态计算最佳位置 -->
-    <Transition
-      name="hover-card"
-      @before-enter="onBeforeEnter"
-      @enter="onEnter"
-      @leave="onLeave"
-    >
-      <div
-        v-if="isVisible"
-        ref="floatingRef"
-        class="hover-card-wrapper"
-        :style="floatingStyles"
-        @mouseenter="handleCardMouseEnter"
-        @mouseleave="handleCardMouseLeave"
+    <!-- 悬浮框：Teleport 到 body，确保在所有标记之上 -->
+    <Teleport to="body">
+      <Transition
+        name="hover-card"
+        @before-enter="onBeforeEnter"
+        @enter="onEnter"
+        @leave="onLeave"
       >
+        <div
+          v-if="isVisible"
+          ref="floatingRef"
+          class="hover-card-wrapper"
+          :style="floatingStyles"
+          @mouseenter="handleCardMouseEnter"
+          @mouseleave="handleCardMouseLeave"
+        >
         <!-- 聚合点：显示缩略图网格 -->
         <div v-if="isCluster && clusteredPhotos?.length" class="cluster-preview">
           <div class="thumbnail-grid">
@@ -78,14 +79,15 @@
             </div>
           </div>
         </div>
-      </div>
-    </Transition>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
-import { computePosition, flip, shift, offset as floatingOffset } from '@floating-ui/dom'
+import { computePosition, flip, shift, offset as floatingOffset, autoUpdate } from '@floating-ui/dom'
 import type { PhotoMarker } from '../utils/clustering'
 
 interface Props {
@@ -167,9 +169,9 @@ const updatePosition = async () => {
 
     const { x, y, placement } = result
 
-    // 应用位置样式
+    // 应用位置样式（使用 fixed 定位，相对于视口）
     floatingStyles.value = {
-      position: 'absolute',
+      position: 'fixed',
       left: `${x}px`,
       top: `${y}px`,
       // 根据实际位置设置 transform-origin，优化动画效果
@@ -243,9 +245,16 @@ watch(isVisible, async (visible) => {
       // 立即计算一次位置
       await updatePosition()
 
-      // 持续监听位置变化（地图缩放、滚动等）
-      // 注意：这里不使用 autoUpdate，因为会导致性能问题
-      // 相对定位已经能保证随地图移动，只需要初始计算即可
+      // 使用 autoUpdate 持续监听位置变化（地图缩放、滚动等）
+      // 因为使用了 Teleport，需要持续跟踪标记位置
+      cleanupAutoUpdate = autoUpdate(
+        triggerRef.value,
+        floatingRef.value,
+        updatePosition,
+        {
+          animationFrame: true, // 使用 requestAnimationFrame，性能更好
+        }
+      )
     }
   } else {
     // 隐藏时清理
@@ -277,16 +286,15 @@ onUnmounted(() => {
   display: inline-block;
 }
 
-/* 悬浮框使用绝对定位，由 JS 动态计算位置 */
+/* 悬浮框使用 fixed 定位（Teleport 到 body），由 JS 动态计算位置 */
 .hover-card-wrapper {
-  position: absolute;
-  z-index: 9999;
+  position: fixed;
+  z-index: 99999; /* 提升到最高层级，覆盖所有地图标记 */
   pointer-events: auto;
   will-change: transform, opacity;
-  /* 初始位置在容器中心，JS 会重新计算 */
-  left: 50%;
+  /* 位置完全由 JS 动态计算 */
   top: 0;
-  transform: translateX(-50%);
+  left: 0;
 }
 
 /* 聚合点预览 */
