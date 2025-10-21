@@ -1,54 +1,64 @@
 ﻿<template>
-  <div
-    class="map-cluster"
-    :class="{ 'is-cluster': isCluster, 'is-single': !isCluster }"
+  <PhotoHoverPreview
+    :marker="marker"
+    :is-cluster="isCluster"
+    :clustered-photos="clusteredPhotos"
+    :open-delay="300"
+    :close-delay="100"
+    :max-thumbnails="6"
   >
-    <!-- 内容预览卡片 -->
     <div
-      class="content-preview-card"
-      :style="{
-        width: cardSize + 'px',
-        height: cardSize + 'px',
-        borderRadius: (props.isCluster ? 16 : 12) + 'px'
-      }"
+      class="map-cluster"
+      :class="{ 'is-cluster': isCluster, 'is-single': !isCluster }"
     >
-      <img
-        v-if="previewImage"
-        :src="previewImage"
-        :alt="title"
-        class="preview-image"
-        @error="handleImageError"
-      />
-      <div v-else class="preview-placeholder">
-        <svg viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-        </svg>
+      <!-- 内容预览卡片 -->
+      <div
+        class="content-preview-card"
+        :style="{
+          width: cardSize + 'px',
+          height: cardSize + 'px',
+          borderRadius: (props.isCluster ? 16 : 12) + 'px'
+        }"
+      >
+        <img
+          v-if="previewImage"
+          :src="previewImage"
+          :alt="title"
+          class="preview-image"
+          @error="handleImageError"
+        />
+        <div v-else class="preview-placeholder">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+          </svg>
+        </div>
+      </div>
+
+      <!-- 计数徽章 -->
+      <div
+        v-if="showBadge"
+        class="counter-badge"
+        :style="{
+          fontSize: fontSize + 'px',
+          top: '-' + badgeOffset + 'px',
+          right: '-' + badgeOffset + 'px',
+          height: badgeHeight + 'px',
+          lineHeight: badgeHeight + 'px',
+          padding: '0 ' + Math.round(badgeHeight / 2) + 'px',
+          borderRadius: Math.round(badgeHeight / 2) + 'px',
+          minWidth: badgeHeight + 'px'
+        }"
+      >
+        {{ displayCount }}
       </div>
     </div>
-
-    <!-- 计数徽章 -->
-    <div
-      v-if="showBadge"
-      class="counter-badge"
-      :style="{
-        fontSize: fontSize + 'px',
-        top: '-' + badgeOffset + 'px',
-        right: '-' + badgeOffset + 'px',
-        height: badgeHeight + 'px',
-        lineHeight: badgeHeight + 'px',
-        padding: '0 ' + Math.round(badgeHeight / 2) + 'px',
-        borderRadius: Math.round(badgeHeight / 2) + 'px',
-        minWidth: badgeHeight + 'px'
-      }"
-    >
-      {{ displayCount }}
-    </div>
-  </div>
+  </PhotoHoverPreview>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { PhotoMarker } from '../utils/clustering'
+import PhotoHoverPreview from './PhotoHoverPreview.vue'
 
 interface Props {
   marker?: PhotoMarker
