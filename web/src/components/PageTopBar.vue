@@ -105,7 +105,7 @@ const handleScan = async () => {
   justify-content: space-between; /* 两端对齐：nav 在左，tools 在右 */
   gap: 12px;
   padding: 12px 16px;
-  min-height: 48px; /* 提供充足高度，避免标题发光被裁切 */
+  min-height: 48px; /* 提供充足高度，避免标题发光被裁切。但不代表实际高度 */
   color: var(--ui-text);
   /* border-bottom: 1px solid var(--ui-border); */
   /* 更明显的毛玻璃：增加模糊半径并确保背景半透明 */
