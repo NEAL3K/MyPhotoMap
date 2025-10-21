@@ -85,18 +85,40 @@ onMounted(async () => {
         })
         app.mount(el)
 
-        // 点击聚合点：缩放到包含范围
-        if (isCluster && pt.properties.clusteredPhotos?.length) {
-          el.addEventListener('click', () => {
-            const clustered = pt.properties.clusteredPhotos!
-            const lngs = clustered.map((p) => p.longitude)
-            const lats = clustered.map((p) => p.latitude)
-            const minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
-            const minLat = Math.min(...lats), maxLat = Math.max(...lats)
-            const bounds = new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat])
-            map!.fitBounds(bounds, { padding: 80, duration: 600 })
-          })
-        }
+        // 点击标记点：缩放到包含范围（包括单个图片和聚合点）
+        el.addEventListener('click', () => {
+          // 获取照片列表：聚合点取所有照片，单个图片取自身
+          const photos = isCluster && pt.properties.clusteredPhotos?.length
+            ? pt.properties.clusteredPhotos
+            : [pt.properties.marker]
+
+          const lngs = photos.map((p) => p.longitude)
+          const lats = photos.map((p) => p.latitude)
+          let minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
+          let minLat = Math.min(...lats), maxLat = Math.max(...lats)
+
+          // 如果经纬度范围过小，设置最小扩展边界（约 1-2 公里的显示范围）
+          const MIN_LNG_SPAN = 0.001  // 约 1 公里（在赤道附近）
+          const MIN_LAT_SPAN = 0.001  // 约 1 公里
+
+          const lngSpan = maxLng - minLng
+          const latSpan = maxLat - minLat
+
+          if (lngSpan < MIN_LNG_SPAN) {
+            const center = (minLng + maxLng) / 2
+            minLng = center - MIN_LNG_SPAN / 2
+            maxLng = center + MIN_LNG_SPAN / 2
+          }
+
+          if (latSpan < MIN_LAT_SPAN) {
+            const center = (minLat + maxLat) / 2
+            minLat = center - MIN_LAT_SPAN / 2
+            maxLat = center + MIN_LAT_SPAN / 2
+          }
+
+          const bounds = new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat])
+          map!.fitBounds(bounds, { padding: 80, duration: 1000 })
+        })
 
         const m = new mapboxgl.Marker({ element: el, anchor: 'center' })
           .setLngLat(pt.geometry.coordinates as [number, number])
