@@ -119,6 +119,21 @@ const handleScan = async () => {
 }
 
 
+/* 按钮初始弹出动画 */
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  60% {
+    transform: scale(1.05); /* 轻微超调，增加弹性感 */
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 /* 动态渐变炫彩 + 霓虹光晕（参考你的样式），并保持居中不裁切 */
 @keyframes gradient-flow {
   0% { background-position: 0% 50%; }
@@ -218,7 +233,14 @@ const handleScan = async () => {
   font-size: 20px;
   padding: 4px 12px; /* 统一水平内边距，避免激活态引发布局位移 */
   transition: color 0.3s ease, text-shadow 0.3s ease;
+  /* 初始弹出动画 */
+  animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
+
+/* 为三个导航链接设置错列延迟 */
+.nav :deep(a:nth-child(1)) { animation-delay: 0s; }    /* 画廊 */
+.nav :deep(a:nth-child(2)) { animation-delay: 0.1s; }  /* 足迹 */
+.nav :deep(a:nth-child(3)) { animation-delay: 0.2s; }  /* 星图 */
 
 /* 悬停时的颜色 */
 .nav :deep(a:hover) { color: #f6f9cc; }
@@ -265,6 +287,9 @@ const handleScan = async () => {
   font-size: 20px;
   cursor: pointer;
   transition: all 0.2s ease;
+  /* 初始弹出动画（错列延迟） */
+  animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: 0.3s; /* 比按钮晚 0.1s，形成错列效果 */
 }
 .select:hover {
   background: var(--ui-bg-hover);
@@ -289,6 +314,9 @@ const handleScan = async () => {
   font-size: 20px;
   cursor: pointer;
   transition: all 0.2s ease;
+  /* 初始弹出动画 */
+  animation: popIn 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: 0.2s; /* 在页面加载后稍微延迟出现 */
 }
 .btn:hover:not(:disabled) {
   background: var(--ui-bg-hover);
