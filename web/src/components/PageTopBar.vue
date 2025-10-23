@@ -202,12 +202,13 @@ const handleScan = async () => {
   color: inherit;
   /* 透明度影响易读性 */
   /* opacity: .9; */
-  /* 右侧链接使用与标题一致的楷体族（若本机安装） */
+
   font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
                'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
   font-size: 20px;
 }
-/* --- 方案一：优雅的辉光与动效（新增覆盖样式） --- */
+
+/* --- 辉光与动效--- */
 .nav {
   display: flex;
   gap: 24px; /* 增大间距，让链接更舒展 */
@@ -325,7 +326,7 @@ const handleScan = async () => {
 /* --- 合并hover时弹出动画 --- */
 .btn:hover:not(:disabled),
 .select:hover {
-  background: var(--ui-bg-hover);
+  background: rgba(0, 0, 0, 0);
   transform: scale(1.1);
 }
 
@@ -340,20 +341,27 @@ const handleScan = async () => {
 /* 合并日间模式样式 */
 .btn.btn--day,
 .select.select--day {
-  /* 日间模式下使用浅色方案，避免与夜间同色 */
+  /* 日间模式下使用浅色方案 */
   /* 按钮背景颜色 */
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.9); /* 淡淡的灰白色 */
   /* 按钮文字颜色 */
   color: #111827;
   /* 按钮边框颜色 */
-  border-color: #e5e7eb;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  border-color: rgba(255, 255, 255, 0.9);
 }
 
 .btn.btn--day:hover:not(:disabled),
 .select.select--day:hover {
-  background: #f9fafb;
-  border-color: #d1d5db;
+  /* 不透明，完全发光 */
+  background: rgb(255, 255, 255);
+
+  /* box-shadow: [inset] <offset-x> <offset-y> <blur-radius> [spread-radius] <color>;
+  inset：有就是内阴影（往里发光/凹陷），没有就是外阴影（漂浮感）。
+  offset-x / offset-y：阴影在 x/y 方向的位移（px）。
+  blur-radius：模糊半径，越大越柔。
+  spread-radius（可选）：阴影面积向外(+)/向内(-)扩张的量。 */
+  box-shadow:
+    0 0 8px rgb(255, 255, 255);
 }
 
 .btn:disabled {
