@@ -98,22 +98,29 @@ const handleScan = async () => {
 
 <style scoped>
 .topbar {
-  position: fixed; /* 固定在顶部，覆盖在地图之上 */
-  top: 0; left: 0; right: 0;
+  /* 固定在顶部，覆盖在地图之上 */
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between; /* 两端对齐：nav 在左，tools 在右 */
+  /* 两端对齐：nav 在左，tools 在右 */
+  justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  min-height: 48px; /* 提供充足高度，避免标题发光被裁切。但不代表实际高度 */
+  /* 提供充足高度，避免标题发光被裁切。但不代表实际高度 */
+  min-height: 48px;
   color: var(--ui-text);
   /* border-bottom: 1px solid var(--ui-border); */
   /* 更明显的毛玻璃：增加模糊半径并确保背景半透明 */
-  background-color: rgba(255, 255, 255, 0.08); /* 回退色，保证有 alpha */
-  background-color: color-mix(in srgb, var(--ui-bg) 20%, transparent); /* 支持时使用变量混合 */
+  /* 回退色，保证有 alpha */
+  /* background-color: rgba(255, 255, 255, 0.08); */
+  /* 支持时使用变量混合 */
+  /* background-color: color-mix(in srgb, var(--ui-bg) 20%, transparent); */
   /* ↓↓↓ 就是这两行的blur控制模糊效果 ↓↓↓ */
-  backdrop-filter: blur(1px) saturate(120%);
-  -webkit-backdrop-filter: blur(1px) saturate(120%);
+  /* backdrop-filter: blur(1px) saturate(120%); */
+  /* -webkit-backdrop-filter: blur(px) saturate(120%); */
   /* ↑↑↑ 就是这两行的blur控制模糊效果 ↑↑↑ */
   z-index: 20;
 }
@@ -306,7 +313,7 @@ const handleScan = async () => {
   cursor: pointer;
   /* 核心：弹性过渡效果 */
   transition:
-    transform 0.7s cubic-bezier(0.175, 0.885, 0.32, 1.275),
+    transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275),
     background-color 0.2s ease,
     border-color 0.2s ease;
   /* 初始弹出动画（错列延迟） */
