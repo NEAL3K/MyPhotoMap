@@ -30,16 +30,16 @@ async function* walk(dir: string): AsyncGenerator<string> {
   }
 }
 
-export type ScanResult = { added: number; updated: number; skipped: number; errors: number; cleaned: number }
+export type ScanResult = { added: number; updated: number; skippedFiles: number; existingPhotos: number; errors: number; cleaned: number }
 
 export async function scanOnce(folderPath?: string): Promise<ScanResult> {
-  let added = 0, updated = 0, skipped = 0, errors = 0, cleaned = 0
+  let added = 0, updated = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
   const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
 
   for await (const file of walk(base)) {
     // 使用完整絕對路徑作為唯一標識，支持多磁盤
     const absPath = normalizeKey(file)
-    if (!IMAGE.ALLOWED_EXT.test(absPath)) { skipped++; continue }
+    if (!IMAGE.ALLOWED_EXT.test(absPath)) { skippedFiles++; continue }
     try {
       // 先讀取 stat，便於與資料庫比對，避免不必要處理
       const stat = await fsp.stat(file)
@@ -59,7 +59,7 @@ export async function scanOnce(folderPath?: string): Promise<ScanResult> {
       const existingThumbName = existing?.thumbnailKey || expectedThumbName
       const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
       if (existing && sameMeta && hasThumb) {
-        skipped++
+        existingPhotos++
         continue
       }
 
@@ -190,5 +190,5 @@ export async function scanOnce(folderPath?: string): Promise<ScanResult> {
     // ignore cleanup failures
   }
 
-  return { added, updated, skipped, errors, cleaned }
+  return { added, updated, skippedFiles, existingPhotos, errors, cleaned }
 }

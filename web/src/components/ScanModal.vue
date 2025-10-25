@@ -99,8 +99,12 @@
                   <div class="stat-value">{{ result.updated }}</div>
                 </div>
                 <div class="stat-item">
+                  <div class="stat-label">已存在照片</div>
+                  <div class="stat-value existing">{{ result.existingPhotos }}</div>
+                </div>
+                <div class="stat-item">
                   <div class="stat-label">跳过文件</div>
-                  <div class="stat-value">{{ result.skipped }}</div>
+                  <div class="stat-value skipped">{{ result.skippedFiles }}</div>
                 </div>
                 <div class="stat-item" v-if="result.errors > 0">
                   <div class="stat-label">错误文件</div>
@@ -148,7 +152,8 @@ const containerRef = ref<HTMLDivElement>()
 const result = ref({
   added: 0,
   updated: 0,
-  skipped: 0,
+  skippedFiles: 0,
+  existingPhotos: 0,
   errors: 0,
   cleaned: 0
 })
@@ -199,7 +204,8 @@ const handleStartScan = async () => {
     result.value = {
       added: data.result?.added || 0,
       updated: data.result?.updated || 0,
-      skipped: data.result?.skipped || 0,
+      skippedFiles: data.result?.skippedFiles || 0,
+      existingPhotos: data.result?.existingPhotos || 0,
       errors: data.result?.errors || 0,
       cleaned: data.result?.cleaned || 0
     }
@@ -207,9 +213,9 @@ const handleStartScan = async () => {
     step.value = 'result'
 
     // 3秒后自动刷新
-    setTimeout(() => {
-      handleReload()
-    }, 3000)
+    // setTimeout(() => {
+    //   handleReload()
+    // }, 3000)
 
   } catch (error: any) {
     console.error('扫描错误:', error)
@@ -616,6 +622,14 @@ const enter = (el: Element, done: () => void) => {
   color: #4ade80;
   font-size: 28px;
   font-weight: 700;
+}
+
+.stat-value.existing {
+  color: #60a5fa;
+}
+
+.stat-value.skipped {
+  color: #9ca3af;
 }
 
 .stat-value.error {
