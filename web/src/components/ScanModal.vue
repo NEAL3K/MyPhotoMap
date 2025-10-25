@@ -87,7 +87,7 @@
 
             <!-- 结果显示阶段 -->
             <div v-else-if="step === 'result'" key="result" class="modal-content">
-              <h2 class="modal-title">✅ 扫描完成！</h2>
+              <h2 class="modal-title">扫描完成！</h2>
 
               <div class="result-stats">
                 <div class="stat-item">
@@ -116,11 +116,11 @@
                 </div>
               </div>
 
-              <p class="reload-hint">页面即将刷新以显示新照片...</p>
+              <!-- <p class="reload-hint">页面即将刷新以显示新照片...</p> -->
 
               <div class="modal-actions">
                 <button class="modal-btn modal-btn-secondary" @click="handleReload">
-                  立即刷新
+                  确定
                 </button>
               </div>
             </div>
@@ -593,23 +593,26 @@ const enter = (el: Element, done: () => void) => {
 
 /* 结果统计 */
 .result-stats {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   margin-bottom: 24px;
-}
-
-/* 当有4个项目时，使用2x2布局 */
-.result-stats:has(.stat-item:nth-child(4):last-child) {
-  grid-template-columns: repeat(2, 1fr);
+  justify-content: center;
 }
 
 .stat-item {
+  flex: 0 0 calc(33.333% - 11px); /* 3列布局，减去gap的影响 */
   background: rgba(0, 0, 0, 0.2);
   border-radius: 8px;
   padding: 16px;
   text-align: center;
   border: 1px solid rgba(255, 255, 255, 0.1);
+  min-width: 120px;
+}
+
+/* 当有4个项目时，使用2x2布局 */
+.result-stats:has(.stat-item:nth-child(4):last-child) .stat-item {
+  flex: 0 0 calc(50% - 8px);
 }
 
 .stat-label {
