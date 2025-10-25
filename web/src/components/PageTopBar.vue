@@ -7,20 +7,25 @@
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
-      <button class="btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="handleScan" :disabled="scanning">
-        {{ scanning ? '扫描中...' : '扫描' }}
+      <button class="btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showScanModal = true">
+        扫描
       </button>
-      <select class="select" :class="{ 'select--day': modelMapTheme === 'day' }" v-model="modelLang">
-        <option value="zh">中文</option>
-        <option value="en">English</option>
-      </select>
+      <button class="btn lang-btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="toggleLang">
+        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+        <span class="lang-separator">/</span>
+        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+      </button>
     </div>
   </header>
+
+  <!-- 扫描模态框 -->
+  <ScanModal v-model:show="showScanModal" @scan-complete="handleScanComplete" />
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
+import ScanModal from './ScanModal.vue'
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
@@ -34,64 +39,14 @@ const emit = defineEmits<{
 const modelMapTheme = computed({ get: () => props.mapTheme, set: v => emit('update:mapTheme', v) })
 const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang', v) })
 
-const scanning = ref(false)
+const showScanModal = ref(false)
 
-const handleScan = async () => {
-  if (scanning.value) return
+const toggleLang = () => {
+  modelLang.value = modelLang.value === 'zh' ? 'en' : 'zh'
+}
 
-  try {
-    // 让用户手动输入绝对路径
-    const folderPath = prompt(
-      '请输入要扫描的文件夹完整路径：\n\n支持的路径示例：\n• C:\\Users\\YourName\\Pictures\n• D:\\Photos\\2023\n• E:\\Backup\\Family\n\n可以扫描任意磁盘上的文件夹',
-      'C:\\Users\\YourName\\Pictures'
-    )
-
-    if (!folderPath || folderPath.trim() === '') {
-      return // 用户取消了输入
-    }
-
-    const trimmedPath = folderPath.trim()
-
-    if (!confirm(`确定要扫描文件夹 "${trimmedPath}" 吗？\n\n这将：\n• 读取其中的图片文件\n• 提取EXIF信息和地理位置\n• 生成缩略图\n• 保存到数据库（不复制原图）`)) {
-      return
-    }
-
-    scanning.value = true
-
-    // 调用扫描API，传递完整路径
-    const response = await fetch('/api/scan', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        folderPath: trimmedPath
-      })
-    })
-
-    if (!response.ok) {
-      const errorText = await response.text()
-      throw new Error(errorText || '扫描失败')
-    }
-
-    const result = await response.json()
-    console.log('扫描结果:', result)
-
-    // 显示扫描结果（若发生清理失效图片则提示）
-    const cleaned = Number(result?.result?.cleaned || 0)
-    const cleanedLine = cleaned > 0 ? `\n• 清理: ${cleaned} 张失效图片` : ''
-    const scanMessage = `✅ 扫描完成！\n\n📊 统计结果：\n• 新增: ${result.result.added} 张照片\n• 更新: ${result.result.updated} 张照片\n• 跳过: ${result.result.skipped} 张文件\n• 错误: ${result.result.errors} 个文件${cleanedLine}\n\n🔄 页面即将刷新以显示新照片...`
-    alert(scanMessage)
-
-    // 扫描完成后自动刷新页面
-    window.location.reload()
-
-  } catch (error: any) {
-    console.error('扫描错误:', error)
-    alert('扫描失败: ' + (error.message || error))
-  } finally {
-    scanning.value = false
-  }
+const handleScanComplete = () => {
+  console.log('扫描完成')
 }
 
 </script>
@@ -298,14 +253,13 @@ const handleScan = async () => {
   margin-left: 0;
 }
 
-/* --- 合并按钮和下拉框的通用样式 --- */
-.btn,
-.select {
+/* --- 按钮通用样式 --- */
+.btn {
   border: 1px solid var(--ui-border);
   padding: 6px 10px;
   border-radius: 6px;
   background: var(--ui-bg-elevated);
-  color: var(--ui-text);  
+  color: var(--ui-text);
   /* 与标题一致的楷体，并放大字号以提升可读性 */
   font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
                'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
@@ -319,35 +273,52 @@ const handleScan = async () => {
   /* 初始弹出动画（错列延迟） */
   /*只能用backwards（原因未知）。用both会导致hover里的变换无效。用forwards和none会导致cubic-bezier失效 */
   animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) backwards;
-  /* animation-delay: 0.1s; 比按钮晚 0.1s，形成错列效果 */
 }
 
-/* 错列效果 */
-.btn {
-  animation-delay: 0.0s;
+/* 错列效果 - 扫描按钮和语言按钮分别延迟 */
+.btn:not(.lang-btn) {
+  animation-delay: 0.2s;
 }
-.select {
-  animation-delay: 0.1s;
+.lang-btn {
+  animation-delay: 0.3s;
 }
 
-/* --- 合并hover时弹出动画 --- */
-.btn:hover:not(:disabled),
-.select:hover {
+/* --- hover时弹出动画 --- */
+.btn:hover:not(:disabled) {
   background: rgba(0, 0, 0, 0);
-  transform: scale(1.1);
+  transform: scale(1.05);
 }
 
-/* 合并点击时缩小的效果 */
-.select:active,
+/* 点击时缩小的效果 */
 .btn:active:not(:disabled) {
   transform: scale(0.95);
   /* 为了让点击反馈更迅速，可以单独为 active 状态设置一个更快的过渡 */
   /* transition-duration: 0.5s; */
 }
 
-/* 合并日间模式样式 */
-.btn.btn--day,
-.select.select--day {
+/* 语言按钮内部元素样式 */
+.lang-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lang-separator {
+  opacity: 0.5;
+}
+
+.lang-active {
+  opacity: 1;
+  transition: opacity 0.3s ease;
+}
+
+.lang-inactive {
+  opacity: 0.3;
+  transition: opacity 0.3s ease;
+}
+
+/* 日间模式样式 */
+.btn.btn--day {
   /* 日间模式下使用浅色方案 */
   /* 按钮背景颜色 */
   background: rgba(255, 255, 255, 0.9); /* 淡淡的灰白色 */
@@ -357,8 +328,7 @@ const handleScan = async () => {
   border-color: rgba(255, 255, 255, 0.9);
 }
 
-.btn.btn--day:hover:not(:disabled),
-.select.select--day:hover {
+.btn.btn--day:hover:not(:disabled) {
   /* 不透明，完全发光 */
   background: rgb(255, 255, 255);
 
