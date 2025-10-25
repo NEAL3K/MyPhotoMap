@@ -11,7 +11,6 @@
             @before-leave="beforeLeave"
             @before-enter="beforeEnter"
             @enter="enter"
-            @after-enter="afterEnter"
           >
             <!-- 输入路径阶段 -->
             <div v-if="step === 'input'" key="input" class="modal-content">
@@ -269,88 +268,129 @@ onUnmounted(() => {
   window.removeEventListener('keyup', handleGlobalKeyup)
 })
 
+// 模态框容器的最小高度，与CSS中的 .modal-container 保持一致
+const MIN_MODAL_CONTAINER_HEIGHT = 400; 
+
 // 过渡钩子：在旧内容离开前，锁定容器尺寸
 const beforeLeave = () => {
-  const container = containerRef.value
-  if (!container) return
+  const container = containerRef.value;
+  if (!container) return;
 
-  // 锁定当前高度和宽度，防止内容消失时容器收缩
-  const currentHeight = container.offsetHeight
-  const currentWidth = container.offsetWidth
-  container.style.height = currentHeight + 'px'
-  container.style.width = currentWidth + 'px'
-}
+  const currentHeight = container.offsetHeight;
+  const currentWidth = container.offsetWidth; // 捕获当前渲染的宽度
+
+  container.style.height = currentHeight + 'px';
+  container.style.width = currentWidth + 'px'; // 锁定宽度
+  container.style.overflow = 'hidden'; // 确保在过渡期间内容不会溢出
+};
 
 // 过渡钩子：在新内容进入前，保持容器尺寸锁定
 const beforeEnter = () => {
-  const container = containerRef.value
-  if (!container) return
+  const container = containerRef.value;
+  if (!container) return;
 
-  // 容器尺寸已在 beforeLeave 中锁定，这里不需要额外操作
-  // 如果没有 beforeLeave（首次打开），则锁定当前尺寸
-  if (!container.style.height) {
-    const currentHeight = container.offsetHeight
-    const currentWidth = container.offsetWidth
-    container.style.height = currentHeight + 'px'
-    container.style.width = currentWidth + 'px'
+  // 确保在进入前，如果还没锁定尺寸，则锁定
+  // 这对于模态框首次打开时很重要，因为此时没有 beforeLeave 锁定尺寸
+  if (!container.style.height || !container.style.width) {
+    const currentHeight = container.offsetHeight;
+    const currentWidth = container.offsetWidth;
+    container.style.height = currentHeight + 'px';
+    container.style.width = currentWidth + 'px';
   }
-}
+  container.style.overflow = 'hidden'; // 确保在过渡期间内容不会溢出
+};
 
 // 过渡钩子：新内容进入时，平滑过渡到新尺寸
 const enter = (el: Element, done: () => void) => {
-  const container = containerRef.value
+  const container = containerRef.value;
   if (!container) {
-    done()
-    return
+    done();
+    return;
   }
 
-  // 获取当前尺寸
-  const currentHeight = container.offsetHeight
-  const currentWidth = container.offsetWidth
+  // 1. 获取容器的当前（已锁定）高度
+  const currentHeight = container.offsetHeight;
 
-  // 获取新内容的高度和宽度
-  const newHeight = el.scrollHeight
-  const newWidth = el.scrollWidth
+  // --- 确保 el 在测量时处于“自然”状态，不受自身 step-fade 动画影响 ---
+  const elHtml = el as HTMLElement;
+  const originalElTransition = elHtml.style.transition;
+  const originalElTransform = elHtml.style.transform;
+  const originalElOpacity = elHtml.style.opacity;
 
-  // 计算变化幅度
-  const heightDiff = Math.abs(newHeight - currentHeight)
-  const widthDiff = Math.abs(newWidth - currentWidth)
-  const maxDiff = Math.max(heightDiff, widthDiff)
+  // 临时移除el自身的动画样式，强制浏览器以其最终布局状态进行测量
+  elHtml.style.transition = 'none';
+  elHtml.style.transform = 'none';
+  elHtml.style.opacity = '1';
+  // 强制重绘el，确保样式更新生效，以便获取准确的 scrollHeight
+  elHtml.offsetHeight;
 
-  // 根据变化幅度动态计算动画时长
-  // 公式：基础时长 + (变化幅度 / 每毫秒像素速度)
-  // 速度：1px/ms，即 1000px 需要 1000ms = 1s
-  const baseTime = 200 // 最小时长 200ms
-  const speed = 0.2 // 每毫秒变化的像素数（越大越快）
-  const duration = Math.min(
-    Math.max(baseTime, maxDiff / speed), // 根据变化幅度计算
-    2000 // 最大时长 600ms
-  )
+  // 2. 测量新内容的自然尺寸
+  let newHeight = elHtml.scrollHeight;
 
-  // 强制重绘
-  container.offsetHeight
+  // 3. 恢复el的原始样式，让Vue的step-fade动画接管
+  // 注意：这里恢复样式后，el会开始自身的 step-fade 动画
+  elHtml.style.transition = originalElTransition;
+  elHtml.style.transform = originalElTransform;
+  elHtml.style.opacity = originalElOpacity;
+  // --- el测量结束 ---
 
-  // 添加过渡效果（使用动态计算的时长）
-  const durationInSeconds = (duration / 1000).toFixed(2)
-  container.style.transition = `height ${durationInSeconds}s cubic-bezier(0.22,0.8,0.56,1), width ${durationInSeconds}s cubic-bezier(0.22,0.8,0.56,1)`
-  container.style.height = newHeight + 'px'
-  container.style.width = newWidth + 'px'
+  // 4. 保证不要小于容器的 min-height，避免最后一帧被回弹
+  // 这里的 minH 直接使用常量，确保和CSS一致
+  if (newHeight < MIN_MODAL_CONTAINER_HEIGHT) {
+    newHeight = MIN_MODAL_CONTAINER_HEIGHT;
+  }
 
-  // 等待过渡完成
+  // 5. 计算变化幅度
+  const heightDiff = Math.abs(newHeight - currentHeight);
+
+  // 6. 根据变化幅度动态计算动画时长
+  const baseTime = 200; // 最小时长 200ms
+  const speed = 0.2; // 每毫秒变化的像素数（越大越快）
+  // 调整最大时长，600ms 通常更适合这类 UI 动画
+  const duration = Math.min(Math.max(baseTime, heightDiff / speed), 600); 
+
+  // 7. 强制重绘容器，确保样式更新生效（在应用新高度和过渡之前）
+  container.offsetHeight;
+
+  // 8. 添加过渡效果和目标尺寸
+  const durationInSeconds = (duration / 1000).toFixed(2);
+  container.style.transition = `height ${durationInSeconds}s cubic-bezier(0.22,0.8,0.56,1)`;
+  container.style.height = newHeight + 'px';
+
+  // 9. 等待过渡完成（监听容器的 height 过渡）
+  let called = false;
+  const onEnd = (e: TransitionEvent) => {
+    // 确保事件来源于当前容器，并且是height属性的过渡完成
+    if (e.target !== container || e.propertyName !== 'height') return;
+    
+    container.removeEventListener('transitionend', onEnd);
+    if (!called) {
+      called = true;
+      // 清理所有 inline 样式，包括之前锁定的宽度和overflow
+      container.style.height = '';
+      container.style.width = ''; // <--- 关键：清理宽度！
+      container.style.transition = '';
+      container.style.overflow = ''; // <--- 清理 overflow
+      done();
+    }
+  };
+  container.addEventListener('transitionend', onEnd);
+
+  // 10. 兜底：若未触发 transitionend，超时后清理（确保 done() 被调用）
   setTimeout(() => {
-    done()
-  }, duration)
-}
+    if (called) return;
+    container.removeEventListener('transitionend', onEnd);
+    called = true;
+    // 确保清理所有样式
+    container.style.height = '';
+    container.style.width = ''; // <--- 关键：清理宽度！
+    container.style.transition = '';
+    container.style.overflow = ''; // <--- 清理 overflow
+    done();
+  }, duration + 100); // 增加缓冲时间，确保 transitionend 有足够时间触发
+};
 
-// 过渡钩子：过渡完成后，移除固定尺寸
-const afterEnter = () => {
-  const container = containerRef.value
-  if (!container) return
-
-  container.style.height = ''
-  container.style.width = ''
-  container.style.transition = ''
-}
+// afterEnter 不再需要，改为在 transitionend 中清理
 </script>
 
 <style scoped>
@@ -387,7 +427,7 @@ const afterEnter = () => {
   border: 1px solid rgba(255, 255, 255, 0.2);
   font-family: var(--font-kaiti);
   /* animation: modalSlideIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); */
-  /* overflow: hidden; */
+  overflow: hidden;
 }
 
 @keyframes modalSlideIn {
@@ -405,6 +445,7 @@ const afterEnter = () => {
   width: 100%;
   padding: 40px 32px;
   color: #fff;
+  box-sizing: border-box;
 }
 
 .modal-title {
@@ -547,9 +588,14 @@ const afterEnter = () => {
 /* 结果统计 */
 .result-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
   margin-bottom: 24px;
+}
+
+/* 当有4个项目时，使用2x2布局 */
+.result-stats:has(.stat-item:nth-child(4):last-child) {
+  grid-template-columns: repeat(2, 1fr);
 }
 
 .stat-item {
@@ -562,7 +608,7 @@ const afterEnter = () => {
 
 .stat-label {
   color: rgba(255, 255, 255, 0.7);
-  font-size: 12px;
+  font-size: 16px;
   margin-bottom: 8px;
 }
 
@@ -582,8 +628,8 @@ const afterEnter = () => {
 
 .reload-hint {
   text-align: center;
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 14px;
   margin-bottom: 24px;
 }
 
