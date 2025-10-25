@@ -205,17 +205,17 @@ watch(() => props.show, (newShow) => {
     errorContentHeight.value = 0
 
     // 重置容器样式
-    // nextTick(() => {
-    //   const container = containerRef.value
-    //   if (container) {
-    //     container.style.height = ''
-    //     container.style.width = ''
-    //     container.style.transition = ''
-    //     container.style.overflow = ''
-    //   }
-    //   inputRef.value?.focus()
-    //   inputRef.value?.select()
-    // })
+    nextTick(() => {
+      const container = containerRef.value
+      if (container) {
+        container.style.height = ''
+        container.style.width = ''
+        container.style.transition = ''
+        container.style.overflow = ''
+      }
+      inputRef.value?.focus()
+      inputRef.value?.select()
+    })
   }
 })
 
@@ -443,6 +443,7 @@ const handleStartScan = async () => {
         // 延迟一点显示结果，让用户看到 100%
         setTimeout(() => {
           step.value = 'result'
+          console.log('[Scan] Scan completed:', result.value)
           cleanupProgress()
         }, 500)
       } else if (progressData.stage === 'error') {

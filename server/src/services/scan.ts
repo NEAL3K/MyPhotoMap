@@ -90,7 +90,21 @@ export async function scanOnce(
     processedFiles++
     // 使用完整絕對路徑作為唯一標識，支持多磁盤
     const absPath = normalizeKey(file)
-    if (!IMAGE.ALLOWED_EXT.test(absPath)) { skippedFiles++; continue }
+    if (!IMAGE.ALLOWED_EXT.test(absPath)) {
+      skippedFiles++
+
+      // 报告进度（即使跳过也要报告）
+      if (progressCallback) {
+        progressCallback({
+          processed: processedFiles,
+          total: totalFiles,
+          currentFile: path.basename(file),
+          stage: 'scanning'
+        })
+      }
+
+      continue
+    }
     try {
       // 先讀取 stat，便於與資料庫比對，避免不必要處理
       const stat = await fsp.stat(file)
@@ -111,6 +125,17 @@ export async function scanOnce(
       const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
       if (existing && sameMeta && hasThumb) {
         existingPhotos++
+
+        // 报告进度（即使跳过也要报告）
+        if (progressCallback) {
+          progressCallback({
+            processed: processedFiles,
+            total: totalFiles,
+            currentFile: path.basename(file),
+            stage: 'scanning'
+          })
+        }
+
         continue
       }
 
@@ -203,9 +228,21 @@ export async function scanOnce(
     } catch (e) {
       errors++
       console.error('Scan error for', file, e)
+
+      // 即使出错也要报告进度
+      if (progressCallback) {
+        progressCallback({
+          processed: processedFiles,
+          total: totalFiles,
+          currentFile: path.basename(file),
+          stage: 'scanning'
+        })
+      }
+
+      continue
     }
 
-    // 报告进度
+    // 报告进度（成功处理的文件）
     if (progressCallback) {
       progressCallback({
         processed: processedFiles,
@@ -217,12 +254,20 @@ export async function scanOnce(
   }
 
   // Cleanup for deleted files within the scanned folder only (no global cleanup)
+  console.log('[Scan] Step 3: Cleanup - checking for deleted files...')
   try {
     const db = getDB()
-    const rows = db.prepare('SELECT id, storageKey, thumbnailKey FROM photos').all() as any[]
     // Normalize scanned base to forward slashes for prefix checks
     const baseAbs = path.resolve(base)
     const baseNorm = normalizeKey(baseAbs)
+
+    // 优化：使用 LIKE 查询，只获取当前文件夹下的记录
+    // 注意：需要转义 LIKE 通配符 (%, _)
+    const likePattern = baseNorm.replace(/%/g, '\\%').replace(/_/g, '\\_') + '%'
+    const rows = db.prepare('SELECT id, storageKey, thumbnailKey FROM photos WHERE storageKey LIKE ?').all(likePattern) as any[]
+
+    console.log(`[Scan] Cleanup: Found ${rows.length} records to check`)
+
     for (const r of rows) {
       const rawKey: string = r.storageKey
       // Resolve to absolute path; tolerate old records that may be relative
@@ -230,7 +275,7 @@ export async function scanOnce(
       if (!path.isAbsolute(absKey)) {
         absKey = normalizeKey(path.resolve(baseAbs, absKey))
       }
-      // Only clean records that are under the scanned base
+      // Double-check the prefix (LIKE might match more than we want)
       if (!absKey.startsWith(baseNorm)) continue
       // Check existence using the absolute key directly (no PHOTOS_BASE_PATH dependency)
       const fsPath = path.normalize(absKey)
@@ -247,9 +292,13 @@ export async function scanOnce(
         }
       }
     }
+    console.log(`[Scan] Cleanup completed: ${cleaned} files cleaned`)
   } catch (e) {
+    console.error('[Scan] Cleanup error:', e)
     // ignore cleanup failures
   }
+
+  console.log('[Scan] All steps completed')
 
   // 报告完成
   if (progressCallback) {

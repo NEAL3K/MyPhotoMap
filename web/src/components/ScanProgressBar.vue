@@ -1,26 +1,86 @@
 <template>
   <div class="progress-container">
-    <!-- 百分比显示（从模糊到清晰） -->
-    <div
-      class="progress-percentage"
-      :style="{
-        filter: `blur(${blurAmount}px)`,
-        opacity: opacityAmount
-      }"
-    >
-      {{ Math.round(displayProgress * 100) }}%
-    </div>
+    <!-- 环形进度条 -->
+    <div class="circular-progress">
+      <!-- SVG 圆环 -->
+      <svg class="progress-ring" :width="size" :height="size">
+        <!-- 背景圆环 -->
+        <circle
+          class="progress-ring-bg"
+          :cx="center"
+          :cy="center"
+          :r="radius"
+          fill="none"
+          :stroke-width="strokeWidth"
+        />
 
-    <!-- 进度条轨道 -->
-    <div class="progress-track">
-      <!-- 进度条填充（水流动画） -->
+        <!-- 进度圆环（带渐变） -->
+        <defs>
+          <linearGradient id="progressGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#3b82f6" />
+            <stop offset="50%" stop-color="#06b6d4" />
+            <stop offset="100%" stop-color="#3b82f6" />
+          </linearGradient>
+
+          <!-- 水流动画渐变 -->
+          <linearGradient id="flowGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="rgba(255, 255, 255, 0)" />
+            <stop offset="40%" stop-color="rgba(255, 255, 255, 0)" />
+            <stop offset="50%" stop-color="rgba(255, 255, 255, 0.3)" />
+            <stop offset="60%" stop-color="rgba(255, 255, 255, 0)" />
+            <stop offset="100%" stop-color="rgba(255, 255, 255, 0)" />
+            <animate
+              attributeName="x1"
+              values="-100%;200%"
+              dur="2s"
+              repeatCount="indefinite"
+            />
+            <animate
+              attributeName="x2"
+              values="0%;300%"
+              dur="2s"
+              repeatCount="indefinite"
+            />
+          </linearGradient>
+        </defs>
+
+        <!-- 主进度圆环 -->
+        <circle
+          class="progress-ring-circle"
+          :cx="center"
+          :cy="center"
+          :r="radius"
+          fill="none"
+          stroke="url(#progressGradient)"
+          :stroke-width="strokeWidth"
+          :stroke-dasharray="circumference"
+          :stroke-dashoffset="strokeDashoffset"
+        />
+
+        <!-- 水流效果层 -->
+        <circle
+          class="progress-ring-flow"
+          :cx="center"
+          :cy="center"
+          :r="radius"
+          fill="none"
+          stroke="url(#flowGradient)"
+          :stroke-width="strokeWidth"
+          :stroke-dasharray="circumference"
+          :stroke-dashoffset="strokeDashoffset"
+        />
+      </svg>
+
+      <!-- 中心百分比显示（从模糊到清晰） -->
       <div
-        class="progress-fill"
-        :style="{ width: `${displayProgress * 100}%` }"
+        class="progress-percentage"
+        :style="{
+          filter: `blur(${blurAmount}px)`,
+          opacity: opacityAmount
+        }"
       >
-        <!-- 多层水流效果 -->
-        <div class="flow-layer flow-layer-1"></div>
-        <div class="flow-layer flow-layer-2"></div>
+        <div class="percentage-value">{{ Math.round(displayProgress * 100) }}</div>
+        <div class="percentage-symbol">%</div>
       </div>
     </div>
 
@@ -39,16 +99,34 @@ const props = defineProps<{
   currentFile?: string     // 当前处理的文件名
 }>()
 
+// 环形进度条尺寸配置
+const size = 200              // SVG 画布大小
+const strokeWidth = 12        // 圆环线条宽度
+const radius = (size - strokeWidth) / 2  // 圆环半径
+const center = size / 2       // 圆心坐标
+
+// 计算圆周长
+const circumference = computed(() => {
+  return 2 * Math.PI * radius
+})
+
+// 计算 stroke-dashoffset（控制进度显示）
+// 从 12 点钟位置开始（-90度），顺时针增长
+const strokeDashoffset = computed(() => {
+  const progress = props.displayProgress
+  return circumference.value * (1 - progress)
+})
+
 // 计算模糊度：进度越高，模糊度越低
-// 0% -> 8px blur, 100% -> 0px blur
+// 0% -> 6px blur, 100% -> 0px blur
 const blurAmount = computed(() => {
-  return Math.max(0, 4 * (1 - props.displayProgress))
+  return Math.max(0, 1 * (1 - props.displayProgress))
 })
 
 // 计算不透明度：进度越高，越清晰
-// 0% -> 0.4 opacity, 100% -> 1.0 opacity
+// 0% -> 0.5 opacity, 100% -> 1.0 opacity
 const opacityAmount = computed(() => {
-  return 0.6 + 0.4 * props.displayProgress
+  return 0.5 + 0.5 * props.displayProgress
 })
 </script>
 
@@ -58,121 +136,69 @@ const opacityAmount = computed(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
 }
 
-/* 百分比文字 */
+/* 环形进度条容器 */
+.circular-progress {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* SVG 圆环 */
+.progress-ring {
+  transform: rotate(-90deg); /* 从12点钟位置开始 */
+  filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.5));
+}
+
+/* 背景圆环 */
+.progress-ring-bg {
+  stroke: rgba(0, 0, 0, 0.3);
+  stroke-linecap: round;
+}
+
+/* 主进度圆环 */
+.progress-ring-circle {
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.05s ease-out;
+  filter: drop-shadow(0 0 8px rgba(6, 182, 212, 0.6));
+}
+
+/* 水流效果圆环 */
+.progress-ring-flow {
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.05s ease-out;
+  opacity: 0.8;
+}
+
+/* 中心百分比显示 */
 .progress-percentage {
-  font-size: 48px;
-  font-weight: 700;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
   color: #fff;
   text-shadow: 0 0 20px rgba(59, 130, 246, 0.5);
   transition: filter 0.3s ease, opacity 0.3s ease;
   font-variant-numeric: tabular-nums; /* 等宽数字，防止跳动 */
 }
 
-/* 进度条轨道 */
-.progress-track {
-  width: 100%;
-  height: 10px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 10px;
-  overflow: hidden;
-  position: relative;
-  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+.percentage-value {
+  font-size: 48px;
+  font-weight: 700;
+  line-height: 1;
 }
 
-/* 进度条填充 */
-.progress-fill {
-  height: 100%;
-  background: linear-gradient(
-    90deg,
-    #3b82f6 0%,      /* 蓝色 */
-    #06b6d4 50%,     /* 青色 */
-    #3b82f6 100%     /* 蓝色 */
-  );
-  background-size: 200% 100%;
-  border-radius: 10px;
-  position: relative;
-  transition: width 0.05s ease-out; /* 使用缓动函数，减少突变 */
-  animation: flow 3s linear infinite; /* 水流基础动画 */
-  box-shadow:
-    0 0 10px rgba(59, 130, 246, 0.5),
-    0 0 20px rgba(6, 182, 212, 0.3);
-  overflow: hidden; /* 关键：裁剪溢出的波纹 */
-}
-
-/* 水流动画：背景渐变移动 */
-@keyframes flow {
-  0% {
-    background-position: 0% 0%;
-  }
-  100% {
-    background-position: 200% 0%;
-  }
-}
-
-/* 水流效果层 - 第一层（快速波纹） */
-.flow-layer-1 {
-  position: absolute;
-  top: 0;
-  left: -100%;  /* 从左侧外部开始 */
-  width: 200%;  /* 固定宽度，不受父容器影响 */
-  height: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    transparent 40%,
-    rgba(255, 255, 255, 0.2) 50%,
-    transparent 60%,
-    transparent 100%
-  );
-  animation: wave-fast 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-  pointer-events: none; /* 不影响鼠标事件 */
-}
-
-@keyframes wave-fast {
-  0% {
-    transform: translateX(0%);
-    opacity: 0.6;
-  }
-  100% {
-    transform: translateX(100%);
-    opacity: 0.6;
-  }
-}
-
-/* 水流效果层 - 第二层（慢速波纹） */
-.flow-layer-2 {
-  position: absolute;
-  top: 0;
-  left: -100%;  /* 从左侧外部开始 */
-  width: 200%;  /* 固定宽度，不受父容器影响 */
-  height: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    transparent 35%,
-    rgba(255, 255, 255, 0.15) 45%,
-    rgba(255, 255, 255, 0.15) 55%,
-    transparent 65%,
-    transparent 100%
-  );
-  animation: wave-slow 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-  animation-delay: 0.8s;
-  pointer-events: none; /* 不影响鼠标事件 */
-}
-
-@keyframes wave-slow {
-  0% {
-    transform: translateX(0%);
-    opacity: 0.5;
-  }
-  100% {
-    transform: translateX(100%);
-    opacity: 0.5;
-  }
+.percentage-symbol {
+  font-size: 24px;
+  font-weight: 600;
+  margin-left: 2px;
+  opacity: 0.8;
 }
 
 /* 当前文件名显示 */
@@ -188,21 +214,4 @@ const opacityAmount = computed(() => {
   padding: 0 20px;
 }
 
-/* 完成时的闪烁效果 */
-.progress-fill[style*="100%"] {
-  animation: flow 3s linear infinite, complete-flash 0.5s ease-in-out;
-}
-
-@keyframes complete-flash {
-  0%, 100% {
-    box-shadow:
-      0 0 10px rgba(59, 130, 246, 0.5),
-      0 0 20px rgba(6, 182, 212, 0.3);
-  }
-  50% {
-    box-shadow:
-      0 0 20px rgba(34, 197, 94, 0.8),
-      0 0 40px rgba(34, 197, 94, 0.6);
-  }
-}
 </style>
