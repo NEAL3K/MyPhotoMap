@@ -130,8 +130,7 @@ const handleScanComplete = () => {
   font-weight: 800;
   letter-spacing: .5px;
   /* 优先使用本机已安装的方正新楷体_GBK，其次常见楷体作为后备 */
-  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
-               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
+  font-family: var(--font-kaiti);
   line-height: 1.1;
 
   z-index: 1; /* 位于光晕层之上 */
@@ -165,8 +164,7 @@ const handleScanComplete = () => {
   /* 透明度影响易读性 */
   /* opacity: .9; */
 
-  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
-               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
+  font-family: var(--font-kaiti);
   font-size: 20px;
 }
 
@@ -188,8 +186,7 @@ const handleScanComplete = () => {
   text-decoration: none;
   color: rgba(255, 255, 255, 0.7); /* 未选中时稍暗 */
   /* 与标题一致的楷体族 */
-  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
-               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
+  font-family: var(--font-kaiti);
   font-size: 20px;
   padding: 4px 12px; /* 统一水平内边距，避免激活态引发布局位移 */
   transition: color 0.3s ease, text-shadow 0.3s ease;
@@ -261,8 +258,7 @@ const handleScanComplete = () => {
   background: var(--ui-bg-elevated);
   color: var(--ui-text);
   /* 与标题一致的楷体，并放大字号以提升可读性 */
-  font-family: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体',
-               'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', serif;
+  font-family: var(--font-kaiti);
   font-size: 20px;
   cursor: pointer;
   /* 核心：弹性过渡效果 */
