@@ -1,7 +1,70 @@
 import { Router } from 'express'
+import { promises as fsp } from 'node:fs'
+import path from 'node:path'
 import { scanOnce } from '../services/scan'
 
 export const scanRouter = Router()
+
+// 验证路径端点（不执行扫描）
+scanRouter.post('/validate', async (req, res) => {
+  const { folderPath } = req.body || {}
+
+  if (!folderPath || folderPath.trim() === '') {
+    return res.status(400).json({
+      error: '必須提供文件夾路徑',
+      message: '請輸入要掃描的文件夾完整路徑'
+    })
+  }
+
+  try {
+    const trimmedPath = folderPath.trim()
+
+    // 驗證必須是絕對路徑
+    if (!path.isAbsolute(trimmedPath)) {
+      return res.status(400).json({
+        error: '路徑格式錯誤',
+        message: '請提供完整的絕對路徑（例如：C:\\Users\\YourName\\Pictures 或 /Users/yourname/Pictures）'
+      })
+    }
+
+    // 規範化路徑
+    const normalizedPath = path.normalize(trimmedPath)
+
+    try {
+      const stat = await fsp.stat(normalizedPath)
+      if (!stat.isDirectory()) {
+        return res.status(400).json({
+          error: '路徑無效',
+          message: '指定的路徑不是一個文件夾，請提供有效的文件夾路徑'
+        })
+      }
+    } catch (statError: any) {
+      if (statError.code === 'ENOENT') {
+        return res.status(404).json({
+          error: '路徑不存在',
+          message: `找不到指定的文件夾：${normalizedPath}`
+        })
+      } else if (statError.code === 'EACCES') {
+        return res.status(403).json({
+          error: '權限不足',
+          message: `無法訪問文件夾：${normalizedPath}，請檢查文件夾權限`
+        })
+      } else {
+        throw statError
+      }
+    }
+
+    // 驗證通過
+    res.json({ ok: true, message: '路徑驗證成功', path: normalizedPath })
+
+  } catch (error: any) {
+    console.error('路徑驗證失敗:', error)
+    res.status(500).json({
+      error: '驗證失敗',
+      message: error.message || '驗證過程中發生未知錯誤'
+    })
+  }
+})
 
 scanRouter.post('/', async (req, res) => {
   const { folderPath } = req.body || {}
@@ -14,7 +77,54 @@ scanRouter.post('/', async (req, res) => {
     })
   }
 
-  const result = await scanOnce(folderPath)
-  res.json({ ok: true, result })
+  try {
+    const trimmedPath = folderPath.trim()
+
+    // 驗證必須是絕對路徑
+    if (!path.isAbsolute(trimmedPath)) {
+      return res.status(400).json({
+        error: '路徑格式錯誤',
+        message: '请提供完整的绝对路径（例如：C:\\Users\\YourName\\Pictures 或 /Users/yourname/Pictures）'
+      })
+    }
+
+    // 規範化路徑（處理 .. 和 . 等）
+    const normalizedPath = path.normalize(trimmedPath)
+
+    try {
+      const stat = await fsp.stat(normalizedPath)
+      if (!stat.isDirectory()) {
+        return res.status(400).json({
+          error: '路徑無效',
+          message: '指定的路徑不是一個文件夾，請提供有效的文件夾路徑'
+        })
+      }
+    } catch (statError: any) {
+      if (statError.code === 'ENOENT') {
+        return res.status(404).json({
+          error: '路徑不存在',
+          message: `找不到指定的文件夾：${normalizedPath}`
+        })
+      } else if (statError.code === 'EACCES') {
+        return res.status(403).json({
+          error: '權限不足',
+          message: `無法訪問文件夾：${normalizedPath}，請檢查文件夾權限`
+        })
+      } else {
+        throw statError // 重新抛出未知错误
+      }
+    }
+
+    // 執行掃描
+    const result = await scanOnce(normalizedPath)
+    res.json({ ok: true, result })
+
+  } catch (error: any) {
+    console.error('掃描失敗:', error)
+    res.status(500).json({
+      error: '掃描失敗',
+      message: error.message || '掃描過程中發生未知錯誤，請檢查服務器日誌'
+    })
+  }
 })
 

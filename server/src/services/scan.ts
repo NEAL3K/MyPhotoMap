@@ -19,14 +19,26 @@ const safeJoin = (base: string, key: string) => {
 }
 
 async function* walk(dir: string): AsyncGenerator<string> {
-  const entries = await fsp.readdir(dir, { withFileTypes: true })
-  for (const e of entries) {
-    const full = path.join(dir, e.name)
-    if (e.isDirectory()) {
-      yield* walk(full)
-    } else {
-      yield full
+  try {
+    const entries = await fsp.readdir(dir, { withFileTypes: true })
+    for (const e of entries) {
+      const full = path.join(dir, e.name)
+      try {
+        if (e.isDirectory()) {
+          yield* walk(full)
+        } else {
+          yield full
+        }
+      } catch (error: any) {
+        // 跳過無法訪問的子目錄，繼續處理其他文件
+        console.warn(`無法訪問 ${full}:`, error.message)
+        continue
+      }
     }
+  } catch (error: any) {
+    // 如果無法讀取目錄，記錄錯誤但不中斷整個掃描
+    console.error(`無法讀取目錄 ${dir}:`, error.message)
+    // 生成器結束，不會yield任何內容
   }
 }
 
@@ -35,6 +47,21 @@ export type ScanResult = { added: number; updated: number; skippedFiles: number;
 export async function scanOnce(folderPath?: string): Promise<ScanResult> {
   let added = 0, updated = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
   const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
+
+  // 確保基礎路徑存在且可訪問
+  try {
+    const stat = await fsp.stat(base)
+    if (!stat.isDirectory()) {
+      throw new Error(`路徑不是一個目錄: ${base}`)
+    }
+  } catch (error: any) {
+    if (error.code === 'ENOENT') {
+      throw new Error(`路徑不存在: ${base}`)
+    } else if (error.code === 'EACCES') {
+      throw new Error(`無權限訪問路徑: ${base}`)
+    }
+    throw error
+  }
 
   for await (const file of walk(base)) {
     // 使用完整絕對路徑作為唯一標識，支持多磁盤

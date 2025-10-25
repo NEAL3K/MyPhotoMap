@@ -31,8 +31,22 @@
                 v-model="folderPath"
                 type="text"
                 class="path-input"
+                :class="{ 'shake': isShaking, 'error': inputError }"
                 placeholder="C:\Users\YourName\Pictures"
+                @input="clearError"
               />
+
+              <!-- 错误提示（可折叠区域，随底边展开/收起） -->
+              <div
+                ref="errorWrapRef"
+                class="error-collapse"
+                :class="{ expanded: showErrorCollapse }"
+                :style="{ ['--error-height' as any]: errorContentHeight + 'px' }"
+              >
+                <div ref="errorContentRef" class="input-error-message">
+                  {{ inputError }}
+                </div>
+              </div>
 
               <div class="modal-actions">
                 <button
@@ -158,11 +172,37 @@ const result = ref({
   cleaned: 0
 })
 
+// 输入错误状态
+const inputError = ref('')
+const isShaking = ref(false)
+
+// 错误提示折叠控制与测量
+const showErrorCollapse = ref(false)
+const errorContentRef = ref<HTMLDivElement>()
+const errorWrapRef = ref<HTMLDivElement>()
+const errorContentHeight = ref(0)
+
+// 模态框容器的最小高度，与CSS中的 .modal-container 保持一致
+const MIN_MODAL_CONTAINER_HEIGHT = 400; 
+
 // 当模态框显示时聚焦输入框
 watch(() => props.show, (newShow) => {
   if (newShow) {
     step.value = 'input'
+    inputError.value = ''
+    isShaking.value = false
+    showErrorCollapse.value = false
+    errorContentHeight.value = 0
+
+    // 重置容器样式
     nextTick(() => {
+      const container = containerRef.value
+      if (container) {
+        container.style.height = ''
+        container.style.width = ''
+        container.style.transition = ''
+        container.style.overflow = ''
+      }
       inputRef.value?.focus()
       inputRef.value?.select()
     })
@@ -174,9 +214,127 @@ const handleCancel = () => {
   emit('update:show', false)
 }
 
-const handleConfirmPath = () => {
-  if (!folderPath.value.trim()) return
-  step.value = 'confirm'
+// 清除错误提示
+const clearError = () => {
+  // 优先收起折叠区域，动画结束后再清空文本
+  if (showErrorCollapse.value) {
+    const container = containerRef.value
+
+    // 同步收缩容器高度
+    if (container && errorContentHeight.value > 0) {
+      const currentHeight = container.offsetHeight
+      const targetHeight = currentHeight - errorContentHeight.value
+
+      // 确保不小于最小高度
+      const finalHeight = Math.max(targetHeight, MIN_MODAL_CONTAINER_HEIGHT)
+
+      // 添加平滑过渡
+      container.style.transition = 'height 0.35s cubic-bezier(0.22, 0.8, 0.56, 1)'
+      container.style.height = finalHeight + 'px'
+    }
+
+    showErrorCollapse.value = false
+    // 等待折叠动画完成后清空，确保视觉连贯
+    setTimeout(() => {
+      inputError.value = ''
+      errorContentHeight.value = 0
+    }, 300)
+  } else {
+    inputError.value = ''
+  }
+}
+
+// 触发输入框震动
+const triggerShake = () => {
+  isShaking.value = true
+  setTimeout(() => {
+    isShaking.value = false
+  }, 500)
+}
+
+// 显示错误信息
+const showInputError = (message: string) => {
+  inputError.value = message
+  
+  // 先展开，再测量高度，确保底边随内容自然展开
+  nextTick(() => {
+    // 测量目标为 errorWrapRef
+    const wrap = errorWrapRef.value
+    const container = containerRef.value
+
+    if (wrap && container) {
+      let totalErrorAreaHeight = 0
+      // 临时移除过渡来获取最终高度
+      const prevTransition = wrap.style.transition
+      wrap.style.transition = 'none'
+      // 测量 wrap 元素的 scrollHeight
+      totalErrorAreaHeight = wrap.scrollHeight
+      // 强制浏览器重绘，确保获取到的是更新后的高度
+      wrap.offsetHeight 
+      // 恢复过渡
+      wrap.style.transition = prevTransition
+      // 将测量到的完整高度存起来，供 clearError 函数使用
+      errorContentHeight.value = totalErrorAreaHeight
+      // 动态调整容器高度以容纳错误栏
+      if (totalErrorAreaHeight > 0) {
+        const currentHeight = container.offsetHeight
+        const targetHeight = currentHeight + totalErrorAreaHeight
+        // 添加平滑过渡
+        container.style.transition = 'height 0.35s cubic-bezier(0.22, 0.8, 0.56, 1)'
+        container.style.height = targetHeight + 'px'
+      }
+    }
+    showErrorCollapse.value = true
+  })
+  triggerShake()
+}
+
+
+// 验证并确认路径
+const handleConfirmPath = async () => {
+  const trimmedPath = folderPath.value.trim()
+
+  if (!trimmedPath) {
+    showInputError('请输入文件夹路径')
+    return
+  }
+
+  // 调用后端验证路径（静默验证）
+  try {
+    const response = await fetch('/api/scan/validate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        folderPath: trimmedPath
+      })
+    })
+
+    if (!response.ok) {
+      // 解析错误消息
+      let errorMessage = '路径验证失败'
+      try {
+        const errorData = await response.json()
+        errorMessage = errorData.message || errorData.error || errorMessage
+      } catch {
+        try {
+          const errorText = await response.text()
+          errorMessage = errorText || errorMessage
+        } catch {
+          // 使用默认错误消息
+        }
+      }
+      showInputError(errorMessage)
+      return
+    }
+
+    // 验证成功，进入确认页面
+    step.value = 'confirm'
+
+  } catch (error: any) {
+    showInputError('无法连接到服务器，请检查服务器是否正常运行')
+  }
 }
 
 const handleStartScan = async () => {
@@ -194,8 +352,24 @@ const handleStartScan = async () => {
     })
 
     if (!response.ok) {
-      const errorText = await response.text()
-      throw new Error(errorText || '扫描失败')
+      // 解析錯誤響應
+      let errorMessage = '扫描失败'
+      try {
+        const errorData = await response.json()
+        errorMessage = errorData.message || errorData.error || errorMessage
+      } catch {
+        try {
+          const errorText = await response.text()
+          errorMessage = errorText || errorMessage
+        } catch {
+          // 使用默認錯誤消息
+        }
+      }
+
+      // 回到输入页面并显示错误
+      step.value = 'input'
+      showInputError(errorMessage)
+      return
     }
 
     const data = await response.json()
@@ -212,15 +386,11 @@ const handleStartScan = async () => {
 
     step.value = 'result'
 
-    // 3秒后自动刷新
-    // setTimeout(() => {
-    //   handleReload()
-    // }, 3000)
-
   } catch (error: any) {
     console.error('扫描错误:', error)
-    alert('扫描失败: ' + (error.message || error))
-    emit('update:show', false)
+    // 回到输入页面并显示错误
+    step.value = 'input'
+    showInputError(error.message || '无法连接到服务器，请检查服务器是否正常运行')
   }
 }
 
@@ -273,9 +443,6 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keyup', handleGlobalKeyup)
 })
-
-// 模态框容器的最小高度，与CSS中的 .modal-container 保持一致
-const MIN_MODAL_CONTAINER_HEIGHT = 400; 
 
 // 过渡钩子：在旧内容离开前，锁定容器尺寸
 const beforeLeave = () => {
@@ -425,7 +592,7 @@ const enter = (el: Element, done: () => void) => {
   border-radius: 16px;
   display: flex;
   justify-content: center;
-  align-items: center;
+  align-items: flex-start; /* 顶部对齐，便于底边自然扩展 */
   backdrop-filter: blur(20px);
   box-shadow:
     0 25px 45px rgba(0, 0, 0, 0.2),
@@ -506,8 +673,8 @@ const enter = (el: Element, done: () => void) => {
   color: #fff;
   font-size: 14px;
   font-family: 'Consolas', 'Monaco', monospace;
-  margin-bottom: 24px;
-  transition: all 0.3s ease;
+  margin-bottom: 12px;
+  transition: background 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
 .path-input:focus {
@@ -519,6 +686,73 @@ const enter = (el: Element, done: () => void) => {
 
 .path-input::placeholder {
   color: rgba(255, 255, 255, 0.3);
+}
+
+/* 输入框错误状态 */
+.path-input.error {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.path-input.error:focus {
+  border-color: rgba(239, 68, 68, 0.8);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2);
+}
+
+/* 输入框震动动画 */
+.path-input.shake {
+  animation: shake 0.75s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@keyframes shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  10%, 30%, 50%, 70%, 90% {
+    transform: translateX(-5px);
+  }
+  20%, 40%, 60%, 80% {
+    transform: translateX(5px);
+  }
+}
+
+/* 输入错误提示 */
+.input-error-message {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 16px;
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-error-message::before {
+  content: '⚠️';
+  font-size: 14px;
+}
+
+/* 错误提示折叠容器：高度随内容展开/收起，文本仅淡入淡出（不位移）*/
+.error-collapse {
+  overflow: hidden;
+  max-height: 0;
+  transition: max-height .35s cubic-bezier(0.22, 0.8, 0.56, 1);
+}
+
+.error-collapse .input-error-message {
+  opacity: 0;
+  transition: opacity .35s ease;
+}
+
+.error-collapse.expanded {
+  max-height: var(--error-height, 120px);
+}
+
+.error-collapse.expanded .input-error-message {
+  opacity: 1;
 }
 
 /* 确认页面 */
