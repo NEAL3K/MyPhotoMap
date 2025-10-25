@@ -93,9 +93,10 @@
             <!-- 扫描中阶段 -->
             <div v-else-if="step === 'scanning'" key="scanning" class="modal-content">
               <h2 class="modal-title">扫描中...</h2>
-              <div class="scanning-animation">
-                <div class="spinner"></div>
-              </div>
+              <ScanProgressBar
+                :display-progress="displayProgress"
+                :current-file="currentFile"
+              />
               <p class="scanning-text">正在处理照片，请稍候</p>
             </div>
 
@@ -147,6 +148,9 @@
 
 <script setup lang="ts">
 import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import ScanProgressBar from './ScanProgressBar.vue'
+import { createProgressAdapter, type ProgressAdapter } from '../utils/progressAdapter'
+import { ProgressTracker } from '../utils/progressTracker'
 
 const props = defineProps<{
   show: boolean
@@ -172,6 +176,12 @@ const result = ref({
   cleaned: 0
 })
 
+// 进度相关状态
+const displayProgress = ref(0)  // 显示进度 (0-1)
+const currentFile = ref('')     // 当前处理的文件名
+let progressAdapter: ProgressAdapter | null = null
+let progressTracker: ProgressTracker | null = null
+
 // 输入错误状态
 const inputError = ref('')
 const isShaking = ref(false)
@@ -195,17 +205,17 @@ watch(() => props.show, (newShow) => {
     errorContentHeight.value = 0
 
     // 重置容器样式
-    nextTick(() => {
-      const container = containerRef.value
-      if (container) {
-        container.style.height = ''
-        container.style.width = ''
-        container.style.transition = ''
-        container.style.overflow = ''
-      }
-      inputRef.value?.focus()
-      inputRef.value?.select()
-    })
+    // nextTick(() => {
+    //   const container = containerRef.value
+    //   if (container) {
+    //     container.style.height = ''
+    //     container.style.width = ''
+    //     container.style.transition = ''
+    //     container.style.overflow = ''
+    //   }
+    //   inputRef.value?.focus()
+    //   inputRef.value?.select()
+    // })
   }
 })
 
@@ -340,7 +350,12 @@ const handleConfirmPath = async () => {
 const handleStartScan = async () => {
   step.value = 'scanning'
 
+  // 重置进度状态
+  displayProgress.value = 0
+  currentFile.value = ''
+
   try {
+    // 1. 发起扫描请求，获取 scanId
     const response = await fetch('/api/scan', {
       method: 'POST',
       headers: {
@@ -373,24 +388,99 @@ const handleStartScan = async () => {
     }
 
     const data = await response.json()
-    console.log('扫描结果:', data)
+    const scanId = data.scanId
 
-    result.value = {
-      added: data.result?.added || 0,
-      updated: data.result?.updated || 0,
-      skippedFiles: data.result?.skippedFiles || 0,
-      existingPhotos: data.result?.existingPhotos || 0,
-      errors: data.result?.errors || 0,
-      cleaned: data.result?.cleaned || 0
+    if (!scanId) {
+      throw new Error('服务器未返回扫描 ID')
     }
 
-    step.value = 'result'
+    console.log('[Scan] Scan started with ID:', scanId)
+
+    // 2. 初始化进度追踪器
+    progressTracker = new ProgressTracker({
+      minSpeed: 0.001, // 每秒至少移动 0.1%
+      onUpdate: (progress) => {
+        displayProgress.value = progress
+      }
+    })
+    progressTracker.start()
+
+    // 3. 连接 WebSocket 并监听进度
+    progressAdapter = createProgressAdapter()
+
+    progressAdapter.onProgress((progressData) => {
+      console.log('[Progress]', progressData)
+
+      // 更新当前文件名
+      if (progressData.currentFile) {
+        currentFile.value = progressData.currentFile
+      }
+
+      // 更新实际进度
+      if (progressData.total > 0) {
+        const actualProgress = progressData.processed / progressData.total
+        progressTracker?.setActualProgress(actualProgress)
+      }
+
+      // 处理完成或错误
+      if (progressData.stage === 'complete') {
+        // 确保进度达到 100%
+        progressTracker?.complete()
+
+        // 提取最终结果
+        const finalResult = (progressData as any).result
+        if (finalResult) {
+          result.value = {
+            added: finalResult.added || 0,
+            updated: finalResult.updated || 0,
+            skippedFiles: finalResult.skippedFiles || 0,
+            existingPhotos: finalResult.existingPhotos || 0,
+            errors: finalResult.errors || 0,
+            cleaned: finalResult.cleaned || 0
+          }
+        }
+
+        // 延迟一点显示结果，让用户看到 100%
+        setTimeout(() => {
+          step.value = 'result'
+          cleanupProgress()
+        }, 500)
+      } else if (progressData.stage === 'error') {
+        console.error('[Scan] Error:', progressData.error)
+        step.value = 'input'
+        showInputError(progressData.error || '扫描过程中发生错误')
+        cleanupProgress()
+      }
+    })
+
+    progressAdapter.onError((error) => {
+      console.error('[WebSocket] Error:', error)
+      step.value = 'input'
+      showInputError('连接中断：' + error.message)
+      cleanupProgress()
+    })
+
+    // 连接到 WebSocket
+    await progressAdapter.connect(scanId)
 
   } catch (error: any) {
     console.error('扫描错误:', error)
     // 回到输入页面并显示错误
     step.value = 'input'
     showInputError(error.message || '无法连接到服务器，请检查服务器是否正常运行')
+    cleanupProgress()
+  }
+}
+
+// 清理进度追踪资源
+const cleanupProgress = () => {
+  if (progressTracker) {
+    progressTracker.stop()
+    progressTracker = null
+  }
+  if (progressAdapter) {
+    progressAdapter.disconnect()
+    progressAdapter = null
   }
 }
 
@@ -439,9 +529,10 @@ onMounted(() => {
   window.addEventListener('keyup', handleGlobalKeyup)
 })
 
-// 组件卸载时解绑全局键盘监听
+// 组件卸载时解绑全局键盘监听和清理资源
 onUnmounted(() => {
   window.removeEventListener('keyup', handleGlobalKeyup)
+  cleanupProgress()
 })
 
 // 过渡钩子：在旧内容离开前，锁定容器尺寸
@@ -462,14 +553,12 @@ const beforeEnter = () => {
   const container = containerRef.value;
   if (!container) return;
 
-  // 确保在进入前，如果还没锁定尺寸，则锁定
-  // 这对于模态框首次打开时很重要，因为此时没有 beforeLeave 锁定尺寸
-  if (!container.style.height || !container.style.width) {
-    const currentHeight = container.offsetHeight;
-    const currentWidth = container.offsetWidth;
-    container.style.height = currentHeight + 'px';
-    container.style.width = currentWidth + 'px';
-  }
+  // 始终锁定当前容器的实际渲染尺寸
+  // 这确保了即使之前设置过 style.height（如错误提示），也会使用最新的实际尺寸
+  const currentHeight = container.offsetHeight;
+  const currentWidth = container.offsetWidth;
+  container.style.height = currentHeight + 'px';
+  container.style.width = currentWidth + 'px';
   container.style.overflow = 'hidden'; // 确保在过渡期间内容不会溢出
 };
 
@@ -592,7 +681,7 @@ const enter = (el: Element, done: () => void) => {
   border-radius: 16px;
   display: flex;
   justify-content: center;
-  align-items: flex-start; /* 顶部对齐，便于底边自然扩展 */
+  align-items: center;
   backdrop-filter: blur(20px);
   box-shadow:
     0 25px 45px rgba(0, 0, 0, 0.2),
@@ -799,30 +888,11 @@ const enter = (el: Element, done: () => void) => {
   padding-left: 8px;
 }
 
-/* 扫描动画 */
-.scanning-animation {
-  display: flex;
-  justify-content: center;
-  margin: 40px 0;
-}
-
-.spinner {
-  width: 60px;
-  height: 60px;
-  border: 4px solid rgba(255, 255, 255, 0.1);
-  border-top-color: rgba(255, 255, 255, 0.8);
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
 .scanning-text {
   text-align: center;
   color: rgba(255, 255, 255, 0.8);
   font-size: 14px;
+  margin-top: 16px;
 }
 
 /* 结果统计 */

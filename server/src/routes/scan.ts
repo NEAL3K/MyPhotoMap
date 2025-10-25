@@ -1,7 +1,9 @@
 import { Router } from 'express'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
+import crypto from 'node:crypto'
 import { scanOnce } from '../services/scan'
+import { scanSessionManager } from '../services/websocket'
 
 export const scanRouter = Router()
 
@@ -115,9 +117,45 @@ scanRouter.post('/', async (req, res) => {
       }
     }
 
-    // 執行掃描
-    const result = await scanOnce(normalizedPath)
-    res.json({ ok: true, result })
+    // 生成扫描会话 ID
+    const scanId = crypto.randomBytes(16).toString('hex')
+    console.log(`[Scan] Starting scan with ID: ${scanId}`)
+
+    // 创建扫描会话
+    scanSessionManager.createSession(scanId)
+
+    // 立即返回扫描 ID，让前端连接 WebSocket
+    res.json({ ok: true, scanId })
+
+    // 在后台执行扫描，通过 WebSocket 推送进度
+    scanOnce(normalizedPath, (progressData) => {
+      // 广播进度到所有连接的客户端
+      scanSessionManager.broadcast(scanId, progressData)
+    })
+      .then((result) => {
+        console.log(`[Scan] Scan ${scanId} completed:`, result)
+        // 发送最终结果
+        scanSessionManager.broadcast(scanId, {
+          processed: 0,
+          total: 0,
+          stage: 'complete' as const,
+          result
+        })
+        // 关闭会话
+        setTimeout(() => {
+          scanSessionManager.closeSession(scanId)
+        }, 1000)
+      })
+      .catch((error) => {
+        console.error(`[Scan] Scan ${scanId} failed:`, error)
+        scanSessionManager.broadcast(scanId, {
+          processed: 0,
+          total: 0,
+          stage: 'error' as const,
+          error: error.message
+        })
+        scanSessionManager.closeSession(scanId)
+      })
 
   } catch (error: any) {
     console.error('掃描失敗:', error)
