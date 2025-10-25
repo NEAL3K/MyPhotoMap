@@ -17,6 +17,8 @@ export interface ProgressData {
  */
 class ScanSessionManager {
   private sessions = new Map<string, Set<WebSocket>>()
+  // Store last progress per scan to replay for late joiners
+  private lastState = new Map<string, ProgressData>()
 
   /**
    * 创建新的扫描会话
@@ -37,6 +39,13 @@ class ScanSessionManager {
       this.sessions.set(scanId, clients)
     }
     clients.add(ws)
+    // Replay last known state to the new client (if any)
+    const last = this.lastState.get(scanId)
+    if (last && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify(last))
+      } catch {}
+    }
   }
 
   /**
@@ -62,6 +71,8 @@ class ScanSessionManager {
 
     const message = JSON.stringify(data)
     const deadClients: WebSocket[] = []
+    // Track last state for this scan
+    this.lastState.set(scanId, data)
 
     clients.forEach((ws) => {
       if (ws.readyState === WebSocket.OPEN) {
@@ -88,6 +99,10 @@ class ScanSessionManager {
       })
       this.sessions.delete(scanId)
     }
+    // Delay cleanup of last state briefly to allow late joiners to get completion
+    setTimeout(() => {
+      this.lastState.delete(scanId)
+    }, 2000)
   }
 
   /**

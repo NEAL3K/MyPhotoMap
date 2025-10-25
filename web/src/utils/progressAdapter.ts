@@ -42,9 +42,12 @@ export class WebSocketProgressAdapter implements ProgressAdapter {
   private errorCallback: ((error: Error) => void) | null = null
   private reconnectTimer: number | null = null
   private scanId = ''
+  // Track if a 'complete' message has already been delivered
+  private hasCompletedMessage = false
 
   async connect(scanId: string): Promise<void> {
     this.scanId = scanId
+    this.hasCompletedMessage = false
 
     return new Promise((resolve, reject) => {
       try {
@@ -67,6 +70,10 @@ export class WebSocketProgressAdapter implements ProgressAdapter {
         this.ws.onmessage = (event) => {
           try {
             const data: ProgressData = JSON.parse(event.data)
+            // Mark completion if the server sent it via message
+            if ((data as any)?.stage === 'complete') {
+              this.hasCompletedMessage = true
+            }
             this.progressCallback?.(data)
           } catch (error) {
             console.error('[WebSocket] Failed to parse message:', error)
@@ -82,6 +89,18 @@ export class WebSocketProgressAdapter implements ProgressAdapter {
 
         this.ws.onclose = (event) => {
           console.log('[WebSocket] Connection closed:', event.code, event.reason)
+
+          // If server closes cleanly with code 1000 and reason indicates completion,
+          // but we never received a 'complete' message, synthesize a completion event
+          // to avoid UI hanging on 'scanning'.
+          const reason = (event as any)?.reason as string | undefined
+          const isCleanCompleted = event.code === 1000 && event.wasClean &&
+            (reason?.toLowerCase()?.includes('scan completed') ?? false)
+          if (isCleanCompleted && !this.hasCompletedMessage) {
+            try {
+              this.progressCallback?.({ processed: 1, total: 1, stage: 'complete' })
+            } catch {}
+          }
 
           // 非正常关闭时尝试重连（仅在扫描过程中）
           if (!event.wasClean && this.scanId) {
@@ -127,6 +146,7 @@ export class WebSocketProgressAdapter implements ProgressAdapter {
     this.progressCallback = null
     this.errorCallback = null
     this.scanId = ''
+    this.hasCompletedMessage = false
   }
 
   /**

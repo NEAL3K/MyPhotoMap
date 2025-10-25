@@ -69,7 +69,7 @@ scanRouter.post('/validate', async (req, res) => {
 })
 
 scanRouter.post('/', async (req, res) => {
-  const { folderPath } = req.body || {}
+  const { folderPath, scanId: providedScanId } = req.body || {}
 
   // 要求必須提供文件夾路徑
   if (!folderPath || folderPath.trim() === '') {
@@ -117,8 +117,10 @@ scanRouter.post('/', async (req, res) => {
       }
     }
 
-    // 生成扫描会话 ID
-    const scanId = crypto.randomBytes(16).toString('hex')
+    // 生成或使用客户端提供的扫描会话 ID
+    const scanId = (typeof providedScanId === 'string' && providedScanId.trim().length > 0)
+      ? String(providedScanId)
+      : crypto.randomBytes(16).toString('hex')
     console.log(`[Scan] Starting scan with ID: ${scanId}`)
 
     // 创建扫描会话
@@ -144,7 +146,7 @@ scanRouter.post('/', async (req, res) => {
         // 关闭会话
         setTimeout(() => {
           scanSessionManager.closeSession(scanId)
-        }, 1000)
+        }, 3000)
       })
       .catch((error) => {
         console.error(`[Scan] Scan ${scanId} failed:`, error)
