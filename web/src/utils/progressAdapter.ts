@@ -13,6 +13,15 @@ export interface ScanResult {
   existingPhotos: number
   errors: number
   cleaned: number
+  // 文件详情
+  fileDetails?: {
+    added: string[]
+    updated: string[]
+    existingPhotos: string[]
+    skippedFiles: string[]
+    errors: string[]
+    cleaned: string[]
+  }
 }
 
 export interface ProgressData {

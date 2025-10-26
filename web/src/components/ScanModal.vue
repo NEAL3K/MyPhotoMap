@@ -105,27 +105,53 @@
               <h2 class="modal-title">扫描完成！</h2>
 
               <div class="result-stats">
-                <div class="stat-item">
+                <div
+                  class="stat-item stat-item--clickable"
+                  :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'added' }"
+                  @click="handleStatClick('added')"
+                >
                   <div class="stat-label">新增照片</div>
                   <div class="stat-value">{{ result.added }}</div>
                 </div>
-                <div class="stat-item">
+                <div
+                  class="stat-item stat-item--clickable"
+                  :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'updated' }"
+                  @click="handleStatClick('updated')"
+                >
                   <div class="stat-label">更新照片</div>
                   <div class="stat-value">{{ result.updated }}</div>
                 </div>
-                <div class="stat-item">
+                <div
+                  class="stat-item stat-item--clickable"
+                  :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'existingPhotos' }"
+                  @click="handleStatClick('existingPhotos')"
+                >
                   <div class="stat-label">已存在照片</div>
                   <div class="stat-value existing">{{ result.existingPhotos }}</div>
                 </div>
-                <div class="stat-item">
+                <div
+                  class="stat-item stat-item--clickable"
+                  :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'skippedFiles' }"
+                  @click="handleStatClick('skippedFiles')"
+                >
                   <div class="stat-label">跳过文件</div>
                   <div class="stat-value skipped">{{ result.skippedFiles }}</div>
                 </div>
-                <div class="stat-item" v-if="result.errors > 0">
+                <div
+                  v-if="result.errors > 0"
+                  class="stat-item stat-item--clickable"
+                  :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'errors' }"
+                  @click="handleStatClick('errors')"
+                >
                   <div class="stat-label">错误文件</div>
                   <div class="stat-value error">{{ result.errors }}</div>
                 </div>
-                <div class="stat-item" v-if="result.cleaned > 0">
+                <div
+                  v-if="result.cleaned > 0"
+                  class="stat-item stat-item--clickable"
+                  :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'cleaned' }"
+                  @click="handleStatClick('cleaned')"
+                >
                   <div class="stat-label">清理失效图片</div>
                   <div class="stat-value cleaned">{{ result.cleaned }}</div>
                 </div>
@@ -144,11 +170,23 @@
       </div>
     </Transition>
   </Teleport>
+
+  <!-- 文件记录框 (独立组件) -->
+  <FileRecordModal
+    v-model:show="showFileRecordModal"
+    :category="currentCategory"
+    :files="currentFileList"
+    :category-config="categoryConfig"
+    @before-enter="handleRecordBeforeEnter"
+    @before-leave="handleRecordBeforeLeave"
+    @after-leave="handleRecordAfterLeave"
+  />
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, watch, nextTick, onMounted, onUnmounted, computed } from 'vue'
 import ScanProgressBar from './ScanProgressBar.vue'
+import FileRecordModal from './FileRecordModal.vue'
 import { createProgressAdapter, type ProgressAdapter } from '../utils/progressAdapter'
 import { ProgressTracker } from '../utils/progressTracker'
 
@@ -162,6 +200,12 @@ const emit = defineEmits<{
 }>()
 
 type Step = 'input' | 'confirm' | 'scanning' | 'result'
+type CategoryType = 'added' | 'updated' | 'existingPhotos' | 'skippedFiles' | 'errors' | 'cleaned'
+
+interface CategoryConfig {
+  label: string
+  color: string
+}
 
 const step = ref<Step>('input')
 const folderPath = ref('C:\\Users\\YourName\\Pictures')
@@ -175,6 +219,40 @@ const result = ref({
   errors: 0,
   cleaned: 0
 })
+
+// 文件详情状态
+const fileDetails = ref<{
+  added: string[]
+  updated: string[]
+  existingPhotos: string[]
+  skippedFiles: string[]
+  errors: string[]
+  cleaned: string[]
+}>({
+  added: [],
+  updated: [],
+  existingPhotos: [],
+  skippedFiles: [],
+  errors: [],
+  cleaned: []
+})
+
+// 文件记录框状态
+const showFileRecordModal = ref(false)
+const currentCategory = ref<CategoryType>('added')
+
+// 类别配置
+const categoryConfig: Record<CategoryType, CategoryConfig> = {
+  added: { label: '新增照片', color: '#4ade80' },
+  updated: { label: '更新照片', color: '#4ade80' },
+  existingPhotos: { label: '已存在照片', color: '#60a5fa' },
+  skippedFiles: { label: '跳过文件', color: '#9ca3af' },
+  errors: { label: '错误文件', color: '#fb7185' },
+  cleaned: { label: '清理失效图片', color: '#fbbf24' }
+}
+
+// 当前显示的文件列表
+const currentFileList = computed(() => fileDetails.value[currentCategory.value])
 
 // 进度相关状态
 const displayProgress = ref(0)  // 显示进度 (0-1)
@@ -234,6 +312,13 @@ watch(() => props.show, (newShow) => {
 
 const handleCancel = () => {
   if (step.value === 'scanning') return // 扫描中不允许取消
+
+  // 如果在结果页面关闭，需要触发刷新
+  if (step.value === 'result') {
+    handleReload()
+    return
+  }
+
   emit('update:show', false)
 }
 
@@ -424,14 +509,26 @@ const handleStartScan = async () => {
             errors: finalResult.errors || 0,
             cleaned: finalResult.cleaned || 0
           }
+
+          // 提取文件详情
+          if (finalResult.fileDetails) {
+            fileDetails.value = {
+              added: finalResult.fileDetails.added || [],
+              updated: finalResult.fileDetails.updated || [],
+              existingPhotos: finalResult.fileDetails.existingPhotos || [],
+              skippedFiles: finalResult.fileDetails.skippedFiles || [],
+              errors: finalResult.fileDetails.errors || [],
+              cleaned: finalResult.fileDetails.cleaned || []
+            }
+          }
         }
 
-        // 延迟一点显示结果，让用户看到 100%
+        // 延迟一点显示结果，让用户看到 100%。同时，太快会导致模态框transition动画不连贯。
         setTimeout(() => {
           step.value = 'result'
           console.log('[Scan] Scan completed:', result.value)
           cleanupProgress()
-        }, 500)
+        }, 1000)
       } else if (progressData.stage === 'error') {
         console.error('[Scan] Error:', progressData.error)
         step.value = 'input'
@@ -474,6 +571,41 @@ const cleanupProgress = () => {
 const handleReload = () => {
   emit('scan-complete')
   window.location.reload()
+}
+
+// 处理统计卡片点击
+const handleStatClick = (category: CategoryType) => {
+  // 如果点击的是当前已显示的类别,则关闭记录框
+  if (showFileRecordModal.value && currentCategory.value === category) {
+    showFileRecordModal.value = false
+    return
+  }
+
+  // 切换类别并显示记录框
+  currentCategory.value = category
+  showFileRecordModal.value = true
+}
+
+// 处理文件记录框的动画钩子
+const handleRecordBeforeEnter = () => {
+  // 扫描框开始左移
+  const container = containerRef.value
+  if (container) {
+    container.classList.add('container-shifted')
+  }
+}
+
+const handleRecordBeforeLeave = () => {
+  // 记录框开始离开时,扫描框立即开始右移
+  const container = containerRef.value
+  if (container) {
+    container.classList.remove('container-shifted')
+  }
+}
+
+const handleRecordAfterLeave = () => {
+  // 记录框完全离开后的清理工作(如果需要)
+  // 目前不需要额外操作,因为已经在 before-leave 中处理了
 }
 
 // 全局键盘事件处理
@@ -677,6 +809,13 @@ const enter = (el: Element, done: () => void) => {
   font-family: var(--font-kaiti);
   /* animation: modalSlideIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); */
   overflow: hidden;
+  transition: transform 0.3s cubic-bezier(0.22, 0.8, 0.56, 1);
+}
+
+/* 扫描框左移状态 (当文件记录框显示时) */
+.modal-container.container-shifted {
+  /* Viewport Width方便和FileRecordModal联动调适 */
+  transform: translateX(-5vw);
 }
 
 @keyframes modalSlideIn {
@@ -899,6 +1038,31 @@ const enter = (el: Element, done: () => void) => {
   text-align: center;
   border: 1px solid rgba(255, 255, 255, 0.1);
   min-width: 120px;
+}
+
+/* 可点击的统计卡片 */
+.stat-item--clickable {
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.stat-item--clickable:hover {
+  background: rgba(255, 255, 255, 0.05);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.stat-item--clickable:active {
+  transform: translateY(0) scale(0.98);
+}
+
+/* 选中状态 */
+.stat-item--active {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.3);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.15);
 }
 
 /* 当有4个项目时，使用2x2布局 */

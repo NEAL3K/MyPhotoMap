@@ -42,7 +42,23 @@ async function* walk(dir: string): AsyncGenerator<string> {
   }
 }
 
-export type ScanResult = { added: number; updated: number; skippedFiles: number; existingPhotos: number; errors: number; cleaned: number }
+export type ScanResult = {
+  added: number
+  updated: number
+  skippedFiles: number
+  existingPhotos: number
+  errors: number
+  cleaned: number
+  // 新增: 详细文件记录
+  fileDetails?: {
+    added: string[]
+    updated: string[]
+    existingPhotos: string[]
+    skippedFiles: string[]
+    errors: string[]
+    cleaned: string[]
+  }
+}
 
 /**
  * 进度回调函数类型
@@ -60,6 +76,14 @@ export async function scanOnce(
 ): Promise<ScanResult> {
   let added = 0, updated = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
   const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
+
+  // 收集详细文件名
+  const addedFiles: string[] = []
+  const updatedFiles: string[] = []
+  const existingFiles: string[] = []
+  const skippedFilesList: string[] = []
+  const errorFiles: string[] = []
+  const cleanedFiles: string[] = []
 
   // 確保基礎路徑存在且可訪問
   try {
@@ -104,8 +128,10 @@ export async function scanOnce(
     processedFiles++
     // 使用完整絕對路徑作為唯一標識，支持多磁盤
     const absPath = normalizeKey(file)
+    const fileName = path.basename(file)
     if (!IMAGE.ALLOWED_EXT.test(absPath)) {
       skippedFiles++
+      skippedFilesList.push(fileName)
       reportProgress('scanning', file)
       continue
     }
@@ -129,6 +155,7 @@ export async function scanOnce(
       const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
       if (existing && sameMeta && hasThumb) {
         existingPhotos++
+        existingFiles.push(fileName)
         reportProgress('scanning', file)
         continue
       }
@@ -212,15 +239,18 @@ export async function scanOnce(
           WHERE id=@id`)
         stmt.run(row)
         updated++
+        updatedFiles.push(fileName)
       } else {
         const keys = Object.keys(row)
         const placeholders = keys.map((k) => `@${k}`).join(',')
         const stmt = db.prepare(`INSERT INTO photos (${keys.join(',')}) VALUES (${placeholders})`)
         stmt.run(row)
         added++
+        addedFiles.push(fileName)
       }
     } catch (e) {
       errors++
+      errorFiles.push(fileName)
       console.error('Scan error for', file, e)
       // 即使出错也要报告进度
       reportProgress('scanning', file)
@@ -264,6 +294,7 @@ export async function scanOnce(
           if (fs.existsSync(thumb)) {
             fs.unlinkSync(thumb)
             cleaned++
+            cleanedFiles.push(path.basename(rawKey))
           }
         } catch {
           // ignore thumb cleanup failures
@@ -281,5 +312,20 @@ export async function scanOnce(
   // 报告完成
   reportProgress('complete')
 
-  return { added, updated, skippedFiles, existingPhotos, errors, cleaned }
+  return {
+    added,
+    updated,
+    skippedFiles,
+    existingPhotos,
+    errors,
+    cleaned,
+    fileDetails: {
+      added: addedFiles,
+      updated: updatedFiles,
+      existingPhotos: existingFiles,
+      skippedFiles: skippedFilesList,
+      errors: errorFiles,
+      cleaned: cleanedFiles
+    }
+  }
 }
