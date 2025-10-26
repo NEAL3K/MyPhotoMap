@@ -1,5 +1,6 @@
 import { WebSocketServer, WebSocket } from 'ws'
 import { Server as HTTPServer } from 'http'
+import type { ScanResult } from './scan'
 
 /**
  * 进度数据接口
@@ -10,6 +11,7 @@ export interface ProgressData {
   currentFile?: string
   stage: 'scanning' | 'complete' | 'error'
   error?: string
+  result?: ScanResult
 }
 
 /**

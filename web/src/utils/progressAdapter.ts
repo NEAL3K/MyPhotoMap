@@ -6,6 +6,15 @@
  * - Electron IPC（预留，将来优化用）
  */
 
+export interface ScanResult {
+  added: number
+  updated: number
+  skippedFiles: number
+  existingPhotos: number
+  errors: number
+  cleaned: number
+}
+
 export interface ProgressData {
   /** 已处理数量 */
   processed: number
@@ -17,6 +26,8 @@ export interface ProgressData {
   stage?: 'scanning' | 'complete' | 'error'
   /** 错误信息（如果有） */
   error?: string
+  /** 扫描结果（仅在 stage 为 'complete' 时存在） */
+  result?: ScanResult
 }
 
 export interface ProgressAdapter {

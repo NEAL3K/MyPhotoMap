@@ -5,8 +5,10 @@ test_photos/
 server/node_modules
 web/node_modules
 
-# 忽略 Claude 本地设置
+# 忽略AI工具本地设置
 .claude/
+AGENTS.md
+CLAUDE.md
 
 # Build outputs
 server/dist/

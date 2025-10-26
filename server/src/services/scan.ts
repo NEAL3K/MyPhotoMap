@@ -2,12 +2,12 @@ import { promises as fsp } from 'node:fs'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { PATHS, IMAGE } from '../config'
+import { PATHS, IMAGE, MAPBOX } from '../config'
 import { extractExifData, extractDateTaken, type NeededExif } from './exif'
 import { generateThumbnail } from './thumbnail'
 import { getDB } from '../db'
 import { reverseGeocode } from './geo'
-import { MAPBOX } from '../config'
+// MAPBOX 已合并至上方的 config 导入
 
 // 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
 const normalizeKey = (key: string) => key.replace(/\\/g, '/')
@@ -85,6 +85,20 @@ export async function scanOnce(
   const totalFiles = allFiles.length
   let processedFiles = 0
 
+  // 统一的进度上报工具，避免重复代码
+  const reportProgress = (
+    stage: 'scanning' | 'complete',
+    file?: string
+  ) => {
+    if (!progressCallback) return
+    progressCallback({
+      processed: processedFiles,
+      total: totalFiles,
+      currentFile: file ? path.basename(file) : undefined,
+      stage,
+    })
+  }
+
   // 第二遍：处理文件并报告进度
   for (const file of allFiles) {
     processedFiles++
@@ -92,17 +106,7 @@ export async function scanOnce(
     const absPath = normalizeKey(file)
     if (!IMAGE.ALLOWED_EXT.test(absPath)) {
       skippedFiles++
-
-      // 报告进度（即使跳过也要报告）
-      if (progressCallback) {
-        progressCallback({
-          processed: processedFiles,
-          total: totalFiles,
-          currentFile: path.basename(file),
-          stage: 'scanning'
-        })
-      }
-
+      reportProgress('scanning', file)
       continue
     }
     try {
@@ -118,24 +122,14 @@ export async function scanOnce(
       const expectedThumbAbs = path.join(PATHS.THUMBS_BASE_PATH, expectedThumbName)
 
       // 如資料庫已存在且文件未變更，且縮略圖仍存在 => 跳過
-      const db0 = getDB()
-      const existing = db0.prepare('SELECT id, fileSize, lastModified, thumbnailKey FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string } | undefined
+      const db = getDB()
+      const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string } | undefined
       const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
       const existingThumbName = existing?.thumbnailKey || expectedThumbName
       const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
       if (existing && sameMeta && hasThumb) {
         existingPhotos++
-
-        // 报告进度（即使跳过也要报告）
-        if (progressCallback) {
-          progressCallback({
-            processed: processedFiles,
-            total: totalFiles,
-            currentFile: path.basename(file),
-            stage: 'scanning'
-          })
-        }
-
+        reportProgress('scanning', file)
         continue
       }
 
@@ -166,8 +160,8 @@ export async function scanOnce(
       // 使用原始文件路徑，不複製文件
       const originalUrl = `/local-image/${encodeURIComponent(absPath)}`
 
-      const db = getDB()
-      const exists = db.prepare('SELECT id FROM photos WHERE id = ?').get(id) as { id: string } | undefined
+      // 复用已获取的 db，并根据 earlier existing 判断是否存在
+      const exists = existing ? ({ id } as { id: string }) : undefined
       let country: string | null = null
       let city: string | null = null
       let locationName: string | null = null
@@ -228,29 +222,13 @@ export async function scanOnce(
     } catch (e) {
       errors++
       console.error('Scan error for', file, e)
-
       // 即使出错也要报告进度
-      if (progressCallback) {
-        progressCallback({
-          processed: processedFiles,
-          total: totalFiles,
-          currentFile: path.basename(file),
-          stage: 'scanning'
-        })
-      }
-
+      reportProgress('scanning', file)
       continue
     }
 
     // 报告进度（成功处理的文件）
-    if (progressCallback) {
-      progressCallback({
-        processed: processedFiles,
-        total: totalFiles,
-        currentFile: path.basename(file),
-        stage: 'scanning'
-      })
-    }
+    reportProgress('scanning', file)
   }
 
   // Cleanup for deleted files within the scanned folder only (no global cleanup)
@@ -301,13 +279,7 @@ export async function scanOnce(
   console.log('[Scan] All steps completed')
 
   // 报告完成
-  if (progressCallback) {
-    progressCallback({
-      processed: totalFiles,
-      total: totalFiles,
-      stage: 'complete'
-    })
-  }
+  reportProgress('complete')
 
   return { added, updated, skippedFiles, existingPhotos, errors, cleaned }
 }

@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="progress-container">
     <!-- 环形进度条 -->
     <div class="circular-progress">
@@ -106,19 +106,17 @@ const radius = (size - strokeWidth) / 2  // 圆环半径
 const center = size / 2       // 圆心坐标
 
 // 计算圆周长
-const circumference = computed(() => {
-  return 2 * Math.PI * radius
-})
+const circumference = 2 * Math.PI * radius
 
 // 计算 stroke-dashoffset（控制进度显示）
 // 从 12 点钟位置开始（-90度），顺时针增长
 const strokeDashoffset = computed(() => {
   const progress = props.displayProgress
-  return circumference.value * (1 - progress)
+  return circumference * (1 - progress)
 })
 
 // 计算模糊度：进度越高，模糊度越低
-// 0% -> 6px blur, 100% -> 0px blur
+// 0% -> 1px blur, 100% -> 0px blur
 const blurAmount = computed(() => {
   return Math.max(0, 1 * (1 - props.displayProgress))
 })

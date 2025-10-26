@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <!-- 遮罩层 -->
   <Teleport to="body">
     <Transition name="modal-fade">
@@ -192,8 +192,21 @@ const errorContentRef = ref<HTMLDivElement>()
 const errorWrapRef = ref<HTMLDivElement>()
 const errorContentHeight = ref(0)
 
+const parseErrorMessage = async (res: Response, fallback: string) => {
+  try {
+    const data = await res.json() as any
+    return (data?.message || data?.error || fallback) as string
+  } catch {
+    try {
+      const text = await res.text()
+      return text || fallback
+    } catch {
+      return fallback
+    }
+  }
+}
 // 模态框容器的最小高度，与CSS中的 .modal-container 保持一致
-const MIN_MODAL_CONTAINER_HEIGHT = 400; 
+const MIN_MODAL_CONTAINER_HEIGHT = 400;
 
 // 当模态框显示时聚焦输入框
 watch(() => props.show, (newShow) => {
@@ -322,20 +335,8 @@ const handleConfirmPath = async () => {
     })
 
     if (!response.ok) {
-      // 解析错误消息
-      let errorMessage = '路径验证失败'
-      try {
-        const errorData = await response.json()
-        errorMessage = errorData.message || errorData.error || errorMessage
-      } catch {
-        try {
-          const errorText = await response.text()
-          errorMessage = errorText || errorMessage
-        } catch {
-          // 使用默认错误消息
-        }
-      }
-      showInputError(errorMessage)
+      const message = await parseErrorMessage(response, '路径验证失败')
+      showInputError(message)
       return
     }
 
@@ -367,23 +368,8 @@ const handleStartScan = async () => {
     })
 
     if (!response.ok) {
-      // 解析錯誤響應
-      let errorMessage = '扫描失败'
-      try {
-        const errorData = await response.json()
-        errorMessage = errorData.message || errorData.error || errorMessage
-      } catch {
-        try {
-          const errorText = await response.text()
-          errorMessage = errorText || errorMessage
-        } catch {
-          // 使用默認錯誤消息
-        }
-      }
-
-      // 回到输入页面并显示错误
-      step.value = 'input'
-      showInputError(errorMessage)
+      const message = await parseErrorMessage(response, '扫描失败')
+      showInputError(message)
       return
     }
 
@@ -428,7 +414,7 @@ const handleStartScan = async () => {
         progressTracker?.complete()
 
         // 提取最终结果
-        const finalResult = (progressData as any).result
+        const finalResult = progressData.result
         if (finalResult) {
           result.value = {
             added: finalResult.added || 0,
@@ -457,7 +443,7 @@ const handleStartScan = async () => {
     progressAdapter.onError((error) => {
       console.error('[WebSocket] Error:', error)
       step.value = 'input'
-      showInputError('连接中断：' + error.message)
+      showInputError('连接中断：' + (error?.message || '未知错误'))
       cleanupProgress()
     })
 
