@@ -4,7 +4,6 @@
       name="slide-in-right"
       @before-enter="handleBeforeEnter"
       @before-leave="handleBeforeLeave"
-      @after-leave="handleAfterLeave"
     >
       <div v-if="show" class="file-record-modal" ref="modalRef">
         <!-- 头部 -->
@@ -58,7 +57,6 @@ const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
   (e: 'before-enter'): void
   (e: 'before-leave'): void
-  (e: 'after-leave'): void
 }>()
 
 const modalRef = ref<HTMLElement>()
@@ -128,10 +126,6 @@ const handleBeforeEnter = () => {
 
 const handleBeforeLeave = () => {
   emit('before-leave')
-}
-
-const handleAfterLeave = () => {
-  emit('after-leave')
 }
 
 const handleClose = () => {

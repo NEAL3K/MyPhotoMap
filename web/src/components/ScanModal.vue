@@ -179,7 +179,6 @@
     :category-config="categoryConfig"
     @before-enter="handleRecordBeforeEnter"
     @before-leave="handleRecordBeforeLeave"
-    @after-leave="handleRecordAfterLeave"
   />
 </template>
 
@@ -601,11 +600,6 @@ const handleRecordBeforeLeave = () => {
   if (container) {
     container.classList.remove('container-shifted')
   }
-}
-
-const handleRecordAfterLeave = () => {
-  // 记录框完全离开后的清理工作(如果需要)
-  // 目前不需要额外操作,因为已经在 before-leave 中处理了
 }
 
 // 全局键盘事件处理
