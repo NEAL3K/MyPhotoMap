@@ -1,0 +1,465 @@
+<template>
+  <div class="home-page" @wheel="handleWheel">
+    <!-- 赛博朋克背景 -->
+    <div class="cyber-background">
+      <div class="gradient-bg"></div>
+      <canvas ref="particleCanvas" class="particle-canvas"></canvas>
+    </div>
+
+    <!-- 背景浮动照片层 -->
+    <FloatingPhotos v-if="photos.length > 0" :photos="photos" :count="15" />
+
+    <!-- 中间跑马灯层 -->
+    <div class="marquee-section">
+      <MarqueeCarousel v-if="photos.length > 0" :photos="photos" :speed="1000" />
+    </div>
+
+    <!-- 标题 -->
+    <div class="hero-title">
+      <h1 class="main-title" data-text="MyPhotoMap">MyPhotoMap</h1>
+      <p class="subtitle">发现你的视觉之旅</p>
+    </div>
+
+    <!-- 向下滚动指示器 -->
+    <div class="scroll-indicator">
+      <div class="scroll-arrow"></div>
+      <span class="scroll-text">向下滚动查看画廊</span>
+    </div>
+
+    <!-- 加载状态 -->
+    <div v-if="loading" class="loading-overlay">
+      <div class="loading-spinner"></div>
+      <p>加载照片中...</p>
+    </div>
+
+    <!-- 错误提示 -->
+    <div v-if="error" class="error-message">
+      {{ error }}
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { usePhotosStore } from '@/stores/photos'
+import FloatingPhotos from '@/components/home/FloatingPhotos.vue'
+import MarqueeCarousel from '@/components/home/MarqueeCarousel.vue'
+
+const router = useRouter()
+const store = usePhotosStore()
+
+const particleCanvas = ref<HTMLCanvasElement>()
+const wheelDebounceTimer = ref<NodeJS.Timeout>()
+const animationFrameId = ref<number>()
+
+const photos = computed(() => store.items)
+const loading = computed(() => store.loading)
+const error = computed(() => store.error)
+
+// 处理滚轮事件
+const handleWheel = (e: WheelEvent) => {
+  if (e.deltaY > 30) {
+    // 向下滚动超过阈值
+    if (wheelDebounceTimer.value) {
+      clearTimeout(wheelDebounceTimer.value)
+    }
+
+    wheelDebounceTimer.value = setTimeout(() => {
+      router.push('/gallery')
+    }, 100)
+  }
+}
+
+// 粒子系统
+interface Particle {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  radius: number
+  opacity: number
+}
+
+const particles = ref<Particle[]>([])
+
+const initParticles = () => {
+  if (!particleCanvas.value) return
+
+  const canvas = particleCanvas.value
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  // 设置画布大小
+  canvas.width = window.innerWidth
+  canvas.height = window.innerHeight
+
+  // 创建粒子
+  particles.value = []
+  const particleCount = Math.min(100, Math.floor((canvas.width * canvas.height) / 15000))
+
+  for (let i = 0; i < particleCount; i++) {
+    particles.value.push({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      vx: (Math.random() - 0.5) * 0.5,
+      vy: (Math.random() - 0.5) * 0.5,
+      radius: Math.random() * 2 + 1,
+      opacity: Math.random() * 0.5 + 0.2,
+    })
+  }
+
+  animateParticles()
+}
+
+const animateParticles = () => {
+  if (!particleCanvas.value) return
+
+  const canvas = particleCanvas.value
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+  // 更新和绘制粒子
+  particles.value.forEach((particle) => {
+    particle.x += particle.vx
+    particle.y += particle.vy
+
+    // 边界检测
+    if (particle.x < 0 || particle.x > canvas.width) particle.vx *= -1
+    if (particle.y < 0 || particle.y > canvas.height) particle.vy *= -1
+
+    // 绘制粒子
+    ctx.beginPath()
+    ctx.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(22, 194, 213, ${particle.opacity})`
+    ctx.fill()
+  })
+
+  // 绘制连线
+  particles.value.forEach((p1, i) => {
+    particles.value.slice(i + 1).forEach((p2) => {
+      const dx = p1.x - p2.x
+      const dy = p1.y - p2.y
+      const distance = Math.sqrt(dx * dx + dy * dy)
+
+      if (distance < 120) {
+        ctx.beginPath()
+        ctx.moveTo(p1.x, p1.y)
+        ctx.lineTo(p2.x, p2.y)
+        ctx.strokeStyle = `rgba(22, 194, 213, ${0.15 * (1 - distance / 120)})`
+        ctx.lineWidth = 0.5
+        ctx.stroke()
+      }
+    })
+  })
+
+  animationFrameId.value = requestAnimationFrame(animateParticles)
+}
+
+// 窗口大小变化处理
+const handleResize = () => {
+  if (particleCanvas.value) {
+    particleCanvas.value.width = window.innerWidth
+    particleCanvas.value.height = window.innerHeight
+  }
+}
+
+// 页面可见性控制
+const handleVisibilityChange = () => {
+  if (document.hidden) {
+    // 页面不可见时暂停动画
+    if (animationFrameId.value) {
+      cancelAnimationFrame(animationFrameId.value)
+    }
+  } else {
+    // 页面可见时恢复动画
+    animateParticles()
+  }
+}
+
+onMounted(async () => {
+  // 加载照片
+  if (photos.value.length === 0) {
+    await store.fetchAll()
+  }
+
+  // 初始化粒子系统
+  initParticles()
+
+  // 监听窗口大小变化
+  window.addEventListener('resize', handleResize)
+
+  // 监听页面可见性变化
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onUnmounted(() => {
+  if (wheelDebounceTimer.value) {
+    clearTimeout(wheelDebounceTimer.value)
+  }
+  if (animationFrameId.value) {
+    cancelAnimationFrame(animationFrameId.value)
+  }
+  window.removeEventListener('resize', handleResize)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
+</script>
+
+<style scoped>
+.home-page {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  color: white;
+}
+
+/* 赛博朋克背景 */
+.cyber-background {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.gradient-bg {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, #0a0a1f 0%, #1a0a2e 50%, #16213e 100%);
+  animation: bg-shift 15s ease-in-out infinite alternate;
+}
+
+@keyframes bg-shift {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 100% 50%;
+  }
+}
+
+.particle-canvas {
+  position: absolute;
+  inset: 0;
+  opacity: 0.6;
+}
+
+/* 跑马灯区域 */
+.marquee-section {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  transform: translateY(-50%);
+  z-index: 10;
+}
+
+/* 标题 */
+.hero-title {
+  position: absolute;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.main-title {
+  position: relative;
+  font-size: 72px;
+  font-weight: 900;
+  margin: 0;
+  background: linear-gradient(-45deg, #e94560, #16c2d5, #b900ff, #e94560);
+  background-size: 300% 300%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gradient-flow 8s ease-in-out infinite;
+  text-shadow: 0 0 30px rgba(233, 69, 96, 0.5);
+  letter-spacing: 4px;
+}
+
+.main-title::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(-45deg, #e94560, #16c2d5, #b900ff, #e94560);
+  background-size: 300% 300%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: blur(20px);
+  opacity: 0.7;
+  animation: gradient-flow 8s ease-in-out infinite;
+  z-index: -1;
+}
+
+@keyframes gradient-flow {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.subtitle {
+  font-size: 24px;
+  margin-top: 16px;
+  color: rgba(255, 255, 255, 0.8);
+  letter-spacing: 8px;
+  animation: fade-in 1s ease-out 0.5s both;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 滚动指示器 */
+.scroll-indicator {
+  position: absolute;
+  bottom: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  z-index: 15;
+  cursor: pointer;
+  animation: fade-in 1s ease-out 1s both;
+}
+
+.scroll-arrow {
+  width: 30px;
+  height: 50px;
+  border: 2px solid rgba(22, 194, 213, 0.8);
+  border-radius: 20px;
+  position: relative;
+}
+
+.scroll-arrow::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 6px;
+  height: 6px;
+  background: #16c2d5;
+  border-radius: 50%;
+  animation: scroll-bounce 2s ease-in-out infinite;
+}
+
+@keyframes scroll-bounce {
+  0%,
+  100% {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
+  50% {
+    transform: translate(-50%, 20px);
+    opacity: 0.3;
+  }
+}
+
+.scroll-text {
+  font-size: 14px;
+  color: rgba(22, 194, 213, 0.8);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+
+.scroll-indicator:hover .scroll-arrow {
+  border-color: #16c2d5;
+  box-shadow: 0 0 20px rgba(22, 194, 213, 0.6);
+}
+
+/* 加载状态 */
+.loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 10, 31, 0.9);
+  backdrop-filter: blur(10px);
+  z-index: 100;
+}
+
+.loading-spinner {
+  width: 60px;
+  height: 60px;
+  border: 4px solid rgba(22, 194, 213, 0.2);
+  border-top-color: #16c2d5;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin-bottom: 20px;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.loading-overlay p {
+  font-size: 18px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+/* 错误提示 */
+.error-message {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 20px 40px;
+  background: rgba(233, 69, 96, 0.2);
+  border: 2px solid #e94560;
+  border-radius: 12px;
+  color: #e94560;
+  font-size: 16px;
+  z-index: 100;
+  text-align: center;
+}
+
+/* 响应式 */
+@media (max-width: 1024px) {
+  .main-title {
+    font-size: 56px;
+  }
+
+  .subtitle {
+    font-size: 20px;
+    letter-spacing: 6px;
+  }
+}
+
+@media (max-width: 768px) {
+  .main-title {
+    font-size: 42px;
+    letter-spacing: 2px;
+  }
+
+  .subtitle {
+    font-size: 16px;
+    letter-spacing: 4px;
+  }
+
+  .scroll-text {
+    font-size: 12px;
+  }
+}
+</style>
