@@ -3,6 +3,15 @@
 @tailwind utilities;
 
 :root {
+  /* 无衬线体 */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+  /* 衬线体 */
+  --font-serif: Georgia, Cambria, 'Times New Roman', Times, serif;
+  /* 等宽字体 */
+  --font-mono: 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  /* 楷体族 */
+  --font-kaiti: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体', 'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', system-ui, serif;
+
   --ui-text-dimmed: #9ca3af;
   --ui-text-muted: #6b7280;
   --ui-text-toned: #4b5563;
@@ -50,17 +59,4 @@
 
 html, body, #app { height: 100%; }
 
-/* —— Overrides（方案1）：在地图背景上增强顶部栏与导航文字可读性 —— */
-/* header.topbar {
-  color: var(--ui-text-over-map) !important;
-  text-shadow: var(--ui-text-shadow-over-map) !important;
-  background-color: color-mix(in srgb, var(--ui-bg) 26%, transparent) !important;
-  backdrop-filter: blur(3px) saturate(120%) !important;
-  -webkit-backdrop-filter: blur(3px) saturate(120%) !important;
-} */
-
-/* .topbar .nav a {
-  color: inherit;
-  text-shadow: var(--ui-text-shadow-over-map);
-} */
 

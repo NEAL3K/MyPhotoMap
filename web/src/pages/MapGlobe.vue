@@ -5,7 +5,7 @@
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
       <div ref="mapEl" class="map"></div>
     </main>
-    <DayNightToggle small />
+    <DayNightToggle small :disabled="isMapAnimating" />
   </div>
 </template>
 
@@ -26,6 +26,9 @@ const domMounted: Array<{ marker: mapboxgl.Marker; app: any; el: HTMLDivElement 
 const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 let markersData: PhotoMarker[] = []
 const { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers } = useMapCommon()
+
+// 地图动画状态标志
+const isMapAnimating = ref(false)
 
 onMounted(async () => {
   if (!mapEl.value || !token) return
@@ -117,6 +120,18 @@ onMounted(async () => {
           }
 
           const bounds = new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat])
+
+          // 设置动画状态为 true
+          isMapAnimating.value = true
+
+          // 监听动画结束事件
+          map!.once('moveend', () => {
+            // 动画结束后恢复状态并重新应用样式
+            isMapAnimating.value = false
+            // 重新应用当前主题样式，确保在动画期间切换的样式能够生效
+            if (map) applyStyle(map)
+          })
+
           map!.fitBounds(bounds, { padding: 80, duration: 1000 })
         })
 

@@ -1,4 +1,5 @@
 import express from 'express'
+import { createServer } from 'http'
 import path from 'node:path'
 import { APP, PATHS } from './config'
 import { prepareDB } from './db'
@@ -6,6 +7,7 @@ import { photosRouter } from './routes/photos'
 import { imagesRouter } from './routes/images'
 import { scanRouter } from './routes/scan'
 import { localImagesRouter } from './routes/local-images'
+import { initWebSocketServer } from './services/websocket'
 
 prepareDB()
 
@@ -25,7 +27,15 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', photosPath: PATHS.PHOTOS_BASE_PATH, thumbsPath: PATHS.THUMBS_BASE_PATH })
 })
 
-app.listen(APP.PORT, () => {
+// 创建 HTTP 服务器
+const httpServer = createServer(app)
+
+// 初始化 WebSocket 服务器
+initWebSocketServer(httpServer)
+
+// 启动服务器
+httpServer.listen(APP.PORT, () => {
   console.log(`MyPhotoMap server listening on http://localhost:${APP.PORT}`)
+  console.log(`WebSocket server ready on ws://localhost:${APP.PORT}/ws/scan`)
 })
 
