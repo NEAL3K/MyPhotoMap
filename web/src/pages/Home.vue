@@ -268,7 +268,7 @@ onUnmounted(() => {
 /* 标题 */
 .hero-title {
   position: absolute;
-  top: 6%;
+  top: 7.5%;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;

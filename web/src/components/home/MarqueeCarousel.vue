@@ -53,7 +53,7 @@ const GLITCH_PROBABILITY = 1 // 故障效果触发概率 (0-1)
 const GLITCH_INTERVAL = 500 // 故障效果触发间隔 (ms)
 const GLITCH_DURATION = 300 // 故障效果持续时间 (ms)
 // 双行配置：第二行更快且间距更大，以及两行整体纵向间距
-const ROW2_SPEED_MULT = 1.5 // 第二行速度倍数（相对 SCROLL_SPEED）
+const ROW2_SPEED_MULT = 1.2 // 第二行速度倍数（相对 SCROLL_SPEED）
 const ROW2_GAP_FACTOR = 1.2 // 第二行间距系数（相对 PHOTO_GAP）
 const ROW_STACK_GAP = 30 // 两行垂直间距（px）
 // 第二行卡片尺寸（与第一行解耦）
@@ -92,7 +92,7 @@ const rafId = ref<number | null>(null)
 let lastTs = 0
 
 // 入场动画相关：使用相同缓入曲线统一透明度与滚动速度的进入节奏
-const ENTRY_DURATION = 1200 // 入场渐显与速度缓启动画时长 (ms)
+const ENTRY_DURATION = 1000 // 入场渐显与速度缓启动画时长 (ms)
 const entryOpacity = ref(0) // 容器透明度（0→1）
 let entryStartTs = 0 // 入场动画起始时间戳（rAF 首帧赋值）
 
@@ -102,6 +102,32 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 const easeInCubic = (t: number) => {
   const x = clamp01(t)
   return x * x * x
+}
+
+// 暂停减速/恢复加速的基准时长（从 0 到 1 或从 1 到 0 的完整过渡时长）
+const PAUSE_EASE_DURATION = ENTRY_DURATION
+// 速度因子：控制跑马灯播放速度的系数，范围 0~1（0=完全暂停，1=全速播放）
+const pauseFactor = ref(1)
+// 标记是否正在执行暂停的减速过渡动画
+let isDecelerating = false
+// 暂停减速动画开始的时间戳（requestAnimationFrame 提供的时间）
+let pauseEaseStartTs = 0
+// 暂停开始时的初始速度因子，用于从当前速度平滑过渡到目标速度
+let pauseEaseFromFactor = 1
+// 减速动画的实际持续时长（根据速度变化量自适应调整）
+let pauseEaseActualDuration = ENTRY_DURATION
+// 标记是否正在执行恢复播放的加速过渡动画
+let isAccelerating = false
+// 恢复播放时加速动画开始的时间戳
+let resumeEaseStartTs = 0
+// 恢复播放开始时的初始速度因子（通常为 0）
+let resumeEaseFromFactor = 0
+// 加速动画的实际持续时长（根据速度变化量自适应调整）
+let resumeEaseActualDuration = ENTRY_DURATION 
+const easeOutCubic = (t: number) => {
+  const x = clamp01(t)
+  const inv = 1 - x
+  return 1 - inv * inv * inv
 }
 // 实际布局测量相关：为了解决 CSS 响应式与 JS 常量不一致导致的错位问题
 const measuredItemWidth = ref<number>(PHOTO_WIDTH + PHOTO_GAP)
@@ -246,6 +272,34 @@ const initializePhotos = async () => {
 // 监听数据变化并初始化
 watch(() => props.photos, initializePhotos, { immediate: true })
 
+watch(isPaused, (paused) => {
+  // 当 `isPaused` 变为 true 时（例如，鼠标进入容器）
+  if (paused) {
+    // 停止加速动画（如果正在进行中）
+    isAccelerating = false
+    // 启动减速动画
+    isDecelerating = true
+    pauseEaseStartTs = performance.now()
+    // 捕获当前的 `pauseFactor` 值，作为减速动画的初始速度因子
+    pauseEaseFromFactor = pauseFactor.value
+    // 计算实际动画时长：根据速度变化量（从当前速度到 0）按比例缩放
+    // 例如：从 1 到 0 需要 1200ms，从 0.5 到 0 只需要 600ms
+    pauseEaseActualDuration = PAUSE_EASE_DURATION * pauseEaseFromFactor
+  } else {
+    // 当 `isPaused` 变为 false 时（例如，鼠标离开容器）
+    // 停止减速动画
+    isDecelerating = false
+    // 启动加速动画，使速度平滑恢复到全速
+    isAccelerating = true
+    resumeEaseStartTs = performance.now()
+    // 捕获当前的 `pauseFactor` 值（通常为 0 或接近 0）
+    resumeEaseFromFactor = pauseFactor.value
+    // 计算实际动画时长：根据速度变化量（从当前速度到 1）按比例缩放
+    // 例如：从 0 到 1 需要 1200ms，从 0.5 到 1 只需要 600ms
+    resumeEaseActualDuration = PAUSE_EASE_DURATION * (1 - resumeEaseFromFactor)
+  }
+})
+
 // 滚动循环：按速度推进，移出首项并追加新随机项，保证无缝
 const tick = (ts: number) => {
   // 入场动画进度：以 rAF 的时间戳为基准，避免系统时钟误差
@@ -253,11 +307,40 @@ const tick = (ts: number) => {
   const rawProgress = (ts - entryStartTs) / ENTRY_DURATION
   const easedProgress = easeInCubic(rawProgress)
   entryOpacity.value = easedProgress
-  if (isPaused.value) {
+  // 使用 pauseFactor 统一控制，禁用直接暂停
+  if (false) {
     lastTs = ts
   } else {
-    const dt = lastTs ? (ts - lastTs) / 1000 : 0
-    const speedFactor = easedProgress
+  if (isDecelerating) {
+    // 执行暂停时的减速动画：从当前速度平滑过渡到 0
+    // 使用自适应时长，避免极短时长导致除以 0 的问题
+    const duration = Math.max(pauseEaseActualDuration, 16) // 至少 1 帧（约 16ms）
+    const t = (ts - pauseEaseStartTs) / duration
+    if (t >= 1) {
+      pauseFactor.value = 0
+      isDecelerating = false
+    } else {
+      const e = easeOutCubic(t)
+      pauseFactor.value = pauseEaseFromFactor * (1 - e)
+    }
+  } else if (isAccelerating) {
+    // 执行恢复播放时的加速动画：从当前速度平滑过渡到 1
+    // 使用自适应时长，避免极短时长导致除以 0 的问题
+    const duration = Math.max(resumeEaseActualDuration, 16) // 至少 1 帧（约 16ms）
+    const t = (ts - resumeEaseStartTs) / duration
+    if (t >= 1) {
+      pauseFactor.value = 1
+      isAccelerating = false
+    } else {
+      const e = easeInCubic(t)
+      pauseFactor.value = resumeEaseFromFactor + (1 - resumeEaseFromFactor) * e
+    }
+  } else {
+    // 只有在既不减速也不加速时，才应用瞬时速度
+    pauseFactor.value = isPaused.value ? 0 : 1
+  }
+  const dt = lastTs ? (ts - lastTs) / 1000 : 0
+    const speedFactor = easedProgress * pauseFactor.value
     // 基于方向的位移（>0 向右，<0 向左）
     const delta1 = SCROLL_SPEED * speedFactor * dt * ROW1_DIRECTION
     offsetX.value += delta1
@@ -670,24 +753,6 @@ onUnmounted(() => {
   }
 }
 
-/* 发光效果 */
-.photo-frame::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    circle at 50% 50%,
-    rgba(233, 69, 96, 0.1) 0%,
-    transparent 70%
-  );
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  pointer-events: none;
-}
-
-.photo-frame:hover::before {
-  opacity: 1;
-}
 
 /* 响应式 */
 @media (max-width: 1024px) {
