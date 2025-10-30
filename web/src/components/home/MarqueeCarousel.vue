@@ -1,5 +1,5 @@
 <template>
-  <div class="marquee-container" ref="containerRef" @mouseenter="isPaused = true" @mouseleave="isPaused = false">
+  <div class="marquee-container" ref="containerRef" :style="containerStyle" @mouseenter="isPaused = true" @mouseleave="isPaused = false">
     <!-- 扫描线效果 -->
     <div class="scanline"></div>
 
@@ -58,6 +58,18 @@ const isPaused = ref(false)
 const rafId = ref<number | null>(null)
 let lastTs = 0
 
+// 入场动画相关：使用相同缓入曲线统一透明度与滚动速度的进入节奏
+const ENTRY_DURATION = 1200 // 入场渐显与速度缓启动画时长 (ms)
+const entryOpacity = ref(0) // 容器透明度（0→1）
+let entryStartTs = 0 // 入场动画起始时间戳（rAF 首帧赋值）
+
+// 工具函数：限制到 [0,1]
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
+// 缓动函数：缓入（由慢到快），符合“速度由慢到设定的速度”
+const easeInCubic = (t: number) => {
+  const x = clamp01(t)
+  return x * x * x
+}
 // 实际布局测量相关：为了解决 CSS 响应式与 JS 常量不一致导致的错位问题
 const measuredItemWidth = ref<number>(PHOTO_WIDTH + PHOTO_GAP) // 单项真实宽度（包含 gap）
 
@@ -167,11 +179,17 @@ watch(() => props.photos, initializePhotos, { immediate: true })
 
 // 滚动循环：按速度推进，移出首项并追加新随机项，保证无缝
 const tick = (ts: number) => {
+  // 入场动画进度：以 rAF 的时间戳为基准，避免系统时钟误差
+  if (entryStartTs === 0) entryStartTs = ts
+  const rawProgress = (ts - entryStartTs) / ENTRY_DURATION
+  const easedProgress = easeInCubic(rawProgress)
+  entryOpacity.value = easedProgress
   if (isPaused.value) {
     lastTs = ts
   } else {
     const dt = lastTs ? (ts - lastTs) / 1000 : 0
-    const delta = SCROLL_SPEED * dt
+    const speedFactor = easedProgress // 速度因子按缓入曲线从 0→1
+    const delta = SCROLL_SPEED * speedFactor * dt
     offsetX.value -= delta
     const itemWidth = measuredItemWidth.value || (PHOTO_WIDTH + PHOTO_GAP)
     // 循环复用：每当越过一个 item 宽度，将首项移到末尾并补新图
@@ -192,6 +210,13 @@ const tick = (ts: number) => {
 const trackStyle = computed(() => {
   return {
     transform: `translateX(${offsetX.value}px)`
+  } as Record<string, string>
+})
+
+// 容器样式：控制入场渐显的透明度
+const containerStyle = computed(() => {
+  return {
+    opacity: String(entryOpacity.value)
   } as Record<string, string>
 })
 
