@@ -28,12 +28,13 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import type { Photo } from '@/stores/photos'
 
 // ========== 配置常量 ==========
-const PHOTO_WIDTH = 300 // 照片宽度 (px)
-const PHOTO_HEIGHT = 400 // 照片高度 (px)
-const PHOTO_GAP = 20 // 照片间距 (px)
-const CONTAINER_HEIGHT = 500 // 容器高度 (px)
+// 说明：以下为默认视觉与动画配置，尽量保持与 CSS 一致
+const PHOTO_WIDTH = 150 // 照片宽度 (px)
+const PHOTO_HEIGHT = 200 // 照片高度 (px)
+const PHOTO_GAP = 30 // 照片间距 (px)
+const CONTAINER_HEIGHT = 250 // 容器高度 (px)
 const BORDER_RADIUS = 16 // 圆角大小 (px)
-const SCROLL_SPEED = 500 // 滚动速度 (px/s)
+const SCROLL_SPEED = 250 // 滚动速度 (px/s)
 const GLITCH_PROBABILITY = 0.5 // 故障效果触发概率 (0-1)
 const GLITCH_INTERVAL = 2000 // 故障效果触发间隔 (ms)
 const GLITCH_DURATION = 300 // 故障效果持续时间 (ms)
@@ -57,12 +58,43 @@ const isPaused = ref(false)
 const rafId = ref<number | null>(null)
 let lastTs = 0
 
+// 实际布局测量相关：为了解决 CSS 响应式与 JS 常量不一致导致的错位问题
+const measuredItemWidth = ref<number>(PHOTO_WIDTH + PHOTO_GAP) // 单项真实宽度（包含 gap）
+
+// 从 DOM 测量首个 item 的宽度与 track 的 gap，确保与 CSS 一致
+const measureLayout = () => {
+  // 未挂载或还未渲染出 item 时使用默认值兜底
+  const container = containerRef.value
+  if (!container) return
+  const track = container.querySelector('.marquee-track') as HTMLElement | null
+  const firstItem = container.querySelector('.marquee-item') as HTMLElement | null
+  let gapPx = PHOTO_GAP
+  try {
+    if (track) {
+      const cs = window.getComputedStyle(track)
+      const gapStr = (cs.getPropertyValue('gap') || cs.getPropertyValue('column-gap') || '').trim()
+      const parsed = parseFloat(gapStr || '')
+      if (!Number.isNaN(parsed)) gapPx = parsed
+    }
+  } catch {
+    // 忽略计算样式失败，保留默认 gap
+  }
+  let itemWidthPx = PHOTO_WIDTH
+  if (firstItem) {
+    // 使用边界盒宽度作为实际宽度
+    const rect = firstItem.getBoundingClientRect()
+    if (rect && rect.width > 0) itemWidthPx = rect.width
+  }
+  measuredItemWidth.value = itemWidthPx + gapPx
+}
+
 // 计算需要多少张照片才能填满并形成无缝循环
 const calculateRequiredPhotos = () => {
+  // 根据容器可视宽度与实际 item 宽度计算所需数量（避免响应式错位）
   if (!containerRef.value) return 10
 
-  const containerWidth = containerRef.value.offsetWidth
-  const itemWidth = PHOTO_WIDTH + PHOTO_GAP
+  const containerWidth = containerRef.value.getBoundingClientRect().width || containerRef.value.offsetWidth
+  const itemWidth = measuredItemWidth.value || (PHOTO_WIDTH + PHOTO_GAP)
 
   // 需要足够的照片填满屏幕宽度 + 一个额外宽度（用于无缝过渡）
   const minRequired = Math.ceil((containerWidth * 1.5) / itemWidth)
@@ -97,22 +129,37 @@ const nextRandomPhoto = (avoidId?: string | number): Photo => {
 
 // 初始化或重建列表
 const initializePhotos = async () => {
+  // 初始化或重建列表，分两步：先按默认/旧测量值渲染，再精确测量后若有差异则二次重建，避免闪烁
   if (!props.photos || props.photos.length === 0) return
 
   await nextTick() // 确保容器可测量
+  measureLayout() // 先尝试测量（此时可能还没有 item，后续会再测量一次）
   refillRandomQueue()
 
-  const requiredCount = calculateRequiredPhotos()
-  requiredCountRef.value = requiredCount
-  const initial: Array<{ photo: Photo; uid: number }> = []
-  let lastId: string | number | undefined
-  for (let i = 0; i < requiredCount; i++) {
-    const p = nextRandomPhoto(lastId)
-    lastId = p.id as any
-    initial.push({ photo: p, uid: uidCounter.value++ })
+  const firstRequired = calculateRequiredPhotos()
+  requiredCountRef.value = firstRequired
+  const buildList = (count: number) => {
+    const arr: Array<{ photo: Photo; uid: number }> = []
+    let lastId: string | number | undefined
+    for (let i = 0; i < count; i++) {
+      const p = nextRandomPhoto(lastId)
+      lastId = p.id as any
+      arr.push({ photo: p, uid: uidCounter.value++ })
+    }
+    return arr
   }
-  items.value = initial
+  items.value = buildList(firstRequired)
   offsetX.value = 0
+
+  // 下一帧等待 DOM 确认渲染后精确测量一次，如果需要则重建数量
+  await nextTick()
+  measureLayout()
+  const accurateRequired = calculateRequiredPhotos()
+  if (accurateRequired !== requiredCountRef.value) {
+    requiredCountRef.value = accurateRequired
+    items.value = buildList(accurateRequired)
+    offsetX.value = 0
+  }
 }
 
 // 监听数据变化并初始化
@@ -126,11 +173,12 @@ const tick = (ts: number) => {
     const dt = lastTs ? (ts - lastTs) / 1000 : 0
     const delta = SCROLL_SPEED * dt
     offsetX.value -= delta
-    const itemWidth = PHOTO_WIDTH + PHOTO_GAP
+    const itemWidth = measuredItemWidth.value || (PHOTO_WIDTH + PHOTO_GAP)
     // 循环复用：每当越过一个 item 宽度，将首项移到末尾并补新图
     while (offsetX.value <= -itemWidth && items.value.length > 0) {
       offsetX.value += itemWidth
-      const removed = items.value.shift()!
+      // 将首项移出（无需保留引用）
+      items.value.shift()!
       const last = items.value[items.value.length - 1]
       const next = nextRandomPhoto(last?.photo?.id)
       items.value.push({ photo: next, uid: uidCounter.value++ })
@@ -165,7 +213,8 @@ const formatDate = (dateStr?: string) => {
 // 随机故障效果
 const startGlitchEffect = () => {
   glitchInterval.value = setInterval(() => {
-    if (Math.random() > 1 - GLITCH_PROBABILITY) {
+    // 使用更直观的阈值判断
+    if (Math.random() < GLITCH_PROBABILITY) {
       const len = items.value.length
       if (len > 0) {
         glitchIndex.value = Math.floor(Math.random() * len)
@@ -177,27 +226,28 @@ const startGlitchEffect = () => {
   }, GLITCH_INTERVAL)
 }
 
+// 统一的窗口尺寸响应处理：尽量只在必要时重建，避免频繁抖动
+const handleResize = () => {
+  // 尺寸变化后先重新测量 item 宽度，再判断是否需要重建
+  measureLayout()
+  const newCount = calculateRequiredPhotos()
+  if (newCount !== requiredCountRef.value) {
+    initializePhotos()
+  }
+}
+
 onMounted(() => {
   startGlitchEffect()
-  // 监听窗口尺寸变化，重新计算需要的数量并重建列表
-  const handleResize = () => {
-    const newCount = calculateRequiredPhotos()
-    if (newCount !== requiredCountRef.value) {
-      initializePhotos()
-    }
-  }
   window.addEventListener('resize', handleResize)
   // 启动 rAF 循环
   rafId.value = requestAnimationFrame(tick)
-  // 在卸载时移除监听与停止 rAF
-  onUnmounted(() => {
-    window.removeEventListener('resize', handleResize)
-    if (rafId.value != null) cancelAnimationFrame(rafId.value)
-  })
 })
 
 onUnmounted(() => {
+  // 清理定时器、事件与动画帧，避免内存泄漏
   if (glitchInterval.value) clearInterval(glitchInterval.value)
+  window.removeEventListener('resize', handleResize)
+  if (rafId.value != null) cancelAnimationFrame(rafId.value)
 })
 </script>
 
