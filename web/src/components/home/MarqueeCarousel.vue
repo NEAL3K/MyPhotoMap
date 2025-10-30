@@ -55,13 +55,13 @@ const GLITCH_DURATION = 300 // 故障效果持续时间 (ms)
 // 双行配置：第二行更快且间距更大，以及两行整体纵向间距
 const ROW2_SPEED_MULT = 1.5 // 第二行速度倍数（相对 SCROLL_SPEED）
 const ROW2_GAP_FACTOR = 1.2 // 第二行间距系数（相对 PHOTO_GAP）
-const ROW_STACK_GAP = 24 // 两行垂直间距（px）
+const ROW_STACK_GAP = 30 // 两行垂直间距（px）
 // 第二行卡片尺寸（与第一行解耦）
 const ROW2_PHOTO_WIDTH = 325 // 第二行照片宽度 (px)
 const ROW2_PHOTO_HEIGHT = 250 // 第二行照片高度 (px)
 const ROW2_BORDER_RADIUS = 16 // 第二行圆角大小 (px)
-// 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确
-const TOTAL_CONTAINER_HEIGHT = PHOTO_HEIGHT + ROW2_PHOTO_HEIGHT + ROW_STACK_GAP
+// 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确。1.2倍率保证hover缩放空间
+const TOTAL_CONTAINER_HEIGHT = (PHOTO_HEIGHT + ROW2_PHOTO_HEIGHT + ROW_STACK_GAP) * 1.2
 // 行滚动方向：-1 表示向左，1 表示向右
 const ROW1_DIRECTION = -1 // 第一行向左滚动
 const ROW2_DIRECTION = 1 // 第二行向右滚动（反向）
@@ -427,7 +427,7 @@ onUnmounted(() => {
   );
 }
 
-/* 扫描线效果 */
+/* 扫描线效果：由上至下并上下往返（ping-pong） */
 .scanline {
   position: absolute;
   top: 0;
@@ -440,7 +440,8 @@ onUnmounted(() => {
     rgba(22, 194, 213, 0.8) 50%,
     transparent 100%
   );
-  animation: scan 3s linear infinite;
+  /* 使用 alternate 使扫描线在上下之间往返运动 */
+  animation: scan 3s linear infinite alternate;
   z-index: 20;
   pointer-events: none;
 }
@@ -511,16 +512,17 @@ onUnmounted(() => {
 /* 霓虹边框 */
 .frame-border {
   position: absolute;
-  inset: -2px;
+  /* 镂空边框厚度，即彩色边框厚度 */
+  inset: -1px;
   /* 默认圆角在不同行上单独指定，见下方 .row-1/.row-2 */
-  padding: 2px;
+  padding: 3px;
   background: linear-gradient(
     135deg,
-    #e94560 0%,
-    #b900ff 25%,
+    #e9e645 0%,
+    #73f079 25%,
     #16c2d5 50%,
-    #e94560 75%,
-    #b900ff 100%
+    #e36ef5 75%,
+    #61b8f3 100%
   );
   background-size: 200% 200%;
   animation: gradient-shift 3s ease infinite;

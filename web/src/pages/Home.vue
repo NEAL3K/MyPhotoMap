@@ -268,7 +268,7 @@ onUnmounted(() => {
 /* 标题 */
 .hero-title {
   position: absolute;
-  top: 5%;
+  top: 6%;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
@@ -281,7 +281,13 @@ onUnmounted(() => {
   font-size: 72px;
   font-weight: 900;
   margin: 0;
-  background: linear-gradient(-45deg, #e94560, #16c2d5, #b900ff, #e94560);
+  background: linear-gradient(
+    -45deg, 
+    #e9e645 0%,
+    #73f079 25%,
+    #16c2d5 50%,
+    #e36ef5 75%,
+    #61b8f3 100%);
   background-size: 300% 300%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -296,7 +302,13 @@ onUnmounted(() => {
   content: attr(data-text);
   position: absolute;
   inset: 0;
-  background: linear-gradient(-45deg, #e94560, #16c2d5, #b900ff, #e94560);
+  background: linear-gradient(
+    -45deg, 
+    #e9e645 0%,
+    #73f079 25%,
+    #16c2d5 50%,
+    #e36ef5 75%,
+    #61b8f3 100%);
   background-size: 300% 300%;
   -webkit-background-clip: text;
   background-clip: text;
