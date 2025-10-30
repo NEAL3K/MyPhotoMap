@@ -1,16 +1,29 @@
-<template>
+﻿<template>
   <div class="marquee-container" ref="containerRef" :style="containerStyle" @mouseenter="isPaused = true" @mouseleave="isPaused = false">
     <!-- 扫描线效果 -->
     <div class="scanline"></div>
 
-    <div class="marquee-track" :style="trackStyle">
+    <div class="marquee-stack">
+      <div class="marquee-track row row-1" :style="trackStyle1">
       <!-- 单组列表，使用 rAF 平滑滚动并循环复用项 -->
       <div
-        v-for="(item, index) in items"
+        v-for="(item, index) in itemsRow1"
         :key="item.uid"
         class="marquee-item"
       >
-        <div class="photo-frame" :class="{ glitch: glitchIndex === index }">
+        <div class="photo-frame" :class="{ glitch: glitchIndexRow1 === index }">
+          <div class="frame-border"></div>
+          <img :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
+          <div class="photo-overlay">
+            <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
+            <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="marquee-track row row-2" :style="trackStyle2">
+      <div v-for="(item, index) in itemsRow2" :key="item.uid" class="marquee-item">
+        <div class="photo-frame" :class="{ glitch: glitchIndexRow2 === index }">
           <div class="frame-border"></div>
           <img :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
           <div class="photo-overlay">
@@ -21,6 +34,7 @@
       </div>
     </div>
   </div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -29,15 +43,28 @@ import type { Photo } from '@/stores/photos'
 
 // ========== 配置常量 ==========
 // 说明：以下为默认视觉与动画配置，尽量保持与 CSS 一致
-const PHOTO_WIDTH = 150 // 照片宽度 (px)
-const PHOTO_HEIGHT = 200 // 照片高度 (px)
-const PHOTO_GAP = 30 // 照片间距 (px)
+const PHOTO_WIDTH = 250 // 照片宽度 (px)
+const PHOTO_HEIGHT = 325 // 照片高度 (px)
+const PHOTO_GAP = 20 // 照片间距 (px)
 const CONTAINER_HEIGHT = 250 // 容器高度 (px)
 const BORDER_RADIUS = 16 // 圆角大小 (px)
 const SCROLL_SPEED = 250 // 滚动速度 (px/s)
-const GLITCH_PROBABILITY = 0.5 // 故障效果触发概率 (0-1)
-const GLITCH_INTERVAL = 2000 // 故障效果触发间隔 (ms)
+const GLITCH_PROBABILITY = 1 // 故障效果触发概率 (0-1)
+const GLITCH_INTERVAL = 500 // 故障效果触发间隔 (ms)
 const GLITCH_DURATION = 300 // 故障效果持续时间 (ms)
+// 双行配置：第二行更快且间距更大，以及两行整体纵向间距
+const ROW2_SPEED_MULT = 1.5 // 第二行速度倍数（相对 SCROLL_SPEED）
+const ROW2_GAP_FACTOR = 1.2 // 第二行间距系数（相对 PHOTO_GAP）
+const ROW_STACK_GAP = 24 // 两行垂直间距（px）
+// 第二行卡片尺寸（与第一行解耦）
+const ROW2_PHOTO_WIDTH = 325 // 第二行照片宽度 (px)
+const ROW2_PHOTO_HEIGHT = 250 // 第二行照片高度 (px)
+const ROW2_BORDER_RADIUS = 16 // 第二行圆角大小 (px)
+// 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确
+const TOTAL_CONTAINER_HEIGHT = PHOTO_HEIGHT + ROW2_PHOTO_HEIGHT + ROW_STACK_GAP
+// 行滚动方向：-1 表示向左，1 表示向右
+const ROW1_DIRECTION = -1 // 第一行向左滚动
+const ROW2_DIRECTION = 1 // 第二行向右滚动（反向）
 // ==============================
 
 interface Props {
@@ -47,13 +74,19 @@ interface Props {
 const props = defineProps<Props>()
 
 const containerRef = ref<HTMLElement>()
-const glitchIndex = ref(-1)
+// 两行像素干扰索引（独立控制每一行）
+const glitchIndexRow1 = ref(-1)
+const glitchIndexRow2 = ref(-1)
+const glitchIndex = ref(-1) // 兼容旧变量，后续过渡移除
 const glitchInterval = ref<ReturnType<typeof setInterval>>()
 // 使用单列表 + rAF 平滑滚动与循环复用，避免关键帧重置带来的闪跳
-const items = ref<Array<{ photo: Photo; uid: number }>>([])
+const itemsRow1 = ref<Array<{ photo: Photo; uid: number }>>([])
+const itemsRow2 = ref<Array<{ photo: Photo; uid: number }>>([])
 const uidCounter = ref(0)
-const requiredCountRef = ref<number>(8)
+const requiredCountRow1 = ref<number>(8)
+const requiredCountRow2 = ref<number>(8)
 const offsetX = ref(0) // 当前轨道偏移量（px）
+const offsetX2 = ref(0) // 第二行当前偏移（px）
 const isPaused = ref(false)
 const rafId = ref<number | null>(null)
 let lastTs = 0
@@ -71,35 +104,52 @@ const easeInCubic = (t: number) => {
   return x * x * x
 }
 // 实际布局测量相关：为了解决 CSS 响应式与 JS 常量不一致导致的错位问题
-const measuredItemWidth = ref<number>(PHOTO_WIDTH + PHOTO_GAP) // 单项真实宽度（包含 gap）
+const measuredItemWidth = ref<number>(PHOTO_WIDTH + PHOTO_GAP)
+const measuredItemWidth2 = ref<number>(PHOTO_WIDTH + Math.round(PHOTO_GAP * ROW2_GAP_FACTOR)) // 单项真实宽度（包含 gap）
 
 // 从 DOM 测量首个 item 的宽度与 track 的 gap，确保与 CSS 一致
 const measureLayout = () => {
-  // 未挂载或还未渲染出 item 时使用默认值兜底
   const container = containerRef.value
   if (!container) return
-  const track = container.querySelector('.marquee-track') as HTMLElement | null
-  const firstItem = container.querySelector('.marquee-item') as HTMLElement | null
-  let gapPx = PHOTO_GAP
-  try {
-    if (track) {
-      const cs = window.getComputedStyle(track)
-      const gapStr = (cs.getPropertyValue('gap') || cs.getPropertyValue('column-gap') || '').trim()
-      const parsed = parseFloat(gapStr || '')
-      if (!Number.isNaN(parsed)) gapPx = parsed
-    }
-  } catch {
-    // 忽略计算样式失败，保留默认 gap
-  }
-  let itemWidthPx = PHOTO_WIDTH
-  if (firstItem) {
-    // 使用边界盒宽度作为实际宽度
-    const rect = firstItem.getBoundingClientRect()
-    if (rect && rect.width > 0) itemWidthPx = rect.width
-  }
-  measuredItemWidth.value = itemWidthPx + gapPx
-}
 
+  // 第一行
+  const track1 = container.querySelector('.row-1.marquee-track') as HTMLElement | null
+  const item1 = container.querySelector('.row-1 .marquee-item') as HTMLElement | null
+  let gap1 = PHOTO_GAP
+  try {
+    if (track1) {
+      const cs1 = window.getComputedStyle(track1)
+      const g1 = (cs1.getPropertyValue('gap') || cs1.getPropertyValue('column-gap') || '').trim()
+      const p1 = parseFloat(g1 || '')
+      if (!Number.isNaN(p1)) gap1 = p1
+    }
+  } catch {}
+  let w1 = PHOTO_WIDTH
+  if (item1) {
+    const r1 = item1.getBoundingClientRect()
+    if (r1 && r1.width > 0) w1 = r1.width
+  }
+  measuredItemWidth.value = w1 + gap1
+
+  // 第二行
+  const track2 = container.querySelector('.row-2.marquee-track') as HTMLElement | null
+  const item2 = container.querySelector('.row-2 .marquee-item') as HTMLElement | null
+  let gap2 = Math.round(PHOTO_GAP * ROW2_GAP_FACTOR)
+  try {
+    if (track2) {
+      const cs2 = window.getComputedStyle(track2)
+      const g2 = (cs2.getPropertyValue('gap') || cs2.getPropertyValue('column-gap') || '').trim()
+      const p2 = parseFloat(g2 || '')
+      if (!Number.isNaN(p2)) gap2 = p2
+    }
+  } catch {}
+  let w2 = ROW2_PHOTO_WIDTH
+  if (item2) {
+    const r2 = item2.getBoundingClientRect()
+    if (r2 && r2.width > 0) w2 = r2.width
+  }
+  measuredItemWidth2.value = w2 + gap2
+}
 // 计算需要多少张照片才能填满并形成无缝循环
 const calculateRequiredPhotos = () => {
   // 根据容器可视宽度与实际 item 宽度计算所需数量（避免响应式错位）
@@ -112,6 +162,15 @@ const calculateRequiredPhotos = () => {
   const minRequired = Math.ceil((containerWidth * 1.5) / itemWidth)
 
   return Math.max(minRequired, 8) // 至少8张
+}
+
+// 基于给定的“单张+间距”宽度，计算这一行至少需要的卡片数量
+const calculateRequiredPhotosFor = (itemWidth: number) => {
+  if (!containerRef.value) return 10
+  const containerWidth = containerRef.value.getBoundingClientRect().width || containerRef.value.offsetWidth
+  const width = itemWidth || (PHOTO_WIDTH + PHOTO_GAP)
+  const minRequired = Math.ceil((containerWidth * 1.5) / width)
+  return Math.max(minRequired, 8)
 }
 
 // 维护一个随机队列，保证长时间播放下相对均匀随机且减少立即重复
@@ -148,8 +207,10 @@ const initializePhotos = async () => {
   measureLayout() // 先尝试测量（此时可能还没有 item，后续会再测量一次）
   refillRandomQueue()
 
-  const firstRequired = calculateRequiredPhotos()
-  requiredCountRef.value = firstRequired
+  const required1 = calculateRequiredPhotosFor(measuredItemWidth.value)
+  const required2 = calculateRequiredPhotosFor(measuredItemWidth2.value)
+  requiredCountRow1.value = required1
+  requiredCountRow2.value = required2
   const buildList = (count: number) => {
     const arr: Array<{ photo: Photo; uid: number }> = []
     let lastId: string | number | undefined
@@ -160,17 +221,25 @@ const initializePhotos = async () => {
     }
     return arr
   }
-  items.value = buildList(firstRequired)
+  itemsRow1.value = buildList(required1)
+  itemsRow2.value = buildList(required2)
   offsetX.value = 0
+  offsetX2.value = 0
 
   // 下一帧等待 DOM 确认渲染后精确测量一次，如果需要则重建数量
   await nextTick()
   measureLayout()
-  const accurateRequired = calculateRequiredPhotos()
-  if (accurateRequired !== requiredCountRef.value) {
-    requiredCountRef.value = accurateRequired
-    items.value = buildList(accurateRequired)
+  const accurateRequired1 = calculateRequiredPhotosFor(measuredItemWidth.value)
+  const accurateRequired2 = calculateRequiredPhotosFor(measuredItemWidth2.value)
+  if (accurateRequired1 !== requiredCountRow1.value) {
+    requiredCountRow1.value = accurateRequired1
+    itemsRow1.value = buildList(accurateRequired1)
     offsetX.value = 0
+  }
+  if (accurateRequired2 !== requiredCountRow2.value) {
+    requiredCountRow2.value = accurateRequired2
+    itemsRow2.value = buildList(accurateRequired2)
+    offsetX2.value = 0
   }
 }
 
@@ -188,18 +257,52 @@ const tick = (ts: number) => {
     lastTs = ts
   } else {
     const dt = lastTs ? (ts - lastTs) / 1000 : 0
-    const speedFactor = easedProgress // 速度因子按缓入曲线从 0→1
-    const delta = SCROLL_SPEED * speedFactor * dt
-    offsetX.value -= delta
-    const itemWidth = measuredItemWidth.value || (PHOTO_WIDTH + PHOTO_GAP)
-    // 循环复用：每当越过一个 item 宽度，将首项移到末尾并补新图
-    while (offsetX.value <= -itemWidth && items.value.length > 0) {
-      offsetX.value += itemWidth
-      // 将首项移出（无需保留引用）
-      items.value.shift()!
-      const last = items.value[items.value.length - 1]
-      const next = nextRandomPhoto(last?.photo?.id)
-      items.value.push({ photo: next, uid: uidCounter.value++ })
+    const speedFactor = easedProgress
+    // 基于方向的位移（>0 向右，<0 向左）
+    const delta1 = SCROLL_SPEED * speedFactor * dt * ROW1_DIRECTION
+    offsetX.value += delta1
+    const delta2 = SCROLL_SPEED * ROW2_SPEED_MULT * speedFactor * dt * ROW2_DIRECTION
+    offsetX2.value += delta2
+
+    const itemWidth1 = measuredItemWidth.value || (PHOTO_WIDTH + PHOTO_GAP)
+    const itemWidth2 = measuredItemWidth2.value || (PHOTO_WIDTH + Math.round(PHOTO_GAP * ROW2_GAP_FACTOR))
+
+    // 第一行循环无缝拼接（按方向判断）
+    if (ROW1_DIRECTION < 0) {
+      while (offsetX.value <= -itemWidth1 && itemsRow1.value.length > 0) {
+        offsetX.value += itemWidth1
+        itemsRow1.value.shift()!
+        const last1 = itemsRow1.value[itemsRow1.value.length - 1]
+        const next1 = nextRandomPhoto(last1?.photo?.id)
+        itemsRow1.value.push({ photo: next1, uid: uidCounter.value++ })
+      }
+    } else {
+      while (offsetX.value >= itemWidth1 && itemsRow1.value.length > 0) {
+        offsetX.value -= itemWidth1
+        const first1 = itemsRow1.value[0]
+        const next1 = nextRandomPhoto(first1?.photo?.id)
+        itemsRow1.value.pop()
+        itemsRow1.value.unshift({ photo: next1, uid: uidCounter.value++ })
+      }
+    }
+
+    // 第二行循环无缝拼接（按方向判断）
+    if (ROW2_DIRECTION < 0) {
+      while (offsetX2.value <= -itemWidth2 && itemsRow2.value.length > 0) {
+        offsetX2.value += itemWidth2
+        itemsRow2.value.shift()!
+        const last2 = itemsRow2.value[itemsRow2.value.length - 1]
+        const next2 = nextRandomPhoto(last2?.photo?.id)
+        itemsRow2.value.push({ photo: next2, uid: uidCounter.value++ })
+      }
+    } else {
+      while (offsetX2.value >= itemWidth2 && itemsRow2.value.length > 0) {
+        offsetX2.value -= itemWidth2
+        const first2 = itemsRow2.value[0]
+        const next2 = nextRandomPhoto(first2?.photo?.id)
+        itemsRow2.value.pop()
+        itemsRow2.value.unshift({ photo: next2, uid: uidCounter.value++ })
+      }
     }
     lastTs = ts
   }
@@ -207,9 +310,19 @@ const tick = (ts: number) => {
 }
 
 // 动画样式
-const trackStyle = computed(() => {
+const trackStyle1 = computed(() => {
   return {
-    transform: `translateX(${offsetX.value}px)`
+    transform: `translateX(${offsetX.value}px)`,
+    gap: `${PHOTO_GAP}px`,
+    columnGap: `${PHOTO_GAP}px`
+  } as Record<string, string>
+})
+const trackStyle2 = computed(() => {
+  const gap2 = Math.round(PHOTO_GAP * ROW2_GAP_FACTOR)
+  return {
+    transform: `translateX(${offsetX2.value}px)`,
+    gap: `${gap2}px`,
+    columnGap: `${gap2}px`
   } as Record<string, string>
 })
 
@@ -238,14 +351,25 @@ const formatDate = (dateStr?: string) => {
 // 随机故障效果
 const startGlitchEffect = () => {
   glitchInterval.value = setInterval(() => {
-    // 使用更直观的阈值判断
+    // 随机触发像素干扰效果
     if (Math.random() < GLITCH_PROBABILITY) {
-      const len = items.value.length
-      if (len > 0) {
-        glitchIndex.value = Math.floor(Math.random() * len)
-        setTimeout(() => {
-          glitchIndex.value = -1
-        }, GLITCH_DURATION)
+      const chooseRow2 = Math.random() < 1
+      if (chooseRow2) {
+        const len2 = itemsRow2.value.length
+        if (len2 > 0) {
+          glitchIndexRow2.value = Math.floor(Math.random() * len2)
+          setTimeout(() => {
+            glitchIndexRow2.value = -1
+          }, GLITCH_DURATION)
+        }
+      } else {
+        const len1 = itemsRow1.value.length
+        if (len1 > 0) {
+          glitchIndexRow1.value = Math.floor(Math.random() * len1)
+          setTimeout(() => {
+            glitchIndexRow1.value = -1
+          }, GLITCH_DURATION)
+        }
       }
     }
   }, GLITCH_INTERVAL)
@@ -255,8 +379,9 @@ const startGlitchEffect = () => {
 const handleResize = () => {
   // 尺寸变化后先重新测量 item 宽度，再判断是否需要重建
   measureLayout()
-  const newCount = calculateRequiredPhotos()
-  if (newCount !== requiredCountRef.value) {
+    const newCount1 = calculateRequiredPhotosFor(measuredItemWidth.value)
+  const newCount2 = calculateRequiredPhotosFor(measuredItemWidth2.value)
+  if (newCount1 !== requiredCountRow1.value || newCount2 !== requiredCountRow2.value) {
     initializePhotos()
   }
 }
@@ -280,7 +405,7 @@ onUnmounted(() => {
 .marquee-container {
   position: relative;
   width: 100%;
-  height: v-bind('CONTAINER_HEIGHT + "px"');
+  height: v-bind('TOTAL_CONTAINER_HEIGHT + "px"');
   display: flex;
   align-items: center;
   overflow: hidden;
@@ -325,8 +450,17 @@ onUnmounted(() => {
     transform: translateY(0);
   }
   100% {
-    transform: translateY(v-bind('CONTAINER_HEIGHT + "px"'));
+    transform: translateY(v-bind('TOTAL_CONTAINER_HEIGHT + "px"'));
   }
+}
+
+/* 双行容器：垂直堆叠两条跑马灯轨道，并整体居中 */
+.marquee-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: v-bind('ROW_STACK_GAP + "px"');
 }
 
 .marquee-track {
@@ -340,20 +474,34 @@ onUnmounted(() => {
 
 .marquee-item {
   flex-shrink: 0;
+}
+.row-1 .marquee-item {
   width: v-bind('PHOTO_WIDTH + "px"');
+}
+.row-2 .marquee-item {
+  width: v-bind('ROW2_PHOTO_WIDTH + "px"');
 }
 
 .photo-frame {
   position: relative;
   width: 100%;
-  height: v-bind('PHOTO_HEIGHT + "px"');
-  border-radius: v-bind('BORDER_RADIUS + "px"');
+  /* 高度与圆角在不同行上单独指定，见下方 .row-1/.row-2 */
   overflow: hidden;
   background: rgba(10, 10, 31, 0.6);
   backdrop-filter: blur(10px);
   transition: transform 0.3s ease;
   will-change: transform;
   transform: translateZ(0);
+}
+
+.row-1 .photo-frame {
+  height: v-bind('PHOTO_HEIGHT + "px"');
+  border-radius: v-bind('BORDER_RADIUS + "px"');
+}
+
+.row-2 .photo-frame {
+  height: v-bind('ROW2_PHOTO_HEIGHT + "px"');
+  border-radius: v-bind('ROW2_BORDER_RADIUS + "px"');
 }
 
 .photo-frame:hover {
@@ -364,7 +512,7 @@ onUnmounted(() => {
 .frame-border {
   position: absolute;
   inset: -2px;
-  border-radius: v-bind('BORDER_RADIUS + "px"');
+  /* 默认圆角在不同行上单独指定，见下方 .row-1/.row-2 */
   padding: 2px;
   background: linear-gradient(
     135deg,
@@ -380,6 +528,14 @@ onUnmounted(() => {
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
+}
+
+.row-1 .frame-border {
+  border-radius: v-bind('BORDER_RADIUS + "px"');
+}
+
+.row-2 .frame-border {
+  border-radius: v-bind('ROW2_BORDER_RADIUS + "px"');
 }
 
 @keyframes gradient-shift {
@@ -534,30 +690,24 @@ onUnmounted(() => {
 /* 响应式 */
 @media (max-width: 1024px) {
   .marquee-container {
-    height: 360px;
+    height: v-bind('TOTAL_CONTAINER_HEIGHT + "px"');
   }
 
-  .photo-frame {
-    width: 280px;
-    height: 320px;
-  }
+  /* 移除固定卡片尺寸，沿用变量驱动的行内尺寸 */
 
   @keyframes scan {
     100% {
-      transform: translateY(360px);
+      transform: translateY(v-bind('TOTAL_CONTAINER_HEIGHT + "px"'));
     }
   }
 }
 
 @media (max-width: 768px) {
   .marquee-container {
-    height: 300px;
+    height: v-bind('TOTAL_CONTAINER_HEIGHT + "px"');
   }
 
-  .photo-frame {
-    width: 240px;
-    height: 280px;
-  }
+  /* 移除固定卡片尺寸，沿用变量驱动的行内尺寸 */
 
   .photo-title {
     font-size: 16px;
@@ -569,7 +719,7 @@ onUnmounted(() => {
 
   @keyframes scan {
     100% {
-      transform: translateY(300px);
+      transform: translateY(v-bind('TOTAL_CONTAINER_HEIGHT + "px"'));
     }
   }
 }

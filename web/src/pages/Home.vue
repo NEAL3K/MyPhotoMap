@@ -17,7 +17,7 @@
     <!-- 标题 -->
     <div class="hero-title">
       <h1 class="main-title" data-text="MyPhotoMap">MyPhotoMap</h1>
-      <p class="subtitle">发现你的视觉之旅</p>
+      <!-- <p class="subtitle">发现你的视觉之旅</p> -->
     </div>
 
     <!-- 向下滚动指示器 -->
@@ -268,7 +268,7 @@ onUnmounted(() => {
 /* 标题 */
 .hero-title {
   position: absolute;
-  top: 12%;
+  top: 5%;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
