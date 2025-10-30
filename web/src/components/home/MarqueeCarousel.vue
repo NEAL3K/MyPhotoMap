@@ -1,35 +1,21 @@
 <template>
-  <div class="marquee-container" @mouseenter="handleHover(true)" @mouseleave="handleHover(false)">
+  <div class="marquee-container" ref="containerRef" @mouseenter="isPaused = true" @mouseleave="isPaused = false">
     <!-- 扫描线效果 -->
     <div class="scanline"></div>
 
-    <div class="marquee-wrapper">
-      <div class="marquee-track" :style="trackStyle">
-        <!-- 第一组照片 -->
-        <div v-for="(photo, index) in displayPhotos" :key="`first-${photo.id}`" class="marquee-item">
-          <div class="photo-frame" :class="{ glitch: glitchIndex === index }">
-            <div class="frame-border"></div>
-            <img :src="photo.thumbnailUrl" :alt="photo.title || '照片'" />
-            <div class="photo-overlay">
-              <div class="photo-title">{{ photo.title || '未命名' }}</div>
-              <div class="photo-date">{{ formatDate(photo.dateTaken) }}</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 第二组照片（无缝循环） -->
-        <div
-          v-for="(photo, index) in displayPhotos"
-          :key="`second-${photo.id}`"
-          class="marquee-item"
-        >
-          <div class="photo-frame" :class="{ glitch: glitchIndex === index + displayPhotos.length }">
-            <div class="frame-border"></div>
-            <img :src="photo.thumbnailUrl" :alt="photo.title || '照片'" />
-            <div class="photo-overlay">
-              <div class="photo-title">{{ photo.title || '未命名' }}</div>
-              <div class="photo-date">{{ formatDate(photo.dateTaken) }}</div>
-            </div>
+    <div class="marquee-track" :style="trackStyle">
+      <!-- 单组列表，使用 rAF 平滑滚动并循环复用项 -->
+      <div
+        v-for="(item, index) in items"
+        :key="item.uid"
+        class="marquee-item"
+      >
+        <div class="photo-frame" :class="{ glitch: glitchIndex === index }">
+          <div class="frame-border"></div>
+          <img :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
+          <div class="photo-overlay">
+            <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
+            <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
           </div>
         </div>
       </div>
@@ -38,41 +24,127 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import type { Photo } from '@/stores/photos'
+
+// ========== 配置常量 ==========
+const PHOTO_WIDTH = 300 // 照片宽度 (px)
+const PHOTO_HEIGHT = 400 // 照片高度 (px)
+const PHOTO_GAP = 20 // 照片间距 (px)
+const CONTAINER_HEIGHT = 500 // 容器高度 (px)
+const BORDER_RADIUS = 16 // 圆角大小 (px)
+const SCROLL_SPEED = 500 // 滚动速度 (px/s)
+const GLITCH_PROBABILITY = 0.5 // 故障效果触发概率 (0-1)
+const GLITCH_INTERVAL = 2000 // 故障效果触发间隔 (ms)
+const GLITCH_DURATION = 300 // 故障效果持续时间 (ms)
+// ==============================
 
 interface Props {
   photos: Photo[]
-  speed?: number // px/s
 }
 
-const props = withDefaults(defineProps<Props>(), {
-  speed: 50,
-})
+const props = defineProps<Props>()
 
-const isHovered = ref(false)
+const containerRef = ref<HTMLElement>()
 const glitchIndex = ref(-1)
-const glitchInterval = ref<NodeJS.Timeout>()
+const glitchInterval = ref<ReturnType<typeof setInterval>>()
+// 使用单列表 + rAF 平滑滚动与循环复用，避免关键帧重置带来的闪跳
+const items = ref<Array<{ photo: Photo; uid: number }>>([])
+const uidCounter = ref(0)
+const requiredCountRef = ref<number>(8)
+const offsetX = ref(0) // 当前轨道偏移量（px）
+const isPaused = ref(false)
+const rafId = ref<number | null>(null)
+let lastTs = 0
 
-// 显示的照片（随机选取）
-const displayPhotos = computed(() => {
-  if (!props.photos || props.photos.length === 0) return []
-  const shuffled = [...props.photos].sort(() => Math.random() - 0.5)
-  return shuffled.slice(0, Math.min(20, props.photos.length))
-})
+// 计算需要多少张照片才能填满并形成无缝循环
+const calculateRequiredPhotos = () => {
+  if (!containerRef.value) return 10
 
-// 轨道样式
-const trackStyle = computed(() => {
-  const currentSpeed = isHovered.value ? props.speed * 0.3 : props.speed
-  // 计算总宽度和动画时长
-  const itemWidth = 330 + 30 // 照片宽度 + 间距
-  const totalWidth = displayPhotos.value.length * itemWidth
-  const duration = totalWidth / currentSpeed
+  const containerWidth = containerRef.value.offsetWidth
+  const itemWidth = PHOTO_WIDTH + PHOTO_GAP
 
-  return {
-    '--marquee-duration': `${duration}s`,
-    animationPlayState: isHovered.value ? 'running' : 'running',
+  // 需要足够的照片填满屏幕宽度 + 一个额外宽度（用于无缝过渡）
+  const minRequired = Math.ceil((containerWidth * 1.5) / itemWidth)
+
+  return Math.max(minRequired, 8) // 至少8张
+}
+
+// 维护一个随机队列，保证长时间播放下相对均匀随机且减少立即重复
+let randomQueue: Photo[] = []
+const refillRandomQueue = () => {
+  if (!props.photos || props.photos.length === 0) {
+    randomQueue = []
+    return
   }
+  const arr = [...props.photos]
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[arr[i], arr[j]] = [arr[j], arr[i]]
+  }
+  randomQueue = arr
+}
+const nextRandomPhoto = (avoidId?: string | number): Photo => {
+  if (randomQueue.length === 0) refillRandomQueue()
+  // 避免与上一张完全相同（如果可能）
+  if (randomQueue.length > 1 && avoidId != null && String(randomQueue[0].id) === String(avoidId)) {
+    // 将相同元素移到队尾
+    const same = randomQueue.shift()!
+    randomQueue.push(same)
+  }
+  return randomQueue.shift() as Photo
+}
+
+// 初始化或重建列表
+const initializePhotos = async () => {
+  if (!props.photos || props.photos.length === 0) return
+
+  await nextTick() // 确保容器可测量
+  refillRandomQueue()
+
+  const requiredCount = calculateRequiredPhotos()
+  requiredCountRef.value = requiredCount
+  const initial: Array<{ photo: Photo; uid: number }> = []
+  let lastId: string | number | undefined
+  for (let i = 0; i < requiredCount; i++) {
+    const p = nextRandomPhoto(lastId)
+    lastId = p.id as any
+    initial.push({ photo: p, uid: uidCounter.value++ })
+  }
+  items.value = initial
+  offsetX.value = 0
+}
+
+// 监听数据变化并初始化
+watch(() => props.photos, initializePhotos, { immediate: true })
+
+// 滚动循环：按速度推进，移出首项并追加新随机项，保证无缝
+const tick = (ts: number) => {
+  if (isPaused.value) {
+    lastTs = ts
+  } else {
+    const dt = lastTs ? (ts - lastTs) / 1000 : 0
+    const delta = SCROLL_SPEED * dt
+    offsetX.value -= delta
+    const itemWidth = PHOTO_WIDTH + PHOTO_GAP
+    // 循环复用：每当越过一个 item 宽度，将首项移到末尾并补新图
+    while (offsetX.value <= -itemWidth && items.value.length > 0) {
+      offsetX.value += itemWidth
+      const removed = items.value.shift()!
+      const last = items.value[items.value.length - 1]
+      const next = nextRandomPhoto(last?.photo?.id)
+      items.value.push({ photo: next, uid: uidCounter.value++ })
+    }
+    lastTs = ts
+  }
+  rafId.value = requestAnimationFrame(tick)
+}
+
+// 动画样式
+const trackStyle = computed(() => {
+  return {
+    transform: `translateX(${offsetX.value}px)`
+  } as Record<string, string>
 })
 
 // 格式化日期
@@ -90,33 +162,42 @@ const formatDate = (dateStr?: string) => {
   }
 }
 
-// 悬停处理
-const handleHover = (hovered: boolean) => {
-  isHovered.value = hovered
-}
-
 // 随机故障效果
 const startGlitchEffect = () => {
   glitchInterval.value = setInterval(() => {
-    if (Math.random() > 0.5) {
-      // 50%概率触发
-      const totalItems = displayPhotos.value.length * 2 // 包括两组
-      glitchIndex.value = Math.floor(Math.random() * totalItems)
-      setTimeout(() => {
-        glitchIndex.value = -1
-      }, 300)
+    if (Math.random() > 1 - GLITCH_PROBABILITY) {
+      const len = items.value.length
+      if (len > 0) {
+        glitchIndex.value = Math.floor(Math.random() * len)
+        setTimeout(() => {
+          glitchIndex.value = -1
+        }, GLITCH_DURATION)
+      }
     }
-  }, 2000)
+  }, GLITCH_INTERVAL)
 }
 
 onMounted(() => {
   startGlitchEffect()
+  // 监听窗口尺寸变化，重新计算需要的数量并重建列表
+  const handleResize = () => {
+    const newCount = calculateRequiredPhotos()
+    if (newCount !== requiredCountRef.value) {
+      initializePhotos()
+    }
+  }
+  window.addEventListener('resize', handleResize)
+  // 启动 rAF 循环
+  rafId.value = requestAnimationFrame(tick)
+  // 在卸载时移除监听与停止 rAF
+  onUnmounted(() => {
+    window.removeEventListener('resize', handleResize)
+    if (rafId.value != null) cancelAnimationFrame(rafId.value)
+  })
 })
 
 onUnmounted(() => {
-  if (glitchInterval.value) {
-    clearInterval(glitchInterval.value)
-  }
+  if (glitchInterval.value) clearInterval(glitchInterval.value)
 })
 </script>
 
@@ -124,11 +205,26 @@ onUnmounted(() => {
 .marquee-container {
   position: relative;
   width: 100%;
-  height: 500px;
+  height: v-bind('CONTAINER_HEIGHT + "px"');
   display: flex;
   align-items: center;
   overflow: hidden;
   z-index: 10;
+  /* 添加渐变遮罩，让两端淡出 */
+  mask-image: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 1) 10%,
+    rgba(0, 0, 0, 1) 90%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 1) 10%,
+    rgba(0, 0, 0, 1) 90%,
+    rgba(0, 0, 0, 0) 100%
+  );
 }
 
 /* 扫描线效果 */
@@ -154,58 +250,46 @@ onUnmounted(() => {
     transform: translateY(0);
   }
   100% {
-    transform: translateY(500px);
+    transform: translateY(v-bind('CONTAINER_HEIGHT + "px"'));
   }
-}
-
-.marquee-wrapper {
-  width: 100%;
-  overflow: hidden;
 }
 
 .marquee-track {
+  position: relative;
   display: flex;
-  gap: 30px;
-  animation: marquee var(--marquee-duration, 60s) linear infinite;
+  gap: v-bind('PHOTO_GAP + "px"');
   will-change: transform;
 }
 
-@keyframes marquee {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-50%);
-  }
-}
+/* hover 时暂停动画交由 JS 控制（mouseenter/mouseleave） */
 
 .marquee-item {
   flex-shrink: 0;
+  width: v-bind('PHOTO_WIDTH + "px"');
 }
 
 .photo-frame {
   position: relative;
-  width: 330px;
-  height: 380px;
-  border-radius: 16px;
+  width: 100%;
+  height: v-bind('PHOTO_HEIGHT + "px"');
+  border-radius: v-bind('BORDER_RADIUS + "px"');
   overflow: hidden;
   background: rgba(10, 10, 31, 0.6);
   backdrop-filter: blur(10px);
   transition: transform 0.3s ease;
-  /* GPU加速优化 */
   will-change: transform;
   transform: translateZ(0);
 }
 
 .photo-frame:hover {
-  transform: scale(1.05);
+  transform: scale(1.05) translateZ(0);
 }
 
 /* 霓虹边框 */
 .frame-border {
   position: absolute;
   inset: -2px;
-  border-radius: 16px;
+  border-radius: v-bind('BORDER_RADIUS + "px"');
   padding: 2px;
   background: linear-gradient(
     135deg,
@@ -271,9 +355,9 @@ onUnmounted(() => {
   color: #e94560;
 }
 
-/* 故障效果 - 增强版 */
+/* 故障效果 */
 .photo-frame.glitch {
-  animation: glitch 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  animation: glitch v-bind('GLITCH_DURATION + "ms"') cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 @keyframes glitch {
@@ -334,16 +418,18 @@ onUnmounted(() => {
   }
 }
 
-/* 添加故障时的边框闪烁效果 */
+/* 故障时的边框闪烁效果 */
 .photo-frame.glitch .frame-border {
-  animation: glitch-border 0.3s;
+  animation: glitch-border v-bind('GLITCH_DURATION + "ms"');
 }
 
 @keyframes glitch-border {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 1;
   }
-  25%, 75% {
+  25%,
+  75% {
     opacity: 0.3;
   }
   50% {
@@ -381,8 +467,10 @@ onUnmounted(() => {
     height: 320px;
   }
 
-  .scanline {
-    animation-duration: 2.5s;
+  @keyframes scan {
+    100% {
+      transform: translateY(360px);
+    }
   }
 }
 
@@ -402,6 +490,12 @@ onUnmounted(() => {
 
   .photo-date {
     font-size: 12px;
+  }
+
+  @keyframes scan {
+    100% {
+      transform: translateY(300px);
+    }
   }
 }
 </style>

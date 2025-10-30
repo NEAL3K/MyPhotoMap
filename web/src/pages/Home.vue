@@ -11,7 +11,7 @@
 
     <!-- 中间跑马灯层 -->
     <div class="marquee-section">
-      <MarqueeCarousel v-if="photos.length > 0" :photos="photos" :speed="1000" />
+      <MarqueeCarousel v-if="photos.length > 0" :photos="photos" />
     </div>
 
     <!-- 标题 -->
@@ -255,10 +255,20 @@ onUnmounted(() => {
   z-index: 10;
 }
 
+@keyframes gradient-flow {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
 /* 标题 */
 .hero-title {
   position: absolute;
-  top: 15%;
+  top: 12%;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
@@ -279,6 +289,7 @@ onUnmounted(() => {
   animation: gradient-flow 8s ease-in-out infinite;
   text-shadow: 0 0 30px rgba(233, 69, 96, 0.5);
   letter-spacing: 4px;
+  font-family: var(--font-kaiti);
 }
 
 .main-title::before {
@@ -296,24 +307,6 @@ onUnmounted(() => {
   z-index: -1;
 }
 
-@keyframes gradient-flow {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-}
-
-.subtitle {
-  font-size: 24px;
-  margin-top: 16px;
-  color: rgba(255, 255, 255, 0.8);
-  letter-spacing: 8px;
-  animation: fade-in 1s ease-out 0.5s both;
-}
-
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -322,6 +315,29 @@ onUnmounted(() => {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+.subtitle {
+  font-size: 28px;
+  /* margin-top: 0px; */
+  color: rgba(255, 255, 255, 0.8);
+  letter-spacing: 8px;
+  animation: fade-in 1s ease-out 0.5s backwards;
+  font-family: var(--font-kaiti)
+}
+
+/* 专门给滚动指示器的动画。subtitle不需要是因为：
+subtitle没有初始的transform属性，所以动画不会覆盖任何东西。
+它本身就在父容器.hero-title中，而父容器已经用left: 50% + transform: translateX(-50%)居中了。*/
+@keyframes fade-in-centered {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
   }
 }
 
@@ -337,7 +353,7 @@ onUnmounted(() => {
   gap: 12px;
   z-index: 15;
   cursor: pointer;
-  animation: fade-in 1s ease-out 1s both;
+  animation: fade-in-centered 1s ease-out 0.5s backwards;
 }
 
 .scroll-arrow {
