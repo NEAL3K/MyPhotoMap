@@ -11,9 +11,9 @@
         :key="item.uid"
         class="marquee-item"
       >
-        <div class="photo-frame" :class="{ glitch: glitchIndexRow1 === index }">
+        <div class="photo-frame">
           <div class="frame-border"></div>
-          <img :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
+          <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
           <div class="photo-overlay">
             <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
             <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
@@ -23,9 +23,9 @@
     </div>
     <div class="marquee-track row row-2" :style="trackStyle2">
       <div v-for="(item, index) in itemsRow2" :key="item.uid" class="marquee-item">
-        <div class="photo-frame" :class="{ glitch: glitchIndexRow2 === index }">
+        <div class="photo-frame">
           <div class="frame-border"></div>
-          <img :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
+          <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
           <div class="photo-overlay">
             <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
             <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
@@ -40,25 +40,23 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import type { Photo } from '@/stores/photos'
+import GlitchImage from './GlitchImage.vue'
 
 // ========== 配置常量 ==========
 // 说明：以下为默认视觉与动画配置，尽量保持与 CSS 一致
-const PHOTO_WIDTH = 250 // 照片宽度 (px)
-const PHOTO_HEIGHT = 325 // 照片高度 (px)
+const PHOTO_WIDTH = 230 // 照片宽度 (px)
+const PHOTO_HEIGHT = PHOTO_WIDTH * 1.5 // 照片高度 (px) 
 const PHOTO_GAP = 20 // 照片间距 (px)
 const CONTAINER_HEIGHT = 250 // 容器高度 (px)
 const BORDER_RADIUS = 16 // 圆角大小 (px)
 const SCROLL_SPEED = 250 // 滚动速度 (px/s)
-const GLITCH_PROBABILITY = 1 // 故障效果触发概率 (0-1)
-const GLITCH_INTERVAL = 500 // 故障效果触发间隔 (ms)
-const GLITCH_DURATION = 300 // 故障效果持续时间 (ms)
 // 双行配置：第二行更快且间距更大，以及两行整体纵向间距
 const ROW2_SPEED_MULT = 1.2 // 第二行速度倍数（相对 SCROLL_SPEED）
 const ROW2_GAP_FACTOR = 1.2 // 第二行间距系数（相对 PHOTO_GAP）
 const ROW_STACK_GAP = 30 // 两行垂直间距（px）
 // 第二行卡片尺寸（与第一行解耦）
-const ROW2_PHOTO_WIDTH = 325 // 第二行照片宽度 (px)
-const ROW2_PHOTO_HEIGHT = 250 // 第二行照片高度 (px)
+const ROW2_PHOTO_WIDTH = PHOTO_HEIGHT // 第二行照片宽度 (px)
+const ROW2_PHOTO_HEIGHT = PHOTO_WIDTH // 第二行照片高度 (px)
 const ROW2_BORDER_RADIUS = 16 // 第二行圆角大小 (px)
 // 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确。1.2倍率保证hover缩放空间
 const TOTAL_CONTAINER_HEIGHT = (PHOTO_HEIGHT + ROW2_PHOTO_HEIGHT + ROW_STACK_GAP) * 1.05
@@ -74,11 +72,7 @@ interface Props {
 const props = defineProps<Props>()
 
 const containerRef = ref<HTMLElement>()
-// 两行像素干扰索引（独立控制每一行）
-const glitchIndexRow1 = ref(-1)
-const glitchIndexRow2 = ref(-1)
-const glitchIndex = ref(-1) // 兼容旧变量，后续过渡移除
-const glitchInterval = ref<ReturnType<typeof setInterval>>()
+// 仅在 hover 时触发故障效果，因此不再需要行内索引与定时器
 // 使用单列表 + rAF 平滑滚动与循环复用，避免关键帧重置带来的闪跳
 const itemsRow1 = ref<Array<{ photo: Photo; uid: number }>>([])
 const itemsRow2 = ref<Array<{ photo: Photo; uid: number }>>([])
@@ -431,32 +425,7 @@ const formatDate = (dateStr?: string) => {
   }
 }
 
-// 随机故障效果
-const startGlitchEffect = () => {
-  glitchInterval.value = setInterval(() => {
-    // 随机触发像素干扰效果
-    if (Math.random() < GLITCH_PROBABILITY) {
-      const chooseRow2 = Math.random() < 1
-      if (chooseRow2) {
-        const len2 = itemsRow2.value.length
-        if (len2 > 0) {
-          glitchIndexRow2.value = Math.floor(Math.random() * len2)
-          setTimeout(() => {
-            glitchIndexRow2.value = -1
-          }, GLITCH_DURATION)
-        }
-      } else {
-        const len1 = itemsRow1.value.length
-        if (len1 > 0) {
-          glitchIndexRow1.value = Math.floor(Math.random() * len1)
-          setTimeout(() => {
-            glitchIndexRow1.value = -1
-          }, GLITCH_DURATION)
-        }
-      }
-    }
-  }, GLITCH_INTERVAL)
-}
+// 故障效果改为仅在 hover 触发，移除随机触发逻辑
 
 // 统一的窗口尺寸响应处理：尽量只在必要时重建，避免频繁抖动
 const handleResize = () => {
@@ -470,7 +439,6 @@ const handleResize = () => {
 }
 
 onMounted(() => {
-  startGlitchEffect()
   window.addEventListener('resize', handleResize)
   // 启动 rAF 循环
   rafId.value = requestAnimationFrame(tick)
@@ -478,7 +446,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   // 清理定时器、事件与动画帧，避免内存泄漏
-  if (glitchInterval.value) clearInterval(glitchInterval.value)
   window.removeEventListener('resize', handleResize)
   if (rafId.value != null) cancelAnimationFrame(rafId.value)
 })
@@ -645,6 +612,7 @@ onUnmounted(() => {
   position: absolute;
   bottom: 0;
   left: 0;
+  z-index: 2; /* 确保信息层在故障分层之上 */
   right: 0;
   padding: 20px;
   background: linear-gradient(to top, rgba(0, 0, 0, 0.9) 0%, transparent 100%);
@@ -669,88 +637,6 @@ onUnmounted(() => {
   font-size: 14px;
   opacity: 0.8;
   color: #e94560;
-}
-
-/* 故障效果 */
-.photo-frame.glitch {
-  animation: glitch v-bind('GLITCH_DURATION + "ms"') cubic-bezier(0.25, 0.46, 0.45, 0.94);
-}
-
-@keyframes glitch {
-  0% {
-    transform: translate(0) scale(1);
-    filter: none;
-    opacity: 1;
-  }
-  10% {
-    transform: translate(-5px, 5px) scale(1.02);
-    filter: hue-rotate(90deg) saturate(2);
-    opacity: 0.8;
-  }
-  20% {
-    transform: translate(5px, -5px) scale(0.98);
-    filter: hue-rotate(-90deg) saturate(2);
-    opacity: 0.9;
-  }
-  30% {
-    transform: translate(-3px, -3px) scale(1.01);
-    filter: hue-rotate(180deg) contrast(1.5);
-    opacity: 0.7;
-  }
-  40% {
-    transform: translate(4px, 4px) scale(0.99);
-    filter: hue-rotate(-45deg) saturate(2);
-    opacity: 0.85;
-  }
-  50% {
-    transform: translate(-4px, 2px) scale(1.02);
-    filter: hue-rotate(270deg) contrast(1.3);
-    opacity: 0.9;
-  }
-  60% {
-    transform: translate(3px, -4px) scale(0.98);
-    filter: hue-rotate(-180deg) saturate(1.5);
-    opacity: 0.8;
-  }
-  70% {
-    transform: translate(-2px, 3px) scale(1.01);
-    filter: hue-rotate(45deg) contrast(1.2);
-    opacity: 0.95;
-  }
-  80% {
-    transform: translate(2px, -2px) scale(0.99);
-    filter: hue-rotate(-90deg) saturate(1.8);
-    opacity: 0.85;
-  }
-  90% {
-    transform: translate(-1px, 1px) scale(1);
-    filter: hue-rotate(30deg);
-    opacity: 0.95;
-  }
-  100% {
-    transform: translate(0) scale(1);
-    filter: none;
-    opacity: 1;
-  }
-}
-
-/* 故障时的边框闪烁效果 */
-.photo-frame.glitch .frame-border {
-  animation: glitch-border v-bind('GLITCH_DURATION + "ms"');
-}
-
-@keyframes glitch-border {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  25%,
-  75% {
-    opacity: 0.3;
-  }
-  50% {
-    opacity: 0.8;
-  }
 }
 
 
