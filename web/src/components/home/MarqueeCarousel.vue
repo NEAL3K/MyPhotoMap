@@ -71,6 +71,19 @@ interface Props {
 
 const props = defineProps<Props>()
 
+// ========== 照片方向分类 ==========
+// 将照片按竖版/横版分类，用于不同行的展示
+const portraitPhotos = computed(() => {
+  // 竖版：宽高比 < 1（高度 > 宽度）
+  return props.photos.filter(p => p.aspectRatio && p.aspectRatio < 1)
+})
+
+const landscapePhotos = computed(() => {
+  // 横版：宽高比 >= 1（宽度 >= 高度）
+  return props.photos.filter(p => p.aspectRatio && p.aspectRatio >= 1)
+})
+// ==================================
+
 const containerRef = ref<HTMLElement>()
 // 仅在 hover 时触发故障效果，因此不再需要行内索引与定时器
 // 使用单列表 + rAF 平滑滚动与循环复用，避免关键帧重置带来的闪跳
@@ -193,30 +206,49 @@ const calculateRequiredPhotosFor = (itemWidth: number) => {
   return Math.max(minRequired, 8)
 }
 
-// 维护一个随机队列，保证长时间播放下相对均匀随机且减少立即重复
-let randomQueue: Photo[] = []
-const refillRandomQueue = () => {
-  if (!props.photos || props.photos.length === 0) {
-    randomQueue = []
+// ========== 方向感知的随机队列 ==========
+// 为竖版和横版分别维护随机队列，保证长时间播放下相对均匀随机且减少立即重复
+let randomQueuePortrait: Photo[] = []
+let randomQueueLandscape: Photo[] = []
+
+const refillRandomQueue = (pool: Photo[], queue: Photo[]) => {
+  if (!pool || pool.length === 0) {
+    queue.length = 0
     return
   }
-  const arr = [...props.photos]
+  const arr = [...pool]
+  // Fisher-Yates 洗牌算法
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[arr[i], arr[j]] = [arr[j], arr[i]]
   }
-  randomQueue = arr
+  queue.push(...arr)
 }
-const nextRandomPhoto = (avoidId?: string | number): Photo => {
-  if (randomQueue.length === 0) refillRandomQueue()
-  // 避免与上一张完全相同（如果可能）
-  if (randomQueue.length > 1 && avoidId != null && String(randomQueue[0].id) === String(avoidId)) {
-    // 将相同元素移到队尾
-    const same = randomQueue.shift()!
-    randomQueue.push(same)
+
+const nextRandomPhoto = (orientation: 'portrait' | 'landscape', avoidId?: string | number): Photo => {
+  const queue = orientation === 'portrait' ? randomQueuePortrait : randomQueueLandscape
+  const pool = orientation === 'portrait' ? portraitPhotos.value : landscapePhotos.value
+
+  // 如果队列为空，重新填充
+  if (queue.length === 0) {
+    refillRandomQueue(pool, queue)
   }
-  return randomQueue.shift() as Photo
+
+  // 如果指定方向的照片池为空，回退到使用全部照片
+  if (queue.length === 0 && props.photos.length > 0) {
+    return props.photos[Math.floor(Math.random() * props.photos.length)]
+  }
+
+  // 避免与上一张完全相同（如果可能）
+  if (queue.length > 1 && avoidId != null && String(queue[0].id) === String(avoidId)) {
+    // 将相同元素移到队尾
+    const same = queue.shift()!
+    queue.push(same)
+  }
+
+  return queue.shift() as Photo
 }
+// =========================================
 
 // 初始化或重建列表
 const initializePhotos = async () => {
@@ -225,24 +257,46 @@ const initializePhotos = async () => {
 
   await nextTick() // 确保容器可测量
   measureLayout() // 先尝试测量（此时可能还没有 item，后续会再测量一次）
-  refillRandomQueue()
+
+  // 重新填充两个方向的随机队列
+  randomQueuePortrait.length = 0
+  randomQueueLandscape.length = 0
+  refillRandomQueue(portraitPhotos.value, randomQueuePortrait)
+  console.log(portraitPhotos.value)
+  refillRandomQueue(landscapePhotos.value, randomQueueLandscape)
+  console.log(landscapePhotos.value)
 
   const required1 = calculateRequiredPhotosFor(measuredItemWidth.value)
   const required2 = calculateRequiredPhotosFor(measuredItemWidth2.value)
   requiredCountRow1.value = required1
   requiredCountRow2.value = required2
-  const buildList = (count: number) => {
+
+  // 构建第一行列表（竖版照片）
+  const buildListRow1 = (count: number) => {
     const arr: Array<{ photo: Photo; uid: number }> = []
     let lastId: string | number | undefined
     for (let i = 0; i < count; i++) {
-      const p = nextRandomPhoto(lastId)
+      const p = nextRandomPhoto('portrait', lastId)
       lastId = p.id as any
       arr.push({ photo: p, uid: uidCounter.value++ })
     }
     return arr
   }
-  itemsRow1.value = buildList(required1)
-  itemsRow2.value = buildList(required2)
+
+  // 构建第二行列表（横版照片）
+  const buildListRow2 = (count: number) => {
+    const arr: Array<{ photo: Photo; uid: number }> = []
+    let lastId: string | number | undefined
+    for (let i = 0; i < count; i++) {
+      const p = nextRandomPhoto('landscape', lastId)
+      lastId = p.id as any
+      arr.push({ photo: p, uid: uidCounter.value++ })
+    }
+    return arr
+  }
+
+  itemsRow1.value = buildListRow1(required1)
+  itemsRow2.value = buildListRow2(required2)
   offsetX.value = 0
   offsetX2.value = 0
 
@@ -253,12 +307,12 @@ const initializePhotos = async () => {
   const accurateRequired2 = calculateRequiredPhotosFor(measuredItemWidth2.value)
   if (accurateRequired1 !== requiredCountRow1.value) {
     requiredCountRow1.value = accurateRequired1
-    itemsRow1.value = buildList(accurateRequired1)
+    itemsRow1.value = buildListRow1(accurateRequired1)
     offsetX.value = 0
   }
   if (accurateRequired2 !== requiredCountRow2.value) {
     requiredCountRow2.value = accurateRequired2
-    itemsRow2.value = buildList(accurateRequired2)
+    itemsRow2.value = buildListRow2(accurateRequired2)
     offsetX2.value = 0
   }
 }
@@ -344,39 +398,39 @@ const tick = (ts: number) => {
     const itemWidth1 = measuredItemWidth.value || (PHOTO_WIDTH + PHOTO_GAP)
     const itemWidth2 = measuredItemWidth2.value || (PHOTO_WIDTH + Math.round(PHOTO_GAP * ROW2_GAP_FACTOR))
 
-    // 第一行循环无缝拼接（按方向判断）
+    // 第一行循环无缝拼接（竖版照片）
     if (ROW1_DIRECTION < 0) {
       while (offsetX.value <= -itemWidth1 && itemsRow1.value.length > 0) {
         offsetX.value += itemWidth1
         itemsRow1.value.shift()!
         const last1 = itemsRow1.value[itemsRow1.value.length - 1]
-        const next1 = nextRandomPhoto(last1?.photo?.id)
+        const next1 = nextRandomPhoto('portrait', last1?.photo?.id)
         itemsRow1.value.push({ photo: next1, uid: uidCounter.value++ })
       }
     } else {
       while (offsetX.value >= itemWidth1 && itemsRow1.value.length > 0) {
         offsetX.value -= itemWidth1
         const first1 = itemsRow1.value[0]
-        const next1 = nextRandomPhoto(first1?.photo?.id)
+        const next1 = nextRandomPhoto('portrait', first1?.photo?.id)
         itemsRow1.value.pop()
         itemsRow1.value.unshift({ photo: next1, uid: uidCounter.value++ })
       }
     }
 
-    // 第二行循环无缝拼接（按方向判断）
+    // 第二行循环无缝拼接（横版照片）
     if (ROW2_DIRECTION < 0) {
       while (offsetX2.value <= -itemWidth2 && itemsRow2.value.length > 0) {
         offsetX2.value += itemWidth2
         itemsRow2.value.shift()!
         const last2 = itemsRow2.value[itemsRow2.value.length - 1]
-        const next2 = nextRandomPhoto(last2?.photo?.id)
+        const next2 = nextRandomPhoto('landscape', last2?.photo?.id)
         itemsRow2.value.push({ photo: next2, uid: uidCounter.value++ })
       }
     } else {
       while (offsetX2.value >= itemWidth2 && itemsRow2.value.length > 0) {
         offsetX2.value -= itemWidth2
         const first2 = itemsRow2.value[0]
-        const next2 = nextRandomPhoto(first2?.photo?.id)
+        const next2 = nextRandomPhoto('landscape', first2?.photo?.id)
         itemsRow2.value.pop()
         itemsRow2.value.unshift({ photo: next2, uid: uidCounter.value++ })
       }

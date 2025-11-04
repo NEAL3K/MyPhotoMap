@@ -164,8 +164,22 @@ export async function scanOnce(
       const buf = await fsp.readFile(file)
       const { exif, metadata } = await extractExifData(buf)
       const dateTaken = extractDateTaken(path.basename(file), exif || undefined)
-      const width = exif?.ImageWidth || metadata.width || undefined
-      const height = exif?.ImageHeight || metadata.height || undefined
+      let width = exif?.ImageWidth || metadata.width || undefined
+      let height = exif?.ImageHeight || metadata.height || undefined
+
+      // 處理 EXIF Orientation：如果照片需要旋轉90°或270°，交換寬高
+      // Orientation 值說明：
+      // 1: 正常 (0°)
+      // 3: 旋轉180°
+      // 6: 順時針旋轉90° (需要交換寬高)
+      // 8: 逆時針旋轉90° (需要交換寬高)
+      // 5,7: 翻轉+旋轉 (需要交換寬高)
+      const orientation = exif?.Orientation || 1
+      if ([5, 6, 7, 8].includes(orientation)) {
+        // 交換寬高以反映旋轉後的實際尺寸
+        ;[width, height] = [height, width]
+      }
+
       const aspectRatio = width && height ? width / height : undefined
 
       // Store thumbnails with a safe filename based on absolute path
