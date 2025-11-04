@@ -14,9 +14,9 @@
       <MarqueeCarousel v-if="photos.length > 0" :photos="photos" />
     </div>
 
-    <!-- 标题 -->
+    <!-- 标题：仅使用赛博朋克霓虹文字效果 -->
     <div class="hero-title">
-      <h1 class="main-title" data-text="MyPhotoMap">MyPhotoMap</h1>
+      <h1 class="main-title neon">MyPhotoMap</h1>
       <!-- <p class="subtitle">发现你的视觉之旅</p> -->
     </div>
 
@@ -281,42 +281,54 @@ onUnmounted(() => {
   font-size: 72px;
   font-weight: 900;
   margin: 0;
-  background: linear-gradient(
-    -45deg, 
-    #e9e645 0%,
-    #73f079 25%,
-    #16c2d5 50%,
-    #e36ef5 75%,
-    #61b8f3 100%);
-  background-size: 300% 300%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: gradient-flow 8s ease-in-out infinite;
-  text-shadow: 0 0 30px rgba(233, 69, 96, 0.5);
+  /* 霓虹效果采用 text-shadow，不使用背景裁剪与渐变动画 */
+  color: #A6E1FF;
   letter-spacing: 4px;
   font-family: var(--font-kaiti);
 }
 
-.main-title::before {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    -45deg, 
-    #e9e645 0%,
-    #73f079 25%,
-    #16c2d5 50%,
-    #e36ef5 75%,
-    #61b8f3 100%);
-  background-size: 300% 300%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: blur(20px);
-  opacity: 0.7;
-  animation: gradient-flow 8s ease-in-out infinite;
-  z-index: -1;
+.neon {
+  /* 初始状态使用明亮的浅蓝色，text-shadow 形成霓虹发光 */
+  color: #A6E1FF;
+  text-shadow:
+    /* 紫色主发光层 */
+    0 0 7px #BE00FF,
+    0 0 10px #BE00FF,
+    0 0 21px #BE00FF,
+    /* 蓝色辅助发光层，增加层次感 */
+    0 0 42px #0073FF,
+    0 0 82px #0073FF,
+    0 0 92px #0073FF,
+    0 0 102px #0073FF;
+    /* 0 0 151px #0073FF; */
+  animation: neonFlicker 3s ease-in-out infinite;
+}
+
+/* 霓虹闪烁动画：在明暗之间过渡，营造灯管闪烁感 */
+@keyframes neonFlicker {
+  0%, 18%, 22%, 25%, 53%, 57%, 100% {
+    color: #A6E1FF;
+    text-shadow:
+      /* 亮态 - 紫色主发光层 */
+      0 0 7px #BE00FF,
+      0 0 10px #BE00FF,
+      0 0 21px #BE00FF,
+      /* 亮态 - 蓝色辅助发光层 */
+      0 0 42px #0073FF,
+      0 0 82px #0073FF,
+      0 0 92px #0073FF,
+      0 0 102px #0073FF;
+      /* 0 0 151px #0073FF; */
+  }
+  20%, 24%, 55% {
+    /* 暗态 - 文字和光晕都变暗 */
+    color: #3D3D52;
+    text-shadow:
+      0 0 5px #4A0063,
+      0 0 8px #4A0063,
+      0 0 15px #4A0063,
+      0 0 25px #002D64;
+  }
 }
 
 @keyframes fade-in {

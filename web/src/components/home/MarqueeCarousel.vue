@@ -61,7 +61,7 @@ const ROW2_PHOTO_WIDTH = 325 // 第二行照片宽度 (px)
 const ROW2_PHOTO_HEIGHT = 250 // 第二行照片高度 (px)
 const ROW2_BORDER_RADIUS = 16 // 第二行圆角大小 (px)
 // 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确。1.2倍率保证hover缩放空间
-const TOTAL_CONTAINER_HEIGHT = (PHOTO_HEIGHT + ROW2_PHOTO_HEIGHT + ROW_STACK_GAP) * 1.2
+const TOTAL_CONTAINER_HEIGHT = (PHOTO_HEIGHT + ROW2_PHOTO_HEIGHT + ROW_STACK_GAP) * 1.05
 // 行滚动方向：-1 表示向左，1 表示向右
 const ROW1_DIRECTION = -1 // 第一行向左滚动
 const ROW2_DIRECTION = 1 // 第二行向右滚动（反向）
