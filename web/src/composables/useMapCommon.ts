@@ -13,64 +13,61 @@ export function useMapCommon() {
   const lang = ref<Language>('zh')
 
 
-const applyStyle = (m: mapboxgl.Map) => {
-  // console.log('applyStyle', mapTheme.value)
-  try {
-    // 优先使用 Mapbox Standard 样式，
-    // 并通过 setConfigProperty 这个新版API来设置 `basemap.lightPreset` 属性。
-    const preset = mapTheme.value === 'night' ? 'night' : 'day';
-
-    const doApply = () => {
-      (m as any).setConfigProperty?.('basemap', 'lightPreset', preset);
-      // 保持雾效/天空效果与主题同步。
-      applyFog(m);
-    };
-
-    // 检查地图的样式是否已经完全加载。如果在样式未加载完成时尝试修改它，会导致错误或无效操作。
-    const isLoaded = (m as any).isStyleLoaded?.();
-    
-    // 如果样式尚未加载...
-    if (!isLoaded) {
-      // ...那么我们创建一个只执行一次的事件监听函数 `once`。
-      const once = () => {
-        try {
-          // 在执行完任务后，立即尝试移除这个监听器自身，确保它只被触发一次。
-          // 比如在用户快速切换样式时，旧的监听器就不会被再次错误地触发。
-          (m as any).off?.('style.load', once as any);
-        } catch {}
-        doApply();
-      };
-      
-      // ...然后将这个 `once` 函数绑定到地图的 'style.load' 事件上。
-      // 当地图样式加载完成后，这个函数就会被自动调用。
-      (m as any).on?.('style.load', once);
-    } 
-    // 如果样式已经加载...
-    else {
-      // ...那么我们就可以直接、安全地执行样式应用操作了。
-      doApply();
-    }
-  } catch {} 
-};
-
-
-  const applyLanguage = (m: mapboxgl.Map) => {
+  const applyStyle = (m: mapboxgl.Map) => {
+    // console.log('applyStyle', mapTheme.value)
     try {
-      const style = m.getStyle()
-      for (const layer of style.layers || []) {
-        const lyr: any = layer as any
-        if (lyr.type === 'symbol') {
-          const hasText = lyr.layout && (lyr.layout['text-field'] || lyr.layout['text-field'] === '')
-          if (hasText) {
-            m.setLayoutProperty(layer.id, 'text-field', [
-              'coalesce',
-              ['get', `name_${lang.value}`],
-              ['get', 'name'],
-            ] as any)
-          }
-        }
+      // 优先使用 Mapbox Standard 样式，
+      // 并通过 setConfigProperty 这个新版API来设置 `basemap.lightPreset` 属性。
+      const preset = mapTheme.value === 'night' ? 'night' : 'day';
+
+      const doApply = () => {
+        (m as any).setConfigProperty?.('basemap', 'lightPreset', preset);
+        // 保持雾效/天空效果与主题同步。
+        applyFog(m);
+      };
+
+      // 检查地图的样式是否已经完全加载。如果在样式未加载完成时尝试修改它，会导致错误或无效操作。
+      const isLoaded = (m as any).isStyleLoaded?.();
+
+      // 如果样式尚未加载
+      if (!isLoaded) {
+        // 那么我们创建一个只执行一次的事件监听函数 `once`。
+        const once = () => {
+          try {
+            // 在执行完任务后，立即尝试移除这个监听器自身，确保它只被触发一次。
+            // 比如在用户快速切换样式时，旧的监听器就不会被再次错误地触发。
+            (m as any).off?.('style.load', once as any);
+          } catch { }
+          doApply();
+        };
+
+        // 然后将这个 `once` 函数绑定到地图的 'style.load' 事件上。
+        // 当地图样式加载完成后，这个函数就会被自动调用。
+        (m as any).on?.('style.load', once);
       }
-    } catch {}
+      // 如果样式已经加载
+      else {
+        // 那么我们就可以直接、安全地执行样式应用操作了。
+        doApply();
+      }
+    } catch { }
+  };
+
+  // 语言映射表
+  const langMap: Record<string, string> = {
+    'zh': 'zh-Hans',  // 简体中文
+    'en': 'en',       // 英语
+  }
+
+  // 将语言代码映射到 Mapbox 字段名格式
+  const getMapboxLanguage = () => {
+    return langMap[lang.value] || lang.value
+  }
+
+  const applyLanguage = (_m: mapboxgl.Map) => {
+    // 注意：Mapbox Standard 样式的语言必须在地图初始化时通过 language 参数设置
+    // 动态切换语言需要重新创建地图实例
+    // 此函数保留用于兼容性，实际语言切换在地图初始化时完成
   }
 
   const applyFog = (m: mapboxgl.Map) => {
@@ -93,7 +90,7 @@ const applyStyle = (m: mapboxgl.Map) => {
           'star-intensity': 0.7,
         } as any)
       }
-    } catch {}
+    } catch { }
   }
 
   const setupMapWatchers = (mGetter: () => mapboxgl.Map | null) => {
@@ -102,6 +99,39 @@ const applyStyle = (m: mapboxgl.Map) => {
     watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })
   }
 
-  return { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers }
+  // 创建 Mapbox 地图的统一函数
+  const createMapboxMap = (
+    mapboxglModule: any,
+    container: HTMLDivElement,
+    language: Language,
+    options?: {
+      center?: [number, number]
+      zoom?: number
+      bearing?: number
+      pitch?: number
+      projection?: 'globe' | 'mercator'
+      localFontFamily?: string
+    }
+  ): mapboxgl.Map => {
+    const m = new mapboxglModule.Map({
+      container,
+      style: 'mapbox://styles/mapbox/standard',
+      language: langMap[language] || language,
+      config: {
+        basemap: {
+          lightPreset: mapTheme.value === 'night' ? 'night' : 'day',
+        }
+      } as any,
+      center: options?.center || [0, 20],
+      zoom: options?.zoom || 1.5,
+      bearing: options?.bearing || 0,
+      pitch: options?.pitch || 0,
+      projection: options?.projection || 'globe',
+      localFontFamily: options?.localFontFamily || "'方正新楷体_GBK','Consolas', 'sans-serif'",
+    })
+    return m
+  }
+
+  return { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers, getMapboxLanguage, createMapboxMap }
 }
 
