@@ -285,49 +285,35 @@ onUnmounted(() => {
   color: #A6E1FF;
   letter-spacing: 4px;
   font-family: var(--font-kaiti);
+  /* 性能优化：将 title 隔离到独立的合成层，避免影响其他元素 */
+  will-change: opacity;
+  transform: translateZ(0);
 }
 
 .neon {
   /* 初始状态使用明亮的浅蓝色，text-shadow 形成霓虹发光 */
   color: #A6E1FF;
+  /* 减少 text-shadow 层数以提升性能（从7层减少到4层） */
   text-shadow:
     /* 紫色主发光层 */
-    0 0 7px #BE00FF,
     0 0 10px #BE00FF,
     0 0 21px #BE00FF,
-    /* 蓝色辅助发光层，增加层次感 */
+    /* 蓝色辅助发光层 */
     0 0 42px #0073FF,
     0 0 82px #0073FF,
-    0 0 92px #0073FF,
     0 0 102px #0073FF;
-    /* 0 0 151px #0073FF; */
-  animation: neonFlicker 3s ease-in-out infinite;
+  /* 使用 opacity 代替复杂的 text-shadow 变化，大幅提升性能 */
+  animation: neonFlicker 5s ease-in-out infinite;
 }
 
-/* 霓虹闪烁动画：在明暗之间过渡，营造灯管闪烁感 */
+/* 霓虹闪烁动画：使用 opacity 代替 text-shadow 变化，性能更优 */
 @keyframes neonFlicker {
   0%, 18%, 22%, 25%, 53%, 57%, 100% {
-    color: #A6E1FF;
-    text-shadow:
-      /* 亮态 - 紫色主发光层 */
-      0 0 7px #BE00FF,
-      0 0 10px #BE00FF,
-      0 0 21px #BE00FF,
-      /* 亮态 - 蓝色辅助发光层 */
-      0 0 42px #0073FF,
-      0 0 82px #0073FF,
-      0 0 92px #0073FF,
-      0 0 102px #0073FF;
-      /* 0 0 151px #0073FF; */
+    opacity: 1;
   }
   20%, 24%, 55% {
-    /* 暗态 - 文字和光晕都变暗 */
-    color: #3D3D52;
-    text-shadow:
-      0 0 5px #4A0063,
-      0 0 8px #4A0063,
-      0 0 15px #4A0063,
-      0 0 25px #002D64;
+    /* 暗态 - 仅降低透明度，不改变阴影 */
+    opacity: 0.3;
   }
 }
 
