@@ -11,11 +11,15 @@
 
     <!-- 中间跑马灯层 -->
     <div class="marquee-section">
-      <MarqueeCarousel v-if="photos.length > 0" :photos="photos" />
+      <MarqueeCarousel
+        v-if="photos.length > 0"
+        :photos="photos"
+        @title-position="handleTitlePosition"
+      />
     </div>
 
     <!-- 标题：仅使用赛博朋克霓虹文字效果 -->
-    <div class="hero-title">
+    <div class="hero-title" :style="titleStyle">
       <h1 class="main-title neon">MyPhotoMap</h1>
       <!-- <p class="subtitle">发现你的视觉之旅</p> -->
     </div>
@@ -52,10 +56,31 @@ const store = usePhotosStore()
 const particleCanvas = ref<HTMLCanvasElement>()
 const wheelDebounceTimer = ref<NodeJS.Timeout>()
 const animationFrameId = ref<number>()
+const titleTopPosition = ref<number>(0) // 标题的 top 位置（px）
 
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
 const error = computed(() => store.error)
+
+// 接收来自 MarqueeCarousel 的标题位置
+const handleTitlePosition = (topPx: number) => {
+  titleTopPosition.value = topPx
+}
+
+// 标题样式：使用计算好的位置，未计算完成前保持透明
+const titleStyle = computed(() => {
+  if (titleTopPosition.value === 0) {
+    return {
+      top: '0%', // 默认位置，等待跑马灯计算
+      opacity: '0' // 隐藏，避免位置跳动
+    }
+  }
+  return {
+    // 逻辑上居中，但是视觉上会偏上，因此额外添加10px
+    top: `${titleTopPosition.value + 10}px`,
+    opacity: '1' // 位置确定后渐显
+  }
+})
 
 // 处理滚轮事件
 const handleWheel = (e: WheelEvent) => {
@@ -268,12 +293,14 @@ onUnmounted(() => {
 /* 标题 */
 .hero-title {
   position: absolute;
-  top: 7.5%;
+  /* top 和 opacity 由 JS 动态计算 */
   left: 50%;
-  transform: translateX(-50%);
+  transform: translateX(-50%) translateY(-50%);
   text-align: center;
   z-index: 15;
   pointer-events: none;
+  /* 平滑过渡：opacity 渐显 + top 位置变化（仅在 resize 时触发） */
+  transition: opacity 1s ease-out, top 1s ease-out;
 }
 
 .main-title {
@@ -303,15 +330,15 @@ onUnmounted(() => {
     0 0 82px #0073FF,
     0 0 102px #0073FF;
   /* 使用 opacity 代替复杂的 text-shadow 变化，大幅提升性能 */
-  animation: neonFlicker 5s ease-in-out infinite;
+  animation: neonFlicker 6s ease-in-out infinite;
 }
 
 /* 霓虹闪烁动画：使用 opacity 代替 text-shadow 变化，性能更优 */
 @keyframes neonFlicker {
-  0%, 18%, 22%, 25%, 53%, 57%, 100% {
+  0%, 28%, 32%, 35%, 73%, 77%, 100% {
     opacity: 1;
   }
-  20%, 24%, 55% {
+  30%, 34%, 75% {
     /* 暗态 - 仅降低透明度，不改变阴影 */
     opacity: 0.3;
   }

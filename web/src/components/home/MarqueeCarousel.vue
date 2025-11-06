@@ -44,32 +44,69 @@ import GlitchImage from './GlitchImage.vue'
 
 // ========== 配置常量 ==========
 // 说明：以下为默认视觉与动画配置，尽量保持与 CSS 一致
-const PHOTO_WIDTH = 230 // 照片宽度 (px)
-const PHOTO_HEIGHT = PHOTO_WIDTH * 1.5 // 照片高度 (px) 
-const PHOTO_GAP = 20 // 照片间距 (px)
-const CONTAINER_HEIGHT = 250 // 容器高度 (px)
+// 响应式尺寸配置：支持视口宽度百分比3:2
+const PHOTO_HIGHT_PERCENTAGE = 0.4
+const PHOTO_WIDTH = computed(() => PHOTO_HEIGHT.value * 0.67) // 照片宽度 (px)，初始值 230
+const PHOTO_HEIGHT = ref(370) // 照片高度 (px)
+const PHOTO_GAP_PERCENTAGE = 0.05
+const PHOTO_GAP = ref(20) // 照片间距 (px)
+const CONTAINER_HEIGHT = ref(250) // 容器高度 (px)
 const BORDER_RADIUS = 16 // 圆角大小 (px)
 const SCROLL_SPEED = 250 // 滚动速度 (px/s)
 // 双行配置：第二行更快且间距更大，以及两行整体纵向间距
 const ROW2_SPEED_MULT = 1.2 // 第二行速度倍数（相对 SCROLL_SPEED）
 const ROW2_GAP_FACTOR = 1.2 // 第二行间距系数（相对 PHOTO_GAP）
-const ROW_STACK_GAP = 30 // 两行垂直间距（px）
+const ROW_STACK_GAP = ref(30) // 两行垂直间距（px）
 // 第二行卡片尺寸（与第一行解耦）
-const ROW2_PHOTO_WIDTH = PHOTO_HEIGHT // 第二行照片宽度 (px)
-const ROW2_PHOTO_HEIGHT = PHOTO_WIDTH // 第二行照片高度 (px)
+const ROW2_PHOTO_WIDTH = computed(() => PHOTO_HEIGHT.value) // 第二行照片宽度 (px)
+const ROW2_PHOTO_HEIGHT = computed(() => PHOTO_WIDTH.value) // 第二行照片高度 (px)
 const ROW2_BORDER_RADIUS = 16 // 第二行圆角大小 (px)
 // 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确。1.2倍率保证hover缩放空间
-const TOTAL_CONTAINER_HEIGHT = (PHOTO_HEIGHT + ROW2_PHOTO_HEIGHT + ROW_STACK_GAP) * 1.05
+const TOTAL_CONTAINER_HEIGHT = computed(() => (PHOTO_HEIGHT.value + ROW2_PHOTO_HEIGHT.value + ROW_STACK_GAP.value) * 1.05)
 // 行滚动方向：-1 表示向左，1 表示向右
 const ROW1_DIRECTION = -1 // 第一行向左滚动
 const ROW2_DIRECTION = 1 // 第二行向右滚动（反向）
 // ==============================
+
+// ========== 响应式尺寸计算 ==========
+// 根据视口宽度动态调整照片尺寸
+const calculateResponsiveSizes = () => {
+  const vh = window.innerHeight
+
+  PHOTO_HEIGHT.value = vh * PHOTO_HIGHT_PERCENTAGE
+
+  // 间距也可响应式调整
+  PHOTO_GAP.value = PHOTO_WIDTH.value * PHOTO_GAP_PERCENTAGE
+  ROW_STACK_GAP.value = PHOTO_HEIGHT.value * PHOTO_GAP_PERCENTAGE
+
+  // 计算标题位置并通知父组件Home.vue
+  calculateAndEmitTitlePosition()
+}
+
+// 计算标题应该放置的位置（居中于顶栏和跑马灯之间）
+const calculateAndEmitTitlePosition = () => {
+  const screenHeight = window.innerHeight
+  const marqueeHeight = TOTAL_CONTAINER_HEIGHT.value
+  const marqueeTop = (screenHeight - marqueeHeight) / 2 // 跑马灯垂直居中的 top 值
+
+  // 标题位置：顶栏底部和跑马灯顶部的中点
+  const titleTop =  marqueeTop / 2
+  console.log('titleTop', titleTop)
+
+  emit('titlePosition', titleTop)
+}
+// ======================================
 
 interface Props {
   photos: Photo[]
 }
 
 const props = defineProps<Props>()
+
+// 定义 emits，用于向Home.vue传递计算好的标题位置
+const emit = defineEmits<{
+  titlePosition: [topPx: number]
+}>()
 
 // ========== 照片方向分类 ==========
 // 将照片按竖版/横版分类，用于不同行的展示
@@ -137,8 +174,8 @@ const easeOutCubic = (t: number) => {
   return 1 - inv * inv * inv
 }
 // 实际布局测量相关：为了解决 CSS 响应式与 JS 常量不一致导致的错位问题
-const measuredItemWidth = ref<number>(PHOTO_WIDTH + PHOTO_GAP)
-const measuredItemWidth2 = ref<number>(PHOTO_WIDTH + Math.round(PHOTO_GAP * ROW2_GAP_FACTOR)) // 单项真实宽度（包含 gap）
+const measuredItemWidth = ref<number>(PHOTO_WIDTH.value + PHOTO_GAP.value)
+const measuredItemWidth2 = ref<number>(PHOTO_WIDTH.value + Math.round(PHOTO_GAP.value * ROW2_GAP_FACTOR)) // 单项真实宽度（包含 gap）
 
 // 从 DOM 测量首个 item 的宽度与 track 的 gap，确保与 CSS 一致
 const measureLayout = () => {
@@ -148,7 +185,7 @@ const measureLayout = () => {
   // 第一行
   const track1 = container.querySelector('.row-1.marquee-track') as HTMLElement | null
   const item1 = container.querySelector('.row-1 .marquee-item') as HTMLElement | null
-  let gap1 = PHOTO_GAP
+  let gap1 = PHOTO_GAP.value
   try {
     if (track1) {
       const cs1 = window.getComputedStyle(track1)
@@ -157,7 +194,7 @@ const measureLayout = () => {
       if (!Number.isNaN(p1)) gap1 = p1
     }
   } catch {}
-  let w1 = PHOTO_WIDTH
+  let w1 = PHOTO_WIDTH.value
   if (item1) {
     const r1 = item1.getBoundingClientRect()
     if (r1 && r1.width > 0) w1 = r1.width
@@ -167,7 +204,7 @@ const measureLayout = () => {
   // 第二行
   const track2 = container.querySelector('.row-2.marquee-track') as HTMLElement | null
   const item2 = container.querySelector('.row-2 .marquee-item') as HTMLElement | null
-  let gap2 = Math.round(PHOTO_GAP * ROW2_GAP_FACTOR)
+  let gap2 = Math.round(PHOTO_GAP.value * ROW2_GAP_FACTOR)
   try {
     if (track2) {
       const cs2 = window.getComputedStyle(track2)
@@ -176,7 +213,7 @@ const measureLayout = () => {
       if (!Number.isNaN(p2)) gap2 = p2
     }
   } catch {}
-  let w2 = ROW2_PHOTO_WIDTH
+  let w2 = ROW2_PHOTO_WIDTH.value
   if (item2) {
     const r2 = item2.getBoundingClientRect()
     if (r2 && r2.width > 0) w2 = r2.width
@@ -189,7 +226,7 @@ const calculateRequiredPhotos = () => {
   if (!containerRef.value) return 10
 
   const containerWidth = containerRef.value.getBoundingClientRect().width || containerRef.value.offsetWidth
-  const itemWidth = measuredItemWidth.value || (PHOTO_WIDTH + PHOTO_GAP)
+  const itemWidth = measuredItemWidth.value || (PHOTO_WIDTH.value + PHOTO_GAP.value)
 
   // 需要足够的照片填满屏幕宽度 + 一个额外宽度（用于无缝过渡）
   const minRequired = Math.ceil((containerWidth * 1.5) / itemWidth)
@@ -201,7 +238,7 @@ const calculateRequiredPhotos = () => {
 const calculateRequiredPhotosFor = (itemWidth: number) => {
   if (!containerRef.value) return 10
   const containerWidth = containerRef.value.getBoundingClientRect().width || containerRef.value.offsetWidth
-  const width = itemWidth || (PHOTO_WIDTH + PHOTO_GAP)
+  const width = itemWidth || (PHOTO_WIDTH.value + PHOTO_GAP.value)
   const minRequired = Math.ceil((containerWidth * 1.5) / width)
   return Math.max(minRequired, 8)
 }
@@ -262,9 +299,7 @@ const initializePhotos = async () => {
   randomQueuePortrait.length = 0
   randomQueueLandscape.length = 0
   refillRandomQueue(portraitPhotos.value, randomQueuePortrait)
-  console.log(portraitPhotos.value)
   refillRandomQueue(landscapePhotos.value, randomQueueLandscape)
-  console.log(landscapePhotos.value)
 
   const required1 = calculateRequiredPhotosFor(measuredItemWidth.value)
   const required2 = calculateRequiredPhotosFor(measuredItemWidth2.value)
@@ -395,8 +430,8 @@ const tick = (ts: number) => {
     const delta2 = SCROLL_SPEED * ROW2_SPEED_MULT * speedFactor * dt * ROW2_DIRECTION
     offsetX2.value += delta2
 
-    const itemWidth1 = measuredItemWidth.value || (PHOTO_WIDTH + PHOTO_GAP)
-    const itemWidth2 = measuredItemWidth2.value || (PHOTO_WIDTH + Math.round(PHOTO_GAP * ROW2_GAP_FACTOR))
+    const itemWidth1 = measuredItemWidth.value || (PHOTO_WIDTH.value + PHOTO_GAP.value)
+    const itemWidth2 = measuredItemWidth2.value || (PHOTO_WIDTH.value + Math.round(PHOTO_GAP.value * ROW2_GAP_FACTOR))
 
     // 第一行循环无缝拼接（竖版照片）
     if (ROW1_DIRECTION < 0) {
@@ -444,12 +479,12 @@ const tick = (ts: number) => {
 const trackStyle1 = computed(() => {
   return {
     transform: `translateX(${offsetX.value}px)`,
-    gap: `${PHOTO_GAP}px`,
-    columnGap: `${PHOTO_GAP}px`
+    gap: `${PHOTO_GAP.value}px`,
+    columnGap: `${PHOTO_GAP.value}px`
   } as Record<string, string>
 })
 const trackStyle2 = computed(() => {
-  const gap2 = Math.round(PHOTO_GAP * ROW2_GAP_FACTOR)
+  const gap2 = Math.round(PHOTO_GAP.value * ROW2_GAP_FACTOR)
   return {
     transform: `translateX(${offsetX2.value}px)`,
     gap: `${gap2}px`,
@@ -483,9 +518,11 @@ const formatDate = (dateStr?: string) => {
 
 // 统一的窗口尺寸响应处理：尽量只在必要时重建，避免频繁抖动
 const handleResize = () => {
+  // 先重新计算响应式尺寸
+  calculateResponsiveSizes()
   // 尺寸变化后先重新测量 item 宽度，再判断是否需要重建
   measureLayout()
-    const newCount1 = calculateRequiredPhotosFor(measuredItemWidth.value)
+  const newCount1 = calculateRequiredPhotosFor(measuredItemWidth.value)
   const newCount2 = calculateRequiredPhotosFor(measuredItemWidth2.value)
   if (newCount1 !== requiredCountRow1.value || newCount2 !== requiredCountRow2.value) {
     initializePhotos()
@@ -493,6 +530,8 @@ const handleResize = () => {
 }
 
 onMounted(() => {
+  // 初始化时计算响应式尺寸
+  calculateResponsiveSizes()
   window.addEventListener('resize', handleResize)
   // 启动 rAF 循环
   rafId.value = requestAnimationFrame(tick)
