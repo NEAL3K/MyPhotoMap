@@ -25,7 +25,7 @@
     </div>
 
     <!-- 向下滚动指示器 -->
-    <div class="scroll-indicator">
+    <div class="scroll-indicator" :style="scrollIndicatorStyle">
       <div class="scroll-arrow"></div>
       <span class="scroll-text">向下滚动查看画廊</span>
     </div>
@@ -78,6 +78,21 @@ const titleStyle = computed(() => {
   return {
     // 逻辑上居中，但是视觉上会偏上，因此额外添加10px
     top: `${titleTopPosition.value + 10}px`,
+    opacity: '1' // 位置确定后渐显
+  }
+})
+
+// 滚动指示器样式：因为container居中，因此可以复用标题位置对称实现
+const scrollIndicatorStyle = computed(() => {
+  if (titleTopPosition.value === 0) {
+    return {
+      bottom: '0%', // 默认位置
+      opacity: '0' // 隐藏，避免位置跳动
+    }
+  }
+  return {
+    // 使用相同的距离值，但作为 bottom（对称布局）
+    bottom: `${titleTopPosition.value + 10}px`,
     opacity: '1' // 位置确定后渐显
   }
 })
@@ -381,16 +396,18 @@ subtitle没有初始的transform属性，所以动画不会覆盖任何东西。
 /* 滚动指示器 */
 .scroll-indicator {
   position: absolute;
-  bottom: 40px;
+  /* bottom 和 opacity 由 JS 动态计算（对称于标题位置） */
   left: 50%;
-  transform: translateX(-50%);
+  /* 水平居中 + 垂直居中：bottom 是指示器中心位置，向上偏移自身高度的 50% */
+  transform: translateX(-50%) translateY(50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
   z-index: 15;
   cursor: pointer;
-  animation: fade-in-centered 1s ease-out 0.5s backwards;
+  /* 平滑过渡：opacity 渐显 + bottom 位置变化 */
+  transition: opacity 1s ease-out, bottom 1s ease-out;
 }
 
 .scroll-arrow {
@@ -427,10 +444,11 @@ subtitle没有初始的transform属性，所以动画不会覆盖任何东西。
 }
 
 .scroll-text {
-  font-size: 14px;
+  font-size: 18px;
   color: rgba(22, 194, 213, 0.8);
   letter-spacing: 2px;
   text-transform: uppercase;
+  font-family: var(--font-kaiti);
 }
 
 .scroll-indicator:hover .scroll-arrow {
