@@ -45,7 +45,7 @@ import GlitchImage from './GlitchImage.vue'
 // ========== 配置常量 ==========
 // 说明：以下为默认视觉与动画配置，尽量保持与 CSS 一致
 // 响应式尺寸配置：支持视口宽度百分比3:2
-const PHOTO_HIGHT_PERCENTAGE = 0.4
+const PHOTO_HIGHT_PERCENTAGE = 0.375 // 只需要改这个值，其他值会自动计算
 const PHOTO_WIDTH = computed(() => PHOTO_HEIGHT.value * 0.67) // 照片宽度 (px)，初始值 230
 const PHOTO_HEIGHT = ref(370) // 照片高度 (px)
 const PHOTO_GAP_PERCENTAGE = 0.05
@@ -91,7 +91,6 @@ const calculateAndEmitTitlePosition = () => {
 
   // 标题位置：顶栏底部和跑马灯顶部的中点
   const titleTop =  marqueeTop / 2
-  console.log('titleTop', titleTop)
 
   emit('titlePosition', titleTop)
 }
