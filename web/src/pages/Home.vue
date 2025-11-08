@@ -6,8 +6,13 @@
       <canvas ref="particleCanvas" class="particle-canvas"></canvas>
     </div>
 
-    <!-- 背景浮动照片层 -->
-    <FloatingPhotos v-if="photos.length > 0" :photos="photos" :count="15" />
+    <!-- 背景波纹照片墙 -->
+    <!-- <WaveRippleWall
+      v-if="photos.length > 0"
+      :photos="photos"
+      :carousel-top="carouselTop"
+      :carousel-height="carouselHeight"
+    /> -->
 
     <!-- 中间跑马灯层 -->
     <div class="marquee-section">
@@ -15,12 +20,17 @@
         v-if="photos.length > 0"
         :photos="photos"
         @title-position="handleTitlePosition"
+        @carousel-dimension="handleCarouselDimension"
       />
     </div>
 
     <!-- 标题：仅使用赛博朋克霓虹文字效果 -->
     <div class="hero-title" :style="titleStyle">
-      <h1 class="main-title neon">MyPhotoMap</h1>
+      <h1
+        ref="mainTitleEl"
+        class="main-title neon"
+        aria-label="MyPhotoMap"
+      >MyPhotoMap</h1>
       <!-- <p class="subtitle">发现你的视觉之旅</p> -->
     </div>
 
@@ -44,10 +54,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePhotosStore } from '@/stores/photos'
-import FloatingPhotos from '@/components/home/FloatingPhotos.vue'
+import WaveRippleWall from '@/components/home/WaveRippleWall.vue'
 import MarqueeCarousel from '@/components/home/MarqueeCarousel.vue'
 
 const router = useRouter()
@@ -57,6 +67,8 @@ const particleCanvas = ref<HTMLCanvasElement>()
 const wheelDebounceTimer = ref<NodeJS.Timeout>()
 const animationFrameId = ref<number>()
 const titleTopPosition = ref<number>(0) // 标题的 top 位置（px）
+const carouselTop = ref<number>(0) // 跑马灯的 top 位置（px）
+const carouselHeight = ref<number>(0) // 跑马灯的高度（px）
 
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
@@ -67,11 +79,17 @@ const handleTitlePosition = (topPx: number) => {
   titleTopPosition.value = topPx
 }
 
+// 接收来自 MarqueeCarousel 的跑马灯尺寸信息
+const handleCarouselDimension = (top: number, height: number) => {
+  carouselTop.value = top
+  carouselHeight.value = height
+}
+
 // 标题样式：使用计算好的位置，未计算完成前保持透明
 const titleStyle = computed(() => {
   if (titleTopPosition.value === 0) {
     return {
-      top: '0%', // 默认位置，等待跑马灯计算
+      top: '5%', // 默认位置，等待跑马灯计算
       opacity: '0' // 隐藏，避免位置跳动
     }
   }
@@ -86,7 +104,7 @@ const titleStyle = computed(() => {
 const scrollIndicatorStyle = computed(() => {
   if (titleTopPosition.value === 0) {
     return {
-      bottom: '0%', // 默认位置
+      bottom: '5%', // 默认位置
       opacity: '0' // 隐藏，避免位置跳动
     }
   }
@@ -266,8 +284,10 @@ onUnmounted(() => {
 .gradient-bg {
   position: absolute;
   inset: 0;
-  background: linear-gradient(135deg, #0a0a1f 0%, #1a0a2e 50%, #16213e 100%);
-  animation: bg-shift 15s ease-in-out infinite alternate;
+  background: linear-gradient(135deg, rgb(30, 30, 30) 0%, rgb(0, 0, 0) 35%, #000000 100%);
+  /* 关键：让背景尺寸大于容器尺寸，这样移动时才有效果 */
+  background-size: 150% 150%; 
+  animation: bg-shift 2s ease-in-out infinite alternate;
 }
 
 @keyframes bg-shift {

@@ -15,6 +15,7 @@
             :src="photo.thumbnailUrl"
             :alt="photo.title || '照片'"
             @load="onImageLoad(index)"
+            @error="onImageError(index, 'front')"
           />
         </div>
         <!-- 背面 -->
@@ -23,6 +24,7 @@
             v-if="backPhotos[index]"
             :src="backPhotos[index].thumbnailUrl"
             :alt="backPhotos[index].title || '照片'"
+            @error="onImageError(index, 'back')"
           />
         </div>
       </div>
@@ -105,11 +107,15 @@ const getPhotoStyle = (index: number) => {
   const scale = 1 - pos.depth * 0.08
   const opacity = 0.7 - pos.depth * 0.08
 
+  // 根据照片的宽高比计算高度（假设平均宽高比为 3:2）
+  const height = pos.size * 0.75
+
   return {
     left: `${pos.left}%`,
     top: `${pos.top}%`,
     zIndex,
     width: `${pos.size}px`,
+    height: `${height}px`,
     opacity: loadedImages.value[index] ? opacity : 0,
     '--rotation': `${pos.rotation}deg`,
     '--animation-duration': `${pos.animationDuration}s`,
@@ -123,6 +129,18 @@ const getPhotoStyle = (index: number) => {
 // 图片加载完成
 const onImageLoad = (index: number) => {
   loadedImages.value[index] = true
+  console.log(`[FloatingPhotos] Image loaded: index=${index}, url=${displayPhotos.value[index]?.thumbnailUrl}`)
+}
+
+// 图片加载失败
+const onImageError = (index: number, side: 'front' | 'back') => {
+  const photo = side === 'front' ? displayPhotos.value[index] : backPhotos.value[index]
+  console.error(`[FloatingPhotos] Image load error: index=${index}, side=${side}, url=${photo?.thumbnailUrl}`)
+
+  // 前面图片加载失败时，仍然显示元素（使用较低的透明度）
+  if (side === 'front') {
+    loadedImages.value[index] = true
+  }
 }
 
 // 翻转照片
@@ -169,10 +187,20 @@ const stopAutoSwitch = () => {
 
 // 初始化
 onMounted(() => {
-  positions.value = distributePhotos(displayPhotos.value.length)
-  flippedStates.value = new Array(displayPhotos.value.length).fill(false)
-  backPhotos.value = new Array(displayPhotos.value.length).fill(null)
-  loadedImages.value = new Array(displayPhotos.value.length).fill(false)
+  const photoCount = displayPhotos.value.length
+  console.log(`[FloatingPhotos] Mounted with ${photoCount} photos`)
+  console.log(`[FloatingPhotos] Total available photos: ${props.photos.length}`)
+
+  if (photoCount > 0) {
+    console.log(`[FloatingPhotos] Sample photo URL: ${displayPhotos.value[0]?.thumbnailUrl}`)
+  } else {
+    console.warn('[FloatingPhotos] No photos to display!')
+  }
+
+  positions.value = distributePhotos(photoCount)
+  flippedStates.value = new Array(photoCount).fill(false)
+  backPhotos.value = new Array(photoCount).fill(null)
+  loadedImages.value = new Array(photoCount).fill(false)
 
   // 启动自动切换
   startAutoSwitch()
@@ -190,6 +218,7 @@ onUnmounted(() => {
   overflow: hidden;
   perspective: 1500px;
   pointer-events: none;
+  z-index: 3; /* 在背景层（z-index: 0）之上，跑马灯（z-index: 10）之下 */
   /* GPU加速优化 */
   will-change: transform;
   transform: translateZ(0);

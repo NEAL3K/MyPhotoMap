@@ -45,7 +45,7 @@ import GlitchImage from './GlitchImage.vue'
 // ========== 配置常量 ==========
 // 说明：以下为默认视觉与动画配置，尽量保持与 CSS 一致
 // 响应式尺寸配置：支持视口宽度百分比3:2
-const PHOTO_HIGHT_PERCENTAGE = 0.375 // 只需要改这个值，其他值会自动计算
+const PHOTO_HIGHT_PERCENTAGE = 0.35 // 只需要改这个值，其他值会自动计算（从0.375调整为0.31，减小约17%）
 const PHOTO_WIDTH = computed(() => PHOTO_HEIGHT.value * 0.67) // 照片宽度 (px)，初始值 230
 const PHOTO_HEIGHT = ref(370) // 照片高度 (px)
 const PHOTO_GAP_PERCENTAGE = 0.05
@@ -83,7 +83,7 @@ const calculateResponsiveSizes = () => {
   calculateAndEmitTitlePosition()
 }
 
-// 计算标题应该放置的位置（居中于顶栏和跑马灯之间）
+// 计算标题应该放置的位置（居中于顶栏和跑马灯之间）以及跑马灯的尺寸信息
 const calculateAndEmitTitlePosition = () => {
   const screenHeight = window.innerHeight
   const marqueeHeight = TOTAL_CONTAINER_HEIGHT.value
@@ -93,6 +93,8 @@ const calculateAndEmitTitlePosition = () => {
   const titleTop =  marqueeTop / 2
 
   emit('titlePosition', titleTop)
+  // 传递跑马灯的位置和高度信息，供 WaveRippleWall 组件计算避让区域
+  emit('carouselDimension', marqueeTop, marqueeHeight)
 }
 // ======================================
 
@@ -102,9 +104,10 @@ interface Props {
 
 const props = defineProps<Props>()
 
-// 定义 emits，用于向Home.vue传递计算好的标题位置
+// 定义 emits，用于向Home.vue传递计算好的标题位置和跑马灯尺寸
 const emit = defineEmits<{
   titlePosition: [topPx: number]
+  carouselDimension: [top: number, height: number]
 }>()
 
 // ========== 照片方向分类 ==========
@@ -632,7 +635,7 @@ onUnmounted(() => {
   overflow: hidden;
   background: rgba(10, 10, 31, 0.6);
   backdrop-filter: blur(10px);
-  transition: transform 0.3s ease;
+  transition: transform 0.3s cubic-bezier(0.22, 0.8, 0.56, 1);
   will-change: transform;
   transform: translateZ(0);
 }
@@ -649,6 +652,10 @@ onUnmounted(() => {
 
 .photo-frame:hover {
   transform: scale(1.05) translateZ(0);
+}
+
+.photo-frame:active {
+  transform: scale(0.97) translateZ(0);
 }
 
 /* 霓虹边框 */
