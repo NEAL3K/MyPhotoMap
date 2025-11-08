@@ -54,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePhotosStore } from '@/stores/photos'
 import WaveRippleWall from '@/components/home/WaveRippleWall.vue'
@@ -67,6 +67,8 @@ const particleCanvas = ref<HTMLCanvasElement>()
 const wheelDebounceTimer = ref<NodeJS.Timeout>()
 const animationFrameId = ref<number>()
 const titleTopPosition = ref<number>(0) // 标题的 top 位置（px）
+// 首次渲染控制：仅在页面首次完成定位时，禁止 top/bottom 过渡，避免从默认位置滑动到目标位置的视觉不理想问题
+const disablePositionTransitionOnce = ref<boolean>(true)
 const carouselTop = ref<number>(0) // 跑马灯的 top 位置（px）
 const carouselHeight = ref<number>(0) // 跑马灯的高度（px）
 
@@ -76,7 +78,16 @@ const error = computed(() => store.error)
 
 // 接收来自 MarqueeCarousel 的标题位置
 const handleTitlePosition = (topPx: number) => {
+  // 更新标题最终定位像素
   titleTopPosition.value = topPx
+  // 仅在页面首次获取到最终位置时，关闭一次位置过渡（仅保留透明度渐显），
+  // 之后恢复位置过渡以满足后续窗口重绘/尺寸变化的动画需求。
+  if (disablePositionTransitionOnce.value) {
+    nextTick(() => {
+      // 下一帧再恢复，让本次渲染不产生位置移动动画
+      disablePositionTransitionOnce.value = false
+    })
+  }
 }
 
 // 接收来自 MarqueeCarousel 的跑马灯尺寸信息
@@ -87,16 +98,21 @@ const handleCarouselDimension = (top: number, height: number) => {
 
 // 标题样式：使用计算好的位置，未计算完成前保持透明
 const titleStyle = computed(() => {
+  // 初始阶段：保持不可见，避免未定位完成时的视觉抖动
   if (titleTopPosition.value === 0) {
     return {
-      top: '5%', // 默认位置，等待跑马灯计算
-      opacity: '0' // 隐藏，避免位置跳动
+      top: '5%', // 默认占位位置，页面首次渲染不会展示
+      opacity: '0', // 隐藏，直到拿到最终位置才展示
+      transition: 'none' // 初始不需要任何过渡
     }
   }
+  // 已拿到最终位置：仅在首次展示时禁止位置过渡，之后恢复正常位置过渡
   return {
-    // 逻辑上居中，但是视觉上会偏上，因此额外添加10px
-    top: `${titleTopPosition.value + 10}px`,
-    opacity: '1' // 位置确定后渐显
+    top: `${titleTopPosition.value + 10}px`, // 视觉微调 +10px
+    opacity: '1',
+    transition: disablePositionTransitionOnce.value
+      ? 'opacity 1s ease-out' // 首次展示：仅透明度渐显，避免从默认位置滑动到目标位置
+      : 'opacity 1s ease-out, top 1s ease-out' // 后续（如窗口重绘）：保留当前位置变化过渡
   }
 })
 
@@ -104,14 +120,18 @@ const titleStyle = computed(() => {
 const scrollIndicatorStyle = computed(() => {
   if (titleTopPosition.value === 0) {
     return {
-      bottom: '5%', // 默认位置
-      opacity: '0' // 隐藏，避免位置跳动
+      bottom: '5%', // 默认占位位置，页面首次渲染不会展示
+      opacity: '0',
+      transition: 'none'
     }
   }
   return {
-    // 使用相同的距离值，但作为 bottom（对称布局）
+    // 使用与标题相同的距离值，但作为 bottom（对称布局）
     bottom: `${titleTopPosition.value + 10}px`,
-    opacity: '1' // 位置确定后渐显
+    opacity: '1',
+    transition: disablePositionTransitionOnce.value
+      ? 'opacity 1s ease-out'
+      : 'opacity 1s ease-out, bottom 1s ease-out'
   }
 })
 
