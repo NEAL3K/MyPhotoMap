@@ -30,7 +30,8 @@
         ref="mainTitleEl"
         class="main-title neon"
         aria-label="MyPhotoMap"
-      >MyPhotoMap</h1>
+        data-text="MyPhotoMap"
+      ></h1>
       <!-- <p class="subtitle">发现你的视觉之旅</p> -->
     </div>
 
@@ -59,10 +60,15 @@ import { useRouter } from 'vue-router'
 import { usePhotosStore } from '@/stores/photos'
 import WaveRippleWall from '@/components/home/WaveRippleWall.vue'
 import MarqueeCarousel from '@/components/home/MarqueeCarousel.vue'
+import { gsap } from 'gsap'
+import { ScrambleTextPlugin } from 'gsap/ScrambleTextPlugin'
+
+gsap.registerPlugin(ScrambleTextPlugin)
 
 const router = useRouter()
 const store = usePhotosStore()
 
+const mainTitleEl = ref<HTMLElement>()
 const particleCanvas = ref<HTMLCanvasElement>()
 const wheelDebounceTimer = ref<NodeJS.Timeout>()
 const animationFrameId = ref<number>()
@@ -129,9 +135,11 @@ const scrollIndicatorStyle = computed(() => {
     // 使用与标题相同的距离值，但作为 bottom（对称布局）
     bottom: `${titleTopPosition.value + 10}px`,
     opacity: '1',
-    transition: disablePositionTransitionOnce.value
-      ? 'opacity 1s ease-out'
-      : 'opacity 1s ease-out, bottom 1s ease-out'
+    // transition: disablePositionTransitionOnce.value
+    //   ? 'opacity 1s ease-out'
+    //   : 'opacity 1s ease-out, bottom 1s ease-out'
+    // 滚动指示器采用位置过渡
+    transition: 'opacity 1s ease-out, bottom 1s ease-out'
   }
 })
 
@@ -266,6 +274,34 @@ onMounted(async () => {
   // 初始化粒子系统
   initParticles()
 
+  // 标题乱码文字动画
+  await nextTick() // 确保 DOM 已渲染
+  if (mainTitleEl.value) {
+    // 设置初始为空文本，实现逐字符显示效果
+    mainTitleEl.value.textContent = ''
+    gsap.timeline()
+    .to(mainTitleEl.value, {
+      duration: 1,
+        // Cubic 相关的缓动：
+        // "power3.in" - cubic easeIn (慢→快)
+        // "power3.out" - cubic easeOut (快→慢)
+        // "power3.inOut" - cubic easeInOut (慢→快→慢)
+        // "power1.out" - 默认缓动 (类似 easeOut)
+        // "power2.out" - quadratic easeOut
+        // "power4.out" - quartic easeOut (更强烈的缓动)
+        // "elastic.out" - 弹性效果
+        // "back.out" - 回弹效果
+        // "none" - 线性，无缓动
+        ease: "none",
+        scrambleText: {
+          text: 'MyPhotoMap',
+          chars: '!@#$%^&*()_+-=[]{}|;:,.<>?',
+          revealDelay: 0.25,
+          speed: 0.3
+        }
+      })
+  }
+
   // 监听窗口大小变化
   window.addEventListener('resize', handleResize)
 
@@ -390,10 +426,10 @@ onUnmounted(() => {
 
 /* 霓虹闪烁动画：使用 opacity 代替 text-shadow 变化，性能更优 */
 @keyframes neonFlicker {
-  0%, 28%, 32%, 35%, 73%, 77%, 100% {
+  0%, 35%,    40%, 78%,    83%, 86%, 87%, 100% {
     opacity: 1;
   }
-  30%, 34%, 75% {
+        37%, 38%,    80%, 82%, 85% {
     /* 暗态 - 仅降低透明度，不改变阴影 */
     opacity: 0.3;
   }
