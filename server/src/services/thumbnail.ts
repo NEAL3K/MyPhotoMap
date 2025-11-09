@@ -18,7 +18,7 @@ export async function generateThumbnail(input: Buffer | string) {
   const quality = fileSizeMB > 5 ? 85 : 100
 
   const thumbnailBuffer = await img
-    .resize(600, null, { withoutEnlargement: true, fastShrinkOnLoad: false })
+    .resize(600, null, { withoutEnlargement: true, fastShrinkOnLoad: true })
     .webp({ quality })
     .toBuffer()
 
