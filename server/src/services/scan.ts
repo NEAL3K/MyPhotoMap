@@ -2,12 +2,18 @@ import { promises as fsp } from 'node:fs'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import os from 'node:os'
 import { PATHS, IMAGE, MAPBOX } from '../config'
 import { extractExifData, extractDateTaken, type NeededExif } from './exif'
 import { generateThumbnail } from './thumbnail'
 import { getDB } from '../db'
 import { reverseGeocode } from './geo'
+import { performance } from 'node:perf_hooks';
 // MAPBOX 已合并至上方的 config 导入
+
+// 批处理配置：使用CPU核心数
+// const BATCH_SIZE = os.cpus().length
+const BATCH_SIZE = 27
 
 // 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
 const normalizeKey = (key: string) => key.replace(/\\/g, '/')
@@ -70,6 +76,149 @@ export type ProgressCallback = (data: {
   stage: 'scanning' | 'complete' | 'error'
 }) => void
 
+/**
+ * 单个文件处理结果
+ */
+interface ProcessFileResult {
+  file: string
+  fileName: string
+  status: 'skipped' | 'existing' | 'added' | 'updated' | 'error'
+  photoData?: any
+  thumbnailBuffer?: Buffer
+  thumbPath?: string
+  error?: string
+}
+
+/**
+ * 处理单个照片文件（用于并发批处理）
+*/
+async function processPhotoFile(file: string, base: string): Promise<ProcessFileResult> {
+  // 储存时间记录字典，用于记录每个阶段处理时间
+  const timers: Record<string, number> = {};
+  const start = performance.now();
+  const absPath = normalizeKey(file)
+  const fileName = path.basename(file)
+
+  // 检查文件扩展名
+  if (!IMAGE.ALLOWED_EXT.test(absPath)) {
+    return { file, fileName, status: 'skipped' }
+  }
+
+  try {
+    // 读取文件状态
+    const stat = await fsp.stat(file)
+
+    // 存储键使用完整路径，确保跨磁盘唯一性
+    const storageKey = absPath
+    const id = crypto.createHash('sha1').update(storageKey).digest('hex')
+
+    // 预计缩略图文件名与路径（由绝对路径转义）
+    const expectedThumbName = absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '.webp')
+    const expectedThumbAbs = path.join(PATHS.THUMBS_BASE_PATH, expectedThumbName)
+
+    // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
+    const db = getDB()
+    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string } | undefined
+    const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
+    const existingThumbName = existing?.thumbnailKey || expectedThumbName
+    const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
+
+    if (existing && sameMeta && hasThumb) {
+      return { file, fileName, status: 'existing' }
+    }
+
+    timers.exifStart = performance.now();
+    // 需要处理：直接传文件路径（性能优化）
+    const { exif, metadata } = await extractExifData(file)
+    timers.exifEnd = performance.now();
+    const dateTaken = extractDateTaken(path.basename(file), exif || undefined)
+    let width = exif?.ImageWidth || metadata.width || undefined
+    let height = exif?.ImageHeight || metadata.height || undefined
+
+    // 处理 EXIF Orientation：如果照片需要旋转90°或270°，交换宽高
+    const orientation = exif?.Orientation || 1
+    if ([5, 6, 7, 8].includes(orientation)) {
+      [width, height] = [height, width]
+    }
+
+    const aspectRatio = width && height ? width / height : undefined
+
+    // 生成缩略图（直接传文件路径）
+    const thumbName = expectedThumbName
+    const thumbAbs = expectedThumbAbs
+    timers.thumbStart = performance.now();
+    const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(file)
+    timers.thumbEnd = performance.now();
+
+    // 使用原始文件路径，不复制文件
+    const originalUrl = `/local-image/${encodeURIComponent(absPath)}`
+
+    // 地理编码
+    let country: string | null = null
+    let city: string | null = null
+    let locationName: string | null = null
+    if (exif?.GPSLongitude != null && exif?.GPSLatitude != null && MAPBOX.TOKEN) {
+      timers.geoStart = performance.now();
+      const geo = await reverseGeocode(exif.GPSLongitude, exif.GPSLatitude, 'zh')
+      timers.geoEnd = performance.now();
+      country = geo.country ?? null
+      city = geo.city ?? null
+      locationName = geo.locationName ?? null
+      // console.log('Geocoding:', geo)
+    }
+
+    const totalTime = performance.now() - start;
+    const exifTime = timers.exifEnd - timers.exifStart;
+    const thumbTime = timers.thumbEnd - timers.thumbStart;
+    const geoTime = timers.geoEnd ? timers.geoEnd - timers.geoStart : 0;
+    console.log(`处理文件 ${fileName}：${totalTime.toFixed(2)}ms (EXIF: ${exifTime.toFixed(2)}ms, 缩略图: ${thumbTime.toFixed(2)}ms, 地理编码: ${geoTime.toFixed(2)}ms)`)
+
+    const photoData = {
+      id,
+      title: path.basename(file, path.extname(file)),
+      description: '',
+      width,
+      height,
+      aspectRatio,
+      dateTaken,
+      storageKey,
+      thumbnailKey: thumbName,
+      fileSize: stat.size,
+      lastModified: stat.mtime.toISOString(),
+      originalUrl,
+      thumbnailUrl: `/thumb/${thumbName}`,
+      thumbnailHash,
+      tags: JSON.stringify([]),
+      exif: JSON.stringify(exif || {} satisfies NeededExif),
+      latitude: exif?.GPSLatitude,
+      longitude: exif?.GPSLongitude,
+      country,
+      city,
+      locationName,
+      isLivePhoto: 0,
+      livePhotoVideoUrl: null,
+      livePhotoVideoKey: null,
+      _isExisting: !!existing,
+    }
+
+    return {
+      file,
+      fileName,
+      status: existing ? 'updated' : 'added',
+      photoData,
+      thumbnailBuffer,
+      thumbPath: thumbAbs
+    }
+  } catch (e: any) {
+    return {
+      file,
+      fileName,
+      status: 'error',
+      error: e.message || String(e)
+    }
+  }
+}
+
 export async function scanOnce(
   folderPath?: string,
   progressCallback?: ProgressCallback
@@ -123,143 +272,87 @@ export async function scanOnce(
     })
   }
 
-  // 第二遍：处理文件并报告进度
-  for (const file of allFiles) {
-    processedFiles++
-    // 使用完整絕對路徑作為唯一標識，支持多磁盤
-    const absPath = normalizeKey(file)
-    const fileName = path.basename(file)
-    if (!IMAGE.ALLOWED_EXT.test(absPath)) {
-      skippedFiles++
-      skippedFilesList.push(fileName)
-      reportProgress('scanning', file)
-      continue
-    }
-    try {
-      // 先讀取 stat，便於與資料庫比對，避免不必要處理
-      const stat = await fsp.stat(file)
+  // 第二遍：批量并发处理文件
+  console.log(`[Scan] 开始并发处理，批次大小: ${BATCH_SIZE}（CPU核心数）\n`)
 
-      // 存儲鍵使用完整路徑，確保跨磁盤唯一性
-      const storageKey = absPath
-      const id = crypto.createHash('sha1').update(storageKey).digest('hex')
+  const startTime = Date.now()
+  for (let i = 0; i < allFiles.length; i += BATCH_SIZE) {
+    const batch = allFiles.slice(i, i + BATCH_SIZE)
+    const batchStart = i
+    const batchEnd = Math.min(i + BATCH_SIZE, allFiles.length)
 
-      // 預計縮略圖文件名與路徑（由絕對路徑轉義）
-      const expectedThumbName = absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '.webp')
-      const expectedThumbAbs = path.join(PATHS.THUMBS_BASE_PATH, expectedThumbName)
+    console.log(`\n处理批次 ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(allFiles.length / BATCH_SIZE)} (文件 ${batchStart + 1}-${batchEnd})`)
 
-      // 如資料庫已存在且文件未變更，且縮略圖仍存在 => 跳過
-      const db = getDB()
-      const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string } | undefined
-      const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
-      const existingThumbName = existing?.thumbnailKey || expectedThumbName
-      const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
-      if (existing && sameMeta && hasThumb) {
+    // 并发处理这一批文件
+    const results = await Promise.all(batch.map(file => processPhotoFile(file, base)))
+
+    // 批量写入结果（串行，避免SQLite锁冲突）
+    const db = getDB()
+    for (let j = 0; j < results.length; j++) {
+      const result = results[j]
+      processedFiles++
+
+      // 统计结果
+      if (result.status === 'skipped') {
+        skippedFiles++
+        skippedFilesList.push(result.fileName)
+      } else if (result.status === 'existing') {
         existingPhotos++
-        existingFiles.push(fileName)
-        reportProgress('scanning', file)
-        continue
+        existingFiles.push(result.fileName)
+      } else if (result.status === 'error') {
+        errors++
+        errorFiles.push(result.fileName)
+        console.error('Scan error for', result.file, result.error)
+      } else if (result.status === 'added' || result.status === 'updated') {
+        // 写缩略图文件
+        if (result.thumbPath && result.thumbnailBuffer) {
+          await fsp.mkdir(path.dirname(result.thumbPath), { recursive: true })
+          await fsp.writeFile(result.thumbPath, result.thumbnailBuffer)
+        }
+
+        // 写入数据库
+        if (result.photoData) {
+          const row = result.photoData
+          const isExisting = row._isExisting
+          delete row._isExisting
+          
+          // const start = performance.now()
+          if (isExisting) {
+            const stmt = db.prepare(`UPDATE photos SET
+              title=@title, description=@description,
+              width=@width, height=@height, aspectRatio=@aspectRatio,
+              dateTaken=@dateTaken, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
+              fileSize=@fileSize, lastModified=@lastModified,
+              originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash,
+              tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
+              country=@country, city=@city, locationName=@locationName,
+              isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey
+              WHERE id=@id`)
+            stmt.run(row)
+            updated++
+            updatedFiles.push(result.fileName)
+          } else {
+            const keys = Object.keys(row)
+            const placeholders = keys.map((k) => `@${k}`).join(',')
+            const stmt = db.prepare(`INSERT INTO photos (${keys.join(',')}) VALUES (${placeholders})`)
+            stmt.run(row)
+            added++
+            addedFiles.push(result.fileName)
+          }
+          // const totalTime = performance.now() - start;
+          // console.log(`写入数据库 ${result.fileName}：${totalTime.toFixed(2)}ms`)
+        }
       }
 
-      // 需要處理（新增或變更）：再讀文件與提取 EXIF
-      const buf = await fsp.readFile(file)
-      const { exif, metadata } = await extractExifData(buf)
-      const dateTaken = extractDateTaken(path.basename(file), exif || undefined)
-      const width = exif?.ImageWidth || metadata.width || undefined
-      const height = exif?.ImageHeight || metadata.height || undefined
-      const aspectRatio = width && height ? width / height : undefined
-
-      // Store thumbnails with a safe filename based on absolute path
-      // 將完整路徑轉換為安全的文件名，保留所有路徑信息
-      const thumbName = expectedThumbName
-      const thumbAbs = expectedThumbAbs
-      await fsp.mkdir(path.dirname(thumbAbs), { recursive: true })
-
-      console.log('生成縮略圖:', {
-        原始路徑: file,
-        絕對路徑: absPath,
-        縮略圖名稱: thumbName,
-        縮略圖路徑: thumbAbs
-      })
-
-      const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(buf)
-      await fsp.writeFile(thumbAbs, thumbnailBuffer)
-
-      // 使用原始文件路徑，不複製文件
-      const originalUrl = `/local-image/${encodeURIComponent(absPath)}`
-
-      // 复用已获取的 db，并根据 earlier existing 判断是否存在
-      const exists = existing ? ({ id } as { id: string }) : undefined
-      let country: string | null = null
-      let city: string | null = null
-      let locationName: string | null = null
-      if (exif?.GPSLongitude != null && exif?.GPSLatitude != null && MAPBOX.TOKEN) {
-        const geo = await reverseGeocode(exif.GPSLongitude, exif.GPSLatitude, 'zh')
-        country = geo.country ?? null
-        city = geo.city ?? null
-        locationName = geo.locationName ?? null
-      }
-
-      const row = {
-        id,
-        title: path.basename(file, path.extname(file)),
-        description: '',
-        width,
-        height,
-        aspectRatio,
-        dateTaken,
-        storageKey,
-        thumbnailKey: thumbName,
-        fileSize: stat.size,
-        lastModified: stat.mtime.toISOString(),
-        originalUrl,
-        thumbnailUrl: `/thumb/${thumbName}`,
-        thumbnailHash,
-        tags: JSON.stringify([]),
-        exif: JSON.stringify(exif || {} satisfies NeededExif),
-        latitude: exif?.GPSLatitude,
-        longitude: exif?.GPSLongitude,
-        country,
-        city,
-        locationName,
-        isLivePhoto: 0,
-        livePhotoVideoUrl: null,
-        livePhotoVideoKey: null,
-      }
-
-      if (exists) {
-        const stmt = db.prepare(`UPDATE photos SET
-          title=@title, description=@description,
-          width=@width, height=@height, aspectRatio=@aspectRatio,
-          dateTaken=@dateTaken, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
-          fileSize=@fileSize, lastModified=@lastModified,
-          originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash,
-          tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
-          country=@country, city=@city, locationName=@locationName,
-          isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey
-          WHERE id=@id`)
-        stmt.run(row)
-        updated++
-        updatedFiles.push(fileName)
-      } else {
-        const keys = Object.keys(row)
-        const placeholders = keys.map((k) => `@${k}`).join(',')
-        const stmt = db.prepare(`INSERT INTO photos (${keys.join(',')}) VALUES (${placeholders})`)
-        stmt.run(row)
-        added++
-        addedFiles.push(fileName)
-      }
-    } catch (e) {
-      errors++
-      errorFiles.push(fileName)
-      console.error('Scan error for', file, e)
-      // 即使出错也要报告进度
-      reportProgress('scanning', file)
-      continue
+      // 报告进度
+      reportProgress('scanning', result.file)
     }
-
-    // 报告进度（成功处理的文件）
-    reportProgress('scanning', file)
   }
+
+  const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2)
+  const avgTime = (parseFloat(elapsedTime) / totalFiles * 1000).toFixed(0)
+  console.log(`⏱️  总耗时: ${elapsedTime} 秒`)
+  console.log(`⚡ 平均速度: ${avgTime} 毫秒/张`)
 
   // Cleanup for deleted files within the scanned folder only (no global cleanup)
   console.log('[Scan] Step 3: Cleanup - checking for deleted files...')

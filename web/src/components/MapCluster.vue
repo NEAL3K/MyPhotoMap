@@ -149,14 +149,16 @@ const badgeHeight = computed(() => {
   transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
               box-shadow 0.25s cubic-bezier(0.4, 0, 0.2, 1);
   transform-origin: center;
-  animation: fadeIn 0.3s ease-out;
+  animation: fadeIn .3s cubic-bezier(.42,.76,.61,.91);
 }
 
 @keyframes fadeIn {
   from {
+    opacity: 0.7;
     transform: scale(0.8);
   }
   to {
+    opacity: 1;
     transform: scale(1);
   }
 }
@@ -231,7 +233,7 @@ const badgeHeight = computed(() => {
   /* 确保徽章定位相对于内容卡片 */
   transform-origin: center;
   /* 增强破格效果 - 合并动画 */
-  animation: badgeBounceWithRotate 0.6s ease-out;
+  /* animation: badgeBounceWithRotate 0.6s ease-out; */
 }
 
 @keyframes badgeBounceWithRotate {

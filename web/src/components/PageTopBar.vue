@@ -2,7 +2,8 @@
   <header class="topbar dark">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
-      <RouterLink to="/">画廊</RouterLink>
+      <RouterLink to="/home">首页</RouterLink>
+      <RouterLink to="/gallery">画廊</RouterLink>
       <RouterLink to="/map">足迹</RouterLink>
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>

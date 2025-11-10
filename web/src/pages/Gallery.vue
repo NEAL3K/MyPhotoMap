@@ -3,8 +3,10 @@
     <header class="topbar">
       <h1>MyPhotoMap</h1>
       <nav class="nav">
-        <RouterLink to="/">画廊</RouterLink>
+        <RouterLink to="/home">首页</RouterLink>
+        <RouterLink to="/gallery">画廊</RouterLink>
         <RouterLink to="/map">地图</RouterLink>
+        <RouterLink to="/celestial">星图</RouterLink>
       </nav>
       <button class="btn" @click="toggle()">{{ colorMode.value === 'dark' ? '夜间' : '日间' }}</button>
       <button class="btn" @click="refresh" :disabled="loading">{{ loading ? '加载中…' : '刷新' }}</button>

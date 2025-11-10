@@ -51,19 +51,62 @@ function inferColorSpace(metadata: Metadata): string | undefined {
   return undefined
 }
 
-export async function extractExifData(buffer: Buffer): Promise<{
+/**
+ * 提取EXIF数据和元数据
+ * @param input - 可以是Buffer或文件路径
+ * - 文件路径模式：直接读取，无需临时文件（性能优化）
+ * - Buffer模式：向后兼容，使用临时文件
+ */
+export async function extractExifData(input: Buffer | string): Promise<{
   exif: NeededExif | null
   metadata: Metadata
 }> {
-  const metadata = await sharp(buffer).metadata()
+  // 路径模式：直接从文件读取，避免临时文件I/O
+  if (typeof input === 'string') {
+    const metadata = await sharp(input).metadata()
 
-  // If no EXIF is embedded, try exiftool on a temp file anyway
+    try {
+      const tags = await exiftool.read(input)
+
+      const exif: NeededExif = {
+        DateTimeOriginal: formatDate(tags.DateTimeOriginal as any),
+        DateTimeDigitized: formatDate(tags.DateTimeDigitized as any),
+        OffsetTime: (tags as any).OffsetTime,
+        OffsetTimeOriginal: (tags as any).OffsetTimeOriginal,
+        OffsetTimeDigitized: (tags as any).OffsetTimeDigitized,
+        ImageWidth: (tags as any).ExifImageWidth || metadata.width,
+        ImageHeight: (tags as any).ExifImageHeight || metadata.height,
+        GPSLatitude: (tags as any).GPSLatitude,
+        GPSLongitude: (tags as any).GPSLongitude,
+        Orientation: (tags as any).Orientation,
+        Make: (tags as any).Make,
+        Model: (tags as any).Model,
+        LensMake: (tags as any).LensMake,
+        LensModel: (tags as any).LensModel,
+        ColorSpace: inferColorSpace(metadata),
+      }
+
+      return { exif, metadata }
+    } catch {
+      // fallback with minimal info
+      const exif: NeededExif = {
+        ImageWidth: metadata.width,
+        ImageHeight: metadata.height,
+        ColorSpace: inferColorSpace(metadata),
+      }
+      return { exif, metadata }
+    }
+  }
+
+  // Buffer模式：保持向后兼容，使用临时文件
+  const metadata = await sharp(input).metadata()
+
   let tmp: string | null = null
   try {
     const tempDir = path.resolve(process.cwd(), 'data/.exif_workdir')
     await mkdir(tempDir, { recursive: true })
     tmp = path.resolve(tempDir, `${crypto.randomUUID()}.img`)
-    await writeFile(tmp, buffer)
+    await writeFile(tmp, input)
     const tags = await exiftool.read(tmp)
 
     const exif: NeededExif = {
