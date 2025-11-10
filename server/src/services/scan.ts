@@ -13,7 +13,7 @@ import { performance } from 'node:perf_hooks';
 
 // 批处理配置：使用CPU核心数
 // const BATCH_SIZE = os.cpus().length
-const BATCH_SIZE = 1
+const BATCH_SIZE = 27
 
 // 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
 const normalizeKey = (key: string) => key.replace(/\\/g, '/')
@@ -94,8 +94,8 @@ interface ProcessFileResult {
 */
 async function processPhotoFile(file: string, base: string): Promise<ProcessFileResult> {
   // 储存时间记录字典，用于记录每个阶段处理时间
-  // const timers: Record<string, number> = {};
-  // const start = performance.now();
+  const timers: Record<string, number> = {};
+  const start = performance.now();
   const absPath = normalizeKey(file)
   const fileName = path.basename(file)
 
@@ -127,10 +127,10 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       return { file, fileName, status: 'existing' }
     }
 
-    // timers.exifStart = performance.now();
+    timers.exifStart = performance.now();
     // 需要处理：直接传文件路径（性能优化）
     const { exif, metadata } = await extractExifData(file)
-    // timers.exifEnd = performance.now();
+    timers.exifEnd = performance.now();
     const dateTaken = extractDateTaken(path.basename(file), exif || undefined)
     let width = exif?.ImageWidth || metadata.width || undefined
     let height = exif?.ImageHeight || metadata.height || undefined
@@ -146,9 +146,9 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     // 生成缩略图（直接传文件路径）
     const thumbName = expectedThumbName
     const thumbAbs = expectedThumbAbs
-    // timers.thumbStart = performance.now();
+    timers.thumbStart = performance.now();
     const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(file)
-    // timers.thumbEnd = performance.now();
+    timers.thumbEnd = performance.now();
 
     // 使用原始文件路径，不复制文件
     const originalUrl = `/local-image/${encodeURIComponent(absPath)}`
@@ -158,20 +158,20 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     let city: string | null = null
     let locationName: string | null = null
     if (exif?.GPSLongitude != null && exif?.GPSLatitude != null && MAPBOX.TOKEN) {
-      // timers.geoStart = performance.now();
+      timers.geoStart = performance.now();
       const geo = await reverseGeocode(exif.GPSLongitude, exif.GPSLatitude, 'zh')
-      // timers.geoEnd = performance.now();
+      timers.geoEnd = performance.now();
       country = geo.country ?? null
       city = geo.city ?? null
       locationName = geo.locationName ?? null
       // console.log('Geocoding:', geo)
     }
 
-    // const totalTime = performance.now() - start;
-    // const exifTime = timers.exifEnd - timers.exifStart;
-    // const thumbTime = timers.thumbEnd - timers.thumbStart;
-    // const geoTime = timers.geoEnd ? timers.geoEnd - timers.geoStart : 0;
-    // console.log(`处理文件 ${fileName}：${totalTime.toFixed(2)}ms (EXIF: ${exifTime.toFixed(2)}ms, 缩略图: ${thumbTime.toFixed(2)}ms, 地理编码: ${geoTime.toFixed(2)}ms)`)
+    const totalTime = performance.now() - start;
+    const exifTime = timers.exifEnd - timers.exifStart;
+    const thumbTime = timers.thumbEnd - timers.thumbStart;
+    const geoTime = timers.geoEnd ? timers.geoEnd - timers.geoStart : 0;
+    console.log(`处理文件 ${fileName}：${totalTime.toFixed(2)}ms (EXIF: ${exifTime.toFixed(2)}ms, 缩略图: ${thumbTime.toFixed(2)}ms, 地理编码: ${geoTime.toFixed(2)}ms)`)
 
     const photoData = {
       id,
