@@ -1,3 +1,6 @@
+# DOCS
+docs/
+
 # Test photos
 test_photos/
 
@@ -24,9 +27,8 @@ server/data/.exif_workdir/
 server/data/thumbs/
 
 # Environment variables
-.env
-.env.local
-.env.*.local
+server/.env
+web/.env
 
 # IDE settings
 .claude/
