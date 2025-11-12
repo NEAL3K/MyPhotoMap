@@ -67,6 +67,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
 
     try {
       const tags = await exiftool.read(input)
+      // console.log(tags)
 
       const exif: NeededExif = {
         DateTimeOriginal: formatDate(tags.DateTimeOriginal as any),

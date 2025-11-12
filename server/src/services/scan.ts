@@ -13,7 +13,7 @@ import { performance } from 'node:perf_hooks';
 
 // 批处理配置：使用CPU核心数
 // const BATCH_SIZE = os.cpus().length
-const BATCH_SIZE = 27
+const BATCH_SIZE = 16
 
 // 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
 const normalizeKey = (key: string) => key.replace(/\\/g, '/')
@@ -200,6 +200,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       livePhotoVideoKey: null,
       _isExisting: !!existing,
     }
+    console.log('Photo data:', photoData)
 
     return {
       file,

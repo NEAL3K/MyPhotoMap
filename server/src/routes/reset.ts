@@ -1,0 +1,36 @@
+import { Router } from 'express'
+import { resetDatabase } from '../services/reset'
+
+export const resetRouter = Router()
+
+resetRouter.post('/', async (req, res) => {
+  try {
+    console.log('📢 收到数据库重置请求...')
+    const result = await resetDatabase()
+
+    if (result.success) {
+      res.json({
+        ok: true,
+        message: '数据库重置成功',
+        result: {
+          dbFilesDeleted: result.dbFilesDeleted,
+          thumbnailsDeleted: result.thumbnailsDeleted,
+          exifCacheDeleted: result.exifCacheDeleted
+        }
+      })
+    } else {
+      res.status(500).json({
+        ok: false,
+        message: '数据库重置失败',
+        error: result.error
+      })
+    }
+  } catch (error) {
+    console.error('❌ 重置数据库 API 错误:', error)
+    res.status(500).json({
+      ok: false,
+      message: '数据库重置失败',
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+})

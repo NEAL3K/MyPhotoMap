@@ -1,0 +1,99 @@
+import { promises as fsp } from 'node:fs'
+import path from 'node:path'
+import { closeDB, prepareDB } from '../db'
+
+export interface ResetResult {
+  success: boolean
+  dbFilesDeleted: number
+  thumbnailsDeleted: number
+  exifCacheDeleted: boolean
+  error?: string
+}
+
+export async function resetDatabase(): Promise<ResetResult> {
+  try {
+    const result: ResetResult = {
+      success: true,
+      dbFilesDeleted: 0,
+      thumbnailsDeleted: 0,
+      exifCacheDeleted: false
+    }
+
+    // 1. 关闭数据库连接（运行时重置的关键步骤）
+    console.log('🔒 正在关闭数据库连接...')
+    closeDB()
+
+    // 2. 删除数据库文件
+    console.log('🗑️  正在删除数据库文件...')
+    const cwd = process.cwd()
+    const dataDir = path.resolve(cwd, './data')
+    const dbFiles = ['app.sqlite3', 'app.sqlite3-shm', 'app.sqlite3-wal']
+
+    for (const file of dbFiles) {
+      const filePath = path.join(dataDir, file)
+      console.log(`📂 数据库文件路径: ${filePath}`)
+      try {
+        await fsp.unlink(filePath)
+        result.dbFilesDeleted++
+        console.log(`✅ 已删除: ${file}`)
+      } catch (error) {
+        // 文件可能不存在，这是正常的
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          console.log(`⚠️  无法删除 ${file}: ${error}`)
+        }
+      }
+    }
+
+    // 3. 清空缩略图目录
+    console.log('🖼️  正在清空缩略图目录...')
+    const thumbsDir = path.join(dataDir, 'thumbs')
+    console.log(`📂 缩略图目录路径: ${thumbsDir}`)
+    try {
+      const thumbs = await fsp.readdir(thumbsDir, { withFileTypes: true })
+      console.log(`📊 找到 ${thumbs.length} 个项目`)
+
+      for (const thumb of thumbs) {
+        const thumbPath = path.join(thumbsDir, thumb.name)
+        try {
+          if (thumb.isDirectory()) {
+            // 如果是目录，递归删除
+            await fsp.rm(thumbPath, { recursive: true, force: true })
+            console.log(`📁 已删除目录: ${thumb.name}`)
+          } else {
+            // 如果是文件，直接删除
+            await fsp.unlink(thumbPath)
+            result.thumbnailsDeleted++
+            console.log(`🗑️  已删除文件: ${thumb.name}`)
+          }
+        } catch (err) {
+          console.error(`❌ 无法删除 ${thumb.name}:`, err)
+        }
+      }
+      console.log(`✅ 已清空 ${result.thumbnailsDeleted} 个缩略图`)
+    } catch (error) {
+      // 目录可能不存在，这是正常的
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error(`⚠️  无法清空缩略图目录:`, error)
+      } else {
+        console.log(`ℹ️  缩略图目录不存在，跳过清理`)
+      }
+    }
+
+    // 4. 重新初始化数据库（会自动重新打开连接）
+    console.log('🔄 正在重新初始化数据库...')
+    prepareDB()
+    console.log('🎉 数据库重置完成！')
+
+    return result
+
+  } catch (error) {
+    console.error('❌ 重置数据库时发生错误:', error)
+    return {
+      success: false,
+      dbFilesDeleted: 0,
+      thumbnailsDeleted: 0,
+      exifCacheDeleted: false,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+}

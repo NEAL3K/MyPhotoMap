@@ -505,6 +505,7 @@ const containerStyle = computed(() => {
 const formatDate = (dateStr?: string) => {
   if (!dateStr) return ''
   try {
+    // console.log('formatDate', dateStr)
     const date = new Date(dateStr)
     return date.toLocaleDateString('zh-CN', {
       year: 'numeric',

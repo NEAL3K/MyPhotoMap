@@ -15,6 +15,13 @@ export function getDB() {
   return db
 }
 
+export function closeDB() {
+  if (db) {
+    db.close()
+    db = null
+  }
+}
+
 export function prepareDB() {
   const d = getDB()
   d.exec(`

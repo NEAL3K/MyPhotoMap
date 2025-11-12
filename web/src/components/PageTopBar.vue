@@ -11,6 +11,9 @@
       <button class="btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showScanModal = true">
         扫描
       </button>
+      <button class="btn btn-reset" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showResetModal = true">
+        重置
+      </button>
       <button class="btn lang-btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="toggleLang">
         <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
@@ -21,12 +24,16 @@
 
   <!-- 扫描模态框 -->
   <ScanModal v-model:show="showScanModal" @scan-complete="handleScanComplete" />
+
+  <!-- 重置模态框 -->
+  <ResetModal v-model:show="showResetModal" />
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import ScanModal from './ScanModal.vue'
+import ResetModal from './ResetModal.vue'
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
@@ -41,6 +48,7 @@ const modelMapTheme = computed({ get: () => props.mapTheme, set: v => emit('upda
 const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang', v) })
 
 const showScanModal = ref(false)
+const showResetModal = ref(false)
 
 const toggleLang = () => {
   modelLang.value = modelLang.value === 'zh' ? 'en' : 'zh'
@@ -272,12 +280,38 @@ const handleScanComplete = () => {
   animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) backwards;
 }
 
-/* 错列效果 - 扫描按钮和语言按钮分别延迟 */
-.btn:not(.lang-btn) {
+/* 错列效果 - 扫描按钮、重置按钮和语言按钮分别延迟 */
+.btn:not(.lang-btn):not(.btn-reset) {
   animation-delay: 0.2s;
+}
+.btn-reset {
+  animation-delay: 0.25s;
 }
 .lang-btn {
   animation-delay: 0.3s;
+}
+
+/* 重置按钮的危险样式 */
+.btn-reset {
+  background: rgba(239, 68, 68, 0.8);
+  border-color: rgba(239, 68, 68, 1);
+  color: white;
+}
+
+.btn-reset:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 1);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.6);
+}
+
+.btn-reset.btn--day {
+  background: rgba(239, 68, 68, 0.9);
+  border-color: rgba(239, 68, 68, 1);
+  color: white;
+}
+
+.btn-reset.btn--day:hover:not(:disabled) {
+  background: rgb(239, 68, 68);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.8);
 }
 
 /* --- hover时弹出动画 --- */
