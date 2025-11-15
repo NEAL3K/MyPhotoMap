@@ -264,7 +264,7 @@ const handleScanComplete = () => {
   border: 1px solid var(--ui-border);
   padding: 6px 10px;
   border-radius: 6px;
-  background: var(--ui-bg-elevated);
+  background: rgb(from var(--ui-bg-elevated) r g b / 0.8);
   color: var(--ui-text);
   /* 与标题一致的楷体，并放大字号以提升可读性 */
   font-family: var(--font-kaiti);
@@ -281,7 +281,7 @@ const handleScanComplete = () => {
 }
 
 /* 错列效果 - 扫描按钮、重置按钮和语言按钮分别延迟 */
-.btn:not(.lang-btn):not(.btn-reset) {
+.btn {
   animation-delay: 0.2s;
 }
 .btn-reset {
@@ -292,32 +292,35 @@ const handleScanComplete = () => {
 }
 
 /* 重置按钮的危险样式 */
-.btn-reset {
+.btn.btn-reset {
   background: rgba(239, 68, 68, 0.8);
   border-color: rgba(239, 68, 68, 1);
   color: white;
 }
 
-.btn-reset:hover:not(:disabled) {
+.btn.btn-reset:hover:not(:disabled) {
   background: rgba(239, 68, 68, 1);
   box-shadow: 0 0 12px rgba(239, 68, 68, 0.6);
 }
 
-.btn-reset.btn--day {
+.btn.btn-reset.btn--day {
   background: rgba(239, 68, 68, 0.9);
   border-color: rgba(239, 68, 68, 1);
   color: white;
 }
 
-.btn-reset.btn--day:hover:not(:disabled) {
+.btn.btn-reset.btn--day:hover:not(:disabled) {
   background: rgb(239, 68, 68);
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.8);
+  box-shadow: 0 0 12px rgba(255, 72, 72, 0.9);
 }
 
 /* --- hover时弹出动画 --- */
 .btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0);
+  /* background: rgba(0, 0, 0, 0); */
+  background: var(--ui-bg-elevated);
   transform: scale(1.05);
+  box-shadow:
+  0 0 8px rgba(54, 54, 54, 0.8);
 }
 
 /* 点击时缩小的效果 */
