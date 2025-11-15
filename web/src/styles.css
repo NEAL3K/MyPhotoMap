@@ -12,6 +12,9 @@
   /* 楷体族 */
   --font-kaiti: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体', 'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', system-ui, serif;
 
+  /* 动画延迟起始时间 */
+  --animation-delay-start: 0s;
+
   --ui-text-dimmed: #9ca3af;
   --ui-text-muted: #6b7280;
   --ui-text-toned: #4b5563;
@@ -55,6 +58,8 @@
   --ui-border-muted: #374151;
   --ui-border-accented: #374151;
   --ui-border-inverted: #ffffff;
+
+  --animation-delay-start: 0s;
 }
 
 html, body, #app { height: 100%; }

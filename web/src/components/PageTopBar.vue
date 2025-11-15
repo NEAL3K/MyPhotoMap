@@ -203,10 +203,11 @@ const handleScanComplete = () => {
   animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) backwards;
 }
 
-/* 为三个导航链接设置错列延迟 */
-.nav :deep(a:nth-child(1)) { animation-delay: 0s; }    /* 画廊 */
-.nav :deep(a:nth-child(2)) { animation-delay: 0.1s; }  /* 足迹 */
-.nav :deep(a:nth-child(3)) { animation-delay: 0.2s; }  /* 星图 */
+/* 为导航链接设置错列延迟 */
+.nav :deep(a:nth-child(1)) { animation-delay: var(--animation-delay-start); }    /* 首页 */
+.nav :deep(a:nth-child(2)) { animation-delay: calc(var(--animation-delay-start) + 0.1s); }    /* 画廊 */
+.nav :deep(a:nth-child(3)) { animation-delay: calc(var(--animation-delay-start) + 0.15s); }  /* 足迹 */
+.nav :deep(a:nth-child(4)) { animation-delay: calc(var(--animation-delay-start) + 0.2s); }  /* 星图 */
 
 /* 悬停时的颜色 */
 .nav :deep(a:hover) { color: #f6f9cc; }
@@ -282,13 +283,15 @@ const handleScanComplete = () => {
 
 /* 错列效果 - 扫描按钮、重置按钮和语言按钮分别延迟 */
 .btn {
-  animation-delay: 0.2s;
+  animation-delay: calc(var(--animation-delay-start) + 0.2s);
 }
+
 .btn-reset {
-  animation-delay: 0.25s;
+  animation-delay: calc(var(--animation-delay-start) + 0.25s);
 }
+
 .lang-btn {
-  animation-delay: 0.3s;
+  animation-delay: calc(var(--animation-delay-start) + 0.3s);
 }
 
 /* 重置按钮的危险样式 */
