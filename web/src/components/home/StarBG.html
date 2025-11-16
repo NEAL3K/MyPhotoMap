@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StarBG</title>
+    <style>
+        * {
+            padding: 0;
+            margin: 0;
+        }
+
+        body {
+            height: 100%;
+            overflow: hidden;
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="space"></canvas>
+</body>
+
+<script>
+    const canvas = document.getElementById('space');
+    const c = canvas.getContext('2d');
+    const raf = window.requestAnimationFrame;
+
+    const cfg = {
+        numStars: 10000,
+        focalLength: canvas.width * 2, // 焦距
+        mouseInfluence: 0.2, // 鼠标移动影响
+        speed: 1, // 移动速度
+        maxStarSize: 5, // 最大星星大小
+        fadeStartZ: 200, // 渐隐开始距离
+        fadeEndZ: 100 // 渐隐结束距离
+    };
+
+    let stars = [], cx, cy, mx = 0, my = 0;
+    // 初始化星星数组
+    function init() {
+        cx = canvas.width / 2;
+        cy = canvas.height / 2;
+        stars = Array.from({ length: cfg.numStars }, (_, i) => ({
+            x: Math.random() * canvas.width - canvas.width,
+            y: Math.random() * canvas.height - canvas.height,
+            z: Math.random() * canvas.width,
+            o: '0.' + Math.floor(Math.random() * 99) + 1, // 随机透明度
+            px: 0,
+            py: 0,
+            pz: 0
+        }));
+    }
+    // 使用透视投影公式：屏幕 = （世界坐标 - 中心—） * （焦距 / z） + 中心
+    function pos(x, y, z) {
+        const scale = cfg.focalLength / z;
+        return {
+            x: (x - cx) * scale + cx,
+            y: (y - cy) * scale + cy,
+            size: Math.min(cfg.maxStarSize, scale)
+        };
+    }
+    // 计算星星透明度，实现平滑淡出效果
+    function alpha(z) {
+        if (z < cfg.fadeStartZ)
+            return Math.max(0, Math.min(1, (z - cfg.fadeEndZ) / (cfg.fadeStartZ - cfg.fadeEndZ)));
+        return 1;
+    }
+    // 更新星星位置
+    function move() {
+        stars.forEach(star => {
+            // 保存当前位置用于绘制拖尾
+            [star.px, star.py, star.pz] = [star.x, star.y, star.z];
+            // 向观察者移动
+            star.z -= cfg.speed;
+            // 根据鼠标位置调整星星移动
+            star.x += mx * cfg.mouseInfluence / star.z;
+            star.y += my * cfg.mouseInfluence / star.z;
+            // 重置视野外的星星
+            if (star.z <= cfg.fadeEndZ){
+                star.z = canvas.width;
+                star.x = Math.random() * canvas.width;
+                star.y = Math.random() * canvas.height;
+                [star.px, star.py, star.pz] = [star.x, star.y, star.z];
+            }
+        });
+    }
+    // 渲染星星和拖尾
+    function draw() {
+        // 自适应画布大小
+        if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            init();
+        }
+        // 清空画布
+        c.fillStyle = "rgb(0,10,20)"
+        c.fillRect(0, 0, canvas.width, canvas.height);
+        // 绘制星星
+        stars.forEach(star => {
+            const curr = pos(star.x, star.y, star.z);
+            const a = alpha(star.z);
+            // 高速时绘制拖尾
+            if (cfg.speed > 10) {
+                const prev = pos(star.px, star.py, star.pz);
+                c.beginPath();
+                c.moveTo(prev.x, prev.y);
+                c.lineTo(curr.x, curr.y);
+                c.strokeStyle = `rgba(255,255,255,${0.3 * a})`;
+                c.lineWidth = curr.size;
+                c.stroke();
+            }
+            // 绘制星点
+            c.beginPath();
+            c.arc(curr.x, curr.y, curr.size, 0, Math.PI * 2);
+            c.fillStyle = `rgba(255,255,255,${parseFloat(star.o) * a})`;
+            c.fill();
+        });
+    }
+    function loop() {
+        raf(loop);
+        move();
+        draw();
+    }
+    // 绑定鼠标移动事件
+    document.addEventListener('mousemove', e => {
+        mx = e.clientX - cx;
+        my = e.clientY - cy;
+    });
+    document.addEventListener('wheel', e => {
+        cfg.speed = Math.max(0.1, Math.min(50, cfg.speed + e.deltaY * 0.01));
+    });
+    init();
+    loop();
+</script>
+
+</html>
