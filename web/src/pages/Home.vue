@@ -1,9 +1,10 @@
 <template>
   <div class="home-page" @wheel="handleWheel">
-    <!-- 赛博朋克背景 -->
+    <!-- 赛博朋克背景 + 星空背景 -->
     <div class="cyber-background">
       <div class="gradient-bg"></div>
-      <canvas ref="particleCanvas" class="particle-canvas"></canvas>
+      <!-- 星空背景：作为 Home 的全屏背景，速度联动跑马灯 -->
+      <StarBG :speed-factor="marqueeSpeedFactor" />
     </div>
 
     <!-- 背景波纹照片墙 -->
@@ -15,12 +16,14 @@
     /> -->
 
     <!-- 中间跑马灯层 -->
-    <div class="marquee-section">
+    <!-- 提示：将 showMarquee 改为 false 可以暂时隐藏跑马灯 -->
+    <div class="marquee-section" v-if="showMarquee">
       <MarqueeCarousel
         v-if="photos.length > 0"
         :photos="photos"
         @title-position="handleTitlePosition"
         @carousel-dimension="handleCarouselDimension"
+        @speed-factor="handleSpeedFactor"
       />
     </div>
 
@@ -60,6 +63,7 @@ import { useRouter } from 'vue-router'
 import { usePhotosStore } from '@/stores/photos'
 import WaveRippleWall from '@/components/home/WaveRippleWall.vue'
 import MarqueeCarousel from '@/components/home/MarqueeCarousel.vue'
+import StarBG from '@/components/home/StarBG.vue'
 import { gsap } from 'gsap'
 import { ScrambleTextPlugin } from 'gsap/ScrambleTextPlugin'
 
@@ -69,14 +73,16 @@ const router = useRouter()
 const store = usePhotosStore()
 
 const mainTitleEl = ref<HTMLElement>()
-const particleCanvas = ref<HTMLCanvasElement>()
-const wheelDebounceTimer = ref<NodeJS.Timeout>()
-const animationFrameId = ref<number>()
+const wheelDebounceTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 const titleTopPosition = ref<number>(0) // 标题的 top 位置（px）
 // 首次渲染控制：仅在页面首次完成定位时，禁止 top/bottom 过渡，避免从默认位置滑动到目标位置的视觉不理想问题
 const disablePositionTransitionOnce = ref<boolean>(true)
 const carouselTop = ref<number>(0) // 跑马灯的 top 位置（px）
 const carouselHeight = ref<number>(0) // 跑马灯的高度（px）
+// 跑马灯当前的速度因子（0~1），用于驱动星空背景速度
+const marqueeSpeedFactor = ref<number>(0)
+// 控制跑马灯显示/隐藏的开关（改为 false 可暂时隐藏跑马灯）
+const showMarquee = ref<boolean>(true)
 
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
@@ -100,6 +106,11 @@ const handleTitlePosition = (topPx: number) => {
 const handleCarouselDimension = (top: number, height: number) => {
   carouselTop.value = top
   carouselHeight.value = height
+}
+
+// 接收来自 MarqueeCarousel 的速度因子变化
+const handleSpeedFactor = (factor: number) => {
+  marqueeSpeedFactor.value = factor
 }
 
 // 标题样式：使用计算好的位置，未计算完成前保持透明
@@ -157,122 +168,11 @@ const handleWheel = (e: WheelEvent) => {
   }
 }
 
-// 粒子系统
-interface Particle {
-  x: number
-  y: number
-  vx: number
-  vy: number
-  radius: number
-  opacity: number
-}
-
-const particles = ref<Particle[]>([])
-
-const initParticles = () => {
-  if (!particleCanvas.value) return
-
-  const canvas = particleCanvas.value
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-
-  // 设置画布大小
-  canvas.width = window.innerWidth
-  canvas.height = window.innerHeight
-
-  // 创建粒子
-  particles.value = []
-  const particleCount = Math.min(100, Math.floor((canvas.width * canvas.height) / 15000))
-
-  for (let i = 0; i < particleCount; i++) {
-    particles.value.push({
-      x: Math.random() * canvas.width,
-      y: Math.random() * canvas.height,
-      vx: (Math.random() - 0.5) * 0.5,
-      vy: (Math.random() - 0.5) * 0.5,
-      radius: Math.random() * 2 + 1,
-      opacity: Math.random() * 0.5 + 0.2,
-    })
-  }
-
-  animateParticles()
-}
-
-const animateParticles = () => {
-  if (!particleCanvas.value) return
-
-  const canvas = particleCanvas.value
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
-
-  // 更新和绘制粒子
-  particles.value.forEach((particle) => {
-    particle.x += particle.vx
-    particle.y += particle.vy
-
-    // 边界检测
-    if (particle.x < 0 || particle.x > canvas.width) particle.vx *= -1
-    if (particle.y < 0 || particle.y > canvas.height) particle.vy *= -1
-
-    // 绘制粒子
-    ctx.beginPath()
-    ctx.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2)
-    ctx.fillStyle = `rgba(22, 194, 213, ${particle.opacity})`
-    ctx.fill()
-  })
-
-  // 绘制连线
-  particles.value.forEach((p1, i) => {
-    particles.value.slice(i + 1).forEach((p2) => {
-      const dx = p1.x - p2.x
-      const dy = p1.y - p2.y
-      const distance = Math.sqrt(dx * dx + dy * dy)
-
-      if (distance < 120) {
-        ctx.beginPath()
-        ctx.moveTo(p1.x, p1.y)
-        ctx.lineTo(p2.x, p2.y)
-        ctx.strokeStyle = `rgba(22, 194, 213, ${0.15 * (1 - distance / 120)})`
-        ctx.lineWidth = 0.5
-        ctx.stroke()
-      }
-    })
-  })
-
-  animationFrameId.value = requestAnimationFrame(animateParticles)
-}
-
-// 窗口大小变化处理
-const handleResize = () => {
-  if (particleCanvas.value) {
-    particleCanvas.value.width = window.innerWidth
-    particleCanvas.value.height = window.innerHeight
-  }
-}
-
-// 页面可见性控制
-const handleVisibilityChange = () => {
-  if (document.hidden) {
-    // 页面不可见时暂停动画
-    if (animationFrameId.value) {
-      cancelAnimationFrame(animationFrameId.value)
-    }
-  } else {
-    // 页面可见时恢复动画
-    animateParticles()
-  }
-}
-
 onMounted(async () => {
   // 加载照片
   if (photos.value.length === 0) {
     await store.fetchAll()
   }
-
-  // 初始化粒子系统
-  initParticles()
 
   // 标题乱码文字动画
   await nextTick() // 确保 DOM 已渲染
@@ -302,22 +202,12 @@ onMounted(async () => {
       })
   }
 
-  // 监听窗口大小变化
-  window.addEventListener('resize', handleResize)
-
-  // 监听页面可见性变化
-  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onUnmounted(() => {
   if (wheelDebounceTimer.value) {
     clearTimeout(wheelDebounceTimer.value)
   }
-  if (animationFrameId.value) {
-    cancelAnimationFrame(animationFrameId.value)
-  }
-  window.removeEventListener('resize', handleResize)
-  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 

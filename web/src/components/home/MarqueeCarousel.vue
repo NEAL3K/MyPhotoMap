@@ -108,6 +108,8 @@ const props = defineProps<Props>()
 const emit = defineEmits<{
   titlePosition: [topPx: number]
   carouselDimension: [top: number, height: number]
+  // 向父组件通知当前跑马灯速度因子（0~1）
+  speedFactor: [factor: number]
 }>()
 
 // ========== 照片方向分类 ==========
@@ -175,6 +177,9 @@ const easeOutCubic = (t: number) => {
   const inv = 1 - x
   return 1 - inv * inv * inv
 }
+// 记录上一次向外发送的速度因子与时间，用于节流事件
+const lastEmitSpeedFactor = ref(0)
+let lastEmitSpeedTs = 0
 // 实际布局测量相关：为了解决 CSS 响应式与 JS 常量不一致导致的错位问题
 const measuredItemWidth = ref<number>(PHOTO_WIDTH.value + PHOTO_GAP.value)
 const measuredItemWidth2 = ref<number>(PHOTO_WIDTH.value + Math.round(PHOTO_GAP.value * ROW2_GAP_FACTOR)) // 单项真实宽度（包含 gap）
@@ -426,6 +431,14 @@ const tick = (ts: number) => {
   }
   const dt = lastTs ? (ts - lastTs) / 1000 : 0
     const speedFactor = easedProgress * pauseFactor.value
+    // 向父组件节流发送当前速度因子，避免每一帧都触发重渲染
+    const shouldEmit =
+      Math.abs(speedFactor - lastEmitSpeedFactor.value) > 0.02 || ts - lastEmitSpeedTs > 120
+    if (shouldEmit) {
+      emit('speedFactor', speedFactor)
+      lastEmitSpeedFactor.value = speedFactor
+      lastEmitSpeedTs = ts
+    }
     // 基于方向的位移（>0 向右，<0 向左）
     const delta1 = SCROLL_SPEED * speedFactor * dt * ROW1_DIRECTION
     offsetX.value += delta1
