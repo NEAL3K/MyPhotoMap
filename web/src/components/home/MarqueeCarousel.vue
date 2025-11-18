@@ -673,26 +673,26 @@ onUnmounted(() => {
 }
 
 /* 霓虹边框 */
-.frame-border {
-  position: absolute;
-  /* 镂空边框厚度，即彩色边框厚度 */
-  inset: -1px;
-  /* 默认圆角在不同行上单独指定，见下方 .row-1/.row-2 */
-  padding: 3px;
-  background: linear-gradient(
-    135deg,
-    #e9e645 0%,
-    #73f079 25%,
-    #16c2d5 50%,
-    #e36ef5 75%,
-    #61b8f3 100%
-  );
-  background-size: 200% 200%;
-  animation: gradient-shift 3s ease infinite;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
+.photo-frame {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: v-bind('BORDER_RADIUS + "px"'); /* 或 ROW2_BORDER_RADIUS */
+  border: 0px solid transparent;                 /* 边框厚度在这里调 */
+  background:
+    linear-gradient(
+      135deg,
+      #e9e645 0%,
+      #73f079 25%,
+      #16c2d5 50%,
+      #e36ef5 75%,
+      #61b8f3 100%
+    ) border-box,
+    rgba(10, 10, 31, 0.6) padding-box;
+  backdrop-filter: blur(10px);
+  transition: transform 0.3s cubic-bezier(0.22, 0.8, 0.56, 1);
+  will-change: transform;
+  transform: translateZ(0);
 }
 
 .row-1 .frame-border {

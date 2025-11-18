@@ -216,7 +216,7 @@ onMounted(() => {
   rafId = window.requestAnimationFrame(loop)
 
   // 绑定事件
-  document.addEventListener('mousemove', handleMouseMove)
+  document.addEventListener('mousemove', handleMouseMove, { passive: true })
   // document.addEventListener('wheel', handleWheel)
 })
 
