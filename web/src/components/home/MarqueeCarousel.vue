@@ -49,7 +49,7 @@ import GlitchImage from './GlitchImage.vue'
 // ========== 配置常量 ==========
 // 说明：以下为默认视觉与动画配置，尽量保持与 CSS 一致
 // 响应式尺寸配置：支持视口宽度百分比3:2
-const PHOTO_HIGHT_PERCENTAGE = 0.35 // 只需要改这个值，其他值会自动计算（从0.375调整为0.31，减小约17%）
+const PHOTO_HIGHT_PERCENTAGE = 0.325 // 只需要改这个值，其他值会自动计算（从0.375调整为0.31，减小约17%）
 const PHOTO_WIDTH = computed(() => PHOTO_HEIGHT.value * 0.67) // 照片宽度 (px)，初始值 230
 const PHOTO_HEIGHT = ref(370) // 照片高度 (px)
 const PHOTO_GAP_PERCENTAGE = 0.07
@@ -67,7 +67,7 @@ const ROW2_PHOTO_WIDTH = computed(() => PHOTO_HEIGHT.value) // 第二行照片�
 const ROW2_PHOTO_HEIGHT = computed(() => PHOTO_WIDTH.value) // 第二行照片高度 (px)
 const ROW2_BORDER_RADIUS = 16 // 第二行圆角大小 (px)
 // 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确。放大倍率保证hover缩放与光晕空间
-const CONTAINER_HEIGHT_FACTOR = 1.2
+const CONTAINER_HEIGHT_FACTOR = 1.05
 const TOTAL_CONTAINER_HEIGHT = computed(() => CONTAINER_HEIGHT_FACTOR * (PHOTO_HEIGHT.value + ROW2_PHOTO_HEIGHT.value + ROW_STACK_GAP.value))
 // 行滚动方向：-1 表示向左，1 表示向右
 const ROW1_DIRECTION = -1 // 第一行向左滚动
@@ -574,10 +574,10 @@ onUnmounted(() => {
   height: v-bind('TOTAL_CONTAINER_HEIGHT + "px"');
   display: flex;
   align-items: center;
-  overflow: hidden;
+  overflow: visible;
   z-index: 10;
   /* 添加渐变遮罩，让两端淡出 */
-  mask-image: linear-gradient(
+  /* mask-image: linear-gradient(
     to right,
     rgba(0, 0, 0, 0) 0%,
     rgba(0, 0, 0, 1) 10%,
@@ -590,7 +590,7 @@ onUnmounted(() => {
     rgba(0, 0, 0, 1) 10%,
     rgba(0, 0, 0, 1) 90%,
     rgba(0, 0, 0, 0) 100%
-  );
+  ); */
 }
 
 /* 扫描线效果：由上至下并上下往返（ping-pong） */
