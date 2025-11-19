@@ -125,7 +125,7 @@ const titleStyle = computed(() => {
   }
   // 已拿到最终位置：仅在首次展示时禁止位置过渡，之后恢复正常位置过渡
   return {
-    top: `${titleTopPosition.value + 10}px`, // 视觉微调 +10px
+    top: `${titleTopPosition.value}px`,
     opacity: '1',
     transition: disablePositionTransitionOnce.value
       ? 'opacity 1s ease-out' // 首次展示：仅透明度渐显，避免从默认位置滑动到目标位置

@@ -11,24 +11,28 @@
         :key="item.uid"
         class="marquee-item"
       >
-        <div class="photo-frame">
-          <div class="frame-border"></div>
-          <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
-          <div class="photo-overlay">
-            <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
-            <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
+        <div class="photo-frame" :style="{ '--bg-url': `url(${item.photo.thumbnailUrl})` }">
+          <div class="photo-glow"></div>
+          <div class="photo-content">
+            <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
+            <div class="photo-overlay">
+              <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
+              <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
+            </div>
           </div>
         </div>
       </div>
     </div>
     <div class="marquee-track row row-2" :style="trackStyle2">
       <div v-for="(item, index) in itemsRow2" :key="item.uid" class="marquee-item">
-        <div class="photo-frame">
-          <div class="frame-border"></div>
-          <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
-          <div class="photo-overlay">
-            <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
-            <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
+        <div class="photo-frame" :style="{ '--bg-url': `url(${item.photo.thumbnailUrl})` }">
+          <div class="photo-glow"></div>
+          <div class="photo-content">
+            <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
+            <div class="photo-overlay">
+              <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
+              <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -48,21 +52,23 @@ import GlitchImage from './GlitchImage.vue'
 const PHOTO_HIGHT_PERCENTAGE = 0.35 // 只需要改这个值，其他值会自动计算（从0.375调整为0.31，减小约17%）
 const PHOTO_WIDTH = computed(() => PHOTO_HEIGHT.value * 0.67) // 照片宽度 (px)，初始值 230
 const PHOTO_HEIGHT = ref(370) // 照片高度 (px)
-const PHOTO_GAP_PERCENTAGE = 0.05
-const PHOTO_GAP = ref(20) // 照片间距 (px)
+const PHOTO_GAP_PERCENTAGE = 0.07
+const PHOTO_GAP = ref(20) // 照片横向间距 (px)
 const CONTAINER_HEIGHT = ref(250) // 容器高度 (px)
 const BORDER_RADIUS = 16 // 圆角大小 (px)
 const SCROLL_SPEED = 250 // 滚动速度 (px/s)
 // 双行配置：第二行更快且间距更大，以及两行整体纵向间距
 const ROW2_SPEED_MULT = 1.2 // 第二行速度倍数（相对 SCROLL_SPEED）
 const ROW2_GAP_FACTOR = 1.2 // 第二行间距系数（相对 PHOTO_GAP）
-const ROW_STACK_GAP = ref(30) // 两行垂直间距（px）
+const ROW_STACK_GAP_PERCENTAGE = 0.07 // 两行垂直间距（px），增加以容纳光晕
+const ROW_STACK_GAP = ref(60) // 两行垂直间距（px），增加以容纳光晕
 // 第二行卡片尺寸（与第一行解耦）
 const ROW2_PHOTO_WIDTH = computed(() => PHOTO_HEIGHT.value) // 第二行照片宽度 (px)
 const ROW2_PHOTO_HEIGHT = computed(() => PHOTO_WIDTH.value) // 第二行照片高度 (px)
 const ROW2_BORDER_RADIUS = 16 // 第二行圆角大小 (px)
-// 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确。1.2倍率保证hover缩放空间
-const TOTAL_CONTAINER_HEIGHT = computed(() => (PHOTO_HEIGHT.value + ROW2_PHOTO_HEIGHT.value + ROW_STACK_GAP.value) * 1.05)
+// 容器总高度按两行卡片高度累加，保证垂直居中与扫描线长度准确。放大倍率保证hover缩放与光晕空间
+const CONTAINER_HEIGHT_FACTOR = 1.2
+const TOTAL_CONTAINER_HEIGHT = computed(() => CONTAINER_HEIGHT_FACTOR * (PHOTO_HEIGHT.value + ROW2_PHOTO_HEIGHT.value + ROW_STACK_GAP.value))
 // 行滚动方向：-1 表示向左，1 表示向右
 const ROW1_DIRECTION = -1 // 第一行向左滚动
 const ROW2_DIRECTION = 1 // 第二行向右滚动（反向）
@@ -77,7 +83,7 @@ const calculateResponsiveSizes = () => {
 
   // 间距也可响应式调整
   PHOTO_GAP.value = PHOTO_WIDTH.value * PHOTO_GAP_PERCENTAGE
-  ROW_STACK_GAP.value = PHOTO_HEIGHT.value * PHOTO_GAP_PERCENTAGE
+  ROW_STACK_GAP.value = PHOTO_HEIGHT.value * ROW_STACK_GAP_PERCENTAGE
 
   // 计算标题位置并通知父组件Home.vue
   calculateAndEmitTitlePosition()
@@ -86,7 +92,8 @@ const calculateResponsiveSizes = () => {
 // 计算标题应该放置的位置（居中于顶栏和跑马灯之间）以及跑马灯的尺寸信息
 const calculateAndEmitTitlePosition = () => {
   const screenHeight = window.innerHeight
-  const marqueeHeight = TOTAL_CONTAINER_HEIGHT.value
+  // 消除Container放大倍率的影响
+  const marqueeHeight = TOTAL_CONTAINER_HEIGHT.value / CONTAINER_HEIGHT_FACTOR
   const marqueeTop = (screenHeight - marqueeHeight) / 2 // 跑马灯垂直居中的 top 值
 
   // 标题位置：顶栏底部和跑马灯顶部的中点
@@ -645,13 +652,47 @@ onUnmounted(() => {
 .photo-frame {
   position: relative;
   width: 100%;
-  /* 高度与圆角在不同行上单独指定，见下方 .row-1/.row-2 */
-  overflow: hidden;
-  background: rgba(10, 10, 31, 0.6);
-  backdrop-filter: blur(10px);
-  transition: transform 0.3s cubic-bezier(0.22, 0.8, 0.56, 1);
+  /* 移除 overflow: hidden 以便显示外部光晕 */
+  /* overflow: hidden; */
+  /* 移除背景色和原有阴影，改用 glow */
+  /* background: rgba(20, 20, 25, 1); */
+  /* box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.2); */
+  transition: transform 0.4s cubic-bezier(0.25, 0.8, 0.25, 1);
   will-change: transform;
+  transform-style: preserve-3d; /* 开启 3D 空间 */
   transform: translateZ(0);
+}
+
+.photo-content {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: rgba(20, 20, 25, 1);
+  z-index: 2;
+  /* 圆角继承自父级（实际上父级不再直接设圆角，需在此处或父级处理，见下文） */
+  /* 由于 .row-1/.row-2 设置了圆角在 .photo-frame 上，但 overflow 移除了，
+     我们需要把圆角应用到 content 和 glow 上 */
+  border-radius: inherit; 
+}
+
+.photo-glow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background-image: var(--bg-url);
+  background-size: cover;
+  background-position: center;
+  border-radius: inherit;
+  z-index: 1;
+  /* 初始状态：位于卡片后方，模糊并稍微缩小 */
+  transform: translateZ(-10px) scale(0.95);
+  /* 减小模糊半径 (15px -> 10px) 和透明度 (0.6 -> 0.4) 以降低强度 */
+  filter: blur(10px) brightness(0.8);
+  opacity: 0.4;
+  transition: all 0.4s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
 .row-1 .photo-frame {
@@ -665,52 +706,38 @@ onUnmounted(() => {
 }
 
 .photo-frame:hover {
-  transform: scale(1.05) translateZ(0);
+  /* 3D 悬浮效果：向上移动，稍微后仰 */
+  transform: perspective(1000px) translateY(10px) rotateX(-7deg) scale(1.02);
+  z-index: 10;
+}
+
+.photo-frame:hover .photo-glow {
+  /* 悬浮时：光晕扩散、变亮、模糊度增加 */
+  transform: translateZ(-20px) scale(1.1) translateY(5px); /* 向下偏移模拟投影 */
+  filter: blur(25px) brightness(1.2) saturate(1.2);
+  opacity: 0.6;
 }
 
 .photo-frame:active {
-  transform: scale(0.97) translateZ(0);
+  /* 点击时的按压效果 */
+  transform: perspective(1000px) translateY(4px) rotateX(-2deg) scale(1.01);
 }
 
-/* 霓虹边框 */
-.photo-frame {
-  position: relative;
-  width: 100%;
-  overflow: hidden;
-  border-radius: v-bind('BORDER_RADIUS + "px"'); /* 或 ROW2_BORDER_RADIUS */
-  border: 0px solid transparent;                 /* 边框厚度在这里调 */
-  background:
-    linear-gradient(
-      135deg,
-      #e9e645 0%,
-      #73f079 25%,
-      #16c2d5 50%,
-      #e36ef5 75%,
-      #61b8f3 100%
-    ) border-box,
-    rgba(10, 10, 31, 0.6) padding-box;
-  backdrop-filter: blur(10px);
-  transition: transform 0.3s cubic-bezier(0.22, 0.8, 0.56, 1);
-  will-change: transform;
-  transform: translateZ(0);
+.photo-frame:active .photo-glow {
+  transform: translateZ(-15px) scale(1.05) translateY(5px);
+  filter: blur(10px) brightness(1.0);
+  opacity: 0.7;
 }
 
-.row-1 .frame-border {
-  border-radius: v-bind('BORDER_RADIUS + "px"');
+/* ---------------------------------------- */
+/* 第二行反向动画：向下移动，反向倾斜 */
+.row-2 .photo-frame:hover {
+  transform: perspective(1000px) translateY(10px) rotateX(-5deg) scale(1.02);
 }
 
-.row-2 .frame-border {
-  border-radius: v-bind('ROW2_BORDER_RADIUS + "px"');
-}
-
-@keyframes gradient-shift {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
+/* 需要写出，否则.row-2 .photo-frame:hover会覆盖掉.photo-frame:active */
+.row-2 .photo-frame:active {
+  transform: perspective(1000px) translateY(4px) rotateX(-2deg) scale(1.01);
 }
 
 .photo-frame img {
