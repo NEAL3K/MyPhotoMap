@@ -20,6 +20,10 @@ export interface NeededExif {
   LensMake?: string
   LensModel?: string
   ColorSpace?: string
+  ExposureTime?: number
+  FNumber?: number
+  ISO?: number
+  FocalLength?: number
 }
 
 const formatDate = (d?: string) => (d ? new Date(d).toISOString() : undefined)
@@ -64,10 +68,11 @@ export async function extractExifData(input: Buffer | string): Promise<{
   // 路径模式：直接从文件读取，避免临时文件I/O
   if (typeof input === 'string') {
     const metadata = await sharp(input).metadata()
+    console.log('metadata',metadata)
 
     try {
       const tags = await exiftool.read(input)
-      // console.log(tags)
+      // console.log('tags',tags)
 
       const exif: NeededExif = {
         DateTimeOriginal: formatDate(tags.DateTimeOriginal as any),
@@ -85,6 +90,10 @@ export async function extractExifData(input: Buffer | string): Promise<{
         LensMake: (tags as any).LensMake,
         LensModel: (tags as any).LensModel,
         ColorSpace: inferColorSpace(metadata),
+        ExposureTime: (tags as any).ExposureTime,
+        FNumber: (tags as any).FNumber,
+        ISO: (tags as any).ISO,
+        FocalLength: (tags as any).FocalLength,
       }
 
       return { exif, metadata }

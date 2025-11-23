@@ -200,7 +200,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       livePhotoVideoKey: null,
       _isExisting: !!existing,
     }
-    console.log('Photo data:', photoData)
+    // console.log('Photo data:', photoData)
 
     return {
       file,
