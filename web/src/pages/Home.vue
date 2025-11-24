@@ -130,6 +130,7 @@ const titleStyle = computed(() => {
     // transition: disablePositionTransitionOnce.value
     //   ? 'opacity 1s ease-out' // 首次展示：仅透明度渐显，避免从默认位置滑动到目标位置
     //   : 'opacity 1s ease-out, top 1s ease-out' // 后续（如窗口重绘）：保留当前位置变化过渡
+    transition: 'opacity 1s ease-out'
   }
 })
 

@@ -3,7 +3,7 @@
     <header class="topbar">
       <h1>MyPhotoMap</h1>
       <nav class="nav">
-        <RouterLink to="/home">首页</RouterLink>
+        <RouterLink to="/home2">首页</RouterLink>
         <RouterLink to="/gallery">画廊</RouterLink>
         <RouterLink to="/map">地图</RouterLink>
         <RouterLink to="/celestial">星图</RouterLink>
