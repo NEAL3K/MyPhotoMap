@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@floating-ui/dom": "^1.7.4",
+    "@yeger/vue-masonry-wall": "^5.1.4",
     "gsap": "^3.13.0",
     "mapbox-gl": "^3.16.0",
     "motion-v": "^1.7.3",

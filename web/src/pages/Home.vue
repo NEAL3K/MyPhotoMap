@@ -18,23 +18,13 @@
     <!-- 中间跑马灯层 -->
     <!-- 提示：将 showMarquee 改为 false 可以暂时隐藏跑马灯 -->
     <div class="marquee-section" v-if="showMarquee">
-      <MarqueeCarousel
-        v-if="photos.length > 0"
-        :photos="photos"
-        @title-position="handleTitlePosition"
-        @carousel-dimension="handleCarouselDimension"
-        @speed-factor="handleSpeedFactor"
-      />
+      <MarqueeCarousel v-if="photos.length > 0" :photos="photos" @title-position="handleTitlePosition"
+        @carousel-dimension="handleCarouselDimension" @speed-factor="handleSpeedFactor" />
     </div>
 
     <!-- 标题：仅使用赛博朋克霓虹文字效果 -->
     <div class="hero-title" :style="titleStyle">
-      <h1
-        ref="mainTitleEl"
-        class="main-title neon"
-        aria-label="MyPhotoMap"
-        data-text="MyPhotoMap"
-      ></h1>
+      <h1 ref="mainTitleEl" class="main-title neon" aria-label="MyPhotoMap" data-text="MyPhotoMap"></h1>
       <!-- <p class="subtitle">发现你的视觉之旅</p> -->
     </div>
 
@@ -61,7 +51,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePhotosStore } from '@/stores/photos'
-import WaveRippleWall from '@/components/home/WaveRippleWall.vue'
+// import WaveRippleWall from '@/components/home/WaveRippleWall.vue'
 import MarqueeCarousel from '@/components/home/MarqueeCarousel.vue'
 import StarBG from '@/components/home/StarBG.vue'
 import { gsap } from 'gsap'
@@ -181,8 +171,8 @@ onMounted(async () => {
     // 设置初始为空文本，实现逐字符显示效果
     mainTitleEl.value.textContent = ''
     gsap.timeline()
-    .to(mainTitleEl.value, {
-      duration: 1,
+      .to(mainTitleEl.value, {
+        duration: 1,
         // Cubic 相关的缓动：
         // "power3.in" - cubic easeIn (慢→快)
         // "power3.out" - cubic easeOut (快→慢)
@@ -233,7 +223,7 @@ onUnmounted(() => {
   inset: 0;
   background: linear-gradient(135deg, rgb(30, 30, 30) 0%, rgb(0, 0, 0) 35%, #000000 100%);
   /* 关键：让背景尺寸大于容器尺寸，这样移动时才有效果 */
-  background-size: 150% 150%; 
+  background-size: 150% 150%;
   animation: bg-shift 2s ease-in-out infinite alternate;
 }
 
@@ -241,6 +231,7 @@ onUnmounted(() => {
   0% {
     background-position: 0% 50%;
   }
+
   100% {
     background-position: 100% 50%;
   }
@@ -263,10 +254,12 @@ onUnmounted(() => {
 }
 
 @keyframes gradient-flow {
+
   0%,
   100% {
     background-position: 0% 50%;
   }
+
   50% {
     background-position: 100% 50%;
   }
@@ -317,10 +310,23 @@ onUnmounted(() => {
 
 /* 霓虹闪烁动画：使用 opacity 代替 text-shadow 变化，性能更优 */
 @keyframes neonFlicker {
-  0%, 35%,    40%, 78%,    83%, 86%, 87%, 100% {
+
+  0%,
+  35%,
+  40%,
+  78%,
+  83%,
+  86%,
+  87%,
+  100% {
     opacity: 1;
   }
-        37%, 38%,    80%, 82%, 85% {
+
+  37%,
+  38%,
+  80%,
+  82%,
+  85% {
     /* 暗态 - 仅降低透明度，不改变阴影 */
     opacity: 0.3;
   }
@@ -331,6 +337,7 @@ onUnmounted(() => {
     opacity: 0;
     transform: translateY(20px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -354,6 +361,7 @@ subtitle没有初始的transform属性，所以动画不会覆盖任何东西。
     opacity: 0;
     transform: translateX(-50%) translateY(20px);
   }
+
   to {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
@@ -399,11 +407,13 @@ subtitle没有初始的transform属性，所以动画不会覆盖任何东西。
 }
 
 @keyframes scroll-bounce {
+
   0%,
   100% {
     transform: translate(-50%, 0);
     opacity: 1;
   }
+
   50% {
     transform: translate(-50%, 20px);
     opacity: 0.3;

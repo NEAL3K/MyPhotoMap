@@ -9,7 +9,7 @@ import Group from './pages/Group.vue'
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', redirect: '/home' },
+    { path: '/', redirect: '/home2' },
     { path: '/home', component: Home },
     // 新增一版可选 Home 设计：基于相机背面 UI 的 Home2 页面
     { path: '/home2', component: Home2 },
