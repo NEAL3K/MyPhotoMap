@@ -5,13 +5,8 @@
       <div v-if="show" class="modal-overlay" @click.self="handleCancel">
         <!-- 磨砂玻璃容器 -->
         <div class="modal-container" ref="containerRef">
-          <Transition
-            name="step-fade"
-            mode="out-in"
-            @before-leave="beforeLeave"
-            @before-enter="beforeEnter"
-            @enter="enter"
-          >
+          <Transition name="step-fade" mode="out-in" @before-leave="beforeLeave" @before-enter="beforeEnter"
+            @enter="enter">
             <!-- 输入路径阶段 -->
             <div v-if="step === 'input'" key="input" class="modal-content">
               <h2 class="modal-title">扫描照片文件夹</h2>
@@ -26,39 +21,23 @@
                 <div class="example-item">• E:\Backup\Family</div>
               </div>
 
-              <input
-                ref="inputRef"
-                v-model="folderPath"
-                type="text"
-                class="path-input"
-                :class="{ 'shake': isShaking, 'error': inputError }"
-                placeholder="C:\Users\YourName\Pictures"
-                @input="clearError"
-              />
+              <input ref="inputRef" v-model="folderPath" type="text" class="path-input"
+                :class="{ 'shake': isShaking, 'error': inputError }" placeholder="C:\Users\YourName\Pictures"
+                @input="clearError" />
 
               <!-- 错误提示（可折叠区域，随底边展开/收起） -->
-              <div
-                ref="errorWrapRef"
-                class="error-collapse"
-                :class="{ expanded: showErrorCollapse }"
-                :style="{ ['--error-height' as any]: errorContentHeight + 'px' }"
-              >
+              <div ref="errorWrapRef" class="error-collapse" :class="{ expanded: showErrorCollapse }"
+                :style="{ ['--error-height' as any]: errorContentHeight + 'px' }">
                 <div ref="errorContentRef" class="input-error-message">
                   {{ inputError }}
                 </div>
               </div>
 
               <div class="modal-actions">
-                <button
-                  class="modal-btn modal-btn-secondary"
-                  @click="handleCancel">
+                <button class="modal-btn modal-btn-secondary" @click="handleCancel">
                   取消
                 </button>
-                <button
-                  class="modal-btn modal-btn-secondary"
-                  @click="handleConfirmPath"
-                  :disabled="!folderPath.trim()"
-                >
+                <button class="modal-btn modal-btn-secondary" @click="handleConfirmPath" :disabled="!folderPath.trim()">
                   下一步
                 </button>
               </div>
@@ -80,6 +59,31 @@
                 <div class="info-item">✓ 保存到数据库（不复制原图）</div>
               </div>
 
+              <!-- 线程数设置 -->
+              <div class="thread-settings">
+                <div class="thread-label">扫描线程数:</div>
+                <div class="thread-controls">
+                  <div class="slider-container">
+                    <input type="range" v-model.number="threadCount" :min="1" :max="maxThreads" class="thread-slider"
+                      :style="{
+                        '--slider-progress': ((threadCount - 1) / (maxThreads - 1) * 100) + '%',
+                        '--core-position': ((cpuCores - 1) / (maxThreads - 1) * 100) + '%'
+                      }" />
+                    <div class="slider-labels">
+                      <span>1</span>
+                      <span class="core-marker" :style="{ left: ((cpuCores - 1) / (maxThreads - 1) * 100) + '%' }">
+                        {{ cpuCores }} (核心数)
+                      </span>
+                      <span>{{ maxThreads }}</span>
+                    </div>
+                  </div>
+                  <input type="number" v-model.number="threadCount" :min="1" class="thread-input" placeholder="线程数" />
+                </div>
+                <div class="thread-hint">
+                  {{ hasHyperThreading ? '检测到超线程支持' : '未检测到超线程' }} · 当前CPU: {{ cpuCores }} 核心
+                </div>
+              </div>
+
               <div class="modal-actions">
                 <button class="modal-btn modal-btn-secondary" @click="step = 'input'">
                   返回
@@ -93,10 +97,7 @@
             <!-- 扫描中阶段 -->
             <div v-else-if="step === 'scanning'" key="scanning" class="modal-content">
               <h2 class="modal-title">扫描中...</h2>
-              <ScanProgressBar
-                :display-progress="displayProgress"
-                :current-file="currentFile"
-              />
+              <ScanProgressBar :display-progress="displayProgress" :current-file="currentFile" />
               <p class="scanning-text">正在处理照片，请稍候</p>
             </div>
 
@@ -105,53 +106,39 @@
               <h2 class="modal-title">扫描完成！</h2>
 
               <div class="result-stats">
-                <div
-                  class="stat-item stat-item--clickable"
+                <div class="stat-item stat-item--clickable"
                   :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'added' }"
-                  @click="handleStatClick('added')"
-                >
+                  @click="handleStatClick('added')">
                   <div class="stat-label">新增照片</div>
                   <div class="stat-value">{{ result.added }}</div>
                 </div>
-                <div
-                  class="stat-item stat-item--clickable"
+                <div class="stat-item stat-item--clickable"
                   :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'updated' }"
-                  @click="handleStatClick('updated')"
-                >
+                  @click="handleStatClick('updated')">
                   <div class="stat-label">更新照片</div>
                   <div class="stat-value">{{ result.updated }}</div>
                 </div>
-                <div
-                  class="stat-item stat-item--clickable"
+                <div class="stat-item stat-item--clickable"
                   :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'existingPhotos' }"
-                  @click="handleStatClick('existingPhotos')"
-                >
+                  @click="handleStatClick('existingPhotos')">
                   <div class="stat-label">已存在照片</div>
                   <div class="stat-value existing">{{ result.existingPhotos }}</div>
                 </div>
-                <div
-                  class="stat-item stat-item--clickable"
+                <div class="stat-item stat-item--clickable"
                   :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'skippedFiles' }"
-                  @click="handleStatClick('skippedFiles')"
-                >
+                  @click="handleStatClick('skippedFiles')">
                   <div class="stat-label">跳过文件</div>
                   <div class="stat-value skipped">{{ result.skippedFiles }}</div>
                 </div>
-                <div
-                  v-if="result.errors > 0"
-                  class="stat-item stat-item--clickable"
+                <div v-if="result.errors > 0" class="stat-item stat-item--clickable"
                   :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'errors' }"
-                  @click="handleStatClick('errors')"
-                >
+                  @click="handleStatClick('errors')">
                   <div class="stat-label">错误文件</div>
                   <div class="stat-value error">{{ result.errors }}</div>
                 </div>
-                <div
-                  v-if="result.cleaned > 0"
-                  class="stat-item stat-item--clickable"
+                <div v-if="result.cleaned > 0" class="stat-item stat-item--clickable"
                   :class="{ 'stat-item--active': showFileRecordModal && currentCategory === 'cleaned' }"
-                  @click="handleStatClick('cleaned')"
-                >
+                  @click="handleStatClick('cleaned')">
                   <div class="stat-label">清理失效图片</div>
                   <div class="stat-value cleaned">{{ result.cleaned }}</div>
                 </div>
@@ -172,14 +159,8 @@
   </Teleport>
 
   <!-- 文件记录框 (独立组件) -->
-  <FileRecordModal
-    v-model:show="showFileRecordModal"
-    :category="currentCategory"
-    :files="currentFileList"
-    :category-config="categoryConfig"
-    @before-enter="handleRecordBeforeEnter"
-    @before-leave="handleRecordBeforeLeave"
-  />
+  <FileRecordModal v-model:show="showFileRecordModal" :category="currentCategory" :files="currentFileList"
+    :category-config="categoryConfig" @before-enter="handleRecordBeforeEnter" @before-leave="handleRecordBeforeLeave" />
 </template>
 
 <script setup lang="ts">
@@ -205,6 +186,12 @@ interface CategoryConfig {
   label: string
   color: string
 }
+
+// CPU信息和线程数设置
+const cpuCores = ref(4) // 物理核心数,默认4
+const hasHyperThreading = ref(false)
+const maxThreads = ref(4) // 滑块最大值
+const threadCount = ref(4) // 当前线程数
 
 const step = ref<Step>('input')
 const folderPath = ref('C:\\Users\\YourName\\Pictures')
@@ -306,6 +293,9 @@ watch(() => props.show, (newShow) => {
       inputRef.value?.focus()
       inputRef.value?.select()
     })
+
+    // 获取CPU信息
+    fetchCPUInfo()
   }
 })
 
@@ -362,7 +352,7 @@ const triggerShake = () => {
 // 显示错误信息
 const showInputError = (message: string) => {
   inputError.value = message
-  
+
   // 先展开，再测量高度，确保底边随内容自然展开
   nextTick(() => {
     // 测量目标为 errorWrapRef
@@ -377,7 +367,7 @@ const showInputError = (message: string) => {
       // 测量 wrap 元素的 scrollHeight
       totalErrorAreaHeight = wrap.scrollHeight
       // 强制浏览器重绘，确保获取到的是更新后的高度
-      wrap.offsetHeight 
+      wrap.offsetHeight
       // 恢复过渡
       wrap.style.transition = prevTransition
       // 将测量到的完整高度存起来，供 clearError 函数使用
@@ -432,6 +422,24 @@ const handleConfirmPath = async () => {
   }
 }
 
+// 获取CPU信息
+const fetchCPUInfo = async () => {
+  try {
+    const response = await fetch('/api/scan/cpu-info')
+    if (response.ok) {
+      const data = await response.json()
+      cpuCores.value = data.physicalCores || 4
+      hasHyperThreading.value = data.hasHyperThreading || false
+      maxThreads.value = hasHyperThreading.value ? cpuCores.value * 2 : cpuCores.value
+      threadCount.value = cpuCores.value // 默认使用物理核心数
+      console.log('[CPU Info]', data)
+    }
+  } catch (error) {
+    console.error('获取CPU信息失败:', error)
+    // 使用默认值
+  }
+}
+
 const handleStartScan = async () => {
   step.value = 'scanning'
 
@@ -447,7 +455,8 @@ const handleStartScan = async () => {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
-        folderPath: folderPath.value.trim()
+        folderPath: folderPath.value.trim(),
+        threadCount: threadCount.value
       })
     })
 
@@ -606,7 +615,7 @@ const handleRecordBeforeLeave = () => {
 const handleGlobalKeyup = (event: KeyboardEvent) => {
   // 只在模态框显示时处理
   if (!props.show) return
-  
+
   // 根据当前步骤处理不同的键盘事件
   switch (step.value) {
     case 'input':
@@ -722,7 +731,7 @@ const enter = (el: Element, done: () => void) => {
   const baseTime = 200; // 最小时长 200ms
   const speed = 0.2; // 每毫秒变化的像素数（越大越快）
   // 调整最大时长，600ms 通常更适合这类 UI 动画
-  const duration = Math.min(Math.max(baseTime, heightDiff / speed), 600); 
+  const duration = Math.min(Math.max(baseTime, heightDiff / speed), 600);
 
   // 7. 强制重绘容器，确保样式更新生效（在应用新高度和过渡之前）
   container.offsetHeight;
@@ -737,7 +746,7 @@ const enter = (el: Element, done: () => void) => {
   const onEnd = (e: TransitionEvent) => {
     // 确保事件来源于当前容器，并且是height属性的过渡完成
     if (e.target !== container || e.propertyName !== 'height') return;
-    
+
     container.removeEventListener('transitionend', onEnd);
     if (!called) {
       called = true;
@@ -817,6 +826,7 @@ const enter = (el: Element, done: () => void) => {
     opacity: 0;
     transform: scale(0.9) translateY(-20px);
   }
+
   to {
     opacity: 1;
     transform: scale(1) translateY(0);
@@ -914,13 +924,24 @@ const enter = (el: Element, done: () => void) => {
 }
 
 @keyframes shake {
-  0%, 100% {
+
+  0%,
+  100% {
     transform: translateX(0);
   }
-  10%, 30%, 50%, 70%, 90% {
+
+  10%,
+  30%,
+  50%,
+  70%,
+  90% {
     transform: translateX(-5px);
   }
-  20%, 40%, 60%, 80% {
+
+  20%,
+  40%,
+  60%,
+  80% {
     transform: translateX(5px);
   }
 }
@@ -1008,6 +1029,147 @@ const enter = (el: Element, done: () => void) => {
   padding-left: 8px;
 }
 
+/* 线程数设置 */
+.thread-settings {
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.thread-label {
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 16px;
+  margin-bottom: 12px;
+  font-weight: 600;
+}
+
+.thread-controls {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.slider-container {
+  flex: 1;
+  position: relative;
+}
+
+.thread-slider {
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right,
+      rgba(74, 222, 128, 0.3) 0%,
+      rgba(74, 222, 128, 0.3) var(--slider-progress),
+      rgba(255, 255, 255, 0.1) var(--slider-progress),
+      rgba(255, 255, 255, 0.1) 100%);
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  position: relative;
+}
+
+.thread-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #4ade80;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(74, 222, 128, 0.4);
+  transition: all 0.2s ease;
+}
+
+.thread-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  box-shadow: 0 3px 12px rgba(74, 222, 128, 0.6);
+}
+
+.thread-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #4ade80;
+  cursor: pointer;
+  border: none;
+  box-shadow: 0 2px 8px rgba(74, 222, 128, 0.4);
+  transition: all 0.2s ease;
+}
+
+.thread-slider::-moz-range-thumb:hover {
+  transform: scale(1.2);
+  box-shadow: 0 3px 12px rgba(74, 222, 128, 0.6);
+}
+
+/* 滑块轨道上的核心数标记 */
+.thread-slider::before {
+  content: '';
+  position: absolute;
+  left: var(--core-position);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(96, 165, 250, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.slider-labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+  position: relative;
+}
+
+.core-marker {
+  position: absolute;
+  transform: translateX(-50%);
+  color: rgba(96, 165, 250, 0.9);
+  font-weight: 600;
+  white-space: nowrap;
+  top: 0;
+}
+
+.thread-input {
+  width: 80px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  color: #fff;
+  font-size: 14px;
+  text-align: center;
+  transition: all 0.3s ease;
+}
+
+.thread-input:focus {
+  outline: none;
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(74, 222, 128, 0.4);
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.1);
+}
+
+.thread-input::-webkit-inner-spin-button,
+.thread-input::-webkit-outer-spin-button {
+  opacity: 1;
+}
+
+.thread-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+  text-align: center;
+}
+
 .scanning-text {
   text-align: center;
   color: rgba(255, 255, 255, 0.8);
@@ -1025,7 +1187,8 @@ const enter = (el: Element, done: () => void) => {
 }
 
 .stat-item {
-  flex: 0 0 calc(33.333% - 11px); /* 3列布局，减去gap的影响 */
+  flex: 0 0 calc(33.333% - 11px);
+  /* 3列布局，减去gap的影响 */
   background: rgba(0, 0, 0, 0.2);
   border-radius: 8px;
   padding: 16px;
@@ -1117,11 +1280,16 @@ const enter = (el: Element, done: () => void) => {
 }
 
 .modal-btn:hover:not(:disabled) {
-  background: #fff; /* 使用最亮眼的白色背景 */
-  color: #111827;    /* 文字变为深色以保证对比度 */
-  transform: translateY(-2px); /* 保留上浮效果 */
-  box-shadow: 0 6px 20px rgba(255, 255, 255, 0.3); /* 保留阴影效果 */
-  border-color: transparent; /* 悬停时可以隐藏边框 */
+  background: #fff;
+  /* 使用最亮眼的白色背景 */
+  color: #111827;
+  /* 文字变为深色以保证对比度 */
+  transform: translateY(-2px);
+  /* 保留上浮效果 */
+  box-shadow: 0 6px 20px rgba(255, 255, 255, 0.3);
+  /* 保留阴影效果 */
+  border-color: transparent;
+  /* 悬停时可以隐藏边框 */
 }
 
 .modal-btn:disabled {
@@ -1156,7 +1324,7 @@ const enter = (el: Element, done: () => void) => {
 }
 
 .modal-fade-enter-active .modal-container {
-  animation: modalSlideIn 0.3s cubic-bezier(.22,1,.56,1);
+  animation: modalSlideIn 0.3s cubic-bezier(.22, 1, .56, 1);
 }
 
 .modal-fade-leave-active .modal-container {

@@ -2,10 +2,31 @@ import { Router } from 'express'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import os from 'node:os'
 import { scanOnce } from '../services/scan'
 import { scanSessionManager } from '../services/websocket'
 
 export const scanRouter = Router()
+
+// 获取CPU信息端点
+scanRouter.get('/cpu-info', (req, res) => {
+  const cpus = os.cpus()
+  const logicalCores = cpus.length
+
+  // 检测超线程：通过比较逻辑核心数和物理核心数
+  // 注意：Node.js的os.cpus()返回逻辑核心数
+  // 在Windows上，如果支持超线程，逻辑核心数通常是物理核心数的2倍
+  // 这里我们假设如果逻辑核心数是偶数且大于2，则可能支持超线程
+  const hasHyperThreading = logicalCores > 2 && logicalCores % 2 === 0
+  const physicalCores = hasHyperThreading ? logicalCores / 2 : logicalCores
+
+  res.json({
+    logicalCores,
+    physicalCores,
+    hasHyperThreading,
+    cpuModel: cpus[0]?.model || 'Unknown'
+  })
+})
 
 // 验证路径端点（不执行扫描）
 scanRouter.post('/validate', async (req, res) => {
@@ -69,7 +90,7 @@ scanRouter.post('/validate', async (req, res) => {
 })
 
 scanRouter.post('/', async (req, res) => {
-  const { folderPath, scanId: providedScanId } = req.body || {}
+  const { folderPath, scanId: providedScanId, threadCount } = req.body || {}
 
   // 要求必須提供文件夾路徑
   if (!folderPath || folderPath.trim() === '') {
@@ -133,7 +154,7 @@ scanRouter.post('/', async (req, res) => {
     scanOnce(normalizedPath, (progressData) => {
       // 广播进度到所有连接的客户端
       scanSessionManager.broadcast(scanId, progressData)
-    })
+    }, threadCount)
       .then((result) => {
         console.log(`[Scan] Scan ${scanId} completed:`, result)
         // 发送最终结果

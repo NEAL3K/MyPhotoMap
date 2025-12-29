@@ -13,7 +13,7 @@ import { performance } from 'node:perf_hooks';
 
 // 批处理配置：使用CPU核心数
 // const BATCH_SIZE = os.cpus().length
-const BATCH_SIZE = 16
+const BATCH_SIZE = 8
 
 // 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
 const normalizeKey = (key: string) => key.replace(/\\/g, '/')
@@ -222,10 +222,14 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
 
 export async function scanOnce(
   folderPath?: string,
-  progressCallback?: ProgressCallback
+  progressCallback?: ProgressCallback,
+  threadCount?: number
 ): Promise<ScanResult> {
   let added = 0, updated = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
   const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
+
+  // 使用传入的线程数或默认的BATCH_SIZE
+  const batchSize = threadCount && threadCount > 0 ? threadCount : BATCH_SIZE
 
   // 收集详细文件名
   const addedFiles: string[] = []
@@ -274,15 +278,15 @@ export async function scanOnce(
   }
 
   // 第二遍：批量并发处理文件
-  console.log(`[Scan] 开始并发处理，批次大小: ${BATCH_SIZE}（CPU核心数）\n`)
+  console.log(`[Scan] 开始并发处理，批次大小: ${batchSize}（${threadCount ? '用户设置' : 'CPU核心数'}）\n`)
 
   const startTime = Date.now()
-  for (let i = 0; i < allFiles.length; i += BATCH_SIZE) {
-    const batch = allFiles.slice(i, i + BATCH_SIZE)
+  for (let i = 0; i < allFiles.length; i += batchSize) {
+    const batch = allFiles.slice(i, i + batchSize)
     const batchStart = i
-    const batchEnd = Math.min(i + BATCH_SIZE, allFiles.length)
+    const batchEnd = Math.min(i + batchSize, allFiles.length)
 
-    console.log(`\n处理批次 ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(allFiles.length / BATCH_SIZE)} (文件 ${batchStart + 1}-${batchEnd})`)
+    console.log(`\n处理批次 ${Math.floor(i / batchSize) + 1}/${Math.ceil(allFiles.length / batchSize)} (文件 ${batchStart + 1}-${batchEnd})`)
 
     // 并发处理这一批文件
     const results = await Promise.all(batch.map(file => processPhotoFile(file, base)))
@@ -316,7 +320,7 @@ export async function scanOnce(
           const row = result.photoData
           const isExisting = row._isExisting
           delete row._isExisting
-          
+
           // const start = performance.now()
           if (isExisting) {
             const stmt = db.prepare(`UPDATE photos SET
@@ -351,9 +355,10 @@ export async function scanOnce(
   }
 
   const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2)
-  const avgTime = (parseFloat(elapsedTime) / totalFiles * 1000).toFixed(0)
+  const avgTime = totalFiles > 0 ? (parseFloat(elapsedTime) / totalFiles * 1000).toFixed(0) : '0'
   console.log(`⏱️  总耗时: ${elapsedTime} 秒`)
   console.log(`⚡ 平均速度: ${avgTime} 毫秒/张`)
+  console.log(`🧵 线程数: ${batchSize}`)
 
   // Cleanup for deleted files within the scanned folder only (no global cleanup)
   console.log('[Scan] Step 3: Cleanup - checking for deleted files...')
