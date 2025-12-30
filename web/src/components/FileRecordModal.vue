@@ -1,10 +1,6 @@
 <template>
   <Teleport to="body">
-    <Transition
-      name="slide-in-right"
-      @before-enter="handleBeforeEnter"
-      @before-leave="handleBeforeLeave"
-    >
+    <Transition name="slide-in-right" @before-enter="handleBeforeEnter" @before-leave="handleBeforeLeave">
       <div v-if="show" class="file-record-modal" ref="modalRef">
         <!-- 头部 -->
         <div class="record-header">
@@ -21,11 +17,7 @@
             暂无文件
           </div>
           <div v-else class="file-list">
-            <div
-              v-for="(file, index) in files"
-              :key="index"
-              class="file-item"
-            >
+            <div v-for="(file, index) in files" :key="index" class="file-item">
               <span class="file-index">{{ index + 1 }}.</span>
               <span class="file-name" :title="file">{{ truncateFileName(file) }}</span>
             </div>
@@ -137,7 +129,7 @@ const handleClose = () => {
 .file-record-modal {
   position: fixed;
   top: 50%;
-  right: 17%;
+  left: calc(50vw + min(250px, 12.5vw));
   transform: translateY(-50%);
   width: min(400px, 35vw);
   min-height: 25vh;
