@@ -523,6 +523,7 @@ onUnmounted(() => {
 /* 步骤切换动画 */
 .step-fade-enter-active,
 .step-fade-leave-active {
+  /* 这里的动画时间要比modal-container的动画时间稍短。否则会导致文字进入后，强制刷新模态框高度 */
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
