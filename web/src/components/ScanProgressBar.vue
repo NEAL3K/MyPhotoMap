@@ -48,9 +48,10 @@
       </div>
     </div>
 
-    <!-- 当前处理文件名（可选） -->
-    <div v-if="currentFile" class="current-file">
-      {{ currentFile }}
+    <!-- 当前处理文件名（总是显示以保持高度） -->
+    <div class="current-file">
+      <!-- {{ currentFile || '&nbsp;' }} -->
+      {{ currentFile || 'Loading...' }}
     </div>
   </div>
 </template>
@@ -177,5 +178,7 @@ const opacityAmount = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 20px;
+  /* 确保最小高度，防止跳动 */
+  min-height: 1.2em;
 }
 </style>
