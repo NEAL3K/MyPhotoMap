@@ -5,14 +5,8 @@
       <!-- SVG 圆环 -->
       <svg class="progress-ring" :width="size" :height="size">
         <!-- 背景圆环 -->
-        <circle
-          class="progress-ring-bg"
-          :cx="center"
-          :cy="center"
-          :r="radius"
-          fill="none"
-          :stroke-width="strokeWidth"
-        />
+        <circle class="progress-ring-bg" :cx="center" :cy="center" :r="radius" fill="none"
+          :stroke-width="strokeWidth" />
 
         <!-- 进度圆环（带渐变） -->
         <defs>
@@ -29,56 +23,26 @@
             <stop offset="50%" stop-color="rgba(255, 255, 255, 0.3)" />
             <stop offset="60%" stop-color="rgba(255, 255, 255, 0)" />
             <stop offset="100%" stop-color="rgba(255, 255, 255, 0)" />
-            <animate
-              attributeName="x1"
-              values="-100%;200%"
-              dur="2s"
-              repeatCount="indefinite"
-            />
-            <animate
-              attributeName="x2"
-              values="0%;300%"
-              dur="2s"
-              repeatCount="indefinite"
-            />
+            <animate attributeName="x1" values="-100%;200%" dur="2s" repeatCount="indefinite" />
+            <animate attributeName="x2" values="0%;300%" dur="2s" repeatCount="indefinite" />
           </linearGradient>
         </defs>
 
         <!-- 主进度圆环 -->
-        <circle
-          class="progress-ring-circle"
-          :cx="center"
-          :cy="center"
-          :r="radius"
-          fill="none"
-          stroke="url(#progressGradient)"
-          :stroke-width="strokeWidth"
-          :stroke-dasharray="circumference"
-          :stroke-dashoffset="strokeDashoffset"
-        />
+        <circle class="progress-ring-circle" :cx="center" :cy="center" :r="radius" fill="none"
+          stroke="url(#progressGradient)" :stroke-width="strokeWidth" :stroke-dasharray="circumference"
+          :stroke-dashoffset="strokeDashoffset" />
 
         <!-- 水流效果层 -->
-        <circle
-          class="progress-ring-flow"
-          :cx="center"
-          :cy="center"
-          :r="radius"
-          fill="none"
-          stroke="url(#flowGradient)"
-          :stroke-width="strokeWidth"
-          :stroke-dasharray="circumference"
-          :stroke-dashoffset="strokeDashoffset"
-        />
+        <circle class="progress-ring-flow" :cx="center" :cy="center" :r="radius" fill="none" stroke="url(#flowGradient)"
+          :stroke-width="strokeWidth" :stroke-dasharray="circumference" :stroke-dashoffset="strokeDashoffset" />
       </svg>
 
       <!-- 中心百分比显示（从模糊到清晰） -->
-      <div
-        class="progress-percentage"
-        :style="{
-          filter: `blur(${blurAmount}px)`,
-          opacity: opacityAmount
-        }"
-      >
+      <div class="progress-percentage" :style="{
+        filter: `blur(${blurAmount}px)`,
+        opacity: opacityAmount
+      }">
         <div class="percentage-value">{{ Math.round(displayProgress * 100) }}</div>
         <div class="percentage-symbol">%</div>
       </div>
@@ -147,8 +111,10 @@ const opacityAmount = computed(() => {
 
 /* SVG 圆环 */
 .progress-ring {
-  transform: rotate(-90deg); /* 从12点钟位置开始 */
+  /* 从12点钟位置开始 */
+  transform: rotate(-90deg);
   filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.5));
+  overflow: visible;
 }
 
 /* 背景圆环 */
@@ -183,7 +149,8 @@ const opacityAmount = computed(() => {
   color: #fff;
   text-shadow: 0 0 20px rgba(59, 130, 246, 0.5);
   transition: filter 0.3s ease, opacity 0.3s ease;
-  font-variant-numeric: tabular-nums; /* 等宽数字，防止跳动 */
+  /* 等宽数字，防止跳动 */
+  font-variant-numeric: tabular-nums;
 }
 
 .percentage-value {
@@ -211,5 +178,4 @@ const opacityAmount = computed(() => {
   text-overflow: ellipsis;
   padding: 0 20px;
 }
-
 </style>
