@@ -5,7 +5,8 @@
       <div v-if="show" class="modal-overlay" @click.self="handleCancel">
         <!-- 磨砂玻璃容器 -->
         <div class="modal-container" ref="containerRef">
-          <Transition name="step-fade" mode="out-in">
+          <Transition name="step-fade" mode="out-in" @before-leave="onBeforeStepLeave" @enter="onStepEnter"
+            @after-enter="onAfterStepEnter">
             <!-- 输入路径阶段 -->
             <ScanInputStep v-if="step === 'input'" key="input" ref="inputStepRef" v-model:folderPath="folderPath"
               :input-error="inputError" :is-shaking="isShaking" :show-error-collapse="showErrorCollapse"
@@ -394,6 +395,39 @@ const handleGlobalKeyup = (event: KeyboardEvent) => {
   }
 }
 
+// 步骤切换时的容器高度平滑过渡
+const onBeforeStepLeave = () => {
+  const container = containerRef.value
+  if (container) {
+    container.style.height = container.offsetHeight + 'px'
+  }
+}
+
+const onStepEnter = () => {
+  const container = containerRef.value
+  if (container) {
+    const prevHeight = container.style.height
+    container.style.height = 'auto'
+    const targetHeight = container.offsetHeight
+    container.style.height = prevHeight
+
+    // 强制重绘
+    container.offsetHeight
+
+    // 设置新尺寸，触发 transition
+    requestAnimationFrame(() => {
+      container.style.height = targetHeight + 'px'
+    })
+  }
+}
+
+const onAfterStepEnter = () => {
+  const container = containerRef.value
+  if (container) {
+    container.style.height = ''
+  }
+}
+
 onMounted(() => {
   window.addEventListener('keyup', handleGlobalKeyup)
 })
@@ -439,7 +473,8 @@ onUnmounted(() => {
   border: 1px solid rgba(255, 255, 255, 0.2);
   font-family: var(--font-kaiti);
   overflow: hidden;
-  transition: transform 0.2s cubic-bezier(0.22, 0.8, 0.56, 1);
+  overflow: hidden;
+  transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), height 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
 /* 扫描框左移状态 */

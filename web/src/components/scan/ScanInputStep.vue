@@ -191,12 +191,12 @@ onMounted(() => {
     overflow: hidden;
     max-height: 0;
     /* 决定了错误框展开动画时间 */
-    transition: max-height 0.5s cubic-bezier(0.22, 0.8, 0.56, 1);
+    transition: max-height 0.25s cubic-bezier(0.22, 0.8, 0.56, 1);
 }
 
 .error-collapse .input-error-message {
     opacity: 0;
-    transition: opacity 0.5s ease;
+    transition: opacity 0.25s ease
 }
 
 .error-collapse.expanded {
