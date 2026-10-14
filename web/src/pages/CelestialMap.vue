@@ -8,7 +8,6 @@
         <ThumbnailPreview v-if="groupThumbs.length" :urls="groupThumbs" :x="ringCenter.x" :y="ringCenter.y" />
       </div>
     </main>
-    <DayNightToggle small />
   </div>
 </template>
 
@@ -20,7 +19,6 @@ import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
 import ThumbnailPreview from '../components/ThumbnailPreview.vue'
 import PageTopBar from '../components/PageTopBar.vue'
-import DayNightToggle from '../components/DayNightToggle.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null

@@ -1,7 +1,8 @@
 <template>
-    <div ref="containerRef" class="photo-group" :class="{ collapsed }">
+    <div ref="containerRef" class="photo-group" :class="{ collapsed }" :style="groupStyle">
         <!-- 懒渲染：只有进入视窗后才挂载 MasonryWall -->
-        <div v-if="shouldRender && !collapsed" class="photo-grid" :class="{ 'animate-in': shouldAnimate }">
+        <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
+            :class="{ 'animate-in': shouldAnimate, instant: instantShow }">
             <MasonryWall :items="photos" :ssr-columns="4" :column-width="250" :gap="12">
                 <template #default="{ item: p, index }">
                     <a class="card" :style="{ '--card-index': index }" :href="p.originalUrl" target="_blank"
@@ -27,16 +28,27 @@
             已折叠 {{ photos.length }} 张照片
         </div>
         <!-- 未进入视窗时的占位 -->
-        <div v-else class="loading-placeholder">
-            <div class="skeleton" v-for="n in Math.min(photos.length, 6)" :key="n"></div>
+        <div v-else class="loading-placeholder" :style="estimate ? { height: estimate.height + 'px' } : undefined">
+            <!-- 有估算时按真实列布局显示骨架；照片过多时只画一整块 -->
+            <template v-if="estimate && photos.length <= 40">
+                <div class="skeleton-col" v-for="(col, ci) in estimate.columns" :key="ci">
+                    <div class="skeleton" v-for="(h, i) in col" :key="i" :style="{ height: h + 'px' }"></div>
+                </div>
+            </template>
+            <div v-else-if="estimate" class="skeleton skeleton-fill"></div>
+            <template v-else>
+                <div class="skeleton skeleton-fixed" v-for="n in Math.min(photos.length, 6)" :key="n"></div>
+            </template>
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import MasonryWall from '@yeger/vue-masonry-wall'
 import type { Photo } from '../../stores/photos'
+import { jumping } from './jumpState'
+import { gridWidth, estimateMasonry, registerGroupEl, unregisterGroupEl } from './groupMetrics'
 
 const props = defineProps<{
     photos: Photo[]
@@ -46,11 +58,38 @@ const props = defineProps<{
 const containerRef = ref<HTMLElement | null>(null)
 const shouldRender = ref(false)
 const shouldAnimate = ref(false)
+// 时间轴跳转期间挂载：直接显示，不播放入场动画
+const instantShow = ref(false)
+const gridRef = ref<HTMLElement | null>(null)
+
+// 按 MasonryWall 的布局算法估算高度，作为占位高度与挂载后的 min-height，避免布局抖动
+const estimate = computed(() => estimateMasonry(props.photos, gridWidth.value))
+const groupStyle = computed(() =>
+    estimate.value && !props.collapsed ? { minHeight: estimate.value.height + 'px' } : undefined
+)
+
+// 开发期：对比估算高度与实际高度
+if (import.meta.env.DEV) {
+    watch(shouldRender, (v) => {
+        if (!v) return
+        setTimeout(() => {
+            const el = gridRef.value
+            const est = estimate.value
+            if (!el || !est) return
+            const actual = el.getBoundingClientRect().height
+            console.debug(
+                `[PhotoGroup] 高度估算 ${est.height.toFixed(1)} / 实际 ${actual.toFixed(1)} / 差 ${(actual - est.height).toFixed(1)}` +
+                ` (${props.photos.length} 张, ${est.columnCount} 列, 列宽 ${est.columnWidth.toFixed(1)})`
+            )
+        }, 800)
+    })
+}
 
 let observer: IntersectionObserver | null = null
 
 onMounted(() => {
     if (!containerRef.value) return
+    registerGroupEl(containerRef.value)
 
     observer = new IntersectionObserver(
         (entries) => {
@@ -59,6 +98,10 @@ onMounted(() => {
                     shouldRender.value = true
                     // 一旦渲染，停止观察
                     observer?.disconnect()
+                    if (jumping.value) {
+                        instantShow.value = true
+                        return
+                    }
                     // 等待 DOM 渲染后再触发动画
                     nextTick(() => {
                         requestAnimationFrame(() => {
@@ -79,6 +122,7 @@ onMounted(() => {
 
 onUnmounted(() => {
     observer?.disconnect()
+    if (containerRef.value) unregisterGroupEl(containerRef.value)
 })
 
 function formatDate(d?: string) {
@@ -121,11 +165,29 @@ function formatDate(d?: string) {
     flex-wrap: wrap;
     gap: 12px;
     padding: 8px 0;
+    box-sizing: border-box;
+}
+
+/* 按真实列布局排列的骨架 */
+.skeleton-col {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.skeleton-fill {
+    flex: 1;
+    height: 100%;
+}
+
+.skeleton-fixed {
+    width: 200px;
+    height: 150px;
 }
 
 .skeleton {
-    width: 200px;
-    height: 150px;
     background: linear-gradient(90deg, var(--g-surface, #eee) 25%, var(--g-border, #ddd) 50%, var(--g-surface, #eee) 75%);
     background-size: 200% 100%;
     animation: skeleton-shimmer 1.5s infinite;
@@ -148,20 +210,26 @@ function formatDate(d?: string) {
     color: inherit;
     /* 初始隐藏状态 */
     opacity: 0;
-    transform: translateY(30px);
+    transform: translateY(24px);
+}
+
+/* 跳转期间挂载：直接完整显示 */
+.instant .card {
+    opacity: 1;
+    transform: none;
 }
 
 /* 触发入场动画 */
 .animate-in .card {
-    animation: card-slide-in 0.5s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-    /* 基于索引计算延迟，营造瀑布流逐渐出现的效果，最多延迟 20 张图片 */
-    animation-delay: calc(min(var(--card-index), 20) * 100ms);
+    animation: card-slide-in 0.35s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+    /* 基于索引计算延迟，营造瀑布流逐渐出现的效果，最多延迟 12 张图片 */
+    animation-delay: calc(min(var(--card-index), 12) * 35ms);
 }
 
 @keyframes card-slide-in {
     from {
         opacity: 0;
-        transform: translateY(60px);
+        transform: translateY(24px);
     }
 
     to {
@@ -236,5 +304,37 @@ function formatDate(d?: string) {
 .date {
     opacity: 0.8;
     font-size: 12px;
+}
+
+:global(html[data-motion='low'] .photo-group .skeleton) {
+    animation: none;
+}
+
+/* 低动效：无位移与错峰，仅做短暂淡入；悬浮不缩放图片（保留遮罩淡入） */
+:global(html[data-motion='low'] .photo-group .card) {
+    transform: none;
+}
+
+:global(html[data-motion='low'] .photo-group .animate-in .card) {
+    animation: card-fade-in 0.15s ease-out forwards;
+    animation-delay: 0s;
+}
+
+:global(html[data-motion='low'] .photo-group .card:hover .lazy-img) {
+    transform: none;
+}
+
+:global(html[data-motion='low'] .photo-group .overlay) {
+    transform: none;
+}
+
+@keyframes card-fade-in {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
 }
 </style>

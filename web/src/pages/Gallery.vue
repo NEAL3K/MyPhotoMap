@@ -2,7 +2,6 @@
   <div class="gallery-page">
     <PageTopBar title="时光画廊" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page"
       @scan-complete="refresh" />
-    <DayNightToggle small />
 
     <main>
       <!-- 工具栏：左侧摘要，右侧排序与刷新 -->
@@ -81,7 +80,6 @@ import { usePhotosStore } from '../stores/photos'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'
-import DayNightToggle from '../components/DayNightToggle.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
@@ -142,6 +140,7 @@ onMounted(() => {
   --g-panel: rgba(255, 252, 245, 0.78);
   --g-panel-solid: #fffdf8;
   --g-bar-bg: rgba(250, 247, 240, 0.78);
+  --g-bar-bg-solid: rgba(250, 247, 240, 0.97);
   --g-text: #3a3225;
   --g-text-muted: #8a7d66;
   --g-accent: #a8812a;
@@ -169,6 +168,7 @@ onMounted(() => {
   --g-panel: rgba(18, 26, 52, 0.72);
   --g-panel-solid: #141c38;
   --g-bar-bg: rgba(11, 16, 32, 0.6);
+  --g-bar-bg-solid: rgba(11, 16, 32, 0.97);
   --g-text: #e6e9f5;
   --g-text-muted: #8d97b8;
   --g-accent: #f0e68c;
@@ -201,11 +201,16 @@ onMounted(() => {
   background-size: 360px 360px;
 }
 
+/* 低动效：隐藏星点层以减少合成开销 */
+:global(html[data-motion='low'] .gallery-page::before) {
+  display: none;
+}
+
 main {
   position: relative;
   z-index: 1;
   flex: 1;
-  /* 顶部为固定顶栏留出空间；右侧为时间轴与日夜切换留出空间 */
+  /* 顶部为固定顶栏留出空间；右侧为时间轴留出空间 */
   padding: 92px 72px 48px 24px;
 }
 
@@ -216,8 +221,7 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  /* 右侧留出固定日夜切换（140px 宽 + 16px 边距）的位置，避免遮挡按钮 */
-  padding: 10px 108px 10px 4px;
+  padding: 10px 4px;
   border-bottom: 1px solid var(--g-border);
   transition: border-color 0.4s;
 }

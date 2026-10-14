@@ -8,7 +8,8 @@
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
-      <button class="btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showScanModal = true">
+      <ThemeToggleButton :disabled="themeToggleDisabled" />
+      <button class="btn btn-scan" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showScanModal = true">
         扫描
       </button>
       <button class="btn btn-reset" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showResetModal = true">
@@ -34,6 +35,7 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import ScanModal from './ScanModal.vue'
 import ResetModal from './ResetModal.vue'
+import ThemeToggleButton from './ThemeToggleButton.vue'
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
@@ -41,8 +43,8 @@ type Lang = 'zh' | 'en'
 // showLang：是否显示语言切换按钮（画廊等页面不需要）
 // variant：overlay 为覆盖在地图上的默认样式；page 为普通页面使用的毛玻璃顶栏
 const props = withDefaults(
-  defineProps<{ title: string; mapTheme: MapTheme; lang: Lang; showLang?: boolean; variant?: 'overlay' | 'page' }>(),
-  { showLang: true, variant: 'overlay' },
+  defineProps<{ title: string; mapTheme: MapTheme; lang: Lang; showLang?: boolean; variant?: 'overlay' | 'page'; themeToggleDisabled?: boolean }>(),
+  { showLang: true, variant: 'overlay', themeToggleDisabled: false },
 )
 const emit = defineEmits<{
   (e: 'scan-complete'): void
@@ -288,17 +290,21 @@ const handleScanComplete = () => {
   animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) backwards;
 }
 
-/* 错列效果 - 扫描按钮、重置按钮和语言按钮分别延迟 */
+/* 错列效果 - 主题按钮、扫描按钮、重置按钮和语言按钮依次延迟 */
 .btn {
   animation-delay: calc(var(--animation-delay-start) + 0.2s);
 }
 
-.btn-reset {
+.btn-scan {
   animation-delay: calc(var(--animation-delay-start) + 0.25s);
 }
 
-.lang-btn {
+.btn-reset {
   animation-delay: calc(var(--animation-delay-start) + 0.3s);
+}
+
+.lang-btn {
+  animation-delay: calc(var(--animation-delay-start) + 0.35s);
 }
 
 /* 重置按钮的危险样式 */
@@ -423,5 +429,23 @@ const handleScanComplete = () => {
 .topbar--page.is-day .nav :deep(a.router-link-exact-active)::after,
 .topbar--page.is-day .nav :deep(a.router-link-active)::after {
   background-color: #a8812a;
+}
+
+/* --- 低动效：关闭入场动画与标题流动动画，页面变体不使用毛玻璃 --- */
+:global(html[data-motion='low'] .topbar .btn),
+:global(html[data-motion='low'] .topbar .nav a) {
+  animation: none;
+}
+
+:global(html[data-motion='low'] .topbar .title-art),
+:global(html[data-motion='low'] .topbar .title-art::before) {
+  animation: none;
+  background-position: 50% 50%;
+}
+
+:global(html[data-motion='low'] .topbar.topbar--page) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--g-bar-bg-solid, var(--g-bar-bg, rgba(11, 16, 32, 0.92)));
 }
 </style>

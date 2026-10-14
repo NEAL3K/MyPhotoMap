@@ -82,4 +82,16 @@
 
 html, body, #app { height: 100%; }
 
+/* 主题切换：抑制所有过渡，避免大量元素同时做颜色过渡造成卡顿 */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
 
+/* View Transitions 圆形揭示：关闭默认交叉淡入，由 JS 驱动 clip-path */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}

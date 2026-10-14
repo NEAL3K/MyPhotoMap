@@ -1,9 +1,12 @@
 <template>
   <RouterView />
+  <!-- 全局设置中心：位于路由视图之外，所有页面可用 -->
+  <SettingsCenter />
 </template>
 
 <script setup lang="ts">
 import { RouterView } from 'vue-router'
+import SettingsCenter from './components/SettingsCenter.vue'
 </script>
 
 <style>

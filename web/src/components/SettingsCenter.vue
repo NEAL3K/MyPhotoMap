@@ -1,0 +1,224 @@
+<template>
+  <div ref="rootEl" class="settings" :class="{ 'on-map': onMap }">
+    <Transition name="panel">
+      <div v-if="open" id="settings-panel" class="panel" role="dialog" aria-label="设置">
+        <h2 class="heading">设置</h2>
+        <div class="row">
+          <span class="row-label">动效</span>
+          <div class="seg" role="radiogroup" aria-label="动效等级">
+            <button v-for="opt in options" :key="opt.value" type="button" class="seg-btn" role="radio"
+              :class="{ active: level === opt.value }" :aria-checked="level === opt.value"
+              @click="setLevel(opt.value)">
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <p class="desc">{{ level === 'high' ? '高：完整动画与过渡' : '低：减少动画，更省性能' }}</p>
+      </div>
+    </Transition>
+
+    <button class="gear" :class="{ 'is-open': open }" type="button" aria-label="设置" title="设置"
+      aria-haspopup="dialog" :aria-expanded="open" aria-controls="settings-panel" @click="open = !open">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path
+          d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+    </button>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { useMotion, type MotionLevel } from '../composables/motion'
+
+const { level, setLevel } = useMotion()
+const route = useRoute()
+const open = ref(false)
+const rootEl = ref<HTMLElement | null>(null)
+
+const options: { value: MotionLevel; label: string }[] = [
+  { value: 'high', label: '高' },
+  { value: 'low', label: '低' },
+]
+
+// 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
+const onMap = computed(() => route.path === '/map' || route.path === '/celestial')
+
+// 点击面板外部关闭
+function onDocPointerDown(e: PointerEvent) {
+  if (!open.value) return
+  if (rootEl.value && !rootEl.value.contains(e.target as Node)) open.value = false
+}
+
+// Esc 关闭
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && open.value) open.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocPointerDown)
+  document.addEventListener('keydown', onKeydown)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointerDown)
+  document.removeEventListener('keydown', onKeydown)
+})
+</script>
+
+<style scoped>
+.settings {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  /* 高于页面内容（时间轴 100），低于模态框（1000） */
+  z-index: 500;
+}
+
+/* 地图页：避开左下角 Mapbox 标志 */
+.settings.on-map {
+  bottom: 44px;
+}
+
+.gear {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--ui-border-accented);
+  background: rgb(from var(--ui-bg) r g b / 0.72);
+  color: var(--ui-text-toned);
+  cursor: pointer;
+  opacity: 0.6;
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  transition: opacity 0.25s ease, background-color 0.25s ease, color 0.25s ease;
+}
+
+.gear:hover,
+.gear.is-open,
+.gear:focus-visible {
+  opacity: 1;
+  background: rgb(from var(--ui-bg) r g b / 0.92);
+  color: var(--ui-text-highlighted);
+}
+
+.gear svg {
+  transition: transform 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.gear:hover svg {
+  transform: rotate(60deg);
+}
+
+.panel {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 10px);
+  width: 236px;
+  padding: 14px 16px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-border-accented);
+  background: rgb(from var(--ui-bg) r g b / 0.86);
+  color: var(--ui-text);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  transform-origin: left bottom;
+}
+
+.heading {
+  margin: 0 0 12px;
+  font-family: var(--font-kaiti);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ui-text-highlighted);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.row-label {
+  font-family: var(--font-kaiti);
+  font-size: 17px;
+}
+
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ui-bg-accented);
+}
+
+.seg-btn {
+  min-width: 44px;
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-family: var(--font-kaiti);
+  font-size: 16px;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.seg-btn:hover {
+  color: var(--ui-text-highlighted);
+}
+
+.seg-btn.active {
+  background: var(--ui-bg);
+  color: var(--ui-text-highlighted);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.desc {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ui-text-muted);
+}
+
+/* 面板进出场（高动效） */
+.panel-enter-active,
+.panel-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.panel-enter-from,
+.panel-leave-to {
+  opacity: 0;
+  transform: scale(0.92) translateY(6px);
+}
+
+/* 低动效：无任何动画 */
+:global(html[data-motion='low'] .settings .panel-enter-active),
+:global(html[data-motion='low'] .settings .panel-leave-active),
+:global(html[data-motion='low'] .settings .gear),
+:global(html[data-motion='low'] .settings .gear svg),
+:global(html[data-motion='low'] .settings .seg-btn) {
+  transition: none;
+}
+
+:global(html[data-motion='low'] .settings .gear:hover svg) {
+  transform: none;
+}
+
+/* 低动效下关闭毛玻璃，改用更不透明的背景 */
+:global(html[data-motion='low'] .settings .gear),
+:global(html[data-motion='low'] .settings .panel) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--ui-bg);
+}
+</style>
