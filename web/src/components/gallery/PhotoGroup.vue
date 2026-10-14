@@ -6,13 +6,17 @@
                 <template #default="{ item: p, index }">
                     <a class="card" :style="{ '--card-index': index }" :href="p.originalUrl" target="_blank"
                         rel="noreferrer" :title="p.title">
-                        <div class="img-container"
-                            :style="{ aspectRatio: p.aspectRatio || (p.width && p.height ? p.width / p.height : 4 / 3) }">
-                            <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy" />
-                        </div>
-                        <div class="meta">
-                            <div class="title">{{ p.title }}</div>
-                            <div class="date">{{ formatDate(p.dateTaken) }}</div>
+                        <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
+                        <div class="card-inner">
+                            <div class="img-container"
+                                :style="{ aspectRatio: p.aspectRatio || (p.width && p.height ? p.width / p.height : 4 / 3) }">
+                                <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy" />
+                            </div>
+                            <!-- 悬浮时从底部浮现的标题与时间 -->
+                            <div class="overlay">
+                                <div class="title">{{ p.title }}</div>
+                                <div class="date">{{ formatDate(p.dateTaken) }}</div>
+                            </div>
                         </div>
                     </a>
                 </template>
@@ -81,7 +85,9 @@ function formatDate(d?: string) {
     if (!d) return ''
     try {
         const date = new Date(d)
-        return date.toLocaleTimeString()
+        if (isNaN(date.getTime())) return d
+        // 仅显示 HH:mm
+        return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
     } catch {
         return d
     }
@@ -99,13 +105,15 @@ function formatDate(d?: string) {
 }
 
 .collapsed-placeholder {
-    padding: 16px;
+    padding: 14px;
     text-align: center;
-    color: var(--ui-text-secondary, #888);
+    color: var(--g-text-muted, #888);
     font-size: 13px;
-    background: var(--ui-bg-elevated);
-    border-radius: 8px;
+    background: var(--g-surface, rgba(128, 128, 128, 0.1));
+    border: 1px dashed var(--g-border, rgba(128, 128, 128, 0.3));
+    border-radius: 10px;
     margin: 8px 0;
+    transition: background-color 0.4s, color 0.4s, border-color 0.4s;
 }
 
 .loading-placeholder {
@@ -118,10 +126,10 @@ function formatDate(d?: string) {
 .skeleton {
     width: 200px;
     height: 150px;
-    background: linear-gradient(90deg, var(--ui-bg-elevated) 25%, var(--ui-border) 50%, var(--ui-bg-elevated) 75%);
+    background: linear-gradient(90deg, var(--g-surface, #eee) 25%, var(--g-border, #ddd) 50%, var(--g-surface, #eee) 75%);
     background-size: 200% 100%;
     animation: skeleton-shimmer 1.5s infinite;
-    border-radius: 8px;
+    border-radius: 10px;
 }
 
 @keyframes skeleton-shimmer {
@@ -135,15 +143,9 @@ function formatDate(d?: string) {
 }
 
 .card {
-    display: flex;
-    flex-direction: column;
+    display: block;
     text-decoration: none;
     color: inherit;
-    border: 1px solid var(--ui-border);
-    border-radius: 8px;
-    overflow: hidden;
-    background: var(--ui-bg-elevated);
-    transition: transform 0.2s, box-shadow 0.2s;
     /* 初始隐藏状态 */
     opacity: 0;
     transform: translateY(30px);
@@ -168,9 +170,17 @@ function formatDate(d?: string) {
     }
 }
 
-.card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+.card-inner {
+    position: relative;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--g-surface, #eee);
+    box-shadow: var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
+    transition: box-shadow 0.3s ease, background-color 0.4s;
+}
+
+.card:hover .card-inner {
+    box-shadow: var(--g-shadow-hover, 0 10px 28px rgba(0, 0, 0, 0.28));
 }
 
 .img-container {
@@ -187,22 +197,44 @@ function formatDate(d?: string) {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    transition: transform 0.4s ease;
 }
 
-.meta {
-    padding: 8px 10px;
+.card:hover .lazy-img {
+    transform: scale(1.04);
+}
+
+/* 底部渐变遮罩：悬浮时淡入并上滑 */
+.overlay {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 28px 12px 10px;
+    color: #fff;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0));
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity 0.3s ease, transform 0.3s ease;
+    pointer-events: none;
+}
+
+.card:hover .overlay {
+    opacity: 1;
+    transform: translateY(0);
 }
 
 .title {
+    font-family: var(--font-kaiti);
     font-weight: 600;
-    font-size: 14px;
+    font-size: 15px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .date {
-    opacity: 0.7;
+    opacity: 0.8;
     font-size: 12px;
 }
 </style>

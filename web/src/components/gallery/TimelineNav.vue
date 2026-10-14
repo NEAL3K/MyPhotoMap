@@ -193,9 +193,12 @@ watch(() => props.groups, () => {
     flex-direction: column;
     align-items: center;
     padding: 12px 8px;
-    background: color-mix(in oklab, var(--ui-bg-elevated), transparent 20%);
-    backdrop-filter: blur(8px);
-    border-radius: 12px;
+    background: var(--g-panel, color-mix(in oklab, var(--ui-bg-elevated), transparent 20%));
+    border: 1px solid var(--g-border, transparent);
+    box-shadow: var(--g-shadow, none);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-radius: 14px;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.3s ease;
@@ -231,17 +234,18 @@ watch(() => props.groups, () => {
 
 .timeline-dot {
     border-radius: 50%;
-    background: var(--ui-text-secondary, #888);
+    background: var(--g-text-muted, #888);
     cursor: pointer;
     transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1),
-        background-color 0.2s;
+        background-color 0.2s, box-shadow 0.2s;
     flex-shrink: 0;
     will-change: transform;
 }
 
 .timeline-dot:hover,
 .timeline-dot.hovered {
-    background: var(--ui-accent, #007aff);
+    background: var(--g-accent, #007aff);
+    box-shadow: var(--g-dot-glow, none);
 }
 
 /* 圆圈大小递减 */
@@ -269,12 +273,14 @@ watch(() => props.groups, () => {
     right: 100%;
     margin-right: 10px;
     padding: 6px 10px;
-    background: var(--ui-bg-elevated);
-    border: 1px solid var(--ui-border);
-    border-radius: 6px;
-    font-size: 12px;
+    background: var(--g-panel-solid, var(--ui-bg-elevated));
+    border: 1px solid var(--g-border, var(--ui-border));
+    border-radius: 8px;
+    font-family: var(--font-kaiti);
+    font-size: 14px;
+    color: var(--g-text, var(--ui-text));
     white-space: nowrap;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    box-shadow: var(--g-shadow-hover, 0 4px 12px rgba(0, 0, 0, 0.15));
     pointer-events: none;
     transition: top 0.15s ease-out;
 }

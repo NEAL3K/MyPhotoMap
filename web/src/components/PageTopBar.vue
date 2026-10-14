@@ -1,5 +1,5 @@
 <template>
-  <header class="topbar dark">
+  <header class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': modelMapTheme === 'day' }">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
       <RouterLink to="/home">首页</RouterLink>
@@ -14,7 +14,7 @@
       <button class="btn btn-reset" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showResetModal = true">
         重置
       </button>
-      <button class="btn lang-btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="toggleLang">
+      <button v-if="showLang" class="btn lang-btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="toggleLang">
         <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
         <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
@@ -38,8 +38,14 @@ import ResetModal from './ResetModal.vue'
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
 
-const props = defineProps<{ title: string; mapTheme: MapTheme; lang: Lang }>()
+// showLang：是否显示语言切换按钮（画廊等页面不需要）
+// variant：overlay 为覆盖在地图上的默认样式；page 为普通页面使用的毛玻璃顶栏
+const props = withDefaults(
+  defineProps<{ title: string; mapTheme: MapTheme; lang: Lang; showLang?: boolean; variant?: 'overlay' | 'page' }>(),
+  { showLang: true, variant: 'overlay' },
+)
 const emit = defineEmits<{
+  (e: 'scan-complete'): void
   (e: 'update:mapTheme', v: MapTheme): void
   (e: 'update:lang', v: Lang): void
 }>()
@@ -56,6 +62,7 @@ const toggleLang = () => {
 
 const handleScanComplete = () => {
   console.log('扫描完成')
+  emit('scan-complete')
 }
 
 </script>
@@ -382,5 +389,39 @@ const handleScanComplete = () => {
   opacity: 0.6;
   cursor: not-allowed;
   transform: none;
+}
+
+/* --- page 变体：用于普通页面（如画廊）的毛玻璃顶栏，不影响默认 overlay 样式 --- */
+.topbar--page {
+  background: var(--g-bar-bg, rgba(11, 16, 32, 0.6));
+  border-bottom: 1px solid var(--g-border, rgba(255, 255, 255, 0.08));
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  transition: background-color 0.4s ease, border-color 0.4s ease;
+}
+
+/* 日间：导航文字使用深色，强调色使用更深的金色 */
+.topbar--page.is-day .nav :deep(a) {
+  color: rgba(55, 45, 25, 0.72);
+}
+
+.topbar--page.is-day .nav :deep(a:hover) {
+  color: #a8812a;
+}
+
+.topbar--page.is-day .nav :deep(a)::after {
+  background-color: #a8812a;
+}
+
+.topbar--page.is-day .nav :deep(a.router-link-exact-active),
+.topbar--page.is-day .nav :deep(a.router-link-active) {
+  color: #a8812a;
+  text-shadow: none;
+  background: radial-gradient(circle, rgba(168, 129, 42, 0.12) 0%, rgba(168, 129, 42, 0) 70%);
+}
+
+.topbar--page.is-day .nav :deep(a.router-link-exact-active)::after,
+.topbar--page.is-day .nav :deep(a.router-link-active)::after {
+  background-color: #a8812a;
 }
 </style>

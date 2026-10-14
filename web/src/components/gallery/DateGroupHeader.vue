@@ -1,8 +1,14 @@
 <template>
     <div class="date-group-header" :class="[`level-${level}`, { collapsed }]" @click="$emit('toggle')">
-        <span class="icon">{{ collapsed ? '▶' : '▼' }}</span>
+        <!-- 折叠箭头：展开 0°，折叠 -90° -->
+        <svg class="icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor"
+            stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9" />
+        </svg>
         <span class="label">{{ label }}</span>
-        <span class="count">{{ count }}张</span>
+        <!-- 仅年份显示向右延伸的渐变细线 -->
+        <span v-if="level === 'year'" class="rule"></span>
+        <span class="count">{{ count }} 张</span>
     </div>
 </template>
 
@@ -23,57 +29,105 @@ defineEmits<{
 .date-group-header {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     padding: 8px 12px;
     cursor: pointer;
     user-select: none;
-    border-radius: 6px;
-    transition: background-color 0.2s;
+    border-radius: 10px;
+    /* 避免 TimelineNav 的 scrollIntoView 把标题藏到固定顶栏下面 */
+    scroll-margin-top: 88px;
+    transition: background-color 0.2s, color 0.4s;
 }
 
 .date-group-header:hover {
-    background: var(--ui-bg-elevated);
+    background: color-mix(in oklab, var(--g-accent, #a8812a), transparent 92%);
 }
 
 .icon {
-    font-size: 10px;
-    transition: transform 0.2s;
-    color: var(--ui-text-secondary, #888);
+    flex-shrink: 0;
+    color: var(--g-text-muted, #888);
+    transition: transform 0.25s ease, color 0.2s;
+}
+
+.date-group-header:hover .icon {
+    color: var(--g-accent, #a8812a);
+}
+
+.collapsed .icon {
+    transform: rotate(-90deg);
 }
 
 .label {
+    font-family: var(--font-kaiti);
     font-weight: 600;
-    color: var(--ui-text);
+    color: var(--g-text, var(--ui-text));
+    transition: color 0.4s;
+}
+
+.rule {
+    flex: 1;
+    height: 1px;
+    background: linear-gradient(90deg, var(--g-accent, #a8812a), transparent);
+    opacity: 0.45;
 }
 
 .count {
-    font-size: 12px;
-    color: var(--ui-text-secondary, #888);
+    flex-shrink: 0;
     margin-left: auto;
+    padding: 1px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    line-height: 20px;
+    color: var(--g-text-muted, #888);
+    background: var(--g-surface, rgba(128, 128, 128, 0.12));
+    border: 1px solid var(--g-border, transparent);
+    transition: background-color 0.4s, color 0.4s, border-color 0.4s;
+}
+
+.level-year .count {
+    margin-left: 0;
 }
 
 /* 不同层级的样式 */
 .level-year {
-    font-size: 18px;
+    font-size: 30px;
     padding-left: 0;
-    margin-top: 16px;
+    margin-top: 24px;
+}
+
+.level-year .label {
+    color: var(--g-accent, #a8812a);
+    letter-spacing: 2px;
 }
 
 .level-year .icon {
-    font-size: 12px;
+    font-size: 16px;
 }
 
 .level-month {
-    font-size: 15px;
+    font-size: 22px;
     padding-left: 16px;
-    margin-top: 8px;
+    margin-top: 10px;
+}
+
+.level-month .icon {
+    font-size: 14px;
 }
 
 .level-day {
-    font-size: 13px;
+    font-size: 15px;
     padding-left: 32px;
-    margin-top: 4px;
+    margin-top: 2px;
+    padding-top: 5px;
+    padding-bottom: 5px;
 }
 
-/* 折叠状态图标旋转已由三角符号本身表示 */
+.level-day .label {
+    font-weight: 500;
+    color: var(--g-text-muted, #888);
+}
+
+.level-day .icon {
+    font-size: 12px;
+}
 </style>
