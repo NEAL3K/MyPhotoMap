@@ -1,7 +1,7 @@
 <template>
     <div ref="containerRef" class="photo-group" :class="{ collapsed }" :style="groupStyle">
         <!-- 懒渲染：只有进入视窗后才挂载 MasonryWall -->
-        <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
+        <div v-if="shouldRender && !collapsed" class="photo-grid"
             :class="{ 'animate-in': shouldAnimate, instant: instantShow }">
             <MasonryWall :items="photos" :ssr-columns="4" :column-width="250" :gap="12">
                 <template #default="{ item: p, index }">
@@ -44,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import MasonryWall from '@yeger/vue-masonry-wall'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
@@ -60,30 +60,12 @@ const shouldRender = ref(false)
 const shouldAnimate = ref(false)
 // 时间轴跳转期间挂载：直接显示，不播放入场动画
 const instantShow = ref(false)
-const gridRef = ref<HTMLElement | null>(null)
 
 // 按 MasonryWall 的布局算法估算高度，作为占位高度与挂载后的 min-height，避免布局抖动
 const estimate = computed(() => estimateMasonry(props.photos, gridWidth.value))
 const groupStyle = computed(() =>
     estimate.value && !props.collapsed ? { minHeight: estimate.value.height + 'px' } : undefined
 )
-
-// 开发期：对比估算高度与实际高度
-if (import.meta.env.DEV) {
-    watch(shouldRender, (v) => {
-        if (!v) return
-        setTimeout(() => {
-            const el = gridRef.value
-            const est = estimate.value
-            if (!el || !est) return
-            const actual = el.getBoundingClientRect().height
-            console.debug(
-                `[PhotoGroup] 高度估算 ${est.height.toFixed(1)} / 实际 ${actual.toFixed(1)} / 差 ${(actual - est.height).toFixed(1)}` +
-                ` (${props.photos.length} 张, ${est.columnCount} 列, 列宽 ${est.columnWidth.toFixed(1)})`
-            )
-        }, 800)
-    })
-}
 
 let observer: IntersectionObserver | null = null
 
