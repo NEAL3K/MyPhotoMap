@@ -1,30 +1,42 @@
 <template>
-    <div v-if="days.length > 0" class="tl-nav" :class="{ hovering: hovering || dragging, locked }"
-        @pointerenter="onEnter" @pointerleave="onLeave">
-        <!-- 时间轴刻度条：始终显示全量范围，鼠标附近由鱼眼局部放大 -->
-        <div class="tl-rail" ref="railRef" @pointerdown="onPointerDown" @pointermove="onPointerMove"
-            @pointerup="onPointerUp" @pointercancel="onPointerCancel" @wheel="onWheel">
-            <div class="tl-line"></div>
+    <!-- 拱桥时间轴：外弧=全局概览，内弧=窗口细节。根节点不接收事件，仅弧带/面板接收 -->
+    <div ref="rootRef" class="tl-nav" :class="{ expanded }" :style="{ width: W + 'px' }">
+        <template v-if="m">
+            <!-- 展开后的拱形半透明面板（同时作为展开态的交互面） -->
+            <div class="tl-panel" :style="{ clipPath: m.clip, opacity: m.p, cursor: cursorStyle }"></div>
 
-            <div v-for="t in ticks" :key="t.key" class="tl-tick" :class="[`k-${t.kind}`, { 'hover-only': !t.always }]"
-                :style="{ transform: `translateY(${t.y}px)` }">
-                <span v-if="t.label" class="tl-tick-label"
-                    :style="t.labelDy ? { transform: `translateY(${t.labelDy}px)` } : undefined">{{ t.label }}</span>
-                <span class="tl-tick-mark"></span>
-            </div>
+            <svg class="tl-svg" :width="W" :height="H" :viewBox="`0 0 ${W} ${H}`">
+                <!-- 收起态的命中带：仅外弧附近 -->
+                <path class="tl-band" :d="m.outerD" />
 
-            <!-- 当前位置指示 -->
-            <div class="tl-cursor" :style="{ transform: `translateY(${cursorY}px)` }"></div>
+                <path class="tl-arc outer" :d="m.outerD" />
+                <path class="tl-hl" :d="m.hlD" :style="{ strokeWidth: m.hlWidth + 'px', opacity: m.hlOpacity }" />
 
-            <!-- 鼠标悬停位置线（吸附到所在日的刻度） -->
-            <div v-if="hoverIdx !== null" class="tl-hoverline" :style="{ transform: `translateY(${hoverY}px)` }">
-            </div>
-        </div>
+                <g v-if="m.p > 0.01" :style="{ opacity: m.p }">
+                    <path class="tl-arc inner" :d="m.innerD" />
+                    <line v-for="c in m.connectors" :key="c.key" class="tl-conn" :x1="c.x1" :y1="c.y1" :x2="c.x2"
+                        :y2="c.y2" />
+                    <circle v-for="h in m.handles" :key="h.key" class="tl-handle" :cx="h.x" :cy="h.y" r="5" />
+                    <line v-for="t in m.iTicks" :key="t.key" :class="['tl-tk', t.cls]" :x1="t.x1" :y1="t.y1" :x2="t.x2"
+                        :y2="t.y2" />
+                    <text v-for="l in m.iLabels" :key="l.key" :class="['tl-lab', l.cls]" :x="l.x" :y="l.y"
+                        text-anchor="start">{{ l.text }}</text>
+                    <circle v-if="m.innerDot" class="tl-dot small" :cx="m.innerDot.x" :cy="m.innerDot.y" r="3" />
+                    <line v-if="m.hover" class="tl-hover" :x1="m.hover.x1" :y1="m.hover.y1" :x2="m.hover.x2"
+                        :y2="m.hover.y2" />
+                </g>
 
-        <!-- 悬停气泡：鼠标所在日期 -->
-        <div v-if="hoverIdx !== null && hoverDay" class="tl-bubble" :style="{ top: bubbleTop + 'px' }">
-            {{ hoverDay.fullLabel }} · {{ hoverDay.count }}张
-        </div>
+                <line v-for="t in m.oTicks" :key="t.key" :class="['tl-tk', t.cls]" :x1="t.x1" :y1="t.y1" :x2="t.x2"
+                    :y2="t.y2" />
+                <text v-for="l in m.oLabels" :key="l.key" :class="['tl-lab', l.cls]" :x="l.x" :y="l.y"
+                    text-anchor="end">{{ l.text }}</text>
+                <circle class="tl-dot" :cx="m.outerDot.x" :cy="m.outerDot.y" r="4.5" />
+            </svg>
+
+            <!-- 悬停气泡：位于指针左侧 -->
+            <div v-if="bubbleText" class="tl-bubble"
+                :style="{ right: (W - hoverPx + 14) + 'px', top: hoverPy + 'px' }">{{ bubbleText }}</div>
+        </template>
     </div>
 </template>
 
@@ -32,7 +44,6 @@
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
 import { beginJump, endJump } from './jumpState'
-import { distort, undistort, strengthToD, lensSpan } from './fisheye'
 
 const props = defineProps<{
     groups: YearGroup[]
@@ -45,36 +56,65 @@ interface DayItem {
     yearKey: string
     yearText: string   // "2025" 或 "未知"
     monthText: string  // "4月" 或 "未知"
-    dayText: string    // "15日" 或 "未知"
+    dayShort: string   // "15"
     fullLabel: string  // "2025年4月15日"
     count: number
     unknown: boolean
 }
 
-interface Tick {
-    key: string
-    y: number
-    kind: 'year' | 'month' | 'day'
-    label: string | null
-    always: boolean // 静止状态下也显示标签
-    labelDy?: number // 标签相对刻度线的下移量（避让用）
+interface Seg { key: string; x1: number; y1: number; x2: number; y2: number; cls?: string }
+interface Lab { key: string; x: number; y: number; text: string; cls: string }
+interface Model {
+    p: number
+    clip: string
+    outerD: string
+    innerD: string
+    hlD: string
+    hlWidth: number
+    hlOpacity: number
+    connectors: Seg[]
+    handles: { key: string; x: number; y: number }[]
+    oTicks: Seg[]
+    oLabels: Lab[]
+    iTicks: Seg[]
+    iLabels: Lab[]
+    outerDot: { x: number; y: number }
+    innerDot: { x: number; y: number } | null
+    hover: Seg | null
 }
 
-const LABEL_GAP = 18         // 标签最小间距（像素）
-const MONTH_TICK_GAP = 6     // 月刻度显示所需的相邻月首最小间距
-const DAY_TICK_GAP = 5       // 日刻度显示所需的局部日间距
-const DAY_LABEL_CAND_GAP = 9 // 日标签候选所需的局部日间距（再由 LABEL_GAP 贪心筛选）
-const S_DEFAULT = 4         // 焦点处目标日间距默认值（px）
-const S_MIN = 4              // 低于 DAY_TICK_GAP：最弱时任何位置都不会出现日刻度
-const S_MAX = 25             // 滚轮往上的上限
-const WHEEL_STEP = 1.15      // 每格滚轮的强度倍数
-const D_TAU = 50             // 失真强度缓动时间常数（ms），约 150ms 内到位
-const CATCH_TAU = 60         // 解锁后焦点追上指针的缓动时间常数（ms）
-const LOCK_SPEED = 0.15      // 低于此速度（px/ms）持续 LOCK_HOLD 后锁定焦点
-const LOCK_HOLD = 120        // ms
-const UNLOCK_SPEED = 0.5     // 高于此速度解锁（滞回）
-const UNLOCK_DIST = 0.35     // 指针离锁定焦点超过透镜跨度的此比例时解锁
-const TOP_OFFSET = 120       // 视口顶部判定"当前日期"的阈值
+// ---------- 常量 ----------
+const LABEL_GAP_Y = 18        // 标签最小纵向间距（px）
+const MONTH_TICK_GAP = 6      // 月刻度所需的相邻月首最小间距（沿内弧）
+const DAY_TICK_GAP = 5        // 日刻度所需的每日间距（沿内弧）
+const DAY_LABEL_GAP = 9       // 日标签候选所需的每日间距（再由 LABEL_GAP_Y 贪心筛选）
+const PX_PER_DAY = 18         // 默认窗口：内弧上每天约 18px
+const MIN_WIN = 7             // 窗口最小天数
+const EDGE_MARGIN = 14        // 弧端与 SVG 上下边的留白，避免端点标签被裁切
+
+// ---- 拱形几何（可自行调节）：外弧取自一个更大的椭圆的一段，圆心可在屏幕右边缘之外 ----
+const ARC_ANGLE_DEG = 55      // 弧所用的椭圆角度范围 T（参数角 -T..T）。90 = 整个半椭圆；越小越平缓
+const ARC_SPAN_RATIO = 0.6    // 弧两端点的垂直距离占组件高度 H 的比例（会被夹到不裁切端点标签）
+const BULGE_EXP = 125         // 展开时的弧深（px）：端点连线到弧最左点的距离
+const BULGE_EXP_COMPACT = 48  // 窄屏展开弧深
+const BULGE_REST = 18         // 收起时的弧深
+const BULGE_REST_COMPACT = 14
+const END_INSET = 10          // 弧端点与 SVG 右边缘的间距（px），避免弧尾贴边/回钩
+const INNER_GAP = 40          // 内外弧 rx 之差
+const INNER_GAP_COMPACT = 24
+const INNER_GAP_Y = 40        // 内外弧 ry 之差（与 rx 之差一致时两弧间距均匀）
+const INNER_GAP_Y_COMPACT = 24
+const EXPAND_MS = 200
+const WIN_ANIM_TAU = 65       // 窗口动画时间常数（ms），约 200ms 到位
+const FOLLOW_SUSPEND_MS = 3000
+const FOLLOW_EDGE = 0.15      // 当前日距窗口边缘不足 15% 时重新居中
+const WHEEL_PAN = 0.15        // 每格滚轮平移窗口的比例
+const CTRL_ZOOM = 1.2         // Ctrl+滚轮每格缩放倍数
+const HANDLE_HIT = 10         // 窗口端点手柄命中半径
+const DRAG_THRESHOLD = 3
+const TABLE_K = 512           // 弧长表采样数
+const TOP_OFFSET = 120        // 视口顶部判定"当前日期"的阈值
+const ARC_T = (ARC_ANGLE_DEG * Math.PI) / 180
 
 // ---------- 数据 ----------
 const days = computed<DayItem[]>(() => {
@@ -89,7 +129,7 @@ const days = computed<DayItem[]>(() => {
                     yearKey: yg.year,
                     yearText: yUnknown ? '未知' : yg.year,
                     monthText: yUnknown ? '未知' : mg.label,
-                    dayText: yUnknown ? '未知' : `${dg.date}日`,
+                    dayShort: yUnknown ? '未知' : String(dg.date),
                     fullLabel: yUnknown ? '未知日期' : `${yg.year}年${mg.month}月${dg.date}日`,
                     count: dg.photos.length,
                     unknown: yUnknown,
@@ -123,225 +163,449 @@ const meta = computed(() => {
 })
 
 // ---------- 状态 ----------
-const railRef = ref<HTMLElement | null>(null)
-const railH = ref(0)
-const hovering = ref(false)
+const rootRef = ref<HTMLElement | null>(null)
+const W = ref(180)
+const H = ref(0)
+const expanded = ref(false)         // 展开目标
 const dragging = ref(false)
-const locked = ref(false) // 焦点锁定中（同时驱动视觉提示）
-
-const ticks = shallowRef<Tick[]>([])
-const hoverIdx = ref<number | null>(null)
-const hoverY = ref(0)
-const bubbleTop = ref(0)
-const cursorY = ref(0)
+const m = shallowRef<Model | null>(null)
 const currentIdx = ref(0)
 
-const hoverDay = computed(() => (hoverIdx.value === null ? null : days.value[hoverIdx.value] ?? null))
+const hoverArc = ref<'outer' | 'inner' | null>(null)
+const hoverF = ref(0)
+const hoverIdx = ref(0)
+const hoverPx = ref(0)
+const hoverPy = ref(0)
+const cursorStyle = ref('pointer')
+
+const bubbleText = computed(() => {
+    if (hoverArc.value === null) return ''
+    const d = days.value[hoverIdx.value]
+    if (!d) return ''
+    if (hoverArc.value === 'outer') {
+        return d.unknown ? '未知日期' : d.fullLabel.slice(0, d.fullLabel.lastIndexOf('月') + 1)
+    }
+    return `${d.fullLabel} · ${d.count}张`
+})
 
 function isLow() {
     return document.documentElement.dataset.motion === 'low'
 }
 
-// ---------- 鱼眼状态（非响应式，由 rAF 帧统一发布） ----------
-let sPx = S_DEFAULT                // 焦点处目标日间距（滚轮调节；刷新/翻转排序时保留）
-let dCur = 0                       // 当前失真强度（缓动中）
-let focus = 0.5                    // 焦点（归一化，变形前后相同）
-let catching = false               // 解锁后焦点正在追上指针
-let pointerP: number | null = null // 指针在刻度条内的归一化位置（变形空间）
-let pos = new Float64Array(0)      // 每天的变形后 y（px）
+// ---------- 弧长表 ----------
+/** 椭圆弧：x = cx − rx·cosθ, y = cy + ry·sinθ，θ ∈ [−T, T]（θ=0 为最左点） */
+interface Table { rx: number; ry: number; cx: number; T: number; L: number; len: Float64Array }
+
+function buildTable(rx: number, ry: number, cx: number, T: number): Table {
+    const len = new Float64Array(TABLE_K + 1)
+    const speed = (th: number) => Math.hypot(rx * Math.sin(th), ry * Math.cos(th))
+    let prev = speed(-T)
+    let acc = 0
+    const dth = (2 * T) / TABLE_K
+    for (let k = 1; k <= TABLE_K; k++) {
+        const sp = speed(-T + dth * k)
+        acc += ((prev + sp) / 2) * dth
+        len[k] = acc
+        prev = sp
+    }
+    return { rx, ry, cx, T, L: acc, len }
+}
+
+/** 弧长 s → 参数角 θ（二分 + 线性插值） */
+function thetaAt(t: Table, s: number): number {
+    s = Math.min(t.L, Math.max(0, s))
+    let lo = 0
+    let hi = TABLE_K
+    while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1
+        if (t.len[mid] <= s) lo = mid
+        else hi = mid
+    }
+    const seg = t.len[hi] - t.len[lo]
+    const frac = seg > 0 ? (s - t.len[lo]) / seg : 0
+    return -t.T + (2 * t.T * (lo + frac)) / TABLE_K
+}
+
+/** 参数角 θ → 弧长 s */
+function lenAt(t: Table, th: number): number {
+    const u = Math.min(TABLE_K, Math.max(0, ((th + t.T) / (2 * t.T)) * TABLE_K))
+    const k = Math.min(TABLE_K - 1, Math.floor(u))
+    return t.len[k] + (t.len[k + 1] - t.len[k]) * (u - k)
+}
+
+interface Pt { x: number; y: number; nx: number; ny: number }
+
+/** 弧上归一化弧长位置 f∈[0,1] 的点与外向单位法线（外向 = 远离圆心，即向左） */
+function pointAt(t: Table, f: number): Pt {
+    const th = thetaAt(t, f * t.L)
+    const c = Math.cos(th)
+    const s = Math.sin(th)
+    let nx = -c / t.rx
+    let ny = s / t.ry
+    const l = Math.hypot(nx, ny) || 1
+    nx /= l
+    ny /= l
+    return { x: t.cx - t.rx * c, y: H.value / 2 + t.ry * s, nx, ny }
+}
+
+function arcPath(t: Table, f1: number, f2: number): string {
+    const a = pointAt(t, f1)
+    const b = pointAt(t, f2)
+    return `M${a.x.toFixed(2)} ${a.y.toFixed(2)}A${t.rx.toFixed(2)} ${t.ry.toFixed(2)} 0 0 0 ${b.x.toFixed(2)} ${b.y.toFixed(2)}`
+}
+
+// ---------- 几何（CSS 像素） ----------
+let compact = false
+let tickYear = 12
+let tickMonth = 8
+let tickDay = 4
+let labelGap = 6
+let depthRest = BULGE_REST
+let depthExp = BULGE_EXP
+let innerGap = INNER_GAP
+let innerGapY = INNER_GAP_Y
+let labelRoom = 54        // 外弧最左点左侧留给年份刻度与标签的宽度
+let depthCur = BULGE_REST // 当前弧深（动画中）
+let prog = 0              // 展开进度 0..1（线性）
+let tblO: Table | null = null
+let tblI: Table | null = null
+let defaultWin = MIN_WIN
+let handleS = { x: -999, y: -999 }
+let handleE = { x: -999, y: -999 }
+
+/** 从根节点 CSS 变量读取刻度长度与标签间距（用户可在样式中修改） */
+function readCssLens() {
+    const el = rootRef.value
+    if (!el) return
+    const cs = getComputedStyle(el)
+    const num = (name: string, def: number) => {
+        const v = parseFloat(cs.getPropertyValue(name))
+        return Number.isFinite(v) ? v : def
+    }
+    tickYear = num('--tl-year-tick', 12)
+    tickMonth = num('--tl-month-tick', 8)
+    tickDay = num('--tl-day-tick', 4)
+    labelGap = num('--tl-label-gap', 6)
+}
+
+function readMode() {
+    compact = window.innerWidth < 900
+    depthRest = compact ? BULGE_REST_COMPACT : BULGE_REST
+    depthExp = compact ? BULGE_EXP_COMPACT : BULGE_EXP
+    innerGap = compact ? INNER_GAP_COMPACT : INNER_GAP
+    innerGapY = compact ? INNER_GAP_Y_COMPACT : INNER_GAP_Y
+    labelRoom = tickYear + labelGap + 36
+    // 外弧最左点 = W − END_INSET − 弧深，其左侧要容纳年份刻度与标签
+    W.value = Math.round(END_INSET + depthExp + labelRoom)
+}
+
+interface Geom { rx: number; ry: number; cx: number; rxi: number; ryi: number; Ti: number }
+
+/**
+ * 由弧深 depth 推出椭圆：Ry = span/(2 sinT)，Rx = depth/(1−cosT)，
+ * cx = (W − END_INSET) + Rx·cosT（端点距右边缘 END_INSET，cx 可超出 W）。
+ * 内弧同心，rx/ry 各减一个常数；其角度范围取使端点仍在 END_INSET 以内的最大值。
+ */
+function geom(depth: number): Geom {
+    const span = Math.max(40, Math.min(H.value - 2 * EDGE_MARGIN, H.value * ARC_SPAN_RATIO))
+    const ry = span / (2 * Math.sin(ARC_T))
+    const rx = depth / (1 - Math.cos(ARC_T))
+    const cx = W.value - END_INSET + rx * Math.cos(ARC_T)
+    const rxi = Math.max(4, rx - innerGap)
+    const ryi = Math.max(4, ry - innerGapY)
+    const q = Math.min(1, (rx * Math.cos(ARC_T)) / rxi)
+    const Ti = Math.max(0.05, Math.min(ARC_T, Math.acos(q)))
+    return { rx, ry, cx, rxi, ryi, Ti }
+}
+
+/** 默认窗口天数 = 展开态内弧长 / 18px，夹到 [min(7,N), N] */
+function recomputeDefaultWin() {
+    const n = N.value
+    if (n === 0 || H.value <= 0) return
+    const g = geom(depthExp)
+    const L = buildTable(g.rxi, g.ryi, g.cx, g.Ti).L
+    defaultWin = Math.min(n, Math.max(Math.min(MIN_WIN, n), L / PX_PER_DAY))
+}
+
+// ---------- 窗口（内弧所映射的日区间，日索引空间，第 i 天占 [i, i+1)） ----------
+let ws = 0
+let we = 0
+let wsT = 0
+let weT = 0
+let suspendUntil = 0
+
+const minWin = () => Math.min(MIN_WIN, N.value)
+
+function clampWin(s: number, e: number): [number, number] {
+    const n = N.value
+    const size = Math.min(n, Math.max(minWin(), e - s))
+    s = Math.min(Math.max(0, s), n - size)
+    return [s, s + size]
+}
+
+function setWindow(s: number, e: number, opt: { animate?: boolean; manual?: boolean; exact?: boolean } = {}) {
+    if (N.value === 0) return
+    // exact：手柄拖拽时端点已自行夹取，不再平移
+    if (!opt.exact) [s, e] = clampWin(s, e)
+    wsT = s
+    weT = e
+    if (opt.manual) suspendUntil = performance.now() + FOLLOW_SUSPEND_MS
+    if (!opt.animate || isLow()) {
+        ws = s
+        we = e
+    }
+    requestFrame()
+}
+
+function centerWindow(c: number, size: number, opt: { animate?: boolean; manual?: boolean } = {}) {
+    setWindow(c - size / 2, c + size / 2, opt)
+}
+
+/** 页面滚动时让当前日保持在窗口内（距边缘 15% 内即重新居中） */
+function followCurrent() {
+    if (N.value === 0 || dragging.value) return
+    const size = weT - wsT
+    const c = currentIdx.value + 0.5
+    if (!expanded.value) {
+        centerWindow(c, size)
+        return
+    }
+    if (performance.now() < suspendUntil) return
+    if (size >= N.value) return
+    const mg = size * FOLLOW_EDGE
+    if (c < wsT + mg || c > weT - mg) centerWindow(c, size, { animate: true })
+}
+
+/** 离开后：窗口恢复默认大小并居中到当前日 */
+function resetWindow() {
+    suspendUntil = 0
+    centerWindow(currentIdx.value + 0.5, defaultWin)
+}
+
+// ---------- 渲染帧 ----------
 let frameRaf = 0
 let lastFrameT = 0
-
-// 指针速度跟踪
-let lastMoveY = 0
-let lastMoveT = 0
-let speedEma = 1                   // 初值取"快"，避免刚进入就锁定
-let slowSince = 0
-let idleTimer: ReturnType<typeof setTimeout> | null = null
 
 function requestFrame() {
     if (!frameRaf) frameRaf = requestAnimationFrame(frame)
 }
 
-/** 按当前映射由变形空间位置 p 反查日索引 */
-function idxAt(p: number): number {
-    const n = N.value
-    const x = undistort(p, focus, dCur)
-    return Math.min(n - 1, Math.max(0, Math.floor(x * n)))
+/** 估算标签宽度：CJK 约 12px，其余约 7px */
+function textW(s: string) {
+    let w = 0
+    for (const ch of s) w += ch.charCodeAt(0) >= 0x2e80 ? 12 : 7
+    return w
 }
 
-/**
- * 一帧：推进 d 与焦点缓动 → 一次遍历算出全部日的变形位置 → 生成刻度/指示/悬停。
- * 由 pointermove、wheel、缓动、尺寸与数据变化触发（rAF 节流）。
- */
 function frame(now: number) {
     frameRaf = 0
-    const H = railH.value
+    const h = H.value
     const n = N.value
     const dt = lastFrameT ? Math.min(50, Math.max(0, now - lastFrameT)) : 16
     lastFrameT = now
-    if (n === 0 || H <= 0) {
-        ticks.value = []
-        hoverIdx.value = null
+    if (n === 0 || h <= 2 * EDGE_MARGIN + 20) {
+        m.value = null
         return
     }
-
-    const low = isLow()
-    const lensOn = hovering.value || dragging.value
-    if (!lensOn) {
-        pointerP = null
-        catching = false
-        if (locked.value) locked.value = false
-        clearIdle()
-    }
-
-    // 失真强度缓动：进入/离开/滚轮改变强度时平滑过渡（低动效直接到位）
-    const dTarget = lensOn ? strengthToD(sPx, n, H) : 0
     let animating = false
-    if (low) dCur = dTarget
-    else if (dCur !== dTarget) {
-        dCur += (dTarget - dCur) * (1 - Math.exp(-dt / D_TAU))
-        if (Math.abs(dTarget - dCur) < Math.max(0.02, dTarget * 0.003)) dCur = dTarget
+
+    // 展开/收起动画（ease-out）
+    const target = expanded.value ? 1 : 0
+    if (isLow()) prog = target
+    else if (prog !== target) {
+        const step = dt / EXPAND_MS
+        prog = target > prog ? Math.min(target, prog + step) : Math.max(target, prog - step)
+        if (prog !== target) animating = true
+    }
+    const p = 1 - Math.pow(1 - prog, 3)
+    depthCur = depthRest + (depthExp - depthRest) * p
+
+    // 窗口动画
+    if (ws !== wsT || we !== weT) {
+        const k = 1 - Math.exp(-dt / WIN_ANIM_TAU)
+        ws += (wsT - ws) * k
+        we += (weT - we) * k
+        if (Math.abs(wsT - ws) + Math.abs(weT - we) < 0.01) { ws = wsT; we = weT }
         else animating = true
     }
 
-    // 焦点：未锁定时跟随指针；解锁后先缓动追上，避免布局突变
-    if (pointerP !== null && !locked.value) {
-        if (catching && !low) {
-            focus += (pointerP - focus) * (1 - Math.exp(-dt / CATCH_TAU))
-            if (Math.abs(pointerP - focus) * H < 0.5) { focus = pointerP; catching = false }
-            else animating = true
-        } else {
-            focus = pointerP
-            catching = false
-        }
+    // 弧长表仅在 rx/ry 变化时重建
+    const g = geom(depthCur)
+    if (!tblO || tblO.rx !== g.rx || tblO.ry !== g.ry || tblO.cx !== g.cx) tblO = buildTable(g.rx, g.ry, g.cx, ARC_T)
+    if (!tblI || tblI.rx !== g.rxi || tblI.ry !== g.ryi || tblI.cx !== g.cx || tblI.T !== g.Ti) {
+        tblI = buildTable(g.rxi, g.ryi, g.cx, g.Ti)
     }
 
-    // 一次遍历计算全部日的变形位置
-    if (pos.length !== n) pos = new Float64Array(n)
-    for (let i = 0; i < n; i++) pos[i] = H * distort((i + 0.5) / n, focus, dCur)
-
-    ticks.value = buildTicks(H, n)
-
-    const ci = Math.min(n - 1, Math.max(0, currentIdx.value))
-    cursorY.value = pos[ci]
-
-    if (pointerP !== null && lensOn) {
-        const idx = idxAt(pointerP)
-        hoverIdx.value = idx
-        hoverY.value = pos[idx]
-        bubbleTop.value = pos[idx] + (railRef.value?.offsetTop ?? 0)
-    } else if (hoverIdx.value !== null) {
-        hoverIdx.value = null
-    }
-
+    m.value = buildModel(p, n)
     if (animating) requestFrame()
 }
 
-/** 生成可见刻度与标签：只渲染"局部间距足够"的刻度 */
-function buildTicks(H: number, n: number): Tick[] {
+function buildModel(p: number, n: number): Model {
+    const tO = tblO!
+    const tI = tblI!
+    const hgt = H.value
+    const w = W.value
     const list = days.value
     const { kinds, msOrd, monthStarts } = meta.value
+    const size = Math.max(1e-6, we - ws)
+    const clampY = (y: number) => Math.min(hgt - 8, Math.max(8, y))
 
-    // 相邻月首（含年首）的局部间距：取前后间距的较大者
-    const mGap = new Float64Array(monthStarts.length)
-    for (let j = 0; j < monthStarts.length; j++) {
-        const cur = pos[monthStarts[j]]
-        const prev = j > 0 ? cur - pos[monthStarts[j - 1]] : -1
-        const next = j < monthStarts.length - 1 ? pos[monthStarts[j + 1]] - cur : -1
-        const g = Math.max(prev, next)
-        mGap[j] = g < 0 ? Infinity : g
-    }
-    const dayGap = (i: number) => {
-        if (n === 1) return H
-        if (i === 0) return pos[1] - pos[0]
-        if (i === n - 1) return pos[i] - pos[i - 1]
-        return (pos[i + 1] - pos[i - 1]) / 2
-    }
-
-    const out: Tick[] = []
-    const cands: { t: Tick; label: string; pri: number }[] = []
+    // 外弧：仅年份刻度与标签（永不丢弃，顺延到下一个空位）
+    const oTicks: Seg[] = []
+    const oRaw: { key: string; text: string; ey: number; ex: number }[] = []
     for (let i = 0; i < n; i++) {
-        const k = kinds[i]
-        const d = list[i]
-        let kind: Tick['kind']
-        let label: string | null = null
-        let pri = 0
-        if (k === 2) {
-            kind = 'year'
-            const g = mGap[msOrd[i]]
-            label = d.unknown ? '未知' : g >= LABEL_GAP ? `${d.yearText}年` : d.yearText
-            pri = 3
-        } else if (k === 1) {
-            if (mGap[msOrd[i]] < MONTH_TICK_GAP) continue
-            kind = 'month'
-            if (!d.unknown) {
-                label = dayGap(i) >= LABEL_GAP ? `${d.monthText}${d.dayText}` : d.monthText
-                pri = 2
+        if (kinds[i] !== 2) continue
+        const pt = pointAt(tO, (i + 0.5) / n)
+        const ex = pt.x + pt.nx * tickYear
+        const ey = pt.y + pt.ny * tickYear
+        oTicks.push({ key: `oy-${i}`, x1: pt.x, y1: pt.y, x2: ex, y2: ey, cls: 'tk-year' })
+        oRaw.push({ key: `oyl-${i}`, text: list[i].yearText, ex, ey })
+    }
+    const lys = oRaw.map(r => clampY(r.ey))
+    for (let j = 1; j < lys.length; j++) lys[j] = Math.max(lys[j], lys[j - 1] + LABEL_GAP_Y)
+    for (let j = lys.length - 1; j >= 0; j--) {
+        const lim = j < lys.length - 1 ? lys[j + 1] - LABEL_GAP_Y : hgt - 8
+        lys[j] = Math.max(8, Math.min(lys[j], lim))
+    }
+    const oLabels: Lab[] = oRaw.map((r, j) => ({ key: r.key, x: r.ex - labelGap, y: lys[j], text: r.text, cls: 'lab-year' }))
+
+    // 高亮段、连接线、手柄
+    const f1 = ws / n
+    const f2 = we / n
+    const a = pointAt(tO, f1)
+    const b = pointAt(tO, f2)
+    handleS = { x: a.x, y: a.y }
+    handleE = { x: b.x, y: b.y }
+    const hlD = arcPath(tO, f1, f2)
+    const innerTop = pointAt(tI, 0)
+    const innerBot = pointAt(tI, 1)
+    const connectors: Seg[] = [
+        { key: 'c0', x1: a.x, y1: a.y, x2: innerTop.x, y2: innerTop.y },
+        { key: 'c1', x1: b.x, y1: b.y, x2: innerBot.x, y2: innerBot.y },
+    ]
+    const handles = hlHover.value || (dragging.value && dragMode === 'handle')
+        ? [{ key: 'hs', x: a.x, y: a.y }, { key: 'he', x: b.x, y: b.y }]
+        : []
+
+    // 内弧：按局部间距分级的刻度与标签
+    const iTicks: Seg[] = []
+    const iLabels: Lab[] = []
+    if (p > 0.01) {
+        const ppd = tI.L / size
+        const i0 = Math.max(0, Math.floor(ws))
+        const i1 = Math.min(n - 1, Math.ceil(we) - 1)
+        const cands: { lab: Lab; pri: number }[] = []
+        for (let i = i0; i <= i1; i++) {
+            const f = (i + 0.5 - ws) / size
+            if (f < 0 || f > 1) continue
+            const k = kinds[i]
+            const d = list[i]
+            let len = 0
+            let cls = ''
+            let text: string | null = null
+            let pri = 0
+            if (k === 2) {
+                len = tickYear; cls = 'tk-year'; pri = 3; text = d.yearText
+            } else if (k === 1) {
+                const ord = msOrd[i]
+                const prevI = ord > 0 ? monthStarts[ord - 1] : -1
+                const nextI = ord < monthStarts.length - 1 ? monthStarts[ord + 1] : -1
+                let g = Infinity
+                if (prevI >= 0 || nextI >= 0) {
+                    g = Math.max(prevI >= 0 ? (i - prevI) * ppd : 0, nextI >= 0 ? (nextI - i) * ppd : 0)
+                }
+                if (g < MONTH_TICK_GAP) continue
+                len = tickMonth; cls = 'tk-month'
+                if (!d.unknown) { pri = 2; text = d.monthText }
+            } else {
+                if (ppd < DAY_TICK_GAP) continue
+                len = tickDay; cls = 'tk-day'
+                if (!d.unknown && ppd >= DAY_LABEL_GAP) { pri = 1; text = d.dayShort }
             }
-        } else {
-            const g = dayGap(i)
-            if (g < DAY_TICK_GAP) continue
-            kind = 'day'
-            if (!d.unknown && g >= DAY_LABEL_CAND_GAP) { label = d.dayText; pri = 1 }
+            const pt = pointAt(tI, f)
+            // 内弧刻度朝圆心（向右）
+            const ex = pt.x - pt.nx * len
+            const ey = pt.y - pt.ny * len
+            iTicks.push({ key: `i-${i}`, x1: pt.x, y1: pt.y, x2: ex, y2: ey, cls })
+            if (text) {
+                const lx = ex + labelGap
+                if (lx + textW(text) <= w - 2) {
+                    cands.push({
+                        pri,
+                        lab: { key: `il-${i}`, x: lx, y: clampY(ey), text, cls: k === 2 ? 'lab-year' : k === 1 ? 'lab-month' : 'lab-day' },
+                    })
+                }
+            }
         }
-        const t: Tick = { key: `${kind}-${i}`, y: pos[i], kind, label: null, always: kind === 'year' }
-        out.push(t)
-        if (label) cands.push({ t, label, pri })
+        // 优先级 年 > 月 > 日，纵向间距不足 18px 的丢弃
+        cands.sort((x, y) => y.pri - x.pri || x.lab.y - y.lab.y)
+        const taken: number[] = []
+        for (const c of cands) {
+            if (taken.some(ty => Math.abs(ty - c.lab.y) < LABEL_GAP_Y)) continue
+            taken.push(c.lab.y)
+            iLabels.push(c.lab)
+        }
     }
 
-    // 标签避让：年份标签永不丢弃，与上一个年份标签重叠时顺延到下一个空位（刻度线保持原位）；
-    // 月/日标签按优先级贪心选择，与已放置标签间距不足 LABEL_GAP 的丢弃
-    const accepted: number[] = []
-    let lastY = -Infinity
-    for (const c of cands) {
-        if (c.pri !== 3) continue
-        const ly = Math.max(c.t.y, lastY + LABEL_GAP)
-        lastY = ly
-        accepted.push(ly)
-        c.t.label = c.label
-        c.t.labelDy = ly - c.t.y
+    // 当前位置
+    const ci = Math.min(n - 1, Math.max(0, currentIdx.value))
+    const op = pointAt(tO, (ci + 0.5) / n)
+    let innerDot: { x: number; y: number } | null = null
+    if (ci + 0.5 >= ws && ci + 0.5 <= we) {
+        const ip = pointAt(tI, (ci + 0.5 - ws) / size)
+        innerDot = { x: ip.x, y: ip.y }
     }
-    const rest = cands.filter(c => c.pri < 3).sort((a, b) => b.pri - a.pri || a.t.y - b.t.y)
-    for (const c of rest) {
-        let ok = true
-        for (const ay of accepted) {
-            if (Math.abs(ay - c.t.y) < LABEL_GAP) { ok = false; break }
-        }
-        if (ok) {
-            accepted.push(c.t.y)
-            c.t.label = c.label
-        }
+
+    // 悬停标记
+    let hover: Seg | null = null
+    if (hoverArc.value && p > 0.5) {
+        const t = hoverArc.value === 'outer' ? tO : tI
+        const pt = pointAt(t, Math.min(1, Math.max(0, hoverF.value)))
+        hover = { key: 'hv', x1: pt.x - pt.nx * 7, y1: pt.y - pt.ny * 7, x2: pt.x + pt.nx * 7, y2: pt.y + pt.ny * 7 }
     }
-    return out
+
+    return {
+        p,
+        clip: `ellipse(${(tO.rx + labelRoom).toFixed(1)}px ${(tO.ry + EDGE_MARGIN).toFixed(1)}px at ${tO.cx.toFixed(1)}px ${(hgt / 2).toFixed(1)}px)`,
+        outerD: arcPath(tO, 0, 1),
+        innerD: arcPath(tI, 0, 1),
+        hlD,
+        hlWidth: 3 + 3.5 * p,
+        hlOpacity: 0.4 + 0.5 * p,
+        connectors,
+        handles,
+        oTicks,
+        oLabels,
+        iTicks,
+        iLabels,
+        outerDot: { x: op.x, y: op.y },
+        innerDot,
+        hover,
+    }
 }
 
-// 分组变化（排序翻转/刷新）：保留强度 sPx，解除锁定并重算
+// 分组变化（排序翻转/刷新）：重新初始化窗口
 watch(days, () => {
-    hoverIdx.value = null
-    locked.value = false
-    catching = false
+    hoverArc.value = null
+    recomputeDefaultWin()
+    if (N.value > 0) {
+        const c = Math.min(N.value, currentIdx.value + 0.5)
+        centerWindow(c, defaultWin)
+    }
     requestFrame()
     nextTick(updateCurrent)
 }, { immediate: true })
 
-watch([railH, currentIdx, hovering, dragging], requestFrame)
-
-/** 滚轮调节放大强度（焦点处目标日间距 sPx） */
-function onWheel(e: WheelEvent) {
-    if (N.value === 0) return
-    // Vue 的 @wheel 注册的是非 passive 监听，可以阻止页面滚动
-    e.preventDefault()
-    const rail = railRef.value
-    if (!rail) return
-    let dy = e.deltaY
-    if (e.deltaMode === 1) dy *= 33
-    else if (e.deltaMode === 2) dy *= rail.clientHeight
-    // 向上滚动增强放大，向下减弱
-    const notches = Math.max(-4, Math.min(4, dy / 100))
-    sPx = Math.min(S_MAX, Math.max(S_MIN, sPx * Math.pow(WHEEL_STEP, -notches)))
+watch(currentIdx, () => {
+    followCurrent()
     requestFrame()
-}
+})
+
+watch([H, W], () => {
+    recomputeDefaultWin()
+    if (!expanded.value) resetWindow()
+    requestFrame()
+})
 
 // ---------- 当前位置 ----------
 let scrollRaf = 0
@@ -447,216 +711,305 @@ function startJump(idx: number) {
 /** 用户自己滚动/按键/点击别处时取消动画 */
 function onUserInterrupt(e: Event) {
     if (!jumpRaf) return
-    const rail = railRef.value
-    if (rail && e.target instanceof Node && rail.contains(e.target)) return
+    const root = rootRef.value
+    if (root && e.target instanceof Node && root.contains(e.target)) return
     cancelJump()
 }
 
-// ---------- 指针交互（含焦点锁定） ----------
-let pointerStartY = 0
+// ---------- 指针 → 弧 ----------
+const hlHover = ref(false)
+
+interface Loc { arc: 'outer' | 'inner'; f: number; px: number; py: number }
+
+function localPoint(e: { clientX: number; clientY: number }) {
+    const r = rootRef.value!.getBoundingClientRect()
+    return { px: e.clientX - r.left, py: e.clientY - r.top }
+}
+
+/**
+ * 指针 → (哪条弧, 该弧上的归一化弧长位置)。
+ * 参数角 θ = atan2(dy/ry, dx/rx)（x = cx − rx·cosθ, y = cy + ry·sinθ），再查弧长表。
+ * 选弧：比较到两条椭圆的归一化距离 |n−1|（乘各自 rx 折成大致像素），取较近者，即在两弧中间分界。
+ */
+function locate(px: number, py: number, force?: 'outer' | 'inner'): Loc | null {
+    if (!tblO || !tblI) return null
+    const dx = tblO.cx - px
+    const dy = py - H.value / 2
+    let arc: 'outer' | 'inner' = 'outer'
+    if (force) arc = force
+    else if (prog > 0.5) {
+        const no = Math.hypot(dx / tblO.rx, dy / tblO.ry)
+        const ni = Math.hypot(dx / tblI.rx, dy / tblI.ry)
+        arc = Math.abs(no - 1) * tblO.rx <= Math.abs(ni - 1) * tblI.rx ? 'outer' : 'inner'
+    }
+    const t = arc === 'outer' ? tblO : tblI
+    // 圆心可在屏幕外：按 Rx/Ry 归一化后求参数角，再夹到弧的范围
+    const th = Math.min(t.T, Math.max(-t.T, Math.atan2(dy / t.ry, dx / t.rx)))
+    const f = Math.min(1, Math.max(0, lenAt(t, th) / t.L))
+    return { arc, f, px, py }
+}
+
+/** 弧上位置 → 日索引 */
+function idxOf(loc: Loc): number {
+    const n = N.value
+    const pos = loc.arc === 'outer' ? loc.f * n : ws + loc.f * (we - ws)
+    return Math.min(n - 1, Math.max(0, Math.floor(pos)))
+}
+
+/** 外弧上位置 → 连续日坐标 */
+const outerPos = (f: number) => f * N.value
+
+function handleAt(px: number, py: number): 'start' | 'end' | null {
+    if (prog < 0.5) return null
+    if (Math.hypot(px - handleS.x, py - handleS.y) <= HANDLE_HIT) return 'start'
+    if (Math.hypot(px - handleE.x, py - handleE.y) <= HANDLE_HIT) return 'end'
+    return null
+}
+
+function setHover(loc: Loc) {
+    hoverArc.value = loc.arc
+    hoverF.value = loc.f
+    hoverIdx.value = idxOf(loc)
+    hoverPx.value = loc.px
+    hoverPy.value = loc.py
+}
+
+// ---------- 指针交互 ----------
+type DragMode = 'pan' | 'follow' | 'handle' | 'scrub'
+let dragMode: DragMode = 'follow'
+let handleSide: 'start' | 'end' = 'start'
+let grabOff = 0
+let pressX = 0
+let pressY = 0
 let moved = false
 let scrubRaf = 0
 let pendingIdx = -1
 
-function clearIdle() {
-    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null }
-}
-
-/** 指针停住（不再有 move 事件）一段时间后也要锁定 */
-function scheduleIdleLock() {
-    clearIdle()
-    idleTimer = setTimeout(() => {
-        idleTimer = null
-        if (!hovering.value || dragging.value || locked.value || pointerP === null) return
-        if (catching) { scheduleIdleLock(); return } // 等焦点追上指针再锁，避免锁在偏离处
-        tryLock()
-    }, LOCK_HOLD + 10)
-}
-
-function tryLock() {
-    if (strengthToD(sPx, N.value, railH.value) <= 0) return // 无放大，无需锁定
-    locked.value = true
-}
-
-/** 解锁：焦点保持原位，再缓动追上指针，悬停的日不跳变 */
-function unlock() {
-    if (!locked.value) return
-    locked.value = false
-    catching = !isLow()
-    slowSince = 0
-}
-
-/** 更新指针位置与速度，并处理锁定/解锁；返回是否有效 */
-function trackPointer(e: PointerEvent): boolean {
-    const rail = railRef.value
-    if (!rail || N.value === 0) return false
-    const rect = rail.getBoundingClientRect()
-    if (rect.height <= 0) return false
-    const y = Math.min(rect.height, Math.max(0, e.clientY - rect.top))
-    const p = y / rect.height
-    pointerP = p
-
-    const now = performance.now()
-    if (lastMoveT) {
-        const dt = Math.max(1, now - lastMoveT)
-        const inst = Math.abs(y - lastMoveY) / dt
-        speedEma += (inst - speedEma) * (1 - Math.exp(-dt / 40))
-    }
-    lastMoveT = now
-    lastMoveY = y
-
-    if (dragging.value) {
-        // 擦洗：透镜跟随指针
-        unlock()
-        slowSince = 0
-    } else if (locked.value) {
-        const far = Math.abs(p - focus) > UNLOCK_DIST * lensSpan(dCur)
-        if (speedEma > UNLOCK_SPEED || far) unlock()
-    } else if (speedEma < LOCK_SPEED) {
-        if (!slowSince) slowSince = now
-        else if (now - slowSince >= LOCK_HOLD && !catching) tryLock()
-    } else {
-        slowSince = 0
-    }
-    if (!locked.value && !catching) focus = p
-    if (!dragging.value) scheduleIdleLock()
-    return true
-}
-
 function onEnter() {
-    hovering.value = true
-    speedEma = 1
-    slowSince = 0
-    lastMoveT = 0
+    expanded.value = true
+    readCssLens()
+    requestFrame()
 }
 
-/** 恢复默认状态：强度回默认值，丢弃锁定/追赶（d 由帧循环缓动回 0） */
-function resetLens() {
-    sPx = S_DEFAULT
-    locked.value = false
-    catching = false
-    slowSince = 0
-    clearIdle()
+/** 收起并恢复默认窗口（拖拽进行中不处理，松手后再判断） */
+function collapse() {
+    expanded.value = false
+    hoverArc.value = null
+    hlHover.value = false
+    resetWindow()
     requestFrame()
 }
 
 function onLeave() {
-    // 擦洗（指针捕获）中不重置，等拖拽结束再处理
     if (dragging.value) return
-    hovering.value = false
-    resetLens()
+    collapse()
 }
 
 function onPointerDown(e: PointerEvent) {
-    if (e.button !== 0) return
-    if (!trackPointer(e)) return
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-    dragging.value = true
+    if (e.button !== 0 || N.value === 0) return
+    const { px, py } = localPoint(e)
+    const loc = locate(px, py)
+    if (!loc) return
+    pressX = e.clientX
+    pressY = e.clientY
     moved = false
-    pointerStartY = e.clientY
-    clearIdle()
+    if (loc.arc === 'inner') {
+        dragMode = 'scrub'
+    } else {
+        const hs = handleAt(px, py)
+        const pos = outerPos(loc.f)
+        if (hs) { dragMode = 'handle'; handleSide = hs }
+        else if (pos >= wsT && pos <= weT) { dragMode = 'pan'; grabOff = pos - (wsT + weT) / 2 }
+        else dragMode = 'follow'
+    }
+    rootRef.value!.setPointerCapture(e.pointerId)
+    dragging.value = true
+    suspendUntil = performance.now() + FOLLOW_SUSPEND_MS
+    setHover(loc)
+    requestFrame()
 }
 
 function onPointerMove(e: PointerEvent) {
-    if (!trackPointer(e)) return
-    requestFrame()
+    if (N.value === 0) return
+    const { px, py } = localPoint(e)
 
-    if (!dragging.value) return
-    if (!moved && Math.abs(e.clientY - pointerStartY) > 3) moved = true
+    if (!dragging.value) {
+        const loc = locate(px, py)
+        if (!loc) return
+        setHover(loc)
+        // 手柄/高亮段上的光标与手柄显示
+        let cur = 'pointer'
+        let onHl = false
+        if (loc.arc === 'outer' && prog > 0.5) {
+            const pos = outerPos(loc.f)
+            onHl = pos >= wsT && pos <= weT
+            if (handleAt(px, py)) cur = 'ns-resize'
+            else if (onHl) cur = 'grab'
+        }
+        cursorStyle.value = cur
+        hlHover.value = onHl || cur === 'ns-resize'
+        requestFrame()
+        return
+    }
+
+    if (!moved && Math.hypot(e.clientX - pressX, e.clientY - pressY) > DRAG_THRESHOLD) moved = true
+    const force = dragMode === 'scrub' ? 'inner' : 'outer'
+    const loc = locate(px, py, force)
+    if (!loc) return
+    setHover(loc)
     if (moved) {
-        beginJump()
-        pendingIdx = idxAt(pointerP!)
-        if (!scrubRaf) {
-            scrubRaf = requestAnimationFrame(() => {
-                scrubRaf = 0
-                jumpNow(pendingIdx)
-            })
+        if (dragMode === 'scrub') {
+            beginJump()
+            pendingIdx = idxOf(loc)
+            if (!scrubRaf) {
+                scrubRaf = requestAnimationFrame(() => {
+                    scrubRaf = 0
+                    jumpNow(pendingIdx)
+                })
+            }
+        } else {
+            const pos = outerPos(loc.f)
+            const n = N.value
+            if (dragMode === 'pan') {
+                centerWindow(pos - grabOff, weT - wsT, { manual: true })
+            } else if (dragMode === 'follow') {
+                centerWindow(pos, weT - wsT, { manual: true })
+            } else if (handleSide === 'start') {
+                const s = Math.min(Math.max(0, weT - n, pos), weT - minWin())
+                setWindow(s, weT, { manual: true, exact: true })
+            } else {
+                const e2 = Math.max(Math.min(n, wsT + n, pos), wsT + minWin())
+                setWindow(wsT, e2, { manual: true, exact: true })
+            }
         }
     }
+    requestFrame()
 }
 
 function onPointerUp(e: PointerEvent) {
     if (!dragging.value) return
-    const el = e.currentTarget as HTMLElement
-    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
+    const root = rootRef.value!
+    if (root.hasPointerCapture(e.pointerId)) root.releasePointerCapture(e.pointerId)
     dragging.value = false
-    // 拖拽在刻度面板外结束：视为指针已离开，恢复默认状态
-    const navEl = el.parentElement
-    if (navEl) {
-        const r = navEl.getBoundingClientRect()
-        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
-            hovering.value = false
-            resetLens()
+    const { px, py } = localPoint(e)
+
+    if (dragMode === 'scrub') {
+        if (!moved) {
+            const loc = locate(px, py, 'inner')
+            if (loc) startJump(idxOf(loc))
+        } else if (pendingIdx >= 0) {
+            // 擦洗结束后做一次落点修正
+            if (scrubRaf) { cancelAnimationFrame(scrubRaf); scrubRaf = 0; jumpNow(pendingIdx) }
+            endJump()
+            startJump(pendingIdx)
         }
+    } else if (!moved && dragMode !== 'handle') {
+        // 点击外弧：窗口居中到该处，页面不滚动
+        const loc = locate(px, py, 'outer')
+        if (loc) centerWindow(outerPos(loc.f), weT - wsT, { animate: true, manual: true })
     }
-    if (!moved) {
-        // 点击：按当前（可能处于锁定的）映射反查日
-        if (trackPointer(e)) startJump(idxAt(pointerP!))
-    } else if (pendingIdx >= 0) {
-        // 擦洗结束后做一次落点修正
-        if (scrubRaf) { cancelAnimationFrame(scrubRaf); scrubRaf = 0; jumpNow(pendingIdx) }
-        endJump()
-        startJump(pendingIdx)
+
+    // 拖拽在拱形面板之外结束：视为已离开
+    if (tblO) {
+        const dx = tblO.cx - px
+        const dy = py - H.value / 2
+        const inside = Math.hypot(dx / (tblO.rx + labelRoom), dy / (tblO.ry + EDGE_MARGIN)) <= 1
+        if (!inside) collapse()
     }
     requestFrame()
 }
 
 function onPointerCancel(e: PointerEvent) {
-    const el = e.currentTarget as HTMLElement
-    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
+    const root = rootRef.value!
+    if (root.hasPointerCapture(e.pointerId)) root.releasePointerCapture(e.pointerId)
     dragging.value = false
-    if (moved) endJump()
+    if (moved && dragMode === 'scrub') endJump()
     requestFrame()
+}
+
+/** 滚轮：平移窗口；Ctrl+滚轮（含触控板捏合）缩放窗口。须为非 passive 监听以便 preventDefault */
+function onWheel(e: WheelEvent) {
+    if (N.value === 0) return
+    e.preventDefault()
+    let dy = e.deltaY
+    if (e.deltaMode === 1) dy *= 33
+    else if (e.deltaMode === 2) dy *= 100
+    const notches = Math.max(-4, Math.min(4, dy / 100))
+    const size = weT - wsT
+    if (e.ctrlKey) {
+        // 向下 = 窗口变大（范围更广）
+        const c = (wsT + weT) / 2
+        const ns = Math.min(N.value, Math.max(minWin(), size * Math.pow(CTRL_ZOOM, notches)))
+        centerWindow(c, ns, { manual: true })
+    } else {
+        // 向下 = 向显示顺序靠后平移
+        const d = notches * WHEEL_PAN * size
+        setWindow(wsT + d, weT + d, { manual: true })
+    }
 }
 
 // ---------- 生命周期 ----------
 let ro: ResizeObserver | null = null
 
-watch(railRef, (el, old) => {
-    if (!ro) return
-    if (old) ro.unobserve(old)
-    if (el) {
-        railH.value = el.clientHeight
-        ro.observe(el)
-    }
-})
-
-function onDocClick() {
-    // 折叠/展开会改变标题位置，点击后重新计算当前日
+function onResize() {
+    readMode()
+    recomputeDefaultWin()
     scheduleUpdate()
+    requestFrame()
 }
 
 onMounted(() => {
+    const root = rootRef.value!
+    readCssLens()
+    readMode()
+    H.value = root.clientHeight
     ro = new ResizeObserver(entries => {
         const h = entries[0]?.contentRect.height ?? 0
-        if (h !== railH.value) railH.value = h
+        if (h !== H.value) H.value = h
         scheduleUpdate()
     })
-    if (railRef.value) {
-        railH.value = railRef.value.clientHeight
-        ro.observe(railRef.value)
-    }
+    ro.observe(root)
+    root.addEventListener('wheel', onWheel, { passive: false })
+    root.addEventListener('pointerdown', onPointerDown)
+    root.addEventListener('pointermove', onPointerMove)
+    root.addEventListener('pointerup', onPointerUp)
+    root.addEventListener('pointercancel', onPointerCancel)
+    root.addEventListener('pointerenter', onEnter)
+    root.addEventListener('pointerleave', onLeave)
+    window.addEventListener('resize', onResize)
     // capture 以兼容任意滚动容器
     window.addEventListener('scroll', scheduleUpdate, { passive: true, capture: true })
-    window.addEventListener('click', onDocClick, true)
+    window.addEventListener('click', scheduleUpdate, true)
     window.addEventListener('wheel', onUserInterrupt, { passive: true })
     window.addEventListener('touchstart', onUserInterrupt, { passive: true })
     window.addEventListener('keydown', onUserInterrupt)
     window.addEventListener('pointerdown', onUserInterrupt, true)
+    recomputeDefaultWin()
+    if (N.value > 0) centerWindow(currentIdx.value + 0.5, defaultWin)
     requestFrame()
     nextTick(updateCurrent)
 })
 
 onBeforeUnmount(() => {
     ro?.disconnect()
+    const root = rootRef.value
+    if (root) {
+        root.removeEventListener('wheel', onWheel)
+        root.removeEventListener('pointerdown', onPointerDown)
+        root.removeEventListener('pointermove', onPointerMove)
+        root.removeEventListener('pointerup', onPointerUp)
+        root.removeEventListener('pointercancel', onPointerCancel)
+        root.removeEventListener('pointerenter', onEnter)
+        root.removeEventListener('pointerleave', onLeave)
+    }
+    window.removeEventListener('resize', onResize)
     window.removeEventListener('scroll', scheduleUpdate, true)
-    window.removeEventListener('click', onDocClick, true)
+    window.removeEventListener('click', scheduleUpdate, true)
     window.removeEventListener('wheel', onUserInterrupt)
     window.removeEventListener('touchstart', onUserInterrupt)
     window.removeEventListener('keydown', onUserInterrupt)
     window.removeEventListener('pointerdown', onUserInterrupt, true)
     cancelJump()
-    clearIdle()
     if (frameRaf) cancelAnimationFrame(frameRaf)
     if (scrollRaf) cancelAnimationFrame(scrollRaf)
     if (scrubRaf) cancelAnimationFrame(scrubRaf)
@@ -665,158 +1018,155 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .tl-nav {
+    /* 刻度长度与标签间距：集中在此处，可自行修改 */
+    --tl-year-tick: 12px;
+    --tl-month-tick: 8px;
+    --tl-day-tick: 4px;
+    --tl-label-gap: 6px;
+
     position: fixed;
-    right: 6px;
+    right: 0;
     top: 84px;
     bottom: 24px;
-    width: 64px;
     z-index: 100;
-    display: flex;
-    flex-direction: column;
-    border-radius: 14px;
-    border: 1px solid transparent;
-    background: transparent;
+    pointer-events: none;
     user-select: none;
-    transition: width 0.25s ease, background-color 0.25s, border-color 0.25s, box-shadow 0.25s;
 }
 
-/* 悬停：变为毛玻璃面板并向左略微展开，容纳日期标签 */
-.tl-nav.hovering {
-    width: 100px;
+/* 展开后的拱形面板：同时是展开态的交互面（clip-path 同样裁剪命中区域） */
+.tl-panel {
+    position: absolute;
+    inset: 0;
     background: var(--g-panel, color-mix(in oklab, var(--ui-bg-elevated), transparent 20%));
-    border-color: var(--g-border, var(--ui-border, transparent));
-    box-shadow: var(--g-shadow, none);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    pointer-events: none;
+    touch-action: none;
 }
 
-/* 刻度条 */
-.tl-rail {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    margin: 10px 0;
+.tl-nav.expanded .tl-panel {
+    pointer-events: auto;
+}
+
+.tl-svg {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
+}
+
+/* 收起态命中带：只有外弧附近可交互，不遮挡照片点击 */
+.tl-band {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 24px;
+    pointer-events: stroke;
     cursor: pointer;
     touch-action: none;
-    overflow: hidden;
 }
 
-.tl-line {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 12px;
-    width: 1px;
-    background: var(--g-text-muted, #888);
-    opacity: 0.35;
-}
-
-.tl-tick {
-    position: absolute;
-    top: 0;
-    right: 12px;
-    height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
+.tl-nav.expanded .tl-band {
     pointer-events: none;
-    will-change: transform;
 }
 
-.tl-tick-mark {
-    display: block;
-    height: 1px;
-    background: var(--g-text-muted, #888);
-    opacity: 0.7;
+.tl-arc {
+    fill: none;
+    stroke: var(--g-text-muted, #888);
+    stroke-width: 1px;
 }
 
-.tl-tick.k-year .tl-tick-mark {
-    width: 12px;
-    background: var(--g-accent, #a8812a);
+.tl-arc.outer {
+    opacity: 0.4;
+}
+
+.tl-arc.inner {
+    opacity: 0.55;
+}
+
+/* 窗口高亮段 */
+.tl-hl {
+    fill: none;
+    stroke: var(--g-accent, #a8812a);
+    stroke-linecap: round;
+}
+
+.tl-conn {
+    stroke: var(--g-accent, #a8812a);
+    stroke-width: 1px;
+    stroke-dasharray: 3 3;
+    opacity: 0.6;
+}
+
+.tl-handle {
+    fill: var(--g-panel-solid, #fff);
+    stroke: var(--g-accent, #a8812a);
+    stroke-width: 2px;
+}
+
+.tl-dot {
+    fill: var(--g-accent, #a8812a);
+    stroke: var(--g-panel-solid, #fff);
+    stroke-width: 1.5px;
+}
+
+.tl-dot.small {
+    stroke-width: 1px;
+}
+
+.tl-hover {
+    stroke: var(--g-accent, #a8812a);
+    stroke-width: 2px;
+    stroke-linecap: round;
+}
+
+/* 刻度 */
+.tl-tk {
+    stroke-width: 1px;
+    stroke: var(--g-text-muted, #888);
+}
+
+.tl-tk.tk-year {
+    stroke: var(--g-accent, #a8812a);
+    stroke-width: 1.5px;
     opacity: 0.9;
 }
 
-.tl-tick.k-month .tl-tick-mark {
-    width: 8px;
-    background: var(--g-text, #444);
+.tl-tk.tk-month {
+    stroke: var(--g-month, #4f6680);
     opacity: 0.85;
 }
 
-.tl-tick.k-day .tl-tick-mark {
-    width: 4px;
+.tl-tk.tk-day {
     opacity: 0.5;
 }
 
-.tl-tick-label {
-    position: absolute;
-    right: 16px;
-    white-space: nowrap;
+/* 标签：始终水平 */
+.tl-lab {
     font-family: var(--font-kaiti);
+    dominant-baseline: central;
+    pointer-events: none;
+}
+
+.tl-lab.lab-year {
+    fill: var(--g-accent, #a8812a);
+    font-weight: 600;
+    font-size: 12px;
+}
+
+.tl-lab.lab-month {
+    fill: var(--g-month, #4f6680);
+    font-weight: 600;
+    font-size: 12px;
+}
+
+.tl-lab.lab-day {
+    fill: var(--g-text-muted, #888);
     font-size: 11px;
-    line-height: 1;
-    color: var(--g-text-muted, #888);
-    transition: opacity 0.2s;
-}
-
-.tl-tick.k-year .tl-tick-label {
-    color: var(--g-accent, #a8812a);
-    font-weight: 600;
-    font-size: 12px;
-}
-
-/* 月份：主文字色、加粗，比日更醒目（年份仍为强调色且最突出） */
-.tl-tick.k-month .tl-tick-label {
-    color: var(--g-text, var(--ui-text));
-    font-weight: 600;
-    font-size: 12px;
-}
-
-/* 非年份标签仅在悬停时显示 */
-.tl-tick.hover-only .tl-tick-label {
-    opacity: 0;
-}
-
-.tl-nav.hovering .tl-tick.hover-only .tl-tick-label {
-    opacity: 1;
-}
-
-/* 当前位置指示：悬停时随鱼眼逐帧更新，不做位移过渡 */
-.tl-cursor {
-    position: absolute;
-    top: 0;
-    right: 8px;
-    width: 14px;
-    height: 0;
-    pointer-events: none;
-}
-
-.tl-cursor::before {
-    content: '';
-    position: absolute;
-    right: 0;
-    top: -4px;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--g-accent, #a8812a);
-    box-shadow: var(--g-dot-glow, none);
-}
-
-/* 悬停位置线 */
-.tl-hoverline {
-    position: absolute;
-    top: 0;
-    right: 12px;
-    width: 22px;
-    height: 0;
-    border-top: 1px solid var(--g-accent, #a8812a);
-    pointer-events: none;
 }
 
 /* 悬停气泡 */
 .tl-bubble {
     position: absolute;
-    right: calc(100% + 8px);
     transform: translateY(-50%);
     padding: 5px 10px;
     border-radius: 8px;
@@ -828,28 +1178,12 @@ onBeforeUnmount(() => {
     color: var(--g-text, var(--ui-text));
     white-space: nowrap;
     pointer-events: none;
-    transition: border-color 0.15s, color 0.15s;
 }
 
-/* 焦点锁定：悬停线加粗、气泡转为强调色（无额外文字） */
-.tl-nav.locked .tl-hoverline {
-    border-top-width: 2px;
-    width: 26px;
-}
-
-.tl-nav.locked .tl-bubble {
-    border-color: var(--g-accent, #a8812a);
-    color: var(--g-accent, #a8812a);
-}
-
-/* 低动效：无过渡、无发光 */
-:global(html[data-motion='low'] .tl-nav),
-:global(html[data-motion='low'] .tl-tick-label),
-:global(html[data-motion='low'] .tl-bubble) {
-    transition: none !important;
-}
-
-:global(html[data-motion='low'] .tl-cursor::before) {
-    box-shadow: none !important;
+/* 低动效：面板无模糊、背景更不透明，不做发光 */
+:global(html[data-motion='low'] .tl-panel) {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--g-panel-solid, var(--ui-bg-elevated)) !important;
 }
 </style>

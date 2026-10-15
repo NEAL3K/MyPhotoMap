@@ -144,11 +144,13 @@ onMounted(() => {
   --g-text: #3a3225;
   --g-text-muted: #8a7d66;
   --g-accent: #a8812a;
+  --g-month: #4f6680;
   --g-border: rgba(120, 95, 40, 0.16);
   --g-shadow: 0 2px 10px rgba(90, 70, 30, 0.14);
   --g-shadow-hover: 0 12px 28px rgba(90, 70, 30, 0.28);
   --g-dot-glow: none;
   --g-stars-opacity: 0;
+  --g-nebula-opacity: 0;
 
   position: relative;
   min-height: 100%;
@@ -161,22 +163,40 @@ onMounted(() => {
 }
 
 :global(.dark .gallery-page) {
-  --g-bg: #0b1020;
-  --g-bg-image: radial-gradient(ellipse at 20% 0%, rgba(60, 80, 160, 0.28), transparent 55%),
-    radial-gradient(ellipse at 85% 100%, rgba(240, 230, 140, 0.07), transparent 50%);
-  --g-surface: rgba(255, 255, 255, 0.05);
-  --g-panel: rgba(18, 26, 52, 0.72);
-  --g-panel-solid: #141c38;
-  --g-bar-bg: rgba(11, 16, 32, 0.6);
-  --g-bar-bg-solid: rgba(11, 16, 32, 0.97);
+  /* 深空：近黑深蓝底；星云/暗角在固定层 ::after 上（背景图在超长页面上会被拉伸而不可见） */
+  --g-bg: #05070f;
+  --g-bg-image: none;
+  --g-surface: rgba(150, 170, 255, 0.05);
+  --g-panel: rgba(10, 15, 34, 0.74);
+  --g-panel-solid: #0c1226;
+  --g-bar-bg: rgba(5, 7, 15, 0.62);
+  --g-bar-bg-solid: rgba(5, 7, 15, 0.97);
   --g-text: #e6e9f5;
   --g-text-muted: #8d97b8;
   --g-accent: #f0e68c;
-  --g-border: rgba(255, 255, 255, 0.1);
-  --g-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
-  --g-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.7);
+  --g-month: #b4c3ea;
+  --g-border: rgba(150, 170, 255, 0.12);
+  --g-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+  --g-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.8);
   --g-dot-glow: 0 0 8px rgba(240, 230, 140, 0.8);
   --g-stars-opacity: 1;
+  --g-nebula-opacity: 1;
+}
+
+/* 夜间星云与暗角：固定在视口，位于星点和内容之下，不拦截指针 */
+.gallery-page::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: var(--g-nebula-opacity);
+  transition: opacity 0.4s ease;
+  background:
+    radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.45) 100%),
+    radial-gradient(ellipse at 15% 10%, rgba(48, 62, 140, 0.22), transparent 60%),
+    radial-gradient(ellipse at 85% 90%, rgba(90, 50, 130, 0.14), transparent 55%),
+    radial-gradient(ellipse at 50% 50%, rgba(240, 230, 140, 0.03), transparent 60%);
 }
 
 /* 纯 CSS 星点（仅夜间可见），固定在视口中 */
@@ -184,6 +204,7 @@ onMounted(() => {
   content: '';
   position: fixed;
   inset: 0;
+  z-index: 1;
   pointer-events: none;
   opacity: var(--g-stars-opacity);
   transition: opacity 0.4s ease;
