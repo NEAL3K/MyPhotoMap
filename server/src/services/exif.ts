@@ -7,6 +7,9 @@ import { exiftool } from 'exiftool-vendored'
 export interface NeededExif {
   DateTimeOriginal?: string
   DateTimeDigitized?: string
+  CreateDate?: string
+  DateCreated?: string
+  CreationTime?: string
   OffsetTime?: string
   OffsetTimeOriginal?: string
   OffsetTimeDigitized?: string
@@ -26,7 +29,19 @@ export interface NeededExif {
   FocalLength?: number
 }
 
-const formatDate = (d?: string) => (d ? new Date(d).toISOString() : undefined)
+// 安全格式化日期：支持 ExifDateTime / ExifDate / string，无效时返回 undefined 而不是抛错
+const formatDate = (d?: unknown): string | undefined => {
+  if (!d) return undefined
+  try {
+    const anyD = d as any
+    const raw = typeof d === 'string' ? d : (anyD.toISOString?.() ?? anyD.toString?.())
+    if (!raw) return undefined
+    const t = new Date(raw)
+    return Number.isNaN(t.getTime()) ? undefined : t.toISOString()
+  } catch {
+    return undefined
+  }
+}
 
 function inferColorSpace(metadata: Metadata): string | undefined {
   if (metadata.space) {
@@ -68,15 +83,17 @@ export async function extractExifData(input: Buffer | string): Promise<{
   // 路径模式：直接从文件读取，避免临时文件I/O
   if (typeof input === 'string') {
     const metadata = await sharp(input).metadata()
-    console.log('metadata',metadata)
 
     try {
       const tags = await exiftool.read(input)
       // console.log('tags',tags)
 
       const exif: NeededExif = {
-        DateTimeOriginal: formatDate(tags.DateTimeOriginal as any),
-        DateTimeDigitized: formatDate(tags.DateTimeDigitized as any),
+        DateTimeOriginal: formatDate(tags.DateTimeOriginal),
+        DateTimeDigitized: formatDate(tags.DateTimeDigitized),
+        CreateDate: formatDate((tags as any).CreateDate),
+        DateCreated: formatDate((tags as any).DateCreated),
+        CreationTime: formatDate((tags as any).CreationTime),
         OffsetTime: (tags as any).OffsetTime,
         OffsetTimeOriginal: (tags as any).OffsetTimeOriginal,
         OffsetTimeDigitized: (tags as any).OffsetTimeDigitized,
@@ -120,8 +137,11 @@ export async function extractExifData(input: Buffer | string): Promise<{
     const tags = await exiftool.read(tmp)
 
     const exif: NeededExif = {
-      DateTimeOriginal: formatDate(tags.DateTimeOriginal as any),
-      DateTimeDigitized: formatDate(tags.DateTimeDigitized as any),
+      DateTimeOriginal: formatDate(tags.DateTimeOriginal),
+      DateTimeDigitized: formatDate(tags.DateTimeDigitized),
+      CreateDate: formatDate((tags as any).CreateDate),
+      DateCreated: formatDate((tags as any).DateCreated),
+      CreationTime: formatDate((tags as any).CreationTime),
       OffsetTime: (tags as any).OffsetTime,
       OffsetTimeOriginal: (tags as any).OffsetTimeOriginal,
       OffsetTimeDigitized: (tags as any).OffsetTimeDigitized,
@@ -151,10 +171,44 @@ export async function extractExifData(input: Buffer | string): Promise<{
   }
 }
 
-export function extractDateTaken(fileName: string, exif?: NeededExif | null): string {
-  if (exif?.DateTimeOriginal) return exif.DateTimeOriginal
+const pad = (n: number) => String(n).padStart(2, '0')
+
+// 按本地时间构造并校验各字段范围，无效返回 undefined
+function buildLocalDate(y: number, mo: number, d: number, h = 0, mi = 0, sec = 0): string | undefined {
+  if (y < 1990 || y > new Date().getFullYear() + 1) return undefined
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return undefined
+  const dt = new Date(y, mo - 1, d, h, mi, sec)
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return undefined
+  return dt.toISOString()
+}
+
+/** 从文件名解析时间（按本地时间解释），失败返回 undefined */
+export function parseDateFromFileName(fileName: string): string | undefined {
   const base = path.basename(fileName)
-  const m = base.match(/(\d{4}-\d{2}-\d{2})/)
-  if (m) return new Date(m[1]).toISOString()
+  const n = (s?: string) => (s ? Number(s) : 0)
+  let m: RegExpMatchArray | null
+  // 2025_04_15_00_36(_ss)
+  m = base.match(/(?<!\d)(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})(?:_(\d{2}))?(?!\d)/)
+  if (m) { const r = buildLocalDate(n(m[1]), n(m[2]), n(m[3]), n(m[4]), n(m[5]), n(m[6])); if (r) return r }
+  // 20230105_205200 / 20230105-205200
+  m = base.match(/(?<!\d)(\d{4})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})(?!\d)/)
+  if (m) { const r = buildLocalDate(n(m[1]), n(m[2]), n(m[3]), n(m[4]), n(m[5]), n(m[6])); if (r) return r }
+  // 2024-03-13 (可带 HH.mm.ss / HH-mm-ss / HH:mm:ss)
+  m = base.match(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:[ _T](\d{2})[.\-:](\d{2})(?:[.\-:](\d{2}))?)?(?!\d)/)
+  if (m) { const r = buildLocalDate(n(m[1]), n(m[2]), n(m[3]), n(m[4]), n(m[5]), n(m[6])); if (r) return r }
+  return undefined
+}
+
+// 拍摄时间回退顺序：EXIF/XMP/PNG 日期 → 文件名 → 文件修改时间 → 当前时间
+// 不使用文件创建/访问时间（复制文件时会被改掉）
+export function extractDateTaken(fileName: string, exif?: NeededExif | null, mtime?: Date): string {
+  const tags = ['DateTimeOriginal', 'CreateDate', 'DateTimeDigitized', 'DateCreated', 'CreationTime'] as const
+  for (const k of tags) {
+    const v = exif?.[k]
+    if (v) return v
+  }
+  const fromName = parseDateFromFileName(fileName)
+  if (fromName) return fromName
+  if (mtime && !Number.isNaN(mtime.getTime())) return mtime.toISOString()
   return new Date().toISOString()
 }

@@ -131,7 +131,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     // 需要处理：直接传文件路径（性能优化）
     const { exif, metadata } = await extractExifData(file)
     timers.exifEnd = performance.now();
-    const dateTaken = extractDateTaken(path.basename(file), exif || undefined)
+    const dateTaken = extractDateTaken(path.basename(file), exif || undefined, stat.mtime)
     let width = exif?.ImageWidth || metadata.width || undefined
     let height = exif?.ImageHeight || metadata.height || undefined
 
