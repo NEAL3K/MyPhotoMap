@@ -1,63 +1,65 @@
 import { Router } from 'express'
 import path from 'node:path'
-import { promises as fsp } from 'node:fs'
+import fs, { promises as fsp } from 'node:fs'
+import { getDB } from '../db'
 
 export const localImagesRouter = Router()
+
+const contentTypeMap: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.bmp': 'image/bmp'
+}
 
 // Route to serve local image files with full path
 localImagesRouter.get('/:absPath(*)', async (req, res) => {
   try {
-    const { absPath } = req.params
+    // Express 已经对路由参数做过一次 decodeURIComponent，这里不能再解码，
+    // 否则文件名里带 % 的照片会解析错误
+    const fullPath = req.params.absPath.replace(/\\/g, '/')
 
-    // Decode the full path
-    const fullPath = decodeURIComponent(absPath)
-
-    // Basic security check - prevent path traversal attempts
-    if (fullPath.includes('..') || fullPath.includes('~')) {
-      return res.status(403).json({ error: 'Access denied' })
+    // 只允许读取扫描入库的照片（storageKey 即扫描时记录的绝对路径），
+    // 避免该接口被用来读取磁盘上的任意文件
+    const known = getDB().prepare('SELECT 1 FROM photos WHERE storageKey = ?').get(fullPath)
+    if (!known) {
+      return res.status(404).json({ error: 'File not found' })
     }
 
-    // Check if file exists
+    let stat: fs.Stats
     try {
-      await fsp.access(fullPath)
+      stat = await fsp.stat(fullPath)
     } catch {
       return res.status(404).json({ error: 'File not found' })
     }
 
-    // Set appropriate headers
-    const stat = await fsp.stat(fullPath)
     const ext = path.extname(fullPath).toLowerCase()
-
-    // Set content type based on file extension
-    const contentTypeMap: Record<string, string> = {
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.png': 'image/png',
-      '.webp': 'image/webp',
-      '.heic': 'image/heic',
-      '.heif': 'image/heif',
-      '.bmp': 'image/bmp'
-    }
-
     const contentType = contentTypeMap[ext] || 'application/octet-stream'
 
-    res.setHeader('Content-Type', contentType)
-    res.setHeader('Cache-Control', 'public, max-age=31536000') // Cache for 1 year
-    res.setHeader('Content-Length', stat.size)
-
-    // Stream the file
-    const fileStream = require('fs').createReadStream(fullPath)
-    fileStream.pipe(res)
-
+    const fileStream = fs.createReadStream(fullPath)
     fileStream.on('error', (error: Error) => {
       console.error('Error streaming file:', error)
       if (!res.headersSent) {
         res.status(500).json({ error: 'Error serving file' })
+      } else {
+        res.destroy()
       }
     })
 
+    // 文件成功打开后再设置图片相关的响应头，出错时不会把错误响应当成图片缓存
+    fileStream.once('open', () => {
+      res.setHeader('Content-Type', contentType)
+      res.setHeader('Cache-Control', 'public, max-age=31536000') // Cache for 1 year
+      res.setHeader('Content-Length', stat.size)
+      fileStream.pipe(res)
+    })
   } catch (error) {
     console.error('Error serving local image:', error)
-    res.status(500).json({ error: 'Internal server error' })
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error' })
+    }
   }
 })
