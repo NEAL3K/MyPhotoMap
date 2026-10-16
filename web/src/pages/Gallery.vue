@@ -1,22 +1,44 @@
 <template>
-  <div class="page">
-    <header class="topbar">
-      <h1>MyPhotoMap</h1>
-      <nav class="nav">
-        <RouterLink to="/home2">首页</RouterLink>
-        <RouterLink to="/gallery">画廊</RouterLink>
-        <RouterLink to="/map">地图</RouterLink>
-        <RouterLink to="/celestial">星图</RouterLink>
-      </nav>
-      <button class="btn" @click="toggle()">{{ currentMode === 'dark' ? '夜间' : '日间' }}</button>
-      <button class="btn" @click="toggleSortOrder" :title="sortAscending ? '当前：按时间正序（点击切换为倒序）' : '当前：按时间倒序（点击切换为正序）'">
-        {{ sortAscending ? '时间正序 ↑' : '时间倒序 ↓' }}
-      </button>
-      <button class="btn" @click="refresh" :disabled="loading">{{ loading ? '加载中…' : '刷新' }}</button>
-    </header>
+  <div class="gallery-page">
+    <PageTopBar title="时光画廊" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page"
+      @scan-complete="refresh" />
+
+    <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
+    <div class="sky-band-stars" aria-hidden="true"></div>
 
     <main>
+      <!-- 工具栏：左侧摘要，右侧排序与刷新 -->
+      <div class="toolbar">
+        <div class="summary">共 {{ photos.length }} 张</div>
+        <div class="actions">
+          <button class="pill" @click="toggleSortOrder"
+            :title="sortAscending ? '当前：按时间正序（点击切换为倒序）' : '当前：按时间倒序（点击切换为正序）'">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path v-if="sortAscending" d="M12 19V5M5 12l7-7 7 7" />
+              <path v-else d="M12 5v14M19 12l-7 7-7-7" />
+            </svg>
+            {{ sortAscending ? '时间正序' : '时间倒序' }}
+          </button>
+          <button class="pill" @click="refresh" :disabled="loading">
+            <svg class="refresh-icon" :class="{ spinning: loading }" viewBox="0 0 24 24" width="14" height="14"
+              fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+              aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+            {{ loading ? '加载中…' : '刷新' }}
+          </button>
+        </div>
+      </div>
+
       <div v-if="error" class="error">{{ error }}</div>
+
+      <!-- 空状态 -->
+      <div v-if="!loading && !error && photos.length === 0" class="empty">
+        <div class="empty-title">这里还没有照片</div>
+        <div class="empty-hint">点击顶栏的「扫描」导入你的相册吧</div>
+      </div>
 
       <!-- 按日期分组展示 -->
       <div class="gallery-content">
@@ -57,10 +79,10 @@
 
 <script setup lang="ts">
 import { onMounted, computed, ref } from 'vue'
-import { RouterLink } from 'vue-router'
 import { usePhotosStore } from '../stores/photos'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate } from '../utils/groupPhotosByDate'
+import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
@@ -69,7 +91,11 @@ const store = usePhotosStore()
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
 const error = computed(() => store.error)
-const { value: currentMode, toggle } = useColorMode()
+const { value: currentMode } = useColorMode()
+
+// 顶栏所需的主题与语言：主题跟随全局日夜模式，语言在画廊无意义（隐藏按钮）
+const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ? 'night' : 'day'))
+const lang = ref<'zh' | 'en'>('zh')
 
 // 排序方向状态（false = 倒序，true = 正序）
 const sortAscending = ref(false)
@@ -108,62 +134,237 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.page {
+/* 画廊主题变量（日间默认，夜间在下方覆盖），子组件通过继承使用 */
+.gallery-page {
+  --g-bg: #faf7f0;
+  --g-bg-image: radial-gradient(ellipse at 15% 0%, rgba(168, 129, 42, 0.08), transparent 55%),
+    radial-gradient(ellipse at 90% 100%, rgba(168, 129, 42, 0.06), transparent 50%);
+  --g-surface: rgba(120, 95, 40, 0.07);
+  --g-panel: rgba(255, 252, 245, 0.78);
+  --g-panel-solid: #fffdf8;
+  --g-bar-bg: rgba(250, 247, 240, 0.78);
+  --g-bar-bg-solid: rgba(250, 247, 240, 0.97);
+  --g-text: #3a3225;
+  --g-text-muted: #8a7d66;
+  --g-accent: #a8812a;
+  --g-month: #4f6680;
+  --g-border: rgba(120, 95, 40, 0.16);
+  --g-shadow: 0 2px 10px rgba(90, 70, 30, 0.14);
+  --g-shadow-hover: 0 12px 28px rgba(90, 70, 30, 0.28);
+  --g-dot-glow: none;
+  --g-stars-opacity: 0;
+  --g-nebula-opacity: 0;
+
+  position: relative;
   min-height: 100%;
   display: flex;
   flex-direction: column;
+  background-color: var(--g-bg);
+  background-image: var(--g-bg-image);
+  color: var(--g-text);
+  transition: background-color 0.4s ease, color 0.4s ease;
 }
 
-.topbar {
-  position: sticky;
-  top: 0;
+:global(.dark .gallery-page) {
+  /* 深空：近黑深蓝底；星云/暗角在固定层 ::after 上（背景图在超长页面上会被拉伸而不可见） */
+  --g-bg: #05070f;
+  --g-bg-image: none;
+  --g-surface: rgba(150, 170, 255, 0.05);
+  --g-panel: rgba(10, 15, 34, 0.74);
+  --g-panel-solid: #0c1226;
+  --g-bar-bg: rgba(5, 7, 15, 0.62);
+  --g-bar-bg-solid: rgba(5, 7, 15, 0.97);
+  --g-text: #e6e9f5;
+  --g-text-muted: #8d97b8;
+  --g-accent: #f0e68c;
+  --g-month: #b4c3ea;
+  --g-border: rgba(150, 170, 255, 0.12);
+  --g-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+  --g-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.8);
+  --g-dot-glow: 0 0 8px rgba(240, 230, 140, 0.8);
+  --g-stars-opacity: 1;
+  --g-nebula-opacity: 1;
+}
+
+/* 夜间星云与暗角：固定在视口，位于星点和内容之下，不拦截指针 */
+.gallery-page::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: var(--g-nebula-opacity);
+  transition: opacity 0.4s ease;
+  background:
+    radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.45) 100%),
+    radial-gradient(ellipse at 15% 10%, rgba(48, 62, 140, 0.22), transparent 60%),
+    radial-gradient(ellipse at 85% 90%, rgba(90, 50, 130, 0.14), transparent 55%),
+    radial-gradient(ellipse at 50% 50%, rgba(240, 230, 140, 0.03), transparent 60%);
+}
+
+/* ===== 夜空背景「银河」（html[data-night-sky='milkyway']）：仅夜间可见，替换星云 ===== */
+/* 可调参数：角度、带宽、亮度都在这里（变量继承给 ::after 与 .sky-band-stars） */
+:global(html[data-night-sky='milkyway'] .gallery-page) {
+  --mw-angle: 158deg;      /* 光带法线方向角：光带从左下(0,85%)斜向右上(100%,15%) */
+  --mw-spread: 18%;        /* 光带半宽（沿法线方向，占渐变线长度） */
+  --mw-core: 0.08;         /* 光带中心亮度（alpha） */
+  --mw-core2: 0.04;        /* 更窄内核额外亮度（alpha） */
+  --mw-inner: 5%;          /* 内核半宽 */
+}
+
+:global(html[data-night-sky='milkyway'] .gallery-page::after) {
+  background:
+    /* 抗色带噪点（约 4%，160px 平铺） */
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='.04'/></svg>") 0 0 / 160px 160px,
+    /* 暗角 */
+    radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.45) 100%),
+    /* 沿光带的椭圆光斑（≤ .06），银心处略带暖色 */
+    radial-gradient(ellipse 26% 11% at 20% 71%, rgba(170, 185, 235, 0.04), transparent),
+    radial-gradient(ellipse 22% 9% at 40% 57%, rgba(190, 200, 245, 0.05), transparent),
+    radial-gradient(ellipse 20% 10% at 56% 46%, rgba(255, 224, 170, 0.06), transparent),
+    radial-gradient(ellipse 24% 9% at 76% 31%, rgba(175, 190, 240, 0.045), transparent),
+    radial-gradient(ellipse 16% 7% at 92% 21%, rgba(170, 180, 230, 0.03), transparent),
+    /* 更窄更亮的内核 */
+    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-inner)), rgba(190, 200, 240, var(--mw-core2)) 50%, transparent calc(50% + var(--mw-inner))),
+    /* 光带主体 */
+    linear-gradient(var(--mw-angle),
+      transparent calc(50% - var(--mw-spread)),
+      rgba(170, 180, 230, calc(var(--mw-core) * 0.45)) calc(50% - var(--mw-spread) * 0.5),
+      rgba(170, 180, 230, var(--mw-core)) 50%,
+      rgba(170, 180, 230, calc(var(--mw-core) * 0.45)) calc(50% + var(--mw-spread) * 0.5),
+      transparent calc(50% + var(--mw-spread)));
+}
+
+/* 沿光带更密的星点 + 暗尘带：蒙版限定在光带内，位于内容之下、星点层之上 */
+.sky-band-stars {
+  display: none;
+}
+
+:global(html[data-night-sky='milkyway'] .gallery-page .sky-band-stars) {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: var(--g-stars-opacity);
+  background-image:
+    radial-gradient(1px 1px at 14% 22%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 63% 41%, rgba(210, 220, 255, 0.5), transparent),
+    radial-gradient(1.2px 1.2px at 37% 77%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(1px 1px at 81% 63%, rgba(255, 235, 200, 0.45), transparent),
+    radial-gradient(1px 1px at 49% 9%, rgba(255, 255, 255, 0.4), transparent),
+    radial-gradient(1px 1px at 92% 90%, rgba(200, 215, 255, 0.45), transparent),
+    radial-gradient(1px 1px at 25% 52%, rgba(255, 255, 255, 0.35), transparent),
+    /* 暗尘带：偏离中心线的两条细长条 */
+    linear-gradient(var(--mw-angle), transparent 45%, rgba(0, 0, 0, 0.22) 46%, transparent 47.4%),
+    linear-gradient(var(--mw-angle), transparent 53.5%, rgba(0, 0, 0, 0.18) 54.5%, transparent 55.6%);
+  background-size: 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 100% 100%, 100% 100%;
+  -webkit-mask-image:
+    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-spread) * 1.1), #000 calc(50% - var(--mw-spread) * 0.3), #000 calc(50% + var(--mw-spread) * 0.3), transparent calc(50% + var(--mw-spread) * 1.1)),
+    radial-gradient(ellipse at 50% 50%, #000 35%, transparent 80%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-spread) * 1.1), #000 calc(50% - var(--mw-spread) * 0.3), #000 calc(50% + var(--mw-spread) * 0.3), transparent calc(50% + var(--mw-spread) * 1.1)),
+    radial-gradient(ellipse at 50% 50%, #000 35%, transparent 80%);
+  mask-composite: intersect;
+}
+
+/* 纯 CSS 星点（仅夜间可见），固定在视口中 */
+.gallery-page::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: var(--g-stars-opacity);
+  transition: opacity 0.4s ease;
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 27% 64%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1.5px 1.5px at 41% 32%, rgba(255, 255, 255, 0.85), transparent),
+    radial-gradient(1px 1px at 58% 78%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 66% 14%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(1.5px 1.5px at 79% 52%, rgba(240, 230, 140, 0.8), transparent),
+    radial-gradient(1px 1px at 91% 83%, rgba(255, 255, 255, 0.6), transparent),
+    radial-gradient(1px 1px at 5% 88%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(1px 1px at 35% 92%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 96% 30%, rgba(255, 255, 255, 0.65), transparent);
+  background-size: 360px 360px;
+}
+
+/* 低动效：隐藏星点层以减少合成开销 */
+:global(html[data-motion='low'] .gallery-page::before) {
+  display: none;
+}
+
+main {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  /* 顶部为固定顶栏留出空间；右侧为时间轴留出空间 */
+  padding: 92px 72px 48px 24px;
+}
+
+.toolbar {
+  max-width: 1400px;
+  margin: 0 auto 8px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--ui-border);
-  background: color-mix(in oklab, var(--ui-bg), transparent 10%);
-  backdrop-filter: blur(6px);
-  z-index: 10;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--g-border);
+  transition: border-color 0.4s;
 }
 
-.topbar h1 {
+.summary {
+  font-family: var(--font-kaiti);
   font-size: 18px;
-  margin: 0;
+  color: var(--g-text-muted);
+  transition: color 0.4s;
 }
 
-.nav {
+.actions {
   display: flex;
-  gap: 10px;
-  margin-left: auto;
-  margin-right: 8px;
+  gap: 8px;
 }
 
-.nav a {
-  text-decoration: none;
-  color: inherit;
-  opacity: 0.9;
-}
-
-.btn {
-  border: 1px solid var(--ui-border);
-  padding: 6px 10px;
-  border-radius: 6px;
-  background: var(--ui-bg-elevated);
-  color: var(--ui-text);
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--g-border);
+  background: var(--g-surface);
+  color: var(--g-text);
+  font-size: 13px;
   cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.15s;
 }
 
-.btn:disabled {
+.pill:hover:not(:disabled) {
+  border-color: var(--g-accent);
+  color: var(--g-accent);
+}
+
+.pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.pill:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-main {
-  flex: 1;
-  padding: 16px;
-  padding-right: 60px;
-  /* 为时间轴定位条留出空间 */
+.refresh-icon.spinning {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .gallery-content {
@@ -172,7 +373,35 @@ main {
 }
 
 .error {
-  color: #c00;
-  margin-bottom: 12px;
+  max-width: 1400px;
+  margin: 12px auto;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, #e5484d, transparent 55%);
+  background: color-mix(in oklab, #e5484d, transparent 90%);
+  color: #c2383d;
+  font-size: 14px;
+}
+
+:global(.dark .gallery-page .error) {
+  color: #ff9a9d;
+}
+
+.empty {
+  max-width: 1400px;
+  margin: 96px auto;
+  text-align: center;
+}
+
+.empty-title {
+  font-family: var(--font-kaiti);
+  font-size: 28px;
+  color: var(--g-accent);
+}
+
+.empty-hint {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--g-text-muted);
 }
 </style>

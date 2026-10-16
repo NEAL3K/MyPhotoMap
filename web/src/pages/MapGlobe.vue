@@ -1,11 +1,11 @@
 ﻿<template>
   <div class="page">
-    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" />
+    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹"
+      :theme-toggle-disabled="isMapAnimating" />
     <main class="main">
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
       <div ref="mapEl" class="map"></div>
     </main>
-    <DayNightToggle small :disabled="isMapAnimating" />
   </div>
 </template>
 
@@ -17,7 +17,6 @@ import { useMapCommon } from '../composables/useMapCommon'
 import { photosToMarkers, type ClusterPoint, type PhotoMarker } from '../utils/clustering'
 import MapCluster from '../components/MapCluster.vue'
 import PageTopBar from '../components/PageTopBar.vue'
-import DayNightToggle from '../components/DayNightToggle.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
