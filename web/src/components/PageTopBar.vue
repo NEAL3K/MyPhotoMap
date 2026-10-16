@@ -8,7 +8,6 @@
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
-      <ThemeToggleButton :disabled="themeToggleDisabled" />
       <button class="btn btn-scan" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showScanModal = true">
         扫描
       </button>
@@ -35,7 +34,6 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import ScanModal from './ScanModal.vue'
 import ResetModal from './ResetModal.vue'
-import ThemeToggleButton from './ThemeToggleButton.vue'
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
@@ -43,8 +41,8 @@ type Lang = 'zh' | 'en'
 // showLang：是否显示语言切换按钮（画廊等页面不需要）
 // variant：overlay 为覆盖在地图上的默认样式；page 为普通页面使用的毛玻璃顶栏
 const props = withDefaults(
-  defineProps<{ title: string; mapTheme: MapTheme; lang: Lang; showLang?: boolean; variant?: 'overlay' | 'page'; themeToggleDisabled?: boolean }>(),
-  { showLang: true, variant: 'overlay', themeToggleDisabled: false },
+  defineProps<{ title: string; mapTheme: MapTheme; lang: Lang; showLang?: boolean; variant?: 'overlay' | 'page' }>(),
+  { showLang: true, variant: 'overlay' },
 )
 const emit = defineEmits<{
   (e: 'scan-complete'): void

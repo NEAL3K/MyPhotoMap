@@ -12,6 +12,9 @@ export function useMapCommon() {
   const mapTheme = ref<MapTheme>(colorMode.value.value === 'dark' ? 'night' : 'day')
   const lang = ref<Language>('zh')
 
+  // 在创建时即监听日夜模式，保证 mapTheme 始终与 colorMode 同步
+  watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })
+
 
   const applyStyle = (m: mapboxgl.Map) => {
     // console.log('applyStyle', mapTheme.value)
@@ -96,7 +99,6 @@ export function useMapCommon() {
   const setupMapWatchers = (mGetter: () => mapboxgl.Map | null) => {
     watch(mapTheme, () => { const m = mGetter(); if (m) applyStyle(m) })
     watch(lang, () => { const m = mGetter(); if (m) applyLanguage(m) })
-    watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })
   }
 
   // 创建 Mapbox 地图的统一函数

@@ -4,6 +4,17 @@
       <div v-if="open" id="settings-panel" class="panel" role="dialog" aria-label="设置">
         <h2 class="heading">设置</h2>
         <div class="row">
+          <span class="row-label">外观</span>
+          <div class="seg" role="radiogroup" aria-label="日夜模式">
+            <button v-for="opt in modeOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
+              :class="{ active: colorMode === opt.value }" :aria-checked="colorMode === opt.value"
+              :disabled="locked" @click="onModeClick(opt.value, $event)">
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <p class="desc">所有页面统一使用，自动记住</p>
+        <div class="row row-next">
           <span class="row-label">动效</span>
           <div class="seg" role="radiogroup" aria-label="动效等级">
             <button v-for="opt in options" :key="opt.value" type="button" class="seg-btn" role="radio"
@@ -44,10 +55,12 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMotion, type MotionLevel } from '../composables/motion'
+import { useColorMode } from '../composables/colorMode'
 import { useNightSky, type NightSky } from '../composables/nightSky'
 
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
+const { value: colorMode, locked, setMode } = useColorMode()
 const route = useRoute()
 const open = ref(false)
 const rootEl = ref<HTMLElement | null>(null)
@@ -56,6 +69,17 @@ const options: { value: MotionLevel; label: string }[] = [
   { value: 'high', label: '高' },
   { value: 'low', label: '低' },
 ]
+
+const modeOptions: { value: 'light' | 'dark'; label: string }[] = [
+  { value: 'light', label: '日间' },
+  { value: 'dark', label: '夜间' },
+]
+
+// 以被点击按钮的中心作为圆形揭示动画的起点
+function onModeClick(value: 'light' | 'dark', e: MouseEvent) {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  setMode(value, { origin: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })
+}
 
 const skyDescs: Record<NightSky, string> = {
   nebula: '星云：深空与淡星云',
@@ -210,6 +234,11 @@ onBeforeUnmount(() => {
 
 .seg-btn:hover {
   color: var(--ui-text-highlighted);
+}
+
+.seg-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .seg-btn.active {

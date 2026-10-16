@@ -3,7 +3,25 @@ import { useMotion } from './motion'
 
 type Mode = 'light' | 'dark'
 
-const mode = ref<Mode>('light')
+const STORAGE_KEY = 'color-mode'
+
+// 读取初始模式：本地存储 > 默认日间
+function readInitial(): Mode {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved === 'light' || saved === 'dark') return saved
+  } catch { /* 本地存储不可用时忽略 */ }
+  return 'light'
+}
+
+// 模块级状态，所有调用方共享
+const mode = ref<Mode>(readInitial())
+
+// 主题切换是否被临时禁用（如地图动画期间），所有调用方共享
+const locked = ref(false)
+function setLocked(v: boolean) {
+  locked.value = v
+}
 
 function apply(modeVal: Mode) {
   const root = document.documentElement
@@ -39,6 +57,7 @@ export function setMode(next: Mode, opts: SetModeOptions = {}) {
   const update = () => {
     mode.value = next
     apply(next)
+    try { localStorage.setItem(STORAGE_KEY, next) } catch { /* 忽略 */ }
   }
 
   root.classList.add(SWITCHING_CLASS)
@@ -67,9 +86,16 @@ export function setMode(next: Mode, opts: SetModeOptions = {}) {
   transition.finished.finally(endSwitching)
 }
 
+// 模块加载时立即应用，避免首屏闪烁
+apply(mode.value)
+
+// 应用启动时调用，保证页面挂载前 <html> 的 dark 类已就绪
+export function initColorMode() {
+  apply(mode.value)
+}
+
 export function useColorMode() {
   onMounted(() => {
-    // 不读取本地存储或系统偏好，由调用方（如 ThemeToggleButton）决定初始模式
     apply(mode.value)
   })
   // 兼容外部直接写 value 的用法：类名与状态不一致时同步（瞬时）
@@ -78,6 +104,8 @@ export function useColorMode() {
   })
   return {
     value: mode,
+    locked,
+    setLocked,
     setMode,
     toggle: (origin?: { x: number; y: number }) => setMode(mode.value === 'dark' ? 'light' : 'dark', { origin }),
   }

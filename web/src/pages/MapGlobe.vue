@@ -1,7 +1,6 @@
 ﻿<template>
   <div class="page">
-    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹"
-      :theme-toggle-disabled="isMapAnimating" />
+    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" />
     <main class="main">
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
       <div ref="mapEl" class="map"></div>
@@ -26,8 +25,6 @@ const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 let markersData: PhotoMarker[] = []
 const { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers, createMapboxMap } = useMapCommon()
 
-// 地图动画状态标志
-const isMapAnimating = ref(false)
 // 聚合和标记点管理函数（提取到外部作用域以便复用）
 const clearMounted = () => {
   for (const m of domMounted) {
@@ -88,10 +85,10 @@ const updateMarkers = (clustered: (ClusterPoint & { properties: any })[], zoom: 
 
       const bounds = new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat])
 
-      isMapAnimating.value = true
+      colorMode.setLocked(true)
 
       map!.once('moveend', () => {
-        isMapAnimating.value = false
+        colorMode.setLocked(false)
         if (map) applyStyle(map)
       })
 
@@ -235,6 +232,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  colorMode.setLocked(false)
   for (const m of domMounted) {
     try { m.marker.remove() } catch {}
     try { m.app.unmount() } catch {}
