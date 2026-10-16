@@ -49,3 +49,4 @@ node_modules
 
 # scripts
 /Scripts
+start-dev.bat
