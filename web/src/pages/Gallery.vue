@@ -3,6 +3,9 @@
     <PageTopBar title="时光画廊" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page"
       @scan-complete="refresh" />
 
+    <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
+    <div class="sky-band-stars" aria-hidden="true"></div>
+
     <main>
       <!-- 工具栏：左侧摘要，右侧排序与刷新 -->
       <div class="toolbar">
@@ -197,6 +200,73 @@ onMounted(() => {
     radial-gradient(ellipse at 15% 10%, rgba(48, 62, 140, 0.22), transparent 60%),
     radial-gradient(ellipse at 85% 90%, rgba(90, 50, 130, 0.14), transparent 55%),
     radial-gradient(ellipse at 50% 50%, rgba(240, 230, 140, 0.03), transparent 60%);
+}
+
+/* ===== 夜空背景「银河」（html[data-night-sky='milkyway']）：仅夜间可见，替换星云 ===== */
+/* 可调参数：角度、带宽、亮度都在这里（变量继承给 ::after 与 .sky-band-stars） */
+:global(html[data-night-sky='milkyway'] .gallery-page) {
+  --mw-angle: 158deg;      /* 光带法线方向角：光带从左下(0,85%)斜向右上(100%,15%) */
+  --mw-spread: 18%;        /* 光带半宽（沿法线方向，占渐变线长度） */
+  --mw-core: 0.08;         /* 光带中心亮度（alpha） */
+  --mw-core2: 0.04;        /* 更窄内核额外亮度（alpha） */
+  --mw-inner: 5%;          /* 内核半宽 */
+}
+
+:global(html[data-night-sky='milkyway'] .gallery-page::after) {
+  background:
+    /* 抗色带噪点（约 4%，160px 平铺） */
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='.04'/></svg>") 0 0 / 160px 160px,
+    /* 暗角 */
+    radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.45) 100%),
+    /* 沿光带的椭圆光斑（≤ .06），银心处略带暖色 */
+    radial-gradient(ellipse 26% 11% at 20% 71%, rgba(170, 185, 235, 0.04), transparent),
+    radial-gradient(ellipse 22% 9% at 40% 57%, rgba(190, 200, 245, 0.05), transparent),
+    radial-gradient(ellipse 20% 10% at 56% 46%, rgba(255, 224, 170, 0.06), transparent),
+    radial-gradient(ellipse 24% 9% at 76% 31%, rgba(175, 190, 240, 0.045), transparent),
+    radial-gradient(ellipse 16% 7% at 92% 21%, rgba(170, 180, 230, 0.03), transparent),
+    /* 更窄更亮的内核 */
+    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-inner)), rgba(190, 200, 240, var(--mw-core2)) 50%, transparent calc(50% + var(--mw-inner))),
+    /* 光带主体 */
+    linear-gradient(var(--mw-angle),
+      transparent calc(50% - var(--mw-spread)),
+      rgba(170, 180, 230, calc(var(--mw-core) * 0.45)) calc(50% - var(--mw-spread) * 0.5),
+      rgba(170, 180, 230, var(--mw-core)) 50%,
+      rgba(170, 180, 230, calc(var(--mw-core) * 0.45)) calc(50% + var(--mw-spread) * 0.5),
+      transparent calc(50% + var(--mw-spread)));
+}
+
+/* 沿光带更密的星点 + 暗尘带：蒙版限定在光带内，位于内容之下、星点层之上 */
+.sky-band-stars {
+  display: none;
+}
+
+:global(html[data-night-sky='milkyway'] .gallery-page .sky-band-stars) {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: var(--g-stars-opacity);
+  background-image:
+    radial-gradient(1px 1px at 14% 22%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 63% 41%, rgba(210, 220, 255, 0.5), transparent),
+    radial-gradient(1.2px 1.2px at 37% 77%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(1px 1px at 81% 63%, rgba(255, 235, 200, 0.45), transparent),
+    radial-gradient(1px 1px at 49% 9%, rgba(255, 255, 255, 0.4), transparent),
+    radial-gradient(1px 1px at 92% 90%, rgba(200, 215, 255, 0.45), transparent),
+    radial-gradient(1px 1px at 25% 52%, rgba(255, 255, 255, 0.35), transparent),
+    /* 暗尘带：偏离中心线的两条细长条 */
+    linear-gradient(var(--mw-angle), transparent 45%, rgba(0, 0, 0, 0.22) 46%, transparent 47.4%),
+    linear-gradient(var(--mw-angle), transparent 53.5%, rgba(0, 0, 0, 0.18) 54.5%, transparent 55.6%);
+  background-size: 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 100% 100%, 100% 100%;
+  -webkit-mask-image:
+    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-spread) * 1.1), #000 calc(50% - var(--mw-spread) * 0.3), #000 calc(50% + var(--mw-spread) * 0.3), transparent calc(50% + var(--mw-spread) * 1.1)),
+    radial-gradient(ellipse at 50% 50%, #000 35%, transparent 80%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-spread) * 1.1), #000 calc(50% - var(--mw-spread) * 0.3), #000 calc(50% + var(--mw-spread) * 0.3), transparent calc(50% + var(--mw-spread) * 1.1)),
+    radial-gradient(ellipse at 50% 50%, #000 35%, transparent 80%);
+  mask-composite: intersect;
 }
 
 /* 纯 CSS 星点（仅夜间可见），固定在视口中 */

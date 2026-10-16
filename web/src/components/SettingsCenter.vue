@@ -14,6 +14,17 @@
           </div>
         </div>
         <p class="desc">{{ level === 'high' ? '高：完整动画与过渡' : '低：减少动画，更省性能' }}</p>
+        <div class="row row-next">
+          <span class="row-label">夜空</span>
+          <div class="seg" role="radiogroup" aria-label="夜空背景">
+            <button v-for="opt in skyOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
+              :class="{ active: sky === opt.value }" :aria-checked="sky === opt.value" @click="setSky(opt.value)">
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <p class="desc">{{ skyDesc }}</p>
+        <p class="note">画廊夜间生效</p>
       </div>
     </Transition>
 
@@ -33,8 +44,10 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMotion, type MotionLevel } from '../composables/motion'
+import { useNightSky, type NightSky } from '../composables/nightSky'
 
 const { level, setLevel } = useMotion()
+const { sky, setSky } = useNightSky()
 const route = useRoute()
 const open = ref(false)
 const rootEl = ref<HTMLElement | null>(null)
@@ -42,6 +55,17 @@ const rootEl = ref<HTMLElement | null>(null)
 const options: { value: MotionLevel; label: string }[] = [
   { value: 'high', label: '高' },
   { value: 'low', label: '低' },
+]
+
+const skyDescs: Record<NightSky, string> = {
+  nebula: '星云：深空与淡星云',
+  milkyway: '银河：斜贯画面的淡银河光带',
+}
+const skyDesc = computed(() => skyDescs[sky.value])
+
+const skyOptions: { value: NightSky; label: string }[] = [
+  { value: 'nebula', label: '星云' },
+  { value: 'milkyway', label: '银河' },
 ]
 
 // 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
@@ -145,6 +169,18 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.row-next {
+  margin-top: 14px;
+}
+
+.note {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ui-text-dimmed, var(--ui-text-muted));
+  opacity: 0.8;
 }
 
 .row-label {
