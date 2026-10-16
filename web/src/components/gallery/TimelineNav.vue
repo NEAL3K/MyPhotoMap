@@ -113,7 +113,6 @@ const CTRL_ZOOM = 1.2         // Ctrl+滚轮每格缩放倍数
 const HANDLE_HIT = 10         // 窗口端点手柄命中半径
 const DRAG_THRESHOLD = 3
 const TABLE_K = 512           // 弧长表采样数
-const TOP_OFFSET = 120        // 视口顶部判定"当前日期"的阈值
 const ARC_T = (ARC_ANGLE_DEG * Math.PI) / 180
 
 // ---------- 数据 ----------
@@ -170,6 +169,7 @@ const expanded = ref(false)         // 展开目标
 const dragging = ref(false)
 const m = shallowRef<Model | null>(null)
 const currentIdx = ref(0)
+const curPos = ref(0)               // 当前位置（连续日坐标，0..N）
 
 const hoverArc = ref<'outer' | 'inner' | null>(null)
 const hoverF = ref(0)
@@ -365,7 +365,7 @@ function centerWindow(c: number, size: number, opt: { animate?: boolean; manual?
 function followCurrent() {
     if (N.value === 0 || dragging.value) return
     const size = weT - wsT
-    const c = currentIdx.value + 0.5
+    const c = curPos.value
     if (!expanded.value) {
         centerWindow(c, size)
         return
@@ -379,7 +379,7 @@ function followCurrent() {
 /** 离开后：窗口恢复默认大小并居中到当前日 */
 function resetWindow() {
     suspendUntil = 0
-    centerWindow(currentIdx.value + 0.5, defaultWin)
+    centerWindow(curPos.value, defaultWin)
 }
 
 // ---------- 渲染帧 ----------
@@ -548,11 +548,11 @@ function buildModel(p: number, n: number): Model {
     }
 
     // 当前位置
-    const ci = Math.min(n - 1, Math.max(0, currentIdx.value))
-    const op = pointAt(tO, (ci + 0.5) / n)
+    const cp = Math.min(n, Math.max(0, curPos.value))
+    const op = pointAt(tO, cp / n)
     let innerDot: { x: number; y: number } | null = null
-    if (ci + 0.5 >= ws && ci + 0.5 <= we) {
-        const ip = pointAt(tI, (ci + 0.5 - ws) / size)
+    if (cp >= ws && cp <= we) {
+        const ip = pointAt(tI, (cp - ws) / size)
         innerDot = { x: ip.x, y: ip.y }
     }
 
@@ -589,7 +589,7 @@ watch(days, () => {
     hoverArc.value = null
     recomputeDefaultWin()
     if (N.value > 0) {
-        const c = Math.min(N.value, currentIdx.value + 0.5)
+        const c = Math.min(N.value, curPos.value)
         centerWindow(c, defaultWin)
     }
     requestFrame()
@@ -627,27 +627,22 @@ function findHeader(d: DayItem): HTMLElement | null {
     )
 }
 
-/** 当前视口顶部对应的日：最后一个顶部位于阈值之上的标题 */
+/** 由滚动位置更新当前位置（连续日坐标 + 所在日） */
 function updateCurrent() {
-    const list = days.value
-    if (list.length === 0) return
-    let cur = 0
-    let lastEl: HTMLElement | null = null
-    for (let i = 0; i < list.length; i++) {
-        const el = findHeader(list[i])
-        if (!el) continue
-        // 折叠后多天共用同一个月/年标题：只取第一天
-        if (el === lastEl) continue
-        lastEl = el
-        if (el.getBoundingClientRect().top <= TOP_OFFSET) cur = i
-        else break
+    const n = N.value
+    if (n === 0) return
+    const p = scrollToPos(window.scrollY)
+    if (p !== curPos.value) {
+        curPos.value = p
+        requestFrame()
     }
+    const cur = Math.min(n - 1, Math.floor(p))
     if (cur !== currentIdx.value) currentIdx.value = cur
 }
 
 // ---------- 跳转 ----------
 // 瞬时跳转 + 落点修正：页面很长且分组懒加载会改变高度，落点后标题可能漂移，
-// 所以每帧重新读取目标标题的实时位置，直到连续两帧到位（或超时）。
+// 所以每帧重新读取目标的实时位置，直到连续两帧到位（或超时）。
 let jumpRaf = 0
 
 function cancelJump() {
@@ -667,32 +662,128 @@ function headerTop(el: HTMLElement, margin: number) {
     return window.scrollY + el.getBoundingClientRect().top - margin
 }
 
-/** 立即定位到某天标题（拖拽擦洗用） */
-function jumpNow(idx: number) {
-    const d = days.value[idx]
-    const el = d && findHeader(d)
-    if (!el) return
-    const margin = parseFloat(getComputedStyle(el).scrollMarginTop) || 0
-    instantScrollTo(headerTop(el, margin))
+const marginCache = new WeakMap<HTMLElement, number>()
+
+function marginOf(el: HTMLElement) {
+    let m = marginCache.get(el)
+    if (m === undefined) {
+        m = parseFloat(getComputedStyle(el).scrollMarginTop) || 0
+        marginCache.set(el, m)
+    }
+    return m
 }
 
-/** 瞬时跳转到某天标题，然后修正落点 */
+function maxScroll() {
+    return Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+}
+
+// ---------- 连续日坐标 ↔ 滚动位置 ----------
+// 判定线：平时在页眉处（标题的 scroll-margin），某天标题越过判定线即进入该天。
+// 页面末尾的标题滚不到页眉，所以在最后 rampLen 的滚动距离里让判定线从页眉逐渐移到视口底部，
+// 滚到底时判定线正好到达页面底部，位置 = N（最后一天结束）。
+// 以下用"虚拟滚动值" R 表示判定线：R = 判定线所在处的标题对应的滚动目标。
+
+interface Ramp { M: number; st: number; L: number }
+
+function getRamp(margin: number): Ramp {
+    const M = maxScroll()
+    const L = Math.max(0, window.innerHeight - margin)
+    return { M, st: Math.max(0, M - L), L }
+}
+
+function toVirtual(s: number, r: Ramp) {
+    if (r.M <= r.st) return s
+    return s + r.L * Math.min(1, Math.max(0, (s - r.st) / (r.M - r.st)))
+}
+
+function fromVirtual(v: number, r: Ramp) {
+    if (v <= r.st || r.M <= r.st) return Math.min(r.M, Math.max(0, v))
+    const k = r.L / (r.M - r.st)
+    return Math.min(r.M, (v + k * r.st) / (1 + k))
+}
+
+/**
+ * 连续日坐标 → 滚动位置。
+ * 折叠后多天共用同一标题，所以按"标题段"插值：段 [a, b) 共用标题 a，
+ * 段内位置在标题 a 与下一段标题之间线性分布；第一段从页面顶部算起，最后一段延伸到页面底部。
+ */
+function posToScroll(p: number): number | null {
+    const list = days.value
+    const n = list.length
+    if (n === 0) return null
+    p = Math.min(n, Math.max(0, p))
+    const i = Math.min(n - 1, Math.floor(p))
+    const el = findHeader(list[i])
+    if (!el) return null
+    let a = i
+    while (a > 0 && findHeader(list[a - 1]) === el) a--
+    let b = i + 1
+    while (b < n && findHeader(list[b]) === el) b++
+    const r = getRamp(marginOf(el))
+    const end = r.M + r.L
+    const ta = a === 0 ? 0 : headerTop(el, marginOf(el))
+    const elB = b < n ? findHeader(list[b]) : null
+    const tb = elB ? headerTop(elB, marginOf(elB)) : Math.max(ta, end)
+    return fromVirtual(ta + ((p - a) / (b - a)) * (tb - ta), r)
+}
+
+/** 滚动位置 → 连续日坐标（posToScroll 的逆） */
+function scrollToPos(y: number): number {
+    const list = days.value
+    const n = list.length
+    let prevStart = -1
+    let prevTop = 0
+    let lastEl: HTMLElement | null = null
+    let v = 0
+    let r: Ramp | null = null
+    for (let i = 0; i < n; i++) {
+        const el = findHeader(list[i])
+        if (!el || el === lastEl) continue
+        lastEl = el
+        if (!r) {
+            r = getRamp(marginOf(el))
+            v = toVirtual(y, r)
+        }
+        const t = i === 0 ? 0 : headerTop(el, marginOf(el))
+        if (prevStart < 0) {
+            if (v <= t) return i
+        } else if (v < t) {
+            return prevStart + ((v - prevTop) / (t - prevTop)) * (i - prevStart)
+        }
+        prevStart = i
+        prevTop = t
+    }
+    if (!r || prevStart < 0) return 0
+    const end = r.M + r.L
+    if (end <= prevTop) return n
+    return prevStart + Math.min(1, (v - prevTop) / (end - prevTop)) * (n - prevStart)
+}
+
+/** 立即定位到某天（拖拽擦洗用） */
+function jumpNow(idx: number) {
+    const ty = posToScroll(idx)
+    if (ty !== null) instantScrollTo(ty)
+}
+
+/** 瞬时跳转到某天，然后修正落点 */
 function startJump(idx: number) {
+    settleTo(() => posToScroll(idx))
+}
+
+/** 瞬时滚到 target()，之后每帧重新求值修正落点 */
+function settleTo(target: () => number | null) {
     cancelJump()
-    const d = days.value[idx]
-    const first = d && findHeader(d)
-    if (!d || !first) return
+    const first = target()
+    if (first === null) return
     beginJump()
-    const margin = parseFloat(getComputedStyle(first).scrollMarginTop) || 0
-    instantScrollTo(headerTop(first, margin))
+    instantScrollTo(first)
     let settleStart = 0
     let okFrames = 0
 
     const step = (now: number) => {
         jumpRaf = 0
-        const el = findHeader(d)
-        if (!el) { endJump(); return }
-        const ty = headerTop(el, margin)
+        const ty = target()
+        if (ty === null) { endJump(); return }
         if (!settleStart) settleStart = now
         if (Math.abs(ty - window.scrollY) <= 1.5) okFrames++
         else {
@@ -778,12 +869,34 @@ function setHover(loc: Loc) {
 type DragMode = 'pan' | 'follow' | 'handle' | 'scrub'
 let dragMode: DragMode = 'follow'
 let handleSide: 'start' | 'end' = 'start'
-let grabOff = 0
 let pressX = 0
 let pressY = 0
 let moved = false
 let scrubRaf = 0
 let pendingIdx = -1
+// 外弧拖拽带动页面：按下处的外弧日坐标、拖拽开始时页面的日坐标（-1 = 未开始）、待滚到的日坐标
+let pressPos = 0
+let pageFrom = -1
+let pendingPos = 0
+
+/**
+ * 以页面位置为准移动窗口：窗口居中于 p，在两端被夹住。
+ * 所以靠近两端时当前位置在窗口内滑向端点，页面与窗口同时触顶/触底。
+ */
+function windowAtPage(p: number) {
+    centerWindow(p, weT - wsT, { manual: true })
+}
+
+/** 外弧拖拽：页面滚到连续日坐标 p（每帧最多一次） */
+function schedulePageScroll(p: number) {
+    pendingPos = Math.min(N.value, Math.max(0, p))
+    if (scrubRaf) return
+    scrubRaf = requestAnimationFrame(() => {
+        scrubRaf = 0
+        const y = posToScroll(pendingPos)
+        if (y !== null) instantScrollTo(y)
+    })
+}
 
 function onEnter() {
     expanded.value = true
@@ -813,13 +926,15 @@ function onPointerDown(e: PointerEvent) {
     pressX = e.clientX
     pressY = e.clientY
     moved = false
+    pageFrom = -1
+    pressPos = outerPos(loc.f)
     if (loc.arc === 'inner') {
         dragMode = 'scrub'
     } else {
         const hs = handleAt(px, py)
         const pos = outerPos(loc.f)
         if (hs) { dragMode = 'handle'; handleSide = hs }
-        else if (pos >= wsT && pos <= weT) { dragMode = 'pan'; grabOff = pos - (wsT + weT) / 2 }
+        else if (pos >= wsT && pos <= weT) dragMode = 'pan'
         else dragMode = 'follow'
     }
     rootRef.value!.setPointerCapture(e.pointerId)
@@ -870,10 +985,20 @@ function onPointerMove(e: PointerEvent) {
         } else {
             const pos = outerPos(loc.f)
             const n = N.value
+            if ((dragMode === 'pan' || dragMode === 'follow') && pageFrom < 0) {
+                cancelJump()
+                beginJump()
+                pageFrom = scrollToPos(window.scrollY)
+            }
             if (dragMode === 'pan') {
-                centerWindow(pos - grabOff, weT - wsT, { manual: true })
+                // 拖高亮段：页面随指针相对移动（起拖不跳），窗口跟随页面位置
+                const p = Math.min(n, Math.max(0, pageFrom + pos - pressPos))
+                windowAtPage(p)
+                schedulePageScroll(p)
             } else if (dragMode === 'follow') {
+                // 在高亮段外按下拖动：页面直接跟到指针处
                 centerWindow(pos, weT - wsT, { manual: true })
+                schedulePageScroll(pos)
             } else if (handleSide === 'start') {
                 const s = Math.min(Math.max(0, weT - n, pos), weT - minWin())
                 setWindow(s, weT, { manual: true, exact: true })
@@ -903,6 +1028,11 @@ function onPointerUp(e: PointerEvent) {
             endJump()
             startJump(pendingIdx)
         }
+    } else if (moved && pageFrom >= 0) {
+        // 外弧拖拽结束：停在当前连续位置，修正懒加载导致的漂移
+        if (scrubRaf) { cancelAnimationFrame(scrubRaf); scrubRaf = 0 }
+        const p = pendingPos
+        settleTo(() => posToScroll(p))
     } else if (!moved && dragMode !== 'handle') {
         // 点击外弧：窗口居中到该处，页面不滚动
         const loc = locate(px, py, 'outer')
@@ -923,11 +1053,26 @@ function onPointerCancel(e: PointerEvent) {
     const root = rootRef.value!
     if (root.hasPointerCapture(e.pointerId)) root.releasePointerCapture(e.pointerId)
     dragging.value = false
-    if (moved && dragMode === 'scrub') endJump()
+    if (scrubRaf) { cancelAnimationFrame(scrubRaf); scrubRaf = 0 }
+    if (moved && (dragMode === 'scrub' || pageFrom >= 0)) endJump()
     requestFrame()
 }
 
-/** 滚轮：平移窗口；Ctrl+滚轮（含触控板捏合）缩放窗口。须为非 passive 监听以便 preventDefault */
+// 滚轮带动页面：累计中的目标日坐标（-1 = 未在滚动），停止滚动后做落点修正
+let wheelPos = -1
+let wheelTimer: ReturnType<typeof setTimeout> | null = null
+const WHEEL_SETTLE_MS = 150
+
+function endWheel() {
+    if (wheelTimer) { clearTimeout(wheelTimer); wheelTimer = null }
+    if (wheelPos < 0) return
+    if (scrubRaf) { cancelAnimationFrame(scrubRaf); scrubRaf = 0 }
+    const p = wheelPos
+    wheelPos = -1
+    settleTo(() => posToScroll(p))
+}
+
+/** 滚轮：平移窗口并带动页面；Ctrl+滚轮（含触控板捏合）缩放窗口。须为非 passive 监听以便 preventDefault */
 function onWheel(e: WheelEvent) {
     if (N.value === 0) return
     e.preventDefault()
@@ -937,14 +1082,27 @@ function onWheel(e: WheelEvent) {
     const notches = Math.max(-4, Math.min(4, dy / 100))
     const size = weT - wsT
     if (e.ctrlKey) {
-        // 向下 = 窗口变大（范围更广）
-        const c = (wsT + weT) / 2
+        // 向下 = 窗口变大（范围更广）。以当前位置为锚点缩放，当前位置始终留在窗口内；
+        // 当前位置不在窗口内（点击外弧预览别处）时以窗口中心为锚点
         const ns = Math.min(N.value, Math.max(minWin(), size * Math.pow(CTRL_ZOOM, notches)))
-        centerWindow(c, ns, { manual: true })
+        const cur = wheelPos >= 0 ? wheelPos : curPos.value
+        const inWin = cur >= wsT && cur <= weT
+        const a = inWin ? cur : (wsT + weT) / 2
+        const f = inWin ? (a - wsT) / size : 0.5
+        setWindow(a - f * ns, a + (1 - f) * ns, { manual: true })
     } else {
-        // 向下 = 向显示顺序靠后平移
+        // 向下 = 向显示顺序靠后，页面移动窗口大小的一定比例，窗口跟随页面位置
         const d = notches * WHEEL_PAN * size
-        setWindow(wsT + d, weT + d, { manual: true })
+        if (wheelPos < 0) {
+            cancelJump()
+            beginJump()
+            wheelPos = scrollToPos(window.scrollY)
+        }
+        wheelPos = Math.min(N.value, Math.max(0, wheelPos + d))
+        windowAtPage(wheelPos)
+        schedulePageScroll(wheelPos)
+        if (wheelTimer) clearTimeout(wheelTimer)
+        wheelTimer = setTimeout(endWheel, WHEEL_SETTLE_MS)
     }
 }
 
@@ -985,7 +1143,7 @@ onMounted(() => {
     window.addEventListener('keydown', onUserInterrupt)
     window.addEventListener('pointerdown', onUserInterrupt, true)
     recomputeDefaultWin()
-    if (N.value > 0) centerWindow(currentIdx.value + 0.5, defaultWin)
+    if (N.value > 0) centerWindow(curPos.value, defaultWin)
     requestFrame()
     nextTick(updateCurrent)
 })
@@ -1012,6 +1170,7 @@ onBeforeUnmount(() => {
     cancelJump()
     if (frameRaf) cancelAnimationFrame(frameRaf)
     if (scrollRaf) cancelAnimationFrame(scrollRaf)
+    if (wheelTimer) clearTimeout(wheelTimer)
     if (scrubRaf) cancelAnimationFrame(scrubRaf)
 })
 </script>
