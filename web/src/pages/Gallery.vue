@@ -63,7 +63,8 @@
                     @toggle="toggleCollapse(`day-${dayGroup.fullDate}`)" />
 
                   <!-- 照片分组容器 -->
-                  <PhotoGroup :photos="dayGroup.photos" :collapsed="isCollapsed(`day-${dayGroup.fullDate}`)" />
+                  <PhotoGroup :photos="dayGroup.photos" :collapsed="isCollapsed(`day-${dayGroup.fullDate}`)"
+                    @open="viewerPhotoId = $event.id" />
                 </template>
               </template>
             </template>
@@ -74,6 +75,9 @@
 
     <!-- 右侧时间轴定位条 -->
     <TimelineNav :groups="groupedPhotos" />
+
+    <!-- 页内照片查看器 -->
+    <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" />
   </div>
 </template>
 
@@ -86,6 +90,7 @@ import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
+import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 
 const store = usePhotosStore()
 const photos = computed(() => store.items)
@@ -106,6 +111,12 @@ function toggleSortOrder() {
 
 // 将照片按日期分组
 const groupedPhotos = computed(() => groupPhotosByDate(photos.value, sortAscending.value))
+
+// 查看器按画廊当前的显示顺序前后切换
+const orderedPhotos = computed(() =>
+  groupedPhotos.value.flatMap((y) => y.months.flatMap((m) => m.days.flatMap((d) => d.photos)))
+)
+const viewerPhotoId = ref<string | null>(null)
 
 // 折叠状态管理
 const collapsedIds = ref(new Set<string>())

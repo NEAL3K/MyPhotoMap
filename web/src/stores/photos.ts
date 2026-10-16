@@ -20,10 +20,12 @@ export interface PhotoExif {
   LensMake?: string
   LensModel?: string
   ColorSpace?: string
-  ExposureTime?: number
+  // 入库时可能是字符串，如 "1/2500"
+  ExposureTime?: number | string
   FNumber?: number
   ISO?: number
-  FocalLength?: number
+  // 入库时可能是字符串，如 "31.0 mm"
+  FocalLength?: number | string
 }
 
 export interface Photo {
@@ -35,6 +37,10 @@ export interface Photo {
   dateTaken?: string
   originalUrl?: string
   thumbnailUrl?: string
+  // 原始文件的绝对路径（以 / 分隔）
+  storageKey?: string
+  // 原始文件大小（字节）
+  fileSize?: number
   latitude?: number | null
   longitude?: number | null
   country?: string | null

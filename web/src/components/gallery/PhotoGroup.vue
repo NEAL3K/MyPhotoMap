@@ -6,7 +6,7 @@
             <MasonryWall :items="photos" :ssr-columns="4" :column-width="250" :gap="12">
                 <template #default="{ item: p, index }">
                     <a class="card" :style="{ '--card-index': index }" :href="p.originalUrl" target="_blank"
-                        rel="noreferrer" :title="p.title">
+                        rel="noreferrer" :title="p.title" @click="onCardClick($event, p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
                         <div class="card-inner">
                             <div class="img-container"
@@ -54,6 +54,17 @@ const props = defineProps<{
     photos: Photo[]
     collapsed: boolean
 }>()
+
+const emit = defineEmits<{
+    (e: 'open', photo: Photo): void
+}>()
+
+// 普通左键点击在页内查看器中打开；Ctrl/Shift/中键等保留浏览器默认行为（新标签打开原图）
+function onCardClick(e: MouseEvent, p: Photo) {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    emit('open', p)
+}
 
 const containerRef = ref<HTMLElement | null>(null)
 const shouldRender = ref(false)

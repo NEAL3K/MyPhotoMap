@@ -1,0 +1,597 @@
+<template>
+    <Teleport to="body">
+        <Transition name="viewer">
+            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
+                :aria-label="photo.title || '照片查看'">
+                <!-- 背景：当前照片缩略图放大模糊 -->
+                <div class="viewer-bg" :style="{ backgroundImage: photo.thumbnailUrl ? `url(&quot;${photo.thumbnailUrl}&quot;)` : undefined }"></div>
+
+                <div class="main-view">
+                    <div class="stage" @click.self="close">
+                        <div class="stage-inner">
+                            <!-- 先显示缩略图占位，原图加载完成后淡入覆盖 -->
+                            <div class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
+                                <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" />
+                                <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
+                                    :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''"
+                                    @load="originalLoaded = true" @error="originalFailed = true" />
+                            </div>
+                        </div>
+
+                        <div v-if="!originalLoaded && !originalFailed" class="status">原图加载中…</div>
+                        <div v-else-if="originalFailed" class="status">原图无法显示，当前为缩略图</div>
+                    </div>
+
+                    <button v-if="hasPrev" class="nav-btn nav-prev" title="上一张（←）" @click="go(-1)">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M15 6l-6 6 6 6" />
+                        </svg>
+                    </button>
+                    <button v-if="hasNext" class="nav-btn nav-next" title="下一张（→）" @click="go(1)">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M9 6l6 6-6 6" />
+                        </svg>
+                    </button>
+
+                    <div class="top-actions">
+                        <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
+                        <button class="icon-btn" :class="{ active: infoOpen }" title="照片信息" @click="infoOpen = !infoOpen">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9" />
+                                <path d="M12 11v6M12 7.5v.01" />
+                            </svg>
+                        </button>
+                        <button class="icon-btn" title="关闭（Esc）" @click="close">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M6 6l12 12M18 6L6 18" />
+                            </svg>
+                        </button>
+                    </div>
+
+                    <!-- 底部胶片条 -->
+                    <div ref="filmstripRef" class="filmstrip">
+                        <button v-for="(p, i) in photos" :key="p.id" class="film-thumb" :class="{ active: i === index }"
+                            :data-active="i === index || undefined" :title="p.title" @click="select(p.id)">
+                            <img :src="p.thumbnailUrl" alt="" loading="lazy" />
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 右侧信息栏 -->
+                <aside v-if="infoOpen" class="sidebar">
+                    <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
+
+                    <section class="info-group">
+                        <h3 class="group-title">基本信息</h3>
+                        <template v-for="row in basicRows" :key="row.label">
+                            <div class="info-row">
+                                <span class="info-label">{{ row.label }}</span>
+                                <span class="info-value">{{ row.value }}</span>
+                            </div>
+                        </template>
+                    </section>
+
+                    <section v-if="shootingRows.length" class="info-group">
+                        <h3 class="group-title">拍摄参数</h3>
+                        <template v-for="row in shootingRows" :key="row.label">
+                            <div class="info-row">
+                                <span class="info-label">{{ row.label }}</span>
+                                <span class="info-value">{{ row.value }}</span>
+                            </div>
+                        </template>
+                    </section>
+                </aside>
+            </div>
+        </Transition>
+    </Teleport>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import type { Photo } from '../../stores/photos'
+import { useMotion } from '../../composables/motion'
+
+const props = defineProps<{
+    // 查看器内切换的照片顺序（与画廊当前排序一致）
+    photos: Photo[]
+    // 当前查看的照片 id，为 null 时关闭
+    photoId: string | null
+}>()
+
+const emit = defineEmits<{
+    (e: 'update:photoId', id: string | null): void
+}>()
+
+const { isLow } = useMotion()
+
+const index = computed(() => (props.photoId ? props.photos.findIndex((p) => p.id === props.photoId) : -1))
+const photo = computed<Photo | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
+const hasPrev = computed(() => index.value > 0)
+const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
+
+// 宽屏默认展开信息栏，窄屏默认收起
+const infoOpen = ref(window.innerWidth >= 900)
+
+function select(id: string) {
+    emit('update:photoId', id)
+}
+
+function go(delta: number) {
+    const target = props.photos[index.value + delta]
+    if (target) select(target.id)
+}
+
+function close() {
+    emit('update:photoId', null)
+}
+
+// ---- 原图加载状态 ----
+const originalLoaded = ref(false)
+const originalFailed = ref(false)
+
+watch(() => photo.value?.id, () => {
+    originalLoaded.value = false
+    originalFailed.value = false
+})
+
+// 按照片比例确定画框，缩略图与原图叠放在同一画框内，切换时不跳动
+const frameStyle = computed(() => {
+    const p = photo.value
+    const ratio = p?.aspectRatio || (p?.width && p?.height ? p.width / p.height : undefined)
+    return ratio ? { '--ratio': String(ratio) } : undefined
+})
+
+// ---- 胶片条：当前项保持居中 ----
+const filmstripRef = ref<HTMLElement | null>(null)
+
+watch(index, async (i) => {
+    if (i < 0) return
+    await nextTick()
+    const el = filmstripRef.value?.querySelector<HTMLElement>('[data-active]')
+    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: isLow.value ? 'auto' : 'smooth' })
+}, { immediate: true })
+
+// ---- 打开时锁定页面滚动 ----
+watch(() => photo.value !== null, (open) => {
+    document.documentElement.style.overflow = open ? 'hidden' : ''
+}, { immediate: true })
+
+// 查看的照片因刷新等原因不存在时自动关闭
+watch(index, (i) => {
+    if (props.photoId && i < 0) close()
+})
+
+// ---- 键盘操作 ----
+function onKeydown(e: KeyboardEvent) {
+    if (!photo.value) return
+    if (e.key === 'Escape') close()
+    else if (e.key === 'ArrowLeft') go(-1)
+    else if (e.key === 'ArrowRight') go(1)
+    else return
+    e.preventDefault()
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => {
+    window.removeEventListener('keydown', onKeydown)
+    document.documentElement.style.overflow = ''
+})
+
+// ---- 信息栏内容 ----
+type InfoRow = { label: string; value: string }
+
+const fileName = computed(() => {
+    const key = photo.value?.storageKey
+    return key ? key.split('/').pop() || key : photo.value?.title || ''
+})
+
+function formatBytes(bytes?: number) {
+    if (!bytes) return ''
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+// 有拍摄时区（如 "+08:00"）时按照片当地时间显示，否则按本机时区显示
+function formatDateTime(d?: string, offset?: string) {
+    if (!d) return ''
+    const date = new Date(d)
+    if (isNaN(date.getTime())) return d
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const m = offset?.match(/^([+-])(\d{2}):?(\d{2})$/)
+    if (m) {
+        const minutes = (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
+        const t = new Date(date.getTime() + minutes * 60_000)
+        return `${t.getUTCFullYear()}/${pad(t.getUTCMonth() + 1)}/${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`
+    }
+    return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+// 十进制度数转为度分秒，如 31°28'26.61"N
+function toDms(value: number, pos: string, neg: string) {
+    const abs = Math.abs(value)
+    const deg = Math.floor(abs)
+    const minFloat = (abs - deg) * 60
+    const min = Math.floor(minFloat)
+    const sec = (minFloat - min) * 60
+    return `${deg}°${min}'${sec.toFixed(2)}"${value >= 0 ? pos : neg}`
+}
+
+function formatShutter(v?: number | string) {
+    if (v == null || v === '') return ''
+    if (typeof v === 'string') return v
+    return v >= 1 ? `${v}s` : `1/${Math.round(1 / v)}`
+}
+
+function formatFocal(v?: number | string) {
+    if (v == null || v === '') return ''
+    return typeof v === 'number' ? `${v} mm` : v
+}
+
+function compactRows(rows: Array<[string, string | number | undefined | null]>): InfoRow[] {
+    return rows
+        .filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([label, v]) => ({ label, value: String(v) }))
+}
+
+const basicRows = computed<InfoRow[]>(() => {
+    const p = photo.value
+    if (!p) return []
+    const exif = p.exif || {}
+    const w = p.width || exif.ImageWidth
+    const h = p.height || exif.ImageHeight
+    const offset = exif.OffsetTimeOriginal || exif.OffsetTime
+    const lat = p.latitude ?? exif.GPSLatitude
+    const lng = p.longitude ?? exif.GPSLongitude
+    return compactRows([
+        ['文件名', fileName.value],
+        ['文件大小', formatBytes(p.fileSize)],
+        ['分辨率', w && h ? `${w} × ${h}` : ''],
+        ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
+        ['拍摄时间', formatDateTime(p.dateTaken, offset)],
+        ['时区', offset ? `UTC${offset}` : ''],
+        ['色彩空间', exif.ColorSpace],
+        ['国家', p.country],
+        ['城市', p.city],
+        ['地点', p.locationName],
+        ['坐标', lat != null && lng != null ? `${toDms(lat, 'N', 'S')} ${toDms(lng, 'E', 'W')}` : ''],
+    ])
+})
+
+const shootingRows = computed<InfoRow[]>(() => {
+    const exif = photo.value?.exif
+    if (!exif) return []
+    // 部分厂商的 Model 已包含品牌名，避免重复显示
+    const camera = exif.Model && exif.Make && !exif.Model.toLowerCase().startsWith(exif.Make.toLowerCase())
+        ? `${exif.Make} ${exif.Model}`
+        : exif.Model || exif.Make
+    return compactRows([
+        ['相机', camera],
+        ['镜头', exif.LensModel || exif.LensMake],
+        ['焦距', formatFocal(exif.FocalLength)],
+        ['光圈', exif.FNumber ? `f/${exif.FNumber}` : ''],
+        ['快门', formatShutter(exif.ExposureTime)],
+        ['ISO', exif.ISO],
+    ])
+})
+</script>
+
+<style scoped>
+.viewer {
+    --v-sidebar-w: 320px;
+    --v-film-h: 84px;
+    --v-text: #f2f2f2;
+    --v-text-muted: rgba(255, 255, 255, 0.55);
+    --v-panel: rgba(18, 18, 22, 0.72);
+    --v-border: rgba(255, 255, 255, 0.1);
+    --v-btn: rgba(255, 255, 255, 0.1);
+    --v-btn-hover: rgba(255, 255, 255, 0.2);
+
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    overflow: hidden;
+    background: #000;
+    color: var(--v-text);
+}
+
+.viewer-bg {
+    position: absolute;
+    inset: 0;
+    background-size: cover;
+    background-position: center;
+    filter: blur(48px) brightness(0.4) saturate(1.2);
+    transform: scale(1.15);
+    transition: background-image 0.4s ease;
+}
+
+/* ---- 左侧主视图 ---- */
+.main-view {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 56px 80px 16px;
+}
+
+/* 画框区域作为尺寸容器，画框按照片比例以 contain 方式适配 */
+.stage-inner {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    container-type: size;
+    pointer-events: none;
+}
+
+.frame {
+    position: relative;
+    /* 未知比例时铺满，图片自身 contain */
+    width: 100%;
+    height: 100%;
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
+    pointer-events: auto;
+}
+
+.frame.has-ratio {
+    width: min(100cqw, 100cqh * var(--ratio));
+    height: auto;
+    aspect-ratio: var(--ratio);
+}
+
+.img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    user-select: none;
+}
+
+.original-img {
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+
+.original-img.loaded {
+    opacity: 1;
+}
+
+.status {
+    position: absolute;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.5);
+    color: var(--v-text-muted);
+    font-size: 12px;
+    pointer-events: none;
+}
+
+.nav-btn,
+.icon-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 50%;
+    background: var(--v-btn);
+    color: var(--v-text);
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    transition: background 0.2s ease;
+}
+
+.nav-btn:hover,
+.icon-btn:hover,
+.icon-btn.active {
+    background: var(--v-btn-hover);
+}
+
+.nav-btn svg,
+.icon-btn svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.nav-btn {
+    position: absolute;
+    top: calc((100% - var(--v-film-h)) / 2);
+    transform: translateY(-50%);
+    width: 44px;
+    height: 44px;
+}
+
+.nav-prev {
+    left: 20px;
+}
+
+.nav-next {
+    right: 20px;
+}
+
+.top-actions {
+    position: absolute;
+    top: 14px;
+    right: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.counter {
+    margin-right: 4px;
+    color: var(--v-text-muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+.icon-btn {
+    width: 36px;
+    height: 36px;
+}
+
+/* ---- 胶片条 ---- */
+.filmstrip {
+    position: relative;
+    flex: none;
+    height: var(--v-film-h);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 0 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    background: rgba(0, 0, 0, 0.45);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.film-thumb {
+    flex: none;
+    width: 64px;
+    height: 56px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.06);
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity 0.2s ease, border-color 0.2s ease;
+}
+
+.film-thumb:hover {
+    opacity: 0.85;
+}
+
+.film-thumb.active {
+    border-color: #fff;
+    opacity: 1;
+}
+
+.film-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* ---- 右侧信息栏 ---- */
+.sidebar {
+    position: relative;
+    flex: none;
+    width: var(--v-sidebar-w);
+    overflow-y: auto;
+    padding: 18px 20px 24px;
+    background: var(--v-panel);
+    border-left: 1px solid var(--v-border);
+    backdrop-filter: blur(20px);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.sidebar-title {
+    margin: 0 0 18px;
+    font-size: 16px;
+    font-weight: 600;
+    word-break: break-all;
+}
+
+.info-group + .info-group {
+    margin-top: 22px;
+}
+
+.group-title {
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--v-text-muted);
+}
+
+.info-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 5px 0;
+    font-size: 13px;
+}
+
+.info-label {
+    flex: none;
+    color: var(--v-text-muted);
+}
+
+.info-value {
+    text-align: right;
+    word-break: break-all;
+}
+
+/* 窄屏：信息栏覆盖在右侧，图片区留白减小 */
+@media (max-width: 900px) {
+    .stage {
+        padding: 56px 12px 12px;
+    }
+
+    .sidebar {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(var(--v-sidebar-w), 86vw);
+        z-index: 2;
+    }
+
+    .nav-btn {
+        width: 38px;
+        height: 38px;
+    }
+
+    .nav-prev {
+        left: 8px;
+    }
+
+    .nav-next {
+        right: 8px;
+    }
+}
+
+/* ---- 打开 / 关闭过渡 ---- */
+.viewer-enter-active,
+.viewer-leave-active {
+    transition: opacity 0.25s ease;
+}
+
+.viewer-enter-from,
+.viewer-leave-to {
+    opacity: 0;
+}
+
+/* 低动效：去掉过渡 */
+:global(html[data-motion='low'] .viewer.viewer-enter-active),
+:global(html[data-motion='low'] .viewer.viewer-leave-active),
+:global(html[data-motion='low'] .viewer .original-img),
+:global(html[data-motion='low'] .viewer .viewer-bg) {
+    transition: none;
+}
+</style>
