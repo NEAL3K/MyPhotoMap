@@ -139,8 +139,9 @@ function refresh() {
   store.fetchAll()
 }
 
+// 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致瀑布流重排、入场动画重播
 onMounted(() => {
-  refresh()
+  if (store.items.length === 0 && !store.loading) refresh()
 })
 </script>
 
