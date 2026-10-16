@@ -9,9 +9,10 @@
                         rel="noreferrer" :title="p.title" @click="onCardClick($event, p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
                         <div class="card-inner">
-                            <div class="img-container"
-                                :style="{ aspectRatio: p.aspectRatio || (p.width && p.height ? p.width / p.height : 4 / 3) }">
+                            <div class="img-container" :class="{ long: isLongPhoto(p) }"
+                                :style="{ aspectRatio: photoRatio(p) }">
                                 <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy" />
+                                <span v-if="isLongPhoto(p)" class="long-badge">长图</span>
                             </div>
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
@@ -48,7 +49,7 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import MasonryWall from '@yeger/vue-masonry-wall'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
-import { gridWidth, estimateMasonry, registerGroupEl, unregisterGroupEl } from './groupMetrics'
+import { gridWidth, estimateMasonry, photoRatio, isLongPhoto, registerGroupEl, unregisterGroupEl } from './groupMetrics'
 
 const props = defineProps<{
     photos: Photo[]
@@ -258,11 +259,42 @@ function formatDate(d?: string) {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    /* 过长的图片被裁剪时保留开头部分 */
+    object-position: top;
+    transform-origin: top;
     transition: transform 0.4s ease;
 }
 
 .card:hover .lazy-img {
     transform: scale(1.04);
+}
+
+/* 长图标记：底部渐变暗示下方还有内容，右上角显示“长图”角标 */
+.img-container.long::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 48px;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.35), transparent);
+    pointer-events: none;
+}
+
+.long-badge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 1;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(4px);
+    letter-spacing: 1px;
+    pointer-events: none;
 }
 
 /* 底部渐变遮罩：悬浮时淡入并上滑 */

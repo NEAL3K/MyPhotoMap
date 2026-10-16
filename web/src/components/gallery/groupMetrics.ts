@@ -6,6 +6,8 @@ export const COLUMN_WIDTH = 250
 export const GAP = 12
 /** .photo-grid 上下 padding 之和 */
 export const GRID_PADDING_Y = 16
+/** 卡片最小宽高比：过长的图片只显示开头部分 */
+export const MIN_DISPLAY_RATIO = 1 / 3
 
 /** 所有分组共享的瀑布流内容宽度（px），0 表示尚未测量 */
 export const gridWidth = ref(0)
@@ -57,8 +59,17 @@ export interface MasonryEstimate {
     columns: number[][]  // 每列中各照片的估算高度
 }
 
-export function photoRatio(p: Photo): number {
+function rawRatio(p: Photo): number {
     return p.aspectRatio || (p.width && p.height ? p.width / p.height : 4 / 3)
+}
+
+export function photoRatio(p: Photo): number {
+    return Math.max(MIN_DISPLAY_RATIO, rawRatio(p))
+}
+
+/** 显示时被裁剪的长图 */
+export function isLongPhoto(p: Photo): boolean {
+    return rawRatio(p) < MIN_DISPLAY_RATIO
 }
 
 /**
