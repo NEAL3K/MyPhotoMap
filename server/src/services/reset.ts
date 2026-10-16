@@ -1,11 +1,13 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { closeDB, prepareDB } from '../db'
+import { PATHS } from '../config'
 
 export interface ResetResult {
   success: boolean
   dbFilesDeleted: number
   thumbnailsDeleted: number
+  previewsDeleted: number
   exifCacheDeleted: boolean
   error?: string
 }
@@ -16,6 +18,7 @@ export async function resetDatabase(): Promise<ResetResult> {
       success: true,
       dbFilesDeleted: 0,
       thumbnailsDeleted: 0,
+      previewsDeleted: 0,
       exifCacheDeleted: false
     }
 
@@ -46,7 +49,7 @@ export async function resetDatabase(): Promise<ResetResult> {
 
     // 3. 清空缩略图目录
     console.log('🖼️  正在清空缩略图目录...')
-    const thumbsDir = path.join(dataDir, 'thumbs')
+    const thumbsDir = PATHS.THUMBS_BASE_PATH
     console.log(`📂 缩略图目录路径: ${thumbsDir}`)
     try {
       const thumbs = await fsp.readdir(thumbsDir, { withFileTypes: true })
@@ -79,7 +82,40 @@ export async function resetDatabase(): Promise<ResetResult> {
       }
     }
 
-    // 4. 重新初始化数据库（会自动重新打开连接）
+    // 4. 清空 HEIC 预览图目录
+    console.log('🖼️  正在清空预览图目录...')
+    const previewsDir = PATHS.PREVIEWS_BASE_PATH
+    try {
+      const previews = await fsp.readdir(previewsDir, { withFileTypes: true })
+      for (const item of previews) {
+        const itemPath = path.join(previewsDir, item.name)
+        try {
+          if (item.isDirectory()) {
+            await fsp.rm(itemPath, { recursive: true, force: true })
+          } else {
+            await fsp.unlink(itemPath)
+            result.previewsDeleted++
+          }
+        } catch (err) {
+          console.error(`❌ 无法删除 ${item.name}:`, err)
+        }
+      }
+      console.log(`✅ 已清空 ${result.previewsDeleted} 个预览图`)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.error(`⚠️  无法清空预览图目录:`, error)
+      }
+    }
+
+    // 5. 删除 ExifTool 工作目录（Buffer 模式读取 EXIF 时的临时文件）
+    try {
+      await fsp.rm(path.join(dataDir, '.exif_workdir'), { recursive: true, force: true })
+      result.exifCacheDeleted = true
+    } catch (error) {
+      console.error('⚠️  无法删除 ExifTool 工作目录:', error)
+    }
+
+    // 6. 重新初始化数据库（会自动重新打开连接）
     console.log('🔄 正在重新初始化数据库...')
     prepareDB()
     console.log('🎉 数据库重置完成！')
@@ -92,6 +128,7 @@ export async function resetDatabase(): Promise<ResetResult> {
       success: false,
       dbFilesDeleted: 0,
       thumbnailsDeleted: 0,
+      previewsDeleted: 0,
       exifCacheDeleted: false,
       error: error instanceof Error ? error.message : String(error)
     }
