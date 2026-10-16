@@ -4,7 +4,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { PATHS, IMAGE, MAPBOX } from '../config'
-import { extractExifData, extractDateTaken, type NeededExif } from './exif'
+import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } from './exif'
+import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
 import { getDB } from '../db'
 import { reverseGeocode } from './geo'
@@ -14,6 +15,10 @@ import { performance } from 'node:perf_hooks';
 // 批处理配置：使用CPU核心数
 // const BATCH_SIZE = os.cpus().length
 const BATCH_SIZE = 8
+
+// 缩略图 / 预览图文件名：由绝对路径转义而来
+const escapeKey = (absPath: string) => absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '')
+const IMG_HEIC = 'image/heic'
 
 // 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
 const normalizeKey = (key: string) => key.replace(/\\/g, '/')
@@ -113,17 +118,22 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     const id = crypto.createHash('sha1').update(storageKey).digest('hex')
 
     // 预计缩略图文件名与路径（由绝对路径转义）
-    const expectedThumbName = absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '.webp')
+    const expectedThumbName = escapeKey(absPath) + '.webp'
+    const expectedPreviewName = escapeKey(absPath) + '.jpg'
+    const expectedPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, expectedPreviewName)
     const expectedThumbAbs = path.join(PATHS.THUMBS_BASE_PATH, expectedThumbName)
 
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
     const db = getDB()
-    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string } | undefined
+    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null } | undefined
     const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
     const existingThumbName = existing?.thumbnailKey || expectedThumbName
     const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
 
-    if (existing && sameMeta && hasThumb) {
+    // HEIC 还需要预览图存在
+    const hasPreview = existing?.mimeType !== IMG_HEIC || fs.existsSync(expectedPreviewAbs)
+
+    if (existing && sameMeta && hasThumb && hasPreview) {
       return { file, fileName, status: 'existing' }
     }
 
@@ -132,26 +142,37 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     const { exif, metadata } = await extractExifData(file)
     timers.exifEnd = performance.now();
     const dateTaken = extractDateTaken(path.basename(file), exif || undefined, stat.mtime)
+    // 按真实内容判断类型（扩展名可能是错的）
+    const mimeType = detectMimeType(metadata) ?? null
+    const isHeic = mimeType === IMG_HEIC
     let width = exif?.ImageWidth || metadata.width || undefined
     let height = exif?.ImageHeight || metadata.height || undefined
 
     // 处理 EXIF Orientation：如果照片需要旋转90°或270°，交换宽高
+    // HEIC 由 libheif 解码，像素已是正向，宽高在下面直接取解码结果
     const orientation = exif?.Orientation || 1
-    if ([5, 6, 7, 8].includes(orientation)) {
+    if (!isHeic && [5, 6, 7, 8].includes(orientation)) {
       [width, height] = [height, width]
     }
-
-    const aspectRatio = width && height ? width / height : undefined
 
     // 生成缩略图（直接传文件路径）
     const thumbName = expectedThumbName
     const thumbAbs = expectedThumbAbs
     timers.thumbStart = performance.now();
-    const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(file)
-    timers.thumbEnd = performance.now();
-
+    let thumbSource = file
     // 使用原始文件路径，不复制文件
-    const originalUrl = `/local-image/${encodeURIComponent(absPath)}`
+    let originalUrl = `/local-image/${encodeURIComponent(absPath)}`
+    if (isHeic) {
+      // HEIC：解码一次生成预览 JPEG，缩略图也从预览图生成；originalUrl 指向预览图
+      const decoded = await createHeicPreview(file, expectedPreviewAbs)
+      width = decoded.width
+      height = decoded.height
+      thumbSource = expectedPreviewAbs
+      originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
+    }
+    const aspectRatio = width && height ? width / height : undefined
+    const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(thumbSource)
+    timers.thumbEnd = performance.now();
 
     // 地理编码
     let country: string | null = null
@@ -198,6 +219,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       isLivePhoto: 0,
       livePhotoVideoUrl: null,
       livePhotoVideoKey: null,
+      mimeType,
       _isExisting: !!existing,
     }
     // console.log('Photo data:', photoData)
@@ -331,7 +353,8 @@ export async function scanOnce(
               originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash,
               tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
               country=@country, city=@city, locationName=@locationName,
-              isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey
+              isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
+              mimeType=@mimeType
               WHERE id=@id`)
             stmt.run(row)
             updated++
@@ -397,6 +420,13 @@ export async function scanOnce(
           }
         } catch {
           // ignore thumb cleanup failures
+        }
+        try {
+          // HEIC 的预览图（不存在则跳过）
+          const preview = path.join(PATHS.PREVIEWS_BASE_PATH, escapeKey(normalizeKey(rawKey)) + '.jpg')
+          if (fs.existsSync(preview)) fs.unlinkSync(preview)
+        } catch {
+          // ignore preview cleanup failures
         }
       }
     }

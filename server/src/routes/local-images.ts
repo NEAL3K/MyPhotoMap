@@ -12,6 +12,7 @@ const contentTypeMap: Record<string, string> = {
   '.webp': 'image/webp',
   '.heic': 'image/heic',
   '.heif': 'image/heif',
+  '.gif': 'image/gif',
   '.bmp': 'image/bmp'
 }
 
@@ -24,7 +25,7 @@ localImagesRouter.get('/:absPath(*)', async (req, res) => {
 
     // 只允许读取扫描入库的照片（storageKey 即扫描时记录的绝对路径），
     // 避免该接口被用来读取磁盘上的任意文件
-    const known = getDB().prepare('SELECT 1 FROM photos WHERE storageKey = ?').get(fullPath)
+    const known = getDB().prepare('SELECT mimeType FROM photos WHERE storageKey = ?').get(fullPath) as { mimeType?: string | null } | undefined
     if (!known) {
       return res.status(404).json({ error: 'File not found' })
     }
@@ -37,7 +38,7 @@ localImagesRouter.get('/:absPath(*)', async (req, res) => {
     }
 
     const ext = path.extname(fullPath).toLowerCase()
-    const contentType = contentTypeMap[ext] || 'application/octet-stream'
+    const contentType = known.mimeType || contentTypeMap[ext] || 'application/octet-stream'
 
     const fileStream = fs.createReadStream(fullPath)
     fileStream.on('error', (error: Error) => {

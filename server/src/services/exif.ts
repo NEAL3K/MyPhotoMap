@@ -71,6 +71,31 @@ function inferColorSpace(metadata: Metadata): string | undefined {
 }
 
 /**
+ * 按 sharp 读到的真实内容判断 MIME 类型（不看扩展名）
+ * heif 容器需再看 compression：hevc => HEIC，av1 => AVIF
+ */
+export function detectMimeType(metadata: Metadata): string | undefined {
+  const fmt = metadata.format
+  if (!fmt) return undefined
+  if (fmt === 'heif') {
+    if (metadata.compression === 'av1') return 'image/avif'
+    if (metadata.compression === 'hevc') return 'image/heic'
+    return 'image/heif'
+  }
+  const map: Record<string, string> = {
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    tiff: 'image/tiff',
+    svg: 'image/svg+xml',
+    avif: 'image/avif',
+    bmp: 'image/bmp',
+  }
+  return map[fmt]
+}
+
+/**
  * 提取EXIF数据和元数据
  * @param input - 可以是Buffer或文件路径
  * - 文件路径模式：直接读取，无需临时文件（性能优化）

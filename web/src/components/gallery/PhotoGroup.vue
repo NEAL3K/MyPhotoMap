@@ -6,12 +6,18 @@
             <MasonryWall :items="photos" :ssr-columns="4" :column-width="250" :gap="12">
                 <template #default="{ item: p, index }">
                     <a class="card" :style="{ '--card-index': index }" :href="p.originalUrl" target="_blank"
-                        rel="noreferrer" :title="p.title" @click="onCardClick($event, p)">
+                        rel="noreferrer" :title="p.title" @click="onCardClick($event, p)"
+                        @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
                         <div class="card-inner">
                             <div class="img-container" :class="{ long: isLongPhoto(p) }"
                                 :style="{ aspectRatio: photoRatio(p) }">
                                 <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy" />
+                                <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
+                                <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
+                                    class="lazy-img gif-live" :class="{ ready: gifReady }"
+                                    @load="gifReady = true" />
+                                <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': isLongPhoto(p) }">GIF</span>
                                 <span v-if="isLongPhoto(p)" class="long-badge">长图</span>
                             </div>
                             <!-- 悬浮时从底部浮现的标题与时间 -->
@@ -65,6 +71,19 @@ function onCardClick(e: MouseEvent, p: Photo) {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
     e.preventDefault()
     emit('open', p)
+}
+
+// GIF 悬浮播放：gifHover = 当前悬浮的 GIF，gifReady = 它的原图是否已加载完成
+const gifHover = ref<string | null>(null)
+const gifReady = ref(false)
+const isGif = (p: Photo) => p.mimeType === 'image/gif'
+function onCardEnter(p: Photo) {
+    if (!isGif(p)) return
+    gifReady.value = false
+    gifHover.value = p.id
+}
+function onCardLeave(p: Photo) {
+    if (gifHover.value === p.id) gifHover.value = null
 }
 
 const containerRef = ref<HTMLElement | null>(null)
@@ -295,6 +314,23 @@ function formatDate(d?: string) {
     backdrop-filter: blur(4px);
     letter-spacing: 1px;
     pointer-events: none;
+}
+
+/* GIF 原图叠在静态缩略图上，加载完成且悬浮时才显示 */
+.gif-live {
+    opacity: 0;
+    transition: transform 0.4s ease;
+    pointer-events: none;
+}
+
+.gif-live.ready {
+    opacity: 1;
+}
+
+/* 角标放左上角，避免与右上角的长图角标重叠 */
+.gif-badge {
+    right: auto;
+    left: 8px;
 }
 
 /* 底部渐变遮罩：悬浮时淡入并上滑 */

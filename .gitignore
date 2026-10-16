@@ -25,6 +25,7 @@ server/data/.exif_workdir/
 
 # Generated thumbnails
 server/data/thumbs/
+server/data/previews/
 
 # Environment variables
 server/.env

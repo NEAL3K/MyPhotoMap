@@ -49,7 +49,8 @@ export function prepareDB() {
     locationName TEXT,
     isLivePhoto INTEGER DEFAULT 0 NOT NULL,
     livePhotoVideoUrl TEXT,
-    livePhotoVideoKey TEXT
+    livePhotoVideoKey TEXT,
+    mimeType TEXT
   );
 
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
@@ -82,5 +83,7 @@ export type PhotoRow = {
   isLivePhoto?: number
   livePhotoVideoUrl?: string
   livePhotoVideoKey?: string
+  // 按真实内容识别的 MIME 类型（不依赖扩展名）
+  mimeType?: string
 }
 

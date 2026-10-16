@@ -27,6 +27,20 @@ imagesRouter.get('/image/*', (req, res) => {
   }
 })
 
+// HEIC 转出的预览 JPEG（浏览器无法直接显示 HEIC）
+imagesRouter.get('/preview/*', (req, res) => {
+  try {
+    const key = normalizeKey((req.params as any)[0] || '')
+    const file = safeJoin(PATHS.PREVIEWS_BASE_PATH, key)
+    if (!fs.existsSync(file)) return res.status(404).end()
+    res.setHeader('Content-Type', mime.getType(file) || 'application/octet-stream')
+    res.setHeader('Cache-Control', 'public, max-age=31536000')
+    fs.createReadStream(file).pipe(res)
+  } catch {
+    res.status(400).end()
+  }
+})
+
 imagesRouter.get('/thumb/*', (req, res) => {
   try {
     const key = normalizeKey((req.params as any)[0] || '')

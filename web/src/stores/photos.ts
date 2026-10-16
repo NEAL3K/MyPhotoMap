@@ -41,6 +41,8 @@ export interface Photo {
   storageKey?: string
   // 原始文件大小（字节）
   fileSize?: number
+  // 按真实内容识别的 MIME 类型
+  mimeType?: string
   latitude?: number | null
   longitude?: number | null
   country?: string | null
