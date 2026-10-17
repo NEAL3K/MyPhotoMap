@@ -2,7 +2,7 @@
     <Teleport to="body">
         <Transition name="viewer">
             <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
-                :aria-label="photo.title || '照片查看'">
+                :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
                 <div class="viewer-bg" :style="{ backgroundImage: photo.thumbnailUrl ? `url(&quot;${photo.thumbnailUrl}&quot;)` : undefined }"></div>
 
@@ -51,7 +51,7 @@
                                 <path d="M12 11v6M12 7.5v.01" />
                             </svg>
                         </button>
-                        <button class="icon-btn" :class="{ active: shortcutsOpen }" title="快捷键"
+                        <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" title="快捷键"
                             @click="shortcutsOpen = !shortcutsOpen">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <rect x="2.5" y="6" width="19" height="12" rx="2" />
@@ -231,6 +231,17 @@ const shortcutsOpen = ref(false)
 watch(photo, (p) => {
     if (!p) shortcutsOpen.value = false
 })
+
+// 面板打开时，点击面板以外的地方先收起面板（捕获阶段处理）。
+// 点在图片或空白处只收起面板，不再触发退出放大、关闭查看器；
+// 点在按钮上（翻页、胶片条、顶栏）照常生效。
+function onViewerClickCapture(e: MouseEvent) {
+    if (!shortcutsOpen.value) return
+    const target = e.target as Element | null
+    if (target?.closest('.shortcuts-panel, .shortcuts-btn')) return
+    shortcutsOpen.value = false
+    if (!target?.closest('button')) e.stopPropagation()
+}
 
 // 快捷键说明列表，修改 onKeydown 时需同步更新
 const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
