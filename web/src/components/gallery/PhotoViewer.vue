@@ -51,12 +51,37 @@
                                 <path d="M12 11v6M12 7.5v.01" />
                             </svg>
                         </button>
+                        <button class="icon-btn" :class="{ active: shortcutsOpen }" title="快捷键"
+                            @click="shortcutsOpen = !shortcutsOpen">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="2.5" y="6" width="19" height="12" rx="2" />
+                                <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                            </svg>
+                        </button>
                         <button class="icon-btn" title="关闭（Esc）" @click="close">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <path d="M6 6l12 12M18 6L6 18" />
                             </svg>
                         </button>
                     </div>
+
+                    <!-- 快捷键面板 -->
+                    <Transition name="fade">
+                        <div v-if="shortcutsOpen" class="shortcuts-panel">
+                            <h3 class="group-title">快捷键</h3>
+                            <div class="shortcut-list">
+                                <template v-for="s in shortcuts" :key="s.desc">
+                                    <div class="shortcut-keys">
+                                        <span v-if="s.mouse" class="shortcut-mouse">{{ s.keys[0] }}</span>
+                                        <template v-else>
+                                            <kbd v-for="k in s.keys" :key="k">{{ k }}</kbd>
+                                        </template>
+                                    </div>
+                                    <div class="shortcut-desc">{{ s.desc }}</div>
+                                </template>
+                            </div>
+                        </div>
+                    </Transition>
 
                     <!-- 底部胶片条 -->
                     <div ref="filmstripRef" class="filmstrip">
@@ -200,11 +225,27 @@ watch(index, (i) => {
     if (props.photoId && i < 0) close()
 })
 
+// ---- 快捷键面板 ----
+const shortcutsOpen = ref(false)
+
+watch(photo, (p) => {
+    if (!p) shortcutsOpen.value = false
+})
+
+// 快捷键说明列表，修改 onKeydown 时需同步更新
+const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
+    { keys: ['←', '→'], desc: '上一张 / 下一张' },
+    { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
+    { keys: ['Esc'], desc: '依次关闭本面板、退出放大、关闭查看器' },
+    { keys: ['点击图片'], desc: '放大时退出放大', mouse: true },
+]
+
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
     if (e.key === 'Escape') {
-        if (focusZoomed.value) focusZoomed.value = false
+        if (shortcutsOpen.value) shortcutsOpen.value = false
+        else if (focusZoomed.value) focusZoomed.value = false
         else close()
     }
     else if (e.key === 'f' || e.key === 'F') {
@@ -509,6 +550,66 @@ const shootingRows = computed<InfoRow[]>(() => {
     height: 36px;
 }
 
+/* ---- 快捷键面板 ---- */
+.shortcuts-panel {
+    position: absolute;
+    top: 58px;
+    right: 16px;
+    z-index: 3;
+    min-width: 240px;
+    padding: 12px 14px;
+    border: 1px solid var(--v-border);
+    border-radius: 10px;
+    background: var(--v-panel);
+    backdrop-filter: blur(20px);
+    font-size: 13px;
+}
+
+.shortcuts-panel .group-title {
+    margin-bottom: 8px;
+}
+
+.shortcut-list {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 8px 14px;
+}
+
+.shortcut-keys {
+    display: flex;
+    gap: 4px;
+}
+
+.shortcut-keys kbd {
+    min-width: 22px;
+    padding: 1px 6px;
+    border: 1px solid var(--v-border);
+    border-radius: 4px;
+    background: var(--v-btn);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    text-align: center;
+}
+
+.shortcut-mouse {
+    color: var(--v-text-muted);
+}
+
+.shortcut-desc {
+    color: var(--v-text);
+}
+
+.fade-enter-active,
+.fade-leave-active {
+    transition: opacity 0.15s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+    opacity: 0;
+}
+
 /* ---- 胶片条 ---- */
 .filmstrip {
     position: relative;
@@ -650,6 +751,7 @@ const shootingRows = computed<InfoRow[]>(() => {
 :global(html[data-motion='low'] .viewer.viewer-leave-active),
 :global(html[data-motion='low'] .viewer .original-img),
 :global(html[data-motion='low'] .viewer .zoom-layer),
+:global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .viewer-bg) {
     transition: none;
 }
