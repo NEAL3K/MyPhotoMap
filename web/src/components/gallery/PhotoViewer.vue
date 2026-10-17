@@ -11,10 +11,13 @@
                         <div class="stage-inner">
                             <!-- 先显示缩略图占位，原图加载完成后淡入覆盖 -->
                             <div class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
-                                <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" />
-                                <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
-                                    :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''"
-                                    @load="originalLoaded = true" @error="originalFailed = true" />
+                                <div class="zoom-layer" :class="{ zoomed: focusZoomed }" :style="zoomStyle"
+                                    @click="focusZoomed && (focusZoomed = false)">
+                                    <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" />
+                                    <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
+                                        :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''"
+                                        @load="originalLoaded = true" @error="originalFailed = true" />
+                                </div>
                             </div>
                         </div>
 
@@ -35,6 +38,13 @@
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
+                        <button v-if="focusPoint" class="icon-btn" :class="{ active: focusZoomed }" title="放大到对焦点（F）"
+                            @click="toggleFocusZoom">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
+                                <path d="M12 9v6M9 12h6" />
+                            </svg>
+                        </button>
                         <button class="icon-btn" :class="{ active: infoOpen }" title="照片信息" @click="infoOpen = !infoOpen">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <circle cx="12" cy="12" r="9" />
@@ -132,6 +142,35 @@ const originalFailed = ref(false)
 watch(() => photo.value?.id, () => {
     originalLoaded.value = false
     originalFailed.value = false
+    focusZoomed.value = false
+})
+
+// ---- 对焦点放大 ----
+// 放大区域边长占整图宽高的比例
+const FOCUS_ZOOM_SIZE = 0.2
+const focusZoomed = ref(false)
+const focusPoint = computed(() => photo.value?.exif?.FocusPoint ?? null)
+
+function toggleFocusZoom() {
+    if (!focusPoint.value) return
+    focusZoomed.value = !focusZoomed.value
+}
+
+// 放大区域宽高为整图的 s 倍，以对焦点为中心并限制在图内。
+// 只做缩放、不做平移：缩放原点取区域内的不动点 left / (1 - s)，
+// 缩放 1/s 后区域恰好铺满画框，动画过程中各点沿直线移动，不会先偏向左上角。
+// 原点与是否放大无关，放大和还原时保持不变，过渡只插值 scale。
+const zoomStyle = computed(() => {
+    const fp = focusPoint.value
+    if (!fp) return undefined
+    const s = FOCUS_ZOOM_SIZE
+    const clamp = (v: number) => Math.min(Math.max(v, s / 2), 1 - s / 2)
+    const ox = (clamp(fp.x) - s / 2) / (1 - s)
+    const oy = (clamp(fp.y) - s / 2) / (1 - s)
+    return {
+        transformOrigin: `${ox * 100}% ${oy * 100}%`,
+        transform: focusZoomed.value ? `scale(${1 / s})` : undefined,
+    }
 })
 
 // 按照片比例确定画框，缩略图与原图叠放在同一画框内，切换时不跳动
@@ -164,7 +203,14 @@ watch(index, (i) => {
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
-    if (e.key === 'Escape') close()
+    if (e.key === 'Escape') {
+        if (focusZoomed.value) focusZoomed.value = false
+        else close()
+    }
+    else if (e.key === 'f' || e.key === 'F') {
+        if (!focusPoint.value) return
+        toggleFocusZoom()
+    }
     else if (e.key === 'ArrowLeft') go(-1)
     else if (e.key === 'ArrowRight') go(1)
     else return
@@ -344,6 +390,18 @@ const shootingRows = computed<InfoRow[]>(() => {
     height: 100%;
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
     pointer-events: auto;
+    overflow: hidden;
+}
+
+/* 缩放层：包裹缩略图与原图，对焦放大时整体变换 */
+.zoom-layer {
+    position: absolute;
+    inset: 0;
+    transition: transform 0.35s ease;
+}
+
+.zoom-layer.zoomed {
+    cursor: zoom-out;
 }
 
 .frame.has-ratio {
@@ -591,6 +649,7 @@ const shootingRows = computed<InfoRow[]>(() => {
 :global(html[data-motion='low'] .viewer.viewer-enter-active),
 :global(html[data-motion='low'] .viewer.viewer-leave-active),
 :global(html[data-motion='low'] .viewer .original-img),
+:global(html[data-motion='low'] .viewer .zoom-layer),
 :global(html[data-motion='low'] .viewer .viewer-bg) {
     transition: none;
 }

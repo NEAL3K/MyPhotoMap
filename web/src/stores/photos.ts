@@ -26,6 +26,8 @@ export interface PhotoExif {
   ISO?: number
   // 入库时可能是字符串，如 "31.0 mm"
   FocalLength?: number | string
+  // 对焦点，归一化 0..1，左上角为原点，已按显示方向（含 EXIF 旋转）换算
+  FocusPoint?: { x: number; y: number }
 }
 
 export interface Photo {

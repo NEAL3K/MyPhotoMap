@@ -11,7 +11,8 @@
     "db:reset": "tsx scripts/reset-db.ts",
     "scan": "tsx scripts/scan-once.ts",
     "dump": "tsx scripts/dump-photos.ts",
-    "update-aspect-ratio": "tsx src/scripts/update-aspect-ratio.ts"
+    "update-aspect-ratio": "tsx src/scripts/update-aspect-ratio.ts",
+    "backfill-focus-point": "tsx src/scripts/backfill-focus-point.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.6.2",
