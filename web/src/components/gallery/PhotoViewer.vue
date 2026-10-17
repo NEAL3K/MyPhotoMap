@@ -7,22 +7,24 @@
                 <div class="viewer-bg" :style="{ backgroundImage: photo.thumbnailUrl ? `url(&quot;${photo.thumbnailUrl}&quot;)` : undefined }"></div>
 
                 <div class="main-view">
-                    <div class="stage" @click.self="close">
+                    <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }" @click.self="close">
                         <div class="stage-inner">
                             <!-- 先显示缩略图占位，原图加载完成后淡入覆盖 -->
-                            <div class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
-                                <div class="zoom-layer" :class="{ zoomed: focusZoomed }" :style="zoomStyle"
-                                    @click="focusZoomed && (focusZoomed = false)">
-                                    <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" />
+                            <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
+                                <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
+                                    <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" draggable="false" />
                                     <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
-                                        :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''"
-                                        @load="originalLoaded = true" @error="originalFailed = true" />
+                                        :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''" draggable="false"
+                                        @load="onOriginalLoad" @error="originalFailed = true" />
                                 </div>
                             </div>
                         </div>
 
                         <div v-if="!originalLoaded && !originalFailed" class="status">原图加载中…</div>
                         <div v-else-if="originalFailed" class="status">原图无法显示，当前为缩略图</div>
+                        <button v-if="isZoomed" class="status zoom-indicator" title="还原（Esc）" @click="resetZoom()">
+                            {{ scalePercent }}% · 还原
+                        </button>
                     </div>
 
                     <button v-if="hasPrev" class="nav-btn nav-prev" title="上一张（←）" @click="go(-1)">
@@ -38,7 +40,7 @@
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
-                        <button v-if="focusPoint" class="icon-btn" :class="{ active: focusZoomed }" title="放大到对焦点（F）"
+                        <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" title="放大到对焦点（F）"
                             @click="toggleFocusZoom">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
@@ -123,6 +125,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { usePanZoom } from './usePanZoom'
 import type { Photo } from '../../stores/photos'
 import { useMotion } from '../../composables/motion'
 
@@ -164,39 +167,92 @@ function close() {
 const originalLoaded = ref(false)
 const originalFailed = ref(false)
 
+// 加载后预先按原尺寸解码：否则首次放大时浏览器要同步解码整张大图（3000 万像素约 0.4s），期间画面停住
+function onOriginalLoad(e: Event) {
+    originalLoaded.value = true
+    const img = e.target as HTMLImageElement
+    img.decode?.().catch(() => {})
+}
+
 watch(() => photo.value?.id, () => {
     originalLoaded.value = false
     originalFailed.value = false
-    focusZoomed.value = false
+    resetZoom(false)
 })
 
-// ---- 对焦点放大 ----
+// ---- 缩放 / 平移 ----
 // 放大区域边长占整图宽高的比例
 const FOCUS_ZOOM_SIZE = 0.2
-const focusZoomed = ref(false)
 const focusPoint = computed(() => photo.value?.exif?.FocusPoint ?? null)
 
-function toggleFocusZoom() {
-    if (!focusPoint.value) return
-    focusZoomed.value = !focusZoomed.value
+const stageRef = ref<HTMLElement | null>(null)
+const frameRef = ref<HTMLElement | null>(null)
+
+// 最大缩放（按原图像素）：400%
+const MAX_PIXEL_ZOOM = 4
+
+// 原图宽度（像素，按显示方向）：优先取已加载原图的实际尺寸，其次用数据库记录的宽度
+function imagePixelWidth() {
+    const img = stageRef.value?.querySelector<HTMLImageElement>('.original-img.loaded')
+    return img?.naturalWidth || photo.value?.width || 0
 }
 
-// 放大区域宽高为整图的 s 倍，以对焦点为中心并限制在图内。
-// 只做缩放、不做平移：缩放原点取区域内的不动点 left / (1 - s)，
-// 缩放 1/s 后区域恰好铺满画框，动画过程中各点沿直线移动，不会先偏向左上角。
-// 原点与是否放大无关，放大和还原时保持不变，过渡只插值 scale。
-const zoomStyle = computed(() => {
+// 显示为 100% 时的缩放比：原图 1 像素对应屏幕 1 个物理像素。
+// 缩放比 k 以"适应画框"为 1，画框宽 W 个 CSS 像素 = W × devicePixelRatio 个物理像素
+function oneToOneScale(frameWidth: number, ratio = window.devicePixelRatio) {
+    const natural = imagePixelWidth()
+    if (!natural || !frameWidth) return 0
+    return natural / (frameWidth * ratio)
+}
+
+// 屏幕缩放比例（窗口移到另一块屏幕、浏览器缩放时会变，此时会触发 resize）
+const dpr = ref(window.devicePixelRatio)
+function onWindowResize() {
+    dpr.value = window.devicePixelRatio
+}
+
+// 最大缩放：不小于 4 倍和对焦放大倍数，且原图可放大到 MAX_PIXEL_ZOOM
+function maxScale(frameWidth: number) {
+    return Math.max(4, 1 / FOCUS_ZOOM_SIZE, MAX_PIXEL_ZOOM * oneToOneScale(frameWidth))
+}
+
+const { transformStyle, isZoomed, isDragging, focusView, scale, frameWidth, zoomAt, zoomToRegion, reset } =
+    usePanZoom({ stageRef, frameRef, isLow, maxScale })
+
+// 按原图像素计算的显示百分比。缩放比 k 相对适应画框，窗口或信息栏改变画框宽度时 k 不变，
+// 实际的像素倍率随之变化，因此这里依赖画框宽度、屏幕缩放比例和原图是否加载完成
+const scalePercent = computed(() => {
+    void originalLoaded.value
+    const base = oneToOneScale(frameWidth.value, dpr.value)
+    return base ? Math.round((scale.value / base) * 100) : Math.round(scale.value * 100)
+})
+
+function resetZoom(animated = true) {
+    reset(animated)
+}
+
+// 双击：放大时还原；未放大时以双击位置为中心放大到 100%（原图比屏幕小时改为放大 2 倍）
+function onImageDblclick(e: MouseEvent) {
+    if (isZoomed.value) {
+        reset(true)
+        return
+    }
+    const base = oneToOneScale(frameRef.value?.offsetWidth ?? 0)
+    zoomAt(base > 1.05 ? base : 2, e.clientX, e.clientY)
+}
+
+// 已在对焦视图则还原，否则放大到对焦点（以对焦点为中心并限制在图内）
+function toggleFocusZoom() {
     const fp = focusPoint.value
-    if (!fp) return undefined
+    if (!fp) return
+    if (focusView.value) {
+        reset(true)
+        return
+    }
     const s = FOCUS_ZOOM_SIZE
     const clamp = (v: number) => Math.min(Math.max(v, s / 2), 1 - s / 2)
-    const ox = (clamp(fp.x) - s / 2) / (1 - s)
-    const oy = (clamp(fp.y) - s / 2) / (1 - s)
-    return {
-        transformOrigin: `${ox * 100}% ${oy * 100}%`,
-        transform: focusZoomed.value ? `scale(${1 / s})` : undefined,
-    }
-})
+    zoomToRegion(clamp(fp.x) - s / 2, clamp(fp.y) - s / 2, s)
+}
 
 // 按照片比例确定画框，缩略图与原图叠放在同一画框内，切换时不跳动
 const frameStyle = computed(() => {
@@ -247,8 +303,10 @@ function onViewerClickCapture(e: MouseEvent) {
 const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
     { keys: ['←', '→'], desc: '上一张 / 下一张' },
     { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
-    { keys: ['Esc'], desc: '依次关闭本面板、退出放大、关闭查看器' },
-    { keys: ['点击图片'], desc: '放大时退出放大', mouse: true },
+    { keys: ['Esc'], desc: '依次关闭本面板、还原缩放、关闭查看器' },
+    { keys: ['滚轮'], desc: '以指针为中心放大 / 缩小', mouse: true },
+    { keys: ['拖动'], desc: '放大后平移查看', mouse: true },
+    { keys: ['双击图片'], desc: '放大到 100%（原图像素）/ 还原', mouse: true },
 ]
 
 // ---- 键盘操作 ----
@@ -256,7 +314,7 @@ function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
     if (e.key === 'Escape') {
         if (shortcutsOpen.value) shortcutsOpen.value = false
-        else if (focusZoomed.value) focusZoomed.value = false
+        else if (isZoomed.value) reset(true)
         else close()
     }
     else if (e.key === 'f' || e.key === 'F') {
@@ -269,9 +327,13 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
 }
 
-onMounted(() => window.addEventListener('keydown', onKeydown))
+onMounted(() => {
+    window.addEventListener('keydown', onKeydown)
+    window.addEventListener('resize', onWindowResize)
+})
 onUnmounted(() => {
     window.removeEventListener('keydown', onKeydown)
+    window.removeEventListener('resize', onWindowResize)
     document.documentElement.style.overflow = ''
 })
 
@@ -421,6 +483,16 @@ const shootingRows = computed<InfoRow[]>(() => {
     align-items: center;
     justify-content: center;
     padding: 56px 80px 16px;
+    overflow: hidden;
+}
+
+.stage.zoomed {
+    cursor: grab;
+    touch-action: none;
+}
+
+.stage.dragging {
+    cursor: grabbing;
 }
 
 /* 画框区域作为尺寸容器，画框按照片比例以 contain 方式适配 */
@@ -442,18 +514,12 @@ const shootingRows = computed<InfoRow[]>(() => {
     height: 100%;
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
     pointer-events: auto;
-    overflow: hidden;
 }
 
-/* 缩放层：包裹缩略图与原图，对焦放大时整体变换 */
+/* 缩放层：包裹缩略图与原图，变换由 usePanZoom 逐帧驱动（不加 will-change，避免放大后发糊） */
 .zoom-layer {
     position: absolute;
     inset: 0;
-    transition: transform 0.35s ease;
-}
-
-.zoom-layer.zoomed {
-    cursor: zoom-out;
 }
 
 .frame.has-ratio {
@@ -491,6 +557,19 @@ const shootingRows = computed<InfoRow[]>(() => {
     color: var(--v-text-muted);
     font-size: 12px;
     pointer-events: none;
+}
+
+.zoom-indicator {
+    bottom: 56px;
+    border: none;
+    cursor: pointer;
+    pointer-events: auto;
+    font-variant-numeric: tabular-nums;
+}
+
+.zoom-indicator:hover {
+    background: rgba(0, 0, 0, 0.7);
+    color: var(--v-text);
 }
 
 .nav-btn,
@@ -761,7 +840,6 @@ const shootingRows = computed<InfoRow[]>(() => {
 :global(html[data-motion='low'] .viewer.viewer-enter-active),
 :global(html[data-motion='low'] .viewer.viewer-leave-active),
 :global(html[data-motion='low'] .viewer .original-img),
-:global(html[data-motion='low'] .viewer .zoom-layer),
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .viewer-bg) {
     transition: none;
