@@ -9,11 +9,12 @@
                         rel="noreferrer" :title="p.title" @click="onCardClick($event, p)"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
-                        <div class="card-inner">
+                        <div class="card-inner" :class="{ ready: !p.thumbnailUrl || readyIds.has(p.id) }">
                             <div class="img-container" :class="{ long: isLongPhoto(p) }"
                                 :style="{ aspectRatio: photoRatio(p) }">
                                 <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy"
-                                    decoding="async" />
+                                    decoding="async" @load="onThumbLoad($event, p.id)"
+                                    @error="markReady(p.id)" />
                                 <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
                                 <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
                                     class="lazy-img gif-live" :class="{ ready: gifReady }"
@@ -94,6 +95,20 @@ function onCardLeave(p: Photo) {
     if (gifHover.value === p.id) gifHover.value = null
 }
 
+// 缩略图解码完成的照片 id：卡片整体（底色、阴影、图片）在此之前保持透明，避免快速滚动时闪出空白卡面
+const readyIds = ref<Set<string>>(new Set())
+function markReady(id: string) {
+    if (readyIds.value.has(id)) return
+    const next = new Set(readyIds.value)
+    next.add(id)
+    readyIds.value = next
+}
+// 加载完成后等位图解码好再淡入；解码失败也照常显示
+function onThumbLoad(e: Event, id: string) {
+    const img = e.target as HTMLImageElement
+    img.decode().then(() => markReady(id), () => markReady(id))
+}
+
 const containerRef = ref<HTMLElement | null>(null)
 const gridRef = ref<HTMLElement | null>(null)
 const shouldRender = ref(false)
@@ -115,9 +130,11 @@ const groupStyle = computed(() => {
 watch([() => props.photos, gridWidth, () => props.collapsed], () => {
     measuredHeight.value = null
 })
-// 折叠时 DOM 已被移除，同步清理 GIF 悬浮状态；并允许展开后重新按可见性挂载
+// 折叠时 DOM 已被移除，同步清理 GIF 悬浮状态与淡入状态；并允许展开后重新按可见性挂载
 watch(() => props.collapsed, (c) => {
-    if (c) resetGif()
+    if (!c) return
+    resetGif()
+    readyIds.value = new Set()
 })
 
 // 滞后区间：进入近区（200px）才挂载，离开远区（视口高度 1.5 倍）才卸载，避免在边界来回挂载/卸载
@@ -153,6 +170,7 @@ function unmountGroup() {
     measuredHeight.value = h && h > 0 ? h : null
     shouldRender.value = false
     shouldAnimate.value = false
+    readyIds.value = new Set()
     resetGif()
 }
 
@@ -296,7 +314,13 @@ function formatDate(d?: string) {
     overflow: hidden;
     background: var(--g-surface, #eee);
     box-shadow: var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
-    transition: box-shadow 0.3s ease, background-color 0.4s;
+    /* 缩略图解码完成前整张卡面透明，完成后淡入 */
+    opacity: 0;
+    transition: box-shadow 0.3s ease, background-color 0.4s, opacity 0.2s ease;
+}
+
+.card-inner.ready {
+    opacity: 1;
 }
 
 .card:hover .card-inner {
@@ -414,6 +438,10 @@ function formatDate(d?: string) {
 :global(html[data-motion='low'] .photo-group .animate-in .card) {
     animation: card-fade-in 0.15s ease-out forwards;
     animation-delay: 0s;
+}
+
+:global(html[data-motion='low'] .photo-group .card-inner) {
+    transition: box-shadow 0.3s ease, background-color 0.4s;
 }
 
 :global(html[data-motion='low'] .photo-group .card:hover .lazy-img) {
