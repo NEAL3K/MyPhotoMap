@@ -1,0 +1,392 @@
+import { ref, computed, watch, onUnmounted, type Ref } from 'vue'
+
+// 查看器的缩放 / 平移：状态为缩放比 k（1 = 适应画框）与平移 tx、ty（相对画框左上角，CSS px）。
+// 变换写作 translate(t) scale(k)，图上一点 p 映射到 t + k·p，
+// k 与 t 用同一比例插值时各点沿直线移动。
+
+const MIN_SCALE = 1
+const EPS = 1e-3
+const EASE_MS = 80
+const WHEEL_STEP = 0.0015
+const WHEEL_STEP_CTRL = 0.01
+const DRAG_THRESHOLD = 4
+const VELOCITY_WINDOW_MS = 80
+const INERTIA_START = 0.3
+const INERTIA_STOP = 0.02
+const INERTIA_DECAY_MS = 140
+
+interface View {
+    k: number
+    tx: number
+    ty: number
+}
+
+interface Options {
+    stageRef: Ref<HTMLElement | null>
+    frameRef: Ref<HTMLElement | null>
+    isLow: Ref<boolean>
+    // 传入画框宽度（px），返回最大缩放比
+    maxScale: (frameWidth: number) => number
+}
+
+export function usePanZoom(opts: Options) {
+    const { stageRef, frameRef, isLow } = opts
+
+    const current: View = { k: 1, tx: 0, ty: 0 }
+    const target: View = { k: 1, tx: 0, ty: 0 }
+
+    // 响应式镜像，用于渲染
+    const view = ref<View>({ k: 1, tx: 0, ty: 0 })
+    const targetK = ref(1)
+    const isDragging = ref(false)
+    // 最近一次是否为"放大到对焦点"，滚轮 / 拖动 / 还原后为 false
+    const focusView = ref(false)
+
+    const isZoomed = computed(() => targetK.value > 1)
+    // 当前（动画中的）缩放比，相对适应画框
+    const scale = computed(() => view.value.k)
+    const transformStyle = computed(() => {
+        const v = view.value
+        if (v.k === 1 && v.tx === 0 && v.ty === 0) return { transformOrigin: '0 0' }
+        return {
+            transformOrigin: '0 0',
+            transform: `translate(${v.tx}px, ${v.ty}px) scale(${v.k})`,
+        }
+    })
+
+    function publish() {
+        view.value = { k: current.k, tx: current.tx, ty: current.ty }
+        targetK.value = target.k
+    }
+
+    // ---- 几何 ----
+    function frameSize() {
+        const el = frameRef.value
+        return { W: el?.offsetWidth ?? 0, H: el?.offsetHeight ?? 0 }
+    }
+
+    // 舞台相对画框左上角的范围
+    function stageBox() {
+        const s = stageRef.value
+        const f = frameRef.value
+        if (!s || !f) return null
+        const sr = s.getBoundingClientRect()
+        const fr = f.getBoundingClientRect()
+        return { x0: sr.left - fr.left, x1: sr.right - fr.left, y0: sr.top - fr.top, y1: sr.bottom - fr.top }
+    }
+
+    function axisClamp(t: number, size: number, s0: number, s1: number) {
+        const lo = Math.min(s0, s1 - size)
+        const hi = Math.max(s0, s1 - size)
+        return Math.min(Math.max(t, lo), hi)
+    }
+
+    function clampView(v: View): View {
+        const { W, H } = frameSize()
+        const box = stageBox()
+        if (v.k <= MIN_SCALE + EPS || !box) return { k: 1, tx: 0, ty: 0 }
+        const max = opts.maxScale(W)
+        const k = Math.min(Math.max(v.k, MIN_SCALE), max)
+        return {
+            k,
+            tx: axisClamp(v.tx, k * W, box.x0, box.x1),
+            ty: axisClamp(v.ty, k * H, box.y0, box.y1),
+        }
+    }
+
+    function setView(dst: View, src: View) {
+        dst.k = src.k
+        dst.tx = src.tx
+        dst.ty = src.ty
+    }
+
+    // ---- 动画循环 ----
+    let raf = 0
+    let lastTs = 0
+
+    function stopLoop() {
+        if (raf) cancelAnimationFrame(raf)
+        raf = 0
+    }
+
+    function tick(ts: number) {
+        const dt = Math.min(ts - lastTs, 50)
+        lastTs = ts
+        const f = 1 - Math.exp(-dt / EASE_MS)
+        current.k += (target.k - current.k) * f
+        current.tx += (target.tx - current.tx) * f
+        current.ty += (target.ty - current.ty) * f
+        if (
+            Math.abs(target.k - current.k) < 0.001 &&
+            Math.abs(target.tx - current.tx) < 0.1 &&
+            Math.abs(target.ty - current.ty) < 0.1
+        ) {
+            setView(current, target)
+            raf = 0
+        } else {
+            raf = requestAnimationFrame(tick)
+        }
+        publish()
+    }
+
+    function animateTo(v: View) {
+        cancelInertia()
+        setView(target, clampView(v))
+        if (isLow.value) {
+            stopLoop()
+            setView(current, target)
+            publish()
+            return
+        }
+        publish()
+        if (!raf) {
+            lastTs = performance.now()
+            raf = requestAnimationFrame(tick)
+        }
+    }
+
+    function applyInstant(v: View) {
+        stopLoop()
+        const c = clampView(v)
+        setView(target, c)
+        setView(current, c)
+        publish()
+    }
+
+    // ---- 对外操作 ----
+    function reset(animated = true) {
+        focusView.value = false
+        if (animated) animateTo({ k: 1, tx: 0, ty: 0 })
+        else {
+            cancelInertia()
+            applyInstant({ k: 1, tx: 0, ty: 0 })
+        }
+    }
+
+    // 放大到归一化区域：左上角 (L, T)，边长为整图的 s 倍
+    function zoomToRegion(L: number, T: number, s: number) {
+        const { W, H } = frameSize()
+        const k = 1 / s
+        focusView.value = true
+        animateTo({ k, tx: -L * W * k, ty: -T * H * k })
+    }
+
+    // ---- 滚轮缩放 ----
+    function onWheel(e: WheelEvent) {
+        e.preventDefault()
+        const s = stageRef.value
+        if (!frameRef.value || !s) return
+        cancelInertia()
+        let dy = e.deltaY
+        if (e.deltaMode === 1) dy *= 16
+        else if (e.deltaMode === 2) dy *= s.clientHeight
+        const factor = Math.exp(-dy * (e.ctrlKey ? WHEEL_STEP_CTRL : WHEEL_STEP))
+        zoomAt(target.k * factor, e.clientX, e.clientY)
+    }
+
+    // 缩放到 k，并保持指针（视口坐标）下的那一点不动
+    function zoomAt(k: number, clientX: number, clientY: number) {
+        const f = frameRef.value
+        if (!f) return
+        const k2 = Math.min(Math.max(k, MIN_SCALE), opts.maxScale(f.offsetWidth))
+        const fr = f.getBoundingClientRect()
+        const cx = clientX - fr.left
+        const cy = clientY - fr.top
+        const px = (cx - target.tx) / target.k
+        const py = (cy - target.ty) / target.k
+        focusView.value = false
+        animateTo({ k: k2, tx: cx - k2 * px, ty: cy - k2 * py })
+    }
+
+    // ---- 拖动平移 ----
+    let pointerId = -1
+    let startX = 0
+    let startY = 0
+    let lastX = 0
+    let lastY = 0
+    let moved = false
+    let swallowClick = false
+    let samples: Array<{ t: number; x: number; y: number }> = []
+
+    function onPointerDown(e: PointerEvent) {
+        if (e.button !== 0 || target.k <= 1) return
+        if ((e.target as Element | null)?.closest('button')) return
+        cancelInertia()
+        stopLoop()
+        setView(current, target)
+        pointerId = e.pointerId
+        startX = lastX = e.clientX
+        startY = lastY = e.clientY
+        moved = false
+        samples = [{ t: performance.now(), x: e.clientX, y: e.clientY }]
+    }
+
+    function onPointerMove(e: PointerEvent) {
+        if (e.pointerId !== pointerId) return
+        if (!moved) {
+            if (Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD) return
+            moved = true
+            isDragging.value = true
+            focusView.value = false
+            // 确认是拖动后才捕获指针：按下即捕获会让单击的 click 落到 .stage 上，触发"点空白关闭"
+            try {
+                stageRef.value?.setPointerCapture(e.pointerId)
+            } catch {
+                // 忽略
+            }
+        }
+        const now = performance.now()
+        const dx = e.clientX - lastX
+        const dy = e.clientY - lastY
+        lastX = e.clientX
+        lastY = e.clientY
+        samples.push({ t: now, x: e.clientX, y: e.clientY })
+        while (samples.length > 2 && now - samples[0].t > VELOCITY_WINDOW_MS) samples.shift()
+        const c = clampView({ k: target.k, tx: target.tx + dx, ty: target.ty + dy })
+        setView(target, c)
+        setView(current, c)
+        publish()
+    }
+
+    function onPointerUp(e: PointerEvent) {
+        if (e.pointerId !== pointerId) return
+        pointerId = -1
+        try {
+            stageRef.value?.releasePointerCapture(e.pointerId)
+        } catch {
+            // 忽略
+        }
+        if (!moved) return
+        isDragging.value = false
+        swallowClick = true
+        setTimeout(() => { swallowClick = false }, 50)
+        if (isLow.value || e.type === 'pointercancel') return
+        const now = performance.now()
+        const first = samples[0]
+        const last = samples[samples.length - 1]
+        const span = last.t - first.t
+        if (span <= 0 || now - last.t > VELOCITY_WINDOW_MS) return
+        const vx = (last.x - first.x) / span
+        const vy = (last.y - first.y) / span
+        if (Math.hypot(vx, vy) > INERTIA_START) startInertia(vx, vy)
+    }
+
+    // 拖动结束后的点击不应触发 .stage 的"点空白关闭"
+    function onClickCapture(e: MouseEvent) {
+        if (!swallowClick) return
+        swallowClick = false
+        e.stopPropagation()
+    }
+
+    // ---- 惯性 ----
+    let inertiaRaf = 0
+
+    function cancelInertia() {
+        if (inertiaRaf) cancelAnimationFrame(inertiaRaf)
+        inertiaRaf = 0
+    }
+
+    function startInertia(vx: number, vy: number) {
+        let last = performance.now()
+        const step = (ts: number) => {
+            const dt = Math.min(ts - last, 50)
+            last = ts
+            const wantX = target.tx + vx * dt
+            const wantY = target.ty + vy * dt
+            const c = clampView({ k: target.k, tx: wantX, ty: wantY })
+            if (c.tx !== wantX) vx = 0
+            if (c.ty !== wantY) vy = 0
+            setView(target, c)
+            setView(current, c)
+            publish()
+            const decay = Math.exp(-dt / INERTIA_DECAY_MS)
+            vx *= decay
+            vy *= decay
+            inertiaRaf = Math.hypot(vx, vy) < INERTIA_STOP ? 0 : requestAnimationFrame(step)
+        }
+        inertiaRaf = requestAnimationFrame(step)
+    }
+
+    // ---- 画框尺寸变化：按比例缩放平移量 ----
+    let ro: ResizeObserver | null = null
+    let oldW = 0
+    let oldH = 0
+    // 画框宽度的响应式副本，供外部按原图像素换算百分比
+    const frameWidth = ref(0)
+
+    function onFrameResize() {
+        const { W, H } = frameSize()
+        frameWidth.value = W
+        if (oldW > 0 && oldH > 0 && W > 0 && H > 0 && (W !== oldW || H !== oldH)) {
+            const rx = W / oldW
+            const ry = H / oldH
+            applyInstant({ k: target.k, tx: target.tx * rx, ty: target.ty * ry })
+        }
+        if (W > 0 && H > 0) {
+            oldW = W
+            oldH = H
+        }
+    }
+
+    // ---- 元素出现 / 消失时挂载与卸载监听 ----
+    function detach(stage: HTMLElement | null, frame: HTMLElement | null) {
+        if (stage) {
+            stage.removeEventListener('wheel', onWheel)
+            stage.removeEventListener('pointerdown', onPointerDown)
+            stage.removeEventListener('pointermove', onPointerMove)
+            stage.removeEventListener('pointerup', onPointerUp)
+            stage.removeEventListener('pointercancel', onPointerUp)
+            stage.removeEventListener('click', onClickCapture, true)
+        }
+        if (frame) {
+            ro?.disconnect()
+            ro = null
+        }
+    }
+
+    watch(
+        [stageRef, frameRef],
+        ([stage, frame], [oldStage, oldFrame]) => {
+            if (stage !== oldStage) {
+                detach(oldStage ?? null, null)
+                if (stage) {
+                    stage.addEventListener('wheel', onWheel, { passive: false })
+                    stage.addEventListener('pointerdown', onPointerDown)
+                    stage.addEventListener('pointermove', onPointerMove)
+                    stage.addEventListener('pointerup', onPointerUp)
+                    stage.addEventListener('pointercancel', onPointerUp)
+                    stage.addEventListener('click', onClickCapture, true)
+                }
+            }
+            if (frame !== oldFrame) {
+                detach(null, oldFrame ?? null)
+                if (frame) {
+                    oldW = frame.offsetWidth
+                    oldH = frame.offsetHeight
+                    frameWidth.value = oldW
+                    ro = new ResizeObserver(onFrameResize)
+                    ro.observe(frame)
+                }
+            }
+        },
+        { flush: 'post', immediate: true },
+    )
+
+    onUnmounted(() => {
+        detach(stageRef.value, frameRef.value)
+        stopLoop()
+        cancelInertia()
+    })
+
+    return {
+        transformStyle,
+        isZoomed,
+        isDragging,
+        focusView,
+        scale,
+        frameWidth,
+        zoomAt,
+        zoomToRegion,
+        reset,
+    }
+}

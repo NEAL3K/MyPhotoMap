@@ -53,7 +53,7 @@ localImagesRouter.get('/:absPath(*)', async (req, res) => {
     // 文件成功打开后再设置图片相关的响应头，出错时不会把错误响应当成图片缓存
     fileStream.once('open', () => {
       res.setHeader('Content-Type', contentType)
-      res.setHeader('Cache-Control', 'public, max-age=31536000') // Cache for 1 year
+      res.setHeader('Cache-Control', 'no-store') // 原图不让浏览器缓存
       res.setHeader('Content-Length', stat.size)
       fileStream.pipe(res)
     })

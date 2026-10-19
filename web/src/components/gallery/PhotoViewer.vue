@@ -2,24 +2,33 @@
     <Teleport to="body">
         <Transition name="viewer">
             <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
-                :aria-label="photo.title || '照片查看'">
+                :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
-                <div class="viewer-bg" :style="{ backgroundImage: photo.thumbnailUrl ? `url(&quot;${photo.thumbnailUrl}&quot;)` : undefined }"></div>
+                <div class="viewer-bg-wrap">
+                    <Transition name="bg-fade">
+                        <div :key="photo.id" class="viewer-bg" :style="{ backgroundImage: photo.thumbnailUrl ? `url(&quot;${photo.thumbnailUrl}&quot;)` : undefined }"></div>
+                    </Transition>
+                </div>
 
                 <div class="main-view">
-                    <div class="stage" @click.self="close">
+                    <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }" @click.self="close">
                         <div class="stage-inner">
                             <!-- 先显示缩略图占位，原图加载完成后淡入覆盖 -->
-                            <div class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
-                                <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" />
-                                <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
-                                    :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''"
-                                    @load="originalLoaded = true" @error="originalFailed = true" />
+                            <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
+                                <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
+                                    <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" draggable="false" />
+                                    <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
+                                        :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''" draggable="false"
+                                        @load="onOriginalLoad" @error="originalFailed = true" />
+                                </div>
                             </div>
                         </div>
 
                         <div v-if="!originalLoaded && !originalFailed" class="status">原图加载中…</div>
                         <div v-else-if="originalFailed" class="status">原图无法显示，当前为缩略图</div>
+                        <button v-if="isZoomed" class="status zoom-indicator" title="还原（Esc）" @click="resetZoom()">
+                            {{ scalePercent }}% · 还原
+                        </button>
                     </div>
 
                     <button v-if="hasPrev" class="nav-btn nav-prev" title="上一张（←）" @click="go(-1)">
@@ -35,10 +44,24 @@
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
+                        <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" title="放大到对焦点（F）"
+                            @click="toggleFocusZoom">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
+                                <path d="M12 9v6M9 12h6" />
+                            </svg>
+                        </button>
                         <button class="icon-btn" :class="{ active: infoOpen }" title="照片信息" @click="infoOpen = !infoOpen">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <circle cx="12" cy="12" r="9" />
                                 <path d="M12 11v6M12 7.5v.01" />
+                            </svg>
+                        </button>
+                        <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" title="快捷键"
+                            @click="shortcutsOpen = !shortcutsOpen">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <rect x="2.5" y="6" width="19" height="12" rx="2" />
+                                <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
                             </svg>
                         </button>
                         <button class="icon-btn" title="关闭（Esc）" @click="close">
@@ -47,6 +70,24 @@
                             </svg>
                         </button>
                     </div>
+
+                    <!-- 快捷键面板 -->
+                    <Transition name="fade">
+                        <div v-if="shortcutsOpen" class="shortcuts-panel">
+                            <h3 class="group-title">快捷键</h3>
+                            <div class="shortcut-list">
+                                <template v-for="s in shortcuts" :key="s.desc">
+                                    <div class="shortcut-keys">
+                                        <span v-if="s.mouse" class="shortcut-mouse">{{ s.keys[0] }}</span>
+                                        <template v-else>
+                                            <kbd v-for="k in s.keys" :key="k">{{ k }}</kbd>
+                                        </template>
+                                    </div>
+                                    <div class="shortcut-desc">{{ s.desc }}</div>
+                                </template>
+                            </div>
+                        </div>
+                    </Transition>
 
                     <!-- 底部胶片条 -->
                     <div ref="filmstripRef" class="filmstrip">
@@ -88,6 +129,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { usePanZoom } from './usePanZoom'
 import type { Photo } from '../../stores/photos'
 import { useMotion } from '../../composables/motion'
 
@@ -129,10 +171,92 @@ function close() {
 const originalLoaded = ref(false)
 const originalFailed = ref(false)
 
+// 加载后预先按原尺寸解码：否则首次放大时浏览器要同步解码整张大图（3000 万像素约 0.4s），期间画面停住
+function onOriginalLoad(e: Event) {
+    originalLoaded.value = true
+    const img = e.target as HTMLImageElement
+    img.decode?.().catch(() => {})
+}
+
 watch(() => photo.value?.id, () => {
     originalLoaded.value = false
     originalFailed.value = false
+    resetZoom(false)
 })
+
+// ---- 缩放 / 平移 ----
+// 放大区域边长占整图宽高的比例
+const FOCUS_ZOOM_SIZE = 0.2
+const focusPoint = computed(() => photo.value?.exif?.FocusPoint ?? null)
+
+const stageRef = ref<HTMLElement | null>(null)
+const frameRef = ref<HTMLElement | null>(null)
+
+// 最大缩放（按原图像素）：400%
+const MAX_PIXEL_ZOOM = 4
+
+// 原图宽度（像素，按显示方向）：优先取已加载原图的实际尺寸，其次用数据库记录的宽度
+function imagePixelWidth() {
+    const img = stageRef.value?.querySelector<HTMLImageElement>('.original-img.loaded')
+    return img?.naturalWidth || photo.value?.width || 0
+}
+
+// 显示为 100% 时的缩放比：原图 1 像素对应屏幕 1 个物理像素。
+// 缩放比 k 以"适应画框"为 1，画框宽 W 个 CSS 像素 = W × devicePixelRatio 个物理像素
+function oneToOneScale(frameWidth: number, ratio = window.devicePixelRatio) {
+    const natural = imagePixelWidth()
+    if (!natural || !frameWidth) return 0
+    return natural / (frameWidth * ratio)
+}
+
+// 屏幕缩放比例（窗口移到另一块屏幕、浏览器缩放时会变，此时会触发 resize）
+const dpr = ref(window.devicePixelRatio)
+function onWindowResize() {
+    dpr.value = window.devicePixelRatio
+}
+
+// 最大缩放：不小于 4 倍和对焦放大倍数，且原图可放大到 MAX_PIXEL_ZOOM
+function maxScale(frameWidth: number) {
+    return Math.max(4, 1 / FOCUS_ZOOM_SIZE, MAX_PIXEL_ZOOM * oneToOneScale(frameWidth))
+}
+
+const { transformStyle, isZoomed, isDragging, focusView, scale, frameWidth, zoomAt, zoomToRegion, reset } =
+    usePanZoom({ stageRef, frameRef, isLow, maxScale })
+
+// 按原图像素计算的显示百分比。缩放比 k 相对适应画框，窗口或信息栏改变画框宽度时 k 不变，
+// 实际的像素倍率随之变化，因此这里依赖画框宽度、屏幕缩放比例和原图是否加载完成
+const scalePercent = computed(() => {
+    void originalLoaded.value
+    const base = oneToOneScale(frameWidth.value, dpr.value)
+    return base ? Math.round((scale.value / base) * 100) : Math.round(scale.value * 100)
+})
+
+function resetZoom(animated = true) {
+    reset(animated)
+}
+
+// 双击：放大时还原；未放大时以双击位置为中心放大到 100%（原图比屏幕小时改为放大 2 倍）
+function onImageDblclick(e: MouseEvent) {
+    if (isZoomed.value) {
+        reset(true)
+        return
+    }
+    const base = oneToOneScale(frameRef.value?.offsetWidth ?? 0)
+    zoomAt(base > 1.05 ? base : 2, e.clientX, e.clientY)
+}
+
+// 已在对焦视图则还原，否则放大到对焦点（以对焦点为中心并限制在图内）
+function toggleFocusZoom() {
+    const fp = focusPoint.value
+    if (!fp) return
+    if (focusView.value) {
+        reset(true)
+        return
+    }
+    const s = FOCUS_ZOOM_SIZE
+    const clamp = (v: number) => Math.min(Math.max(v, s / 2), 1 - s / 2)
+    zoomToRegion(clamp(fp.x) - s / 2, clamp(fp.y) - s / 2, s)
+}
 
 // 按照片比例确定画框，缩略图与原图叠放在同一画框内，切换时不跳动
 const frameStyle = computed(() => {
@@ -144,11 +268,14 @@ const frameStyle = computed(() => {
 // ---- 胶片条：当前项保持居中 ----
 const filmstripRef = ref<HTMLElement | null>(null)
 
-watch(index, async (i) => {
+// 刚打开时直接定位到当前项，之后切换照片才平滑滚动
+watch(index, async (i, prev) => {
     if (i < 0) return
+    const opening = prev === undefined || prev < 0
     await nextTick()
     const el = filmstripRef.value?.querySelector<HTMLElement>('[data-active]')
-    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: isLow.value ? 'auto' : 'smooth' })
+    const smooth = !opening && !isLow.value
+    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: smooth ? 'smooth' : ('instant' as ScrollBehavior) })
 }, { immediate: true })
 
 // ---- 打开时锁定页面滚动 ----
@@ -161,19 +288,59 @@ watch(index, (i) => {
     if (props.photoId && i < 0) close()
 })
 
+// ---- 快捷键面板 ----
+const shortcutsOpen = ref(false)
+
+watch(photo, (p) => {
+    if (!p) shortcutsOpen.value = false
+})
+
+// 面板打开时，点击面板以外的地方先收起面板（捕获阶段处理）。
+// 点在图片或空白处只收起面板，不再触发退出放大、关闭查看器；
+// 点在按钮上（翻页、胶片条、顶栏）照常生效。
+function onViewerClickCapture(e: MouseEvent) {
+    if (!shortcutsOpen.value) return
+    const target = e.target as Element | null
+    if (target?.closest('.shortcuts-panel, .shortcuts-btn')) return
+    shortcutsOpen.value = false
+    if (!target?.closest('button')) e.stopPropagation()
+}
+
+// 快捷键说明列表，修改 onKeydown 时需同步更新
+const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
+    { keys: ['←', '→'], desc: '上一张 / 下一张' },
+    { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
+    { keys: ['Esc'], desc: '依次关闭本面板、还原缩放、关闭查看器' },
+    { keys: ['滚轮'], desc: '以指针为中心放大 / 缩小', mouse: true },
+    { keys: ['拖动'], desc: '放大后平移查看', mouse: true },
+    { keys: ['双击图片'], desc: '放大到 100%（原图像素）/ 还原', mouse: true },
+]
+
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
-    if (e.key === 'Escape') close()
+    if (e.key === 'Escape') {
+        if (shortcutsOpen.value) shortcutsOpen.value = false
+        else if (isZoomed.value) reset(true)
+        else close()
+    }
+    else if (e.key === 'f' || e.key === 'F') {
+        if (!focusPoint.value) return
+        toggleFocusZoom()
+    }
     else if (e.key === 'ArrowLeft') go(-1)
     else if (e.key === 'ArrowRight') go(1)
     else return
     e.preventDefault()
 }
 
-onMounted(() => window.addEventListener('keydown', onKeydown))
+onMounted(() => {
+    window.addEventListener('keydown', onKeydown)
+    window.addEventListener('resize', onWindowResize)
+})
 onUnmounted(() => {
     window.removeEventListener('keydown', onKeydown)
+    window.removeEventListener('resize', onWindowResize)
     document.documentElement.style.overflow = ''
 })
 
@@ -303,7 +470,33 @@ const shootingRows = computed<InfoRow[]>(() => {
     background-position: center;
     filter: blur(48px) brightness(0.4) saturate(1.2);
     transform: scale(1.15);
-    transition: background-image 0.4s ease;
+}
+
+/* 背景容器：自成层叠上下文，保证内部 z-index 不会盖过 .main-view */
+.viewer-bg-wrap {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+}
+
+/* 背景交叉淡入：新层在上方淡入，旧层保持不透明直到淡入结束（避免变暗闪烁）。
+   leave-active 的 0.4s 延迟只是让 Vue 等到新层淡入完成后再卸载旧层 */
+.bg-fade-enter-active {
+    z-index: 1;
+    transition: opacity 0.3s ease;
+}
+
+.bg-fade-leave-active {
+    transition: opacity 0s linear 0.3s;
+}
+
+.bg-fade-enter-from {
+    opacity: 0;
+}
+
+.bg-fade-leave-to {
+    opacity: 0;
 }
 
 /* ---- 左侧主视图 ---- */
@@ -323,6 +516,16 @@ const shootingRows = computed<InfoRow[]>(() => {
     align-items: center;
     justify-content: center;
     padding: 56px 80px 16px;
+    overflow: hidden;
+}
+
+.stage.zoomed {
+    cursor: grab;
+    touch-action: none;
+}
+
+.stage.dragging {
+    cursor: grabbing;
 }
 
 /* 画框区域作为尺寸容器，画框按照片比例以 contain 方式适配 */
@@ -344,6 +547,12 @@ const shootingRows = computed<InfoRow[]>(() => {
     height: 100%;
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
     pointer-events: auto;
+}
+
+/* 缩放层：包裹缩略图与原图，变换由 usePanZoom 逐帧驱动（不加 will-change，避免放大后发糊） */
+.zoom-layer {
+    position: absolute;
+    inset: 0;
 }
 
 .frame.has-ratio {
@@ -381,6 +590,19 @@ const shootingRows = computed<InfoRow[]>(() => {
     color: var(--v-text-muted);
     font-size: 12px;
     pointer-events: none;
+}
+
+.zoom-indicator {
+    bottom: 56px;
+    border: none;
+    cursor: pointer;
+    pointer-events: auto;
+    font-variant-numeric: tabular-nums;
+}
+
+.zoom-indicator:hover {
+    background: rgba(0, 0, 0, 0.7);
+    color: var(--v-text);
 }
 
 .nav-btn,
@@ -449,6 +671,66 @@ const shootingRows = computed<InfoRow[]>(() => {
 .icon-btn {
     width: 36px;
     height: 36px;
+}
+
+/* ---- 快捷键面板 ---- */
+.shortcuts-panel {
+    position: absolute;
+    top: 58px;
+    right: 16px;
+    z-index: 3;
+    min-width: 240px;
+    padding: 12px 14px;
+    border: 1px solid var(--v-border);
+    border-radius: 10px;
+    background: var(--v-panel);
+    backdrop-filter: blur(20px);
+    font-size: 13px;
+}
+
+.shortcuts-panel .group-title {
+    margin-bottom: 8px;
+}
+
+.shortcut-list {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 8px 14px;
+}
+
+.shortcut-keys {
+    display: flex;
+    gap: 4px;
+}
+
+.shortcut-keys kbd {
+    min-width: 22px;
+    padding: 1px 6px;
+    border: 1px solid var(--v-border);
+    border-radius: 4px;
+    background: var(--v-btn);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 12px;
+    text-align: center;
+}
+
+.shortcut-mouse {
+    color: var(--v-text-muted);
+}
+
+.shortcut-desc {
+    color: var(--v-text);
+}
+
+.fade-enter-active,
+.fade-leave-active {
+    transition: opacity 0.15s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+    opacity: 0;
 }
 
 /* ---- 胶片条 ---- */
@@ -591,7 +873,9 @@ const shootingRows = computed<InfoRow[]>(() => {
 :global(html[data-motion='low'] .viewer.viewer-enter-active),
 :global(html[data-motion='low'] .viewer.viewer-leave-active),
 :global(html[data-motion='low'] .viewer .original-img),
-:global(html[data-motion='low'] .viewer .viewer-bg) {
+:global(html[data-motion='low'] .viewer .shortcuts-panel),
+:global(html[data-motion='low'] .viewer .bg-fade-enter-active),
+:global(html[data-motion='low'] .viewer .bg-fade-leave-active) {
     transition: none;
 }
 </style>

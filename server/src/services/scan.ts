@@ -145,8 +145,10 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     // 按真实内容判断类型（扩展名可能是错的）
     const mimeType = detectMimeType(metadata) ?? null
     const isHeic = mimeType === IMG_HEIC
-    let width = exif?.ImageWidth || metadata.width || undefined
-    let height = exif?.ImageHeight || metadata.height || undefined
+    // 以实际解码尺寸为准：EXIF 里的 ExifImageWidth/Height 可能是旧值，
+    // 例如在编辑软件里旋转过的照片，像素已转正但标签没更新
+    let width = metadata.width || exif?.ImageWidth || undefined
+    let height = metadata.height || exif?.ImageHeight || undefined
 
     // 处理 EXIF Orientation：如果照片需要旋转90°或270°，交换宽高
     // HEIC 由 libheif 解码，像素已是正向，宽高在下面直接取解码结果
@@ -171,7 +173,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
     }
     const aspectRatio = width && height ? width / height : undefined
-    const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(thumbSource)
+    const { thumbnailBuffer, thumbnailHash, thumbnailVersion } = await generateThumbnail(thumbSource)
     timers.thumbEnd = performance.now();
 
     // 地理编码
@@ -207,7 +209,8 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       fileSize: stat.size,
       lastModified: stat.mtime.toISOString(),
       originalUrl,
-      thumbnailUrl: `/thumb/${thumbName}`,
+      // ?v= 为缩略图内容版本，重新生成后 URL 变化，浏览器长期缓存随之失效
+      thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
       tags: JSON.stringify([]),
       exif: JSON.stringify(exif || {} satisfies NeededExif),

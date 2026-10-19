@@ -27,6 +27,8 @@ export interface NeededExif {
   FNumber?: number
   ISO?: number
   FocalLength?: number
+  // 对焦点：归一化 0..1，左上角为原点，按显示方向（已应用 Orientation）
+  FocusPoint?: { x: number; y: number }
 }
 
 // 安全格式化日期：支持 ExifDateTime / ExifDate / string，无效时返回 undefined 而不是抛错
@@ -96,6 +98,68 @@ export function detectMimeType(metadata: Metadata): string | undefined {
 }
 
 /**
+ * 解析对焦点（Sony 的 FocusLocation: "W H X Y"，坐标基于未旋转的存储像素）
+ * 返回按 EXIF Orientation 旋转后、以显示方向为准的归一化坐标（左上角为原点，0..1）
+ */
+export function parseFocusPoint(focusLocation: unknown, orientation?: number): { x: number; y: number } | undefined {
+  if (focusLocation == null) return undefined
+  const parts: unknown[] = Array.isArray(focusLocation)
+    ? focusLocation
+    : typeof focusLocation === 'string'
+      ? focusLocation.trim().split(/\s+/)
+      : []
+  if (parts.length !== 4) return undefined
+  const nums = parts.map((p) => (typeof p === 'number' ? p : typeof p === 'string' && p !== '' ? Number(p) : NaN))
+  if (!nums.every(Number.isFinite)) return undefined
+  const [w, h, fx, fy] = nums
+  if (w <= 0 || h <= 0 || fx < 0 || fx > w || fy < 0 || fy > h) return undefined
+  const u = fx / w
+  const v = fy / h
+  let x: number
+  let y: number
+  switch (orientation) {
+    case 2: [x, y] = [1 - u, v]; break
+    case 3: [x, y] = [1 - u, 1 - v]; break
+    case 4: [x, y] = [u, 1 - v]; break
+    case 5: [x, y] = [v, u]; break
+    case 6: [x, y] = [1 - v, u]; break
+    case 7: [x, y] = [1 - v, 1 - u]; break
+    case 8: [x, y] = [v, 1 - u]; break
+    default: [x, y] = [u, v]
+  }
+  const r = (n: number) => Math.round(n * 10000) / 10000
+  return { x: r(x), y: r(y) }
+}
+
+function buildExif(tags: any, metadata: Metadata): NeededExif {
+  return {
+    DateTimeOriginal: formatDate(tags.DateTimeOriginal),
+    DateTimeDigitized: formatDate(tags.DateTimeDigitized),
+    CreateDate: formatDate(tags.CreateDate),
+    DateCreated: formatDate(tags.DateCreated),
+    CreationTime: formatDate(tags.CreationTime),
+    OffsetTime: tags.OffsetTime,
+    OffsetTimeOriginal: tags.OffsetTimeOriginal,
+    OffsetTimeDigitized: tags.OffsetTimeDigitized,
+    ImageWidth: tags.ExifImageWidth || metadata.width,
+    ImageHeight: tags.ExifImageHeight || metadata.height,
+    GPSLatitude: tags.GPSLatitude,
+    GPSLongitude: tags.GPSLongitude,
+    Orientation: tags.Orientation,
+    Make: tags.Make,
+    Model: tags.Model,
+    LensMake: tags.LensMake,
+    LensModel: tags.LensModel,
+    ColorSpace: inferColorSpace(metadata),
+    ExposureTime: tags.ExposureTime,
+    FNumber: tags.FNumber,
+    ISO: tags.ISO,
+    FocalLength: tags.FocalLength,
+    FocusPoint: parseFocusPoint(tags.FocusLocation, tags.Orientation),
+  }
+}
+
+/**
  * 提取EXIF数据和元数据
  * @param input - 可以是Buffer或文件路径
  * - 文件路径模式：直接读取，无需临时文件（性能优化）
@@ -111,34 +175,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
 
     try {
       const tags = await exiftool.read(input)
-      // console.log('tags',tags)
-
-      const exif: NeededExif = {
-        DateTimeOriginal: formatDate(tags.DateTimeOriginal),
-        DateTimeDigitized: formatDate(tags.DateTimeDigitized),
-        CreateDate: formatDate((tags as any).CreateDate),
-        DateCreated: formatDate((tags as any).DateCreated),
-        CreationTime: formatDate((tags as any).CreationTime),
-        OffsetTime: (tags as any).OffsetTime,
-        OffsetTimeOriginal: (tags as any).OffsetTimeOriginal,
-        OffsetTimeDigitized: (tags as any).OffsetTimeDigitized,
-        ImageWidth: (tags as any).ExifImageWidth || metadata.width,
-        ImageHeight: (tags as any).ExifImageHeight || metadata.height,
-        GPSLatitude: (tags as any).GPSLatitude,
-        GPSLongitude: (tags as any).GPSLongitude,
-        Orientation: (tags as any).Orientation,
-        Make: (tags as any).Make,
-        Model: (tags as any).Model,
-        LensMake: (tags as any).LensMake,
-        LensModel: (tags as any).LensModel,
-        ColorSpace: inferColorSpace(metadata),
-        ExposureTime: (tags as any).ExposureTime,
-        FNumber: (tags as any).FNumber,
-        ISO: (tags as any).ISO,
-        FocalLength: (tags as any).FocalLength,
-      }
-
-      return { exif, metadata }
+      return { exif: buildExif(tags, metadata), metadata }
     } catch {
       // fallback with minimal info
       const exif: NeededExif = {
@@ -160,29 +197,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
     tmp = path.resolve(tempDir, `${crypto.randomUUID()}.img`)
     await writeFile(tmp, input)
     const tags = await exiftool.read(tmp)
-
-    const exif: NeededExif = {
-      DateTimeOriginal: formatDate(tags.DateTimeOriginal),
-      DateTimeDigitized: formatDate(tags.DateTimeDigitized),
-      CreateDate: formatDate((tags as any).CreateDate),
-      DateCreated: formatDate((tags as any).DateCreated),
-      CreationTime: formatDate((tags as any).CreationTime),
-      OffsetTime: (tags as any).OffsetTime,
-      OffsetTimeOriginal: (tags as any).OffsetTimeOriginal,
-      OffsetTimeDigitized: (tags as any).OffsetTimeDigitized,
-      ImageWidth: (tags as any).ExifImageWidth || metadata.width,
-      ImageHeight: (tags as any).ExifImageHeight || metadata.height,
-      GPSLatitude: (tags as any).GPSLatitude,
-      GPSLongitude: (tags as any).GPSLongitude,
-      Orientation: (tags as any).Orientation,
-      Make: (tags as any).Make,
-      Model: (tags as any).Model,
-      LensMake: (tags as any).LensMake,
-      LensModel: (tags as any).LensModel,
-      ColorSpace: inferColorSpace(metadata),
-    }
-
-    return { exif, metadata }
+    return { exif: buildExif(tags, metadata), metadata }
   } catch {
     // fallback with minimal info
     const exif: NeededExif = {

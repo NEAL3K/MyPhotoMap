@@ -1,18 +1,21 @@
 <template>
     <div ref="containerRef" class="photo-group" :class="{ collapsed }" :style="groupStyle">
-        <!-- 懒渲染：只有进入视窗后才挂载 MasonryWall -->
-        <div v-if="shouldRender && !collapsed" class="photo-grid"
+        <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
+        <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
             :class="{ 'animate-in': shouldAnimate, instant: instantShow }">
-            <MasonryWall :items="photos" :ssr-columns="4" :column-width="250" :gap="12">
-                <template #default="{ item: p, index }">
-                    <a class="card" :style="{ '--card-index': index }" :href="p.originalUrl" target="_blank"
+            <div v-if="estimate" class="masonry">
+                <div class="masonry-col" v-for="(col, ci) in layoutColumns" :key="ci">
+                    <a class="card" v-for="{ p, index } in col" :key="p.id" :style="{ '--card-index': index }"
+                        :href="p.originalUrl" target="_blank"
                         rel="noreferrer" :title="p.title" @click="onCardClick($event, p)"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
-                        <div class="card-inner">
+                        <div class="card-inner" :class="{ ready: !p.thumbnailUrl || readyIds.has(p.id) }">
                             <div class="img-container" :class="{ long: isLongPhoto(p) }"
                                 :style="{ aspectRatio: photoRatio(p) }">
-                                <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy" />
+                                <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy"
+                                    decoding="async" @load="onThumbLoad($event, p.id)"
+                                    @error="markReady(p.id)" />
                                 <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
                                 <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
                                     class="lazy-img gif-live" :class="{ ready: gifReady }"
@@ -27,14 +30,17 @@
                             </div>
                         </div>
                     </a>
-                </template>
-            </MasonryWall>
+                </div>
+            </div>
         </div>
         <!-- 折叠时显示占位符 -->
         <div v-else-if="collapsed" class="collapsed-placeholder">
             已折叠 {{ photos.length }} 张照片
         </div>
         <!-- 未进入视窗时的占位 -->
+        <!-- 曾经挂载过、卸载后的占位：一整块实测高度，避免滚动跳动 -->
+        <div v-else-if="measuredHeight !== null" class="loading-placeholder"
+            :style="{ height: measuredHeight + 'px' }"></div>
         <div v-else class="loading-placeholder" :style="estimate ? { height: estimate.height + 'px' } : undefined">
             <!-- 有估算时按真实列布局显示骨架；照片过多时只画一整块 -->
             <template v-if="estimate && photos.length <= 40">
@@ -51,8 +57,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import MasonryWall from '@yeger/vue-masonry-wall'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
 import { gridWidth, estimateMasonry, photoRatio, isLongPhoto, registerGroupEl, unregisterGroupEl } from './groupMetrics'
@@ -82,59 +87,139 @@ function onCardEnter(p: Photo) {
     gifReady.value = false
     gifHover.value = p.id
 }
+function resetGif() {
+    gifHover.value = null
+    gifReady.value = false
+}
 function onCardLeave(p: Photo) {
     if (gifHover.value === p.id) gifHover.value = null
 }
 
+// 缩略图解码完成的照片 id：卡片整体（底色、阴影、图片）在此之前保持透明，避免快速滚动时闪出空白卡面
+const readyIds = ref<Set<string>>(new Set())
+function markReady(id: string) {
+    if (readyIds.value.has(id)) return
+    const next = new Set(readyIds.value)
+    next.add(id)
+    readyIds.value = next
+}
+// 加载完成后等位图解码好再淡入；解码失败也照常显示
+function onThumbLoad(e: Event, id: string) {
+    const img = e.target as HTMLImageElement
+    img.decode().then(() => markReady(id), () => markReady(id))
+}
+
 const containerRef = ref<HTMLElement | null>(null)
+const gridRef = ref<HTMLElement | null>(null)
 const shouldRender = ref(false)
 const shouldAnimate = ref(false)
-// 时间轴跳转期间挂载：直接显示，不播放入场动画
+// 时间轴跳转期间挂载、或卸载后重新挂载：直接显示，不播放入场动画（入场动画只在首次挂载播放）
 const instantShow = ref(false)
+// 卸载前实测的网格高度，卸载期间作为占位高度；输入变化后失效，回退到估算值
+const measuredHeight = ref<number | null>(null)
 
-// 按 MasonryWall 的布局算法估算高度，作为占位高度与挂载后的 min-height，避免布局抖动
+// 按瀑布流布局算法估算高度，作为占位高度与挂载后的 min-height，避免布局抖动
 const estimate = computed(() => estimateMasonry(props.photos, gridWidth.value))
-const groupStyle = computed(() =>
-    estimate.value && !props.collapsed ? { minHeight: estimate.value.height + 'px' } : undefined
+// 每列的卡片：p 为照片，index 为其在 photos 中的原始下标（用于入场动画错峰）
+const layoutColumns = computed(() =>
+    estimate.value?.items.map(col => col.map(i => ({ p: props.photos[i], index: i }))) ?? []
 )
+const groupStyle = computed(() => {
+    if (props.collapsed) return undefined
+    const h = measuredHeight.value ?? estimate.value?.height
+    return h ? { minHeight: h + 'px' } : undefined
+})
 
-let observer: IntersectionObserver | null = null
+// 照片、宽度或折叠状态变化后，旧的实测高度不再可信
+watch([() => props.photos, gridWidth, () => props.collapsed], () => {
+    measuredHeight.value = null
+})
+// 折叠时 DOM 已被移除，同步清理 GIF 悬浮状态与淡入状态；并允许展开后重新按可见性挂载
+watch(() => props.collapsed, (c) => {
+    if (!c) return
+    resetGif()
+    readyIds.value = new Set()
+})
+
+// 滞后区间：进入近区（200px）才挂载，离开远区（视口高度 1.5 倍）才卸载，避免在边界来回挂载/卸载
+const MOUNT_MARGIN_PX = 500
+const MOUNT_MARGIN = `${MOUNT_MARGIN_PX}px`
+const UNMOUNT_MARGIN = '150% 0px'
+
+let mountObserver: IntersectionObserver | null = null
+let unmountObserver: IntersectionObserver | null = null
+
+function mountGroup() {
+    if (shouldRender.value) return
+    const firstTime = !hasMounted
+    hasMounted = true
+    shouldRender.value = true
+    if (jumping.value || !firstTime) {
+        instantShow.value = true
+        shouldAnimate.value = false
+        return
+    }
+    // 等待 DOM 渲染后再触发动画
+    nextTick(() => {
+        requestAnimationFrame(() => {
+            // 动画等待期间可能已被卸载或切换为即时显示
+            if (shouldRender.value && !instantShow.value) shouldAnimate.value = true
+        })
+    })
+}
+
+function unmountGroup() {
+    if (!shouldRender.value) return
+    // 卸载前记录真实高度（折叠时没有网格，不记录）
+    const h = gridRef.value?.offsetHeight
+    measuredHeight.value = h && h > 0 ? h : null
+    shouldRender.value = false
+    shouldAnimate.value = false
+    readyIds.value = new Set()
+    resetGif()
+}
+
+let hasMounted = false
+
+// 与 mountObserver 的 rootMargin 语义一致：是否落在视口 ± MOUNT_MARGIN_PX 内
+function inMountRange(el: HTMLElement) {
+    const r = el.getBoundingClientRect()
+    return r.bottom >= -MOUNT_MARGIN_PX && r.top <= window.innerHeight + MOUNT_MARGIN_PX
+}
 
 onMounted(() => {
     if (!containerRef.value) return
     registerGroupEl(containerRef.value)
 
-    observer = new IntersectionObserver(
+    mountObserver = new IntersectionObserver(
         (entries) => {
             for (const entry of entries) {
-                if (entry.isIntersecting && !shouldRender.value) {
-                    shouldRender.value = true
-                    // 一旦渲染，停止观察
-                    observer?.disconnect()
-                    if (jumping.value) {
-                        instantShow.value = true
-                        return
-                    }
-                    // 等待 DOM 渲染后再触发动画
-                    nextTick(() => {
-                        requestAnimationFrame(() => {
-                            shouldAnimate.value = true
-                        })
-                    })
-                }
+                if (entry.isIntersecting) mountGroup()
             }
         },
-        {
-            rootMargin: '200px', // 提前 200px 开始加载
-            threshold: 0,
-        }
+        { rootMargin: MOUNT_MARGIN, threshold: 0 }
+    )
+    unmountObserver = new IntersectionObserver(
+        (entries) => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) unmountGroup()
+            }
+        },
+        { rootMargin: UNMOUNT_MARGIN, threshold: 0 }
     )
 
-    observer.observe(containerRef.value)
+    mountObserver.observe(containerRef.value)
+    unmountObserver.observe(containerRef.value)
+
+    // 视窗内的分组首次渲染时直接挂载，避免先画一帧骨架；用 nextTick 等估算高度生效后再判断位置
+    nextTick(() => {
+        if (containerRef.value && inMountRange(containerRef.value)) mountGroup()
+    })
 })
 
 onUnmounted(() => {
-    observer?.disconnect()
+    mountObserver?.disconnect()
+    unmountObserver?.disconnect()
     if (containerRef.value) unregisterGroupEl(containerRef.value)
 })
 
@@ -159,6 +244,19 @@ function formatDate(d?: string) {
 
 .photo-grid {
     padding: 8px 0;
+}
+
+.masonry {
+    display: flex;
+    gap: 12px;
+}
+
+.masonry-col {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
 
 .collapsed-placeholder {
@@ -201,20 +299,8 @@ function formatDate(d?: string) {
 }
 
 .skeleton {
-    background: linear-gradient(90deg, var(--g-surface, #eee) 25%, var(--g-border, #ddd) 50%, var(--g-surface, #eee) 75%);
-    background-size: 200% 100%;
-    animation: skeleton-shimmer 1.5s infinite;
+    background: var(--g-surface, #eee);
     border-radius: 10px;
-}
-
-@keyframes skeleton-shimmer {
-    0% {
-        background-position: 200% 0;
-    }
-
-    100% {
-        background-position: -200% 0;
-    }
 }
 
 .card {
@@ -257,7 +343,13 @@ function formatDate(d?: string) {
     overflow: hidden;
     background: var(--g-surface, #eee);
     box-shadow: var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
-    transition: box-shadow 0.3s ease, background-color 0.4s;
+    /* 缩略图解码完成前整张卡面透明，完成后淡入 */
+    opacity: 0;
+    transition: box-shadow 0.3s ease, background-color 0.4s, opacity 0.2s ease;
+}
+
+.card-inner.ready {
+    opacity: 1;
 }
 
 .card:hover .card-inner {
@@ -367,10 +459,6 @@ function formatDate(d?: string) {
     font-size: 12px;
 }
 
-:global(html[data-motion='low'] .photo-group .skeleton) {
-    animation: none;
-}
-
 /* 低动效：无位移与错峰，仅做短暂淡入；悬浮不缩放图片（保留遮罩淡入） */
 :global(html[data-motion='low'] .photo-group .card) {
     transform: none;
@@ -379,6 +467,10 @@ function formatDate(d?: string) {
 :global(html[data-motion='low'] .photo-group .animate-in .card) {
     animation: card-fade-in 0.15s ease-out forwards;
     animation-delay: 0s;
+}
+
+:global(html[data-motion='low'] .photo-group .card-inner) {
+    transition: box-shadow 0.3s ease, background-color 0.4s;
 }
 
 :global(html[data-motion='low'] .photo-group .card:hover .lazy-img) {
