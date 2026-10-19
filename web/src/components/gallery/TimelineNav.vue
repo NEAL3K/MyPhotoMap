@@ -94,11 +94,11 @@ const EDGE_MARGIN = 14        // 弧端与 SVG 上下边的留白，避免端点
 
 // ---- 拱形几何（可自行调节）：外弧取自一个更大的椭圆的一段，圆心可在屏幕右边缘之外 ----
 const ARC_ANGLE_DEG = 55      // 弧所用的椭圆角度范围 T（参数角 -T..T）。90 = 整个半椭圆；越小越平缓
-const ARC_SPAN_RATIO = 0.6    // 弧两端点的垂直距离占组件高度 H 的比例（会被夹到不裁切端点标签）
-const BULGE_EXP = 125         // 展开时的弧深（px）：端点连线到弧最左点的距离
-const BULGE_EXP_COMPACT = 48  // 窄屏展开弧深
-const BULGE_REST = 18         // 收起时的弧深
-const BULGE_REST_COMPACT = 14
+const ARC_SPAN_RATIO = 0.5    // 弧两端点的垂直距离占组件高度 H 的比例（会被夹到不裁切端点标签）
+const BULGE_EXP_RATIO = 0.05         // 展开时的弧深占页面宽度的比例：端点连线到弧最左点的距离（按 1920px 标定）
+const BULGE_EXP_RATIO_COMPACT = 0.06  // 窄屏展开弧深比例（按 800px 标定）
+const BULGE_REST_RATIO = 0.001       // 收起时的弧深比例
+const BULGE_REST_RATIO_COMPACT = 0.0175
 const END_INSET = 10          // 弧端点与 SVG 右边缘的间距（px），避免弧尾贴边/回钩
 const INNER_GAP = 40          // 内外弧 rx 之差
 const INNER_GAP_COMPACT = 24
@@ -260,12 +260,12 @@ let tickYear = 12
 let tickMonth = 8
 let tickDay = 4
 let labelGap = 6
-let depthRest = BULGE_REST
-let depthExp = BULGE_EXP
+let depthRest = 0 // 收起弧深（px，由 readMode 按页面宽度算出）
+let depthExp = 0  // 展开弧深（px）
 let innerGap = INNER_GAP
 let innerGapY = INNER_GAP_Y
 let labelRoom = 54        // 外弧最左点左侧留给年份刻度与标签的宽度
-let depthCur = BULGE_REST // 当前弧深（动画中）
+let depthCur = 0 // 当前弧深（动画中）
 let prog = 0              // 展开进度 0..1（线性）
 let tblO: Table | null = null
 let tblI: Table | null = null
@@ -290,8 +290,9 @@ function readCssLens() {
 
 function readMode() {
     compact = window.innerWidth < 900
-    depthRest = compact ? BULGE_REST_COMPACT : BULGE_REST
-    depthExp = compact ? BULGE_EXP_COMPACT : BULGE_EXP
+    const vw = window.innerWidth
+    depthRest = vw * (compact ? BULGE_REST_RATIO_COMPACT : BULGE_REST_RATIO)
+    depthExp = vw * (compact ? BULGE_EXP_RATIO_COMPACT : BULGE_EXP_RATIO)
     innerGap = compact ? INNER_GAP_COMPACT : INNER_GAP
     innerGapY = compact ? INNER_GAP_Y_COMPACT : INNER_GAP_Y
     labelRoom = tickYear + labelGap + 36
@@ -1034,9 +1035,13 @@ function onPointerUp(e: PointerEvent) {
         const p = pendingPos
         settleTo(() => posToScroll(p))
     } else if (!moved && dragMode !== 'handle') {
-        // 点击外弧：窗口居中到该处，页面不滚动
+        // 点击外弧：窗口居中到该日，并让页面跳转到该处（同点击内弧）
         const loc = locate(px, py, 'outer')
-        if (loc) centerWindow(outerPos(loc.f), weT - wsT, { animate: true, manual: true })
+        if (loc) {
+            const idx = idxOf(loc)
+            centerWindow(idx + 0.5, weT - wsT, { animate: true, manual: true })
+            startJump(idx)
+        }
     }
 
     // 拖拽在拱形面板之外结束：视为已离开
@@ -1083,7 +1088,7 @@ function onWheel(e: WheelEvent) {
     const size = weT - wsT
     if (e.ctrlKey) {
         // 向下 = 窗口变大（范围更广）。以当前位置为锚点缩放，当前位置始终留在窗口内；
-        // 当前位置不在窗口内（点击外弧预览别处）时以窗口中心为锚点
+        // 当前位置不在窗口内（拖动手柄后）时以窗口中心为锚点
         const ns = Math.min(N.value, Math.max(minWin(), size * Math.pow(CTRL_ZOOM, notches)))
         const cur = wheelPos >= 0 ? wheelPos : curPos.value
         const inWin = cur >= wsT && cur <= weT
