@@ -142,7 +142,7 @@ watch(() => props.collapsed, (c) => {
 })
 
 // 滞后区间：进入近区（200px）才挂载，离开远区（视口高度 1.5 倍）才卸载，避免在边界来回挂载/卸载
-const MOUNT_MARGIN_PX = 200
+const MOUNT_MARGIN_PX = 500
 const MOUNT_MARGIN = `${MOUNT_MARGIN_PX}px`
 const UNMOUNT_MARGIN = '150% 0px'
 
