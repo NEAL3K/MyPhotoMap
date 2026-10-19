@@ -4,7 +4,11 @@
             <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
-                <div class="viewer-bg" :style="{ backgroundImage: photo.thumbnailUrl ? `url(&quot;${photo.thumbnailUrl}&quot;)` : undefined }"></div>
+                <div class="viewer-bg-wrap">
+                    <Transition name="bg-fade">
+                        <div :key="photo.id" class="viewer-bg" :style="{ backgroundImage: photo.thumbnailUrl ? `url(&quot;${photo.thumbnailUrl}&quot;)` : undefined }"></div>
+                    </Transition>
+                </div>
 
                 <div class="main-view">
                     <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }" @click.self="close">
@@ -463,7 +467,33 @@ const shootingRows = computed<InfoRow[]>(() => {
     background-position: center;
     filter: blur(48px) brightness(0.4) saturate(1.2);
     transform: scale(1.15);
-    transition: background-image 0.4s ease;
+}
+
+/* 背景容器：自成层叠上下文，保证内部 z-index 不会盖过 .main-view */
+.viewer-bg-wrap {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+}
+
+/* 背景交叉淡入：新层在上方淡入，旧层保持不透明直到淡入结束（避免变暗闪烁）。
+   leave-active 的 0.4s 延迟只是让 Vue 等到新层淡入完成后再卸载旧层 */
+.bg-fade-enter-active {
+    z-index: 1;
+    transition: opacity 0.3s ease;
+}
+
+.bg-fade-leave-active {
+    transition: opacity 0s linear 0.3s;
+}
+
+.bg-fade-enter-from {
+    opacity: 0;
+}
+
+.bg-fade-leave-to {
+    opacity: 0;
 }
 
 /* ---- 左侧主视图 ---- */
@@ -841,7 +871,8 @@ const shootingRows = computed<InfoRow[]>(() => {
 :global(html[data-motion='low'] .viewer.viewer-leave-active),
 :global(html[data-motion='low'] .viewer .original-img),
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
-:global(html[data-motion='low'] .viewer .viewer-bg) {
+:global(html[data-motion='low'] .viewer .bg-fade-enter-active),
+:global(html[data-motion='low'] .viewer .bg-fade-leave-active) {
     transition: none;
 }
 </style>
