@@ -171,7 +171,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
     }
     const aspectRatio = width && height ? width / height : undefined
-    const { thumbnailBuffer, thumbnailHash } = await generateThumbnail(thumbSource)
+    const { thumbnailBuffer, thumbnailHash, thumbnailVersion } = await generateThumbnail(thumbSource)
     timers.thumbEnd = performance.now();
 
     // 地理编码
@@ -207,7 +207,8 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       fileSize: stat.size,
       lastModified: stat.mtime.toISOString(),
       originalUrl,
-      thumbnailUrl: `/thumb/${thumbName}`,
+      // ?v= 为缩略图内容版本，重新生成后 URL 变化，浏览器长期缓存随之失效
+      thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
       tags: JSON.stringify([]),
       exif: JSON.stringify(exif || {} satisfies NeededExif),

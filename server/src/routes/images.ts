@@ -21,6 +21,7 @@ imagesRouter.get('/image/*', (req, res) => {
     if (!fs.existsSync(file)) return res.status(404).end()
     const type = mime.getType(file) || 'application/octet-stream'
     res.setHeader('Content-Type', type)
+    res.setHeader('Cache-Control', 'no-store') // 原图不让浏览器缓存
     fs.createReadStream(file).pipe(res)
   } catch {
     res.status(400).end()
@@ -34,7 +35,7 @@ imagesRouter.get('/preview/*', (req, res) => {
     const file = safeJoin(PATHS.PREVIEWS_BASE_PATH, key)
     if (!fs.existsSync(file)) return res.status(404).end()
     res.setHeader('Content-Type', mime.getType(file) || 'application/octet-stream')
-    res.setHeader('Cache-Control', 'public, max-age=31536000')
+    res.setHeader('Cache-Control', 'no-store')
     fs.createReadStream(file).pipe(res)
   } catch {
     res.status(400).end()
@@ -60,9 +61,12 @@ imagesRouter.get('/thumb/*', (req, res) => {
     }
     if (!file) return res.status(404).end()
 
-    const type = mime.getType(file) || 'application/octet-stream'
-    res.setHeader('Content-Type', type)
-    fs.createReadStream(file).pipe(res)
+    // 缩略图 URL 带 ?v=内容版本，内容变化 URL 即变化，因此可长期 immutable 缓存；
+    // sendFile 自带 ETag / Last-Modified / 304 支持
+    res.sendFile(file, { maxAge: '1y', immutable: true }, (err) => {
+      if (!err || res.headersSent) return
+      res.status((err as any).code === 'ENOENT' ? 404 : 500).end()
+    })
   } catch {
     res.status(400).end()
   }

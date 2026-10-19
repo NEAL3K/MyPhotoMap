@@ -12,6 +12,7 @@
     "scan": "tsx scripts/scan-once.ts",
     "dump": "tsx scripts/dump-photos.ts",
     "update-aspect-ratio": "tsx src/scripts/update-aspect-ratio.ts",
+    "regen-thumbs": "tsx src/scripts/regenerate-thumbnails.ts",
     "backfill-focus-point": "tsx src/scripts/backfill-focus-point.ts"
   },
   "dependencies": {
