@@ -32,6 +32,9 @@
         </div>
       </div>
 
+      <!-- 拍摄热力图 -->
+      <PhotoHeatmap :groups="groupedPhotos" />
+
       <div v-if="error" class="error">{{ error }}</div>
 
       <!-- 空状态 -->
@@ -89,6 +92,7 @@ import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
+import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 
