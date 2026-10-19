@@ -1,11 +1,12 @@
 <template>
     <div ref="containerRef" class="photo-group" :class="{ collapsed }" :style="groupStyle">
-        <!-- 懒渲染：进入视窗附近才挂载 MasonryWall，远离视窗后卸载以释放 DOM 与已解码的位图 -->
+        <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
         <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
             :class="{ 'animate-in': shouldAnimate, instant: instantShow }">
-            <MasonryWall :items="photos" :ssr-columns="4" :column-width="250" :gap="12">
-                <template #default="{ item: p, index }">
-                    <a class="card" :style="{ '--card-index': index }" :href="p.originalUrl" target="_blank"
+            <div v-if="estimate" class="masonry">
+                <div class="masonry-col" v-for="(col, ci) in layoutColumns" :key="ci">
+                    <a class="card" v-for="{ p, index } in col" :key="p.id" :style="{ '--card-index': index }"
+                        :href="p.originalUrl" target="_blank"
                         rel="noreferrer" :title="p.title" @click="onCardClick($event, p)"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
@@ -29,8 +30,8 @@
                             </div>
                         </div>
                     </a>
-                </template>
-            </MasonryWall>
+                </div>
+            </div>
         </div>
         <!-- 折叠时显示占位符 -->
         <div v-else-if="collapsed" class="collapsed-placeholder">
@@ -57,7 +58,6 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import MasonryWall from '@yeger/vue-masonry-wall'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
 import { gridWidth, estimateMasonry, photoRatio, isLongPhoto, registerGroupEl, unregisterGroupEl } from './groupMetrics'
@@ -118,8 +118,12 @@ const instantShow = ref(false)
 // 卸载前实测的网格高度，卸载期间作为占位高度；输入变化后失效，回退到估算值
 const measuredHeight = ref<number | null>(null)
 
-// 按 MasonryWall 的布局算法估算高度，作为占位高度与挂载后的 min-height，避免布局抖动
+// 按瀑布流布局算法估算高度，作为占位高度与挂载后的 min-height，避免布局抖动
 const estimate = computed(() => estimateMasonry(props.photos, gridWidth.value))
+// 每列的卡片：p 为照片，index 为其在 photos 中的原始下标（用于入场动画错峰）
+const layoutColumns = computed(() =>
+    estimate.value?.items.map(col => col.map(i => ({ p: props.photos[i], index: i }))) ?? []
+)
 const groupStyle = computed(() => {
     if (props.collapsed) return undefined
     const h = measuredHeight.value ?? estimate.value?.height
@@ -138,7 +142,8 @@ watch(() => props.collapsed, (c) => {
 })
 
 // 滞后区间：进入近区（200px）才挂载，离开远区（视口高度 1.5 倍）才卸载，避免在边界来回挂载/卸载
-const MOUNT_MARGIN = '200px'
+const MOUNT_MARGIN_PX = 200
+const MOUNT_MARGIN = `${MOUNT_MARGIN_PX}px`
 const UNMOUNT_MARGIN = '150% 0px'
 
 let mountObserver: IntersectionObserver | null = null
@@ -176,6 +181,12 @@ function unmountGroup() {
 
 let hasMounted = false
 
+// 与 mountObserver 的 rootMargin 语义一致：是否落在视口 ± MOUNT_MARGIN_PX 内
+function inMountRange(el: HTMLElement) {
+    const r = el.getBoundingClientRect()
+    return r.bottom >= -MOUNT_MARGIN_PX && r.top <= window.innerHeight + MOUNT_MARGIN_PX
+}
+
 onMounted(() => {
     if (!containerRef.value) return
     registerGroupEl(containerRef.value)
@@ -199,6 +210,11 @@ onMounted(() => {
 
     mountObserver.observe(containerRef.value)
     unmountObserver.observe(containerRef.value)
+
+    // 视窗内的分组首次渲染时直接挂载，避免先画一帧骨架；用 nextTick 等估算高度生效后再判断位置
+    nextTick(() => {
+        if (containerRef.value && inMountRange(containerRef.value)) mountGroup()
+    })
 })
 
 onUnmounted(() => {
@@ -228,6 +244,19 @@ function formatDate(d?: string) {
 
 .photo-grid {
     padding: 8px 0;
+}
+
+.masonry {
+    display: flex;
+    gap: 12px;
+}
+
+.masonry-col {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
 
 .collapsed-placeholder {

@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import type { Photo } from '../../stores/photos'
 
-/** 与 PhotoGroup 中 MasonryWall 的参数保持一致 */
+/** 画廊自有瀑布流的参数：渲染与骨架占位共用同一套布局 */
 export const COLUMN_WIDTH = 250
 export const GAP = 12
 /** .photo-grid 上下 padding 之和 */
@@ -57,6 +57,7 @@ export interface MasonryEstimate {
     columnCount: number
     columnWidth: number
     columns: number[][]  // 每列中各照片的估算高度
+    items: number[][]    // 每列中各照片在 photos 里的下标（按放入顺序）
 }
 
 function rawRatio(p: Photo): number {
@@ -73,7 +74,7 @@ export function isLongPhoto(p: Photo): boolean {
 }
 
 /**
- * 复刻 @yeger/vue-masonry-wall 的布局：
+ * 画廊自有的瀑布流布局（渲染与骨架占位共用）：
  * 列数 = 满足 n*250 + (n-1)*gap <= 宽度 的最大 n（至少 1）；
  * 列宽 = (宽度 - (n-1)*gap) / n（flex-grow 均分）；
  * 照片按顺序依次放入当前最矮的列（高度含项间 gap，并列时取靠前的列）。
@@ -84,13 +85,16 @@ export function estimateMasonry(photos: Photo[], width: number): MasonryEstimate
     while ((n + 1) * COLUMN_WIDTH + n * GAP <= width) n++
     const colW = (width - (n - 1) * GAP) / n
     const columns: number[][] = Array.from({ length: n }, () => [])
+    const items: number[][] = Array.from({ length: n }, () => [])
     const heights = new Array<number>(n).fill(0)
-    for (const p of photos) {
+    for (let i = 0; i < photos.length; i++) {
+        const p = photos[i]
         let t = 0
         for (let c = 1; c < n; c++) if (heights[c] < heights[t]) t = c
         const h = colW / photoRatio(p)
         heights[t] += (columns[t].length ? GAP : 0) + h
         columns[t].push(h)
+        items[t].push(i)
     }
-    return { height: Math.max(...heights) + GRID_PADDING_Y, columnCount: n, columnWidth: colW, columns }
+    return { height: Math.max(...heights) + GRID_PADDING_Y, columnCount: n, columnWidth: colW, columns, items }
 }
