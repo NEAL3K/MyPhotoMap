@@ -145,8 +145,10 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     // 按真实内容判断类型（扩展名可能是错的）
     const mimeType = detectMimeType(metadata) ?? null
     const isHeic = mimeType === IMG_HEIC
-    let width = exif?.ImageWidth || metadata.width || undefined
-    let height = exif?.ImageHeight || metadata.height || undefined
+    // 以实际解码尺寸为准：EXIF 里的 ExifImageWidth/Height 可能是旧值，
+    // 例如在编辑软件里旋转过的照片，像素已转正但标签没更新
+    let width = metadata.width || exif?.ImageWidth || undefined
+    let height = metadata.height || exif?.ImageHeight || undefined
 
     // 处理 EXIF Orientation：如果照片需要旋转90°或270°，交换宽高
     // HEIC 由 libheif 解码，像素已是正向，宽高在下面直接取解码结果
