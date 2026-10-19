@@ -268,11 +268,14 @@ const frameStyle = computed(() => {
 // ---- 胶片条：当前项保持居中 ----
 const filmstripRef = ref<HTMLElement | null>(null)
 
-watch(index, async (i) => {
+// 刚打开时直接定位到当前项，之后切换照片才平滑滚动
+watch(index, async (i, prev) => {
     if (i < 0) return
+    const opening = prev === undefined || prev < 0
     await nextTick()
     const el = filmstripRef.value?.querySelector<HTMLElement>('[data-active]')
-    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: isLow.value ? 'auto' : 'smooth' })
+    const smooth = !opening && !isLow.value
+    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: smooth ? 'smooth' : ('instant' as ScrollBehavior) })
 }, { immediate: true })
 
 // ---- 打开时锁定页面滚动 ----
