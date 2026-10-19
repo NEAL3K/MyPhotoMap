@@ -8,6 +8,8 @@ export const GAP = 12
 export const GRID_PADDING_Y = 16
 /** 卡片最小宽高比：过长的图片只显示开头部分 */
 export const MIN_DISPLAY_RATIO = 1 / 3
+/** 高度差在此范围内（px）的列视为一样高，取靠左的列，避免宽高比的细微差异打乱排列 */
+export const TIE_TOLERANCE = 1
 
 /** 所有分组共享的瀑布流内容宽度（px），0 表示尚未测量 */
 export const gridWidth = ref(0)
@@ -77,7 +79,7 @@ export function isLongPhoto(p: Photo): boolean {
  * 画廊自有的瀑布流布局（渲染与骨架占位共用）：
  * 列数 = 满足 n*250 + (n-1)*gap <= 宽度 的最大 n（至少 1）；
  * 列宽 = (宽度 - (n-1)*gap) / n（flex-grow 均分）；
- * 照片按顺序依次放入当前最矮的列（高度含项间 gap，并列时取靠前的列）。
+ * 照片按顺序依次放入当前最矮的列（高度含项间 gap，高度差在 1px 内视为并列，取靠前的列）。
  */
 export function estimateMasonry(photos: Photo[], width: number): MasonryEstimate | null {
     if (width <= 0 || photos.length === 0) return null
@@ -89,8 +91,9 @@ export function estimateMasonry(photos: Photo[], width: number): MasonryEstimate
     const heights = new Array<number>(n).fill(0)
     for (let i = 0; i < photos.length; i++) {
         const p = photos[i]
+        const minH = Math.min(...heights)
         let t = 0
-        for (let c = 1; c < n; c++) if (heights[c] < heights[t]) t = c
+        while (heights[t] > minH + TIE_TOLERANCE) t++
         const h = colW / photoRatio(p)
         heights[t] += (columns[t].length ? GAP : 0) + h
         columns[t].push(h)
