@@ -25,15 +25,15 @@ const PIVOT_R = 520
 // 停顿时光孔直径占屏幕短边的比例：0.5 ≈ 光孔直径为屏幕短边的一半
 const PAUSE_RATIO = 1
 // 挂载后保持闭合、然后才开始张开的时间（秒）
-const HOLD_CLOSED = 0.3
+const HOLD_CLOSED = 0.2
 // 每帧最多推进的时间（秒）；主线程卡顿时动画只会稍慢，不会跳帧
 const MAX_STEP = 1 / 30
 // 快速张开到停顿位置的时长（秒）；三段合成为一条 C1 连续的缓动曲线
 const OPEN_DURATION = 0.5
-// 停顿阶段的时长（秒）
-const PAUSE_DURATION = 0.25
+// 停顿阶段的时长（秒）；设为 0 则不停顿：张开与闭合都以 CLOSE_DURATION、CLOSE_EASE 为准，互为倒放
+const PAUSE_DURATION = 0
 // 停顿期间叶片仍缓慢转动的角度（度），让停顿有“呼吸感”而不是完全冻结
-const PAUSE_CREEP = 3
+const PAUSE_CREEP = 5
 // 最后一段完全张开的时长（秒）
 const FINAL_DURATION = 0.3
 // 叶片最终转到的角度（度）
@@ -42,14 +42,16 @@ const FULL_ANGLE = 72
 const BLUR_MAX = 15
 // 变清晰的缓动
 const BLUR_EASE = 'sine.inOut'
-// 切换页面时极速闭合的时长（秒）
+// 切换页面时闭合的时长（秒）；不停顿时也是张开的总时长（此时 OPEN_DURATION / FINAL_DURATION 不起作用）
 const CLOSE_DURATION = 0.6
-// 闭合的缓动：匀速，不做停顿或缓动
-const CLOSE_EASE = 'none'
+// 闭合的缓动，'none' 为匀速；不停顿时也是张开叶片的缓动（闭合按它倒放） power1.out power1.in
+const CLOSE_EASE = 'power1.in'
+// 不停顿时，收尾的放大淡出在张开进行到这个比例时开始、与叶片同时结束，避免光孔开到屏幕边缘后出现空档；闭合倒放同一段运动，也随之对称变化
+const NO_PAUSE_TAIL_AT = 0.45
 // 前几帧只记录时间不推进，让页面首帧的布局与绘制在光圈闭合时完成，避免张开时卡顿
 const WARMUP_FRAMES = 2
 // 模糊从 HOLD_CLOSED 起，用 OPEN_DURATION + PAUSE_DURATION 的时间清除，
-// 即最后一段完全张开开始时，画面恰好完全清晰
+// 即最后一段完全张开开始时，画面恰好完全清晰；不停顿时在收尾放大淡出开始时清晰
 
 // 叶片内缘采样点（局部坐标）：中间二次贝塞尔曲线 + 两端 x=140 的直线段
 function edgePoints(): Array<[number, number]> {
@@ -234,13 +236,21 @@ function start() {
   iris.theta = 0
   draw(iris.theta)
   const thetaP = pauseAngle()
-  const ease = CustomEase.create('apertureIntro', buildEasePath(thetaP))
+  // 三段拼接的曲线只用于有停顿的情况（不停顿时停顿段会除以 0）
+  const ease = PAUSE_DURATION > 0 ? CustomEase.create('apertureIntro', buildEasePath(thetaP)) : 'none'
   const total = OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION
   // 时间线暂停，由下面的 rAF 手动推进；开头的闭合停留用起始偏移表达，这样也受限幅时钟控制
   tl = gsap.timeline({ paused: true })
-  // 叶片绕各自枢轴旋转，中间的光圈随之变成不断扩大并转动的多边形
-  // 单段连续运动：快速张开到停顿位置 → 缓慢转动（停顿）→ 完全张开
-  tl.to(iris, { theta: FULL_ANGLE, duration: total, ease }, HOLD_CLOSED)
+  if (PAUSE_DURATION > 0) {
+    // 叶片绕各自枢轴旋转，中间的光圈随之变成不断扩大并转动的多边形
+    // 单段连续运动：快速张开到停顿位置 → 缓慢转动（停顿）→ 完全张开
+    tl.to(iris, { theta: FULL_ANGLE, duration: total, ease }, HOLD_CLOSED)
+    // 收尾：整体放大并淡出，彻底清空四角残留的叶片边缘
+    tl.to(root, { scale: 3, opacity: 0, duration: 0.4, ease: 'power2.in', transformOrigin: '50% 50%' }, HOLD_CLOSED + OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION * 0.4)
+  } else {
+    // 不停顿：叶片按 CLOSE_EASE 张开，收尾与张开重叠（与切换页面时的闭合共用同一段运动）
+    tl.add(buildNoPauseMotion(root), HOLD_CLOSED)
+  }
   // 对焦：背景由模糊变清晰；清零后写 none，让浏览器不再做模糊运算
   const blurTarget = blurEl.value
   if (blurTarget) {
@@ -248,7 +258,7 @@ function start() {
     const bs = blurTarget.style as CSSStyleDeclaration & { webkitBackdropFilter: string }
     tl.to(proxy, {
       px: 0,
-      duration: OPEN_DURATION + PAUSE_DURATION,
+      duration: PAUSE_DURATION > 0 ? OPEN_DURATION + PAUSE_DURATION : CLOSE_DURATION * NO_PAUSE_TAIL_AT,
       ease: BLUR_EASE,
       onUpdate: () => {
         const v = proxy.px > 0 ? `blur(${proxy.px}px)` : 'none'
@@ -257,10 +267,19 @@ function start() {
       },
     }, HOLD_CLOSED)
   }
-  // 收尾：整体放大并淡出，彻底清空四角残留的叶片边缘
-  tl.to(root, { scale: 3, opacity: 0, duration: 0.4, ease: 'power2.in', transformOrigin: '50% 50%' }, HOLD_CLOSED + OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION * 0.4)
 
   runLoop(WARMUP_FRAMES, () => { visible.value = false }, releaseIris)
+}
+
+// 不停顿时的张开运动：以闭合为准，总时长 CLOSE_DURATION，叶片用 CLOSE_EASE 张开；收尾的放大淡出提前开始并用平缓的 power1.in，
+// 与叶片转动重叠，避免光孔开到屏幕边缘后出现空档。张开时正放，闭合时倒放，两者对称
+function buildNoPauseMotion(root: HTMLElement, paused = false) {
+  const total = CLOSE_DURATION
+  const tailAt = total * NO_PAUSE_TAIL_AT
+  const motion = gsap.timeline({ paused })
+  motion.to(iris, { theta: FULL_ANGLE, duration: total, ease: CLOSE_EASE }, 0)
+  motion.to(root, { scale: 3, opacity: 0, duration: total - tailAt, ease: 'power1.in', transformOrigin: '50% 50%' }, tailAt)
+  return motion
 }
 
 // 限幅步长的 rAF 循环：前 warmup 帧只记录时间；开始推进的那一帧调用 onAdvance；播完调用 onDone
@@ -296,13 +315,21 @@ function startClose() {
   const root = rootEl.value
   if (unmounted || !root) return
   if (!setupCanvas()) return
-  // 先回到张开结束时的状态（首帧绘制前），再反向播放
-  iris.theta = FULL_ANGLE
-  draw(iris.theta)
-  gsap.set(root, { scale: 3, opacity: 0, transformOrigin: '50% 50%' })
   tl = gsap.timeline({ paused: true })
-  tl.to(iris, { theta: 0, duration: CLOSE_DURATION, ease: CLOSE_EASE }, 0)
-  tl.to(root, { scale: 1, opacity: 1, duration: CLOSE_DURATION * 0.5, ease: CLOSE_EASE }, 0)
+  if (PAUSE_DURATION > 0) {
+    // 先回到张开结束时的状态（首帧绘制前），再反向播放
+    iris.theta = FULL_ANGLE
+    gsap.set(root, { scale: 3, opacity: 0, transformOrigin: '50% 50%' })
+    tl.to(iris, { theta: 0, duration: CLOSE_DURATION, ease: CLOSE_EASE }, 0)
+    tl.to(root, { scale: 1, opacity: 1, duration: CLOSE_DURATION * 0.5, ease: CLOSE_EASE }, 0)
+  } else {
+    // 不停顿：把张开运动整段倒放，与张开完全对称（时长同为 CLOSE_DURATION）
+    iris.theta = 0
+    const motion = buildNoPauseMotion(root, true)
+    motion.progress(1) // 先跳到张开结束（首帧绘制前），再倒放
+    tl.add(motion.tweenFromTo(motion.duration(), 0, { ease: 'none' }), 0)
+  }
+  draw(iris.theta)
   // 兜底按闭合时长重设，不会在动画结束前提前切换路由
   armCloseFallback(CLOSE_DURATION * 1000)
   // 晚一帧再放行导航：闭合的最后一帧先画到屏幕上，再让画廊挂载（较重）占用主线程，否则最后一帧会被推迟、看起来像跳过去
