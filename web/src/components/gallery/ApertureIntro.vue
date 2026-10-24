@@ -11,7 +11,7 @@ import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { gsap } from 'gsap'
 import { CustomEase } from 'gsap/CustomEase'
 import { useMotion } from '../../composables/motion'
-import { notifyClosed, releaseIris } from '../../composables/irisTransition'
+import { armCloseFallback, notifyClosed, releaseIris } from '../../composables/irisTransition'
 
 gsap.registerPlugin(CustomEase)
 
@@ -29,11 +29,11 @@ const HOLD_CLOSED = 0.3
 // 每帧最多推进的时间（秒）；主线程卡顿时动画只会稍慢，不会跳帧
 const MAX_STEP = 1 / 30
 // 快速张开到停顿位置的时长（秒）；三段合成为一条 C1 连续的缓动曲线
-const OPEN_DURATION = 0.6
+const OPEN_DURATION = 0.5
 // 停顿阶段的时长（秒）
-const PAUSE_DURATION = 0.15
+const PAUSE_DURATION = 0.25
 // 停顿期间叶片仍缓慢转动的角度（度），让停顿有“呼吸感”而不是完全冻结
-const PAUSE_CREEP = 0
+const PAUSE_CREEP = 3
 // 最后一段完全张开的时长（秒）
 const FINAL_DURATION = 0.3
 // 叶片最终转到的角度（度）
@@ -43,7 +43,7 @@ const BLUR_MAX = 15
 // 变清晰的缓动
 const BLUR_EASE = 'sine.inOut'
 // 切换页面时极速闭合的时长（秒）
-const CLOSE_DURATION = 0.8
+const CLOSE_DURATION = 0.6
 // 闭合的缓动：匀速，不做停顿或缓动
 const CLOSE_EASE = 'none'
 // 前几帧只记录时间不推进，让页面首帧的布局与绘制在光圈闭合时完成，避免张开时卡顿
@@ -303,7 +303,10 @@ function startClose() {
   tl = gsap.timeline({ paused: true })
   tl.to(iris, { theta: 0, duration: CLOSE_DURATION, ease: CLOSE_EASE }, 0)
   tl.to(root, { scale: 1, opacity: 1, duration: CLOSE_DURATION * 0.5, ease: CLOSE_EASE }, 0)
-  runLoop(0, notifyClosed)
+  // 兜底按闭合时长重设，不会在动画结束前提前切换路由
+  armCloseFallback(CLOSE_DURATION * 1000)
+  // 晚一帧再放行导航：闭合的最后一帧先画到屏幕上，再让画廊挂载（较重）占用主线程，否则最后一帧会被推迟、看起来像跳过去
+  runLoop(0, () => { rafId = requestAnimationFrame(() => notifyClosed()) })
 }
 
 onMounted(async () => {

@@ -27,6 +27,18 @@ export function closeIris(): Promise<void> {
   return p
 }
 
+// 闭合动画开始时按实际时长重设兜底的余量（毫秒）
+const CLOSE_FALLBACK_MARGIN_MS = 400
+
+// 闭合动画开始时调用：按动画时长重设兜底，避免兜底先于动画结束触发、提前切换路由
+export function armCloseFallback(durationMs: number) {
+  if (!pendingResolve) return
+  if (closedTimer) clearTimeout(closedTimer)
+  if (releaseTimer) clearTimeout(releaseTimer)
+  closedTimer = setTimeout(notifyClosed, durationMs + CLOSE_FALLBACK_MARGIN_MS)
+  releaseTimer = setTimeout(releaseIris, durationMs + CLOSE_FALLBACK_MARGIN_MS + RELEASE_FAILSAFE_MS)
+}
+
 // 光圈已完全闭合：放行等待中的导航（没有等待则忽略）
 export function notifyClosed() {
   if (closedTimer) clearTimeout(closedTimer)
