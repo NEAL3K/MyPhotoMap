@@ -81,6 +81,9 @@
 
     <!-- 页内照片查看器 -->
     <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" />
+
+    <!-- 入场光圈转场 -->
+    <ApertureIntro />
   </div>
 </template>
 
@@ -95,6 +98,7 @@ import PhotoGroup from '../components/gallery/PhotoGroup.vue'
 import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
+import ApertureIntro from '../components/gallery/ApertureIntro.vue'
 
 const store = usePhotosStore()
 const photos = computed(() => store.items)
