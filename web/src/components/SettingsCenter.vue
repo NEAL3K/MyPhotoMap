@@ -26,6 +26,17 @@
         </div>
         <p class="desc">{{ level === 'high' ? '高：完整动画与过渡' : '低：减少动画，更省性能' }}</p>
         <div class="row row-next">
+          <span class="row-label">进场</span>
+          <div class="seg" role="radiogroup" aria-label="画廊进场动画">
+            <button v-for="opt in introOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
+              :class="{ active: intro === opt.value }" :aria-checked="intro === opt.value"
+              @click="setIntro(opt.value)">
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <p class="desc">{{ introDesc }}</p>
+        <div class="row row-next">
           <span class="row-label">夜空</span>
           <div class="seg" role="radiogroup" aria-label="夜空背景">
             <button v-for="opt in skyOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
@@ -57,9 +68,11 @@ import { useRoute } from 'vue-router'
 import { useMotion, type MotionLevel } from '../composables/motion'
 import { useColorMode } from '../composables/colorMode'
 import { useNightSky, type NightSky } from '../composables/nightSky'
+import { useGalleryIntro, type GalleryIntro } from '../composables/galleryIntro'
 
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
+const { intro, setIntro } = useGalleryIntro()
 const { value: colorMode, locked, setMode } = useColorMode()
 const route = useRoute()
 const open = ref(false)
@@ -81,7 +94,18 @@ function onModeClick(value: 'light' | 'dark', e: MouseEvent) {
   setMode(value, { origin: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })
 }
 
-const skyDescs: Record<NightSky, string> = {
+const introDescs: Record<GalleryIntro, string> = {
+  iris: '光圈：相机光圈张开后进入画廊',
+  focus: '对焦：画廊淡入并缓缓拉近',
+}
+const introDesc = computed(() => introDescs[intro.value])
+
+const introOptions: { value: GalleryIntro; label: string }[] = [
+  { value: 'iris', label: '光圈' },
+  { value: 'focus', label: '对焦' },
+]
+
+const skyDescs:Record<NightSky, string> = {
   nebula: '星云：深空与淡星云',
   milkyway: '银河：斜贯画面的淡银河光带',
 }
