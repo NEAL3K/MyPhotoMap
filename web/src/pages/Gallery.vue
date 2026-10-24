@@ -6,7 +6,7 @@
     <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
     <div class="sky-band-stars" aria-hidden="true"></div>
 
-    <main ref="mainEl">
+    <main>
       <!-- 工具栏：左侧摘要，右侧排序与刷新 -->
       <div class="toolbar">
         <div class="summary">共 {{ photos.length }} 张</div>
@@ -82,9 +82,8 @@
     <!-- 页内照片查看器 -->
     <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" />
 
-    <!-- 进场动画：跟随设置中心的选择（光圈 / 对焦） -->
-    <ApertureIntro v-if="intro === 'iris'" :focus-target="mainEl" />
-    <FocusIntro v-else :focus-target="mainEl" />
+    <!-- 入场光圈转场 -->
+    <ApertureIntro />
   </div>
 </template>
 
@@ -100,12 +99,7 @@ import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ApertureIntro from '../components/gallery/ApertureIntro.vue'
-import FocusIntro from '../components/gallery/FocusIntro.vue'
-import { useGalleryIntro } from '../composables/galleryIntro'
 
-const { intro } = useGalleryIntro()
-
-const mainEl = ref<HTMLElement | null>(null)
 const store = usePhotosStore()
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
