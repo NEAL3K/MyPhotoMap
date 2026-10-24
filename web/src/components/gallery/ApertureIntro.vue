@@ -1,39 +1,8 @@
 <template>
   <!-- 对焦模糊层：必须与光圈根节点是兄弟；光圈根节点有 will-change，会成为 Backdrop Root，放在里面看不到画廊 -->
-  <div v-if="visible" ref="blurEl" class="aperture-blur" :style="blurStyle" aria-hidden="true" />
+  <div v-if="visible && mode === 'open'" ref="blurEl" class="aperture-blur" :style="blurStyle" aria-hidden="true" />
   <div v-if="visible" ref="rootEl" class="aperture-intro" aria-hidden="true">
-    <svg class="iris" viewBox="-500 -500 1000 1000" preserveAspectRatio="xMidYMid slice">
-      <defs>
-        <!-- 叶片金属渐变：沿叶片局部 x 方向，随叶片一起旋转 -->
-        <linearGradient id="aperture-blade-grad" gradientUnits="userSpaceOnUse" x1="-500" y1="0" x2="140" y2="0">
-          <stop offset="0" stop-color="#0a0b0d" />
-          <stop offset="0.7" stop-color="#16181c" />
-          <stop offset="1" stop-color="#2b2f36" />
-        </linearGradient>
-      </defs>
-
-      <g v-for="i in BLADE_COUNT" :key="i" :transform="`rotate(${(i - 1) * (360 / BLADE_COUNT)})`">
-        <g class="blade">
-          <!-- 叶片：以弧形内缘为边界的大块区域，内缘向内凹，张开时光孔接近圆形；最凹处仍略过圆心以保证闭合时无缝 -->
-          <path
-            d="M 140 -1400 L 140 -700 Q -100 0 140 700 L 140 1400 L -1400 1400 L -1400 -1400 Z"
-            fill="url(#aperture-blade-grad)"
-            stroke="rgba(190,198,210,0.28)"
-            stroke-width="1.5"
-          />
-          <!-- 枢轴螺丝：位于外圈，叶片绕它转动 -->
-          <circle :cx="0" :cy="-PIVOT_R" r="9" fill="#1d2025" stroke="rgba(190,198,210,0.35)" stroke-width="1.5" />
-        </g>
-      </g>
-
-      <!-- 镜筒外环：圆孔以外全部遮住，保证任意比例下四角都被盖住 -->
-      <path
-        d="M -4000 -4000 H 4000 V 4000 H -4000 Z M 548 0 A 548 548 0 1 0 -548 0 A 548 548 0 1 0 548 0 Z"
-        fill-rule="evenodd"
-        fill="#0b0c0e"
-      />
-      <circle r="548" fill="none" stroke="rgba(190,198,210,0.22)" stroke-width="3" />
-    </svg>
+    <canvas ref="canvasEl" class="iris" />
   </div>
 </template>
 
@@ -42,8 +11,11 @@ import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { gsap } from 'gsap'
 import { CustomEase } from 'gsap/CustomEase'
 import { useMotion } from '../../composables/motion'
+import { notifyClosed, releaseIris } from '../../composables/irisTransition'
 
 gsap.registerPlugin(CustomEase)
+
+const props = withDefaults(defineProps<{ mode?: 'open' | 'close' }>(), { mode: 'open' })
 
 const BLADE_COUNT = 8
 // 枢轴到中心的距离（叶片绕外圈上的这个点转动）
@@ -53,11 +25,11 @@ const PIVOT_R = 520
 // 停顿时光孔直径占屏幕短边的比例：0.5 ≈ 光孔直径为屏幕短边的一半
 const PAUSE_RATIO = 1
 // 挂载后保持闭合、然后才开始张开的时间（秒）
-const HOLD_CLOSED = 0.12
+const HOLD_CLOSED = 0.3
 // 每帧最多推进的时间（秒）；主线程卡顿时动画只会稍慢，不会跳帧
 const MAX_STEP = 1 / 30
 // 快速张开到停顿位置的时长（秒）；三段合成为一条 C1 连续的缓动曲线
-const OPEN_DURATION = 0.45
+const OPEN_DURATION = 0.6
 // 停顿阶段的时长（秒）
 const PAUSE_DURATION = 0.15
 // 停顿期间叶片仍缓慢转动的角度（度），让停顿有“呼吸感”而不是完全冻结
@@ -70,6 +42,12 @@ const FULL_ANGLE = 72
 const BLUR_MAX = 15
 // 变清晰的缓动
 const BLUR_EASE = 'sine.inOut'
+// 切换页面时极速闭合的时长（秒）
+const CLOSE_DURATION = 0.8
+// 闭合的缓动：匀速，不做停顿或缓动
+const CLOSE_EASE = 'none'
+// 前几帧只记录时间不推进，让页面首帧的布局与绘制在光圈闭合时完成，避免张开时卡顿
+const WARMUP_FRAMES = 2
 // 模糊从 HOLD_CLOSED 起，用 OPEN_DURATION + PAUSE_DURATION 的时间清除，
 // 即最后一段完全张开开始时，画面恰好完全清晰
 
@@ -150,6 +128,7 @@ function buildEasePath(thetaP: number): string {
 const { isLow } = useMotion()
 const visible = ref(!isLow.value)
 const rootEl = ref<HTMLElement | null>(null)
+const canvasEl = ref<HTMLCanvasElement | null>(null)
 const blurEl = ref<HTMLElement | null>(null)
 // 首帧就带模糊，避免先清晰再变糊的闪烁
 const blurStyle = { backdropFilter: `blur(${BLUR_MAX}px)`, webkitBackdropFilter: `blur(${BLUR_MAX}px)` }
@@ -157,12 +136,103 @@ let tl: gsap.core.Timeline | null = null
 let unmounted = false
 let rafId = 0
 
+// ===== 画布绘制 =====
+// 叶片在 0–72° 转动中可能进入可见圆 r=548 的部分都在此范围内（叶片局部坐标，viewBox 单位）
+const SPRITE_X0 = -1060
+const SPRITE_X1 = 160
+const SPRITE_Y0 = -920
+const SPRITE_Y1 = 560
+// 动画状态代理：theta 为叶片转角（度），由 gsap 驱动，每帧据此重绘
+const iris = { theta: 0 }
+let sprite: HTMLCanvasElement | null = null
+let ctx: CanvasRenderingContext2D | null = null
+let cw = 0
+let ch = 0
+let unit = 1
+// 一次性创建的路径
+const BLADE_PATH = new Path2D('M 140 -1400 L 140 -700 Q -100 0 140 700 L 140 1400 L -1400 1400 L -1400 -1400 Z')
+const BARREL_PATH = new Path2D('M -4000 -4000 H 4000 V 4000 H -4000 Z M 548 0 A 548 548 0 1 0 -548 0 A 548 548 0 1 0 548 0 Z')
+const RING_PATH = new Path2D()
+RING_PATH.arc(0, 0, 548, 0, Math.PI * 2)
+
+// 初始化画布尺寸，并把一片叶片预渲染成离屏精灵；之后每帧只做 8 次 drawImage，避免 SVG 整屏重绘
+function setupCanvas(): boolean {
+  const canvas = canvasEl.value
+  if (!canvas) return false
+  const W = window.innerWidth
+  const H = window.innerHeight
+  const dpr = Math.min(window.devicePixelRatio || 1, 4096 / Math.max(W, H))
+  cw = Math.round(W * dpr)
+  ch = Math.round(H * dpr)
+  unit = (Math.max(W, H) / 1000) * dpr
+  canvas.width = cw
+  canvas.height = ch
+  canvas.style.width = `${W}px`
+  canvas.style.height = `${H}px`
+  ctx = canvas.getContext('2d')
+  if (!ctx) return false
+
+  const sw = SPRITE_X1 - SPRITE_X0
+  const sh = SPRITE_Y1 - SPRITE_Y0
+  const su = unit * Math.min(1, 4096 / (Math.max(sw, sh) * unit))
+  sprite = document.createElement('canvas')
+  sprite.width = Math.ceil(sw * su)
+  sprite.height = Math.ceil(sh * su)
+  const sctx = sprite.getContext('2d')
+  if (!sctx) return false
+  sctx.setTransform(su, 0, 0, su, -SPRITE_X0 * su, -SPRITE_Y0 * su)
+  // 叶片：以弧形内缘为边界的大块区域，内缘向内凹，张开时光孔接近圆形；最凹处仍略过圆心以保证闭合时无缝
+  // 金属渐变沿叶片局部 x 方向，随叶片一起旋转
+  const grad = sctx.createLinearGradient(-500, 0, 140, 0)
+  grad.addColorStop(0, '#0a0b0d')
+  grad.addColorStop(0.7, '#16181c')
+  grad.addColorStop(1, '#2b2f36')
+  sctx.fillStyle = grad
+  sctx.fill(BLADE_PATH)
+  sctx.strokeStyle = 'rgba(190,198,210,0.28)'
+  sctx.lineWidth = 1.5
+  sctx.stroke(BLADE_PATH)
+  // 枢轴螺丝：位于外圈，叶片绕它转动
+  sctx.beginPath()
+  sctx.arc(0, -PIVOT_R, 9, 0, Math.PI * 2)
+  sctx.fillStyle = '#1d2025'
+  sctx.fill()
+  sctx.strokeStyle = 'rgba(190,198,210,0.35)'
+  sctx.lineWidth = 1.5
+  sctx.stroke()
+  return true
+}
+
+// 每帧绘制：清屏 → 8 片叶片（各绕自己的枢轴转 theta 度）→ 镜筒外环
+function draw(theta: number) {
+  if (!ctx || !sprite) return
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.clearRect(0, 0, cw, ch)
+  const rad = (theta * Math.PI) / 180
+  for (let i = 0; i < BLADE_COUNT; i++) {
+    ctx.setTransform(unit, 0, 0, unit, cw / 2, ch / 2)
+    ctx.rotate((i * Math.PI * 2) / BLADE_COUNT)
+    ctx.translate(0, -PIVOT_R)
+    ctx.rotate(rad)
+    ctx.translate(0, PIVOT_R)
+    ctx.drawImage(sprite, SPRITE_X0, SPRITE_Y0, SPRITE_X1 - SPRITE_X0, SPRITE_Y1 - SPRITE_Y0)
+  }
+  ctx.setTransform(unit, 0, 0, unit, cw / 2, ch / 2)
+  // 镜筒外环：圆孔以外全部遮住，保证任意比例下四角都被盖住
+  ctx.fillStyle = '#0b0c0e'
+  ctx.fill(BARREL_PATH, 'evenodd')
+  ctx.strokeStyle = 'rgba(190,198,210,0.22)'
+  ctx.lineWidth = 3
+  ctx.stroke(RING_PATH)
+}
+
 function start() {
   const root = rootEl.value
   if (unmounted || !root) return
 
-  const blades = root.querySelectorAll('.blade')
-  const origin = `0 ${-PIVOT_R}`
+  if (!setupCanvas()) return
+  iris.theta = 0
+  draw(iris.theta)
   const thetaP = pauseAngle()
   const ease = CustomEase.create('apertureIntro', buildEasePath(thetaP))
   const total = OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION
@@ -170,7 +240,7 @@ function start() {
   tl = gsap.timeline({ paused: true })
   // 叶片绕各自枢轴旋转，中间的光圈随之变成不断扩大并转动的多边形
   // 单段连续运动：快速张开到停顿位置 → 缓慢转动（停顿）→ 完全张开
-  tl.to(blades, { rotation: FULL_ANGLE, svgOrigin: origin, duration: total, ease }, HOLD_CLOSED)
+  tl.to(iris, { theta: FULL_ANGLE, duration: total, ease }, HOLD_CLOSED)
   // 对焦：背景由模糊变清晰；清零后写 none，让浏览器不再做模糊运算
   const blurTarget = blurEl.value
   if (blurTarget) {
@@ -190,27 +260,59 @@ function start() {
   // 收尾：整体放大并淡出，彻底清空四角残留的叶片边缘
   tl.to(root, { scale: 3, opacity: 0, duration: 0.4, ease: 'power2.in', transformOrigin: '50% 50%' }, HOLD_CLOSED + OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION * 0.4)
 
+  runLoop(WARMUP_FRAMES, () => { visible.value = false }, releaseIris)
+}
+
+// 限幅步长的 rAF 循环：前 warmup 帧只记录时间；开始推进的那一帧调用 onAdvance；播完调用 onDone
+function runLoop(warmup: number, onDone: () => void, onAdvance?: () => void) {
   let last = 0
+  let frames = 0
+  let advanced = false
   const loop = (now: number) => {
     if (unmounted || !tl) return
-    if (last) {
+    if (last && frames >= warmup) {
+      if (!advanced) {
+        advanced = true
+        onAdvance?.()
+      }
       const dt = Math.min((now - last) / 1000, MAX_STEP)
       tl.time(tl.time() + dt)
+      draw(iris.theta)
       if (tl.time() >= tl.duration()) {
         rafId = 0
-        visible.value = false
+        onDone()
         return
       }
     }
+    frames++
     last = now
     rafId = requestAnimationFrame(loop)
   }
   rafId = requestAnimationFrame(loop)
 }
 
+// 闭合模式：从“完全张开”的状态极速匀速闭合，完成后保持闭合并通知路由继续
+function startClose() {
+  const root = rootEl.value
+  if (unmounted || !root) return
+  if (!setupCanvas()) return
+  // 先回到张开结束时的状态（首帧绘制前），再反向播放
+  iris.theta = FULL_ANGLE
+  draw(iris.theta)
+  gsap.set(root, { scale: 3, opacity: 0, transformOrigin: '50% 50%' })
+  tl = gsap.timeline({ paused: true })
+  tl.to(iris, { theta: 0, duration: CLOSE_DURATION, ease: CLOSE_EASE }, 0)
+  tl.to(root, { scale: 1, opacity: 1, duration: CLOSE_DURATION * 0.5, ease: CLOSE_EASE }, 0)
+  runLoop(0, notifyClosed)
+}
+
 onMounted(async () => {
   if (!visible.value) return
   await nextTick()
+  if (props.mode === 'close') {
+    startClose()
+    return
+  }
   // 挂载后立即开始：先闭合 HOLD_CLOSED 秒再张开
   start()
 })
@@ -221,6 +323,8 @@ onBeforeUnmount(() => {
   rafId = 0
   tl?.kill()
   tl = null
+  sprite = null
+  ctx = null
 })
 </script>
 
