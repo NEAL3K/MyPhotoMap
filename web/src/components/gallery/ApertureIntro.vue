@@ -1,4 +1,6 @@
 <template>
+  <!-- 对焦模糊层：必须与光圈根节点是兄弟；光圈根节点有 will-change，会成为 Backdrop Root，放在里面看不到画廊 -->
+  <div v-if="visible" ref="blurEl" class="aperture-blur" :style="blurStyle" aria-hidden="true" />
   <div v-if="visible" ref="rootEl" class="aperture-intro" aria-hidden="true">
     <svg class="iris" viewBox="-500 -500 1000 1000" preserveAspectRatio="xMidYMid slice">
       <defs>
@@ -55,15 +57,21 @@ const HOLD_CLOSED = 0.12
 // 每帧最多推进的时间（秒）；主线程卡顿时动画只会稍慢，不会跳帧
 const MAX_STEP = 1 / 30
 // 快速张开到停顿位置的时长（秒）；三段合成为一条 C1 连续的缓动曲线
-const OPEN_DURATION = 0.3
+const OPEN_DURATION = 0.45
 // 停顿阶段的时长（秒）
-const PAUSE_DURATION = 0.2
+const PAUSE_DURATION = 0.15
 // 停顿期间叶片仍缓慢转动的角度（度），让停顿有“呼吸感”而不是完全冻结
 const PAUSE_CREEP = 0
 // 最后一段完全张开的时长（秒）
-const FINAL_DURATION = 0.4
+const FINAL_DURATION = 0.3
 // 叶片最终转到的角度（度）
 const FULL_ANGLE = 72
+// 初始模糊半径（px）：光孔里透出的画廊一开始是虚的
+const BLUR_MAX = 15
+// 变清晰的缓动
+const BLUR_EASE = 'sine.inOut'
+// 模糊从 HOLD_CLOSED 起，用 OPEN_DURATION + PAUSE_DURATION 的时间清除，
+// 即最后一段完全张开开始时，画面恰好完全清晰
 
 // 叶片内缘采样点（局部坐标）：中间二次贝塞尔曲线 + 两端 x=140 的直线段
 function edgePoints(): Array<[number, number]> {
@@ -142,6 +150,9 @@ function buildEasePath(thetaP: number): string {
 const { isLow } = useMotion()
 const visible = ref(!isLow.value)
 const rootEl = ref<HTMLElement | null>(null)
+const blurEl = ref<HTMLElement | null>(null)
+// 首帧就带模糊，避免先清晰再变糊的闪烁
+const blurStyle = { backdropFilter: `blur(${BLUR_MAX}px)`, webkitBackdropFilter: `blur(${BLUR_MAX}px)` }
 let tl: gsap.core.Timeline | null = null
 let unmounted = false
 let rafId = 0
@@ -160,6 +171,22 @@ function start() {
   // 叶片绕各自枢轴旋转，中间的光圈随之变成不断扩大并转动的多边形
   // 单段连续运动：快速张开到停顿位置 → 缓慢转动（停顿）→ 完全张开
   tl.to(blades, { rotation: FULL_ANGLE, svgOrigin: origin, duration: total, ease }, HOLD_CLOSED)
+  // 对焦：背景由模糊变清晰；清零后写 none，让浏览器不再做模糊运算
+  const blurTarget = blurEl.value
+  if (blurTarget) {
+    const proxy = { px: BLUR_MAX }
+    const bs = blurTarget.style as CSSStyleDeclaration & { webkitBackdropFilter: string }
+    tl.to(proxy, {
+      px: 0,
+      duration: OPEN_DURATION + PAUSE_DURATION,
+      ease: BLUR_EASE,
+      onUpdate: () => {
+        const v = proxy.px > 0 ? `blur(${proxy.px}px)` : 'none'
+        bs.backdropFilter = v
+        bs.webkitBackdropFilter = v
+      },
+    }, HOLD_CLOSED)
+  }
   // 收尾：整体放大并淡出，彻底清空四角残留的叶片边缘
   tl.to(root, { scale: 3, opacity: 0, duration: 0.4, ease: 'power2.in', transformOrigin: '50% 50%' }, HOLD_CLOSED + OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION * 0.4)
 
@@ -198,6 +225,14 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.aperture-blur {
+  position: fixed;
+  inset: 0;
+  /* 紧贴在光圈之下；只模糊这一层视口大小的背景，不对画廊本身加 filter */
+  z-index: 1999;
+  pointer-events: none;
+}
+
 .aperture-intro {
   position: fixed;
   inset: 0;
