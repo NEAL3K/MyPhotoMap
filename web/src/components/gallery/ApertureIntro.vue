@@ -8,24 +8,19 @@
           <stop offset="0.7" stop-color="#16181c" />
           <stop offset="1" stop-color="#2b2f36" />
         </linearGradient>
-        <clipPath id="aperture-clip">
-          <circle r="560" />
-        </clipPath>
       </defs>
 
-      <g clip-path="url(#aperture-clip)">
-        <g v-for="i in BLADE_COUNT" :key="i" :transform="`rotate(${(i - 1) * (360 / BLADE_COUNT)})`">
-          <g class="blade">
-            <!-- 叶片：以弧形内缘为边界的大块区域，内缘向内凹，张开时光孔接近圆形；最凹处仍略过圆心以保证闭合时无缝 -->
-            <path
-              d="M 140 -1400 L 140 -700 Q -100 0 140 700 L 140 1400 L -1400 1400 L -1400 -1400 Z"
-              fill="url(#aperture-blade-grad)"
-              stroke="rgba(190,198,210,0.28)"
-              stroke-width="1.5"
-            />
-            <!-- 枢轴螺丝：位于外圈，叶片绕它转动 -->
-            <circle :cx="0" :cy="-PIVOT_R" r="9" fill="#1d2025" stroke="rgba(190,198,210,0.35)" stroke-width="1.5" />
-          </g>
+      <g v-for="i in BLADE_COUNT" :key="i" :transform="`rotate(${(i - 1) * (360 / BLADE_COUNT)})`">
+        <g class="blade">
+          <!-- 叶片：以弧形内缘为边界的大块区域，内缘向内凹，张开时光孔接近圆形；最凹处仍略过圆心以保证闭合时无缝 -->
+          <path
+            d="M 140 -1400 L 140 -700 Q -100 0 140 700 L 140 1400 L -1400 1400 L -1400 -1400 Z"
+            fill="url(#aperture-blade-grad)"
+            stroke="rgba(190,198,210,0.28)"
+            stroke-width="1.5"
+          />
+          <!-- 枢轴螺丝：位于外圈，叶片绕它转动 -->
+          <circle :cx="0" :cy="-PIVOT_R" r="9" fill="#1d2025" stroke="rgba(190,198,210,0.35)" stroke-width="1.5" />
         </g>
       </g>
 
@@ -43,7 +38,10 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { gsap } from 'gsap'
+import { CustomEase } from 'gsap/CustomEase'
 import { useMotion } from '../../composables/motion'
+
+gsap.registerPlugin(CustomEase)
 
 const BLADE_COUNT = 8
 // 枢轴到中心的距离（叶片绕外圈上的这个点转动）
@@ -52,10 +50,12 @@ const PIVOT_R = 520
 // ===== 动画调参 =====
 // 停顿时光孔直径占屏幕短边的比例：0.5 ≈ 光孔直径为屏幕短边的一半
 const PAUSE_RATIO = 1
-// 开场前保持闭合的时间（秒）
+// 挂载后保持闭合、然后才开始张开的时间（秒）
 const HOLD_CLOSED = 0.12
-// 快速张开到停顿位置的时长（秒）
-const OPEN_DURATION = 0.5
+// 每帧最多推进的时间（秒）；主线程卡顿时动画只会稍慢，不会跳帧
+const MAX_STEP = 1 / 30
+// 快速张开到停顿位置的时长（秒）；三段合成为一条 C1 连续的缓动曲线
+const OPEN_DURATION = 0.3
 // 停顿阶段的时长（秒）
 const PAUSE_DURATION = 0.2
 // 停顿期间叶片仍缓慢转动的角度（度），让停顿有“呼吸感”而不是完全冻结
@@ -115,34 +115,83 @@ function pauseAngle(): number {
   return Math.min(hi, Math.max(0, (lo + up) / 2))
 }
 
+// 由三段三次贝塞尔拼成的缓动：快速张开(power3.out 式) → 直线缓转 → 加速张开(power2.in 式)，
+// 接缝处斜率一致（速度连续），避免“停—顿—停—冲”
+function buildEasePath(thetaP: number): string {
+  const T = OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION
+  const p1 = thetaP / FULL_ANGLE
+  const p2 = (thetaP + PAUSE_CREEP) / FULL_ANGLE
+  const t1 = OPEN_DURATION / T
+  const t2 = (OPEN_DURATION + PAUSE_DURATION) / T
+  const m = (p2 - p1) / (t2 - t1)
+  const clamp = (y: number) => Math.min(1, Math.max(0, y))
+  const f = (n: number) => +n.toFixed(5)
+  // Hermite 风格控制点：起点斜率 sA，终点斜率 sB
+  const seg = (xa: number, ya: number, xb: number, yb: number, sA: number, sB: number) => {
+    const dx = xb - xa
+    return `C${f(xa + dx / 3)},${f(clamp(ya + (sA * dx) / 3))} ${f(xb - dx / 3)},${f(clamp(yb - (sB * dx) / 3))} ${f(xb)},${f(yb)}`
+  }
+  return [
+    'M0,0',
+    seg(0, 0, t1, p1, (3 * p1) / t1, m),
+    seg(t1, p1, t2, p2, m, m),
+    seg(t2, p2, 1, 1, m, (2 * (1 - p2)) / (1 - t2)),
+  ].join(' ')
+}
+
 const { isLow } = useMotion()
 const visible = ref(!isLow.value)
 const rootEl = ref<HTMLElement | null>(null)
 let tl: gsap.core.Timeline | null = null
+let unmounted = false
+let rafId = 0
+
+function start() {
+  const root = rootEl.value
+  if (unmounted || !root) return
+
+  const blades = root.querySelectorAll('.blade')
+  const origin = `0 ${-PIVOT_R}`
+  const thetaP = pauseAngle()
+  const ease = CustomEase.create('apertureIntro', buildEasePath(thetaP))
+  const total = OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION
+  // 时间线暂停，由下面的 rAF 手动推进；开头的闭合停留用起始偏移表达，这样也受限幅时钟控制
+  tl = gsap.timeline({ paused: true })
+  // 叶片绕各自枢轴旋转，中间的光圈随之变成不断扩大并转动的多边形
+  // 单段连续运动：快速张开到停顿位置 → 缓慢转动（停顿）→ 完全张开
+  tl.to(blades, { rotation: FULL_ANGLE, svgOrigin: origin, duration: total, ease }, HOLD_CLOSED)
+  // 收尾：整体放大并淡出，彻底清空四角残留的叶片边缘
+  tl.to(root, { scale: 3, opacity: 0, duration: 0.4, ease: 'power2.in', transformOrigin: '50% 50%' }, HOLD_CLOSED + OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION * 0.4)
+
+  let last = 0
+  const loop = (now: number) => {
+    if (unmounted || !tl) return
+    if (last) {
+      const dt = Math.min((now - last) / 1000, MAX_STEP)
+      tl.time(tl.time() + dt)
+      if (tl.time() >= tl.duration()) {
+        rafId = 0
+        visible.value = false
+        return
+      }
+    }
+    last = now
+    rafId = requestAnimationFrame(loop)
+  }
+  rafId = requestAnimationFrame(loop)
+}
 
 onMounted(async () => {
   if (!visible.value) return
   await nextTick()
-  const root = rootEl.value
-  if (!root) return
-  const blades = root.querySelectorAll('.blade')
-
-  const origin = `0 ${-PIVOT_R}`
-  const thetaP = pauseAngle()
-  tl = gsap.timeline({ delay: HOLD_CLOSED, onComplete: () => { visible.value = false } })
-  // 叶片绕各自枢轴旋转，中间的光圈随之变成不断扩大并转动的多边形
-  // 1) 快速张开到停顿位置（光孔约为 PAUSE_RATIO）
-  tl.to(blades, { rotation: thetaP, svgOrigin: origin, duration: OPEN_DURATION, ease: 'power3.out' }, 0)
-  // 2) 停顿：线性缓慢转动一点点
-  tl.to(blades, { rotation: thetaP + PAUSE_CREEP, svgOrigin: origin, duration: PAUSE_DURATION, ease: 'none' }, '>')
-  // 3) 完全张开
-  const finalStart = OPEN_DURATION + PAUSE_DURATION
-  tl.to(blades, { rotation: FULL_ANGLE, svgOrigin: origin, duration: FINAL_DURATION, ease: 'power2.in' }, finalStart)
-  // 收尾：整体放大并淡出，彻底清空四角残留的叶片边缘
-  tl.to(root, { scale: 3, opacity: 0, duration: 0.4, ease: 'power2.in', transformOrigin: '50% 50%' }, finalStart + FINAL_DURATION * 0.4)
+  // 挂载后立即开始：先闭合 HOLD_CLOSED 秒再张开
+  start()
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
+  if (rafId) cancelAnimationFrame(rafId)
+  rafId = 0
   tl?.kill()
   tl = null
 })
@@ -156,6 +205,7 @@ onBeforeUnmount(() => {
   z-index: 2000;
   pointer-events: none;
   overflow: hidden;
+  will-change: transform, opacity;
 }
 
 .iris {
