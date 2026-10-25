@@ -1,6 +1,6 @@
 <template>
-  <!-- 对焦模糊层：必须与光圈根节点是兄弟；光圈根节点有 will-change，会成为 Backdrop Root，放在里面看不到画廊 -->
-  <div v-if="visible && mode === 'open'" ref="blurEl" class="aperture-blur" :style="blurStyle" aria-hidden="true" />
+  <!-- 曝光遮罩：黑色层，不透明度随光圈通光面积变化（光圈小则暗、张开则亮）；张开与闭合都要有 -->
+  <div v-if="visible" ref="dimEl" class="aperture-dim" :style="{ opacity: dimMax }" aria-hidden="true" />
   <div v-if="visible" ref="rootEl" class="aperture-intro" aria-hidden="true">
     <canvas ref="canvasEl" class="iris" />
   </div>
@@ -11,6 +11,7 @@ import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { gsap } from 'gsap'
 import { CustomEase } from 'gsap/CustomEase'
 import { useMotion } from '../../composables/motion'
+import { useColorMode } from '../../composables/colorMode'
 import { armCloseFallback, notifyClosed, releaseIris } from '../../composables/irisTransition'
 
 gsap.registerPlugin(CustomEase)
@@ -38,10 +39,10 @@ const PAUSE_CREEP = 5
 const FINAL_DURATION = 0.3
 // 叶片最终转到的角度（度）
 const FULL_ANGLE = 72
-// 初始模糊半径（px）：光孔里透出的画廊一开始是虚的
-const BLUR_MAX = 15
-// 变清晰的缓动
-const BLUR_EASE = 'sine.inOut'
+// 光圈完全闭合时曝光遮罩的不透明度：不取纯黑，让深色叶片在画面上仍可辨认
+const DIM_MAX = 0.7
+// 深色主题下的值
+const DIM_MAX_DARK = 0.55
 // 切换页面时闭合的时长（秒）；不停顿时也是张开的总时长（此时 OPEN_DURATION / FINAL_DURATION 不起作用）
 const CLOSE_DURATION = 0.6
 // 闭合的缓动，'none' 为匀速；不停顿时也是张开叶片的缓动（闭合按它倒放） power1.out power1.in
@@ -50,8 +51,6 @@ const CLOSE_EASE = 'power1.in'
 const NO_PAUSE_TAIL_AT = 0.45
 // 前几帧只记录时间不推进，让页面首帧的布局与绘制在光圈闭合时完成，避免张开时卡顿
 const WARMUP_FRAMES = 2
-// 模糊从 HOLD_CLOSED 起，用 OPEN_DURATION + PAUSE_DURATION 的时间清除，
-// 即最后一段完全张开开始时，画面恰好完全清晰；不停顿时在收尾放大淡出开始时清晰
 
 // 叶片内缘采样点（局部坐标）：中间二次贝塞尔曲线 + 两端 x=140 的直线段
 function edgePoints(): Array<[number, number]> {
@@ -131,9 +130,10 @@ const { isLow } = useMotion()
 const visible = ref(!isLow.value)
 const rootEl = ref<HTMLElement | null>(null)
 const canvasEl = ref<HTMLCanvasElement | null>(null)
-const blurEl = ref<HTMLElement | null>(null)
-// 首帧就带模糊，避免先清晰再变糊的闪烁
-const blurStyle = { backdropFilter: `blur(${BLUR_MAX}px)`, webkitBackdropFilter: `blur(${BLUR_MAX}px)` }
+const dimEl = ref<HTMLElement | null>(null)
+// 按站内昼夜模式取遮罩上限，挂载时读一次
+const dimMax = useColorMode().value.value === 'dark' ? DIM_MAX_DARK : DIM_MAX
+let lastDim = -1
 let tl: gsap.core.Timeline | null = null
 let unmounted = false
 let rafId = 0
@@ -228,6 +228,23 @@ function draw(theta: number) {
   ctx.stroke(RING_PATH)
 }
 
+// 曝光遮罩：不透明度 = dimMax * (1 - f²)，f 为有效光孔半径与屏幕半对角线之比（曝光量正比于通光面积）
+// 有效半径取光孔内切半径与镜筒半径 548 的较小者，再乘根节点当前缩放（收尾放大到 3 倍，保证末尾归零）
+function updateDim(theta: number) {
+  const el = dimEl.value
+  const root = rootEl.value
+  if (!el || !root) return
+  const W = window.innerWidth
+  const H = window.innerHeight
+  const scale = Number(gsap.getProperty(root, 'scale')) || 1
+  const r = Math.min(holeRadius(theta), 548) * (Math.max(W, H) / 1000) * scale
+  const f = Math.min(1, Math.max(0, r / (Math.hypot(W, H) / 2)))
+  const v = Math.round(dimMax * (1 - f * f) * 1000) / 1000
+  if (v === lastDim) return
+  lastDim = v
+  el.style.opacity = String(v)
+}
+
 function start() {
   const root = rootEl.value
   if (unmounted || !root) return
@@ -235,6 +252,7 @@ function start() {
   if (!setupCanvas()) return
   iris.theta = 0
   draw(iris.theta)
+  updateDim(iris.theta)
   const thetaP = pauseAngle()
   // 三段拼接的曲线只用于有停顿的情况（不停顿时停顿段会除以 0）
   const ease = PAUSE_DURATION > 0 ? CustomEase.create('apertureIntro', buildEasePath(thetaP)) : 'none'
@@ -250,22 +268,6 @@ function start() {
   } else {
     // 不停顿：叶片按 CLOSE_EASE 张开，收尾与张开重叠（与切换页面时的闭合共用同一段运动）
     tl.add(buildNoPauseMotion(root), HOLD_CLOSED)
-  }
-  // 对焦：背景由模糊变清晰；清零后写 none，让浏览器不再做模糊运算
-  const blurTarget = blurEl.value
-  if (blurTarget) {
-    const proxy = { px: BLUR_MAX }
-    const bs = blurTarget.style as CSSStyleDeclaration & { webkitBackdropFilter: string }
-    tl.to(proxy, {
-      px: 0,
-      duration: PAUSE_DURATION > 0 ? OPEN_DURATION + PAUSE_DURATION : CLOSE_DURATION * NO_PAUSE_TAIL_AT,
-      ease: BLUR_EASE,
-      onUpdate: () => {
-        const v = proxy.px > 0 ? `blur(${proxy.px}px)` : 'none'
-        bs.backdropFilter = v
-        bs.webkitBackdropFilter = v
-      },
-    }, HOLD_CLOSED)
   }
 
   runLoop(WARMUP_FRAMES, () => { visible.value = false }, releaseIris)
@@ -297,6 +299,7 @@ function runLoop(warmup: number, onDone: () => void, onAdvance?: () => void) {
       const dt = Math.min((now - last) / 1000, MAX_STEP)
       tl.time(tl.time() + dt)
       draw(iris.theta)
+      updateDim(iris.theta)
       if (tl.time() >= tl.duration()) {
         rafId = 0
         onDone()
@@ -330,6 +333,7 @@ function startClose() {
     tl.add(motion.tweenFromTo(motion.duration(), 0, { ease: 'none' }), 0)
   }
   draw(iris.theta)
+  updateDim(iris.theta)
   // 兜底按闭合时长重设，不会在动画结束前提前切换路由
   armCloseFallback(CLOSE_DURATION * 1000)
   // 晚一帧再放行导航：闭合的最后一帧先画到屏幕上，再让画廊挂载（较重）占用主线程，否则最后一帧会被推迟、看起来像跳过去
@@ -355,16 +359,19 @@ onBeforeUnmount(() => {
   tl = null
   sprite = null
   ctx = null
+  lastDim = -1
 })
 </script>
 
 <style scoped>
-.aperture-blur {
+.aperture-dim {
   position: fixed;
   inset: 0;
-  /* 紧贴在光圈之下；只模糊这一层视口大小的背景，不对画廊本身加 filter */
+  background: #000;
+  /* 紧贴在光圈之下；初始不透明度由内联样式给出，之后每帧由 updateDim 写入 */
   z-index: 1999;
   pointer-events: none;
+  will-change: opacity;
 }
 
 .aperture-intro {
