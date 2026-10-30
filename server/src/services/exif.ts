@@ -160,6 +160,91 @@ function buildExif(tags: any, metadata: Metadata): NeededExif {
 }
 
 /**
+ * “照片被编辑过”的原始线索，直接落库为 photos 表的列（不进 exif JSON）
+ * 只记录原始值，不做任何判断；缺失为 null
+ */
+export interface EditSignals {
+  software: string | null
+  creatorTool: string | null
+  modifyDate: string | null
+  subSecTimeOriginal: string | null
+  crsProcessVersion: string | null
+  crsHasSettings: number | null
+  xmpHistory: string | null
+  derivedFrom: string | null
+  documentId: string | null
+  originalDocumentId: string | null
+  preservedFileName: string | null
+}
+
+export function emptyEditSignals(): EditSignals {
+  return {
+    software: null,
+    creatorTool: null,
+    modifyDate: null,
+    subSecTimeOriginal: null,
+    crsProcessVersion: null,
+    crsHasSettings: null,
+    xmpHistory: null,
+    derivedFrom: null,
+    documentId: null,
+    originalDocumentId: null,
+    preservedFileName: null,
+  }
+}
+
+// 转为去首尾空白的字符串，空值返回 null（number 如 Software=14.4 也能处理）
+const toStr = (v: unknown): string | null => {
+  if (v == null || typeof v === 'object') return null
+  const s = String(v).trim()
+  return s === '' ? null : s
+}
+
+// xmpMM:History 摘要：只留 action / softwareAgent，去连续重复，最多保留最后 20 条
+function summarizeHistory(h: unknown): string | null {
+  const list: unknown[] = Array.isArray(h) ? h : h && typeof h === 'object' ? [h] : []
+  const out: { action: string; softwareAgent?: string }[] = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const action = toStr((item as any).Action)
+    if (!action) continue
+    const softwareAgent = toStr((item as any).SoftwareAgent)
+    const entry = softwareAgent ? { action, softwareAgent } : { action }
+    const last = out[out.length - 1]
+    if (last && last.action === entry.action && last.softwareAgent === (entry as any).softwareAgent) continue
+    out.push(entry)
+  }
+  return out.length ? JSON.stringify(out.slice(-20)) : null
+}
+
+function summarizeDerivedFrom(v: unknown): string | null {
+  if (typeof v === 'string') return v.trim() ? JSON.stringify({ raw: v }) : null
+  if (!v || typeof v !== 'object') return null
+  const o: Record<string, string> = {}
+  for (const k of ['DocumentID', 'InstanceID', 'OriginalDocumentID']) {
+    const s = toStr((v as any)[k])
+    if (s) o[k] = s
+  }
+  return Object.keys(o).length ? JSON.stringify(o) : null
+}
+
+export function buildEditSignals(tags: any): EditSignals {
+  return {
+    software: toStr(tags.Software),
+    creatorTool: toStr(tags.CreatorTool),
+    modifyDate: formatDate(tags.ModifyDate) ?? null,
+    subSecTimeOriginal: toStr(tags.SubSecTimeOriginal) ?? toStr(tags.SubSecTime),
+    crsProcessVersion: toStr(tags.ProcessVersion),
+    crsHasSettings: typeof tags.HasSettings === 'boolean' ? (tags.HasSettings ? 1 : 0) : null,
+    xmpHistory: summarizeHistory(tags.History),
+    derivedFrom: summarizeDerivedFrom(tags.DerivedFrom),
+    documentId: toStr(tags.DocumentID),
+    originalDocumentId: toStr(tags.OriginalDocumentID),
+    preservedFileName: toStr(tags.PreservedFileName),
+  }
+}
+
+/**
  * 提取EXIF数据和元数据
  * @param input - 可以是Buffer或文件路径
  * - 文件路径模式：直接读取，无需临时文件（性能优化）
@@ -168,6 +253,7 @@ function buildExif(tags: any, metadata: Metadata): NeededExif {
 export async function extractExifData(input: Buffer | string): Promise<{
   exif: NeededExif | null
   metadata: Metadata
+  editSignals: EditSignals
 }> {
   // 路径模式：直接从文件读取，避免临时文件I/O
   if (typeof input === 'string') {
@@ -175,7 +261,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
 
     try {
       const tags = await exiftool.read(input)
-      return { exif: buildExif(tags, metadata), metadata }
+      return { exif: buildExif(tags, metadata), metadata, editSignals: buildEditSignals(tags) }
     } catch {
       // fallback with minimal info
       const exif: NeededExif = {
@@ -183,7 +269,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
         ImageHeight: metadata.height,
         ColorSpace: inferColorSpace(metadata),
       }
-      return { exif, metadata }
+      return { exif, metadata, editSignals: emptyEditSignals() }
     }
   }
 
@@ -197,7 +283,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
     tmp = path.resolve(tempDir, `${crypto.randomUUID()}.img`)
     await writeFile(tmp, input)
     const tags = await exiftool.read(tmp)
-    return { exif: buildExif(tags, metadata), metadata }
+    return { exif: buildExif(tags, metadata), metadata, editSignals: buildEditSignals(tags) }
   } catch {
     // fallback with minimal info
     const exif: NeededExif = {
@@ -205,7 +291,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
       ImageHeight: metadata.height,
       ColorSpace: inferColorSpace(metadata),
     }
-    return { exif, metadata }
+    return { exif, metadata, editSignals: emptyEditSignals() }
   } finally {
     if (tmp) await unlink(tmp).catch(() => {})
   }
