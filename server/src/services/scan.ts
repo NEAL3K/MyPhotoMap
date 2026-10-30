@@ -7,6 +7,7 @@ import { PATHS, IMAGE, MAPBOX } from '../config'
 import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } from './exif'
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
+import { extractPhotoColors } from './color'
 import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
@@ -179,6 +180,19 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     const { thumbnailBuffer, thumbnailHash, thumbnailVersion } = await generateThumbnail(thumbSource)
     timers.thumbEnd = performance.now();
 
+    // 提取调色板与特征色（失败只留空，不影响扫描）
+    let palette: string | null = null
+    let accentColor: string | null = null
+    try {
+      const colors = await extractPhotoColors(thumbnailBuffer)
+      if (colors) {
+        palette = JSON.stringify(colors.palette)
+        accentColor = colors.accentColor
+      }
+    } catch (e: any) {
+      console.warn(`颜色提取失败 ${fileName}: ${e?.message || e}`)
+    }
+
     // 地理编码
     let country: string | null = null
     let city: string | null = null
@@ -215,6 +229,8 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       // ?v= 为缩略图内容版本，重新生成后 URL 变化，浏览器长期缓存随之失效
       thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
+      palette,
+      accentColor,
       tags: JSON.stringify([]),
       exif: JSON.stringify(exif || {} satisfies NeededExif),
       latitude: exif?.GPSLatitude,
@@ -372,7 +388,8 @@ export async function scanOnce(
               subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
               crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
               documentId=@documentId, originalDocumentId=@originalDocumentId,
-              preservedFileName=@preservedFileName
+              preservedFileName=@preservedFileName,
+              palette=@palette, accentColor=@accentColor
               WHERE id=@id`)
             stmt.run(row)
             updated++
