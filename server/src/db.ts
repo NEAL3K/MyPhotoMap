@@ -37,6 +37,30 @@ export const EDIT_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   preservedFileName: 'TEXT',
 }
 
+// 扫描相关列：记录照片所属的扫描根目录（规范化为正斜杠的绝对路径），旧记录为空直到下次扫描
+export const SCAN_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  scanRoot: 'TEXT',
+}
+
+// 由 editDetection 推导出的列（可由 recomputeEditDetection 随时重算）
+export const EDIT_DERIVED_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  isEdited: 'INTEGER', // 1 / 0
+  editReasons: 'TEXT', // JSON 数组：命中的原因码
+  originalPhotoId: 'TEXT', // 配对到的原片 id
+}
+
+// 简单的键值设置（值为字符串，JSON 由调用方序列化）
+export function getSetting(key: string): string | null {
+  const row = getDB().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
+  return row ? row.value : null
+}
+
+export function setSetting(key: string, value: string) {
+  getDB()
+    .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(key, value)
+}
+
 export function prepareDB() {
   const d = getDB()
   d.exec(`
@@ -68,6 +92,11 @@ export function prepareDB() {
     mimeType TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  );
+
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
   `)
@@ -76,7 +105,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries(EDIT_SIGNAL_COLUMNS)) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
 }
@@ -108,6 +137,7 @@ export type PhotoRow = {
   livePhotoVideoKey?: string
   // 按真实内容识别的 MIME 类型（不依赖扩展名）
   mimeType?: string
+  scanRoot?: string | null // 扫描根目录（正斜杠绝对路径）
   // 编辑痕迹线索（原始值，不做判断）
   software?: string | null // EXIF Software
   creatorTool?: string | null // XMP CreatorTool
@@ -120,5 +150,9 @@ export type PhotoRow = {
   documentId?: string | null
   originalDocumentId?: string | null
   preservedFileName?: string | null // Lightroom 写入的源文件名，如 DSC01624.ARW
+  // 由 editDetection 推导
+  isEdited?: number | null // 1 / 0
+  editReasons?: string | null // JSON 数组
+  originalPhotoId?: string | null
 }
 

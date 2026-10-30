@@ -18,3 +18,12 @@ npm run regen-thumbs
 cd server
 npm run backfill-edit-signals
 ```
+
+## 重新判定“修过的作品”（isEdited / editReasons / originalPhotoId）
+
+纯数据库计算（不读文件），根据已有的编辑线索列和“成片文件夹”设置重算；每次扫描结束与修改成片文件夹设置时也会自动执行：
+
+```
+cd server
+npm run recompute-edit-detection
+```

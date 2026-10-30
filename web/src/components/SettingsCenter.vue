@@ -36,6 +36,12 @@
         </div>
         <p class="desc">{{ skyDesc }}</p>
         <p class="note">画廊夜间生效</p>
+        <div class="row row-next">
+          <span class="row-label">成片文件夹</span>
+        </div>
+        <input v-model="foldersText" class="text-input" type="text" placeholder="如 outputs、exports" spellcheck="false"
+          aria-label="成片文件夹" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
+        <p class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus || '放在这些文件夹里的照片会被识别为修过的作品' }}</p>
       </div>
     </Transition>
 
@@ -52,7 +58,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMotion, type MotionLevel } from '../composables/motion'
 import { useColorMode } from '../composables/colorMode'
@@ -105,6 +111,64 @@ function onDocPointerDown(e: PointerEvent) {
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && open.value) open.value = false
 }
+
+// 成片文件夹：打开面板时读取，失焦 / 回车保存
+const foldersText = ref('')
+const foldersSaved = ref('')
+const foldersBusy = ref(false)
+const foldersStatus = ref('')
+const foldersError = ref(false)
+
+function parseFolders(text: string): string[] {
+  return [...new Set(text.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean))]
+}
+
+async function loadFolders() {
+  try {
+    const res = await fetch('/api/config/edited-folders')
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const data = await res.json()
+    foldersText.value = foldersSaved.value = (data.folders as string[]).join('、')
+    foldersStatus.value = ''
+    foldersError.value = false
+  } catch (e: any) {
+    foldersError.value = true
+    foldersStatus.value = `读取失败：${e?.message || e}`
+  }
+}
+
+async function saveFolders() {
+  if (foldersBusy.value) return
+  const folders = parseFolders(foldersText.value)
+  const text = folders.join('、')
+  if (text === foldersSaved.value) {
+    foldersText.value = text
+    return
+  }
+  foldersBusy.value = true
+  foldersError.value = false
+  foldersStatus.value = '保存中…'
+  try {
+    const res = await fetch('/api/config/edited-folders', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folders }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+    foldersText.value = foldersSaved.value = (data.folders as string[]).join('、')
+    foldersStatus.value = `已保存 · 识别出 ${data.summary?.edited ?? 0} 张`
+  } catch (e: any) {
+    foldersError.value = true
+    foldersStatus.value = `保存失败：${e?.message || e}`
+  } finally {
+    foldersBusy.value = false
+  }
+}
+
+watch(open, (v) => {
+  if (v) loadFolders()
+})
 
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointerDown)
@@ -252,6 +316,31 @@ onBeforeUnmount(() => {
   font-size: 12.5px;
   line-height: 1.4;
   color: var(--ui-text-muted);
+}
+
+.text-input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 6px;
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-highlighted);
+  font-size: 14px;
+  outline: none;
+}
+
+.text-input:focus {
+  border-color: var(--ui-text-muted);
+}
+
+.text-input:disabled {
+  opacity: 0.6;
+}
+
+.desc.is-error {
+  color: var(--ui-error, #e5484d);
 }
 
 /* 面板进出场（高动效） */
