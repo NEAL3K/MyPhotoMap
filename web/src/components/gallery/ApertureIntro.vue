@@ -1,6 +1,6 @@
 <template>
-  <!-- 对焦模糊层：必须与光圈根节点是兄弟；光圈根节点有 will-change，会成为 Backdrop Root，放在里面看不到画廊 -->
-  <div v-if="visible && mode === 'open'" ref="blurEl" class="aperture-blur" :style="blurStyle" aria-hidden="true" />
+  <!-- 曝光遮罩：黑色层，不透明度随光圈通光面积变化（光圈小则暗、张开则亮）；张开与闭合都要有 -->
+  <div v-if="visible" ref="dimEl" class="aperture-dim" :style="{ opacity: dimMax }" aria-hidden="true" />
   <div v-if="visible" ref="rootEl" class="aperture-intro" aria-hidden="true">
     <canvas ref="canvasEl" class="iris" />
   </div>
@@ -11,6 +11,7 @@ import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { gsap } from 'gsap'
 import { CustomEase } from 'gsap/CustomEase'
 import { useMotion } from '../../composables/motion'
+import { useColorMode } from '../../composables/colorMode'
 import { armCloseFallback, notifyClosed, releaseIris } from '../../composables/irisTransition'
 
 gsap.registerPlugin(CustomEase)
@@ -38,10 +39,10 @@ const PAUSE_CREEP = 5
 const FINAL_DURATION = 0.3
 // 叶片最终转到的角度（度）
 const FULL_ANGLE = 72
-// 初始模糊半径（px）：光孔里透出的画廊一开始是虚的
-const BLUR_MAX = 15
-// 变清晰的缓动
-const BLUR_EASE = 'sine.inOut'
+// 光圈完全闭合时曝光遮罩的不透明度：不取纯黑，让深色叶片在画面上仍可辨认
+const DIM_MAX = 1
+// 深色主题下的值
+const DIM_MAX_DARK = 1
 // 切换页面时闭合的时长（秒）；不停顿时也是张开的总时长（此时 OPEN_DURATION / FINAL_DURATION 不起作用）
 const CLOSE_DURATION = 0.6
 // 闭合的缓动，'none' 为匀速；不停顿时也是张开叶片的缓动（闭合按它倒放） power1.out power1.in
@@ -50,8 +51,11 @@ const CLOSE_EASE = 'power1.in'
 const NO_PAUSE_TAIL_AT = 0.45
 // 前几帧只记录时间不推进，让页面首帧的布局与绘制在光圈闭合时完成，避免张开时卡顿
 const WARMUP_FRAMES = 2
-// 模糊从 HOLD_CLOSED 起，用 OPEN_DURATION + PAUSE_DURATION 的时间清除，
-// 即最后一段完全张开开始时，画面恰好完全清晰；不停顿时在收尾放大淡出开始时清晰
+
+// 光圈收到最小时仍留下的小孔半径（viewBox 单位，1 单位 = 屏幕长边的 1/1000）；真实镜头最小光圈也不会完全闭死
+const MIN_HOLE_R = 25
+// 叶片内缘二次贝塞尔的控制点 x：使内缘最凹处 x = 70 + cx/2 = -MIN_HOLE_R，即 0° 时离圆心恰好 MIN_HOLE_R
+const EDGE_CX = -2 * MIN_HOLE_R - 140
 
 // 叶片内缘采样点（局部坐标）：中间二次贝塞尔曲线 + 两端 x=140 的直线段
 function edgePoints(): Array<[number, number]> {
@@ -60,7 +64,7 @@ function edgePoints(): Array<[number, number]> {
   for (let i = 0; i <= n; i++) {
     const t = i / n
     const u = 1 - t
-    pts.push([u * u * 140 + 2 * u * t * -100 + t * t * 140, u * u * -700 + t * t * 700])
+    pts.push([u * u * 140 + 2 * u * t * EDGE_CX + t * t * 140, u * u * -700 + t * t * 700])
   }
   for (let i = 0; i <= 20; i++) {
     const y = (i / 20) * 700
@@ -131,9 +135,10 @@ const { isLow } = useMotion()
 const visible = ref(!isLow.value)
 const rootEl = ref<HTMLElement | null>(null)
 const canvasEl = ref<HTMLCanvasElement | null>(null)
-const blurEl = ref<HTMLElement | null>(null)
-// 首帧就带模糊，避免先清晰再变糊的闪烁
-const blurStyle = { backdropFilter: `blur(${BLUR_MAX}px)`, webkitBackdropFilter: `blur(${BLUR_MAX}px)` }
+const dimEl = ref<HTMLElement | null>(null)
+// 按站内昼夜模式取遮罩上限，挂载时读一次
+const dimMax = useColorMode().value.value === 'dark' ? DIM_MAX_DARK : DIM_MAX
+let lastDim = -1
 let tl: gsap.core.Timeline | null = null
 let unmounted = false
 let rafId = 0
@@ -148,11 +153,14 @@ const SPRITE_Y1 = 560
 const iris = { theta: 0 }
 let sprite: HTMLCanvasElement | null = null
 let ctx: CanvasRenderingContext2D | null = null
+// 首尾压叠修正用的离屏层，与主画布同尺寸
+let layer: HTMLCanvasElement | null = null
+let lctx: CanvasRenderingContext2D | null = null
 let cw = 0
 let ch = 0
 let unit = 1
 // 一次性创建的路径
-const BLADE_PATH = new Path2D('M 140 -1400 L 140 -700 Q -100 0 140 700 L 140 1400 L -1400 1400 L -1400 -1400 Z')
+const BLADE_PATH = new Path2D(`M 140 -1400 L 140 -700 Q ${EDGE_CX} 0 140 700 L 140 1400 L -1400 1400 L -1400 -1400 Z`)
 const BARREL_PATH = new Path2D('M -4000 -4000 H 4000 V 4000 H -4000 Z M 548 0 A 548 548 0 1 0 -548 0 A 548 548 0 1 0 548 0 Z')
 const RING_PATH = new Path2D()
 RING_PATH.arc(0, 0, 548, 0, Math.PI * 2)
@@ -173,6 +181,11 @@ function setupCanvas(): boolean {
   canvas.style.height = `${H}px`
   ctx = canvas.getContext('2d')
   if (!ctx) return false
+  layer = document.createElement('canvas')
+  layer.width = cw
+  layer.height = ch
+  lctx = layer.getContext('2d')
+  if (!lctx) return false
 
   const sw = SPRITE_X1 - SPRITE_X0
   const sh = SPRITE_Y1 - SPRITE_Y0
@@ -183,7 +196,7 @@ function setupCanvas(): boolean {
   const sctx = sprite.getContext('2d')
   if (!sctx) return false
   sctx.setTransform(su, 0, 0, su, -SPRITE_X0 * su, -SPRITE_Y0 * su)
-  // 叶片：以弧形内缘为边界的大块区域，内缘向内凹，张开时光孔接近圆形；最凹处仍略过圆心以保证闭合时无缝
+  // 叶片：以弧形内缘为边界的大块区域，内缘向内凹，张开时光孔接近圆形；最凹处离圆心 MIN_HOLE_R，闭合时中间留一个小孔
   // 金属渐变沿叶片局部 x 方向，随叶片一起旋转
   const grad = sctx.createLinearGradient(-500, 0, 140, 0)
   grad.addColorStop(0, '#0a0b0d')
@@ -191,9 +204,13 @@ function setupCanvas(): boolean {
   grad.addColorStop(1, '#2b2f36')
   sctx.fillStyle = grad
   sctx.fill(BLADE_PATH)
+  // 描边只画在叶片内侧（裁剪后线宽减半），这样叶片的所有像素都落在 BLADE_PATH 内，循环压叠修正时不会漏出被压住叶片的边线
+  sctx.save()
+  sctx.clip(BLADE_PATH)
   sctx.strokeStyle = 'rgba(190,198,210,0.28)'
-  sctx.lineWidth = 1.5
+  sctx.lineWidth = 3
   sctx.stroke(BLADE_PATH)
+  sctx.restore()
   // 枢轴螺丝：位于外圈，叶片绕它转动
   sctx.beginPath()
   sctx.arc(0, -PIVOT_R, 9, 0, Math.PI * 2)
@@ -205,20 +222,49 @@ function setupCanvas(): boolean {
   return true
 }
 
-// 每帧绘制：清屏 → 8 片叶片（各绕自己的枢轴转 theta 度）→ 镜筒外环
+// 把画布变换设为第 i 片叶片的局部坐标（绕自己的枢轴转 rad）
+function setBladeTransform(c: CanvasRenderingContext2D, i: number, rad: number) {
+  c.setTransform(unit, 0, 0, unit, cw / 2, ch / 2)
+  c.rotate((i * Math.PI * 2) / BLADE_COUNT)
+  c.translate(0, -PIVOT_R)
+  c.rotate(rad)
+  c.translate(0, PIVOT_R)
+}
+
+// 首尾压叠修正时重画的叶片数：可见圆内任一点最多被 5 片叶片覆盖，同时被第 7、0 片覆盖的点露出的叶片只会是 0–3 中的一片
+const WRAP_REDRAW = 4
+
+// 每帧绘制：清屏 → 8 片叶片（各绕自己的枢轴转 theta 度）→ 修正首尾压叠 → 镜筒外环
+// 真实光圈的叶片循环压叠：每片压住前一片、又被后一片压住。按 0→7 顺序画时只有第 7、0 片都覆盖的区域是错的（7 压住了 0），
+// 于是在离屏层里只取这块区域，按 0→3 重画后盖回主画布。不用 clip：多层路径裁剪每帧都要重新光栅化整屏蒙版，大屏高 DPI 下会掉帧
 function draw(theta: number) {
-  if (!ctx || !sprite) return
+  if (!ctx || !sprite || !layer || !lctx) return
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, cw, ch)
   const rad = (theta * Math.PI) / 180
+  const sw = SPRITE_X1 - SPRITE_X0
+  const sh = SPRITE_Y1 - SPRITE_Y0
   for (let i = 0; i < BLADE_COUNT; i++) {
-    ctx.setTransform(unit, 0, 0, unit, cw / 2, ch / 2)
-    ctx.rotate((i * Math.PI * 2) / BLADE_COUNT)
-    ctx.translate(0, -PIVOT_R)
-    ctx.rotate(rad)
-    ctx.translate(0, PIVOT_R)
-    ctx.drawImage(sprite, SPRITE_X0, SPRITE_Y0, SPRITE_X1 - SPRITE_X0, SPRITE_Y1 - SPRITE_Y0)
+    setBladeTransform(ctx, i, rad)
+    ctx.drawImage(sprite, SPRITE_X0, SPRITE_Y0, sw, sh)
   }
+  // 离屏层：先填第 7 片的形状，source-in 画第 0 片得到两者交集，再 source-atop 依次画 1–3 片（只落在交集内）
+  lctx.globalCompositeOperation = 'source-over'
+  lctx.setTransform(1, 0, 0, 1, 0, 0)
+  lctx.clearRect(0, 0, cw, ch)
+  setBladeTransform(lctx, BLADE_COUNT - 1, rad)
+  lctx.fillStyle = '#fff'
+  lctx.fill(BLADE_PATH)
+  lctx.globalCompositeOperation = 'source-in'
+  setBladeTransform(lctx, 0, rad)
+  lctx.drawImage(sprite, SPRITE_X0, SPRITE_Y0, sw, sh)
+  lctx.globalCompositeOperation = 'source-atop'
+  for (let j = 1; j < WRAP_REDRAW; j++) {
+    setBladeTransform(lctx, j, rad)
+    lctx.drawImage(sprite, SPRITE_X0, SPRITE_Y0, sw, sh)
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.drawImage(layer, 0, 0)
   ctx.setTransform(unit, 0, 0, unit, cw / 2, ch / 2)
   // 镜筒外环：圆孔以外全部遮住，保证任意比例下四角都被盖住
   ctx.fillStyle = '#0b0c0e'
@@ -228,6 +274,23 @@ function draw(theta: number) {
   ctx.stroke(RING_PATH)
 }
 
+// 曝光遮罩：不透明度 = dimMax * (1 - f²)，f 为有效光孔半径与屏幕半对角线之比（曝光量正比于通光面积）
+// 有效半径取光孔内切半径与镜筒半径 548 的较小者，再乘根节点当前缩放（收尾放大到 3 倍，保证末尾归零）
+function updateDim(theta: number) {
+  const el = dimEl.value
+  const root = rootEl.value
+  if (!el || !root) return
+  const W = window.innerWidth
+  const H = window.innerHeight
+  const scale = Number(gsap.getProperty(root, 'scale')) || 1
+  const r = Math.min(holeRadius(theta), 548) * (Math.max(W, H) / 1000) * scale
+  const f = Math.min(1, Math.max(0, r / (Math.hypot(W, H) / 2)))
+  const v = Math.round(dimMax * (1 - f * f) * 1000) / 1000
+  if (v === lastDim) return
+  lastDim = v
+  el.style.opacity = String(v)
+}
+
 function start() {
   const root = rootEl.value
   if (unmounted || !root) return
@@ -235,6 +298,7 @@ function start() {
   if (!setupCanvas()) return
   iris.theta = 0
   draw(iris.theta)
+  updateDim(iris.theta)
   const thetaP = pauseAngle()
   // 三段拼接的曲线只用于有停顿的情况（不停顿时停顿段会除以 0）
   const ease = PAUSE_DURATION > 0 ? CustomEase.create('apertureIntro', buildEasePath(thetaP)) : 'none'
@@ -250,22 +314,6 @@ function start() {
   } else {
     // 不停顿：叶片按 CLOSE_EASE 张开，收尾与张开重叠（与切换页面时的闭合共用同一段运动）
     tl.add(buildNoPauseMotion(root), HOLD_CLOSED)
-  }
-  // 对焦：背景由模糊变清晰；清零后写 none，让浏览器不再做模糊运算
-  const blurTarget = blurEl.value
-  if (blurTarget) {
-    const proxy = { px: BLUR_MAX }
-    const bs = blurTarget.style as CSSStyleDeclaration & { webkitBackdropFilter: string }
-    tl.to(proxy, {
-      px: 0,
-      duration: PAUSE_DURATION > 0 ? OPEN_DURATION + PAUSE_DURATION : CLOSE_DURATION * NO_PAUSE_TAIL_AT,
-      ease: BLUR_EASE,
-      onUpdate: () => {
-        const v = proxy.px > 0 ? `blur(${proxy.px}px)` : 'none'
-        bs.backdropFilter = v
-        bs.webkitBackdropFilter = v
-      },
-    }, HOLD_CLOSED)
   }
 
   runLoop(WARMUP_FRAMES, () => { visible.value = false }, releaseIris)
@@ -297,6 +345,7 @@ function runLoop(warmup: number, onDone: () => void, onAdvance?: () => void) {
       const dt = Math.min((now - last) / 1000, MAX_STEP)
       tl.time(tl.time() + dt)
       draw(iris.theta)
+      updateDim(iris.theta)
       if (tl.time() >= tl.duration()) {
         rafId = 0
         onDone()
@@ -330,6 +379,7 @@ function startClose() {
     tl.add(motion.tweenFromTo(motion.duration(), 0, { ease: 'none' }), 0)
   }
   draw(iris.theta)
+  updateDim(iris.theta)
   // 兜底按闭合时长重设，不会在动画结束前提前切换路由
   armCloseFallback(CLOSE_DURATION * 1000)
   // 晚一帧再放行导航：闭合的最后一帧先画到屏幕上，再让画廊挂载（较重）占用主线程，否则最后一帧会被推迟、看起来像跳过去
@@ -355,16 +405,21 @@ onBeforeUnmount(() => {
   tl = null
   sprite = null
   ctx = null
+  layer = null
+  lctx = null
+  lastDim = -1
 })
 </script>
 
 <style scoped>
-.aperture-blur {
+.aperture-dim {
   position: fixed;
   inset: 0;
-  /* 紧贴在光圈之下；只模糊这一层视口大小的背景，不对画廊本身加 filter */
+  background: #000;
+  /* 紧贴在光圈之下；初始不透明度由内联样式给出，之后每帧由 updateDim 写入 */
   z-index: 1999;
   pointer-events: none;
+  will-change: opacity;
 }
 
 .aperture-intro {
