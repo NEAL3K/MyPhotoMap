@@ -8,6 +8,8 @@ import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } fr
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
 import { getDB } from '../db'
+import { pickOuterRoot } from '../utils/scanRoot'
+import { recomputeEditDetection } from './editDetection'
 import { reverseGeocode } from './geo'
 import { performance } from 'node:perf_hooks';
 // MAPBOX 已合并至上方的 config 导入
@@ -87,6 +89,7 @@ export type ProgressCallback = (data: {
 interface ProcessFileResult {
   file: string
   fileName: string
+  id?: string
   status: 'skipped' | 'existing' | 'added' | 'updated' | 'error'
   photoData?: any
   thumbnailBuffer?: Buffer
@@ -125,7 +128,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
 
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
     const db = getDB()
-    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null } | undefined
+    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null } | undefined
     const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
     const existingThumbName = existing?.thumbnailKey || expectedThumbName
     const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
@@ -134,7 +137,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     const hasPreview = existing?.mimeType !== IMG_HEIC || fs.existsSync(expectedPreviewAbs)
 
     if (existing && sameMeta && hasThumb && hasPreview) {
-      return { file, fileName, status: 'existing' }
+      return { file, fileName, id, status: 'existing' }
     }
 
     timers.exifStart = performance.now();
@@ -223,6 +226,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       livePhotoVideoUrl: null,
       livePhotoVideoKey: null,
       mimeType,
+      scanRoot: pickOuterRoot(existing?.scanRoot, normalizeKey(path.resolve(base))),
       ...editSignals,
       _isExisting: !!existing,
     }
@@ -306,6 +310,10 @@ export async function scanOnce(
   // 第二遍：批量并发处理文件
   console.log(`[Scan] 开始并发处理，批次大小: ${batchSize}（${threadCount ? '用户设置' : 'CPU核心数'}）\n`)
 
+  // 本次扫描根目录；未变化而被跳过的照片也要补写，扫描根只往外扩（最外层的根优先，与扫描顺序无关）
+  const scanRoot = normalizeKey(path.resolve(base))
+  const existingIds: string[] = []
+
   const startTime = Date.now()
   for (let i = 0; i < allFiles.length; i += batchSize) {
     const batch = allFiles.slice(i, i + batchSize)
@@ -330,6 +338,7 @@ export async function scanOnce(
       } else if (result.status === 'existing') {
         existingPhotos++
         existingFiles.push(result.fileName)
+        if (result.id) existingIds.push(result.id)
       } else if (result.status === 'error') {
         errors++
         errorFiles.push(result.fileName)
@@ -358,7 +367,7 @@ export async function scanOnce(
               tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
               country=@country, city=@city, locationName=@locationName,
               isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
-              mimeType=@mimeType,
+              mimeType=@mimeType, scanRoot=@scanRoot,
               software=@software, creatorTool=@creatorTool, modifyDate=@modifyDate,
               subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
               crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
@@ -384,6 +393,21 @@ export async function scanOnce(
       // 报告进度
       reportProgress('scanning', result.file)
     }
+  }
+
+  // 未变化的照片没有其他写库动作，这里批量补写 scanRoot（单事务）；只在根往外扩时才更新
+  if (existingIds.length > 0) {
+    const db = getDB()
+    const getRoot = db.prepare('SELECT scanRoot FROM photos WHERE id=?')
+    const setRoot = db.prepare('UPDATE photos SET scanRoot=? WHERE id=?')
+    db.transaction(() => {
+      for (const id of existingIds) {
+        const row = getRoot.get(id) as { scanRoot?: string | null } | undefined
+        if (!row) continue
+        const next = pickOuterRoot(row.scanRoot, scanRoot)
+        if (next !== (row.scanRoot ?? null)) setRoot.run(next, id)
+      }
+    })()
   }
 
   const elapsedTime = ((Date.now() - startTime) / 1000).toFixed(2)
@@ -443,6 +467,14 @@ export async function scanOnce(
   } catch (e) {
     console.error('[Scan] Cleanup error:', e)
     // ignore cleanup failures
+  }
+
+  // 重新判定哪些是修过的作品（纯 DB 计算）
+  try {
+    const s = recomputeEditDetection()
+    console.log(`[Scan] Edit detection: ${s.edited}/${s.total} edited, ${s.paired} paired`)
+  } catch (e) {
+    console.error('[Scan] Edit detection error:', e)
   }
 
   console.log('[Scan] All steps completed')

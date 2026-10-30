@@ -8,6 +8,7 @@ import { imagesRouter } from './routes/images'
 import { scanRouter } from './routes/scan'
 import { localImagesRouter } from './routes/local-images'
 import { resetRouter } from './routes/reset'
+import { configRouter } from './routes/config'
 import { initWebSocketServer } from './services/websocket'
 
 prepareDB()
@@ -19,6 +20,7 @@ app.use(express.json({ limit: '5mb' }))
 app.use('/api/photos', photosRouter)
 app.use('/api/scan', scanRouter)
 app.use('/api/reset', resetRouter)
+app.use('/api/config', configRouter)
 
 // Image routes
 app.use('/', imagesRouter)
