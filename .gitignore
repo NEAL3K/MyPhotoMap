@@ -13,6 +13,7 @@ web/node_modules
 AGENTS.md
 CLAUDE.md
 /AgentDocs
+/AgentPlans
 
 # Build outputs
 server/dist/

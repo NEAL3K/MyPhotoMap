@@ -202,7 +202,12 @@ const frameStyle = computed(() => {
   if (!r || !w || !h) return { width: '100%', height: '100%' }
   const fw = w / h > r ? h * r : w
   const fh = w / h > r ? h : w / r
-  return { width: `${fw}px`, height: `${fh}px` }
+  // 尺寸对齐到设备像素，避免画框边缘落在半像素上留下残影
+  const snap = (v: number) => {
+    const d = window.devicePixelRatio || 1
+    return Math.round(v * d) / d
+  }
+  return { width: `${snap(fw)}px`, height: `${snap(fh)}px` }
 })
 
 let layerSeq = 0
@@ -408,14 +413,14 @@ onUnmounted(() => {
   position: relative;
   min-height: 0;
   cursor: pointer;
+  contain: paint; /* 画框缩放的重绘限制在照片区内，不在外面留残影 */
 }
 
 /* 画框：居中，尺寸 = 当前照片比例的 contain；静止时与图片比例一致，不裁切 */
 .frame {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  margin: auto;
   overflow: hidden;
 }
 
@@ -433,20 +438,7 @@ onUnmounted(() => {
   user-select: none;
 }
 
-/* 作品切换：新图快速淡入盖在旧图上，旧图保持不透明直到淡入结束再移除，避免中途变暗；
-   淡入要短，否则新旧两幅叠在一起形成残影，动感主要交给画框缩放 */
-.xf-enter-active {
-  transition: opacity 0.15s ease-out;
-}
-
-.xf-leave-active {
-  transition: opacity 0.01s linear 0.15s;
-}
-
-.xf-enter-from,
-.xf-leave-to {
-  opacity: 0;
-}
+/* 作品切换：不交叉淡入，新图在过渡开始时直接替换旧图，避免新旧叠影；动感完全交给画框缩放 */
 
 /* ---- 展签 ---- */
 .label {
