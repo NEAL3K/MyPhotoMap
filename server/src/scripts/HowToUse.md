@@ -27,3 +27,12 @@ npm run backfill-edit-signals
 cd server
 npm run recompute-edit-detection
 ```
+
+## 补全照片颜色（palette / accentColor）
+
+从已有缩略图文件提取调色板和特征色（不解码原图），供按天的颜色汇总使用；可重复运行（每次覆盖），新扫描的照片会自动填充：
+
+```
+cd server
+npm run backfill-colors
+```

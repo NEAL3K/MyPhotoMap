@@ -15,6 +15,7 @@
     "regen-thumbs": "tsx src/scripts/regenerate-thumbnails.ts",
     "backfill-focus-point": "tsx src/scripts/backfill-focus-point.ts",
     "backfill-edit-signals": "tsx src/scripts/backfill-edit-signals.ts",
+    "backfill-colors": "tsx src/scripts/backfill-colors.ts",
     "recompute-edit-detection": "tsx src/scripts/recompute-edit-detection.ts"
   },
   "dependencies": {

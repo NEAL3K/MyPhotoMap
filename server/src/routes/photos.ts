@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { getDB } from '../db'
+import { aggregateDays } from '../services/days'
 
 export const photosRouter = Router()
 
@@ -21,6 +22,16 @@ photosRouter.get('/locations', (_req, res) => {
     .prepare('SELECT id, latitude, longitude, thumbnailUrl, originalUrl, dateTaken FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL')
     .all()
   res.json(rows)
+})
+
+// 按天汇总（供“光的年轮”）：必须注册在 /:id 之前
+photosRouter.get('/days', (req, res) => {
+  const year = typeof req.query.year === 'string' && /^\d{4}$/.test(req.query.year) ? req.query.year : undefined
+  const rows = getDB().prepare('SELECT dateTaken, accentColor FROM photos').all() as {
+    dateTaken?: string
+    accentColor?: string | null
+  }[]
+  res.json(aggregateDays(rows, year))
 })
 
 photosRouter.get('/:id', (req, res) => {
