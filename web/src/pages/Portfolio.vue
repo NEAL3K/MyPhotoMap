@@ -1,42 +1,83 @@
 <template>
   <div class="portfolio-page" :class="{ 'is-in': !isLow }">
-    <PageTopBar title="作品集" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page"
+    <PageTopBar title="" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page"
       @scan-complete="load" />
 
-    <main class="shell">
-      <h1 class="title">作品集</h1>
-      <p class="subtitle">PORTFOLIO · 建设中</p>
-
-      <dl class="readout">
+    <main class="hero">
+      <!-- 空状态 -->
+      <div v-if="!work" class="empty">
         <template v-if="error">
-          <dt>状态</dt>
-          <dd class="is-error">读取失败：{{ error }}</dd>
+          <p class="empty-title">读取失败</p>
+          <p class="empty-sub is-error">{{ error }}</p>
         </template>
         <template v-else-if="loading">
-          <dt>状态</dt>
-          <dd>读取中…</dd>
+          <p class="empty-sub">读取中…</p>
         </template>
         <template v-else>
-          <dt>照片</dt>
-          <dd>{{ total }}</dd>
-          <dt>修过</dt>
-          <dd>{{ edited }}</dd>
-          <dt>天数</dt>
-          <dd>{{ dayCount }}</dd>
-          <dt>跨度</dt>
-          <dd>{{ span }}</dd>
+          <p class="empty-title">作品集还是空的</p>
+          <p class="empty-sub">
+            修过的照片会被自动识别，也可以在画廊的查看器里手动加入；把成片放进设置中的“成片文件夹”也会被识别。
+          </p>
         </template>
-      </dl>
+      </div>
+
+      <template v-else>
+        <!-- 照片：画框按当前照片比例缩放（居中），框内新旧两层交叉淡入；照片区本身与展签位置固定 -->
+        <div ref="boxEl" class="photo-box" title="下一幅（→）" @click="go(1)">
+          <div class="frame" :class="{ morph }" :style="frameStyle">
+            <TransitionGroup name="xf">
+              <img v-for="l in layers" :key="l.key" class="img" :src="l.url" :alt="shown?.title || ''"
+                draggable="false" />
+            </TransitionGroup>
+          </div>
+        </div>
+
+        <!-- 展签 -->
+        <aside class="label">
+          <Transition name="lbl" mode="out-in">
+            <div v-if="shown" :key="shown.photo.id" class="label-text">
+              <p class="catno">{{ shown.catNo }}</p>
+              <h2 class="work-title">{{ shown.title }}</h2>
+              <p v-if="shown.meta" class="work-meta">{{ shown.meta }}</p>
+
+              <template v-if="shown.params.length">
+                <hr class="rule" />
+                <p v-for="(line, i) in shown.params" :key="i" class="param">{{ line }}</p>
+              </template>
+
+              <div v-if="shown.palette.length" class="palette" aria-hidden="true">
+                <span v-for="(c, i) in shown.palette" :key="i" :style="{ flex: c.weight, background: c.hex }"></span>
+              </div>
+            </div>
+          </Transition>
+
+          <div class="label-foot">
+            <div class="nav-row">
+              <span class="counter">{{ pad(index + 1, 2) }} / {{ pad(works.length, 2) }}</span>
+              <button class="text-btn" :disabled="works.length < 2" @click="go(-1)">← 上一幅</button>
+              <button class="text-btn" :disabled="works.length < 2" @click="go(1)">下一幅 →</button>
+            </div>
+            <button class="text-btn quiet" @click="removeCurrent">移出作品集</button>
+            <p class="readout">{{ readout }}</p>
+          </div>
+        </aside>
+      </template>
     </main>
+
+    <!-- 占位：之后放“光的年轮” -->
+    <section class="ribbon">
+      <p class="ribbon-title">光的年轮 · 建设中</p>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import PageTopBar from '../components/PageTopBar.vue'
 import { useColorMode } from '../composables/colorMode'
 import { useMotion } from '../composables/motion'
-import { usePhotosStore } from '../stores/photos'
+import { usePhotosStore, type Photo } from '../stores/photos'
+import { inPortfolio } from '../utils/portfolio'
 
 const { value: currentMode } = useColorMode()
 const { isLow } = useMotion()
@@ -51,16 +92,237 @@ const daysLoading = ref(false)
 const loading = computed(() => store.loading || daysLoading.value)
 const error = computed(() => store.error || daysError.value)
 
-const total = computed(() => store.items.length)
-// 服务端返回的行里带 isEdited（0/1），Photo 类型尚未声明
-const edited = computed(() => store.items.filter((p) => (p as any).isEdited).length)
-const dayCount = computed(() => days.value.length)
-const span = computed(() => {
-  if (!days.value.length) return '—'
-  const dates = days.value.map((d) => d.date).sort()
-  const a = dates[0].slice(0, 4)
-  const b = dates[dates.length - 1].slice(0, 4)
-  return a === b ? a : `${a} – ${b}`
+const pad = (n: number, len: number) => String(n).padStart(len, '0')
+
+// 有拍摄时区（如 "+08:00"）时按照片当地时间取日期，否则按本机时区
+function formatDate(d?: string, offset?: string) {
+  if (!d) return ''
+  const date = new Date(d)
+  if (isNaN(date.getTime())) return ''
+  const m = offset?.match(/^([+-])(\d{2}):?(\d{2})$/)
+  if (m) {
+    const minutes = (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
+    const t = new Date(date.getTime() + minutes * 60_000)
+    return `${t.getUTCFullYear()}.${pad(t.getUTCMonth() + 1, 2)}.${pad(t.getUTCDate(), 2)}`
+  }
+  return `${date.getFullYear()}.${pad(date.getMonth() + 1, 2)}.${pad(date.getDate(), 2)}`
+}
+
+function formatShutter(v?: number | string) {
+  if (v == null || v === '') return ''
+  if (typeof v === 'string') return `${v}s`
+  return v >= 1 ? `${v}s` : `1/${Math.round(1 / v)}s`
+}
+
+// 把一张照片整理成展签所需的文字
+function describe(photo: Photo, catNo: string) {
+  const exif = photo.exif
+  const title = photo.locationName || photo.city || '无题'
+  const place = photo.locationName ? photo.city : null
+  const date = formatDate(photo.dateTaken, exif?.OffsetTimeOriginal || exif?.OffsetTime)
+  const meta = [place, date].filter(Boolean).join(' · ')
+
+  // 拍摄参数：缺失的字段直接跳过
+  const params: string[] = []
+  if (exif) {
+    const focal = parseFloat(String(exif.FocalLength ?? ''))
+    const line1 = [
+      Number.isFinite(focal) ? `${Math.round(focal)}mm` : '',
+      exif.FNumber ? `f/${exif.FNumber}` : '',
+      formatShutter(exif.ExposureTime),
+      exif.ISO ? `ISO ${exif.ISO}` : '',
+    ].filter(Boolean).join(' · ')
+    if (line1) params.push(line1)
+    if (exif.Model) params.push(exif.Model)
+    const lens = exif.LensModel || exif.LensMake
+    if (lens) params.push(lens)
+  }
+
+  let palette: { hex: string; weight: number }[] = []
+  if (photo.palette) {
+    try {
+      const arr = JSON.parse(photo.palette)
+      if (Array.isArray(arr)) palette = arr.filter((c) => c && c.hex && c.weight > 0)
+    } catch { /* 忽略损坏的调色板 */ }
+  }
+  return { photo, catNo, title, meta, params, palette }
+}
+
+type Work = ReturnType<typeof describe>
+
+// ---- 作品列表 ----
+// 目录编号 = 按拍摄时间升序的位置（缺日期的排最前），新作品追加在末尾，已有编号保持稳定；展示顺序为倒序（最新在前）
+const works = computed<Work[]>(() => {
+  const asc = store.items
+    .filter(inPortfolio)
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => {
+      const da = a.p.dateTaken || ''
+      const db = b.p.dateTaken || ''
+      return da === db ? a.i - b.i : da < db ? -1 : 1
+    })
+    .map(({ p }, i) => describe(p, `No. ${pad(i + 1, 4)}`))
+  return asc.reverse()
+})
+
+// ---- 当前位置（会话内记住）----
+const KEY = 'portfolio-index'
+const index = ref(0)
+try {
+  index.value = Math.max(0, parseInt(sessionStorage.getItem(KEY) || '0', 10) || 0)
+} catch { /* 无法读取时从头开始 */ }
+
+const work = computed<Work | null>(() => works.value[index.value] ?? null)
+
+// ---- 照片切换 ----
+// shown：画面和展签实际展示的作品，落后于 work——新图解码完成后才追上，文字与画面同步切换
+const shown = ref<Work | null>(null)
+const layers = ref<{ key: number; url: string }[]>([])
+const morph = ref(false) // 画框尺寸是否带过渡（首次出现、低动效下不带）
+const boxEl = ref<HTMLElement | null>(null)
+const boxSize = reactive({ w: 0, h: 0 })
+// 解码后得到的真实宽高比（已含 EXIF 旋转），优先于数据库里的宽高
+const ratios = reactive(new Map<string, number>())
+
+watch(boxEl, (el, _old, onCleanup) => {
+  if (!el) return
+  const ro = new ResizeObserver(() => {
+    boxSize.w = el.clientWidth
+    boxSize.h = el.clientHeight
+  })
+  ro.observe(el)
+  onCleanup(() => ro.disconnect())
+})
+
+// 画框 = 当前照片比例按 contain 放进照片区的大小
+const frameStyle = computed(() => {
+  const p = shown.value?.photo
+  const r = p ? ratios.get(p.id) || (p.width && p.height ? p.width / p.height : 0) : 0
+  const { w, h } = boxSize
+  if (!r || !w || !h) return { width: '100%', height: '100%' }
+  const fw = w / h > r ? h * r : w
+  const fh = w / h > r ? h : w / r
+  return { width: `${fw}px`, height: `${fh}px` }
+})
+
+let layerSeq = 0
+let showToken = 0 // 每次切换自增，过期的加载直接丢弃
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+function loadDecoded(url: string) {
+  const img = new Image()
+  img.src = url
+  return img.decode().then(() => img).catch(() => null)
+}
+
+function setLayer(w: Work, url: string, img: HTMLImageElement | null, animate: boolean) {
+  if (img && img.naturalWidth && img.naturalHeight) ratios.set(w.photo.id, img.naturalWidth / img.naturalHeight)
+  morph.value = animate && !isLow.value && shown.value !== null
+  shown.value = w
+  layers.value = [{ key: ++layerSeq, url }]
+}
+
+// 先让新图解码完成，再同时开始画框缩放、新旧交叉淡入和展签切换；旧图在此之前一直完整显示
+async function show(w: Work | null) {
+  const token = ++showToken
+  if (!w) {
+    shown.value = null
+    layers.value = []
+    return
+  }
+  // 同一幅作品（数据刷新）：只更新文字，不重新加载
+  if (shown.value?.photo.id === w.photo.id) {
+    shown.value = w
+    return
+  }
+  const { originalUrl, thumbnailUrl } = w.photo
+  const animate = shown.value !== null
+  if (originalUrl) {
+    const pending = loadDecoded(originalUrl)
+    let img = await Promise.race([pending, sleep(250).then(() => undefined)])
+    if (token !== showToken) return
+    if (img === undefined && thumbnailUrl) {
+      // 原图 250ms 内没好：先用缩略图顶上，原图好了再原位换上
+      const thumb = await loadDecoded(thumbnailUrl)
+      if (token !== showToken) return
+      setLayer(w, thumbnailUrl, thumb, animate)
+      img = await pending
+      if (token !== showToken) return
+      if (img) setLayer(w, originalUrl, img, false)
+      return
+    }
+    if (img === undefined) {
+      img = await pending
+      if (token !== showToken) return
+    }
+    setLayer(w, originalUrl, img, animate)
+  } else if (thumbnailUrl) {
+    const thumb = await loadDecoded(thumbnailUrl)
+    if (token !== showToken) return
+    setLayer(w, thumbnailUrl, thumb, animate)
+  } else {
+    shown.value = w
+    layers.value = []
+  }
+}
+
+watch(work, (w) => show(w), { immediate: true })
+
+// 列表变化（加载完成、移出）后把位置收回有效范围
+watch(works, (list) => {
+  if (list.length && index.value >= list.length) index.value = list.length - 1
+})
+
+watch(index, (i) => {
+  try { sessionStorage.setItem(KEY, String(i)) } catch { /* 忽略 */ }
+})
+
+function go(delta: number) {
+  const n = works.value.length
+  if (n < 2) return
+  index.value = (index.value + delta + n) % n
+}
+
+// 移出后同一位置自然落到下一幅（已是末尾则收回到最后一幅）
+async function removeCurrent() {
+  const w = work.value
+  if (!w) return
+  try {
+    await store.setPortfolioPick(w.photo.id, 'exclude')
+  } catch (e) {
+    console.error('移出作品集失败', e)
+  }
+}
+
+// 预加载前后两幅的大图
+const preloaded = new Set<string>()
+function preload(w?: Work) {
+  const url = w?.photo.originalUrl
+  if (!url || preloaded.has(url)) return
+  preloaded.add(url)
+  new Image().src = url
+}
+watch([works, index], () => {
+  const n = works.value.length
+  if (!n) return
+  preload(works.value[(index.value + 1) % n])
+  preload(works.value[(index.value - 1 + n) % n])
+}, { immediate: true })
+
+function onKeydown(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+  if (e.key === 'ArrowLeft') go(-1)
+  else if (e.key === 'ArrowRight') go(1)
+  else return
+  e.preventDefault()
+}
+
+// ---- 汇总读数 ----
+const readout = computed(() => {
+  if (loading.value) return '读取中…'
+  return `${store.items.length} 张照片 · ${works.value.length} 件作品 · ${days.value.length} 天`
 })
 
 async function loadDays() {
@@ -82,7 +344,14 @@ function load() {
   loadDays()
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  showToken++
+  window.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <style scoped>
@@ -114,17 +383,18 @@ onMounted(load)
   --g-border: rgba(236, 232, 223, 0.08);
 }
 
-.shell {
+.hero {
   box-sizing: border-box;
-  min-height: 100vh;
-  padding: 120px 8vw 80px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  height: 100vh;
+  min-height: 560px;
+  padding: 80px 5vw 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 56px;
 }
 
 /* 入场淡入（低动效下不加 is-in） */
-.is-in .shell {
+.is-in .hero {
   animation: fade-in 0.8s ease both;
 }
 
@@ -133,44 +403,247 @@ onMounted(load)
   to { opacity: 1; }
 }
 
-.title {
-  margin: 0;
-  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
-  font-size: clamp(56px, 12vw, 144px);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1.05;
+/* 照片区：位置和大小由网格决定，切换时保持不变 */
+.photo-box {
+  position: relative;
+  min-height: 0;
+  cursor: pointer;
 }
 
-.subtitle {
-  margin: 16px 0 0;
+/* 画框：居中，尺寸 = 当前照片比例的 contain；静止时与图片比例一致，不裁切 */
+.frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+}
+
+.frame.morph {
+  transition: width 0.45s cubic-bezier(0.2, 0.7, 0.2, 1), height 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* 缩放途中比例略有差异，cover 的轻微裁切产生“画面缩放成下一幅”的观感 */
+.img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
+/* 作品切换：新图快速淡入盖在旧图上，旧图保持不透明直到淡入结束再移除，避免中途变暗；
+   淡入要短，否则新旧两幅叠在一起形成残影，动感主要交给画框缩放 */
+.xf-enter-active {
+  transition: opacity 0.15s ease-out;
+}
+
+.xf-leave-active {
+  transition: opacity 0.01s linear 0.15s;
+}
+
+.xf-enter-from,
+.xf-leave-to {
+  opacity: 0;
+}
+
+/* ---- 展签 ---- */
+.label {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
+}
+
+.catno {
+  margin: 0;
   font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--p-muted);
+}
+
+.work-title {
+  margin: 14px 0 0;
+  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+.work-meta {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--p-muted);
+}
+
+.rule {
+  margin: 24px 0 16px;
+  border: none;
+  border-top: 1px solid var(--p-line);
+}
+
+.param {
+  margin: 0 0 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--p-muted);
+  overflow-wrap: anywhere;
+}
+
+.palette {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+  margin-top: 24px;
+  opacity: 0.75;
+}
+
+.palette span {
+  min-width: 2px;
+}
+
+.lbl-enter-active {
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+.lbl-leave-active {
+  transition: opacity 0.15s ease;
+}
+
+.lbl-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.lbl-leave-to {
+  opacity: 0;
+}
+
+.label-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.nav-row {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.counter {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--p-muted);
+}
+
+.text-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--p-text);
+  font: inherit;
   font-size: 13px;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+
+.text-btn:hover {
+  opacity: 0.6;
+}
+
+.text-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.text-btn.quiet {
+  color: var(--p-muted);
+  font-size: 12px;
+}
+
+.readout {
+  margin: 10px 0 0;
+  padding-top: 14px;
+  align-self: stretch;
+  border-top: 1px solid var(--p-line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--p-muted);
+}
+
+/* ---- 空状态 ---- */
+.empty {
+  grid-column: 1 / -1;
+  align-self: center;
+  max-width: 520px;
+}
+
+.empty-title {
+  margin: 0;
+  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
+  font-size: 34px;
+  font-weight: 600;
+}
+
+.empty-sub {
+  margin: 16px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--p-muted);
+}
+
+.empty-sub.is-error {
+  color: var(--ui-error, #e5484d);
+}
+
+/* ---- 光的年轮（占位）---- */
+.ribbon {
+  box-sizing: border-box;
+  min-height: 60vh;
+  padding: 48px 5vw;
+  border-top: 1px solid var(--p-line);
+}
+
+.ribbon-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
   letter-spacing: 0.18em;
   color: var(--p-muted);
 }
 
-.readout {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 6px 24px;
-  margin: 48px 0 0;
-  padding-top: 20px;
-  border-top: 1px solid var(--p-line);
-  max-width: 360px;
-  font-family: var(--font-mono);
-  font-size: 13px;
+/* 窄屏：展签叠在照片下方 */
+@media (max-width: 900px) {
+  .hero {
+    height: auto;
+    min-height: 0;
+    padding: 72px 20px 32px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .photo-box {
+    height: 68vh;
+  }
 }
 
-.readout dt {
-  color: var(--p-muted);
-}
-
-.readout dd {
-  margin: 0;
-}
-
-.readout .is-error {
-  color: var(--ui-error, #e5484d);
+/* 低动效：切换即时 */
+:global(html[data-motion='low'] .portfolio-page .xf-enter-active),
+:global(html[data-motion='low'] .portfolio-page .xf-leave-active),
+:global(html[data-motion='low'] .portfolio-page .lbl-enter-active),
+:global(html[data-motion='low'] .portfolio-page .lbl-leave-active),
+:global(html[data-motion='low'] .portfolio-page .frame) {
+  transition: none;
 }
 </style>

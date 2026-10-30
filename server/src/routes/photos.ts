@@ -34,6 +34,20 @@ photosRouter.get('/days', (req, res) => {
   res.json(aggregateDays(rows, year))
 })
 
+// 作品集手动挑选：add → 1，exclude → -1，auto → NULL
+export function setPortfolioPick(id: string, pick: unknown): { status: number; body: object } {
+  const value = pick === 'add' ? 1 : pick === 'exclude' ? -1 : pick === 'auto' ? null : undefined
+  if (value === undefined) return { status: 400, body: { error: 'pick 必须是 add / exclude / auto' } }
+  const r = getDB().prepare('UPDATE photos SET portfolioPick = ? WHERE id = ?').run(value, id)
+  if (!r.changes) return { status: 404, body: { error: 'Not found' } }
+  return { status: 200, body: { id, portfolioPick: value } }
+}
+
+photosRouter.put('/:id/portfolio', (req, res) => {
+  const r = setPortfolioPick(req.params.id, req.body?.pick)
+  res.status(r.status).json(r.body)
+})
+
 photosRouter.get('/:id', (req, res) => {
   const db = getDB()
   const row = db.prepare('SELECT * FROM photos WHERE id = ?').get(req.params.id)

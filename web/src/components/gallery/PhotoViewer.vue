@@ -44,6 +44,10 @@
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
+                        <button class="pill-btn" :class="{ active: inPf }" :title="inPf ? '从作品集中移出' : '加入作品集'"
+                            @click="togglePortfolio">
+                            {{ inPf ? '移出作品集' : '加入作品集' }}
+                        </button>
                         <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" title="放大到对焦点（F）"
                             @click="toggleFocusZoom">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -132,6 +136,8 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
 import type { Photo } from '../../stores/photos'
 import { useMotion } from '../../composables/motion'
+import { usePhotosStore } from '../../stores/photos'
+import { inPortfolio } from '../../utils/portfolio'
 
 const props = defineProps<{
     // 查看器内切换的照片顺序（与画廊当前排序一致）
@@ -150,6 +156,20 @@ const index = computed(() => (props.photoId ? props.photos.findIndex((p) => p.id
 const photo = computed<Photo | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
+
+// ---- 作品集：加入 / 移出（自动识别的修图默认已在作品集内）----
+const store = usePhotosStore()
+const inPf = computed(() => !!photo.value && inPortfolio(photo.value))
+
+async function togglePortfolio() {
+    const p = photo.value
+    if (!p) return
+    try {
+        await store.setPortfolioPick(p.id, inPf.value ? 'exclude' : 'add')
+    } catch (e) {
+        console.error('更新作品集失败', e)
+    }
+}
 
 // 宽屏默认展开信息栏，窄屏默认收起
 const infoOpen = ref(window.innerWidth >= 900)
@@ -671,6 +691,26 @@ const shootingRows = computed<InfoRow[]>(() => {
 .icon-btn {
     width: 36px;
     height: 36px;
+}
+
+/* 作品集开关：与图标按钮同高的小胶囊，低调文字 */
+.pill-btn {
+    height: 36px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 999px;
+    background: var(--v-btn);
+    color: var(--v-text-muted);
+    font-size: 12px;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    transition: background 0.2s ease, color 0.2s ease;
+}
+
+.pill-btn:hover,
+.pill-btn.active {
+    background: var(--v-btn-hover);
+    color: var(--v-text);
 }
 
 /* ---- 快捷键面板 ---- */

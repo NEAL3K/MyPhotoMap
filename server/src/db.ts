@@ -55,6 +55,11 @@ export const EDIT_DERIVED_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   originalPhotoId: 'TEXT', // 配对到的原片 id
 }
 
+// 作品集手动挑选：1 = 手动加入，-1 = 手动排除，NULL = 自动（按 isEdited）。扫描不会改写此列
+export const PORTFOLIO_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  portfolioPick: 'INTEGER',
+}
+
 // 简单的键值设置（值为字符串，JSON 由调用方序列化）
 export function getSetting(key: string): string | null {
   const row = getDB().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
@@ -111,7 +116,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...COLOR_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...COLOR_COLUMNS, ...PORTFOLIO_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
 }
@@ -163,5 +168,6 @@ export type PhotoRow = {
   // 颜色（由缩略图提取）
   palette?: string | null // JSON：[{ hex, weight }]
   accentColor?: string | null // 特征色 hex
+  portfolioPick?: number | null // 1 手动加入 / -1 手动排除 / null 自动
 }
 

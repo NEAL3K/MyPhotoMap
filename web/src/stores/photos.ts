@@ -52,6 +52,15 @@ export interface Photo {
   locationName?: string | null
   // exif 字段在数据库中为 JSON 字符串，这里统一转换为对象，便于前端使用
   exif?: PhotoExif | null
+  // 是否被自动识别为修过的照片（1 / 0）
+  isEdited?: number | null
+  // 识别命中的原因码（JSON 数组字符串）
+  editReasons?: string | null
+  // 作品集手动挑选：1 手动加入 / -1 手动排除 / null 自动
+  portfolioPick?: number | null
+  accentColor?: string | null
+  // JSON 字符串：[{ hex, weight }]
+  palette?: string | null
 }
 
 export const usePhotosStore = defineStore('photos', {
@@ -61,6 +70,20 @@ export const usePhotosStore = defineStore('photos', {
     error: '' as string | null,
   }),
   actions: {
+    /**
+     * 设置照片的作品集挑选状态，接口成功后同步本地对象
+     */
+    async setPortfolioPick(id: string, pick: 'add' | 'exclude' | 'auto') {
+      const res = await fetch(`/api/photos/${encodeURIComponent(id)}/portfolio`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pick }),
+      })
+      if (!res.ok) throw new Error(await res.text())
+      const data = await res.json()
+      const photo = this.items.find((p) => p.id === id)
+      if (photo) photo.portfolioPick = data.portfolioPick
+    },
     /**
      * 从后端加载全部照片信息
      * 同时将 exif 字段从字符串安全解析为对象
