@@ -139,7 +139,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
 
     timers.exifStart = performance.now();
     // 需要处理：直接传文件路径（性能优化）
-    const { exif, metadata } = await extractExifData(file)
+    const { exif, metadata, editSignals } = await extractExifData(file)
     timers.exifEnd = performance.now();
     const dateTaken = extractDateTaken(path.basename(file), exif || undefined, stat.mtime)
     // 按真实内容判断类型（扩展名可能是错的）
@@ -223,6 +223,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       livePhotoVideoUrl: null,
       livePhotoVideoKey: null,
       mimeType,
+      ...editSignals,
       _isExisting: !!existing,
     }
     // console.log('Photo data:', photoData)
@@ -357,7 +358,12 @@ export async function scanOnce(
               tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
               country=@country, city=@city, locationName=@locationName,
               isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
-              mimeType=@mimeType
+              mimeType=@mimeType,
+              software=@software, creatorTool=@creatorTool, modifyDate=@modifyDate,
+              subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
+              crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
+              documentId=@documentId, originalDocumentId=@originalDocumentId,
+              preservedFileName=@preservedFileName
               WHERE id=@id`)
             stmt.run(row)
             updated++

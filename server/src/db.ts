@@ -22,6 +22,21 @@ export function closeDB() {
   }
 }
 
+// “照片被编辑过”的原始线索列（均可空），由 prepareDB 迁移补齐，不在 CREATE TABLE 里
+export const EDIT_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  software: 'TEXT',
+  creatorTool: 'TEXT',
+  modifyDate: 'TEXT',
+  subSecTimeOriginal: 'TEXT',
+  crsProcessVersion: 'TEXT',
+  crsHasSettings: 'INTEGER',
+  xmpHistory: 'TEXT',
+  derivedFrom: 'TEXT',
+  documentId: 'TEXT',
+  originalDocumentId: 'TEXT',
+  preservedFileName: 'TEXT',
+}
+
 export function prepareDB() {
   const d = getDB()
   d.exec(`
@@ -56,6 +71,14 @@ export function prepareDB() {
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
   `)
+
+  // 迁移：补齐后加的列，旧库无需重置即可自动升级（新库同样走这里）
+  const existingCols = new Set(
+    (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
+  )
+  for (const [name, type] of Object.entries(EDIT_SIGNAL_COLUMNS)) {
+    if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
+  }
 }
 
 export type PhotoRow = {
@@ -85,5 +108,17 @@ export type PhotoRow = {
   livePhotoVideoKey?: string
   // 按真实内容识别的 MIME 类型（不依赖扩展名）
   mimeType?: string
+  // 编辑痕迹线索（原始值，不做判断）
+  software?: string | null // EXIF Software
+  creatorTool?: string | null // XMP CreatorTool
+  modifyDate?: string | null // ModifyDate（ISO，与 DateTimeOriginal 同格式）
+  subSecTimeOriginal?: string | null // 亚秒时间，回退 SubSecTime
+  crsProcessVersion?: string | null // Camera Raw / Lightroom ProcessVersion
+  crsHasSettings?: number | null // Camera Raw HasSettings：1 / 0
+  xmpHistory?: string | null // xmpMM:History 摘要（JSON 数组）
+  derivedFrom?: string | null // xmpMM:DerivedFrom（JSON）
+  documentId?: string | null
+  originalDocumentId?: string | null
+  preservedFileName?: string | null // Lightroom 写入的源文件名，如 DSC01624.ARW
 }
 
