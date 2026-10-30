@@ -4,6 +4,17 @@
       <div v-if="open" id="settings-panel" class="panel" role="dialog" aria-label="设置">
         <h2 class="heading">设置</h2>
         <div class="row">
+          <span class="row-label">首页</span>
+          <div class="seg" role="radiogroup" aria-label="首页风格">
+            <button v-for="opt in homeOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
+              :class="{ active: homeStyle === opt.value }" :aria-checked="homeStyle === opt.value"
+              @click="onHomeClick(opt.value)">
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <p class="desc">{{ homeDesc }}</p>
+        <div class="row row-next">
           <span class="row-label">外观</span>
           <div class="seg" role="radiogroup" aria-label="日夜模式">
             <button v-for="opt in modeOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
@@ -59,15 +70,18 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useMotion, type MotionLevel } from '../composables/motion'
 import { useColorMode } from '../composables/colorMode'
 import { useNightSky, type NightSky } from '../composables/nightSky'
+import { useHomeStyle, type HomeStyle } from '../composables/homeStyle'
 
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
 const { value: colorMode, locked, setMode } = useColorMode()
 const route = useRoute()
+const router = useRouter()
+const { style: homeStyle, setStyle: setHomeStyle, homePath } = useHomeStyle()
 const open = ref(false)
 const rootEl = ref<HTMLElement | null>(null)
 
@@ -87,7 +101,26 @@ function onModeClick(value: 'light' | 'dark', e: MouseEvent) {
   setMode(value, { origin: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })
 }
 
-const skyDescs: Record<NightSky, string> = {
+const homeOptions: { value: HomeStyle; label: string }[] = [
+  { value: 'camera', label: '相机' },
+  { value: 'portfolio', label: '作品集' },
+]
+const homeDescs: Record<HomeStyle, string> = {
+  camera: '相机：Home2 相机外观',
+  portfolio: '作品集：作品展签与光的年轮（建设中）',
+}
+const homeDesc = computed(() => homeDescs[homeStyle.value])
+
+// 切换首页风格；若当前正停留在另一种首页上，则直接跳转到新首页
+function onHomeClick(value: HomeStyle) {
+  const prev = homeStyle.value
+  if (value === prev) return
+  const onOtherHome = route.path === (prev === 'portfolio' ? '/portfolio' : '/home2')
+  setHomeStyle(value)
+  if (onOtherHome) router.push(homePath.value)
+}
+
+const skyDescs:Record<NightSky, string> = {
   nebula: '星云：深空与淡星云',
   milkyway: '银河：斜贯画面的淡银河光带',
 }

@@ -2,7 +2,7 @@
   <header class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': modelMapTheme === 'day' }">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
-      <RouterLink to="/home2">首页</RouterLink>
+      <RouterLink :to="homePath">首页</RouterLink>
       <RouterLink to="/gallery">画廊</RouterLink>
       <RouterLink to="/map">足迹</RouterLink>
       <RouterLink to="/celestial">星图</RouterLink>
@@ -34,6 +34,9 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import ScanModal from './ScanModal.vue'
 import ResetModal from './ResetModal.vue'
+import { useHomeStyle } from '../composables/homeStyle'
+
+const { homePath } = useHomeStyle()
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
