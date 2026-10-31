@@ -83,7 +83,7 @@
     <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" />
 
     <!-- 入场光圈转场 -->
-    <ApertureIntro />
+    <ApertureIntro v-if="playIris" />
   </div>
 </template>
 
@@ -99,6 +99,11 @@ import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ApertureIntro from '../components/gallery/ApertureIntro.vue'
+import { hasIrisPlayed, markIrisPlayed } from '../composables/irisTransition'
+
+// 光圈只在首次进入画廊时播放，之后直接显示；setup 时决定一次并立即标记
+const playIris = !hasIrisPlayed()
+markIrisPlayed()
 
 const store = usePhotosStore()
 const photos = computed(() => store.items)

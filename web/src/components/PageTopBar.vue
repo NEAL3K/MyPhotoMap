@@ -2,8 +2,8 @@
   <header class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': modelMapTheme === 'day' }">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
-      <RouterLink :to="homePath">首页</RouterLink>
       <RouterLink to="/gallery">画廊</RouterLink>
+      <RouterLink to="/portfolio">作品集</RouterLink>
       <RouterLink to="/map">足迹</RouterLink>
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
@@ -34,9 +34,6 @@ import { computed, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import ScanModal from './ScanModal.vue'
 import ResetModal from './ResetModal.vue'
-import { useHomeStyle } from '../composables/homeStyle'
-
-const { homePath } = useHomeStyle()
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
@@ -214,8 +211,8 @@ const handleScanComplete = () => {
 }
 
 /* 为导航链接设置错列延迟 */
-.nav :deep(a:nth-child(1)) { animation-delay: var(--animation-delay-start); }    /* 首页 */
-.nav :deep(a:nth-child(2)) { animation-delay: calc(var(--animation-delay-start) + 0.1s); }    /* 画廊 */
+.nav :deep(a:nth-child(1)) { animation-delay: var(--animation-delay-start); }    /* 画廊 */
+.nav :deep(a:nth-child(2)) { animation-delay: calc(var(--animation-delay-start) + 0.1s); }    /* 作品集 */
 .nav :deep(a:nth-child(3)) { animation-delay: calc(var(--animation-delay-start) + 0.15s); }  /* 足迹 */
 .nav :deep(a:nth-child(4)) { animation-delay: calc(var(--animation-delay-start) + 0.2s); }  /* 星图 */
 
