@@ -37,6 +37,17 @@
         <p class="desc">{{ skyDesc }}</p>
         <p class="note">画廊夜间生效</p>
         <div class="row row-next">
+          <span class="row-label">导航</span>
+          <div class="seg" role="radiogroup" aria-label="导航风格">
+            <button v-for="opt in navOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
+              :class="{ active: navStyle === opt.value }" :aria-checked="navStyle === opt.value"
+              @click="setNavStyle(opt.value)">
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <p class="desc">{{ navStyle === 'film' ? '胶片：点一格，胶片推进到片门' : '经典：文字导航' }}</p>
+        <div class="row row-next">
           <span class="row-label">成片文件夹</span>
         </div>
         <input v-model="foldersText" class="text-input" type="text" placeholder="如 outputs、exports" spellcheck="false"
@@ -75,12 +86,18 @@ import { useRoute } from 'vue-router'
 import { useMotion, type MotionLevel } from '../composables/motion'
 import { useColorMode } from '../composables/colorMode'
 import { useNightSky, type NightSky } from '../composables/nightSky'
+import { useNavStyle, type NavStyle } from '../composables/navStyle'
 import { usePhotosStore } from '../stores/photos'
 import ScanModal from './ScanModal.vue'
 import ResetModal from './ResetModal.vue'
 
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
+const { navStyle, setNavStyle } = useNavStyle()
+const navOptions: { value: NavStyle; label: string }[] = [
+  { value: 'film', label: '胶片' },
+  { value: 'classic', label: '经典' },
+]
 const { value: colorMode, locked, setMode } = useColorMode()
 const route = useRoute()
 const open = ref(false)

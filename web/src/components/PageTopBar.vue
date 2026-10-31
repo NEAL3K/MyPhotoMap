@@ -1,5 +1,14 @@
 <template>
-  <header class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': modelMapTheme === 'day' }">
+  <FilmStripNav v-if="navStyle === 'film'" :day="modelMapTheme === 'day'">
+    <template #tools>
+      <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
+        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+        <span class="lang-separator">/</span>
+        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+      </button>
+    </template>
+  </FilmStripNav>
+  <header v-else class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': modelMapTheme === 'day' }">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
       <RouterLink to="/gallery">画廊</RouterLink>
@@ -20,6 +29,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
+import FilmStripNav from './nav/FilmStripNav.vue'
+import { useNavStyle } from '../composables/navStyle'
+
+const { navStyle } = useNavStyle()
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
@@ -295,6 +308,22 @@ const toggleLang = () => {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* 胶片条模式下的小号语言按钮（深色，与胶片底一致） */
+.lang-btn--film {
+  font-size: 14px;
+  padding: 3px 8px;
+  /* 颜色取自胶片条的变量，随日夜配色切换 */
+  color: var(--film-text-active);
+  background: var(--film-frame);
+  border-color: var(--film-accent);
+  animation: none;
+}
+
+.lang-btn--film:hover:not(:disabled) {
+  background: var(--film-active-fill);
+  box-shadow: none;
 }
 
 .lang-separator {
