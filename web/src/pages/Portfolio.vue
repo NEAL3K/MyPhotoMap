@@ -21,31 +21,32 @@
       </div>
 
       <template v-else>
-        <!-- 照片：新旧两层在照片区内交叉淡入，各自按比例完整显示；照片区本身与展签位置固定 -->
+        <!-- 照片：缩略图立即显示并垫底，原图加载完成后淡入覆盖；照片区本身与展签位置固定 -->
         <div class="photo-box" title="下一幅（→）" @click="go(1)">
           <div class="frame">
-            <TransitionGroup name="xf">
-              <img v-for="l in layers" :key="l.key" class="img" :src="l.url" :alt="shown?.title || ''"
-                draggable="false" />
-            </TransitionGroup>
+            <img v-if="work.photo.thumbnailUrl" class="img thumb-img" :src="work.photo.thumbnailUrl" alt=""
+              decoding="async" draggable="false" @load="firstPaint = true" />
+            <img v-if="work.photo.originalUrl && !originalFailed" :key="work.photo.id" class="img original-img"
+              :class="{ loaded: originalLoaded }" :src="work.photo.originalUrl" :alt="work.title"
+              decoding="async" draggable="false" @load="onOriginalLoad" @error="originalFailed = true" />
           </div>
         </div>
 
         <!-- 展签 -->
         <aside class="label">
           <Transition name="lbl" mode="out-in">
-            <div v-if="shown" :key="shown.photo.id" class="label-text">
-              <p class="catno">{{ shown.catNo }}</p>
-              <h2 class="work-title">{{ shown.title }}</h2>
-              <p v-if="shown.meta" class="work-meta">{{ shown.meta }}</p>
+            <div v-if="work" :key="work.photo.id" class="label-text">
+              <p class="catno">{{ work.catNo }}</p>
+              <h2 class="work-title">{{ work.title }}</h2>
+              <p v-if="work.meta" class="work-meta">{{ work.meta }}</p>
 
-              <template v-if="shown.params.length">
+              <template v-if="work.params.length">
                 <hr class="rule" />
-                <p v-for="(line, i) in shown.params" :key="i" class="param">{{ line }}</p>
+                <p v-for="(line, i) in work.params" :key="i" class="param">{{ line }}</p>
               </template>
 
-              <div v-if="shown.palette.length" class="palette" aria-hidden="true">
-                <span v-for="(c, i) in shown.palette" :key="i" :style="{ flex: c.weight, background: c.hex }"></span>
+              <div v-if="work.palette.length" class="palette" aria-hidden="true">
+                <span v-for="(c, i) in work.palette" :key="i" :style="{ flex: c.weight, background: c.hex }"></span>
               </div>
             </div>
           </Transition>
@@ -184,72 +185,30 @@ const reelItems = computed(() => works.value.map((w) => ({
 
 const work = computed<Work | null>(() => works.value[index.value] ?? null)
 
-// ---- 照片切换 ----
-// shown：画面和展签实际展示的作品，落后于 work——新图解码完成后才追上，文字与画面同步切换
-const shown = ref<Work | null>(null)
-const layers = ref<{ key: number; url: string }[]>([])
-let layerSeq = 0
-let showToken = 0 // 每次切换自增，过期的加载直接丢弃
+// ---- 原图加载状态 ----
+// 缩略图即时显示，原图（按作品 id 重建元素）加载后淡入，每次切换都重放一次“显影”
+const originalLoaded = ref(false)
+const originalFailed = ref(false)
+const firstPaint = ref(false) // 首幅画面（缩略图或原图）已出现，用于入场淡入
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
-
-function loadDecoded(url: string) {
-  const img = new Image()
-  img.src = url
-  return img.decode().then(() => img).catch(() => null)
+// 原图为数千万像素：img 用 decoding="async"，并等 decode() 完成再标记已加载，
+// 大图解码不占用出帧路径，展签切换等其他动画不会被卡住
+function onOriginalLoad(e: Event) {
+  const img = e.target as HTMLImageElement
+  const id = work.value?.photo.id
+  const done = () => {
+    if (work.value?.photo.id !== id) return // 解码期间已切走，忽略
+    originalLoaded.value = true
+    firstPaint.value = true
+  }
+  if (img.decode) img.decode().then(done, done)
+  else done()
 }
 
-function setLayer(w: Work, url: string) {
-  shown.value = w
-  layers.value = [{ key: ++layerSeq, url }]
-}
-
-// 先让新图解码完成，再同时开始新旧交叉淡入和展签切换；旧图在此之前一直完整显示
-async function show(w: Work | null) {
-  const token = ++showToken
-  if (!w) {
-    shown.value = null
-    layers.value = []
-    return
-  }
-  // 同一幅作品（数据刷新）：只更新文字，不重新加载
-  if (shown.value?.photo.id === w.photo.id) {
-    shown.value = w
-    return
-  }
-  const { originalUrl, thumbnailUrl } = w.photo
-  const animate = shown.value !== null
-  if (originalUrl) {
-    const pending = loadDecoded(originalUrl)
-    // 首次进入页面时缩略图通常已在缓存里，只给原图很短的时间，尽快让页面有内容可淡入
-    let img = await Promise.race([pending, sleep(animate ? 250 : 80).then(() => undefined)])
-    if (token !== showToken) return
-    if (img === undefined && thumbnailUrl) {
-      // 原图 250ms 内没好：先用缩略图顶上，原图好了再原位换上
-      await loadDecoded(thumbnailUrl)
-      if (token !== showToken) return
-      setLayer(w, thumbnailUrl)
-      img = await pending
-      if (token !== showToken) return
-      if (img) setLayer(w, originalUrl)
-      return
-    }
-    if (img === undefined) {
-      img = await pending
-      if (token !== showToken) return
-    }
-    setLayer(w, originalUrl)
-  } else if (thumbnailUrl) {
-    await loadDecoded(thumbnailUrl)
-    if (token !== showToken) return
-    setLayer(w, thumbnailUrl)
-  } else {
-    shown.value = w
-    layers.value = []
-  }
-}
-
-watch(work, (w) => show(w), { immediate: true })
+watch(() => work.value?.photo.id, () => {
+  originalLoaded.value = false
+  originalFailed.value = false
+})
 
 // 列表变化（加载完成、移出）后把位置收回有效范围
 watch(works, (list) => {
@@ -277,7 +236,7 @@ async function removeCurrent() {
   }
 }
 
-// 预加载前后两幅的大图
+// 预加载前后两幅的大图：等当前原图加载并解码完（或失败、无原图）再开始，避免远跳时抢带宽
 const preloaded = new Set<string>()
 function preload(w?: Work) {
   const url = w?.photo.originalUrl
@@ -285,9 +244,11 @@ function preload(w?: Work) {
   preloaded.add(url)
   new Image().src = url
 }
-watch([works, index], () => {
+watch([works, index, originalLoaded, originalFailed], () => {
   const n = works.value.length
   if (!n) return
+  const cur = works.value[index.value]
+  if (cur?.photo.originalUrl && !originalLoaded.value && !originalFailed.value) return
   preload(works.value[(index.value + 1) % n])
   preload(works.value[(index.value - 1 + n) % n])
 }, { immediate: true })
@@ -329,10 +290,10 @@ function load() {
 // 扫描完成后刷新
 watch(() => store.scanVersion, () => load())
 
-// 入场淡入等首幅画面（或空状态）就绪再开始，避免淡入播完后照片才突然出现；超时兜底
+// 入场淡入等首幅画面（缩略图或原图出现，或空状态）就绪再开始，避免淡入播完后照片才突然出现；超时兜底
 const timedOut = ref(false)
 let readyTimer = 0
-const ready = computed(() => timedOut.value || shown.value !== null || (!work.value && !loading.value) || !!error.value)
+const ready = computed(() => timedOut.value || firstPaint.value || (!work.value && !loading.value) || !!error.value)
 
 onMounted(() => {
   // 照片列表已由其他页面加载过时直接复用，只刷新天数
@@ -342,7 +303,6 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown)
 })
 onUnmounted(() => {
-  showToken++
   clearTimeout(readyTimer)
   window.removeEventListener('keydown', onKeydown)
 })
@@ -423,15 +383,14 @@ onUnmounted(() => {
   user-select: none;
 }
 
-/* 作品切换：新旧两层交叉淡入 */
-.xf-enter-active,
-.xf-leave-active {
-  transition: opacity 0.35s ease;
+/* 原图叠在缩略图上，加载完成后淡入 */
+.original-img {
+  opacity: 0;
+  transition: opacity 0.3s ease;
 }
 
-.xf-enter-from,
-.xf-leave-to {
-  opacity: 0;
+.original-img.loaded {
+  opacity: 1;
 }
 
 /* ---- 展签 ---- */
@@ -495,7 +454,7 @@ onUnmounted(() => {
 }
 
 .lbl-enter-active {
-  transition: opacity 0.35s ease, transform 0.35s ease;
+  transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
 .lbl-leave-active {
@@ -625,8 +584,7 @@ onUnmounted(() => {
 }
 
 /* 低动效：切换即时 */
-:global(html[data-motion='low'] .portfolio-page .xf-enter-active),
-:global(html[data-motion='low'] .portfolio-page .xf-leave-active),
+:global(html[data-motion='low'] .portfolio-page .original-img),
 :global(html[data-motion='low'] .portfolio-page .lbl-enter-active),
 :global(html[data-motion='low'] .portfolio-page .lbl-leave-active) {
   transition: none;
