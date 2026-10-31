@@ -1,5 +1,5 @@
 <template>
-  <div class="portfolio-page" :class="{ 'is-in': !isLow }">
+  <div class="portfolio-page" :class="{ 'is-anim': !isLow, 'is-ready': ready }">
     <PageTopBar title="" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
 
     <main class="hero">
@@ -244,7 +244,8 @@ async function show(w: Work | null) {
   const animate = shown.value !== null
   if (originalUrl) {
     const pending = loadDecoded(originalUrl)
-    let img = await Promise.race([pending, sleep(250).then(() => undefined)])
+    // 首次进入页面时缩略图通常已在缓存里，只给原图很短的时间，尽快让页面有内容可淡入
+    let img = await Promise.race([pending, sleep(animate ? 250 : 80).then(() => undefined)])
     if (token !== showToken) return
     if (img === undefined && thumbnailUrl) {
       // 原图 250ms 内没好：先用缩略图顶上，原图好了再原位换上
@@ -351,12 +352,21 @@ function load() {
 // 扫描完成后刷新
 watch(() => store.scanVersion, () => load())
 
+// 入场淡入等首幅画面（或空状态）就绪再开始，避免淡入播完后照片才突然出现；超时兜底
+const timedOut = ref(false)
+let readyTimer = 0
+const ready = computed(() => timedOut.value || shown.value !== null || (!work.value && !loading.value) || !!error.value)
+
 onMounted(() => {
-  load()
+  // 照片列表已由其他页面加载过时直接复用，只刷新天数
+  if (store.items.length === 0 && !store.loading) store.fetchAll()
+  loadDays()
+  readyTimer = window.setTimeout(() => { timedOut.value = true }, 1500)
   window.addEventListener('keydown', onKeydown)
 })
 onUnmounted(() => {
   showToken++
+  clearTimeout(readyTimer)
   window.removeEventListener('keydown', onKeydown)
 })
 </script>
@@ -400,8 +410,12 @@ onUnmounted(() => {
   gap: 56px;
 }
 
-/* 入场淡入（低动效下不加 is-in） */
-.is-in .hero {
+/* 入场淡入：就绪前隐藏，就绪后再淡入（低动效下不加 is-anim） */
+.is-anim .hero {
+  opacity: 0;
+}
+
+.is-anim.is-ready .hero {
   animation: fade-in 0.8s ease both;
 }
 
