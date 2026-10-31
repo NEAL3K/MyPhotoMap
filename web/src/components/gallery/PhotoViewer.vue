@@ -16,9 +16,9 @@
                             <!-- 先显示缩略图占位，原图加载完成后淡入覆盖 -->
                             <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
                                 <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
-                                    <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" draggable="false" />
+                                    <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
                                     <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
-                                        :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''" draggable="false"
+                                        :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''" decoding="async" draggable="false"
                                         @load="onOriginalLoad" @error="originalFailed = true" />
                                 </div>
                             </div>
@@ -191,11 +191,17 @@ function close() {
 const originalLoaded = ref(false)
 const originalFailed = ref(false)
 
-// 加载后预先按原尺寸解码：否则首次放大时浏览器要同步解码整张大图（3000 万像素约 0.4s），期间画面停住
+// 原图 3000 万像素级：img 用 decoding="async"，并等 decode() 完成再标记已加载，
+// 否则浏览器在绘制时同步解码约 0.4s，期间画面停住、其他动画卡死
 function onOriginalLoad(e: Event) {
-    originalLoaded.value = true
     const img = e.target as HTMLImageElement
-    img.decode?.().catch(() => {})
+    const id = photo.value?.id
+    const done = () => {
+        if (photo.value?.id !== id) return // 解码期间已切走，忽略
+        originalLoaded.value = true
+    }
+    if (img.decode) img.decode().then(done, done)
+    else done()
 }
 
 watch(() => photo.value?.id, () => {
