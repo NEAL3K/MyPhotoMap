@@ -34,7 +34,8 @@
 
         <!-- 展签 -->
         <aside class="label">
-          <Transition name="lbl" mode="out-in">
+          <!-- 只做淡入：旧展签立即移除，新展签马上开始，尽量赶在原图显示前播完 -->
+          <Transition name="lbl">
             <div v-if="work" :key="work.photo.id" class="label-text">
               <p class="catno">{{ work.catNo }}</p>
               <h2 class="work-title">{{ work.title }}</h2>
@@ -454,20 +455,17 @@ onUnmounted(() => {
 }
 
 .lbl-enter-active {
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition: opacity 0.5s ease, transform 0.5s ease;
 }
 
+/* 旧展签不做淡出，直接隐藏 */
 .lbl-leave-active {
-  transition: opacity 0.15s ease;
+  display: none;
 }
 
 .lbl-enter-from {
   opacity: 0;
   transform: translateY(8px);
-}
-
-.lbl-leave-to {
-  opacity: 0;
 }
 
 .label-foot {
@@ -585,8 +583,7 @@ onUnmounted(() => {
 
 /* 低动效：切换即时 */
 :global(html[data-motion='low'] .portfolio-page .original-img),
-:global(html[data-motion='low'] .portfolio-page .lbl-enter-active),
-:global(html[data-motion='low'] .portfolio-page .lbl-leave-active) {
+:global(html[data-motion='low'] .portfolio-page .lbl-enter-active) {
   transition: none;
 }
 </style>

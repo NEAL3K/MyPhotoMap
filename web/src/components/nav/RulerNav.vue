@@ -163,7 +163,7 @@ let lastIndex: number | null = null
 /* 指针 */
 .ptr {
   position: absolute;
-  top: 50px; /* 约等于 .ticks 的 top + 最长刻度 + 2px */
+  top: 52px; /* 约等于 .ticks 的 top + 最长刻度 + 2px */
   width: 0;
   height: 0;
   margin-left: -7px; /* 等于三角半宽，保证居中 */
