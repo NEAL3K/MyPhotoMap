@@ -1,5 +1,14 @@
 <template>
-  <FilmStripNav v-if="navStyle === 'film'" :day="modelMapTheme === 'day'">
+  <RulerNav v-if="navStyle === 'ruler'" :day="modelMapTheme === 'day'">
+    <template #tools>
+      <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
+        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+        <span class="lang-separator">/</span>
+        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+      </button>
+    </template>
+  </RulerNav>
+  <FilmStripNav v-else-if="navStyle === 'film'" :day="modelMapTheme === 'day'">
     <template #tools>
       <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
         <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
@@ -30,6 +39,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import FilmStripNav from './nav/FilmStripNav.vue'
+import RulerNav from './nav/RulerNav.vue'
 import { useNavStyle } from '../composables/navStyle'
 
 const { navStyle } = useNavStyle()

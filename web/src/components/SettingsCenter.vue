@@ -46,7 +46,7 @@
             </button>
           </div>
         </div>
-        <p class="desc">{{ navStyle === 'film' ? '胶片：点一格，胶片推进到片门' : '经典：文字导航' }}</p>
+        <p class="desc">{{ navDesc }}</p>
         <div class="row row-next">
           <span class="row-label">成片文件夹</span>
         </div>
@@ -95,9 +95,15 @@ const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
 const { navStyle, setNavStyle } = useNavStyle()
 const navOptions: { value: NavStyle; label: string }[] = [
+  { value: 'ruler', label: '标尺' },
   { value: 'film', label: '胶片' },
   { value: 'classic', label: '经典' },
 ]
+const navDesc = computed(() => ({
+  ruler: '标尺：琥珀指针沿曝光刻度滑到当前页',
+  film: '胶片：点一格，胶片推进到片门',
+  classic: '经典：文字导航',
+})[navStyle.value])
 const { value: colorMode, locked, setMode } = useColorMode()
 const route = useRoute()
 const open = ref(false)

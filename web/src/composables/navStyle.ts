@@ -1,23 +1,25 @@
 import { ref } from 'vue'
 
-export type NavStyle = 'classic' | 'film'
+export type NavStyle = 'classic' | 'film' | 'ruler'
 
 const STORAGE_KEY = 'nav-style'
 
-// 读取初始导航风格：本地存储 > 默认胶片条
+const isNavStyle = (s: unknown): s is NavStyle => s === 'classic' || s === 'film' || s === 'ruler'
+
+// 读取初始导航风格：本地存储 > 默认曝光标尺
 function readInitial(): NavStyle {
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved === 'classic' || saved === 'film') return saved
+    if (isNavStyle(saved)) return saved
   } catch { /* 本地存储不可用时忽略 */ }
-  return 'film'
+  return 'ruler'
 }
 
 // 模块级状态，所有调用方共享
 const navStyle = ref<NavStyle>(readInitial())
 
 function setNavStyle(s: NavStyle) {
-  if (s !== 'classic' && s !== 'film') return
+  if (!isNavStyle(s)) return
   navStyle.value = s
   try { localStorage.setItem(STORAGE_KEY, s) } catch { /* 忽略 */ }
 }
