@@ -1,7 +1,6 @@
 <template>
   <div class="portfolio-page" :class="{ 'is-in': !isLow }">
-    <PageTopBar title="" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page"
-      @scan-complete="load" />
+    <PageTopBar title="" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
 
     <main class="hero">
       <!-- 空状态 -->
@@ -348,6 +347,9 @@ function load() {
   store.fetchAll()
   loadDays()
 }
+
+// 扫描完成后刷新
+watch(() => store.scanVersion, () => load())
 
 onMounted(() => {
   load()

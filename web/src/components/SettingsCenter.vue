@@ -42,6 +42,14 @@
         <input v-model="foldersText" class="text-input" type="text" placeholder="如 outputs、exports" spellcheck="false"
           aria-label="成片文件夹" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
         <p class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus || '放在这些文件夹里的照片会被识别为修过的作品' }}</p>
+        <div class="row row-next">
+          <span class="row-label">图库</span>
+          <div class="btn-group">
+            <button type="button" class="act-btn" @click="openScan">扫描</button>
+            <button type="button" class="act-btn danger" @click="openReset">重置</button>
+          </div>
+        </div>
+        <p class="desc">导入新照片，或清空数据库重新开始</p>
       </div>
     </Transition>
 
@@ -54,6 +62,10 @@
           d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
       </svg>
     </button>
+
+    <!-- 扫描 / 重置模态框（内部已 Teleport 到 body） -->
+    <ScanModal v-model:show="showScanModal" @scan-complete="photos.markScanned()" />
+    <ResetModal v-model:show="showResetModal" />
   </div>
 </template>
 
@@ -63,6 +75,9 @@ import { useRoute } from 'vue-router'
 import { useMotion, type MotionLevel } from '../composables/motion'
 import { useColorMode } from '../composables/colorMode'
 import { useNightSky, type NightSky } from '../composables/nightSky'
+import { usePhotosStore } from '../stores/photos'
+import ScanModal from './ScanModal.vue'
+import ResetModal from './ResetModal.vue'
 
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
@@ -70,6 +85,19 @@ const { value: colorMode, locked, setMode } = useColorMode()
 const route = useRoute()
 const open = ref(false)
 const rootEl = ref<HTMLElement | null>(null)
+const photos = usePhotosStore()
+
+// 图库：扫描 / 重置，点击后收起面板并打开对应模态框
+const showScanModal = ref(false)
+const showResetModal = ref(false)
+function openScan() {
+  open.value = false
+  showScanModal.value = true
+}
+function openReset() {
+  open.value = false
+  showResetModal.value = true
+}
 
 const options: { value: MotionLevel; label: string }[] = [
   { value: 'high', label: '高' },
@@ -311,6 +339,38 @@ onBeforeUnmount(() => {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
+.btn-group {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.act-btn {
+  padding: 3px 12px;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-family: var(--font-kaiti);
+  font-size: 16px;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.act-btn:hover {
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-highlighted);
+}
+
+.act-btn.danger {
+  color: var(--ui-error, #e5484d);
+  border-color: var(--ui-error, #e5484d);
+}
+
+.act-btn.danger:hover {
+  background: rgba(229, 72, 77, 0.12);
+  color: var(--ui-error, #e5484d);
+}
+
 .desc {
   margin: 10px 0 0;
   font-size: 12.5px;
@@ -360,7 +420,8 @@ onBeforeUnmount(() => {
 :global(html[data-motion='low'] .settings .panel-leave-active),
 :global(html[data-motion='low'] .settings .gear),
 :global(html[data-motion='low'] .settings .gear svg),
-:global(html[data-motion='low'] .settings .seg-btn) {
+:global(html[data-motion='low'] .settings .seg-btn),
+:global(html[data-motion='low'] .settings .act-btn) {
   transition: none;
 }
 
