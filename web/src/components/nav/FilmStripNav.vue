@@ -3,7 +3,6 @@
     <div class="strip">
       <RouterLink v-for="(it, i) in items" :key="it.to" :to="it.to" class="frame" :class="{ active: i === shownIndex }">
         <span class="name">{{ it.label }}</span>
-        <span class="code">{{ it.code }}</span>
       </RouterLink>
     </div>
     <!-- 片门标记：固定在视口中央的上下缺口 -->
@@ -24,10 +23,10 @@ import { RouterLink, useRoute } from 'vue-router'
 defineProps<{ day?: boolean }>()
 
 const items = [
-  { to: '/gallery', label: '画　廊', code: '01A' },
-  { to: '/portfolio', label: '作品集', code: '02A' },
-  { to: '/map', label: '足　迹', code: '03A' },
-  { to: '/celestial', label: '星　图', code: '04A' },
+  { to: '/gallery', label: '画　廊' },
+  { to: '/portfolio', label: '作品集' },
+  { to: '/map', label: '足　迹' },
+  { to: '/celestial', label: '星　图' },
 ]
 
 const route = useRoute()
@@ -104,14 +103,14 @@ let lastIndex: number | null = null
 }
 
 /* 整条胶片：左侧留 100vw 余量，保证推进到任何一格时两端都铺满。
-   上边距放齿孔，下边距放齿孔和片边编号 */
+   上下边距放齿孔 */
 .strip {
   position: absolute;
   top: 0;
   left: 0;
   height: 100%;
   width: calc(200vw + 4 * (var(--fw) + var(--fg)));
-  padding: 12px 0 20px 100vw;
+  padding: 14px 0 14px 100vw;
   box-sizing: border-box;
   display: flex;
   gap: var(--fg);
@@ -155,28 +154,11 @@ let lastIndex: number | null = null
   white-space: nowrap;
 }
 
-/* 片边编号：印在画格左下方的片边上，不占画格空间 */
-.code {
-  position: absolute;
-  left: 2px;
-  top: calc(100% + 2px);
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 8px;
-  letter-spacing: 1px;
-  line-height: 1;
-  color: var(--film-accent);
-  opacity: 0.55;
-}
-
 .frame.active {
   color: var(--film-text-active);
   border-color: var(--film-accent);
   border-width: 2px;
   background: var(--film-active-fill);
-}
-
-.frame.active .code {
-  opacity: 1;
 }
 
 /* 片门标记 */
