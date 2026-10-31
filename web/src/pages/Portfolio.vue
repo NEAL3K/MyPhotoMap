@@ -21,9 +21,9 @@
       </div>
 
       <template v-else>
-        <!-- 照片：画框按当前照片比例缩放（居中），框内新旧两层交叉淡入；照片区本身与展签位置固定 -->
-        <div ref="boxEl" class="photo-box" title="下一幅（→）" @click="go(1)">
-          <div class="frame" :class="{ morph }" :style="frameStyle">
+        <!-- 照片：新旧两层在照片区内交叉淡入，各自按比例完整显示；照片区本身与展签位置固定 -->
+        <div class="photo-box" title="下一幅（→）" @click="go(1)">
+          <div class="frame">
             <TransitionGroup name="xf">
               <img v-for="l in layers" :key="l.key" class="img" :src="l.url" :alt="shown?.title || ''"
                 draggable="false" />
@@ -71,7 +71,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PageTopBar from '../components/PageTopBar.vue'
 import { useColorMode } from '../composables/colorMode'
 import { useMotion } from '../composables/motion'
@@ -177,38 +177,6 @@ const work = computed<Work | null>(() => works.value[index.value] ?? null)
 // shown：画面和展签实际展示的作品，落后于 work——新图解码完成后才追上，文字与画面同步切换
 const shown = ref<Work | null>(null)
 const layers = ref<{ key: number; url: string }[]>([])
-const morph = ref(false) // 画框尺寸是否带过渡（首次出现、低动效下不带）
-const boxEl = ref<HTMLElement | null>(null)
-const boxSize = reactive({ w: 0, h: 0 })
-// 解码后得到的真实宽高比（已含 EXIF 旋转），优先于数据库里的宽高
-const ratios = reactive(new Map<string, number>())
-
-watch(boxEl, (el, _old, onCleanup) => {
-  if (!el) return
-  const ro = new ResizeObserver(() => {
-    boxSize.w = el.clientWidth
-    boxSize.h = el.clientHeight
-  })
-  ro.observe(el)
-  onCleanup(() => ro.disconnect())
-})
-
-// 画框 = 当前照片比例按 contain 放进照片区的大小
-const frameStyle = computed(() => {
-  const p = shown.value?.photo
-  const r = p ? ratios.get(p.id) || (p.width && p.height ? p.width / p.height : 0) : 0
-  const { w, h } = boxSize
-  if (!r || !w || !h) return { width: '100%', height: '100%' }
-  const fw = w / h > r ? h * r : w
-  const fh = w / h > r ? h : w / r
-  // 尺寸对齐到设备像素，避免画框边缘落在半像素上留下残影
-  const snap = (v: number) => {
-    const d = window.devicePixelRatio || 1
-    return Math.round(v * d) / d
-  }
-  return { width: `${snap(fw)}px`, height: `${snap(fh)}px` }
-})
-
 let layerSeq = 0
 let showToken = 0 // 每次切换自增，过期的加载直接丢弃
 
@@ -220,14 +188,12 @@ function loadDecoded(url: string) {
   return img.decode().then(() => img).catch(() => null)
 }
 
-function setLayer(w: Work, url: string, img: HTMLImageElement | null, animate: boolean) {
-  if (img && img.naturalWidth && img.naturalHeight) ratios.set(w.photo.id, img.naturalWidth / img.naturalHeight)
-  morph.value = animate && !isLow.value && shown.value !== null
+function setLayer(w: Work, url: string) {
   shown.value = w
   layers.value = [{ key: ++layerSeq, url }]
 }
 
-// 先让新图解码完成，再同时开始画框缩放、新旧交叉淡入和展签切换；旧图在此之前一直完整显示
+// 先让新图解码完成，再同时开始新旧交叉淡入和展签切换；旧图在此之前一直完整显示
 async function show(w: Work | null) {
   const token = ++showToken
   if (!w) {
@@ -249,23 +215,23 @@ async function show(w: Work | null) {
     if (token !== showToken) return
     if (img === undefined && thumbnailUrl) {
       // 原图 250ms 内没好：先用缩略图顶上，原图好了再原位换上
-      const thumb = await loadDecoded(thumbnailUrl)
+      await loadDecoded(thumbnailUrl)
       if (token !== showToken) return
-      setLayer(w, thumbnailUrl, thumb, animate)
+      setLayer(w, thumbnailUrl)
       img = await pending
       if (token !== showToken) return
-      if (img) setLayer(w, originalUrl, img, false)
+      if (img) setLayer(w, originalUrl)
       return
     }
     if (img === undefined) {
       img = await pending
       if (token !== showToken) return
     }
-    setLayer(w, originalUrl, img, animate)
+    setLayer(w, originalUrl)
   } else if (thumbnailUrl) {
-    const thumb = await loadDecoded(thumbnailUrl)
+    await loadDecoded(thumbnailUrl)
     if (token !== showToken) return
-    setLayer(w, thumbnailUrl, thumb, animate)
+    setLayer(w, thumbnailUrl)
   } else {
     shown.value = w
     layers.value = []
@@ -429,32 +395,33 @@ onUnmounted(() => {
   position: relative;
   min-height: 0;
   cursor: pointer;
-  contain: paint; /* 画框缩放的重绘限制在照片区内，不在外面留残影 */
 }
 
-/* 画框：居中，尺寸 = 当前照片比例的 contain；静止时与图片比例一致，不裁切 */
+/* 画框：铺满照片区，照片按比例 contain 居中，不裁切 */
 .frame {
   position: absolute;
   inset: 0;
-  margin: auto;
-  overflow: hidden;
 }
 
-.frame.morph {
-  transition: width 0.45s cubic-bezier(0.2, 0.7, 0.2, 1), height 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-
-/* 缩放途中比例略有差异，cover 的轻微裁切产生“画面缩放成下一幅”的观感 */
 .img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   user-select: none;
 }
 
-/* 作品切换：不交叉淡入，新图在过渡开始时直接替换旧图，避免新旧叠影；动感完全交给画框缩放 */
+/* 作品切换：新旧两层交叉淡入 */
+.xf-enter-active,
+.xf-leave-active {
+  transition: opacity 0.35s ease;
+}
+
+.xf-enter-from,
+.xf-leave-to {
+  opacity: 0;
+}
 
 /* ---- 展签 ---- */
 .label {
@@ -650,8 +617,7 @@ onUnmounted(() => {
 :global(html[data-motion='low'] .portfolio-page .xf-enter-active),
 :global(html[data-motion='low'] .portfolio-page .xf-leave-active),
 :global(html[data-motion='low'] .portfolio-page .lbl-enter-active),
-:global(html[data-motion='low'] .portfolio-page .lbl-leave-active),
-:global(html[data-motion='low'] .portfolio-page .frame) {
+:global(html[data-motion='low'] .portfolio-page .lbl-leave-active) {
   transition: none;
 }
 </style>
