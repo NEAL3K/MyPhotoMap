@@ -63,6 +63,9 @@
       </template>
     </main>
 
+    <!-- 底部胶片进度条：点击画格跳转 -->
+    <FilmReel v-if="works.length" :items="reelItems" :index="index" @select="index = $event" />
+
     <!-- 占位：之后放“光的年轮” -->
     <section class="ribbon">
       <p class="ribbon-title">光的年轮 · 建设中</p>
@@ -73,6 +76,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PageTopBar from '../components/PageTopBar.vue'
+import FilmReel from '../components/portfolio/FilmReel.vue'
 import { useColorMode } from '../composables/colorMode'
 import { useMotion } from '../composables/motion'
 import { usePhotosStore, type Photo } from '../stores/photos'
@@ -170,6 +174,13 @@ const index = ref(0)
 try {
   index.value = Math.max(0, parseInt(sessionStorage.getItem(KEY) || '0', 10) || 0)
 } catch { /* 无法读取时从头开始 */ }
+
+// 胶片条只用缩略图
+const reelItems = computed(() => works.value.map((w) => ({
+  id: w.photo.id,
+  thumb: w.photo.thumbnailUrl,
+  label: `${w.catNo} ${w.title}`,
+})))
 
 const work = computed<Work | null>(() => works.value[index.value] ?? null)
 
@@ -368,7 +379,7 @@ onUnmounted(() => {
 
 .hero {
   box-sizing: border-box;
-  height: 100vh;
+  height: calc(100vh - 96px); /* 让出底部胶片条 */
   min-height: 560px;
   padding: 80px 5vw 32px;
   display: grid;
