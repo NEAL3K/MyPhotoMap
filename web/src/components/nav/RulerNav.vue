@@ -38,6 +38,7 @@ const items = [
 const ticks = Array.from({ length: 25 }, (_, k) => ({
   k,
   left: `${(k / 24) * 100}%`,
+  // 长 / 中 / 短刻度高度；最长值要与 .ticks 的 height 一致
   h: `${k % 6 === 3 ? 12 : k % 6 === 0 ? 8 : 4}px`,
 }))
 
@@ -89,7 +90,7 @@ let lastIndex: number | null = null
   top: 0;
   left: 0;
   right: 0;
-  height: 76px; /* 与胶片条等高，页面顶部留白沿用 */
+  height: 76px; /* 顶栏高度，与胶片条等高，页面顶部留白沿用；标尺下沿（.scale top + 指针底边）不要超过它 */
   z-index: 20;
   background: transparent;
 }
@@ -106,8 +107,8 @@ let lastIndex: number | null = null
 .scale {
   position: absolute;
   left: 50%;
-  top: 8px;
-  width: min(720px, 72%);
+  top: 8px; /* 整组标尺离顶栏顶部的距离，用来上下挪位置 */
+  width: min(720px, 72%); /* 标尺宽度：宽屏最大 720px，窄屏占顶栏 72%；决定页面名间距和刻度线长度 */
   height: 60px;
   transform: translateX(-50%);
 }
@@ -124,8 +125,8 @@ let lastIndex: number | null = null
 .label {
   justify-self: center;
   font-family: var(--font-kaiti);
-  font-size: clamp(18px, 2.6vw, 23px);
-  letter-spacing: 0.18em;
+  font-size: clamp(18px, 2.6vw, 22px); /* 页面名字号：最小值、随窗口变化的值、最大值；宽屏下取最大值 */
+  letter-spacing: 0.18em; /* 字间距；改动时下一行 padding 同步改成同一个值 */
   padding: 0 0 0 0.18em; /* 补回末尾字距，视觉居中 */
   text-decoration: none;
   color: var(--rn-muted);
@@ -137,8 +138,8 @@ let lastIndex: number | null = null
   position: absolute;
   left: 0;
   right: 0;
-  top: 36px;
-  height: 12px;
+  top: 36px; /* 刻度线在文字下方的位置；放大文字时要跟着加大，.sign 与 .ptr 的 top 一并下移 */
+  height: 12px; /* 与最长刻度等高 */
   border-top: 1px solid var(--rn-line);
 }
 .ticks span {
@@ -151,23 +152,24 @@ let lastIndex: number | null = null
 
 .sign {
   position: absolute;
-  top: 27px;
-  font: 15px ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  top: 27px; /* 让 − / + 与刻度线大致对齐 */
+  font: 15px ui-monospace, 'Cascadia Mono', Consolas, monospace; /* − / + 字号 */
   color: var(--rn-muted);
 }
+/* − / + 离刻度两端的距离 */
 .sign.l { left: -24px; }
 .sign.r { right: -24px; }
 
 /* 指针 */
 .ptr {
   position: absolute;
-  top: 50px;
+  top: 50px; /* 约等于 .ticks 的 top + 最长刻度 + 2px */
   width: 0;
   height: 0;
-  margin-left: -7px;
-  border-left: 7px solid transparent;
-  border-right: 7px solid transparent;
-  border-bottom: 10px solid var(--rn-accent);
+  margin-left: -7px; /* 等于三角半宽，保证居中 */
+  border-left: 7px solid transparent; /* 三角半宽 */
+  border-right: 7px solid transparent; /* 三角半宽 */
+  border-bottom: 10px solid var(--rn-accent); /* 三角高度 */
   transition: left 0.42s var(--rn-ease);
 }
 
