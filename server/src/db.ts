@@ -37,6 +37,11 @@ export function getUsageDB() {
       sku TEXT NOT NULL, period TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, updatedAt TEXT,
       PRIMARY KEY (provider, account, keyFingerprint, sku, period)
     );
+    -- 界面保存的 API 密钥（优先于 .env）
+    CREATE TABLE IF NOT EXISTS api_keys (
+      provider TEXT NOT NULL, account TEXT NOT NULL, key TEXT NOT NULL, secret TEXT, updated_at TEXT,
+      PRIMARY KEY (provider, account)
+    );
     `)
     migrateUsageFromMainDB(u)
     usageDb = u

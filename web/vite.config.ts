@@ -12,13 +12,13 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:5175',
-      '/image': 'http://localhost:5175',
-      '/thumb': 'http://localhost:5175',
-      '/local-image': 'http://localhost:5175',
+      '/api': 'http://127.0.0.1:5175',
+      '/image': 'http://127.0.0.1:5175',
+      '/thumb': 'http://127.0.0.1:5175',
+      '/local-image': 'http://127.0.0.1:5175',
       // WebSocket 代理配置
       '/ws': {
-        target: 'ws://localhost:5175',
+        target: 'ws://127.0.0.1:5175',
         ws: true,  // 启用 WebSocket 代理
         changeOrigin: true
       }

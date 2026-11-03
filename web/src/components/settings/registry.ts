@@ -1,0 +1,41 @@
+// 设置分类注册表：侧栏分类 + 可搜索的设置项
+export type CategoryId = 'appearance' | 'library' | 'api'
+
+export interface SettingsItem {
+  title: string
+  keywords: string[]
+}
+
+export interface SettingsCategory {
+  id: CategoryId
+  label: string
+  items: SettingsItem[]
+}
+
+export const categories: SettingsCategory[] = [
+  {
+    id: 'appearance',
+    label: '外观',
+    items: [
+      { title: '外观', keywords: ['日间', '夜间', '深色', '浅色', '主题', 'dark', 'light'] },
+      { title: '动效', keywords: ['动画', '性能', '过渡', 'motion'] },
+      { title: '夜空', keywords: ['星云', '银河', '背景', '画廊'] },
+      { title: '导航', keywords: ['标尺', '胶片', '经典', '菜单'] },
+    ],
+  },
+  {
+    id: 'library',
+    label: '图库',
+    items: [
+      { title: '图库', keywords: ['扫描', '重置', '导入', '数据库'] },
+      { title: '成片识别', keywords: ['成片', '文件夹', '修图', '作品'] },
+    ],
+  },
+  {
+    id: 'api',
+    label: '接口与额度',
+    items: [
+      { title: '接口与额度', keywords: ['API', 'api', '密钥', 'key', '额度', '用量', '配额', '地名', 'google', '高德', 'mapbox', 'token', '签名', 'secret'] },
+    ],
+  },
+]

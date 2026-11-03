@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { iso1A2Code } from '@rapideditor/country-coder'
-import { AMAP } from '../config'
+import { getAmapCreds } from './apiKeys'
 import { wgs2gcj, distanceMeters } from '../utils/gcj02'
 import { reserveApiCall, QuotaExceededError } from './apiUsage'
 
@@ -111,12 +111,13 @@ async function amapGet(path: string, sku: 'regeo' | 'place_around', baseParams: 
     if (i) await sleep(1000 * i)
     const { key } = reserveApiCall('amap', sku) // 额度用完时抛 QuotaExceededError，不发请求
     const params: Record<string, string> = { key, ...baseParams }
-    if (AMAP.SECRET) {
+    const { secret } = getAmapCreds()
+    if (secret) {
       const raw = Object.keys(params)
         .sort()
         .map((k) => `${k}=${params[k]}`)
         .join('&')
-      params.sig = crypto.createHash('md5').update(raw + AMAP.SECRET).digest('hex')
+      params.sig = crypto.createHash('md5').update(raw + secret).digest('hex')
     }
     try {
       const res = await fetch(`https://restapi.amap.com${path}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) })

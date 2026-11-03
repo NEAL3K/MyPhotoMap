@@ -2,6 +2,8 @@ import { Router } from 'express'
 import path from 'node:path'
 import { promises as fsp } from 'node:fs'
 import { PATHS } from '../config'
+import { getApiUsageWithReset } from '../services/apiUsage'
+import { getApiKeyStatus, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
 import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
 
 export const configRouter = Router()
@@ -26,6 +28,15 @@ configRouter.post('/photos-path', async (req, res) => {
   }
 })
 
+// 外部 API 当前周期用量（不含 key 原文）
+configRouter.get('/usage', (_req, res) => {
+  try {
+    res.json({ items: getApiUsageWithReset() })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
 // 成片文件夹：放在这些文件夹（扫描根目录以下的任一级目录名；无扫描根记录时看整条路径）里的照片会被识别为修过的作品
 configRouter.get('/edited-folders', (_req, res) => {
   res.json({ folders: getEditedFolders() })
@@ -43,5 +54,69 @@ configRouter.put('/edited-folders', (req, res) => {
     res.json({ folders, summary })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// ---- API 密钥（界面保存的优先于 .env；永不返回或记录密钥原文）----
+const KEY_PROVIDERS: KeyProvider[] = ['google', 'amap', 'mapbox']
+
+class BadInput extends Error {}
+
+function cleanKey(v: unknown, label: string): string {
+  if (typeof v !== 'string') throw new BadInput(`${label}必须是文本`)
+  const s = v.trim()
+  if (s.length < 8 || s.length > 256) throw new BadInput(`${label}长度需在 8–256 个字符之间`)
+  if (/[\s\u0000-\u001f\u007f]/.test(s)) throw new BadInput(`${label}不能包含空格或控制字符`)
+  return s
+}
+
+configRouter.get('/api-keys', (_req, res) => {
+  try {
+    res.json({ providers: getApiKeyStatus() })
+  } catch {
+    res.status(500).json({ error: '读取密钥状态失败' })
+  }
+})
+
+configRouter.put('/api-keys/:provider', (req, res) => {
+  try {
+    const provider = req.params.provider as KeyProvider
+    if (!KEY_PROVIDERS.includes(provider)) return res.status(404).json({ error: '未知的服务商' })
+    const body = req.body ?? {}
+    const key = cleanKey(body.key, '密钥')
+    if (provider === 'google') {
+      const account = typeof body.account === 'string' ? body.account.trim() : ''
+      if (!/^[A-Za-z0-9_\-一-龥]{1,32}$/.test(account)) return res.status(400).json({ error: '账号标签需为 1–32 个字符，仅限字母、数字、下划线、连字符或中文' })
+      setApiKey('google', account, key)
+    } else if (provider === 'amap') {
+      const secret = body.secret == null || body.secret === '' ? null : cleanKey(body.secret, '签名密钥')
+      setApiKey('amap', 'default', key, secret)
+    } else {
+      setApiKey('mapbox', 'default', key)
+    }
+    res.json({ ok: true })
+  } catch (e: any) {
+    if (e instanceof BadInput) return res.status(400).json({ error: e.message })
+    res.status(500).json({ error: '保存失败' })
+  }
+})
+
+// 先注册带账号的路由，再注册整个 provider 的
+configRouter.delete('/api-keys/:provider/:account', (req, res) => {
+  try {
+    if (req.params.provider !== 'google') return res.status(404).json({ error: '该服务商不支持按账号删除' })
+    res.json({ ok: true, removed: deleteApiKeys('google', req.params.account) })
+  } catch {
+    res.status(500).json({ error: '删除失败' })
+  }
+})
+
+configRouter.delete('/api-keys/:provider', (req, res) => {
+  try {
+    const provider = req.params.provider as KeyProvider
+    if (!KEY_PROVIDERS.includes(provider)) return res.status(404).json({ error: '未知的服务商' })
+    res.json({ ok: true, removed: deleteApiKeys(provider) })
+  } catch {
+    res.status(500).json({ error: '删除失败' })
   }
 })

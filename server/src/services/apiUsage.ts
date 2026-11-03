@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { getUsageDB } from '../db'
-import { GOOGLE, AMAP, MAPBOX, API_LIMITS } from '../config'
+import { API_LIMITS } from '../config'
+import { getGoogleKeys, getAmapCreds, getMapboxToken } from './apiKeys'
 
 /**
  * 外部 API 调用计数与限额。每次真实请求前都要 reserveApiCall（含重试、失败的请求）。
@@ -24,9 +25,13 @@ type KeyEntry = { account: string; key: string }
 
 // 已配置的 key（按配置顺序）
 function configuredKeys(provider: Provider): KeyEntry[] {
-  if (provider === 'google') return GOOGLE.KEYS
-  if (provider === 'amap') return AMAP.KEY ? [{ account: 'default', key: AMAP.KEY }] : []
-  return MAPBOX.TOKEN ? [{ account: 'default', key: MAPBOX.TOKEN }] : []
+  if (provider === 'google') return getGoogleKeys()
+  if (provider === 'amap') {
+    const { key } = getAmapCreds()
+    return key ? [{ account: 'default', key }] : []
+  }
+  const token = getMapboxToken()
+  return token ? [{ account: 'default', key: token }] : []
 }
 
 export const fingerprint = (key: string) => crypto.createHash('sha256').update(key).digest('hex').slice(0, 8) + '…' + key.slice(-4)
@@ -98,6 +103,33 @@ export function getApiUsage(): ApiUsageRow[] {
     }
   }
   return rows
+}
+
+// 时区在某时刻相对 UTC 的偏移（毫秒）
+function tzOffsetMs(at: number, tz: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(at))
+  const g = (t: string) => Number(parts.find((p) => p.type === t)!.value)
+  return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - Math.floor(at / 1000) * 1000
+}
+
+// 下一个周期开始的时刻（日：次日 00:00；月：下月 1 日 00:00，均按 sku 时区），返回 ISO 字符串
+function nextResetAt(def: SkuDef): string {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: def.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
+  const g = (t: string) => Number(parts.find((p) => p.type === t)!.value)
+  const wall = def.period === 'month' ? Date.UTC(g('year'), g('month'), 1) : Date.UTC(g('year'), g('month') - 1, g('day') + 1)
+  let t = wall - tzOffsetMs(wall, def.tz)
+  t = wall - tzOffsetMs(t, def.tz)
+  return new Date(t).toISOString()
+}
+
+export type ApiUsageItem = ApiUsageRow & { periodType: 'month' | 'day'; resetsAt: string }
+
+// 供设置页使用：在用量行上附加周期类型与重置时间
+export function getApiUsageWithReset(): ApiUsageItem[] {
+  return getApiUsage().map((r) => {
+    const def = skuDef(r.provider, r.sku)
+    return { ...r, periodType: def.period, resetsAt: nextResetAt(def) }
+  })
 }
 
 // 打印用量表：每个账号一行汇总，再缩进列出各 key

@@ -39,7 +39,7 @@ npm run backfill-colors
 
 ## 地点命名（place_groups / locationName）
 
-把相邻拍摄的照片归成地点组，每组请求一次地理编码（国内用高德，其他地区用 Mapbox 取区域名 + Google Places Nearby 取景点），把结果写回 photos 的 country / city / locationName。需要 `server/.env` 里有 `AMAP_KEY`、`MAPBOX_TOKEN` 和 `GOOGLE_MAPS_KEYS`（格式 `账号标签:key,账号标签:key`，同账号可多个 key；可选 `AMAP_SECRET`）。手动改过的地名（单张 / 整组）永远不会被覆盖；新扫描的照片会自动分组并在后台补请求，通常不必手动运行：
+把相邻拍摄的照片归成地点组，每组请求一次地理编码（国内用高德，其他地区用 Mapbox 取区域名 + Google Places Nearby 取景点），把结果写回 photos 的 country / city / locationName。需要 `server/.env` 里有 `AMAP_KEY`、`MAPBOX_TOKEN` 和 `GOOGLE_MAPS_KEYS`（格式 `账号标签:key,账号标签:key`，同账号可多个 key；可选 `AMAP_SECRET`）；这些密钥也可以在应用的「设置 → API」里保存（界面保存的优先于 `.env`）。手动改过的地名（单张 / 整组）永远不会被覆盖；新扫描的照片会自动分组并在后台补请求，通常不必手动运行：
 
 ```
 cd server

@@ -40,7 +40,8 @@ const httpServer = createServer(app)
 initWebSocketServer(httpServer)
 
 // 启动服务器
-httpServer.listen(APP.PORT, () => {
+// 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放
+httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`MyPhotoMap server listening on http://localhost:${APP.PORT}`)
   console.log(`WebSocket server ready on ws://localhost:${APP.PORT}/ws/scan`)
 })
