@@ -123,7 +123,7 @@ function formatShutter(v?: number | string) {
 function describe(photo: Photo, catNo: string) {
   const exif = photo.exif
   const title = photo.locationName || photo.city || '无题'
-  const place = photo.locationName ? photo.city : null
+  const place = photo.city && photo.city !== title ? photo.city : null
   const date = formatDate(photo.dateTaken, exif?.OffsetTimeOriginal || exif?.OffsetTime)
   const meta = [place, date].filter(Boolean).join(' · ')
 

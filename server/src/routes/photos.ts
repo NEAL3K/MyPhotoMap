@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { getDB } from '../db'
 import { aggregateDays } from '../services/days'
+import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 
 export const photosRouter = Router()
 
@@ -46,6 +47,21 @@ export function setPortfolioPick(id: string, pick: unknown): { status: number; b
 photosRouter.put('/:id/portfolio', (req, res) => {
   const r = setPortfolioPick(req.params.id, req.body?.pick)
   res.status(r.status).json(r.body)
+})
+
+// 手动改地名：scope = photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动
+photosRouter.put('/:id/place', (req, res) => {
+  const { scope, name, photoIds } = req.body ?? {}
+  if (scope !== 'photo' && scope !== 'group' && scope !== 'photos') return res.status(400).json({ error: 'scope 必须是 photo / group / photos' })
+  if (scope === 'photos' && (!Array.isArray(photoIds) || !photoIds.length || photoIds.some((x) => typeof x !== 'string'))) return res.status(400).json({ error: 'photoIds 必须是非空字符串数组' })
+  if (name != null && typeof name !== 'string') return res.status(400).json({ error: 'name 必须是字符串或 null' })
+  try {
+    const r = setPlaceName(req.params.id, scope, name ?? null, photoIds)
+    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId) })
+  } catch (e) {
+    if (e instanceof PlaceError) return res.status(e.status).json({ error: e.message })
+    throw e
+  }
 })
 
 photosRouter.get('/:id', (req, res) => {

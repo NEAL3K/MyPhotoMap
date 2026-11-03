@@ -61,6 +61,59 @@ export interface Photo {
   accentColor?: string | null
   // JSON 字符串：[{ hex, weight }]
   palette?: string | null
+  // 所属地点组（无 GPS 为空）与单张手动地名（空 = 跟随组）
+  placeGroupId?: number | null
+  placeOverride?: string | null
+}
+
+// 地点候选（与服务端 PlaceCandidate 一致）
+export interface PlaceCandidate {
+  name: string
+  source: 'amap-aoi' | 'amap-poi' | 'amap-far' | 'google' | 'google-far' | 'osm' | 'osm-far' | 'area'
+  kind?: string
+  label?: string
+  // 米，0 = 包含拍摄点
+  distance?: number
+  wikidata?: string
+  // Wikidata 维基百科语言版本数（知名度）
+  sitelinks?: number
+  area?: number
+  // Google 地点 id、同一次请求内的人气排名（0 起）、上级地点 id
+  placeId?: string
+  rank?: number
+  parentId?: string
+}
+
+// 地点组内的照片（供多选照片修改地名）
+export interface PlaceGroupPhoto {
+  id: string
+  thumbnailUrl: string | null
+  dateTaken: string | null
+  locationName: string | null
+  placeOverride: string | null
+}
+
+export interface PlaceGroup {
+  id: number
+  lat: number
+  lng: number
+  countryCode: string | null
+  provider: string | null
+  country: string | null
+  city: string | null
+  district: string | null
+  autoName: string | null
+  autoSource: string | null
+  overrideName: string | null
+  geocodedAt: string | null
+  geocodeError: string | null
+  startTime: string | null
+  endTime: string | null
+  photoCount: number
+  candidates: PlaceCandidate[]
+  // 远处知名景点的获取时间（空 = 尚未获取）
+  farFetchedAt?: string | null
+  photos?: PlaceGroupPhoto[]
 }
 
 export const usePhotosStore = defineStore('photos', {
@@ -88,6 +141,55 @@ export const usePhotosStore = defineStore('photos', {
       const data = await res.json()
       const photo = this.items.find((p) => p.id === id)
       if (photo) photo.portfolioPick = data.portfolioPick
+    },
+    /**
+     * 读取地点组（含全部候选）
+     */
+    async fetchPlaceGroup(id: number): Promise<PlaceGroup> {
+      const res = await fetch(`/api/places/groups/${id}`)
+      if (!res.ok) throw new Error(await res.text())
+      return await res.json()
+    },
+    /**
+     * 修改地名：scope 为 photo 只改这张，group 改整组；name 为 null 表示恢复自动。
+     * 成功后用返回的 updated 同步本地照片，并返回最新的地点组
+     */
+    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos', name: string | null, photoIds?: string[]): Promise<PlaceGroup> {
+      const res = await fetch(`/api/photos/${encodeURIComponent(photoId)}/place`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope, name, photoIds }),
+      })
+      if (!res.ok) throw new Error(await res.text())
+      const data = await res.json()
+      for (const u of data.updated || []) {
+        const photo = this.items.find((p) => p.id === String(u.id))
+        if (photo) {
+          photo.locationName = u.locationName
+          photo.placeOverride = u.placeOverride
+        }
+      }
+      return data.group as PlaceGroup
+    },
+    /**
+     * 按需获取远处（3 公里内）的知名景点，结果存在组上
+     */
+    async fetchFarCandidates(groupId: number): Promise<PlaceGroup> {
+      const res = await fetch(`/api/places/groups/${groupId}/far`, { method: 'POST' })
+      if (!res.ok) {
+        let msg = ''
+        try { msg = (await res.json()).error } catch { /* 非 JSON */ }
+        throw new Error(msg || `请求失败（${res.status}）`)
+      }
+      return await res.json()
+    },
+    /**
+     * 重新请求该组的地理编码候选
+     */
+    async regeocodePlaceGroup(id: number): Promise<PlaceGroup> {
+      const res = await fetch(`/api/places/groups/${id}/regeocode`, { method: 'POST' })
+      if (!res.ok) throw new Error(await res.text())
+      return await res.json()
     },
     /**
      * 从后端加载全部照片信息

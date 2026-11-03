@@ -1,0 +1,416 @@
+import { getDB } from '../db'
+import { distanceMeters } from '../utils/gcj02'
+import { geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, RULES_VERSION, type PlaceCandidate, type RawRecord } from './geo'
+import { QuotaExceededError } from './apiUsage'
+
+/**
+ * 地点组：把相邻拍摄的照片归成一组，每组只请求一次地理编码。
+ * photos.country / city / locationName 是“最终解析结果”，由 resolvePhotos 写入。
+ * 解析顺序：photos.placeOverride → place_groups.overrideName → autoName → city
+ */
+
+export type { PlaceCandidate }
+
+const JOIN_DISTANCE = 200 // 米：与组锚点的最大距离
+const REASSIGN_DISTANCE = 400 // 米：已入组照片偏离组中心超过此值则重新分配
+const TIME_MARGIN = 6 * 3600 * 1000 // 6 小时：入组时间窗口
+const MAX_NAME_LENGTH = 100
+
+export class PlaceError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+  }
+}
+
+// ---------- 分组（纯 DB） ----------
+
+type PhotoPoint = { id: string; latitude: number; longitude: number; dateTaken: string | null; placeGroupId: number | null }
+type GroupState = { id: number; lat: number; lng: number; anchorLat: number; anchorLng: number; start: number | null; end: number | null }
+
+const toMs = (s: string | null | undefined): number | null => {
+  if (!s) return null
+  const t = Date.parse(s)
+  return Number.isNaN(t) ? null : t
+}
+
+function canJoin(g: GroupState, p: PhotoPoint, t: number | null): number | null {
+  const d = distanceMeters(g.anchorLat, g.anchorLng, p.latitude, p.longitude)
+  if (d > JOIN_DISTANCE) return null
+  if (t == null || g.start == null || g.end == null) {
+    // 任一方缺日期：只有双方都缺才并入
+    return t == null && g.start == null ? d : null
+  }
+  return t >= g.start - TIME_MARGIN && t <= g.end + TIME_MARGIN ? d : null
+}
+
+export function assignPlaceGroups(): { created: number; assigned: number; removed: number } {
+  const db = getDB()
+  let created = 0
+  let assigned = 0
+  let removed = 0
+
+  const run = db.transaction(() => {
+    const photos = db
+      .prepare(
+        `SELECT id, latitude, longitude, dateTaken, placeGroupId FROM photos
+         WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+         ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC`,
+      )
+      .all() as PhotoPoint[]
+    const groups = new Map<number, GroupState>()
+    for (const g of db.prepare('SELECT id, lat, lng, anchorLat, anchorLng, startTime, endTime FROM place_groups').all() as any[]) {
+      groups.set(g.id, { id: g.id, lat: g.lat, lng: g.lng, anchorLat: g.anchorLat, anchorLng: g.anchorLng, start: toMs(g.startTime), end: toMs(g.endTime) })
+    }
+
+    const setGroup = db.prepare('UPDATE photos SET placeGroupId = ? WHERE id = ?')
+    const insertGroup = db.prepare(
+      `INSERT INTO place_groups (lat, lng, anchorLat, anchorLng, startTime, endTime) VALUES (@lat, @lng, @lat, @lng, @startTime, @endTime)`,
+    )
+
+    // 1. 已入组但组不存在，或 GPS 改了离组中心太远的，清空重分配（placeOverride 保留）
+    const pending: PhotoPoint[] = []
+    for (const p of photos) {
+      if (p.placeGroupId != null) {
+        const g = groups.get(p.placeGroupId)
+        if (g && distanceMeters(g.lat, g.lng, p.latitude, p.longitude) <= REASSIGN_DISTANCE) continue
+        setGroup.run(null, p.id)
+        p.placeGroupId = null
+      }
+      pending.push(p)
+    }
+
+    // 2. 未分组的先并入现有组（取最近），否则按顺序新建
+    for (const p of pending) {
+      const t = toMs(p.dateTaken)
+      let best: GroupState | null = null
+      let bestD = Infinity
+      for (const g of groups.values()) {
+        const d = canJoin(g, p, t)
+        if (d != null && d < bestD) {
+          best = g
+          bestD = d
+        }
+      }
+      if (!best) {
+        const r = insertGroup.run({ lat: p.latitude, lng: p.longitude, startTime: p.dateTaken, endTime: p.dateTaken })
+        best = { id: Number(r.lastInsertRowid), lat: p.latitude, lng: p.longitude, anchorLat: p.latitude, anchorLng: p.longitude, start: t, end: t }
+        groups.set(best.id, best)
+        created++
+      } else if (t != null) {
+        best.start = best.start == null ? t : Math.min(best.start, t)
+        best.end = best.end == null ? t : Math.max(best.end, t)
+      }
+      setGroup.run(best.id, p.id)
+      p.placeGroupId = best.id
+      assigned++
+    }
+
+    // 3. 重算每组的中心与时间范围，空组删除
+    const stats = db
+      .prepare(
+        `SELECT placeGroupId AS id, AVG(latitude) AS lat, AVG(longitude) AS lng, MIN(dateTaken) AS startTime, MAX(dateTaken) AS endTime
+         FROM photos WHERE placeGroupId IS NOT NULL AND latitude IS NOT NULL GROUP BY placeGroupId`,
+      )
+      .all() as { id: number; lat: number; lng: number; startTime: string | null; endTime: string | null }[]
+    const alive = new Set(stats.map((s) => s.id))
+    const upd = db.prepare('UPDATE place_groups SET lat=@lat, lng=@lng, startTime=@startTime, endTime=@endTime WHERE id=@id')
+    for (const s of stats) upd.run(s)
+    const del = db.prepare('DELETE FROM place_groups WHERE id = ?')
+    const delRaw = db.prepare('DELETE FROM place_raw WHERE groupId = ?')
+    for (const id of groups.keys()) {
+      if (!alive.has(id)) {
+        del.run(id)
+        delRaw.run(id)
+        removed++
+      }
+    }
+    // 指向已不存在的组、或已无 GPS 的照片：清掉分组
+    db.prepare('UPDATE photos SET placeGroupId = NULL WHERE placeGroupId IS NOT NULL AND (latitude IS NULL OR longitude IS NULL OR placeGroupId NOT IN (SELECT id FROM place_groups))').run()
+  })
+  run()
+  return { created, assigned, removed }
+}
+
+// ---------- 解析写回 ----------
+
+// locationName = placeOverride ?? overrideName ?? autoName ?? city；city / country 取自组。无组的照片三列置 NULL
+export function resolvePhotos(groupId?: number) {
+  const db = getDB()
+  const where = groupId == null ? '' : 'AND p.placeGroupId = ' + Number(groupId)
+  db.prepare(
+    `UPDATE photos AS p SET
+       locationName = COALESCE(NULLIF(p.placeOverride, ''), (SELECT COALESCE(NULLIF(g.overrideName, ''), NULLIF(g.autoName, ''), NULLIF(g.city, '')) FROM place_groups g WHERE g.id = p.placeGroupId)),
+       city = (SELECT g.city FROM place_groups g WHERE g.id = p.placeGroupId),
+       country = (SELECT g.country FROM place_groups g WHERE g.id = p.placeGroupId)
+     WHERE p.placeGroupId IS NOT NULL ${where}`,
+  ).run()
+  if (groupId == null) {
+    db.prepare('UPDATE photos SET locationName = NULL, city = NULL, country = NULL WHERE placeGroupId IS NULL').run()
+  }
+}
+
+// ---------- 地理编码 ----------
+
+type GroupRow = {
+  id: number
+  lat: number
+  lng: number
+  startTime: string | null
+  endTime: string | null
+  countryCode: string | null
+  provider: string | null
+  country: string | null
+  city: string | null
+  district: string | null
+  candidates: string | null
+  autoName: string | null
+  autoSource: string | null
+  overrideName: string | null
+  geocodedAt: string | null
+  geocodeError: string | null
+  farFetchedAt: string | null
+}
+
+// 原始响应：每组每个 provider/kind 只留最新一份
+function saveRaw(groupId: number, records: RawRecord[]) {
+  const stmt = getDB().prepare(
+    `INSERT INTO place_raw (groupId, provider, kind, fetchedAt, request, response) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(groupId, provider, kind) DO UPDATE SET fetchedAt=excluded.fetchedAt, request=excluded.request, response=excluded.response`,
+  )
+  const now = new Date().toISOString()
+  for (const r of records) stmt.run(groupId, r.provider, r.kind, now, JSON.stringify(r.request), r.response)
+}
+
+const parseCandidates = (json: string | null): PlaceCandidate[] => {
+  try {
+    return json ? JSON.parse(json) : []
+  } catch {
+    return [] // 候选损坏时当作空
+  }
+}
+
+const isFar = (c: PlaceCandidate) => c.source.endsWith('-far')
+
+// 请求一个组并写回；失败时写 geocodeError、保持 geocodedAt 不变，返回错误信息。quota = 额度用完（调用方应停止本轮）
+export async function geocodeGroup(id: number): Promise<{ ok: boolean; error?: string; quota?: boolean }> {
+  const db = getDB()
+  const g = db.prepare('SELECT id, lat, lng, candidates FROM place_groups WHERE id = ?').get(id) as { id: number; lat: number; lng: number; candidates: string | null } | undefined
+  if (!g) return { ok: false, error: '地点组不存在' }
+  try {
+    const r = await geocodePlace(g.lat, g.lng)
+    // 重新获取只重算 near 部分，已有的远处候选（及 farFetchedAt）保留
+    const keptFar = parseCandidates(g.candidates).filter(isFar)
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE place_groups SET countryCode=@countryCode, provider=@provider, country=@country, city=@city, district=@district,
+           candidates=@candidates, autoName=@autoName, autoSource=@autoSource,
+           geocodedAt=@geocodedAt, geocodeError=@geocodeError, rulesVersion=@rulesVersion WHERE id=@id`,
+      ).run({
+        id,
+        countryCode: r.countryCode,
+        provider: r.provider,
+        country: r.country,
+        city: r.city,
+        district: r.district,
+        candidates: JSON.stringify([...r.candidates, ...keptFar]),
+        autoName: r.autoName,
+        autoSource: r.autoSource,
+        // partial：区域名先生效，geocodedAt 留空，下次再补景点
+        geocodedAt: r.partial ? null : new Date().toISOString(),
+        geocodeError: r.warning ?? null,
+        rulesVersion: RULES_VERSION,
+      })
+      saveRaw(id, r.raw)
+    })()
+    resolvePhotos(id)
+    return r.partial ? { ok: false, error: r.warning, quota: r.quotaExceeded } : { ok: true }
+  } catch (e: any) {
+    const quota = e instanceof QuotaExceededError
+    const msg = quota ? `quota exceeded: ${e.message}` : e?.message || String(e)
+    db.prepare('UPDATE place_groups SET geocodeError = ? WHERE id = ?').run(msg, id)
+    return { ok: false, error: msg, quota }
+  }
+}
+
+// 串行处理 geocodedAt IS NULL 的组（force 时全部；ids 指定时只处理这些组）。额度用完即停止
+export async function geocodePendingGroups(
+  opts: {
+    force?: boolean
+    ids?: number[]
+    onProgress?: (info: { index: number; total: number; group: { id: number; lat: number; lng: number }; ok: boolean; autoName: string | null; provider: string | null; error?: string }) => void
+  } = {},
+): Promise<{ done: number; failed: number; quotaExceeded: boolean }> {
+  const db = getDB()
+  let groups = db
+    .prepare(`SELECT id, lat, lng FROM place_groups ${opts.force || opts.ids ? '' : 'WHERE geocodedAt IS NULL'} ORDER BY id`)
+    .all() as { id: number; lat: number; lng: number }[]
+  if (opts.ids) {
+    const want = new Set(opts.ids)
+    groups = groups.filter((g) => want.has(g.id))
+  }
+  let done = 0
+  let failed = 0
+  let quotaExceeded = false
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i]
+    const r = await geocodeGroup(g.id)
+    if (r.ok) done++
+    else failed++
+    const row = db.prepare('SELECT autoName, provider FROM place_groups WHERE id = ?').get(g.id) as { autoName: string | null; provider: string | null }
+    opts.onProgress?.({ index: i + 1, total: groups.length, group: g, ok: r.ok, autoName: row.autoName, provider: row.provider, error: r.error })
+    if (r.quota) {
+      quotaExceeded = true
+      break
+    }
+  }
+  return { done, failed, quotaExceeded }
+}
+
+// 仅用已存候选按当前规则重算 autoName（不发请求）
+export function recomputeAutoNames(): { total: number; changed: number } {
+  const db = getDB()
+  const rows = db.prepare('SELECT id, provider, city, district, candidates, autoName FROM place_groups WHERE candidates IS NOT NULL').all() as any[]
+  const upd = db.prepare('UPDATE place_groups SET autoName=?, autoSource=?, rulesVersion=? WHERE id=?')
+  let changed = 0
+  db.transaction(() => {
+    for (const g of rows) {
+      let cands: PlaceCandidate[] = []
+      try {
+        cands = JSON.parse(g.candidates)
+      } catch {
+        continue
+      }
+      if (g.provider !== 'amap' && g.provider !== 'google') continue // 旧 osm 组原样跳过，需 --overseas 回填
+      const pick = pickAutoName(g.provider, cands, { city: g.city, district: g.district })
+      if (pick.name !== g.autoName) changed++
+      upd.run(pick.name, pick.source, RULES_VERSION, g.id)
+    }
+  })()
+  resolvePhotos()
+  return { total: rows.length, changed }
+}
+
+// 后台排队执行：已在运行则标记“完成后再跑一轮”，不阻塞调用方
+let running = false
+let rerun = false
+
+export function schedulePlaceGeocoding() {
+  if (running) {
+    rerun = true
+    return
+  }
+  running = true
+  setImmediate(async () => {
+    try {
+      do {
+        rerun = false
+        const pending = (getDB().prepare('SELECT COUNT(*) AS n FROM place_groups WHERE geocodedAt IS NULL').get() as { n: number }).n
+        if (!pending) break
+        console.log(`[Places] 开始地理编码 ${pending} 个地点组`)
+        const r = await geocodePendingGroups()
+        console.log(`[Places] 地理编码完成：成功 ${r.done}，失败 ${r.failed}`)
+        // 本轮全部失败（如缺 key、断网）或额度用完时不再重跑，避免空转
+        if (r.done === 0 || r.quotaExceeded) rerun = false
+      } while (rerun)
+    } catch (e) {
+      console.error('[Places] 地理编码异常:', e)
+    } finally {
+      running = false
+    }
+  })
+}
+
+// ---------- 手动改名与读取 ----------
+
+export function getPlaceGroup(id: number) {
+  const db = getDB()
+  const g = db.prepare('SELECT * FROM place_groups WHERE id = ?').get(id) as GroupRow | undefined
+  if (!g) return null
+  const photos = db
+    .prepare('SELECT id, thumbnailUrl, dateTaken, locationName, placeOverride FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC')
+    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOverride: string | null }[]
+  return {
+    id: g.id,
+    lat: g.lat,
+    lng: g.lng,
+    countryCode: g.countryCode,
+    provider: g.provider,
+    country: g.country,
+    city: g.city,
+    district: g.district,
+    autoName: g.autoName,
+    autoSource: g.autoSource,
+    overrideName: g.overrideName,
+    geocodedAt: g.geocodedAt,
+    geocodeError: g.geocodeError,
+    farFetchedAt: g.farFetchedAt,
+    startTime: g.startTime,
+    endTime: g.endTime,
+    photoCount: photos.length,
+    candidates: parseCandidates(g.candidates),
+    photos,
+  }
+}
+
+// 按需获取远处知名景点（3 km）：结果追加进 candidates 并记 farFetchedAt，不参与自动挑选。已获取过则直接返回
+export async function fetchFarCandidates(id: number): Promise<{ ok: boolean; quota?: boolean; error?: string }> {
+  const db = getDB()
+  const g = db.prepare('SELECT id, lat, lng, provider, candidates, farFetchedAt FROM place_groups WHERE id = ?').get(id) as
+    | { id: number; lat: number; lng: number; provider: string | null; candidates: string | null; farFetchedAt: string | null }
+    | undefined
+  if (!g) return { ok: false, error: '地点组不存在' }
+  if (g.farFetchedAt) return { ok: true }
+  if (g.provider !== 'amap' && g.provider !== 'google') return { ok: false, error: '这个地点组还没有完成地理编码' }
+  try {
+    const r = g.provider === 'google' ? await googleNearby(g.lat, g.lng, 3000, 'far') : await fetchAmapFar(g.lat, g.lng)
+    const near = parseCandidates(g.candidates).filter((c) => !isFar(c))
+    // 与已有近处候选重复的去掉（按 placeId 或同名）；远处结果里同名的（如一串同名小湖）只留最近的
+    const nearIds = new Set(near.map((c) => c.placeId).filter(Boolean))
+    const nearNames = new Set(near.map((c) => c.name))
+    const far = dedupe(r.candidates.filter((c) => !(c.placeId && nearIds.has(c.placeId)) && !nearNames.has(c.name)))
+    db.transaction(() => {
+      db.prepare('UPDATE place_groups SET candidates = ?, farFetchedAt = ? WHERE id = ?').run(JSON.stringify([...near, ...far]), new Date().toISOString(), id)
+      saveRaw(id, [r.raw])
+    })()
+    return { ok: true }
+  } catch (e: any) {
+    if (e instanceof QuotaExceededError) return { ok: false, quota: true, error: `quota exceeded: ${e.message}` }
+    return { ok: false, error: e?.message || String(e) }
+  }
+}
+
+// scope = photo 改单张；group 改整组（overrideName）；photos 改 photoIds 指定的若干张（须都在同一组）。name 为 null / 空串 = 清除
+export function setPlaceName(photoId: string, scope: 'photo' | 'group' | 'photos', name: string | null, photoIds?: string[]) {
+  const db = getDB()
+  const photo = db.prepare('SELECT id, placeGroupId FROM photos WHERE id = ?').get(photoId) as { id: string; placeGroupId: number | null } | undefined
+  if (!photo) throw new PlaceError(404, 'Not found')
+  if (photo.placeGroupId == null) throw new PlaceError(409, '这张照片没有地点组（无 GPS）')
+  const value = name == null ? null : name.trim() || null
+  if (value && value.length > MAX_NAME_LENGTH) throw new PlaceError(400, `地名不能超过 ${MAX_NAME_LENGTH} 个字符`)
+
+  let ids: string[]
+  if (scope === 'photo') {
+    db.prepare('UPDATE photos SET placeOverride = ? WHERE id = ?').run(value, photoId)
+    ids = [photoId]
+  } else if (scope === 'photos') {
+    const list = [...new Set(photoIds ?? [])]
+    if (!list.length) throw new PlaceError(400, 'photoIds 不能为空')
+    const inGroup = db
+      .prepare(`SELECT COUNT(*) AS n FROM photos WHERE placeGroupId = ? AND id IN (${list.map(() => '?').join(',')})`)
+      .get(photo.placeGroupId, ...list) as { n: number }
+    if (inGroup.n !== list.length) throw new PlaceError(400, 'photoIds 必须全部属于这张照片所在的地点组')
+    const upd = db.prepare('UPDATE photos SET placeOverride = ? WHERE id = ?')
+    db.transaction(() => list.forEach((id) => upd.run(value, id)))()
+    ids = list
+  } else {
+    db.prepare('UPDATE place_groups SET overrideName = ? WHERE id = ?').run(value, photo.placeGroupId)
+    ids = (db.prepare('SELECT id FROM photos WHERE placeGroupId = ?').all(photo.placeGroupId) as { id: string }[]).map((r) => r.id)
+  }
+
+  resolvePhotos(photo.placeGroupId)
+  const get = db.prepare('SELECT id, locationName, placeOverride FROM photos WHERE id = ?')
+  return {
+    updated: ids.map((id) => get.get(id) as { id: string; locationName: string | null; placeOverride: string | null }),
+    groupId: photo.placeGroupId,
+  }
+}

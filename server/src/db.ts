@@ -60,6 +60,12 @@ export const PORTFOLIO_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   portfolioPick: 'INTEGER',
 }
 
+// 地点组（services/places.ts）：所属组与单张手动地名。扫描不会改写 placeOverride
+export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  placeGroupId: 'INTEGER', // place_groups.id；无 GPS 为 NULL
+  placeOverride: 'TEXT', // 单张手动地名；NULL = 跟随组
+}
+
 // 简单的键值设置（值为字符串，JSON 由调用方序列化）
 export function getSetting(key: string): string | null {
   const row = getDB().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
@@ -108,6 +114,37 @@ export function prepareDB() {
     value TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS place_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lat REAL NOT NULL, lng REAL NOT NULL, -- 组内照片坐标均值（WGS-84）
+    anchorLat REAL NOT NULL, anchorLng REAL NOT NULL, -- 建组时第一张照片的坐标，判定入组距离用
+    startTime TEXT, endTime TEXT, -- 组内 dateTaken 最小/最大
+    countryCode TEXT, -- country-coder 的 ISO 码，如 CN / JP / HK
+    provider TEXT, -- 'amap' | 'google'（旧数据可能是 'osm'）
+    country TEXT, city TEXT, district TEXT, -- 区域名（中文）
+    candidates TEXT, -- JSON: PlaceCandidate[]
+    autoName TEXT, -- 自动挑选结果
+    autoSource TEXT, -- 自动挑选来源说明
+    overrideName TEXT, -- 整组手动地名
+    geocodedAt TEXT, geocodeError TEXT,
+    rulesVersion INTEGER, -- 挑选规则版本，规则变化后可只重算 autoName
+    farFetchedAt TEXT -- 远处知名景点最近一次按需获取的时间
+  );
+
+  -- 各 API 的调用计数（按 key 指纹、sku、周期），用于按账号限额
+  CREATE TABLE IF NOT EXISTS api_usage (
+    provider TEXT NOT NULL, account TEXT NOT NULL, keyFingerprint TEXT NOT NULL,
+    sku TEXT NOT NULL, period TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, updatedAt TEXT,
+    PRIMARY KEY (provider, account, keyFingerprint, sku, period)
+  );
+
+  -- 地理编码原始响应（每组每个 provider/kind 只留最新一份）
+  CREATE TABLE IF NOT EXISTS place_raw (
+    groupId INTEGER NOT NULL, provider TEXT NOT NULL, kind TEXT NOT NULL, -- provider: amap|mapbox|google；kind: near|far
+    fetchedAt TEXT NOT NULL, request TEXT, response TEXT, -- request：参数 JSON（不含 key）
+    PRIMARY KEY (groupId, provider, kind)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
   `)
@@ -116,9 +153,13 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...COLOR_COLUMNS, ...PORTFOLIO_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...COLOR_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
+  // 旧库的 place_groups 补列
+  const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
+  if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')
 }
 
 export type PhotoRow = {
@@ -169,5 +210,6 @@ export type PhotoRow = {
   palette?: string | null // JSON：[{ hex, weight }]
   accentColor?: string | null // 特征色 hex
   portfolioPick?: number | null // 1 手动加入 / -1 手动排除 / null 自动
+  placeGroupId?: number | null // 所属地点组
+  placeOverride?: string | null // 单张手动地名
 }
-

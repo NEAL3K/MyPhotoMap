@@ -36,3 +36,26 @@ npm run recompute-edit-detection
 cd server
 npm run backfill-colors
 ```
+
+## 地点命名（place_groups / locationName）
+
+把相邻拍摄的照片归成地点组，每组请求一次地理编码（国内用高德，其他地区用 Mapbox 取区域名 + Google Places Nearby 取景点），把结果写回 photos 的 country / city / locationName。需要 `server/.env` 里有 `AMAP_KEY`、`MAPBOX_TOKEN` 和 `GOOGLE_MAPS_KEYS`（格式 `账号标签:key,账号标签:key`，同账号可多个 key；可选 `AMAP_SECRET`）。手动改过的地名（单张 / 整组）永远不会被覆盖；新扫描的照片会自动分组并在后台补请求，通常不必手动运行：
+
+```
+cd server
+npm run backfill-places              # 分组 + 只请求尚未编码的组
+npm run backfill-places -- --force   # 所有组重新请求
+npm run backfill-places -- --overseas   # 只对海外组强制重新请求（旧 OSM 组改写为 Google），国内组不动
+npm run backfill-places -- --recompute   # 不发请求，只用已存候选按当前规则重算自动地名
+```
+
+远处 3 公里内的知名景点不在回填里请求，而是在查看器编辑区点“查找远处的知名景点”时按需获取（存在组上，只请求一次）。
+
+## 查看外部 API 用量与剩余额度
+
+每次高德 / Mapbox / Google 请求前都会计数（按账号限额，库里只存 key 指纹）。额度用完时不再发请求，回填会停止、后台自动重试也会停止。限额默认值可在 `.env` 里用 `GOOGLE_NEARBY_PRO_LIMIT`（月）、`AMAP_REGEO_DAILY_LIMIT` / `AMAP_AROUND_DAILY_LIMIT`（日）、`MAPBOX_GEOCODE_LIMIT`（月）覆盖：
+
+```
+cd server
+npm run api-usage
+```
