@@ -9,6 +9,8 @@ export interface SettingsItem {
 export interface SettingsCategory {
   id: CategoryId
   label: string
+  /** 侧栏分组小标题；相邻且同名的分类归在同一组下 */
+  group: string
   items: SettingsItem[]
 }
 
@@ -16,6 +18,7 @@ export const categories: SettingsCategory[] = [
   {
     id: 'appearance',
     label: '外观',
+    group: '偏好',
     items: [
       { title: '外观', keywords: ['日间', '夜间', '深色', '浅色', '主题', 'dark', 'light'] },
       { title: '动效', keywords: ['动画', '性能', '过渡', 'motion'] },
@@ -26,6 +29,7 @@ export const categories: SettingsCategory[] = [
   {
     id: 'library',
     label: '图库',
+    group: '数据与服务',
     items: [
       { title: '图库', keywords: ['扫描', '重置', '导入', '数据库'] },
       { title: '成片识别', keywords: ['成片', '文件夹', '修图', '作品'] },
@@ -34,6 +38,7 @@ export const categories: SettingsCategory[] = [
   {
     id: 'api',
     label: '接口与额度',
+    group: '数据与服务',
     items: [
       { title: '接口与额度', keywords: ['API', 'api', '密钥', 'key', '额度', '用量', '配额', '地名', 'google', '高德', 'mapbox', 'token', '签名', 'secret'] },
     ],

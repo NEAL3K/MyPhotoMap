@@ -27,6 +27,12 @@
   color: var(--ui-text-highlighted);
 }
 
+/* 分类页内的小节标题（如「额度」「API 密钥」），比行标题更粗更大 */
+.settings-dialog .row-label.sec-title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
 .settings-dialog .seg {
   display: inline-flex;
   flex-shrink: 0;
