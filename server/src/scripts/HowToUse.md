@@ -53,7 +53,7 @@ npm run backfill-places -- --recompute   # 不发请求，只用已存候选按�
 
 ## 查看外部 API 用量与剩余额度
 
-每次高德 / Mapbox / Google 请求前都会计数（按账号限额，库里只存 key 指纹）。额度用完时不再发请求，回填会停止、后台自动重试也会停止。限额默认值可在 `.env` 里用 `GOOGLE_NEARBY_PRO_LIMIT`（月）、`AMAP_REGEO_DAILY_LIMIT` / `AMAP_AROUND_DAILY_LIMIT`（日）、`MAPBOX_GEOCODE_LIMIT`（月）覆盖：
+每次高德 / Mapbox / Google 请求前都会计数（按账号限额，库里只存 key 指纹）。额度用完时不再发请求，回填会停止、后台自动重试也会停止。限额默认值可在 `.env` 里用 `GOOGLE_NEARBY_PRO_LIMIT`（月）、`AMAP_REGEO_DAILY_LIMIT` / `AMAP_AROUND_DAILY_LIMIT`（日）、`MAPBOX_GEOCODE_LIMIT`（月）覆盖。用量存放在 `data/api-usage.sqlite3`，重置数据库不会清掉它：
 
 ```
 cd server

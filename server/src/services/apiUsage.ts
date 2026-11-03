@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { getDB } from '../db'
+import { getUsageDB } from '../db'
 import { GOOGLE, AMAP, MAPBOX, API_LIMITS } from '../config'
 
 /**
@@ -50,7 +50,7 @@ export function reserveApiCall(provider: Provider, sku: string): { key: string; 
   const keys = configuredKeys(provider)
   if (!keys.length) throw new Error(`缺少 ${provider} 的 key`)
   const period = periodKey(def)
-  const db = getDB()
+  const db = getUsageDB()
   return db.transaction(() => {
     const sum = db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM api_usage WHERE provider=? AND account=? AND sku=? AND period=?')
     const used = db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM api_usage WHERE provider=? AND account=? AND keyFingerprint=? AND sku=? AND period=?')
@@ -81,7 +81,7 @@ export type ApiUsageRow = { provider: Provider; account: string; keyFingerprint:
 
 // 当前周期的用量（含用量为 0 的已配置 key）
 export function getApiUsage(): ApiUsageRow[] {
-  const db = getDB()
+  const db = getUsageDB()
   const get = db.prepare('SELECT count FROM api_usage WHERE provider=? AND account=? AND keyFingerprint=? AND sku=? AND period=?')
   const rows: ApiUsageRow[] = []
   for (const provider of ['google', 'amap', 'mapbox'] as Provider[]) {

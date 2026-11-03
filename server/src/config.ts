@@ -14,6 +14,7 @@ export const PATHS = {
   THUMBS_BASE_PATH: path.resolve(cwd, process.env.THUMBS_BASE_PATH || './data/thumbs'),
   PREVIEWS_BASE_PATH: path.resolve(cwd, process.env.PREVIEWS_BASE_PATH || './data/previews'),
   DB_PATH: path.resolve(cwd, './data/app.sqlite3'),
+  API_USAGE_DB_PATH: path.resolve(cwd, './data/api-usage.sqlite3'),
 }
 
 export const MAPBOX = {

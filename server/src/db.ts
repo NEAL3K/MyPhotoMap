@@ -22,6 +22,60 @@ export function closeDB() {
   }
 }
 
+// 外部 API 用量计数单独存放（data/api-usage.sqlite3），重置数据库不会清掉它
+let usageDb: Database.Database | null = null
+
+export function getUsageDB() {
+  if (!usageDb) {
+    fs.mkdirSync(path.dirname(PATHS.API_USAGE_DB_PATH), { recursive: true })
+    const u = new Database(PATHS.API_USAGE_DB_PATH)
+    u.pragma('journal_mode = WAL')
+    // 各 API 的调用计数（按 key 指纹、sku、周期），用于按账号限额
+    u.exec(`
+    CREATE TABLE IF NOT EXISTS api_usage (
+      provider TEXT NOT NULL, account TEXT NOT NULL, keyFingerprint TEXT NOT NULL,
+      sku TEXT NOT NULL, period TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, updatedAt TEXT,
+      PRIMARY KEY (provider, account, keyFingerprint, sku, period)
+    );
+    `)
+    migrateUsageFromMainDB(u)
+    usageDb = u
+  }
+  return usageDb
+}
+
+export function closeUsageDB() {
+  if (usageDb) {
+    usageDb.close()
+    usageDb = null
+  }
+}
+
+// 一次性迁移：用量库为空时，把旧主库 app.sqlite3 里的 api_usage 整体复制过来（主库旧表保留不动）
+function migrateUsageFromMainDB(u: Database.Database) {
+  try {
+    if ((u.prepare('SELECT COUNT(*) AS n FROM api_usage').get() as { n: number }).n > 0) return
+    if (!fs.existsSync(PATHS.DB_PATH)) return
+    const old = new Database(PATHS.DB_PATH, { readonly: true, fileMustExist: true })
+    try {
+      const has = old.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_usage'").get()
+      if (!has) return
+      const rows = old.prepare('SELECT provider, account, keyFingerprint, sku, period, count, updatedAt FROM api_usage').all() as Record<string, unknown>[]
+      if (!rows.length) return
+      const ins = u.prepare(
+        'INSERT OR IGNORE INTO api_usage (provider, account, keyFingerprint, sku, period, count, updatedAt) VALUES (@provider, @account, @keyFingerprint, @sku, @period, @count, @updatedAt)',
+      )
+      u.transaction(() => {
+        for (const r of rows) ins.run(r)
+      })()
+    } finally {
+      old.close()
+    }
+  } catch (e) {
+    console.warn('[api-usage] 从主库迁移用量失败，已跳过：', e)
+  }
+}
+
 // “照片被编辑过”的原始线索列（均可空），由 prepareDB 迁移补齐，不在 CREATE TABLE 里
 export const EDIT_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   software: 'TEXT',
@@ -129,13 +183,6 @@ export function prepareDB() {
     geocodedAt TEXT, geocodeError TEXT,
     rulesVersion INTEGER, -- 挑选规则版本，规则变化后可只重算 autoName
     farFetchedAt TEXT -- 远处知名景点最近一次按需获取的时间
-  );
-
-  -- 各 API 的调用计数（按 key 指纹、sku、周期），用于按账号限额
-  CREATE TABLE IF NOT EXISTS api_usage (
-    provider TEXT NOT NULL, account TEXT NOT NULL, keyFingerprint TEXT NOT NULL,
-    sku TEXT NOT NULL, period TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, updatedAt TEXT,
-    PRIMARY KEY (provider, account, keyFingerprint, sku, period)
   );
 
   -- 地理编码原始响应（每组每个 provider/kind 只留最新一份）
