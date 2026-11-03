@@ -2,7 +2,6 @@
   <div class="row">
     <div class="row-text">
       <span class="row-label">图库</span>
-      <p class="desc">导入新照片，或清空数据库重新开始</p>
     </div>
     <div class="btn-group">
       <button type="button" class="act-btn" @click="showScanModal = true">扫描</button>
@@ -10,11 +9,10 @@
     </div>
   </div>
   <div class="row row-block">
-    <span class="row-label">成片识别</span>
-    <p class="desc">文件夹名命中时，其中的照片视为成片</p>
+    <span class="row-label">成片识别</span><HelpTip :text="['文件夹名命中时，其中的照片视为成片', '放在这些文件夹里的照片会被识别为修过的作品']" />
     <input v-model="foldersText" class="text-input" type="text" placeholder="如 outputs、exports" spellcheck="false"
       aria-label="成片识别" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
-    <p class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus || '放在这些文件夹里的照片会被识别为修过的作品' }}</p>
+    <p v-if="foldersStatus" class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus }}</p>
   </div>
 
   <!-- 扫描 / 重置模态框（内部已 Teleport 到 body） -->
@@ -25,6 +23,7 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { usePhotosStore } from '../../../stores/photos'
+import HelpTip from '../HelpTip.vue'
 import ScanModal from '../../ScanModal.vue'
 import ResetModal from '../../ResetModal.vue'
 

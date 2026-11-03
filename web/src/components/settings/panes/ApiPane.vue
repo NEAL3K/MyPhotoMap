@@ -1,7 +1,7 @@
 <template>
   <section class="usage">
     <div class="usage-head">
-      <span class="row-label">额度</span>
+      <span class="row-label">额度<HelpTip :text="['额度由本地计数，按账号统计，每个计费项有自己的周期和时区。', '本地计数是软限制，不等于服务商控制台的实际用量。']" /></span>
       <button type="button" class="act-btn" :disabled="loading" @click="load">刷新</button>
     </div>
 
@@ -29,9 +29,8 @@
   </section>
   <section class="keys">
     <div class="usage-head">
-      <span class="row-label">API 密钥</span>
+      <span class="row-label">API 密钥<HelpTip text="密钥只保存在本机，保存后不会再显示完整内容。界面保存的密钥优先于 .env；清除后回退到 .env。" /></span>
     </div>
-    <p class="desc">密钥只保存在本机，保存后不会再显示完整内容。界面保存的密钥优先于 .env；清除后回退到 .env。</p>
     <p v-if="keysError" class="desc is-error">
       密钥状态加载失败，<a href="#" class="retry" @click.prevent="loadKeys">点击重试</a>
     </p>
@@ -67,6 +66,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import HelpTip from '../HelpTip.vue'
 
 interface UsageItem {
   provider: 'google' | 'amap' | 'mapbox'
