@@ -10,6 +10,7 @@ import { localImagesRouter } from './routes/local-images'
 import { resetRouter } from './routes/reset'
 import { configRouter } from './routes/config'
 import { placesRouter } from './routes/places'
+import { librariesRouter } from './routes/libraries'
 import { initWebSocketServer } from './services/websocket'
 
 prepareDB()
@@ -23,6 +24,7 @@ app.use('/api/scan', scanRouter)
 app.use('/api/reset', resetRouter)
 app.use('/api/config', configRouter)
 app.use('/api/places', placesRouter)
+app.use('/api/libraries', librariesRouter)
 
 // Image routes
 app.use('/', imagesRouter)
