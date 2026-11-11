@@ -1,7 +1,7 @@
 <template>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">外观</span>
+      <span class="row-label">日夜模式</span>
     </div>
     <div class="seg" role="radiogroup" aria-label="日夜模式">
       <button v-for="opt in modeOptions" :key="opt.value" type="button" class="seg-btn" role="radio"

@@ -114,7 +114,7 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: var(--ui-bg);
   color: var(--ui-text);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(10px);

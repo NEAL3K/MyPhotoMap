@@ -154,19 +154,19 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 /* 版式参照 Claude Code 的设置页：顶部一条标题栏，下面左侧分类、右侧内容。
    「顶栏 + 侧栏」比右侧内容略深一档，对比度保持很小：
-   - 日间：半透明毛玻璃（86%），透出后面米黄色的页面，这就是日间米黄色的来源，不要把透明度调高；
-     顶栏和侧栏在上面叠一层淡淡的 --ui-bg-accented 色调，右侧内容不叠；
+   - 日间：不透明，顶栏侧栏是米黄，右侧内容是更浅的暖白；
    - 夜间：不透明，顶栏侧栏是淡黑，右侧内容是中性深灰。
+   --sd-base 是顶栏侧栏的底色，--sd-content 是右侧内容的底色。
    顶栏和侧栏里的文字、线条、悬停色统一用 --sd-chrome-* 变量，日夜各定义一套 */
 .sd-container {
-  --sd-base: rgb(from var(--ui-bg) r g b / 0.86);
-  --sd-chrome-tint: rgb(from var(--ui-bg-accented) r g b / 0.4);
-  --sd-chrome-line: var(--ui-border);
+  --sd-base: #f1eee6;
+  --sd-chrome-tint: transparent;
+  --sd-chrome-line: #e2ddd1;
   --sd-chrome-text: var(--ui-text-muted);
   --sd-chrome-strong: var(--ui-text-highlighted);
-  --sd-chrome-hover: var(--ui-bg-accented);
-  --sd-chrome-field: var(--ui-bg);
-  --sd-content: transparent;
+  --sd-chrome-hover: #e4dfd3;
+  --sd-chrome-field: #faf8f3;
+  --sd-content: #faf8f3;
 
   display: flex;
   flex-direction: column;
@@ -174,11 +174,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   height: min(720px, 92vh);
   overflow: hidden;
   border-radius: 16px;
-  border: 1px solid var(--ui-border-accented);
+  border: 1px solid #d6d0c3;
   background: var(--sd-base);
   color: var(--ui-text);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
 }
 
@@ -194,7 +192,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   border-color: var(--sd-chrome-line);
 }
 
-/* 夜间主题的 --ui-* 是偏蓝的深蓝灰，右侧内容区在这里换成中性灰，里面的控件才不带蓝调 */
+/* 主题自带的 --ui-* 是偏冷的灰（日间）和偏蓝的深蓝灰（夜间），右侧内容区在这里重定义：
+   日间换成暖灰，夜间换成中性灰，里面的控件才和面板底色同一色调 */
+.sd-main {
+  --ui-bg: #faf8f3;
+  --ui-bg-accented: #ebe7dd;
+  --ui-border: #e6e1d6;
+  --ui-border-accented: #d6d0c3;
+}
+
 :global(html.dark .sd-main) {
   --ui-bg: #1f1f22;
   --ui-bg-accented: #2c2c30;
@@ -215,8 +221,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 .sd-top-title {
   margin: 0;
   font-family: var(--font-kaiti);
-  font-size: 17px;
-  font-weight: 700;
+  font-size: var(--sd-fs-section);
+  font-weight: 400;
   color: var(--sd-chrome-strong);
 }
 
@@ -237,6 +243,12 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 .sd-close:hover {
   background: var(--sd-chrome-hover);
   color: var(--sd-chrome-strong);
+}
+
+.sd-close:focus-visible,
+.sd-nav-btn:focus-visible {
+  outline: 2px solid var(--sd-chrome-text);
+  outline-offset: 1px;
 }
 
 .sd-layout {
@@ -262,9 +274,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 9px;
+  box-sizing: border-box;
+  height: var(--sd-ctl-h);
+  padding: 0 9px;
   border: 1px solid var(--sd-chrome-line);
-  border-radius: 8px;
+  border-radius: var(--sd-r-ctl);
   background: var(--sd-chrome-field);
   color: var(--sd-chrome-text);
 }
@@ -280,7 +294,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   outline: none;
   background: transparent;
   color: var(--sd-chrome-strong);
-  font-size: 14px;
+  font-size: var(--sd-fs-body);
 }
 
 .sd-search input::placeholder {
@@ -295,9 +309,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 .sd-group {
   margin: 14px 10px 4px;
-  font-size: 12.5px;
+  font-size: var(--sd-fs-cap);
   color: var(--sd-chrome-text);
-  opacity: 0.75;
 }
 
 .sd-group:first-child {
@@ -314,7 +327,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   background: transparent;
   color: var(--sd-chrome-text);
   font-family: var(--font-kaiti);
-  font-size: 16px;
+  font-size: var(--sd-fs-name);
   text-align: left;
   cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease;
@@ -331,7 +344,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 .sd-empty {
   margin: 8px 6px;
-  font-size: 12.5px;
+  font-size: var(--sd-fs-cap);
   color: var(--sd-chrome-text);
 }
 
@@ -352,8 +365,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 .sd-title {
   margin: 0 0 4px;
   font-family: var(--font-kaiti);
-  font-size: 22px;
-  font-weight: 700;
+  font-size: var(--sd-fs-title);
+  font-weight: 400;
   color: var(--ui-text-highlighted);
 }
 
@@ -410,7 +423,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   }
 }
 
-/* 低动效：无动画、关闭毛玻璃（日间改用不透明底色；夜间本来就不透明） */
+/* 低动效：无动画 */
 :global(html[data-motion='low'] .sd-fade-enter-active),
 :global(html[data-motion='low'] .sd-fade-leave-active),
 :global(html[data-motion='low'] .sd-fade-enter-active .sd-container),
@@ -418,11 +431,5 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 :global(html[data-motion='low'] .sd-nav-btn),
 :global(html[data-motion='low'] .sd-close) {
   transition: none;
-}
-
-:global(html[data-motion='low']:not(.dark) .sd-container) {
-  --sd-base: var(--ui-bg);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 </style>

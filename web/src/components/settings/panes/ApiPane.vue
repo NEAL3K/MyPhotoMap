@@ -13,11 +13,11 @@
 
     <template v-else>
       <div v-for="g in groups" :key="g.provider" class="usage-group">
-        <div class="usage-provider">{{ g.title }}</div>
+        <div class="usage-provider"><span class="provider-name">{{ g.name }}</span><HelpTip :text="g.hint" /></div>
         <div v-for="r in g.rows" :key="r.id" class="usage-row">
           <div class="usage-line">
             <span class="usage-name">{{ r.label }}</span>
-            <span class="usage-num">{{ r.count }} / {{ r.limit }}</span>
+            <span class="usage-num" :class="r.level">{{ fmt(r.count) }} / {{ fmt(r.limit) }}</span>
           </div>
           <div class="bar" role="progressbar" :aria-valuenow="r.count" :aria-valuemax="r.limit" :aria-label="r.label">
             <div class="bar-fill" :class="r.level" :style="{ width: r.pct + '%' }"></div>
@@ -35,13 +35,18 @@
       密钥状态加载失败，<a href="#" class="retry" @click.prevent="loadKeys">点击重试</a>
     </p>
     <div v-for="p in keyProviders" :key="p.provider" class="usage-group">
-      <div class="usage-provider">{{ p.title }}</div>
-      <p class="desc">{{ statusText(p) }}</p>
+      <div class="usage-provider key-head">
+        <span class="key-dot" :class="{ on: p.source !== 'none' }" aria-hidden="true"></span>
+        <span class="provider-name">{{ p.name }}</span><HelpTip :text="p.hint" />
+        <span class="key-tags">
+          <span v-for="t in keyTags(p)" :key="t" class="key-tag">{{ t }}</span>
+        </span>
+      </div>
 
       <div v-if="p.provider === 'google'">
         <div v-for="a in p.accounts" :key="a.account" class="key-line">
           <span class="usage-name">{{ a.account }} · ••••{{ a.tail }}</span>
-          <button v-if="p.source === 'ui'" type="button" class="act-btn danger" @click="askDelete(`google/${a.account}`, () => del(`google/${encodeURIComponent(a.account)}`, 'google'))">
+          <button v-if="p.source === 'ui'" type="button" class="act-btn" :class="confirming === `google/${a.account}` ? 'danger' : 'quiet'" @click="askDelete(`google/${a.account}`, () => del(`google/${encodeURIComponent(a.account)}`, 'google'))">
             {{ confirming === `google/${a.account}` ? '确认删除' : '删除' }}
           </button>
         </div>
@@ -56,7 +61,7 @@
       <p v-if="msgs[p.provider]" class="desc" :class="{ 'is-error': msgs[p.provider].err }">{{ msgs[p.provider].text }}</p>
 
       <div v-if="p.source === 'ui'" class="key-clear">
-        <button type="button" class="act-btn danger" @click="askDelete(p.provider, () => del(p.provider, p.provider))">
+        <button type="button" class="act-btn" :class="confirming === p.provider ? 'danger' : 'quiet'" @click="askDelete(p.provider, () => del(p.provider, p.provider))">
           {{ confirming === p.provider ? '确认清除' : '清除界面设置' }}
         </button>
       </div>
@@ -79,11 +84,13 @@ interface UsageItem {
   resetsAt?: string
 }
 
-const PROVIDERS: Record<string, string> = {
-  google: 'Google Places（海外景点）',
-  amap: '高德地图（国内地名/景点）',
-  mapbox: 'Mapbox（海外区域名）',
+const PROVIDERS: Record<string, { name: string; hint: string }> = {
+  google: { name: 'Google Places', hint: '海外景点' },
+  amap: { name: '高德地图', hint: '国内地名与景点' },
+  mapbox: { name: 'Mapbox', hint: '海外区域名' },
 }
+
+const fmt = (n: number) => n.toLocaleString('en-US')
 const SKUS: Record<string, string> = {
   nearby_pro: '附近景点搜索',
   regeo: '逆地理编码',
@@ -126,7 +133,7 @@ const groups = computed(() => {
     else merged.set(id, { ...it, n: 0 })
   }
   const multiAccount = (p: string) => new Set([...merged.values()].filter((m) => m.provider === p).map((m) => m.account)).size > 1
-  const out: { provider: string; title: string; rows: any[] }[] = []
+  const out: { provider: string; name: string; hint: string; rows: any[] }[] = []
   for (const provider of Object.keys(PROVIDERS)) {
     const rows = [...merged.entries()]
       .filter(([, m]) => m.provider === provider)
@@ -145,7 +152,7 @@ const groups = computed(() => {
           note: reset ? `${period} · ${reset}` : period,
         }
       })
-    if (rows.length) out.push({ provider, title: PROVIDERS[provider], rows })
+    if (rows.length) out.push({ provider, ...PROVIDERS[provider], rows })
   }
   return out
 })
@@ -169,14 +176,15 @@ const forms = reactive<Record<KeyProv, { account: string; key: string; secret: s
 })
 const msgs = reactive<Record<string, { text: string; err: boolean }>>({})
 
-const keyProviders = computed(() => keyStatus.value.map((k) => ({ ...k, title: PROVIDERS[k.provider] })))
+const keyProviders = computed(() => keyStatus.value.map((k) => ({ ...k, ...PROVIDERS[k.provider] })))
 
-function statusText(p: KeyStatus): string {
-  if (p.source === 'none') return '未配置'
-  const src = p.source === 'env' ? '来自 .env' : '来自界面'
-  const what = p.provider === 'google' ? `${p.accounts.length} 个账号` : `••••${p.accounts[0]?.tail ?? ''}`
-  const sec = p.provider === 'amap' && p.hasSecret ? ' · 含签名密钥' : ''
-  return `已配置 · ${what}${sec} · ${src}`
+// 密钥状态标签：未配置 / 账号数或尾号 / 签名密钥 / 来源
+function keyTags(p: KeyStatus): string[] {
+  if (p.source === 'none') return ['未配置']
+  const tags = [p.provider === 'google' ? `${p.accounts.length} 个账号` : `••••${p.accounts[0]?.tail ?? ''}`]
+  if (p.provider === 'amap' && p.hasSecret) tags.push('含签名密钥')
+  tags.push(p.source === 'env' ? '来自 .env' : '来自界面')
+  return tags
 }
 
 async function loadKeys() {
@@ -269,19 +277,27 @@ onMounted(() => {
   text-decoration: underline;
 }
 
+.settings-dialog .usage-group {
+  margin-top: 10px;
+  padding: 14px 16px;
+  border-radius: var(--sd-r-card);
+  background: rgb(from var(--ui-bg-accented) r g b / 0.5);
+}
+
 .settings-dialog .usage-provider {
-  margin: 12px 0 4px;
-  font-size: 13px;
-  color: var(--ui-text-muted);
+  display: flex;
+  align-items: center;
+  margin-bottom: 14px;
 }
 
-.settings-dialog .usage-row {
-  padding: 8px 0;
-  border-bottom: 1px solid var(--ui-border);
+.settings-dialog .provider-name {
+  font-family: var(--font-kaiti);
+  font-size: var(--sd-fs-name);
+  color: var(--ui-text-highlighted);
 }
 
-.settings-dialog .usage-row:last-child {
-  border-bottom: 0;
+.settings-dialog .usage-row + .usage-row {
+  margin-top: 14px;
 }
 
 .settings-dialog .usage-line {
@@ -293,32 +309,40 @@ onMounted(() => {
 }
 
 .settings-dialog .usage-name {
-  font-size: 14px;
+  font-size: var(--sd-fs-body);
   color: var(--ui-text-highlighted);
 }
 
 .settings-dialog .usage-num {
-  font-size: 13px;
+  font-size: var(--sd-fs-body);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-muted);
 }
 
+.settings-dialog .usage-num.is-warn {
+  color: var(--sd-warn);
+}
+
+.settings-dialog .usage-num.is-full {
+  color: var(--ui-error, #e5484d);
+}
+
 .settings-dialog .bar {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--ui-bg-accented);
+  height: 6px;
+  border-radius: 3px;
+  background: var(--ui-border-accented);
   overflow: hidden;
 }
 
 .settings-dialog .bar-fill {
   height: 100%;
-  border-radius: 2px;
-  background: var(--ui-text-muted);
+  border-radius: 3px;
+  background: var(--sd-ok);
   transition: width 0.3s ease;
 }
 
 .settings-dialog .bar-fill.is-warn {
-  background: #f5a524;
+  background: var(--sd-warn);
 }
 
 .settings-dialog .bar-fill.is-full {
@@ -328,6 +352,48 @@ onMounted(() => {
 .settings-dialog .keys {
   margin-top: 20px;
   border-top: 1px solid var(--ui-border);
+}
+
+.settings-dialog .key-head {
+  gap: 0;
+}
+
+.settings-dialog .key-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--ui-border-accented);
+}
+
+.settings-dialog .key-dot.on {
+  background: var(--sd-ok);
+}
+
+.settings-dialog .key-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+  padding-left: 12px;
+}
+
+.settings-dialog .key-tag {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--ui-bg);
+  color: var(--ui-text-muted);
+  font-size: var(--sd-fs-cap);
+}
+
+/* 卡片内输入框用 --ui-bg，与卡片底色区分 */
+.settings-dialog .usage-group .text-input {
+  background: var(--ui-bg);
+}
+
+.settings-dialog .act-btn.quiet:hover {
+  background: var(--ui-bg);
 }
 
 .settings-dialog .key-line {
