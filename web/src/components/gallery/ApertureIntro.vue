@@ -12,6 +12,7 @@ import { gsap } from 'gsap'
 import { CustomEase } from 'gsap/CustomEase'
 import { useMotion } from '../../composables/motion'
 import { useColorMode } from '../../composables/colorMode'
+import { thumbsSettled } from '../../composables/irisTransition'
 
 gsap.registerPlugin(CustomEase)
 
@@ -48,6 +49,10 @@ const CLOSE_EASE = 'power1.in'
 const NO_PAUSE_TAIL_AT = 0.45
 // 前几帧只记录时间不推进，让页面首帧的布局与绘制在光圈闭合时完成，避免张开时卡顿
 const WARMUP_FRAMES = 2
+// 闭合停留结束后，为等首屏缩略图就绪最多再保持闭合的时间（秒），超时照常张开
+const THUMB_WAIT_MAX = 0.5
+// 最近这么多毫秒内没有新的缩略图就绪，才认为首屏已稳定
+const THUMB_QUIET_MS = 120
 
 // 光圈收到最小时仍留下的小孔半径（viewBox 单位，1 单位 = 屏幕长边的 1/1000）；真实镜头最小光圈也不会完全闭死
 const MIN_HOLE_R = 25
@@ -139,6 +144,9 @@ let lastDim = -1
 let tl: gsap.core.Timeline | null = null
 let unmounted = false
 let rafId = 0
+// 是否已放行张开（闭合停留结束后等缩略图稳定或超时）；waitStart 为开始等待的时刻
+let released = false
+let waitStart = 0
 
 // ===== 画布绘制 =====
 // 叶片在 0–72° 转动中可能进入可见圆 r=548 的部分都在此范围内（叶片局部坐标，viewBox 单位）
@@ -335,6 +343,18 @@ function runLoop(warmup: number, onDone: () => void) {
     if (unmounted || !tl) return
     if (last && frames >= warmup) {
       const dt = Math.min((now - last) / 1000, MAX_STEP)
+      // 闭合停留结束时，若首屏缩略图还没稳定则继续保持闭合（画面静止，无需重画），最多等 THUMB_WAIT_MAX 秒
+      if (!released && tl.time() + dt >= HOLD_CLOSED) {
+        if (!waitStart) waitStart = now
+        if (thumbsSettled(now, THUMB_QUIET_MS) || now - waitStart >= THUMB_WAIT_MAX * 1000) {
+          released = true
+        } else {
+          frames++
+          last = now
+          rafId = requestAnimationFrame(loop)
+          return
+        }
+      }
       tl.time(tl.time() + dt)
       draw(iris.theta)
       updateDim(iris.theta)
@@ -369,6 +389,8 @@ onBeforeUnmount(() => {
   layer = null
   lctx = null
   lastDim = -1
+  released = false
+  waitStart = 0
 })
 </script>
 
