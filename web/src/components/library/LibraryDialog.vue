@@ -124,10 +124,14 @@
                       <span class="lib-stat-num">{{ formatSize(cur.totalSize) }}</span>
                     </div>
                     <div class="lib-stat">
+                      <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
+                        :replay-key="selKey" />
                       <span class="lib-stat-label">带 GPS</span>
                       <span class="lib-stat-num">{{ gpsPercent(cur) }}%</span>
                     </div>
                     <div class="lib-stat">
+                      <WaterStat tone="amber" :ratio="cur.photoCount ? cur.editedCount / cur.photoCount : 0"
+                        :replay-key="selKey" />
                       <span class="lib-stat-label">成片</span>
                       <span class="lib-stat-num">{{ cur.editedCount }}</span>
                     </div>
@@ -241,6 +245,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ScanModal from '../ScanModal.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
+import WaterStat from './WaterStat.vue'
 import { usePhotosStore } from '../../stores/photos'
 import { runScan, type RunScanResult } from './runScan'
 import '../settings/settings.css'
@@ -439,7 +444,13 @@ function spanText(l: LibraryInfo) {
   return a === b ? a : `${a} 至 ${b}`
 }
 
-const gpsPercent = (l: LibraryInfo) => (l.photoCount ? Math.round((l.gpsCount / l.photoCount) * 100) : 0)
+// 保留一位小数并向下取：只有全部带 GPS 才显示 100%，有但不足 0.1% 时显示 <0.1；末尾的 .0 去掉
+function gpsPercent(l: LibraryInfo) {
+  if (!l.photoCount || !l.gpsCount) return '0'
+  // 先乘后除，避免 0.29 * 1000 = 289.99… 这类浮点误差被向下取成少 0.1
+  const v = Math.floor((l.gpsCount * 1000) / l.photoCount) / 10
+  return v === 0 ? '<0.1' : String(v)
+}
 
 function updateDisabled(l: LibraryInfo) {
   return running.value || selecting.value || !updatable(l)
@@ -1209,6 +1220,9 @@ onBeforeUnmount(() => {
 }
 
 .lib-stat {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1217,12 +1231,17 @@ onBeforeUnmount(() => {
   background: var(--ui-bg-accented);
 }
 
+/* 文字压在水位底纹之上 */
 .lib-stat-label {
+  position: relative;
+  z-index: 1;
   font-size: var(--sd-fs-cap);
   color: var(--ui-text-muted);
 }
 
 .lib-stat-num {
+  position: relative;
+  z-index: 1;
   font-size: var(--sd-fs-section);
   color: var(--ui-text-highlighted);
 }
