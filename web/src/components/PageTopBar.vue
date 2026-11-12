@@ -1,19 +1,31 @@
 <template>
-  <header class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': modelMapTheme === 'day' }">
+  <RulerNav v-if="navStyle === 'ruler'" :day="modelMapTheme === 'day'">
+    <template #tools>
+      <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
+        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+        <span class="lang-separator">/</span>
+        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+      </button>
+    </template>
+  </RulerNav>
+  <FilmStripNav v-else-if="navStyle === 'film'" :day="modelMapTheme === 'day'">
+    <template #tools>
+      <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
+        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+        <span class="lang-separator">/</span>
+        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+      </button>
+    </template>
+  </FilmStripNav>
+  <header v-else class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': modelMapTheme === 'day' }">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
-      <RouterLink to="/home2">首页</RouterLink>
       <RouterLink to="/gallery">画廊</RouterLink>
+      <RouterLink to="/portfolio">作品集</RouterLink>
       <RouterLink to="/map">足迹</RouterLink>
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
-      <button class="btn btn-scan" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showScanModal = true">
-        扫描
-      </button>
-      <button class="btn btn-reset" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="showResetModal = true">
-        重置
-      </button>
       <button v-if="showLang" class="btn lang-btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="toggleLang">
         <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
@@ -21,19 +33,16 @@
       </button>
     </div>
   </header>
-
-  <!-- 扫描模态框 -->
-  <ScanModal v-model:show="showScanModal" @scan-complete="handleScanComplete" />
-
-  <!-- 重置模态框 -->
-  <ResetModal v-model:show="showResetModal" />
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
-import ScanModal from './ScanModal.vue'
-import ResetModal from './ResetModal.vue'
+import FilmStripNav from './nav/FilmStripNav.vue'
+import RulerNav from './nav/RulerNav.vue'
+import { useNavStyle } from '../composables/navStyle'
+
+const { navStyle } = useNavStyle()
 
 type MapTheme = 'day' | 'night'
 type Lang = 'zh' | 'en'
@@ -45,7 +54,6 @@ const props = withDefaults(
   { showLang: true, variant: 'overlay' },
 )
 const emit = defineEmits<{
-  (e: 'scan-complete'): void
   (e: 'update:mapTheme', v: MapTheme): void
   (e: 'update:lang', v: Lang): void
 }>()
@@ -53,16 +61,8 @@ const emit = defineEmits<{
 const modelMapTheme = computed({ get: () => props.mapTheme, set: v => emit('update:mapTheme', v) })
 const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang', v) })
 
-const showScanModal = ref(false)
-const showResetModal = ref(false)
-
 const toggleLang = () => {
   modelLang.value = modelLang.value === 'zh' ? 'en' : 'zh'
-}
-
-const handleScanComplete = () => {
-  console.log('扫描完成')
-  emit('scan-complete')
 }
 
 </script>
@@ -211,8 +211,8 @@ const handleScanComplete = () => {
 }
 
 /* 为导航链接设置错列延迟 */
-.nav :deep(a:nth-child(1)) { animation-delay: var(--animation-delay-start); }    /* 首页 */
-.nav :deep(a:nth-child(2)) { animation-delay: calc(var(--animation-delay-start) + 0.1s); }    /* 画廊 */
+.nav :deep(a:nth-child(1)) { animation-delay: var(--animation-delay-start); }    /* 画廊 */
+.nav :deep(a:nth-child(2)) { animation-delay: calc(var(--animation-delay-start) + 0.1s); }    /* 作品集 */
 .nav :deep(a:nth-child(3)) { animation-delay: calc(var(--animation-delay-start) + 0.15s); }  /* 足迹 */
 .nav :deep(a:nth-child(4)) { animation-delay: calc(var(--animation-delay-start) + 0.2s); }  /* 星图 */
 
@@ -288,44 +288,13 @@ const handleScanComplete = () => {
   animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) backwards;
 }
 
-/* 错列效果 - 主题按钮、扫描按钮、重置按钮和语言按钮依次延迟 */
+/* 错列效果 - 主题按钮和语言按钮依次延迟 */
 .btn {
   animation-delay: calc(var(--animation-delay-start) + 0.2s);
 }
 
-.btn-scan {
-  animation-delay: calc(var(--animation-delay-start) + 0.25s);
-}
-
-.btn-reset {
-  animation-delay: calc(var(--animation-delay-start) + 0.3s);
-}
-
 .lang-btn {
   animation-delay: calc(var(--animation-delay-start) + 0.35s);
-}
-
-/* 重置按钮的危险样式 */
-.btn.btn-reset {
-  background: rgba(239, 68, 68, 0.8);
-  border-color: rgba(239, 68, 68, 1);
-  color: white;
-}
-
-.btn.btn-reset:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 1);
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.6);
-}
-
-.btn.btn-reset.btn--day {
-  background: rgba(239, 68, 68, 0.9);
-  border-color: rgba(239, 68, 68, 1);
-  color: white;
-}
-
-.btn.btn-reset.btn--day:hover:not(:disabled) {
-  background: rgb(239, 68, 68);
-  box-shadow: 0 0 12px rgba(255, 72, 72, 0.9);
 }
 
 /* --- hover时弹出动画 --- */
@@ -349,6 +318,22 @@ const handleScanComplete = () => {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* 胶片条模式下的小号语言按钮（深色，与胶片底一致） */
+.lang-btn--film {
+  font-size: 14px;
+  padding: 3px 8px;
+  /* 颜色取自胶片条的变量，随日夜配色切换 */
+  color: var(--film-text-active);
+  background: var(--film-frame);
+  border-color: var(--film-accent);
+  animation: none;
+}
+
+.lang-btn--film:hover:not(:disabled) {
+  background: var(--film-active-fill);
+  box-shadow: none;
 }
 
 .lang-separator {

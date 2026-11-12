@@ -1,0 +1,589 @@
+<template>
+  <div class="portfolio-page" :class="{ 'is-anim': !isLow, 'is-ready': ready }">
+    <PageTopBar title="" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
+
+    <main class="hero">
+      <!-- 空状态 -->
+      <div v-if="!work" class="empty">
+        <template v-if="error">
+          <p class="empty-title">读取失败</p>
+          <p class="empty-sub is-error">{{ error }}</p>
+        </template>
+        <template v-else-if="loading">
+          <p class="empty-sub">读取中…</p>
+        </template>
+        <template v-else>
+          <p class="empty-title">作品集还是空的</p>
+          <p class="empty-sub">
+            修过的照片会被自动识别，也可以在画廊的查看器里手动加入；把成片放进设置中的“成片文件夹”也会被识别。
+          </p>
+        </template>
+      </div>
+
+      <template v-else>
+        <!-- 照片：缩略图立即显示并垫底，原图加载完成后淡入覆盖；照片区本身与展签位置固定 -->
+        <div class="photo-box" title="下一幅（→）" @click="go(1)">
+          <div class="frame">
+            <img v-if="work.photo.thumbnailUrl" class="img thumb-img" :src="work.photo.thumbnailUrl" alt=""
+              decoding="async" draggable="false" @load="firstPaint = true" />
+            <img v-if="work.photo.originalUrl && !originalFailed" :key="work.photo.id" class="img original-img"
+              :class="{ loaded: originalLoaded }" :src="work.photo.originalUrl" :alt="work.title"
+              decoding="async" draggable="false" @load="onOriginalLoad" @error="originalFailed = true" />
+          </div>
+        </div>
+
+        <!-- 展签 -->
+        <aside class="label">
+          <!-- 只做淡入：旧展签立即移除，新展签马上开始，尽量赶在原图显示前播完 -->
+          <Transition name="lbl">
+            <div v-if="work" :key="work.photo.id" class="label-text">
+              <p class="catno">{{ work.catNo }}</p>
+              <h2 class="work-title">{{ work.title }}</h2>
+              <p v-if="work.meta" class="work-meta">{{ work.meta }}</p>
+
+              <template v-if="work.params.length">
+                <hr class="rule" />
+                <p v-for="(line, i) in work.params" :key="i" class="param">{{ line }}</p>
+              </template>
+
+              <div v-if="work.palette.length" class="palette" aria-hidden="true">
+                <span v-for="(c, i) in work.palette" :key="i" :style="{ flex: c.weight, background: c.hex }"></span>
+              </div>
+            </div>
+          </Transition>
+
+          <div class="label-foot">
+            <div class="nav-row">
+              <span class="counter">{{ pad(index + 1, 2) }} / {{ pad(works.length, 2) }}</span>
+              <button class="text-btn" :disabled="works.length < 2" @click="go(-1)">← 上一幅</button>
+              <button class="text-btn" :disabled="works.length < 2" @click="go(1)">下一幅 →</button>
+            </div>
+            <button class="text-btn quiet" @click="removeCurrent">移出作品集</button>
+            <p class="readout">{{ readout }}</p>
+          </div>
+        </aside>
+      </template>
+    </main>
+
+    <!-- 底部胶片进度条：点击画格跳转 -->
+    <FilmReel v-if="works.length" :items="reelItems" :index="index" @select="index = $event" />
+
+    <!-- 占位：之后放“光的年轮” -->
+    <section class="ribbon">
+      <p class="ribbon-title">光的年轮 · 建设中</p>
+    </section>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import PageTopBar from '../components/PageTopBar.vue'
+import FilmReel from '../components/portfolio/FilmReel.vue'
+import { useColorMode } from '../composables/colorMode'
+import { useMotion } from '../composables/motion'
+import { usePhotosStore, type Photo } from '../stores/photos'
+import { inPortfolio } from '../utils/portfolio'
+
+const { value: currentMode } = useColorMode()
+const { isLow } = useMotion()
+const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ? 'night' : 'day'))
+const lang = ref<'zh' | 'en'>('zh')
+
+const store = usePhotosStore()
+const days = ref<{ date: string }[]>([])
+const daysError = ref('')
+const daysLoading = ref(false)
+
+const loading = computed(() => store.loading || daysLoading.value)
+const error = computed(() => store.error || daysError.value)
+
+const pad = (n: number, len: number) => String(n).padStart(len, '0')
+
+// 有拍摄时区（如 "+08:00"）时按照片当地时间取日期，否则按本机时区
+function formatDate(d?: string, offset?: string) {
+  if (!d) return ''
+  const date = new Date(d)
+  if (isNaN(date.getTime())) return ''
+  const m = offset?.match(/^([+-])(\d{2}):?(\d{2})$/)
+  if (m) {
+    const minutes = (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
+    const t = new Date(date.getTime() + minutes * 60_000)
+    return `${t.getUTCFullYear()}.${pad(t.getUTCMonth() + 1, 2)}.${pad(t.getUTCDate(), 2)}`
+  }
+  return `${date.getFullYear()}.${pad(date.getMonth() + 1, 2)}.${pad(date.getDate(), 2)}`
+}
+
+function formatShutter(v?: number | string) {
+  if (v == null || v === '') return ''
+  if (typeof v === 'string') return `${v}s`
+  return v >= 1 ? `${v}s` : `1/${Math.round(1 / v)}s`
+}
+
+// 把一张照片整理成展签所需的文字
+function describe(photo: Photo, catNo: string) {
+  const exif = photo.exif
+  const title = photo.locationName || photo.city || '无题'
+  const place = photo.city && photo.city !== title ? photo.city : null
+  const date = formatDate(photo.dateTaken, exif?.OffsetTimeOriginal || exif?.OffsetTime)
+  const meta = [place, date].filter(Boolean).join(' · ')
+
+  // 拍摄参数：缺失的字段直接跳过
+  const params: string[] = []
+  if (exif) {
+    const focal = parseFloat(String(exif.FocalLength ?? ''))
+    const line1 = [
+      Number.isFinite(focal) ? `${Math.round(focal)}mm` : '',
+      exif.FNumber ? `f/${exif.FNumber}` : '',
+      formatShutter(exif.ExposureTime),
+      exif.ISO ? `ISO ${exif.ISO}` : '',
+    ].filter(Boolean).join(' · ')
+    if (line1) params.push(line1)
+    if (exif.Model) params.push(exif.Model)
+    const lens = exif.LensModel || exif.LensMake
+    if (lens) params.push(lens)
+  }
+
+  let palette: { hex: string; weight: number }[] = []
+  if (photo.palette) {
+    try {
+      const arr = JSON.parse(photo.palette)
+      if (Array.isArray(arr)) palette = arr.filter((c) => c && c.hex && c.weight > 0)
+    } catch { /* 忽略损坏的调色板 */ }
+  }
+  return { photo, catNo, title, meta, params, palette }
+}
+
+type Work = ReturnType<typeof describe>
+
+// ---- 作品列表 ----
+// 目录编号 = 按拍摄时间升序的位置（缺日期的排最前），新作品追加在末尾，已有编号保持稳定；展示顺序为倒序（最新在前）
+const works = computed<Work[]>(() => {
+  const asc = store.items
+    .filter(inPortfolio)
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => {
+      const da = a.p.dateTaken || ''
+      const db = b.p.dateTaken || ''
+      return da === db ? a.i - b.i : da < db ? -1 : 1
+    })
+    .map(({ p }, i) => describe(p, `No. ${pad(i + 1, 4)}`))
+  return asc.reverse()
+})
+
+// ---- 当前位置（会话内记住）----
+const KEY = 'portfolio-index'
+const index = ref(0)
+try {
+  index.value = Math.max(0, parseInt(sessionStorage.getItem(KEY) || '0', 10) || 0)
+} catch { /* 无法读取时从头开始 */ }
+
+// 胶片条只用缩略图
+const reelItems = computed(() => works.value.map((w) => ({
+  id: w.photo.id,
+  thumb: w.photo.thumbnailUrl,
+  label: `${w.catNo} ${w.title}`,
+})))
+
+const work = computed<Work | null>(() => works.value[index.value] ?? null)
+
+// ---- 原图加载状态 ----
+// 缩略图即时显示，原图（按作品 id 重建元素）加载后淡入，每次切换都重放一次“显影”
+const originalLoaded = ref(false)
+const originalFailed = ref(false)
+const firstPaint = ref(false) // 首幅画面（缩略图或原图）已出现，用于入场淡入
+
+// 原图为数千万像素：img 用 decoding="async"，并等 decode() 完成再标记已加载，
+// 大图解码不占用出帧路径，展签切换等其他动画不会被卡住
+function onOriginalLoad(e: Event) {
+  const img = e.target as HTMLImageElement
+  const id = work.value?.photo.id
+  const done = () => {
+    if (work.value?.photo.id !== id) return // 解码期间已切走，忽略
+    originalLoaded.value = true
+    firstPaint.value = true
+  }
+  if (img.decode) img.decode().then(done, done)
+  else done()
+}
+
+watch(() => work.value?.photo.id, () => {
+  originalLoaded.value = false
+  originalFailed.value = false
+})
+
+// 列表变化（加载完成、移出）后把位置收回有效范围
+watch(works, (list) => {
+  if (list.length && index.value >= list.length) index.value = list.length - 1
+})
+
+watch(index, (i) => {
+  try { sessionStorage.setItem(KEY, String(i)) } catch { /* 忽略 */ }
+})
+
+function go(delta: number) {
+  const n = works.value.length
+  if (n < 2) return
+  index.value = (index.value + delta + n) % n
+}
+
+// 移出后同一位置自然落到下一幅（已是末尾则收回到最后一幅）
+async function removeCurrent() {
+  const w = work.value
+  if (!w) return
+  try {
+    await store.setPortfolioPick(w.photo.id, 'exclude')
+  } catch (e) {
+    console.error('移出作品集失败', e)
+  }
+}
+
+// 预加载前后两幅的大图：等当前原图加载并解码完（或失败、无原图）再开始，避免远跳时抢带宽
+const preloaded = new Set<string>()
+function preload(w?: Work) {
+  const url = w?.photo.originalUrl
+  if (!url || preloaded.has(url)) return
+  preloaded.add(url)
+  new Image().src = url
+}
+watch([works, index, originalLoaded, originalFailed], () => {
+  const n = works.value.length
+  if (!n) return
+  const cur = works.value[index.value]
+  if (cur?.photo.originalUrl && !originalLoaded.value && !originalFailed.value) return
+  preload(works.value[(index.value + 1) % n])
+  preload(works.value[(index.value - 1 + n) % n])
+}, { immediate: true })
+
+function onKeydown(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+  if (e.key === 'ArrowLeft') go(-1)
+  else if (e.key === 'ArrowRight') go(1)
+  else return
+  e.preventDefault()
+}
+
+// ---- 汇总读数 ----
+const readout = computed(() => {
+  if (loading.value) return '读取中…'
+  return `${store.items.length} 张照片 · ${works.value.length} 件作品 · ${days.value.length} 天`
+})
+
+async function loadDays() {
+  daysLoading.value = true
+  daysError.value = ''
+  try {
+    const res = await fetch('/api/photos/days')
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    days.value = await res.json()
+  } catch (e: any) {
+    daysError.value = e?.message || String(e)
+  } finally {
+    daysLoading.value = false
+  }
+}
+
+function load() {
+  store.fetchAll()
+  loadDays()
+}
+
+// 扫描完成后刷新
+watch(() => store.scanVersion, () => load())
+
+// 入场淡入等首幅画面（缩略图或原图出现，或空状态）就绪再开始，避免淡入播完后照片才突然出现；超时兜底
+const timedOut = ref(false)
+let readyTimer = 0
+const ready = computed(() => timedOut.value || firstPaint.value || (!work.value && !loading.value) || !!error.value)
+
+onMounted(() => {
+  // 照片列表已由其他页面加载过时直接复用，只刷新天数
+  if (store.items.length === 0 && !store.loading) store.fetchAll()
+  loadDays()
+  readyTimer = window.setTimeout(() => { timedOut.value = true }, 1500)
+  window.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  clearTimeout(readyTimer)
+  window.removeEventListener('keydown', onKeydown)
+})
+</script>
+
+<style scoped>
+.portfolio-page {
+  /* 日间：暖纸色 */
+  --p-bg: #f3f0ea;
+  --p-text: #1a1814;
+  --p-muted: #7a7366;
+  --p-line: rgba(26, 24, 20, 0.16);
+  /* 顶栏（page 变体）读取的变量 */
+  --g-bar-bg: rgba(243, 240, 234, 0.8);
+  --g-bar-bg-solid: rgba(243, 240, 234, 0.97);
+  --g-border: rgba(26, 24, 20, 0.1);
+
+  min-height: 100vh;
+  background: var(--p-bg);
+  color: var(--p-text);
+  transition: background-color 0.4s ease, color 0.4s ease;
+}
+
+/* 夜间：暖炭黑 */
+:global(.dark .portfolio-page) {
+  --p-bg: #0e0e0d;
+  --p-text: #ece8df;
+  --p-muted: #8f897c;
+  --p-line: rgba(236, 232, 223, 0.18);
+  --g-bar-bg: rgba(14, 14, 13, 0.7);
+  --g-bar-bg-solid: rgba(14, 14, 13, 0.97);
+  --g-border: rgba(236, 232, 223, 0.08);
+}
+
+.hero {
+  box-sizing: border-box;
+  height: calc(100vh - 96px); /* 让出底部胶片条 */
+  min-height: 560px;
+  padding: 80px 5vw 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 56px;
+}
+
+/* 入场淡入：就绪前隐藏，就绪后再淡入（低动效下不加 is-anim） */
+.is-anim .hero {
+  opacity: 0;
+}
+
+.is-anim.is-ready .hero {
+  animation: fade-in 0.8s ease both;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 照片区：位置和大小由网格决定，切换时保持不变 */
+.photo-box {
+  position: relative;
+  min-height: 0;
+  cursor: pointer;
+}
+
+/* 画框：铺满照片区，照片按比例 contain 居中，不裁切 */
+.frame {
+  position: absolute;
+  inset: 0;
+}
+
+.img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+/* 原图叠在缩略图上，加载完成后淡入 */
+.original-img {
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.original-img.loaded {
+  opacity: 1;
+}
+
+/* ---- 展签 ---- */
+.label {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
+}
+
+.catno {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--p-muted);
+}
+
+.work-title {
+  margin: 14px 0 0;
+  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+.work-meta {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--p-muted);
+}
+
+.rule {
+  margin: 24px 0 16px;
+  border: none;
+  border-top: 1px solid var(--p-line);
+}
+
+.param {
+  margin: 0 0 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--p-muted);
+  overflow-wrap: anywhere;
+}
+
+.palette {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+  margin-top: 24px;
+  opacity: 0.75;
+}
+
+.palette span {
+  min-width: 2px;
+}
+
+.lbl-enter-active {
+  transition: opacity 0.5s ease, transform 0.5s ease;
+}
+
+/* 旧展签不做淡出，直接隐藏 */
+.lbl-leave-active {
+  display: none;
+}
+
+.lbl-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.label-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.nav-row {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.counter {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--p-muted);
+}
+
+.text-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--p-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+
+.text-btn:hover {
+  opacity: 0.6;
+}
+
+.text-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.text-btn.quiet {
+  color: var(--p-muted);
+  font-size: 12px;
+}
+
+.readout {
+  margin: 10px 0 0;
+  padding-top: 14px;
+  align-self: stretch;
+  border-top: 1px solid var(--p-line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--p-muted);
+}
+
+/* ---- 空状态 ---- */
+.empty {
+  grid-column: 1 / -1;
+  align-self: center;
+  max-width: 520px;
+}
+
+.empty-title {
+  margin: 0;
+  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
+  font-size: 34px;
+  font-weight: 600;
+}
+
+.empty-sub {
+  margin: 16px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--p-muted);
+}
+
+.empty-sub.is-error {
+  color: var(--ui-error, #e5484d);
+}
+
+/* ---- 光的年轮（占位）---- */
+.ribbon {
+  box-sizing: border-box;
+  min-height: 60vh;
+  padding: 48px 5vw;
+  border-top: 1px solid var(--p-line);
+}
+
+.ribbon-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  color: var(--p-muted);
+}
+
+/* 窄屏：展签叠在照片下方 */
+@media (max-width: 900px) {
+  .hero {
+    height: auto;
+    min-height: 0;
+    padding: 72px 20px 32px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .photo-box {
+    height: 68vh;
+  }
+}
+
+/* 低动效：切换即时 */
+:global(html[data-motion='low'] .portfolio-page .original-img),
+:global(html[data-motion='low'] .portfolio-page .lbl-enter-active) {
+  transition: none;
+}
+</style>

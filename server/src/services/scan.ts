@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
-import { PATHS, IMAGE, MAPBOX } from '../config'
+import { PATHS, IMAGE } from '../config'
 import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } from './exif'
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
@@ -11,9 +11,8 @@ import { extractPhotoColors } from './color'
 import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
-import { reverseGeocode } from './geo'
+import { assignPlaceGroups, resolvePhotos, schedulePlaceGeocoding } from './places'
 import { performance } from 'node:perf_hooks';
-// MAPBOX 已合并至上方的 config 导入
 
 // 批处理配置：使用CPU核心数
 // const BATCH_SIZE = os.cpus().length
@@ -193,25 +192,10 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       console.warn(`颜色提取失败 ${fileName}: ${e?.message || e}`)
     }
 
-    // 地理编码
-    let country: string | null = null
-    let city: string | null = null
-    let locationName: string | null = null
-    if (exif?.GPSLongitude != null && exif?.GPSLatitude != null && MAPBOX.TOKEN) {
-      timers.geoStart = performance.now();
-      const geo = await reverseGeocode(exif.GPSLongitude, exif.GPSLatitude, 'zh')
-      timers.geoEnd = performance.now();
-      country = geo.country ?? null
-      city = geo.city ?? null
-      locationName = geo.locationName ?? null
-      // console.log('Geocoding:', geo)
-    }
-
     const totalTime = performance.now() - start;
     const exifTime = timers.exifEnd - timers.exifStart;
     const thumbTime = timers.thumbEnd - timers.thumbStart;
-    const geoTime = timers.geoEnd ? timers.geoEnd - timers.geoStart : 0;
-    console.log(`处理文件 ${fileName}：${totalTime.toFixed(2)}ms (EXIF: ${exifTime.toFixed(2)}ms, 缩略图: ${thumbTime.toFixed(2)}ms, 地理编码: ${geoTime.toFixed(2)}ms)`)
+    console.log(`处理文件 ${fileName}：${totalTime.toFixed(2)}ms (EXIF: ${exifTime.toFixed(2)}ms, 缩略图: ${thumbTime.toFixed(2)}ms)`)
 
     const photoData = {
       id,
@@ -235,9 +219,6 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       exif: JSON.stringify(exif || {} satisfies NeededExif),
       latitude: exif?.GPSLatitude,
       longitude: exif?.GPSLongitude,
-      country,
-      city,
-      locationName,
       isLivePhoto: 0,
       livePhotoVideoUrl: null,
       livePhotoVideoKey: null,
@@ -381,7 +362,6 @@ export async function scanOnce(
               fileSize=@fileSize, lastModified=@lastModified,
               originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash,
               tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
-              country=@country, city=@city, locationName=@locationName,
               isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
               mimeType=@mimeType, scanRoot=@scanRoot,
               software=@software, creatorTool=@creatorTool, modifyDate=@modifyDate,
@@ -492,6 +472,16 @@ export async function scanOnce(
     console.log(`[Scan] Edit detection: ${s.edited}/${s.total} edited, ${s.paired} paired`)
   } catch (e) {
     console.error('[Scan] Edit detection error:', e)
+  }
+
+  // 地点分组（纯 DB）→ 已编码的组立即写回名字 → 后台补请求新组的地理编码（不阻塞扫描）
+  try {
+    const g = assignPlaceGroups()
+    console.log(`[Scan] Place groups: +${g.created} created, ${g.assigned} assigned, ${g.removed} removed`)
+    resolvePhotos()
+    schedulePlaceGeocoding()
+  } catch (e) {
+    console.error('[Scan] Place groups error:', e)
   }
 
   console.log('[Scan] All steps completed')

@@ -9,6 +9,7 @@ import { scanRouter } from './routes/scan'
 import { localImagesRouter } from './routes/local-images'
 import { resetRouter } from './routes/reset'
 import { configRouter } from './routes/config'
+import { placesRouter } from './routes/places'
 import { initWebSocketServer } from './services/websocket'
 
 prepareDB()
@@ -21,6 +22,7 @@ app.use('/api/photos', photosRouter)
 app.use('/api/scan', scanRouter)
 app.use('/api/reset', resetRouter)
 app.use('/api/config', configRouter)
+app.use('/api/places', placesRouter)
 
 // Image routes
 app.use('/', imagesRouter)
@@ -38,7 +40,8 @@ const httpServer = createServer(app)
 initWebSocketServer(httpServer)
 
 // 启动服务器
-httpServer.listen(APP.PORT, () => {
+// 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放
+httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`MyPhotoMap server listening on http://localhost:${APP.PORT}`)
   console.log(`WebSocket server ready on ws://localhost:${APP.PORT}/ws/scan`)
 })

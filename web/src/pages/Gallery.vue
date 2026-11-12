@@ -1,7 +1,6 @@
 <template>
   <div class="gallery-page">
-    <PageTopBar title="时光画廊" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page"
-      @scan-complete="refresh" />
+    <PageTopBar title="时光画廊" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
 
     <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
     <div class="sky-band-stars" aria-hidden="true"></div>
@@ -40,7 +39,7 @@
       <!-- 空状态 -->
       <div v-if="!loading && !error && photos.length === 0" class="empty">
         <div class="empty-title">这里还没有照片</div>
-        <div class="empty-hint">点击顶栏的「扫描」导入你的相册吧</div>
+        <div class="empty-hint">打开左下角设置里的「扫描」导入你的相册吧</div>
       </div>
 
       <!-- 按日期分组展示 -->
@@ -83,12 +82,12 @@
     <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" />
 
     <!-- 入场光圈转场 -->
-    <ApertureIntro />
+    <ApertureIntro v-if="playIris" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, computed, ref } from 'vue'
+import { onMounted, computed, ref, watch } from 'vue'
 import { usePhotosStore } from '../stores/photos'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate } from '../utils/groupPhotosByDate'
@@ -99,6 +98,11 @@ import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ApertureIntro from '../components/gallery/ApertureIntro.vue'
+import { hasIrisPlayed, markIrisPlayed } from '../composables/irisTransition'
+
+// 光圈只在首次进入画廊时播放，之后直接显示；setup 时决定一次并立即标记
+const playIris = !hasIrisPlayed()
+markIrisPlayed()
 
 const store = usePhotosStore()
 const photos = computed(() => store.items)
@@ -146,6 +150,9 @@ function toggleCollapse(id: string) {
 function refresh() {
   store.fetchAll()
 }
+
+// 扫描完成后刷新
+watch(() => store.scanVersion, () => refresh())
 
 // 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致瀑布流重排、入场动画重播
 onMounted(() => {

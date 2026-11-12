@@ -1,5 +1,5 @@
 <template>
-  <!-- 曝光遮罩：黑色层，不透明度随光圈通光面积变化（光圈小则暗、张开则亮）；张开与闭合都要有 -->
+  <!-- 曝光遮罩：黑色层，不透明度随光圈通光面积变化（光圈小则暗、张开则亮） -->
   <div v-if="visible" ref="dimEl" class="aperture-dim" :style="{ opacity: dimMax }" aria-hidden="true" />
   <div v-if="visible" ref="rootEl" class="aperture-intro" aria-hidden="true">
     <canvas ref="canvasEl" class="iris" />
@@ -12,11 +12,9 @@ import { gsap } from 'gsap'
 import { CustomEase } from 'gsap/CustomEase'
 import { useMotion } from '../../composables/motion'
 import { useColorMode } from '../../composables/colorMode'
-import { armCloseFallback, notifyClosed, releaseIris } from '../../composables/irisTransition'
+import { thumbsSettled } from '../../composables/irisTransition'
 
 gsap.registerPlugin(CustomEase)
-
-const props = withDefaults(defineProps<{ mode?: 'open' | 'close' }>(), { mode: 'open' })
 
 const BLADE_COUNT = 8
 // 枢轴到中心的距离（叶片绕外圈上的这个点转动）
@@ -31,7 +29,7 @@ const HOLD_CLOSED = 0.2
 const MAX_STEP = 1 / 30
 // 快速张开到停顿位置的时长（秒）；三段合成为一条 C1 连续的缓动曲线
 const OPEN_DURATION = 0.5
-// 停顿阶段的时长（秒）；设为 0 则不停顿：张开与闭合都以 CLOSE_DURATION、CLOSE_EASE 为准，互为倒放
+// 停顿阶段的时长（秒）；设为 0 则不停顿：张开以 CLOSE_DURATION、CLOSE_EASE 为准
 const PAUSE_DURATION = 0
 // 停顿期间叶片仍缓慢转动的角度（度），让停顿有“呼吸感”而不是完全冻结
 const PAUSE_CREEP = 5
@@ -43,14 +41,18 @@ const FULL_ANGLE = 72
 const DIM_MAX = 1
 // 深色主题下的值
 const DIM_MAX_DARK = 1
-// 切换页面时闭合的时长（秒）；不停顿时也是张开的总时长（此时 OPEN_DURATION / FINAL_DURATION 不起作用）
+// 不停顿时张开的总时长（此时 OPEN_DURATION / FINAL_DURATION 不起作用）
 const CLOSE_DURATION = 0.6
-// 闭合的缓动，'none' 为匀速；不停顿时也是张开叶片的缓动（闭合按它倒放） power1.out power1.in
+// 不停顿时张开叶片的缓动，'none' 为匀速 power1.out power1.in
 const CLOSE_EASE = 'power1.in'
-// 不停顿时，收尾的放大淡出在张开进行到这个比例时开始、与叶片同时结束，避免光孔开到屏幕边缘后出现空档；闭合倒放同一段运动，也随之对称变化
+// 不停顿时，收尾的放大淡出在张开进行到这个比例时开始、与叶片同时结束，避免光孔开到屏幕边缘后出现空档
 const NO_PAUSE_TAIL_AT = 0.45
 // 前几帧只记录时间不推进，让页面首帧的布局与绘制在光圈闭合时完成，避免张开时卡顿
 const WARMUP_FRAMES = 2
+// 闭合停留结束后，为等首屏缩略图就绪最多再保持闭合的时间（秒），超时照常张开
+const THUMB_WAIT_MAX = 0.5
+// 最近这么多毫秒内没有新的缩略图就绪，才认为首屏已稳定
+const THUMB_QUIET_MS = 120
 
 // 光圈收到最小时仍留下的小孔半径（viewBox 单位，1 单位 = 屏幕长边的 1/1000）；真实镜头最小光圈也不会完全闭死
 const MIN_HOLE_R = 25
@@ -142,6 +144,9 @@ let lastDim = -1
 let tl: gsap.core.Timeline | null = null
 let unmounted = false
 let rafId = 0
+// 是否已放行张开（闭合停留结束后等缩略图稳定或超时）；waitStart 为开始等待的时刻
+let released = false
+let waitStart = 0
 
 // ===== 画布绘制 =====
 // 叶片在 0–72° 转动中可能进入可见圆 r=548 的部分都在此范围内（叶片局部坐标，viewBox 单位）
@@ -312,37 +317,44 @@ function start() {
     // 收尾：整体放大并淡出，彻底清空四角残留的叶片边缘
     tl.to(root, { scale: 3, opacity: 0, duration: 0.4, ease: 'power2.in', transformOrigin: '50% 50%' }, HOLD_CLOSED + OPEN_DURATION + PAUSE_DURATION + FINAL_DURATION * 0.4)
   } else {
-    // 不停顿：叶片按 CLOSE_EASE 张开，收尾与张开重叠（与切换页面时的闭合共用同一段运动）
+    // 不停顿：叶片按 CLOSE_EASE 张开，收尾与张开重叠
     tl.add(buildNoPauseMotion(root), HOLD_CLOSED)
   }
 
-  runLoop(WARMUP_FRAMES, () => { visible.value = false }, releaseIris)
+  runLoop(WARMUP_FRAMES, () => { visible.value = false })
 }
 
-// 不停顿时的张开运动：以闭合为准，总时长 CLOSE_DURATION，叶片用 CLOSE_EASE 张开；收尾的放大淡出提前开始并用平缓的 power1.in，
-// 与叶片转动重叠，避免光孔开到屏幕边缘后出现空档。张开时正放，闭合时倒放，两者对称
-function buildNoPauseMotion(root: HTMLElement, paused = false) {
+// 不停顿时的张开运动：总时长 CLOSE_DURATION，叶片用 CLOSE_EASE 张开；收尾的放大淡出提前开始并用平缓的 power1.in，
+// 与叶片转动重叠，避免光孔开到屏幕边缘后出现空档
+function buildNoPauseMotion(root: HTMLElement) {
   const total = CLOSE_DURATION
   const tailAt = total * NO_PAUSE_TAIL_AT
-  const motion = gsap.timeline({ paused })
+  const motion = gsap.timeline()
   motion.to(iris, { theta: FULL_ANGLE, duration: total, ease: CLOSE_EASE }, 0)
   motion.to(root, { scale: 3, opacity: 0, duration: total - tailAt, ease: 'power1.in', transformOrigin: '50% 50%' }, tailAt)
   return motion
 }
 
-// 限幅步长的 rAF 循环：前 warmup 帧只记录时间；开始推进的那一帧调用 onAdvance；播完调用 onDone
-function runLoop(warmup: number, onDone: () => void, onAdvance?: () => void) {
+// 限幅步长的 rAF 循环：前 warmup 帧只记录时间；播完调用 onDone
+function runLoop(warmup: number, onDone: () => void) {
   let last = 0
   let frames = 0
-  let advanced = false
   const loop = (now: number) => {
     if (unmounted || !tl) return
     if (last && frames >= warmup) {
-      if (!advanced) {
-        advanced = true
-        onAdvance?.()
-      }
       const dt = Math.min((now - last) / 1000, MAX_STEP)
+      // 闭合停留结束时，若首屏缩略图还没稳定则继续保持闭合（画面静止，无需重画），最多等 THUMB_WAIT_MAX 秒
+      if (!released && tl.time() + dt >= HOLD_CLOSED) {
+        if (!waitStart) waitStart = now
+        if (thumbsSettled(now, THUMB_QUIET_MS) || now - waitStart >= THUMB_WAIT_MAX * 1000) {
+          released = true
+        } else {
+          frames++
+          last = now
+          rafId = requestAnimationFrame(loop)
+          return
+        }
+      }
       tl.time(tl.time() + dt)
       draw(iris.theta)
       updateDim(iris.theta)
@@ -359,40 +371,9 @@ function runLoop(warmup: number, onDone: () => void, onAdvance?: () => void) {
   rafId = requestAnimationFrame(loop)
 }
 
-// 闭合模式：从“完全张开”的状态极速匀速闭合，完成后保持闭合并通知路由继续
-function startClose() {
-  const root = rootEl.value
-  if (unmounted || !root) return
-  if (!setupCanvas()) return
-  tl = gsap.timeline({ paused: true })
-  if (PAUSE_DURATION > 0) {
-    // 先回到张开结束时的状态（首帧绘制前），再反向播放
-    iris.theta = FULL_ANGLE
-    gsap.set(root, { scale: 3, opacity: 0, transformOrigin: '50% 50%' })
-    tl.to(iris, { theta: 0, duration: CLOSE_DURATION, ease: CLOSE_EASE }, 0)
-    tl.to(root, { scale: 1, opacity: 1, duration: CLOSE_DURATION * 0.5, ease: CLOSE_EASE }, 0)
-  } else {
-    // 不停顿：把张开运动整段倒放，与张开完全对称（时长同为 CLOSE_DURATION）
-    iris.theta = 0
-    const motion = buildNoPauseMotion(root, true)
-    motion.progress(1) // 先跳到张开结束（首帧绘制前），再倒放
-    tl.add(motion.tweenFromTo(motion.duration(), 0, { ease: 'none' }), 0)
-  }
-  draw(iris.theta)
-  updateDim(iris.theta)
-  // 兜底按闭合时长重设，不会在动画结束前提前切换路由
-  armCloseFallback(CLOSE_DURATION * 1000)
-  // 晚一帧再放行导航：闭合的最后一帧先画到屏幕上，再让画廊挂载（较重）占用主线程，否则最后一帧会被推迟、看起来像跳过去
-  runLoop(0, () => { rafId = requestAnimationFrame(() => notifyClosed()) })
-}
-
 onMounted(async () => {
   if (!visible.value) return
   await nextTick()
-  if (props.mode === 'close') {
-    startClose()
-    return
-  }
   // 挂载后立即开始：先闭合 HOLD_CLOSED 秒再张开
   start()
 })
@@ -408,6 +389,8 @@ onBeforeUnmount(() => {
   layer = null
   lctx = null
   lastDim = -1
+  released = false
+  waitStart = 0
 })
 </script>
 

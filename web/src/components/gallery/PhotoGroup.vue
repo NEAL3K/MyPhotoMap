@@ -15,7 +15,7 @@
                                 :style="{ aspectRatio: photoRatio(p) }">
                                 <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy"
                                     decoding="async" @load="onThumbLoad($event, p.id)"
-                                    @error="markReady(p.id)" />
+                                    @error="onThumbError($event, p.id)" />
                                 <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
                                 <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
                                     class="lazy-img gif-live" :class="{ ready: gifReady }"
@@ -60,6 +60,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
+import { noteThumbReady } from '../../composables/irisTransition'
 import { gridWidth, estimateMasonry, photoRatio, isLongPhoto, registerGroupEl, unregisterGroupEl } from './groupMetrics'
 
 const props = defineProps<{
@@ -96,17 +97,23 @@ function onCardLeave(p: Photo) {
 }
 
 // 缩略图解码完成的照片 id：卡片整体（底色、阴影、图片）在此之前保持透明，避免快速滚动时闪出空白卡面
-const readyIds = ref<Set<string>>(new Set())
-function markReady(id: string) {
-    if (readyIds.value.has(id)) return
-    const next = new Set(readyIds.value)
-    next.add(id)
-    readyIds.value = next
+// 刻意不用响应式：每张图就绪都会触发整组卡片重渲染（一天数百张时极卡），
+// 改为直接给对应 .card-inner 加类；集合仅用于之后因其他原因重渲染时算出一致的 class
+const readyIds = new Set<string>()
+function markReady(img: HTMLImageElement, id: string) {
+    // 解码期间该组可能已卸载又重新挂载，此时 img 已不在文档中，不记录
+    if (!img.isConnected) return
+    noteThumbReady()
+    readyIds.add(id)
+    img.closest('.card-inner')?.classList.add('ready')
 }
 // 加载完成后等位图解码好再淡入；解码失败也照常显示
 function onThumbLoad(e: Event, id: string) {
     const img = e.target as HTMLImageElement
-    img.decode().then(() => markReady(id), () => markReady(id))
+    img.decode().then(() => markReady(img, id), () => markReady(img, id))
+}
+function onThumbError(e: Event, id: string) {
+    markReady(e.target as HTMLImageElement, id)
 }
 
 const containerRef = ref<HTMLElement | null>(null)
@@ -138,7 +145,7 @@ watch([() => props.photos, gridWidth, () => props.collapsed], () => {
 watch(() => props.collapsed, (c) => {
     if (!c) return
     resetGif()
-    readyIds.value = new Set()
+    readyIds.clear()
 })
 
 // 滞后区间：进入近区（200px）才挂载，离开远区（视口高度 1.5 倍）才卸载，避免在边界来回挂载/卸载
@@ -175,7 +182,7 @@ function unmountGroup() {
     measuredHeight.value = h && h > 0 ? h : null
     shouldRender.value = false
     shouldAnimate.value = false
-    readyIds.value = new Set()
+    readyIds.clear()
     resetGif()
 }
 
@@ -223,13 +230,16 @@ onUnmounted(() => {
     if (containerRef.value) unregisterGroupEl(containerRef.value)
 })
 
+// 复用格式化器：每次 toLocaleTimeString 都会新建一个，数百张卡片渲染时很慢
+const timeFormatter = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+
 function formatDate(d?: string) {
     if (!d) return ''
     try {
         const date = new Date(d)
         if (isNaN(date.getTime())) return d
         // 仅显示 HH:mm
-        return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+        return timeFormatter.format(date)
     } catch {
         return d
     }
