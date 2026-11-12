@@ -109,88 +109,21 @@
                     <section class="info-group">
                         <h3 class="group-title">基本信息</h3>
                         <template v-for="row in basicRows" :key="row.label">
-                            <!-- 地点行：可编辑 -->
-                            <div v-if="row.label === '地点'" class="place-block">
-                                <div class="info-row">
-                                    <span class="info-label">{{ row.label }}</span>
-                                    <span class="info-value place-value">
-                                        <span class="place-badge">{{ placeBadge }}</span>
-                                        <span>{{ row.value }}</span>
-                                        <button v-if="photo.placeGroupId" class="place-edit-btn" :class="{ active: placeEditing }"
-                                            title="修改地点" @click="togglePlaceEditor">
-                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                                                stroke-linecap="round" stroke-linejoin="round">
-                                                <path d="M12 20h9" />
-                                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
-                                            </svg>
-                                        </button>
-                                    </span>
-                                </div>
-
-                                <div v-if="placeEditing" class="place-editor" @keydown.stop="onPlaceEditorKeydown">
-                                    <input ref="placeInputRef" v-model="placeText" class="place-input" type="text"
-                                        maxlength="100" placeholder="输入地名" />
-
-                                    <div v-if="placeLoading" class="place-hint">读取中…</div>
-                                    <div v-else-if="placeError" class="place-hint place-error">{{ placeError }}</div>
-                                    <template v-else-if="placeGroup">
-                                        <div v-for="sec in placeSections" :key="sec.title" class="place-section">
-                                            <div class="place-section-title">{{ sec.title }}</div>
-                                            <button v-for="(c, i) in sec.items" :key="i" class="place-cand" type="button"
-                                                @click="placeText = c.name">
-                                                <span class="place-cand-name">{{ c.name }}<span v-if="c === autoCandidate"
-                                                        class="place-auto-tag">自动</span></span>
-                                                <span class="place-cand-meta">{{ candidateMeta(c) }}</span>
-                                            </button>
-                                            <template v-if="sec.far">
-                                                <div v-if="farFetched && !sec.items.length" class="place-hint">附近 3 公里内没有找到</div>
-                                                <div v-if="farError" class="place-hint place-error">{{ farError }}</div>
-                                                <button v-if="!farFetched" class="place-link place-far-btn" type="button"
-                                                    :disabled="farLoading" @click="fetchFar">
-                                                    {{ farLoading ? '查找中…' : '查找远处的知名景点' }}
-                                                </button>
-                                            </template>
-                                        </div>
-                                        <div v-if="!placeSections.length" class="place-hint">暂无候选</div>
-                                    </template>
-
-                                    <div class="place-scope">
-                                        <label><input v-model="placeScope" type="radio" value="photo" />仅这张</label>
-                                        <label><input v-model="placeScope" type="radio" value="group" />整组（{{
-                                            placeGroup?.photoCount ?? '…' }} 张）</label>
-                                        <label><input v-model="placeScope" type="radio" value="photos" />选择照片…</label>
-                                    </div>
-
-                                    <div v-if="placeScope === 'photos'" class="place-pick">
-                                        <div class="place-pick-bar">
-                                            <button class="place-link" type="button" @click="pickAll(true)">全选</button>
-                                            <button class="place-link" type="button" @click="pickAll(false)">全不选</button>
-                                        </div>
-                                        <div class="place-grid">
-                                            <label v-for="ph in placeGroup?.photos ?? []" :key="ph.id" class="place-thumb"
-                                                :title="(ph.locationName || '—') + (ph.placeOverride ? '（单张）' : '')">
-                                                <img v-if="ph.thumbnailUrl" :src="ph.thumbnailUrl" alt="" draggable="false" />
-                                                <input v-model="pickedIds" type="checkbox" :value="ph.id" />
-                                                <span v-if="ph.placeOverride" class="place-thumb-dot"></span>
-                                                <span class="place-thumb-name">{{ ph.locationName || '—' }}</span>
-                                            </label>
-                                        </div>
-                                        <div class="place-hint">已选 {{ pickedIds.length }} 张</div>
-                                    </div>
-
-                                    <div class="place-actions">
-                                        <button class="place-btn primary" :disabled="placeSaving || noPick" @click="savePlace(false)">保存</button>
-                                        <button class="place-btn" :disabled="placeSaving || noPick" @click="savePlace(true)">恢复自动</button>
-                                        <button class="place-btn" :disabled="placeSaving" @click="closePlaceEditor">取消</button>
-                                    </div>
-
-                                    <div class="place-foot">
-                                        <span>自动：{{ placeGroup?.autoName || '—' }}</span>
-                                        <button class="place-link" :disabled="regeoLoading || placeLoading" @click="regeocode">
-                                            {{ regeoLoading ? '获取中…' : '重新获取候选' }}
-                                        </button>
-                                    </div>
-                                </div>
+                            <!-- 地点行：来源标签、地名、铅笔（点击打开修改地点对话框） -->
+                            <div v-if="row.label === '地点'" class="info-row">
+                                <span class="info-label">{{ row.label }}</span>
+                                <span class="info-value place-value">
+                                    <span class="place-badge">{{ placeBadge }}</span>
+                                    <span>{{ row.value }}</span>
+                                    <button v-if="photo.placeGroupId" class="place-edit-btn" :class="{ active: placeDialogOpen }"
+                                        title="修改地点" @click="placeDialogOpen = true">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                            stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M12 20h9" />
+                                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                                        </svg>
+                                    </button>
+                                </span>
                             </div>
                             <div v-else class="info-row">
                                 <span class="info-label">{{ row.label }}</span>
@@ -212,12 +145,16 @@
             </div>
         </Transition>
     </Teleport>
+
+    <!-- 修改地点对话框 -->
+    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" @group="placeGroup = $event" />
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
-import type { Photo, PlaceGroup, PlaceCandidate } from '../../stores/photos'
+import type { Photo, PlaceGroup } from '../../stores/photos'
+import PlaceEditDialog from './PlaceEditDialog.vue'
 import { useMotion } from '../../composables/motion'
 import { usePhotosStore } from '../../stores/photos'
 import { inPortfolio } from '../../utils/portfolio'
@@ -397,23 +334,10 @@ watch(index, (i) => {
     if (props.photoId && i < 0) close()
 })
 
-// ---- 地点编辑 ----
-const placeEditing = ref(false)
+// ---- 地点 ----
+// 修改地点对话框；对话框读取过的地点组留在这里，信息栏的来源标签依赖它
+const placeDialogOpen = ref(false)
 const placeGroup = ref<PlaceGroup | null>(null)
-const placeLoading = ref(false)
-const placeError = ref('')
-const placeText = ref('')
-const placeScope = ref<'photo' | 'group' | 'photos'>('group')
-// “选择照片…”范围下勾选的照片 id
-const pickedIds = ref<string[]>([])
-const farLoading = ref(false)
-const farError = ref('')
-const placeSaving = ref(false)
-const regeoLoading = ref(false)
-// 输入框位于 v-for 的行模板内，Vue 会把这个 ref 收集成数组
-const placeInputRef = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
-// 切换照片后丢弃迟到的响应
-let placeToken = 0
 
 // 名字来源标记：单张覆盖 > 整组覆盖 > 自动
 const placeBadge = computed(() => {
@@ -424,164 +348,10 @@ const placeBadge = computed(() => {
     return '自动'
 })
 
-function closePlaceEditor() {
-    placeEditing.value = false
-    placeToken++
-    placeLoading.value = false
-    regeoLoading.value = false
-    farLoading.value = false
-    placeSaving.value = false
-}
-
-async function togglePlaceEditor() {
-    if (placeEditing.value) return closePlaceEditor()
-    const p = photo.value
-    if (!p?.placeGroupId) return
-    const token = ++placeToken
-    placeEditing.value = true
-    placeText.value = p.locationName || ''
-    placeScope.value = p.placeOverride ? 'photo' : 'group'
-    pickedIds.value = [p.id]
-    farError.value = ''
-    placeError.value = ''
-    placeLoading.value = true
-    nextTick(() => {
-        const el = placeInputRef.value
-        ;(Array.isArray(el) ? el[0] : el)?.focus()
-    })
-    try {
-        const g = await store.fetchPlaceGroup(p.placeGroupId)
-        if (token === placeToken) placeGroup.value = g
-    } catch (e: any) {
-        if (token === placeToken) placeError.value = e?.message || String(e)
-    } finally {
-        if (token === placeToken) placeLoading.value = false
-    }
-}
-
-async function savePlace(restoreAuto: boolean) {
-    const p = photo.value
-    if (!p || placeSaving.value) return
-    const name = restoreAuto ? null : placeText.value.trim() || null
-    const token = placeToken
-    placeSaving.value = true
-    placeError.value = ''
-    try {
-        const g = await store.setPlace(p.id, placeScope.value, name,
-            placeScope.value === 'photos' ? [...pickedIds.value] : undefined)
-        if (token !== placeToken) return
-        placeGroup.value = g
-        closePlaceEditor()
-    } catch (e: any) {
-        if (token === placeToken) {
-            placeError.value = e?.message || String(e)
-            placeSaving.value = false
-        }
-    }
-}
-
-// 选择照片范围下没勾任何照片时禁用保存
-const noPick = computed(() => placeScope.value === 'photos' && !pickedIds.value.length)
-
-function pickAll(all: boolean) {
-    pickedIds.value = all ? (placeGroup.value?.photos ?? []).map((x) => x.id) : []
-}
-
-const farFetched = computed(() => !!placeGroup.value?.farFetchedAt)
-
-// 按需查找远处知名景点；切换照片 / 关闭后丢弃迟到的响应
-async function fetchFar() {
-    const id = photo.value?.placeGroupId
-    if (!id || farLoading.value) return
-    const token = placeToken
-    farLoading.value = true
-    farError.value = ''
-    try {
-        const g = await store.fetchFarCandidates(id)
-        if (token === placeToken) placeGroup.value = g
-    } catch (e: any) {
-        if (token === placeToken) farError.value = e?.message || String(e)
-    } finally {
-        if (token === placeToken) farLoading.value = false
-    }
-}
-
-async function regeocode() {
-    const id = photo.value?.placeGroupId
-    if (!id || regeoLoading.value) return
-    const token = placeToken
-    regeoLoading.value = true
-    placeError.value = ''
-    try {
-        const g = await store.regeocodePlaceGroup(id)
-        if (token === placeToken) placeGroup.value = g
-    } catch (e: any) {
-        if (token === placeToken) placeError.value = e?.message || String(e)
-    } finally {
-        if (token === placeToken) regeoLoading.value = false
-    }
-}
-
-// 编辑区内的按键不冒泡到查看器：Enter 保存，Esc 只取消编辑
-function onPlaceEditorKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-        e.preventDefault()
-        closePlaceEditor()
-    } else if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT'
-        && (e.target as HTMLInputElement).type === 'text') {
-        e.preventDefault()
-        savePlace(false)
-    }
-}
-
-function formatDistance(d: number) {
-    return d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`
-}
-
-function candidateMeta(c: PlaceCandidate) {
-    const parts: string[] = []
-    if (c.label) parts.push(c.label)
-    if (c.source === 'osm-far' && c.sitelinks) parts.push(`${c.sitelinks} 种语言`)
-    if (c.distance) parts.push(formatDistance(c.distance))
-    return parts.join(' · ')
-}
-
-// 候选分段：所在地（包含或 50 m 内）/ 附近 / 远处知名 / 区域
-const placeSections = computed(() => {
-    const list = placeGroup.value?.candidates ?? []
-    const here: PlaceCandidate[] = []
-    const near: PlaceCandidate[] = []
-    const far: PlaceCandidate[] = []
-    const area: PlaceCandidate[] = []
-    for (const c of list) {
-        if (c.source.endsWith('-far')) far.push(c)
-        else if (c.source === 'area') area.push(c)
-        else if ((c.distance ?? 0) <= 50) here.push(c)
-        else near.push(c)
-    }
-    // 附近按人气排名排序（Google 候选有 rank；没有 rank 的保持原顺序排在后面）
-    near.sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
-    return [
-        { title: '所在地', items: here, far: false },
-        { title: '附近', items: near, far: false },
-        // 远处知名段始终显示，用来放“查找”按钮
-        { title: '远处知名', items: far, far: true },
-        { title: '区域', items: area, far: false },
-    ].filter((s) => s.far || s.items.length)
-})
-
-// 自动挑选结果对应的候选（打“自动”标记）
-const autoCandidate = computed(() => {
-    const g = placeGroup.value
-    if (!g?.autoName) return null
-    return g.candidates.find((c) => c.name === g.autoName && !c.source.endsWith('-far')) ?? null
-})
-
-// 切换照片时收起编辑区，并清掉上一张的组数据
+// 切换照片或关闭查看器时关掉对话框，并清掉上一张的组数据
 watch(() => photo.value?.id, () => {
-    closePlaceEditor()
+    placeDialogOpen.value = false
     placeGroup.value = null
-    pickedIds.value = []
 })
 
 // ---- 快捷键面板 ----
@@ -615,12 +385,13 @@ const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
-    // 输入框聚焦时不响应快捷键（编辑区自身已拦截，这里兜底）
+    // 修改地点对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
+    if (placeDialogOpen.value) return
+    // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape') {
-        if (placeEditing.value) closePlaceEditor()
-        else if (shortcutsOpen.value) shortcutsOpen.value = false
+        if (shortcutsOpen.value) shortcutsOpen.value = false
         else if (isZoomed.value) reset(true)
         else close()
     }
@@ -1149,7 +920,7 @@ const shootingRows = computed<InfoRow[]>(() => {
     word-break: break-all;
 }
 
-/* ---- 地点编辑 ---- */
+/* ---- 地点行 ---- */
 .place-value {
     display: inline-flex;
     align-items: center;
@@ -1190,247 +961,6 @@ const shootingRows = computed<InfoRow[]>(() => {
 .place-edit-btn svg {
     width: 13px;
     height: 13px;
-}
-
-.place-editor {
-    margin: 4px 0 6px;
-    padding: 10px;
-    border: 1px solid var(--v-border);
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.04);
-    font-size: 12px;
-}
-
-.place-input {
-    box-sizing: border-box;
-    width: 100%;
-    padding: 6px 8px;
-    border: 1px solid var(--v-border);
-    border-radius: 6px;
-    background: rgba(0, 0, 0, 0.25);
-    color: var(--v-text);
-    font: inherit;
-    font-size: 13px;
-    outline: none;
-}
-
-.place-input:focus {
-    border-color: rgba(255, 255, 255, 0.35);
-}
-
-.place-hint {
-    margin: 8px 0 2px;
-    color: var(--v-text-muted);
-}
-
-.place-error {
-    color: #ff8a80;
-    word-break: break-all;
-}
-
-.place-section {
-    margin-top: 8px;
-}
-
-.place-section-title {
-    margin-bottom: 2px;
-    font-size: 11px;
-    color: var(--v-text-muted);
-}
-
-.place-cand {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    padding: 4px 6px;
-    border: none;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--v-text);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-}
-
-.place-cand:hover {
-    background: var(--v-btn);
-}
-
-.place-cand-name {
-    word-break: break-all;
-}
-
-.place-cand-meta {
-    flex: none;
-    color: var(--v-text-muted);
-    font-size: 11px;
-}
-
-.place-scope {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 14px;
-    margin-top: 10px;
-}
-
-/* 三个选项放不下时整项换行，不在选项文字中间折断 */
-.place-scope label {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    white-space: nowrap;
-    cursor: pointer;
-}
-
-/* 候选里的“自动”小标记 */
-.place-auto-tag {
-    margin-left: 6px;
-    padding: 0 4px;
-    border-radius: 3px;
-    background: var(--v-btn);
-    color: var(--v-text-muted);
-    font-size: 10px;
-}
-
-.place-far-btn {
-    margin-top: 4px;
-}
-
-/* 选择照片：缩略图网格 */
-.place-pick {
-    margin-top: 8px;
-}
-
-.place-pick-bar {
-    display: flex;
-    gap: 12px;
-    margin-bottom: 6px;
-    font-size: 11px;
-}
-
-.place-grid {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    max-height: 220px;
-    overflow-y: auto;
-}
-
-.place-thumb {
-    position: relative;
-    width: 56px;
-    height: 56px;
-    border-radius: 4px;
-    overflow: hidden;
-    background: var(--v-btn);
-    cursor: pointer;
-}
-
-.place-thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-}
-
-.place-thumb input {
-    position: absolute;
-    top: 2px;
-    right: 2px;
-    margin: 0;
-    cursor: pointer;
-}
-
-/* 有单张地名覆盖的小圆点 */
-.place-thumb-dot {
-    position: absolute;
-    left: 3px;
-    top: 3px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #f5a623;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
-}
-
-/* 当前地名：悬停时显示在缩略图底部 */
-.place-thumb-name {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    padding: 1px 3px;
-    background: rgba(0, 0, 0, 0.6);
-    color: #fff;
-    font-size: 9px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    opacity: 0;
-    transition: opacity 0.15s;
-}
-
-.place-thumb:hover .place-thumb-name {
-    opacity: 1;
-}
-
-.place-actions {
-    display: flex;
-    gap: 6px;
-    margin-top: 10px;
-}
-
-.place-btn {
-    padding: 4px 10px;
-    border: none;
-    border-radius: 6px;
-    background: var(--v-btn);
-    color: var(--v-text);
-    font: inherit;
-    cursor: pointer;
-}
-
-.place-btn:hover:not(:disabled) {
-    background: var(--v-btn-hover);
-}
-
-.place-btn.primary {
-    background: rgba(255, 255, 255, 0.85);
-    color: #111;
-}
-
-.place-btn.primary:hover:not(:disabled) {
-    background: #fff;
-}
-
-.place-btn:disabled,
-.place-link:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-.place-foot {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 10px;
-    color: var(--v-text-muted);
-    font-size: 11px;
-}
-
-.place-link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--v-text-muted);
-    font: inherit;
-    text-decoration: underline;
-    cursor: pointer;
-}
-
-.place-link:hover:not(:disabled) {
-    color: var(--v-text);
 }
 
 /* 窄屏：信息栏覆盖在右侧，图片区留白减小 */
