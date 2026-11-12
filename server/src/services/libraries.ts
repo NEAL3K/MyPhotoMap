@@ -1,5 +1,9 @@
 import fs from 'node:fs'
 import { getDB } from '../db'
+import { PATHS } from '../config'
+import { escapeKey, normalizeKey, safeJoin } from './scan'
+import { recomputeEditDetection } from './editDetection'
+import { assignPlaceGroups, resolvePhotos } from './places'
 
 export type LibraryInfo = {
   root: string | null
@@ -13,6 +17,74 @@ export type LibraryInfo = {
   namedCount: number
   editedCount: number
   covers: { id: string; thumbnailUrl: string }[]
+}
+
+export type RemoveLibraryResult = {
+  removedPhotos: number
+  thumbnailsDeleted: number
+  previewsDeleted: number
+  placeGroupsRemoved: number
+}
+
+// 删除文件，不存在或失败都忽略；返回是否实际删掉
+function tryUnlink(file: string): boolean {
+  try {
+    if (!fs.existsSync(file)) return false
+    fs.unlinkSync(file)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// 移除图库：只删数据库记录和自己生成的缩略图/预览图，不碰原图
+export function removeLibrary(root: string | null): RemoveLibraryResult | null {
+  const db = getDB()
+  const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
+  const args = root === null ? [] : [root]
+
+  const rows = db.prepare(`SELECT storageKey, thumbnailKey FROM photos WHERE ${where}`).all(...args) as any[]
+  if (rows.length === 0) return null
+
+  const removedPhotos = db.transaction(() => db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes)()
+
+  let thumbnailsDeleted = 0
+  let previewsDeleted = 0
+  for (const r of rows) {
+    try {
+      if (r.thumbnailKey && tryUnlink(safeJoin(PATHS.THUMBS_BASE_PATH, r.thumbnailKey))) thumbnailsDeleted++
+    } catch {
+      // 路径异常则跳过
+    }
+    try {
+      if (r.storageKey) {
+        const name = escapeKey(normalizeKey(r.storageKey)) + '.jpg'
+        if (tryUnlink(safeJoin(PATHS.PREVIEWS_BASE_PATH, name))) previewsDeleted++
+      }
+    } catch {
+      // 路径异常则跳过
+    }
+  }
+
+  // 被移除的照片可能是别的照片的原片，也可能让地点组变空
+  try {
+    recomputeEditDetection()
+  } catch (e) {
+    console.error('[Library] 重算修图判定失败:', e)
+  }
+  let placeGroupsRemoved = 0
+  try {
+    placeGroupsRemoved = assignPlaceGroups().removed
+  } catch (e) {
+    console.error('[Library] 重算地点组失败:', e)
+  }
+  try {
+    resolvePhotos()
+  } catch (e) {
+    console.error('[Library] 重算地点名失败:', e)
+  }
+
+  return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
 }
 
 // 目录名：最后一段；盘符根目录等没有最后一段时用 root 本身
