@@ -18,7 +18,7 @@
             <aside class="lib-side">
               <div class="lib-side-head">
                 <button v-if="phase !== 'done'" type="button" class="act-btn quiet" :disabled="!canUpdateAll || geoRunning"
-                  @click="updateAll">全部更新</button>
+                  @click="updateAll">全部重新扫描</button>
                 <button v-else type="button" class="act-btn quiet" @click="finish">完成</button>
               </div>
 
@@ -40,9 +40,14 @@
                     </span>
                   </span>
                 </button>
+                <button v-if="libs.length" type="button" class="lib-add" :disabled="running || geoRunning"
+                  aria-label="添加图库" title="添加图库" @click="openScan('')">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
+                    stroke-linecap="round" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
               </nav>
-
-              <button type="button" class="act-btn lib-add" :disabled="running || geoRunning"@click="openScan('')">添加图库</button>
             </aside>
 
             <section class="lib-main">
@@ -69,11 +74,12 @@
                     <div class="lib-info">
                       <h3 class="lib-name">{{ nameOf(cur) }}</h3>
                       <p v-if="cur.root !== null" class="lib-path">{{ cur.root }}</p>
-                      <p v-else class="lib-note">扫描时未记录所属文件夹的旧照片，重新扫描它们所在的文件夹后会归入对应图库</p>
+                      <p v-else class="lib-path">来源文件夹未记录<HelpTip
+                          :text="['这些是较早扫描的照片，当时还没有记录来源文件夹', '重新扫描它们所在的文件夹后，会自动归入对应图库']" /></p>
                       <p class="lib-span">{{ spanText(cur) }}</p>
                       <div class="lib-btns">
                         <button type="button" class="act-btn lib-update" :disabled="updateDisabled(cur) || geoRunning"
-                          :title="updateTitle(cur)" @click="openScan(cur.root ?? '')">更新</button>
+                          :title="updateTitle(cur)" @click="openScan(cur.root ?? '')">重新扫描</button>
                         <button type="button" class="act-btn lib-update" :disabled="openDisabled(cur)"
                           :title="openTitle(cur)" @click="openFolder(cur)">打开文件夹</button>
                       </div>
@@ -102,27 +108,51 @@
 
                   <div class="lib-row">
                     <div class="lib-row-text">
-                      <span class="lib-row-title">地名</span>
-                      <span class="lib-row-desc">已有地名 {{ cur.namedCount }} / {{ cur.gpsCount }} 张</span>
+                      <span class="lib-row-title">地理编码<HelpTip
+                          :text="['按照片的 GPS 坐标向地图服务查询地名', '补全缺失：只查询还没有地名的地点', '全部重新请求：重新查询所有地点，手动填写的地名不受影响']" /></span>
+                      <span v-if="cur.gpsCount === 0" class="lib-row-desc">没有带 GPS 的照片</span>
+                      <span v-else-if="cur.pendingGroups === 0" class="lib-row-desc lib-state-line">
+                        <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                          stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                          aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                        {{ cur.placeGroups }} 个地点都已有地名
+                      </span>
+                      <span v-else class="lib-row-desc lib-state-line">
+                        <span class="lib-dot" aria-hidden="true"></span>
+                        {{ cur.placeGroups }} 个地点，{{ cur.pendingGroups }} 个还没有地名
+                      </span>
                     </div>
                     <div class="lib-row-btns">
-                      <button type="button" class="act-btn" :disabled="geoDisabled(cur)" :title="geoTitleAttr(cur)"
-                        @click="askGeocode('fill')">{{ estimating === 'fill' ? '估算中…' : '补全地名' }}</button>
-                      <button type="button" class="act-btn" :disabled="geoDisabled(cur)" :title="geoTitleAttr(cur)"
-                        @click="askGeocode('refresh')">{{ estimating === 'refresh' ? '估算中…' : '重新请求地名' }}</button>
+                      <button type="button" class="act-btn" :disabled="fillDisabled(cur)" :title="fillTitle(cur)"
+                        @click="askGeocode('fill')">{{ estimating === 'fill' ? '估算中…' : '补全缺失' }}</button>
+                      <button type="button" class="act-btn" :disabled="refreshDisabled(cur)" :title="refreshTitle(cur)"
+                        @click="askGeocode('refresh')">{{ estimating === 'refresh' ? '估算中…' : '全部重新请求' }}</button>
                     </div>
                   </div>
-                  <div v-if="geoShown(cur)" class="lib-geo">
-                    <template v-if="job && job.running && job.root === cur.root">
-                      <div class="lib-geo-bar" role="progressbar" :aria-valuenow="job.index ?? 0"
-                        :aria-valuemax="job.total ?? 0">
-                        <div class="lib-geo-fill" :style="{ width: geoPct + '%' }"></div>
-                      </div>
-                      <p class="lib-geo-text">{{ job.mode === 'refresh' ? '正在重新请求地名…' : '正在补全地名…' }} {{ job.index ?? 0 }} / {{ job.total ?? 0 }}</p>
-                    </template>
-                    <p v-else-if="job && job.running" class="lib-geo-text">另一个图库正在更新地名</p>
-                    <p v-else-if="geoError" class="lib-err">{{ geoError }}</p>
-                    <p v-else-if="geoMsg" class="lib-geo-text">{{ geoMsg }}</p>
+                  <div v-if="geoShown(cur)" class="lib-geo" :class="{ 'is-error': !!geoError && !(job && job.running) }">
+                    <div class="lib-geo-main">
+                      <span v-if="geoBar.icon === 'spin'" class="lib-spin" aria-hidden="true"></span>
+                      <svg v-else-if="geoBar.icon === 'ok'" class="lib-ico ok" viewBox="0 0 24 24" width="16"
+                        height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                        stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                      <svg v-else-if="geoBar.icon === 'warn'" class="lib-ico warn" viewBox="0 0 24 24" width="16"
+                        height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                        stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z" /><path d="M12 10v4M12 17v.5" /></svg>
+                      <svg v-else class="lib-ico" viewBox="0 0 24 24" width="16" height="16" fill="none"
+                        stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8v.5" /></svg>
+                      <span class="lib-geo-text">{{ geoBar.text }}</span>
+                      <span v-if="geoBar.count" class="lib-geo-count">{{ geoBar.count }}</span>
+                      <button v-if="geoBar.closable" type="button" class="lib-geo-x" aria-label="关闭提示"
+                        @click="dismissGeo">
+                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+                          stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                      </button>
+                    </div>
+                    <div v-if="geoBar.icon === 'spin'" class="lib-geo-bar" role="progressbar"
+                      :aria-valuenow="job?.index ?? 0" :aria-valuemax="job?.total ?? 0">
+                      <div class="lib-geo-fill" :style="{ width: geoPct + '%' }"></div>
+                    </div>
                   </div>
 
                   <div class="lib-row">
@@ -140,24 +170,36 @@
             </section>
           </div>
 
-          <LibraryConfirm :show="confirmKind === 'geocode'" :title="geoTitle" confirm-text="开始"
+          <LibraryConfirm :show="confirmKind === 'geocode'" :title="geoTitle" confirm-text="开始查询"
             @confirm="startGeocode" @cancel="confirmKind = null">
             <template v-if="estimate">
-              <p>{{ geoBody }}</p>
-              <p>手动填写的地名不受影响。</p>
-              <p v-if="estimate.sharedGroups > 0">其中 {{ estimate.sharedGroups }} 个地点也包含其他图库的照片，它们的地名会一起更新。</p>
-              <div v-if="estimate.calls.length" class="lib-usage">
-                <p v-for="c in estimate.calls" :key="c.provider + c.sku" :class="{ 'is-warn': c.calls > c.remaining }">
-                  {{ providerName(c.provider) }} {{ skuName(c.sku) }} {{ c.calls }} 次 · 剩余 {{ c.remaining }}<template
-                    v-if="c.calls > c.remaining">，额度不足，用完会中途停止</template>
-                </p>
+              <div class="lc-main">
+                <p class="lc-big"><span class="lc-num">{{ estimate.targetGroups }}</span> 个地点</p>
+                <p class="lc-desc">{{ geoBody }}</p>
               </div>
+              <div v-if="estimate.calls.length" class="lc-usage">
+                <p class="lc-usage-title">预计用量</p>
+                <div v-for="c in estimate.calls" :key="c.provider + c.sku" class="lc-usage-row">
+                  <span>{{ providerName(c.provider) }} · {{ skuName(c.sku) }}</span>
+                  <span class="lc-r">{{ c.calls.toLocaleString() }} 次</span>
+                  <span v-if="c.calls > c.remaining" class="lc-r lc-warn">额度不足</span>
+                  <span v-else class="lc-r lc-muted">剩余 {{ c.remaining.toLocaleString() }}</span>
+                </div>
+                <p v-if="estimate.calls.some((c) => c.calls > c.remaining)" class="lc-warn-note">额度不足的服务用完后会中途停止，已查询的结果会保留。</p>
+              </div>
+              <ul class="lc-notes">
+                <li>手动填写的地名不受影响</li>
+                <li v-if="estimate.sharedGroups > 0">其中 {{ estimate.sharedGroups }} 个地点与其他图库共用，会一起更新</li>
+              </ul>
             </template>
           </LibraryConfirm>
 
           <LibraryConfirm :show="confirmKind === 'remove'" title="移除图库" confirm-text="移除" danger :busy="removing"
             :error="removeError" @confirm="doRemove" @cancel="confirmKind = null">
-            <p v-if="cur">将移除「{{ nameOf(cur) }}」的 {{ cur.photoCount }} 张照片记录及其缩略图、预览图。原图文件不会被删除，之后重新添加这个文件夹可以恢复，但手动填写的地名、作品集挑选等需要重做。</p>
+            <template v-if="cur">
+              <p>将移除「{{ nameOf(cur) }}」的 {{ cur.photoCount }} 张照片记录，以及它们的缩略图和预览图。</p>
+              <p class="lc-sub">原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和作品集挑选需要重做。</p>
+            </template>
           </LibraryConfirm>
         </div>
       </div>
@@ -171,6 +213,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ScanModal from '../ScanModal.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
+import HelpTip from '../settings/HelpTip.vue'
 import { usePhotosStore } from '../../stores/photos'
 import { runScan, type RunScanResult } from './runScan'
 import '../settings/settings.css'
@@ -186,6 +229,8 @@ type LibraryInfo = {
   gpsCount: number
   namedCount: number
   editedCount: number
+  placeGroups: number
+  pendingGroups: number
   covers: { id: string; thumbnailUrl: string }[]
 }
 
@@ -245,7 +290,8 @@ const estimating = ref<GeocodeMode | null>(null)
 const estimate = ref<Estimate | null>(null)
 const geoMode = ref<GeocodeMode>('fill')
 const geoError = ref('')
-const geoMsg = ref('')
+// 完成结果（供提示条显示）
+const geoDone = ref<GeoJob | null>(null)
 // 当前地名提示属于哪个图库（'' 为未归属）
 const geoKey = ref<string | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -266,18 +312,16 @@ const geoPct = computed(() => {
   const j = job.value
   return j && j.total ? Math.min(100, Math.round(((j.index ?? 0) / j.total) * 100)) : 0
 })
-const geoTitle = computed(() => (geoMode.value === 'fill' ? '补全地名' : '重新请求地名'))
-const geoBody = computed(() => {
-  const n = estimate.value?.targetGroups ?? 0
-  return geoMode.value === 'fill'
-    ? `将为 ${n} 个还没有地名的地点请求地名。`
-    : `将为这个图库的全部 ${n} 个地点重新请求地名，已有的自动地名会被新结果替换。`
-})
+const geoTitle = computed(() => (geoMode.value === 'fill' ? '补全缺失的地名' : '全部重新请求地名'))
+const geoBody = computed(() =>
+  geoMode.value === 'fill'
+    ? '还没有地名，将逐个向地图服务查询。'
+    : '将全部重新查询，已有的自动地名会被新结果替换。',
+)
 const PROVIDERS: Record<string, string> = { amap: '高德', mapbox: 'Mapbox', google: 'Google' }
 const SKUS: Record<string, string> = { regeo: '逆地理', geocode: '地理编码', nearby_pro: '周边地点' }
 const providerName = (p: string) => PROVIDERS[p] ?? p
 const skuName = (s: string) => SKUS[s] ?? s
-const emptyMsg = (mode: GeocodeMode) => (mode === 'fill' ? '没有需要补全的地点' : '这个图库没有地点可以请求')
 
 // 错误信息优先取响应 JSON 里的 error 字段
 async function errOf(res: Response): Promise<string> {
@@ -341,7 +385,7 @@ function updateDisabled(l: LibraryInfo) {
 }
 
 function updateTitle(l: LibraryInfo) {
-  if (l.root === null) return '未归属的照片没有可更新的文件夹'
+  if (l.root === null) return '未归属的照片没有可扫描的文件夹'
   if (!l.online) return '文件夹当前无法访问'
   return ''
 }
@@ -368,21 +412,50 @@ async function openFolder(l: LibraryInfo) {
   }
 }
 
-// 地名按钮：离线或没有 GPS 照片时禁用
-function geoDisabled(l: LibraryInfo) {
+// 地理编码按钮：离线或没有 GPS 照片时禁用
+function geoBase(l: LibraryInfo) {
   return busyAny.value || estimating.value !== null || (l.root !== null && !l.online) || l.gpsCount === 0
 }
 
-function geoTitleAttr(l: LibraryInfo) {
+function geoBaseTitle(l: LibraryInfo) {
   if (l.root !== null && !l.online) return '文件夹当前无法访问'
   if (l.gpsCount === 0) return '这个图库没有带 GPS 的照片'
   return ''
 }
 
-// 「地名」行下方是否有内容
+const fillDisabled = (l: LibraryInfo) => geoBase(l) || l.pendingGroups === 0
+const fillTitle = (l: LibraryInfo) => geoBaseTitle(l) || (l.pendingGroups === 0 ? '没有缺失的地名' : '')
+const refreshDisabled = (l: LibraryInfo) => geoBase(l) || l.placeGroups === 0
+const refreshTitle = (l: LibraryInfo) => geoBaseTitle(l) || (l.placeGroups === 0 ? '这个图库没有地点' : '')
+
+// 「地理编码」行下方是否有反馈条
 function geoShown(l: LibraryInfo) {
   if (job.value?.running) return true
-  return !!(geoError.value || geoMsg.value) && keyOf(l) === geoKey.value
+  return !!(geoError.value || geoDone.value) && keyOf(l) === geoKey.value
+}
+
+// 反馈条内容
+const geoBar = computed(() => {
+  const j = job.value
+  if (j?.running) {
+    if (j.root === cur.value?.root) {
+      return { icon: 'spin', text: '正在查询地名', count: `${j.index ?? 0} / ${j.total ?? 0}`, closable: false }
+    }
+    return { icon: 'info', text: '另一个图库正在查询地名', count: '', closable: false }
+  }
+  if (geoError.value) return { icon: 'warn', text: geoError.value, count: '', closable: true }
+  const d = geoDone.value
+  if (!d) return { icon: 'info', text: '', count: '', closable: false }
+  if (d.error) return { icon: 'warn', text: `查询出错：${d.error}`, count: '', closable: true }
+  let t = `已查询 ${d.done ?? 0} 个地点`
+  if ((d.failed ?? 0) > 0) t += `，${d.failed} 个失败`
+  if (d.quotaExceeded) t += '。额度用完，剩余的地点没有查询'
+  return { icon: (d.failed ?? 0) > 0 ? 'warn' : 'ok', text: t, count: '', closable: true }
+})
+
+function dismissGeo() {
+  geoError.value = ''
+  geoDone.value = null
 }
 
 async function askGeocode(mode: GeocodeMode) {
@@ -390,13 +463,14 @@ async function askGeocode(mode: GeocodeMode) {
   if (!l) return
   geoKey.value = keyOf(l)
   geoError.value = ''
-  geoMsg.value = ''
+  geoDone.value = null
   geoMode.value = mode
   estimating.value = mode
   try {
     const est = (await postJson('/api/libraries/geocode/estimate', { root: l.root, mode })) as Estimate
     if (est.targetGroups === 0) {
-      geoMsg.value = emptyMsg(mode)
+      // 兜底：列表数据过期，重新加载
+      await reloadList()
       return
     }
     estimate.value = est
@@ -415,11 +489,11 @@ async function startGeocode() {
   const mode = geoMode.value
   geoKey.value = keyOf(l)
   geoError.value = ''
-  geoMsg.value = ''
+  geoDone.value = null
   try {
     const d = (await postJson('/api/libraries/geocode', { root: l.root, mode })) as { started: boolean; total: number }
     if (!d.started) {
-      geoMsg.value = emptyMsg(mode)
+      await reloadList()
       return
     }
     job.value = { running: true, root: l.root, mode, index: 0, total: d.total, done: 0, failed: 0 }
@@ -460,13 +534,15 @@ async function pollStatus() {
   stopPolling()
   job.value = null
   if (s.root !== undefined) geoKey.value = s.root ?? ''
-  let msg = `已完成：成功 ${s.done ?? 0}，失败 ${s.failed ?? 0}`
-  if (s.quotaExceeded) msg += '，额度用完，已中途停止'
-  if (s.error) msg += `。出错：${s.error}`
-  geoMsg.value = msg
+  geoDone.value = s
   geoError.value = ''
   dirty.value = true
   // 刷新统计，保持当前选中项
+  await reloadList()
+}
+
+// 只刷新列表数据，保持选中项
+async function reloadList() {
   try {
     const res = await fetch('/api/libraries')
     if (res.ok) libs.value = ((await res.json()) as { libraries: LibraryInfo[] }).libraries ?? []
@@ -497,7 +573,7 @@ async function doRemove() {
     const d = (await postJson('/api/libraries', { root: l.root }, 'DELETE')) as { removedPhotos: number }
     confirmKind.value = null
     dirty.value = true
-    geoMsg.value = ''
+    geoDone.value = null
     geoError.value = ''
     selKey.value = null
     await load()
@@ -514,7 +590,7 @@ function statusText(l: LibraryInfo) {
   if (!s) return ''
   switch (s.kind) {
     case 'wait': return '等待中'
-    case 'run': return `更新中 ${Math.round(s.p * 100)}%`
+    case 'run': return `扫描中 ${Math.round(s.p * 100)}%`
     case 'done': return `新增 ${s.r.added} · 更新 ${s.r.updated} · 清理 ${s.r.cleaned}`
     case 'fail': return '失败'
     case 'skip': return '已跳过'
@@ -604,7 +680,7 @@ watch(
     dirty.value = false
     confirmKind.value = null
     removedMsg.value = ''
-    geoMsg.value = ''
+    geoDone.value = null
     geoError.value = ''
     openError.value = ''
     job.value = null
@@ -836,9 +912,35 @@ onBeforeUnmount(() => {
   color: var(--sd-warn);
 }
 
+/* 列表末尾的虚线「添加图库」格 */
 .lib-add {
+  display: grid;
   flex-shrink: 0;
-  width: 100%;
+  place-items: center;
+  height: 52px;
+  margin-top: 4px;
+  padding: 0;
+  border: 1px dashed color-mix(in srgb, var(--sd-chrome-text) 50%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sd-chrome-text);
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.lib-add:hover:not(:disabled) {
+  border-color: var(--sd-chrome-strong);
+  color: var(--sd-chrome-strong);
+}
+
+.lib-add:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lib-add:focus-visible {
+  outline: 2px solid var(--sd-chrome-text);
+  outline-offset: 1px;
 }
 
 .lib-main {
@@ -930,7 +1032,6 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 
-.lib-note,
 .lib-span {
   margin: 0;
   font-size: var(--sd-fs-body);
@@ -1016,51 +1117,208 @@ onBeforeUnmount(() => {
   color: var(--ui-text-highlighted);
 }
 
+.lib-state-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lib-ico {
+  flex-shrink: 0;
+  color: var(--ui-text-muted);
+}
+
+.lib-ico.ok {
+  color: var(--sd-ok);
+}
+
+.lib-ico.warn {
+  color: var(--sd-warn);
+}
+
+.lib-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--sd-warn);
+}
+
+/* 反馈条：进度 / 结果 / 错误 */
 .lib-geo {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ui-bg-accented);
+}
+
+.lib-geo-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lib-geo-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text);
+}
+
+.lib-geo.is-error .lib-geo-text {
+  color: var(--ui-error, #e5484d);
+}
+
+.lib-geo-count {
+  font-size: var(--sd-fs-body);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
+}
+
+.lib-geo-x {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+
+.lib-geo-x:hover {
+  color: var(--ui-text-highlighted);
+}
+
+.lib-spin {
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  margin: 1px;
+  border: 2px solid var(--ui-border-accented);
+  border-top-color: var(--ui-text-highlighted);
+  border-radius: 50%;
+  animation: lib-spin 0.8s linear infinite;
+}
+
+@keyframes lib-spin {
+  to { transform: rotate(360deg); }
 }
 
 .lib-geo-bar {
-  height: 6px;
+  height: 3px;
   overflow: hidden;
-  border-radius: 3px;
-  background: var(--ui-bg-accented);
+  border-radius: 2px;
+  background: var(--ui-border-accented);
 }
 
 .lib-geo-fill {
   height: 100%;
-  border-radius: 3px;
-  background: var(--sd-chrome-strong);
+  border-radius: 2px;
+  background: var(--sd-ok);
   transition: width 0.4s ease;
 }
 
-.lib-geo-text {
-  margin: 0;
+/* 确认框内容（插槽内容，需 :deep） */
+.lib-container :deep(.lc-main) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lib-container :deep(.lc-big) {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text-highlighted);
+}
+
+.lib-container :deep(.lc-num) {
+  font-size: 28px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-highlighted);
+}
+
+.lib-container :deep(.lc-usage-title) {
+  margin-bottom: 4px;
   font-size: var(--sd-fs-cap);
   color: var(--ui-text-muted);
 }
 
-/* 确认框里的预计用量 */
-.lib-usage {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: var(--sd-r-ctl);
-  background: var(--ui-bg-accented);
+.lib-container :deep(.lc-usage-row) {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--ui-border);
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text);
+}
+
+.lib-container :deep(.lc-usage-row:last-of-type) {
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.lib-container :deep(.lc-r) {
+  min-width: 72px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-container :deep(.lc-muted) {
+  color: var(--ui-text-muted);
+}
+
+.lib-container :deep(.lc-warn),
+.lib-container :deep(.lc-warn-note) {
+  color: var(--sd-warn);
+}
+
+.lib-container :deep(.lc-warn-note) {
+  margin-top: 6px;
   font-size: var(--sd-fs-cap);
 }
 
-.lib-usage :deep(p),
-.lib-usage p {
+.lib-container :deep(.lc-notes) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.7;
+  color: var(--ui-text-muted);
 }
 
-.lib-usage .is-warn {
-  color: var(--sd-warn);
+.lib-container :deep(.lc-notes li) {
+  position: relative;
+  padding-left: 12px;
+}
+
+.lib-container :deep(.lc-notes li)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.8em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.lib-container :deep(.lc-sub) {
+  font-size: var(--sd-fs-cap);
 }
 
 /* 进出场 */
@@ -1125,7 +1383,11 @@ onBeforeUnmount(() => {
 :global(html[data-motion='low'] .lib-fade-leave-active .lib-container),
 :global(html[data-motion='low'] .lib-item),
 :global(html[data-motion='low'] .lib-close),
+:global(html[data-motion='low'] .lib-add),
 :global(html[data-motion='low'] .lib-geo-fill) {
   transition: none;
+}
+:global(html[data-motion='low'] .lib-spin) {
+  animation: none;
 }
 </style>
