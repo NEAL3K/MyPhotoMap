@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { spawn } from 'node:child_process'
 import { getDB } from '../db'
 import { PATHS } from '../config'
 import { escapeKey, normalizeKey, safeJoin } from './scan'
@@ -190,7 +191,7 @@ function libraryGroups(root: string | null): TargetGroup[] {
   `).all(...args, ...args) as TargetGroup[]
 }
 
-function hasPhotos(root: string | null): boolean {
+export function hasPhotos(root: string | null): boolean {
   const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
   return !!getDB().prepare(`SELECT 1 FROM photos WHERE ${where} LIMIT 1`).get(...(root === null ? [] : [root]))
 }
@@ -293,4 +294,23 @@ export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { s
 
 export function getLibraryGeocodeStatus(): LibraryGeocodeStatus {
   return { ...geocodeJob }
+}
+
+// 在系统文件管理器中打开图库文件夹；'not-found' 图库不存在，'inaccessible' 目录无法访问
+export function openLibraryFolder(root: string): 'ok' | 'not-found' | 'inaccessible' {
+  if (!hasPhotos(root)) return 'not-found'
+  try {
+    if (!fs.statSync(root).isDirectory()) return 'inaccessible'
+  } catch {
+    return 'inaccessible'
+  }
+  // explorer.exe 退出码不可靠，不等待；不经过 shell
+  const [cmd, arg] =
+    process.platform === 'win32' ? ['explorer.exe', root.replace(/\//g, '\\')]
+    : process.platform === 'darwin' ? ['open', root]
+    : ['xdg-open', root]
+  const child = spawn(cmd, [arg], { detached: true, stdio: 'ignore' })
+  child.on('error', (e) => console.error('[Library] 打开文件夹失败:', e))
+  child.unref()
+  return 'ok'
 }

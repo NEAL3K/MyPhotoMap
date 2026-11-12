@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { listLibraries, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, getLibraryGeocodeStatus, type GeocodeMode } from '../services/libraries'
+import { listLibraries, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, getLibraryGeocodeStatus, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { isScanning } from '../services/scan'
 
 export const librariesRouter = Router()
@@ -82,6 +82,20 @@ librariesRouter.post('/geocode', (req, res) => {
 librariesRouter.get('/geocode/status', (_req, res) => {
   try {
     res.json(getLibraryGeocodeStatus())
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 在系统文件管理器中打开图库文件夹
+librariesRouter.post('/open', (req, res) => {
+  const root = req.body?.root
+  if (typeof root !== 'string' || root === '') return res.status(400).json({ error: 'root 必须是非空字符串' })
+  try {
+    const r = openLibraryFolder(root)
+    if (r === 'not-found') return res.status(404).json({ error: '图库不存在' })
+    if (r === 'inaccessible') return res.status(409).json({ error: '文件夹当前无法访问' })
+    res.json({ ok: true })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
