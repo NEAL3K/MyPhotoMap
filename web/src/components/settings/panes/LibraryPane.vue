@@ -4,44 +4,37 @@
       <span class="row-label">图库</span>
     </div>
     <div class="btn-group">
-      <button type="button" class="act-btn" @click="showScanModal = true">扫描</button>
       <button type="button" class="act-btn danger" @click="showResetModal = true">重置</button>
     </div>
   </div>
   <div class="row row-block">
-    <span class="row-label">成片识别</span><HelpTip :text="['文件夹名命中时，其中的照片视为成片', '放在这些文件夹里的照片会被识别为修过的作品']" />
+    <span class="row-label">成片文件夹</span><HelpTip :text="['修图软件处理过的照片会自动识别为成片', '这里是补充规则：放在这些文件夹里的照片一律算成片，适合没留下修图痕迹的照片']" />
     <input v-model="foldersText" class="text-input" type="text" placeholder="如 outputs、exports" spellcheck="false"
-      aria-label="成片识别" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
+      aria-label="成片文件夹" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
     <p v-if="foldersStatus" class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus }}</p>
   </div>
 
-  <!-- 扫描 / 重置模态框（内部已 Teleport 到 body） -->
-  <ScanModal v-model:show="showScanModal" @scan-complete="photos.markScanned()" />
+  <!-- 重置模态框（内部已 Teleport 到 body）；扫描入口在图库对话框里 -->
   <ResetModal v-model:show="showResetModal" />
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
-import { usePhotosStore } from '../../../stores/photos'
+import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
-import ScanModal from '../../ScanModal.vue'
 import ResetModal from '../../ResetModal.vue'
 
-const photos = usePhotosStore()
-const showScanModal = ref(false)
 const showResetModal = ref(false)
 
 // 告知设置对话框：子模态框打开时 Esc 不应关闭下层的设置对话框
 const childModalOpen = inject<Ref<boolean> | null>('settingsChildModalOpen', null)
-const anyModal = computed(() => showScanModal.value || showResetModal.value)
-watch(anyModal, (v) => {
+watch(showResetModal, (v) => {
   if (childModalOpen) childModalOpen.value = v
 })
 onBeforeUnmount(() => {
   if (childModalOpen) childModalOpen.value = false
 })
 
-// 成片识别：挂载时读取，失焦 / 回车保存
+// 成片文件夹：挂载时读取，失焦 / 回车保存
 const foldersText = ref('')
 const foldersSaved = ref('')
 const foldersBusy = ref(false)
