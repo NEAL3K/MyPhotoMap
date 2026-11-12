@@ -16,16 +16,43 @@
 
           <div class="lib-layout">
             <aside class="lib-side">
-              <div class="lib-side-head">
-                <button v-if="phase !== 'done'" type="button" class="act-btn quiet" :disabled="!canUpdateAll || geoRunning"
-                  @click="updateAll">全部重新扫描</button>
-                <button v-else type="button" class="act-btn quiet" @click="finish">完成</button>
+              <div class="lib-side-head" :class="{ selecting }">
+                <button v-if="phase === 'done'" type="button" class="act-btn quiet" @click="finish">完成</button>
+                <template v-else-if="selecting">
+                  <!-- 全选：全部勾选 / 部分勾选（横线）/ 未勾选 -->
+                  <button type="button" class="lib-check-all" role="checkbox"
+                    :aria-checked="allPicked ? 'true' : somePicked ? 'mixed' : 'false'" @click="toggleAll">
+                    <span class="lib-box" :class="{ on: allPicked || somePicked }" aria-hidden="true">
+                      <svg v-if="allPicked" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
+                      <svg v-else-if="somePicked" viewBox="0 0 16 16" width="12" height="12" fill="none"
+                        stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h8" /></svg>
+                    </span>
+                    全选
+                  </button>
+                  <div class="lib-batch-btns">
+                    <button type="button" class="act-btn quiet" @click="exitSelect">取消</button>
+                    <button type="button" class="act-btn primary" :disabled="!picked.size"
+                      @click="startBatch">扫描 {{ picked.size }} 个</button>
+                  </div>
+                </template>
+                <button v-else type="button" class="act-btn quiet" :disabled="!canUpdateAll || geoRunning"
+                  @click="enterSelect">批量重新扫描</button>
               </div>
 
               <nav class="lib-list" aria-label="图库列表">
                 <button v-for="l in libs" :key="keyOf(l)" type="button" class="lib-item"
-                  :class="{ active: keyOf(l) === selKey }" :aria-current="keyOf(l) === selKey ? 'true' : undefined"
-                  @click="selKey = keyOf(l)">
+                  :class="{ active: keyOf(l) === selKey, 'is-off': selecting && !updatable(l) }"
+                  :aria-current="!selecting && keyOf(l) === selKey ? 'true' : undefined"
+                  :role="selecting ? 'checkbox' : undefined"
+                  :aria-checked="selecting ? (picked.has(keyOf(l)) ? 'true' : 'false') : undefined"
+                  :aria-disabled="selecting && !updatable(l) ? 'true' : undefined"
+                  :title="selecting ? updateTitle(l) : undefined" @click="onItemClick(l)">
+                  <span v-if="selecting" class="lib-box" :class="{ on: picked.has(keyOf(l)) }" aria-hidden="true">
+                    <svg v-if="picked.has(keyOf(l))" viewBox="0 0 16 16" width="12" height="12" fill="none"
+                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path
+                        d="M3.5 8.5l3 3 6-6.5" /></svg>
+                  </span>
                   <span class="lib-thumb">
                     <img v-if="l.covers[0]" :src="l.covers[0].thumbnailUrl" alt="" loading="lazy" />
                   </span>
@@ -40,7 +67,7 @@
                     </span>
                   </span>
                 </button>
-                <button v-if="libs.length" type="button" class="lib-add" :disabled="running || geoRunning"
+                <button v-if="libs.length && !selecting" type="button" class="lib-add" :disabled="running || geoRunning"
                   aria-label="添加图库" title="添加图库" @click="openScan('')">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                     stroke-linecap="round" aria-hidden="true">
@@ -239,7 +266,6 @@ type ItemStatus =
   | { kind: 'run'; p: number }
   | { kind: 'done'; r: RunScanResult }
   | { kind: 'fail' }
-  | { kind: 'skip' }
 
 const props = defineProps<{ show: boolean; initialRoot?: string }>()
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
@@ -255,10 +281,14 @@ const selKey = ref<string | null>(null)
 const scanOpen = ref(false)
 const scanPath = ref('')
 
-// 全部更新：idle 未开始，running 进行中，done 已结束待刷新
+// 批量扫描：idle 未开始，running 进行中，done 已结束待刷新
 const phase = ref<'idle' | 'running' | 'done'>('idle')
 const statuses = ref<Record<string, ItemStatus>>({})
 const running = computed(() => phase.value === 'running')
+
+// 批量扫描的勾选模式：列表项显示复选框，picked 为已勾选图库的键
+const selecting = ref(false)
+const picked = ref<Set<string>>(new Set())
 
 type GeocodeMode = 'fill' | 'refresh'
 type Estimate = {
@@ -307,7 +337,7 @@ const dirty = ref(false)
 
 const geoRunning = computed(() => !!job.value?.running)
 const busyAny = computed(() => running.value || geoRunning.value)
-const removeDisabled = computed(() => busyAny.value || removing.value)
+const removeDisabled = computed(() => busyAny.value || removing.value || selecting.value)
 const geoPct = computed(() => {
   const j = job.value
   return j && j.total ? Math.min(100, Math.round(((j.index ?? 0) / j.total) * 100)) : 0
@@ -343,6 +373,37 @@ const nameOf = (l: LibraryInfo) => (l.root === null ? '未归属' : l.name || l.
 const cur = computed(() => libs.value.find((l) => keyOf(l) === selKey.value) ?? null)
 const updatable = (l: LibraryInfo) => l.root !== null && l.online
 const canUpdateAll = computed(() => phase.value === 'idle' && libs.value.some(updatable))
+const updatableKeys = computed(() => libs.value.filter(updatable).map(keyOf))
+const allPicked = computed(() => updatableKeys.value.length > 0 && picked.value.size === updatableKeys.value.length)
+const somePicked = computed(() => picked.value.size > 0 && !allPicked.value)
+
+function enterSelect() {
+  picked.value = new Set(updatableKeys.value)
+  selecting.value = true
+}
+
+function exitSelect() {
+  selecting.value = false
+  picked.value = new Set()
+}
+
+function toggleAll() {
+  picked.value = allPicked.value ? new Set() : new Set(updatableKeys.value)
+}
+
+// 勾选模式下点击列表项是切换勾选（不可扫描的忽略），否则是切换详情
+function onItemClick(l: LibraryInfo) {
+  if (!selecting.value) {
+    selKey.value = keyOf(l)
+    return
+  }
+  if (!updatable(l)) return
+  const next = new Set(picked.value)
+  const k = keyOf(l)
+  if (next.has(k)) next.delete(k)
+  else next.add(k)
+  picked.value = next
+}
 
 async function load() {
   loading.value = true
@@ -381,7 +442,7 @@ function spanText(l: LibraryInfo) {
 const gpsPercent = (l: LibraryInfo) => (l.photoCount ? Math.round((l.gpsCount / l.photoCount) * 100) : 0)
 
 function updateDisabled(l: LibraryInfo) {
-  return running.value || !updatable(l)
+  return running.value || selecting.value || !updatable(l)
 }
 
 function updateTitle(l: LibraryInfo) {
@@ -593,7 +654,6 @@ function statusText(l: LibraryInfo) {
     case 'run': return `扫描中 ${Math.round(s.p * 100)}%`
     case 'done': return `新增 ${s.r.added} · 更新 ${s.r.updated} · 清理 ${s.r.cleaned}`
     case 'fail': return '失败'
-    case 'skip': return '已跳过'
   }
 }
 
@@ -614,12 +674,15 @@ function onScanComplete() {
   remember()
 }
 
-async function updateAll() {
-  const targets = libs.value.filter(updatable)
+// 按列表顺序依次扫描已勾选的图库；未勾选的不显示状态
+async function startBatch() {
+  const chosen = picked.value
+  const targets = libs.value.filter((l) => updatable(l) && chosen.has(keyOf(l)))
   if (!targets.length) return
+  exitSelect()
   phase.value = 'running'
   const st: Record<string, ItemStatus> = {}
-  for (const l of libs.value) st[keyOf(l)] = updatable(l) ? { kind: 'wait' } : { kind: 'skip' }
+  for (const l of targets) st[keyOf(l)] = { kind: 'wait' }
   statuses.value = st
 
   let threads = 4
@@ -652,6 +715,7 @@ function finish() {
 
 function close() {
   if (running.value) return
+  exitSelect()
   if (phase.value === 'done') {
     finish()
     return
@@ -667,7 +731,10 @@ function close() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.show && !scanOpen.value && !running.value && !confirmKind.value) close()
+  if (e.key !== 'Escape' || !props.show || scanOpen.value || running.value || confirmKind.value) return
+  // 勾选模式下 Esc 只退出勾选，不关闭对话框
+  if (selecting.value) exitSelect()
+  else close()
 }
 
 watch(
@@ -676,6 +743,7 @@ watch(
     if (!v) return
     phase.value = 'idle'
     statuses.value = {}
+    exitSelect()
     selKey.value = null
     dirty.value = false
     confirmKind.value = null
@@ -724,8 +792,8 @@ onBeforeUnmount(() => {
 
   display: flex;
   flex-direction: column;
-  width: min(960px, 94vw);
-  height: min(720px, 92vh);
+  width: min(1120px, 94vw);
+  height: min(800px, 92vh);
   overflow: hidden;
   border-radius: 16px;
   border: 1px solid #d6d0c3;
@@ -818,7 +886,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 224px;
+  width: 272px;
   flex-shrink: 0;
   padding: 12px;
   border-right: 1px solid var(--sd-chrome-line);
@@ -829,6 +897,87 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
   flex-shrink: 0;
+}
+
+/* 勾选模式：同一行，左「全选」右按钮；窄屏放不下时按钮折到下一行并靠右 */
+.lib-side-head.selecting {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 4px;
+}
+
+.lib-check-all,
+.lib-batch-btns .act-btn {
+  white-space: nowrap;
+}
+
+.lib-batch-btns {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.lib-batch-btns .act-btn {
+  padding: 0 10px;
+}
+
+/* 实心主按钮（与确认框一致） */
+.lib-side .act-btn.primary {
+  border: 0;
+  background: var(--sd-chrome-strong);
+  color: var(--sd-base);
+}
+
+.lib-side .act-btn.primary:hover:not(:disabled) {
+  background: var(--sd-chrome-strong);
+  color: var(--sd-base);
+  opacity: 0.88;
+}
+
+.lib-check-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--sd-ctl-h);
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--sd-r-ctl);
+  background: transparent;
+  color: var(--sd-chrome-text);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-name);
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.lib-check-all:hover {
+  background: var(--sd-chrome-hover);
+  color: var(--sd-chrome-strong);
+}
+
+.lib-check-all:focus-visible {
+  outline: 2px solid var(--sd-chrome-text);
+  outline-offset: 1px;
+}
+
+/* 复选框：未选为描边方框，选中填色并画对勾 / 横线 */
+.lib-box {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--sd-chrome-text);
+  border-radius: 4px;
+  color: var(--sd-base);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.lib-box.on {
+  border-color: var(--sd-chrome-strong);
+  background: var(--sd-chrome-strong);
 }
 
 .lib-side .act-btn:disabled,
@@ -868,6 +1017,16 @@ onBeforeUnmount(() => {
 .lib-item.active {
   background: var(--sd-chrome-hover);
   color: var(--sd-chrome-strong);
+}
+
+/* 勾选模式下不可勾选的图库（未归属 / 离线） */
+.lib-item.is-off {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lib-item.is-off:hover {
+  color: var(--sd-chrome-text);
 }
 
 .lib-thumb {
@@ -1382,6 +1541,8 @@ onBeforeUnmount(() => {
 :global(html[data-motion='low'] .lib-fade-enter-active .lib-container),
 :global(html[data-motion='low'] .lib-fade-leave-active .lib-container),
 :global(html[data-motion='low'] .lib-item),
+:global(html[data-motion='low'] .lib-box),
+:global(html[data-motion='low'] .lib-check-all),
 :global(html[data-motion='low'] .lib-close),
 :global(html[data-motion='low'] .lib-add),
 :global(html[data-motion='low'] .lib-geo-fill) {

@@ -170,8 +170,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
   display: flex;
   flex-direction: column;
-  width: min(960px, 94vw);
-  height: min(720px, 92vh);
+  width: min(1120px, 94vw);
+  height: min(800px, 92vh);
   overflow: hidden;
   border-radius: 16px;
   border: 1px solid #d6d0c3;
@@ -261,7 +261,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 224px;
+  width: 272px;
   flex-shrink: 0;
   padding: 16px 12px;
   overflow-y: auto;
