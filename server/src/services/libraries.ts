@@ -19,7 +19,36 @@ export type LibraryInfo = {
   gpsCount: number
   namedCount: number
   editedCount: number
+  placeGroups: number
+  pendingGroups: number
   covers: { id: string; thumbnailUrl: string }[]
+}
+
+// 贪心挑 4 张尽量不相似的成片（日、地点组都不同优先）
+function pickDiverse(cands: any[]): { id: string; thumbnailUrl: string }[] {
+  const day = (c: any) => (c.dateTaken ? String(c.dateTaken).slice(0, 10) : '')
+  const picked: any[] = []
+  const used = new Set<any>()
+  const take = (c: any) => {
+    picked.push(c)
+    used.add(c)
+  }
+  // 地点组为 NULL 视为各不相同
+  const sameGroup = (a: any, b: any) => a.placeGroupId != null && a.placeGroupId === b.placeGroupId
+  for (const c of cands) {
+    if (picked.length >= 4) break
+    if (picked.every((p) => day(p) !== day(c) && !sameGroup(p, c))) take(c)
+  }
+  for (const c of cands) {
+    if (picked.length >= 4) break
+    if (used.has(c)) continue
+    if (picked.every((p) => day(p) !== day(c) || !sameGroup(p, c))) take(c)
+  }
+  for (const c of cands) {
+    if (picked.length >= 4) break
+    if (!used.has(c)) take(c)
+  }
+  return picked.map((c) => ({ id: c.id, thumbnailUrl: c.thumbnailUrl }))
 }
 
 export type RemoveLibraryResult = {
@@ -138,6 +167,40 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     coverMap.set(r.root, list)
   }
 
+  // 成片候选：每库按时间取前 200 张，成片不少于 4 张时贪心挑不相似的 4 张
+  const editedRows = db.prepare(`
+    SELECT scanRoot AS root, id, thumbnailUrl, dateTaken, placeGroupId FROM (
+      SELECT scanRoot, id, thumbnailUrl, dateTaken, placeGroupId,
+        ROW_NUMBER() OVER (
+          PARTITION BY scanRoot
+          ORDER BY (dateTaken IS NULL), dateTaken DESC, id
+        ) AS rn
+      FROM photos WHERE isEdited = 1
+    ) WHERE rn <= 200 ORDER BY root, rn
+  `).all() as any[]
+  const editedMap = new Map<string | null, any[]>()
+  for (const r of editedRows) {
+    const l = editedMap.get(r.root) ?? []
+    l.push(r)
+    editedMap.set(r.root, l)
+  }
+  for (const [root, cands] of editedMap) {
+    if (cands.length < 4) continue
+    coverMap.set(root, pickDiverse(cands))
+  }
+
+  // 地点组数与未命名组数
+  const groupRows = db.prepare(`
+    SELECT p.scanRoot AS root,
+      COUNT(DISTINCT p.placeGroupId) AS placeGroups,
+      COUNT(DISTINCT CASE WHEN g.geocodedAt IS NULL THEN p.placeGroupId END) AS pendingGroups
+    FROM photos p JOIN place_groups g ON g.id = p.placeGroupId
+    WHERE p.placeGroupId IS NOT NULL
+    GROUP BY p.scanRoot
+  `).all() as any[]
+  const groupMap = new Map<string | null, { placeGroups: number; pendingGroups: number }>()
+  for (const r of groupRows) groupMap.set(r.root ?? null, { placeGroups: r.placeGroups, pendingGroups: r.pendingGroups })
+
   const list: LibraryInfo[] = await Promise.all(stats.map(async (s) => {
     const root: string | null = s.root ?? null
     return {
@@ -151,6 +214,8 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       gpsCount: s.gpsCount,
       namedCount: s.namedCount,
       editedCount: s.editedCount,
+      placeGroups: groupMap.get(root)?.placeGroups ?? 0,
+      pendingGroups: groupMap.get(root)?.pendingGroups ?? 0,
       covers: coverMap.get(root) ?? [],
     }
   }))
