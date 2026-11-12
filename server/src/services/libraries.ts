@@ -3,7 +3,9 @@ import { getDB } from '../db'
 import { PATHS } from '../config'
 import { escapeKey, normalizeKey, safeJoin } from './scan'
 import { recomputeEditDetection } from './editDetection'
-import { assignPlaceGroups, resolvePhotos } from './places'
+import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places'
+import { getApiUsage } from './apiUsage'
+import { iso1A2Code } from '@rapideditor/country-coder'
 
 export type LibraryInfo = {
   root: string | null
@@ -160,4 +162,135 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     const y = b.root.toLowerCase()
     return x < y ? -1 : x > y ? 1 : 0
   })
+}
+
+export type GeocodeMode = 'fill' | 'refresh'
+
+export type GeocodeEstimate = {
+  totalGroups: number
+  pendingGroups: number
+  targetGroups: number
+  sharedGroups: number
+  calls: { provider: string; sku: string; calls: number; remaining: number; limit: number }[]
+}
+
+type TargetGroup = { id: number; lat: number; lng: number; geocodedAt: string | null; shared: number }
+
+// 该图库涉及的地点组（至少有一张该图库照片），shared 表示是否也含其他图库的照片
+function libraryGroups(root: string | null): TargetGroup[] {
+  const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
+  const other = root === null ? 'scanRoot IS NOT NULL' : '(scanRoot IS NULL OR scanRoot <> ?)'
+  const args = root === null ? [] : [root]
+  return getDB().prepare(`
+    SELECT g.id, g.lat, g.lng, g.geocodedAt,
+      EXISTS (SELECT 1 FROM photos p2 WHERE p2.placeGroupId = g.id AND ${other.replace(/scanRoot/g, 'p2.scanRoot')}) AS shared
+    FROM place_groups g
+    WHERE g.id IN (SELECT placeGroupId FROM photos WHERE placeGroupId IS NOT NULL AND ${where})
+    ORDER BY g.id
+  `).all(...args, ...args) as TargetGroup[]
+}
+
+function hasPhotos(root: string | null): boolean {
+  const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
+  return !!getDB().prepare(`SELECT 1 FROM photos WHERE ${where} LIMIT 1`).get(...(root === null ? [] : [root]))
+}
+
+function pickTargets(root: string | null, mode: GeocodeMode) {
+  const all = libraryGroups(root)
+  const pending = all.filter((g) => g.geocodedAt === null)
+  return { all, pending, targets: mode === 'fill' ? pending : all }
+}
+
+// 估算补全/重新请求的 API 用量，只读库，不发请求
+export function estimateLibraryGeocode(root: string | null, mode: GeocodeMode): GeocodeEstimate | null {
+  if (!hasPhotos(root)) return null
+  const { all, pending, targets } = pickTargets(root, mode)
+
+  // 中国：amap regeo 1 次；其他：mapbox geocode + google nearby_pro 各 1 次
+  let cn = 0
+  for (const g of targets) if (iso1A2Code([g.lng, g.lat]) === 'CN') cn++
+  const overseas = targets.length - cn
+  const need = [
+    { provider: 'amap', sku: 'regeo', calls: cn },
+    { provider: 'mapbox', sku: 'geocode', calls: overseas },
+    { provider: 'google', sku: 'nearby_pro', calls: overseas },
+  ]
+
+  const usage = getApiUsage()
+  const calls = need.filter((n) => n.calls > 0).map((n) => {
+    // 按账号汇总：同账号多个 key 共享一个 limit
+    const accounts = new Map<string, { used: number; limit: number }>()
+    for (const u of usage) {
+      if (u.provider !== n.provider || u.sku !== n.sku) continue
+      const a = accounts.get(u.account) ?? { used: 0, limit: u.limit }
+      a.used += u.count
+      accounts.set(u.account, a)
+    }
+    let remaining = 0
+    let limit = 0
+    for (const a of accounts.values()) {
+      remaining += Math.max(0, a.limit - a.used)
+      limit += a.limit
+    }
+    return { ...n, remaining, limit }
+  })
+
+  return {
+    totalGroups: all.length,
+    pendingGroups: pending.length,
+    targetGroups: targets.length,
+    sharedGroups: targets.filter((g) => g.shared).length,
+    calls,
+  }
+}
+
+export type LibraryGeocodeStatus = {
+  running: boolean
+  root?: string | null
+  mode?: GeocodeMode
+  index?: number
+  total?: number
+  done?: number
+  failed?: number
+  quotaExceeded?: boolean
+  error?: string
+  finishedAt?: string
+}
+
+// 进程内单例：同一时间只允许一个任务
+let geocodeJob: LibraryGeocodeStatus = { running: false }
+
+export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { started: boolean; total: number } | null | 'busy' {
+  if (!hasPhotos(root)) return null
+  if (geocodeJob.running) return 'busy'
+  const ids = pickTargets(root, mode).targets.map((g) => g.id)
+  if (ids.length === 0) return { started: false, total: 0 }
+
+  const job: LibraryGeocodeStatus = { running: true, root, mode, index: 0, total: ids.length, done: 0, failed: 0, quotaExceeded: false }
+  geocodeJob = job
+  geocodePendingGroups({
+    ids,
+    onProgress: (info) => {
+      job.index = info.index
+      if (info.ok) job.done = (job.done ?? 0) + 1
+      else job.failed = (job.failed ?? 0) + 1
+    },
+  })
+    .then((r) => {
+      job.done = r.done
+      job.failed = r.failed
+      job.quotaExceeded = r.quotaExceeded
+    })
+    .catch((e: any) => {
+      job.error = e?.message || String(e)
+    })
+    .finally(() => {
+      job.running = false
+      job.finishedAt = new Date().toISOString()
+    })
+  return { started: true, total: ids.length }
+}
+
+export function getLibraryGeocodeStatus(): LibraryGeocodeStatus {
+  return { ...geocodeJob }
 }
