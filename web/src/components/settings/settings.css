@@ -1,7 +1,10 @@
 /* 设置对话框共享样式（非 scoped，统一挂在 .settings-dialog 下避免泄漏） */
 
-/* 字号只用这 5 档，字体分工：楷体 = 标题 / 按钮，无衬线 = 数据 / 说明 / 输入 */
+/* 字号只用这 5 档。字体只有一套：全站的楷体族（--font-kaiti，首选霞鹜文楷），中文、数字、英文都用它 */
 .settings-dialog {
+  --sd-font: var(--font-kaiti);
+  font-family: var(--sd-font);
+
   --sd-fs-title: 22px;
   --sd-fs-section: 18px;
   --sd-fs-name: 16px;
@@ -16,6 +19,14 @@
   /* 状态色：正常（低饱和绿）/ 警告 */
   --sd-ok: #4a9a78;
   --sd-warn: #f5a524;
+}
+
+/* 表单控件默认不继承字体 */
+.settings-dialog button,
+.settings-dialog input,
+.settings-dialog select,
+.settings-dialog textarea {
+  font-family: inherit;
 }
 
 html.dark .settings-dialog {
@@ -45,7 +56,7 @@ html.dark .settings-dialog {
 }
 
 .settings-dialog .row-label {
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
   color: var(--ui-text-highlighted);
 }
@@ -79,7 +90,7 @@ html.dark .settings-dialog {
   border-radius: 6px;
   background: transparent;
   color: var(--ui-text-muted);
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
   line-height: 1;
   cursor: pointer;
@@ -117,7 +128,7 @@ html.dark .settings-dialog {
   border-radius: var(--sd-r-ctl);
   background: transparent;
   color: var(--ui-text-muted);
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
   line-height: 1;
   cursor: pointer;

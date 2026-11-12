@@ -1,7 +1,7 @@
 <template>
-  <div class="settings" :class="{ 'on-map': onMap }">
-    <button class="gear" :class="{ 'is-open': open }" type="button" aria-label="设置" title="设置"
-      aria-haspopup="dialog" :aria-expanded="open" @click="open = !open">
+  <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
+    <button class="gear" :class="{ 'is-open': menuOpen }" type="button" aria-label="设置与图库" title="设置与图库"
+      aria-haspopup="menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3" />
@@ -10,17 +10,65 @@
       </svg>
     </button>
 
+    <Transition name="menu-pop">
+      <div v-if="menuOpen" class="menu" role="menu" aria-label="设置与图库">
+        <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">设置</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('library')">图库</button>
+      </div>
+    </Transition>
+
     <SettingsDialog v-model:show="open" />
+    <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import SettingsDialog from './settings/SettingsDialog.vue'
+import LibraryDialog from './library/LibraryDialog.vue'
 
 const route = useRoute()
 const open = ref(false)
+const libraryOpen = ref(false)
+const libraryRoot = ref<string | undefined>(undefined)
+const menuOpen = ref(false)
+const rootRef = ref<HTMLElement>()
+
+function pick(which: 'settings' | 'library') {
+  menuOpen.value = false
+  if (which === 'settings') open.value = true
+  else {
+    libraryRoot.value = undefined
+    libraryOpen.value = true
+  }
+}
+
+// 点菜单外或按 Esc 关闭菜单
+function onDocPointer(e: PointerEvent) {
+  if (menuOpen.value && !rootRef.value?.contains(e.target as Node)) menuOpen.value = false
+}
+function onDocKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && menuOpen.value) menuOpen.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocPointer)
+  document.addEventListener('keydown', onDocKey)
+  // 图库里扫描 / 全部更新后页面会刷新，这里自动回到图库对话框
+  try {
+    const v = sessionStorage.getItem('mpm:reopenLibrary')
+    if (v !== null) {
+      sessionStorage.removeItem('mpm:reopenLibrary')
+      libraryRoot.value = v
+      libraryOpen.value = true
+    }
+  } catch { /* 存储不可用时忽略 */ }
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointer)
+  document.removeEventListener('keydown', onDocKey)
+})
 
 // 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
 const onMap = computed(() => route.path === '/map' || route.path === '/celestial')
@@ -72,6 +120,63 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
 
 .gear:hover svg {
   transform: rotate(60deg);
+}
+
+.menu {
+  position: absolute;
+  left: 0;
+  bottom: 46px;
+  min-width: 112px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border-accented);
+  background: rgb(from var(--ui-bg) r g b / 0.92);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-text-toned);
+  font-family: var(--font-kaiti);
+  font-size: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-highlighted);
+  outline: none;
+}
+
+.menu-pop-enter-active,
+.menu-pop-leave-active {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.menu-pop-enter-from,
+.menu-pop-leave-to {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+:global(html[data-motion='low'] .settings .menu-pop-enter-active),
+:global(html[data-motion='low'] .settings .menu-pop-leave-active) {
+  transition: none;
+}
+
+:global(html[data-motion='low'] .settings .menu) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--ui-bg);
 }
 
 /* 低动效：无任何动画 */

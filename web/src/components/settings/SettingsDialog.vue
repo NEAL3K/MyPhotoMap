@@ -220,7 +220,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 .sd-top-title {
   margin: 0;
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-section);
   font-weight: 400;
   color: var(--sd-chrome-strong);
@@ -326,7 +326,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   border-radius: 8px;
   background: transparent;
   color: var(--sd-chrome-text);
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
   text-align: left;
   cursor: pointer;
@@ -364,7 +364,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 .sd-title {
   margin: 0 0 4px;
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-title);
   font-weight: 400;
   color: var(--ui-text-highlighted);

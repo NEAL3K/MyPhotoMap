@@ -27,8 +27,8 @@
   --font-serif: Georgia, Cambria, 'Times New Roman', Times, serif;
   /* 等宽字体 */
   --font-mono: 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-  /* 楷体族 */
-  --font-kaiti: 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体', 'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', system-ui, serif;
+  /* 楷体族：霞鹜文楷由 index.html 从 CDN 加载，加载不到时用本机楷体 */
+  --font-kaiti: 'LXGW WenKai', 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体', 'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', system-ui, serif;
 
   /* 动画延迟起始时间 */
   --animation-delay-start: 0s;

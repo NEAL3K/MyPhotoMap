@@ -31,8 +31,8 @@ export const categories: SettingsCategory[] = [
     label: '图库',
     group: '数据与服务',
     items: [
-      { title: '图库', keywords: ['扫描', '重置', '导入', '数据库'] },
-      { title: '成片识别', keywords: ['成片', '文件夹', '修图', '作品'] },
+      { title: '图库', keywords: ['重置', '清空', '数据库'] },
+      { title: '成片文件夹', keywords: ['成片', '识别', '文件夹', '修图', '作品'] },
     ],
   },
   {

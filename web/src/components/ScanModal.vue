@@ -52,6 +52,8 @@ import { categoryConfig } from './scan/types'
 
 const props = defineProps<{
   show: boolean
+  /** 预填路径：有值时直接进入确认步骤 */
+  initialPath?: string
 }>()
 
 const emit = defineEmits<{
@@ -128,7 +130,12 @@ const parseErrorMessage = async (res: Response, fallback: string) => {
 // 当模态框显示时聚焦输入框
 watch(() => props.show, (newShow) => {
   if (newShow) {
-    step.value = 'input'
+    if (props.initialPath) {
+      folderPath.value = props.initialPath
+      step.value = 'confirm'
+    } else {
+      step.value = 'input'
+    }
     inputError.value = ''
     isShaking.value = false
     showErrorCollapse.value = false

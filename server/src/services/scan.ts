@@ -19,12 +19,12 @@ import { performance } from 'node:perf_hooks';
 const BATCH_SIZE = 8
 
 // 缩略图 / 预览图文件名：由绝对路径转义而来
-const escapeKey = (absPath: string) => absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '')
+export const escapeKey = (absPath: string) => absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '')
 const IMG_HEIC = 'image/heic'
 
 // 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
-const normalizeKey = (key: string) => key.replace(/\\/g, '/')
-const safeJoin = (base: string, key: string) => {
+export const normalizeKey = (key: string) => key.replace(/\\/g, '/')
+export const safeJoin = (base: string, key: string) => {
   const resolved = path.resolve(base, key)
   const normalizedBase = path.resolve(base)
   if (!resolved.startsWith(normalizedBase)) throw new Error('Path traversal detected')
@@ -247,7 +247,24 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
   }
 }
 
+// 进行中的扫描数：移除图库等会改动 photos 的操作据此避让
+let activeScans = 0
+export const isScanning = () => activeScans > 0
+
 export async function scanOnce(
+  folderPath?: string,
+  progressCallback?: ProgressCallback,
+  threadCount?: number
+): Promise<ScanResult> {
+  activeScans++
+  try {
+    return await runScan(folderPath, progressCallback, threadCount)
+  } finally {
+    activeScans--
+  }
+}
+
+async function runScan(
   folderPath?: string,
   progressCallback?: ProgressCallback,
   threadCount?: number
