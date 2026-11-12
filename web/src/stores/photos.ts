@@ -116,6 +116,26 @@ export interface PlaceGroup {
   photos?: PlaceGroupPhoto[]
 }
 
+// 地点组列表项（「地点」对话框左栏）：不含候选和照片全量
+export interface PlaceGroupSummary {
+  id: number
+  overrideName: string | null
+  autoName: string | null
+  city: string | null
+  country: string | null
+  district: string | null
+  startTime: string | null
+  endTime: string | null
+  photoCount: number
+  // 组内有单张手动地名的照片数
+  overrideCount: number
+  coverThumbnailUrl: string | null
+  // 组内排序第一的照片（保存接口用它定位组）
+  firstPhotoId: string
+  // 还没完成地理编码，或最近一次请求出错
+  incomplete: boolean
+}
+
 export const usePhotosStore = defineStore('photos', {
   state: () => ({
     items: [] as Photo[],
@@ -141,6 +161,14 @@ export const usePhotosStore = defineStore('photos', {
       const data = await res.json()
       const photo = this.items.find((p) => p.id === id)
       if (photo) photo.portfolioPick = data.portfolioPick
+    },
+    /**
+     * 读取全部地点组的轻量信息（不含候选和照片）
+     */
+    async fetchPlaceGroups(): Promise<PlaceGroupSummary[]> {
+      const res = await fetch('/api/places/groups')
+      if (!res.ok) throw new Error(await res.text())
+      return await res.json()
     },
     /**
      * 读取地点组（含全部候选）

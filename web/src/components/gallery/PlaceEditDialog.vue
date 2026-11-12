@@ -2,11 +2,11 @@
   <Teleport to="body">
     <Transition name="pe-fade">
       <div v-if="show" class="settings-dialog pe-overlay" @pointerdown="onOverlayDown" @click.self="onOverlayClick">
-        <div class="pe-container" role="dialog" aria-modal="true" aria-label="修改地点">
-          <header class="pe-top">
+        <div class="pe-container" role="dialog" aria-modal="true" aria-label="地点">
+          <header class="pe-top" :inert="confirmOpen">
             <img v-if="snap?.thumbnailUrl" class="pe-top-thumb" :src="snap.thumbnailUrl" alt="" draggable="false" />
             <div class="pe-top-text">
-              <h2 class="pe-top-title">修改地点</h2>
+              <h2 class="pe-top-title">地点</h2>
               <p class="pe-top-sub">{{ subtitle }}</p>
             </div>
             <button type="button" class="pe-close" aria-label="关闭" title="关闭（Esc）" :disabled="placeSaving"
@@ -18,16 +18,76 @@
             </button>
           </header>
 
-          <div class="pe-main">
+          <div class="pe-main" :inert="confirmOpen">
             <div class="pe-body">
-              <!-- 左栏：选名字 -->
+              <!-- 左栏：地点组列表（窄屏折叠成顶部的下拉选择） -->
+              <aside class="pe-side">
+                <select class="pe-select" :value="selectedId ?? ''" aria-label="地点组" :disabled="placeSaving"
+                  @change="onSelectChange">
+                  <option v-if="selectedId === null" value="" disabled>
+                    {{ groupsLoading ? '读取中…' : '没有地点组' }}
+                  </option>
+                  <optgroup v-for="sec in sectionsAll" :key="sec.key" :label="sec.title">
+                    <option v-for="g in sec.items" :key="g.id" :value="g.id">{{ groupName(g) }} · {{ g.photoCount }} 张
+                    </option>
+                  </optgroup>
+                </select>
+
+                <div class="pe-side-wide">
+                  <div class="pe-search">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
+                      stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="11" cy="11" r="7" />
+                      <path d="M20 20l-3.5-3.5" />
+                    </svg>
+                    <input v-model="search" type="text" placeholder="搜索地名或城市" spellcheck="false"
+                      aria-label="搜索地点组" />
+                  </div>
+                  <div class="seg pe-filter" role="radiogroup" aria-label="筛选">
+                    <button v-for="f in filterOptions" :key="f.value" type="button" class="seg-btn" role="radio"
+                      :class="{ active: filter === f.value }" :aria-checked="filter === f.value"
+                      @click="filter = f.value">{{ f.label }}</button>
+                  </div>
+
+                  <nav ref="listRef" class="pe-list" aria-label="地点组列表">
+                    <p v-if="groupsLoading" class="pe-side-hint">读取中…</p>
+                    <p v-else-if="groupsError" class="pe-side-hint pe-err">{{ groupsError }}</p>
+                    <p v-else-if="!groups.length" class="pe-side-hint">还没有地点组</p>
+                    <p v-else-if="!sectionsFiltered.length" class="pe-side-hint">没有符合条件的地点组</p>
+                    <template v-else>
+                      <div v-for="sec in sectionsFiltered" :key="sec.key" class="pe-gsec">
+                        <div class="pe-gsec-title">{{ sec.title }}</div>
+                        <button v-for="g in sec.items" :key="g.id" type="button" class="pe-gitem"
+                          :class="{ active: g.id === selectedId }" :data-gid="g.id"
+                          :aria-current="g.id === selectedId ? 'true' : undefined" @click="requestSelect(g.id)">
+                          <span class="pe-gthumb">
+                            <img v-if="g.coverThumbnailUrl" :src="g.coverThumbnailUrl" alt="" loading="lazy"
+                              draggable="false" />
+                          </span>
+                          <span class="pe-gtext">
+                            <span class="pe-gname">{{ groupName(g) }}</span>
+                            <span class="pe-gsub">
+                              <span>{{ g.photoCount }} 张</span>
+                              <span v-if="g.overrideName" class="pe-gtag">整组</span>
+                              <span v-if="g.overrideCount" class="pe-gtag">含单张 {{ g.overrideCount }}</span>
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    </template>
+                  </nav>
+                </div>
+              </aside>
+
+              <!-- 中栏：选名字 -->
               <section class="pe-col pe-names">
                 <h3 class="pe-col-title">选名字</h3>
                 <input ref="inputRef" v-model="placeText" class="text-input pe-input" type="text" maxlength="100"
-                  placeholder="输入地名" aria-label="地名" spellcheck="false" />
+                  placeholder="输入地名" aria-label="地名" spellcheck="false" :disabled="noGroup" />
 
                 <div class="pe-cands">
                   <p v-if="placeLoading" class="pe-hint">读取中…</p>
+                  <p v-else-if="noGroup" class="pe-hint">没有选中的地点组</p>
                   <template v-else-if="placeGroup">
                     <div v-for="sec in placeSections" :key="sec.title" class="pe-section">
                       <div class="pe-section-title">{{ sec.title }}</div>
@@ -104,19 +164,41 @@
             <footer class="pe-foot">
               <div class="pe-foot-left">
                 <span class="pe-auto" :title="placeGroup?.autoName || ''">自动：{{ placeGroup?.autoName || '—' }}</span>
-                <button type="button" class="pe-link" :disabled="regeoLoading || placeLoading" @click="regeocode">
+                <button type="button" class="pe-link" :disabled="regeoLoading || placeLoading || noGroup"
+                  @click="regeocode">
                   {{ regeoLoading ? '获取中…' : '重新获取候选' }}
                 </button>
+                <span v-if="savedTip" class="pe-saved" role="status">
+                  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3.5 8.5l3 3 6-6.5" />
+                  </svg>
+                  已保存
+                </span>
               </div>
               <div class="pe-foot-right">
-                <button type="button" class="act-btn quiet" :disabled="placeSaving || noPick"
+                <button type="button" class="act-btn quiet" :disabled="placeSaving || noPick || noGroup"
                   @click="savePlace(true)">恢复自动</button>
                 <button type="button" class="act-btn quiet" :disabled="placeSaving" @click="tryClose">取消</button>
-                <button type="button" class="act-btn primary" :disabled="placeSaving || noPick"
+                <button type="button" class="act-btn primary" :disabled="placeSaving || noPick || noGroup"
                   @click="savePlace(false)">保存</button>
               </div>
             </footer>
           </div>
+
+          <!-- 切换地点组时的未保存修改确认 -->
+          <Transition name="pe-fade">
+            <div v-if="confirmOpen" class="pe-confirm" @click.self="keepEditing">
+              <div class="pe-confirm-panel" role="alertdialog" aria-modal="true" aria-label="有未保存的修改">
+                <h3 class="pe-confirm-title">有未保存的修改</h3>
+                <p class="pe-confirm-body">当前地点组的名字或范围已经改动但还没保存，切换到其他地点组会丢掉这些修改。</p>
+                <div class="pe-confirm-actions">
+                  <button type="button" class="act-btn quiet" @click="discardAndSwitch">放弃修改</button>
+                  <button ref="keepBtnRef" type="button" class="act-btn primary" @click="keepEditing">继续编辑</button>
+                </div>
+              </div>
+            </div>
+          </Transition>
         </div>
         <!-- 缩略图的地名提示：放在遮罩层上，不受网格滚动区域裁剪 -->
         <div v-if="tip" class="pe-tip" :class="{ below: tip.below }" :style="{ left: tip.x + 'px', top: tip.y + 'px' }"
@@ -129,18 +211,18 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePhotosStore } from '../../stores/photos'
-import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceCandidate } from '../../stores/photos'
+import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceGroupSummary, PlaceCandidate } from '../../stores/photos'
 import '../settings/settings.css'
 
 const props = defineProps<{
   show: boolean
-  // 正在编辑的照片（查看器里当前这张）
-  photo: Photo | null
+  // 从 PhotoViewer 打开时传入当前照片：默认选中它所在的组；从菜单打开时不传
+  photo?: Photo | null
 }>()
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
-  // 地点组读取 / 更新后通知查看器（侧栏来源标签依赖它）
+  // 照片所在组的数据读取 / 更新后通知查看器（侧栏来源标签依赖它）；其他组的数据不回传
   (e: 'group', group: PlaceGroup): void
 }>()
 
@@ -153,9 +235,32 @@ const scopeOptions: Array<{ value: Scope; label: string }> = [
   { value: 'photos', label: '选择照片' },
 ]
 
-// 打开时记下照片的关键信息：关闭过渡期间 photo 可能已变化或为空
-const snap = ref<{ id: string; groupId: number; thumbnailUrl?: string; city?: string | null } | null>(null)
+// 打开时记下照片的关键信息（仅从查看器打开时有）：关闭过渡期间 photo 可能已变化或为空
+const snap = ref<{
+  id: string
+  groupId: number
+  thumbnailUrl?: string
+  city?: string | null
+  locationName?: string | null
+  placeOverride?: string | null
+} | null>(null)
 
+// ---- 左栏：地点组列表 ----
+const groups = ref<PlaceGroupSummary[]>([])
+const groupsLoading = ref(false)
+const groupsError = ref('')
+const selectedId = ref<number | null>(null)
+const search = ref('')
+type Filter = 'all' | 'edited' | 'pending'
+const filter = ref<Filter>('all')
+const filterOptions: Array<{ value: Filter; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'edited', label: '已手动改' },
+  { value: 'pending', label: '未完成' },
+]
+const listRef = ref<HTMLElement | null>(null)
+
+// ---- 当前选中组的编辑状态 ----
 const placeGroup = ref<PlaceGroup | null>(null)
 const placeLoading = ref(false)
 const placeError = ref('')
@@ -167,12 +272,22 @@ const farLoading = ref(false)
 const farError = ref('')
 const placeSaving = ref(false)
 const regeoLoading = ref(false)
+const savedTip = ref(false)
 const inputRef = ref<HTMLInputElement | null>(null)
-// 关闭 / 切换照片后丢弃迟到的响应
+// 打开该组时的默认值：用来判断是否有未保存的修改
+const baseline = ref<{ text: string; scope: Scope; picked: string[] }>({ text: '', scope: 'group', picked: [] })
+// 关闭 / 切换组后丢弃迟到的响应：openToken 管整个对话框，placeToken 管当前选中的组
+let openToken = 0
 let placeToken = 0
+let savedTimer: ReturnType<typeof setTimeout> | undefined
 
+const noGroup = computed(() => selectedId.value === null)
+
+// 只有照片所在的组才回传给查看器；同时把最新数据同步到左栏对应项
 watch(placeGroup, (g) => {
-  if (g) emit('group', g)
+  if (!g) return
+  applyGroupToList(g)
+  if (snap.value && g.id === snap.value.groupId) emit('group', g)
 })
 
 // ---- 打开 / 关闭 ----
@@ -187,49 +302,96 @@ watch(() => props.show, (open) => {
   }
 })
 
-// 切换到其他照片时自动关闭
+// 从查看器打开时，切换到其他照片自动关闭；从菜单打开时不适用
 watch(() => props.photo?.id, () => {
-  if (props.show) emit('update:show', false)
+  if (props.show && snap.value) emit('update:show', false)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onWindowKeydown, true)
+  clearTimeout(savedTimer)
 })
 
 function resetPending() {
+  openToken++
   placeToken++
   placeLoading.value = false
   regeoLoading.value = false
   farLoading.value = false
   placeSaving.value = false
+  groupsLoading.value = false
+  confirmOpen.value = false
+  pendingId.value = null
+  clearTimeout(savedTimer)
+  savedTip.value = false
 }
 
 async function openEditor() {
   const p = props.photo
-  if (!p?.placeGroupId) {
+  if (p && !p.placeGroupId) {
     emit('update:show', false)
     return
   }
-  const token = ++placeToken
-  snap.value = { id: p.id, groupId: p.placeGroupId, thumbnailUrl: p.thumbnailUrl, city: p.city }
+  const token = ++openToken
+  snap.value = p
+    ? {
+        id: p.id,
+        groupId: p.placeGroupId as number,
+        thumbnailUrl: p.thumbnailUrl,
+        city: p.city,
+        locationName: p.locationName,
+        placeOverride: p.placeOverride,
+      }
+    : null
+  search.value = ''
+  filter.value = 'all'
+  groups.value = []
+  groupsError.value = ''
+  selectedId.value = null
   placeGroup.value = null
-  placeText.value = p.locationName || ''
-  placeScope.value = p.placeOverride ? 'photos' : 'group'
-  pickedIds.value = [p.id]
-  farError.value = ''
   placeError.value = ''
-  placeLoading.value = true
-  nextTick(() => {
-    inputRef.value?.focus()
-    inputRef.value?.select()
-  })
+  farError.value = ''
+  confirmOpen.value = false
+  pendingId.value = null
+  savedTip.value = false
+
+  if (snap.value) {
+    // 查看器：先选中照片所在的组，列表并行读取
+    applySelect(snap.value.groupId)
+    nextTick(() => {
+      inputRef.value?.focus()
+      inputRef.value?.select()
+    })
+    void loadGroups(token)
+  } else {
+    // 菜单：等列表读完，选中第一组
+    placeLoading.value = true
+    await loadGroups(token)
+    if (token !== openToken) return
+    placeLoading.value = false
+    const first = sectionsAll.value[0]?.items[0]
+    if (first) {
+      applySelect(first.id)
+      nextTick(() => {
+        inputRef.value?.focus()
+        inputRef.value?.select()
+      })
+    }
+  }
+}
+
+async function loadGroups(token: number) {
+  groupsLoading.value = true
+  groupsError.value = ''
   try {
-    const g = await store.fetchPlaceGroup(p.placeGroupId)
-    if (token === placeToken) placeGroup.value = g
+    const list = await store.fetchPlaceGroups()
+    if (token !== openToken) return
+    groups.value = list
+    scrollSelectedIntoView()
   } catch (e: any) {
-    if (token === placeToken) placeError.value = e?.message || String(e)
+    if (token === openToken) groupsError.value = e?.message || String(e)
   } finally {
-    if (token === placeToken) placeLoading.value = false
+    if (token === openToken) groupsLoading.value = false
   }
 }
 
@@ -245,22 +407,210 @@ function onOverlayDown(e: PointerEvent) {
   downOnOverlay = e.target === e.currentTarget
 }
 function onOverlayClick() {
-  if (downOnOverlay) tryClose()
+  if (downOnOverlay) {
+    if (confirmOpen.value) keepEditing()
+    else tryClose()
+  }
   downOnOverlay = false
 }
 
 // 对话框打开期间，所有按键都在捕获阶段拦下，不传给查看器：
-// Esc 只关对话框，Enter 只在输入框里保存。浏览器的默认行为（输入、按钮的空格 / 回车触发）不受影响
+// Esc 只关对话框（确认层打开时只收起确认层），Enter 只在输入框里保存。浏览器的默认行为（输入、按钮的空格 / 回车触发）不受影响
 function onWindowKeydown(e: KeyboardEvent) {
   if (!props.show) return
   e.stopPropagation()
   if (e.key === 'Escape') {
     e.preventDefault()
-    tryClose()
+    if (confirmOpen.value) keepEditing()
+    else tryClose()
   } else if (e.key === 'Enter' && !e.isComposing && e.target === inputRef.value) {
     e.preventDefault()
     void savePlace(false)
   }
+}
+
+// ---- 列表的名称、分段、筛选 ----
+// 最终地名：整组手动名 → 自动名 → 城市名 → 未命名
+function groupName(g: Pick<PlaceGroupSummary, 'overrideName' | 'autoName' | 'city'>) {
+  return g.overrideName || g.autoName || g.city || '未命名'
+}
+
+// 组的最终地名（不含“未命名”兜底），用作输入框预填
+function finalName(g: Pick<PlaceGroupSummary, 'overrideName' | 'autoName' | 'city'>) {
+  return g.overrideName || g.autoName || g.city || ''
+}
+
+interface GroupSection {
+  key: string
+  title: string
+  items: PlaceGroupSummary[]
+}
+
+function timeOf(g: PlaceGroupSummary) {
+  const t = g.startTime ? Date.parse(g.startTime) : NaN
+  return Number.isNaN(t) ? null : t
+}
+
+// 按拍摄时间从新到旧排序，同一“年月 · 城市”归一段；无时间的组排最后
+function buildSections(list: PlaceGroupSummary[]): GroupSection[] {
+  const sorted = [...list].sort((a, b) => {
+    const ta = timeOf(a)
+    const tb = timeOf(b)
+    if (ta === null && tb === null) return b.id - a.id
+    if (ta === null) return 1
+    if (tb === null) return -1
+    return tb - ta || b.id - a.id
+  })
+  const map = new Map<string, GroupSection>()
+  for (const g of sorted) {
+    const t = timeOf(g)
+    const d = t === null ? null : new Date(t)
+    const timeLabel = d ? `${d.getFullYear()} 年 ${d.getMonth() + 1} 月` : '未知时间'
+    const key = `${d ? d.getFullYear() * 100 + d.getMonth() : 'none'}|${g.city || ''}`
+    let sec = map.get(key)
+    if (!sec) {
+      // 有时间没城市时只写年月；没时间有城市写“未知时间 · 城市”；两者都没有只写“未知时间”
+      sec = { key, title: g.city ? `${timeLabel} · ${g.city}` : timeLabel, items: [] }
+      map.set(key, sec)
+    }
+    sec.items.push(g)
+  }
+  return [...map.values()]
+}
+
+const sectionsAll = computed(() => buildSections(groups.value))
+
+const sectionsFiltered = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  const f = filter.value
+  if (!q && f === 'all') return sectionsAll.value
+  const keep = (g: PlaceGroupSummary) => {
+    if (f === 'edited' && !(g.overrideName || g.overrideCount > 0)) return false
+    if (f === 'pending' && !g.incomplete) return false
+    if (q && !groupName(g).toLowerCase().includes(q) && !(g.city || '').toLowerCase().includes(q)) return false
+    return true
+  }
+  return sectionsAll.value
+    .map((s) => ({ ...s, items: s.items.filter(keep) }))
+    .filter((s) => s.items.length)
+})
+
+// 把服务端返回的最新组数据同步到左栏对应项（封面和第一张照片不变）
+function applyGroupToList(g: PlaceGroup) {
+  const i = groups.value.findIndex((x) => x.id === g.id)
+  if (i < 0) return
+  const old = groups.value[i]
+  groups.value[i] = {
+    ...old,
+    overrideName: g.overrideName,
+    autoName: g.autoName,
+    city: g.city,
+    country: g.country,
+    district: g.district,
+    startTime: g.startTime,
+    endTime: g.endTime,
+    photoCount: g.photoCount,
+    overrideCount: g.photos ? g.photos.filter((p) => p.placeOverride).length : old.overrideCount,
+    incomplete: !g.geocodedAt || !!g.geocodeError,
+  }
+}
+
+function scrollSelectedIntoView() {
+  nextTick(() => {
+    const id = selectedId.value
+    if (id === null) return
+    listRef.value?.querySelector<HTMLElement>(`[data-gid="${id}"]`)?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+// ---- 选中一个组 ----
+// 选中组并读取详情；输入框、范围、勾选都重置为该组的默认值（也是“未保存修改”的比较基准）
+function applySelect(id: number) {
+  const token = ++placeToken
+  selectedId.value = id
+  placeGroup.value = null
+  placeError.value = ''
+  farError.value = ''
+  farLoading.value = false
+  regeoLoading.value = false
+  clearTimeout(savedTimer)
+  savedTip.value = false
+
+  const s = snap.value
+  if (s && s.groupId === id) {
+    // 照片所在的组：照片的当前地名；照片已单独改过则默认“选择照片”并勾当前这张
+    placeText.value = s.locationName || ''
+    placeScope.value = s.placeOverride ? 'photos' : 'group'
+    pickedIds.value = [s.id]
+  } else {
+    const sum = groups.value.find((g) => g.id === id)
+    placeText.value = sum ? finalName(sum) : ''
+    placeScope.value = 'group'
+    pickedIds.value = []
+  }
+  baseline.value = { text: placeText.value, scope: placeScope.value, picked: [...pickedIds.value] }
+
+  placeLoading.value = true
+  scrollSelectedIntoView()
+  void (async () => {
+    try {
+      const g = await store.fetchPlaceGroup(id)
+      if (token === placeToken) placeGroup.value = g
+    } catch (e: any) {
+      if (token === placeToken) placeError.value = e?.message || String(e)
+    } finally {
+      if (token === placeToken) placeLoading.value = false
+    }
+  })()
+}
+
+// ---- 切换组时的未保存修改 ----
+const confirmOpen = ref(false)
+const pendingId = ref<number | null>(null)
+const keepBtnRef = ref<HTMLButtonElement | null>(null)
+
+// 输入框文字、范围、（选择照片范围下的）勾选与打开该组时的默认值不同
+const isDirty = computed(() => {
+  if (selectedId.value === null) return false
+  const b = baseline.value
+  if (placeText.value !== b.text || placeScope.value !== b.scope) return true
+  if (placeScope.value === 'photos') {
+    if (pickedIds.value.length !== b.picked.length) return true
+    const set = new Set(b.picked)
+    return pickedIds.value.some((id) => !set.has(id))
+  }
+  return false
+})
+
+function requestSelect(id: number) {
+  if (id === selectedId.value || placeSaving.value) return
+  if (isDirty.value) {
+    pendingId.value = id
+    confirmOpen.value = true
+    nextTick(() => keepBtnRef.value?.focus())
+    return
+  }
+  applySelect(id)
+}
+
+// 窄屏的下拉选择：确认前先把控件还原成当前组，实际切换后再由 selectedId 驱动
+function onSelectChange(e: Event) {
+  const el = e.target as HTMLSelectElement
+  const id = Number(el.value)
+  el.value = selectedId.value === null ? '' : String(selectedId.value)
+  if (Number.isFinite(id)) requestSelect(id)
+}
+
+function discardAndSwitch() {
+  const id = pendingId.value
+  confirmOpen.value = false
+  pendingId.value = null
+  if (id !== null) applySelect(id)
+}
+
+function keepEditing() {
+  confirmOpen.value = false
+  pendingId.value = null
 }
 
 // ---- 保存 ----
@@ -268,19 +618,36 @@ function onWindowKeydown(e: KeyboardEvent) {
 const noPick = computed(() => placeScope.value === 'photos' && !pickedIds.value.length)
 
 async function savePlace(restoreAuto: boolean) {
+  const gid = selectedId.value
+  if (gid === null || placeSaving.value || noPick.value) return
+  // 接口要一张照片来定位组：照片所在的组用当前照片，其他组用组内第一张
   const s = snap.value
-  if (!s || placeSaving.value || noPick.value) return
+  const photoId = s && s.groupId === gid
+    ? s.id
+    : placeGroup.value?.photos?.[0]?.id ?? groups.value.find((g) => g.id === gid)?.firstPhotoId
+  if (!photoId) return
   const name = restoreAuto ? null : placeText.value.trim() || null
   const token = placeToken
   placeSaving.value = true
   placeError.value = ''
   try {
-    const g = await store.setPlace(s.id, placeScope.value, name,
+    const g = await store.setPlace(photoId, placeScope.value, name,
       placeScope.value === 'photos' ? [...pickedIds.value] : undefined)
     if (token !== placeToken) return
     placeGroup.value = g
     placeSaving.value = false
-    emit('update:show', false)
+    if (snap.value) {
+      emit('update:show', false)
+    } else {
+      // 菜单：留在当前组，输入框和范围回到该组的默认值，并给出短暂的“已保存”提示
+      placeText.value = finalName(g)
+      placeScope.value = 'group'
+      pickedIds.value = []
+      baseline.value = { text: placeText.value, scope: 'group', picked: [] }
+      savedTip.value = true
+      clearTimeout(savedTimer)
+      savedTimer = setTimeout(() => { savedTip.value = false }, 2200)
+    }
   } catch (e: any) {
     if (token === placeToken) {
       placeError.value = e?.message || String(e)
@@ -339,9 +706,9 @@ function pickAll(all: boolean) {
 // ---- 远处景点与重新获取 ----
 const farFetched = computed(() => !!placeGroup.value?.farFetchedAt)
 
-// 按需查找远处知名景点；关闭 / 切换照片后丢弃迟到的响应
+// 按需查找远处知名景点；关闭 / 切换组后丢弃迟到的响应
 async function fetchFar() {
-  const id = snap.value?.groupId
+  const id = selectedId.value
   if (!id || farLoading.value) return
   const token = placeToken
   farLoading.value = true
@@ -357,7 +724,7 @@ async function fetchFar() {
 }
 
 async function regeocode() {
-  const id = snap.value?.groupId
+  const id = selectedId.value
   if (!id || regeoLoading.value) return
   const token = placeToken
   regeoLoading.value = true
@@ -416,12 +783,16 @@ const autoCandidate = computed(() => {
   return g.candidates.find((c) => c.name === g.autoName && !c.source.endsWith('-far')) ?? null
 })
 
-// ---- 标题栏副标题：城市 · 这一组共 N 张 ----
+// ---- 标题栏副标题：城市 · 这一组共 N 张（针对选中的组）----
 const subtitle = computed(() => {
+  if (selectedId.value === null) return groupsLoading.value ? '读取中…' : ''
+  const sum = groups.value.find((g) => g.id === selectedId.value)
+  const s = snap.value
   const parts: string[] = []
-  const city = snap.value?.city || placeGroup.value?.city
+  const city = placeGroup.value?.city || sum?.city || (s && s.groupId === selectedId.value ? s.city : null)
   if (city) parts.push(city)
-  if (placeGroup.value) parts.push(`这一组共 ${placeGroup.value.photoCount} 张`)
+  const count = placeGroup.value?.photoCount ?? sum?.photoCount
+  if (count !== undefined) parts.push(`这一组共 ${count} 张`)
   return parts.join(' · ') || (placeLoading.value ? '读取中…' : '')
 })
 </script>
@@ -449,9 +820,10 @@ const subtitle = computed(() => {
   --sd-chrome-field: #faf8f3;
   --sd-content: #faf8f3;
 
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: min(960px, 94vw);
+  width: min(1240px, 94vw);
   max-height: min(760px, 90vh);
   overflow: hidden;
   border-radius: 16px;
@@ -570,11 +942,216 @@ const subtitle = computed(() => {
   outline-offset: 1px;
 }
 
-/* ---- 两栏主体 ---- */
+/* ---- 三栏主体 ---- */
 .pe-body {
   display: flex;
   flex: 1 1 auto;
   min-height: min(340px, 45vh);
+}
+
+/* ---- 左栏：地点组列表（观感参照图库对话框的左侧列表） ---- */
+.pe-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 272px;
+  min-height: 0;
+  padding: 12px;
+  box-sizing: border-box;
+  border-right: 1px solid var(--sd-chrome-line);
+  background: var(--sd-base);
+}
+
+.pe-side-wide {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+/* 窄屏才出现的下拉选择 */
+.pe-select {
+  display: none;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--sd-ctl-h);
+  padding: 0 8px;
+  border: 1px solid var(--sd-chrome-line);
+  border-radius: var(--sd-r-ctl);
+  background: var(--sd-chrome-field);
+  color: var(--sd-chrome-strong);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+}
+
+.pe-select:disabled {
+  opacity: 0.5;
+}
+
+.pe-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: var(--sd-ctl-h);
+  padding: 0 9px;
+  border: 1px solid var(--sd-chrome-line);
+  border-radius: var(--sd-r-ctl);
+  background: var(--sd-chrome-field);
+  color: var(--sd-chrome-text);
+}
+
+.pe-search:focus-within {
+  border-color: var(--sd-chrome-text);
+}
+
+.pe-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--sd-chrome-strong);
+  font-size: var(--sd-fs-body);
+}
+
+.pe-search input::placeholder {
+  color: var(--sd-chrome-text);
+}
+
+/* 筛选：沿用分段按钮，换成侧栏的配色 */
+.pe-filter {
+  display: flex;
+  width: 100%;
+  background: var(--sd-chrome-hover);
+}
+
+.pe-filter .seg-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px;
+  color: var(--sd-chrome-text);
+  font-size: var(--sd-fs-body);
+}
+
+.pe-filter .seg-btn:hover {
+  color: var(--sd-chrome-strong);
+}
+
+.pe-filter .seg-btn.active {
+  background: var(--sd-chrome-field);
+  color: var(--sd-chrome-strong);
+}
+
+.pe-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.pe-side-hint {
+  margin: 8px 4px;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.5;
+  color: var(--sd-chrome-text);
+}
+
+.pe-gsec + .pe-gsec {
+  margin-top: 8px;
+}
+
+.pe-gsec-title {
+  padding: 4px 8px 2px;
+  font-size: var(--sd-fs-cap);
+  color: var(--sd-chrome-text);
+}
+
+.pe-gitem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sd-chrome-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.pe-gitem:hover {
+  color: var(--sd-chrome-strong);
+}
+
+.pe-gitem.active {
+  background: var(--sd-chrome-hover);
+  color: var(--sd-chrome-strong);
+}
+
+.pe-gitem:focus-visible {
+  outline: 2px solid var(--sd-chrome-text);
+  outline-offset: -1px;
+}
+
+.pe-gthumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--sd-chrome-hover);
+}
+
+.pe-gthumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pe-gtext {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pe-gname {
+  overflow: hidden;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-name);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pe-gsub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  font-size: var(--sd-fs-cap);
+  white-space: nowrap;
+}
+
+.pe-gtag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--sd-chrome-hover);
+  color: var(--sd-chrome-text);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.pe-gitem.active .pe-gtag {
+  background: var(--sd-chrome-field);
 }
 
 .pe-col {
@@ -930,6 +1507,87 @@ const subtitle = computed(() => {
   flex: none;
 }
 
+/* 菜单打开时保存成功的短暂提示 */
+.pe-saved {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--sd-ok);
+}
+
+/* ---- 切换组时的未保存修改确认层 ---- */
+.pe-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.pe-confirm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 400px;
+  max-width: 100%;
+  padding: 22px 24px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid var(--sd-chrome-line);
+  background: var(--sd-content);
+  color: var(--ui-text);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
+  /* 确认层不在 .pe-main 内，单独套一份日夜配色 */
+  --ui-bg: #faf8f3;
+  --ui-bg-accented: #ebe7dd;
+  --ui-border: #e6e1d6;
+  --ui-border-accented: #d6d0c3;
+}
+
+:global(html.dark .pe-confirm-panel) {
+  --ui-bg: #1f1f22;
+  --ui-bg-accented: #2c2c30;
+  --ui-border: #333337;
+  --ui-border-accented: #3d3d42;
+}
+
+.pe-confirm-title {
+  margin: 0;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-section);
+  font-weight: 400;
+  color: var(--sd-chrome-strong);
+}
+
+.pe-confirm-body {
+  margin: 0;
+  font-size: var(--sd-fs-body);
+  line-height: 1.6;
+  color: var(--ui-text-muted);
+}
+
+.pe-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pe-confirm .act-btn.primary {
+  border: 0;
+  background: var(--ui-text-highlighted);
+  color: var(--ui-bg);
+}
+
+.pe-confirm .act-btn.primary:hover {
+  background: var(--ui-text-highlighted);
+  color: var(--ui-bg);
+  opacity: 0.88;
+}
+
 .pe-foot-right {
   display: flex;
   align-items: center;
@@ -986,10 +1644,46 @@ const subtitle = computed(() => {
   transform: scale(0.96) translateY(8px);
 }
 
-/* 窄屏：两栏改为上下堆叠，整个主体一起滚动，两个列表各自限高 */
+/* 中等宽度：三栏放不下时收窄左栏和各栏边距，右栏标题行允许折行 */
+@media (min-width: 641px) and (max-width: 1000px) {
+  .pe-side {
+    width: 208px;
+    padding: 10px;
+  }
+
+  .pe-col {
+    padding: 12px 14px;
+  }
+
+  .pe-col-head {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
+
+  .pe-legend {
+    text-align: left;
+  }
+}
+
+/* 窄屏：地点组列表折叠成顶部的下拉选择；中、右栏上下堆叠，整个主体一起滚动，两个列表各自限高 */
 @media (max-width: 640px) {
   .pe-top {
     padding: 10px 10px 10px 16px;
+  }
+
+  .pe-side {
+    width: auto;
+    padding: 10px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--sd-chrome-line);
+  }
+
+  .pe-select {
+    display: block;
+  }
+
+  .pe-side-wide {
+    display: none;
   }
 
   .pe-body {
@@ -1031,6 +1725,7 @@ const subtitle = computed(() => {
 :global(html[data-motion='low'] .pe-fade-enter-active .pe-container),
 :global(html[data-motion='low'] .pe-fade-leave-active .pe-container),
 :global(html[data-motion='low'] .pe-cand),
+:global(html[data-motion='low'] .pe-gitem),
 :global(html[data-motion='low'] .pe-close),
 :global(html[data-motion='low'] .pe-thumb img) {
   transition: none;

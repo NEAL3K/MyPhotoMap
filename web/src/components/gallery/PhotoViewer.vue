@@ -147,7 +147,7 @@
     </Teleport>
 
     <!-- 修改地点对话框 -->
-    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" @group="placeGroup = $event" />
+    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" @group="onPlaceGroup" />
 </template>
 
 <script setup lang="ts">
@@ -338,6 +338,11 @@ watch(index, (i) => {
 // 修改地点对话框；对话框读取过的地点组留在这里，信息栏的来源标签依赖它
 const placeDialogOpen = ref(false)
 const placeGroup = ref<PlaceGroup | null>(null)
+
+// 只接收当前照片所在组的数据：对话框里切到其他组时，别让它们的数据把来源标签搞错
+function onPlaceGroup(g: PlaceGroup) {
+    if (g.id === photo.value?.placeGroupId) placeGroup.value = g
+}
 
 // 名字来源标记：单张覆盖 > 整组覆盖 > 自动
 const placeBadge = computed(() => {

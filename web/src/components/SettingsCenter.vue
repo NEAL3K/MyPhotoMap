@@ -1,6 +1,6 @@
 <template>
   <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
-    <button class="gear" :class="{ 'is-open': menuOpen }" type="button" aria-label="设置与图库" title="设置与图库"
+    <button class="gear" :class="{ 'is-open': menuOpen }" type="button" aria-label="设置、图库与地点" title="设置、图库与地点"
       aria-haspopup="menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -14,11 +14,13 @@
       <div v-if="menuOpen" class="menu" role="menu" aria-label="设置与图库">
         <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">设置</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">图库</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('places')">地点</button>
       </div>
     </Transition>
 
     <SettingsDialog v-model:show="open" />
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" />
+    <PlaceEditDialog v-model:show="placesOpen" />
   </div>
 </template>
 
@@ -27,17 +29,20 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
+import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
 
 const route = useRoute()
 const open = ref(false)
 const libraryOpen = ref(false)
+const placesOpen = ref(false)
 const libraryRoot = ref<string | undefined>(undefined)
 const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 
-function pick(which: 'settings' | 'library') {
+function pick(which: 'settings' | 'library' | 'places') {
   menuOpen.value = false
   if (which === 'settings') open.value = true
+  else if (which === 'places') placesOpen.value = true
   else {
     libraryRoot.value = undefined
     libraryOpen.value = true

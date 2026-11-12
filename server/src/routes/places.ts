@@ -1,7 +1,12 @@
 import { Router } from 'express'
-import { getPlaceGroup, geocodeGroup, fetchFarCandidates } from '../services/places'
+import { getPlaceGroup, listPlaceGroups, geocodeGroup, fetchFarCandidates } from '../services/places'
 
 export const placesRouter = Router()
+
+// 全部地点组（轻量字段，不含候选和照片）
+placesRouter.get('/groups', (_req, res) => {
+  res.json(listPlaceGroups())
+})
 
 placesRouter.get('/groups/:id', (req, res) => {
   const g = getPlaceGroup(Number(req.params.id))
