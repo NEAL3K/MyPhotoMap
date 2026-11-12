@@ -291,7 +291,7 @@ onMounted(() => {
 }
 
 .settings-dialog .provider-name {
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
   color: var(--ui-text-highlighted);
 }

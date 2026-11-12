@@ -772,7 +772,7 @@ onBeforeUnmount(() => {
 
 .lib-top-title {
   margin: 0;
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-section);
   font-weight: 400;
   color: var(--sd-chrome-strong);
@@ -895,7 +895,7 @@ onBeforeUnmount(() => {
 
 .lib-item-name {
   overflow: hidden;
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -973,7 +973,7 @@ onBeforeUnmount(() => {
 
 .lib-state-title {
   margin: 0;
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-section);
   color: var(--ui-text-highlighted);
 }
@@ -1018,7 +1018,7 @@ onBeforeUnmount(() => {
 
 .lib-name {
   margin: 0;
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-title);
   font-weight: 400;
   color: var(--ui-text-highlighted);
@@ -1026,7 +1026,7 @@ onBeforeUnmount(() => {
 
 .lib-path {
   margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-cap);
   color: var(--ui-text-muted);
   word-break: break-all;
@@ -1085,7 +1085,7 @@ onBeforeUnmount(() => {
 }
 
 .lib-row-title {
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
   color: var(--ui-text-highlighted);
 }

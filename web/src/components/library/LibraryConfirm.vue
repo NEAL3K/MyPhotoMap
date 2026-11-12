@@ -91,7 +91,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
 
 .lc-title {
   margin: 0;
-  font-family: var(--font-kaiti);
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-section);
   font-weight: 400;
   color: var(--sd-chrome-strong);

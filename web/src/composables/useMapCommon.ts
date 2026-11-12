@@ -129,7 +129,7 @@ export function useMapCommon() {
       bearing: options?.bearing || 0,
       pitch: options?.pitch || 0,
       projection: options?.projection || 'globe',
-      localFontFamily: options?.localFontFamily || "'方正新楷体_GBK','Consolas', 'sans-serif'",
+      localFontFamily: options?.localFontFamily || "'FangSong', 'STFangsong', '仿宋', 'KaiTi', 'STKaiti', sans-serif",
     })
     return m
   }

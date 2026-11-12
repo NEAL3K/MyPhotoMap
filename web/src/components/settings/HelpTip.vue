@@ -106,6 +106,8 @@ onBeforeUnmount(() => {
 }
 
 .help-tip-bubble {
+  /* 气泡 Teleport 到 body，不在对话框内，字体要单独指定 */
+  font-family: var(--font-kaiti);
   position: fixed;
   z-index: 1100;
   max-width: 260px;
