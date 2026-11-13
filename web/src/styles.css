@@ -30,6 +30,10 @@
   /* 楷体族：霞鹜文楷由 index.html 从 CDN 加载，加载不到时用本机楷体 */
   --font-kaiti: 'LXGW WenKai', 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体', 'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', system-ui, serif;
 
+  /* 数据字体：PhotoViewer 信息栏。英文和数字用 Geist Mono，中文落到霞鹜新晰黑（两者均由 index.html 加载） */
+  --font-data-cjk: 'LXGW Neo XiHei', var(--font-sans);
+  --font-data: 'Geist Mono', var(--font-data-cjk);
+
   /* 动画延迟起始时间 */
   --animation-delay-start: 0s;
 

@@ -889,8 +889,10 @@ const shootingRows = computed<InfoRow[]>(() => {
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
 }
 
+/* 标题（文件名）与画廊卡片上的文件名同用霞鹜文楷，点开照片前后保持一致 */
 .sidebar-title {
     margin: 0 0 18px;
+    font-family: var(--font-kaiti);
     font-size: 16px;
     font-weight: 600;
     word-break: break-all;
@@ -915,14 +917,22 @@ const shootingRows = computed<InfoRow[]>(() => {
     font-size: 13px;
 }
 
+/* 分组标题与标签用新晰黑，参数值英文数字用 Geist Mono、中文同为新晰黑 */
+.sidebar .group-title,
+.info-label {
+    font-family: var(--font-data-cjk);
+}
+
 .info-label {
     flex: none;
     color: var(--v-text-muted);
 }
 
+/* 等宽字体较宽：按单词换行，单个词放不下时才在词内断开 */
 .info-value {
+    font-family: var(--font-data);
     text-align: right;
-    word-break: break-all;
+    overflow-wrap: anywhere;
 }
 
 /* ---- 地点行 ---- */
