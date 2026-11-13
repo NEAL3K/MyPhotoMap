@@ -45,6 +45,18 @@
       </button>
     </div>
   </div>
+  <div class="row">
+    <div class="row-text">
+      <span class="row-label">画廊布局</span><HelpTip :text="layoutHelp" />
+    </div>
+    <div class="seg" role="radiogroup" aria-label="画廊布局">
+      <button v-for="opt in layoutOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
+        :class="{ active: galleryLayout === opt.value }" :aria-checked="galleryLayout === opt.value"
+        @click="setGalleryLayout(opt.value)">
+        {{ opt.label }}
+      </button>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -53,10 +65,22 @@ import { useMotion, type MotionLevel } from '../../../composables/motion'
 import { useColorMode } from '../../../composables/colorMode'
 import { useNightSky, type NightSky } from '../../../composables/nightSky'
 import { useNavStyle, type NavStyle } from '../../../composables/navStyle'
+import { useGalleryLayout, type GalleryLayout } from '../../../composables/galleryLayout'
 
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
 const { navStyle, setNavStyle } = useNavStyle()
+const { galleryLayout, setGalleryLayout } = useGalleryLayout()
+
+const layoutOptions: { value: GalleryLayout; label: string }[] = [
+  { value: 'masonry', label: '瀑布流' },
+  { value: 'justified', label: '横向排列' },
+]
+
+const layoutHelp = [
+  '瀑布流：照片分成若干列，依次放入当前最矮的一列，保留每张照片的完整比例',
+  '横向排列：每行等高，按拍摄时间从左到右排满整行，行尾略作缩放以对齐两侧',
+]
 const { value: colorMode, locked, setMode } = useColorMode()
 
 const navOptions: { value: NavStyle; label: string }[] = [

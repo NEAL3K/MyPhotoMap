@@ -154,7 +154,7 @@ function refresh() {
 // 扫描完成后刷新
 watch(() => store.scanVersion, () => refresh())
 
-// 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致瀑布流重排、入场动画重播
+// 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致照片布局重排、入场动画重播
 onMounted(() => {
   if (store.items.length === 0 && !store.loading) refresh()
 })
