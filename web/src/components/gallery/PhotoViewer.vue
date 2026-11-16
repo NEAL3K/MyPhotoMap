@@ -444,14 +444,9 @@ function formatDateTime(d?: string, offset?: string) {
     return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-// 十进制度数转为度分秒，如 31°28'26.61"N
-function toDms(value: number, pos: string, neg: string) {
-    const abs = Math.abs(value)
-    const deg = Math.floor(abs)
-    const minFloat = (abs - deg) * 60
-    const min = Math.floor(minFloat)
-    const sec = (minFloat - min) * 60
-    return `${deg}°${min}'${sec.toFixed(2)}"${value >= 0 ? pos : neg}`
+// 十进制度数加南北 / 东西半球，如 31.4740°N；保留 4 位小数，精度约 10 米
+function toDeg(value: number, pos: string, neg: string) {
+    return `${Math.abs(value).toFixed(4)}°${value >= 0 ? pos : neg}`
 }
 
 function formatShutter(v?: number | string) {
@@ -491,7 +486,7 @@ const basicRows = computed<InfoRow[]>(() => {
         ['国家', p.country],
         ['城市', p.city],
         ['地点', p.locationName],
-        ['坐标', lat != null && lng != null ? `${toDms(lat, 'N', 'S')} ${toDms(lng, 'E', 'W')}` : ''],
+        ['坐标', lat != null && lng != null ? `${toDeg(lat, 'N', 'S')}, ${toDeg(lng, 'E', 'W')}` : ''],
     ])
 })
 
