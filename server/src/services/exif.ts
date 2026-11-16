@@ -175,6 +175,8 @@ export interface EditSignals {
   documentId: string | null
   originalDocumentId: string | null
   preservedFileName: string | null
+  rawFileName: string | null // Camera Raw（crs:RawFileName）实际处理的文件名
+  hasDxoXmp: number | null // XMP 里是否有 DxO 命名空间字段（1/0）
 }
 
 export function emptyEditSignals(): EditSignals {
@@ -190,6 +192,8 @@ export function emptyEditSignals(): EditSignals {
     documentId: null,
     originalDocumentId: null,
     preservedFileName: null,
+    rawFileName: null,
+    hasDxoXmp: null,
   }
 }
 
@@ -241,6 +245,9 @@ export function buildEditSignals(tags: any): EditSignals {
     documentId: toStr(tags.DocumentID),
     originalDocumentId: toStr(tags.OriginalDocumentID),
     preservedFileName: toStr(tags.PreservedFileName),
+    rawFileName: toStr(tags.RawFileName),
+    // DxO 命名空间字段（exiftool 归入 XMP-DxO 组，如 AdobeWhiteLevel）；没有对应字段即记 0
+    hasDxoXmp: tags.AdobeWhiteLevel != null ? 1 : 0,
   }
 }
 

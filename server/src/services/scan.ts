@@ -385,7 +385,7 @@ async function runScan(
               subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
               crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
               documentId=@documentId, originalDocumentId=@originalDocumentId,
-              preservedFileName=@preservedFileName,
+              preservedFileName=@preservedFileName, rawFileName=@rawFileName, hasDxoXmp=@hasDxoXmp,
               palette=@palette, accentColor=@accentColor
               WHERE id=@id`)
             stmt.run(row)

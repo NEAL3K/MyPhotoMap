@@ -38,7 +38,7 @@ async function main() {
     subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
     crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
     documentId=@documentId, originalDocumentId=@originalDocumentId,
-    preservedFileName=@preservedFileName
+    preservedFileName=@preservedFileName, rawFileName=@rawFileName, hasDxoXmp=@hasDxoXmp
     WHERE id=@id`)
   let updated = 0
   let skipped = 0

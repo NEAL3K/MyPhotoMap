@@ -598,6 +598,28 @@ function shortSoftware(p: Photo) {
     return editingSoftware(p).replace(/\s+v?\d[\d.]*$/, '')
 }
 
+// 多软件流程：最终软件是 Lightroom / Photoshop，且 XMP 里有 DxO 命名空间字段，
+// 或 Camera Raw 处理的文件名带 DxO（DxO 导出的 DNG），说明前面经过 DxO PhotoLab。
+// 最终软件本身就是 DxO 时是单软件，不算
+function viaDxo(p: Photo) {
+    if (!/lightroom|photoshop/i.test(editingSoftware(p))) return false
+    return p.hasDxoXmp === 1 || /dxo/i.test(p.rawFileName ?? '')
+}
+
+// 软件行："DxO PhotoLab → Lightroom Classic 15.4.1"（DxO 在 XMP 里不写版本号）
+function softwareChain(p: Photo) {
+    const sw = editingSoftware(p)
+    return sw && viaDxo(p) ? `DxO PhotoLab → ${sw}` : sw
+}
+
+// 源文件行：Camera Raw 处理的文件与导出前的源文件不同时显示 "DSC01668.ARW → DSC01668_DxO.dng"
+function sourceChain(p: Photo) {
+    const orig = p.preservedFileName || ''
+    const raw = p.rawFileName || ''
+    if (orig && raw && orig.toLowerCase() !== raw.toLowerCase()) return `${orig} → ${raw}`
+    return orig || raw
+}
+
 // 导出时间距拍摄多久，取最合适的单位
 function formatDelay(from?: string, to?: string | null) {
     if (!from || !to) return ''
@@ -645,13 +667,15 @@ const postProcess = computed(() => {
         if (Array.isArray(arr)) reasons = arr.map(String)
     } catch { /* 忽略解析失败 */ }
     const offset = p.exif?.OffsetTimeOriginal || p.exif?.OffsetTime
+    const basisItems = [...new Set(reasons.map(reasonLabel))]
+    if (viaDxo(p)) basisItems.push('DxO 中间文件')
     return {
         status: '',
-        basis: reasons.length ? `识别依据：${[...new Set(reasons.map(reasonLabel))].join('、')}` : '',
-        software: editingSoftware(p),
+        basis: basisItems.length ? `识别依据：${basisItems.join('、')}` : '',
+        software: softwareChain(p),
         exportTime: p.modifyDate ? formatDateTime(p.modifyDate, offset) : '',
         exportDelay: formatDelay(p.dateTaken, p.modifyDate),
-        source: p.preservedFileName || '',
+        source: sourceChain(p),
         cards,
     }
 })

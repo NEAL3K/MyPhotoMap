@@ -61,6 +61,9 @@ export interface Photo {
   creatorTool?: string | null
   modifyDate?: string | null
   preservedFileName?: string | null
+  // Camera Raw 实际处理的文件名；XMP 里是否有 DxO 命名空间字段（1/0）
+  rawFileName?: string | null
+  hasDxoXmp?: number | null
   // 成片配对到的原片 id；反向：指向这张原片的成片 id（服务端批量计算）
   originalPhotoId?: string | null
   editedPhotoIds?: string[]

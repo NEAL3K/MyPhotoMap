@@ -94,6 +94,8 @@ export const EDIT_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   documentId: 'TEXT',
   originalDocumentId: 'TEXT',
   preservedFileName: 'TEXT',
+  rawFileName: 'TEXT',
+  hasDxoXmp: 'INTEGER',
 }
 
 // 扫描相关列：记录照片所属的扫描根目录（规范化为正斜杠的绝对路径），旧记录为空直到下次扫描
@@ -254,6 +256,8 @@ export type PhotoRow = {
   documentId?: string | null
   originalDocumentId?: string | null
   preservedFileName?: string | null // Lightroom 写入的源文件名，如 DSC01624.ARW
+  rawFileName?: string | null // Camera Raw 实际处理的文件名（crs:RawFileName）
+  hasDxoXmp?: number | null // XMP 里是否有 DxO 命名空间字段（1/0）
   // 由 editDetection 推导
   isEdited?: number | null // 1 / 0
   editReasons?: string | null // JSON 数组
