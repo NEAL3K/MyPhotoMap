@@ -79,9 +79,9 @@
                 </div>
               </aside>
 
-              <!-- 中栏：选名字 -->
+              <!-- 中栏：地名 -->
               <section class="pe-col pe-names">
-                <h3 class="pe-col-title">选名字</h3>
+                <h3 class="pe-col-title">地名</h3>
                 <input ref="inputRef" v-model="placeText" class="text-input pe-input" type="text" maxlength="100"
                   placeholder="输入地名" aria-label="地名" spellcheck="false" :disabled="noGroup" />
 
@@ -112,10 +112,10 @@
                 </div>
               </section>
 
-              <!-- 右栏：选范围 -->
+              <!-- 右栏：应用范围 -->
               <section class="pe-col pe-scope">
                 <div class="pe-col-head">
-                  <h3 class="pe-col-title">选范围</h3>
+                  <h3 class="pe-col-title">应用范围</h3>
                   <p class="pe-legend"><span class="pe-thumb-dot pe-legend-dot" aria-hidden="true"></span>
                     已单独改过地名的照片；选「整组」时不会修改它们</p>
                 </div>
@@ -1049,9 +1049,11 @@ const subtitle = computed(() => {
   color: var(--sd-chrome-strong);
 }
 
+/* 选中项与其他分段按钮同一规则：露出所在栏的底色，带阴影 */
 .pe-filter .seg-btn.active {
-  background: var(--sd-chrome-field);
+  background: var(--sd-base);
   color: var(--sd-chrome-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 .pe-list {
@@ -1060,7 +1062,6 @@ const subtitle = computed(() => {
   flex-direction: column;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .pe-side-hint {
@@ -1199,7 +1200,16 @@ const subtitle = computed(() => {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* 三栏的滚动区：细、半透明，并与内容留出间隙 */
+.pe-list,
+.pe-cands,
+.pe-grid-wrap {
+  padding-right: 6px;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--sd-chrome-text) 35%, transparent) transparent;
 }
 
 .pe-hint {
