@@ -76,7 +76,8 @@ defineEmits<{
     margin-left: auto;
     padding: 1px 10px;
     border-radius: 999px;
-    font-size: 12px;
+    font-family: var(--font-kaiti);
+    font-size: 14px;
     line-height: 20px;
     color: var(--g-text-muted, #888);
     background: var(--g-surface, rgba(128, 128, 128, 0.12));

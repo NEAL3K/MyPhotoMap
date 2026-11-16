@@ -365,7 +365,9 @@ main {
   border: 1px solid var(--g-border);
   background: var(--g-surface);
   color: var(--g-text);
-  font-size: 13px;
+  /* button 默认不继承字体，需显式指定楷体 */
+  font-family: var(--font-kaiti);
+  font-size: 15px;
   cursor: pointer;
   transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.15s;
 }
@@ -428,6 +430,7 @@ main {
 
 .empty-hint {
   margin-top: 8px;
+  font-family: var(--font-kaiti);
   font-size: 14px;
   color: var(--g-text-muted);
 }

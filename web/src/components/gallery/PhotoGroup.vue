@@ -358,6 +358,7 @@ function formatDate(d?: string) {
     padding: 14px;
     text-align: center;
     color: var(--g-text-muted, #888);
+    font-family: var(--font-kaiti);
     font-size: 13px;
     background: var(--g-surface, rgba(128, 128, 128, 0.1));
     border: 1px dashed var(--g-border, rgba(128, 128, 128, 0.3));
