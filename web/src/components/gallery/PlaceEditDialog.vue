@@ -126,7 +126,7 @@
                   </span>
                 </div>
 
-                <div class="pe-grid-wrap" @scroll.passive="hideTip">
+                <div class="pe-grid-wrap">
                   <p v-if="placeLoading" class="pe-hint">读取中…</p>
                   <div v-else class="pe-grid" :class="{ pickable: placeScope === 'photos' }">
                     <button v-for="ph in groupPhotos" :key="ph.id" type="button" class="pe-thumb"
@@ -134,8 +134,7 @@
                       :aria-pressed="placeScope === 'photos' ? isTarget(ph) : undefined"
                       :aria-disabled="placeScope !== 'photos' ? 'true' : undefined"
                       :aria-label="thumbName(ph)" :tabindex="placeScope === 'photos' ? 0 : -1"
-                      @mouseenter="showTip($event, ph)" @mouseleave="hideTip" @focus="showTip($event, ph)"
-                      @blur="hideTip" @click="onThumbClick(ph)">
+                      v-tooltip.bottom="thumbName(ph)" @click="onThumbClick(ph)">
                       <img v-if="ph.thumbnailUrl" :src="ph.thumbnailUrl" alt="" draggable="false" />
                       <span v-if="isTarget(ph)" class="pe-thumb-check" aria-hidden="true">
                         <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor"
@@ -192,9 +191,6 @@
             </div>
           </Transition>
         </div>
-        <!-- 缩略图的地名提示：放在遮罩层上，不受网格滚动区域裁剪 -->
-        <div v-if="tip" class="pe-tip" :class="{ below: tip.below }" :style="{ left: tip.x + 'px', top: tip.y + 'px' }"
-          aria-hidden="true">{{ tip.text }}</div>
       </div>
     </Transition>
   </Teleport>
@@ -297,7 +293,6 @@ watch(() => props.show, (open) => {
   } else {
     window.removeEventListener('keydown', onWindowKeydown, true)
     resetPending()
-    hideTip()
   }
 })
 
@@ -666,24 +661,9 @@ function isTarget(ph: PlaceGroupPhoto) {
   return pickedSet.value.has(ph.id)
 }
 
-// ---- 缩略图的地名提示 ----
-// 悬停或聚焦时在缩略图下方显示完整地名；靠近视口底部时改到上方
-const tip = ref<{ text: string; x: number; y: number; below: boolean } | null>(null)
-
+// 缩略图的地名提示由 v-tooltip 负责：悬停或键盘聚焦时显示完整地名
 function thumbName(ph: PlaceGroupPhoto) {
   return (ph.locationName || '—') + (ph.placeOverride ? '（单张）' : '')
-}
-
-function showTip(e: Event, ph: PlaceGroupPhoto) {
-  const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  const below = r.bottom < window.innerHeight - 48
-  // 水平方向留出边距，避免提示伸出视口
-  const x = Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120)
-  tip.value = { text: thumbName(ph), x, y: below ? r.bottom + 6 : r.top - 6, below }
-}
-
-function hideTip() {
-  tip.value = null
 }
 
 const targetCount = computed<number | null>(() => {
@@ -1421,27 +1401,6 @@ const subtitle = computed(() => {
   color: #fff;
   font-size: 11px;
   line-height: 1.3;
-}
-
-/* 缩略图的地名提示：悬停时浮在缩略图下方，显示完整地名 */
-.pe-tip {
-  position: fixed;
-  z-index: 1;
-  max-width: 240px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.82);
-  color: #fff;
-  font-size: 12px;
-  line-height: 1.4;
-  text-align: center;
-  word-break: break-word;
-  pointer-events: none;
-  transform: translate(-50%, -100%);
-}
-
-.pe-tip.below {
-  transform: translate(-50%, 0);
 }
 
 /* 右栏标题行：左边标题，右边图例 */

@@ -26,17 +26,17 @@
 
                         <div v-if="!originalLoaded && !originalFailed" class="status">原图加载中…</div>
                         <div v-else-if="originalFailed" class="status">原图无法显示，当前为缩略图</div>
-                        <button v-if="isZoomed" class="status zoom-indicator" title="还原（Esc）" @click="resetZoom()">
+                        <button v-if="isZoomed" class="status zoom-indicator" v-tooltip.top.dark="'还原（Esc）'" @click="resetZoom()">
                             {{ scalePercent }}% · 还原
                         </button>
                     </div>
 
-                    <button v-if="hasPrev" class="nav-btn nav-prev" title="上一张（←）" @click="go(-1)">
+                    <button v-if="hasPrev" class="nav-btn nav-prev" v-tooltip.top.dark="'上一张（←）'" @click="go(-1)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M15 6l-6 6 6 6" />
                         </svg>
                     </button>
-                    <button v-if="hasNext" class="nav-btn nav-next" title="下一张（→）" @click="go(1)">
+                    <button v-if="hasNext" class="nav-btn nav-next" v-tooltip.top.dark="'下一张（→）'" @click="go(1)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M9 6l6 6-6 6" />
                         </svg>
@@ -44,31 +44,31 @@
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
-                        <button class="pill-btn" :class="{ active: inPf }" :title="inPf ? '从作品集中移出' : '加入作品集'"
+                        <button class="pill-btn" :class="{ active: inPf }" v-tooltip.bottom.dark="inPf ? '从作品集中移出' : '加入作品集'"
                             @click="togglePortfolio">
                             {{ inPf ? '移出作品集' : '加入作品集' }}
                         </button>
-                        <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" title="放大到对焦点（F）"
+                        <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
                             @click="toggleFocusZoom">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
                                 <path d="M12 9v6M9 12h6" />
                             </svg>
                         </button>
-                        <button class="icon-btn" :class="{ active: infoOpen }" title="照片信息" @click="infoOpen = !infoOpen">
+                        <button class="icon-btn" :class="{ active: infoOpen }" v-tooltip.bottom.dark="'照片信息'" @click="infoOpen = !infoOpen">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <circle cx="12" cy="12" r="9" />
                                 <path d="M12 11v6M12 7.5v.01" />
                             </svg>
                         </button>
-                        <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" title="快捷键"
+                        <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" v-tooltip.bottom.dark="'快捷键'"
                             @click="shortcutsOpen = !shortcutsOpen">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <rect x="2.5" y="6" width="19" height="12" rx="2" />
                                 <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
                             </svg>
                         </button>
-                        <button class="icon-btn" title="关闭（Esc）" @click="close">
+                        <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" @click="close">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
                                 <path d="M6 6l12 12M18 6L6 18" />
                             </svg>
@@ -96,7 +96,7 @@
                     <!-- 底部胶片条 -->
                     <div ref="filmstripRef" class="filmstrip" @wheel="onFilmstripWheel">
                         <button v-for="(p, i) in photos" :key="p.id" class="film-thumb" :class="{ active: i === index }"
-                            :data-active="i === index || undefined" :title="p.title" @click="select(p.id)">
+                            :data-active="i === index || undefined" v-tooltip.top.dark="p.title" @click="select(p.id)">
                             <img :src="p.thumbnailUrl" alt="" loading="lazy" />
                         </button>
                     </div>
