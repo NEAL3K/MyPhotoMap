@@ -833,7 +833,8 @@ const subtitle = computed(() => {
   display: flex;
   flex-direction: column;
   width: min(1240px, 94vw);
-  max-height: min(760px, 90vh);
+  /* 固定高度（同设置对话框）：切换组、内容多少都不改变对话框大小 */
+  height: min(760px, 90vh);
   overflow: hidden;
   border-radius: 16px;
   border: 1px solid #d6d0c3;
