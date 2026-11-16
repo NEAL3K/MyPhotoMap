@@ -94,7 +94,7 @@
                     </Transition>
 
                     <!-- 底部胶片条 -->
-                    <div ref="filmstripRef" class="filmstrip">
+                    <div ref="filmstripRef" class="filmstrip" @wheel="onFilmstripWheel">
                         <button v-for="(p, i) in photos" :key="p.id" class="film-thumb" :class="{ active: i === index }"
                             :data-active="i === index || undefined" :title="p.title" @click="select(p.id)">
                             <img :src="p.thumbnailUrl" alt="" loading="lazy" />
@@ -329,6 +329,16 @@ watch(index, async (i, prev) => {
     const smooth = !opening && !isLow.value
     el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: smooth ? 'smooth' : ('instant' as ScrollBehavior) })
 }, { immediate: true })
+
+// 竖向滚轮转成横向滚动；触控板的横向滑动本身就能滚，不处理
+function onFilmstripWheel(e: WheelEvent) {
+    const el = filmstripRef.value
+    if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+    e.preventDefault()
+    // deltaMode：0 像素，1 行，2 页
+    const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? el.clientWidth : 1
+    el.scrollLeft += e.deltaY * unit
+}
 
 // ---- 打开时锁定页面滚动 ----
 watch(() => photo.value !== null, (open) => {
