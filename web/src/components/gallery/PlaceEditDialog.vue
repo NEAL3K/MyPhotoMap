@@ -1049,11 +1049,16 @@ const subtitle = computed(() => {
   color: var(--sd-chrome-strong);
 }
 
-/* 选中项与其他分段按钮同一规则：露出所在栏的底色，带阴影 */
+/* 选中项与其他分段按钮同一规则：日间露出所在栏的底色，带阴影；夜间用公共样式里比底槽亮的滑块 */
 .pe-filter .seg-btn.active {
   background: var(--sd-base);
   color: var(--sd-chrome-strong);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+:global(html.dark) .pe-filter .seg-btn.active {
+  background: #3e3e43;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
 .pe-list {
