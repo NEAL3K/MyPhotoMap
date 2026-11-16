@@ -132,6 +132,11 @@
                         </template>
                     </section>
 
+                    <section v-if="gps" class="info-group">
+                        <h3 class="group-title">拍摄位置</h3>
+                        <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl" />
+                    </section>
+
                     <section v-if="shootingRows.length" class="info-group">
                         <h3 class="group-title">拍摄参数</h3>
                         <template v-for="row in shootingRows" :key="row.label">
@@ -155,6 +160,7 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
 import type { Photo, PlaceGroup } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
+import PhotoMiniMap from './PhotoMiniMap.vue'
 import { useMotion } from '../../composables/motion'
 import { usePhotosStore } from '../../stores/photos'
 import { inPortfolio } from '../../utils/portfolio'
@@ -499,6 +505,18 @@ const basicRows = computed<InfoRow[]>(() => {
         ['地点', p.locationName],
         ['坐标', lat != null && lng != null ? `${toDms(lat, 'N', 'S')} ${toDms(lng, 'E', 'W')}` : ''],
     ])
+})
+
+// 小地图用的 GPS：与「坐标」行取值一致，缺失或非有限数值时不显示地图
+const gps = computed(() => {
+    const p = photo.value
+    if (!p) return null
+    const exif = p.exif || {}
+    const lat = Number(p.latitude ?? exif.GPSLatitude)
+    const lng = Number(p.longitude ?? exif.GPSLongitude)
+    if (p.latitude == null && exif.GPSLatitude == null) return null
+    if (p.longitude == null && exif.GPSLongitude == null) return null
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null
 })
 
 const shootingRows = computed<InfoRow[]>(() => {

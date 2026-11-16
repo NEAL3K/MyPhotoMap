@@ -1,0 +1,168 @@
+<template>
+    <div class="mini-map">
+        <div v-if="!token" class="mini-map-tip">未配置地图 token</div>
+        <div ref="mapEl" class="mini-map-canvas"></div>
+    </div>
+</template>
+
+<script setup lang="ts">
+// 照片信息面板里的小地图：以照片 GPS 为中心，放一枚与「足迹」页一致风格的标记。
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import mapboxgl from 'mapbox-gl'
+import 'mapbox-gl/dist/mapbox-gl.css'
+import { useMapCommon } from '../../composables/useMapCommon'
+
+const props = defineProps<{
+    latitude: number
+    longitude: number
+    thumbnailUrl?: string
+}>()
+
+// 街区级：标记约占一两个街口，能看清在哪条街上
+const ZOOM = 13.5
+const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
+const mapEl = ref<HTMLDivElement | null>(null)
+let map: mapboxgl.Map | null = null
+let marker: mapboxgl.Marker | null = null
+let markerEl: HTMLDivElement | null = null
+
+const { applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon()
+
+// 标记：沿用足迹页单张照片的样式（白色内描边的圆角缩略图卡片），无缩略图时退回为蓝色圆点
+function buildMarkerEl() {
+    const el = document.createElement('div')
+    el.className = 'mini-map-marker'
+    updateMarkerEl(el)
+    return el
+}
+
+function updateMarkerEl(el: HTMLDivElement) {
+    el.replaceChildren()
+    if (props.thumbnailUrl) {
+        el.classList.remove('is-dot')
+        const img = document.createElement('img')
+        img.src = props.thumbnailUrl
+        img.alt = ''
+        img.draggable = false
+        el.appendChild(img)
+    } else {
+        el.classList.add('is-dot')
+    }
+}
+
+// 回到照片位置和默认缩放
+function resetView() {
+    map?.flyTo({ center: [props.longitude, props.latitude], zoom: ZOOM, duration: 800, essential: true })
+}
+
+onMounted(() => {
+    if (!mapEl.value || !token) return
+    mapboxgl.accessToken = token
+    try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch { /* 忽略 */ }
+
+    const center: [number, number] = [props.longitude, props.latitude]
+    map = createMapboxMap(mapboxgl, mapEl.value, lang.value, { center, zoom: ZOOM, projection: 'mercator' })
+    // 允许拖动和滚轮缩放（以画面中心为基准）；点击标记回到照片位置和默认缩放；其余交互禁用
+    map.dragPan.enable()
+    map.scrollZoom.enable({ around: 'center' })
+    map.boxZoom.disable()
+    map.doubleClickZoom.disable()
+    map.touchZoomRotate.disable()
+    map.dragRotate.disable()
+    map.keyboard.disable()
+    map.touchPitch?.disable?.()
+
+    markerEl = buildMarkerEl()
+    markerEl.addEventListener('click', (e) => {
+        e.stopPropagation()
+        resetView()
+    })
+    marker = new mapboxgl.Marker({ element: markerEl, anchor: 'center' }).setLngLat(center).addTo(map)
+
+    map.on('style.load', () => { if (map) applyFog(map) })
+    setupMapWatchers(() => map)
+    requestAnimationFrame(() => { try { map?.resize() } catch { /* 忽略 */ } })
+    // 初始样式的日夜预设与当前主题可能不一致时校正
+    applyStyle(map)
+})
+
+// 切换照片：不重建地图，只移动标记并平移视角
+watch(() => [props.latitude, props.longitude] as const, ([lat, lng]) => {
+    if (!map || !marker) return
+    const center: [number, number] = [lng, lat]
+    marker.setLngLat(center)
+    map.flyTo({ center, zoom: ZOOM, duration: 800, essential: true })
+})
+
+watch(() => props.thumbnailUrl, () => { if (markerEl) updateMarkerEl(markerEl) })
+
+onBeforeUnmount(() => {
+    try { marker?.remove() } catch { /* 忽略 */ }
+    marker = null
+    markerEl = null
+    try { map?.remove() } catch { /* 忽略 */ }
+    map = null
+})
+</script>
+
+<style scoped>
+.mini-map {
+    position: relative;
+    height: 160px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--v-border);
+    background: rgba(128, 128, 128, 0.12);
+}
+
+.mini-map-canvas {
+    position: absolute;
+    inset: 0;
+}
+
+.mini-map-tip {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: var(--v-text-muted);
+}
+
+/* 标记由 mapbox 挂在地图容器内，不在本组件作用域里，用 :deep 命中 */
+.mini-map :deep(.mini-map-marker) {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: pointer;
+    background: #f5f5f5;
+    box-shadow: inset 0 0 0 2px #fff, 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+
+.mini-map :deep(.mini-map-marker img) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border: 2px solid #fff;
+    box-sizing: border-box;
+    border-radius: 10px;
+    display: block;
+}
+
+.mini-map :deep(.mini-map-marker.is-dot) {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #007aff;
+    box-shadow: 0 0 0 3px #fff, 0 3px 8px rgba(0, 122, 255, 0.5);
+}
+
+/* 隐藏 mapbox 的 logo 以外的归属栏会违反条款，这里仅压缩其尺寸 */
+.mini-map :deep(.mapboxgl-ctrl-bottom-right),
+.mini-map :deep(.mapboxgl-ctrl-bottom-left) {
+    transform: scale(0.85);
+    transform-origin: bottom right;
+}
+</style>
