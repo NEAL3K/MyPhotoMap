@@ -41,6 +41,7 @@ function ensureBubble(): HTMLDivElement {
     bubble = document.createElement('div')
     bubble.className = 'app-tooltip'
     bubble.setAttribute('role', 'tooltip')
+    bubble.style.display = 'none'
     bubble.id = `app-tooltip-${Date.now().toString(36)}-${++uid}`
     document.body.appendChild(bubble)
   }
