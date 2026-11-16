@@ -5,16 +5,35 @@ import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 
 export const photosRouter = Router()
 
+// 反向关系：哪些成片的 originalPhotoId 指向这张原片。一次查询得到 原片 id -> 成片 id 列表
+function editedIdsByOriginal(): Map<string, string[]> {
+  const rows = getDB()
+    .prepare('SELECT id, originalPhotoId FROM photos WHERE originalPhotoId IS NOT NULL ORDER BY dateTaken ASC, id ASC')
+    .all() as { id: string; originalPhotoId: string }[]
+  const map = new Map<string, string[]>()
+  for (const r of rows) {
+    const list = map.get(r.originalPhotoId)
+    if (list) list.push(r.id)
+    else map.set(r.originalPhotoId, [r.id])
+  }
+  return map
+}
+
+function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoIds: string[] })[] {
+  const map = editedIdsByOriginal()
+  return rows.map((r) => ({ ...r, editedPhotoIds: map.get(r.id) ?? [] }))
+}
+
 photosRouter.get('/', (req, res) => {
   const db = getDB()
   const ids = (req.query.ids as string | undefined)?.split(',').map((s) => s.trim()).filter(Boolean)
   if (ids && ids.length) {
     const placeholders = ids.map(() => '?').join(',')
     const rows = db.prepare(`SELECT * FROM photos WHERE id IN (${placeholders})`).all(...ids)
-    return res.json(rows)
+    return res.json(withEditedIds(rows as { id: string }[]))
   }
   const rows = db.prepare('SELECT * FROM photos ORDER BY dateTaken DESC').all()
-  res.json(rows)
+  res.json(withEditedIds(rows as { id: string }[]))
 })
 
 photosRouter.get('/locations', (_req, res) => {
@@ -68,5 +87,5 @@ photosRouter.get('/:id', (req, res) => {
   const db = getDB()
   const row = db.prepare('SELECT * FROM photos WHERE id = ?').get(req.params.id)
   if (!row) return res.status(404).json({ error: 'Not found' })
-  res.json(row)
+  res.json(withEditedIds([row as { id: string }])[0])
 })

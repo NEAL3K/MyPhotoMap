@@ -140,6 +140,45 @@
                             </div>
                         </template>
                     </section>
+
+                    <!-- 后期：成片显示修图信息与原片入口；有成片指向的原片显示「未修图」与成片入口 -->
+                    <section v-if="postProcess" class="info-group">
+                        <h3 class="group-title">
+                            后期
+                            <span v-if="postProcess.basis" class="basis-hint"
+                                v-tooltip.bottom.dark="postProcess.basis">ⓘ</span>
+                        </h3>
+                        <div v-if="postProcess.status" class="info-row">
+                            <span class="info-label">状态</span>
+                            <span class="info-value">{{ postProcess.status }}</span>
+                        </div>
+                        <div v-if="postProcess.software" class="info-row">
+                            <span class="info-label">软件</span>
+                            <span class="info-value">{{ postProcess.software }}</span>
+                        </div>
+                        <div v-if="postProcess.exportTime" class="info-row">
+                            <span class="info-label">导出时间</span>
+                            <span class="info-value info-value-stack">
+                                {{ postProcess.exportTime }}
+                                <small v-if="postProcess.exportDelay">{{ postProcess.exportDelay }}</small>
+                            </span>
+                        </div>
+                        <div v-if="postProcess.source" class="info-row">
+                            <span class="info-label">源文件</span>
+                            <span class="info-value">{{ postProcess.source }}</span>
+                        </div>
+                        <button v-for="c in postProcess.cards" :key="c.id" class="link-card" @click="select(c.id)">
+                            <img class="link-card-thumb" :src="c.thumbnailUrl" alt="" />
+                            <span class="link-card-text">
+                                <span class="link-card-title">{{ c.title }}</span>
+                                <small>{{ c.sub }}</small>
+                            </span>
+                            <svg class="link-card-arrow" viewBox="0 0 16 16" width="14" height="14" fill="none"
+                                stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M6 3l5 5-5 5" />
+                            </svg>
+                        </button>
+                    </section>
                 </aside>
             </div>
         </Transition>
@@ -517,6 +556,104 @@ const shootingRows = computed<InfoRow[]>(() => {
         ['快门', formatShutter(exif.ExposureTime)],
         ['ISO', exif.ISO],
     ])
+})
+// ---- 后期：修图信息 ----
+const REASON_LABELS: Record<string, string> = {
+    folder: '成片文件夹',
+    'xmp-crs': 'Camera Raw 设置',
+    'xmp-history': '编辑历史',
+    derived: '找到原片',
+    'modify-late': '修改时间晚于拍摄',
+    filename: '文件名后缀',
+    'size-mismatch': '尺寸与机型原生不同',
+}
+
+function reasonLabel(code: string) {
+    if (code.startsWith('software:')) return '修图软件'
+    return REASON_LABELS[code] ?? code
+}
+
+// 与服务端修图软件白名单同思路（前端只用来挑出“哪个字符串是修图软件”）
+const EDITING_SOFTWARE_RE =
+    /lightroom|photoshop|camera\s*raw|capture\s*one|\bdxo\b|photolab|luminar|affinity|\bgimp\b|darktable|rawtherapee|snapseed|vsco|pixelmator|醒图|hypic|美图|meitu|picsart|polarr|facetune|lensa|photoroom|topaz|skylum|nik\s*collection/i
+
+// 去平台后缀与厂商前缀："Adobe Photoshop Lightroom Classic 14.5 (Macintosh)" -> "Lightroom Classic 14.5"
+function cleanSoftware(raw: string) {
+    return raw
+        .replace(/\s*\((Macintosh|Windows|Mac OS X?|macOS)[^)]*\)\s*$/i, '')
+        .replace(/\s+(Windows|Macintosh)$/i, '')
+        .replace(/^Adobe\s+Photoshop\s+Lightroom/i, 'Lightroom')
+        .replace(/^Adobe\s+/i, '')
+        .trim()
+}
+
+function editingSoftware(p: Photo) {
+    const hit = [p.software, p.creatorTool].find((v) => v && EDITING_SOFTWARE_RE.test(v))
+    const raw = hit || p.creatorTool || p.software
+    return raw ? cleanSoftware(raw) : ''
+}
+
+// 简称：去掉末尾版本号，如 "DxO PhotoLab 9.0.1" -> "DxO PhotoLab"
+function shortSoftware(p: Photo) {
+    return editingSoftware(p).replace(/\s+v?\d[\d.]*$/, '')
+}
+
+// 导出时间距拍摄多久，取最合适的单位
+function formatDelay(from?: string, to?: string | null) {
+    if (!from || !to) return ''
+    const ms = new Date(to).getTime() - new Date(from).getTime()
+    if (!Number.isFinite(ms) || ms <= 0) return ''
+    const min = ms / 60_000
+    if (min < 60) return `拍摄后 ${Math.max(1, Math.round(min))} 分钟`
+    if (min < 24 * 60) return `拍摄后 ${Math.round(min / 60)} 小时`
+    return `拍摄后 ${Math.round(min / 1440)} 天`
+}
+
+// 跳转目标必须在查看器当前的照片列表里，否则切过去会失效，此时不显示卡片
+function linkTarget(id: string) {
+    return props.photos.find((x) => x.id === id)
+}
+
+interface LinkCard { id: string; title: string; sub: string; thumbnailUrl?: string }
+
+const postProcess = computed(() => {
+    const p = photo.value
+    if (!p) return null
+    const edited = p.isEdited === 1
+    const editedIds = p.editedPhotoIds ?? []
+    if (!edited && !editedIds.length) return null
+
+    const cards: LinkCard[] = []
+    if (!edited) {
+        for (const id of editedIds) {
+            const t = linkTarget(id)
+            if (!t) continue
+            const sw = shortSoftware(t)
+            const name = t.title || id
+            cards.push({ id, title: '查看成片', sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
+        }
+        return { status: '未修图', basis: '', software: '', exportTime: '', exportDelay: '', source: '', cards }
+    }
+
+    if (p.originalPhotoId) {
+        const t = linkTarget(p.originalPhotoId)
+        if (t) cards.push({ id: t.id, title: '查看原片', sub: t.title || t.id, thumbnailUrl: t.thumbnailUrl })
+    }
+    let reasons: string[] = []
+    try {
+        const arr = p.editReasons ? JSON.parse(p.editReasons) : []
+        if (Array.isArray(arr)) reasons = arr.map(String)
+    } catch { /* 忽略解析失败 */ }
+    const offset = p.exif?.OffsetTimeOriginal || p.exif?.OffsetTime
+    return {
+        status: '',
+        basis: reasons.length ? `识别依据：${[...new Set(reasons.map(reasonLabel))].join('、')}` : '',
+        software: editingSoftware(p),
+        exportTime: p.modifyDate ? formatDateTime(p.modifyDate, offset) : '',
+        exportDelay: formatDelay(p.dateTaken, p.modifyDate),
+        source: p.preservedFileName || '',
+        cards,
+    }
 })
 </script>
 
@@ -914,6 +1051,80 @@ const shootingRows = computed<InfoRow[]>(() => {
     font-size: 13px;
     font-weight: 600;
     color: var(--v-text-muted);
+}
+
+.basis-hint {
+    margin-left: 4px;
+    font-weight: 400;
+    opacity: 0.35;
+    cursor: default;
+}
+
+.basis-hint:hover {
+    opacity: 0.7;
+}
+
+.info-value-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+}
+
+.info-value-stack small {
+    font-size: 11px;
+    color: var(--v-text-muted);
+    opacity: 0.8;
+}
+
+.link-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin-top: 8px;
+    padding: 6px 10px 6px 6px;
+    border: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--v-text);
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.link-card:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.link-card-thumb {
+    width: 44px;
+    height: 30px;
+    flex: none;
+    border-radius: 4px;
+    object-fit: cover;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.link-card-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 13px;
+}
+
+.link-card-text small {
+    font-size: 11px;
+    color: var(--v-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.link-card-arrow {
+    flex: none;
+    color: var(--v-accent);
 }
 
 .info-row {

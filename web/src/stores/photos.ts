@@ -56,6 +56,14 @@ export interface Photo {
   isEdited?: number | null
   // 识别命中的原因码（JSON 数组字符串）
   editReasons?: string | null
+  // 修图软件线索（EXIF Software / XMP CreatorTool）、文件修改时间（ISO）、导出前的源文件名
+  software?: string | null
+  creatorTool?: string | null
+  modifyDate?: string | null
+  preservedFileName?: string | null
+  // 成片配对到的原片 id；反向：指向这张原片的成片 id（服务端批量计算）
+  originalPhotoId?: string | null
+  editedPhotoIds?: string[]
   // 作品集手动挑选：1 手动加入 / -1 手动排除 / null 自动
   portfolioPick?: number | null
   accentColor?: string | null
