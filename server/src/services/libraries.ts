@@ -193,7 +193,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
   const groupRows = db.prepare(`
     SELECT p.scanRoot AS root,
       COUNT(DISTINCT p.placeGroupId) AS placeGroups,
-      COUNT(DISTINCT CASE WHEN g.geocodedAt IS NULL THEN p.placeGroupId END) AS pendingGroups
+      COUNT(DISTINCT CASE WHEN g.geocodedAt IS NULL OR g.geocodeError IS NOT NULL THEN p.placeGroupId END) AS pendingGroups
     FROM photos p JOIN place_groups g ON g.id = p.placeGroupId
     WHERE p.placeGroupId IS NOT NULL
     GROUP BY p.scanRoot
@@ -240,7 +240,7 @@ export type GeocodeEstimate = {
   calls: { provider: string; sku: string; calls: number; remaining: number; limit: number }[]
 }
 
-type TargetGroup = { id: number; lat: number; lng: number; geocodedAt: string | null; shared: number }
+type TargetGroup = { id: number; lat: number; lng: number; geocodedAt: string | null; geocodeError: string | null; shared: number }
 
 // 该图库涉及的地点组（至少有一张该图库照片），shared 表示是否也含其他图库的照片
 function libraryGroups(root: string | null): TargetGroup[] {
@@ -248,7 +248,7 @@ function libraryGroups(root: string | null): TargetGroup[] {
   const other = root === null ? 'scanRoot IS NOT NULL' : '(scanRoot IS NULL OR scanRoot <> ?)'
   const args = root === null ? [] : [root]
   return getDB().prepare(`
-    SELECT g.id, g.lat, g.lng, g.geocodedAt,
+    SELECT g.id, g.lat, g.lng, g.geocodedAt, g.geocodeError,
       EXISTS (SELECT 1 FROM photos p2 WHERE p2.placeGroupId = g.id AND ${other.replace(/scanRoot/g, 'p2.scanRoot')}) AS shared
     FROM place_groups g
     WHERE g.id IN (SELECT placeGroupId FROM photos WHERE placeGroupId IS NOT NULL AND ${where})
@@ -263,7 +263,7 @@ export function hasPhotos(root: string | null): boolean {
 
 function pickTargets(root: string | null, mode: GeocodeMode) {
   const all = libraryGroups(root)
-  const pending = all.filter((g) => g.geocodedAt === null)
+  const pending = all.filter((g) => g.geocodedAt === null || g.geocodeError !== null)
   return { all, pending, targets: mode === 'fill' ? pending : all }
 }
 

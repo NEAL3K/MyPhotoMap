@@ -253,11 +253,20 @@ const selectedId = ref<number | null>(null)
 const search = ref('')
 type Filter = 'all' | 'edited' | 'pending'
 const filter = ref<Filter>('all')
-const filterOptions: Array<{ value: Filter; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'edited', label: '已手动改' },
-  { value: 'pending', label: '未完成' },
-]
+// “未完成”只在存在未完成组时出现，并带数量
+const incompleteCount = computed(() => groups.value.filter((g) => g.incomplete).length)
+const filterOptions = computed<Array<{ value: Filter; label: string }>>(() => {
+  const opts: Array<{ value: Filter; label: string }> = [
+    { value: 'all', label: '全部' },
+    { value: 'edited', label: '手动命名' },
+  ]
+  if (incompleteCount.value > 0) opts.push({ value: 'pending', label: `未完成 ${incompleteCount.value}` })
+  return opts
+})
+// 未完成组清零后（如重新获取候选成功），选中的“未完成”筛选回到“全部”
+watch(incompleteCount, (n) => {
+  if (n === 0 && filter.value === 'pending') filter.value = 'all'
+})
 const listRef = ref<HTMLElement | null>(null)
 
 // ---- 当前选中组的编辑状态 ----

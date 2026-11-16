@@ -232,7 +232,8 @@ export async function geocodeGroup(id: number): Promise<{ ok: boolean; error?: s
   }
 }
 
-// 串行处理 geocodedAt IS NULL 的组（force 时全部；ids 指定时只处理这些组）。额度用完即停止
+// 串行处理“待请求”的组：geocodedAt 为空，或上次请求出错（geocodeError 非空，含已命名组重新获取失败）。
+// force 时全部；ids 指定时只处理这些组。额度用完即停止
 export async function geocodePendingGroups(
   opts: {
     force?: boolean
@@ -242,7 +243,7 @@ export async function geocodePendingGroups(
 ): Promise<{ done: number; failed: number; quotaExceeded: boolean }> {
   const db = getDB()
   let groups = db
-    .prepare(`SELECT id, lat, lng FROM place_groups ${opts.force || opts.ids ? '' : 'WHERE geocodedAt IS NULL'} ORDER BY id`)
+    .prepare(`SELECT id, lat, lng FROM place_groups ${opts.force || opts.ids ? '' : 'WHERE geocodedAt IS NULL OR geocodeError IS NOT NULL'} ORDER BY id`)
     .all() as { id: number; lat: number; lng: number }[]
   if (opts.ids) {
     const want = new Set(opts.ids)
@@ -304,7 +305,7 @@ export function schedulePlaceGeocoding() {
     try {
       do {
         rerun = false
-        const pending = (getDB().prepare('SELECT COUNT(*) AS n FROM place_groups WHERE geocodedAt IS NULL').get() as { n: number }).n
+        const pending = (getDB().prepare('SELECT COUNT(*) AS n FROM place_groups WHERE geocodedAt IS NULL OR geocodeError IS NOT NULL').get() as { n: number }).n
         if (!pending) break
         console.log(`[Places] 开始地理编码 ${pending} 个地点组`)
         const r = await geocodePendingGroups()

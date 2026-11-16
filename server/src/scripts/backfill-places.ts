@@ -5,7 +5,7 @@ import { formatApiUsage } from '../services/apiUsage'
 
 /**
  * 地点命名回填
- * 默认：分组 → 请求未编码的组 → 写回所有照片的地名
+ * 默认：分组 → 请求待请求的组（尚未编码，或上次请求出错的）→ 写回所有照片的地名
  * --force：所有组重新请求（手动命名不会被覆盖）
  * --overseas：只对非国内的组强制重新请求（旧 osm 组改写为 google）；国内组不动
  * --recompute：只用已存候选按当前规则重算 autoName，不发请求
@@ -47,7 +47,7 @@ async function main() {
   const ids = args.has('--overseas') ? overseasGroupIds() : undefined
   console.log(
     `共 ${total} 个地点组` +
-      (ids ? `，重新请求其中 ${ids.length} 个海外组` : args.has('--force') ? '，全部重新请求' : '，请求尚未编码的'),
+      (ids ? `，重新请求其中 ${ids.length} 个海外组` : args.has('--force') ? '，全部重新请求' : '，请求尚未编码或上次出错的'),
   )
 
   const r = await geocodePendingGroups({
@@ -64,7 +64,7 @@ async function main() {
   })
   resolvePhotos()
   console.log(`完成：成功 ${r.done}，失败 ${r.failed}`)
-  if (r.quotaExceeded) console.log('API 额度已用完，已停止；下个周期再运行即可继续（未完成的组 geocodedAt 为空，会被重试）')
+  if (r.quotaExceeded) console.log('API 额度已用完，已停止；下个周期再运行即可继续（未完成的组，即尚未编码或上次请求出错的，会被重试）')
 }
 
 // 请求超时用的 AbortSignal.timeout 不阻止进程退出；连接卡住时事件循环会变空，
