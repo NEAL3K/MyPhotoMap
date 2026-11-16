@@ -215,8 +215,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
-  // 照片所在组的数据读取 / 更新后通知查看器（侧栏来源标签依赖它）；其他组的数据不回传
-  (e: 'group', group: PlaceGroup): void
 }>()
 
 const store = usePhotosStore()
@@ -285,11 +283,10 @@ let savedTimer: ReturnType<typeof setTimeout> | undefined
 
 const noGroup = computed(() => selectedId.value === null)
 
-// 只有照片所在的组才回传给查看器；同时把最新数据同步到左栏对应项
+// 把最新数据同步到左栏对应项
 watch(placeGroup, (g) => {
   if (!g) return
   applyGroupToList(g)
-  if (snap.value && g.id === snap.value.groupId) emit('group', g)
 })
 
 // ---- 打开 / 关闭 ----

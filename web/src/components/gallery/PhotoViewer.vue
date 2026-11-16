@@ -109,20 +109,14 @@
                     <section class="info-group">
                         <h3 class="group-title">基本信息</h3>
                         <template v-for="row in basicRows" :key="row.label">
-                            <!-- 地点行：来源标签、地名、铅笔（点击打开修改地点对话框） -->
+                            <!-- 地点行：可修改时地名本身就是按钮（虚线下划线提示），点击打开修改地点对话框 -->
                             <div v-if="row.label === '地点'" class="info-row">
                                 <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value place-value">
-                                    <span class="place-badge">{{ placeBadge }}</span>
-                                    <span>{{ row.value }}</span>
-                                    <button v-if="photo.placeGroupId" class="place-edit-btn" :class="{ active: placeDialogOpen }"
-                                        title="修改地点" @click="placeDialogOpen = true">
-                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                                            stroke-linecap="round" stroke-linejoin="round">
-                                            <path d="M12 20h9" />
-                                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
-                                        </svg>
-                                    </button>
+                                <span class="info-value">
+                                    <button v-if="photo.placeGroupId" class="place-name-btn"
+                                        :class="{ active: placeDialogOpen }" title="修改地点"
+                                        @click="placeDialogOpen = true">{{ row.value }}</button>
+                                    <template v-else>{{ row.value }}</template>
                                 </span>
                             </div>
                             <div v-else class="info-row">
@@ -152,13 +146,13 @@
     </Teleport>
 
     <!-- 修改地点对话框 -->
-    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" @group="onPlaceGroup" />
+    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" />
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
-import type { Photo, PlaceGroup } from '../../stores/photos'
+import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
 import PhotoMiniMap from './PhotoMiniMap.vue'
 import { useMotion } from '../../composables/motion'
@@ -351,28 +345,12 @@ watch(index, (i) => {
 })
 
 // ---- 地点 ----
-// 修改地点对话框；对话框读取过的地点组留在这里，信息栏的来源标签依赖它
+// 修改地点对话框
 const placeDialogOpen = ref(false)
-const placeGroup = ref<PlaceGroup | null>(null)
 
-// 只接收当前照片所在组的数据：对话框里切到其他组时，别让它们的数据把来源标签搞错
-function onPlaceGroup(g: PlaceGroup) {
-    if (g.id === photo.value?.placeGroupId) placeGroup.value = g
-}
-
-// 名字来源标记：单张覆盖 > 整组覆盖 > 自动
-const placeBadge = computed(() => {
-    const p = photo.value
-    if (!p?.placeGroupId) return ''
-    if (p.placeOverride) return '单张'
-    if (placeGroup.value?.overrideName) return '整组'
-    return '自动'
-})
-
-// 切换照片或关闭查看器时关掉对话框，并清掉上一张的组数据
+// 切换照片或关闭查看器时关掉对话框
 watch(() => photo.value?.id, () => {
     placeDialogOpen.value = false
-    placeGroup.value = null
 })
 
 // ---- 快捷键面板 ----
@@ -553,6 +531,7 @@ const shootingRows = computed<InfoRow[]>(() => {
     --v-film-h: 84px;
     --v-text: #f2f2f2;
     --v-text-muted: rgba(255, 255, 255, 0.55);
+    --v-accent: #6cb4ff;
     --v-panel: rgba(18, 18, 22, 0.72);
     --v-border: rgba(255, 255, 255, 0.1);
     --v-btn: rgba(255, 255, 255, 0.1);
@@ -964,46 +943,30 @@ const shootingRows = computed<InfoRow[]>(() => {
 }
 
 /* ---- 地点行 ---- */
-.place-value {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 6px;
-}
-
-.place-badge {
-    padding: 0 6px;
-    border: 1px solid var(--v-border);
-    border-radius: 8px;
-    font-size: 10px;
-    line-height: 16px;
-    color: var(--v-text-muted);
-}
-
-.place-edit-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
+/* 地名即按钮：平时淡虚线下划线；悬停或对话框打开期间变实线并换成强调色。
+   保持行内文字的排版（换行时下划线跟着每一行走） */
+.place-name-btn {
+    display: inline;
     padding: 0;
     border: none;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--v-text-muted);
+    background: none;
+    font: inherit;
+    text-align: inherit;
+    color: inherit;
     cursor: pointer;
+    text-decoration: underline dashed var(--v-text-muted);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+    transition: color 0.15s, text-decoration-color 0.15s;
 }
 
-.place-edit-btn:hover,
-.place-edit-btn.active {
-    background: var(--v-btn-hover);
-    color: var(--v-text);
-}
-
-.place-edit-btn svg {
-    width: 13px;
-    height: 13px;
+.place-name-btn:hover,
+.place-name-btn:focus-visible,
+.place-name-btn.active {
+    color: var(--v-accent);
+    text-decoration-style: solid;
+    text-decoration-color: var(--v-accent);
+    outline: none;
 }
 
 /* 窄屏：信息栏覆盖在右侧，图片区留白减小 */
