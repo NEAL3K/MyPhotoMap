@@ -43,11 +43,7 @@
                     <input v-model="search" type="text" placeholder="搜索地名或城市" spellcheck="false"
                       aria-label="搜索地点组" />
                   </div>
-                  <div class="seg pe-filter" role="radiogroup" aria-label="筛选">
-                    <button v-for="f in filterOptions" :key="f.value" type="button" class="seg-btn" role="radio"
-                      :class="{ active: filter === f.value }" :aria-checked="filter === f.value"
-                      @click="filter = f.value">{{ f.label }}</button>
-                  </div>
+                  <SegmentedControl v-model="filter" class="pe-filter" aria-label="筛选" :options="filterOptions" />
 
                   <nav ref="listRef" class="pe-list" aria-label="地点组列表">
                     <p v-if="groupsLoading" class="pe-side-hint">读取中…</p>
@@ -119,11 +115,7 @@
                   <p class="pe-legend"><span class="pe-thumb-dot pe-legend-dot" aria-hidden="true"></span>
                     已单独改过地名的照片；选「整组」时不会修改它们</p>
                 </div>
-                <div class="seg pe-seg" role="radiogroup" aria-label="修改范围">
-                  <button v-for="o in scopeOptions" :key="o.value" type="button" class="seg-btn" role="radio"
-                    :class="{ active: placeScope === o.value }" :aria-checked="placeScope === o.value"
-                    @click="placeScope = o.value">{{ o.label }}</button>
-                </div>
+                <SegmentedControl v-model="placeScope" class="pe-seg" aria-label="修改范围" :options="scopeOptions" />
 
                 <div class="pe-count-row">
                   <span>将修改 {{ targetCount ?? '…' }} 张</span>
@@ -213,6 +205,7 @@ import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceGroupSummary, PlaceCandidate } from '../../stores/photos'
 import '../settings/settings.css'
+import SegmentedControl from '../settings/SegmentedControl.vue'
 
 const props = defineProps<{
   show: boolean
@@ -1038,7 +1031,7 @@ const subtitle = computed(() => {
   background: var(--sd-chrome-hover);
 }
 
-.pe-filter .seg-btn {
+.pe-filter :deep(.seg-btn) {
   flex: 1;
   min-width: 0;
   padding: 0 4px;
@@ -1046,20 +1039,17 @@ const subtitle = computed(() => {
   font-size: var(--sd-fs-body);
 }
 
-.pe-filter .seg-btn:hover {
+.pe-filter :deep(.seg-btn:hover) {
   color: var(--sd-chrome-strong);
 }
 
-/* 选中项与其他分段按钮同一规则：日间露出所在栏的底色，带阴影；夜间用公共样式里比底槽亮的滑块 */
-.pe-filter .seg-btn.active {
+/* 选中滑块：日间露出所在栏的底色（阴影沿用公共样式）；夜间用公共样式里比底槽亮的滑块 */
+.pe-filter :deep(.seg-thumb) {
   background: var(--sd-base);
-  color: var(--sd-chrome-strong);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
-:global(html.dark) .pe-filter .seg-btn.active {
-  background: #3e3e43;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+.pe-filter :deep(.seg-btn.active) {
+  color: var(--sd-chrome-strong);
 }
 
 .pe-list {
@@ -1325,7 +1315,7 @@ const subtitle = computed(() => {
   width: 100%;
 }
 
-.pe-seg .seg-btn {
+.pe-seg :deep(.seg-btn) {
   flex: 1;
   min-width: 0;
   padding: 0 6px;

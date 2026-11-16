@@ -3,64 +3,40 @@
     <div class="row-text">
       <span class="row-label">日夜模式</span>
     </div>
-    <div class="seg" role="radiogroup" aria-label="日夜模式">
-      <button v-for="opt in modeOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
-        :class="{ active: colorMode === opt.value }" :aria-checked="colorMode === opt.value"
-        :disabled="locked" @click="onModeClick(opt.value, $event)">
-        {{ opt.label }}
-      </button>
-    </div>
+    <SegmentedControl aria-label="日夜模式" :options="modeOptions" :model-value="colorMode" :disabled="locked"
+      @change="onModeClick" />
   </div>
   <div class="row">
     <div class="row-text">
       <span class="row-label">动效</span>
     </div>
-    <div class="seg" role="radiogroup" aria-label="动效等级">
-      <button v-for="opt in options" :key="opt.value" type="button" class="seg-btn" role="radio"
-        :class="{ active: level === opt.value }" :aria-checked="level === opt.value" @click="setLevel(opt.value)">
-        {{ opt.label }}
-      </button>
-    </div>
+    <SegmentedControl aria-label="动效等级" :options="options" :model-value="level" @update:model-value="setLevel" />
   </div>
   <div class="row">
     <div class="row-text">
       <span class="row-label">夜空</span><HelpTip text="仅在画廊的夜间模式下生效" />
     </div>
-    <div class="seg" role="radiogroup" aria-label="夜空背景">
-      <button v-for="opt in skyOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
-        :class="{ active: sky === opt.value }" :aria-checked="sky === opt.value" @click="setSky(opt.value)">
-        {{ opt.label }}
-      </button>
-    </div>
+    <SegmentedControl aria-label="夜空背景" :options="skyOptions" :model-value="sky" @update:model-value="setSky" />
   </div>
   <div class="row">
     <div class="row-text">
       <span class="row-label">导航</span>
     </div>
-    <div class="seg" role="radiogroup" aria-label="导航风格">
-      <button v-for="opt in navOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
-        :class="{ active: navStyle === opt.value }" :aria-checked="navStyle === opt.value"
-        @click="setNavStyle(opt.value)">
-        {{ opt.label }}
-      </button>
-    </div>
+    <SegmentedControl aria-label="导航风格" :options="navOptions" :model-value="navStyle"
+      @update:model-value="setNavStyle" />
   </div>
   <div class="row">
     <div class="row-text">
       <span class="row-label">画廊布局</span><HelpTip :text="layoutHelp" />
     </div>
-    <div class="seg" role="radiogroup" aria-label="画廊布局">
-      <button v-for="opt in layoutOptions" :key="opt.value" type="button" class="seg-btn" role="radio"
-        :class="{ active: galleryLayout === opt.value }" :aria-checked="galleryLayout === opt.value"
-        @click="setGalleryLayout(opt.value)">
-        {{ opt.label }}
-      </button>
-    </div>
+    <SegmentedControl aria-label="画廊布局" :options="layoutOptions" :model-value="galleryLayout"
+      @update:model-value="setGalleryLayout" />
   </div>
 </template>
 
 <script setup lang="ts">
 import HelpTip from '../HelpTip.vue'
+import SegmentedControl from '../SegmentedControl.vue'
 import { useMotion, type MotionLevel } from '../../../composables/motion'
 import { useColorMode } from '../../../composables/colorMode'
 import { useNightSky, type NightSky } from '../../../composables/nightSky'
