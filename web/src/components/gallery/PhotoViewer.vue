@@ -114,7 +114,7 @@
                                 <span class="info-label">{{ row.label }}</span>
                                 <span class="info-value">
                                     <button v-if="photo.placeGroupId" class="place-name-btn"
-                                        :class="{ active: placeDialogOpen }" title="修改地点"
+                                        :class="{ active: placeDialogOpen }" v-tooltip.bottom.dark="'修改地点'"
                                         @click="placeDialogOpen = true">{{ row.value }}</button>
                                     <template v-else>{{ row.value }}</template>
                                 </span>
@@ -666,7 +666,8 @@ const shootingRows = computed<InfoRow[]>(() => {
     border-radius: 999px;
     background: rgba(0, 0, 0, 0.5);
     color: var(--v-text-muted);
-    font-size: 12px;
+    font-family: var(--font-kaiti);
+    font-size: 14px;
     pointer-events: none;
 }
 
@@ -742,7 +743,8 @@ const shootingRows = computed<InfoRow[]>(() => {
 .counter {
     margin-right: 4px;
     color: var(--v-text-muted);
-    font-size: 13px;
+    font-family: var(--font-kaiti);
+    font-size: 15px;
     font-variant-numeric: tabular-nums;
 }
 
@@ -759,7 +761,9 @@ const shootingRows = computed<InfoRow[]>(() => {
     border-radius: 999px;
     background: var(--v-btn);
     color: var(--v-text-muted);
-    font-size: 12px;
+    /* button 默认不继承字体，需显式指定楷体 */
+    font-family: var(--font-kaiti);
+    font-size: 14px;
     cursor: pointer;
     backdrop-filter: blur(8px);
     transition: background 0.2s ease, color 0.2s ease;
@@ -783,7 +787,8 @@ const shootingRows = computed<InfoRow[]>(() => {
     border-radius: 10px;
     background: var(--v-panel);
     backdrop-filter: blur(20px);
-    font-size: 13px;
+    font-family: var(--font-kaiti);
+    font-size: 14px;
 }
 
 .shortcuts-panel .group-title {
