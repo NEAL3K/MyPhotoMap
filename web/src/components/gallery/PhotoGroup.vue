@@ -16,7 +16,7 @@
                     <a class="card" v-for="{ p, index, long, cardStyle, imgStyle } in cells" :key="p.id"
                         :style="cardStyle"
                         :href="p.originalUrl" target="_blank"
-                        rel="noreferrer" :title="p.title" @click="onCardClick($event, p)"
+                        rel="noreferrer" @click="onCardClick($event, p)"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
                         <div class="card-inner" :class="{ ready: !p.thumbnailUrl || readyIds.has(p.id) }">
