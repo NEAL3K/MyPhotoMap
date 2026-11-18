@@ -7,6 +7,7 @@ import { computePosition, flip, shift, offset, autoUpdate, type Placement } from
  *   v-tooltip="'文字'"            默认显示在元素上方
  *   v-tooltip.bottom="text"       .top / .bottom / .left / .right 指定位置（空间不够时自动翻转）
  *   v-tooltip.bottom.dark="text"  .dark 使用深色外观（用于始终深色的查看器）
+ *   v-tooltip.overflow="text"     .overflow 只在元素文字被截断（显示不全）时才显示，用于单行省略的标签
  *
  * 值为 null / undefined / false / '' 时不显示。整个页面共用一个气泡，同一时间最多显示一个。
  */
@@ -17,6 +18,8 @@ interface TipState {
   text: string
   placement: Placement
   dark: boolean
+  /** 只在宿主文字被截断时显示（悬浮时按当时的实际宽度判断） */
+  overflow: boolean
   /** aria-label 是否由本指令补上的（宿主原本没有时才补，之后随文字更新） */
   ownLabel: boolean
   onEnter: (e: PointerEvent) => void
@@ -55,7 +58,13 @@ function parse(binding: DirectiveBinding<TooltipValue>) {
     text: typeof binding.value === 'string' ? binding.value : '',
     placement: side as Placement,
     dark: !!m.dark,
+    overflow: !!m.overflow,
   }
+}
+
+/** 宿主文字是否显示不全（单行省略时 scrollWidth 大于可见宽度） */
+function isTruncated(host: HTMLElement) {
+  return host.scrollWidth > host.clientWidth + 1
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -94,6 +103,8 @@ function applyContent(host: HTMLElement) {
 async function show(host: HTMLElement) {
   const st = states.get(host)
   if (!st || !st.text || !host.isConnected) return
+  // 文字完整可见时提示只是重复一遍，不显示
+  if (st.overflow && !isTruncated(host)) return
   if (current === host && bubble?.classList.contains('is-on')) return
   hide()
   const my = ++seq
