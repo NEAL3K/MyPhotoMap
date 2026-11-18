@@ -69,9 +69,6 @@ export interface Photo {
   editedPhotoIds?: string[]
   // 作品集手动挑选：1 手动加入 / -1 手动排除 / null 自动
   portfolioPick?: number | null
-  accentColor?: string | null
-  // JSON 字符串：[{ hex, weight }]
-  palette?: string | null
   // 所属地点组（无 GPS 为空）与单张手动地名（空 = 跟随组）
   placeGroupId?: number | null
   placeOverride?: string | null

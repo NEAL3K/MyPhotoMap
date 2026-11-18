@@ -47,10 +47,7 @@ photosRouter.get('/locations', (_req, res) => {
 // 按天汇总（供“光的年轮”）：必须注册在 /:id 之前
 photosRouter.get('/days', (req, res) => {
   const year = typeof req.query.year === 'string' && /^\d{4}$/.test(req.query.year) ? req.query.year : undefined
-  const rows = getDB().prepare('SELECT dateTaken, accentColor FROM photos').all() as {
-    dateTaken?: string
-    accentColor?: string | null
-  }[]
+  const rows = getDB().prepare('SELECT dateTaken FROM photos').all() as { dateTaken?: string }[]
   res.json(aggregateDays(rows, year))
 })
 

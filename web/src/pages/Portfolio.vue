@@ -45,10 +45,6 @@
                 <hr class="rule" />
                 <p v-for="(line, i) in work.params" :key="i" class="param">{{ line }}</p>
               </template>
-
-              <div v-if="work.palette.length" class="palette" aria-hidden="true">
-                <span v-for="(c, i) in work.palette" :key="i" :style="{ flex: c.weight, background: c.hex }"></span>
-              </div>
             </div>
           </Transition>
 
@@ -143,14 +139,7 @@ function describe(photo: Photo, catNo: string) {
     if (lens) params.push(lens)
   }
 
-  let palette: { hex: string; weight: number }[] = []
-  if (photo.palette) {
-    try {
-      const arr = JSON.parse(photo.palette)
-      if (Array.isArray(arr)) palette = arr.filter((c) => c && c.hex && c.weight > 0)
-    } catch { /* 忽略损坏的调色板 */ }
-  }
-  return { photo, catNo, title, meta, params, palette }
+  return { photo, catNo, title, meta, params }
 }
 
 type Work = ReturnType<typeof describe>
@@ -440,18 +429,6 @@ onUnmounted(() => {
   line-height: 1.6;
   color: var(--p-muted);
   overflow-wrap: anywhere;
-}
-
-.palette {
-  display: flex;
-  gap: 2px;
-  height: 3px;
-  margin-top: 24px;
-  opacity: 0.75;
-}
-
-.palette span {
-  min-width: 2px;
 }
 
 .lbl-enter-active {

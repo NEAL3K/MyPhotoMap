@@ -103,12 +103,6 @@ export const SCAN_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   scanRoot: 'TEXT',
 }
 
-// 颜色列：由缩略图提取（services/color.ts），可由 backfill-colors 随时补全
-export const COLOR_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
-  palette: 'TEXT', // JSON：[{ hex, weight }]，按占比降序
-  accentColor: 'TEXT', // 特征色 hex，如 #d9822b
-}
-
 // 由 editDetection 推导出的列（可由 recomputeEditDetection 随时重算）
 export const EDIT_DERIVED_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   isEdited: 'INTEGER', // 1 / 0
@@ -207,7 +201,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...COLOR_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
@@ -262,9 +256,6 @@ export type PhotoRow = {
   isEdited?: number | null // 1 / 0
   editReasons?: string | null // JSON 数组
   originalPhotoId?: string | null
-  // 颜色（由缩略图提取）
-  palette?: string | null // JSON：[{ hex, weight }]
-  accentColor?: string | null // 特征色 hex
   portfolioPick?: number | null // 1 手动加入 / -1 手动排除 / null 自动
   placeGroupId?: number | null // 所属地点组
   placeOverride?: string | null // 单张手动地名

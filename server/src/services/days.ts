@@ -1,10 +1,6 @@
-import { dayColor, dayDistinctColors } from './color'
-
 export type DaySummary = {
   date: string // YYYY-MM-DD
   count: number
-  color: string | null
-  colors: string[]
 }
 
 /**
@@ -22,22 +18,16 @@ export function dayKey(dateTaken: string | null | undefined): string | null {
   return `${y}-${m}-${day}`
 }
 
-/** 纯函数：按天汇总。没有颜色的照片只计入 count */
-export function aggregateDays(
-  rows: { dateTaken?: string | null; accentColor?: string | null }[],
-  year?: string,
-): DaySummary[] {
-  const byDay = new Map<string, { count: number; accents: string[] }>()
+/** 纯函数：按天汇总照片数 */
+export function aggregateDays(rows: { dateTaken?: string | null }[], year?: string): DaySummary[] {
+  const byDay = new Map<string, number>()
   for (const r of rows) {
     const key = dayKey(r.dateTaken)
     if (!key) continue
     if (year && !key.startsWith(year + '-')) continue
-    let e = byDay.get(key)
-    if (!e) byDay.set(key, (e = { count: 0, accents: [] }))
-    e.count++
-    if (r.accentColor) e.accents.push(r.accentColor)
+    byDay.set(key, (byDay.get(key) ?? 0) + 1)
   }
   return [...byDay.entries()]
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([date, e]) => ({ date, count: e.count, color: dayColor(e.accents), colors: dayDistinctColors(e.accents) }))
+    .map(([date, count]) => ({ date, count }))
 }
