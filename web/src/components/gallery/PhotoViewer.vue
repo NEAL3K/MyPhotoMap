@@ -197,6 +197,7 @@ import PhotoMiniMap from './PhotoMiniMap.vue'
 import { useMotion } from '../../composables/motion'
 import { usePhotosStore } from '../../stores/photos'
 import { inPortfolio } from '../../utils/portfolio'
+import { cameraName, lensName } from '../../utils/cameraNames'
 
 const props = defineProps<{
     // 查看器内切换的照片顺序（与画廊当前排序一致）
@@ -544,13 +545,9 @@ const gps = computed(() => {
 const shootingRows = computed<InfoRow[]>(() => {
     const exif = photo.value?.exif
     if (!exif) return []
-    // 部分厂商的 Model 已包含品牌名，避免重复显示
-    const camera = exif.Model && exif.Make && !exif.Model.toLowerCase().startsWith(exif.Make.toLowerCase())
-        ? `${exif.Make} ${exif.Model}`
-        : exif.Model || exif.Make
     return compactRows([
-        ['相机', camera],
-        ['镜头', exif.LensModel || exif.LensMake],
+        ['相机', cameraName(exif)],
+        ['镜头', lensName(exif)],
         ['焦距', formatFocal(exif.FocalLength)],
         ['光圈', exif.FNumber ? `f/${exif.FNumber}` : ''],
         ['快门', formatShutter(exif.ExposureTime)],
