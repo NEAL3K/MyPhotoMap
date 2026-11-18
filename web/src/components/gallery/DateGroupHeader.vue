@@ -5,7 +5,7 @@
             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="6 9 12 15 18 9" />
         </svg>
-        <span class="label">{{ label }}</span>
+        <span class="label" v-tooltip.overflow="tip">{{ fullLabel }}</span>
         <!-- 仅年份显示向右延伸的渐变细线 -->
         <span v-if="level === 'year'" class="rule"></span>
         <span class="count">{{ count }} 张</span>
@@ -13,12 +13,24 @@
 </template>
 
 <script setup lang="ts">
-defineProps<{
+import { computed } from 'vue'
+import type { Photo } from '../../stores/photos'
+import { dayPlaceLabel } from '../../utils/dayPlaceLabel'
+
+const props = defineProps<{
     label: string
     count: number
     level: 'year' | 'month' | 'day'
     collapsed: boolean
+    // 仅日级标题传入：当天的照片，用来在日期后附上地点（如「7日 · 卡尔顿」）
+    photos?: Photo[]
 }>()
+
+// 按天缓存：只依赖本天照片的地名与城市，地名被修改时自动更新
+const place = computed(() => (props.photos ? dayPlaceLabel(props.photos) : ''))
+const fullLabel = computed(() => (place.value ? `${props.label} · ${place.value}` : props.label))
+// 有地点且文字被省略时，悬浮显示完整标签（.overflow：完整可见时不提示）；空值不显示提示
+const tip = computed(() => (place.value ? fullLabel.value : ''))
 
 defineEmits<{
     toggle: []
@@ -126,6 +138,11 @@ defineEmits<{
 .level-day .label {
     font-weight: 500;
     color: var(--g-text-muted, #888);
+    /* 地点过长时单行省略；数量胶囊不收缩，所以是文字让位 */
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 
 .level-day .icon {

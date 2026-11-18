@@ -67,7 +67,7 @@
                     <!-- 单独成组的一天：日期标题 + 瀑布流 -->
                     <template v-if="item.kind === 'day'">
                       <DateGroupHeader :id="`day-${item.day.fullDate}`" :label="`${item.day.date}日`"
-                        :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
+                        :photos="item.day.photos" :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
                         @toggle="toggleCollapse(`day-${item.day.fullDate}`)" />
 
                       <PhotoGroup :photos="item.day.photos" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"

@@ -4,7 +4,8 @@
              列网格与下方瀑布流一致，每个标签对齐到自己那天的起始列 -->
         <div v-if="packedDays" class="packed-labels" :style="labelsStyle">
             <span v-for="(d, di) in packedDays" :key="d.fullDate" :id="`day-${d.fullDate}`" class="packed-label"
-                :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.photos.length}` }">{{ d.date }}日</span>
+                :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.photos.length}` }"
+                v-tooltip.overflow="dayTips[di]">{{ dayLabels[di] }}</span>
         </div>
         <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
         <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
@@ -69,6 +70,7 @@ import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
 import { noteThumbReady } from '../../composables/irisTransition'
 import type { DayGroup } from '../../utils/groupPhotosByDate'
+import { dayPlaceLabel } from '../../utils/dayPlaceLabel'
 import {
     gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
     registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT,
@@ -161,6 +163,13 @@ const dayStarts = computed<number[]>(() => {
     }
     return starts
 })
+// 各天的标签文字：日期后附地点（如「7日 · 卡尔顿」）；有地点时悬浮显示完整标签，无地点则无提示。
+// 按并排行缓存，只依赖这几天照片的地名与城市，地名被修改时自动更新
+const dayPlaces = computed<string[]>(() => (props.packedDays ?? []).map(d => dayPlaceLabel(d.photos)))
+const dayLabels = computed<string[]>(() =>
+    (props.packedDays ?? []).map((d, i) => (dayPlaces.value[i] ? `${d.date}日 · ${dayPlaces.value[i]}` : `${d.date}日`))
+)
+const dayTips = computed<string[]>(() => dayLabels.value.map((l, i) => (dayPlaces.value[i] ? l : '')))
 const labelsStyle = computed(() => {
     const n = estimate.value?.columnCount
     return n ? { gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` } : undefined
@@ -337,6 +346,9 @@ function formatDate(d?: string) {
     line-height: 22px;
     color: var(--g-text-muted, #888);
     white-space: nowrap;
+    /* 地点过长时在自己所占的列范围内单行省略，不侵入相邻日期 */
+    overflow: hidden;
+    text-overflow: ellipsis;
     user-select: none;
     transition: color 0.4s;
 }
