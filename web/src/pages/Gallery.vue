@@ -44,29 +44,40 @@
 
       <!-- 按日期分组展示 -->
       <div class="gallery-content">
-        <template v-for="yearGroup in groupedPhotos" :key="yearGroup.year">
-          <!-- 年份标题 -->
-          <DateGroupHeader :id="`year-${yearGroup.year}`" :label="yearGroup.label" :count="yearGroup.photoCount"
-            level="year" :collapsed="isCollapsed(`year-${yearGroup.year}`)"
-            @toggle="toggleCollapse(`year-${yearGroup.year}`)" />
+        <!-- 宽度探针：在任何分组渲染之前测出内容宽度（与分组的 padding-left 一致），
+             这样首次渲染就能按列数做小日期并排，不必先按未并排渲染一遍再重排 -->
+        <div ref="probeRef" class="grid-probe" aria-hidden="true"></div>
 
-          <template v-if="!isCollapsed(`year-${yearGroup.year}`)">
-            <template v-for="monthGroup in yearGroup.months" :key="monthGroup.fullMonth">
-              <!-- 月份标题 -->
-              <DateGroupHeader :id="`month-${monthGroup.fullMonth}`" :label="monthGroup.label"
-                :count="monthGroup.photoCount" level="month" :collapsed="isCollapsed(`month-${monthGroup.fullMonth}`)"
-                @toggle="toggleCollapse(`month-${monthGroup.fullMonth}`)" />
+        <template v-if="gridReady">
+          <template v-for="yearGroup in groupedPhotos" :key="yearGroup.year">
+            <!-- 年份标题 -->
+            <DateGroupHeader :id="`year-${yearGroup.year}`" :label="yearGroup.label" :count="yearGroup.photoCount"
+              level="year" :collapsed="isCollapsed(`year-${yearGroup.year}`)"
+              @toggle="toggleCollapse(`year-${yearGroup.year}`)" />
 
-              <template v-if="!isCollapsed(`month-${monthGroup.fullMonth}`)">
-                <template v-for="dayGroup in monthGroup.days" :key="dayGroup.fullDate">
-                  <!-- 日期标题 -->
-                  <DateGroupHeader :id="`day-${dayGroup.fullDate}`" :label="`${dayGroup.date}日`"
-                    :count="dayGroup.photos.length" level="day" :collapsed="isCollapsed(`day-${dayGroup.fullDate}`)"
-                    @toggle="toggleCollapse(`day-${dayGroup.fullDate}`)" />
+            <template v-if="!isCollapsed(`year-${yearGroup.year}`)">
+              <template v-for="monthGroup in yearGroup.months" :key="monthGroup.fullMonth">
+                <!-- 月份标题 -->
+                <DateGroupHeader :id="`month-${monthGroup.fullMonth}`" :label="monthGroup.label"
+                  :count="monthGroup.photoCount" level="month" :collapsed="isCollapsed(`month-${monthGroup.fullMonth}`)"
+                  @toggle="toggleCollapse(`month-${monthGroup.fullMonth}`)" />
 
-                  <!-- 照片分组容器 -->
-                  <PhotoGroup :photos="dayGroup.photos" :collapsed="isCollapsed(`day-${dayGroup.fullDate}`)"
-                    @open="viewerPhotoId = $event.id" />
+                <template v-if="!isCollapsed(`month-${monthGroup.fullMonth}`)">
+                  <template v-for="item in monthLayouts.get(monthGroup.fullMonth) ?? []" :key="itemKey(item)">
+                    <!-- 单独成组的一天：日期标题 + 瀑布流 -->
+                    <template v-if="item.kind === 'day'">
+                      <DateGroupHeader :id="`day-${item.day.fullDate}`" :label="`${item.day.date}日`"
+                        :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
+                        @toggle="toggleCollapse(`day-${item.day.fullDate}`)" />
+
+                      <PhotoGroup :photos="item.day.photos" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
+                        @open="viewerPhotoId = $event.id" />
+                    </template>
+
+                    <!-- 并排行：若干小日期共用一行，不可单独折叠（忽略这些日期的折叠状态） -->
+                    <PhotoGroup v-else :packed-days="item.days" :collapsed="false"
+                      @open="viewerPhotoId = $event.id" />
+                  </template>
                 </template>
               </template>
             </template>
@@ -87,13 +98,17 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, computed, ref, watch } from 'vue'
+import { onMounted, onUnmounted, computed, ref, watch } from 'vue'
 import { usePhotosStore } from '../stores/photos'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
+import {
+  gridWidth, columnCount, packSmallDays, registerGroupEl, unregisterGroupEl,
+  type MonthItem,
+} from '../components/gallery/groupMetrics'
 import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
@@ -123,6 +138,32 @@ function toggleSortOrder() {
 
 // 将照片按日期分组
 const groupedPhotos = computed(() => groupPhotosByDate(photos.value, sortAscending.value))
+
+// 小日期并排：每个月按当前列数把连续的小日期装进共用的行；列数为 0（宽度未测量）时不并排。
+// 依赖列数而不是宽度，所以宽度变化但列数不变时不会重算
+const monthLayouts = computed(() => {
+  const n = columnCount.value
+  const map = new Map<string, MonthItem[]>()
+  for (const y of groupedPhotos.value) {
+    for (const m of y.months) map.set(m.fullMonth, packSmallDays(m.days, n))
+  }
+  return map
+})
+
+function itemKey(item: MonthItem): string {
+  return item.kind === 'day' ? `day-${item.day.fullDate}` : `row-${item.days[0].fullDate}`
+}
+
+// 宽度探针：宽度已测过（再次进入画廊）则直接渲染分组；否则等 onMounted 里测出宽度后再渲染
+const probeRef = ref<HTMLElement | null>(null)
+const gridReady = ref(gridWidth.value > 0)
+onMounted(() => {
+  if (probeRef.value) registerGroupEl(probeRef.value)
+  gridReady.value = true
+})
+onUnmounted(() => {
+  if (probeRef.value) unregisterGroupEl(probeRef.value)
+})
 
 // 查看器按画廊当前的显示顺序前后切换
 const orderedPhotos = computed(() =>
@@ -399,6 +440,12 @@ main {
 .gallery-content {
   max-width: 1400px;
   margin: 0 auto;
+}
+
+/* 仅用于测量内容宽度：padding-left 与 PhotoGroup 一致（measure 会减去它），不占高度 */
+.grid-probe {
+  height: 0;
+  padding-left: 32px;
 }
 
 .error {

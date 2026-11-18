@@ -1,5 +1,11 @@
 <template>
-    <div ref="containerRef" class="photo-group" :class="{ collapsed }" :style="groupStyle">
+    <div ref="containerRef" class="photo-group" :class="{ collapsed, packed: isPacked }" :style="groupStyle">
+        <!-- 并排行的日期标签条：始终渲染（不随懒加载卸载），让时间轴与热力图按 id 找到的锚点一直存在；
+             列网格与下方瀑布流一致，每个标签对齐到自己那天的起始列 -->
+        <div v-if="packedDays" class="packed-labels" :style="labelsStyle">
+            <span v-for="(d, di) in packedDays" :key="d.fullDate" :id="`day-${d.fullDate}`" class="packed-label"
+                :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.photos.length}` }">{{ d.date }}日</span>
+        </div>
         <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
         <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
             :class="{ 'animate-in': shouldAnimate, instant: instantShow }">
@@ -36,7 +42,7 @@
         </div>
         <!-- 折叠时显示占位符 -->
         <div v-else-if="collapsed" class="collapsed-placeholder">
-            已折叠 {{ photos.length }} 张照片
+            已折叠 {{ photoList.length }} 张照片
         </div>
         <!-- 未进入视窗时的占位 -->
         <!-- 曾经挂载过、卸载后的占位：一整块实测高度，避免滚动跳动 -->
@@ -44,14 +50,14 @@
             :style="{ height: measuredHeight + 'px' }"></div>
         <div v-else class="loading-placeholder" :style="estimate ? { height: estimate.height + 'px' } : undefined">
             <!-- 有估算时按真实列布局显示骨架；照片过多时只画一整块 -->
-            <template v-if="estimate && photos.length <= 40">
+            <template v-if="estimate && photoList.length <= 40">
                 <div class="skeleton-col" v-for="(col, ci) in estimate.columns" :key="ci">
                     <div class="skeleton" v-for="(h, i) in col" :key="i" :style="{ height: h + 'px' }"></div>
                 </div>
             </template>
             <div v-else-if="estimate" class="skeleton skeleton-fill"></div>
             <template v-else>
-                <div class="skeleton skeleton-fixed" v-for="n in Math.min(photos.length, 6)" :key="n"></div>
+                <div class="skeleton skeleton-fixed" v-for="n in Math.min(photoList.length, 6)" :key="n"></div>
             </template>
         </div>
     </div>
@@ -62,13 +68,16 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
 import { noteThumbReady } from '../../composables/irisTransition'
+import type { DayGroup } from '../../utils/groupPhotosByDate'
 import {
-    gridWidth, estimateMasonry, photoRatio, isLongPhoto,
-    registerGroupEl, unregisterGroupEl,
+    gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
+    registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT,
 } from './groupMetrics'
 
+// 两种用法：photos = 单独成组的一天（瀑布流）；packedDays = 并排在同一行的若干小日期（每天占与照片数相同的列数）
 const props = defineProps<{
-    photos: Photo[]
+    photos?: Photo[]
+    packedDays?: DayGroup[]
     collapsed: boolean
 }>()
 
@@ -129,8 +138,33 @@ const instantShow = ref(false)
 // 卸载前实测的网格高度，卸载期间作为占位高度；输入变化后失效，回退到估算值
 const measuredHeight = ref<number | null>(null)
 
+const isPacked = computed(() => !!props.packedDays)
+// 本组全部照片（并排行为各天照片按显示顺序拼接）
+const photoList = computed<Photo[]>(() =>
+    props.packedDays ? props.packedDays.flatMap(d => d.photos) : (props.photos ?? [])
+)
+
 // 估算瀑布流高度，作为占位高度与挂载后的 min-height，避免布局抖动
-const estimate = computed(() => estimateMasonry(props.photos, gridWidth.value))
+const estimate = computed(() =>
+    props.packedDays
+        ? estimatePackedRow(props.packedDays, gridWidth.value)
+        : estimateMasonry(photoList.value, gridWidth.value)
+)
+
+// 并排行：各天的起始列（0 起），以及日期标签条的列网格（与瀑布流的列数、列宽、间距一致）
+const dayStarts = computed<number[]>(() => {
+    const starts: number[] = []
+    let col = 0
+    for (const d of props.packedDays ?? []) {
+        starts.push(col)
+        col += d.photos.length
+    }
+    return starts
+})
+const labelsStyle = computed(() => {
+    const n = estimate.value?.columnCount
+    return n ? { gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` } : undefined
+})
 
 // 渲染用的列结构：每列为其中的卡片。
 // index 为照片在 photos 中的原始下标（用于入场动画错峰）；long 表示被裁剪的长图
@@ -146,7 +180,7 @@ const columns = computed<Cell[][]>(() => {
     if (!m) return []
     return m.items.map(col =>
         col.map(i => {
-            const p = props.photos[i]
+            const p = photoList.value[i]
             return {
                 p, index: i, long: isLongPhoto(p),
                 cardStyle: { '--card-index': i },
@@ -158,11 +192,12 @@ const columns = computed<Cell[][]>(() => {
 const groupStyle = computed(() => {
     if (props.collapsed) return undefined
     const h = measuredHeight.value ?? estimate.value?.height
-    return h ? { minHeight: h + 'px' } : undefined
+    // 并排行的总高度还要加上日期标签条（measuredHeight 与估算高度都只含下方网格）
+    return h ? { minHeight: h + (isPacked.value ? PACKED_LABEL_HEIGHT : 0) + 'px' } : undefined
 })
 
 // 照片、宽度或折叠状态变化后，旧的实测高度不再可信
-watch([() => props.photos, gridWidth, () => props.collapsed], () => {
+watch([photoList, gridWidth, () => props.collapsed], () => {
     measuredHeight.value = null
 })
 // 折叠时 DOM 已被移除，同步清理 GIF 悬浮状态与淡入状态；并允许展开后重新按可见性挂载
@@ -278,6 +313,32 @@ function formatDate(d?: string) {
 
 .photo-grid {
     padding: 8px 0;
+}
+
+/* 并排行顶部的日期标签条：高度须与 groupMetrics 的 PACKED_LABEL_HEIGHT 一致 */
+.packed-labels {
+    display: grid;
+    column-gap: 12px;
+    align-items: center;
+    box-sizing: border-box;
+    height: 34px;
+    padding-top: 2px;
+}
+
+/* 样式与 DateGroupHeader 的日级标签一致，但没有折叠箭头与数量，不可点击 */
+.packed-label {
+    min-width: 0;
+    padding-left: 4px;
+    /* 避免时间轴/热力图跳转时把标签藏到固定顶栏下面 */
+    scroll-margin-top: 88px;
+    font-family: var(--font-kaiti);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 22px;
+    color: var(--g-text-muted, #888);
+    white-space: nowrap;
+    user-select: none;
+    transition: color 0.4s;
 }
 
 .masonry {

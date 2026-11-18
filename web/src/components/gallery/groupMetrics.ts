@@ -1,5 +1,6 @@
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import type { Photo } from '../../stores/photos'
+import type { DayGroup } from '../../utils/groupPhotosByDate'
 
 /** 画廊自有瀑布流的参数：渲染与骨架占位共用同一套布局 */
 export const COLUMN_WIDTH = 250
@@ -11,8 +12,24 @@ export const MIN_DISPLAY_RATIO = 1 / 3
 /** 高度差在此范围内（px）的列视为一样高，取靠左的列，避免宽高比的细微差异打乱排列 */
 export const TIE_TOLERANCE = 1
 
+/** 并排行顶部日期标签条的高度（px，含 2px 上边距）：须与 PhotoGroup 中 .packed-labels 的高度一致 */
+export const PACKED_LABEL_HEIGHT = 34
+
 /** 所有分组共享的瀑布流内容宽度（px），0 表示尚未测量 */
 export const gridWidth = ref(0)
+
+/**
+ * 给定内容宽度下的瀑布流列数：满足 n*250 + (n-1)*gap <= 宽度 的最大 n（至少 1）；宽度未测量（<=0）时为 0。
+ */
+export function columnCountFor(width: number): number {
+    if (width <= 0) return 0
+    let n = 1
+    while ((n + 1) * COLUMN_WIDTH + n * GAP <= width) n++
+    return n
+}
+
+/** 当前列数；computed 在数值不变时不会通知依赖方，所以宽度的细小变化不会触发并排布局重算 */
+export const columnCount = computed(() => columnCountFor(gridWidth.value))
 
 // 只用一个 ResizeObserver 观察其中一个分组容器，所有分组宽度相同
 const elements = new Set<HTMLElement>()
@@ -83,8 +100,7 @@ export function isLongPhoto(p: Photo): boolean {
  */
 export function estimateMasonry(photos: Photo[], width: number): MasonryEstimate | null {
     if (width <= 0 || photos.length === 0) return null
-    let n = 1
-    while ((n + 1) * COLUMN_WIDTH + n * GAP <= width) n++
+    const n = columnCountFor(width)
     const colW = (width - (n - 1) * GAP) / n
     const columns: number[][] = Array.from({ length: n }, () => [])
     const items: number[][] = Array.from({ length: n }, () => [])
@@ -100,4 +116,70 @@ export function estimateMasonry(photos: Photo[], width: number): MasonryEstimate
         items[t].push(i)
     }
     return { height: Math.max(...heights) + GRID_PADDING_Y, columnCount: n, columnWidth: colW, columns, items }
+}
+
+/** 一个月内的显示单元：单独成组的一天，或并排在同一行的若干个小日期 */
+export type MonthItem =
+    | { kind: 'day'; day: DayGroup }
+    | { kind: 'row'; days: DayGroup[] }
+
+/**
+ * 小日期并排：照片数 < 列数 n 的日期是"小日期"（一行放得下）。
+ * 同一个月内连续的小日期，按显示顺序从左到右贪心装入共用的行，每天占与照片数相同的列数；
+ * 当前行剩余列数放不下下一个小日期时另起一行（剩余的列留空）。
+ * 非小日期打断连续序列，仍单独成组；并排不跨月（调用方逐月传入）。
+ * n <= 0（宽度尚未测量）时不并排。
+ */
+export function packSmallDays(days: DayGroup[], n: number): MonthItem[] {
+    const out: MonthItem[] = []
+    let row: DayGroup[] | null = null
+    let used = 0
+    const flush = () => {
+        if (row) out.push({ kind: 'row', days: row })
+        row = null
+        used = 0
+    }
+    for (const day of days) {
+        const c = day.photos.length
+        if (n <= 0 || c >= n || c === 0) {
+            flush()
+            out.push({ kind: 'day', day })
+            continue
+        }
+        if (row && used + c > n) flush()
+        if (!row) row = []
+        row.push(day)
+        used += c
+    }
+    flush()
+    return out
+}
+
+/**
+ * 并排行的瀑布流估算（结构与 estimateMasonry 相同，渲染与骨架共用）：
+ * 每天的第 k 张照片放在该天起始列 + k 列（天与天从左到右依次排开），每列至多一张、顶端对齐；
+ * 行高 = 最高的卡片 + 上下 padding。不含顶部日期标签条（PACKED_LABEL_HEIGHT）。
+ * items 里的下标指向各天照片按顺序拼接后的数组。
+ */
+export function estimatePackedRow(days: DayGroup[], width: number): MasonryEstimate | null {
+    if (width <= 0) return null
+    const n = columnCountFor(width)
+    const colW = (width - (n - 1) * GAP) / n
+    const columns: number[][] = Array.from({ length: n }, () => [])
+    const items: number[][] = Array.from({ length: n }, () => [])
+    let col = 0
+    let idx = 0
+    let maxH = 0
+    for (const day of days) {
+        for (const p of day.photos) {
+            const c = Math.min(col, n - 1)
+            const h = colW / photoRatio(p)
+            columns[c].push(h)
+            items[c].push(idx++)
+            if (h > maxH) maxH = h
+            col++
+        }
+    }
+    if (idx === 0) return null
+    return { height: maxH + GRID_PADDING_Y, columnCount: n, columnWidth: colW, columns, items }
 }
