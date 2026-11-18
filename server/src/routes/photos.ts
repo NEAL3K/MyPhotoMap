@@ -44,7 +44,7 @@ photosRouter.get('/locations', (_req, res) => {
   res.json(rows)
 })
 
-// 按天汇总（供“光的年轮”）：必须注册在 /:id 之前
+// 按天汇总（供作品集读数中的拍摄天数）：必须注册在 /:id 之前
 photosRouter.get('/days', (req, res) => {
   const year = typeof req.query.year === 'string' && /^\d{4}$/.test(req.query.year) ? req.query.year : undefined
   const rows = getDB().prepare('SELECT dateTaken FROM photos').all() as { dateTaken?: string }[]
