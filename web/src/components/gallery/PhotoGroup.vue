@@ -3,11 +3,10 @@
         <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
         <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
             :class="{ 'animate-in': shouldAnimate, instant: instantShow }">
-            <!-- 瀑布流：分列（masonry-col）；横向排列：等高行（justified-row）。卡片结构共用 -->
-            <div v-if="estimate" :key="layout" :class="layout === 'justified' ? 'justified' : 'masonry'">
-                <div v-for="(box, bi) in layoutBoxes" :key="bi"
-                    :class="layout === 'justified' ? 'justified-row' : 'masonry-col'" :style="box.style">
-                    <a class="card" v-for="{ p, index, long, cardStyle, imgStyle } in box.cells" :key="p.id"
+            <!-- 瀑布流：分列（masonry-col） -->
+            <div v-if="estimate" class="masonry">
+                <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
+                    <a class="card" v-for="{ p, index, long, cardStyle, imgStyle } in cells" :key="p.id"
                         :style="cardStyle"
                         :href="p.originalUrl" target="_blank"
                         rel="noreferrer" :title="p.title" @click="onCardClick($event, p)"
@@ -44,19 +43,10 @@
         <div v-else-if="measuredHeight !== null" class="loading-placeholder"
             :style="{ height: measuredHeight + 'px' }"></div>
         <div v-else class="loading-placeholder" :style="estimate ? { height: estimate.height + 'px' } : undefined">
-            <!-- 有估算时按真实布局（列或行）显示骨架；照片过多时只画一整块 -->
+            <!-- 有估算时按真实列布局显示骨架；照片过多时只画一整块 -->
             <template v-if="estimate && photos.length <= 40">
-                <template v-if="masonryEstimate">
-                    <div class="skeleton-col" v-for="(col, ci) in masonryEstimate.columns" :key="ci">
-                        <div class="skeleton" v-for="(h, i) in col" :key="i" :style="{ height: h + 'px' }"></div>
-                    </div>
-                </template>
-                <div v-else-if="justifiedEstimate" class="skeleton-rows">
-                    <div class="skeleton-row" v-for="(row, ri) in justifiedEstimate.rows" :key="ri"
-                        :style="{ height: row.height + 'px' }">
-                        <div class="skeleton" v-for="it in row.items" :key="it.index"
-                            :style="{ flex: '0 1 ' + it.width + 'px' }"></div>
-                    </div>
+                <div class="skeleton-col" v-for="(col, ci) in estimate.columns" :key="ci">
+                    <div class="skeleton" v-for="(h, i) in col" :key="i" :style="{ height: h + 'px' }"></div>
                 </div>
             </template>
             <div v-else-if="estimate" class="skeleton skeleton-fill"></div>
@@ -72,9 +62,8 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
 import { noteThumbReady } from '../../composables/irisTransition'
-import { useGalleryLayout } from '../../composables/galleryLayout'
 import {
-    gridWidth, estimateMasonry, estimateJustified, photoRatio, isLongPhoto,
+    gridWidth, estimateMasonry, photoRatio, isLongPhoto,
     registerGroupEl, unregisterGroupEl,
 } from './groupMetrics'
 
@@ -140,59 +129,31 @@ const instantShow = ref(false)
 // 卸载前实测的网格高度，卸载期间作为占位高度；输入变化后失效，回退到估算值
 const measuredHeight = ref<number | null>(null)
 
-// 当前画廊布局；只有生效的那一种布局会被计算
-const { galleryLayout: layout } = useGalleryLayout()
-// 按当前布局算法估算高度，作为占位高度与挂载后的 min-height，避免布局抖动
-const masonryEstimate = computed(() =>
-    layout.value === 'masonry' ? estimateMasonry(props.photos, gridWidth.value) : null
-)
-const justifiedEstimate = computed(() =>
-    layout.value === 'justified' ? estimateJustified(props.photos, gridWidth.value) : null
-)
-const estimate = computed(() => masonryEstimate.value ?? justifiedEstimate.value)
+// 估算瀑布流高度，作为占位高度与挂载后的 min-height，避免布局抖动
+const estimate = computed(() => estimateMasonry(props.photos, gridWidth.value))
 
-// 渲染用的统一结构：box 为一列（瀑布流）或一行（横向排列），cell 为其中的卡片。
-// index 为照片在 photos 中的原始下标（用于入场动画错峰）；long 表示在当前布局下被裁剪的长图
+// 渲染用的列结构：每列为其中的卡片。
+// index 为照片在 photos 中的原始下标（用于入场动画错峰）；long 表示被裁剪的长图
 interface Cell {
     p: Photo
     index: number
     long: boolean
     cardStyle: Record<string, string | number>
-    imgStyle: Record<string, string | number> | undefined
+    imgStyle: Record<string, string | number>
 }
-interface Box {
-    style: Record<string, string> | undefined
-    cells: Cell[]
-}
-const layoutBoxes = computed<Box[]>(() => {
-    const m = masonryEstimate.value
-    if (m) {
-        return m.items.map(col => ({
-            style: undefined,
-            cells: col.map(i => {
-                const p = props.photos[i]
-                return {
-                    p, index: i, long: isLongPhoto(p),
-                    cardStyle: { '--card-index': i },
-                    imgStyle: { aspectRatio: photoRatio(p) },
-                }
-            }),
-        }))
-    }
-    const j = justifiedEstimate.value
-    if (!j) return []
-    // 行内卡片以计算出的宽度为基准，允许微量收缩，避免亚像素误差造成换行；行高固定
-    return j.rows.map(row => ({
-        style: { height: row.height + 'px' },
-        cells: row.items.map(it => {
-            const p = props.photos[it.index]
+const columns = computed<Cell[][]>(() => {
+    const m = estimate.value
+    if (!m) return []
+    return m.items.map(col =>
+        col.map(i => {
+            const p = props.photos[i]
             return {
-                p, index: it.index, long: isLongPhoto(p, 'justified'),
-                cardStyle: { '--card-index': it.index, flex: `0 1 ${it.width}px` },
-                imgStyle: undefined,
+                p, index: i, long: isLongPhoto(p),
+                cardStyle: { '--card-index': i },
+                imgStyle: { aspectRatio: photoRatio(p) },
             }
-        }),
-    }))
+        })
+    )
 })
 const groupStyle = computed(() => {
     if (props.collapsed) return undefined
@@ -200,8 +161,8 @@ const groupStyle = computed(() => {
     return h ? { minHeight: h + 'px' } : undefined
 })
 
-// 照片、宽度、折叠状态或画廊布局变化后，旧的实测高度不再可信
-watch([() => props.photos, gridWidth, () => props.collapsed, layout], () => {
+// 照片、宽度或折叠状态变化后，旧的实测高度不再可信
+watch([() => props.photos, gridWidth, () => props.collapsed], () => {
     measuredHeight.value = null
 })
 // 折叠时 DOM 已被移除，同步清理 GIF 悬浮状态与淡入状态；并允许展开后重新按可见性挂载
@@ -332,28 +293,6 @@ function formatDate(d?: string) {
     gap: 12px;
 }
 
-/* 横向排列：等高行自上而下，行内卡片从左到右 */
-.justified {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.justified-row {
-    display: flex;
-    gap: 12px;
-}
-
-.justified .card {
-    min-width: 0;
-    height: 100%;
-}
-
-.justified .card-inner,
-.justified .img-container {
-    height: 100%;
-}
-
 .collapsed-placeholder {
     padding: 14px;
     text-align: center;
@@ -382,24 +321,6 @@ function formatDate(d?: string) {
     display: flex;
     flex-direction: column;
     gap: 12px;
-}
-
-/* 按真实行布局排列的骨架 */
-.skeleton-rows {
-    flex: 1 1 100%;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.skeleton-row {
-    display: flex;
-    gap: 12px;
-}
-
-.skeleton-row .skeleton {
-    min-width: 0;
 }
 
 .skeleton-fill {
