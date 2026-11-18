@@ -562,7 +562,9 @@ function formatDate(d?: string) {
     text-overflow: ellipsis;
 }
 
+/* 与上方标题同为楷体，避免数字回落到系统默认字体 */
 .date {
+    font-family: var(--font-kaiti);
     opacity: 0.8;
     font-size: 12px;
 }
