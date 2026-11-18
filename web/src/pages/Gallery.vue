@@ -6,83 +6,95 @@
     <div class="sky-band-stars" aria-hidden="true"></div>
 
     <main>
-      <!-- 工具栏：左侧摘要，右侧排序与刷新 -->
-      <div class="toolbar">
-        <div class="summary">共 {{ photos.length }} 张</div>
-        <div class="actions">
-          <button class="pill" @click="toggleSortOrder"
-            :title="sortAscending ? '当前：按时间正序（点击切换为倒序）' : '当前：按时间倒序（点击切换为正序）'">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path v-if="sortAscending" d="M12 19V5M5 12l7-7 7 7" />
-              <path v-else d="M12 5v14M19 12l-7 7-7-7" />
-            </svg>
-            {{ sortAscending ? '时间正序' : '时间倒序' }}
-          </button>
-          <button class="pill" @click="refresh" :disabled="loading">
-            <svg class="refresh-icon" :class="{ spinning: loading }" viewBox="0 0 24 24" width="14" height="14"
-              fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-              aria-hidden="true">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-              <polyline points="21 3 21 9 15 9" />
-            </svg>
-            {{ loading ? '加载中…' : '刷新' }}
-          </button>
+      <!-- 布局容器：窄屏下只是一层不影响布局的块；左侧空白足够宽时变成网格，侧栏放在照片列左边的空白里 -->
+      <div class="gallery-layout" :class="{ wide: showSidebar }">
+        <!-- 头部：工具栏、热力图、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列，位置与原来完全一致 -->
+        <div class="gallery-head">
+          <!-- 工具栏：左侧摘要，右侧排序与刷新 -->
+          <div class="toolbar">
+            <div class="summary">共 {{ photos.length }} 张</div>
+            <div class="actions">
+              <button class="pill" @click="toggleSortOrder"
+                :title="sortAscending ? '当前：按时间正序（点击切换为倒序）' : '当前：按时间倒序（点击切换为正序）'">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path v-if="sortAscending" d="M12 19V5M5 12l7-7 7 7" />
+                  <path v-else d="M12 5v14M19 12l-7 7-7-7" />
+                </svg>
+                {{ sortAscending ? '时间正序' : '时间倒序' }}
+              </button>
+              <button class="pill" @click="refresh" :disabled="loading">
+                <svg class="refresh-icon" :class="{ spinning: loading }" viewBox="0 0 24 24" width="14" height="14"
+                  fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                  aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <polyline points="21 3 21 9 15 9" />
+                </svg>
+                {{ loading ? '加载中…' : '刷新' }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 拍摄热力图 -->
+          <PhotoHeatmap :groups="groupedPhotos" />
+
+          <div v-if="error" class="error">{{ error }}</div>
+
+          <!-- 空状态 -->
+          <div v-if="!loading && !error && photos.length === 0" class="empty">
+            <div class="empty-title">这里还没有照片</div>
+            <div class="empty-hint">打开左下角设置里的「扫描」导入你的相册吧</div>
+          </div>
         </div>
-      </div>
 
-      <!-- 拍摄热力图 -->
-      <PhotoHeatmap :groups="groupedPhotos" />
+        <!-- 宽屏侧栏：当前浏览月份的概览；左侧空白放不下时不挂载，也就不会创建地图。
+             与照片流同处网格的第二行，所以顶部与第一个年份标题对齐，向下滚动时吸附在顶栏下方 -->
+        <div v-if="showSidebar" class="sidebar-slot">
+          <MonthSidebar :month="browsingMonthGroup" />
+        </div>
 
-      <div v-if="error" class="error">{{ error }}</div>
+        <!-- 按日期分组展示 -->
+        <div class="gallery-content">
+          <!-- 宽度探针：在任何分组渲染之前测出内容宽度（与分组的 padding-left 一致），
+               这样首次渲染就能按列数做小日期并排，不必先按未并排渲染一遍再重排 -->
+          <div ref="probeRef" class="grid-probe" aria-hidden="true"></div>
 
-      <!-- 空状态 -->
-      <div v-if="!loading && !error && photos.length === 0" class="empty">
-        <div class="empty-title">这里还没有照片</div>
-        <div class="empty-hint">打开左下角设置里的「扫描」导入你的相册吧</div>
-      </div>
+          <template v-if="gridReady">
+            <template v-for="yearGroup in groupedPhotos" :key="yearGroup.year">
+              <!-- 年份标题 -->
+              <DateGroupHeader :id="`year-${yearGroup.year}`" :label="yearGroup.label" :count="yearGroup.photoCount"
+                level="year" :collapsed="isCollapsed(`year-${yearGroup.year}`)"
+                @toggle="toggleCollapse(`year-${yearGroup.year}`)" />
 
-      <!-- 按日期分组展示 -->
-      <div class="gallery-content">
-        <!-- 宽度探针：在任何分组渲染之前测出内容宽度（与分组的 padding-left 一致），
-             这样首次渲染就能按列数做小日期并排，不必先按未并排渲染一遍再重排 -->
-        <div ref="probeRef" class="grid-probe" aria-hidden="true"></div>
+              <template v-if="!isCollapsed(`year-${yearGroup.year}`)">
+                <template v-for="monthGroup in yearGroup.months" :key="monthGroup.fullMonth">
+                  <!-- 月份标题 -->
+                  <DateGroupHeader :id="`month-${monthGroup.fullMonth}`" :label="monthGroup.label"
+                    :count="monthGroup.photoCount" level="month" :collapsed="isCollapsed(`month-${monthGroup.fullMonth}`)"
+                    @toggle="toggleCollapse(`month-${monthGroup.fullMonth}`)" />
 
-        <template v-if="gridReady">
-          <template v-for="yearGroup in groupedPhotos" :key="yearGroup.year">
-            <!-- 年份标题 -->
-            <DateGroupHeader :id="`year-${yearGroup.year}`" :label="yearGroup.label" :count="yearGroup.photoCount"
-              level="year" :collapsed="isCollapsed(`year-${yearGroup.year}`)"
-              @toggle="toggleCollapse(`year-${yearGroup.year}`)" />
+                  <template v-if="!isCollapsed(`month-${monthGroup.fullMonth}`)">
+                    <template v-for="item in monthLayouts.get(monthGroup.fullMonth) ?? []" :key="itemKey(item)">
+                      <!-- 单独成组的一天：日期标题 + 瀑布流 -->
+                      <template v-if="item.kind === 'day'">
+                        <DateGroupHeader :id="`day-${item.day.fullDate}`" :label="`${item.day.date}日`"
+                          :photos="item.day.photos" :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
+                          @toggle="toggleCollapse(`day-${item.day.fullDate}`)" />
 
-            <template v-if="!isCollapsed(`year-${yearGroup.year}`)">
-              <template v-for="monthGroup in yearGroup.months" :key="monthGroup.fullMonth">
-                <!-- 月份标题 -->
-                <DateGroupHeader :id="`month-${monthGroup.fullMonth}`" :label="monthGroup.label"
-                  :count="monthGroup.photoCount" level="month" :collapsed="isCollapsed(`month-${monthGroup.fullMonth}`)"
-                  @toggle="toggleCollapse(`month-${monthGroup.fullMonth}`)" />
+                        <PhotoGroup :photos="item.day.photos" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
+                          @open="viewerPhotoId = $event.id" />
+                      </template>
 
-                <template v-if="!isCollapsed(`month-${monthGroup.fullMonth}`)">
-                  <template v-for="item in monthLayouts.get(monthGroup.fullMonth) ?? []" :key="itemKey(item)">
-                    <!-- 单独成组的一天：日期标题 + 瀑布流 -->
-                    <template v-if="item.kind === 'day'">
-                      <DateGroupHeader :id="`day-${item.day.fullDate}`" :label="`${item.day.date}日`"
-                        :photos="item.day.photos" :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
-                        @toggle="toggleCollapse(`day-${item.day.fullDate}`)" />
-
-                      <PhotoGroup :photos="item.day.photos" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
+                      <!-- 并排行：若干小日期共用一行，不可单独折叠（忽略这些日期的折叠状态） -->
+                      <PhotoGroup v-else :packed-days="item.days" :collapsed="false"
                         @open="viewerPhotoId = $event.id" />
                     </template>
-
-                    <!-- 并排行：若干小日期共用一行，不可单独折叠（忽略这些日期的折叠状态） -->
-                    <PhotoGroup v-else :packed-days="item.days" :collapsed="false"
-                      @open="viewerPhotoId = $event.id" />
                   </template>
                 </template>
               </template>
             </template>
           </template>
-        </template>
+        </div>
       </div>
     </main>
 
@@ -101,7 +113,7 @@
 import { onMounted, onUnmounted, computed, ref, watch } from 'vue'
 import { usePhotosStore } from '../stores/photos'
 import { useColorMode } from '../composables/colorMode'
-import { groupPhotosByDate } from '../utils/groupPhotosByDate'
+import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
@@ -112,6 +124,8 @@ import {
 import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
+import MonthSidebar from '../components/gallery/MonthSidebar.vue'
+import { useBrowsingMonth } from '../components/gallery/useBrowsingMonth'
 import ApertureIntro from '../components/gallery/ApertureIntro.vue'
 import { hasIrisPlayed, markIrisPlayed } from '../composables/irisTransition'
 
@@ -187,6 +201,50 @@ function toggleCollapse(id: string) {
   }
   collapsedIds.value = newSet
 }
+
+// ---- 宽屏月份侧栏 ----
+// 侧栏只放在照片列左边的空白里，照片列的位置与宽度完全不变。
+// 空白宽度 G = (视口宽 − main 左右留白 − 照片列宽) / 2；侧栏贴着照片列，中间隔一个间距，
+// 所以可用宽度是 G − 间距。可用宽度不足最小宽度时不挂载（也就不会创建地图）。
+// 这几个常量要与下方 CSS 里的 1400px / 24px 保持一致
+const COLUMN_MAX = 1400
+const MAIN_PAD_X = 24 + 72
+const SIDEBAR_GAP = 24
+const SIDEBAR_MIN = 240
+const SIDEBAR_THRESHOLD = MAIN_PAD_X + COLUMN_MAX + 2 * (SIDEBAR_GAP + SIDEBAR_MIN)
+
+// 用不含滚动条的视口宽度判断（与 main 实际可用宽度一致）
+const isWide = ref(document.documentElement.clientWidth >= SIDEBAR_THRESHOLD)
+function syncWide() {
+  isWide.value = document.documentElement.clientWidth >= SIDEBAR_THRESHOLD
+}
+window.addEventListener('resize', syncWide, { passive: true })
+// 窗口缩放事件之外再观察根元素尺寸，保证宽度变化一定被察觉
+let wideObserver: ResizeObserver | null = null
+if (typeof ResizeObserver !== 'undefined') {
+  wideObserver = new ResizeObserver(syncWide)
+  wideObserver.observe(document.documentElement)
+}
+onUnmounted(() => {
+  window.removeEventListener('resize', syncWide)
+  wideObserver?.disconnect()
+})
+
+const showSidebar = computed(() => isWide.value && photos.value.length > 0)
+
+// 当前浏览的月份：由滚动位置判定；数据、折叠、排序变化后重新判定
+const browsingMonthKey = useBrowsingMonth(groupedPhotos, showSidebar, [collapsedIds, sortAscending, gridReady])
+
+// fullMonth → 月分组；只随分组数据重建
+const monthIndex = computed(() => {
+  const map = new Map<string, MonthGroup>()
+  for (const y of groupedPhotos.value) for (const m of y.months) map.set(m.fullMonth, m)
+  return map
+})
+const browsingMonthGroup = computed<MonthGroup | null>(() =>
+  (browsingMonthKey.value ? monthIndex.value.get(browsingMonthKey.value) : undefined)
+  ?? groupedPhotos.value[0]?.months[0] ?? null
+)
 
 function refresh() {
   store.fetchAll()
@@ -371,6 +429,53 @@ main {
   flex: 1;
   /* 顶部为固定顶栏留出空间；右侧为时间轴留出空间 */
   padding: 92px 72px 48px 24px;
+}
+
+/* 布局容器：窄屏是普通块，头部透传，工具栏 / 热力图 / 照片流的 max-width + margin: auto 与此前完全一致 */
+.gallery-head {
+  display: contents;
+}
+
+.gallery-layout.wide {
+  /* 宽屏：三列网格 1fr | 1400px | 1fr，与原来的 max-width + margin: auto 居中结果完全一致；
+     左列（空白）放侧栏，右列留空（时间轴在 main 的右侧留白里，不受影响） */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1400px) minmax(0, 1fr);
+  align-items: start;
+}
+
+.gallery-layout.wide .gallery-head {
+  display: block;
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+/* 网格项内的外边距不会与下一行折叠：普通布局里头部末尾（热力图）的下边距与年份标题的上边距折叠成较大的那个，
+   这里去掉头部末尾的下边距，只留年份标题自己的上边距，使照片流的竖直位置与普通布局一致 */
+.gallery-layout.wide .gallery-head > :last-child {
+  margin-bottom: 0;
+}
+
+.gallery-layout.wide .gallery-content {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.sidebar-slot {
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: end;
+  /* 紧贴照片列，留 24px 间距；最宽 300px（侧栏与地图的宽度上限，改这里即可）。左列宽度由挂载条件保证至少能容下最小宽度 */
+  width: min(300px, calc(100% - 24px));
+  margin-right: 24px;
+  /* 吸附在固定顶栏下方；吸附范围是第二行（整条照片流），滚动全程都在 */
+  position: sticky;
+  top: 92px;
+  /* 与年份标题自带的上外边距一致（该外边距在网格项内不会折叠到外面），
+     让侧栏顶边对齐第一个年份标题而不是照片流的容器顶边 */
+  margin-top: 24px;
 }
 
 .toolbar {
