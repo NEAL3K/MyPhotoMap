@@ -778,6 +778,8 @@ const subtitle = computed(() => {
 
 <style scoped>
 .pe-overlay {
+  /* 弹窗挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
+  font-family: var(--font-kaiti);
   position: fixed;
   inset: 0;
   /* 盖在照片查看器（1000）之上 */

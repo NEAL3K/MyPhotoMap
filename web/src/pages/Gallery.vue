@@ -271,6 +271,8 @@ onMounted(() => {
 <style scoped>
 /* 画廊主题变量（日间默认，夜间在下方覆盖），子组件通过继承使用 */
 .gallery-page {
+  /* 全局 body 是系统字体；整页默认楷体，子元素未写字体时继承这里，显式写了字体的（如数据字体）不受影响 */
+  font-family: var(--font-kaiti);
   --g-bg: #faf7f0;
   --g-bg-image: radial-gradient(ellipse at 15% 0%, rgba(168, 129, 42, 0.08), transparent 55%),
     radial-gradient(ellipse at 90% 100%, rgba(168, 129, 42, 0.06), transparent 50%);

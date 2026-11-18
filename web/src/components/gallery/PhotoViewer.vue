@@ -789,6 +789,8 @@ const postProcess = computed(() => {
 
 <style scoped>
 .viewer {
+    /* 查看器挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
+    font-family: var(--font-kaiti);
     --v-sidebar-w: 320px;
     --v-film-h: 84px;
     /* 组内胶片条高度（含上下留白）；有组时翻页按钮的垂直位置据此上移 */
