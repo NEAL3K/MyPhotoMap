@@ -98,6 +98,25 @@ export const EDIT_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   hasDxoXmp: 'INTEGER',
 }
 
+// 连拍 / 包围曝光的原始线索列（均可空，只存相机写入的原始值，不做判断），由 prepareDB 迁移补齐
+export const SEQUENCE_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  releaseMode: 'TEXT', // Sony ReleaseMode，如 Continuous / Exposure Bracketing / Normal
+  releaseMode2: 'TEXT', // Sony ReleaseMode2
+  seqNumber: 'INTEGER', // Sony SequenceNumber：一串连拍内的序号（1 起）
+  shutterCount: 'INTEGER', // 机身快门计数
+  bodySerial: 'TEXT', // 机身序列号（SerialNumber，回退 InternalSerialNumber）
+  burstUuid: 'TEXT', // Apple BurstUUID
+  bracketMode: 'TEXT', // Canon BracketMode，如 AEB / Off
+  bracketShot: 'INTEGER', // Canon BracketShotNumber
+}
+
+// 由 sequenceGroups 推导出的列（可由 recomputeSequenceGroups 随时重算）
+export const SEQUENCE_DERIVED_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  seqGroupId: 'TEXT', // 连拍 / 包围组 id；不在任何组里为 NULL
+  seqKind: 'TEXT', // burst / exposure-bracket / focus-bracket
+  seqIndex: 'INTEGER', // 在组内按拍摄顺序的序号（1 起）
+}
+
 // 扫描相关列：记录照片所属的扫描根目录（规范化为正斜杠的绝对路径），旧记录为空直到下次扫描
 export const SCAN_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   scanRoot: 'TEXT',
@@ -201,7 +220,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')

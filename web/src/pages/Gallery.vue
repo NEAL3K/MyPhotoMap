@@ -81,7 +81,7 @@
                           :photos="item.day.photos" :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
                           @toggle="toggleCollapse(`day-${item.day.fullDate}`)" />
 
-                        <PhotoGroup :photos="item.day.photos" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
+                        <PhotoGroup :cards="item.day.cards" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
                           @open="viewerPhotoId = $event.id" />
                       </template>
 
@@ -102,7 +102,7 @@
     <TimelineNav :groups="groupedPhotos" />
 
     <!-- 页内照片查看器 -->
-    <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" />
+    <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences />
 
     <!-- 入场光圈转场 -->
     <ApertureIntro v-if="playIris" />
@@ -179,9 +179,18 @@ onUnmounted(() => {
   if (probeRef.value) unregisterGroupEl(probeRef.value)
 })
 
-// 查看器按画廊当前的显示顺序前后切换
+// 查看器按画廊当前的显示顺序前后切换：一组连拍 / 包围曝光展开成它的全部成员，紧跟在封面卡片的位置上，
+// 成员的先后与画廊的正序 / 倒序一致。这样在组内先逐张切换，走到组的两端再切到相邻的卡片
 const orderedPhotos = computed(() =>
-  groupedPhotos.value.flatMap((y) => y.months.flatMap((m) => m.days.flatMap((d) => d.photos)))
+  groupedPhotos.value.flatMap((y) =>
+    y.months.flatMap((m) =>
+      m.days.flatMap((d) =>
+        d.cards.flatMap((c) =>
+          c.seq ? (sortAscending.value ? c.seq.members : [...c.seq.members].reverse()) : [c.photo]
+        )
+      )
+    )
+  )
 )
 const viewerPhotoId = ref<string | null>(null)
 

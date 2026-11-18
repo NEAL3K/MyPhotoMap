@@ -4,6 +4,7 @@ import { getDB } from '../db'
 import { PATHS } from '../config'
 import { escapeKey, normalizeKey, safeJoin } from './scan'
 import { recomputeEditDetection } from './editDetection'
+import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places'
 import { getApiUsage } from './apiUsage'
 import { iso1A2Code } from '@rapideditor/country-coder'
@@ -103,6 +104,11 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
     recomputeEditDetection()
   } catch (e) {
     console.error('[Library] 重算修图判定失败:', e)
+  }
+  try {
+    recomputeSequenceGroups()
+  } catch (e) {
+    console.error('[Library] 重算连拍分组失败:', e)
   }
   let placeGroupsRemoved = 0
   try {

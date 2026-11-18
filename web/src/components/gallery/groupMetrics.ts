@@ -124,8 +124,8 @@ export type MonthItem =
     | { kind: 'row'; days: DayGroup[] }
 
 /**
- * 小日期并排：照片数 < 列数 n 的日期是"小日期"（一行放得下）。
- * 同一个月内连续的小日期，按显示顺序从左到右贪心装入共用的行，每天占与照片数相同的列数；
+ * 小日期并排：卡片数（一组连拍 / 包围算一张）< 列数 n 的日期是"小日期"（一行放得下）。
+ * 同一个月内连续的小日期，按显示顺序从左到右贪心装入共用的行，每天占与卡片数相同的列数；
  * 当前行剩余列数放不下下一个小日期时另起一行（剩余的列留空）。
  * 非小日期打断连续序列，仍单独成组；并排不跨月（调用方逐月传入）。
  * n <= 0（宽度尚未测量）时不并排。
@@ -140,7 +140,7 @@ export function packSmallDays(days: DayGroup[], n: number): MonthItem[] {
         used = 0
     }
     for (const day of days) {
-        const c = day.photos.length
+        const c = day.cards.length
         if (n <= 0 || c >= n || c === 0) {
             flush()
             out.push({ kind: 'day', day })
@@ -157,9 +157,9 @@ export function packSmallDays(days: DayGroup[], n: number): MonthItem[] {
 
 /**
  * 并排行的瀑布流估算（结构与 estimateMasonry 相同，渲染与骨架共用）：
- * 每天的第 k 张照片放在该天起始列 + k 列（天与天从左到右依次排开），每列至多一张、顶端对齐；
+ * 每天的第 k 张卡片放在该天起始列 + k 列（天与天从左到右依次排开），每列至多一张、顶端对齐；
  * 行高 = 最高的卡片 + 上下 padding。不含顶部日期标签条（PACKED_LABEL_HEIGHT）。
- * items 里的下标指向各天照片按顺序拼接后的数组。
+ * items 里的下标指向各天卡片（封面照片）按顺序拼接后的数组。
  */
 export function estimatePackedRow(days: DayGroup[], width: number): MasonryEstimate | null {
     if (width <= 0) return null
@@ -171,7 +171,7 @@ export function estimatePackedRow(days: DayGroup[], width: number): MasonryEstim
     let idx = 0
     let maxH = 0
     for (const day of days) {
-        for (const p of day.photos) {
+        for (const { photo: p } of day.cards) {
             const c = Math.min(col, n - 1)
             const h = colW / photoRatio(p)
             columns[c].push(h)

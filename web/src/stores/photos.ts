@@ -72,7 +72,14 @@ export interface Photo {
   // 所属地点组（无 GPS 为空）与单张手动地名（空 = 跟随组）
   placeGroupId?: number | null
   placeOverride?: string | null
+  // 连拍 / 包围曝光：所属组 id（不在任何组里为空）、类型、在组内按拍摄顺序的序号（1 起）
+  seqGroupId?: string | null
+  seqKind?: SequenceKind | null
+  seqIndex?: number | null
 }
+
+// 连拍（burst）/ 曝光包围 / 对焦包围
+export type SequenceKind = 'burst' | 'exposure-bracket' | 'focus-bracket'
 
 // 地点候选（与服务端 PlaceCandidate 一致）
 export interface PlaceCandidate {

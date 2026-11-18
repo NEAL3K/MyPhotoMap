@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer">
-            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
+            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'seq-open': !!curRun }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
                 <div class="viewer-bg-wrap">
@@ -93,11 +93,26 @@
                         </div>
                     </Transition>
 
-                    <!-- 底部胶片条 -->
+                    <!-- 连拍 / 包围曝光：当前照片属于一组时，在胶片条上方展开这一组的全部成员（高度过渡展开 / 收起） -->
+                    <div class="seq-wrap" :class="{ open: !!curRun }" :inert="!curRun">
+                        <div ref="seqStripRef" class="seq-strip" @wheel="onSeqStripWheel">
+                            <template v-if="shownRun">
+                                <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}</span>
+                                <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
+                                    :data-active="m.id === photoId || undefined" v-tooltip.top.dark="m.title" @click="select(m.id)">
+                                    <img :src="m.thumbnailUrl" alt="" loading="lazy" />
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- 底部胶片条：一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
                     <div ref="filmstripRef" class="filmstrip" @wheel="onFilmstripWheel">
-                        <button v-for="(p, i) in photos" :key="p.id" class="film-thumb" :class="{ active: i === index }"
-                            :data-active="i === index || undefined" v-tooltip.top.dark="p.title" @click="select(p.id)">
-                            <img :src="p.thumbnailUrl" alt="" loading="lazy" />
+                        <button v-for="it in filmItems" :key="it.p.id" class="film-thumb"
+                            :class="{ active: it.active, stacked: !!it.run }"
+                            :data-active="it.active || undefined" v-tooltip.top.dark="it.p.title" @click="select(it.p.id)">
+                            <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
+                            <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
                         </button>
                     </div>
                 </div>
@@ -198,12 +213,17 @@ import { useMotion } from '../../composables/motion'
 import { usePhotosStore } from '../../stores/photos'
 import { inPortfolio } from '../../utils/portfolio'
 import { cameraName, lensName } from '../../utils/cameraNames'
+import { SEQ_LABELS } from '../../utils/sequenceLabels'
+import type { SequenceKind } from '../../stores/photos'
 
 const props = defineProps<{
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
     // 当前查看的照片 id，为 null 时关闭
     photoId: string | null
+    // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格。
+    // 只有画廊这样传（它的列表把每组成员排在一起，且与画廊的正序 / 倒序一致）
+    groupSequences?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -216,6 +236,78 @@ const index = computed(() => (props.photoId ? props.photos.findIndex((p) => p.id
 const photo = computed<Photo | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
+
+// ---- 连拍 / 包围曝光 ----
+// 列表里同一组的成员紧挨着排列：连续且 seqGroupId 相同的照片构成一个「段」（至少两张才算一组）
+interface SeqRun {
+    start: number // 在 photos 里的起止下标（含）
+    end: number
+    kind: SequenceKind
+    cover: number // 封面（组内拍摄最早的一张）的下标
+}
+
+const seqRuns = computed(() => {
+    const runs: SeqRun[] = []
+    const runOf: number[] = new Array(props.photos.length).fill(-1)
+    if (!props.groupSequences) return { runs, runOf }
+    let i = 0
+    while (i < props.photos.length) {
+        const p = props.photos[i]
+        let j = i
+        if (p.seqGroupId && p.seqKind) {
+            while (j + 1 < props.photos.length && props.photos[j + 1].seqGroupId === p.seqGroupId) j++
+        }
+        if (j > i) {
+            let cover = i
+            for (let k = i + 1; k <= j; k++) {
+                if ((props.photos[k].seqIndex ?? Infinity) < (props.photos[cover].seqIndex ?? Infinity)) cover = k
+            }
+            for (let k = i; k <= j; k++) runOf[k] = runs.length
+            runs.push({ start: i, end: j, kind: p.seqKind!, cover })
+        }
+        i = j + 1
+    }
+    return { runs, runOf }
+})
+
+// 当前照片所在的组；不在任何组里为 null
+const curRun = computed<SeqRun | null>(() => {
+    const r = index.value >= 0 ? seqRuns.value.runOf[index.value] : -1
+    return r >= 0 ? seqRuns.value.runs[r] : null
+})
+
+// 组内胶片条展开 / 收起有高度过渡，收起期间内容要保留到过渡结束，所以记住最近一次所在的组与当前位置
+const shown = ref<{ run: SeqRun; pos: number } | null>(null)
+watch(() => [curRun.value, index.value] as const, ([r, i]) => {
+    if (r) shown.value = { run: r, pos: i - r.start + 1 }
+}, { immediate: true })
+const shownRun = computed(() => shown.value?.run ?? null)
+const shownPos = computed(() => shown.value?.pos ?? 0)
+const shownMembers = computed(() => (shownRun.value ? props.photos.slice(shownRun.value.start, shownRun.value.end + 1) : []))
+
+// 主胶片条的格子：每组只留一格
+interface FilmItem {
+    p: Photo
+    active: boolean
+    run: SeqRun | null
+}
+const filmItems = computed<FilmItem[]>(() => {
+    const { runs, runOf } = seqRuns.value
+    const items: FilmItem[] = []
+    for (let i = 0; i < props.photos.length; i++) {
+        const r = runOf[i]
+        if (r < 0) {
+            items.push({ p: props.photos[i], active: i === index.value, run: null })
+            continue
+        }
+        const run = runs[r]
+        const cur = index.value >= run.start && index.value <= run.end
+        // 组内只在代表位置生成一格：当前所在的组用当前成员，其余用封面
+        const rep = cur ? index.value : run.cover
+        if (i === rep) items.push({ p: props.photos[i], active: cur, run })
+    }
+    return items
+})
 
 // ---- 作品集：加入 / 移出（自动识别的修图默认已在作品集内）----
 const store = usePhotosStore()
@@ -365,13 +457,30 @@ watch(index, async (i, prev) => {
 }, { immediate: true })
 
 // 竖向滚轮转成横向滚动；触控板的横向滑动本身就能滚，不处理
-function onFilmstripWheel(e: WheelEvent) {
-    const el = filmstripRef.value
+function wheelToHorizontal(el: HTMLElement | null, e: WheelEvent) {
     if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
     e.preventDefault()
     // deltaMode：0 像素，1 行，2 页
     const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? el.clientWidth : 1
     el.scrollLeft += e.deltaY * unit
+}
+function onFilmstripWheel(e: WheelEvent) {
+    wheelToHorizontal(filmstripRef.value, e)
+}
+
+// ---- 组内胶片条：当前成员保持居中（逻辑同主胶片条）----
+const seqStripRef = ref<HTMLElement | null>(null)
+watch(() => [index.value, curRun.value ? curRun.value.start : -1] as const, async ([i, start], old) => {
+    if (i < 0 || start < 0) return
+    // 刚打开、或刚进入另一组时直接定位（此时条还在展开，平滑滚动没有意义）
+    const entering = !old || old[1] !== start
+    await nextTick()
+    const el = seqStripRef.value?.querySelector<HTMLElement>('[data-active]')
+    const smooth = !entering && !isLow.value
+    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: smooth ? 'smooth' : ('instant' as ScrollBehavior) })
+}, { immediate: true })
+function onSeqStripWheel(e: WheelEvent) {
+    wheelToHorizontal(seqStripRef.value, e)
 }
 
 // ---- 打开时锁定页面滚动 ----
@@ -682,6 +791,9 @@ const postProcess = computed(() => {
 .viewer {
     --v-sidebar-w: 320px;
     --v-film-h: 84px;
+    /* 组内胶片条高度（含上下留白）；有组时翻页按钮的垂直位置据此上移 */
+    --v-seq-h: 62px;
+    --v-seq-extra: 0px;
     --v-text: #f2f2f2;
     --v-text-muted: rgba(255, 255, 255, 0.55);
     --v-accent: #6cb4ff;
@@ -873,9 +985,13 @@ const postProcess = computed(() => {
     stroke-linejoin: round;
 }
 
+.viewer.seq-open {
+    --v-seq-extra: var(--v-seq-h);
+}
+
 .nav-btn {
     position: absolute;
-    top: calc((100% - var(--v-film-h)) / 2);
+    top: calc((100% - var(--v-film-h) - var(--v-seq-extra)) / 2);
     transform: translateY(-50%);
     width: 44px;
     height: 44px;
@@ -1024,8 +1140,110 @@ const postProcess = computed(() => {
     transition: opacity 0.2s ease, border-color 0.2s ease;
 }
 
+.film-thumb {
+    position: relative;
+}
+
 .film-thumb:hover {
     opacity: 0.85;
+}
+
+/* 一组连拍 / 包围：缩略图右下角标出这组的张数 */
+.film-count {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.65);
+    color: #fff;
+    font-family: var(--font-kaiti);
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+
+/* ---- 组内胶片条（连拍 / 包围曝光）：位于主胶片条上方，高度过渡展开 ---- */
+.seq-wrap {
+    flex: none;
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.25s ease;
+}
+
+.seq-wrap.open {
+    grid-template-rows: 1fr;
+}
+
+.seq-strip {
+    box-sizing: border-box;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--v-seq-h);
+    padding: 0 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    /* 比主胶片条略亮，一眼看出这是「当前这组」 */
+    background: rgba(255, 255, 255, 0.07);
+    border-top: 1px solid var(--v-border);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+/* 收起时内容不占高度；展开后才出现 */
+.seq-wrap:not(.open) .seq-strip {
+    border-top-color: transparent;
+}
+
+.seq-label {
+    flex: none;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    margin-right: 4px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: var(--v-btn);
+    color: var(--v-text-muted);
+    font-family: var(--font-kaiti);
+    font-size: 13px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.seq-thumb {
+    flex: none;
+    width: 56px;
+    height: 46px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: 6px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.06);
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity 0.2s ease, border-color 0.2s ease;
+}
+
+.seq-thumb:hover {
+    opacity: 0.85;
+}
+
+.seq-thumb.active {
+    border-color: #fff;
+    opacity: 1;
+}
+
+.seq-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
 .film-thumb.active {
@@ -1247,7 +1465,8 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .original-img),
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .bg-fade-enter-active),
-:global(html[data-motion='low'] .viewer .bg-fade-leave-active) {
+:global(html[data-motion='low'] .viewer .bg-fade-leave-active),
+:global(html[data-motion='low'] .viewer .seq-wrap) {
     transition: none;
 }
 </style>

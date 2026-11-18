@@ -252,6 +252,54 @@ export function buildEditSignals(tags: any): EditSignals {
 }
 
 /**
+ * 连拍 / 包围曝光的原始线索，直接落库为 photos 表的列（不进 exif JSON）
+ * 只记录相机写入的原始值，不做任何判断（判断见 sequenceGroups）；缺失为 null
+ */
+export interface SequenceSignals {
+  releaseMode: string | null
+  releaseMode2: string | null
+  seqNumber: number | null
+  shutterCount: number | null
+  bodySerial: string | null
+  burstUuid: string | null
+  bracketMode: string | null
+  bracketShot: number | null
+}
+
+export function emptySequenceSignals(): SequenceSignals {
+  return {
+    releaseMode: null,
+    releaseMode2: null,
+    seqNumber: null,
+    shutterCount: null,
+    bodySerial: null,
+    burstUuid: null,
+    bracketMode: null,
+    bracketShot: null,
+  }
+}
+
+// 只接受有限整数（含数字字符串）；Sony 单拍时 SequenceNumber 是文字 "Single"，记为 null
+const toInt = (v: unknown): number | null => {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.trunc(v) : null
+  if (typeof v === 'string' && /^d+$/.test(v.trim())) return Number(v.trim())
+  return null
+}
+
+export function buildSequenceSignals(tags: any): SequenceSignals {
+  return {
+    releaseMode: toStr(tags.ReleaseMode),
+    releaseMode2: toStr(tags.ReleaseMode2),
+    seqNumber: toInt(tags.SequenceNumber),
+    shutterCount: toInt(tags.ShutterCount),
+    bodySerial: toStr(tags.SerialNumber) ?? toStr(tags.InternalSerialNumber),
+    burstUuid: toStr(tags.BurstUUID),
+    bracketMode: toStr(tags.BracketMode),
+    bracketShot: toInt(tags.BracketShotNumber),
+  }
+}
+
+/**
  * 提取EXIF数据和元数据
  * @param input - 可以是Buffer或文件路径
  * - 文件路径模式：直接读取，无需临时文件（性能优化）
@@ -261,6 +309,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
   exif: NeededExif | null
   metadata: Metadata
   editSignals: EditSignals
+  sequenceSignals: SequenceSignals
 }> {
   // 路径模式：直接从文件读取，避免临时文件I/O
   if (typeof input === 'string') {
@@ -268,7 +317,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
 
     try {
       const tags = await exiftool.read(input)
-      return { exif: buildExif(tags, metadata), metadata, editSignals: buildEditSignals(tags) }
+      return { exif: buildExif(tags, metadata), metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags) }
     } catch {
       // fallback with minimal info
       const exif: NeededExif = {
@@ -276,7 +325,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
         ImageHeight: metadata.height,
         ColorSpace: inferColorSpace(metadata),
       }
-      return { exif, metadata, editSignals: emptyEditSignals() }
+      return { exif, metadata, editSignals: emptyEditSignals(), sequenceSignals: emptySequenceSignals() }
     }
   }
 
@@ -290,7 +339,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
     tmp = path.resolve(tempDir, `${crypto.randomUUID()}.img`)
     await writeFile(tmp, input)
     const tags = await exiftool.read(tmp)
-    return { exif: buildExif(tags, metadata), metadata, editSignals: buildEditSignals(tags) }
+    return { exif: buildExif(tags, metadata), metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags) }
   } catch {
     // fallback with minimal info
     const exif: NeededExif = {
@@ -298,7 +347,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
       ImageHeight: metadata.height,
       ColorSpace: inferColorSpace(metadata),
     }
-    return { exif, metadata, editSignals: emptyEditSignals() }
+    return { exif, metadata, editSignals: emptyEditSignals(), sequenceSignals: emptySequenceSignals() }
   } finally {
     if (tmp) await unlink(tmp).catch(() => {})
   }

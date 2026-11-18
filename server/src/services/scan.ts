@@ -10,6 +10,7 @@ import { generateThumbnail } from './thumbnail'
 import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
+import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, schedulePlaceGeocoding } from './places'
 import { performance } from 'node:perf_hooks';
 
@@ -141,7 +142,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
 
     timers.exifStart = performance.now();
     // 需要处理：直接传文件路径（性能优化）
-    const { exif, metadata, editSignals } = await extractExifData(file)
+    const { exif, metadata, editSignals, sequenceSignals } = await extractExifData(file)
     timers.exifEnd = performance.now();
     const dateTaken = extractDateTaken(path.basename(file), exif || undefined, stat.mtime)
     // 按真实内容判断类型（扩展名可能是错的）
@@ -472,6 +473,14 @@ async function runScan(
     console.log(`[Scan] Edit detection: ${s.edited}/${s.total} edited, ${s.paired} paired`)
   } catch (e) {
     console.error('[Scan] Edit detection error:', e)
+  }
+
+  // 识别连拍 / 包围曝光（纯 DB 计算，依赖编辑判定结果来挑选重复文件）
+  try {
+    const q = recomputeSequenceGroups()
+    console.log(`[Scan] Sequence groups: ${q.groups} groups, ${q.photos} photos`)
+  } catch (e) {
+    console.error('[Scan] Sequence groups error:', e)
   }
 
   // 地点分组（纯 DB）→ 已编码的组立即写回名字 → 后台补请求新组的地理编码（不阻塞扫描）

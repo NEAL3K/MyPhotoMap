@@ -1,10 +1,54 @@
-import type { Photo } from '../stores/photos'
+import type { Photo, SequenceKind } from '../stores/photos'
+
+/** 一组连拍 / 包围曝光：members 按拍摄顺序，第一张就是封面 */
+export interface SequenceInfo {
+    id: string
+    kind: SequenceKind
+    members: Photo[]
+}
+
+/** 画廊里的一张卡片：单张照片，或一组连拍 / 包围的封面 */
+export interface PhotoCard {
+    photo: Photo             // 单张照片，或这组的封面
+    seq: SequenceInfo | null // 非空表示这是一组
+}
 
 /** 日级别分组 */
 export interface DayGroup {
     date: string      // e.g. "29"
     fullDate: string  // e.g. "2024-12-29" 用于排序和定位
-    photos: Photo[]
+    photos: Photo[]   // 当天全部照片（张数、地点、热力图等按张统计）
+    cards: PhotoCard[] // 瀑布流里的卡片：一组连拍 / 包围只占一张
+}
+
+/**
+ * 按服务端写入的组 id 收集连拍 / 包围曝光组：成员按拍摄顺序（组内序号，缺失时按拍摄时间）。
+ * 只有一张的「组」不算（例如另一部分成员没被载入时）
+ */
+export function buildSequences(photos: Photo[]): Map<string, SequenceInfo> {
+    const map = new Map<string, SequenceInfo>()
+    for (const p of photos) {
+        if (!p.seqGroupId || !p.seqKind) continue
+        let s = map.get(p.seqGroupId)
+        if (!s) {
+            s = { id: p.seqGroupId, kind: p.seqKind, members: [] }
+            map.set(p.seqGroupId, s)
+        }
+        s.members.push(p)
+    }
+    for (const [id, s] of map) {
+        if (s.members.length < 2) {
+            map.delete(id)
+            continue
+        }
+        s.members.sort((a, b) => {
+            if (a.seqIndex != null && b.seqIndex != null && a.seqIndex !== b.seqIndex) return a.seqIndex - b.seqIndex
+            const ta = a.dateTaken ? new Date(a.dateTaken).getTime() : 0
+            const tb = b.dateTaken ? new Date(b.dateTaken).getTime() : 0
+            return ta - tb
+        })
+    }
+    return map
 }
 
 /** 月级别分组 */
@@ -32,6 +76,8 @@ export interface YearGroup {
  */
 export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = false): YearGroup[] {
     // const start = performance.now() // 获取高精度开始时间
+
+    const sequences = buildSequences(photos)
 
     // 用于临时存储的 Map 结构
     const yearMap = new Map<string, Map<string, Map<string, Photo[]>>>()
@@ -103,11 +149,20 @@ export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = fals
                     return sortAscending ? ta - tb : tb - ta
                 })
 
+                // 卡片：一组连拍 / 包围只在封面（组内拍摄最早的一张）所在的那天出现一次，成员不单独成卡
+                const cards: PhotoCard[] = []
+                for (const p of photoList) {
+                    const seq = p.seqGroupId ? sequences.get(p.seqGroupId) : undefined
+                    if (!seq) cards.push({ photo: p, seq: null })
+                    else if (seq.members[0] === p) cards.push({ photo: p, seq })
+                }
+
                 const dayNum = fullDate.split('-')[2] || '00'
                 days.push({
                     date: dayNum.replace(/^0/, ''), // 去掉前导零
                     fullDate,
                     photos: photoList,
+                    cards,
                 })
                 monthPhotoCount += photoList.length
             }

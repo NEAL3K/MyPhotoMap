@@ -19,6 +19,24 @@ cd server
 npm run backfill-edit-signals
 ```
 
+## 补全“连拍 / 包围曝光”线索并重新分组
+
+为已扫描的照片重新读取连拍模式、序号、快门计数、机身序列号、Apple 连拍标识、Canon 包围信息等原始线索列，然后重新计算连拍 / 包围曝光分组（见 `docs/photo-sequences.md`）。可重复运行（每次覆盖）；新扫描的照片会自动填充线索，每次扫描结束后也会自动重新分组：
+
+```
+cd server
+npm run backfill-sequence-signals
+```
+
+## 重新计算连拍 / 包围曝光分组
+
+纯数据库计算（不读文件），根据已有的线索列重算分组；每次扫描结束与移除图库后也会自动执行：
+
+```
+cd server
+npm run recompute-sequence-groups
+```
+
 ## 重新判定“修过的作品”（isEdited / editReasons / originalPhotoId）
 
 纯数据库计算（不读文件），根据已有的编辑线索列和“成片文件夹”设置重算；每次扫描结束与修改成片文件夹设置时也会自动执行：

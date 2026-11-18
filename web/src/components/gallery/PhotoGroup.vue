@@ -4,7 +4,7 @@
              列网格与下方瀑布流一致，每个标签对齐到自己那天的起始列 -->
         <div v-if="packedDays" class="packed-labels" :style="labelsStyle">
             <span v-for="(d, di) in packedDays" :key="d.fullDate" :id="`day-${d.fullDate}`" class="packed-label"
-                :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.photos.length}` }"
+                :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.cards.length}` }"
                 v-tooltip.overflow="dayTips[di]">{{ dayLabels[di] }}</span>
         </div>
         <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
@@ -13,7 +13,7 @@
             <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry">
                 <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
-                    <a class="card" v-for="{ p, index, long, cardStyle, imgStyle } in cells" :key="p.id"
+                    <a class="card" :class="{ 'is-seq': !!seq }" v-for="{ p, index, long, seq, cardStyle, imgStyle } in cells" :key="p.id"
                         :style="cardStyle"
                         :href="p.originalUrl" target="_blank"
                         rel="noreferrer" @click="onCardClick($event, p)"
@@ -30,6 +30,8 @@
                                     @load="gifReady = true" />
                                 <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': long }">GIF</span>
                                 <span v-if="long" class="long-badge">长图</span>
+                                <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
+                                <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
@@ -37,13 +39,18 @@
                                 <div class="date">{{ formatDate(p.dateTaken) }}</div>
                             </div>
                         </div>
+                        <!-- 叠放效果：卡片后面露出两层边缘，暗示这里不止一张 -->
+                        <template v-if="seq">
+                            <span class="stack-layer stack-1" aria-hidden="true"></span>
+                            <span class="stack-layer stack-2" aria-hidden="true"></span>
+                        </template>
                     </a>
                 </div>
             </div>
         </div>
         <!-- 折叠时显示占位符 -->
         <div v-else-if="collapsed" class="collapsed-placeholder">
-            已折叠 {{ photoList.length }} 张照片
+            已折叠 {{ collapsedPhotoCount }} 张照片
         </div>
         <!-- 未进入视窗时的占位 -->
         <!-- 曾经挂载过、卸载后的占位：一整块实测高度，避免滚动跳动 -->
@@ -69,16 +76,18 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
 import { noteThumbReady } from '../../composables/irisTransition'
-import type { DayGroup } from '../../utils/groupPhotosByDate'
+import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
+import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { dayPlaceLabel } from '../../utils/dayPlaceLabel'
 import {
     gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
     registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT,
 } from './groupMetrics'
 
-// 两种用法：photos = 单独成组的一天（瀑布流）；packedDays = 并排在同一行的若干小日期（每天占与照片数相同的列数）
+// 两种用法：cards = 单独成组的一天（瀑布流）；packedDays = 并排在同一行的若干小日期（每天占与卡片数相同的列数）。
+// 卡片是单张照片，或一组连拍 / 包围曝光（只显示封面）
 const props = defineProps<{
-    photos?: Photo[]
+    cards?: PhotoCard[]
     packedDays?: DayGroup[]
     collapsed: boolean
 }>()
@@ -141,9 +150,15 @@ const instantShow = ref(false)
 const measuredHeight = ref<number | null>(null)
 
 const isPacked = computed(() => !!props.packedDays)
-// 本组全部照片（并排行为各天照片按显示顺序拼接）
-const photoList = computed<Photo[]>(() =>
-    props.packedDays ? props.packedDays.flatMap(d => d.photos) : (props.photos ?? [])
+// 本组全部卡片（并排行为各天卡片按显示顺序拼接）
+const cardList = computed<PhotoCard[]>(() =>
+    props.packedDays ? props.packedDays.flatMap(d => d.cards) : (props.cards ?? [])
+)
+// 卡片的封面照片：布局估算与渲染都按它的宽高比
+const photoList = computed<Photo[]>(() => cardList.value.map(c => c.photo))
+// 折叠占位上显示的照片张数：一组连拍 / 包围按成员数计
+const collapsedPhotoCount = computed(() =>
+    cardList.value.reduce((n, c) => n + (c.seq ? c.seq.members.length : 1), 0)
 )
 
 // 估算瀑布流高度，作为占位高度与挂载后的 min-height，避免布局抖动
@@ -159,7 +174,7 @@ const dayStarts = computed<number[]>(() => {
     let col = 0
     for (const d of props.packedDays ?? []) {
         starts.push(col)
-        col += d.photos.length
+        col += d.cards.length
     }
     return starts
 })
@@ -181,6 +196,7 @@ interface Cell {
     p: Photo
     index: number
     long: boolean
+    seq: PhotoCard['seq']
     cardStyle: Record<string, string | number>
     imgStyle: Record<string, string | number>
 }
@@ -191,7 +207,7 @@ const columns = computed<Cell[][]>(() => {
         col.map(i => {
             const p = photoList.value[i]
             return {
-                p, index: i, long: isLongPhoto(p),
+                p, index: i, long: isLongPhoto(p), seq: cardList.value[i].seq,
                 cardStyle: { '--card-index': i },
                 imgStyle: { aspectRatio: photoRatio(p) },
             }
@@ -514,6 +530,51 @@ function formatDate(d?: string) {
     backdrop-filter: blur(4px);
     letter-spacing: 1px;
     pointer-events: none;
+}
+
+/* 连拍 / 包围曝光角标：样式同「长图」，放在左上角避免与右上角的长图角标重叠 */
+/* 全局 body 是系统字体，角标须显式用楷体，与画廊其他文字一致 */
+.seq-badge {
+    right: auto;
+    left: 8px;
+    font-family: var(--font-kaiti);
+}
+
+/* 叠放边缘：位于卡片内容之下（isolation 让 .card 自成层叠上下文，负 z-index 不会漏到卡片之外），
+   向下、向两侧各缩进一点露出一条边，不占布局空间（不超出 12px 的卡片间距）；图片就绪后才淡入，与卡面同步 */
+.card.is-seq {
+    position: relative;
+    isolation: isolate;
+}
+
+.stack-layer {
+    position: absolute;
+    z-index: -1;
+    top: 6px;
+    border: 1px solid var(--g-border, rgba(128, 128, 128, 0.3));
+    border-radius: 10px;
+    background: color-mix(in oklab, var(--g-panel-solid, #fff), var(--g-text, #000) 8%);
+    box-shadow: var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
+    opacity: 0;
+    transition: opacity 0.2s ease, background-color 0.4s, border-color 0.4s;
+    pointer-events: none;
+}
+
+.stack-1 {
+    left: 5px;
+    right: 5px;
+    bottom: -4px;
+}
+
+.stack-2 {
+    left: 10px;
+    right: 10px;
+    bottom: -8px;
+    background: color-mix(in oklab, var(--g-panel-solid, #fff), var(--g-text, #000) 14%);
+}
+
+.card-inner.ready ~ .stack-layer {
+    opacity: 1;
 }
 
 /* GIF 原图叠在静态缩略图上，加载完成且悬浮时才显示 */
