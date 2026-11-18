@@ -12,9 +12,14 @@
             <div class="example-item">• E:\Backup\Family</div>
         </div>
 
-        <input ref="inputRef" :value="folderPath" type="text" class="path-input"
-            :class="{ 'shake': isShaking, 'error': inputError }" placeholder="C:\Users\YourName\Pictures"
-            @input="$emit('update:folderPath', ($event.target as HTMLInputElement).value)" />
+        <div class="path-row">
+            <input ref="inputRef" :value="folderPath" type="text" class="path-input"
+                :class="{ 'shake': isShaking, 'error': inputError }" placeholder="C:\Users\YourName\Pictures"
+                @input="$emit('update:folderPath', ($event.target as HTMLInputElement).value)" />
+            <button type="button" class="modal-btn modal-btn-secondary browse-btn" @click="$emit('browse')">
+                浏览…
+            </button>
+        </div>
 
         <!-- 错误提示（可折叠区域，随底边展开/收起） -->
         <div ref="errorWrapRef" class="error-collapse" :class="{ expanded: showErrorCollapse }"
@@ -51,6 +56,7 @@ defineEmits<{
     (e: 'update:folderPath', value: string): void
     (e: 'confirm'): void
     (e: 'cancel'): void
+    (e: 'browse'): void
 }>()
 
 const inputRef = ref<HTMLInputElement>()
@@ -102,9 +108,25 @@ onMounted(() => {
     padding-left: 8px;
 }
 
+/* 输入框 + 浏览按钮同一行：输入框占满剩余宽度，按钮靠 stretch 与输入框等高 */
+.path-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.browse-btn {
+    flex-shrink: 0;
+    padding: 0 16px;
+    font-size: 14px;
+    white-space: nowrap;
+}
+
 /* 输入框 */
 .path-input {
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     padding: 12px 16px;
     background: rgba(255, 255, 255, 0.1);
     border: 1px solid rgba(255, 255, 255, 0.2);
@@ -112,7 +134,6 @@ onMounted(() => {
     color: #fff;
     font-size: 14px;
     font-family: 'Consolas', 'Monaco', monospace;
-    margin-bottom: 12px;
     transition: background 0.5s ease, border-color 0.5s ease, box-shadow 0.5s ease;
     box-sizing: border-box;
 }

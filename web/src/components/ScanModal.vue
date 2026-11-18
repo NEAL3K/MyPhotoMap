@@ -10,7 +10,12 @@
             <!-- 输入路径阶段 -->
             <ScanInputStep v-if="step === 'input'" key="input" ref="inputStepRef" v-model:folderPath="folderPath"
               :input-error="inputError" :is-shaking="isShaking" :show-error-collapse="showErrorCollapse"
-              :error-content-height="errorContentHeight" @confirm="handleConfirmPath" @cancel="handleCancel" />
+              :error-content-height="errorContentHeight" @confirm="handleConfirmPath" @cancel="handleCancel"
+              @browse="step = 'browse'" />
+
+            <!-- 浏览文件夹阶段 -->
+            <ScanBrowseStep v-else-if="step === 'browse'" key="browse" ref="browseStepRef" :start-path="folderPath"
+              @select="handleBrowseSelect" @back="backToInput" />
 
             <!-- 确认扫描阶段 -->
             <ScanConfirmStep v-else-if="step === 'confirm'" key="confirm" :folder-path="folderPath"
@@ -41,6 +46,7 @@
 import { ref, watch, nextTick, onMounted, onUnmounted, computed } from 'vue'
 import FileRecordModal from './FileRecordModal.vue'
 import ScanInputStep from './scan/ScanInputStep.vue'
+import ScanBrowseStep from './scan/ScanBrowseStep.vue'
 import ScanConfirmStep from './scan/ScanConfirmStep.vue'
 import ScanProgressStep from './scan/ScanProgressStep.vue'
 import ScanResultStep from './scan/ScanResultStep.vue'
@@ -71,6 +77,7 @@ const step = ref<Step>('input')
 const folderPath = ref('C:\\Users\\YourName\\Pictures')
 const containerRef = ref<HTMLDivElement>()
 const inputStepRef = ref<InstanceType<typeof ScanInputStep>>()
+const browseStepRef = ref<InstanceType<typeof ScanBrowseStep>>()
 
 const result = ref<ScanResult>({
   added: 0,
@@ -218,6 +225,24 @@ const handleConfirmPath = async () => {
   } catch (error: any) {
     showInputError('无法连接到服务器，请检查服务器是否正常运行')
   }
+}
+
+// 从浏览步骤返回输入步骤（输入框在重新挂载时会自动聚焦，Enter 可直接继续）
+const backToInput = () => {
+  step.value = 'input'
+  nextTick(() => {
+    inputStepRef.value?.focus()
+  })
+}
+
+// 浏览步骤选定文件夹：只回填路径，不自动进入确认步骤，仍由「下一步」触发校验
+const handleBrowseSelect = (selected: string) => {
+  folderPath.value = selected
+  inputError.value = ''
+  isShaking.value = false
+  showErrorCollapse.value = false
+  errorContentHeight.value = 0
+  backToInput()
 }
 
 // 获取CPU信息
@@ -374,15 +399,41 @@ const handleRecordBeforeLeave = () => {
   }
 }
 
+// 记录每个按键 keydown 时所处的步骤。
+// 步骤切换由 keydown（按钮的 click）触发，之后同一次按键的 keyup 才到达全局处理器；
+// 如果不校验，在「浏览…」上按 Enter 进入浏览步骤后，keyup 会被当成浏览步骤的 Enter，
+// 在「选择此文件夹」上按 Enter 返回输入步骤后，keyup 又会被当成输入步骤的 Enter 去校验路径。
+// 只响应 keydown 与 keyup 发生在同一步骤的按键，即可统一杜绝这类连锁触发。
+const keydownSteps = new Map<string, Step>()
+
+const handleGlobalKeydown = (event: KeyboardEvent) => {
+  // 弹窗未显示时不记录；长按产生的重复 keydown 忽略，保留第一次按下时的步骤
+  if (!props.show || event.repeat) return
+  keydownSteps.set(event.key, step.value)
+}
+
 // 全局键盘事件处理
 const handleGlobalKeyup = (event: KeyboardEvent) => {
+  const downStep = keydownSteps.get(event.key)
+  keydownSteps.delete(event.key)
   if (!props.show) return
+  if (downStep !== step.value) return
   switch (step.value) {
     case 'input':
       if (event.key === 'Enter') {
         handleConfirmPath()
       } else if (event.key === 'Escape') {
         handleCancel()
+      }
+      break
+    case 'browse':
+      if (event.key === 'Escape') {
+        backToInput()
+      } else if (event.key === 'Enter') {
+        // 焦点在按钮（上一级、某个文件夹行等）上时，Enter 已由按钮自己处理，这里不再重复
+        const target = event.target as HTMLElement | null
+        if (target?.closest('button')) return
+        browseStepRef.value?.selectCurrent()
       }
       break
     case 'confirm':
@@ -436,10 +487,12 @@ const onAfterStepEnter = () => {
 }
 
 onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown, true)
   window.addEventListener('keyup', handleGlobalKeyup)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown, true)
   window.removeEventListener('keyup', handleGlobalKeyup)
   cleanupProgress()
 })
