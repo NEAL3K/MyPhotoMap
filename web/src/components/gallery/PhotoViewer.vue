@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer">
-            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'seq-open': !!curRun }" role="dialog" aria-modal="true"
+            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
                 <div class="viewer-bg-wrap">
@@ -93,7 +93,8 @@
                         </div>
                     </Transition>
 
-                    <!-- 连拍 / 包围曝光：当前照片属于一组时，在胶片条上方展开这一组的全部成员（高度过渡展开 / 收起） -->
+                    <!-- 连拍 / 包围曝光：胶片条上方始终预留一格位置（图片不随之缩放）；
+                         当前照片属于一组时，这一组的全部成员从主胶片条后方上滑出现，离开时下滑收起 -->
                     <div class="seq-wrap" :class="{ open: !!curRun }" :inert="!curRun">
                         <div ref="seqStripRef" class="seq-strip" @wheel="onSeqStripWheel">
                             <template v-if="shownRun">
@@ -829,9 +830,8 @@ const postProcess = computed(() => {
     font-family: var(--font-kaiti);
     --v-sidebar-w: 320px;
     --v-film-h: 84px;
-    /* 组内胶片条高度（含上下留白）；有组时翻页按钮的垂直位置据此上移 */
+    /* 组内胶片条高度（含上下留白）；该位置始终预留，翻页按钮按预留的高度居中 */
     --v-seq-h: 62px;
-    --v-seq-extra: 0px;
     --v-text: #f2f2f2;
     --v-text-muted: rgba(255, 255, 255, 0.55);
     --v-accent: #6cb4ff;
@@ -901,7 +901,10 @@ const postProcess = computed(() => {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 56px 80px 16px;
+    /* 向下延伸盖住组内胶片条的槽位（负 margin），底部留白相应加上槽位高度：
+       图片位置不变，但裁剪范围到主胶片条为止，图片阴影在下方能自然淡出；放大时也可用这块区域 */
+    padding: 72px 80px calc(12px + var(--v-seq-h));
+    margin-bottom: calc(-1 * var(--v-seq-h));
     overflow: hidden;
 }
 
@@ -968,7 +971,7 @@ const postProcess = computed(() => {
 .status {
     position: absolute;
     left: 50%;
-    bottom: 24px;
+    bottom: calc(24px + var(--v-seq-h));
     transform: translateX(-50%);
     padding: 4px 12px;
     border-radius: 999px;
@@ -980,7 +983,7 @@ const postProcess = computed(() => {
 }
 
 .zoom-indicator {
-    bottom: 56px;
+    bottom: calc(56px + var(--v-seq-h));
     border: none;
     cursor: pointer;
     pointer-events: auto;
@@ -1023,13 +1026,9 @@ const postProcess = computed(() => {
     stroke-linejoin: round;
 }
 
-.viewer.seq-open {
-    --v-seq-extra: var(--v-seq-h);
-}
-
 .nav-btn {
     position: absolute;
-    top: calc((100% - var(--v-film-h) - var(--v-seq-extra)) / 2);
+    top: calc((100% - var(--v-film-h) - var(--v-seq-h)) / 2);
     transform: translateY(-50%);
     width: 44px;
     height: 44px;
@@ -1204,21 +1203,22 @@ const postProcess = computed(() => {
     pointer-events: none;
 }
 
-/* ---- 组内胶片条（连拍 / 包围曝光）：位于主胶片条上方，高度过渡展开 ---- */
+/* ---- 组内胶片条（连拍 / 包围曝光）：位于主胶片条上方 ----
+   槽位始终预留（高度固定），图片区大小不随进出连拍组而变化；
+   非连拍时槽位是透明空位，条带自身从主胶片条后方上滑出现 / 下滑收起 */
 .seq-wrap {
     flex: none;
-    display: grid;
-    grid-template-rows: 0fr;
-    transition: grid-template-rows 0.25s ease;
-}
-
-.seq-wrap.open {
-    grid-template-rows: 1fr;
+    height: var(--v-seq-h);
+    /* 叠在图片区（.stage 延伸进来的部分）之上 */
+    position: relative;
+    z-index: 1;
+    /* 用 clip 而不是 hidden：hidden 仍是可滚动容器，组内条居中时的 scrollIntoView 会把它纵向滚动，
+       导致上滑时先冲过头再回落；clip 只裁剪、不可滚动 */
+    overflow: clip;
 }
 
 .seq-strip {
     box-sizing: border-box;
-    min-height: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1231,11 +1231,13 @@ const postProcess = computed(() => {
     border-top: 1px solid var(--v-border);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+    /* 收起时下沉到槽位之外（被 .seq-wrap 裁掉，看起来缩进主胶片条后方） */
+    transform: translateY(100%);
+    transition: transform 0.5s ease;
 }
 
-/* 收起时内容不占高度；展开后才出现 */
-.seq-wrap:not(.open) .seq-strip {
-    border-top-color: transparent;
+.seq-wrap.open .seq-strip {
+    transform: translateY(0);
 }
 
 .seq-label {
@@ -1465,7 +1467,7 @@ const postProcess = computed(() => {
 /* 窄屏：信息栏覆盖在右侧，图片区留白减小 */
 @media (max-width: 900px) {
     .stage {
-        padding: 56px 12px 12px;
+        padding: 56px 12px calc(12px + var(--v-seq-h));
     }
 
     .sidebar {
@@ -1509,7 +1511,7 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .bg-fade-enter-active),
 :global(html[data-motion='low'] .viewer .bg-fade-leave-active),
-:global(html[data-motion='low'] .viewer .seq-wrap) {
+:global(html[data-motion='low'] .viewer .seq-strip) {
     transition: none;
 }
 </style>
