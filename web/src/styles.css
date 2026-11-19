@@ -30,6 +30,10 @@
   /* 楷体族：霞鹜文楷由 index.html 从 CDN 加载，加载不到时用本机楷体 */
   --font-kaiti: 'LXGW WenKai', 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体', 'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', system-ui, serif;
 
+  /* 数据字体：PhotoViewer 信息栏。英文和数字用 Geist Mono，中文落到霞鹜新晰黑（两者均由 index.html 加载） */
+  --font-data-cjk: 'LXGW Neo XiHei', var(--font-sans);
+  --font-data: 'Geist Mono', var(--font-data-cjk);
+
   /* 动画延迟起始时间 */
   --animation-delay-start: 0s;
 
@@ -94,4 +98,51 @@ html.theme-switching *::after {
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* ---- v-tooltip 共用气泡（挂在 body 下，不能 scoped） ---- */
+.app-tooltip {
+  /* 高于查看器（1000）与各对话框（1100） */
+  position: fixed;
+  z-index: 2000;
+  max-width: 260px;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font-family: var(--font-kaiti);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+
+.app-tooltip.is-on {
+  animation: app-tooltip-in 0.12s ease;
+}
+
+/* 深色外观：照片查看器始终使用；全站夜间主题下所有气泡（含设置里的「?」）也用同一套近黑配色，
+   不跟随夜间面板的蓝灰色 */
+.app-tooltip.tooltip-dark,
+.dark .app-tooltip {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(18, 18, 22, 0.88);
+  color: #f2f2f2;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes app-tooltip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+html[data-motion='low'] .app-tooltip {
+  backdrop-filter: none;
+}
+
+html[data-motion='low'] .app-tooltip.is-on {
+  animation: none;
 }

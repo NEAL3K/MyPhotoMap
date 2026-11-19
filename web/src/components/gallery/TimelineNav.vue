@@ -746,6 +746,9 @@ function scrollToPos(y: number): number {
             v = toVirtual(y, r)
         }
         const t = i === 0 ? 0 : headerTop(el, marginOf(el))
+        // 并排行里的多个日期标签顶部相同：与折叠后共用标题一样并入前一段（以该行第一天为段首），
+        // 避免位置落在行内最后一天，也避免出现零长度的段
+        if (prevStart >= 0 && Math.abs(t - prevTop) < 0.5) continue
         if (prevStart < 0) {
             if (v <= t) return i
         } else if (v < t) {

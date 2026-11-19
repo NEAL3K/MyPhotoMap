@@ -45,10 +45,6 @@
                 <hr class="rule" />
                 <p v-for="(line, i) in work.params" :key="i" class="param">{{ line }}</p>
               </template>
-
-              <div v-if="work.palette.length" class="palette" aria-hidden="true">
-                <span v-for="(c, i) in work.palette" :key="i" :style="{ flex: c.weight, background: c.hex }"></span>
-              </div>
             </div>
           </Transition>
 
@@ -67,11 +63,6 @@
 
     <!-- 底部胶片进度条：点击画格跳转 -->
     <FilmReel v-if="works.length" :items="reelItems" :index="index" @select="index = $event" />
-
-    <!-- 占位：之后放“光的年轮” -->
-    <section class="ribbon">
-      <p class="ribbon-title">光的年轮 · 建设中</p>
-    </section>
   </div>
 </template>
 
@@ -143,14 +134,7 @@ function describe(photo: Photo, catNo: string) {
     if (lens) params.push(lens)
   }
 
-  let palette: { hex: string; weight: number }[] = []
-  if (photo.palette) {
-    try {
-      const arr = JSON.parse(photo.palette)
-      if (Array.isArray(arr)) palette = arr.filter((c) => c && c.hex && c.weight > 0)
-    } catch { /* 忽略损坏的调色板 */ }
-  }
-  return { photo, catNo, title, meta, params, palette }
+  return { photo, catNo, title, meta, params }
 }
 
 type Work = ReturnType<typeof describe>
@@ -321,7 +305,11 @@ onUnmounted(() => {
   --g-bar-bg-solid: rgba(243, 240, 234, 0.97);
   --g-border: rgba(26, 24, 20, 0.1);
 
-  min-height: 100vh;
+  /* 一屏放下照片区与胶片条，页面本身不滚动 */
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: var(--p-bg);
   color: var(--p-text);
   transition: background-color 0.4s ease, color 0.4s ease;
@@ -340,8 +328,8 @@ onUnmounted(() => {
 
 .hero {
   box-sizing: border-box;
-  height: calc(100vh - 96px); /* 让出底部胶片条 */
-  min-height: 560px;
+  flex: 1;
+  min-height: 0; /* 占满胶片条以外的高度 */
   padding: 80px 5vw 32px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
@@ -442,18 +430,6 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
-.palette {
-  display: flex;
-  gap: 2px;
-  height: 3px;
-  margin-top: 24px;
-  opacity: 0.75;
-}
-
-.palette span {
-  min-width: 2px;
-}
-
 .lbl-enter-active {
   transition: opacity 0.5s ease, transform 0.5s ease;
 }
@@ -550,25 +526,17 @@ onUnmounted(() => {
   color: var(--ui-error, #e5484d);
 }
 
-/* ---- 光的年轮（占位）---- */
-.ribbon {
-  box-sizing: border-box;
-  min-height: 60vh;
-  padding: 48px 5vw;
-  border-top: 1px solid var(--p-line);
-}
-
-.ribbon-title {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.18em;
-  color: var(--p-muted);
-}
-
 /* 窄屏：展签叠在照片下方 */
 @media (max-width: 900px) {
+  /* 窄屏照片与展签上下叠放，一屏放不下，恢复页面滚动 */
+  .portfolio-page {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
   .hero {
+    flex: none;
     height: auto;
     min-height: 0;
     padding: 72px 20px 32px;

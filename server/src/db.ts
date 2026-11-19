@@ -94,17 +94,33 @@ export const EDIT_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   documentId: 'TEXT',
   originalDocumentId: 'TEXT',
   preservedFileName: 'TEXT',
+  rawFileName: 'TEXT',
+  hasDxoXmp: 'INTEGER',
+}
+
+// 连拍 / 包围曝光的原始线索列（均可空，只存相机写入的原始值，不做判断），由 prepareDB 迁移补齐
+export const SEQUENCE_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  releaseMode: 'TEXT', // Sony ReleaseMode，如 Continuous / Exposure Bracketing / Normal
+  releaseMode2: 'TEXT', // Sony ReleaseMode2
+  seqNumber: 'INTEGER', // Sony SequenceNumber：一串连拍内的序号（1 起）
+  shutterCount: 'INTEGER', // 机身快门计数
+  bodySerial: 'TEXT', // 机身序列号（SerialNumber，回退 InternalSerialNumber）
+  burstUuid: 'TEXT', // Apple BurstUUID
+  bracketMode: 'TEXT', // Canon BracketMode，如 AEB / Off
+  bracketShot: 'INTEGER', // Canon BracketShotNumber
+  focusPosition: 'INTEGER', // Sony FocusPosition2：对焦位置 0–255（255 = 无穷远），用来区分对焦包围与曝光包围
+}
+
+// 由 sequenceGroups 推导出的列（可由 recomputeSequenceGroups 随时重算）
+export const SEQUENCE_DERIVED_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  seqGroupId: 'TEXT', // 连拍 / 包围组 id；不在任何组里为 NULL
+  seqKind: 'TEXT', // burst / exposure-bracket / focus-bracket
+  seqIndex: 'INTEGER', // 在组内按拍摄顺序的序号（1 起）
 }
 
 // 扫描相关列：记录照片所属的扫描根目录（规范化为正斜杠的绝对路径），旧记录为空直到下次扫描
 export const SCAN_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   scanRoot: 'TEXT',
-}
-
-// 颜色列：由缩略图提取（services/color.ts），可由 backfill-colors 随时补全
-export const COLOR_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
-  palette: 'TEXT', // JSON：[{ hex, weight }]，按占比降序
-  accentColor: 'TEXT', // 特征色 hex，如 #d9822b
 }
 
 // 由 editDetection 推导出的列（可由 recomputeEditDetection 随时重算）
@@ -205,7 +221,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...COLOR_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
@@ -254,13 +270,12 @@ export type PhotoRow = {
   documentId?: string | null
   originalDocumentId?: string | null
   preservedFileName?: string | null // Lightroom 写入的源文件名，如 DSC01624.ARW
+  rawFileName?: string | null // Camera Raw 实际处理的文件名（crs:RawFileName）
+  hasDxoXmp?: number | null // XMP 里是否有 DxO 命名空间字段（1/0）
   // 由 editDetection 推导
   isEdited?: number | null // 1 / 0
   editReasons?: string | null // JSON 数组
   originalPhotoId?: string | null
-  // 颜色（由缩略图提取）
-  palette?: string | null // JSON：[{ hex, weight }]
-  accentColor?: string | null // 特征色 hex
   portfolioPick?: number | null // 1 手动加入 / -1 手动排除 / null 自动
   placeGroupId?: number | null // 所属地点组
   placeOverride?: string | null // 单张手动地名

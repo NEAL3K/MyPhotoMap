@@ -7,10 +7,10 @@ import { PATHS, IMAGE } from '../config'
 import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } from './exif'
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
-import { extractPhotoColors } from './color'
 import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
+import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, schedulePlaceGeocoding } from './places'
 import { performance } from 'node:perf_hooks';
 
@@ -142,7 +142,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
 
     timers.exifStart = performance.now();
     // 需要处理：直接传文件路径（性能优化）
-    const { exif, metadata, editSignals } = await extractExifData(file)
+    const { exif, metadata, editSignals, sequenceSignals } = await extractExifData(file)
     timers.exifEnd = performance.now();
     const dateTaken = extractDateTaken(path.basename(file), exif || undefined, stat.mtime)
     // 按真实内容判断类型（扩展名可能是错的）
@@ -179,19 +179,6 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     const { thumbnailBuffer, thumbnailHash, thumbnailVersion } = await generateThumbnail(thumbSource)
     timers.thumbEnd = performance.now();
 
-    // 提取调色板与特征色（失败只留空，不影响扫描）
-    let palette: string | null = null
-    let accentColor: string | null = null
-    try {
-      const colors = await extractPhotoColors(thumbnailBuffer)
-      if (colors) {
-        palette = JSON.stringify(colors.palette)
-        accentColor = colors.accentColor
-      }
-    } catch (e: any) {
-      console.warn(`颜色提取失败 ${fileName}: ${e?.message || e}`)
-    }
-
     const totalTime = performance.now() - start;
     const exifTime = timers.exifEnd - timers.exifStart;
     const thumbTime = timers.thumbEnd - timers.thumbStart;
@@ -213,8 +200,6 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       // ?v= 为缩略图内容版本，重新生成后 URL 变化，浏览器长期缓存随之失效
       thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
-      palette,
-      accentColor,
       tags: JSON.stringify([]),
       exif: JSON.stringify(exif || {} satisfies NeededExif),
       latitude: exif?.GPSLatitude,
@@ -225,6 +210,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       mimeType,
       scanRoot: pickOuterRoot(existing?.scanRoot, normalizeKey(path.resolve(base))),
       ...editSignals,
+      ...sequenceSignals,
       _isExisting: !!existing,
     }
     // console.log('Photo data:', photoData)
@@ -385,8 +371,10 @@ async function runScan(
               subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
               crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
               documentId=@documentId, originalDocumentId=@originalDocumentId,
-              preservedFileName=@preservedFileName,
-              palette=@palette, accentColor=@accentColor
+              preservedFileName=@preservedFileName, rawFileName=@rawFileName, hasDxoXmp=@hasDxoXmp,
+              releaseMode=@releaseMode, releaseMode2=@releaseMode2, seqNumber=@seqNumber,
+              shutterCount=@shutterCount, bodySerial=@bodySerial, burstUuid=@burstUuid,
+              bracketMode=@bracketMode, bracketShot=@bracketShot, focusPosition=@focusPosition
               WHERE id=@id`)
             stmt.run(row)
             updated++
@@ -489,6 +477,14 @@ async function runScan(
     console.log(`[Scan] Edit detection: ${s.edited}/${s.total} edited, ${s.paired} paired`)
   } catch (e) {
     console.error('[Scan] Edit detection error:', e)
+  }
+
+  // 识别连拍 / 包围曝光（纯 DB 计算，依赖编辑判定结果来挑选重复文件）
+  try {
+    const q = recomputeSequenceGroups()
+    console.log(`[Scan] Sequence groups: ${q.groups} groups, ${q.photos} photos`)
+  } catch (e) {
+    console.error('[Scan] Sequence groups error:', e)
   }
 
   // 地点分组（纯 DB）→ 已编码的组立即写回名字 → 后台补请求新组的地理编码（不阻塞扫描）

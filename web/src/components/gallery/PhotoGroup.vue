@@ -1,18 +1,26 @@
 <template>
-    <div ref="containerRef" class="photo-group" :class="{ collapsed }" :style="groupStyle">
+    <div ref="containerRef" class="photo-group" :class="{ collapsed, packed: isPacked }" :style="[LAYOUT_CSS_VARS, groupStyle]">
+        <!-- 并排行的日期标签条：始终渲染（不随懒加载卸载），让时间轴与热力图按 id 找到的锚点一直存在；
+             列网格与下方瀑布流一致，每个标签对齐到自己那天的起始列 -->
+        <div v-if="packedDays" class="packed-labels" :style="labelsStyle">
+            <span v-for="(d, di) in packedDays" :key="d.fullDate" :id="`day-${d.fullDate}`" class="packed-label"
+                :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.cards.length}` }"
+                v-tooltip.overflow="dayTips[di]">{{ dayLabels[di] }}</span>
+        </div>
         <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
         <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
             :class="{ 'animate-in': shouldAnimate, instant: instantShow }">
+            <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry">
-                <div class="masonry-col" v-for="(col, ci) in layoutColumns" :key="ci">
-                    <a class="card" v-for="{ p, index } in col" :key="p.id" :style="{ '--card-index': index }"
+                <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
+                    <a class="card" :class="{ 'is-seq': !!seq }" v-for="{ p, index, long, seq, cardStyle, imgStyle } in cells" :key="p.id"
+                        :style="cardStyle"
                         :href="p.originalUrl" target="_blank"
-                        rel="noreferrer" :title="p.title" @click="onCardClick($event, p)"
+                        rel="noreferrer" @click="onCardClick($event, p)"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
                         <div class="card-inner" :class="{ ready: !p.thumbnailUrl || readyIds.has(p.id) }">
-                            <div class="img-container" :class="{ long: isLongPhoto(p) }"
-                                :style="{ aspectRatio: photoRatio(p) }">
+                            <div class="img-container" :class="{ long }" :style="imgStyle">
                                 <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy"
                                     decoding="async" @load="onThumbLoad($event, p.id)"
                                     @error="onThumbError($event, p.id)" />
@@ -20,8 +28,10 @@
                                 <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
                                     class="lazy-img gif-live" :class="{ ready: gifReady }"
                                     @load="gifReady = true" />
-                                <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': isLongPhoto(p) }">GIF</span>
-                                <span v-if="isLongPhoto(p)" class="long-badge">长图</span>
+                                <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': long }">GIF</span>
+                                <span v-if="long" class="long-badge">长图</span>
+                                <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
+                                <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
@@ -29,13 +39,22 @@
                                 <div class="date">{{ formatDate(p.dateTaken) }}</div>
                             </div>
                         </div>
+                        <!-- 叠放效果：组里第 2、3 张压暗后向右下斜向错开，叠在封面后面；只有两张时只叠一层 -->
+                        <template v-if="seq">
+                            <span v-if="seq.members[2]" class="stack-layer stack-2" aria-hidden="true">
+                                <img :src="seq.members[2].thumbnailUrl" alt="" loading="lazy" decoding="async" />
+                            </span>
+                            <span class="stack-layer stack-1" aria-hidden="true">
+                                <img :src="seq.members[1].thumbnailUrl" alt="" loading="lazy" decoding="async" />
+                            </span>
+                        </template>
                     </a>
                 </div>
             </div>
         </div>
         <!-- 折叠时显示占位符 -->
         <div v-else-if="collapsed" class="collapsed-placeholder">
-            已折叠 {{ photos.length }} 张照片
+            已折叠 {{ collapsedPhotoCount }} 张照片
         </div>
         <!-- 未进入视窗时的占位 -->
         <!-- 曾经挂载过、卸载后的占位：一整块实测高度，避免滚动跳动 -->
@@ -43,14 +62,14 @@
             :style="{ height: measuredHeight + 'px' }"></div>
         <div v-else class="loading-placeholder" :style="estimate ? { height: estimate.height + 'px' } : undefined">
             <!-- 有估算时按真实列布局显示骨架；照片过多时只画一整块 -->
-            <template v-if="estimate && photos.length <= 40">
+            <template v-if="estimate && photoList.length <= 40">
                 <div class="skeleton-col" v-for="(col, ci) in estimate.columns" :key="ci">
                     <div class="skeleton" v-for="(h, i) in col" :key="i" :style="{ height: h + 'px' }"></div>
                 </div>
             </template>
             <div v-else-if="estimate" class="skeleton skeleton-fill"></div>
             <template v-else>
-                <div class="skeleton skeleton-fixed" v-for="n in Math.min(photos.length, 6)" :key="n"></div>
+                <div class="skeleton skeleton-fixed" v-for="n in Math.min(photoList.length, 6)" :key="n"></div>
             </template>
         </div>
     </div>
@@ -61,10 +80,19 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { jumping } from './jumpState'
 import { noteThumbReady } from '../../composables/irisTransition'
-import { gridWidth, estimateMasonry, photoRatio, isLongPhoto, registerGroupEl, unregisterGroupEl } from './groupMetrics'
+import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
+import { SEQ_LABELS } from '../../utils/sequenceLabels'
+import { dayPlaceLabel } from '../../utils/dayPlaceLabel'
+import {
+    gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
+    registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT, LAYOUT_CSS_VARS,
+} from './groupMetrics'
 
+// 两种用法：cards = 单独成组的一天（瀑布流）；packedDays = 并排在同一行的若干小日期（每天占与卡片数相同的列数）。
+// 卡片是单张照片，或一组连拍 / 包围曝光（只显示封面）
 const props = defineProps<{
-    photos: Photo[]
+    cards?: PhotoCard[]
+    packedDays?: DayGroup[]
     collapsed: boolean
 }>()
 
@@ -125,20 +153,80 @@ const instantShow = ref(false)
 // 卸载前实测的网格高度，卸载期间作为占位高度；输入变化后失效，回退到估算值
 const measuredHeight = ref<number | null>(null)
 
-// 按瀑布流布局算法估算高度，作为占位高度与挂载后的 min-height，避免布局抖动
-const estimate = computed(() => estimateMasonry(props.photos, gridWidth.value))
-// 每列的卡片：p 为照片，index 为其在 photos 中的原始下标（用于入场动画错峰）
-const layoutColumns = computed(() =>
-    estimate.value?.items.map(col => col.map(i => ({ p: props.photos[i], index: i }))) ?? []
+const isPacked = computed(() => !!props.packedDays)
+// 本组全部卡片（并排行为各天卡片按显示顺序拼接）
+const cardList = computed<PhotoCard[]>(() =>
+    props.packedDays ? props.packedDays.flatMap(d => d.cards) : (props.cards ?? [])
 )
+// 卡片的封面照片：布局估算与渲染都按它的宽高比
+const photoList = computed<Photo[]>(() => cardList.value.map(c => c.photo))
+// 折叠占位上显示的照片张数：一组连拍 / 包围按成员数计
+const collapsedPhotoCount = computed(() =>
+    cardList.value.reduce((n, c) => n + (c.seq ? c.seq.members.length : 1), 0)
+)
+
+// 估算瀑布流高度，作为占位高度与挂载后的 min-height，避免布局抖动
+const estimate = computed(() =>
+    props.packedDays
+        ? estimatePackedRow(props.packedDays, gridWidth.value)
+        : estimateMasonry(cardList.value, gridWidth.value)
+)
+
+// 并排行：各天的起始列（0 起），以及日期标签条的列网格（与瀑布流的列数、列宽、间距一致）
+const dayStarts = computed<number[]>(() => {
+    const starts: number[] = []
+    let col = 0
+    for (const d of props.packedDays ?? []) {
+        starts.push(col)
+        col += d.cards.length
+    }
+    return starts
+})
+// 各天的标签文字：日期后附地点（如「7日 · 卡尔顿」）；有地点时悬浮显示完整标签，无地点则无提示。
+// 按并排行缓存，只依赖这几天照片的地名与城市，地名被修改时自动更新
+const dayPlaces = computed<string[]>(() => (props.packedDays ?? []).map(d => dayPlaceLabel(d.photos)))
+const dayLabels = computed<string[]>(() =>
+    (props.packedDays ?? []).map((d, i) => (dayPlaces.value[i] ? `${d.date}日 · ${dayPlaces.value[i]}` : `${d.date}日`))
+)
+const dayTips = computed<string[]>(() => dayLabels.value.map((l, i) => (dayPlaces.value[i] ? l : '')))
+const labelsStyle = computed(() => {
+    const n = estimate.value?.columnCount
+    return n ? { gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` } : undefined
+})
+
+// 渲染用的列结构：每列为其中的卡片。
+// index 为照片在 photos 中的原始下标（用于入场动画错峰）；long 表示被裁剪的长图
+interface Cell {
+    p: Photo
+    index: number
+    long: boolean
+    seq: PhotoCard['seq']
+    cardStyle: Record<string, string | number>
+    imgStyle: Record<string, string | number>
+}
+const columns = computed<Cell[][]>(() => {
+    const m = estimate.value
+    if (!m) return []
+    return m.items.map(col =>
+        col.map(i => {
+            const p = photoList.value[i]
+            return {
+                p, index: i, long: isLongPhoto(p), seq: cardList.value[i].seq,
+                cardStyle: { '--card-index': i },
+                imgStyle: { aspectRatio: photoRatio(p) },
+            }
+        })
+    )
+})
 const groupStyle = computed(() => {
     if (props.collapsed) return undefined
     const h = measuredHeight.value ?? estimate.value?.height
-    return h ? { minHeight: h + 'px' } : undefined
+    // 并排行的总高度还要加上日期标签条（measuredHeight 与估算高度都只含下方网格）
+    return h ? { minHeight: h + (isPacked.value ? PACKED_LABEL_HEIGHT : 0) + 'px' } : undefined
 })
 
 // 照片、宽度或折叠状态变化后，旧的实测高度不再可信
-watch([() => props.photos, gridWidth, () => props.collapsed], () => {
+watch([photoList, gridWidth, () => props.collapsed], () => {
     measuredHeight.value = null
 })
 // 折叠时 DOM 已被移除，同步清理 GIF 悬浮状态与淡入状态；并允许展开后重新按可见性挂载
@@ -253,12 +341,42 @@ function formatDate(d?: string) {
 }
 
 .photo-grid {
-    padding: 8px 0;
+    /* 间距与上下边距都来自 groupMetrics（根节点上的 CSS 变量），底部留出最后一行连拍卡片的叠层 */
+    padding: var(--grid-pad-top) 0 var(--grid-pad-bottom);
+}
+
+/* 并排行顶部的日期标签条：高度须与 groupMetrics 的 PACKED_LABEL_HEIGHT 一致 */
+.packed-labels {
+    display: grid;
+    column-gap: var(--grid-gap);
+    align-items: center;
+    box-sizing: border-box;
+    height: 34px;
+    padding-top: 2px;
+}
+
+/* 样式与 DateGroupHeader 的日级标签一致，但没有折叠箭头与数量，不可点击 */
+.packed-label {
+    min-width: 0;
+    padding-left: 4px;
+    /* 避免时间轴/热力图跳转时把标签藏到固定顶栏下面 */
+    scroll-margin-top: 88px;
+    font-family: var(--font-kaiti);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 22px;
+    color: var(--g-text-muted, #888);
+    white-space: nowrap;
+    /* 地点过长时在自己所占的列范围内单行省略，不侵入相邻日期 */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    user-select: none;
+    transition: color 0.4s;
 }
 
 .masonry {
     display: flex;
-    gap: 12px;
+    gap: var(--grid-gap);
 }
 
 .masonry-col {
@@ -266,13 +384,14 @@ function formatDate(d?: string) {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--grid-gap);
 }
 
 .collapsed-placeholder {
     padding: 14px;
     text-align: center;
     color: var(--g-text-muted, #888);
+    font-family: var(--font-kaiti);
     font-size: 13px;
     background: var(--g-surface, rgba(128, 128, 128, 0.1));
     border: 1px dashed var(--g-border, rgba(128, 128, 128, 0.3));
@@ -284,8 +403,8 @@ function formatDate(d?: string) {
 .loading-placeholder {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
-    padding: 8px 0;
+    gap: var(--grid-gap);
+    padding: var(--grid-pad-top) 0 var(--grid-pad-bottom);
     box-sizing: border-box;
 }
 
@@ -295,7 +414,7 @@ function formatDate(d?: string) {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--grid-gap);
 }
 
 .skeleton-fill {
@@ -418,6 +537,94 @@ function formatDate(d?: string) {
     pointer-events: none;
 }
 
+/* 连拍 / 包围曝光角标：样式同「长图」，放在左上角避免与右上角的长图角标重叠 */
+/* 全局 body 是系统字体，角标须显式用楷体，与画廊其他文字一致 */
+.seq-badge {
+    right: auto;
+    left: 8px;
+    font-family: var(--font-kaiti);
+}
+
+/* 叠放卡片：封面与单张一样大，后面两层是组里的第 2、3 张，逐层压暗并向右下斜向错开，画在卡片间距里（不占布局）；
+   错开量来自 groupMetrics 的 STACK_STEP（静止时每层错开）与 STACK_SPREAD（悬浮时向左上、右下各伸出），
+   经根节点的 CSS 变量 --stack-step、--stack-spread 传入，在那里调整。
+   isolation 让 .card 自成层叠上下文，负 z-index 不会漏到卡片之外 */
+.card.is-seq {
+    position: relative;
+    isolation: isolate;
+}
+
+.stack-layer {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--g-surface, #eee);
+    box-shadow: var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.45s ease;
+}
+
+.stack-layer img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top;
+}
+
+.stack-1 {
+    transform: translate(var(--stack-step), var(--stack-step));
+    filter: brightness(0.62) saturate(0.8);
+}
+
+.stack-2 {
+    transform: translate(calc(var(--stack-step) * 2), calc(var(--stack-step) * 2));
+    filter: brightness(0.42) saturate(0.6);
+}
+
+/* 封面就绪后叠层才淡入，与卡面同步 */
+.card-inner.ready ~ .stack-layer {
+    opacity: 1;
+}
+
+/* 悬浮：不像单张那样放大图片，而是整叠沿对角线展开并回到卡片格子的正中——静止时封面与其他卡片对齐、叠层只向右下伸出；
+   悬浮后中间一层落在格子中心，封面向左上、最后一层向右下各伸出 --stack-spread，层间距随之拉大，停下时两侧对称 */
+.card.is-seq .card-inner {
+    transition: box-shadow 0.3s ease, background-color 0.4s, opacity 0.2s ease,
+        transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.card.is-seq:hover .card-inner {
+    transform: translate(calc(var(--stack-spread) * -1), calc(var(--stack-spread) * -1));
+}
+
+.card.is-seq:hover .lazy-img {
+    transform: none;
+}
+
+.card.is-seq:hover .stack-1 {
+    transform: none;
+    filter: brightness(0.72) saturate(0.85);
+}
+
+.card.is-seq:hover .stack-2 {
+    transform: translate(var(--stack-spread), var(--stack-spread));
+    filter: brightness(0.5) saturate(0.65);
+}
+
+/* 只有两张的组：层间距与三张组悬浮时相同（--stack-spread），只是少一层，所以整叠只伸出一半；
+   封面与后层的中点落在格子中心，各向左上、右下伸出 --stack-spread / 2 */
+.card.is-seq:not(:has(.stack-2)):hover .card-inner {
+    transform: translate(calc(var(--stack-spread) / -2), calc(var(--stack-spread) / -2));
+}
+
+.card.is-seq:not(:has(.stack-2)):hover .stack-1 {
+    transform: translate(calc(var(--stack-spread) / 2), calc(var(--stack-spread) / 2));
+}
+
 /* GIF 原图叠在静态缩略图上，加载完成且悬浮时才显示 */
 .gif-live {
     opacity: 0;
@@ -464,7 +671,9 @@ function formatDate(d?: string) {
     text-overflow: ellipsis;
 }
 
+/* 与上方标题同为楷体，避免数字回落到系统默认字体 */
 .date {
+    font-family: var(--font-kaiti);
     opacity: 0.8;
     font-size: 12px;
 }
@@ -489,6 +698,24 @@ function formatDate(d?: string) {
 
 :global(html[data-motion='low'] .photo-group .overlay) {
     transform: none;
+}
+
+:global(html[data-motion='low'] .photo-group .card.is-seq .card-inner),
+:global(html[data-motion='low'] .photo-group .stack-layer) {
+    transition: opacity 0.2s ease, box-shadow 0.3s ease, background-color 0.4s;
+}
+
+/* 低动效：叠层保持静止的错开位置，悬浮时不拉开、不抬起 */
+:global(html[data-motion='low'] .photo-group .card.is-seq:hover .card-inner) {
+    transform: none;
+}
+
+:global(html[data-motion='low'] .photo-group .card.is-seq:hover .stack-1) {
+    transform: translate(var(--stack-step), var(--stack-step));
+}
+
+:global(html[data-motion='low'] .photo-group .card.is-seq:hover .stack-2) {
+    transform: translate(calc(var(--stack-step) * 2), calc(var(--stack-step) * 2));
 }
 
 @keyframes card-fade-in {

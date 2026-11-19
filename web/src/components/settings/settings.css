@@ -76,9 +76,44 @@ html.dark .settings-dialog {
   padding: 2px;
   border-radius: var(--sd-r-ctl);
   background: var(--ui-bg-accented);
+  /* 滑块以它为定位基准 */
+  position: relative;
+}
+
+/* 选中滑块（SegmentedControl 内的独立元素）：位置与宽度由脚本量出，切换时滑动过去 */
+.settings-dialog .seg-thumb {
+  position: absolute;
+  left: 0;
+  z-index: 0;
+  border-radius: 6px;
+  background: var(--ui-bg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.settings-dialog .seg-thumb.is-on {
+  opacity: 1;
+}
+
+.settings-dialog .seg-thumb.is-on.is-disabled {
+  opacity: 0.4;
+}
+
+/* 只有用户操作引起的切换才带过渡；首次落位、尺寸变化时瞬间到位 */
+.settings-dialog .seg-thumb.is-anim {
+  transition: transform 0.22s cubic-bezier(0.3, 0.7, 0.4, 1), width 0.22s cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+
+/* 夜间：滑块比底槽亮一档、像浮起来，与列表选中项（比底色亮）同一方向 */
+html.dark .settings-dialog .seg-thumb {
+  background: #3e3e43;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
 .settings-dialog .seg-btn {
+  position: relative;
+  z-index: 1;
   box-sizing: border-box;
   height: 26px;
   min-width: 44px;
@@ -94,7 +129,7 @@ html.dark .settings-dialog {
   font-size: var(--sd-fs-name);
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: color 0.2s ease;
 }
 
 .settings-dialog .seg-btn:hover {
@@ -107,9 +142,7 @@ html.dark .settings-dialog {
 }
 
 .settings-dialog .seg-btn.active {
-  background: var(--ui-bg);
   color: var(--ui-text-highlighted);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 .settings-dialog .btn-group {
@@ -207,6 +240,7 @@ html.dark .settings-dialog {
 }
 
 html[data-motion='low'] .settings-dialog .seg-btn,
+html[data-motion='low'] .settings-dialog .seg-thumb,
 html[data-motion='low'] .settings-dialog .act-btn {
   transition: none;
 }

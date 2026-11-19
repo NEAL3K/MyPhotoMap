@@ -194,7 +194,6 @@ export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<str
 
   // 原片候选：没有强信号的照片
   const candidates = parsed.filter((p) => p.strong.length === 0)
-  const byStem = new Map<string, Parsed[]>()
   const byTime = new Map<string, Parsed[]>()
   const byDocId = new Map<string, Parsed[]>()
   const push = (m: Map<string, Parsed[]>, k: string | null | undefined, p: Parsed) => {
@@ -204,7 +203,6 @@ export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<str
     m.set(k, a)
   }
   for (const c of candidates) {
-    push(byStem, stem(baseName(c.row.storageKey)), c)
     if (c.row.dateTaken && c.row.subSecTimeOriginal && c.model) {
       push(byTime, `${c.row.dateTaken}|${c.row.subSecTimeOriginal}|${c.model}`, c)
     }
@@ -219,11 +217,8 @@ export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<str
   }
 
   const findOriginal = (p: Parsed): Parsed | null => {
+    // 不按导出前文件名配对：相机文件编号满一万会循环，不同时期的同名照片会被错配
     const r = p.row
-    if (r.preservedFileName) {
-      const hit = pick(byStem.get(stem(r.preservedFileName)), p)
-      if (hit) return hit
-    }
     if (r.dateTaken && r.subSecTimeOriginal && p.model) {
       const hit = pick(byTime.get(`${r.dateTaken}|${r.subSecTimeOriginal}|${p.model}`), p)
       if (hit) return hit

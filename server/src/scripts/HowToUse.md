@@ -19,6 +19,33 @@ cd server
 npm run backfill-edit-signals
 ```
 
+## 补全“连拍 / 包围曝光”线索并重新分组
+
+为已扫描的照片重新读取连拍模式、序号、快门计数、机身序列号、Apple 连拍标识、Canon 包围信息等原始线索列，然后重新计算连拍 / 包围曝光分组（见 `docs/photo-sequences.md`）。可重复运行（每次覆盖）；新扫描的照片会自动填充线索，每次扫描结束后也会自动重新分组：
+
+```
+cd server
+npm run backfill-sequence-signals
+```
+
+## 补全“拍摄参数”（曝光补偿 / 曝光模式 / 测光 / 白平衡 / 闪光灯 / 对焦距离 / 防抖 / 相机风格）
+
+为已扫描的照片重新读取这些拍摄参数，合并写入 exif JSON（只补这几个字段，不动其他字段；读不到任何拍摄参数的照片保持不变），在查看器右侧「拍摄参数」里显示。可重复运行（每次覆盖这几个字段）；新扫描的照片会自动填充。图库所在磁盘未连接时，该盘的照片会被跳过并提示“文件不存在”：
+
+```
+cd server
+npm run backfill-shooting-info
+```
+
+## 重新计算连拍 / 包围曝光分组
+
+纯数据库计算（不读文件），根据已有的线索列重算分组；每次扫描结束与移除图库后也会自动执行：
+
+```
+cd server
+npm run recompute-sequence-groups
+```
+
 ## 重新判定“修过的作品”（isEdited / editReasons / originalPhotoId）
 
 纯数据库计算（不读文件），根据已有的编辑线索列和“成片文件夹”设置重算；每次扫描结束与修改成片文件夹设置时也会自动执行：
@@ -26,15 +53,6 @@ npm run backfill-edit-signals
 ```
 cd server
 npm run recompute-edit-detection
-```
-
-## 补全照片颜色（palette / accentColor）
-
-从已有缩略图文件提取调色板和特征色（不解码原图），供按天的颜色汇总使用；可重复运行（每次覆盖），新扫描的照片会自动填充：
-
-```
-cd server
-npm run backfill-colors
 ```
 
 ## 地点命名（place_groups / locationName）

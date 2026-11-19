@@ -28,6 +28,21 @@ export interface PhotoExif {
   FocalLength?: number | string
   // 对焦点，归一化 0..1，左上角为原点，已按显示方向（含 EXIF 旋转）换算
   FocusPoint?: { x: number; y: number }
+  // 拍摄参数：文字类为 exiftool 英文原文（界面翻译见 utils/shootingInfo）
+  // 曝光补偿 EV
+  ExposureCompensation?: number
+  ExposureProgram?: string
+  MeteringMode?: string
+  Flash?: string
+  WhiteBalance?: string
+  // 色温（开尔文）
+  ColorTemperature?: number
+  // 对焦距离（米），'inf' 为无穷远
+  FocusDistance?: number | 'inf'
+  // 防抖是否开启
+  Stabilization?: boolean
+  // 相机风格名：Sony Creative Look / Canon Picture Style / Nikon Picture Control / Fuji 胶片模拟
+  CreativeStyle?: string
 }
 
 export interface Photo {
@@ -41,6 +56,8 @@ export interface Photo {
   thumbnailUrl?: string
   // 原始文件的绝对路径（以 / 分隔）
   storageKey?: string
+  // 所属图库的扫描根目录（以 / 分隔的绝对路径）；旧记录可能为空
+  scanRoot?: string | null
   // 原始文件大小（字节）
   fileSize?: number
   // 按真实内容识别的 MIME 类型
@@ -56,15 +73,32 @@ export interface Photo {
   isEdited?: number | null
   // 识别命中的原因码（JSON 数组字符串）
   editReasons?: string | null
+  // 修图软件线索（EXIF Software / XMP CreatorTool）、文件修改时间（ISO）、导出前的源文件名
+  software?: string | null
+  creatorTool?: string | null
+  modifyDate?: string | null
+  preservedFileName?: string | null
+  // Camera Raw 实际处理的文件名；XMP 里是否有 DxO 命名空间字段（1/0）
+  rawFileName?: string | null
+  hasDxoXmp?: number | null
+  // 成片配对到的原片 id；反向：指向这张原片的成片 id（服务端批量计算）
+  originalPhotoId?: string | null
+  editedPhotoIds?: string[]
   // 作品集手动挑选：1 手动加入 / -1 手动排除 / null 自动
   portfolioPick?: number | null
-  accentColor?: string | null
-  // JSON 字符串：[{ hex, weight }]
-  palette?: string | null
   // 所属地点组（无 GPS 为空）与单张手动地名（空 = 跟随组）
   placeGroupId?: number | null
   placeOverride?: string | null
+  // 连拍 / 包围曝光：所属组 id（不在任何组里为空）、类型、在组内按拍摄顺序的序号（1 起）
+  seqGroupId?: string | null
+  seqKind?: SequenceKind | null
+  seqIndex?: number | null
+  // 机身快门计数（相机写入，不是所有机型都有）
+  shutterCount?: number | null
 }
+
+// 连拍（burst）/ 曝光包围 / 对焦包围
+export type SequenceKind = 'burst' | 'exposure-bracket' | 'focus-bracket'
 
 // 地点候选（与服务端 PlaceCandidate 一致）
 export interface PlaceCandidate {
@@ -116,6 +150,26 @@ export interface PlaceGroup {
   photos?: PlaceGroupPhoto[]
 }
 
+// 地点组列表项（「地点」对话框左栏）：不含候选和照片全量
+export interface PlaceGroupSummary {
+  id: number
+  overrideName: string | null
+  autoName: string | null
+  city: string | null
+  country: string | null
+  district: string | null
+  startTime: string | null
+  endTime: string | null
+  photoCount: number
+  // 组内有单张手动地名的照片数
+  overrideCount: number
+  coverThumbnailUrl: string | null
+  // 组内排序第一的照片（保存接口用它定位组）
+  firstPhotoId: string
+  // 还没完成地理编码，或最近一次请求出错
+  incomplete: boolean
+}
+
 export const usePhotosStore = defineStore('photos', {
   state: () => ({
     items: [] as Photo[],
@@ -141,6 +195,14 @@ export const usePhotosStore = defineStore('photos', {
       const data = await res.json()
       const photo = this.items.find((p) => p.id === id)
       if (photo) photo.portfolioPick = data.portfolioPick
+    },
+    /**
+     * 读取全部地点组的轻量信息（不含候选和照片）
+     */
+    async fetchPlaceGroups(): Promise<PlaceGroupSummary[]> {
+      const res = await fetch('/api/places/groups')
+      if (!res.ok) throw new Error(await res.text())
+      return await res.json()
     },
     /**
      * 读取地点组（含全部候选）

@@ -232,7 +232,8 @@ export async function geocodeGroup(id: number): Promise<{ ok: boolean; error?: s
   }
 }
 
-// 串行处理 geocodedAt IS NULL 的组（force 时全部；ids 指定时只处理这些组）。额度用完即停止
+// 串行处理“待请求”的组：geocodedAt 为空，或上次请求出错（geocodeError 非空，含已命名组重新获取失败）。
+// force 时全部；ids 指定时只处理这些组。额度用完即停止
 export async function geocodePendingGroups(
   opts: {
     force?: boolean
@@ -242,7 +243,7 @@ export async function geocodePendingGroups(
 ): Promise<{ done: number; failed: number; quotaExceeded: boolean }> {
   const db = getDB()
   let groups = db
-    .prepare(`SELECT id, lat, lng FROM place_groups ${opts.force || opts.ids ? '' : 'WHERE geocodedAt IS NULL'} ORDER BY id`)
+    .prepare(`SELECT id, lat, lng FROM place_groups ${opts.force || opts.ids ? '' : 'WHERE geocodedAt IS NULL OR geocodeError IS NOT NULL'} ORDER BY id`)
     .all() as { id: number; lat: number; lng: number }[]
   if (opts.ids) {
     const want = new Set(opts.ids)
@@ -304,7 +305,7 @@ export function schedulePlaceGeocoding() {
     try {
       do {
         rerun = false
-        const pending = (getDB().prepare('SELECT COUNT(*) AS n FROM place_groups WHERE geocodedAt IS NULL').get() as { n: number }).n
+        const pending = (getDB().prepare('SELECT COUNT(*) AS n FROM place_groups WHERE geocodedAt IS NULL OR geocodeError IS NOT NULL').get() as { n: number }).n
         if (!pending) break
         console.log(`[Places] 开始地理编码 ${pending} 个地点组`)
         const r = await geocodePendingGroups()
@@ -350,6 +351,59 @@ export function getPlaceGroup(id: number) {
     candidates: parseCandidates(g.candidates),
     photos,
   }
+}
+
+// 列出全部地点组的轻量信息（供「地点」对话框左栏）：不含候选和照片全量。
+// 两个子查询各扫一遍 photos：聚合张数 / 单张手动数，以及每组排序第一的照片（与 getPlaceGroup 的排序一致）作封面
+export function listPlaceGroups() {
+  const rows = getDB()
+    .prepare(
+      `SELECT g.id, g.overrideName, g.autoName, g.city, g.country, g.district, g.startTime, g.endTime,
+              g.geocodedAt, g.geocodeError,
+              a.photoCount, a.overrideCount,
+              f.id AS firstPhotoId, f.thumbnailUrl AS coverThumbnailUrl
+         FROM place_groups g
+         JOIN (SELECT placeGroupId,
+                      COUNT(*) AS photoCount,
+                      SUM(CASE WHEN placeOverride IS NOT NULL AND placeOverride <> '' THEN 1 ELSE 0 END) AS overrideCount
+                 FROM photos WHERE placeGroupId IS NOT NULL GROUP BY placeGroupId) a ON a.placeGroupId = g.id
+         JOIN (SELECT placeGroupId, id, thumbnailUrl,
+                      ROW_NUMBER() OVER (PARTITION BY placeGroupId ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC) AS rn
+                 FROM photos WHERE placeGroupId IS NOT NULL) f ON f.placeGroupId = g.id AND f.rn = 1
+        ORDER BY g.startTime IS NULL, g.startTime DESC, g.id DESC`,
+    )
+    .all() as {
+    id: number
+    overrideName: string | null
+    autoName: string | null
+    city: string | null
+    country: string | null
+    district: string | null
+    startTime: string | null
+    endTime: string | null
+    geocodedAt: string | null
+    geocodeError: string | null
+    photoCount: number
+    overrideCount: number
+    firstPhotoId: string
+    coverThumbnailUrl: string | null
+  }[]
+  return rows.map((r) => ({
+    id: r.id,
+    overrideName: r.overrideName,
+    autoName: r.autoName,
+    city: r.city,
+    country: r.country,
+    district: r.district,
+    startTime: r.startTime,
+    endTime: r.endTime,
+    photoCount: r.photoCount,
+    overrideCount: r.overrideCount,
+    coverThumbnailUrl: r.coverThumbnailUrl,
+    firstPhotoId: r.firstPhotoId,
+    // 还没完成地理编码，或最近一次请求出错
+    incomplete: !r.geocodedAt || !!r.geocodeError,
+  }))
 }
 
 // 按需获取远处知名景点（3 km）：结果追加进 candidates 并记 farFetchedAt，不参与自动挑选。已获取过则直接返回

@@ -11,6 +11,7 @@ import { resetRouter } from './routes/reset'
 import { configRouter } from './routes/config'
 import { placesRouter } from './routes/places'
 import { librariesRouter } from './routes/libraries'
+import { fsRouter } from './routes/fs'
 import { initWebSocketServer } from './services/websocket'
 
 prepareDB()
@@ -25,6 +26,7 @@ app.use('/api/reset', resetRouter)
 app.use('/api/config', configRouter)
 app.use('/api/places', placesRouter)
 app.use('/api/libraries', librariesRouter)
+app.use('/api/fs', fsRouter)
 
 // Image routes
 app.use('/', imagesRouter)

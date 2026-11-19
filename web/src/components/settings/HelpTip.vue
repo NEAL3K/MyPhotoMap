@@ -2,7 +2,7 @@
   <button ref="btnRef" type="button" class="help-tip-btn" aria-label="说明" :aria-describedby="visible ? id : undefined"
     @mouseenter="onEnter" @mouseleave="hide" @focus="show" @blur="hide" @click.prevent="toggle">?</button>
   <Teleport to="body">
-    <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble" role="tooltip" :style="styles">
+    <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" role="tooltip" :style="styles">
       <p v-for="(line, i) in lines" :key="i">{{ line }}</p>
     </div>
   </Teleport>
@@ -105,41 +105,13 @@ onBeforeUnmount(() => {
   outline: none;
 }
 
-.help-tip-bubble {
-  /* 气泡 Teleport 到 body，不在对话框内，字体要单独指定 */
-  font-family: var(--font-kaiti);
-  position: fixed;
-  z-index: 1100;
-  max-width: 260px;
-  padding: 8px 10px;
-  border: 1px solid var(--ui-border);
-  border-radius: 8px;
-  background: var(--ui-bg);
-  color: var(--ui-text);
-  font-size: 12px;
-  line-height: 1.5;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
-  backdrop-filter: blur(10px);
-  pointer-events: none;
-  animation: help-tip-in 0.12s ease;
-}
-
+/* 气泡外观（颜色、边框、字体、阴影、层级）由全局的 .app-tooltip 提供，与 v-tooltip 共用 */
 .help-tip-bubble p {
   margin: 0;
 }
 
 .help-tip-bubble p + p {
   margin-top: 3px;
-}
-
-@keyframes help-tip-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-html[data-motion='low'] .help-tip-bubble {
-  animation: none;
-  backdrop-filter: none;
 }
 
 html[data-motion='low'] .help-tip-btn {
