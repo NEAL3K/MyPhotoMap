@@ -147,11 +147,6 @@
                         </template>
                     </section>
 
-                    <section v-if="gps" class="info-group">
-                        <h3 class="group-title">拍摄位置</h3>
-                        <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl" />
-                    </section>
-
                     <section v-if="shootingRows.length" class="info-group">
                         <h3 class="group-title">拍摄参数</h3>
                         <template v-for="row in shootingRows" :key="row.label">
@@ -160,6 +155,11 @@
                                 <span class="info-value">{{ row.value }}</span>
                             </div>
                         </template>
+                    </section>
+
+                    <section v-if="gps" class="info-group">
+                        <h3 class="group-title">拍摄位置</h3>
+                        <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl" />
                     </section>
 
                     <!-- 后期：成片显示修图信息与原片入口；有成片指向的原片显示「未修图」与成片入口 -->
