@@ -21,43 +21,20 @@
       </div>
 
       <template v-else>
-        <!-- 照片：缩略图立即显示并垫底，原图加载完成后淡入覆盖；照片区本身与展签位置固定 -->
-        <div class="photo-box" title="下一幅（→）" @click="go(1)">
-          <div class="frame">
-            <img v-if="work.photo.thumbnailUrl" class="img thumb-img" :src="work.photo.thumbnailUrl" alt=""
-              decoding="async" draggable="false" @load="firstPaint = true" />
-            <img v-if="work.photo.originalUrl && !originalFailed" :key="work.photo.id" class="img original-img"
-              :class="{ loaded: originalLoaded }" :src="work.photo.originalUrl" :alt="work.title"
-              decoding="async" draggable="false" @load="onOriginalLoad" @error="originalFailed = true" />
-          </div>
-        </div>
-
-        <!-- 展签 -->
-        <aside class="label">
-          <!-- 只做淡入：旧展签立即移除，新展签马上开始，尽量赶在原图显示前播完 -->
-          <Transition name="lbl">
-            <div v-if="work" :key="work.photo.id" class="label-text">
-              <p class="catno">{{ work.catNo }}</p>
-              <h2 class="work-title">{{ work.title }}</h2>
-              <p v-if="work.meta" class="work-meta">{{ work.meta }}</p>
-
-              <template v-if="work.params.length">
-                <hr class="rule" />
-                <p v-for="(line, i) in work.params" :key="i" class="param">{{ line }}</p>
-              </template>
+        <!-- 大图与展签 -->
+        <WorkStage :works="works" :index="index" @next="go(1)" @paint="firstPaint = true">
+          <template #foot>
+            <div class="label-foot">
+              <div class="nav-row">
+                <span class="counter">{{ pad(index + 1, 2) }} / {{ pad(works.length, 2) }}</span>
+                <button class="text-btn" :disabled="works.length < 2" @click="go(-1)">← 上一幅</button>
+                <button class="text-btn" :disabled="works.length < 2" @click="go(1)">下一幅 →</button>
+              </div>
+              <button class="text-btn quiet" @click="removeCurrent">移出作品集</button>
+              <p class="readout">{{ readout }}</p>
             </div>
-          </Transition>
-
-          <div class="label-foot">
-            <div class="nav-row">
-              <span class="counter">{{ pad(index + 1, 2) }} / {{ pad(works.length, 2) }}</span>
-              <button class="text-btn" :disabled="works.length < 2" @click="go(-1)">← 上一幅</button>
-              <button class="text-btn" :disabled="works.length < 2" @click="go(1)">下一幅 →</button>
-            </div>
-            <button class="text-btn quiet" @click="removeCurrent">移出作品集</button>
-            <p class="readout">{{ readout }}</p>
-          </div>
-        </aside>
+          </template>
+        </WorkStage>
       </template>
     </main>
 
@@ -70,10 +47,12 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PageTopBar from '../components/PageTopBar.vue'
 import FilmReel from '../components/portfolio/FilmReel.vue'
+import WorkStage from '../components/portfolio/WorkStage.vue'
 import { useColorMode } from '../composables/colorMode'
 import { useMotion } from '../composables/motion'
-import { usePhotosStore, type Photo } from '../stores/photos'
+import { usePhotosStore } from '../stores/photos'
 import { inPortfolio } from '../utils/portfolio'
+import { describe, pad, type Work } from '../utils/workLabel'
 
 const { value: currentMode } = useColorMode()
 const { isLow } = useMotion()
@@ -87,57 +66,6 @@ const daysLoading = ref(false)
 
 const loading = computed(() => store.loading || daysLoading.value)
 const error = computed(() => store.error || daysError.value)
-
-const pad = (n: number, len: number) => String(n).padStart(len, '0')
-
-// 有拍摄时区（如 "+08:00"）时按照片当地时间取日期，否则按本机时区
-function formatDate(d?: string, offset?: string) {
-  if (!d) return ''
-  const date = new Date(d)
-  if (isNaN(date.getTime())) return ''
-  const m = offset?.match(/^([+-])(\d{2}):?(\d{2})$/)
-  if (m) {
-    const minutes = (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
-    const t = new Date(date.getTime() + minutes * 60_000)
-    return `${t.getUTCFullYear()}.${pad(t.getUTCMonth() + 1, 2)}.${pad(t.getUTCDate(), 2)}`
-  }
-  return `${date.getFullYear()}.${pad(date.getMonth() + 1, 2)}.${pad(date.getDate(), 2)}`
-}
-
-function formatShutter(v?: number | string) {
-  if (v == null || v === '') return ''
-  if (typeof v === 'string') return `${v}s`
-  return v >= 1 ? `${v}s` : `1/${Math.round(1 / v)}s`
-}
-
-// 把一张照片整理成展签所需的文字
-function describe(photo: Photo, catNo: string) {
-  const exif = photo.exif
-  const title = photo.locationName || photo.city || '无题'
-  const place = photo.city && photo.city !== title ? photo.city : null
-  const date = formatDate(photo.dateTaken, exif?.OffsetTimeOriginal || exif?.OffsetTime)
-  const meta = [place, date].filter(Boolean).join(' · ')
-
-  // 拍摄参数：缺失的字段直接跳过
-  const params: string[] = []
-  if (exif) {
-    const focal = parseFloat(String(exif.FocalLength ?? ''))
-    const line1 = [
-      Number.isFinite(focal) ? `${Math.round(focal)}mm` : '',
-      exif.FNumber ? `f/${exif.FNumber}` : '',
-      formatShutter(exif.ExposureTime),
-      exif.ISO ? `ISO ${exif.ISO}` : '',
-    ].filter(Boolean).join(' · ')
-    if (line1) params.push(line1)
-    if (exif.Model) params.push(exif.Model)
-    const lens = exif.LensModel || exif.LensMake
-    if (lens) params.push(lens)
-  }
-
-  return { photo, catNo, title, meta, params }
-}
-
-type Work = ReturnType<typeof describe>
 
 // ---- 作品列表 ----
 // 目录编号 = 按拍摄时间升序的位置（缺日期的排最前），新作品追加在末尾，已有编号保持稳定；展示顺序为倒序（最新在前）
@@ -170,30 +98,8 @@ const reelItems = computed(() => works.value.map((w) => ({
 
 const work = computed<Work | null>(() => works.value[index.value] ?? null)
 
-// ---- 原图加载状态 ----
-// 缩略图即时显示，原图（按作品 id 重建元素）加载后淡入，每次切换都重放一次“显影”
-const originalLoaded = ref(false)
-const originalFailed = ref(false)
-const firstPaint = ref(false) // 首幅画面（缩略图或原图）已出现，用于入场淡入
-
-// 原图为数千万像素：img 用 decoding="async"，并等 decode() 完成再标记已加载，
-// 大图解码不占用出帧路径，展签切换等其他动画不会被卡住
-function onOriginalLoad(e: Event) {
-  const img = e.target as HTMLImageElement
-  const id = work.value?.photo.id
-  const done = () => {
-    if (work.value?.photo.id !== id) return // 解码期间已切走，忽略
-    originalLoaded.value = true
-    firstPaint.value = true
-  }
-  if (img.decode) img.decode().then(done, done)
-  else done()
-}
-
-watch(() => work.value?.photo.id, () => {
-  originalLoaded.value = false
-  originalFailed.value = false
-})
+// 首幅画面（缩略图或原图）已出现，用于入场淡入
+const firstPaint = ref(false)
 
 // 列表变化（加载完成、移出）后把位置收回有效范围
 watch(works, (list) => {
@@ -220,23 +126,6 @@ async function removeCurrent() {
     console.error('移出作品集失败', e)
   }
 }
-
-// 预加载前后两幅的大图：等当前原图加载并解码完（或失败、无原图）再开始，避免远跳时抢带宽
-const preloaded = new Set<string>()
-function preload(w?: Work) {
-  const url = w?.photo.originalUrl
-  if (!url || preloaded.has(url)) return
-  preloaded.add(url)
-  new Image().src = url
-}
-watch([works, index, originalLoaded, originalFailed], () => {
-  const n = works.value.length
-  if (!n) return
-  const cur = works.value[index.value]
-  if (cur?.photo.originalUrl && !originalLoaded.value && !originalFailed.value) return
-  preload(works.value[(index.value + 1) % n])
-  preload(works.value[(index.value - 1 + n) % n])
-}, { immediate: true })
 
 function onKeydown(e: KeyboardEvent) {
   const t = e.target as HTMLElement | null
@@ -350,100 +239,6 @@ onUnmounted(() => {
   to { opacity: 1; }
 }
 
-/* 照片区：位置和大小由网格决定，切换时保持不变 */
-.photo-box {
-  position: relative;
-  min-height: 0;
-  cursor: pointer;
-}
-
-/* 画框：铺满照片区，照片按比例 contain 居中，不裁切 */
-.frame {
-  position: absolute;
-  inset: 0;
-}
-
-.img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  user-select: none;
-}
-
-/* 原图叠在缩略图上，加载完成后淡入 */
-.original-img {
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.original-img.loaded {
-  opacity: 1;
-}
-
-/* ---- 展签 ---- */
-.label {
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 32px;
-}
-
-.catno {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  color: var(--p-muted);
-}
-
-.work-title {
-  margin: 14px 0 0;
-  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
-  font-size: 30px;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: 0.02em;
-  overflow-wrap: anywhere;
-}
-
-.work-meta {
-  margin: 10px 0 0;
-  font-size: 14px;
-  color: var(--p-muted);
-}
-
-.rule {
-  margin: 24px 0 16px;
-  border: none;
-  border-top: 1px solid var(--p-line);
-}
-
-.param {
-  margin: 0 0 4px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--p-muted);
-  overflow-wrap: anywhere;
-}
-
-.lbl-enter-active {
-  transition: opacity 0.5s ease, transform 0.5s ease;
-}
-
-/* 旧展签不做淡出，直接隐藏 */
-.lbl-leave-active {
-  display: none;
-}
-
-.lbl-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
 .label-foot {
   display: flex;
   flex-direction: column;
@@ -543,15 +338,6 @@ onUnmounted(() => {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
   }
-
-  .photo-box {
-    height: 68vh;
-  }
 }
 
-/* 低动效：切换即时 */
-:global(html[data-motion='low'] .portfolio-page .original-img),
-:global(html[data-motion='low'] .portfolio-page .lbl-enter-active) {
-  transition: none;
-}
 </style>
