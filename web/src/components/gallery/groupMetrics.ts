@@ -1,12 +1,43 @@
 import { ref, computed } from 'vue'
 import type { Photo } from '../../stores/photos'
-import type { DayGroup } from '../../utils/groupPhotosByDate'
+import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
 
 /** 画廊自有瀑布流的参数：渲染与骨架占位共用同一套布局 */
 export const COLUMN_WIDTH = 250
-export const GAP = 12
+/**
+ * 卡片间距（px，列间距与列内上下间距）：画廊瀑布流间距的唯一定义处，想调间距只改这里。
+ * PhotoGroup 通过 CSS 变量 --grid-gap 取用它
+ */
+export const GAP = 18
+
+/**
+ * 连拍叠层的错开量（px），可直接改成具体数字，如 STACK_STEP = 5。
+ * - STACK_STEP：静止时每一层比前一层向右下多错开多少（三层时最后一层伸出 2 × STACK_STEP）
+ * - STACK_SPREAD：悬浮时整叠回到格子正中，三张组向左上、右下各伸出多少，也就是悬浮时的层间距；
+ *   两张组层间距相同，但只有两层，各伸出 STACK_SPREAD / 2
+ * 叠层画在卡片间距里，须满足 2 × STACK_STEP + STACK_SPREAD < GAP，否则悬浮的那叠会碰到旁边卡片静止的叠层
+ */
+export const STACK_STEP = GAP / 4
+export const STACK_SPREAD = GAP / 3
+
+if (import.meta.env.DEV && 2 * STACK_STEP + STACK_SPREAD >= GAP) {
+    console.warn(`[gallery] 叠层错开量过大：2 × STACK_STEP + STACK_SPREAD = ${2 * STACK_STEP + STACK_SPREAD}，应小于 GAP = ${GAP}`)
+}
+/** .photo-grid 的上边距（px） */
+export const GRID_PADDING_TOP = 8
+/** .photo-grid 的下边距（px）：与间距相同，容下最后一行连拍卡片的叠层 */
+export const GRID_PADDING_BOTTOM = GAP
 /** .photo-grid 上下 padding 之和 */
-export const GRID_PADDING_Y = 16
+export const GRID_PADDING_Y = GRID_PADDING_TOP + GRID_PADDING_BOTTOM
+
+/** 传给 PhotoGroup 根节点的 CSS 变量，让样式与上面的布局常量保持一致 */
+export const LAYOUT_CSS_VARS = {
+    '--grid-gap': `${GAP}px`,
+    '--grid-pad-top': `${GRID_PADDING_TOP}px`,
+    '--grid-pad-bottom': `${GRID_PADDING_BOTTOM}px`,
+    '--stack-step': `${STACK_STEP}px`,
+    '--stack-spread': `${STACK_SPREAD}px`,
+}
 /** 卡片最小宽高比：过长的图片只显示开头部分 */
 export const MIN_DISPLAY_RATIO = 1 / 3
 /** 高度差在此范围内（px）的列视为一样高，取靠左的列，避免宽高比的细微差异打乱排列 */
@@ -87,6 +118,11 @@ export function photoRatio(p: Photo): number {
     return Math.max(MIN_DISPLAY_RATIO, rawRatio(p))
 }
 
+/** 卡片在列宽 colW 下的高度：叠放卡片与单张同样大小，叠层画在卡片间距里 */
+export function cardHeight(card: PhotoCard, colW: number): number {
+    return colW / photoRatio(card.photo)
+}
+
 /** 显示时被裁剪的长图 */
 export function isLongPhoto(p: Photo): boolean {
     return rawRatio(p) < MIN_DISPLAY_RATIO
@@ -98,19 +134,18 @@ export function isLongPhoto(p: Photo): boolean {
  * 列宽 = (宽度 - (n-1)*gap) / n（flex-grow 均分）；
  * 照片按顺序依次放入当前最矮的列（高度含项间 gap，高度差在 1px 内视为并列，取靠前的列）。
  */
-export function estimateMasonry(photos: Photo[], width: number): MasonryEstimate | null {
-    if (width <= 0 || photos.length === 0) return null
+export function estimateMasonry(cards: PhotoCard[], width: number): MasonryEstimate | null {
+    if (width <= 0 || cards.length === 0) return null
     const n = columnCountFor(width)
     const colW = (width - (n - 1) * GAP) / n
     const columns: number[][] = Array.from({ length: n }, () => [])
     const items: number[][] = Array.from({ length: n }, () => [])
     const heights = new Array<number>(n).fill(0)
-    for (let i = 0; i < photos.length; i++) {
-        const p = photos[i]
+    for (let i = 0; i < cards.length; i++) {
         const minH = Math.min(...heights)
         let t = 0
         while (heights[t] > minH + TIE_TOLERANCE) t++
-        const h = colW / photoRatio(p)
+        const h = cardHeight(cards[i], colW)
         heights[t] += (columns[t].length ? GAP : 0) + h
         columns[t].push(h)
         items[t].push(i)
@@ -171,9 +206,9 @@ export function estimatePackedRow(days: DayGroup[], width: number): MasonryEstim
     let idx = 0
     let maxH = 0
     for (const day of days) {
-        for (const { photo: p } of day.cards) {
+        for (const card of day.cards) {
             const c = Math.min(col, n - 1)
-            const h = colW / photoRatio(p)
+            const h = cardHeight(card, colW)
             columns[c].push(h)
             items[c].push(idx++)
             if (h > maxH) maxH = h
