@@ -2,6 +2,9 @@ import { Router } from 'express'
 import { getDB } from '../db'
 import { aggregateDays } from '../services/days'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
+import { validateFilter } from '../services/photoFilter'
+import { photoStats, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
+import { ApiError, route } from '../utils/apiError'
 
 export const photosRouter = Router()
 
@@ -47,9 +50,29 @@ photosRouter.get('/locations', (_req, res) => {
 // 按天汇总（供作品集读数中的拍摄天数）：必须注册在 /:id 之前
 photosRouter.get('/days', (req, res) => {
   const year = typeof req.query.year === 'string' && /^\d{4}$/.test(req.query.year) ? req.query.year : undefined
-  const rows = getDB().prepare('SELECT dateTaken FROM photos').all() as { dateTaken?: string }[]
+  const rows = getDB().prepare('SELECT dateTaken, exif FROM photos').all() as { dateTaken?: string; exif?: string }[]
   res.json(aggregateDays(rows, year))
 })
+
+// 按筛选条件查询照片：{ filter?, limit?, offset?, order? }，返回 { total, photos }，每张带 localDay 和 placeSource。必须注册在 /:id 之前
+photosRouter.post(
+  '/query',
+  route((req, res) => {
+    const body = req.body ?? {}
+    res.json(queryPhotos(validateFilter(body.filter), validatePage(body)))
+  }),
+)
+
+// 分组统计：{ by, filter? }，by = place / day / city / country / camera / lens / edited，返回 { by, total, groups: [{ key, count }] }
+photosRouter.post(
+  '/stats',
+  route((req, res) => {
+    const body = req.body ?? {}
+    if (typeof body.by !== 'string' || !STATS_BY.includes(body.by as StatsBy)) throw new ApiError(400, `by 必须是 ${STATS_BY.join(' / ')} 之一`)
+    const groups = photoStats(body.by as StatsBy, validateFilter(body.filter))
+    res.json({ by: body.by, total: groups.reduce((n, g) => n + g.count, 0), groups })
+  }),
+)
 
 // 作品集手动挑选：add → 1，exclude → -1，auto → NULL
 export function setPortfolioPick(id: string, pick: unknown): { status: number; body: object } {

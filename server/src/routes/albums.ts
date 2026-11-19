@@ -1,0 +1,59 @@
+import { Router } from 'express'
+import { requireToken } from '../middleware/auth'
+import { ApiError, route } from '../utils/apiError'
+import { addPhotos, createAlbum, deleteAlbum, getAlbum, listAlbumPhotos, listAlbums, previewFilter, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
+import { validatePage } from '../services/photoQuery'
+
+export const albumsRouter = Router()
+
+function albumId(raw: string): number {
+  const id = Number(raw)
+  if (!Number.isInteger(id) || id <= 0) throw new ApiError(400, '相册 id 必须是正整数')
+  return id
+}
+
+// 查询参数里的非负整数；未提供返回 undefined
+function queryInt(v: unknown, name: string): number | undefined {
+  if (v == null || v === '') return undefined
+  const n = Number(v)
+  if (!Number.isInteger(n)) throw new ApiError(400, `${name} 必须是整数`)
+  return n
+}
+
+// 只读接口不需要令牌；所有会修改相册的接口都挂 requireToken（见 middleware/auth.ts）
+
+albumsRouter.get('/', route((_req, res) => res.json(listAlbums())))
+
+// 新建相册前预览：这组筛选条件会收进多少张、哪些照片（只读）。必须注册在 /:id 之前
+albumsRouter.post('/preview', route((req, res) => res.json(previewFilter(req.body))))
+
+albumsRouter.post('/', requireToken, route((req, res) => res.status(201).json(createAlbum(req.body))))
+
+albumsRouter.get('/:id', route((req, res) => res.json(getAlbum(albumId(req.params.id)))))
+
+albumsRouter.patch('/:id', requireToken, route((req, res) => res.json(updateAlbum(albumId(req.params.id), req.body))))
+
+albumsRouter.delete('/:id', requireToken, route((req, res) => res.json(deleteAlbum(albumId(req.params.id)))))
+
+// 相册里的照片；editedOnly=1 只看成片；limit / offset 分页；order=desc 倒序
+albumsRouter.get(
+  '/:id/photos',
+  route((req, res) => {
+    const q = req.query
+    const page = validatePage({ limit: queryInt(q.limit, 'limit'), offset: queryInt(q.offset, 'offset'), order: q.order })
+    const editedOnly = q.editedOnly === '1' || q.editedOnly === 'true'
+    res.json(listAlbumPhotos(albumId(req.params.id), { ...page, editedOnly }))
+  }),
+)
+
+// 手动加入 { ids: string[] }
+albumsRouter.post('/:id/photos', requireToken, route((req, res) => res.json(addPhotos(albumId(req.params.id), req.body))))
+
+// 手动移出 { ids }：筛选条件也拉不回来
+albumsRouter.post('/:id/photos/remove', requireToken, route((req, res) => res.json(removePhotos(albumId(req.params.id), req.body))))
+
+// 恢复自动 { ids }：删掉手动记录，是否在相册里由筛选条件决定
+albumsRouter.post('/:id/photos/reset', requireToken, route((req, res) => res.json(resetPhotos(albumId(req.params.id), req.body))))
+
+// 加入 / 移出前预览 { ids }（只读）
+albumsRouter.post('/:id/preview', route((req, res) => res.json(previewPhotos(albumId(req.params.id), req.body))))
