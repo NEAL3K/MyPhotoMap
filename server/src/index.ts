@@ -12,6 +12,7 @@ import { configRouter } from './routes/config'
 import { placesRouter } from './routes/places'
 import { librariesRouter } from './routes/libraries'
 import { fsRouter } from './routes/fs'
+import { albumsRouter } from './routes/albums'
 import { initWebSocketServer } from './services/websocket'
 
 prepareDB()
@@ -27,6 +28,14 @@ app.use('/api/config', configRouter)
 app.use('/api/places', placesRouter)
 app.use('/api/libraries', librariesRouter)
 app.use('/api/fs', fsRouter)
+app.use('/api/albums', albumsRouter)
+
+// API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
+app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) return next(err)
+  const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 500
+  res.status(status).json({ error: status === 500 ? '服务器内部错误' : '请求格式不正确：' + (err?.message ?? '') })
+})
 
 // Image routes
 app.use('/', imagesRouter)

@@ -1,0 +1,370 @@
+import { getDB } from '../db'
+import { ApiError } from '../utils/apiError'
+import { BRIEF_COLUMNS, FROM_PHOTOS, orderLimitSql, type BriefPhoto, type PageOptions } from './photoQuery'
+import { DAY_SQL, filterToSql, isEmptyFilter, validateFilter, type PhotoFilter } from './photoFilter'
+
+/**
+ * 相册成员规则（唯一定义处）：
+ *   成员 = 手动加入(+1)
+ *        ∪ （筛选条件非空 且 符合条件 且 没有被手动移出(-1)）
+ * 没有筛选条件的相册只含手动加入的照片。成员在查询时实时计算，不落表：
+ * 新扫描进来、重算成片、改地名之后自动生效，而手动记录（album_photos）从不被这些流程改写。
+ */
+
+const MAX_NAME = 100
+const MAX_DESCRIPTION = 500
+const MAX_IDS = 20000
+
+type AlbumRow = {
+  id: number
+  name: string
+  description: string | null
+  coverPhotoId: string | null
+  filter: string | null
+  position: number | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type AlbumSummary = {
+  id: number
+  name: string
+  description: string | null
+  filter: PhotoFilter | null // null = 没有筛选条件
+  position: number | null
+  coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则取最早拍摄的成员；相册为空时 null
+  coverChosen: boolean // 封面是否是手动设定的
+  createdAt: string
+  updatedAt: string
+  photoCount: number
+  editedCount: number
+  dateFrom: string | null // 成员中最早 / 最晚的一天（按“一天”规则）
+  dateTo: string | null
+  topCities: { city: string; count: number }[]
+  manualAddedCount: number
+  manualRemovedCount: number
+}
+
+// ---------- 成员 SQL ----------
+
+/** 解析库里存的筛选条件；空对象视为没有条件 */
+function parseStoredFilter(json: string | null): PhotoFilter | null {
+  if (!json) return null
+  try {
+    const f = validateFilter(JSON.parse(json))
+    return isEmptyFilter(f) ? null : f
+  } catch (e) {
+    throw new Error(`相册里保存的筛选条件已损坏：${(e as Error).message}`)
+  }
+}
+
+/**
+ * 成员判定的 SQL 片段（作用于别名 p 的 photos）：列表、计数、相册照片查询都用它。
+ * filter 为 null / 空时只剩“手动加入”
+ */
+export function membershipSql(albumId: number, filter: PhotoFilter | null): { where: string; params: unknown[] } {
+  const manual = (mode: number) => `EXISTS (SELECT 1 FROM album_photos ap WHERE ap.albumId = ? AND ap.photoId = p.id AND ap.mode = ${mode})`
+  if (isEmptyFilter(filter)) return { where: manual(1), params: [albumId] }
+  const f = filterToSql(filter)
+  return {
+    where: `(${manual(1)} OR (${f.where} AND NOT ${manual(-1)}))`,
+    params: [albumId, ...f.params, albumId],
+  }
+}
+
+function getRow(id: number): AlbumRow {
+  const row = getDB().prepare('SELECT * FROM albums WHERE id = ?').get(id) as AlbumRow | undefined
+  if (!row) throw new ApiError(404, '相册不存在')
+  return row
+}
+
+function summarize(row: AlbumRow): AlbumSummary {
+  const db = getDB()
+  const filter = parseStoredFilter(row.filter)
+  const m = membershipSql(row.id, filter)
+  const stat = db
+    .prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(p.isEdited = 1), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo
+       FROM photos p WHERE ${m.where}`,
+    )
+    .get(...m.params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
+  const topCities = db
+    .prepare(
+      `SELECT p.city AS city, COUNT(*) AS count FROM photos p WHERE ${m.where} AND NULLIF(p.city, '') IS NOT NULL
+       GROUP BY p.city ORDER BY count DESC, p.city LIMIT 3`,
+    )
+    .all(...m.params) as { city: string; count: number }[]
+
+  let cover: string | null = null
+  let coverChosen = false
+  if (row.coverPhotoId) {
+    const ok = db.prepare(`SELECT p.id FROM photos p WHERE ${m.where} AND p.id = ?`).get(...m.params, row.coverPhotoId)
+    if (ok) {
+      cover = row.coverPhotoId
+      coverChosen = true
+    }
+  }
+  if (!cover && stat.n > 0) {
+    const first = db
+      .prepare(`SELECT p.id FROM photos p WHERE ${m.where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT 1`)
+      .get(...m.params) as { id: string } | undefined
+    cover = first?.id ?? null
+  }
+  const manual = db
+    .prepare('SELECT COALESCE(SUM(mode = 1), 0) AS added, COALESCE(SUM(mode = -1), 0) AS removed FROM album_photos WHERE albumId = ?')
+    .get(row.id) as { added: number; removed: number }
+
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    filter,
+    position: row.position,
+    coverPhotoId: cover,
+    coverChosen,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    photoCount: stat.n,
+    editedCount: stat.edited,
+    dateFrom: stat.dFrom,
+    dateTo: stat.dTo,
+    topCities,
+    manualAddedCount: manual.added,
+    manualRemovedCount: manual.removed,
+  }
+}
+
+// ---------- 相册 CRUD ----------
+
+/** 全部相册：有手动顺序的在前（按 position），其余按成员的拍摄日期，新的在前；没有成员的排最后 */
+export function listAlbums(): AlbumSummary[] {
+  const rows = getDB().prepare('SELECT * FROM albums').all() as AlbumRow[]
+  const list = rows.map(summarize)
+  const cmpStr = (a: string | null, b: string | null) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? 1 : -1) // 新的在前，null 最后
+  return list.sort((a, b) => {
+    if (a.position != null || b.position != null) {
+      if (a.position == null) return 1
+      if (b.position == null) return -1
+      if (a.position !== b.position) return a.position - b.position
+    }
+    return cmpStr(a.dateTo, b.dateTo) || cmpStr(a.dateFrom, b.dateFrom) || a.id - b.id
+  })
+}
+
+export function getAlbum(id: number): AlbumSummary {
+  return summarize(getRow(id))
+}
+
+function checkName(v: unknown): string {
+  if (typeof v !== 'string' || !v.trim()) throw new ApiError(400, '相册名称不能为空')
+  const t = v.trim()
+  if (t.length > MAX_NAME) throw new ApiError(400, `相册名称不能超过 ${MAX_NAME} 个字符`)
+  return t
+}
+
+function checkDescription(v: unknown): string | null {
+  if (v == null) return null
+  if (typeof v !== 'string') throw new ApiError(400, '说明必须是字符串或 null')
+  const t = v.trim()
+  if (t.length > MAX_DESCRIPTION) throw new ApiError(400, `说明不能超过 ${MAX_DESCRIPTION} 个字符`)
+  return t || null
+}
+
+function checkCover(v: unknown): string | null {
+  if (v == null) return null
+  if (typeof v !== 'string' || !v) throw new ApiError(400, 'coverPhotoId 必须是照片 id 或 null')
+  if (!getDB().prepare('SELECT 1 FROM photos WHERE id = ?').get(v)) throw new ApiError(400, `封面照片不存在：${v}`)
+  return v
+}
+
+function checkPosition(v: unknown): number | null {
+  if (v == null) return null
+  if (typeof v !== 'number' || !Number.isInteger(v)) throw new ApiError(400, 'position 必须是整数或 null')
+  return v
+}
+
+/** 筛选条件入库：校验 + 规范化，没有任何条件存 NULL */
+function filterToStored(v: unknown): string | null {
+  const f = validateFilter(v)
+  return isEmptyFilter(f) ? null : JSON.stringify(f)
+}
+
+function assertKeys(body: Record<string, unknown>, allowed: string[]) {
+  for (const k of Object.keys(body)) if (!allowed.includes(k)) throw new ApiError(400, `不认识的字段：${k}`)
+}
+
+const ALBUM_FIELDS = ['name', 'description', 'filter', 'coverPhotoId', 'position']
+
+function asBody(v: unknown): Record<string, unknown> {
+  if (v == null || typeof v !== 'object' || Array.isArray(v)) throw new ApiError(400, '请求体必须是 JSON 对象')
+  return v as Record<string, unknown>
+}
+
+export function createAlbum(input: unknown): AlbumSummary {
+  const body = asBody(input)
+  assertKeys(body, ALBUM_FIELDS)
+  const name = checkName(body.name)
+  const now = new Date().toISOString()
+  const r = getDB()
+    .prepare('INSERT INTO albums (name, description, coverPhotoId, filter, position, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(name, checkDescription(body.description), checkCover(body.coverPhotoId), filterToStored(body.filter), checkPosition(body.position), now, now)
+  return getAlbum(Number(r.lastInsertRowid))
+}
+
+/** 只改请求里带了的字段；filter / description / coverPhotoId / position 传 null 表示清除 */
+export function updateAlbum(id: number, input: unknown): AlbumSummary {
+  const row = getRow(id)
+  const body = asBody(input)
+  assertKeys(body, ALBUM_FIELDS)
+  const sets: string[] = []
+  const vals: unknown[] = []
+  const set = (col: string, v: unknown) => {
+    sets.push(`${col} = ?`)
+    vals.push(v)
+  }
+  if ('name' in body) set('name', checkName(body.name))
+  if ('description' in body) set('description', checkDescription(body.description))
+  if ('filter' in body) set('filter', filterToStored(body.filter))
+  if ('coverPhotoId' in body) set('coverPhotoId', checkCover(body.coverPhotoId))
+  if ('position' in body) set('position', checkPosition(body.position))
+  if (!sets.length) throw new ApiError(400, `没有要修改的内容（可改：${ALBUM_FIELDS.join('、')}）`)
+  set('updatedAt', new Date().toISOString())
+  getDB()
+    .prepare(`UPDATE albums SET ${sets.join(', ')} WHERE id = ?`)
+    .run(...vals, row.id)
+  return getAlbum(id)
+}
+
+/** 删除相册：只删相册本身和它的手动记录，不碰照片 */
+export function deleteAlbum(id: number): { deleted: true; manualRecordsRemoved: number } {
+  getRow(id)
+  const db = getDB()
+  return db.transaction(() => {
+    // 外键级联本身会删，这里先显式删一次，既不依赖 PRAGMA 又能报出条数
+    const n = db.prepare('DELETE FROM album_photos WHERE albumId = ?').run(id).changes
+    db.prepare('DELETE FROM albums WHERE id = ?').run(id)
+    return { deleted: true as const, manualRecordsRemoved: n }
+  })()
+}
+
+// ---------- 手动成员 ----------
+
+function checkIds(v: unknown): string[] {
+  if (!Array.isArray(v) || !v.length) throw new ApiError(400, 'ids 必须是非空的照片 id 数组')
+  if (v.length > MAX_IDS) throw new ApiError(400, `一次最多 ${MAX_IDS} 张`)
+  const out = new Set<string>()
+  for (const x of v) {
+    if (typeof x !== 'string' || !x) throw new ApiError(400, 'ids 的每一项都必须是非空字符串')
+    out.add(x)
+  }
+  return [...out]
+}
+
+/** 拆成“库里存在”和“不存在”的照片 id（不存在的忽略并报告） */
+function splitKnown(ids: string[]): { known: string[]; unknown: string[] } {
+  const db = getDB()
+  const has = db.prepare('SELECT 1 FROM photos WHERE id = ?')
+  const known: string[] = []
+  const unknown: string[] = []
+  for (const id of ids) (has.get(id) ? known : unknown).push(id)
+  return { known, unknown }
+}
+
+function setManual(albumId: number, input: unknown, mode: 1 | -1): { changed: number; unknown: string[] } {
+  getRow(albumId)
+  const { known, unknown } = splitKnown(checkIds(asBody(input).ids))
+  const db = getDB()
+  const now = new Date().toISOString()
+  const up = db.prepare(
+    'INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, ?, ?) ON CONFLICT(albumId, photoId) DO UPDATE SET mode = excluded.mode, addedAt = excluded.addedAt',
+  )
+  db.transaction(() => {
+    for (const id of known) up.run(albumId, id, mode, now)
+    db.prepare('UPDATE albums SET updatedAt = ? WHERE id = ?').run(now, albumId)
+  })()
+  return { changed: known.length, unknown }
+}
+
+/** 手动加入：一定在相册里（即使不符合筛选条件，或筛选条件之后改了）。库里不存在的 id 忽略并报告 */
+export function addPhotos(albumId: number, input: unknown) {
+  return setManual(albumId, input, 1)
+}
+
+/** 手动移出：一定不在相册里（筛选条件也拉不回来） */
+export function removePhotos(albumId: number, input: unknown) {
+  return setManual(albumId, input, -1)
+}
+
+/** 恢复自动：删掉这些照片的手动记录，是否在相册里重新由筛选条件决定。id 不要求在库里（照片被移出图库后也能清掉记录） */
+export function resetPhotos(albumId: number, input: unknown): { reset: number } {
+  getRow(albumId)
+  const ids = checkIds(asBody(input).ids)
+  const db = getDB()
+  const del = db.prepare('DELETE FROM album_photos WHERE albumId = ? AND photoId = ?')
+  const n = db.transaction(() => {
+    let c = 0
+    for (const id of ids) c += del.run(albumId, id).changes
+    db.prepare('UPDATE albums SET updatedAt = ? WHERE id = ?').run(new Date().toISOString(), albumId)
+    return c
+  })()
+  return { reset: n }
+}
+
+// ---------- 相册里的照片 ----------
+
+export type AlbumPhoto = BriefPhoto & { source: 'manual' | 'filter' } // manual = 手动加入的；filter = 由筛选条件归入
+
+/** 相册里的照片，按拍摄时间排序；editedOnly = 只看成片 */
+export function listAlbumPhotos(albumId: number, opts: PageOptions & { editedOnly?: boolean } = {}): { total: number; photos: AlbumPhoto[] } {
+  const row = getRow(albumId)
+  const m = membershipSql(albumId, parseStoredFilter(row.filter))
+  const where = `${m.where}${opts.editedOnly ? ' AND p.isEdited = 1' : ''}`
+  const db = getDB()
+  const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${FROM_PHOTOS} WHERE ${where}`).get(...m.params) as { n: number }).n
+  const tail = orderLimitSql(opts)
+  const photos = db
+    .prepare(
+      `SELECT ${BRIEF_COLUMNS},
+         (CASE WHEN EXISTS (SELECT 1 FROM album_photos ap WHERE ap.albumId = ? AND ap.photoId = p.id AND ap.mode = 1) THEN 'manual' ELSE 'filter' END) AS source
+       FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`,
+    )
+    .all(albumId, ...m.params, ...tail.params) as AlbumPhoto[]
+  return { total, photos }
+}
+
+// ---------- 预览（只读，不改任何数据） ----------
+
+/** 新建相册会收进哪些照片：给定筛选条件，返回数量、成片数、日期范围和前若干张 */
+export function previewFilter(input: unknown): { total: number; editedCount: number; dateFrom: string | null; dateTo: string | null; sample: BriefPhoto[] } {
+  const body = asBody(input)
+  assertKeys(body, ['filter', 'limit'])
+  const filter = validateFilter(body.filter)
+  if (isEmptyFilter(filter)) return { total: 0, editedCount: 0, dateFrom: null, dateTo: null, sample: [] } // 没有条件的相册只含手动加入的照片
+  const limit = body.limit == null ? 20 : body.limit
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0 || limit > 1000) throw new ApiError(400, 'limit 必须是 0 到 1000 之间的整数')
+  const { where, params } = filterToSql(filter)
+  const db = getDB()
+  const stat = db
+    .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(p.isEdited = 1), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
+    .get(...params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
+  const tail = orderLimitSql({ limit })
+  const sample = limit
+    ? (db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[])
+    : []
+  return { total: stat.n, editedCount: stat.edited, dateFrom: stat.dFrom, dateTo: stat.dTo, sample }
+}
+
+/**
+ * 对一批照片 id 做“加入 / 移出”前的预览：哪些现在已是成员、哪些不是、哪些库里不存在。
+ * 加入只会改变 nonMembers，移出只会改变 currentMembers
+ */
+export function previewPhotos(albumId: number, input: unknown): { unknown: string[]; currentMembers: string[]; nonMembers: string[] } {
+  const row = getRow(albumId)
+  const { known, unknown } = splitKnown(checkIds(asBody(input).ids))
+  const m = membershipSql(albumId, parseStoredFilter(row.filter))
+  const is = getDB().prepare(`SELECT 1 FROM photos p WHERE ${m.where} AND p.id = ?`)
+  const currentMembers: string[] = []
+  const nonMembers: string[] = []
+  for (const id of known) (is.get(...m.params, id) ? currentMembers : nonMembers).push(id)
+  return { unknown, currentMembers, nonMembers }
+}

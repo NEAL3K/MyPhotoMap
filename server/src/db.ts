@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
+import { rowDayKey } from './services/days'
 
 let db: Database.Database | null = null
 
@@ -11,6 +12,12 @@ export function getDB() {
     fs.mkdirSync(dbDir, { recursive: true })
     db = new Database(PATHS.DB_PATH)
     db.pragma('journal_mode = WAL')
+    // 相册手动记录靠外键随相册一起删除
+    db.pragma('foreign_keys = ON')
+    // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
+    db.function('local_day', { deterministic: true }, (dateTaken: unknown, exif: unknown) =>
+      rowDayKey({ dateTaken: typeof dateTaken === 'string' ? dateTaken : null, exif: typeof exif === 'string' ? exif : null }),
+    )
   }
   return db
 }
@@ -212,6 +219,29 @@ export function prepareDB() {
     fetchedAt TEXT NOT NULL, request TEXT, response TEXT, -- request：参数 JSON（不含 key）
     PRIMARY KEY (groupId, provider, kind)
   );
+
+  -- 相册：filter 是 PhotoFilter 的 JSON（NULL = 没有筛选条件，只含手动加入的照片）；position 为手动排序（NULL = 按日期）
+  CREATE TABLE IF NOT EXISTS albums (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT,
+    coverPhotoId TEXT,
+    filter TEXT,
+    position INTEGER,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
+  -- 相册里的手动选择：mode 1 = 手动加入，-1 = 手动移出（筛选条件拉不回来）。
+  -- 不设照片外键：照片被移出图库后记录仍在，重新扫描回来（照片 id 由路径决定，保持不变）后继续生效
+  CREATE TABLE IF NOT EXISTS album_photos (
+    albumId INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    photoId TEXT NOT NULL,
+    mode INTEGER NOT NULL,
+    addedAt TEXT NOT NULL,
+    PRIMARY KEY (albumId, photoId)
+  );
+  CREATE INDEX IF NOT EXISTS idx_album_photos_photoId ON album_photos(photoId);
 
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);

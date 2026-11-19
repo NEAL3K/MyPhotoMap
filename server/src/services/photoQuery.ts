@@ -1,0 +1,140 @@
+import { getDB } from '../db'
+import { ApiError } from '../utils/apiError'
+import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, type PhotoFilter } from './photoFilter'
+
+/**
+ * 地名来源：与 places.ts 的 resolvePhotos 同一个优先级
+ * placeOverride（单张手动）→ 组 overrideName（整组手动）→ 组 autoName（自动挑选）→ 组 city（城市名）。
+ * 没有地点组（无 GPS）、或各级都为空 = null
+ */
+export type PlaceSource = 'photo' | 'group' | 'auto' | 'city'
+
+export const PLACE_SOURCE_SQL = `(CASE
+  WHEN p.placeGroupId IS NULL THEN NULL
+  WHEN NULLIF(p.placeOverride, '') IS NOT NULL THEN 'photo'
+  WHEN NULLIF(g.overrideName, '') IS NOT NULL THEN 'group'
+  WHEN NULLIF(g.autoName, '') IS NOT NULL THEN 'auto'
+  WHEN NULLIF(g.city, '') IS NOT NULL THEN 'city'
+END)`
+
+// 查询结果里的照片：常用的轻量字段，不含整段 EXIF
+export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
+  p.thumbnailUrl, p.originalUrl, p.storageKey, p.latitude, p.longitude, p.country, p.city, p.locationName,
+  p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isEdited, p.originalPhotoId,
+  ${CAMERA_SQL()} AS camera, ${LENS_SQL()} AS lens`
+
+export type BriefPhoto = {
+  id: string
+  title: string | null
+  dateTaken: string | null
+  localDay: string | null
+  width: number | null
+  height: number | null
+  aspectRatio: number | null
+  thumbnailUrl: string | null
+  originalUrl: string | null
+  storageKey: string | null
+  latitude: number | null
+  longitude: number | null
+  country: string | null
+  city: string | null
+  locationName: string | null
+  placeGroupId: number | null
+  placeSource: PlaceSource | null
+  isEdited: number | null
+  originalPhotoId: string | null
+  camera: string | null
+  lens: string | null
+}
+
+export const FROM_PHOTOS = 'photos p LEFT JOIN place_groups g ON g.id = p.placeGroupId'
+
+export type PageOptions = { limit?: number; offset?: number; order?: 'asc' | 'desc' }
+
+/** 校验分页参数；返回规范化结果 */
+export function validatePage(input: { limit?: unknown; offset?: unknown; order?: unknown }): PageOptions {
+  const out: PageOptions = {}
+  if (input.limit != null) {
+    if (typeof input.limit !== 'number' || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100000) throw new ApiError(400, 'limit 必须是 1 到 100000 之间的整数')
+    out.limit = input.limit
+  }
+  if (input.offset != null) {
+    if (typeof input.offset !== 'number' || !Number.isInteger(input.offset) || input.offset < 0) throw new ApiError(400, 'offset 必须是不小于 0 的整数')
+    out.offset = input.offset
+  }
+  if (input.order != null) {
+    if (input.order !== 'asc' && input.order !== 'desc') throw new ApiError(400, 'order 必须是 asc 或 desc')
+    out.order = input.order
+  }
+  return out
+}
+
+/** 按拍摄时间排序 + 分页的尾部 SQL；没有日期的照片排最后 */
+export function orderLimitSql(page: PageOptions): { sql: string; params: unknown[] } {
+  const dir = page.order === 'desc' ? 'DESC' : 'ASC'
+  let sql = ` ORDER BY (p.dateTaken IS NULL), p.dateTaken ${dir}, p.id ${dir}`
+  const params: unknown[] = []
+  if (page.limit != null) {
+    sql += ' LIMIT ?'
+    params.push(page.limit)
+    if (page.offset) {
+      sql += ' OFFSET ?'
+      params.push(page.offset)
+    }
+  } else if (page.offset) {
+    sql += ' LIMIT -1 OFFSET ?'
+    params.push(page.offset)
+  }
+  return { sql, params }
+}
+
+/** 按筛选条件查询照片（按拍摄时间排序），每张带 localDay（所属的一天）和 placeSource（地名来源） */
+export function queryPhotos(filter: PhotoFilter, page: PageOptions = {}): { total: number; photos: BriefPhoto[] } {
+  const db = getDB()
+  const { where, params } = filterToSql(filter)
+  const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${FROM_PHOTOS} WHERE ${where}`).get(...params) as { n: number }).n
+  const tail = orderLimitSql(page)
+  const photos = db
+    .prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`)
+    .all(...params, ...tail.params) as BriefPhoto[]
+  return { total, photos }
+}
+
+export type StatsBy = 'place' | 'day' | 'city' | 'country' | 'camera' | 'lens' | 'edited'
+export const STATS_BY: StatsBy[] = ['place', 'day', 'city', 'country', 'camera', 'lens', 'edited']
+
+export type StatsItem = {
+  key: string | boolean | null // 取值；没有该信息（无地名、无日期等）的照片归在 null
+  count: number
+  placeGroupIds?: number[] // 仅 by=place：这个地名涉及的地点组
+}
+
+const KEY_SQL: Record<StatsBy, string> = {
+  place: 'p.locationName',
+  day: DAY_SQL(),
+  city: 'p.city',
+  country: 'p.country',
+  camera: CAMERA_SQL(),
+  lens: LENS_SQL(),
+  edited: 'COALESCE(p.isEdited, 0)',
+}
+
+/** 按某个维度分组计数（可先用筛选条件缩小范围）。日期升序，其余按张数降序；null 组排最后 */
+export function photoStats(by: StatsBy, filter: PhotoFilter): StatsItem[] {
+  if (!STATS_BY.includes(by)) throw new ApiError(400, `by 必须是 ${STATS_BY.join(' / ')} 之一`)
+  const { where, params } = filterToSql(filter)
+  const extra = by === 'place' ? ", group_concat(DISTINCT p.placeGroupId) AS groupIds" : ''
+  const rows = getDB()
+    .prepare(`SELECT ${KEY_SQL[by]} AS k, COUNT(*) AS n${extra} FROM ${FROM_PHOTOS} WHERE ${where} GROUP BY k`)
+    .all(...params) as { k: string | number | null; n: number; groupIds?: string | null }[]
+  const items: StatsItem[] = rows.map((r) => {
+    const item: StatsItem = { key: by === 'edited' ? r.k === 1 : (r.k as string | null), count: r.n }
+    if (by === 'place') item.placeGroupIds = r.groupIds ? r.groupIds.split(',').map(Number).sort((a, b) => a - b) : []
+    return item
+  })
+  const nullLast = (a: StatsItem, b: StatsItem) => (a.key === null ? 1 : 0) - (b.key === null ? 1 : 0)
+  const byKey = (a: StatsItem, b: StatsItem) => String(a.key).localeCompare(String(b.key), 'zh-CN')
+  if (by === 'day') items.sort((a, b) => nullLast(a, b) || (a.key as string).localeCompare(b.key as string))
+  else items.sort((a, b) => nullLast(a, b) || b.count - a.count || byKey(a, b))
+  return items
+}
