@@ -1,4 +1,5 @@
 import type { Photo, SequenceKind } from '../stores/photos'
+import { exifOffset, localDayParts } from './localDay'
 
 /** 一组连拍 / 包围曝光：members 按拍摄顺序，第一张就是封面 */
 export interface SequenceInfo {
@@ -89,23 +90,15 @@ export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = fals
         let fullDate: string
         let fullMonth: string
 
-        if (photo.dateTaken) {
-            const d = new Date(photo.dateTaken)
-            if (!isNaN(d.getTime())) {
-                year = String(d.getFullYear())
-                // 格式化为 YYYY-MM-DD 和 MM（带前导零）可以保证 字符串排序 与 时间排序 一致。
-                // getMonth()返回的月份是从 0 开始的，所以需要加 1
-                month = String(d.getMonth() + 1).padStart(2, '0')
-                day = String(d.getDate()).padStart(2, '0')
-                fullMonth = `${year}-${month}`
-                fullDate = `${fullMonth}-${day}`
-            } else {
-                year = '未知日期'
-                month = '00'
-                day = '00'
-                fullMonth = '未知日期-00'
-                fullDate = '未知日期-00-00'
-            }
+        // “一天”按拍摄地的当地时间（有时区记录用该时区，否则本机时区），规则见 localDay.ts
+        const parts = photo.dateTaken ? localDayParts(photo.dateTaken, exifOffset(photo.exif)) : null
+        if (parts) {
+            year = String(parts[0])
+            // 格式化为 YYYY-MM-DD 和 MM（带前导零）可以保证 字符串排序 与 时间排序 一致
+            month = String(parts[1]).padStart(2, '0')
+            day = String(parts[2]).padStart(2, '0')
+            fullMonth = `${year}-${month}`
+            fullDate = `${fullMonth}-${day}`
         } else {
             year = '未知日期'
             month = '00'
