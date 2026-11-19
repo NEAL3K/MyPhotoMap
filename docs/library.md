@@ -158,7 +158,6 @@ npm run recompute-edit-detection
 - **成片**：
   - 软件：从 Software 和 CreatorTool 里挑出能认出是修图软件的那个，去掉平台后缀和厂商前缀后显示（如 `Lightroom Classic 14.5`、`DxO PhotoLab 9.0.1`）；都认不出时退回原始字符串，都为空则不显示这一行。
   - 导出时间：文件的修改时间，下面一行小字写距拍摄多久（取分钟、小时或天中最合适的单位）；修改时间不晚于拍摄时间时不写。
-  - 源文件：XMP 里保留的导出前文件名（如 `DSC01148.ARW`）。如果 Camera Raw 实际处理的文件名与它不同，显示成一条链路，如 `DSC01668.ARW → DSC01668_DxO.dng`；只有 Camera Raw 处理的文件名时就显示它；都没有则不显示。
   - 识别依据：命中了哪些强、弱线索，放在区块标题旁淡色小图标的悬停提示里，不占一行。识别出 DxO 中间步骤时，末尾追加「DxO 中间文件」。
   - 配到了原片时，区块末尾有一张「查看原片」卡片，带原片缩略图和文件名，点击直接切到原片。
 - **有成片指向的原片**：显示「状态：未修图」，每张对应成片一张「查看成片」卡片（成片文件名加软件简称），点击切到该成片。
@@ -168,7 +167,9 @@ npm run recompute-edit-detection
 一张照片常常先在 DxO PhotoLab 里降噪、转成 DNG，再交给 Lightroom 调色导出。Lightroom 会覆盖 Software、CreatorTool 和编辑历史，只看这几项会以为整个流程只有 Lightroom。好在 DxO 留下了两处痕迹，扫描时作为原始线索记下（只记录，不判断）：
 
 - XMP 里是否带有 DxO 自己的命名空间字段（DxO 导出 DNG 时写入，Lightroom 不会清掉）。
-- Camera Raw 实际处理的文件名（Lightroom 写入）。DxO 导出的 DNG 通常以 `_DxO` 结尾，这就是 Lightroom 拿到的文件；而「源文件」里的导出前文件名仍是最初的 ARW。
+- Camera Raw 实际处理的文件名（Lightroom 写入）。DxO 导出的 DNG 通常以 `_DxO` 结尾，这就是 Lightroom 拿到的文件；而 XMP 里保留的导出前文件名仍是最初的 ARW。这两个文件名只作为判定线索，信息栏不单独显示，来源照片通过「查看原片」卡片查看。
+
+Lightroom 合成的全景图（Camera Raw 处理的文件名以 `-Pano.dng` 结尾）同样会出现“导出前文件名与处理文件名不同”，但它是 Lightroom 内部的合成步骤，不算多软件流程。
 
 判定：最终软件是 Lightroom 或 Photoshop，并且命中上面任意一条（有 DxO 字段，或 Camera Raw 处理的文件名带 DxO），就认为前面经过了 DxO PhotoLab，软件行写成 `DxO PhotoLab → Lightroom Classic 15.4.1`。最终软件本身就是 DxO 时是单软件，不变。这个判定在显示时现算，不写进数据库，也不影响成片判定。
 

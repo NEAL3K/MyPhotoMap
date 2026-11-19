@@ -185,10 +185,6 @@
                                 <small v-if="postProcess.exportDelay">{{ postProcess.exportDelay }}</small>
                             </span>
                         </div>
-                        <div v-if="postProcess.source" class="info-row">
-                            <span class="info-label">源文件</span>
-                            <span class="info-value">{{ postProcess.source }}</span>
-                        </div>
                         <button v-for="c in postProcess.cards" :key="c.id" class="link-card" @click="select(c.id)">
                             <img class="link-card-thumb" :src="c.thumbnailUrl" alt="" />
                             <span class="link-card-text">
@@ -755,14 +751,6 @@ function softwareChain(p: Photo) {
     return sw && viaDxo(p) ? `DxO PhotoLab → ${sw}` : sw
 }
 
-// 源文件行：Camera Raw 处理的文件与导出前的源文件不同时显示 "DSC01668.ARW → DSC01668_DxO.dng"
-function sourceChain(p: Photo) {
-    const orig = p.preservedFileName || ''
-    const raw = p.rawFileName || ''
-    if (orig && raw && orig.toLowerCase() !== raw.toLowerCase()) return `${orig} → ${raw}`
-    return orig || raw
-}
-
 // 导出时间距拍摄多久，取最合适的单位
 function formatDelay(from?: string, to?: string | null) {
     if (!from || !to) return ''
@@ -797,7 +785,7 @@ const postProcess = computed(() => {
             const name = t.title || id
             cards.push({ id, title: '查看成片', sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
         }
-        return { status: '未修图', basis: '', software: '', exportTime: '', exportDelay: '', source: '', cards }
+        return { status: '未修图', basis: '', software: '', exportTime: '', exportDelay: '', cards }
     }
 
     if (p.originalPhotoId) {
@@ -818,7 +806,6 @@ const postProcess = computed(() => {
         software: softwareChain(p),
         exportTime: p.modifyDate ? formatDateTime(p.modifyDate, offset) : '',
         exportDelay: formatDelay(p.dateTaken, p.modifyDate),
-        source: sourceChain(p),
         cards,
     }
 })
