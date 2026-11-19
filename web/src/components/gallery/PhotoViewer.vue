@@ -170,10 +170,6 @@
                             <span v-if="postProcess.basis" class="basis-hint"
                                 v-tooltip.bottom.dark="postProcess.basis">ⓘ</span>
                         </h3>
-                        <div v-if="postProcess.status" class="info-row">
-                            <span class="info-label">状态</span>
-                            <span class="info-value">{{ postProcess.status }}</span>
-                        </div>
                         <div v-if="postProcess.software" class="info-row">
                             <span class="info-label">软件</span>
                             <span class="info-value">{{ postProcess.software }}</span>
@@ -785,7 +781,8 @@ const postProcess = computed(() => {
             const name = t.title || id
             cards.push({ id, title: '查看成片', sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
         }
-        return { status: '未修图', basis: '', software: '', exportTime: '', exportDelay: '', cards }
+        // 成片都不在当前列表里时没有卡片，整个区块不显示，避免只剩一个空标题
+        return cards.length ? { basis: '', software: '', exportTime: '', exportDelay: '', cards } : null
     }
 
     if (p.originalPhotoId) {
@@ -801,7 +798,6 @@ const postProcess = computed(() => {
     const basisItems = [...new Set(reasons.map(reasonLabel))]
     if (viaDxo(p)) basisItems.push('DxO 中间文件')
     return {
-        status: '',
         basis: basisItems.length ? `识别依据：${basisItems.join('、')}` : '',
         software: softwareChain(p),
         exportTime: p.modifyDate ? formatDateTime(p.modifyDate, offset) : '',
