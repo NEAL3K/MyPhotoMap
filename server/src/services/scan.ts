@@ -210,6 +210,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       mimeType,
       scanRoot: pickOuterRoot(existing?.scanRoot, normalizeKey(path.resolve(base))),
       ...editSignals,
+      ...sequenceSignals,
       _isExisting: !!existing,
     }
     // console.log('Photo data:', photoData)
@@ -370,7 +371,10 @@ async function runScan(
               subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
               crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
               documentId=@documentId, originalDocumentId=@originalDocumentId,
-              preservedFileName=@preservedFileName, rawFileName=@rawFileName, hasDxoXmp=@hasDxoXmp
+              preservedFileName=@preservedFileName, rawFileName=@rawFileName, hasDxoXmp=@hasDxoXmp,
+              releaseMode=@releaseMode, releaseMode2=@releaseMode2, seqNumber=@seqNumber,
+              shutterCount=@shutterCount, bodySerial=@bodySerial, burstUuid=@burstUuid,
+              bracketMode=@bracketMode, bracketShot=@bracketShot, focusPosition=@focusPosition
               WHERE id=@id`)
             stmt.run(row)
             updated++

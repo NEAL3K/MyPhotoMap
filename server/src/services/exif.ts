@@ -264,6 +264,7 @@ export interface SequenceSignals {
   burstUuid: string | null
   bracketMode: string | null
   bracketShot: number | null
+  focusPosition: number | null
 }
 
 export function emptySequenceSignals(): SequenceSignals {
@@ -276,13 +277,14 @@ export function emptySequenceSignals(): SequenceSignals {
     burstUuid: null,
     bracketMode: null,
     bracketShot: null,
+    focusPosition: null,
   }
 }
 
 // 只接受有限整数（含数字字符串）；Sony 单拍时 SequenceNumber 是文字 "Single"，记为 null
 const toInt = (v: unknown): number | null => {
   if (typeof v === 'number') return Number.isFinite(v) ? Math.trunc(v) : null
-  if (typeof v === 'string' && /^d+$/.test(v.trim())) return Number(v.trim())
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim())
   return null
 }
 
@@ -296,6 +298,7 @@ export function buildSequenceSignals(tags: any): SequenceSignals {
     burstUuid: toStr(tags.BurstUUID),
     bracketMode: toStr(tags.BracketMode),
     bracketShot: toInt(tags.BracketShotNumber),
+    focusPosition: toInt(tags.FocusPosition2),
   }
 }
 

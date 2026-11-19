@@ -33,6 +33,7 @@ export type SequenceRow = {
   burstUuid?: string | null
   bracketMode?: string | null
   bracketShot?: number | null
+  focusPosition?: number | null
 }
 
 export type SequenceAssignment = { groupId: string; kind: SequenceKind; index: number }
@@ -100,6 +101,15 @@ function sonyKind(row: SequenceRow): SequenceKind | null {
   return null
 }
 
+// 整串每张都有对焦位置，逐张不减，且最后一张比第一张更远：对焦在被一步步推远
+function isFocusSweep(chain: SequenceRow[]): boolean {
+  const fp = chain.map((r) => r.focusPosition)
+  if (fp.some((v) => v == null)) return false
+  const v = fp as number[]
+  for (let i = 1; i < v.length; i++) if (v[i] < v[i - 1]) return false
+  return v[v.length - 1] > v[0]
+}
+
 // ---------- 判定 ----------
 
 /**
@@ -111,6 +121,14 @@ function sonyKind(row: SequenceRow): SequenceKind | null {
  * 判据：同机身、同类型的相邻两张（按快门计数排序），快门计数之差等于序号之差且大于 0，
  * 说明机身在这两张之间没有拍过别的东西——它们来自同一次按住快门。中间被删掉的帧不影响判定（差值照样相等）。
  * 另加拍摄时间相距不超过一分钟作为兜底。
+ *
+ * 曝光包围 vs 对焦包围：Sony 对两者写入同样的标记（ReleaseMode = "Exposure Bracketing"，
+ * ReleaseMode2 = "Single-frame - Exposure Bracketing"），ExifTool 没有单独的对焦包围值，
+ * 所以相机标签本身分不出来。对焦包围时相机逐张把对焦推远，曝光包围则对焦不动，
+ * 因此改看对焦位置（FocusPosition2，0–255，255 为无穷远）：模式含 exposure 的包围链收尾时，
+ * 若每张都有对焦位置、逐张不减且最后一张大于第一张，改判为对焦包围；
+ * 对焦位置不变、倒退或缺任何一张，保守地保持曝光包围。不看曝光三要素——对焦包围里快门、ISO 也会有小波动。
+ * 白平衡 / DRO 包围不受影响。分组 id 仍按分桶键计算，不随改判变化。
  */
 function detectSonyLike(rows: SequenceRow[], out: Map<string, SequenceAssignment>, stats: { skipped: number }) {
   // 按机身 + 类型分桶
@@ -151,7 +169,11 @@ function detectSonyLike(rows: SequenceRow[], out: Map<string, SequenceAssignment
     const flush = () => {
       if (chain.length >= 2) {
         const groupId = 's_' + shortHash(`${body}|${kind}|${chain[0].shutterCount}`)
-        chain.forEach((r, i) => out.set(r.id, { groupId, kind, index: i + 1 }))
+        let finalKind = kind
+        if (kind === 'exposure-bracket' && chain.every((r) => /exposure/i.test(`${r.releaseMode ?? ''} ${r.releaseMode2 ?? ''}`)) && isFocusSweep(chain)) {
+          finalKind = 'focus-bracket'
+        }
+        chain.forEach((r, i) => out.set(r.id, { groupId, kind: finalKind, index: i + 1 }))
       }
       chain = []
     }
@@ -257,7 +279,7 @@ export function recomputeSequenceGroups(): SequenceSummary {
   const rows = db
     .prepare(
       `SELECT id, title, dateTaken, fileSize, exif, isEdited, subSecTimeOriginal, releaseMode, releaseMode2,
-        seqNumber, shutterCount, bodySerial, burstUuid, bracketMode, bracketShot
+        seqNumber, shutterCount, bodySerial, burstUuid, bracketMode, bracketShot, focusPosition
        FROM photos`,
     )
     .all() as SequenceRow[]

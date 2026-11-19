@@ -37,7 +37,7 @@ async function main() {
   const update = db.prepare(`UPDATE photos SET
     releaseMode=@releaseMode, releaseMode2=@releaseMode2, seqNumber=@seqNumber,
     shutterCount=@shutterCount, bodySerial=@bodySerial, burstUuid=@burstUuid,
-    bracketMode=@bracketMode, bracketShot=@bracketShot
+    bracketMode=@bracketMode, bracketShot=@bracketShot, focusPosition=@focusPosition
     WHERE id=@id`)
   let updated = 0
   let skipped = 0

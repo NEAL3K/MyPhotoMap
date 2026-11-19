@@ -108,6 +108,7 @@ export const SEQUENCE_SIGNAL_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   burstUuid: 'TEXT', // Apple BurstUUID
   bracketMode: 'TEXT', // Canon BracketMode，如 AEB / Off
   bracketShot: 'INTEGER', // Canon BracketShotNumber
+  focusPosition: 'INTEGER', // Sony FocusPosition2：对焦位置 0–255（255 = 无穷远），用来区分对焦包围与曝光包围
 }
 
 // 由 sequenceGroups 推导出的列（可由 recomputeSequenceGroups 随时重算）
