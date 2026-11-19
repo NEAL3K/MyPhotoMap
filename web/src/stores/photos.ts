@@ -28,6 +28,21 @@ export interface PhotoExif {
   FocalLength?: number | string
   // 对焦点，归一化 0..1，左上角为原点，已按显示方向（含 EXIF 旋转）换算
   FocusPoint?: { x: number; y: number }
+  // 拍摄参数：文字类为 exiftool 英文原文（界面翻译见 utils/shootingInfo）
+  // 曝光补偿 EV
+  ExposureCompensation?: number
+  ExposureProgram?: string
+  MeteringMode?: string
+  Flash?: string
+  WhiteBalance?: string
+  // 色温（开尔文）
+  ColorTemperature?: number
+  // 对焦距离（米），'inf' 为无穷远
+  FocusDistance?: number | 'inf'
+  // 防抖是否开启
+  Stabilization?: boolean
+  // 相机风格名：Sony Creative Look / Canon Picture Style / Nikon Picture Control / Fuji 胶片模拟
+  CreativeStyle?: string
 }
 
 export interface Photo {
@@ -41,6 +56,8 @@ export interface Photo {
   thumbnailUrl?: string
   // 原始文件的绝对路径（以 / 分隔）
   storageKey?: string
+  // 所属图库的扫描根目录（以 / 分隔的绝对路径）；旧记录可能为空
+  scanRoot?: string | null
   // 原始文件大小（字节）
   fileSize?: number
   // 按真实内容识别的 MIME 类型
@@ -76,6 +93,8 @@ export interface Photo {
   seqGroupId?: string | null
   seqKind?: SequenceKind | null
   seqIndex?: number | null
+  // 机身快门计数（相机写入，不是所有机型都有）
+  shutterCount?: number | null
 }
 
 // 连拍（burst）/ 曝光包围 / 对焦包围

@@ -134,6 +134,12 @@
                                     <template v-else>{{ row.value }}</template>
                                 </span>
                             </div>
+                            <!-- 图库行：悬停显示这张照片的完整文件路径 -->
+                            <div v-else-if="row.label === '图库'" class="info-row">
+                                <span class="info-label">{{ row.label }}</span>
+                                <span class="info-value info-value-hint"
+                                    v-tooltip.bottom.dark="filePath">{{ row.value }}</span>
+                            </div>
                             <div v-else class="info-row">
                                 <span class="info-label">{{ row.label }}</span>
                                 <span class="info-value">{{ row.value }}</span>
@@ -214,6 +220,18 @@ import { usePhotosStore } from '../../stores/photos'
 import { inPortfolio } from '../../utils/portfolio'
 import { cameraName, lensName } from '../../utils/cameraNames'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
+import { libraryName, toDisplayPath } from '../../utils/libraryName'
+import {
+    formatCreativeStyle,
+    formatExposureComp,
+    formatExposureProgram,
+    formatFlash,
+    formatFocusDistance,
+    formatMetering,
+    formatShutterCount,
+    formatStabilization,
+    formatWhiteBalance,
+} from '../../utils/shootingInfo'
 import type { SequenceKind } from '../../stores/photos'
 
 const props = defineProps<{
@@ -625,6 +643,8 @@ const basicRows = computed<InfoRow[]>(() => {
     const lat = p.latitude ?? exif.GPSLatitude
     const lng = p.longitude ?? exif.GPSLongitude
     return compactRows([
+        // 旧记录没有扫描根目录，不显示这一行
+        ['图库', p.scanRoot ? libraryName(p.scanRoot) : ''],
         ['文件名', fileName.value],
         ['文件大小', formatBytes(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
@@ -637,6 +657,13 @@ const basicRows = computed<InfoRow[]>(() => {
         ['地点', p.locationName],
         ['坐标', lat != null && lng != null ? `${toDeg(lat, 'N', 'S')}, ${toDeg(lng, 'E', 'W')}` : ''],
     ])
+})
+
+// 图库行悬停提示：照片文件的完整路径（storageKey 本身就是绝对路径）
+const filePath = computed(() => {
+    const p = photo.value
+    const full = p?.storageKey || p?.scanRoot
+    return full ? toDisplayPath(full) : ''
 })
 
 // 小地图用的 GPS：与「坐标」行取值一致，缺失或非有限数值时不显示地图
@@ -661,6 +688,15 @@ const shootingRows = computed<InfoRow[]>(() => {
         ['光圈', exif.FNumber ? `f/${exif.FNumber}` : ''],
         ['快门', formatShutter(exif.ExposureTime)],
         ['ISO', exif.ISO],
+        ['曝光补偿', formatExposureComp(exif.ExposureCompensation)],
+        ['曝光模式', formatExposureProgram(exif.ExposureProgram)],
+        ['测光模式', formatMetering(exif.MeteringMode)],
+        ['白平衡', formatWhiteBalance(exif.WhiteBalance, exif.ColorTemperature)],
+        ['闪光灯', formatFlash(exif.Flash)],
+        ['对焦距离', formatFocusDistance(exif.FocusDistance)],
+        ['防抖', formatStabilization(exif.Stabilization)],
+        ['创意外观', formatCreativeStyle(exif.CreativeStyle)],
+        ['快门计数', formatShutterCount(photo.value?.shutterCount)],
     ])
 })
 // ---- 后期：修图信息 ----
@@ -1392,6 +1428,11 @@ const postProcess = computed(() => {
     font-family: var(--font-data);
     text-align: right;
     overflow-wrap: anywhere;
+}
+
+/* 图库行：悬停有路径提示，用问号光标暗示可悬停 */
+.info-value-hint {
+    cursor: help;
 }
 
 /* ---- 地点行 ---- */

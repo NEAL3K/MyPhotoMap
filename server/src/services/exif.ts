@@ -29,6 +29,16 @@ export interface NeededExif {
   FocalLength?: number
   // 对焦点：归一化 0..1，左上角为原点，按显示方向（已应用 Orientation）
   FocusPoint?: { x: number; y: number }
+  // 拍摄参数（语言无关，界面再翻译）：见 parseShootingInfo
+  ExposureCompensation?: number // EV
+  ExposureProgram?: string // exiftool 英文原文，如 "Aperture-priority AE"
+  MeteringMode?: string
+  Flash?: string // exiftool 英文原文，如 "Off, Did not fire"
+  WhiteBalance?: string
+  ColorTemperature?: number // 开尔文
+  FocusDistance?: number | 'inf' // 米；'inf' = 无穷远
+  Stabilization?: boolean // 机身 / 镜头防抖是否开启
+  CreativeStyle?: string // 相机风格名：Sony Creative Look/Style、Canon Picture Style、Nikon Picture Control、Fuji 胶片模拟
 }
 
 // 安全格式化日期：支持 ExifDateTime / ExifDate / string，无效时返回 undefined 而不是抛错
@@ -131,6 +141,138 @@ export function parseFocusPoint(focusLocation: unknown, orientation?: number): {
   return { x: r(x), y: r(y) }
 }
 
+export type ShootingInfo = Pick<
+  NeededExif,
+  | 'ExposureCompensation'
+  | 'ExposureProgram'
+  | 'MeteringMode'
+  | 'Flash'
+  | 'WhiteBalance'
+  | 'ColorTemperature'
+  | 'FocusDistance'
+  | 'Stabilization'
+  | 'CreativeStyle'
+>
+
+// 非空字符串，去首尾空白；"Unknown" / "n/a" 之类等同于没有
+const infoStr = (v: unknown): string | undefined => {
+  if (typeof v !== 'string') return undefined
+  const s = v.trim()
+  return s === '' || /^(unknown|n\/a|not defined|undefined|none)$/i.test(s) ? undefined : s
+}
+
+// 数字或数字字符串（含 "+0.3"），否则 undefined
+const infoNum = (v: unknown): number | undefined => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v.trim())
+    return Number.isFinite(n) ? n : undefined
+  }
+  return undefined
+}
+
+// 距离："1.25 m" / "inf" / 数字（米）；无法解析返回 undefined，无穷远返回 Infinity
+function infoMeters(v: unknown): number | undefined {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
+  if (typeof v !== 'string') return undefined
+  const s = v.trim()
+  if (/^(inf|infinity|∞)/i.test(s)) return Infinity
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*m?$/i)
+  return m ? Number(m[1]) : undefined
+}
+
+// 防抖开关：文本里有 on 即开、只有 off 即关；"Sensor-shift; On (mode 1...)" "Dual2 IS" "On, Body-only" 都算开
+function infoStabilization(v: unknown): boolean | undefined {
+  if (typeof v === 'boolean') return v
+  if (typeof v === 'number') return v !== 0
+  if (typeof v !== 'string') return undefined
+  const on = /\bon\b|^(sensor-shift|dual|body|lens|optical)/i.test(v)
+  const off = /\boff\b/i.test(v)
+  if (on) return true
+  if (off) return false
+  return undefined
+}
+
+// 无穷远判定：超过 100 米的对焦距离（Sony 远景时会给出几十到几百米的估计值）都按无穷远
+const FOCUS_INFINITY_M = 100
+
+function infoFocusDistance(tags: any): number | 'inf' | undefined {
+  let m: number | undefined
+  // Nikon FocusDistance、Sony FocusDistance2
+  for (const v of [tags.FocusDistance, tags.FocusDistance2]) {
+    const d = infoMeters(v)
+    if (d !== undefined && d > 0) { m = d; break }
+  }
+  // Canon 只给景深的近 / 远界（Lower / Upper）：对焦距离 s 满足 2/s = 1/近 + 1/远（调和平均）；远界为无穷远时 s = 2 × 近
+  if (m === undefined) {
+    const near = infoMeters(tags.FocusDistanceLower)
+    let far = infoMeters(tags.FocusDistanceUpper)
+    if (near !== undefined && near > 0 && far !== undefined && far >= near) {
+      if (far >= 600) far = Infinity // Canon 用 655.35 表示无穷远
+      m = Number.isFinite(far) ? (2 * near * far) / (near + far) : 2 * near
+    }
+  }
+  // 通用 EXIF SubjectDistance（0 = 未知）
+  if (m === undefined) {
+    const d = infoMeters(tags.SubjectDistance)
+    if (d !== undefined && d > 0) m = d
+  }
+  if (m === undefined) return undefined
+  if (m >= FOCUS_INFINITY_M) return 'inf'
+  return Math.round(m * 100) / 100
+}
+
+/**
+ * 拍摄参数（曝光补偿、曝光 / 测光模式、白平衡、闪光灯、对焦距离、防抖、相机风格）
+ * 文字类字段保留 exiftool 的英文原文，界面按原文翻译；数值类字段统一单位。读不到的字段不输出
+ */
+export function parseShootingInfo(tags: any): ShootingInfo {
+  const out: ShootingInfo = {}
+
+  // 曝光补偿：iPhone 会给 -0.705 这类值，取两位小数
+  const ec = infoNum(tags.ExposureCompensation)
+  if (ec !== undefined && Math.abs(ec) <= 20) out.ExposureCompensation = Math.round(ec * 100) / 100
+
+  // 曝光模式：优先 ExposureProgram；没有时才用 ExposureMode 的 Manual / Auto
+  const prog = infoStr(tags.ExposureProgram)
+  if (prog) out.ExposureProgram = prog
+  else {
+    const mode = infoStr(tags.ExposureMode)
+    if (mode === 'Manual' || mode === 'Auto') out.ExposureProgram = mode
+  }
+
+  // 测光：Sony 的 MeteringMode2 比标准 MeteringMode 多出点测光大小、高光重点
+  const metering = infoStr(tags.MeteringMode2) ?? infoStr(tags.MeteringMode)
+  if (metering && !/^other$/i.test(metering)) out.MeteringMode = metering
+
+  const flash = infoStr(tags.Flash)
+  if (flash && !/^no flash function$/i.test(flash)) out.Flash = flash
+
+  // 白平衡：exiftool 读到的是机型厂商信息优先（Sony 为 Auto / Daylight / Color Temperature/Color Filter 等）
+  const wb = infoStr(tags.WhiteBalance)
+  if (wb) out.WhiteBalance = wb
+
+  // 色温：只收数值（Sony 自动白平衡时是文字 "Auto"，没有可靠色温）
+  const kelvin = infoNum(tags.ColorTemperature) ?? infoNum(tags.ColorTempKelvin)
+  if (kelvin !== undefined && kelvin >= 1500 && kelvin <= 20000) out.ColorTemperature = Math.round(kelvin)
+
+  const focus = infoFocusDistance(tags)
+  if (focus !== undefined) out.FocusDistance = focus
+
+  for (const v of [tags.ImageStabilization, tags.VibrationReduction, tags.ShakeReduction, tags.SteadyShot]) {
+    const st = infoStabilization(v)
+    if (st !== undefined) { out.Stabilization = st; break }
+  }
+
+  // 相机风格：Sony CreativeStyle、Canon PictureStyle、Nikon PictureControlName、Fuji FilmMode、Panasonic PhotoStyle
+  for (const v of [tags.CreativeStyle, tags.PictureStyle, tags.PictureControlName, tags.FilmMode, tags.PhotoStyle]) {
+    const st = infoStr(v)
+    if (st) { out.CreativeStyle = st; break }
+  }
+
+  return out
+}
+
 function buildExif(tags: any, metadata: Metadata): NeededExif {
   return {
     DateTimeOriginal: formatDate(tags.DateTimeOriginal),
@@ -156,6 +298,7 @@ function buildExif(tags: any, metadata: Metadata): NeededExif {
     ISO: tags.ISO,
     FocalLength: tags.FocalLength,
     FocusPoint: parseFocusPoint(tags.FocusLocation, tags.Orientation),
+    ...parseShootingInfo(tags),
   }
 }
 

@@ -14,6 +14,7 @@
     "update-aspect-ratio": "tsx src/scripts/update-aspect-ratio.ts",
     "regen-thumbs": "tsx src/scripts/regenerate-thumbnails.ts",
     "backfill-focus-point": "tsx src/scripts/backfill-focus-point.ts",
+    "backfill-shooting-info": "tsx src/scripts/backfill-shooting-info.ts",
     "backfill-edit-signals": "tsx src/scripts/backfill-edit-signals.ts",
     "recompute-edit-detection": "tsx src/scripts/recompute-edit-detection.ts",
     "backfill-sequence-signals": "tsx src/scripts/backfill-sequence-signals.ts",
