@@ -1,10 +1,14 @@
 <template>
   <div ref="reelEl" class="reel" aria-label="作品胶片">
     <div class="track" :style="{ transform: `translateX(${offset}px)`, transition: placed ? '' : 'none' }">
-      <button v-for="(it, i) in items" :key="it.id" type="button" class="fr" :aria-current="i === index"
-        :aria-label="it.label" @click="emit('select', i)">
-        <img v-if="it.thumb" :src="it.thumb" alt="" loading="lazy" decoding="async" draggable="false" />
-      </button>
+      <template v-for="(it, i) in items" :key="it.id">
+        <!-- 换天分隔：竖排的月.日（只在传了 divider 时出现） -->
+        <span v-if="it.divider" class="day-div" aria-hidden="true"><i>{{ it.divider }}</i></span>
+        <button type="button" class="fr" :aria-current="i === index"
+          :aria-label="it.label" @click="emit('select', i)">
+          <img v-if="it.thumb" :src="it.thumb" alt="" loading="lazy" decoding="async" draggable="false" />
+        </button>
+      </template>
     </div>
     <!-- 对焦框：固定在片门中央，切换后脉冲一次 -->
     <div ref="afEl" class="af-frame" aria-hidden="true">
@@ -17,21 +21,35 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 
 const props = defineProps<{
-  items: { id: string | number; thumb?: string; label: string }[] // thumb 必须是缩略图地址
+  // thumb 必须是缩略图地址；divider 非空时在这一格前加一道换天分隔，内容为分隔上的文字
+  items: { id: string | number; thumb?: string; label: string; divider?: string }[]
   index: number
 }>()
 const emit = defineEmits<{ (e: 'select', i: number): void }>()
 
 const FW = 93 // 画格宽（约 3:2）
 const GAP = 10
+const DW = 26 // 换天分隔宽
 
 const reelEl = ref<HTMLElement | null>(null)
 const afEl = ref<HTMLElement | null>(null)
 const width = ref(0)
 const placed = ref(false) // 首次定位前不加过渡
 
+// 每格左边缘的位置：前面的画格与换天分隔（各自带一个间距）依次累加
+const lefts = computed(() => {
+  const out: number[] = []
+  let x = 0
+  for (const it of props.items) {
+    if (it.divider) x += DW + GAP
+    out.push(x)
+    x += FW + GAP
+  }
+  return out
+})
+
 // 让当前格的中心对准条的中心
-const offset = computed(() => width.value / 2 - (props.index * (FW + GAP) + FW / 2))
+const offset = computed(() => width.value / 2 - ((lefts.value[props.index] ?? 0) + FW / 2))
 
 let ro: ResizeObserver | null = null
 onMounted(() => {
@@ -111,6 +129,37 @@ watch(() => props.index, () => {
   max-height: 100%;
   display: block;
   user-select: none;
+}
+
+/* 换天分隔：一道细竖线，日期竖排在线旁 */
+.day-div {
+  flex: 0 0 26px;
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.day-div::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid rgba(217, 210, 192, 0.35);
+}
+
+.day-div i {
+  position: relative;
+  padding: 4px 0;
+  background: var(--film-base);
+  font-family: var(--font-mono);
+  font-style: normal;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  color: rgba(217, 210, 192, 0.85);
+  writing-mode: vertical-rl;
+  white-space: nowrap;
 }
 
 .fr:hover { opacity: 0.9; }
