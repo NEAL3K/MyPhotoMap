@@ -6,6 +6,7 @@ import Gallery from './pages/Gallery.vue'
 import MapGlobe from './pages/MapGlobe.vue'
 import CelestialMap from './pages/CelestialMap.vue'
 import Group from './pages/Group.vue'
+import AlbumPreview from './pages/AlbumPreview.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -21,5 +22,7 @@ export const router = createRouter({
     { path: '/map', component: MapGlobe },
     { path: '/celestial', component: CelestialMap },
     { path: '/group', component: Group },
+    // 相册内页的临时预览：相册接口完成前按 ?from=&to= 日期取一段照片，不在导航里
+    { path: '/album-preview', component: AlbumPreview },
   ],
 })
