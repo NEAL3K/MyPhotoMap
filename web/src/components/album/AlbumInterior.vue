@@ -280,7 +280,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   cursor: default;
 }
 
-/* 展签底部：与作品集页一致 */
+/* 展签底部 */
 .label-foot {
   display: flex;
   flex-direction: column;
@@ -367,7 +367,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   opacity: 0.6;
 }
 
-/* ---- 单幅页：与作品集页同样的网格与胶片栏 ---- */
+/* ---- 单幅页：大图 + 展签的网格与胶片栏 ---- */
 .single {
   position: absolute;
   inset: 0;

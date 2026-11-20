@@ -1,6 +1,5 @@
 import { Router } from 'express'
 import { getDB } from '../db'
-import { aggregateDays } from '../services/days'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { validateFilter } from '../services/photoFilter'
 import { photoStats, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
@@ -45,13 +44,6 @@ photosRouter.get('/locations', (_req, res) => {
     .prepare('SELECT id, latitude, longitude, thumbnailUrl, originalUrl, dateTaken FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL')
     .all()
   res.json(rows)
-})
-
-// 按天汇总（供作品集读数中的拍摄天数）：必须注册在 /:id 之前
-photosRouter.get('/days', (req, res) => {
-  const year = typeof req.query.year === 'string' && /^\d{4}$/.test(req.query.year) ? req.query.year : undefined
-  const rows = getDB().prepare('SELECT dateTaken, exif FROM photos').all() as { dateTaken?: string; exif?: string }[]
-  res.json(aggregateDays(rows, year))
 })
 
 // 按筛选条件查询照片：{ filter?, limit?, offset?, order? }，返回 { total, photos }，每张带 localDay 和 placeSource。必须注册在 /:id 之前
