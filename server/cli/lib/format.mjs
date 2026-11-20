@@ -1,0 +1,76 @@
+// --pretty 的人类可读输出：对齐的表格、键值行。中日韩字符按两格宽度对齐
+function charWidth(cp) {
+  return cp >= 0x1100 &&
+    (cp <= 0x115f || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6))
+    ? 2
+    : 1
+}
+
+export function displayWidth(s) {
+  let w = 0
+  for (const ch of String(s)) w += charWidth(ch.codePointAt(0))
+  return w
+}
+
+export const pad = (s, w) => String(s) + ' '.repeat(Math.max(0, w - displayWidth(s)))
+const cell = (v) => (v === null || v === undefined || v === '' ? '-' : String(v).replace(/\s+/g, ' '))
+
+/** columns: [{ title, get(row), align? }] */
+export function table(rows, columns) {
+  if (!rows.length) return '（空）'
+  const data = rows.map((r) => columns.map((c) => cell(c.get(r))))
+  const widths = columns.map((c, i) => Math.max(displayWidth(c.title), ...data.map((d) => displayWidth(d[i]))))
+  const line = (cells) =>
+    cells
+      .map((v, i) => (columns[i].align === 'right' ? ' '.repeat(Math.max(0, widths[i] - displayWidth(v))) + v : pad(v, widths[i])))
+      .join('  ')
+      .trimEnd()
+  return [line(columns.map((c) => c.title)), widths.map((w) => '-'.repeat(w)).join('  '), ...data.map(line)].join('\n')
+}
+
+/** 键值行，键对齐；值为 undefined 的行省略 */
+export function keyValues(pairs) {
+  const list = pairs.filter(([, v]) => v !== undefined)
+  const w = Math.max(0, ...list.map(([k]) => displayWidth(k)))
+  return list.map(([k, v]) => `${pad(k, w)}  ${cell(v)}`).join('\n')
+}
+
+export function shortId(id) {
+  return id && id.length > 12 ? id.slice(0, 10) + '…' : id
+}
+
+export function dateRange(from, to) {
+  if (!from && !to) return null
+  return from === to ? from : `${from ?? '…'} ~ ${to ?? '…'}`
+}
+
+/** 筛选条件的一句话描述 */
+export function describeFilter(f) {
+  if (!f || !Object.keys(f).length) return '无筛选条件（只含手动加入的照片）'
+  const parts = []
+  if (f.dateFrom || f.dateTo) parts.push(`日期 ${dateRange(f.dateFrom, f.dateTo)}`)
+  if (f.cities) parts.push(`城市 ${f.cities.join('/')}`)
+  if (f.placeNames) parts.push(`地名 ${f.placeNames.join('/')}`)
+  if (f.placeGroupIds) parts.push(`地点组 ${f.placeGroupIds.join('/')}`)
+  if (f.edited === true) parts.push('只要成片')
+  if (f.edited === false) parts.push('只要非成片')
+  if (f.cameras) parts.push(`相机 ${f.cameras.join('/')}`)
+  if (f.lenses) parts.push(`镜头 ${f.lenses.join('/')}`)
+  return parts.join('，')
+}
+
+const SOURCE_LABEL = { photo: '单张手动', group: '整组手动', auto: '自动挑选', city: '城市名' }
+export const placeSourceLabel = (s) => (s ? SOURCE_LABEL[s] ?? s : '无地名')
+
+export function photosTable(photos, extra = []) {
+  return table(photos, [
+    { title: '照片 id', get: (p) => shortId(p.id) },
+    { title: '日期', get: (p) => p.localDay },
+    { title: '地名', get: (p) => p.locationName },
+    { title: '来源', get: (p) => placeSourceLabel(p.placeSource) },
+    { title: '城市', get: (p) => p.city },
+    { title: '成片', get: (p) => (p.isEdited === 1 ? '是' : '') },
+    { title: '相机', get: (p) => p.camera },
+    ...extra,
+  ])
+}
