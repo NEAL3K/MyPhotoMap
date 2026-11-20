@@ -14,11 +14,19 @@ import { librariesRouter } from './routes/libraries'
 import { fsRouter } from './routes/fs'
 import { albumsRouter } from './routes/albums'
 import { initWebSocketServer } from './services/websocket'
+import { loopbackGuard } from './middleware/auth'
+import { getToken, writeRuntimeFile } from './services/runtime'
 
 prepareDB()
 
 const app = express()
 app.use(express.json({ limit: '5mb' }))
+
+// /api 只接受本机访问；修改类请求不接受其他网站的 Origin
+app.use('/api', loopbackGuard)
+
+// 界面取修改接口的令牌（跨站网页读不到响应；Host 经上面的防护校验）
+app.get('/api/session', (_req, res) => res.json({ token: getToken() }))
 
 // API routes
 app.use('/api/photos', photosRouter)
@@ -57,5 +65,6 @@ initWebSocketServer(httpServer)
 httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`MyPhotoMap server listening on http://localhost:${APP.PORT}`)
   console.log(`WebSocket server ready on ws://localhost:${APP.PORT}/ws/scan`)
+  writeRuntimeFile(APP.PORT)
 })
 
