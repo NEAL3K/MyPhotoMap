@@ -1,4 +1,4 @@
-/** 相册接口的读取封装和相册墙用到的文字格式化（只读，不涉及令牌） */
+/** 相册接口的读取与修改封装，以及相册墙用到的文字格式化。修改类接口需要令牌（见下方 mutate） */
 
 export type AlbumSummary = {
   id: number
@@ -56,6 +56,93 @@ export async function fetchMemberIds(id: number | 'loose'): Promise<string[]> {
     if (!r.photos.length || ids.length >= r.total) return ids
   }
 }
+
+/** 一批照片在每本相册里的成员情况：memberIds 只含传入的 id 中属于该相册的那些 */
+export type AlbumMembership = { albumId: number; memberIds: string[] }
+
+const ID_CHUNK = 5000
+
+/** 一批照片各自在哪些相册里；id 较多时分块请求再合并 */
+export async function fetchMembership(ids: string[]): Promise<AlbumMembership[]> {
+  const merged = new Map<number, string[]>()
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const part = ids.slice(i, i + ID_CHUNK)
+    const res = await fetch('/api/albums/membership', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: part }),
+    })
+    if (!res.ok) throw new Error(await errorMessage(res, '读取相册归属失败'))
+    for (const m of (await res.json()) as AlbumMembership[]) {
+      const list = merged.get(m.albumId) ?? []
+      for (const id of m.memberIds) list.push(id)
+      merged.set(m.albumId, list)
+    }
+  }
+  return [...merged].map(([albumId, memberIds]) => ({ albumId, memberIds }))
+}
+
+// ---------- 修改（需要令牌） ----------
+
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const msg = (await res.json())?.error
+    if (typeof msg === 'string' && msg) return msg
+  } catch { /* 响应不是 JSON */ }
+  return `${fallback}（${res.status}）`
+}
+
+// 令牌每次启动软件随机生成：取一次缓存起来，被拒绝（软件重启过）时重取一次再重试
+let tokenPromise: Promise<string> | null = null
+
+function getToken(force = false): Promise<string> {
+  if (force || !tokenPromise) {
+    tokenPromise = fetch('/api/session')
+      .then(async (res) => {
+        if (!res.ok) throw new Error(await errorMessage(res, '获取令牌失败'))
+        const t = (await res.json())?.token
+        if (typeof t !== 'string' || !t) throw new Error('获取令牌失败')
+        return t
+      })
+      .catch((e) => {
+        tokenPromise = null // 失败不缓存，下次重新取
+        throw e
+      })
+  }
+  return tokenPromise
+}
+
+async function mutate<T>(method: string, url: string, body: unknown): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const token = await getToken(attempt > 0)
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      body: JSON.stringify(body),
+    })
+    if (res.status === 401 && attempt === 0) continue
+    if (!res.ok) throw new Error(await errorMessage(res, '操作失败'))
+    return res.json() as Promise<T>
+  }
+}
+
+/** 新建相册（只有名称，没有筛选条件：只含手动加入的照片） */
+export const createAlbum = (name: string) => mutate<AlbumSummary>('POST', '/api/albums', { name })
+
+async function setMembers(albumId: number, path: 'photos' | 'photos/remove', ids: string[]): Promise<number> {
+  let changed = 0
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const r = await mutate<{ changed: number }>('POST', `/api/albums/${albumId}/${path}`, { ids: ids.slice(i, i + ID_CHUNK) })
+    changed += r.changed
+  }
+  return changed
+}
+
+/** 手动加入：返回实际写入的张数（库里不存在的 id 被忽略） */
+export const addToAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos', ids)
+
+/** 手动移出：一定不在相册里（筛选条件也拉不回来） */
+export const removeFromAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos/remove', ids)
 
 const dot = (d: string) => d.replace(/-/g, '.')
 

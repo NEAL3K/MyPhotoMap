@@ -451,3 +451,26 @@ export function previewPhotos(albumId: number, input: unknown): { unknown: strin
   for (const id of known) (is.get(...m.params, id) ? currentMembers : nonMembers).push(id)
   return { unknown, currentMembers, nonMembers }
 }
+
+/**
+ * 一批照片分别在哪些相册里（只读）：对每本相册返回这批 id 里属于它成员的那些。
+ * 按成员规则逐本相册查询，id 分块以避开 SQLite 的参数个数上限；没有任何成员的相册也会返回（memberIds 为空）
+ */
+export function membershipOf(input: unknown): { albumId: number; memberIds: string[] }[] {
+  const ids = checkIds(asBody(input).ids)
+  const db = getDB()
+  const CHUNK = 500
+  const rows = db.prepare('SELECT id, filter FROM albums ORDER BY id').all() as { id: number; filter: string | null }[]
+  return rows.map((r) => {
+    const m = membershipSql(r.id, parseStoredFilter(r.filter))
+    const memberIds: string[] = []
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const part = ids.slice(i, i + CHUNK)
+      const found = db
+        .prepare(`SELECT p.id AS id FROM photos p WHERE ${m.where} AND p.id IN (${part.map(() => '?').join(',')})`)
+        .all(...m.params, ...part) as { id: string }[]
+      for (const f of found) memberIds.push(f.id)
+    }
+    return { albumId: r.id, memberIds }
+  })
+}
