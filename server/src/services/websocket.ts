@@ -119,6 +119,27 @@ class ScanSessionManager {
 export const scanSessionManager = new ScanSessionManager()
 
 /**
+ * 全局事件通道（/ws/events）：数据被改动后通知所有已打开的界面刷新。
+ * 目前只有 albums-changed（相册被创建、修改、删除，或成员被手动调整），不管改动来自界面还是命令行
+ */
+export type AppEvent = { type: 'albums-changed'; albumId?: number }
+
+const eventClients = new Set<WebSocket>()
+
+export function broadcastEvent(event: AppEvent): void {
+  const message = JSON.stringify(event)
+  for (const ws of eventClients) {
+    if (ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(message)
+      } catch {}
+    } else {
+      eventClients.delete(ws)
+    }
+  }
+}
+
+/**
  * 初始化 WebSocket 服务器
  */
 export function initWebSocketServer(httpServer: HTTPServer): WebSocketServer {
@@ -129,6 +150,17 @@ export function initWebSocketServer(httpServer: HTTPServer): WebSocketServer {
   // 手动处理 HTTP 升级请求
   httpServer.on('upgrade', (request, socket, head) => {
     const url = request.url || ''
+
+    // 全局事件通道
+    if (url === '/ws/events') {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        eventClients.add(ws)
+        ws.on('close', () => eventClients.delete(ws))
+        ws.on('error', () => eventClients.delete(ws))
+        ws.send(JSON.stringify({ type: 'connected' }))
+      })
+      return
+    }
 
     // 检查是否是 WebSocket 扫描路径
     if (url.startsWith('/ws/scan/')) {

@@ -3,6 +3,7 @@ import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
 import { addPhotos, createAlbum, deleteAlbum, getAlbum, listAlbumPhotos, listAlbums, previewFilter, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { validatePage } from '../services/photoQuery'
+import { broadcastEvent } from '../services/websocket'
 
 export const albumsRouter = Router()
 
@@ -19,6 +20,18 @@ function queryInt(v: unknown, name: string): number | undefined {
   if (!Number.isInteger(n)) throw new ApiError(400, `${name} 必须是整数`)
   return n
 }
+
+// 任何成功的修改（预览除外）之后通知界面刷新；界面和命令行的改动走同一条路
+albumsRouter.use((req, res, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.path.endsWith('/preview')) {
+    res.on('finish', () => {
+      if (res.statusCode >= 400) return
+      const m = /^\/(\d+)(\/|$)/.exec(req.path)
+      broadcastEvent({ type: 'albums-changed', albumId: m ? Number(m[1]) : undefined })
+    })
+  }
+  next()
+})
 
 // 只读接口不需要令牌；所有会修改相册的接口都挂 requireToken（见 middleware/auth.ts）
 
