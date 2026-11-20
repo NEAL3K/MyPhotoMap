@@ -66,7 +66,7 @@ onMounted(() => {
 
 <style scoped>
 .album-page {
-  /* 与作品集页同一套配色：日间暖纸色 */
+  /* 与相册墙同一套配色：日间暖纸色 */
   --p-bg: #f3f0ea;
   --p-text: #1a1814;
   --p-muted: #7a7366;

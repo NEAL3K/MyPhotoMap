@@ -21,7 +21,7 @@
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
       <RouterLink to="/gallery">画廊</RouterLink>
-      <RouterLink to="/portfolio">作品集</RouterLink>
+      <RouterLink to="/albums">作品集</RouterLink>
       <RouterLink to="/map">足迹</RouterLink>
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>

@@ -1,8 +1,3 @@
-export type DaySummary = {
-  date: string // YYYY-MM-DD
-  count: number
-}
-
 /**
  * 从 EXIF（JSON 字符串或已解析对象）取拍摄时区偏移，形如 "+09:00"：OffsetTimeOriginal，回退 OffsetTime。
  * 取不到或格式不对返回 null（表示没有记录时区）。
@@ -64,16 +59,3 @@ export function rowDayKey(row: { dateTaken?: string | null; exif?: string | null
   return dayKey(row.dateTaken, exifOffset(row.exif))
 }
 
-/** 纯函数：按天汇总照片数 */
-export function aggregateDays(rows: { dateTaken?: string | null; exif?: string | null }[], year?: string): DaySummary[] {
-  const byDay = new Map<string, number>()
-  for (const r of rows) {
-    const key = rowDayKey(r)
-    if (!key) continue
-    if (year && !key.startsWith(year + '-')) continue
-    byDay.set(key, (byDay.get(key) ?? 0) + 1)
-  }
-  return [...byDay.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([date, count]) => ({ date, count }))
-}

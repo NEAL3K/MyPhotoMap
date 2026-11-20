@@ -271,7 +271,7 @@ export const COMMANDS = [
     usage: 'photomap album list',
     options: {},
     examples: [{ command: 'photomap album list --pretty', description: '' }],
-    output: '[{ id, name, description, filter, photoCount, editedCount, dateFrom, dateTo, topCities, manualAddedCount, manualRemovedCount, coverPhotoId, … }]',
+    output: '[{ id, name, description, filter, photoCount, editedCount, dateFrom, dateTo, topCities, previewPhotoIds, manualAddedCount, manualRemovedCount, coverPhotoId, … }]',
     async run() {
       const list = await api('GET', '/api/albums')
       return { data: list, text: () => (list.length ? albumsTable(list) : '还没有相册') }
