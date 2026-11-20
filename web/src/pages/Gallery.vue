@@ -14,6 +14,16 @@
           <div class="toolbar">
             <div class="summary">共 {{ photos.length }} 张</div>
             <div class="actions">
+              <!-- 选择模式：点击照片勾选，底部出现批量加入 / 移出相册的操作条 -->
+              <button class="pill" :class="{ active: selectMode }" :disabled="photos.length === 0"
+                :title="selectMode ? '退出选择（Esc）' : '选择多张照片，批量加入或移出相册'" @click="toggleSelectMode">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4" y="4" width="16" height="16" rx="3" />
+                  <path v-if="selectMode" d="M8.5 12.3l2.5 2.5 4.5-5" />
+                </svg>
+                {{ selectMode ? '退出选择' : '选择' }}
+              </button>
               <button class="pill" @click="toggleSortOrder"
                 :title="sortAscending ? '当前：按时间正序（点击切换为倒序）' : '当前：按时间倒序（点击切换为正序）'">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
@@ -79,15 +89,18 @@
                       <template v-if="item.kind === 'day'">
                         <DateGroupHeader :id="`day-${item.day.fullDate}`" :label="`${item.day.date}日`"
                           :photos="item.day.photos" :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
-                          @toggle="toggleCollapse(`day-${item.day.fullDate}`)" />
+                          :select-mode="selectMode" :select-state="daySelectState(item.day)"
+                          @toggle="toggleCollapse(`day-${item.day.fullDate}`)" @select-day="selectDay(item.day)" />
 
                         <PhotoGroup :cards="item.day.cards" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
-                          @open="viewerPhotoId = $event.id" />
+                          :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
+                          @open="viewerPhotoId = $event.id" @select="onCardSelect" />
                       </template>
 
                       <!-- 并排行：若干小日期共用一行，不可单独折叠（忽略这些日期的折叠状态） -->
                       <PhotoGroup v-else :packed-days="item.days" :collapsed="false"
-                        @open="viewerPhotoId = $event.id" />
+                        :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
+                        @open="viewerPhotoId = $event.id" @select="onCardSelect" @select-day="selectDay" />
                     </template>
                   </template>
                 </template>
@@ -101,6 +114,27 @@
     <!-- 右侧时间轴定位条 -->
     <TimelineNav :groups="groupedPhotos" />
 
+    <!-- 选择模式的批量操作条 -->
+    <Transition name="sel-bar">
+      <div v-if="selectMode" class="sel-bar" role="toolbar" aria-label="批量操作">
+        <span class="sel-count">已选 {{ selectedPhotoIds.length }} 张</span>
+        <div class="sel-anchor">
+          <button class="pill" :class="{ active: picker === 'add' }" :disabled="!selectedPhotoIds.length"
+            @click="togglePicker('add')">加入相册…</button>
+          <AlbumPicker v-if="picker === 'add'" mode="add" variant="gallery" placement="up" align="left"
+            :photo-ids="selectedPhotoIds" @close="picker = null" @notice="notify" />
+        </div>
+        <div class="sel-anchor">
+          <button class="pill" :class="{ active: picker === 'remove' }" :disabled="!selectedPhotoIds.length"
+            @click="togglePicker('remove')">移出相册…</button>
+          <AlbumPicker v-if="picker === 'remove'" mode="remove" variant="gallery" placement="up" align="left"
+            :photo-ids="selectedPhotoIds" @close="picker = null" @notice="notify" />
+        </div>
+        <button class="pill" @click="exitSelectMode">取消</button>
+      </div>
+    </Transition>
+    <AlbumToast :notice="notice" variant="gallery" />
+
     <!-- 页内照片查看器 -->
     <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences />
 
@@ -111,7 +145,7 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, computed, ref, watch } from 'vue'
-import { usePhotosStore } from '../stores/photos'
+import { usePhotosStore, type Photo } from '../stores/photos'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'
@@ -128,6 +162,10 @@ import MonthSidebar from '../components/gallery/MonthSidebar.vue'
 import { useBrowsingMonth } from '../components/gallery/useBrowsingMonth'
 import ApertureIntro from '../components/gallery/ApertureIntro.vue'
 import { hasIrisPlayed, markIrisPlayed } from '../composables/irisTransition'
+import AlbumPicker from '../components/album/AlbumPicker.vue'
+import AlbumToast from '../components/album/AlbumToast.vue'
+import { useNotice } from '../composables/useNotice'
+import type { DayGroup } from '../utils/groupPhotosByDate'
 
 // 光圈只在首次进入画廊时播放，之后直接显示；setup 时决定一次并立即标记
 const playIris = !hasIrisPlayed()
@@ -193,6 +231,116 @@ const orderedPhotos = computed(() =>
   )
 )
 const viewerPhotoId = ref<string | null>(null)
+
+// ---- 选择模式：批量加入 / 移出相册 ----
+// 选择以「卡片」为单位，键是卡片封面照片的 id：一组连拍 / 包围曝光是一张卡片，选中它就选中全部成员
+const selectMode = ref(false)
+const selected = ref<ReadonlySet<string>>(new Set())
+const EMPTY_KEYS: ReadonlySet<string> = new Set()
+const picker = ref<'add' | 'remove' | null>(null)
+const { notice, notify } = useNotice()
+// Shift+点击的起点：上一次点击的卡片
+let anchorKey: string | null = null
+
+// 卡片键 → 它代表的全部照片 id
+const cardPhotoIds = computed(() => {
+  const map = new Map<string, string[]>()
+  for (const y of groupedPhotos.value)
+    for (const m of y.months)
+      for (const d of m.days)
+        for (const c of d.cards) map.set(c.photo.id, c.seq ? c.seq.members.map((p) => p.id) : [c.photo.id])
+  return map
+})
+
+// 当前显示出来的卡片键，按显示顺序：折叠的年 / 月 / 日不算（并排行里的日期不能折叠，始终显示）。Shift+点击按它取范围
+const visibleCardKeys = computed(() => {
+  const keys: string[] = []
+  const take = (d: DayGroup) => { for (const c of d.cards) keys.push(c.photo.id) }
+  for (const y of groupedPhotos.value) {
+    if (isCollapsed(`year-${y.year}`)) continue
+    for (const m of y.months) {
+      if (isCollapsed(`month-${m.fullMonth}`)) continue
+      for (const item of monthLayouts.value.get(m.fullMonth) ?? []) {
+        if (item.kind === 'row') item.days.forEach(take)
+        else if (!isCollapsed(`day-${item.day.fullDate}`)) take(item.day)
+      }
+    }
+  }
+  return keys
+})
+
+// 已选照片 id（一组连拍按全部成员计），张数 = 真实照片数
+const selectedPhotoIds = computed(() => {
+  const ids: string[] = []
+  for (const k of selected.value) for (const id of cardPhotoIds.value.get(k) ?? []) ids.push(id)
+  return ids
+})
+
+function exitSelectMode() {
+  selectMode.value = false
+  selected.value = new Set()
+  anchorKey = null
+  picker.value = null
+}
+
+function toggleSelectMode() {
+  if (selectMode.value) exitSelectMode()
+  else selectMode.value = true
+}
+
+function togglePicker(kind: 'add' | 'remove') {
+  picker.value = picker.value === kind ? null : kind
+}
+
+function onCardSelect(photo: Photo, shift: boolean) {
+  const key = photo.id
+  const next = new Set(selected.value)
+  const order = visibleCardKeys.value
+  const from = shift && anchorKey ? order.indexOf(anchorKey) : -1
+  const to = order.indexOf(key)
+  if (from >= 0 && to >= 0) {
+    // Shift+点击：把起点与这张之间（含两端）全部选上
+    const [a, b] = from <= to ? [from, to] : [to, from]
+    for (let i = a; i <= b; i++) next.add(order[i])
+  } else if (next.has(key)) {
+    next.delete(key)
+  } else {
+    next.add(key)
+  }
+  selected.value = next
+  anchorKey = key
+}
+
+// 某一天卡片的选择情况；全选当天 / 取消当天
+function daySelectState(day: DayGroup): 'none' | 'some' | 'all' {
+  const n = day.cards.filter((c) => selected.value.has(c.photo.id)).length
+  return n === 0 ? 'none' : n === day.cards.length ? 'all' : 'some'
+}
+
+function selectDay(day: DayGroup) {
+  const next = new Set(selected.value)
+  if (daySelectState(day) === 'all') for (const c of day.cards) next.delete(c.photo.id)
+  else for (const c of day.cards) next.add(c.photo.id)
+  selected.value = next
+  anchorKey = null
+}
+
+// 照片刷新后，已选的卡片可能不存在了（被移走、分组变化）：只留下仍然存在的
+watch(cardPhotoIds, (map) => {
+  if (!selected.value.size) return
+  const kept = [...selected.value].filter((k) => map.has(k))
+  if (kept.length !== selected.value.size) selected.value = new Set(kept)
+})
+
+// Esc 退出选择模式（选择器打开时它自己先处理 Esc；查看器 / 输入框里的 Esc 不归这里）
+function onSelectKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !selectMode.value || viewerPhotoId.value) return
+  const tag = (e.target as HTMLElement | null)?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  exitSelectMode()
+}
+onMounted(() => window.addEventListener('keydown', onSelectKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onSelectKeydown))
 
 // 折叠状态管理
 const collapsedIds = ref(new Set<string>())
@@ -279,6 +427,10 @@ onMounted(() => {
   --g-surface: rgba(120, 95, 40, 0.07);
   --g-panel: rgba(255, 252, 245, 0.78);
   --g-panel-solid: #fffdf8;
+  /* 浮层（选择模式操作条、选相册弹层、操作提示）：半透明毛玻璃 */
+  --g-float-bg: rgba(255, 253, 248, 0.9);
+  --g-float-border: rgba(120, 95, 40, 0.16);
+  --g-float-hover: rgba(120, 95, 40, 0.07);
   --g-bar-bg: rgba(250, 247, 240, 0.78);
   --g-bar-bg-solid: rgba(250, 247, 240, 0.97);
   --g-text: #3a3225;
@@ -309,6 +461,10 @@ onMounted(() => {
   --g-surface: rgba(150, 170, 255, 0.05);
   --g-panel: rgba(10, 15, 34, 0.74);
   --g-panel-solid: #0c1226;
+  /* 浮层夜间用中性的深灰毛玻璃（与查看器里的弹层一致），不用深蓝 */
+  --g-float-bg: rgba(22, 22, 28, 0.88);
+  --g-float-border: rgba(255, 255, 255, 0.12);
+  --g-float-hover: rgba(255, 255, 255, 0.07);
   --g-bar-bg: rgba(5, 7, 15, 0.62);
   --g-bar-bg-solid: rgba(5, 7, 15, 0.97);
   --g-text: #e6e9f5;
@@ -529,7 +685,8 @@ main {
   transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.15s;
 }
 
-.pill:hover:not(:disabled) {
+.pill:hover:not(:disabled),
+.pill.active {
   border-color: var(--g-accent);
   color: var(--g-accent);
 }
@@ -541,6 +698,56 @@ main {
 .pill:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* 选择模式底部的批量操作条：固定在视口底部居中，高于照片流与时间轴，低于查看器 */
+.sel-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  border: 1px solid var(--g-float-border);
+  border-radius: 999px;
+  background: var(--g-float-bg);
+  backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: var(--g-shadow-hover);
+  transform: translateX(-50%);
+}
+
+/* 操作条里的按钮跟随浮层配色，不用页面上带蓝调的底色 */
+.sel-bar .pill {
+  border-color: var(--g-float-border);
+  background: var(--g-float-hover);
+}
+
+.sel-count {
+  padding-right: 4px;
+  font-family: var(--font-kaiti);
+  font-size: 16px;
+  color: var(--g-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 选择器相对触发按钮定位，所以按钮与选择器共用一个相对定位的容器 */
+.sel-anchor {
+  position: relative;
+}
+
+.sel-bar-enter-active,
+.sel-bar-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.sel-bar-enter-from,
+.sel-bar-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 12px);
 }
 
 .refresh-icon.spinning {

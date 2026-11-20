@@ -13,7 +13,7 @@
         <!-- 还没有相册 -->
         <div v-if="!albums.length" class="intro">
           <p class="intro-title">还没有相册</p>
-          <p class="intro-text">相册暂时用命令行创建，例如：</p>
+          <p class="intro-text">在画廊里点「选择」挑好照片，再用「加入相册…」里的「新建相册」创建。<br />想按日期、地点等条件自动收进照片，暂时用命令行创建，例如：</p>
           <code class="intro-code">photomap album create --name 名称 --from 2025-08-18 --to 2025-09-05</code>
           <p class="intro-text">建好后这里会自动出现，不用刷新。详细用法见 <code>photomap help album</code>。</p>
         </div>

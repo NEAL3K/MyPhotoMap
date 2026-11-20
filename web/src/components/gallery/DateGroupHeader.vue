@@ -1,7 +1,15 @@
 <template>
-    <div class="date-group-header" :class="[`level-${level}`, { collapsed }]" @click="$emit('toggle')">
+    <div class="date-group-header" :class="[`level-${level}`, { collapsed, 'select-day': daySelect }]" @click="onClick">
+        <!-- 选择模式（仅日级标题）：点标题是全选 / 取消当天，不再折叠；箭头换成与卡片一致的勾选圈 -->
+        <span v-if="daySelect" class="day-mark" :class="selectState" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path v-if="selectState === 'some'" d="M4 8h8" />
+                <path v-else d="M3 8.5l3.2 3.2L13 5" />
+            </svg>
+        </span>
         <!-- 折叠箭头：展开 0°，折叠 -90° -->
-        <svg class="icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor"
+        <svg v-else class="icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor"
             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="6 9 12 15 18 9" />
         </svg>
@@ -24,6 +32,9 @@ const props = defineProps<{
     collapsed: boolean
     // 仅日级标题传入：当天的照片，用来在日期后附上地点（如「7日 · 卡尔顿」）
     photos?: Photo[]
+    // 选择模式：日级标题显示「全选当天 / 取消当天」；selectState 是当天卡片的选择情况
+    selectMode?: boolean
+    selectState?: 'none' | 'some' | 'all'
 }>()
 
 // 按天缓存：只依赖本天照片的地名与城市，地名被修改时自动更新
@@ -32,9 +43,17 @@ const fullLabel = computed(() => (place.value ? `${props.label} · ${place.value
 // 有地点且文字被省略时，悬浮显示完整标签（.overflow：完整可见时不提示）；空值不显示提示
 const tip = computed(() => (place.value ? fullLabel.value : ''))
 
-defineEmits<{
+const emit = defineEmits<{
     toggle: []
+    'select-day': []
 }>()
+
+// 选择模式下的日级标题：点击全选 / 取消当天，放弃折叠
+const daySelect = computed(() => !!props.selectMode && props.level === 'day')
+function onClick() {
+    if (daySelect.value) emit('select-day')
+    else emit('toggle')
+}
 </script>
 
 <style scoped>
@@ -95,6 +114,40 @@ defineEmits<{
     background: var(--g-surface, rgba(128, 128, 128, 0.12));
     border: 1px solid var(--g-border, transparent);
     transition: background-color 0.4s, color 0.4s, border-color 0.4s;
+}
+
+/* 选择模式的勾选圈：样式与卡片左上角的勾选圈一致（未选空心、部分选中一横、全选实心） */
+.day-mark {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--g-text-muted, #888);
+    border-radius: 50%;
+    color: transparent;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.date-group-header:hover .day-mark {
+    border-color: var(--g-accent, #a8812a);
+}
+
+.day-mark.some {
+    border-color: var(--g-accent, #a8812a);
+    color: var(--g-accent, #a8812a);
+}
+
+.day-mark.all {
+    border-color: var(--g-accent, #a8812a);
+    background: var(--g-accent, #a8812a);
+    color: #fff;
+}
+
+:global(.dark) .day-mark.all {
+    color: #05070f;
 }
 
 .level-year .count {

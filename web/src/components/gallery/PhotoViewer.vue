@@ -48,6 +48,17 @@
                             @click="togglePortfolio">
                             {{ inPf ? '移出作品集' : '加入作品集' }}
                         </button>
+                        <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
+                        <div class="album-anchor">
+                            <button class="pill-btn" :class="{ active: albumPickerOpen || !!albumCount }"
+                                v-tooltip.bottom.dark="albumPickerOpen ? '' : '加入或移出相册'"
+                                :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
+                                相册{{ albumCount ? ` · ${albumCount}` : '' }}
+                            </button>
+                            <AlbumPicker v-if="albumPickerOpen" mode="toggle" variant="viewer" placement="down"
+                                align="right" :photo-ids="[photo.id]" @close="albumPickerOpen = false"
+                                @notice="notify" />
+                        </div>
                         <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
                             @click="toggleFocusZoom">
                             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -198,6 +209,8 @@
         </Transition>
     </Teleport>
 
+    <AlbumToast :notice="notice" variant="viewer" />
+
     <!-- 修改地点对话框 -->
     <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" />
 </template>
@@ -208,6 +221,11 @@ import { usePanZoom } from './usePanZoom'
 import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
 import PhotoMiniMap from './PhotoMiniMap.vue'
+import AlbumPicker from '../album/AlbumPicker.vue'
+import AlbumToast from '../album/AlbumToast.vue'
+import { useNotice } from '../../composables/useNotice'
+import { useAppEvents } from '../../composables/appEvents'
+import { fetchMembership } from '../../utils/albumsApi'
 import { useMotion } from '../../composables/motion'
 import { usePhotosStore } from '../../stores/photos'
 import { inPortfolio } from '../../utils/portfolio'
@@ -333,6 +351,44 @@ async function togglePortfolio() {
         console.error('更新作品集失败', e)
     }
 }
+
+// ---- 相册：加入 / 移出当前这一张 ----
+// 选择器是弹出层；Esc 由它先处理（先收起新建输入，再关闭它），不会同时关闭查看器，输入框里敲字也不触发下面的快捷键
+const albumPickerOpen = ref(false)
+const { notice, notify } = useNotice()
+
+// 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
+const albumCount = ref(0)
+let albumCountTimer: number | null = null
+let albumCountSeq = 0
+function refreshAlbumCount() {
+    if (albumCountTimer != null) clearTimeout(albumCountTimer)
+    const id = photo.value?.id
+    if (!id) {
+        albumCount.value = 0
+        return
+    }
+    albumCountTimer = window.setTimeout(async () => {
+        const seq = ++albumCountSeq
+        try {
+            const mem = await fetchMembership([id])
+            if (seq === albumCountSeq && photo.value?.id === id) albumCount.value = mem.filter((m) => m.memberIds.length > 0).length
+        } catch {
+            // 读取失败就不显示数量，不影响其他功能
+            if (seq === albumCountSeq) albumCount.value = 0
+        }
+    }, 200)
+}
+watch(() => photo.value?.id, refreshAlbumCount, { immediate: true })
+watch(photo, (p) => {
+    if (!p) albumPickerOpen.value = false
+})
+useAppEvents((e) => {
+    if ((e.type === 'albums-changed' || e.type === 'reconnected') && photo.value) refreshAlbumCount()
+})
+onUnmounted(() => {
+    if (albumCountTimer != null) clearTimeout(albumCountTimer)
+})
 
 // 宽屏默认展开信息栏，窄屏默认收起
 const infoOpen = ref(window.innerWidth >= 900)
@@ -1032,6 +1088,10 @@ const postProcess = computed(() => {
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+.album-anchor {
+    position: relative;
 }
 
 .counter {

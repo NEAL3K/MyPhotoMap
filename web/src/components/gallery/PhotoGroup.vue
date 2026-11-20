@@ -4,19 +4,30 @@
              列网格与下方瀑布流一致，每个标签对齐到自己那天的起始列 -->
         <div v-if="packedDays" class="packed-labels" :style="labelsStyle">
             <span v-for="(d, di) in packedDays" :key="d.fullDate" :id="`day-${d.fullDate}`" class="packed-label"
+                :class="{ selectable: selectMode }"
                 :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.cards.length}` }"
-                v-tooltip.overflow="dayTips[di]">{{ dayLabels[di] }}</span>
+                @click="selectMode && emit('select-day', d)">
+                <!-- 选择模式：点日期标签全选 / 取消当天，标签前的勾选圈表示当天的选择情况 -->
+                <span v-if="selectMode" class="day-mark" :class="daySelectState(d)" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.8"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path v-if="daySelectState(d) === 'some'" d="M4 8h8" />
+                        <path v-else d="M3 8.5l3.2 3.2L13 5" />
+                    </svg>
+                </span>
+                <span class="packed-label-text" v-tooltip.overflow="dayTips[di]">{{ dayLabels[di] }}</span>
+            </span>
         </div>
         <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
         <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
-            :class="{ 'animate-in': shouldAnimate, instant: instantShow }">
+            :class="{ 'animate-in': shouldAnimate, instant: instantShow, 'select-mode': selectMode }">
             <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry">
                 <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
-                    <a class="card" :class="{ 'is-seq': !!seq }" v-for="{ p, index, long, seq, cardStyle, imgStyle } in cells" :key="p.id"
+                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p) }" v-for="{ p, index, long, seq, cardStyle, imgStyle } in cells" :key="p.id"
                         :style="cardStyle"
                         :href="p.originalUrl" target="_blank"
-                        rel="noreferrer" @click="onCardClick($event, p)"
+                        rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
                         <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
                         <div class="card-inner" :class="{ ready: !p.thumbnailUrl || readyIds.has(p.id) }">
@@ -33,6 +44,11 @@
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
                                 <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
+                            <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
+                            <span v-if="selectMode" class="select-mark" :class="{ on: isSelected(p) }" aria-hidden="true">
+                                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
+                                    stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 5" /></svg>
+                            </span>
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
                                 <div class="title">{{ p.title }}</div>
@@ -94,17 +110,43 @@ const props = defineProps<{
     cards?: PhotoCard[]
     packedDays?: DayGroup[]
     collapsed: boolean
+    // 选择模式：点击卡片是勾选而不是打开；selectedKeys 是已选卡片（以封面照片 id 为键）
+    selectMode?: boolean
+    selectedKeys?: ReadonlySet<string>
 }>()
 
 const emit = defineEmits<{
     (e: 'open', photo: Photo): void
+    // shift 为 true 表示 Shift+点击（选中与上一次点击之间的范围）
+    (e: 'select', photo: Photo, shift: boolean): void
+    // 并排行里某一天的全选 / 取消当天
+    (e: 'select-day', day: DayGroup): void
 }>()
 
-// 普通左键点击在页内查看器中打开；Ctrl/Shift/中键等保留浏览器默认行为（新标签打开原图）
+const isSelected = (p: Photo) => !!props.selectedKeys?.has(p.id)
+
+// 某一天的选择情况：卡片全部选中为 all，全部没选为 none，其余 some
+function daySelectState(d: DayGroup): 'none' | 'some' | 'all' {
+    const n = d.cards.filter(c => isSelected(c.photo)).length
+    return n === 0 ? 'none' : n === d.cards.length ? 'all' : 'some'
+}
+
+// 普通左键点击在页内查看器中打开；Ctrl/Shift/中键等保留浏览器默认行为（新标签打开原图）。
+// 选择模式下任何点击都只勾选，不打开查看器、不跳转
 function onCardClick(e: MouseEvent, p: Photo) {
+    if (props.selectMode) {
+        e.preventDefault()
+        emit('select', p, e.shiftKey)
+        return
+    }
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
     e.preventDefault()
     emit('open', p)
+}
+
+// 选择模式下中键也不在新标签打开原图
+function onCardAuxClick(e: MouseEvent) {
+    if (props.selectMode) e.preventDefault()
 }
 
 // GIF 悬浮播放：gifHover = 当前悬浮的 GIF，gifReady = 它的原图是否已加载完成
@@ -355,8 +397,11 @@ function formatDate(d?: string) {
     padding-top: 2px;
 }
 
-/* 样式与 DateGroupHeader 的日级标签一致，但没有折叠箭头与数量，不可点击 */
+/* 样式与 DateGroupHeader 的日级标签一致，但没有折叠箭头与数量；平时不可点击，选择模式下点击全选 / 取消当天 */
 .packed-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     min-width: 0;
     padding-left: 4px;
     /* 避免时间轴/热力图跳转时把标签藏到固定顶栏下面 */
@@ -367,11 +412,57 @@ function formatDate(d?: string) {
     line-height: 22px;
     color: var(--g-text-muted, #888);
     white-space: nowrap;
-    /* 地点过长时在自己所占的列范围内单行省略，不侵入相邻日期 */
-    overflow: hidden;
-    text-overflow: ellipsis;
     user-select: none;
     transition: color 0.4s;
+}
+
+/* 地点过长时在自己所占的列范围内单行省略，不侵入相邻日期 */
+.packed-label-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 选择模式：并排行的日期标签可点击（全选 / 取消当天），勾选圈与日级标题一致 */
+.packed-label.selectable {
+    cursor: pointer;
+}
+
+.packed-label.selectable:hover {
+    color: var(--g-accent, #a8812a);
+}
+
+.day-mark {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--g-text-muted, #888);
+    border-radius: 50%;
+    color: transparent;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.packed-label.selectable:hover .day-mark,
+.day-mark.some {
+    border-color: var(--g-accent, #a8812a);
+}
+
+.day-mark.some {
+    color: var(--g-accent, #a8812a);
+}
+
+.day-mark.all {
+    border-color: var(--g-accent, #a8812a);
+    background: var(--g-accent, #a8812a);
+    color: #fff;
+}
+
+:global(.dark) .day-mark.all {
+    color: #05070f;
 }
 
 .masonry {
@@ -623,6 +714,90 @@ function formatDate(d?: string) {
 
 .card.is-seq:not(:has(.stack-2)):hover .stack-1 {
     transform: translate(calc(var(--stack-spread) / 2), calc(var(--stack-spread) / 2));
+}
+
+/* ---- 选择模式 ---- */
+.select-mode .card {
+    cursor: pointer;
+    user-select: none;
+}
+
+/* 左上角的勾选圈：未选中是空心半透明圈，选中是实心强调色加对勾；选中的卡片再加一圈强调色描边 */
+.select-mark {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    box-sizing: border-box;
+    border: 2px solid rgba(255, 255, 255, 0.92);
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.28);
+    color: transparent;
+    pointer-events: none;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.select-mark.on {
+    border-color: var(--g-accent, #a8812a);
+    background: var(--g-accent, #a8812a);
+    color: #fff;
+}
+
+:global(.dark) .select-mark.on {
+    color: #05070f;
+}
+
+.card.selected .card-inner {
+    box-shadow: 0 0 0 3px var(--g-accent, #a8812a), var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
+}
+
+/* 选中的卡片压暗一点，和没选中的区分得更清楚；悬浮时恢复 */
+.card.selected .img-container {
+    filter: brightness(0.82);
+    transition: filter 0.2s ease;
+}
+
+.card.selected:hover .img-container {
+    filter: none;
+}
+
+/* 选择模式下左上角留给勾选圈，连拍 / GIF 角标右移 */
+.select-mode .seq-badge,
+.select-mode .gif-badge {
+    left: 40px;
+}
+
+/* 选择模式：悬浮时不播放 GIF、不放大图片、不弹出标题遮罩，不干扰点选 */
+.select-mode .card:hover .lazy-img {
+    transform: none;
+}
+
+.select-mode .card:hover .overlay {
+    opacity: 0;
+}
+
+.select-mode .gif-live {
+    display: none;
+}
+
+/* 连拍叠放卡片在选择模式下保持静止的错开位置，悬浮不展开，免得点选时卡片自己移动 */
+.photo-grid.select-mode .card.is-seq:hover .card-inner {
+    transform: none;
+}
+
+.photo-grid.select-mode .card.is-seq:hover .stack-1 {
+    transform: translate(var(--stack-step), var(--stack-step));
+    filter: brightness(0.62) saturate(0.8);
+}
+
+.photo-grid.select-mode .card.is-seq:hover .stack-2 {
+    transform: translate(calc(var(--stack-step) * 2), calc(var(--stack-step) * 2));
+    filter: brightness(0.42) saturate(0.6);
 }
 
 /* GIF 原图叠在静态缩略图上，加载完成且悬浮时才显示 */
