@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
-import { addPhotos, createAlbum, deleteAlbum, getAlbum, listAlbumPhotos, listAlbums, previewFilter, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
+import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, previewFilter, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
 
@@ -39,6 +39,17 @@ albumsRouter.get('/', route((_req, res) => res.json(listAlbums())))
 
 // 新建相册前预览：这组筛选条件会收进多少张、哪些照片（只读）。必须注册在 /:id 之前
 albumsRouter.post('/preview', route((req, res) => res.json(previewFilter(req.body))))
+
+// 散页：不属于任何相册的成片（只读）。必须注册在 /:id 之前
+albumsRouter.get('/loose', route((_req, res) => res.json(getLoose())))
+
+albumsRouter.get(
+  '/loose/photos',
+  route((req, res) => {
+    const q = req.query
+    res.json(listLoosePhotos(validatePage({ limit: queryInt(q.limit, 'limit'), offset: queryInt(q.offset, 'offset'), order: q.order })))
+  }),
+)
 
 albumsRouter.post('/', requireToken, route((req, res) => res.status(201).json(createAlbum(req.body))))
 

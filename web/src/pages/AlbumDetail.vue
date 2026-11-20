@@ -1,0 +1,151 @@
+<template>
+  <AlbumPageShell>
+    <AlbumInterior v-if="state === 'ready' && !waitingForPhotos" :photos="photos" :title="title" />
+
+    <div v-else class="note">
+      <template v-if="state === 'missing'">
+        <p class="note-title">这本相册不存在了</p>
+        <p class="note-text">它可能已经被删除。</p>
+        <RouterLink to="/albums" class="back">← 回到相册墙</RouterLink>
+      </template>
+      <template v-else-if="state === 'ready' && store.error">
+        <p class="note-title">读取失败</p>
+        <p class="note-text is-error">{{ store.error }}</p>
+        <RouterLink to="/albums" class="back">← 回到相册墙</RouterLink>
+      </template>
+      <template v-else-if="state === 'error'">
+        <p class="note-title">读取失败</p>
+        <p class="note-text is-error">{{ error }}</p>
+        <RouterLink to="/albums" class="back">← 回到相册墙</RouterLink>
+      </template>
+      <p v-else class="note-text">读取中…</p>
+    </div>
+  </AlbumPageShell>
+</template>
+
+<script setup lang="ts">
+/**
+ * 相册内页：/albums/:id 是一本相册，/albums/loose 是散页。
+ * 成员 id 从相册接口读，照片本身（缩略图、EXIF 等）取自照片库，再交给 AlbumInterior 渲染。
+ * 相册在别处被改动、删除时自动刷新。
+ */
+import { computed, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+import AlbumPageShell from '../components/album/AlbumPageShell.vue'
+import AlbumInterior from '../components/album/AlbumInterior.vue'
+import { useAppEvents } from '../composables/appEvents'
+import { usePhotosStore, type Photo } from '../stores/photos'
+import { AlbumNotFoundError, fetchAlbum, fetchMemberIds } from '../utils/albumsApi'
+
+const store = usePhotosStore()
+const route = useRoute()
+
+// 地址里的 id：'loose' 或正整数；其他写法都当作找不到
+const target = computed<number | 'loose' | null>(() => {
+  const raw = String(route.params.id ?? '')
+  if (raw === 'loose') return 'loose'
+  return /^\d+$/.test(raw) && Number(raw) > 0 ? Number(raw) : null
+})
+
+const state = ref<'loading' | 'ready' | 'missing' | 'error'>('loading')
+const error = ref('')
+const title = ref('')
+const memberIds = ref<string[]>([])
+
+let seq = 0
+async function load(initial = false) {
+  const mine = ++seq
+  const id = target.value
+  if (initial) state.value = 'loading'
+  if (id == null) {
+    state.value = 'missing'
+    return
+  }
+  try {
+    const name = id === 'loose' ? '散页' : (await fetchAlbum(id)).name
+    const ids = await fetchMemberIds(id)
+    if (mine !== seq) return
+    title.value = name
+    memberIds.value = ids
+    state.value = 'ready'
+  } catch (e: any) {
+    if (mine !== seq) return
+    if (e instanceof AlbumNotFoundError) {
+      state.value = 'missing'
+    } else if (state.value !== 'ready') {
+      // 已经显示着内容时，刷新失败就保持现状
+      error.value = e?.message || String(e)
+      state.value = 'error'
+    }
+  }
+}
+
+// 成员 id → 照片库里的照片；照片库里没有的（比如刚被移出图库）忽略
+const photos = computed<Photo[]>(() => {
+  const byId = new Map(store.items.map((p) => [p.id, p]))
+  const out: Photo[] = []
+  for (const id of memberIds.value) {
+    const p = byId.get(id)
+    if (p) out.push(p)
+  }
+  return out
+})
+
+// 照片库还在读取时先不渲染内页，免得闪一下“相册是空的”
+const waitingForPhotos = computed(() => store.loading && store.items.length === 0)
+
+onMounted(() => {
+  load(true)
+  if (store.items.length === 0 && !store.loading) store.fetchAll()
+})
+
+// 在相册墙里点另一本相册时组件会复用，id 变了要重新读
+watch(target, () => load(true))
+
+// 散页随任何相册的变化而变；一本相册只关心自己（和被删除时的 404）
+useAppEvents((e) => {
+  if (e.type === 'albums-changed' && target.value !== 'loose' && e.albumId != null && e.albumId !== target.value) return
+  load()
+})
+</script>
+
+<style scoped>
+.note {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 20px;
+  text-align: center;
+}
+
+.note-title {
+  margin: 0;
+  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--p-text);
+}
+
+.note-text {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--p-muted);
+}
+
+.note-text.is-error {
+  color: var(--ui-error, #e5484d);
+}
+
+.back {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  color: var(--p-text);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+</style>

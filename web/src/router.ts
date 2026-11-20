@@ -7,6 +7,8 @@ import MapGlobe from './pages/MapGlobe.vue'
 import CelestialMap from './pages/CelestialMap.vue'
 import Group from './pages/Group.vue'
 import AlbumPreview from './pages/AlbumPreview.vue'
+import AlbumWall from './pages/AlbumWall.vue'
+import AlbumDetail from './pages/AlbumDetail.vue'
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -18,6 +20,9 @@ export const router = createRouter({
     { path: '/home2', component: Home2 },
     // 作品集风格首页（与 Home2 并存，在设置中心切换）
     { path: '/portfolio', component: Portfolio },
+    // 相册墙（导航里的“作品集”）与相册内页；/albums/loose 是散页
+    { path: '/albums', component: AlbumWall },
+    { path: '/albums/:id', component: AlbumDetail },
     { path: '/gallery', component: Gallery },
     { path: '/map', component: MapGlobe },
     { path: '/celestial', component: CelestialMap },

@@ -41,6 +41,7 @@ export type AlbumSummary = {
   dateFrom: string | null // 成员中最早 / 最晚的一天（按“一天”规则）
   dateTo: string | null
   topCities: { city: string; count: number }[]
+  previewPhotoIds: string[] // 相册墙上叠放的“相纸”：最多 3 张，第一张是封面，其余两张在时间跨度上均匀取（见 pickPreviewIds）
   manualAddedCount: number
   manualRemovedCount: number
 }
@@ -76,6 +77,38 @@ function getRow(id: number): AlbumRow {
   const row = getDB().prepare('SELECT * FROM albums WHERE id = ?').get(id) as AlbumRow | undefined
   if (!row) throw new ApiError(404, '相册不存在')
   return row
+}
+
+/** 从有序列表里均匀取 k 张（取 1/(k+1)、2/(k+1)… 位置，去重）；不足 k 张就有几张取几张 */
+function spread<T>(list: T[], k: number): T[] {
+  const out: T[] = []
+  const seen = new Set<number>()
+  for (let i = 1; i <= k; i++) {
+    const idx = Math.min(list.length - 1, Math.floor((i * list.length) / (k + 1)))
+    if (idx >= 0 && !seen.has(idx)) {
+      seen.add(idx)
+      out.push(list[idx])
+    }
+  }
+  return out
+}
+
+/**
+ * 相册墙上叠放的相纸（最多 3 张）：第一张是封面，再从其余成员里按拍摄时间均匀取 2 张。
+ * 相册里有成片时只从成片里取（成片不够 2 张才用其余照片补）；cover 为 null（空相册）时返回 []。
+ * 一次查询取出候选 id，不读整行
+ */
+function pickPreviewIds(where: string, params: unknown[], cover: string | null, editedCount: number): string[] {
+  if (!cover) return []
+  const db = getDB()
+  const ids = (extra: string) =>
+    (db
+      .prepare(`SELECT p.id AS id FROM photos p WHERE ${where} AND p.id != ?${extra} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC`)
+      .all(...params, cover) as { id: string }[]).map((r) => r.id)
+  let pool = editedCount > 0 ? ids(' AND p.isEdited = 1') : ids('')
+  if (pool.length < 2 && editedCount > 0) pool = ids('')
+  // 先取跨度里靠前的、再取靠后的，叠放时靠后的压在靠前的上面
+  return [cover, ...spread(pool, 2)]
 }
 
 function summarize(row: AlbumRow): AlbumSummary {
@@ -129,6 +162,7 @@ function summarize(row: AlbumRow): AlbumSummary {
     dateFrom: stat.dFrom,
     dateTo: stat.dTo,
     topCities,
+    previewPhotoIds: pickPreviewIds(m.where, m.params, cover, stat.edited),
     manualAddedCount: manual.added,
     manualRemovedCount: manual.removed,
   }
@@ -329,6 +363,55 @@ export function listAlbumPhotos(albumId: number, opts: PageOptions & { editedOnl
        FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`,
     )
     .all(albumId, ...m.params, ...tail.params) as AlbumPhoto[]
+  return { total, photos }
+}
+
+// ---------- 散页：不属于任何相册的成片 ----------
+
+/** 散页 = 自动判定的成片（isEdited = 1）中，不是任何一本相册成员的；成员按各相册的成员规则算，所以与相册内页永远一致 */
+function looseSql(): { where: string; params: unknown[] } {
+  const rows = getDB().prepare('SELECT id, filter FROM albums').all() as { id: number; filter: string | null }[]
+  if (!rows.length) return { where: 'p.isEdited = 1', params: [] }
+  const parts: string[] = []
+  const params: unknown[] = []
+  for (const r of rows) {
+    const m = membershipSql(r.id, parseStoredFilter(r.filter))
+    parts.push(m.where)
+    params.push(...m.params)
+  }
+  return { where: `p.isEdited = 1 AND NOT (${parts.join(' OR ')})`, params }
+}
+
+export type LooseSummary = {
+  photoCount: number
+  dateFrom: string | null
+  dateTo: string | null
+  previewPhotoIds: string[] // 与相册同样的取法：第一张是时间最早的，其余均匀取
+}
+
+export function getLoose(): LooseSummary {
+  const db = getDB()
+  const { where, params } = looseSql()
+  const stat = db
+    .prepare(`SELECT COUNT(*) AS n, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
+    .get(...params) as { n: number; dFrom: string | null; dTo: string | null }
+  let cover: string | null = null
+  if (stat.n > 0) {
+    const first = db
+      .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT 1`)
+      .get(...params) as { id: string } | undefined
+    cover = first?.id ?? null
+  }
+  return { photoCount: stat.n, dateFrom: stat.dFrom, dateTo: stat.dTo, previewPhotoIds: pickPreviewIds(where, params, cover, stat.n) }
+}
+
+/** 散页里的照片，按拍摄时间排序 */
+export function listLoosePhotos(opts: PageOptions = {}): { total: number; photos: BriefPhoto[] } {
+  const { where, params } = looseSql()
+  const db = getDB()
+  const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${FROM_PHOTOS} WHERE ${where}`).get(...params) as { n: number }).n
+  const tail = orderLimitSql(opts)
+  const photos = db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[]
   return { total, photos }
 }
 
