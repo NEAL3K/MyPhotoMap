@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
-import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, previewFilter, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
+import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewFilter, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
 
@@ -21,9 +21,9 @@ function queryInt(v: unknown, name: string): number | undefined {
   return n
 }
 
-// 任何成功的修改（预览除外）之后通知界面刷新；界面和命令行的改动走同一条路
+// 任何成功的修改（预览、成员查询等只读的 POST 除外）之后通知界面刷新；界面和命令行的改动走同一条路
 albumsRouter.use((req, res, next) => {
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.path.endsWith('/preview')) {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.path.endsWith('/preview') && req.path !== '/membership') {
     res.on('finish', () => {
       if (res.statusCode >= 400) return
       const m = /^\/(\d+)(\/|$)/.exec(req.path)
@@ -39,6 +39,9 @@ albumsRouter.get('/', route((_req, res) => res.json(listAlbums())))
 
 // 新建相册前预览：这组筛选条件会收进多少张、哪些照片（只读）。必须注册在 /:id 之前
 albumsRouter.post('/preview', route((req, res) => res.json(previewFilter(req.body))))
+
+// 一批照片各自在哪些相册里 { ids }（只读，POST 只是为了装下大量 id）。必须注册在 /:id 之前
+albumsRouter.post('/membership', route((req, res) => res.json(membershipOf(req.body))))
 
 // 散页：不属于任何相册的成片（只读）。必须注册在 /:id 之前
 albumsRouter.get('/loose', route((_req, res) => res.json(getLoose())))
