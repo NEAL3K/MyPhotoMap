@@ -5,6 +5,8 @@ import { PATHS } from '../config'
 import { getApiUsageWithReset } from '../services/apiUsage'
 import { getApiKeyStatus, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
 import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
+import { getResidence, setResidence } from '../services/residence'
+import { route } from '../utils/apiError'
 
 export const configRouter = Router()
 
@@ -56,6 +58,12 @@ configRouter.put('/edited-folders', (req, res) => {
     res.status(500).json({ error: e?.message || String(e) })
   }
 })
+
+// 常驻地：{ mode, cities, inferred, candidates }。只用于判断照片是否在外地（预设），不在别处显示
+configRouter.get('/residence', route((_req, res) => res.json(getResidence())))
+
+// 手动设置 { cities: string[] }；cities 为 null 或空数组 = 恢复自动推断
+configRouter.put('/residence', route((req, res) => res.json(setResidence(req.body?.cities))))
 
 // ---- API 密钥（界面保存的优先于 .env；永不返回或记录密钥原文）----
 const KEY_PROVIDERS: KeyProvider[] = ['google', 'amap', 'mapbox']

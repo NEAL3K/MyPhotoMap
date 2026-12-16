@@ -13,6 +13,7 @@
       aria-label="成片文件夹" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
     <p v-if="foldersStatus" class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus }}</p>
   </div>
+  <ResidenceSetting />
 
   <!-- 重置模态框（内部已 Teleport 到 body）；扫描入口在图库对话框里 -->
   <ResetModal v-model:show="showResetModal" />
@@ -22,6 +23,7 @@
 import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
 import ResetModal from '../../ResetModal.vue'
+import ResidenceSetting from './ResidenceSetting.vue'
 
 const showResetModal = ref(false)
 
