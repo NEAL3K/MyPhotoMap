@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer">
-            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
+            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'has-seq': !!curRun }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
                 <div class="viewer-bg-wrap">
@@ -10,7 +10,7 @@
                     </Transition>
                 </div>
 
-                <div class="main-view">
+                <div ref="mainViewRef" class="main-view">
                     <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
                     <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }"
                         :style="{ '--frame-w': frameWidth ? `${frameWidth}px` : '100%' }">
@@ -153,11 +153,14 @@
                     </div>
                 </div>
 
-                <!-- 照片信息卡片：浮在图片右侧，上下让出顶栏与胶片条，不挤压主视图（图片尺寸、位置不变）。
-                     始终渲染，开关靠 closed 类的 transform / opacity 过渡滑入 / 滑出
-                     （CSS 过渡在中途反向时从当前位置接着走，连续快速开关不会跳）。内容多时在卡片内部滚动 -->
-                <aside class="sidebar" :class="{ closed: !infoOpen }" :inert="!infoOpen" aria-label="照片信息">
-                    <div class="sidebar-scroll">
+                <!-- 照片信息卡片：悬浮在主视图右侧，上下让出顶栏与胶片条，四周留均匀呼吸间距。
+                     打开时照片舞台（.stage）在卡片左侧的剩余区域重新居中适配（一次切换布局 + FLIP 合成层动画，
+                     不在动画期间改布局或重绘大图）；始终渲染，开关靠 closed 类的 transform / opacity 过渡滑入 / 滑出。
+                     内容超出时内部滚动，上下边缘用渐隐遮罩避免文字被硬切 -->
+                <aside class="sidebar"
+                    :class="{ closed: !infoOpen, 'fade-top': scrollFadeTop, 'fade-bottom': scrollFadeBottom }"
+                    :inert="!infoOpen" aria-label="照片信息">
+                    <div ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
                         <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
 
                         <section class="info-group">
@@ -420,8 +423,10 @@ onUnmounted(() => {
     if (albumCountTimer != null) clearTimeout(albumCountTimer)
 })
 
-// 宽屏默认展开信息栏，窄屏默认收起。窄屏断点与样式里 @media (max-width: 900px) 一致
+// 宽屏默认展开信息栏，窄屏默认收起。窄屏断点与样式里 @media (max-width: 900px) 一致；
+// 极窄屏（<= 640px）才改为卡片覆盖在图片上，其余尺寸展开时都推开照片舞台
 const narrowQuery = window.matchMedia('(max-width: 900px)')
+const overlayQuery = window.matchMedia('(max-width: 640px)')
 const infoOpen = ref(!narrowQuery.matches)
 
 function select(id: string) {
@@ -623,6 +628,98 @@ function onSeqStripWheel(e: WheelEvent) {
     wheelToHorizontal(seqStripRef.value, e)
 }
 
+// ---- 信息卡片开关：照片舞台 FLIP ----
+// 卡片展开时只有 .stage 让出右侧宽度（顶栏与底部胶片条保持全宽不重排）。
+// 若直接过渡 .stage 的 margin-right，每帧都要重排并按新尺寸重新栅格化几千万像素的原图。
+// 这里让 .stage 宽度一次切到位，再用 WAAPI transform 把画框与状态胶囊从旧位置平滑移 / 缩到新位置，
+// 动画全程在合成层进行，与卡片和「下一张」按钮使用同一时长与缓动保持步调一致
+const mainViewRef = ref<HTMLElement | null>(null)
+const SIDEBAR_MS = 260 // 与样式里的 --v-sidebar-dur 一致
+const SIDEBAR_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)' // 与样式里的 --v-sidebar-ease 一致
+const FLIP_TARGETS = '.frame, .status'
+let flipAnims: Animation[] = []
+
+function cancelFlip() {
+    if (!flipAnims.length) return
+    flipAnims.forEach((a) => a.cancel())
+    flipAnims = []
+}
+
+watch(infoOpen, async () => {
+    const root = mainViewRef.value
+    if (!root || isLow.value || overlayQuery.matches) return
+    // 开关途中再按时，起点取当前动画所在的位置（getBoundingClientRect 含进行中的 transform）
+    const first = new Map<HTMLElement, DOMRect>()
+    root.querySelectorAll<HTMLElement>(FLIP_TARGETS).forEach((el) => first.set(el, el.getBoundingClientRect()))
+    cancelFlip()
+    await nextTick()
+    for (const [el, from] of first) {
+        if (!el.isConnected) continue
+        const to = el.getBoundingClientRect()
+        if (!to.width || !to.height) continue
+        const dx = from.left + from.width / 2 - (to.left + to.width / 2)
+        const dy = from.top + from.height / 2 - (to.top + to.height / 2)
+        const sx = from.width / to.width
+        const sy = from.height / to.height
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.002 && Math.abs(sy - 1) < 0.002) continue
+        // 元素自身已有的 transform（如状态胶囊居中用的 translateX(-50%)）叠在后面保留
+        const base = getComputedStyle(el).transform
+        const own = base === 'none' ? '' : ` ${base}`
+        const anim = el.animate(
+            [{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})${own}` }, { transform: base }],
+            { duration: SIDEBAR_MS, easing: SIDEBAR_EASE },
+        )
+        anim.onfinish = () => { flipAnims = flipAnims.filter((a) => a !== anim) }
+        flipAnims.push(anim)
+    }
+})
+watch(() => photo.value?.id, cancelFlip)
+onUnmounted(cancelFlip)
+
+// ---- 信息卡片滚动边缘渐隐 ----
+// 内容超出时在上下边缘显示柔和渐隐遮罩，避免文字被卡片底边硬切；滚到头时自动隐去
+const sidebarScrollRef = ref<HTMLElement | null>(null)
+const scrollFadeTop = ref(false)
+const scrollFadeBottom = ref(false)
+let sidebarRo: ResizeObserver | null = null
+
+function updateScrollFade() {
+    const el = sidebarScrollRef.value
+    if (!el) {
+        scrollFadeTop.value = false
+        scrollFadeBottom.value = false
+        return
+    }
+    scrollFadeTop.value = el.scrollTop > 2
+    scrollFadeBottom.value = el.scrollTop + el.clientHeight < el.scrollHeight - 2
+}
+
+watch(sidebarScrollRef, (el) => {
+    sidebarRo?.disconnect()
+    sidebarRo = null
+    if (el) {
+        sidebarRo = new ResizeObserver(updateScrollFade)
+        sidebarRo.observe(el)
+        nextTick(updateScrollFade)
+    } else {
+        scrollFadeTop.value = false
+        scrollFadeBottom.value = false
+    }
+})
+watch(() => photo.value?.id, async () => {
+    if (sidebarScrollRef.value) sidebarScrollRef.value.scrollTop = 0
+    await nextTick()
+    updateScrollFade()
+})
+watch(() => [photo.value?.locationName, infoOpen.value, !!curRun.value] as const, async () => {
+    await nextTick()
+    updateScrollFade()
+})
+onUnmounted(() => {
+    sidebarRo?.disconnect()
+    sidebarRo = null
+})
+
 // ---- 打开时锁定页面滚动 ----
 watch(() => photo.value !== null, (open) => {
     document.documentElement.style.overflow = open ? 'hidden' : ''
@@ -683,7 +780,7 @@ function onKeydown(e: KeyboardEvent) {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape') {
         if (shortcutsOpen.value) shortcutsOpen.value = false
-        // 窄屏下信息栏盖在图片上，先收起它；宽屏信息栏与图片并排，不参与 Esc 顺序
+        // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
         else if (infoOpen.value && narrowQuery.matches) infoOpen.value = false
         else if (isZoomed.value) reset(true)
         else close()
@@ -977,22 +1074,30 @@ const postProcess = computed(() => {
 .viewer {
     /* 查看器挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
     font-family: var(--font-kaiti);
-    --v-sidebar-dur: 0.25s;
-    /* 顶栏：按钮距顶部的距离与按钮高度，信息卡片和点击热区按它们让出顶栏这一行 */
-    --v-top-gap: 14px;
+    --v-sidebar-dur: 0.26s;
+    --v-sidebar-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    /* 顶栏：按钮距顶部的距离与按钮高度，信息卡片和舞台上边距按它们让出顶栏这一行 */
+    --v-top-gap: clamp(14px, 0.85vw, 20px);
     --v-btn-size: 36px;
     --v-top-h: calc(var(--v-top-gap) + var(--v-btn-size));
-    /* 信息卡片：宽度随窗口自适应（窄窗口不盖住图片的大半），与窗口边、顶栏、胶片条之间留同一个间距 */
-    --v-card-w: clamp(248px, 36vw, 320px);
-    --v-card-gap: 12px;
+    /* 信息卡片：宽度随窗口自适应（大屏充实、小屏克制），与窗口边、顶栏、胶片条、舞台之间留统一呼吸间距 */
+    --v-card-w: clamp(272px, 17.5vw, 396px);
+    --v-card-gap: clamp(16px, 1.05vw, 24px);
+    --v-stage-reserve: calc(var(--v-card-w) + var(--v-card-gap));
+    --v-nav-size: 44px;
+    --v-nav-edge: var(--v-card-gap);
+    --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
+    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-card-gap));
     --v-film-h: 84px;
-    /* 组内胶片条高度（含上下留白）；该位置始终预留，翻页按钮按预留的高度居中 */
+    /* 组内胶片条高度（含上下留白）；舞台底部始终预留该槽位，照片不随进出连拍组跳动 */
     --v-seq-h: 62px;
-    --v-text: #f2f2f2;
-    --v-text-muted: rgba(255, 255, 255, 0.55);
+    /* 信息卡片下边界让出的底部条高度：无连拍组时紧让出主胶片条，有连拍组时再让出组内胶片条 */
+    --v-card-bottom-h: var(--v-film-h);
+    --v-text: #f5f1eb;
+    --v-text-muted: rgba(235, 226, 214, 0.58);
     --v-accent: #6cb4ff;
-    --v-panel: rgba(18, 18, 22, 0.72);
-    --v-border: rgba(255, 255, 255, 0.1);
+    --v-panel: rgba(22, 20, 18, 0.86);
+    --v-border: rgba(255, 245, 230, 0.11);
     --v-btn: rgba(255, 255, 255, 0.1);
     --v-btn-hover: rgba(255, 255, 255, 0.2);
 
@@ -1003,6 +1108,10 @@ const postProcess = computed(() => {
     overflow: hidden;
     background: #000;
     color: var(--v-text);
+}
+
+.viewer.has-seq {
+    --v-card-bottom-h: calc(var(--v-film-h) + var(--v-seq-h));
 }
 
 .viewer-bg {
@@ -1059,13 +1168,21 @@ const postProcess = computed(() => {
     align-items: center;
     justify-content: center;
     /* 向下延伸盖住组内胶片条的槽位（负 margin），底部留白相应加上槽位高度：
-       图片位置不变，但裁剪范围到主胶片条为止，图片阴影在下方能自然淡出；放大时也可用这块区域 */
-    padding: 72px 80px calc(12px + var(--v-seq-h));
+       图片位置不变，图片阴影在下方由更高层级的胶片条自然挡住；
+       平时不裁剪，确保卡片打开做 FLIP 时画框右缘不被硬切，也不必在动画结束时切换 overflow 引发二次栅格化；
+       仅放大时（.stage.zoomed）裁剪，防止放大后的照片越界漏到卡片或胶片条下 */
+    padding: var(--v-stage-pad-top) var(--v-stage-pad-x) calc(var(--v-card-gap) + var(--v-seq-h));
     margin-bottom: calc(-1 * var(--v-seq-h));
-    overflow: hidden;
+}
+
+/* 信息卡片展开时仅 .stage 让出右侧空间（顶栏、胶片条保持全宽不重排）。
+   这里不加 margin-right 过渡：布局一次切到位，画框的平滑位移 / 缩放由 FLIP 合成层动画完成 */
+.viewer.info-open .stage {
+    margin-right: var(--v-stage-reserve);
 }
 
 .stage.zoomed {
+    overflow: hidden;
     cursor: grab;
     touch-action: none;
 }
@@ -1130,7 +1247,7 @@ const postProcess = computed(() => {
    本身透明，悬停时显示手形指针，并点亮同侧的翻页按钮作为提示 */
 .nav-zone {
     position: absolute;
-    top: calc(var(--v-top-h) + 14px);
+    top: var(--v-stage-pad-top);
     bottom: var(--v-seq-h);
     width: max(48px, (100% - var(--frame-w, 100%)) / 2);
     padding: 0;
@@ -1146,11 +1263,6 @@ const postProcess = computed(() => {
 
 .nav-zone-next {
     right: 0;
-}
-
-/* 信息卡片展开时盖住了右侧：右热区挪到卡片左边，点卡片本身不会翻页 */
-.viewer.info-open .nav-zone-next {
-    right: calc(var(--v-card-w) + var(--v-card-gap));
 }
 
 .nav-zone:focus {
@@ -1234,16 +1346,16 @@ const postProcess = computed(() => {
 
 .nav-btn {
     position: absolute;
-    top: calc((100% - var(--v-film-h) - var(--v-seq-h)) / 2);
+    top: calc((100% + var(--v-stage-pad-top) - var(--v-film-h) - var(--v-seq-h) - var(--v-card-gap)) / 2);
     transform: translateY(-50%);
-    width: 44px;
-    height: 44px;
-    transition: background 0.2s ease, translate 0.2s ease, transform var(--v-sidebar-dur) ease-out;
+    width: var(--v-nav-size);
+    height: var(--v-nav-size);
+    transition: background 0.2s ease, translate 0.2s ease, transform var(--v-sidebar-dur) var(--v-sidebar-ease);
 }
 
-/* 信息卡片展开时「下一张」随之平移到卡片左边（只动 transform，与卡片同步滑动） */
+/* 信息卡片展开时「下一张」随之平移到卡片左边（只动 transform，与卡片及画框 FLIP 同步滑动） */
 .viewer.info-open .nav-next {
-    transform: translate(calc(-1 * (var(--v-card-w) + var(--v-card-gap))), -50%);
+    transform: translate(calc(-1 * var(--v-stage-reserve)), -50%);
 }
 
 /* 悬停在点击热区上：按钮点亮，并朝翻页方向轻推一点 */
@@ -1256,19 +1368,19 @@ const postProcess = computed(() => {
 }
 
 .nav-prev {
-    left: 20px;
+    left: var(--v-nav-edge);
 }
 
 .nav-next {
-    right: 20px;
+    right: var(--v-nav-edge);
 }
 
 .top-actions {
     position: absolute;
-    /* 高于信息卡片：相册弹层从顶栏向下展开时盖在卡片上面 */
+    /* 高于信息卡片：相册弹层从顶栏向下展开时盖在卡片上面；右缘与信息卡片对齐 */
     z-index: 3;
     top: var(--v-top-gap);
-    right: 16px;
+    right: var(--v-card-gap);
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1334,8 +1446,8 @@ const postProcess = computed(() => {
 /* ---- 快捷键面板 ---- */
 .shortcuts-panel {
     position: absolute;
-    top: 58px;
-    right: 16px;
+    top: calc(var(--v-top-h) + 8px);
+    right: var(--v-card-gap);
     z-index: 3;
     min-width: 240px;
     padding: 12px 14px;
@@ -1395,6 +1507,7 @@ const postProcess = computed(() => {
 /* ---- 胶片条 ---- */
 .filmstrip {
     position: relative;
+    z-index: 1;
     flex: none;
     height: var(--v-film-h);
     display: flex;
@@ -1544,11 +1657,36 @@ const postProcess = computed(() => {
 }
 
 /* ---- 照片信息卡片 ---- */
-/* 浮在主视图右侧（不参与布局，展开收起时图片不重排），上方让出顶栏一行，下方让出组内胶片条槽位与胶片条。
-   高度随内容，内容多时到上限后在 .sidebar-scroll 里滚动。
-   暖炭黑底、细描边、圆角与柔和阴影；不用 backdrop-filter（它会在滑动时逐帧重算背后的模糊），
-   底色本身足够不透明，盖在照片上文字也清楚。查看器在日间 / 夜间都是深色，卡片两种主题相同 */
+/* 悬浮在主视图右侧，上方让出顶栏、下方让出底部胶片条（连拍时一并让出组内胶片条），四周留统一呼吸间距。
+   不透明双主题表面（日间暖纸色、夜间暖炭黑，与全站配色体系一致；不透出背后照片，不用 backdrop-filter），
+   细描边与柔和多层阴影。高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
 .sidebar {
+    /* 日间默认：暖纸展签质感 */
+    --c-bg-top: #faf7f1;
+    --c-bg-bottom: #f2ede3;
+    --c-bg-bottom-fade: rgba(242, 237, 227, 0.86);
+    --c-bg-top-zero: rgba(250, 247, 241, 0);
+    --c-bg-bottom-zero: rgba(242, 237, 227, 0);
+    --c-border: rgba(255, 252, 245, 0.65);
+    --c-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.88) inset,
+        0 20px 48px rgba(0, 0, 0, 0.42),
+        0 4px 14px rgba(0, 0, 0, 0.24);
+    --c-divider: rgba(26, 24, 20, 0.1);
+    --c-title: #1a1814;
+    --c-group: rgba(26, 24, 20, 0.5);
+    --c-value: #221f1a;
+    --c-link-bg: rgba(26, 24, 20, 0.05);
+    --c-link-hover: rgba(26, 24, 20, 0.1);
+    --c-link-thumb: rgba(26, 24, 20, 0.08);
+    --c-scroll: rgba(26, 24, 20, 0.18);
+    --c-scroll-hover: rgba(26, 24, 20, 0.34);
+    /* 卡片内局部覆盖文字 / 边框 / 强调色，供文字、地点按钮、后期卡片与小地图继承 */
+    --v-text: #1f1c17;
+    --v-text-muted: #70695d;
+    --v-border: rgba(26, 24, 20, 0.12);
+    --v-accent: #1d5fa7;
+
     position: absolute;
     top: calc(var(--v-top-h) + var(--v-card-gap));
     right: var(--v-card-gap);
@@ -1556,27 +1694,84 @@ const postProcess = computed(() => {
     display: flex;
     flex-direction: column;
     width: var(--v-card-w);
-    max-height: calc(100% - var(--v-top-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
+    max-height: calc(100% - var(--v-top-h) - var(--v-card-bottom-h) - 2 * var(--v-card-gap));
     overflow: hidden;
-    border: 1px solid rgba(255, 244, 228, 0.09);
-    border-radius: 14px;
-    background: rgba(27, 25, 22, 0.94);
-    box-shadow: 0 1px 0 rgba(255, 244, 228, 0.05) inset, 0 16px 40px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+    border: 1px solid var(--c-border);
+    border-radius: 16px;
+    background: linear-gradient(180deg, var(--c-bg-top) 0%, var(--c-bg-bottom) 100%);
+    color: var(--v-text);
+    box-shadow: var(--c-shadow);
     /* 关闭后等滑出结束再 visibility: hidden，收起后不留看不见却挡点击的残影 */
     transition:
-        transform var(--v-sidebar-dur) cubic-bezier(0.2, 0.8, 0.2, 1),
+        transform var(--v-sidebar-dur) var(--v-sidebar-ease),
         opacity var(--v-sidebar-dur) ease-out,
         visibility 0s linear 0s;
 }
 
+/* 夜间：暖炭黑 */
+:global(html.dark .viewer .sidebar) {
+    --c-bg-top: #1f1d1a;
+    --c-bg-bottom: #181614;
+    --c-bg-bottom-fade: rgba(24, 22, 20, 0.84);
+    --c-bg-top-zero: rgba(31, 29, 26, 0);
+    --c-bg-bottom-zero: rgba(24, 22, 20, 0);
+    --c-border: rgba(255, 245, 230, 0.11);
+    --c-shadow:
+        0 1px 0 rgba(255, 246, 232, 0.07) inset,
+        0 20px 48px rgba(0, 0, 0, 0.52),
+        0 4px 14px rgba(0, 0, 0, 0.34);
+    --c-divider: rgba(255, 245, 230, 0.08);
+    --c-title: #f8f4ee;
+    --c-group: rgba(235, 224, 208, 0.52);
+    --c-value: rgba(248, 244, 238, 0.94);
+    --c-link-bg: rgba(255, 245, 230, 0.06);
+    --c-link-hover: rgba(255, 245, 230, 0.12);
+    --c-link-thumb: rgba(255, 245, 230, 0.08);
+    --c-scroll: rgba(255, 244, 228, 0.14);
+    --c-scroll-hover: rgba(255, 244, 228, 0.28);
+    --v-text: #f5f1eb;
+    --v-text-muted: rgba(235, 226, 214, 0.58);
+    --v-border: rgba(255, 245, 230, 0.11);
+    --v-accent: #6cb4ff;
+}
+
+.sidebar::before,
+.sidebar::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 10px;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.16s ease;
+}
+
+.sidebar::before {
+    top: 0;
+    height: 24px;
+    background: linear-gradient(to bottom, var(--c-bg-top) 0%, var(--c-bg-top-zero) 100%);
+}
+
+.sidebar::after {
+    bottom: 0;
+    height: 44px;
+    background: linear-gradient(to top, var(--c-bg-bottom) 0%, var(--c-bg-bottom-fade) 36%, var(--c-bg-bottom-zero) 100%);
+}
+
+.sidebar.fade-top::before,
+.sidebar.fade-bottom::after {
+    opacity: 1;
+}
+
 .sidebar.closed {
-    /* 平移自身宽度再加右侧间距：整张卡片移出窗口右边缘 */
+    /* 平移自身宽度再加右侧间距：整张卡片完全移出窗口右边缘 */
     transform: translateX(calc(100% + var(--v-card-gap)));
     opacity: 0;
     visibility: hidden;
     transition:
-        transform var(--v-sidebar-dur) ease-in,
-        opacity var(--v-sidebar-dur) ease-in,
+        transform var(--v-sidebar-dur) var(--v-sidebar-ease),
+        opacity 0.2s ease-out,
         visibility 0s linear var(--v-sidebar-dur);
 }
 
@@ -1586,26 +1781,33 @@ const postProcess = computed(() => {
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 16px 18px 20px;
+    padding: 20px 22px 26px;
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 244, 228, 0.16) transparent;
+    scrollbar-color: var(--c-scroll) transparent;
 }
 
 .sidebar-scroll:hover {
-    scrollbar-color: rgba(255, 244, 228, 0.3) transparent;
+    scrollbar-color: var(--c-scroll-hover) transparent;
 }
 
 /* 标题（文件名）与画廊卡片上的文件名同用霞鹜文楷，点开照片前后保持一致 */
 .sidebar-title {
-    margin: 0 0 18px;
+    margin: 0 0 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--c-divider);
     font-family: var(--font-kaiti);
-    font-size: 16px;
+    font-size: 19px;
     font-weight: 600;
-    word-break: break-all;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+    color: var(--c-title);
+    overflow-wrap: anywhere;
 }
 
 .info-group + .info-group {
-    margin-top: 22px;
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid var(--c-divider);
 }
 
 .group-title {
@@ -1613,6 +1815,12 @@ const postProcess = computed(() => {
     font-size: 13px;
     font-weight: 600;
     color: var(--v-text-muted);
+}
+
+.sidebar .group-title {
+    font-size: 11.5px;
+    letter-spacing: 0.1em;
+    color: var(--c-group);
 }
 
 .basis-hint {
@@ -1647,7 +1855,7 @@ const postProcess = computed(() => {
     padding: 6px 10px 6px 6px;
     border: 0;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--c-link-bg);
     color: var(--v-text);
     text-align: left;
     cursor: pointer;
@@ -1655,7 +1863,16 @@ const postProcess = computed(() => {
 }
 
 .link-card:hover {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--c-link-hover);
+}
+
+.link-card:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: 2px;
+}
+
+.link-card:focus:not(:focus-visible) {
+    outline: none;
 }
 
 .link-card-thumb {
@@ -1664,7 +1881,7 @@ const postProcess = computed(() => {
     flex: none;
     border-radius: 4px;
     object-fit: cover;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--c-link-thumb);
 }
 
 .link-card-text {
@@ -1692,9 +1909,11 @@ const postProcess = computed(() => {
 .info-row {
     display: flex;
     justify-content: space-between;
+    align-items: baseline;
     gap: 16px;
-    padding: 5px 0;
+    padding: 4.5px 0;
     font-size: 13px;
+    line-height: 1.5;
 }
 
 /* 分组标题与标签用新晰黑，参数值英文数字用 Geist Mono、中文同为新晰黑 */
@@ -1705,12 +1924,15 @@ const postProcess = computed(() => {
 
 .info-label {
     flex: none;
+    font-size: 12.5px;
     color: var(--v-text-muted);
 }
 
-/* 等宽字体较宽：按单词换行，单个词放不下时才在词内断开 */
+/* 等宽字体与表格数字对齐：按单词换行，单个词放不下时才在词内断开 */
 .info-value {
     font-family: var(--font-data);
+    font-variant-numeric: tabular-nums;
+    color: var(--c-value);
     text-align: right;
     overflow-wrap: anywhere;
 }
@@ -1747,23 +1969,38 @@ const postProcess = computed(() => {
     outline: none;
 }
 
-/* 窄屏：信息栏覆盖在右侧，图片区留白减小 */
+/* 窄窗口（含 800×900）：默认收起，但展开时依然推开照片，留出箭头与照片间距 */
 @media (max-width: 900px) {
-    .stage {
-        padding: 56px 12px calc(12px + var(--v-seq-h));
+    .viewer {
+        --v-top-gap: 14px;
+        --v-card-gap: 14px;
+        --v-nav-size: 38px;
+        --v-nav-edge: 10px;
+        --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 8px);
     }
 
-    .nav-btn {
-        width: 38px;
-        height: 38px;
+    .sidebar-scroll {
+        padding: 16px 18px 24px;
     }
 
-    .nav-prev {
-        left: 8px;
+    .sidebar-title {
+        font-size: 17px;
+        padding-bottom: 12px;
+        margin-bottom: 14px;
+    }
+}
+
+/* 极窄屏（手机）：空间不足以并排，信息卡片改为覆盖在图片右侧 */
+@media (max-width: 640px) {
+    .viewer {
+        --v-card-gap: 12px;
+        --v-card-w: min(320px, calc(100vw - 2 * var(--v-card-gap)));
+        --v-stage-reserve: 0px;
+        --v-stage-pad-x: 12px;
     }
 
-    .nav-next {
-        right: 8px;
+    .viewer.info-open .nav-zone-next {
+        right: calc(var(--v-card-w) + var(--v-card-gap));
     }
 }
 
@@ -1787,6 +2024,8 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .bg-fade-leave-active),
 :global(html[data-motion='low'] .viewer .seq-strip),
 :global(html[data-motion='low'] .viewer .sidebar),
+:global(html[data-motion='low'] .viewer .sidebar::before),
+:global(html[data-motion='low'] .viewer .sidebar::after),
 :global(html[data-motion='low'] .viewer .nav-btn) {
     transition: none;
 }
