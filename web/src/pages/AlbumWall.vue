@@ -4,6 +4,13 @@
       <header class="head">
         <h1>相册</h1>
         <p v-if="loaded">{{ summary }}</p>
+        <span class="head-spacer"></span>
+        <!-- 自动建议的入口：有没看过的新建议时数字显示为琥珀色 -->
+        <button type="button" class="suggest" :class="{ 'has-new': sug.hasNew }" aria-haspopup="dialog" :aria-expanded="sugOpen"
+          v-tooltip.bottom="suggestTip" @click="sugOpen = true">
+          <span>建议</span>
+          <span v-if="sug.count" class="suggest-n">{{ sug.count }}</span>
+        </button>
       </header>
 
       <p v-if="error" class="note is-error">{{ error }}</p>
@@ -63,6 +70,8 @@
           </section>
         </div>
       </template>
+
+      <SuggestionsDrawer v-model:open="sugOpen" @summary="sug = $event" />
     </main>
   </AlbumPageShell>
 </template>
@@ -76,6 +85,7 @@ import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumStack from '../components/album/AlbumStack.vue'
+import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
 import { usePhotosStore } from '../stores/photos'
 import { fetchAlbums, fetchLoose, formatCounts, formatRange, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
@@ -141,6 +151,15 @@ const yearGroups = computed(() => {
     .map(([key, list]) => ({ key, label: key || '未知日期', albums: [...list].sort(newestFirst) }))
 })
 
+// 「建议」面板与入口上的条数
+const sugOpen = ref(false)
+const sug = ref({ count: 0, hasNew: false, loaded: false })
+const suggestTip = computed(() => {
+  if (!sug.value.loaded) return '自动找到的经历'
+  if (!sug.value.count) return '暂时没有新的经历'
+  return `发现 ${sug.value.count} 次经历${sug.value.hasNew ? '，有新的' : ''}`
+})
+
 const summary = computed(() => {
   const parts = [albums.value.length ? `${albums.value.length} 本相册` : '还没有相册']
   if (loose.value && loose.value.photoCount > 0) parts.push(`散页 ${loose.value.photoCount} 张`)
@@ -184,6 +203,62 @@ const summary = computed(() => {
   margin: 0;
   font-size: 13px;
   color: var(--p-muted);
+}
+
+.head-spacer {
+  flex: 1;
+}
+
+/* 「建议」入口：轻量文字按钮，条数是一枚小圆标，有新建议时为琥珀色 */
+.suggest {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px 0 14px;
+  font-size: 15px;
+  color: var(--p-text);
+  background: transparent;
+  border: 1px solid var(--p-line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.suggest:hover {
+  border-color: color-mix(in srgb, var(--p-text) 35%, transparent);
+}
+
+.suggest:focus-visible {
+  outline: 2px solid var(--p-muted);
+  outline-offset: 2px;
+}
+
+.suggest-n {
+  min-width: 20px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--p-muted);
+  background: color-mix(in srgb, var(--p-line) 60%, transparent);
+  border-radius: 999px;
+}
+
+.suggest.has-new .suggest-n {
+  color: #fffaf0;
+  background: #b88a2c;
+}
+
+:global(.dark .suggest.has-new .suggest-n) {
+  color: #1a1610;
+  background: #d6ae62;
+}
+
+html[data-motion='low'] .suggest {
+  transition: none;
 }
 
 .note {
