@@ -1,5 +1,5 @@
 <template>
-  <div ref="reelEl" class="reel" aria-label="作品胶片">
+  <div ref="reelEl" class="reel" aria-label="作品胶片" @wheel="onWheel">
     <div class="track" :style="{ transform: `translateX(${offset}px)`, transition: placed ? '' : 'none' }">
       <template v-for="(it, i) in items" :key="it.id">
         <!-- 换天分隔：竖排的月.日（只在传了 divider 时出现） -->
@@ -64,6 +64,36 @@ onMounted(() => {
   nextTick(() => requestAnimationFrame(() => { placed.value = true }))
 })
 onUnmounted(() => ro?.disconnect())
+
+// ---- 滚轮逐张切换 ----
+// 累计滚动量，满一格（STEP_PX）才切一张，且两次切换至少间隔 STEP_MS：
+// 鼠标滚轮一档切一张；触控板连续滑动的细碎增量也不会一下滚过很多张
+const STEP_PX = 50
+const STEP_MS = 140
+let acc = 0
+let lastStep = 0
+let idleTimer = 0
+function onWheel(e: WheelEvent) {
+  const n = props.items.length
+  if (n < 2) return
+  e.preventDefault()
+  // 竖向、横向滚动都算；deltaMode：0 像素，1 行，2 页
+  const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1
+  const d = (Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * unit
+  // 换方向时从零累计，避免先抵消一段
+  if (d * acc < 0) acc = 0
+  acc = Math.max(-STEP_PX * 2, Math.min(STEP_PX * 2, acc + d))
+  // 停止滚动一会儿后清零，下次从头累计
+  clearTimeout(idleTimer)
+  idleTimer = window.setTimeout(() => { acc = 0 }, 200)
+  const now = performance.now()
+  if (Math.abs(acc) < STEP_PX || now - lastStep < STEP_MS) return
+  const next = props.index + (acc > 0 ? 1 : -1)
+  acc = 0
+  lastStep = now
+  if (next >= 0 && next < n) emit('select', next)
+}
+onUnmounted(() => clearTimeout(idleTimer))
 
 // 每次切换后重播对焦脉冲
 watch(() => props.index, () => {
@@ -214,13 +244,13 @@ watch(() => props.index, () => {
 }
 
 /* 低动效：不做过渡与脉冲 */
-:global(html[data-motion='low']) .track,
-:global(html[data-motion='low']) .fr,
-:global(html[data-motion='low']) .reel {
+html[data-motion='low'] .track,
+html[data-motion='low'] .fr,
+html[data-motion='low'] .reel {
   transition: none !important;
 }
-:global(html[data-motion='low']) .af-frame.pulse,
-:global(html[data-motion='low']) .af-frame.pulse b {
+html[data-motion='low'] .af-frame.pulse,
+html[data-motion='low'] .af-frame.pulse b {
   animation: none;
 }
 </style>
