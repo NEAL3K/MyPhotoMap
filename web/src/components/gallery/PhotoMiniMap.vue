@@ -16,6 +16,9 @@ const props = defineProps<{
     latitude: number
     longitude: number
     thumbnailUrl?: string
+    // 所在面板是否展开。收起时不建地图、切换照片也不做飞行动画（隐藏的地图照样逐帧渲染，会拖慢切图）；
+    // 展开后才创建，或直接跳到最新的位置。不传视为一直展开
+    active?: boolean
 }>()
 
 // 街区级：标记约占一两个街口，能看清在哪条街上
@@ -55,8 +58,34 @@ function resetView() {
     map?.flyTo({ center: [props.longitude, props.latitude], zoom: ZOOM, duration: 800, essential: true })
 }
 
-onMounted(() => {
-    if (!mapEl.value || !token) return
+// 创建地图要在主线程上跑几十毫秒。查看器打开、信息栏滑入的过渡期间先不建，等过渡结束再建，避免动画掉帧
+const INIT_DELAY_MS = 300
+let initTimer: number | null = null
+const isActive = () => props.active !== false
+
+function scheduleInit() {
+    if (map || initTimer != null || !isActive()) return
+    initTimer = window.setTimeout(() => {
+        initTimer = null
+        if (isActive()) initMap()
+    }, INIT_DELAY_MS)
+}
+
+// 收起期间照片换过位置：展开时直接跳过去
+let pendingJump = false
+watch(() => props.active, () => {
+    if (!isActive()) return
+    if (!map) scheduleInit()
+    else if (pendingJump) {
+        pendingJump = false
+        map.jumpTo({ center: [props.longitude, props.latitude], zoom: ZOOM })
+    }
+})
+
+onMounted(scheduleInit)
+
+function initMap() {
+    if (!mapEl.value || !token || map) return
     mapboxgl.accessToken = token
     try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch { /* 忽略 */ }
 
@@ -84,19 +113,21 @@ onMounted(() => {
     requestAnimationFrame(() => { try { map?.resize() } catch { /* 忽略 */ } })
     // 初始样式的日夜预设与当前主题可能不一致时校正
     applyStyle(map)
-})
+}
 
 // 切换照片：不重建地图，只移动标记并平移视角
 watch(() => [props.latitude, props.longitude] as const, ([lat, lng]) => {
     if (!map || !marker) return
     const center: [number, number] = [lng, lat]
     marker.setLngLat(center)
-    map.flyTo({ center, zoom: ZOOM, duration: 800, essential: true })
+    if (isActive()) map.flyTo({ center, zoom: ZOOM, duration: 800, essential: true })
+    else pendingJump = true
 })
 
 watch(() => props.thumbnailUrl, () => { if (markerEl) updateMarkerEl(markerEl) })
 
 onBeforeUnmount(() => {
+    if (initTimer != null) clearTimeout(initTimer)
     try { marker?.remove() } catch { /* 忽略 */ }
     marker = null
     markerEl = null
