@@ -150,7 +150,6 @@ const summary = computed(() => {
 
 <style scoped>
 .wall {
-  --serif: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
   --card-paper: #fbf9f5;
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.08);
 
@@ -159,7 +158,6 @@ const summary = computed(() => {
   margin: 0 auto;
   /* 顶部让出固定的导航条 */
   padding: 92px 40px 80px;
-  font-family: var(--font-sans);
 }
 
 :global(.dark .wall) {
@@ -177,7 +175,6 @@ const summary = computed(() => {
 
 .head h1 {
   margin: 0;
-  font-family: var(--serif);
   font-weight: 600;
   font-size: 30px;
   color: var(--p-text);
@@ -185,14 +182,12 @@ const summary = computed(() => {
 
 .head p {
   margin: 0;
-  font-family: var(--font-sans);
   font-size: 13px;
   color: var(--p-muted);
 }
 
 .note {
   margin: 40px 0;
-  font-family: var(--font-sans);
   font-size: 14px;
   color: var(--p-muted);
 }
@@ -211,7 +206,6 @@ const summary = computed(() => {
 
 .intro-title {
   margin: 0 0 10px;
-  font-family: var(--serif);
   font-size: 22px;
   font-weight: 600;
   color: var(--p-text);
@@ -219,7 +213,6 @@ const summary = computed(() => {
 
 .intro-text {
   margin: 8px 0;
-  font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.8;
   color: var(--p-muted);
@@ -254,7 +247,6 @@ const summary = computed(() => {
   top: 92px; /* 吸附在导航条下面 */
   align-self: start;
   padding-top: 24px;
-  font-family: var(--serif);
   font-size: 44px;
   font-weight: 600;
   color: var(--p-muted);
@@ -308,7 +300,6 @@ const summary = computed(() => {
 
 .name {
   margin: 0 0 2px;
-  font-family: var(--serif);
   font-size: 18px;
   font-weight: 600;
   line-height: 1.4;
@@ -317,7 +308,6 @@ const summary = computed(() => {
 
 .meta {
   margin: 0;
-  font-family: var(--font-sans);
   font-size: 12px;
   line-height: 1.7;
   color: var(--p-muted);

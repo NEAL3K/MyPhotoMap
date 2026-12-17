@@ -123,7 +123,6 @@ useAppEvents((e) => {
 
 .note-title {
   margin: 0;
-  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
   font-size: 26px;
   font-weight: 600;
   color: var(--p-text);
@@ -131,7 +130,6 @@ useAppEvents((e) => {
 
 .note-text {
   margin: 0;
-  font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.8;
   color: var(--p-muted);
@@ -142,7 +140,6 @@ useAppEvents((e) => {
 }
 
 .back {
-  font-family: var(--font-sans);
   font-size: 14px;
   color: var(--p-text);
   text-decoration: underline;

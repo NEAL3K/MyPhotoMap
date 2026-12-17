@@ -96,6 +96,17 @@ const toggleLang = () => {
   z-index: 20;
 }
 
+/* 默认 overlay 样式是透明的全宽条：不拦截下方地图的点击和拖动，只有导航和右侧工具可点。
+   page 变体有毛玻璃底色，看得见，照常拦截 */
+.topbar:not(.topbar--page) {
+  pointer-events: none;
+}
+
+.topbar .nav,
+.topbar .tools {
+  pointer-events: auto;
+}
+
 
 /* 按钮初始弹出动画 */
 @keyframes popIn {

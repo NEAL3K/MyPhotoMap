@@ -18,15 +18,38 @@
   ::file-selector-button {
     border-color: var(--color-gray-200, currentcolor);
   }
+
+  /* 全站默认字体：霞鹜文楷。放在 base 层里，排在 Tailwind preflight 之后，覆盖它的系统无衬线默认值 */
+  html,
+  body {
+    font-family: var(--font-kaiti);
+  }
+
+  /* 表单控件默认不继承字体，这里统一让它们跟随上层 */
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
 }
 
 :root {
+  /*
+    字体规则：
+    - 全站默认继承 --font-kaiti（霞鹜文楷），新组件不需要再写 font-family。
+    - 不要硬编码 'Source Han Serif SC' 之类的字体名，也不要用 var(--font-sans)，它们会让中文回退到微软雅黑 / 中易宋体。
+    - 只有技术参数、EXIF、数字读数按需显式用 --font-mono（等宽）或 --font-data（查看器信息栏）。
+  */
+  /* Tailwind v4 的 html 默认字体也指向楷体，防止回落到系统黑体 */
+  --default-font-family: var(--font-kaiti);
+
   /* 无衬线体 */
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
   /* 衬线体 */
   --font-serif: Georgia, Cambria, 'Times New Roman', Times, serif;
-  /* 等宽字体 */
-  --font-mono: 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  /* 等宽字体：英文和数字等宽；中文落到霞鹜文楷，不回退到系统黑体 */
+  --font-mono: 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'LXGW WenKai', 'KaiTi', 'STKaiti', monospace;
   /* 楷体族：霞鹜文楷由 index.html 从 CDN 加载，加载不到时用本机楷体 */
   --font-kaiti: 'LXGW WenKai', 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体', 'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', system-ui, serif;
 

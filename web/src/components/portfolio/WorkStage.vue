@@ -144,7 +144,6 @@ watch([() => props.works, () => props.index, originalLoaded, originalFailed], ()
 
 .work-title {
   margin: 14px 0 0;
-  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
   font-size: 30px;
   font-weight: 600;
   line-height: 1.25;
