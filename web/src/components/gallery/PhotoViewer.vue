@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer">
-            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'has-seq': !!curRun }" role="dialog" aria-modal="true"
+            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
                 <div class="viewer-bg-wrap">
@@ -711,7 +711,7 @@ watch(() => photo.value?.id, async () => {
     await nextTick()
     updateScrollFade()
 })
-watch(() => [photo.value?.locationName, infoOpen.value, !!curRun.value] as const, async () => {
+watch(() => [photo.value?.locationName, infoOpen.value] as const, async () => {
     await nextTick()
     updateScrollFade()
 })
@@ -1083,16 +1083,15 @@ const postProcess = computed(() => {
     /* 信息卡片：宽度随窗口自适应（大屏充实、小屏克制），与窗口边、顶栏、胶片条、舞台之间留统一呼吸间距 */
     --v-card-w: clamp(272px, 17.5vw, 396px);
     --v-card-gap: clamp(16px, 1.05vw, 24px);
-    --v-stage-reserve: calc(var(--v-card-w) + var(--v-card-gap));
+    /* 照片舞台在右侧让出的卡片占位宽：收起时为 0，展开时等于卡片宽 + 右间距 */
+    --v-stage-reserve: 0px;
     --v-nav-size: 44px;
     --v-nav-edge: var(--v-card-gap);
     --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
     --v-stage-pad-top: calc(var(--v-top-h) + var(--v-card-gap));
     --v-film-h: 84px;
-    /* 组内胶片条高度（含上下留白）；舞台底部始终预留该槽位，照片不随进出连拍组跳动 */
+    /* 组内胶片条高度（含上下留白）；舞台与信息卡片底部均始终预留该槽位，照片与卡片上下齐平且不随进出连拍组跳动 */
     --v-seq-h: 62px;
-    /* 信息卡片下边界让出的底部条高度：无连拍组时紧让出主胶片条，有连拍组时再让出组内胶片条 */
-    --v-card-bottom-h: var(--v-film-h);
     --v-text: #f5f1eb;
     --v-text-muted: rgba(235, 226, 214, 0.58);
     --v-accent: #6cb4ff;
@@ -1110,8 +1109,8 @@ const postProcess = computed(() => {
     color: var(--v-text);
 }
 
-.viewer.has-seq {
-    --v-card-bottom-h: calc(var(--v-film-h) + var(--v-seq-h));
+.viewer.info-open {
+    --v-stage-reserve: calc(var(--v-card-w) + var(--v-card-gap));
 }
 
 .viewer-bg {
@@ -1167,18 +1166,16 @@ const postProcess = computed(() => {
     display: flex;
     align-items: center;
     justify-content: center;
-    /* 向下延伸盖住组内胶片条的槽位（负 margin），底部留白相应加上槽位高度：
-       图片位置不变，图片阴影在下方由更高层级的胶片条自然挡住；
-       平时不裁剪，确保卡片打开做 FLIP 时画框右缘不被硬切，也不必在动画结束时切换 overflow 引发二次栅格化；
-       仅放大时（.stage.zoomed）裁剪，防止放大后的照片越界漏到卡片或胶片条下 */
-    padding: var(--v-stage-pad-top) var(--v-stage-pad-x) calc(var(--v-card-gap) + var(--v-seq-h));
+    /* 舞台始终保持全宽，信息卡片展开时仅通过右侧 padding 让出卡片区域（不改 margin-right）：
+       未放大时画框在左侧剩余区域居中适配；放大后（.stage.zoomed）照片能自然延展到整个视口右缘、
+       从卡片下方无缝穿过，不会在卡片左缘切出一条黑底竖边。
+       这里不加 padding 过渡：布局一次切到位，画框的平滑位移 / 缩放由 FLIP 合成层动画完成 */
+    padding:
+        var(--v-stage-pad-top)
+        calc(var(--v-stage-pad-x) + var(--v-stage-reserve))
+        calc(var(--v-card-gap) + var(--v-seq-h))
+        var(--v-stage-pad-x);
     margin-bottom: calc(-1 * var(--v-seq-h));
-}
-
-/* 信息卡片展开时仅 .stage 让出右侧空间（顶栏、胶片条保持全宽不重排）。
-   这里不加 margin-right 过渡：布局一次切到位，画框的平滑位移 / 缩放由 FLIP 合成层动画完成 */
-.viewer.info-open .stage {
-    margin-right: var(--v-stage-reserve);
 }
 
 .stage.zoomed {
@@ -1249,7 +1246,7 @@ const postProcess = computed(() => {
     position: absolute;
     top: var(--v-stage-pad-top);
     bottom: var(--v-seq-h);
-    width: max(48px, (100% - var(--frame-w, 100%)) / 2);
+    width: max(48px, (100% - var(--v-stage-reserve) - var(--frame-w, 100%)) / 2);
     padding: 0;
     border: none;
     background: none;
@@ -1262,7 +1259,7 @@ const postProcess = computed(() => {
 }
 
 .nav-zone-next {
-    right: 0;
+    right: var(--v-stage-reserve);
 }
 
 .nav-zone:focus {
@@ -1271,7 +1268,7 @@ const postProcess = computed(() => {
 
 .status {
     position: absolute;
-    left: 50%;
+    left: calc((100% - var(--v-stage-reserve)) / 2);
     bottom: calc(24px + var(--v-seq-h));
     transform: translateX(-50%);
     padding: 4px 12px;
@@ -1657,7 +1654,7 @@ const postProcess = computed(() => {
 }
 
 /* ---- 照片信息卡片 ---- */
-/* 悬浮在主视图右侧，上方让出顶栏、下方让出底部胶片条（连拍时一并让出组内胶片条），四周留统一呼吸间距。
+/* 悬浮在主视图右侧，上方让出顶栏、下方始终让出主胶片条与组内胶片条槽位（与照片画框上下齐平，进出连拍组不跳动）。
    不透明双主题表面（日间暖纸色、夜间暖炭黑，与全站配色体系一致；不透出背后照片，不用 backdrop-filter），
    细描边与柔和多层阴影。高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
 .sidebar {
@@ -1694,7 +1691,7 @@ const postProcess = computed(() => {
     display: flex;
     flex-direction: column;
     width: var(--v-card-w);
-    max-height: calc(100% - var(--v-top-h) - var(--v-card-bottom-h) - 2 * var(--v-card-gap));
+    max-height: calc(100% - var(--v-top-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
     overflow: hidden;
     border: 1px solid var(--c-border);
     border-radius: 16px;
@@ -1992,7 +1989,8 @@ const postProcess = computed(() => {
 
 /* 极窄屏（手机）：空间不足以并排，信息卡片改为覆盖在图片右侧 */
 @media (max-width: 640px) {
-    .viewer {
+    .viewer,
+    .viewer.info-open {
         --v-card-gap: 12px;
         --v-card-w: min(320px, calc(100vw - 2 * var(--v-card-gap)));
         --v-stage-reserve: 0px;
