@@ -13,6 +13,8 @@ import { placesRouter } from './routes/places'
 import { librariesRouter } from './routes/libraries'
 import { fsRouter } from './routes/fs'
 import { albumsRouter } from './routes/albums'
+import { presetsRouter } from './routes/presets'
+import { suggestionsRouter } from './routes/suggestions'
 import { initWebSocketServer } from './services/websocket'
 import { loopbackGuard } from './middleware/auth'
 import { getToken, writeRuntimeFile } from './services/runtime'
@@ -37,6 +39,8 @@ app.use('/api/places', placesRouter)
 app.use('/api/libraries', librariesRouter)
 app.use('/api/fs', fsRouter)
 app.use('/api/albums', albumsRouter)
+app.use('/api/presets', presetsRouter)
+app.use('/api/suggestions', suggestionsRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
 app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {

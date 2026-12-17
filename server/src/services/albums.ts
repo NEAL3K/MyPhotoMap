@@ -49,7 +49,7 @@ export type AlbumSummary = {
 // ---------- 成员 SQL ----------
 
 /** 解析库里存的筛选条件；空对象视为没有条件 */
-function parseStoredFilter(json: string | null): PhotoFilter | null {
+export function parseStoredFilter(json: string | null): PhotoFilter | null {
   if (!json) return null
   try {
     const f = validateFilter(JSON.parse(json))

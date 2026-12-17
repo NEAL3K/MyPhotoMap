@@ -23,6 +23,7 @@ const CONCEPTS = [
   '改动数据前先用 --dry-run 预览（album create / add / remove 支持）；删除相册必须加 --yes，且只删相册本身，不删照片。',
   '命令行只能管理相册和读取照片信息，不能删除或修改照片文件、地名和扫描设置。界面和命令行调用同一套服务，改动会立即显示在界面上。',
   '照片 id 是一串不透明的字符串，从 photos query / album show --photos 的输出里取；相册 id 是正整数。',
+  '自动建议：album suggest 按“预设”（一组固定参数，如内置的多日旅行 trip、展会活动 event）在图库里找事件，给出草稿。草稿实时计算、不保存，用 album suggest confirm / merge 变成正式相册，用 dismiss 忽略。预设用 preset 系列命令管理，参数可在 album suggest 里临时覆盖。',
 ]
 
 const filterFlags = () => Object.entries(FILTER_OPTIONS).map(([name, o]) => optionJson(name, o))
@@ -119,6 +120,8 @@ export function overviewHelp(version) {
     '  photomap album create --name "东京之行" --from 2025-08-23 --to 2025-09-04 --city 东京 --dry-run',
     '  photomap album create --name "东京之行" --from 2025-08-23 --to 2025-09-04 --city 东京',
     '  photomap album show 1 --photos --pretty',
+    '  photomap album suggest --pretty                     看看按预设找到了哪些事件',
+    '  photomap album suggest confirm <草稿id> --name "日本之行" --dry-run',
     '',
     `退出码：${Object.entries(EXIT_CODES).map(([k, v]) => `${k}=${v.split('（')[0]}`).join('；')}`,
     '软件没有运行时命令会提示并以退出码 3 结束；photomap status 可检查。',

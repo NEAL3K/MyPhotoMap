@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
 import { rowDayKey } from './services/days'
+import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
 
@@ -243,6 +244,31 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_album_photos_photoId ON album_photos(photoId);
 
+  -- 自动建议的预设：id 是可读的短名（内置 trip / event；自定义自动生成或由用户指定）；params 是 PresetParams 的 JSON。
+  -- 草稿每次实时计算，不落表
+  CREATE TABLE IF NOT EXISTS album_presets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    builtin INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    params TEXT NOT NULL,
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
+  -- 被忽略的草稿：只记下它的范围（filter 是 PhotoFilter 的 JSON），之后覆盖照片与它大部分重合的同预设草稿默认不再出现
+  CREATE TABLE IF NOT EXISTS dismissed_suggestions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    presetId TEXT NOT NULL,
+    title TEXT NOT NULL,
+    dateFrom TEXT NOT NULL,
+    dateTo TEXT NOT NULL,
+    filter TEXT NOT NULL,
+    dismissedAt TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_dismissed_suggestions_presetId ON dismissed_suggestions(presetId);
+
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
   `)
@@ -258,6 +284,11 @@ export function prepareDB() {
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
   if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')
+
+  // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）
+  const now = new Date().toISOString()
+  const seed = d.prepare('INSERT OR IGNORE INTO album_presets (id, name, description, builtin, enabled, params, createdAt, updatedAt) VALUES (?, ?, ?, 1, 1, ?, ?, ?)')
+  for (const p of BUILTIN_PRESETS) seed.run(p.id, p.name, p.description, JSON.stringify(p.params), now, now)
 }
 
 export type PhotoRow = {
