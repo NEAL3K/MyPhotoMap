@@ -1,28 +1,111 @@
 <template>
-  <!-- 相册墙背景：细密的缩略图胶片墙，各列慢速上下错向流动；上半部 UI 区与中间卡片区渐隐，两侧略显 -->
-  <div v-if="columns.length" class="backdrop" aria-hidden="true">
+  <!-- 相册墙背景：细密的缩略图胶片墙，各列慢速上下错向流动；默认严格居中对称，支持右下角实时调参 -->
+  <div v-if="columns.length" class="backdrop" :style="backdropStyle" aria-hidden="true">
     <div class="fade-y">
-      <div ref="flowEl" class="flow">
-        <div v-for="(col, ci) in columns" :key="ci" class="col" :style="col.style">
-          <!-- 同一组排两遍，向上移动半个高度正好接上，循环无缝 -->
-          <div class="track">
-            <template v-for="rep in 2" :key="rep">
-              <img v-for="(t, ti) in col.tiles" :key="`${rep}-${ti}`" class="tile" :src="t.url"
-                :style="{ aspectRatio: t.ratio }" alt="" decoding="async" draggable="false"
-                @load="onTileLoad" @error="onTileLoad" />
-            </template>
+      <div class="stage">
+        <div ref="flowEl" class="flow">
+          <div v-for="(col, ci) in columns" :key="ci" class="col" :style="col.style">
+            <!-- 同一组排两遍，向上移动半个高度正好接上，循环无缝 -->
+            <div class="track">
+              <template v-for="rep in 2" :key="rep">
+                <img v-for="(t, ti) in col.tiles" :key="`${rep}-${ti}`" class="tile" :src="t.url"
+                  :style="{ '--r': t.ratio }" alt="" decoding="async" draggable="false"
+                  @load="onTileLoad" @error="onTileLoad" />
+              </template>
+            </div>
           </div>
         </div>
       </div>
     </div>
     <div class="spot"></div>
   </div>
+
+  <!-- 实时背景参数配置条：位于 .backdrop 外层，可正常点击交互，继承相册外壳配色 -->
+  <div v-if="columns.length" class="tuner" :class="{ open: panelOpen }">
+    <div v-if="panelOpen" id="backdrop-tuner-panel" class="tuner-panel" role="region" aria-label="背景走马灯参数配置">
+      <div class="tuner-head">
+        <span class="tuner-title">背景走马灯</span>
+        <button type="button" class="tuner-close" aria-label="收起背景参数面板" title="收起" @click="panelOpen = false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+        </button>
+      </div>
+
+      <div class="tuner-body">
+        <label class="tuner-row">
+          <span class="tuner-label">水平位置</span>
+          <input v-model.number="tuning.offsetX" class="tuner-range" type="range" min="-50" max="50" step="1"
+            aria-label="水平位置" />
+          <span class="tuner-val">{{ tuning.offsetX > 0 ? `+${tuning.offsetX}` : tuning.offsetX }}%</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">显示宽度</span>
+          <input v-model.number="tuning.areaWidth" class="tuner-range" type="range" min="40" max="120" step="2"
+            aria-label="显示宽度" />
+          <span class="tuner-val">{{ tuning.areaWidth }}%</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">列数</span>
+          <input v-model.number="tuning.cols" class="tuner-range" type="range" min="6" max="30" step="1"
+            aria-label="列数" />
+          <span class="tuner-val">{{ tuning.cols }}</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">每列宽度</span>
+          <input v-model.number="tuning.colWidth" class="tuner-range" type="range" min="48" max="220" step="2"
+            aria-label="每列宽度" />
+          <span class="tuner-val">{{ tuning.colWidth }}px</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">图片高度</span>
+          <input v-model.number="tuning.heightScale" class="tuner-range" type="range" min="0.5" max="2" step="0.05"
+            aria-label="图片高度" />
+          <span class="tuner-val">{{ tuning.heightScale.toFixed(2) }}x</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">背景模糊</span>
+          <input v-model.number="tuning.blur" class="tuner-range" type="range" min="0" max="12" step="0.5"
+            aria-label="背景模糊" />
+          <span class="tuner-val">{{ tuning.blur }}px</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">不透明度</span>
+          <input :value="effectiveOpacity" class="tuner-range" type="range" min="0" max="0.6" step="0.02"
+            aria-label="不透明度" @input="onOpacityInput" />
+          <span class="tuner-val">{{ effectiveOpacity.toFixed(2) }}</span>
+        </label>
+      </div>
+
+      <div class="tuner-foot">
+        <button type="button" class="tuner-btn primary" @click="copyParams">
+          {{ copied ? '已复制' : '复制参数' }}
+        </button>
+        <button type="button" class="tuner-btn" @click="resetTuning">重置</button>
+      </div>
+    </div>
+
+    <button type="button" class="tuner-trigger" :aria-expanded="panelOpen" aria-controls="backdrop-tuner-panel"
+      aria-label="调整背景走马灯参数" title="调整背景走马灯参数" @click="panelOpen = !panelOpen">
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M3 6h14M3 10h14M3 14h14" />
+        <circle cx="7" cy="6" r="1.8" />
+        <circle cx="13" cy="10" r="1.8" />
+        <circle cx="9" cy="14" r="1.8" />
+      </svg>
+      <span>背景调参</span>
+    </button>
+  </div>
 </template>
 
 <script lang="ts">
-// 模块级缓存：同一组相册再次进入相册墙时直接复用上次的排布，不重新抽样
+// 模块级缓存：同一组相册与列数再次进入相册墙时直接复用基础分列，不重新抽样
 interface Tile { url: string; ratio: number }
-let cache: { sig: string; cols: Tile[][] } | null = null
+let cache: { sig: string; baseCols: Tile[][] } | null = null
 </script>
 
 <script setup lang="ts">
@@ -31,26 +114,151 @@ let cache: { sig: string; cols: Tile[][] } | null = null
  *
  * 排布在进入相册墙、拿到相册和照片库后一次算定，之后固定不变：
  * - 从各本相册（含散页）的成员里均匀取样，成片优先，每本相册分到的张数尽量相同；不够再从全部照片里补；
- * - 取样和分列都只依赖照片 id 与拍摄时间，结果是确定的；照片库后续更新（扫描进度、新照片）不会引起重排；
- * - 同一张缩略图只出现在一列里；照片少时一列内部循环补足高度。
- * 只有相册集合（本数或张数）变化时，下次进入才会重新抽样。
+ * - 取样和分列只依赖照片 id、拍摄时间与列数，结果确定；照片库后续更新不会引起重排；
+ * - 同一张缩略图只出现在一列里；各列以 flex 严格居中排布，调列宽/高度/模糊/位置/透明度只改 CSS 变量不换图。
  * 动画全部是 CSS（transform），没有 JS 循环；低动效时静止。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { usePhotosStore, type Photo } from '../../stores/photos'
+import { useColorMode } from '../../composables/colorMode'
 import { fetchAlbums, fetchLoose, fetchMemberIds } from '../../utils/albumsApi'
 import { inPortfolio } from '../../utils/portfolio'
 
-const COLS = 18
-const PER_COL = 9 // 每列不重复的张数（合计约 162 张缩略图）
-const MIN_COL_H = 1600 // 一份内容至少这么高（含负偏移，1080p/1440p 循环时都不露底）
-const COL_W = 92
+const TUNING_KEY = 'album-backdrop-tuning'
+const PER_COL = 8 // 每列不重复的张数
 const TILE_GAP = 10
 const MAX_ALBUMS = 30 // 相册很多时只读前这么多本的成员
+const DEFAULT_OPACITY_DARK = 0.14
+const DEFAULT_OPACITY_LIGHT = 0.12
+
+interface Tuning {
+  offsetX: number
+  areaWidth: number
+  cols: number
+  colWidth: number
+  heightScale: number
+  blur: number
+  opacity: number | null // null 表示跟随日间/夜间默认值
+}
+
+const DEFAULTS: Tuning = {
+  offsetX: 0,
+  areaWidth: 100,
+  cols: 24,
+  colWidth: 92,
+  heightScale: 1,
+  blur: 1,
+  opacity: null,
+}
+
+const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+const numOr = (v: unknown, fallback: number, min: number, max: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? clamp(v, min, max) : fallback
+
+function loadTuning(): Tuning {
+  try {
+    const raw = localStorage.getItem(TUNING_KEY)
+    if (!raw) return { ...DEFAULTS }
+    const p = JSON.parse(raw) as Partial<Tuning>
+    return {
+      offsetX: numOr(p.offsetX, DEFAULTS.offsetX, -50, 50),
+      areaWidth: numOr(p.areaWidth, DEFAULTS.areaWidth, 40, 120),
+      cols: Math.round(numOr(p.cols, DEFAULTS.cols, 6, 30)),
+      colWidth: numOr(p.colWidth, DEFAULTS.colWidth, 48, 220),
+      heightScale: numOr(p.heightScale, DEFAULTS.heightScale, 0.5, 2),
+      blur: numOr(p.blur, DEFAULTS.blur, 0, 12),
+      opacity: p.opacity == null ? null : numOr(p.opacity, DEFAULT_OPACITY_DARK, 0, 0.6),
+    }
+  } catch {
+    return { ...DEFAULTS }
+  }
+}
 
 const store = usePhotosStore()
-const cols = ref<Tile[][]>(cache?.cols ?? [])
+const { value: colorMode } = useColorMode()
+const tuning = reactive<Tuning>(loadTuning())
+const panelOpen = ref(false)
+const copied = ref(false)
+let copyTimer = 0
+
+function isDefaultTuning(): boolean {
+  return (
+    tuning.offsetX === DEFAULTS.offsetX &&
+    tuning.areaWidth === DEFAULTS.areaWidth &&
+    tuning.cols === DEFAULTS.cols &&
+    tuning.colWidth === DEFAULTS.colWidth &&
+    tuning.heightScale === DEFAULTS.heightScale &&
+    tuning.blur === DEFAULTS.blur &&
+    tuning.opacity === null
+  )
+}
+
+watch(tuning, () => {
+  try {
+    if (isDefaultTuning()) localStorage.removeItem(TUNING_KEY)
+    else localStorage.setItem(TUNING_KEY, JSON.stringify(tuning))
+  } catch { /* 本地存储不可用时忽略 */ }
+}, { deep: true })
+
+const effectiveOpacity = computed(() =>
+  tuning.opacity ?? (colorMode.value === 'dark' ? DEFAULT_OPACITY_DARK : DEFAULT_OPACITY_LIGHT),
+)
+
+function onOpacityInput(e: Event) {
+  const val = Number((e.target as HTMLInputElement).value)
+  if (Number.isFinite(val)) tuning.opacity = clamp(val, 0, 0.6)
+}
+
+function resetTuning() {
+  Object.assign(tuning, DEFAULTS)
+  try { localStorage.removeItem(TUNING_KEY) } catch { /* 忽略 */ }
+}
+
+async function copyParams() {
+  const payload = {
+    theme: colorMode.value,
+    offsetX: `${tuning.offsetX}%`,
+    areaWidth: `${tuning.areaWidth}%`,
+    cols: tuning.cols,
+    colWidth: `${tuning.colWidth}px`,
+    heightScale: `${tuning.heightScale.toFixed(2)}x`,
+    blur: `${tuning.blur}px`,
+    opacity: Number(effectiveOpacity.value.toFixed(2)),
+  }
+  const text = JSON.stringify(payload, null, 2)
+  let ok = false
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    }
+  } catch { /* 降级到 textarea 复制 */ }
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.cssText = 'position:fixed;left:-9999px;opacity:0'
+      document.body.appendChild(ta)
+      ta.select()
+      ok = document.execCommand('copy')
+      ta.remove()
+    } catch { /* 忽略 */ }
+  }
+  if (ok) {
+    copied.value = true
+    clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => { copied.value = false }, 1800)
+  }
+}
+
+// ---- 走马灯基础分列：只依赖相册集合签名与列数 ----
 const flowEl = ref<HTMLElement | null>(null)
+const baseCols = ref<Tile[][]>([])
+const viewportH = ref(typeof window !== 'undefined' ? window.innerHeight : 1080)
+
+let loadedAlbumSig = ''
+let loadedBuckets: string[][] = []
+let dataReady = false
 
 // ---- 确定性的伪随机：同样的输入总得到同样的顺序 ----
 function hash(str: string): number {
@@ -95,10 +303,10 @@ function ratioOf(p: Photo): number {
   return Math.min(1.6, Math.max(0.7, r))
 }
 
-function build(buckets: string[][], sig: string): Tile[][] {
+function buildBase(buckets: string[][], sig: string, colCount: number): Tile[][] {
   const byId = new Map(store.items.filter((p) => p.thumbnailUrl).map((p) => [p.id, p]))
   if (!byId.size) return []
-  const total = COLS * PER_COL
+  const total = colCount * PER_COL
   const lists = buckets.map((ids) => ids.map((id) => byId.get(id)).filter((p): p is Photo => !!p))
 
   // 每本相册分到的张数：轮流加一，张数不够的相册分完为止
@@ -133,31 +341,49 @@ function build(buckets: string[][], sig: string): Tile[][] {
     const j = Math.floor(rand() * (i + 1))
     ;[chosen[i], chosen[j]] = [chosen[j], chosen[i]]
   }
-  const out: Tile[][] = Array.from({ length: COLS }, () => [])
-  chosen.forEach((p, i) => out[i % COLS].push({ url: p.thumbnailUrl!, ratio: ratioOf(p) }))
-
-  // 列内循环补足高度（只在本列内部重复，不和别的列重复）
-  return out.filter((c) => c.length).map((c) => {
-    const tiles = c.slice()
-    let h = tiles.reduce((s, t) => s + COL_W / t.ratio + TILE_GAP, 0)
-    for (let k = 0; h < MIN_COL_H; k++) {
-      const t = c[k % c.length]
-      tiles.push(t)
-      h += COL_W / t.ratio + TILE_GAP
-    }
-    return tiles
-  })
+  const out: Tile[][] = Array.from({ length: colCount }, () => [])
+  chosen.forEach((p, i) => out[i % colCount].push({ url: p.thumbnailUrl!, ratio: ratioOf(p) }))
+  return out.filter((c) => c.length)
 }
+
+function cacheKeyFor(albumSig: string, colCount: number): string {
+  return `v2|cols:${colCount}|${albumSig}`
+}
+
+function recomputeCols(colCount: number): boolean {
+  const key = cacheKeyFor(loadedAlbumSig, colCount)
+  if (cache?.sig === key) {
+    baseCols.value = cache.baseCols
+    return true
+  }
+  const built = buildBase(loadedBuckets, key, colCount)
+  if (!built.length) return false
+  cache = { sig: key, baseCols: built }
+  baseCols.value = built
+  return true
+}
+
+// 仅在用户主动调整列数时重新按确定性算法分列
+watch(() => tuning.cols, (n) => {
+  if (!dataReady) return
+  recomputeCols(n)
+})
 
 let alive = true
 let stopWatch: (() => void) | null = null
+const onResize = () => { viewportH.value = window.innerHeight }
+
 onUnmounted(() => {
   alive = false
   stopWatch?.()
   stopWatch = null
+  clearTimeout(copyTimer)
+  window.removeEventListener('resize', onResize)
 })
 
 onMounted(async () => {
+  window.addEventListener('resize', onResize, { passive: true })
+
   // 相册集合：有照片的相册 id 与张数，加上散页张数
   let albums: { id: number; photoCount: number }[] = []
   let looseCount = 0
@@ -169,28 +395,24 @@ onMounted(async () => {
     // 读不到相册就只从照片库取样
   }
   if (!alive) return
-  const sig = albums.map((a) => `${a.id}:${a.photoCount}`).join(',') + `|loose:${looseCount}`
-  if (cache?.sig === sig) {
-    cols.value = cache.cols
-    return
+  loadedAlbumSig = albums.map((a) => `${a.id}:${a.photoCount}`).join(',') + `|loose:${looseCount}`
+
+  // 先尝试命中同一相册集合且列数一致的缓存，避免不必要的成员接口请求
+  const initKey = cacheKeyFor(loadedAlbumSig, tuning.cols)
+  if (cache?.sig === initKey) {
+    baseCols.value = cache.baseCols
   }
 
   const targets: (number | 'loose')[] = albums.slice(0, MAX_ALBUMS).map((a) => a.id)
   if (looseCount > 0) targets.push('loose')
-  const buckets = await Promise.all(targets.map((t) => fetchMemberIds(t).catch(() => [] as string[])))
+  loadedBuckets = await Promise.all(targets.map((t) => fetchMemberIds(t).catch(() => [] as string[])))
   if (!alive) return
+  dataReady = true
 
   // 照片库还没读到时等第一次读完，只算这一次
-  const compute = () => {
-    const built = build(buckets, sig)
-    if (!built.length) return false
-    cache = { sig, cols: built }
-    cols.value = built
-    return true
-  }
-  if (!compute()) {
+  if (!recomputeCols(tuning.cols)) {
     stopWatch = watch(() => store.items.length, () => {
-      if (!alive || compute()) {
+      if (!alive || recomputeCols(tuning.cols)) {
         stopWatch?.()
         stopWatch = null
       }
@@ -198,19 +420,48 @@ onMounted(async () => {
   }
 })
 
-// 每列一圈的时长（秒）与起始错位：相邻列方向相反、速度不同，都由列号确定
-const columns = computed(() => cols.value.map((tiles, ci) => {
-  const r = rng(ci * 7919 + 17)
-  return {
-    tiles,
-    style: {
+// 列动画样式只由列号确定，缓存起来避免调参时触发样式对象变更
+const colStyleCache = new Map<number, Record<string, string>>()
+function styleForCol(ci: number): Record<string, string> {
+  let s = colStyleCache.get(ci)
+  if (!s) {
+    const r = rng(ci * 7919 + 17)
+    s = {
       animationDuration: `${Math.round(70 + r() * 40)}s`,
       animationDelay: `${-Math.round(r() * 60)}s`,
       animationDirection: ci % 2 ? 'reverse' : 'normal',
       marginTop: `${-Math.round(r() * 160)}px`,
-    },
+    }
+    colStyleCache.set(ci, s)
   }
-}))
+  return s
+}
+
+// 每列按当前列宽与高度缩放，自动在本列内部循环补足高度，保证极矮/极窄时循环也不露底
+const columns = computed(() => {
+  const minH = Math.max(viewportH.value, 1200) + 420
+  const colW = tuning.colWidth
+  const hScale = tuning.heightScale
+  return baseCols.value.map((c, ci) => {
+    const oneH = c.reduce((s, t) => s + (colW * hScale) / t.ratio + TILE_GAP, 0)
+    const reps = Math.max(1, Math.min(8, Math.ceil(minH / Math.max(1, oneH))))
+    const tiles: Tile[] = []
+    for (let k = 0; k < reps; k++) tiles.push(...c)
+    return { tiles, style: styleForCol(ci) }
+  })
+})
+
+const backdropStyle = computed(() => {
+  const s: Record<string, string> = {
+    '--bd-offset-x': `${tuning.offsetX}vw`,
+    '--bd-area-w': `${tuning.areaWidth}%`,
+    '--bd-col-w': `${tuning.colWidth}px`,
+    '--bd-h-scale': String(tuning.heightScale),
+    '--bd-blur': `${tuning.blur}px`,
+  }
+  if (tuning.opacity !== null) s['--bd-opacity'] = String(tuning.opacity)
+  return s
+})
 
 // 缩略图解码完成再淡入，不出现灰块或半张图
 function revealTile(img: HTMLImageElement) {
@@ -222,7 +473,7 @@ function revealTile(img: HTMLImageElement) {
 function onTileLoad(e: Event) {
   revealTile(e.target as HTMLImageElement)
 }
-// 兜底：复用缓存回到相册墙时，已就绪的缓存图确保淡入显示
+// 兜底：复用缓存或补足副本时，已就绪的缓存图确保淡入显示
 watch(columns, () => {
   const el = flowEl.value
   if (!el) return
@@ -236,7 +487,8 @@ watch(columns, () => {
 .backdrop {
   /* 夜间：低浓度，偏暗、去饱和，和暖色射灯和谐不抢眼 */
   --bd-opacity: 0.14;
-  --bd-filter: blur(1px) saturate(0.65) brightness(0.8) contrast(0.88);
+  --bd-blur: 1px;
+  --bd-tone: saturate(0.65) brightness(0.8) contrast(0.88);
   --bd-spot: rgba(214, 162, 84, 0.065);
 
   position: fixed;
@@ -249,7 +501,7 @@ watch(columns, () => {
 
 html:not(.dark) .backdrop {
   --bd-opacity: 0.12;
-  --bd-filter: blur(1px) saturate(0.72) contrast(0.86);
+  --bd-tone: saturate(0.72) contrast(0.86);
   --bd-spot: rgba(214, 170, 96, 0.09);
 }
 
@@ -267,25 +519,38 @@ html:not(.dark) .backdrop {
   mask-image: linear-gradient(to bottom, transparent 0%, transparent 12%, rgba(0, 0, 0, 0.4) 22%, #000 34%, #000 82%, rgba(0, 0, 0, 0.5) 100%);
 }
 
-/* 横向：两侧留白带柔和隐现，中间卡片与文字所在区域压到很淡，相纸卡片才是视觉主角 */
+/* 横向舞台：默认严格居中且铺满视口宽度，支持水平位置偏移与显示宽度调节；横向渐隐左右严格对称 */
+.stage {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: var(--bd-area-w, 100%);
+  transform: translate3d(calc(-50% + var(--bd-offset-x, 0vw)), 0, 0);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, 0.28) 22%, rgba(0, 0, 0, 0.22) 50%, rgba(0, 0, 0, 0.28) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, 0.28) 22%, rgba(0, 0, 0, 0.22) 50%, rgba(0, 0, 0, 0.28) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
+}
+
+/* 列组：flex 严格居中，任意列数与屏幕宽度下左右对称、不偏心 */
 .flow {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 50%;
-  width: calc(18 * 92px + 17 * 10px);
-  margin-left: calc((18 * 92px + 17 * 10px) / -2);
-  display: grid;
-  grid-template-columns: repeat(18, 92px);
+  transform: translateX(-50%);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
   gap: 10px;
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, 0.28) 22%, rgba(0, 0, 0, 0.22) 50%, rgba(0, 0, 0, 0.28) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, 0.28) 22%, rgba(0, 0, 0, 0.22) 50%, rgba(0, 0, 0, 0.28) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
 }
 
 .col {
+  flex: 0 0 var(--bd-col-w, 92px);
+  width: var(--bd-col-w, 92px);
   min-width: 0;
   /* 滤镜放在移动的这一层上，由合成器直接处理，不会每帧重绘 */
-  filter: var(--bd-filter);
+  filter: blur(var(--bd-blur)) var(--bd-tone);
   animation-name: bd-flow;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
@@ -306,6 +571,7 @@ html:not(.dark) .backdrop {
 .tile {
   display: block;
   width: 100%;
+  aspect-ratio: calc(var(--r, 1.33) / var(--bd-h-scale, 1));
   object-fit: cover;
   border-radius: 2px;
   user-select: none;
@@ -324,13 +590,204 @@ html:not(.dark) .backdrop {
   background: radial-gradient(ellipse 48% 38% at 50% -6%, var(--bd-spot), transparent 75%);
 }
 
-/* 低动效：静止的渐隐背景 */
+/* ---- 右下角可折叠实时调参条 ---- */
+.tuner {
+  position: fixed;
+  right: calc(20px + var(--scrollbar-w, 0px));
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.tuner-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--p-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--p-bg) 82%, transparent);
+  backdrop-filter: blur(10px);
+  color: var(--p-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.tuner-trigger svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.tuner-trigger svg circle {
+  fill: var(--p-bg);
+}
+
+.tuner-trigger:hover,
+.tuner.open .tuner-trigger {
+  color: var(--p-text);
+  border-color: color-mix(in srgb, var(--p-text) 35%, transparent);
+}
+
+.tuner-trigger:focus-visible,
+.tuner-close:focus-visible,
+.tuner-btn:focus-visible,
+.tuner-range:focus-visible {
+  outline: 2px solid var(--p-text);
+  outline-offset: 2px;
+}
+
+.tuner-panel {
+  width: 276px;
+  padding: 12px 14px;
+  border: 1px solid var(--p-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--p-bg) 86%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+  color: var(--p-text);
+}
+
+:global(.dark) .tuner-panel {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.tuner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--p-line);
+}
+
+.tuner-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--p-text);
+}
+
+.tuner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -6px -8px -6px 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--p-muted);
+  cursor: pointer;
+  transition: color 0.2s ease, background-color 0.2s ease;
+}
+
+.tuner-close svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.tuner-close:hover {
+  color: var(--p-text);
+  background: color-mix(in srgb, var(--p-text) 8%, transparent);
+}
+
+.tuner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tuner-row {
+  display: grid;
+  grid-template-columns: 56px 1fr 44px;
+  align-items: center;
+  gap: 8px;
+}
+
+.tuner-label {
+  font-size: 12px;
+  color: var(--p-muted);
+  white-space: nowrap;
+}
+
+.tuner-range {
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  accent-color: #d6a254;
+  cursor: pointer;
+}
+
+.tuner-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--p-text);
+  white-space: nowrap;
+}
+
+.tuner-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--p-line);
+}
+
+.tuner-btn {
+  flex: 1;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--p-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--p-text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.tuner-btn:hover {
+  background: color-mix(in srgb, var(--p-text) 8%, transparent);
+}
+
+.tuner-btn.primary {
+  border-color: color-mix(in srgb, #d6a254 55%, var(--p-line));
+  background: color-mix(in srgb, #d6a254 16%, transparent);
+}
+
+.tuner-btn.primary:hover {
+  background: color-mix(in srgb, #d6a254 26%, transparent);
+}
+
+/* 低动效：静止的渐隐背景，面板也取消过渡 */
 html[data-motion='low'] .backdrop,
 html[data-motion='low'] .col {
   animation: none;
 }
 
-html[data-motion='low'] .tile {
+html[data-motion='low'] .tile,
+html[data-motion='low'] .tuner-trigger,
+html[data-motion='low'] .tuner-close,
+html[data-motion='low'] .tuner-btn {
   transition: none;
 }
 </style>
