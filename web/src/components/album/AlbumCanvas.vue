@@ -459,17 +459,21 @@ function cellEl(id: string): HTMLElement | null {
   return worldEl.value?.querySelector<HTMLElement>(`[data-pid="${CSS.escape(id)}"]`) ?? null
 }
 
-// 定位到某张照片（退出看图时用）：平滑把它移到视野中央。
-// 缩放保持不变；缩得太小（格子看不清）时放大到能看清的程度。到位后这一格轻轻闪一下
-const FOCUS_MIN_K = 0.45
-const FOCUS_K = 0.9
+// 定位到某张照片（退出看图时用）：平移到可用画布视觉中央，并把该区域合理放大到一眼看清内容且保留邻近上下文；
+// 若用户原本已放得更大则保持原缩放不缩小。到位后在目标格上方播一次琥珀描边脉冲
+const FOCUS_VIEW_RATIO = 0.16 // 目标单格在屏幕上约占视口短边的比例（1080p 约 173px，1440p 约 185px）
+const FOCUS_K_MIN = 2.0
+const FOCUS_K_MAX = 2.8
 function focusPhoto(id: string) {
   const pos = cellPos.get(id)
   if (!pos || !cw || !ch) return
   userMoved = true
   const base = animTo ?? cam
-  const k = base.k < FOCUS_MIN_K ? FOCUS_K : base.k
-  animateTo({ k, x: cw / 2 - pos.cx * k, y: ch / 2 - pos.cy * k }, 420, () => pulse(id))
+  const targetK = clamp((Math.min(cw, ch) * FOCUS_VIEW_RATIO) / CELL, FOCUS_K_MIN, Math.min(FOCUS_K_MAX, K_MAX))
+  const k = Math.max(base.k, targetK)
+  const headBottom = padT() - HEAD_GAP
+  const viewCy = headBottom + Math.max(0, ch - headBottom - PAD_B) / 2
+  animateTo({ k, x: cw / 2 - pos.cx * k, y: viewCy - pos.cy * k }, 460, () => pulse(id))
 }
 
 let pulseTimer = 0
@@ -485,7 +489,7 @@ function pulse(id: string) {
   pulseTimer = window.setTimeout(() => {
     el.classList.remove('pulse')
     pulsed = null
-  }, 1400)
+  }, 1750)
 }
 
 defineExpose({ focusPhoto })
@@ -709,15 +713,34 @@ watch(
   outline-offset: -2px;
 }
 
-/* 退出看图后定位到的那一格：琥珀色内描边亮起再淡出一次 */
+/* 退出看图后定位到的那一格：用顶层伪元素画在照片上方，避免内阴影被 <img> 遮挡；日间/夜间皆一眼醒目 */
 .cell.pulse {
-  animation: cell-pulse 1.3s ease-out both;
+  z-index: 2;
+  outline: 1.5px solid rgba(224, 166, 58, 0.85);
+  outline-offset: 1px;
+  animation: cell-pulse-outline 1.7s ease-out both;
 }
 
-@keyframes cell-pulse {
-  0% { box-shadow: inset 0 0 0 0 rgba(224, 166, 58, 0); }
-  18% { box-shadow: inset 0 0 0 3px rgba(224, 166, 58, 0.95), 0 0 18px rgba(224, 166, 58, 0.55); }
-  100% { box-shadow: inset 0 0 0 3px rgba(224, 166, 58, 0), 0 0 18px rgba(224, 166, 58, 0); }
+.cell.pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px rgba(224, 166, 58, 0.98), inset 0 0 0 3px rgba(0, 0, 0, 0.32);
+  background: rgba(224, 166, 58, 0.08);
+  animation: cell-pulse-ring 1.7s ease-out both;
+}
+
+@keyframes cell-pulse-outline {
+  0% { outline-color: rgba(224, 166, 58, 0.35); }
+  12%, 55% { outline-color: rgba(224, 166, 58, 0.85); }
+  100% { outline-color: rgba(224, 166, 58, 0); }
+}
+
+@keyframes cell-pulse-ring {
+  0% { opacity: 0.35; }
+  12%, 55% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 /* ---- 界面层：不随相机缩放 ---- */
@@ -813,10 +836,18 @@ html[data-motion='low'] .zbtn {
   transition: none;
 }
 
-/* 低动效：不闪，静态描边停留片刻后移除 */
-html[data-motion='low'] .cell.pulse {
+/* 低动效：不闪动，清晰静态琥珀描边停留片刻后移除 */
+html[data-motion='low'] .cell.pulse,
+html[data-motion='low'] .cell.pulse::after {
   animation: none;
-  box-shadow: inset 0 0 0 3px rgba(224, 166, 58, 0.9);
+}
+
+html[data-motion='low'] .cell.pulse {
+  outline-color: rgba(224, 166, 58, 0.82);
+}
+
+html[data-motion='low'] .cell.pulse::after {
+  opacity: 1;
 }
 
 /* 窄屏：抬头占满顶部宽度，缩略总览和操作提示会与它和缩放按钮重叠，收起 */
