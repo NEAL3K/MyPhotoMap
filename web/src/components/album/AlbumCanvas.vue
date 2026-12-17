@@ -728,16 +728,20 @@ watch(
   width: 170px;
   height: 110px;
   overflow: hidden;
-  border: 1px solid var(--p-line);
+  border: 1px solid color-mix(in srgb, var(--p-line) 65%, transparent);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--p-bg) 80%, transparent);
+  background: color-mix(in srgb, var(--p-bg) 72%, transparent);
+  backdrop-filter: blur(8px);
   cursor: pointer;
 }
 
+/* 每天一团：很淡的描边小块，不画成实心色块 */
 .mm-cluster {
   position: absolute;
+  box-sizing: border-box;
   border-radius: 1px;
-  background: color-mix(in srgb, var(--p-muted) 38%, transparent);
+  border: 1px solid color-mix(in srgb, var(--p-muted) 30%, transparent);
+  background: color-mix(in srgb, var(--p-muted) 7%, transparent);
 }
 
 .mm-view {
@@ -745,8 +749,9 @@ watch(
   left: 0;
   top: 0;
   box-sizing: border-box;
-  border: 1px solid var(--p-text);
-  background: color-mix(in srgb, var(--p-text) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--p-text) 55%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--p-text) 3%, transparent);
   pointer-events: none;
 }
 

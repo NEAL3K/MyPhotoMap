@@ -644,9 +644,9 @@ const BASE_SHORTCUTS: Array<{ keys: string[]; desc: string; mouse?: boolean }> =
     { keys: ['拖动'], desc: '放大后平移查看', mouse: true },
     { keys: ['双击图片'], desc: '放大到 100%（原图像素）/ 还原', mouse: true },
 ]
-// 自带胶片条（相册的齿孔胶片）在条上滚动滚轮是逐张切换，补一行说明
+// 自带胶片条（相册的齿孔胶片）：滚轮只横向滚动胶片，点画格才切换，补一行说明
 const shortcuts = computed(() => slots.filmstrip
-    ? [...BASE_SHORTCUTS, { keys: ['胶片条上滚轮'], desc: '逐张切换', mouse: true }]
+    ? [...BASE_SHORTCUTS, { keys: ['胶片条上滚轮'], desc: '横向滚动胶片，点缩略图切换', mouse: true }]
     : BASE_SHORTCUTS)
 
 // ---- 键盘操作 ----

@@ -4,10 +4,8 @@
     <AlbumWallBackdrop v-if="scroll" />
     <!-- L2 相册内页：静谧的看片台——封面低饱和微光、四周暗角、暗房点阵 -->
     <div v-else class="light-table" aria-hidden="true">
-      <Transition name="ambient">
-        <div v-if="ambientImage" :key="ambientImage" class="ambient"
-          :style="{ backgroundImage: `url(&quot;${ambientImage}&quot;)` }"></div>
-      </Transition>
+      <!-- 封面微光：取封面缩略图的平均色（去饱和）铺一层很淡的径向光，没有边缘 -->
+      <div class="ambient" :class="{ on: !!tint }" :style="tint ? { '--lt-tint': tint } : undefined"></div>
       <div class="vignette"></div>
       <div class="dots"></div>
     </div>
@@ -24,12 +22,45 @@
  * scroll：页面自己纵向滚动（相册墙），背景是缩略图走马灯；
  * 否则一屏放下、由内容自己管理（相册内页的画布），背景是看片台，ambientImage 给封面缩略图时加一层封面微光。
  */
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import PageTopBar from '../PageTopBar.vue'
 import AlbumWallBackdrop from './AlbumWallBackdrop.vue'
 import { useColorMode } from '../../composables/colorMode'
 
-defineProps<{ scroll?: boolean; ambientImage?: string }>()
+const props = defineProps<{ scroll?: boolean; ambientImage?: string }>()
+
+// ---- 封面的平均色：缩到 8×8 取均值，再向灰色拉一半，只留一点色温 ----
+const tint = ref('')
+let tintSeq = 0
+watch(() => props.ambientImage, (url) => {
+  const mine = ++tintSeq
+  if (!url) {
+    tint.value = ''
+    return
+  }
+  const img = new Image()
+  img.decoding = 'async'
+  img.onload = () => {
+    if (mine !== tintSeq) return
+    try {
+      const c = document.createElement('canvas')
+      c.width = c.height = 8
+      const ctx = c.getContext('2d')
+      if (!ctx) return
+      ctx.drawImage(img, 0, 0, 8, 8)
+      const d = ctx.getImageData(0, 0, 8, 8).data
+      let r = 0, g = 0, b = 0
+      for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2] }
+      const n = d.length / 4
+      const gray = (r + g + b) / (3 * n)
+      const mix = (v: number) => Math.round((v / n + gray) / 2)
+      tint.value = `${mix(r)}, ${mix(g)}, ${mix(b)}`
+    } catch {
+      // 读不到像素（跨域等）就不加微光
+    }
+  }
+  img.src = url
+}, { immediate: true })
 
 const { value: currentMode } = useColorMode()
 /** 实测本机滚动条宽度写到 --scrollbar-w，供不滚动的相册内页抬头和相册墙对齐（见 styles.css 的 --page-inset） */
@@ -90,7 +121,9 @@ const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ?
   text-shadow: 0 0 10px var(--p-bg), 0 0 3px var(--p-bg);
 }
 
-/* ---- 看片台（相册内页背景） ---- */
+/* ---- 看片台（相册内页背景） ----
+   整体要均匀：微光是一层没有边缘的径向光，暗角只压两侧和底部（顶部和抬头渐隐衔接，不出色带），
+   点阵在抬头下方才淡入，和抬头的渐隐同步 */
 .light-table {
   position: absolute;
   inset: 0;
@@ -98,54 +131,46 @@ const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ?
   overflow: hidden;
   pointer-events: none;
   /* 夜间 */
-  --lt-ambient: 0.16;
-  --lt-vignette: rgba(0, 0, 0, 0.55);
-  --lt-dot: rgba(236, 232, 223, 0.1);
+  --lt-glow: 0.07;
+  --lt-vignette: rgba(0, 0, 0, 0.32);
+  --lt-dot: rgba(236, 232, 223, 0.075);
 }
 
 html:not(.dark) .light-table {
-  --lt-ambient: 0.13;
-  --lt-vignette: rgba(70, 56, 36, 0.14);
-  --lt-dot: rgba(26, 24, 20, 0.09);
+  --lt-glow: 0.09;
+  --lt-vignette: rgba(70, 56, 36, 0.07);
+  --lt-dot: rgba(26, 24, 20, 0.08);
 }
 
-/* 封面微光：封面缩略图极度虚化、去饱和，只留一点色温 */
 .ambient {
   position: absolute;
-  inset: -12%;
-  background-size: cover;
-  background-position: center;
-  filter: blur(90px) saturate(0.45);
-  opacity: var(--lt-ambient);
-}
-
-.ambient-enter-active,
-.ambient-leave-active {
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(ellipse 60% 55% at 50% 58%, rgba(var(--lt-tint, 0, 0, 0), var(--lt-glow)), transparent 100%);
   transition: opacity 1.2s ease;
 }
 
-.ambient-enter-from,
-.ambient-leave-to {
-  opacity: 0;
+.ambient.on {
+  opacity: 1;
 }
 
-/* 四周暗角 */
 .vignette {
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse 80% 90% at 50% 40%, transparent 55%, var(--lt-vignette) 100%);
+  background: radial-gradient(ellipse 110% 95% at 50% 20%, transparent 62%, var(--lt-vignette) 100%);
 }
 
-/* 暗房点阵：静止不随画布移动 */
 .dots {
   position: absolute;
   inset: 0;
   background-image: radial-gradient(circle, var(--lt-dot) 1px, transparent 1.4px);
   background-size: 28px 28px;
+  background-position: center 0;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 120px, #000 190px);
+  mask-image: linear-gradient(to bottom, transparent 120px, #000 190px);
 }
 
-html[data-motion='low'] .ambient-enter-active,
-html[data-motion='low'] .ambient-leave-active {
+html[data-motion='low'] .ambient {
   transition: none;
 }
 
