@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
-import { createAlbum, membershipSql, parseStoredFilter, previewFilter, type AlbumSummary } from './albums'
+import { addPhotos, createAlbum, getAlbum, membershipSql, parseStoredFilter, previewFilter, type AlbumSummary } from './albums'
 import { DAY_SQL, filterToSql, validateFilter, type PhotoFilter } from './photoFilter'
 import { mergePresetParams, validatePresetParams, type PresetParams } from './presetParams'
 import { getPreset, listPresets, type Preset } from './presets'
@@ -252,13 +252,6 @@ function daySegments(params: PresetParams, ctx: Context, inPool: (p: Photo) => b
     if (params.awayOnly) {
       awayDays = run.length
       unknownDays = days.filter((n) => n > a && n < b && kinds.get(n) === 'unknown').length
-      // 日期范围里混进了常驻地的照片（比如出发、返回的那天）：加上外地城市，免得把本地的照片收进来。
-      // 没有混进时只用日期，同一趟旅行里没有 GPS 的相机照片也能归入
-      const inRange = ctx.photos.filter((p) => p.dayN >= a && p.dayN <= b)
-      if (inRange.some((p) => ctx.isHome(p.city))) {
-        const cities = rankCities(inRange.filter((p) => p.city && !ctx.isHome(p.city))).map((c) => c.city)
-        if (cities.length) filter.cities = cities
-      }
     }
     return { dateFrom, dateTo, filter, awayDays, unknownDays, spreadMeters: null, placeGroupCount: 0 }
   })
@@ -710,30 +703,6 @@ export function confirmDraft(input: unknown): ConfirmResult {
   return { draft, album: createAlbum(albumBody) }
 }
 
-/**
- * 几条草稿合并成一个标准筛选条件，取能同时容纳各条草稿的较宽条件：
- * - 日期取并集（最早的起点到最晚的终点）；
- * - 全是按地点组的（场馆类）：地点组取并集；
- * - 否则，合并后的日期范围里没有常驻地的照片、且有只按日期的草稿（旅行）：只用日期，没有 GPS 的照片也收得进来；
- * - 其余情况（范围里有常驻地的照片，或只有带城市 / 地点组的草稿）：用各草稿城市的并集，免得把本地照片收进来
- */
-function mergeFilters(drafts: Draft[], ctx: Context): PhotoFilter {
-  const dateFrom = drafts.reduce((m, d) => (d.dateFrom < m ? d.dateFrom : m), drafts[0].dateFrom)
-  const dateTo = drafts.reduce((m, d) => (d.dateTo > m ? d.dateTo : m), drafts[0].dateTo)
-  const f: PhotoFilter = { dateFrom, dateTo }
-  const from = dayNumber(dateFrom)
-  const to = dayNumber(dateTo)
-  const homeInRange = ctx.photos.some((p) => p.dayN >= from && p.dayN <= to && ctx.isHome(p.city))
-  const dateOnly = (d: Draft) => !d.suggestedFilter.placeGroupIds && !d.suggestedFilter.cities
-  if (drafts.every((d) => d.suggestedFilter.placeGroupIds)) {
-    f.placeGroupIds = [...new Set(drafts.flatMap((d) => d.suggestedFilter.placeGroupIds!))].sort((a, b) => a - b)
-  } else if (!(drafts.some(dateOnly) && !homeInRange)) {
-    const cities = [...new Set(drafts.flatMap((d) => d.cities))]
-    if (cities.length) f.cities = cities
-  }
-  return validateFilter(f)
-}
-
 /** 合并几条草稿为一本相册：{ draftIds（至少 2 个）, name, description?, presetId?, overrides?, dryRun? } */
 export function mergeDrafts(input: unknown) {
   const body = asBody(input)
@@ -745,12 +714,33 @@ export function mergeDrafts(input: unknown) {
   const description = textOrUndefined(body.description, 'description')
   const dryRun = checkBool(body.dryRun, 'dryRun')
   const { drafts, ctx } = findDrafts(body, ids)
-  const filter = mergeFilters(drafts, ctx)
-  const albumBody = { name: body.name, description: description ?? null, filter }
+
+  const merged = ctx.photos.filter((p) => drafts.some((d) => matches(p, d.suggestedFilter)))
+  const total = merged.length
+  const editedCount = merged.filter((p) => p.edited).length
+  const dateFrom = merged[0]?.day ?? null
+  const dateTo = merged[merged.length - 1]?.day ?? null
+  const albumName = body.name.trim()
+  const albumDescription = description?.trim() || null
+
   if (dryRun) {
-    return { dryRun: true as const, drafts, wouldCreate: { name: body.name.trim(), description: albumBody.description, filter }, preview: previewFilter({ filter, limit: 0 }) }
+    return {
+      dryRun: true as const,
+      drafts,
+      wouldCreate: { name: albumName, description: albumDescription, filter: null as PhotoFilter | null, photoCount: total },
+      preview: { total, editedCount, dateFrom, dateTo, sample: [] },
+    }
   }
-  return { drafts, album: createAlbum(albumBody) }
+
+  const photoIds = merged.map((p) => p.id)
+  const album = getDB().transaction(() => {
+    const created = createAlbum({ name: albumName, description: albumDescription, filter: null })
+    for (let i = 0; i < photoIds.length; i += 20000) {
+      addPhotos(created.id, { ids: photoIds.slice(i, i + 20000) })
+    }
+    return getAlbum(created.id)
+  })()
+  return { drafts, album }
 }
 
 export type DismissedSuggestion = { id: number; presetId: string; title: string; dateFrom: string; dateTo: string; filter: PhotoFilter; dismissedAt: string }
