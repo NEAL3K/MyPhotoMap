@@ -2,6 +2,16 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
 
+// 多个 worktree 并行开发时用环境变量换端口：WEB_PORT 是本前端端口，API_PORT 是要代理到的后端端口（后端用 PORT 指定）
+function envPort(name: string, fallback: number): number {
+  const n = Number(process.env[name])
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : fallback
+}
+
+const webPort = envPort('WEB_PORT', 5173)
+const apiPort = envPort('API_PORT', 5175)
+const api = `http://127.0.0.1:${apiPort}`
+
 export default defineConfig({
   plugins: [vue()],
   resolve: {
@@ -10,19 +20,18 @@ export default defineConfig({
     }
   },
   server: {
-    port: 5173,
+    port: webPort,
     proxy: {
-      '/api': 'http://127.0.0.1:5175',
-      '/image': 'http://127.0.0.1:5175',
-      '/thumb': 'http://127.0.0.1:5175',
-      '/local-image': 'http://127.0.0.1:5175',
+      '/api': api,
+      '/image': api,
+      '/thumb': api,
+      '/local-image': api,
       // WebSocket 代理配置
       '/ws': {
-        target: 'ws://127.0.0.1:5175',
+        target: `ws://127.0.0.1:${apiPort}`,
         ws: true,  // 启用 WebSocket 代理
         changeOrigin: true
       }
     }
   }
 })
-
