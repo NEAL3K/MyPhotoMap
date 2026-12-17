@@ -1,6 +1,6 @@
 ﻿<template>
   <div class="page">
-    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" />
+    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" :day-clip-path="dayClip" />
     <main class="main">
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
       <div ref="mapEl" class="map"></div>
@@ -9,165 +9,205 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch, createApp } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
-import { photosToMarkers, type ClusterPoint, type PhotoMarker } from '../utils/clustering'
-import MapCluster from '../components/MapCluster.vue'
+import { useNavStyle } from '../composables/navStyle'
+import { photosToMarkers, type PhotoMarker } from '../utils/clustering'
+import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
+import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
+import { computeNavDayClip } from '../utils/globeEdge'
 import PageTopBar from '../components/PageTopBar.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
-// 全局持有 DOM 标注，避免切换样式造成重复挂载
-const domMounted: Array<{ marker: mapboxgl.Marker; app: any; el: HTMLDivElement }> = []
 const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 let markersData: PhotoMarker[] = []
-const { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers, createMapboxMap } = useMapCommon()
+// 每张照片在单位球上的坐标，用于判断它是否在地球背面
+let markersEcef = new Float64Array(0)
+const { colorMode, mapTheme, lang, applyStyle, applyFog, setupMapWatchers, createMapboxMap } = useMapCommon()
+const { navStyle } = useNavStyle()
 
-// 聚合和标记点管理函数（提取到外部作用域以便复用）
-const clearMounted = () => {
-  for (const m of domMounted) {
-    try { m.marker.remove() } catch {}
-    try { m.app.unmount() } catch {}
+const CLUSTER_PX = 50 // 两个气泡中心在屏幕上小于这个距离就合并
+const VIEW_BUFFER = 120 // 视口四周多算的缓冲，拖动时边缘的气泡不会突然冒出来
+const GLOBE_MAX_ZOOM = 6 // 达到这个缩放后 Globe 已过渡成平面，不再有背面
+const NAV_HEIGHT = 76 // 顶栏（曝光标尺）高度，与 RulerNav 一致
+const DEG = Math.PI / 180
+
+// —— 气泡 ——
+
+const zoomToItem = (item: MarkerItem) => {
+  if (!map) return
+  const lngs = item.photos.map((p) => p.longitude)
+  const lats = item.photos.map((p) => p.latitude)
+  let minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
+  let minLat = Math.min(...lats), maxLat = Math.max(...lats)
+
+  // 单张照片或极近的一组：给一个最小范围，避免放大到无穷
+  const MIN_SPAN = 0.001
+  if (maxLng - minLng < MIN_SPAN) {
+    const c = (minLng + maxLng) / 2
+    minLng = c - MIN_SPAN / 2; maxLng = c + MIN_SPAN / 2
   }
-  domMounted.length = 0
-}
-
-const updateMarkers = (clustered: (ClusterPoint & { properties: any })[], zoom: number) => {
-  clearMounted()
-  // 小的先渲染，大的最后渲染，保证大的在上层
-  clustered.sort((a, b) => (a.properties.point_count || 1) - (b.properties.point_count || 1))
-  for (const pt of clustered) {
-    const el = document.createElement('div')
-    el.className = 'map-marker'
-    const isCluster = !!pt.properties.cluster
-    const count = isCluster ? (pt.properties.point_count || pt.properties.clusteredPhotos?.length || 1) : 1
-    const app = createApp(MapCluster, {
-      marker: pt.properties.marker,
-      isCluster,
-      count,
-      clusteredPhotos: pt.properties.clusteredPhotos,
-      title: pt.properties.marker?.title,
-      zoom,
-      level: pt.properties.level || 0,
-    })
-    app.mount(el)
-
-    // 点击标记点：缩放到包含范围
-    el.addEventListener('click', () => {
-      const photos = isCluster && pt.properties.clusteredPhotos?.length
-        ? pt.properties.clusteredPhotos
-        : [pt.properties.marker]
-
-      const lngs = photos.map((p) => p.longitude)
-      const lats = photos.map((p) => p.latitude)
-      let minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
-      let minLat = Math.min(...lats), maxLat = Math.max(...lats)
-
-      const MIN_LNG_SPAN = 0.001
-      const MIN_LAT_SPAN = 0.001
-
-      const lngSpan = maxLng - minLng
-      const latSpan = maxLat - minLat
-
-      if (lngSpan < MIN_LNG_SPAN) {
-        const center = (minLng + maxLng) / 2
-        minLng = center - MIN_LNG_SPAN / 2
-        maxLng = center + MIN_LNG_SPAN / 2
-      }
-
-      if (latSpan < MIN_LAT_SPAN) {
-        const center = (minLat + maxLat) / 2
-        minLat = center - MIN_LAT_SPAN / 2
-        maxLat = center + MIN_LAT_SPAN / 2
-      }
-
-      const bounds = new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat])
-
-      colorMode.setLocked(true)
-
-      map!.once('moveend', () => {
-        colorMode.setLocked(false)
-        if (map) applyStyle(map)
-      })
-
-      map!.fitBounds(bounds, { padding: 80, duration: 1000 })
-    })
-
-    const m = new mapboxgl.Marker({ element: el, anchor: 'center' })
-      .setLngLat(pt.geometry.coordinates as [number, number])
-      .addTo(map!)
-    domMounted.push({ marker: m, app, el })
+  if (maxLat - minLat < MIN_SPAN) {
+    const c = (minLat + maxLat) / 2
+    minLat = c - MIN_SPAN / 2; maxLat = c + MIN_SPAN / 2
   }
-}
 
-// 基于屏幕像素距离的层级聚合
-const clusterByPixel = (items: PhotoMarker[], pxThreshold = 50) => {
-  type Node = { lon: number; lat: number; children: PhotoMarker[]; level: number }
-  let nodes: Node[] = items.map((m) => ({ lon: m.longitude, lat: m.latitude, children: [m], level: 0 }))
-  if (!map) return [] as any[]
-  while (true) {
-    const n = nodes.length
-    if (n <= 1) break
-    const pts = nodes.map((nd) => map!.project([nd.lon, nd.lat]))
-    const parent = new Array(n).fill(0).map((_, i) => i)
-    const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])))
-    const uni = (a: number, b: number) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[rb] = ra }
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
-        const dx = pts[i].x - pts[j].x
-        const dy = pts[i].y - pts[j].y
-        if (Math.hypot(dx, dy) < pxThreshold) uni(i, j)
-      }
-    }
-    const groups = new Map<number, number[]>()
-    for (let i = 0; i < n; i++) {
-      const r = find(i)
-      if (!groups.has(r)) groups.set(r, [])
-      groups.get(r)!.push(i)
-    }
-    if ([...groups.values()].every((arr) => arr.length === 1)) break
-    const next: Node[] = []
-    for (const arr of groups.values()) {
-      if (arr.length === 1) { next.push(nodes[arr[0]]); continue }
-      const mergedChildren: PhotoMarker[] = []
-      let sumLon = 0, sumLat = 0, maxLevel = 0
-      for (const idx of arr) {
-        const nd = nodes[idx]
-        sumLon += nd.lon; sumLat += nd.lat
-        mergedChildren.push(...nd.children)
-        if (nd.level > maxLevel) maxLevel = nd.level
-      }
-      const centerLon = sumLon / arr.length
-      const centerLat = sumLat / arr.length
-      next.push({ lon: centerLon, lat: centerLat, children: mergedChildren, level: maxLevel + 1 })
-    }
-    nodes = next
-  }
-  const out: (ClusterPoint & { properties: any })[] = nodes.map((nd) => {
-    const isCluster = nd.children.length > 1
-    return {
-      type: 'Feature',
-      geometry: { type: 'Point', coordinates: [nd.lon, nd.lat] },
-      properties: {
-        cluster: isCluster || undefined,
-        point_count: nd.children.length,
-        point_count_abbreviated: String(nd.children.length),
-        marker: nd.children[0],
-        clusteredPhotos: isCluster ? nd.children : undefined,
-        level: nd.level,
-      },
-    }
+  // 动画期间锁住主题切换；先停掉可能进行中的旧动画，避免旧 moveend 提前解锁
+  if (map.isMoving()) map.stop()
+  const themeAtStart = mapTheme.value
+  colorMode.setLocked(true)
+  map.once('moveend', () => {
+    colorMode.setLocked(false)
+    if (map && mapTheme.value !== themeAtStart) applyStyle(map)
   })
-  return out
+  map.fitBounds(new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat]), { padding: 80, duration: 1000 })
+}
+
+const pool = createMarkerPool(zoomToItem)
+
+// 地球背面判断：基于地图中心、pitch、bearing 与相机真实球面距离构造 ECEF 相机位置 C。
+// 球面单位向量 u 在地平线背面当且仅当 u 与 (C - u) 夹角 > π/2 * 1.01（对齐 Mapbox Globe 自身遮挡容差）。
+// 不能用 getFreeCameraOptions().position.toAltitude()，其为 Mercator 投影高度，在高纬度与 pitch > 0 时会严重偏小导致误裁正面点。
+const makeBehindTest = (m: mapboxgl.Map) => {
+  if (m.getProjection?.()?.name !== 'globe' || m.getZoom() >= GLOBE_MAX_ZOOM) return null
+  const c = m.getCenter()
+  const lat = c.lat * DEG, lng = c.lng * DEG
+  const pRad = m.getPitch() * DEG, bRad = m.getBearing() * DEG
+  const ex = Math.cos(lat) * Math.cos(lng)
+  const ey = Math.cos(lat) * Math.sin(lng)
+  const ez = Math.sin(lat)
+  const eastX = -Math.sin(lng), eastY = Math.cos(lng)
+  const northX = -Math.sin(lat) * Math.cos(lng)
+  const northY = -Math.sin(lat) * Math.sin(lng)
+  const northZ = Math.cos(lat)
+
+  const tr = (m as unknown as { transform?: { cameraToCenterDistance?: number; pixelsPerMeter?: number } }).transform
+  const d = (tr?.cameraToCenterDistance && tr?.pixelsPerMeter)
+    ? (tr.cameraToCenterDistance / tr.pixelsPerMeter) / 6371008.8
+    : (0.5 * m.getCanvas().clientHeight / Math.tan(0.6435011087932844 / 2)) / (512 * Math.pow(2, m.getZoom()) / (2 * Math.PI))
+  const sp = Math.sin(pRad), cp = Math.cos(pRad)
+  const sb = Math.sin(bRad), cb = Math.cos(bRad)
+  const hx = -sb * eastX - cb * northX
+  const hy = -sb * eastY - cb * northY
+  const hz = -cb * northZ
+  const cx = ex + d * (cp * ex + sp * hx)
+  const cy = ey + d * (cp * ey + sp * hy)
+  const cz = ez + d * (cp * ez + sp * hz)
+  const HORIZON_MARGIN = 0.016 // ≈ sin(π/2 * 0.01)
+  return (i: number) => {
+    const ux = markersEcef[i * 3], uy = markersEcef[i * 3 + 1], uz = markersEcef[i * 3 + 2]
+    const vx = cx - ux, vy = cy - uy, vz = cz - uz
+    return ux * vx + uy * vy + uz * vz < -HORIZON_MARGIN * Math.hypot(vx, vy, vz)
+  }
+}
+
+const setMarkersData = (list: PhotoMarker[]) => {
+  markersData = list
+  markersEcef = new Float64Array(list.length * 3)
+  list.forEach((m, i) => {
+    const lat = m.latitude * DEG, lng = m.longitude * DEG
+    markersEcef[i * 3] = Math.cos(lat) * Math.cos(lng)
+    markersEcef[i * 3 + 1] = Math.cos(lat) * Math.sin(lng)
+    markersEcef[i * 3 + 2] = Math.sin(lat)
+  })
 }
 
 const computeAndUpdate = () => {
-  if (!map) return
-  const z = map.getZoom()
-  const clustered = clusterByPixel(markersData, 50)
-  updateMarkers(clustered as any, z)
+  if (!map || !markersData.length) return
+  const m = map
+  const canvas = m.getCanvas()
+  const W = canvas.clientWidth, H = canvas.clientHeight
+  const behind = makeBehindTest(m)
+
+  // 只聚合视口（加缓冲）内、且在地球正面的照片
+  const nodes: ScreenNode<PhotoMarker>[] = []
+  for (let i = 0; i < markersData.length; i++) {
+    if (behind && behind(i)) continue
+    const pm = markersData[i]
+    const p = m.project([pm.longitude, pm.latitude])
+    if (p.x < -VIEW_BUFFER || p.y < -VIEW_BUFFER || p.x > W + VIEW_BUFFER || p.y > H + VIEW_BUFFER) continue
+    nodes.push({ x: p.x, y: p.y, lon: pm.longitude, lat: pm.latitude, children: [pm], level: 0 })
+  }
+  const clustered = clusterByGrid(nodes, CLUSTER_PX, (lon, lat) => m.project([lon, lat]))
+
+  const items: MarkerItem[] = clustered.map((nd) => {
+    let minId = nd.children[0].id
+    let maxId = minId
+    for (const c of nd.children) {
+      if (c.id < minId) minId = c.id
+      if (c.id > maxId) maxId = c.id
+    }
+    const count = nd.children.length
+    return {
+      key: `${minId}:${maxId}:${count}`,
+      lngLat: [nd.lon, nd.lat],
+      marker: nd.children[0],
+      photos: nd.children,
+      isCluster: count > 1,
+      count,
+      level: nd.level,
+    }
+  })
+  pool.update(m, items, m.getZoom())
+}
+
+// 一次缩放会先后触发 zoomend 与 moveend，合并到同一个微任务里只算一次
+let updateQueued = false
+const scheduleMarkers = () => {
+  if (updateQueued) return
+  updateQueued = true
+  queueMicrotask(() => { updateQueued = false; computeAndUpdate() })
+}
+
+// —— 日间顶栏随地球边缘局部遮罩 ——
+
+// 只有日间 + 曝光标尺需要；夜间与其它顶栏不算
+const clipWanted = () => !!token && mapTheme.value === 'day' && navStyle.value === 'ruler'
+// 地图未就绪时默认初始视角（zoom 1.5）顶栏全在宇宙里
+const dayClip = ref<string | null>(clipWanted() ? 'inset(100%)' : null)
+let clipDirty = true
+
+const updateClip = () => {
+  clipDirty = false
+  if (!map || !clipWanted()) { dayClip.value = clipWanted() ? 'inset(100%)' : null; return }
+  const next = computeNavDayClip(map, { width: map.getCanvas().clientWidth, height: NAV_HEIGHT })
+  if (next !== dayClip.value) dayClip.value = next
+}
+// 相机任何变化（拖动 / 缩放 / 倾斜 / 旋转 / 投影过渡）都会触发 move；只标脏，
+// 在地图自己的 render 帧里统一算一次：每帧最多一次，且与地图画面同帧，不落后一帧
+const markClip = () => { clipDirty = true }
+const flushClip = () => { if (clipDirty && clipWanted()) updateClip() }
+
+watch([mapTheme, navStyle], () => {
+  if (!clipWanted()) { dayClip.value = null; return }
+  clipDirty = true
+  if (map) map.triggerRepaint()
+  else updateClip()
+})
+
+// —— 地图实例 ——
+
+// 每个地图实例只注册一次；语言切换重建地图时，旧实例连同监听器一起销毁
+const bindMap = (m: mapboxgl.Map) => {
+  m.on('zoomend', scheduleMarkers)
+  m.on('moveend', scheduleMarkers)
+  m.on('move', markClip)
+  m.on('zoom', markClip)
+  m.on('pitch', markClip)
+  m.on('rotate', markClip)
+  m.on('resize', markClip)
+  m.on('render', flushClip)
+}
+
+let locationsPromise: Promise<void> | null = null
+const loadLocations = () => {
+  locationsPromise ??= fetch('/api/photos/locations')
+    .then((res) => res.json())
+    .then((list) => setMarkersData(photosToMarkers(list)))
+  return locationsPromise
 }
 
 onMounted(async () => {
@@ -175,8 +215,8 @@ onMounted(async () => {
   mapboxgl.accessToken = token
   try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch {}
 
-  // 使用统一的地图创建函数，只有语言必须配置
   map = createMapboxMap(mapboxgl, mapEl.value, lang.value)
+  bindMap(map)
 
   // 由于容器改为 position: fixed + 100vh，初始化后主动触发一次尺寸同步
   try { requestAnimationFrame(() => { try { map!.resize() } catch {} }) } catch {}
@@ -184,60 +224,47 @@ onMounted(async () => {
   map.on('style.load', async () => {
     try { map!.resize() } catch { }
     applyFog(map!)
-    applyLanguage(map!)
-
-    const res = await fetch('/api/photos/locations')
-    const list = await res.json()
-    markersData = photosToMarkers(list)
-
+    updateClip()
+    await loadLocations()
     computeAndUpdate()
-    map!.on('zoomend', computeAndUpdate)
   })
 
   // 主题监听（语言监听需要特殊处理，见下方）
   setupMapWatchers(() => map)
-  
+
   // 语言切换监听：由于 Standard 样式需要重建地图，单独处理
-  watch(lang, async (newLang, oldLang) => {
+  watch(lang, (newLang, oldLang) => {
     if (!map || !mapEl.value || newLang === oldLang) return
 
-    // 保存当前相机状态
     const center = map.getCenter()
     const zoom = map.getZoom()
     const bearing = map.getBearing()
     const pitch = map.getPitch()
 
-    // 清理旧地图
-    clearMounted()
+    // 气泡先摘下放回池子，旧地图连同它的监听器一起销毁
+    pool.detachAll()
     map.remove()
 
-    // 使用统一的地图创建函数，传入保存的相机状态
     map = createMapboxMap(mapboxgl, mapEl.value, newLang, {
       center: [center.lng, center.lat],
-      zoom: zoom,
-      bearing: bearing,
-      pitch: pitch,
+      zoom,
+      bearing,
+      pitch,
     })
+    bindMap(map)
 
-    // 等待新地图加载完成
-    map.on('style.load', async () => {
+    map.on('style.load', () => {
       try { map!.resize() } catch { }
       applyFog(map!)
-
-      // 重新添加标记点（markersData 已经加载，直接使用）
+      updateClip()
       computeAndUpdate()
-      map!.on('zoomend', computeAndUpdate)
     })
   })
 })
 
 onBeforeUnmount(() => {
   colorMode.setLocked(false)
-  for (const m of domMounted) {
-    try { m.marker.remove() } catch {}
-    try { m.app.unmount() } catch {}
-  }
-  domMounted.length = 0
+  pool.destroy()
   map?.remove()
   map = null
 })
