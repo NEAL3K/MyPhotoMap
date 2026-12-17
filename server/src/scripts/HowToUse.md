@@ -1,5 +1,5 @@
 cd server
-npm run update-aspect-ratio
+pnpm run update-aspect-ratio
 
 ## 重新生成所有缩略图（不重新扫描、不触发地理编码）
 
@@ -7,7 +7,7 @@ npm run update-aspect-ratio
 
 ```
 cd server
-npm run regen-thumbs
+pnpm run regen-thumbs
 ```
 
 ## 补全“编辑痕迹”线索字段（software / creatorTool / xmpHistory 等）
@@ -16,7 +16,7 @@ npm run regen-thumbs
 
 ```
 cd server
-npm run backfill-edit-signals
+pnpm run backfill-edit-signals
 ```
 
 ## 补全“连拍 / 包围曝光”线索并重新分组
@@ -25,7 +25,7 @@ npm run backfill-edit-signals
 
 ```
 cd server
-npm run backfill-sequence-signals
+pnpm run backfill-sequence-signals
 ```
 
 ## 补全“拍摄参数”（曝光补偿 / 曝光模式 / 测光 / 白平衡 / 闪光灯 / 对焦距离 / 防抖 / 相机风格）
@@ -34,7 +34,7 @@ npm run backfill-sequence-signals
 
 ```
 cd server
-npm run backfill-shooting-info
+pnpm run backfill-shooting-info
 ```
 
 ## 重新计算连拍 / 包围曝光分组
@@ -43,7 +43,7 @@ npm run backfill-shooting-info
 
 ```
 cd server
-npm run recompute-sequence-groups
+pnpm run recompute-sequence-groups
 ```
 
 ## 重新判定“修过的作品”（isEdited / editReasons / originalPhotoId）
@@ -52,7 +52,7 @@ npm run recompute-sequence-groups
 
 ```
 cd server
-npm run recompute-edit-detection
+pnpm run recompute-edit-detection
 ```
 
 ## 地点命名（place_groups / locationName）
@@ -61,10 +61,10 @@ npm run recompute-edit-detection
 
 ```
 cd server
-npm run backfill-places              # 分组 + 只请求尚未编码的组
-npm run backfill-places -- --force   # 所有组重新请求
-npm run backfill-places -- --overseas   # 只对海外组强制重新请求（旧 OSM 组改写为 Google），国内组不动
-npm run backfill-places -- --recompute   # 不发请求，只用已存候选按当前规则重算自动地名
+pnpm run backfill-places              # 分组 + 只请求尚未编码的组
+pnpm run backfill-places --force   # 所有组重新请求
+pnpm run backfill-places --overseas   # 只对海外组强制重新请求（旧 OSM 组改写为 Google），国内组不动
+pnpm run backfill-places --recompute   # 不发请求，只用已存候选按当前规则重算自动地名
 ```
 
 远处 3 公里内的知名景点不在回填里请求，而是在查看器编辑区点“查找远处的知名景点”时按需获取（存在组上，只请求一次）。
@@ -75,5 +75,5 @@ npm run backfill-places -- --recompute   # 不发请求，只用已存候选按�
 
 ```
 cd server
-npm run api-usage
+pnpm run api-usage
 ```

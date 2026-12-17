@@ -81,14 +81,14 @@ Nikon、Fujifilm、Panasonic 的包围曝光与对焦包围、以及 Canon 的�
 
 ```
 cd server
-npm run recompute-sequence-groups
+pnpm run recompute-sequence-groups
 ```
 
 - 对**已经扫描过**的旧照片，线索需要补读一遍文件（也会随后重算分组）；可重复运行：
 
 ```
 cd server
-npm run backfill-sequence-signals
+pnpm run backfill-sequence-signals
 ```
 
 ## 6. 已知限制

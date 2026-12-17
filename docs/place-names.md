@@ -198,7 +198,7 @@ MAPBOX_TOKEN=…
 设置面板的「接口与额度」里可以直接看。命令行（在 `server/` 下）：
 
 ```bash
-npm run api-usage
+pnpm run api-usage
 ```
 
 按账号汇总，再列出每个 key 的周期、已用、限额、剩余。回填脚本结束时也会打印一次。
@@ -320,31 +320,31 @@ PhotoViewer 的信息侧栏里，「地点」一行只显示地名，不标地�
 ## 11. 维护命令（在 `server/` 下运行）
 
 ```bash
-npm run backfill-places
+pnpm run backfill-places
 ```
 
 分组，请求未完成的组（包括只拿到城市名、等待重试的组，以及已命名但最近一次重新获取出错的组），写回所有地名。
 
 ```bash
-npm run backfill-places -- --overseas
+pnpm run backfill-places --overseas
 ```
 
 只对海外的组强制重新请求，国内的组不动。
 
 ```bash
-npm run backfill-places -- --force
+pnpm run backfill-places --force
 ```
 
 所有组重新请求。手动修改不受影响。
 
 ```bash
-npm run backfill-places -- --recompute
+pnpm run backfill-places --recompute
 ```
 
 只用已保存的候选按当前规则重新挑选，不发请求。调整挑选规则后用这个。
 
 ```bash
-npm run api-usage
+pnpm run api-usage
 ```
 
 查看本周期的 API 用量。

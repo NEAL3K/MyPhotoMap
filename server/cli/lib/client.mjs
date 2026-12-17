@@ -9,7 +9,7 @@ export async function requireRunning() {
   if (cached) return cached
   const info = await discover()
   if (!info.running) {
-    throw new CliError(`MyPhotoMap 没有运行（${info.reason}）。请先启动软件（开发时在 server 目录运行 npm run dev），再重试`, {
+    throw new CliError(`MyPhotoMap 没有运行（${info.reason}）。请先启动软件（开发时在 server 目录运行 pnpm run dev），再重试`, {
       exitCode: EXIT.NOT_RUNNING,
       extra: { code: 'NOT_RUNNING', runtimeFile: info.file },
     })

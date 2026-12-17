@@ -1,0 +1,10 @@
+{
+  "name": "myphotomap",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "dev:server": "pnpm --filter myphotomap-server dev",
+    "dev:web": "pnpm --filter myphotomap-web dev",
+    "build": "pnpm -r build"
+  }
+}

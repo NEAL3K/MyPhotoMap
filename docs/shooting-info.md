@@ -41,7 +41,7 @@ Canon 只写景深的近界与远界，不写对焦距离本身。按光学关�
 
 ```
 cd server
-npm run backfill-shooting-info
+pnpm run backfill-shooting-info
 ```
 
 脚本重新读取每张照片的文件，只把这几项合并进 exif JSON，不动其他字段；图库所在磁盘没连接时，该盘照片会被跳过。可重复运行。
