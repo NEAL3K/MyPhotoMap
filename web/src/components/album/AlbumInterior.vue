@@ -1,10 +1,15 @@
 <template>
   <div class="album">
-    <!-- 相册抬头：顶栏下方独立一行，两种视图共用。「只看成片」开关在右侧，单幅时左侧多一个「回到全貌」 -->
+    <!-- 相册抬头：顶栏下方独立一行，两种视图共用。最左是返回箭头（全貌画布回相册墙，单幅页回全貌），「只看成片」开关在右侧 -->
     <header class="album-head">
+      <button v-if="mode === 'single'" key="to-canvas" type="button" class="back-btn" aria-label="返回全貌"
+        title="返回全貌（Esc）" @click="backToCanvas">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
+      </button>
+      <RouterLink v-else key="to-wall" to="/albums" class="back-btn" aria-label="返回相册" title="返回相册">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
+      </RouterLink>
       <div class="head-main">
-        <button v-if="mode === 'single'" type="button" class="text-btn back-btn" title="回到全貌（Esc）"
-          @click="backToCanvas">← 回到全貌</button>
         <h1 class="album-title">{{ title }}</h1>
         <p class="album-sub">{{ summary }}</p>
       </div>
@@ -62,6 +67,7 @@
  * 只接收一组照片，不关心它们从哪来（相册接口、预览页按日期取的一段都可以）。
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import type { Photo } from '../../stores/photos'
 import AlbumCanvas from './AlbumCanvas.vue'
 import WorkStage from '../portfolio/WorkStage.vue'
@@ -234,13 +240,51 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   height: calc(var(--album-head-bottom) - var(--album-head-top));
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 24px;
   border-bottom: 1px solid var(--p-line);
 }
 
-/* 左侧：回到全貌、标题、摘要按基线排成一行 */
+/* 最左的返回箭头：纯图标，点击区域 32px，左移 6px 让箭头本身和下面的分隔线左端对齐 */
+.back-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin: 0 -12px 0 -6px; /* 和标题的距离收到 12px */
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--p-text);
+  text-decoration: none;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+
+.back-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.back-btn:hover {
+  opacity: 0.6;
+}
+
+.back-btn:focus-visible {
+  outline: 2px solid var(--p-text);
+  outline-offset: 1px;
+}
+
+/* 中间：标题、摘要按基线排成一行；撑满剩余宽度，把开关推到右侧 */
 .head-main {
+  flex: 1;
   min-width: 0;
   display: flex;
   align-items: baseline;
@@ -438,6 +482,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     right: 20px;
     left: 20px;
     gap: 16px;
+  }
+
+  .back-btn {
+    margin-right: -4px;
   }
 
   /* 窄屏：摘要换到标题下面一行 */

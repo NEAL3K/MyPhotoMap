@@ -17,7 +17,7 @@ export const router = createRouter({
     { path: '/home', component: Home },
     // 新增一版可选 Home 设计：基于相机背面 UI 的 Home2 页面
     { path: '/home2', component: Home2 },
-    // 相册墙（导航里的“作品集”）与相册内页；/albums/loose 是散页
+    // 相册墙（导航里的“相册”）与相册内页；/albums/loose 是散页
     { path: '/albums', component: AlbumWall },
     { path: '/albums/:id', component: AlbumDetail },
     { path: '/gallery', component: Gallery },
