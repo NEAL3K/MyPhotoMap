@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// photomap：MyPhotoMap 命令行。纯 JavaScript、零依赖，不读源码目录、不需要 npm，只靠 Node 22+。
+// photomap：MyPhotoMap 命令行。纯 JavaScript、零依赖，不读源码目录、不需要 pnpm，只靠 Node 22+。
 // 通过正在运行的 MyPhotoMap 的 HTTP 接口工作（找法见 lib/runtime.mjs），所以界面和命令行用的是同一套服务
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'

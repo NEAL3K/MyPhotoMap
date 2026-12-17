@@ -145,7 +145,7 @@
 也可以手动运行（在 `server/` 下）：
 
 ```bash
-npm run recompute-edit-detection
+pnpm run recompute-edit-detection
 ```
 
 ### 与作品集的关系

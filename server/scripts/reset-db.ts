@@ -10,5 +10,5 @@ if (!result.success) {
 
 console.log(`📊 数据库文件 ${result.dbFilesDeleted} 个，缩略图 ${result.thumbnailsDeleted} 个，预览图 ${result.previewsDeleted} 个`)
 console.log('📝 接下来你可以：')
-console.log('   1. 重启服务器 (npm run dev)')
+console.log('   1. 重启服务器 (pnpm run dev)')
 console.log('   2. 使用扫描功能重新导入照片')

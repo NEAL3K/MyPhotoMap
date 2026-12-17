@@ -1,0 +1,15 @@
+packages:
+  - web
+  - server
+
+# 依赖装成与 npm 相同的扁平目录（不用 .pnpm 软链接层），Windows 上软链接少、路径短。
+# 仍然从全局 store 硬链接文件，store 必须和工作区在同一个盘（默认在 C 盘，不要改 store-dir）。
+nodeLinker: hoisted
+
+# pnpm 默认不运行依赖的安装脚本，只放行下面这些需要构建或下载原生文件的包。
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  sharp: true
+  '@parcel/watcher': true
+  vue-demi: true

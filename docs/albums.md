@@ -213,7 +213,7 @@
 
 ### 怎么找到正在运行的软件
 
-软件启动后在**当前用户的配置目录**里写一个“运行信息文件”，记下它的端口、进程号和一个令牌；命令行读这个文件就知道该连哪里，不需要源码目录，也不需要 `npm`。开发模式和以后的安装包是同一份命令行代码。
+软件启动后在**当前用户的配置目录**里写一个“运行信息文件”，记下它的端口、进程号和一个令牌；命令行读这个文件就知道该连哪里，不需要源码目录，也不需要 `pnpm`。开发模式和以后的安装包是同一份命令行代码。
 
 - 目录：Windows 是 `%APPDATA%\MyPhotoMap`，macOS 是 `~/Library/Application Support/MyPhotoMap`，Linux 是 `$XDG_CONFIG_HOME/MyPhotoMap`（默认 `~/.config/MyPhotoMap`）。环境变量 `PHOTOMAP_HOME` 可以指定别的目录，用于同时运行多个实例或测试；
 - 软件正常退出时会删除这个文件。命令行还会核对文件里的进程是否还在、端口上是不是 MyPhotoMap，所以软件被强行关掉留下的遗留文件不会骗到它；
@@ -229,7 +229,7 @@
 
 ### 安装
 
-开发环境下，在 `server` 目录执行一次 `npm link`，之后在任意目录都能直接使用 `photomap`。也可以不安装，直接 `node server/cli/photomap.mjs <命令>`。命令行只依赖 Node 22 以上，没有第三方依赖。打包后如何安装，等发布时再定。
+开发环境下，在 `server` 目录执行一次 `pnpm add -g link:.`，之后在任意目录都能直接使用 `photomap`（前提是 pnpm 的全局命令目录已在 PATH 里，否则 pnpm 会拒绝执行并给出该目录；可以运行一次 `pnpm setup` 自动加入，或手动加入后重开终端）。这样登记的是指向当前目录的链接，换了源码目录要重新执行一次；取消登记用 `pnpm remove -g myphotomap-server`。也可以不安装，直接 `node server/cli/photomap.mjs <命令>`。命令行只依赖 Node 22 以上，没有第三方依赖。打包后如何安装，等发布时再定。
 
 ### 命令速查
 
