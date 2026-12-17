@@ -147,7 +147,7 @@
         </div>
 
         <!-- 多选后合并 -->
-        <footer v-if="!detail && picked.size" class="sg-foot">
+        <footer v-if="!detail && picked.size" class="sg-foot" :class="{ naming: mergeName != null }">
           <template v-if="mergeName == null">
             <span class="sg-foot-txt">已选 <span class="num">{{ picked.size }}</span> 条</span>
             <span class="sg-spacer"></span>
@@ -156,10 +156,19 @@
               v-tooltip="mergeBlock || (picked.size < 2 ? '至少选两条' : '')" @click="startMerge">合并为一本</button>
           </template>
           <template v-else>
-            <input ref="mergeInputRef" v-model="mergeName" class="sg-input" type="text" maxlength="100" placeholder="合并后的相册名称"
-              aria-label="合并后的相册名称" @keydown.enter.prevent="doMerge" @keydown.esc.stop.prevent="mergeName = null" />
-            <button type="button" class="sg-btn ghost small" @click="mergeName = null">取消</button>
-            <button type="button" class="sg-btn small primary" :disabled="!mergeName.trim() || busy" @click="doMerge">合并</button>
+            <p class="sg-foot-preview" aria-live="polite">
+              <template v-if="mergePreviewLoading">正在统计将收进的照片…</template>
+              <template v-else-if="mergePreviewError">{{ mergePreviewError }}</template>
+              <template v-else-if="mergePreview">
+                已选 <span class="num">{{ picked.size }}</span> 条 · 将收进 <b class="num">{{ mergePreview.total }}</b> 张（已去重<template v-if="mergePreview.editedCount">，含成片 <span class="num">{{ mergePreview.editedCount }}</span> 张</template>）
+              </template>
+            </p>
+            <div class="sg-foot-row">
+              <input ref="mergeInputRef" v-model="mergeName" class="sg-input" type="text" maxlength="100" placeholder="合并后的相册名称"
+                aria-label="合并后的相册名称" @keydown.enter.prevent="doMerge" @keydown.esc.stop.prevent="cancelMerge" />
+              <button type="button" class="sg-btn ghost small" @click="cancelMerge">取消</button>
+              <button type="button" class="sg-btn small primary" :disabled="!mergeName.trim() || busy" @click="doMerge">合并</button>
+            </div>
           </template>
         </footer>
 
@@ -436,6 +445,10 @@ function onConfirmed(album: AlbumSummary) {
 const picked = reactive(new Map<string, { presetId: string; draft: Draft }>())
 const mergeName = ref<string | null>(null)
 const mergeInputRef = ref<HTMLInputElement>()
+const mergePreview = ref<{ total: number; editedCount: number } | null>(null)
+const mergePreviewLoading = ref(false)
+const mergePreviewError = ref('')
+let mergePreviewCtrl: AbortController | null = null
 
 function togglePick(g: SuggestionGroup, d: Draft) {
   const k = keyOf(g.preset.id, d.draftId)
@@ -443,10 +456,18 @@ function togglePick(g: SuggestionGroup, d: Draft) {
   else picked.set(k, { presetId: g.preset.id, draft: d })
 }
 
+function cancelMerge() {
+  mergeName.value = null
+  mergePreviewCtrl?.abort()
+  mergePreview.value = null
+  mergePreviewLoading.value = false
+  mergePreviewError.value = ''
+}
+
 function prunePicked() {
   const live = new Set(groups.value.flatMap((g) => g.drafts.map((d) => keyOf(g.preset.id, d.draftId))))
   for (const k of [...picked.keys()]) if (!live.has(k)) picked.delete(k)
-  if (picked.size < 2) mergeName.value = null
+  if (picked.size < 2) cancelMerge()
 }
 
 /** 合并时草稿的出处：同一类时带上它的条件；跨类时各类都不能有临时调整 */
@@ -456,6 +477,48 @@ const mergeScope = computed<DraftScope | null>(() => {
   return ids.some((id) => scopeOf(id).overrides) ? null : {}
 })
 const mergeBlock = computed(() => (picked.size >= 2 && !mergeScope.value ? '调整过条件的建议，只能和同一类的合并；先重置条件再试' : ''))
+
+async function refreshMergePreview() {
+  const scope = mergeScope.value
+  if (mergeName.value == null || !scope || picked.size < 2) {
+    mergePreviewCtrl?.abort()
+    mergePreview.value = null
+    mergePreviewLoading.value = false
+    mergePreviewError.value = ''
+    return
+  }
+  mergePreviewCtrl?.abort()
+  const mine = (mergePreviewCtrl = new AbortController())
+  mergePreviewLoading.value = true
+  mergePreviewError.value = ''
+  try {
+    const items = [...picked.values()]
+    const previewLabel = mergeName.value.trim() || items[0]?.draft.title || '合并相册'
+    const r = await mergeSuggestions(
+      { ...scope, draftIds: items.map((p) => p.draft.draftId), name: previewLabel, dryRun: true },
+      mine.signal,
+    )
+    if (mine !== mergePreviewCtrl) return
+    mergePreview.value = { total: r.preview.total, editedCount: r.preview.editedCount }
+    mergePreviewLoading.value = false
+  } catch (e: any) {
+    if (mine !== mergePreviewCtrl || e?.name === 'AbortError') return
+    mergePreviewError.value = e?.message || '没能统计张数'
+    mergePreviewLoading.value = false
+  }
+}
+
+watch(
+  [() => mergeName.value !== null, () => [...picked.keys()].sort().join(','), mergeScope],
+  ([naming, , scope]) => {
+    if (!naming) return
+    if (picked.size < 2 || !scope) {
+      cancelMerge()
+      return
+    }
+    refreshMergePreview()
+  },
+)
 
 function startMerge() {
   const first = [...picked.values()].sort((a, b) => (a.draft.dateFrom < b.draft.dateFrom ? -1 : 1))[0]
@@ -474,7 +537,7 @@ async function doMerge() {
   try {
     const r = await mergeSuggestions({ ...scope, draftIds: [...picked.values()].map((p) => p.draft.draftId), name })
     picked.clear()
-    mergeName.value = null
+    cancelMerge()
     say(`已合并为一本「${r.album.name}」`, false, r.album.id)
     reload()
   } catch (e: any) {
@@ -568,7 +631,7 @@ watch(
     } else {
       window.removeEventListener('keydown', onKey, true)
       detail.value = null
-      mergeName.value = null
+      cancelMerge()
       picked.clear()
       // 调整条件只管这一次查看：关掉面板就回到预设本来的参数
       for (const id of Object.keys(gstate)) {
@@ -601,6 +664,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey, true)
   for (const t of timers.values()) clearTimeout(t)
   for (const c of ctrls.values()) c.abort()
+  mergePreviewCtrl?.abort()
   if (toastTimer != null) clearTimeout(toastTimer)
 })
 </script>
@@ -1201,7 +1265,30 @@ onBeforeUnmount(() => {
   background: var(--sg-panel);
 }
 
-.sg-foot .sg-input {
+.sg-foot.naming {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.sg-foot-preview {
+  margin: 0;
+  font-size: 12px;
+  color: var(--p-muted);
+}
+
+.sg-foot-preview b {
+  font-weight: 600;
+  color: var(--sg-accent);
+}
+
+.sg-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sg-foot-row .sg-input {
   flex: 1;
 }
 

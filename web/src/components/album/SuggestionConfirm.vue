@@ -43,14 +43,74 @@
           <input v-model="dateTo" type="date" class="sc-input date" :min="dateFrom || undefined" aria-label="结束日期" />
         </label>
       </div>
+      <div class="sc-places">
+        <div class="sc-places-head">
+          <span class="sc-sub" id="sc-place-label">地点</span>
+          <div class="sc-modes" role="radiogroup" aria-labelledby="sc-place-label">
+            <button
+              v-if="hasSuggestedPlaces"
+              type="button"
+              role="radio"
+              class="sc-mode-btn"
+              :class="{ active: placeMode === 'suggested' }"
+              :aria-checked="placeMode === 'suggested'"
+              @click="placeMode = 'suggested'"
+            >
+              建议的地点
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="sc-mode-btn"
+              :class="{ active: placeMode === 'all' }"
+              :aria-checked="placeMode === 'all'"
+              @click="placeMode = 'all'"
+            >
+              不限地点
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="sc-mode-btn"
+              :class="{ active: placeMode === 'cities' }"
+              :aria-checked="placeMode === 'cities'"
+              @click="placeMode = 'cities'"
+            >
+              指定城市
+            </button>
+          </div>
+        </div>
+
+        <p v-if="placeMode === 'suggested'" class="sc-place-note">{{ suggestedPlacesText }}</p>
+        <p v-else-if="placeMode === 'all'" class="sc-place-note">{{ allPlacesText }}</p>
+        <div v-else class="sc-cities">
+          <p v-if="!rangeOk" class="sc-place-note">请先选择有效的起止日期。</p>
+          <p v-else-if="cityLoading" class="sc-place-note">正在查找这段时间去过的城市…</p>
+          <p v-else-if="cityError" class="sc-place-note is-error">{{ cityError }}</p>
+          <p v-else-if="!cityOptions.length" class="sc-place-note">这段时间里的照片都没有城市信息，将按日期收纳全部照片。</p>
+          <template v-else>
+            <div class="sc-city-list" role="group" aria-label="选择要收纳的城市">
+              <button
+                v-for="c in cityOptions"
+                :key="c.city"
+                type="button"
+                class="sc-city"
+                :class="{ active: selectedCities.includes(c.city) }"
+                :aria-pressed="selectedCities.includes(c.city)"
+                @click="toggleCity(c.city)"
+              >
+                <span>{{ c.city }}</span>
+                <span class="sc-city-n n">{{ c.count }}</span>
+              </button>
+            </div>
+            <p v-if="!selectedCities.length" class="sc-place-note">未选城市时，将按日期收纳全部照片（含无定位照片）。</p>
+          </template>
+        </div>
+      </div>
       <label class="sc-check">
         <input v-model="editedOnly" type="checkbox" />
         <span>只收成片</span>
       </label>
-      <div class="sc-places">
-        <span class="sc-sub">地点</span>
-        <span class="sc-place-text">{{ placesText }}</span>
-      </div>
       <p v-if="changed" class="sc-hint">改了范围后，会按你定的范围单独建一本相册，不影响这条建议所在的预设。</p>
     </section>
 
@@ -65,7 +125,7 @@
 
 <script setup lang="ts">
 /**
- * 单条建议「收入相册」前的确认与微调：改名称、写一句说明、微调收纳范围（起止日期、只收成片），
+ * 单条建议「收入相册」前的确认与微调：改名称、写一句说明、微调收纳范围（起止日期、地点范围、只收成片），
  * 实时预览会收进多少张。没改范围时按建议确认；改了范围就按自定义的范围新建相册，不改动预设。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -73,56 +133,149 @@ import type { AlbumSummary } from '../../utils/albumsApi'
 import {
   confirmSuggestion,
   createAlbumWithFilter,
+  fetchCityStats,
   previewFilter,
+  type CityStat,
   type Draft,
   type DraftScope,
   type FilterPreview,
   type PhotoFilter,
 } from '../../utils/suggestionsApi'
 
+type PlaceMode = 'suggested' | 'all' | 'cities'
+
 const props = defineProps<{ draft: Draft; scope: DraftScope }>()
 const emit = defineEmits<{ (e: 'back'): void; (e: 'done', album: AlbumSummary): void }>()
+
+const hasSuggestedPlaces = computed(() => !!props.draft.suggestedFilter.placeGroupIds?.length)
+const initialMode: PlaceMode = props.draft.suggestedFilter.placeGroupIds?.length
+  ? 'suggested'
+  : props.draft.suggestedFilter.cities?.length
+    ? 'cities'
+    : 'all'
+const initialCities = props.draft.suggestedFilter.cities ? [...props.draft.suggestedFilter.cities] : []
 
 const name = ref(props.draft.title)
 const description = ref('')
 const dateFrom = ref(props.draft.dateFrom)
 const dateTo = ref(props.draft.dateTo)
+const placeMode = ref<PlaceMode>(initialMode)
+const selectedCities = ref<string[]>([...initialCities])
 const editedOnly = ref(false)
 const busy = ref(false)
 const error = ref('')
 
 const reasonText = computed(() => props.draft.reason.replace(/^按「[^」]*」识别[：:]\s*/, ''))
 
+function sameList(a: string[], b: string[]) {
+  if (a.length !== b.length) return false
+  const sa = [...a].sort()
+  const sb = [...b].sort()
+  return sa.every((v, i) => v === sb[i])
+}
+
 const changed = computed(
-  () => dateFrom.value !== props.draft.dateFrom || dateTo.value !== props.draft.dateTo || editedOnly.value,
+  () =>
+    dateFrom.value !== props.draft.dateFrom ||
+    dateTo.value !== props.draft.dateTo ||
+    editedOnly.value ||
+    placeMode.value !== initialMode ||
+    (placeMode.value === 'cities' && !sameList(selectedCities.value, initialCities)),
 )
 
 function resetRange() {
   dateFrom.value = props.draft.dateFrom
   dateTo.value = props.draft.dateTo
+  placeMode.value = initialMode
+  selectedCities.value = [...initialCities]
   editedOnly.value = false
 }
 
 const rangeOk = computed(() => !!dateFrom.value && !!dateTo.value && dateFrom.value <= dateTo.value)
 
 const filter = computed<PhotoFilter>(() => {
-  const f: PhotoFilter = { ...props.draft.suggestedFilter, dateFrom: dateFrom.value, dateTo: dateTo.value }
+  const f: PhotoFilter = { dateFrom: dateFrom.value, dateTo: dateTo.value }
+  if (placeMode.value === 'suggested' && props.draft.suggestedFilter.placeGroupIds?.length) {
+    f.placeGroupIds = [...props.draft.suggestedFilter.placeGroupIds]
+  } else if (placeMode.value === 'cities' && selectedCities.value.length) {
+    f.cities = [...selectedCities.value]
+  }
   if (editedOnly.value) f.edited = true
-  else delete f.edited
   return f
 })
 
-const placesText = computed(() => {
+const suggestedPlacesText = computed(() => {
   const f = props.draft.suggestedFilter
   const places = props.draft.metrics.topPlaces.map((p) => p.name)
-  if (f.placeGroupIds?.length) {
-    const head = places.slice(0, 3).join('、')
-    return f.placeGroupIds.length > 3 || places.length > 3 ? `${head} 等 ${f.placeGroupIds.length} 处` : head || `${f.placeGroupIds.length} 处地点`
-  }
-  if (f.cities?.length) return f.cities.join('、')
-  const went = props.draft.cities.slice(0, 4).join('、')
-  return went ? `不限地点，按日期收纳（去过 ${went}）` : '不限地点，按日期收纳'
+  const count = f.placeGroupIds?.length ?? 0
+  const head = places.slice(0, 3).join('、')
+  if (count > 3 || places.length > 3) return `只收建议的地点：${head} 等 ${count} 处`
+  return `只收建议的地点：${head || `${count} 处地点`}`
 })
+
+const allPlacesText = computed(() => {
+  const went = props.draft.cities.slice(0, 4).join('、')
+  return went ? `按日期收，含无定位照片（去过 ${went}）` : '按日期收，含无定位照片'
+})
+
+// ---- 可选城市列表（按当前日期范围查询） ----
+const cityOptions = ref<CityStat[]>([])
+const cityLoading = ref(false)
+const cityError = ref('')
+let lastCityRange = ''
+let cityTimer: number | null = null
+let cityCtrl: AbortController | null = null
+
+function loadCities(delay = 200) {
+  if (cityTimer != null) clearTimeout(cityTimer)
+  if (placeMode.value !== 'cities' || !rangeOk.value) {
+    cityCtrl?.abort()
+    cityLoading.value = false
+    return
+  }
+  const rangeKey = `${dateFrom.value}..${dateTo.value}`
+  if (rangeKey === lastCityRange && !cityError.value) return
+  cityLoading.value = true
+  cityError.value = ''
+  cityTimer = window.setTimeout(async () => {
+    cityTimer = null
+    cityCtrl?.abort()
+    const mine = (cityCtrl = new AbortController())
+    try {
+      const list = await fetchCityStats({ dateFrom: dateFrom.value, dateTo: dateTo.value }, mine.signal)
+      if (mine !== cityCtrl) return
+      cityOptions.value = list
+      lastCityRange = rangeKey
+      cityLoading.value = false
+      const valid = new Set(list.map((c) => c.city))
+      const kept = selectedCities.value.filter((c) => valid.has(c))
+      if (kept.length !== selectedCities.value.length) selectedCities.value = kept
+    } catch (e: any) {
+      if (mine !== cityCtrl || e?.name === 'AbortError') return
+      cityError.value = e?.message || '没能查到这段时间的城市'
+      cityLoading.value = false
+    }
+  }, delay)
+}
+
+watch(placeMode, (m) => {
+  if (m === 'cities') loadCities(0)
+  else {
+    if (cityTimer != null) clearTimeout(cityTimer)
+    cityCtrl?.abort()
+    cityLoading.value = false
+  }
+}, { immediate: true })
+
+watch([dateFrom, dateTo], () => {
+  if (placeMode.value === 'cities') loadCities(200)
+})
+
+function toggleCity(city: string) {
+  const idx = selectedCities.value.indexOf(city)
+  if (idx >= 0) selectedCities.value = selectedCities.value.filter((c) => c !== city)
+  else selectedCities.value = [...selectedCities.value, city]
+}
 
 // ---- 实时预览 ----
 const preview = ref<FilterPreview | null>(null)
@@ -161,7 +314,9 @@ schedulePreview(0)
 
 onBeforeUnmount(() => {
   if (timer != null) clearTimeout(timer)
+  if (cityTimer != null) clearTimeout(cityTimer)
   ctrl?.abort()
+  cityCtrl?.abort()
 })
 
 const canSubmit = computed(() => !busy.value && !!name.value.trim() && rangeOk.value)
@@ -334,14 +489,90 @@ b.n {
 }
 
 .sc-places {
-  display: flex;
+  display: grid;
   gap: 8px;
-  font-size: 13px;
-  line-height: 1.6;
 }
 
-.sc-place-text {
+.sc-places-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.sc-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-mode-btn,
+.sc-city {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 13px;
   color: var(--p-text);
+  background: var(--sg-field);
+  border: 1px solid var(--p-line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.sc-mode-btn:hover,
+.sc-city:hover {
+  border-color: color-mix(in srgb, var(--p-text) 35%, transparent);
+}
+
+.sc-mode-btn.active,
+.sc-city.active {
+  color: var(--sg-accent);
+  background: var(--sg-accent-soft);
+  border-color: color-mix(in srgb, var(--sg-accent) 55%, transparent);
+}
+
+.sc-mode-btn:focus-visible,
+.sc-city:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 1px;
+}
+
+.sc-cities {
+  display: grid;
+  gap: 8px;
+}
+
+.sc-city-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sc-city-n {
+  font-size: 12px;
+  color: var(--p-muted);
+}
+
+.sc-city.active .sc-city-n {
+  color: var(--sg-accent);
+}
+
+.sc-place-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--p-muted);
+}
+
+.sc-place-note.is-error {
+  color: #b4472c;
+}
+
+:global(.dark .sc-place-note.is-error) {
+  color: #e48a6c;
 }
 
 .sc-hint {
@@ -374,7 +605,11 @@ b.n {
 .sc-error {
   margin: 0;
   font-size: 13px;
-  color: var(--ui-error, #c2410c);
+  color: #b4472c;
+}
+
+:global(.dark .sc-error) {
+  color: #e48a6c;
 }
 
 .sc-actions {
@@ -383,7 +618,9 @@ b.n {
   gap: 10px;
 }
 
-html[data-motion='low'] .sc-preview {
+html[data-motion='low'] .sc-preview,
+html[data-motion='low'] .sc-mode-btn,
+html[data-motion='low'] .sc-city {
   transition: none;
 }
 </style>

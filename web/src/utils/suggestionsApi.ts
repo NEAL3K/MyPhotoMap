@@ -173,13 +173,14 @@ function getToken(force = false): Promise<string> {
   return tokenPromise
 }
 
-async function mutate<T>(method: string, url: string, body?: unknown): Promise<T> {
+async function mutate<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const token = await getToken(attempt > 0)
     const res = await fetch(url, {
       method,
       headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     })
     if (res.status === 401 && attempt === 0) continue
     if (!res.ok) throw new Error(await errorMessage(res, '操作失败'))
@@ -222,8 +223,29 @@ export const querySuggestions = (body: DraftScope & { includeDismissed?: boolean
 export const confirmSuggestion = (body: DraftScope & { draftId: string; name?: string; description?: string }) =>
   mutate<{ draft: Draft; album: AlbumSummary }>('POST', '/api/suggestions/confirm', body)
 
-export const mergeSuggestions = (body: DraftScope & { draftIds: string[]; name: string; description?: string }) =>
-  mutate<{ drafts: Draft[]; album: AlbumSummary }>('POST', '/api/suggestions/merge', body)
+export type MergePreviewResult = {
+  dryRun: true
+  drafts: Draft[]
+  wouldCreate: { name: string; description: string | null; filter: PhotoFilter | null; photoCount: number }
+  preview: FilterPreview
+}
+
+export type MergeCommitResult = { drafts: Draft[]; album: AlbumSummary }
+
+export function mergeSuggestions(
+  body: DraftScope & { draftIds: string[]; name: string; description?: string; dryRun: true },
+  signal?: AbortSignal,
+): Promise<MergePreviewResult>
+export function mergeSuggestions(
+  body: DraftScope & { draftIds: string[]; name: string; description?: string; dryRun?: false },
+  signal?: AbortSignal,
+): Promise<MergeCommitResult>
+export function mergeSuggestions(
+  body: DraftScope & { draftIds: string[]; name: string; description?: string; dryRun?: boolean },
+  signal?: AbortSignal,
+) {
+  return mutate<MergePreviewResult | MergeCommitResult>('POST', '/api/suggestions/merge', body, signal)
+}
 
 export const dismissSuggestion = (body: DraftScope & { draftId: string }) =>
   mutate<{ dismissed: DismissedSuggestion; draft: Draft }>('POST', '/api/suggestions/dismiss', body)
@@ -238,6 +260,20 @@ export const restoreDismissed = (id: number) => mutate<{ restored: true; dismiss
 /** 按筛选条件预览会收进多少张，并取前几张缩略图 */
 export const previewFilter = (filter: PhotoFilter, limit = 8, signal?: AbortSignal) =>
   postRead<FilterPreview>('/api/albums/preview', { filter, limit }, signal)
+
+export type CityStat = { city: string; count: number }
+
+/** 查询筛选条件范围内实际出现过的城市及张数（不含无城市信息的照片） */
+export async function fetchCityStats(filter: PhotoFilter, signal?: AbortSignal): Promise<CityStat[]> {
+  const r = await postRead<{ by: string; total: number; groups: { key: string | null; count: number }[] }>(
+    '/api/photos/stats',
+    { by: 'city', filter },
+    signal,
+  )
+  return r.groups
+    .filter((g): g is { key: string; count: number } => typeof g.key === 'string' && g.key.length > 0)
+    .map((g) => ({ city: g.key, count: g.count }))
+}
 
 /** 用自定义的筛选条件新建正式相册（单条草稿改过收纳范围时用；不改动预设） */
 export const createAlbumWithFilter = (body: { name: string; description?: string | null; filter: PhotoFilter }) =>
