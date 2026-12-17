@@ -5,6 +5,7 @@ import { usageError, EXIT, CliError } from './errors.mjs'
 import { FILTER_OPTIONS, buildFilter, hasFilterFlags } from './filters.mjs'
 import { dateRange, describeFilter, keyValues, photosTable, shortId, table } from './format.mjs'
 import { discover } from './runtime.mjs'
+import { PRESET_COMMANDS, SUGGEST_COMMANDS } from './presets.mjs'
 
 const CHUNK = 20000 // 服务端一次最多接受的照片 id 数
 
@@ -445,13 +446,17 @@ export const COMMANDS = [
       return { data: r, text: () => `已删除相册 #${id}（清掉 ${r.manualRecordsRemoved} 条手动记录；照片不受影响）` }
     },
   },
+
+  ...SUGGEST_COMMANDS,
+  ...PRESET_COMMANDS,
 ]
 
 // ---------- 查找 ----------
 
 export function findCommand(words) {
-  // 先试两个词（photos query / album add），再试一个词（status）
-  for (const n of [2, 1]) {
+  // 先试三个词（album suggest confirm），再试两个词（photos query / album add），最后一个词（status）
+  for (const n of [3, 2, 1]) {
+    if (words.length < n) continue
     const name = words.slice(0, n).join(' ')
     const cmd = COMMANDS.find((c) => c.name === name)
     if (cmd) return { command: cmd, consumed: n }

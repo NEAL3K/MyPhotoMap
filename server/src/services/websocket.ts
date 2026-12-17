@@ -119,10 +119,15 @@ class ScanSessionManager {
 export const scanSessionManager = new ScanSessionManager()
 
 /**
- * 全局事件通道（/ws/events）：数据被改动后通知所有已打开的界面刷新。
- * 目前只有 albums-changed（相册被创建、修改、删除，或成员被手动调整），不管改动来自界面还是命令行
+ * 全局事件通道（/ws/events）：数据被改动后通知所有已打开的界面刷新，不管改动来自界面还是命令行。
+ * - albums-changed：相册被创建、修改、删除，或成员被手动调整（确认 / 合并建议也会新建相册）；
+ * - presets-changed：预设被新建、修改、复制、恢复默认或删除；
+ * - suggestions-changed：建议可能变了（预设变了，或有草稿被确认、合并、忽略、取消忽略）
  */
-export type AppEvent = { type: 'albums-changed'; albumId?: number }
+export type AppEvent =
+  | { type: 'albums-changed'; albumId?: number }
+  | { type: 'presets-changed'; presetId?: string }
+  | { type: 'suggestions-changed' }
 
 const eventClients = new Set<WebSocket>()
 
