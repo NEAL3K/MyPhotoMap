@@ -154,10 +154,10 @@ const summary = computed(() => {
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.08);
 
   box-sizing: border-box;
-  max-width: 1400px;
+  max-width: var(--page-max); /* 和相册内页抬头共用同一套容器宽度，见 styles.css */
   margin: 0 auto;
   /* 顶部让出固定的导航条 */
-  padding: 92px 40px 80px;
+  padding: 92px var(--page-pad) 80px;
 }
 
 :global(.dark .wall) {
@@ -320,7 +320,8 @@ const summary = computed(() => {
 /* ---- 窄屏：年份移到这一段上方，卡片列更窄 ---- */
 @media (max-width: 720px) {
   .wall {
-    padding: 84px 20px 60px;
+    padding-top: 84px;
+    padding-bottom: 60px;
   }
   .sec {
     grid-template-columns: minmax(0, 1fr);

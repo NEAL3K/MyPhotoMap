@@ -73,7 +73,8 @@
                                     <path d="M12 9v6M9 12h6" />
                                 </svg>
                             </button>
-                            <button class="icon-btn" :class="{ active: infoOpen }" v-tooltip.bottom.dark="'照片信息'" @click="infoOpen = !infoOpen">
+                            <button class="icon-btn" :class="{ active: infoOpen }" v-tooltip.bottom.dark="'照片信息（I）'"
+                                aria-label="照片信息" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <circle cx="12" cy="12" r="9" />
                                     <path d="M12 11v6M12 7.5v.01" />
@@ -398,8 +399,9 @@ onUnmounted(() => {
     if (albumCountTimer != null) clearTimeout(albumCountTimer)
 })
 
-// 宽屏默认展开信息栏，窄屏默认收起
-const infoOpen = ref(window.innerWidth >= 900)
+// 宽屏默认展开信息栏，窄屏默认收起。窄屏断点与样式里 @media (max-width: 900px) 一致
+const narrowQuery = window.matchMedia('(max-width: 900px)')
+const infoOpen = ref(!narrowQuery.matches)
 
 function select(id: string) {
     emit('update:photoId', id)
@@ -600,7 +602,8 @@ const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
     { keys: ['←', '→'], desc: '上一张 / 下一张' },
     { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
     { keys: ['P'], desc: '标为 / 取消成片' },
-    { keys: ['Esc'], desc: '依次关闭本面板、还原缩放、关闭查看器' },
+    { keys: ['I'], desc: '显示 / 隐藏照片信息' },
+    { keys: ['Esc'], desc: '依次关闭本面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
     { keys: ['滚轮'], desc: '以指针为中心放大 / 缩小', mouse: true },
     { keys: ['拖动'], desc: '放大后平移查看', mouse: true },
     { keys: ['双击图片'], desc: '放大到 100%（原图像素）/ 还原', mouse: true },
@@ -616,6 +619,8 @@ function onKeydown(e: KeyboardEvent) {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape') {
         if (shortcutsOpen.value) shortcutsOpen.value = false
+        // 窄屏下信息栏盖在图片上，先收起它；宽屏信息栏与图片并排，不参与 Esc 顺序
+        else if (infoOpen.value && narrowQuery.matches) infoOpen.value = false
         else if (isZoomed.value) reset(true)
         else close()
     }
@@ -628,6 +633,12 @@ function onKeydown(e: KeyboardEvent) {
         if (e.ctrlKey || e.metaKey || e.altKey) return
         if (albumPickerOpen.value || e.repeat) return
         togglePortfolio()
+    }
+    else if (e.key === 'i' || e.key === 'I') {
+        // 忽略规则与 P 键一致
+        if (e.ctrlKey || e.metaKey || e.altKey) return
+        if (albumPickerOpen.value || e.repeat) return
+        infoOpen.value = !infoOpen.value
     }
     else if (e.key === 'ArrowLeft') go(-1)
     else if (e.key === 'ArrowRight') go(1)
@@ -1067,6 +1078,22 @@ const postProcess = computed(() => {
 .icon-btn:hover,
 .icon-btn.active {
     background: var(--v-btn-hover);
+}
+
+/* 键盘聚焦：2px 浅色描边（深色背景上看得清）；鼠标点击不显示 */
+.nav-btn:focus-visible,
+.icon-btn:focus-visible,
+.pill-btn:focus-visible,
+.zoom-indicator:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: 2px;
+}
+
+.nav-btn:focus:not(:focus-visible),
+.icon-btn:focus:not(:focus-visible),
+.pill-btn:focus:not(:focus-visible),
+.zoom-indicator:focus:not(:focus-visible) {
+    outline: none;
 }
 
 .nav-btn svg,
@@ -1553,6 +1580,13 @@ const postProcess = computed(() => {
         bottom: 0;
         width: min(var(--v-sidebar-w), 86vw);
         z-index: 2;
+        /* 顶部留出右上按钮组的高度，按钮组叠在信息栏上方 */
+        padding-top: 64px;
+    }
+
+    /* 右上按钮组（含关闭、信息）层级高于信息栏，信息栏打开时仍可点 */
+    .top-actions {
+        z-index: 3;
     }
 
     .nav-btn {

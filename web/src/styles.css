@@ -80,6 +80,23 @@
   --ui-border-muted: #e5e7eb;
   --ui-border-accented: #d1d5db;
   --ui-border-inverted: #1f2937;
+
+  /*
+    页面内容容器：相册墙的内容区和相册内页的抬头共用，左右边缘对齐。
+    --page-max 含左右留白；--page-inset 是容器内容左边到视口左边的距离（宽屏时居中，窄屏时等于留白）。
+    相册墙右侧常驻滚动条槽（scrollbar-gutter: stable），居中按去掉滚动条后的宽度算；
+    不滚动的页面要对齐它，右边再多让出 --scrollbar-w。--scrollbar-w 由 AlbumPageShell 实测写入，覆盖式滚动条为 0。
+  */
+  --page-max: 1400px;
+  --page-pad: 40px;
+  --scrollbar-w: 0px;
+  --page-inset: max(var(--page-pad), calc((100vw - var(--scrollbar-w) - var(--page-max)) / 2 + var(--page-pad)));
+}
+
+@media (max-width: 720px) {
+  :root {
+    --page-pad: 20px;
+  }
 }
 
 .dark {

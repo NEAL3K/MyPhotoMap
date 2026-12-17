@@ -234,8 +234,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   position: absolute;
   z-index: 5;
   top: var(--album-head-top);
-  left: 5vw;
-  right: 5vw;
+  /* 和相册墙内容区同宽同对齐（styles.css 的 --page-inset），分隔线也随之收短 */
+  left: var(--page-inset);
+  right: calc(var(--page-inset) + var(--scrollbar-w));
   box-sizing: border-box;
   height: calc(var(--album-head-bottom) - var(--album-head-top));
   display: flex;
@@ -479,8 +480,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   }
 
   .album-head {
-    right: 20px;
-    left: 20px;
     gap: 16px;
   }
 
