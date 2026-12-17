@@ -138,8 +138,9 @@
                     </div>
                 </div>
 
-                <!-- 右侧信息栏 -->
-                <aside v-if="infoOpen" class="sidebar">
+                <!-- 右侧信息栏：始终渲染，开关靠 closed 类的 CSS 过渡滑入 / 滑出
+                     （CSS 过渡在中途反向时从当前位置接着走，连续快速开关不会跳） -->
+                <aside class="sidebar" :class="{ closed: !infoOpen }" :inert="!infoOpen">
                     <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
 
                     <section class="info-group">
@@ -894,6 +895,7 @@ const postProcess = computed(() => {
     /* 查看器挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
     font-family: var(--font-kaiti);
     --v-sidebar-w: 320px;
+    --v-sidebar-dur: 0.25s;
     --v-film-h: 84px;
     /* 组内胶片条高度（含上下留白）；该位置始终预留，翻页按钮按预留的高度居中 */
     --v-seq-h: 62px;
@@ -1413,6 +1415,26 @@ const postProcess = computed(() => {
     backdrop-filter: blur(20px);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+    /* 宽屏开关：用负的 margin-right 把整栏推出右边（宽度不变，文字不重排），
+       左侧主视图随之平滑变宽 / 变窄，画框由容器查询逐帧跟着缩放。
+       关闭后等滑出结束再 visibility: hidden */
+    transition:
+        margin-right var(--v-sidebar-dur) ease-out,
+        transform var(--v-sidebar-dur) ease-out,
+        opacity var(--v-sidebar-dur) ease-out,
+        visibility 0s linear 0s;
+}
+
+.sidebar.closed {
+    /* 整栏外宽 = 内容宽 + 左右内边距 40px + 左边框 1px */
+    margin-right: calc(-1 * var(--v-sidebar-w) - 41px);
+    opacity: 0;
+    visibility: hidden;
+    transition:
+        margin-right var(--v-sidebar-dur) ease-out,
+        transform var(--v-sidebar-dur) ease-out,
+        opacity var(--v-sidebar-dur) ease-out,
+        visibility 0s linear var(--v-sidebar-dur);
 }
 
 /* 标题（文件名）与画廊卡片上的文件名同用霞鹜文楷，点开照片前后保持一致 */
@@ -1584,6 +1606,12 @@ const postProcess = computed(() => {
         padding-top: 64px;
     }
 
+    /* 窄屏覆盖层不占布局，改用平移滑出 */
+    .sidebar.closed {
+        margin-right: 0;
+        transform: translateX(100%);
+    }
+
     /* 右上按钮组（含关闭、信息）层级高于信息栏，信息栏打开时仍可点 */
     .top-actions {
         z-index: 3;
@@ -1621,7 +1649,8 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .bg-fade-enter-active),
 :global(html[data-motion='low'] .viewer .bg-fade-leave-active),
-:global(html[data-motion='low'] .viewer .seq-strip) {
+:global(html[data-motion='low'] .viewer .seq-strip),
+:global(html[data-motion='low'] .viewer .sidebar) {
     transition: none;
 }
 </style>
