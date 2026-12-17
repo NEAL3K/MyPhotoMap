@@ -33,49 +33,50 @@
       <div class="tuner-body">
         <label class="tuner-row">
           <span class="tuner-label">水平位置</span>
-          <input v-model.number="tuning.offsetX" class="tuner-range" type="range" min="-50" max="50" step="1"
-            aria-label="水平位置" />
+          <input v-model.number="tuning.offsetX" class="tuner-range" type="range"
+            :min="BOUNDS.offsetX.min" :max="BOUNDS.offsetX.max" :step="BOUNDS.offsetX.step" aria-label="水平位置" />
           <span class="tuner-val">{{ tuning.offsetX > 0 ? `+${tuning.offsetX}` : tuning.offsetX }}%</span>
         </label>
 
         <label class="tuner-row">
           <span class="tuner-label">显示宽度</span>
-          <input v-model.number="tuning.areaWidth" class="tuner-range" type="range" min="40" max="120" step="2"
-            aria-label="显示宽度" />
+          <input v-model.number="tuning.areaWidth" class="tuner-range" type="range"
+            :min="BOUNDS.areaWidth.min" :max="BOUNDS.areaWidth.max" :step="BOUNDS.areaWidth.step" aria-label="显示宽度" />
           <span class="tuner-val">{{ tuning.areaWidth }}%</span>
         </label>
 
         <label class="tuner-row">
           <span class="tuner-label">列数</span>
-          <input v-model.number="tuning.cols" class="tuner-range" type="range" min="6" max="30" step="1"
-            aria-label="列数" />
+          <input v-model.number="tuning.cols" class="tuner-range" type="range"
+            :min="BOUNDS.cols.min" :max="BOUNDS.cols.max" :step="BOUNDS.cols.step" aria-label="列数" />
           <span class="tuner-val">{{ tuning.cols }}</span>
         </label>
 
         <label class="tuner-row">
           <span class="tuner-label">每列宽度</span>
-          <input v-model.number="tuning.colWidth" class="tuner-range" type="range" min="48" max="220" step="2"
-            aria-label="每列宽度" />
+          <input v-model.number="tuning.colWidth" class="tuner-range" type="range"
+            :min="BOUNDS.colWidth.min" :max="BOUNDS.colWidth.max" :step="BOUNDS.colWidth.step" aria-label="每列宽度" />
           <span class="tuner-val">{{ tuning.colWidth }}px</span>
         </label>
 
         <label class="tuner-row">
           <span class="tuner-label">图片高度</span>
-          <input v-model.number="tuning.heightScale" class="tuner-range" type="range" min="0.5" max="2" step="0.05"
-            aria-label="图片高度" />
+          <input v-model.number="tuning.heightScale" class="tuner-range" type="range"
+            :min="BOUNDS.heightScale.min" :max="BOUNDS.heightScale.max" :step="BOUNDS.heightScale.step" aria-label="图片高度" />
           <span class="tuner-val">{{ tuning.heightScale.toFixed(2) }}x</span>
         </label>
 
         <label class="tuner-row">
           <span class="tuner-label">背景模糊</span>
-          <input v-model.number="tuning.blur" class="tuner-range" type="range" min="0" max="12" step="0.5"
-            aria-label="背景模糊" />
+          <input v-model.number="tuning.blur" class="tuner-range" type="range"
+            :min="BOUNDS.blur.min" :max="BOUNDS.blur.max" :step="BOUNDS.blur.step" aria-label="背景模糊" />
           <span class="tuner-val">{{ tuning.blur }}px</span>
         </label>
 
         <label class="tuner-row">
           <span class="tuner-label">不透明度</span>
-          <input :value="effectiveOpacity" class="tuner-range" type="range" min="0" max="0.6" step="0.02"
+          <input :value="effectiveOpacity" class="tuner-range" type="range"
+            :min="BOUNDS.opacity.min" :max="BOUNDS.opacity.max" :step="BOUNDS.opacity.step"
             aria-label="不透明度" @input="onOpacityInput" />
           <span class="tuner-val">{{ effectiveOpacity.toFixed(2) }}</span>
         </label>
@@ -131,6 +132,17 @@ const MAX_ALBUMS = 30 // 相册很多时只读前这么多本的成员
 const DEFAULT_OPACITY_DARK = 0.14
 const DEFAULT_OPACITY_LIGHT = 0.12
 
+// 滑块范围与持久化校验共用同一份常量，保证边界一致
+const BOUNDS = {
+  offsetX: { min: -80, max: 80, step: 1 },
+  areaWidth: { min: 15, max: 160, step: 1 },
+  cols: { min: 2, max: 48, step: 1 },
+  colWidth: { min: 28, max: 420, step: 2 },
+  heightScale: { min: 0.3, max: 3.5, step: 0.05 },
+  blur: { min: 0, max: 30, step: 0.5 },
+  opacity: { min: 0, max: 1, step: 0.02 },
+} as const
+
 interface Tuning {
   offsetX: number
   areaWidth: number
@@ -152,8 +164,8 @@ const DEFAULTS: Tuning = {
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
-const numOr = (v: unknown, fallback: number, min: number, max: number) =>
-  typeof v === 'number' && Number.isFinite(v) ? clamp(v, min, max) : fallback
+const numOr = (v: unknown, fallback: number, b: { min: number; max: number }) =>
+  typeof v === 'number' && Number.isFinite(v) ? clamp(v, b.min, b.max) : fallback
 
 function loadTuning(): Tuning {
   try {
@@ -161,13 +173,13 @@ function loadTuning(): Tuning {
     if (!raw) return { ...DEFAULTS }
     const p = JSON.parse(raw) as Partial<Tuning>
     return {
-      offsetX: numOr(p.offsetX, DEFAULTS.offsetX, -50, 50),
-      areaWidth: numOr(p.areaWidth, DEFAULTS.areaWidth, 40, 120),
-      cols: Math.round(numOr(p.cols, DEFAULTS.cols, 6, 30)),
-      colWidth: numOr(p.colWidth, DEFAULTS.colWidth, 48, 220),
-      heightScale: numOr(p.heightScale, DEFAULTS.heightScale, 0.5, 2),
-      blur: numOr(p.blur, DEFAULTS.blur, 0, 12),
-      opacity: p.opacity == null ? null : numOr(p.opacity, DEFAULT_OPACITY_DARK, 0, 0.6),
+      offsetX: numOr(p.offsetX, DEFAULTS.offsetX, BOUNDS.offsetX),
+      areaWidth: numOr(p.areaWidth, DEFAULTS.areaWidth, BOUNDS.areaWidth),
+      cols: Math.round(numOr(p.cols, DEFAULTS.cols, BOUNDS.cols)),
+      colWidth: numOr(p.colWidth, DEFAULTS.colWidth, BOUNDS.colWidth),
+      heightScale: numOr(p.heightScale, DEFAULTS.heightScale, BOUNDS.heightScale),
+      blur: numOr(p.blur, DEFAULTS.blur, BOUNDS.blur),
+      opacity: p.opacity == null ? null : numOr(p.opacity, DEFAULT_OPACITY_DARK, BOUNDS.opacity),
     }
   } catch {
     return { ...DEFAULTS }
@@ -206,7 +218,7 @@ const effectiveOpacity = computed(() =>
 
 function onOpacityInput(e: Event) {
   const val = Number((e.target as HTMLInputElement).value)
-  if (Number.isFinite(val)) tuning.opacity = clamp(val, 0, 0.6)
+  if (Number.isFinite(val)) tuning.opacity = clamp(val, BOUNDS.opacity.min, BOUNDS.opacity.max)
 }
 
 function resetTuning() {
@@ -430,21 +442,28 @@ function styleForCol(ci: number): Record<string, string> {
       animationDuration: `${Math.round(70 + r() * 40)}s`,
       animationDelay: `${-Math.round(r() * 60)}s`,
       animationDirection: ci % 2 ? 'reverse' : 'normal',
-      marginTop: `${-Math.round(r() * 160)}px`,
+      marginTop: `${-Math.round(r() * 100)}px`,
     }
     colStyleCache.set(ci, s)
   }
   return s
 }
 
-// 每列按当前列宽与高度缩放，自动在本列内部循环补足高度，保证极矮/极窄时循环也不露底
+// 每列按当前列宽与高度缩放，自动在本列内部循环补足高度，保证极矮/极窄（如 28px × 0.3x）时循环也不露底；
+// 同时按视口可见高度精准计算并设安全上限，避免高列数与极矮图叠加产生过多 DOM 节点造成卡顿
+const MAX_REPS = 14
+const MAX_TOTAL_HALF_TILES = 3800
 const columns = computed(() => {
-  const minH = Math.max(viewportH.value, 1200) + 420
+  const minH = Math.max(viewportH.value, 900) + 140 // 含最大负 marginTop(100px) 余量
   const colW = tuning.colWidth
   const hScale = tuning.heightScale
+  const colCount = Math.max(1, baseCols.value.length)
+  const capPerCol = Math.max(16, Math.floor(MAX_TOTAL_HALF_TILES / colCount))
   return baseCols.value.map((c, ci) => {
     const oneH = c.reduce((s, t) => s + (colW * hScale) / t.ratio + TILE_GAP, 0)
-    const reps = Math.max(1, Math.min(8, Math.ceil(minH / Math.max(1, oneH))))
+    const needReps = Math.max(1, Math.ceil(minH / Math.max(1, oneH)))
+    const maxRepsByBudget = Math.max(1, Math.floor(capPerCol / Math.max(1, c.length)))
+    const reps = Math.min(MAX_REPS, needReps, Math.max(1, maxRepsByBudget))
     const tiles: Tile[] = []
     for (let k = 0; k < reps; k++) tiles.push(...c)
     return { tiles, style: styleForCol(ci) }
