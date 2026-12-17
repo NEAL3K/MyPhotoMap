@@ -1,5 +1,5 @@
 <template>
-  <AlbumPageShell>
+  <AlbumPageShell :ambient-image="ambientImage">
     <AlbumInterior v-if="state === 'ready' && !waitingForPhotos" :photos="photos" :title="title" />
 
     <div v-else class="note">
@@ -35,6 +35,7 @@ import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumInterior from '../components/album/AlbumInterior.vue'
 import { useAppEvents } from '../composables/appEvents'
 import { usePhotosStore, type Photo } from '../stores/photos'
+import { inPortfolio } from '../utils/portfolio'
 import { AlbumNotFoundError, fetchAlbum, fetchMemberIds } from '../utils/albumsApi'
 
 const store = usePhotosStore()
@@ -51,6 +52,7 @@ const state = ref<'loading' | 'ready' | 'missing' | 'error'>('loading')
 const error = ref('')
 const title = ref('')
 const memberIds = ref<string[]>([])
+const coverId = ref<string | null>(null)
 
 let seq = 0
 async function load(initial = false) {
@@ -62,10 +64,11 @@ async function load(initial = false) {
     return
   }
   try {
-    const name = id === 'loose' ? '散页' : (await fetchAlbum(id)).name
+    const album = id === 'loose' ? null : await fetchAlbum(id)
     const ids = await fetchMemberIds(id)
     if (mine !== seq) return
-    title.value = name
+    title.value = album ? album.name : '散页'
+    coverId.value = album?.previewPhotoIds[0] ?? null
     memberIds.value = ids
     state.value = 'ready'
   } catch (e: any) {
@@ -89,6 +92,13 @@ const photos = computed<Photo[]>(() => {
     if (p) out.push(p)
   }
   return out
+})
+
+// 看片台的封面微光：相册封面的缩略图；没有封面（散页）时用第一张成片，再没有就用第一张
+const ambientImage = computed(() => {
+  const list = photos.value
+  const cover = (coverId.value && list.find((p) => p.id === coverId.value)) || list.find(inPortfolio) || list[0]
+  return cover?.thumbnailUrl
 })
 
 // 照片库还在读取时先不渲染内页，免得闪一下“相册是空的”

@@ -1,7 +1,5 @@
 <template>
-  <div class="album-page">
-    <PageTopBar title="" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
-
+  <AlbumPageShell :ambient-image="photos[0]?.thumbnailUrl">
     <AlbumInterior v-if="photos.length" :photos="photos" :title="title" />
 
     <div v-else class="note">
@@ -12,7 +10,7 @@
         <p class="note-text">在地址里给出起止日期，例如 <code>/album-preview?from=2025-08-20&amp;to=2025-09-01</code></p>
       </template>
     </div>
-  </div>
+  </AlbumPageShell>
 </template>
 
 <script setup lang="ts">
@@ -22,14 +20,10 @@
  */
 import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import PageTopBar from '../components/PageTopBar.vue'
+import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumInterior from '../components/album/AlbumInterior.vue'
-import { useColorMode } from '../composables/colorMode'
 import { usePhotosStore } from '../stores/photos'
 import { photoDayKey } from '../utils/localDay'
-
-const { value: currentMode } = useColorMode()
-const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ? 'night' : 'day'))
 
 const store = usePhotosStore()
 const route = useRoute()
@@ -65,36 +59,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.album-page {
-  /* 与相册墙同一套配色：日间暖纸色 */
-  --p-bg: #f3f0ea;
-  --p-text: #1a1814;
-  --p-muted: #7a7366;
-  --p-line: rgba(26, 24, 20, 0.16);
-  --g-bar-bg: rgba(243, 240, 234, 0.8);
-  --g-bar-bg-solid: rgba(243, 240, 234, 0.97);
-  --g-border: rgba(26, 24, 20, 0.1);
-
-  height: 100vh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  background: var(--p-bg);
-  color: var(--p-text);
-  transition: background-color 0.4s ease, color 0.4s ease;
-}
-
-/* 夜间：暖炭黑 */
-:global(.dark .album-page) {
-  --p-bg: #0e0e0d;
-  --p-text: #ece8df;
-  --p-muted: #8f897c;
-  --p-line: rgba(236, 232, 223, 0.18);
-  --g-bar-bg: rgba(14, 14, 13, 0.7);
-  --g-bar-bg-solid: rgba(14, 14, 13, 0.97);
-  --g-border: rgba(236, 232, 223, 0.08);
-}
-
+/* 配色、顶栏和看片台背景由 AlbumPageShell 提供 */
 .note {
   flex: 1;
   display: flex;
