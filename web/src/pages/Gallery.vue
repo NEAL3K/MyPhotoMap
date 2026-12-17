@@ -136,7 +136,7 @@
     <AlbumToast :notice="notice" variant="gallery" />
 
     <!-- 页内照片查看器 -->
-    <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences />
+    <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences @exit="onViewerExit" />
 
     <!-- 入场光圈转场 -->
     <ApertureIntro v-if="playIris" />
@@ -144,7 +144,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, computed, ref, watch } from 'vue'
+import { onMounted, onUnmounted, computed, ref, watch, nextTick } from 'vue'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
@@ -166,6 +166,9 @@ import AlbumPicker from '../components/album/AlbumPicker.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
 import { useNotice } from '../composables/useNotice'
 import type { DayGroup } from '../utils/groupPhotosByDate'
+import { useViewerExit } from '../composables/viewerExit'
+import { useMotion } from '../composables/motion'
+import { beginJump, endJump } from '../components/gallery/jumpState'
 
 // 光圈只在首次进入画廊时播放，之后直接显示；setup 时决定一次并立即标记
 const playIris = !hasIrisPlayed()
@@ -231,6 +234,60 @@ const orderedPhotos = computed(() =>
   )
 )
 const viewerPhotoId = ref<string | null>(null)
+
+// ---- 退出看图：按设置把最后看的那张（连拍组则是它所在的卡片）滚到视口中央，或停在原处 ----
+const { exitBehavior } = useViewerExit()
+const { isLow } = useMotion()
+
+// 照片 id → 它所在的卡片（以封面 id 为键）与年 / 月 / 日锚点
+const photoPlace = computed(() => {
+  const map = new Map<string, { card: string; anchors: string[] }>()
+  for (const y of groupedPhotos.value)
+    for (const m of y.months)
+      for (const d of m.days)
+        for (const c of d.cards) {
+          const anchors = [`day-${d.fullDate}`, `month-${m.fullMonth}`, `year-${y.year}`]
+          for (const p of c.seq ? c.seq.members : [c.photo]) map.set(p.id, { card: c.photo.id, anchors })
+        }
+  return map
+})
+
+const findCard = (id: string) =>
+  document.querySelector<HTMLElement>(`.gallery-content .card[data-pid="${CSS.escape(id)}"]`)
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
+
+function centerOn(el: HTMLElement) {
+  const r = el.getBoundingClientRect()
+  const vh = window.innerHeight
+  // 已经完整落在视口中间一段就不动
+  if (r.top >= vh * 0.12 && r.bottom <= vh * 0.88) return
+  const top = window.scrollY + r.top + r.height / 2 - vh / 2
+  window.scrollTo({ top: Math.max(0, top), behavior: isLow.value ? ('instant' as ScrollBehavior) : 'smooth' })
+}
+
+async function onViewerExit(lastId: string) {
+  if (exitBehavior.value !== 'follow') return
+  const place = photoPlace.value.get(lastId)
+  if (!place) return
+  await nextTick() // 查看器关闭后页面才解除滚动锁定
+  let card = findCard(place.card)
+  if (!card) {
+    // 卡片所在的分组离视口太远还没挂载：先跳到那一天（查看器正在淡出，盖住这一跳），等分组挂载
+    const anchor = place.anchors.map((id) => document.getElementById(id)).find((el): el is HTMLElement => !!el)
+    if (!anchor) return
+    beginJump()
+    const top = window.scrollY + anchor.getBoundingClientRect().top - window.innerHeight / 3
+    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' as ScrollBehavior })
+    for (let i = 0; i < 12 && !card; i++) {
+      await nextFrame()
+      card = findCard(place.card)
+    }
+    endJump()
+    // 那一天被折叠了：停在日期标题处
+    if (!card) return
+  }
+  centerOn(card)
+}
 
 // ---- 选择模式：批量加入 / 移出相册 ----
 // 选择以「卡片」为单位，键是卡片封面照片的 id：一组连拍 / 包围曝光是一张卡片，选中它就选中全部成员
