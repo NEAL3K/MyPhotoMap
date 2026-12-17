@@ -10,19 +10,32 @@
                     </Transition>
                 </div>
 
-                <div class="main-view">
-                    <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }" @click.self="close">
+                <div ref="mainViewRef" class="main-view">
+                    <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
+                    <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }"
+                        :style="{ '--frame-w': frameWidth ? `${frameWidth}px` : '100%' }">
                         <div class="stage-inner">
                             <!-- 先显示缩略图占位，原图加载完成后淡入覆盖 -->
                             <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
                                 <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
                                     <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
-                                    <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
-                                        :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''" decoding="async" draggable="false"
+                                    <img v-if="originalSrc && !originalFailed" :key="photo.id" class="img original-img"
+                                        :class="{ loaded: originalLoaded }" :src="originalSrc" :alt="photo.title || ''" decoding="async" draggable="false"
                                         @load="onOriginalLoad" @error="originalFailed = true" />
                                 </div>
                             </div>
                         </div>
+
+                        <!-- 左右点击热区：图片左右两侧的空白（至少 48px 宽），从顶栏下方到胶片条上方。
+                             放大后隐藏，空白处的拖动 / 滚轮交给缩放；键盘与读屏仍用下面的翻页按钮，热区不进 Tab 顺序 -->
+                        <template v-if="!isZoomed">
+                            <button v-if="hasPrev" type="button" class="nav-zone nav-zone-prev" tabindex="-1"
+                                aria-label="上一张（←）" @mousedown.prevent @click="go(-1)"
+                                @mouseenter="zoneHover = -1" @mouseleave="zoneHover = 0"></button>
+                            <button v-if="hasNext" type="button" class="nav-zone nav-zone-next" tabindex="-1"
+                                aria-label="下一张（→）" @mousedown.prevent @click="go(1)"
+                                @mouseenter="zoneHover = 1" @mouseleave="zoneHover = 0"></button>
+                        </template>
 
                         <div v-if="!originalLoaded && !originalFailed" class="status">原图加载中…</div>
                         <div v-else-if="originalFailed" class="status">原图无法显示，当前为缩略图</div>
@@ -31,12 +44,14 @@
                         </button>
                     </div>
 
-                    <button v-if="hasPrev" class="nav-btn nav-prev" v-tooltip.top.dark="'上一张（←）'" @click="go(-1)">
+                    <button v-if="hasPrev" class="nav-btn nav-prev" :class="{ hint: zoneHover === -1 && !isZoomed }"
+                        v-tooltip.top.dark="'上一张（←）'" aria-label="上一张" @click="go(-1)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M15 6l-6 6 6 6" />
                         </svg>
                     </button>
-                    <button v-if="hasNext" class="nav-btn nav-next" v-tooltip.top.dark="'下一张（→）'" @click="go(1)">
+                    <button v-if="hasNext" class="nav-btn nav-next" :class="{ hint: zoneHover === 1 && !isZoomed }"
+                        v-tooltip.top.dark="'下一张（→）'" aria-label="下一张" @click="go(1)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M9 6l6 6-6 6" />
                         </svg>
@@ -67,7 +82,7 @@
                                 </svg>
                             </button>
                             <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
-                                @click="toggleFocusZoom">
+                                aria-label="放大到对焦点" :aria-pressed="focusView" @click="toggleFocusZoom">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
                                     <path d="M12 9v6M9 12h6" />
@@ -81,13 +96,13 @@
                                 </svg>
                             </button>
                             <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" v-tooltip.bottom.dark="'快捷键'"
-                                @click="shortcutsOpen = !shortcutsOpen">
+                                aria-label="快捷键" :aria-expanded="shortcutsOpen" @click="shortcutsOpen = !shortcutsOpen">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <rect x="2.5" y="6" width="19" height="12" rx="2" />
                                     <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
                                 </svg>
                             </button>
-                            <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" @click="close">
+                            <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" aria-label="关闭" @click="close">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M6 6l12 12M18 6L6 18" />
                                 </svg>
@@ -138,8 +153,9 @@
                     </div>
                 </div>
 
-                <!-- 右侧信息栏：始终渲染，开关靠 closed 类的 CSS 过渡滑入 / 滑出
-                     （CSS 过渡在中途反向时从当前位置接着走，连续快速开关不会跳） -->
+                <!-- 右侧信息栏：始终渲染，开关靠 closed 类的 transform 过渡滑入 / 滑出
+                     （CSS 过渡在中途反向时从当前位置接着走，连续快速开关不会跳）。
+                     宽屏下主视图让出的宽度一次到位，图片和右侧按钮用 FLIP 动画平滑移过去，见 flipMainView -->
                 <aside class="sidebar" :class="{ closed: !infoOpen }" :inert="!infoOpen">
                     <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
 
@@ -181,7 +197,8 @@
 
                     <section v-if="gps" class="info-group">
                         <h3 class="group-title">拍摄位置</h3>
-                        <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl" />
+                        <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl"
+                            :active="infoOpen" />
                     </section>
 
                     <!-- 后期：成片显示修图信息与原片入口；有成片指向的原片显示「未修图」与成片入口 -->
@@ -228,6 +245,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
+import { useOriginalPreload } from './useOriginalPreload'
 import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
 import PhotoMiniMap from './PhotoMiniMap.vue'
@@ -417,9 +435,51 @@ function close() {
     emit('update:photoId', null)
 }
 
+// 鼠标停在左右点击热区上：对应一侧的翻页按钮点亮，提示点下去会翻到哪边（-1 左，1 右，0 都不在）
+const zoneHover = ref<-1 | 0 | 1>(0)
+
 // ---- 原图加载状态 ----
 const originalLoaded = ref(false)
 const originalFailed = ref(false)
+
+// ---- 原图预读 ----
+// 服务端对原图 no-store，浏览器不缓存，每次切回都要重读几十 MB。这里把当前与前后各一张原图读进内存，
+// 切到相邻照片时直接用内存里的副本；只留这三张，其余中止读取并释放，关闭查看器时全部释放
+const preload = useOriginalPreload()
+const originalSrc = ref<string | null>(null)
+
+watch(() => [photo.value?.id, props.photos] as const, () => {
+    const p = photo.value
+    if (!p) {
+        preload.clear()
+        originalSrc.value = null
+        return
+    }
+    const cur = p.originalUrl || null
+    const prev = props.photos[index.value - 1]?.originalUrl
+    const next = props.photos[index.value + 1]?.originalUrl
+    preload.keep([cur, prev, next])
+    if (!cur) {
+        originalSrc.value = null
+        return
+    }
+    // 已在内存里的直接用；否则先等当前这张读完，再读相邻的，避免和当前这张抢带宽
+    const ready = preload.ready(cur)
+    originalSrc.value = ready
+    if (ready) {
+        preload.load(next)
+        preload.load(prev)
+        return
+    }
+    const id = p.id
+    preload.load(cur).then((src) => {
+        if (photo.value?.id !== id) return
+        originalSrc.value = src
+        preload.load(next)
+        preload.load(prev)
+    })
+}, { immediate: true })
+onUnmounted(() => preload.clear())
 
 // 原图 3000 万像素级：img 用 decoding="async"，并等 decode() 完成再标记已加载，
 // 否则浏览器在绘制时同步解码约 0.4s，期间画面停住、其他动画卡死
@@ -561,6 +621,45 @@ function onSeqStripWheel(e: WheelEvent) {
     wheelToHorizontal(seqStripRef.value, e)
 }
 
+// ---- 信息栏开关：主视图 FLIP ----
+// 宽屏下信息栏与主视图并排。若直接过渡主视图宽度，每一帧都要重新布局，画框随容器查询逐帧变大小，
+// 几千万像素的原图也要逐帧按新尺寸重新栅格化，开关时明显卡顿。
+// 现在主视图的宽度一次切到位，再用 transform 把画框和贴右边的控件从原位置平滑移到新位置（FLIP），
+// 动画只在合成层上进行；信息栏本身用 translateX 滑入 / 滑出，两者时长与缓动一致
+const mainViewRef = ref<HTMLElement | null>(null)
+const SIDEBAR_MS = 250 // 与样式里的 --v-sidebar-dur 一致
+const FLIP_TARGETS = '.frame, .top-actions, .nav-next, .status, .shortcuts-panel'
+let flipAnims: Animation[] = []
+
+watch(infoOpen, async () => {
+    const root = mainViewRef.value
+    if (!root || isLow.value || narrowQuery.matches) return
+    // 开关途中再按时，起点取当前动画所在的位置（getBoundingClientRect 含进行中的 transform）
+    const first = new Map<HTMLElement, DOMRect>()
+    root.querySelectorAll<HTMLElement>(FLIP_TARGETS).forEach((el) => first.set(el, el.getBoundingClientRect()))
+    flipAnims.forEach((a) => a.cancel())
+    flipAnims = []
+    await nextTick()
+    for (const [el, from] of first) {
+        if (!el.isConnected) continue
+        const to = el.getBoundingClientRect()
+        if (!to.width || !to.height) continue
+        const dx = from.left + from.width / 2 - (to.left + to.width / 2)
+        const dy = from.top + from.height / 2 - (to.top + to.height / 2)
+        const sx = from.width / to.width
+        const sy = from.height / to.height
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.002 && Math.abs(sy - 1) < 0.002) continue
+        // 元素自身已有的 transform（如居中用的 translateX(-50%)）叠在后面保留
+        const base = getComputedStyle(el).transform
+        const own = base === 'none' ? '' : ` ${base}`
+        flipAnims.push(el.animate(
+            [{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})${own}` }, { transform: base }],
+            { duration: SIDEBAR_MS, easing: 'ease-out' },
+        ))
+    }
+})
+onUnmounted(() => flipAnims.forEach((a) => a.cancel()))
+
 // ---- 打开时锁定页面滚动 ----
 watch(() => photo.value !== null, (open) => {
     document.documentElement.style.overflow = open ? 'hidden' : ''
@@ -588,19 +687,20 @@ watch(photo, (p) => {
 })
 
 // 面板打开时，点击面板以外的地方先收起面板（捕获阶段处理）。
-// 点在图片或空白处只收起面板，不再触发退出放大、关闭查看器；
-// 点在按钮上（翻页、胶片条、顶栏）照常生效。
+// 点在图片、空白处或左右点击热区只收起面板，不翻页、不退出放大；
+// 点在按钮上（翻页按钮、胶片条、顶栏）照常生效。
 function onViewerClickCapture(e: MouseEvent) {
     if (!shortcutsOpen.value) return
     const target = e.target as Element | null
     if (target?.closest('.shortcuts-panel, .shortcuts-btn')) return
     shortcutsOpen.value = false
-    if (!target?.closest('button')) e.stopPropagation()
+    if (!target?.closest('button') || target.closest('.nav-zone')) e.stopPropagation()
 }
 
 // 快捷键说明列表，修改 onKeydown 时需同步更新
 const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
     { keys: ['←', '→'], desc: '上一张 / 下一张' },
+    { keys: ['点击图片两侧'], desc: '上一张 / 下一张', mouse: true },
     { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
     { keys: ['P'], desc: '标为 / 取消成片' },
     { keys: ['I'], desc: '显示 / 隐藏照片信息' },
@@ -647,9 +747,29 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
 }
 
+// ---- 字体预热 ----
+// 信息栏的标签与参数用新晰黑和 Geist Mono，画廊里几乎用不到，第一次打开查看器时才按需下载几十个字形分片；
+// 每到一片，浏览器都要把整页（画廊在下面有上万个节点）重新排版一次，正好落在打开的淡入动画里，明显掉帧。
+// 这里在画廊空闲时先把这些固定文字要用的分片取回来，打开时就不必再等字体、反复重排
+const WARM_TEXT_CJK =
+    '基本信息拍摄参数位置后期图库文件名大小分辨率像素时间时区色彩空间国家城市地点坐标相机镜头焦距光圈快门' +
+    '曝光补偿模式测光白平衡闪灯对焦距离防抖创意外观计数软件导出查看成片原未修图识别依据自动手动程序优先' +
+    '中央重点平均多区点开关闭强制关闭未闪光约天小时分钟秒年月日'
+const WARM_TEXT_LATIN = ' 0123456789.,:/×°+-()·ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+function warmViewerFonts() {
+    if (!document.fonts?.load) return
+    const run = () => {
+        document.fonts.load('13px "LXGW Neo XiHei"', WARM_TEXT_CJK + WARM_TEXT_LATIN).catch(() => {})
+        document.fonts.load('13px "Geist Mono"', WARM_TEXT_LATIN).catch(() => {})
+    }
+    if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 4000 })
+    else setTimeout(run, 2000)
+}
+
 onMounted(() => {
     window.addEventListener('keydown', onKeydown)
     window.addEventListener('resize', onWindowResize)
+    warmViewerFonts()
 })
 onUnmounted(() => {
     window.removeEventListener('keydown', onKeydown)
@@ -961,6 +1081,11 @@ const postProcess = computed(() => {
     flex-direction: column;
 }
 
+/* 宽屏信息栏打开时主视图让出它的宽度。这里不加过渡：宽度一次到位，画框与右侧控件的移动由 FLIP 动画完成 */
+.viewer.info-open .main-view {
+    margin-right: var(--v-sidebar-w);
+}
+
 .stage {
     position: relative;
     flex: 1;
@@ -1035,6 +1160,33 @@ const postProcess = computed(() => {
     opacity: 1;
 }
 
+/* ---- 左右点击热区 ----
+   宽度 = 图片左右两侧的空白（舞台宽减画框宽的一半），至少 48px；竖直方向从顶栏下方到组内胶片条槽位上方。
+   本身透明，悬停时显示手形指针，并点亮同侧的翻页按钮作为提示 */
+.nav-zone {
+    position: absolute;
+    top: 64px;
+    bottom: var(--v-seq-h);
+    width: max(48px, (100% - var(--frame-w, 100%)) / 2);
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.nav-zone-prev {
+    left: 0;
+}
+
+.nav-zone-next {
+    right: 0;
+}
+
+.nav-zone:focus {
+    outline: none;
+}
+
 .status {
     position: absolute;
     left: 50%;
@@ -1077,6 +1229,7 @@ const postProcess = computed(() => {
 }
 
 .nav-btn:hover,
+.nav-btn.hint,
 .icon-btn:hover,
 .icon-btn.active {
     background: var(--v-btn-hover);
@@ -1115,6 +1268,16 @@ const postProcess = computed(() => {
     transform: translateY(-50%);
     width: 44px;
     height: 44px;
+    transition: background 0.2s ease, translate 0.2s ease;
+}
+
+/* 悬停在点击热区上：按钮点亮，并朝翻页方向轻推一点 */
+.nav-prev.hint {
+    translate: -3px 0;
+}
+
+.nav-next.hint {
+    translate: 3px 0;
 }
 
 .nav-prev {
@@ -1404,34 +1567,35 @@ const postProcess = computed(() => {
 }
 
 /* ---- 右侧信息栏 ---- */
+/* 叠在右侧（不参与 flex 布局），开关只动 transform / opacity，不逐帧改布局。
+   宽屏下主视图用 margin-right 让出它的宽度（见 .viewer.info-open .main-view）；窄屏下盖在图片上 */
 .sidebar {
-    position: relative;
-    flex: none;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 2;
+    /* 全局 box-sizing: border-box，这就是整栏的外宽（含内边距与左边框） */
     width: var(--v-sidebar-w);
     overflow-y: auto;
     padding: 18px 20px 24px;
     background: var(--v-panel);
     border-left: 1px solid var(--v-border);
-    backdrop-filter: blur(20px);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-    /* 宽屏开关：用负的 margin-right 把整栏推出右边（宽度不变，文字不重排），
-       左侧主视图随之平滑变宽 / 变窄，画框由容器查询逐帧跟着缩放。
-       关闭后等滑出结束再 visibility: hidden */
+    /* 关闭后等滑出结束再 visibility: hidden，收起后不留看不见却挡点击的残影 */
     transition:
-        margin-right var(--v-sidebar-dur) ease-out,
         transform var(--v-sidebar-dur) ease-out,
         opacity var(--v-sidebar-dur) ease-out,
         visibility 0s linear 0s;
 }
 
 .sidebar.closed {
-    /* 整栏外宽 = 内容宽 + 左右内边距 40px + 左边框 1px */
-    margin-right: calc(-1 * var(--v-sidebar-w) - 41px);
+    /* 平移自身宽度的 100%：刚好整栏移出右边缘 */
+    transform: translateX(100%);
     opacity: 0;
     visibility: hidden;
     transition:
-        margin-right var(--v-sidebar-dur) ease-out,
         transform var(--v-sidebar-dur) ease-out,
         opacity var(--v-sidebar-dur) ease-out,
         visibility 0s linear var(--v-sidebar-dur);
@@ -1595,21 +1759,17 @@ const postProcess = computed(() => {
         padding: 56px 12px calc(12px + var(--v-seq-h));
     }
 
-    .sidebar {
-        position: absolute;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        width: min(var(--v-sidebar-w), 86vw);
-        z-index: 2;
-        /* 顶部留出右上按钮组的高度，按钮组叠在信息栏上方 */
-        padding-top: 64px;
+    /* 窄屏信息栏盖在图片上，主视图不让位 */
+    .viewer.info-open .main-view {
+        margin-right: 0;
     }
 
-    /* 窄屏覆盖层不占布局，改用平移滑出 */
-    .sidebar.closed {
-        margin-right: 0;
-        transform: translateX(100%);
+    .sidebar {
+        width: min(var(--v-sidebar-w), 86vw);
+        /* 顶部留出右上按钮组的高度，按钮组叠在信息栏上方 */
+        padding-top: 64px;
+        /* 盖在图片上，背后模糊让文字可读；宽屏下背后只是已模糊过的背景，不再叠一层模糊 */
+        backdrop-filter: blur(20px);
     }
 
     /* 右上按钮组（含关闭、信息）层级高于信息栏，信息栏打开时仍可点 */
