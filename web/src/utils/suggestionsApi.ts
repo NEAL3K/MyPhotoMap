@@ -1,0 +1,369 @@
+/**
+ * 自动建议与预设的接口封装（相册墙「建议」面板、「管理预设」用）。
+ * 修改类接口带本次启动的令牌；令牌的取法与相册接口相同（GET /api/session，被拒绝时重取一次）。
+ * 另外提供 useSuggestionEvents：预设、建议、相册变化时通知界面刷新。
+ */
+import { onUnmounted } from 'vue'
+import type { AlbumSummary } from './albumsApi'
+
+// ---------- 类型 ----------
+
+export type PresetParams = {
+  minDays: number
+  maxDays: number | null
+  maxGapDays: number
+  awayOnly: boolean
+  maxSpreadMeters: number | null
+  denseWindowHours: number | null
+  denseMinPhotos: number | null
+  minPhotos: number
+  editedOnly: boolean
+  naming: 'city_ym' | 'venue_date'
+}
+
+export const PARAM_KEYS: (keyof PresetParams)[] = [
+  'minDays',
+  'maxDays',
+  'maxGapDays',
+  'awayOnly',
+  'maxSpreadMeters',
+  'denseWindowHours',
+  'denseMinPhotos',
+  'minPhotos',
+  'editedOnly',
+  'naming',
+]
+
+export type Preset = {
+  id: string
+  name: string
+  description: string | null
+  builtin: boolean
+  enabled: boolean
+  params: PresetParams
+  defaultParams: PresetParams | null
+  modified: boolean
+  createdAt: string
+  updatedAt: string
+  draftCount?: number // withCount 时才有
+}
+
+export type PhotoFilter = {
+  dateFrom?: string
+  dateTo?: string
+  placeGroupIds?: number[]
+  placeNames?: string[]
+  cities?: string[]
+  edited?: boolean
+  cameras?: string[]
+  lenses?: string[]
+}
+
+export type Draft = {
+  draftId: string
+  presetId: string
+  presetName: string
+  title: string
+  reason: string
+  dateFrom: string
+  dateTo: string
+  photoCount: number
+  countedPhotos: number
+  editedCount: number
+  cities: string[]
+  suggestedFilter: PhotoFilter
+  previewPhotoIds: string[]
+  metrics: {
+    days: number
+    activeDays: number
+    placeGroupCount: number
+    topCities: { city: string; count: number }[]
+    topPlaces: { name: string; count: number }[]
+  }
+  coveredBy: { albumId: number; name: string; overlap: number } | null
+  dismissed: { id: number; dismissedAt: string; overlap: number } | null
+}
+
+export type SuggestionGroup = {
+  preset: { id: string; name: string; builtin: boolean; enabled: boolean }
+  params: PresetParams
+  overridden: boolean
+  notice: string | null
+  drafts: Draft[]
+  hidden: { coveredByAlbums: number; dismissed: number }
+}
+
+export type SuggestionsResult = { residence: string[]; groups: SuggestionGroup[] }
+
+export type PresetPreview = {
+  params: PresetParams
+  notice: string | null
+  draftCount: number
+  hidden: { coveredByAlbums: number; dismissed: number }
+  drafts: { draftId: string; title: string; dateFrom: string; dateTo: string; photoCount: number; reason: string }[]
+}
+
+export type DismissedSuggestion = {
+  id: number
+  presetId: string
+  title: string
+  dateFrom: string
+  dateTo: string
+  filter: PhotoFilter
+  dismissedAt: string
+}
+
+export type BriefPhoto = { id: string; thumbnailUrl: string | null; isEdited: number | boolean; localDay: string | null }
+
+export type FilterPreview = { total: number; editedCount: number; dateFrom: string | null; dateTo: string | null; sample: BriefPhoto[] }
+
+// ---------- 请求 ----------
+
+/** 服务端的提示面向命令行，几种常见的换成界面上的说法 */
+function plain(msg: string): string {
+  if (msg.includes('找不到草稿')) return '这条建议刚刚有了变化，列表已重新整理，请再试一次'
+  if (msg.includes('令牌')) return '软件刚刚重启过，请刷新页面后再试'
+  if (msg.includes('预设 id 已被占用')) return '已经有同名的预设了，换个名字试试'
+  return msg
+}
+
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const msg = (await res.json())?.error
+    if (typeof msg === 'string' && msg) return plain(msg)
+  } catch { /* 响应不是 JSON */ }
+  return res.status >= 500 ? `${fallback}，请稍后再试` : fallback
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(await errorMessage(res, '读取失败'))
+  return res.json() as Promise<T>
+}
+
+/** 只读但要带参数的接口（POST 只是为了装下参数），不需要令牌 */
+async function postRead<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!res.ok) throw new Error(await errorMessage(res, '读取失败'))
+  return res.json() as Promise<T>
+}
+
+// 令牌每次启动软件随机生成：取一次缓存起来，被拒绝（软件重启过）时重取一次再重试
+let tokenPromise: Promise<string> | null = null
+
+function getToken(force = false): Promise<string> {
+  if (force || !tokenPromise) {
+    tokenPromise = fetch('/api/session')
+      .then(async (res) => {
+        if (!res.ok) throw new Error(await errorMessage(res, '获取令牌失败'))
+        const t = (await res.json())?.token
+        if (typeof t !== 'string' || !t) throw new Error('获取令牌失败')
+        return t
+      })
+      .catch((e) => {
+        tokenPromise = null
+        throw e
+      })
+  }
+  return tokenPromise
+}
+
+async function mutate<T>(method: string, url: string, body?: unknown): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const token = await getToken(attempt > 0)
+    const res = await fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    if (res.status === 401 && attempt === 0) continue
+    if (!res.ok) throw new Error(await errorMessage(res, '操作失败'))
+    return res.json() as Promise<T>
+  }
+}
+
+const enc = encodeURIComponent
+
+// ---------- 预设 ----------
+
+export const fetchPresets = (withCount = false) => getJson<Preset[]>(`/api/presets${withCount ? '?withCount=1' : ''}`)
+
+export const createPreset = (body: { name: string; description?: string | null; enabled?: boolean; params: PresetParams }) =>
+  mutate<Preset>('POST', '/api/presets', body)
+
+export const duplicatePreset = (id: string, body: { name?: string } = {}) => mutate<Preset>('POST', `/api/presets/${enc(id)}/duplicate`, body)
+
+export const updatePreset = (
+  id: string,
+  body: { name?: string; description?: string | null; enabled?: boolean; params?: Partial<PresetParams> },
+) => mutate<Preset>('PATCH', `/api/presets/${enc(id)}`, body)
+
+export const resetPreset = (id: string) => mutate<Preset>('POST', `/api/presets/${enc(id)}/reset`, {})
+
+export const deletePreset = (id: string) => mutate<{ deleted: true; dismissedRemoved: number }>('DELETE', `/api/presets/${enc(id)}`)
+
+/** 表单实时预览：给 presetId 时 params 是在它当前参数上的部分修改；不给时 params 必须是完整的一组 */
+export const previewPreset = (body: { presetId?: string; params?: Partial<PresetParams> }, signal?: AbortSignal) =>
+  postRead<PresetPreview>('/api/presets/preview', body, signal)
+
+// ---------- 建议 ----------
+
+/** 草稿出自哪个预设、用了哪些临时条件；确认、合并、忽略时要带上同样的，草稿 id 才对得上 */
+export type DraftScope = { presetId?: string; overrides?: Partial<PresetParams> }
+
+export const querySuggestions = (body: DraftScope & { includeDismissed?: boolean } = {}, signal?: AbortSignal) =>
+  postRead<SuggestionsResult>('/api/suggestions/query', body, signal)
+
+export const confirmSuggestion = (body: DraftScope & { draftId: string; name?: string; description?: string }) =>
+  mutate<{ draft: Draft; album: AlbumSummary }>('POST', '/api/suggestions/confirm', body)
+
+export const mergeSuggestions = (body: DraftScope & { draftIds: string[]; name: string; description?: string }) =>
+  mutate<{ drafts: Draft[]; album: AlbumSummary }>('POST', '/api/suggestions/merge', body)
+
+export const dismissSuggestion = (body: DraftScope & { draftId: string }) =>
+  mutate<{ dismissed: DismissedSuggestion; draft: Draft }>('POST', '/api/suggestions/dismiss', body)
+
+export const fetchDismissed = (presetId?: string) =>
+  getJson<DismissedSuggestion[]>(`/api/suggestions/dismissed${presetId ? `?presetId=${enc(presetId)}` : ''}`)
+
+export const restoreDismissed = (id: number) => mutate<{ restored: true; dismissed: DismissedSuggestion }>('DELETE', `/api/suggestions/dismissed/${id}`)
+
+// ---------- 按自定义范围收入相册 ----------
+
+/** 按筛选条件预览会收进多少张，并取前几张缩略图 */
+export const previewFilter = (filter: PhotoFilter, limit = 8, signal?: AbortSignal) =>
+  postRead<FilterPreview>('/api/albums/preview', { filter, limit }, signal)
+
+/** 用自定义的筛选条件新建正式相册（单条草稿改过收纳范围时用；不改动预设） */
+export const createAlbumWithFilter = (body: { name: string; description?: string | null; filter: PhotoFilter }) =>
+  mutate<AlbumSummary>('POST', '/api/albums', body)
+
+// ---------- 参数工具 ----------
+
+/** 相对 base 改了哪些参数；没改返回 null */
+export function diffParams(base: PresetParams, next: PresetParams): Partial<PresetParams> | null {
+  const out: Partial<PresetParams> = {}
+  for (const k of PARAM_KEYS) if (base[k] !== next[k]) (out as Record<string, unknown>)[k] = next[k]
+  return Object.keys(out).length ? out : null
+}
+
+/** 参数是否合理；不合理时返回一句给人看的提示 */
+export function checkParams(p: PresetParams): string | null {
+  const isInt = (v: number | null) => v != null && Number.isInteger(v)
+  if (!isInt(p.minDays) || p.minDays < 1) return '天数至少为 1 天'
+  if (p.maxDays != null && (!isInt(p.maxDays) || p.maxDays < p.minDays)) return '最多天数不能少于最少天数'
+  if (p.minDays > 366 || (p.maxDays ?? 0) > 366) return '天数最多 366 天'
+  if (!isInt(p.maxGapDays) || p.maxGapDays < 0 || p.maxGapDays > 30) return '中间空着的天数在 0 到 30 天之间'
+  if (!isInt(p.minPhotos) || p.minPhotos < 1) return '最少张数至少为 1 张'
+  if (p.maxSpreadMeters != null && !(p.maxSpreadMeters > 0 && p.maxSpreadMeters <= 100000)) return '范围在 1 米到 100 公里之间'
+  if ((p.denseWindowHours == null) !== (p.denseMinPhotos == null)) return '拍摄密度的小时数和张数要一起填'
+  if (p.denseWindowHours != null && !(p.denseWindowHours > 0 && p.denseWindowHours <= 72)) return '拍摄密度的时间在 72 小时以内'
+  if (p.denseMinPhotos != null && (!isInt(p.denseMinPhotos) || p.denseMinPhotos < 1)) return '拍摄密度的张数至少为 1 张'
+  return null
+}
+
+/** 新建预设时的起点：一组温和的默认参数 */
+export const BLANK_PARAMS: PresetParams = {
+  minDays: 1,
+  maxDays: 2,
+  maxGapDays: 0,
+  awayOnly: true,
+  maxSpreadMeters: null,
+  denseWindowHours: null,
+  denseMinPhotos: null,
+  minPhotos: 20,
+  editedOnly: false,
+  naming: 'city_ym',
+}
+
+/** 服务端的提示是不是“还没有常驻地”（目前也只有这一种） */
+export const NO_RESIDENCE = (notice: string | null) => !!notice && notice.includes('常驻地')
+
+// ---------- 实时同步 ----------
+
+export type SuggestionEvent =
+  | { type: 'presets-changed'; presetId?: string }
+  | { type: 'suggestions-changed' }
+  | { type: 'albums-changed'; albumId?: number }
+  | { type: 'reconnected' }
+
+type Handler = (e: SuggestionEvent) => void
+
+const handlers = new Set<Handler>()
+let ws: WebSocket | null = null
+let retry: number | null = null
+let everOpened = false
+const WATCHED = new Set(['presets-changed', 'suggestions-changed', 'albums-changed'])
+
+function connect() {
+  if (ws || !handlers.size) return
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const sock = new WebSocket(`${proto}//${window.location.host}/ws/events`)
+  ws = sock
+  sock.onmessage = (ev) => {
+    let msg: any
+    try {
+      msg = JSON.parse(ev.data)
+    } catch {
+      return
+    }
+    if (msg?.type === 'connected') {
+      if (everOpened) for (const h of [...handlers]) h({ type: 'reconnected' })
+      everOpened = true
+    } else if (WATCHED.has(msg?.type)) {
+      for (const h of [...handlers]) h(msg as SuggestionEvent)
+    }
+  }
+  sock.onclose = () => {
+    if (ws === sock) ws = null
+    if (handlers.size && retry == null) {
+      retry = window.setTimeout(() => {
+        retry = null
+        connect()
+      }, 3000)
+    }
+  }
+  sock.onerror = () => sock.close()
+}
+
+/**
+ * 订阅预设 / 建议 / 相册的变化（以及断线重连），组件卸载时自动取消。
+ * 一次操作常常连发几条事件（确认建议 = 相册变了 + 建议变了），这里合并成一次回调
+ */
+export function useSuggestionEvents(handler: (events: SuggestionEvent[]) => void, delay = 120): () => void {
+  let pending: SuggestionEvent[] = []
+  let timer: number | null = null
+  const h: Handler = (e) => {
+    pending.push(e)
+    if (timer != null) return
+    timer = window.setTimeout(() => {
+      timer = null
+      const batch = pending
+      pending = []
+      handler(batch)
+    }, delay)
+  }
+  handlers.add(h)
+  connect()
+  const off = () => {
+    if (timer != null) clearTimeout(timer)
+    handlers.delete(h)
+    if (!handlers.size) {
+      if (retry != null) {
+        clearTimeout(retry)
+        retry = null
+      }
+      const s = ws
+      ws = null
+      everOpened = false
+      s?.close()
+    }
+  }
+  onUnmounted(off)
+  return off
+}
