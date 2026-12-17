@@ -58,8 +58,9 @@ const LABEL_H = 50 // 簇上方给文字留的高度
 const LABEL_MIN_W = 200 // 每天至少占这么宽，日期和地点不至于被截得只剩一两个字
 const LABEL_SPILL = 30 // 标签最多伸进右侧间距这么宽，再长（多个城市）就截断
 const MAX_COLS = 40 // 单日照片极多时别摊得太宽
-// 适应视图的留白：顶部给相册标题与导航，底部给控件
-const PAD_T = 130
+// 适应视图的留白：顶部给导航和相册抬头，底部给控件
+const HEAD_BOTTOM = 124 // 外层没给 --album-head-bottom 时的抬头下沿
+const HEAD_GAP = 40 // 抬头下沿到照片簇顶的距离，簇上方的日期标签在这里
 const PAD_B = 80
 const PAD_X = 60
 const K_MAX = 4
@@ -109,6 +110,13 @@ let userMoved = false // 自上次适应以来用户动过相机
 let saved: { x: number; y: number; k: number; cw: number; ch: number } | null = null
 let opening = false
 
+// 适应视图的顶部留白：跟随外层抬头的下沿（宽窄屏不同）
+function padT(): number {
+  const el = rootEl.value
+  const v = el ? parseFloat(getComputedStyle(el).getPropertyValue('--album-head-bottom')) : NaN
+  return (Number.isFinite(v) && v > 0 ? v : HEAD_BOTTOM) + HEAD_GAP
+}
+
 const isLow = () => document.documentElement.dataset.motion === 'low'
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
@@ -118,7 +126,7 @@ function buildLayout() {
   const h = ch || 900
   layoutGuess = !cw
   const availW = Math.max(1, w - PAD_X * 2)
-  const availH = Math.max(1, h - PAD_T - PAD_B)
+  const availH = Math.max(1, h - padT() - PAD_B)
 
   const items = props.days.map((d) => {
     const n = d.photos.length
@@ -219,14 +227,15 @@ function signature() {
 function computeFit() {
   const L = layout.value
   const availW = Math.max(1, cw - PAD_X * 2)
-  const availH = Math.max(1, ch - PAD_T - PAD_B)
+  const top = padT()
+  const availH = Math.max(1, ch - top - PAD_B)
   fitK = Math.min(availW / L.W, availH / L.H)
   kMin = Math.min(0.1, fitK * 0.5)
   const k = clamp(Math.min(fitK, FIT_K_CAP), kMin, K_MAX)
   return {
     k,
     x: PAD_X + (availW - L.W * k) / 2,
-    y: PAD_T + (availH - L.H * k) / 2,
+    y: top + (availH - L.H * k) / 2,
   }
 }
 
@@ -669,7 +678,6 @@ watch(
 }
 
 .l1 {
-  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
@@ -717,7 +725,7 @@ watch(
 /* ---- 界面层：不随相机缩放 ---- */
 .minimap {
   position: absolute;
-  top: 76px;
+  top: calc(var(--album-head-bottom, 124px) + 16px); /* 抬头下沿下方 */
   right: 24px;
   width: 170px;
   height: 110px;
@@ -763,7 +771,6 @@ watch(
   border: none;
   background: none;
   color: var(--p-text);
-  font-family: var(--font-sans, system-ui), sans-serif;
   font-size: 13px;
   line-height: 1;
   cursor: pointer;

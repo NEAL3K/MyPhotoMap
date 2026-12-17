@@ -36,11 +36,11 @@
 ## 用法
 
 ```html
-<button v-tooltip="'加入作品集'">…</button>
+<button v-tooltip="'标为成片（P）'">…</button>
 <button v-tooltip.bottom.dark="expr">…</button>
 ```
 
-新增提示时优先使用它，不再写 `title`。
+新增提示时优先使用它，不再写 `title`。提示里写不写快捷键、按钮该用图标还是文字，见 [ui-conventions.md](ui-conventions.md)。
 
 ## 已知限制
 

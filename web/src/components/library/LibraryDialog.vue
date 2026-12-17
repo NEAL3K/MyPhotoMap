@@ -229,7 +229,7 @@
             :error="removeError" @confirm="doRemove" @cancel="confirmKind = null">
             <template v-if="cur">
               <p>将移除「{{ nameOf(cur) }}」的 {{ cur.photoCount }} 张照片记录，以及它们的缩略图和预览图。</p>
-              <p class="lc-sub">原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和作品集挑选需要重做。</p>
+              <p class="lc-sub">原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
             </template>
           </LibraryConfirm>
         </div>

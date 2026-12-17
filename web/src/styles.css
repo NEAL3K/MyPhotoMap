@@ -18,15 +18,38 @@
   ::file-selector-button {
     border-color: var(--color-gray-200, currentcolor);
   }
+
+  /* 全站默认字体：霞鹜文楷。放在 base 层里，排在 Tailwind preflight 之后，覆盖它的系统无衬线默认值 */
+  html,
+  body {
+    font-family: var(--font-kaiti);
+  }
+
+  /* 表单控件默认不继承字体，这里统一让它们跟随上层 */
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
 }
 
 :root {
+  /*
+    字体规则：
+    - 全站默认继承 --font-kaiti（霞鹜文楷），新组件不需要再写 font-family。
+    - 不要硬编码 'Source Han Serif SC' 之类的字体名，也不要用 var(--font-sans)，它们会让中文回退到微软雅黑 / 中易宋体。
+    - 只有技术参数、EXIF、数字读数按需显式用 --font-mono（等宽）或 --font-data（查看器信息栏）。
+  */
+  /* Tailwind v4 的 html 默认字体也指向楷体，防止回落到系统黑体 */
+  --default-font-family: var(--font-kaiti);
+
   /* 无衬线体 */
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
   /* 衬线体 */
   --font-serif: Georgia, Cambria, 'Times New Roman', Times, serif;
-  /* 等宽字体 */
-  --font-mono: 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  /* 等宽字体：英文和数字等宽；中文落到霞鹜文楷，不回退到系统黑体 */
+  --font-mono: 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'LXGW WenKai', 'KaiTi', 'STKaiti', monospace;
   /* 楷体族：霞鹜文楷由 index.html 从 CDN 加载，加载不到时用本机楷体 */
   --font-kaiti: 'LXGW WenKai', 'FZNewKaiTi-GBK', 'FZNewKaiTi_GBK', '方正新楷体_GBK', '方正新楷体', 'KaiTi', 'STKaiti', 'Kaiti SC', 'Kaiti TC', system-ui, serif;
 
@@ -57,6 +80,23 @@
   --ui-border-muted: #e5e7eb;
   --ui-border-accented: #d1d5db;
   --ui-border-inverted: #1f2937;
+
+  /*
+    页面内容容器：相册墙的内容区和相册内页的抬头共用，左右边缘对齐。
+    --page-max 含左右留白；--page-inset 是容器内容左边到视口左边的距离（宽屏时居中，窄屏时等于留白）。
+    相册墙右侧常驻滚动条槽（scrollbar-gutter: stable），居中按去掉滚动条后的宽度算；
+    不滚动的页面要对齐它，右边再多让出 --scrollbar-w。--scrollbar-w 由 AlbumPageShell 实测写入，覆盖式滚动条为 0。
+  */
+  --page-max: 1400px;
+  --page-pad: 40px;
+  --scrollbar-w: 0px;
+  --page-inset: max(var(--page-pad), calc((100vw - var(--scrollbar-w) - var(--page-max)) / 2 + var(--page-pad)));
+}
+
+@media (max-width: 720px) {
+  :root {
+    --page-pad: 20px;
+  }
 }
 
 .dark {

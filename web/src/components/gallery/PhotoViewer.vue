@@ -44,10 +44,6 @@
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
-                        <button class="pill-btn" :class="{ active: inPf }" v-tooltip.bottom.dark="inPf ? '从作品集中移出' : '加入作品集'"
-                            @click="togglePortfolio">
-                            {{ inPf ? '移出作品集' : '加入作品集' }}
-                        </button>
                         <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                         <div class="album-anchor">
                             <button class="pill-btn" :class="{ active: albumPickerOpen || !!albumCount }"
@@ -59,31 +55,44 @@
                                 align="right" :photo-ids="[photo.id]" @close="albumPickerOpen = false"
                                 @notice="notify" />
                         </div>
-                        <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
-                            @click="toggleFocusZoom">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
-                                <path d="M12 9v6M9 12h6" />
-                            </svg>
-                        </button>
-                        <button class="icon-btn" :class="{ active: infoOpen }" v-tooltip.bottom.dark="'照片信息'" @click="infoOpen = !infoOpen">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <circle cx="12" cy="12" r="9" />
-                                <path d="M12 11v6M12 7.5v.01" />
-                            </svg>
-                        </button>
-                        <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" v-tooltip.bottom.dark="'快捷键'"
-                            @click="shortcutsOpen = !shortcutsOpen">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <rect x="2.5" y="6" width="19" height="12" rx="2" />
-                                <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
-                            </svg>
-                        </button>
-                        <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" @click="close">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M6 6l12 12M18 6L6 18" />
-                            </svg>
-                        </button>
+                        <!-- 图标按钮组：成片旗标、对焦点、照片信息、快捷键、关闭，间距统一 -->
+                        <div class="icon-group">
+                            <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
+                            <button class="icon-btn pf-btn" :class="{ active: inPf }"
+                                v-tooltip.bottom.dark="inPf ? '取消成片（P）' : '标为成片（P）'"
+                                :aria-label="inPf ? '取消成片' : '标为成片'" :aria-pressed="inPf" @click="togglePortfolio">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path class="flag-face" d="M5 4.5h12.5l-2.5 4.25 2.5 4.25H5z" />
+                                    <path d="M5 21V4" />
+                                </svg>
+                            </button>
+                            <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
+                                @click="toggleFocusZoom">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
+                                    <path d="M12 9v6M9 12h6" />
+                                </svg>
+                            </button>
+                            <button class="icon-btn" :class="{ active: infoOpen }" v-tooltip.bottom.dark="'照片信息（I）'"
+                                aria-label="照片信息" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="9" />
+                                    <path d="M12 11v6M12 7.5v.01" />
+                                </svg>
+                            </button>
+                            <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" v-tooltip.bottom.dark="'快捷键'"
+                                @click="shortcutsOpen = !shortcutsOpen">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="2.5" y="6" width="19" height="12" rx="2" />
+                                    <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                                </svg>
+                            </button>
+                            <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" @click="close">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M6 6l12 12M18 6L6 18" />
+                                </svg>
+                            </button>
+                        </div>
                     </div>
 
                     <!-- 快捷键面板 -->
@@ -129,8 +138,9 @@
                     </div>
                 </div>
 
-                <!-- 右侧信息栏 -->
-                <aside v-if="infoOpen" class="sidebar">
+                <!-- 右侧信息栏：始终渲染，开关靠 closed 类的 CSS 过渡滑入 / 滑出
+                     （CSS 过渡在中途反向时从当前位置接着走，连续快速开关不会跳） -->
+                <aside class="sidebar" :class="{ closed: !infoOpen }" :inert="!infoOpen">
                     <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
 
                     <section class="info-group">
@@ -338,7 +348,7 @@ const filmItems = computed<FilmItem[]>(() => {
     return items
 })
 
-// ---- 作品集：加入 / 移出（自动识别的修图默认已在作品集内）----
+// ---- 成片：标记 / 取消（自动识别的修图默认已是成片）----
 const store = usePhotosStore()
 const inPf = computed(() => !!photo.value && inPortfolio(photo.value))
 
@@ -348,7 +358,7 @@ async function togglePortfolio() {
     try {
         await store.setPortfolioPick(p.id, inPf.value ? 'exclude' : 'add')
     } catch (e) {
-        console.error('更新作品集失败', e)
+        console.error('更新成片标记失败', e)
     }
 }
 
@@ -390,8 +400,9 @@ onUnmounted(() => {
     if (albumCountTimer != null) clearTimeout(albumCountTimer)
 })
 
-// 宽屏默认展开信息栏，窄屏默认收起
-const infoOpen = ref(window.innerWidth >= 900)
+// 宽屏默认展开信息栏，窄屏默认收起。窄屏断点与样式里 @media (max-width: 900px) 一致
+const narrowQuery = window.matchMedia('(max-width: 900px)')
+const infoOpen = ref(!narrowQuery.matches)
 
 function select(id: string) {
     emit('update:photoId', id)
@@ -591,7 +602,9 @@ function onViewerClickCapture(e: MouseEvent) {
 const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
     { keys: ['←', '→'], desc: '上一张 / 下一张' },
     { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
-    { keys: ['Esc'], desc: '依次关闭本面板、还原缩放、关闭查看器' },
+    { keys: ['P'], desc: '标为 / 取消成片' },
+    { keys: ['I'], desc: '显示 / 隐藏照片信息' },
+    { keys: ['Esc'], desc: '依次关闭本面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
     { keys: ['滚轮'], desc: '以指针为中心放大 / 缩小', mouse: true },
     { keys: ['拖动'], desc: '放大后平移查看', mouse: true },
     { keys: ['双击图片'], desc: '放大到 100%（原图像素）/ 还原', mouse: true },
@@ -607,12 +620,26 @@ function onKeydown(e: KeyboardEvent) {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape') {
         if (shortcutsOpen.value) shortcutsOpen.value = false
+        // 窄屏下信息栏盖在图片上，先收起它；宽屏信息栏与图片并排，不参与 Esc 顺序
+        else if (infoOpen.value && narrowQuery.matches) infoOpen.value = false
         else if (isZoomed.value) reset(true)
         else close()
     }
     else if (e.key === 'f' || e.key === 'F') {
         if (!focusPoint.value) return
         toggleFocusZoom()
+    }
+    else if (e.key === 'p' || e.key === 'P') {
+        // 带修饰键（如 Ctrl+P 打印）不拦截；相册选择器打开时不响应；按住不放不重复切换
+        if (e.ctrlKey || e.metaKey || e.altKey) return
+        if (albumPickerOpen.value || e.repeat) return
+        togglePortfolio()
+    }
+    else if (e.key === 'i' || e.key === 'I') {
+        // 忽略规则与 P 键一致
+        if (e.ctrlKey || e.metaKey || e.altKey) return
+        if (albumPickerOpen.value || e.repeat) return
+        infoOpen.value = !infoOpen.value
     }
     else if (e.key === 'ArrowLeft') go(-1)
     else if (e.key === 'ArrowRight') go(1)
@@ -868,6 +895,7 @@ const postProcess = computed(() => {
     /* 查看器挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
     font-family: var(--font-kaiti);
     --v-sidebar-w: 320px;
+    --v-sidebar-dur: 0.25s;
     --v-film-h: 84px;
     /* 组内胶片条高度（含上下留白）；该位置始终预留，翻页按钮按预留的高度居中 */
     --v-seq-h: 62px;
@@ -1054,6 +1082,22 @@ const postProcess = computed(() => {
     background: var(--v-btn-hover);
 }
 
+/* 键盘聚焦：2px 浅色描边（深色背景上看得清）；鼠标点击不显示 */
+.nav-btn:focus-visible,
+.icon-btn:focus-visible,
+.pill-btn:focus-visible,
+.zoom-indicator:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: 2px;
+}
+
+.nav-btn:focus:not(:focus-visible),
+.icon-btn:focus:not(:focus-visible),
+.pill-btn:focus:not(:focus-visible),
+.zoom-indicator:focus:not(:focus-visible) {
+    outline: none;
+}
+
 .nav-btn svg,
 .icon-btn svg {
     width: 20px;
@@ -1094,6 +1138,14 @@ const postProcess = computed(() => {
     position: relative;
 }
 
+/* 图标按钮组：组内间距统一；与左侧「相册」文字按钮之间留出更宽的分组间隔 */
+.icon-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 6px;
+}
+
 .counter {
     margin-right: 4px;
     color: var(--v-text-muted);
@@ -1107,7 +1159,17 @@ const postProcess = computed(() => {
     height: 36px;
 }
 
-/* 作品集开关：与图标按钮同高的小胶囊，低调文字 */
+/* 成片旗标：已标记时填充旗面 */
+.pf-btn .flag-face {
+    fill: transparent;
+    transition: fill 0.2s ease;
+}
+
+.pf-btn.active .flag-face {
+    fill: currentColor;
+}
+
+/* 相册按钮：与图标按钮同高的小胶囊，低调文字 */
 .pill-btn {
     height: 36px;
     padding: 0 14px;
@@ -1353,6 +1415,26 @@ const postProcess = computed(() => {
     backdrop-filter: blur(20px);
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+    /* 宽屏开关：用负的 margin-right 把整栏推出右边（宽度不变，文字不重排），
+       左侧主视图随之平滑变宽 / 变窄，画框由容器查询逐帧跟着缩放。
+       关闭后等滑出结束再 visibility: hidden */
+    transition:
+        margin-right var(--v-sidebar-dur) ease-out,
+        transform var(--v-sidebar-dur) ease-out,
+        opacity var(--v-sidebar-dur) ease-out,
+        visibility 0s linear 0s;
+}
+
+.sidebar.closed {
+    /* 整栏外宽 = 内容宽 + 左右内边距 40px + 左边框 1px */
+    margin-right: calc(-1 * var(--v-sidebar-w) - 41px);
+    opacity: 0;
+    visibility: hidden;
+    transition:
+        margin-right var(--v-sidebar-dur) ease-out,
+        transform var(--v-sidebar-dur) ease-out,
+        opacity var(--v-sidebar-dur) ease-out,
+        visibility 0s linear var(--v-sidebar-dur);
 }
 
 /* 标题（文件名）与画廊卡片上的文件名同用霞鹜文楷，点开照片前后保持一致 */
@@ -1520,6 +1602,19 @@ const postProcess = computed(() => {
         bottom: 0;
         width: min(var(--v-sidebar-w), 86vw);
         z-index: 2;
+        /* 顶部留出右上按钮组的高度，按钮组叠在信息栏上方 */
+        padding-top: 64px;
+    }
+
+    /* 窄屏覆盖层不占布局，改用平移滑出 */
+    .sidebar.closed {
+        margin-right: 0;
+        transform: translateX(100%);
+    }
+
+    /* 右上按钮组（含关闭、信息）层级高于信息栏，信息栏打开时仍可点 */
+    .top-actions {
+        z-index: 3;
     }
 
     .nav-btn {
@@ -1554,7 +1649,8 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .bg-fade-enter-active),
 :global(html[data-motion='low'] .viewer .bg-fade-leave-active),
-:global(html[data-motion='low'] .viewer .seq-strip) {
+:global(html[data-motion='low'] .viewer .seq-strip),
+:global(html[data-motion='low'] .viewer .sidebar) {
     transition: none;
 }
 </style>

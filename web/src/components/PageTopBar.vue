@@ -21,7 +21,7 @@
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
       <RouterLink to="/gallery">画廊</RouterLink>
-      <RouterLink to="/albums">作品集</RouterLink>
+      <RouterLink to="/albums">相册</RouterLink>
       <RouterLink to="/map">足迹</RouterLink>
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
@@ -94,6 +94,17 @@ const toggleLang = () => {
   /* -webkit-backdrop-filter: blur(px) saturate(120%); */
   /* ↑↑↑ 就是这两行的blur控制模糊效果 ↑↑↑ */
   z-index: 20;
+}
+
+/* 默认 overlay 样式是透明的全宽条：不拦截下方地图的点击和拖动，只有导航和右侧工具可点。
+   page 变体有毛玻璃底色，看得见，照常拦截 */
+.topbar:not(.topbar--page) {
+  pointer-events: none;
+}
+
+.topbar .nav,
+.topbar .tools {
+  pointer-events: auto;
 }
 
 
@@ -212,7 +223,7 @@ const toggleLang = () => {
 
 /* 为导航链接设置错列延迟 */
 .nav :deep(a:nth-child(1)) { animation-delay: var(--animation-delay-start); }    /* 画廊 */
-.nav :deep(a:nth-child(2)) { animation-delay: calc(var(--animation-delay-start) + 0.1s); }    /* 作品集 */
+.nav :deep(a:nth-child(2)) { animation-delay: calc(var(--animation-delay-start) + 0.1s); }    /* 相册 */
 .nav :deep(a:nth-child(3)) { animation-delay: calc(var(--animation-delay-start) + 0.15s); }  /* 足迹 */
 .nav :deep(a:nth-child(4)) { animation-delay: calc(var(--animation-delay-start) + 0.2s); }  /* 星图 */
 

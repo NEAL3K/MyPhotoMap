@@ -12,13 +12,24 @@
  * 相册相关页面（相册墙、相册内页）共用的页面外壳：暖纸 / 炭黑配色 + 顶栏。
  * scroll：页面自己纵向滚动（相册墙）；否则一屏放下、由内容自己管理（相册内页的画布）。
  */
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import PageTopBar from '../PageTopBar.vue'
 import { useColorMode } from '../../composables/colorMode'
 
 defineProps<{ scroll?: boolean }>()
 
 const { value: currentMode } = useColorMode()
+/** 实测本机滚动条宽度写到 --scrollbar-w，供不滚动的相册内页抬头和相册墙对齐（见 styles.css 的 --page-inset） */
+function measureScrollbar() {
+  const probe = document.createElement('div')
+  probe.style.cssText = 'position:absolute;top:-9999px;width:100px;height:100px;overflow:scroll'
+  document.body.appendChild(probe)
+  const w = probe.offsetWidth - probe.clientWidth
+  probe.remove()
+  document.documentElement.style.setProperty('--scrollbar-w', `${w}px`)
+}
+onMounted(measureScrollbar)
+
 const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ? 'night' : 'day'))
 </script>
 
@@ -46,6 +57,8 @@ const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ?
   display: block;
   overflow-x: hidden;
   overflow-y: auto;
+  /* 滚动条槽常驻：内容少不出滚动条时居中位置也不变，和相册内页抬头对齐 */
+  scrollbar-gutter: stable;
 }
 
 .top-fade {

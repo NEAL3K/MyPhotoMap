@@ -1,10 +1,15 @@
 <template>
   <div class="album">
-    <!-- 相册抬头：两种视图共用，「只看成片」开关在这里，单幅时多一个「回到全貌」 -->
+    <!-- 相册抬头：顶栏下方独立一行，两种视图共用。最左是返回箭头（全貌画布回相册墙，单幅页回全貌），「只看成片」开关在右侧 -->
     <header class="album-head">
-      <button v-if="mode === 'single'" type="button" class="text-btn back-btn" title="回到全貌（Esc）"
-        @click="backToCanvas">← 回到全貌</button>
-      <div class="head-text">
+      <button v-if="mode === 'single'" key="to-canvas" type="button" class="back-btn" aria-label="返回全貌"
+        title="返回全貌（Esc）" @click="backToCanvas">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
+      </button>
+      <RouterLink v-else key="to-wall" to="/albums" class="back-btn" aria-label="返回相册" title="返回相册">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
+      </RouterLink>
+      <div class="head-main">
         <h1 class="album-title">{{ title }}</h1>
         <p class="album-sub">{{ summary }}</p>
       </div>
@@ -62,6 +67,7 @@
  * 只接收一组照片，不关心它们从哪来（相册接口、预览页按日期取的一段都可以）。
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import type { Photo } from '../../stores/photos'
 import AlbumCanvas from './AlbumCanvas.vue'
 import WorkStage from '../portfolio/WorkStage.vue'
@@ -198,6 +204,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 <style scoped>
 .album {
+  /* 抬头的上下沿：顶栏高 76px，抬头紧贴在它下方。画布渐隐、小地图、单幅页留白、适应视图都以下沿为准 */
+  --album-head-top: 76px;
+  --album-head-bottom: 124px; /* AlbumCanvas 也读它，算适应视图的顶部留白；只写纯 px 值 */
   position: relative;
   flex: 1;
   min-height: 0;
@@ -215,8 +224,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   top: 0;
   left: 0;
   right: 0;
-  height: 96px;
-  background: linear-gradient(var(--p-bg) 45%, transparent);
+  height: calc(var(--album-head-bottom) + 28px);
+  background: linear-gradient(var(--p-bg) var(--album-head-bottom), transparent);
   pointer-events: none;
 }
 
@@ -224,23 +233,71 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 .album-head {
   position: absolute;
   z-index: 5;
-  top: 18px;
-  left: 5vw;
+  top: var(--album-head-top);
+  /* 和相册墙内容区同宽同对齐（styles.css 的 --page-inset），分隔线也随之收短 */
+  left: var(--page-inset);
+  right: calc(var(--page-inset) + var(--scrollbar-w));
+  box-sizing: border-box;
+  height: calc(var(--album-head-bottom) - var(--album-head-top));
   display: flex;
   align-items: center;
-  gap: 22px;
-  max-width: calc(50vw - 240px); /* 不压到居中的导航 */
+  gap: 24px;
+  border-bottom: 1px solid var(--p-line);
 }
 
-.head-text {
+/* 最左的返回箭头：纯图标，点击区域 32px，左移 6px 让箭头本身和下面的分隔线左端对齐 */
+.back-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin: 0 -12px 0 -6px; /* 和标题的距离收到 12px */
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--p-text);
+  text-decoration: none;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+
+.back-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.back-btn:hover {
+  opacity: 0.6;
+}
+
+.back-btn:focus-visible {
+  outline: 2px solid var(--p-text);
+  outline-offset: 1px;
+}
+
+/* 中间：标题、摘要按基线排成一行；撑满剩余宽度，把开关推到右侧 */
+.head-main {
+  flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 20px;
 }
 
 .album-title {
   margin: 0;
-  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
-  font-size: 18px;
-  font-weight: 600;
+  min-width: 0;
+  flex: 0 1 auto;
+  font-size: 22px;
+  font-weight: 700;
   line-height: 1.3;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -249,7 +306,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .album-sub {
-  margin: 4px 0 0;
+  margin: 0;
+  min-width: 0;
+  flex: 0 1000 auto; /* 空间不够时先截摘要，再截标题 */
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.06em;
@@ -264,7 +323,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   border: none;
   background: none;
   color: var(--p-text);
-  font-family: var(--font-sans);
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
@@ -358,7 +416,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .only-text {
-  font-family: var(--font-sans);
   font-size: 13px;
   white-space: nowrap;
 }
@@ -381,7 +438,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   box-sizing: border-box;
   flex: 1;
   min-height: 0;
-  padding: 80px 5vw 32px;
+  padding: calc(var(--album-head-bottom) + 28px) 5vw 32px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
   gap: 56px;
@@ -413,21 +470,36 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 .empty-title {
   margin: 0;
-  font-family: 'Source Han Serif SC', 'Noto Serif SC', 'Songti SC', serif;
   font-size: 26px;
   font-weight: 600;
 }
 
 @media (max-width: 900px) {
+  .album {
+    --album-head-bottom: 148px;
+  }
+
   .album-head {
-    max-width: none;
-    right: 20px;
-    left: 20px;
-    top: 64px;
+    gap: 16px;
+  }
+
+  .back-btn {
+    margin-right: -4px;
+  }
+
+  /* 窄屏：摘要换到标题下面一行 */
+  .head-main {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 16px;
+  }
+
+  .album-sub {
+    flex-basis: 100%;
   }
 
   .hero {
-    padding: 128px 20px 32px;
+    padding: calc(var(--album-head-bottom) + 20px) 20px 32px;
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
     overflow-y: auto;

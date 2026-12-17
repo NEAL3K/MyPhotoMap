@@ -24,7 +24,7 @@ defineProps<{ day?: boolean }>()
 
 const items = [
   { to: '/gallery', label: '画　廊' },
-  { to: '/albums', label: '作品集' },
+  { to: '/albums', label: '相　册' },
   { to: '/map', label: '足　迹' },
   { to: '/celestial', label: '星　图' },
 ]

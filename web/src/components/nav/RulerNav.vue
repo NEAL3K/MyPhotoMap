@@ -29,7 +29,7 @@ defineProps<{ day?: boolean }>()
 
 const items = [
   { to: '/gallery', label: '画廊' },
-  { to: '/albums', label: '作品集' },
+  { to: '/albums', label: '相册' },
   { to: '/map', label: '足迹' },
   { to: '/celestial', label: '星图' },
 ]
@@ -93,6 +93,13 @@ let lastIndex: number | null = null
   height: 76px; /* 顶栏高度，与胶片条等高，页面顶部留白沿用；标尺下沿（.scale top + 指针底边）不要超过它 */
   z-index: 20;
   background: transparent;
+  /* 透明的全宽条不拦截点击，只有标尺和右侧工具可点，下面的页面内容照常可点 */
+  pointer-events: none;
+}
+
+.scale,
+.right {
+  pointer-events: auto;
 }
 
 .ruler-nav.is-day {
