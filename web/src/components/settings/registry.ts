@@ -24,7 +24,8 @@ export const categories: SettingsCategory[] = [
       { title: '动效', keywords: ['动画', '性能', '过渡', 'motion'] },
       { title: '夜空', keywords: ['星云', '银河', '背景', '画廊'] },
       { title: '导航', keywords: ['标尺', '胶片', '经典', '菜单'] },
-      { title: '退出看图时', keywords: ['查看器', '看图', '退出', '定位', '画廊', '相册', '位置'] },
+      { title: '画廊退出看图', keywords: ['查看器', '看图', '退出', '定位', '画廊', '位置'] },
+      { title: '相册退出看图', keywords: ['查看器', '看图', '退出', '定位', '相册', '位置'] },
     ],
   },
   {

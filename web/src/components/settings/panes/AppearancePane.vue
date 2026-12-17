@@ -27,10 +27,17 @@
   </div>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">退出看图时</span><HelpTip text="画廊与相册通用" />
+      <span class="row-label">画廊退出看图</span>
     </div>
-    <SegmentedControl aria-label="退出看图时" :options="exitOptions" :model-value="exitBehavior"
-      @update:model-value="setExitBehavior" />
+    <SegmentedControl aria-label="画廊退出看图" :options="exitOptions" :model-value="galleryExitBehavior"
+      @update:model-value="setGalleryExitBehavior" />
+  </div>
+  <div class="row">
+    <div class="row-text">
+      <span class="row-label">相册退出看图</span>
+    </div>
+    <SegmentedControl aria-label="相册退出看图" :options="exitOptions" :model-value="albumExitBehavior"
+      @update:model-value="setAlbumExitBehavior" />
   </div>
 </template>
 
@@ -47,7 +54,7 @@ const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
 const { navStyle, setNavStyle } = useNavStyle()
 const { value: colorMode, locked, setMode } = useColorMode()
-const { exitBehavior, setExitBehavior } = useViewerExit()
+const { galleryExitBehavior, setGalleryExitBehavior, albumExitBehavior, setAlbumExitBehavior } = useViewerExit()
 
 const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
   { value: 'follow', label: '定位到最后查看' },

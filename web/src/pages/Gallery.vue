@@ -236,7 +236,7 @@ const orderedPhotos = computed(() =>
 const viewerPhotoId = ref<string | null>(null)
 
 // ---- 退出看图：按设置把最后看的那张（连拍组则是它所在的卡片）滚到视口中央，或停在原处 ----
-const { exitBehavior } = useViewerExit()
+const { galleryExitBehavior } = useViewerExit()
 const { isLow } = useMotion()
 
 // 照片 id → 它所在的卡片（以封面 id 为键）与年 / 月 / 日锚点
@@ -266,7 +266,7 @@ function centerOn(el: HTMLElement) {
 }
 
 async function onViewerExit(lastId: string) {
-  if (exitBehavior.value !== 'follow') return
+  if (galleryExitBehavior.value !== 'follow') return
   const place = photoPlace.value.get(lastId)
   if (!place) return
   await nextTick() // 查看器关闭后页面才解除滚动锁定

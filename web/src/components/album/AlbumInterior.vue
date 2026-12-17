@@ -121,10 +121,10 @@ function openPhoto(id: string, rect: { x: number; y: number; w: number; h: numbe
 
 // ---- 退出看图：按设置定位到最后看的那张，或留在原处 ----
 const canvasRef = ref<InstanceType<typeof AlbumCanvas> | null>(null)
-const { exitBehavior } = useViewerExit()
+const { albumExitBehavior } = useViewerExit()
 
 function onViewerExit(lastId: string) {
-  if (exitBehavior.value !== 'follow') return
+  if (albumExitBehavior.value !== 'follow') return
   // 等查看器开始淡出再移动画布，动画在它下面进行
   requestAnimationFrame(() => canvasRef.value?.focusPhoto(lastId))
 }
