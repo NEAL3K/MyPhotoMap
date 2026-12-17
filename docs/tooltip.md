@@ -36,7 +36,7 @@
 ## 用法
 
 ```html
-<button v-tooltip="'加入作品集'">…</button>
+<button v-tooltip="'标为成片（P）'">…</button>
 <button v-tooltip.bottom.dark="expr">…</button>
 ```
 

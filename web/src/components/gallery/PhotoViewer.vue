@@ -44,9 +44,14 @@
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
-                        <button class="pill-btn" :class="{ active: inPf }" v-tooltip.bottom.dark="inPf ? '从作品集中移出' : '加入作品集'"
-                            @click="togglePortfolio">
-                            {{ inPf ? '移出作品集' : '加入作品集' }}
+                        <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
+                        <button class="icon-btn pf-btn" :class="{ active: inPf }"
+                            v-tooltip.bottom.dark="inPf ? '取消成片（P）' : '标为成片（P）'"
+                            :aria-label="inPf ? '取消成片' : '标为成片'" :aria-pressed="inPf" @click="togglePortfolio">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path class="flag-face" d="M5 4.5h12.5l-2.5 4.25 2.5 4.25H5z" />
+                                <path d="M5 21V4" />
+                            </svg>
                         </button>
                         <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                         <div class="album-anchor">
@@ -338,7 +343,7 @@ const filmItems = computed<FilmItem[]>(() => {
     return items
 })
 
-// ---- 作品集：加入 / 移出（自动识别的修图默认已在作品集内）----
+// ---- 成片：标记 / 取消（自动识别的修图默认已是成片）----
 const store = usePhotosStore()
 const inPf = computed(() => !!photo.value && inPortfolio(photo.value))
 
@@ -348,7 +353,7 @@ async function togglePortfolio() {
     try {
         await store.setPortfolioPick(p.id, inPf.value ? 'exclude' : 'add')
     } catch (e) {
-        console.error('更新作品集失败', e)
+        console.error('更新成片标记失败', e)
     }
 }
 
@@ -591,6 +596,7 @@ function onViewerClickCapture(e: MouseEvent) {
 const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
     { keys: ['←', '→'], desc: '上一张 / 下一张' },
     { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
+    { keys: ['P'], desc: '标为 / 取消成片' },
     { keys: ['Esc'], desc: '依次关闭本面板、还原缩放、关闭查看器' },
     { keys: ['滚轮'], desc: '以指针为中心放大 / 缩小', mouse: true },
     { keys: ['拖动'], desc: '放大后平移查看', mouse: true },
@@ -613,6 +619,12 @@ function onKeydown(e: KeyboardEvent) {
     else if (e.key === 'f' || e.key === 'F') {
         if (!focusPoint.value) return
         toggleFocusZoom()
+    }
+    else if (e.key === 'p' || e.key === 'P') {
+        // 带修饰键（如 Ctrl+P 打印）不拦截；相册选择器打开时不响应；按住不放不重复切换
+        if (e.ctrlKey || e.metaKey || e.altKey) return
+        if (albumPickerOpen.value || e.repeat) return
+        togglePortfolio()
     }
     else if (e.key === 'ArrowLeft') go(-1)
     else if (e.key === 'ArrowRight') go(1)
@@ -1107,7 +1119,17 @@ const postProcess = computed(() => {
     height: 36px;
 }
 
-/* 作品集开关：与图标按钮同高的小胶囊，低调文字 */
+/* 成片旗标：已标记时填充旗面 */
+.pf-btn .flag-face {
+    fill: transparent;
+    transition: fill 0.2s ease;
+}
+
+.pf-btn.active .flag-face {
+    fill: currentColor;
+}
+
+/* 相册按钮：与图标按钮同高的小胶囊，低调文字 */
 .pill-btn {
     height: 36px;
     padding: 0 14px;
