@@ -44,15 +44,6 @@
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
-                        <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
-                        <button class="icon-btn pf-btn" :class="{ active: inPf }"
-                            v-tooltip.bottom.dark="inPf ? '取消成片（P）' : '标为成片（P）'"
-                            :aria-label="inPf ? '取消成片' : '标为成片'" :aria-pressed="inPf" @click="togglePortfolio">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path class="flag-face" d="M5 4.5h12.5l-2.5 4.25 2.5 4.25H5z" />
-                                <path d="M5 21V4" />
-                            </svg>
-                        </button>
                         <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                         <div class="album-anchor">
                             <button class="pill-btn" :class="{ active: albumPickerOpen || !!albumCount }"
@@ -64,31 +55,43 @@
                                 align="right" :photo-ids="[photo.id]" @close="albumPickerOpen = false"
                                 @notice="notify" />
                         </div>
-                        <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
-                            @click="toggleFocusZoom">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
-                                <path d="M12 9v6M9 12h6" />
-                            </svg>
-                        </button>
-                        <button class="icon-btn" :class="{ active: infoOpen }" v-tooltip.bottom.dark="'照片信息'" @click="infoOpen = !infoOpen">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <circle cx="12" cy="12" r="9" />
-                                <path d="M12 11v6M12 7.5v.01" />
-                            </svg>
-                        </button>
-                        <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" v-tooltip.bottom.dark="'快捷键'"
-                            @click="shortcutsOpen = !shortcutsOpen">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <rect x="2.5" y="6" width="19" height="12" rx="2" />
-                                <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
-                            </svg>
-                        </button>
-                        <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" @click="close">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M6 6l12 12M18 6L6 18" />
-                            </svg>
-                        </button>
+                        <!-- 图标按钮组：成片旗标、对焦点、照片信息、快捷键、关闭，间距统一 -->
+                        <div class="icon-group">
+                            <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
+                            <button class="icon-btn pf-btn" :class="{ active: inPf }"
+                                v-tooltip.bottom.dark="inPf ? '取消成片（P）' : '标为成片（P）'"
+                                :aria-label="inPf ? '取消成片' : '标为成片'" :aria-pressed="inPf" @click="togglePortfolio">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path class="flag-face" d="M5 4.5h12.5l-2.5 4.25 2.5 4.25H5z" />
+                                    <path d="M5 21V4" />
+                                </svg>
+                            </button>
+                            <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
+                                @click="toggleFocusZoom">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
+                                    <path d="M12 9v6M9 12h6" />
+                                </svg>
+                            </button>
+                            <button class="icon-btn" :class="{ active: infoOpen }" v-tooltip.bottom.dark="'照片信息'" @click="infoOpen = !infoOpen">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <circle cx="12" cy="12" r="9" />
+                                    <path d="M12 11v6M12 7.5v.01" />
+                                </svg>
+                            </button>
+                            <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" v-tooltip.bottom.dark="'快捷键'"
+                                @click="shortcutsOpen = !shortcutsOpen">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <rect x="2.5" y="6" width="19" height="12" rx="2" />
+                                    <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                                </svg>
+                            </button>
+                            <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" @click="close">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M6 6l12 12M18 6L6 18" />
+                                </svg>
+                            </button>
+                        </div>
                     </div>
 
                     <!-- 快捷键面板 -->
@@ -1104,6 +1107,14 @@ const postProcess = computed(() => {
 
 .album-anchor {
     position: relative;
+}
+
+/* 图标按钮组：组内间距统一；与左侧「相册」文字按钮之间留出更宽的分组间隔 */
+.icon-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 6px;
 }
 
 .counter {
