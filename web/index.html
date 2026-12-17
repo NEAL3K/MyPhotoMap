@@ -4,13 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MyPhotoMap</title>
+    <!-- 字体 CDN 提前建连：样式表和字形分片都从这几个域名取，省掉首个请求的 DNS / TLS 往返。
+         字形文件是跨域字体请求，fonts.gstatic.com 与 jsDelivr 需要 crossorigin 才能复用这条连接 -->
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <!-- 霞鹜文楷（分片加载，只下载用到的字）；全站楷体的首选，断网时回退到本机楷体 -->
     <link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" rel="stylesheet">
     <!-- 粗体（声明字重 700）：画廊里 font-weight 600 的标题用它，不再由浏览器把常规字形描粗 -->
     <link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&display=swap" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@800&display=swap" rel="stylesheet">
     <!-- PhotoViewer 信息栏的英文和数字字体（--font-data） -->
     <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
     <!-- 霞鹜新晰黑（分片加载）：PhotoViewer 信息栏的中文字体（--font-data-cjk） -->

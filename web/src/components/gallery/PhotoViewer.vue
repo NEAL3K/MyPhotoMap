@@ -10,7 +10,7 @@
                     </Transition>
                 </div>
 
-                <div ref="mainViewRef" class="main-view">
+                <div class="main-view">
                     <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
                     <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }"
                         :style="{ '--frame-w': frameWidth ? `${frameWidth}px` : '100%' }">
@@ -153,84 +153,86 @@
                     </div>
                 </div>
 
-                <!-- 右侧信息栏：始终渲染，开关靠 closed 类的 transform 过渡滑入 / 滑出
-                     （CSS 过渡在中途反向时从当前位置接着走，连续快速开关不会跳）。
-                     宽屏下主视图让出的宽度一次到位，图片和右侧按钮用 FLIP 动画平滑移过去，见 flipMainView -->
-                <aside class="sidebar" :class="{ closed: !infoOpen }" :inert="!infoOpen">
-                    <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
+                <!-- 照片信息卡片：浮在图片右侧，上下让出顶栏与胶片条，不挤压主视图（图片尺寸、位置不变）。
+                     始终渲染，开关靠 closed 类的 transform / opacity 过渡滑入 / 滑出
+                     （CSS 过渡在中途反向时从当前位置接着走，连续快速开关不会跳）。内容多时在卡片内部滚动 -->
+                <aside class="sidebar" :class="{ closed: !infoOpen }" :inert="!infoOpen" aria-label="照片信息">
+                    <div class="sidebar-scroll">
+                        <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
 
-                    <section class="info-group">
-                        <h3 class="group-title">基本信息</h3>
-                        <template v-for="row in basicRows" :key="row.label">
-                            <!-- 地点行：可修改时地名本身就是按钮（虚线下划线提示），点击打开修改地点对话框 -->
-                            <div v-if="row.label === '地点'" class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value">
-                                    <button v-if="photo.placeGroupId" class="place-name-btn"
-                                        :class="{ active: placeDialogOpen }" v-tooltip.bottom.dark="'修改地点'"
-                                        @click="placeDialogOpen = true">{{ row.value }}</button>
-                                    <template v-else>{{ row.value }}</template>
+                        <section class="info-group">
+                            <h3 class="group-title">基本信息</h3>
+                            <template v-for="row in basicRows" :key="row.label">
+                                <!-- 地点行：可修改时地名本身就是按钮（虚线下划线提示），点击打开修改地点对话框 -->
+                                <div v-if="row.label === '地点'" class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value">
+                                        <button v-if="photo.placeGroupId" class="place-name-btn"
+                                            :class="{ active: placeDialogOpen }" v-tooltip.bottom.dark="'修改地点'"
+                                            @click="placeDialogOpen = true">{{ row.value }}</button>
+                                        <template v-else>{{ row.value }}</template>
+                                    </span>
+                                </div>
+                                <!-- 图库行：悬停显示这张照片的完整文件路径 -->
+                                <div v-else-if="row.label === '图库'" class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value info-value-hint"
+                                        v-tooltip.bottom.dark="filePath">{{ row.value }}</span>
+                                </div>
+                                <div v-else class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value">{{ row.value }}</span>
+                                </div>
+                            </template>
+                        </section>
+
+                        <section v-if="shootingRows.length" class="info-group">
+                            <h3 class="group-title">拍摄参数</h3>
+                            <template v-for="row in shootingRows" :key="row.label">
+                                <div class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value">{{ row.value }}</span>
+                                </div>
+                            </template>
+                        </section>
+
+                        <section v-if="gps" class="info-group">
+                            <h3 class="group-title">拍摄位置</h3>
+                            <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl"
+                                :active="infoOpen" />
+                        </section>
+
+                        <!-- 后期：成片显示修图信息与原片入口；有成片指向的原片显示「未修图」与成片入口 -->
+                        <section v-if="postProcess" class="info-group">
+                            <h3 class="group-title">
+                                后期
+                                <span v-if="postProcess.basis" class="basis-hint"
+                                    v-tooltip.bottom.dark="postProcess.basis">ⓘ</span>
+                            </h3>
+                            <div v-if="postProcess.software" class="info-row">
+                                <span class="info-label">软件</span>
+                                <span class="info-value">{{ postProcess.software }}</span>
+                            </div>
+                            <div v-if="postProcess.exportTime" class="info-row">
+                                <span class="info-label">导出时间</span>
+                                <span class="info-value info-value-stack">
+                                    {{ postProcess.exportTime }}
+                                    <small v-if="postProcess.exportDelay">{{ postProcess.exportDelay }}</small>
                                 </span>
                             </div>
-                            <!-- 图库行：悬停显示这张照片的完整文件路径 -->
-                            <div v-else-if="row.label === '图库'" class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value info-value-hint"
-                                    v-tooltip.bottom.dark="filePath">{{ row.value }}</span>
-                            </div>
-                            <div v-else class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value">{{ row.value }}</span>
-                            </div>
-                        </template>
-                    </section>
-
-                    <section v-if="shootingRows.length" class="info-group">
-                        <h3 class="group-title">拍摄参数</h3>
-                        <template v-for="row in shootingRows" :key="row.label">
-                            <div class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value">{{ row.value }}</span>
-                            </div>
-                        </template>
-                    </section>
-
-                    <section v-if="gps" class="info-group">
-                        <h3 class="group-title">拍摄位置</h3>
-                        <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl"
-                            :active="infoOpen" />
-                    </section>
-
-                    <!-- 后期：成片显示修图信息与原片入口；有成片指向的原片显示「未修图」与成片入口 -->
-                    <section v-if="postProcess" class="info-group">
-                        <h3 class="group-title">
-                            后期
-                            <span v-if="postProcess.basis" class="basis-hint"
-                                v-tooltip.bottom.dark="postProcess.basis">ⓘ</span>
-                        </h3>
-                        <div v-if="postProcess.software" class="info-row">
-                            <span class="info-label">软件</span>
-                            <span class="info-value">{{ postProcess.software }}</span>
-                        </div>
-                        <div v-if="postProcess.exportTime" class="info-row">
-                            <span class="info-label">导出时间</span>
-                            <span class="info-value info-value-stack">
-                                {{ postProcess.exportTime }}
-                                <small v-if="postProcess.exportDelay">{{ postProcess.exportDelay }}</small>
-                            </span>
-                        </div>
-                        <button v-for="c in postProcess.cards" :key="c.id" class="link-card" @click="select(c.id)">
-                            <img class="link-card-thumb" :src="c.thumbnailUrl" alt="" />
-                            <span class="link-card-text">
-                                <span class="link-card-title">{{ c.title }}</span>
-                                <small>{{ c.sub }}</small>
-                            </span>
-                            <svg class="link-card-arrow" viewBox="0 0 16 16" width="14" height="14" fill="none"
-                                stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M6 3l5 5-5 5" />
-                            </svg>
-                        </button>
-                    </section>
+                            <button v-for="c in postProcess.cards" :key="c.id" class="link-card" @click="select(c.id)">
+                                <img class="link-card-thumb" :src="c.thumbnailUrl" alt="" />
+                                <span class="link-card-text">
+                                    <span class="link-card-title">{{ c.title }}</span>
+                                    <small>{{ c.sub }}</small>
+                                </span>
+                                <svg class="link-card-arrow" viewBox="0 0 16 16" width="14" height="14" fill="none"
+                                    stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M6 3l5 5-5 5" />
+                                </svg>
+                            </button>
+                        </section>
+                    </div>
                 </aside>
             </div>
         </Transition>
@@ -621,45 +623,6 @@ function onSeqStripWheel(e: WheelEvent) {
     wheelToHorizontal(seqStripRef.value, e)
 }
 
-// ---- 信息栏开关：主视图 FLIP ----
-// 宽屏下信息栏与主视图并排。若直接过渡主视图宽度，每一帧都要重新布局，画框随容器查询逐帧变大小，
-// 几千万像素的原图也要逐帧按新尺寸重新栅格化，开关时明显卡顿。
-// 现在主视图的宽度一次切到位，再用 transform 把画框和贴右边的控件从原位置平滑移到新位置（FLIP），
-// 动画只在合成层上进行；信息栏本身用 translateX 滑入 / 滑出，两者时长与缓动一致
-const mainViewRef = ref<HTMLElement | null>(null)
-const SIDEBAR_MS = 250 // 与样式里的 --v-sidebar-dur 一致
-const FLIP_TARGETS = '.frame, .top-actions, .nav-next, .status, .shortcuts-panel'
-let flipAnims: Animation[] = []
-
-watch(infoOpen, async () => {
-    const root = mainViewRef.value
-    if (!root || isLow.value || narrowQuery.matches) return
-    // 开关途中再按时，起点取当前动画所在的位置（getBoundingClientRect 含进行中的 transform）
-    const first = new Map<HTMLElement, DOMRect>()
-    root.querySelectorAll<HTMLElement>(FLIP_TARGETS).forEach((el) => first.set(el, el.getBoundingClientRect()))
-    flipAnims.forEach((a) => a.cancel())
-    flipAnims = []
-    await nextTick()
-    for (const [el, from] of first) {
-        if (!el.isConnected) continue
-        const to = el.getBoundingClientRect()
-        if (!to.width || !to.height) continue
-        const dx = from.left + from.width / 2 - (to.left + to.width / 2)
-        const dy = from.top + from.height / 2 - (to.top + to.height / 2)
-        const sx = from.width / to.width
-        const sy = from.height / to.height
-        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.002 && Math.abs(sy - 1) < 0.002) continue
-        // 元素自身已有的 transform（如居中用的 translateX(-50%)）叠在后面保留
-        const base = getComputedStyle(el).transform
-        const own = base === 'none' ? '' : ` ${base}`
-        flipAnims.push(el.animate(
-            [{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})${own}` }, { transform: base }],
-            { duration: SIDEBAR_MS, easing: 'ease-out' },
-        ))
-    }
-})
-onUnmounted(() => flipAnims.forEach((a) => a.cancel()))
-
 // ---- 打开时锁定页面滚动 ----
 watch(() => photo.value !== null, (open) => {
     document.documentElement.style.overflow = open ? 'hidden' : ''
@@ -1014,8 +977,14 @@ const postProcess = computed(() => {
 .viewer {
     /* 查看器挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
     font-family: var(--font-kaiti);
-    --v-sidebar-w: 320px;
     --v-sidebar-dur: 0.25s;
+    /* 顶栏：按钮距顶部的距离与按钮高度，信息卡片和点击热区按它们让出顶栏这一行 */
+    --v-top-gap: 14px;
+    --v-btn-size: 36px;
+    --v-top-h: calc(var(--v-top-gap) + var(--v-btn-size));
+    /* 信息卡片：宽度随窗口自适应（窄窗口不盖住图片的大半），与窗口边、顶栏、胶片条之间留同一个间距 */
+    --v-card-w: clamp(248px, 36vw, 320px);
+    --v-card-gap: 12px;
     --v-film-h: 84px;
     /* 组内胶片条高度（含上下留白）；该位置始终预留，翻页按钮按预留的高度居中 */
     --v-seq-h: 62px;
@@ -1081,10 +1050,6 @@ const postProcess = computed(() => {
     flex-direction: column;
 }
 
-/* 宽屏信息栏打开时主视图让出它的宽度。这里不加过渡：宽度一次到位，画框与右侧控件的移动由 FLIP 动画完成 */
-.viewer.info-open .main-view {
-    margin-right: var(--v-sidebar-w);
-}
 
 .stage {
     position: relative;
@@ -1165,7 +1130,7 @@ const postProcess = computed(() => {
    本身透明，悬停时显示手形指针，并点亮同侧的翻页按钮作为提示 */
 .nav-zone {
     position: absolute;
-    top: 64px;
+    top: calc(var(--v-top-h) + 14px);
     bottom: var(--v-seq-h);
     width: max(48px, (100% - var(--frame-w, 100%)) / 2);
     padding: 0;
@@ -1181,6 +1146,11 @@ const postProcess = computed(() => {
 
 .nav-zone-next {
     right: 0;
+}
+
+/* 信息卡片展开时盖住了右侧：右热区挪到卡片左边，点卡片本身不会翻页 */
+.viewer.info-open .nav-zone-next {
+    right: calc(var(--v-card-w) + var(--v-card-gap));
 }
 
 .nav-zone:focus {
@@ -1268,7 +1238,12 @@ const postProcess = computed(() => {
     transform: translateY(-50%);
     width: 44px;
     height: 44px;
-    transition: background 0.2s ease, translate 0.2s ease;
+    transition: background 0.2s ease, translate 0.2s ease, transform var(--v-sidebar-dur) ease-out;
+}
+
+/* 信息卡片展开时「下一张」随之平移到卡片左边（只动 transform，与卡片同步滑动） */
+.viewer.info-open .nav-next {
+    transform: translate(calc(-1 * (var(--v-card-w) + var(--v-card-gap))), -50%);
 }
 
 /* 悬停在点击热区上：按钮点亮，并朝翻页方向轻推一点 */
@@ -1290,7 +1265,9 @@ const postProcess = computed(() => {
 
 .top-actions {
     position: absolute;
-    top: 14px;
+    /* 高于信息卡片：相册弹层从顶栏向下展开时盖在卡片上面 */
+    z-index: 3;
+    top: var(--v-top-gap);
     right: 16px;
     display: flex;
     align-items: center;
@@ -1318,8 +1295,8 @@ const postProcess = computed(() => {
 }
 
 .icon-btn {
-    width: 36px;
-    height: 36px;
+    width: var(--v-btn-size);
+    height: var(--v-btn-size);
 }
 
 /* 成片旗标：已标记时填充旗面 */
@@ -1334,7 +1311,7 @@ const postProcess = computed(() => {
 
 /* 相册按钮：与图标按钮同高的小胶囊，低调文字 */
 .pill-btn {
-    height: 36px;
+    height: var(--v-btn-size);
     padding: 0 14px;
     border: none;
     border-radius: 999px;
@@ -1566,39 +1543,56 @@ const postProcess = computed(() => {
     object-fit: cover;
 }
 
-/* ---- 右侧信息栏 ---- */
-/* 叠在右侧（不参与 flex 布局），开关只动 transform / opacity，不逐帧改布局。
-   宽屏下主视图用 margin-right 让出它的宽度（见 .viewer.info-open .main-view）；窄屏下盖在图片上 */
+/* ---- 照片信息卡片 ---- */
+/* 浮在主视图右侧（不参与布局，展开收起时图片不重排），上方让出顶栏一行，下方让出组内胶片条槽位与胶片条。
+   高度随内容，内容多时到上限后在 .sidebar-scroll 里滚动。
+   暖炭黑底、细描边、圆角与柔和阴影；不用 backdrop-filter（它会在滑动时逐帧重算背后的模糊），
+   底色本身足够不透明，盖在照片上文字也清楚。查看器在日间 / 夜间都是深色，卡片两种主题相同 */
 .sidebar {
     position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
+    top: calc(var(--v-top-h) + var(--v-card-gap));
+    right: var(--v-card-gap);
     z-index: 2;
-    /* 全局 box-sizing: border-box，这就是整栏的外宽（含内边距与左边框） */
-    width: var(--v-sidebar-w);
-    overflow-y: auto;
-    padding: 18px 20px 24px;
-    background: var(--v-panel);
-    border-left: 1px solid var(--v-border);
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+    display: flex;
+    flex-direction: column;
+    width: var(--v-card-w);
+    max-height: calc(100% - var(--v-top-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
+    overflow: hidden;
+    border: 1px solid rgba(255, 244, 228, 0.09);
+    border-radius: 14px;
+    background: rgba(27, 25, 22, 0.94);
+    box-shadow: 0 1px 0 rgba(255, 244, 228, 0.05) inset, 0 16px 40px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
     /* 关闭后等滑出结束再 visibility: hidden，收起后不留看不见却挡点击的残影 */
     transition:
-        transform var(--v-sidebar-dur) ease-out,
+        transform var(--v-sidebar-dur) cubic-bezier(0.2, 0.8, 0.2, 1),
         opacity var(--v-sidebar-dur) ease-out,
         visibility 0s linear 0s;
 }
 
 .sidebar.closed {
-    /* 平移自身宽度的 100%：刚好整栏移出右边缘 */
-    transform: translateX(100%);
+    /* 平移自身宽度再加右侧间距：整张卡片移出窗口右边缘 */
+    transform: translateX(calc(100% + var(--v-card-gap)));
     opacity: 0;
     visibility: hidden;
     transition:
-        transform var(--v-sidebar-dur) ease-out,
-        opacity var(--v-sidebar-dur) ease-out,
+        transform var(--v-sidebar-dur) ease-in,
+        opacity var(--v-sidebar-dur) ease-in,
         visibility 0s linear var(--v-sidebar-dur);
+}
+
+/* 内部滚动区：细滚动条贴在卡片内侧，不碰圆角；滚到头不带动下面的页面 */
+.sidebar-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px 18px 20px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 244, 228, 0.16) transparent;
+}
+
+.sidebar-scroll:hover {
+    scrollbar-color: rgba(255, 244, 228, 0.3) transparent;
 }
 
 /* 标题（文件名）与画廊卡片上的文件名同用霞鹜文楷，点开照片前后保持一致 */
@@ -1759,24 +1753,6 @@ const postProcess = computed(() => {
         padding: 56px 12px calc(12px + var(--v-seq-h));
     }
 
-    /* 窄屏信息栏盖在图片上，主视图不让位 */
-    .viewer.info-open .main-view {
-        margin-right: 0;
-    }
-
-    .sidebar {
-        width: min(var(--v-sidebar-w), 86vw);
-        /* 顶部留出右上按钮组的高度，按钮组叠在信息栏上方 */
-        padding-top: 64px;
-        /* 盖在图片上，背后模糊让文字可读；宽屏下背后只是已模糊过的背景，不再叠一层模糊 */
-        backdrop-filter: blur(20px);
-    }
-
-    /* 右上按钮组（含关闭、信息）层级高于信息栏，信息栏打开时仍可点 */
-    .top-actions {
-        z-index: 3;
-    }
-
     .nav-btn {
         width: 38px;
         height: 38px;
@@ -1810,7 +1786,8 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .bg-fade-enter-active),
 :global(html[data-motion='low'] .viewer .bg-fade-leave-active),
 :global(html[data-motion='low'] .viewer .seq-strip),
-:global(html[data-motion='low'] .viewer .sidebar) {
+:global(html[data-motion='low'] .viewer .sidebar),
+:global(html[data-motion='low'] .viewer .nav-btn) {
     transition: none;
 }
 </style>
