@@ -1,6 +1,6 @@
 <template>
   <div class="page">
-    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="记忆星图" />
+    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="记忆星图" cosmos />
     <main class="main">
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
       <div ref="mapEl" class="map" @mousemove="onMove" @mouseleave="clearGroup" @click="onClick">

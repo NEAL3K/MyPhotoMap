@@ -1,10 +1,24 @@
 <template>
-  <nav class="ruler-nav" :class="{ 'no-anim': !ready, 'is-day': day }" aria-label="主导航">
+  <nav
+    class="ruler-nav"
+    :class="{ 'no-anim': !ready, 'is-day': day && !dual, 'is-dual': dual }"
+    aria-label="主导航"
+  >
+    <!-- 交互与无障碍层：承载全部点击、悬停、键盘焦点与读屏；
+         单层模式下直接承担渲染，双层模式下仅负责交互（文字与刻度由下方两层精确互补裁剪渲染，避免半透明透底与跳变） -->
     <div class="scale">
       <span class="sign l" aria-hidden="true">−</span>
       <span class="sign r" aria-hidden="true">+</span>
       <div class="labels">
-        <RouterLink v-for="(it, i) in items" :key="it.to" :to="it.to" class="label" :class="{ active: i === activeIndex }">
+        <RouterLink
+          v-for="(it, i) in items"
+          :key="it.to"
+          :to="it.to"
+          class="label"
+          :class="{ active: i === activeIndex }"
+          @mouseenter="hoveredIndex = i"
+          @mouseleave="hoveredIndex = null"
+        >
           {{ it.label }}
         </RouterLink>
       </div>
@@ -17,6 +31,59 @@
     <div class="right">
       <slot name="tools" />
     </div>
+    <!-- 双层模式（足迹页日间）：
+         1) cosmos-layer：宇宙区域浅色标尺，用 evenodd 补集挖空地球区域，零透底
+         2) day-layer：地球区域日间深墨色标尺（配极轻浅色晕边），按 dayClipPath 局部显示 -->
+    <template v-if="dual">
+      <div
+        class="cosmos-layer"
+        :class="{ 'is-hidden': dayClipPath === 'none' }"
+        :style="{ clipPath: cosmosClipPath }"
+        aria-hidden="true"
+        inert
+      >
+        <div class="scale">
+          <span class="sign l">−</span>
+          <span class="sign r">+</span>
+          <div class="labels">
+            <span
+              v-for="(it, i) in items"
+              :key="it.to"
+              class="label"
+              :class="{ active: i === activeIndex, hovered: i === hoveredIndex }"
+            >{{ it.label }}</span>
+          </div>
+          <div class="ticks">
+            <span v-for="t in ticks" :key="t.k" :style="{ left: t.left, height: t.h }"></span>
+          </div>
+          <span class="ptr" :style="{ left: ptrLeft }"></span>
+        </div>
+      </div>
+      <div
+        class="day-layer"
+        :class="{ 'is-hidden': dayClipPath === 'inset(100%)' }"
+        :style="{ clipPath: dayClipPath === 'none' ? undefined : dayClipPath }"
+        aria-hidden="true"
+        inert
+      >
+        <div class="scale">
+          <span class="sign l">−</span>
+          <span class="sign r">+</span>
+          <div class="labels">
+            <span
+              v-for="(it, i) in items"
+              :key="it.to"
+              class="label"
+              :class="{ active: i === activeIndex, hovered: i === hoveredIndex }"
+            >{{ it.label }}</span>
+          </div>
+          <div class="ticks">
+            <span v-for="t in ticks" :key="t.k" :style="{ left: t.left, height: t.h }"></span>
+          </div>
+          <span class="ptr" :style="{ left: ptrLeft }"></span>
+        </div>
+      </div>
+    </template>
   </nav>
 </template>
 
@@ -25,7 +92,25 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 // day：日间模式改用深色墨与深琥珀
-defineProps<{ day?: boolean }>()
+// dayClipPath：日间模式下顶栏背后一部分是宇宙、一部分是地球时传入（足迹页）。
+//   此时由 cosmos-layer（宇宙浅色）与 day-layer（地球深色）按互补裁剪贴合地球边缘渲染。
+//   'none' 表示整条都在地球上，'inset(100%)' 表示整条都在宇宙里
+const props = defineProps<{ day?: boolean; dayClipPath?: string | null }>()
+const dual = computed(() => !!props.day && props.dayClipPath != null)
+const hoveredIndex = ref<number | null>(null)
+
+// 将 polygon(x1px y1px, ...) 转为补集 path(evenodd, "M0 0 H9999 V9999 H0 Z M x1 y1 L ... Z")，
+// 让宇宙层在地球区域完全挖空，避免浅色文字/刻度从半透明深色层下透底，且进入全地球态无颜色跳变。
+const cosmosClipPath = computed<string | undefined>(() => {
+  const clip = props.dayClipPath
+  if (!clip || clip === 'inset(100%)' || clip === 'none') return undefined
+  if (!clip.startsWith('polygon(') || !clip.endsWith(')')) return undefined
+  const body = clip.slice(8, -1).replace(/px/g, '')
+  const pts = body.split(',').map(s => s.trim()).filter(Boolean)
+  if (pts.length < 3) return undefined
+  const sub = `M${pts[0]} L${pts.slice(1).join(' L')} Z`
+  return `path(evenodd, "M0 0 H9999 V9999 H0 Z ${sub}")`
+})
 
 const items = [
   { to: '/gallery', label: '画廊' },
@@ -102,11 +187,16 @@ let lastIndex: number | null = null
   pointer-events: auto;
 }
 
-.ruler-nav.is-day {
+.ruler-nav.is-day,
+.ruler-nav.is-dual .right,
+.day-layer {
   --rn-ink: #2a2113;
-  --rn-muted: rgba(42, 33, 19, 0.5);
+  --rn-muted: rgba(42, 33, 19, 0.56);
   --rn-line: rgba(42, 33, 19, 0.28);
   --rn-accent: #a8741f;
+  /* 胶片条变量引用的是声明处的 --rn-*，这里重新声明一次才会跟着换成日间值 */
+  --film-text-active: var(--rn-ink);
+  --film-accent: var(--rn-accent);
   --film-active-fill: rgba(168, 116, 31, 0.14);
   --film-frame: rgba(255, 255, 255, 0.6);
 }
@@ -131,15 +221,26 @@ let lastIndex: number | null = null
 
 .label {
   justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
   font-family: var(--font-kaiti);
   font-size: clamp(18px, 2.6vw, 22px); /* 页面名字号：最小值、随窗口变化的值、最大值；宽屏下取最大值 */
+  line-height: 1.2;
   letter-spacing: 0.18em; /* 字间距；改动时下一行 padding 同步改成同一个值 */
-  padding: 0 0 0 0.18em; /* 补回末尾字距，视觉居中 */
+  padding: 0 8px 0 calc(8px + 0.18em); /* 扩大可点区并补回末尾字距，视觉居中 */
+  border-radius: 4px;
   text-decoration: none;
   color: var(--rn-muted);
   transition: color 0.3s ease;
 }
+.label:hover,
+.label.hovered,
 .label.active { color: var(--rn-ink); }
+.label:focus-visible {
+  outline: 2px solid var(--rn-accent);
+  outline-offset: 2px;
+}
 
 .ticks {
   position: absolute;
@@ -182,6 +283,49 @@ let lastIndex: number | null = null
 
 .no-anim .ptr { transition: none; }
 
+/* —— 双层模式（足迹页日间）—— */
+.cosmos-layer,
+.day-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.cosmos-layer *,
+.day-layer * {
+  pointer-events: none;
+}
+.cosmos-layer.is-hidden,
+.day-layer.is-hidden {
+  visibility: hidden;
+}
+/* 深蓝海面上也要清楚：深色字加一圈极轻的浅色晕边 */
+.day-layer .label,
+.day-layer .sign {
+  text-shadow: 0 0 3px rgba(255, 255, 255, 0.55), 0 0 1px rgba(255, 255, 255, 0.7);
+}
+.day-layer .ticks {
+  box-shadow: 0 -1px 2px -1px rgba(255, 255, 255, 0.6);
+}
+.day-layer .ticks span {
+  box-shadow: 0 0 2px rgba(255, 255, 255, 0.6);
+}
+.day-layer .ptr {
+  filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.7));
+}
+/* 双层模式下，顶层交互 .scale 只保留点击热区与键盘焦点框，视觉完全交给互补裁剪的 cosmos-layer + day-layer */
+.ruler-nav.is-dual > .scale {
+  z-index: 2;
+}
+.ruler-nav.is-dual > .scale .label {
+  color: transparent;
+  transition: none;
+}
+.ruler-nav.is-dual > .scale .sign,
+.ruler-nav.is-dual > .scale .ticks,
+.ruler-nav.is-dual > .scale .ptr {
+  visibility: hidden;
+}
+
 .right {
   position: absolute;
   top: 0;
@@ -191,6 +335,7 @@ let lastIndex: number | null = null
   align-items: center;
   gap: 10px;
   padding: 0 12px;
+  z-index: 3;
 }
 
 :global(html[data-motion='low'] .ruler-nav .ptr) {

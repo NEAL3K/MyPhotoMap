@@ -56,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { PhotoMarker } from '../utils/clustering'
 import PhotoHoverPreview from './PhotoHoverPreview.vue'
 
@@ -76,6 +76,8 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const imageError = ref(false)
+// 足迹页会复用气泡换上别的照片，换图后重新尝试加载
+watch(() => (props.isCluster ? props.clusteredPhotos?.[0]?.thumbnailUrl : props.marker?.thumbnailUrl), () => { imageError.value = false })
 
 // 预览图片 - 使用聚类中的第一张图片或单个marker的图片
 const previewImage = computed(() => {
