@@ -1,6 +1,6 @@
 <template>
   <AlbumPageShell scroll>
-    <main class="wall">
+    <main ref="wallEl" class="wall">
       <header class="head">
         <h1>相册</h1>
         <p v-if="loaded">{{ summary }}</p>
@@ -30,8 +30,8 @@
           <section v-for="g in yearGroups" :key="g.key" class="sec">
             <div class="label">{{ g.label }}</div>
             <div class="row">
-              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card">
-                <AlbumStack :urls="thumbs(a.previewPhotoIds)" />
+              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card" v-bind="enterAttrs(`a${a.id}`)">
+                <AlbumStack :urls="thumbs(a.previewPhotoIds)" :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
                   <p class="meta">{{ formatRange(a.dateFrom, a.dateTo) }}</p>
@@ -45,8 +45,8 @@
           <section v-if="emptyAlbums.length" class="sec">
             <div class="label minor">未有照片</div>
             <div class="row">
-              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card">
-                <AlbumStack :urls="[]" empty />
+              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card" v-bind="enterAttrs(`a${a.id}`)">
+                <AlbumStack :urls="[]" empty :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
                   <p class="meta count">0 张</p>
@@ -59,8 +59,8 @@
           <section v-if="loose && loose.photoCount > 0" class="sec">
             <div class="label minor">散页</div>
             <div class="row">
-              <RouterLink to="/albums/loose" class="card">
-                <AlbumStack :urls="thumbs(loose.previewPhotoIds)" />
+              <RouterLink to="/albums/loose" class="card" v-bind="enterAttrs('loose')">
+                <AlbumStack :urls="thumbs(loose.previewPhotoIds)" :enter="enterOf('loose')" />
                 <div class="txt">
                   <h2 class="name">散页</h2>
                   <p class="meta count">不属于任何相册的成片 · {{ loose.photoCount }} 张</p>
@@ -80,8 +80,11 @@
 /**
  * 相册墙：导航里「相册」的入口。相册按最后一张照片所在的年份分段（新的年份在前，段内新的相册在前），
  * 每本相册画成叠在一起的三张相纸；没有照片的相册放在「未有照片」，不属于任何相册的成片放在最后的「散页」。
+ *
+ * 入场：每次进入相册墙（含刷新、从别的页面或相册内页回来）都播一次：首屏可见的卡片错峰“轻落”成完整版，
+ * 首屏以下的卡片滚入视口时各播一次简短版。页面停留期间数据刷新不会重播。低动效下完全跳过。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumStack from '../components/album/AlbumStack.vue'
@@ -106,7 +109,13 @@ async function load() {
     albums.value = a
     loose.value = l
     error.value = ''
+    const firstShow = !loaded.value
+    if (firstShow) planEntrance() // 要在卡片渲染之前登记，首帧就藏好，不会先闪一下再入场
     loaded.value = true
+    if (firstShow && observer) {
+      await nextTick()
+      observeCards()
+    }
   } catch (e: any) {
     if (mine !== seq) return
     error.value = e?.message || String(e)
@@ -120,6 +129,54 @@ onMounted(() => {
 
 // 相册在别处（命令行、其他窗口）被改动后自动刷新
 useAppEvents(() => load())
+
+// ---- 入场 ----
+// 每张卡片的入场状态：wait 先藏着，full 首屏完整版，short 滚入视口的简短版。没登记的卡片（之后新增的）直接静止呈现
+type Enter = 'wait' | 'full' | 'short'
+const wallEl = ref<HTMLElement | null>(null)
+const entering = reactive<Record<string, { state: Enter; delay: number }>>({})
+let observer: IntersectionObserver | null = null
+let firstBatch = true
+
+const enterOf = (key: string) => entering[key]?.state
+const enterAttrs = (key: string) => {
+  const e = entering[key]
+  return e ? { 'data-ekey': key, class: `enter-${e.state}`, style: { '--enter-delay': `${e.delay}ms` } } : {}
+}
+
+// 把当前所有卡片登记为“等待”（先藏着），并开始观察哪些在首屏。低动效下不登记，直接静止呈现
+function planEntrance() {
+  if (document.documentElement.dataset.motion === 'low' || typeof IntersectionObserver === 'undefined') return
+  const keys = [
+    ...yearGroups.value.flatMap((g) => g.albums.map((a) => `a${a.id}`)),
+    ...emptyAlbums.value.map((a) => `a${a.id}`),
+    ...(loose.value && loose.value.photoCount > 0 ? ['loose'] : []),
+  ]
+  for (const k of keys) entering[k] = { state: 'wait', delay: 0 }
+  observer = new IntersectionObserver(onIntersect, { rootMargin: '0px 0px -40px 0px' })
+}
+
+function observeCards() {
+  wallEl.value?.querySelectorAll<HTMLElement>('[data-ekey]').forEach((el) => observer?.observe(el))
+}
+
+// 进入视口的卡片：第一批（首屏）播完整版，之后滚入的播简短版；各只播一次
+function onIntersect(entries: IntersectionObserverEntry[]) {
+  const hits = entries
+    .filter((e) => e.isIntersecting)
+    .sort((a, b) => (a.target.compareDocumentPosition(b.target) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+  const full = firstBatch
+  firstBatch = false
+  hits.forEach((e, i) => {
+    const slot = entering[(e.target as HTMLElement).dataset.ekey ?? '']
+    observer?.unobserve(e.target)
+    if (!slot) return
+    slot.state = full ? 'full' : 'short'
+    slot.delay = full ? Math.min(i * 50, 360) : Math.min(i * 40, 160) // 首屏错峰 50ms、滚入 40ms，总延迟封顶，相册多时后面的不用久等
+  })
+}
+
+onBeforeUnmount(() => observer?.disconnect())
 
 // 缩略图：从照片库里按 id 取；库还没读到时先留空相纸
 const thumbById = computed(() => {
@@ -349,18 +406,18 @@ html[data-motion='low'] .suggest {
   outline: none;
 }
 
-/* 悬停 / 键盘聚焦：下面两张相纸散开，封面微微抬起 */
+/* 悬停 / 键盘聚焦：下面两张相纸微微张开，封面轻轻抬起（克制的幅度） */
 .card:hover :deep(.depth-2),
 .card:focus-visible :deep(.depth-2) {
-  transform: rotate(-9deg) translate(-26px, 6px);
+  transform: rotate(-6.5deg) translate(-16px, 5px);
 }
 .card:hover :deep(.depth-1),
 .card:focus-visible :deep(.depth-1) {
-  transform: rotate(8deg) translate(28px, -6px);
+  transform: rotate(5.5deg) translate(18px, -4px);
 }
 .card:hover :deep(.depth-0),
 .card:focus-visible :deep(.depth-0) {
-  transform: translateY(-6px);
+  transform: translateY(-3px);
 }
 
 .card:focus-visible .txt {
@@ -371,6 +428,35 @@ html[data-motion='low'] .suggest {
 
 .txt {
   padding: 6px 2px 0;
+}
+
+/* ---- 入场：标题和日期跟着整叠落位柔和淡入、微微上移（相纸的部分见 AlbumStack） ----
+   只写起点，播完回到静止样式；等待时先藏着 */
+.card.enter-wait .txt {
+  opacity: 0;
+}
+
+/* 与 AlbumStack 的整叠落位同一时刻结束（延迟 + 时长 = 整段入场时长） */
+.card.enter-full .txt {
+  animation: txt-in 330ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: calc(var(--enter-delay, 0ms) + 150ms);
+}
+
+.card.enter-short .txt {
+  animation: txt-in 260ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: calc(var(--enter-delay, 0ms) + 80ms);
+}
+
+@keyframes txt-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+html[data-motion='low'] .card .txt {
+  animation: none;
+  opacity: 1;
 }
 
 .name {
