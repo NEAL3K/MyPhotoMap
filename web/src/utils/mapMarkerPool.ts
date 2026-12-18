@@ -40,6 +40,7 @@ interface Slot {
 export function createMarkerPool(onClick: (item: MarkerItem) => void) {
   const active = new Map<string, Slot>()
   const free: Slot[] = []
+  let occludedOpacity = 1 // 新建的槽位沿用当前值
 
   const newSlot = (): Slot => {
     const el = document.createElement('div')
@@ -47,9 +48,10 @@ export function createMarkerPool(onClick: (item: MarkerItem) => void) {
     const props = reactive<ClusterProps>({ isCluster: false, count: 1, zoom: 1 })
     const app = createApp({ render: () => h(MapCluster, props) })
     app.mount(el)
-    // occludedOpacity: 1 关闭 Mapbox 的「被地形遮挡就淡成 0.2」：Standard 样式默认开着地形（低缩放时起伏为 0），
-    // 标记落在画面中心（相机正下方）时，「到相机距离 < 到标记距离 × 0.9」会因舍入误差被误判为遮挡
-    const marker = new mapboxgl.Marker({ element: el, anchor: 'center', occludedOpacity: 1 })
+    // 默认 occludedOpacity: 1 关闭 Mapbox 的「被地形遮挡就淡成 0.2」：Standard 样式默认开着地形（低缩放时起伏为 0），
+    // 标记落在画面中心（相机正下方）时，「到相机距离 < 到标记距离 × 0.9」会因舍入误差被误判为遮挡。
+    // 3D 地形开启且近地倾斜浏览时才由 setOccludedOpacity 调低，让山体背面的气泡变虚
+    const marker = new mapboxgl.Marker({ element: el, anchor: 'center', occludedOpacity })
     const slot: Slot = { el, marker, app, props, item: null, onMap: false }
     el.addEventListener('click', () => { if (slot.item) onClick(slot.item) })
     return slot
@@ -97,6 +99,14 @@ export function createMarkerPool(onClick: (item: MarkerItem) => void) {
     }
   }
 
+  // 切换「被地形挡住时的透明度」：只在值变化时才逐个更新现有气泡，调用方可以放心在每次视角变化时调用
+  const setOccludedOpacity = (value: number) => {
+    if (value === occludedOpacity) return
+    occludedOpacity = value
+    for (const slot of active.values()) slot.marker.setOccludedOpacity(value)
+    for (const slot of free) slot.marker.setOccludedOpacity(value)
+  }
+
   // 换地图实例（语言切换重建）时先全部摘下，下次 update 会挂到新地图上
   const detachAll = () => {
     for (const slot of active.values()) release(slot)
@@ -111,5 +121,5 @@ export function createMarkerPool(onClick: (item: MarkerItem) => void) {
     free.length = 0
   }
 
-  return { update, detachAll, destroy }
+  return { update, setOccludedOpacity, detachAll, destroy }
 }

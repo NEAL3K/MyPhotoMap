@@ -1,7 +1,7 @@
 <template>
   <RulerNav v-if="navStyle === 'ruler'" :day="navDay" :day-clip-path="navDay ? dayClipPath : null">
     <template #tools>
-      <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
+      <button v-if="showLang" class="btn lang-btn lang-btn--film" :class="{ 'lang-btn--legible': !navDay }" @click="toggleLang">
         <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
         <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
@@ -373,6 +373,18 @@ const toggleLang = () => {
 .lang-inactive {
   opacity: 0.3;
   transition: opacity 0.3s ease;
+}
+
+/* 暗色曝光标尺上的语言按钮（与标尺的 legible 加强样式配套）：未选中的语言提实，文字配极轻的暗色晕边。
+   日间双层标尺里它始终是日间的浅底深字，不套这一组 */
+.lang-btn--legible {
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.65), 0 0 1px rgba(0, 0, 0, 0.85);
+}
+.lang-btn--legible .lang-inactive {
+  opacity: 0.62;
+}
+.lang-btn--legible .lang-separator {
+  opacity: 0.7;
 }
 
 /* 日间模式样式 */
