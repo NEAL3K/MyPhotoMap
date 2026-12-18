@@ -24,7 +24,7 @@
   <div v-if="columns.length" class="tuner" :class="{ open: panelOpen }">
     <div v-if="panelOpen" id="backdrop-tuner-panel" class="tuner-panel" role="region" aria-label="背景走马灯参数配置">
       <div class="tuner-head">
-        <span class="tuner-title">背景走马灯</span>
+        <span class="tuner-title">背景走马灯 · {{ modeLabel }}</span>
         <button type="button" class="tuner-close" aria-label="收起背景参数面板" title="收起" @click="panelOpen = false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
@@ -75,10 +75,30 @@
 
         <label class="tuner-row">
           <span class="tuner-label">不透明度</span>
-          <input :value="effectiveOpacity" class="tuner-range" type="range"
-            :min="BOUNDS.opacity.min" :max="BOUNDS.opacity.max" :step="BOUNDS.opacity.step"
-            aria-label="不透明度" @input="onOpacityInput" />
-          <span class="tuner-val">{{ effectiveOpacity.toFixed(2) }}</span>
+          <input v-model.number="tuning.opacity" class="tuner-range" type="range"
+            :min="BOUNDS.opacity.min" :max="BOUNDS.opacity.max" :step="BOUNDS.opacity.step" aria-label="不透明度" />
+          <span class="tuner-val">{{ tuning.opacity.toFixed(2) }}</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">亮度</span>
+          <input v-model.number="tuning.brightness" class="tuner-range" type="range"
+            :min="BOUNDS.brightness.min" :max="BOUNDS.brightness.max" :step="BOUNDS.brightness.step" aria-label="亮度" />
+          <span class="tuner-val">{{ tuning.brightness.toFixed(2) }}x</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">中间浓度</span>
+          <input v-model.number="tuning.midDensity" class="tuner-range" type="range"
+            :min="BOUNDS.midDensity.min" :max="BOUNDS.midDensity.max" :step="BOUNDS.midDensity.step" aria-label="中间浓度" />
+          <span class="tuner-val">{{ tuning.midDensity.toFixed(2) }}</span>
+        </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">顶部渐隐高度</span>
+          <input v-model.number="tuning.topFade" class="tuner-range" type="range"
+            :min="BOUNDS.topFade.min" :max="BOUNDS.topFade.max" :step="BOUNDS.topFade.step" aria-label="顶部渐隐高度" />
+          <span class="tuner-val">{{ tuning.topFade }}%</span>
         </label>
       </div>
 
@@ -125,12 +145,11 @@ import { useColorMode } from '../../composables/colorMode'
 import { fetchAlbums, fetchLoose, fetchMemberIds } from '../../utils/albumsApi'
 import { inPortfolio } from '../../utils/portfolio'
 
-const TUNING_KEY = 'album-backdrop-tuning'
+const TUNING_KEY = 'album-backdrop-tuning-v2'
+const LEGACY_TUNING_KEY = 'album-backdrop-tuning' // 旧版不分日夜的单套参数，读到后迁移并删除
 const PER_COL = 8 // 每列不重复的张数
 const TILE_GAP = 10
 const MAX_ALBUMS = 30 // 相册很多时只读前这么多本的成员
-const DEFAULT_OPACITY_DARK = 0.14
-const DEFAULT_OPACITY_LIGHT = 0.12
 
 // 滑块范围与持久化校验共用同一份常量，保证边界一致
 const BOUNDS = {
@@ -141,6 +160,9 @@ const BOUNDS = {
   heightScale: { min: 0.3, max: 3.5, step: 0.05 },
   blur: { min: 0, max: 30, step: 0.5 },
   opacity: { min: 0, max: 1, step: 0.02 },
+  brightness: { min: 0.4, max: 1.8, step: 0.05 },
+  midDensity: { min: 0, max: 1, step: 0.02 },
+  topFade: { min: 0, max: 60, step: 1 },
 } as const
 
 interface Tuning {
@@ -150,92 +172,132 @@ interface Tuning {
   colWidth: number
   heightScale: number
   blur: number
-  opacity: number | null // null 表示跟随日间/夜间默认值
+  opacity: number
+  brightness: number // 色调里的亮度倍数，1 为原亮度
+  midDensity: number // 横向遮罩正中的透明度，越大中间越清楚
+  topFade: number // 顶部渐隐到完全显示的位置，占视口高度的百分比，0 表示顶部不渐隐
 }
 
-const DEFAULTS: Tuning = {
-  offsetX: 0,
-  areaWidth: 100,
-  cols: 24,
-  colWidth: 92,
-  heightScale: 1,
-  blur: 1,
-  opacity: null,
+type Mode = 'dark' | 'light'
+type TuningSet = Record<Mode, Tuning>
+
+// 日夜各一套完整默认值；默认值先保持改动前的观感
+const DEFAULTS: TuningSet = {
+  dark: {
+    offsetX: 0,
+    areaWidth: 100,
+    cols: 24,
+    colWidth: 92,
+    heightScale: 1,
+    blur: 1,
+    opacity: 0.14,
+    brightness: 0.8,
+    midDensity: 0.22,
+    topFade: 34,
+  },
+  light: {
+    offsetX: 0,
+    areaWidth: 100,
+    cols: 24,
+    colWidth: 92,
+    heightScale: 1,
+    blur: 1,
+    opacity: 0.12,
+    brightness: 1,
+    midDensity: 0.22,
+    topFade: 34,
+  },
 }
+
+const TUNING_FIELDS = Object.keys(DEFAULTS.dark) as (keyof Tuning)[]
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 const numOr = (v: unknown, fallback: number, b: { min: number; max: number }) =>
   typeof v === 'number' && Number.isFinite(v) ? clamp(v, b.min, b.max) : fallback
 
-function loadTuning(): Tuning {
+// 校验一套参数：缺失或非法的字段用该模式的默认值（旧版的 opacity: null 也走这里）
+function parseTuning(raw: unknown, mode: Mode): Tuning {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Tuning, unknown>>
+  const d = DEFAULTS[mode]
+  return {
+    offsetX: numOr(p.offsetX, d.offsetX, BOUNDS.offsetX),
+    areaWidth: numOr(p.areaWidth, d.areaWidth, BOUNDS.areaWidth),
+    cols: Math.round(numOr(p.cols, d.cols, BOUNDS.cols)),
+    colWidth: numOr(p.colWidth, d.colWidth, BOUNDS.colWidth),
+    heightScale: numOr(p.heightScale, d.heightScale, BOUNDS.heightScale),
+    blur: numOr(p.blur, d.blur, BOUNDS.blur),
+    opacity: numOr(p.opacity, d.opacity, BOUNDS.opacity),
+    brightness: numOr(p.brightness, d.brightness, BOUNDS.brightness),
+    midDensity: numOr(p.midDensity, d.midDensity, BOUNDS.midDensity),
+    topFade: numOr(p.topFade, d.topFade, BOUNDS.topFade),
+  }
+}
+
+function isDefaultTuning(t: Tuning, mode: Mode): boolean {
+  return TUNING_FIELDS.every((k) => t[k] === DEFAULTS[mode][k])
+}
+
+function saveTuningSet(set: TuningSet) {
+  try {
+    if (isDefaultTuning(set.dark, 'dark') && isDefaultTuning(set.light, 'light')) {
+      localStorage.removeItem(TUNING_KEY)
+    } else {
+      localStorage.setItem(TUNING_KEY, JSON.stringify(set))
+    }
+  } catch { /* 本地存储不可用时忽略 */ }
+}
+
+function loadTuningSet(): TuningSet {
   try {
     const raw = localStorage.getItem(TUNING_KEY)
-    if (!raw) return { ...DEFAULTS }
-    const p = JSON.parse(raw) as Partial<Tuning>
-    return {
-      offsetX: numOr(p.offsetX, DEFAULTS.offsetX, BOUNDS.offsetX),
-      areaWidth: numOr(p.areaWidth, DEFAULTS.areaWidth, BOUNDS.areaWidth),
-      cols: Math.round(numOr(p.cols, DEFAULTS.cols, BOUNDS.cols)),
-      colWidth: numOr(p.colWidth, DEFAULTS.colWidth, BOUNDS.colWidth),
-      heightScale: numOr(p.heightScale, DEFAULTS.heightScale, BOUNDS.heightScale),
-      blur: numOr(p.blur, DEFAULTS.blur, BOUNDS.blur),
-      opacity: p.opacity == null ? null : numOr(p.opacity, DEFAULT_OPACITY_DARK, BOUNDS.opacity),
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<Record<Mode, unknown>> | null
+      return { dark: parseTuning(p?.dark, 'dark'), light: parseTuning(p?.light, 'light') }
     }
-  } catch {
-    return { ...DEFAULTS }
-  }
+    // 迁移：旧版只有一套参数，升级后日夜两套都沿用原来的值
+    const legacy = localStorage.getItem(LEGACY_TUNING_KEY)
+    if (legacy !== null) {
+      let old: unknown = null
+      try { old = JSON.parse(legacy) } catch { /* 旧值损坏就当没有 */ }
+      const set = { dark: parseTuning(old, 'dark'), light: parseTuning(old, 'light') }
+      saveTuningSet(set)
+      localStorage.removeItem(LEGACY_TUNING_KEY)
+      return set
+    }
+  } catch { /* 读取失败时用默认值 */ }
+  return { dark: { ...DEFAULTS.dark }, light: { ...DEFAULTS.light } }
 }
 
 const store = usePhotosStore()
 const { value: colorMode } = useColorMode()
-const tuning = reactive<Tuning>(loadTuning())
+const tunings = reactive<TuningSet>(loadTuningSet())
+// 面板与背景只作用于当前日夜模式的那一套
+const tuning = computed(() => tunings[colorMode.value])
+const modeLabel = computed(() => (colorMode.value === 'dark' ? '夜间' : '日间'))
 const panelOpen = ref(false)
 const copied = ref(false)
 let copyTimer = 0
 
-function isDefaultTuning(): boolean {
-  return (
-    tuning.offsetX === DEFAULTS.offsetX &&
-    tuning.areaWidth === DEFAULTS.areaWidth &&
-    tuning.cols === DEFAULTS.cols &&
-    tuning.colWidth === DEFAULTS.colWidth &&
-    tuning.heightScale === DEFAULTS.heightScale &&
-    tuning.blur === DEFAULTS.blur &&
-    tuning.opacity === null
-  )
-}
-
-watch(tuning, () => {
-  try {
-    if (isDefaultTuning()) localStorage.removeItem(TUNING_KEY)
-    else localStorage.setItem(TUNING_KEY, JSON.stringify(tuning))
-  } catch { /* 本地存储不可用时忽略 */ }
-}, { deep: true })
-
-const effectiveOpacity = computed(() =>
-  tuning.opacity ?? (colorMode.value === 'dark' ? DEFAULT_OPACITY_DARK : DEFAULT_OPACITY_LIGHT),
-)
-
-function onOpacityInput(e: Event) {
-  const val = Number((e.target as HTMLInputElement).value)
-  if (Number.isFinite(val)) tuning.opacity = clamp(val, BOUNDS.opacity.min, BOUNDS.opacity.max)
-}
+watch(tunings, () => saveTuningSet(tunings), { deep: true })
 
 function resetTuning() {
-  Object.assign(tuning, DEFAULTS)
-  try { localStorage.removeItem(TUNING_KEY) } catch { /* 忽略 */ }
+  Object.assign(tuning.value, DEFAULTS[colorMode.value])
 }
 
 async function copyParams() {
+  const t = tuning.value
   const payload = {
     theme: colorMode.value,
-    offsetX: `${tuning.offsetX}%`,
-    areaWidth: `${tuning.areaWidth}%`,
-    cols: tuning.cols,
-    colWidth: `${tuning.colWidth}px`,
-    heightScale: `${tuning.heightScale.toFixed(2)}x`,
-    blur: `${tuning.blur}px`,
-    opacity: Number(effectiveOpacity.value.toFixed(2)),
+    offsetX: `${t.offsetX}%`,
+    areaWidth: `${t.areaWidth}%`,
+    cols: t.cols,
+    colWidth: `${t.colWidth}px`,
+    heightScale: `${t.heightScale.toFixed(2)}x`,
+    blur: `${t.blur}px`,
+    opacity: Number(t.opacity.toFixed(2)),
+    brightness: Number(t.brightness.toFixed(2)),
+    midDensity: Number(t.midDensity.toFixed(2)),
+    topFade: `${t.topFade}%`,
   }
   const text = JSON.stringify(payload, null, 2)
   let ok = false
@@ -376,7 +438,7 @@ function recomputeCols(colCount: number): boolean {
 }
 
 // 仅在用户主动调整列数时重新按确定性算法分列
-watch(() => tuning.cols, (n) => {
+watch(() => tuning.value.cols, (n) => {
   if (!dataReady) return
   recomputeCols(n)
 })
@@ -410,7 +472,7 @@ onMounted(async () => {
   loadedAlbumSig = albums.map((a) => `${a.id}:${a.photoCount}`).join(',') + `|loose:${looseCount}`
 
   // 先尝试命中同一相册集合且列数一致的缓存，避免不必要的成员接口请求
-  const initKey = cacheKeyFor(loadedAlbumSig, tuning.cols)
+  const initKey = cacheKeyFor(loadedAlbumSig, tuning.value.cols)
   if (cache?.sig === initKey) {
     baseCols.value = cache.baseCols
   }
@@ -422,9 +484,9 @@ onMounted(async () => {
   dataReady = true
 
   // 照片库还没读到时等第一次读完，只算这一次
-  if (!recomputeCols(tuning.cols)) {
+  if (!recomputeCols(tuning.value.cols)) {
     stopWatch = watch(() => store.items.length, () => {
-      if (!alive || recomputeCols(tuning.cols)) {
+      if (!alive || recomputeCols(tuning.value.cols)) {
         stopWatch?.()
         stopWatch = null
       }
@@ -455,8 +517,8 @@ const MAX_REPS = 14
 const MAX_TOTAL_HALF_TILES = 3800
 const columns = computed(() => {
   const minH = Math.max(viewportH.value, 900) + 140 // 含最大负 marginTop(100px) 余量
-  const colW = tuning.colWidth
-  const hScale = tuning.heightScale
+  const colW = tuning.value.colWidth
+  const hScale = tuning.value.heightScale
   const colCount = Math.max(1, baseCols.value.length)
   const capPerCol = Math.max(16, Math.floor(MAX_TOTAL_HALF_TILES / colCount))
   return baseCols.value.map((c, ci) => {
@@ -471,15 +533,19 @@ const columns = computed(() => {
 })
 
 const backdropStyle = computed(() => {
-  const s: Record<string, string> = {
-    '--bd-offset-x': `${tuning.offsetX}vw`,
-    '--bd-area-w': `${tuning.areaWidth}%`,
-    '--bd-col-w': `${tuning.colWidth}px`,
-    '--bd-h-scale': String(tuning.heightScale),
-    '--bd-blur': `${tuning.blur}px`,
+  const t = tuning.value
+  return {
+    '--bd-offset-x': `${t.offsetX}vw`,
+    '--bd-area-w': `${t.areaWidth}%`,
+    '--bd-col-w': `${t.colWidth}px`,
+    '--bd-h-scale': String(t.heightScale),
+    '--bd-blur': `${t.blur}px`,
+    '--bd-opacity': String(t.opacity),
+    '--bd-brightness': String(t.brightness),
+    '--bd-mid': String(t.midDensity),
+    '--bd-mid-edge': String(Math.min(1, t.midDensity + 0.06)), // 22%/78% 处比正中略浓一点
+    '--bd-top-fade': `${t.topFade}%`,
   }
-  if (tuning.opacity !== null) s['--bd-opacity'] = String(tuning.opacity)
-  return s
 })
 
 // 缩略图解码完成再淡入，不出现灰块或半张图
@@ -504,10 +570,9 @@ watch(columns, () => {
 
 <style scoped>
 .backdrop {
-  /* 夜间：低浓度，偏暗、去饱和，和暖色射灯和谐不抢眼 */
-  --bd-opacity: 0.14;
+  /* 夜间：低浓度，偏暗、去饱和，和暖色射灯和谐不抢眼；不透明度、亮度等数值由组件按当前日夜参数写入变量 */
   --bd-blur: 1px;
-  --bd-tone: saturate(0.65) brightness(0.8) contrast(0.88);
+  --bd-tone: saturate(0.65) brightness(var(--bd-brightness, 0.8)) contrast(0.88);
   --bd-spot: rgba(214, 162, 84, 0.065);
 
   position: fixed;
@@ -519,8 +584,7 @@ watch(columns, () => {
 }
 
 html:not(.dark) .backdrop {
-  --bd-opacity: 0.12;
-  --bd-tone: saturate(0.72) contrast(0.86);
+  --bd-tone: saturate(0.72) brightness(var(--bd-brightness, 1)) contrast(0.86);
   --bd-spot: rgba(214, 170, 96, 0.09);
 }
 
@@ -533,12 +597,13 @@ html:not(.dark) .backdrop {
 .fade-y {
   position: absolute;
   inset: 0;
-  opacity: var(--bd-opacity);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 12%, rgba(0, 0, 0, 0.4) 22%, #000 34%, #000 82%, rgba(0, 0, 0, 0.5) 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, transparent 12%, rgba(0, 0, 0, 0.4) 22%, #000 34%, #000 82%, rgba(0, 0, 0, 0.5) 100%);
+  opacity: var(--bd-opacity, 0.14);
+  /* 顶部渐隐高度 T：0 → 0.35T 全透明，0.65T 处 0.4，T 处完全显示；T 为 0 时顶部不渐隐 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent calc(var(--bd-top-fade, 34%) * 0.35), rgba(0, 0, 0, 0.4) calc(var(--bd-top-fade, 34%) * 0.65), #000 var(--bd-top-fade, 34%), #000 82%, rgba(0, 0, 0, 0.5) 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, transparent calc(var(--bd-top-fade, 34%) * 0.35), rgba(0, 0, 0, 0.4) calc(var(--bd-top-fade, 34%) * 0.65), #000 var(--bd-top-fade, 34%), #000 82%, rgba(0, 0, 0, 0.5) 100%);
 }
 
-/* 横向舞台：默认严格居中且铺满视口宽度，支持水平位置偏移与显示宽度调节；横向渐隐左右严格对称 */
+/* 横向舞台：默认严格居中且铺满视口宽度，支持水平位置偏移与显示宽度调节；横向渐隐左右严格对称，中间浓度可调 */
 .stage {
   position: absolute;
   top: 0;
@@ -547,8 +612,8 @@ html:not(.dark) .backdrop {
   width: var(--bd-area-w, 100%);
   transform: translate3d(calc(-50% + var(--bd-offset-x, 0vw)), 0, 0);
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, 0.28) 22%, rgba(0, 0, 0, 0.22) 50%, rgba(0, 0, 0, 0.28) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, 0.28) 22%, rgba(0, 0, 0, 0.22) 50%, rgba(0, 0, 0, 0.28) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 22%, rgba(0, 0, 0, var(--bd-mid, 0.22)) 50%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 22%, rgba(0, 0, 0, var(--bd-mid, 0.22)) 50%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
 }
 
 /* 列组：flex 严格居中，任意列数与屏幕宽度下左右对称、不偏心 */
@@ -667,7 +732,7 @@ html:not(.dark) .backdrop {
 }
 
 .tuner-panel {
-  width: 276px;
+  width: 292px;
   padding: 12px 14px;
   border: 1px solid var(--p-line);
   border-radius: 10px;
@@ -729,14 +794,18 @@ html:not(.dark) .backdrop {
 .tuner-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
+  /* 小屏幕上滑块变多，面板内部滚动，不超出视口 */
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
 }
 
 .tuner-row {
   display: grid;
-  grid-template-columns: 56px 1fr 44px;
+  grid-template-columns: 76px 1fr 44px;
   align-items: center;
   gap: 8px;
+  min-height: 32px;
 }
 
 .tuner-label {
