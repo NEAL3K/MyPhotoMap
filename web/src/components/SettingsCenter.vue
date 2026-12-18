@@ -1,6 +1,6 @@
 <template>
   <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
-    <button class="gear" :class="{ 'is-open': menuOpen }" type="button" aria-label="设置、图库与地点" title="设置、图库与地点"
+    <button class="gear" :class="{ 'is-open': menuOpen }" type="button" aria-label="设置、图库与地点" v-tooltip.bottom="'设置、图库与地点'"
       aria-haspopup="menu" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

@@ -7,7 +7,7 @@
     <Transition name="sg-slide">
       <aside v-if="open" ref="panelRef" class="sg-panel" role="dialog" aria-modal="true" aria-labelledby="sg-title" tabindex="-1">
         <header class="sg-head">
-          <button v-if="detail" type="button" class="sg-icon" v-tooltip.bottom="'返回建议（Esc）'" aria-label="返回建议" @click="detail = null">
+          <button v-if="detail" type="button" class="sg-icon" aria-label="返回建议" @click="detail = null">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
           <div class="sg-titles">
@@ -17,7 +17,7 @@
           </div>
           <button v-if="!detail" type="button" class="sg-btn ghost" aria-haspopup="dialog" :aria-expanded="managerOpen"
             v-tooltip.bottom="'整理识别规则：新建、修改、停用'" @click="managerOpen = true">管理预设</button>
-          <button type="button" class="sg-icon" v-tooltip.bottom="'关闭（Esc）'" aria-label="关闭建议" @click="close">
+          <button type="button" class="sg-icon" aria-label="关闭建议" @click="close">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
@@ -82,7 +82,7 @@
                   tabindex="0" :aria-label="`${d.title}，${formatRange(d.dateFrom, d.dateTo)}，${d.photoCount} 张`"
                   @keydown="onCardKey($event, g, d)">
                   <button type="button" class="sg-pick" role="checkbox" :aria-checked="picked.has(keyOf(g.preset.id, d.draftId))"
-                    v-tooltip="picked.has(keyOf(g.preset.id, d.draftId)) ? '取消选中（空格）' : '选中，几条可合并为一本（空格）'"
+                    v-tooltip="picked.has(keyOf(g.preset.id, d.draftId)) ? '取消选中' : '选中，几条可合并为一本'"
                     :aria-label="`选中「${d.title}」`" @click="togglePick(g, d)">
                     <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
                       <rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -105,8 +105,8 @@
                     </p>
                     <p class="sg-card-reason">{{ reasonOf(d) }}</p>
                     <div class="sg-card-actions">
-                      <button type="button" class="sg-btn small" v-tooltip="'确认名称和范围后收入相册（回车）'" @click="openDetail(g, d)">收入相册</button>
-                      <button type="button" class="sg-icon small" v-tooltip="'忽略（X）'" :aria-label="`忽略「${d.title}」`"
+                      <button type="button" class="sg-btn small" @click="openDetail(g, d)">收入相册</button>
+                      <button type="button" class="sg-icon small" :aria-label="`忽略「${d.title}」`"
                         :disabled="busy" @click="dismiss(g, d)">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                           <path d="M3 3l18 18" /><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 8.5 4.5 9.5 7a13 13 0 0 1-2.6 3.6M6.4 6.4C4.4 7.8 3 9.8 2.5 12c1 2.5 4.5 7 9.5 7a9.6 9.6 0 0 0 5.5-1.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
@@ -137,7 +137,7 @@
                     <span class="sg-dis-title">{{ r.title }}</span>
                     <span class="sg-dis-meta"><span class="num">{{ formatRange(r.dateFrom, r.dateTo) }}</span> · {{ presetName(r.presetId) }}</span>
                   </div>
-                  <button type="button" class="sg-icon small" v-tooltip="'恢复（R）'" :aria-label="`恢复「${r.title}」`" :disabled="busy" @click="restore(r)">
+                  <button type="button" class="sg-icon small" :aria-label="`恢复「${r.title}」`" :disabled="busy" @click="restore(r)">
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
                   </button>
                 </li>
@@ -152,8 +152,9 @@
             <span class="sg-foot-txt">已选 <span class="num">{{ picked.size }}</span> 条</span>
             <span class="sg-spacer"></span>
             <button type="button" class="sg-btn ghost small" @click="picked.clear()">取消选择</button>
-            <button type="button" class="sg-btn small primary" :disabled="picked.size < 2 || !!mergeBlock"
-              v-tooltip="mergeBlock || (picked.size < 2 ? '至少选两条' : '')" @click="startMerge">合并为一本</button>
+            <span class="tip-host" v-tooltip="mergeBlock || (picked.size < 2 ? '至少选两条' : '')">
+              <button type="button" class="sg-btn small primary" :disabled="picked.size < 2 || !!mergeBlock" @click="startMerge">合并为一本</button>
+            </span>
           </template>
           <template v-else>
             <p class="sg-foot-preview" aria-live="polite">

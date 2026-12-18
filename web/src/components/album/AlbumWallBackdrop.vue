@@ -26,7 +26,7 @@
       <div class="tuner-head">
         <span class="tuner-title">背景走马灯 · {{ modeLabel }}</span>
         <span v-if="dirty" class="tuner-dirty">未保存</span>
-        <button type="button" class="tuner-close" aria-label="收起背景参数面板" title="收起" @click="panelOpen = false">
+        <button type="button" class="tuner-close" aria-label="收起背景参数面板" @click="panelOpen = false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
       </div>
@@ -115,17 +115,17 @@
       <div class="tuner-foot">
         <button type="button" class="tuner-btn" :class="{ primary: dirty }" :disabled="!dirty || saving"
           :aria-label="`保存${modeLabel}背景参数`"
-          :title="dirty ? `保存${modeLabel}参数：所有浏览器和设备都会使用这套` : `${modeLabel}参数已保存`"
+          v-tooltip="dirty ? `保存${modeLabel}参数：所有浏览器和设备都会使用这套` : ''"
           @click="saveParams">
           {{ saving ? '保存中…' : dirty ? '保存' : '已保存' }}
         </button>
-        <button type="button" class="tuner-btn" :disabled="!dirty || saving" :title="`撤销未保存的改动，回到${modeLabel}上次保存的值`"
+        <button type="button" class="tuner-btn" :disabled="!dirty || saving" v-tooltip="dirty ? `撤销未保存的改动，回到${modeLabel}上次保存的值` : ''"
           @click="resetTuning">重置</button>
       </div>
     </div>
 
     <button type="button" class="tuner-trigger" :aria-expanded="panelOpen" aria-controls="backdrop-tuner-panel"
-      aria-label="调整背景走马灯参数" title="调整背景走马灯参数" @click="panelOpen = !panelOpen">
+      aria-label="调整背景走马灯参数" @click="panelOpen = !panelOpen">
       <svg viewBox="0 0 20 20" aria-hidden="true">
         <path d="M3 6h14M3 10h14M3 14h14" />
         <circle cx="7" cy="6" r="1.8" />

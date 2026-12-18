@@ -140,6 +140,11 @@ html.theme-switching *::after {
   mix-blend-mode: normal;
 }
 
+/* 给 disabled 按钮挂提示用的外层：disabled 按钮收不到悬停事件，提示要挂在外面一层上 */
+.tip-host {
+  display: inline-flex;
+}
+
 /* ---- v-tooltip 共用气泡（挂在 body 下，不能 scoped） ---- */
 .app-tooltip {
   /* 高于查看器（1000）与各对话框（1100） */

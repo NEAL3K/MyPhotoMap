@@ -2,7 +2,7 @@
   <div class="album" :class="{ leaving }">
     <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
     <header class="album-head">
-      <RouterLink to="/albums" class="back-link" aria-label="返回相册墙" v-tooltip.bottom="'返回相册墙'">
+      <RouterLink to="/albums" class="back-link" aria-label="返回相册墙">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
         <span>相册</span>
       </RouterLink>

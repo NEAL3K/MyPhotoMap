@@ -39,19 +39,17 @@
 
                         <div v-if="!originalLoaded && !originalFailed" class="status">原图加载中…</div>
                         <div v-else-if="originalFailed" class="status">原图无法显示，当前为缩略图</div>
-                        <button v-if="isZoomed" class="status zoom-indicator" v-tooltip.top.dark="'还原（Esc）'" @click="resetZoom()">
+                        <button v-if="isZoomed" class="status zoom-indicator" @click="resetZoom()">
                             {{ scalePercent }}% · 还原
                         </button>
                     </div>
 
-                    <button v-if="hasPrev" class="nav-btn nav-prev" :class="{ hint: zoneHover === -1 && !isZoomed }"
-                        v-tooltip.top.dark="'上一张（←）'" aria-label="上一张" @click="go(-1)">
+                    <button v-if="hasPrev" class="nav-btn nav-prev" :class="{ hint: zoneHover === -1 && !isZoomed }" aria-label="上一张" @click="go(-1)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M15 6l-6 6 6 6" />
                         </svg>
                     </button>
-                    <button v-if="hasNext" class="nav-btn nav-next" :class="{ hint: zoneHover === 1 && !isZoomed }"
-                        v-tooltip.top.dark="'下一张（→）'" aria-label="下一张" @click="go(1)">
+                    <button v-if="hasNext" class="nav-btn nav-next" :class="{ hint: zoneHover === 1 && !isZoomed }" aria-label="下一张" @click="go(1)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M9 6l6 6-6 6" />
                         </svg>
@@ -62,7 +60,6 @@
                         <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                         <div class="album-anchor">
                             <button class="pill-btn" :class="{ active: albumPickerOpen || !!albumCount }"
-                                v-tooltip.bottom.dark="albumPickerOpen ? '' : '加入或移出相册'"
                                 :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
                                 相册{{ albumCount ? ` · ${albumCount}` : '' }}
                             </button>
@@ -74,35 +71,35 @@
                         <div class="icon-group">
                             <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
                             <button class="icon-btn pf-btn" :class="{ active: inPf }"
-                                v-tooltip.bottom.dark="inPf ? '取消成片（P）' : '标为成片（P）'"
+                                v-tooltip.bottom.dark="inPf ? '取消成片' : '标为成片'"
                                 :aria-label="inPf ? '取消成片' : '标为成片'" :aria-pressed="inPf" @click="togglePortfolio">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path class="flag-face" d="M5 4.5h12.5l-2.5 4.25 2.5 4.25H5z" />
                                     <path d="M5 21V4" />
                                 </svg>
                             </button>
-                            <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
+                            <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点'"
                                 aria-label="放大到对焦点" :aria-pressed="focusView" @click="toggleFocusZoom">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
                                     <path d="M12 9v6M9 12h6" />
                                 </svg>
                             </button>
-                            <button class="icon-btn" :class="{ active: infoOpen }" v-tooltip.bottom.dark="'照片信息（I）'"
+                            <button class="icon-btn" :class="{ active: infoOpen }"
                                 aria-label="照片信息" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <circle cx="12" cy="12" r="9" />
                                     <path d="M12 11v6M12 7.5v.01" />
                                 </svg>
                             </button>
-                            <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" v-tooltip.bottom.dark="'快捷键'"
+                            <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }"
                                 aria-label="快捷键" :aria-expanded="shortcutsOpen" @click="shortcutsOpen = !shortcutsOpen">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <rect x="2.5" y="6" width="19" height="12" rx="2" />
                                     <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
                                 </svg>
                             </button>
-                            <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" aria-label="关闭" @click="close">
+                            <button class="icon-btn" aria-label="关闭" @click="close">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M6 6l12 12M18 6L6 18" />
                                 </svg>

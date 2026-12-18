@@ -9,7 +9,7 @@
               <h2 class="pe-top-title">地点</h2>
               <p class="pe-top-sub">{{ subtitle }}</p>
             </div>
-            <button type="button" class="pe-close" aria-label="关闭" title="关闭（Esc）" :disabled="placeSaving"
+            <button type="button" class="pe-close" aria-label="关闭" :disabled="placeSaving"
               @click="tryClose">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linecap="round" aria-hidden="true">
@@ -154,7 +154,7 @@
 
             <footer class="pe-foot">
               <div class="pe-foot-left">
-                <span class="pe-auto" :title="placeGroup?.autoName || ''">自动：{{ placeGroup?.autoName || '—' }}</span>
+                <span class="pe-auto" v-tooltip.overflow="placeGroup?.autoName ? `自动：${placeGroup.autoName}` : ''">自动：{{ placeGroup?.autoName || '—' }}</span>
                 <button type="button" class="pe-link" :disabled="regeoLoading || placeLoading || noGroup"
                   @click="regeocode">
                   {{ regeoLoading ? '获取中…' : '重新获取候选' }}

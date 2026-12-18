@@ -8,7 +8,7 @@
             :class="{ on: tab === t.id }" role="tab" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1"
             aria-controls="gid-tabpanel" @click="tab = t.id">{{ t.label }}</button>
         </div>
-        <button type="button" class="gid-close" aria-label="收起调试面板" v-tooltip="'收起（Esc）'" @click="open = false">
+        <button type="button" class="gid-close" aria-label="收起调试面板" @click="open = false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
       </div>
@@ -44,19 +44,19 @@
 
       <div class="gid-foot">
         <div class="gid-actions">
-          <button v-if="tab === 'intro'" type="button" class="gid-btn primary" aria-label="重播入场" v-tooltip="'重播入场（R）'" @click="replay">
+          <button v-if="tab === 'intro'" type="button" class="gid-btn primary" aria-label="重播入场" v-tooltip="'重播入场'" @click="replay">
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="7.2" />
               <path class="solid" d="M8.4 7.1v5.8l4.9-2.9z" />
             </svg>
           </button>
-          <button type="button" class="gid-btn" aria-label="恢复默认参数" v-tooltip="'恢复默认（D）'" @click="reset">
+          <button type="button" class="gid-btn" aria-label="恢复默认参数" v-tooltip="'恢复默认'" @click="reset">
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="M4.6 10a5.4 5.4 0 1 0 1.7-3.9" />
               <path d="M4.2 3.6v3.2h3.2" />
             </svg>
           </button>
-          <button type="button" class="gid-btn" aria-label="复制参数" v-tooltip="'复制参数（C）'" @click="copy">
+          <button type="button" class="gid-btn" aria-label="复制参数" v-tooltip="'复制参数'" @click="copy">
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <rect x="7.2" y="7.2" width="9" height="9" rx="1.8" />
               <path d="M12.8 7.2V5a1.8 1.8 0 0 0-1.8-1.8H5A1.8 1.8 0 0 0 3.2 5v6A1.8 1.8 0 0 0 5 12.8h2.2" />
@@ -68,7 +68,7 @@
     </div>
 
     <button type="button" class="gid-trigger" :aria-expanded="open" aria-controls="globe-debug-panel"
-      aria-label="调试" v-tooltip.left="'入场与地形调试'" @click="open = !open">
+      aria-label="调试" @click="open = !open">
       <svg viewBox="0 0 20 20" aria-hidden="true">
         <path d="M3 6h14M3 10h14M3 14h14" />
         <circle cx="7" cy="6" r="1.8" />

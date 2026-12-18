@@ -62,9 +62,11 @@ function parse(binding: DirectiveBinding<TooltipValue>) {
   }
 }
 
-/** 宿主文字是否显示不全（单行省略时 scrollWidth 大于可见宽度） */
+/** 宿主文字是否显示不全（单行省略时 scrollWidth 大于可见宽度；多行截断时 scrollHeight 大于可见高度） */
 function isTruncated(host: HTMLElement) {
-  return host.scrollWidth > host.clientWidth + 1
+  if (host.scrollWidth > host.clientWidth + 1) return true
+  const clamp = getComputedStyle(host).getPropertyValue('-webkit-line-clamp')
+  return !!clamp && clamp !== 'none' && host.scrollHeight > host.clientHeight + 1
 }
 
 function onKeydown(e: KeyboardEvent) {
