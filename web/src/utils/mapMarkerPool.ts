@@ -1,0 +1,112 @@
+import { createApp, h, reactive, type App } from 'vue'
+import mapboxgl from 'mapbox-gl'
+import MapCluster from '../components/MapCluster.vue'
+import type { PhotoMarker } from './clustering'
+
+// 足迹页气泡标注的复用池。
+// 每个槽位是一个 Marker + 一个挂着 MapCluster 的小 Vue 应用，只在池子不够用时才新建；
+// 更新时按聚合的身份（成员里最小的照片 id + 成员数）做 diff：
+//   身份不变的气泡原地保留，只改位置和缩放相关的尺寸；
+//   消失的气泡从地图上摘下放回池子；新出现的气泡从池子里取一个槽位换上数据。
+
+export interface MarkerItem {
+  key: string
+  lngLat: [number, number]
+  marker: PhotoMarker
+  photos: PhotoMarker[] // 气泡包含的全部照片（单张时只有它自己）
+  isCluster: boolean
+  count: number
+  level: number
+}
+
+interface ClusterProps {
+  marker?: PhotoMarker
+  isCluster: boolean
+  count: number
+  clusteredPhotos?: PhotoMarker[]
+  title?: string
+  zoom: number
+}
+
+interface Slot {
+  el: HTMLDivElement
+  marker: mapboxgl.Marker
+  app: App
+  props: ClusterProps
+  item: MarkerItem | null
+  onMap: boolean
+}
+
+export function createMarkerPool(onClick: (item: MarkerItem) => void) {
+  const active = new Map<string, Slot>()
+  const free: Slot[] = []
+
+  const newSlot = (): Slot => {
+    const el = document.createElement('div')
+    el.className = 'map-marker'
+    const props = reactive<ClusterProps>({ isCluster: false, count: 1, zoom: 1 })
+    const app = createApp({ render: () => h(MapCluster, props) })
+    app.mount(el)
+    const slot: Slot = { el, marker: new mapboxgl.Marker({ element: el, anchor: 'center' }), app, props, item: null, onMap: false }
+    el.addEventListener('click', () => { if (slot.item) onClick(slot.item) })
+    return slot
+  }
+
+  const fill = (slot: Slot, it: MarkerItem, zoom: number) => {
+    slot.item = it
+    slot.props.marker = it.marker
+    slot.props.isCluster = it.isCluster
+    slot.props.count = it.count
+    slot.props.clusteredPhotos = it.isCluster ? it.photos : undefined
+    slot.props.title = it.marker.title
+    slot.props.zoom = zoom
+    // 小的在下、大的在上
+    slot.el.style.zIndex = String(it.count)
+  }
+
+  // 摘下的气泡可能正处于悬停预览中：元素离开文档后收不到 mouseleave，这里补发一次让预览按原逻辑关闭
+  const release = (slot: Slot) => {
+    slot.el.querySelector('.hover-trigger')?.dispatchEvent(new MouseEvent('mouseleave'))
+    if (slot.onMap) { slot.marker.remove(); slot.onMap = false }
+    slot.item = null
+    free.push(slot)
+  }
+
+  const update = (map: mapboxgl.Map, items: MarkerItem[], zoom: number) => {
+    const next = new Set(items.map((it) => it.key))
+    for (const [key, slot] of active) {
+      if (!next.has(key)) { active.delete(key); release(slot) }
+    }
+    for (const it of items) {
+      let slot = active.get(it.key)
+      if (slot) {
+        slot.item = it
+        if (slot.props.marker !== it.marker) slot.props.marker = it.marker
+        if (slot.props.zoom !== zoom) slot.props.zoom = zoom
+        slot.marker.setLngLat(it.lngLat)
+        continue
+      }
+      slot = free.pop() ?? newSlot()
+      fill(slot, it, zoom)
+      slot.marker.setLngLat(it.lngLat)
+      if (!slot.onMap) { slot.marker.addTo(map); slot.onMap = true }
+      active.set(it.key, slot)
+    }
+  }
+
+  // 换地图实例（语言切换重建）时先全部摘下，下次 update 会挂到新地图上
+  const detachAll = () => {
+    for (const slot of active.values()) release(slot)
+    active.clear()
+  }
+
+  const destroy = () => {
+    detachAll()
+    for (const slot of free) {
+      try { slot.app.unmount() } catch { /* 忽略 */ }
+    }
+    free.length = 0
+  }
+
+  return { update, detachAll, destroy }
+}

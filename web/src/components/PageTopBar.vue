@@ -1,5 +1,5 @@
 <template>
-  <RulerNav v-if="navStyle === 'ruler'" :day="modelMapTheme === 'day'">
+  <RulerNav v-if="navStyle === 'ruler'" :day="navDay" :day-clip-path="navDay ? dayClipPath : null">
     <template #tools>
       <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
         <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
@@ -8,7 +8,7 @@
       </button>
     </template>
   </RulerNav>
-  <FilmStripNav v-else-if="navStyle === 'film'" :day="modelMapTheme === 'day'">
+  <FilmStripNav v-else-if="navStyle === 'film'" :day="navDay">
     <template #tools>
       <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
         <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
@@ -17,7 +17,7 @@
       </button>
     </template>
   </FilmStripNav>
-  <header v-else class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': modelMapTheme === 'day' }">
+  <header v-else class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': navDay }">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
     <nav class="nav">
       <RouterLink to="/gallery">画廊</RouterLink>
@@ -26,7 +26,7 @@
       <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
-      <button v-if="showLang" class="btn lang-btn" :class="{ 'btn--day': modelMapTheme === 'day' }" @click="toggleLang">
+      <button v-if="showLang" class="btn lang-btn" :class="{ 'btn--day': navDay }" @click="toggleLang">
         <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
         <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
@@ -49,9 +49,20 @@ type Lang = 'zh' | 'en'
 
 // showLang：是否显示语言切换按钮（画廊等页面不需要）
 // variant：overlay 为覆盖在地图上的默认样式；page 为普通页面使用的毛玻璃顶栏
+// cosmos：顶栏背后永远是深空宇宙（星图页），日间模式也用浅色文字
+// dayClipPath：足迹页日间模式下，地球在顶栏里覆盖的区域（clip-path）；曝光标尺只在这块区域显示日间深色，
+//   其余仍是宇宙上的浅色。不传则按 mapTheme 整条换色
 const props = withDefaults(
-  defineProps<{ title: string; mapTheme: MapTheme; lang: Lang; showLang?: boolean; variant?: 'overlay' | 'page' }>(),
-  { showLang: true, variant: 'overlay' },
+  defineProps<{
+    title: string
+    mapTheme: MapTheme
+    lang: Lang
+    showLang?: boolean
+    variant?: 'overlay' | 'page'
+    cosmos?: boolean
+    dayClipPath?: string | null
+  }>(),
+  { showLang: true, variant: 'overlay', cosmos: false, dayClipPath: null },
 )
 const emit = defineEmits<{
   (e: 'update:mapTheme', v: MapTheme): void
@@ -59,6 +70,8 @@ const emit = defineEmits<{
 }>()
 
 const modelMapTheme = computed({ get: () => props.mapTheme, set: v => emit('update:mapTheme', v) })
+// 顶栏是否使用日间配色
+const navDay = computed(() => props.mapTheme === 'day' && !props.cosmos)
 const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang', v) })
 
 const toggleLang = () => {

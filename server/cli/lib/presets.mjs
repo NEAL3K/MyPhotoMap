@@ -412,11 +412,11 @@ export const SUGGEST_COMMANDS = [
 
   {
     name: 'album suggest merge',
-    summary: '把几条草稿合并成一本相册（日期取并集，地点取并集）；--dry-run 只预览',
+    summary: '把几条草稿合并成一本相册（直接合并选中建议包含的照片，去重并集）；--dry-run 只预览',
     usage: 'photomap album suggest merge <草稿id> <草稿id> [<草稿id>…] --name <名称> [--description <说明>] [--dry-run] [--preset <预设id> [参数…]]',
     positionals: [{ name: '草稿id…', required: true, description: '至少两个 draftId，可以来自不同预设' }],
     notes: [
-      '合并后的筛选条件：日期从最早到最晚；全是场馆类草稿时地点组取并集；旅行与场馆混合，或有带城市的草稿时，用各草稿城市的并集。',
+      '直接收集所选草稿各自包含的照片（去重并集），新建为不带筛选条件的固定成员相册。',
       LOCATE_NOTE,
     ],
     options: {
@@ -426,7 +426,7 @@ export const SUGGEST_COMMANDS = [
       ...LOCATE_OPTIONS,
     },
     examples: [{ command: 'photomap album suggest merge 40dcf96b7a e98b5ab42b --name "悉尼一日" --dry-run', description: '' }],
-    output: '真正执行：{ drafts, album }；--dry-run：{ dryRun:true, drafts, wouldCreate:{ name, description, filter }, preview }',
+    output: '真正执行：{ drafts, album }；--dry-run：{ dryRun:true, drafts, wouldCreate:{ name, description, filter, photoCount }, preview }',
     async run({ positionals, values }) {
       expectPositionals(positionals, 2, null, 'photomap album suggest merge <草稿id> <草稿id> … --name <名称>')
       if (!values.name) throw usageError('合并需要 --name（相册名称）')

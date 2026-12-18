@@ -10,19 +10,32 @@
                     </Transition>
                 </div>
 
-                <div class="main-view">
-                    <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }" @click.self="close">
+                <div ref="mainViewRef" class="main-view">
+                    <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
+                    <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }"
+                        :style="{ '--frame-w': frameWidth ? `${frameWidth}px` : '100%' }">
                         <div class="stage-inner">
                             <!-- 先显示缩略图占位，原图加载完成后淡入覆盖 -->
                             <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
                                 <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
                                     <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
-                                    <img v-if="photo.originalUrl && !originalFailed" :key="photo.id" class="img original-img"
-                                        :class="{ loaded: originalLoaded }" :src="photo.originalUrl" :alt="photo.title || ''" decoding="async" draggable="false"
+                                    <img v-if="originalSrc && !originalFailed" :key="photo.id" class="img original-img"
+                                        :class="{ loaded: originalLoaded }" :src="originalSrc" :alt="photo.title || ''" decoding="async" draggable="false"
                                         @load="onOriginalLoad" @error="originalFailed = true" />
                                 </div>
                             </div>
                         </div>
+
+                        <!-- 左右点击热区：图片左右两侧的空白（至少 48px 宽），从顶栏下方到胶片条上方。
+                             放大后隐藏，空白处的拖动 / 滚轮交给缩放；键盘与读屏仍用下面的翻页按钮，热区不进 Tab 顺序 -->
+                        <template v-if="!isZoomed">
+                            <button v-if="hasPrev" type="button" class="nav-zone nav-zone-prev" tabindex="-1"
+                                aria-label="上一张（←）" @mousedown.prevent @click="go(-1)"
+                                @mouseenter="zoneHover = -1" @mouseleave="zoneHover = 0"></button>
+                            <button v-if="hasNext" type="button" class="nav-zone nav-zone-next" tabindex="-1"
+                                aria-label="下一张（→）" @mousedown.prevent @click="go(1)"
+                                @mouseenter="zoneHover = 1" @mouseleave="zoneHover = 0"></button>
+                        </template>
 
                         <div v-if="!originalLoaded && !originalFailed" class="status">原图加载中…</div>
                         <div v-else-if="originalFailed" class="status">原图无法显示，当前为缩略图</div>
@@ -31,12 +44,14 @@
                         </button>
                     </div>
 
-                    <button v-if="hasPrev" class="nav-btn nav-prev" v-tooltip.top.dark="'上一张（←）'" @click="go(-1)">
+                    <button v-if="hasPrev" class="nav-btn nav-prev" :class="{ hint: zoneHover === -1 && !isZoomed }"
+                        v-tooltip.top.dark="'上一张（←）'" aria-label="上一张" @click="go(-1)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M15 6l-6 6 6 6" />
                         </svg>
                     </button>
-                    <button v-if="hasNext" class="nav-btn nav-next" v-tooltip.top.dark="'下一张（→）'" @click="go(1)">
+                    <button v-if="hasNext" class="nav-btn nav-next" :class="{ hint: zoneHover === 1 && !isZoomed }"
+                        v-tooltip.top.dark="'下一张（→）'" aria-label="下一张" @click="go(1)">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M9 6l6 6-6 6" />
                         </svg>
@@ -67,7 +82,7 @@
                                 </svg>
                             </button>
                             <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点（F）'"
-                                @click="toggleFocusZoom">
+                                aria-label="放大到对焦点" :aria-pressed="focusView" @click="toggleFocusZoom">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
                                     <path d="M12 9v6M9 12h6" />
@@ -81,13 +96,13 @@
                                 </svg>
                             </button>
                             <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }" v-tooltip.bottom.dark="'快捷键'"
-                                @click="shortcutsOpen = !shortcutsOpen">
+                                aria-label="快捷键" :aria-expanded="shortcutsOpen" @click="shortcutsOpen = !shortcutsOpen">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <rect x="2.5" y="6" width="19" height="12" rx="2" />
                                     <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
                                 </svg>
                             </button>
-                            <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" @click="close">
+                            <button class="icon-btn" v-tooltip.bottom.dark="'关闭（Esc）'" aria-label="关闭" @click="close">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M6 6l12 12M18 6L6 18" />
                                 </svg>
@@ -141,82 +156,89 @@
                     </slot>
                 </div>
 
-                <!-- 右侧信息栏：始终渲染，开关靠 closed 类的 CSS 过渡滑入 / 滑出
-                     （CSS 过渡在中途反向时从当前位置接着走，连续快速开关不会跳） -->
-                <aside class="sidebar" :class="{ closed: !infoOpen }" :inert="!infoOpen">
-                    <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
+                <!-- 照片信息卡片：悬浮在主视图右侧，上下让出顶栏与胶片条，四周留均匀呼吸间距。
+                     打开时照片舞台（.stage）在卡片左侧的剩余区域重新居中适配（一次切换布局 + FLIP 合成层动画，
+                     不在动画期间改布局或重绘大图）；始终渲染，开关靠 closed 类的 transform / opacity 过渡滑入 / 滑出。
+                     内容超出时内部滚动，上下边缘用渐隐遮罩避免文字被硬切 -->
+                <aside class="sidebar"
+                    :class="{ closed: !infoOpen, 'fade-top': scrollFadeTop, 'fade-bottom': scrollFadeBottom }"
+                    :inert="!infoOpen" aria-label="照片信息">
+                    <div ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
+                        <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
 
-                    <section class="info-group">
-                        <h3 class="group-title">基本信息</h3>
-                        <template v-for="row in basicRows" :key="row.label">
-                            <!-- 地点行：可修改时地名本身就是按钮（虚线下划线提示），点击打开修改地点对话框 -->
-                            <div v-if="row.label === '地点'" class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value">
-                                    <button v-if="photo.placeGroupId" class="place-name-btn"
-                                        :class="{ active: placeDialogOpen }" v-tooltip.bottom.dark="'修改地点'"
-                                        @click="placeDialogOpen = true">{{ row.value }}</button>
-                                    <template v-else>{{ row.value }}</template>
+                        <section class="info-group">
+                            <h3 class="group-title">基本信息</h3>
+                            <template v-for="row in basicRows" :key="row.label">
+                                <!-- 地点行：可修改时地名本身就是按钮（虚线下划线提示），点击打开修改地点对话框 -->
+                                <div v-if="row.label === '地点'" class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value">
+                                        <button v-if="photo.placeGroupId" class="place-name-btn"
+                                            :class="{ active: placeDialogOpen }" v-tooltip.bottom.dark="'修改地点'"
+                                            @click="placeDialogOpen = true">{{ row.value }}</button>
+                                        <template v-else>{{ row.value }}</template>
+                                    </span>
+                                </div>
+                                <!-- 图库行：悬停显示这张照片的完整文件路径 -->
+                                <div v-else-if="row.label === '图库'" class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value info-value-hint"
+                                        v-tooltip.bottom.dark="filePath">{{ row.value }}</span>
+                                </div>
+                                <div v-else class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value">{{ row.value }}</span>
+                                </div>
+                            </template>
+                        </section>
+
+                        <section v-if="shootingRows.length" class="info-group">
+                            <h3 class="group-title">拍摄参数</h3>
+                            <template v-for="row in shootingRows" :key="row.label">
+                                <div class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value">{{ row.value }}</span>
+                                </div>
+                            </template>
+                        </section>
+
+                        <section v-if="gps" class="info-group">
+                            <h3 class="group-title">拍摄位置</h3>
+                            <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl"
+                                :active="infoOpen" />
+                        </section>
+
+                        <!-- 后期：成片显示修图信息与原片入口；有成片指向的原片显示「未修图」与成片入口 -->
+                        <section v-if="postProcess" class="info-group">
+                            <h3 class="group-title">
+                                后期
+                                <span v-if="postProcess.basis" class="basis-hint"
+                                    v-tooltip.bottom.dark="postProcess.basis">ⓘ</span>
+                            </h3>
+                            <div v-if="postProcess.software" class="info-row">
+                                <span class="info-label">软件</span>
+                                <span class="info-value">{{ postProcess.software }}</span>
+                            </div>
+                            <div v-if="postProcess.exportTime" class="info-row">
+                                <span class="info-label">导出时间</span>
+                                <span class="info-value info-value-stack">
+                                    {{ postProcess.exportTime }}
+                                    <small v-if="postProcess.exportDelay">{{ postProcess.exportDelay }}</small>
                                 </span>
                             </div>
-                            <!-- 图库行：悬停显示这张照片的完整文件路径 -->
-                            <div v-else-if="row.label === '图库'" class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value info-value-hint"
-                                    v-tooltip.bottom.dark="filePath">{{ row.value }}</span>
-                            </div>
-                            <div v-else class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value">{{ row.value }}</span>
-                            </div>
-                        </template>
-                    </section>
-
-                    <section v-if="shootingRows.length" class="info-group">
-                        <h3 class="group-title">拍摄参数</h3>
-                        <template v-for="row in shootingRows" :key="row.label">
-                            <div class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value">{{ row.value }}</span>
-                            </div>
-                        </template>
-                    </section>
-
-                    <section v-if="gps" class="info-group">
-                        <h3 class="group-title">拍摄位置</h3>
-                        <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl" />
-                    </section>
-
-                    <!-- 后期：成片显示修图信息与原片入口；有成片指向的原片显示「未修图」与成片入口 -->
-                    <section v-if="postProcess" class="info-group">
-                        <h3 class="group-title">
-                            后期
-                            <span v-if="postProcess.basis" class="basis-hint"
-                                v-tooltip.bottom.dark="postProcess.basis">ⓘ</span>
-                        </h3>
-                        <div v-if="postProcess.software" class="info-row">
-                            <span class="info-label">软件</span>
-                            <span class="info-value">{{ postProcess.software }}</span>
-                        </div>
-                        <div v-if="postProcess.exportTime" class="info-row">
-                            <span class="info-label">导出时间</span>
-                            <span class="info-value info-value-stack">
-                                {{ postProcess.exportTime }}
-                                <small v-if="postProcess.exportDelay">{{ postProcess.exportDelay }}</small>
-                            </span>
-                        </div>
-                        <button v-for="c in postProcess.cards" :key="c.id" class="link-card" @click="select(c.id)">
-                            <img class="link-card-thumb" :src="c.thumbnailUrl" alt="" />
-                            <span class="link-card-text">
-                                <span class="link-card-title">{{ c.title }}</span>
-                                <small>{{ c.sub }}</small>
-                            </span>
-                            <svg class="link-card-arrow" viewBox="0 0 16 16" width="14" height="14" fill="none"
-                                stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M6 3l5 5-5 5" />
-                            </svg>
-                        </button>
-                    </section>
+                            <button v-for="c in postProcess.cards" :key="c.id" class="link-card" @click="select(c.id)">
+                                <img class="link-card-thumb" :src="c.thumbnailUrl" alt="" />
+                                <span class="link-card-text">
+                                    <span class="link-card-title">{{ c.title }}</span>
+                                    <small>{{ c.sub }}</small>
+                                </span>
+                                <svg class="link-card-arrow" viewBox="0 0 16 16" width="14" height="14" fill="none"
+                                    stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M6 3l5 5-5 5" />
+                                </svg>
+                            </button>
+                        </section>
+                    </div>
                 </aside>
             </div>
         </Transition>
@@ -231,6 +253,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, useSlots } from 'vue'
 import { usePanZoom } from './usePanZoom'
+import { useOriginalPreload } from './useOriginalPreload'
 import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
 import PhotoMiniMap from './PhotoMiniMap.vue'
@@ -407,8 +430,10 @@ onUnmounted(() => {
     if (albumCountTimer != null) clearTimeout(albumCountTimer)
 })
 
-// 宽屏默认展开信息栏，窄屏默认收起。窄屏断点与样式里 @media (max-width: 900px) 一致
+// 宽屏默认展开信息栏，窄屏默认收起。窄屏断点与样式里 @media (max-width: 900px) 一致；
+// 极窄屏（<= 640px）才改为卡片覆盖在图片上，其余尺寸展开时都推开照片舞台
 const narrowQuery = window.matchMedia('(max-width: 900px)')
+const overlayQuery = window.matchMedia('(max-width: 640px)')
 const infoOpen = ref(!narrowQuery.matches)
 
 function select(id: string) {
@@ -451,9 +476,51 @@ watch(() => photo.value !== null, async (open, was) => {
     )
 }, { flush: 'post' })
 
+// 鼠标停在左右点击热区上：对应一侧的翻页按钮点亮，提示点下去会翻到哪边（-1 左，1 右，0 都不在）
+const zoneHover = ref<-1 | 0 | 1>(0)
+
 // ---- 原图加载状态 ----
 const originalLoaded = ref(false)
 const originalFailed = ref(false)
+
+// ---- 原图预读 ----
+// 服务端对原图 no-store，浏览器不缓存，每次切回都要重读几十 MB。这里把当前与前后各一张原图读进内存，
+// 切到相邻照片时直接用内存里的副本；只留这三张，其余中止读取并释放，关闭查看器时全部释放
+const preload = useOriginalPreload()
+const originalSrc = ref<string | null>(null)
+
+watch(() => [photo.value?.id, props.photos] as const, () => {
+    const p = photo.value
+    if (!p) {
+        preload.clear()
+        originalSrc.value = null
+        return
+    }
+    const cur = p.originalUrl || null
+    const prev = props.photos[index.value - 1]?.originalUrl
+    const next = props.photos[index.value + 1]?.originalUrl
+    preload.keep([cur, prev, next])
+    if (!cur) {
+        originalSrc.value = null
+        return
+    }
+    // 已在内存里的直接用；否则先等当前这张读完，再读相邻的，避免和当前这张抢带宽
+    const ready = preload.ready(cur)
+    originalSrc.value = ready
+    if (ready) {
+        preload.load(next)
+        preload.load(prev)
+        return
+    }
+    const id = p.id
+    preload.load(cur).then((src) => {
+        if (photo.value?.id !== id) return
+        originalSrc.value = src
+        preload.load(next)
+        preload.load(prev)
+    })
+}, { immediate: true })
+onUnmounted(() => preload.clear())
 
 // 原图 3000 万像素级：img 用 decoding="async"，并等 decode() 完成再标记已加载，
 // 否则浏览器在绘制时同步解码约 0.4s，期间画面停住、其他动画卡死
@@ -595,6 +662,98 @@ function onSeqStripWheel(e: WheelEvent) {
     wheelToHorizontal(seqStripRef.value, e)
 }
 
+// ---- 信息卡片开关：照片舞台 FLIP ----
+// 卡片展开时只有 .stage 让出右侧宽度（顶栏与底部胶片条保持全宽不重排）。
+// 若直接过渡 .stage 的 margin-right，每帧都要重排并按新尺寸重新栅格化几千万像素的原图。
+// 这里让 .stage 宽度一次切到位，再用 WAAPI transform 把画框与状态胶囊从旧位置平滑移 / 缩到新位置，
+// 动画全程在合成层进行，与卡片和「下一张」按钮使用同一时长与缓动保持步调一致
+const mainViewRef = ref<HTMLElement | null>(null)
+const SIDEBAR_MS = 260 // 与样式里的 --v-sidebar-dur 一致
+const SIDEBAR_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)' // 与样式里的 --v-sidebar-ease 一致
+const FLIP_TARGETS = '.frame, .status'
+let flipAnims: Animation[] = []
+
+function cancelFlip() {
+    if (!flipAnims.length) return
+    flipAnims.forEach((a) => a.cancel())
+    flipAnims = []
+}
+
+watch(infoOpen, async () => {
+    const root = mainViewRef.value
+    if (!root || isLow.value || overlayQuery.matches) return
+    // 开关途中再按时，起点取当前动画所在的位置（getBoundingClientRect 含进行中的 transform）
+    const first = new Map<HTMLElement, DOMRect>()
+    root.querySelectorAll<HTMLElement>(FLIP_TARGETS).forEach((el) => first.set(el, el.getBoundingClientRect()))
+    cancelFlip()
+    await nextTick()
+    for (const [el, from] of first) {
+        if (!el.isConnected) continue
+        const to = el.getBoundingClientRect()
+        if (!to.width || !to.height) continue
+        const dx = from.left + from.width / 2 - (to.left + to.width / 2)
+        const dy = from.top + from.height / 2 - (to.top + to.height / 2)
+        const sx = from.width / to.width
+        const sy = from.height / to.height
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.002 && Math.abs(sy - 1) < 0.002) continue
+        // 元素自身已有的 transform（如状态胶囊居中用的 translateX(-50%)）叠在后面保留
+        const base = getComputedStyle(el).transform
+        const own = base === 'none' ? '' : ` ${base}`
+        const anim = el.animate(
+            [{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})${own}` }, { transform: base }],
+            { duration: SIDEBAR_MS, easing: SIDEBAR_EASE },
+        )
+        anim.onfinish = () => { flipAnims = flipAnims.filter((a) => a !== anim) }
+        flipAnims.push(anim)
+    }
+})
+watch(() => photo.value?.id, cancelFlip)
+onUnmounted(cancelFlip)
+
+// ---- 信息卡片滚动边缘渐隐 ----
+// 内容超出时在上下边缘显示柔和渐隐遮罩，避免文字被卡片底边硬切；滚到头时自动隐去
+const sidebarScrollRef = ref<HTMLElement | null>(null)
+const scrollFadeTop = ref(false)
+const scrollFadeBottom = ref(false)
+let sidebarRo: ResizeObserver | null = null
+
+function updateScrollFade() {
+    const el = sidebarScrollRef.value
+    if (!el) {
+        scrollFadeTop.value = false
+        scrollFadeBottom.value = false
+        return
+    }
+    scrollFadeTop.value = el.scrollTop > 2
+    scrollFadeBottom.value = el.scrollTop + el.clientHeight < el.scrollHeight - 2
+}
+
+watch(sidebarScrollRef, (el) => {
+    sidebarRo?.disconnect()
+    sidebarRo = null
+    if (el) {
+        sidebarRo = new ResizeObserver(updateScrollFade)
+        sidebarRo.observe(el)
+        nextTick(updateScrollFade)
+    } else {
+        scrollFadeTop.value = false
+        scrollFadeBottom.value = false
+    }
+})
+watch(() => photo.value?.id, async () => {
+    if (sidebarScrollRef.value) sidebarScrollRef.value.scrollTop = 0
+    await nextTick()
+    updateScrollFade()
+})
+watch(() => [photo.value?.locationName, infoOpen.value] as const, async () => {
+    await nextTick()
+    updateScrollFade()
+})
+onUnmounted(() => {
+    sidebarRo?.disconnect()
+    sidebarRo = null
+})
+
 // ---- 打开时锁定页面滚动 ----
 watch(() => photo.value !== null, (open) => {
     document.documentElement.style.overflow = open ? 'hidden' : ''
@@ -622,20 +781,21 @@ watch(photo, (p) => {
 })
 
 // 面板打开时，点击面板以外的地方先收起面板（捕获阶段处理）。
-// 点在图片或空白处只收起面板，不再触发退出放大、关闭查看器；
-// 点在按钮上（翻页、胶片条、顶栏）照常生效。
+// 点在图片、空白处或左右点击热区只收起面板，不翻页、不退出放大；
+// 点在按钮上（翻页按钮、胶片条、顶栏）照常生效。
 function onViewerClickCapture(e: MouseEvent) {
     if (!shortcutsOpen.value) return
     const target = e.target as Element | null
     if (target?.closest('.shortcuts-panel, .shortcuts-btn')) return
     shortcutsOpen.value = false
-    if (!target?.closest('button')) e.stopPropagation()
+    if (!target?.closest('button') || target.closest('.nav-zone')) e.stopPropagation()
 }
 
 // 快捷键说明列表，修改 onKeydown 时需同步更新
 const slots = useSlots()
 const BASE_SHORTCUTS: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
     { keys: ['←', '→'], desc: '上一张 / 下一张' },
+    { keys: ['点击图片两侧'], desc: '上一张 / 下一张', mouse: true },
     { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
     { keys: ['P'], desc: '标为 / 取消成片' },
     { keys: ['I'], desc: '显示 / 隐藏照片信息' },
@@ -659,7 +819,7 @@ function onKeydown(e: KeyboardEvent) {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape') {
         if (shortcutsOpen.value) shortcutsOpen.value = false
-        // 窄屏下信息栏盖在图片上，先收起它；宽屏信息栏与图片并排，不参与 Esc 顺序
+        // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
         else if (infoOpen.value && narrowQuery.matches) infoOpen.value = false
         else if (isZoomed.value) reset(true)
         else close()
@@ -686,9 +846,29 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
 }
 
+// ---- 字体预热 ----
+// 信息栏的标签与参数用新晰黑和 Geist Mono，画廊里几乎用不到，第一次打开查看器时才按需下载几十个字形分片；
+// 每到一片，浏览器都要把整页（画廊在下面有上万个节点）重新排版一次，正好落在打开的淡入动画里，明显掉帧。
+// 这里在画廊空闲时先把这些固定文字要用的分片取回来，打开时就不必再等字体、反复重排
+const WARM_TEXT_CJK =
+    '基本信息拍摄参数位置后期图库文件名大小分辨率像素时间时区色彩空间国家城市地点坐标相机镜头焦距光圈快门' +
+    '曝光补偿模式测光白平衡闪灯对焦距离防抖创意外观计数软件导出查看成片原未修图识别依据自动手动程序优先' +
+    '中央重点平均多区点开关闭强制关闭未闪光约天小时分钟秒年月日'
+const WARM_TEXT_LATIN = ' 0123456789.,:/×°+-()·ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+function warmViewerFonts() {
+    if (!document.fonts?.load) return
+    const run = () => {
+        document.fonts.load('13px "LXGW Neo XiHei"', WARM_TEXT_CJK + WARM_TEXT_LATIN).catch(() => {})
+        document.fonts.load('13px "Geist Mono"', WARM_TEXT_LATIN).catch(() => {})
+    }
+    if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 4000 })
+    else setTimeout(run, 2000)
+}
+
 onMounted(() => {
     window.addEventListener('keydown', onKeydown)
     window.addEventListener('resize', onWindowResize)
+    warmViewerFonts()
 })
 onUnmounted(() => {
     window.removeEventListener('keydown', onKeydown)
@@ -933,16 +1113,29 @@ const postProcess = computed(() => {
 .viewer {
     /* 查看器挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
     font-family: var(--font-kaiti);
-    --v-sidebar-w: 320px;
-    --v-sidebar-dur: 0.25s;
+    --v-sidebar-dur: 0.26s;
+    --v-sidebar-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    /* 顶栏：按钮距顶部的距离与按钮高度，信息卡片和舞台上边距按它们让出顶栏这一行 */
+    --v-top-gap: clamp(14px, 0.85vw, 20px);
+    --v-btn-size: 36px;
+    --v-top-h: calc(var(--v-top-gap) + var(--v-btn-size));
+    /* 信息卡片：宽度随窗口自适应（大屏充实、小屏克制），与窗口边、顶栏、胶片条、舞台之间留统一呼吸间距 */
+    --v-card-w: clamp(272px, 17.5vw, 396px);
+    --v-card-gap: clamp(16px, 1.05vw, 24px);
+    /* 照片舞台在右侧让出的卡片占位宽：收起时为 0，展开时等于卡片宽 + 右间距 */
+    --v-stage-reserve: 0px;
+    --v-nav-size: 44px;
+    --v-nav-edge: var(--v-card-gap);
+    --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
+    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-card-gap));
     --v-film-h: 84px;
-    /* 组内胶片条高度（含上下留白）；该位置始终预留，翻页按钮按预留的高度居中 */
+    /* 组内胶片条高度（含上下留白）；舞台与信息卡片底部均始终预留该槽位，照片与卡片上下齐平且不随进出连拍组跳动 */
     --v-seq-h: 62px;
-    --v-text: #f2f2f2;
-    --v-text-muted: rgba(255, 255, 255, 0.55);
+    --v-text: #f5f1eb;
+    --v-text-muted: rgba(235, 226, 214, 0.58);
     --v-accent: #6cb4ff;
-    --v-panel: rgba(18, 18, 22, 0.72);
-    --v-border: rgba(255, 255, 255, 0.1);
+    --v-panel: rgba(22, 20, 18, 0.86);
+    --v-border: rgba(255, 245, 230, 0.11);
     --v-btn: rgba(255, 255, 255, 0.1);
     --v-btn-hover: rgba(255, 255, 255, 0.2);
 
@@ -953,6 +1146,10 @@ const postProcess = computed(() => {
     overflow: hidden;
     background: #000;
     color: var(--v-text);
+}
+
+.viewer.info-open {
+    --v-stage-reserve: calc(var(--v-card-w) + var(--v-card-gap));
 }
 
 .viewer-bg {
@@ -1000,6 +1197,7 @@ const postProcess = computed(() => {
     flex-direction: column;
 }
 
+
 .stage {
     position: relative;
     flex: 1;
@@ -1007,14 +1205,20 @@ const postProcess = computed(() => {
     display: flex;
     align-items: center;
     justify-content: center;
-    /* 向下延伸盖住组内胶片条的槽位（负 margin），底部留白相应加上槽位高度：
-       图片位置不变，但裁剪范围到主胶片条为止，图片阴影在下方能自然淡出；放大时也可用这块区域 */
-    padding: 72px 80px calc(12px + var(--v-seq-h));
+    /* 舞台始终保持全宽，信息卡片展开时仅通过右侧 padding 让出卡片区域（不改 margin-right）：
+       未放大时画框在左侧剩余区域居中适配；放大后（.stage.zoomed）照片能自然延展到整个视口右缘、
+       从卡片下方无缝穿过，不会在卡片左缘切出一条黑底竖边。
+       这里不加 padding 过渡：布局一次切到位，画框的平滑位移 / 缩放由 FLIP 合成层动画完成 */
+    padding:
+        var(--v-stage-pad-top)
+        calc(var(--v-stage-pad-x) + var(--v-stage-reserve))
+        calc(var(--v-card-gap) + var(--v-seq-h))
+        var(--v-stage-pad-x);
     margin-bottom: calc(-1 * var(--v-seq-h));
-    overflow: hidden;
 }
 
 .stage.zoomed {
+    overflow: hidden;
     cursor: grab;
     touch-action: none;
 }
@@ -1074,9 +1278,36 @@ const postProcess = computed(() => {
     opacity: 1;
 }
 
+/* ---- 左右点击热区 ----
+   宽度 = 图片左右两侧的空白（舞台宽减画框宽的一半），至少 48px；竖直方向从顶栏下方到组内胶片条槽位上方。
+   本身透明，悬停时显示手形指针，并点亮同侧的翻页按钮作为提示 */
+.nav-zone {
+    position: absolute;
+    top: var(--v-stage-pad-top);
+    bottom: var(--v-seq-h);
+    width: max(48px, (100% - var(--v-stage-reserve) - var(--frame-w, 100%)) / 2);
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.nav-zone-prev {
+    left: 0;
+}
+
+.nav-zone-next {
+    right: var(--v-stage-reserve);
+}
+
+.nav-zone:focus {
+    outline: none;
+}
+
 .status {
     position: absolute;
-    left: 50%;
+    left: calc((100% - var(--v-stage-reserve)) / 2);
     bottom: calc(24px + var(--v-seq-h));
     transform: translateX(-50%);
     padding: 4px 12px;
@@ -1116,6 +1347,7 @@ const postProcess = computed(() => {
 }
 
 .nav-btn:hover,
+.nav-btn.hint,
 .icon-btn:hover,
 .icon-btn.active {
     background: var(--v-btn-hover);
@@ -1150,24 +1382,41 @@ const postProcess = computed(() => {
 
 .nav-btn {
     position: absolute;
-    top: calc((100% - var(--v-film-h) - var(--v-seq-h)) / 2);
+    top: calc((100% + var(--v-stage-pad-top) - var(--v-film-h) - var(--v-seq-h) - var(--v-card-gap)) / 2);
     transform: translateY(-50%);
-    width: 44px;
-    height: 44px;
+    width: var(--v-nav-size);
+    height: var(--v-nav-size);
+    transition: background 0.2s ease, translate 0.2s ease, transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+}
+
+/* 信息卡片展开时「下一张」随之平移到卡片左边（只动 transform，与卡片及画框 FLIP 同步滑动） */
+.viewer.info-open .nav-next {
+    transform: translate(calc(-1 * var(--v-stage-reserve)), -50%);
+}
+
+/* 悬停在点击热区上：按钮点亮，并朝翻页方向轻推一点 */
+.nav-prev.hint {
+    translate: -3px 0;
+}
+
+.nav-next.hint {
+    translate: 3px 0;
 }
 
 .nav-prev {
-    left: 20px;
+    left: var(--v-nav-edge);
 }
 
 .nav-next {
-    right: 20px;
+    right: var(--v-nav-edge);
 }
 
 .top-actions {
     position: absolute;
-    top: 14px;
-    right: 16px;
+    /* 高于信息卡片：相册弹层从顶栏向下展开时盖在卡片上面；右缘与信息卡片对齐 */
+    z-index: 3;
+    top: var(--v-top-gap);
+    right: var(--v-card-gap);
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1194,8 +1443,8 @@ const postProcess = computed(() => {
 }
 
 .icon-btn {
-    width: 36px;
-    height: 36px;
+    width: var(--v-btn-size);
+    height: var(--v-btn-size);
 }
 
 /* 成片旗标：已标记时填充旗面 */
@@ -1210,7 +1459,7 @@ const postProcess = computed(() => {
 
 /* 相册按钮：与图标按钮同高的小胶囊，低调文字 */
 .pill-btn {
-    height: 36px;
+    height: var(--v-btn-size);
     padding: 0 14px;
     border: none;
     border-radius: 999px;
@@ -1233,8 +1482,8 @@ const postProcess = computed(() => {
 /* ---- 快捷键面板 ---- */
 .shortcuts-panel {
     position: absolute;
-    top: 58px;
-    right: 16px;
+    top: calc(var(--v-top-h) + 8px);
+    right: var(--v-card-gap);
     z-index: 3;
     min-width: 240px;
     padding: 12px 14px;
@@ -1299,6 +1548,7 @@ const postProcess = computed(() => {
 /* ---- 胶片条 ---- */
 .filmstrip {
     position: relative;
+    z-index: 1;
     flex: none;
     height: var(--v-film-h);
     display: flex;
@@ -1447,51 +1697,158 @@ const postProcess = computed(() => {
     object-fit: cover;
 }
 
-/* ---- 右侧信息栏 ---- */
+/* ---- 照片信息卡片 ---- */
+/* 悬浮在主视图右侧，上方让出顶栏、下方始终让出主胶片条与组内胶片条槽位（与照片画框上下齐平，进出连拍组不跳动）。
+   不透明双主题表面（日间暖纸色、夜间暖炭黑，与全站配色体系一致；不透出背后照片，不用 backdrop-filter），
+   细描边与柔和多层阴影。高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
 .sidebar {
-    position: relative;
-    flex: none;
-    width: var(--v-sidebar-w);
-    overflow-y: auto;
-    padding: 18px 20px 24px;
-    background: var(--v-panel);
-    border-left: 1px solid var(--v-border);
-    backdrop-filter: blur(20px);
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-    /* 宽屏开关：用负的 margin-right 把整栏推出右边（宽度不变，文字不重排），
-       左侧主视图随之平滑变宽 / 变窄，画框由容器查询逐帧跟着缩放。
-       关闭后等滑出结束再 visibility: hidden */
+    /* 日间默认：暖纸展签质感 */
+    --c-bg-top: #faf7f1;
+    --c-bg-bottom: #f2ede3;
+    --c-bg-bottom-fade: rgba(242, 237, 227, 0.86);
+    --c-bg-top-zero: rgba(250, 247, 241, 0);
+    --c-bg-bottom-zero: rgba(242, 237, 227, 0);
+    --c-border: rgba(255, 252, 245, 0.65);
+    --c-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.88) inset,
+        0 20px 48px rgba(0, 0, 0, 0.42),
+        0 4px 14px rgba(0, 0, 0, 0.24);
+    --c-divider: rgba(26, 24, 20, 0.1);
+    --c-title: #1a1814;
+    --c-group: rgba(26, 24, 20, 0.5);
+    --c-value: #221f1a;
+    --c-link-bg: rgba(26, 24, 20, 0.05);
+    --c-link-hover: rgba(26, 24, 20, 0.1);
+    --c-link-thumb: rgba(26, 24, 20, 0.08);
+    --c-scroll: rgba(26, 24, 20, 0.18);
+    --c-scroll-hover: rgba(26, 24, 20, 0.34);
+    /* 卡片内局部覆盖文字 / 边框 / 强调色，供文字、地点按钮、后期卡片与小地图继承 */
+    --v-text: #1f1c17;
+    --v-text-muted: #70695d;
+    --v-border: rgba(26, 24, 20, 0.12);
+    --v-accent: #1d5fa7;
+
+    position: absolute;
+    top: calc(var(--v-top-h) + var(--v-card-gap));
+    right: var(--v-card-gap);
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: var(--v-card-w);
+    max-height: calc(100% - var(--v-top-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
+    overflow: hidden;
+    border: 1px solid var(--c-border);
+    border-radius: 16px;
+    background: linear-gradient(180deg, var(--c-bg-top) 0%, var(--c-bg-bottom) 100%);
+    color: var(--v-text);
+    box-shadow: var(--c-shadow);
+    /* 关闭后等滑出结束再 visibility: hidden，收起后不留看不见却挡点击的残影 */
     transition:
-        margin-right var(--v-sidebar-dur) ease-out,
-        transform var(--v-sidebar-dur) ease-out,
+        transform var(--v-sidebar-dur) var(--v-sidebar-ease),
         opacity var(--v-sidebar-dur) ease-out,
         visibility 0s linear 0s;
 }
 
+/* 夜间：暖炭黑 */
+:global(html.dark .viewer .sidebar) {
+    --c-bg-top: #1f1d1a;
+    --c-bg-bottom: #181614;
+    --c-bg-bottom-fade: rgba(24, 22, 20, 0.84);
+    --c-bg-top-zero: rgba(31, 29, 26, 0);
+    --c-bg-bottom-zero: rgba(24, 22, 20, 0);
+    --c-border: rgba(255, 245, 230, 0.11);
+    --c-shadow:
+        0 1px 0 rgba(255, 246, 232, 0.07) inset,
+        0 20px 48px rgba(0, 0, 0, 0.52),
+        0 4px 14px rgba(0, 0, 0, 0.34);
+    --c-divider: rgba(255, 245, 230, 0.08);
+    --c-title: #f8f4ee;
+    --c-group: rgba(235, 224, 208, 0.52);
+    --c-value: rgba(248, 244, 238, 0.94);
+    --c-link-bg: rgba(255, 245, 230, 0.06);
+    --c-link-hover: rgba(255, 245, 230, 0.12);
+    --c-link-thumb: rgba(255, 245, 230, 0.08);
+    --c-scroll: rgba(255, 244, 228, 0.14);
+    --c-scroll-hover: rgba(255, 244, 228, 0.28);
+    --v-text: #f5f1eb;
+    --v-text-muted: rgba(235, 226, 214, 0.58);
+    --v-border: rgba(255, 245, 230, 0.11);
+    --v-accent: #6cb4ff;
+}
+
+.sidebar::before,
+.sidebar::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 10px;
+    z-index: 1;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.16s ease;
+}
+
+.sidebar::before {
+    top: 0;
+    height: 24px;
+    background: linear-gradient(to bottom, var(--c-bg-top) 0%, var(--c-bg-top-zero) 100%);
+}
+
+.sidebar::after {
+    bottom: 0;
+    height: 44px;
+    background: linear-gradient(to top, var(--c-bg-bottom) 0%, var(--c-bg-bottom-fade) 36%, var(--c-bg-bottom-zero) 100%);
+}
+
+.sidebar.fade-top::before,
+.sidebar.fade-bottom::after {
+    opacity: 1;
+}
+
 .sidebar.closed {
-    /* 整栏外宽 = 内容宽 + 左右内边距 40px + 左边框 1px */
-    margin-right: calc(-1 * var(--v-sidebar-w) - 41px);
+    /* 平移自身宽度再加右侧间距：整张卡片完全移出窗口右边缘 */
+    transform: translateX(calc(100% + var(--v-card-gap)));
     opacity: 0;
     visibility: hidden;
     transition:
-        margin-right var(--v-sidebar-dur) ease-out,
-        transform var(--v-sidebar-dur) ease-out,
-        opacity var(--v-sidebar-dur) ease-out,
+        transform var(--v-sidebar-dur) var(--v-sidebar-ease),
+        opacity 0.2s ease-out,
         visibility 0s linear var(--v-sidebar-dur);
+}
+
+/* 内部滚动区：细滚动条贴在卡片内侧，不碰圆角；滚到头不带动下面的页面 */
+.sidebar-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 20px 22px 26px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--c-scroll) transparent;
+}
+
+.sidebar-scroll:hover {
+    scrollbar-color: var(--c-scroll-hover) transparent;
 }
 
 /* 标题（文件名）与画廊卡片上的文件名同用霞鹜文楷，点开照片前后保持一致 */
 .sidebar-title {
-    margin: 0 0 18px;
+    margin: 0 0 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--c-divider);
     font-family: var(--font-kaiti);
-    font-size: 16px;
+    font-size: 19px;
     font-weight: 600;
-    word-break: break-all;
+    line-height: 1.35;
+    letter-spacing: 0.01em;
+    color: var(--c-title);
+    overflow-wrap: anywhere;
 }
 
 .info-group + .info-group {
-    margin-top: 22px;
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid var(--c-divider);
 }
 
 .group-title {
@@ -1499,6 +1856,12 @@ const postProcess = computed(() => {
     font-size: 13px;
     font-weight: 600;
     color: var(--v-text-muted);
+}
+
+.sidebar .group-title {
+    font-size: 11.5px;
+    letter-spacing: 0.1em;
+    color: var(--c-group);
 }
 
 .basis-hint {
@@ -1533,7 +1896,7 @@ const postProcess = computed(() => {
     padding: 6px 10px 6px 6px;
     border: 0;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--c-link-bg);
     color: var(--v-text);
     text-align: left;
     cursor: pointer;
@@ -1541,7 +1904,16 @@ const postProcess = computed(() => {
 }
 
 .link-card:hover {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--c-link-hover);
+}
+
+.link-card:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: 2px;
+}
+
+.link-card:focus:not(:focus-visible) {
+    outline: none;
 }
 
 .link-card-thumb {
@@ -1550,7 +1922,7 @@ const postProcess = computed(() => {
     flex: none;
     border-radius: 4px;
     object-fit: cover;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--c-link-thumb);
 }
 
 .link-card-text {
@@ -1578,9 +1950,11 @@ const postProcess = computed(() => {
 .info-row {
     display: flex;
     justify-content: space-between;
+    align-items: baseline;
     gap: 16px;
-    padding: 5px 0;
+    padding: 4.5px 0;
     font-size: 13px;
+    line-height: 1.5;
 }
 
 /* 分组标题与标签用新晰黑，参数值英文数字用 Geist Mono、中文同为新晰黑 */
@@ -1591,12 +1965,15 @@ const postProcess = computed(() => {
 
 .info-label {
     flex: none;
+    font-size: 12.5px;
     color: var(--v-text-muted);
 }
 
-/* 等宽字体较宽：按单词换行，单个词放不下时才在词内断开 */
+/* 等宽字体与表格数字对齐：按单词换行，单个词放不下时才在词内断开 */
 .info-value {
     font-family: var(--font-data);
+    font-variant-numeric: tabular-nums;
+    color: var(--c-value);
     text-align: right;
     overflow-wrap: anywhere;
 }
@@ -1633,45 +2010,39 @@ const postProcess = computed(() => {
     outline: none;
 }
 
-/* 窄屏：信息栏覆盖在右侧，图片区留白减小 */
+/* 窄窗口（含 800×900）：默认收起，但展开时依然推开照片，留出箭头与照片间距 */
 @media (max-width: 900px) {
-    .stage {
-        padding: 56px 12px calc(12px + var(--v-seq-h));
+    .viewer {
+        --v-top-gap: 14px;
+        --v-card-gap: 14px;
+        --v-nav-size: 38px;
+        --v-nav-edge: 10px;
+        --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 8px);
     }
 
-    .sidebar {
-        position: absolute;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        width: min(var(--v-sidebar-w), 86vw);
-        z-index: 2;
-        /* 顶部留出右上按钮组的高度，按钮组叠在信息栏上方 */
-        padding-top: 64px;
+    .sidebar-scroll {
+        padding: 16px 18px 24px;
     }
 
-    /* 窄屏覆盖层不占布局，改用平移滑出 */
-    .sidebar.closed {
-        margin-right: 0;
-        transform: translateX(100%);
+    .sidebar-title {
+        font-size: 17px;
+        padding-bottom: 12px;
+        margin-bottom: 14px;
+    }
+}
+
+/* 极窄屏（手机）：空间不足以并排，信息卡片改为覆盖在图片右侧 */
+@media (max-width: 640px) {
+    .viewer,
+    .viewer.info-open {
+        --v-card-gap: 12px;
+        --v-card-w: min(320px, calc(100vw - 2 * var(--v-card-gap)));
+        --v-stage-reserve: 0px;
+        --v-stage-pad-x: 12px;
     }
 
-    /* 右上按钮组（含关闭、信息）层级高于信息栏，信息栏打开时仍可点 */
-    .top-actions {
-        z-index: 3;
-    }
-
-    .nav-btn {
-        width: 38px;
-        height: 38px;
-    }
-
-    .nav-prev {
-        left: 8px;
-    }
-
-    .nav-next {
-        right: 8px;
+    .viewer.info-open .nav-zone-next {
+        right: calc(var(--v-card-w) + var(--v-card-gap));
     }
 }
 
@@ -1694,7 +2065,10 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .bg-fade-enter-active),
 :global(html[data-motion='low'] .viewer .bg-fade-leave-active),
 :global(html[data-motion='low'] .viewer .seq-strip),
-:global(html[data-motion='low'] .viewer .sidebar) {
+:global(html[data-motion='low'] .viewer .sidebar),
+:global(html[data-motion='low'] .viewer .sidebar::before),
+:global(html[data-motion='low'] .viewer .sidebar::after),
+:global(html[data-motion='low'] .viewer .nav-btn) {
     transition: none;
 }
 </style>
