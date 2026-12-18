@@ -25,6 +25,7 @@
     <div v-if="panelOpen" id="backdrop-tuner-panel" class="tuner-panel" role="region" aria-label="背景走马灯参数配置">
       <div class="tuner-head">
         <span class="tuner-title">背景走马灯 · {{ modeLabel }}</span>
+        <span v-if="dirty" class="tuner-dirty">未保存</span>
         <button type="button" class="tuner-close" aria-label="收起背景参数面板" title="收起" @click="panelOpen = false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
@@ -109,11 +110,17 @@
         </label>
       </div>
 
+      <p v-if="saveError" class="tuner-error" role="alert">{{ saveError }}</p>
+
       <div class="tuner-foot">
-        <button type="button" class="tuner-btn primary" @click="copyParams">
-          {{ copied ? '已复制' : '复制参数' }}
+        <button type="button" class="tuner-btn" :class="{ primary: dirty }" :disabled="!dirty || saving"
+          :aria-label="`保存${modeLabel}背景参数`"
+          :title="dirty ? `保存${modeLabel}参数：所有浏览器和设备都会使用这套` : `${modeLabel}参数已保存`"
+          @click="saveParams">
+          {{ saving ? '保存中…' : dirty ? '保存' : '已保存' }}
         </button>
-        <button type="button" class="tuner-btn" @click="resetTuning">重置</button>
+        <button type="button" class="tuner-btn" :disabled="!dirty || saving" :title="`撤销未保存的改动，回到${modeLabel}上次保存的值`"
+          @click="resetTuning">重置</button>
       </div>
     </div>
 
@@ -149,11 +156,15 @@ let cache: { sig: string; baseCols: Tile[][] } | null = null
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { useColorMode } from '../../composables/colorMode'
-import { fetchAlbums, fetchLoose, fetchMemberIds } from '../../utils/albumsApi'
+import {
+  fetchAlbums, fetchBackdropTuning, fetchLoose, fetchMemberIds, saveBackdropTuning,
+  type BackdropMode as Mode, type BackdropTuning as Tuning,
+} from '../../utils/albumsApi'
 import { inPortfolio } from '../../utils/portfolio'
 
-const TUNING_KEY = 'album-backdrop-tuning-v2'
-const LEGACY_TUNING_KEY = 'album-backdrop-tuning' // 旧版不分日夜的单套参数，读到后迁移并删除
+// 浏览器里旧版本存过的参数：数据库里还没有保存值时作为面板初始值载入，保存成功后删除
+const LOCAL_KEY_V2 = 'album-backdrop-tuning-v2'
+const LOCAL_KEY_LEGACY = 'album-backdrop-tuning' // 更早的不分日夜的单套参数
 const PER_COL = 8 // 每列不重复的张数
 const TILE_GAP = 10
 const MAX_ALBUMS = 30 // 相册很多时只读前这么多本的成员
@@ -173,24 +184,9 @@ const BOUNDS = {
   edgeFade: { min: 0, max: 1, step: 0.02 },
 } as const
 
-interface Tuning {
-  offsetX: number
-  areaWidth: number
-  cols: number
-  colWidth: number
-  heightScale: number
-  blur: number
-  opacity: number
-  brightness: number // 色调里的亮度倍数，1 为原亮度
-  midDensity: number // 横向遮罩正中的透明度，越大中间越清楚
-  topFade: number // 顶部渐隐到完全显示的位置，占视口高度的百分比，0 表示顶部不渐隐
-  edgeFade: number // 左右两端与底部收边的强弱，1 为两端全透明，0 为不收边
-}
-
-type Mode = 'dark' | 'light'
 type TuningSet = Record<Mode, Tuning>
 
-// 日夜各一套完整默认值；默认值先保持改动前的观感
+// 日夜各一套完整的出厂默认值；数据库里保存过参数时以保存的为准
 const DEFAULTS: TuningSet = {
   dark: {
     offsetX: 0,
@@ -245,97 +241,86 @@ function parseTuning(raw: unknown, mode: Mode): Tuning {
   }
 }
 
-function isDefaultTuning(t: Tuning, mode: Mode): boolean {
-  return TUNING_FIELDS.every((k) => t[k] === DEFAULTS[mode][k])
-}
+const sameTuning = (a: Tuning, b: Tuning) => TUNING_FIELDS.every((k) => a[k] === b[k])
 
-function saveTuningSet(set: TuningSet) {
+/** 浏览器里旧版本存过的参数（只读，不写不删）；两个键都没有返回 null */
+function readLocalTuning(): TuningSet | null {
   try {
-    if (isDefaultTuning(set.dark, 'dark') && isDefaultTuning(set.light, 'light')) {
-      localStorage.removeItem(TUNING_KEY)
-    } else {
-      localStorage.setItem(TUNING_KEY, JSON.stringify(set))
-    }
-  } catch { /* 本地存储不可用时忽略 */ }
-}
-
-function loadTuningSet(): TuningSet {
-  try {
-    const raw = localStorage.getItem(TUNING_KEY)
-    if (raw) {
-      const p = JSON.parse(raw) as Partial<Record<Mode, unknown>> | null
+    const v2 = localStorage.getItem(LOCAL_KEY_V2)
+    if (v2) {
+      const p = JSON.parse(v2) as Partial<Record<Mode, unknown>> | null
       return { dark: parseTuning(p?.dark, 'dark'), light: parseTuning(p?.light, 'light') }
     }
-    // 迁移：旧版只有一套参数，升级后日夜两套都沿用原来的值
-    const legacy = localStorage.getItem(LEGACY_TUNING_KEY)
-    if (legacy !== null) {
-      let old: unknown = null
-      try { old = JSON.parse(legacy) } catch { /* 旧值损坏就当没有 */ }
-      const set = { dark: parseTuning(old, 'dark'), light: parseTuning(old, 'light') }
-      saveTuningSet(set)
-      localStorage.removeItem(LEGACY_TUNING_KEY)
-      return set
+    const legacy = localStorage.getItem(LOCAL_KEY_LEGACY)
+    if (legacy) {
+      // 更早的版本只有一套：日夜都沿用它
+      const old = JSON.parse(legacy) as unknown
+      return { dark: parseTuning(old, 'dark'), light: parseTuning(old, 'light') }
     }
-  } catch { /* 读取失败时用默认值 */ }
-  return { dark: { ...DEFAULTS.dark }, light: { ...DEFAULTS.light } }
+  } catch { /* 本地存储不可用或内容损坏就当没有 */ }
+  return null
+}
+
+function clearLocalTuning() {
+  try {
+    localStorage.removeItem(LOCAL_KEY_V2)
+    localStorage.removeItem(LOCAL_KEY_LEGACY)
+  } catch { /* 忽略 */ }
 }
 
 const store = usePhotosStore()
 const { value: colorMode } = useColorMode()
-const tunings = reactive<TuningSet>(loadTuningSet())
+// tunings：面板正在编辑的值（拖动即实时预览）；saved：数据库里保存的值，没保存过的模式为 null
+const tunings = reactive<TuningSet>({ dark: { ...DEFAULTS.dark }, light: { ...DEFAULTS.light } })
+const saved = reactive<Record<Mode, Tuning | null>>({ dark: null, light: null })
 // 面板与背景只作用于当前日夜模式的那一套
 const tuning = computed(() => tunings[colorMode.value])
 const modeLabel = computed(() => (colorMode.value === 'dark' ? '夜间' : '日间'))
+// 重置与"是否有改动"的基准：上次保存的值，没保存过就是出厂默认值
+const baseline = computed(() => saved[colorMode.value] ?? DEFAULTS[colorMode.value])
+const dirty = computed(() => !sameTuning(tuning.value, baseline.value))
 const panelOpen = ref(false)
-const copied = ref(false)
-let copyTimer = 0
+const saving = ref(false)
+const saveError = ref('')
 
-watch(tunings, () => saveTuningSet(tunings), { deep: true })
+// 改动后清掉上一次的保存失败提示
+watch(tunings, () => { saveError.value = '' }, { deep: true })
 
-function resetTuning() {
-  Object.assign(tuning.value, DEFAULTS[colorMode.value])
+/** 启动时读数据库里保存的参数；读不到（接口失败、没保存过）就用出厂默认值，不打断页面 */
+async function loadSavedTuning() {
+  let remote: Awaited<ReturnType<typeof fetchBackdropTuning>> = null
+  try {
+    remote = await fetchBackdropTuning()
+  } catch { /* 接口不可用：用出厂默认值 */ }
+  const local = readLocalTuning()
+  for (const mode of ['dark', 'light'] as const) {
+    const r = remote?.[mode] ? parseTuning(remote[mode], mode) : null
+    saved[mode] = r
+    // 数据库没有这个模式的值时，用浏览器里旧版本存的作为初始值（算未保存，不自动写库）
+    const initial = r ?? local?.[mode]
+    if (initial && sameTuning(tunings[mode], DEFAULTS[mode])) Object.assign(tunings[mode], initial)
+  }
 }
 
-async function copyParams() {
-  const t = tuning.value
-  const payload = {
-    theme: colorMode.value,
-    offsetX: `${t.offsetX}%`,
-    areaWidth: `${t.areaWidth}%`,
-    cols: t.cols,
-    colWidth: `${t.colWidth}px`,
-    heightScale: `${t.heightScale.toFixed(2)}x`,
-    blur: `${t.blur}px`,
-    opacity: Number(t.opacity.toFixed(2)),
-    brightness: Number(t.brightness.toFixed(2)),
-    midDensity: Number(t.midDensity.toFixed(2)),
-    topFade: `${t.topFade}%`,
-    edgeFade: Number(t.edgeFade.toFixed(2)),
-  }
-  const text = JSON.stringify(payload, null, 2)
-  let ok = false
+async function saveParams() {
+  if (!dirty.value || saving.value) return
+  const mode = colorMode.value
+  const sent = { ...tunings[mode] }
+  saving.value = true
+  saveError.value = ''
   try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      ok = true
-    }
-  } catch { /* 降级到 textarea 复制 */ }
-  if (!ok) {
-    try {
-      const ta = document.createElement('textarea')
-      ta.value = text
-      ta.style.cssText = 'position:fixed;left:-9999px;opacity:0'
-      document.body.appendChild(ta)
-      ta.select()
-      ok = document.execCommand('copy')
-      ta.remove()
-    } catch { /* 忽略 */ }
+    const all = await saveBackdropTuning(mode, sent)
+    saved[mode] = all[mode] ? parseTuning(all[mode], mode) : sent
+    clearLocalTuning()
+  } catch (e) {
+    saveError.value = `保存失败：${e instanceof Error ? e.message : '未知错误'}。改动还在，可以再点一次保存`
+  } finally {
+    saving.value = false
   }
-  if (ok) {
-    copied.value = true
-    clearTimeout(copyTimer)
-    copyTimer = window.setTimeout(() => { copied.value = false }, 1800)
-  }
+}
+
+function resetTuning() {
+  Object.assign(tuning.value, baseline.value)
 }
 
 // ---- 走马灯基础分列：只依赖相册集合签名与列数 ----
@@ -464,12 +449,14 @@ onUnmounted(() => {
   alive = false
   stopWatch?.()
   stopWatch = null
-  clearTimeout(copyTimer)
   window.removeEventListener('resize', onResize)
 })
 
 onMounted(async () => {
   window.addEventListener('resize', onResize, { passive: true })
+
+  // 已保存的背景参数与相册集合一起读：排布依赖列数，等参数读完再算，避免先按出厂默认值排一遍
+  const tuningLoaded = loadSavedTuning()
 
   // 相册集合：有照片的相册 id 与张数，加上散页张数
   let albums: { id: number; photoCount: number }[] = []
@@ -481,6 +468,7 @@ onMounted(async () => {
   } catch {
     // 读不到相册就只从照片库取样
   }
+  await tuningLoaded
   if (!alive) return
   loadedAlbumSig = albums.map((a) => `${a.id}:${a.photoCount}`).join(',') + `|loose:${looseCount}`
 
@@ -776,6 +764,13 @@ html:not(.dark) .backdrop {
   color: var(--p-text);
 }
 
+.tuner-dirty {
+  margin-left: 8px;
+  margin-right: auto;
+  font-size: 11px;
+  color: #d6a254;
+}
+
 .tuner-close {
   display: inline-flex;
   align-items: center;
@@ -870,6 +865,22 @@ html:not(.dark) .backdrop {
 
 .tuner-btn:hover {
   background: color-mix(in srgb, var(--p-text) 8%, transparent);
+}
+
+.tuner-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tuner-btn:disabled:hover {
+  background: transparent;
+}
+
+.tuner-error {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d9534f;
 }
 
 .tuner-btn.primary {
