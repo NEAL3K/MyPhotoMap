@@ -6,12 +6,12 @@
       <div v-for="c in layout.clusters" :key="c.key" class="cluster"
         :style="{ left: c.x + 'px', top: c.y + 'px', width: c.w + 'px', height: c.h + 'px' }">
         <div class="label" :data-w="c.fw + LABEL_SPILL" :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }"
-          :title="c.day.place ? `${c.day.dateLabel} · ${c.day.place}` : undefined">
-          <div class="l1">{{ c.day.dateLabel }}<template v-if="c.day.place"> · {{ c.day.place }}</template></div>
-          <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.day.editedCount}` }}</div>
+          :title="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">
+          <div class="l1">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></div>
+          <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</div>
         </div>
         <div class="grid" :style="{ gridTemplateColumns: `repeat(${c.cols}, ${CELL}px)` }">
-          <div v-for="p in c.day.photos" :key="p.id" class="cell" :data-pid="p.id">
+          <div v-for="p in c.cluster.photos" :key="p.id" class="cell" :data-pid="p.id">
             <img v-if="p.thumbnailUrl" :src="p.thumbnailUrl" alt="" loading="lazy" decoding="async"
               draggable="false" />
           </div>
@@ -39,14 +39,14 @@
 </template>
 
 <script lang="ts">
-export type { AlbumDay } from './types'
+export type { AlbumCluster } from './types'
 </script>
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref } from 'vue'
-import type { AlbumDay } from './types'
+import type { AlbumCluster } from './types'
 
-const props = defineProps<{ days: AlbumDay[]; onlyEdited: boolean }>()
+const props = defineProps<{ clusters: AlbumCluster[]; onlyEdited: boolean }>()
 // open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）
 const emit = defineEmits<{ (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void }>()
 
@@ -56,7 +56,7 @@ const GAP = 5
 const COL_GAP = 90
 const ROW_GAP = 90
 const LABEL_H = 50 // 簇上方给文字留的高度
-const LABEL_MIN_W = 200 // 每天至少占这么宽，日期和地点不至于被截得只剩一两个字
+const LABEL_MIN_W = 200 // 每团至少占这么宽，日期和地点不至于被截得只剩一两个字
 const LABEL_SPILL = 30 // 标签最多伸进右侧间距这么宽，再长（多个城市）就截断
 const MAX_COLS = 40 // 单日照片极多时别摊得太宽
 // 适应视图的留白：顶部给导航和相册抬头，底部给控件
@@ -80,7 +80,7 @@ interface Cluster {
   h: number
   cols: number
   n: number
-  day: AlbumDay
+  cluster: AlbumCluster
 }
 interface Layout {
   clusters: Cluster[]
@@ -127,12 +127,12 @@ function buildLayout() {
   const availW = Math.max(1, w - PAD_X * 2)
   const availH = Math.max(1, h - padT() - PAD_B)
 
-  const items = props.days.map((d) => {
+  const items = props.clusters.map((d) => {
     const n = d.photos.length
     const cols = Math.max(1, Math.min(n, MAX_COLS, Math.max(2, Math.ceil(Math.sqrt(n * 1.4)))))
     const rows = Math.max(1, Math.ceil(n / cols))
     const w = cols * CELL + (cols - 1) * GAP
-    // fw：排版占位宽度，照片很少的一天也给标签留出位置
+    // fw：排版占位宽度，照片很少的一团也给标签留出位置
     return { d, n, cols, w, fw: Math.max(w, LABEL_MIN_W), h: rows * CELL + (rows - 1) * GAP }
   })
 
@@ -192,7 +192,7 @@ function buildLayout() {
         cy: y + Math.floor(j / it.cols) * (CELL + GAP) + CELL / 2,
       })
     })
-    return { key: it.d.key, x, y, w: it.w, fw: it.fw, h: it.h, cols: it.cols, n: it.n, day: it.d }
+    return { key: it.d.key, x, y, w: it.w, fw: it.fw, h: it.h, cols: it.cols, n: it.n, cluster: it.d }
   })
 
   const s = Math.min((MM_W - MM_PAD * 2) / best.W, (MM_H - MM_PAD * 2) / best.H)
@@ -219,7 +219,7 @@ function buildLayout() {
 }
 
 function signature() {
-  return props.days.map((d) => d.key + '|' + d.photos.map((p) => p.id).join(',')).join(';')
+  return props.clusters.map((d) => d.key + '|' + d.photos.map((p) => p.id).join(',')).join(';')
 }
 
 // ---------- 相机 ----------
@@ -602,12 +602,12 @@ onUnmounted(() => {
 
 // 照片集变了：重排并回到适应视图；只是引用变了（内容相同）则只换数据、相机不动
 watch(
-  () => props.days,
+  () => props.clusters,
   () => {
     if (!rootEl.value) return
     if (signature() === layoutSig) {
       const L = layout.value
-      layout.value = { ...L, clusters: L.clusters.map((c, i) => ({ ...c, day: props.days[i] ?? c.day })) }
+      layout.value = { ...L, clusters: L.clusters.map((c, i) => ({ ...c, cluster: props.clusters[i] ?? c.cluster })) }
       nextTick(collectLabels)
       return
     }
@@ -758,7 +758,7 @@ watch(
   cursor: pointer;
 }
 
-/* 每天一团：很淡的描边小块，不画成实心色块 */
+/* 每团一块：很淡的描边小块，不画成实心色块 */
 .mm-cluster {
   position: absolute;
   box-sizing: border-box;

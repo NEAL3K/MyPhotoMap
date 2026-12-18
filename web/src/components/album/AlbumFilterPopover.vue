@@ -1,0 +1,457 @@
+<template>
+  <div ref="rootEl" class="filter">
+    <button ref="btnEl" type="button" class="tool-btn" :class="{ on: activeN > 0 }" :aria-expanded="open"
+      aria-haspopup="dialog" :aria-label="activeN ? `筛选照片，已选 ${activeN} 项条件` : '筛选照片'"
+      v-tooltip.bottom="'按相机、镜头、焦段、地点、时间筛选，只影响这次查看'" @click="toggle">
+      <span>筛选<template v-if="activeN"> · {{ activeN }}</template></span>
+    </button>
+
+    <div v-if="open" ref="panelEl" class="panel" role="dialog" aria-label="筛选照片" tabindex="-1">
+      <div class="panel-head">
+        <p class="count" aria-live="polite">符合 <b>{{ matched }}</b> / {{ total }} 张</p>
+        <button type="button" class="clear" :disabled="!activeN" @click="emit('clear')">清空</button>
+      </div>
+
+      <div class="panel-body">
+        <section class="sec">
+          <h3 class="sec-title">范围</h3>
+          <div class="chips">
+            <button type="button" class="chip" :aria-pressed="onlyEdited" @click="emit('update:onlyEdited', !onlyEdited)">
+              <span>只看成片</span>
+            </button>
+          </div>
+        </section>
+
+        <section v-for="s in chipSections" :key="s.id" class="sec">
+          <h3 class="sec-title">{{ s.title }}</h3>
+          <div class="chips">
+            <button v-for="o in s.options" :key="o.key" type="button" class="chip"
+              :aria-pressed="s.selected.includes(o.key)" @click="toggleKey(s.id, o.key)">
+              <span class="chip-label" v-tooltip.overflow="o.label">{{ o.label }}</span>
+              <span class="chip-n">{{ o.count }}</span>
+            </button>
+          </div>
+        </section>
+
+        <section v-if="facets.focalBands.length || facets.focalRange" class="sec">
+          <h3 class="sec-title">
+            焦段
+            <span v-if="facets.focalRange" class="sec-note">本相册 {{ facets.focalRange.min }}–{{ facets.focalRange.max }}mm</span>
+          </h3>
+          <div v-if="facets.focalBands.length" class="chips">
+            <button v-for="o in facets.focalBands" :key="o.key" type="button" class="chip"
+              :aria-pressed="modelValue.focalBands.includes(o.key)" @click="toggleBand(o.key)">
+              <span class="chip-label">{{ o.label }}</span>
+              <span class="chip-hint">{{ o.hint }}</span>
+              <span class="chip-n">{{ o.count }}</span>
+            </button>
+          </div>
+          <div class="range">
+            <label class="range-field">
+              <span class="sr-only">最小焦距（毫米）</span>
+              <input type="number" inputmode="decimal" min="0" step="1" placeholder="最小" :value="modelValue.focalMin ?? ''"
+                @input="setRange('focalMin', $event)" />
+            </label>
+            <span class="range-dash" aria-hidden="true">–</span>
+            <label class="range-field">
+              <span class="sr-only">最大焦距（毫米）</span>
+              <input type="number" inputmode="decimal" min="0" step="1" placeholder="最大" :value="modelValue.focalMax ?? ''"
+                @input="setRange('focalMax', $event)" />
+            </label>
+            <span class="range-unit">mm</span>
+            <span class="range-note">精确范围与上面的区间二选一，后选的生效</span>
+          </div>
+        </section>
+
+        <section v-if="facets.days.length > 1 || facets.slots.length" class="sec">
+          <h3 class="sec-title">时间</h3>
+          <div v-if="facets.days.length > 1" class="chips">
+            <button v-for="o in facets.days" :key="o.key" type="button" class="chip"
+              :aria-pressed="modelValue.days.includes(o.key)" @click="toggleKey('days', o.key)">
+              <span class="chip-label chip-mono">{{ o.label }}</span>
+              <span class="chip-n">{{ o.count }}</span>
+            </button>
+          </div>
+          <div v-if="facets.slots.length" class="chips">
+            <button v-for="o in facets.slots" :key="o.key" type="button" class="chip"
+              :aria-pressed="modelValue.slots.includes(o.key)" @click="toggleKey('slots', o.key)">
+              <span class="chip-label">{{ o.label }}</span>
+              <span class="chip-hint">{{ o.hint }}</span>
+              <span class="chip-n">{{ o.count }}</span>
+            </button>
+          </div>
+        </section>
+
+        <p v-if="!hasAnyOption" class="none">这本相册的照片里没有可筛选的信息</p>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 相册内页的「筛选」：纯前端、只影响这次查看，不改相册成员。
+ * 维度之间取交集，同一维度内多选取并集；候选项来自本相册实际出现的值，并标出张数。
+ * 要点几下才能选完的操作：用文字按钮，不配快捷键。
+ */
+import { computed, nextTick, ref } from 'vue'
+import { usePopoverDismiss } from '../../composables/popoverDismiss'
+import type { AlbumFacets, AlbumFilter, FacetOption } from './types'
+
+const props = defineProps<{
+  modelValue: AlbumFilter
+  facets: AlbumFacets
+  onlyEdited: boolean
+  activeN: number // 设了条件的维度数（不含「只看成片」，它在抬头有自己的开关）
+  matched: number
+  total: number
+}>()
+const emit = defineEmits<{
+  (e: 'update:modelValue', v: AlbumFilter): void
+  (e: 'update:onlyEdited', v: boolean): void
+  (e: 'clear'): void
+}>()
+
+const open = ref(false)
+const rootEl = ref<HTMLElement | null>(null)
+const btnEl = ref<HTMLElement | null>(null)
+const panelEl = ref<HTMLElement | null>(null)
+usePopoverDismiss(open, rootEl, btnEl)
+
+async function toggle() {
+  open.value = !open.value
+  if (open.value) {
+    await nextTick()
+    panelEl.value?.focus({ preventScroll: true })
+  }
+}
+
+type KeyDim = 'cameras' | 'lenses' | 'places' | 'days' | 'slots'
+
+const chipSections = computed(() => {
+  const f = props.modelValue
+  const list: { id: KeyDim; title: string; options: FacetOption[]; selected: string[] }[] = [
+    { id: 'cameras', title: '相机', options: props.facets.cameras, selected: f.cameras },
+    { id: 'lenses', title: '镜头', options: props.facets.lenses, selected: f.lenses },
+    { id: 'places', title: '地点', options: props.facets.places, selected: f.places },
+  ]
+  return list.filter((s) => s.options.length)
+})
+
+const hasAnyOption = computed(() => {
+  const x = props.facets
+  return !!(x.cameras.length || x.lenses.length || x.focalBands.length || x.focalRange || x.places.length || x.days.length > 1 || x.slots.length)
+})
+
+function toggleKey(dim: KeyDim, key: string) {
+  const cur = props.modelValue[dim]
+  const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]
+  emit('update:modelValue', { ...props.modelValue, [dim]: next })
+}
+
+// 焦段的区间胶囊与精确范围是同一个条件的两种写法：点区间就清掉精确范围，输入精确范围就取消区间
+function toggleBand(key: string) {
+  const cur = props.modelValue.focalBands
+  const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]
+  emit('update:modelValue', { ...props.modelValue, focalBands: next, focalMin: null, focalMax: null })
+}
+
+function setRange(which: 'focalMin' | 'focalMax', e: Event) {
+  const raw = (e.target as HTMLInputElement).value.trim()
+  const n = raw === '' ? null : Number(raw)
+  const v = n != null && Number.isFinite(n) && n >= 0 ? n : null
+  emit('update:modelValue', { ...props.modelValue, [which]: v, focalBands: [] })
+}
+</script>
+
+<style scoped>
+.filter {
+  position: relative;
+  flex: none;
+  --amber: #b9791a;
+}
+
+:global(html.dark) .filter {
+  --amber: #e0a63a;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.tool-btn {
+  height: 32px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--p-line);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--p-text);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+
+.tool-btn:hover,
+.tool-btn[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--p-text) 40%, transparent);
+  background: color-mix(in srgb, var(--p-text) 5%, transparent);
+}
+
+/* 有条件生效：柔和的琥珀色 */
+.tool-btn.on {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 60%, transparent);
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+
+.tool-btn:focus-visible,
+.chip:focus-visible,
+.clear:focus-visible,
+.range input:focus-visible {
+  outline: 2px solid var(--p-text);
+  outline-offset: 1px;
+}
+
+.panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  max-height: min(600px, calc(100vh - 210px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--p-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--p-bg) 98%, transparent);
+  backdrop-filter: blur(16px);
+  color: var(--p-text);
+  box-shadow: 0 14px 40px rgba(40, 30, 10, 0.18);
+  animation: panel-in 0.18s ease-out both;
+  outline: none;
+}
+
+:global(html.dark) .panel {
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55);
+}
+
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.panel-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px 10px 16px;
+  border-bottom: 1px solid var(--p-line);
+}
+
+.count {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--p-muted);
+}
+
+.count b {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--amber);
+}
+
+.clear {
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--p-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.clear:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--p-text) 7%, transparent);
+}
+
+.clear:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 16px 14px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--p-muted) 50%, transparent) transparent;
+}
+
+.sec {
+  padding-top: 12px;
+}
+
+.sec-title {
+  margin: 0 0 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--p-muted);
+}
+
+.sec-note {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chips + .chips {
+  margin-top: 6px;
+}
+
+.chip {
+  min-height: 32px;
+  max-width: 100%;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--p-line);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--p-text);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.chip:hover {
+  border-color: color-mix(in srgb, var(--p-text) 40%, transparent);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--amber) 70%, transparent);
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+}
+
+.chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.chip-hint,
+.chip-n {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--p-muted);
+}
+
+.chip[aria-pressed='true'] .chip-n {
+  color: var(--amber);
+}
+
+/* 焦段的精确范围 */
+.range {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.range input {
+  width: 72px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--p-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--p-text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.range input::-webkit-outer-spin-button,
+.range input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.range input::placeholder {
+  color: var(--p-muted);
+  opacity: 0.7;
+  font-family: var(--font-kaiti);
+}
+
+.range input:not(:placeholder-shown) {
+  border-color: color-mix(in srgb, var(--amber) 70%, transparent);
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+
+.range-dash,
+.range-unit {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--p-muted);
+}
+
+.range-note {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--p-muted);
+}
+
+.none {
+  margin: 16px 0 4px;
+  font-size: 13px;
+  color: var(--p-muted);
+}
+
+html[data-motion='low'] .tool-btn,
+html[data-motion='low'] .chip {
+  transition: none;
+}
+
+html[data-motion='low'] .panel {
+  animation: none;
+  backdrop-filter: none;
+}
+</style>
