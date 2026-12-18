@@ -186,6 +186,7 @@ watch(() => props.index, () => {
   --hole-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='6'%3E%3Crect x='0' y='0' width='9' height='6' rx='1.5' fill='%23d9d2c0' fill-opacity='.5'/%3E%3C/svg%3E");
 
   position: relative;
+  z-index: 1;
   flex: none;
   height: 96px;
   overflow-x: auto;
