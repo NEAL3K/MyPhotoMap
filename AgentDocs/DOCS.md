@@ -1,0 +1,195 @@
+# 文档规范
+
+写文档、改文档、核对文档前先读这一页。本页面向 Agent，可以直接写文件路径、组件名和命令。
+
+目录：
+
+1. 两类文档
+2. 写文档的规则
+3. 文档与代码对照表
+4. 合并后核对流程
+
+---
+
+## 1. 两类文档
+
+| | `docs/` | `AgentDocs/` |
+|---|---|---|
+| 给谁看 | 主人：功能手册 | Agent：开发规范 |
+| 内容 | 功能怎么工作、规则和取舍、用户怎么用，按第 2 节的规则写 | 界面规范、工作流、清理规则等，可以写文件路径、组件名、命令 |
+| 不写 | 接口路径、函数名、文件清单、列名、界面具体数值 | — |
+
+`docs/` 里不写面向 Agent 的规范，`AgentDocs/` 里不放功能手册。哪份文档讲什么、对应哪块代码，见第 3 节的对照表。
+
+---
+
+## 2. 写文档的规则
+
+有一定体量的改动，写一份功能文档，放在 `docs/<主题>.md`（如 `docs/place-names.md`）。提交信息讲的是"这次改了什么、为什么"，文档讲的是"这个功能现在是怎么工作的"，以后改它时先看文档。
+
+### 什么时候写
+
+**只在该 Issue 功能验收定型、准备结束并合并前，一次性统一编写或更新文档。** 开发和迭代修改期间不写，也不改已有文档：需求一直在变，写一段编一段，最后多半要推翻重来，还会留下与最终实现不一致的内容。
+
+- 没有 Issue 的小改动，以它的 PR 为准，在准备合并前写。
+- 拆成多个 PR 的大功能（总入口 Issue），中间的 PR 不写文档，功能验收定型后在最后一个 PR 里统一写。
+- 验收时如果又改了需求，先改完再写文档；已经写好的部分按最终结果重写。
+- 文档随结束该 Issue 的那个 PR 一起提交，不单独提前合入。
+- 提交正文、PR 描述不属于这里说的文档，仍然每个提交、每个 PR 都按规范写。
+
+### 写给谁看
+
+读者是具备一定开发知识的用户或开发者：不在意具体的实现细节，但很看重核心功能的实现逻辑。文档要让读者清楚"这里实现了什么功能，它的逻辑是怎样的"，定位是结合实现逻辑讲解的手册，不是详细的开发文档，也不是开发日志。
+
+- 核心逻辑要写透。比如"怎样判定一张照片是成片"（哪些线索命中一条就算、哪些要命中两条）、"在 PhotoViewer 里修改地名"的整套操作和每种范围的效果。
+- 具体用了哪个函数、哪个接口、传了哪些字段不是重点，不写。
+- 不必全部改成大白话。假定读者看得懂技术文档，术语和推导（坐标系、XMP、复杂度估算等）可以保留。
+
+### 什么时候要写
+
+满足任意一条就写：
+
+- 新增一个完整功能或子系统（新的数据表、接口、服务或页面）；
+- 引入外部服务或 API（要讲清用了哪些服务、各自负责什么、计费方式、限额和 key 的配置）；
+- 有不显而易见的规则或取舍，只看代码很难还原（比如自动选择的优先级、分组阈值、为什么不用某个方案）；
+- 新增需要手动运行的命令、脚本或环境变量。
+
+不用写：修 bug、调样式、小的体验调整、单纯重构。这类改动的来龙去脉写在提交正文里就够了。
+
+改动的是已有文档覆盖的功能时，**在收尾阶段更新那份文档**，不另开新文件；文档和代码不一致比没有文档更糟，所以收尾时要核对，不要漏掉。
+
+### 写什么
+
+按需取舍，没有内容的部分省略：
+
+1. **为什么**：要解决的问题、原来的做法哪里不行；
+2. **整体思路**：一段话加流程，讲清各部分怎么配合；
+3. **规则与逻辑**：判别、挑选、分组等核心规则，阈值，先后顺序，以及为什么这样定；保存了哪些信息、各自的用途（用描述，不列表名和列名）；
+4. **外部服务**：用了哪些服务、各自负责什么、计费与限额、失败时怎么处理；
+5. **用户怎么用**：界面上的入口、操作步骤、每个选项的效果。开发者和使用者的用法不同时分开写（比如密钥写在 `.env` 还是设置面板）；
+6. **维护**：命令、脚本参数、环境变量（只写变量名和格式，不写 key 的值）；
+7. **已知限制与待定事项**：没解决的问题、以后可能做的改进。
+
+写的是当前的状态，不是开发过程。试过但放弃的方案，只在影响理解时用一两句说明为什么不用。
+
+### 不写什么
+
+- HTTP 接口的路径、方法、请求体和返回字段；
+- 代码位置、文件清单、函数名、数据表的列名；
+- 外部服务的请求路径和参数名；
+- 界面的具体数值：色号、字号、透明度、圆角、层级、像素尺寸；
+- 开发日志：哪次迁移跑了多少条、试过哪些方案；
+- 会过时的现状数字（比如当前有多少张照片、分成多少组）；
+- 真实的账号标签、key 等个人信息，示例里用占位符。
+
+### 存放
+
+`docs/` 随代码提交，在结束该 Issue 的 PR 里统一更新对应的文档（时机见"什么时候写"）。`docs/` 只放给人看的功能手册，面向 Agent 的规范放在 `AgentDocs/`。
+
+开发计划不放在 `docs/`，也不另存计划文件，直接写在 Issue 里：小功能一条 Issue，正文写定稿方案；大功能开总入口 Issue，正文写验收标准和计划清单，每项一个 PR，做完勾掉（规则见 [WORKFLOW.md](WORKFLOW.md) 第 5 节）。
+
+---
+
+## 3. 文档与代码对照表
+
+每份 `docs/*.md` 和 `AgentDocs/*.md` 对应的代码范围。路径从仓库根算起，写目录表示整个目录。跨多处的功能（图库扫描、成片判定等）列出全部相关范围。同一格里紧跟在带路径的文件后、只写文件名的，与前一个文件在同一目录。
+
+### 3.1 对照表
+
+| 文档（小节） | 代码范围 | 覆盖什么 |
+|---|---|---|
+| `docs/albums.md` §1–8 | `server/src/services/albums.ts`、`photoFilter.ts`、`photoQuery.ts`、`days.ts`；`server/src/routes/albums.ts`、`server/src/routes/photos.ts`；`web/src/utils/albumFilter.ts`、`albumDays.ts`、`localDay.ts` | 相册的成员规则、筛选条件、「一天」怎么算、照片查询与统计 |
+| `docs/albums.md` §9 | `web/src/pages/AlbumWall.vue`、`AlbumDetail.vue`、`AlbumPreview.vue`；`web/src/components/album/`（建议与预设相关的组件除外）；`web/src/components/portfolio/FilmReel.vue`；`web/src/utils/albumsApi.ts`、`portfolio.ts`；`server/src/services/albumBackdropTuning.ts`；`server/src/routes/albumBackdrop.ts` | 相册墙、相册内页（筛选与排布）、散页、背景走马灯及其调参 |
+| `docs/albums.md` §10 | `web/src/components/album/AlbumPicker.vue`、`AlbumToast.vue`；`web/src/pages/Gallery.vue`；`web/src/components/gallery/PhotoViewer.vue`；`web/src/composables/appEvents.ts`；`server/src/services/websocket.ts` | 在画廊和查看器里把照片加入 / 移出相册，选相册的弹层，多端实时刷新 |
+| `docs/albums.md` §11 | `server/cli/`；`server/src/services/runtime.ts`；`server/src/middleware/auth.ts`；`server/package.json`（`bin`） | 命令行 `photomap`：命令、运行信息文件、令牌与本机访问限制 |
+| `docs/albums.md` §12 | `server/src/services/residence.ts`；`server/src/routes/config.ts`（常驻地部分）；`web/src/components/settings/panes/ResidenceSetting.vue` | 常驻地：自动推断、手动设置、「是否在外地」 |
+| `docs/albums.md` §13 | `server/src/services/presets.ts`、`presetParams.ts`、`suggestions.ts`；`server/src/routes/presets.ts`、`server/src/routes/suggestions.ts`；`web/src/components/album/SuggestionsDrawer.vue`、`SuggestionConfirm.vue`、`PresetManagerModal.vue`、`PresetParamsFields.vue`；`web/src/utils/suggestionsApi.ts` | 预设与自动建议：识别规则、确认 / 合并 / 忽略、界面与命令行用法 |
+| `docs/gallery.md` | `web/src/pages/Gallery.vue`；`web/src/components/gallery/`（`PhotoGroup.vue`、`DateGroupHeader.vue`、`MonthSidebar.vue`、`MonthMiniMap.vue`、`TimelineNav.vue`、`PhotoHeatmap.vue`、`useBrowsingMonth.ts`、`groupMetrics.ts`、`jumpState.ts`）；`web/src/utils/groupPhotosByDate.ts`、`dayPlaceLabel.ts`、`localDay.ts`、`cameraNames.ts`；`web/src/composables/irisTransition.ts` | 画廊的年月日分组与折叠、瀑布流、小日期并排、日期标签里的地点、宽屏月份侧栏 |
+| `docs/library.md` §1–4 | `server/src/services/libraries.ts`、`scan.ts`、`thumbnail.ts`、`heic.ts`、`reset.ts`；`server/src/routes/libraries.ts`、`fs.ts`、`scan.ts`；`server/src/utils/scanRoot.ts`；`web/src/components/library/`；`web/src/components/scan/`；`web/src/components/ScanModal.vue`、`ScanProgressBar.vue`、`FileRecordModal.vue`；`web/src/utils/progressAdapter.ts`、`progressTracker.ts`、`libraryName.ts` | 图库管理：图库列表、在线 / 离线、封面、扫描、选择文件夹、批量重新扫描、补全 / 重新请求地名的入口、移除、互斥 |
+| `docs/library.md` §5 | `server/src/services/editDetection.ts`、`exif.ts`；`server/src/routes/photos.ts`（手动标记）、`server/src/routes/config.ts`（成片文件夹）；`server/src/scripts/recompute-edit-detection.ts`、`backfill-edit-signals.ts`；`web/src/components/gallery/PhotoViewer.vue`（「后期」区块、成片旗标）；`web/src/utils/portfolio.ts` | 成片判定（强 / 弱线索、原片配对、重算时机、手动标记）、查看器里的「后期」显示、DxO 多软件流程 |
+| `docs/place-names.md` | `server/src/services/places.ts`、`geo.ts`、`apiUsage.ts`、`apiKeys.ts`；`server/src/utils/gcj02.ts`；`server/src/routes/places.ts`、`server/src/routes/photos.ts`（修改地名）；`server/src/scripts/backfill-places.ts`、`api-usage.ts`；`web/src/components/gallery/PlaceEditDialog.vue`；`web/src/components/SettingsCenter.vue`（菜单入口）；`web/src/components/gallery/PhotoViewer.vue`（信息栏「地点」） | 地点组、高德 / Mapbox / Google 取名与自动挑选、API 用量与限额、扫描时的地名流程、地点对话框、维护命令 |
+| `docs/photo-sequences.md` | `server/src/services/sequenceGroups.ts`、`exif.ts`（连拍线索）、`scan.ts`、`libraries.ts`（重新分组的时机）；`server/src/scripts/backfill-sequence-signals.ts`、`recompute-sequence-groups.ts`；`web/src/components/gallery/PhotoGroup.vue`、`PhotoViewer.vue`（组内胶片条）；`web/src/utils/groupPhotosByDate.ts`、`sequenceLabels.ts`；`web/src/stores/photos.ts` | 连拍与包围曝光：各品牌怎样判定「同一串」、画廊里合并成一张卡片、查看器里的组内切换、维护命令 |
+| `docs/shooting-info.md` | `server/src/services/exif.ts`；`server/src/scripts/backfill-shooting-info.ts`；`web/src/utils/shootingInfo.ts`；`web/src/components/gallery/PhotoViewer.vue`（「拍摄参数」） | 拍摄参数（曝光补偿、测光、白平衡、对焦距离、防抖等）的入库规则与显示格式 |
+| `docs/globe-intro.md` | `web/src/utils/globeIntro.ts`、`globeEdge.ts`；`web/src/components/map/GlobeIntroDebug.vue`；`web/src/pages/MapGlobe.vue`；`web/src/composables/useMapCommon.ts`；`web/src/main.ts`（IP 定位预热） | 足迹页入场动画：目标位置的回退顺序、定位缓存与 IP 定位、占屏比例、交互规则、调试面板的入场栏 |
+| `docs/globe-layers.md` | `web/src/utils/globeLayers.ts`；`web/src/components/map/GlobeLayerSwitch.vue`、`GlobeIntroDebug.vue`（地形栏）；`web/src/pages/MapGlobe.vue`；`web/src/utils/mapMarkerPool.ts`；`web/src/components/nav/RulerNav.vue`、`web/src/components/PageTopBar.vue`（顶栏可读性） | 足迹页的底图（标准 / 卫星）、3D 地形、气泡的地形遮挡淡化、深色背景下顶栏的可读性 |
+| `docs/settings.md` | `web/src/components/SettingsCenter.vue`；`web/src/components/settings/`；`web/src/components/ResetModal.vue`；`web/src/composables/colorMode.ts`、`motion.ts`、`nightSky.ts`、`navStyle.ts`、`viewerExit.ts`、`shortcuts.ts`；`server/src/routes/config.ts`、`server/src/routes/reset.ts`；`server/src/services/apiKeys.ts`、`apiUsage.ts`、`reset.ts`；`server/src/index.ts`（只监听本机） | 设置中心：各分类、快捷键页的用户侧行为、成片文件夹、重置、API 额度与密钥、本机访问与安全 |
+| `AgentDocs/UI.md` | `web/src/composables/shortcuts.ts`；`web/src/directives/tooltip.ts`；`web/src/styles.css`（`.app-tooltip`、`.tip-host`、字体变量）；`web/src/components/settings/panes/ShortcutsPane.vue`、`web/src/components/settings/settings.css`、`web/src/components/settings/HelpTip.vue`；`web/src/components/nav/RulerNav.vue`、`web/src/components/PageTopBar.vue`；`web/src/components/gallery/PhotoViewer.vue`（快捷键处理的参考写法） | 界面规范：图标与文字按钮、悬浮提示、快捷键登记、无障碍、分组与层级、字体、深色顶栏 |
+| `AgentDocs/WORKFLOW.md` | `.github/`（`ISSUE_TEMPLATE/`、`pull_request_template.md`）；`server/package.json`、`web/package.json`（预览用的启动命令） | Issue、分支、提交、PR、合并、看板、Milestone、Release 的流程与约定，本地预览的做法 |
+| `AgentDocs/CLEANUP.md` | 无对应代码 | 任务收尾清理临时文件的规则 |
+| `AgentDocs/DOCS.md` | 无对应代码 | 本页：写文档的规则、对照表、核对流程 |
+| `AGENTS.md` | 无对应代码 | 给 Agent 的规则索引：什么时候读哪份规范，以及几条通用规则 |
+
+### 3.2 不对应任何文档的代码
+
+下面这些代码目前没有对应的文档。PR 只改了它们时，核对流程不报「对照表缺这块代码」。
+
+- `web/src/pages/Home.vue`、`Home2.vue`、`Group.vue`、`CelestialMap.vue`，以及 `web/src/components/home/`、`web/src/Assets/`（隐藏页面、星图和素材）；
+- `web/src/components/MapCluster.vue`、`PhotoHoverPreview.vue`、`ThumbnailPreview.vue`，`web/src/utils/clustering.ts`、`screenCluster.ts`、`mapMarkers.ts`（足迹页和星图的气泡聚合与悬浮预览，足迹页只有入场和图层两份文档）；
+- `web/src/components/gallery/usePanZoom.ts`、`useOriginalPreload.ts`（查看器的缩放平移与原图预加载，没有专门文档；查看器的快捷键见 UI.md 和 settings.md）；
+- `server/scripts/`、`server/src/scripts/`里的一次性脚本（`dump-photos.ts`、`reset-db.ts`、`scan-once.ts`、`regenerate-thumbnails.ts`、`update-aspect-ratio.ts`、`backfill-focus-point.ts`）；
+- 构建与依赖配置：`package.json`、`pnpm-lock.yaml`、`tsconfig.json`、`vite.config.ts` 等。
+
+以上之外、又不在 3.1 里的代码，就是对照表缺的。
+
+### 3.3 维护这张表
+
+- 新增一份 `docs/*.md` 或 `AgentDocs/*.md`，同一个 PR 里在 3.1 加一行。
+- 某块代码改由另一份文档覆盖（功能拆分、合并、挪位置），同一个 PR 里更新两份文档对应的行。
+- 新增或重命名的文件落在表里某个目录范围内时不用改表；落在范围之外、而且属于已有文档讲的功能时，把它加进对应那行。
+- 新增的代码不属于任何文档讲的功能、也不需要文档（按第 2 节「什么时候要写」判断）时，把它加进 3.2。
+
+---
+
+## 4. 合并后核对流程
+
+「文档维护」Bot 和任何做文档核对的 Agent 都按这一节做。目的是找出合并之后和代码对不上的文档行，只报告，不修改。
+
+对每个已合并的 PR 依次做：
+
+### 4.1 看它是不是结束 Issue 的那个 PR
+
+PR 描述里写了 `Closes #n` 的才是。
+
+- **是**：它该带上文档（见第 2 节「什么时候写」「什么时候要写」）。
+- **不是**（只完成总入口 Issue 其中一项的中间 PR、没有 Issue 的小改动）：按规则本来就不写文档，所以**不报「文档没更新」**。但仍然要核对它有没有让现有文档变得**错误**。
+
+### 4.2 按对照表找文档
+
+- 取 PR 改动的文件路径，到 3.1 里找对应的文档，只读这些文档里相关的小节，不必通读全部手册。
+- 改动的路径不在 3.1，也不在 3.2：报告「对照表缺这块代码」，附上路径。
+- 只改了 3.2 里的代码、或只改了文档本身（`docs:` 提交）：不需要核对代码对应的文档，记「已核对，无问题」。
+
+### 4.3 判断要报什么
+
+**要报：**
+
+- 文档里的说法和合并后的行为相反或已经过时：规则、阈值的含义、操作步骤、入口位置、默认行为；
+- 结束 Issue 的 PR 新增了一个满足第 2 节「什么时候要写」条件的功能，却没有文档；
+- `AgentDocs` 里的规则和代码对不上，例如 UI.md 说快捷键都在 `shortcuts.ts` 登记，代码却另起了一套。
+
+**不报：**
+
+- `docs/` 里本来就不写的内容：接口路径、函数名、文件清单、具体数值；
+- 纯措辞偏好；
+- 修 bug、调样式、小的体验调整、单纯重构这类按规则不用写文档的改动（前提是没有让现有文档的说法变错）。
+
+### 4.4 报告格式
+
+每个问题一行：
+
+```
+`文档文件:行号` → 现在写的是什么、哪里不对 → 由哪个 PR 引起（PR 标题和链接，带功能名称） → 建议怎么改（一句话）
+```
+
+例如：
+
+```
+`docs/gallery.md:44` → 写「少于当前列数算小日期」，合并后改为「不多于列数」 → 由 PR #<编号>「feat(gallery): <功能名称>」引起（链接） → 把「少于」改成「不多于」，并更新例子
+```
+
+上面的内容只是示意。没有问题的 PR 合成一行，如「PR #<编号>「fix(album): <功能名称>」已核对，无问题」。引用 Issue 或 PR 时按 AGENTS.md 规则带上功能名称，不能只写编号。
+
+### 4.5 后续
+
+- 报告只给主人看：不直接改文档，也不在 PR 或 Issue 上评论。
+- 主人看过后，把确认要改的行交给「开发」，开一个只改文档的 PR（走 [WORKFLOW.md](WORKFLOW.md) 的分支、提交、PR 流程）。
