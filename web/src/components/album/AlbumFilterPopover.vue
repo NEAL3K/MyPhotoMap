@@ -2,7 +2,7 @@
   <div ref="rootEl" class="filter">
     <button ref="btnEl" type="button" class="tool-btn" :class="{ on: activeN > 0 }" :aria-expanded="open"
       aria-haspopup="dialog" :aria-label="activeN ? `筛选照片，已选 ${activeN} 项条件` : '筛选照片'"
-      v-tooltip.bottom="'按相机、镜头、焦段、地点、时间筛选，只影响这次查看'" @click="toggle">
+      @click="toggle">
       <span>筛选<template v-if="activeN"> · {{ activeN }}</template></span>
     </button>
 
@@ -16,7 +16,8 @@
         <section class="sec">
           <h3 class="sec-title">范围</h3>
           <div class="chips">
-            <button type="button" class="chip" :aria-pressed="onlyEdited" @click="emit('update:onlyEdited', !onlyEdited)">
+            <button type="button" class="chip" :aria-pressed="modelValue.onlyEdited"
+              @click="emit('update:modelValue', { ...modelValue, onlyEdited: !modelValue.onlyEdited })">
               <span>只看成片</span>
             </button>
           </div>
@@ -101,14 +102,12 @@ import type { AlbumFacets, AlbumFilter, FacetOption } from './types'
 const props = defineProps<{
   modelValue: AlbumFilter
   facets: AlbumFacets
-  onlyEdited: boolean
-  activeN: number // 设了条件的维度数（不含「只看成片」，它在抬头有自己的开关）
+  activeN: number // 设了条件的维度数（含「只看成片」）
   matched: number
   total: number
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: AlbumFilter): void
-  (e: 'update:onlyEdited', v: boolean): void
   (e: 'clear'): void
 }>()
 

@@ -1,7 +1,7 @@
 <template>
   <div ref="rootEl" class="layout-menu">
     <button ref="btnEl" type="button" class="tool-btn" :aria-expanded="open" aria-haspopup="menu"
-      :aria-label="`画布排布：${currentLabel}，点击更换`" v-tooltip.bottom="'更换画布的分团方式'" @click="toggle">
+      :aria-label="`画布排布：${currentLabel}，点击更换`" @click="toggle">
       <span>排布 · {{ currentLabel }}</span>
       <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
     </button>

@@ -1,6 +1,6 @@
 <template>
   <div class="album" :class="{ leaving }">
-    <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，「只看成片」开关在右侧 -->
+    <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
     <header class="album-head">
       <RouterLink to="/albums" class="back-link" aria-label="返回相册墙" v-tooltip.bottom="'返回相册墙'">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
@@ -12,13 +12,8 @@
       </div>
       <div class="head-tools">
         <AlbumLayoutMenu v-model="layoutMode" />
-        <AlbumFilterPopover v-model="filter" v-model:only-edited="onlyEdited" :facets="facets" :active-n="activeN"
-          :matched="matchedCount" :total="photos.length" @clear="clearFilter" />
-        <button type="button" class="only-toggle" role="switch" :aria-checked="onlyEdited"
-          @click="onlyEdited = !onlyEdited">
-          <span class="track" aria-hidden="true"><span class="knob"></span></span>
-          <span class="only-text">只看成片</span>
-        </button>
+        <AlbumFilterPopover v-model="filter" :facets="facets" :active-n="activeN" :matched="matchedCount"
+          :total="photos.length" @clear="clearFilter" />
       </div>
     </header>
 
@@ -32,10 +27,9 @@
     <!-- 当前筛选下没有照片 -->
     <div v-if="!clusters.length" class="empty">
       <template v-if="photos.length">
-        <p class="empty-title">{{ activeN ? '没有符合筛选的照片' : '这本相册还没有成片' }}</p>
+        <p class="empty-title">{{ activeN === 1 && onlyEdited ? '这本相册还没有成片' : '没有符合筛选的照片' }}</p>
         <div class="empty-actions">
-          <button v-if="activeN" type="button" class="text-btn" @click="clearFilter">清空筛选</button>
-          <button v-if="onlyEdited" type="button" class="text-btn" @click="onlyEdited = false">显示全部照片</button>
+          <button type="button" class="text-btn" @click="clearFilter">清空筛选</button>
         </div>
       </template>
       <p v-else class="empty-title">这本相册还是空的</p>
@@ -76,16 +70,9 @@ const props = defineProps<{
   title: string
 }>()
 
-// ---- 只看成片：选择记在本机，所有相册通用 ----
-const ONLY_KEY = 'album-only-edited'
-const onlyEdited = ref(false)
-try { onlyEdited.value = localStorage.getItem(ONLY_KEY) === '1' } catch { /* 读不到就默认显示全部 */ }
-watch(onlyEdited, (v) => {
-  try { localStorage.setItem(ONLY_KEY, v ? '1' : '0') } catch { /* 忽略 */ }
-})
-
-// ---- 精细筛选与排布：只管这次查看，不改相册成员；切换相册（页面重新挂载）时回到默认 ----
+// ---- 筛选（含「只看成片」）与排布：只管这次查看，不改相册成员，也不记住；切换相册（页面重新挂载）时回到默认 ----
 const filter = ref(emptyFilter())
+const onlyEdited = computed(() => filter.value.onlyEdited)
 const layoutMode = ref<LayoutMode>('day')
 const facets = computed(() => computeFacets(props.photos))
 const activeN = computed(() => activeCount(filter.value))
@@ -276,7 +263,7 @@ onBeforeRouteLeave(() => {
   outline-offset: 1px;
 }
 
-/* 右侧的操作区：排布、筛选、只看成片 */
+/* 右侧的操作区：排布、筛选 */
 .head-tools {
   flex: none;
   display: flex;
@@ -337,59 +324,6 @@ onBeforeRouteLeave(() => {
 .text-btn:disabled {
   opacity: 0.3;
   cursor: default;
-}
-
-/* 「只看成片」开关 */
-.only-toggle {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--p-text);
-  cursor: pointer;
-}
-
-.only-toggle .track {
-  position: relative;
-  width: 26px;
-  height: 14px;
-  border-radius: 7px;
-  border: 1px solid var(--p-line);
-  background: transparent;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
-}
-
-.only-toggle .knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--p-muted);
-  transition: transform 0.2s ease, background-color 0.2s ease;
-}
-
-.only-toggle[aria-checked='true'] .track {
-  background: var(--p-text);
-  border-color: var(--p-text);
-}
-
-.only-toggle[aria-checked='true'] .knob {
-  transform: translateX(12px);
-  background: var(--p-bg);
-}
-
-.only-text {
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.only-toggle:hover .only-text {
-  opacity: 0.6;
 }
 
 /* ---- 空状态 ---- */
@@ -485,9 +419,7 @@ html[data-motion='low'] .album {
 }
 
 html[data-motion='low'] .back-link,
-html[data-motion='low'] .back-link svg,
-html[data-motion='low'] .only-toggle .track,
-html[data-motion='low'] .only-toggle .knob {
+html[data-motion='low'] .back-link svg {
   transition: none;
 }
 </style>

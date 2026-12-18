@@ -23,6 +23,7 @@ export interface AlbumFilter {
   places: string[]
   days: string[] // 'YYYY-MM-DD'，或 '未知日期'
   slots: string[] // 光线时段的 key
+  onlyEdited: boolean // 只看成片：和上面的维度一样，只管这次查看
 }
 
 // 一个可选项及它在本相册里的张数

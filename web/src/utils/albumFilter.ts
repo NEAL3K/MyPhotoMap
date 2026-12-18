@@ -88,12 +88,12 @@ const dayOf = (p: Photo) => photoDayKey(p) ?? UNKNOWN_DAY
 // ---------- 筛选条件 ----------
 
 export function emptyFilter(): AlbumFilter {
-  return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [] }
+  return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [], onlyEdited: false }
 }
 
 const hasFocalRange = (f: AlbumFilter) => f.focalMin != null || f.focalMax != null
 
-/** 有几个维度设了条件（焦段的区间与精确范围算一个维度） */
+/** 有几个维度设了条件（焦段的区间与精确范围算一个维度；「只看成片」也算一个） */
 export function activeCount(f: AlbumFilter): number {
   return (
     (f.cameras.length ? 1 : 0) +
@@ -101,11 +101,12 @@ export function activeCount(f: AlbumFilter): number {
     (f.focalBands.length || hasFocalRange(f) ? 1 : 0) +
     (f.places.length ? 1 : 0) +
     (f.days.length ? 1 : 0) +
-    (f.slots.length ? 1 : 0)
+    (f.slots.length ? 1 : 0) +
+    (f.onlyEdited ? 1 : 0)
   )
 }
 
-/** 某张照片是否符合精细筛选；没有对应信息的照片在该维度有条件时一律不符合 */
+/** 某张照片是否符合精细筛选；没有对应信息的照片在该维度有条件时一律不符合。「只看成片」不在这里判断，由分团时处理（标签里的地点不受它影响） */
 export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
   if (f.cameras.length) {
     const v = cameraOf(p)
