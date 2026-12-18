@@ -269,7 +269,7 @@ async function onViewerExit(lastId: string) {
   if (galleryExitBehavior.value !== 'follow') return
   const place = photoPlace.value.get(lastId)
   if (!place) return
-  await nextTick() // 查看器关闭后页面才解除滚动锁定
+  await nextTick() // 等查看器开始淡出（页面滚动此时仍锁着，视口被冻结时程序里的 scrollTo 照常生效）
   let card = findCard(place.card)
   if (!card) {
     // 卡片所在的分组离视口太远还没挂载：先跳到那一天（查看器正在淡出，盖住这一跳），等分组挂载
@@ -541,6 +541,7 @@ onMounted(() => {
   content: '';
   position: fixed;
   inset: 0;
+  right: var(--scroll-lock-w, 0px); /* 查看器锁定滚动期间让出滚动条的宽度，见 useScrollLock */
   z-index: 0;
   pointer-events: none;
   opacity: var(--g-nebula-opacity);
@@ -594,6 +595,7 @@ onMounted(() => {
   display: block;
   position: fixed;
   inset: 0;
+  right: var(--scroll-lock-w, 0px);
   z-index: 1;
   pointer-events: none;
   opacity: var(--g-stars-opacity);
@@ -624,6 +626,7 @@ onMounted(() => {
   content: '';
   position: fixed;
   inset: 0;
+  right: var(--scroll-lock-w, 0px);
   z-index: 1;
   pointer-events: none;
   opacity: var(--g-stars-opacity);
@@ -760,7 +763,8 @@ main {
 /* 选择模式底部的批量操作条：固定在视口底部居中，高于照片流与时间轴，低于查看器 */
 .sel-bar {
   position: fixed;
-  left: 50%;
+  /* 居中于“去掉滚动条的视口”：查看器锁定滚动期间滚动条消失，向左补回一半宽度（见 useScrollLock） */
+  left: calc(50% - var(--scroll-lock-w, 0px) / 2);
   bottom: 24px;
   z-index: 40;
   display: flex;

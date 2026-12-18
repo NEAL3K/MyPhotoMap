@@ -1192,7 +1192,7 @@ onBeforeUnmount(() => {
     --tl-label-gap: 6px;
 
     position: fixed;
-    right: 0;
+    right: var(--scroll-lock-w, 0px); /* 查看器锁定滚动期间让出滚动条的宽度，见 useScrollLock */
     top: 84px;
     bottom: 24px;
     z-index: 100;

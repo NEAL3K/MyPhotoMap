@@ -174,7 +174,7 @@ let lastIndex: number | null = null
   position: fixed;
   top: 0;
   left: 0;
-  right: 0;
+  right: var(--scroll-lock-w, 0px); /* 查看器锁定滚动期间让出滚动条的宽度，见 useScrollLock */
   height: 76px; /* 顶栏高度，与胶片条等高，页面顶部留白沿用；标尺下沿（.scale top + 指针底边）不要超过它 */
   z-index: 20;
   background: transparent;

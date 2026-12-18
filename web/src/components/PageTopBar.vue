@@ -86,7 +86,8 @@ const toggleLang = () => {
   position: fixed;
   top: 0;
   left: 0;
-  right: 0;
+  /* 查看器锁定页面滚动期间滚动条消失，右边让出同样的宽度，顶栏不跟着变宽（见 useScrollLock） */
+  right: var(--scroll-lock-w, 0px);
   display: flex;
   align-items: center;
   /* 两端对齐：nav 在左，tools 在右 */
