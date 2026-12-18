@@ -128,7 +128,8 @@
                     <!-- 连拍 / 包围曝光：胶片条上方始终预留一格位置（图片不随之缩放）；
                          当前照片属于一组时，这一组的全部成员从主胶片条后方上滑出现，离开时下滑收起 -->
                     <div class="seq-wrap" :class="{ open: !!curRun }" :inert="!curRun">
-                        <div ref="seqStripRef" class="seq-strip" @wheel="onSeqStripWheel">
+                        <div ref="seqStripRef" class="seq-strip" @wheel="seqSmooth.onWheel" @scroll.passive="seqSmooth.onScroll"
+                            @pointerdown.passive="seqSmooth.cancel" @touchstart.passive="seqSmooth.cancel">
                             <template v-if="shownRun">
                                 <span class="seq-label">{{ SEQ_LABELS[shownRun.kind] }} · {{ shownPos }} / {{ shownRun.end - shownRun.start + 1 }}</span>
                                 <button v-for="m in shownMembers" :key="m.id" class="seq-thumb" :class="{ active: m.id === photoId }"
@@ -142,7 +143,8 @@
                     <!-- 底部胶片条：使用方可用 #filmstrip 插槽换成自己的条（如相册的齿孔胶片），不传时用下面的默认条。
                          默认条里一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
                     <slot name="filmstrip" :photo="photo" :index="index" :select="selectIndex">
-                        <div ref="filmstripRef" class="filmstrip" @wheel="onFilmstripWheel">
+                        <div ref="filmstripRef" class="filmstrip" @wheel="filmSmooth.onWheel" @scroll.passive="filmSmooth.onScroll"
+                            @pointerdown.passive="filmSmooth.cancel" @touchstart.passive="filmSmooth.cancel">
                             <button v-for="it in filmItems" :key="it.p.id" class="film-thumb"
                                 :class="{ active: it.active, stacked: !!it.run }"
                                 :data-active="it.active || undefined" v-tooltip.top.dark="it.p.title" @click="select(it.p.id)">
@@ -261,6 +263,7 @@ import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { useMotion } from '../../composables/motion'
+import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { usePhotosStore } from '../../stores/photos'
 import { inPortfolio } from '../../utils/portfolio'
 import { cameraName, lensName } from '../../utils/cameraNames'
@@ -620,45 +623,40 @@ const frameStyle = computed(() => {
     return ratio ? { '--ratio': String(ratio) } : undefined
 })
 
-// ---- 胶片条：当前项保持居中 ----
+// ---- 胶片条：当前项保持居中；滚轮与居中都走平滑滚动（带惯性，与相册胶片条同一套） ----
 const filmstripRef = ref<HTMLElement | null>(null)
+const filmSmooth = useSmoothHScroll(filmstripRef)
+
+// 把条内的当前项滚到正中：目标 = 当前格中心 − 条宽 / 2
+// 用屏幕坐标换算（不受内边距、粘性标签影响），并除以祖先的缩放比例（查看器进场动画期间可能带缩放）
+function centerActive(strip: HTMLElement | null, smooth: boolean, scrollToX: (x: number, smooth: boolean) => void) {
+    const el = strip?.querySelector<HTMLElement>('[data-active]')
+    if (!strip || !el) return
+    const s = strip.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    const k = strip.offsetWidth ? s.width / strip.offsetWidth : 1
+    const center = (r.left - s.left + r.width / 2) / k + strip.scrollLeft
+    scrollToX(center - strip.clientWidth / 2, smooth)
+}
 
 // 刚打开时直接定位到当前项，之后切换照片才平滑滚动
 watch(index, async (i, prev) => {
     if (i < 0) return
     const opening = prev === undefined || prev < 0
     await nextTick()
-    const el = filmstripRef.value?.querySelector<HTMLElement>('[data-active]')
-    const smooth = !opening && !isLow.value
-    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: smooth ? 'smooth' : ('instant' as ScrollBehavior) })
+    centerActive(filmstripRef.value, !opening && !isLow.value, filmSmooth.scrollToX)
 }, { immediate: true })
-
-// 竖向滚轮转成横向滚动；触控板的横向滑动本身就能滚，不处理
-function wheelToHorizontal(el: HTMLElement | null, e: WheelEvent) {
-    if (!el || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
-    e.preventDefault()
-    // deltaMode：0 像素，1 行，2 页
-    const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? el.clientWidth : 1
-    el.scrollLeft += e.deltaY * unit
-}
-function onFilmstripWheel(e: WheelEvent) {
-    wheelToHorizontal(filmstripRef.value, e)
-}
 
 // ---- 组内胶片条：当前成员保持居中（逻辑同主胶片条）----
 const seqStripRef = ref<HTMLElement | null>(null)
+const seqSmooth = useSmoothHScroll(seqStripRef)
 watch(() => [index.value, curRun.value ? curRun.value.start : -1] as const, async ([i, start], old) => {
     if (i < 0 || start < 0) return
     // 刚打开、或刚进入另一组时直接定位（此时条还在展开，平滑滚动没有意义）
     const entering = !old || old[1] !== start
     await nextTick()
-    const el = seqStripRef.value?.querySelector<HTMLElement>('[data-active]')
-    const smooth = !entering && !isLow.value
-    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: smooth ? 'smooth' : ('instant' as ScrollBehavior) })
+    centerActive(seqStripRef.value, !entering && !isLow.value, seqSmooth.scrollToX)
 }, { immediate: true })
-function onSeqStripWheel(e: WheelEvent) {
-    wheelToHorizontal(seqStripRef.value, e)
-}
 
 // ---- 信息卡片开关：照片舞台 FLIP ----
 // 卡片展开时只有 .stage 让出右侧宽度（顶栏与底部胶片条保持全宽不重排）。
@@ -1622,7 +1620,7 @@ const postProcess = computed(() => {
     /* 叠在图片区（.stage 延伸进来的部分）之上 */
     position: relative;
     z-index: 1;
-    /* 用 clip 而不是 hidden：hidden 仍是可滚动容器，组内条居中时的 scrollIntoView 会把它纵向滚动，
+    /* 用 clip 而不是 hidden：hidden 仍是可滚动容器，组内条居中时的滚动定位可能把它纵向滚动，
        导致上滑时先冲过头再回落；clip 只裁剪、不可滚动 */
     overflow: clip;
 }
