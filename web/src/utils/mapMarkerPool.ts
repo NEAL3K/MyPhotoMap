@@ -47,7 +47,10 @@ export function createMarkerPool(onClick: (item: MarkerItem) => void) {
     const props = reactive<ClusterProps>({ isCluster: false, count: 1, zoom: 1 })
     const app = createApp({ render: () => h(MapCluster, props) })
     app.mount(el)
-    const slot: Slot = { el, marker: new mapboxgl.Marker({ element: el, anchor: 'center' }), app, props, item: null, onMap: false }
+    // occludedOpacity: 1 关闭 Mapbox 的「被地形遮挡就淡成 0.2」：Standard 样式默认开着地形（低缩放时起伏为 0），
+    // 标记落在画面中心（相机正下方）时，「到相机距离 < 到标记距离 × 0.9」会因舍入误差被误判为遮挡
+    const marker = new mapboxgl.Marker({ element: el, anchor: 'center', occludedOpacity: 1 })
+    const slot: Slot = { el, marker, app, props, item: null, onMap: false }
     el.addEventListener('click', () => { if (slot.item) onClick(slot.item) })
     return slot
   }
