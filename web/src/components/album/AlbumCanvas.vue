@@ -6,9 +6,8 @@
       <!-- 团：只留标签，位置写在容器上（可平移），缩放写在 .label 上，两者互不干扰 -->
       <div v-for="c in layout.shown" :key="c.rkey" class="cluster" :data-fresh="c.fresh ? '' : null"
         :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
-        <div class="label" :data-w="c.fw + LABEL_SPILL" :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }"
-          :title="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">
-          <div class="l1">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></div>
+        <div class="label" :data-w="c.fw + LABEL_SPILL" :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }">
+          <div class="l1" v-tooltip.overflow="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></div>
           <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</div>
         </div>
       </div>
@@ -779,7 +778,9 @@ watch(
   text-overflow: ellipsis;
 }
 
+/* .label 本身不接收指针；被截断的第一行要能悬浮出完整文字 */
 .l1 {
+  pointer-events: auto;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
