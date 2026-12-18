@@ -7,7 +7,7 @@
           <h2 id="pm-title">管理预设</h2>
           <p class="pm-sub">每个预设是一套识别规则，决定什么样的照片算「一次经历」</p>
         </div>
-        <button type="button" class="sg-icon" v-tooltip.bottom="'关闭（Esc）'" aria-label="关闭管理预设" @click="request({ kind: 'close' })">
+        <button type="button" class="sg-icon" aria-label="关闭管理预设" @click="request({ kind: 'close' })">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </header>
@@ -103,10 +103,10 @@
 
           <footer class="pm-actions">
             <template v-if="current">
-              <button type="button" class="sg-btn ghost small" :disabled="busy || dirty" v-tooltip="dirty ? '先保存或放弃修改再复制' : '复制成一个自定义预设，原来的不变'"
-                @click="doDuplicate">复制一份</button>
-              <button v-if="current.builtin" type="button" class="sg-btn ghost small" :disabled="busy || (!current.modified && !dirty)"
-                v-tooltip="'参数回到最初的默认值'" @click="doReset">恢复默认</button>
+              <span class="tip-host" v-tooltip="dirty ? '先保存或放弃修改再复制' : '复制成一个自定义预设，原来的不变'">
+                <button type="button" class="sg-btn ghost small" :disabled="busy || dirty" @click="doDuplicate">复制一份</button>
+              </span>
+              <button v-if="current.builtin" type="button" class="sg-btn ghost small" :disabled="busy || (!current.modified && !dirty)" @click="doReset">恢复默认</button>
               <button v-else type="button" class="sg-btn ghost small danger" :disabled="busy" @click="confirmDelete = true">删除</button>
             </template>
             <span class="sg-spacer"></span>

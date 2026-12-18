@@ -11,7 +11,7 @@
           class="res-auto">自动</span>
         <span v-for="c in state.cities" :key="c" class="res-chip" :class="{ 'is-ghost': !daysByCity.has(c) }" role="listitem">
           <span class="res-name">{{ c }}</span><span class="res-days">{{ daysLabel(c) }}</span>
-          <button v-if="state.mode === 'manual'" v-tooltip="`移除 ${c}`" type="button" class="res-remove"
+          <button v-if="state.mode === 'manual'" type="button" class="res-remove"
             :aria-label="`移除 ${c}`" :disabled="busy" @click="save(state.cities.filter((x) => x !== c), `已移除 ${c}`)">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"
               stroke-linecap="round" aria-hidden="true">

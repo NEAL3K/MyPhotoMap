@@ -16,7 +16,7 @@
             <div class="actions">
               <!-- 选择模式：点击照片勾选，底部出现批量加入 / 移出相册的操作条 -->
               <button class="pill" :class="{ active: selectMode }" :disabled="photos.length === 0"
-                :title="selectMode ? '退出选择（Esc）' : '选择多张照片，批量加入或移出相册'" @click="toggleSelectMode">
+                v-tooltip="selectMode ? '' : '选择多张照片，批量加入或移出相册'" @click="toggleSelectMode">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="4" y="4" width="16" height="16" rx="3" />
@@ -24,8 +24,7 @@
                 </svg>
                 {{ selectMode ? '退出选择' : '选择' }}
               </button>
-              <button class="pill" @click="toggleSortOrder"
-                :title="sortAscending ? '当前：按时间正序（点击切换为倒序）' : '当前：按时间倒序（点击切换为正序）'">
+              <button class="pill" @click="toggleSortOrder">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path v-if="sortAscending" d="M12 19V5M5 12l7-7 7 7" />

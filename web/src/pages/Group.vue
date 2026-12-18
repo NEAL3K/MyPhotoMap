@@ -10,7 +10,7 @@
     </header>
     <main>
       <div class="grid">
-        <a v-for="p in photos" :key="p.id" class="card" :href="p.originalUrl" target="_blank" rel="noreferrer" :title="p.title">
+        <a v-for="p in photos" :key="p.id" class="card" :href="p.originalUrl" target="_blank" rel="noreferrer">
           <img :src="p.thumbnailUrl" :alt="p.title" />
           <div class="meta">
             <div class="title">{{ p.title }}</div>

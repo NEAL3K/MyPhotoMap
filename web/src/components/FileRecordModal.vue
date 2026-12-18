@@ -19,7 +19,7 @@
           <div v-else class="file-list">
             <div v-for="(file, index) in files" :key="index" class="file-item">
               <span class="file-index">{{ index + 1 }}.</span>
-              <span class="file-name" :title="file">{{ truncateFileName(file) }}</span>
+              <span class="file-name" v-tooltip="file.length > FILE_NAME_MAX ? file : ''">{{ truncateFileName(file) }}</span>
             </div>
           </div>
         </div>
@@ -58,7 +58,8 @@ const currentLabel = computed(() => props.categoryConfig[props.category]?.label 
 const currentColor = computed(() => props.categoryConfig[props.category]?.color || '#fff')
 
 // 文件名截断逻辑
-const truncateFileName = (fileName: string, maxLength = 50): string => {
+const FILE_NAME_MAX = 50
+const truncateFileName = (fileName: string, maxLength = FILE_NAME_MAX): string => {
   if (fileName.length <= maxLength) return fileName
 
   // 提取扩展名

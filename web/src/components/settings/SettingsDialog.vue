@@ -5,7 +5,7 @@
         <div ref="containerRef" class="sd-container" role="dialog" aria-modal="true" aria-label="设置" tabindex="-1">
           <header class="sd-top">
             <h2 class="sd-top-title">设置</h2>
-            <button type="button" class="sd-close" aria-label="关闭设置" title="关闭" @click="close">
+            <button type="button" class="sd-close" aria-label="关闭设置" @click="close">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />

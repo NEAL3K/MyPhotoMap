@@ -4,7 +4,7 @@
 
         <!-- 当前路径 + 上一级 -->
         <div class="browse-pathbar">
-            <div class="browse-path" :title="currentLabel">{{ currentLabel }}</div>
+            <div class="browse-path" v-tooltip.overflow="currentLabel">{{ currentLabel }}</div>
             <button type="button" class="modal-btn modal-btn-secondary browse-up" :disabled="!canGoUp || loading"
                 @click="goUp">
                 上一级
@@ -20,7 +20,7 @@
                 <template v-if="listing.shortcuts?.length">
                     <div class="browse-group-title">快捷位置</div>
                     <button v-for="s in listing.shortcuts" :key="'s:' + s.path" type="button" class="browse-row"
-                        :title="s.path" @click="open(s.path)">
+                        v-tooltip="s.path" @click="open(s.path)">
                         <svg class="browse-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M3 11l9-8 9 8" />
@@ -35,7 +35,7 @@
                 </div>
 
                 <button v-for="e in listing.entries" :key="e.path" type="button" class="browse-row"
-                    :title="e.name" @click="open(e.path)">
+                    @click="open(e.path)">
                     <svg v-if="listing.path === null" class="browse-icon" viewBox="0 0 24 24" fill="none"
                         stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                         <rect x="3" y="14" width="18" height="6" rx="1.5" />
@@ -46,7 +46,7 @@
                         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                     </svg>
-                    <span class="browse-name">{{ e.name }}</span>
+                    <span class="browse-name" v-tooltip.overflow="e.name">{{ e.name }}</span>
                 </button>
 
                 <div v-if="!listing.entries.length && listing.path !== null" class="browse-hint">

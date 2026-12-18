@@ -5,7 +5,7 @@
         <div class="lib-container" role="dialog" aria-modal="true" aria-label="图库">
           <header class="lib-top">
             <h2 class="lib-top-title">图库</h2>
-            <button type="button" class="lib-close" aria-label="关闭图库" title="关闭" :disabled="running"
+            <button type="button" class="lib-close" aria-label="关闭图库" :disabled="running"
               @click="close">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linecap="round" aria-hidden="true">
@@ -47,7 +47,7 @@
                   :role="selecting ? 'checkbox' : undefined"
                   :aria-checked="selecting ? (picked.has(keyOf(l)) ? 'true' : 'false') : undefined"
                   :aria-disabled="selecting && !updatable(l) ? 'true' : undefined"
-                  :title="selecting ? updateTitle(l) : undefined" @click="onItemClick(l)">
+                  v-tooltip="selecting ? updateTitle(l) : ''" @click="onItemClick(l)">
                   <span v-if="selecting" class="lib-box" :class="{ on: picked.has(keyOf(l)) }" aria-hidden="true">
                     <svg v-if="picked.has(keyOf(l))" viewBox="0 0 16 16" width="12" height="12" fill="none"
                       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path
@@ -68,7 +68,7 @@
                   </span>
                 </button>
                 <button v-if="libs.length && !selecting" type="button" class="lib-add" :disabled="running || geoRunning"
-                  aria-label="添加图库" title="添加图库" @click="openScan('')">
+                  aria-label="添加图库" @click="openScan('')">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                     stroke-linecap="round" aria-hidden="true">
                     <path d="M12 5v14M5 12h14" />
@@ -105,10 +105,15 @@
                           :text="['这些是较早扫描的照片，当时还没有记录来源文件夹', '重新扫描它们所在的文件夹后，会自动归入对应图库']" /></p>
                       <p class="lib-span">{{ spanText(cur) }}</p>
                       <div class="lib-btns">
-                        <button type="button" class="act-btn lib-update" :disabled="updateDisabled(cur) || geoRunning"
-                          :title="updateTitle(cur)" @click="openScan(cur.root ?? '')">重新扫描</button>
-                        <button type="button" class="act-btn lib-update" :disabled="openDisabled(cur)"
-                          :title="openTitle(cur)" @click="openFolder(cur)">打开文件夹</button>
+                        <!-- 不能点的按钮收不到悬停事件，原因提示挂在外面一层 span 上 -->
+                        <span class="tip-host" v-tooltip="updateTitle(cur)">
+                          <button type="button" class="act-btn lib-update" :disabled="updateDisabled(cur) || geoRunning"
+                            @click="openScan(cur.root ?? '')">重新扫描</button>
+                        </span>
+                        <span class="tip-host" v-tooltip="openTitle(cur)">
+                          <button type="button" class="act-btn lib-update" :disabled="openDisabled(cur)"
+                            @click="openFolder(cur)">打开文件夹</button>
+                        </span>
                       </div>
                       <p v-if="openError" class="lib-err">{{ openError }}</p>
                     </div>
@@ -154,10 +159,14 @@
                       </span>
                     </div>
                     <div class="lib-row-btns">
-                      <button type="button" class="act-btn" :disabled="fillDisabled(cur)" :title="fillTitle(cur)"
-                        @click="askGeocode('fill')">{{ estimating === 'fill' ? '估算中…' : '补全缺失' }}</button>
-                      <button type="button" class="act-btn" :disabled="refreshDisabled(cur)" :title="refreshTitle(cur)"
-                        @click="askGeocode('refresh')">{{ estimating === 'refresh' ? '估算中…' : '全部重新请求' }}</button>
+                      <span class="tip-host" v-tooltip="fillTitle(cur)">
+                        <button type="button" class="act-btn" :disabled="fillDisabled(cur)"
+                          @click="askGeocode('fill')">{{ estimating === 'fill' ? '估算中…' : '补全缺失' }}</button>
+                      </span>
+                      <span class="tip-host" v-tooltip="refreshTitle(cur)">
+                        <button type="button" class="act-btn" :disabled="refreshDisabled(cur)"
+                          @click="askGeocode('refresh')">{{ estimating === 'refresh' ? '估算中…' : '全部重新请求' }}</button>
+                      </span>
                     </div>
                   </div>
                   <div v-if="geoShown(cur)" class="lib-geo" :class="{ 'is-error': !!geoError && !(job && job.running) }">
