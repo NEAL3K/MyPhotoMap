@@ -83,6 +83,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useColorMode } from '../../composables/colorMode'
+import { matches } from '../../composables/shortcuts'
 import { INTRO_FIELDS, sanitizeIntroParams, type IntroField, type IntroParams } from '../../utils/globeIntro'
 import {
   DEFAULT_EXAGGERATION, EXAGGERATION_MAX, EXAGGERATION_MIN, EXAGGERATION_STEP, sanitizeExaggeration, serializeTerrain,
@@ -198,11 +199,10 @@ const onKey = (e: KeyboardEvent) => {
     if (!isRange && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable)) return
   }
   if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
-  const k = e.key.toLowerCase()
-  if (k === 'r') { if (tab.value !== 'intro') return; e.preventDefault(); replay() }
-  else if (k === 'd') { e.preventDefault(); reset() }
-  else if (k === 'c') { e.preventDefault(); void copy() }
-  else if (k === 'escape') { open.value = false }
+  if (matches(e, 'globe.replay')) { if (tab.value !== 'intro') return; e.preventDefault(); replay() }
+  else if (matches(e, 'globe.reset')) { e.preventDefault(); reset() }
+  else if (matches(e, 'globe.copy')) { e.preventDefault(); void copy() }
+  else if (e.key === 'Escape') { open.value = false }
 }
 
 onMounted(() => window.addEventListener('keydown', onKey))

@@ -36,6 +36,10 @@
                         <path d="M12 3v18" />
                         <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />
                       </template>
+                      <template v-else-if="c.id === 'shortcuts'">
+                        <rect x="2.5" y="6" width="19" height="12" rx="2" />
+                        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+                      </template>
                       <template v-else-if="c.id === 'library'">
                         <rect x="3" y="4" width="18" height="16" rx="2" />
                         <circle cx="9" cy="10" r="1.6" />
@@ -73,6 +77,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
 import { categories, type CategoryId, type SettingsCategory } from './registry'
 import AppearancePane from './panes/AppearancePane.vue'
+import ShortcutsPane from './panes/ShortcutsPane.vue'
 import LibraryPane from './panes/LibraryPane.vue'
 import ApiPane from './panes/ApiPane.vue'
 import { lockPageScroll } from './useScrollLock'
@@ -83,6 +88,7 @@ const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 
 const panes: Record<CategoryId, Component> = {
   appearance: AppearancePane,
+  shortcuts: ShortcutsPane,
   library: LibraryPane,
   api: ApiPane,
 }

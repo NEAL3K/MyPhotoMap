@@ -1,0 +1,282 @@
+import { computed, ref } from 'vue'
+
+/**
+ * 快捷键统一清单：每个操作登记所属范围、名称与默认按键，各组件用 matches() 判断按键，
+ * 设置页「快捷键」与查看器的快捷键面板都从这里读取当前实际生效的按键。
+ *
+ * - 只有「可改」的操作能在设置里改键（单个按键，不支持组合键）；
+ * - Esc、回车、空格是固定约定，鼠标操作也只读，作为只读行列在 SCOPES 里，不参与改键；
+ * - 同一范围内按键不能重复，不同范围之间允许相同；
+ * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
+ */
+
+export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery'
+
+export type ShortcutId =
+  | 'viewer.prev'
+  | 'viewer.next'
+  | 'viewer.focusZoom'
+  | 'viewer.portfolio'
+  | 'viewer.info'
+  | 'suggest.dismiss'
+  | 'suggest.restore'
+  | 'globe.replay'
+  | 'globe.reset'
+  | 'globe.copy'
+
+export interface ShortcutAction {
+  id: ShortcutId
+  scope: ShortcutScope
+  label: string
+  /** 补充说明：适用条件等 */
+  hint?: string
+  /** 默认按键，格式同 KeyboardEvent.key（字母小写） */
+  defaultKey: string
+}
+
+const ACTIONS: ShortcutAction[] = [
+  { id: 'viewer.prev', scope: 'viewer', label: '上一张', defaultKey: 'ArrowLeft' },
+  { id: 'viewer.next', scope: 'viewer', label: '下一张', defaultKey: 'ArrowRight' },
+  { id: 'viewer.focusZoom', scope: 'viewer', label: '放大到对焦点 / 还原', hint: '仅限有对焦点的照片', defaultKey: 'f' },
+  { id: 'viewer.portfolio', scope: 'viewer', label: '标为 / 取消成片', defaultKey: 'p' },
+  { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
+  { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', hint: '焦点在建议卡片上时', defaultKey: 'x' },
+  { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '焦点在已忽略列表的条目上时', defaultKey: 'r' },
+  { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },
+  { id: 'globe.reset', scope: 'globe', label: '恢复默认参数', defaultKey: 'd' },
+  { id: 'globe.copy', scope: 'globe', label: '复制参数', defaultKey: 'c' },
+]
+
+const ACTION_MAP = new Map(ACTIONS.map((a) => [a.id, a]))
+
+/** 设置页与查看器面板里的一行：可改的操作，或只读的固定按键 / 鼠标操作 */
+export type ShortcutRow =
+  | { type: 'action'; id: ShortcutId }
+  /** 固定按键（Esc、回车、空格） */
+  | { type: 'fixed'; keys: string; label: string; hint?: string }
+  /** 鼠标操作 */
+  | { type: 'mouse'; keys: string; label: string }
+
+export interface ShortcutScopeDef {
+  id: ShortcutScope
+  label: string
+  rows: ShortcutRow[]
+}
+
+export const SCOPES: ShortcutScopeDef[] = [
+  {
+    id: 'viewer',
+    label: '照片查看器',
+    rows: [
+      { type: 'action', id: 'viewer.prev' },
+      { type: 'action', id: 'viewer.next' },
+      { type: 'mouse', keys: '点击图片两侧', label: '上一张 / 下一张' },
+      { type: 'action', id: 'viewer.focusZoom' },
+      { type: 'action', id: 'viewer.portfolio' },
+      { type: 'action', id: 'viewer.info' },
+      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
+      { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
+      { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
+      { type: 'mouse', keys: '双击图片', label: '放大到 100%（原图像素）/ 还原' },
+      { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换' },
+    ],
+  },
+  {
+    id: 'suggest',
+    label: '自动建议',
+    rows: [
+      { type: 'fixed', keys: '回车', label: '收入相册', hint: '焦点在建议卡片上时' },
+      { type: 'fixed', keys: '空格', label: '选中', hint: '焦点在建议卡片上时' },
+      { type: 'action', id: 'suggest.dismiss' },
+      { type: 'action', id: 'suggest.restore' },
+      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '先退出单条确认，再关闭抽屉' },
+    ],
+  },
+  {
+    id: 'globe',
+    label: '足迹入场调参',
+    rows: [
+      { type: 'action', id: 'globe.replay' },
+      { type: 'action', id: 'globe.reset' },
+      { type: 'action', id: 'globe.copy' },
+      { type: 'fixed', keys: 'Esc', label: '收起调参面板' },
+    ],
+  },
+  {
+    id: 'gallery',
+    label: '画廊',
+    rows: [{ type: 'fixed', keys: 'Esc', label: '退出选择模式' }],
+  },
+]
+
+export function getAction(id: ShortcutId): ShortcutAction {
+  return ACTION_MAP.get(id)!
+}
+
+// ---------- 按键规范 ----------
+
+const STORAGE_KEY = 'shortcuts'
+
+/** 固定给通用约定（关闭 / 收入 / 选中 / 焦点切换），不能分配给其他操作 */
+const RESERVED = new Set(['Escape', 'Enter', ' ', 'Tab'])
+/** 导航类按键：方向键、翻页键。调参面板里滑块自己要用，那一范围不开放 */
+const NAV_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
+
+/** 字母不分大小写；其余按键名保持 KeyboardEvent.key 的写法 */
+export function normalizeKey(key: string): string {
+  return key.length === 1 ? key.toLowerCase() : key
+}
+
+export type KeyCheck = 'ok' | 'reserved' | 'unsupported'
+
+/** 这个按键能否分配给某个范围里的操作 */
+export function checkKey(scope: ShortcutScope, key: string): KeyCheck {
+  if (RESERVED.has(key)) return 'reserved'
+  if (key.length === 1) return 'ok'
+  if (NAV_KEYS.has(key)) return scope === 'globe' ? 'unsupported' : 'ok'
+  return 'unsupported'
+}
+
+const KEY_LABELS: Record<string, string> = {
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  PageUp: 'PgUp',
+  PageDown: 'PgDn',
+  Escape: 'Esc',
+  Enter: '回车',
+  ' ': '空格',
+}
+
+/** 按键的显示文字：字母大写，方向键用箭头 */
+export function keyLabel(key: string): string {
+  if (KEY_LABELS[key]) return KEY_LABELS[key]
+  return key.length === 1 ? key.toUpperCase() : key
+}
+
+// ---------- 存储与状态 ----------
+
+type Overrides = Partial<Record<ShortcutId, string>>
+
+/** 把默认键与改过的键合在一起，返回每个操作实际生效的按键 */
+function effective(overrides: Overrides): Record<ShortcutId, string> {
+  const out = {} as Record<ShortcutId, string>
+  for (const a of ACTIONS) out[a.id] = overrides[a.id] ?? a.defaultKey
+  return out
+}
+
+/** 同一范围里有两个操作用了同一个键时，把撞键的改动丢掉（回到默认），默认键本身不会重复，所以一定收敛 */
+function dropConflicts(overrides: Overrides): Overrides {
+  const o = { ...overrides }
+  for (;;) {
+    const eff = effective(o)
+    const seen = new Map<string, ShortcutId>()
+    let changed = false
+    for (const a of ACTIONS) {
+      const k = `${a.scope}\u0000${eff[a.id]}`
+      const other = seen.get(k)
+      if (other === undefined) {
+        seen.set(k, a.id)
+        continue
+      }
+      for (const id of [other, a.id]) {
+        if (id in o) {
+          delete o[id]
+          changed = true
+        }
+      }
+      if (changed) break
+    }
+    if (!changed) return o
+  }
+}
+
+function readStored(): Overrides {
+  const out: Overrides = {}
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return out
+    const data: unknown = JSON.parse(raw)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return out
+    for (const a of ACTIONS) {
+      const v = (data as Record<string, unknown>)[a.id]
+      if (typeof v !== 'string') continue
+      const k = normalizeKey(v)
+      if (k !== a.defaultKey && checkKey(a.scope, k) === 'ok') out[a.id] = k
+    }
+  } catch { /* 本地存储不可用或内容损坏时回退默认 */ }
+  return dropConflicts(out)
+}
+
+// 模块级状态，所有调用方共享；只存改过的项
+const overrides = ref<Overrides>(readStored())
+const keys = computed(() => effective(overrides.value))
+
+function persist() {
+  try {
+    if (Object.keys(overrides.value).length) localStorage.setItem(STORAGE_KEY, JSON.stringify(overrides.value))
+    else localStorage.removeItem(STORAGE_KEY)
+  } catch { /* 忽略 */ }
+}
+
+/** 某个操作当前生效的按键 */
+export function keyOf(id: ShortcutId): string {
+  return keys.value[id]
+}
+
+/** 这次按键是否触发该操作：字母不分大小写，带 Ctrl / Meta / Alt 时不匹配 */
+export function matches(e: KeyboardEvent, id: ShortcutId): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false
+  return normalizeKey(e.key) === keys.value[id]
+}
+
+export interface RebindResult {
+  ok: boolean
+  /** 失败原因：固定按键 / 不支持的按键 / 同一范围内已被占用 */
+  reason?: 'reserved' | 'unsupported' | 'conflict'
+  /** 冲突时占用这个按键的操作名称 */
+  by?: string
+}
+
+function rebind(id: ShortcutId, rawKey: string): RebindResult {
+  const action = ACTION_MAP.get(id)
+  if (!action) return { ok: false, reason: 'unsupported' }
+  const key = normalizeKey(rawKey)
+  const check = checkKey(action.scope, key)
+  if (check !== 'ok') return { ok: false, reason: check }
+  const clash = ACTIONS.find((a) => a.scope === action.scope && a.id !== id && keys.value[a.id] === key)
+  if (clash) return { ok: false, reason: 'conflict', by: clash.label }
+  const next = { ...overrides.value }
+  if (key === action.defaultKey) delete next[id]
+  else next[id] = key
+  overrides.value = next
+  persist()
+  return { ok: true }
+}
+
+function reset(id: ShortcutId) {
+  if (!(id in overrides.value)) return
+  const next = { ...overrides.value }
+  delete next[id]
+  overrides.value = next
+  persist()
+}
+
+function resetAll() {
+  overrides.value = {}
+  persist()
+}
+
+export function useShortcuts() {
+  return {
+    keys,
+    keyOf,
+    matches,
+    rebind,
+    reset,
+    resetAll,
+    isModified: (id: ShortcutId) => id in overrides.value,
+    anyModified: computed(() => Object.keys(overrides.value).length > 0),
+  }
+}
