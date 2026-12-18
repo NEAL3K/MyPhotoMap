@@ -115,7 +115,7 @@ export function zoomForGlobeRatio(ratio: number, viewW: number, viewH: number): 
 
 // —— 当前所在地 ——
 
-export type IntroTargetSource = 'cache' | 'geo' | 'residence' | 'latest' | 'default'
+export type IntroTargetSource = 'cache' | 'geo' | 'ip' | 'residence' | 'latest' | 'default'
 
 export interface IntroTarget {
   lng: number
@@ -127,24 +127,38 @@ export const DEFAULT_TARGET: IntroTarget = { lng: 113.26, lat: 23.13, source: 'd
 
 const GEO_CACHE_KEY = 'footprint-geo-cache'
 const GEO_FAIL_KEY = 'footprint-geo-fail'
+const IP_FAIL_KEY = 'footprint-ip-fail'
 const GEO_TIMEOUT_MS = 2500 // 浏览器定位的等待上限
 const GEO_FAIL_COOLDOWN_MS = 6 * 3600 * 1000 // 定位失败（拒绝、超时、不可用）后这段时间内不再尝试
+const GEO_CACHE_TTL_MS = 6 * 3600 * 1000 // 定位缓存有效期，过期后重新定位
+const IP_GEO_URL = 'https://get.geojs.io/v1/ip/geo.json' // 免 Key 的全球 IP 地理接口
+const IP_TIMEOUT_MS = 1500 // IP 定位的请求上限
+const IP_FAIL_COOLDOWN_MS = 10 * 60 * 1000 // IP 定位失败后的短冷却，避免断网时每次进页都白等
 export const GEO_WAIT_MS = 700 // 地图就绪后最多再等浏览器定位这么久，之后直接用兜底开播
+export const IP_WAIT_MS = 1200 // 浏览器定位已失败时，再多等 IP 定位这么久
+
+type GeoCacheSource = 'geo' | 'ip'
 
 const validLngLat = (lng: unknown, lat: unknown): boolean =>
   typeof lng === 'number' && typeof lat === 'number' &&
   Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lng) <= 180 && Math.abs(lat) <= 90
 
-export function readGeoCache(): { lng: number; lat: number; updatedAt: number } | null {
+// 读取 6 小时内的有效缓存；过期、损坏都当作没有。老格式缓存没有 source 字段，按浏览器定位处理
+export function readGeoCache(): { lng: number; lat: number; updatedAt: number; source: GeoCacheSource } | null {
   try {
     const c = JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || 'null')
-    if (c && validLngLat(c.lng, c.lat)) return { lng: c.lng, lat: c.lat, updatedAt: Number(c.updatedAt) || 0 }
+    if (!c || !validLngLat(c.lng, c.lat)) return null
+    const updatedAt = Number(c.updatedAt) || 0
+    if (!(Date.now() - updatedAt < GEO_CACHE_TTL_MS)) return null
+    return { lng: c.lng, lat: c.lat, updatedAt, source: c.source === 'ip' ? 'ip' : 'geo' }
   } catch { /* 忽略 */ }
   return null
 }
 
-const writeGeoCache = (lng: number, lat: number) => {
-  try { localStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ lng, lat, updatedAt: Date.now() })) } catch { /* 忽略 */ }
+const writeGeoCache = (lng: number, lat: number, source: GeoCacheSource) => {
+  // 低精度的 IP 结果不覆盖仍有效的浏览器定位
+  if (source === 'ip' && readGeoCache()?.source === 'geo') return
+  try { localStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ lng, lat, source, updatedAt: Date.now() })) } catch { /* 忽略 */ }
 }
 
 const geoCooling = (): boolean => {
@@ -175,13 +189,58 @@ export async function requestBrowserGeo(): Promise<IntroTarget | null> {
       (pos) => {
         const { longitude: lng, latitude: lat } = pos.coords
         if (!validLngLat(lng, lat)) return done(null)
-        writeGeoCache(lng, lat)
+        writeGeoCache(lng, lat, 'geo')
         done({ lng, lat, source: 'geo' })
       },
       () => { markGeoFailed(); done(null) },
       { enableHighAccuracy: false, timeout: GEO_TIMEOUT_MS, maximumAge: 10 * 60 * 1000 },
     )
   })
+}
+
+const ipCooling = (): boolean => {
+  try {
+    const t = Number(localStorage.getItem(IP_FAIL_KEY))
+    return Number.isFinite(t) && t > 0 && Date.now() - t < IP_FAIL_COOLDOWN_MS
+  } catch { return false }
+}
+
+async function fetchIpGeo(): Promise<IntroTarget | null> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), IP_TIMEOUT_MS)
+  try {
+    const res = await fetch(IP_GEO_URL, { signal: ctrl.signal, credentials: 'omit', referrerPolicy: 'no-referrer' })
+    if (!res.ok) throw new Error(`ip geo ${res.status}`)
+    const data = await res.json()
+    const lng = Number(data?.longitude)
+    const lat = Number(data?.latitude)
+    if (!validLngLat(lng, lat)) throw new Error('ip geo invalid')
+    writeGeoCache(lng, lat, 'ip')
+    return { lng, lat, source: 'ip' }
+  } catch {
+    try { localStorage.setItem(IP_FAIL_KEY, String(Date.now())) } catch { /* 忽略 */ }
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// 进行中的 IP 请求：启动预热与进足迹页的请求并发时共用同一次，不重复访问外网接口
+let inflightIpGeo: Promise<IntroTarget | null> | null = null
+
+// IP 定位：精度到城市级；成功写入缓存，失败（含超时、断网、冷却中）返回 null，永不抛错
+export function requestIpGeo(): Promise<IntroTarget | null> {
+  if (typeof fetch === 'undefined' || ipCooling()) return Promise.resolve(null)
+  inflightIpGeo ??= fetchIpGeo().finally(() => { inflightIpGeo = null })
+  return inflightIpGeo
+}
+
+// 应用启动时静默预热 IP 定位，用户第一次点进足迹页时缓存多半已就绪。
+// 只走免 Key 的 IP 接口，绝不触发浏览器定位（以免在首页、相册页弹出权限窗）；
+// 已有 6 小时内的有效缓存、或 IP 定位处于失败冷却时直接跳过
+export function prewarmIpGeo(): void {
+  if (readGeoCache()) return
+  void requestIpGeo()
 }
 
 // 若干经纬度的球面质心（先转单位向量再平均，跨 180° 经线也不会算歪）
@@ -241,29 +300,41 @@ export async function resolveFallbackTarget(getMarkers: () => Promise<PhotoMarke
 }
 
 export interface IntroTargetSession {
-  // 有缓存时立刻可用的目标，没有则为 null
+  // 有效缓存（6 小时内）；有则立刻可用，没有为 null
   cached: IntroTarget | null
-  // 浏览器定位（含缓存刷新）；失败为 null
-  geo: Promise<IntroTarget | null>
+  // 浏览器定位；失败为 null
+  browser: Promise<IntroTarget | null>
+  // IP 定位：与浏览器定位并行发起（复用启动预热中的同一次请求），成功时结果同时写入缓存；失败为 null
+  ip: Promise<IntroTarget | null>
   // 兜底目标
   fallback: Promise<IntroTarget>
 }
 
 // 进页时立刻开始解析，与地图样式加载并行：
-// - 有缓存：直接用缓存，后台静默刷新一次定位供下次使用
-// - 无缓存：同时发起浏览器定位和兜底，由 pickIntroTarget 在地图就绪后限时等待
+// - 缓存有效（6 小时内）：直接用缓存，不再发起任何定位请求
+// - 无有效缓存：浏览器定位与 IP 定位同时发起（不等浏览器定位超时才开始 IP），并行准备兜底，由 pickIntroTarget 在地图就绪后限时等待
 export function startIntroTargetSession(getMarkers: () => Promise<PhotoMarker[]>): IntroTargetSession {
   const cache = readGeoCache()
-  const cached: IntroTarget | null = cache ? { lng: cache.lng, lat: cache.lat, source: 'cache' } : null
-  const geo = requestBrowserGeo()
-  const fallback = cached ? Promise.resolve(cached) : resolveFallbackTarget(getMarkers)
-  return { cached, geo, fallback }
+  if (cache) {
+    const cached: IntroTarget = { lng: cache.lng, lat: cache.lat, source: 'cache' }
+    return { cached, browser: Promise.resolve(null), ip: Promise.resolve(null), fallback: Promise.resolve(cached) }
+  }
+  return { cached: null, browser: requestBrowserGeo(), ip: requestIpGeo(), fallback: resolveFallbackTarget(getMarkers) }
 }
 
-// 地图就绪后挑出入场目标，不会无限等待：缓存 > 限时等到的浏览器定位 > 兜底
-export async function pickIntroTarget(s: IntroTargetSession, geoWaitMs = GEO_WAIT_MS): Promise<IntroTarget> {
+const TIMEOUT = Symbol('timeout')
+const sleep = (ms: number) => new Promise<typeof TIMEOUT>((r) => setTimeout(() => r(TIMEOUT), ms))
+
+// 地图就绪后挑出入场目标，不会无限等待：
+// 缓存 > 限时等到的浏览器定位 > 限时等到的 IP 定位 > 兜底
+// 浏览器定位在 geoWaitMs 内失败或没出结果（如 Windows 无 GPS 时会一直卡到超时），就转去等并行进行中的 IP 定位，
+// 而不是直接用兜底开播；IP 也失败或超时才用兜底。没等到的定位仍在后台继续，结果写入缓存供下次使用
+export async function pickIntroTarget(
+  s: IntroTargetSession, geoWaitMs = GEO_WAIT_MS, ipWaitMs = IP_WAIT_MS,
+): Promise<IntroTarget> {
   if (s.cached) return s.cached
-  const wait = new Promise<null>((r) => setTimeout(() => r(null), geoWaitMs))
-  const g = await Promise.race([s.geo, wait])
-  return g ?? (await s.fallback)
+  const b = await Promise.race([s.browser, sleep(geoWaitMs)])
+  if (b && b !== TIMEOUT) return b
+  const i = await Promise.race([s.ip, sleep(ipWaitMs)])
+  return (i === TIMEOUT ? null : i) ?? (await s.fallback)
 }
