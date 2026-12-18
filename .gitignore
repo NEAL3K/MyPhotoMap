@@ -10,7 +10,6 @@ web/node_modules
 
 # 忽略AI工具本地设置
 .claude/
-/AgentPlans
 
 # Build outputs
 server/dist/
