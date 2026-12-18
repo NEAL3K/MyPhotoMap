@@ -2,7 +2,7 @@
   <Teleport to="body">
     <Transition name="sd-fade">
       <div v-if="show" class="settings-dialog sd-overlay" @click.self="close">
-        <div class="sd-container" role="dialog" aria-modal="true" aria-label="设置">
+        <div ref="containerRef" class="sd-container" role="dialog" aria-modal="true" aria-label="设置" tabindex="-1">
           <header class="sd-top">
             <h2 class="sd-top-title">设置</h2>
             <button type="button" class="sd-close" aria-label="关闭设置" title="关闭" @click="close">
@@ -70,11 +70,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
 import { categories, type CategoryId, type SettingsCategory } from './registry'
 import AppearancePane from './panes/AppearancePane.vue'
 import LibraryPane from './panes/LibraryPane.vue'
 import ApiPane from './panes/ApiPane.vue'
+import { lockPageScroll } from './useScrollLock'
 import './settings.css'
 
 const props = defineProps<{ show: boolean }>()
@@ -129,15 +130,60 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && props.show && !childModalOpen.value) close()
 }
 
+// 打开期间锁定背景页面：画廊页滚动的是视口，遮罩只挡得住鼠标，挡不住滚轮穿透和键盘滚动
+const containerRef = ref<HTMLElement>()
+let unlockScroll: (() => void) | null = null
+let lastFocus: HTMLElement | null = null
+
+// 空格 / 翻页 / 方向键默认滚动的是“焦点所在的滚动区域”；对话框外的目标一律不让它滚
+const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
+function guardScrollKeys(e: KeyboardEvent) {
+  if (!SCROLL_KEYS.has(e.key) || e.defaultPrevented) return
+  const t = e.target
+  if (t instanceof HTMLElement) {
+    // 对话框自己、叠在它上面的其他模态框、以及输入框 / 按钮等控件（空格要正常输入 / 点击）都不管
+    if (containerRef.value?.contains(t) || t.closest('[role="dialog"]')) return
+    if (t.isContentEditable || t.closest('input, textarea, select, button, a[href]')) return
+  }
+  e.preventDefault()
+}
+
+function lock() {
+  if (unlockScroll) return
+  unlockScroll = lockPageScroll()
+  document.addEventListener('keydown', guardScrollKeys, true)
+  lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  // 把焦点移进对话框：键盘滚动的目标随之落在对话框内
+  nextTick(() => containerRef.value?.focus({ preventScroll: true }))
+}
+
+function unlock() {
+  if (!unlockScroll) return
+  unlockScroll()
+  unlockScroll = null
+  document.removeEventListener('keydown', guardScrollKeys, true)
+  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
+  lastFocus = null
+}
+
 watch(
   () => props.show,
   (v) => {
-    if (v) query.value = ''
+    if (v) {
+      query.value = ''
+      lock()
+    } else {
+      unlock()
+    }
   },
+  { immediate: true },
 )
 
 onMounted(() => document.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  unlock()
+})
 </script>
 
 <style scoped>
@@ -150,6 +196,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.4);
+  /* 遮罩上的滚轮不往背景传 */
+  overscroll-behavior: contain;
 }
 
 /* 版式参照 Claude Code 的设置页：顶部一条标题栏，下面左侧分类、右侧内容。
@@ -178,6 +226,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   background: var(--sd-base);
   color: var(--ui-text);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+
+/* 焦点是程序移进来的（为了让键盘滚动留在对话框内），不画焦点环 */
+.sd-container:focus {
+  outline: none;
 }
 
 :global(html.dark .sd-container) {
@@ -265,6 +318,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   flex-shrink: 0;
   padding: 16px 12px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-right: 1px solid var(--sd-chrome-line);
   background: var(--sd-chrome-tint);
   box-sizing: border-box;
@@ -358,6 +412,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 .sd-scroll {
   height: 100%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 22px 36px 32px;
   box-sizing: border-box;
 }
