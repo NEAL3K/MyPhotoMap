@@ -100,6 +100,13 @@
             :min="BOUNDS.topFade.min" :max="BOUNDS.topFade.max" :step="BOUNDS.topFade.step" aria-label="顶部渐隐高度" />
           <span class="tuner-val">{{ tuning.topFade }}%</span>
         </label>
+
+        <label class="tuner-row">
+          <span class="tuner-label">四周渐隐</span>
+          <input v-model.number="tuning.edgeFade" class="tuner-range" type="range"
+            :min="BOUNDS.edgeFade.min" :max="BOUNDS.edgeFade.max" :step="BOUNDS.edgeFade.step" aria-label="四周渐隐" />
+          <span class="tuner-val">{{ tuning.edgeFade.toFixed(2) }}</span>
+        </label>
       </div>
 
       <div class="tuner-foot">
@@ -163,6 +170,7 @@ const BOUNDS = {
   brightness: { min: 0.4, max: 1.8, step: 0.05 },
   midDensity: { min: 0, max: 1, step: 0.02 },
   topFade: { min: 0, max: 60, step: 1 },
+  edgeFade: { min: 0, max: 1, step: 0.02 },
 } as const
 
 interface Tuning {
@@ -176,6 +184,7 @@ interface Tuning {
   brightness: number // 色调里的亮度倍数，1 为原亮度
   midDensity: number // 横向遮罩正中的透明度，越大中间越清楚
   topFade: number // 顶部渐隐到完全显示的位置，占视口高度的百分比，0 表示顶部不渐隐
+  edgeFade: number // 左右两端与底部收边的强弱，1 为两端全透明，0 为不收边
 }
 
 type Mode = 'dark' | 'light'
@@ -194,6 +203,7 @@ const DEFAULTS: TuningSet = {
     brightness: 0.8,
     midDensity: 0.22,
     topFade: 34,
+    edgeFade: 1,
   },
   light: {
     offsetX: 0,
@@ -206,6 +216,7 @@ const DEFAULTS: TuningSet = {
     brightness: 1,
     midDensity: 0.22,
     topFade: 34,
+    edgeFade: 1,
   },
 }
 
@@ -230,6 +241,7 @@ function parseTuning(raw: unknown, mode: Mode): Tuning {
     brightness: numOr(p.brightness, d.brightness, BOUNDS.brightness),
     midDensity: numOr(p.midDensity, d.midDensity, BOUNDS.midDensity),
     topFade: numOr(p.topFade, d.topFade, BOUNDS.topFade),
+    edgeFade: numOr(p.edgeFade, d.edgeFade, BOUNDS.edgeFade),
   }
 }
 
@@ -298,6 +310,7 @@ async function copyParams() {
     brightness: Number(t.brightness.toFixed(2)),
     midDensity: Number(t.midDensity.toFixed(2)),
     topFade: `${t.topFade}%`,
+    edgeFade: Number(t.edgeFade.toFixed(2)),
   }
   const text = JSON.stringify(payload, null, 2)
   let ok = false
@@ -545,6 +558,8 @@ const backdropStyle = computed(() => {
     '--bd-mid': String(t.midDensity),
     '--bd-mid-edge': String(Math.min(1, t.midDensity + 0.06)), // 22%/78% 处比正中略浓一点
     '--bd-top-fade': `${t.topFade}%`,
+    '--bd-edge-end': String(Number((0.85 * (1 - t.edgeFade)).toFixed(4))), // 左右两端 0% / 100% 处的透明度
+    '--bd-bottom-end': String(Number((1 - 0.5 * t.edgeFade).toFixed(4))), // 底部最末端的透明度
   }
 })
 
@@ -598,9 +613,9 @@ html:not(.dark) .backdrop {
   position: absolute;
   inset: 0;
   opacity: var(--bd-opacity, 0.14);
-  /* 顶部渐隐高度 T：0 → 0.35T 全透明，0.65T 处 0.4，T 处完全显示；T 为 0 时顶部不渐隐 */
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent calc(var(--bd-top-fade, 34%) * 0.35), rgba(0, 0, 0, 0.4) calc(var(--bd-top-fade, 34%) * 0.65), #000 var(--bd-top-fade, 34%), #000 82%, rgba(0, 0, 0, 0.5) 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, transparent calc(var(--bd-top-fade, 34%) * 0.35), rgba(0, 0, 0, 0.4) calc(var(--bd-top-fade, 34%) * 0.65), #000 var(--bd-top-fade, 34%), #000 82%, rgba(0, 0, 0, 0.5) 100%);
+  /* 顶部渐隐高度 T：0 → 0.35T 全透明，0.65T 处 0.4，T 处完全显示；T 为 0 时顶部不渐隐；底部末端的收边强弱随「四周渐隐」 */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent calc(var(--bd-top-fade, 34%) * 0.35), rgba(0, 0, 0, 0.4) calc(var(--bd-top-fade, 34%) * 0.65), #000 var(--bd-top-fade, 34%), #000 82%, rgba(0, 0, 0, var(--bd-bottom-end, 0.5)) 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, transparent calc(var(--bd-top-fade, 34%) * 0.35), rgba(0, 0, 0, 0.4) calc(var(--bd-top-fade, 34%) * 0.65), #000 var(--bd-top-fade, 34%), #000 82%, rgba(0, 0, 0, var(--bd-bottom-end, 0.5)) 100%);
 }
 
 /* 横向舞台：默认严格居中且铺满视口宽度，支持水平位置偏移与显示宽度调节；横向渐隐左右严格对称，中间浓度可调 */
@@ -612,8 +627,8 @@ html:not(.dark) .backdrop {
   width: var(--bd-area-w, 100%);
   transform: translate3d(calc(-50% + var(--bd-offset-x, 0vw)), 0, 0);
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 22%, rgba(0, 0, 0, var(--bd-mid, 0.22)) 50%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 22%, rgba(0, 0, 0, var(--bd-mid, 0.22)) 50%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 78%, rgba(0, 0, 0, 0.85) 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, var(--bd-edge-end, 0)) 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 22%, rgba(0, 0, 0, var(--bd-mid, 0.22)) 50%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 78%, rgba(0, 0, 0, 0.85) 92%, rgba(0, 0, 0, var(--bd-edge-end, 0)) 100%);
+  mask-image: linear-gradient(to right, rgba(0, 0, 0, var(--bd-edge-end, 0)) 0%, rgba(0, 0, 0, 0.85) 8%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 22%, rgba(0, 0, 0, var(--bd-mid, 0.22)) 50%, rgba(0, 0, 0, var(--bd-mid-edge, 0.28)) 78%, rgba(0, 0, 0, 0.85) 92%, rgba(0, 0, 0, var(--bd-edge-end, 0)) 100%);
 }
 
 /* 列组：flex 严格居中，任意列数与屏幕宽度下左右对称、不偏心 */
