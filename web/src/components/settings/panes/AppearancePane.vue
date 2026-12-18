@@ -25,19 +25,22 @@
     <SegmentedControl aria-label="导航风格" :options="navOptions" :model-value="navStyle"
       @update:model-value="setNavStyle" />
   </div>
-  <div class="row">
+  <div class="row row-block">
     <div class="row-text">
-      <span class="row-label">画廊退出看图</span>
+      <span class="row-label">退出看图</span>
     </div>
-    <SegmentedControl aria-label="画廊退出看图" :options="exitOptions" :model-value="galleryExitBehavior"
-      @update:model-value="setGalleryExitBehavior" />
-  </div>
-  <div class="row">
-    <div class="row-text">
-      <span class="row-label">相册退出看图</span>
+    <div class="sub-rows">
+      <div class="sub-row">
+        <span class="sub-label">画廊</span>
+        <SegmentedControl aria-label="画廊退出看图" :options="exitOptions" :model-value="galleryExitBehavior"
+          @update:model-value="setGalleryExitBehavior" />
+      </div>
+      <div class="sub-row">
+        <span class="sub-label">相册</span>
+        <SegmentedControl aria-label="相册退出看图" :options="exitOptions" :model-value="albumExitBehavior"
+          @update:model-value="setAlbumExitBehavior" />
+      </div>
     </div>
-    <SegmentedControl aria-label="相册退出看图" :options="exitOptions" :model-value="albumExitBehavior"
-      @update:model-value="setAlbumExitBehavior" />
   </div>
 </template>
 
@@ -88,3 +91,27 @@ const skyOptions: { value: NightSky; label: string }[] = [
   { value: 'milkyway', label: '银河' },
 ]
 </script>
+
+<style scoped>
+.sub-rows {
+  margin-top: 10px;
+  padding-left: 14px;
+  border-left: 2px solid var(--ui-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.sub-label {
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text-toned);
+}
+</style>
