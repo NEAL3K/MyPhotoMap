@@ -1,7 +1,7 @@
 <template>
   <!-- 胶片条本身可以横向滚动：滚轮 / 触控板只滚动胶片，不切换照片；点画格才切换 -->
   <div ref="reelEl" class="reel" aria-label="作品胶片" @wheel="onWheel" @scroll.passive="onScroll"
-    @pointerdown.passive="cancelScroll" @touchstart.passive="cancelScroll">
+    @pointerdown.passive="cancel" @touchstart.passive="cancel">
     <div class="track" :style="{ width: `${trackW}px`, paddingLeft: `${pad}px` }">
       <template v-for="(it, i) in items" :key="it.id">
         <!-- 换天分隔：竖排的月.日（只在传了 divider 时出现） -->
@@ -22,6 +22,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 
 const props = defineProps<{
   // thumb 必须是缩略图地址；divider 非空时在这一格前加一道换天分隔，内容为分隔上的文字
@@ -59,88 +60,9 @@ const contentW = computed(() => {
 const pad = computed(() => Math.max(0, width.value / 2 - FW / 2))
 const trackW = computed(() => contentW.value + pad.value * 2)
 
-const isLow = () => document.documentElement.dataset.motion === 'low'
-
 // ---- 滚动：滚轮与切换后的居中共用一个目标位置，逐帧向它靠近（带惯性，帧率无关） ----
 // 当前格居中时 scrollLeft 恰好等于它的 left（留白已经补上了半个条宽）
-let target = 0
-let raf = 0
-let animating = false
-let lastTs = 0
-
-function maxScroll() {
-  const el = reelEl.value
-  return el ? Math.max(0, el.scrollWidth - el.clientWidth) : 0
-}
-
-function cancelScroll() {
-  if (raf) cancelAnimationFrame(raf)
-  raf = 0
-  animating = false
-  lastTs = 0
-  if (reelEl.value) target = reelEl.value.scrollLeft
-}
-
-function step(ts: number) {
-  const el = reelEl.value
-  raf = 0
-  if (!el) {
-    animating = false
-    lastTs = 0
-    return
-  }
-  const d = target - el.scrollLeft
-  if (Math.abs(d) < 0.6) {
-    el.scrollLeft = target
-    animating = false
-    lastTs = 0
-    return
-  }
-  const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 1 / 60
-  lastTs = ts
-  const ease = 1 - Math.exp(-dt * 12)
-  el.scrollLeft += d * ease
-  raf = requestAnimationFrame(step)
-}
-
-function scrollToX(x: number, smooth: boolean) {
-  const el = reelEl.value
-  if (!el) return
-  target = Math.min(maxScroll(), Math.max(0, x))
-  if (!smooth || isLow()) {
-    if (raf) cancelAnimationFrame(raf)
-    raf = 0
-    animating = false
-    lastTs = 0
-    el.scrollLeft = target
-    return
-  }
-  // 立即标记 animating，同一帧内连续滚轮就能基于 target 累加而不会丢事件
-  animating = true
-  if (!raf) {
-    lastTs = 0
-    raf = requestAnimationFrame(step)
-  }
-}
-
-// 竖向滚轮转成横向滚动；横向为主的手势（触控板左右滑）先停掉补间动画，再交给浏览器原生滚动
-function onWheel(e: WheelEvent) {
-  const el = reelEl.value
-  if (!el) return
-  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) {
-    if (animating && Math.abs(e.deltaX) > 0) cancelScroll()
-    return
-  }
-  e.preventDefault()
-  const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? el.clientWidth : 1
-  const base = animating ? target : el.scrollLeft
-  scrollToX(base + e.deltaY * unit * 1.25, true)
-}
-
-// 原生滚动（触控板、拖滚动条）时同步目标，后续滚轮从当前位置接着滚
-function onScroll() {
-  if (!animating && reelEl.value) target = reelEl.value.scrollLeft
-}
+const { onWheel, onScroll, cancel, scrollToX } = useSmoothHScroll(reelEl)
 
 // 切换照片（点画格、左右键）后把当前格滚到正中；用户自己滚动不会触发这里
 function center(smooth: boolean) {
@@ -162,7 +84,6 @@ onMounted(() => {
 })
 onUnmounted(() => {
   ro?.disconnect()
-  if (raf) cancelAnimationFrame(raf)
 })
 
 watch(() => props.index, () => {
