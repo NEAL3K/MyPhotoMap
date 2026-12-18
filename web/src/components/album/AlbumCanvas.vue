@@ -2,20 +2,25 @@
   <div ref="rootEl" class="album-canvas" aria-label="相册概览画布" @pointerdown="onDown" @pointermove="onMove"
     @pointerup="onUp" @pointercancel="onUp">
     <!-- 世界层：相机只改它的 transform，缩略图列表不依赖相机，平移缩放时不会重渲染 -->
-    <div ref="worldEl" class="world">
-      <div v-for="c in layout.clusters" :key="c.key" class="cluster"
-        :style="{ left: c.x + 'px', top: c.y + 'px', width: c.w + 'px', height: c.h + 'px' }">
+    <div ref="worldEl" class="world" :class="{ morph }">
+      <!-- 团：只留标签，位置写在容器上（可平移），缩放写在 .label 上，两者互不干扰 -->
+      <div v-for="c in layout.shown" :key="c.rkey" class="cluster" :data-fresh="c.fresh ? '' : null"
+        :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
         <div class="label" :data-w="c.fw + LABEL_SPILL" :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }"
           :title="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">
           <div class="l1">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></div>
           <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</div>
         </div>
-        <div class="grid" :style="{ gridTemplateColumns: `repeat(${c.cols}, ${CELL}px)` }">
-          <div v-for="p in c.cluster.photos" :key="p.id" class="cell" :data-pid="p.id">
-            <img v-if="p.thumbnailUrl" :src="p.thumbnailUrl" alt="" loading="lazy" decoding="async"
-              draggable="false" />
-          </div>
-        </div>
+      </div>
+      <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
+      <div v-for="c in cells" :key="c.id" class="cell" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
+        :style="{
+          transform: `translate(${c.x}px, ${c.y}px)`,
+          opacity: c.gone ? 0 : undefined,
+          pointerEvents: c.gone ? 'none' : undefined,
+        }">
+        <img v-if="c.p.thumbnailUrl" :src="c.p.thumbnailUrl" alt="" loading="lazy" decoding="async"
+          draggable="false" />
       </div>
     </div>
 
@@ -44,9 +49,11 @@ export type { AlbumCluster } from './types'
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref } from 'vue'
+import type { Photo } from '../../stores/photos'
 import type { AlbumCluster } from './types'
 
-const props = defineProps<{ clusters: AlbumCluster[]; onlyEdited: boolean }>()
+// mode：当前排布方式。换排布时团的标签直接换掉；同一种排布下改筛选，团的标签平移到新位置
+const props = withDefaults(defineProps<{ clusters: AlbumCluster[]; onlyEdited: boolean; mode?: string }>(), { mode: '' })
 // open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）
 const emit = defineEmits<{ (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void }>()
 
@@ -70,9 +77,14 @@ const MM_W = 170
 const MM_H = 110
 const MM_PAD = 8
 const CLICK_SLOP = 4
+// 排布变化的位移动画：照片的位移与相机移到适应视图同时、同时长、同一条缓出曲线（与 animateTo 的 cubic-out 一致）
+const MORPH_MS = 500
+const MORPH_MAX = 500 // 前后任一边超过这个张数就不做位移动画，直接切换（几百张同时位移，压在 1080p 高分屏的合成上会掉帧，见 PR 里的实测）
 
 interface Cluster {
   key: string
+  rkey: string // 渲染用的 key：排布方式 + 团 key。换排布时全部不同，旧标签直接移除
+  fresh?: boolean // 本次排布新出现的团：标签晚一点淡入
   x: number // 网格左上角（世界坐标）
   y: number
   w: number
@@ -82,13 +94,23 @@ interface Cluster {
   n: number
   cluster: AlbumCluster
 }
+// 一张照片：位置是它在世界坐标里的左上角
+interface Cell {
+  id: string
+  p: Photo
+  x: number
+  y: number
+  gone?: boolean // 被筛掉了，原地淡出，淡完再移除
+  fresh?: boolean // 本次新出现，淡入
+}
 interface Layout {
-  clusters: Cluster[]
+  clusters: Cluster[] // 按排版顺序，缩略总览用
+  shown: Cluster[] // 渲染用，顺序保持稳定（元素在 DOM 里被挪动会打断它的过渡）
   W: number
   H: number
   mm: { s: number; ox: number; oy: number; rects: { key: string; x: number; y: number; w: number; h: number }[] }
 }
-const EMPTY: Layout = { clusters: [], W: 1, H: 1, mm: { s: 1, ox: 0, oy: 0, rects: [] } }
+const EMPTY: Layout = { clusters: [], shown: [], W: 1, H: 1, mm: { s: 1, ox: 0, oy: 0, rects: [] } }
 
 const rootEl = ref<HTMLElement | null>(null)
 const worldEl = ref<HTMLElement | null>(null)
@@ -98,6 +120,9 @@ const zoomEl = ref<HTMLElement | null>(null)
 
 // 版式只在照片集变化时重算，相机状态全部放在普通变量里，避免触发渲染
 const layout = shallowRef<Layout>(EMPTY)
+const cells = shallowRef<Cell[]>([]) // 顺序稳定：留下的照片保持原有先后，新来的追加在后面
+const morph = ref(false) // 位移动画进行中：世界层加上过渡
+let settleTimer = 0
 const cellPos = new Map<string, { cx: number; cy: number }>()
 let layoutSig = ''
 let layoutGuess = false // 版式是用兜底尺寸算的，拿到真实尺寸后要重算
@@ -120,7 +145,7 @@ const isLow = () => document.documentElement.dataset.motion === 'low'
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
 
 // ---------- 版式 ----------
-function buildLayout() {
+function buildLayout(animated = false) {
   const w = cw || 1600
   const h = ch || 900
   layoutGuess = !cw
@@ -182,18 +207,69 @@ function buildLayout() {
     }
   }
 
+  const prevCells = cells.value
+  const prevKeys = new Set(layout.value.shown.map((c) => c.rkey))
+  const prevFresh = new Map(layout.value.shown.map((c) => [c.rkey, !!c.fresh]))
+
   cellPos.clear()
+  const placed: Cell[] = []
   const clusters: Cluster[] = items.map((it, i) => {
     const { x, y } = best.pos[i]
     it.d.photos.forEach((p, j) => {
-      if (cellPos.has(p.id)) return
-      cellPos.set(p.id, {
-        cx: x + (j % it.cols) * (CELL + GAP) + CELL / 2,
-        cy: y + Math.floor(j / it.cols) * (CELL + GAP) + CELL / 2,
-      })
+      if (cellPos.has(p.id)) return // 同一张照片只摆一次（按 id 做 key 的前提；正常数据里不会重复）
+      const px = x + (j % it.cols) * (CELL + GAP)
+      const py = y + Math.floor(j / it.cols) * (CELL + GAP)
+      cellPos.set(p.id, { cx: px + CELL / 2, cy: py + CELL / 2 })
+      placed.push({ id: p.id, p, x: px, y: py })
     })
-    return { key: it.d.key, x, y, w: it.w, fw: it.fw, h: it.h, cols: it.cols, n: it.n, cluster: it.d }
+    const rkey = `${props.mode}:${it.d.key}`
+    return {
+      key: it.d.key,
+      rkey,
+      fresh: animated && (!prevKeys.has(rkey) || prevFresh.get(rkey) === true),
+      x,
+      y,
+      w: it.w,
+      fw: it.fw,
+      h: it.h,
+      cols: it.cols,
+      n: it.n,
+      cluster: it.d,
+    }
   })
+
+  // 照片：留下的保持原有顺序，被筛掉的原地淡出（保留旧位置），新来的追加在后面淡入
+  const nextCells: Cell[] = []
+  if (animated) {
+    const byId = new Map(placed.map((c) => [c.id, c]))
+    for (const o of prevCells) {
+      const n = byId.get(o.id)
+      if (n) {
+        n.fresh = !!o.fresh // 动画中途再次切换：还没淡完的继续淡
+        nextCells.push(n)
+        byId.delete(o.id)
+      } else nextCells.push(o.gone ? o : { ...o, gone: true })
+    }
+    for (const c of placed) {
+      if (byId.has(c.id)) {
+        c.fresh = true
+        nextCells.push(c)
+      }
+    }
+  } else nextCells.push(...placed)
+  cells.value = nextCells
+
+  // 团：同一种排布下改筛选，key 不变，标签平移；换排布时 rkey 全变，旧的直接换掉
+  const keep = new Map(clusters.map((c) => [c.rkey, c]))
+  const shown: Cluster[] = []
+  for (const o of layout.value.shown) {
+    const n = keep.get(o.rkey)
+    if (n) {
+      shown.push(n)
+      keep.delete(o.rkey)
+    }
+  }
+  for (const c of clusters) if (keep.has(c.rkey)) shown.push(c)
 
   const s = Math.min((MM_W - MM_PAD * 2) / best.W, (MM_H - MM_PAD * 2) / best.H)
   const mm = {
@@ -209,7 +285,7 @@ function buildLayout() {
     w: Math.max(1.5, c.w * s),
     h: Math.max(1.5, c.h * s),
   }))
-  layout.value = { clusters, W: best.W, H: best.H, mm }
+  layout.value = { clusters, shown, W: best.W, H: best.H, mm }
   layoutSig = signature()
   nextTick(() => {
     collectLabels()
@@ -219,7 +295,7 @@ function buildLayout() {
 }
 
 function signature() {
-  return props.clusters.map((d) => d.key + '|' + d.photos.map((p) => p.id).join(',')).join(';')
+  return props.mode + '#' + props.clusters.map((d) => d.key + '|' + d.photos.map((p) => p.id).join(',')).join(';')
 }
 
 // ---------- 相机 ----------
@@ -238,10 +314,10 @@ function computeFit() {
   }
 }
 
-function fit(animated: boolean) {
+function fit(animated: boolean, ms = 320) {
   const t = computeFit()
   userMoved = false
-  if (animated) animateTo(t, 320)
+  if (animated) animateTo(t, ms)
   else {
     cancelAnim()
     cam.x = t.x
@@ -598,22 +674,55 @@ onUnmounted(() => {
   if (rafApply) cancelAnimationFrame(rafApply)
   clearTimeout(willTimer)
   clearTimeout(pulseTimer)
+  clearTimeout(settleTimer)
 })
 
-// 照片集变了：重排并回到适应视图；只是引用变了（内容相同）则只换数据、相机不动
+// 排布变化时是否做位移动画：低动效、首次排版（还没拿到真实尺寸）、没有旧照片可接、张数太多时都直接切换
+function canMorph(): boolean {
+  if (isLow() || !cw || !ch) return false
+  const prev = cells.value.reduce((n, c) => n + (c.gone ? 0 : 1), 0)
+  if (!prev) return false
+  const next = props.clusters.reduce((n, c) => n + c.photos.length, 0)
+  return Math.max(prev, next) <= MORPH_MAX
+}
+
+// 动画收尾：撤掉过渡，淡出完的照片移除，淡入标记清掉
+function settle() {
+  settleTimer = 0
+  morph.value = false
+  cells.value = cells.value.filter((c) => !c.gone).map((c) => (c.fresh ? { ...c, fresh: false } : c))
+  const L = layout.value
+  const clear = (c: Cluster) => (c.fresh ? { ...c, fresh: false } : c)
+  layout.value = { ...L, clusters: L.clusters.map(clear), shown: L.shown.map(clear) }
+}
+
+// 照片集变了：重排并回到适应视图（照片与相机一起平滑过去）；只是引用变了（内容相同）则只换数据、相机不动
 watch(
   () => props.clusters,
   () => {
     if (!rootEl.value) return
     if (signature() === layoutSig) {
       const L = layout.value
-      layout.value = { ...L, clusters: L.clusters.map((c, i) => ({ ...c, cluster: props.clusters[i] ?? c.cluster })) }
+      const byKey = new Map(props.clusters.map((d) => [d.key, d]))
+      const photoById = new Map(props.clusters.flatMap((d) => d.photos.map((p) => [p.id, p] as const)))
+      const upd = (c: Cluster) => ({ ...c, cluster: byKey.get(c.key) ?? c.cluster })
+      layout.value = { ...L, clusters: L.clusters.map(upd), shown: L.shown.map(upd) }
+      cells.value = cells.value.map((c) => (c.gone ? c : { ...c, p: photoById.get(c.id) ?? c.p }))
       nextTick(collectLabels)
       return
     }
     measure()
-    buildLayout()
-    fit(false)
+    const animate = canMorph()
+    clearTimeout(settleTimer)
+    if (animate) {
+      morph.value = true
+      settleTimer = window.setTimeout(settle, MORPH_MS + 80)
+    } else {
+      morph.value = false
+    }
+    buildLayout(animate)
+    if (animate) fit(true, MORPH_MS)
+    else fit(false)
   },
 )
 
@@ -650,6 +759,10 @@ watch(
 
 .cluster {
   position: absolute;
+  left: 0;
+  top: 0;
+  width: 0; /* 只托着标签，标签贴在它左上角的上方 */
+  height: 0;
 }
 
 .label {
@@ -683,20 +796,41 @@ watch(
   color: var(--p-muted);
 }
 
-/* 每个簇独立绘制范围，减少重绘与合成成本 */
-.grid {
-  display: grid;
-  gap: 5px;
-  contain: layout paint;
-}
-
 .cell {
-  position: relative;
+  position: absolute;
+  left: 0;
+  top: 0;
   width: 66px;
   height: 66px;
   overflow: hidden;
   cursor: pointer;
   background: color-mix(in srgb, var(--p-muted) 16%, transparent);
+  contain: layout paint; /* 照片平铺后几百个元素同层，各自独立绘制，位移时互不牵连 */
+}
+
+/* 排布变化：团标签与照片的位置过渡，曲线与 animateTo 的 cubic-out 一致；被筛掉的照片原地淡出。
+   只在位移动画进行时（.morph）开启，平移缩放和首次排版都是瞬间的 */
+.world.morph .cluster,
+.world.morph .cell {
+  transition: transform 500ms cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+.world.morph .cell {
+  transition: transform 500ms cubic-bezier(0.33, 1, 0.68, 1), opacity 200ms linear;
+}
+
+/* 新出现的照片淡入，新出现的团标签在位移后半段淡入 */
+.cell[data-fresh]:not(.pulse) {
+  animation: cell-in 320ms ease-out 120ms both;
+}
+
+.cluster[data-fresh] .label {
+  animation: cell-in 260ms ease-out 240ms both;
+}
+
+@keyframes cell-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .cell img {
@@ -834,6 +968,16 @@ watch(
 
 html[data-motion='low'] .zbtn {
   transition: none;
+}
+
+html[data-motion='low'] .world .cluster,
+html[data-motion='low'] .world .cell {
+  transition: none;
+}
+
+html[data-motion='low'] .cell[data-fresh],
+html[data-motion='low'] .cluster[data-fresh] .label {
+  animation: none;
 }
 
 /* 低动效：不闪动，清晰静态琥珀描边停留片刻后移除 */
