@@ -555,6 +555,7 @@ onBeforeUnmount(() => {
   top: 0;
   box-sizing: border-box;
   overflow-y: auto;
+  overscroll-behavior: contain;
   max-height: 220px;
   padding: 4px;
   border: 1px solid var(--ui-border-accented);
