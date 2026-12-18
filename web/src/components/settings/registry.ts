@@ -1,5 +1,5 @@
 // 设置分类注册表：侧栏分类 + 可搜索的设置项
-export type CategoryId = 'appearance' | 'library' | 'api'
+export type CategoryId = 'appearance' | 'shortcuts' | 'library' | 'api'
 
 export interface SettingsItem {
   title: string
@@ -25,6 +25,17 @@ export const categories: SettingsCategory[] = [
       { title: '夜空', keywords: ['星云', '银河', '背景', '画廊'] },
       { title: '导航', keywords: ['标尺', '胶片', '经典', '菜单'] },
       { title: '退出看图', keywords: ['查看器', '看图', '退出', '定位', '原位', '画廊', '相册', '位置'] },
+    ],
+  },
+  {
+    id: 'shortcuts',
+    label: '快捷键',
+    group: '偏好',
+    items: [
+      { title: '快捷键', keywords: ['按键', '键盘', '改键', '热键', 'shortcut', 'hotkey'] },
+      { title: '照片查看器', keywords: ['上一张', '下一张', '对焦点', '成片', '照片信息', '放大', '看图'] },
+      { title: '自动建议', keywords: ['忽略', '恢复', '相册', '建议'] },
+      { title: '足迹入场调参', keywords: ['入场', '重播', '恢复默认', '复制参数', '地图', '调试'] },
     ],
   },
   {

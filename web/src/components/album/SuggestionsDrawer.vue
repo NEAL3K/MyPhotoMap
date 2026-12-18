@@ -199,6 +199,7 @@ import { RouterLink } from 'vue-router'
 import PresetManagerModal from './PresetManagerModal.vue'
 import PresetParamsFields from './PresetParamsFields.vue'
 import SuggestionConfirm from './SuggestionConfirm.vue'
+import { matches } from '../../composables/shortcuts'
 import { usePhotosStore } from '../../stores/photos'
 import { formatRange, type AlbumSummary } from '../../utils/albumsApi'
 import {
@@ -598,7 +599,7 @@ function onCardKey(e: KeyboardEvent, g: SuggestionGroup, d: Draft) {
   } else if (onCard && e.key === ' ') {
     e.preventDefault()
     togglePick(g, d)
-  } else if (e.key === 'x' || e.key === 'X') {
+  } else if (matches(e, 'suggest.dismiss')) {
     e.preventDefault()
     dismiss(g, d)
   }
@@ -606,7 +607,7 @@ function onCardKey(e: KeyboardEvent, g: SuggestionGroup, d: Draft) {
 
 function onDismissedKey(e: KeyboardEvent, r: DismissedSuggestion) {
   if (!plainKey(e)) return
-  if (e.key === 'r' || e.key === 'R') {
+  if (matches(e, 'suggest.restore')) {
     e.preventDefault()
     restore(r)
   }

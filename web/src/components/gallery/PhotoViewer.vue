@@ -112,12 +112,10 @@
                         <div v-if="shortcutsOpen" class="shortcuts-panel">
                             <h3 class="group-title">快捷键</h3>
                             <div class="shortcut-list">
-                                <template v-for="s in shortcuts" :key="s.desc">
+                                <template v-for="s in shortcutRows" :key="s.id">
                                     <div class="shortcut-keys">
-                                        <span v-if="s.mouse" class="shortcut-mouse">{{ s.keys[0] }}</span>
-                                        <template v-else>
-                                            <kbd v-for="k in s.keys" :key="k">{{ k }}</kbd>
-                                        </template>
+                                        <span v-if="s.mouse" class="shortcut-mouse">{{ s.keys }}</span>
+                                        <kbd v-else>{{ s.keys }}</kbd>
                                     </div>
                                     <div class="shortcut-desc">{{ s.desc }}</div>
                                 </template>
@@ -269,6 +267,7 @@ import { inPortfolio } from '../../utils/portfolio'
 import { cameraName, lensName } from '../../utils/cameraNames'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
+import { SCOPES, getAction, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
     formatExposureComp,
@@ -798,23 +797,21 @@ function onViewerClickCapture(e: MouseEvent) {
     if (!target?.closest('button') || target.closest('.nav-zone')) e.stopPropagation()
 }
 
-// 快捷键说明列表，修改 onKeydown 时需同步更新
+// 快捷键面板：从统一清单读取，显示当前实际生效的按键（设置里改键后立即同步）
 const slots = useSlots()
-const BASE_SHORTCUTS: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
-    { keys: ['←', '→'], desc: '上一张 / 下一张' },
-    { keys: ['点击图片两侧'], desc: '上一张 / 下一张', mouse: true },
-    { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
-    { keys: ['P'], desc: '标为 / 取消成片' },
-    { keys: ['I'], desc: '显示 / 隐藏照片信息' },
-    { keys: ['Esc'], desc: '依次关闭本面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
-    { keys: ['滚轮'], desc: '以指针为中心放大 / 缩小', mouse: true },
-    { keys: ['拖动'], desc: '放大后平移查看', mouse: true },
-    { keys: ['双击图片'], desc: '放大到 100%（原图像素）/ 还原', mouse: true },
-]
-// 自带胶片条（相册的齿孔胶片）：滚轮只横向滚动胶片，点画格才切换，补一行说明
-const shortcuts = computed(() => slots.filmstrip
-    ? [...BASE_SHORTCUTS, { keys: ['胶片条上滚轮'], desc: '横向滚动胶片，点缩略图切换', mouse: true }]
-    : BASE_SHORTCUTS)
+const shortcutRows = computed(() => {
+    const scope = SCOPES.find((x) => x.id === 'viewer')!
+    return scope.rows.flatMap((r, i) => {
+        if (r.type === 'action') {
+            const a = getAction(r.id)
+            return [{ id: r.id, keys: keyLabel(keyOf(r.id)), desc: a.hint ? `${a.label}（${a.hint}）` : a.label, mouse: false }]
+        }
+        // 自带胶片条（相册的齿孔胶片）才有的操作：滚轮只横向滚动胶片，点画格才切换
+        if (r.type === 'mouse' && r.when === 'filmstrip' && !slots.filmstrip) return []
+        const desc = r.type === 'fixed' && r.hint ? `${r.label}：${r.hint}` : r.label
+        return [{ id: `${r.type}-${i}`, keys: r.keys, desc, mouse: r.type === 'mouse' }]
+    })
+})
 
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
@@ -831,24 +828,23 @@ function onKeydown(e: KeyboardEvent) {
         else if (isZoomed.value) reset(true)
         else close()
     }
-    else if (e.key === 'f' || e.key === 'F') {
+    // matches 已排除带 Ctrl / Meta / Alt 的按键（如 Ctrl+P 打印不拦截）
+    else if (matches(e, 'viewer.focusZoom')) {
         if (!focusPoint.value) return
         toggleFocusZoom()
     }
-    else if (e.key === 'p' || e.key === 'P') {
-        // 带修饰键（如 Ctrl+P 打印）不拦截；相册选择器打开时不响应；按住不放不重复切换
-        if (e.ctrlKey || e.metaKey || e.altKey) return
+    else if (matches(e, 'viewer.portfolio')) {
+        // 相册选择器打开时不响应；按住不放不重复切换
         if (albumPickerOpen.value || e.repeat) return
         togglePortfolio()
     }
-    else if (e.key === 'i' || e.key === 'I') {
-        // 忽略规则与 P 键一致
-        if (e.ctrlKey || e.metaKey || e.altKey) return
+    else if (matches(e, 'viewer.info')) {
+        // 忽略规则与成片键一致
         if (albumPickerOpen.value || e.repeat) return
         infoOpen.value = !infoOpen.value
     }
-    else if (e.key === 'ArrowLeft') go(-1)
-    else if (e.key === 'ArrowRight') go(1)
+    else if (matches(e, 'viewer.prev')) go(-1)
+    else if (matches(e, 'viewer.next')) go(1)
     else return
     e.preventDefault()
 }
