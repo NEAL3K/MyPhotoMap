@@ -3,8 +3,11 @@
     <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" :day-clip-path="dayClip" />
     <main class="main">
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
-      <div ref="mapEl" class="map"></div>
+      <!-- 与宇宙同色的铺底：地图容器渐显前、渐显过程中都不会露出页面底色 -->
+      <div class="backdrop" aria-hidden="true"></div>
+      <div ref="mapEl" class="map" :class="{ 'markers-hidden': !markersVisible }"></div>
     </main>
+    <GlobeIntroDebug v-if="token" v-model="introParams" :low-motion="motionLow" @replay="replayIntro" @reset="resetIntroParams" />
   </div>
 </template>
 
@@ -18,7 +21,13 @@ import { photosToMarkers, type PhotoMarker } from '../utils/clustering'
 import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import { computeNavDayClip } from '../utils/globeEdge'
+import { useMotion } from '../composables/motion'
+import {
+  DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
+  startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
+} from '../utils/globeIntro'
 import PageTopBar from '../components/PageTopBar.vue'
+import GlobeIntroDebug from '../components/map/GlobeIntroDebug.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
@@ -34,6 +43,7 @@ const VIEW_BUFFER = 120 // 视口四周多算的缓冲，拖动时边缘的气�
 const GLOBE_MAX_ZOOM = 6 // 达到这个缩放后 Globe 已过渡成平面，不再有背面
 const NAV_HEIGHT = 76 // 顶栏（曝光标尺）高度，与 RulerNav 一致
 const DEG = Math.PI / 180
+const INTERRUPT_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'wheel'] as const // 这些操作一发生就打断入场
 
 // —— 气泡 ——
 
@@ -188,6 +198,145 @@ watch([mapTheme, navStyle], () => {
   else updateClip()
 })
 
+// —— 入场动画 ——
+//
+// 首次进入足迹页：地图容器先全透明（底下是与宇宙同色的铺底），style.load 后同时做两件事：
+// 容器按 fadeDurationMs 淡入；镜头从偏西的远景按 flyDurationMs 沿自转方向转到当前所在地并推近。
+// 气泡在 markerFadeDelayMs 后才淡入。任何鼠标 / 触摸 / 滚轮操作立刻打断，镜头交还用户。
+// 切换语言重建地图不会重播；低动效直接定位。
+
+const { isLow: motionLow } = useMotion()
+const introParams = ref<IntroParams>(loadIntroParams())
+watch(introParams, (p) => saveIntroParams(p), { deep: true })
+
+const markersVisible = ref(false)
+type IntroPhase = 'waiting' | 'playing' | 'done'
+let introPhase: IntroPhase = 'waiting' // waiting：还没开播；playing：镜头在飞或气泡还没浮现；done：已结束
+let introRun = 0 // 每次开播 / 打断都递增，过期的回调据此丢弃
+let flying = false
+let markerTimer = 0
+let introTarget: IntroTarget | null = null
+let targetSession: IntroTargetSession | null = null
+let themeAtLock = ''
+
+const wrapLng = (l: number) => ((((l + 180) % 360) + 360) % 360) - 180
+const introEase = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2)
+
+const setMapOpacity = (opacity: 0 | 1, ms: number) => {
+  const el = mapEl.value
+  if (!el) return
+  el.style.transition = ms > 0 ? `opacity ${ms}ms ease-out` : 'none'
+  el.style.opacity = String(opacity)
+}
+
+// 入场飞行期间与点击气泡缩放一样锁住主题切换，结束后补上期间错过的切换
+const lockTheme = () => { themeAtLock = mapTheme.value; colorMode.setLocked(true) }
+const unlockTheme = () => {
+  colorMode.setLocked(false)
+  if (map && mapTheme.value !== themeAtLock) applyStyle(map)
+}
+
+const revealMarkers = (run: number) => {
+  if (run !== introRun) return
+  clearTimeout(markerTimer)
+  computeAndUpdate()
+  markersVisible.value = true
+  if (!flying) introPhase = 'done'
+}
+
+const endFlight = (run: number) => {
+  if (run !== introRun || !flying) return
+  flying = false
+  unlockTheme()
+  scheduleMarkers()
+  if (markersVisible.value) introPhase = 'done'
+}
+
+// 停掉进行中的飞行与气泡计时，不改变气泡显隐
+const abortIntro = () => {
+  introRun++
+  clearTimeout(markerTimer)
+  if (flying) {
+    flying = false
+    map?.stop()
+    unlockTheme()
+  }
+}
+
+// 用户介入：交还镜头控制权，气泡立即显示
+const cancelIntro = () => {
+  if (introPhase !== 'playing') return
+  abortIntro()
+  introPhase = 'done'
+  markersVisible.value = true
+  scheduleMarkers()
+}
+
+const playIntro = (target: IntroTarget) => {
+  const m = map
+  if (!m) return
+  abortIntro()
+  introPhase = 'playing'
+  const p = introParams.value
+  const canvas = m.getCanvas()
+  const dest = {
+    center: [target.lng, target.lat] as [number, number],
+    zoom: zoomForGlobeRatio(p.targetGlobeRatio, canvas.clientWidth, canvas.clientHeight),
+    bearing: 0,
+    pitch: 0,
+  }
+
+  if (motionLow.value) {
+    m.jumpTo(dest)
+    setMapOpacity(1, 0)
+    markersVisible.value = true
+    introPhase = 'done'
+    computeAndUpdate()
+    return
+  }
+
+  const run = introRun
+  markersVisible.value = false
+  setMapOpacity(0, 0)
+  m.jumpTo({
+    center: [wrapLng(target.lng - p.startLngOffset), target.lat * 0.6],
+    zoom: p.startZoom,
+    bearing: 0,
+    pitch: 0,
+  })
+  void mapEl.value?.offsetWidth // 先把全透明的起始态落到样式上，下面的淡入才有过渡
+  setMapOpacity(1, p.fadeDurationMs)
+  lockTheme()
+  flying = true
+  m.once('moveend', () => endFlight(run))
+  m.easeTo({ ...dest, duration: p.flyDurationMs, easing: introEase, essential: true })
+  markerTimer = window.setTimeout(() => revealMarkers(run), p.markerFadeDelayMs)
+}
+
+// 调试面板的「重播入场」：按当前参数回到起始态重新播放（开播前的等待阶段不用重播，开播时自然用最新参数）
+const replayIntro = async () => {
+  if (!map || introPhase === 'waiting') return
+  const target = introTarget ?? (targetSession ? await pickIntroTarget(targetSession) : DEFAULT_TARGET)
+  introTarget = target
+  playIntro(target)
+}
+
+const resetIntroParams = () => {
+  introParams.value = { ...DEFAULT_INTRO_PARAMS } // 与默认一致时 saveIntroParams 会清掉本地覆盖
+}
+
+const onMapReady = async (m: mapboxgl.Map) => {
+  try { m.resize() } catch { }
+  applyFog(m)
+  updateClip()
+  const loaded = loadLocations().then(() => { if (map === m) computeAndUpdate() })
+  if (introPhase !== 'waiting' || !targetSession) { await loaded; return }
+  const target = await pickIntroTarget(targetSession)
+  if (map !== m || introPhase !== 'waiting') return
+  introTarget = target
+  playIntro(target)
+}
+
 // —— 地图实例 ——
 
 // 每个地图实例只注册一次；语言切换重建地图时，旧实例连同监听器一起销毁
@@ -200,6 +349,7 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('rotate', markClip)
   m.on('resize', markClip)
   m.on('render', flushClip)
+  m.on('dragstart', cancelIntro)
 }
 
 let locationsPromise: Promise<void> | null = null
@@ -212,6 +362,8 @@ const loadLocations = () => {
 
 onMounted(async () => {
   if (!mapEl.value || !token) return
+  // 入场前先整体透明；这里用脚本直接设置，之后的淡入也由脚本控制，不交给模板重渲染去覆盖
+  setMapOpacity(0, 0)
   mapboxgl.accessToken = token
   try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch {}
 
@@ -221,13 +373,11 @@ onMounted(async () => {
   // 由于容器改为 position: fixed + 100vh，初始化后主动触发一次尺寸同步
   try { requestAnimationFrame(() => { try { map!.resize() } catch {} }) } catch {}
 
-  map.on('style.load', async () => {
-    try { map!.resize() } catch { }
-    applyFog(map!)
-    updateClip()
-    await loadLocations()
-    computeAndUpdate()
-  })
+  // 与地图样式加载并行解析目标位置，样式就绪时通常已经有结果
+  targetSession = startIntroTargetSession(async () => { await loadLocations(); return markersData })
+  const m0 = map
+  m0.on('style.load', () => { void onMapReady(m0) })
+  for (const ev of INTERRUPT_EVENTS) mapEl.value.addEventListener(ev, cancelIntro, { capture: true, passive: true })
 
   // 主题监听（语言监听需要特殊处理，见下方）
   setupMapWatchers(() => map)
@@ -236,6 +386,8 @@ onMounted(async () => {
   watch(lang, (newLang, oldLang) => {
     if (!map || !mapEl.value || newLang === oldLang) return
 
+    // 入场飞行中切语言：停在当前位置，不重播
+    cancelIntro()
     const center = map.getCenter()
     const zoom = map.getZoom()
     const bearing = map.getBearing()
@@ -253,16 +405,15 @@ onMounted(async () => {
     })
     bindMap(map)
 
-    map.on('style.load', () => {
-      try { map!.resize() } catch { }
-      applyFog(map!)
-      updateClip()
-      computeAndUpdate()
-    })
+    const m1 = map
+    m1.on('style.load', () => { void onMapReady(m1) })
   })
 })
 
 onBeforeUnmount(() => {
+  clearTimeout(markerTimer)
+  introRun++
+  if (mapEl.value) for (const ev of INTERRUPT_EVENTS) mapEl.value.removeEventListener(ev, cancelIntro, { capture: true })
   colorMode.setLocked(false)
   pool.destroy()
   map?.remove()
@@ -271,8 +422,14 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.page { min-height: 100%; background: transparent; }
+.page { min-height: 100%; background: #0a1122; /* 与宇宙同色，入场渐显前后都不闪白 */ }
 .main { padding-top: 64px; background: transparent; /* 让文本内容不被固定顶栏遮住，且不遮盖地图 */ }
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: #0a1122;
+}
 .map {
   position: fixed;
   inset: 0; /* top:0; right:0; bottom:0; left:0; */
@@ -281,4 +438,10 @@ onBeforeUnmount(() => {
   z-index: 0;
 }
 .tip { position: relative; z-index: 21; padding: 12px 16px; color: #c60; }
+
+/* 入场期间气泡先隐藏，镜头落稳后柔和浮现；作用在气泡外壳的子元素上，不与 Mapbox 自己设置的遮挡透明度冲突 */
+.map :deep(.map-marker > *) { transition: opacity 0.8s ease; }
+.map.markers-hidden :deep(.map-marker > *) { opacity: 0; transition: none; }
+.map.markers-hidden :deep(.map-marker) { pointer-events: none !important; }
+html[data-motion='low'] .map :deep(.map-marker > *) { transition: none; }
 </style>
