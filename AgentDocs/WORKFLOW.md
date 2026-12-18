@@ -43,6 +43,11 @@ MyPhotoMap 是个人项目，但用 GitHub 的 Issue / PR / Project / Milestone 
 | 想到了但没想清楚 | 留在 Notion |
 | 别人报的 bug 或建议 | 开 Issue |
 
+### 一条 Issue 只讲一件事
+
+- 内容重复的，或功能相近（同一个功能的不同方面）的，才合并成一条。
+- 不同功能即使相关，也各建一条，在正文里互相链接，说明配套关系（比如"和 #编号 配套"），不要塞进同一条。
+
 ### Issue 模板（`.github/ISSUE_TEMPLATE/`）
 
 - 🐛 **Bug**（`bug.md`）：现象、复现步骤、期望、环境（页面 / 系统 / 昼夜模式）、线索
@@ -69,16 +74,67 @@ Issue 标题沿用提交规范的格式，比如 `feat(gallery): ...`、`fix(sca
 
 ---
 
-## 4. 分支、提交与 PR
+## 4. 本地开发与预览
+
+照片库和缩略图只在主仓库 checkout 里，新建的 worktree 或另一个 checkout 看不到它们。改动要用真实数据验收时，按下面的做法预览，不要在新 checkout 里直接起后端。
+
+### 数据和配置在哪
+
+- 真实照片库、缩略图和预览图在主仓库的 `server/data/`（`app.sqlite3`、`thumbs/`、`previews/`，另有外部 API 用量库 `api-usage.sqlite3`），被 git 忽略，新 checkout 里没有。
+- 后端的数据目录、`.env` 和默认的照片目录都按**启动时的工作目录**解析，不是按代码所在目录。
+- 在新 checkout 里直接起后端，会在那里生成一个空的 `server/data/app.sqlite3`，页面显示「还没有相册」。所以不要在新 checkout 里起后端看效果。
+- `web/.env`（地图 token 等）和 `server/.env` 也被 git 忽略，新 checkout 里没有，需要时从主仓库复制，不要提交。按下面「改了后端」的做法在主仓库目录下起后端时，读的是主仓库自己的 `server/.env`，不用复制。
+
+### 只改了前端
+
+在新 checkout 只起 Vite，用 `WEB_PORT` 指定自己的前端端口，`API_PORT` 指向主仓库里正在跑的后端（默认 5175），即可用真实数据预览：
+
+```powershell
+$env:WEB_PORT=<前端端口>; $env:API_PORT=5175; pnpm dev:web
+```
+
+两个变量都没设时，前端用 5173、代理到 5175。
+
+### 改了后端
+
+在**主仓库的 `server` 目录**下，用新 checkout 的代码起后端：数据、`.env`、照片目录都来自主仓库，代码来自新 checkout。
+
+```powershell
+$env:PORT=<端口>; $env:PHOTOMAP_HOME="$env:TEMP\photomap-<端口>"; Set-Location <主仓库>\server; node <新 checkout>\node_modules\tsx\dist\cli.mjs watch <新 checkout>\server\src\index.ts
+```
+
+- `PORT` 指定后端端口，默认 5175，要避开主仓库正在跑的那个。
+- `PHOTOMAP_HOME` 指向一个临时目录。后端启动时会把端口和令牌写进每用户运行目录里的 `runtime.json`，命令行 `photomap` 靠它找到正在运行的后端；不指定的话会覆盖主仓库后端写的那份，命令行就连到你的预览后端上了。
+- 新 checkout 要先 `pnpm install`，依赖（含 `tsx`）取自它自己的 `node_modules`。
+- 再起前端，`API_PORT` 指向上面的 `PORT`：
+
+```powershell
+$env:WEB_PORT=<前端端口>; $env:API_PORT=<端口>; pnpm dev:web
+```
+
+### 预览前后
+
+- 预览前先确认接口返回的是真实数据，例如 `/api/albums` 里有相册，再拿去验收；返回空多半是连到了空库。
+- 后端预览会读写主仓库的真实数据库（设置类接口、相册的增删改等都是真写）。测试时别留测试数据，用完恢复原状。预览用的后端不要触发扫描、重置数据库、回填脚本，主仓库的后端可能同时在用这个库。
+
+---
+
+## 5. 分支、提交与 PR
+
+开分支、提交、合并 PR 前先看这一节。界面上的约定见 [UI.md](UI.md)。
 
 ### 分支命名
 
-`<类型>/<Issue 编号>-<简短描述>`，没有 Issue 时省略编号。
+以 Orca 实际开出的分支名为准，格式 `NEAL3K/issue-<Issue 编号>-<简短描述>`。
 
 ```
-feat/5-camera-gallery
-fix/scan-portrait-aspect
-chore/github-templates
+NEAL3K/issue-59-backdrop-tuning
+```
+
+没有 Issue 的只改文档等小改动，写成 `NEAL3K/<类型>-<简短描述>`。
+
+```
+NEAL3K/docs-workflow-board
 ```
 
 ### 提交信息（Conventional Commits）
@@ -134,18 +190,37 @@ fix(home): 作品集远跳时缩略图换原图闪烁，展签动画被原图解
 
 PR 使用普通合并，分支上的每个提交都会原样进入 `main`，所以每个提交都要单独写好。"修一下""再调一下"这类中间提交，在推送前用 `git commit --amend` 或 fixup 并入它所修正的提交。
 
+### 推送
+
+- 每个 Worker / 会话只 `git add` 自己改过的具体文件，不用 `git add -A` 或 `git add .`。同一分支上可能有别人尚未提交的改动，整体添加会把它们混进你的提交。
+- 推送前先 `git pull --rebase`，把远端的新提交接到前面。
+
 ### PR
 
 - 改动在分支上完成，推送后开 PR 合并进 `main`，不直接往 `main` 推。
+- 例外：改动很小、主人在细化 Issue 时明确同意的，可以测完直接推 `main`，并在 Issue 正文的「交付」一节写明「直推 main」。没有写明的一律走 PR。
 - PR 描述按模板（`.github/pull_request_template.md`）填写：关联 Issue、改了什么、怎么做的、怎么测的、前后对比截图、自查清单。
 - 有对应 Issue 时，描述里写 `Closes #编号`，合并后 Issue 自动关闭，看板卡片自动移到 Done。没有 Issue 就删掉这一节。
 - PR 只完成总入口 Issue（如 #16）里的一项时，不写 `Closes`，改写"#编号 计划清单中的某一项"。**开 PR 的同时更新总入口 Issue 的正文**：把这个 PR 完成的验收标准和计划清单项打钩（`- [x]`），不用等人提醒。顺手核对之前已合并、但还没打钩的项，确认确实做完后一并勾上。
-- PR 标题也按提交规范写，不要直接用分支名。合并时选 **Create a merge commit**（普通合并），不用 Squash 或 Rebase：分支上的提交连同正文原样保留在 `main` 上，合并提交标明这里合入了哪个 PR。
+- PR 标题也按提交规范写，不要直接用分支名。
+
+### 合并
+
+- **谁来合并**：合并必须由主人明确确认后才执行。Bot 和 Worker 可以开 PR、推送、补充说明，但不能自行合并。
+- **合并方式**：一律用普通合并提交（GitHub 上的「Create a merge commit」），不用 Squash，也不用 Rebase 合并。PR 里的每个提交都原样留在 `main` 历史里，每一处改动都能追到当初那次提交和它的说明，合并提交标明这里合入了哪个 PR；squash 会把它们压成一个，rebase 合并会改写提交。建议在仓库设置里关闭 squash 和 rebase 两种合并方式，只留合并提交。
 - 合并后删除远程分支，本地执行：`git checkout main` → `git pull` → `git branch -d <分支名>`。
+
+```sh
+git add AgentDocs/WORKFLOW.md   # 逐个列出自己改的文件
+git commit -m "docs: ..."
+git pull --rebase && git push
+
+gh pr merge 29 --merge   # 主人确认后执行；不要用 --squash / --rebase
+```
 
 ---
 
-## 5. Project 看板
+## 6. Project 看板
 
 - 使用 GitHub Projects 的 **Kanban** 模板建立，并关联本仓库。
 - 列：`Backlog → Ready → In progress → In review → Done`，注意控制同时进行中的数量。
@@ -155,11 +230,34 @@ PR 使用普通合并，分支上的每个提交都会原样进入 `main`，所�
   - **Bugs**：Table 视图，筛选 `label:bug`；
   - **Roadmap**：按 Milestone 分组的时间线。
 - 自动化（Workflows）：Item closed → Done，Pull request merged → Done。
+- 开始做某个 Issue（方案细化定稿、交给开发）时：
+  - 把 Issue 正文更新为定稿方案：现状、方案、验收、范围、交付方式；细化过程中的讨论不必写进去；
+  - 在 Project 里把它移到 In progress；
+  - Assignee 设为 NEAL3K。
+- 看板操作命令（任何 Agent 都照这个改，不必让主人手动拖卡片）：
+  - 设 Assignee：`gh issue edit <编号> -R NEAL3K/MyPhotoMap --add-assignee NEAL3K`
+  - 看板是 NEAL3K 名下第 2 号 Project（project id `PVT_kwHOBukSXc4BoPwE`），移动列要改它的 Status 字段（字段 id `PVTSSF_lAHOBukSXc4BoPwEzhmwvKk`）。各列的 option id：
+
+    | 列 | option id |
+    |---|---|
+    | Backlog | `f75ad846` |
+    | Ready | `61e4505c` |
+    | In progress | `47fc9ee4` |
+    | In review | `df73e18b` |
+    | Done | `98236657` |
+
+  - 先查卡片 id：`gh project item-list 2 --owner NEAL3K --format json`，在结果里找到对应 Issue 或 PR 的卡片，取它的 `id`；
+  - 再移动：
+
+    ```sh
+    gh project item-edit --project-id PVT_kwHOBukSXc4BoPwE --id <卡片 id> \
+      --field-id PVTSSF_lAHOBukSXc4BoPwEzhmwvKk --single-select-option-id 47fc9ee4
+    ```
 - 想换个角度看同一批事情时，加 **View**，不要新建 Project。只有目标或受众不同时才新建 Project（比如以后跨多个仓库的计划）。
 
 ---
 
-## 6. Milestone
+## 7. Milestone
 
 - Milestone 是**计划**，不是事后总结：先立目标，再挂 Issue / PR，进度条从 0% 涨到 100%。建的时候可以一个 Issue 都还没有。
 - 每个 Issue 或 PR 只能属于一个 Milestone。
@@ -169,7 +267,7 @@ PR 使用普通合并，分支上的每个提交都会原样进入 `main`，所�
 
 ---
 
-## 7. tag 与 Release
+## 8. tag 与 Release
 
 ### 版本号（语义化版本）
 
@@ -190,7 +288,7 @@ Release 说明写这个阶段交付了什么、工作方式有什么变化、下
 
 ---
 
-## 8. 大功能 / 新主题
+## 9. 大功能 / 新主题
 
 以相机风格画廊（#5）为例，大改版遵循以下原则：
 
@@ -199,10 +297,11 @@ Release 说明写这个阶段交付了什么、工作方式有什么变化、下
 - **逻辑共用**：不涉及外观的逻辑（数据加载、分组、折叠状态、EXIF 格式化等），做到某一步发现新主题也需要时，再抽成公共模块，两套主题都引用它，之后只改一处。不提前猜测哪些会共用。
 - **抽取单独成 PR**：抽公共模块作为一个独立的 `refactor` PR，合并前后原主题的外观和行为必须完全一致；之后再做 `feat` PR。
 - **小步合并**：每个计划项一个 PR，持续合进 `main`，不开长期分支憋一个巨大的 PR。
+- **计划写在总入口 Issue 里**：验收标准加计划清单，每项一个 PR，做完勾掉（见第 5 节 PR），不另存计划文件。
 
 ---
 
-## 9. 功能文档（`docs/`）
+## 10. 功能文档（`docs/`）
 
 有一定体量的改动，写一份功能文档，放在 `docs/<主题>.md`（如 `docs/place-names.md`）。提交信息讲的是"这次改了什么、为什么"，文档讲的是"这个功能现在是怎么工作的"，以后改它时先看文档。
 
@@ -263,4 +362,6 @@ Release 说明写这个阶段交付了什么、工作方式有什么变化、下
 
 ### 存放
 
-`docs/` 随代码提交，在结束该 Issue 的 PR 里统一更新对应的文档（时机见"什么时候写"）。开发计划放在 `docs/plans/`，和功能文档分开。
+`docs/` 随代码提交，在结束该 Issue 的 PR 里统一更新对应的文档（时机见"什么时候写"）。`docs/` 只放给人看的功能手册，面向 Agent 的规范放在 `AgentDocs/`。
+
+开发计划不放在 `docs/`，也不另存计划文件，直接写在 Issue 里：小功能一条 Issue，正文写定稿方案；大功能开总入口 Issue，正文写验收标准和计划清单，每项一个 PR，做完勾掉（第 5 节有这条规则）。
