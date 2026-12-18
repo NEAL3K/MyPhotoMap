@@ -75,7 +75,7 @@ let lastIndex: number | null = null
   position: fixed;
   top: 0;
   left: 0;
-  right: 0;
+  right: var(--scroll-lock-w, 0px); /* 查看器锁定滚动期间让出滚动条的宽度，见 useScrollLock */
   height: 76px;
   overflow: hidden;
   z-index: 20;

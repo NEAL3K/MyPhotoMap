@@ -1,6 +1,6 @@
 <template>
     <Teleport to="body">
-        <Transition name="viewer">
+        <Transition name="viewer" @after-leave="releaseScrollLock">
             <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'custom-strip': !!$slots.filmstrip }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
@@ -261,6 +261,7 @@ import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import { useNotice } from '../../composables/useNotice'
 import { useAppEvents } from '../../composables/appEvents'
+import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { useMotion } from '../../composables/motion'
 import { usePhotosStore } from '../../stores/photos'
@@ -755,8 +756,19 @@ onUnmounted(() => {
 })
 
 // ---- 打开时锁定页面滚动 ----
+// 经典滚动条（Windows 上约 15px）随 overflow: hidden 消失，页面会凭空变宽、固定元素右移；
+// 用 'padding' 方式补上等宽的空白，位置纹丝不动。打开时在 DOM 变化之前量宽度并加锁，
+// 退出淡出结束（@after-leave）才解锁：淡出期间滚动条不会提前冒出来把页面往左推。
+// 持锁状态记在这里，淡出中又重新打开时不会重复加锁；低动效没有 CSS 过渡，Vue 下一帧就触发 after-leave，不会漏解。
+let unlockScroll: (() => void) | null = null
+function releaseScrollLock() {
+    // 淡出结束时已经又打开了新的一张：锁继续持有，等下一次真正关闭
+    if (photo.value !== null) return
+    unlockScroll?.()
+    unlockScroll = null
+}
 watch(() => photo.value !== null, (open) => {
-    document.documentElement.style.overflow = open ? 'hidden' : ''
+    if (open && !unlockScroll) unlockScroll = lockPageScroll('padding')
 }, { immediate: true })
 
 // 查看的照片因刷新等原因不存在时自动关闭
@@ -873,7 +885,9 @@ onMounted(() => {
 onUnmounted(() => {
     window.removeEventListener('keydown', onKeydown)
     window.removeEventListener('resize', onWindowResize)
-    document.documentElement.style.overflow = ''
+    // 兜底：查看器开着时页面被切走（路由跳转等），不会再有 after-leave
+    unlockScroll?.()
+    unlockScroll = null
 })
 
 // ---- 信息栏内容 ----
