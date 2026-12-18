@@ -60,8 +60,8 @@ const { value: colorMode, locked, setMode } = useColorMode()
 const { galleryExitBehavior, setGalleryExitBehavior, albumExitBehavior, setAlbumExitBehavior } = useViewerExit()
 
 const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
-  { value: 'follow', label: '定位到最后查看' },
-  { value: 'stay', label: '停留在原位置' },
+  { value: 'follow', label: '定位当前' },
+  { value: 'stay', label: '保持原位' },
 ]
 
 const navOptions: { value: NavStyle; label: string }[] = [
