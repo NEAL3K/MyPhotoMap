@@ -205,9 +205,7 @@ const ipCooling = (): boolean => {
   } catch { return false }
 }
 
-// IP 定位：浏览器定位失败后的兜底，精度到城市级；成功写入缓存，失败（含超时、断网、冷却中）返回 null，永不抛错
-export async function requestIpGeo(): Promise<IntroTarget | null> {
-  if (typeof fetch === 'undefined' || ipCooling()) return null
+async function fetchIpGeo(): Promise<IntroTarget | null> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), IP_TIMEOUT_MS)
   try {
@@ -225,6 +223,24 @@ export async function requestIpGeo(): Promise<IntroTarget | null> {
   } finally {
     clearTimeout(timer)
   }
+}
+
+// 进行中的 IP 请求：启动预热与进足迹页的请求并发时共用同一次，不重复访问外网接口
+let inflightIpGeo: Promise<IntroTarget | null> | null = null
+
+// IP 定位：精度到城市级；成功写入缓存，失败（含超时、断网、冷却中）返回 null，永不抛错
+export function requestIpGeo(): Promise<IntroTarget | null> {
+  if (typeof fetch === 'undefined' || ipCooling()) return Promise.resolve(null)
+  inflightIpGeo ??= fetchIpGeo().finally(() => { inflightIpGeo = null })
+  return inflightIpGeo
+}
+
+// 应用启动时静默预热 IP 定位，用户第一次点进足迹页时缓存多半已就绪。
+// 只走免 Key 的 IP 接口，绝不触发浏览器定位（以免在首页、相册页弹出权限窗）；
+// 已有 6 小时内的有效缓存、或 IP 定位处于失败冷却时直接跳过
+export function prewarmIpGeo(): void {
+  if (readGeoCache()) return
+  void requestIpGeo()
 }
 
 // 若干经纬度的球面质心（先转单位向量再平均，跨 180° 经线也不会算歪）
@@ -288,7 +304,7 @@ export interface IntroTargetSession {
   cached: IntroTarget | null
   // 浏览器定位；失败为 null
   browser: Promise<IntroTarget | null>
-  // IP 定位：浏览器定位失败后才发起，成功时结果同时写入缓存；失败为 null
+  // IP 定位：与浏览器定位并行发起（复用启动预热中的同一次请求），成功时结果同时写入缓存；失败为 null
   ip: Promise<IntroTarget | null>
   // 兜底目标
   fallback: Promise<IntroTarget>
@@ -296,31 +312,29 @@ export interface IntroTargetSession {
 
 // 进页时立刻开始解析，与地图样式加载并行：
 // - 缓存有效（6 小时内）：直接用缓存，不再发起任何定位请求
-// - 无有效缓存：先浏览器定位，失败立刻接 IP 定位，同时并行准备兜底，由 pickIntroTarget 在地图就绪后限时等待
+// - 无有效缓存：浏览器定位与 IP 定位同时发起（不等浏览器定位超时才开始 IP），并行准备兜底，由 pickIntroTarget 在地图就绪后限时等待
 export function startIntroTargetSession(getMarkers: () => Promise<PhotoMarker[]>): IntroTargetSession {
   const cache = readGeoCache()
   if (cache) {
     const cached: IntroTarget = { lng: cache.lng, lat: cache.lat, source: 'cache' }
     return { cached, browser: Promise.resolve(null), ip: Promise.resolve(null), fallback: Promise.resolve(cached) }
   }
-  const browser = requestBrowserGeo()
-  const ip = browser.then((b) => (b ? null : requestIpGeo()))
-  return { cached: null, browser, ip, fallback: resolveFallbackTarget(getMarkers) }
+  return { cached: null, browser: requestBrowserGeo(), ip: requestIpGeo(), fallback: resolveFallbackTarget(getMarkers) }
 }
 
 const TIMEOUT = Symbol('timeout')
 const sleep = (ms: number) => new Promise<typeof TIMEOUT>((r) => setTimeout(() => r(TIMEOUT), ms))
 
 // 地图就绪后挑出入场目标，不会无限等待：
-// 缓存 > 限时等到的浏览器定位 > （浏览器定位已失败时）限时等到的 IP 定位 > 兜底
-// 浏览器定位还没出结果就超时的，直接用兜底开播；它与后续的 IP 定位仍在后台继续，结果写入缓存供下次使用
+// 缓存 > 限时等到的浏览器定位 > 限时等到的 IP 定位 > 兜底
+// 浏览器定位在 geoWaitMs 内失败或没出结果（如 Windows 无 GPS 时会一直卡到超时），就转去等并行进行中的 IP 定位，
+// 而不是直接用兜底开播；IP 也失败或超时才用兜底。没等到的定位仍在后台继续，结果写入缓存供下次使用
 export async function pickIntroTarget(
   s: IntroTargetSession, geoWaitMs = GEO_WAIT_MS, ipWaitMs = IP_WAIT_MS,
 ): Promise<IntroTarget> {
   if (s.cached) return s.cached
   const b = await Promise.race([s.browser, sleep(geoWaitMs)])
-  if (b === TIMEOUT) return s.fallback
-  if (b) return b
+  if (b && b !== TIMEOUT) return b
   const i = await Promise.race([s.ip, sleep(ipWaitMs)])
   return (i === TIMEOUT ? null : i) ?? (await s.fallback)
 }
