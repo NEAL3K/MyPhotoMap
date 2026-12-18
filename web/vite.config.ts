@@ -25,6 +25,7 @@ export default defineConfig({
       '/api': api,
       '/image': api,
       '/thumb': api,
+      '/preview': api,
       '/local-image': api,
       // WebSocket 代理配置
       '/ws': {
