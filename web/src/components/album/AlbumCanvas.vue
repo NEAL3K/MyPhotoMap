@@ -359,7 +359,7 @@ function applyNow() {
     for (const el of labels) el.style.transform = v
   }
   // 交互中只改 transform；收窄标签宽度要重排文字，几百个标签每帧做会超出帧预算，等停下来再做
-  if (!w.style.willChange) syncLabelWidths()
+  if (!interacting) syncLabelWidths()
 
   const pct = Math.round(cam.k * 100) + '%'
   if (pct !== lastPct && zoomEl.value) {
@@ -387,18 +387,19 @@ function syncLabelWidths() {
   for (const el of labels) el.style.maxWidth = Number(el.dataset.w) / lastInv + 'px'
 }
 
-// will-change 只在交互期间开启，结束 200ms 后移除，让浏览器按新缩放重新栅格化
+// interacting：平移 / 缩放 / 动画进行中，结束 200ms 后落定，补做标签宽度收窄。
+// 世界层的 will-change: transform 常驻（见样式）：若只在交互期间开启，每次手势一开始浏览器要把整层升格成合成层，
+// 几百上千张缩略图一起重新栅格化和解码，主线程会被卡住数百毫秒；常驻后手势开始时没有这一步，停下后浏览器照样按新缩放重新栅格化
 let holding = false
 let animating = false
+let interacting = false
 let willTimer = 0
 function touchWill() {
-  const w = worldEl.value
-  if (!w) return
-  w.style.willChange = 'transform'
+  interacting = true
   clearTimeout(willTimer)
   if (!holding && !animating) {
     willTimer = window.setTimeout(() => {
-      if (worldEl.value) worldEl.value.style.willChange = ''
+      interacting = false
       syncLabelWidths()
     }, 200)
   }
@@ -500,7 +501,7 @@ function onMove(e: PointerEvent) {
     if (Math.hypot(e.clientX - startX, e.clientY - startY) < CLICK_SLOP) return
     moved = true
     userMoved = true
-    // 拖动期间世界层不接收指针事件，省去悬停命中测试
+    // 拖动中：光标换成抓手。世界层不再切换 pointer-events：切换会让整层（几百上千个格子）重新绘制、重新栅格化，开始拖动时卡住数百毫秒
     rootEl.value?.classList.add('is-dragging')
   }
   cam.x += e.clientX - lastX
@@ -744,10 +745,6 @@ watch(
   cursor: grabbing;
 }
 
-.album-canvas.is-dragging .world {
-  pointer-events: none;
-}
-
 .world {
   position: absolute;
   left: 0;
@@ -755,6 +752,7 @@ watch(
   width: 0;
   height: 0;
   transform-origin: 0 0;
+  will-change: transform;
 }
 
 .cluster {
