@@ -248,7 +248,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, useSlots } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
 import { useOriginalPreload } from './useOriginalPreload'
 import type { Photo } from '../../stores/photos'
@@ -798,7 +798,6 @@ function onViewerClickCapture(e: MouseEvent) {
 }
 
 // 快捷键面板：从统一清单读取，显示当前实际生效的按键（设置里改键后立即同步）
-const slots = useSlots()
 const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
@@ -806,8 +805,6 @@ const shortcutRows = computed(() => {
             const a = getAction(r.id)
             return [{ id: r.id, keys: keyLabel(keyOf(r.id)), desc: a.hint ? `${a.label}（${a.hint}）` : a.label, mouse: false }]
         }
-        // 自带胶片条（相册的齿孔胶片）才有的操作：滚轮只横向滚动胶片，点画格才切换
-        if (r.type === 'mouse' && r.when === 'filmstrip' && !slots.filmstrip) return []
         const desc = r.type === 'fixed' && r.hint ? `${r.label}：${r.hint}` : r.label
         return [{ id: `${r.type}-${i}`, keys: r.keys, desc, mouse: r.type === 'mouse' }]
     })

@@ -7,7 +7,7 @@
   </div>
 
   <section v-for="scope in SCOPES" :key="scope.id" class="sc-group" :aria-labelledby="`sc-scope-${scope.id}`">
-    <h3 :id="`sc-scope-${scope.id}`" class="row-label sec-title sc-title">{{ scope.label }}</h3>
+    <h3 :id="`sc-scope-${scope.id}`" class="sc-title">{{ scope.label }}</h3>
     <template v-for="(row, i) in scope.rows" :key="row.type === 'action' ? row.id : `${row.type}-${i}`">
       <!-- 可改的操作 -->
       <div v-if="row.type === 'action'" class="row sc-row">
@@ -33,7 +33,6 @@
         <div class="row-text">
           <span class="row-label sc-label">{{ row.label }}</span>
           <p v-if="row.type === 'fixed' && row.hint" class="note sc-hint">{{ row.hint }}</p>
-          <p v-else-if="row.type === 'mouse' && row.when === 'filmstrip'" class="note sc-hint">仅相册内的看图</p>
         </div>
         <div class="sc-ctl">
           <span v-if="row.type === 'fixed'" class="sc-tag">固定</span>
@@ -163,14 +162,29 @@ onBeforeUnmount(stopCapture)
   color: var(--ui-text-muted);
 }
 
+/* 分组靠留白远近和标题的字体差异分开，不画分隔线：标题离自己的行近、离上一组远。
+   组内行与行之间保留原来的细线，每组最后一行不画线（见 .row:last-of-type），组与组之间是纯空白 */
 .sc-group {
   margin-top: 22px;
 }
 
+.sc-group + .sc-group {
+  margin-top: 38px;
+}
+
+/* 分组标题：比行文字小的次要色类别标签 */
 .sc-title {
-  display: block;
-  margin: 0 0 2px;
+  margin: 0;
   font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  line-height: 1.4;
+  color: var(--ui-text-muted);
+}
+
+.sc-title + .sc-row {
+  padding-top: 8px;
 }
 
 .sc-row {

@@ -54,8 +54,8 @@ export type ShortcutRow =
   | { type: 'action'; id: ShortcutId }
   /** 固定按键（Esc、回车、空格） */
   | { type: 'fixed'; keys: string; label: string; hint?: string }
-  /** 鼠标操作；when 标明只在某种界面下才有（如相册的自带胶片条） */
-  | { type: 'mouse'; keys: string; label: string; when?: 'filmstrip' }
+  /** 鼠标操作 */
+  | { type: 'mouse'; keys: string; label: string }
 
 export interface ShortcutScopeDef {
   id: ShortcutScope
@@ -78,7 +78,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
       { type: 'mouse', keys: '双击图片', label: '放大到 100%（原图像素）/ 还原' },
-      { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换', when: 'filmstrip' },
+      { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换' },
     ],
   },
   {
