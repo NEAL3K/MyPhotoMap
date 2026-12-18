@@ -34,7 +34,7 @@
       <button type="button" class="zbtn fit" @click="fit(true)">适应</button>
     </div>
 
-    <div class="hint">拖动平移 · 滚轮缩放 · 点照片进入单幅</div>
+    <div class="hint">拖动平移 · 滚轮缩放 · 点照片查看大图</div>
   </div>
 </template>
 
@@ -46,8 +46,9 @@ export type { AlbumDay } from './types'
 import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref } from 'vue'
 import type { AlbumDay } from './types'
 
-const props = defineProps<{ days: AlbumDay[]; onlyEdited: boolean; active: boolean }>()
-const emit = defineEmits<{ (e: 'open', photoId: string): void }>()
+const props = defineProps<{ days: AlbumDay[]; onlyEdited: boolean }>()
+// open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）
+const emit = defineEmits<{ (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void }>()
 
 // ---- 版式常量（世界坐标，单位 px） ----
 const CELL = 66
@@ -107,8 +108,6 @@ let ch = 0
 let fitK = 1
 let kMin = 0.1
 let userMoved = false // 自上次适应以来用户动过相机
-let saved: { x: number; y: number; k: number; cw: number; ch: number } | null = null
-let opening = false
 
 // 适应视图的顶部留白：跟随外层抬头的下沿（宽窄屏不同）
 function padT(): number {
@@ -406,7 +405,7 @@ let moved = false
 let downPid: string | null = null
 
 function onDown(e: PointerEvent) {
-  if (e.button !== 0 || pointerId !== null || opening) return
+  if (e.button !== 0 || pointerId !== null) return
   const t = e.target as HTMLElement | null
   downPid = t?.closest?.('[data-pid]')?.getAttribute('data-pid') ?? null
   pointerId = e.pointerId
@@ -450,23 +449,54 @@ function onUp(e: PointerEvent) {
   downPid = null
 }
 
+// 点照片：相机不动，直接交给查看器从这一格展开；退出看图后画布还在原处
 function openPhoto(id: string) {
-  const pos = cellPos.get(id)
-  if (!pos || opening) return
-  opening = true
-  saved = { x: cam.x, y: cam.y, k: cam.k, cw, ch }
-  const k = Math.min(K_MAX, cam.k * 3)
-  const target = { k, x: cw / 2 - pos.cx * k, y: ch / 2 - pos.cy * k }
-  animateTo(target, 320, () => {
-    opening = false
-    emit('open', id)
-  })
+  const r = cellEl(id)?.getBoundingClientRect()
+  emit('open', id, r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null)
 }
+
+function cellEl(id: string): HTMLElement | null {
+  return worldEl.value?.querySelector<HTMLElement>(`[data-pid="${CSS.escape(id)}"]`) ?? null
+}
+
+// 定位到某张照片（退出看图时用）：平移到可用画布视觉中央，并把该区域合理放大到一眼看清内容且保留邻近上下文；
+// 若用户原本已放得更大则保持原缩放不缩小。到位后在目标格上方播一次琥珀描边脉冲
+const FOCUS_VIEW_RATIO = 0.16 // 目标单格在屏幕上约占视口短边的比例（1080p 约 173px，1440p 约 185px）
+const FOCUS_K_MIN = 2.0
+const FOCUS_K_MAX = 2.8
+function focusPhoto(id: string) {
+  const pos = cellPos.get(id)
+  if (!pos || !cw || !ch) return
+  userMoved = true
+  const base = animTo ?? cam
+  const targetK = clamp((Math.min(cw, ch) * FOCUS_VIEW_RATIO) / CELL, FOCUS_K_MIN, Math.min(FOCUS_K_MAX, K_MAX))
+  const k = Math.max(base.k, targetK)
+  const headBottom = padT() - HEAD_GAP
+  const viewCy = headBottom + Math.max(0, ch - headBottom - PAD_B) / 2
+  animateTo({ k, x: cw / 2 - pos.cx * k, y: viewCy - pos.cy * k }, 460, () => pulse(id))
+}
+
+let pulseTimer = 0
+let pulsed: HTMLElement | null = null
+function pulse(id: string) {
+  clearTimeout(pulseTimer)
+  pulsed?.classList.remove('pulse')
+  const el = cellEl(id)
+  if (!el) return
+  void el.offsetWidth // 同一格连续两次也重新播放
+  el.classList.add('pulse')
+  pulsed = el
+  pulseTimer = window.setTimeout(() => {
+    el.classList.remove('pulse')
+    pulsed = null
+  }, 1750)
+}
+
+defineExpose({ focusPhoto })
 
 // ---------- 滚轮 ----------
 function onWheel(e: WheelEvent) {
   e.preventDefault()
-  if (opening) return
   const root = rootEl.value
   if (!root) return
   cancelAnim()
@@ -487,7 +517,7 @@ function onWheel(e: WheelEvent) {
 let mmDrag = false
 function mmRecenter(e: PointerEvent) {
   const el = mmEl.value
-  if (!el || opening) return
+  if (!el) return
   const r = el.getBoundingClientRect()
   const { s, ox, oy } = layout.value.mm
   const wx = (e.clientX - r.left - el.clientLeft - ox) / s
@@ -567,6 +597,7 @@ onUnmounted(() => {
   cancelAnim()
   if (rafApply) cancelAnimationFrame(rafApply)
   clearTimeout(willTimer)
+  clearTimeout(pulseTimer)
 })
 
 // 照片集变了：重排并回到适应视图；只是引用变了（内容相同）则只换数据、相机不动
@@ -580,49 +611,12 @@ watch(
       nextTick(collectLabels)
       return
     }
-    saved = null
-    opening = false
     measure()
     buildLayout()
     fit(false)
   },
 )
 
-// 回到画布：恢复点击前的相机（不做动画），并重新量一次尺寸
-watch(
-  () => props.active,
-  (a) => {
-    if (!a) {
-      cancelAnim()
-      return
-    }
-    const root = rootEl.value
-    if (!root) return
-    opening = false
-    // v-show 包在 Transition 里时，这里执行时元素可能还没恢复显示（尺寸为 0）：
-    // 先按离开时的尺寸恢复相机，真实尺寸交给 ResizeObserver
-    const w = root.clientWidth || saved?.cw || cw
-    const h = root.clientHeight || saved?.ch || ch
-    if (!w || !h) return
-    if (saved) {
-      const s = saved
-      saved = null
-      const sizeChanged = w !== cw || h !== ch
-      cw = w
-      ch = h
-      computeFit()
-      cam.x = s.x + (w - s.cw) / 2 // 隐藏期间尺寸若变了，保持视口中心不动
-      cam.y = s.y + (h - s.ch) / 2
-      cam.k = clamp(s.k, kMin, K_MAX)
-      userMoved = true
-      if (sizeChanged) lastInv = NaN
-      applyNow()
-    } else {
-      measure()
-    }
-  },
-  { flush: 'post' },
-)
 </script>
 
 <style scoped>
@@ -633,10 +627,7 @@ watch(
   touch-action: none;
   user-select: none;
   cursor: grab;
-  background-color: var(--p-bg);
-  /* 静态点阵，不随相机移动 */
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--p-line) 55%, transparent) 1px, transparent 1.4px);
-  background-size: 28px 28px;
+  /* 底色与静态点阵由页面外壳（AlbumPageShell 的看片台）画，画布本身透明 */
   color: var(--p-text);
 }
 
@@ -722,6 +713,36 @@ watch(
   outline-offset: -2px;
 }
 
+/* 退出看图后定位到的那一格：用顶层伪元素画在照片上方，避免内阴影被 <img> 遮挡；日间/夜间皆一眼醒目 */
+.cell.pulse {
+  z-index: 2;
+  outline: 1.5px solid rgba(224, 166, 58, 0.85);
+  outline-offset: 1px;
+  animation: cell-pulse-outline 1.7s ease-out both;
+}
+
+.cell.pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px rgba(224, 166, 58, 0.98), inset 0 0 0 3px rgba(0, 0, 0, 0.32);
+  background: rgba(224, 166, 58, 0.08);
+  animation: cell-pulse-ring 1.7s ease-out both;
+}
+
+@keyframes cell-pulse-outline {
+  0% { outline-color: rgba(224, 166, 58, 0.35); }
+  12%, 55% { outline-color: rgba(224, 166, 58, 0.85); }
+  100% { outline-color: rgba(224, 166, 58, 0); }
+}
+
+@keyframes cell-pulse-ring {
+  0% { opacity: 0.35; }
+  12%, 55% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
 /* ---- 界面层：不随相机缩放 ---- */
 .minimap {
   position: absolute;
@@ -730,16 +751,20 @@ watch(
   width: 170px;
   height: 110px;
   overflow: hidden;
-  border: 1px solid var(--p-line);
+  border: 1px solid color-mix(in srgb, var(--p-line) 65%, transparent);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--p-bg) 80%, transparent);
+  background: color-mix(in srgb, var(--p-bg) 72%, transparent);
+  backdrop-filter: blur(8px);
   cursor: pointer;
 }
 
+/* 每天一团：很淡的描边小块，不画成实心色块 */
 .mm-cluster {
   position: absolute;
+  box-sizing: border-box;
   border-radius: 1px;
-  background: color-mix(in srgb, var(--p-muted) 38%, transparent);
+  border: 1px solid color-mix(in srgb, var(--p-muted) 30%, transparent);
+  background: color-mix(in srgb, var(--p-muted) 7%, transparent);
 }
 
 .mm-view {
@@ -747,8 +772,9 @@ watch(
   left: 0;
   top: 0;
   box-sizing: border-box;
-  border: 1px solid var(--p-text);
-  background: color-mix(in srgb, var(--p-text) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--p-text) 55%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--p-text) 3%, transparent);
   pointer-events: none;
 }
 
@@ -808,6 +834,20 @@ watch(
 
 html[data-motion='low'] .zbtn {
   transition: none;
+}
+
+/* 低动效：不闪动，清晰静态琥珀描边停留片刻后移除 */
+html[data-motion='low'] .cell.pulse,
+html[data-motion='low'] .cell.pulse::after {
+  animation: none;
+}
+
+html[data-motion='low'] .cell.pulse {
+  outline-color: rgba(224, 166, 58, 0.82);
+}
+
+html[data-motion='low'] .cell.pulse::after {
+  opacity: 1;
 }
 
 /* 窄屏：抬头占满顶部宽度，缩略总览和操作提示会与它和缩放按钮重叠，收起 */

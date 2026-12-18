@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer">
-            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
+            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'custom-strip': !!$slots.filmstrip }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：当前照片缩略图放大模糊 -->
                 <div class="viewer-bg-wrap">
@@ -142,15 +142,18 @@
                         </div>
                     </div>
 
-                    <!-- 底部胶片条：一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
-                    <div ref="filmstripRef" class="filmstrip" @wheel="onFilmstripWheel">
-                        <button v-for="it in filmItems" :key="it.p.id" class="film-thumb"
-                            :class="{ active: it.active, stacked: !!it.run }"
-                            :data-active="it.active || undefined" v-tooltip.top.dark="it.p.title" @click="select(it.p.id)">
-                            <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
-                            <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
-                        </button>
-                    </div>
+                    <!-- 底部胶片条：使用方可用 #filmstrip 插槽换成自己的条（如相册的齿孔胶片），不传时用下面的默认条。
+                         默认条里一组连拍 / 包围只占一格（当前所在的组显示当前成员，其余显示封面） -->
+                    <slot name="filmstrip" :photo="photo" :index="index" :select="selectIndex">
+                        <div ref="filmstripRef" class="filmstrip" @wheel="onFilmstripWheel">
+                            <button v-for="it in filmItems" :key="it.p.id" class="film-thumb"
+                                :class="{ active: it.active, stacked: !!it.run }"
+                                :data-active="it.active || undefined" v-tooltip.top.dark="it.p.title" @click="select(it.p.id)">
+                                <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
+                                <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
+                            </button>
+                        </div>
+                    </slot>
                 </div>
 
                 <!-- 照片信息卡片：悬浮在主视图右侧，上下让出顶栏与胶片条，四周留均匀呼吸间距。
@@ -248,7 +251,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, useSlots } from 'vue'
 import { usePanZoom } from './usePanZoom'
 import { useOriginalPreload } from './useOriginalPreload'
 import type { Photo } from '../../stores/photos'
@@ -286,10 +289,14 @@ const props = defineProps<{
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格。
     // 只有画廊这样传（它的列表把每组成员排在一起，且与画廊的正序 / 倒序一致）
     groupSequences?: boolean
+    // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
+    openFrom?: { x: number; y: number; w: number; h: number } | null
 }>()
 
 const emit = defineEmits<{
     (e: 'update:photoId', id: string | null): void
+    // 退出查看器（Esc / 点空白 / 关闭按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
+    (e: 'exit', lastId: string): void
 }>()
 
 const { isLow } = useMotion()
@@ -433,14 +440,41 @@ function select(id: string) {
     emit('update:photoId', id)
 }
 
+// 按 photos 里的下标切换（供 #filmstrip 插槽使用）
+function selectIndex(i: number) {
+    const target = props.photos[i]
+    if (target) select(target.id)
+}
+
 function go(delta: number) {
     const target = props.photos[index.value + delta]
     if (target) select(target.id)
 }
 
 function close() {
+    const last = props.photoId
+    if (last) emit('exit', last)
     emit('update:photoId', null)
 }
+
+// ---- 打开动画：从缩略图位置展开到画框（低动效时直接出现）----
+watch(() => photo.value !== null, async (open, was) => {
+    const from = props.openFrom
+    if (!open || was || !from || isLow.value) return
+    await nextTick()
+    const el = frameRef.value
+    if (!el?.animate) return
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height) return
+    // 等比缩放（缩略图是裁成方格的，按较大的一边对齐，和格子里看到的大小相当）
+    const k = Math.max(from.w / r.width, from.h / r.height)
+    const dx = from.x + from.w / 2 - (r.left + r.width / 2)
+    const dy = from.y + from.h / 2 - (r.top + r.height / 2)
+    el.animate(
+        [{ transform: `translate(${dx}px, ${dy}px) scale(${k})`, opacity: 0.6 }, { transform: 'none', opacity: 1 }],
+        { duration: 380, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+    )
+}, { flush: 'post' })
 
 // 鼠标停在左右点击热区上：对应一侧的翻页按钮点亮，提示点下去会翻到哪边（-1 左，1 右，0 都不在）
 const zoneHover = ref<-1 | 0 | 1>(0)
@@ -758,7 +792,8 @@ function onViewerClickCapture(e: MouseEvent) {
 }
 
 // 快捷键说明列表，修改 onKeydown 时需同步更新
-const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
+const slots = useSlots()
+const BASE_SHORTCUTS: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
     { keys: ['←', '→'], desc: '上一张 / 下一张' },
     { keys: ['点击图片两侧'], desc: '上一张 / 下一张', mouse: true },
     { keys: ['F'], desc: '放大到对焦点 / 还原（仅限有对焦点的照片）' },
@@ -769,6 +804,10 @@ const shortcuts: Array<{ keys: string[]; desc: string; mouse?: boolean }> = [
     { keys: ['拖动'], desc: '放大后平移查看', mouse: true },
     { keys: ['双击图片'], desc: '放大到 100%（原图像素）/ 还原', mouse: true },
 ]
+// 自带胶片条（相册的齿孔胶片）：滚轮只横向滚动胶片，点画格才切换，补一行说明
+const shortcuts = computed(() => slots.filmstrip
+    ? [...BASE_SHORTCUTS, { keys: ['胶片条上滚轮'], desc: '横向滚动胶片，点缩略图切换', mouse: true }]
+    : BASE_SHORTCUTS)
 
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
@@ -1499,6 +1538,11 @@ const postProcess = computed(() => {
 .fade-enter-from,
 .fade-leave-to {
     opacity: 0;
+}
+
+/* 使用方自带的胶片条（齿孔胶片）高 96px，翻页按钮按它居中 */
+.viewer.custom-strip {
+    --v-film-h: 96px;
 }
 
 /* ---- 胶片条 ---- */

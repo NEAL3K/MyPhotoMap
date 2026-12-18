@@ -25,7 +25,7 @@
             <div v-if="estimate" class="masonry">
                 <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
                     <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p) }" v-for="{ p, index, long, seq, cardStyle, imgStyle } in cells" :key="p.id"
-                        :style="cardStyle"
+                        :style="cardStyle" :data-pid="p.id"
                         :href="p.originalUrl" target="_blank"
                         rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">

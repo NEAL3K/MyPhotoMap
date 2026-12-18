@@ -1,13 +1,10 @@
 <template>
-  <div class="album">
-    <!-- 相册抬头：顶栏下方独立一行，两种视图共用。最左是返回箭头（全貌画布回相册墙，单幅页回全貌），「只看成片」开关在右侧 -->
+  <div class="album" :class="{ leaving }">
+    <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，「只看成片」开关在右侧 -->
     <header class="album-head">
-      <button v-if="mode === 'single'" key="to-canvas" type="button" class="back-btn" aria-label="返回全貌"
-        title="返回全貌（Esc）" @click="backToCanvas">
+      <RouterLink to="/albums" class="back-link" aria-label="返回相册墙" v-tooltip.bottom="'返回相册墙'">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
-      </button>
-      <RouterLink v-else key="to-wall" to="/albums" class="back-btn" aria-label="返回相册" title="返回相册">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
+        <span>相册</span>
       </RouterLink>
       <div class="head-main">
         <h1 class="album-title">{{ title }}</h1>
@@ -20,17 +17,15 @@
       </button>
     </header>
 
-    <!-- 全貌画布：单幅时只隐藏不卸载，回来时位置和缩放不变 -->
-    <Transition name="view">
-      <AlbumCanvas v-show="mode === 'canvas' && days.length" class="canvas-layer" :days="days"
-        :only-edited="onlyEdited" :active="mode === 'canvas'" @open="openPhoto" />
-    </Transition>
+    <!-- 全貌画布：看图时也不卸载，查看器盖在上面，退出后画布还在原处 -->
+    <AlbumCanvas v-if="days.length" ref="canvasRef" class="canvas-layer" :days="days" :only-edited="onlyEdited"
+      @open="openPhoto" />
 
     <!-- 画布顶部渐隐：照片平移到抬头和导航下面时不和文字叠在一起 -->
-    <div v-show="mode === 'canvas'" class="top-fade" aria-hidden="true"></div>
+    <div class="top-fade" aria-hidden="true"></div>
 
     <!-- 当前筛选下没有照片 -->
-    <div v-if="mode === 'canvas' && !days.length" class="empty">
+    <div v-if="!days.length" class="empty">
       <template v-if="photos.length">
         <p class="empty-title">这本相册还没有成片</p>
         <button type="button" class="text-btn" @click="onlyEdited = false">显示全部照片</button>
@@ -38,51 +33,37 @@
       <p v-else class="empty-title">这本相册还是空的</p>
     </div>
 
-    <!-- 单幅页 -->
-    <Transition name="view">
-      <div v-if="mode === 'single' && works.length" class="single">
-        <main class="hero">
-          <WorkStage :works="works" :index="index" @next="go(1)">
-            <template #foot>
-              <div class="label-foot">
-                <div class="nav-row">
-                  <span class="counter">{{ pad(index + 1, 2) }} / {{ pad(works.length, 2) }}</span>
-                  <button class="text-btn" :disabled="works.length < 2" @click="go(-1)">← 上一幅</button>
-                  <button class="text-btn" :disabled="works.length < 2" @click="go(1)">下一幅 →</button>
-                </div>
-                <p class="readout">{{ readout }}</p>
-              </div>
-            </template>
-          </WorkStage>
-        </main>
-        <FilmReel :items="reelItems" :index="index" @select="index = $event" />
-      </div>
-    </Transition>
+    <!-- 看大图：通用查看器，底部换成带齿孔和换天分隔的胶片条 -->
+    <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" :open-from="openFrom" @exit="onViewerExit">
+      <template #filmstrip="{ index, select }">
+        <FilmReel :items="reelItems" :index="index" @select="select" />
+      </template>
+    </PhotoViewer>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 相册内页（方案 D）：先看全貌画布，点照片放大进入单幅页，Esc 回到画布原来的位置。
+ * 相册内页：全貌画布按天排开全部照片，点照片在通用查看器里看大图（胶片条换成相册的齿孔胶片）。
  * 只接收一组照片，不关心它们从哪来（相册接口、预览页按日期取的一段都可以）。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, onBeforeRouteLeave } from 'vue-router'
 import type { Photo } from '../../stores/photos'
 import AlbumCanvas from './AlbumCanvas.vue'
-import WorkStage from '../portfolio/WorkStage.vue'
 import FilmReel from '../portfolio/FilmReel.vue'
+import PhotoViewer from '../gallery/PhotoViewer.vue'
 import { groupAlbumDays } from '../../utils/albumDays'
-import { describe, pad, type Work } from '../../utils/workLabel'
 import { inPortfolio } from '../../utils/portfolio'
-import { exifOffset, parseOffsetMinutes } from '../../utils/localDay'
+import { useViewerExit } from '../../composables/viewerExit'
+import { useMotion } from '../../composables/motion'
 
 const props = defineProps<{
   photos: Photo[]
   title: string
 }>()
 
-// ---- 只看成片：画布和单幅共用，选择记在本机，所有相册通用 ----
+// ---- 只看成片：选择记在本机，所有相册通用 ----
 const ONLY_KEY = 'album-only-edited'
 const onlyEdited = ref(false)
 try { onlyEdited.value = localStorage.getItem(ONLY_KEY) === '1' } catch { /* 读不到就默认显示全部 */ }
@@ -101,105 +82,68 @@ const summary = computed(() => {
   return [range, `${d.length} 天`, `${n} 张`, `成片 ${editedTotal.value}`].filter(Boolean).join(' · ')
 })
 
-// 展签底部读数：栏宽有限，不写日期范围
-const readout = computed(() => `${props.photos.length} 张 · 成片 ${editedTotal.value} · ${allDays.value.length} 天`)
+// ---- 看大图 ----
+// 打开时把当前筛选下的顺序（按天）记下来，看图期间列表固定：在查看器里取消成片、移出相册，
+// 这一张也不会从胶片条里消失，退出后画布再按最新数据排
+interface ReelEntry { photo: Photo; dateLabel: string; divider?: string }
+const viewerId = ref<string | null>(null)
+const entries = ref<ReelEntry[]>([])
+const openFrom = ref<{ x: number; y: number; w: number; h: number } | null>(null)
 
-// ---- 单幅页的作品列表：按天展开，展签编号写成「第几天 · 当地时刻」 ----
-function localTime(p: Photo): string {
-  if (!p.dateTaken) return ''
-  const date = new Date(p.dateTaken)
-  if (isNaN(date.getTime())) return ''
-  const min = parseOffsetMinutes(exifOffset(p.exif))
-  if (min != null) {
-    const t = new Date(date.getTime() + min * 60_000)
-    return `${pad(t.getUTCHours(), 2)}:${pad(t.getUTCMinutes(), 2)}`
-  }
-  return `${pad(date.getHours(), 2)}:${pad(date.getMinutes(), 2)}`
-}
-
-// 天序号按整本相册算，筛选成片后「第几天」不变
-const dayNo = computed(() => new Map(allDays.value.map((d, i) => [d.key, i + 1])))
-
-const works = computed<Work[]>(() => days.value.flatMap((d) =>
-  d.photos.map((p) => {
-    const t = localTime(p)
-    return describe(p, `第 ${dayNo.value.get(d.key)} 天${t ? ` · ${t}` : ''}`)
-  })))
-
-// 胶片栏：每天第一张前加日期分隔（第一天不加）
-const reelItems = computed(() => {
-  const out: { id: string; thumb?: string; label: string; divider?: string }[] = []
+function snapshot(): ReelEntry[] {
+  const out: ReelEntry[] = []
   days.value.forEach((d, di) => d.photos.forEach((p, i) => {
-    out.push({
-      id: p.id,
-      thumb: p.thumbnailUrl,
-      label: `${d.dateLabel} ${p.locationName || p.city || ''}`.trim(),
-      divider: di > 0 && i === 0 ? d.dateLabel.slice(5) : undefined,
-    })
+    out.push({ photo: p, dateLabel: d.dateLabel, divider: di > 0 && i === 0 ? d.dateLabel.slice(5) : undefined })
   }))
   return out
-})
-
-// ---- 视图与当前位置 ----
-// 当前这张记 id 而不是序号，切换「只看成片」后还能找回位置
-const mode = ref<'canvas' | 'single'>('canvas')
-const currentId = ref<string | null>(null)
-
-const index = computed<number>({
-  get: () => Math.max(0, works.value.findIndex((w) => w.photo.id === currentId.value)),
-  set: (i) => { currentId.value = works.value[i]?.photo.id ?? null },
-})
-
-function openPhoto(id: string) {
-  currentId.value = id
-  mode.value = 'single'
 }
 
-function backToCanvas() {
-  mode.value = 'canvas'
-}
+// 照片对象以最新数据为准（如修改了地点），已不在本相册的沿用打开时的那份
+const byId = computed(() => new Map(props.photos.map((p) => [p.id, p])))
+const viewerPhotos = computed(() => entries.value.map((e) => byId.value.get(e.photo.id) ?? e.photo))
 
-function go(delta: number) {
-  const n = works.value.length
-  if (n < 2) return
-  index.value = (index.value + delta + n) % n
-}
-
-// 开关切换后当前这张不在列表里（打开「只看成片」时它是直出）：定位到拍摄时间最近的一张；一张都没有就回到画布
-watch(works, (list) => {
-  if (mode.value !== 'single') return
-  if (!list.length) {
-    mode.value = 'canvas'
-    return
+// 胶片栏：每天第一张前加竖排的月.日分隔（第一天不加）
+const reelItems = computed(() => entries.value.map((e, i) => {
+  const p = viewerPhotos.value[i]
+  return {
+    id: p.id,
+    thumb: p.thumbnailUrl,
+    label: `${e.dateLabel} ${p.locationName || p.city || ''}`.trim(),
+    divider: e.divider,
   }
-  if (list.some((w) => w.photo.id === currentId.value)) return
-  const cur = props.photos.find((p) => p.id === currentId.value)
-  const t0 = cur?.dateTaken ? new Date(cur.dateTaken).getTime() : NaN
-  let best = list[0]
-  if (!isNaN(t0)) {
-    let bestD = Infinity
-    for (const w of list) {
-      const t = w.photo.dateTaken ? new Date(w.photo.dateTaken).getTime() : NaN
-      const dist = isNaN(t) ? Infinity : Math.abs(t - t0)
-      if (dist < bestD) { bestD = dist; best = w }
-    }
-  }
-  currentId.value = best.photo.id
-})
+}))
 
-function onKeydown(e: KeyboardEvent) {
-  const t = e.target as HTMLElement | null
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-  if (mode.value !== 'single') return
-  if (e.key === 'Escape') backToCanvas()
-  else if (e.key === 'ArrowLeft') go(-1)
-  else if (e.key === 'ArrowRight') go(1)
-  else return
-  e.preventDefault()
+function openPhoto(id: string, rect: { x: number; y: number; w: number; h: number } | null) {
+  entries.value = snapshot()
+  openFrom.value = rect
+  viewerId.value = id
 }
 
-onMounted(() => window.addEventListener('keydown', onKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+// ---- 退出看图：按设置定位到最后看的那张，或留在原处 ----
+const canvasRef = ref<InstanceType<typeof AlbumCanvas> | null>(null)
+const { albumExitBehavior } = useViewerExit()
+
+function onViewerExit(lastId: string) {
+  if (albumExitBehavior.value !== 'follow') return
+  // 等查看器开始淡出再移动画布，动画在它下面进行
+  requestAnimationFrame(() => canvasRef.value?.focusPhoto(lastId))
+}
+
+watch(viewerId, (id) => {
+  if (id) return
+  entries.value = []
+  openFrom.value = null
+})
+
+// ---- 进出相册页的景深过渡：进入时由虚到实（CSS 动画），离开时先轻轻退焦再跳转；低动效时直接切换 ----
+const { isLow } = useMotion()
+const leaving = ref(false)
+const LEAVE_MS = 220
+onBeforeRouteLeave(() => {
+  if (isLow.value || leaving.value) return true
+  leaving.value = true
+  return new Promise<boolean>((resolve) => setTimeout(() => resolve(true), LEAVE_MS))
+})
 </script>
 
 <style scoped>
@@ -211,6 +155,23 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  animation: album-focus-in 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+/* 景深：进入时从略放大、失焦对到清晰；离开时略缩小并退焦 */
+@keyframes album-focus-in {
+  from { opacity: 0; transform: scale(1.025); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+.album.leaving {
+  animation: album-focus-out 0.22s ease-in both;
+  pointer-events: none;
+}
+
+@keyframes album-focus-out {
+  from { opacity: 1; transform: none; filter: none; }
+  to { opacity: 0; transform: scale(0.985); filter: blur(5px); }
 }
 
 .canvas-layer {
@@ -245,40 +206,44 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   border-bottom: 1px solid var(--p-line);
 }
 
-/* 最左的返回箭头：纯图标，点击区域 32px，左移 6px 让箭头本身和下面的分隔线左端对齐 */
-.back-btn {
+/* 最左的「← 相册」：箭头 + 文字的返回链接，可点区域高 32px；左移 6px 让箭头和下面的分隔线左端对齐 */
+.back-link {
   flex: none;
-  width: 32px;
   height: 32px;
-  margin: 0 -12px 0 -6px; /* 和标题的距离收到 12px */
-  padding: 0;
+  margin: 0 -8px 0 -6px; /* 和标题的距离收到 16px */
+  padding: 0 6px;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  border: none;
+  gap: 4px;
   border-radius: 6px;
-  background: none;
-  color: var(--p-text);
+  color: var(--p-muted);
+  font-size: 14px;
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
-  transition: opacity 0.2s ease;
+  transition: color 0.2s ease;
 }
 
-.back-btn svg {
-  width: 20px;
-  height: 20px;
+.back-link svg {
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+  transition: transform 0.2s ease;
 }
 
-.back-btn:hover {
-  opacity: 0.6;
+.back-link:hover {
+  color: var(--p-text);
 }
 
-.back-btn:focus-visible {
+.back-link:hover svg {
+  transform: translateX(-2px);
+}
+
+.back-link:focus-visible {
   outline: 2px solid var(--p-text);
   outline-offset: 1px;
 }
@@ -338,39 +303,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   cursor: default;
 }
 
-/* 展签底部 */
-.label-foot {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-}
-
-.nav-row {
-  display: flex;
-  align-items: baseline;
-  gap: 18px;
-  flex-wrap: wrap;
-}
-
-.counter {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  color: var(--p-muted);
-}
-
-.readout {
-  margin: 10px 0 0;
-  padding-top: 14px;
-  align-self: stretch;
-  border-top: 1px solid var(--p-line);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  color: var(--p-muted);
-}
-
 /* 「只看成片」开关 */
 .only-toggle {
   flex: none;
@@ -424,39 +356,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   opacity: 0.6;
 }
 
-/* ---- 单幅页：大图 + 展签的网格与胶片栏 ---- */
-.single {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  background: var(--p-bg);
-}
-
-.hero {
-  box-sizing: border-box;
-  flex: 1;
-  min-height: 0;
-  padding: calc(var(--album-head-bottom) + 28px) 5vw 32px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 56px;
-}
-
-/* 视图切换：新视图淡入，旧视图立即撤下 */
-.view-enter-active {
-  transition: opacity 0.35s ease;
-}
-
-.view-enter-from {
-  opacity: 0;
-}
-
-.view-leave-active {
-  display: none;
-}
-
 /* ---- 空状态 ---- */
 .empty {
   position: absolute;
@@ -483,10 +382,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     gap: 16px;
   }
 
-  .back-btn {
-    margin-right: -4px;
-  }
-
   /* 窄屏：摘要换到标题下面一行 */
   .head-main {
     flex-wrap: wrap;
@@ -497,18 +392,16 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   .album-sub {
     flex-basis: 100%;
   }
-
-  .hero {
-    padding: calc(var(--album-head-bottom) + 20px) 20px 32px;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
-    overflow-y: auto;
-  }
 }
 
-:global(html[data-motion='low']) .view-enter-active,
-:global(html[data-motion='low']) .only-toggle .track,
-:global(html[data-motion='low']) .only-toggle .knob {
+html[data-motion='low'] .album {
+  animation: none;
+}
+
+html[data-motion='low'] .back-link,
+html[data-motion='low'] .back-link svg,
+html[data-motion='low'] .only-toggle .track,
+html[data-motion='low'] .only-toggle .knob {
   transition: none;
 }
 </style>
