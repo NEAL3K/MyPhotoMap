@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue'
 import type mapboxgl from 'mapbox-gl'
 import { useColorMode } from './colorMode'
+import { BASEMAP_STYLES, TERRAIN_SOURCE, TERRAIN_SOURCE_ID, type Basemap, type GlobeLayers } from '../utils/globeLayers'
 
 export type MapTheme = 'day' | 'night'
 export type Language = 'zh' | 'en'
@@ -96,6 +97,29 @@ export function useMapCommon() {
     } catch { }
   }
 
+  // 3D 地形：开启时确保高程数据源在当前样式里，再挂上地形；关闭时摘掉。
+  // 换样式（切底图、切语言重建地图）会丢掉地形，所以每次 style.load 后都要按当前状态重新调用。
+  // 高程倍率变化时也调用它：只改倍率，不会重复添加数据源
+  const applyTerrain = (m: mapboxgl.Map, layers: Pick<GlobeLayers, 'terrain3d' | 'terrainExaggeration'>) => {
+    try {
+      if (!layers.terrain3d) {
+        if (m.getTerrain?.()) m.setTerrain(null)
+        return
+      }
+      if (!m.getSource(TERRAIN_SOURCE_ID)) m.addSource(TERRAIN_SOURCE_ID, { ...TERRAIN_SOURCE })
+      m.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration: layers.terrainExaggeration })
+    } catch { /* 样式还没就绪时忽略，style.load 后会再同步一次 */ }
+  }
+
+  // 切换底图：整体换样式（Standard ↔ Standard Satellite 没法差量更新）。
+  // 语言是地图实例自己的属性，换样式后依然有效；光照预设属于样式配置，要随新样式一起带上。
+  // 地形、雾效会随旧样式一起丢掉，由 style.load 之后的同步重新挂上
+  const switchBasemap = (m: mapboxgl.Map, basemap: Basemap) => {
+    m.setStyle(BASEMAP_STYLES[basemap], {
+      config: { basemap: { lightPreset: mapTheme.value === 'night' ? 'night' : 'day' } },
+    } as any)
+  }
+
   const setupMapWatchers = (mGetter: () => mapboxgl.Map | null) => {
     watch(mapTheme, () => { const m = mGetter(); if (m) applyStyle(m) })
     watch(lang, () => { const m = mGetter(); if (m) applyLanguage(m) })
@@ -112,12 +136,13 @@ export function useMapCommon() {
       bearing?: number
       pitch?: number
       projection?: 'globe' | 'mercator'
+      basemap?: Basemap
       localFontFamily?: string
     }
   ): mapboxgl.Map => {
     const m = new mapboxglModule.Map({
       container,
-      style: 'mapbox://styles/mapbox/standard',
+      style: BASEMAP_STYLES[options?.basemap ?? 'standard'],
       language: langMap[language] || language,
       config: {
         basemap: {
@@ -134,6 +159,6 @@ export function useMapCommon() {
     return m
   }
 
-  return { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, setupMapWatchers, getMapboxLanguage, createMapboxMap }
+  return { colorMode, mapTheme, lang, applyStyle, applyLanguage, applyFog, applyTerrain, switchBasemap, setupMapWatchers, getMapboxLanguage, createMapboxMap }
 }
 

@@ -7,7 +7,8 @@
       <div class="backdrop" aria-hidden="true"></div>
       <div ref="mapEl" class="map" :class="{ 'markers-hidden': !markersVisible }"></div>
     </main>
-    <GlobeIntroDebug v-if="token" v-model="introParams" :low-motion="motionLow" @replay="replayIntro" @reset="resetIntroParams" />
+    <GlobeLayerSwitch v-if="token" v-model:basemap="layers.basemap" v-model:terrain3d="layers.terrain3d" />
+    <GlobeIntroDebug v-if="token" v-model="introParams" v-model:layers="layers" :low-motion="motionLow" @replay="replayIntro" @reset="resetIntroParams" />
   </div>
 </template>
 
@@ -26,8 +27,10 @@ import {
   DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
   startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
 } from '../utils/globeIntro'
+import { OCCLUDED_OPACITY, loadLayers, occlusionWanted, saveLayers, type GlobeLayers } from '../utils/globeLayers'
 import PageTopBar from '../components/PageTopBar.vue'
 import GlobeIntroDebug from '../components/map/GlobeIntroDebug.vue'
+import GlobeLayerSwitch from '../components/map/GlobeLayerSwitch.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
@@ -35,7 +38,7 @@ const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 let markersData: PhotoMarker[] = []
 // 每张照片在单位球上的坐标，用于判断它是否在地球背面
 let markersEcef = new Float64Array(0)
-const { colorMode, mapTheme, lang, applyStyle, applyFog, setupMapWatchers, createMapboxMap } = useMapCommon()
+const { colorMode, mapTheme, lang, applyStyle, applyFog, applyTerrain, switchBasemap, setupMapWatchers, createMapboxMap } = useMapCommon()
 const { navStyle } = useNavStyle()
 
 const CLUSTER_PX = 50 // 两个气泡中心在屏幕上小于这个距离就合并
@@ -77,6 +80,33 @@ const zoomToItem = (item: MarkerItem) => {
 }
 
 const pool = createMarkerPool(zoomToItem)
+
+// —— 图层：底图（标准 / 卫星）与 3D 地形 ——
+//
+// 状态由左下角图层切换器与右下角调试面板的「地形」栏共用，写入本地，刷新保留。
+// 切底图是整体换样式；换样式（以及切语言重建地图）会丢掉地形与雾效，所以 style.load 后统一按当前状态重新挂上。
+
+const layers = ref<GlobeLayers>(loadLayers())
+watch(layers, (l) => saveLayers(l), { deep: true })
+
+// 3D 地形开启且近地倾斜浏览时，山体背面的气泡才变虚；其余视角保持不透明。
+// 每次视角变化都会调用，但气泡池只在状态跨过阈值时才真正更新
+const syncOcclusion = () => {
+  if (!map) return
+  pool.setOccludedOpacity(occlusionWanted(layers.value, map.getZoom(), map.getPitch()) ? OCCLUDED_OPACITY : 1)
+}
+
+watch(() => layers.value.basemap, (basemap) => {
+  if (!map) return
+  cancelIntro() // 入场飞行中换底图：停在当前位置，不重播
+  switchBasemap(map, basemap)
+})
+
+// 开关或倍率变化：拖动倍率滑块时每次 input 都会走到这里，实时作用于地图
+watch(() => [layers.value.terrain3d, layers.value.terrainExaggeration] as const, () => {
+  if (map) applyTerrain(map, layers.value)
+  syncOcclusion()
+})
 
 // 地球背面判断：基于地图中心、pitch、bearing 与相机真实球面距离构造 ECEF 相机位置 C。
 // 球面单位向量 u 在地平线背面当且仅当 u 与 (C - u) 夹角 > π/2 * 1.01（对齐 Mapbox Globe 自身遮挡容差）。
@@ -328,6 +358,8 @@ const resetIntroParams = () => {
 const onMapReady = async (m: mapboxgl.Map) => {
   try { m.resize() } catch { }
   applyFog(m)
+  applyTerrain(m, layers.value)
+  syncOcclusion()
   updateClip()
   const loaded = loadLocations().then(() => { if (map === m) computeAndUpdate() })
   if (introPhase !== 'waiting' || !targetSession) { await loaded; return }
@@ -350,6 +382,8 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('resize', markClip)
   m.on('render', flushClip)
   m.on('dragstart', cancelIntro)
+  m.on('zoom', syncOcclusion)
+  m.on('pitch', syncOcclusion)
 }
 
 let locationsPromise: Promise<void> | null = null
@@ -367,7 +401,7 @@ onMounted(async () => {
   mapboxgl.accessToken = token
   try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch {}
 
-  map = createMapboxMap(mapboxgl, mapEl.value, lang.value)
+  map = createMapboxMap(mapboxgl, mapEl.value, lang.value, { basemap: layers.value.basemap })
   bindMap(map)
 
   // 由于容器改为 position: fixed + 100vh，初始化后主动触发一次尺寸同步
@@ -402,6 +436,7 @@ onMounted(async () => {
       zoom,
       bearing,
       pitch,
+      basemap: layers.value.basemap,
     })
     bindMap(map)
 
