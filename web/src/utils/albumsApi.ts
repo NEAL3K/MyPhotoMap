@@ -160,3 +160,30 @@ export function formatCounts(a: Pick<AlbumSummary, 'topCities' | 'photoCount' | 
   if (a.editedCount > 0) parts.push(`成片 ${a.editedCount}`)
   return parts.join(' · ')
 }
+
+// ---------- 相册墙背景走马灯参数（日间 / 夜间各一套，存在照片库数据库里） ----------
+
+export type BackdropTuning = {
+  offsetX: number
+  areaWidth: number
+  cols: number
+  colWidth: number
+  heightScale: number
+  blur: number
+  opacity: number
+  brightness: number
+  midDensity: number
+  topFade: number
+  edgeFade: number
+}
+
+export type BackdropMode = 'dark' | 'light'
+
+/** 已保存的参数，只含保存过的那个模式；没保存过时是 null */
+export type SavedBackdropTuning = Partial<Record<BackdropMode, BackdropTuning>> | null
+
+export const fetchBackdropTuning = () => getJson<SavedBackdropTuning>('/api/album-backdrop-tuning')
+
+/** 保存一个模式的参数（另一个模式不受影响），返回保存后的全部 */
+export const saveBackdropTuning = (mode: BackdropMode, tuning: BackdropTuning) =>
+  mutate<NonNullable<SavedBackdropTuning>>('PUT', '/api/album-backdrop-tuning', { mode, tuning })
