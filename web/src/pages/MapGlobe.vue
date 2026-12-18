@@ -1,6 +1,6 @@
 ﻿<template>
   <div class="page">
-    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" :day-clip-path="dayClip" />
+    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" :cosmos="onSatellite" :day-clip-path="dayClip" />
     <main class="main">
       <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
       <!-- 与宇宙同色的铺底：地图容器渐显前、渐显过程中都不会露出页面底色 -->
@@ -13,7 +13,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
@@ -87,6 +87,8 @@ const pool = createMarkerPool(zoomToItem)
 // 切底图是整体换样式；换样式（以及切语言重建地图）会丢掉地形与雾效，所以 style.load 后统一按当前状态重新挂上。
 
 const layers = ref<GlobeLayers>(loadLayers())
+// 卫星影像整体偏暗，顶栏不再跟着地球边缘分日间深色 / 宇宙浅色两层，日夜都用浅色字
+const onSatellite = computed(() => layers.value.basemap === 'satellite')
 watch(layers, (l) => saveLayers(l), { deep: true })
 
 // 3D 地形开启且近地倾斜浏览时，山体背面的气泡才变虚；其余视角保持不透明。
@@ -204,8 +206,8 @@ const scheduleMarkers = () => {
 
 // —— 日间顶栏随地球边缘局部遮罩 ——
 
-// 只有日间 + 曝光标尺需要；夜间与其它顶栏不算
-const clipWanted = () => !!token && mapTheme.value === 'day' && navStyle.value === 'ruler'
+// 只有日间 + 曝光标尺 + 标准底图需要；夜间、卫星底图（顶栏统一用宇宙配色）与其它顶栏不算
+const clipWanted = () => !!token && mapTheme.value === 'day' && navStyle.value === 'ruler' && !onSatellite.value
 // 地图未就绪时默认初始视角（zoom 1.5）顶栏全在宇宙里
 const dayClip = ref<string | null>(clipWanted() ? 'inset(100%)' : null)
 let clipDirty = true
@@ -221,7 +223,7 @@ const updateClip = () => {
 const markClip = () => { clipDirty = true }
 const flushClip = () => { if (clipDirty && clipWanted()) updateClip() }
 
-watch([mapTheme, navStyle], () => {
+watch([mapTheme, navStyle, onSatellite], () => {
   if (!clipWanted()) { dayClip.value = null; return }
   clipDirty = true
   if (map) map.triggerRepaint()

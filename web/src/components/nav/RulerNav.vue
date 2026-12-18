@@ -1,7 +1,7 @@
 <template>
   <nav
     class="ruler-nav"
-    :class="{ 'no-anim': !ready, 'is-day': day && !dual, 'is-dual': dual }"
+    :class="{ 'no-anim': !ready, 'is-day': day && !dual, 'is-dual': dual, legible: !day || dual }"
     aria-label="主导航"
   >
     <!-- 交互与无障碍层：承载全部点击、悬停、键盘焦点与读屏；
@@ -95,6 +95,10 @@ import { RouterLink, useRoute } from 'vue-router'
 // dayClipPath：日间模式下顶栏背后一部分是宇宙、一部分是地球时传入（足迹页）。
 //   此时由 cosmos-layer（宇宙浅色）与 day-layer（地球深色）按互补裁剪贴合地球边缘渲染。
 //   'none' 表示整条都在地球上，'inset(100%)' 表示整条都在宇宙里
+//
+// 所有浅色字的部分（夜间标尺、星图、卫星底图，以及日间双层里宇宙区的 cosmos-layer）都带 legible 加强样式：
+//   未选中的文字与刻度提实，并配一圈极轻的暗色晕边（与 day-layer 的浅晕边对称），叠在影像、星空或亮色地图上都看得清。
+//   日间深墨色字的部分（单层日间标尺、双层里地球区的 day-layer）与日间双层下的语言按钮保持日间原样
 const props = defineProps<{ day?: boolean; dayClipPath?: string | null }>()
 const dual = computed(() => !!props.day && props.dayClipPath != null)
 const hoveredIndex = ref<number | null>(null)
@@ -311,6 +315,32 @@ let lastIndex: number | null = null
 }
 .day-layer .ptr {
   filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.7));
+}
+/* 照片底图（卫星影像）：未选中文字与刻度提实，配极轻的暗色晕边；选中态仍是暖白 + 琥珀指针，主次不变 */
+/* 加强样式（legible）：作用对象是单层标尺（.scale），以及日间双层里宇宙区的 cosmos-layer；
+   日间双层里地球区的 day-layer 自己声明了变量，顶层交互 .scale 的文字是透明的，都不在其内 */
+.ruler-nav.legible {
+  --rn-muted: rgba(255, 255, 255, 0.74);
+  --rn-line: rgba(255, 255, 255, 0.42);
+  /* 右侧语言按钮沿用胶片条变量：轻深半透明底，让它立得住（日间双层里 .right 自己声明了日间值，不受影响） */
+  --film-frame: rgba(12, 16, 24, 0.46);
+}
+/* 文字与符号：一道向下 1px 的实边加一圈 1px 的细晕边 */
+.ruler-nav.legible:not(.is-dual) > .scale .label,
+.ruler-nav.legible:not(.is-dual) > .scale .sign,
+.ruler-nav.legible .cosmos-layer .label,
+.ruler-nav.legible .cosmos-layer .sign {
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.65), 0 0 1px rgba(0, 0, 0, 0.85);
+}
+/* 竖刻度比原来更实，并垫一层同形状的暗色，浅色线条在亮色地图上不会发白发虚 */
+.ruler-nav.legible:not(.is-dual) > .scale .ticks span,
+.ruler-nav.legible .cosmos-layer .ticks span {
+  opacity: 0.85;
+  box-shadow: 0 0 0 rgba(0, 0, 0, 0.6);
+}
+.ruler-nav.legible:not(.is-dual) > .scale .ptr,
+.ruler-nav.legible .cosmos-layer .ptr {
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.6));
 }
 /* 双层模式下，顶层交互 .scale 只保留点击热区与键盘焦点框，视觉完全交给互补裁剪的 cosmos-layer + day-layer */
 .ruler-nav.is-dual > .scale {
