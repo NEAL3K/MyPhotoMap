@@ -16,7 +16,7 @@
 | | `docs/` | `AgentDocs/` |
 |---|---|---|
 | 给谁看 | 主人：功能手册 | Agent：开发规范 |
-| 内容 | 功能怎么工作、规则和取舍、用户怎么用，按第 2 节的规则写 | 界面规范、工作流、清理规则等，可以写文件路径、组件名、命令 |
+| 内容 | 功能怎么工作、规则和取舍、用户怎么用，按第 2 节的规则写 | 界面规范、工作流、排查 bug、清理规则等，可以写文件路径、组件名、命令 |
 | 不写 | 接口路径、函数名、文件清单、列名、界面具体数值 | — |
 
 `docs/` 里不写面向 Agent 的规范，`AgentDocs/` 里不放功能手册。哪份文档讲什么、对应哪块代码，见第 3 节的对照表。
@@ -115,6 +115,7 @@
 | `docs/settings.md` | `web/src/components/SettingsCenter.vue`；`web/src/components/settings/`；`web/src/components/ResetModal.vue`；`web/src/composables/colorMode.ts`、`motion.ts`、`nightSky.ts`、`navStyle.ts`、`viewerExit.ts`、`shortcuts.ts`；`server/src/routes/config.ts`、`server/src/routes/reset.ts`；`server/src/services/apiKeys.ts`、`apiUsage.ts`、`reset.ts`；`server/src/index.ts`（只监听本机） | 设置中心：各分类、快捷键页的用户侧行为、成片文件夹、重置、API 额度与密钥、本机访问与安全（齿轮的任务进度环和菜单见 `library.md`「后台任务」） |
 | `AgentDocs/UI.md` | `web/src/composables/shortcuts.ts`；`web/src/directives/tooltip.ts`；`web/src/styles.css`（`.app-tooltip`、`.tip-host`、字体变量）；`web/src/components/settings/panes/ShortcutsPane.vue`、`web/src/components/settings/settings.css`、`web/src/components/settings/HelpTip.vue`；`web/src/components/nav/RulerNav.vue`、`web/src/components/PageTopBar.vue`；`web/src/components/gallery/PhotoViewer.vue`（快捷键处理的参考写法） | 界面规范：图标与文字按钮、悬浮提示、快捷键登记、无障碍、分组与层级、字体、深色顶栏 |
 | `AgentDocs/WORKFLOW.md` | `.github/`（`ISSUE_TEMPLATE/`、`pull_request_template.md`）；`server/package.json`、`web/package.json`（预览用的启动命令） | Issue、分支、提交、PR、合并、看板、Milestone、Release 的流程与约定，本地预览的做法 |
+| `AgentDocs/DEBUGGING.md` | 无对应代码 | 排查主人反馈 bug 的做法：先列方向、细问主人、做小实验，再查；卡住就停下再问 |
 | `AgentDocs/CLEANUP.md` | 无对应代码 | 任务收尾清理临时文件的规则 |
 | `AgentDocs/DOCS.md` | 无对应代码 | 本页：写文档的规则、对照表、核对流程 |
 | `AGENTS.md` | 无对应代码 | 给 Agent 的规则索引：什么时候读哪份规范，以及几条通用规则 |
