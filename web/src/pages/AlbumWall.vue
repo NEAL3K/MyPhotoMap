@@ -27,10 +27,10 @@
 
         <div class="sections">
           <!-- 按年份：左边是年份，右边是这一年的相册 -->
-          <section v-for="g in yearGroups" :key="g.key" class="sec">
+          <section v-for="g in yearGroups" :key="g.key" class="sec" :data-fx="`sec:${g.key}`">
             <div class="label">{{ g.label }}</div>
             <div class="row">
-              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card" v-bind="enterAttrs(`a${a.id}`)"
+              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
                 @contextmenu.prevent="openMenu($event, a)">
                 <AlbumStack :urls="thumbs(a.previewPhotoIds)" :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
@@ -43,10 +43,10 @@
           </section>
 
           <!-- 没有任何照片的相册 -->
-          <section v-if="emptyAlbums.length" class="sec">
+          <section v-if="emptyAlbums.length" class="sec" data-fx="sec:empty">
             <div class="label minor">未有照片</div>
             <div class="row">
-              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card" v-bind="enterAttrs(`a${a.id}`)"
+              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
                 @contextmenu.prevent="openMenu($event, a)">
                 <AlbumStack :urls="[]" empty :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
@@ -58,7 +58,7 @@
           </section>
 
           <!-- 散页：自动判定的成片里不属于任何相册的 -->
-          <section v-if="loose && loose.photoCount > 0" class="sec">
+          <section v-if="loose && loose.photoCount > 0" class="sec" data-fx="sec:loose">
             <div class="label minor">散页</div>
             <div class="row">
               <RouterLink to="/albums/loose" class="card" v-bind="enterAttrs('loose')">
@@ -74,7 +74,7 @@
       </template>
 
       <SuggestionsDrawer v-model:open="sugOpen" @summary="sug = $event" />
-      <AlbumActions ref="actions" @deleted="load()" @saved="load()" @split="onSplit" />
+      <AlbumActions ref="actions" @deleted="onDeleted" @saved="load()" @split="onSplit" />
     </main>
   </AlbumPageShell>
 </template>
@@ -85,6 +85,9 @@
  * 每本相册画成叠在一起的三张相纸；没有照片的相册放在「未有照片」，不属于任何相册的成片放在最后的「散页」。
  *
  * 右键点相册卡片弹出相册菜单（相册设置、删除相册）。
+ *
+ * 删除相册：确认删除后，那张卡片的相纸像素化成粒子，缓缓飘散淡出，后面的相册再依次滑过去补位（见 playDelete）。
+ * 在相册内页里删除时先回到相册墙，由相册墙播这段动画。低动效下卡片直接淡出、后面的相册直接到位。
  *
  * 入场：每次进入相册墙（含刷新、从别的页面或相册内页回来）都播一次：首屏可见的卡片错峰“轻落”成完整版，
  * 首屏以下的卡片滚入视口时各播一次简短版。页面停留期间数据刷新不会重播。低动效下完全跳过。
@@ -97,6 +100,9 @@ import AlbumStack from '../components/album/AlbumStack.vue'
 import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
 import { usePhotosStore } from '../stores/photos'
+import { dissolveStack, type DissolveHandle } from '../utils/albumDissolve'
+import { playFlip, snapshotRects } from '../utils/flipMove'
+import { takePendingDelete } from '../utils/pendingAlbumDelete'
 import { fetchAlbums, fetchLoose, formatCounts, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
@@ -113,7 +119,8 @@ async function load() {
   try {
     const [a, l] = await Promise.all([fetchAlbums(), fetchLoose()])
     if (mine !== seq) return // 有更新的一次读取在进行，丢弃这次的结果
-    albums.value = a
+    // 销毁动画还没播完的相册服务端已经没有了：先留在列表里，播完再拿掉
+    albums.value = dying && !a.some((x) => x.id === dying!.id) ? [...a, dying] : a
     loose.value = l
     error.value = ''
     const firstShow = !loaded.value
@@ -123,10 +130,27 @@ async function load() {
       await nextTick()
       observeCards()
     }
+    if (firstShow && dying && !fxStarted) {
+      await nextTick()
+      scheduleFx(dying) // 从相册内页删除回来的：等入场播完再播这只相册的销毁
+    }
   } catch (e: any) {
     if (mine !== seq) return
     error.value = e?.message || String(e)
   }
+}
+
+// 正在播销毁动画的相册（卡片还留在版面里占位，直到补位那一刻）
+let dying: AlbumSummary | null = takePendingDelete()
+let fxStarted = false
+let fx: DissolveHandle | null = null
+const fxTimers = new Set<number>()
+const later = (fn: () => void, ms: number) => {
+  const id = window.setTimeout(() => {
+    fxTimers.delete(id)
+    fn()
+  }, ms)
+  fxTimers.add(id)
 }
 
 onMounted(() => {
@@ -183,7 +207,11 @@ function onIntersect(entries: IntersectionObserverEntry[]) {
   })
 }
 
-onBeforeUnmount(() => observer?.disconnect())
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  fxTimers.forEach((id) => clearTimeout(id))
+  fx?.cancel()
+})
 
 // 缩略图：从照片库里按 id 取；库还没读到时先留空相纸
 const thumbById = computed(() => {
@@ -224,6 +252,78 @@ function openMenu(e: MouseEvent, album: AlbumSummary) {
     y = r.top + 16
   }
   actions.value?.open(album, { x, y })
+}
+
+// ---- 删除相册的销毁动画 ----
+const DISSOLVE_MS = 1000 // 相纸消散
+const FLIP_AT = 0.7 // 消散进行到这个比例时，后面的相册开始补位（最后一批粒子已经很淡了）
+
+const isLow = () => document.documentElement.dataset.motion === 'low'
+
+// 在相册墙上删除：卡片就在眼前，马上播
+async function onDeleted(album: AlbumSummary) {
+  dying = album
+  fxStarted = true
+  if (!albums.value.some((a) => a.id === album.id)) albums.value = [...albums.value, album] // 变更通知抢先刷新过了
+  await nextTick()
+  playDelete(album)
+}
+
+// 从相册内页回来：等整页入场播完（首屏卡片最晚约 0.85 秒落位），卡片在视口外就先滚到它
+function scheduleFx(album: AlbumSummary) {
+  fxStarted = true
+  const card = cardEl(album.id)
+  if (!card) {
+    removeFromList(album.id)
+    return
+  }
+  const r = card.getBoundingClientRect()
+  let wait = 900
+  if (r.top < 100 || r.bottom > window.innerHeight - 20) {
+    card.scrollIntoView({ block: 'center' })
+    wait = 700 // 滚入视口的卡片播简短版入场
+  }
+  later(() => playDelete(album), isLow() ? 0 : wait)
+}
+
+const cardEl = (id: number) => wallEl.value?.querySelector<HTMLElement>(`[data-fx="card:${id}"]`) ?? null
+
+// 从列表里拿掉这本相册，已有的卡片补位
+function removeFromList(id: number) {
+  dying = null
+  albums.value = albums.value.filter((a) => a.id !== id)
+}
+
+async function playDelete(album: AlbumSummary) {
+  const card = cardEl(album.id)
+  const root = wallEl.value
+  const stack = card?.querySelector<HTMLElement>('.stack')
+  if (!card || !root || !stack) {
+    removeFromList(album.id)
+    return
+  }
+  if (isLow()) {
+    // 低动效：不播粒子，卡片淡出，后面的相册直接到位
+    const a = card.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'linear', fill: 'forwards' })
+    await a.finished.catch(() => undefined)
+    removeFromList(album.id)
+    return
+  }
+  // 标题和日期先轻轻淡出、略微上浮；相纸交给粒子
+  card.querySelector('.txt')?.animate(
+    [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-6px)' }],
+    { duration: DISSOLVE_MS * 0.4, easing: 'ease-out', fill: 'forwards' },
+  )
+  fx = dissolveStack(stack, DISSOLVE_MS)
+  const handle = fx
+  await new Promise<void>((res) => later(res, DISSOLVE_MS * FLIP_AT))
+  // 补位：记下旧位置，拿掉这本相册，再让后面的相册从旧位置滑过来
+  const before = snapshotRects(root)
+  removeFromList(album.id)
+  await nextTick()
+  playFlip(root, before, { duration: 520, stagger: 18, maxStagger: 160 })
+  await handle.done
+  if (fx === handle) fx = null
 }
 
 // 拆分要在相册内页里选照片：进入这本相册，并直接切到选择状态

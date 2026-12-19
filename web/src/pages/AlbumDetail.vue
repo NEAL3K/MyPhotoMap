@@ -37,6 +37,7 @@ import { useAppEvents } from '../composables/appEvents'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { inPortfolio } from '../utils/portfolio'
 import { AlbumNotFoundError, fetchAlbum, fetchMemberIds, type AlbumSummary } from '../utils/albumsApi'
+import { setPendingDelete } from '../utils/pendingAlbumDelete'
 
 const store = usePhotosStore()
 const route = useRoute()
@@ -92,10 +93,11 @@ async function load(initial = false) {
   }
 }
 
-// 在内页里删除了这本相册：回到相册墙
-function onDeleted() {
+// 在内页里删除了这本相册：回到相册墙，销毁动画由相册墙播
+function onDeleted(deleted: AlbumSummary) {
   gone = true
   seq++ // 作废还在路上的读取
+  setPendingDelete(deleted)
   router.push('/albums')
 }
 

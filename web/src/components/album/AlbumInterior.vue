@@ -74,7 +74,7 @@
  * 只接收一组照片，不关心它们从哪来（相册接口、预览页按日期取的一段都可以）。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, onBeforeRouteLeave } from 'vue-router'
+import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import type { Photo } from '../../stores/photos'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
@@ -114,7 +114,7 @@ function openMenu() {
 }
 
 // ---- 拆分：选择状态 ----
-// 进入后点照片或「选这一团」勾选；勾选只算当前看得到的照片（被筛选藏起来的不会被带走）；Esc 或「取消」退出
+// 进入后点照片或「选这一团」勾选；勾选只算当前看得到的照片（被筛选藏起来的不会被带走）；Esc 或「取消」退出（Esc 的层次见 onEscape）
 const splitting = ref(false)
 const picked = ref<ReadonlySet<string>>(new Set())
 const splitAction = ref<'move' | 'copy' | null>(null)
@@ -176,17 +176,27 @@ function onSplitDone(target: { name: string; isNew: boolean }, action: 'move' | 
   notify(`已把 ${count} 张照片${action === 'move' ? '移到' : '复制到'}${target.isNew ? '新相册' : ''}「${target.name}」`)
 }
 
-// Esc 退出选择状态。菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc，走到这里的只剩没有别的东西盖着的 Esc
-function onSplitKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !splitting.value || e.defaultPrevented || viewerId.value) return
-  exitSplit()
+// Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
+// 走到这里的是没有别的东西盖着的 Esc：先退出拆分的选择状态，再没有了才回相册墙（和点「← 相册」一样，带离开的过渡）
+const router = useRouter()
+
+function onEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || viewerId.value) return
+  // 焦点在输入框里：Esc 只让它失焦，不退出选择也不退页
+  const t = e.target as HTMLElement | null
+  if (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) {
+    t.blur()
+    return
+  }
+  if (splitting.value) exitSplit()
+  else router.push('/albums')
 }
 
 onMounted(() => {
-  window.addEventListener('keydown', onSplitKey)
+  window.addEventListener('keydown', onEscape)
   if (props.startSplit) startSplit()
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onSplitKey))
+onBeforeUnmount(() => window.removeEventListener('keydown', onEscape))
 
 // ---- 筛选（含「只看成片」）与排布：只管这次查看，不改相册成员，也不记住；切换相册（页面重新挂载）时回到默认 ----
 const filter = ref(emptyFilter())
