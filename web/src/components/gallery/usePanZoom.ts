@@ -38,6 +38,8 @@ export function usePanZoom(opts: Options) {
     // 响应式镜像，用于渲染
     const view = ref<View>({ k: 1, tx: 0, ty: 0 })
     const targetK = ref(1)
+    // 目标视图（手势或动画要到达的位置）：瓦片层用它提前知道视口要停在哪里，不必等动画走完
+    const targetView = ref<View>({ k: 1, tx: 0, ty: 0 })
     const isDragging = ref(false)
     // 最近一次是否为"放大到对焦点"，滚轮 / 拖动 / 还原后为 false
     const focusView = ref(false)
@@ -57,6 +59,8 @@ export function usePanZoom(opts: Options) {
     function publish() {
         view.value = { k: current.k, tx: current.tx, ty: current.ty }
         targetK.value = target.k
+        const tv = targetView.value
+        if (tv.k !== target.k || tv.tx !== target.tx || tv.ty !== target.ty) targetView.value = { k: target.k, tx: target.tx, ty: target.ty }
     }
 
     // ---- 几何 ----
@@ -384,6 +388,7 @@ export function usePanZoom(opts: Options) {
         isDragging,
         focusView,
         scale,
+        targetView,
         frameWidth,
         zoomAt,
         zoomToRegion,

@@ -23,6 +23,11 @@
                                     <img v-if="baseSrc && !baseFailed" :key="photo.id" class="img base-img"
                                         :class="{ loaded: baseLoaded, instant: baseInstant }" :src="baseSrc" :alt="photo.title || ''" decoding="async" draggable="false"
                                         @load="onBaseLoad" @error="onBaseError" />
+                                    <!-- 放大时的瓦片：位置用占画框的百分比，随 zoom-layer 一起缩放，拖动和缩放时不需要逐帧更新 -->
+                                    <div v-if="tileLayer.tiles.value.length" class="tile-layer" aria-hidden="true">
+                                        <img v-for="t in tileLayer.tiles.value" :key="t.key" class="tile-img" :src="t.src" :style="t.style"
+                                            alt="" decoding="async" draggable="false" />
+                                    </div>
                                     <img v-if="hiResSrc && !originalFailed" :key="`${photo.id}:hi`" class="img original-img"
                                         :class="{ loaded: originalLoaded }" :src="hiResSrc" alt="" decoding="async" draggable="false"
                                         @load="onOriginalLoad" @error="originalFailed = true" />
@@ -255,6 +260,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
 import { useImagePreload } from './useImagePreload'
+import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
 import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
@@ -609,6 +615,7 @@ watch(() => photo.value?.id, () => {
     baseFailed.value = false
     previewWidth.value = 0
     releaseHiRes() // 换张时释放原图
+    tileLayer.reset() // 换张时释放瓦片，并通知服务器丢掉这张的整图
     resetZoom(false)
 })
 
@@ -625,6 +632,8 @@ const MAX_PIXEL_ZOOM = 4
 
 // 原图宽度（像素，按显示方向）：优先取已加载原图的实际尺寸，其次用数据库记录的宽度
 function imagePixelWidth() {
+    // 服务器解码好的整图尺寸（瓦片模式）最准
+    if (tileLayer.info.value) return tileLayer.info.value.width
     const hi = stageRef.value?.querySelector<HTMLImageElement>('.original-img.loaded')
     if (hi) return hi.naturalWidth
     // 没有预览时平时显示的就是原图（HEIC 是转出的 JPEG，尺寸以它为准）；有预览时用数据库记录的原图宽度
@@ -651,14 +660,41 @@ function maxScale(frameWidth: number) {
     return Math.max(4, 1 / FOCUS_ZOOM_SIZE, MAX_PIXEL_ZOOM * oneToOneScale(frameWidth))
 }
 
-const { transformStyle, isZoomed, isDragging, focusView, scale, frameWidth, zoomAt, zoomToRegion, reset } =
+const { transformStyle, isZoomed, isDragging, focusView, scale, targetView, frameWidth, zoomAt, zoomToRegion, reset } =
     usePanZoom({ stageRef, frameRef, isLow, maxScale })
+
+// ---- 放大瓦片 ----
+// 有预览的照片放大到比预览更清晰时，不在浏览器里加载整张原图，而是向服务器按视口请求 512×512 的小块（见 useTileLayer.ts）；
+// 瓦片不可用（服务器解码失败、图太大）时才退回加载原图
+const tileLayer = useTileLayer({
+    photoId: computed(() => photo.value?.id ?? null),
+    stageRef, frameRef, target: targetView, frameWidth, dpr,
+})
+const useTiles = computed(() => hasPreview.value && !tileLayer.failed.value)
+
+// 在一张照片上停留超过这么久，提前让服务器把原图解码好，第一次放大就不用等（解码约 0.3 秒、占服务器内存约 200MB，随换张释放）
+const WARM_AFTER_MS = 1000
+let warmTimer: ReturnType<typeof setTimeout> | null = null
+function cancelWarm() {
+    if (warmTimer) clearTimeout(warmTimer)
+    warmTimer = null
+}
+watch([() => photo.value?.id, baseLoaded, useTiles], ([id, loaded, usable]) => {
+    cancelWarm()
+    if (!id || !loaded || !usable) return
+    warmTimer = setTimeout(() => {
+        warmTimer = null
+        if (photo.value?.id === id) tileLayer.warm()
+    }, WARM_AFTER_MS)
+})
+onUnmounted(cancelWarm)
 
 // 按原图像素计算的显示百分比。缩放比 k 相对适应画框，窗口或信息栏改变画框宽度时 k 不变，
 // 实际的像素倍率随之变化，因此这里依赖画框宽度、屏幕缩放比例和原图是否加载完成
 const scalePercent = computed(() => {
     void originalLoaded.value
     void baseLoaded.value
+    void tileLayer.info.value
     const base = oneToOneScale(frameWidth.value, dpr.value)
     return base ? Math.round((scale.value / base) * 100) : Math.round(scale.value * 100)
 })
@@ -671,9 +707,16 @@ const hiResWanted = computed(() => {
     if (!hasPreview.value || !previewWidth.value || !frameWidth.value) return false
     return frameWidth.value * scale.value * dpr.value > previewWidth.value * PREVIEW_UPSCALE_TOLERANCE
 })
-watch([hiResWanted, isZoomed], ([wanted, zoomed]) => {
-    if (wanted) void loadHiRes()
-    else if (!zoomed) releaseHiRes()
+watch([hiResWanted, isZoomed, useTiles], ([wanted, zoomed, tiles]) => {
+    if (wanted) {
+        if (tiles) {
+            releaseHiRes() // 瓦片在服务器失败后才会退回原图；成功时不加载原图
+            tileLayer.activate()
+        } else void loadHiRes()
+    } else if (!zoomed) {
+        releaseHiRes()
+        tileLayer.deactivate() // 还原后释放页面里的瓦片；服务器的整图留着，闲置超时自己释放
+    }
 })
 
 function resetZoom(animated = true) {
@@ -1363,6 +1406,26 @@ const postProcess = computed(() => {
 .original-img {
     opacity: 0;
     transition: opacity 0.3s ease;
+}
+
+/* 放大瓦片：每块的位置、大小用占画框的百分比写在行内样式里；出现时淡入一下，低动效关闭 */
+.tile-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.tile-img {
+    position: absolute;
+    display: block;
+    user-select: none;
+    animation: tile-in 0.15s ease-out;
+}
+
+@keyframes tile-in {
+    from {
+        opacity: 0;
+    }
 }
 
 .base-img.instant {
@@ -2157,6 +2220,7 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer.viewer-enter-active),
 :global(html[data-motion='low'] .viewer.viewer-leave-active),
 :global(html[data-motion='low'] .viewer .original-img),
+:global(html[data-motion='low'] .viewer .tile-img),
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .bg-fade-enter-active),
 :global(html[data-motion='low'] .viewer .bg-fade-leave-active),
