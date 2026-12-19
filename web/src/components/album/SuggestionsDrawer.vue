@@ -1,5 +1,5 @@
 <template>
-  <div class="sg-root">
+  <div class="sg-root" :data-pull="pullStyle">
     <Transition name="sg-fade">
       <div v-if="open" class="sg-backdrop" aria-hidden="true" @click="close"></div>
     </Transition>
@@ -11,7 +11,14 @@
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
           <div class="sg-titles">
-            <h2 id="sg-title">{{ detail ? '收入相册' : '建议' }}</h2>
+            <div class="sg-title-row">
+              <h2 id="sg-title">{{ detail ? '收入相册' : '建议' }}</h2>
+              <!-- 临时调试开关（只在开发模式出现）：选「抽走」的手感，选定后会删掉 -->
+              <div v-if="DEV && !detail" class="sg-dev" role="group" aria-label="调试：收入后卡片被抽走的手感">
+                <button type="button" :aria-pressed="pullStyle === 'slide'" @click="pullStyle = 'slide'">A 朝墙滑出</button>
+                <button type="button" :aria-pressed="pullStyle === 'lift'" @click="pullStyle = 'lift'">B 原地抬起</button>
+              </div>
+            </div>
             <p v-if="!detail && loaded" class="sg-sub">{{ subtitle }}</p>
             <p v-else-if="detail" class="sg-sub">{{ detail.draft.presetName }} · {{ formatRange(detail.draft.dateFrom, detail.draft.dateTo) }}</p>
           </div>
@@ -44,7 +51,7 @@
             <section v-for="g in groups" :key="g.preset.id" class="sg-group" :data-fx="`sec:g${g.preset.id}`" :aria-labelledby="`sg-g-${g.preset.id}`">
               <div class="sg-group-head">
                 <h3 :id="`sg-g-${g.preset.id}`">{{ g.preset.name }}</h3>
-                <span class="sg-group-count">{{ countOf(g) }} 次</span>
+                <span class="sg-group-count">{{ g.drafts.length }} 次</span>
                 <span v-if="g.overridden" class="sg-tag">已调整</span>
                 <span class="sg-spacer"></span>
                 <button type="button" class="sg-btn ghost small" :aria-expanded="!!gs(g.preset.id).editing"
@@ -340,12 +347,9 @@ watch(
 )
 
 const subtitle = computed(() => {
-  const n = groups.value.reduce((s, g) => s + countOf(g), 0)
+  const n = groups.value.reduce((s, g) => s + g.drafts.length, 0)
   return n ? `发现 ${n} 次经历，确认后才会成为相册` : '暂时没有新的经历'
 })
-
-/** 一组里还算数的建议条数：正在被抽走（已脱离版面）的不算 */
-const countOf = (g: SuggestionGroup) => (out.size ? g.drafts.filter((d) => !out.has(keyOf(g.preset.id, d.draftId))).length : g.drafts.length)
 
 const residenceMissing = computed(() => groups.value.filter((g) => NO_RESIDENCE(g.notice)).map((g) => g.preset.name))
 
@@ -468,53 +472,44 @@ function onConfirmed(album: AlbumSummary) {
 }
 
 // ---------- 抽走：收入相册后，那几条建议从列表里被抽出去 ----------
-// 卡片先微微抬起；抬起后它脱离版面（原地绝对定位，视觉位置不变），继续朝左边的相册墙滑出（滑到面板边缘被裁掉）并淡出，
-// 同时剩下的卡片和分组用 FLIP 滑过去补位（同相册墙删除相册的补位），所以不会先空出一块再弹上来。
-// 滑完后才真正从列表里拿掉。低动效：卡片淡出，其余直接到位。
-const PULL_MS = 520 // 一条建议被抽走的时长
-const PULL_LIFT = 0.25 // 抬起占的比例，之后脱离版面、开始补位
+// 卡片先微微抬起，再朝左边的相册墙滑出（滑到面板边缘被裁掉）并淡出。要等它们完全看不见了，才从列表里拿掉，
+// 剩下的卡片和分组再用 FLIP 滑过去补位（同相册墙删除相册的补位）：滑出的卡片和上移的卡片任何时候都不会叠在一起。
+// 合并多条时依次抽走，等最后一条也消失后一起补位。低动效：卡片淡出，其余直接到位。
+const PULL_MS = 560 // 一条建议被抽走的时长
+const PULL_GONE = 0.5 // 抽到这个比例时它已经完全透明（见 sg-pull 的关键帧），可以拿掉并补位
 const PULL_STAGGER = 70 // 一次收入多条（合并）时的错开间隔
 const leaving = reactive(new Map<string, number>()) // 正在被抽走的建议 -> 第几条
-const out = reactive(new Set<string>()) // 其中已经脱离版面的（别的卡片已在补位），数量上不再算它
 const exited = reactive(new Set<string>()) // 已经从列表里拿掉、等新数据的建议
 let pulling: Promise<void> | null = null
+
+// 开发模式下的临时开关：A 朝墙滑出 / B 原地抬起淡出。选定后会删掉，只留一种
+const DEV = import.meta.env.DEV
+const PULL_KEY = 'mpm:sg-pull'
+const pullStyle = ref<'slide' | 'lift'>(DEV && localStorage.getItem(PULL_KEY) === 'lift' ? 'lift' : 'slide')
+watch(pullStyle, (v) => {
+  try {
+    localStorage.setItem(PULL_KEY, v)
+  } catch { /* 存储不可用时忽略 */ }
+})
 
 function pullOut(keys: string[]) {
   const low = document.documentElement.dataset.motion === 'low'
   keys.forEach((k, i) => leaving.set(k, i))
-  const settle = low ? 160 : PULL_MS + (keys.length - 1) * PULL_STAGGER
+  const gone = low ? 160 : PULL_MS * PULL_GONE + (keys.length - 1) * PULL_STAGGER
   const prev = pulling
   const mine: Promise<void> = new Promise<void>((res) => {
-    const finish = () => {
-      for (const k of keys) {
-        exited.add(k)
-        out.delete(k)
-        leaving.delete(k)
-      }
-      res()
-    }
     window.setTimeout(async () => {
       await prev
       const body = bodyRef.value
-      if (low || !body) {
-        keys.forEach((k) => out.add(k))
-        window.setTimeout(finish, low ? settle : 0)
-        return
-      }
-      // 抬起之后：记下旧位置，让这几条脱离版面，别的卡片补位
-      const before = snapshotRects(body)
+      const before = body && !low ? snapshotRects(body) : null
       for (const k of keys) {
-        const el = body.querySelector<HTMLElement>(`[data-fx="card:${CSS.escape(k)}"]`)
-        if (!el) continue
-        el.style.top = `${el.offsetTop}px`
-        el.style.left = `${el.offsetLeft}px`
-        el.style.width = `${el.offsetWidth}px`
-        el.dataset.out = ''
-        out.add(k)
+        exited.add(k)
+        leaving.delete(k)
       }
-      playFlip(body, before, { duration: 460, stagger: 16, maxStagger: 120 })
-      window.setTimeout(finish, settle - PULL_MS * PULL_LIFT)
-    }, low ? 0 : PULL_MS * PULL_LIFT)
+      await nextTick()
+      if (body && before) playFlip(body, before, { duration: 460, stagger: 16, maxStagger: 120 })
+      res()
+    }, gone)
   }).then(() => {
     if (pulling === mine) pulling = null
   })
@@ -1074,7 +1069,6 @@ onBeforeUnmount(() => {
 }
 
 .sg-list {
-  position: relative; /* 被抽走的卡片脱离版面后按它定位 */
   display: grid;
   gap: 10px;
   margin: 12px 0 0;
@@ -1111,16 +1105,12 @@ onBeforeUnmount(() => {
 }
 
 /* ---- 收入相册后被抽走：先微微抬起，再朝左边的相册墙滑出（在面板边缘被裁掉）并淡出 ----
-   补位由脚本在抽走一大半时用 FLIP 完成（见 pullOut）。曲线分段：抬起时缓入缓出，滑出时加速 */
-.sg-card[data-out] {
-  position: absolute;
-  margin: 0;
-}
-
+   动画走到 50% 时卡片已完全透明，脚本此刻才把它从列表里拿掉，剩下的再用 FLIP 补位（见 pullOut），
+   所以滑出的卡片和上移的卡片不会在任何一帧里叠在一起。曲线分段：抬起时缓入缓出，滑出时加速 */
 .sg-card.leaving {
   z-index: 1;
   pointer-events: none;
-  animation: sg-pull 520ms linear forwards;
+  animation: sg-pull 560ms linear forwards;
   animation-delay: calc(var(--pull-i, 0) * 70ms);
 }
 
@@ -1128,15 +1118,16 @@ onBeforeUnmount(() => {
   0% {
     transform: none;
     box-shadow: 0 0 0 transparent;
+    opacity: 1;
     animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  25% {
+  18% {
     transform: translateY(-4px) scale(1.012);
     box-shadow: 0 12px 28px var(--sg-pull-shadow);
     opacity: 1;
     animation-timing-function: cubic-bezier(0.55, 0.05, 0.85, 0.45);
   }
-  60%,
+  50%,
   100% {
     transform: translate(-74%, -2px) rotate(-1.2deg) scale(1.012);
     box-shadow: 0 12px 28px var(--sg-pull-shadow);
@@ -1144,27 +1135,28 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 另一种手感（待主人选定后只留一种）：原地抬起、放大一点后淡出；在控制台设 document.documentElement.dataset.pull = 'lift' 试看 */
-html[data-pull='lift'] .sg-card.leaving {
+/* 另一种手感（待主人选定后只留一种）：原地抬起、放大一点后淡出。
+   抬起和放大加起来不超过卡片之间的 10px 间隙，不会压到相邻的卡片 */
+.sg-root[data-pull='lift'] .sg-card.leaving {
   animation-name: sg-pull-lift;
-  animation-duration: 480ms;
 }
 
 @keyframes sg-pull-lift {
   0% {
     transform: none;
     box-shadow: 0 0 0 transparent;
+    opacity: 1;
     animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  35% {
+  18% {
     transform: translateY(-6px) scale(1.02);
     box-shadow: 0 14px 30px var(--sg-pull-shadow);
     opacity: 1;
     animation-timing-function: ease-in;
   }
-  60%,
+  50%,
   100% {
-    transform: translateY(-16px) scale(1.04);
+    transform: translateY(-6px) scale(1.03);
     box-shadow: 0 18px 36px var(--sg-pull-shadow);
     opacity: 0;
   }
@@ -1178,6 +1170,46 @@ html[data-motion='low'] .sg-card.leaving {
   to {
     opacity: 0;
   }
+}
+
+/* 临时调试开关（只在开发模式出现）：贴在标题旁的两个小按钮，不抢眼；选定后整块删掉 */
+.sg-title-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.sg-dev {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sg-dev button {
+  min-height: 32px;
+  padding: 0 10px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--p-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.sg-dev button:hover {
+  color: var(--p-text);
+}
+
+.sg-dev button[aria-pressed='true'] {
+  color: var(--p-text);
+  background: color-mix(in srgb, var(--p-line) 70%, transparent);
+}
+
+.sg-dev button:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 1px;
 }
 
 .sg-card.picked {

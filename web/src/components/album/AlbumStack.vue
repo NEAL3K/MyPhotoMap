@@ -239,8 +239,26 @@ const imgClass = (url: string) => (ready[url] ? ['is-ready', `is-${ready[url]}`]
   }
 }
 
-/* 低动效：新建的相册不落下也没有暖光（卡片整体的淡入在 AlbumWall）。
-   选择器要整个包进 :global()：写成 :global(html…) .xx 时，Vue 的 scoped 会把后面的后代部分丢掉 */
+/* 低动效：没有入场，缩略图也不淡入，悬停散开直接到位。
+   下面用的是 scoped 样式里最直白的写法 html[…] .xx（编译后给 .xx 加上本组件的标记）。
+   不要写成 :global(html[…]) .xx：Vue 的 scoped 会把 :global() 后面的后代部分丢掉，规则变成只作用在 <html> 上，等于没写。
+   要用 :global() 就把整条选择器都包进去，像下面新建相册的那几条 */
+html[data-motion='low'] .pr {
+  transition: none;
+}
+
+html[data-motion='low'] .stack,
+html[data-motion='low'] .stack .pr {
+  animation: none;
+  opacity: 1;
+}
+
+html[data-motion='low'] .pr img {
+  opacity: 1;
+  transition: none;
+}
+
+/* 低动效：新建的相册不落下也没有暖光（卡片整体的淡入在 AlbumWall）。 */
 :global(html[data-motion='low'] .stack.enter-born .pr),
 :global(html[data-motion='low'] .stack.enter-born .pr img) {
   animation: none;
@@ -248,21 +266,5 @@ const imgClass = (url: string) => (ready[url] ? ['is-ready', `is-${ready[url]}`]
 
 :global(html[data-motion='low'] .stack.enter-born::after) {
   display: none;
-}
-
-/* 低动效：没有入场，缩略图也不淡入 */
-:global(html[data-motion='low']) .pr {
-  transition: none;
-}
-
-:global(html[data-motion='low']) .stack,
-:global(html[data-motion='low']) .stack .pr {
-  animation: none;
-  opacity: 1;
-}
-
-:global(html[data-motion='low']) .pr img {
-  opacity: 1;
-  transition: none;
 }
 </style>
