@@ -12,7 +12,7 @@ pnpm run regen-thumbs
 
 ## 补生成屏幕尺寸预览（查看器用）
 
-像素很多的照片（约 1250 万像素以上）在查看器里显示预先缩好的屏幕尺寸预览，存在 `data/screen-previews`；新扫描的照片扫描时就会生成，已有的照片用此脚本补。可中断（Ctrl+C），再运行从没做的接着做；带数字只做这么多张（试跑）。服务器运行时也可以用接口 `GET /api/previews/status` 查看进度、`POST /api/previews/backfill` 开始、`POST /api/previews/backfill/stop` 中断（需要令牌）：
+像素很多的照片（约 1250 万像素以上）在查看器里显示预先缩好的屏幕尺寸预览，存在 `data/screen-previews`；新扫描的照片扫描时就会生成，已有的照片用此脚本补。可中断（Ctrl+C），再运行从没做的接着做；带数字只做这么多张（试跑）。脚本直接读写数据库，不经过服务器。服务器运行时也可以用接口 `GET /api/previews/status` 查看进度、`POST /api/previews/backfill` 开始（需要令牌）；开始后是一个后台任务，在界面的设置按钮里看进度、取消（`POST /api/tasks/:id/cancel`）：
 
 ```
 cd server

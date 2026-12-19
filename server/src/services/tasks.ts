@@ -9,9 +9,9 @@
  *   处理完手头的这一个就收尾返回，状态变成 cancelled，已完成的部分保留。
  * - 状态只存在内存里，服务器重启后任务就没了。
  *
- * 接入新的任务类型（例如 #82 的「预览补生成」）：
- *   enqueueTask({ kind: 'preview', target: null, run: (ctx) => { …每处理一张 ctx.report(done, total)；每张之间检查 ctx.cancelled()… } })
- * 返回的对象会被写进结果摘要，界面按 kind 显示名称和完成提示。
+ * 接入新的任务类型：在 TaskKind 和 LANE_OF 里登记，再
+ *   enqueueTask({ kind, target, run: (ctx) => { …每处理一个单元 ctx.report(done, total)；每个单元之间检查 ctx.cancelled() 或传 ctx.signal… } })
+ * 返回的对象会被写进结果摘要，界面按 kind 显示名称和完成提示。现有的三种见 scanTask.ts、libraries.ts（geocode）、previewTask.ts。
  */
 import crypto from 'node:crypto'
 
@@ -57,6 +57,8 @@ export interface TaskContext {
   report(processed: number, total: number): void
   /** 是否已被要求取消；任务应在每个处理单元之间检查 */
   cancelled(): boolean
+  /** 同一个取消请求的 AbortSignal 形式，方便传给支持 signal 的函数 */
+  signal: AbortSignal
 }
 
 export interface TaskSpec {
@@ -66,7 +68,7 @@ export interface TaskSpec {
   run: (ctx: TaskContext) => Promise<Record<string, unknown> | void>
 }
 
-type Entry = { info: TaskInfo; spec: TaskSpec; cancelRequested: boolean }
+type Entry = { info: TaskInfo; spec: TaskSpec; cancelRequested: boolean; abort: AbortController }
 
 const entries: Entry[] = []
 const listeners = new Set<(t: TaskInfo) => void>()
@@ -181,7 +183,7 @@ export function enqueueTask(spec: TaskSpec): { task: TaskInfo; duplicate: boolea
     startedAt: null,
     finishedAt: null,
   }
-  const entry: Entry = { info, spec, cancelRequested: false }
+  const entry: Entry = { info, spec, cancelRequested: false, abort: new AbortController() }
   entries.push(entry)
   emitNow(entry)
   pump()
@@ -203,6 +205,7 @@ export function cancelTask(id: string): 'ok' | 'not-found' | 'finished' {
   if (info.status === 'running') {
     if (!entry.cancelRequested) {
       entry.cancelRequested = true
+      entry.abort.abort()
       info.cancelling = true
       emitNow(entry)
     }
@@ -249,6 +252,7 @@ async function start(entry: Entry) {
       emitProgress(entry)
     },
     cancelled: () => entry.cancelRequested,
+    signal: entry.abort.signal,
   }
 
   try {

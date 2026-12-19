@@ -109,6 +109,11 @@ function showToast(text: string, warn = false) {
   toastTimer = setTimeout(() => (toast.value = null), warn ? 6000 : 4000)
 }
 
+function formatBytes(bytes: number): string {
+  const mb = bytes / 1024 / 1024
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+}
+
 /** 任务结束的提示文字；失败不弹提示（齿轮上留红点，菜单里看原因） */
 export function finishText(t: TaskInfo): { text: string; warn: boolean } | null {
   const r = t.result ?? {}
@@ -132,9 +137,12 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (r.quotaExceeded) text += '。额度用完，剩余的地点没有查询'
     return { text, warn: n('failed') > 0 || !!r.quotaExceeded }
   }
-  if (t.status === 'cancelled') return { text: '预览生成已停止，已生成的会保留', warn: false }
-  if (t.status === 'done') return { text: '预览生成完成', warn: false }
-  return null
+  if (t.status === 'cancelled') return { text: `预览生成已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
+  if (t.status !== 'done') return null
+  let text = `预览生成完成：新生成 ${n('generated')} 张`
+  if (n('failed') > 0) text += `，${n('failed')} 张失败`
+  if (n('bytes') > 0) text += `，预览共占用 ${formatBytes(n('bytes'))}`
+  return { text, warn: n('failed') > 0 }
 }
 
 function onFinished(t: TaskInfo) {

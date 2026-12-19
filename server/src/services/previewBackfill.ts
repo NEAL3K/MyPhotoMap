@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import { getDB } from '../db'
-import { isScanning } from './scan'
 import { ensureScreenPreview, previewEligibleSql, removeStaleTempPreviews, screenPreviewPath } from './screenPreview'
 
 /**
@@ -9,8 +8,9 @@ import { ensureScreenPreview, previewEligibleSql, removeStaleTempPreviews, scree
  * - 手动触发，不在服务器启动时自动跑：全库要读几十 GB 原图、写几 GB 预览，由主人决定什么时候开始
  * - 可中断、可续跑：是否「还没做」只看数据库里这张照片有没有预览记录和文件，没有别的进度文件。
  *   每张生成完（文件改名到位）才写库，所以随时中断（stop、关服务、断电）都不会留下半成品，再跑一次从没做的接着做
- * - 不阻塞界面：生成在 sharp 的线程池里跑，同时只做 CONCURRENCY 张，张与张之间留一点空隙；扫描进行时让路
- * - 进度只输出到日志，同时能用 getPreviewStatus() 查询（已完成 / 总数 / 占用空间），以后可以接进统一的任务列表
+ * - 不阻塞界面：生成在 sharp 的线程池里跑，同时只做 CONCURRENCY 张，张与张之间留一点空隙
+ * - 服务器里由统一的后台任务调用（previewTask.ts）：进度、取消、排队都在任务列表里，读盘的任务（扫描、预览补生成）一次只跑一个。
+ *   命令行脚本直接调用，不经过服务器；进度输出到日志，也能用 getPreviewStatus() 查询（已完成 / 总数 / 占用空间）
  */
 
 const CONCURRENCY = 2
@@ -42,6 +42,9 @@ type Pending = { id: string }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
+/** 还没做的照片数（需要预览而没有的，加上预览已不再需要却还留着的） */
+export const countPendingPreviews = () => listPending().length
+
 /** 需要做的照片：需要预览而没有（记录或文件缺失）的，加上预览已不再需要却还留着的 */
 function listPending(): Pending[] {
   const db = getDB()
@@ -62,7 +65,7 @@ function listPending(): Pending[] {
   return out
 }
 
-let current: { run: BackfillRun; stop: boolean; done: Promise<BackfillRun> } | null = null
+let current: { run: BackfillRun; done: Promise<BackfillRun> } | null = null
 let lastRun: BackfillRun | null = null
 
 export function getPreviewStatus(): PreviewStatus {
@@ -91,7 +94,7 @@ export type BackfillOptions = {
   // 最多处理这么多张就停（试跑、测试用）
   maxItems?: number
   onProgress?: (run: BackfillRun) => void
-  // 外部取消信号（比如统一的任务调度）：每张之间检查，已在生成的几张做完就停
+  // 取消信号（后台任务被取消、命令行 Ctrl+C）：每张之间检查，已在生成的几张做完就停
   signal?: AbortSignal
 }
 
@@ -111,7 +114,7 @@ export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<Backfill
     stopped: false,
     lastError: null,
   }
-  const state = { run, stop: false, done: Promise.resolve(run) }
+  const state = { run, done: Promise.resolve(run) }
   current = state
 
   const t0 = Date.now()
@@ -134,10 +137,7 @@ export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<Backfill
   async function work() {
     let next = 0
     const worker = async () => {
-      while (!state.stop && !opts.signal?.aborted && next < queue.length) {
-        // 扫描进行时让路：扫描自己会给新照片生成预览
-        while (isScanning() && !state.stop && !opts.signal?.aborted) await sleep(2000)
-        if (state.stop || opts.signal?.aborted) break
+      while (!opts.signal?.aborted && next < queue.length) {
         const item = queue[next++]
         const r = await ensureScreenPreview(item.id)
         run.processed++
@@ -167,11 +167,4 @@ export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<Backfill
         : `[预览] 补生成完成：本次处理 ${run.processed} 张（新生成 ${run.generated}，失败 ${run.failed}），耗时 ${((Date.now() - t0) / 1000).toFixed(0)} 秒`,
     )
   }
-}
-
-/** 请求中断：正在生成的几张做完就停，返回时已经停下 */
-export async function stopPreviewBackfill(): Promise<BackfillRun | null> {
-  if (!current) return null
-  current.stop = true
-  return current.done
 }
