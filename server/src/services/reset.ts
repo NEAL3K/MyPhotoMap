@@ -2,6 +2,7 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { closeDB, prepareDB } from '../db'
 import { PATHS } from '../config'
+import { invalidateLibraryStorage } from './libraryStorage'
 
 export interface ResetResult {
   success: boolean
@@ -133,6 +134,7 @@ export async function resetDatabase(): Promise<ResetResult> {
     // 6. 重新初始化数据库（会自动重新打开连接）
     console.log('🔄 正在重新初始化数据库...')
     prepareDB()
+    invalidateLibraryStorage()
     console.log('🎉 数据库重置完成！')
 
     return result

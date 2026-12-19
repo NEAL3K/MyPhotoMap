@@ -12,15 +12,21 @@ export type TaskEvent = { type: 'task'; task: unknown } | { type: 'reconnected' 
 
 type Handler = (e: AppEvent) => void
 
+/** 图库占用空间统计更新了（或重连后需要重新读取） */
+export type StorageEvent = { type: 'storage-changed' } | { type: 'reconnected' }
+
 const handlers = new Set<Handler>()
 // 任务事件单独一路订阅：任务进度很密，不能让只关心相册的页面被它触发刷新
 const taskHandlers = new Set<(e: TaskEvent) => void>()
+// 占用空间统计的事件同样单独订阅，不触发相册页的刷新
+const storageHandlers = new Set<(e: StorageEvent) => void>()
+const hasSubscribers = () => handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
 
 function connect() {
-  if (ws || !(handlers.size || taskHandlers.size)) return
+  if (ws || !hasSubscribers()) return
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   const sock = new WebSocket(`${proto}//${window.location.host}/ws/events`)
   ws = sock
@@ -35,17 +41,20 @@ function connect() {
       if (everOpened) {
         for (const h of [...handlers]) h({ type: 'reconnected' })
         for (const h of [...taskHandlers]) h({ type: 'reconnected' })
+        for (const h of [...storageHandlers]) h({ type: 'reconnected' })
       }
       everOpened = true
     } else if (msg?.type === 'albums-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
     } else if (msg?.type === 'task') {
       for (const h of [...taskHandlers]) h(msg as TaskEvent)
+    } else if (msg?.type === 'storage-changed') {
+      for (const h of [...storageHandlers]) h(msg as StorageEvent)
     }
   }
   sock.onclose = () => {
     if (ws === sock) ws = null
-    if ((handlers.size || taskHandlers.size) && retry == null) {
+    if (hasSubscribers() && retry == null) {
       retry = window.setTimeout(() => {
         retry = null
         connect()
@@ -68,7 +77,7 @@ export function useAppEvents(handler: Handler): () => void {
 }
 
 function closeIfIdle() {
-  if (handlers.size || taskHandlers.size) return
+  if (hasSubscribers()) return
   if (retry != null) {
     clearTimeout(retry)
     retry = null
@@ -85,6 +94,16 @@ export function subscribeTaskEvents(handler: (e: TaskEvent) => void): () => void
   connect()
   return () => {
     taskHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+/** 订阅图库占用空间统计的更新（不绑组件生命周期）；返回取消函数 */
+export function subscribeStorageEvents(handler: (e: StorageEvent) => void): () => void {
+  storageHandlers.add(handler)
+  connect()
+  return () => {
+    storageHandlers.delete(handler)
     closeIfIdle()
   }
 }

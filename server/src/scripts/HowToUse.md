@@ -10,15 +10,36 @@ cd server
 pnpm run regen-thumbs
 ```
 
-## 补生成屏幕尺寸预览（查看器用）
+## 补生成高像素图片预览（查看器用）
 
-像素很多的照片（约 1250 万像素以上）在查看器里显示预先缩好的屏幕尺寸预览，存在 `data/screen-previews`；新扫描的照片扫描时就会生成，已有的照片用此脚本补。可中断（Ctrl+C），再运行从没做的接着做；带数字只做这么多张（试跑）。脚本直接读写数据库，不经过服务器。服务器运行时更建议在界面里做：齿轮菜单 →「图库」→ 选中图库 →「维护」→「屏幕预览」，按图库生成，进度在齿轮和该行里看，可随时取消；也可以用接口 `GET /api/previews/status` 查看进度（可带 `root` 只看某个图库）、`POST /api/previews/backfill` 开始（需要令牌，可带 `root`；不带则全库），开始后是一个后台任务，取消用 `POST /api/tasks/:id/cancel`。下面的脚本只适合服务器没运行时给全库补，它不出现在界面的任务列表里：
+像素很多的照片（约 1250 万像素以上，长边缩到 2880，宽幅 3840，规则见 `docs/library.md`「高像素图片预览」）在查看器里显示预先缩好的屏幕大小预览，存在 `data/screen-previews`；新扫描的照片扫描时就会生成，已有的照片用此脚本补。可中断（Ctrl+C），再运行从没做的接着做；带数字只做这么多张（试跑）。脚本直接读写数据库，不经过服务器。服务器运行时更建议在界面里做：齿轮菜单 →「图库」→ 选中图库 →「维护」→「高像素图片预览」，按图库生成，进度在齿轮和该行里看，可随时取消；也可以用接口 `GET /api/previews/status` 查看进度（可带 `root` 只看某个图库）、`POST /api/previews/backfill` 开始（需要令牌，可带 `root`；不带则全库），开始后是一个后台任务，取消用 `POST /api/tasks/:id/cancel`。下面的脚本只适合服务器没运行时给全库补，它不出现在界面的任务列表里：
 
 ```
 cd server
 pnpm run backfill-previews        # 全部
 pnpm run backfill-previews 200    # 只做 200 张
 ```
+
+## 查看各图库的缓存占用（缩略图 / HEIC 转换 / 高像素图片预览）
+
+界面里在图库对话框的「空间」卡片（点击翻面）和列表底部的汇总（点击展开）里看，口径和显示见 `docs/library.md`「缓存占用」。也可以直接读接口：
+
+```
+GET /api/libraries/storage
+```
+
+返回 `{ computing, snapshot }`，只读后台统计好的内存缓存，不等硬盘，所以随时可调：
+
+- `computing`：是否正在（重新）统计。`snapshot` 为 `null` 表示还没有结果（服务器刚启动、第一次统计未完成），此时调用会触发一次后台统计。
+- `snapshot.computedAt`：这份结果的统计时间。
+- `snapshot.libraries[]`：每个有缓存文件的图库一项，`root` 是图库路径（未归属为 `null`），另有 `thumbs`、`previews`（HEIC 转换）、`screenPreviews`（高像素图片预览）三项，各为 `{ files, bytes }`（真实文件数和字节数）。没有缓存文件的图库不在列表里，按 0 处理。
+- `snapshot.other`：没有任何照片对应的文件，同样三项。
+- `snapshot.total`：各图库加 `other`，等于三个目录（`data/thumbs`、`data/previews`、`data/screen-previews`）在硬盘上的实际大小。
+- 原图大小不在这里，来自 `GET /api/libraries` 每个图库的 `totalSize`（数据库里记的文件大小）。
+
+何时重算：移除图库、重置数据库之后；扫描或预览任务结束（含取消、失败）之后；这两类任务运行中每 8 秒一次；读取时缓存超过 60 秒也会在后台刷新。变化在 0.8 秒内合并成一次，统计过程中旧结果照常返回。
+
+每次统计完成，服务器经全局事件通道 `/ws/events` 广播 `{ "type": "storage-changed" }`，界面收到后重新读取；断线重连后界面会再读一次。
 
 ## 补全“编辑痕迹”线索字段（software / creatorTool / xmpHistory 等）
 
