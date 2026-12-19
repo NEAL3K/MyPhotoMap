@@ -142,7 +142,10 @@ export function usePanZoom(opts: Options) {
             zoomVel = (zoomVel - w * a * dt) * decay
             const kNew = target.k * Math.exp(e)
             const remain = current.k - target.k
-            if (Math.abs(remain) > current.k * 0.01) {
+            // 平移量始终跟着倍数按同一比例走完，一直到倍数几乎不剩：
+            // 以前倍数剩不到 1% 就改用另一条一阶曲线收尾，它比倍数的二阶尾巴收敛得快，两者不同步，
+            // 停下那一刻指针下的点会往运动方向多走 1–3 px 再弹回来（放大往右下、缩小往左上）
+            if (Math.abs(remain) > current.k * 1e-7) {
                 const q = Math.max(-2, Math.min(2, (current.k - kNew) / remain))
                 current.tx += (target.tx - current.tx) * q
                 current.ty += (target.ty - current.ty) * q
