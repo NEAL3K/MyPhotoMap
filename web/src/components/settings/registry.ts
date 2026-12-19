@@ -45,7 +45,6 @@ export const categories: SettingsCategory[] = [
     items: [
       { title: '图库', keywords: ['重置', '清空', '数据库'] },
       { title: '成片文件夹', keywords: ['成片', '识别', '文件夹', '修图', '作品'] },
-      { title: '屏幕预览', keywords: ['预览', '大图', '生成', '补生成', '看图', '查看器', '空间', '占用'] },
       { title: '常驻地', keywords: ['常驻', '城市', '外地', '旅行', '相册', '家'] },
     ],
   },

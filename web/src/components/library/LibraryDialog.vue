@@ -83,13 +83,21 @@
                   <button type="button" class="act-btn" @click="load">重试</button>
                 </div>
                 <div v-else-if="!libs.length" class="lib-state">
-                  <p v-if="removedMsg" class="lib-banner">{{ removedMsg }}</p>
+                  <p v-if="removedMsg" class="lib-banner" role="status"><span>{{ removedMsg }}</span>
+                    <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button></p>
                   <p class="lib-state-title">还没有图库</p>
                   <button type="button" class="act-btn" @click="openScan('')">添加图库</button>
                 </div>
 
                 <template v-else-if="cur">
-                  <p v-if="removedMsg" class="lib-banner">{{ removedMsg }}</p>
+                  <p v-if="removedMsg" class="lib-banner" role="status"><span>{{ removedMsg }}</span>
+                    <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button></p>
                   <div class="lib-head">
                     <div class="lib-collage" aria-hidden="true">
                       <div v-for="i in 4" :key="i" class="lib-cell">
@@ -104,10 +112,6 @@
                       <p class="lib-span">{{ spanText(cur) }}</p>
                       <div class="lib-btns">
                         <!-- 不能点的按钮收不到悬停事件，原因提示挂在外面一层 span 上 -->
-                        <span class="tip-host" v-tooltip="updateTitle(cur)">
-                          <button type="button" class="act-btn lib-update" :disabled="updateDisabled(cur)"
-                            @click="openScan(cur.root ?? '')">重新扫描</button>
-                        </span>
                         <span class="tip-host" v-tooltip="openTitle(cur)">
                           <button type="button" class="act-btn lib-update" :disabled="openDisabled(cur)"
                             @click="openFolder(cur)">打开文件夹</button>
@@ -116,9 +120,6 @@
                       <p v-if="openError" class="lib-err">{{ openError }}</p>
                     </div>
                   </div>
-
-                  <!-- 这个图库的扫描任务：进度、已处理数和总数、取消 -->
-                  <LibraryTaskBar v-if="scanTaskOf(cur)" :task="scanTaskOf(cur)!" />
 
                   <div class="lib-stats">
                     <div class="lib-stat">
@@ -143,64 +144,112 @@
                     </div>
                   </div>
 
-                  <div class="lib-row">
-                    <div class="lib-row-text">
-                      <span class="lib-row-title">地理编码<HelpTip
-                          :text="['按照片的 GPS 坐标向地图服务查询地名', '补全缺失：只查询还没有地名的地点', '全部重新请求：重新查询所有地点，手动填写的地名不受影响']" /></span>
-                      <span v-if="cur.gpsCount === 0" class="lib-row-desc">没有带 GPS 的照片</span>
-                      <span v-else-if="cur.pendingGroups === 0" class="lib-row-desc lib-state-line">
-                        <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
-                          stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
-                          aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                        {{ cur.placeGroups }} 个地点都已有地名
-                      </span>
-                      <span v-else class="lib-row-desc lib-state-line">
-                        <span class="lib-dot" aria-hidden="true"></span>
-                        {{ cur.placeGroups }} 个地点，{{ cur.pendingGroups }} 个还没有地名
-                      </span>
+                  <div class="lib-group">
+                    <h4 class="lib-group-title">维护</h4>
+                    <div class="lib-op">
+                      <div class="lib-row">
+                        <div class="lib-row-text">
+                          <span class="lib-row-title">扫描</span>
+                          <span class="lib-row-desc">重新读取文件夹：新照片会加入，已删除的会清理掉</span>
+                        </div>
+                        <div class="lib-row-btns">
+                          <span class="tip-host" v-tooltip="updateTitle(cur)">
+                            <button type="button" class="act-btn" :disabled="updateDisabled(cur)"
+                              @click="openScan(cur.root ?? '')">重新扫描</button>
+                          </span>
+                        </div>
+                      </div>
+                      <LibraryTaskBar v-if="scanTaskOf(cur)" :task="scanTaskOf(cur)!" />
                     </div>
-                    <div class="lib-row-btns">
-                      <span class="tip-host" v-tooltip="fillTitle(cur)">
-                        <button type="button" class="act-btn" :disabled="fillDisabled(cur)"
-                          @click="askGeocode('fill')">{{ estimating === 'fill' ? '估算中…' : '补全缺失' }}</button>
-                      </span>
-                      <span class="tip-host" v-tooltip="refreshTitle(cur)">
-                        <button type="button" class="act-btn" :disabled="refreshDisabled(cur)"
-                          @click="askGeocode('refresh')">{{ estimating === 'refresh' ? '估算中…' : '全部重新请求' }}</button>
-                      </span>
+                    <div class="lib-op">
+                    <div class="lib-row">
+                      <div class="lib-row-text">
+                        <span class="lib-row-title">地理编码<HelpTip
+                            :text="['按照片的 GPS 坐标向地图服务查询地名', '补全缺失：只查询还没有地名的地点', '全部重新请求：重新查询所有地点，手动填写的地名不受影响']" /></span>
+                        <span v-if="cur.gpsCount === 0" class="lib-row-desc">没有带 GPS 的照片</span>
+                        <span v-else-if="cur.pendingGroups === 0" class="lib-row-desc lib-state-line">
+                          <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                            stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                            aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                          {{ cur.placeGroups }} 个地点都已有地名
+                        </span>
+                        <span v-else class="lib-row-desc lib-state-line">
+                          <span class="lib-dot" aria-hidden="true"></span>
+                          {{ cur.placeGroups }} 个地点，{{ cur.pendingGroups }} 个还没有地名
+                        </span>
+                      </div>
+                      <div class="lib-row-btns">
+                        <span class="tip-host" v-tooltip="fillTitle(cur)">
+                          <button type="button" class="act-btn" :disabled="fillDisabled(cur)"
+                            @click="askGeocode('fill')">{{ estimating === 'fill' ? '估算中…' : '补全缺失' }}</button>
+                        </span>
+                        <span class="tip-host" v-tooltip="refreshTitle(cur)">
+                          <button type="button" class="act-btn" :disabled="refreshDisabled(cur)"
+                            @click="askGeocode('refresh')">{{ estimating === 'refresh' ? '估算中…' : '全部重新请求' }}</button>
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  <!-- 地名任务（原来的「正在查询地名」状态栏）并入统一的任务进度条 -->
-                  <LibraryTaskBar v-if="geoTaskOf(cur)" :task="geoTaskOf(cur)!" />
-                  <div v-else-if="geoShown(cur)" class="lib-geo" :class="{ 'is-error': !!geoError }">
-                    <div class="lib-geo-main">
-                      <svg v-if="geoBar.icon === 'ok'" class="lib-ico ok" viewBox="0 0 24 24" width="16"
-                        height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
-                        stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                      <svg v-else-if="geoBar.icon === 'warn'" class="lib-ico warn" viewBox="0 0 24 24" width="16"
-                        height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                        stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z" /><path d="M12 10v4M12 17v.5" /></svg>
-                      <svg v-else class="lib-ico" viewBox="0 0 24 24" width="16" height="16" fill="none"
-                        stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                        <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8v.5" /></svg>
-                      <span class="lib-geo-text">{{ geoBar.text }}</span>
-                      <button type="button" class="lib-geo-x" aria-label="关闭提示" @click="dismissGeo">
-                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
-                          stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-                      </button>
+                    <!-- 地名任务（原来的「正在查询地名」状态栏）并入统一的任务进度条 -->
+                    <LibraryTaskBar v-if="geoTaskOf(cur)" :task="geoTaskOf(cur)!" />
+                    <div v-else-if="geoShown(cur)" class="lib-geo" :class="{ 'is-error': !!geoError }">
+                      <div class="lib-geo-main">
+                        <svg v-if="geoBar.icon === 'ok'" class="lib-ico ok" viewBox="0 0 24 24" width="16"
+                          height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                          stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                        <svg v-else-if="geoBar.icon === 'warn'" class="lib-ico warn" viewBox="0 0 24 24" width="16"
+                          height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                          stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z" /><path d="M12 10v4M12 17v.5" /></svg>
+                        <svg v-else class="lib-ico" viewBox="0 0 24 24" width="16" height="16" fill="none"
+                          stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8v.5" /></svg>
+                        <span class="lib-geo-text">{{ geoBar.text }}</span>
+                        <button type="button" class="lib-geo-x" aria-label="关闭提示" @click="dismissGeo">
+                          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                    </div>
+                    <div class="lib-op">
+                      <div class="lib-row">
+                        <div class="lib-row-text">
+                          <span class="lib-row-title">屏幕预览<HelpTip
+                              :text="['像素很多的大图（约 1250 万像素以上）在查看器里先显示预先缩好的屏幕尺寸预览，放大到比预览更清晰时才读原图，翻看更流畅', '新扫描的照片扫描时就会生成；这里给已有的照片补生成。对所有图库生效，会读取原图，要花一阵，随时可以停止，下次接着做']" /></span>
+                          <span v-if="pvError" class="lib-row-desc lib-err-text">{{ pvError }}</span>
+                          <span v-else-if="!pv.status.value" class="lib-row-desc">&nbsp;</span>
+                          <span v-else-if="pv.status.value.eligible === 0" class="lib-row-desc">没有需要预览的大图</span>
+                          <span v-else-if="pv.status.value.pending === 0 && !pv.task.value" class="lib-row-desc lib-state-line">
+                            <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                              stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                              aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                            {{ pv.status.value.eligible }} 张大图都有预览，占用 {{ formatSize(pv.status.value.bytes) }}
+                          </span>
+                          <span v-else class="lib-row-desc lib-state-line">
+                            <span v-if="!pv.task.value" class="lib-dot" aria-hidden="true"></span>
+                            {{ previewDesc }}
+                          </span>
+                        </div>
+                        <div v-if="!pv.task.value && pv.status.value && pv.status.value.pending > 0" class="lib-row-btns">
+                          <button type="button" class="act-btn" :disabled="pv.busy.value || selecting"
+                            @click="pv.start">{{ pv.status.value.done > 0 ? '继续生成' : '生成预览' }}</button>
+                        </div>
+                      </div>
+                      <LibraryTaskBar v-if="pv.task.value" :task="pv.task.value" />
                     </div>
                   </div>
 
-                  <div class="lib-row">
-                    <div class="lib-row-text">
-                      <span class="lib-row-title">移除图库</span>
-                      <span class="lib-row-desc">只删除照片记录、缩略图和预览图，不会动原图文件。</span>
-                    </div>
-                    <div class="lib-row-btns">
-                      <span class="tip-host" v-tooltip="removeTitle">
-                        <button type="button" class="act-btn danger" :disabled="removeDisabled"
-                          @click="askRemove">移除</button>
-                      </span>
+                  <div class="lib-group lib-group-last">
+                    <div class="lib-row">
+                      <div class="lib-row-text">
+                        <span class="lib-row-title">移除图库</span>
+                        <span class="lib-row-desc">只删除照片记录、缩略图和预览图，不会动原图文件。</span>
+                      </div>
+                      <div class="lib-row-btns">
+                        <span class="tip-host" v-tooltip="removeTitle">
+                          <button type="button" class="act-btn danger" :disabled="removeDisabled"
+                            @click="askRemove">移除</button>
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </template>
@@ -254,6 +303,7 @@ import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
+import { usePreviewBackfill } from '../../composables/previews'
 import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
 import '../settings/settings.css'
 
@@ -325,6 +375,17 @@ const confirmKind = ref<'geocode' | 'remove' | null>(null)
 const removing = ref(false)
 const removeError = ref('')
 const removedMsg = ref('')
+
+// 屏幕预览补生成：状态和开始；进度条是统一的任务进度条
+const pv = usePreviewBackfill()
+const pvError = computed(() => pv.error.value || (pv.failed.value ? `上次生成失败：${pv.failed.value.error ?? '未知错误'}` : ''))
+const previewDesc = computed(() => {
+  const s = pv.status.value
+  if (!s) return ''
+  const have = s.done > 0 ? `已有 ${s.done} 张，占用 ${formatSize(s.bytes)}` : ''
+  if (pv.task.value) return `${s.eligible} 张大图${have ? `，${have}` : ''}`
+  return `${s.pending} 张大图还没有预览${have ? `（${have}）` : ''}`
+})
 
 // 移除成功后置位，关闭对话框时刷新页面
 const dirty = ref(false)
@@ -568,6 +629,19 @@ function askRemove() {
   confirmKind.value = 'remove'
 }
 
+// 移除结果的提示条：几秒后自动消失，也可以点叉号关掉
+let removedTimer: ReturnType<typeof setTimeout> | null = null
+function showRemoved(msg: string) {
+  if (removedTimer) clearTimeout(removedTimer)
+  removedMsg.value = msg
+  removedTimer = setTimeout(dismissRemoved, 6000)
+}
+function dismissRemoved() {
+  if (removedTimer) clearTimeout(removedTimer)
+  removedTimer = null
+  removedMsg.value = ''
+}
+
 async function doRemove() {
   const l = cur.value
   if (!l) return
@@ -581,7 +655,7 @@ async function doRemove() {
     geoError.value = ''
     selKey.value = null
     await load()
-    removedMsg.value = `已移除 ${d.removedPhotos} 张照片记录`
+    showRemoved(`已移除 ${d.removedPhotos} 张照片记录`)
   } catch (e: any) {
     removeError.value = e?.message || '移除失败'
   } finally {
@@ -687,10 +761,11 @@ watch(
     selKey.value = null
     dirty.value = false
     confirmKind.value = null
-    removedMsg.value = ''
+    dismissRemoved()
     geoDone.value = null
     geoError.value = ''
     openError.value = ''
+    void pv.load()
     load().then(() => {
       if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
     })
@@ -704,6 +779,7 @@ onBeforeUnmount(() => {
   offFinished()
   if (reloadTimer) clearTimeout(reloadTimer)
   if (openErrTimer) clearTimeout(openErrTimer)
+  if (removedTimer) clearTimeout(removedTimer)
 })
 </script>
 
@@ -1176,14 +1252,32 @@ onBeforeUnmount(() => {
   color: var(--ui-text-highlighted);
 }
 
+/* 分组：靠留白和小号次要色标题分开，行与行之间的细线只在组内，每组最后一行不画线 */
+.lib-group {
+  margin-top: 36px;
+}
+
+.lib-group-title {
+  margin: 0 0 8px;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  color: var(--ui-text-muted);
+}
+
+/* 维护操作：每项一行，进度条跟在自己这一行下面，互不挤占 */
+.lib-op + .lib-op {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-border);
+}
+
 .lib-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 22px;
-  padding-top: 16px;
-  border-top: 1px solid var(--ui-border);
 }
 
 .lib-row-text {
@@ -1217,12 +1311,45 @@ onBeforeUnmount(() => {
 }
 
 .lib-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin: 0 0 14px;
   padding: 8px 12px;
   border-radius: var(--sd-r-ctl);
   background: var(--ui-bg-accented);
   font-size: var(--sd-fs-body);
   color: var(--ui-text-highlighted);
+}
+
+.lib-banner-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+
+.lib-banner-x:hover {
+  background: var(--ui-bg-elevated, rgba(127, 127, 127, 0.18));
+  color: var(--ui-text-highlighted);
+}
+
+.lib-banner-x:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+.lib-err-text {
+  color: var(--sd-warn);
 }
 
 .lib-state-line {

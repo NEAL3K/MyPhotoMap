@@ -155,6 +155,9 @@ function onFinished(t: TaskInfo) {
 
 function apply(t: TaskInfo) {
   const prev = tasks.value.find((x) => x.id === t.id)
+  // 任务不会从结束回到进行中：很快做完的任务，推送里的“已完成”可能比请求的返回（adoptTask）先到，
+  // 后到的“运行中”快照是旧的，不能盖掉已完成的状态
+  if (prev && !isActive(prev) && isActive(t)) return
   const list = prev ? tasks.value.map((x) => (x.id === t.id ? t : x)) : [...tasks.value, t]
   tasks.value = sortTasks(list)
   updateEta(t)
