@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { getDB } from '../db'
+import { normalizeKey } from '../utils/keys'
 import { ensureScreenPreview, previewEligibleSql, removeStaleTempPreviews, screenPreviewPath } from './screenPreview'
 
 /**
@@ -42,21 +43,47 @@ type Pending = { id: string }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-/** 还没做的照片数（需要预览而没有的，加上预览已不再需要却还留着的） */
-export const countPendingPreviews = () => listPending().length
+function normalizeRoot(root?: string | null): string | null | undefined {
+  if (root === undefined) return undefined
+  if (root === null) return null
+  return normalizeKey(root)
+}
+
+function sameRoot(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  if (a === null || b === null) return a === b
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
+function scopeKey(root: string | null | undefined): string {
+  if (root === undefined) return '__all__'
+  if (root === null) return '__null__'
+  return process.platform === 'win32' ? root.toLowerCase() : root
+}
+
+function rootClause(root: string | null | undefined, alias = 'p'): { sql: string; args: unknown[] } {
+  if (root === undefined) return { sql: '1=1', args: [] }
+  const col = alias ? `${alias}.scanRoot` : 'scanRoot'
+  if (root === null) return { sql: `${col} IS NULL`, args: [] }
+  return { sql: `${col} = ?`, args: [root] }
+}
+
+/** 还没做的照片数（需要预览而没有的，加上预览已不再需要却还留着的）；可按图库 root 过滤 */
+export const countPendingPreviews = (root?: string | null) => listPending(root).length
 
 /** 需要做的照片：需要预览而没有（记录或文件缺失）的，加上预览已不再需要却还留着的 */
-function listPending(): Pending[] {
+function listPending(root?: string | null): Pending[] {
   const db = getDB()
+  const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
     .prepare(
       `SELECT p.id, p.previewKey, p.previewUrl,
         ${previewEligibleSql('p')} AS eligible
        FROM photos p
-       WHERE ${previewEligibleSql('p')} OR p.previewKey IS NOT NULL
+       WHERE (${previewEligibleSql('p')} OR p.previewKey IS NOT NULL) AND ${rootSql}
        ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
     )
-    .all() as { id: string; previewKey: string | null; previewUrl: string | null; eligible: number }[]
+    .all(...args) as { id: string; previewKey: string | null; previewUrl: string | null; eligible: number }[]
   const out: Pending[] = []
   for (const r of rows) {
     if (!r.eligible) out.push({ id: r.id }) // 留着的旧预览：ensure 会清掉
@@ -65,31 +92,50 @@ function listPending(): Pending[] {
   return out
 }
 
-let current: { run: BackfillRun; done: Promise<BackfillRun> } | null = null
-let lastRun: BackfillRun | null = null
+let current: { root: string | null | undefined; run: BackfillRun; done: Promise<BackfillRun> } | null = null
+let lastAnyRun: BackfillRun | null = null
+const lastRunByScope = new Map<string, BackfillRun>()
 
-export function getPreviewStatus(): PreviewStatus {
+export function getPreviewStatus(root?: string | null): PreviewStatus {
+  const normRoot = normalizeRoot(root)
+  const { sql: rootSql, args } = rootClause(normRoot, 'p')
   const row = getDB()
     .prepare(
       `SELECT COUNT(*) AS eligible,
         COALESCE(SUM(CASE WHEN previewKey IS NOT NULL AND previewUrl IS NOT NULL THEN 1 ELSE 0 END), 0) AS done
-       FROM photos p WHERE ${previewEligibleSql('p')}`,
+       FROM photos p WHERE ${previewEligibleSql('p')} AND ${rootSql}`,
     )
-    .get() as { eligible: number; done: number }
-  const bytes = (getDB().prepare('SELECT COALESCE(SUM(previewSize), 0) AS n FROM photos').get() as { n: number }).n
+    .get(...args) as { eligible: number; done: number }
+  const bytes = (
+    getDB()
+      .prepare(`SELECT COALESCE(SUM(previewSize), 0) AS n FROM photos p WHERE ${rootSql}`)
+      .get(...args) as { n: number }
+  ).n
+
+  const isCurr =
+    current !== null &&
+    (normRoot === undefined || current.root === undefined || sameRoot(current.root, normRoot))
+  const run = isCurr
+    ? current!.run
+    : normRoot === undefined
+      ? lastAnyRun
+      : (lastRunByScope.get(scopeKey(normRoot)) ?? null)
+
   return {
     eligible: row.eligible,
     done: row.done,
     pending: row.eligible - row.done,
     bytes,
-    running: current !== null,
-    run: current?.run ?? lastRun,
+    running: isCurr,
+    run,
   }
 }
 
 const mb = (n: number) => (n / 1024 / 1024).toFixed(1)
 
 export type BackfillOptions = {
+  // 只给这一个图库补生成（null 表示未归属图库）；不传时处理全库
+  root?: string | null
   concurrency?: number
   // 最多处理这么多张就停（试跑、测试用）
   maxItems?: number
@@ -103,7 +149,8 @@ export type BackfillOptions = {
  */
 export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<BackfillRun> {
   if (current) return current.done
-  const queue = listPending().slice(0, opts.maxItems ?? Infinity)
+  const normRoot = normalizeRoot(opts.root)
+  const queue = listPending(normRoot).slice(0, opts.maxItems ?? Infinity)
   const run: BackfillRun = {
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -114,12 +161,13 @@ export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<Backfill
     stopped: false,
     lastError: null,
   }
-  const state = { run, done: Promise.resolve(run) }
+  const state = { root: normRoot, run, done: Promise.resolve(run) }
   current = state
 
   const t0 = Date.now()
-  const before = getPreviewStatus()
-  console.log(`[预览] 开始补生成：待处理 ${run.total} 张（需要预览共 ${before.eligible} 张，已有 ${before.done} 张，占用 ${mb(before.bytes)}MB）`)
+  const scope = normRoot === undefined ? '' : normRoot === null ? '（未归属）' : `（${normRoot}）`
+  const before = getPreviewStatus(normRoot)
+  console.log(`[预览] 开始补生成${scope}：待处理 ${run.total} 张（需要预览共 ${before.eligible} 张，已有 ${before.done} 张，占用 ${mb(before.bytes)}MB）`)
 
   state.done = (async () => {
     try {
@@ -127,7 +175,8 @@ export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<Backfill
       await work()
     } finally {
       run.finishedAt = new Date().toISOString()
-      lastRun = run
+      lastAnyRun = run
+      lastRunByScope.set(scopeKey(normRoot), run)
       current = null
     }
     return run
@@ -150,7 +199,7 @@ export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<Backfill
         opts.onProgress?.(run)
         if (run.processed % LOG_EVERY === 0 || run.processed === run.total) {
           const sec = (Date.now() - t0) / 1000
-          const s = getPreviewStatus()
+          const s = getPreviewStatus(normRoot)
           console.log(
             `[预览] ${run.processed}/${run.total}（新生成 ${run.generated}，失败 ${run.failed}），` +
               `平均 ${((sec / run.processed) * 1000).toFixed(0)}ms/张，共有 ${s.done}/${s.eligible} 张，占用 ${mb(s.bytes)}MB`,
@@ -163,8 +212,8 @@ export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<Backfill
     run.stopped = run.processed < run.total
     console.log(
       run.stopped
-        ? `[预览] 已中断：本次处理 ${run.processed}/${run.total} 张，下次从没做的接着做`
-        : `[预览] 补生成完成：本次处理 ${run.processed} 张（新生成 ${run.generated}，失败 ${run.failed}），耗时 ${((Date.now() - t0) / 1000).toFixed(0)} 秒`,
+        ? `[预览] 已中断${scope}：本次处理 ${run.processed}/${run.total} 张，下次从没做的接着做`
+        : `[预览] 补生成完成${scope}：本次处理 ${run.processed} 张（新生成 ${run.generated}，失败 ${run.failed}），耗时 ${((Date.now() - t0) / 1000).toFixed(0)} 秒`,
     )
   }
 }

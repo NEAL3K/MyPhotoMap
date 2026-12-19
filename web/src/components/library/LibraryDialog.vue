@@ -216,24 +216,27 @@
                       <div class="lib-row">
                         <div class="lib-row-text">
                           <span class="lib-row-title">屏幕预览<HelpTip
-                              :text="['像素很多的大图（约 1250 万像素以上）在查看器里先显示预先缩好的屏幕尺寸预览，放大到比预览更清晰时才读原图，翻看更流畅', '新扫描的照片扫描时就会生成；这里给已有的照片补生成。对所有图库生效，会读取原图，要花一阵，随时可以停止，下次接着做']" /></span>
+                              :text="['像素很多的大图（约 1250 万像素以上）在查看器里先显示预先缩好的屏幕尺寸预览，放大到比预览更清晰时才读原图，翻看更流畅', '新扫描的照片扫描时就会生成；这里给这个图库已有的照片补生成，会读取原图，要花一阵，随时可以停止，下次接着做']" /></span>
                           <span v-if="pvError" class="lib-row-desc lib-err-text">{{ pvError }}</span>
+                          <span v-else-if="pv.task.value" class="lib-row-desc">{{ previewDesc }}</span>
                           <span v-else-if="!pv.status.value" class="lib-row-desc">&nbsp;</span>
                           <span v-else-if="pv.status.value.eligible === 0" class="lib-row-desc">没有需要预览的大图</span>
-                          <span v-else-if="pv.status.value.pending === 0 && !pv.task.value" class="lib-row-desc lib-state-line">
+                          <span v-else-if="pv.status.value.pending === 0" class="lib-row-desc lib-state-line">
                             <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
                               stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
                               aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
                             {{ pv.status.value.eligible }} 张大图都有预览，占用 {{ formatSize(pv.status.value.bytes) }}
                           </span>
                           <span v-else class="lib-row-desc lib-state-line">
-                            <span v-if="!pv.task.value" class="lib-dot" aria-hidden="true"></span>
+                            <span class="lib-dot" aria-hidden="true"></span>
                             {{ previewDesc }}
                           </span>
                         </div>
                         <div v-if="!pv.task.value && pv.status.value && pv.status.value.pending > 0" class="lib-row-btns">
-                          <button type="button" class="act-btn" :disabled="pv.busy.value || selecting"
-                            @click="pv.start">{{ pv.status.value.done > 0 ? '继续生成' : '生成预览' }}</button>
+                          <span class="tip-host" v-tooltip="pvTitle(cur)">
+                            <button type="button" class="act-btn" :disabled="pvDisabled(cur)"
+                              @click="pv.start()">{{ pv.status.value.done > 0 ? '继续生成' : '生成预览' }}</button>
+                          </span>
                         </div>
                       </div>
                       <LibraryTaskBar v-if="pv.task.value" :task="pv.task.value" />
@@ -353,10 +356,12 @@ type Estimate = {
 const openError = ref('')
 let openErrTimer: ReturnType<typeof setTimeout> | null = null
 
-// 后台任务（扫描、查询地名）的状态来自全局任务列表，这里只按图库挑出各自的任务
+// 后台任务（扫描、查询地名、预览补生成）的状态来自全局任务列表，这里只按图库挑出各自的任务
 const { tasks, activeTasks, etaSec } = useTasks()
 const scanTaskOf = (l: LibraryInfo) =>
   activeTasks.value.find((t) => t.kind === 'scan' && t.target === l.root) ?? null
+const pvTaskOf = (l: LibraryInfo) =>
+  activeTasks.value.find((t) => t.kind === 'preview' && t.target === l.root) ?? null
 const geoTaskOf = (l: LibraryInfo) =>
   activeTasks.value.find((t) => t.kind === 'geocode' && t.target === l.root) ?? null
 // 有排队或运行中的扫描 / 地名任务时，移除图库会被服务器拒绝
@@ -378,15 +383,18 @@ const removing = ref(false)
 const removeError = ref('')
 const removedMsg = ref('')
 
-// 屏幕预览补生成：状态和开始；进度条是统一的任务进度条
-const pv = usePreviewBackfill()
+// 屏幕预览补生成：按当前选中的图库读取状态和开始；进度条是统一的任务进度条
+const pvRoot = computed<string | null | undefined>(() => (props.show && cur.value ? cur.value.root : undefined))
+const pv = usePreviewBackfill(pvRoot)
 const pvError = computed(() => pv.error.value || (pv.failed.value ? `上次生成失败：${pv.failed.value.error ?? '未知错误'}` : ''))
+const pvDisabled = (l: LibraryInfo) => pv.busy.value || selecting.value || (l.root !== null && !l.online)
+const pvTitle = (l: LibraryInfo) => (l.root !== null && !l.online ? '文件夹当前无法访问' : '')
 const previewDesc = computed(() => {
-  const s = pv.status.value
-  if (!s) return ''
   // 运行中不显示开始前的旧统计，只说本次要做多少；做完后任务结束时会刷新统计
   const t = pv.task.value
   if (t) return t.status === 'queued' ? '排队等待生成' : t.total > 0 ? `本次生成 ${t.total} 张` : '正在统计需要生成的大图'
+  const s = pv.status.value
+  if (!s) return ''
   const have = s.done > 0 ? `已有 ${s.done} 张，占用 ${formatSize(s.bytes)}` : ''
   return `${s.pending} 张大图还没有预览${have ? `（${have}）` : ''}`
 })
@@ -672,9 +680,9 @@ async function doRemove() {
 
 // 列表项第二行：这个图库有任务时显示任务状态，否则显示照片数和大小
 function itemStatus(l: LibraryInfo) {
-  const t = scanTaskOf(l) ?? geoTaskOf(l)
+  const t = scanTaskOf(l) ?? pvTaskOf(l) ?? geoTaskOf(l)
   if (!t) return ''
-  const name = t.kind === 'scan' ? '扫描' : '查询地名'
+  const name = t.kind === 'scan' ? '扫描' : t.kind === 'preview' ? '生成预览' : '查询地名'
   if (t.status === 'queued') return `${name}排队中`
   if (t.cancelling) return '正在停止…'
   return t.total > 0 ? `${name}中 ${Math.floor((Math.min(t.processed, t.total) / t.total) * 100)}%` : `${name}中…`
@@ -772,7 +780,6 @@ watch(
     geoDone.value = null
     geoError.value = ''
     openError.value = ''
-    void pv.load()
     load().then(() => {
       if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
     })
