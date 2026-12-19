@@ -5,6 +5,7 @@
 - 改界面（按钮、提示、快捷键、分组等）前，读 `AgentDocs/UI.md`。
 - 开 Issue、开分支、提交、开 PR、合并前，读 `AgentDocs/WORKFLOW.md`，并遵守它。
 - 写或改文档、核对文档前，读 `AgentDocs/DOCS.md`。
+- 排查主人反馈的 bug 前，读 `AgentDocs/DEBUGGING.md`。
 - 任务收尾清理临时文件，读 `AgentDocs/CLEANUP.md`。
 
 ## 规则
