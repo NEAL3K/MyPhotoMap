@@ -103,7 +103,7 @@
 | `docs/albums.md` §10 | `web/src/components/album/AlbumPicker.vue`、`AlbumToast.vue`；`web/src/pages/Gallery.vue`；`web/src/components/gallery/PhotoViewer.vue`；`web/src/composables/appEvents.ts`；`server/src/services/websocket.ts` | 在画廊和查看器里把照片加入 / 移出相册，选相册的弹层，多端实时刷新 |
 | `docs/albums.md` §11 | `server/cli/`；`server/src/services/runtime.ts`；`server/src/middleware/auth.ts`；`server/package.json`（`bin`） | 命令行 `photomap`：命令、运行信息文件、令牌与本机访问限制 |
 | `docs/albums.md` §12 | `server/src/services/residence.ts`；`server/src/routes/config.ts`（常驻地部分）；`web/src/components/settings/panes/ResidenceSetting.vue` | 常驻地：自动推断、手动设置、「是否在外地」 |
-| `docs/albums.md` §13 | `server/src/services/presets.ts`、`presetParams.ts`、`suggestions.ts`；`server/src/routes/presets.ts`、`server/src/routes/suggestions.ts`；`web/src/components/album/SuggestionsDrawer.vue`、`SuggestionConfirm.vue`、`PresetManagerModal.vue`、`PresetParamsFields.vue`；`web/src/utils/suggestionsApi.ts` | 预设与自动建议：识别规则、确认 / 合并 / 忽略、界面与命令行用法 |
+| `docs/albums.md` §13 | `server/src/services/presets.ts`、`presetParams.ts`、`suggestions.ts`；`server/src/db.ts`（相册的来源预设列）；`server/src/routes/presets.ts`、`server/src/routes/suggestions.ts`；`web/src/components/album/SuggestionsDrawer.vue`、`SuggestionConfirm.vue`、`PresetManagerModal.vue`、`PresetParamsFields.vue`；`web/src/utils/suggestionsApi.ts` | 预设与自动建议：识别规则、确认 / 合并 / 忽略、界面与命令行用法 |
 | `docs/gallery.md` | `web/src/pages/Gallery.vue`；`web/src/components/gallery/`（`PhotoGroup.vue`、`DateGroupHeader.vue`、`MonthSidebar.vue`、`MonthMiniMap.vue`、`TimelineNav.vue`、`PhotoHeatmap.vue`、`useBrowsingMonth.ts`、`groupMetrics.ts`、`jumpState.ts`）；`web/src/utils/groupPhotosByDate.ts`、`dayPlaceLabel.ts`、`localDay.ts`、`cameraNames.ts`；`web/src/composables/irisTransition.ts` | 画廊的年月日分组与折叠、瀑布流、小日期并排、日期标签里的地点、宽屏月份侧栏 |
 | `docs/library.md` §1–4 | `server/src/services/libraries.ts`、`scan.ts`、`thumbnail.ts`、`heic.ts`、`reset.ts`；`server/src/routes/libraries.ts`、`fs.ts`、`scan.ts`；`server/src/utils/scanRoot.ts`；`web/src/components/library/`；`web/src/components/scan/`；`web/src/components/ScanModal.vue`、`ScanProgressBar.vue`、`FileRecordModal.vue`；`web/src/utils/progressAdapter.ts`、`progressTracker.ts`、`libraryName.ts` | 图库管理：图库列表、在线 / 离线、封面、扫描、选择文件夹、批量重新扫描、补全 / 重新请求地名的入口、移除、互斥 |
 | `docs/library.md` §5 | `server/src/services/editDetection.ts`、`exif.ts`；`server/src/routes/photos.ts`（手动标记）、`server/src/routes/config.ts`（成片文件夹）；`server/src/scripts/recompute-edit-detection.ts`、`backfill-edit-signals.ts`；`web/src/components/gallery/PhotoViewer.vue`（「后期」区块、成片旗标）；`web/src/utils/portfolio.ts` | 成片判定（强 / 弱线索、原片配对、重算时机、手动标记）、查看器里的「后期」显示、DxO 多软件流程 |
@@ -127,6 +127,7 @@
 - `web/src/components/MapCluster.vue`、`PhotoHoverPreview.vue`、`ThumbnailPreview.vue`，`web/src/utils/clustering.ts`、`screenCluster.ts`、`mapMarkers.ts`（足迹页和星图的气泡聚合与悬浮预览，足迹页只有入场和图层两份文档）；
 - `web/src/components/gallery/usePanZoom.ts`、`useOriginalPreload.ts`（查看器的缩放平移与原图预加载，没有专门文档；查看器的快捷键见 UI.md 和 settings.md）；
 - `server/scripts/`、`server/src/scripts/`里的一次性脚本（`dump-photos.ts`、`reset-db.ts`、`scan-once.ts`、`regenerate-thumbnails.ts`、`update-aspect-ratio.ts`、`backfill-focus-point.ts`）；
+- `server/test/`（后端的自动测试，`pnpm test` 运行，各测试对应的功能见各自的文档）；
 - 构建与依赖配置：`package.json`、`pnpm-lock.yaml`、`tsconfig.json`、`vite.config.ts` 等。
 
 以上之外、又不在 3.1 里的代码，就是对照表缺的。
