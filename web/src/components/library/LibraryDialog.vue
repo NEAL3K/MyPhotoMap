@@ -84,7 +84,6 @@
                         <span>{{ r.name }}</span>
                         <span>{{ r.text }}</span>
                       </div>
-                      <p v-if="allCache.stray" class="lib-side-stray">{{ allCache.stray }}</p>
                     </template>
                   </div>
                 </div>
@@ -273,17 +272,17 @@
                     <div class="lib-op">
                       <div class="lib-row">
                         <div class="lib-row-text">
-                          <span class="lib-row-title">屏幕预览<HelpTip
-                              :text="['像素很多的大图（约 1250 万像素以上）在查看器里先显示预先缩好的屏幕尺寸预览，放大到比预览更清晰时才读原图，翻看更流畅', '新扫描的照片扫描时就会生成；这里给这个图库已有的照片补生成，会读取原图，要花一阵，随时可以停止，下次接着做']" /></span>
+                          <span class="lib-row-title">高像素图片预览<HelpTip
+                              :text="['给高像素图片（约 1250 万像素以上）另存一份屏幕大小的预览，打开查看器时先显示它，放大时再加载原图。', '新扫描的照片扫描时就会生成；这里给这个图库已有的照片补生成，会读取原图，要花一阵，随时可以停止，下次接着做']" /></span>
                           <span v-if="pvError" class="lib-row-desc lib-err-text">{{ pvError }}</span>
                           <span v-else-if="pv.task.value" class="lib-row-desc">{{ previewDesc }}</span>
                           <span v-else-if="!pv.status.value" class="lib-row-desc">&nbsp;</span>
-                          <span v-else-if="pv.status.value.eligible === 0" class="lib-row-desc">没有需要预览的大图</span>
+                          <span v-else-if="pv.status.value.eligible === 0" class="lib-row-desc">没有高像素图片</span>
                           <span v-else-if="pv.status.value.pending === 0" class="lib-row-desc lib-state-line">
                             <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
                               stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
                               aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                            {{ pv.status.value.eligible }} 张大图都有预览，占用 {{ formatSize(pv.status.value.bytes) }}
+                            {{ pv.status.value.eligible }} 张高像素图片都有预览，占用 {{ formatSize(pv.status.value.bytes) }}
                           </span>
                           <span v-else class="lib-row-desc lib-state-line">
                             <span class="lib-dot" aria-hidden="true"></span>
@@ -442,7 +441,7 @@ const removing = ref(false)
 const removeError = ref('')
 const removedMsg = ref('')
 
-// 屏幕预览补生成：按当前选中的图库读取状态和开始；进度条是统一的任务进度条
+// 高像素图片预览补生成：按当前选中的图库读取状态和开始；进度条是统一的任务进度条
 const pvRoot = computed<string | null | undefined>(() => (props.show && cur.value ? cur.value.root : undefined))
 const pv = usePreviewBackfill(pvRoot)
 const pvError = computed(() => pv.error.value || (pv.failed.value ? `上次生成失败：${pv.failed.value.error ?? '未知错误'}` : ''))
@@ -451,27 +450,27 @@ const pvTitle = (l: LibraryInfo) => (l.root !== null && !l.online ? '文件夹�
 const previewDesc = computed(() => {
   // 运行中不显示开始前的旧统计，只说本次要做多少；做完后任务结束时会刷新统计
   const t = pv.task.value
-  if (t) return t.status === 'queued' ? '排队等待生成' : t.total > 0 ? `本次生成 ${t.total} 张` : '正在统计需要生成的大图'
+  if (t) return t.status === 'queued' ? '排队等待生成' : t.total > 0 ? `本次生成 ${t.total} 张` : '正在统计需要生成的高像素图片'
   const s = pv.status.value
   if (!s) return ''
   const have = s.done > 0 ? `已有 ${s.done} 张，占用 ${formatSize(s.bytes)}` : ''
-  return `${s.pending} 张大图还没有预览${have ? `（${have}）` : ''}`
+  return `${s.pending} 张高像素图片还没有预览${have ? `（${have}）` : ''}`
 })
 
 // 地名任务进行中的说明（同上：不显示开始前的旧统计）
 const geoRunningDesc = (t: TaskInfo) => (t.status === 'queued' ? '排队等待查询' : t.total > 0 ? `本次查询 ${t.total} 个地点` : '正在统计需要查询的地点')
 
-// 缓存（缩略图 + HEIC 预览 + 屏幕预览）：由服务器后台统计、缓存，统计前显示「统计缓存中…」，更新后自动刷新
+// 缓存（缩略图 + HEIC 转换 + 高像素图片预览）：由服务器后台统计、缓存，统计前显示「统计缓存中…」，更新后自动刷新
 const storage = useLibraryStorage(computed(() => props.show))
 type CacheRow = { name: string; text: string }
 type CacheView =
   | { state: 'wait'; text: string }
-  | { state: 'ready'; bytes: number; rows: CacheRow[]; stray: string }
+  | { state: 'ready'; bytes: number; rows: CacheRow[] }
 const sumBytes = (p: StorageParts) => p.thumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
 // 分项：没有的项写「—」，不写 0 B
 function cacheRows(p: StorageParts): CacheRow[] {
   const f = (name: string, b: StorageBucket): CacheRow => ({ name, text: b.bytes > 0 ? formatBytes(b.bytes) : '—' })
-  return [f('缩略图', p.thumbs), f('HEIC 预览', p.previews), f('屏幕预览', p.screenPreviews)]
+  return [f('缩略图', p.thumbs), f('HEIC 转换', p.previews), f('高像素图片预览', p.screenPreviews)]
 }
 const waitText = computed(() => (storage.failed.value ? '缓存读取失败' : '统计缓存中…'))
 // 当前图库
@@ -482,7 +481,7 @@ const curCache = computed<CacheView>(() => {
   const p = snap.libraries.find((x) => x.root === l.root) ?? emptyParts()
   const bytes = sumBytes(p)
   if (bytes === 0) return { state: 'wait', text: '无缓存' }
-  return { state: 'ready', bytes, rows: cacheRows(p), stray: '' }
+  return { state: 'ready', bytes, rows: cacheRows(p) }
 })
 // 全部图库：各图库加不属于任何图库的残留文件，等于三个缓存目录在硬盘上的实际大小
 const allPhotos = computed(() => libs.value.reduce((n, x) => n + x.photoCount, 0))
@@ -492,11 +491,11 @@ const allCache = computed<CacheView>(() => {
   if (!snap) return { state: 'wait', text: waitText.value }
   const bytes = sumBytes(snap.total)
   if (bytes === 0) return { state: 'wait', text: '无缓存' }
+  // 没有对应照片的残留文件已计入上面的缓存总数，和其他分项一样占一行（有这种文件时才出现）
+  const rows = cacheRows(snap.total)
   const o = snap.other
-  const strayFiles = o.thumbs.files + o.previews.files + o.screenPreviews.files
-  // 残留文件（照片记录已不在、文件还在）已计入上面的缓存总数
-  const stray = strayFiles > 0 ? `含 ${strayFiles} 个残留文件 ${formatBytes(sumBytes(o))}` : ''
-  return { state: 'ready', bytes, rows: cacheRows(snap.total), stray }
+  if (o.thumbs.files + o.previews.files + o.screenPreviews.files > 0) rows.push({ name: '无对应照片', text: formatBytes(sumBytes(o)) })
+  return { state: 'ready', bytes, rows }
 })
 
 // 移除成功后置位，关闭对话框时刷新页面
@@ -1642,10 +1641,6 @@ html[data-motion='low'] .lib-flip.flipped .lib-flip-front {
 
 .lib-side-row > :last-child {
   color: var(--sd-chrome-strong);
-}
-
-.lib-side-stray {
-  margin: 0;
 }
 
 html[data-motion='low'] .lib-side-detail,
