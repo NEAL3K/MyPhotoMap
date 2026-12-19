@@ -334,6 +334,7 @@ onBeforeRouteLeave(() => {
 
 .split-count {
   margin: 0 6px 0 0;
+  min-width: 8.6em; /* 够放三位数的张数：数字变多时后面的按钮不跟着挪 */
   font-size: 14px;
   white-space: nowrap;
   color: var(--p-text);

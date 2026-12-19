@@ -14,25 +14,29 @@
           </span>
         </button>
 
-        <template v-if="albums.length">
-          <p class="sd-group" id="sd-existing">已有的相册</p>
-          <button v-for="a in albums" :key="a.id" type="button" role="radio" class="sd-opt" :class="{ on: choice === a.id }"
-            :aria-checked="choice === a.id" :tabindex="choice === a.id ? 0 : -1" :data-choice="a.id" @click="choice = a.id">
-            <span class="sd-dot" aria-hidden="true"></span>
-            <span class="sd-text">
-              <span class="sd-name">{{ a.name }}</span>
-              <span class="sd-sub">{{ rowSub(a) }}</span>
-            </span>
-          </button>
-        </template>
-        <p v-else-if="loadingAlbums" class="sd-hint">正在读取相册…</p>
+        <!-- 标题一直在；读取中、读取失败、没有别的相册都只是它下面的一行字，不改变列表区域的大小 -->
+        <p class="sd-group" id="sd-existing">已有的相册</p>
+        <button v-for="a in albums" :key="a.id" type="button" role="radio" class="sd-opt" :class="{ on: choice === a.id }"
+          :aria-checked="choice === a.id" :tabindex="choice === a.id ? 0 : -1" :data-choice="a.id" @click="choice = a.id">
+          <span class="sd-dot" aria-hidden="true"></span>
+          <span class="sd-text">
+            <span class="sd-name">{{ a.name }}</span>
+            <span class="sd-sub">{{ rowSub(a) }}</span>
+          </span>
+        </button>
+        <p v-if="loadingAlbums" class="sd-hint">正在读取相册…</p>
+        <p v-else-if="loadError" class="sd-hint">{{ loadError }}</p>
+        <p v-else-if="!albums.length" class="sd-hint">还没有别的相册。</p>
       </div>
-      <p v-if="loadError" class="sd-hint">{{ loadError }}</p>
 
-      <p v-if="targetAlbum?.filter" class="sd-note">这本相册按条件收纳：照片以手动加入的方式放进去，收纳范围不变。</p>
-
-      <div v-if="choice === 'new'" class="sd-fields">
-        <AlbumFields v-model:name="name" v-model:description="description" :base-filter="null" />
+      <!-- 列表下面的区域：新相册的名称说明、已有相册的提示叠在同一格里，按选择切换显示，整体高度取决于较高的那个，不随选择变化 -->
+      <div class="sd-detail">
+        <div class="sd-pane" :class="{ off: choice !== 'new' }" :aria-hidden="choice !== 'new'">
+          <AlbumFields v-model:name="name" v-model:description="description" :base-filter="null" />
+        </div>
+        <div class="sd-pane" :class="{ off: choice === 'new' }" :aria-hidden="choice === 'new'">
+          <p class="sd-note">{{ targetAlbum?.filter ? '这本相册按条件收纳：照片以手动加入的方式放进去，收纳范围不变。' : '照片以手动加入的方式放进这本相册。' }}</p>
+        </div>
       </div>
 
       <p v-if="error" class="sd-error" role="alert">{{ error }}</p>
@@ -173,8 +177,10 @@ function onEnter(e: KeyboardEvent) {
 
 /* 目标列表：一行一个，靠留白分组、选中行淡淡压底，不画线 */
 .sd-list {
-  max-height: 252px;
+  height: 252px; /* 固定高度：有没有别的相册、读取前后都一样，内容多了在里面滚动 */
+  box-sizing: border-box;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   margin: 0 -8px;
   padding: 0 8px;
   display: flex;
@@ -266,8 +272,22 @@ function onEnter(e: KeyboardEvent) {
   color: var(--p-muted);
 }
 
-.sd-fields {
+.sd-detail {
+  display: grid;
   margin-top: 18px;
+}
+
+/* 两块内容叠在同一格；没选中的那块只是看不见、不可聚焦，仍然占着位置 */
+.sd-pane {
+  grid-area: 1 / 1;
+}
+
+.sd-pane.off {
+  visibility: hidden;
+}
+
+.sd-pane .sd-note {
+  margin-top: 0;
 }
 
 .sd-error {
