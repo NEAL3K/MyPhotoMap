@@ -13,10 +13,10 @@
         <div v-else class="split-bar" role="toolbar" aria-label="拆分相册">
           <p class="split-count" aria-live="polite">拆分 · 已选 <b>{{ pickedCount }}</b> 张</p>
           <span class="tip-host" v-tooltip="pickedCount ? '' : '先在下面勾选要拆出去的照片'">
-            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('move')">移到新相册</button>
+            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('move')">移到相册…</button>
           </span>
           <span class="tip-host" v-tooltip="pickedCount ? '' : '先在下面勾选要拆出去的照片'">
-            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('copy')">复制成新相册</button>
+            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('copy')">复制到相册…</button>
           </span>
           <button type="button" class="tool-btn" @click="exitSplit">取消</button>
         </div>
@@ -34,7 +34,7 @@
 
     <AlbumActions v-if="album" ref="actions" @deleted="emit('deleted', $event)" @split="startSplit" />
 
-    <!-- 拆分：给新相册起名后建立 -->
+    <!-- 拆分：选目标（新相册或已有的相册）后确认 -->
     <AlbumSplitDialog v-if="splitAction && album" :album="album" :ids="pickedIds" :action="splitAction" :total="photos.length"
       @close="splitAction = null" @done="onSplitDone" />
 
@@ -42,7 +42,7 @@
 
     <!-- 全貌画布：看图时也不卸载，查看器盖在上面，退出后画布还在原处 -->
     <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
-      :selecting="splitting" :selected="picked" @open="openPhoto" @pick="togglePick" @pick-group="togglePickGroup" />
+      :selecting="splitting" :selected="picked" @open="openPhoto" @pick="onPick" @pick-group="togglePickGroup" />
 
     <!-- 画布顶部渐隐：照片平移到抬头和导航下面时不和文字叠在一起 -->
     <div class="top-fade" aria-hidden="true"></div>
@@ -121,21 +121,36 @@ const splitAction = ref<'move' | 'copy' | null>(null)
 const { notice, notify } = useNotice()
 
 function startSplit() {
+  anchorId = null
   if (splitting.value || !props.album || !props.photos.length) return
   picked.value = new Set()
   splitting.value = true
 }
 
 function exitSplit() {
+  anchorId = null
   splitting.value = false
   splitAction.value = null
   picked.value = new Set()
 }
 
-function togglePick(id: string) {
+// 点一张：勾选 / 取消；按着 Shift 点另一张：把上一次点的那张到这一张之间（按当前排布的先后）整段设成和上一次点的那张一样的状态
+let anchorId: string | null = null
+
+function onPick(id: string, range: boolean) {
   const next = new Set(picked.value)
-  if (!next.delete(id)) next.add(id)
+  const order = orderIds.value
+  const from = range && anchorId ? order.indexOf(anchorId) : -1
+  const to = order.indexOf(id)
+  if (from >= 0 && to >= 0) {
+    const on = next.has(anchorId as string)
+    for (let i = Math.min(from, to); i <= Math.max(from, to); i++) {
+      if (on) next.add(order[i])
+      else next.delete(order[i])
+    }
+  } else if (!next.delete(id)) next.add(id)
   picked.value = next
+  anchorId = id
 }
 
 function togglePickGroup(key: string) {
@@ -148,6 +163,7 @@ function togglePickGroup(key: string) {
 }
 
 // 实际要拆出去的：勾选过、且此刻在画布上看得到的照片
+const orderIds = computed(() => clusters.value.flatMap((c) => c.photos.map((p) => p.id)))
 const pickedIds = computed(() => clusters.value.flatMap((c) => c.photos.filter((p) => picked.value.has(p.id)).map((p) => p.id)))
 const pickedCount = computed(() => pickedIds.value.length)
 
@@ -155,9 +171,9 @@ function openSplit(action: 'move' | 'copy') {
   if (pickedCount.value) splitAction.value = action
 }
 
-function onSplitDone(created: AlbumSummary, action: 'move' | 'copy', count: number) {
+function onSplitDone(target: { name: string; isNew: boolean }, action: 'move' | 'copy', count: number) {
   exitSplit()
-  notify(`已把 ${count} 张照片${action === 'move' ? '移到' : '复制成'}新相册「${created.name}」`)
+  notify(`已把 ${count} 张照片${action === 'move' ? '移到' : '复制到'}${target.isNew ? '新相册' : ''}「${target.name}」`)
 }
 
 // Esc 退出选择状态。菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc，走到这里的只剩没有别的东西盖着的 Esc

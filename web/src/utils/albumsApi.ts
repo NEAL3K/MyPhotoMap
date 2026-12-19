@@ -156,28 +156,43 @@ export const addToAlbum = (albumId: number, ids: string[]) => setMembers(albumId
 /** 手动移出：一定不在相册里（筛选条件也拉不回来） */
 export const removeFromAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos/remove', ids)
 
+/** 拆到哪里：新建一本（只含这些照片），或一本已有的相册 */
+export type SplitTarget =
+  | { kind: 'new'; name: string; description?: string | null }
+  | { kind: 'existing'; album: Pick<AlbumSummary, 'id' | 'name'> }
+
 /**
- * 拆分：把一本相册里选中的照片放进一本新相册（只含手动加入的照片）。
- * move 时原相册对这些照片记「手动移出」；copy 时原相册不动。
- * 没有专门的接口：新建相册、手动加入、手动移出三步，中途失败就把新相册删掉，不留下半成品。
+ * 拆分：把一本相册里选中的照片放进另一本相册（新建的，或已有的）。
+ * 目标相册对这些照片记「手动加入」，不改它的收纳范围；move 时原相册再对它们记「手动移出」，copy 时原相册不动。
+ * 没有专门的接口，靠新建、手动加入、手动移出三步：新建的目标中途失败就删掉，不留半成品；
+ * 已有的目标不回滚（加入、移出重复做结果不变），出错后可以直接再试一次。
  */
 export async function splitAlbum(
   source: number,
   ids: string[],
   action: 'move' | 'copy',
-  fields: { name: string; description?: string | null },
-): Promise<AlbumSummary> {
-  const created = await createAlbum(fields.name, fields.description)
+  target: SplitTarget,
+): Promise<{ id: number; name: string }> {
+  const created = target.kind === 'new' ? await createAlbum(target.name, target.description) : null
+  const dest = created ?? (target as Extract<SplitTarget, { kind: 'existing' }>).album
   try {
-    await addToAlbum(created.id, ids)
+    await addToAlbum(dest.id, ids)
     if (action === 'move') await removeFromAlbum(source, ids)
   } catch (e) {
-    try {
-      await deleteAlbum(created.id)
-    } catch { /* 撤不回来也要把原来的错误报出去 */ }
+    if (created) {
+      try {
+        await deleteAlbum(created.id)
+      } catch { /* 撤不回来也要把原来的错误报出去 */ }
+    }
     throw e
   }
-  return created
+  return { id: dest.id, name: dest.name }
+}
+
+/** 相册墙的排序：最后一天新的在前，其次开始日新的在前；没有日期的最后 */
+export function newestFirst(a: AlbumSummary, b: AlbumSummary): number {
+  const c = (x: string | null, y: string | null) => (x === y ? 0 : x === null ? 1 : y === null ? -1 : x < y ? 1 : -1)
+  return c(a.dateTo, b.dateTo) || c(a.dateFrom, b.dateFrom) || b.id - a.id
 }
 
 const dot = (d: string) => d.replace(/-/g, '.')

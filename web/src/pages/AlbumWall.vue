@@ -97,7 +97,7 @@ import AlbumStack from '../components/album/AlbumStack.vue'
 import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
 import { usePhotosStore } from '../stores/photos'
-import { fetchAlbums, fetchLoose, formatCounts, formatRange, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
+import { fetchAlbums, fetchLoose, formatCounts, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
 const router = useRouter()
@@ -193,11 +193,7 @@ const thumbById = computed(() => {
 })
 const thumbs = (ids: string[]) => ids.map((id) => thumbById.value.get(id) ?? null)
 
-// 排序：最后一天新的在前，其次开始日新的在前；不使用相册自己的手动排序位置
-function newestFirst(a: AlbumSummary, b: AlbumSummary): number {
-  const c = (x: string | null, y: string | null) => (x === y ? 0 : x === null ? 1 : y === null ? -1 : x < y ? 1 : -1)
-  return c(a.dateTo, b.dateTo) || c(a.dateFrom, b.dateFrom) || b.id - a.id
-}
+// 排序用 newestFirst：最后一天新的在前；不使用相册自己的手动排序位置
 
 const withPhotos = computed(() => albums.value.filter((a) => a.photoCount > 0))
 const emptyAlbums = computed(() => albums.value.filter((a) => a.photoCount === 0).sort((a, b) => b.id - a.id))

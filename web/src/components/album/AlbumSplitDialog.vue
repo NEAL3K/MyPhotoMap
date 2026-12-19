@@ -1,28 +1,61 @@
 <template>
-  <DialogShell :title="action === 'move' ? '移到新相册' : '复制成新相册'" :width="520" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
+  <DialogShell :title="action === 'move' ? '移到相册' : '复制到相册'" :width="540" :busy="busy" initial-focus=".sd-opt[tabindex='0']" @close="emit('close')">
     <div @keydown.enter="onEnter">
       <p class="sd-intro">{{ intro }}</p>
       <p v-if="emptiesSource" class="sd-warn">选中的是这本相册的全部照片，移走后原相册会变成空相册。</p>
-      <AlbumFields v-model:name="name" v-model:description="description" :base-filter="null" />
+
+      <div class="sd-list" role="radiogroup" aria-label="目标相册" @keydown="onListKey">
+        <button type="button" role="radio" class="sd-opt" :class="{ on: choice === 'new' }" :aria-checked="choice === 'new'"
+          :tabindex="choice === 'new' ? 0 : -1" data-choice="new" @click="choice = 'new'">
+          <span class="sd-dot" aria-hidden="true"></span>
+          <span class="sd-text">
+            <span class="sd-name">新相册</span>
+            <span class="sd-sub">只含这些照片</span>
+          </span>
+        </button>
+
+        <template v-if="albums.length">
+          <p class="sd-group" id="sd-existing">已有的相册</p>
+          <button v-for="a in albums" :key="a.id" type="button" role="radio" class="sd-opt" :class="{ on: choice === a.id }"
+            :aria-checked="choice === a.id" :tabindex="choice === a.id ? 0 : -1" :data-choice="a.id" @click="choice = a.id">
+            <span class="sd-dot" aria-hidden="true"></span>
+            <span class="sd-text">
+              <span class="sd-name">{{ a.name }}</span>
+              <span class="sd-sub">{{ rowSub(a) }}</span>
+            </span>
+          </button>
+        </template>
+        <p v-else-if="loadingAlbums" class="sd-hint">正在读取相册…</p>
+      </div>
+      <p v-if="loadError" class="sd-hint">{{ loadError }}</p>
+
+      <p v-if="targetAlbum?.filter" class="sd-note">这本相册按条件收纳：照片以手动加入的方式放进去，收纳范围不变。</p>
+
+      <div v-if="choice === 'new'" class="sd-fields">
+        <AlbumFields v-model:name="name" v-model:description="description" :base-filter="null" />
+      </div>
+
       <p v-if="error" class="sd-error" role="alert">{{ error }}</p>
     </div>
     <template #footer>
       <button type="button" class="ds-btn" :disabled="busy" @click="emit('close')">取消</button>
-      <button type="button" class="ds-btn primary" :disabled="!canSubmit" @click="submit">{{ busy ? '正在建立…' : action === 'move' ? '移到新相册' : '复制成新相册' }}</button>
+      <button type="button" class="ds-btn primary" :disabled="!canSubmit" @click="submit">{{ busy ? '正在处理…' : action === 'move' ? '移到' : '复制' }}</button>
     </template>
   </DialogShell>
 </template>
 
 <script setup lang="ts">
 /**
- * 拆分的确认框：给新相册起名（默认「原相册名 · 拆分」）、写一句说明，然后建立新相册。
- * 名称和说明用相册设置、建议确认共用的表单（AlbumFields），以后表单里新增的设置项这里自然也有。
- * 「移到新相册」时原相册对这些照片记手动移出；「复制成新相册」时原相册不动。
+ * 拆分的确认框：选目标——新建一本相册（默认叫「原相册名 · 拆分」，可改名、写说明），或放进一本已有的相册（列表里不含当前这本）。
+ * 「移到」时目标相册记手动加入、原相册记手动移出；「复制到」时只有目标相册记手动加入，原相册不动。
+ * 目标是按条件收纳的相册也行：靠手动加入，不改它的收纳范围。
+ * 新相册的名称和说明用相册设置、建议确认共用的表单（AlbumFields），以后表单里新增的设置项这里自然也有。
+ * 键盘：目标列表上用上下键换选，回车确认，Esc 关闭（固定键，不进快捷键设置）。
  */
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import AlbumFields from './AlbumFields.vue'
 import DialogShell from './DialogShell.vue'
-import { splitAlbum, type AlbumSummary } from '../../utils/albumsApi'
+import { fetchAlbums, fetchMembership, formatRange, newestFirst, splitAlbum, type AlbumSummary } from '../../utils/albumsApi'
 
 const MAX_NAME = 100
 const SUFFIX = ' · 拆分'
@@ -34,32 +67,83 @@ const props = defineProps<{
   /** 原相册里一共有多少张（用来提示「全部移走」） */
   total: number
 }>()
-const emit = defineEmits<{ (e: 'close'): void; (e: 'done', created: AlbumSummary, action: 'move' | 'copy', count: number): void }>()
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'done', target: { id: number; name: string; isNew: boolean }, action: 'move' | 'copy', count: number): void
+}>()
 
+const choice = ref<'new' | number>('new')
 // 原名太长时截短，免得加上后缀超过名称上限
 const name = ref(props.album.name.slice(0, MAX_NAME - SUFFIX.length) + SUFFIX)
 const description = ref('')
 const busy = ref(false)
 const error = ref('')
 
+// ---- 已有的相册：排除当前这本；顺序同相册墙 ----
+const albums = ref<AlbumSummary[]>([])
+const loadingAlbums = ref(true)
+const loadError = ref('')
+const already = ref(new Map<number, number>()) // 相册 id → 选中的照片里已经在这本相册里的张数
+
+onMounted(async () => {
+  try {
+    const [list, membership] = await Promise.all([fetchAlbums(), fetchMembership(props.ids)])
+    albums.value = list.filter((a) => a.id !== props.album.id).sort(newestFirst)
+    already.value = new Map(membership.map((m) => [m.albumId, m.memberIds.length]))
+  } catch (e: any) {
+    loadError.value = `没能读取相册列表：${e?.message || '未知错误'}。仍可以新建一本相册。`
+  } finally {
+    loadingAlbums.value = false
+  }
+})
+
+const targetAlbum = computed(() => (typeof choice.value === 'number' ? albums.value.find((a) => a.id === choice.value) ?? null : null))
+
+function rowSub(a: AlbumSummary): string {
+  const parts = [formatRange(a.dateFrom, a.dateTo), `${a.photoCount} 张`].filter(Boolean)
+  const n = already.value.get(a.id) ?? 0
+  if (n) parts.push(n >= props.ids.length ? '这些照片已全在里面' : `其中 ${n} 张已在里面`)
+  return parts.join(' · ')
+}
+
 const intro = computed(() => props.action === 'move'
-  ? `把选中的 ${props.ids.length} 张照片移到一本新相册，原相册里不再有它们。`
-  : `把选中的 ${props.ids.length} 张照片复制成一本新相册，原相册保持不变。`)
+  ? `选中的 ${props.ids.length} 张照片会移到下面选的相册，原相册里不再有它们。`
+  : `选中的 ${props.ids.length} 张照片会复制到下面选的相册，原相册保持不变。`)
 const emptiesSource = computed(() => props.action === 'move' && props.ids.length >= props.total)
-const canSubmit = computed(() => !busy.value && !!name.value.trim())
+const canSubmit = computed(() => !busy.value && (choice.value !== 'new' || !!name.value.trim()))
+
+// 上下键在目标之间换选（循环），选中的同时拿到焦点；回车直接确认
+function onListKey(e: KeyboardEvent) {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    e.stopPropagation()
+    submit()
+    return
+  }
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
+  e.preventDefault()
+  const order: ('new' | number)[] = ['new', ...albums.value.map((a) => a.id)]
+  const i = order.indexOf(choice.value)
+  const next = e.key === 'Home' ? 0 : e.key === 'End' ? order.length - 1
+    : e.key === 'ArrowDown' ? (i + 1) % order.length : (i - 1 + order.length) % order.length
+  choice.value = order[next]
+  nextTick(() => (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.sd-opt.on')?.focus({ preventScroll: false }))
+}
 
 async function submit() {
   if (!canSubmit.value) return
   busy.value = true
   error.value = ''
+  const existing = targetAlbum.value
   try {
-    const created = await splitAlbum(props.album.id, props.ids, props.action, {
-      name: name.value.trim(),
-      description: description.value.trim() || null,
-    })
-    emit('done', created, props.action, props.ids.length)
+    const dest = await splitAlbum(props.album.id, props.ids, props.action, existing
+      ? { kind: 'existing', album: existing }
+      : { kind: 'new', name: name.value.trim(), description: description.value.trim() || null })
+    emit('done', { ...dest, isNew: !existing }, props.action, props.ids.length)
   } catch (e: any) {
-    error.value = `没能建立新相册：${e?.message || '未知错误'}。半途建起的新相册已撤回，可以再试一次。`
+    error.value = existing
+      ? `没能完成：${e?.message || '未知错误'}。照片可能已经加入这本相册，直接再试一次即可。`
+      : `没能建立新相册：${e?.message || '未知错误'}。半途建起的新相册已撤回，可以再试一次。`
     busy.value = false
   }
 }
@@ -87,6 +171,105 @@ function onEnter(e: KeyboardEvent) {
   font-size: 13px;
   line-height: 1.7;
   color: var(--p-muted);
+}
+
+/* 目标列表：一行一个，靠留白分组、选中行淡淡压底，不画线 */
+.sd-list {
+  max-height: 252px;
+  overflow-y: auto;
+  margin: 0 -8px;
+  padding: 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overscroll-behavior: contain;
+}
+
+.sd-group {
+  margin: 14px 0 4px 10px;
+  font-size: 12px;
+  letter-spacing: 0.07em;
+  color: var(--p-muted);
+}
+
+.sd-opt {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--p-text);
+  font-family: var(--font-kaiti);
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+
+.sd-opt:hover {
+  background: color-mix(in srgb, var(--p-text) 5%, transparent);
+}
+
+.sd-opt.on {
+  background: color-mix(in srgb, var(--p-text) 8%, transparent);
+}
+
+.sd-opt:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: -2px;
+}
+
+.sd-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--p-text) 45%, transparent);
+  border-radius: 50%;
+}
+
+.sd-opt.on .sd-dot {
+  border: 5px solid var(--sg-accent);
+}
+
+.sd-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sd-name {
+  font-size: 15px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sd-sub {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--p-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sd-hint,
+.sd-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--p-muted);
+}
+
+.sd-fields {
+  margin-top: 18px;
 }
 
 .sd-error {

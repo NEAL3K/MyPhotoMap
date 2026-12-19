@@ -7,14 +7,14 @@
       <div v-for="c in layout.shown" :key="c.rkey" class="cluster" :data-fresh="c.fresh ? '' : null"
         :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
         <div class="label" :data-w="c.fw + LABEL_SPILL" :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }">
-          <div class="l1" v-tooltip.overflow="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></div>
-          <div class="l2" :class="{ sel: selecting }">
-            <span class="l2-text">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</span>
-            <!-- 拆分选择状态：整团勾选 / 取消。鼠标点击走画布的指针处理（画布捕获了指针），键盘回车走 click -->
-            <button v-if="selecting" type="button" class="grp" :data-group="c.key"
-              :aria-label="`${groupAllPicked(c.cluster) ? '取消选择' : '选择'}${c.cluster.title}这一团的 ${c.n} 张照片`"
-              @click="onGroupClick($event, c.key)">{{ groupAllPicked(c.cluster) ? '取消这一团' : '选这一团' }}</button>
+          <div class="l1">
+            <!-- 拆分选择状态：标题前的方框，勾选 / 取消整团，部分选中时是半选。鼠标点击走画布的指针处理（画布捕获了指针），键盘空格、回车走 click -->
+            <button v-if="selecting" type="button" role="checkbox" class="gbox" :class="groupState(c.cluster)" :data-group="c.key"
+              :aria-checked="groupState(c.cluster) === 'some' ? 'mixed' : groupState(c.cluster) === 'all'"
+              :aria-label="`选择${c.cluster.title}的 ${c.n} 张照片`" @click="onGroupClick($event, c.key)"></button>
+            <span class="l1-text" v-tooltip.overflow="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></span>
           </div>
+          <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</div>
         </div>
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
@@ -44,7 +44,7 @@
       <button type="button" class="zbtn fit" @click="fit(true)">适应</button>
     </div>
 
-    <div class="hint">{{ selecting ? '点照片勾选 · 点「选这一团」勾选整团 · 拖动平移 · 滚轮缩放' : '拖动平移 · 滚轮缩放 · 点照片查看大图' }}</div>
+    <div class="hint">{{ selecting ? '点照片勾选 · Shift 点另一张连选 · 点标题前的方框选整团 · 拖动平移 · 滚轮缩放' : '拖动平移 · 滚轮缩放 · 点照片查看大图' }}</div>
   </div>
 </template>
 
@@ -67,14 +67,17 @@ const props = withDefaults(defineProps<{
   selected?: ReadonlySet<string>
 }>(), { mode: '', selecting: false, selected: () => new Set<string>() })
 // open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）
-// pick：选择状态下点了某张照片；pick-group：点了某一团的「选这一团」
+// pick：选择状态下点了某张照片（range：按着 Shift，连选到上一次点的那张）；pick-group：点了某一团标题前的方框
 const emit = defineEmits<{
   (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void
-  (e: 'pick', photoId: string): void
+  (e: 'pick', photoId: string, range: boolean): void
   (e: 'pick-group', clusterKey: string): void
 }>()
 
-const groupAllPicked = (c: AlbumCluster) => c.photos.length > 0 && c.photos.every((p) => props.selected.has(p.id))
+function groupState(c: AlbumCluster): 'all' | 'some' | 'none' {
+  const n = c.photos.reduce((k, p) => k + (props.selected.has(p.id) ? 1 : 0), 0)
+  return n === 0 ? 'none' : n === c.photos.length ? 'all' : 'some'
+}
 function onGroupClick(e: MouseEvent, key: string) {
   if (e.detail === 0) emit('pick-group', key) // 键盘触发；鼠标点击在 onUp 里处理
 }
@@ -548,16 +551,16 @@ function onUp(e: PointerEvent) {
   }
   if (!moved && e.type === 'pointerup') {
     if (downGroup != null) emit('pick-group', downGroup)
-    else if (downPid) openPhoto(downPid)
+    else if (downPid) openPhoto(downPid, e.shiftKey)
   }
   downPid = null
   downGroup = null
 }
 
 // 点照片：相机不动，直接交给查看器从这一格展开；退出看图后画布还在原处
-function openPhoto(id: string) {
+function openPhoto(id: string, range = false) {
   if (props.selecting) {
-    emit('pick', id)
+    emit('pick', id, range)
     return
   }
   const r = cellEl(id)?.getBoundingClientRect()
@@ -811,8 +814,21 @@ watch(
   text-overflow: ellipsis;
 }
 
+/* 方框的可点区域伸出标题行，所以 l1 自己不裁切，由文字那段负责省略 */
+.l1 {
+  overflow: visible;
+}
+
+.l1-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* .label 本身不接收指针；被截断的第一行要能悬浮出完整文字 */
 .l1 {
+  display: flex;
+  align-items: center;
   pointer-events: auto;
   font-size: 15px;
   font-weight: 600;
@@ -873,53 +889,66 @@ watch(
   -webkit-user-drag: none;
 }
 
-/* 拆分的选择状态：整团勾选的按钮在标签第二行右侧；点哪里都是勾选，不再看大图 */
-.l2.sel {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  overflow: visible;
-}
-
-.l2-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.grp {
+/* 拆分的选择状态：标题前的方框，勾选整团。显示成 18px，可点区域扩到 32px；半选时画一横 */
+.gbox {
   position: relative;
   flex: none;
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--p-line);
-  border-radius: 12px;
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--p-text) 55%, transparent);
+  border-radius: 4px;
   background: color-mix(in srgb, var(--p-bg) 70%, transparent);
-  color: var(--p-text);
-  font-family: var(--font-kaiti);
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
+  color: #1a1814;
   pointer-events: auto;
   cursor: pointer;
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-/* 可点区域扩到 32px 高 */
-.grp::before {
+.gbox::before {
   content: '';
   position: absolute;
-  inset: -4px -2px;
+  inset: -7px;
 }
 
-.grp:hover {
-  border-color: color-mix(in srgb, var(--p-text) 40%, transparent);
-  background: color-mix(in srgb, var(--p-text) 7%, transparent);
+.gbox:hover {
+  border-color: var(--p-text);
 }
 
-.grp:focus-visible {
+.gbox.all,
+.gbox.some {
+  border-color: #e0a63a;
+  background: #e0a63a;
+}
+
+.gbox.all::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.gbox.some::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 6.5px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.gbox:focus-visible {
   outline: 2px solid var(--p-text);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 /* 已选的照片：琥珀色内描边加右上角的对勾；有选中时，没选的略压暗，一眼分得出 */
@@ -1063,6 +1092,7 @@ watch(
   pointer-events: none;
 }
 
+html[data-motion='low'] .gbox,
 html[data-motion='low'] .zbtn {
   transition: none;
 }
