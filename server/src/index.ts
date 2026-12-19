@@ -20,6 +20,7 @@ import { previewsRouter } from './routes/previews'
 import { tasksRouter } from './routes/tasks'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
+import { onStorageChange, watchStorageTasks } from './services/libraryStorage'
 import { loopbackGuard } from './middleware/auth'
 import { getToken, writeRuntimeFile } from './services/runtime'
 
@@ -80,6 +81,10 @@ onTaskChange((task) => {
     if (changed) broadcastEvent({ type: 'albums-changed' })
   }
 })
+
+// 图库占用空间：任务结束后重新统计，算完通知界面刷新
+watchStorageTasks()
+onStorageChange(() => broadcastEvent({ type: 'storage-changed' }))
 
 // 启动服务器
 // 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放

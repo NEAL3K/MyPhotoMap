@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { listLibraries, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask } from '../services/tasks'
+import { getLibraryStorage } from '../services/libraryStorage'
 
 export const librariesRouter = Router()
 
@@ -24,6 +25,17 @@ function parseGeocodeBody(body: any): { root: string | null; mode: GeocodeMode }
 librariesRouter.get('/', async (_req, res) => {
   try {
     res.json({ libraries: await listLibraries() })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 各图库的缩略图 / HEIC 预览 / 屏幕尺寸预览占用的空间（文件数、字节）及合计。
+// 只返回后台统计好的缓存，不等硬盘：computing 为 true 表示正在（重新）统计，snapshot 为 null 表示还没有结果；
+// 统计完成后经 /ws/events 推送 storage-changed
+librariesRouter.get('/storage', (_req, res) => {
+  try {
+    res.json(getLibraryStorage())
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

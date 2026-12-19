@@ -8,6 +8,7 @@ import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places'
 import { getApiUsage } from './apiUsage'
+import { invalidateLibraryStorage } from './libraryStorage'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { iso1A2Code } from '@rapideditor/country-coder'
 
@@ -124,6 +125,9 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
   } catch (e) {
     console.error('[Library] 重算地点名失败:', e)
   }
+
+  // 文件删了，占用空间的统计要重算
+  invalidateLibraryStorage()
 
   return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
 }
