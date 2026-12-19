@@ -14,8 +14,14 @@
         <AlbumLayoutMenu v-model="layoutMode" />
         <AlbumFilterPopover v-model="filter" :facets="facets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
+        <!-- 相册菜单（相册设置、删除相册）：只有真正的相册才有，预览页和散页没有 -->
+        <button v-if="album" ref="moreBtn" type="button" class="more-btn" aria-haspopup="menu" aria-label="更多操作" @click="openMenu">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4" /><circle cx="10" cy="10" r="1.4" /><circle cx="15.5" cy="10" r="1.4" /></svg>
+        </button>
       </div>
     </header>
+
+    <AlbumActions v-if="album" ref="actions" @deleted="emit('deleted', $event)" />
 
     <!-- 全貌画布：看图时也不卸载，查看器盖在上面，退出后画布还在原处 -->
     <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
@@ -53,6 +59,8 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave } from 'vue-router'
 import type { Photo } from '../../stores/photos'
+import type { AlbumSummary } from '../../utils/albumsApi'
+import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
 import AlbumLayoutMenu from './AlbumLayoutMenu.vue'
@@ -68,7 +76,20 @@ import { useMotion } from '../../composables/motion'
 const props = defineProps<{
   photos: Photo[]
   title: string
+  /** 这是哪本相册；有了才显示抬头的「⋯」菜单（预览页、散页没有） */
+  album?: AlbumSummary | null
 }>()
+const emit = defineEmits<{ (e: 'deleted', album: AlbumSummary): void }>()
+
+// ---- 相册菜单：抬头的「⋯」 ----
+const actions = ref<InstanceType<typeof AlbumActions> | null>(null)
+const moreBtn = ref<HTMLElement | null>(null)
+
+function openMenu() {
+  const r = moreBtn.value?.getBoundingClientRect()
+  if (!r || !props.album) return
+  actions.value?.open(props.album, { x: r.right, y: r.bottom + 8, align: 'right' })
+}
 
 // ---- 筛选（含「只看成片」）与排布：只管这次查看，不改相册成员，也不记住；切换相册（页面重新挂载）时回到默认 ----
 const filter = ref(emptyFilter())
@@ -271,6 +292,39 @@ onBeforeRouteLeave(() => {
   gap: 12px;
 }
 
+/* 「⋯」：常见图标，不加悬停提示，名称写在 aria-label 里；高度和左边的排布、筛选按钮一致 */
+.more-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--p-line);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--p-text);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.more-btn svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.more-btn:hover {
+  border-color: color-mix(in srgb, var(--p-text) 40%, transparent);
+  background: color-mix(in srgb, var(--p-text) 5%, transparent);
+}
+
+.more-btn:focus-visible {
+  outline: 2px solid var(--p-text);
+  outline-offset: 1px;
+}
+
 /* 中间：标题、摘要按基线排成一行；撑满剩余宽度，把操作区推到右侧 */
 .head-main {
   flex: 1;
@@ -418,6 +472,7 @@ html[data-motion='low'] .album {
   animation: none;
 }
 
+html[data-motion='low'] .more-btn,
 html[data-motion='low'] .back-link,
 html[data-motion='low'] .back-link svg {
   transition: none;
