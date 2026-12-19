@@ -107,6 +107,21 @@ export async function resetDatabase(): Promise<ResetResult> {
       }
     }
 
+    // 4b. 清空屏幕尺寸预览目录
+    try {
+      const dir = PATHS.SCREEN_PREVIEWS_BASE_PATH
+      for (const item of await fsp.readdir(dir, { withFileTypes: true })) {
+        try {
+          await fsp.rm(path.join(dir, item.name), { recursive: true, force: true })
+          if (!item.isDirectory()) result.previewsDeleted++
+        } catch (err) {
+          console.error(`❌ 无法删除 ${item.name}:`, err)
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('⚠️  无法清空屏幕尺寸预览目录:', error)
+    }
+
     // 5. 删除 ExifTool 工作目录（Buffer 模式读取 EXIF 时的临时文件）
     try {
       await fsp.rm(path.join(dataDir, '.exif_workdir'), { recursive: true, force: true })

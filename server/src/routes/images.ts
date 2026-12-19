@@ -42,6 +42,20 @@ imagesRouter.get('/preview/*', (req, res) => {
   }
 })
 
+// 屏幕尺寸预览（services/screenPreview.ts）。URL 带 ?v=内容版本，内容变化 URL 即变化，因此和缩略图一样可以长期 immutable 缓存
+imagesRouter.get('/screen/*', (req, res) => {
+  try {
+    const key = normalizeKey((req.params as any)[0] || '')
+    const file = safeJoin(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
+    res.sendFile(file, { maxAge: '1y', immutable: true }, (err) => {
+      if (!err || res.headersSent) return
+      res.status((err as any).code === 'ENOENT' ? 404 : 500).end()
+    })
+  } catch {
+    res.status(400).end()
+  }
+})
+
 imagesRouter.get('/thumb/*', (req, res) => {
   try {
     const key = normalizeKey((req.params as any)[0] || '')

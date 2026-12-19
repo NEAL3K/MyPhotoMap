@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { getDB } from '../db'
 import { PATHS } from '../config'
 import { escapeKey, normalizeKey, safeJoin } from './scan'
+import { removeScreenPreview } from './screenPreview'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places'
@@ -76,7 +77,7 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
   const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
   const args = root === null ? [] : [root]
 
-  const rows = db.prepare(`SELECT storageKey, thumbnailKey FROM photos WHERE ${where}`).all(...args) as any[]
+  const rows = db.prepare(`SELECT storageKey, thumbnailKey, previewKey FROM photos WHERE ${where}`).all(...args) as any[]
   if (rows.length === 0) return null
 
   const removedPhotos = db.transaction(() => db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes)()
@@ -89,6 +90,7 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
     } catch {
       // 路径异常则跳过
     }
+    if (removeScreenPreview(r.previewKey)) previewsDeleted++ // 屏幕尺寸预览
     try {
       if (r.storageKey) {
         const name = escapeKey(normalizeKey(r.storageKey)) + '.jpg'

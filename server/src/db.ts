@@ -131,6 +131,13 @@ export const SCAN_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   scanRoot: 'TEXT',
 }
 
+// 屏幕尺寸预览（services/screenPreview.ts）：文件名、带内容版本的 URL、文件大小。没有预览（不需要或还没生成）为 NULL
+export const PREVIEW_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  previewKey: 'TEXT',
+  previewUrl: 'TEXT',
+  previewSize: 'INTEGER',
+}
+
 // 由 editDetection 推导出的列（可由 recomputeEditDetection 随时重算）
 export const EDIT_DERIVED_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   isEdited: 'INTEGER', // 1 / 0
@@ -297,7 +304,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
@@ -342,6 +349,9 @@ export type PhotoRow = {
   // 按真实内容识别的 MIME 类型（不依赖扩展名）
   mimeType?: string
   scanRoot?: string | null // 扫描根目录（正斜杠绝对路径）
+  previewKey?: string | null // 屏幕尺寸预览的文件名
+  previewUrl?: string | null // 带内容版本的预览 URL
+  previewSize?: number | null // 预览文件大小（字节）
   // 编辑痕迹线索（原始值，不做判断）
   software?: string | null // EXIF Software
   creatorTool?: string | null // XMP CreatorTool
