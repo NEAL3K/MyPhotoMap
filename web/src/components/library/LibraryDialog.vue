@@ -5,8 +5,7 @@
         <div class="lib-container" role="dialog" aria-modal="true" aria-label="图库">
           <header class="lib-top">
             <h2 class="lib-top-title">图库</h2>
-            <button type="button" class="lib-close" aria-label="关闭图库" :disabled="running"
-              @click="close">
+            <button type="button" class="lib-close" aria-label="关闭图库" @click="close">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />
@@ -17,8 +16,7 @@
           <div class="lib-layout">
             <aside class="lib-side">
               <div class="lib-side-head" :class="{ selecting }">
-                <button v-if="phase === 'done'" type="button" class="act-btn quiet" @click="finish">完成</button>
-                <template v-else-if="selecting">
+                <template v-if="selecting">
                   <!-- 全选：全部勾选 / 部分勾选（横线）/ 未勾选 -->
                   <button type="button" class="lib-check-all" role="checkbox"
                     :aria-checked="allPicked ? 'true' : somePicked ? 'mixed' : 'false'" @click="toggleAll">
@@ -36,7 +34,7 @@
                       @click="startBatch">扫描 {{ picked.size }} 个</button>
                   </div>
                 </template>
-                <button v-else type="button" class="act-btn quiet" :disabled="!canUpdateAll || geoRunning"
+                <button v-else type="button" class="act-btn quiet" :disabled="!canUpdateAll"
                   @click="enterSelect">批量重新扫描</button>
               </div>
 
@@ -59,7 +57,7 @@
                   <span class="lib-item-text">
                     <span class="lib-item-name">{{ nameOf(l) }}</span>
                     <span class="lib-item-sub">
-                      <template v-if="statusText(l)">{{ statusText(l) }}</template>
+                      <template v-if="itemStatus(l)">{{ itemStatus(l) }}</template>
                       <template v-else>
                         {{ l.photoCount }} 张 · {{ formatSize(l.totalSize) }}
                         <span v-if="l.root !== null && !l.online" class="lib-warn"> 离线</span>
@@ -67,7 +65,7 @@
                     </span>
                   </span>
                 </button>
-                <button v-if="libs.length && !selecting" type="button" class="lib-add" :disabled="running || geoRunning"
+                <button v-if="libs.length && !selecting" type="button" class="lib-add"
                   aria-label="添加图库" @click="openScan('')">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                     stroke-linecap="round" aria-hidden="true">
@@ -85,13 +83,21 @@
                   <button type="button" class="act-btn" @click="load">重试</button>
                 </div>
                 <div v-else-if="!libs.length" class="lib-state">
-                  <p v-if="removedMsg" class="lib-banner">{{ removedMsg }}</p>
+                  <p v-if="removedMsg" class="lib-banner" role="status"><span>{{ removedMsg }}</span>
+                    <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button></p>
                   <p class="lib-state-title">还没有图库</p>
                   <button type="button" class="act-btn" @click="openScan('')">添加图库</button>
                 </div>
 
                 <template v-else-if="cur">
-                  <p v-if="removedMsg" class="lib-banner">{{ removedMsg }}</p>
+                  <p v-if="removedMsg" class="lib-banner" role="status"><span>{{ removedMsg }}</span>
+                    <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button></p>
                   <div class="lib-head">
                     <div class="lib-collage" aria-hidden="true">
                       <div v-for="i in 4" :key="i" class="lib-cell">
@@ -106,10 +112,6 @@
                       <p class="lib-span">{{ spanText(cur) }}</p>
                       <div class="lib-btns">
                         <!-- 不能点的按钮收不到悬停事件，原因提示挂在外面一层 span 上 -->
-                        <span class="tip-host" v-tooltip="updateTitle(cur)">
-                          <button type="button" class="act-btn lib-update" :disabled="updateDisabled(cur) || geoRunning"
-                            @click="openScan(cur.root ?? '')">重新扫描</button>
-                        </span>
                         <span class="tip-host" v-tooltip="openTitle(cur)">
                           <button type="button" class="act-btn lib-update" :disabled="openDisabled(cur)"
                             @click="openFolder(cur)">打开文件夹</button>
@@ -142,67 +144,117 @@
                     </div>
                   </div>
 
-                  <div class="lib-row">
-                    <div class="lib-row-text">
-                      <span class="lib-row-title">地理编码<HelpTip
-                          :text="['按照片的 GPS 坐标向地图服务查询地名', '补全缺失：只查询还没有地名的地点', '全部重新请求：重新查询所有地点，手动填写的地名不受影响']" /></span>
-                      <span v-if="cur.gpsCount === 0" class="lib-row-desc">没有带 GPS 的照片</span>
-                      <span v-else-if="cur.pendingGroups === 0" class="lib-row-desc lib-state-line">
-                        <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
-                          stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
-                          aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                        {{ cur.placeGroups }} 个地点都已有地名
-                      </span>
-                      <span v-else class="lib-row-desc lib-state-line">
-                        <span class="lib-dot" aria-hidden="true"></span>
-                        {{ cur.placeGroups }} 个地点，{{ cur.pendingGroups }} 个还没有地名
-                      </span>
+                  <div class="lib-group">
+                    <h4 class="lib-group-title">维护</h4>
+                    <div class="lib-op">
+                      <div class="lib-row">
+                        <div class="lib-row-text">
+                          <span class="lib-row-title">扫描</span>
+                          <span class="lib-row-desc">重新读取文件夹：新照片会加入，已删除的会清理掉</span>
+                        </div>
+                        <div class="lib-row-btns">
+                          <span class="tip-host" v-tooltip="updateTitle(cur)">
+                            <button type="button" class="act-btn" :disabled="updateDisabled(cur)"
+                              @click="openScan(cur.root ?? '')">重新扫描</button>
+                          </span>
+                        </div>
+                      </div>
+                      <LibraryTaskBar v-if="scanTaskOf(cur)" :task="scanTaskOf(cur)!" />
                     </div>
-                    <div class="lib-row-btns">
-                      <span class="tip-host" v-tooltip="fillTitle(cur)">
-                        <button type="button" class="act-btn" :disabled="fillDisabled(cur)"
-                          @click="askGeocode('fill')">{{ estimating === 'fill' ? '估算中…' : '补全缺失' }}</button>
-                      </span>
-                      <span class="tip-host" v-tooltip="refreshTitle(cur)">
-                        <button type="button" class="act-btn" :disabled="refreshDisabled(cur)"
-                          @click="askGeocode('refresh')">{{ estimating === 'refresh' ? '估算中…' : '全部重新请求' }}</button>
-                      </span>
+                    <div class="lib-op">
+                    <div class="lib-row">
+                      <div class="lib-row-text">
+                        <span class="lib-row-title">地理编码<HelpTip
+                            :text="['按照片的 GPS 坐标向地图服务查询地名', '补全缺失：只查询还没有地名的地点', '全部重新请求：重新查询所有地点，手动填写的地名不受影响']" /></span>
+                        <span v-if="cur.gpsCount === 0" class="lib-row-desc">没有带 GPS 的照片</span>
+                        <!-- 查询进行中：不显示“都已有地名”这类旧统计，进度见下面的进度条，做完后再刷新统计 -->
+                        <span v-else-if="geoTaskOf(cur)" class="lib-row-desc">{{ geoRunningDesc(geoTaskOf(cur)!) }}</span>
+                        <span v-else-if="cur.pendingGroups === 0" class="lib-row-desc lib-state-line">
+                          <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                            stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                            aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                          {{ cur.placeGroups }} 个地点都已有地名
+                        </span>
+                        <span v-else class="lib-row-desc lib-state-line">
+                          <span class="lib-dot" aria-hidden="true"></span>
+                          {{ cur.placeGroups }} 个地点，{{ cur.pendingGroups }} 个还没有地名
+                        </span>
+                      </div>
+                      <div class="lib-row-btns">
+                        <span class="tip-host" v-tooltip="fillTitle(cur)">
+                          <button type="button" class="act-btn" :disabled="fillDisabled(cur)"
+                            @click="askGeocode('fill')">{{ estimating === 'fill' ? '估算中…' : '补全缺失' }}</button>
+                        </span>
+                        <span class="tip-host" v-tooltip="refreshTitle(cur)">
+                          <button type="button" class="act-btn" :disabled="refreshDisabled(cur)"
+                            @click="askGeocode('refresh')">{{ estimating === 'refresh' ? '估算中…' : '全部重新请求' }}</button>
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  <div v-if="geoShown(cur)" class="lib-geo" :class="{ 'is-error': !!geoError && !(job && job.running) }">
-                    <div class="lib-geo-main">
-                      <span v-if="geoBar.icon === 'spin'" class="lib-spin" aria-hidden="true"></span>
-                      <svg v-else-if="geoBar.icon === 'ok'" class="lib-ico ok" viewBox="0 0 24 24" width="16"
-                        height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
-                        stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-                      <svg v-else-if="geoBar.icon === 'warn'" class="lib-ico warn" viewBox="0 0 24 24" width="16"
-                        height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                        stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z" /><path d="M12 10v4M12 17v.5" /></svg>
-                      <svg v-else class="lib-ico" viewBox="0 0 24 24" width="16" height="16" fill="none"
-                        stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                        <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8v.5" /></svg>
-                      <span class="lib-geo-text">{{ geoBar.text }}</span>
-                      <span v-if="geoBar.count" class="lib-geo-count">{{ geoBar.count }}</span>
-                      <button v-if="geoBar.closable" type="button" class="lib-geo-x" aria-label="关闭提示"
-                        @click="dismissGeo">
-                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
-                          stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-                      </button>
+                    <!-- 地名任务（原来的「正在查询地名」状态栏）并入统一的任务进度条 -->
+                    <LibraryTaskBar v-if="geoTaskOf(cur)" :task="geoTaskOf(cur)!" />
+                    <div v-else-if="geoShown(cur)" class="lib-geo" :class="{ 'is-error': !!geoError }">
+                      <div class="lib-geo-main">
+                        <svg v-if="geoBar.icon === 'ok'" class="lib-ico ok" viewBox="0 0 24 24" width="16"
+                          height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                          stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                        <svg v-else-if="geoBar.icon === 'warn'" class="lib-ico warn" viewBox="0 0 24 24" width="16"
+                          height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                          stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3z" /><path d="M12 10v4M12 17v.5" /></svg>
+                        <svg v-else class="lib-ico" viewBox="0 0 24 24" width="16" height="16" fill="none"
+                          stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8v.5" /></svg>
+                        <span class="lib-geo-text">{{ geoBar.text }}</span>
+                        <button type="button" class="lib-geo-x" aria-label="关闭提示" @click="dismissGeo">
+                          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                        </button>
+                      </div>
                     </div>
-                    <div v-if="geoBar.icon === 'spin'" class="lib-geo-bar" role="progressbar"
-                      :aria-valuenow="job?.index ?? 0" :aria-valuemax="job?.total ?? 0">
-                      <div class="lib-geo-fill" :style="{ width: geoPct + '%' }"></div>
+                    </div>
+                    <div class="lib-op">
+                      <div class="lib-row">
+                        <div class="lib-row-text">
+                          <span class="lib-row-title">屏幕预览<HelpTip
+                              :text="['像素很多的大图（约 1250 万像素以上）在查看器里先显示预先缩好的屏幕尺寸预览，放大到比预览更清晰时才读原图，翻看更流畅', '新扫描的照片扫描时就会生成；这里给这个图库已有的照片补生成，会读取原图，要花一阵，随时可以停止，下次接着做']" /></span>
+                          <span v-if="pvError" class="lib-row-desc lib-err-text">{{ pvError }}</span>
+                          <span v-else-if="pv.task.value" class="lib-row-desc">{{ previewDesc }}</span>
+                          <span v-else-if="!pv.status.value" class="lib-row-desc">&nbsp;</span>
+                          <span v-else-if="pv.status.value.eligible === 0" class="lib-row-desc">没有需要预览的大图</span>
+                          <span v-else-if="pv.status.value.pending === 0" class="lib-row-desc lib-state-line">
+                            <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                              stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                              aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                            {{ pv.status.value.eligible }} 张大图都有预览，占用 {{ formatSize(pv.status.value.bytes) }}
+                          </span>
+                          <span v-else class="lib-row-desc lib-state-line">
+                            <span class="lib-dot" aria-hidden="true"></span>
+                            {{ previewDesc }}
+                          </span>
+                        </div>
+                        <div v-if="!pv.task.value && pv.status.value && pv.status.value.pending > 0" class="lib-row-btns">
+                          <span class="tip-host" v-tooltip="pvTitle(cur)">
+                            <button type="button" class="act-btn" :disabled="pvDisabled(cur)"
+                              @click="pv.start()">{{ pv.status.value.done > 0 ? '继续生成' : '生成预览' }}</button>
+                          </span>
+                        </div>
+                      </div>
+                      <LibraryTaskBar v-if="pv.task.value" :task="pv.task.value" />
                     </div>
                   </div>
 
-                  <div class="lib-row">
-                    <div class="lib-row-text">
-                      <span class="lib-row-title">移除图库</span>
-                      <span class="lib-row-desc">只删除照片记录、缩略图和预览图，不会动原图文件。</span>
-                    </div>
-                    <div class="lib-row-btns">
-                      <button type="button" class="act-btn danger" :disabled="removeDisabled"
-                        @click="askRemove">移除</button>
+                  <div class="lib-group lib-group-last">
+                    <div class="lib-row">
+                      <div class="lib-row-text">
+                        <span class="lib-row-title">移除图库</span>
+                        <span class="lib-row-desc">只删除照片记录、缩略图和预览图，不会动原图文件。</span>
+                      </div>
+                      <div class="lib-row-btns">
+                        <span class="tip-host" v-tooltip="removeTitle">
+                          <button type="button" class="act-btn danger" :disabled="removeDisabled"
+                            @click="askRemove">移除</button>
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </template>
@@ -246,7 +298,7 @@
     </Transition>
   </Teleport>
 
-  <ScanModal v-model:show="scanOpen" :initial-path="scanPath" @scan-complete="onScanComplete" />
+  <ScanModal v-model:show="scanOpen" :initial-path="scanPath" @started="onScanStarted" />
 </template>
 
 <script setup lang="ts">
@@ -255,8 +307,9 @@ import ScanModal from '../ScanModal.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
-import { usePhotosStore } from '../../stores/photos'
-import { runScan, type RunScanResult } from './runScan'
+import LibraryTaskBar from './LibraryTaskBar.vue'
+import { usePreviewBackfill } from '../../composables/previews'
+import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
 import '../settings/settings.css'
 
 type LibraryInfo = {
@@ -275,16 +328,8 @@ type LibraryInfo = {
   covers: { id: string; thumbnailUrl: string }[]
 }
 
-type ItemStatus =
-  | { kind: 'wait' }
-  | { kind: 'run'; p: number }
-  | { kind: 'done'; r: RunScanResult }
-  | { kind: 'fail' }
-
 const props = defineProps<{ show: boolean; initialRoot?: string }>()
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
-
-const photos = usePhotosStore()
 
 const libs = ref<LibraryInfo[]>([])
 const loading = ref(false)
@@ -294,11 +339,6 @@ const selKey = ref<string | null>(null)
 
 const scanOpen = ref(false)
 const scanPath = ref('')
-
-// 批量扫描：idle 未开始，running 进行中，done 已结束待刷新
-const phase = ref<'idle' | 'running' | 'done'>('idle')
-const statuses = ref<Record<string, ItemStatus>>({})
-const running = computed(() => phase.value === 'running')
 
 // 批量扫描的勾选模式：列表项显示复选框，picked 为已勾选图库的键
 const selecting = ref(false)
@@ -312,33 +352,30 @@ type Estimate = {
   sharedGroups: number
   calls: { provider: string; sku: string; calls: number; remaining: number; limit: number }[]
 }
-type GeoJob = {
-  running: boolean
-  root?: string | null
-  mode?: GeocodeMode
-  index?: number
-  total?: number
-  done?: number
-  failed?: number
-  quotaExceeded?: boolean
-  error?: string
-}
-
 // 打开文件夹
 const openError = ref('')
 let openErrTimer: ReturnType<typeof setTimeout> | null = null
 
+// 后台任务（扫描、查询地名、预览补生成）的状态来自全局任务列表，这里只按图库挑出各自的任务
+const { tasks, activeTasks, etaSec } = useTasks()
+const scanTaskOf = (l: LibraryInfo) =>
+  activeTasks.value.find((t) => t.kind === 'scan' && t.target === l.root) ?? null
+const pvTaskOf = (l: LibraryInfo) =>
+  activeTasks.value.find((t) => t.kind === 'preview' && t.target === l.root) ?? null
+const geoTaskOf = (l: LibraryInfo) =>
+  activeTasks.value.find((t) => t.kind === 'geocode' && t.target === l.root) ?? null
+// 有排队或运行中的扫描 / 地名任务时，移除图库会被服务器拒绝
+const blockingTask = computed(() => activeTasks.value.some((t) => t.kind === 'scan' || t.kind === 'geocode'))
+
 // 地名任务
-const job = ref<GeoJob | null>(null)
 const estimating = ref<GeocodeMode | null>(null)
 const estimate = ref<Estimate | null>(null)
 const geoMode = ref<GeocodeMode>('fill')
 const geoError = ref('')
-// 完成结果（供提示条显示）
-const geoDone = ref<GeoJob | null>(null)
+// 地名任务结束后的结果（供提示条显示）
+const geoDone = ref<TaskInfo | null>(null)
 // 当前地名提示属于哪个图库（'' 为未归属）
 const geoKey = ref<string | null>(null)
-let pollTimer: ReturnType<typeof setInterval> | null = null
 
 // 确认框与移除
 const confirmKind = ref<'geocode' | 'remove' | null>(null)
@@ -346,16 +383,30 @@ const removing = ref(false)
 const removeError = ref('')
 const removedMsg = ref('')
 
-// 地名任务完成或移除成功后置位，关闭对话框时刷新页面
+// 屏幕预览补生成：按当前选中的图库读取状态和开始；进度条是统一的任务进度条
+const pvRoot = computed<string | null | undefined>(() => (props.show && cur.value ? cur.value.root : undefined))
+const pv = usePreviewBackfill(pvRoot)
+const pvError = computed(() => pv.error.value || (pv.failed.value ? `上次生成失败：${pv.failed.value.error ?? '未知错误'}` : ''))
+const pvDisabled = (l: LibraryInfo) => pv.busy.value || selecting.value || (l.root !== null && !l.online)
+const pvTitle = (l: LibraryInfo) => (l.root !== null && !l.online ? '文件夹当前无法访问' : '')
+const previewDesc = computed(() => {
+  // 运行中不显示开始前的旧统计，只说本次要做多少；做完后任务结束时会刷新统计
+  const t = pv.task.value
+  if (t) return t.status === 'queued' ? '排队等待生成' : t.total > 0 ? `本次生成 ${t.total} 张` : '正在统计需要生成的大图'
+  const s = pv.status.value
+  if (!s) return ''
+  const have = s.done > 0 ? `已有 ${s.done} 张，占用 ${formatSize(s.bytes)}` : ''
+  return `${s.pending} 张大图还没有预览${have ? `（${have}）` : ''}`
+})
+
+// 地名任务进行中的说明（同上：不显示开始前的旧统计）
+const geoRunningDesc = (t: TaskInfo) => (t.status === 'queued' ? '排队等待查询' : t.total > 0 ? `本次查询 ${t.total} 个地点` : '正在统计需要查询的地点')
+
+// 移除成功后置位，关闭对话框时刷新页面
 const dirty = ref(false)
 
-const geoRunning = computed(() => !!job.value?.running)
-const busyAny = computed(() => running.value || geoRunning.value)
-const removeDisabled = computed(() => busyAny.value || removing.value || selecting.value)
-const geoPct = computed(() => {
-  const j = job.value
-  return j && j.total ? Math.min(100, Math.round(((j.index ?? 0) / j.total) * 100)) : 0
-})
+const removeDisabled = computed(() => blockingTask.value || removing.value || selecting.value)
+const removeTitle = computed(() => (blockingTask.value ? '有扫描或地名任务在进行，结束后才能移除' : ''))
 const geoTitle = computed(() => (geoMode.value === 'fill' ? '补全缺失的地名' : '全部重新请求地名'))
 const geoBody = computed(() =>
   geoMode.value === 'fill'
@@ -385,8 +436,8 @@ async function postJson(url: string, body: unknown, method = 'POST') {
 const keyOf = (l: LibraryInfo) => l.root ?? ''
 const nameOf = (l: LibraryInfo) => (l.root === null ? '未归属' : l.name || l.root)
 const cur = computed(() => libs.value.find((l) => keyOf(l) === selKey.value) ?? null)
-const updatable = (l: LibraryInfo) => l.root !== null && l.online
-const canUpdateAll = computed(() => phase.value === 'idle' && libs.value.some(updatable))
+const updatable = (l: LibraryInfo) => l.root !== null && l.online && !scanTaskOf(l)
+const canUpdateAll = computed(() => libs.value.some(updatable))
 const updatableKeys = computed(() => libs.value.filter(updatable).map(keyOf))
 const allPicked = computed(() => updatableKeys.value.length > 0 && picked.value.size === updatableKeys.value.length)
 const somePicked = computed(() => picked.value.size > 0 && !allPicked.value)
@@ -462,17 +513,18 @@ function gpsPercent(l: LibraryInfo) {
 }
 
 function updateDisabled(l: LibraryInfo) {
-  return running.value || selecting.value || !updatable(l)
+  return selecting.value || !updatable(l)
 }
 
 function updateTitle(l: LibraryInfo) {
   if (l.root === null) return '未归属的照片没有可扫描的文件夹'
   if (!l.online) return '文件夹当前无法访问'
+  if (scanTaskOf(l)) return '正在扫描'
   return ''
 }
 
 function openDisabled(l: LibraryInfo) {
-  return running.value || !updatable(l)
+  return l.root === null || !l.online
 }
 
 function openTitle(l: LibraryInfo) {
@@ -495,7 +547,7 @@ async function openFolder(l: LibraryInfo) {
 
 // 地理编码按钮：离线或没有 GPS 照片时禁用
 function geoBase(l: LibraryInfo) {
-  return busyAny.value || estimating.value !== null || (l.root !== null && !l.online) || l.gpsCount === 0
+  return !!geoTaskOf(l) || estimating.value !== null || (l.root !== null && !l.online) || l.gpsCount === 0
 }
 
 function geoBaseTitle(l: LibraryInfo) {
@@ -509,29 +561,25 @@ const fillTitle = (l: LibraryInfo) => geoBaseTitle(l) || (l.pendingGroups === 0 
 const refreshDisabled = (l: LibraryInfo) => geoBase(l) || l.placeGroups === 0
 const refreshTitle = (l: LibraryInfo) => geoBaseTitle(l) || (l.placeGroups === 0 ? '这个图库没有地点' : '')
 
-// 「地理编码」行下方是否有反馈条
+// 「地理编码」行下方是否有反馈条（任务运行中由任务进度条显示，这里只显示结果和错误）
 function geoShown(l: LibraryInfo) {
-  if (job.value?.running) return true
   return !!(geoError.value || geoDone.value) && keyOf(l) === geoKey.value
 }
 
 // 反馈条内容
 const geoBar = computed(() => {
-  const j = job.value
-  if (j?.running) {
-    if (j.root === cur.value?.root) {
-      return { icon: 'spin', text: '正在查询地名', count: `${j.index ?? 0} / ${j.total ?? 0}`, closable: false }
-    }
-    return { icon: 'info', text: '另一个图库正在查询地名', count: '', closable: false }
-  }
-  if (geoError.value) return { icon: 'warn', text: geoError.value, count: '', closable: true }
+  if (geoError.value) return { icon: 'warn', text: geoError.value }
   const d = geoDone.value
-  if (!d) return { icon: 'info', text: '', count: '', closable: false }
-  if (d.error) return { icon: 'warn', text: `查询出错：${d.error}`, count: '', closable: true }
-  let t = `已查询 ${d.done ?? 0} 个地点`
-  if ((d.failed ?? 0) > 0) t += `，${d.failed} 个失败`
-  if (d.quotaExceeded) t += '。额度用完，剩余的地点没有查询'
-  return { icon: (d.failed ?? 0) > 0 ? 'warn' : 'ok', text: t, count: '', closable: true }
+  if (!d) return { icon: 'info', text: '' }
+  if (d.status === 'failed') return { icon: 'warn', text: `查询出错：${d.error ?? '未知错误'}` }
+  const r = d.result ?? {}
+  const done = Number(r.done ?? 0)
+  const failed = Number(r.failed ?? 0)
+  if (d.status === 'cancelled') return { icon: 'info', text: `已停止，已查询 ${done} 个地点` }
+  let t = `已查询 ${done} 个地点`
+  if (failed > 0) t += `，${failed} 个失败`
+  if (r.quotaExceeded) t += '。额度用完，剩余的地点没有查询'
+  return { icon: failed > 0 ? 'warn' : 'ok', text: t }
 })
 
 function dismissGeo() {
@@ -572,54 +620,15 @@ async function startGeocode() {
   geoError.value = ''
   geoDone.value = null
   try {
-    const d = (await postJson('/api/libraries/geocode', { root: l.root, mode })) as { started: boolean; total: number }
+    const d = (await postJson('/api/libraries/geocode', { root: l.root, mode })) as { started: boolean; total: number; task?: TaskInfo }
     if (!d.started) {
       await reloadList()
       return
     }
-    job.value = { running: true, root: l.root, mode, index: 0, total: d.total, done: 0, failed: 0 }
-    startPolling()
+    if (d.task) adoptTask(d.task)
   } catch (e: any) {
     geoError.value = e?.message || '启动失败'
   }
-}
-
-function stopPolling() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-function startPolling() {
-  stopPolling()
-  pollTimer = setInterval(pollStatus, 1000)
-}
-
-async function fetchStatus(): Promise<GeoJob | null> {
-  try {
-    const res = await fetch('/api/libraries/geocode/status')
-    return res.ok ? ((await res.json()) as GeoJob) : null
-  } catch {
-    return null
-  }
-}
-
-async function pollStatus() {
-  const s = await fetchStatus()
-  if (!s) return
-  if (s.running) {
-    job.value = s
-    return
-  }
-  stopPolling()
-  job.value = null
-  if (s.root !== undefined) geoKey.value = s.root ?? ''
-  geoDone.value = s
-  geoError.value = ''
-  dirty.value = true
-  // 刷新统计，保持当前选中项
-  await reloadList()
 }
 
 // 只刷新列表数据，保持选中项
@@ -630,19 +639,22 @@ async function reloadList() {
   } catch { /* 保持旧数据 */ }
 }
 
-// 打开对话框后查一次，任务可能已在后端运行
-async function resumeStatus() {
-  const s = await fetchStatus()
-  if (s?.running) {
-    job.value = s
-    if (s.root !== undefined) geoKey.value = s.root ?? ''
-    startPolling()
-  }
-}
-
 function askRemove() {
   removeError.value = ''
   confirmKind.value = 'remove'
+}
+
+// 移除结果的提示条：几秒后自动消失，也可以点叉号关掉
+let removedTimer: ReturnType<typeof setTimeout> | null = null
+function showRemoved(msg: string) {
+  if (removedTimer) clearTimeout(removedTimer)
+  removedMsg.value = msg
+  removedTimer = setTimeout(dismissRemoved, 6000)
+}
+function dismissRemoved() {
+  if (removedTimer) clearTimeout(removedTimer)
+  removedTimer = null
+  removedMsg.value = ''
 }
 
 async function doRemove() {
@@ -658,7 +670,7 @@ async function doRemove() {
     geoError.value = ''
     selKey.value = null
     await load()
-    removedMsg.value = `已移除 ${d.removedPhotos} 张照片记录`
+    showRemoved(`已移除 ${d.removedPhotos} 张照片记录`)
   } catch (e: any) {
     removeError.value = e?.message || '移除失败'
   } finally {
@@ -666,15 +678,14 @@ async function doRemove() {
   }
 }
 
-function statusText(l: LibraryInfo) {
-  const s = statuses.value[keyOf(l)]
-  if (!s) return ''
-  switch (s.kind) {
-    case 'wait': return '等待中'
-    case 'run': return `扫描中 ${Math.round(s.p * 100)}%`
-    case 'done': return `新增 ${s.r.added} · 更新 ${s.r.updated} · 清理 ${s.r.cleaned}`
-    case 'fail': return '失败'
-  }
+// 列表项第二行：这个图库有任务时显示任务状态，否则显示照片数和大小
+function itemStatus(l: LibraryInfo) {
+  const t = scanTaskOf(l) ?? pvTaskOf(l) ?? geoTaskOf(l)
+  if (!t) return ''
+  const name = t.kind === 'scan' ? '扫描' : t.kind === 'preview' ? '生成预览' : '查询地名'
+  if (t.status === 'queued') return `${name}排队中`
+  if (t.cancelling) return '正在停止…'
+  return t.total > 0 ? `${name}中 ${Math.floor((Math.min(t.processed, t.total) / t.total) * 100)}%` : `${name}中…`
 }
 
 function openScan(path: string) {
@@ -682,28 +693,18 @@ function openScan(path: string) {
   scanOpen.value = true
 }
 
-function remember() {
-  try {
-    sessionStorage.setItem('mpm:reopenLibrary', selKey.value ?? '')
-  } catch { /* 存储不可用时忽略 */ }
+// 扫描任务已登记，扫描框已关闭；稍后列表里会出现这个图库（第一批照片写入后）
+function onScanStarted(t: TaskInfo) {
+  scheduleReload(1500)
+  if (t.target !== null) selKey.value = libs.value.some((l) => l.root === t.target) ? t.target : selKey.value
 }
 
-// ScanModal 扫描完成后会刷新页面，先记下当前选中项，刷新后回到图库
-function onScanComplete() {
-  photos.markScanned()
-  remember()
-}
-
-// 按列表顺序依次扫描已勾选的图库；未勾选的不显示状态
+// 勾选的图库全部登记成扫描任务，服务器按顺序逐个跑；各行显示各自的进度
 async function startBatch() {
   const chosen = picked.value
   const targets = libs.value.filter((l) => updatable(l) && chosen.has(keyOf(l)))
   if (!targets.length) return
   exitSelect()
-  phase.value = 'running'
-  const st: Record<string, ItemStatus> = {}
-  for (const l of targets) st[keyOf(l)] = { kind: 'wait' }
-  statuses.value = st
 
   let threads = 4
   try {
@@ -712,38 +713,19 @@ async function startBatch() {
   } catch { /* 取不到用默认值 */ }
 
   for (const l of targets) {
-    const k = keyOf(l)
-    statuses.value[k] = { kind: 'run', p: 0 }
     try {
-      const r = await runScan(l.root!, threads, (p) => {
-        statuses.value[k] = { kind: 'run', p }
-      })
-      statuses.value[k] = { kind: 'done', r }
+      const d = (await postJson('/api/scan', { folderPath: l.root, threadCount: threads })) as { task?: TaskInfo }
+      if (d.task) adoptTask(d.task)
     } catch {
-      statuses.value[k] = { kind: 'fail' }
+      /* 这一个登记失败（比如路径已不存在）不影响其余的 */
     }
   }
-  phase.value = 'done'
-}
-
-// 结束后刷新页面，让地图和相册拿到最新数据；刷新后自动回到图库
-function finish() {
-  remember()
-  photos.markScanned()
-  window.location.reload()
 }
 
 function close() {
-  if (running.value) return
   exitSelect()
-  if (phase.value === 'done') {
-    finish()
-    return
-  }
-  stopPolling()
   if (dirty.value) {
-    // 主动关闭：刷新页面，不记 reopenLibrary
-    photos.markScanned()
+    // 移除过图库：刷新页面，让地图和相册拿到最新数据
     window.location.reload()
     return
   }
@@ -751,29 +733,56 @@ function close() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !props.show || scanOpen.value || running.value || confirmKind.value) return
+  if (e.key !== 'Escape' || !props.show || scanOpen.value || confirmKind.value) return
   // 勾选模式下 Esc 只退出勾选，不关闭对话框
   if (selecting.value) exitSelect()
   else close()
 }
 
+// 有扫描在跑时，每隔几秒刷新一次列表（新图库出现、照片数和封面跟着变）
+let reloadTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleReload(ms: number) {
+  if (reloadTimer) return
+  reloadTimer = setTimeout(async () => {
+    reloadTimer = null
+    if (!props.show) return
+    await reloadList()
+    if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
+  }, ms)
+}
+watch(
+  () => activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running'),
+  (on) => {
+    if (on && props.show) scheduleReload(1500)
+  },
+)
+
+// 任务结束（含取消和失败）：刷新列表统计；地名任务把结果留在提示条里
+const offFinished = onTaskFinished((t) => {
+  if (!props.show) return
+  if (t.kind === 'geocode') {
+    geoKey.value = t.target ?? ''
+    geoDone.value = t
+    geoError.value = ''
+  }
+  void reloadList()
+})
+
 watch(
   () => props.show,
   (v) => {
     if (!v) return
-    phase.value = 'idle'
-    statuses.value = {}
     exitSelect()
     selKey.value = null
     dirty.value = false
     confirmKind.value = null
-    removedMsg.value = ''
+    dismissRemoved()
     geoDone.value = null
     geoError.value = ''
     openError.value = ''
-    job.value = null
-    stopPolling()
-    load().then(resumeStatus)
+    load().then(() => {
+      if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
+    })
   },
   { immediate: true },
 )
@@ -781,8 +790,10 @@ watch(
 onMounted(() => document.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
-  stopPolling()
+  offFinished()
+  if (reloadTimer) clearTimeout(reloadTimer)
   if (openErrTimer) clearTimeout(openErrTimer)
+  if (removedTimer) clearTimeout(removedTimer)
 })
 </script>
 
@@ -1255,14 +1266,30 @@ onBeforeUnmount(() => {
   color: var(--ui-text-highlighted);
 }
 
+/* 分组：靠留白和小号次要色标题分开，行与行之间的细线只在组内，每组最后一行不画线 */
+.lib-group {
+  margin-top: 36px;
+}
+
+.lib-group-title {
+  margin: 0 0 8px;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  color: var(--ui-text-muted);
+}
+
+/* 维护操作：每项一行，进度条跟在自己这一行下面，互不挤占；行与行之间只靠留白分开，不画线 */
+.lib-op + .lib-op {
+  margin-top: 24px;
+}
+
 .lib-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 22px;
-  padding-top: 16px;
-  border-top: 1px solid var(--ui-border);
 }
 
 .lib-row-text {
@@ -1296,12 +1323,45 @@ onBeforeUnmount(() => {
 }
 
 .lib-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin: 0 0 14px;
   padding: 8px 12px;
   border-radius: var(--sd-r-ctl);
   background: var(--ui-bg-accented);
   font-size: var(--sd-fs-body);
   color: var(--ui-text-highlighted);
+}
+
+.lib-banner-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+
+.lib-banner-x:hover {
+  background: var(--ui-bg-elevated, rgba(127, 127, 127, 0.18));
+  color: var(--ui-text-highlighted);
+}
+
+.lib-banner-x:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+.lib-err-text {
+  color: var(--sd-warn);
 }
 
 .lib-state-line {

@@ -12,7 +12,7 @@ import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
-import { assignPlaceGroups, resolvePhotos, schedulePlaceGeocoding } from './places'
+import { assignPlaceGroups, resolvePhotos } from './places'
 import { performance } from 'node:perf_hooks';
 
 // 批处理配置：使用CPU核心数
@@ -62,6 +62,8 @@ export type ScanResult = {
   existingPhotos: number
   errors: number
   cleaned: number
+  // 被取消而提前结束（已处理的照片都已完整入库）
+  cancelled?: boolean
   // 新增: 详细文件记录
   fileDetails?: {
     added: string[]
@@ -261,27 +263,12 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
   }
 }
 
-// 进行中的扫描数：移除图库等会改动 photos 的操作据此避让
-let activeScans = 0
-export const isScanning = () => activeScans > 0
-
+// shouldCancel：每处理完一张照片检查一次，返回 true 就在当前这张写完后停下
 export async function scanOnce(
   folderPath?: string,
   progressCallback?: ProgressCallback,
-  threadCount?: number
-): Promise<ScanResult> {
-  activeScans++
-  try {
-    return await runScan(folderPath, progressCallback, threadCount)
-  } finally {
-    activeScans--
-  }
-}
-
-async function runScan(
-  folderPath?: string,
-  progressCallback?: ProgressCallback,
-  threadCount?: number
+  threadCount?: number,
+  shouldCancel?: () => boolean
 ): Promise<ScanResult> {
   let added = 0, updated = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
   const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
@@ -314,8 +301,13 @@ async function runScan(
 
   // 第一遍：收集所有文件（用于计算总数）
   const allFiles: string[] = []
+  let cancelled = false
   for await (const file of walk(base)) {
     allFiles.push(file)
+    if (allFiles.length % 500 === 0 && shouldCancel?.()) {
+      cancelled = true
+      break
+    }
   }
 
   const totalFiles = allFiles.length
@@ -343,7 +335,11 @@ async function runScan(
   const existingIds: string[] = []
 
   const startTime = Date.now()
-  for (let i = 0; i < allFiles.length; i += batchSize) {
+  for (let i = 0; i < allFiles.length && !cancelled; i += batchSize) {
+    if (shouldCancel?.()) {
+      cancelled = true
+      break
+    }
     const batch = allFiles.slice(i, i + batchSize)
     const batchStart = i
     const batchEnd = Math.min(i + batchSize, allFiles.length)
@@ -429,6 +425,12 @@ async function runScan(
 
       // 报告进度
       reportProgress('scanning', result.file)
+
+      // 这一张已完整写完；被取消就丢弃本批剩下的结果（它们还没写缩略图和数据库）。已经全部处理完则不算取消
+      if (processedFiles < totalFiles && shouldCancel?.()) {
+        cancelled = true
+        break
+      }
     }
   }
 
@@ -454,6 +456,7 @@ async function runScan(
   console.log(`🧵 线程数: ${batchSize}`)
 
   // Cleanup for deleted files within the scanned folder only (no global cleanup)
+  // 被取消时不清理：没扫完整个文件夹，也让取消尽快结束
   console.log('[Scan] Step 3: Cleanup - checking for deleted files...')
   try {
     const db = getDB()
@@ -464,7 +467,7 @@ async function runScan(
     // 优化：使用 LIKE 查询，只获取当前文件夹下的记录
     // 注意：需要转义 LIKE 通配符 (%, _)
     const likePattern = baseNorm.replace(/%/g, '\\%').replace(/_/g, '\\_') + '%'
-    const rows = db.prepare('SELECT id, storageKey, thumbnailKey, previewKey FROM photos WHERE storageKey LIKE ?').all(likePattern) as any[]
+    const rows = cancelled ? [] : db.prepare('SELECT id, storageKey, thumbnailKey, previewKey FROM photos WHERE storageKey LIKE ?').all(likePattern) as any[]
 
     console.log(`[Scan] Cleanup: Found ${rows.length} records to check`)
 
@@ -523,12 +526,11 @@ async function runScan(
     console.error('[Scan] Sequence groups error:', e)
   }
 
-  // 地点分组（纯 DB）→ 已编码的组立即写回名字 → 后台补请求新组的地理编码（不阻塞扫描）
+  // 地点分组（纯 DB）→ 已编码的组立即写回名字。新组的地名查询由扫描任务结束后登记成后台任务（scanTask.ts）
   try {
     const g = assignPlaceGroups()
     console.log(`[Scan] Place groups: +${g.created} created, ${g.assigned} assigned, ${g.removed} removed`)
     resolvePhotos()
-    schedulePlaceGeocoding()
   } catch (e) {
     console.error('[Scan] Place groups error:', e)
   }
@@ -545,6 +547,7 @@ async function runScan(
     existingPhotos,
     errors,
     cleaned,
+    cancelled,
     fileDetails: {
       added: addedFiles,
       updated: updatedFiles,

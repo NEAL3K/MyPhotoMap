@@ -100,7 +100,7 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 // 令牌每次启动软件随机生成：取一次缓存起来，被拒绝（软件重启过）时重取一次再重试
 let tokenPromise: Promise<string> | null = null
 
-function getToken(force = false): Promise<string> {
+export function getToken(force = false): Promise<string> {
   if (force || !tokenPromise) {
     tokenPromise = fetch('/api/session')
       .then(async (res) => {

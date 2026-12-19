@@ -7,15 +7,20 @@ import { onUnmounted } from 'vue'
  */
 export type AppEvent = { type: 'albums-changed'; albumId?: number } | { type: 'reconnected' }
 
+/** 后台任务的事件：单个任务的最新快照，或重连后需要整体重新读取 */
+export type TaskEvent = { type: 'task'; task: unknown } | { type: 'reconnected' }
+
 type Handler = (e: AppEvent) => void
 
 const handlers = new Set<Handler>()
+// 任务事件单独一路订阅：任务进度很密，不能让只关心相册的页面被它触发刷新
+const taskHandlers = new Set<(e: TaskEvent) => void>()
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
 
 function connect() {
-  if (ws || !handlers.size) return
+  if (ws || !(handlers.size || taskHandlers.size)) return
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   const sock = new WebSocket(`${proto}//${window.location.host}/ws/events`)
   ws = sock
@@ -27,15 +32,20 @@ function connect() {
       return
     }
     if (msg?.type === 'connected') {
-      if (everOpened) for (const h of [...handlers]) h({ type: 'reconnected' })
+      if (everOpened) {
+        for (const h of [...handlers]) h({ type: 'reconnected' })
+        for (const h of [...taskHandlers]) h({ type: 'reconnected' })
+      }
       everOpened = true
     } else if (msg?.type === 'albums-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
+    } else if (msg?.type === 'task') {
+      for (const h of [...taskHandlers]) h(msg as TaskEvent)
     }
   }
   sock.onclose = () => {
     if (ws === sock) ws = null
-    if (handlers.size && retry == null) {
+    if ((handlers.size || taskHandlers.size) && retry == null) {
       retry = window.setTimeout(() => {
         retry = null
         connect()
@@ -51,17 +61,30 @@ export function useAppEvents(handler: Handler): () => void {
   connect()
   const off = () => {
     handlers.delete(handler)
-    if (!handlers.size) {
-      if (retry != null) {
-        clearTimeout(retry)
-        retry = null
-      }
-      const s = ws
-      ws = null
-      everOpened = false
-      s?.close()
-    }
+    closeIfIdle()
   }
   onUnmounted(off)
   return off
+}
+
+function closeIfIdle() {
+  if (handlers.size || taskHandlers.size) return
+  if (retry != null) {
+    clearTimeout(retry)
+    retry = null
+  }
+  const s = ws
+  ws = null
+  everOpened = false
+  s?.close()
+}
+
+/** 订阅后台任务事件（不绑组件生命周期，由调用方决定何时取消）；返回取消函数 */
+export function subscribeTaskEvents(handler: (e: TaskEvent) => void): () => void {
+  taskHandlers.add(handler)
+  connect()
+  return () => {
+    taskHandlers.delete(handler)
+    closeIfIdle()
+  }
 }

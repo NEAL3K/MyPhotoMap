@@ -17,7 +17,9 @@ import { albumBackdropRouter } from './routes/albumBackdrop'
 import { presetsRouter } from './routes/presets'
 import { suggestionsRouter } from './routes/suggestions'
 import { previewsRouter } from './routes/previews'
-import { initWebSocketServer } from './services/websocket'
+import { tasksRouter } from './routes/tasks'
+import { initWebSocketServer, broadcastEvent } from './services/websocket'
+import { onTaskChange } from './services/tasks'
 import { loopbackGuard } from './middleware/auth'
 import { getToken, writeRuntimeFile } from './services/runtime'
 
@@ -45,6 +47,7 @@ app.use('/api/album-backdrop-tuning', albumBackdropRouter)
 app.use('/api/presets', presetsRouter)
 app.use('/api/suggestions', suggestionsRouter)
 app.use('/api/previews', previewsRouter)
+app.use('/api/tasks', tasksRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
 app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -67,12 +70,22 @@ const httpServer = createServer(app)
 
 // 初始化 WebSocket 服务器
 initWebSocketServer(httpServer)
+// 后台任务的状态和进度经全局事件通道推给所有打开的界面
+onTaskChange((task) => {
+  broadcastEvent({ type: 'task', task })
+  // 扫描、查询地名结束后数据有变化：相册（按条件收纳的照片数、地名）也跟着刷新
+  if (task.status === 'done' || task.status === 'cancelled') {
+    const r = (task.result ?? {}) as Record<string, number>
+    const changed = task.kind === 'scan' ? (r.added ?? 0) + (r.updated ?? 0) + (r.cleaned ?? 0) > 0 : task.kind === 'geocode' && (r.done ?? 0) > 0
+    if (changed) broadcastEvent({ type: 'albums-changed' })
+  }
+})
 
 // 启动服务器
 // 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放
 httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`MyPhotoMap server listening on http://localhost:${APP.PORT}`)
-  console.log(`WebSocket server ready on ws://localhost:${APP.PORT}/ws/scan`)
+  console.log(`WebSocket server ready on ws://localhost:${APP.PORT}/ws/events`)
   writeRuntimeFile(APP.PORT)
 })
 

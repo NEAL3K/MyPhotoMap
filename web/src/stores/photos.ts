@@ -177,13 +177,8 @@ export const usePhotosStore = defineStore('photos', {
     items: [] as Photo[],
     loading: false,
     error: '' as string | null,
-    // 每次扫描完成自增，页面监听它刷新数据
-    scanVersion: 0,
   }),
   actions: {
-    markScanned() {
-      this.scanVersion++
-    },
     /**
      * 设置照片的作品集挑选状态，接口成功后同步本地对象
      */
