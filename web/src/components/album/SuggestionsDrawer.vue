@@ -1,5 +1,5 @@
 <template>
-  <div class="sg-root" :data-pull="pullStyle">
+  <div class="sg-root">
     <Transition name="sg-fade">
       <div v-if="open" class="sg-backdrop" aria-hidden="true" @click="close"></div>
     </Transition>
@@ -11,14 +11,7 @@
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
           <div class="sg-titles">
-            <div class="sg-title-row">
-              <h2 id="sg-title">{{ detail ? '收入相册' : '建议' }}</h2>
-              <!-- 临时调试开关（只在开发模式出现）：选「抽走」的手感，选定后会删掉 -->
-              <div v-if="DEV && !detail" class="sg-dev" role="group" aria-label="调试：收入后卡片被抽走的手感">
-                <button type="button" :aria-pressed="pullStyle === 'slide'" @click="pullStyle = 'slide'">A 朝墙滑出</button>
-                <button type="button" :aria-pressed="pullStyle === 'lift'" @click="pullStyle = 'lift'">B 原地抬起</button>
-              </div>
-            </div>
+            <h2 id="sg-title">{{ detail ? '收入相册' : '建议' }}</h2>
             <p v-if="!detail && loaded" class="sg-sub">{{ subtitle }}</p>
             <p v-else-if="detail" class="sg-sub">{{ detail.draft.presetName }} · {{ formatRange(detail.draft.dateFrom, detail.draft.dateTo) }}</p>
           </div>
@@ -481,16 +474,6 @@ const PULL_STAGGER = 70 // 一次收入多条（合并）时的错开间隔
 const leaving = reactive(new Map<string, number>()) // 正在被抽走的建议 -> 第几条
 const exited = reactive(new Set<string>()) // 已经从列表里拿掉、等新数据的建议
 let pulling: Promise<void> | null = null
-
-// 开发模式下的临时开关：A 朝墙滑出 / B 原地抬起淡出。选定后会删掉，只留一种
-const DEV = import.meta.env.DEV
-const PULL_KEY = 'mpm:sg-pull'
-const pullStyle = ref<'slide' | 'lift'>(DEV && localStorage.getItem(PULL_KEY) === 'lift' ? 'lift' : 'slide')
-watch(pullStyle, (v) => {
-  try {
-    localStorage.setItem(PULL_KEY, v)
-  } catch { /* 存储不可用时忽略 */ }
-})
 
 function pullOut(keys: string[]) {
   const low = document.documentElement.dataset.motion === 'low'
@@ -1135,33 +1118,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 另一种手感（待主人选定后只留一种）：原地抬起、放大一点后淡出。
-   抬起和放大加起来不超过卡片之间的 10px 间隙，不会压到相邻的卡片 */
-.sg-root[data-pull='lift'] .sg-card.leaving {
-  animation-name: sg-pull-lift;
-}
-
-@keyframes sg-pull-lift {
-  0% {
-    transform: none;
-    box-shadow: 0 0 0 transparent;
-    opacity: 1;
-    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  18% {
-    transform: translateY(-6px) scale(1.02);
-    box-shadow: 0 14px 30px var(--sg-pull-shadow);
-    opacity: 1;
-    animation-timing-function: ease-in;
-  }
-  50%,
-  100% {
-    transform: translateY(-6px) scale(1.03);
-    box-shadow: 0 18px 36px var(--sg-pull-shadow);
-    opacity: 0;
-  }
-}
-
 html[data-motion='low'] .sg-card.leaving {
   animation: sg-pull-fade 160ms linear forwards;
 }
@@ -1170,46 +1126,6 @@ html[data-motion='low'] .sg-card.leaving {
   to {
     opacity: 0;
   }
-}
-
-/* 临时调试开关（只在开发模式出现）：贴在标题旁的两个小按钮，不抢眼；选定后整块删掉 */
-.sg-title-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.sg-dev {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.sg-dev button {
-  min-height: 32px;
-  padding: 0 10px;
-  font-family: inherit;
-  font-size: 12px;
-  color: var(--p-muted);
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: color 0.15s, background-color 0.15s;
-}
-
-.sg-dev button:hover {
-  color: var(--p-text);
-}
-
-.sg-dev button[aria-pressed='true'] {
-  color: var(--p-text);
-  background: color-mix(in srgb, var(--p-line) 70%, transparent);
-}
-
-.sg-dev button:focus-visible {
-  outline: 2px solid var(--sg-accent);
-  outline-offset: 1px;
 }
 
 .sg-card.picked {
