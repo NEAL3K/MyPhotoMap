@@ -4,7 +4,7 @@
  */
 import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
-import { libraryName } from '../utils/libraryName'
+import { toDisplayPath } from '../utils/libraryName'
 
 export type TaskKind = 'scan' | 'geocode' | 'preview'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -267,16 +267,40 @@ export function useTasks() {
 
 export const kindName = (k: TaskKind) => (k === 'scan' ? '扫描' : k === 'geocode' ? '查询地名' : '生成预览')
 
-/** 任务对象的显示名：图库文件夹名；没有对象时为空 */
-export function targetName(t: TaskInfo): string {
-  return t.target ? libraryName(t.target) : ''
+/** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
+export function shortenPath(display: string, max = 26): string {
+  if (display.length <= max) return display
+  const sep = display.includes('\\') ? '\\' : '/'
+  const parts = display.split(sep).filter((s, i) => s !== '' || i === 0)
+  if (parts.length <= 2) return display
+  const head = parts[0]
+  const tail: string[] = []
+  let len = head.length + sep.length + 1 + sep.length
+  for (let i = parts.length - 1; i > 0; i--) {
+    if (tail.length && len + parts[i].length + sep.length > max) break
+    tail.unshift(parts[i])
+    len += parts[i].length + sep.length
+  }
+  return `${head}${sep}…${sep}${tail.join(sep)}`
 }
 
-/** 一行标题：「扫描 Photos」 */
+/** 任务对象的完整路径（按系统习惯显示）；没有对象时为空 */
+export function targetPath(t: TaskInfo): string {
+  return t.target ? toDisplayPath(t.target) : ''
+}
+
+/** 完整标题：「扫描 F:\Photos」，用于悬浮提示和读屏 */
 export function taskTitle(t: TaskInfo): string {
-  const name = targetName(t)
+  const p = targetPath(t)
   const kind = kindName(t.kind) + (t.status === 'failed' ? '失败' : '')
-  return name ? `${kind} ${name}` : kind
+  return p ? `${kind} ${p}` : kind
+}
+
+/** 菜单里的一行标题：路径太长时中间省略 */
+export function taskTitleShort(t: TaskInfo): string {
+  const p = targetPath(t)
+  const kind = kindName(t.kind) + (t.status === 'failed' ? '失败' : '')
+  return p ? `${kind} ${shortenPath(p)}` : kind
 }
 
 export function percentOf(t: TaskInfo): number | null {

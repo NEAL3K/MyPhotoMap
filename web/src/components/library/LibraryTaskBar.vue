@@ -13,7 +13,7 @@
       </button>
     </div>
     <div class="ltb-bar" role="progressbar" :aria-valuenow="task.processed" :aria-valuemax="task.total || undefined">
-      <div class="ltb-fill" :class="{ wait: pct === null }" :style="pct !== null ? { width: pct + '%' } : undefined"></div>
+      <div v-if="!queued" class="ltb-fill" :class="{ wait: pct === null }" :style="pct !== null ? { width: pct + '%' } : undefined"></div>
     </div>
   </div>
 </template>

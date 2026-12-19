@@ -17,12 +17,12 @@
       </button>
 
       <!-- 进度环：有任务时绕在齿轮外面；多个任务显示整体进度；不定进度时转圈（低动效下不转） -->
-      <svg v-if="ringState !== 'none'" class="ring" :class="[`ring-${ringState}`]" viewBox="0 0 46 46" aria-hidden="true">
-        <circle class="ring-track" cx="23" cy="23" r="21" />
-        <circle v-if="ringState === 'progress'" class="ring-arc" cx="23" cy="23" r="21" :stroke-dasharray="ringDash" />
-        <circle v-else-if="ringState === 'wait'" class="ring-arc ring-wait" cx="23" cy="23" r="21"
+      <svg v-if="ringState !== 'none'" class="gr" :class="[`gr-${ringState}`]" viewBox="0 0 46 46" aria-hidden="true">
+        <circle class="gr-track" cx="23" cy="23" r="21" />
+        <circle v-if="ringState === 'progress'" class="gr-arc" cx="23" cy="23" r="21" :stroke-dasharray="ringDash" />
+        <circle v-else-if="ringState === 'wait'" class="gr-arc gr-wait" cx="23" cy="23" r="21"
           :stroke-dasharray="`${RING_C * 0.25} ${RING_C}`" />
-        <circle v-else class="ring-arc ring-ok" cx="23" cy="23" r="21" />
+        <circle v-else class="gr-arc gr-ok" cx="23" cy="23" r="21" />
       </svg>
       <span v-if="failedUnseen.length && ringState !== 'check'" class="fail-dot" aria-hidden="true"></span>
     </div>
@@ -39,10 +39,10 @@
           <div v-for="t in menuTasks" :key="t.id" class="task-row" :class="{ failed: t.status === 'failed' }"
             role="menuitem" tabindex="0" @click="openTask(t)" @keydown.enter.prevent="openTask(t)">
             <div class="task-text">
-              <span class="task-title" v-tooltip.overflow="taskTitle(t)">{{ taskTitle(t) }}</span>
+              <span class="task-title" v-tooltip.overflow="taskTitle(t)">{{ taskTitleShort(t) }}</span>
               <span class="task-sub">{{ t.status === 'failed' ? (t.error || '任务失败') : progressText(t, etaSec[t.id]) }}</span>
               <span v-if="t.status !== 'failed'" class="task-bar" aria-hidden="true">
-                <span class="task-bar-fill" :class="{ wait: percentOf(t) === null }"
+                <span v-if="t.status === 'running'" class="task-bar-fill" :class="{ wait: percentOf(t) === null }"
                   :style="percentOf(t) !== null ? { width: percentOf(t) + '%' } : undefined"></span>
               </span>
             </div>
@@ -75,7 +75,7 @@ import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
 import {
-  askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, useTasks,
+  askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
 } from '../composables/tasks'
 
@@ -296,13 +296,23 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   -webkit-backdrop-filter: none;
   background: var(--ui-bg);
 }
+/* 焦点样式：只在键盘聚焦时出现 2px 描边，画在进度环外面一圈；鼠标点击不出现 */
+.gear:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.gear:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 5px;
+}
+
 /* 有任务时齿轮不再淡出，进度环才看得清 */
 .gear.busy {
   opacity: 0.92;
 }
 
 /* 进度环：绕在齿轮外面，从 12 点方向开始 */
-.ring {
+.gr {
   position: absolute;
   left: -4px;
   top: -4px;
@@ -313,32 +323,32 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   transform: rotate(-90deg);
 }
 
-.ring circle {
+.gr circle {
   fill: none;
   stroke-width: 2.5;
 }
 
-.ring-track {
+.gr-track {
   stroke: var(--ui-text-dimmed);
   opacity: 0.4;
 }
 
-.ring-arc {
+.gr-arc {
   stroke: var(--ui-text-highlighted);
   stroke-linecap: round;
   transition: stroke-dasharray 0.4s ease;
 }
 
-.ring-arc.ring-ok {
+.gr-arc.gr-ok {
   stroke: #4a9a78;
 }
 
-:global(html.dark .settings .ring-arc.ring-ok) {
+:global(html.dark .settings .gr-arc.gr-ok) {
   stroke: #5bb38e;
 }
 
 /* 排队或总数未知：一段弧线绕圈 */
-.ring-arc.ring-wait {
+.gr-arc.gr-wait {
   transform-box: fill-box;
   transform-origin: center;
   animation: ring-spin 1.1s linear infinite;
@@ -351,8 +361,8 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
 }
 
 /* 低动效：进度环不旋转，只显示进度；不定进度时是一段静止的弧线 */
-:global(html[data-motion='low'] .settings .ring-arc),
-:global(html[data-motion='low'] .settings .ring-arc.ring-wait) {
+:global(html[data-motion='low'] .settings .gr-arc),
+:global(html[data-motion='low'] .settings .gr-arc.gr-wait) {
   transition: none;
   animation: none;
 }
