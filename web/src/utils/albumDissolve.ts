@@ -130,19 +130,29 @@ export function dissolveStack(stack: HTMLElement, duration = 1000): DissolveHand
     for (let i = 0; i < cols; i++) {
       const x = i * cell + cell / 2
       const y = j * cell + cell / 2
-      const dx = Math.min(snap.width - 1, Math.floor(x * s))
-      const dy = Math.min(snap.height - 1, Math.floor(y * s))
-      const o = (dy * snap.width + dx) * 4
-      const a = data.data[o + 3]
-      if (a < 8) continue
+      // 方格里取 3×3 个点，挑不透明度最高的那个定颜色：只看中心点的话，相纸的细边、投影的淡边会落在“空”方格里
+      let best = -1
+      let o = 0
+      for (let sj = 0; sj < 3; sj++) {
+        for (let si = 0; si < 3; si++) {
+          const sx = Math.min(snap.width - 1, Math.floor((i * cell + ((si + 0.5) / 3) * cell) * s))
+          const sy = Math.min(snap.height - 1, Math.floor((j * cell + ((sj + 0.5) / 3) * cell) * s))
+          const k = (sy * snap.width + sx) * 4
+          if (data.data[k + 3] > best) {
+            best = data.data[k + 3]
+            o = k
+          }
+        }
+      }
       // 波：从左下扫向右上，再叠上随机，让边缘是毛的
       const wave = Math.min(1, Math.max(0, (x / W) * 0.65 + ((H - y) / H) * 0.35))
       const w = wave * 0.72 + Math.random() * 0.28
       const T = duration
       const start = w * T * 0.5
+      // 每个方格（包括只有淡淡投影、甚至看上去全空的）到点都要从底图上擦掉，否则卡片的轮廓会以很淡的样子留到画布移除
       cellsAll.push(i, j)
       cellStart.push(start)
-      if (a < 70) continue // 太淡的（投影的边）只是擦掉，不飞
+      if (best < 70) continue // 太淡的（投影的边）只是擦掉，不飞
       px.push(x); py.push(y)
       col.push(`rgb(${data.data[o]},${data.data[o + 1]},${data.data[o + 2]})`)
       tsArr.push(start)
@@ -193,6 +203,11 @@ export function dissolveStack(stack: HTMLElement, duration = 1000): DissolveHand
       const k = cellOrder[nextCell++]
       remCtx.clearRect(Math.floor(cellsAll[k * 2] * cell * s) - 1, Math.floor(cellsAll[k * 2 + 1] * cell * s) - 1, Math.ceil(cell * s) + 2, Math.ceil(cell * s) + 2)
     }
+    // 方格都擦完了就整张清空，边缘取整留下的零星像素也不会残留
+    if (nextCell >= cellOrder.length && !clearedAll) {
+      clearedAll = true
+      remCtx.clearRect(0, 0, rem.width, rem.height)
+    }
     while (nextP < N && tsArr[order[nextP]] <= t) active.push(order[nextP++])
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, cv.width, cv.height)
@@ -218,6 +233,7 @@ export function dissolveStack(stack: HTMLElement, duration = 1000): DissolveHand
   }
 
   let nextCell = 0
+  let clearedAll = false
   let nextP = 0
   const active: number[] = []
 
