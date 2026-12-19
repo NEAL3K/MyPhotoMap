@@ -1,5 +1,6 @@
 /** 相册接口的读取与修改封装，以及相册墙用到的文字格式化。修改类接口需要令牌（见下方 mutate） */
 import type { PhotoFilter } from './suggestionsApi'
+import { markAlbumCreated } from './pendingAlbumCreate'
 
 export type AlbumSummary = {
   id: number
@@ -131,7 +132,13 @@ async function mutate<T>(method: string, url: string, body: unknown): Promise<T>
 }
 
 /** 新建相册（只有名称，没有筛选条件：只含手动加入的照片） */
-export const createAlbum = (name: string) => mutate<AlbumSummary>('POST', '/api/albums', { name })
+export const createAlbum = (name: string) => mutate<AlbumSummary>('POST', '/api/albums', { name }).then(created)
+
+/** 新建成功：登记给相册墙，让它播新建动画（见 pendingAlbumCreate） */
+export function created<T extends { id: number }>(album: T): T {
+  markAlbumCreated(album.id)
+  return album
+}
 
 /** 修改相册：只改带上的字段；description、filter 传 null 表示清除 */
 export const updateAlbum = (id: number, patch: { name?: string; description?: string | null; filter?: PhotoFilter | null }) =>
@@ -177,7 +184,7 @@ export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy
     ids,
     action,
     to: target.kind === 'new' ? { name: target.name, description: target.description ?? null } : target.album.id,
-  })
+  }).then((r) => (r.created ? { ...r, album: created(r.album) } : r))
 
 /** 相册墙的排序：最后一天新的在前，其次开始日新的在前；没有日期的最后 */
 export function newestFirst(a: AlbumSummary, b: AlbumSummary): number {
