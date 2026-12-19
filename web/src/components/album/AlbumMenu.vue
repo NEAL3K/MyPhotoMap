@@ -147,7 +147,7 @@ onBeforeUnmount(() => {
   animation: am-in 0.16s ease-out both;
 }
 
-:global(html.dark) .am {
+html.dark .am {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
 }
 
@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
   color: #b4472c;
 }
 
-:global(html.dark) .am-item.danger {
+html.dark .am-item.danger {
   color: #e48a6c;
 }
 

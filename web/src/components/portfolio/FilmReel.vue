@@ -123,7 +123,7 @@ watch(() => props.index, () => {
 }
 
 /* 日间：淡黑——炭灰片基，暖纸色齿孔 */
-:global(html:not(.dark)) .reel {
+html:not(.dark) .reel {
   --film-base: rgba(34, 32, 28, 0.88);
   --film-frame: rgba(255, 255, 255, 0.06);
   --hole-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='6'%3E%3Crect x='0' y='0' width='9' height='6' rx='1.5' fill='%23f3f0ea' fill-opacity='.7'/%3E%3C/svg%3E");

@@ -128,7 +128,7 @@ function onMenuKey(e: KeyboardEvent) {
   animation: menu-in 0.16s ease-out both;
 }
 
-:global(html.dark) .menu {
+html.dark .menu {
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
 }
 

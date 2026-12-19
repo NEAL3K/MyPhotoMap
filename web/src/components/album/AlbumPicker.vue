@@ -274,7 +274,7 @@ onUnmounted(() => {
   text-align: left;
 }
 
-:global(.dark) .v-gallery {
+html.dark .v-gallery {
   --ap-on-accent: #05070f;
 }
 

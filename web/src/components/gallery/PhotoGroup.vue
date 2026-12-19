@@ -461,7 +461,7 @@ function formatDate(d?: string) {
     color: #fff;
 }
 
-:global(.dark) .day-mark.all {
+html.dark .day-mark.all {
     color: #05070f;
 }
 
@@ -748,7 +748,7 @@ function formatDate(d?: string) {
     color: #fff;
 }
 
-:global(.dark) .select-mark.on {
+html.dark .select-mark.on {
     color: #05070f;
 }
 
