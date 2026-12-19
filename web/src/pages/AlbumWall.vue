@@ -18,7 +18,7 @@
 
       <template v-else>
         <!-- 还没有相册 -->
-        <div v-if="!albums.length" class="intro">
+        <div v-if="!shown.length" class="intro">
           <p class="intro-title">还没有相册</p>
           <p class="intro-text">在画廊里点「选择」挑好照片，再用「加入相册…」里的「新建相册」创建。<br />想按日期、地点等条件自动收进照片，暂时用命令行创建，例如：</p>
           <code class="intro-code">photomap album create --name 名称 --from 2025-08-18 --to 2025-09-05</code>
@@ -89,10 +89,15 @@
  * 删除相册：确认删除后，那张卡片的相纸像素化成粒子，缓缓飘散淡出，后面的相册再依次滑过去补位（见 playDelete）。
  * 在相册内页里删除时先回到相册墙，由相册墙播这段动画。低动效下卡片直接淡出、后面的相册直接到位。
  *
+ * 新建相册：新相册先不进版面，等时机到了（见 kick）：新位置之后的相册先用 FLIP 滑开让出格子，
+ * 再由相纸一张张从上方落下叠成一叠，图片、标题依次出现，最后一次很轻的暖光（见 playNew）。
+ * 在别处新建的（相册选择器、建议收入、合并、拆分到新相册）由创建接口登记（pendingAlbumCreate），回到相册墙时先滚到新相册再播；
+ * 建议面板开着时先等它关掉；一次新建多本按墙上顺序依次落下。低动效下只淡入。
+ *
  * 入场：每次进入相册墙（含刷新、从别的页面或相册内页回来）都播一次：首屏可见的卡片错峰“轻落”成完整版，
  * 首屏以下的卡片滚入视口时各播一次简短版。页面停留期间数据刷新不会重播。低动效下完全跳过。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumActions from '../components/album/AlbumActions.vue'
@@ -101,14 +106,21 @@ import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
 import { usePhotosStore } from '../stores/photos'
 import { dissolveStack, type DissolveHandle } from '../utils/albumDissolve'
-import { playFlip, snapshotRects } from '../utils/flipMove'
+import { playFlip, scrollerOf, snapshotRects } from '../utils/flipMove'
 import { takePendingDelete } from '../utils/pendingAlbumDelete'
+import { markAlbumCreated, takeCreated, watchCreated } from '../utils/pendingAlbumCreate'
 import { fetchAlbums, fetchLoose, formatCounts, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
 const router = useRouter()
 
 const albums = ref<AlbumSummary[]>([])
+// 新建动画：held 是已读到、但先拦在版面外的新相册；queue 是等着播的；known 是已经见过的全部 id
+const held = ref<Set<number>>(new Set())
+let queue: number[] = []
+let known = new Set<number>()
+let gateOpen = false // 整页入场播完之前不播新建
+let playing = false
 const loose = ref<LooseSummary | null>(null)
 const loaded = ref(false)
 const error = ref('')
@@ -120,10 +132,19 @@ async function load() {
     const [a, l] = await Promise.all([fetchAlbums(), fetchLoose()])
     if (mine !== seq) return // 有更新的一次读取在进行，丢弃这次的结果
     // 销毁动画还没播完的相册服务端已经没有了：先留在列表里，播完再拿掉
-    albums.value = dying && !a.some((x) => x.id === dying!.id) ? [...a, dying] : a
+    const merged = dying && !a.some((x) => x.id === dying!.id) ? [...a, dying] : a
+    const firstShow = !loaded.value
+    // 新相册：首次读取只认创建时登记过的（之前建的不算新），之后凡是没见过的都算。先拦在版面外，等 kick 安排播放
+    const marked = takeCreated()
+    const fresh = merged.filter((x) => (firstShow ? marked.includes(x.id) : !known.has(x.id))).map((x) => x.id)
+    known = new Set(merged.map((x) => x.id))
+    const holding = new Set([...held.value, ...fresh].filter((id) => known.has(id)))
+    for (const id of fresh) queue.push(id)
+    queue = queue.filter((id) => known.has(id))
+    held.value = holding
+    albums.value = merged
     loose.value = l
     error.value = ''
-    const firstShow = !loaded.value
     if (firstShow) planEntrance() // 要在卡片渲染之前登记，首帧就藏好，不会先闪一下再入场
     loaded.value = true
     if (firstShow && observer) {
@@ -133,6 +154,15 @@ async function load() {
     if (firstShow && dying && !fxStarted) {
       await nextTick()
       scheduleFx(dying) // 从相册内页删除回来的：等入场播完再播这只相册的销毁
+    }
+    if (firstShow) {
+      // 等整页入场播完（首屏卡片最晚约 0.85 秒落位）再播新建
+      later(() => {
+        gateOpen = true
+        kick()
+      }, isLow() ? 0 : 900)
+    } else {
+      kick()
     }
   } catch (e: any) {
     if (mine !== seq) return
@@ -153,6 +183,8 @@ const later = (fn: () => void, ms: number) => {
   fxTimers.add(id)
 }
 
+const offCreated = watchCreated(() => load()) // 相册墙在场时创建了相册：马上重新读取，不等服务端的变更通知
+
 onMounted(() => {
   load()
   if (store.items.length === 0 && !store.loading) store.fetchAll()
@@ -163,7 +195,7 @@ useAppEvents(() => load())
 
 // ---- 入场 ----
 // 每张卡片的入场状态：wait 先藏着，full 首屏完整版，short 滚入视口的简短版。没登记的卡片（之后新增的）直接静止呈现
-type Enter = 'wait' | 'full' | 'short'
+type Enter = 'wait' | 'full' | 'short' | 'born'
 const wallEl = ref<HTMLElement | null>(null)
 const entering = reactive<Record<string, { state: Enter; delay: number }>>({})
 let observer: IntersectionObserver | null = null
@@ -208,6 +240,8 @@ function onIntersect(entries: IntersectionObserverEntry[]) {
 }
 
 onBeforeUnmount(() => {
+  offCreated()
+  if (queue.length) markAlbumCreated(...queue) // 还没来得及播的留给下次回到相册墙
   observer?.disconnect()
   fxTimers.forEach((id) => clearTimeout(id))
   fx?.cancel()
@@ -223,8 +257,10 @@ const thumbs = (ids: string[]) => ids.map((id) => thumbById.value.get(id) ?? nul
 
 // 排序用 newestFirst：最后一天新的在前；不使用相册自己的手动排序位置
 
-const withPhotos = computed(() => albums.value.filter((a) => a.photoCount > 0))
-const emptyAlbums = computed(() => albums.value.filter((a) => a.photoCount === 0).sort((a, b) => b.id - a.id))
+// 还拦在版面外等着播新建动画的相册不参与排版
+const shown = computed(() => (held.value.size ? albums.value.filter((a) => !held.value.has(a.id)) : albums.value))
+const withPhotos = computed(() => shown.value.filter((a) => a.photoCount > 0))
+const emptyAlbums = computed(() => shown.value.filter((a) => a.photoCount === 0).sort((a, b) => b.id - a.id))
 
 const yearGroups = computed(() => {
   const by = new Map<string, AlbumSummary[]>()
@@ -324,6 +360,70 @@ async function playDelete(album: AlbumSummary) {
   playFlip(root, before, { duration: 520, stagger: 18, maxStagger: 160 })
   await handle.done
   if (fx === handle) fx = null
+  kick() // 销毁播完了，之前排着队的新建可以播了
+}
+
+// ---- 新建相册的让位与落下 ----
+const NEW_LEAD = 320 // 让位滑动开始多久后相纸开始落（滑动用的是减速曲线，这时格子已经基本空出来）
+const NEW_STAGGER = 220 // 一次新建多本时，每本落下的间隔
+const NEW_MAX_STAGGER = 880
+
+// 现在能不能播：整页入场播完、没有销毁动画、没有别的新建在播、建议面板已关
+function kick() {
+  if (!gateOpen || playing || dying || fx || sugOpen.value || !queue.length || !loaded.value || !wallEl.value) return
+  playNew()
+}
+
+const sleep = (ms: number) => new Promise<void>((res) => later(res, ms))
+
+async function playNew() {
+  playing = true
+  try {
+    const ids = queue.filter((id) => albums.value.some((a) => a.id === id))
+    queue = []
+    const root = wallEl.value
+    if (!root || !ids.length) {
+      held.value = new Set()
+      return
+    }
+    const low = isLow()
+    // 记下旧位置（此时新相册还没进版面），再放它们进来；它们先藏着，占好格子
+    const before = snapshotRects(root)
+    const scroller = scrollerOf(root) // 相册墙是外壳在滚动，不是 window
+    const y0 = scroller.scrollTop
+    for (const id of ids) entering[`a${id}`] = { state: low ? 'born' : 'wait', delay: 0 }
+    held.value = new Set([...held.value].filter((id) => !ids.includes(id)))
+    await nextTick()
+
+    const cards = ids
+      .map((id) => ({ id, el: cardEl(id) }))
+      .filter((c): c is { id: number; el: HTMLElement } => !!c.el)
+      .sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    if (!cards.length) return
+
+    // 排在最前的新相册不在视口里就先滚过去；滚动让所有元素的旧位置一起平移，要同步修正，免得 FLIP 起点算错
+    const r = cards[0].el.getBoundingClientRect()
+    if (r.top < 100 || r.bottom > window.innerHeight - 20) cards[0].el.scrollIntoView({ block: 'center', behavior: 'instant' })
+    const dy = scroller.scrollTop - y0
+    if (dy) for (const v of before.values()) v.y -= dy
+
+    // 滚完仍在视口外的新相册不播，悄悄在位
+    const inView = (el: HTMLElement) => {
+      const b = el.getBoundingClientRect()
+      return b.bottom > 0 && b.top < window.innerHeight
+    }
+    const play = cards.filter((c) => inView(c.el))
+    for (const c of cards) if (!play.includes(c)) delete entering[`a${c.id}`]
+    if (low) return // 低动效：已经在位，只淡入（卡片自己的 fade）
+
+    const flip = playFlip(root, before, { duration: 520, stagger: 18, maxStagger: 160 })
+    await sleep(NEW_LEAD)
+    play.forEach((c, i) => (entering[`a${c.id}`] = { state: 'born', delay: Math.min(i * NEW_STAGGER, NEW_MAX_STAGGER) }))
+    await flip
+  } finally {
+    playing = false
+    kick()
+  }
 }
 
 // 拆分要在相册内页里选照片：进入这本相册，并直接切到选择状态
@@ -333,6 +433,10 @@ function onSplit(album: AlbumSummary) {
 
 // 「建议」面板与入口上的条数
 const sugOpen = ref(false)
+// 建议面板关掉（等它的退场动画走完）才回到相册墙播放
+watch(sugOpen, (open) => {
+  if (!open) later(kick, 380)
+})
 const sug = ref({ count: 0, hasNew: false, loaded: false })
 const suggestTip = computed(() => {
   if (!sug.value.loaded) return '自动找到的经历'
@@ -341,7 +445,7 @@ const suggestTip = computed(() => {
 })
 
 const summary = computed(() => {
-  const parts = [albums.value.length ? `${albums.value.length} 本相册` : '还没有相册']
+  const parts = [shown.value.length ? `${shown.value.length} 本相册` : '还没有相册']
   if (loose.value && loose.value.photoCount > 0) parts.push(`散页 ${loose.value.photoCount} 张`)
   return parts.join(' · ')
 })
@@ -570,6 +674,12 @@ html[data-motion='low'] .suggest {
   animation-delay: calc(var(--enter-delay, 0ms) + 80ms);
 }
 
+/* 新建相册：标题和日期最后出现，等最上面一张相纸落稳之后（封面 320ms 起落、680ms 落地，见 AlbumStack） */
+.card.enter-born .txt {
+  animation: txt-in 380ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: calc(var(--enter-delay, 0ms) + 1000ms);
+}
+
 @keyframes txt-in {
   from {
     opacity: 0;
@@ -580,6 +690,17 @@ html[data-motion='low'] .suggest {
 html[data-motion='low'] .card .txt {
   animation: none;
   opacity: 1;
+}
+
+/* 低动效：新建的相册不让位也不落下，整张卡片只淡入 */
+html[data-motion='low'] .card.enter-born {
+  animation: born-fade 240ms linear backwards;
+}
+
+@keyframes born-fade {
+  from {
+    opacity: 0;
+  }
 }
 
 .name {

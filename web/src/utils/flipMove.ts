@@ -23,6 +23,15 @@ export function snapshotRects(root: HTMLElement): FxRects {
   return m
 }
 
+/** 管着 el 滚动的容器：最近的纵向可滚祖先（不管现在内容够不够长，新内容进来后可能才变得可滚），没有就是整个文档 */
+export function scrollerOf(el: HTMLElement): HTMLElement {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY
+    if (o === 'auto' || o === 'scroll') return p
+  }
+  return (document.scrollingElement as HTMLElement) ?? document.documentElement
+}
+
 export interface FlipOptions {
   duration?: number
   /** 卡片之间依次错开的间隔和上限（毫秒） */

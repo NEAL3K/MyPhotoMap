@@ -4,7 +4,7 @@
  * 另外提供 useSuggestionEvents：预设、建议、相册变化时通知界面刷新。
  */
 import { onUnmounted } from 'vue'
-import type { AlbumSummary } from './albumsApi'
+import { created, type AlbumSummary } from './albumsApi'
 
 // ---------- 类型 ----------
 
@@ -221,7 +221,7 @@ export const querySuggestions = (body: DraftScope & { includeDismissed?: boolean
   postRead<SuggestionsResult>('/api/suggestions/query', body, signal)
 
 export const confirmSuggestion = (body: DraftScope & { draftId: string; name?: string; description?: string }) =>
-  mutate<{ draft: Draft; album: AlbumSummary }>('POST', '/api/suggestions/confirm', body)
+  mutate<{ draft: Draft; album: AlbumSummary }>('POST', '/api/suggestions/confirm', body).then((r) => ({ ...r, album: created(r.album) }))
 
 export type MergePreviewResult = {
   dryRun: true
@@ -244,7 +244,10 @@ export function mergeSuggestions(
   body: DraftScope & { draftIds: string[]; name: string; description?: string; dryRun?: boolean },
   signal?: AbortSignal,
 ) {
-  return mutate<MergePreviewResult | MergeCommitResult>('POST', '/api/suggestions/merge', body, signal)
+  return mutate<MergePreviewResult | MergeCommitResult>('POST', '/api/suggestions/merge', body, signal).then((r) => {
+    if (!('dryRun' in r)) created(r.album) // 预览不会建相册，正式合并才登记
+    return r
+  })
 }
 
 export const dismissSuggestion = (body: DraftScope & { draftId: string }) =>
@@ -277,7 +280,7 @@ export async function fetchCityStats(filter: PhotoFilter, signal?: AbortSignal):
 
 /** 用自定义的筛选条件新建正式相册（单条草稿改过收纳范围时用；不改动预设） */
 export const createAlbumWithFilter = (body: { name: string; description?: string | null; filter: PhotoFilter }) =>
-  mutate<AlbumSummary>('POST', '/api/albums', body)
+  mutate<AlbumSummary>('POST', '/api/albums', body).then(created)
 
 // ---------- 参数工具 ----------
 
