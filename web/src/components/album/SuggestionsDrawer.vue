@@ -801,6 +801,8 @@ onBeforeUnmount(() => {
 .sg-body {
   flex: 1;
   overflow-y: auto;
+  /* 滚动条槽常驻：收入一条后内容变短、滚动条消失时，列表宽度不变，剩下的卡片不会突然变宽（同相册墙） */
+  scrollbar-gutter: stable;
   padding: 18px 28px 28px;
   overscroll-behavior: contain;
 }
