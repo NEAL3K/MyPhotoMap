@@ -1,18 +1,32 @@
 <template>
-  <div ref="rootEl" class="album-canvas" aria-label="相册概览画布" @pointerdown="onDown" @pointermove="onMove"
+  <div ref="rootEl" class="album-canvas" :class="{ selecting, 'has-picks': selecting && !!selected.size }" aria-label="相册概览画布" @pointerdown="onDown" @pointermove="onMove"
     @pointerup="onUp" @pointercancel="onUp">
     <!-- 世界层：相机只改它的 transform，缩略图列表不依赖相机，平移缩放时不会重渲染 -->
     <div ref="worldEl" class="world" :class="{ morph }">
       <!-- 团：只留标签，位置写在容器上（可平移），缩放写在 .label 上，两者互不干扰 -->
       <div v-for="c in layout.shown" :key="c.rkey" class="cluster" :data-fresh="c.fresh ? '' : null"
         :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
-        <div class="label" :data-w="c.fw + LABEL_SPILL" :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }">
-          <div class="l1" v-tooltip.overflow="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></div>
+        <!-- 拆分选择状态：整个标题区（两行字加方框）都是「选这一团」的点击区，未选 / 半选时全选，全选时取消 -->
+        <div class="label" :class="{ pickable: selecting }" :data-group="selecting ? c.key : null" :data-w="c.fw + LABEL_SPILL"
+          :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }">
+          <div class="l1">
+            <!-- 标题前的方框：全选是对勾，部分选中是一横。鼠标点击走画布的指针处理（画布捕获了指针），键盘空格、回车走 click -->
+            <button v-if="selecting" type="button" role="checkbox" class="gbox" :class="groupState(c.cluster)"
+              :aria-checked="groupState(c.cluster) === 'some' ? 'mixed' : groupState(c.cluster) === 'all'"
+              :aria-label="`选择${c.cluster.title}的 ${c.n} 张照片`" @click="onGroupClick($event, c.key)">
+              <!-- 固定 viewBox 18×18 与方框外沿重合，勾和横线的外框中心都落在 (9, 9) -->
+              <svg v-if="groupState(c.cluster) !== 'none'" class="gmark" viewBox="0 0 18 18" aria-hidden="true">
+                <path v-if="groupState(c.cluster) === 'all'" d="M4.6 9.1L7.7 12L13.4 5.6" />
+                <path v-else d="M4.6 9H13.4" />
+              </svg>
+            </button>
+            <span class="l1-text" v-tooltip.overflow="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></span>
+          </div>
           <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</div>
         </div>
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
-      <div v-for="c in cells" :key="c.id" class="cell" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
+      <div v-for="c in cells" :key="c.id" class="cell" :class="{ picked: selecting && selected.has(c.id) }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
         :style="{
           transform: `translate(${c.x}px, ${c.y}px)`,
           opacity: c.gone ? 0 : undefined,
@@ -38,7 +52,7 @@
       <button type="button" class="zbtn fit" @click="fit(true)">适应</button>
     </div>
 
-    <div class="hint">拖动平移 · 滚轮缩放 · 点照片查看大图</div>
+    <div class="hint">{{ selecting ? '点照片勾选 · Shift 点另一张连选 · 点分组标题选整团 · 拖动平移 · 滚轮缩放' : '拖动平移 · 滚轮缩放 · 点照片查看大图' }}</div>
   </div>
 </template>
 
@@ -52,9 +66,29 @@ import type { Photo } from '../../stores/photos'
 import type { AlbumCluster } from './types'
 
 // mode：当前排布方式。换排布时团的标签直接换掉；同一种排布下改筛选，团的标签平移到新位置
-const props = withDefaults(defineProps<{ clusters: AlbumCluster[]; onlyEdited: boolean; mode?: string }>(), { mode: '' })
+// selecting：拆分的选择状态，点照片不再看大图而是勾选 / 取消勾选；selected 是已勾选的照片 id
+const props = withDefaults(defineProps<{
+  clusters: AlbumCluster[]
+  onlyEdited: boolean
+  mode?: string
+  selecting?: boolean
+  selected?: ReadonlySet<string>
+}>(), { mode: '', selecting: false, selected: () => new Set<string>() })
 // open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）
-const emit = defineEmits<{ (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void }>()
+// pick：选择状态下点了某张照片（range：按着 Shift，连选到上一次点的那张）；pick-group：点了某一团的标题区（含方框）
+const emit = defineEmits<{
+  (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void
+  (e: 'pick', photoId: string, range: boolean): void
+  (e: 'pick-group', clusterKey: string): void
+}>()
+
+function groupState(c: AlbumCluster): 'all' | 'some' | 'none' {
+  const n = c.photos.reduce((k, p) => k + (props.selected.has(p.id) ? 1 : 0), 0)
+  return n === 0 ? 'none' : n === c.photos.length ? 'all' : 'some'
+}
+function onGroupClick(e: MouseEvent, key: string) {
+  if (e.detail === 0) emit('pick-group', key) // 键盘触发；鼠标点击在 onUp 里处理
+}
 
 // ---- 版式常量（世界坐标，单位 px） ----
 const CELL = 66
@@ -479,11 +513,13 @@ let lastX = 0
 let lastY = 0
 let moved = false
 let downPid: string | null = null
+let downGroup: string | null = null
 
 function onDown(e: PointerEvent) {
   if (e.button !== 0 || pointerId !== null) return
   const t = e.target as HTMLElement | null
   downPid = t?.closest?.('[data-pid]')?.getAttribute('data-pid') ?? null
+  downGroup = t?.closest?.('[data-group]')?.getAttribute('data-group') ?? null
   pointerId = e.pointerId
   startX = lastX = e.clientX
   startY = lastY = e.clientY
@@ -521,12 +557,20 @@ function onUp(e: PointerEvent) {
   } catch {
     /* 已释放 */
   }
-  if (!moved && downPid && e.type === 'pointerup') openPhoto(downPid)
+  if (!moved && e.type === 'pointerup') {
+    if (downGroup != null) emit('pick-group', downGroup)
+    else if (downPid) openPhoto(downPid, e.shiftKey)
+  }
   downPid = null
+  downGroup = null
 }
 
 // 点照片：相机不动，直接交给查看器从这一格展开；退出看图后画布还在原处
-function openPhoto(id: string) {
+function openPhoto(id: string, range = false) {
+  if (props.selecting) {
+    emit('pick', id, range)
+    return
+  }
   const r = cellEl(id)?.getBoundingClientRect()
   emit('open', id, r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null)
 }
@@ -778,8 +822,21 @@ watch(
   text-overflow: ellipsis;
 }
 
+/* 方框的可点区域伸出标题行，所以 l1 自己不裁切，由文字那段负责省略 */
+.l1 {
+  overflow: visible;
+}
+
+.l1-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* .label 本身不接收指针；被截断的第一行要能悬浮出完整文字 */
 .l1 {
+  display: flex;
+  align-items: center;
   pointer-events: auto;
   font-size: 15px;
   font-weight: 600;
@@ -838,6 +895,104 @@ watch(
   height: 100%;
   object-fit: cover;
   -webkit-user-drag: none;
+}
+
+/* 拆分的选择状态：标题前的方框（整个标题区都可点），勾选整团。显示成 18px，可点区域扩到 32px；半选时画一横 */
+.gbox {
+  position: relative;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1.5px solid color-mix(in srgb, var(--p-text) 55%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--p-bg) 70%, transparent);
+  color: #1a1814;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.gbox::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
+
+.gbox:hover {
+  border-color: var(--p-text);
+}
+
+.gbox.all,
+.gbox.some {
+  border-color: #e0a63a;
+  background: #e0a63a;
+}
+
+/* 勾和横线是 SVG：viewBox 与方框外沿（18×18）重合，铺满外沿，所以图形的外框中心就是方框中心 */
+.gmark {
+  position: absolute;
+  inset: -1.5px; /* 抵消 1.5px 的边框，铺到外沿 */
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+
+.gmark path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 选择状态下整个标题区可点：光标变手形，悬停时底下浮一层淡底，方框边框同步加深 */
+.label.pickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.label.pickable::before {
+  content: '';
+  position: absolute;
+  inset: -4px -8px -4px -6px;
+  z-index: -1;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--p-text) 9%, transparent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.label.pickable:hover::before {
+  opacity: 1;
+}
+
+.label.pickable:hover .gbox:not(.all):not(.some) {
+  border-color: var(--p-text);
+}
+
+.gbox:focus-visible {
+  outline: 2px solid var(--p-text);
+  outline-offset: 2px;
+}
+
+/* 已选的照片：琥珀色内描边加右上角的对勾；有选中时，没选的略压暗，一眼分得出 */
+.cell.picked::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 3px #e0a63a;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%23e0a63a'/%3E%3Cpath d='M4.6 8.3l2.3 2.3 4.5-4.9' fill='none' stroke='%231a1814' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      no-repeat right 4px top 4px / 16px 16px;
+}
+
+.has-picks .cell:not(.picked) img {
+  opacity: 0.55;
 }
 
 /* 内描边，不会被格子的 overflow 裁掉 */
@@ -965,6 +1120,8 @@ watch(
   pointer-events: none;
 }
 
+html[data-motion='low'] .gbox,
+html[data-motion='low'] .label.pickable::before,
 html[data-motion='low'] .zbtn {
   transition: none;
 }

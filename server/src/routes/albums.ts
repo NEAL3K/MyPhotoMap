@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
 import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewFilter, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
+import { splitPhotos } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
 
@@ -26,7 +27,8 @@ albumsRouter.use((req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.path.endsWith('/preview') && req.path !== '/membership') {
     res.on('finish', () => {
       if (res.statusCode >= 400) return
-      const m = /^\/(\d+)(\/|$)/.exec(req.path)
+      // 拆分同时改了原相册和目标相册，不指定是哪一本，各处都刷新
+      const m = req.path.endsWith('/split') ? null : /^\/(\d+)(\/|$)/.exec(req.path)
       broadcastEvent({ type: 'albums-changed', albumId: m ? Number(m[1]) : undefined })
     })
   }
@@ -81,6 +83,10 @@ albumsRouter.post('/:id/photos/remove', requireToken, route((req, res) => res.js
 
 // 恢复自动 { ids }：删掉手动记录，是否在相册里由筛选条件决定
 albumsRouter.post('/:id/photos/reset', requireToken, route((req, res) => res.json(resetPhotos(albumId(req.params.id), req.body))))
+
+// 拆分 { ids, action: 'move' | 'copy', to: 目标相册 id | { name, description? } }：放进另一本相册（新建的或已有的）。
+// move 时原相册记手动移出并留下移动记录，copy 时原相册不动；一个事务，失败什么都不留
+albumsRouter.post('/:id/split', requireToken, route((req, res) => res.json(splitPhotos(albumId(req.params.id), req.body))))
 
 // 加入 / 移出前预览 { ids }（只读）
 albumsRouter.post('/:id/preview', route((req, res) => res.json(previewPhotos(albumId(req.params.id), req.body))))

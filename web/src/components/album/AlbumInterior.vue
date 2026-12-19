@@ -8,7 +8,18 @@
       </RouterLink>
       <div class="head-main">
         <h1 class="album-title">{{ title }}</h1>
-        <p class="album-sub">{{ summary }}</p>
+        <p v-if="!splitting" class="album-sub">{{ summary }}</p>
+        <!-- 拆分的选择状态：已选张数、两个动作和退出。Esc 也能退出 -->
+        <div v-else class="split-bar" role="toolbar" aria-label="拆分相册">
+          <p class="split-count" aria-live="polite">拆分 · 已选 <b>{{ pickedCount }}</b> 张</p>
+          <span class="tip-host" v-tooltip="pickedCount ? '' : '先在下面勾选要拆出去的照片'">
+            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('move')">移到相册…</button>
+          </span>
+          <span class="tip-host" v-tooltip="pickedCount ? '' : '先在下面勾选要拆出去的照片'">
+            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('copy')">复制到相册…</button>
+          </span>
+          <button type="button" class="tool-btn" @click="exitSplit">取消</button>
+        </div>
       </div>
       <div class="head-tools">
         <AlbumLayoutMenu v-model="layoutMode" />
@@ -21,11 +32,17 @@
       </div>
     </header>
 
-    <AlbumActions v-if="album" ref="actions" @deleted="emit('deleted', $event)" />
+    <AlbumActions v-if="album" ref="actions" @deleted="emit('deleted', $event)" @split="startSplit" />
+
+    <!-- 拆分：选目标（新相册或已有的相册）后确认 -->
+    <AlbumSplitDialog v-if="splitAction && album" :album="album" :ids="pickedIds" :action="splitAction" :total="photos.length"
+      @close="splitAction = null" @done="onSplitDone" />
+
+    <AlbumToast :notice="notice" variant="album" />
 
     <!-- 全貌画布：看图时也不卸载，查看器盖在上面，退出后画布还在原处 -->
     <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
-      @open="openPhoto" />
+      :selecting="splitting" :selected="picked" @open="openPhoto" @pick="onPick" @pick-group="togglePickGroup" />
 
     <!-- 画布顶部渐隐：照片平移到抬头和导航下面时不和文字叠在一起 -->
     <div class="top-fade" aria-hidden="true"></div>
@@ -56,14 +73,16 @@
  * 可按相机、镜头、焦段、地点、时间做纯前端的精细筛选；点照片在通用查看器里看大图（胶片条换成相册的齿孔胶片）。
  * 只接收一组照片，不关心它们从哪来（相册接口、预览页按日期取的一段都可以）。
  */
-import { computed, ref, watch } from 'vue'
-import { RouterLink, onBeforeRouteLeave } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import type { Photo } from '../../stores/photos'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
 import AlbumLayoutMenu from './AlbumLayoutMenu.vue'
+import AlbumSplitDialog from './AlbumSplitDialog.vue'
+import AlbumToast from './AlbumToast.vue'
 import type { LayoutMode } from './types'
 import FilmReel from '../portfolio/FilmReel.vue'
 import PhotoViewer from '../gallery/PhotoViewer.vue'
@@ -72,12 +91,15 @@ import { activeCount, applyFilter, computeFacets, emptyFilter, pruneFilter } fro
 import { inPortfolio } from '../../utils/portfolio'
 import { useViewerExit } from '../../composables/viewerExit'
 import { useMotion } from '../../composables/motion'
+import { useNotice } from '../../composables/useNotice'
 
 const props = defineProps<{
   photos: Photo[]
   title: string
   /** 这是哪本相册；有了才显示抬头的「⋯」菜单（预览页、散页没有） */
   album?: AlbumSummary | null
+  /** 进入页面时就切到拆分的选择状态（从相册墙的菜单选「拆分」过来） */
+  startSplit?: boolean
 }>()
 const emit = defineEmits<{ (e: 'deleted', album: AlbumSummary): void }>()
 
@@ -90,6 +112,91 @@ function openMenu() {
   if (!r || !props.album) return
   actions.value?.open(props.album, { x: r.right, y: r.bottom + 8, align: 'right' })
 }
+
+// ---- 拆分：选择状态 ----
+// 进入后点照片或「选这一团」勾选；勾选只算当前看得到的照片（被筛选藏起来的不会被带走）；Esc 或「取消」退出（Esc 的层次见 onEscape）
+const splitting = ref(false)
+const picked = ref<ReadonlySet<string>>(new Set())
+const splitAction = ref<'move' | 'copy' | null>(null)
+const { notice, notify } = useNotice()
+
+function startSplit() {
+  anchorId = null
+  if (splitting.value || !props.album || !props.photos.length) return
+  picked.value = new Set()
+  splitting.value = true
+}
+
+function exitSplit() {
+  anchorId = null
+  splitting.value = false
+  splitAction.value = null
+  picked.value = new Set()
+}
+
+// 点一张：勾选 / 取消；按着 Shift 点另一张：把上一次点的那张到这一张之间（按当前排布的先后）整段设成和上一次点的那张一样的状态
+let anchorId: string | null = null
+
+function onPick(id: string, range: boolean) {
+  const next = new Set(picked.value)
+  const order = orderIds.value
+  const from = range && anchorId ? order.indexOf(anchorId) : -1
+  const to = order.indexOf(id)
+  if (from >= 0 && to >= 0) {
+    const on = next.has(anchorId as string)
+    for (let i = Math.min(from, to); i <= Math.max(from, to); i++) {
+      if (on) next.add(order[i])
+      else next.delete(order[i])
+    }
+  } else if (!next.delete(id)) next.add(id)
+  picked.value = next
+  anchorId = id
+}
+
+function togglePickGroup(key: string) {
+  const c = clusters.value.find((x) => x.key === key)
+  if (!c) return
+  const next = new Set(picked.value)
+  if (c.photos.every((p) => next.has(p.id))) for (const p of c.photos) next.delete(p.id)
+  else for (const p of c.photos) next.add(p.id)
+  picked.value = next
+}
+
+// 实际要拆出去的：勾选过、且此刻在画布上看得到的照片
+const orderIds = computed(() => clusters.value.flatMap((c) => c.photos.map((p) => p.id)))
+const pickedIds = computed(() => clusters.value.flatMap((c) => c.photos.filter((p) => picked.value.has(p.id)).map((p) => p.id)))
+const pickedCount = computed(() => pickedIds.value.length)
+
+function openSplit(action: 'move' | 'copy') {
+  if (pickedCount.value) splitAction.value = action
+}
+
+function onSplitDone(target: { name: string; isNew: boolean }, action: 'move' | 'copy', count: number) {
+  exitSplit()
+  notify(`已把 ${count} 张照片${action === 'move' ? '移到' : '复制到'}${target.isNew ? '新相册' : ''}「${target.name}」`)
+}
+
+// Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
+// 走到这里的是没有别的东西盖着的 Esc：先退出拆分的选择状态，再没有了才回相册墙（和点「← 相册」一样，带离开的过渡）
+const router = useRouter()
+
+function onEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || viewerId.value) return
+  // 焦点在输入框里：Esc 只让它失焦，不退出选择也不退页
+  const t = e.target as HTMLElement | null
+  if (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) {
+    t.blur()
+    return
+  }
+  if (splitting.value) exitSplit()
+  else router.push('/albums')
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onEscape)
+  if (props.startSplit) startSplit()
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onEscape))
 
 // ---- 筛选（含「只看成片」）与排布：只管这次查看，不改相册成员，也不记住；切换相册（页面重新挂载）时回到默认 ----
 const filter = ref(emptyFilter())
@@ -224,6 +331,59 @@ onBeforeRouteLeave(() => {
   height: calc(var(--album-head-bottom) + 28px);
   background: linear-gradient(var(--p-bg) var(--album-head-bottom), transparent);
   pointer-events: none;
+}
+
+/* ---- 拆分的选择状态：抬头里摘要的位置换成已选张数和操作 ---- */
+.split-bar {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.split-count {
+  margin: 0 6px 0 0;
+  min-width: 8.6em; /* 够放三位数的张数：数字变多时后面的按钮不跟着挪 */
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--p-text);
+}
+
+.split-count b {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.tool-btn {
+  height: 32px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--p-line);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--p-text);
+  font-family: var(--font-kaiti);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.tool-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--p-text) 40%, transparent);
+  background: color-mix(in srgb, var(--p-text) 5%, transparent);
+}
+
+.tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.tool-btn:focus-visible {
+  outline: 2px solid var(--p-text);
+  outline-offset: 1px;
 }
 
 /* ---- 抬头 ---- */
@@ -429,7 +589,8 @@ onBeforeRouteLeave(() => {
     column-gap: 16px;
   }
 
-  .album-sub {
+  .album-sub,
+  .split-bar {
     flex-basis: 100%;
   }
 }
@@ -473,6 +634,7 @@ html[data-motion='low'] .album {
 }
 
 html[data-motion='low'] .more-btn,
+html[data-motion='low'] .tool-btn,
 html[data-motion='low'] .back-link,
 html[data-motion='low'] .back-link svg {
   transition: none;

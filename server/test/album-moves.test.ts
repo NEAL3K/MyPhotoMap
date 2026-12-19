@@ -1,0 +1,300 @@
+import assert from 'node:assert/strict'
+import { after, beforeEach, describe, it } from 'node:test'
+import { useTempHome } from './helpers'
+
+const home = useTempHome()
+
+// 动态加载：必须等工作目录切到临时目录之后，数据库路径才会指向临时库
+const { getDB, prepareDB } = await import('../src/db')
+const { addPhotos, createAlbum, deleteAlbum, getAlbum, listAlbumPhotos, removePhotos, updateAlbum } = await import('../src/services/albums')
+const { activeMovesFrom, splitPhotos, undoMoves } = await import('../src/services/albumMoves')
+
+prepareDB()
+const db = getDB()
+const P = Array.from({ length: 10 }, (_, i) => `p${i + 1}`)
+const ins = db.prepare('INSERT INTO photos (id, dateTaken, isEdited) VALUES (?, ?, 0)')
+// p1–p5 在 1 月 1 日，p6–p10 在 1 月 2 日（中午，避开时区边界）
+P.forEach((id, i) => ins.run(id, new Date(2025, 0, i < 5 ? 1 : 2, 12, i).toISOString()))
+
+const ids = (albumId: number) => listAlbumPhotos(albumId, { limit: 1000 }).photos.map((p) => p.id).sort()
+const modeOf = (albumId: number, photoId: string) =>
+  (db.prepare('SELECT mode FROM album_photos WHERE albumId = ? AND photoId = ?').get(albumId, photoId) as { mode: number } | undefined)?.mode ?? null
+const moveCount = () => (db.prepare('SELECT COUNT(*) AS n FROM album_moves').get() as { n: number }).n
+const manual = (name: string, photos: string[]) => {
+  const a = createAlbum({ name })
+  if (photos.length) addPhotos(a.id, { ids: photos })
+  return a.id
+}
+const throwsApi = (fn: () => unknown, status: number) =>
+  assert.throws(fn, (e: any) => e.status === status)
+
+beforeEach(() => {
+  db.exec('DELETE FROM album_moves; DELETE FROM album_photos; DELETE FROM albums')
+})
+after(() => home.cleanup())
+
+describe('拆分：复制', () => {
+  it('目标记手动加入，原相册不动，不留移动记录', () => {
+    const a = manual('A', P.slice(0, 4))
+    const b = manual('B', [])
+    const r = splitPhotos(a, { ids: ['p1', 'p2'], action: 'copy', to: b })
+    assert.equal(r.changed, 2)
+    assert.equal(r.created, false)
+    assert.deepEqual(ids(a), ['p1', 'p2', 'p3', 'p4'])
+    assert.deepEqual(ids(b), ['p1', 'p2'])
+    assert.equal(moveCount(), 0)
+    assert.equal(modeOf(a, 'p1'), 1)
+  })
+
+  it('复制到新相册：同一个事务里建好，带名称和说明', () => {
+    const a = manual('A', P.slice(0, 3))
+    const r = splitPhotos(a, { ids: ['p1', 'p3'], action: 'copy', to: { name: ' A · 拆分 ', description: '说明' } })
+    assert.equal(r.created, true)
+    assert.equal(r.album.name, 'A · 拆分')
+    assert.equal(r.album.description, '说明')
+    assert.equal(r.album.filter, null)
+    assert.deepEqual(ids(r.album.id), ['p1', 'p3'])
+    assert.equal(moveCount(), 0)
+  })
+})
+
+describe('拆分：移动', () => {
+  it('移到已有相册：原相册记手动移出，目标记手动加入，每张留一条移动记录（含移动前的状态）', () => {
+    const a = manual('A', P.slice(0, 4))
+    const b = manual('B', ['p9'])
+    splitPhotos(a, { ids: ['p1', 'p2'], action: 'move', to: b })
+    assert.deepEqual(ids(a), ['p3', 'p4'])
+    assert.deepEqual(ids(b), ['p1', 'p2', 'p9'])
+    assert.equal(modeOf(a, 'p1'), -1)
+    assert.equal(modeOf(b, 'p1'), 1)
+    const rows = db.prepare('SELECT photoId, fromAlbumId, toAlbumId, fromPrevMode, toPrevMode, toPrevAddedAt FROM album_moves ORDER BY photoId').all()
+    assert.deepEqual(rows, [
+      { photoId: 'p1', fromAlbumId: a, toAlbumId: b, fromPrevMode: 1, toPrevMode: null, toPrevAddedAt: null },
+      { photoId: 'p2', fromAlbumId: a, toAlbumId: b, fromPrevMode: 1, toPrevMode: null, toPrevAddedAt: null },
+    ])
+    // 两条手动记录和移动记录共用同一个时间戳
+    const t = db.prepare('SELECT movedAt FROM album_moves WHERE photoId = ?').get('p1') as { movedAt: string }
+    assert.equal((db.prepare('SELECT addedAt FROM album_photos WHERE albumId = ? AND photoId = ?').get(a, 'p1') as { addedAt: string }).addedAt, t.movedAt)
+    assert.equal((db.prepare('SELECT addedAt FROM album_photos WHERE albumId = ? AND photoId = ?').get(b, 'p1') as { addedAt: string }).addedAt, t.movedAt)
+    assert.deepEqual(activeMovesFrom(a).map((m) => [m.photoId, m.toAlbumId, m.toAlbumName]).sort(), [['p1', b, 'B'], ['p2', b, 'B']])
+  })
+
+  it('移到新相册；校验失败时整个事务回滚，不留下半成品', () => {
+    const a = manual('A', P.slice(0, 3))
+    const r = splitPhotos(a, { ids: ['p1'], action: 'move', to: { name: '新' } })
+    assert.deepEqual(ids(r.album.id), ['p1'])
+    assert.deepEqual(ids(a), ['p2', 'p3'])
+    assert.equal(moveCount(), 1)
+
+    const before = (db.prepare('SELECT COUNT(*) AS n FROM albums').get() as { n: number }).n
+    throwsApi(() => splitPhotos(a, { ids: ['p2'], action: 'move', to: { name: '   ' } }), 400)
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM albums').get() as { n: number }).n, before)
+    assert.deepEqual(ids(a), ['p2', 'p3'])
+    assert.equal(moveCount(), 1)
+  })
+
+  it('参数校验：目标不能是自己、目标要存在、动作要合法、选中的照片必须在原相册里', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    throwsApi(() => splitPhotos(a, { ids: ['p1'], action: 'move', to: a }), 400)
+    throwsApi(() => splitPhotos(a, { ids: ['p1'], action: 'move', to: 9999 }), 404)
+    throwsApi(() => splitPhotos(a, { ids: ['p1'], action: 'cut', to: b }), 400)
+    throwsApi(() => splitPhotos(a, { ids: ['p1'], action: 'move' }), 400)
+    throwsApi(() => splitPhotos(9999, { ids: ['p1'], action: 'move', to: b }), 404)
+    throwsApi(() => splitPhotos(a, { ids: ['p5'], action: 'move', to: b }), 400) // 不在原相册里
+    // 部分不在原相册里 / 库里没有：只处理在里面的，其余报告
+    const r = splitPhotos(a, { ids: ['p1', 'p5', 'nope'], action: 'move', to: b })
+    assert.equal(r.changed, 1)
+    assert.deepEqual(r.skipped.sort(), ['nope', 'p5'])
+    assert.equal(modeOf(b, 'p5'), null)
+    assert.equal(moveCount(), 1)
+  })
+
+  it('从按条件收纳的相册移走：原来没有手动记录，放回时删掉移出记录、由条件收回', () => {
+    const f = createAlbum({ name: 'F', filter: { dateFrom: '2025-01-01', dateTo: '2025-01-01' } }).id
+    assert.deepEqual(ids(f), ['p1', 'p2', 'p3', 'p4', 'p5'])
+    const b = manual('B', [])
+    splitPhotos(f, { ids: ['p1', 'p2'], action: 'move', to: b })
+    assert.deepEqual(ids(f), ['p3', 'p4', 'p5'])
+    const rec = db.prepare('SELECT fromPrevMode FROM album_moves WHERE photoId = ?').get('p1') as { fromPrevMode: number | null }
+    assert.equal(rec.fromPrevMode, null)
+
+    assert.deepEqual(undoMoves(f, { ids: ['p1', 'p2'] }), { restored: 2, skipped: [] })
+    assert.deepEqual(ids(f), ['p1', 'p2', 'p3', 'p4', 'p5'])
+    assert.equal(modeOf(f, 'p1'), null) // 恢复成「没有手动记录」
+    assert.deepEqual(ids(b), [])
+    assert.equal(moveCount(), 0)
+  })
+
+  it('移到按条件收纳的相册：靠手动加入，不改它的收纳范围', () => {
+    const a = manual('A', ['p1', 'p6'])
+    const f = createAlbum({ name: 'F', filter: { dateFrom: '2025-01-02', dateTo: '2025-01-02' } }).id
+    const before = getAlbum(f).filter
+    splitPhotos(a, { ids: ['p1', 'p6'], action: 'move', to: f })
+    assert.deepEqual(getAlbum(f).filter, before)
+    assert.equal(modeOf(f, 'p1'), 1) // 不符合条件，靠手动加入进来
+    assert.equal(modeOf(f, 'p6'), 1) // 本来就符合条件，也记一条手动加入
+    assert.ok(ids(f).includes('p1'))
+    undoMoves(a, { ids: ['p1', 'p6'] })
+    assert.ok(!ids(f).includes('p1'))
+    assert.ok(ids(f).includes('p6')) // 符合条件，所以放回后仍然在目标里（不是这次移动「加进来」的）
+    assert.deepEqual(ids(a), ['p1', 'p6'])
+  })
+})
+
+describe('放回（撤销移动）', () => {
+  it('原相册恢复，目标相册里这次移动加进来的同一批照片一起去掉；记录用掉即删', () => {
+    const a = manual('A', P.slice(0, 4))
+    const b = manual('B', ['p9'])
+    splitPhotos(a, { ids: ['p1', 'p2', 'p3'], action: 'move', to: b })
+    assert.deepEqual(undoMoves(a, { ids: ['p1', 'p2'] }), { restored: 2, skipped: [] })
+    assert.deepEqual(ids(a), ['p1', 'p2', 'p4'])
+    assert.deepEqual(ids(b), ['p3', 'p9'])
+    assert.equal(modeOf(b, 'p1'), null)
+    assert.deepEqual(activeMovesFrom(a).map((m) => m.photoId), ['p3'])
+    assert.equal(moveCount(), 1)
+  })
+
+  it('目标里本来就有这张（手动加入）：放回后它仍在目标里', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', ['p1'])
+    splitPhotos(a, { ids: ['p1', 'p2'], action: 'move', to: b })
+    undoMoves(a, { ids: ['p1', 'p2'] })
+    assert.deepEqual(ids(b), ['p1']) // p1 本来就在，p2 是这次加进来的
+    assert.deepEqual(ids(a), ['p1', 'p2'])
+  })
+
+  it('目标里原来是手动移出：移动时被改成手动加入，放回后恢复成手动移出', () => {
+    const f = createAlbum({ name: 'F', filter: { dateFrom: '2025-01-01', dateTo: '2025-01-01' } }).id
+    removePhotos(f, { ids: ['p1'] })
+    const a = manual('A', ['p1'])
+    splitPhotos(a, { ids: ['p1'], action: 'move', to: f })
+    assert.equal(modeOf(f, 'p1'), 1)
+    undoMoves(a, { ids: ['p1'] })
+    assert.equal(modeOf(f, 'p1'), -1)
+    assert.ok(!ids(f).includes('p1'))
+  })
+
+  it('目标里这张后来被手动移出：放回只恢复原相册，不去碰目标里用户后来的决定', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    splitPhotos(a, { ids: ['p1'], action: 'move', to: b })
+    removePhotos(b, { ids: ['p1'] }) // 用户在目标里又把它移出了
+    assert.equal(modeOf(b, 'p1'), -1)
+    undoMoves(a, { ids: ['p1'] })
+    assert.deepEqual(ids(a), ['p1', 'p2'])
+    assert.equal(modeOf(b, 'p1'), -1) // 保持
+  })
+
+  it('原相册里这张后来被手动加回：移出记录已被改写，移动记录不再有效，放回时跳过', () => {
+    const a = manual('A', ['p1'])
+    const b = manual('B', [])
+    splitPhotos(a, { ids: ['p1'], action: 'move', to: b })
+    addPhotos(a, { ids: ['p1'] })
+    assert.deepEqual(activeMovesFrom(a), [])
+    assert.deepEqual(undoMoves(a, { ids: ['p1'] }), { restored: 0, skipped: ['p1'] })
+    assert.deepEqual(ids(b), ['p1']) // 目标不受影响
+  })
+
+  it('查看器里取消勾选的手动移出没有移动记录：不在「被移走」列表里，也不能按放回处理', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    removePhotos(a, { ids: ['p1'] }) // 查看器里取消勾选
+    splitPhotos(a, { ids: ['p2'], action: 'move', to: b })
+    assert.deepEqual(activeMovesFrom(a).map((m) => m.photoId), ['p2'])
+    assert.deepEqual(undoMoves(a, { ids: ['p1'] }), { restored: 0, skipped: ['p1'] })
+    assert.equal(modeOf(a, 'p1'), -1)
+  })
+
+  it('原相册的筛选条件后来改了、不再收这张：放回时改记手动加入，保证一定回得来', () => {
+    const f = createAlbum({ name: 'F', filter: { dateFrom: '2025-01-01', dateTo: '2025-01-01' } }).id
+    const b = manual('B', [])
+    splitPhotos(f, { ids: ['p1'], action: 'move', to: b })
+    updateAlbum(f, { filter: { dateFrom: '2025-01-02', dateTo: '2025-01-02' } })
+    undoMoves(f, { ids: ['p1'] })
+    assert.ok(ids(f).includes('p1'))
+    assert.equal(modeOf(f, 'p1'), 1)
+  })
+})
+
+describe('边界', () => {
+  it('同一张照片接连移动 A→B→C：每次移动各有一条记录，各自可以放回，互不冲掉', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    const c = manual('C', [])
+    splitPhotos(a, { ids: ['p1'], action: 'move', to: b })
+    splitPhotos(b, { ids: ['p1'], action: 'move', to: c })
+    assert.deepEqual(ids(c), ['p1'])
+    assert.deepEqual(activeMovesFrom(a).map((m) => [m.photoId, m.toAlbumId]), [['p1', b]])
+    assert.deepEqual(activeMovesFrom(b).map((m) => [m.photoId, m.toAlbumId]), [['p1', c]])
+
+    // 先放回 A→B 那次：A 恢复；B 里这张已经被后一次移动移走（手动记录不是这次留下的），不去碰；C 仍有
+    undoMoves(a, { ids: ['p1'] })
+    assert.deepEqual(ids(a), ['p1', 'p2'])
+    assert.equal(modeOf(b, 'p1'), -1)
+    assert.deepEqual(ids(c), ['p1'])
+    // 再放回 B→C 那次：B 恢复到移动之前（手动加入），C 里去掉
+    undoMoves(b, { ids: ['p1'] })
+    assert.deepEqual(ids(b), ['p1'])
+    assert.deepEqual(ids(c), [])
+    assert.equal(moveCount(), 0)
+  })
+
+  it('移到别处后又移回原相册：原相册里是手动加入，旧的移动记录不再有效', () => {
+    const a = manual('A', ['p1'])
+    const b = manual('B', [])
+    splitPhotos(a, { ids: ['p1'], action: 'move', to: b })
+    splitPhotos(b, { ids: ['p1'], action: 'move', to: a })
+    assert.deepEqual(ids(a), ['p1'])
+    assert.deepEqual(ids(b), [])
+    assert.equal(modeOf(a, 'p1'), 1)
+    assert.deepEqual(activeMovesFrom(a), []) // A→B 那条已经失效
+    assert.deepEqual(activeMovesFrom(b).map((m) => [m.photoId, m.toAlbumId]), [['p1', a]])
+    // 放回 B→A 那次：B 恢复手动加入，A 恢复成移动之前的「手动移出」
+    undoMoves(b, { ids: ['p1'] })
+    assert.deepEqual(ids(b), ['p1'])
+    assert.equal(modeOf(a, 'p1'), -1)
+    // 撤销是原样还原（连时间戳），所以 A→B 那次的移动记录重新有效：A 里这张又是「被移到 B」
+    assert.deepEqual(activeMovesFrom(a).map((m) => [m.photoId, m.toAlbumId]), [['p1', b]])
+    undoMoves(a, { ids: ['p1'] })
+    assert.deepEqual(ids(a), ['p1'])
+    assert.deepEqual(ids(b), [])
+    assert.equal(moveCount(), 0)
+  })
+
+  it('原相册被删除：以它为来源的移动记录一起删；目标里的照片保留', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    splitPhotos(a, { ids: ['p1', 'p2'], action: 'move', to: b })
+    assert.equal(moveCount(), 2)
+    deleteAlbum(a)
+    assert.equal(moveCount(), 0)
+    assert.deepEqual(ids(b), ['p1', 'p2'])
+  })
+
+  it('目标相册被删除：移动记录保留；放回时只恢复原相册，不报错', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    splitPhotos(a, { ids: ['p1'], action: 'move', to: b })
+    deleteAlbum(b)
+    assert.equal(moveCount(), 1)
+    const [m] = activeMovesFrom(a)
+    assert.equal(m.photoId, 'p1')
+    assert.equal(m.toAlbumName, null) // 目标已不存在
+    assert.deepEqual(undoMoves(a, { ids: ['p1'] }), { restored: 1, skipped: [] })
+    assert.deepEqual(ids(a), ['p1', 'p2'])
+    assert.equal(moveCount(), 0)
+  })
+
+  it('照片已不在库里（被移出图库）时记录仍在：放回只改手动记录，不报错', () => {
+    const a = manual('A', ['p1'])
+    const b = manual('B', [])
+    splitPhotos(a, { ids: ['p1'], action: 'move', to: b })
+    db.prepare('DELETE FROM photos WHERE id = ?').run('p1')
+    assert.deepEqual(activeMovesFrom(a).map((m) => m.photoId), ['p1'])
+    assert.deepEqual(undoMoves(a, { ids: ['p1'] }), { restored: 1, skipped: [] })
+    assert.equal(modeOf(a, 'p1'), 1)
+    assert.equal(modeOf(b, 'p1'), null)
+    db.prepare('INSERT INTO photos (id, dateTaken, isEdited) VALUES (?, ?, 0)').run('p1', new Date(2025, 0, 1, 12, 0).toISOString())
+  })
+})

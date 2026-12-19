@@ -10,7 +10,7 @@ import { computed, ref } from 'vue'
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
 
-export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery'
+export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album'
 
 export type ShortcutId =
   | 'viewer.prev'
@@ -106,6 +106,11 @@ export const SCOPES: ShortcutScopeDef[] = [
     id: 'gallery',
     label: '画廊',
     rows: [{ type: 'fixed', keys: 'Esc', label: '退出选择模式' }],
+  },
+  {
+    id: 'album',
+    label: '相册内页',
+    rows: [{ type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭菜单或对话框、退出拆分选择、关闭查看器，最后回到相册墙；焦点在输入框里时只让输入框失焦' }],
   },
 ]
 

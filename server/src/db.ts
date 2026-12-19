@@ -245,6 +245,25 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_album_photos_photoId ON album_photos(photoId);
 
+  -- 移动记录：「移到相册」时每张照片记一条，说明它从哪本移到了哪本，供以后把它放回（撤销这次移动）用。「复制到相册」不记。
+  -- fromPrev* / toPrev* 是移动之前两本相册里这张照片的手动记录原样（Mode：NULL = 没有记录，1 = 手动加入，-1 = 手动移出；AddedAt 是那条记录的时间），撤销时据此原样还原。
+  -- movedAt 同时写在这次移动留下的两条手动记录的 addedAt 上，据此判断那两条记录之后有没有被别的操作改过。
+  -- 来源相册被删除时记录一起删（外键）；目标相册可能被删，所以 toAlbumId 不设外键，相册 id 自增、不会被复用。
+  -- 不设照片外键：与 album_photos 一样，照片被移出图库后记录仍在
+  CREATE TABLE IF NOT EXISTS album_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    fromAlbumId INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    toAlbumId INTEGER NOT NULL,
+    fromPrevMode INTEGER,
+    fromPrevAddedAt TEXT,
+    toPrevMode INTEGER,
+    toPrevAddedAt TEXT,
+    movedAt TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_album_moves_from ON album_moves(fromAlbumId, photoId);
+  CREATE INDEX IF NOT EXISTS idx_album_moves_to ON album_moves(toAlbumId);
+
   -- 自动建议的预设：id 是可读的短名（内置 trip / event；自定义自动生成或由用户指定）；params 是 PresetParams 的 JSON。
   -- 草稿每次实时计算，不落表
   CREATE TABLE IF NOT EXISTS album_presets (
