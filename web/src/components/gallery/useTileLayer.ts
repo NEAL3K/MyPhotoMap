@@ -21,7 +21,9 @@ const MAX_CACHED = 160 // 内存里最多留这么多块（每块约 100–300KB
 const MARGIN_TILES = 0.4 // 视口外再多要这么多块宽，拖动时边上不容易露出空白
 const RENDER_MARGIN_TILES = 1.5 // 缓存里离视口不超过这么远的才放进页面，其余只留在内存里，不占显存
 const DEBOUNCE_MS = 70 // 视图停下这么久才请求
-const MAX_WAIT_MS = 250 // 持续拖动 / 缩放时，至少每隔这么久请求一次
+const MAX_WAIT_MS = 250 // 持续拖动时，至少每隔这么久请求一次
+const ZOOM_MAX_WAIT_MS = 1200 // 缩放中几乎不请求（等手势停顿再说）：中途换瓦片会让缩放一顿一顿，最多隔这么久才请求一次
+const ADD_PER_FRAME = 3 // 视图在动时，每帧最多往页面里加这么多块（每块首次画出要上传约 1MB 纹理），其余下一帧再加
 const MAX_ERRORS = 3 // 连续失败这么多次就放弃瓦片，让查看器退回加载原图
 
 export interface TileView {
@@ -64,6 +66,8 @@ interface Options {
     target: Ref<TileView>
     frameWidth: Ref<number>
     dpr: Ref<number>
+    // 视图正在动（缩放动画、拖动、惯性）
+    moving: Ref<boolean>
 }
 
 export const tileRect = (info: { width: number; height: number }, level: number, x: number, y: number) => {
@@ -305,15 +309,38 @@ export function useTileLayer(opts: Options) {
         const near = (t: Tile) =>
             t.rect.right > v.left - rm && t.rect.left < v.right + rm && t.rect.bottom > v.top - rm && t.rect.top < v.bottom + rm
         const visibleNow = tilesCovering(level, v.left, v.top, v.right, v.bottom)
-        const complete = visibleNow.every((t) => cache.has(makeKey(t.level, t.x, t.y)))
-        const list: Tile[] = []
+        // 视图在动时限制每帧新增的块数，分几帧上屏；已经在页面里的不受限
+        const shown = new Set(tiles.value.map((t) => t.key))
+        let budget = opts.moving.value ? ADD_PER_FRAME : Infinity
+        const inView = new Set(visibleNow.map((t) => makeKey(t.level, t.x, t.y)))
+        const wantCur = [...cache.values()].filter((t) => t.level === level && near(t)).sort((a, b) => Number(inView.has(a.key) ? 0 : 1) - Number(inView.has(b.key) ? 0 : 1))
+        const curList: Tile[] = []
+        let deferred = false
+        for (const t of wantCur) {
+            if (shown.has(t.key)) curList.push(t)
+            else if (budget > 0) {
+                curList.push(t)
+                budget--
+            } else deferred = true
+        }
+        const curKeys = new Set(curList.map((t) => t.key))
+        const complete = visibleNow.every((t) => curKeys.has(makeKey(t.level, t.x, t.y)))
+        const list: Tile[] = [...curList]
         for (const t of cache.values()) {
-            if (t.level === level ? !near(t) : complete || !near(t)) continue
+            if (t.level === level || complete || !near(t)) continue
+            if (!shown.has(t.key)) {
+                if (budget <= 0) {
+                    deferred = true
+                    continue
+                }
+                budget--
+            }
             list.push(t)
         }
         // 与当前级别越近越靠后（盖在上面）
         list.sort((a, b) => Math.abs(b.level - level) - Math.abs(a.level - level))
         tiles.value = list.map((t) => ({ key: t.key, src: t.src, style: t.style }))
+        if (deferred) scheduleFlush()
     }
 
     function scheduleFlush() {
@@ -325,15 +352,22 @@ export function useTileLayer(opts: Options) {
     // ---- 防抖：手势停顿时才请求；持续拖动也每隔一阵请求一次 ----
     let timer: ReturnType<typeof setTimeout> | null = null
     let burstStart = 0
+    let burstZoom = false // 这一阵里倍数变过：按缩放的节奏（基本只在停顿后请求）
+    let lastK = 1
     function schedule() {
         if (!active) return
         const now = performance.now()
-        if (!timer) burstStart = now
-        else clearTimeout(timer)
+        const k = opts.target.value.k
+        if (!timer) {
+            burstStart = now
+            burstZoom = false
+        } else clearTimeout(timer)
+        if (Math.abs(Math.log(k / lastK)) > 1e-3) burstZoom = true
+        lastK = k
         timer = setTimeout(() => {
             timer = null
             refresh()
-        }, Math.max(0, Math.min(DEBOUNCE_MS, burstStart + MAX_WAIT_MS - now)))
+        }, Math.max(0, Math.min(DEBOUNCE_MS, burstStart + (burstZoom ? ZOOM_MAX_WAIT_MS : MAX_WAIT_MS) - now)))
     }
     function cancelSchedule() {
         if (timer) clearTimeout(timer)
@@ -341,6 +375,10 @@ export function useTileLayer(opts: Options) {
     }
 
     watch(opts.target, schedule)
+    // 视图停下后补上还没来得及上屏的块
+    watch(opts.moving, (m) => {
+        if (!m && active) scheduleFlush()
+    })
     watch([opts.frameWidth, opts.dpr], schedule)
 
     // ---- 启停 ----

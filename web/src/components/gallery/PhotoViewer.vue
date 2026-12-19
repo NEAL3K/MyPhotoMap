@@ -660,7 +660,7 @@ function maxScale(frameWidth: number) {
     return Math.max(4, 1 / FOCUS_ZOOM_SIZE, MAX_PIXEL_ZOOM * oneToOneScale(frameWidth))
 }
 
-const { transformStyle, isZoomed, isDragging, focusView, scale, targetView, frameWidth, zoomAt, zoomToRegion, reset } =
+const { transformStyle, isZoomed, isDragging, isMoving, focusView, scale, targetView, frameWidth, zoomAt, zoomToRegion, reset } =
     usePanZoom({ stageRef, frameRef, isLow, maxScale })
 
 // ---- 放大瓦片 ----
@@ -668,7 +668,7 @@ const { transformStyle, isZoomed, isDragging, focusView, scale, targetView, fram
 // 瓦片不可用（服务器解码失败、图太大）时才退回加载原图
 const tileLayer = useTileLayer({
     photoId: computed(() => photo.value?.id ?? null),
-    stageRef, frameRef, target: targetView, frameWidth, dpr,
+    stageRef, frameRef, target: targetView, frameWidth, dpr, moving: isMoving,
 })
 const useTiles = computed(() => hasPreview.value && !tileLayer.failed.value)
 

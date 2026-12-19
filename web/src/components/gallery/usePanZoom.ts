@@ -6,7 +6,10 @@ import { ref, computed, watch, onUnmounted, type Ref } from 'vue'
 
 const MIN_SCALE = 1
 const EPS = 1e-3
-const EASE_MS = 80
+// 缩放用「临界阻尼」二阶平滑：在对数倍数 ln k 上逼近目标，速度连续、不过冲。
+// 一阶指数逼近每来一个滚轮刻度速度就跳一下，刻度间隔 100–250 ms 时缩放速度在最快和最慢之间忽快忽慢（模拟：4–26 倍），看起来一格一格
+const ZOOM_TAU_MS = 60
+const EASE_MS = 80 // 平移量单独在动（倍数已到位）时的一阶逼近
 const WHEEL_STEP = 0.0015
 const WHEEL_STEP_CTRL = 0.01
 const DRAG_THRESHOLD = 4
@@ -41,6 +44,8 @@ export function usePanZoom(opts: Options) {
     // 目标视图（手势或动画要到达的位置）：瓦片层用它提前知道视口要停在哪里，不必等动画走完
     const targetView = ref<View>({ k: 1, tx: 0, ty: 0 })
     const isDragging = ref(false)
+    // 视图正在动（缩放动画、拖动、惯性）：瓦片层据此推迟重排，动完再补
+    const isMoving = ref(false)
     // 最近一次是否为"放大到对焦点"，滚轮 / 拖动 / 还原后为 false
     const focusView = ref(false)
 
@@ -107,30 +112,66 @@ export function usePanZoom(opts: Options) {
     // ---- 动画循环 ----
     let raf = 0
     let lastTs = 0
+    // ln k 方向的速度（1/ms），二阶平滑用；手势直接设定视图或动画停下时归零
+    let zoomVel = 0
+
+    function syncMoving() {
+        const m = !!(raf || inertiaRaf || isDragging.value)
+        if (isMoving.value !== m) isMoving.value = m
+    }
 
     function stopLoop() {
         if (raf) cancelAnimationFrame(raf)
         raf = 0
+        zoomVel = 0
+        syncMoving()
     }
 
     function tick(ts: number) {
         const dt = Math.min(ts - lastTs, 50)
         lastTs = ts
-        const f = 1 - Math.exp(-dt / EASE_MS)
-        current.k += (target.k - current.k) * f
-        current.tx += (target.tx - current.tx) * f
-        current.ty += (target.ty - current.ty) * f
+        const dLnK = Math.log(target.k / current.k)
+        // 倍数还在动：k 走二阶平滑，平移按「倍数走完的比例」同步，这样图上每一点沿直线移动，指针下的点保持不动
+        // （与 k 用同一比例线性插值 tx、ty 等价；倍数已非常接近目标时改用一阶逼近）
+        if (Math.abs(dLnK) > 5e-4 || Math.abs(zoomVel) > 1e-6) {
+            const w = 1 / ZOOM_TAU_MS
+            const e0 = -dLnK // ln k - ln target
+            const a = zoomVel + w * e0
+            const decay = Math.exp(-w * dt)
+            const e = (e0 + a * dt) * decay
+            zoomVel = (zoomVel - w * a * dt) * decay
+            const kNew = target.k * Math.exp(e)
+            const remain = current.k - target.k
+            if (Math.abs(remain) > current.k * 0.01) {
+                const q = Math.max(-2, Math.min(2, (current.k - kNew) / remain))
+                current.tx += (target.tx - current.tx) * q
+                current.ty += (target.ty - current.ty) * q
+            } else {
+                const f = 1 - Math.exp(-dt / EASE_MS)
+                current.tx += (target.tx - current.tx) * f
+                current.ty += (target.ty - current.ty) * f
+            }
+            current.k = kNew
+        } else {
+            const f = 1 - Math.exp(-dt / EASE_MS)
+            current.k += (target.k - current.k) * f
+            current.tx += (target.tx - current.tx) * f
+            current.ty += (target.ty - current.ty) * f
+        }
         if (
-            Math.abs(target.k - current.k) < 0.001 &&
+            Math.abs(target.k - current.k) < 0.002 * target.k &&
+            Math.abs(zoomVel) < 5e-5 &&
             Math.abs(target.tx - current.tx) < 0.1 &&
             Math.abs(target.ty - current.ty) < 0.1
         ) {
             setView(current, target)
+            zoomVel = 0
             raf = 0
         } else {
             raf = requestAnimationFrame(tick)
         }
         publish()
+        syncMoving()
     }
 
     function animateTo(v: View) {
@@ -147,6 +188,7 @@ export function usePanZoom(opts: Options) {
             lastTs = performance.now()
             raf = requestAnimationFrame(tick)
         }
+        syncMoving()
     }
 
     function applyInstant(v: View) {
@@ -231,6 +273,7 @@ export function usePanZoom(opts: Options) {
             if (Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD) return
             moved = true
             isDragging.value = true
+            syncMoving()
             focusView.value = false
             // 确认是拖动后才捕获指针：按下即捕获会让单击的 click 落到 .stage 上，触发"点空白关闭"
             try {
@@ -262,6 +305,7 @@ export function usePanZoom(opts: Options) {
         }
         if (!moved) return
         isDragging.value = false
+        syncMoving()
         swallowClick = true
         setTimeout(() => { swallowClick = false }, 50)
         if (isLow.value || e.type === 'pointercancel') return
@@ -288,6 +332,7 @@ export function usePanZoom(opts: Options) {
     function cancelInertia() {
         if (inertiaRaf) cancelAnimationFrame(inertiaRaf)
         inertiaRaf = 0
+        syncMoving()
     }
 
     function startInertia(vx: number, vy: number) {
@@ -307,8 +352,10 @@ export function usePanZoom(opts: Options) {
             vx *= decay
             vy *= decay
             inertiaRaf = Math.hypot(vx, vy) < INERTIA_STOP ? 0 : requestAnimationFrame(step)
+            syncMoving()
         }
         inertiaRaf = requestAnimationFrame(step)
+        syncMoving()
     }
 
     // ---- 画框尺寸变化：按比例缩放平移量 ----
@@ -386,6 +433,7 @@ export function usePanZoom(opts: Options) {
         transformStyle,
         isZoomed,
         isDragging,
+        isMoving,
         focusView,
         scale,
         targetView,
