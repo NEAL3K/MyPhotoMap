@@ -136,14 +136,12 @@ async function submit() {
   error.value = ''
   const existing = targetAlbum.value
   try {
-    const dest = await splitAlbum(props.album.id, props.ids, props.action, existing
+    const r = await splitAlbum(props.album.id, props.ids, props.action, existing
       ? { kind: 'existing', album: existing }
       : { kind: 'new', name: name.value.trim(), description: description.value.trim() || null })
-    emit('done', { ...dest, isNew: !existing }, props.action, props.ids.length)
+    emit('done', { id: r.album.id, name: r.album.name, isNew: r.created }, props.action, r.changed)
   } catch (e: any) {
-    error.value = existing
-      ? `没能完成：${e?.message || '未知错误'}。照片可能已经加入这本相册，直接再试一次即可。`
-      : `没能建立新相册：${e?.message || '未知错误'}。半途建起的新相册已撤回，可以再试一次。`
+    error.value = `没能完成：${e?.message || '未知错误'}。没有改动任何内容，可以再试一次。`
     busy.value = false
   }
 }

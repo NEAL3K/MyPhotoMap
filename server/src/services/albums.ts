@@ -88,7 +88,7 @@ export function parseSourcePresetIds(json: string | null): string[] | null {
   }
 }
 
-function getRow(id: number): AlbumRow {
+export function getRow(id: number): AlbumRow {
   const row = getDB().prepare('SELECT * FROM albums WHERE id = ?').get(id) as AlbumRow | undefined
   if (!row) throw new ApiError(404, '相册不存在')
   return row
@@ -205,7 +205,7 @@ export function getAlbum(id: number): AlbumSummary {
   return summarize(getRow(id))
 }
 
-function checkName(v: unknown): string {
+export function checkName(v: unknown): string {
   if (typeof v !== 'string' || !v.trim()) throw new ApiError(400, '相册名称不能为空')
   const t = v.trim()
   if (t.length > MAX_NAME) throw new ApiError(400, `相册名称不能超过 ${MAX_NAME} 个字符`)
@@ -245,7 +245,7 @@ function assertKeys(body: Record<string, unknown>, allowed: string[]) {
 
 const ALBUM_FIELDS = ['name', 'description', 'filter', 'coverPhotoId', 'position']
 
-function asBody(v: unknown): Record<string, unknown> {
+export function asBody(v: unknown): Record<string, unknown> {
   if (v == null || typeof v !== 'object' || Array.isArray(v)) throw new ApiError(400, '请求体必须是 JSON 对象')
   return v as Record<string, unknown>
 }
@@ -297,6 +297,7 @@ export function deleteAlbum(id: number): { deleted: true; manualRecordsRemoved: 
   return db.transaction(() => {
     // 外键级联本身会删，这里先显式删一次，既不依赖 PRAGMA 又能报出条数
     const n = db.prepare('DELETE FROM album_photos WHERE albumId = ?').run(id).changes
+    db.prepare('DELETE FROM album_moves WHERE fromAlbumId = ?').run(id) // 以它为来源的移动记录；以它为目标的留着，放回时目标已不在就只恢复来源
     db.prepare('DELETE FROM albums WHERE id = ?').run(id)
     return { deleted: true as const, manualRecordsRemoved: n }
   })()
@@ -304,7 +305,7 @@ export function deleteAlbum(id: number): { deleted: true; manualRecordsRemoved: 
 
 // ---------- 手动成员 ----------
 
-function checkIds(v: unknown): string[] {
+export function checkIds(v: unknown): string[] {
   if (!Array.isArray(v) || !v.length) throw new ApiError(400, 'ids 必须是非空的照片 id 数组')
   if (v.length > MAX_IDS) throw new ApiError(400, `一次最多 ${MAX_IDS} 张`)
   const out = new Set<string>()
@@ -316,7 +317,7 @@ function checkIds(v: unknown): string[] {
 }
 
 /** 拆成“库里存在”和“不存在”的照片 id（不存在的忽略并报告） */
-function splitKnown(ids: string[]): { known: string[]; unknown: string[] } {
+export function splitKnown(ids: string[]): { known: string[]; unknown: string[] } {
   const db = getDB()
   const has = db.prepare('SELECT 1 FROM photos WHERE id = ?')
   const known: string[] = []
