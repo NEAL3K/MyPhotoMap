@@ -10,6 +10,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "node --enable-source-maps dist/index.js",
     "build": "tsc -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts",
     "db:init": "tsx src/db/init.ts",
     "db:reset": "tsx scripts/reset-db.ts",
     "scan": "tsx scripts/scan-once.ts",
