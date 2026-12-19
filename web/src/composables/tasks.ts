@@ -1,0 +1,363 @@
+/**
+ * 后台任务（扫描、查询地名、预览补生成）的全局状态：齿轮按钮、图库管理共用同一份。
+ * 任务列表由服务器维护，界面启动时读一次，之后靠 /ws/events 的 task 事件实时更新；断线重连后重新读一次。
+ */
+import { computed, ref } from 'vue'
+import { subscribeTaskEvents } from './appEvents'
+import { toDisplayPath } from '../utils/libraryName'
+
+export type TaskKind = 'scan' | 'geocode' | 'preview'
+export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+
+export interface TaskInfo {
+  id: string
+  kind: TaskKind
+  /** 图库路径（与图库的 scanRoot 同写法），没有对象为 null */
+  target: string | null
+  status: TaskStatus
+  /** 已请求取消，正在收尾 */
+  cancelling: boolean
+  processed: number
+  total: number
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  result?: Record<string, any>
+  error?: string
+}
+
+export const isActive = (t: TaskInfo) => t.status === 'queued' || t.status === 'running'
+
+const KEEP_FINISHED = 8
+
+const tasks = ref<TaskInfo[]>([])
+let loaded = false
+let started = false
+
+// 进度样本（按任务 id）：用来按最近的处理速度估算剩余时间
+const samples = new Map<string, { t: number; n: number }[]>()
+const etaSec = ref<Record<string, number | null>>({})
+
+// 已经提示过结果的任务，避免重复提示；界面启动时就已结束的任务算已提示
+const notified = new Set<string>()
+const finishedHandlers = new Set<(t: TaskInfo) => void>()
+
+export interface TaskToast {
+  id: number
+  text: string
+  warn: boolean
+}
+const toast = ref<TaskToast | null>(null)
+let toastSeq = 0
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+// 完成的对勾：任务全部结束且至少有一个成功时，停留约 2 秒
+const showCheck = ref(false)
+let checkTimer: ReturnType<typeof setTimeout> | null = null
+
+// 失败的任务：在菜单里看过之后红点消失（记在本机，刷新页面后不再冒出来）
+const SEEN_KEY = 'mpm:seenFailedTasks'
+function loadSeen(): Set<string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(SEEN_KEY) || '[]')
+    return new Set(Array.isArray(v) ? v.map(String) : [])
+  } catch {
+    return new Set()
+  }
+}
+const seenFailed = loadSeen()
+const seenTick = ref(0)
+
+function sortTasks(list: TaskInfo[]): TaskInfo[] {
+  const active = list.filter(isActive).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const finished = list
+    .filter((t) => !isActive(t))
+    .sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
+    .slice(0, KEEP_FINISHED)
+  return [...active, ...finished]
+}
+
+function updateEta(t: TaskInfo) {
+  if (t.status !== 'running' || t.total <= 0) {
+    samples.delete(t.id)
+    if (etaSec.value[t.id] != null) etaSec.value = { ...etaSec.value, [t.id]: null }
+    return
+  }
+  const now = Date.now()
+  const list = samples.get(t.id) ?? []
+  list.push({ t: now, n: t.processed })
+  // 只看最近 20 秒
+  while (list.length > 2 && now - list[0].t > 20_000) list.shift()
+  samples.set(t.id, list)
+  const first = list[0]
+  const last = list[list.length - 1]
+  const dt = (last.t - first.t) / 1000
+  const dn = last.n - first.n
+  let eta: number | null = null
+  // 样本太少、进度几乎没动时估不准，不显示
+  if (dt >= 4 && dn >= 3) {
+    const left = t.total - t.processed
+    const e = left / (dn / dt)
+    if (left > 0 && Number.isFinite(e) && e < 24 * 3600) eta = e
+  }
+  if (etaSec.value[t.id] !== eta) etaSec.value = { ...etaSec.value, [t.id]: eta }
+}
+
+function showToast(text: string, warn = false) {
+  if (toastTimer) clearTimeout(toastTimer)
+  toast.value = { id: ++toastSeq, text, warn }
+  toastTimer = setTimeout(() => (toast.value = null), warn ? 6000 : 4000)
+}
+
+function formatBytes(bytes: number): string {
+  const mb = bytes / 1024 / 1024
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+}
+
+/** 任务结束的提示文字；失败不弹提示（齿轮上留红点，菜单里看原因） */
+export function finishText(t: TaskInfo): { text: string; warn: boolean } | null {
+  const r = t.result ?? {}
+  const n = (k: string) => Number(r[k] ?? 0)
+  if (t.kind === 'scan') {
+    if (t.status === 'cancelled') return { text: n('added') > 0 ? `扫描已停止：已新增 ${n('added')} 张` : '扫描已停止', warn: false }
+    if (t.status !== 'done') return null
+    const parts: string[] = []
+    if (n('added') > 0) parts.push(`新增 ${n('added')} 张`)
+    if (n('updated') > 0) parts.push(`更新 ${n('updated')} 张`)
+    if (n('cleaned') > 0) parts.push(`清理 ${n('cleaned')} 张`)
+    let text = `扫描完成：${parts.length ? parts.join('，') : '没有新照片'}`
+    if (n('errors') > 0) text += `，${n('errors')} 张读取出错`
+    return { text, warn: n('errors') > 0 }
+  }
+  if (t.kind === 'geocode') {
+    if (t.status === 'cancelled') return { text: `地名查询已停止：已查询 ${n('done')} 个地点`, warn: false }
+    if (t.status !== 'done') return null
+    let text = `地名查询完成：已查询 ${n('done')} 个地点`
+    if (n('failed') > 0) text += `，${n('failed')} 个失败`
+    if (r.quotaExceeded) text += '。额度用完，剩余的地点没有查询'
+    return { text, warn: n('failed') > 0 || !!r.quotaExceeded }
+  }
+  if (t.status === 'cancelled') return { text: `预览生成已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
+  if (t.status !== 'done') return null
+  let text = `预览生成完成：新生成 ${n('generated')} 张`
+  if (n('failed') > 0) text += `，${n('failed')} 张失败`
+  if (n('bytes') > 0) text += `，预览共占用 ${formatBytes(n('bytes'))}`
+  return { text, warn: n('failed') > 0 }
+}
+
+function onFinished(t: TaskInfo) {
+  if (notified.has(t.id)) return
+  notified.add(t.id)
+  const ft = finishText(t)
+  if (ft) showToast(ft.text, ft.warn)
+  for (const h of [...finishedHandlers]) h(t)
+}
+
+function apply(t: TaskInfo) {
+  const prev = tasks.value.find((x) => x.id === t.id)
+  // 任务不会从结束回到进行中：很快做完的任务，推送里的“已完成”可能比请求的返回（adoptTask）先到，
+  // 后到的“运行中”快照是旧的，不能盖掉已完成的状态
+  if (prev && !isActive(prev) && isActive(t)) return
+  const list = prev ? tasks.value.map((x) => (x.id === t.id ? t : x)) : [...tasks.value, t]
+  tasks.value = sortTasks(list)
+  updateEta(t)
+  if (!isActive(t)) {
+    if (loaded) onFinished(t)
+    else notified.add(t.id)
+    if (t.status === 'done' && !tasks.value.some(isActive)) flashCheck()
+  }
+}
+
+function flashCheck() {
+  showCheck.value = true
+  if (checkTimer) clearTimeout(checkTimer)
+  checkTimer = setTimeout(() => (showCheck.value = false), 2000)
+}
+
+async function reload() {
+  try {
+    const res = await fetch('/api/tasks')
+    if (!res.ok) return
+    const data = (await res.json()) as { tasks: TaskInfo[] }
+    const first = !loaded
+    const incoming = data.tasks ?? []
+    // 重连期间结束的任务也要提示；首次读取时已结束的任务不提示
+    if (first) for (const t of incoming) if (!isActive(t)) notified.add(t.id)
+    const known = new Set(incoming.map((t) => t.id))
+    // 服务器已不再列出的旧任务（被挤出最近列表）本地也丢掉
+    tasks.value = sortTasks(incoming)
+    for (const id of [...samples.keys()]) if (!known.has(id)) samples.delete(id)
+    for (const t of incoming) updateEta(t)
+    loaded = true
+    if (!first) for (const t of incoming) if (!isActive(t)) onFinished(t)
+  } catch {
+    /* 服务器暂时连不上：保持旧状态，重连后会再读 */
+  }
+}
+
+/** 启动任务状态同步（幂等）：读一次列表，并订阅实时推送 */
+export function startTaskSync() {
+  if (started) return
+  started = true
+  subscribeTaskEvents((e) => {
+    if (e.type === 'reconnected') void reload()
+    else apply(e.task as TaskInfo)
+  })
+  void reload()
+}
+
+/** 任务结束（完成、失败、取消）时回调，用于刷新数据；返回取消函数 */
+export function onTaskFinished(fn: (t: TaskInfo) => void): () => void {
+  finishedHandlers.add(fn)
+  return () => finishedHandlers.delete(fn)
+}
+
+/** 发起请求后立即把返回的任务并入本地列表，不等推送 */
+export function adoptTask(t: TaskInfo) {
+  if (!loaded) return
+  apply(t)
+}
+
+/** 请求取消；失败时抛出错误 */
+export async function cancelTask(id: string): Promise<void> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+  if (!res.ok && res.status !== 409) {
+    let msg = ''
+    try {
+      msg = (await res.json()).error
+    } catch { /* 非 JSON */ }
+    throw new Error(msg || `取消失败（${res.status}）`)
+  }
+}
+
+const activeTasks = computed(() => tasks.value.filter(isActive))
+
+/** 整体进度 0–1：把正在进行、已知总数的任务合起来算；没有已知总数时为 null（显示不定进度） */
+const overall = computed<number | null>(() => {
+  let p = 0
+  let n = 0
+  for (const t of activeTasks.value) {
+    if (t.total > 0) {
+      p += Math.min(t.processed, t.total)
+      n += t.total
+    }
+  }
+  return n > 0 ? p / n : null
+})
+
+const failedUnseen = computed(() => {
+  void seenTick.value
+  return tasks.value.filter((t) => t.status === 'failed' && !seenFailed.has(t.id))
+})
+
+/** 菜单打开：失败的任务算看过了，红点消失 */
+export function markFailedSeen() {
+  for (const t of tasks.value) if (t.status === 'failed') seenFailed.add(t.id)
+  seenTick.value++
+  // 只留还在列表里的任务 id，避免越攒越多
+  const alive = new Set(tasks.value.map((t) => t.id))
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify([...seenFailed].filter((id) => alive.has(id))))
+  } catch { /* 存储不可用时忽略 */ }
+}
+
+export function useTasks() {
+  return {
+    tasks,
+    activeTasks,
+    overall,
+    etaSec,
+    toast,
+    showCheck,
+    failedUnseen,
+    dismissToast: () => (toast.value = null),
+  }
+}
+
+// ---------- 显示用的文字 ----------
+
+export const kindName = (k: TaskKind) => (k === 'scan' ? '扫描' : k === 'geocode' ? '查询地名' : '生成预览')
+
+/** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
+export function shortenPath(display: string, max = 26): string {
+  if (display.length <= max) return display
+  const sep = display.includes('\\') ? '\\' : '/'
+  const parts = display.split(sep).filter((s, i) => s !== '' || i === 0)
+  if (parts.length <= 2) return display
+  const head = parts[0]
+  const tail: string[] = []
+  let len = head.length + sep.length + 1 + sep.length
+  for (let i = parts.length - 1; i > 0; i--) {
+    if (tail.length && len + parts[i].length + sep.length > max) break
+    tail.unshift(parts[i])
+    len += parts[i].length + sep.length
+  }
+  return `${head}${sep}…${sep}${tail.join(sep)}`
+}
+
+/** 任务对象的完整路径（按系统习惯显示）；没有对象时为空 */
+export function targetPath(t: TaskInfo): string {
+  return t.target ? toDisplayPath(t.target) : ''
+}
+
+/** 完整标题：「扫描 F:\Photos」，用于悬浮提示和读屏 */
+export function taskTitle(t: TaskInfo): string {
+  const p = targetPath(t)
+  const kind = kindName(t.kind) + (t.status === 'failed' ? '失败' : '')
+  return p ? `${kind} ${p}` : kind
+}
+
+/** 菜单里的一行标题：路径太长时中间省略 */
+export function taskTitleShort(t: TaskInfo): string {
+  const p = targetPath(t)
+  const kind = kindName(t.kind) + (t.status === 'failed' ? '失败' : '')
+  return p ? `${kind} ${shortenPath(p)}` : kind
+}
+
+export function percentOf(t: TaskInfo): number | null {
+  return t.total > 0 ? Math.min(100, Math.floor((Math.min(t.processed, t.total) / t.total) * 100)) : null
+}
+
+/** 剩余时间的文字；估不准时为空 */
+export function etaText(sec: number | null | undefined): string {
+  if (sec == null) return ''
+  if (sec < 15) return '马上完成'
+  if (sec < 60) return '不到 1 分钟'
+  const min = Math.round(sec / 60)
+  if (min < 60) return `约 ${min} 分钟`
+  const h = Math.floor(min / 60)
+  const m = min % 60
+  return m ? `约 ${h} 小时 ${m} 分钟` : `约 ${h} 小时`
+}
+
+/** 进度文字：排队 / 统计中 / 42% · 约 3 分钟 */
+export function progressText(t: TaskInfo, eta: number | null | undefined): string {
+  if (t.status === 'queued') return '排队中'
+  if (t.cancelling) return '正在停止…'
+  const pct = percentOf(t)
+  if (pct === null) return t.kind === 'scan' ? '正在统计文件…' : '准备中…'
+  const e = etaText(eta)
+  return e ? `${pct}% · ${e}` : `${pct}%`
+}
+
+// ---------- 取消前的确认 ----------
+
+/** 等待用户确认取消的任务；由全局的 TaskCancelConfirm 显示，齿轮菜单和图库管理共用 */
+export const cancelAsk = ref<TaskInfo | null>(null)
+export const askCancel = (t: TaskInfo) => (cancelAsk.value = t)
+
+/** 确认框文案：按任务种类、是否已开始区分 */
+export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm: string } {
+  const queued = t.status === 'queued'
+  if (t.kind === 'scan')
+    return queued
+      ? { title: '取消排队的扫描？', body: '还没有开始扫描，不会有任何改动。', confirm: '移出队列' }
+      : { title: '停止扫描？', body: '已经扫进来的照片会保留。', confirm: '停止扫描' }
+  if (t.kind === 'geocode')
+    return queued
+      ? { title: '取消排队的地名查询？', body: '还没有开始查询，不会消耗额度。', confirm: '移出队列' }
+      : { title: '停止查询地名？', body: '已经查到的地名会保留。', confirm: '停止查询' }
+  return queued
+    ? { title: '取消排队的预览生成？', body: '还没有开始生成，之后可以再来。', confirm: '移出队列' }
+    : { title: '停止生成预览？', body: '已经生成的预览会保留，之后可以继续。', confirm: '停止生成' }
+}

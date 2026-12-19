@@ -1,10 +1,8 @@
 import { Router } from 'express'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import crypto from 'node:crypto'
 import os from 'node:os'
-import { scanOnce } from '../services/scan'
-import { scanSessionManager } from '../services/websocket'
+import { startScanTask } from '../services/scanTask'
 
 export const scanRouter = Router()
 
@@ -90,7 +88,7 @@ scanRouter.post('/validate', async (req, res) => {
 })
 
 scanRouter.post('/', async (req, res) => {
-  const { folderPath, scanId: providedScanId, threadCount } = req.body || {}
+  const { folderPath, threadCount } = req.body || {}
 
   // 要求必須提供文件夾路徑
   if (!folderPath || folderPath.trim() === '') {
@@ -138,47 +136,17 @@ scanRouter.post('/', async (req, res) => {
       }
     }
 
-    // 生成或使用客户端提供的扫描会话 ID
-    const scanId = (typeof providedScanId === 'string' && providedScanId.trim().length > 0)
-      ? String(providedScanId)
-      : crypto.randomBytes(16).toString('hex')
-    console.log(`[Scan] Starting scan with ID: ${scanId}`)
-
-    // 创建扫描会话
-    scanSessionManager.createSession(scanId)
-
-    // 立即返回扫描 ID，让前端连接 WebSocket
-    res.json({ ok: true, scanId })
-
-    // 在后台执行扫描，通过 WebSocket 推送进度
-    scanOnce(normalizedPath, (progressData) => {
-      // 广播进度到所有连接的客户端
-      scanSessionManager.broadcast(scanId, progressData)
-    }, threadCount)
-      .then((result) => {
-        console.log(`[Scan] Scan ${scanId} completed:`, result)
-        // 发送最终结果
-        scanSessionManager.broadcast(scanId, {
-          processed: 0,
-          total: 0,
-          stage: 'complete' as const,
-          result
-        })
-        // 关闭会话
-        setTimeout(() => {
-          scanSessionManager.closeSession(scanId)
-        }, 3000)
+    // 登记成后台任务后立即返回；进度和取消见 /api/tasks
+    const { task, duplicate } = startScanTask(normalizedPath, Number.isFinite(Number(threadCount)) ? Number(threadCount) : undefined)
+    if (duplicate) {
+      return res.status(409).json({
+        error: '正在扫描',
+        message: '这个文件夹已经在扫描了，可以在设置按钮里查看进度',
+        task
       })
-      .catch((error) => {
-        console.error(`[Scan] Scan ${scanId} failed:`, error)
-        scanSessionManager.broadcast(scanId, {
-          processed: 0,
-          total: 0,
-          stage: 'error' as const,
-          error: error.message
-        })
-        scanSessionManager.closeSession(scanId)
-      })
+    }
+    console.log(`[Scan] 已登记扫描任务 ${task.id}：${normalizedPath}`)
+    res.status(202).json({ ok: true, task })
 
   } catch (error: any) {
     console.error('掃描失敗:', error)

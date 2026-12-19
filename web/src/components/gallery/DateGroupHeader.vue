@@ -146,7 +146,7 @@ function onClick() {
     color: #fff;
 }
 
-:global(.dark) .day-mark.all {
+html.dark .day-mark.all {
     color: #05070f;
 }
 

@@ -140,12 +140,12 @@ onBeforeUnmount(stop)
   --ws-o: 0.3;
 }
 
-:global(html.dark) .ws--water {
+html.dark .ws--water {
   --ws-c: #6aa6e0;
   --ws-o: 0.24;
 }
 
-:global(html.dark) .ws--amber {
+html.dark .ws--amber {
   --ws-c: #e8b050;
   --ws-o: 0.2;
 }

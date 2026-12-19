@@ -15,13 +15,14 @@
  * 由使用它的页面通过 .depth-N 写散开的样式（见 AlbumWall）。没有照片的相册画一张空白相纸。只用缩略图，不读原图。
  *
  * 入场（enter）：wait = 先藏着等待；full = 整叠相纸由上而下轻落，落位的同时下面两张顺势张开、露出边；
- * short = 滚入视口时的简短版。起始延迟由外层写在 --enter-delay 上（会被继承）。不传则直接静止呈现。
+ * short = 滚入视口时的简短版；born = 新建相册：三张相纸从上方错开依次轻落叠成一叠，封面的图片随后淡入，落定后整叠泛起一次很轻的暖光。
+ * 起始延迟由外层写在 --enter-delay 上（会被继承）。不传则直接静止呈现。
  * 缩略图先以空白纸面出现，加载完成后再淡入；浏览器缓存里已就绪的图直接显示，不闪。
  */
 import { computed, reactive } from 'vue'
 
 // urls：从上到下的缩略图地址；null 表示照片还没取到（占位）
-const props = defineProps<{ urls: (string | null)[]; empty?: boolean; enter?: 'wait' | 'full' | 'short' }>()
+const props = defineProps<{ urls: (string | null)[]; empty?: boolean; enter?: 'wait' | 'full' | 'short' | 'born' }>()
 
 const shown = computed(() => {
   const list = props.empty ? [null] : props.urls
@@ -165,19 +166,105 @@ const imgClass = (url: string) => (ready[url] ? ['is-ready', `is-${ready[url]}`]
   }
 }
 
-/* 低动效：没有入场，缩略图也不淡入 */
-:global(html[data-motion='low']) .pr {
+/* ---- 新建相册：相纸一张张落下 ----
+   用独立的 translate / opacity 属性做动画，不碰 transform：相纸静止的倾斜角度、悬停时的散开都照旧。
+   最底下的先落，封面最后落，错开 160ms；曲线和入场同一条，到位即停、不回弹。
+   图片等整叠落稳了再淡入；落定后一次暖光从整叠背后泛起、约两秒褪去，没有线条也没有边框。 */
+.stack.enter-born {
+  --born-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --born-drop: -72px; /* 落下前比静止位高多少 */
+  --born-dur: 680ms;
+  --born-gap: 160ms;
+  --born-fade-at: 760ms; /* 封面落稳（320 + 680 = 1000ms）前一点，图片开始淡入 */
+  --born-glow: color-mix(in srgb, #b88a2c 58%, transparent);
+}
+
+:global(.dark) .stack.enter-born {
+  --born-glow: color-mix(in srgb, #d6ae62 44%, transparent);
+}
+
+.stack.enter-born .pr {
+  animation: born-drop var(--born-dur) var(--born-ease) backwards;
+}
+.stack.enter-born .depth-2 {
+  animation-delay: var(--enter-delay, 0ms);
+}
+.stack.enter-born .depth-1 {
+  animation-delay: calc(var(--enter-delay, 0ms) + var(--born-gap));
+}
+.stack.enter-born .depth-0 {
+  animation-delay: calc(var(--enter-delay, 0ms) + var(--born-gap) * 2);
+}
+
+.stack.enter-born .pr img {
+  animation: born-img 420ms ease-out backwards;
+  animation-delay: calc(var(--enter-delay, 0ms) + var(--born-fade-at));
+}
+
+.stack.enter-born::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  z-index: 0; /* 在所有相纸后面，只在纸边外露出一圈柔光 */
+  pointer-events: none;
+  box-shadow: 0 0 44px 14px var(--born-glow);
+  opacity: 0;
+  animation: born-glow 2400ms ease-out backwards;
+  animation-delay: calc(var(--enter-delay, 0ms) + 900ms);
+}
+
+@keyframes born-drop {
+  from {
+    opacity: 0;
+    translate: 0 var(--born-drop);
+  }
+  35% {
+    opacity: 1;
+  }
+}
+
+@keyframes born-img {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes born-glow {
+  from,
+  to {
+    opacity: 0;
+  }
+  22% {
+    opacity: 1;
+  }
+}
+
+/* 低动效：没有入场，缩略图也不淡入，悬停散开直接到位。
+   下面用的是 scoped 样式里最直白的写法 html[…] .xx（编译后给 .xx 加上本组件的标记）。
+   不要写成 :global(html[…]) .xx：Vue 的 scoped 会把 :global() 后面的后代部分丢掉，规则变成只作用在 <html> 上，等于没写。
+   要用 :global() 就把整条选择器都包进去，像下面新建相册的那几条 */
+html[data-motion='low'] .pr {
   transition: none;
 }
 
-:global(html[data-motion='low']) .stack,
-:global(html[data-motion='low']) .stack .pr {
+html[data-motion='low'] .stack,
+html[data-motion='low'] .stack .pr {
   animation: none;
   opacity: 1;
 }
 
-:global(html[data-motion='low']) .pr img {
+html[data-motion='low'] .pr img {
   opacity: 1;
   transition: none;
+}
+
+/* 低动效：新建的相册不落下也没有暖光（卡片整体的淡入在 AlbumWall）。 */
+:global(html[data-motion='low'] .stack.enter-born .pr),
+:global(html[data-motion='low'] .stack.enter-born .pr img) {
+  animation: none;
+}
+
+:global(html[data-motion='low'] .stack.enter-born::after) {
+  display: none;
 }
 </style>

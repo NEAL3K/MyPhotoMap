@@ -13,7 +13,7 @@ const home = useTempHome()
 // 动态加载：必须等工作目录切到临时目录之后，数据库和预览目录才会指向临时目录
 const { getDB, prepareDB } = await import('../src/db')
 const sp = await import('../src/services/screenPreview')
-const { getPreviewStatus, runPreviewBackfill, stopPreviewBackfill } = await import('../src/services/previewBackfill')
+const { getPreviewStatus, runPreviewBackfill } = await import('../src/services/previewBackfill')
 const { removeLibrary } = await import('../src/services/libraries')
 const { scanOnce } = await import('../src/services/scan')
 const { PATHS } = await import('../src/config')
@@ -246,9 +246,11 @@ describe('补生成与断点续跑', () => {
     )
 
     // 第一次：做了 2 张就请求中断（并发 1，保证中断点确定）
+    const ac = new AbortController()
     const first = await runPreviewBackfill({
       concurrency: 1,
-      onProgress: (run) => { if (run.processed >= 2) void stopPreviewBackfill() },
+      signal: ac.signal,
+      onProgress: (run) => { if (run.processed >= 2) ac.abort() },
     })
     assert.equal(first.stopped, true)
     assert.equal(first.generated, 2)

@@ -170,7 +170,7 @@ function setRange(which: 'focalMin' | 'focalMax', e: Event) {
   --amber: #b9791a;
 }
 
-:global(html.dark) .filter {
+html.dark .filter {
   --amber: #e0a63a;
 }
 
@@ -240,7 +240,7 @@ function setRange(which: 'focalMin' | 'focalMax', e: Event) {
   outline: none;
 }
 
-:global(html.dark) .panel {
+html.dark .panel {
   box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55);
 }
 
