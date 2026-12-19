@@ -53,6 +53,8 @@ export interface Photo {
   aspectRatio?: number
   dateTaken?: string
   originalUrl?: string
+  // 屏幕尺寸预览：像素很多的照片才有，查看器平时显示它；没有则直接用原图
+  previewUrl?: string | null
   thumbnailUrl?: string
   // 原始文件的绝对路径（以 / 分隔）
   storageKey?: string
