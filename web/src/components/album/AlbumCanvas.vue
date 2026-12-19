@@ -6,12 +6,20 @@
       <!-- 团：只留标签，位置写在容器上（可平移），缩放写在 .label 上，两者互不干扰 -->
       <div v-for="c in layout.shown" :key="c.rkey" class="cluster" :data-fresh="c.fresh ? '' : null"
         :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
-        <div class="label" :data-w="c.fw + LABEL_SPILL" :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }">
+        <!-- 拆分选择状态：整个标题区（两行字加方框）都是「选这一团」的点击区，未选 / 半选时全选，全选时取消 -->
+        <div class="label" :class="{ pickable: selecting }" :data-group="selecting ? c.key : null" :data-w="c.fw + LABEL_SPILL"
+          :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }">
           <div class="l1">
-            <!-- 拆分选择状态：标题前的方框，勾选 / 取消整团，部分选中时是半选。鼠标点击走画布的指针处理（画布捕获了指针），键盘空格、回车走 click -->
-            <button v-if="selecting" type="button" role="checkbox" class="gbox" :class="groupState(c.cluster)" :data-group="c.key"
+            <!-- 标题前的方框：全选是对勾，部分选中是一横。鼠标点击走画布的指针处理（画布捕获了指针），键盘空格、回车走 click -->
+            <button v-if="selecting" type="button" role="checkbox" class="gbox" :class="groupState(c.cluster)"
               :aria-checked="groupState(c.cluster) === 'some' ? 'mixed' : groupState(c.cluster) === 'all'"
-              :aria-label="`选择${c.cluster.title}的 ${c.n} 张照片`" @click="onGroupClick($event, c.key)"></button>
+              :aria-label="`选择${c.cluster.title}的 ${c.n} 张照片`" @click="onGroupClick($event, c.key)">
+              <!-- 固定 viewBox 18×18 与方框外沿重合，勾和横线的外框中心都落在 (9, 9) -->
+              <svg v-if="groupState(c.cluster) !== 'none'" class="gmark" viewBox="0 0 18 18" aria-hidden="true">
+                <path v-if="groupState(c.cluster) === 'all'" d="M4.6 9.1L7.7 12L13.4 5.6" />
+                <path v-else d="M4.6 9H13.4" />
+              </svg>
+            </button>
             <span class="l1-text" v-tooltip.overflow="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></span>
           </div>
           <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</div>
@@ -44,7 +52,7 @@
       <button type="button" class="zbtn fit" @click="fit(true)">适应</button>
     </div>
 
-    <div class="hint">{{ selecting ? '点照片勾选 · Shift 点另一张连选 · 点标题前的方框选整团 · 拖动平移 · 滚轮缩放' : '拖动平移 · 滚轮缩放 · 点照片查看大图' }}</div>
+    <div class="hint">{{ selecting ? '点照片勾选 · Shift 点另一张连选 · 点分组标题选整团 · 拖动平移 · 滚轮缩放' : '拖动平移 · 滚轮缩放 · 点照片查看大图' }}</div>
   </div>
 </template>
 
@@ -67,7 +75,7 @@ const props = withDefaults(defineProps<{
   selected?: ReadonlySet<string>
 }>(), { mode: '', selecting: false, selected: () => new Set<string>() })
 // open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）
-// pick：选择状态下点了某张照片（range：按着 Shift，连选到上一次点的那张）；pick-group：点了某一团标题前的方框
+// pick：选择状态下点了某张照片（range：按着 Shift，连选到上一次点的那张）；pick-group：点了某一团的标题区（含方框）
 const emit = defineEmits<{
   (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void
   (e: 'pick', photoId: string, range: boolean): void
@@ -889,7 +897,7 @@ watch(
   -webkit-user-drag: none;
 }
 
-/* 拆分的选择状态：标题前的方框，勾选整团。显示成 18px，可点区域扩到 32px；半选时画一横 */
+/* 拆分的选择状态：标题前的方框（整个标题区都可点），勾选整团。显示成 18px，可点区域扩到 32px；半选时画一横 */
 .gbox {
   position: relative;
   flex: none;
@@ -923,27 +931,47 @@ watch(
   background: #e0a63a;
 }
 
-.gbox.all::after {
-  content: '';
+/* 勾和横线是 SVG：viewBox 与方框外沿（18×18）重合，铺满外沿，所以图形的外框中心就是方框中心 */
+.gmark {
   position: absolute;
-  left: 4px;
-  top: 1px;
-  width: 4px;
-  height: 8px;
-  border: solid currentColor;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
+  inset: -1.5px; /* 抵消 1.5px 的边框，铺到外沿 */
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
 }
 
-.gbox.some::after {
+.gmark path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 选择状态下整个标题区可点：光标变手形，悬停时底下浮一层淡底，方框边框同步加深 */
+.label.pickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.label.pickable::before {
   content: '';
   position: absolute;
-  left: 3px;
-  right: 3px;
-  top: 6.5px;
-  height: 2px;
-  border-radius: 1px;
-  background: currentColor;
+  inset: -4px -8px -4px -6px;
+  z-index: -1;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--p-text) 9%, transparent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.label.pickable:hover::before {
+  opacity: 1;
+}
+
+.label.pickable:hover .gbox:not(.all):not(.some) {
+  border-color: var(--p-text);
 }
 
 .gbox:focus-visible {
@@ -1093,6 +1121,7 @@ watch(
 }
 
 html[data-motion='low'] .gbox,
+html[data-motion='low'] .label.pickable::before,
 html[data-motion='low'] .zbtn {
   transition: none;
 }
