@@ -73,6 +73,17 @@
                   </svg>
                 </button>
               </nav>
+
+              <!-- 全部图库的汇总：固定在侧栏底部，不随列表滚动；勾选模式下照常显示 -->
+              <div v-if="libs.length" class="lib-side-foot">
+                <p class="lib-side-line">{{ libs.length }} 个图库 · {{ allPhotos }} 张</p>
+                <p class="lib-side-line">{{ formatSize(allOriginals) }} ·
+                  <template v-if="allCache.state === 'ready'">
+                    <span v-tooltip="allCache.tip">缓存 {{ formatBytes(allCache.bytes) }}</span>
+                  </template>
+                  <template v-else>{{ allCache.text }}</template>
+                </p>
+              </div>
             </aside>
 
             <section class="lib-main">
@@ -129,6 +140,13 @@
                     <div class="lib-stat">
                       <span class="lib-stat-label">空间</span>
                       <span class="lib-stat-num">{{ formatSize(cur.totalSize) }}</span>
+                      <!-- 缓存这一行始终占位，统计前后卡片高度不变 -->
+                      <span class="lib-stat-sub">
+                        <template v-if="curCache.state === 'ready'">
+                          <span v-tooltip="curCache.tip">另有缓存 {{ formatBytes(curCache.bytes) }}</span>
+                        </template>
+                        <template v-else>{{ curCache.text }}</template>
+                      </span>
                     </div>
                     <div class="lib-stat">
                       <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
@@ -142,36 +160,6 @@
                       <span class="lib-stat-label">成片</span>
                       <span class="lib-stat-num">{{ cur.editedCount }}</span>
                     </div>
-                  </div>
-
-                  <div class="lib-group">
-                    <h4 class="lib-group-title">占用空间</h4>
-                    <div class="lib-space" role="table" aria-label="占用空间">
-                      <div class="lib-space-row lib-space-head" role="row">
-                        <span class="lib-space-state" role="cell">{{ spaceNote }}</span>
-                        <span class="lib-space-col" role="columnheader">本图库</span>
-                        <span class="lib-space-col" role="columnheader">全部图库</span>
-                      </div>
-                      <div v-for="r in spaceRows" :key="r.key" class="lib-space-row" :class="{ 'is-total': r.key === 'total' }"
-                        role="row">
-                        <span class="lib-space-name" role="rowheader">{{ r.name }}</span>
-                        <span class="lib-space-cell" role="cell">
-                          <template v-if="r.mine">
-                            <span class="lib-space-size">{{ formatBytes(r.mine.bytes) }}</span>
-                            <span class="lib-space-count">{{ r.mine.files }} 个文件</span>
-                          </template>
-                          <span v-else class="lib-space-size lib-space-wait">统计中…</span>
-                        </span>
-                        <span class="lib-space-cell" role="cell">
-                          <template v-if="r.all">
-                            <span class="lib-space-size">{{ formatBytes(r.all.bytes) }}</span>
-                            <span class="lib-space-count">{{ r.all.files }} 个文件</span>
-                          </template>
-                          <span v-else class="lib-space-size lib-space-wait">统计中…</span>
-                        </span>
-                      </div>
-                    </div>
-                    <p v-if="strayNote" class="lib-space-foot">{{ strayNote }}</p>
                   </div>
 
                   <div class="lib-group">
@@ -339,7 +327,7 @@ import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import { usePreviewBackfill } from '../../composables/previews'
-import { useLibraryStorage, emptyParts, type StorageBucket } from '../../composables/libraryStorage'
+import { useLibraryStorage, emptyParts, type StorageBucket, type StorageParts } from '../../composables/libraryStorage'
 import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
 import '../settings/settings.css'
 
@@ -433,40 +421,40 @@ const previewDesc = computed(() => {
 // 地名任务进行中的说明（同上：不显示开始前的旧统计）
 const geoRunningDesc = (t: TaskInfo) => (t.status === 'queued' ? '排队等待查询' : t.total > 0 ? `本次查询 ${t.total} 个地点` : '正在统计需要查询的地点')
 
-// 占用空间：原图来自图库列表，缩略图和两种预览来自服务器后台统计的缓存（统计前显示「统计中」，更新后自动刷新）
+// 缓存（缩略图 + HEIC 预览 + 屏幕预览）：由服务器后台统计、缓存，统计前显示「统计缓存中…」，更新后自动刷新
 const storage = useLibraryStorage(computed(() => props.show))
-type SpaceRow = { key: string; name: string; mine: StorageBucket | null; all: StorageBucket | null }
-const spaceRows = computed<SpaceRow[]>(() => {
-  const l = cur.value
+type CacheView =
+  | { state: 'wait'; text: string }
+  | { state: 'ready'; bytes: number; tip: string }
+const sumBytes = (p: StorageParts) => p.thumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
+// 分项文字：没有的项写「—」，不写 0 B
+function cacheTip(p: StorageParts) {
+  const f = (name: string, b: StorageBucket) => `${name} ${b.bytes > 0 ? formatBytes(b.bytes) : '—'}`
+  return `${f('缩略图', p.thumbs)} · ${f('HEIC 预览', p.previews)} · ${f('屏幕预览', p.screenPreviews)}`
+}
+const waitText = computed(() => (storage.failed.value ? '缓存读取失败' : '统计缓存中…'))
+// 当前图库
+const curCache = computed<CacheView>(() => {
   const snap = storage.snapshot.value
-  if (!l) return []
-  const mineParts = snap ? (snap.libraries.find((x) => x.root === l.root) ?? emptyParts()) : null
-  const originals: StorageBucket = { files: l.photoCount, bytes: l.totalSize }
-  const allOriginals: StorageBucket = {
-    files: libs.value.reduce((n, x) => n + x.photoCount, 0),
-    bytes: libs.value.reduce((n, x) => n + x.totalSize, 0),
-  }
-  const sum = (...bs: (StorageBucket | null)[]): StorageBucket | null =>
-    bs.some((b) => !b) ? null : { files: bs.reduce((n, b) => n + b!.files, 0), bytes: bs.reduce((n, b) => n + b!.bytes, 0) }
-  const parts = [['thumbs', '缩略图'], ['previews', 'HEIC 预览'], ['screenPreviews', '屏幕预览']] as const
-  const rows: SpaceRow[] = [{ key: 'originals', name: '原图', mine: originals, all: allOriginals }]
-  for (const [k, name] of parts) rows.push({ key: k, name, mine: mineParts?.[k] ?? null, all: snap?.total[k] ?? null })
-  rows.push({
-    key: 'total',
-    name: '合计',
-    mine: sum(originals, ...parts.map(([k]) => mineParts?.[k] ?? null)),
-    all: sum(allOriginals, ...parts.map(([k]) => snap?.total[k] ?? null)),
-  })
-  return rows
+  const l = cur.value
+  if (!snap || !l) return { state: 'wait', text: waitText.value }
+  const p = snap.libraries.find((x) => x.root === l.root) ?? emptyParts()
+  const bytes = sumBytes(p)
+  if (bytes === 0) return { state: 'wait', text: '无缓存' }
+  return { state: 'ready', bytes, tip: cacheTip(p) }
 })
-const spaceNote = computed(() => (storage.failed.value ? '读取失败' : storage.snapshot.value && storage.computing.value ? '正在更新…' : ''))
-// 不属于任何图库的残留文件已计入「全部图库」，在表下说明
-const strayNote = computed(() => {
-  const o = storage.snapshot.value?.other
-  if (!o) return ''
-  const files = o.thumbs.files + o.previews.files + o.screenPreviews.files
-  const bytes = o.thumbs.bytes + o.previews.bytes + o.screenPreviews.bytes
-  return files > 0 ? `另有 ${files} 个残留文件（${formatBytes(bytes)}）不属于任何图库，已计入「全部图库」。` : ''
+// 全部图库：各图库加不属于任何图库的残留文件，等于三个缓存目录在硬盘上的实际大小
+const allPhotos = computed(() => libs.value.reduce((n, x) => n + x.photoCount, 0))
+const allOriginals = computed(() => libs.value.reduce((n, x) => n + x.totalSize, 0))
+const allCache = computed<CacheView>(() => {
+  const snap = storage.snapshot.value
+  if (!snap) return { state: 'wait', text: waitText.value }
+  const bytes = sumBytes(snap.total)
+  if (bytes === 0) return { state: 'wait', text: '无缓存' }
+  const o = snap.other
+  const strayFiles = o.thumbs.files + o.previews.files + o.screenPreviews.files
+  const stray = strayFiles > 0 ? `；含 ${strayFiles} 个不属于任何图库的残留文件（${formatBytes(sumBytes(o))}）` : ''
+  return { state: 'ready', bytes, tip: cacheTip(snap.total) + stray }
 })
 
 // 移除成功后置位，关闭对话框时刷新页面
@@ -1358,72 +1346,31 @@ onBeforeUnmount(() => {
   color: var(--ui-text-muted);
 }
 
-/* 占用空间：表头、行都靠留白和字号分开，不画线；数字右对齐，文件数在大小下面用小号次要色 */
-.lib-space {
-  display: grid;
-  grid-template-columns: 112px 132px 132px;
-  column-gap: 12px;
-  row-gap: 12px;
-  justify-content: start;
-}
-
-.lib-space-row {
-  display: contents;
-}
-
-.lib-space-head > span {
+/* 卡片里的缓存小字：始终占一行，统计前后高度不变 */
+.lib-stat-sub {
+  position: relative;
+  z-index: 1;
+  min-height: 1.5em;
   font-size: var(--sd-fs-cap);
+  line-height: 1.5;
   color: var(--ui-text-muted);
 }
 
-.lib-space-state {
-  align-self: end;
-}
-
-.lib-space-col {
-  align-self: end;
-  text-align: right;
-}
-
-.lib-space-name {
-  align-self: center;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-name);
-  color: var(--ui-text-highlighted);
-}
-
-.lib-space-cell {
+/* 侧栏底部的全部图库汇总：和列表之间靠留白，不画线 */
+.lib-side-foot {
   display: flex;
+  flex-shrink: 0;
   flex-direction: column;
-  align-items: flex-end;
   gap: 2px;
+  padding: 10px 8px 4px;
 }
 
-.lib-space-size {
-  font-size: var(--sd-fs-body);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-highlighted);
-}
-
-.lib-space-count {
+.lib-side-line {
+  margin: 0;
   font-size: var(--sd-fs-cap);
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
-  color: var(--ui-text-muted);
-}
-
-.lib-space-wait {
-  color: var(--ui-text-muted);
-}
-
-/* 合计：和上面的项之间多留一段空白，不画线 */
-.lib-space-row.is-total > * {
-  margin-top: 10px;
-}
-
-.lib-space-foot {
-  margin: 12px 0 0;
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
+  color: var(--sd-chrome-text);
 }
 
 /* 维护操作：每项一行，进度条跟在自己这一行下面，互不挤占；行与行之间只靠留白分开，不画线 */
