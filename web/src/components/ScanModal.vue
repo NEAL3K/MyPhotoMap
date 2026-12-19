@@ -22,38 +22,20 @@
               :cpu-cores="cpuCores" :has-hyper-threading="hasHyperThreading" :max-threads="maxThreads"
               v-model:thread-count="threadCount" @start-scan="handleStartScan" @back="step = 'input'" />
 
-            <!-- 扫描中阶段 -->
-            <ScanProgressStep v-else-if="step === 'scanning'" key="scanning" :display-progress="displayProgress"
-              :current-file="currentFile" />
-
-            <!-- 结果显示阶段 -->
-            <ScanResultStep v-else-if="step === 'result'" key="result" :result="result"
-              :show-file-record-modal="showFileRecordModal" :current-category="currentCategory"
-              @stat-click="handleStatClick" @confirm="handleReload" />
           </Transition>
         </div>
       </div>
     </Transition>
   </Teleport>
-
-  <!-- 文件记录框 (独立组件) -->
-  <FileRecordModal v-model:show="showFileRecordModal" :category="currentCategory" :files="currentFileList"
-    :category-config="categoryConfigData" @before-enter="handleRecordBeforeEnter"
-    @before-leave="handleRecordBeforeLeave" />
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, onMounted, onUnmounted, computed } from 'vue'
-import FileRecordModal from './FileRecordModal.vue'
+import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import ScanInputStep from './scan/ScanInputStep.vue'
 import ScanBrowseStep from './scan/ScanBrowseStep.vue'
 import ScanConfirmStep from './scan/ScanConfirmStep.vue'
-import ScanProgressStep from './scan/ScanProgressStep.vue'
-import ScanResultStep from './scan/ScanResultStep.vue'
-import { createProgressAdapter, type ProgressAdapter } from '../utils/progressAdapter'
-import { ProgressTracker } from '../utils/progressTracker'
-import type { Step, CategoryType, ScanResult, FileDetails } from './scan/types'
-import { categoryConfig } from './scan/types'
+import { adoptTask, type TaskInfo } from '../composables/tasks'
+import type { Step } from './scan/types'
 
 
 const props = defineProps<{
@@ -64,7 +46,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:show', value: boolean): void
-  (e: 'scan-complete'): void
+  /** 扫描任务已登记，在后台运行；对话框随即关闭 */
+  (e: 'started', task: TaskInfo): void
 }>()
 
 // CPU信息和线程数设置
@@ -79,38 +62,8 @@ const containerRef = ref<HTMLDivElement>()
 const inputStepRef = ref<InstanceType<typeof ScanInputStep>>()
 const browseStepRef = ref<InstanceType<typeof ScanBrowseStep>>()
 
-const result = ref<ScanResult>({
-  added: 0,
-  updated: 0,
-  skippedFiles: 0,
-  existingPhotos: 0,
-  errors: 0,
-  cleaned: 0
-})
-
-// 文件详情状态
-const fileDetails = ref<FileDetails>({
-  added: [],
-  updated: [],
-  existingPhotos: [],
-  skippedFiles: [],
-  errors: [],
-  cleaned: []
-})
-
-// 文件记录框状态
-const showFileRecordModal = ref(false)
-const currentCategory = ref<CategoryType>('added')
-const categoryConfigData = categoryConfig
-
-// 当前显示的文件列表
-const currentFileList = computed(() => fileDetails.value[currentCategory.value])
-
-// 进度相关状态
-const displayProgress = ref(0)
-const currentFile = ref('')
-let progressAdapter: ProgressAdapter | null = null
-let progressTracker: ProgressTracker | null = null
+// 正在向服务器登记扫描，防止重复提交
+const starting = ref(false)
 
 // 输入错误状态
 const inputError = ref('')
@@ -158,13 +111,6 @@ watch(() => props.show, (newShow) => {
 })
 
 const handleCancel = () => {
-  if (step.value === 'scanning') return
-
-  if (step.value === 'result') {
-    handleReload()
-    return
-  }
-
   emit('update:show', false)
 }
 
@@ -261,11 +207,10 @@ const fetchCPUInfo = async () => {
   }
 }
 
+// 开始扫描：登记成后台任务就关闭对话框，进度在设置按钮和图库管理里看
 const handleStartScan = async () => {
-  step.value = 'scanning'
-  displayProgress.value = 0
-  currentFile.value = ''
-
+  if (starting.value) return
+  starting.value = true
   try {
     const response = await fetch('/api/scan', {
       method: 'POST',
@@ -278,124 +223,22 @@ const handleStartScan = async () => {
 
     if (!response.ok) {
       const message = await parseErrorMessage(response, '扫描失败')
+      step.value = 'input'
       showInputError(message)
       return
     }
 
     const data = await response.json()
-    const scanId = data.scanId
-
-    if (!scanId) {
-      throw new Error('服务器未返回扫描 ID')
+    if (data.task) {
+      adoptTask(data.task as TaskInfo)
+      emit('started', data.task as TaskInfo)
     }
-
-    progressTracker = new ProgressTracker({
-      minSpeed: 0.001,
-      onUpdate: (progress) => {
-        displayProgress.value = progress
-      }
-    })
-    progressTracker.start()
-
-    progressAdapter = createProgressAdapter()
-
-    progressAdapter.onProgress((progressData) => {
-      if (progressData.currentFile) {
-        currentFile.value = progressData.currentFile
-      }
-
-      if (progressData.total > 0) {
-        const actualProgress = progressData.processed / progressData.total
-        progressTracker?.setActualProgress(actualProgress)
-      }
-
-      if (progressData.stage === 'complete') {
-        progressTracker?.complete()
-
-        const finalResult = progressData.result
-        if (finalResult) {
-          result.value = {
-            added: finalResult.added || 0,
-            updated: finalResult.updated || 0,
-            skippedFiles: finalResult.skippedFiles || 0,
-            existingPhotos: finalResult.existingPhotos || 0,
-            errors: finalResult.errors || 0,
-            cleaned: finalResult.cleaned || 0
-          }
-
-          if (finalResult.fileDetails) {
-            fileDetails.value = {
-              added: finalResult.fileDetails.added || [],
-              updated: finalResult.fileDetails.updated || [],
-              existingPhotos: finalResult.fileDetails.existingPhotos || [],
-              skippedFiles: finalResult.fileDetails.skippedFiles || [],
-              errors: finalResult.fileDetails.errors || [],
-              cleaned: finalResult.fileDetails.cleaned || []
-            }
-          }
-        }
-
-        setTimeout(() => {
-          step.value = 'result'
-          cleanupProgress()
-        }, 1000)
-      } else if (progressData.stage === 'error') {
-        step.value = 'input'
-        showInputError(progressData.error || '扫描过程中发生错误')
-        cleanupProgress()
-      }
-    })
-
-    progressAdapter.onError((error) => {
-      step.value = 'input'
-      showInputError('连接中断：' + (error?.message || '未知错误'))
-      cleanupProgress()
-    })
-
-    await progressAdapter.connect(scanId)
+    emit('update:show', false)
   } catch (error: any) {
     step.value = 'input'
     showInputError(error.message || '无法连接到服务器，请检查服务器是否正常运行')
-    cleanupProgress()
-  }
-}
-
-const cleanupProgress = () => {
-  if (progressTracker) {
-    progressTracker.stop()
-    progressTracker = null
-  }
-  if (progressAdapter) {
-    progressAdapter.disconnect()
-    progressAdapter = null
-  }
-}
-
-const handleReload = () => {
-  emit('scan-complete')
-  window.location.reload()
-}
-
-const handleStatClick = (category: CategoryType) => {
-  if (showFileRecordModal.value && currentCategory.value === category) {
-    showFileRecordModal.value = false
-    return
-  }
-  currentCategory.value = category
-  showFileRecordModal.value = true
-}
-
-const handleRecordBeforeEnter = () => {
-  const container = containerRef.value
-  if (container) {
-    container.classList.add('container-shifted')
-  }
-}
-
-const handleRecordBeforeLeave = () => {
-  const container = containerRef.value
-  if (container) {
-    container.classList.remove('container-shifted')
+  } finally {
+    starting.value = false
   }
 }
 
@@ -443,13 +286,6 @@ const handleGlobalKeyup = (event: KeyboardEvent) => {
         step.value = 'input'
       }
       break
-    case 'scanning':
-      break
-    case 'result':
-      if (event.key === 'Enter' || event.key === 'Escape') {
-        handleReload()
-      }
-      break
   }
 }
 
@@ -494,7 +330,6 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', handleGlobalKeydown, true)
   window.removeEventListener('keyup', handleGlobalKeyup)
-  cleanupProgress()
 })
 </script>
 
@@ -535,11 +370,6 @@ onUnmounted(() => {
   overflow: hidden;
   overflow: hidden;
   transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), height 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-}
-
-/* 扫描框左移状态 */
-.modal-container.container-shifted {
-  transform: translateX(-5vw);
 }
 
 @keyframes modalSlideIn {
