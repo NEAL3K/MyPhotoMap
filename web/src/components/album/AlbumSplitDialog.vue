@@ -189,6 +189,24 @@ function onEnter(e: KeyboardEvent) {
   overscroll-behavior: contain;
 }
 
+/* 细滚动条：只留一道低调的滑块，没有上下箭头（标准的 scrollbar-width 在这里仍会画出小箭头，所以用 webkit 写法） */
+.sd-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sd-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sd-list::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--p-muted) 50%, transparent);
+}
+
+.sd-list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--p-muted) 75%, transparent);
+}
+
 .sd-group {
   margin: 14px 0 4px 10px;
   font-size: 12px;
