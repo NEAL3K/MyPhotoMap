@@ -18,7 +18,7 @@
                             <!-- 缩略图 → 屏幕尺寸预览 → 原图：缩略图先占位，预览画出来后淡入覆盖；
                                  原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
                             <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
-                                <div class="zoom-layer" :class="{ 'gpu-layer': gpuLayer }" :style="transformStyle" @dblclick="onImageDblclick">
+                                <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
                                     <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
                                     <img v-if="baseSrc && !baseFailed" :key="photo.id" class="img base-img"
                                         :class="{ loaded: baseLoaded, instant: baseInstant }" :src="baseSrc" :alt="photo.title || ''" decoding="async" draggable="false"
@@ -666,18 +666,6 @@ const { transformStyle, isZoomed, isDragging, isMoving, focusView, scale, target
 // ---- 放大瓦片 ----
 // 有预览的照片放大到比预览更清晰时，不在浏览器里加载整张原图，而是向服务器按视口请求 512×512 的小块（见 useTileLayer.ts）；
 // 瓦片不可用（服务器解码失败、图太大）时才退回加载原图
-// 手势进行中把缩放层提升成合成层（will-change: transform）：每帧改 transform 只在 GPU 上挪动已有的画面，不再重绘预览和几十块瓦片；
-// 手势停下后过一小会儿（等瓦片补上）再撤掉，让浏览器按最终倍数重新光栅化，避免长期挂着合成层放大后发糊
-const GPU_LAYER_HOLD_MS = 500
-const gpuLayer = ref(false)
-let gpuTimer: ReturnType<typeof setTimeout> | null = null
-watch(isMoving, (moving) => {
-    if (gpuTimer) clearTimeout(gpuTimer)
-    gpuTimer = null
-    if (moving) gpuLayer.value = true
-    else gpuTimer = setTimeout(() => { gpuTimer = null; gpuLayer.value = false }, GPU_LAYER_HOLD_MS)
-})
-onUnmounted(() => { if (gpuTimer) clearTimeout(gpuTimer) })
 
 const tileLayer = useTileLayer({
     photoId: computed(() => photo.value?.id ?? null),
@@ -1395,14 +1383,11 @@ const postProcess = computed(() => {
 }
 
 /* 缩放层：包裹缩略图与原图，变换由 usePanZoom 逐帧驱动。
-   平时不加 will-change（长期挂着合成层放大后会发糊）；手势进行中加 .gpu-layer，停下后撤掉（见脚本里的 gpuLayer） */
+   不加 will-change：手势中挂上、停下后撤掉的合成层，撤掉那一刻浏览器会重新光栅化，画面会平移 1–3 px 跳一下（真 Chrome 实测）；
+   长期挂着又会让放大后发糊 */
 .zoom-layer {
     position: absolute;
     inset: 0;
-}
-
-.zoom-layer.gpu-layer {
-    will-change: transform;
 }
 
 .frame.has-ratio {
