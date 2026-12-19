@@ -221,7 +221,8 @@ export function prepareDB() {
     PRIMARY KEY (groupId, provider, kind)
   );
 
-  -- 相册：filter 是 PhotoFilter 的 JSON（NULL = 没有筛选条件，只含手动加入的照片）；position 为手动排序（NULL = 按日期）
+  -- 相册：filter 是 PhotoFilter 的 JSON（NULL = 没有筛选条件，只含手动加入的照片）；position 为手动排序（NULL = 按日期）。
+  -- sourcePresetIds（旧库由下面的迁移补列）：确认建议时记下它来自哪些预设（JSON 数组），NULL = 手动建的 / 拆分复制的 / 老相册
   CREATE TABLE IF NOT EXISTS albums (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -284,6 +285,9 @@ export function prepareDB() {
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
   if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')
+  // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
+  const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
+  if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
 
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）
   const now = new Date().toISOString()

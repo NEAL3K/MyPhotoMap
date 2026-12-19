@@ -21,6 +21,7 @@ type AlbumRow = {
   description: string | null
   coverPhotoId: string | null
   filter: string | null
+  sourcePresetIds: string | null
   position: number | null
   createdAt: string
   updatedAt: string
@@ -31,6 +32,7 @@ export type AlbumSummary = {
   name: string
   description: string | null
   filter: PhotoFilter | null // null = 没有筛选条件
+  sourcePresetIds: string[] | null // 确认建议时记下的来源预设；null = 手动建的、拆分复制的或老相册。只用来判断建议是否已收，接口不能直接改
   position: number | null
   coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则取最早拍摄的成员；相册为空时 null
   coverChosen: boolean // 封面是否是手动设定的
@@ -70,6 +72,19 @@ export function membershipSql(albumId: number, filter: PhotoFilter | null): { wh
   return {
     where: `(${manual(1)} OR (${f.where} AND NOT ${manual(-1)}))`,
     params: [albumId, ...f.params, albumId],
+  }
+}
+
+/** 解析库里存的来源预设；空、损坏或空数组都当作没有来源（按「盖住任何预设的建议」处理） */
+export function parseSourcePresetIds(json: string | null): string[] | null {
+  if (!json) return null
+  try {
+    const v = JSON.parse(json)
+    if (!Array.isArray(v)) return null
+    const ids = v.filter((x): x is string => typeof x === 'string' && x !== '')
+    return ids.length ? ids : null
+  } catch {
+    return null
   }
 }
 
@@ -152,6 +167,7 @@ function summarize(row: AlbumRow): AlbumSummary {
     name: row.name,
     description: row.description,
     filter,
+    sourcePresetIds: parseSourcePresetIds(row.sourcePresetIds),
     position: row.position,
     coverPhotoId: cover,
     coverChosen,
@@ -234,14 +250,19 @@ function asBody(v: unknown): Record<string, unknown> {
   return v as Record<string, unknown>
 }
 
-export function createAlbum(input: unknown): AlbumSummary {
+/**
+ * 新建相册。sourcePresetIds 只给“确认建议”的内部调用用（记下来源预设，去重排序后存 JSON，空则不存）；
+ * 请求体里不能带它：手动建的、拆分复制出来的相册来源为空。之后改相册（updateAlbum）从不动它
+ */
+export function createAlbum(input: unknown, sourcePresetIds?: string[]): AlbumSummary {
   const body = asBody(input)
   assertKeys(body, ALBUM_FIELDS)
   const name = checkName(body.name)
   const now = new Date().toISOString()
+  const sources = [...new Set(sourcePresetIds ?? [])].sort()
   const r = getDB()
-    .prepare('INSERT INTO albums (name, description, coverPhotoId, filter, position, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(name, checkDescription(body.description), checkCover(body.coverPhotoId), filterToStored(body.filter), checkPosition(body.position), now, now)
+    .prepare('INSERT INTO albums (name, description, coverPhotoId, filter, sourcePresetIds, position, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(name, checkDescription(body.description), checkCover(body.coverPhotoId), filterToStored(body.filter), sources.length ? JSON.stringify(sources) : null, checkPosition(body.position), now, now)
   return getAlbum(Number(r.lastInsertRowid))
 }
 

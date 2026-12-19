@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
-import { addPhotos, createAlbum, getAlbum, membershipSql, parseStoredFilter, previewFilter, type AlbumSummary } from './albums'
+import { addPhotos, createAlbum, getAlbum, membershipSql, parseSourcePresetIds, parseStoredFilter, previewFilter, type AlbumSummary } from './albums'
 import { DAY_SQL, filterToSql, validateFilter, type PhotoFilter } from './photoFilter'
 import { mergePresetParams, validatePresetParams, type PresetParams } from './presetParams'
 import { getPreset, listPresets, type Preset } from './presets'
@@ -38,7 +38,7 @@ type Photo = {
 
 type Group = { lat: number; lng: number }
 
-type AlbumMembers = { id: number; name: string; members: Set<string> }
+type AlbumMembers = { id: number; name: string; members: Set<string>; sourcePresetIds: string[] | null } // sourcePresetIds 为空 = 不限预设
 type DismissedRow = { id: number; presetId: string; title: string; dateFrom: string; dateTo: string; filter: string; dismissedAt: string }
 type DismissedEntry = DismissedRow & { ids: Set<string> }
 
@@ -82,10 +82,10 @@ class Context {
   albums(): AlbumMembers[] {
     if (!this._albums) {
       const db = getDB()
-      this._albums = (db.prepare('SELECT id, name, filter FROM albums').all() as { id: number; name: string; filter: string | null }[]).map((a) => {
+      this._albums = (db.prepare('SELECT id, name, filter, sourcePresetIds FROM albums').all() as { id: number; name: string; filter: string | null; sourcePresetIds: string | null }[]).map((a) => {
         const m = membershipSql(a.id, parseStoredFilter(a.filter))
         const ids = db.prepare(`SELECT p.id AS id FROM photos p WHERE ${m.where}`).all(...m.params) as { id: string }[]
-        return { id: a.id, name: a.name, members: new Set(ids.map((r) => r.id)) }
+        return { id: a.id, name: a.name, members: new Set(ids.map((r) => r.id)), sourcePresetIds: parseSourcePresetIds(a.sourcePresetIds) }
       })
     }
     return this._albums
@@ -165,7 +165,7 @@ export type Draft = {
   suggestedFilter: PhotoFilter // 确认后保存为相册的筛选条件
   previewPhotoIds: string[] // 最多 3 张，按时间均匀取，有成片时优先成片
   metrics: DraftMetrics
-  coveredBy: { albumId: number; name: string; overlap: number } | null // 与已有相册重合，自动隐藏
+  coveredBy: { albumId: number; name: string; overlap: number } | null // 与已有相册重合，自动隐藏（记了来源预设的相册只盖住同一预设的建议）
   dismissed: { id: number; dismissedAt: string; overlap: number } | null // 与已忽略的草稿重合，默认隐藏
 }
 
@@ -509,6 +509,8 @@ function finalize(preset: PresetLike, params: PresetParams, seg: Segment, ctx: C
 
   let coveredBy: Draft['coveredBy'] = null
   for (const a of ctx.albums()) {
+    // 记了来源的相册只盖住同一预设给出的建议；来源为空的（手动建的、拆分复制的、老相册）盖住任何预设的建议
+    if (a.sourcePresetIds && !a.sourcePresetIds.includes(preset.id)) continue
     const r = overlapRate(ids, a.members)
     if (r >= HIDE_OVERLAP && (!coveredBy || r > coveredBy.overlap)) coveredBy = { albumId: a.id, name: a.name, overlap: round2(r) }
   }
@@ -685,7 +687,7 @@ export type ConfirmResult =
   | { dryRun: true; draft: Draft; wouldCreate: { name: string; description: string | null; filter: PhotoFilter }; preview: ReturnType<typeof previewFilter> }
   | { draft: Draft; album: AlbumSummary }
 
-/** 确认草稿：用草稿的筛选条件新建正式相册，名称默认用建议名。{ draftId, name?, description?, presetId?, overrides?, dryRun? } */
+/** 确认草稿：用草稿的筛选条件新建正式相册（记下来源预设），名称默认用建议名。{ draftId, name?, description?, presetId?, overrides?, dryRun? } */
 export function confirmDraft(input: unknown): ConfirmResult {
   const body = asBody(input)
   assertKeys(body, ['draftId', 'name', 'description', 'presetId', 'overrides', 'dryRun'])
@@ -700,10 +702,10 @@ export function confirmDraft(input: unknown): ConfirmResult {
   if (dryRun) {
     return { dryRun: true, draft, wouldCreate: { name: albumBody.name.trim(), description: albumBody.description, filter: draft.suggestedFilter }, preview: previewFilter({ filter: draft.suggestedFilter, limit: 0 }) }
   }
-  return { draft, album: createAlbum(albumBody) }
+  return { draft, album: createAlbum(albumBody, [draft.presetId]) }
 }
 
-/** 合并几条草稿为一本相册：{ draftIds（至少 2 个）, name, description?, presetId?, overrides?, dryRun? } */
+/** 合并几条草稿为一本相册（来源预设记这几条草稿预设的并集）：{ draftIds（至少 2 个）, name, description?, presetId?, overrides?, dryRun? } */
 export function mergeDrafts(input: unknown) {
   const body = asBody(input)
   assertKeys(body, ['draftIds', 'name', 'description', 'presetId', 'overrides', 'dryRun'])
@@ -734,7 +736,7 @@ export function mergeDrafts(input: unknown) {
 
   const photoIds = merged.map((p) => p.id)
   const album = getDB().transaction(() => {
-    const created = createAlbum({ name: albumName, description: albumDescription, filter: null })
+    const created = createAlbum({ name: albumName, description: albumDescription, filter: null }, drafts.map((d) => d.presetId))
     for (let i = 0; i < photoIds.length; i += 20000) {
       addPhotos(created.id, { ids: photoIds.slice(i, i + 20000) })
     }
