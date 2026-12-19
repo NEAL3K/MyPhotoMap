@@ -8,6 +8,7 @@ import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places'
 import { getApiUsage } from './apiUsage'
+import { enqueueTask, type TaskInfo } from './tasks'
 import { iso1A2Code } from '@rapideditor/country-coder'
 
 export type LibraryInfo = {
@@ -318,55 +319,32 @@ export function estimateLibraryGeocode(root: string | null, mode: GeocodeMode): 
   }
 }
 
-export type LibraryGeocodeStatus = {
-  running: boolean
-  root?: string | null
-  mode?: GeocodeMode
-  index?: number
-  total?: number
-  done?: number
-  failed?: number
-  quotaExceeded?: boolean
-  error?: string
-  finishedAt?: string
-}
-
-// 进程内单例：同一时间只允许一个任务
-let geocodeJob: LibraryGeocodeStatus = { running: false }
-
-export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { started: boolean; total: number } | null | 'busy' {
+/**
+ * 把「补全 / 重新请求地名」登记成后台任务（走网络，可与扫描并行）。
+ * 返回 null：图库不存在；{ started: false }：没有需要查询的地点；
+ * 同一个图库已有排队或运行中的地名任务时返回已有的任务（duplicate）。
+ */
+export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { started: boolean; total: number; task?: TaskInfo; duplicate?: boolean } | null {
   if (!hasPhotos(root)) return null
-  if (geocodeJob.running) return 'busy'
-  const ids = pickTargets(root, mode).targets.map((g) => g.id)
-  if (ids.length === 0) return { started: false, total: 0 }
+  const total = pickTargets(root, mode).targets.length
+  if (total === 0) return { started: false, total: 0 }
 
-  const job: LibraryGeocodeStatus = { running: true, root, mode, index: 0, total: ids.length, done: 0, failed: 0, quotaExceeded: false }
-  geocodeJob = job
-  geocodePendingGroups({
-    ids,
-    onProgress: (info) => {
-      job.index = info.index
-      if (info.ok) job.done = (job.done ?? 0) + 1
-      else job.failed = (job.failed ?? 0) + 1
+  const { task, duplicate } = enqueueTask({
+    kind: 'geocode',
+    target: root,
+    run: async (ctx) => {
+      // 排队期间别的任务可能已经查过一部分，开跑时再挑目标，避免重复请求、多耗额度
+      const ids = pickTargets(root, mode).targets.map((g) => g.id)
+      ctx.report(0, ids.length)
+      const r = await geocodePendingGroups({
+        ids,
+        shouldStop: ctx.cancelled,
+        onProgress: (info) => ctx.report(info.index, info.total),
+      })
+      return { done: r.done, failed: r.failed, quotaExceeded: r.quotaExceeded, mode }
     },
   })
-    .then((r) => {
-      job.done = r.done
-      job.failed = r.failed
-      job.quotaExceeded = r.quotaExceeded
-    })
-    .catch((e: any) => {
-      job.error = e?.message || String(e)
-    })
-    .finally(() => {
-      job.running = false
-      job.finishedAt = new Date().toISOString()
-    })
-  return { started: true, total: ids.length }
-}
-
-export function getLibraryGeocodeStatus(): LibraryGeocodeStatus {
-  return { ...geocodeJob }
+  return { started: !duplicate, total, task, duplicate }
 }
 
 // 在系统文件管理器中打开图库文件夹；'not-found' 图库不存在，'inaccessible' 目录无法访问

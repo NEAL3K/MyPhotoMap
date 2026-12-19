@@ -238,6 +238,8 @@ export async function geocodePendingGroups(
   opts: {
     force?: boolean
     ids?: number[]
+    // 每查完一个组检查一次，返回 true 就停止（后台任务被取消）
+    shouldStop?: () => boolean
     onProgress?: (info: { index: number; total: number; group: { id: number; lat: number; lng: number }; ok: boolean; autoName: string | null; provider: string | null; error?: string }) => void
   } = {},
 ): Promise<{ done: number; failed: number; quotaExceeded: boolean }> {
@@ -263,6 +265,7 @@ export async function geocodePendingGroups(
       quotaExceeded = true
       break
     }
+    if (opts.shouldStop?.()) break
   }
   return { done, failed, quotaExceeded }
 }

@@ -1,6 +1,6 @@
 import { Router } from 'express'
-import { listLibraries, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, getLibraryGeocodeStatus, openLibraryFolder, type GeocodeMode } from '../services/libraries'
-import { isScanning } from '../services/scan'
+import { listLibraries, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
+import { hasActiveTask } from '../services/tasks'
 
 export const librariesRouter = Router()
 
@@ -34,10 +34,10 @@ librariesRouter.delete('/', (req, res) => {
   const p = parseRoot(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
   const { root } = p
-  if (isScanning()) {
+  if (hasActiveTask('scan')) {
     return res.status(409).json({ error: '正在扫描，请等扫描结束后再移除' })
   }
-  if (getLibraryGeocodeStatus().running) {
+  if (hasActiveTask('geocode')) {
     return res.status(409).json({ error: '正在更新地名，请等结束后再移除' })
   }
   try {
@@ -62,26 +62,15 @@ librariesRouter.post('/geocode/estimate', (req, res) => {
   }
 })
 
-// 启动后台地名任务
+// 登记后台地名任务（进度和取消见 /api/tasks）
 librariesRouter.post('/geocode', (req, res) => {
   const p = parseGeocodeBody(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
-  // 扫描结束时会重排地点组，期间不启动
-  if (isScanning()) return res.status(409).json({ error: '正在扫描，请等扫描结束后再更新地名' })
   try {
     const result = startLibraryGeocode(p.root, p.mode)
     if (result === null) return res.status(404).json({ error: '图库不存在' })
-    if (result === 'busy') return res.status(409).json({ error: '已有地名任务在进行' })
+    if (result.duplicate) return res.status(409).json({ error: '这个图库的地名任务已在进行', task: result.task })
     res.status(result.started ? 202 : 200).json(result)
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || String(e) })
-  }
-})
-
-// 地名任务状态
-librariesRouter.get('/geocode/status', (_req, res) => {
-  try {
-    res.json(getLibraryGeocodeStatus())
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
