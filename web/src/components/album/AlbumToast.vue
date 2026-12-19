@@ -52,7 +52,7 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>(
   border-color: #b4472c;
 }
 
-:global(.dark) .v-album.error {
+html.dark .v-album.error {
   color: #ff9a9d;
   border-color: #ff9a9d;
 }
@@ -75,7 +75,7 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>(
   color: #ff9a9d;
 }
 
-:global(.dark) .v-gallery.error {
+html.dark .v-gallery.error {
   color: #ff9a9d;
 }
 

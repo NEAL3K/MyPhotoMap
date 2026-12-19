@@ -745,7 +745,7 @@ html:not(.dark) .backdrop {
   color: var(--p-text);
 }
 
-:global(.dark) .tuner-panel {
+html.dark .tuner-panel {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
