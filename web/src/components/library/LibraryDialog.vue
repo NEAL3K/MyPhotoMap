@@ -167,6 +167,8 @@
                         <span class="lib-row-title">地理编码<HelpTip
                             :text="['按照片的 GPS 坐标向地图服务查询地名', '补全缺失：只查询还没有地名的地点', '全部重新请求：重新查询所有地点，手动填写的地名不受影响']" /></span>
                         <span v-if="cur.gpsCount === 0" class="lib-row-desc">没有带 GPS 的照片</span>
+                        <!-- 查询进行中：不显示“都已有地名”这类旧统计，进度见下面的进度条，做完后再刷新统计 -->
+                        <span v-else-if="geoTaskOf(cur)" class="lib-row-desc">{{ geoRunningDesc(geoTaskOf(cur)!) }}</span>
                         <span v-else-if="cur.pendingGroups === 0" class="lib-row-desc lib-state-line">
                           <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
                             stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
@@ -382,10 +384,15 @@ const pvError = computed(() => pv.error.value || (pv.failed.value ? `上次生�
 const previewDesc = computed(() => {
   const s = pv.status.value
   if (!s) return ''
+  // 运行中不显示开始前的旧统计，只说本次要做多少；做完后任务结束时会刷新统计
+  const t = pv.task.value
+  if (t) return t.status === 'queued' ? '排队等待生成' : t.total > 0 ? `本次生成 ${t.total} 张` : '正在统计需要生成的大图'
   const have = s.done > 0 ? `已有 ${s.done} 张，占用 ${formatSize(s.bytes)}` : ''
-  if (pv.task.value) return `${s.eligible} 张大图${have ? `，${have}` : ''}`
   return `${s.pending} 张大图还没有预览${have ? `（${have}）` : ''}`
 })
+
+// 地名任务进行中的说明（同上：不显示开始前的旧统计）
+const geoRunningDesc = (t: TaskInfo) => (t.status === 'queued' ? '排队等待查询' : t.total > 0 ? `本次查询 ${t.total} 个地点` : '正在统计需要查询的地点')
 
 // 移除成功后置位，关闭对话框时刷新页面
 const dirty = ref(false)
@@ -1266,11 +1273,9 @@ onBeforeUnmount(() => {
   color: var(--ui-text-muted);
 }
 
-/* 维护操作：每项一行，进度条跟在自己这一行下面，互不挤占 */
+/* 维护操作：每项一行，进度条跟在自己这一行下面，互不挤占；行与行之间只靠留白分开，不画线 */
 .lib-op + .lib-op {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--ui-border);
+  margin-top: 24px;
 }
 
 .lib-row {
