@@ -319,6 +319,13 @@ export function estimateLibraryGeocode(root: string | null, mode: GeocodeMode): 
   }
 }
 
+// 一个地名都没查成时给人看的原因
+function geocodeFailureReason(quotaExceeded: boolean, firstError: string): string {
+  if (quotaExceeded) return '地图服务本周期的额度已用完，没有查询任何地名'
+  if (/缺少.*key/i.test(firstError)) return '还没有配置地图服务的 key，没有查询任何地名'
+  return firstError ? `没有查询到任何地名：${firstError.slice(0, 120)}` : '没有查询到任何地名，请检查网络'
+}
+
 /**
  * 把「补全 / 重新请求地名」登记成后台任务（走网络，可与扫描并行）。
  * 返回 null：图库不存在；{ started: false }：没有需要查询的地点；
@@ -333,18 +340,49 @@ export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { s
     kind: 'geocode',
     target: root,
     run: async (ctx) => {
-      // 排队期间别的任务可能已经查过一部分，开跑时再挑目标，避免重复请求、多耗额度
-      const ids = pickTargets(root, mode).targets.map((g) => g.id)
-      ctx.report(0, ids.length)
-      const r = await geocodePendingGroups({
-        ids,
-        shouldStop: ctx.cancelled,
-        onProgress: (info) => ctx.report(info.index, info.total),
-      })
-      return { done: r.done, failed: r.failed, quotaExceeded: r.quotaExceeded, mode }
+      // 排队期间别的任务可能已经查过一部分，开跑时再挑目标，避免重复请求、多耗额度。
+      // 跑的过程中扫描又带来新地点时，本轮结束后接着查这些新增的（已试过的不重复），不用另开任务
+      const tried = new Set<number>()
+      let done = 0
+      let failed = 0
+      let quotaExceeded = false
+      let firstError = ''
+      for (;;) {
+        const ids = pickTargets(root, mode).targets.map((g) => g.id).filter((id) => !tried.has(id))
+        if (!ids.length) break
+        const base = tried.size
+        for (const id of ids) tried.add(id)
+        ctx.report(base, tried.size)
+        const r = await geocodePendingGroups({
+          ids,
+          shouldStop: ctx.cancelled,
+          onProgress: (info) => {
+            if (!info.ok && !firstError && info.error) firstError = info.error
+            ctx.report(base + info.index, tried.size)
+          },
+        })
+        done += r.done
+        failed += r.failed
+        if (r.quotaExceeded) quotaExceeded = true
+        // 本轮一个都没查成（缺 key、断网）、额度用完或被取消：不再续跑，避免空转
+        if (r.done === 0 || r.quotaExceeded || ctx.cancelled()) break
+      }
+      // 一个都没查成且不是被取消：当作失败，让用户在齿轮里看到原因，而不是显示“完成”
+      if (!ctx.cancelled() && done === 0 && (failed > 0 || quotaExceeded)) throw new Error(geocodeFailureReason(quotaExceeded, firstError))
+      return { done, failed, quotaExceeded, mode }
     },
   })
   return { started: !duplicate, total, task, duplicate }
+}
+
+/**
+ * 扫描结束后自动查询这个图库新增地点的地名：登记成后台任务，在齿轮和该图库那一行显示进度，可取消。
+ * 只处理这个图库涉及的、还没有地名（或上次出错）的地点组，不动别的图库；没有需要查的就什么都不做。
+ * 同一个图库已有排队或运行中的地名任务时不重复登记（运行中的任务会在本轮结束后接着查新增的地点）。
+ */
+export function startAutoGeocode(root: string): TaskInfo | null {
+  const r = startLibraryGeocode(root, 'fill')
+  return r && r.started ? r.task ?? null : null
 }
 
 // 在系统文件管理器中打开图库文件夹；'not-found' 图库不存在，'inaccessible' 目录无法访问

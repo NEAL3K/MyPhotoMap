@@ -12,7 +12,7 @@ import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
-import { assignPlaceGroups, resolvePhotos, schedulePlaceGeocoding } from './places'
+import { assignPlaceGroups, resolvePhotos } from './places'
 import { performance } from 'node:perf_hooks';
 
 // 批处理配置：使用CPU核心数
@@ -526,12 +526,11 @@ export async function scanOnce(
     console.error('[Scan] Sequence groups error:', e)
   }
 
-  // 地点分组（纯 DB）→ 已编码的组立即写回名字 → 后台补请求新组的地理编码（不阻塞扫描）
+  // 地点分组（纯 DB）→ 已编码的组立即写回名字。新组的地名查询由扫描任务结束后登记成后台任务（scanTask.ts）
   try {
     const g = assignPlaceGroups()
     console.log(`[Scan] Place groups: +${g.created} created, ${g.assigned} assigned, ${g.removed} removed`)
     resolvePhotos()
-    schedulePlaceGeocoding()
   } catch (e) {
     console.error('[Scan] Place groups error:', e)
   }

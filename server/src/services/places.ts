@@ -294,36 +294,6 @@ export function recomputeAutoNames(): { total: number; changed: number } {
   return { total: rows.length, changed }
 }
 
-// 后台排队执行：已在运行则标记“完成后再跑一轮”，不阻塞调用方
-let running = false
-let rerun = false
-
-export function schedulePlaceGeocoding() {
-  if (running) {
-    rerun = true
-    return
-  }
-  running = true
-  setImmediate(async () => {
-    try {
-      do {
-        rerun = false
-        const pending = (getDB().prepare('SELECT COUNT(*) AS n FROM place_groups WHERE geocodedAt IS NULL OR geocodeError IS NOT NULL').get() as { n: number }).n
-        if (!pending) break
-        console.log(`[Places] 开始地理编码 ${pending} 个地点组`)
-        const r = await geocodePendingGroups()
-        console.log(`[Places] 地理编码完成：成功 ${r.done}，失败 ${r.failed}`)
-        // 本轮全部失败（如缺 key、断网）或额度用完时不再重跑，避免空转
-        if (r.done === 0 || r.quotaExceeded) rerun = false
-      } while (rerun)
-    } catch (e) {
-      console.error('[Places] 地理编码异常:', e)
-    } finally {
-      running = false
-    }
-  })
-}
-
 // ---------- 手动改名与读取 ----------
 
 export function getPlaceGroup(id: number) {
