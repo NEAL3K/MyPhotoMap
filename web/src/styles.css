@@ -99,6 +99,23 @@
   }
 }
 
+/* 相册里弹出面板（建议抽屉、相册设置对话框）共用的色彩 */
+:root {
+  --sg-accent: #a8812a;
+  --sg-accent-soft: rgba(168, 129, 42, 0.14);
+  --sg-panel: #f7f4ee;
+  --sg-field: rgba(255, 255, 255, 0.7);
+  --sg-card: rgba(255, 255, 255, 0.55);
+}
+
+.dark {
+  --sg-accent: #d6ae62;
+  --sg-accent-soft: rgba(214, 174, 98, 0.16);
+  --sg-panel: #151513;
+  --sg-field: rgba(255, 255, 255, 0.05);
+  --sg-card: rgba(255, 255, 255, 0.035);
+}
+
 .dark {
   --ui-text-dimmed: #6b7280;
   --ui-text-muted: #9ca3af;

@@ -673,20 +673,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sg-root {
-  --sg-accent: #a8812a;
-  --sg-accent-soft: rgba(168, 129, 42, 0.14);
-  --sg-panel: #f7f4ee;
-  --sg-field: rgba(255, 255, 255, 0.7);
-  --sg-card: rgba(255, 255, 255, 0.55);
   --sg-shadow: -18px 0 48px rgba(40, 30, 10, 0.14);
 }
 
 :global(.dark .sg-root) {
-  --sg-accent: #d6ae62;
-  --sg-accent-soft: rgba(214, 174, 98, 0.16);
-  --sg-panel: #151513;
-  --sg-field: rgba(255, 255, 255, 0.05);
-  --sg-card: rgba(255, 255, 255, 0.035);
   --sg-shadow: -18px 0 48px rgba(0, 0, 0, 0.5);
 }
 

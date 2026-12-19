@@ -30,7 +30,8 @@
           <section v-for="g in yearGroups" :key="g.key" class="sec">
             <div class="label">{{ g.label }}</div>
             <div class="row">
-              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card" v-bind="enterAttrs(`a${a.id}`)">
+              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card" v-bind="enterAttrs(`a${a.id}`)"
+                @contextmenu.prevent="openMenu($event, a)">
                 <AlbumStack :urls="thumbs(a.previewPhotoIds)" :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
@@ -45,7 +46,8 @@
           <section v-if="emptyAlbums.length" class="sec">
             <div class="label minor">未有照片</div>
             <div class="row">
-              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card" v-bind="enterAttrs(`a${a.id}`)">
+              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card" v-bind="enterAttrs(`a${a.id}`)"
+                @contextmenu.prevent="openMenu($event, a)">
                 <AlbumStack :urls="[]" empty :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
@@ -72,6 +74,7 @@
       </template>
 
       <SuggestionsDrawer v-model:open="sugOpen" @summary="sug = $event" />
+      <AlbumActions ref="actions" @deleted="load()" @saved="load()" />
     </main>
   </AlbumPageShell>
 </template>
@@ -81,12 +84,15 @@
  * 相册墙：导航里「相册」的入口。相册按最后一张照片所在的年份分段（新的年份在前，段内新的相册在前），
  * 每本相册画成叠在一起的三张相纸；没有照片的相册放在「未有照片」，不属于任何相册的成片放在最后的「散页」。
  *
+ * 右键点相册卡片弹出相册菜单（相册设置、删除相册）。
+ *
  * 入场：每次进入相册墙（含刷新、从别的页面或相册内页回来）都播一次：首屏可见的卡片错峰“轻落”成完整版，
  * 首屏以下的卡片滚入视口时各播一次简短版。页面停留期间数据刷新不会重播。低动效下完全跳过。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
+import AlbumActions from '../components/album/AlbumActions.vue'
 import AlbumStack from '../components/album/AlbumStack.vue'
 import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
@@ -207,6 +213,21 @@ const yearGroups = computed(() => {
     .sort(([x], [y]) => (x === y ? 0 : x === '' ? 1 : y === '' ? -1 : x < y ? 1 : -1)) // 年份新的在前，没有日期的最后
     .map(([key, list]) => ({ key, label: key || '未知日期', albums: [...list].sort(newestFirst) }))
 })
+
+// ---- 相册菜单：右键卡片 ----
+const actions = ref<InstanceType<typeof AlbumActions> | null>(null)
+
+function openMenu(e: MouseEvent, album: AlbumSummary) {
+  let x = e.clientX
+  let y = e.clientY
+  // 键盘唤出的菜单（Shift+F10、菜单键）没有鼠标位置：改用卡片左上角
+  if (e.button === 0 && !x && !y) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    x = r.left + 16
+    y = r.top + 16
+  }
+  actions.value?.open(album, { x, y })
+}
 
 // 「建议」面板与入口上的条数
 const sugOpen = ref(false)

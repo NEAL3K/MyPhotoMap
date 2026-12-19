@@ -1,9 +1,11 @@
 /** 相册接口的读取与修改封装，以及相册墙用到的文字格式化。修改类接口需要令牌（见下方 mutate） */
+import type { PhotoFilter } from './suggestionsApi'
 
 export type AlbumSummary = {
   id: number
   name: string
   description: string | null
+  filter: PhotoFilter | null // null = 没有收纳范围，只含手动加入的照片
   position: number | null
   coverPhotoId: string | null
   photoCount: number
@@ -12,6 +14,8 @@ export type AlbumSummary = {
   dateTo: string | null
   topCities: { city: string; count: number }[]
   previewPhotoIds: string[] // 第一张是封面
+  manualAddedCount: number // 手动加入的张数
+  manualRemovedCount: number // 手动移出的张数
 }
 
 export type LooseSummary = {
@@ -128,6 +132,13 @@ async function mutate<T>(method: string, url: string, body: unknown): Promise<T>
 
 /** 新建相册（只有名称，没有筛选条件：只含手动加入的照片） */
 export const createAlbum = (name: string) => mutate<AlbumSummary>('POST', '/api/albums', { name })
+
+/** 修改相册：只改带上的字段；description、filter 传 null 表示清除 */
+export const updateAlbum = (id: number, patch: { name?: string; description?: string | null; filter?: PhotoFilter | null }) =>
+  mutate<AlbumSummary>('PATCH', `/api/albums/${id}`, patch)
+
+/** 删除相册：只删相册和它的手动记录，照片不动 */
+export const deleteAlbum = (id: number) => mutate<{ deleted: true; manualRecordsRemoved: number }>('DELETE', `/api/albums/${id}`, undefined)
 
 async function setMembers(albumId: number, path: 'photos' | 'photos/remove', ids: string[]): Promise<number> {
   let changed = 0

@@ -1,6 +1,6 @@
 <template>
   <AlbumPageShell :ambient-image="ambientImage">
-    <AlbumInterior v-if="state === 'ready' && !waitingForPhotos" :photos="photos" :title="title" />
+    <AlbumInterior v-if="state === 'ready' && !waitingForPhotos" :photos="photos" :title="title" :album="album" @deleted="onDeleted" />
 
     <div v-else class="note">
       <template v-if="state === 'missing'">
@@ -27,19 +27,20 @@
 /**
  * 相册内页：/albums/:id 是一本相册，/albums/loose 是散页。
  * 成员 id 从相册接口读，照片本身（缩略图、EXIF 等）取自照片库，再交给 AlbumInterior 渲染。
- * 相册在别处被改动、删除时自动刷新。
+ * 相册在别处被改动、删除时自动刷新；在抬头的「⋯」菜单里删除后回到相册墙。
  */
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumInterior from '../components/album/AlbumInterior.vue'
 import { useAppEvents } from '../composables/appEvents'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { inPortfolio } from '../utils/portfolio'
-import { AlbumNotFoundError, fetchAlbum, fetchMemberIds } from '../utils/albumsApi'
+import { AlbumNotFoundError, fetchAlbum, fetchMemberIds, type AlbumSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
 const route = useRoute()
+const router = useRouter()
 
 // 地址里的 id：'loose' 或正整数；其他写法都当作找不到
 const target = computed<number | 'loose' | null>(() => {
@@ -51,11 +52,14 @@ const target = computed<number | 'loose' | null>(() => {
 const state = ref<'loading' | 'ready' | 'missing' | 'error'>('loading')
 const error = ref('')
 const title = ref('')
+const album = ref<AlbumSummary | null>(null) // 散页为 null
 const memberIds = ref<string[]>([])
 const coverId = ref<string | null>(null)
 
 let seq = 0
+let gone = false // 这本相册刚被删除、正在回相册墙：不再读取，免得闪出“相册不存在”
 async function load(initial = false) {
+  if (gone) return
   const mine = ++seq
   const id = target.value
   if (initial) state.value = 'loading'
@@ -64,11 +68,12 @@ async function load(initial = false) {
     return
   }
   try {
-    const album = id === 'loose' ? null : await fetchAlbum(id)
+    const fetched = id === 'loose' ? null : await fetchAlbum(id)
     const ids = await fetchMemberIds(id)
-    if (mine !== seq) return
-    title.value = album ? album.name : '散页'
-    coverId.value = album?.previewPhotoIds[0] ?? null
+    if (mine !== seq || gone) return
+    album.value = fetched
+    title.value = fetched ? fetched.name : '散页'
+    coverId.value = fetched?.previewPhotoIds[0] ?? null
     memberIds.value = ids
     state.value = 'ready'
   } catch (e: any) {
@@ -81,6 +86,13 @@ async function load(initial = false) {
       state.value = 'error'
     }
   }
+}
+
+// 在内页里删除了这本相册：回到相册墙
+function onDeleted() {
+  gone = true
+  seq++ // 作废还在路上的读取
+  router.push('/albums')
 }
 
 // 成员 id → 照片库里的照片；照片库里没有的（比如刚被移出图库）忽略
