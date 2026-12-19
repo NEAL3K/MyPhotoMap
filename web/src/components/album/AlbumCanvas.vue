@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootEl" class="album-canvas" aria-label="相册概览画布" @pointerdown="onDown" @pointermove="onMove"
+  <div ref="rootEl" class="album-canvas" :class="{ selecting, 'has-picks': selecting && !!selected.size }" aria-label="相册概览画布" @pointerdown="onDown" @pointermove="onMove"
     @pointerup="onUp" @pointercancel="onUp">
     <!-- 世界层：相机只改它的 transform，缩略图列表不依赖相机，平移缩放时不会重渲染 -->
     <div ref="worldEl" class="world" :class="{ morph }">
@@ -8,11 +8,17 @@
         :style="{ transform: `translate(${c.x}px, ${c.y}px)` }">
         <div class="label" :data-w="c.fw + LABEL_SPILL" :style="{ maxWidth: c.fw + LABEL_SPILL + 'px' }">
           <div class="l1" v-tooltip.overflow="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></div>
-          <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</div>
+          <div class="l2" :class="{ sel: selecting }">
+            <span class="l2-text">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</span>
+            <!-- 拆分选择状态：整团勾选 / 取消。鼠标点击走画布的指针处理（画布捕获了指针），键盘回车走 click -->
+            <button v-if="selecting" type="button" class="grp" :data-group="c.key"
+              :aria-label="`${groupAllPicked(c.cluster) ? '取消选择' : '选择'}${c.cluster.title}这一团的 ${c.n} 张照片`"
+              @click="onGroupClick($event, c.key)">{{ groupAllPicked(c.cluster) ? '取消这一团' : '选这一团' }}</button>
+          </div>
         </div>
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
-      <div v-for="c in cells" :key="c.id" class="cell" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
+      <div v-for="c in cells" :key="c.id" class="cell" :class="{ picked: selecting && selected.has(c.id) }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
         :style="{
           transform: `translate(${c.x}px, ${c.y}px)`,
           opacity: c.gone ? 0 : undefined,
@@ -38,7 +44,7 @@
       <button type="button" class="zbtn fit" @click="fit(true)">适应</button>
     </div>
 
-    <div class="hint">拖动平移 · 滚轮缩放 · 点照片查看大图</div>
+    <div class="hint">{{ selecting ? '点照片勾选 · 点「选这一团」勾选整团 · 拖动平移 · 滚轮缩放' : '拖动平移 · 滚轮缩放 · 点照片查看大图' }}</div>
   </div>
 </template>
 
@@ -52,9 +58,26 @@ import type { Photo } from '../../stores/photos'
 import type { AlbumCluster } from './types'
 
 // mode：当前排布方式。换排布时团的标签直接换掉；同一种排布下改筛选，团的标签平移到新位置
-const props = withDefaults(defineProps<{ clusters: AlbumCluster[]; onlyEdited: boolean; mode?: string }>(), { mode: '' })
+// selecting：拆分的选择状态，点照片不再看大图而是勾选 / 取消勾选；selected 是已勾选的照片 id
+const props = withDefaults(defineProps<{
+  clusters: AlbumCluster[]
+  onlyEdited: boolean
+  mode?: string
+  selecting?: boolean
+  selected?: ReadonlySet<string>
+}>(), { mode: '', selecting: false, selected: () => new Set<string>() })
 // open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）
-const emit = defineEmits<{ (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void }>()
+// pick：选择状态下点了某张照片；pick-group：点了某一团的「选这一团」
+const emit = defineEmits<{
+  (e: 'open', photoId: string, rect: { x: number; y: number; w: number; h: number } | null): void
+  (e: 'pick', photoId: string): void
+  (e: 'pick-group', clusterKey: string): void
+}>()
+
+const groupAllPicked = (c: AlbumCluster) => c.photos.length > 0 && c.photos.every((p) => props.selected.has(p.id))
+function onGroupClick(e: MouseEvent, key: string) {
+  if (e.detail === 0) emit('pick-group', key) // 键盘触发；鼠标点击在 onUp 里处理
+}
 
 // ---- 版式常量（世界坐标，单位 px） ----
 const CELL = 66
@@ -479,11 +502,13 @@ let lastX = 0
 let lastY = 0
 let moved = false
 let downPid: string | null = null
+let downGroup: string | null = null
 
 function onDown(e: PointerEvent) {
   if (e.button !== 0 || pointerId !== null) return
   const t = e.target as HTMLElement | null
   downPid = t?.closest?.('[data-pid]')?.getAttribute('data-pid') ?? null
+  downGroup = t?.closest?.('[data-group]')?.getAttribute('data-group') ?? null
   pointerId = e.pointerId
   startX = lastX = e.clientX
   startY = lastY = e.clientY
@@ -521,12 +546,20 @@ function onUp(e: PointerEvent) {
   } catch {
     /* 已释放 */
   }
-  if (!moved && downPid && e.type === 'pointerup') openPhoto(downPid)
+  if (!moved && e.type === 'pointerup') {
+    if (downGroup != null) emit('pick-group', downGroup)
+    else if (downPid) openPhoto(downPid)
+  }
   downPid = null
+  downGroup = null
 }
 
 // 点照片：相机不动，直接交给查看器从这一格展开；退出看图后画布还在原处
 function openPhoto(id: string) {
+  if (props.selecting) {
+    emit('pick', id)
+    return
+  }
   const r = cellEl(id)?.getBoundingClientRect()
   emit('open', id, r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null)
 }
@@ -838,6 +871,71 @@ watch(
   height: 100%;
   object-fit: cover;
   -webkit-user-drag: none;
+}
+
+/* 拆分的选择状态：整团勾选的按钮在标签第二行右侧；点哪里都是勾选，不再看大图 */
+.l2.sel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: visible;
+}
+
+.l2-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grp {
+  position: relative;
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--p-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--p-bg) 70%, transparent);
+  color: var(--p-text);
+  font-family: var(--font-kaiti);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+/* 可点区域扩到 32px 高 */
+.grp::before {
+  content: '';
+  position: absolute;
+  inset: -4px -2px;
+}
+
+.grp:hover {
+  border-color: color-mix(in srgb, var(--p-text) 40%, transparent);
+  background: color-mix(in srgb, var(--p-text) 7%, transparent);
+}
+
+.grp:focus-visible {
+  outline: 2px solid var(--p-text);
+  outline-offset: 1px;
+}
+
+/* 已选的照片：琥珀色内描边加右上角的对勾；有选中时，没选的略压暗，一眼分得出 */
+.cell.picked::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 3px #e0a63a;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%23e0a63a'/%3E%3Cpath d='M4.6 8.3l2.3 2.3 4.5-4.9' fill='none' stroke='%231a1814' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      no-repeat right 4px top 4px / 16px 16px;
+}
+
+.has-picks .cell:not(.picked) img {
+  opacity: 0.55;
 }
 
 /* 内描边，不会被格子的 overflow 裁掉 */

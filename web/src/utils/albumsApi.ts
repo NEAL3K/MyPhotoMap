@@ -130,8 +130,9 @@ async function mutate<T>(method: string, url: string, body: unknown): Promise<T>
   }
 }
 
-/** 新建相册（只有名称，没有筛选条件：只含手动加入的照片） */
-export const createAlbum = (name: string) => mutate<AlbumSummary>('POST', '/api/albums', { name })
+/** 新建相册（名称、可选的说明；没有筛选条件：只含手动加入的照片） */
+export const createAlbum = (name: string, description?: string | null) =>
+  mutate<AlbumSummary>('POST', '/api/albums', description ? { name, description } : { name })
 
 /** 修改相册：只改带上的字段；description、filter 传 null 表示清除 */
 export const updateAlbum = (id: number, patch: { name?: string; description?: string | null; filter?: PhotoFilter | null }) =>
@@ -154,6 +155,30 @@ export const addToAlbum = (albumId: number, ids: string[]) => setMembers(albumId
 
 /** 手动移出：一定不在相册里（筛选条件也拉不回来） */
 export const removeFromAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos/remove', ids)
+
+/**
+ * 拆分：把一本相册里选中的照片放进一本新相册（只含手动加入的照片）。
+ * move 时原相册对这些照片记「手动移出」；copy 时原相册不动。
+ * 没有专门的接口：新建相册、手动加入、手动移出三步，中途失败就把新相册删掉，不留下半成品。
+ */
+export async function splitAlbum(
+  source: number,
+  ids: string[],
+  action: 'move' | 'copy',
+  fields: { name: string; description?: string | null },
+): Promise<AlbumSummary> {
+  const created = await createAlbum(fields.name, fields.description)
+  try {
+    await addToAlbum(created.id, ids)
+    if (action === 'move') await removeFromAlbum(source, ids)
+  } catch (e) {
+    try {
+      await deleteAlbum(created.id)
+    } catch { /* 撤不回来也要把原来的错误报出去 */ }
+    throw e
+  }
+  return created
+}
 
 const dot = (d: string) => d.replace(/-/g, '.')
 

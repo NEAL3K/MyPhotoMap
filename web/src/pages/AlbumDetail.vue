@@ -1,6 +1,6 @@
 <template>
   <AlbumPageShell :ambient-image="ambientImage">
-    <AlbumInterior v-if="state === 'ready' && !waitingForPhotos" :photos="photos" :title="title" :album="album" @deleted="onDeleted" />
+    <AlbumInterior v-if="state === 'ready' && !waitingForPhotos" :photos="photos" :title="title" :album="album" :start-split="startSplit" @deleted="onDeleted" />
 
     <div v-else class="note">
       <template v-if="state === 'missing'">
@@ -48,6 +48,10 @@ const target = computed<number | 'loose' | null>(() => {
   if (raw === 'loose') return 'loose'
   return /^\d+$/.test(raw) && Number(raw) > 0 ? Number(raw) : null
 })
+
+// 从相册墙的菜单选「拆分」进来时地址带 ?split=1：进入后直接切到选择状态，并把它从地址里去掉，刷新页面不会再次进入
+const startSplit = route.query.split === '1'
+if (startSplit) router.replace({ query: {} })
 
 const state = ref<'loading' | 'ready' | 'missing' | 'error'>('loading')
 const error = ref('')

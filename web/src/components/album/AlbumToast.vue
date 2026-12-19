@@ -10,8 +10,8 @@
 <script setup lang="ts">
 import type { Notice } from '../../composables/useNotice'
 
-// variant：gallery 用画廊页的主题变量（日 / 夜），viewer 固定深色
-defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' }>()
+// variant：gallery 用画廊页的主题变量（日 / 夜），viewer 固定深色，album 用相册页的主题变量
+defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>()
 </script>
 
 <style scoped>
@@ -38,6 +38,23 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' }>()
   backdrop-filter: blur(16px) saturate(1.2);
   color: var(--g-text, #3a3225);
   border: 1px solid var(--g-accent, #a8812a);
+}
+
+.v-album {
+  background: color-mix(in srgb, var(--p-bg) 94%, transparent);
+  backdrop-filter: blur(14px);
+  color: var(--p-text);
+  border: 1px solid var(--p-text);
+}
+
+.v-album.error {
+  color: #b4472c;
+  border-color: #b4472c;
+}
+
+:global(.dark) .v-album.error {
+  color: #ff9a9d;
+  border-color: #ff9a9d;
 }
 
 .v-viewer {

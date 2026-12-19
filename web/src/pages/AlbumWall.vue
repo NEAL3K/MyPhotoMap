@@ -74,7 +74,7 @@
       </template>
 
       <SuggestionsDrawer v-model:open="sugOpen" @summary="sug = $event" />
-      <AlbumActions ref="actions" @deleted="load()" @saved="load()" />
+      <AlbumActions ref="actions" @deleted="load()" @saved="load()" @split="onSplit" />
     </main>
   </AlbumPageShell>
 </template>
@@ -90,7 +90,7 @@
  * 首屏以下的卡片滚入视口时各播一次简短版。页面停留期间数据刷新不会重播。低动效下完全跳过。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumActions from '../components/album/AlbumActions.vue'
 import AlbumStack from '../components/album/AlbumStack.vue'
@@ -100,6 +100,7 @@ import { usePhotosStore } from '../stores/photos'
 import { fetchAlbums, fetchLoose, formatCounts, formatRange, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
+const router = useRouter()
 
 const albums = ref<AlbumSummary[]>([])
 const loose = ref<LooseSummary | null>(null)
@@ -227,6 +228,11 @@ function openMenu(e: MouseEvent, album: AlbumSummary) {
     y = r.top + 16
   }
   actions.value?.open(album, { x, y })
+}
+
+// 拆分要在相册内页里选照片：进入这本相册，并直接切到选择状态
+function onSplit(album: AlbumSummary) {
+  router.push({ path: `/albums/${album.id}`, query: { split: '1' } })
 }
 
 // 「建议」面板与入口上的条数
