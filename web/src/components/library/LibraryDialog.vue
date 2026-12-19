@@ -74,15 +74,32 @@
                 </button>
               </nav>
 
-              <!-- 全部图库的汇总：固定在侧栏底部，不随列表滚动；勾选模式下照常显示 -->
+              <!-- 全部图库的汇总：固定在侧栏底部，不随列表滚动；勾选模式下照常显示。
+                   点汇总往上展开缓存分项：展开的内容占列表下方的空白，列表自己滚动 -->
               <div v-if="libs.length" class="lib-side-foot">
-                <p class="lib-side-line">{{ libs.length }} 个图库 · {{ allPhotos }} 张</p>
-                <p class="lib-side-line">{{ formatSize(allOriginals) }} ·
-                  <template v-if="allCache.state === 'ready'">
-                    <span v-tooltip="allCache.tip">缓存 {{ formatBytes(allCache.bytes) }}</span>
-                  </template>
-                  <template v-else>{{ allCache.text }}</template>
-                </p>
+                <div id="lib-side-detail" class="lib-side-detail" :class="{ open: sideOpen }" :aria-hidden="!sideOpen">
+                  <div class="lib-side-detail-in">
+                    <template v-if="allCache.state === 'ready'">
+                      <div v-for="r in allCache.rows" :key="r.name" class="lib-side-row">
+                        <span>{{ r.name }}</span>
+                        <span>{{ r.text }}</span>
+                      </div>
+                      <p v-if="allCache.stray" class="lib-side-stray">{{ allCache.stray }}</p>
+                    </template>
+                  </div>
+                </div>
+                <button type="button" class="lib-side-sum" :disabled="allCache.state !== 'ready'"
+                  :aria-expanded="allCache.state === 'ready' ? sideOpen : undefined" aria-controls="lib-side-detail"
+                  :aria-label="sideLabel" @click="sideOpen = !sideOpen">
+                  <span class="lib-side-line">{{ libs.length }} 个图库 · {{ allPhotos }} 张</span>
+                  <span class="lib-side-line">{{ formatSize(allOriginals) }} ·
+                    <template v-if="allCache.state === 'ready'">缓存 {{ formatBytes(allCache.bytes) }}</template>
+                    <template v-else>{{ allCache.text }}</template>
+                    <svg v-if="allCache.state === 'ready'" class="lib-chev lib-side-chev" :class="{ open: sideOpen }"
+                      viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4"
+                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6" /></svg>
+                  </span>
+                </button>
               </div>
             </aside>
 
@@ -137,17 +154,40 @@
                       <span class="lib-stat-label">照片</span>
                       <span class="lib-stat-num">{{ cur.photoCount }}</span>
                     </div>
-                    <div class="lib-stat">
-                      <span class="lib-stat-label">空间</span>
-                      <span class="lib-stat-num">{{ formatSize(cur.totalSize) }}</span>
-                      <!-- 缓存这一行始终占位，统计前后卡片高度不变 -->
-                      <span class="lib-stat-sub">
-                        <template v-if="curCache.state === 'ready'">
-                          <span v-tooltip="curCache.tip">另有缓存 {{ formatBytes(curCache.bytes) }}</span>
-                        </template>
-                        <template v-else>{{ curCache.text }}</template>
+                    <!-- 「空间」卡片：有缓存数据时整张可点，翻到背面看缓存分项；两面叠在同一格里，高度取较高的一面，翻转不会改变卡片高度 -->
+                    <button type="button" class="lib-stat lib-flip" :class="{ flipped: cardFlipped }"
+                      :disabled="curCache.state !== 'ready'"
+                      :aria-expanded="curCache.state === 'ready' ? cardFlipped : undefined" :aria-label="cardLabel"
+                      @click="cardFlipped = !cardFlipped">
+                      <span class="lib-flip-inner">
+                        <span class="lib-flip-face lib-flip-front" :aria-hidden="cardFlipped">
+                          <span class="lib-stat-label">空间</span>
+                          <span class="lib-stat-num">{{ formatSize(cur.totalSize) }}</span>
+                          <span class="lib-stat-sub">
+                            <template v-if="curCache.state === 'ready'">另有缓存 {{ formatBytes(curCache.bytes) }}
+                              <svg class="lib-chev" viewBox="0 0 24 24" width="11" height="11" fill="none"
+                                stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+                                aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+                            </template>
+                            <template v-else>{{ curCache.text }}</template>
+                          </span>
+                        </span>
+                        <span class="lib-flip-face lib-flip-back" :aria-hidden="!cardFlipped">
+                          <span class="lib-stat-label lib-flip-title">
+                            <svg class="lib-chev" viewBox="0 0 24 24" width="11" height="11" fill="none"
+                              stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+                              aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+                            缓存明细
+                          </span>
+                          <template v-if="curCache.state === 'ready'">
+                            <span v-for="r in curCache.rows" :key="r.name" class="lib-flip-row">
+                              <span>{{ r.name }}</span>
+                              <span>{{ r.text }}</span>
+                            </span>
+                          </template>
+                        </span>
                       </span>
-                    </div>
+                    </button>
                     <div class="lib-stat">
                       <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
                         :replay-key="selKey" />
@@ -423,14 +463,15 @@ const geoRunningDesc = (t: TaskInfo) => (t.status === 'queued' ? '排队等待�
 
 // 缓存（缩略图 + HEIC 预览 + 屏幕预览）：由服务器后台统计、缓存，统计前显示「统计缓存中…」，更新后自动刷新
 const storage = useLibraryStorage(computed(() => props.show))
+type CacheRow = { name: string; text: string }
 type CacheView =
   | { state: 'wait'; text: string }
-  | { state: 'ready'; bytes: number; tip: string }
+  | { state: 'ready'; bytes: number; rows: CacheRow[]; stray: string }
 const sumBytes = (p: StorageParts) => p.thumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
-// 分项文字：没有的项写「—」，不写 0 B
-function cacheTip(p: StorageParts) {
-  const f = (name: string, b: StorageBucket) => `${name} ${b.bytes > 0 ? formatBytes(b.bytes) : '—'}`
-  return `${f('缩略图', p.thumbs)} · ${f('HEIC 预览', p.previews)} · ${f('屏幕预览', p.screenPreviews)}`
+// 分项：没有的项写「—」，不写 0 B
+function cacheRows(p: StorageParts): CacheRow[] {
+  const f = (name: string, b: StorageBucket): CacheRow => ({ name, text: b.bytes > 0 ? formatBytes(b.bytes) : '—' })
+  return [f('缩略图', p.thumbs), f('HEIC 预览', p.previews), f('屏幕预览', p.screenPreviews)]
 }
 const waitText = computed(() => (storage.failed.value ? '缓存读取失败' : '统计缓存中…'))
 // 当前图库
@@ -441,7 +482,7 @@ const curCache = computed<CacheView>(() => {
   const p = snap.libraries.find((x) => x.root === l.root) ?? emptyParts()
   const bytes = sumBytes(p)
   if (bytes === 0) return { state: 'wait', text: '无缓存' }
-  return { state: 'ready', bytes, tip: cacheTip(p) }
+  return { state: 'ready', bytes, rows: cacheRows(p), stray: '' }
 })
 // 全部图库：各图库加不属于任何图库的残留文件，等于三个缓存目录在硬盘上的实际大小
 const allPhotos = computed(() => libs.value.reduce((n, x) => n + x.photoCount, 0))
@@ -453,8 +494,9 @@ const allCache = computed<CacheView>(() => {
   if (bytes === 0) return { state: 'wait', text: '无缓存' }
   const o = snap.other
   const strayFiles = o.thumbs.files + o.previews.files + o.screenPreviews.files
-  const stray = strayFiles > 0 ? `；含 ${strayFiles} 个不属于任何图库的残留文件（${formatBytes(sumBytes(o))}）` : ''
-  return { state: 'ready', bytes, tip: cacheTip(snap.total) + stray }
+  // 残留文件（照片记录已不在、文件还在）已计入上面的缓存总数
+  const stray = strayFiles > 0 ? `含 ${strayFiles} 个残留文件 ${formatBytes(sumBytes(o))}` : ''
+  return { state: 'ready', bytes, rows: cacheRows(snap.total), stray }
 })
 
 // 移除成功后置位，关闭对话框时刷新页面
@@ -491,6 +533,26 @@ async function postJson(url: string, body: unknown, method = 'POST') {
 const keyOf = (l: LibraryInfo) => l.root ?? ''
 const nameOf = (l: LibraryInfo) => (l.root === null ? '未归属' : l.name || l.root)
 const cur = computed(() => libs.value.find((l) => keyOf(l) === selKey.value) ?? null)
+
+// 「空间」卡片翻面、侧栏汇总展开：切换图库或缓存数据没了就收回
+const cardFlipped = ref(false)
+const sideOpen = ref(false)
+watch(selKey, () => (cardFlipped.value = false))
+watch(curCache, (c) => { if (c.state !== 'ready') cardFlipped.value = false })
+watch(allCache, (c) => { if (c.state !== 'ready') sideOpen.value = false })
+const cardLabel = computed(() => {
+  const c = curCache.value
+  const sp = cur.value ? formatSize(cur.value.totalSize) : ''
+  if (c.state !== 'ready') return `空间 ${sp}，${c.text}`
+  return cardFlipped.value
+    ? `缓存明细：${c.rows.map((r) => `${r.name} ${r.text}`).join('，')}。点击返回`
+    : `空间 ${sp}，另有缓存 ${formatBytes(c.bytes)}，查看缓存明细`
+})
+const sideLabel = computed(() => {
+  const c = allCache.value
+  const head = `${libs.value.length} 个图库，${allPhotos.value} 张，原图 ${formatSize(allOriginals.value)}`
+  return c.state === 'ready' ? `${head}，缓存 ${formatBytes(c.bytes)}，${sideOpen.value ? '收起' : '查看'}缓存明细` : `${head}，${c.text}`
+})
 const updatable = (l: LibraryInfo) => l.root !== null && l.online && !scanTaskOf(l)
 const canUpdateAll = computed(() => libs.value.some(updatable))
 const updatableKeys = computed(() => libs.value.filter(updatable).map(keyOf))
@@ -838,6 +900,8 @@ watch(
       return
     }
     storage.start()
+    cardFlipped.value = false
+    sideOpen.value = false
     exitSelect()
     selKey.value = null
     dirty.value = false
@@ -1356,21 +1420,246 @@ onBeforeUnmount(() => {
   color: var(--ui-text-muted);
 }
 
+/* 小箭头：和文字同色，悬停时跟着变亮 */
+.lib-chev {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: -1px;
+  margin-left: 2px;
+}
+
+/* 「空间」卡片：整张可点，翻到背面看缓存分项。正反面叠在同一格，卡片高度恒为较高的一面 */
+.lib-flip {
+  display: block;
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  perspective: 700px;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.lib-flip:disabled {
+  cursor: default;
+}
+
+.lib-flip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-bg-accented) 55%, var(--ui-bg));
+}
+
+html.dark .lib-flip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-bg-accented) 88%, #fff);
+}
+
+.lib-flip:hover:not(:disabled) .lib-chev {
+  color: var(--ui-text-highlighted);
+}
+
+.lib-flip:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 2px;
+}
+
+.lib-flip-inner {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.4s ease;
+}
+
+.lib-flip.flipped .lib-flip-inner {
+  transform: rotateY(180deg);
+}
+
+.lib-flip-face {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+}
+
+.lib-flip-back {
+  gap: 0;
+  transform: rotateY(180deg);
+}
+
+.lib-flip-title {
+  margin-bottom: 3px;
+}
+
+.lib-flip-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-highlighted);
+}
+
+.lib-flip-row > :first-child {
+  color: var(--ui-text-muted);
+}
+
+/* 低动效：不做 3D 翻转，正反面淡入淡出 */
+html[data-motion='low'] .lib-flip-inner,
+html[data-motion='low'] .lib-flip.flipped .lib-flip-inner {
+  transform: none;
+  transition: none;
+}
+
+html[data-motion='low'] .lib-flip-face {
+  backface-visibility: visible;
+  transition: opacity 0.2s ease;
+}
+
+html[data-motion='low'] .lib-flip-back {
+  transform: none;
+  opacity: 0;
+}
+
+html[data-motion='low'] .lib-flip.flipped .lib-flip-back {
+  opacity: 1;
+}
+
+html[data-motion='low'] .lib-flip.flipped .lib-flip-front {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-flip-inner,
+  .lib-flip.flipped .lib-flip-inner {
+    transform: none;
+    transition: none;
+  }
+
+  .lib-flip-face {
+    backface-visibility: visible;
+    transition: opacity 0.2s ease;
+  }
+
+  .lib-flip-back {
+    transform: none;
+    opacity: 0;
+  }
+
+  .lib-flip.flipped .lib-flip-back {
+    opacity: 1;
+  }
+
+  .lib-flip.flipped .lib-flip-front {
+    opacity: 0;
+  }
+}
+
 /* 侧栏底部的全部图库汇总：和列表之间靠留白，不画线 */
 .lib-side-foot {
   display: flex;
   flex-shrink: 0;
   flex-direction: column;
+  padding: 6px 0 0;
+}
+
+.lib-side-sum {
+  display: flex;
+  flex-direction: column;
   gap: 2px;
-  padding: 10px 8px 4px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: var(--sd-chrome-text);
+  cursor: pointer;
+}
+
+.lib-side-sum:disabled {
+  cursor: default;
+}
+
+.lib-side-sum:hover:not(:disabled) {
+  color: var(--sd-chrome-strong);
+}
+
+.lib-side-sum:focus-visible {
+  outline: 2px solid var(--sd-chrome-text);
+  outline-offset: 1px;
 }
 
 .lib-side-line {
-  margin: 0;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-side-chev {
+  transition: transform 0.25s ease;
+}
+
+.lib-side-chev.open {
+  transform: rotate(180deg);
+}
+
+/* 展开的分项：高度 0 → 内容高度，向上顶开列表（列表自己缩短、滚动） */
+.lib-side-detail {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.25s ease;
+}
+
+.lib-side-detail.open {
+  grid-template-rows: 1fr;
+}
+
+.lib-side-detail-in {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 0 8px;
+  overflow: hidden;
   font-size: var(--sd-fs-cap);
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   color: var(--sd-chrome-text);
+}
+
+.lib-side-detail.open .lib-side-detail-in {
+  padding-bottom: 6px;
+}
+
+.lib-side-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lib-side-row > :last-child {
+  color: var(--sd-chrome-strong);
+}
+
+.lib-side-stray {
+  margin: 0;
+}
+
+html[data-motion='low'] .lib-side-detail,
+html[data-motion='low'] .lib-side-chev,
+html[data-motion='low'] .lib-flip {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-side-detail,
+  .lib-side-chev,
+  .lib-flip {
+    transition: none;
+  }
 }
 
 /* 维护操作：每项一行，进度条跟在自己这一行下面，互不挤占；行与行之间只靠留白分开，不画线 */
