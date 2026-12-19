@@ -41,10 +41,10 @@
 
             <p v-if="!groups.length" class="sg-note">所有预设都停用了。打开「管理预设」启用一个，就会在这里给出建议。</p>
 
-            <section v-for="g in groups" :key="g.preset.id" class="sg-group" :aria-labelledby="`sg-g-${g.preset.id}`">
+            <section v-for="g in groups" :key="g.preset.id" class="sg-group" :data-fx="`sec:g${g.preset.id}`" :aria-labelledby="`sg-g-${g.preset.id}`">
               <div class="sg-group-head">
                 <h3 :id="`sg-g-${g.preset.id}`">{{ g.preset.name }}</h3>
-                <span class="sg-group-count">{{ g.drafts.length }} 次</span>
+                <span class="sg-group-count">{{ countOf(g) }} 次</span>
                 <span v-if="g.overridden" class="sg-tag">已调整</span>
                 <span class="sg-spacer"></span>
                 <button type="button" class="sg-btn ghost small" :aria-expanded="!!gs(g.preset.id).editing"
@@ -78,8 +78,10 @@
               </p>
 
               <ul class="sg-list" :class="{ dim: gs(g.preset.id).loading }">
-                <li v-for="d in g.drafts" :key="d.draftId" class="sg-card" :class="{ picked: picked.has(keyOf(g.preset.id, d.draftId)) }"
-                  tabindex="0" :aria-label="`${d.title}，${formatRange(d.dateFrom, d.dateTo)}，${d.photoCount} 张`"
+                <li v-for="d in g.drafts" :key="d.draftId" class="sg-card" :data-fx="`card:${keyOf(g.preset.id, d.draftId)}`"
+                  :class="{ picked: picked.has(keyOf(g.preset.id, d.draftId)), leaving: leaving.has(keyOf(g.preset.id, d.draftId)) }"
+                  :style="leaving.has(keyOf(g.preset.id, d.draftId)) ? { '--pull-i': leaving.get(keyOf(g.preset.id, d.draftId)) } : undefined"
+                  :inert="leaving.has(keyOf(g.preset.id, d.draftId))" tabindex="0" :aria-label="`${d.title}，${formatRange(d.dateFrom, d.dateTo)}，${d.photoCount} 张`"
                   @keydown="onCardKey($event, g, d)">
                   <button type="button" class="sg-pick" role="checkbox" :aria-checked="picked.has(keyOf(g.preset.id, d.draftId))"
                     v-tooltip="picked.has(keyOf(g.preset.id, d.draftId)) ? '取消选中' : '选中，几条可合并为一本'"
@@ -125,7 +127,7 @@
             </section>
 
             <!-- 已忽略的建议 -->
-            <section v-if="dismissed.length" class="sg-dismissed">
+            <section v-if="dismissed.length" class="sg-dismissed" data-fx="sec:dismissed">
               <button type="button" class="sg-fold" :aria-expanded="showDismissed" aria-controls="sg-dismissed-list" @click="showDismissed = !showDismissed">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" :class="{ turned: showDismissed }"><path d="M9 6l6 6-6 6" /></svg>
                 已忽略的建议 <span class="num">{{ dismissed.length }}</span>
@@ -202,6 +204,7 @@ import SuggestionConfirm from './SuggestionConfirm.vue'
 import { matches } from '../../composables/shortcuts'
 import { usePhotosStore } from '../../stores/photos'
 import { formatRange, type AlbumSummary } from '../../utils/albumsApi'
+import { playFlip, snapshotRects } from '../../utils/flipMove'
 import {
   checkParams,
   createPreset,
@@ -256,8 +259,13 @@ function gs(id: string): GroupState {
 
 const baseOf = (id: string) => base.value.find((g) => g.preset.id === id)
 
-/** 展示用：调整过条件的组用调整后的结果 */
-const groups = computed(() => base.value.map((g) => gstate[g.preset.id]?.result ?? g))
+/** 展示用：调整过条件的组用调整后的结果；已经被抽走的建议不算 */
+const groups = computed(() =>
+  base.value.map((g) => {
+    const r = gstate[g.preset.id]?.result ?? g
+    return exited.size ? { ...r, drafts: r.drafts.filter((d) => !exited.has(keyOf(g.preset.id, d.draftId))) } : r
+  }),
+)
 
 /** 某一组草稿的出处：确认、合并、忽略时带上，草稿 id 才对得上 */
 function scopeOf(id: string): DraftScope {
@@ -273,7 +281,13 @@ async function reload() {
   try {
     const [q, dis] = await Promise.all([querySuggestions(), fetchDismissed()])
     if (mine !== seq) return
+    // 刚收入的建议正被抽走：等它抽完、版面补好位，再换新数据，免得卡片中途凭空消失
+    while (pulling) {
+      await pulling
+      if (mine !== seq) return
+    }
     base.value = q.groups
+    exited.clear()
     dismissed.value = dis
     error.value = ''
     loaded.value = true
@@ -326,9 +340,12 @@ watch(
 )
 
 const subtitle = computed(() => {
-  const n = groups.value.reduce((s, g) => s + g.drafts.length, 0)
+  const n = groups.value.reduce((s, g) => s + countOf(g), 0)
   return n ? `发现 ${n} 次经历，确认后才会成为相册` : '暂时没有新的经历'
 })
+
+/** 一组里还算数的建议条数：正在被抽走（已脱离版面）的不算 */
+const countOf = (g: SuggestionGroup) => (out.size ? g.drafts.filter((d) => !out.has(keyOf(g.preset.id, d.draftId))).length : g.drafts.length)
 
 const residenceMissing = computed(() => groups.value.filter((g) => NO_RESIDENCE(g.notice)).map((g) => g.preset.name))
 
@@ -432,15 +449,76 @@ async function saveAsPreset(id: string) {
 // ---------- 层 2：单条确认 ----------
 const detail = ref<{ key: string; draft: Draft; scope: DraftScope } | null>(null)
 
+let listScroll = 0 // 点开单条确认前列表滚到哪了：收入后回到列表要看得见被抽走的那条
 function openDetail(g: SuggestionGroup, d: Draft) {
+  listScroll = bodyRef.value?.scrollTop ?? 0
   detail.value = { key: keyOf(g.preset.id, d.draftId), draft: d, scope: scopeOf(g.preset.id) }
   nextTick(() => panelRef.value?.focus())
 }
 
 function onConfirmed(album: AlbumSummary) {
+  const key = detail.value?.key
   detail.value = null
+  nextTick(() => {
+    if (bodyRef.value) bodyRef.value.scrollTop = listScroll // 列表是重新挂载的，滚动位置要补回来
+  })
   say(`已收入相册「${album.name}」`, false, album.id)
+  if (key) pullOut([key]) // 这条建议被抽走，补位完成后才换新数据
   reload()
+}
+
+// ---------- 抽走：收入相册后，那几条建议从列表里被抽出去 ----------
+// 卡片先微微抬起；抬起后它脱离版面（原地绝对定位，视觉位置不变），继续朝左边的相册墙滑出（滑到面板边缘被裁掉）并淡出，
+// 同时剩下的卡片和分组用 FLIP 滑过去补位（同相册墙删除相册的补位），所以不会先空出一块再弹上来。
+// 滑完后才真正从列表里拿掉。低动效：卡片淡出，其余直接到位。
+const PULL_MS = 520 // 一条建议被抽走的时长
+const PULL_LIFT = 0.25 // 抬起占的比例，之后脱离版面、开始补位
+const PULL_STAGGER = 70 // 一次收入多条（合并）时的错开间隔
+const leaving = reactive(new Map<string, number>()) // 正在被抽走的建议 -> 第几条
+const out = reactive(new Set<string>()) // 其中已经脱离版面的（别的卡片已在补位），数量上不再算它
+const exited = reactive(new Set<string>()) // 已经从列表里拿掉、等新数据的建议
+let pulling: Promise<void> | null = null
+
+function pullOut(keys: string[]) {
+  const low = document.documentElement.dataset.motion === 'low'
+  keys.forEach((k, i) => leaving.set(k, i))
+  const settle = low ? 160 : PULL_MS + (keys.length - 1) * PULL_STAGGER
+  const prev = pulling
+  const mine: Promise<void> = new Promise<void>((res) => {
+    const finish = () => {
+      for (const k of keys) {
+        exited.add(k)
+        out.delete(k)
+        leaving.delete(k)
+      }
+      res()
+    }
+    window.setTimeout(async () => {
+      await prev
+      const body = bodyRef.value
+      if (low || !body) {
+        keys.forEach((k) => out.add(k))
+        window.setTimeout(finish, low ? settle : 0)
+        return
+      }
+      // 抬起之后：记下旧位置，让这几条脱离版面，别的卡片补位
+      const before = snapshotRects(body)
+      for (const k of keys) {
+        const el = body.querySelector<HTMLElement>(`[data-fx="card:${CSS.escape(k)}"]`)
+        if (!el) continue
+        el.style.top = `${el.offsetTop}px`
+        el.style.left = `${el.offsetLeft}px`
+        el.style.width = `${el.offsetWidth}px`
+        el.dataset.out = ''
+        out.add(k)
+      }
+      playFlip(body, before, { duration: 460, stagger: 16, maxStagger: 120 })
+      window.setTimeout(finish, settle - PULL_MS * PULL_LIFT)
+    }, low ? 0 : PULL_MS * PULL_LIFT)
+  }).then(() => {
+    if (pulling === mine) pulling = null
+  })
+  pulling = mine
 }
 
 // ---------- 多选与合并 ----------
@@ -537,10 +615,12 @@ async function doMerge() {
   if (!name || !scope || picked.size < 2 || busy.value) return
   busy.value = true
   try {
+    const keys = [...picked.keys()]
     const r = await mergeSuggestions({ ...scope, draftIds: [...picked.values()].map((p) => p.draft.draftId), name })
     picked.clear()
     cancelMerge()
     say(`已合并为一本「${r.album.name}」`, false, r.album.id)
+    pullOut(keys)
     reload()
   } catch (e: any) {
     say(e?.message || '没能合并', true)
@@ -674,10 +754,12 @@ onBeforeUnmount(() => {
 <style scoped>
 .sg-root {
   --sg-shadow: -18px 0 48px rgba(40, 30, 10, 0.14);
+  --sg-pull-shadow: rgba(40, 30, 10, 0.16);
 }
 
 :global(.dark .sg-root) {
   --sg-shadow: -18px 0 48px rgba(0, 0, 0, 0.5);
+  --sg-pull-shadow: rgba(0, 0, 0, 0.5);
 }
 
 :global(.dark .sg-root input[type='date']),
@@ -992,6 +1074,7 @@ onBeforeUnmount(() => {
 }
 
 .sg-list {
+  position: relative; /* 被抽走的卡片脱离版面后按它定位 */
   display: grid;
   gap: 10px;
   margin: 12px 0 0;
@@ -1025,6 +1108,76 @@ onBeforeUnmount(() => {
 .sg-card:focus-visible {
   outline: 2px solid var(--sg-accent);
   outline-offset: 1px;
+}
+
+/* ---- 收入相册后被抽走：先微微抬起，再朝左边的相册墙滑出（在面板边缘被裁掉）并淡出 ----
+   补位由脚本在抽走一大半时用 FLIP 完成（见 pullOut）。曲线分段：抬起时缓入缓出，滑出时加速 */
+.sg-card[data-out] {
+  position: absolute;
+  margin: 0;
+}
+
+.sg-card.leaving {
+  z-index: 1;
+  pointer-events: none;
+  animation: sg-pull 520ms linear forwards;
+  animation-delay: calc(var(--pull-i, 0) * 70ms);
+}
+
+@keyframes sg-pull {
+  0% {
+    transform: none;
+    box-shadow: 0 0 0 transparent;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  25% {
+    transform: translateY(-4px) scale(1.012);
+    box-shadow: 0 12px 28px var(--sg-pull-shadow);
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.55, 0.05, 0.85, 0.45);
+  }
+  60%,
+  100% {
+    transform: translate(-74%, -2px) rotate(-1.2deg) scale(1.012);
+    box-shadow: 0 12px 28px var(--sg-pull-shadow);
+    opacity: 0;
+  }
+}
+
+/* 另一种手感（待主人选定后只留一种）：原地抬起、放大一点后淡出；在控制台设 document.documentElement.dataset.pull = 'lift' 试看 */
+html[data-pull='lift'] .sg-card.leaving {
+  animation-name: sg-pull-lift;
+  animation-duration: 480ms;
+}
+
+@keyframes sg-pull-lift {
+  0% {
+    transform: none;
+    box-shadow: 0 0 0 transparent;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  35% {
+    transform: translateY(-6px) scale(1.02);
+    box-shadow: 0 14px 30px var(--sg-pull-shadow);
+    opacity: 1;
+    animation-timing-function: ease-in;
+  }
+  60%,
+  100% {
+    transform: translateY(-16px) scale(1.04);
+    box-shadow: 0 18px 36px var(--sg-pull-shadow);
+    opacity: 0;
+  }
+}
+
+html[data-motion='low'] .sg-card.leaving {
+  animation: sg-pull-fade 160ms linear forwards;
+}
+
+@keyframes sg-pull-fade {
+  to {
+    opacity: 0;
+  }
 }
 
 .sg-card.picked {

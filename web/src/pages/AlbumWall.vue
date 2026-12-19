@@ -92,12 +92,13 @@
  * 新建相册：新相册先不进版面，等时机到了（见 kick）：新位置之后的相册先用 FLIP 滑开让出格子，
  * 再由相纸一张张从上方落下叠成一叠，图片、标题依次出现，最后一次很轻的暖光（见 playNew）。
  * 在别处新建的（相册选择器、建议收入、合并、拆分到新相册）由创建接口登记（pendingAlbumCreate），回到相册墙时先滚到新相册再播；
- * 建议面板开着时先等它关掉；一次新建多本按墙上顺序依次落下。低动效下只淡入。
+ * 建议面板开着也照播（背后的墙立刻动，新相册不在视口里就先平滑滚过去，其间让位的相册停在旧位置）；
+ * 一次新建多本按墙上顺序依次落下。低动效下只淡入。
  *
  * 入场：每次进入相册墙（含刷新、从别的页面或相册内页回来）都播一次：首屏可见的卡片错峰“轻落”成完整版，
  * 首屏以下的卡片滚入视口时各播一次简短版。页面停留期间数据刷新不会重播。低动效下完全跳过。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumActions from '../components/album/AlbumActions.vue'
@@ -121,6 +122,7 @@ let queue: number[] = []
 let known = new Set<number>()
 let gateOpen = false // 整页入场播完之前不播新建
 let playing = false
+let mountBatch = false // 队列里的新相册是回到相册墙时带来的：页面刚挂载，直接跳到位；否则墙已经在眼前，平滑滚过去
 const loose = ref<LooseSummary | null>(null)
 const loaded = ref(false)
 const error = ref('')
@@ -140,6 +142,7 @@ async function load() {
     known = new Set(merged.map((x) => x.id))
     const holding = new Set([...held.value, ...fresh].filter((id) => known.has(id)))
     for (const id of fresh) queue.push(id)
+    if (firstShow && fresh.length) mountBatch = true
     queue = queue.filter((id) => known.has(id))
     held.value = holding
     albums.value = merged
@@ -368,13 +371,29 @@ const NEW_LEAD = 320 // 让位滑动开始多久后相纸开始落（滑动用�
 const NEW_STAGGER = 220 // 一次新建多本时，每本落下的间隔
 const NEW_MAX_STAGGER = 880
 
-// 现在能不能播：整页入场播完、没有销毁动画、没有别的新建在播、建议面板已关
+// 现在能不能播：整页入场播完、没有销毁动画、没有别的新建在播。
+// 建议面板开着也照播：背后的墙立刻动起来，面板不受打断
 function kick() {
-  if (!gateOpen || playing || dying || fx || sugOpen.value || !queue.length || !loaded.value || !wallEl.value) return
+  if (!gateOpen || playing || dying || fx || !queue.length || !loaded.value || !wallEl.value) return
   playNew()
 }
 
 const sleep = (ms: number) => new Promise<void>((res) => later(res, ms))
+
+// 平滑滚动结束（scrollend），没有这个事件或没滚动成时 1.2 秒后兜底
+function scrollEnd(el: HTMLElement) {
+  return new Promise<void>((res) => {
+    let done = false
+    const fin = () => {
+      if (done) return
+      done = true
+      el.removeEventListener('scrollend', fin)
+      res()
+    }
+    el.addEventListener('scrollend', fin)
+    later(fin, 1200)
+  })
+}
 
 async function playNew() {
   playing = true
@@ -391,6 +410,8 @@ async function playNew() {
     const before = snapshotRects(root)
     const scroller = scrollerOf(root) // 相册墙是外壳在滚动，不是 window
     const y0 = scroller.scrollTop
+    const smooth = !mountBatch && !low
+    mountBatch = false
     for (const id of ids) entering[`a${id}`] = { state: low ? 'born' : 'wait', delay: 0 }
     held.value = new Set([...held.value].filter((id) => !ids.includes(id)))
     await nextTick()
@@ -401,22 +422,41 @@ async function playNew() {
       .sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
     if (!cards.length) return
 
-    // 排在最前的新相册不在视口里就先滚过去；滚动让所有元素的旧位置一起平移，要同步修正，免得 FLIP 起点算错
+    // 排在最前的新相册不在视口里就先滚过去
     const r = cards[0].el.getBoundingClientRect()
-    if (r.top < 100 || r.bottom > window.innerHeight - 20) cards[0].el.scrollIntoView({ block: 'center', behavior: 'instant' })
-    const dy = scroller.scrollTop - y0
-    if (dy) for (const v of before.values()) v.y -= dy
+    let scrolled: Promise<void> | undefined
+    if (r.top < 100 || r.bottom > window.innerHeight - 20) {
+      if (smooth) {
+        // 墙已经在眼前（比如建议面板开着、背后的墙）：平滑滚过去，其间让位的相册先停在旧位置，到位后再滑开。
+        // FLIP 量的是版面位移，和滚动无关，所以现在就可以量，不用等滚完
+        const top = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, y0 + r.top + r.height / 2 - window.innerHeight / 2))
+        if (Math.abs(top - y0) > 2) {
+          scroller.scrollTo({ top, behavior: 'smooth' })
+          scrolled = scrollEnd(scroller)
+        }
+      } else {
+        // 刚挂载：直接跳到位。滚动让所有元素的旧位置一起平移，要同步修正，免得 FLIP 起点算错
+        cards[0].el.scrollIntoView({ block: 'center', behavior: 'instant' })
+        const dy = scroller.scrollTop - y0
+        if (dy) for (const v of before.values()) v.y -= dy
+      }
+    }
 
     // 滚完仍在视口外的新相册不播，悄悄在位
     const inView = (el: HTMLElement) => {
       const b = el.getBoundingClientRect()
       return b.bottom > 0 && b.top < window.innerHeight
     }
+    if (low) {
+      // 低动效：已经在位，只淡入（卡片自己的 fade）
+      for (const c of cards) if (!inView(c.el)) delete entering[`a${c.id}`]
+      return
+    }
+
+    const flip = playFlip(root, before, { duration: 520, stagger: 18, maxStagger: 160, hold: scrolled })
+    await scrolled
     const play = cards.filter((c) => inView(c.el))
     for (const c of cards) if (!play.includes(c)) delete entering[`a${c.id}`]
-    if (low) return // 低动效：已经在位，只淡入（卡片自己的 fade）
-
-    const flip = playFlip(root, before, { duration: 520, stagger: 18, maxStagger: 160 })
     await sleep(NEW_LEAD)
     play.forEach((c, i) => (entering[`a${c.id}`] = { state: 'born', delay: Math.min(i * NEW_STAGGER, NEW_MAX_STAGGER) }))
     await flip
@@ -433,10 +473,6 @@ function onSplit(album: AlbumSummary) {
 
 // 「建议」面板与入口上的条数
 const sugOpen = ref(false)
-// 建议面板关掉（等它的退场动画走完）才回到相册墙播放
-watch(sugOpen, (open) => {
-  if (!open) later(kick, 380)
-})
 const sug = ref({ count: 0, hasNew: false, loaded: false })
 const suggestTip = computed(() => {
   if (!sug.value.loaded) return '自动找到的经历'

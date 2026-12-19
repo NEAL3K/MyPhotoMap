@@ -37,6 +37,8 @@ export interface FlipOptions {
   /** 卡片之间依次错开的间隔和上限（毫秒） */
   stagger?: number
   maxStagger?: number
+  /** 先停在旧位置不动，等它兑现再开始滑（比如先等页面滚到位）。不给就马上开始 */
+  hold?: Promise<unknown>
 }
 
 /** 对比 before 和现在的位置，让位置变了的元素从旧位置滑到新位置。返回全部动画播完的 Promise */
@@ -77,5 +79,10 @@ export function playFlip(root: HTMLElement, before: FxRects, opts: FlipOptions =
       }),
     )
   })
+  if (opts.hold) {
+    // 动画先停在起点（不会闪一下新位置），hold 兑现后再放开
+    anims.forEach((x) => x.pause())
+    opts.hold.then(() => anims.forEach((x) => x.play()))
+  }
   return Promise.all(anims.map((x) => x.finished.catch(() => undefined))).then(() => undefined)
 }
