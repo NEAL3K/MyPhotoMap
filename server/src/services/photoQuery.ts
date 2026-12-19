@@ -1,5 +1,6 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
+import { previewUrlSql } from './screenPreview'
 import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, type PhotoFilter } from './photoFilter'
 
 /**
@@ -19,7 +20,7 @@ END)`
 
 // 查询结果里的照片：常用的轻量字段，不含整段 EXIF
 export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
-  p.thumbnailUrl, p.originalUrl, p.storageKey, p.latitude, p.longitude, p.country, p.city, p.locationName,
+  p.thumbnailUrl, p.originalUrl, ${previewUrlSql('p')} AS previewUrl, p.storageKey, p.latitude, p.longitude, p.country, p.city, p.locationName,
   p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isEdited, p.originalPhotoId,
   ${CAMERA_SQL()} AS camera, ${LENS_SQL()} AS lens`
 
@@ -33,6 +34,7 @@ export type BriefPhoto = {
   aspectRatio: number | null
   thumbnailUrl: string | null
   originalUrl: string | null
+  previewUrl: string | null // 屏幕尺寸预览；不需要预览的照片为 null
   storageKey: string | null
   latitude: number | null
   longitude: number | null

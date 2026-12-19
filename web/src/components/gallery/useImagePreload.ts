@@ -1,7 +1,8 @@
-// 查看器原图预读：把原图整个读成 Blob 放在内存里，<img> 用它的 blob: 地址显示。
-// 原图接口是 no-store（不进浏览器缓存），没有这一层时每次切回一张照片都要重新读几十 MB。
+// 查看器图片预读：把图片整个读成 Blob 放在内存里，<img> 用它的 blob: 地址显示。
+// 查看器平时显示的是屏幕尺寸预览（几百 KB 到 2MB，浏览器能缓存）；没有预览的小图直接用原图；
+// 放大到比预览更清晰时才读原图（接口是 no-store，不进浏览器缓存，每次几十 MB）。
 // 读完后再在后台解码一次（img.decode() 在工作线程上进行），切过去时 <img> 直接用解码好的位图，
-// 不必再等约 0.15–0.4 秒的解码。只在内存里保留调用方指定的几张（当前与相邻），其余中止读取并释放，不落盘。
+// 不必再等解码。只在内存里保留调用方指定的几张（当前与相邻），其余中止读取并释放，不落盘。
 
 interface Entry {
     ctrl: AbortController
@@ -12,7 +13,7 @@ interface Entry {
     img: HTMLImageElement | null
 }
 
-export function useOriginalPreload() {
+export function useImagePreload() {
     const entries = new Map<string, Entry>()
 
     function release(url: string) {
@@ -24,7 +25,7 @@ export function useOriginalPreload() {
         entries.delete(url)
     }
 
-    // 开始（或复用）读取一张原图
+    // 开始（或复用）读取一张图片
     function load(url: string | null | undefined): Promise<string> {
         if (!url) return Promise.resolve('')
         const hit = entries.get(url)

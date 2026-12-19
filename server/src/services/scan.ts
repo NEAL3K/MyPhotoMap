@@ -7,6 +7,7 @@ import { PATHS, IMAGE } from '../config'
 import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } from './exif'
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
+import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewKey, screenPreviewUrl, writeScreenPreview } from './screenPreview'
 import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
@@ -18,12 +19,11 @@ import { performance } from 'node:perf_hooks';
 // const BATCH_SIZE = os.cpus().length
 const BATCH_SIZE = 8
 
-// 缩略图 / 预览图文件名：由绝对路径转义而来
-export const escapeKey = (absPath: string) => absPath.replace(/[\/\\:*?"<>|]/g, '_').replace(/\.[^.]+$/, '')
+// 缩略图 / 预览图文件名：由绝对路径转义而来（实现放在 utils/keys.ts，预览服务也要用）
+import { escapeKey, normalizeKey } from '../utils/keys'
+export { escapeKey, normalizeKey }
 const IMG_HEIC = 'image/heic'
 
-// 只統一路徑分隔符，不移除開頭的斜杠（Mac需要）
-export const normalizeKey = (key: string) => key.replace(/\\/g, '/')
 export const safeJoin = (base: string, key: string) => {
   const resolved = path.resolve(base, key)
   const normalizedBase = path.resolve(base)
@@ -94,6 +94,11 @@ interface ProcessFileResult {
   photoData?: any
   thumbnailBuffer?: Buffer
   thumbPath?: string
+  // 屏幕尺寸预览（只有需要预览的大图才有）
+  previewBuffer?: Buffer
+  previewKey?: string
+  // 这张照片原来留下的预览文件名：新记录没有预览时要把它清掉
+  oldPreviewKey?: string | null
   error?: string
 }
 
@@ -128,7 +133,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
 
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
     const db = getDB()
-    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null } | undefined
+    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null, previewKey?: string | null } | undefined
     const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
     const existingThumbName = existing?.thumbnailKey || expectedThumbName
     const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
@@ -179,10 +184,27 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     const { thumbnailBuffer, thumbnailHash, thumbnailVersion } = await generateThumbnail(thumbSource)
     timers.thumbEnd = performance.now();
 
+    // 屏幕尺寸预览：像素很多的照片和缩略图一起生成。失败不影响入库，之后补生成或查看时现场生成会再试
+    let previewBuffer: Buffer | undefined
+    let previewKey: string | undefined
+    let previewUrl: string | null = null
+    const plan = isHeic ? null : planScreenPreview({ width, height, mimeType })
+    if (plan) {
+      try {
+        const g = await generateScreenPreview(file, plan.edge)
+        previewBuffer = g.buffer
+        previewKey = screenPreviewKey(storageKey)
+        previewUrl = screenPreviewUrl(previewKey, g.version)
+      } catch (e: any) {
+        console.warn(`[Scan] 预览生成失败 ${fileName}：${e?.message || e}`)
+      }
+    }
+    timers.previewEnd = performance.now();
+
     const totalTime = performance.now() - start;
     const exifTime = timers.exifEnd - timers.exifStart;
     const thumbTime = timers.thumbEnd - timers.thumbStart;
-    console.log(`处理文件 ${fileName}：${totalTime.toFixed(2)}ms (EXIF: ${exifTime.toFixed(2)}ms, 缩略图: ${thumbTime.toFixed(2)}ms)`)
+    console.log(`处理文件 ${fileName}：${totalTime.toFixed(2)}ms (EXIF: ${exifTime.toFixed(2)}ms, 缩略图: ${thumbTime.toFixed(2)}ms, 预览: ${(timers.previewEnd - timers.thumbEnd).toFixed(2)}ms)`)
 
     const photoData = {
       id,
@@ -200,6 +222,9 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       // ?v= 为缩略图内容版本，重新生成后 URL 变化，浏览器长期缓存随之失效
       thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
+      previewKey: previewKey ?? null,
+      previewUrl,
+      previewSize: previewBuffer?.length ?? null,
       tags: JSON.stringify([]),
       exif: JSON.stringify(exif || {} satisfies NeededExif),
       latitude: exif?.GPSLatitude,
@@ -221,7 +246,10 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       status: existing ? 'updated' : 'added',
       photoData,
       thumbnailBuffer,
-      thumbPath: thumbAbs
+      thumbPath: thumbAbs,
+      previewBuffer,
+      previewKey,
+      oldPreviewKey: existing?.previewKey ?? null,
     }
   } catch (e: any) {
     return {
@@ -349,6 +377,12 @@ async function runScan(
           await fsp.mkdir(path.dirname(result.thumbPath), { recursive: true })
           await fsp.writeFile(result.thumbPath, result.thumbnailBuffer)
         }
+        // 写预览文件；新记录里没有预览（不再需要，或这次没生成成功）时，清掉原来留下的旧文件
+        if (result.previewKey && result.previewBuffer) {
+          await writeScreenPreview(result.previewKey, result.previewBuffer)
+        } else if (result.oldPreviewKey) {
+          removeScreenPreview(result.oldPreviewKey)
+        }
 
         // 写入数据库
         if (result.photoData) {
@@ -367,6 +401,7 @@ async function runScan(
               tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
               isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
               mimeType=@mimeType, scanRoot=@scanRoot,
+              previewKey=@previewKey, previewUrl=@previewUrl, previewSize=@previewSize,
               software=@software, creatorTool=@creatorTool, modifyDate=@modifyDate,
               subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
               crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
@@ -429,7 +464,7 @@ async function runScan(
     // 优化：使用 LIKE 查询，只获取当前文件夹下的记录
     // 注意：需要转义 LIKE 通配符 (%, _)
     const likePattern = baseNorm.replace(/%/g, '\\%').replace(/_/g, '\\_') + '%'
-    const rows = db.prepare('SELECT id, storageKey, thumbnailKey FROM photos WHERE storageKey LIKE ?').all(likePattern) as any[]
+    const rows = db.prepare('SELECT id, storageKey, thumbnailKey, previewKey FROM photos WHERE storageKey LIKE ?').all(likePattern) as any[]
 
     console.log(`[Scan] Cleanup: Found ${rows.length} records to check`)
 
@@ -456,6 +491,7 @@ async function runScan(
         } catch {
           // ignore thumb cleanup failures
         }
+        removeScreenPreview(r.previewKey) // 屏幕尺寸预览
         try {
           // HEIC 的预览图（不存在则跳过）
           const preview = path.join(PATHS.PREVIEWS_BASE_PATH, escapeKey(normalizeKey(rawKey)) + '.jpg')

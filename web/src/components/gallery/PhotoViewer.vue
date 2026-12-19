@@ -15,12 +15,16 @@
                     <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }"
                         :style="{ '--frame-w': frameWidth ? `${frameWidth}px` : '100%' }">
                         <div class="stage-inner">
-                            <!-- 先显示缩略图占位，原图加载完成后淡入覆盖 -->
+                            <!-- 缩略图 → 屏幕尺寸预览 → 原图：缩略图先占位，预览画出来后淡入覆盖；
+                                 原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
                             <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
                                 <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
                                     <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
-                                    <img v-if="originalSrc && !originalFailed" :key="photo.id" class="img original-img"
-                                        :class="{ loaded: originalLoaded }" :src="originalSrc" :alt="photo.title || ''" decoding="async" draggable="false"
+                                    <img v-if="baseSrc && !baseFailed" :key="photo.id" class="img base-img"
+                                        :class="{ loaded: baseLoaded, instant: baseInstant }" :src="baseSrc" :alt="photo.title || ''" decoding="async" draggable="false"
+                                        @load="onBaseLoad" @error="onBaseError" />
+                                    <img v-if="hiResSrc && !originalFailed" :key="`${photo.id}:hi`" class="img original-img"
+                                        :class="{ loaded: originalLoaded }" :src="hiResSrc" alt="" decoding="async" draggable="false"
                                         @load="onOriginalLoad" @error="originalFailed = true" />
                                 </div>
                             </div>
@@ -37,8 +41,8 @@
                                 @mouseenter="zoneHover = 1" @mouseleave="zoneHover = 0"></button>
                         </template>
 
-                        <div v-if="!originalLoaded && !originalFailed" class="status">原图加载中…</div>
-                        <div v-else-if="originalFailed" class="status">原图无法显示，当前为缩略图</div>
+                        <div v-if="!baseLoaded && !baseFailed" class="status">图片加载中…</div>
+                        <div v-else-if="baseFailed" class="status">原图无法显示，当前为缩略图</div>
                         <button v-if="isZoomed" class="status zoom-indicator" @click="resetZoom()">
                             {{ scalePercent }}% · 还原
                         </button>
@@ -250,7 +254,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { usePanZoom } from './usePanZoom'
-import { useOriginalPreload } from './useOriginalPreload'
+import { useImagePreload } from './useImagePreload'
+import { afterPaint } from './afterPaint'
 import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
 import PhotoMiniMap from './PhotoMiniMap.vue'
@@ -479,34 +484,47 @@ watch(() => photo.value !== null, async (open, was) => {
 // 鼠标停在左右点击热区上：对应一侧的翻页按钮点亮，提示点下去会翻到哪边（-1 左，1 右，0 都不在）
 const zoneHover = ref<-1 | 0 | 1>(0)
 
-// ---- 原图加载状态 ----
-const originalLoaded = ref(false)
+// ---- 图片加载：缩略图 → 屏幕尺寸预览 → 原图 ----
+// 有预览（像素很多的照片）时平时只显示预览；放大到比预览更清晰时才加载原图，换张时释放。
+// 没有预览的照片（截图、手机直出、小图、HEIC 转出的 JPEG）本来就小，直接把原图当作平时显示的这一层。
+const baseLoaded = ref(false) // 平时显示的那一层（预览或小图原图）已经画出来
+const baseFailed = ref(false)
+const originalLoaded = ref(false) // 原图（放大用）已经画出来
 const originalFailed = ref(false)
+// 预览读不出来（现场生成失败等）的那张照片，退回原图
+const brokenPreviewId = ref<string | null>(null)
 
-// ---- 原图预读 ----
-// 服务端对原图 no-store，浏览器不缓存，每次切回都要重读几十 MB。这里把当前与前后各一张原图读进内存，
-// 切到相邻照片时直接用内存里的副本；只留这三张，其余中止读取并释放，关闭查看器时全部释放
-const preload = useOriginalPreload()
-const originalSrc = ref<string | null>(null)
+const hasPreview = computed(() => !!photo.value?.previewUrl && brokenPreviewId.value !== photo.value.id)
+const baseUrlOf = (p: Photo | undefined) => (p?.previewUrl && brokenPreviewId.value !== p.id ? p.previewUrl : p?.originalUrl) || null
 
-watch(() => [photo.value?.id, props.photos] as const, () => {
+// ---- 预读 ----
+// 当前与前后各一张的「平时显示那一层」读进内存（预览很小，只预读预览，不预读原图），切到相邻照片时直接用内存里的解码结果；
+// 只留这三张，其余中止读取并释放，关闭查看器时全部释放
+const preload = useImagePreload()
+const baseSrc = ref<string | null>(null)
+// 预读已经命中（切到相邻照片）时不再淡入：没有在等什么，淡入只会让清晰的图晚 0.3 秒才完全出现；
+// 没命中（第一张、跳转、快翻）才保留从缩略图淡入到预览的过渡
+const baseInstant = ref(false)
+
+watch(() => [photo.value?.id, props.photos, brokenPreviewId.value] as const, () => {
     const p = photo.value
     if (!p) {
         preload.clear()
-        originalSrc.value = null
+        baseSrc.value = null
         return
     }
-    const cur = p.originalUrl || null
-    const prev = props.photos[index.value - 1]?.originalUrl
-    const next = props.photos[index.value + 1]?.originalUrl
+    const cur = baseUrlOf(p)
+    const prev = baseUrlOf(props.photos[index.value - 1])
+    const next = baseUrlOf(props.photos[index.value + 1])
     preload.keep([cur, prev, next])
     if (!cur) {
-        originalSrc.value = null
+        baseSrc.value = null
         return
     }
     // 已在内存里的直接用；否则先等当前这张读完，再读相邻的，避免和当前这张抢带宽
     const ready = preload.ready(cur)
-    originalSrc.value = ready
+    baseInstant.value = !!ready
+    baseSrc.value = ready
     if (ready) {
         preload.load(next)
         preload.load(prev)
@@ -515,29 +533,82 @@ watch(() => [photo.value?.id, props.photos] as const, () => {
     const id = p.id
     preload.load(cur).then((src) => {
         if (photo.value?.id !== id) return
-        originalSrc.value = src
+        baseSrc.value = src
         preload.load(next)
         preload.load(prev)
     })
 }, { immediate: true })
-onUnmounted(() => preload.clear())
+onUnmounted(() => {
+    preload.clear()
+    hiResPreload.clear()
+})
 
-// 原图 3000 万像素级：img 用 decoding="async"，并等 decode() 完成再标记已加载，
-// 否则浏览器在绘制时同步解码约 0.4s，期间画面停住、其他动画卡死
+// 「画出来」的判断：decode() 完成后再等两帧（afterPaint）才把 loaded 置真，淡入动画才开始。
+// 只等 load 事件不行：几千万像素的图在 load 之后还要解码、切块上传显存，画面卡住的那几百毫秒里淡入就已经开始播放了
+function onBaseLoad(e: Event) {
+    const img = e.target as HTMLImageElement
+    const id = photo.value?.id
+    previewWidth.value = img.naturalWidth
+    // 不淡入时没有动画要保护，直接显示（浏览器自己画好前缩略图仍在下面垫着）
+    if (baseInstant.value) {
+        baseLoaded.value = true
+        return
+    }
+    afterPaint(img).then(() => {
+        if (photo.value?.id !== id) return // 等待期间已切走，忽略
+        baseLoaded.value = true
+    })
+}
+
+function onBaseError() {
+    // 预览读不出来：改用原图；原图本身也读不出来才算失败
+    if (hasPreview.value && photo.value?.originalUrl) {
+        brokenPreviewId.value = photo.value.id
+        baseLoaded.value = false
+        return
+    }
+    baseFailed.value = true
+}
+
+// 预览图的像素宽度（按显示方向），用来判断放大到多少倍时预览不够清晰
+const previewWidth = ref(0)
+
+// ---- 原图（放大用）----
+const hiResPreload = useImagePreload()
+const hiResSrc = ref<string | null>(null)
+
+function releaseHiRes() {
+    hiResPreload.clear()
+    hiResSrc.value = null
+    originalLoaded.value = false
+    originalFailed.value = false
+}
+
+async function loadHiRes() {
+    const p = photo.value
+    const url = p?.originalUrl
+    if (!p || !url || hiResSrc.value) return
+    const id = p.id
+    const src = await hiResPreload.load(url)
+    if (photo.value?.id !== id) return // 读取期间已经换张，那一份已随换张释放
+    if (!hiResWanted.value && !isZoomed.value) return releaseHiRes() // 读取期间又还原了，不再需要
+    hiResSrc.value = src
+}
+
 function onOriginalLoad(e: Event) {
     const img = e.target as HTMLImageElement
     const id = photo.value?.id
-    const done = () => {
-        if (photo.value?.id !== id) return // 解码期间已切走，忽略
+    afterPaint(img).then(() => {
+        if (photo.value?.id !== id || hiResSrc.value === null) return
         originalLoaded.value = true
-    }
-    if (img.decode) img.decode().then(done, done)
-    else done()
+    })
 }
 
 watch(() => photo.value?.id, () => {
-    originalLoaded.value = false
-    originalFailed.value = false
+    baseLoaded.value = false
+    baseFailed.value = false
+    previewWidth.value = 0
+    releaseHiRes() // 换张时释放原图
     resetZoom(false)
 })
 
@@ -554,8 +625,11 @@ const MAX_PIXEL_ZOOM = 4
 
 // 原图宽度（像素，按显示方向）：优先取已加载原图的实际尺寸，其次用数据库记录的宽度
 function imagePixelWidth() {
-    const img = stageRef.value?.querySelector<HTMLImageElement>('.original-img.loaded')
-    return img?.naturalWidth || photo.value?.width || 0
+    const hi = stageRef.value?.querySelector<HTMLImageElement>('.original-img.loaded')
+    if (hi) return hi.naturalWidth
+    // 没有预览时平时显示的就是原图（HEIC 是转出的 JPEG，尺寸以它为准）；有预览时用数据库记录的原图宽度
+    const base = !hasPreview.value && stageRef.value?.querySelector<HTMLImageElement>('.base-img.loaded')
+    return (base && base.naturalWidth) || photo.value?.width || 0
 }
 
 // 显示为 100% 时的缩放比：原图 1 像素对应屏幕 1 个物理像素。
@@ -584,8 +658,22 @@ const { transformStyle, isZoomed, isDragging, focusView, scale, frameWidth, zoom
 // 实际的像素倍率随之变化，因此这里依赖画框宽度、屏幕缩放比例和原图是否加载完成
 const scalePercent = computed(() => {
     void originalLoaded.value
+    void baseLoaded.value
     const base = oneToOneScale(frameWidth.value, dpr.value)
     return base ? Math.round((scale.value / base) * 100) : Math.round(scale.value * 100)
+})
+
+// ---- 放大到比预览更清晰时才加载原图 ----
+// 画框宽 frameWidth（CSS 像素）× 缩放比 × 屏幕缩放 = 图片现在占的物理像素宽；超过预览本身的像素宽（留 15% 余量，
+// 轻微放大预览看不出差别，不值得读几十 MB 的原图）就需要原图。放大期间一直保留，还原到适应画框后释放
+const PREVIEW_UPSCALE_TOLERANCE = 1.15
+const hiResWanted = computed(() => {
+    if (!hasPreview.value || !previewWidth.value || !frameWidth.value) return false
+    return frameWidth.value * scale.value * dpr.value > previewWidth.value * PREVIEW_UPSCALE_TOLERANCE
+})
+watch([hiResWanted, isZoomed], ([wanted, zoomed]) => {
+    if (wanted) void loadHiRes()
+    else if (!zoomed) releaseHiRes()
 })
 
 function resetZoom(animated = true) {
@@ -1271,11 +1359,17 @@ const postProcess = computed(() => {
     user-select: none;
 }
 
+.base-img,
 .original-img {
     opacity: 0;
     transition: opacity 0.3s ease;
 }
 
+.base-img.instant {
+    transition: none;
+}
+
+.base-img.loaded,
 .original-img.loaded {
     opacity: 1;
 }

@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { getDB } from '../db'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { validateFilter } from '../services/photoFilter'
+import { withPreviewUrl, ensureScreenPreview } from '../services/screenPreview'
 import { photoStats, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
 
@@ -23,7 +24,7 @@ function editedIdsByOriginal(): Map<string, string[]> {
 
 function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoIds: string[] })[] {
   const map = editedIdsByOriginal()
-  return rows.map((r) => ({ ...r, editedPhotoIds: map.get(r.id) ?? [] }))
+  return rows.map((r) => ({ ...withPreviewUrl(r as any), editedPhotoIds: map.get(r.id) ?? [] })) as any
 }
 
 photosRouter.get('/', (req, res) => {
@@ -94,6 +95,25 @@ photosRouter.put('/:id/place', (req, res) => {
     throw e
   }
 })
+
+// 屏幕尺寸预览：已有就跳转到带版本号的文件地址；还没生成就现场生成并存下再跳转；这张照片不需要预览返回 404。
+// 跳转本身不缓存（文件被删后再请求要能重新生成），跳转到的文件地址是 immutable 长缓存
+photosRouter.get(
+  '/:id/screen',
+  route(async (req, res) => {
+    // 请求断开（界面已经翻到别的照片）就放弃：还没开始生成的任务不再做
+    const ctrl = new AbortController()
+    res.on('close', () => { if (!res.writableEnded) ctrl.abort() })
+    const r = await ensureScreenPreview(req.params.id, { priority: 'high', signal: ctrl.signal })
+    if (r.status === 'cancelled') return
+    if (r.status === 'exists' || r.status === 'generated') {
+      res.setHeader('Cache-Control', 'no-store')
+      return res.redirect(302, r.url)
+    }
+    if (r.status === 'error') throw new ApiError(500, `预览生成失败：${r.error}`)
+    throw new ApiError(404, r.status === 'missing' ? '照片不存在' : '这张照片不需要预览，直接用原图')
+  }),
+)
 
 photosRouter.get('/:id', (req, res) => {
   const db = getDB()

@@ -16,6 +16,7 @@ import { albumsRouter } from './routes/albums'
 import { albumBackdropRouter } from './routes/albumBackdrop'
 import { presetsRouter } from './routes/presets'
 import { suggestionsRouter } from './routes/suggestions'
+import { previewsRouter } from './routes/previews'
 import { initWebSocketServer } from './services/websocket'
 import { loopbackGuard } from './middleware/auth'
 import { getToken, writeRuntimeFile } from './services/runtime'
@@ -43,6 +44,7 @@ app.use('/api/albums', albumsRouter)
 app.use('/api/album-backdrop-tuning', albumBackdropRouter)
 app.use('/api/presets', presetsRouter)
 app.use('/api/suggestions', suggestionsRouter)
+app.use('/api/previews', previewsRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
 app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
