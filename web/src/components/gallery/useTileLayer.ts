@@ -8,7 +8,7 @@ import { ref, shallowRef, watch, onUnmounted, type Ref } from 'vue'
 // 本文件管：
 // - 算出视口现在盖住原图的哪些块、该用哪个级别（缩小 1/2^level）
 // - 请求它们（限制并发，视图变化时防抖，滚走的块取消）、缓存、淘汰
-// - 给出要显示的块列表，位置用占画框的百分比表示：瓦片放在随画面一起缩放的 zoom-layer 里，
+// - 给出要显示的块列表，位置用占画框的小数比例（transform）表示：瓦片放在随画面一起缩放的 zoom-layer 里，
 //   拖动和缩放时它们跟着 CSS 变换整体移动，不需要每帧重算；空缺的地方由下面放大的预览顶着，块到了再补
 //
 // 与服务器 services/tiles.ts 的约定：块边长 512 个输出像素，级别 L 的一块覆盖原图 512·2^L 个像素，
@@ -42,8 +42,8 @@ export interface TileInfo {
 export interface TileItem {
     key: string
     src: string
-    // 占画框的百分比
-    style: { left: string; top: string; width: string; height: string }
+    // 用变换摆放：位置、大小都是画框的小数比例，浏览器不会把它们取整到像素
+    style: { transform: string }
 }
 
 interface Tile {
@@ -263,10 +263,8 @@ export function useTileLayer(opts: Options) {
                 key: t.key, level: t.level, x: t.x, y: t.y, src: url,
                 rect: { left: g.left, top: g.top, right: g.left + g.srcW, bottom: g.top + g.srcH },
                 style: {
-                    left: `${(g.left / info.value.width) * 100}%`,
-                    top: `${(g.top / info.value.height) * 100}%`,
-                    width: `${(g.srcW / info.value.width) * 100}%`,
-                    height: `${(g.srcH / info.value.height) * 100}%`,
+                    // 块元素本身铺满画框，再按块覆盖的区域平移 / 缩小（平移的百分比相对元素自身，即画框）
+                    transform: `translate(${(g.left / info.value.width) * 100}%, ${(g.top / info.value.height) * 100}%) scale(${g.srcW / info.value.width}, ${g.srcH / info.value.height})`,
                 },
                 lastUsed: performance.now(),
             })
