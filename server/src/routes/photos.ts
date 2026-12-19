@@ -1,8 +1,9 @@
-import { Router } from 'express'
+import { Router, type Request, type Response } from 'express'
 import { getDB } from '../db'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { validateFilter } from '../services/photoFilter'
 import { withPreviewUrl, ensureScreenPreview } from '../services/screenPreview'
+import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
 import { photoStats, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
 
@@ -112,6 +113,54 @@ photosRouter.get(
     }
     if (r.status === 'error') throw new ApiError(500, `预览生成失败：${r.error}`)
     throw new ApiError(404, r.status === 'missing' ? '照片不存在' : '这张照片不需要预览，直接用原图')
+  }),
+)
+
+// 放大瓦片（services/tiles.ts）。
+// GET    /:id/tiles  把原图完整解码一次放进内存（已在内存里就直接返回），返回尺寸；查看器放大前或停留一会儿时调用，让第一次放大不用等
+// GET    /:id/tile   从内存整图裁一块 512×512（l 为缩小倍数的 2 的幂次，x、y 为该级别下的块序号）
+// DELETE /:id/tiles  释放内存里的整图（换张、关闭查看器时调用；没有也返回成功）
+const tileRoute = (fn: (req: Request, res: Response) => unknown | Promise<unknown>) =>
+  route(async (req, res) => {
+    try {
+      await fn(req, res)
+    } catch (e) {
+      if (e instanceof TileError) throw new ApiError(e.status, e.message)
+      throw e
+    }
+  })
+
+photosRouter.get(
+  '/:id/tiles',
+  tileRoute(async (req, res) => {
+    const src = await acquireTileSource(req.params.id)
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ width: src.width, height: src.height, tileSize: src.tileSize, maxLevel: src.maxLevel })
+  }),
+)
+
+photosRouter.get(
+  '/:id/tile',
+  tileRoute(async (req, res) => {
+    const level = Number(req.query.l)
+    const x = Number(req.query.x)
+    const y = Number(req.query.y)
+    // 请求断开（界面已经滚走）就放弃：还没开始裁的不再做
+    let closed = false
+    res.on('close', () => { if (!res.writableEnded) closed = true })
+    const buf = await renderTile(req.params.id, level, x, y, { isCancelled: () => closed })
+    if (closed) return
+    if (!buf) throw new ApiError(404, '瓦片不存在')
+    res.setHeader('Content-Type', 'image/jpeg')
+    res.setHeader('Cache-Control', 'no-store')
+    res.send(buf)
+  }),
+)
+
+photosRouter.delete(
+  '/:id/tiles',
+  route((req, res) => {
+    res.json({ released: releaseTileSource(req.params.id) })
   }),
 )
 
