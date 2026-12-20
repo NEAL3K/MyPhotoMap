@@ -320,7 +320,7 @@
 
           <!-- 批量补齐 / 批量重新生成确认 -->
           <LibraryConfirm :show="confirmKind === 'batch-op'"
-            :title="batchOpMode === 'fill' ? `补齐 ${batchOpLibs.length} 个图库` : `重新生成 ${batchOpLibs.length} 个图库`"
+            :title="batchOpMode === 'fill' ? `补齐 ${batchOpLibs.length} 个图库的缓存` : `全部重新生成 ${batchOpLibs.length} 个图库的缓存`"
             :confirm-text="batchOpMode === 'fill' ? '开始补齐' : '开始重新生成'"
             :busy="batchBusy" :error="batchOpError"
             @confirm="doBatchOp" @cancel="confirmKind = null">
@@ -329,7 +329,7 @@
               <label v-for="c in CACHE_CHOICES" :key="c.key" class="lc-check">
                 <input v-model="batchOpKinds" type="checkbox" :value="c.key" />
                 <span>{{ c.label }}</span>
-                <span class="lc-muted">{{ c.note }}</span>
+                <span class="lc-muted">{{ batchChoiceNote(c.key) }}</span>
               </label>
             </div>
             <p class="lc-sub">不含地名查询，避免批量误耗 API 额度。</p>
@@ -1354,11 +1354,48 @@ async function setPreviewModes(roots: (string | null)[], mode: PreviewMode) {
   }
 }
 
+function batchChoiceCounts(key: CacheChoiceKey) {
+  let missing = 0
+  let total = 0
+  for (const l of batchOpLibs.value) {
+    const s = maintSummaries.value[keyOf(l)]
+    if (!s) continue
+    if (key === 'thumb') {
+      missing += Math.max(0, s.photoCount - s.thumbDone)
+      total += s.photoCount
+    } else if (key === 'mini-thumb') {
+      missing += Math.max(0, s.photoCount - s.miniDone)
+      total += s.photoCount
+    } else if (key === 'thumbhash') {
+      missing += Math.max(0, s.photoCount - s.thumbhashDone)
+      total += s.photoCount
+    } else if (key === 'heic') {
+      missing += Math.max(0, s.heicEligible - s.heicDone)
+      total += s.heicEligible
+    } else if (key === 'preview') {
+      missing += Math.max(0, s.previewEligible - s.previewDone)
+      total += s.previewEligible
+    }
+  }
+  return { missing, total }
+}
+
+function batchChoiceNote(key: CacheChoiceKey) {
+  const { missing, total } = batchChoiceCounts(key)
+  const meta = CACHE_CHOICES.find((c) => c.key === key)
+  if (batchOpMode.value === 'fill') {
+    if (total === 0) return '无符合照片'
+    return missing > 0 ? `缺 ${missing.toLocaleString()} 张` : '已齐全'
+  }
+  return total > 0 ? `共 ${total.toLocaleString()} 张${meta ? ` · ${meta.note}` : ''}` : '无符合照片'
+}
+
 // 批量补齐 / 批量重新生成
 function askBatchFill(targets: LibraryInfo[]) {
   batchOpMode.value = 'fill'
   batchOpLibs.value = targets
-  batchOpKinds.value = ['thumb', 'mini-thumb', 'thumbhash', 'heic', 'preview']
+  const withMissing = CACHE_CHOICES.map((c) => c.key).filter((k) => batchChoiceCounts(k).missing > 0)
+  batchOpKinds.value = withMissing.length ? withMissing : ['thumb', 'mini-thumb', 'thumbhash', 'heic', 'preview']
   batchOpError.value = ''
   confirmKind.value = 'batch-op'
 }
