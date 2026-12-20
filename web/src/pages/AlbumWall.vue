@@ -110,6 +110,7 @@ import { dissolveStack, type DissolveHandle } from '../utils/albumDissolve'
 import { playFlip, scrollerOf, snapshotRects } from '../utils/flipMove'
 import { takePendingDelete } from '../utils/pendingAlbumDelete'
 import { markAlbumCreated, takeCreated, watchCreated } from '../utils/pendingAlbumCreate'
+import { watchAlbumUndo, type AlbumUndoEvent } from '../utils/pendingAlbumUndo'
 import { fetchAlbums, fetchLoose, formatCounts, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
@@ -134,7 +135,9 @@ async function load() {
     const [a, l] = await Promise.all([fetchAlbums(), fetchLoose()])
     if (mine !== seq) return // 有更新的一次读取在进行，丢弃这次的结果
     // 销毁动画还没播完的相册服务端已经没有了：先留在列表里，播完再拿掉
-    const merged = dying && !a.some((x) => x.id === dying!.id) ? [...a, dying] : a
+    // 正在撤销的相册同理：服务端删掉了，但卡片要等消失动画播完才拿掉
+    const kept = [...(dying ? [dying] : []), ...undoing.values()].filter((k) => !a.some((x) => x.id === k.id))
+    const merged = kept.length ? [...a, ...kept] : a
     const firstShow = !loaded.value
     // 新相册：首次读取只认创建时登记过的（之前建的不算新），之后凡是没见过的都算。先拦在版面外，等 kick 安排播放
     const marked = takeCreated()
@@ -187,6 +190,7 @@ const later = (fn: () => void, ms: number) => {
 }
 
 const offCreated = watchCreated(() => load()) // 相册墙在场时创建了相册：马上重新读取，不等服务端的变更通知
+const offUndo = watchAlbumUndo(onUndoEvent) // 建议面板撤销了收入：刚建的相册消失
 
 onMounted(() => {
   load()
@@ -244,6 +248,7 @@ function onIntersect(entries: IntersectionObserverEntry[]) {
 
 onBeforeUnmount(() => {
   offCreated()
+  offUndo()
   if (queue.length) markAlbumCreated(...queue) // 还没来得及播的留给下次回到相册墙
   observer?.disconnect()
   fxTimers.forEach((id) => clearTimeout(id))
@@ -374,7 +379,7 @@ const NEW_MAX_STAGGER = 880
 // 现在能不能播：整页入场播完、没有销毁动画、没有别的新建在播。
 // 建议面板开着也照播：背后的墙立刻动起来，面板不受打断
 function kick() {
-  if (!gateOpen || playing || dying || fx || !queue.length || !loaded.value || !wallEl.value) return
+  if (!gateOpen || playing || undoPlaying || dying || fx || !queue.length || !loaded.value || !wallEl.value) return
   playNew()
 }
 
@@ -462,6 +467,72 @@ async function playNew() {
     await flip
   } finally {
     playing = false
+    kick()
+  }
+}
+
+// ---- 撤销收入：刚建的相册收缩淡出，周围的相册再滑过来补位（和新建的让位、落下相反）----
+const UNDO_MS = 360 // 一本相册收缩淡出的时长
+const UNDO_STAGGER = 70 // 一次撤销多本时依次消失的间隔
+const undoing = new Map<number, AlbumSummary>() // 正在撤销的相册：版面里先留着，播完再拿掉
+let undoPlaying = false
+
+function onUndoEvent(e: AlbumUndoEvent) {
+  if (e.type === 'begin') {
+    for (const id of e.ids) {
+      const a = albums.value.find((x) => x.id === id)
+      if (a) undoing.set(id, a)
+    }
+  } else if (e.type === 'fail') {
+    for (const id of e.ids) undoing.delete(id)
+    load()
+  } else {
+    playUndo(e.ids)
+  }
+}
+
+async function playUndo(ids: number[]) {
+  undoPlaying = true
+  try {
+    // 还没来得及播的新建动画作废：这几本从来没出现过
+    queue = queue.filter((id) => !ids.includes(id))
+    // 新建动画还在播时卡片正忙，等它播完
+    while (playing || fx) await sleep(80)
+    const root = wallEl.value
+    const gone = () => {
+      for (const id of ids) undoing.delete(id)
+      held.value = new Set([...held.value].filter((id) => !ids.includes(id)))
+      albums.value = albums.value.filter((a) => !ids.includes(a.id))
+    }
+    // 只给视口里看得见的卡片播动画；不在视口里的悄悄拿掉，不为了动画去滚动相册墙
+    const visible = ids
+      .map((id) => cardEl(id))
+      .filter((el): el is HTMLElement => {
+        if (!el) return false
+        const b = el.getBoundingClientRect()
+        return b.bottom > 0 && b.top < window.innerHeight
+      })
+    if (!root || isLow() || !visible.length) {
+      gone() // 低动效：直接到位
+      return
+    }
+    const outs = visible.map((el, i) =>
+      el.animate(
+        [
+          { opacity: 1, transform: 'none' },
+          { opacity: 0, transform: 'scale(0.86)' },
+        ],
+        { duration: UNDO_MS, delay: Math.min(i * UNDO_STAGGER, 280), easing: 'cubic-bezier(0.55, 0.05, 0.85, 0.45)', fill: 'both' },
+      ),
+    )
+    await Promise.all(outs.map((a) => a.finished.catch(() => undefined)))
+    // 补位：记下旧位置，拿掉这几本，周围的相册再从旧位置滑过来（同删除相册的补位）
+    const before = snapshotRects(root)
+    gone()
+    await nextTick()
+    await playFlip(root, before, { duration: 520, stagger: 18, maxStagger: 160 })
+  } finally {
+    undoPlaying = false
     kick()
   }
 }

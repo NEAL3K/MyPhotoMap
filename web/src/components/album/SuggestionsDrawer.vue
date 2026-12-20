@@ -79,9 +79,9 @@
 
               <ul class="sg-list" :class="{ dim: gs(g.preset.id).loading }">
                 <li v-for="d in g.drafts" :key="d.draftId" class="sg-card" :data-fx="`card:${keyOf(g.preset.id, d.draftId)}`"
-                  :class="{ picked: picked.has(keyOf(g.preset.id, d.draftId)), leaving: leaving.has(keyOf(g.preset.id, d.draftId)) }"
+                  :class="{ picked: picked.has(keyOf(g.preset.id, d.draftId)), leaving: leaving.has(keyOf(g.preset.id, d.draftId)), returning: returning.has(keyOf(g.preset.id, d.draftId)) }"
                   :style="leaving.has(keyOf(g.preset.id, d.draftId)) ? { '--pull-i': leaving.get(keyOf(g.preset.id, d.draftId)) } : undefined"
-                  :inert="leaving.has(keyOf(g.preset.id, d.draftId))" tabindex="0" :aria-label="`${d.title}，${formatRange(d.dateFrom, d.dateTo)}，${d.photoCount} 张`"
+                  :inert="leaving.has(keyOf(g.preset.id, d.draftId)) || returning.has(keyOf(g.preset.id, d.draftId))" tabindex="0" :aria-label="`${d.title}，${formatRange(d.dateFrom, d.dateTo)}，${d.photoCount} 张`"
                   @keydown="onCardKey($event, g, d)">
                   <button type="button" class="sg-pick" role="checkbox" :aria-checked="picked.has(keyOf(g.preset.id, d.draftId))"
                     v-tooltip="picked.has(keyOf(g.preset.id, d.draftId)) ? '取消选中' : '选中，可批量收入或合并为一本'"
@@ -156,12 +156,12 @@
             <span class="sg-foot-txt">已选 <span class="num">{{ picked.size }}</span> 条</span>
             <span class="sg-spacer"></span>
             <button type="button" class="sg-btn ghost small" @click="picked.clear()">取消选择</button>
-            <button type="button" class="sg-btn small primary" :disabled="busy" @click="batchConfirm">
-              {{ picked.size > 1 ? `批量收入 ${picked.size} 本` : '收入相册' }}
-            </button>
             <span class="tip-host" v-tooltip="mergeBlock || (picked.size < 2 ? '至少选两条' : '')">
               <button type="button" class="sg-btn small" :disabled="picked.size < 2 || !!mergeBlock" @click="startMerge">合并为一本</button>
             </span>
+            <button type="button" class="sg-btn small primary" :disabled="busy" @click="batchConfirm">
+              {{ picked.size > 1 ? `批量收入 ${picked.size} 本` : '收入相册' }}
+            </button>
           </template>
           <template v-else>
             <p class="sg-foot-preview" aria-live="polite">
@@ -211,7 +211,8 @@ import SuggestionConfirm from './SuggestionConfirm.vue'
 import { matches } from '../../composables/shortcuts'
 import { usePhotosStore } from '../../stores/photos'
 import { deleteAlbum, formatRange, type AlbumSummary } from '../../utils/albumsApi'
-import { playFlip, snapshotRects } from '../../utils/flipMove'
+import { playFlip, snapshotRects, type FxRects } from '../../utils/flipMove'
+import { notifyAlbumUndo } from '../../utils/pendingAlbumUndo'
 import {
   batchConfirmSuggestions,
   checkParams,
@@ -295,6 +296,12 @@ async function reload() {
       await pulling
       if (mine !== seq) return
     }
+    // 撤销收入后换新数据：回到列表的建议先藏着占位，其余卡片让出位置，再从左边滑回来（见 playReturn）
+    const body = bodyRef.value
+    const back = restoring && body && !lowMotion() ? newKeys(q.groups) : []
+    if (back.length) restoring = false // 已经带着回来的建议换好了，后面的重新读取不必再播
+    const before = back.length && body ? snapshotRects(body) : null
+    for (const k of back) returning.add(k)
     base.value = q.groups
     exited.clear()
     dismissed.value = dis
@@ -308,10 +315,17 @@ async function reload() {
       else gstate[id].params = { ...b.params }
     }
     prunePicked()
+    if (before && body) playReturn(body, before, back)
   } catch (e: any) {
     if (mine !== seq) return
     error.value = e?.message || String(e)
   }
+}
+
+/** 新数据里有、现在列表里没有的建议：撤销后回来的 */
+function newKeys(groupsNew: SuggestionGroup[]): string[] {
+  const now = new Set(groups.value.flatMap((g) => g.drafts.map((d) => keyOf(g.preset.id, d.draftId))))
+  return groupsNew.flatMap((g) => g.drafts.map((d) => keyOf(g.preset.id, d.draftId))).filter((k) => !now.has(k))
 }
 
 reload()
@@ -494,6 +508,7 @@ function onConfirmed(album: AlbumSummary) {
 // 卡片先微微抬起，再朝左边的相册墙滑出（滑到面板边缘被裁掉）并淡出。要等它们完全看不见了，才从列表里拿掉，
 // 剩下的卡片和分组再用 FLIP 滑过去补位（同相册墙删除相册的补位）：滑出的卡片和上移的卡片任何时候都不会叠在一起。
 // 合并多条时依次抽走，等最后一条也消失后一起补位。低动效：卡片淡出，其余直接到位。
+const lowMotion = () => document.documentElement.dataset.motion === 'low'
 const PULL_MS = 560 // 一条建议被抽走的时长
 const PULL_GONE = 0.5 // 抽到这个比例时它已经完全透明（见 sg-pull 的关键帧），可以拿掉并补位
 const PULL_STAGGER = 70 // 一次收入多条（合并）时的错开间隔
@@ -502,7 +517,7 @@ const exited = reactive(new Set<string>()) // 已经从列表里拿掉、等新�
 let pulling: Promise<void> | null = null
 
 function pullOut(keys: string[]) {
-  const low = document.documentElement.dataset.motion === 'low'
+  const low = lowMotion()
   keys.forEach((k, i) => leaving.set(k, i))
   const gone = low ? 160 : PULL_MS * PULL_GONE + (keys.length - 1) * PULL_STAGGER
   const prev = pulling
@@ -523,6 +538,32 @@ function pullOut(keys: string[]) {
     if (pulling === mine) pulling = null
   })
   pulling = mine
+}
+
+// ---------- 撤销后滑回：和「抽走」时序相反 ----------
+// 先让位：其余卡片（FLIP）滑开，空出这几条的位置（它们藏着占位）；位置空好后，它们依次从左边滑回来，
+// 落回原位前微微抬起再放下。滑入的时长、错开间隔、曲线都取「抽走」的镜像。低动效：直接到位。
+const RETURN_MS = PULL_MS * PULL_GONE // 一条建议滑回的时长，与抽走时「可见」的那一半对称
+const returning = reactive(new Set<string>()) // 回到列表、等着滑回来的建议（先藏着）
+
+async function playReturn(body: HTMLElement, before: FxRects, keys: string[]) {
+  await nextTick()
+  await playFlip(body, before, { duration: 460, stagger: 16, maxStagger: 120 })
+  keys.forEach((k, i) => {
+    const el = body.querySelector<HTMLElement>(`[data-fx="card:${k}"]`)
+    if (!el) return
+    const lift = { transform: 'translateY(-4px) scale(1.012)', boxShadow: '0 12px 28px var(--sg-pull-shadow)', opacity: 1 }
+    const out = { transform: 'translate(-74%, -2px) rotate(-1.2deg) scale(1.012)', boxShadow: '0 12px 28px var(--sg-pull-shadow)', opacity: 0 }
+    el.animate(
+      [
+        { ...out, easing: 'cubic-bezier(0.15, 0.55, 0.45, 0.95)' },
+        { ...lift, offset: 0.64, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+        { transform: 'none', boxShadow: '0 0 0 transparent', opacity: 1 },
+      ],
+      { duration: RETURN_MS, delay: i * PULL_STAGGER, fill: 'backwards' },
+    )
+  })
+  for (const k of keys) returning.delete(k)
 }
 
 // ---------- 多选与合并 ----------
@@ -743,6 +784,7 @@ watch(
     } else {
       window.removeEventListener('keydown', onKey, true)
       detail.value = null
+      returning.clear()
       cancelMerge()
       picked.clear()
       // 调整条件只管这一次查看：关掉面板就回到预设本来的参数
@@ -765,6 +807,7 @@ function close() {
 type ToastUndo = { ids: number[]; text: string }
 const toast = ref<{ id: number; text: string; error?: boolean; albumId?: number; undo?: ToastUndo; duration: number } | null>(null)
 const undoing = ref(false)
+let restoring = false // 正在撤销：期间换新数据时，回到列表的建议要播滑回动画
 let toastTimer: number | null = null
 let toastId = 0
 
@@ -803,14 +846,20 @@ async function undoToast(undo: ToastUndo) {
   if (undoing.value) return
   undoing.value = true
   clearToastTimer()
+  restoring = props.open
+  notifyAlbumUndo('begin', undo.ids) // 相册墙先留住这几张卡片，等删掉后再播消失动画
   try {
     await Promise.all(undo.ids.map((id) => deleteAlbum(id)))
+    notifyAlbumUndo('done', undo.ids)
     while (pulling) await pulling
     say(undo.text)
-    reload()
+    await reload()
   } catch (e: any) {
+    notifyAlbumUndo('fail', undo.ids)
     say(e?.message || '没能撤销', true)
   } finally {
+    // 服务端的变更通知常常紧跟着再触发一次重新读取并顶掉上面这次：多留一会儿，让换数据的那一次也能播动画
+    window.setTimeout(() => (restoring = false), 2000)
     undoing.value = false
   }
 }
@@ -1213,6 +1262,12 @@ onBeforeUnmount(() => {
     box-shadow: 0 12px 28px var(--sg-pull-shadow);
     opacity: 0;
   }
+}
+
+/* 撤销后回到列表、等着滑回来的建议：先藏着占位（滑回的动画见 playReturn） */
+.sg-card.returning {
+  pointer-events: none;
+  opacity: 0;
 }
 
 html[data-motion='low'] .sg-card.leaving {
