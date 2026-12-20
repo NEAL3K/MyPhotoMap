@@ -15,14 +15,48 @@
           </p>
         </div>
       </div>
-      <div class="lgv-chips" role="group" aria-label="选择要查看和操作的图库">
-        <button type="button" class="lgv-chip-act" @click="toggleAllChips">
-          {{ selectedKeys.size === libs.length ? '清空' : '全选' }}
+      <div class="lgv-scope-bar">
+        <button ref="scopeBtnRef" type="button" class="lgv-scope-btn" :class="{ open: scopeOpen }"
+          aria-haspopup="dialog" :aria-expanded="scopeOpen" :aria-label="scopeLabelText"
+          @click.stop="scopeOpen = !scopeOpen">
+          <span class="lgv-scope-k">范围：</span>
+          <span class="lgv-scope-v">{{ scopeValueText }}</span>
+          <svg class="lgv-scope-caret" :class="{ open: scopeOpen }" viewBox="0 0 16 16" width="12" height="12"
+            fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+            aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
         </button>
-        <button v-for="l in libs" :key="keyOf(l)" type="button" class="lgv-chip"
-          :class="{ on: selectedKeys.has(keyOf(l)) }" :aria-pressed="selectedKeys.has(keyOf(l))"
-          @click="toggleChip(keyOf(l))">{{ nameOf(l) }}</button>
       </div>
+
+      <!-- 范围选择浮层（样式沿用 RowMenu / 弹窗规范） -->
+      <Teleport to="body">
+        <div v-if="scopeOpen" ref="scopePopRef" class="settings-dialog lgv-pop lgv-scope-pop"
+          role="dialog" aria-label="选择统计和操作的图库范围" @click.stop>
+          <div class="lgv-scope-top">
+            <span class="lgv-scope-count">已选 {{ selectedKeys.size }} / {{ libs.length }}</span>
+            <div class="lgv-scope-acts">
+              <button type="button" class="lgv-scope-act" :disabled="selectedKeys.size === libs.length"
+                @click="selectAllScope">全选</button>
+              <span class="lgv-scope-dot" aria-hidden="true">·</span>
+              <button type="button" class="lgv-scope-act" :disabled="selectedKeys.size === 0"
+                @click="clearScope">清空</button>
+            </div>
+          </div>
+          <div class="lgv-scope-list" role="group" aria-label="图库列表">
+            <button v-for="l in libs" :key="keyOf(l)" type="button" class="lgv-scope-item"
+              role="checkbox" :aria-checked="selectedKeys.has(keyOf(l)) ? 'true' : 'false'"
+              @click="toggleChip(keyOf(l))">
+              <span class="lgv-scope-box" :class="{ on: selectedKeys.has(keyOf(l)) }" aria-hidden="true">
+                <svg v-if="selectedKeys.has(keyOf(l))" viewBox="0 0 16 16" width="11" height="11" fill="none"
+                  stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3.5 8.5l3 3 6-6.5" />
+                </svg>
+              </span>
+              <span class="lgv-scope-name" v-tooltip.overflow="nameOf(l)">{{ nameOf(l) }}</span>
+              <span class="lgv-scope-num">{{ l.photoCount.toLocaleString() }} 张</span>
+            </button>
+          </div>
+        </div>
+      </Teleport>
     </div>
     <div v-else class="lgv-single-head">
       <h4 class="lgv-single-title">空间与维护</h4>
@@ -434,6 +468,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
@@ -468,8 +503,44 @@ const emit = defineEmits<{
   (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]): void
 }>()
 
-// ===== 全部图库模式下的图库胶囊（默认全选） =====
+// ===== 全部图库模式下的范围选择器（默认全选） =====
 const selectedKeys = ref<Set<string>>(new Set(props.libs.map(keyOf)))
+const scopeOpen = ref(false)
+const scopeBtnRef = ref<HTMLButtonElement>()
+const scopePopRef = ref<HTMLElement>()
+let stopScopeFloat: (() => void) | undefined
+
+const scopeValueText = computed(() => {
+  const n = selectedKeys.value.size
+  const total = props.libs.length
+  if (n === 0) return '未选择图库'
+  if (n === total) return `全部 ${total} 个图库`
+  return `${n} / ${total} 个图库`
+})
+const scopeLabelText = computed(() => `范围：${scopeValueText.value}，点击切换选择的图库`)
+
+async function placeScopePop() {
+  const anchor = scopeBtnRef.value
+  const pop = scopePopRef.value
+  if (!anchor || !pop) return
+  const { x, y } = await computePosition(anchor, pop, {
+    strategy: 'fixed',
+    placement: 'bottom-start',
+    middleware: [offset(5), flip({ padding: 10 }), shift({ padding: 10 })],
+  })
+  Object.assign(pop.style, { left: `${x}px`, top: `${y}px` })
+}
+
+watch(scopeOpen, async (v) => {
+  stopScopeFloat?.()
+  stopScopeFloat = undefined
+  if (!v) return
+  await nextTick()
+  if (scopeBtnRef.value && scopePopRef.value) {
+    stopScopeFloat = autoUpdate(scopeBtnRef.value, scopePopRef.value, placeScopePop)
+  }
+})
+
 watch(
   () => props.libs.map(keyOf),
   (keys) => {
@@ -482,6 +553,7 @@ watch(
   () => props.mode,
   (m) => {
     selectedNode.value = null
+    scopeOpen.value = false
     if (m === 'all') selectedKeys.value = new Set(props.libs.map(keyOf))
   },
 )
@@ -495,10 +567,11 @@ function toggleChip(k: string) {
   else next.add(k)
   selectedKeys.value = next
 }
-function toggleAllChips() {
-  selectedKeys.value = selectedKeys.value.size === props.libs.length
-    ? new Set()
-    : new Set(props.libs.map(keyOf))
+function selectAllScope() {
+  selectedKeys.value = new Set(props.libs.map(keyOf))
+}
+function clearScope() {
+  selectedKeys.value = new Set()
 }
 
 const selectedLibs = computed(() => props.libs.filter((l) => selectedKeys.value.has(keyOf(l))))
@@ -878,13 +951,19 @@ function pickFeatureState(disabled: boolean) {
 
 function onDocPointer(e: PointerEvent) {
   const t = e.target as Node
+  if (scopeOpen.value && !scopeBtnRef.value?.contains(t) && !scopePopRef.value?.contains(t)) scopeOpen.value = false
   if (pvPopOpen.value && !pvPopRef.value?.contains(t)) pvPopOpen.value = false
   if (featPopKey.value && !featPopRef.value?.contains(t)) featPopKey.value = null
 }
 
 function onDocKey(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
-  if (pvPopOpen.value) {
+  if (scopeOpen.value) {
+    e.stopImmediatePropagation()
+    e.preventDefault()
+    scopeOpen.value = false
+    scopeBtnRef.value?.focus()
+  } else if (pvPopOpen.value) {
     e.stopImmediatePropagation()
     e.preventDefault()
     pvPopOpen.value = false
@@ -904,6 +983,7 @@ onMounted(() => {
   document.addEventListener('keydown', onDocKey, true)
 })
 onBeforeUnmount(() => {
+  stopScopeFloat?.()
   document.removeEventListener('pointerdown', onDocPointer)
   document.removeEventListener('keydown', onDocKey, true)
 })
@@ -920,9 +1000,11 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 0;
   margin-top: 0;
-  padding: 18px 28px 24px;
+  padding: 18px 36px 24px;
   box-sizing: border-box;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
 }
 
 /* 单图库头部 */
@@ -1007,56 +1089,57 @@ onBeforeUnmount(() => {
   color: var(--ui-text-muted);
 }
 
-.lgv-chips {
+/* 范围选择器（低调单行下拉按钮） */
+.lgv-scope-bar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  padding-left: 42px;
 }
 
-.lgv-chip-act {
-  height: 26px;
-  padding: 0 10px;
-  border: 1px dashed var(--ui-border-accented);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ui-text-muted);
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
-  cursor: pointer;
-}
-
-.lgv-chip-act:hover {
-  color: var(--ui-text-highlighted);
-  border-color: var(--ui-text-muted);
-}
-
-.lgv-chip {
-  height: 26px;
-  padding: 0 11px;
+.lgv-scope-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 10px 0 10px;
   border: 1px solid var(--ui-border-accented);
-  border-radius: 999px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--ui-text-muted);
+  color: var(--ui-text-highlighted);
   font-family: var(--sd-font);
   font-size: var(--sd-fs-cap);
+  line-height: 1;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.lgv-chip:hover {
-  color: var(--ui-text-highlighted);
+.lgv-scope-btn:hover,
+.lgv-scope-btn.open {
+  background: var(--ui-bg-accented);
+  border-color: color-mix(in srgb, var(--ui-text-muted) 65%, transparent);
 }
 
-.lgv-chip.on {
-  border-color: var(--ui-text-highlighted);
-  background: var(--ui-text-highlighted);
-  color: var(--ui-bg);
-}
-
-.lgv-chip-act:focus-visible,
-.lgv-chip:focus-visible {
+.lgv-scope-btn:focus-visible {
   outline: 2px solid var(--ui-text-muted);
   outline-offset: 1px;
+}
+
+.lgv-scope-k {
+  color: var(--ui-text-muted);
+}
+
+.lgv-scope-v {
+  font-variant-numeric: tabular-nums;
+}
+
+.lgv-scope-caret {
+  margin-left: 4px;
+  color: var(--ui-text-muted);
+  transition: transform 0.15s ease;
+}
+
+.lgv-scope-caret.open {
+  transform: rotate(180deg);
 }
 
 /* 细容量条 */
@@ -1469,7 +1552,8 @@ html[data-motion='low'] .lgv-edge,
 html[data-motion='low'] .lgv-seg,
 html[data-motion='low'] .lgv-sw-ring,
 html[data-motion='low'] .lgv-node rect:first-of-type,
-html[data-motion='low'] .lgv-chip,
+html[data-motion='low'] .lgv-scope-btn,
+html[data-motion='low'] .lgv-scope-caret,
 html[data-motion='low'] .lgv-card-fade-enter-active,
 html[data-motion='low'] .lgv-card-fade-leave-active {
   transition: none;
@@ -1554,4 +1638,138 @@ html.dark .lgv-pop {
 
 .lgv-line-swatch.dashed { border-top-style: dashed; }
 .lgv-line-swatch.off { border-top-style: dotted; }
+
+/* 范围选择浮层 */
+.lgv-scope-pop {
+  width: 280px;
+  padding: 6px;
+}
+
+.lgv-scope-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.16);
+}
+
+.lgv-scope-count {
+  font-size: 11px;
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lgv-scope-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lgv-scope-act {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text-highlighted);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lgv-scope-act:hover:not(:disabled) {
+  background: rgba(127, 127, 127, 0.14);
+}
+
+.lgv-scope-act:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.lgv-scope-act:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+.lgv-scope-dot {
+  font-size: 12px;
+  color: var(--ui-text-muted);
+}
+
+.lgv-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 312px;
+  margin-top: 4px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.lgv-scope-item {
+  display: grid;
+  grid-template-columns: 15px 1fr auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lgv-scope-item:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.lgv-scope-item:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: -2px;
+}
+
+.lgv-scope-box {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ui-text-muted);
+  border-radius: 4px;
+  color: #faf8f3;
+}
+
+html.dark .lgv-scope-box {
+  color: #1f1f22;
+}
+
+.lgv-scope-box.on {
+  border-color: var(--ui-text-highlighted);
+  background: var(--ui-text-highlighted);
+}
+
+html.dark .lgv-scope-box.on {
+  border-color: #f4f4f5;
+  background: #f4f4f5;
+}
+
+.lgv-scope-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lgv-scope-num {
+  font-size: 11px;
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 </style>

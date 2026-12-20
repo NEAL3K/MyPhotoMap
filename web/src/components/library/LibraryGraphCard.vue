@@ -940,6 +940,8 @@ html.dark .lgc-chip.on {
   margin-top: 12px;
   max-height: 196px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   border-top: 1px solid var(--ui-border);
 }
 

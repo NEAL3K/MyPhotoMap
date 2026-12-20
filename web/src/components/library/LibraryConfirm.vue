@@ -68,6 +68,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
   max-width: 100%;
   max-height: 100%;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 22px 24px;
   box-sizing: border-box;
   border-radius: 12px;
