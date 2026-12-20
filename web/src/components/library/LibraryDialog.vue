@@ -28,7 +28,7 @@
                       <span class="lib-dbg-knob"></span>
                     </button>
                   </div>
-                  <p class="lib-dbg-hint">切换「空间与维护」为节点关系图（选择会记住）</p>
+                  <p class="lib-dbg-hint">切换「空间与维护」及「全部图库」为派生关系图（选择会记住）</p>
                 </div>
               </div>
               <button type="button" class="lib-close" aria-label="关闭图库" @click="close">
@@ -40,49 +40,25 @@
             </div>
           </header>
 
-          <!-- 关系图调试视图（全宽） -->
-          <div v-if="maintView === 'graph'" class="lib-graph-shell">
-            <p v-if="loading" class="lib-hint lib-graph-empty">加载中…</p>
-            <div v-else-if="error" class="lib-state">
-              <p class="lib-hint">{{ error }}</p>
-              <button type="button" class="act-btn" @click="load">重试</button>
-            </div>
-            <div v-else-if="!libs.length" class="lib-state">
-              <p v-if="removedMsg" class="lib-banner" role="status"><span>{{ removedMsg }}</span>
-                <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-                </button></p>
-              <p class="lib-state-title">还没有图库</p>
-              <button type="button" class="act-btn" @click="openScan('')">添加图库</button>
-            </div>
-            <template v-else>
-              <p v-if="removedMsg" class="lib-banner lib-graph-banner" role="status"><span>{{ removedMsg }}</span>
-                <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-                </button></p>
-              <LibraryGraphView
-                :libs="libs"
-                :active-key="selKey"
-                :batch-mode="graphBatchMode"
-                :summaries="maintSummaries"
-                :storage-by-key="storageByKey"
-                :active-tasks="activeTasks"
-                @select-lib="onGraphSelectLib"
-                @select-batch="onGraphSelectBatch"
-                @add-lib="openScan('')"
-                @remove-lib="askRemoveLib"
-                @disconnect-feature="askGraphDisconnect"
-                @reconnect-feature="askGraphReconnect"
-                @set-preview-mode="onGraphSetPreviewMode" />
-            </template>
-          </div>
-
-          <div v-else class="lib-layout">
+          <div class="lib-layout">
             <aside class="lib-side">
-              <div class="lib-side-head" :class="{ selecting }">
-                <template v-if="selecting">
+              <div class="lib-side-head" :class="{ selecting: selecting || editingLibs }">
+                <template v-if="editingLibs">
+                  <button type="button" class="lib-check-all" role="checkbox"
+                    :aria-checked="allRemovePicked ? 'true' : someRemovePicked ? 'mixed' : 'false'" @click="toggleAllRemove">
+                    <span class="lib-box" :class="{ on: allRemovePicked || someRemovePicked }" aria-hidden="true">
+                      <svg v-if="allRemovePicked" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
+                      <svg v-else-if="someRemovePicked" viewBox="0 0 16 16" width="12" height="12" fill="none"
+                        stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h8" /></svg>
+                    </span>
+                    全选
+                  </button>
+                  <div class="lib-batch-btns">
+                    <button type="button" class="act-btn quiet" @click="exitEditLibs">取消</button>
+                  </div>
+                </template>
+                <template v-else-if="selecting">
                   <button type="button" class="lib-check-all" role="checkbox"
                     :aria-checked="allPicked ? 'true' : somePicked ? 'mixed' : 'false'" @click="toggleAll">
                     <span class="lib-box" :class="{ on: allPicked || somePicked }" aria-hidden="true">
@@ -99,19 +75,34 @@
                       @click="startBatchScan">扫描 {{ picked.size }} 个</button>
                   </div>
                 </template>
-                <button v-else type="button" class="act-btn quiet" :disabled="!canUpdateAll"
-                  @click="enterSelect">批量重新扫描</button>
+                <template v-else>
+                  <span class="tip-host" v-tooltip="removeTitle">
+                    <button type="button" class="act-btn quiet" :disabled="!libs.length || blockingTask"
+                      @click="enterEditLibs">编辑</button>
+                  </span>
+                  <button type="button" class="act-btn quiet" :disabled="!canUpdateAll"
+                    @click="enterSelect">批量重新扫描</button>
+                </template>
               </div>
 
               <nav class="lib-list" aria-label="图库列表">
                 <button v-for="l in libs" :key="keyOf(l)" type="button" class="lib-item"
-                  :class="{ active: !batchOpen && keyOf(l) === selKey, 'is-off': selecting && !updatable(l) }"
-                  :aria-current="!selecting && !batchOpen && keyOf(l) === selKey ? 'true' : undefined"
-                  :role="selecting ? 'checkbox' : undefined"
-                  :aria-checked="selecting ? (picked.has(keyOf(l)) ? 'true' : 'false') : undefined"
+                  :class="{
+                    active: !batchOpen && !editingLibs && keyOf(l) === selKey,
+                    'is-off': selecting && !updatable(l),
+                    'is-picked': editingLibs && removePicked.has(keyOf(l)),
+                  }"
+                  :aria-current="!selecting && !editingLibs && !batchOpen && keyOf(l) === selKey ? 'true' : undefined"
+                  :role="selecting || editingLibs ? 'checkbox' : undefined"
+                  :aria-checked="editingLibs ? (removePicked.has(keyOf(l)) ? 'true' : 'false') : selecting ? (picked.has(keyOf(l)) ? 'true' : 'false') : undefined"
                   :aria-disabled="selecting && !updatable(l) ? 'true' : undefined"
                   v-tooltip="selecting ? updateTitle(l) : ''" @click="onItemClick(l)">
-                  <span v-if="selecting" class="lib-box" :class="{ on: picked.has(keyOf(l)) }" aria-hidden="true">
+                  <span v-if="editingLibs" class="lib-box" :class="{ on: removePicked.has(keyOf(l)) }" aria-hidden="true">
+                    <svg v-if="removePicked.has(keyOf(l))" viewBox="0 0 16 16" width="12" height="12" fill="none"
+                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path
+                        d="M3.5 8.5l3 3 6-6.5" /></svg>
+                  </span>
+                  <span v-else-if="selecting" class="lib-box" :class="{ on: picked.has(keyOf(l)) }" aria-hidden="true">
                     <svg v-if="picked.has(keyOf(l))" viewBox="0 0 16 16" width="12" height="12" fill="none"
                       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path
                         d="M3.5 8.5l3 3 6-6.5" /></svg>
@@ -130,7 +121,7 @@
                     </span>
                   </span>
                 </button>
-                <button v-if="libs.length && !selecting" type="button" class="lib-add"
+                <button v-if="libs.length && !selecting && !editingLibs" type="button" class="lib-add"
                   aria-label="添加图库" @click="openScan('')">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                     stroke-linecap="round" aria-hidden="true">
@@ -139,8 +130,14 @@
                 </button>
               </nav>
 
-              <!-- 左下角全部图库汇总：点击打开右侧「全部图库」批量管理表 -->
-              <div v-if="libs.length" class="lib-side-foot">
+              <!-- 底部：编辑态显示「移除所选」，正常态显示「全部图库」汇总入口 -->
+              <div v-if="libs.length && editingLibs" class="lib-side-foot">
+                <button type="button" class="act-btn danger lib-side-remove-btn"
+                  :disabled="removePicked.size === 0 || blockingTask" @click="askBatchRemove">
+                  移除所选（{{ removePicked.size }} 个）
+                </button>
+              </div>
+              <div v-else-if="libs.length" class="lib-side-foot">
                 <button type="button" class="lib-side-sum" :class="{ active: batchOpen }"
                   :disabled="selecting" :aria-pressed="batchOpen" :aria-label="sideLabel"
                   @click="toggleBatchView">
@@ -159,21 +156,42 @@
             </aside>
 
             <section class="lib-main">
-              <!-- 批量管理表视图 -->
-              <LibraryBatchTable v-if="batchOpen && libs.length"
-                :libs="libs"
-                :summaries="maintSummaries"
-                :cache-bytes-by-key="cacheBytesByKey"
-                :cache-ready="allCacheReady"
-                :total-cache-bytes="allCacheBytes"
-                :other-cache-bytes="otherCacheBytes"
-                :busy="batchBusy"
-                @close="batchOpen = false"
-                @select="onBatchSelect"
-                @set-mode="setPreviewModes"
-                @batch-fill="askBatchFill"
-                @batch-rebuild="askBatchRebuild"
-                @batch-delete-previews="askBatchDeletePreviews" />
+              <!-- 全部图库视图：按调试开关切换 批量表 / 全局派生关系图 -->
+              <template v-if="batchOpen && libs.length">
+                <LibraryGraphView v-if="maintView === 'graph'"
+                  mode="all"
+                  :libs="libs"
+                  :single-lib="null"
+                  :rows-by-key="{}"
+                  :summaries="maintSummaries"
+                  :storage-by-key="storageByKey"
+                  :active-tasks="activeTasks"
+                  :cache-ready="allCacheReady"
+                  :wait-text="waitText"
+                  :batch-busy="batchBusy"
+                  @close="batchOpen = false"
+                  @select-lib="onBatchSelect"
+                  @disconnect-feature="askGraphDisconnect"
+                  @reconnect-feature="askGraphReconnect"
+                  @set-preview-mode="onGraphSetPreviewMode"
+                  @batch-kind-fill="doBatchKindFill"
+                  @batch-kind-rebuild="askBatchKindRebuild"
+                  @batch-kind-delete="askBatchKindDelete" />
+                <LibraryBatchTable v-else
+                  :libs="libs"
+                  :summaries="maintSummaries"
+                  :cache-bytes-by-key="cacheBytesByKey"
+                  :cache-ready="allCacheReady"
+                  :total-cache-bytes="allCacheBytes"
+                  :other-cache-bytes="otherCacheBytes"
+                  :busy="batchBusy"
+                  @close="batchOpen = false"
+                  @select="onBatchSelect"
+                  @set-mode="setPreviewModes"
+                  @batch-fill="askBatchFill"
+                  @batch-rebuild="askBatchRebuild"
+                  @batch-delete-previews="askBatchDeletePreviews" />
+              </template>
 
               <!-- 单图库详情视图 -->
               <div v-else class="lib-scroll">
@@ -245,8 +263,26 @@
                     </div>
                   </div>
 
-                  <!-- A 方案：直接摊开的「空间与维护」面板 -->
-                  <LibraryMaintPanel
+                  <!-- 空间与维护：按调试开关切换 A+B 列表视图 / C 派生关系图 -->
+                  <LibraryGraphView v-if="maintView === 'graph'"
+                    mode="single"
+                    :libs="libs"
+                    :single-lib="cur"
+                    :rows-by-key="maintRowsByKey"
+                    :summaries="maintSummaries"
+                    :storage-by-key="storageByKey"
+                    :active-tasks="activeTasks"
+                    :cache-ready="curCacheReady"
+                    :wait-text="waitText"
+                    :open-disabled="openDisabled(cur)"
+                    :open-tip="openTitle(cur)"
+                    :batch-busy="batchBusy"
+                    :reset-key="selKey"
+                    @open-folder="openFolder"
+                    @disconnect-feature="askGraphDisconnect"
+                    @reconnect-feature="askGraphReconnect"
+                    @set-preview-mode="onGraphSetPreviewMode" />
+                  <LibraryMaintPanel v-else
                     :library="cur"
                     :cache-ready="curCacheReady"
                     :total-cache-bytes="curCacheTotalBytes"
@@ -372,12 +408,47 @@
             </template>
           </LibraryConfirm>
 
-          <!-- 移除图库确认 -->
+          <!-- 移除图库确认（单个） -->
           <LibraryConfirm :show="confirmKind === 'remove'" title="移除图库" confirm-text="移除" danger :busy="removing"
             :error="removeError" @confirm="doRemove" @cancel="confirmKind = null">
             <template v-if="removeTarget">
               <p>将移除「{{ nameOf(removeTarget) }}」的 {{ removeTarget.photoCount }} 张照片记录，以及它们的缩略图和预览图。</p>
               <p class="lc-sub">原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
+            </template>
+          </LibraryConfirm>
+
+          <!-- 批量移除图库确认 -->
+          <LibraryConfirm :show="confirmKind === 'batch-remove'"
+            :title="`移除所选 ${batchRemoveLibs.length} 个图库`" confirm-text="确认移除" danger
+            :busy="removing" :error="removeError" @confirm="doBatchRemove" @cancel="confirmKind = null">
+            <p>将移除以下图库的照片记录与缓存，<strong>原图不会动</strong>：</p>
+            <div class="lc-rm-list">
+              <div v-for="l in batchRemoveLibs" :key="keyOf(l)" class="lc-rm-row">
+                <span class="lc-rm-name">{{ nameOf(l) }}</span>
+                <span class="lc-rm-meta">{{ l.photoCount.toLocaleString() }} 张</span>
+                <span class="lc-rm-size">{{ allCacheReady ? formatBytes(cacheBytesByKey[keyOf(l)] ?? 0) : '统计中…' }}</span>
+              </div>
+            </div>
+            <p class="lc-sub">之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
+          </LibraryConfirm>
+
+          <!-- 全局关系图：单类批量删除确认 -->
+          <LibraryConfirm :show="confirmKind === 'batch-kind-delete'"
+            :title="batchKindDelCtx?.title ?? '删除缓存'" confirm-text="删除" danger
+            :busy="batchBusy" :error="batchOpError" @confirm="doBatchKindDelete" @cancel="confirmKind = null">
+            <template v-if="batchKindDelCtx">
+              <p>{{ batchKindDelCtx.body }}</p>
+              <p class="lc-sub">{{ batchKindDelCtx.note }}</p>
+            </template>
+          </LibraryConfirm>
+
+          <!-- 全局关系图：单类批量重新生成确认 -->
+          <LibraryConfirm :show="confirmKind === 'batch-kind-rebuild'"
+            :title="batchKindRebuildCtx?.title ?? '重新生成'" confirm-text="开始重新生成"
+            :busy="batchBusy" :error="batchOpError" @confirm="doBatchKindRebuild" @cancel="confirmKind = null">
+            <template v-if="batchKindRebuildCtx">
+              <p>{{ batchKindRebuildCtx.body }}</p>
+              <p v-if="batchKindRebuildCtx.note" class="lc-sub">{{ batchKindRebuildCtx.note }}</p>
             </template>
           </LibraryConfirm>
         </div>
@@ -394,9 +465,10 @@ import ScanModal from '../ScanModal.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
-import LibraryMaintPanel, { type MaintGroupSpec } from './LibraryMaintPanel.vue'
+import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from './LibraryMaintPanel.vue'
 import LibraryBatchTable from './LibraryBatchTable.vue'
 import LibraryGraphView from './LibraryGraphView.vue'
+import type { CacheKind } from './LibraryGraphCard.vue'
 import type { RowMenuItem } from './RowMenu.vue'
 import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
@@ -448,13 +520,10 @@ const scanPath = ref('')
 const { maintView, toggleGraph } = useLibraryMaintView()
 const debugOpen = ref(false)
 const debugRef = ref<HTMLElement>()
-const graphBatchMode = ref(false)
 
 function onToggleGraphView() {
   toggleGraph()
   if (maintView.value === 'graph') {
-    batchOpen.value = false
-    graphBatchMode.value = false
     void loadMaintSummary()
   }
 }
@@ -462,6 +531,13 @@ function onToggleGraphView() {
 // 批量扫描的勾选模式（侧栏）
 const selecting = ref(false)
 const picked = ref<Set<string>>(new Set())
+
+// 批量移除的编辑模式（侧栏）
+const editingLibs = ref(false)
+const removePicked = ref<Set<string>>(new Set())
+const batchRemoveLibs = computed(() => libs.value.filter((l) => removePicked.value.has(keyOf(l))))
+const allRemovePicked = computed(() => libs.value.length > 0 && removePicked.value.size === libs.value.length)
+const someRemovePicked = computed(() => removePicked.value.size > 0 && !allRemovePicked.value)
 
 // 打开文件夹
 const openError = ref('')
@@ -515,8 +591,24 @@ const geoDone = ref<TaskInfo | null>(null)
 const geoKey = ref<string | null>(null)
 
 // 确认框状态
-type ConfirmKind = 'geocode' | 'delete-cache' | 'rebuild-cache' | 'batch-op' | 'batch-del-preview' | 'graph-disconnect' | 'graph-reconnect' | 'remove' | null
+type ConfirmKind =
+  | 'geocode'
+  | 'delete-cache'
+  | 'rebuild-cache'
+  | 'batch-op'
+  | 'batch-del-preview'
+  | 'batch-kind-delete'
+  | 'batch-kind-rebuild'
+  | 'graph-disconnect'
+  | 'graph-reconnect'
+  | 'remove'
+  | 'batch-remove'
+  | null
 const confirmKind = ref<ConfirmKind>(null)
+
+// 全局关系图单类批量删除 / 重新生成上下文
+const batchKindDelCtx = ref<{ kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'; targets: LibraryInfo[]; title: string; body: string; note: string } | null>(null)
+const batchKindRebuildCtx = ref<{ kind: CacheKind; targets: LibraryInfo[]; title: string; body: string; note?: string } | null>(null)
 
 // 关系图断开 / 重连确认上下文
 type GraphDiscCtx = {
@@ -1008,8 +1100,16 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   ]
 })
 
+const maintRowsByKey = computed<Partial<Record<string, MaintRowSpec>>>(() => {
+  const out: Partial<Record<string, MaintRowSpec>> = {}
+  for (const g of maintGroups.value) {
+    for (const r of g.rows) out[r.key] = r
+  }
+  return out
+})
+
 // 工具函数
-const removeDisabled = computed(() => blockingTask.value || removing.value || selecting.value)
+const removeDisabled = computed(() => blockingTask.value || removing.value || selecting.value || editingLibs.value)
 const removeTitle = computed(() => (blockingTask.value ? '有扫描或地名任务在进行，结束后才能移除' : ''))
 const geoTitle = computed(() => (geoMode.value === 'fill' ? '补全缺失的地名' : '全部重新查询地名'))
 const geoBody = computed(() =>
@@ -1043,6 +1143,7 @@ const allPicked = computed(() => updatableKeys.value.length > 0 && picked.value.
 const somePicked = computed(() => picked.value.size > 0 && !allPicked.value)
 
 function enterSelect() {
+  exitEditLibs()
   picked.value = new Set(updatableKeys.value)
   selecting.value = true
 }
@@ -1056,7 +1157,30 @@ function toggleAll() {
   picked.value = allPicked.value ? new Set() : new Set(updatableKeys.value)
 }
 
+function enterEditLibs() {
+  exitSelect()
+  removePicked.value = new Set()
+  editingLibs.value = true
+}
+
+function exitEditLibs() {
+  editingLibs.value = false
+  removePicked.value = new Set()
+}
+
+function toggleAllRemove() {
+  removePicked.value = allRemovePicked.value ? new Set() : new Set(libs.value.map(keyOf))
+}
+
 function onItemClick(l: LibraryInfo) {
+  if (editingLibs.value) {
+    const next = new Set(removePicked.value)
+    const k = keyOf(l)
+    if (next.has(k)) next.delete(k)
+    else next.add(k)
+    removePicked.value = next
+    return
+  }
   if (!selecting.value) {
     batchOpen.value = false
     selKey.value = keyOf(l)
@@ -1470,20 +1594,121 @@ function askRemove() {
   removeError.value = ''
   confirmKind.value = 'remove'
 }
-function askRemoveLib(lib: LibraryInfo) {
-  removeTargetLib.value = lib
+
+function askBatchRemove() {
+  if (!batchRemoveLibs.value.length) return
   removeError.value = ''
-  confirmKind.value = 'remove'
+  confirmKind.value = 'batch-remove'
 }
 
-// ===== 关系图操作 =====
-function onGraphSelectLib(lib: LibraryInfo) {
-  graphBatchMode.value = false
-  selKey.value = keyOf(lib)
+// ===== 关系图操作（全局树单类批量操作） =====
+const KIND_META: Record<CacheKind, { label: string; url: string; delUrl?: string; note: string }> = {
+  thumb: { label: '缩略图', url: '/api/thumbs/backfill', note: '会一并刷新从它派生的占位图和迷你缩略图。' },
+  'mini-thumb': { label: '迷你缩略图', url: '/api/mini-thumbs/backfill', delUrl: '/api/mini-thumbs', note: '相册内页全貌视图会回退到常规缩略图。' },
+  thumbhash: { label: '占位图', url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', note: '相册内页和查看器背景会回退到平均色。' },
+  heic: { label: 'HEIC 转换', url: '/api/heic/backfill', delUrl: '/api/heic', note: '查看器在重新转换前无法显示这些 HEIC 照片。' },
+  preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: '原图不受影响；之后打开照片时仍会现场生成。' },
 }
-function onGraphSelectBatch() {
-  graphBatchMode.value = true
-  void loadMaintSummary()
+
+async function doBatchKindFill(kind: CacheKind, targets: LibraryInfo[]) {
+  if (!targets.length) return
+  batchBusy.value = true
+  try {
+    const meta = KIND_META[kind]
+    for (const l of targets) {
+      try {
+        const d = await authJson(meta.url, 'POST', { root: l.root, mode: 'fill' })
+        if (d?.task) adoptTask(d.task as TaskInfo)
+      } catch (e: any) {
+        if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
+      }
+    }
+    showRemoved(`已将 ${targets.length} 个图库的「${meta.label}」补齐任务加入队列`)
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function askBatchKindRebuild(kind: CacheKind, targets: LibraryInfo[]) {
+  if (!targets.length) return
+  const meta = KIND_META[kind]
+  batchOpError.value = ''
+  batchKindRebuildCtx.value = {
+    kind,
+    targets,
+    title: `重新生成 ${targets.length} 个图库的${meta.label}`,
+    body: `将为所选 ${targets.length} 个图库全部重新生成${meta.label}，依次加入后台队列。`,
+    note: meta.note,
+  }
+  confirmKind.value = 'batch-kind-rebuild'
+}
+
+async function doBatchKindRebuild() {
+  const ctx = batchKindRebuildCtx.value
+  if (!ctx) return
+  batchBusy.value = true
+  batchOpError.value = ''
+  try {
+    const meta = KIND_META[ctx.kind]
+    for (const l of ctx.targets) {
+      try {
+        const d = await authJson(meta.url, 'POST', { root: l.root, mode: 'rebuild' })
+        if (d?.task) adoptTask(d.task as TaskInfo)
+      } catch (e: any) {
+        if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
+      }
+    }
+    confirmKind.value = null
+    showRemoved(`已将 ${ctx.targets.length} 个图库的「${meta.label}」重新生成任务加入队列`)
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]) {
+  if (!targets.length) return
+  const meta = KIND_META[kind]
+  const bytes = bytesOfKindForTargets(kind, targets)
+  const sizeText = bytes > 0 ? `，预计腾出 ${formatBytes(bytes)}` : ''
+  batchOpError.value = ''
+  batchKindDelCtx.value = {
+    kind,
+    targets,
+    title: `删除 ${targets.length} 个图库的${meta.label}`,
+    body: `将删除所选 ${targets.length} 个图库已生成的${meta.label}${sizeText}。`,
+    note: `${meta.note} 原图文件不受影响。`,
+  }
+  confirmKind.value = 'batch-kind-delete'
+}
+
+async function doBatchKindDelete() {
+  const ctx = batchKindDelCtx.value
+  if (!ctx) return
+  const delUrl = KIND_META[ctx.kind].delUrl
+  if (!delUrl) return
+  batchBusy.value = true
+  batchOpError.value = ''
+  let freed = 0
+  try {
+    for (const l of ctx.targets) {
+      const d = await authJson(delUrl, 'DELETE', { root: l.root })
+      freed += Number(d?.freedBytes ?? 0)
+    }
+    confirmKind.value = null
+    void storage.load()
+    void loadMaintSummary()
+    if (cur.value) {
+      void miniMaint.load(cur.value.root)
+      void hashMaint.load(cur.value.root)
+      void heicMaint.load(cur.value.root)
+      void pvMaint.load(cur.value.root)
+    }
+    showRemoved(`已删除所选图库的${KIND_META[ctx.kind].label}，腾出 ${formatBytes(freed)}`)
+  } catch (e: any) {
+    batchOpError.value = e?.message || '删除失败'
+  } finally {
+    batchBusy.value = false
+  }
 }
 
 function bytesOfKindForTargets(kind: FeatureKey | 'preview', targets: LibraryInfo[]): number {
@@ -1770,6 +1995,46 @@ async function doRemove() {
   }
 }
 
+async function doBatchRemove() {
+  const targets = [...batchRemoveLibs.value]
+  if (!targets.length) return
+  removing.value = true
+  removeError.value = ''
+  let okCount = 0
+  let totalPhotos = 0
+  const failed: string[] = []
+  try {
+    for (const l of targets) {
+      try {
+        const d = (await postJson('/api/libraries', { root: l.root }, 'DELETE')) as { removedPhotos: number }
+        okCount++
+        totalPhotos += Number(d?.removedPhotos ?? 0)
+      } catch (e: any) {
+        failed.push(`${nameOf(l)}（${e?.message || '失败'}）`)
+      }
+    }
+    if (okCount > 0) {
+      dirty.value = true
+      geoDone.value = null
+      geoError.value = ''
+      selKey.value = null
+    }
+    confirmKind.value = null
+    exitEditLibs()
+    await load()
+    void storage.load()
+    if (failed.length) {
+      showRemoved(`已移除 ${okCount} 个图库（${totalPhotos} 张），失败：${failed.join('、')}`)
+    } else {
+      showRemoved(`已移除 ${okCount} 个图库（共 ${totalPhotos} 张照片记录，原图未动）`)
+    }
+  } catch (e: any) {
+    removeError.value = e?.message || '移除失败'
+  } finally {
+    removing.value = false
+  }
+}
+
 // 侧栏第二行状态文案
 function itemStatus(l: LibraryInfo) {
   const t =
@@ -1826,6 +2091,7 @@ async function startBatchScan() {
 
 function close() {
   exitSelect()
+  exitEditLibs()
   if (dirty.value) {
     window.location.reload()
     return
@@ -1839,7 +2105,8 @@ function onKeydown(e: KeyboardEvent) {
     debugOpen.value = false
     return
   }
-  if (selecting.value) exitSelect()
+  if (editingLibs.value) exitEditLibs()
+  else if (selecting.value) exitSelect()
   else if (batchOpen.value) batchOpen.value = false
   else close()
 }
@@ -1887,6 +2154,7 @@ watch(
     storage.start()
     batchOpen.value = false
     exitSelect()
+    exitEditLibs()
     selKey.value = null
     dirty.value = false
     confirmKind.value = null
@@ -2109,34 +2377,6 @@ html.dark .lib-dbg-pop {
   color: var(--sd-chrome-text);
 }
 
-/* 关系图全宽容器 */
-.lib-graph-shell {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  background: var(--sd-content);
-  --ui-bg: #faf8f3;
-  --ui-bg-accented: #ebe7dd;
-  --ui-border: #e6e1d6;
-  --ui-border-accented: #d6d0c3;
-}
-
-html.dark .lib-graph-shell {
-  --ui-bg: #1f1f22;
-  --ui-bg-accented: #2c2c30;
-  --ui-border: #333337;
-  --ui-border-accented: #3d3d42;
-}
-
-.lib-graph-empty {
-  padding: 24px 28px;
-}
-
-.lib-graph-banner {
-  margin: 12px 24px 0;
-}
-
 .lib-close {
   display: grid;
   place-items: center;
@@ -2181,7 +2421,9 @@ html.dark .lib-graph-shell {
 
 .lib-side-head {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -2301,6 +2543,18 @@ html.dark .lib-graph-shell {
 .lib-item.is-off {
   opacity: 0.45;
   cursor: default;
+}
+
+.lib-item.is-picked {
+  background: color-mix(in srgb, #dc3b42 10%, transparent);
+  color: var(--sd-chrome-strong);
+}
+
+.lib-side-remove-btn {
+  width: 100%;
+  justify-content: center;
+  height: 36px;
+  font-size: var(--sd-fs-body);
 }
 
 .lib-thumb {
@@ -2753,6 +3007,46 @@ html.dark .lib-graph-shell {
 .lib-container :deep(.lc-check .lc-muted) {
   margin-left: auto;
   font-size: var(--sd-fs-cap);
+}
+
+.lib-container :deep(.lc-rm-list) {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  overflow-y: auto;
+  margin: 4px 0;
+  border-top: 1px solid var(--ui-border);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.lib-container :deep(.lc-rm-row) {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--ui-border);
+  font-size: var(--sd-fs-body);
+}
+
+.lib-container :deep(.lc-rm-row:last-child) {
+  border-bottom: 0;
+}
+
+.lib-container :deep(.lc-rm-name) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-text-highlighted);
+}
+
+.lib-container :deep(.lc-rm-meta),
+.lib-container :deep(.lc-rm-size) {
+  font-size: var(--sd-fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
+  white-space: nowrap;
 }
 
 .lib-fade-enter-active,

@@ -259,13 +259,10 @@ export function recordPreviewViewedByKey(key: string): void {
   }
 }
 
-/**
- * 清理超出全局缓存上限的「查看时生成」预览：
- * - 只针对当前生成方式为 on-demand 的图库；设为 eager（预先生成）的图库不受上限影响
- * - 按 previewLastViewedAt 从早到晚（NULL 视为最久没看过）淘汰，直到总字节数 ≤ 上限
- */
-export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
-  const limitBytes = getPreviewCacheLimitBytes()
+function listOnDemandPreviewCandidates(): {
+  totalBytes: number
+  candidates: { id: string; previewKey: string; size: number; lastViewed: string }[]
+} {
   const db = getDB()
   const rows = db
     .prepare(
@@ -313,6 +310,23 @@ export function evictOnDemandPreviews(): { evicted: number; freedBytes: number }
       lastViewed: r.previewLastViewedAt ?? '',
     })
   }
+  return { totalBytes, candidates }
+}
+
+/** 当前所有「查看时生成」图库已占用的屏幕预览总字节数 */
+export function getOnDemandPreviewBytes(): number {
+  return listOnDemandPreviewCandidates().totalBytes
+}
+
+/**
+ * 清理超出全局缓存上限的「查看时生成」预览：
+ * - 只针对当前生成方式为 on-demand 的图库；设为 eager（预先生成）的图库不受上限影响
+ * - 按 previewLastViewedAt 从早到晚（NULL 视为最久没看过）淘汰，直到总字节数 ≤ 上限
+ */
+export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
+  const limitBytes = getPreviewCacheLimitBytes()
+  const db = getDB()
+  const { totalBytes, candidates } = listOnDemandPreviewCandidates()
 
   if (totalBytes <= limitBytes) return { evicted: 0, freedBytes: 0 }
 
