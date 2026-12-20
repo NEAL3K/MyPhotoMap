@@ -496,3 +496,43 @@ export function membershipOf(input: unknown): { albumId: number; memberIds: stri
     return { albumId: r.id, memberIds }
   })
 }
+
+// ---------- 手动移出的照片 ----------
+
+export type RemovedPhoto = BriefPhoto & {
+  removedAt: string | null // album_photos.addedAt（移出时间）
+  matchesFilter: boolean // 当前筛选条件下是否会被自动收进（无筛选条件的相册恒为 false）
+}
+
+/**
+ * 列出相册里手动移出（mode = -1）的照片，支持分页和按拍摄时间排序（无日期排最后）。
+ * 同时返回 removedAt（移出时间）与 matchesFilter（清除移出记录后是否符合当前筛选条件），
+ * 不改已有 previewPhotos（它走 membershipSql，会把 mode = -1 全部算作 nonMembers）。
+ */
+export function listRemovedPhotos(albumId: number, opts: PageOptions = {}): { total: number; photos: RemovedPhoto[] } {
+  const row = getRow(albumId)
+  const filter = parseStoredFilter(row.filter)
+  const f = isEmptyFilter(filter) ? null : filterToSql(filter)
+  const matchExpr = f ? `(CASE WHEN (${f.where}) THEN 1 ELSE 0 END)` : '0'
+  const matchParams = f ? f.params : []
+  const db = getDB()
+  const total = (
+    db
+      .prepare('SELECT COUNT(*) AS n FROM album_photos ap JOIN photos p ON p.id = ap.photoId WHERE ap.albumId = ? AND ap.mode = -1')
+      .get(albumId) as { n: number }
+  ).n
+  const tail = orderLimitSql(opts)
+  const raw = db
+    .prepare(
+      `SELECT ${BRIEF_COLUMNS}, ap.addedAt AS removedAt, ${matchExpr} AS matchesFilter
+       FROM album_photos ap
+       JOIN photos p ON p.id = ap.photoId
+       LEFT JOIN place_groups g ON g.id = p.placeGroupId
+       WHERE ap.albumId = ? AND ap.mode = -1${tail.sql}`,
+    )
+    .all(...matchParams, albumId, ...tail.params) as (BriefPhoto & { removedAt: string | null; matchesFilter: number })[]
+  return {
+    total,
+    photos: raw.map((r) => ({ ...r, matchesFilter: r.matchesFilter === 1 })),
+  }
+}
