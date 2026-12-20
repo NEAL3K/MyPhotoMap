@@ -35,9 +35,10 @@
       <p v-if="singleNote" class="lgc-note">{{ singleNote }}</p>
 
       <!-- 操作区：直接摊开，危险删除放右侧 -->
-      <div v-if="hasSingleActions" class="lgc-actions">
+      <div v-if="hasSingleActions || singleOff" class="lgc-actions">
         <div class="lgc-acts-left">
-          <span v-if="singlePrimary" class="tip-host" v-tooltip="singlePrimary.disabled ? singlePrimary.tip : ''">
+          <span v-if="singleOff" class="lgc-off-hint">{{ OFF_HINT }}</span>
+          <span v-else-if="singlePrimary" class="tip-host" v-tooltip="singlePrimary.disabled ? singlePrimary.tip : ''">
             <button type="button" class="act-btn primary lgc-btn" :disabled="singlePrimary.disabled"
               @click="singlePrimary.action()">{{ singlePrimary.label }}</button>
           </span>
@@ -93,10 +94,11 @@
       <!-- 批量操作按钮（不含移除图库、不含批量查地名） -->
       <div v-if="hasBatchActions" class="lgc-actions">
         <div class="lgc-acts-left">
-          <span v-if="batchFillCount > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
-            <button type="button" class="act-btn primary lgc-btn" :disabled="batchBusy || !selectedLibs.length"
-              @click="emit('batch-kind-fill', cacheKind!, selectedLibs)">
-              {{ batchFillVerb }}（约 {{ batchFillCount.toLocaleString() }} 张）
+          <span v-if="allOff" class="lgc-off-hint">{{ OFF_HINT }}</span>
+          <span v-else-if="batchFillCount > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
+            <button type="button" class="act-btn primary lgc-btn" :disabled="batchBusy || !fillLibs.length"
+              @click="emit('batch-kind-fill', cacheKind!, fillLibs)">
+              {{ batchFillVerb }}（{{ fillScopeText }}约 {{ batchFillCount.toLocaleString() }} 张）
             </button>
           </span>
           <button v-if="cacheKind" type="button" class="act-btn lgc-btn"
@@ -199,12 +201,23 @@ const isCacheKind = (k: GraphNodeKey): k is CacheKind =>
 const cacheKind = computed<CacheKind | null>(() => (isCacheKind(props.nodeKey) ? props.nodeKey : null))
 const canBatchDelete = computed(() => cacheKind.value !== null && cacheKind.value !== 'thumb')
 
+// ===== 已停用的项不能补齐：线断开时提示先连上 =====
+const OFF_HINT = '已停用，先连上才能补齐'
+
+// 这个图库的这一项是否已停用（缩略图、原图、GPS 没有开关，永远是开的）
+function libOff(l: LibraryInfo, k: GraphNodeKey): boolean {
+  if (k === 'preview') return l.previewMode === 'off'
+  if (k === 'mini-thumb' || k === 'thumbhash' || k === 'heic' || k === 'geocode') return !!l.disabledFeatures?.[k]
+  return false
+}
+
 // ===== 单图库模式：从 rowsByKey 复用 A+B 全部操作 =====
 const singleRow = computed<MaintRowSpec | null>(() => {
   if (props.nodeKey === 'orig') return props.rowsByKey['scan'] ?? null
   return props.rowsByKey[props.nodeKey] ?? null
 })
 
+const singleOff = computed(() => (props.singleLib ? libOff(props.singleLib, props.nodeKey) : false))
 const singleTask = computed(() => singleRow.value?.task ?? null)
 const singleBanner = computed(() => singleRow.value?.banner ?? null)
 
@@ -406,12 +419,12 @@ const detailRows = computed(() => {
   })
 })
 
-const batchCounts = computed(() => {
+function countsFor(libs: LibraryInfo[]) {
   let missing = 0
   let total = 0
   let done = 0
   let bytes = 0
-  for (const l of props.selectedLibs) {
+  for (const l of libs) {
     const k = keyOf(l)
     const s = props.summaries[k]
     const st = props.storageByKey[k]
@@ -444,9 +457,20 @@ const batchCounts = computed(() => {
     }
   }
   return { missing, total, done, bytes }
-})
+}
 
-const batchFillCount = computed(() => batchCounts.value.missing)
+const batchCounts = computed(() => countsFor(props.selectedLibs))
+
+// 补齐只针对已开启的图库；已停用的图库不补
+const fillLibs = computed(() => props.selectedLibs.filter((l) => !libOff(l, props.nodeKey)))
+const allOff = computed(() => props.selectedLibs.length > 0 && fillLibs.value.length === 0)
+const fillCounts = computed(() => countsFor(fillLibs.value))
+// 部分图库已停用时，按钮文案写清只涉及几个图库
+const fillScopeText = computed(() =>
+  fillLibs.value.length < props.selectedLibs.length ? `${fillLibs.value.length} 个已开启图库 · ` : '',
+)
+
+const batchFillCount = computed(() => fillCounts.value.missing)
 const batchRebuildTotal = computed(() => batchCounts.value.total)
 const batchDelCount = computed(() => batchCounts.value.done)
 const batchDelBytes = computed(() => batchCounts.value.bytes)
@@ -740,6 +764,14 @@ html.dark .lgc {
   background: transparent;
   color: var(--ui-text-muted);
   cursor: pointer;
+}
+
+.lgc-off-hint {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  font-size: var(--sd-fs-cap);
+  color: var(--ui-text-muted);
 }
 
 .lgc-actions {
