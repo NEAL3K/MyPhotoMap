@@ -11,7 +11,7 @@
       <p class="sc-count">
         <template v-if="previewError">{{ previewError }}</template>
         <template v-else-if="preview">
-          将收进 <b class="n">{{ preview.total }}</b> 张<template v-if="preview.editedCount">，其中成片 <span class="n">{{ preview.editedCount }}</span> 张</template>
+          将收进 <b class="n">{{ preview.total }}</b> 张<template v-if="preview.editedCount">，其中成片 <span class="n">{{ preview.editedCount }}</span> 张</template><template v-if="showDateSpan && previewRange"> · <span class="n">{{ previewRange }}</span></template>
         </template>
         <template v-else>正在估算…</template>
       </p>
@@ -20,7 +20,7 @@
 
     <label class="sc-field">
       <span class="sc-label">相册名称</span>
-      <input v-model="name" class="sc-input" type="text" maxlength="100" spellcheck="false" />
+      <input v-model="name" class="sc-input" type="text" maxlength="100" spellcheck="false" :placeholder="namePlaceholder || undefined" />
     </label>
     <label class="sc-field">
       <span class="sc-label">一句话说明</span>
@@ -86,7 +86,7 @@
           <p v-if="!rangeOk" class="sc-place-note">请先选择有效的起止日期。</p>
           <p v-else-if="cityLoading" class="sc-place-note">正在查找这段时间去过的城市…</p>
           <p v-else-if="cityError" class="sc-place-note is-error">{{ cityError }}</p>
-          <p v-else-if="!cityOptions.length" class="sc-place-note">这段时间里的照片都没有城市信息，将按日期收纳全部照片。</p>
+          <p v-else-if="!cityOptions.length" class="sc-place-note">{{ hasDate ? '这段时间里的照片都没有城市信息，将按日期收纳全部照片。' : '照片库里还没有城市信息。' }}</p>
           <template v-else>
             <div class="sc-city-list" role="group" aria-label="选择要收纳的城市">
               <button
@@ -102,7 +102,7 @@
                 <span class="sc-city-n n">{{ c.count }}</span>
               </button>
             </div>
-            <p v-if="!selectedCities.length" class="sc-place-note">未选城市时，将按日期收纳全部照片（含无定位照片）。</p>
+            <p v-if="!selectedCities.length" class="sc-place-note">{{ hasDate ? '未选城市时，将按日期收纳全部照片（含无定位照片）。' : '请至少选择一个城市，或填写起止日期 / 勾选「只收成片」。' }}</p>
           </template>
         </div>
       </div>
@@ -112,7 +112,7 @@
       </label>
       <p v-if="extrasText" class="sc-hint">{{ extrasText }}</p>
       <p v-if="changed && rangeHint" class="sc-hint">{{ rangeHint }}</p>
-      <p v-if="rangeOk && isEmpty" class="sc-place-note is-error">至少要保留一项收纳条件，否则相册会失去按条件收进的照片。</p>
+      <p v-if="rangeOk && isEmpty" class="sc-place-note" :class="{ 'is-error': !emptySoft }">{{ emptyHint }}</p>
     </section>
   </div>
 </template>
@@ -120,11 +120,12 @@
 <script setup lang="ts">
 /**
  * 相册的名称、说明和收纳范围（起止日期、地点范围、只收成片）这一组表单，带实时预览会收进多少张。
- * 「收入相册」前的确认（SuggestionConfirm）和已有相册的设置（AlbumSettingsDialog）共用。
- * baseFilter 是起点：建议确认时是建议的范围，相册设置时是相册现有的范围；为 null 时不显示收纳范围，只剩名称和说明。
+ * 「收入相册」前的确认（SuggestionConfirm）、已有相册的设置（AlbumSettingsDialog）、新建相册（AlbumCreateDialog）和拆分（AlbumSplitDialog）共用。
+ * baseFilter 是起点：建议确认时是建议的范围，相册设置时是相册现有的范围，新建时是空对象 {}；为 null 时不显示收纳范围，只剩名称和说明。
  * 当前范围通过 v-model:filter 交给上层；相机、镜头这类这里不提供编辑的条件原样带着走。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { formatRange } from '../../utils/albumsApi'
 import {
   fetchCityStats,
   previewFilter,
@@ -145,12 +146,27 @@ const props = withDefaults(defineProps<{
   resetLabel?: string
   rangeHint?: string // 改了范围后的提醒
   previewNote?: string // 预览张数下面的补充说明
+  /** 预览张数旁显示实际收进照片的日期跨度（新建模式启用） */
+  showDateSpan?: boolean
+  /** 未设任何条件时的提示文案 */
+  emptyHint?: string
+  /** 为 true 时未设条件提示用次要色而非错误色（新建模式打开时默认空范围） */
+  emptySoft?: boolean
+  /** 未设条件时预览区域的提示文字 */
+  previewEmptyText?: string
+  /** 名称输入框占位文字 */
+  namePlaceholder?: string
 }>(), {
   requireDates: false,
   keptLabel: '原有的地点',
   keptText: '沿用相册原有的地点范围',
   allText: '按日期收，含无定位照片',
   resetLabel: '回到原来的范围',
+  showDateSpan: false,
+  emptyHint: '至少要保留一项收纳条件，否则相册会失去按条件收进的照片。',
+  emptySoft: false,
+  previewEmptyText: '还没有任何收纳条件',
+  namePlaceholder: '',
 })
 
 const name = defineModel<string>('name', { required: true })
@@ -223,6 +239,8 @@ const current = computed<PhotoFilter | null>(() => {
 })
 
 const isEmpty = computed(() => !!current.value && Object.keys(current.value).length === 0)
+const hasDate = computed(() => !!(dateFrom.value || dateTo.value))
+const previewRange = computed(() => (preview.value ? formatRange(preview.value.dateFrom, preview.value.dateTo) : ''))
 
 watch(current, (f) => { filter.value = f }, { immediate: true })
 watch(isChanged, (v) => { changed.value = v }, { immediate: true })
@@ -312,11 +330,17 @@ function schedulePreview(delay = 300) {
   if (timer != null) clearTimeout(timer)
   if (!current.value) return
   if (!rangeOk.value) {
+    ctrl?.abort()
+    preview.value = null
+    previewing.value = false
     previewError.value = '开始日期要早于结束日期'
     return
   }
   if (isEmpty.value) {
-    previewError.value = '还没有任何收纳条件'
+    ctrl?.abort()
+    preview.value = null
+    previewing.value = false
+    previewError.value = props.previewEmptyText
     return
   }
   previewError.value = ''
@@ -548,6 +572,9 @@ b.n {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .sc-city-n {
