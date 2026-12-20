@@ -6,6 +6,7 @@ import { getDB } from '../db'
 import { escapeKey, normalizeKey } from '../utils/keys'
 import { createHeicPreview } from './heic'
 import { invalidateLibraryStorage } from './libraryStorage'
+import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 
 /**
  * HEIC 转换（data/previews/<escaped>.jpg）补齐、重新生成与删除：
@@ -26,6 +27,7 @@ export type HeicStatus = {
   pending: number
   missingSource: number
   bytes: number
+  skipReason: SkipReason | null // 指定了图库且它停用了 HEIC 转换时为 'disabled'：补齐 / 重新转换都会跳过，pending 恒为 0
   running: boolean
   run: HeicBackfillRun | null
 }
@@ -82,13 +84,14 @@ function scanAll(
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
     .prepare(
-      `SELECT p.id, p.storageKey
+      `SELECT p.id, p.scanRoot, p.storageKey
        FROM photos p
        WHERE p.mimeType = ? AND ${rootSql}
        ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
     )
-    .all(IMG_HEIC, ...args) as { id: string; storageKey: string | null }[]
+    .all(IMG_HEIC, ...args) as { id: string; scanRoot: string | null; storageKey: string | null }[]
 
+  const allowed = makeCacheAllowed('heic')
   const list: Pending[] = []
   let done = 0
   let missingSource = 0
@@ -106,6 +109,8 @@ function scanAll(
       try { bytes += fs.statSync(destAbs).size } catch {}
       if (mode === 'fill') continue
     }
+    // 已停用 HEIC 转换的图库：补齐和重新转换都跳过
+    if (!allowed(r.scanRoot ?? null)) continue
     const srcAbs = path.normalize(normalizeKey(r.storageKey))
     if (fs.existsSync(srcAbs)) {
       list.push({ id: r.id, srcAbs, destAbs })
@@ -168,6 +173,7 @@ export function getHeicStatus(root?: string | null): HeicStatus {
     pending: s.list.length,
     missingSource: s.missingSource,
     bytes: s.bytes,
+    skipReason: scopeSkipReason('heic', normRoot),
     running: isCurr,
     run,
   }

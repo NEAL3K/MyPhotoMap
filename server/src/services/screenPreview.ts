@@ -187,8 +187,8 @@ function pump() {
 /**
  * 保证这张照片的预览存在：已有就直接返回；需要但没有就现场生成并存下；不需要的返回 not-needed
  * （照片被改成不再需要预览时，顺手清掉旧文件和记录）。生成失败返回 error，不抛出。
- * force 为 true 时即使已有文件也重新生成。
- * batch 为 true 表示是后台批量补生成 / 重新生成：只有「预先生成」的图库才做，「查看时生成」的等打开照片时再生成。
+ * force 为 true 时即使已有文件也重新生成（图库停用预览时仍然不生成，force 也越不过）。
+ * batch 为 true 表示是后台批量补生成 / 重新生成：只有「预先生成」的图库才做，「查看时生成」的等打开照片时再生成，停用的不生成。
  */
 export function ensureScreenPreview(
   photoId: string,
@@ -361,8 +361,8 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     .get(photoId) as PhotoPreviewRow | undefined
   if (!row) return { status: 'missing' }
 
-  // 批量补生成 / 重新生成只管「预先生成」的图库：查看时生成的等打开照片时再生成
-  if (batch && getPreviewMode(row.scanRoot ?? null) === 'on-demand') {
+  // 批量补生成 / 重新生成只管「预先生成」的图库：查看时生成的等打开照片时再生成，停用的永远不生成
+  if (batch && getPreviewMode(row.scanRoot ?? null) !== 'eager') {
     return { status: 'not-needed' }
   }
 
@@ -375,8 +375,8 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     return { status: 'not-needed' }
   }
 
-  const mode = getPreviewMode(row.scanRoot ?? null)
-  if (mode === 'off' && !force) {
+  // 停用预览的图库永远不生成，force（重新生成）也不例外
+  if (getPreviewMode(row.scanRoot ?? null) === 'off') {
     return { status: 'not-needed' }
   }
 

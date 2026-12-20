@@ -12,7 +12,11 @@ const home = useTempHome()
 // 动态加载：等工作目录切到临时目录后，数据库和缓存路径才会指向临时目录
 const { getDB, prepareDB } = await import('../src/db')
 const { libraryKeyOf } = await import('../src/services/scanTask')
-const { setPreviewMode } = await import('../src/services/librarySettings')
+const { setPreviewMode, setFeatureDisabled, getDisabledFeatures } = await import('../src/services/librarySettings')
+const { runThumbBackfill } = await import('../src/services/thumbBackfill')
+const { countPendingMiniThumbs, getMiniThumbStatus, runMiniThumbBackfill } = await import('../src/services/miniThumbBackfill')
+const { countPendingThumbhashes, getThumbhashStatus, runThumbhashBackfill } = await import('../src/services/thumbhashBackfill')
+const { countPendingHeic, getHeicStatus } = await import('../src/services/heicBackfill')
 const { startPreviewTask } = await import('../src/services/previewTask')
 const { countPendingPreviews, getPreviewStatus, runPreviewBackfill } = await import('../src/services/previewBackfill')
 const { ensureScreenPreview, screenPreviewPath } = await import('../src/services/screenPreview')
@@ -173,6 +177,124 @@ describe('批量补齐 / 重新生成的规则：只处理「预先生成」的�
       assert.equal(countWithPreview(rootB), N)
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+})
+
+describe('停用的项与停用预览的图库：补齐和重新生成一律跳过', () => {
+  it('预览「停用」的图库：补齐与重新生成都不处理，force 也不能强制生成', async () => {
+    setup()
+    setPreviewMode(rootA, 'off')
+    assert.equal(countPendingPreviews(rootA), 0)
+    assert.equal(countPendingPreviews(rootA, 'rebuild'), 0)
+    assert.equal(countPendingPreviews(), N, '不指定图库时只算预先生成的那个')
+    const s = getPreviewStatus(rootA)
+    assert.equal(s.skipReason, 'off')
+    assert.equal(s.pending, 0)
+
+    for (const mode of ['fill', 'rebuild'] as const) {
+      assert.equal(startPreviewTask(rootA, mode).started, false)
+      const run = await runPreviewBackfill({ root: rootA, mode, concurrency: 1 })
+      assert.equal(run.total, 0)
+    }
+    // 直接要求强制生成（批量或非批量）也不行
+    assert.equal((await ensureScreenPreview('a0', { force: true, batch: true })).status, 'not-needed')
+    assert.equal((await ensureScreenPreview('a0', { force: true })).status, 'not-needed')
+    assert.equal(countWithPreview(rootA), 0)
+
+    // 全库补齐 / 重新生成也只处理预先生成的图库
+    const all = await runPreviewBackfill({ mode: 'rebuild', concurrency: 1 })
+    assert.equal(all.generated, N)
+    assert.equal(countWithPreview(rootA), 0)
+    setPreviewMode(rootA, 'eager')
+  })
+
+  it('停用迷你缩略图 / 占位图的图库：补齐、重新生成都跳过，不顺带生成；重新开启后恢复', async () => {
+    setup()
+    setPreviewMode(rootA, 'eager')
+    setFeatureDisabled(rootA, 'mini-thumb', true)
+    setFeatureDisabled(rootA, 'thumbhash', true)
+    assert.equal(getDisabledFeatures(rootA)['mini-thumb'], true)
+
+    // 缩略图本身不能停用：照常生成，但派生的迷你缩略图 / 占位图不做
+    const thumb = await runThumbBackfill({ root: rootA, mode: 'fill', concurrency: 1 })
+    assert.equal(thumb.generated, N)
+    const thumbB = await runThumbBackfill({ root: rootB, mode: 'fill', concurrency: 1 })
+    assert.equal(thumbB.generated, N)
+    const cols = (root: string) =>
+      db.prepare('SELECT COUNT(miniThumbnailKey) AS mini, COUNT(NULLIF(thumbhash, \'\')) AS hash FROM photos WHERE scanRoot = ?').get(root) as { mini: number; hash: number }
+    assert.deepEqual(cols(rootA), { mini: 0, hash: 0 })
+    assert.deepEqual(cols(rootB), { mini: N, hash: N }, '没停用的图库照常顺带生成')
+
+    // 单独补齐 / 重新生成这两项
+    for (const mode of ['fill', 'rebuild'] as const) {
+      assert.equal(countPendingMiniThumbs(rootA, mode), 0)
+      assert.equal(countPendingThumbhashes(rootA, mode), 0)
+      assert.equal((await runMiniThumbBackfill({ root: rootA, mode, concurrency: 1 })).total, 0)
+      assert.equal((await runThumbhashBackfill({ root: rootA, mode, concurrency: 1 })).total, 0)
+    }
+    assert.equal(getMiniThumbStatus(rootA).skipReason, 'disabled')
+    assert.equal(getMiniThumbStatus(rootA).pending, 0)
+    assert.equal(getThumbhashStatus(rootA).skipReason, 'disabled')
+    assert.equal(getMiniThumbStatus(rootB).skipReason, null)
+    // 全库范围同样只处理没停用的图库：B 已齐全，所以没有要做的
+    assert.equal(countPendingMiniThumbs(undefined, 'fill'), 0)
+    assert.equal(countPendingMiniThumbs(undefined, 'rebuild'), N)
+
+    // 缩略图重新生成会连带刷新派生的项，但停用的那项不碰
+    await runThumbBackfill({ root: rootA, mode: 'rebuild', concurrency: 1 })
+    assert.deepEqual(cols(rootA), { mini: 0, hash: 0 })
+
+    // 重新开启后又能补齐
+    setFeatureDisabled(rootA, 'mini-thumb', false)
+    assert.equal(countPendingMiniThumbs(rootA), N)
+    assert.equal((await runMiniThumbBackfill({ root: rootA, mode: 'fill', concurrency: 1 })).generated, N)
+    assert.equal(countPendingThumbhashes(rootA), 0, '占位图仍然停用')
+    setFeatureDisabled(rootA, 'thumbhash', false)
+  })
+
+  it('停用 HEIC 转换的图库：补齐与重新转换都不处理', () => {
+    setup()
+    db.exec("UPDATE photos SET mimeType = 'image/heic'")
+    // 补齐 / 重新转换只看原图在不在，这里用原图本身占位
+    assert.equal(countPendingHeic(rootA), N)
+    setFeatureDisabled(rootA, 'heic', true)
+    for (const mode of ['fill', 'rebuild'] as const) {
+      assert.equal(countPendingHeic(rootA, mode), 0)
+      assert.equal(countPendingHeic(rootB, mode), N)
+    }
+    assert.equal(countPendingHeic(), N, '不指定图库时只算没停用的图库')
+    const s = getHeicStatus(rootA)
+    assert.equal(s.skipReason, 'disabled')
+    assert.equal(s.pending, 0)
+    assert.equal(s.eligible, N, '总数照实统计')
+    assert.equal(getHeicStatus(rootB).skipReason, null)
+    setFeatureDisabled(rootA, 'heic', false)
+    assert.equal(countPendingHeic(rootA), N)
+  })
+
+  it('接口：停用迷你缩略图后发起补齐，返回未开始并带跳过原因', async () => {
+    setup()
+    setFeatureDisabled(rootA, 'mini-thumb', true)
+    const { miniThumbsRouter } = await import('../src/routes/miniThumbs')
+    const app = express()
+    app.use(express.json())
+    app.use('/api/mini-thumbs', miniThumbsRouter)
+    const server = http.createServer(app)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = server.address() as { port: number }
+      const headers = { 'content-type': 'application/json', 'x-photomap-token': getToken() }
+      for (const mode of ['fill', 'rebuild']) {
+        const res = await fetch(`http://127.0.0.1:${port}/api/mini-thumbs/backfill`, { method: 'POST', headers, body: JSON.stringify({ root: rootA, mode }) })
+        assert.equal(res.status, 200)
+        const body = await res.json()
+        assert.equal(body.started, false)
+        assert.equal(body.skipReason, 'disabled')
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      setFeatureDisabled(rootA, 'mini-thumb', false)
     }
   })
 })

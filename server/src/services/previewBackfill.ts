@@ -24,8 +24,8 @@ const LOG_EVERY = 25
 export type PreviewStatus = {
   eligible: number // 需要预览的照片数
   done: number // 其中已有预览的
-  pending: number // 还没做的，且会被补生成 / 重新生成处理的（「查看时生成」的图库不计入）
-  skipReason: SkipReason | null // 指定了图库且它是「查看时生成」时为 'on-demand'：补齐 / 重新生成都跳过，pending 恒为 0
+  pending: number // 还没做的，且会被补生成 / 重新生成处理的（「查看时生成」和停用的图库不计入）
+  skipReason: SkipReason | null // 指定了图库且它是「查看时生成」/「停用」时为 'on-demand' / 'off'：补齐 / 重新生成都跳过，pending 恒为 0
   bytes: number // 预览文件占用的空间（字节）
   running: boolean
   run: BackfillRun | null // 最近一次（或正在进行的）补生成
@@ -76,7 +76,7 @@ export type PreviewBackfillMode = 'fill' | 'rebuild'
 /** 还没做的照片数（需要预览而没有的，加上预览已不再需要却还留着的）；可按图库 root 过滤 */
 export const countPendingPreviews = (root?: string | null, mode: PreviewBackfillMode = 'fill') => listPending(root, mode).length
 
-/** 需要做的照片：fill 只处理缺少或失效的；rebuild 处理全部满足门槛的及残留旧预览；「查看时生成」的图库一律跳过 */
+/** 需要做的照片：fill 只处理缺少或失效的；rebuild 处理全部满足门槛的及残留旧预览；「查看时生成」和停用的图库一律跳过 */
 function listPending(root?: string | null, mode: PreviewBackfillMode = 'fill'): Pending[] {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
@@ -120,7 +120,7 @@ export function getPreviewStatus(root?: string | null): PreviewStatus {
   for (const r of perRoot) {
     row.eligible += r.eligible
     row.done += r.done
-    // 「查看时生成」的图库不会被补生成，不算「还差」
+    // 「查看时生成」和停用的图库不会被补生成，不算「还差」
     if (allowed(r.root ?? null)) row.pending += r.eligible - r.done
   }
   const bytes = (

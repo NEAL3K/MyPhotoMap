@@ -6,6 +6,7 @@ import { getDB } from '../db'
 import { escapeKey, normalizeKey } from '../utils/keys'
 import { generateThumbnail } from './thumbnail'
 import { createHeicPreview } from './heic'
+import { makeCacheAllowed } from './cacheRules'
 
 /**
  * 缩略图（460px WebP）补齐与重新生成：
@@ -50,6 +51,9 @@ type Pending = {
   mimeType: string | null
   hasThumbhash: boolean
   hasMini: boolean
+  // 所属图库停用了占位图 / 迷你缩略图时，顺带生成这两项也要跳过
+  skipThumbhash: boolean
+  skipMini: boolean
   sourceKind: 'original' | 'heic-preview' | 'heic-original'
   sourcePath: string
   heicPreviewPath?: string
@@ -108,13 +112,14 @@ function scanAll(
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
     .prepare(
-      `SELECT p.id, p.storageKey, p.thumbnailKey, p.mimeType, p.thumbhash, p.miniThumbnailKey, p.miniThumbnailUrl
+      `SELECT p.id, p.scanRoot, p.storageKey, p.thumbnailKey, p.mimeType, p.thumbhash, p.miniThumbnailKey, p.miniThumbnailUrl
        FROM photos p
        WHERE ${rootSql}
        ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
     )
     .all(...args) as {
       id: string
+      scanRoot: string | null
       storageKey: string | null
       thumbnailKey: string | null
       mimeType: string | null
@@ -123,12 +128,18 @@ function scanAll(
       miniThumbnailUrl: string | null
     }[]
 
+  const miniAllowed = makeCacheAllowed('mini-thumb')
+  const hashAllowed = makeCacheAllowed('thumbhash')
+  const heicAllowed = makeCacheAllowed('heic')
   const list: Pending[] = []
   let done = 0
   let missingSource = 0
   let bytes = 0
 
   for (const r of rows) {
+    const rowRoot = r.scanRoot ?? null
+    const skipMini = !miniAllowed(rowRoot)
+    const skipThumbhash = !hashAllowed(rowRoot)
     const thumbAbs = resolveThumbPath(r.thumbnailKey)
     const exists = !!thumbAbs
     if (exists) {
@@ -143,22 +154,24 @@ function scanAll(
     const normStorage = normalizeKey(r.storageKey)
     const thumbKey = r.thumbnailKey ? normalizeKey(r.thumbnailKey).replace(/^thumbs\//, '') : escapeKey(normStorage) + '.webp'
     const miniAbs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey)
-    const hasMini = !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && fs.existsSync(miniAbs))
-    const hasThumbhash = !!(r.thumbhash && r.thumbhash !== '')
+    // 已停用的项视为「已有」，补齐时不再顺带生成
+    const hasMini = skipMini || !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && fs.existsSync(miniAbs))
+    const hasThumbhash = skipThumbhash || !!(r.thumbhash && r.thumbhash !== '')
 
     if (r.mimeType === IMG_HEIC) {
       const heicPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, escapeKey(normStorage) + '.jpg')
       if (fs.existsSync(heicPreviewAbs)) {
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, sourceKind: 'heic-preview', sourcePath: heicPreviewAbs })
-      } else if (fs.existsSync(path.normalize(normStorage))) {
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, sourceKind: 'heic-original', sourcePath: path.normalize(normStorage), heicPreviewPath: heicPreviewAbs })
+        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'heic-preview', sourcePath: heicPreviewAbs })
+      } else if (heicAllowed(rowRoot) && fs.existsSync(path.normalize(normStorage))) {
+        // 已停用 HEIC 转换的图库不会为了做缩略图而转换，只能等预览已存在
+        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'heic-original', sourcePath: path.normalize(normStorage), heicPreviewPath: heicPreviewAbs })
       } else if (!exists) {
         missingSource++
       }
     } else {
       const origAbs = path.normalize(normStorage)
       if (fs.existsSync(origAbs)) {
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, sourceKind: 'original', sourcePath: origAbs })
+        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'original', sourcePath: origAbs })
       } else if (!exists) {
         missingSource++
       }
@@ -246,9 +259,6 @@ export function runThumbBackfill(opts: ThumbBackfillOptions = {}): Promise<Thumb
 
   async function work() {
     const db = getDB()
-    const updateAll = db.prepare(
-      `UPDATE photos SET thumbnailKey = ?, thumbnailUrl = ?, thumbnailHash = ?, thumbhash = ?, miniThumbnailKey = ?, miniThumbnailUrl = ? WHERE id = ?`,
-    )
     const updateThumbOnly = db.prepare(
       `UPDATE photos SET thumbnailKey = ?, thumbnailUrl = ?, thumbnailHash = ? WHERE id = ?`,
     )
@@ -275,21 +285,18 @@ export function runThumbBackfill(opts: ThumbBackfillOptions = {}): Promise<Thumb
 
           const thumbUrl = `/thumb/${item.thumbnailKey}?v=${g.thumbnailVersion}`
           if (mode === 'rebuild') {
-            const miniDest = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, item.thumbnailKey)
-            if (!miniDest) throw new Error('迷你缩略图路径无效')
-            await fsp.mkdir(path.dirname(miniDest), { recursive: true })
-            const tmpMini = `${miniDest}.${process.pid}.tmp`
-            await fsp.writeFile(tmpMini, g.miniThumbnailBuffer)
-            await fsp.rename(tmpMini, miniDest)
-            updateAll.run(
-              item.thumbnailKey,
-              thumbUrl,
-              g.thumbnailHash,
-              g.thumbhash,
-              item.thumbnailKey,
-              `/mini-thumb/${item.thumbnailKey}?v=${g.miniThumbnailVersion}`,
-              item.id,
-            )
+            updateThumbOnly.run(item.thumbnailKey, thumbUrl, g.thumbnailHash, item.id)
+            // 连带刷新占位图和迷你缩略图，但所属图库已停用的那一项不碰
+            if (!item.skipThumbhash) updateThumbhash.run(g.thumbhash, item.id)
+            if (!item.skipMini) {
+              const miniDest = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, item.thumbnailKey)
+              if (!miniDest) throw new Error('迷你缩略图路径无效')
+              await fsp.mkdir(path.dirname(miniDest), { recursive: true })
+              const tmpMini = `${miniDest}.${process.pid}.tmp`
+              await fsp.writeFile(tmpMini, g.miniThumbnailBuffer)
+              await fsp.rename(tmpMini, miniDest)
+              updateMini.run(item.thumbnailKey, `/mini-thumb/${item.thumbnailKey}?v=${g.miniThumbnailVersion}`, item.id)
+            }
           } else {
             updateThumbOnly.run(item.thumbnailKey, thumbUrl, g.thumbnailHash, item.id)
             if (!item.hasThumbhash) updateThumbhash.run(g.thumbhash, item.id)
