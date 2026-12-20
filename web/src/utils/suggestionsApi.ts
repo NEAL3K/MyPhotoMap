@@ -5,6 +5,7 @@
  */
 import { onUnmounted } from 'vue'
 import { created, type AlbumSummary } from './albumsApi'
+import { markAlbumCreated } from './pendingAlbumCreate'
 
 // ---------- 类型 ----------
 
@@ -300,6 +301,15 @@ export const querySuggestions = (body: DraftScope & { includeDismissed?: boolean
 
 export const confirmSuggestion = (body: DraftScope & { draftId: string; name?: string; description?: string }) =>
   mutate<{ draft: Draft; album: AlbumSummary }>('POST', '/api/suggestions/confirm', body).then((r) => ({ ...r, album: created(r.album) }))
+
+export type BatchConfirmScopeItem = DraftScope & { draftId: string; name?: string; description?: string }
+export type BatchConfirmCommitResult = { items: { draft: Draft; album: AlbumSummary }[] }
+
+export const batchConfirmSuggestions = (items: BatchConfirmScopeItem[]) =>
+  mutate<BatchConfirmCommitResult>('POST', '/api/suggestions/batch-confirm', { items }).then((r) => {
+    markAlbumCreated(...r.items.map((x) => x.album.id))
+    return r
+  })
 
 export type MergePreviewResult = {
   dryRun: true
