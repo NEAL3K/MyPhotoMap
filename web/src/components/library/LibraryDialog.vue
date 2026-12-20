@@ -2515,6 +2515,7 @@ html.dark .lib-dbg-pop {
   gap: 2px;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .lib-item {
@@ -2684,6 +2685,7 @@ html.dark .lib-dbg-pop {
 .lib-scroll {
   height: 100%;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 22px 36px 32px;
   box-sizing: border-box;
 }

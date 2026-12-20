@@ -341,6 +341,7 @@ const deletePreviewTip = computed(() =>
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 0 28px 20px;
 }
 
