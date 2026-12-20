@@ -705,6 +705,86 @@ export function confirmDraft(input: unknown): ConfirmResult {
   return { draft, album: createAlbum(albumBody, [draft.presetId]) }
 }
 
+export type BatchConfirmItem = { draft: Draft; album: AlbumSummary }
+export type BatchConfirmDryItem = {
+  draft: Draft
+  wouldCreate: { name: string; description: string | null; filter: PhotoFilter }
+  preview: ReturnType<typeof previewFilter>
+}
+export type BatchConfirmResult =
+  | { dryRun: true; items: BatchConfirmDryItem[] }
+  | { items: BatchConfirmItem[] }
+
+/**
+ * 批量确认草稿：每条草稿各自按自己的建议名和筛选条件新建一本正式相册（记下来源预设）。
+ * { items: [{ draftId, presetId?, overrides?, name?, description? }], dryRun? }
+ * 所有项在一个事务里完成，任意一条失效则整批不写入。支持跨预设且各自带不同的临时覆盖参数。
+ */
+export function batchConfirmDrafts(input: unknown): BatchConfirmResult {
+  const body = asBody(input)
+  assertKeys(body, ['items', 'dryRun'])
+  if (!Array.isArray(body.items) || !body.items.length) throw new ApiError(400, 'items 必须是非空数组')
+  if (body.items.length > 200) throw new ApiError(400, '一次最多批量收入 200 条建议')
+  const dryRun = checkBool(body.dryRun, 'dryRun')
+
+  const ctx = new Context()
+  const cache = new Map<string, Map<string, Draft>>()
+  const lookup = (itemBody: Record<string, unknown>, id: string): Draft => {
+    const scopeKey = JSON.stringify({ p: itemBody.presetId ?? null, o: itemBody.overrides ?? null })
+    let map = cache.get(scopeKey)
+    if (!map) {
+      map = new Map()
+      for (const run of resolveRuns(itemBody)) {
+        for (const d of detect(run.preset, run.params, ctx).drafts) map.set(d.draftId, d)
+      }
+      cache.set(scopeKey, map)
+    }
+    const found = map.get(id)
+    if (!found) {
+      throw new ApiError(
+        404,
+        `找不到草稿：${id}。草稿是实时计算的，照片、常驻地或预设参数变了之后 id 会变；获取建议时用过 presetId / 临时覆盖参数的，确认时也要带上同样的参数`,
+      )
+    }
+    return found
+  }
+
+  const seen = new Set<string>()
+  const resolved: { draft: Draft; name: string; description: string | null }[] = []
+  for (const raw of body.items) {
+    const item = asBody(raw)
+    assertKeys(item, ['draftId', 'presetId', 'overrides', 'name', 'description'])
+    const id = checkDraftId(item.draftId)
+    const name = textOrUndefined(item.name, 'name')
+    if (name != null && !name.trim()) throw new ApiError(400, '相册名称不能为空')
+    const description = textOrUndefined(item.description, 'description')
+    const draft = lookup(item, id)
+    const dedupKey = `${draft.presetId}:${draft.draftId}`
+    if (seen.has(dedupKey)) continue
+    seen.add(dedupKey)
+    resolved.push({ draft, name: (name ?? draft.title).trim(), description: description ?? null })
+  }
+
+  if (dryRun) {
+    return {
+      dryRun: true,
+      items: resolved.map(({ draft, name, description }) => ({
+        draft,
+        wouldCreate: { name, description, filter: draft.suggestedFilter },
+        preview: previewFilter({ filter: draft.suggestedFilter, limit: 0 }),
+      })),
+    }
+  }
+
+  const items = getDB().transaction(() =>
+    resolved.map(({ draft, name, description }) => ({
+      draft,
+      album: createAlbum({ name, description, filter: draft.suggestedFilter }, [draft.presetId]),
+    })),
+  )()
+  return { items }
+}
+
 /** 合并几条草稿为一本相册（来源预设记这几条草稿预设的并集）：{ draftIds（至少 2 个）, name, description?, presetId?, overrides?, dryRun? } */
 export function mergeDrafts(input: unknown) {
   const body = asBody(input)
