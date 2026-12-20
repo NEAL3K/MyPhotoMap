@@ -698,13 +698,14 @@ const managerOpen = ref(false)
 
 const plainKey = (e: KeyboardEvent) => !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat
 
-/** 聚焦在一条建议上时：回车 收入相册，空格 选中，X 忽略 */
+/** 聚焦在一条建议上时：回车 直接收入，Shift+回车 打开确认页，空格 选中，X 忽略 */
 function onCardKey(e: KeyboardEvent, g: SuggestionGroup, d: Draft) {
   if (!plainKey(e)) return
   const onCard = e.target === e.currentTarget
   if (onCard && e.key === 'Enter') {
     e.preventDefault()
-    openDetail(g, d)
+    if (e.shiftKey) openDetail(g, d)
+    else quickConfirm(g, d)
   } else if (onCard && e.key === ' ') {
     e.preventDefault()
     togglePick(g, d)

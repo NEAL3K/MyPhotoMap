@@ -85,7 +85,8 @@ export const SCOPES: ShortcutScopeDef[] = [
     id: 'suggest',
     label: '自动建议',
     rows: [
-      { type: 'fixed', keys: '回车', label: '收入相册', hint: '焦点在建议卡片上时' },
+      { type: 'fixed', keys: '回车', label: '直接收入相册', hint: '焦点在建议卡片上时，按建议的范围收入，收入后可撤销' },
+      { type: 'fixed', keys: 'Shift + 回车', label: '打开确认页', hint: '焦点在建议卡片上时，可改名称、调整收纳范围后再收入' },
       { type: 'fixed', keys: '空格', label: '选中', hint: '焦点在建议卡片上时' },
       { type: 'action', id: 'suggest.dismiss' },
       { type: 'action', id: 'suggest.restore' },
