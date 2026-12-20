@@ -70,6 +70,7 @@
                   :aria-pressed="l.previewMode === 'on-demand'" :disabled="busy"
                   @click="emit('set-mode', [l.root], 'on-demand')">查看时</button>
               </div>
+              <span v-if="l.previewMode === 'off'" class="lbt-off-tag">已停用</span>
             </td>
             <td class="col-stat">{{ previewCell(l) }}</td>
             <td class="col-stat">{{ miniCell(l) }}</td>
@@ -377,6 +378,12 @@ const moreItems = computed<RowMenuItem[]>(() => [
 
 .lib-warn {
   color: var(--sd-warn);
+}
+
+.lbt-off-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--ui-text-muted);
 }
 
 /* 行内生成方式切换胶囊 */

@@ -5,15 +5,81 @@
         <div class="lib-container" role="dialog" aria-modal="true" aria-label="图库">
           <header class="lib-top">
             <h2 class="lib-top-title">图库</h2>
-            <button type="button" class="lib-close" aria-label="关闭图库" @click="close">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
-                stroke-linecap="round" aria-hidden="true">
-                <path d="M6 6l12 12M18 6L6 18" />
-              </svg>
-            </button>
+            <div class="lib-top-right">
+              <div ref="debugRef" class="lib-dbg">
+                <button type="button" class="lib-dbg-btn" :class="{ on: maintView === 'graph' || debugOpen }"
+                  :aria-expanded="debugOpen" aria-controls="lib-debug-panel" aria-label="调试"
+                  @click.stop="debugOpen = !debugOpen">
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"
+                    stroke-linecap="round" aria-hidden="true">
+                    <path d="M3 5.5h3M10 5.5h7M3 10h8M15 10h2M3 14.5h4.5M11.5 14.5h5.5" />
+                    <circle cx="8" cy="5.5" r="1.8" />
+                    <circle cx="13" cy="10" r="1.8" />
+                    <circle cx="9.5" cy="14.5" r="1.8" />
+                  </svg>
+                  <span>调试</span>
+                </button>
+                <div v-if="debugOpen" id="lib-debug-panel" class="lib-dbg-pop" role="region" aria-label="图库调试">
+                  <div class="lib-dbg-row">
+                    <span class="lib-dbg-label">关系图视图</span>
+                    <button type="button" class="lib-dbg-switch" :class="{ on: maintView === 'graph' }"
+                      role="switch" :aria-checked="maintView === 'graph'" aria-label="切换关系图视图"
+                      @click="onToggleGraphView">
+                      <span class="lib-dbg-knob"></span>
+                    </button>
+                  </div>
+                  <p class="lib-dbg-hint">切换「空间与维护」为节点关系图（选择会记住）</p>
+                </div>
+              </div>
+              <button type="button" class="lib-close" aria-label="关闭图库" @click="close">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
+                  stroke-linecap="round" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </div>
           </header>
 
-          <div class="lib-layout">
+          <!-- 关系图调试视图（全宽） -->
+          <div v-if="maintView === 'graph'" class="lib-graph-shell">
+            <p v-if="loading" class="lib-hint lib-graph-empty">加载中…</p>
+            <div v-else-if="error" class="lib-state">
+              <p class="lib-hint">{{ error }}</p>
+              <button type="button" class="act-btn" @click="load">重试</button>
+            </div>
+            <div v-else-if="!libs.length" class="lib-state">
+              <p v-if="removedMsg" class="lib-banner" role="status"><span>{{ removedMsg }}</span>
+                <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                </button></p>
+              <p class="lib-state-title">还没有图库</p>
+              <button type="button" class="act-btn" @click="openScan('')">添加图库</button>
+            </div>
+            <template v-else>
+              <p v-if="removedMsg" class="lib-banner lib-graph-banner" role="status"><span>{{ removedMsg }}</span>
+                <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                </button></p>
+              <LibraryGraphView
+                :libs="libs"
+                :active-key="selKey"
+                :batch-mode="graphBatchMode"
+                :summaries="maintSummaries"
+                :storage-by-key="storageByKey"
+                :active-tasks="activeTasks"
+                @select-lib="onGraphSelectLib"
+                @select-batch="onGraphSelectBatch"
+                @add-lib="openScan('')"
+                @remove-lib="askRemoveLib"
+                @disconnect-feature="askGraphDisconnect"
+                @reconnect-feature="askGraphReconnect"
+                @set-preview-mode="onGraphSetPreviewMode" />
+            </template>
+          </div>
+
+          <div v-else class="lib-layout">
             <aside class="lib-side">
               <div class="lib-side-head" :class="{ selecting }">
                 <template v-if="selecting">
@@ -278,11 +344,39 @@
             <p class="lc-sub">原图文件不受影响；打开查看器时仍会现场生成（可在设置中调整「查看时生成」的缓存上限）。</p>
           </LibraryConfirm>
 
+          <!-- 关系图：断开连线（停用项）确认 -->
+          <LibraryConfirm :show="confirmKind === 'graph-disconnect'"
+            :title="graphDiscCtx?.title ?? '断开连线'"
+            confirm-text="断开" danger :busy="graphOpBusy" :error="graphOpError"
+            @confirm="doGraphDisconnect" @cancel="confirmKind = null">
+            <template v-if="graphDiscCtx">
+              <p>{{ graphDiscCtx.body }}</p>
+              <p v-if="graphDiscCtx.warn" class="lc-sub lc-warn">{{ graphDiscCtx.warn }}</p>
+              <label class="lc-check lc-check-top">
+                <input v-model="graphDiscAlsoDelete" type="checkbox" />
+                <span>{{ graphDiscCtx.deleteLabel }}</span>
+              </label>
+              <p v-if="graphDiscCtx.note" class="lc-sub">{{ graphDiscCtx.note }}</p>
+            </template>
+          </LibraryConfirm>
+
+          <!-- 关系图：重新连接后询问是否马上补齐 -->
+          <LibraryConfirm :show="confirmKind === 'graph-reconnect'"
+            :title="graphRecCtx?.title ?? '已重新连接'"
+            :confirm-text="graphRecCtx?.confirmText ?? '马上补齐'"
+            :busy="graphOpBusy" :error="graphOpError"
+            @confirm="doGraphReconnectFill" @cancel="confirmKind = null">
+            <template v-if="graphRecCtx">
+              <p>{{ graphRecCtx.body }}</p>
+              <p v-if="graphRecCtx.note" class="lc-sub">{{ graphRecCtx.note }}</p>
+            </template>
+          </LibraryConfirm>
+
           <!-- 移除图库确认 -->
           <LibraryConfirm :show="confirmKind === 'remove'" title="移除图库" confirm-text="移除" danger :busy="removing"
             :error="removeError" @confirm="doRemove" @cancel="confirmKind = null">
-            <template v-if="cur">
-              <p>将移除「{{ nameOf(cur) }}」的 {{ cur.photoCount }} 张照片记录，以及它们的缩略图和预览图。</p>
+            <template v-if="removeTarget">
+              <p>将移除「{{ nameOf(removeTarget) }}」的 {{ removeTarget.photoCount }} 张照片记录，以及它们的缩略图和预览图。</p>
               <p class="lc-sub">原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
             </template>
           </LibraryConfirm>
@@ -302,7 +396,9 @@ import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
 import LibraryMaintPanel, { type MaintGroupSpec } from './LibraryMaintPanel.vue'
 import LibraryBatchTable from './LibraryBatchTable.vue'
+import LibraryGraphView from './LibraryGraphView.vue'
 import type { RowMenuItem } from './RowMenu.vue'
+import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
 import { useLibraryStorage, emptyParts, type StorageParts } from '../../composables/libraryStorage'
 import { adoptTask, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
@@ -312,6 +408,7 @@ import {
   formatSize,
   keyOf,
   nameOf,
+  type FeatureKey,
   type LibraryInfo,
   type LibraryMaintSummary,
   type PreviewMode,
@@ -346,6 +443,21 @@ const batchOpen = ref(false)
 
 const scanOpen = ref(false)
 const scanPath = ref('')
+
+// 调试切换（list / graph）
+const { maintView, toggleGraph } = useLibraryMaintView()
+const debugOpen = ref(false)
+const debugRef = ref<HTMLElement>()
+const graphBatchMode = ref(false)
+
+function onToggleGraphView() {
+  toggleGraph()
+  if (maintView.value === 'graph') {
+    batchOpen.value = false
+    graphBatchMode.value = false
+    void loadMaintSummary()
+  }
+}
 
 // 批量扫描的勾选模式（侧栏）
 const selecting = ref(false)
@@ -403,8 +515,34 @@ const geoDone = ref<TaskInfo | null>(null)
 const geoKey = ref<string | null>(null)
 
 // 确认框状态
-type ConfirmKind = 'geocode' | 'delete-cache' | 'rebuild-cache' | 'batch-op' | 'batch-del-preview' | 'remove' | null
+type ConfirmKind = 'geocode' | 'delete-cache' | 'rebuild-cache' | 'batch-op' | 'batch-del-preview' | 'graph-disconnect' | 'graph-reconnect' | 'remove' | null
 const confirmKind = ref<ConfirmKind>(null)
+
+// 关系图断开 / 重连确认上下文
+type GraphDiscCtx = {
+  kind: FeatureKey | 'preview'
+  targets: LibraryInfo[]
+  title: string
+  body: string
+  warn?: string
+  deleteLabel: string
+  note?: string
+}
+type GraphRecCtx = {
+  kind: FeatureKey | 'preview'
+  targets: LibraryInfo[]
+  title: string
+  body: string
+  note?: string
+  confirmText: string
+}
+const graphDiscCtx = ref<GraphDiscCtx | null>(null)
+const graphDiscAlsoDelete = ref(false)
+const graphRecCtx = ref<GraphRecCtx | null>(null)
+const graphOpBusy = ref(false)
+const graphOpError = ref('')
+const removeTargetLib = ref<LibraryInfo | null>(null)
+const removeTarget = computed(() => removeTargetLib.value ?? cur.value)
 
 // 单项删除确认
 type DelCacheCtx = { key: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'; title: string; body: string; note?: string; root: string | null }
@@ -470,6 +608,15 @@ const otherCacheBytes = computed(() => (storage.snapshot.value ? sumDiskBytes(st
 const allCacheBytes = computed(() =>
   storage.snapshot.value ? sumDiskBytes(storage.snapshot.value.total) + totalThumbhashBytes.value : 0,
 )
+
+const storageByKey = computed<Record<string, StorageParts>>(() => {
+  const out: Record<string, StorageParts> = {}
+  const snap = storage.snapshot.value
+  for (const l of libs.value) {
+    out[keyOf(l)] = snap?.libraries.find((x) => x.root === l.root) ?? emptyParts()
+  }
+  return out
+})
 
 const cacheBytesByKey = computed<Record<string, number>>(() => {
   const out: Record<string, number> = {}
@@ -716,7 +863,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const pTask = pvMaint.task.value
   const pErr = pvMaint.error.value || (pvMaint.failed.value ? `上次失败：${pvMaint.failed.value.error ?? '未知错误'}` : '')
   const pBytes = p.screenPreviews.bytes || ps?.bytes || 0
-  const modeLabel = l.previewMode === 'on-demand' ? '查看时生成' : '预先生成'
+  const modeLabel = l.previewMode === 'on-demand' ? '查看时生成' : l.previewMode === 'off' ? '不生成' : '预先生成'
   const pvMenu: RowMenuItem[] = [
     {
       label: '生成方式：预先生成',
@@ -729,6 +876,12 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       checked: l.previewMode === 'on-demand',
       disabled: batchBusy.value,
       action: () => void setPreviewModes([l.root], 'on-demand'),
+    },
+    {
+      label: '生成方式：不生成',
+      checked: l.previewMode === 'off',
+      disabled: batchBusy.value,
+      action: () => void setPreviewModes([l.root], 'off'),
     },
     { divider: true },
     {
@@ -1276,8 +1429,275 @@ async function doBatchDeletePreviews() {
 
 // 移除图库
 function askRemove() {
+  removeTargetLib.value = cur.value
   removeError.value = ''
   confirmKind.value = 'remove'
+}
+function askRemoveLib(lib: LibraryInfo) {
+  removeTargetLib.value = lib
+  removeError.value = ''
+  confirmKind.value = 'remove'
+}
+
+// ===== 关系图操作 =====
+function onGraphSelectLib(lib: LibraryInfo) {
+  graphBatchMode.value = false
+  selKey.value = keyOf(lib)
+}
+function onGraphSelectBatch() {
+  graphBatchMode.value = true
+  void loadMaintSummary()
+}
+
+function bytesOfKindForTargets(kind: FeatureKey | 'preview', targets: LibraryInfo[]): number {
+  let total = 0
+  for (const l of targets) {
+    const k = keyOf(l)
+    const st = storageByKey.value[k]
+    const s = maintSummaries.value[k]
+    if (kind === 'mini-thumb') total += st?.miniThumbs.bytes ?? 0
+    else if (kind === 'thumbhash') total += s?.thumbhashBytes ?? 0
+    else if (kind === 'heic') total += st?.previews.bytes ?? 0
+    else if (kind === 'preview') total += st?.screenPreviews.bytes || s?.previewBytes || 0
+  }
+  return total
+}
+
+function scopeLabel(targets: LibraryInfo[]) {
+  return targets.length === 1 ? `「${nameOf(targets[0])}」` : `所选 ${targets.length} 个图库`
+}
+
+function askGraphDisconnect(feature: FeatureKey, targets: LibraryInfo[]) {
+  graphOpError.value = ''
+  graphDiscAlsoDelete.value = false
+  const label = scopeLabel(targets)
+  if (feature === 'geocode') {
+    graphDiscCtx.value = {
+      kind: 'geocode',
+      targets,
+      title: '断开自动查地名',
+      body: `断开后，${label}在扫描结束后不再自动向地图服务查询地名。`,
+      deleteLabel: '同时清掉自动查到的地名（保留手动改过的地名）',
+      note: '与其他图库共用的地点组不会清空；之后重新连接可恢复自动查询。',
+    }
+  } else {
+    const bytes = bytesOfKindForTargets(feature, targets)
+    const sizeText = bytes > 0 ? `，约可腾出 ${formatBytes(bytes)}` : ''
+    const names: Record<Exclude<FeatureKey, 'geocode'>, string> = {
+      'mini-thumb': '迷你缩略图',
+      thumbhash: '占位图',
+      heic: 'HEIC 转换',
+    }
+    const notes: Record<Exclude<FeatureKey, 'geocode'>, string> = {
+      'mini-thumb': '相册内页全貌视图会回退到常规缩略图。',
+      thumbhash: '相册内页和查看器背景会回退到平均色。',
+      heic: '若删除转换文件，查看器在重新转换前无法显示 HEIC 照片。',
+    }
+    graphDiscCtx.value = {
+      kind: feature,
+      targets,
+      title: `断开${names[feature]}`,
+      body: `停用后，${label}在扫描时不再生成${names[feature]}。`,
+      deleteLabel: `同时删除已生成的${names[feature]}${sizeText}`,
+      note: notes[feature],
+    }
+  }
+  confirmKind.value = 'graph-disconnect'
+}
+
+function onGraphSetPreviewMode(mode: PreviewMode, targets: LibraryInfo[]) {
+  if (!targets.length) return
+  if (mode === 'off') {
+    graphOpError.value = ''
+    graphDiscAlsoDelete.value = false
+    const bytes = bytesOfKindForTargets('preview', targets)
+    const sizeText = bytes > 0 ? `，约可腾出 ${formatBytes(bytes)}` : ''
+    graphDiscCtx.value = {
+      kind: 'preview',
+      targets,
+      title: '断开高像素图片预览',
+      body: `断开后，${scopeLabel(targets)}不再生成高像素图片预览。`,
+      warn: '查看器会退回直接加载原图，放大瓦片也随之失效。',
+      deleteLabel: `同时删除已生成的预览文件${sizeText}`,
+      note: '原图文件不受影响；重新连接后可恢复预先生成或查看时生成。',
+    }
+    confirmKind.value = 'graph-disconnect'
+    return
+  }
+
+  const wasAllOff = targets.every((l) => l.previewMode === 'off')
+  void (async () => {
+    await setPreviewModes(targets.map((l) => l.root), mode)
+    if (wasAllOff) {
+      graphOpError.value = ''
+      graphRecCtx.value = {
+        kind: 'preview',
+        targets,
+        title: `已切回「${mode === 'eager' ? '预先生成' : '查看时生成'}」`,
+        body: `已为${scopeLabel(targets)}重新启用高像素图片预览，是否马上补齐缺少的预览？`,
+        note: mode === 'on-demand' ? '不补齐的话，打开照片时也会自动现场生成并存下。' : '将在后台读取原图生成，可随时取消。',
+        confirmText: '马上补齐',
+      }
+      confirmKind.value = 'graph-reconnect'
+    }
+  })()
+}
+
+async function doGraphDisconnect() {
+  const ctx = graphDiscCtx.value
+  if (!ctx) return
+  graphOpBusy.value = true
+  graphOpError.value = ''
+  try {
+    const roots = ctx.targets.map((l) => l.root)
+    const keySet = new Set(roots.map((r) => r ?? ''))
+    if (ctx.kind === 'preview') {
+      await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode: 'off' })
+      libs.value = libs.value.map((l) => (keySet.has(keyOf(l)) ? { ...l, previewMode: 'off' } : l))
+      if (graphDiscAlsoDelete.value) {
+        let freed = 0
+        let files = 0
+        for (const r of roots) {
+          const d = await authJson('/api/previews', 'DELETE', { root: r })
+          freed += Number(d?.freedBytes ?? 0)
+          files += Number(d?.deletedFiles ?? 0)
+        }
+        showRemoved(`已停用高像素预览，并删除 ${files} 张预览（腾出 ${formatBytes(freed)}）`)
+      } else {
+        showRemoved(`已停用${scopeLabel(ctx.targets)}的高像素预览`)
+      }
+    } else if (ctx.kind === 'geocode') {
+      await authJson('/api/libraries/feature-state', 'PUT', { roots, feature: 'geocode', disabled: true })
+      libs.value = libs.value.map((l) =>
+        keySet.has(keyOf(l)) ? { ...l, disabledFeatures: { ...l.disabledFeatures, geocode: true } } : l,
+      )
+      if (graphDiscAlsoDelete.value) {
+        const d = await authJson('/api/libraries/geocode/clear-auto', 'POST', { roots })
+        const cleared = Number(d?.clearedGroups ?? 0)
+        const kept = Number(d?.keptSharedGroups ?? 0)
+        showRemoved(
+          kept > 0
+            ? `已停用自动查地名，并清掉 ${cleared} 个独有地点的自动地名（${kept} 个共用地点保留）`
+            : `已停用自动查地名，并清掉 ${cleared} 个地点的自动地名（手动地名保留）`,
+        )
+      } else {
+        showRemoved(`已停用${scopeLabel(ctx.targets)}的自动查地名`)
+      }
+    } else {
+      await authJson('/api/libraries/feature-state', 'PUT', { roots, feature: ctx.kind, disabled: true })
+      libs.value = libs.value.map((l) =>
+        keySet.has(keyOf(l)) ? { ...l, disabledFeatures: { ...l.disabledFeatures, [ctx.kind]: true } } : l,
+      )
+      if (graphDiscAlsoDelete.value) {
+        const delUrl =
+          ctx.kind === 'mini-thumb' ? '/api/mini-thumbs'
+          : ctx.kind === 'thumbhash' ? '/api/thumbhash'
+          : '/api/heic'
+        let freed = 0
+        for (const r of roots) {
+          const d = await authJson(delUrl, 'DELETE', { root: r })
+          freed += Number(d?.freedBytes ?? 0)
+        }
+        showRemoved(`已停用，并腾出 ${formatBytes(freed)}`)
+      } else {
+        showRemoved(`已停用${scopeLabel(ctx.targets)}的该项`)
+      }
+    }
+    confirmKind.value = null
+    void storage.load()
+    void reloadList()
+    if (cur.value) {
+      void miniMaint.load(cur.value.root)
+      void hashMaint.load(cur.value.root)
+      void heicMaint.load(cur.value.root)
+      void pvMaint.load(cur.value.root)
+    }
+  } catch (e: any) {
+    graphOpError.value = e?.message || '操作失败'
+  } finally {
+    graphOpBusy.value = false
+  }
+}
+
+async function askGraphReconnect(feature: FeatureKey, targets: LibraryInfo[]) {
+  graphOpBusy.value = true
+  graphOpError.value = ''
+  try {
+    const roots = targets.map((l) => l.root)
+    const keySet = new Set(roots.map((r) => r ?? ''))
+    await authJson('/api/libraries/feature-state', 'PUT', { roots, feature, disabled: false })
+    libs.value = libs.value.map((l) =>
+      keySet.has(keyOf(l)) ? { ...l, disabledFeatures: { ...l.disabledFeatures, [feature]: false } } : l,
+    )
+    const names: Record<FeatureKey, string> = {
+      'mini-thumb': '迷你缩略图',
+      thumbhash: '占位图',
+      heic: 'HEIC 转换',
+      geocode: '自动查地名',
+    }
+    graphRecCtx.value = {
+      kind: feature,
+      targets,
+      title: `已重新连接「${names[feature]}」`,
+      body: feature === 'geocode'
+        ? `已恢复${scopeLabel(targets)}扫描后自动查地名，是否马上补全当前缺失的地名？`
+        : `已重新启用${scopeLabel(targets)}的${names[feature]}，是否马上补齐缺的？`,
+      note: feature === 'geocode' ? '将先估算地图服务 API 用量并请你确认。' : '将在后台排队运行，可随时取消；点「取消」仅保持启用。',
+      confirmText: '马上补齐',
+    }
+    confirmKind.value = 'graph-reconnect'
+  } catch (e: any) {
+    showRemoved(`重新连接失败：${e?.message || e}`)
+  } finally {
+    graphOpBusy.value = false
+  }
+}
+
+async function doGraphReconnectFill() {
+  const ctx = graphRecCtx.value
+  if (!ctx) return
+  if (ctx.kind === 'geocode') {
+    confirmKind.value = null
+    if (ctx.targets.length === 1) {
+      selKey.value = keyOf(ctx.targets[0])
+      await askGeocode('fill')
+    } else {
+      // 批量模式：登记每个有缺失地点的图库
+      for (const l of ctx.targets) {
+        if (l.pendingGroups <= 0) continue
+        try {
+          const d = (await postJson('/api/libraries/geocode', { root: l.root, mode: 'fill' })) as { task?: TaskInfo }
+          if (d.task) adoptTask(d.task)
+        } catch { /* 单个跳过 */ }
+      }
+      showRemoved(`已将 ${ctx.targets.length} 个图库的补全地名任务加入队列`)
+    }
+    return
+  }
+
+  graphOpBusy.value = true
+  graphOpError.value = ''
+  try {
+    const url =
+      ctx.kind === 'preview' ? '/api/previews/backfill'
+      : ctx.kind === 'mini-thumb' ? '/api/mini-thumbs/backfill'
+      : ctx.kind === 'thumbhash' ? '/api/thumbhash/backfill'
+      : '/api/heic/backfill'
+    for (const l of ctx.targets) {
+      try {
+        const d = await authJson(url, 'POST', { root: l.root, mode: 'fill' })
+        if (d?.task) adoptTask(d.task as TaskInfo)
+      } catch (e: any) {
+        if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
+      }
+    }
+    confirmKind.value = null
+    showRemoved(`已将${scopeLabel(ctx.targets)}的补齐任务加入队列`)
+  } catch (e: any) {
+    graphOpError.value = e?.message || '启动补齐失败'
+  } finally {
+    graphOpBusy.value = false
+  }
 }
 let removedTimer: ReturnType<typeof setTimeout> | null = null
 function showRemoved(msg: string) {
@@ -1292,13 +1712,14 @@ function dismissRemoved() {
 }
 
 async function doRemove() {
-  const l = cur.value
+  const l = removeTarget.value
   if (!l) return
   removing.value = true
   removeError.value = ''
   try {
     const d = (await postJson('/api/libraries', { root: l.root }, 'DELETE')) as { removedPhotos: number }
     confirmKind.value = null
+    removeTargetLib.value = null
     dirty.value = true
     geoDone.value = null
     geoError.value = ''
@@ -1377,9 +1798,19 @@ function close() {
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !props.show || scanOpen.value || confirmKind.value) return
+  if (debugOpen.value) {
+    debugOpen.value = false
+    return
+  }
   if (selecting.value) exitSelect()
   else if (batchOpen.value) batchOpen.value = false
   else close()
+}
+
+function onDocPointerDebug(e: PointerEvent) {
+  if (!debugOpen.value) return
+  if (debugRef.value?.contains(e.target as Node)) return
+  debugOpen.value = false
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -1433,9 +1864,13 @@ watch(
   { immediate: true },
 )
 
-onMounted(() => document.addEventListener('keydown', onKeydown))
+onMounted(() => {
+  document.addEventListener('keydown', onKeydown)
+  document.addEventListener('pointerdown', onDocPointerDebug)
+})
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('pointerdown', onDocPointerDebug)
   offFinished()
   if (reloadTimer) clearTimeout(reloadTimer)
   if (openErrTimer) clearTimeout(openErrTimer)
@@ -1523,6 +1958,146 @@ onBeforeUnmount(() => {
   font-size: var(--sd-fs-section);
   font-weight: 400;
   color: var(--sd-chrome-strong);
+}
+
+.lib-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 调试胶囊与开关浮层（沿用 GlobeIntroDebug 风格） */
+.lib-dbg {
+  position: relative;
+}
+
+.lib-dbg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--sd-chrome-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sd-chrome-text);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-cap);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.lib-dbg-btn:hover,
+.lib-dbg-btn.on {
+  background: var(--sd-chrome-hover);
+  color: var(--sd-chrome-strong);
+  border-color: color-mix(in srgb, var(--sd-chrome-text) 55%, transparent);
+}
+
+.lib-dbg-btn:focus-visible {
+  outline: 2px solid var(--sd-chrome-text);
+  outline-offset: 1px;
+}
+
+.lib-dbg-pop {
+  position: absolute;
+  right: 0;
+  top: 38px;
+  z-index: 40;
+  width: 220px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--sd-chrome-line);
+  background: var(--sd-content);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+html.dark .lib-dbg-pop {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+}
+
+.lib-dbg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lib-dbg-label {
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  color: var(--sd-chrome-strong);
+}
+
+.lib-dbg-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sd-chrome-text) 35%, transparent);
+  cursor: pointer;
+  transition: background-color 0.18s ease;
+}
+
+.lib-dbg-switch.on {
+  background: var(--sd-ok);
+}
+
+.lib-dbg-knob {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.18s ease;
+}
+
+.lib-dbg-switch.on .lib-dbg-knob {
+  transform: translateX(16px);
+}
+
+.lib-dbg-switch:focus-visible {
+  outline: 2px solid var(--sd-chrome-text);
+  outline-offset: 2px;
+}
+
+.lib-dbg-hint {
+  margin: 8px 0 0;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.4;
+  color: var(--sd-chrome-text);
+}
+
+/* 关系图全宽容器 */
+.lib-graph-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--sd-content);
+  --ui-bg: #faf8f3;
+  --ui-bg-accented: #ebe7dd;
+  --ui-border: #e6e1d6;
+  --ui-border-accented: #d6d0c3;
+}
+
+html.dark .lib-graph-shell {
+  --ui-bg: #1f1f22;
+  --ui-bg-accented: #2c2c30;
+  --ui-border: #333337;
+  --ui-border-accented: #3d3d42;
+}
+
+.lib-graph-empty {
+  padding: 24px 28px;
+}
+
+.lib-graph-banner {
+  margin: 12px 24px 0;
 }
 
 .lib-close {
@@ -2132,6 +2707,10 @@ onBeforeUnmount(() => {
   font-size: var(--sd-fs-body);
   color: var(--ui-text-highlighted);
   cursor: pointer;
+}
+
+.lib-container :deep(.lc-check-top) {
+  margin-top: 6px;
 }
 
 .lib-container :deep(.lc-check .lc-muted) {
