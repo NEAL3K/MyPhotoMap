@@ -183,7 +183,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
     }
     const aspectRatio = width && height ? width / height : undefined
-    const { thumbnailBuffer, thumbnailHash, thumbnailVersion } = await generateThumbnail(thumbSource)
+    const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash } = await generateThumbnail(thumbSource)
     timers.thumbEnd = performance.now();
 
     // 屏幕尺寸预览：像素很多的照片和缩略图一起生成。失败不影响入库，之后补生成或查看时现场生成会再试
@@ -224,6 +224,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       // ?v= 为缩略图内容版本，重新生成后 URL 变化，浏览器长期缓存随之失效
       thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
+      thumbhash,
       previewKey: previewKey ?? null,
       previewUrl,
       previewSize: previewBuffer?.length ?? null,
@@ -393,7 +394,7 @@ export async function scanOnce(
               width=@width, height=@height, aspectRatio=@aspectRatio,
               dateTaken=@dateTaken, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
               fileSize=@fileSize, lastModified=@lastModified,
-              originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash,
+              originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash, thumbhash=@thumbhash,
               tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
               isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
               mimeType=@mimeType, scanRoot=@scanRoot,

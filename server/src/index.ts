@@ -17,6 +17,7 @@ import { albumBackdropRouter } from './routes/albumBackdrop'
 import { presetsRouter } from './routes/presets'
 import { suggestionsRouter } from './routes/suggestions'
 import { previewsRouter } from './routes/previews'
+import { thumbhashRouter } from './routes/thumbhash'
 import { tasksRouter } from './routes/tasks'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
@@ -48,6 +49,7 @@ app.use('/api/album-backdrop-tuning', albumBackdropRouter)
 app.use('/api/presets', presetsRouter)
 app.use('/api/suggestions', suggestionsRouter)
 app.use('/api/previews', previewsRouter)
+app.use('/api/thumbhash', thumbhashRouter)
 app.use('/api/tasks', tasksRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回

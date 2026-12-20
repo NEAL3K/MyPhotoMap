@@ -298,6 +298,36 @@
                       </div>
                       <LibraryTaskBar v-if="pv.task.value" :task="pv.task.value" />
                     </div>
+                    <div class="lib-op">
+                      <div class="lib-row">
+                        <div class="lib-row-text">
+                          <span class="lib-row-title">缩略图占位图<HelpTip
+                              :text="['从已有的缩略图生成极小的模糊占位图（thumbhash），用于相册内页加载过渡和查看器背景。', '新扫描的照片会自动生成；旧照片补算不读取原图，随时可以停止，下次接着做']" /></span>
+                          <span v-if="thError" class="lib-row-desc lib-err-text">{{ thError }}</span>
+                          <span v-else-if="th.task.value" class="lib-row-desc">{{ thumbhashDesc }}</span>
+                          <span v-else-if="!th.status.value" class="lib-row-desc">&nbsp;</span>
+                          <span v-else-if="th.status.value.total === 0" class="lib-row-desc">没有照片</span>
+                          <span v-else-if="th.status.value.pending === 0 && th.status.value.missing === 0" class="lib-row-desc lib-state-line">
+                            <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                              stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                              aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                            {{ th.status.value.done }} 张照片都已有占位图
+                          </span>
+                          <span v-else-if="th.status.value.pending === 0" class="lib-row-desc">
+                            已有 {{ th.status.value.done }} 张，{{ th.status.value.missing }} 张缺少缩略图文件
+                          </span>
+                          <span v-else class="lib-row-desc lib-state-line">
+                            <span class="lib-dot" aria-hidden="true"></span>
+                            {{ thumbhashDesc }}
+                          </span>
+                        </div>
+                        <div v-if="!th.task.value && th.status.value && th.status.value.pending > 0" class="lib-row-btns">
+                          <button type="button" class="act-btn" :disabled="thDisabled"
+                            @click="th.start()">{{ th.status.value.done > 0 ? '继续补算' : '补算占位图' }}</button>
+                        </div>
+                      </div>
+                      <LibraryTaskBar v-if="th.task.value" :task="th.task.value" />
+                    </div>
                   </div>
 
                   <div class="lib-group lib-group-last">
@@ -366,6 +396,7 @@ import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import { usePreviewBackfill } from '../../composables/previews'
+import { useThumbhashBackfill } from '../../composables/thumbhash'
 import { useLibraryStorage, emptyParts, type StorageBucket, type StorageParts } from '../../composables/libraryStorage'
 import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
 import '../settings/settings.css'
@@ -444,6 +475,17 @@ const removedMsg = ref('')
 // 高像素图片预览补生成：按当前选中的图库读取状态和开始；进度条是统一的任务进度条
 const pvRoot = computed<string | null | undefined>(() => (props.show && cur.value ? cur.value.root : undefined))
 const pv = usePreviewBackfill(pvRoot)
+const th = useThumbhashBackfill(pvRoot)
+const thError = computed(() => th.error.value || (th.failed.value ? `上次补算失败：${th.failed.value.error ?? '未知错误'}` : ''))
+const thDisabled = computed(() => th.busy.value || selecting.value)
+const thumbhashDesc = computed(() => {
+  const t = th.task.value
+  if (t) return t.status === 'queued' ? '排队等待补算' : t.total > 0 ? `本次补算 ${t.total} 张` : '正在统计待补算照片'
+  const s = th.status.value
+  if (!s) return ''
+  const extra = s.missing > 0 ? `（另有 ${s.missing} 张缺少缩略图文件）` : ''
+  return `${s.pending} 张照片还没有占位图${extra}`
+})
 const pvError = computed(() => pv.error.value || (pv.failed.value ? `上次生成失败：${pv.failed.value.error ?? '未知错误'}` : ''))
 const pvDisabled = (l: LibraryInfo) => pv.busy.value || selecting.value || (l.root !== null && !l.online)
 const pvTitle = (l: LibraryInfo) => (l.root !== null && !l.online ? '文件夹当前无法访问' : '')

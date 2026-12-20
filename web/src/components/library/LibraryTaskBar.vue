@@ -30,9 +30,16 @@ const pct = computed(() => percentOf(props.task))
 const label = computed(() => {
   const t = props.task
   if (t.cancelling) return '正在停止…'
-  if (t.status === 'queued') return t.kind === 'scan' ? '扫描排队中' : t.kind === 'geocode' ? '地名查询排队中' : '预览生成排队中'
+  if (t.status === 'queued') {
+    if (t.kind === 'scan') return '扫描排队中'
+    if (t.kind === 'geocode') return '地名查询排队中'
+    if (t.kind === 'thumbhash') return '占位图补算排队中'
+    return '预览生成排队中'
+  }
   if (t.kind === 'scan') return t.total > 0 ? '正在扫描' : '正在统计文件'
-  return t.kind === 'geocode' ? '正在查询地名' : '正在生成预览'
+  if (t.kind === 'geocode') return '正在查询地名'
+  if (t.kind === 'thumbhash') return '正在补算占位图'
+  return '正在生成预览'
 })
 const countText = computed(() => {
   const t = props.task

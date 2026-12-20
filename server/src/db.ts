@@ -131,6 +131,11 @@ export const SCAN_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   scanRoot: 'TEXT',
 }
 
+// 缩略图占位（thumbhash，base64 字符串），保留 thumbnailHash 平均色字段不动
+export const THUMBHASH_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  thumbhash: 'TEXT',
+}
+
 // 屏幕尺寸预览（services/screenPreview.ts）：文件名、带内容版本的 URL、文件大小。没有预览（不需要或还没生成）为 NULL
 export const PREVIEW_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   previewKey: 'TEXT',
@@ -304,7 +309,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
@@ -336,6 +341,7 @@ export type PhotoRow = {
   originalUrl?: string
   thumbnailUrl?: string
   thumbnailHash?: string
+  thumbhash?: string | null
   tags?: string // JSON string
   exif?: string // JSON string
   latitude?: number
