@@ -313,7 +313,7 @@ async function saveParams() {
     saved[mode] = all[mode] ? parseTuning(all[mode], mode) : sent
     clearLocalTuning()
   } catch (e) {
-    saveError.value = `保存失败：${e instanceof Error ? e.message : '未知错误'}。改动还在，可以再点一次保存`
+    saveError.value = `保存失败：${e instanceof Error ? e.message : '未知错误'}。改动未丢失，可重新保存。`
   } finally {
     saving.value = false
   }

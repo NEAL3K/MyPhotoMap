@@ -52,7 +52,7 @@
           <!-- 空状态 -->
           <div v-if="!loading && !error && photos.length === 0" class="empty">
             <div class="empty-title">这里还没有照片</div>
-            <div class="empty-hint">打开左下角设置里的「扫描」导入你的相册吧</div>
+            <div class="empty-hint">在左下角设置中打开「扫描」导入照片</div>
           </div>
         </div>
 

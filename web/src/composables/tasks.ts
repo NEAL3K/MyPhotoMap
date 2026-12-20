@@ -138,7 +138,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     return { text, warn: n('failed') > 0 || !!r.quotaExceeded }
   }
   if (t.kind === 'mini-thumb') {
-    if (t.status === 'cancelled') return { text: `迷你缩略图生成已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
+    if (t.status === 'cancelled') return { text: `迷你缩略图生成已停止：已生成 ${n('generated')} 张，可从中断处继续`, warn: false }
     if (t.status !== 'done') return null
     let text = `迷你缩略图生成完成：已生成 ${n('generated')} 张`
     if (n('failed') > 0) text += `，${n('failed')} 张失败`
@@ -147,14 +147,14 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     return { text, warn: n('failed') > 0 }
   }
   if (t.kind === 'thumbhash') {
-    if (t.status === 'cancelled') return { text: `占位图补算已停止：已补算 ${n('generated')} 张，之后可以继续`, warn: false }
+    if (t.status === 'cancelled') return { text: `占位图补算已停止：已补算 ${n('generated')} 张，可从中断处继续`, warn: false }
     if (t.status !== 'done') return null
     let text = `占位图补算完成：已补算 ${n('generated')} 张`
     if (n('failed') > 0) text += `，${n('failed')} 张失败`
     if (n('missing') > 0) text += `，${n('missing')} 张缺少缩略图文件`
     return { text, warn: n('failed') > 0 }
   }
-  if (t.status === 'cancelled') return { text: `预览生成已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
+  if (t.status === 'cancelled') return { text: `预览生成已停止：已生成 ${n('generated')} 张，可从中断处继续`, warn: false }
   if (t.status !== 'done') return null
   let text = `预览生成完成：新生成 ${n('generated')} 张`
   if (n('failed') > 0) text += `，${n('failed')} 张失败`
@@ -377,21 +377,21 @@ export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm:
   const queued = t.status === 'queued'
   if (t.kind === 'scan')
     return queued
-      ? { title: '取消排队的扫描？', body: '还没有开始扫描，不会有任何改动。', confirm: '移出队列' }
-      : { title: '停止扫描？', body: '已经扫进来的照片会保留。', confirm: '停止扫描' }
+      ? { title: '取消排队的扫描？', body: '尚未开始扫描，不会产生任何改动。', confirm: '移出队列' }
+      : { title: '停止扫描？', body: '已扫入的照片会保留。', confirm: '停止扫描' }
   if (t.kind === 'geocode')
     return queued
-      ? { title: '取消排队的地名查询？', body: '还没有开始查询，不会消耗额度。', confirm: '移出队列' }
-      : { title: '停止查询地名？', body: '已经查到的地名会保留。', confirm: '停止查询' }
+      ? { title: '取消排队的地名查询？', body: '尚未开始查询，不会消耗额度。', confirm: '移出队列' }
+      : { title: '停止查询地名？', body: '已查到的地名会保留。', confirm: '停止查询' }
   if (t.kind === 'mini-thumb')
     return queued
-      ? { title: '取消排队的迷你缩略图生成？', body: '还没有开始生成，之后可以再来。', confirm: '移出队列' }
-      : { title: '停止生成迷你缩略图？', body: '已经生成的迷你缩略图会保留，之后可以继续。', confirm: '停止生成' }
+      ? { title: '取消排队的迷你缩略图生成？', body: '尚未开始生成，移出后可随时重新发起。', confirm: '移出队列' }
+      : { title: '停止生成迷你缩略图？', body: '已生成的迷你缩略图会保留，可从中断处继续。', confirm: '停止生成' }
   if (t.kind === 'thumbhash')
     return queued
-      ? { title: '取消排队的占位图补算？', body: '还没有开始补算，之后可以再来。', confirm: '移出队列' }
-      : { title: '停止补算占位图？', body: '已经算出的占位图会保留，之后可以继续。', confirm: '停止补算' }
+      ? { title: '取消排队的占位图补算？', body: '尚未开始补算，移出后可随时重新发起。', confirm: '移出队列' }
+      : { title: '停止补算占位图？', body: '已算出的占位图会保留，可从中断处继续。', confirm: '停止补算' }
   return queued
-    ? { title: '取消排队的预览生成？', body: '还没有开始生成，之后可以再来。', confirm: '移出队列' }
-    : { title: '停止生成预览？', body: '已经生成的预览会保留，之后可以继续。', confirm: '停止生成' }
+    ? { title: '取消排队的预览生成？', body: '尚未开始生成，移出后可随时重新发起。', confirm: '移出队列' }
+    : { title: '停止生成预览？', body: '已生成的预览会保留，可从中断处继续。', confirm: '停止生成' }
 }
