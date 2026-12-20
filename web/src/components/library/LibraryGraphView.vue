@@ -7,14 +7,12 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
-        <div>
-          <h3 class="lgv-all-title">全部图库 · {{ libs.length }} 个</h3>
-          <p class="lgv-all-sub">
-            已选 {{ selectedLibs.length }} 个 · {{ agg.photos.toLocaleString() }} 张 · 原图 {{ formatSize(agg.origBytes) }}
-            <template v-if="cacheReady"> · 缓存 {{ formatBytes(totalCacheBytes) }}</template>
-          </p>
-        </div>
+        <h3 class="lgv-all-title">全部图库 · {{ libs.length }} 个</h3>
       </div>
+      <p class="lgv-all-sub">
+        已选 {{ selectedLibs.length }} 个 · {{ agg.photos.toLocaleString() }} 张 · 原图 {{ formatSize(agg.origBytes) }}
+        <template v-if="cacheReady"> · 缓存 {{ formatBytes(totalCacheBytes) }}</template>
+      </p>
       <div class="lgv-scope-bar">
         <button ref="scopeBtnRef" type="button" class="lgv-scope-btn" :class="{ open: scopeOpen }"
           aria-haspopup="dialog" :aria-expanded="scopeOpen" :aria-label="scopeLabelText"
@@ -100,187 +98,36 @@
           </clipPath>
         </defs>
 
-        <!-- ===== 连线层（整条线不响应点击，只有中点圆点能点） ===== -->
-
-        <!-- 原图 → 缩略图（锁定） -->
-        <path class="lgv-edge" :class="{ run: agg.thumb.running }"
-          :d="curve(ORIG_R, ORIG_CY, C2_X, posThumb.cy)" />
-
-        <!-- 原图 → HEIC 转换 -->
-        <path v-if="agg.heic.state !== 'off'" class="lgv-edge" :class="{ run: agg.heic.running }"
-          :d="curve(ORIG_R, ORIG_CY, C2_X, posHeic.cy)" />
-        <g v-else>
-          <path class="lgv-edge off-seg" :d="curveStartHalf(ORIG_R, ORIG_CY, C2_X, posHeic.cy)" />
-          <path class="lgv-edge off-seg" :d="curveEndHalf(ORIG_R, ORIG_CY, C2_X, posHeic.cy)" />
-        </g>
-
-        <!-- 原图 → 高像素预览 -->
-        <path v-if="agg.preview.mode !== 'off'" class="lgv-edge"
-          :class="{
-            dashed: agg.preview.mode === 'on-demand' || agg.preview.mode === 'mixed',
-            run: agg.preview.running,
-          }"
-          :d="curve(ORIG_R, ORIG_CY, C2_X, posPreview.cy)" />
-        <g v-else>
-          <path class="lgv-edge off-seg" :d="curveStartHalf(ORIG_R, ORIG_CY, C2_X, posPreview.cy)" />
-          <path class="lgv-edge off-seg" :d="curveEndHalf(ORIG_R, ORIG_CY, C2_X, posPreview.cy)" />
-        </g>
-
-        <!-- 原图 → 位置 GPS（无开关） -->
-        <path class="lgv-edge" :d="curve(ORIG_R, ORIG_CY, C2_X, posGps.cy)" />
-
-        <!-- 缩略图 → 迷你缩略图 -->
-        <path v-if="agg.mini.state !== 'off'" class="lgv-edge" :class="{ run: agg.mini.running }"
-          :d="curve(C2_R, posThumb.cy, C3_X, posMini.cy)" />
-        <g v-else>
-          <path class="lgv-edge off-seg" :d="curveStartHalf(C2_R, posThumb.cy, C3_X, posMini.cy)" />
-          <path class="lgv-edge off-seg" :d="curveEndHalf(C2_R, posThumb.cy, C3_X, posMini.cy)" />
-        </g>
-
-        <!-- 缩略图 → 占位图 -->
-        <path v-if="agg.hash.state !== 'off'" class="lgv-edge" :class="{ run: agg.hash.running }"
-          :d="curve(C2_R, posThumb.cy, C3_X, posHash.cy)" />
-        <g v-else>
-          <path class="lgv-edge off-seg" :d="curveStartHalf(C2_R, posThumb.cy, C3_X, posHash.cy)" />
-          <path class="lgv-edge off-seg" :d="curveEndHalf(C2_R, posThumb.cy, C3_X, posHash.cy)" />
-        </g>
-
-        <!-- 位置 GPS → 地名 -->
-        <path v-if="agg.geo.state !== 'off'" class="lgv-edge" :class="{ run: agg.geo.running }"
-          :d="curve(C2_R, posGps.cy, C3_X, posGeo.cy)" />
-        <g v-else>
-          <path class="lgv-edge off-seg" :d="curveStartHalf(C2_R, posGps.cy, C3_X, posGeo.cy)" />
-          <path class="lgv-edge off-seg" :d="curveEndHalf(C2_R, posGps.cy, C3_X, posGeo.cy)" />
-        </g>
-
-        <!-- ===== 节点层（管文件，点击弹出维护卡片） ===== -->
-
-        <!-- 原图 -->
-        <g class="lgv-node" :class="nodeClass('orig')" role="button" tabindex="0"
-          :aria-pressed="selectedNode === 'orig'" aria-label="原图：点击查看详情与扫描"
-          @mouseenter="hoverNodeKey = 'orig'" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode('orig')" @keydown.enter.prevent="toggleNode('orig')" @keydown.space.prevent="toggleNode('orig')">
-          <rect :x="ORIG_X" :y="ORIG_Y" :width="ORIG_W" :height="ORIG_H" rx="10" />
-          <rect class="lgv-accent sc-orig" :x="ORIG_X" :y="ORIG_Y + 12" width="3.5" :height="ORIG_H - 24" rx="2" />
-          <text class="lgv-title" :x="ORIG_X + 14" :y="ORIG_Y + 25">原图</text>
-          <text class="lgv-sub" :x="ORIG_X + 14" :y="ORIG_Y + 43">{{ formatSize(agg.origBytes) }} · {{ agg.photos.toLocaleString() }} 张</text>
-          <g v-if="agg.scan.running" :transform="`translate(${ORIG_R - 20}, ${ORIG_CY})`">
-            <circle class="lgv-ring-bg" r="8.5" />
-            <circle class="lgv-ring-fg run" r="8.5" :stroke-dasharray="ringDash(agg.scan.progress, 8.5)" transform="rotate(-90)" />
+        <!-- ===== 连线层（整条线不响应点击，只有中点圆点能点；悬停/钉住时整条分支亮起） ===== -->
+        <template v-for="e in edges" :key="e.key">
+          <path v-if="!e.off" class="lgv-edge" :class="[e.accent, hlCls(e.key), { dashed: e.dashed, run: e.running }]"
+            :d="curve(e.x1, e.y1, e.x2, e.y2)" />
+          <g v-else>
+            <path class="lgv-edge off-seg" :class="[e.accent, hlCls(e.key)]" :d="curveStartHalf(e.x1, e.y1, e.x2, e.y2)" />
+            <path class="lgv-edge off-seg" :class="[e.accent, hlCls(e.key)]" :d="curveEndHalf(e.x1, e.y1, e.x2, e.y2)" />
           </g>
-        </g>
+        </template>
 
-        <!-- 缩略图 -->
-        <g class="lgv-node" :class="nodeClass('thumb')" role="button" tabindex="0"
-          :aria-pressed="selectedNode === 'thumb'" aria-label="缩略图：点击管理文件"
-          @mouseenter="hoverNodeKey = 'thumb'" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode('thumb')" @keydown.enter.prevent="toggleNode('thumb')" @keydown.space.prevent="toggleNode('thumb')">
-          <rect :x="C2_X" :y="posThumb.y" :width="C2_W" :height="C2_H" rx="9" />
-          <rect class="lgv-accent sc-thumb" :x="C2_X" :y="posThumb.y + 11" width="3.5" :height="C2_H - 22" rx="2" />
-          <text class="lgv-title" :x="C2_X + 13" :y="posThumb.y + 21">缩略图</text>
-          <text class="lgv-sub" :x="C2_X + 13" :y="posThumb.y + 39">{{ agg.thumb.desc }}</text>
-          <g v-if="agg.thumb.running" :transform="`translate(${C2_R - 19}, ${posThumb.cy})`">
-            <circle class="lgv-ring-bg" r="8" />
-            <circle class="lgv-ring-fg run" r="8" :stroke-dasharray="ringDash(agg.thumb.progress, 8)" transform="rotate(-90)" />
+        <!-- ===== 节点层（管文件；悬停预览整条分支，点击钉住并展开维护卡片） ===== -->
+        <g v-for="n in nodes" :key="n.key" class="lgv-node" :class="[n.accent, nodeCls(n.key), { off: n.off }]"
+          role="button" tabindex="0" :aria-pressed="selectedNode === n.key" :aria-label="n.aria"
+          @mouseenter="hoverNodeKey = n.key" @mouseleave="hoverNodeKey = null"
+          @click.stop="toggleNode(n.key)" @keydown.enter.prevent="toggleNode(n.key)" @keydown.space.prevent="toggleNode(n.key)">
+          <rect :x="n.x" :y="n.y" :width="n.w" :height="n.h" rx="11" />
+          <rect class="lgv-accent" :x="n.x" :y="n.y + 14" width="4" :height="n.h - 28" rx="2" />
+          <text class="lgv-title" :x="n.x + 18" :y="n.cy - 3">{{ n.title }}</text>
+          <text class="lgv-sub" :x="n.x + 18" :y="n.cy + 17">{{ n.sub }}</text>
+          <g v-if="n.ring.on" :transform="`translate(${n.r - 22}, ${n.cy})`">
+            <circle class="lgv-ring-bg" :r="n.dotR + 4" />
+            <circle class="lgv-ring-fg run" :r="n.dotR + 4" :stroke-dasharray="ringDash(n.ring.progress, n.dotR + 4)" transform="rotate(-90)" />
           </g>
-          <circle v-else class="lgv-dot" :class="agg.thumb.dotTone" :cx="C2_R - 16" :cy="posThumb.cy" r="4" />
-        </g>
-
-        <!-- HEIC 转换 -->
-        <g class="lgv-node" :class="[nodeClass('heic'), { off: agg.heic.state === 'off' }]" role="button" tabindex="0"
-          :aria-pressed="selectedNode === 'heic'" aria-label="HEIC 转换：点击管理文件"
-          @mouseenter="hoverNodeKey = 'heic'" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode('heic')" @keydown.enter.prevent="toggleNode('heic')" @keydown.space.prevent="toggleNode('heic')">
-          <rect :x="C2_X" :y="posHeic.y" :width="C2_W" :height="C2_H" rx="9" />
-          <rect class="lgv-accent sc-heic" :x="C2_X" :y="posHeic.y + 11" width="3.5" :height="C2_H - 22" rx="2" />
-          <text class="lgv-title" :x="C2_X + 13" :y="posHeic.y + 21">HEIC 转换</text>
-          <text class="lgv-sub" :x="C2_X + 13" :y="posHeic.y + 39">{{ agg.heic.desc }}</text>
-          <g v-if="agg.heic.running" :transform="`translate(${C2_R - 19}, ${posHeic.cy})`">
-            <circle class="lgv-ring-bg" r="8" />
-            <circle class="lgv-ring-fg run" r="8" :stroke-dasharray="ringDash(agg.heic.progress, 8)" transform="rotate(-90)" />
-          </g>
-          <circle v-else class="lgv-dot" :class="agg.heic.dotTone" :cx="C2_R - 16" :cy="posHeic.cy" r="4" />
-        </g>
-
-        <!-- 高像素预览 -->
-        <g class="lgv-node" :class="[nodeClass('preview'), { off: agg.preview.mode === 'off' }]" role="button" tabindex="0"
-          :aria-pressed="selectedNode === 'preview'" aria-label="高像素预览：点击管理文件"
-          @mouseenter="hoverNodeKey = 'preview'" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode('preview')" @keydown.enter.prevent="toggleNode('preview')" @keydown.space.prevent="toggleNode('preview')">
-          <rect :x="C2_X" :y="posPreview.y" :width="C2_W" :height="C2_H" rx="9" />
-          <rect class="lgv-accent sc-preview" :x="C2_X" :y="posPreview.y + 11" width="3.5" :height="C2_H - 22" rx="2" />
-          <text class="lgv-title" :x="C2_X + 13" :y="posPreview.y + 21">高像素预览</text>
-          <text class="lgv-sub" :x="C2_X + 13" :y="posPreview.y + 39">{{ agg.preview.desc }}</text>
-          <g v-if="agg.preview.running" :transform="`translate(${C2_R - 19}, ${posPreview.cy})`">
-            <circle class="lgv-ring-bg" r="8" />
-            <circle class="lgv-ring-fg run" r="8" :stroke-dasharray="ringDash(agg.preview.progress, 8)" transform="rotate(-90)" />
-          </g>
-          <circle v-else class="lgv-dot" :class="agg.preview.dotTone" :cx="C2_R - 16" :cy="posPreview.cy" r="4" />
-        </g>
-
-        <!-- 位置 GPS -->
-        <g class="lgv-node" :class="nodeClass('gps')" role="button" tabindex="0"
-          :aria-pressed="selectedNode === 'gps'" aria-label="位置 GPS：点击查看详情"
-          @mouseenter="hoverNodeKey = 'gps'" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode('gps')" @keydown.enter.prevent="toggleNode('gps')" @keydown.space.prevent="toggleNode('gps')">
-          <rect :x="C2_X" :y="posGps.y" :width="C2_W" :height="C2_H" rx="9" />
-          <rect class="lgv-accent sc-gps" :x="C2_X" :y="posGps.y + 11" width="3.5" :height="C2_H - 22" rx="2" />
-          <text class="lgv-title" :x="C2_X + 13" :y="posGps.y + 21">位置 GPS</text>
-          <text class="lgv-sub" :x="C2_X + 13" :y="posGps.y + 39">带 GPS {{ agg.gpsPct }}%</text>
-        </g>
-
-        <!-- 迷你缩略图 -->
-        <g class="lgv-node" :class="[nodeClass('mini-thumb'), { off: agg.mini.state === 'off' }]" role="button" tabindex="0"
-          :aria-pressed="selectedNode === 'mini-thumb'" aria-label="迷你缩略图：点击管理文件"
-          @mouseenter="hoverNodeKey = 'mini-thumb'" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode('mini-thumb')" @keydown.enter.prevent="toggleNode('mini-thumb')" @keydown.space.prevent="toggleNode('mini-thumb')">
-          <rect :x="C3_X" :y="posMini.y" :width="C3_W" :height="C3_H" rx="9" />
-          <rect class="lgv-accent sc-mini" :x="C3_X" :y="posMini.y + 10" width="3.5" :height="C3_H - 20" rx="2" />
-          <text class="lgv-title" :x="C3_X + 13" :y="posMini.y + 19">迷你缩略图</text>
-          <text class="lgv-sub" :x="C3_X + 13" :y="posMini.y + 35">{{ agg.mini.desc }}</text>
-          <g v-if="agg.mini.running" :transform="`translate(${C3_R - 19}, ${posMini.cy})`">
-            <circle class="lgv-ring-bg" r="7.5" />
-            <circle class="lgv-ring-fg run" r="7.5" :stroke-dasharray="ringDash(agg.mini.progress, 7.5)" transform="rotate(-90)" />
-          </g>
-          <circle v-else class="lgv-dot" :class="agg.mini.dotTone" :cx="C3_R - 16" :cy="posMini.cy" r="3.8" />
-        </g>
-
-        <!-- 占位图 -->
-        <g class="lgv-node" :class="[nodeClass('thumbhash'), { off: agg.hash.state === 'off' }]" role="button" tabindex="0"
-          :aria-pressed="selectedNode === 'thumbhash'" aria-label="占位图：点击管理文件"
-          @mouseenter="hoverNodeKey = 'thumbhash'" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode('thumbhash')" @keydown.enter.prevent="toggleNode('thumbhash')" @keydown.space.prevent="toggleNode('thumbhash')">
-          <rect :x="C3_X" :y="posHash.y" :width="C3_W" :height="C3_H" rx="9" />
-          <rect class="lgv-accent sc-hash" :x="C3_X" :y="posHash.y + 10" width="3.5" :height="C3_H - 20" rx="2" />
-          <text class="lgv-title" :x="C3_X + 13" :y="posHash.y + 19">占位图</text>
-          <text class="lgv-sub" :x="C3_X + 13" :y="posHash.y + 35">{{ agg.hash.desc }}</text>
-          <g v-if="agg.hash.running" :transform="`translate(${C3_R - 19}, ${posHash.cy})`">
-            <circle class="lgv-ring-bg" r="7.5" />
-            <circle class="lgv-ring-fg run" r="7.5" :stroke-dasharray="ringDash(agg.hash.progress, 7.5)" transform="rotate(-90)" />
-          </g>
-          <circle v-else class="lgv-dot" :class="agg.hash.dotTone" :cx="C3_R - 16" :cy="posHash.cy" r="3.8" />
-        </g>
-
-        <!-- 地名 -->
-        <g class="lgv-node" :class="[nodeClass('geocode'), { off: agg.geo.state === 'off' }]" role="button" tabindex="0"
-          :aria-pressed="selectedNode === 'geocode'" aria-label="地名：点击管理查询"
-          @mouseenter="hoverNodeKey = 'geocode'" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode('geocode')" @keydown.enter.prevent="toggleNode('geocode')" @keydown.space.prevent="toggleNode('geocode')">
-          <rect :x="C3_X" :y="posGeo.y" :width="C3_W" :height="C3_H" rx="9" />
-          <rect class="lgv-accent sc-info" :x="C3_X" :y="posGeo.y + 10" width="3.5" :height="C3_H - 20" rx="2" />
-          <text class="lgv-title" :x="C3_X + 13" :y="posGeo.y + 19">地名</text>
-          <text class="lgv-sub" :x="C3_X + 13" :y="posGeo.y + 35">{{ agg.geo.desc }}</text>
-          <g v-if="agg.geo.running" :transform="`translate(${C3_R - 19}, ${posGeo.cy})`">
-            <circle class="lgv-ring-bg" r="7.5" />
-            <circle class="lgv-ring-fg run" r="7.5" :stroke-dasharray="ringDash(agg.geo.progress, 7.5)" transform="rotate(-90)" />
-          </g>
-          <circle v-else class="lgv-dot" :class="agg.geo.dotTone" :cx="C3_R - 16" :cy="posGeo.cy" r="3.8" />
+          <circle v-else-if="n.dot" class="lgv-dot" :class="n.dot" :cx="n.r - 19" :cy="n.cy" :r="n.dotR" />
         </g>
 
         <!-- ===== 线中点圆点开关层（只有圆点响应点击） ===== -->
 
         <!-- 锁：原图 → 缩略图 -->
-        <g :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posThumb.cy)})`"
+        <g class="lgv-lock" :class="dotCls('thumb')" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posThumb.cy)})`"
           v-tooltip="'相册墙离不开缩略图，无法停用'">
           <circle class="lgv-lock-bg" r="9.5" />
           <g transform="translate(-5.5, -5.5)">
@@ -290,7 +137,7 @@
         </g>
 
         <!-- 圆点：原图 → HEIC 转换 -->
-        <g class="lgv-dot-ctl" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posHeic.cy)})`"
+        <g class="lgv-dot-ctl" :class="dotCls('heic')" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posHeic.cy)})`"
           role="button" tabindex="0" :aria-label="featureAria('heic', agg.heic.state)"
           v-tooltip="edgeTip('heic', agg.heic.state, agg.heic.countText)"
           @click.stop="onFeatureDotClick($event, 'heic', agg.heic.state)"
@@ -304,7 +151,7 @@
         </g>
 
         <!-- 圆点：原图 → 高像素预览 -->
-        <g class="lgv-dot-ctl" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posPreview.cy)})`"
+        <g class="lgv-dot-ctl" :class="dotCls('preview')" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posPreview.cy)})`"
           role="button" tabindex="0" aria-label="切换高像素预览生成方式"
           v-tooltip="previewTip"
           @click.stop="openPreviewPop($event)"
@@ -319,7 +166,7 @@
         </g>
 
         <!-- 圆点：缩略图 → 迷你缩略图 -->
-        <g class="lgv-dot-ctl" :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posMini.cy)})`"
+        <g class="lgv-dot-ctl" :class="dotCls('mini-thumb')" :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posMini.cy)})`"
           role="button" tabindex="0" :aria-label="featureAria('mini-thumb', agg.mini.state)"
           v-tooltip="edgeTip('mini-thumb', agg.mini.state, agg.mini.countText)"
           @click.stop="onFeatureDotClick($event, 'mini-thumb', agg.mini.state)"
@@ -333,7 +180,7 @@
         </g>
 
         <!-- 圆点：缩略图 → 占位图 -->
-        <g class="lgv-dot-ctl" :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posHash.cy)})`"
+        <g class="lgv-dot-ctl" :class="dotCls('thumbhash')" :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posHash.cy)})`"
           role="button" tabindex="0" :aria-label="featureAria('thumbhash', agg.hash.state)"
           v-tooltip="edgeTip('thumbhash', agg.hash.state, agg.hash.countText)"
           @click.stop="onFeatureDotClick($event, 'thumbhash', agg.hash.state)"
@@ -347,7 +194,7 @@
         </g>
 
         <!-- 圆点：位置 GPS → 地名 -->
-        <g class="lgv-dot-ctl" :transform="`translate(${midX(C2_R, C3_X)}, ${posGeo.cy})`"
+        <g class="lgv-dot-ctl" :class="dotCls('geocode')" :transform="`translate(${midX(C2_R, C3_X)}, ${posGeo.cy})`"
           role="button" tabindex="0" :aria-label="featureAria('geocode', agg.geo.state)"
           v-tooltip="edgeTip('geocode', agg.geo.state, agg.geo.countText)"
           @click.stop="onFeatureDotClick($event, 'geocode', agg.geo.state)"
@@ -361,27 +208,27 @@
         </g>
 
         <!-- ===== 全部图库状态不一致时的计数小标签（避免使用含糊的「混合」） ===== -->
-        <g v-if="agg.heic.state === 'mixed'" class="lgv-cnt-tag"
+        <g v-if="agg.heic.state === 'mixed'" class="lgv-cnt-tag" :class="dotCls('heic')"
           :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posHeic.cy) - 16})`">
           <rect x="-24" y="-7.5" width="48" height="15" rx="7.5" />
           <text text-anchor="middle" y="3.5">{{ agg.heic.countText }}</text>
         </g>
-        <g v-if="agg.preview.mode === 'mixed'" class="lgv-cnt-tag"
+        <g v-if="agg.preview.mode === 'mixed'" class="lgv-cnt-tag" :class="dotCls('preview')"
           :transform="`translate(${C2_X + C2_W / 2}, ${posPreview.y - 8})`">
           <rect :x="-pvTagW / 2" y="-7.5" :width="pvTagW" height="15" rx="7.5" />
           <text text-anchor="middle" y="3.5">{{ agg.preview.countText }}</text>
         </g>
-        <g v-if="agg.mini.state === 'mixed'" class="lgv-cnt-tag"
+        <g v-if="agg.mini.state === 'mixed'" class="lgv-cnt-tag" :class="dotCls('mini-thumb')"
           :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posMini.cy) - 16})`">
           <rect x="-24" y="-7.5" width="48" height="15" rx="7.5" />
           <text text-anchor="middle" y="3.5">{{ agg.mini.countText }}</text>
         </g>
-        <g v-if="agg.hash.state === 'mixed'" class="lgv-cnt-tag"
+        <g v-if="agg.hash.state === 'mixed'" class="lgv-cnt-tag" :class="dotCls('thumbhash')"
           :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posHash.cy) + 17})`">
           <rect x="-24" y="-7.5" width="48" height="15" rx="7.5" />
           <text text-anchor="middle" y="3.5">{{ agg.hash.countText }}</text>
         </g>
-        <g v-if="agg.geo.state === 'mixed'" class="lgv-cnt-tag"
+        <g v-if="agg.geo.state === 'mixed'" class="lgv-cnt-tag" :class="dotCls('geocode')"
           :transform="`translate(${midX(C2_R, C3_X)}, ${posGeo.cy - 17})`">
           <rect x="-24" y="-7.5" width="48" height="15" rx="7.5" />
           <text text-anchor="middle" y="3.5">{{ agg.geo.countText }}</text>
@@ -603,40 +450,87 @@ function segClass(k: GraphNodeKey) {
   return focusKey.value === k ? 'on' : 'dim'
 }
 
-function nodeClass(k: GraphNodeKey) {
-  return {
-    selected: selectedNode.value === k,
-    'bar-hl': hoverBarKey.value === k,
-  }
+// ===== 分支高亮：悬停预览整条路径，点击钉住（再点同一个取消，点另一个切换） =====
+// 每个节点的上一级；从「原图」到某节点的路径 = 该节点 + 所有祖先；连线以它指向的子节点命名
+const PARENT: Record<GraphNodeKey, GraphNodeKey | null> = {
+  orig: null,
+  thumb: 'orig',
+  heic: 'orig',
+  preview: 'orig',
+  gps: 'orig',
+  'mini-thumb': 'thumb',
+  thumbhash: 'thumb',
+  geocode: 'gps',
 }
 
-// ===== SVG 紧凑布局常量 =====
-const VIEW_W = 740
-const VIEW_H = 342
-const ORIG_X = 6
-const ORIG_W = 142
-const ORIG_H = 58
-const ORIG_Y = 142
-const ORIG_R = ORIG_X + ORIG_W
-const ORIG_CY = ORIG_Y + ORIG_H / 2
+function pathOf(k: GraphNodeKey): Set<GraphNodeKey> {
+  const out = new Set<GraphNodeKey>()
+  for (let c: GraphNodeKey | null = k; c; c = PARENT[c]) out.add(c)
+  return out
+}
 
-const C2_X = 240
-const C2_W = 196
-const C2_H = 52
+// 悬停的节点（含从容量条反向悬停）
+const hoverKey = computed<GraphNodeKey | null>(() => hoverNodeKey.value ?? hoverBarKey.value)
+const pinnedPath = computed(() => (selectedNode.value ? pathOf(selectedNode.value) : null))
+// 钉住时悬停到别的分支：作为预览；悬停的就是钉住的节点则无需另外显示
+const hoverPath = computed(() =>
+  hoverKey.value && hoverKey.value !== selectedNode.value ? pathOf(hoverKey.value) : null,
+)
+
+type HlState = '' | 'on' | 'prev' | 'dim'
+// on：当前生效的分支（钉住的，或没钉住时悬停的）；prev：钉住后悬停别处的临时预览；dim：其余压暗
+function hlState(k: GraphNodeKey): HlState {
+  const pin = pinnedPath.value
+  const hov = hoverPath.value
+  if (!pin && !hov) return ''
+  if (pin?.has(k)) return 'on'
+  if (!pin) return hov!.has(k) ? 'on' : 'dim'
+  return hov?.has(k) ? 'prev' : 'dim'
+}
+const hlCls = (k: GraphNodeKey) => (hlState(k) ? `hl-${hlState(k)}` : '')
+const dotCls = (k: GraphNodeKey) => (hlState(k) === 'dim' ? 'hl-dim' : '')
+
+function nodeCls(k: GraphNodeKey) {
+  const st = hlState(k)
+  const endKey = selectedNode.value ?? hoverKey.value
+  return [
+    st ? `hl-${st}` : '',
+    {
+      'is-end': st === 'on' && endKey === k,
+      'is-pinned': selectedNode.value === k,
+      'is-prev-end': st === 'prev' && hoverKey.value === k,
+    },
+  ]
+}
+
+// ===== SVG 布局常量（节点之间横纵间距都留足，整棵树舒展） =====
+const VIEW_W = 806
+const VIEW_H = 396
+const ORIG_X = 8
+const ORIG_W = 158
+const ORIG_H = 68
+const ORIG_CY = 214
+const ORIG_Y = ORIG_CY - ORIG_H / 2
+const ORIG_R = ORIG_X + ORIG_W
+
+const C2_X = 282
+const C2_W = 210
+const C2_H = 60
 const C2_R = C2_X + C2_W
 
-const C3_X = 538
-const C3_W = 196
-const C3_H = 46
+const C3_X = 616
+const C3_W = 188
+const C3_H = 54
 const C3_R = C3_X + C3_W
 
-const posMini = { y: 10, cy: 33 }
-const posHash = { y: 74, cy: 97 }
-const posThumb = { y: 39, cy: 65 }
-const posHeic = { y: 118, cy: 144 }
-const posPreview = { y: 194, cy: 220 }
-const posGps = { y: 270, cy: 296 }
-const posGeo = { y: 273, cy: 296 }
+const rowAt = (cy: number, h: number) => ({ y: cy - h / 2, cy })
+const posMini = rowAt(42, C3_H)
+const posThumb = rowAt(80, C2_H)
+const posHash = rowAt(118, C3_H)
+const posHeic = rowAt(176, C2_H)
+const posPreview = rowAt(262, C2_H)
+const posGps = rowAt(348, C2_H)
+const posGeo = rowAt(348, C3_H)
 
 const curve = (x1: number, y1: number, x2: number, y2: number) => {
   const cx = (x1 + x2) / 2
@@ -853,6 +747,94 @@ const agg = computed(() => {
   }
 })
 
+// ===== 连线与节点数据（模板用 v-for 渲染，高亮状态按 key 统一计算） =====
+type EdgeSpec = {
+  key: GraphNodeKey
+  accent: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  off: boolean
+  dashed: boolean
+  running: boolean
+}
+
+const edges = computed<EdgeSpec[]>(() => {
+  const a = agg.value
+  return [
+    { key: 'thumb', accent: 'sc-thumb', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posThumb.cy, off: false, dashed: false, running: a.thumb.running },
+    { key: 'heic', accent: 'sc-heic', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posHeic.cy, off: a.heic.state === 'off', dashed: false, running: a.heic.running },
+    {
+      key: 'preview', accent: 'sc-preview', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posPreview.cy,
+      off: a.preview.mode === 'off', dashed: a.preview.mode === 'on-demand' || a.preview.mode === 'mixed', running: a.preview.running,
+    },
+    { key: 'gps', accent: 'sc-gps', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posGps.cy, off: false, dashed: false, running: false },
+    { key: 'mini-thumb', accent: 'sc-mini', x1: C2_R, y1: posThumb.cy, x2: C3_X, y2: posMini.cy, off: a.mini.state === 'off', dashed: false, running: a.mini.running },
+    { key: 'thumbhash', accent: 'sc-hash', x1: C2_R, y1: posThumb.cy, x2: C3_X, y2: posHash.cy, off: a.hash.state === 'off', dashed: false, running: a.hash.running },
+    { key: 'geocode', accent: 'sc-info', x1: C2_R, y1: posGps.cy, x2: C3_X, y2: posGeo.cy, off: a.geo.state === 'off', dashed: false, running: a.geo.running },
+  ]
+})
+
+type NodeSpec = {
+  key: GraphNodeKey
+  accent: string
+  x: number
+  y: number
+  w: number
+  h: number
+  cy: number
+  r: number
+  dotR: number
+  title: string
+  sub: string
+  aria: string
+  off: boolean
+  ring: { on: boolean; progress: number }
+  dot: string | null
+}
+
+const nodes = computed<NodeSpec[]>(() => {
+  const a = agg.value
+  const c2 = { x: C2_X, w: C2_W, h: C2_H, r: C2_R, dotR: 4 }
+  const c3 = { x: C3_X, w: C3_W, h: C3_H, r: C3_R, dotR: 3.8 }
+  return [
+    {
+      key: 'orig', accent: 'sc-orig', x: ORIG_X, y: ORIG_Y, w: ORIG_W, h: ORIG_H, cy: ORIG_CY, r: ORIG_R, dotR: 4.5,
+      title: '原图', sub: `${formatSize(a.origBytes)} · ${a.photos.toLocaleString()} 张`,
+      aria: '原图：点击查看详情与扫描', off: false, ring: { on: a.scan.running, progress: a.scan.progress }, dot: null,
+    },
+    {
+      key: 'thumb', accent: 'sc-thumb', ...c2, ...posThumb, title: '缩略图', sub: a.thumb.desc,
+      aria: '缩略图：点击管理文件', off: false, ring: { on: a.thumb.running, progress: a.thumb.progress }, dot: a.thumb.dotTone,
+    },
+    {
+      key: 'heic', accent: 'sc-heic', ...c2, ...posHeic, title: 'HEIC 转换', sub: a.heic.desc,
+      aria: 'HEIC 转换：点击管理文件', off: a.heic.state === 'off', ring: { on: a.heic.running, progress: a.heic.progress }, dot: a.heic.dotTone,
+    },
+    {
+      key: 'preview', accent: 'sc-preview', ...c2, ...posPreview, title: '高像素预览', sub: a.preview.desc,
+      aria: '高像素预览：点击管理文件', off: a.preview.mode === 'off', ring: { on: a.preview.running, progress: a.preview.progress }, dot: a.preview.dotTone,
+    },
+    {
+      key: 'gps', accent: 'sc-gps', ...c2, ...posGps, title: '位置 GPS', sub: `带 GPS ${a.gpsPct}%`,
+      aria: '位置 GPS：点击查看详情', off: false, ring: { on: false, progress: 0 }, dot: null,
+    },
+    {
+      key: 'mini-thumb', accent: 'sc-mini', ...c3, ...posMini, title: '迷你缩略图', sub: a.mini.desc,
+      aria: '迷你缩略图：点击管理文件', off: a.mini.state === 'off', ring: { on: a.mini.running, progress: a.mini.progress }, dot: a.mini.dotTone,
+    },
+    {
+      key: 'thumbhash', accent: 'sc-hash', ...c3, ...posHash, title: '占位图', sub: a.hash.desc,
+      aria: '占位图：点击管理文件', off: a.hash.state === 'off', ring: { on: a.hash.running, progress: a.hash.progress }, dot: a.hash.dotTone,
+    },
+    {
+      key: 'geocode', accent: 'sc-info', ...c3, ...posGeo, title: '地名', sub: a.geo.desc,
+      aria: '地名：点击管理查询', off: a.geo.state === 'off', ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
+    },
+  ]
+})
+
 const pvTagW = computed(() => Math.max(76, agg.value.preview.countText.length * 7 + 16))
 
 const totalCacheBytes = computed(
@@ -1040,15 +1022,16 @@ onBeforeUnmount(() => {
 .lgv-all-head {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-bottom: 12px;
+  align-items: flex-start;
+  margin-bottom: 14px;
   flex-shrink: 0;
 }
 
+/* 返回箭头的尖端、副标题、范围按钮、容量条和树的外框共用同一条左边线（箭头图标在 32px 按钮里居中、自带留白，用负外边距抵消） */
 .lgv-all-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0;
 }
 
 .lgv-back {
@@ -1056,6 +1039,7 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 32px;
   height: 32px;
+  margin-left: -14px;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -1083,7 +1067,7 @@ onBeforeUnmount(() => {
 }
 
 .lgv-all-sub {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: var(--sd-fs-cap);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-muted);
@@ -1093,7 +1077,7 @@ onBeforeUnmount(() => {
 .lgv-scope-bar {
   display: flex;
   align-items: center;
-  padding-left: 42px;
+  margin-top: 12px;
 }
 
 .lgv-scope-btn {
@@ -1235,11 +1219,14 @@ html.dark .lgv-seg.is-orig {
 
 /* 关系树画布 */
 .lgv-canvas {
-  border-radius: 12px;
+  border-radius: 14px;
   background: color-mix(in srgb, var(--ui-bg-accented) 48%, var(--ui-bg));
-  padding: 12px 14px 8px;
+  padding: 24px 22px 14px;
   box-sizing: border-box;
   flex-shrink: 0;
+  /* 对话框变窄时树等比缩小，窄到不能再小（svg 最小宽度）才在框内横向滚动，不溢出、不压到别的东西 */
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 html.dark .lgv-canvas {
@@ -1248,6 +1235,7 @@ html.dark .lgv-canvas {
 
 .lgv-svg {
   width: 100%;
+  min-width: 480px;
   height: auto;
   display: block;
   overflow: visible;
@@ -1259,7 +1247,7 @@ html.dark .lgv-canvas {
   stroke: color-mix(in srgb, var(--ui-text-muted) 65%, transparent);
   stroke-width: 1.5;
   pointer-events: none;
-  transition: stroke 0.15s ease, opacity 0.15s ease;
+  transition: stroke 0.18s ease, stroke-width 0.18s ease, opacity 0.18s ease;
 }
 
 .lgv-edge.dashed {
@@ -1269,6 +1257,21 @@ html.dark .lgv-canvas {
 .lgv-edge.off-seg {
   stroke: color-mix(in srgb, var(--ui-text-muted) 38%, transparent);
   stroke-dasharray: 2 4;
+}
+
+/* 分支高亮：连线随目标节点的类别色亮起并加粗，其余压暗 */
+.lgv-edge.hl-on {
+  stroke: var(--sc);
+  stroke-width: 2.8;
+}
+
+.lgv-edge.hl-prev {
+  stroke: color-mix(in srgb, var(--sc) 62%, transparent);
+  stroke-width: 2.2;
+}
+
+.lgv-edge.hl-dim {
+  opacity: 0.22;
 }
 
 .lgv-edge.run {
@@ -1302,9 +1305,25 @@ html.dark .lgv-lock-bg {
   stroke-linejoin: round;
 }
 
-/* 圆点开关（唯一响应连线点击的地方） */
+/* 圆点开关（唯一响应连线点击的地方；点它不改变钉住的分支） */
 .lgv-dot-ctl {
   cursor: pointer;
+}
+
+.lgv-dot-ctl,
+.lgv-lock,
+.lgv-cnt-tag {
+  transition: opacity 0.18s ease;
+}
+
+.lgv-dot-ctl.hl-dim,
+.lgv-lock.hl-dim,
+.lgv-cnt-tag.hl-dim {
+  opacity: 0.35;
+}
+
+.lgv-dot-ctl.hl-dim:hover {
+  opacity: 1;
 }
 
 .lgv-dot-ctl:focus-visible {
@@ -1394,13 +1413,14 @@ html.dark .lgv-cnt-tag rect {
 /* 节点 */
 .lgv-node {
   cursor: pointer;
+  transition: opacity 0.18s ease, filter 0.18s ease;
 }
 
 .lgv-node rect:first-of-type {
   fill: var(--ui-bg);
   stroke: var(--ui-border-accented);
   stroke-width: 1.25;
-  transition: stroke 0.15s ease, fill 0.15s ease, opacity 0.15s ease;
+  transition: stroke 0.18s ease, fill 0.18s ease, stroke-width 0.18s ease;
 }
 
 html.dark .lgv-node rect:first-of-type {
@@ -1408,19 +1428,55 @@ html.dark .lgv-node rect:first-of-type {
   stroke: #36363d;
 }
 
-.lgv-node:hover rect:first-of-type,
-.lgv-node.bar-hl rect:first-of-type {
-  stroke: color-mix(in srgb, var(--ui-text-highlighted) 65%, transparent);
-  fill: var(--ui-bg-accented);
+/* 悬停或钉住时，从原图到该节点的整条路径亮起：节点用自己的类别色描边并淡淡染底，色条加宽、文字提亮 */
+.lgv-node.hl-on rect:first-of-type {
+  fill: color-mix(in srgb, var(--sc) 7%, var(--ui-bg));
+  stroke: color-mix(in srgb, var(--sc) 58%, var(--ui-border-accented));
 }
 
-.lgv-node.selected rect:first-of-type {
-  stroke: var(--ui-text-highlighted);
-  stroke-width: 1.8;
-  fill: var(--ui-bg-accented);
+html.dark .lgv-node.hl-on rect:first-of-type {
+  fill: color-mix(in srgb, var(--sc) 13%, #232326);
+  stroke: color-mix(in srgb, var(--sc) 62%, #36363d);
 }
 
-.lgv-node:focus-visible {
+.lgv-node.hl-on.is-end rect:first-of-type {
+  fill: color-mix(in srgb, var(--sc) 12%, var(--ui-bg));
+  stroke: color-mix(in srgb, var(--sc) 78%, var(--ui-border-accented));
+  stroke-width: 1.6;
+}
+
+html.dark .lgv-node.hl-on.is-end rect:first-of-type {
+  fill: color-mix(in srgb, var(--sc) 20%, #232326);
+  stroke: color-mix(in srgb, var(--sc) 80%, #36363d);
+}
+
+/* 钉住的节点再加一圈很淡的同色光晕，和单纯悬停区分 */
+.lgv-node.is-pinned {
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--sc) 38%, transparent));
+}
+
+.lgv-node.hl-prev rect:first-of-type {
+  fill: color-mix(in srgb, var(--sc) 4%, var(--ui-bg));
+  stroke: color-mix(in srgb, var(--sc) 36%, var(--ui-border-accented));
+}
+
+html.dark .lgv-node.hl-prev rect:first-of-type {
+  fill: color-mix(in srgb, var(--sc) 7%, #232326);
+  stroke: color-mix(in srgb, var(--sc) 38%, #36363d);
+}
+
+.lgv-node.hl-dim {
+  opacity: 0.4;
+}
+
+.lgv-node.off.hl-dim {
+  opacity: 0.24;
+}
+
+/* 不用浏览器默认的聚焦描边（点击后会留下一圈框）；键盘聚焦时用下面的 :focus-visible 描边 */
+.lgv-node,
+.lgv-node:focus,
+.lgv-dot-ctl:focus {
   outline: none;
 }
 
@@ -1441,21 +1497,32 @@ html.dark .lgv-node rect:first-of-type {
   fill: var(--sc, #71717a);
   stroke: none;
   pointer-events: none;
+  transition: width 0.18s ease;
+}
+
+.lgv-node.hl-on .lgv-accent {
+  width: 5.5px;
 }
 
 .lgv-title {
   fill: var(--ui-text-highlighted);
   font-family: var(--sd-font);
-  font-size: 13px;
+  font-size: 14.5px;
   pointer-events: none;
+  transition: fill 0.18s ease;
 }
 
 .lgv-sub {
   fill: var(--ui-text-muted);
   font-family: var(--sd-font);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
+  transition: fill 0.18s ease;
+}
+
+.lgv-node.hl-on .lgv-sub {
+  fill: var(--ui-text);
 }
 
 .lgv-dot {
@@ -1551,7 +1618,14 @@ html[data-motion='low'] .lgv-seg.run {
 html[data-motion='low'] .lgv-edge,
 html[data-motion='low'] .lgv-seg,
 html[data-motion='low'] .lgv-sw-ring,
+html[data-motion='low'] .lgv-node,
 html[data-motion='low'] .lgv-node rect:first-of-type,
+html[data-motion='low'] .lgv-accent,
+html[data-motion='low'] .lgv-title,
+html[data-motion='low'] .lgv-sub,
+html[data-motion='low'] .lgv-dot-ctl,
+html[data-motion='low'] .lgv-lock,
+html[data-motion='low'] .lgv-cnt-tag,
 html[data-motion='low'] .lgv-scope-btn,
 html[data-motion='low'] .lgv-scope-caret,
 html[data-motion='low'] .lgv-card-fade-enter-active,
