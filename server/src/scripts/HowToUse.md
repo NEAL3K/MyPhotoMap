@@ -3,12 +3,31 @@ pnpm run update-aspect-ratio
 
 ## 重新生成所有缩略图（不重新扫描、不触发地理编码）
 
-缩略图尺寸/质量调整后，用此脚本就地重生成并更新数据库中的 thumbnailUrl（带 ?v= 版本）与 thumbnailHash：
+缩略图尺寸/质量调整后，用此脚本就地重生成并更新数据库中的 `thumbnailUrl`（带 `?v=` 版本）、`thumbnailHash`（平均色）、`thumbhash`（占位编码）以及 `data/mini-thumbs` 下的 160px WebP 迷你缩略图和 `miniThumbnailKey` / `miniThumbnailUrl`：
 
 ```
 cd server
 pnpm run regen-thumbs
 ```
+
+## 补算缩略图占位图（thumbhash）与补生成迷你缩略图（160px WebP）
+
+旧数据库升级后，后端启动执行 `prepareDB()` 会自动补齐可空列 `photos.thumbhash`、`photos.miniThumbnailKey`、`photos.miniThumbnailUrl`，无需重置数据库；现有的平均色字段 `thumbnailHash` 保留不动。这些新字段会随 `/api/photos` 一并返回，迷你缩略图通过 `/mini-thumb/*` 访问（URL 带 `?v=` 内容版本，`immutable` 长缓存）。
+
+新扫描的照片会在生成 460px 缩略图时顺手算好这两项。旧照片只需补算一次，**两种任务都只读取已有的 460px 缩略图，不读原图**，且都接入统一的后台任务列表（与扫描、预览共用读硬盘车道，可随时取消、已完成的保留、下次续跑；缺少 460px 缩略图文件的照片计入 `missing` 并跳过）。
+
+**界面入口**：齿轮菜单 →「图库」→ 选中图库 →「维护」→「缩略图占位图」或「迷你缩略图」。
+
+**接口**（`POST .../backfill` 需要令牌 `X-PhotoMap-Token`，请求体可带 `{ "root": "<图库路径>" }` 或 `{ "root": null }` 只处理未归属，不传则处理全库；`GET .../status` 支持可选查询参数 `?root=`；取消统一用 `POST /api/tasks/:id/cancel`）：
+
+```
+GET  /api/thumbhash/status        查看占位图补算状态（total / done / pending / missing / running）
+POST /api/thumbhash/backfill      启动占位图补算任务（kind=thumbhash）
+GET  /api/mini-thumbs/status      查看迷你缩略图状态（total / done / pending / missing / bytes / running）
+POST /api/mini-thumbs/backfill    启动迷你缩略图补生成任务（kind=mini-thumb）
+```
+
+说明：任务结束后，已打开的界面会自动重新读取照片列表；迷你缩略图任务运行中和结束后还会自动刷新图库缓存占用统计。
 
 ## 补生成高像素图片预览（查看器用）
 
@@ -36,7 +55,7 @@ DELETE /api/photos/:id/tiles            释放内存里的整图
 - 错误：`404` 照片不存在、这张照片不需要瓦片（没有高像素图片预览，直接用原图）、原图文件不存在、块坐标或级别超出图片范围；`413` 图片超过 2 亿像素，不做；`500` 原图解码失败。查看器遇到 `.../tiles` 失败，或连续几块失败，就改为整张加载原图。
 - 内存：整图按 3 字节每像素，6600 万像素约 200MB。
 
-## 查看各图库的缓存占用（缩略图 / HEIC 转换 / 高像素图片预览）
+## 查看各图库的缓存占用（缩略图 / 迷你缩略图 / HEIC 转换 / 高像素图片预览）
 
 界面里在图库对话框的「空间」卡片（点击翻面）和列表底部的汇总（点击展开）里看，口径和显示见 `docs/library.md`「缓存占用」。也可以直接读接口：
 
@@ -48,12 +67,12 @@ GET /api/libraries/storage
 
 - `computing`：是否正在（重新）统计。`snapshot` 为 `null` 表示还没有结果（服务器刚启动、第一次统计未完成），此时调用会触发一次后台统计。
 - `snapshot.computedAt`：这份结果的统计时间。
-- `snapshot.libraries[]`：每个有缓存文件的图库一项，`root` 是图库路径（未归属为 `null`），另有 `thumbs`、`previews`（HEIC 转换）、`screenPreviews`（高像素图片预览）三项，各为 `{ files, bytes }`（真实文件数和字节数）。没有缓存文件的图库不在列表里，按 0 处理。
-- `snapshot.other`：没有任何照片对应的文件，同样三项。
-- `snapshot.total`：各图库加 `other`，等于三个目录（`data/thumbs`、`data/previews`、`data/screen-previews`）在硬盘上的实际大小。
+- `snapshot.libraries[]`：每个有缓存文件的图库一项，`root` 是图库路径（未归属为 `null`），另有 `thumbs`、`miniThumbs`（160px 迷你缩略图）、`previews`（HEIC 转换）、`screenPreviews`（高像素图片预览）四项，各为 `{ files, bytes }`（真实文件数和字节数）。没有缓存文件的图库不在列表里，按 0 处理。
+- `snapshot.other`：没有任何照片对应的文件，同样四项。
+- `snapshot.total`：各图库加 `other`，等于四个目录（`data/thumbs`、`data/mini-thumbs`、`data/previews`、`data/screen-previews`）在硬盘上的实际大小。
 - 原图大小不在这里，来自 `GET /api/libraries` 每个图库的 `totalSize`（数据库里记的文件大小）。
 
-何时重算：移除图库、重置数据库之后；扫描或预览任务结束（含取消、失败）之后；这两类任务运行中每 8 秒一次；读取时缓存超过 60 秒也会在后台刷新。变化在 0.8 秒内合并成一次，统计过程中旧结果照常返回。
+何时重算：移除图库、重置数据库之后；扫描、预览生成或迷你缩略图生成任务结束（含取消、失败）之后；这三类任务运行中每 8 秒一次；读取时缓存超过 60 秒也会在后台刷新。变化在 0.8 秒内合并成一次，统计过程中旧结果照常返回。
 
 每次统计完成，服务器经全局事件通道 `/ws/events` 广播 `{ "type": "storage-changed" }`，界面收到后重新读取；断线重连后界面会再读一次。
 
