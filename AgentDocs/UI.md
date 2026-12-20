@@ -12,7 +12,8 @@
 6. 字体与命名
 7. 暗色顶栏的可读性
 8. 深色、低动效等 `<html>` 状态在组件样式里怎么写
-9. 自查清单
+9. 滚动条位置预留
+10. 自查清单
 
 ---
 
@@ -190,7 +191,18 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议收入�
 
 ---
 
-## 9. 自查清单
+## 9. 滚动条位置预留
+
+内容高度会变化的滚动容器**必须预留滚动条位置**，不能让滚动条出现或消失时把内容整体挤窄、导致画面左右缩动（例如展开折叠卡片、切换标签页、列表项增减、弹出浮层内列表变长等场景）。
+
+- **推荐写法**：在设置了 `overflow-y: auto`（或 `overflow: auto`）的滚动容器上加 `scrollbar-gutter: stable;`。可参考 `AlbumPageShell.vue`、`AlbumSplitDialog.vue`、`SuggestionsDrawer.vue`、`PlaceEditDialog.vue`、`LibraryDialog.vue`、`LibraryBatchTable.vue` 和 `LibraryGraphView.vue`。
+  - 覆盖式滚动条（如 macOS 默认）下 `scrollbar-gutter: stable` 占宽为 0，不影响视觉；Windows 等常驻滚动条环境下会自动保留一条稳定槽位。
+  - 若有不滚动的页面需要和带滚动条槽的页面左右边缘对齐，可配合 `styles.css` 里的 `--scrollbar-w`（由 `AlbumPageShell.vue` 实测写入）；需要锁住背景页面滚动时见 `web/src/components/settings/useScrollLock.ts`。
+- **自测方法**：让容器内容从短变长（触发出现滚动条）、再从长变短（滚动条消失），在切换前后观察或用浏览器脚本比对内容区 `getBoundingClientRect().left` 与 `width`，确认没有横向位移（差值为 0）。对话框内若有多层视图（如左侧列表、右侧详情、弹窗与下拉浮层内的滚动列表），都要逐个验证。
+
+---
+
+## 10. 自查清单
 
 - [ ] 一次点击完成 → 线条图标 + 快捷键；多步选择 → 文字按钮、无快捷键
 - [ ] 快捷键已在 `shortcuts.ts` 登记（范围、名称、默认按键），没有手写面板列表，组件里用 `matches`
@@ -200,4 +212,5 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议收入�
 - [ ] 可点区域 ≥ 32px，Tab 能聚焦，`:focus-visible` 有可见描边
 - [ ] 快捷键在输入框、对话框 / 选择器打开、带修饰键、按键重复时不触发
 - [ ] 分组靠留白和标题字体层级，没有额外的分隔线和装饰
+- [ ] 内容高度会变化的滚动容器已加 `scrollbar-gutter: stable`，内容从短变长再变短时无布局横移
 - [ ] 没有写死 `font-family`；文案用「相册」「成片」
