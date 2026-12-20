@@ -48,15 +48,27 @@ export type Preset = {
   draftCount?: number // withCount 时才有
 }
 
+export type DateRange = { from: string; to: string }
+export type FocalBandKey = 'ultra' | 'wide' | 'standard' | 'mid-tele' | 'tele'
+export type LightSlotKey = 'dawn' | 'morning' | 'afternoon' | 'dusk' | 'night'
+export type OrientationKey = 'landscape' | 'portrait' | 'square'
+
 export type PhotoFilter = {
   dateFrom?: string
   dateTo?: string
+  dateRanges?: DateRange[]
+  countries?: string[]
   placeGroupIds?: number[]
   placeNames?: string[]
   cities?: string[]
   edited?: boolean
   cameras?: string[]
   lenses?: string[]
+  focalBands?: FocalBandKey[]
+  focalMin?: number
+  focalMax?: number
+  timeSlots?: LightSlotKey[]
+  orientations?: OrientationKey[]
 }
 
 export type Draft = {
@@ -113,9 +125,57 @@ export type DismissedSuggestion = {
   dismissedAt: string
 }
 
-export type BriefPhoto = { id: string; thumbnailUrl: string | null; isEdited: number | boolean; localDay: string | null }
+export type BriefPhoto = {
+  id: string
+  thumbnailUrl: string | null
+  miniThumbnailUrl?: string | null
+  isEdited: number | boolean
+  localDay: string | null
+}
 
-export type FilterPreview = { total: number; editedCount: number; dateFrom: string | null; dateTo: string | null; sample: BriefPhoto[] }
+export type FacetDimKey = 'date' | 'place' | 'camera' | 'lens' | 'focal' | 'slot' | 'orientation' | 'edited'
+export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
+
+export type FilterPreview = {
+  total: number
+  editedCount: number
+  dateFrom: string | null
+  dateTo: string | null
+  sample: BriefPhoto[]
+  zeroHint?: ZeroHint | null
+}
+
+export type DayFacet = { day: string; count: number; totalCount: number; topCity: string | null }
+export type PlaceNode = {
+  name: string
+  count: number
+  cities?: {
+    name: string
+    count: number
+    places: { name: string; count: number }[]
+  }[]
+}
+export type PlaceGroupFacet = { id: number; label: string; country: string | null; city: string | null; count: number }
+export type ValueLabelFacet = { value: string; label: string; count: number }
+export type FocalHistBin = { label: string; min: number; max: number | null; count: number }
+
+export type AlbumFacetsResult = {
+  total: number
+  editedCount: number
+  dates: DayFacet[]
+  countries: PlaceNode[]
+  placeGroups: PlaceGroupFacet[]
+  cameras: ValueLabelFacet[]
+  lenses: ValueLabelFacet[]
+  focalBands: { key: FocalBandKey; label: string; range: string; count: number }[]
+  focalHistogram: FocalHistBin[]
+  focalBounds: { min: number; max: number } | null
+  timeSlots: { key: LightSlotKey; label: string; range: string; count: number }[]
+  hourHistogram: number[]
+  orientations: { key: OrientationKey; label: string; count: number }[]
+  edited: { yes: number; no: number }
+  zeroHint: ZeroHint | null
+}
 
 // ---------- 请求 ----------
 
@@ -260,9 +320,13 @@ export const restoreDismissed = (id: number) => mutate<{ restored: true; dismiss
 
 // ---------- 按自定义范围收入相册 ----------
 
-/** 按筛选条件预览会收进多少张，并取前几张缩略图 */
-export const previewFilter = (filter: PhotoFilter, limit = 8, signal?: AbortSignal) =>
+/** 按筛选条件预览会收进多少张，并按时间均匀取样若干张缩略图 */
+export const previewFilter = (filter: PhotoFilter, limit = 12, signal?: AbortSignal) =>
   postRead<FilterPreview>('/api/albums/preview', { filter, limit }, signal)
+
+/** 按当前条件计算全部维度的分面计数（每个维度排除自身条件） */
+export const fetchAlbumFacets = (filter: PhotoFilter, signal?: AbortSignal) =>
+  postRead<AlbumFacetsResult>('/api/albums/facets', { filter }, signal)
 
 export type CityStat = { city: string; count: number }
 

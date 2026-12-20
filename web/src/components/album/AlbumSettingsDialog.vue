@@ -1,5 +1,5 @@
 <template>
-  <DialogShell title="相册设置" :width="560" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
+  <DialogShell title="相册设置" :width="album.filter ? 980 : 520" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
     <div @keydown.enter="onEnter">
       <AlbumFields
         v-model:name="name"
@@ -30,6 +30,7 @@
 import { computed, ref } from 'vue'
 import AlbumFields from './AlbumFields.vue'
 import DialogShell from './DialogShell.vue'
+import { filterSignature } from '../../utils/filterSummary'
 import { updateAlbum, type AlbumSummary } from '../../utils/albumsApi'
 import type { PhotoFilter } from '../../utils/suggestionsApi'
 
@@ -44,8 +45,7 @@ const busy = ref(false)
 const error = ref('')
 
 // 范围是否和相册现有的不同：按规范化后的内容比较（键顺序、空列表不算差别）
-const norm = (f: PhotoFilter | null) => JSON.stringify(f ? Object.entries(f).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)).sort(([a], [b]) => (a < b ? -1 : 1)) : null)
-const filterChanged = computed(() => !!props.album.filter && norm(filter.value) !== norm(props.album.filter))
+const filterChanged = computed(() => !!props.album.filter && filterSignature(filter.value) !== filterSignature(props.album.filter))
 
 const patch = computed(() => {
   const p: { name?: string; description?: string | null; filter?: PhotoFilter } = {}

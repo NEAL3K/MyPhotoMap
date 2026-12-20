@@ -1,5 +1,5 @@
 <template>
-  <DialogShell title="新建相册" :width="560" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
+  <DialogShell title="新建相册" :width="980" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
     <div @keydown.enter="onEnter">
       <AlbumFields
         v-model:name="name"
@@ -8,12 +8,10 @@
         v-model:valid="valid"
         :base-filter="EMPTY_BASE"
         name-placeholder="必填"
-        all-text="不限地点，含无定位照片"
         reset-label="清空条件"
-        show-date-span
         empty-soft
-        preview-empty-text="请先设置收纳范围"
-        empty-hint="先选一个范围（日期、城市或只收成片），不能建出收录全部照片的相册。"
+        preview-empty-text="请先设置范围"
+        empty-hint="至少加一个条件（如日期、地点、器材或成片），不能建出收录全部照片的相册。"
       />
       <p v-if="error" class="ac-error" role="alert">{{ error }}</p>
     </div>

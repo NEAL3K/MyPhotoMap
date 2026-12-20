@@ -9,10 +9,10 @@
       v-model:changed="changed"
       v-model:valid="valid"
       :base-filter="baseFilter"
+      compact
       require-dates
-      kept-label="建议的地点"
-      :kept-text="suggestedPlacesText"
-      :all-text="allPlacesText"
+      :suggested-places-text="suggestedPlacesShort"
+      :place-default-tab="baseFilter.placeGroupIds?.length ? 'groups' : 'tree'"
       reset-label="回到建议的范围"
       range-hint="改了范围后，会按你定的范围单独建一本相册，不影响这条建议所在的预设。"
     />
@@ -64,18 +64,14 @@ const error = ref('')
 
 const reasonText = computed(() => props.draft.reason.replace(/^按「[^」]*」识别[：:]\s*/, ''))
 
-const suggestedPlacesText = computed(() => {
+const suggestedPlacesShort = computed(() => {
   const f = props.draft.suggestedFilter
   const places = props.draft.metrics.topPlaces.map((p) => p.name)
   const count = f.placeGroupIds?.length ?? 0
-  const head = places.slice(0, 3).join('、')
-  if (count > 3 || places.length > 3) return `只收建议的地点：${head} 等 ${count} 处`
-  return `只收建议的地点：${head || `${count} 处地点`}`
-})
-
-const allPlacesText = computed(() => {
-  const went = props.draft.cities.slice(0, 4).join('、')
-  return went ? `按日期收，含无定位照片（去过 ${went}）` : '按日期收，含无定位照片'
+  if (!count) return ''
+  const head = places.slice(0, 2).join('、')
+  if (count > 2 || places.length > 2) return `${head} 等 ${count} 处`
+  return head || `${count} 处建议地点`
 })
 
 const canSubmit = computed(() => !busy.value && !!name.value.trim() && valid.value)
