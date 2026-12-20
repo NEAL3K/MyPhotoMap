@@ -1,5 +1,5 @@
 <template>
-  <div class="lgv" :class="{ 'is-all': mode === 'all' }">
+  <div ref="rootRef" class="lgv" :class="{ 'is-all': mode === 'all' }">
     <!-- 顶部栏 -->
     <div v-if="mode === 'all'" class="lgv-all-head">
       <div class="lgv-all-top">
@@ -56,7 +56,7 @@
         </div>
       </Teleport>
     </div>
-    <div v-else class="lgv-single-head">
+    <div v-else ref="singleHeadRef" class="lgv-single-head">
       <h4 class="lgv-single-title">空间与维护</h4>
       <span class="lgv-single-tot">
         原图 <b>{{ formatSize(agg.origBytes) }}</b>
@@ -65,7 +65,7 @@
     </div>
 
     <!-- 细容量条（原图 ≈ 压缩；悬停或选中节点时对应色块提亮、其他压暗） -->
-    <div class="lgv-cap-wrap">
+    <div ref="capRef" class="lgv-cap-wrap">
       <div class="lgv-cap-bar" aria-label="空间占比">
         <button type="button" class="lgv-seg is-orig" :class="segClass('orig')"
           v-tooltip="`原图：${formatSize(agg.origBytes)}（不按比例）`"
@@ -88,8 +88,8 @@
     </div>
 
     <!-- 派生关系树（从「原图」开始，无图库根节点，不能增删图库） -->
-    <div class="lgv-canvas" :class="{ 'has-card': !!selectedNode }">
-      <svg class="lgv-svg" :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
+    <div ref="canvasRef" class="lgv-canvas" :class="{ 'has-card': !!selectedNode }">
+      <svg class="lgv-svg" :style="treeMax ? { maxHeight: `${treeMax}px` } : undefined" :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
         :aria-label="mode === 'all' ? '全部图库派生关系图' : '派生关系图'">
         <defs>
           <!-- 半实心圆点（全部图库状态不一致时使用） -->
@@ -246,31 +246,35 @@
       </div>
     </div>
 
-    <!-- 节点详情卡片（单图库完整维护操作 / 全部图库明细与预览上限） -->
-    <Transition name="lgv-card-fade">
-      <LibraryGraphCard
-        v-if="selectedNode"
-        ref="cardRef"
-        :node-key="selectedNode"
-        :mode="mode"
-        :single-lib="singleLib"
-        :selected-libs="targetLibs"
-        :rows-by-key="rowsByKey"
-        :summaries="summaries"
-        :storage-by-key="storageByKey"
-        :active-tasks="activeTasks"
-        :open-disabled="openDisabled"
-        :open-tip="openTip"
-        :batch-busy="batchBusy"
-        @close="selectedNode = null"
-        @select-lib="emit('select-lib', $event)"
-        @open-folder="emit('open-folder', $event)"
-        @set-preview-mode="(m, ts) => emit('set-preview-mode', m, ts)"
-        @batch-kind-fill="(k, ts) => emit('batch-kind-fill', k, ts)"
-        @batch-kind-rebuild="(k, ts) => emit('batch-kind-rebuild', k, ts)"
-        @batch-kind-delete="(k, ts) => emit('batch-kind-delete', k, ts)"
-      />
-    </Transition>
+    <!-- 节点详情卡片（单图库完整维护操作 / 全部图库明细与预览上限）。
+         外面套一层高度动画：展开 / 收起时下面的内容平滑让位，不会瞬间跳动 -->
+    <div class="lgv-card-wrap" :class="{ open: !!selectedNode }">
+      <div class="lgv-card-clip">
+        <LibraryGraphCard
+          v-if="cardNode"
+          ref="cardRef"
+          :node-key="cardNode"
+          :mode="mode"
+          :single-lib="singleLib"
+          :selected-libs="targetLibs"
+          :rows-by-key="rowsByKey"
+          :summaries="summaries"
+          :storage-by-key="storageByKey"
+          :active-tasks="activeTasks"
+          :open-disabled="openDisabled"
+          :open-tip="openTip"
+          :batch-busy="batchBusy"
+          v-model:detail-open="detailOpen"
+          @close="selectedNode = null"
+          @select-lib="emit('select-lib', $event)"
+          @open-folder="emit('open-folder', $event)"
+          @set-preview-mode="(m, ts) => emit('set-preview-mode', m, ts)"
+          @batch-kind-fill="(k, ts) => emit('batch-kind-fill', k, ts)"
+          @batch-kind-rebuild="(k, ts) => emit('batch-kind-rebuild', k, ts)"
+          @batch-kind-delete="(k, ts) => emit('batch-kind-delete', k, ts)"
+        />
+      </div>
+    </div>
 
     <!-- 高像素预览三选一气泡 -->
     <Teleport to="body">
@@ -317,6 +321,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
+import { scrollParentOf, smoothScrollTo } from './graphLayout'
+import { skipReasonOf } from './libraryCachePlan'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
@@ -430,14 +436,123 @@ const hoverNodeKey = ref<GraphNodeKey | null>(null)
 const hoverBarKey = ref<GraphNodeKey | null>(null)
 const cardRef = ref<{ $el?: HTMLElement } | null>(null)
 
+// 卡片内容比选中状态多留一会儿：收起时先让高度动画走完，再把卡片摘掉，下面的内容不会突然上跳
+const cardNode = ref<GraphNodeKey | null>(null)
+const detailOpen = ref(false)
+let cardHideTimer: ReturnType<typeof setTimeout> | null = null
+watch(selectedNode, (v) => {
+  if (cardHideTimer) clearTimeout(cardHideTimer)
+  cardHideTimer = null
+  if (v) {
+    cardNode.value = v
+  } else {
+    // 树先平滑长回自然高度，卡片摘掉后再解除限制，前后没有突变
+    const svg = canvasRef.value?.querySelector<SVGSVGElement>('.lgv-svg')
+    if (svg) treeMax.value = Math.ceil((svg.getBoundingClientRect().width * VIEW_H) / VIEW_W)
+    cardHideTimer = setTimeout(() => {
+      cardNode.value = null
+      treeMax.value = null
+    }, 300)
+  }
+})
+
 function toggleNode(k: GraphNodeKey) {
   selectedNode.value = selectedNode.value === k ? null : k
   if (selectedNode.value) {
-    void nextTick(() => {
-      cardRef.value?.$el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-    })
+    void nextTick(() => fitLayout(true))
   }
 }
+
+// ===== 展开卡片时的布局：树和卡片同屏，只有一个滚动容器（外层面板），需要时平滑滚动 =====
+const rootRef = ref<HTMLElement>()
+const singleHeadRef = ref<HTMLElement>()
+const capRef = ref<HTMLElement>()
+const canvasRef = ref<HTMLElement>()
+// 树（svg）的最大高度（px）：给卡片让出空间；null 表示不限（没有卡片时）
+const treeMax = ref<number | null>(null)
+const TREE_MIN_H = 236
+const EDGE_PAD = 14
+
+function scrollerEl(): HTMLElement | null {
+  const root = rootRef.value
+  if (!root) return null
+  return props.mode === 'all' ? root : scrollParentOf(root.parentElement)
+}
+
+/**
+ * 计算树的最大高度，使「顶部标题 / 容量条 + 树 + 卡片主要内容」刚好放进可视区域；
+ * scroll 为 true 时（刚选中节点或切换节点），若卡片底部仍在可视区域外，平滑滚动把它带进来，
+ * 但滚动不会超过「容量条在可视区域顶部」这个位置，树不会被滚出去。
+ */
+function fitLayout(scroll: boolean, allowGrow = false) {
+  const sc = scrollerEl()
+  const canvas = canvasRef.value
+  const card = cardRef.value?.$el
+  const svg = canvas?.querySelector<SVGSVGElement>('.lgv-svg')
+  const keepTop = props.mode === 'all' ? capRef.value : singleHeadRef.value
+  if (!sc || !canvas || !card || !svg || !keepTop || !selectedNode.value) return
+
+  const scRect = sc.getBoundingClientRect()
+  const toContent = (r: DOMRect) => r.top - scRect.top + sc.scrollTop
+  const canvasTop = toContent(canvas.getBoundingClientRect())
+  const keepTopC = toContent(keepTop.getBoundingClientRect())
+  const svgBox = svg.getBoundingClientRect()
+  // 画布里除了树以外的部分（内边距、图例）
+  const chrome = canvas.offsetHeight - svgBox.height
+  // 卡片的「核心」高度：不含可展开的明细（展开明细只会往下长，不让树再缩）
+  const detail = card.querySelector<HTMLElement>('.lgc-detail-body')
+  const cardH = card.getBoundingClientRect().height - (detail?.offsetHeight ?? 0) + 10
+  const head = canvasTop - keepTopC
+  const V = sc.clientHeight
+  const avail = V - EDGE_PAD - 8 - head - chrome - cardH
+  // 不限高时的自然高度（宽度决定）
+  const natural = (svgBox.width * VIEW_H) / VIEW_W
+  let target = Math.max(TREE_MIN_H, Math.floor(avail))
+  // 卡片开着时树只会缩、不会再长回去：在节点之间切换不会反复伸缩（关掉卡片或改变窗口大小才重新计算）
+  if (!allowGrow && treeMax.value !== null) target = Math.min(target, treeMax.value)
+  if (treeMax.value === null) {
+    // 从「不限高」到有上限不会产生过渡：先固定在当前高度，下一帧再缩到目标，高度才会平滑变化
+    treeMax.value = Math.ceil(natural)
+    void nextTick(() => {
+      void svg.getBoundingClientRect() // 强制排版，让浏览器记下「当前高度」作为过渡起点
+      treeMax.value = target
+    })
+  } else {
+    treeMax.value = target
+  }
+  if (!scroll) return
+
+  const treeH = Math.min(natural, target)
+  const bottom = canvasTop + chrome + treeH + cardH + (detail?.offsetHeight ?? 0)
+  const t1 = bottom - V + EDGE_PAD
+  const t2 = keepTopC - 8
+  const cur = sc.scrollTop
+  if (t1 <= cur) return
+  smoothScrollTo(sc, Math.max(cur, Math.min(t1, t2)))
+}
+
+let fitRaf = 0
+function scheduleFit(e?: Event) {
+  cancelAnimationFrame(fitRaf)
+  const grow = e?.type === 'resize'
+  fitRaf = requestAnimationFrame(() => fitLayout(false, grow))
+}
+let cardRo: ResizeObserver | null = null
+watch(
+  () => cardRef.value?.$el,
+  (el) => {
+    cardRo?.disconnect()
+    cardRo = null
+    if (el && typeof ResizeObserver !== 'undefined') {
+      cardRo = new ResizeObserver(() => scheduleFit())
+      cardRo.observe(el)
+    }
+  },
+)
+// 展开 / 收起明细：新长出来的部分平滑带进视野（同样不把树滚出去）
+watch(detailOpen, () => {
+  void nextTick(() => fitLayout(true))
+})
 
 const focusKey = computed<GraphNodeKey | null>(() => {
   const k = hoverNodeKey.value ?? hoverBarKey.value ?? selectedNode.value
@@ -598,6 +713,8 @@ const agg = computed(() => {
   let thumbDone = 0
   let thumbBytes = 0
   let miniDone = 0
+  let miniPhotos = 0
+  let hashPhotos = 0
   let miniBytes = 0
   let hashDone = 0
   let hashBytes = 0
@@ -619,13 +736,24 @@ const agg = computed(() => {
     placeGroups += l.placeGroups
     if (s) {
       thumbDone += s.thumbDone
-      miniDone += s.miniDone
-      hashDone += s.thumbhashDone
+      // 「差 N / 已完成」只算会生成的图库：已停用的项、查看时生成 / 停用的预览不在此列（与补齐按钮、卡片顶部同一套规则）
+      if (!skipReasonOf('mini-thumb', l)) {
+        miniDone += s.miniDone
+        miniPhotos += l.photoCount
+      }
+      if (!skipReasonOf('thumbhash', l)) {
+        hashDone += s.thumbhashDone
+        hashPhotos += l.photoCount
+      }
       hashBytes += s.thumbhashBytes
-      heicEligible += s.heicEligible
-      heicDone += s.heicDone
-      pvEligible += s.previewEligible
-      pvDone += s.previewDone
+      if (!skipReasonOf('heic', l)) {
+        heicEligible += s.heicEligible
+        heicDone += s.heicDone
+      }
+      if (!skipReasonOf('preview', l)) {
+        pvEligible += s.previewEligible
+        pvDone += s.previewDone
+      }
       pvBytes += s.previewBytes
     }
     if (st) {
@@ -693,19 +821,19 @@ const agg = computed(() => {
       ...miniA,
       bytes: miniBytes,
       ...taskProgress('mini-thumb', rootSet),
-      dotTone: dotOf(miniA.state, miniDone, photos),
+      dotTone: dotOf(miniA.state, miniDone, miniPhotos),
       desc: miniA.state === 'off'
         ? `已停用${miniBytes > 0 ? ` · ${formatBytes(miniBytes)}` : ''}`
-        : `${formatBytes(miniBytes)} · ${photos === 0 ? '无照片' : miniDone >= photos ? '已完成' : `差 ${(photos - miniDone).toLocaleString()}`}`,
+        : `${formatBytes(miniBytes)} · ${miniPhotos === 0 ? '无照片' : miniDone >= miniPhotos ? '已完成' : `差 ${(miniPhotos - miniDone).toLocaleString()}`}`,
     },
     hash: {
       ...hashA,
       bytes: hashBytes,
       ...taskProgress('thumbhash', rootSet),
-      dotTone: dotOf(hashA.state, hashDone, photos),
+      dotTone: dotOf(hashA.state, hashDone, hashPhotos),
       desc: hashA.state === 'off'
         ? `已停用${hashBytes > 0 ? ` · ${formatBytes(hashBytes)}` : ''}`
-        : `${formatBytes(hashBytes)} · ${photos === 0 ? '无照片' : hashDone >= photos ? '已完成' : `差 ${(photos - hashDone).toLocaleString()}`}`,
+        : `${formatBytes(hashBytes)} · ${hashPhotos === 0 ? '无照片' : hashDone >= hashPhotos ? '已完成' : `差 ${(hashPhotos - hashDone).toLocaleString()}`}`,
     },
     heic: {
       ...heicA,
@@ -726,10 +854,10 @@ const agg = computed(() => {
       dotTone: dotOf(pvMode === 'off' ? 'off' : 'on', pvDone, pvEligible),
       desc: pvMode === 'off'
         ? `已停用${pvBytes > 0 ? ` · ${formatBytes(pvBytes)}` : ''}`
-        : pvEligible === 0
-          ? '无高像素图片'
-          : pvMode === 'on-demand'
-            ? `${formatBytes(pvBytes)} · 查看时生成`
+        : pvMode === 'on-demand'
+          ? `${formatBytes(pvBytes)} · 查看时生成`
+          : pvEligible === 0
+            ? pvMode === 'mixed' ? `${formatBytes(pvBytes)} · 无需补齐` : '无高像素图片'
             : pvMode === 'mixed'
               ? `${formatBytes(pvBytes)} · ${pvDone}/${pvEligible}`
               : `${formatBytes(pvBytes)} · ${pvDone >= pvEligible ? '已完成' : `${pvDone}/${pvEligible}`}`,
@@ -961,10 +1089,15 @@ function onDocKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', scheduleFit)
   document.addEventListener('pointerdown', onDocPointer)
   document.addEventListener('keydown', onDocKey, true)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', scheduleFit)
+  cardRo?.disconnect()
+  cancelAnimationFrame(fitRaf)
+  if (cardHideTimer) clearTimeout(cardHideTimer)
   stopScopeFloat?.()
   document.removeEventListener('pointerdown', onDocPointer)
   document.removeEventListener('keydown', onDocKey, true)
@@ -1239,6 +1372,8 @@ html.dark .lgv-canvas {
   height: auto;
   display: block;
   overflow: visible;
+  /* 展开卡片时给卡片让出高度（max-height 由脚本按可视区域计算），变化是平滑的 */
+  transition: max-height 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 /* 连线（不响应点击） */
@@ -1589,15 +1724,34 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
 }
 
 /* 卡片过渡 */
-.lgv-card-fade-enter-active,
-.lgv-card-fade-leave-active {
-  transition: opacity 0.16s ease, transform 0.16s ease;
+.lgv-card-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
-.lgv-card-fade-enter-from,
-.lgv-card-fade-leave-to {
+/* 展开时直接占好位置（树不动，滚动动画才能一步到位）；只有收起时高度才平滑回落，避免滚动位置被突然截断 */
+.lgv-card-wrap.open {
+  grid-template-rows: 1fr;
+  transition: none;
+}
+
+/* 动画期间需要裁剪；上下左右多留出的空间（负 margin 抵消）让卡片阴影不被裁掉 */
+.lgv-card-clip {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 8px 24px;
+  margin: 0 -8px -24px;
+}
+
+.lgv-card-wrap:not(.open) .lgv-card-clip {
   opacity: 0;
-  transform: translateY(-4px);
+  transition: opacity 0.16s ease;
+}
+
+.lgv-card-wrap.open .lgv-card-clip {
+  opacity: 1;
+  transition: opacity 0.2s ease 0.04s;
 }
 
 /* 类别色 */
@@ -1628,9 +1782,10 @@ html[data-motion='low'] .lgv-lock,
 html[data-motion='low'] .lgv-cnt-tag,
 html[data-motion='low'] .lgv-scope-btn,
 html[data-motion='low'] .lgv-scope-caret,
-html[data-motion='low'] .lgv-card-fade-enter-active,
-html[data-motion='low'] .lgv-card-fade-leave-active {
-  transition: none;
+html[data-motion='low'] .lgv-card-wrap,
+html[data-motion='low'] .lgv-card-clip,
+html[data-motion='low'] .lgv-svg {
+  transition: none !important;
 }
 </style>
 

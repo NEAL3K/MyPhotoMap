@@ -60,6 +60,7 @@
     <!-- ===== 全部图库模式：汇总 + 高像素上限设置 + 批量操作 + 明细列表 ===== -->
     <template v-else>
       <p class="lgc-desc">{{ batchDesc }}</p>
+      <p v-for="n in skipNotes" :key="n" class="lgc-skip-note">{{ n }}</p>
 
       <!-- 高像素预览全局上限设置（仅 preview 节点显示） -->
       <div v-if="nodeKey === 'preview'" class="lgc-limit">
@@ -117,11 +118,19 @@
           </button>
         </div>
       </div>
-      <p v-for="n in skipNotes" :key="n" class="lgc-skip-note">{{ n }}</p>
       <p v-if="nodeKey === 'geocode'" class="lgc-note">为避免批量误耗地图 API 额度，请在单个图库内查询地名（点击下方图库名可进入）。</p>
 
-      <!-- 按图库明细 -->
-      <div v-if="selectedLibs.length" class="lgc-list" role="list" aria-label="各图库明细">
+      <!-- 按图库明细：默认收起，展开后由外层面板统一滚动（卡片里不再套一层自己的滚动条） -->
+      <div v-if="selectedLibs.length" class="lgc-detail">
+        <button type="button" class="lgc-detail-toggle" :aria-expanded="detailOpen" @click="detailOpen = !detailOpen">
+          <svg class="lgc-detail-caret" :class="{ open: detailOpen }" viewBox="0 0 16 16" width="12" height="12"
+            fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+            aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
+          <span>各图库明细 · {{ selectedLibs.length }} 个</span>
+          <span v-if="!detailOpen && detailBrief" class="lgc-detail-brief">{{ detailBrief }}</span>
+        </button>
+        <div v-if="detailOpen" class="lgc-detail-body">
+      <div class="lgc-list" role="list" aria-label="各图库明细">
         <div v-for="item in detailRows" :key="item.key" class="lgc-row" role="listitem">
           <button type="button" class="lgc-row-name" @click="emit('select-lib', item.lib)">
             <span>{{ nameOf(item.lib) }}</span>
@@ -143,6 +152,8 @@
               :aria-pressed="item.lib.previewMode === 'on-demand'" :disabled="batchBusy"
               @click="emit('set-preview-mode', 'on-demand', [item.lib])">查看时</button>
           </div>
+        </div>
+      </div>
         </div>
       </div>
       <p v-else class="lgc-note">请先在上方选择至少一个图库。</p>
@@ -175,6 +186,9 @@ const props = defineProps<{
   openTip?: string
   batchBusy?: boolean
 }>()
+
+// 明细列表是否展开（由外层保存，切换节点时保持）
+const detailOpen = defineModel<boolean>('detailOpen', { default: false })
 
 const emit = defineEmits<{
   (e: 'close'): void
@@ -470,7 +484,11 @@ function countsFor(libs: LibraryInfo[]) {
   return { missing, total, done, bytes }
 }
 
+// 删除作用于所选的全部图库（已停用的图库里留下的旧文件也能删）；「已完成 / 还差」只算会生成的图库，跟按钮的张数同一套规则
 const batchCounts = computed(() => countsFor(props.selectedLibs))
+const planCounts = computed(() =>
+  countsFor(cacheKind.value ? props.selectedLibs.filter((l) => skipReasonOf(cacheKind.value!, l) === null) : props.selectedLibs),
+)
 
 // 补齐 / 重新生成只针对真正会生成的图库：已停用的项、查看时生成的预览一律不在此列，张数也不算进去（后端同样会跳过）
 const nodePlan = computed(() =>
@@ -484,7 +502,13 @@ const allOff = computed(() => {
   return !!p && props.selectedLibs.length > 0 && p.skipped.reduce((n, g) => n + g.libs.length, 0) === props.selectedLibs.length
 })
 // 被跳过图库的小字说明，例如「2 个图库为查看时生成，不在此列」
-const skipNotes = computed(() => (nodePlan.value?.skipped ?? []).map((g) => skipNote(g.reason, g.libs.length)))
+const skipNotes = computed(() => {
+  if (props.nodeKey === 'geocode') {
+    const n = props.selectedLibs.filter((l) => l.disabledFeatures?.geocode).length
+    return n > 0 ? [`${n} 个图库已停用自动地名，不在此列`] : []
+  }
+  return (nodePlan.value?.skipped ?? []).map((g) => skipNote(g.reason, g.libs.length))
+})
 const allOffHint = computed(() => {
   const reasons = new Set((nodePlan.value?.skipped ?? []).map((g) => g.reason))
   return reasons.size === 1 && reasons.has('on-demand') ? ON_DEMAND_HINT : OFF_HINT
@@ -520,11 +544,17 @@ const batchDesc = computed(() => {
     const places = props.selectedLibs.reduce((sum, l) => sum + l.placeGroups, 0)
     return `已有 ${named.toLocaleString()} / ${places.toLocaleString()} 个地点（按图库汇总）`
   }
-  const { done, total, missing } = batchCounts.value
-  if (total === 0) return '所选图库无符合条件的照片'
+  const { done, total, missing } = planCounts.value
+  if (total === 0) return skipNotes.value.length ? '所选图库都不参与批量生成' : '所选图库无符合条件的照片'
   return missing === 0
     ? `已全部完成（${done.toLocaleString()} / ${total.toLocaleString()} 张）`
     : `已完成 ${done.toLocaleString()} / ${total.toLocaleString()} 张，还差 ${missing.toLocaleString()} 张`
+})
+
+// 明细收起时在标题行后面给一句简讯：哪几个图库还有缺口
+const detailBrief = computed(() => {
+  const n = detailRows.value.filter((r) => r.warn).length
+  return n > 0 ? `${n} 个图库有缺口` : ''
 })
 
 function taskPctText(t: TaskInfo) {
@@ -631,6 +661,7 @@ onMounted(() => {
 
 <style scoped>
 .lgc {
+  --lib-danger-fs: var(--sd-fs-body);
   margin-top: 10px;
   padding: 14px 16px;
   border-radius: 12px;
@@ -946,14 +977,60 @@ html.dark .lgc-chip.on {
 }
 
 /* 全部图库模式明细列表 */
+.lgc-detail {
+  margin-top: 10px;
+}
+
+.lgc-detail-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-cap);
+  text-align: left;
+  cursor: pointer;
+}
+
+.lgc-detail-toggle:hover {
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-highlighted);
+}
+
+.lgc-detail-toggle:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+.lgc-detail-caret {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+
+.lgc-detail-caret.open {
+  transform: rotate(90deg);
+}
+
+.lgc-detail-brief {
+  margin-left: auto;
+  color: var(--sd-warn);
+}
+
+html[data-motion='low'] .lgc-detail-caret {
+  transition: none;
+}
+
+/* 明细列表不自带滚动条：很长时由外层面板统一滚动，避免两层同向滚动 */
 .lgc-list {
   display: flex;
   flex-direction: column;
-  margin-top: 12px;
-  max-height: 196px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
+  margin-top: 4px;
   border-top: 1px solid var(--ui-border);
 }
 
