@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
-import { confirmDraft, dismissDraft, listDismissed, mergeDrafts, querySuggestions, restoreDismissed } from '../services/suggestions'
+import { batchConfirmDrafts, confirmDraft, dismissDraft, listDismissed, mergeDrafts, querySuggestions, restoreDismissed } from '../services/suggestions'
 import { broadcastEvent } from '../services/websocket'
 
 export const suggestionsRouter = Router()
@@ -17,6 +17,21 @@ suggestionsRouter.post(
     const r = confirmDraft(req.body)
     if ('album' in r && r.album) {
       broadcastEvent({ type: 'albums-changed', albumId: r.album.id })
+      broadcastEvent({ type: 'suggestions-changed' })
+      return res.status(201).json(r)
+    }
+    res.json(r)
+  }),
+)
+
+// 批量确认草稿 → 各自新建一本相册（单事务）：{ items: [{ draftId, presetId?, overrides?, name?, description? }], dryRun? }
+suggestionsRouter.post(
+  '/batch-confirm',
+  requireToken,
+  route((req, res) => {
+    const r = batchConfirmDrafts(req.body)
+    if (!('dryRun' in r)) {
+      broadcastEvent({ type: 'albums-changed' })
       broadcastEvent({ type: 'suggestions-changed' })
       return res.status(201).json(r)
     }
