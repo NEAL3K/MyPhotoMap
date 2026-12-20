@@ -155,8 +155,57 @@ test('图库设置、查看时预览 LRU 淘汰与各类缓存维护（fill / re
     setPreviewModesBatch([rootA, rootB], 'eager')
     assert.equal(getPreviewMode(rootA), 'eager')
     assert.equal(getPreviewMode(rootB), 'eager')
+
+    // 10. 停用开关、previewMode === 'off' 与清空自动地名（保留手动与共用组）
+    const { setFeatureDisabled, getDisabledFeatures } = await import('../src/services/librarySettings')
+    const { withPreviewUrl, ensureScreenPreview } = await import('../src/services/screenPreview')
+    const { acquireTileSource } = await import('../src/services/tiles')
+    const { clearLibraryAutoPlaceNames } = await import('../src/services/libraries')
+
+    setPreviewMode(rootA, 'off')
+    assert.equal(getPreviewMode(rootA), 'off')
+    const pRow = db.prepare('SELECT id, width, height, mimeType, scanRoot, previewUrl FROM photos WHERE id = ?').get('a1') as any
+    assert.equal(withPreviewUrl(pRow).previewUrl, null)
+    const ensureOff = await ensureScreenPreview('a1', { priority: 'high' })
+    assert.equal(ensureOff.status, 'not-needed')
+    await assert.rejects(() => acquireTileSource('a1'), /停用/)
+
+    setFeatureDisabled(rootA, 'mini-thumb', true)
+    setFeatureDisabled(rootA, 'geocode', true)
+    assert.equal(getDisabledFeatures(rootA)['mini-thumb'], true)
+    assert.equal(getDisabledFeatures(rootA).geocode, true)
+    assert.equal(getDisabledFeatures(rootA).thumbhash, false)
+    setFeatureDisabled(rootA, 'mini-thumb', false)
+    assert.equal(getDisabledFeatures(rootA)['mini-thumb'], false)
+
+    // 构造 3 个地点组：1 个 rootA 独有自动地名，1 个 rootA 独有手动覆盖地名，1 个 A/B 共用地名
+    db.prepare(`INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, city, autoName, overrideName, geocodedAt) VALUES (10, 30, 120, 30, 120, '杭州', '西湖', NULL, '2026-12-01')`).run()
+    db.prepare(`INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, city, autoName, overrideName, geocodedAt) VALUES (11, 31, 121, 31, 121, '上海', '自动名', '手动组名', '2026-12-01')`).run()
+    db.prepare(`INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, city, autoName, overrideName, geocodedAt) VALUES (12, 32, 122, 32, 122, '南京', '夫子庙', NULL, '2026-12-01')`).run()
+    db.prepare(`UPDATE photos SET placeGroupId = 10, locationName = '西湖', placeOverride = NULL WHERE id = 'a1'`).run()
+    db.prepare(`UPDATE photos SET placeGroupId = 11, locationName = '手动组名', placeOverride = NULL WHERE id = 'a2'`).run()
+    db.prepare(`UPDATE photos SET placeGroupId = 12, locationName = '夫子庙' WHERE id IN ('a3', 'b1')`).run()
+    db.prepare(`UPDATE photos SET placeOverride = '单张手动' WHERE id = 'a1'`).run()
+
+    const clr = clearLibraryAutoPlaceNames(rootA)
+    assert.equal(clr.clearedGroups, 2) // 10, 11
+    assert.equal(clr.keptSharedGroups, 1) // 12 共用保留
+    const g10 = db.prepare('SELECT autoName, geocodedAt FROM place_groups WHERE id = 10').get() as any
+    const g11 = db.prepare('SELECT autoName, overrideName FROM place_groups WHERE id = 11').get() as any
+    const g12 = db.prepare('SELECT autoName FROM place_groups WHERE id = 12').get() as any
+    assert.equal(g10.autoName, null)
+    assert.equal(g10.geocodedAt, null)
+    assert.equal(g11.autoName, null)
+    assert.equal(g11.overrideName, '手动组名')
+    assert.equal(g12.autoName, '夫子庙')
+    const pa1 = db.prepare('SELECT locationName FROM photos WHERE id = ?').get('a1') as any
+    const pa2 = db.prepare('SELECT locationName FROM photos WHERE id = ?').get('a2') as any
+    assert.equal(pa1.locationName, '单张手动')
+    assert.equal(pa2.locationName, '手动组名')
+
     deleteLibrarySettings(rootA)
     assert.equal(getLastScanAt(rootA), null)
+    assert.equal(getDisabledFeatures(rootA).geocode, false)
   } finally {
     await home.cleanup()
   }

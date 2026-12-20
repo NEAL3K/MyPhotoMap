@@ -2,6 +2,7 @@ import path from 'node:path'
 import { scanOnce, normalizeKey } from './scan'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { startAutoGeocode } from './libraries'
+import { getDisabledFeatures } from './librarySettings'
 
 /** 图库键：与 photos.scanRoot 同写法（绝对路径、/ 分隔） */
 export const libraryKeyOf = (folderPath: string) => normalizeKey(path.resolve(folderPath))
@@ -23,8 +24,8 @@ export function startScanTask(folderPath: string, threadCount?: number): { task:
         threadCount,
         ctx.cancelled,
       )
-      // 扫完自动查新地点的地名（被取消的扫描不查，免得替主人花额度；之后可手动补全）
-      if (!r.cancelled) {
+      // 扫完自动查新地点的地名（被取消或已停用地名的图库不查，免得替主人花额度；之后可手动补全）
+      if (!r.cancelled && !getDisabledFeatures(root).geocode) {
         try {
           startAutoGeocode(root)
         } catch (e) {

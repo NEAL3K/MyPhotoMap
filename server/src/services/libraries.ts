@@ -9,7 +9,7 @@ import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places'
 import { getApiUsage } from './apiUsage'
 import { invalidateLibraryStorage } from './libraryStorage'
-import { deleteLibrarySettings, getLastScanAt, getPreviewMode, type PreviewMode } from './librarySettings'
+import { deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
 import { iso1A2Code } from '@rapideditor/country-coder'
@@ -29,6 +29,7 @@ export type LibraryInfo = {
   pendingGroups: number
   namedGroups: number
   previewMode: PreviewMode
+  disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null
   covers: { id: string; thumbnailUrl: string }[]
 }
@@ -245,6 +246,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       pendingGroups,
       namedGroups: Math.max(0, placeGroups - pendingGroups),
       previewMode: getPreviewMode(root),
+      disabledFeatures: getDisabledFeatures(root),
       lastScanAt: getLastScanAt(root),
       covers: coverMap.get(root) ?? [],
     }
@@ -454,6 +456,38 @@ export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { s
 export function startAutoGeocode(root: string): TaskInfo | null {
   const r = startLibraryGeocode(root, 'fill')
   return r && r.started ? r.task ?? null : null
+}
+
+/**
+ * 清空指定图库独有地点组的自动地名与原始响应（保留与其他图库共用的组，以及所有手动填写的 overrideName / placeOverride）
+ */
+export function clearLibraryAutoPlaceNames(root: string | null): { clearedGroups: number; keptSharedGroups: number } {
+  const db = getDB()
+  const groups = libraryGroups(root)
+  const uniqueIds = groups.filter((g) => !g.shared).map((g) => g.id)
+  const keptSharedGroups = groups.length - uniqueIds.length
+  let clearedGroups = 0
+  if (uniqueIds.length > 0) {
+    const upd = db.prepare(
+      `UPDATE place_groups
+       SET autoName = NULL, autoSource = NULL, geocodedAt = NULL, geocodeError = NULL,
+           candidates = NULL, city = NULL, district = NULL, country = NULL, farFetchedAt = NULL
+       WHERE id = ?
+         AND (autoName IS NOT NULL OR autoSource IS NOT NULL OR geocodedAt IS NOT NULL
+              OR geocodeError IS NOT NULL OR candidates IS NOT NULL OR city IS NOT NULL
+              OR district IS NOT NULL OR country IS NOT NULL OR farFetchedAt IS NOT NULL)`,
+    )
+    const delRaw = db.prepare('DELETE FROM place_raw WHERE groupId = ?')
+    db.transaction(() => {
+      for (const id of uniqueIds) {
+        const res = upd.run(id)
+        const rawRes = delRaw.run(id)
+        if (res.changes > 0 || rawRes.changes > 0) clearedGroups++
+      }
+    })()
+    resolvePhotos()
+  }
+  return { clearedGroups, keptSharedGroups }
 }
 
 // 在系统文件管理器中打开图库文件夹；'not-found' 图库不存在，'inaccessible' 目录无法访问

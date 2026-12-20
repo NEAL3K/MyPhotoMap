@@ -4,6 +4,7 @@ import vm from 'node:vm'
 import sharp from 'sharp'
 import { getDB } from '../db'
 import { planScreenPreview, type PreviewInfo } from './screenPreview'
+import { getPreviewMode } from './librarySettings'
 
 /**
  * 放大瓦片：查看器放大到比屏幕尺寸预览更清晰时，浏览器不再整张加载几十 MB 的原图，而是按视口请求 512×512 的小块。
@@ -107,14 +108,17 @@ export function getTileCacheInfo() {
     : { photoId: null as string | null, width: 0, height: 0, bytes: 0 }
 }
 
-type PhotoRow = PreviewInfo & { id: string; storageKey: string | null }
+type PhotoRow = PreviewInfo & { id: string; storageKey: string | null; scanRoot: string | null }
 
 function findPhoto(photoId: string): PhotoRow & { storageKey: string } {
   const row = getDB()
-    .prepare('SELECT id, storageKey, width, height, mimeType FROM photos WHERE id = ?')
+    .prepare('SELECT id, storageKey, scanRoot, width, height, mimeType FROM photos WHERE id = ?')
     .get(photoId) as PhotoRow | undefined
   if (!row) throw new TileError(404, '照片不存在')
-  // 只有做屏幕尺寸预览的照片（像素很多的）才做瓦片；小图放大直接用原图
+  // 只有做屏幕尺寸预览的照片（像素很多的）才做瓦片；小图或已停用预览的图库直接用原图
+  if (getPreviewMode(row.scanRoot ?? null) === 'off') {
+    throw new TileError(404, '该图库已停用高像素图片预览，放大直接使用原图')
+  }
   if (!row.storageKey || !planScreenPreview(row)) throw new TileError(404, '这张照片不需要瓦片，直接用原图')
   return row as PhotoRow & { storageKey: string }
 }

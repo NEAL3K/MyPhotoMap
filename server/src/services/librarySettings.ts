@@ -7,9 +7,14 @@ import { normalizeKey } from '../utils/keys'
  * 键使用规范化后的 scanRoot（Windows 下统一转小写），未归属图库（null）用 '__null__'。
  */
 
-export type PreviewMode = 'eager' | 'on-demand'
+export type PreviewMode = 'eager' | 'on-demand' | 'off'
+export type FeatureKey = 'mini-thumb' | 'thumbhash' | 'heic' | 'geocode'
+export type DisabledFeaturesMap = Record<FeatureKey, boolean>
+
+export const FEATURE_KEYS: readonly FeatureKey[] = ['mini-thumb', 'thumbhash', 'heic', 'geocode']
 
 const KEY_PREVIEW_MODES = 'libraryPreviewModes'
+const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
 const KEY_LAST_SCAN_AT = 'libraryLastScanAt'
 const KEY_PREVIEW_CACHE_LIMIT = 'previewCacheLimitBytes'
 
@@ -41,14 +46,16 @@ function writeMap<T>(settingKey: string, map: Record<string, T>): void {
 
 export function getPreviewMode(root: string | null): PreviewMode {
   const map = readMap<string>(KEY_PREVIEW_MODES)
-  return map[keyOf(root)] === 'on-demand' ? 'on-demand' : 'eager'
+  const v = map[keyOf(root)]
+  if (v === 'on-demand' || v === 'off') return v
+  return 'eager'
 }
 
 export function setPreviewMode(root: string | null, mode: PreviewMode): void {
   const map = readMap<PreviewMode>(KEY_PREVIEW_MODES)
   const k = keyOf(root)
   if (mode === 'eager') delete map[k]
-  else map[k] = 'on-demand'
+  else map[k] = mode
   writeMap(KEY_PREVIEW_MODES, map)
 }
 
@@ -57,9 +64,37 @@ export function setPreviewModesBatch(roots: (string | null)[], mode: PreviewMode
   for (const root of roots) {
     const k = keyOf(root)
     if (mode === 'eager') delete map[k]
-    else map[k] = 'on-demand'
+    else map[k] = mode
   }
   writeMap(KEY_PREVIEW_MODES, map)
+}
+
+export function getDisabledFeatures(root: string | null): DisabledFeaturesMap {
+  const map = readMap<Partial<Record<FeatureKey, boolean>>>(KEY_DISABLED_FEATURES)
+  const item = map[keyOf(root)] ?? {}
+  return {
+    'mini-thumb': !!item['mini-thumb'],
+    thumbhash: !!item.thumbhash,
+    heic: !!item.heic,
+    geocode: !!item.geocode,
+  }
+}
+
+export function setFeatureDisabled(root: string | null, feature: FeatureKey, disabled: boolean): void {
+  setFeaturesDisabledBatch([root], feature, disabled)
+}
+
+export function setFeaturesDisabledBatch(roots: (string | null)[], feature: FeatureKey, disabled: boolean): void {
+  const map = readMap<Partial<Record<FeatureKey, boolean>>>(KEY_DISABLED_FEATURES)
+  for (const root of roots) {
+    const k = keyOf(root)
+    const cur = { ...(map[k] ?? {}) }
+    if (disabled) cur[feature] = true
+    else delete cur[feature]
+    if (Object.keys(cur).length === 0) delete map[k]
+    else map[k] = cur
+  }
+  writeMap(KEY_DISABLED_FEATURES, map)
 }
 
 export function getPreviewCacheLimitBytes(): number {
@@ -98,6 +133,11 @@ export function deleteLibrarySettings(root: string | null): void {
   if (k in modes) {
     delete modes[k]
     writeMap(KEY_PREVIEW_MODES, modes)
+  }
+  const disabled = readMap<Partial<Record<FeatureKey, boolean>>>(KEY_DISABLED_FEATURES)
+  if (k in disabled) {
+    delete disabled[k]
+    writeMap(KEY_DISABLED_FEATURES, disabled)
   }
   const scans = readMap<string>(KEY_LAST_SCAN_AT)
   if (k in scans) {

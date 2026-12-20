@@ -54,8 +54,11 @@ export function previewUrlSql(alias = 'p'): string {
   return `COALESCE(${a}previewUrl, CASE WHEN ${previewEligibleSql(alias)} THEN '/api/photos/' || ${a}id || '/screen' END)`
 }
 
-/** 给 SELECT * 查出来的照片补上 previewUrl（规则同 previewUrlSql） */
-export function withPreviewUrl<T extends { id: string; previewUrl?: string | null }>(row: T & PreviewInfo): T {
+/** 给 SELECT * 查出来的照片补上 previewUrl（规则同 previewUrlSql；所属图库停用预览时返回 null） */
+export function withPreviewUrl<T extends { id: string; previewUrl?: string | null; scanRoot?: string | null }>(row: T & PreviewInfo): T {
+  if (getPreviewMode(row.scanRoot ?? null) === 'off') {
+    return { ...row, previewUrl: null }
+  }
   if (row.previewUrl) return row
   return { ...row, previewUrl: planScreenPreview(row) ? onDemandPreviewUrl(row.id) : null }
 }
@@ -346,6 +349,11 @@ async function doEnsure(photoId: string, force = false, markViewed = false): Pro
       removeScreenPreview(row.previewKey)
       db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?').run(photoId)
     }
+    return { status: 'not-needed' }
+  }
+
+  const mode = getPreviewMode(row.scanRoot ?? null)
+  if (mode === 'off' && !force) {
     return { status: 'not-needed' }
   }
 
