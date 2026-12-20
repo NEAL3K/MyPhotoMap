@@ -160,17 +160,11 @@
                       <span class="lib-stat-label">照片</span>
                       <span class="lib-stat-num">{{ cur.photoCount }}</span>
                     </div>
-                    <!-- 「空间」卡片：背面为 B 方案缩小版相纸叠层，悬停抽出并与下方联动高亮 -->
-                    <LibrarySpaceCard
-                      :flipped="cardFlipped"
-                      :ready="curCacheReady"
-                      :original-text="formatSize(cur.totalSize)"
-                      :cache-text="formatBytes(curCacheTotalBytes)"
-                      :wait-text="waitText"
-                      :sheets="paperSheets"
-                      :active-key="hoverKey"
-                      @toggle="cardFlipped = !cardFlipped"
-                      @hover="hoverKey = $event" />
+                    <div class="lib-stat">
+                      <span class="lib-stat-label">空间</span>
+                      <span class="lib-stat-num">{{ formatSize(cur.totalSize) }}</span>
+                      <span class="lib-stat-sub">{{ curCacheReady ? (curCacheTotalBytes > 0 ? `缓存 ${formatBytes(curCacheTotalBytes)}` : '无缓存') : waitText }}</span>
+                    </div>
                     <div class="lib-stat">
                       <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
                         :replay-key="selKey" />
@@ -192,9 +186,8 @@
                     :total-cache-bytes="curCacheTotalBytes"
                     :wait-text="waitText"
                     :groups="maintGroups"
-                    :active-key="hoverKey"
-                    :selecting="selecting"
-                    @hover="hoverKey = $event" />
+                    :reset-key="selKey"
+                    :selecting="selecting" />
 
                   <div class="lib-group lib-group-last">
                     <div class="lib-row">
@@ -307,7 +300,6 @@ import ScanModal from '../ScanModal.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
-import LibrarySpaceCard, { type PaperSheetItem } from './LibrarySpaceCard.vue'
 import LibraryMaintPanel, { type MaintGroupSpec } from './LibraryMaintPanel.vue'
 import LibraryBatchTable from './LibraryBatchTable.vue'
 import type { RowMenuItem } from './RowMenu.vue'
@@ -358,10 +350,6 @@ const scanPath = ref('')
 // 批量扫描的勾选模式（侧栏）
 const selecting = ref(false)
 const picked = ref<Set<string>>(new Set())
-
-// 空间卡片翻面与联动高亮
-const cardFlipped = ref(false)
-const hoverKey = ref<SpaceKey | null>(null)
 
 // 打开文件夹
 const openError = ref('')
@@ -511,22 +499,6 @@ const batchDelPreviewBytes = computed(() => {
     total += p?.screenPreviews.bytes ?? maintSummaries.value[keyOf(l)]?.previewBytes ?? 0
   }
   return total
-})
-
-// 「空间」卡片背面的相纸叠层（B 方案缩小版）
-const paperSheets = computed<PaperSheetItem[]>(() => {
-  const l = cur.value
-  if (!l) return []
-  const p = curParts.value
-  const thBytes = curThumbhashBytes.value
-  return [
-    { key: 'thumb', label: '缩略图', value: p.thumbs.bytes > 0 ? formatBytes(p.thumbs.bytes) : '—', tone: 'sc-thumb', tilt: -1.1 },
-    { key: 'mini-thumb', label: '迷你缩略图', value: p.miniThumbs.bytes > 0 ? formatBytes(p.miniThumbs.bytes) : '—', tone: 'sc-mini', tilt: 1.2 },
-    { key: 'thumbhash', label: '占位图', value: thBytes > 0 ? formatBytes(thBytes) : '—', tone: 'sc-hash', tilt: -0.7 },
-    { key: 'heic', label: 'HEIC 转换', value: p.previews.bytes > 0 ? formatBytes(p.previews.bytes) : '—', tone: 'sc-heic', tilt: 0.9 },
-    { key: 'preview', label: '高像素预览', value: p.screenPreviews.bytes > 0 ? formatBytes(p.screenPreviews.bytes) : '—', tone: 'sc-preview', tilt: -1.3 },
-    { key: 'orig', label: '原图', value: formatSize(l.totalSize), tone: 'sc-orig', tilt: 0.8 },
-  ]
 })
 
 // 构建 A 方案分组维护行数据
@@ -954,12 +926,6 @@ function onBatchSelect(l: LibraryInfo) {
   batchOpen.value = false
   selKey.value = keyOf(l)
 }
-
-watch(selKey, () => {
-  cardFlipped.value = false
-  hoverKey.value = null
-})
-watch(curCacheReady, (ok) => { if (!ok) cardFlipped.value = false })
 
 async function loadMaintSummary() {
   try {
@@ -1451,8 +1417,6 @@ watch(
       return
     }
     storage.start()
-    cardFlipped.value = false
-    hoverKey.value = null
     batchOpen.value = false
     exitSelect()
     selKey.value = null
@@ -1974,6 +1938,16 @@ onBeforeUnmount(() => {
   z-index: 1;
   font-size: var(--sd-fs-section);
   color: var(--ui-text-highlighted);
+}
+
+.lib-stat-sub {
+  position: relative;
+  z-index: 1;
+  min-height: 1.5em;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
 }
 
 .lib-group {

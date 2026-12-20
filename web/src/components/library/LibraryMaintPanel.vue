@@ -8,19 +8,24 @@
       </span>
     </div>
 
-    <!-- 联动容量条：原图用「≈」断开压缩显示，缓存部分按真实字节比例放大 -->
-    <div class="lmp-bar" @mouseleave="emit('hover', null)">
-      <div class="lmp-seg is-orig" :class="segClass('orig')" @mouseenter="emit('hover', 'orig')">
+    <!-- 联动容量条：原图用「≈」断开压缩显示，缓存部分按真实字节比例放大。
+         悬停某段只略微提亮该段本身；点击选中某段时，该段与对应行提亮，其他缓存段与缓存行压暗。 -->
+    <div class="lmp-bar">
+      <button type="button" class="lmp-seg is-orig" :class="segClass('orig')"
+        :aria-pressed="selectedKey === 'orig'" :aria-label="`原图 ${formatSize(library.totalSize)}`"
+        @click.stop="toggleSelect('orig')">
         <span>原图 {{ formatSize(library.totalSize) }}</span>
-      </div>
+      </button>
       <div class="lmp-brk" aria-hidden="true">≈</div>
       <div v-if="segments.length" class="lmp-cache-track">
-        <div v-for="s in segments" :key="s.key" class="lmp-seg"
+        <button v-for="s in segments" :key="s.key" type="button" class="lmp-seg"
           :class="[s.tone, segClass(s.key), { run: s.running }]"
           :style="{ flex: `${s.weight} 0 6px` }"
+          :aria-pressed="selectedKey === s.key"
+          :aria-label="`${s.label}：${formatBytes(s.bytes)}${s.running ? '（生成中）' : ''}`"
           v-tooltip="`${s.label}：${formatBytes(s.bytes)}${s.running ? '（生成中）' : ''}`"
-          @mouseenter="emit('hover', s.key)">
-        </div>
+          @click.stop="toggleSelect(s.key)">
+        </button>
       </div>
       <div v-else class="lmp-cache-empty">
         <span>{{ cacheReady ? '暂无缓存' : waitText }}</span>
@@ -31,13 +36,12 @@
       <span>缓存 {{ cacheReady ? formatBytes(totalCacheBytes) : waitText }}</span>
     </div>
 
-    <!-- 分组列表：靠留白和小号次要色标题区分，不加多余分隔线 -->
-    <div class="lmp-groups" @mouseleave="emit('hover', null)">
+    <!-- 分组列表：靠留白和小号次要色标题区分，不加多余分隔线；行本身不可点，不做悬停高亮 -->
+    <div class="lmp-groups">
       <div v-for="(grp, gi) in groups" :key="grp.title" class="lmp-grp" :class="{ first: gi === 0 }">
         <h5 class="lmp-grp-title">{{ grp.title }}</h5>
         <div v-for="row in grp.rows" :key="row.key" class="lmp-op">
-          <div class="lmp-row" :class="[row.tone, { on: activeKey === row.key, dim: activeKey !== null && activeKey !== row.key }]"
-            @mouseenter="emit('hover', row.key)">
+          <div class="lmp-row" :class="[row.tone, rowClass(row.key)]">
             <span class="lmp-sw" :class="{ dot: row.isDot, ok: row.state === 'ok', warn: row.state === 'warn' }" aria-hidden="true"></span>
             <span class="lmp-name">
               <span>{{ row.label }}</span>
@@ -76,7 +80,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import HelpTip from '../settings/HelpTip.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import RowMenu, { type RowMenuItem } from './RowMenu.vue'
@@ -112,15 +116,33 @@ const props = defineProps<{
   totalCacheBytes: number
   waitText: string
   groups: MaintGroupSpec[]
-  activeKey: SpaceKey | null
+  resetKey?: string | null
   selecting?: boolean
 }>()
 
-const emit = defineEmits<{
-  (e: 'hover', key: SpaceKey | null): void
-}>()
-
 const BAR_KEYS: SpaceKey[] = ['thumb', 'mini-thumb', 'thumbhash', 'heic', 'preview']
+const BAR_KEY_SET = new Set<SpaceKey>(BAR_KEYS)
+
+const selectedKey = ref<SpaceKey | null>(null)
+
+watch(() => props.resetKey, () => {
+  selectedKey.value = null
+})
+
+function toggleSelect(k: SpaceKey) {
+  selectedKey.value = selectedKey.value === k ? null : k
+}
+
+function onDocClick(e: MouseEvent) {
+  if (selectedKey.value === null) return
+  const target = e.target as Element | null
+  if (!target) return
+  if (target.closest('.lmp-seg, .lmp-btn, .rm-btn, .rm-pop')) return
+  selectedKey.value = null
+}
+
+onMounted(() => document.addEventListener('click', onDocClick))
+onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 const segments = computed(() => {
   const flat = props.groups.flatMap((g) => g.rows)
@@ -139,8 +161,14 @@ const segments = computed(() => {
 })
 
 function segClass(k: SpaceKey) {
-  if (props.activeKey === null) return ''
-  return props.activeKey === k ? 'on' : 'dim'
+  if (selectedKey.value === null) return ''
+  return selectedKey.value === k ? 'on' : 'dim'
+}
+
+// 只有与容量条对应的 5 个缓存行参与选中高亮与压暗；「照片信息」组的扫描和地名永远不参与
+function rowClass(k: SpaceKey) {
+  if (selectedKey.value === null || !BAR_KEY_SET.has(k)) return ''
+  return selectedKey.value === k ? 'on' : 'dim'
 }
 </script>
 
@@ -204,10 +232,23 @@ function segClass(k: SpaceKey) {
 
 .lmp-seg {
   position: relative;
+  padding: 0;
+  border: 0;
   border-radius: 5px;
   background: var(--sc, #888);
-  transition: transform 0.18s ease, opacity 0.15s ease, flex-grow 0.35s ease;
+  transition: transform 0.18s ease, opacity 0.15s ease, filter 0.15s ease, flex-grow 0.35s ease;
   cursor: pointer;
+}
+
+/* 悬停某一段只略微提亮它自己，不压暗其他段，也不影响下方行 */
+.lmp-seg:hover {
+  filter: brightness(1.09);
+}
+
+.lmp-seg:focus-visible {
+  outline: 2px solid var(--ui-text-highlighted);
+  outline-offset: 2px;
+  z-index: 3;
 }
 
 .lmp-seg.is-orig {
@@ -225,6 +266,10 @@ function segClass(k: SpaceKey) {
 html.dark .lmp-seg.is-orig {
   background: repeating-linear-gradient(135deg, #4a4a52 0 6px, #55555d 6px 12px);
   color: #e4e4e7;
+}
+
+html.dark .lmp-seg:hover {
+  filter: brightness(1.14);
 }
 
 .lmp-brk {
@@ -449,7 +494,7 @@ html.dark .lmp-seg.is-orig {
   color: var(--ui-text-highlighted);
 }
 
-/* 类别色（与 LibrarySpaceCard 一致） */
+/* 类别色（日夜均可辨认） */
 .sc-orig { --sc: #71717a; }
 .sc-thumb { --sc: #4f8ef7; }
 .sc-mini { --sc: #8b76e8; }
