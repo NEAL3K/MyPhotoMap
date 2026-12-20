@@ -78,6 +78,9 @@ export type PlaceGroupFacet = {
   label: string
   country: string | null
   city: string | null
+  startTime: string | null // 这组照片的起止时间（供同名地点组区分）
+  endTime: string | null
+  offsetMinutes: number | null // 拍摄地时区偏移（分钟），取组内第一张带偏移的照片；没有则为 null
   count: number
 }
 
@@ -143,6 +146,8 @@ type PlaceGroupRow = {
   autoName: string | null
   city: string | null
   country: string | null
+  startTime: string | null
+  endTime: string | null
 }
 
 function dayMatches(day: string | null, dateFrom?: string, dateTo?: string, dateRanges?: DateRange[]): boolean {
@@ -186,12 +191,18 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
 
   // 查询 place_groups 元信息（数量通常很少，全读出来映射显示名）
   const groupRows = db
-    .prepare('SELECT id, overrideName, autoName, city, country FROM place_groups')
+    .prepare('SELECT id, overrideName, autoName, city, country, startTime, endTime FROM place_groups')
     .all() as PlaceGroupRow[]
-  const groupMeta = new Map<number, { label: string; country: string | null; city: string | null }>()
+  const groupMeta = new Map<number, { label: string; country: string | null; city: string | null; startTime: string | null; endTime: string | null }>()
   for (const g of groupRows) {
     const label = g.overrideName?.trim() || g.autoName?.trim() || g.city?.trim() || `地点组 #${g.id}`
-    groupMeta.set(g.id, { label, country: g.country?.trim() || null, city: g.city?.trim() || null })
+    groupMeta.set(g.id, {
+      label,
+      country: g.country?.trim() || null,
+      city: g.city?.trim() || null,
+      startTime: g.startTime || null,
+      endTime: g.endTime || null,
+    })
   }
 
   // 一次读取全部照片的轻量列；EXIF 字段由 SQLite json_extract 提取为标量，避免搬运整段 JSON
@@ -250,6 +261,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const countryMap = new Map<string, CountryAcc>()
   const groupCount = new Map<number, number>()
   const groupSeen = new Set<number>()
+  const groupOffset = new Map<number, number | null>()
 
   const getCountryAcc = (name: string) => {
     let acc = countryMap.get(name)
@@ -358,7 +370,10 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       const ciAcc = getCityAcc(cAcc, city)
       if (locName && !ciAcc.places.has(locName)) ciAcc.places.set(locName, 0)
     }
-    if (gid != null) groupSeen.add(gid)
+    if (gid != null) {
+      groupSeen.add(gid)
+      if (offset && !groupOffset.has(gid)) groupOffset.set(gid, parseOffsetMinutes(offset))
+    }
     if (model && !cameraMap.has(model)) {
       cameraMap.set(model, { label: cameraDisplayName(r.make, model) ?? model, count: 0 })
     }
@@ -470,6 +485,9 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         label: meta?.label ?? `地点组 #${id}`,
         country: meta?.country ?? null,
         city: meta?.city ?? null,
+        startTime: meta?.startTime ?? null,
+        endTime: meta?.endTime ?? null,
+        offsetMinutes: groupOffset.get(id) ?? null,
         count: groupCount.get(id) ?? 0,
       }
     })

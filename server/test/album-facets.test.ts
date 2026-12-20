@@ -136,6 +136,16 @@ describe('PhotoFilter 扩展校验与 SQL 语义', () => {
     assert.ok(empty.zeroHint)
   })
 
+  it('地点组分面带起止时间与拍摄地时区偏移，供同名地点组区分', async () => {
+    const { getDB } = await import('../src/db')
+    const { computeAlbumFacets } = await import('../src/services/albumFacets')
+    getDB().prepare('UPDATE place_groups SET startTime = ?, endTime = ? WHERE id = 1').run('2026-07-04T09:00:00.000Z', '2026-07-04T10:00:00.000Z')
+    const g = computeAlbumFacets({}).placeGroups.find((x) => x.id === 1)!
+    assert.equal(g.startTime, '2026-07-04T09:00:00.000Z')
+    assert.equal(g.endTime, '2026-07-04T10:00:00.000Z')
+    assert.equal(g.offsetMinutes, 540) // p1 带 +09:00
+  })
+
   it('缺失或异常信息（0/0.1mm/无法解析焦距、缺时间、缺尺寸、缺相机/镜头）不落入任何区间或直方图', async () => {
     const { getDB } = await import('../src/db')
     const { queryPhotos } = await import('../src/services/photoQuery')

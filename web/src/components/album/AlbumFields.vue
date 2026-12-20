@@ -34,10 +34,14 @@
         </div>
 
         <div ref="sentenceEl" class="sf-sentence" role="group" aria-label="收纳条件">
-          <span v-if="sentence.lead" class="sf-lead">{{ sentence.lead }}</span>
-
+          <!-- 每个条件块和它前面的「收进 / 、 / 拍的 / 在 / 用」同组，换行时一起走，不会把连接词或顿号孤零零留在行尾 -->
           <template v-for="(item, idx) in sentence.items" :key="item.dim">
             <span class="sf-seg">
+              <span v-if="idx === 0 && sentence.lead" class="sf-lead">{{ sentence.lead }}</span>
+              <span
+                v-if="idx > 0 && sentence.items[idx - 1].suffix"
+                :class="sentence.items[idx - 1].suffix === '、' ? 'sf-punc' : 'sf-conn'"
+              >{{ sentence.items[idx - 1].suffix }}</span>
               <span v-if="item.prefix" class="sf-conn">{{ item.prefix }}</span>
 
               <span class="sf-chip-wrap" :data-fx="`chip:${item.dim}`" :class="{ open: openDim === item.dim }">
@@ -67,12 +71,12 @@
                 </button>
               </span>
 
-              <span v-if="item.suffix" :class="item.suffix === '、' ? 'sf-punc' : 'sf-conn'">{{ item.suffix }}</span>
-              <!-- 句尾「照片」跟最后一个条件块同组，换行时不会孤零零落到行首 -->
+              <!-- 句尾「照片」没有后一块可跟，粘在最后一个条件块后面 -->
               <span v-if="idx === sentence.items.length - 1 && sentence.tail" class="sf-tail">{{ sentence.tail }}</span>
             </span>
           </template>
 
+          <span v-if="!activeDims.length && sentence.lead" class="sf-lead">{{ sentence.lead }}</span>
           <span v-if="!activeDims.length" class="sf-placeholder">还没选条件，点下面拼出范围</span>
 
           <!-- 尚未使用的维度：点一下加上并直接打开浮层 -->
@@ -733,7 +737,6 @@ html.dark .sf-sentence {
   color: var(--p-muted);
   font-size: 15px;
   margin-left: -4px;
-  margin-right: -4px;
 }
 
 .sf-conn,
@@ -771,17 +774,12 @@ html.dark .sf-sentence {
   border: none;
   border-radius: 999px;
   cursor: pointer;
-  transition: background-color 0.15s, padding-right 0.15s;
+  transition: background-color 0.15s;
 }
 
 .sf-chip:hover,
 .sf-chip-wrap.open .sf-chip {
   background: color-mix(in srgb, var(--sg-accent) 24%, transparent);
-}
-
-.sf-chip-wrap:hover .sf-chip,
-.sf-chip-wrap:focus-within .sf-chip {
-  padding-right: 26px;
 }
 
 .sf-chip-txt {
@@ -792,10 +790,10 @@ html.dark .sf-sentence {
 }
 
 .sf-chip-x {
+  /* 小叉叠在条件块右上角，绝对定位、不占排版宽度：悬停或聚焦只改透明度，条件块尺寸不变，不会被挤到下一行 */
   position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
+  right: -6px;
+  top: -6px;
   width: 18px;
   height: 18px;
   padding: 0;
@@ -803,8 +801,8 @@ html.dark .sf-sentence {
   align-items: center;
   justify-content: center;
   color: var(--sg-accent);
-  background: transparent;
-  border: none;
+  background: var(--p-bg, #f3f0ea);
+  border: 1px solid color-mix(in srgb, var(--sg-accent) 45%, transparent);
   border-radius: 50%;
   opacity: 0;
   pointer-events: none;
@@ -814,13 +812,12 @@ html.dark .sf-sentence {
 
 .sf-chip-wrap:hover .sf-chip-x,
 .sf-chip-wrap:focus-within .sf-chip-x {
-  opacity: 0.85;
+  opacity: 1;
   pointer-events: auto;
 }
 
 .sf-chip-x:hover {
-  opacity: 1;
-  background: color-mix(in srgb, var(--sg-accent) 22%, transparent);
+  background: color-mix(in srgb, var(--sg-accent) 22%, var(--p-bg, #f3f0ea));
 }
 
 .sf-adds {

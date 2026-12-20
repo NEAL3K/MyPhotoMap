@@ -155,7 +155,16 @@ export type PlaceNode = {
     places: { name: string; count: number }[]
   }[]
 }
-export type PlaceGroupFacet = { id: number; label: string; country: string | null; city: string | null; count: number }
+export type PlaceGroupFacet = {
+  id: number
+  label: string
+  country: string | null
+  city: string | null
+  startTime: string | null
+  endTime: string | null
+  offsetMinutes: number | null
+  count: number
+}
 export type ValueLabelFacet = { value: string; label: string; count: number }
 export type FocalHistBin = { label: string; min: number; max: number | null; count: number }
 

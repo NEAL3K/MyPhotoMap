@@ -165,8 +165,24 @@ function fmtDayShort(iso: string, showYear: boolean): string {
   return showYear ? `${y} 年 ${m} 月 ${d} 日` : `${m} 月 ${d} 日`
 }
 
+function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+
+/** 整月 / 整年（含跨月、跨年的完整整月）说成「2026 年全年」「2026 年 7 月」，不到整月的返回 null */
+function fmtWholePeriod(r: DateRange): string | null {
+  const [y1, m1, d1] = r.from.split('-').map(Number)
+  const [y2, m2, d2] = r.to.split('-').map(Number)
+  if (d1 !== 1 || d2 !== daysInMonth(y2, m2)) return null
+  if (m1 === 1 && m2 === 12) return y1 === y2 ? `${y1} 年全年` : `${y1}–${y2} 年`
+  if (y1 === y2) return m1 === m2 ? `${y1} 年 ${m1} 月` : `${y1} 年 ${m1}–${m2} 月`
+  return `${y1} 年 ${m1} 月–${y2} 年 ${m2} 月`
+}
+
 function fmtRangeHuman(r: DateRange, showYear: boolean): string {
   if (r.from === r.to) return fmtDayShort(r.from, showYear)
+  const whole = fmtWholePeriod(r)
+  if (whole) return whole
   const [y1, m1, d1] = r.from.split('-').map(Number)
   const [y2, m2, d2] = r.to.split('-').map(Number)
   if (y1 === y2 && m1 === m2) {
@@ -204,7 +220,8 @@ export function formatPlaceChip(f: PhotoFilter, facets: AlbumFacetsResult | null
   if (f.placeNames?.length) names.push(...f.placeNames)
   if (f.placeGroupIds?.length) {
     const gMap = new Map((facets?.placeGroups ?? []).map((g) => [g.id, g.label]))
-    const gLabels = f.placeGroupIds.map((id) => gMap.get(id)).filter((x): x is string => !!x)
+    // 同名地点组（同一场馆分在不同时段）在句子里只说一次
+    const gLabels = [...new Set(f.placeGroupIds.map((id) => gMap.get(id)).filter((x): x is string => !!x))]
     if (gLabels.length) names.push(...gLabels)
     else if (suggestedHint) return suggestedHint
     else names.push(`${f.placeGroupIds.length} 处地点`)

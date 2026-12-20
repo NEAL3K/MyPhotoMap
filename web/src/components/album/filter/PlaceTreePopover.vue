@@ -127,7 +127,7 @@
         />
         <span class="pl-group-txt">
           <span class="pl-name" v-tooltip.overflow="g.label">{{ g.label }}</span>
-          <span v-if="g.city && g.city !== g.label" class="pl-sub">{{ g.city }}</span>
+          <span v-if="groupSub(g)" class="pl-sub">{{ groupSub(g) }}</span>
         </span>
         <span class="pl-n">{{ g.count }}</span>
       </label>
@@ -201,6 +201,41 @@ const filteredGroups = computed(() => {
     (g) => g.label.toLowerCase().includes(q) || (g.city ?? '').toLowerCase().includes(q) || (g.country ?? '').toLowerCase().includes(q),
   )
 })
+
+// 同名地点组（同一场馆分在不同时段）靠拍摄时间区分：「城市 · 7 月 10 日 12:26–14:34」
+const dupLabels = computed(() => {
+  const seen = new Map<string, number>()
+  for (const g of props.placeGroups) seen.set(g.label, (seen.get(g.label) ?? 0) + 1)
+  return new Set([...seen].filter(([, n]) => n > 1).map(([l]) => l))
+})
+
+/** 拍摄地当地时间：有时区偏移按偏移算，没有按本机时区（与「一天」的规则一致） */
+function localParts(iso: string, offsetMinutes: number | null) {
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return null
+  if (offsetMinutes == null) {
+    return { m: d.getMonth() + 1, day: d.getDate(), hh: d.getHours(), mm: d.getMinutes() }
+  }
+  const t = new Date(d.getTime() + offsetMinutes * 60_000)
+  return { m: t.getUTCMonth() + 1, day: t.getUTCDate(), hh: t.getUTCHours(), mm: t.getUTCMinutes() }
+}
+
+const clock = (p: { hh: number; mm: number }) => `${String(p.hh).padStart(2, '0')}:${String(p.mm).padStart(2, '0')}`
+
+function groupSub(g: PlaceGroupFacet): string {
+  const parts: string[] = []
+  if (g.city && g.city !== g.label) parts.push(g.city)
+  if (dupLabels.value.has(g.label) && g.startTime) {
+    const a = localParts(g.startTime, g.offsetMinutes)
+    const b = g.endTime ? localParts(g.endTime, g.offsetMinutes) : null
+    if (a) {
+      let t = `${a.m} 月 ${a.day} 日 ${clock(a)}`
+      if (b) t += b.m === a.m && b.day === a.day ? `–${clock(b)}` : `–${b.m} 月 ${b.day} 日 ${clock(b)}`
+      parts.push(t)
+    }
+  }
+  return parts.join(' · ')
+}
 
 const isCountryChecked = (v: string) => !!props.filter.countries?.includes(v)
 const isCityChecked = (v: string) => !!props.filter.cities?.includes(v)
