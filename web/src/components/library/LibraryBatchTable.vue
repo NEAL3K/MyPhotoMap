@@ -242,20 +242,20 @@ const missingKinds = computed(() => {
 const fillLabel = computed(() => {
   const ks = missingKinds.value
   if (ks.length === 0) return '所有缓存已齐全'
-  if (ks.length === 1) return `${ks[0].verb}（约 ${ks[0].count.toLocaleString()} 张）`
+  if (ks.length === 1) return `${ks[0].verb}（${ks[0].count.toLocaleString()} 张）`
   const total = ks.reduce((n, k) => n + k.count, 0)
-  return `补齐缺少的 ${ks.length} 类缓存…（共 ${total.toLocaleString()} 项次）`
+  return `补齐 ${ks.length} 类缺失缓存（${total.toLocaleString()} 张）`
 })
 
 const fillTip = computed(() => {
   const ks = missingKinds.value
   if (ks.length === 0) return '所选图库的缩略图、迷你缩略图、占位图、HEIC 转换和高像素预览均已齐全（不含地名）'
-  return `可勾选：${ks.map((k) => `${k.label} ${k.count.toLocaleString()} 张`).join(' · ')}（不含地名）`
+  return `点击后可勾选：${ks.map((k) => `${k.label} ${k.count.toLocaleString()} 张`).join(' · ')}（不含地名）`
 })
 
 const rebuildLabel = computed(() => {
   const el = batchStats.value.pvEligible
-  return el > 0 ? `全部重新生成高像素预览…（约 ${el.toLocaleString()} 张）` : '全部重新生成缓存…'
+  return el > 0 ? `重新生成高像素预览（${el.toLocaleString()} 张）` : '重新生成缓存…'
 })
 
 const rebuildTip = computed(() =>
@@ -267,7 +267,7 @@ const rebuildTip = computed(() =>
 const deletePreviewLabel = computed(() => {
   const { pvDone, pvBytes } = batchStats.value
   if (pvDone === 0) return '删除高像素预览'
-  if (pvBytes > 0) return `删除高像素预览（约 ${formatBytes(pvBytes)}）`
+  if (pvBytes > 0) return `删除高像素预览（${formatBytes(pvBytes)}）`
   return `删除高像素预览（${pvDone.toLocaleString()} 张）`
 })
 
@@ -520,12 +520,12 @@ html.dark .lbt-pill button.on {
 /* 底部批量操作栏 */
 .lbt-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
   margin: 0 28px 18px;
-  padding: 10px 14px;
+  padding: 9px 12px;
   border-radius: 10px;
   background: var(--ui-bg-accented);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
@@ -536,17 +536,24 @@ html.dark .lbt-bar {
 }
 
 .lbt-bar-count {
-  margin-right: 4px;
-  font-size: var(--sd-fs-body);
-  color: var(--ui-text-highlighted);
+  margin-right: 2px;
+  font-size: var(--sd-fs-cap);
+  color: var(--ui-text-muted);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .lbt-btn {
-  height: 30px;
-  padding: 0 12px;
-  font-size: var(--sd-fs-body);
+  height: 28px;
+  padding: 0 11px;
+  font-size: var(--sd-fs-cap);
   white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .lbt-bar {
+    flex-wrap: wrap;
+  }
 }
 
 .lbt-bar .act-btn.primary {
