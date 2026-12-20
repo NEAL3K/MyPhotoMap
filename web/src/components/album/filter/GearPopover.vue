@@ -2,7 +2,7 @@
   <div class="gr">
     <div class="gr-head">
       <span class="gr-title">器材</span>
-      <button v-if="hasGear" type="button" class="gr-clear" @click="clearGear">清空</button>
+      <button type="button" class="gr-clear" :style="hasGear ? undefined : { visibility: 'hidden' }" :tabindex="hasGear ? 0 : -1" @click="clearGear">清空</button>
     </div>
     <div class="gr-cols">
       <section class="gr-col" aria-label="相机">
@@ -49,7 +49,7 @@
         </div>
       </section>
     </div>
-    <p class="gr-tip">相机与镜头之间是「并且」，同一列多选是「或者」。</p>
+    <p class="gr-tip">相机与镜头需同时满足；同一列内多选，满足任一即可。</p>
   </div>
 </template>
 

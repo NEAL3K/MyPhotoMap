@@ -8,10 +8,10 @@
         v-model:valid="valid"
         :base-filter="album.filter"
         reset-label="回到原来的范围"
-        range-hint="之前手动加入、移出的照片保持不变，只调整按条件收进来的部分。"
-        :preview-note="album.manualAddedCount || album.manualRemovedCount ? '只算按条件收进的照片；手动加入和移出的照片另算。' : ''"
+        range-hint="此前手动加入、移出的照片不受影响，仅调整按条件收进的部分。"
+        :preview-note="album.manualAddedCount || album.manualRemovedCount ? '仅统计按条件收进的照片，不含手动加入、移出的。' : ''"
       />
-      <p v-if="!album.filter" class="as-note">这本相册没有按条件收纳，里面只有手动加入的照片，所以只能改名称和说明。</p>
+      <p v-if="!album.filter" class="as-note">该相册没有收纳条件，仅含手动加入的照片，因此只能修改名称和说明。</p>
       <p v-if="error" class="as-error" role="alert">{{ error }}</p>
     </div>
     <template #footer>
@@ -68,7 +68,7 @@ async function save() {
   try {
     emit('saved', await updateAlbum(props.album.id, patch.value))
   } catch (e: any) {
-    error.value = e?.message || '没能保存'
+    error.value = e?.message || '保存失败'
     busy.value = false
   }
 }

@@ -494,6 +494,29 @@ export function previewFilter(input: unknown): {
 }
 
 /**
+ * 新建相册预览里的照片网格：按拍摄时间顺序分批取出命中的照片（只含网格要用的轻量字段），
+ * 前端在网格内滚动到底时再取下一批。没有条件时返回空
+ */
+export function previewFilterPage(input: unknown): { photos: { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isEdited: number | null; localDay: string | null }[] } {
+  const body = asBody(input)
+  assertKeys(body, ['filter', 'offset', 'limit'])
+  const filter = validateFilter(body.filter)
+  if (isEmptyFilter(filter)) return { photos: [] }
+  const limit = body.limit == null ? 60 : body.limit
+  const offset = body.offset == null ? 0 : body.offset
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 500) throw new ApiError(400, 'limit 必须是 1 到 500 之间的整数')
+  if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0) throw new ApiError(400, 'offset 必须是不小于 0 的整数')
+  const { where, params } = filterToSql(filter)
+  const photos = getDB()
+    .prepare(
+      `SELECT p.id, p.thumbnailUrl, p.miniThumbnailUrl, p.isEdited, ${DAY_SQL()} AS localDay FROM photos p WHERE ${where}
+       ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, limit, offset) as { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isEdited: number | null; localDay: string | null }[]
+  return { photos }
+}
+
+/**
  * 对一批照片 id 做“加入 / 移出”前的预览：哪些现在已是成员、哪些不是、哪些库里不存在。
  * 加入只会改变 nonMembers，移出只会改变 currentMembers
  */

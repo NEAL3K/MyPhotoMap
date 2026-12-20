@@ -23,8 +23,8 @@
         <!-- 还没有相册 -->
         <div v-if="!shown.length" class="intro">
           <p class="intro-title">还没有相册</p>
-          <p class="intro-text">点右上角的「新建相册」，按日期、城市或成片条件自动收进照片；也可以打开「建议」，把识别出的经历收成相册。</p>
-          <p class="intro-text">想手动挑照片的话，在画廊里点「选择」，再用「加入相册…」里的「新建相册」创建。</p>
+          <p class="intro-text">通过右上角「新建相册」按条件收纳照片，或在「建议」中把识别出的经历收为相册。</p>
+          <p class="intro-text">也可在画廊中点「选择」，通过「加入相册…」里的「新建相册」手动挑选照片创建。</p>
         </div>
 
         <div class="sections">
@@ -82,7 +82,7 @@
       <Transition name="wall-toast-fade">
         <div v-if="toast" :key="toast.id" class="wall-toast" role="status" aria-live="polite">
           <span class="wall-toast-text">{{ toast.text }}</span>
-          <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="wall-toast-link">去看看</RouterLink>
+          <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="wall-toast-link">查看</RouterLink>
         </div>
       </Transition>
     </main>

@@ -7,11 +7,10 @@
         v-model:filter="filter"
         v-model:valid="valid"
         :base-filter="EMPTY_BASE"
-        name-placeholder="必填"
         reset-label="清空条件"
         empty-soft
         preview-empty-text="请先设置范围"
-        empty-hint="至少加一个条件（如日期、地点、器材或成片），不能建出收录全部照片的相册。"
+        empty-hint="至少设置一项条件：日期、地点、器材或成片。"
       />
       <p v-if="error" class="ac-error" role="alert">{{ error }}</p>
     </div>
@@ -53,7 +52,7 @@ const canCreate = computed(() => !busy.value && !!name.value.trim() && valid.val
 const disabledReason = computed(() => {
   if (busy.value) return ''
   if (!valid.value && hasCondition.value) return '开始日期不能晚于结束日期'
-  if (!hasCondition.value) return '请先在下方设置收纳范围'
+  if (!hasCondition.value) return '请先设置收纳范围'
   if (!name.value.trim()) return '请填写相册名称'
   return ''
 })
@@ -71,7 +70,7 @@ async function create() {
     })
     emit('done', album)
   } catch (e: any) {
-    error.value = e?.message || '没能创建相册'
+    error.value = e?.message || '创建失败'
     busy.value = false
   }
 }

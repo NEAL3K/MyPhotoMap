@@ -14,7 +14,7 @@
       :suggested-places-text="suggestedPlacesShort"
       :place-default-tab="baseFilter.placeGroupIds?.length ? 'groups' : 'tree'"
       reset-label="回到建议的范围"
-      range-hint="改了范围后，会按你定的范围单独建一本相册，不影响这条建议所在的预设。"
+      range-hint="修改范围后将按新范围单独创建相册，不影响该建议所属的预设。"
     />
 
     <p v-if="error" class="sc-error" role="alert">{{ error }}</p>
@@ -91,7 +91,7 @@ async function submit() {
     }
     emit('done', album)
   } catch (e: any) {
-    error.value = e?.message || '没能收入相册'
+    error.value = e?.message || '收入相册失败'
   } finally {
     busy.value = false
   }

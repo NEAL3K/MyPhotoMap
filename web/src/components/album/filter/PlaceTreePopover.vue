@@ -24,7 +24,7 @@
           <span v-if="filter.placeGroupIds?.length" class="pl-badge">{{ filter.placeGroupIds.length }}</span>
         </button>
       </div>
-      <button v-if="hasPlace" type="button" class="pl-clear" @click="clearPlace">清空</button>
+      <button type="button" class="pl-clear" :style="hasPlace ? undefined : { visibility: 'hidden' }" :tabindex="hasPlace ? 0 : -1" @click="clearPlace">清空</button>
     </div>
 
     <input
@@ -133,7 +133,7 @@
       </label>
     </div>
 
-    <p class="pl-tip">任意层可勾选，勾选多个之间是「或者」。</p>
+    <p class="pl-tip">各层级均可勾选；多项之间满足任一即可。</p>
   </div>
 </template>
 
@@ -305,7 +305,6 @@ function clearPlace() {
 .pl-tab.active {
   color: var(--p-text);
   background: var(--sg-panel);
-  font-weight: 600;
 }
 
 .pl-badge {

@@ -2,7 +2,7 @@
   <div class="ts">
     <div class="ts-head">
       <span class="ts-title">时段</span>
-      <button v-if="hasSlots" type="button" class="ts-clear" @click="clearSlots">清空</button>
+      <button type="button" class="ts-clear" :style="hasSlots ? undefined : { visibility: 'hidden' }" :tabindex="hasSlots ? 0 : -1" @click="clearSlots">清空</button>
     </div>
 
     <!-- 24 小时小直方图 -->

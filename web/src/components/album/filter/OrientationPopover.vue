@@ -2,7 +2,7 @@
   <div class="or">
     <div class="or-head">
       <span class="or-title">构图</span>
-      <button v-if="hasOrient" type="button" class="or-clear" @click="clearOrient">清空</button>
+      <button type="button" class="or-clear" :style="hasOrient ? undefined : { visibility: 'hidden' }" :tabindex="hasOrient ? 0 : -1" @click="clearOrient">清空</button>
     </div>
 
     <div class="or-grid" role="group" aria-label="选择构图方向">
@@ -32,7 +32,7 @@
       </button>
     </div>
 
-    <p class="or-tip">按转正后的宽高比判断（&gt;1.05 横、&lt;0.95 竖，其余方）。</p>
+    <p class="or-tip">按转正后的宽高比判定：&gt;1.05 为横，&lt;0.95 为竖，其余为方。</p>
   </div>
 </template>
 

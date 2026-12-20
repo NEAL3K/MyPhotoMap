@@ -3,7 +3,7 @@
     <div class="fc-head">
       <span class="fc-title">焦段</span>
       <span v-if="bounds" class="fc-bounds">{{ bounds.min }}–{{ bounds.max }}mm</span>
-      <button v-if="hasFocal" type="button" class="fc-clear" @click="clearFocal">清空</button>
+      <button type="button" class="fc-clear" :style="hasFocal ? undefined : { visibility: 'hidden' }" :tabindex="hasFocal ? 0 : -1" @click="clearFocal">清空</button>
     </div>
 
     <!-- 14 桶焦距分布小直方图 -->
@@ -69,7 +69,7 @@
         />
       </label>
       <span class="fc-unit">mm</span>
-      <span class="fc-note">与区间二选一，后操作的生效</span>
+      <span class="fc-note">与区间互斥，以最后设置的为准</span>
     </div>
   </div>
 </template>

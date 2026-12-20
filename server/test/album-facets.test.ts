@@ -136,6 +136,18 @@ describe('PhotoFilter 扩展校验与 SQL 语义', () => {
     assert.ok(empty.zeroHint)
   })
 
+  it('预览网格按拍摄时间分批取出命中的照片，偏移与条数可控，无条件时为空', async () => {
+    const { previewFilterPage } = await import('../src/services/albums')
+    const all = previewFilterPage({ filter: { cameras: ['ILCE-7CM2', 'NIKON Z f', 'iPhone 16 Pro'] } }).photos.map((p) => p.id)
+    assert.deepEqual(all, ['p1', 'p2', 'p3', 'p4'])
+    assert.deepEqual(previewFilterPage({ filter: { edited: true }, limit: 1 }).photos.map((p) => p.id), ['p1'])
+    assert.deepEqual(previewFilterPage({ filter: { edited: true }, limit: 1, offset: 1 }).photos.map((p) => p.id), ['p3'])
+    assert.deepEqual(previewFilterPage({ filter: { edited: true }, offset: 5 }).photos, [])
+    assert.deepEqual(previewFilterPage({ filter: {} }).photos, [])
+    assert.throws(() => previewFilterPage({ filter: { edited: true }, limit: 0 }))
+    assert.throws(() => previewFilterPage({ filter: { edited: true }, offset: -1 }))
+  })
+
   it('地点组分面带起止时间与拍摄地时区偏移，供同名地点组区分', async () => {
     const { getDB } = await import('../src/db')
     const { computeAlbumFacets } = await import('../src/services/albumFacets')

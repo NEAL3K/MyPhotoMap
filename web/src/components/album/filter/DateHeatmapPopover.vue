@@ -6,7 +6,7 @@
         <button type="button" class="dh-pill" @click="pickThisYear">今年</button>
         <button type="button" class="dh-pill" :class="{ active: customMode }" @click="toggleCustom">自定义起止</button>
       </div>
-      <button v-if="hasAnyDate" type="button" class="dh-clear" @click="clearDate">清空</button>
+      <button type="button" class="dh-clear" :style="hasAnyDate ? undefined : { visibility: 'hidden' }" :tabindex="hasAnyDate ? 0 : -1" @click="clearDate">清空</button>
     </div>
 
     <!-- 自定义起止：跨度长时直接填 -->
@@ -34,12 +34,12 @@
         />
       </label>
       <p v-if="customFrom && customTo && customFrom > customTo" class="dh-err">开始日期要早于结束日期</p>
-      <p v-else class="dh-tip">留空一端表示不限；也可切换回下方日历点选多个不连续的日子。</p>
+      <p v-else class="dh-tip">只填一端表示不设下限或上限。</p>
     </div>
 
     <!-- 日历热力图：按年分组，每月一个小格 -->
     <div v-else class="dh-scroll" role="group" aria-label="按日历选择日期">
-      <p v-if="!years.length" class="dh-empty">照片库里还没有带日期的照片。</p>
+      <p v-if="!years.length" class="dh-empty">照片库中没有带日期的照片。</p>
       <section v-for="y in years" :key="y.year" class="dh-year">
         <div class="dh-year-head">
           <button
@@ -105,7 +105,7 @@
     </div>
 
     <div v-if="!customMode" class="dh-foot">
-      <span class="dh-tip">单击选一天 · Shift+点击选一段 · 拖动连续刷选 · 点月/年整选</span>
+      <span class="dh-tip">单击选日 · Shift+单击选区间 · 拖动连选 · 点月份或年份整选</span>
       <span class="dh-legend" aria-hidden="true">
         <span>少</span>
         <i class="lvl-1"></i><i class="lvl-2"></i><i class="lvl-3"></i><i class="lvl-4"></i>
@@ -689,11 +689,10 @@ html.dark .dh-err {
   background: color-mix(in srgb, var(--sg-accent) 52%, transparent);
 }
 
-/* 选中态：实心强调色 + 反白字 + 粗字重，与“照片多（半透明同色）”一眼分开 */
+/* 选中态：实心强调色 + 反白字，与“照片多（半透明同色）”一眼分开 */
 .dh-cell.sel {
   background: color-mix(in srgb, var(--sg-accent) 78%, #1a1610);
   color: #fffaf0;
-  font-weight: 600;
   box-shadow: 0 1px 3px color-mix(in srgb, var(--sg-accent) 45%, transparent);
 }
 

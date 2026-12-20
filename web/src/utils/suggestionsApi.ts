@@ -136,6 +136,15 @@ export type BriefPhoto = {
 export type FacetDimKey = 'date' | 'place' | 'camera' | 'lens' | 'focal' | 'slot' | 'orientation' | 'edited'
 export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
 
+/** 预览网格里的一张：只有网格要用的字段 */
+export type PreviewTile = {
+  id: string
+  thumbnailUrl: string | null
+  miniThumbnailUrl: string | null
+  isEdited: number | null
+  localDay: string | null
+}
+
 export type FilterPreview = {
   total: number
   editedCount: number
@@ -190,9 +199,9 @@ export type AlbumFacetsResult = {
 
 /** 服务端的提示面向命令行，几种常见的换成界面上的说法 */
 function plain(msg: string): string {
-  if (msg.includes('找不到草稿')) return '这条建议刚刚有了变化，列表已重新整理，请再试一次'
-  if (msg.includes('令牌')) return '软件刚刚重启过，请刷新页面后再试'
-  if (msg.includes('预设 id 已被占用')) return '已经有同名的预设了，换个名字试试'
+  if (msg.includes('找不到草稿')) return '建议已更新，请重新操作'
+  if (msg.includes('令牌')) return '服务已重启，请刷新页面'
+  if (msg.includes('预设 id 已被占用')) return '已有同名预设'
   return msg
 }
 
@@ -332,6 +341,10 @@ export const restoreDismissed = (id: number) => mutate<{ restored: true; dismiss
 /** 按筛选条件预览会收进多少张，并按时间均匀取样若干张缩略图 */
 export const previewFilter = (filter: PhotoFilter, limit = 12, signal?: AbortSignal) =>
   postRead<FilterPreview>('/api/albums/preview', { filter, limit }, signal)
+
+/** 预览网格：命中的照片按拍摄时间顺序分批取（offset 起 limit 张） */
+export const previewFilterPage = (filter: PhotoFilter, offset: number, limit = 60, signal?: AbortSignal) =>
+  postRead<{ photos: PreviewTile[] }>('/api/albums/preview/page', { filter, offset, limit }, signal)
 
 /** 按当前条件计算全部维度的分面计数（每个维度排除自身条件） */
 export const fetchAlbumFacets = (filter: PhotoFilter, signal?: AbortSignal) =>
