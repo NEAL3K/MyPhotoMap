@@ -148,6 +148,7 @@ type Job = {
   id: string
   priority: 'high' | 'low'
   force: boolean
+  batch: boolean // 只是后台批量补生成 / 重新生成要求的：所属图库不是「预先生成」就不做；有人打开照片要看时会被改成 false
   interest: number // 还在等结果的要求者数；后台补生成算一个，不会放弃
   started: boolean
   promise: Promise<EnsureResult>
@@ -172,7 +173,7 @@ function pump() {
     }
     job.started = true
     running++
-    doEnsure(job.id, job.force, job.priority === 'high')
+    doEnsure(job.id, job.force, job.priority === 'high', job.batch)
       .catch((e): EnsureResult => ({ status: 'error', error: (e as Error).message || String(e) }))
       .then((r) => {
         running--
@@ -187,21 +188,24 @@ function pump() {
  * 保证这张照片的预览存在：已有就直接返回；需要但没有就现场生成并存下；不需要的返回 not-needed
  * （照片被改成不再需要预览时，顺手清掉旧文件和记录）。生成失败返回 error，不抛出。
  * force 为 true 时即使已有文件也重新生成。
+ * batch 为 true 表示是后台批量补生成 / 重新生成：只有「预先生成」的图库才做，「查看时生成」的等打开照片时再生成。
  */
 export function ensureScreenPreview(
   photoId: string,
-  opts: { priority?: 'high' | 'low'; signal?: AbortSignal; force?: boolean } = {},
+  opts: { priority?: 'high' | 'low'; signal?: AbortSignal; force?: boolean; batch?: boolean } = {},
 ): Promise<EnsureResult> {
   const priority = opts.priority ?? 'low'
   const force = !!opts.force
+  const batch = !!opts.batch
   let job = jobs.get(photoId)
   if (job) {
     if (priority === 'high') job.priority = 'high'
     if (force && !job.started) job.force = true
+    if (!batch && !job.started) job.batch = false
   } else {
     let resolve!: (r: EnsureResult) => void
     const promise = new Promise<EnsureResult>((res) => { resolve = res })
-    job = { id: photoId, priority, force, interest: 0, started: false, promise, resolve }
+    job = { id: photoId, priority, force, batch, interest: 0, started: false, promise, resolve }
     jobs.set(photoId, job)
     waiting.push(job)
   }
@@ -350,12 +354,17 @@ export function evictOnDemandPreviews(): { evicted: number; freedBytes: number }
   return { evicted, freedBytes }
 }
 
-async function doEnsure(photoId: string, force = false, markViewed = false): Promise<EnsureResult> {
+async function doEnsure(photoId: string, force = false, markViewed = false, batch = false): Promise<EnsureResult> {
   const db = getDB()
   const row = db
     .prepare('SELECT id, storageKey, scanRoot, width, height, mimeType, previewKey, previewUrl, previewSize, previewLastViewedAt FROM photos WHERE id = ?')
     .get(photoId) as PhotoPreviewRow | undefined
   if (!row) return { status: 'missing' }
+
+  // 批量补生成 / 重新生成只管「预先生成」的图库：查看时生成的等打开照片时再生成
+  if (batch && getPreviewMode(row.scanRoot ?? null) === 'on-demand') {
+    return { status: 'not-needed' }
+  }
 
   const plan = planScreenPreview(row)
   if (!plan || !row.storageKey) {

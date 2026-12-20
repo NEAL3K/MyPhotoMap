@@ -132,10 +132,14 @@ test('图库设置、查看时预览 LRU 淘汰与各类缓存维护（fill / re
     const delPv = deleteLibraryPreviews(rootA)
     assert.equal(delPv.deletedFiles, 2) // a2, a3
     assert.equal(getPreviewStatus(rootA).done, 0)
+    // 「查看时生成」的图库不会被批量补齐 / 重新生成（详见 cache-rules.test.ts），改成预先生成后才处理
+    assert.equal((await runPreviewBackfill({ root: rootA, mode: 'fill', concurrency: 1 })).total, 0)
+    setPreviewMode(rootA, 'eager')
     const pvFill = await runPreviewBackfill({ root: rootA, mode: 'fill', maxItems: 2, concurrency: 1 })
     assert.equal(pvFill.generated, 2)
     const pvRebuild = await runPreviewBackfill({ root: rootA, mode: 'rebuild', maxItems: 1, concurrency: 1 })
     assert.equal(pvRebuild.generated, 1)
+    setPreviewMode(rootA, 'on-demand')
 
     // 8. 汇总接口与列表接口字段
     const libs = await listLibraries()

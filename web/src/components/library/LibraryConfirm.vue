@@ -123,18 +123,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown, true))
   gap: 8px;
 }
 
-/* 非危险操作用实心主按钮 */
-.lc-actions .act-btn.primary {
-  border: 0;
-  background: var(--ui-text-highlighted);
-  color: var(--ui-bg);
-}
-
-.lc-actions .act-btn.primary:hover:not(:disabled) {
-  background: var(--ui-text-highlighted);
-  opacity: 0.88;
-}
-
 .lc-actions .act-btn:disabled {
   opacity: 0.45;
   cursor: default;

@@ -188,7 +188,7 @@
                   @close="batchOpen = false"
                   @select="onBatchSelect"
                   @set-mode="setPreviewModes"
-                  @batch-fill="askBatchFill"
+                  @batch-fill="onBatchFill"
                   @batch-rebuild="askBatchRebuild"
                   @batch-delete-previews="askBatchDeletePreviews" />
               </template>
@@ -354,20 +354,21 @@
             </template>
           </LibraryConfirm>
 
-          <!-- 批量补齐 / 批量重新生成确认 -->
+          <!-- 批量重新生成确认（补齐是不覆盖已有文件的，直接执行不再确认） -->
           <LibraryConfirm :show="confirmKind === 'batch-op'"
-            :title="batchOpMode === 'fill' ? `补齐 ${batchOpLibs.length} 个图库的缓存` : `全部重新生成 ${batchOpLibs.length} 个图库的缓存`"
-            :confirm-text="batchOpMode === 'fill' ? '开始补齐' : '开始重新生成'"
+            :title="`重新生成 ${batchOpLibs.length} 个图库的缓存`"
+            confirm-text="开始重新生成"
             :busy="batchBusy" :error="batchOpError"
             @confirm="doBatchOp" @cancel="confirmKind = null">
-            <p>{{ batchOpMode === 'fill' ? '选择要补齐的缓存类别（将依次加入后台队列，不影响已有的文件）：' : '选择要全部重新生成的缓存类别（将依次加入后台队列）：' }}</p>
+            <p>将覆盖这些缓存的已有文件并重新生成，依次加入后台队列：</p>
             <div class="lc-checks">
-              <label v-for="c in CACHE_CHOICES" :key="c.key" class="lc-check">
-                <input v-model="batchOpKinds" type="checkbox" :value="c.key" />
-                <span>{{ c.label }}</span>
-                <span class="lc-muted">{{ batchChoiceNote(c.key) }}</span>
-              </label>
+              <div v-for="k in batchOpKindRows" :key="k.key" class="lc-check lc-row-static">
+                <span>{{ k.label }}</span>
+                <span class="lc-muted">{{ k.count.toLocaleString() }} 张</span>
+              </div>
             </div>
+            <p v-for="k in batchOpKindRows" :key="`n-${k.key}`" class="lc-sub">{{ k.label }}：{{ k.note }}</p>
+            <p v-for="n in batchOpNotes" :key="n" class="lc-sub">{{ n }}。</p>
             <p class="lc-sub">不含地名查询，避免批量误耗 API 额度。</p>
           </LibraryConfirm>
 
@@ -468,7 +469,6 @@ import WaterStat from './WaterStat.vue'
 import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from './LibraryMaintPanel.vue'
 import LibraryBatchTable from './LibraryBatchTable.vue'
 import LibraryGraphView from './LibraryGraphView.vue'
-import type { CacheKind } from './LibraryGraphCard.vue'
 import type { RowMenuItem } from './RowMenu.vue'
 import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
@@ -487,6 +487,8 @@ import {
   type SpaceKey,
 } from './types'
 import '../settings/settings.css'
+import './library-buttons.css'
+import { batchPlan, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
 
 type ThumbStatus = { total: number; done: number; pending: number; missingSource: number; bytes: number }
 type MiniThumbStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
@@ -647,7 +649,7 @@ type RebuildCtx = { key: 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'previe
 const rebuildCtx = ref<RebuildCtx | null>(null)
 
 // 批量操作
-type CacheChoiceKey = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
+type CacheChoiceKey = CacheKind
 const CACHE_CHOICES: { key: CacheChoiceKey; label: string; note: string; url: string }[] = [
   { key: 'thumb', label: '缩略图', note: '需要图库在线', url: '/api/thumbs/backfill' },
   { key: 'mini-thumb', label: '迷你缩略图', note: '从已有缩略图生成', url: '/api/mini-thumbs/backfill' },
@@ -956,6 +958,8 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const pErr = pvMaint.error.value || (pvMaint.failed.value ? `上次失败：${pvMaint.failed.value.error ?? '未知错误'}` : '')
   const pBytes = p.screenPreviews.bytes || ps?.bytes || 0
   const modeLabel = l.previewMode === 'on-demand' ? '查看时生成' : l.previewMode === 'off' ? '不生成' : '预先生成'
+  // 「查看时生成」的图库：打开照片时才生成，补齐和重新生成都不处理（后端同样会跳过），所以不给补齐按钮
+  const onDemand = skipReasonOf('preview', l) === 'on-demand'
   const pvMenu: RowMenuItem[] = [
     {
       label: '生成方式：预先生成',
@@ -978,8 +982,8 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     { divider: true },
     {
       label: '重新生成全部',
-      disabled: offline || pvMaint.busy.value || !!pTask || !ps || ps.eligible === 0,
-      disabledTip: offline ? '文件夹当前无法访问' : '',
+      disabled: offline || onDemand || pvMaint.busy.value || !!pTask || !ps || ps.eligible === 0,
+      disabledTip: offline ? '文件夹当前无法访问' : onDemand ? '查看时生成的图库只在打开照片时生成，不参与重新生成' : '',
       action: () => openRebuild('preview', l),
     },
     {
@@ -999,7 +1003,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       '预先生成：扫描时生成，不受缓存上限影响',
       '查看时生成：扫描时不生成，打开时当场生成并存下，超出全局上限后删除最久没看过的',
     ],
-    state: (ps && ps.eligible > 0 && ps.pending === 0 ? 'ok' : ps && ps.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: (onDemand ? 'idle' : ps && ps.eligible > 0 && ps.pending === 0 ? 'ok' : ps && ps.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
     isError: !!pErr,
     desc: pErr
       ? pErr
@@ -1009,15 +1013,17 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
           ? '读取状态中…'
           : ps.eligible === 0
             ? '没有高像素图片'
-            : ps.pending === 0
-              ? `已完成（${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张）`
-              : `已有 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张，还差 ${ps.pending.toLocaleString()} 张`,
+            : onDemand
+              ? `打开照片时才生成，已有 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张`
+              : ps.pending === 0
+                ? `已完成（${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张）`
+                : `已有 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张，还差 ${ps.pending.toLocaleString()} 张`,
     sizeText: pBytes > 0 ? formatBytes(pBytes) : '—',
     bytes: pBytes,
     task: pTask,
-    primary: !pTask && ps && ps.pending > 0
+    primary: !pTask && !onDemand && ps && ps.pending > 0
       ? {
-          label: ps.done > 0 ? '继续生成' : l.previewMode === 'on-demand' ? '全部生成' : '补齐',
+          label: ps.done > 0 ? '继续生成' : '补齐',
           disabled: offline || pvMaint.busy.value || selecting.value,
           tip: offline ? '文件夹当前无法访问' : '',
           action: () => void pvMaint.start(l.root, 'fill'),
@@ -1478,82 +1484,62 @@ async function setPreviewModes(roots: (string | null)[], mode: PreviewMode) {
   }
 }
 
-function batchChoiceCounts(key: CacheChoiceKey) {
-  let missing = 0
-  let total = 0
-  for (const l of batchOpLibs.value) {
-    const s = maintSummaries.value[keyOf(l)]
-    if (!s) continue
-    if (key === 'thumb') {
-      missing += Math.max(0, s.photoCount - s.thumbDone)
-      total += s.photoCount
-    } else if (key === 'mini-thumb') {
-      missing += Math.max(0, s.photoCount - s.miniDone)
-      total += s.photoCount
-    } else if (key === 'thumbhash') {
-      missing += Math.max(0, s.photoCount - s.thumbhashDone)
-      total += s.photoCount
-    } else if (key === 'heic') {
-      missing += Math.max(0, s.heicEligible - s.heicDone)
-      total += s.heicEligible
-    } else if (key === 'preview') {
-      missing += Math.max(0, s.previewEligible - s.previewDone)
-      total += s.previewEligible
-    }
-  }
-  return { missing, total }
-}
+// 批量补齐 / 批量重新生成：张数与要处理的图库都按统一规则算（见 libraryCachePlan.ts），后端同样会把关
+const batchOpPlan = computed(() => batchPlan(batchOpLibs.value, maintSummaries.value))
+const batchOpKindRows = computed(() =>
+  batchOpPlan.value.kinds
+    .filter((k) => batchOpKinds.value.includes(k.key))
+    .map((k) => ({ key: k.key, label: k.label, note: k.rebuildNote, count: batchOpMode.value === 'fill' ? k.fill : k.rebuild })),
+)
+const batchOpNotes = computed(() => skipNotes(batchOpPlan.value.kinds.filter((k) => batchOpKinds.value.includes(k.key))))
 
-function batchChoiceNote(key: CacheChoiceKey) {
-  const { missing, total } = batchChoiceCounts(key)
-  const meta = CACHE_CHOICES.find((c) => c.key === key)
-  if (batchOpMode.value === 'fill') {
-    if (total === 0) return '无符合照片'
-    return missing > 0 ? `缺 ${missing.toLocaleString()} 张` : '已齐全'
-  }
-  return total > 0 ? `共 ${total.toLocaleString()} 张${meta ? ` · ${meta.note}` : ''}` : '无符合照片'
-}
-
-// 批量补齐 / 批量重新生成
-function askBatchFill(targets: LibraryInfo[]) {
+/** 补齐：不覆盖已有文件，点菜单里的项就直接加入后台队列 */
+async function onBatchFill(payload: { libs: LibraryInfo[]; kinds: CacheKind[] }) {
   batchOpMode.value = 'fill'
-  batchOpLibs.value = targets
-  const withMissing = CACHE_CHOICES.map((c) => c.key).filter((k) => batchChoiceCounts(k).missing > 0)
-  batchOpKinds.value = withMissing.length ? withMissing : ['thumb', 'mini-thumb', 'thumbhash', 'heic', 'preview']
-  batchOpError.value = ''
-  confirmKind.value = 'batch-op'
+  batchOpLibs.value = payload.libs
+  batchOpKinds.value = payload.kinds
+  await runBatchOp()
 }
-function askBatchRebuild(targets: LibraryInfo[]) {
+
+/** 重新生成：会覆盖已有文件，先确认 */
+function askBatchRebuild(payload: { libs: LibraryInfo[]; kinds: CacheKind[] }) {
   batchOpMode.value = 'rebuild'
-  batchOpLibs.value = targets
-  batchOpKinds.value = ['preview']
+  batchOpLibs.value = payload.libs
+  batchOpKinds.value = payload.kinds
   batchOpError.value = ''
   confirmKind.value = 'batch-op'
 }
 
 async function doBatchOp() {
-  if (!batchOpKinds.value.length) {
-    batchOpError.value = '请至少选择一项'
-    return
-  }
+  await runBatchOp()
+}
+
+async function runBatchOp() {
+  if (!batchOpKinds.value.length) return
   batchBusy.value = true
   batchOpError.value = ''
   try {
     const mode = batchOpMode.value
-    for (const l of batchOpLibs.value) {
-      for (const k of batchOpKinds.value) {
-        const meta = CACHE_CHOICES.find((c) => c.key === k)
-        if (!meta) continue
+    let queued = 0
+    for (const k of batchOpPlan.value.kinds) {
+      if (!batchOpKinds.value.includes(k.key)) continue
+      const meta = CACHE_CHOICES.find((c) => c.key === k.key)
+      if (!meta) continue
+      // 只处理真正会生成的图库（被规则跳过的不发请求）
+      for (const l of mode === 'fill' ? k.fillLibs : k.rebuildLibs) {
         try {
           const data = await authJson(meta.url, 'POST', { root: l.root, mode })
-          if (data?.task) adoptTask(data.task as TaskInfo)
+          if (data?.task) {
+            adoptTask(data.task as TaskInfo)
+            queued++
+          }
         } catch (e: any) {
           if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
         }
       }
     }
     confirmKind.value = null
-    showRemoved(`已将 ${batchOpLibs.value.length} 个图库的维护任务加入队列`)
+    showRemoved(queued > 0 ? `已将 ${queued} 项${mode === 'fill' ? '补齐' : '重新生成'}任务加入队列` : '没有需要处理的内容')
   } finally {
     batchBusy.value = false
   }
@@ -2449,16 +2435,6 @@ html.dark .lib-dbg-pop {
   padding: 0 10px;
 }
 
-.lib-side .act-btn.primary {
-  border: 0;
-  background: var(--sd-chrome-strong);
-  color: var(--sd-base);
-}
-
-.lib-side .act-btn.primary:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
 .lib-check-all {
   display: inline-flex;
   align-items: center;
@@ -3006,6 +2982,10 @@ html.dark .lib-dbg-pop {
 
 .lib-container :deep(.lc-check-top) {
   margin-top: 6px;
+}
+
+.lib-container :deep(.lc-row-static) {
+  cursor: default;
 }
 
 .lib-container :deep(.lc-check .lc-muted) {
