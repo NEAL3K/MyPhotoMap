@@ -8,6 +8,7 @@ import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } fr
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
 import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewKey, screenPreviewUrl, writeScreenPreview } from './screenPreview'
+import { getPreviewMode, setLastScanAt } from './librarySettings'
 import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
@@ -101,6 +102,8 @@ interface ProcessFileResult {
   // 屏幕尺寸预览（只有需要预览的大图才有）
   previewBuffer?: Buffer
   previewKey?: string
+  // on-demand 模式下跳过生成，但照片仍满足门槛时保留已有预览
+  keepOldPreview?: boolean
   // 这张照片原来留下的预览文件名：新记录没有预览时要把它清掉
   oldPreviewKey?: string | null
   error?: string
@@ -109,7 +112,7 @@ interface ProcessFileResult {
 /**
  * 处理单个照片文件（用于并发批处理）
 */
-async function processPhotoFile(file: string, base: string): Promise<ProcessFileResult> {
+async function processPhotoFile(file: string, base: string, previewMode: 'eager' | 'on-demand'): Promise<ProcessFileResult> {
   // 储存时间记录字典，用于记录每个阶段处理时间
   const timers: Record<string, number> = {};
   const start = performance.now();
@@ -137,7 +140,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
 
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
     const db = getDB()
-    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null, previewKey?: string | null } | undefined
+    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey, previewUrl, previewSize, previewLastViewedAt FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null, previewKey?: string | null, previewUrl?: string | null, previewSize?: number | null, previewLastViewedAt?: string | null } | undefined
     const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
     const existingThumbName = existing?.thumbnailKey || expectedThumbName
     const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
@@ -189,19 +192,31 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
     const miniThumbAbs = path.join(PATHS.MINI_THUMBS_BASE_PATH, thumbName)
     timers.thumbEnd = performance.now();
 
-    // 屏幕尺寸预览：像素很多的照片和缩略图一起生成。失败不影响入库，之后补生成或查看时现场生成会再试
+    // 屏幕尺寸预览：按图库设置决定扫描时是否预先生成。on-demand 模式下扫描时不生成，但保留已有的预览记录（除非不再满足门槛）
     let previewBuffer: Buffer | undefined
     let previewKey: string | undefined
     let previewUrl: string | null = null
+    let previewSize: number | null = null
+    let keepOldPreview = false
     const plan = isHeic ? null : planScreenPreview({ width, height, mimeType })
     if (plan) {
-      try {
-        const g = await generateScreenPreview(file, plan.edge)
-        previewBuffer = g.buffer
-        previewKey = screenPreviewKey(storageKey)
-        previewUrl = screenPreviewUrl(previewKey, g.version)
-      } catch (e: any) {
-        console.warn(`[Scan] 预览生成失败 ${fileName}：${e?.message || e}`)
+      if (previewMode === 'on-demand') {
+        if (existing?.previewKey) {
+          keepOldPreview = true
+          previewKey = existing.previewKey
+          previewUrl = existing.previewUrl ?? null
+          previewSize = existing.previewSize ?? null
+        }
+      } else {
+        try {
+          const g = await generateScreenPreview(file, plan.edge)
+          previewBuffer = g.buffer
+          previewKey = screenPreviewKey(storageKey)
+          previewUrl = screenPreviewUrl(previewKey, g.version)
+          previewSize = g.buffer.length
+        } catch (e: any) {
+          console.warn(`[Scan] 预览生成失败 ${fileName}：${e?.message || e}`)
+        }
       }
     }
     timers.previewEnd = performance.now();
@@ -232,7 +247,8 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       miniThumbnailUrl: `/mini-thumb/${thumbName}?v=${miniThumbnailVersion}`,
       previewKey: previewKey ?? null,
       previewUrl,
-      previewSize: previewBuffer?.length ?? null,
+      previewSize,
+      previewLastViewedAt: keepOldPreview ? (existing?.previewLastViewedAt ?? null) : null,
       tags: JSON.stringify([]),
       exif: JSON.stringify(exif || {} satisfies NeededExif),
       latitude: exif?.GPSLatitude,
@@ -259,6 +275,7 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       miniThumbPath: miniThumbAbs,
       previewBuffer,
       previewKey,
+      keepOldPreview,
       oldPreviewKey: existing?.previewKey ?? null,
     }
   } catch (e: any) {
@@ -340,6 +357,7 @@ export async function scanOnce(
 
   // 本次扫描根目录；未变化而被跳过的照片也要补写，扫描根只往外扩（最外层的根优先，与扫描顺序无关）
   const scanRoot = normalizeKey(path.resolve(base))
+  const previewMode = getPreviewMode(scanRoot)
   const existingIds: string[] = []
 
   const startTime = Date.now()
@@ -355,7 +373,7 @@ export async function scanOnce(
     console.log(`\n处理批次 ${Math.floor(i / batchSize) + 1}/${Math.ceil(allFiles.length / batchSize)} (文件 ${batchStart + 1}-${batchEnd})`)
 
     // 并发处理这一批文件
-    const results = await Promise.all(batch.map(file => processPhotoFile(file, base)))
+    const results = await Promise.all(batch.map(file => processPhotoFile(file, base, previewMode)))
 
     // 批量写入结果（串行，避免SQLite锁冲突）
     const db = getDB()
@@ -386,10 +404,10 @@ export async function scanOnce(
           await fsp.mkdir(path.dirname(result.miniThumbPath), { recursive: true })
           await fsp.writeFile(result.miniThumbPath, result.miniThumbnailBuffer)
         }
-        // 写预览文件；新记录里没有预览（不再需要，或这次没生成成功）时，清掉原来留下的旧文件
+        // 写预览文件；新记录里没有预览（不再需要，或这次没生成成功）时，清掉原来留下的旧文件（on-demand 保留的不删）
         if (result.previewKey && result.previewBuffer) {
           await writeScreenPreview(result.previewKey, result.previewBuffer)
-        } else if (result.oldPreviewKey) {
+        } else if (result.oldPreviewKey && !result.keepOldPreview) {
           removeScreenPreview(result.oldPreviewKey)
         }
 
@@ -411,7 +429,7 @@ export async function scanOnce(
               tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
               isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
               mimeType=@mimeType, scanRoot=@scanRoot,
-              previewKey=@previewKey, previewUrl=@previewUrl, previewSize=@previewSize,
+              previewKey=@previewKey, previewUrl=@previewUrl, previewSize=@previewSize, previewLastViewedAt=@previewLastViewedAt,
               software=@software, creatorTool=@creatorTool, modifyDate=@modifyDate,
               subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
               crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
@@ -557,6 +575,8 @@ export async function scanOnce(
   } catch (e) {
     console.error('[Scan] Place groups error:', e)
   }
+
+  if (!cancelled) setLastScanAt(scanRoot)
 
   console.log('[Scan] All steps completed')
 

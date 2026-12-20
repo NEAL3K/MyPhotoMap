@@ -1,7 +1,10 @@
 import { Router } from 'express'
-import { listLibraries, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
+import { listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask } from '../services/tasks'
 import { getLibraryStorage } from '../services/libraryStorage'
+import { setPreviewMode, setPreviewModesBatch, type PreviewMode } from '../services/librarySettings'
+import { evictOnDemandPreviews } from '../services/screenPreview'
+import { requireToken } from '../middleware/auth'
 
 export const librariesRouter = Router()
 
@@ -36,6 +39,52 @@ librariesRouter.get('/', async (_req, res) => {
 librariesRouter.get('/storage', (_req, res) => {
   try {
     res.json(getLibraryStorage())
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 各图库的维护完成度汇总（供批量管理表使用，只读库，毫秒级）
+librariesRouter.get('/maint-summary', (_req, res) => {
+  try {
+    const items = listLibraryMaintSummary()
+    const storage = getLibraryStorage().snapshot
+    if (storage) {
+      for (const it of items) {
+        const match = storage.libraries.find((l) => l.root === it.root)
+        if (match) it.heicDone = match.previews.files
+      }
+    }
+    res.json({ items })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 设置单个或批量图库的高像素图片预览生成方式（eager / on-demand）
+librariesRouter.put('/preview-mode', requireToken, (req, res) => {
+  const body = req.body ?? {}
+  const mode = body.mode as PreviewMode
+  if (mode !== 'eager' && mode !== 'on-demand') {
+    return res.status(400).json({ error: "mode 必须是 'eager' 或 'on-demand'" })
+  }
+  try {
+    if (Array.isArray(body.roots)) {
+      const roots: (string | null)[] = []
+      for (const r of body.roots) {
+        if (r !== null && (typeof r !== 'string' || r === '')) {
+          return res.status(400).json({ error: 'roots 里的每一项必须是非空字符串或 null' })
+        }
+        roots.push(r)
+      }
+      setPreviewModesBatch(roots, mode)
+    } else {
+      const p = parseRoot(body)
+      if ('error' in p) return res.status(400).json({ error: p.error })
+      setPreviewMode(p.root, mode)
+    }
+    const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
+    res.json({ ok: true, mode, ...evict })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

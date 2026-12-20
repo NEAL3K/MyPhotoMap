@@ -15,7 +15,7 @@
  */
 import crypto from 'node:crypto'
 
-export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb'
+export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 type Lane = 'disk' | 'net'
 
@@ -25,6 +25,8 @@ const LANE_OF: Record<TaskKind, Lane> = {
   preview: 'disk',
   thumbhash: 'disk',
   'mini-thumb': 'disk',
+  thumb: 'disk',
+  heic: 'disk',
   geocode: 'net',
 }
 

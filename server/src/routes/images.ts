@@ -3,6 +3,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import mime from 'mime'
 import { PATHS } from '../config'
+import { recordPreviewViewedByKey } from '../services/screenPreview'
 
 const normalizeKey = (key: string) => key.replace(/^\/+/, '').replace(/\\/g, '/')
 const safeJoin = (base: string, key: string) => {
@@ -48,7 +49,11 @@ imagesRouter.get('/screen/*', (req, res) => {
     const key = normalizeKey((req.params as any)[0] || '')
     const file = safeJoin(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
     res.sendFile(file, { maxAge: '1y', immutable: true }, (err) => {
-      if (!err || res.headersSent) return
+      if (!err) {
+        recordPreviewViewedByKey(key)
+        return
+      }
+      if (res.headersSent) return
       res.status((err as any).code === 'ENOENT' ? 404 : 500).end()
     })
   } catch {

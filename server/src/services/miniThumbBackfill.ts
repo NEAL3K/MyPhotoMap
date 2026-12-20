@@ -5,6 +5,7 @@ import { PATHS } from '../config'
 import { getDB } from '../db'
 import { normalizeKey } from '../utils/keys'
 import { generateMiniThumbnail } from './thumbnail'
+import { invalidateLibraryStorage } from './libraryStorage'
 
 /**
  * 给已入库但还没有迷你缩略图（长边 160px WebP）的照片补生成。
@@ -76,7 +77,12 @@ function safeResolve(baseDir: string, key: string | null): string | null {
   return resolved
 }
 
-function scanAll(root?: string | null): { list: Pending[]; done: number; missing: number; total: number; bytes: number } {
+export type MiniThumbBackfillMode = 'fill' | 'rebuild'
+
+function scanAll(
+  root?: string | null,
+  mode: MiniThumbBackfillMode = 'fill',
+): { list: Pending[]; done: number; missing: number; total: number; bytes: number } {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
@@ -94,23 +100,57 @@ function scanAll(root?: string | null): { list: Pending[]; done: number; missing
   let bytes = 0
   for (const r of rows) {
     const miniAbs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey)
-    if (r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && fs.existsSync(miniAbs)) {
+    const exists = !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && fs.existsSync(miniAbs))
+    if (exists) {
       done++
-      try { bytes += fs.statSync(miniAbs).size } catch {}
-      continue
+      try { bytes += fs.statSync(miniAbs!).size } catch {}
+      if (mode === 'fill') continue
     }
     const thumbAbs = safeResolve(PATHS.THUMBS_BASE_PATH, r.thumbnailKey)
     if (r.thumbnailKey && thumbAbs && fs.existsSync(thumbAbs)) {
       list.push({ id: r.id, thumbKey: r.thumbnailKey, thumbAbs })
-    } else {
+    } else if (!exists) {
       missing++
     }
   }
   return { list, done, missing, total: rows.length, bytes }
 }
 
-/** 还没生成且 460px 缩略图文件存在的照片数；可按图库 root 过滤 */
-export const countPendingMiniThumbs = (root?: string | null) => scanAll(root).list.length
+/** 还没生成且 460px 缩略图文件存在的照片数；rebuild 时为全部有缩略图的照片数 */
+export const countPendingMiniThumbs = (root?: string | null, mode: MiniThumbBackfillMode = 'fill') => scanAll(root, mode).list.length
+
+/** 删除指定图库（或不传 root 时全库）的迷你缩略图文件并清空数据库字段 */
+export function deleteLibraryMiniThumbs(root?: string | null): { deletedFiles: number; freedBytes: number } {
+  const db = getDB()
+  const normRoot = normalizeRoot(root)
+  const { sql: rootSql, args } = rootClause(normRoot, 'p')
+  const rows = db
+    .prepare(`SELECT id, thumbnailKey, miniThumbnailKey FROM photos p WHERE (p.miniThumbnailKey IS NOT NULL OR p.miniThumbnailUrl IS NOT NULL) AND ${rootSql}`)
+    .all(...args) as { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null }[]
+
+  let deletedFiles = 0
+  let freedBytes = 0
+  const clear = db.prepare('UPDATE photos SET miniThumbnailKey = NULL, miniThumbnailUrl = NULL WHERE id = ?')
+  db.transaction(() => {
+    for (const r of rows) {
+      const key = r.miniThumbnailKey || r.thumbnailKey
+      const abs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, key)
+      if (abs && fs.existsSync(abs)) {
+        try {
+          const size = fs.statSync(abs).size
+          fs.unlinkSync(abs)
+          deletedFiles++
+          freedBytes += size
+        } catch {
+          // 忽略单个文件删除失败
+        }
+      }
+      clear.run(r.id)
+    }
+  })()
+  if (rows.length > 0) invalidateLibraryStorage()
+  return { deletedFiles, freedBytes }
+}
 
 let current: { root: string | null | undefined; run: MiniThumbBackfillRun; done: Promise<MiniThumbBackfillRun> } | null = null
 let lastAnyRun: MiniThumbBackfillRun | null = null
@@ -142,6 +182,7 @@ export function getMiniThumbStatus(root?: string | null): MiniThumbStatus {
 
 export type MiniThumbBackfillOptions = {
   root?: string | null
+  mode?: MiniThumbBackfillMode
   concurrency?: number
   maxItems?: number
   onProgress?: (run: MiniThumbBackfillRun) => void
@@ -155,7 +196,8 @@ export type MiniThumbBackfillOptions = {
 export function runMiniThumbBackfill(opts: MiniThumbBackfillOptions = {}): Promise<MiniThumbBackfillRun> {
   if (current) return current.done
   const normRoot = normalizeRoot(opts.root)
-  const queue = scanAll(normRoot).list.slice(0, opts.maxItems ?? Infinity)
+  const mode: MiniThumbBackfillMode = opts.mode === 'rebuild' ? 'rebuild' : 'fill'
+  const queue = scanAll(normRoot, mode).list.slice(0, opts.maxItems ?? Infinity)
   const run: MiniThumbBackfillRun = {
     startedAt: new Date().toISOString(),
     finishedAt: null,

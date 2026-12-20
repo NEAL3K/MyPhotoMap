@@ -18,11 +18,14 @@ const CONCURRENCY = 4
 const PAUSE_MS = 10
 const LOG_EVERY = 100
 
+export type ThumbhashBackfillMode = 'fill' | 'rebuild'
+
 export type ThumbhashStatus = {
   total: number // 该范围照片总数
   done: number // 已有 thumbhash 的张数
-  pending: number // 还没算且缩略图文件存在的张数
+  pending: number // 待处理且缩略图文件存在的张数
   missing: number // 还没算且缩略图文件缺失的张数
+  bytes: number // 数据库里 thumbhash 字段占用的字节数（约 36 B / 张）
   running: boolean
   run: ThumbhashBackfillRun | null
 }
@@ -75,30 +78,45 @@ function resolveThumbPath(thumbnailKey: string | null): string | null {
   return fs.existsSync(resolved) ? resolved : null
 }
 
-function scanPending(root?: string | null): { list: Pending[]; missing: number } {
+function scanPending(root?: string | null, mode: ThumbhashBackfillMode = 'fill'): { list: Pending[]; missing: number } {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
+  const cond = mode === 'rebuild' ? '1=1' : `(p.thumbhash IS NULL OR p.thumbhash = '')`
   const rows = db
     .prepare(
-      `SELECT p.id, p.thumbnailKey
+      `SELECT p.id, p.thumbnailKey, p.thumbhash
        FROM photos p
-       WHERE (p.thumbhash IS NULL OR p.thumbhash = '') AND ${rootSql}
+       WHERE ${cond} AND ${rootSql}
        ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
     )
-    .all(...args) as { id: string; thumbnailKey: string | null }[]
+    .all(...args) as { id: string; thumbnailKey: string | null; thumbhash: string | null }[]
 
   const list: Pending[] = []
   let missing = 0
   for (const r of rows) {
     const thumbAbs = resolveThumbPath(r.thumbnailKey)
     if (thumbAbs) list.push({ id: r.id, thumbAbs })
-    else missing++
+    else if (!r.thumbhash) missing++
   }
   return { list, missing }
 }
 
-/** 还没算且缩略图文件存在的照片数；可按图库 root 过滤 */
-export const countPendingThumbhashes = (root?: string | null) => scanPending(root).list.length
+/** 还没算且缩略图文件存在的照片数；rebuild 时为全部有缩略图的照片数 */
+export const countPendingThumbhashes = (root?: string | null, mode: ThumbhashBackfillMode = 'fill') => scanPending(root, mode).list.length
+
+/** 清空指定图库（或不传 root 时全库）的占位图编码（thumbhash） */
+export function deleteLibraryThumbhashes(root?: string | null): { clearedPhotos: number; freedBytes: number } {
+  const db = getDB()
+  const normRoot = normalizeRoot(root)
+  const { sql: rootSql, args } = rootClause(normRoot, 'p')
+  const stat = db
+    .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(p.thumbhash)), 0) AS bytes FROM photos p WHERE p.thumbhash IS NOT NULL AND p.thumbhash != '' AND ${rootSql}`)
+    .get(...args) as { n: number; bytes: number }
+  const res = db
+    .prepare(`UPDATE photos SET thumbhash = NULL WHERE thumbhash IS NOT NULL AND ${rootClause(normRoot, '').sql}`)
+    .run(...args)
+  return { clearedPhotos: res.changes, freedBytes: stat.bytes }
+}
 
 let current: { root: string | null | undefined; run: ThumbhashBackfillRun; done: Promise<ThumbhashBackfillRun> } | null = null
 let lastAnyRun: ThumbhashBackfillRun | null = null
@@ -110,11 +128,12 @@ export function getThumbhashStatus(root?: string | null): ThumbhashStatus {
   const row = getDB()
     .prepare(
       `SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN p.thumbhash IS NOT NULL AND p.thumbhash != '' THEN 1 ELSE 0 END), 0) AS done
+        COALESCE(SUM(CASE WHEN p.thumbhash IS NOT NULL AND p.thumbhash != '' THEN 1 ELSE 0 END), 0) AS done,
+        COALESCE(SUM(CASE WHEN p.thumbhash IS NOT NULL AND p.thumbhash != '' THEN LENGTH(p.thumbhash) ELSE 0 END), 0) AS bytes
        FROM photos p WHERE ${rootSql}`,
     )
-    .get(...args) as { total: number; done: number }
-  const { list, missing } = scanPending(normRoot)
+    .get(...args) as { total: number; done: number; bytes: number }
+  const { list, missing } = scanPending(normRoot, 'fill')
 
   const isCurr =
     current !== null &&
@@ -130,6 +149,7 @@ export function getThumbhashStatus(root?: string | null): ThumbhashStatus {
     done: row.done,
     pending: list.length,
     missing,
+    bytes: row.bytes,
     running: isCurr,
     run,
   }
@@ -137,6 +157,7 @@ export function getThumbhashStatus(root?: string | null): ThumbhashStatus {
 
 export type ThumbhashBackfillOptions = {
   root?: string | null
+  mode?: ThumbhashBackfillMode
   concurrency?: number
   maxItems?: number
   onProgress?: (run: ThumbhashBackfillRun) => void
@@ -150,7 +171,8 @@ export type ThumbhashBackfillOptions = {
 export function runThumbhashBackfill(opts: ThumbhashBackfillOptions = {}): Promise<ThumbhashBackfillRun> {
   if (current) return current.done
   const normRoot = normalizeRoot(opts.root)
-  const queue = scanPending(normRoot).list.slice(0, opts.maxItems ?? Infinity)
+  const mode: ThumbhashBackfillMode = opts.mode === 'rebuild' ? 'rebuild' : 'fill'
+  const queue = scanPending(normRoot, mode).list.slice(0, opts.maxItems ?? Infinity)
   const run: ThumbhashBackfillRun = {
     startedAt: new Date().toISOString(),
     finishedAt: null,

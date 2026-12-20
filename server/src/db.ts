@@ -142,11 +142,12 @@ export const MINI_THUMB_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   miniThumbnailUrl: 'TEXT',
 }
 
-// 屏幕尺寸预览（services/screenPreview.ts）：文件名、带内容版本的 URL、文件大小。没有预览（不需要或还没生成）为 NULL
+// 屏幕尺寸预览（services/screenPreview.ts）：文件名、带内容版本的 URL、文件大小、最近查看时间。没有预览（不需要或还没生成）为 NULL
 export const PREVIEW_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   previewKey: 'TEXT',
   previewUrl: 'TEXT',
   previewSize: 'INTEGER',
+  previewLastViewedAt: 'TEXT',
 }
 
 // 由 editDetection 推导出的列（可由 recomputeEditDetection 随时重算）
@@ -366,6 +367,7 @@ export type PhotoRow = {
   previewKey?: string | null // 屏幕尺寸预览的文件名
   previewUrl?: string | null // 带内容版本的预览 URL
   previewSize?: number | null // 预览文件大小（字节）
+  previewLastViewedAt?: string | null // 最近查看时间（ISO，LRU 淘汰用）
   // 编辑痕迹线索（原始值，不做判断）
   software?: string | null // EXIF Software
   creatorTool?: string | null // XMP CreatorTool

@@ -5,6 +5,8 @@ import sharp from 'sharp'
 import { PATHS } from '../config'
 import { getDB } from '../db'
 import { escapeKey, normalizeKey } from '../utils/keys'
+import { getPreviewCacheLimitBytes, getPreviewMode } from './librarySettings'
+import { invalidateLibraryStorage } from './libraryStorage'
 
 /**
  * 屏幕尺寸预览：查看器显示照片用的中间档。
@@ -120,7 +122,15 @@ export type EnsureResult =
   | { status: 'not-needed' | 'missing' | 'cancelled' }
   | { status: 'error'; error: string }
 
-type PhotoPreviewRow = PreviewInfo & { id: string; storageKey: string | null; previewKey: string | null; previewUrl: string | null }
+type PhotoPreviewRow = PreviewInfo & {
+  id: string
+  storageKey: string | null
+  scanRoot: string | null
+  previewKey: string | null
+  previewUrl: string | null
+  previewSize: number | null
+  previewLastViewedAt: string | null
+}
 
 /**
  * 生成任务的排队：同时最多 MAX_CONCURRENT 张在生成（每张约 0.3 秒 CPU，不能一股脑全开）。
@@ -134,6 +144,7 @@ const MAX_CONCURRENT = 4
 type Job = {
   id: string
   priority: 'high' | 'low'
+  force: boolean
   interest: number // 还在等结果的要求者数；后台补生成算一个，不会放弃
   started: boolean
   promise: Promise<EnsureResult>
@@ -158,7 +169,7 @@ function pump() {
     }
     job.started = true
     running++
-    doEnsure(job.id)
+    doEnsure(job.id, job.force, job.priority === 'high')
       .catch((e): EnsureResult => ({ status: 'error', error: (e as Error).message || String(e) }))
       .then((r) => {
         running--
@@ -171,17 +182,23 @@ function pump() {
 
 /**
  * 保证这张照片的预览存在：已有就直接返回；需要但没有就现场生成并存下；不需要的返回 not-needed
- * （照片被改成不再需要预览时，顺手清掉旧文件和记录）。生成失败返回 error，不抛出
+ * （照片被改成不再需要预览时，顺手清掉旧文件和记录）。生成失败返回 error，不抛出。
+ * force 为 true 时即使已有文件也重新生成。
  */
-export function ensureScreenPreview(photoId: string, opts: { priority?: 'high' | 'low'; signal?: AbortSignal } = {}): Promise<EnsureResult> {
+export function ensureScreenPreview(
+  photoId: string,
+  opts: { priority?: 'high' | 'low'; signal?: AbortSignal; force?: boolean } = {},
+): Promise<EnsureResult> {
   const priority = opts.priority ?? 'low'
+  const force = !!opts.force
   let job = jobs.get(photoId)
   if (job) {
     if (priority === 'high') job.priority = 'high'
+    if (force && !job.started) job.force = true
   } else {
     let resolve!: (r: EnsureResult) => void
     const promise = new Promise<EnsureResult>((res) => { resolve = res })
-    job = { id: photoId, priority, interest: 0, started: false, promise, resolve }
+    job = { id: photoId, priority, force, interest: 0, started: false, promise, resolve }
     jobs.set(photoId, job)
     waiting.push(job)
   }
@@ -197,10 +214,129 @@ export function ensureScreenPreview(photoId: string, opts: { priority?: 'high' |
   return j.promise
 }
 
-async function doEnsure(photoId: string): Promise<EnsureResult> {
+// ---------- LRU 访问记录与「查看时生成」缓存上限淘汰 ----------
+
+const VIEW_UPDATE_THROTTLE_MS = 60_000
+
+/** 更新某张照片的预览最近查看时间（距上次记录不足 60 秒时跳过，避免高频写库） */
+export function recordPreviewViewedByPhotoId(photoId: string): void {
+  try {
+    const db = getDB()
+    const row = db
+      .prepare('SELECT previewLastViewedAt FROM photos WHERE id = ? AND previewKey IS NOT NULL')
+      .get(photoId) as { previewLastViewedAt: string | null } | undefined
+    if (!row) return
+    const now = Date.now()
+    if (row.previewLastViewedAt) {
+      const prev = Date.parse(row.previewLastViewedAt)
+      if (!Number.isNaN(prev) && now - prev < VIEW_UPDATE_THROTTLE_MS) return
+    }
+    db.prepare('UPDATE photos SET previewLastViewedAt = ? WHERE id = ?').run(new Date(now).toISOString(), photoId)
+  } catch {
+    // 非关键路径，忽略
+  }
+}
+
+/** 按预览文件名更新最近查看时间（用于 /screen/* 静态预览访问） */
+export function recordPreviewViewedByKey(key: string): void {
+  try {
+    const db = getDB()
+    const row = db
+      .prepare('SELECT id, previewLastViewedAt FROM photos WHERE previewKey = ?')
+      .get(key) as { id: string; previewLastViewedAt: string | null } | undefined
+    if (!row) return
+    const now = Date.now()
+    if (row.previewLastViewedAt) {
+      const prev = Date.parse(row.previewLastViewedAt)
+      if (!Number.isNaN(prev) && now - prev < VIEW_UPDATE_THROTTLE_MS) return
+    }
+    db.prepare('UPDATE photos SET previewLastViewedAt = ? WHERE id = ?').run(new Date(now).toISOString(), row.id)
+  } catch {
+    // 非关键路径，忽略
+  }
+}
+
+/**
+ * 清理超出全局缓存上限的「查看时生成」预览：
+ * - 只针对当前生成方式为 on-demand 的图库；设为 eager（预先生成）的图库不受上限影响
+ * - 按 previewLastViewedAt 从早到晚（NULL 视为最久没看过）淘汰，直到总字节数 ≤ 上限
+ */
+export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
+  const limitBytes = getPreviewCacheLimitBytes()
+  const db = getDB()
+  const rows = db
+    .prepare(
+      `SELECT id, scanRoot, previewKey, previewSize, previewLastViewedAt
+       FROM photos
+       WHERE previewKey IS NOT NULL`,
+    )
+    .all() as {
+      id: string
+      scanRoot: string | null
+      previewKey: string
+      previewSize: number | null
+      previewLastViewedAt: string | null
+    }[]
+
+  // 按图库缓存 mode 判定，减少重复读 settings
+  const modeCache = new Map<string, boolean>()
+  const isOnDemand = (root: string | null) => {
+    const k = root ?? '__null__'
+    let hit = modeCache.get(k)
+    if (hit === undefined) {
+      hit = getPreviewMode(root) === 'on-demand'
+      modeCache.set(k, hit)
+    }
+    return hit
+  }
+
+  const candidates: { id: string; previewKey: string; size: number; lastViewed: string }[] = []
+  let totalBytes = 0
+  for (const r of rows) {
+    if (!isOnDemand(r.scanRoot ?? null)) continue
+    let size = Number(r.previewSize ?? 0)
+    if (size <= 0) {
+      try {
+        size = fs.statSync(screenPreviewPath(r.previewKey)).size
+      } catch {
+        size = 0
+      }
+    }
+    totalBytes += size
+    candidates.push({
+      id: r.id,
+      previewKey: r.previewKey,
+      size,
+      lastViewed: r.previewLastViewedAt ?? '',
+    })
+  }
+
+  if (totalBytes <= limitBytes) return { evicted: 0, freedBytes: 0 }
+
+  candidates.sort((a, b) => {
+    if (a.lastViewed !== b.lastViewed) return a.lastViewed < b.lastViewed ? -1 : 1
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+
+  const clear = db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?')
+  let evicted = 0
+  let freedBytes = 0
+  for (const c of candidates) {
+    if (totalBytes - freedBytes <= limitBytes) break
+    removeScreenPreview(c.previewKey)
+    clear.run(c.id)
+    evicted++
+    freedBytes += c.size
+  }
+
+  if (evicted > 0) invalidateLibraryStorage()
+  return { evicted, freedBytes }
+}
+
+async function doEnsure(photoId: string, force = false, markViewed = false): Promise<EnsureResult> {
   const db = getDB()
   const row = db
-    .prepare('SELECT id, storageKey, width, height, mimeType, previewKey, previewUrl FROM photos WHERE id = ?')
+    .prepare('SELECT id, storageKey, scanRoot, width, height, mimeType, previewKey, previewUrl, previewSize, previewLastViewedAt FROM photos WHERE id = ?')
     .get(photoId) as PhotoPreviewRow | undefined
   if (!row) return { status: 'missing' }
 
@@ -208,15 +344,16 @@ async function doEnsure(photoId: string): Promise<EnsureResult> {
   if (!plan || !row.storageKey) {
     if (row.previewKey) {
       removeScreenPreview(row.previewKey)
-      db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL WHERE id = ?').run(photoId)
+      db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?').run(photoId)
     }
     return { status: 'not-needed' }
   }
 
   const key = screenPreviewKey(row.storageKey)
-  if (row.previewKey === key && row.previewUrl) {
+  if (!force && row.previewKey === key && row.previewUrl) {
     try {
       const st = await fsp.stat(screenPreviewPath(key))
+      if (markViewed) recordPreviewViewedByPhotoId(photoId)
       return { status: 'exists', url: row.previewUrl, bytes: st.size, ms: 0 }
     } catch {
       // 文件被删了，往下重新生成
@@ -228,7 +365,18 @@ async function doEnsure(photoId: string): Promise<EnsureResult> {
     const { buffer, version } = await generateScreenPreview(row.storageKey, plan.edge)
     await writeScreenPreview(key, buffer)
     const url = screenPreviewUrl(key, version)
-    db.prepare('UPDATE photos SET previewKey = ?, previewUrl = ?, previewSize = ? WHERE id = ?').run(key, url, buffer.length, photoId)
+    const viewedAt = markViewed ? new Date().toISOString() : (force ? null : row.previewLastViewedAt)
+    db.prepare('UPDATE photos SET previewKey = ?, previewUrl = ?, previewSize = ?, previewLastViewedAt = ? WHERE id = ?').run(
+      key,
+      url,
+      buffer.length,
+      viewedAt,
+      photoId,
+    )
+    // 「查看时生成」模式下生成了新预览：检查是否超出全局缓存上限
+    if (getPreviewMode(row.scanRoot ?? null) === 'on-demand') {
+      evictOnDemandPreviews()
+    }
     return { status: 'generated', url, bytes: buffer.length, ms: performance.now() - t0 }
   } catch (e) {
     return { status: 'error', error: (e as Error).message || String(e) }
