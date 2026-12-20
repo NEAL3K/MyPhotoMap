@@ -76,6 +76,32 @@ GET /api/libraries/storage
 
 每次统计完成，服务器经全局事件通道 `/ws/events` 广播 `{ "type": "storage-changed" }`，界面收到后重新读取；断线重连后界面会再读一次。
 
+## 列出相册里被手动移出的照片，以及放回
+
+界面里在相册内页的「已移出 N 张」，命令行是 `photomap album show <id> --removed`，规则和取舍见 `docs/albums.md` 第 9 节「内页：已移出的照片」。也可以直接读接口（只读）：
+
+```
+GET /api/albums/:id/removed?limit=&offset=&order=
+```
+
+返回 `{ total, photos }`，`photos` 是和相册照片列表一样的照片简要信息，另加两项：
+
+- `removedAt`：移出时间（ISO 字符串）。早期的记录没有时间，为 `null`。
+- `matchesFilter`：清掉这张的移出记录后，按相册**当前**筛选条件会不会被自动收进来。没有筛选条件的相册恒为 `false`。
+
+`limit` / `offset` / `order` 同 `GET /api/albums/:id/photos`：按拍摄时间排，`order=desc` 倒序，没有拍摄时间的排最后。`total` 只数库里还存在的照片，所以可能小于相册概览里的 `manualRemovedCount`（后者数的是记录，包含照片已不在库里的）。相册不存在返回 `404`。
+
+**为什么单独开这个接口，而不用 `POST /api/albums/:id/preview`**：`preview` 走的是成员规则，被手动移出的照片在成员规则里排除在外，永远被算作“不是成员”，回答不了“清掉记录后会不会回来”；而把这个判断放进列表本身，界面就不用再多发一次请求。已有的预览接口也因此不用改。
+
+放回没有专用接口，用已有的两个，按相册有没有筛选条件（相册概览里的 `filter` 是不是空）选：
+
+```
+POST /api/albums/:id/photos/reset   { ids }   有筛选条件：清掉移出记录，是否回来由条件决定，返回 { reset }
+POST /api/albums/:id/photos         { ids }   没有筛选条件：重新手动加入，一定回来
+```
+
+对没有筛选条件的相册调 `reset` 只会清掉记录，照片不会回来（它的成员只认手动加入）。两个都是写接口，和其他改相册的接口一样要带访问令牌（见 `docs/albums.md` 第 11 节「令牌与安全」），成功后会向全局事件通道广播相册变化，打开着的相册墙、内页和「已移出」面板会自动刷新。
+
 ## 补全“编辑痕迹”线索字段（software / creatorTool / xmpHistory 等）
 
 为已扫描的照片重新读取并写入这些原始线索列，可重复运行（每次覆盖）；新扫描的照片会自动填充，旧数据库启动时会自动补列：

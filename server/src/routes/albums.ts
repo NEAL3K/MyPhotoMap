@@ -5,6 +5,7 @@ import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhoto
 import { splitPhotos } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
+import { listRemovedPhotos } from '../services/albums'
 
 export const albumsRouter = Router()
 
@@ -90,3 +91,13 @@ albumsRouter.post('/:id/split', requireToken, route((req, res) => res.json(split
 
 // 加入 / 移出前预览 { ids }（只读）
 albumsRouter.post('/:id/preview', route((req, res) => res.json(previewPhotos(albumId(req.params.id), req.body))))
+
+// 手动移出的照片 { total, photos }；limit / offset 分页；order=desc 倒序
+albumsRouter.get(
+  '/:id/removed',
+  route((req, res) => {
+    const q = req.query
+    const page = validatePage({ limit: queryInt(q.limit, 'limit'), offset: queryInt(q.offset, 'offset'), order: q.order })
+    res.json(listRemovedPhotos(albumId(req.params.id), page))
+  }),
+)

@@ -50,6 +50,48 @@ export const fetchAlbums = () => getJson<AlbumSummary[]>('/api/albums')
 export const fetchLoose = () => getJson<LooseSummary>('/api/albums/loose')
 export const fetchAlbum = (id: number) => getJson<AlbumSummary>(`/api/albums/${id}`)
 
+/** 被手动移出的照片（含移出时间与清除记录后是否符合当前筛选条件） */
+export type RemovedPhoto = {
+  id: string
+  title: string | null
+  dateTaken: string | null
+  localDay: string | null
+  width: number | null
+  height: number | null
+  aspectRatio: number | null
+  thumbnailUrl: string | null
+  city: string | null
+  locationName: string | null
+  isEdited: number | null
+  removedAt: string | null
+  matchesFilter: boolean
+}
+
+export type RemovedPhotosPage = { total: number; photos: RemovedPhoto[] }
+
+/** 分页获取相册里被手动移出的照片 */
+export function fetchRemovedPhotos(id: number, opts: { limit?: number; offset?: number; order?: 'asc' | 'desc' } = {}) {
+  const q = new URLSearchParams()
+  if (opts.limit != null) q.set('limit', String(opts.limit))
+  if (opts.offset != null) q.set('offset', String(opts.offset))
+  if (opts.order) q.set('order', opts.order)
+  const qs = q.toString()
+  return getJson<RemovedPhotosPage>(`/api/albums/${id}/removed${qs ? `?${qs}` : ''}`)
+}
+
+/** 分页拉取相册里全部被手动移出的照片（按拍摄时间正序） */
+export async function fetchAllRemovedPhotos(id: number): Promise<RemovedPhotosPage> {
+  const PAGE = 500
+  const photos: RemovedPhoto[] = []
+  let total = 0
+  for (;;) {
+    const r = await fetchRemovedPhotos(id, { limit: PAGE, offset: photos.length })
+    total = r.total
+    photos.push(...r.photos)
+    if (!r.photos.length || photos.length >= total) return { total, photos }
+  }
+}
+
 /** 取一本相册（或散页）里全部照片的 id，按拍摄时间正序；分页拉完 */
 export async function fetchMemberIds(id: number | 'loose'): Promise<string[]> {
   const base = id === 'loose' ? '/api/albums/loose/photos' : `/api/albums/${id}/photos`
@@ -161,6 +203,16 @@ export const addToAlbum = (albumId: number, ids: string[]) => setMembers(albumId
 
 /** 手动移出：一定不在相册里（筛选条件也拉不回来） */
 export const removeFromAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos/remove', ids)
+
+/** 恢复自动：删掉这些照片的手动记录，是否在相册里重新由筛选条件决定；返回实际清除的条数 */
+export async function resetAlbumPhotos(albumId: number, ids: string[]): Promise<number> {
+  let reset = 0
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const r = await mutate<{ reset: number }>('POST', `/api/albums/${albumId}/photos/reset`, { ids: ids.slice(i, i + ID_CHUNK) })
+    reset += r.reset
+  }
+  return reset
+}
 
 /** 拆到哪里：新建一本（只含这些照片），或一本已有的相册 */
 export type SplitTarget =
