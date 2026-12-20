@@ -3,11 +3,10 @@
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'custom-strip': !!$slots.filmstrip }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
-                <!-- 背景：当前照片缩略图放大模糊 -->
-                <div class="viewer-bg-wrap">
-                    <Transition name="bg-fade">
-                        <div :key="photo.id" class="viewer-bg" :style="{ backgroundImage: photo.thumbnailUrl ? `url(&quot;${photo.thumbnailUrl}&quot;)` : undefined }"></div>
-                    </Transition>
+                <!-- 背景：打开查看器时固定为当前照片放大的 thumbhash（回退平均色 / 深色底），直到关闭都不再变动；去掉全屏 blur(48px) -->
+                <div class="viewer-bg-wrap" aria-hidden="true">
+                    <div class="viewer-bg" :style="lockedBgStyle"></div>
+                    <div class="viewer-bg-dim"></div>
                 </div>
 
                 <div ref="mainViewRef" class="main-view">
@@ -257,7 +256,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, type CSSProperties } from 'vue'
 import { usePanZoom } from './usePanZoom'
 import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
@@ -271,6 +270,7 @@ import { useNotice } from '../../composables/useNotice'
 import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
+import { placeholderStyle } from '../../utils/thumbhash'
 import { useMotion } from '../../composables/motion'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { usePhotosStore } from '../../stores/photos'
@@ -314,6 +314,12 @@ const { isLow } = useMotion()
 
 const index = computed(() => (props.photoId ? props.photos.findIndex((p) => p.id === props.photoId) : -1))
 const photo = computed<Photo | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
+// 背景从打开查看器到关闭都固定用打开时那张照片的 thumbhash（回退平均色 / 深色底）
+const lockedBgStyle = ref<CSSProperties | undefined>(undefined)
+watch(photo, (next, prev) => {
+    if (next && !prev) lockedBgStyle.value = placeholderStyle(next)
+    else if (!next) lockedBgStyle.value = undefined
+}, { immediate: true })
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
 
@@ -1289,10 +1295,16 @@ const postProcess = computed(() => {
 .viewer-bg {
     position: absolute;
     inset: 0;
+    background-color: #111;
     background-size: cover;
     background-position: center;
-    filter: blur(48px) brightness(0.4) saturate(1.2);
-    transform: scale(1.15);
+}
+
+/* 轻量暗色遮罩，替代原先的全屏 blur(48px) brightness(0.4) saturate(1.2) 滤镜 */
+.viewer-bg-dim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.58);
 }
 
 /* 背景容器：自成层叠上下文，保证内部 z-index 不会盖过 .main-view */
@@ -1301,25 +1313,7 @@ const postProcess = computed(() => {
     inset: 0;
     z-index: 0;
     overflow: hidden;
-}
-
-/* 背景交叉淡入：新层在上方淡入，旧层保持不透明直到淡入结束（避免变暗闪烁）。
-   leave-active 的 0.4s 延迟只是让 Vue 等到新层淡入完成后再卸载旧层 */
-.bg-fade-enter-active {
-    z-index: 1;
-    transition: opacity 0.3s ease;
-}
-
-.bg-fade-leave-active {
-    transition: opacity 0s linear 0.3s;
-}
-
-.bg-fade-enter-from {
-    opacity: 0;
-}
-
-.bg-fade-leave-to {
-    opacity: 0;
+    pointer-events: none;
 }
 
 /* ---- 左侧主视图 ---- */
@@ -2232,8 +2226,6 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .original-img),
 :global(html[data-motion='low'] .viewer .tile-img),
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
-:global(html[data-motion='low'] .viewer .bg-fade-enter-active),
-:global(html[data-motion='low'] .viewer .bg-fade-leave-active),
 :global(html[data-motion='low'] .viewer .seq-strip),
 :global(html[data-motion='low'] .viewer .sidebar),
 :global(html[data-motion='low'] .viewer .sidebar::before),

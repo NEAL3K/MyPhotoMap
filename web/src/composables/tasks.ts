@@ -6,7 +6,7 @@ import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
 import { toDisplayPath } from '../utils/libraryName'
 
-export type TaskKind = 'scan' | 'geocode' | 'preview'
+export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 
 export interface TaskInfo {
@@ -136,6 +136,14 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (n('failed') > 0) text += `，${n('failed')} 个失败`
     if (r.quotaExceeded) text += '。额度用完，剩余的地点没有查询'
     return { text, warn: n('failed') > 0 || !!r.quotaExceeded }
+  }
+  if (t.kind === 'thumbhash') {
+    if (t.status === 'cancelled') return { text: `占位图补算已停止：已补算 ${n('generated')} 张，之后可以继续`, warn: false }
+    if (t.status !== 'done') return null
+    let text = `占位图补算完成：已补算 ${n('generated')} 张`
+    if (n('failed') > 0) text += `，${n('failed')} 张失败`
+    if (n('missing') > 0) text += `，${n('missing')} 张缺少缩略图文件`
+    return { text, warn: n('failed') > 0 }
   }
   if (t.status === 'cancelled') return { text: `预览生成已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
   if (t.status !== 'done') return null
@@ -276,7 +284,8 @@ export function useTasks() {
 
 // ---------- 显示用的文字 ----------
 
-export const kindName = (k: TaskKind) => (k === 'scan' ? '扫描' : k === 'geocode' ? '查询地名' : '生成预览')
+export const kindName = (k: TaskKind) =>
+  k === 'scan' ? '扫描' : k === 'geocode' ? '查询地名' : k === 'thumbhash' ? '补算占位图' : '生成预览'
 
 /** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
 export function shortenPath(display: string, max = 26): string {
@@ -357,6 +366,10 @@ export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm:
     return queued
       ? { title: '取消排队的地名查询？', body: '还没有开始查询，不会消耗额度。', confirm: '移出队列' }
       : { title: '停止查询地名？', body: '已经查到的地名会保留。', confirm: '停止查询' }
+  if (t.kind === 'thumbhash')
+    return queued
+      ? { title: '取消排队的占位图补算？', body: '还没有开始补算，之后可以再来。', confirm: '移出队列' }
+      : { title: '停止补算占位图？', body: '已经算出的占位图会保留，之后可以继续。', confirm: '停止补算' }
   return queued
     ? { title: '取消排队的预览生成？', body: '还没有开始生成，之后可以再来。', confirm: '移出队列' }
     : { title: '停止生成预览？', body: '已经生成的预览会保留，之后可以继续。', confirm: '停止生成' }

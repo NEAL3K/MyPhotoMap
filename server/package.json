@@ -36,6 +36,7 @@
     "heic-decode": "^2.1.0",
     "mime": "^4.1.0",
     "sharp": "^0.34.5",
+    "thumbhash": "^0.1.1",
     "ws": "^8.19.0"
   },
   "devDependencies": {

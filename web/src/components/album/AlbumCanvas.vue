@@ -27,13 +27,16 @@
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
       <div v-for="c in cells" :key="c.id" class="cell" :class="{ picked: selecting && selected.has(c.id) }" :data-pid="c.id" :data-fresh="c.fresh ? '' : null"
-        :style="{
-          transform: `translate(${c.x}px, ${c.y}px)`,
-          opacity: c.gone ? 0 : undefined,
-          pointerEvents: c.gone ? 'none' : undefined,
-        }">
+        :style="[
+          {
+            transform: `translate(${c.x}px, ${c.y}px)`,
+            opacity: c.gone ? 0 : undefined,
+            pointerEvents: c.gone ? 'none' : undefined,
+          },
+          avgPlaceholderStyle(c.p),
+        ]">
         <img v-if="c.p.thumbnailUrl" :src="c.p.thumbnailUrl" alt="" loading="lazy" decoding="async"
-          draggable="false" />
+          draggable="false" @load="onImgLoad" @vue:mounted="onImgMounted" />
       </div>
     </div>
 
@@ -64,6 +67,69 @@ export type { AlbumCluster } from './types'
 import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref } from 'vue'
 import type { Photo } from '../../stores/photos'
 import type { AlbumCluster } from './types'
+import { decodeThumbHash, getCachedThumbHash, parseAvgColor } from '../../utils/thumbhash'
+
+// 首帧只设平均色（或已有缓存的 thumbhash），避免 500 张同步解码卡住进页首帧；
+// 未命中缓存的 thumbhash 按帧时间片异步解码写入格子背景。
+function avgPlaceholderStyle(p: Photo) {
+  const cached = getCachedThumbHash(p.thumbhash)
+  if (cached) return { backgroundImage: `url("${cached}")`, backgroundSize: 'cover', backgroundPosition: 'center' }
+  const avg = parseAvgColor(p.thumbnailHash)
+  return avg ? { backgroundColor: avg } : undefined
+}
+
+// 缩略图加载完后直接改 DOM class 淡入，避免几百张图触发响应式状态重渲染
+function onImgLoad(e: Event) {
+  const el = e.target as HTMLImageElement | null
+  el?.classList.add('is-loaded')
+}
+function onImgMounted(vnode: { el: Node | null }) {
+  const el = vnode.el as HTMLImageElement | null
+  if (el && el.complete && el.naturalWidth > 0) el.classList.add('is-loaded')
+}
+
+// 按每帧 ~4ms 预算分批解码未缓存且未加载完成的格子 thumbhash，避免进页首帧被同步解码阻塞
+let thQueue: Photo[] = []
+let thRaf = 0
+let thEls: Map<string, HTMLElement> | null = null
+function pumpThumbhashes() {
+  thRaf = 0
+  const root = worldEl.value
+  if (!root || !thQueue.length) {
+    thQueue = []
+    thEls = null
+    return
+  }
+  if (!thEls) {
+    thEls = new Map()
+    root.querySelectorAll<HTMLElement>('.cell[data-pid]').forEach((el) => {
+      const id = el.dataset.pid
+      if (id) thEls!.set(id, el)
+    })
+  }
+  const t0 = performance.now()
+  while (thQueue.length && performance.now() - t0 < 4) {
+    const p = thQueue.shift()!
+    if (!p.thumbhash) continue
+    const cell = thEls.get(p.id)
+    if (!cell) continue
+    const img = cell.querySelector('img')
+    if (img && img.classList.contains('is-loaded')) continue
+    const url = decodeThumbHash(p.thumbhash)
+    if (url) {
+      cell.style.backgroundImage = `url("${url}")`
+      cell.style.backgroundSize = 'cover'
+      cell.style.backgroundPosition = 'center'
+    }
+  }
+  if (thQueue.length) thRaf = requestAnimationFrame(pumpThumbhashes)
+  else thEls = null
+}
+function scheduleThumbhashes(list: Cell[]) {
+  thEls = null
+  thQueue = list.filter((c) => !c.gone && !!c.p.thumbhash && !getCachedThumbHash(c.p.thumbhash)).map((c) => c.p)
+  if (thQueue.length && !thRaf) thRaf = requestAnimationFrame(pumpThumbhashes)
+}
 
 // mode：当前排布方式。换排布时团的标签直接换掉；同一种排布下改筛选，团的标签平移到新位置
 // selecting：拆分的选择状态，点照片不再看大图而是勾选 / 取消勾选；selected 是已勾选的照片 id
@@ -291,6 +357,7 @@ function buildLayout(animated = false) {
     }
   } else nextCells.push(...placed)
   cells.value = nextCells
+  nextTick(() => scheduleThumbhashes(nextCells))
 
   // 团：同一种排布下改筛选，key 不变，标签平移；换排布时 rkey 全变，旧的直接换掉
   const keep = new Map(clusters.map((c) => [c.rkey, c]))
@@ -716,6 +783,9 @@ onUnmounted(() => {
   ro?.disconnect()
   cancelAnim()
   if (rafApply) cancelAnimationFrame(rafApply)
+  if (thRaf) cancelAnimationFrame(thRaf)
+  thQueue = []
+  thEls = null
   clearTimeout(willTimer)
   clearTimeout(pulseTimer)
   clearTimeout(settleTimer)
@@ -895,6 +965,12 @@ watch(
   height: 100%;
   object-fit: cover;
   -webkit-user-drag: none;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.cell img.is-loaded {
+  opacity: 1;
 }
 
 /* 拆分的选择状态：标题前的方框（整个标题区都可点），勾选整团。显示成 18px，可点区域扩到 32px；半选时画一横 */
@@ -991,7 +1067,7 @@ watch(
       no-repeat right 4px top 4px / 16px 16px;
 }
 
-.has-picks .cell:not(.picked) img {
+.has-picks .cell:not(.picked) img.is-loaded {
   opacity: 0.55;
 }
 
@@ -1118,6 +1194,15 @@ watch(
   letter-spacing: 0.04em;
   color: var(--p-muted);
   pointer-events: none;
+}
+
+html[data-motion='low'] .cell img {
+  opacity: 1;
+  transition: none;
+}
+
+html[data-motion='low'] .has-picks .cell:not(.picked) img {
+  opacity: 0.55;
 }
 
 html[data-motion='low'] .gbox,

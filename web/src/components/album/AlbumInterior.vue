@@ -278,7 +278,7 @@ watch(viewerId, (id) => {
   openFrom.value = null
 })
 
-// ---- 进出相册页的景深过渡：进入时由虚到实（CSS 动画），离开时先轻轻退焦再跳转；低动效时直接切换 ----
+// ---- 进出相册页的过渡：只保留透明度和轻微缩放（去掉 filter: blur 减少整层合成开销）；低动效时直接切换 ----
 const { isLow } = useMotion()
 const leaving = ref(false)
 const LEAVE_MS = 220
@@ -301,10 +301,10 @@ onBeforeRouteLeave(() => {
   animation: album-focus-in 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 
-/* 景深：进入时从略放大、失焦对到清晰；离开时略缩小并退焦 */
+/* 进入时从略放大淡入；离开时略缩小淡出（不做模糊以保持合成轻量） */
 @keyframes album-focus-in {
-  from { opacity: 0; transform: scale(1.025); filter: blur(4px); }
-  to { opacity: 1; transform: none; filter: none; }
+  from { opacity: 0; transform: scale(1.025); }
+  to { opacity: 1; transform: none; }
 }
 
 .album.leaving {
@@ -313,8 +313,8 @@ onBeforeRouteLeave(() => {
 }
 
 @keyframes album-focus-out {
-  from { opacity: 1; transform: none; filter: none; }
-  to { opacity: 0; transform: scale(0.985); filter: blur(5px); }
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: scale(0.985); }
 }
 
 .canvas-layer {

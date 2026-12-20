@@ -149,13 +149,15 @@ onMounted(() => {
   document.addEventListener('pointerdown', onDocPointer)
   document.addEventListener('keydown', onDocKey)
   startTaskSync()
-  // 扫描或地名任务结束（含取消）后，页面上已加载的照片重新读取，不需要刷新整个页面
+  // 扫描、地名或 thumbhash 任务结束（含取消）后，页面上已加载的照片重新读取，不需要刷新整个页面
   offFinished = onTaskFinished((t) => {
     if (t.kind === 'preview') return
     const r = t.result ?? {}
     const changed = t.kind === 'scan'
       ? Number(r.added ?? 0) + Number(r.updated ?? 0) + Number(r.cleaned ?? 0) > 0
-      : Number(r.done ?? 0) > 0
+      : t.kind === 'thumbhash'
+        ? Number(r.generated ?? 0) > 0
+        : Number(r.done ?? 0) > 0
     if (changed && photos.items.length) void photos.fetchAll()
   })
 })
