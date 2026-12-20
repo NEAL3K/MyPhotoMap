@@ -1,0 +1,74 @@
+export type PreviewMode = 'eager' | 'on-demand'
+
+export type LibraryInfo = {
+  root: string | null
+  name: string | null
+  online: boolean
+  photoCount: number
+  totalSize: number
+  dateFrom: string | null
+  dateTo: string | null
+  gpsCount: number
+  namedCount: number
+  editedCount: number
+  placeGroups: number
+  pendingGroups: number
+  namedGroups: number
+  previewMode: PreviewMode
+  lastScanAt: string | null
+  covers: { id: string; thumbnailUrl: string }[]
+}
+
+export type LibraryMaintSummary = {
+  root: string | null
+  photoCount: number
+  thumbDone: number
+  miniDone: number
+  thumbhashDone: number
+  thumbhashBytes: number
+  heicEligible: number
+  heicDone: number
+  previewEligible: number
+  previewDone: number
+  previewBytes: number
+}
+
+/** 空间与维护联动高亮键 */
+export type SpaceKey = 'orig' | 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview' | 'scan' | 'geocode'
+
+export const keyOf = (l: { root: string | null }) => l.root ?? ''
+export const nameOf = (l: { root: string | null; name: string | null }) => (l.root === null ? '未归属' : l.name || l.root)
+
+export function formatSize(bytes: number): string {
+  const mb = bytes / 1024 / 1024
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return formatSize(bytes)
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${bytes} B`
+}
+
+export function formatLastScan(iso: string | null): string {
+  if (!iso) return '未记录上次扫描时间'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '未记录上次扫描时间'
+  const now = new Date()
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  if (sameDay) return `上次 今天 ${hh}:${mm}`
+  const y = new Date(now)
+  y.setDate(now.getDate() - 1)
+  if (d.getFullYear() === y.getFullYear() && d.getMonth() === y.getMonth() && d.getDate() === y.getDate()) {
+    return `上次 昨天 ${hh}:${mm}`
+  }
+  const mon = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  if (d.getFullYear() === now.getFullYear()) return `上次 ${mon}-${day} ${hh}:${mm}`
+  return `上次 ${d.getFullYear()}-${mon}-${day}`
+}

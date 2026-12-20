@@ -155,7 +155,7 @@ onMounted(() => {
     const r = t.result ?? {}
     const changed = t.kind === 'scan'
       ? Number(r.added ?? 0) + Number(r.updated ?? 0) + Number(r.cleaned ?? 0) > 0
-      : t.kind === 'thumbhash' || t.kind === 'mini-thumb'
+      : t.kind === 'thumbhash' || t.kind === 'mini-thumb' || t.kind === 'thumb' || t.kind === 'heic'
         ? Number(r.generated ?? 0) > 0
         : Number(r.done ?? 0) > 0
     if (changed && photos.items.length) void photos.fetchAll()

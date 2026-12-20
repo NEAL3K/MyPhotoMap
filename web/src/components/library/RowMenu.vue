@@ -1,0 +1,249 @@
+<template>
+  <div class="rm-wrap">
+    <button ref="btnRef" type="button" class="rm-btn" :class="{ open }" :disabled="disabled"
+      aria-label="更多操作" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggle">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+        <circle cx="5.5" cy="12" r="1.6" />
+        <circle cx="12" cy="12" r="1.6" />
+        <circle cx="18.5" cy="12" r="1.6" />
+      </svg>
+    </button>
+    <Teleport to="body">
+      <div v-if="open" ref="popRef" class="settings-dialog rm-pop" role="menu" @click.stop>
+        <template v-for="(it, idx) in items" :key="it.id ?? idx">
+          <div v-if="it.divider" class="rm-sep" role="separator"></div>
+          <div v-else-if="it.hint" class="rm-hint" role="presentation">{{ it.hint }}</div>
+          <span v-else class="tip-host rm-item-host" v-tooltip.left="it.disabled ? it.disabledTip : ''">
+            <button type="button" role="menuitem" class="rm-item"
+              :class="{ danger: it.danger, checked: it.checked }" :disabled="it.disabled"
+              @click="pick(it)">
+              <span class="rm-label">{{ it.label }}</span>
+              <svg v-if="it.checked" viewBox="0 0 16 16" width="13" height="13" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 8.5l3 3 6-6.5" />
+              </svg>
+            </button>
+          </span>
+        </template>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
+
+export type RowMenuItem = {
+  id?: string
+  divider?: boolean
+  hint?: string
+  label?: string
+  action?: () => void
+  danger?: boolean
+  checked?: boolean
+  disabled?: boolean
+  disabledTip?: string
+}
+
+const props = defineProps<{
+  items: RowMenuItem[]
+  disabled?: boolean
+}>()
+
+const btnRef = ref<HTMLButtonElement>()
+const popRef = ref<HTMLElement>()
+const open = ref(false)
+
+function toggle() {
+  if (props.disabled) return
+  open.value = !open.value
+}
+
+function close() {
+  open.value = false
+}
+
+function pick(it: RowMenuItem) {
+  if (it.disabled || !it.action) return
+  close()
+  it.action()
+}
+
+async function place() {
+  const anchor = btnRef.value
+  const pop = popRef.value
+  if (!anchor || !pop) return
+  const { x, y } = await computePosition(anchor, pop, {
+    strategy: 'fixed',
+    placement: 'bottom-end',
+    middleware: [offset(4), flip({ padding: 10 }), shift({ padding: 10 })],
+  })
+  Object.assign(pop.style, { left: `${x}px`, top: `${y}px` })
+}
+
+let stopFloat: (() => void) | undefined
+watch(open, async (v) => {
+  stopFloat?.()
+  stopFloat = undefined
+  if (!v) return
+  await nextTick()
+  if (btnRef.value && popRef.value) stopFloat = autoUpdate(btnRef.value, popRef.value, place)
+})
+
+function onDocPointer(e: PointerEvent) {
+  if (!open.value) return
+  const t = e.target as Node
+  if (btnRef.value?.contains(t) || popRef.value?.contains(t)) return
+  close()
+}
+
+function onDocKey(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !open.value) return
+  e.stopImmediatePropagation()
+  e.preventDefault()
+  close()
+  btnRef.value?.focus()
+}
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocPointer)
+  document.addEventListener('keydown', onDocKey, true)
+})
+onBeforeUnmount(() => {
+  stopFloat?.()
+  document.removeEventListener('pointerdown', onDocPointer)
+  document.removeEventListener('keydown', onDocKey, true)
+})
+</script>
+
+<style scoped>
+.rm-wrap {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.rm-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--sd-r-ctl);
+  background: transparent;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.rm-btn:hover:not(:disabled),
+.rm-btn.open {
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-highlighted);
+}
+
+.rm-btn.open {
+  border-color: var(--ui-border-accented);
+}
+
+.rm-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.rm-btn:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+html[data-motion='low'] .rm-btn {
+  transition: none;
+}
+</style>
+
+<style>
+.rm-pop {
+  position: fixed;
+  z-index: 1200;
+  min-width: 176px;
+  max-width: 260px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid #d6d0c3;
+  background: #faf8f3;
+  color: var(--ui-text);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
+  font-family: var(--sd-font, var(--font-kaiti));
+}
+
+html.dark .rm-pop {
+  border-color: #3d3d42;
+  background: #28282c;
+  color: #ececee;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.rm-item-host {
+  display: flex;
+  width: 100%;
+}
+
+.rm-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rm-item:hover:not(:disabled) {
+  background: rgba(127, 127, 127, 0.14);
+}
+
+.rm-item:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: -2px;
+}
+
+.rm-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rm-item.danger {
+  color: var(--ui-error, #e5484d);
+}
+
+.rm-item.danger:hover:not(:disabled) {
+  background: rgba(229, 72, 77, 0.12);
+}
+
+.rm-label {
+  flex: 1;
+}
+
+.rm-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(127, 127, 127, 0.22);
+}
+
+.rm-hint {
+  padding: 2px 10px 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ui-text-muted);
+}
+</style>

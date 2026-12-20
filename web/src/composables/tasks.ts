@@ -6,7 +6,7 @@ import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
 import { toDisplayPath } from '../utils/libraryName'
 
-export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb'
+export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 
 export interface TaskInfo {
@@ -137,26 +137,47 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (r.quotaExceeded) text += '。额度用完，剩余的地点没有查询'
     return { text, warn: n('failed') > 0 || !!r.quotaExceeded }
   }
-  if (t.kind === 'mini-thumb') {
-    if (t.status === 'cancelled') return { text: `迷你缩略图生成已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
+  if (t.kind === 'thumb') {
+    const verb = r.mode === 'rebuild' ? '重新生成' : '补齐'
+    if (t.status === 'cancelled') return { text: `缩略图${verb}已停止：已处理 ${n('generated')} 张，之后可以继续`, warn: false }
     if (t.status !== 'done') return null
-    let text = `迷你缩略图生成完成：已生成 ${n('generated')} 张`
+    let text = `缩略图${verb}完成：已处理 ${n('generated')} 张`
+    if (n('failed') > 0) text += `，${n('failed')} 张失败`
+    if (n('missingSource') > 0) text += `，${n('missingSource')} 张缺少原图`
+    return { text, warn: n('failed') > 0 }
+  }
+  if (t.kind === 'heic') {
+    const verb = r.mode === 'rebuild' ? '重新转换' : '补齐'
+    if (t.status === 'cancelled') return { text: `HEIC ${verb}已停止：已转换 ${n('generated')} 张，之后可以继续`, warn: false }
+    if (t.status !== 'done') return null
+    let text = `HEIC ${verb}完成：已转换 ${n('generated')} 张`
+    if (n('failed') > 0) text += `，${n('failed')} 张失败`
+    if (n('missingSource') > 0) text += `，${n('missingSource')} 张缺少原图`
+    return { text, warn: n('failed') > 0 }
+  }
+  if (t.kind === 'mini-thumb') {
+    const verb = r.mode === 'rebuild' ? '重新生成' : '生成'
+    if (t.status === 'cancelled') return { text: `迷你缩略图${verb}已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
+    if (t.status !== 'done') return null
+    let text = `迷你缩略图${verb}完成：已生成 ${n('generated')} 张`
     if (n('failed') > 0) text += `，${n('failed')} 张失败`
     if (n('missing') > 0) text += `，${n('missing')} 张缺少缩略图文件`
     if (n('bytes') > 0) text += `，共占用 ${formatBytes(n('bytes'))}`
     return { text, warn: n('failed') > 0 }
   }
   if (t.kind === 'thumbhash') {
-    if (t.status === 'cancelled') return { text: `占位图补算已停止：已补算 ${n('generated')} 张，之后可以继续`, warn: false }
+    const verb = r.mode === 'rebuild' ? '重新生成' : '补算'
+    if (t.status === 'cancelled') return { text: `占位图${verb}已停止：已处理 ${n('generated')} 张，之后可以继续`, warn: false }
     if (t.status !== 'done') return null
-    let text = `占位图补算完成：已补算 ${n('generated')} 张`
+    let text = `占位图${verb}完成：已处理 ${n('generated')} 张`
     if (n('failed') > 0) text += `，${n('failed')} 张失败`
     if (n('missing') > 0) text += `，${n('missing')} 张缺少缩略图文件`
     return { text, warn: n('failed') > 0 }
   }
-  if (t.status === 'cancelled') return { text: `预览生成已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
+  const verb = r.mode === 'rebuild' ? '重新生成' : '生成'
+  if (t.status === 'cancelled') return { text: `预览${verb}已停止：已生成 ${n('generated')} 张，之后可以继续`, warn: false }
   if (t.status !== 'done') return null
-  let text = `预览生成完成：新生成 ${n('generated')} 张`
+  let text = `预览${verb}完成：新生成 ${n('generated')} 张`
   if (n('failed') > 0) text += `，${n('failed')} 张失败`
   if (n('bytes') > 0) text += `，预览共占用 ${formatBytes(n('bytes'))}`
   return { text, warn: n('failed') > 0 }
@@ -298,11 +319,15 @@ export const kindName = (k: TaskKind) =>
     ? '扫描'
     : k === 'geocode'
       ? '查询地名'
-      : k === 'thumbhash'
-        ? '补算占位图'
-        : k === 'mini-thumb'
-          ? '生成迷你缩略图'
-          : '生成预览'
+      : k === 'thumb'
+        ? '生成缩略图'
+        : k === 'heic'
+          ? '转换 HEIC'
+          : k === 'thumbhash'
+            ? '补算占位图'
+            : k === 'mini-thumb'
+              ? '生成迷你缩略图'
+              : '生成预览'
 
 /** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
 export function shortenPath(display: string, max = 26): string {
@@ -383,6 +408,14 @@ export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm:
     return queued
       ? { title: '取消排队的地名查询？', body: '还没有开始查询，不会消耗额度。', confirm: '移出队列' }
       : { title: '停止查询地名？', body: '已经查到的地名会保留。', confirm: '停止查询' }
+  if (t.kind === 'thumb')
+    return queued
+      ? { title: '取消排队的缩略图生成？', body: '还没有开始处理，之后可以再来。', confirm: '移出队列' }
+      : { title: '停止生成缩略图？', body: '已经生成的缩略图会保留，之后可以继续。', confirm: '停止生成' }
+  if (t.kind === 'heic')
+    return queued
+      ? { title: '取消排队的 HEIC 转换？', body: '还没有开始转换，之后可以再来。', confirm: '移出队列' }
+      : { title: '停止转换 HEIC？', body: '已经转换好的文件会保留，之后可以继续。', confirm: '停止转换' }
   if (t.kind === 'mini-thumb')
     return queued
       ? { title: '取消排队的迷你缩略图生成？', body: '还没有开始生成，之后可以再来。', confirm: '移出队列' }

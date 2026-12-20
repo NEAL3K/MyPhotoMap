@@ -13,6 +13,23 @@
       aria-label="成片文件夹" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
     <p v-if="foldersStatus" class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus }}</p>
   </div>
+  <div class="row row-block">
+    <span class="row-label">查看时生成的预览上限</span><HelpTip :text="['仅对设为「查看时生成」的图库生效，超出后自动删除最久没看过的预览', '设为「预先生成」的图库不受这个上限影响', '默认 1 GB（1024 MB）']" />
+    <div class="cache-limit-row">
+      <div class="cache-presets" role="group" aria-label="缓存上限快捷档位">
+        <button v-for="p in CACHE_PRESETS" :key="p.mb" type="button" class="act-btn cache-chip"
+          :class="{ active: cacheLimitMb === String(p.mb) }" :aria-pressed="cacheLimitMb === String(p.mb)"
+          :disabled="cacheLimitBusy" @click="pickCachePreset(p.mb)">{{ p.label }}</button>
+      </div>
+      <div class="cache-custom">
+        <input v-model="cacheLimitMb" class="text-input cache-input" type="number" min="16" step="64"
+          aria-label="自定义缓存上限（MB）" :disabled="cacheLimitBusy" @blur="saveCacheLimit"
+          @keydown.enter.prevent="saveCacheLimit" />
+        <span class="cache-unit">MB</span>
+      </div>
+    </div>
+    <p v-if="cacheLimitStatus" class="desc" :class="{ 'is-error': cacheLimitError }">{{ cacheLimitStatus }}</p>
+  </div>
   <ResidenceSetting />
 
   <!-- 重置模态框（内部已 Teleport 到 body）；扫描入口在图库对话框里 -->
@@ -35,6 +52,86 @@ watch(showResetModal, (v) => {
 onBeforeUnmount(() => {
   if (childModalOpen) childModalOpen.value = false
 })
+
+// 「查看时生成」预览缓存上限
+const CACHE_PRESETS = [
+  { mb: 256, label: '256 MB' },
+  { mb: 512, label: '512 MB' },
+  { mb: 1024, label: '1 GB' },
+  { mb: 2048, label: '2 GB' },
+  { mb: 5120, label: '5 GB' },
+]
+const cacheLimitMb = ref('1024')
+const cacheLimitSaved = ref('1024')
+const cacheLimitBusy = ref(false)
+const cacheLimitStatus = ref('')
+const cacheLimitError = ref(false)
+
+function formatMb(mb: number): string {
+  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
+}
+
+function formatFreed(bytes: number): string {
+  const mb = bytes / 1024 / 1024
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+}
+
+async function loadCacheLimit() {
+  try {
+    const res = await fetch('/api/config/preview-cache-limit')
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const data = await res.json()
+    cacheLimitMb.value = cacheLimitSaved.value = String(data.limitMb ?? 1024)
+    cacheLimitStatus.value = ''
+    cacheLimitError.value = false
+  } catch (e: any) {
+    cacheLimitError.value = true
+    cacheLimitStatus.value = `读取失败：${e?.message || e}`
+  }
+}
+
+async function pickCachePreset(mb: number) {
+  cacheLimitMb.value = String(mb)
+  await saveCacheLimit()
+}
+
+async function saveCacheLimit() {
+  if (cacheLimitBusy.value) return
+  const num = Math.round(Number(cacheLimitMb.value))
+  if (!Number.isFinite(num) || num < 16) {
+    cacheLimitError.value = true
+    cacheLimitStatus.value = '缓存上限至少为 16 MB'
+    return
+  }
+  const text = String(num)
+  if (text === cacheLimitSaved.value) {
+    cacheLimitMb.value = text
+    return
+  }
+  cacheLimitBusy.value = true
+  cacheLimitError.value = false
+  cacheLimitStatus.value = '保存中…'
+  try {
+    const res = await fetch('/api/config/preview-cache-limit', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limitMb: num }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+    cacheLimitMb.value = cacheLimitSaved.value = String(data.limitMb)
+    const ev = Number(data.evicted ?? 0)
+    const freed = Number(data.freedBytes ?? 0)
+    cacheLimitStatus.value = ev > 0
+      ? `已保存 · 上限 ${formatMb(data.limitMb)}（已清理 ${ev} 张，腾出 ${formatFreed(freed)}）`
+      : `已保存 · 上限 ${formatMb(data.limitMb)}`
+  } catch (e: any) {
+    cacheLimitError.value = true
+    cacheLimitStatus.value = `保存失败：${e?.message || e}`
+  } finally {
+    cacheLimitBusy.value = false
+  }
+}
 
 // 成片文件夹：挂载时读取，失焦 / 回车保存
 const foldersText = ref('')
@@ -90,5 +187,54 @@ async function saveFolders() {
   }
 }
 
-onMounted(loadFolders)
+onMounted(() => {
+  void loadFolders()
+  void loadCacheLimit()
+})
 </script>
+
+<style scoped>
+.cache-limit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.cache-presets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cache-chip {
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--sd-fs-body);
+}
+
+.cache-chip.active {
+  border-color: var(--ui-text-highlighted);
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-highlighted);
+}
+
+.cache-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cache-input {
+  width: 96px !important;
+  margin-top: 0 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.cache-unit {
+  font-size: var(--sd-fs-cap);
+  color: var(--ui-text-muted);
+}
+</style>

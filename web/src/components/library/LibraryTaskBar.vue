@@ -33,12 +33,16 @@ const label = computed(() => {
   if (t.status === 'queued') {
     if (t.kind === 'scan') return '扫描排队中'
     if (t.kind === 'geocode') return '地名查询排队中'
+    if (t.kind === 'thumb') return '缩略图排队中'
+    if (t.kind === 'heic') return 'HEIC 转换排队中'
     if (t.kind === 'thumbhash') return '占位图补算排队中'
     if (t.kind === 'mini-thumb') return '迷你缩略图排队中'
     return '预览生成排队中'
   }
   if (t.kind === 'scan') return t.total > 0 ? '正在扫描' : '正在统计文件'
   if (t.kind === 'geocode') return '正在查询地名'
+  if (t.kind === 'thumb') return '正在处理缩略图'
+  if (t.kind === 'heic') return '正在转换 HEIC'
   if (t.kind === 'thumbhash') return '正在补算占位图'
   if (t.kind === 'mini-thumb') return '正在生成迷你缩略图'
   return '正在生成预览'
