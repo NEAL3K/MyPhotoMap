@@ -3,11 +3,12 @@ import type { LibraryInfo, LibraryMaintSummary } from './types'
 /**
  * 批量补齐 / 重新生成「真正会处理哪些」的统一算法：批量表底栏、关系图节点卡片、单个图库的维护行都用它，
  * 显示的张数只算真正会被生成的部分。规则与后端 server/src/services/cacheRules.ts 保持一致（后端是最终把关的一方）：
- * - 高像素预览只有「预先生成」的图库才会被补齐 / 重新生成；「查看时生成」的图库等打开照片时才生成，一律跳过
+ * - 迷你缩略图、占位图、HEIC 转换：该图库已停用这一项就跳过
+ * - 高像素预览只有「预先生成」的图库才会被补齐 / 重新生成；「查看时生成」的图库等打开照片时才生成，「停用」的永远不生成，都跳过
  */
 
 export type CacheKind = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
-export type SkipReason = 'on-demand'
+export type SkipReason = 'on-demand' | 'off' | 'disabled'
 
 export const CACHE_KINDS: { key: CacheKind; label: string; verb: string; rebuildNote: string }[] = [
   { key: 'thumb', label: '缩略图', verb: '缩略图', rebuildNote: '会一并刷新从它派生的占位图和迷你缩略图。' },
@@ -21,7 +22,14 @@ export const cacheKindLabel = (k: CacheKind) => CACHE_KINDS.find((c) => c.key ==
 
 /** 这个图库的这一项会不会被批量补齐 / 重新生成跳过；不跳过返回 null */
 export function skipReasonOf(kind: CacheKind, lib: LibraryInfo): SkipReason | null {
-  if (kind === 'preview' && lib.previewMode === 'on-demand') return 'on-demand'
+  if (kind === 'preview') {
+    if (lib.previewMode === 'on-demand') return 'on-demand'
+    if (lib.previewMode === 'off') return 'off'
+    return null
+  }
+  if (kind === 'mini-thumb' || kind === 'thumbhash' || kind === 'heic') {
+    return lib.disabledFeatures?.[kind] ? 'disabled' : null
+  }
   return null
 }
 
@@ -128,7 +136,8 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
 /** 被跳过图库的一行说明，例如「2 个图库为查看时生成，不在此列」 */
 export function skipNote(reason: SkipReason, count: number): string {
   if (reason === 'on-demand') return `${count} 个图库为查看时生成，不在此列`
-  return `${count} 个图库不在此列`
+  if (reason === 'off') return `${count} 个图库已停用预览，不在此列`
+  return `${count} 个图库已停用这一项，不在此列`
 }
 
 /** 汇总所有类别里被跳过的说明（同一个图库、同一原因只说一次，按原因给出涉及的图库数） */

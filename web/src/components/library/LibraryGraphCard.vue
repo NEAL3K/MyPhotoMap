@@ -35,9 +35,9 @@
       <p v-if="singleNote" class="lgc-note">{{ singleNote }}</p>
 
       <!-- 操作区：直接摊开，危险删除放右侧 -->
-      <div v-if="hasSingleActions || singleOff" class="lgc-actions">
+      <div v-if="hasSingleActions || singleHint" class="lgc-actions">
         <div class="lgc-acts-left">
-          <span v-if="singleOff" class="lgc-off-hint">{{ OFF_HINT }}</span>
+          <span v-if="singleHint" class="lgc-off-hint">{{ singleHint }}</span>
           <span v-else-if="singlePrimary" class="tip-host" v-tooltip="singlePrimary.disabled ? singlePrimary.tip : ''">
             <button type="button" class="act-btn primary lgc-btn" :disabled="singlePrimary.disabled"
               @click="singlePrimary.action()">{{ singlePrimary.label }}</button>
@@ -50,7 +50,7 @@
         </div>
         <div v-if="singleDanger" class="lgc-acts-right">
           <span class="tip-host" v-tooltip="singleDanger.disabled ? singleDanger.disabledTip : ''">
-            <button type="button" class="lgc-del-btn" :disabled="singleDanger.disabled"
+            <button type="button" class="lib-danger-link" :disabled="singleDanger.disabled"
               @click="singleDanger.action()">{{ singleDanger.label }}</button>
           </span>
         </div>
@@ -94,27 +94,30 @@
       <!-- 批量操作按钮（不含移除图库、不含批量查地名） -->
       <div v-if="hasBatchActions" class="lgc-actions">
         <div class="lgc-acts-left">
-          <span v-if="allOff" class="lgc-off-hint">{{ OFF_HINT }}</span>
-          <span v-else-if="batchFillCount > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
-            <button type="button" class="act-btn primary lgc-btn" :disabled="batchBusy || !fillLibs.length"
-              @click="emit('batch-kind-fill', cacheKind!, fillLibs)">
-              {{ batchFillVerb }}（{{ fillScopeText }}约 {{ batchFillCount.toLocaleString() }} 张）
+          <span v-if="allOff" class="lgc-off-hint">{{ allOffHint }}</span>
+          <template v-else>
+            <span v-if="batchFillCount > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
+              <button type="button" class="act-btn primary lgc-btn" :disabled="batchBusy || !fillLibs.length"
+                @click="emit('batch-kind-fill', cacheKind!, fillLibs)">
+                {{ batchFillVerb }}（{{ batchFillCount.toLocaleString() }} 张）
+              </button>
+            </span>
+            <button v-if="cacheKind" type="button" class="act-btn lgc-btn"
+              :disabled="batchBusy || !rebuildLibs.length || batchRebuildTotal === 0"
+              @click="emit('batch-kind-rebuild', cacheKind, rebuildLibs)">
+              全部重新生成{{ batchRebuildTotal > 0 ? `（${batchRebuildTotal.toLocaleString()} 张）` : '' }}
             </button>
-          </span>
-          <button v-if="cacheKind" type="button" class="act-btn lgc-btn"
-            :disabled="batchBusy || !selectedLibs.length || batchRebuildTotal === 0"
-            @click="emit('batch-kind-rebuild', cacheKind, selectedLibs)">
-            全部重新生成{{ batchRebuildTotal > 0 ? `（约 ${batchRebuildTotal.toLocaleString()} 张）` : '' }}
-          </button>
+          </template>
         </div>
         <div v-if="canBatchDelete" class="lgc-acts-right">
-          <button type="button" class="lgc-del-btn"
+          <button type="button" class="lib-danger-link"
             :disabled="batchBusy || !selectedLibs.length || batchDelCount === 0"
             @click="emit('batch-kind-delete', cacheKind as 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', selectedLibs)">
             删除已生成{{ batchDelBytes > 0 ? `（约 ${formatBytes(batchDelBytes)}）` : '' }}
           </button>
         </div>
       </div>
+      <p v-for="n in skipNotes" :key="n" class="lgc-skip-note">{{ n }}</p>
       <p v-if="nodeKey === 'geocode'" class="lgc-note">为避免批量误耗地图 API 额度，请在单个图库内查询地名（点击下方图库名可进入）。</p>
 
       <!-- 按图库明细 -->
@@ -154,9 +157,10 @@ import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import { askCancel, type TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
+import { batchPlan, skipNote, skipReasonOf, type CacheKind } from './libraryCachePlan'
 
 export type GraphNodeKey = 'orig' | 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview' | 'gps' | 'geocode'
-export type CacheKind = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
+export type { CacheKind }
 
 const props = defineProps<{
   nodeKey: GraphNodeKey
@@ -201,15 +205,23 @@ const isCacheKind = (k: GraphNodeKey): k is CacheKind =>
 const cacheKind = computed<CacheKind | null>(() => (isCacheKind(props.nodeKey) ? props.nodeKey : null))
 const canBatchDelete = computed(() => cacheKind.value !== null && cacheKind.value !== 'thumb')
 
-// ===== 已停用的项不能补齐：线断开时提示先连上 =====
+// ===== 不参与补齐 / 重新生成的情况：已停用的项（线断开）、查看时生成的预览 =====
 const OFF_HINT = '已停用，先连上才能补齐'
+const ON_DEMAND_HINT = '查看时生成：打开照片时才生成，不参与补齐和重新生成'
 
-// 这个图库的这一项是否已停用（缩略图、原图、GPS 没有开关，永远是开的）
+// 这个图库的这一项补齐 / 重新生成会不会被跳过（缩略图、原图、GPS 没有开关，永远处理；地名只看停用自动）
 function libOff(l: LibraryInfo, k: GraphNodeKey): boolean {
-  if (k === 'preview') return l.previewMode === 'off'
-  if (k === 'mini-thumb' || k === 'thumbhash' || k === 'heic' || k === 'geocode') return !!l.disabledFeatures?.[k]
-  return false
+  if (k === 'geocode') return !!l.disabledFeatures?.geocode
+  return isCacheKind(k) ? skipReasonOf(k, l) !== null : false
 }
+
+// 单个图库模式下，被跳过时在操作区显示的说明
+const singleHint = computed(() => {
+  const l = props.singleLib
+  if (!l || !isCacheKind(props.nodeKey)) return props.singleLib && libOff(props.singleLib, props.nodeKey) ? OFF_HINT : ''
+  const reason = skipReasonOf(props.nodeKey, l)
+  return reason === 'on-demand' ? ON_DEMAND_HINT : reason ? OFF_HINT : ''
+})
 
 // ===== 单图库模式：从 rowsByKey 复用 A+B 全部操作 =====
 const singleRow = computed<MaintRowSpec | null>(() => {
@@ -217,7 +229,6 @@ const singleRow = computed<MaintRowSpec | null>(() => {
   return props.rowsByKey[props.nodeKey] ?? null
 })
 
-const singleOff = computed(() => (props.singleLib ? libOff(props.singleLib, props.nodeKey) : false))
 const singleTask = computed(() => singleRow.value?.task ?? null)
 const singleBanner = computed(() => singleRow.value?.banner ?? null)
 
@@ -461,17 +472,26 @@ function countsFor(libs: LibraryInfo[]) {
 
 const batchCounts = computed(() => countsFor(props.selectedLibs))
 
-// 补齐只针对已开启的图库；已停用的图库不补
-const fillLibs = computed(() => props.selectedLibs.filter((l) => !libOff(l, props.nodeKey)))
-const allOff = computed(() => props.selectedLibs.length > 0 && fillLibs.value.length === 0)
-const fillCounts = computed(() => countsFor(fillLibs.value))
-// 部分图库已停用时，按钮文案写清只涉及几个图库
-const fillScopeText = computed(() =>
-  fillLibs.value.length < props.selectedLibs.length ? `${fillLibs.value.length} 个已开启图库 · ` : '',
+// 补齐 / 重新生成只针对真正会生成的图库：已停用的项、查看时生成的预览一律不在此列，张数也不算进去（后端同样会跳过）
+const nodePlan = computed(() =>
+  cacheKind.value ? (batchPlan(props.selectedLibs, props.summaries).kinds.find((k) => k.key === cacheKind.value) ?? null) : null,
 )
+const fillLibs = computed(() => nodePlan.value?.fillLibs ?? [])
+const rebuildLibs = computed(() => nodePlan.value?.rebuildLibs ?? [])
+// 所选图库里这一项全被跳过（没有一个图库会处理它）
+const allOff = computed(() => {
+  const p = nodePlan.value
+  return !!p && props.selectedLibs.length > 0 && p.skipped.reduce((n, g) => n + g.libs.length, 0) === props.selectedLibs.length
+})
+// 被跳过图库的小字说明，例如「2 个图库为查看时生成，不在此列」
+const skipNotes = computed(() => (nodePlan.value?.skipped ?? []).map((g) => skipNote(g.reason, g.libs.length)))
+const allOffHint = computed(() => {
+  const reasons = new Set((nodePlan.value?.skipped ?? []).map((g) => g.reason))
+  return reasons.size === 1 && reasons.has('on-demand') ? ON_DEMAND_HINT : OFF_HINT
+})
 
-const batchFillCount = computed(() => fillCounts.value.missing)
-const batchRebuildTotal = computed(() => batchCounts.value.total)
+const batchFillCount = computed(() => nodePlan.value?.fill ?? 0)
+const batchRebuildTotal = computed(() => nodePlan.value?.rebuild ?? 0)
 const batchDelCount = computed(() => batchCounts.value.done)
 const batchDelBytes = computed(() => batchCounts.value.bytes)
 const hasBatchActions = computed(() => cacheKind.value !== null)
@@ -729,6 +749,13 @@ html.dark .lgc {
   line-height: 1.45;
 }
 
+.lgc-skip-note {
+  margin: 6px 0 0;
+  font-size: var(--sd-fs-cap);
+  color: var(--ui-text-muted);
+  line-height: 1.45;
+}
+
 .lgc-task {
   margin-top: 10px;
 }
@@ -798,53 +825,6 @@ html.dark .lgc {
   padding: 0 12px;
   font-size: var(--sd-fs-body);
   white-space: nowrap;
-}
-
-.lgc-actions .act-btn.primary {
-  border: 0;
-  background: var(--ui-text-highlighted);
-  color: var(--ui-bg);
-}
-
-.lgc-actions .act-btn.primary:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.lgc-del-btn {
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: color-mix(in srgb, #dc3b42 78%, var(--ui-text-muted));
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-html.dark .lgc-del-btn {
-  color: color-mix(in srgb, #f2686e 80%, var(--ui-text-muted));
-}
-
-.lgc-del-btn:hover:not(:disabled) {
-  color: #dc3b42;
-  background: rgba(220, 59, 66, 0.1);
-}
-
-html.dark .lgc-del-btn:hover:not(:disabled) {
-  color: #ff7a80;
-  background: rgba(242, 104, 110, 0.14);
-}
-
-.lgc-del-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.lgc-del-btn:focus-visible {
-  outline: 2px solid #dc3b42;
-  outline-offset: 1px;
 }
 
 /* 全局上限设置区 */

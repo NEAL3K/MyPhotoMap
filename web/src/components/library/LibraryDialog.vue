@@ -742,6 +742,8 @@ const batchDelPreviewBytes = computed(() => {
   return total
 })
 
+const OFF_ROW_TIP = '已停用，先在关系图里连上才能重新生成'
+
 // 构建 A 方案分组维护行数据
 const maintGroups = computed<MaintGroupSpec[]>(() => {
   const l = cur.value
@@ -801,10 +803,12 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const mTask = miniMaint.task.value
   const mErr = miniMaint.error.value || (miniMaint.failed.value ? `上次失败：${miniMaint.failed.value.error ?? '未知错误'}` : '')
   const mBytes = p.miniThumbs.bytes || ms?.bytes || 0
+  const miniOff = skipReasonOf('mini-thumb', l) === 'disabled'
   const miniMenu: RowMenuItem[] = [
     {
       label: '重新生成全部',
-      disabled: miniMaint.busy.value || !!mTask || !ms || ms.done + ms.pending === 0,
+      disabled: miniOff || miniMaint.busy.value || !!mTask || !ms || ms.done + ms.pending === 0,
+      disabledTip: miniOff ? OFF_ROW_TIP : '',
       action: () => openRebuild('mini-thumb', l),
     },
     { divider: true },
@@ -819,10 +823,12 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     key: 'mini-thumb' as SpaceKey,
     label: '迷你缩略图',
     tone: 'sc-mini',
-    state: (ms && ms.pending === 0 && ms.missing === 0 ? 'ok' : ms && ms.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: (miniOff ? 'idle' : ms && ms.pending === 0 && ms.missing === 0 ? 'ok' : ms && ms.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
     isError: !!mErr,
     desc: mErr
       ? mErr
+      : miniOff
+        ? `已停用${ms ? `（已有 ${ms.done.toLocaleString()} 张）` : ''}`
       : mTask
         ? mTask.status === 'queued' ? '排队等待生成' : mTask.total > 0 ? `正在处理 ${mTask.processed} / ${mTask.total}` : '正在统计待生成照片'
         : !ms
@@ -837,7 +843,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     sizeText: mBytes > 0 ? formatBytes(mBytes) : '—',
     bytes: mBytes,
     task: mTask,
-    primary: !mTask && ms && ms.pending > 0
+    primary: !mTask && !miniOff && ms && ms.pending > 0
       ? {
           label: ms.done > 0 ? '继续生成' : '补齐',
           disabled: miniMaint.busy.value || selecting.value,
@@ -852,10 +858,12 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const hTask = hashMaint.task.value
   const hErr = hashMaint.error.value || (hashMaint.failed.value ? `上次失败：${hashMaint.failed.value.error ?? '未知错误'}` : '')
   const hBytes = curThumbhashBytes.value
+  const hashOff = skipReasonOf('thumbhash', l) === 'disabled'
   const hashMenu: RowMenuItem[] = [
     {
       label: '重新生成全部',
-      disabled: hashMaint.busy.value || !!hTask || !hs || hs.done + hs.pending === 0,
+      disabled: hashOff || hashMaint.busy.value || !!hTask || !hs || hs.done + hs.pending === 0,
+      disabledTip: hashOff ? OFF_ROW_TIP : '',
       action: () => openRebuild('thumbhash', l),
     },
     { divider: true },
@@ -871,10 +879,12 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     label: '占位图',
     tone: 'sc-hash',
     help: ['从已有缩略图计算的极小模糊占位编码（thumbhash），存在数据库里', '用于相册内页加载过渡和查看器背景，不读原图'],
-    state: (hs && hs.pending === 0 && hs.missing === 0 ? 'ok' : hs && hs.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: (hashOff ? 'idle' : hs && hs.pending === 0 && hs.missing === 0 ? 'ok' : hs && hs.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
     isError: !!hErr,
     desc: hErr
       ? hErr
+      : hashOff
+        ? `已停用${hs ? `（已有 ${hs.done.toLocaleString()} 张）` : ''}`
       : hTask
         ? hTask.status === 'queued' ? '排队等待补算' : hTask.total > 0 ? `正在处理 ${hTask.processed} / ${hTask.total}` : '正在统计待补算照片'
         : !hs
@@ -889,7 +899,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     sizeText: hBytes > 0 ? formatBytes(hBytes) : '—',
     bytes: hBytes,
     task: hTask,
-    primary: !hTask && hs && hs.pending > 0
+    primary: !hTask && !hashOff && hs && hs.pending > 0
       ? {
           label: hs.done > 0 ? '继续补算' : '补齐',
           disabled: hashMaint.busy.value || selecting.value,
@@ -904,11 +914,12 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const eTask = heicMaint.task.value
   const eErr = heicMaint.error.value || (heicMaint.failed.value ? `上次失败：${heicMaint.failed.value.error ?? '未知错误'}` : '')
   const eBytes = p.previews.bytes || es?.bytes || 0
+  const heicOff = skipReasonOf('heic', l) === 'disabled'
   const heicMenu: RowMenuItem[] = [
     {
       label: '重新转换全部',
-      disabled: offline || heicMaint.busy.value || !!eTask || !es || es.eligible === 0,
-      disabledTip: offline ? '文件夹当前无法访问' : '',
+      disabled: offline || heicOff || heicMaint.busy.value || !!eTask || !es || es.eligible === 0,
+      disabledTip: offline ? '文件夹当前无法访问' : heicOff ? OFF_ROW_TIP : '',
       action: () => openRebuild('heic', l),
     },
     { divider: true },
@@ -923,10 +934,12 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     key: 'heic' as SpaceKey,
     label: 'HEIC 转换',
     tone: 'sc-heic',
-    state: (es && es.eligible > 0 && es.pending === 0 && es.missingSource === 0 ? 'ok' : es && es.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: (heicOff ? 'idle' : es && es.eligible > 0 && es.pending === 0 && es.missingSource === 0 ? 'ok' : es && es.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
     isError: !!eErr,
     desc: eErr
       ? eErr
+      : heicOff
+        ? `已停用${es ? `（已有 ${es.done.toLocaleString()} 张）` : ''}`
       : eTask
         ? eTask.status === 'queued' ? '排队等待转换' : eTask.total > 0 ? `正在转换 ${eTask.processed} / ${eTask.total}` : '正在统计 HEIC 照片'
         : !es
@@ -941,7 +954,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     sizeText: eBytes > 0 ? formatBytes(eBytes) : '—',
     bytes: eBytes,
     task: eTask,
-    primary: !eTask && es && es.pending > 0
+    primary: !eTask && !heicOff && es && es.pending > 0
       ? {
           label: es.done > 0 ? '继续转换' : '补齐',
           disabled: offline || heicMaint.busy.value || selecting.value,
@@ -958,8 +971,9 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const pErr = pvMaint.error.value || (pvMaint.failed.value ? `上次失败：${pvMaint.failed.value.error ?? '未知错误'}` : '')
   const pBytes = p.screenPreviews.bytes || ps?.bytes || 0
   const modeLabel = l.previewMode === 'on-demand' ? '查看时生成' : l.previewMode === 'off' ? '不生成' : '预先生成'
-  // 「查看时生成」的图库：打开照片时才生成，补齐和重新生成都不处理（后端同样会跳过），所以不给补齐按钮
-  const onDemand = skipReasonOf('preview', l) === 'on-demand'
+  // 「查看时生成」/ 停用的图库：补齐和重新生成都不处理（后端同样会跳过），所以不给补齐按钮
+  const pvSkip = skipReasonOf('preview', l)
+  const onDemand = pvSkip !== null
   const pvMenu: RowMenuItem[] = [
     {
       label: '生成方式：预先生成',
@@ -983,7 +997,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     {
       label: '重新生成全部',
       disabled: offline || onDemand || pvMaint.busy.value || !!pTask || !ps || ps.eligible === 0,
-      disabledTip: offline ? '文件夹当前无法访问' : onDemand ? '查看时生成的图库只在打开照片时生成，不参与重新生成' : '',
+      disabledTip: offline ? '文件夹当前无法访问' : pvSkip === 'on-demand' ? '查看时生成的图库只在打开照片时生成，不参与重新生成' : pvSkip === 'off' ? OFF_ROW_TIP : '',
       action: () => openRebuild('preview', l),
     },
     {
@@ -1013,7 +1027,9 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
           ? '读取状态中…'
           : ps.eligible === 0
             ? '没有高像素图片'
-            : onDemand
+            : pvSkip === 'off'
+              ? `已停用，不生成预览（已有 ${ps.done.toLocaleString()} 张）`
+              : pvSkip === 'on-demand'
               ? `打开照片时才生成，已有 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张`
               : ps.pending === 0
                 ? `已完成（${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张）`
@@ -1596,7 +1612,9 @@ const KIND_META: Record<CacheKind, { label: string; url: string; delUrl?: string
   preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: '原图不受影响；之后打开照片时仍会现场生成。' },
 }
 
-async function doBatchKindFill(kind: CacheKind, targets: LibraryInfo[]) {
+async function doBatchKindFill(kind: CacheKind, allTargets: LibraryInfo[]) {
+  // 已停用的项、查看时生成的预览不参与补齐（后端同样会跳过）
+  const targets = allTargets.filter((l) => skipReasonOf(kind, l) === null)
   if (!targets.length) return
   batchBusy.value = true
   try {
@@ -1615,7 +1633,8 @@ async function doBatchKindFill(kind: CacheKind, targets: LibraryInfo[]) {
   }
 }
 
-function askBatchKindRebuild(kind: CacheKind, targets: LibraryInfo[]) {
+function askBatchKindRebuild(kind: CacheKind, allTargets: LibraryInfo[]) {
+  const targets = allTargets.filter((l) => skipReasonOf(kind, l) === null)
   if (!targets.length) return
   const meta = KIND_META[kind]
   batchOpError.value = ''

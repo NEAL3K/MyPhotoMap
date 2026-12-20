@@ -189,6 +189,7 @@ function previewCell(l: LibraryInfo) {
 function miniCell(l: LibraryInfo) {
   const s = props.summaries[keyOf(l)]
   if (!s) return '—'
+  if (l.disabledFeatures?.['mini-thumb']) return '已停用'
   const diff = Math.max(0, s.photoCount - s.miniDone)
   return diff === 0 ? '完成' : `差 ${diff.toLocaleString()} 张`
 }
@@ -196,6 +197,7 @@ function miniCell(l: LibraryInfo) {
 function hashCell(l: LibraryInfo) {
   const s = props.summaries[keyOf(l)]
   if (!s) return '—'
+  if (l.disabledFeatures?.thumbhash) return '已停用'
   const diff = Math.max(0, s.photoCount - s.thumbhashDone)
   return diff === 0 ? '完成' : `差 ${diff.toLocaleString()} 张`
 }

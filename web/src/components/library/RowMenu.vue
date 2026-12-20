@@ -223,11 +223,19 @@ html.dark .rm-pop {
 }
 
 .rm-item.danger {
-  color: var(--ui-error, #e5484d);
+  color: #b4472c;
+}
+
+html.dark .rm-item.danger {
+  color: #e48a6c;
 }
 
 .rm-item.danger:hover:not(:disabled) {
-  background: rgba(229, 72, 77, 0.12);
+  background: rgba(180, 71, 44, 0.1);
+}
+
+html.dark .rm-item.danger:hover:not(:disabled) {
+  background: rgba(228, 138, 108, 0.14);
 }
 
 .rm-label {

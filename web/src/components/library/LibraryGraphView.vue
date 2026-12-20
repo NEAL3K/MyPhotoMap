@@ -1089,7 +1089,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--ui-border-accented);
   border-radius: 8px;
   background: transparent;
-  color: var(--ui-text-highlighted);
+  color: var(--ui-text);
   font-family: var(--sd-font);
   font-size: var(--sd-fs-cap);
   line-height: 1;
@@ -1682,11 +1682,19 @@ html.dark .lgv-pop {
 }
 
 .lgv-pop-item.danger {
-  color: var(--ui-error, #e5484d);
+  color: #b4472c;
+}
+
+html.dark .lgv-pop-item.danger {
+  color: #e48a6c;
 }
 
 .lgv-pop-item.danger:hover {
-  background: rgba(229, 72, 77, 0.12);
+  background: rgba(180, 71, 44, 0.1);
+}
+
+html.dark .lgv-pop-item.danger:hover {
+  background: rgba(228, 138, 108, 0.14);
 }
 
 .lgv-pop-sub {
