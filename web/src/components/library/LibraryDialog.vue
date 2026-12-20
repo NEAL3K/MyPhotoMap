@@ -328,6 +328,36 @@
                       </div>
                       <LibraryTaskBar v-if="th.task.value" :task="th.task.value" />
                     </div>
+                    <div class="lib-op">
+                      <div class="lib-row">
+                        <div class="lib-row-text">
+                          <span class="lib-row-title">迷你缩略图<HelpTip
+                              :text="['从已有的缩略图生成长边 160px 的迷你缩略图，供相册内页全貌视图快速加载，放大后自动切换回高清缩略图。', '新扫描的照片会自动生成；旧照片补生成不读取原图，随时可以停止，下次接着做']" /></span>
+                          <span v-if="mtError" class="lib-row-desc lib-err-text">{{ mtError }}</span>
+                          <span v-else-if="mt.task.value" class="lib-row-desc">{{ miniThumbDesc }}</span>
+                          <span v-else-if="!mt.status.value" class="lib-row-desc">&nbsp;</span>
+                          <span v-else-if="mt.status.value.total === 0" class="lib-row-desc">没有照片</span>
+                          <span v-else-if="mt.status.value.pending === 0 && mt.status.value.missing === 0" class="lib-row-desc lib-state-line">
+                            <svg class="lib-ico ok" viewBox="0 0 24 24" width="14" height="14" fill="none"
+                              stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
+                              aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                            {{ mt.status.value.done }} 张照片都有迷你缩略图，占用 {{ formatBytes(mt.status.value.bytes) }}
+                          </span>
+                          <span v-else-if="mt.status.value.pending === 0" class="lib-row-desc">
+                            已有 {{ mt.status.value.done }} 张，{{ mt.status.value.missing }} 张缺少缩略图文件
+                          </span>
+                          <span v-else class="lib-row-desc lib-state-line">
+                            <span class="lib-dot" aria-hidden="true"></span>
+                            {{ miniThumbDesc }}
+                          </span>
+                        </div>
+                        <div v-if="!mt.task.value && mt.status.value && mt.status.value.pending > 0" class="lib-row-btns">
+                          <button type="button" class="act-btn" :disabled="mtDisabled"
+                            @click="mt.start()">{{ mt.status.value.done > 0 ? '继续生成' : '生成迷你缩略图' }}</button>
+                        </div>
+                      </div>
+                      <LibraryTaskBar v-if="mt.task.value" :task="mt.task.value" />
+                    </div>
                   </div>
 
                   <div class="lib-group lib-group-last">
@@ -397,6 +427,7 @@ import WaterStat from './WaterStat.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import { usePreviewBackfill } from '../../composables/previews'
 import { useThumbhashBackfill } from '../../composables/thumbhash'
+import { useMiniThumbBackfill } from '../../composables/miniThumbs'
 import { useLibraryStorage, emptyParts, type StorageBucket, type StorageParts } from '../../composables/libraryStorage'
 import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
 import '../settings/settings.css'
@@ -476,6 +507,17 @@ const removedMsg = ref('')
 const pvRoot = computed<string | null | undefined>(() => (props.show && cur.value ? cur.value.root : undefined))
 const pv = usePreviewBackfill(pvRoot)
 const th = useThumbhashBackfill(pvRoot)
+const mt = useMiniThumbBackfill(pvRoot)
+const mtError = computed(() => mt.error.value || (mt.failed.value ? `上次生成失败：${mt.failed.value.error ?? '未知错误'}` : ''))
+const mtDisabled = computed(() => mt.busy.value || selecting.value)
+const miniThumbDesc = computed(() => {
+  const t = mt.task.value
+  if (t) return t.status === 'queued' ? '排队等待生成' : t.total > 0 ? `本次生成 ${t.total} 张` : '正在统计待生成照片'
+  const s = mt.status.value
+  if (!s) return ''
+  const extra = s.missing > 0 ? `（另有 ${s.missing} 张缺少缩略图文件）` : ''
+  return `${s.pending} 张照片还没有迷你缩略图${extra}`
+})
 const thError = computed(() => th.error.value || (th.failed.value ? `上次补算失败：${th.failed.value.error ?? '未知错误'}` : ''))
 const thDisabled = computed(() => th.busy.value || selecting.value)
 const thumbhashDesc = computed(() => {
@@ -508,11 +550,11 @@ type CacheRow = { name: string; text: string }
 type CacheView =
   | { state: 'wait'; text: string }
   | { state: 'ready'; bytes: number; rows: CacheRow[] }
-const sumBytes = (p: StorageParts) => p.thumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
+const sumBytes = (p: StorageParts) => p.thumbs.bytes + p.miniThumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
 // 分项：没有的项写「—」，不写 0 B
 function cacheRows(p: StorageParts): CacheRow[] {
   const f = (name: string, b: StorageBucket): CacheRow => ({ name, text: b.bytes > 0 ? formatBytes(b.bytes) : '—' })
-  return [f('缩略图', p.thumbs), f('HEIC 转换', p.previews), f('高像素图片预览', p.screenPreviews)]
+  return [f('缩略图', p.thumbs), f('迷你缩略图', p.miniThumbs), f('HEIC 转换', p.previews), f('高像素图片预览', p.screenPreviews)]
 }
 const waitText = computed(() => (storage.failed.value ? '缓存读取失败' : '统计缓存中…'))
 // 当前图库
@@ -536,7 +578,7 @@ const allCache = computed<CacheView>(() => {
   // 没有对应照片的残留文件已计入上面的缓存总数，和其他分项一样占一行（有这种文件时才出现）
   const rows = cacheRows(snap.total)
   const o = snap.other
-  if (o.thumbs.files + o.previews.files + o.screenPreviews.files > 0) rows.push({ name: '无对应照片', text: formatBytes(sumBytes(o)) })
+  if (o.thumbs.files + o.miniThumbs.files + o.previews.files + o.screenPreviews.files > 0) rows.push({ name: '无对应照片', text: formatBytes(sumBytes(o)) })
   return { state: 'ready', bytes, rows }
 })
 

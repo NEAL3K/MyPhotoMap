@@ -2,7 +2,7 @@ import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { subscribeStorageEvents } from './appEvents'
 
 export type StorageBucket = { files: number; bytes: number }
-export type StorageParts = { thumbs: StorageBucket; previews: StorageBucket; screenPreviews: StorageBucket }
+export type StorageParts = { thumbs: StorageBucket; miniThumbs: StorageBucket; previews: StorageBucket; screenPreviews: StorageBucket }
 export type LibraryStorageItem = StorageParts & { root: string | null }
 export type StorageSnapshot = {
   computedAt: string
@@ -15,6 +15,7 @@ export type StorageSnapshot = {
 
 export const emptyParts = (): StorageParts => ({
   thumbs: { files: 0, bytes: 0 },
+  miniThumbs: { files: 0, bytes: 0 },
   previews: { files: 0, bytes: 0 },
   screenPreviews: { files: 0, bytes: 0 },
 })

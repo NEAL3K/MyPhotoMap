@@ -25,6 +25,7 @@ export default defineConfig({
       '/api': api,
       '/image': api,
       '/thumb': api,
+      '/mini-thumb': api,
       '/screen': api,
       '/preview': api,
       '/local-image': api,

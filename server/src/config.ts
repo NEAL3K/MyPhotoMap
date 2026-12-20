@@ -12,6 +12,7 @@ export const APP = {
 export const PATHS = {
   PHOTOS_BASE_PATH: path.resolve(cwd, process.env.PHOTOS_BASE_PATH || '../test_photos'),
   THUMBS_BASE_PATH: path.resolve(cwd, process.env.THUMBS_BASE_PATH || './data/thumbs'),
+  MINI_THUMBS_BASE_PATH: path.resolve(cwd, process.env.MINI_THUMBS_BASE_PATH || './data/mini-thumbs'),
   PREVIEWS_BASE_PATH: path.resolve(cwd, process.env.PREVIEWS_BASE_PATH || './data/previews'),
   // 查看器用的屏幕尺寸预览（services/screenPreview.ts），与缩略图同级；不同于上面 HEIC 转出的 JPEG
   SCREEN_PREVIEWS_BASE_PATH: path.resolve(cwd, process.env.SCREEN_PREVIEWS_BASE_PATH || './data/screen-previews'),

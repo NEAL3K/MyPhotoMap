@@ -56,6 +56,20 @@ imagesRouter.get('/screen/*', (req, res) => {
   }
 })
 
+// 迷你缩略图档（长边 160px WebP）。URL 带 ?v=内容版本，可长期 immutable 缓存
+imagesRouter.get('/mini-thumb/*', (req, res) => {
+  try {
+    const key = normalizeKey((req.params as any)[0] || '')
+    const file = safeJoin(PATHS.MINI_THUMBS_BASE_PATH, key)
+    res.sendFile(file, { maxAge: '1y', immutable: true }, (err) => {
+      if (!err || res.headersSent) return
+      res.status((err as any).code === 'ENOENT' ? 404 : 500).end()
+    })
+  } catch {
+    res.status(400).end()
+  }
+})
+
 imagesRouter.get('/thumb/*', (req, res) => {
   try {
     const key = normalizeKey((req.params as any)[0] || '')

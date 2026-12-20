@@ -20,7 +20,7 @@ import { onTaskChange } from './tasks'
  */
 
 export type Bucket = { files: number; bytes: number }
-export type StorageParts = { thumbs: Bucket; previews: Bucket; screenPreviews: Bucket }
+export type StorageParts = { thumbs: Bucket; miniThumbs: Bucket; previews: Bucket; screenPreviews: Bucket }
 export type LibraryStorageItem = StorageParts & { root: string | null }
 export type StorageSnapshot = {
   computedAt: string
@@ -33,13 +33,24 @@ export type StorageSnapshot = {
 export type StorageState = { computing: boolean; snapshot: StorageSnapshot | null }
 
 const emptyBucket = (): Bucket => ({ files: 0, bytes: 0 })
-const emptyParts = (): StorageParts => ({ thumbs: emptyBucket(), previews: emptyBucket(), screenPreviews: emptyBucket() })
+const emptyParts = (): StorageParts => ({
+  thumbs: emptyBucket(),
+  miniThumbs: emptyBucket(),
+  previews: emptyBucket(),
+  screenPreviews: emptyBucket(),
+})
 
-const CATEGORIES = ['thumbs', 'previews', 'screenPreviews'] as const
+const CATEGORIES = ['thumbs', 'miniThumbs', 'previews', 'screenPreviews'] as const
 type Category = (typeof CATEGORIES)[number]
 
 const dirOf = (c: Category) =>
-  c === 'thumbs' ? PATHS.THUMBS_BASE_PATH : c === 'previews' ? PATHS.PREVIEWS_BASE_PATH : PATHS.SCREEN_PREVIEWS_BASE_PATH
+  c === 'thumbs'
+    ? PATHS.THUMBS_BASE_PATH
+    : c === 'miniThumbs'
+      ? PATHS.MINI_THUMBS_BASE_PATH
+      : c === 'previews'
+        ? PATHS.PREVIEWS_BASE_PATH
+        : PATHS.SCREEN_PREVIEWS_BASE_PATH
 
 // Windows 文件名不区分大小写
 const fold = (s: string) => (process.platform === 'win32' ? s.toLowerCase() : s)
@@ -87,12 +98,18 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
   const listed = await Promise.all(CATEGORIES.map((c) => listDir(dirOf(c))))
   const files: Record<Category, Map<string, { name: string; size: number }>> = {
     thumbs: listed[0],
-    previews: listed[1],
-    screenPreviews: listed[2],
+    miniThumbs: listed[1],
+    previews: listed[2],
+    screenPreviews: listed[3],
   }
 
   const perRoot = new Map<string | null, StorageParts>()
-  const claimed: Record<Category, Set<string>> = { thumbs: new Set(), previews: new Set(), screenPreviews: new Set() }
+  const claimed: Record<Category, Set<string>> = {
+    thumbs: new Set(),
+    miniThumbs: new Set(),
+    previews: new Set(),
+    screenPreviews: new Set(),
+  }
 
   // 认领一个文件：存在且还没被别的照片认领，才算进这个图库
   const claim = (c: Category, key: string | null | undefined, root: string | null) => {
@@ -111,11 +128,18 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
   }
 
   const rows = getDB()
-    .prepare('SELECT scanRoot, storageKey, thumbnailKey, previewKey FROM photos')
-    .iterate() as IterableIterator<{ scanRoot: string | null; storageKey: string | null; thumbnailKey: string | null; previewKey: string | null }>
+    .prepare('SELECT scanRoot, storageKey, thumbnailKey, miniThumbnailKey, previewKey FROM photos')
+    .iterate() as IterableIterator<{
+      scanRoot: string | null
+      storageKey: string | null
+      thumbnailKey: string | null
+      miniThumbnailKey: string | null
+      previewKey: string | null
+    }>
   for (const r of rows) {
     const root = r.scanRoot ?? null
     claim('thumbs', r.thumbnailKey, root)
+    claim('miniThumbs', r.miniThumbnailKey, root)
     // HEIC 转出的预览按原图路径命名（同 scan.ts / libraries.ts），没有的照片查不到文件，自然不算
     if (r.storageKey) claim('previews', escapeKey(normalizeKey(r.storageKey)) + '.jpg', root)
     claim('screenPreviews', r.previewKey, root)
@@ -244,7 +268,7 @@ export function resetLibraryStorageCache(): void {
  */
 export function watchStorageTasks(): () => void {
   return onTaskChange((t) => {
-    if (t.kind !== 'scan' && t.kind !== 'preview') return
+    if (t.kind !== 'scan' && t.kind !== 'preview' && t.kind !== 'mini-thumb') return
     if (t.status === 'running') {
       const now = Date.now()
       if (now - lastProgressAt < PROGRESS_INTERVAL_MS) return

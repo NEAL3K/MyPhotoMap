@@ -56,6 +56,8 @@ export interface Photo {
   // 屏幕尺寸预览：像素很多的照片才有，查看器平时显示它；没有则直接用原图
   previewUrl?: string | null
   thumbnailUrl?: string
+  // 迷你缩略图档（长边 160px WebP），供相册内页照片墙按屏幕大小选档
+  miniThumbnailUrl?: string | null
   // 平均色 avg(r,g,b)，保留供聚类与占位回退使用
   thumbnailHash?: string | null
   // thumbhash 占位（base64 字符串），用于模糊占位图与查看器背景
