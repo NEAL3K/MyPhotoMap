@@ -194,7 +194,7 @@ async function doRestore() {
     if (remaining <= 0) emit('close')
     else await load()
   } catch (e: any) {
-    actionError.value = e?.message || '放回失败，请再试一次'
+    actionError.value = e?.message || '放回失败'
   } finally {
     busy.value = false
   }

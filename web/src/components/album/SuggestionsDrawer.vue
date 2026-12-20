@@ -34,8 +34,8 @@
           <template v-else>
             <!-- 没有常驻地：要求在外地的预设给不出建议 -->
             <div v-if="residenceMissing.length" class="sg-residence">
-              <p>还没有设置常驻地，{{ residenceMissing.map((n) => `「${n}」`).join('') }}暂时分不出哪些照片拍在外地。</p>
-              <p>可以在左下角 <b>设置 → 图库 → 常驻地</b> 添加，添加好后回来看看。</p>
+              <p>未设置常驻地，{{ residenceMissing.map((n) => `「${n}」`).join('') }}无法筛选外地拍摄的照片。</p>
+              <p>可在左下角 <b>设置 → 图库 → 常驻地</b> 添加，完成后点击「重新查看」。</p>
               <button type="button" class="sg-btn ghost small" @click="reload()">重新查看</button>
             </div>
 
@@ -74,7 +74,7 @@
 
               <p v-if="g.notice && !NO_RESIDENCE(g.notice)" class="sg-note small">{{ g.notice }}</p>
               <p v-else-if="!g.drafts.length && !g.notice" class="sg-note small">
-                按现在的条件没有找到<template v-if="g.overridden">，可以再放宽一些</template>。
+                当前条件下无匹配结果<template v-if="g.overridden">，可放宽条件重试</template>。
               </p>
 
               <ul class="sg-list" :class="{ dim: gs(g.preset.id).loading }">
@@ -185,7 +185,7 @@
             @mouseenter="pauseToast" @mouseleave="resumeToast">
             <span class="sg-toast-text">{{ toast.text }}</span>
             <button v-if="toast.undo" type="button" class="sg-toast-btn" :disabled="undoing" @click="undoToast(toast.undo)">撤销</button>
-            <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="sg-toast-link">去看看</RouterLink>
+            <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="sg-toast-link">查看</RouterLink>
           </div>
         </Transition>
       </aside>
@@ -425,7 +425,7 @@ function runAdjust(id: string, delay = 400) {
       } catch (e: any) {
         if (ctrls.get(id) !== c || e?.name === 'AbortError') return
         st.loading = false
-        st.invalid = e?.message || '没能重新查找'
+        st.invalid = e?.message || '重新查找失败'
       }
     }, delay),
   )
@@ -460,7 +460,7 @@ async function saveAsPreset(id: string) {
     say(`已保存为新预设「${p.name}」`)
     reload()
   } catch (e: any) {
-    say(e?.message || '没能保存', true)
+    say(e?.message || '保存失败', true)
   } finally {
     busy.value = false
   }
@@ -487,7 +487,7 @@ async function quickConfirm(g: SuggestionGroup, d: Draft) {
     pullOut([key])
     reload()
   } catch (e: any) {
-    say(e?.message || '没能收入相册', true)
+    say(e?.message || '收入相册失败', true)
   } finally {
     busy.value = false
   }
@@ -628,7 +628,7 @@ async function refreshMergePreview() {
     mergePreviewLoading.value = false
   } catch (e: any) {
     if (mine !== mergePreviewCtrl || e?.name === 'AbortError') return
-    mergePreviewError.value = e?.message || '没能统计张数'
+    mergePreviewError.value = e?.message || '统计张数失败'
     mergePreviewLoading.value = false
   }
 }
@@ -673,7 +673,7 @@ async function batchConfirm() {
     pullOut(keys)
     reload()
   } catch (e: any) {
-    say(e?.message || '没能批量收入', true)
+    say(e?.message || '批量收入失败', true)
   } finally {
     busy.value = false
   }
@@ -693,7 +693,7 @@ async function doMerge() {
     pullOut(keys)
     reload()
   } catch (e: any) {
-    say(e?.message || '没能合并', true)
+    say(e?.message || '合并失败', true)
   } finally {
     busy.value = false
   }
@@ -711,7 +711,7 @@ async function dismiss(g: SuggestionGroup, d: Draft) {
     say(`已忽略「${d.title}」，可在下方恢复`)
     reload()
   } catch (e: any) {
-    say(e?.message || '没能忽略', true)
+    say(e?.message || '忽略失败', true)
   } finally {
     busy.value = false
   }
@@ -725,7 +725,7 @@ async function restore(r: DismissedSuggestion) {
     say(`已恢复「${r.title}」`)
     reload()
   } catch (e: any) {
-    say(e?.message || '没能恢复', true)
+    say(e?.message || '恢复失败', true)
   } finally {
     busy.value = false
   }
@@ -856,7 +856,7 @@ async function undoToast(undo: ToastUndo) {
     await reload()
   } catch (e: any) {
     notifyAlbumUndo('fail', undo.ids)
-    say(e?.message || '没能撤销', true)
+    say(e?.message || '撤销失败', true)
   } finally {
     // 服务端的变更通知常常紧跟着再触发一次重新读取并顶掉上面这次：多留一会儿，让换数据的那一次也能播动画
     window.setTimeout(() => (restoring = false), 2000)

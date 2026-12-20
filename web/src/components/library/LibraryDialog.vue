@@ -273,7 +273,7 @@
                       <div class="lib-row">
                         <div class="lib-row-text">
                           <span class="lib-row-title">高像素图片预览<HelpTip
-                              :text="['给高像素图片（约 1250 万像素以上）另存一份屏幕大小的预览，打开查看器时先显示它，放大时再加载原图。', '新扫描的照片扫描时就会生成；这里给这个图库已有的照片补生成，会读取原图，要花一阵，随时可以停止，下次接着做']" /></span>
+                              :text="['给高像素图片（约 1250 万像素以上）另存一份屏幕大小的预览，打开查看器时先显示它，放大时再加载原图。', '新扫描的照片会自动生成；为已有照片补生成时需读取原图，耗时较长，可随时停止并从中断处继续']" /></span>
                           <span v-if="pvError" class="lib-row-desc lib-err-text">{{ pvError }}</span>
                           <span v-else-if="pv.task.value" class="lib-row-desc">{{ previewDesc }}</span>
                           <span v-else-if="!pv.status.value" class="lib-row-desc">&nbsp;</span>
@@ -302,7 +302,7 @@
                       <div class="lib-row">
                         <div class="lib-row-text">
                           <span class="lib-row-title">缩略图占位图<HelpTip
-                              :text="['从已有的缩略图生成极小的模糊占位图（thumbhash），用于相册内页加载过渡和查看器背景。', '新扫描的照片会自动生成；旧照片补算不读取原图，随时可以停止，下次接着做']" /></span>
+                              :text="['从已有的缩略图生成极小的模糊占位图（thumbhash），用于相册内页加载过渡和查看器背景。', '新扫描的照片会自动生成；为已有照片补算时不读取原图，可随时停止并从中断处继续']" /></span>
                           <span v-if="thError" class="lib-row-desc lib-err-text">{{ thError }}</span>
                           <span v-else-if="th.task.value" class="lib-row-desc">{{ thumbhashDesc }}</span>
                           <span v-else-if="!th.status.value" class="lib-row-desc">&nbsp;</span>
@@ -332,7 +332,7 @@
                       <div class="lib-row">
                         <div class="lib-row-text">
                           <span class="lib-row-title">迷你缩略图<HelpTip
-                              :text="['从已有的缩略图生成长边 160px 的迷你缩略图，供相册内页全貌视图快速加载，放大后自动切换回高清缩略图。', '新扫描的照片会自动生成；旧照片补生成不读取原图，随时可以停止，下次接着做']" /></span>
+                              :text="['从已有的缩略图生成长边 160px 的迷你缩略图，供相册内页全貌视图快速加载，放大后自动切换回高清缩略图。', '新扫描的照片会自动生成；为已有照片补生成时不读取原图，可随时停止并从中断处继续']" /></span>
                           <span v-if="mtError" class="lib-row-desc lib-err-text">{{ mtError }}</span>
                           <span v-else-if="mt.task.value" class="lib-row-desc">{{ miniThumbDesc }}</span>
                           <span v-else-if="!mt.status.value" class="lib-row-desc">&nbsp;</span>

@@ -52,11 +52,11 @@
               <h3 id="pm-form-title" class="sr-only">{{ form.name || '新预设' }}</h3>
               <label class="pm-field">
                 <span class="pm-label">名称</span>
-                <input v-model="form.name" class="sg-input" type="text" maxlength="50" placeholder="比如：周末短途" />
+                <input v-model="form.name" class="sg-input" type="text" maxlength="50" placeholder="如：周末短途" />
               </label>
               <label class="pm-field">
-                <span class="pm-label">说明</span>
-                <input v-model="form.description" class="sg-input" type="text" maxlength="500" placeholder="可以不写" />
+                <span class="pm-label">说明<span class="field-optional">选填</span></span>
+                <input v-model="form.description" class="sg-input" type="text" maxlength="500" />
               </label>
             </template>
           </div>
@@ -71,7 +71,7 @@
                 <template v-if="preview.hidden.coveredByAlbums && preview.hidden.dismissed">，</template>
                 <template v-if="preview.hidden.dismissed">{{ preview.hidden.dismissed }} 次已忽略</template>
               </p>
-              <p v-if="NO_RESIDENCE(preview.notice)" class="pm-preview-sub">还没有设置常驻地，「只找外地」暂时找不到；可在 设置 → 图库 → 常驻地 添加。</p>
+              <p v-if="NO_RESIDENCE(preview.notice)" class="pm-preview-sub">未设置常驻地，「只找外地」暂无结果；可在 设置 → 图库 → 常驻地 添加。</p>
               <ul v-if="preview.drafts.length" class="pm-preview-list">
                 <li v-for="d in preview.drafts.slice(0, 4)" :key="d.draftId">
                   <span class="pm-pv-title">{{ d.title }}</span>
@@ -226,7 +226,7 @@ function schedulePreview(delay = 350) {
     } catch (e: any) {
       if (mine !== ctrl || e?.name === 'AbortError') return
       preview.value = null
-      actionError.value = e?.message || '没能估算'
+      actionError.value = e?.message || '估算失败'
     } finally {
       if (mine === ctrl) previewing.value = false
     }
@@ -625,7 +625,7 @@ html[data-motion='low'] .pm-knob {
 
 .pm-field {
   display: grid;
-  grid-template-columns: 3em minmax(0, 1fr);
+  grid-template-columns: 5em minmax(0, 1fr);
   align-items: center;
   gap: 10px;
 }

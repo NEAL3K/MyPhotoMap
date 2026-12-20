@@ -182,7 +182,7 @@
             <div v-if="confirmOpen" class="pe-confirm" @click.self="keepEditing">
               <div class="pe-confirm-panel" role="alertdialog" aria-modal="true" aria-label="有未保存的修改">
                 <h3 class="pe-confirm-title">有未保存的修改</h3>
-                <p class="pe-confirm-body">当前地点组的名字或范围已经改动但还没保存，切换到其他地点组会丢掉这些修改。</p>
+                <p class="pe-confirm-body">当前地点组的名称或范围尚未保存，切换后将丢失这些修改。</p>
                 <div class="pe-confirm-actions">
                   <button type="button" class="act-btn quiet" @click="discardAndSwitch">放弃修改</button>
                   <button ref="keepBtnRef" type="button" class="act-btn primary" @click="keepEditing">继续编辑</button>

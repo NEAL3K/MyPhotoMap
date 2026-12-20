@@ -162,6 +162,15 @@ html.theme-switching *::after {
   display: inline-flex;
 }
 
+/* 表单标签旁的「选填」标记：统一使用次要文字色（见 AgentDocs/UI.md 第 10 节） */
+.field-optional {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ui-text-muted);
+  white-space: nowrap;
+}
+
 /* ---- v-tooltip 共用气泡（挂在 body 下，不能 scoped） ---- */
 .app-tooltip {
   /* 高于查看器（1000）与各对话框（1100） */

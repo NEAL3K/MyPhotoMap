@@ -55,7 +55,7 @@
       <form class="key-form" autocomplete="off" @submit.prevent="save(p.provider)">
         <input v-if="p.provider === 'google'" v-model="forms[p.provider].account" class="text-input" type="text" placeholder="账号标签（如 main）" maxlength="32" autocomplete="off" spellcheck="false" />
         <input v-model="forms[p.provider].key" class="text-input" type="password" :placeholder="p.provider === 'mapbox' ? 'Token' : '密钥'" autocomplete="off" spellcheck="false" />
-        <input v-if="p.provider === 'amap'" v-model="forms[p.provider].secret" class="text-input" type="password" placeholder="签名密钥（可选）" autocomplete="off" spellcheck="false" />
+        <input v-if="p.provider === 'amap'" v-model="forms[p.provider].secret" class="text-input" type="password" placeholder="签名密钥（选填）" autocomplete="off" spellcheck="false" />
         <button type="submit" class="act-btn" :disabled="busy === p.provider">{{ p.provider !== 'google' && p.source === 'ui' ? '更换' : '保存' }}</button>
       </form>
       <p v-if="msgs[p.provider]" class="desc" :class="{ 'is-error': msgs[p.provider].err }">{{ msgs[p.provider].text }}</p>

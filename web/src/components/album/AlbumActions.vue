@@ -92,7 +92,7 @@ async function doDelete() {
     dialog.value = null
     emit('deleted', a)
   } catch (e: any) {
-    deleteError.value = e?.message || '没能删除'
+    deleteError.value = e?.message || '删除失败'
   } finally {
     deleting.value = false
   }

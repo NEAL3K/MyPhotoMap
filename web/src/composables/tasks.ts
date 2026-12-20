@@ -385,13 +385,13 @@ export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm:
       : { title: '停止查询地名？', body: '已经查到的地名会保留。', confirm: '停止查询' }
   if (t.kind === 'mini-thumb')
     return queued
-      ? { title: '取消排队的迷你缩略图生成？', body: '还没有开始生成，之后可以再来。', confirm: '移出队列' }
+      ? { title: '取消排队的迷你缩略图生成？', body: '尚未开始生成，移出后可随时重新发起。', confirm: '移出队列' }
       : { title: '停止生成迷你缩略图？', body: '已经生成的迷你缩略图会保留，之后可以继续。', confirm: '停止生成' }
   if (t.kind === 'thumbhash')
     return queued
-      ? { title: '取消排队的占位图补算？', body: '还没有开始补算，之后可以再来。', confirm: '移出队列' }
+      ? { title: '取消排队的占位图补算？', body: '尚未开始补算，移出后可随时重新发起。', confirm: '移出队列' }
       : { title: '停止补算占位图？', body: '已经算出的占位图会保留，之后可以继续。', confirm: '停止补算' }
   return queued
-    ? { title: '取消排队的预览生成？', body: '还没有开始生成，之后可以再来。', confirm: '移出队列' }
+    ? { title: '取消排队的预览生成？', body: '尚未开始生成，移出后可随时重新发起。', confirm: '移出队列' }
     : { title: '停止生成预览？', body: '已经生成的预览会保留，之后可以继续。', confirm: '停止生成' }
 }
