@@ -42,33 +42,61 @@ export type LibKindPlan = {
   skip: SkipReason | null
   /** 被跳过之前这一项本来有多少张可处理（用来决定要不要提示「不在此列」） */
   relevant: number
+  /** 会生成的部分里，总共多少张、已经有多少张（被跳过时都是 0）：节点、卡片顶部的「已完成 X / Y」都用它 */
+  total: number
+  done: number
 }
 
 /** 单个图库某一类缓存的处理张数 */
 export function libKindPlan(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSummary | undefined): LibKindPlan {
-  if (!s) return { fill: 0, rebuild: 0, skip: null, relevant: 0 }
+  if (!s) return { fill: 0, rebuild: 0, skip: null, relevant: 0, total: 0, done: 0 }
   let missing = 0
   let total = 0
+  let done = 0
   if (kind === 'thumb') {
     total = s.photoCount
-    missing = s.photoCount - s.thumbDone
+    done = s.thumbDone
   } else if (kind === 'mini-thumb') {
     total = s.photoCount
-    missing = s.photoCount - s.miniDone
+    done = s.miniDone
   } else if (kind === 'thumbhash') {
     total = s.photoCount
-    missing = s.photoCount - s.thumbhashDone
+    done = s.thumbhashDone
   } else if (kind === 'heic') {
     total = s.heicEligible
-    missing = s.heicEligible - s.heicDone
+    done = s.heicDone
   } else {
     total = s.previewEligible
-    missing = s.previewEligible - s.previewDone
+    done = s.previewDone
   }
-  missing = Math.max(0, missing)
+  missing = Math.max(0, total - done)
   const skip = skipReasonOf(kind, lib)
-  if (skip) return { fill: 0, rebuild: 0, skip, relevant: total }
-  return { fill: missing, rebuild: total, skip: null, relevant: total }
+  if (skip) return { fill: 0, rebuild: 0, skip, relevant: total, total: 0, done: 0 }
+  return { fill: missing, rebuild: total, skip: null, relevant: total, total, done }
+}
+
+export type LibKindStatus = { text: string; warn: boolean; muted: boolean }
+
+/**
+ * 单个图库某一类缓存的一格状态文字（批量表的格子、关系图卡片的明细行共用）：
+ * 「已停用」「无 HEIC」「无大图」「已完成」「差 N 张」或预览的「已有 / 可生成」。
+ * 数字来自 libKindPlan，和节点、卡片顶部、补齐按钮同源。
+ */
+export function libKindStatus(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSummary | undefined): LibKindStatus {
+  const p = libKindPlan(kind, lib, s)
+  if (kind === 'preview') {
+    if (lib.previewMode === 'off') return { text: '已停用', warn: false, muted: true }
+    if (!s) return { text: '—', warn: false, muted: false }
+    if (p.relevant === 0) return { text: '无大图', warn: false, muted: false }
+    // 查看时生成的图库没有「缺口」：只显示已有多少，不标黄
+    const done = s.previewDone
+    return { text: `${done.toLocaleString()} / ${p.relevant.toLocaleString()}`, warn: !p.skip && p.relevant - done > 0, muted: false }
+  }
+  if (p.skip) return { text: '已停用', warn: false, muted: true }
+  if (!s) return { text: '—', warn: false, muted: false }
+  if (kind === 'heic' && p.total === 0) return { text: '无 HEIC', warn: false, muted: false }
+  const missing = p.fill
+  return missing === 0 ? { text: '已完成', warn: false, muted: false } : { text: `差 ${missing.toLocaleString()} 张`, warn: true, muted: false }
 }
 
 export type KindPlan = {
@@ -77,6 +105,11 @@ export type KindPlan = {
   rebuildNote: string
   fill: number
   rebuild: number
+  /** 会生成的图库合计：总共多少张、已经有多少张 */
+  total: number
+  done: number
+  /** 会生成的图库（没被跳过的），不管有没有缺口 */
+  activeLibs: LibraryInfo[]
   /** 补齐 / 重新生成各自要处理的图库（只含张数大于 0 的） */
   fillLibs: LibraryInfo[]
   rebuildLibs: LibraryInfo[]
@@ -98,14 +131,20 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
     const fillLibs: LibraryInfo[] = []
     const rebuildLibs: LibraryInfo[] = []
     const skippedMap = new Map<SkipReason, LibraryInfo[]>()
+    const activeLibs: LibraryInfo[] = []
     let fill = 0
     let rebuild = 0
+    let total = 0
+    let done = 0
     for (const l of libs) {
       const p = libKindPlan(c.key, l, summaries[keyOf(l)])
       if (p.skip) {
         if (p.relevant > 0) skippedMap.set(p.skip, [...(skippedMap.get(p.skip) ?? []), l])
         continue
       }
+      activeLibs.push(l)
+      total += p.total
+      done += p.done
       if (p.fill > 0) {
         fill += p.fill
         fillLibs.push(l)
@@ -121,6 +160,9 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
       rebuildNote: c.rebuildNote,
       fill,
       rebuild,
+      total,
+      done,
+      activeLibs,
       fillLibs,
       rebuildLibs,
       skipped: [...skippedMap].map(([reason, ls]) => ({ reason, libs: ls })),
@@ -131,6 +173,22 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
     fillTotal: kinds.reduce((n, k) => n + k.fill, 0),
     rebuildTotal: kinds.reduce((n, k) => n + k.rebuild, 0),
   }
+}
+
+/** 单个类别的计划（关系图节点、卡片顶部、补齐 / 重新生成按钮共用这一个入口，保证数字永远一致） */
+export function kindPlanOf(kind: CacheKind, libs: LibraryInfo[], summaries: Record<string, LibraryMaintSummary>): KindPlan {
+  return batchPlan(libs, summaries).kinds.find((k) => k.key === kind)!
+}
+
+/** 所选图库里「已经生成了多少张」，不管这些图库现在会不会再生成（删除已生成文件按它判断有没有东西可删） */
+export function generatedCount(kind: CacheKind, libs: LibraryInfo[], summaries: Record<string, LibraryMaintSummary>): number {
+  let n = 0
+  for (const l of libs) {
+    const s = summaries[keyOf(l)]
+    if (!s) continue
+    n += kind === 'thumb' ? s.thumbDone : kind === 'mini-thumb' ? s.miniDone : kind === 'thumbhash' ? s.thumbhashDone : kind === 'heic' ? s.heicDone : s.previewDone
+  }
+  return n
 }
 
 /** 被跳过图库的一行说明，例如「2 个图库为查看时生成，不在此列」 */

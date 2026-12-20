@@ -32,9 +32,9 @@
             </th>
             <th>图库</th>
             <th>高像素预览方式</th>
-            <th>高像素预览</th>
-            <th>迷你缩略图</th>
-            <th>占位图</th>
+            <th class="col-stat">高像素预览</th>
+            <th class="col-stat">迷你缩略图</th>
+            <th class="col-stat">占位图</th>
             <th class="col-num">缓存合计</th>
           </tr>
         </thead>
@@ -108,7 +108,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
-import { batchPlan, skipNotes, type CacheKind } from './libraryCachePlan'
+import { batchPlan, generatedCount, libKindStatus, skipNotes, type CacheKind } from './libraryCachePlan'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
@@ -179,28 +179,11 @@ function toggleAll() {
   picked.value = allChecked.value ? new Set() : new Set(props.libs.map(keyOf))
 }
 
-function previewCell(l: LibraryInfo) {
-  const s = props.summaries[keyOf(l)]
-  if (!s) return '—'
-  if (s.previewEligible === 0) return '无大图'
-  return `${s.previewDone.toLocaleString()} / ${s.previewEligible.toLocaleString()}`
-}
-
-function miniCell(l: LibraryInfo) {
-  const s = props.summaries[keyOf(l)]
-  if (!s) return '—'
-  if (l.disabledFeatures?.['mini-thumb']) return '已停用'
-  const diff = Math.max(0, s.photoCount - s.miniDone)
-  return diff === 0 ? '完成' : `差 ${diff.toLocaleString()} 张`
-}
-
-function hashCell(l: LibraryInfo) {
-  const s = props.summaries[keyOf(l)]
-  if (!s) return '—'
-  if (l.disabledFeatures?.thumbhash) return '已停用'
-  const diff = Math.max(0, s.photoCount - s.thumbhashDone)
-  return diff === 0 ? '完成' : `差 ${diff.toLocaleString()} 张`
-}
+// 三列状态的文字与关系图卡片的明细行同一个函数（libKindStatus），不在这里另算
+const cellText = (kind: CacheKind, l: LibraryInfo) => libKindStatus(kind, l, props.summaries[keyOf(l)]).text
+const previewCell = (l: LibraryInfo) => cellText('preview', l)
+const miniCell = (l: LibraryInfo) => cellText('mini-thumb', l)
+const hashCell = (l: LibraryInfo) => cellText('thumbhash', l)
 
 function cacheCell(l: LibraryInfo) {
   if (!props.cacheReady) return '…'
@@ -229,15 +212,10 @@ function onRebuildPick(key: string) {
 }
 
 const delStats = computed(() => {
-  let pvDone = 0
   let pvBytes = 0
-  for (const l of pickedLibs.value) {
-    const s = props.summaries[keyOf(l)]
-    if (!s) continue
-    pvDone += s.previewDone
-    pvBytes += s.previewBytes
-  }
-  return { pvDone, pvBytes }
+  for (const l of pickedLibs.value) pvBytes += props.summaries[keyOf(l)]?.previewBytes ?? 0
+  // 已生成多少张与关系图卡片的「删除已生成」同一个函数
+  return { pvDone: generatedCount('preview', pickedLibs.value, props.summaries), pvBytes }
 })
 
 const deletePreviewLabel = computed(() => {
@@ -337,6 +315,11 @@ const deletePreviewTip = computed(() =>
   white-space: nowrap;
 }
 
+.lbt-table th.col-num,
+.lbt-table th.col-stat {
+  text-align: right;
+}
+
 .lbt-table td {
   padding: 10px 8px;
   border-bottom: 1px solid var(--ui-border);
@@ -365,6 +348,7 @@ const deletePreviewTip = computed(() =>
   font-size: var(--sd-fs-cap);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-muted);
+  text-align: right;
   white-space: nowrap;
 }
 

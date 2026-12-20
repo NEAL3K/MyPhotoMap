@@ -89,7 +89,7 @@
 
     <!-- 派生关系树（从「原图」开始，无图库根节点，不能增删图库） -->
     <div ref="canvasRef" class="lgv-canvas" :class="{ 'has-card': !!selectedNode }">
-      <svg class="lgv-svg" :style="treeMax ? { maxHeight: `${treeMax}px` } : undefined" :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
+      <svg class="lgv-svg" :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
         :aria-label="mode === 'all' ? '全部图库派生关系图' : '派生关系图'">
         <defs>
           <!-- 半实心圆点（全部图库状态不一致时使用） -->
@@ -115,8 +115,9 @@
           @click.stop="toggleNode(n.key)" @keydown.enter.prevent="toggleNode(n.key)" @keydown.space.prevent="toggleNode(n.key)">
           <rect :x="n.x" :y="n.y" :width="n.w" :height="n.h" rx="11" />
           <rect class="lgv-accent" :x="n.x" :y="n.y + 14" width="4" :height="n.h - 28" rx="2" />
-          <text class="lgv-title" :x="n.x + 18" :y="n.cy - 3">{{ n.title }}</text>
-          <text class="lgv-sub" :x="n.x + 18" :y="n.cy + 17">{{ n.sub }}</text>
+          <text class="lgv-title" :x="n.x + 18" :y="n.sub2 ? n.cy - 12 : n.cy - 3">{{ n.title }}</text>
+          <text class="lgv-sub" :x="n.x + 18" :y="n.sub2 ? n.cy + 6 : n.cy + 17">{{ n.sub }}</text>
+          <text v-if="n.sub2" class="lgv-sub" :x="n.x + 18" :y="n.cy + 24">{{ n.sub2 }}</text>
           <g v-if="n.ring.on" :transform="`translate(${n.r - 22}, ${n.cy})`">
             <circle class="lgv-ring-bg" :r="n.dotR + 4" />
             <circle class="lgv-ring-fg run" :r="n.dotR + 4" :stroke-dasharray="ringDash(n.ring.progress, n.dotR + 4)" transform="rotate(-90)" />
@@ -207,32 +208,6 @@
           <path v-else class="lgv-sw-plus" :d="plusPath(0, 0, 3.6)" />
         </g>
 
-        <!-- ===== 全部图库状态不一致时的计数小标签（避免使用含糊的「混合」） ===== -->
-        <g v-if="agg.heic.state === 'mixed'" class="lgv-cnt-tag" :class="dotCls('heic')"
-          :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posHeic.cy) - 16})`">
-          <rect x="-24" y="-7.5" width="48" height="15" rx="7.5" />
-          <text text-anchor="middle" y="3.5">{{ agg.heic.countText }}</text>
-        </g>
-        <g v-if="agg.preview.mode === 'mixed'" class="lgv-cnt-tag" :class="dotCls('preview')"
-          :transform="`translate(${C2_X + C2_W / 2}, ${posPreview.y - 8})`">
-          <rect :x="-pvTagW / 2" y="-7.5" :width="pvTagW" height="15" rx="7.5" />
-          <text text-anchor="middle" y="3.5">{{ agg.preview.countText }}</text>
-        </g>
-        <g v-if="agg.mini.state === 'mixed'" class="lgv-cnt-tag" :class="dotCls('mini-thumb')"
-          :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posMini.cy) - 16})`">
-          <rect x="-24" y="-7.5" width="48" height="15" rx="7.5" />
-          <text text-anchor="middle" y="3.5">{{ agg.mini.countText }}</text>
-        </g>
-        <g v-if="agg.hash.state === 'mixed'" class="lgv-cnt-tag" :class="dotCls('thumbhash')"
-          :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posHash.cy) + 17})`">
-          <rect x="-24" y="-7.5" width="48" height="15" rx="7.5" />
-          <text text-anchor="middle" y="3.5">{{ agg.hash.countText }}</text>
-        </g>
-        <g v-if="agg.geo.state === 'mixed'" class="lgv-cnt-tag" :class="dotCls('geocode')"
-          :transform="`translate(${midX(C2_R, C3_X)}, ${posGeo.cy - 17})`">
-          <rect x="-24" y="-7.5" width="48" height="15" rx="7.5" />
-          <text text-anchor="middle" y="3.5">{{ agg.geo.countText }}</text>
-        </g>
       </svg>
 
       <!-- 图例 -->
@@ -248,7 +223,7 @@
 
     <!-- 节点详情卡片（单图库完整维护操作 / 全部图库明细与预览上限）。
          外面套一层高度动画：展开 / 收起时下面的内容平滑让位，不会瞬间跳动 -->
-    <div class="lgv-card-wrap" :class="{ open: !!selectedNode }">
+    <div ref="cardWrapRef" class="lgv-card-wrap" :class="{ open: !!selectedNode }">
       <div class="lgv-card-clip">
         <LibraryGraphCard
           v-if="cardNode"
@@ -265,6 +240,7 @@
           :open-tip="openTip"
           :batch-busy="batchBusy"
           v-model:detail-open="detailOpen"
+          v-model:limit-open="limitOpen"
           @close="selectedNode = null"
           @select-lib="emit('select-lib', $event)"
           @open-folder="emit('open-folder', $event)"
@@ -322,7 +298,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
 import { scrollParentOf, smoothScrollTo } from './graphLayout'
-import { skipReasonOf } from './libraryCachePlan'
+import { batchPlan } from './libraryCachePlan'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
@@ -439,6 +415,7 @@ const cardRef = ref<{ $el?: HTMLElement } | null>(null)
 // 卡片内容比选中状态多留一会儿：收起时先让高度动画走完，再把卡片摘掉，下面的内容不会突然上跳
 const cardNode = ref<GraphNodeKey | null>(null)
 const detailOpen = ref(false)
+const limitOpen = ref(false)
 let cardHideTimer: ReturnType<typeof setTimeout> | null = null
 watch(selectedNode, (v) => {
   if (cardHideTimer) clearTimeout(cardHideTimer)
@@ -446,12 +423,8 @@ watch(selectedNode, (v) => {
   if (v) {
     cardNode.value = v
   } else {
-    // 树先平滑长回自然高度，卡片摘掉后再解除限制，前后没有突变
-    const svg = canvasRef.value?.querySelector<SVGSVGElement>('.lgv-svg')
-    if (svg) treeMax.value = Math.ceil((svg.getBoundingClientRect().width * VIEW_H) / VIEW_W)
     cardHideTimer = setTimeout(() => {
       cardNode.value = null
-      treeMax.value = null
     }, 300)
   }
 })
@@ -459,7 +432,7 @@ watch(selectedNode, (v) => {
 function toggleNode(k: GraphNodeKey) {
   selectedNode.value = selectedNode.value === k ? null : k
   if (selectedNode.value) {
-    void nextTick(() => fitLayout(true))
+    void nextTick(() => revealCard())
   }
 }
 
@@ -468,9 +441,7 @@ const rootRef = ref<HTMLElement>()
 const singleHeadRef = ref<HTMLElement>()
 const capRef = ref<HTMLElement>()
 const canvasRef = ref<HTMLElement>()
-// 树（svg）的最大高度（px）：给卡片让出空间；null 表示不限（没有卡片时）
-const treeMax = ref<number | null>(null)
-const TREE_MIN_H = 236
+const cardWrapRef = ref<HTMLElement>()
 const EDGE_PAD = 14
 
 function scrollerEl(): HTMLElement | null {
@@ -480,78 +451,33 @@ function scrollerEl(): HTMLElement | null {
 }
 
 /**
- * 计算树的最大高度，使「顶部标题 / 容量条 + 树 + 卡片主要内容」刚好放进可视区域；
- * scroll 为 true 时（刚选中节点或切换节点），若卡片底部仍在可视区域外，平滑滚动把它带进来，
- * 但滚动不会超过「容量条在可视区域顶部」这个位置，树不会被滚出去。
+ * 展开卡片后把它带进视野：树的大小和位置永远不变（不压缩、不缩放），只在卡片底部落在可视区域外时平滑滚动。
+ * 滚动有上限：最多滚到「容量条（全部图库）/ 标题行（单个图库）贴在可视区域顶部」，树不会被滚出去。
  */
-function fitLayout(scroll: boolean, allowGrow = false) {
+function revealCard(expanded = false) {
   const sc = scrollerEl()
   const canvas = canvasRef.value
-  const card = cardRef.value?.$el
-  const svg = canvas?.querySelector<SVGSVGElement>('.lgv-svg')
+  const wrap = cardWrapRef.value
   const keepTop = props.mode === 'all' ? capRef.value : singleHeadRef.value
-  if (!sc || !canvas || !card || !svg || !keepTop || !selectedNode.value) return
-
+  if (!sc || !canvas || !wrap || !keepTop || !selectedNode.value) return
   const scRect = sc.getBoundingClientRect()
   const toContent = (r: DOMRect) => r.top - scRect.top + sc.scrollTop
-  const canvasTop = toContent(canvas.getBoundingClientRect())
-  const keepTopC = toContent(keepTop.getBoundingClientRect())
-  const svgBox = svg.getBoundingClientRect()
-  // 画布里除了树以外的部分（内边距、图例）
-  const chrome = canvas.offsetHeight - svgBox.height
-  // 卡片的「核心」高度：不含可展开的明细（展开明细只会往下长，不让树再缩）
-  const detail = card.querySelector<HTMLElement>('.lgc-detail-body')
-  const cardH = card.getBoundingClientRect().height - (detail?.offsetHeight ?? 0) + 10
-  const head = canvasTop - keepTopC
-  const V = sc.clientHeight
-  const avail = V - EDGE_PAD - 8 - head - chrome - cardH
-  // 不限高时的自然高度（宽度决定）
-  const natural = (svgBox.width * VIEW_H) / VIEW_W
-  let target = Math.max(TREE_MIN_H, Math.floor(avail))
-  // 卡片开着时树只会缩、不会再长回去：在节点之间切换不会反复伸缩（关掉卡片或改变窗口大小才重新计算）
-  if (!allowGrow && treeMax.value !== null) target = Math.min(target, treeMax.value)
-  if (treeMax.value === null) {
-    // 从「不限高」到有上限不会产生过渡：先固定在当前高度，下一帧再缩到目标，高度才会平滑变化
-    treeMax.value = Math.ceil(natural)
-    void nextTick(() => {
-      void svg.getBoundingClientRect() // 强制排版，让浏览器记下「当前高度」作为过渡起点
-      treeMax.value = target
-    })
-  } else {
-    treeMax.value = target
-  }
-  if (!scroll) return
-
-  const treeH = Math.min(natural, target)
-  const bottom = canvasTop + chrome + treeH + cardH + (detail?.offsetHeight ?? 0)
-  const t1 = bottom - V + EDGE_PAD
-  const t2 = keepTopC - 8
+  // 用卡片占位框（至少 250px 高）的底边算，这样每张卡片的滚动目标一样
+  const wr = wrap.getBoundingClientRect()
+  const bottom = toContent(wr) + Math.max(wr.height, 250)
+  const t1 = bottom - sc.clientHeight + EDGE_PAD
+  // 用户主动展开明细 / 上限设置时，允许多滚一点把新内容带进来，但树至少还留 120px 在视野里
+  const t2 = expanded
+    ? toContent(canvas.getBoundingClientRect()) + canvas.offsetHeight - 120
+    : toContent(keepTop.getBoundingClientRect()) - 8
   const cur = sc.scrollTop
   if (t1 <= cur) return
   smoothScrollTo(sc, Math.max(cur, Math.min(t1, t2)))
 }
 
-let fitRaf = 0
-function scheduleFit(e?: Event) {
-  cancelAnimationFrame(fitRaf)
-  const grow = e?.type === 'resize'
-  fitRaf = requestAnimationFrame(() => fitLayout(false, grow))
-}
-let cardRo: ResizeObserver | null = null
-watch(
-  () => cardRef.value?.$el,
-  (el) => {
-    cardRo?.disconnect()
-    cardRo = null
-    if (el && typeof ResizeObserver !== 'undefined') {
-      cardRo = new ResizeObserver(() => scheduleFit())
-      cardRo.observe(el)
-    }
-  },
-)
 // 展开 / 收起明细：新长出来的部分平滑带进视野（同样不把树滚出去）
-watch(detailOpen, () => {
-  void nextTick(() => fitLayout(true))
+watch([detailOpen, limitOpen], () => {
+  void nextTick(() => revealCard(true))
 })
 
 const focusKey = computed<GraphNodeKey | null>(() => {
@@ -699,7 +625,7 @@ function featureAgg(targets: LibraryInfo[], key: FeatureKey): { state: EdgeState
   const onCount = targets.filter((l) => !l.disabledFeatures?.[key]).length
   if (onCount === targets.length) return { state: 'on', countText: '' }
   if (onCount === 0) return { state: 'off', countText: '' }
-  return { state: 'mixed', countText: `${onCount}/${targets.length} 已开` }
+  return { state: 'mixed', countText: `已开 ${onCount}/${targets.length}` }
 }
 
 const agg = computed(() => {
@@ -710,19 +636,10 @@ const agg = computed(() => {
   let gpsCount = 0
   let namedGroups = 0
   let placeGroups = 0
-  let thumbDone = 0
   let thumbBytes = 0
-  let miniDone = 0
-  let miniPhotos = 0
-  let hashPhotos = 0
   let miniBytes = 0
-  let hashDone = 0
   let hashBytes = 0
-  let heicEligible = 0
-  let heicDone = 0
   let heicBytes = 0
-  let pvEligible = 0
-  let pvDone = 0
   let pvBytes = 0
 
   for (const l of ts) {
@@ -735,25 +652,7 @@ const agg = computed(() => {
     namedGroups += l.namedGroups
     placeGroups += l.placeGroups
     if (s) {
-      thumbDone += s.thumbDone
-      // 「差 N / 已完成」只算会生成的图库：已停用的项、查看时生成 / 停用的预览不在此列（与补齐按钮、卡片顶部同一套规则）
-      if (!skipReasonOf('mini-thumb', l)) {
-        miniDone += s.miniDone
-        miniPhotos += l.photoCount
-      }
-      if (!skipReasonOf('thumbhash', l)) {
-        hashDone += s.thumbhashDone
-        hashPhotos += l.photoCount
-      }
       hashBytes += s.thumbhashBytes
-      if (!skipReasonOf('heic', l)) {
-        heicEligible += s.heicEligible
-        heicDone += s.heicDone
-      }
-      if (!skipReasonOf('preview', l)) {
-        pvEligible += s.previewEligible
-        pvDone += s.previewDone
-      }
       pvBytes += s.previewBytes
     }
     if (st) {
@@ -766,6 +665,20 @@ const agg = computed(() => {
     }
   }
   pvBytes = Math.max(0, pvBytes)
+
+  // 各类「已完成 X / 总数」：和卡片顶部、补齐按钮、批量表共用 libraryCachePlan 的同一份计划，只算会生成的图库
+  const plan = batchPlan(ts, props.summaries)
+  const pk = (k: CacheKind) => plan.kinds.find((x) => x.key === k)!
+  const thumbDone = pk('thumb').done
+  const thumbPhotos = pk('thumb').total
+  const miniDone = pk('mini-thumb').done
+  const miniPhotos = pk('mini-thumb').total
+  const hashDone = pk('thumbhash').done
+  const hashPhotos = pk('thumbhash').total
+  const heicDone = pk('heic').done
+  const heicEligible = pk('heic').total
+  const pvDone = pk('preview').done
+  const pvEligible = pk('preview').total
 
   const miniA = featureAgg(ts, 'mini-thumb')
   const hashA = featureAgg(ts, 'thumbhash')
@@ -814,8 +727,8 @@ const agg = computed(() => {
     thumb: {
       bytes: thumbBytes,
       ...taskProgress('thumb', rootSet),
-      dotTone: dotOf('on', thumbDone, photos),
-      desc: `${formatBytes(thumbBytes)} · ${photos === 0 ? '无照片' : thumbDone >= photos ? '已完成' : `差 ${(photos - thumbDone).toLocaleString()}`}`,
+      dotTone: dotOf('on', thumbDone, thumbPhotos),
+      desc: `${formatBytes(thumbBytes)} · ${thumbPhotos === 0 ? '无照片' : thumbDone >= thumbPhotos ? '已完成' : `差 ${(thumbPhotos - thumbDone).toLocaleString()}`}`,
     },
     mini: {
       ...miniA,
@@ -916,6 +829,8 @@ type NodeSpec = {
   dotR: number
   title: string
   sub: string
+  /** 状态不一致时的第三行（如「预先 1 · 查看时 7」「已开 7/8」），字号与第二行一样 */
+  sub2?: string
   aria: string
   off: boolean
   ring: { on: boolean; progress: number }
@@ -926,7 +841,7 @@ const nodes = computed<NodeSpec[]>(() => {
   const a = agg.value
   const c2 = { x: C2_X, w: C2_W, h: C2_H, r: C2_R, dotR: 4 }
   const c3 = { x: C3_X, w: C3_W, h: C3_H, r: C3_R, dotR: 3.8 }
-  return [
+  const list: NodeSpec[] = [
     {
       key: 'orig', accent: 'sc-orig', x: ORIG_X, y: ORIG_Y, w: ORIG_W, h: ORIG_H, cy: ORIG_CY, r: ORIG_R, dotR: 4.5,
       title: '原图', sub: `${formatSize(a.origBytes)} · ${a.photos.toLocaleString()} 张`,
@@ -961,9 +876,19 @@ const nodes = computed<NodeSpec[]>(() => {
       aria: '地名：点击管理查询', off: a.geo.state === 'off', ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
     },
   ]
+  // 状态不一致时多一行说明，放在节点自己身上（不再用悬在两个节点之间的小标签）；加一行的节点上下各多出 8px，位置（中心线）不变
+  const sub2: Partial<Record<GraphNodeKey, string>> = {
+    heic: a.heic.state === 'mixed' ? a.heic.countText : '',
+    preview: a.preview.mode === 'mixed' ? a.preview.countText : '',
+    'mini-thumb': a.mini.state === 'mixed' ? a.mini.countText : '',
+    thumbhash: a.hash.state === 'mixed' ? a.hash.countText : '',
+    geocode: a.geo.state === 'mixed' ? a.geo.countText : '',
+  }
+  return list.map((n) => {
+    const t = sub2[n.key]
+    return t ? { ...n, sub2: t, h: n.h + 16, y: n.cy - (n.h + 16) / 2 } : n
+  })
 })
-
-const pvTagW = computed(() => Math.max(76, agg.value.preview.countText.length * 7 + 16))
 
 const totalCacheBytes = computed(
   () => agg.value.thumb.bytes + agg.value.mini.bytes + agg.value.hash.bytes + agg.value.heic.bytes + agg.value.preview.bytes,
@@ -1089,14 +1014,10 @@ function onDocKey(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  window.addEventListener('resize', scheduleFit)
   document.addEventListener('pointerdown', onDocPointer)
   document.addEventListener('keydown', onDocKey, true)
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', scheduleFit)
-  cardRo?.disconnect()
-  cancelAnimationFrame(fitRaf)
   if (cardHideTimer) clearTimeout(cardHideTimer)
   stopScopeFloat?.()
   document.removeEventListener('pointerdown', onDocPointer)
@@ -1354,7 +1275,7 @@ html.dark .lgv-seg.is-orig {
 .lgv-canvas {
   border-radius: 14px;
   background: color-mix(in srgb, var(--ui-bg-accented) 48%, var(--ui-bg));
-  padding: 24px 22px 14px;
+  padding: 16px 22px 12px;
   box-sizing: border-box;
   flex-shrink: 0;
   /* 对话框变窄时树等比缩小，窄到不能再小（svg 最小宽度）才在框内横向滚动，不溢出、不压到别的东西 */
@@ -1372,8 +1293,6 @@ html.dark .lgv-canvas {
   height: auto;
   display: block;
   overflow: visible;
-  /* 展开卡片时给卡片让出高度（max-height 由脚本按可视区域计算），变化是平滑的 */
-  transition: max-height 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 /* 连线（不响应点击） */
@@ -1446,14 +1365,12 @@ html.dark .lgv-lock-bg {
 }
 
 .lgv-dot-ctl,
-.lgv-lock,
-.lgv-cnt-tag {
+.lgv-lock {
   transition: opacity 0.18s ease;
 }
 
 .lgv-dot-ctl.hl-dim,
-.lgv-lock.hl-dim,
-.lgv-cnt-tag.hl-dim {
+.lgv-lock.hl-dim {
   opacity: 0.35;
 }
 
@@ -1521,28 +1438,6 @@ html.dark .lgv-sw-ring {
   stroke: var(--sd-ok);
   stroke-width: 1.7;
   stroke-linecap: round;
-}
-
-/* 状态不一致计数标签 */
-.lgv-cnt-tag {
-  pointer-events: none;
-}
-
-.lgv-cnt-tag rect {
-  fill: var(--ui-bg);
-  stroke: var(--ui-border-accented);
-  stroke-width: 1;
-}
-
-html.dark .lgv-cnt-tag rect {
-  fill: #26262a;
-  stroke: #404048;
-}
-
-.lgv-cnt-tag text {
-  fill: var(--ui-text-muted);
-  font-family: var(--sd-font);
-  font-size: 9.5px;
 }
 
 /* 节点 */
@@ -1730,9 +1625,27 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
   transition: grid-template-rows 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
+/* 占位：卡片打开时这一格至少 250px 高（卡片更高时跟着卡片），收起时一起回落 */
+.lgv-card-wrap::before {
+  content: '';
+  grid-area: 1 / 1;
+  height: 0;
+  transition: height 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+.lgv-card-clip {
+  grid-area: 1 / 1;
+}
+
 /* 展开时直接占好位置（树不动，滚动动画才能一步到位）；只有收起时高度才平滑回落，避免滚动位置被突然截断 */
 .lgv-card-wrap.open {
   grid-template-rows: 1fr;
+  transition: none;
+}
+
+/* 不管哪张卡片都占同样高的位置：切换节点时可滚动区域的高度不变，树在屏幕上的位置也就不会跟着卡片高矮挪动 */
+.lgv-card-wrap.open::before {
+  height: 250px;
   transition: none;
 }
 
@@ -1779,12 +1692,11 @@ html[data-motion='low'] .lgv-title,
 html[data-motion='low'] .lgv-sub,
 html[data-motion='low'] .lgv-dot-ctl,
 html[data-motion='low'] .lgv-lock,
-html[data-motion='low'] .lgv-cnt-tag,
 html[data-motion='low'] .lgv-scope-btn,
 html[data-motion='low'] .lgv-scope-caret,
 html[data-motion='low'] .lgv-card-wrap,
-html[data-motion='low'] .lgv-card-clip,
-html[data-motion='low'] .lgv-svg {
+html[data-motion='low'] .lgv-card-wrap::before,
+html[data-motion='low'] .lgv-card-clip {
   transition: none !important;
 }
 </style>
