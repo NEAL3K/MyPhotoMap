@@ -45,7 +45,7 @@ function diskTotal(dir: string): { files: number; bytes: number } {
   return { files, bytes }
 }
 
-type Seed = { id: string; root: string | null; thumb?: number; heic?: number; screen?: number }
+type Seed = { id: string; root: string | null; thumb?: number; mini?: number; heic?: number; screen?: number }
 // 写入一张照片和它的各种文件；文件大小用参数指定（不传就不生成该文件）
 function seed(p: Seed) {
   const storageKey = `/photos/${p.id}.jpg`
@@ -53,10 +53,11 @@ function seed(p: Seed) {
   const previewName = escapeKey(normalizeKey(storageKey)) + '.jpg'
   const screenName = escapeKey(storageKey) + '.jpg'
   if (p.thumb) put(PATHS.THUMBS_BASE_PATH, thumbName, p.thumb)
+  if (p.mini) put(PATHS.MINI_THUMBS_BASE_PATH, thumbName, p.mini)
   if (p.heic) put(PATHS.PREVIEWS_BASE_PATH, previewName, p.heic)
   if (p.screen) put(PATHS.SCREEN_PREVIEWS_BASE_PATH, screenName, p.screen)
-  db.prepare('INSERT INTO photos (id, storageKey, thumbnailKey, previewKey, scanRoot, fileSize, dateTaken) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    p.id, storageKey, thumbName, p.screen ? screenName : null, p.root, 1000, '2025-01-01T12:00:00.000Z',
+  db.prepare('INSERT INTO photos (id, storageKey, thumbnailKey, miniThumbnailKey, previewKey, scanRoot, fileSize, dateTaken) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    p.id, storageKey, thumbName, p.mini ? thumbName : null, p.screen ? screenName : null, p.root, 1000, '2025-01-01T12:00:00.000Z',
   )
 }
 
@@ -65,15 +66,15 @@ const itemOf = (s: { libraries: { root: string | null }[] }, root: string | null
 
 beforeEach(() => {
   db.exec('DELETE FROM photos')
-  for (const d of [PATHS.THUMBS_BASE_PATH, PATHS.PREVIEWS_BASE_PATH, PATHS.SCREEN_PREVIEWS_BASE_PATH]) fs.rmSync(d, { recursive: true, force: true })
+  for (const d of [PATHS.THUMBS_BASE_PATH, PATHS.MINI_THUMBS_BASE_PATH, PATHS.PREVIEWS_BASE_PATH, PATHS.SCREEN_PREVIEWS_BASE_PATH]) fs.rmSync(d, { recursive: true, force: true })
   storage.resetLibraryStorageCache()
 })
 
 describe('按图库统计占用空间', () => {
-  it('三类文件按图库分别统计文件数和字节数，与硬盘上的实际大小一致', async () => {
-    seed({ id: 'a1', root: '/photos/A', thumb: 100, screen: 5000 })
-    seed({ id: 'a2', root: '/photos/A', thumb: 200, screen: 7000 })
-    seed({ id: 'a3', root: '/photos/A', thumb: 300 }) // 没有屏幕预览
+  it('四类文件按图库分别统计文件数和字节数，与硬盘上的实际大小一致', async () => {
+    seed({ id: 'a1', root: '/photos/A', thumb: 100, mini: 30, screen: 5000 })
+    seed({ id: 'a2', root: '/photos/A', thumb: 200, mini: 40, screen: 7000 })
+    seed({ id: 'a3', root: '/photos/A', thumb: 300 }) // 没有迷你缩略图和屏幕预览
     seed({ id: 'b1', root: '/photos/B', thumb: 50, heic: 4000 })
     seed({ id: 'n1', root: null, thumb: 25 })
 
@@ -82,18 +83,22 @@ describe('按图库统计占用空间', () => {
     const b = itemOf(s, '/photos/B')
     const n = itemOf(s, null)
     assert.deepEqual(a.thumbs, { files: 3, bytes: 600 })
+    assert.deepEqual(a.miniThumbs, { files: 2, bytes: 70 })
     assert.deepEqual(a.previews, { files: 0, bytes: 0 })
     assert.deepEqual(a.screenPreviews, { files: 2, bytes: 12000 })
     assert.deepEqual(b.thumbs, { files: 1, bytes: 50 })
+    assert.deepEqual(b.miniThumbs, { files: 0, bytes: 0 })
     assert.deepEqual(b.previews, { files: 1, bytes: 4000 })
     assert.deepEqual(b.screenPreviews, { files: 0, bytes: 0 })
     assert.deepEqual(n.thumbs, { files: 1, bytes: 25 })
 
-    // 合计等于三个目录在硬盘上的真实大小
+    // 合计等于四个目录在硬盘上的真实大小
     assert.deepEqual(s.total.thumbs, diskTotal(PATHS.THUMBS_BASE_PATH))
+    assert.deepEqual(s.total.miniThumbs, diskTotal(PATHS.MINI_THUMBS_BASE_PATH))
     assert.deepEqual(s.total.previews, diskTotal(PATHS.PREVIEWS_BASE_PATH))
     assert.deepEqual(s.total.screenPreviews, diskTotal(PATHS.SCREEN_PREVIEWS_BASE_PATH))
     assert.deepEqual(s.other.thumbs, { files: 0, bytes: 0 })
+    assert.deepEqual(s.other.miniThumbs, { files: 0, bytes: 0 })
   })
 
   it('不属于任何照片的残留文件记在 other 里，也计入合计', async () => {
@@ -153,10 +158,11 @@ describe('缓存与刷新', () => {
   })
 
   it('移除图库后数字更新：该图库的文件被删，统计里不再有它', async () => {
-    seed({ id: 'a1', root: '/photos/A', thumb: 100, screen: 5000 })
-    seed({ id: 'b1', root: '/photos/B', thumb: 50, heic: 4000 })
+    seed({ id: 'a1', root: '/photos/A', thumb: 100, mini: 35, screen: 5000 })
+    seed({ id: 'b1', root: '/photos/B', thumb: 50, mini: 20, heic: 4000 })
     await storage.refreshLibraryStorage()
     assert.equal(storage.getLibraryStorage().snapshot!.total.thumbs.bytes, 150)
+    assert.equal(storage.getLibraryStorage().snapshot!.total.miniThumbs.bytes, 55)
 
     let notified = 0
     const off = storage.onStorageChange(() => notified++)
@@ -168,10 +174,13 @@ describe('缓存与刷新', () => {
     const s = storage.getLibraryStorage().snapshot!
     assert.equal(itemOf(s, '/photos/A'), undefined)
     assert.deepEqual(s.total.thumbs, { files: 1, bytes: 50 })
+    assert.deepEqual(s.total.miniThumbs, { files: 1, bytes: 20 })
     assert.deepEqual(s.total.screenPreviews, { files: 0, bytes: 0 })
     assert.deepEqual(s.total.previews, { files: 1, bytes: 4000 })
     assert.deepEqual(s.other.thumbs, { files: 0, bytes: 0 })
+    assert.deepEqual(s.other.miniThumbs, { files: 0, bytes: 0 })
     assert.deepEqual(s.total.thumbs, diskTotal(PATHS.THUMBS_BASE_PATH))
+    assert.deepEqual(s.total.miniThumbs, diskTotal(PATHS.MINI_THUMBS_BASE_PATH))
     assert.ok(notified >= 1, '统计更新后要通知界面刷新')
   })
 

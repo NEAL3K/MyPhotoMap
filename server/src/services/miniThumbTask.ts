@@ -1,0 +1,48 @@
+import { normalizeKey } from '../utils/keys'
+import { enqueueTask, findActiveTask, type TaskInfo } from './tasks'
+import { countPendingMiniThumbs, getMiniThumbStatus, runMiniThumbBackfill } from './miniThumbBackfill'
+
+/**
+ * 把「迷你缩略图补生成」登记成后台任务（从已有的 460px 缩略图生成，不读原图）。
+ * 传 root 时只处理该图库（null 为未归属图库）；不传 root 时处理全库。
+ * 与扫描、预览、thumbhash 补算共用读盘车道，一次只跑一个，其余排队；可随时取消，已生成的保留，再开始从没做的接着做。
+ */
+export function startMiniThumbTask(root?: string | null): { started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean } {
+  const normRoot = root === undefined ? undefined : root === null ? null : normalizeKey(root)
+  const target = normRoot ?? null
+  const existing = findActiveTask('mini-thumb', target)
+  if (existing) {
+    return { started: false, pending: countPendingMiniThumbs(normRoot), task: existing, duplicate: true }
+  }
+
+  const pending = countPendingMiniThumbs(normRoot)
+  if (pending === 0) return { started: false, pending: 0 }
+
+  const { task, duplicate } = enqueueTask({
+    kind: 'mini-thumb',
+    target,
+    run: async (ctx) => {
+      ctx.report(0, countPendingMiniThumbs(normRoot))
+      const run = await runMiniThumbBackfill({
+        root: normRoot,
+        signal: ctx.signal,
+        onProgress: (r) => ctx.report(r.processed, r.total),
+      })
+      const status = getMiniThumbStatus(normRoot)
+      if (!run.stopped && run.generated === 0 && run.failed > 0) {
+        throw new Error(`迷你缩略图补生成失败：${run.lastError ?? '未知错误'}`)
+      }
+      return {
+        total: run.total,
+        processed: run.processed,
+        generated: run.generated,
+        failed: run.failed,
+        done: status.done,
+        missing: status.missing,
+        bytes: status.bytes,
+        cancelled: run.stopped,
+      }
+    },
+  })
+  return { started: !duplicate, pending, task, duplicate }
+}

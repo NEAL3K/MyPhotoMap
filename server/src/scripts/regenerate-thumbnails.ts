@@ -31,8 +31,9 @@ async function main() {
   const rows = db.prepare('SELECT id, storageKey, thumbnailKey, mimeType FROM photos').all() as Row[]
   console.log(`找到 ${rows.length} 张照片记录，并发 ${CONCURRENCY}\n`)
 
-  const update = db.prepare('UPDATE photos SET thumbnailUrl = ?, thumbnailHash = ?, thumbhash = ? WHERE id = ?')
+  const update = db.prepare('UPDATE photos SET thumbnailUrl = ?, thumbnailHash = ?, thumbhash = ?, miniThumbnailKey = ?, miniThumbnailUrl = ? WHERE id = ?')
   await fsp.mkdir(PATHS.THUMBS_BASE_PATH, { recursive: true })
+  await fsp.mkdir(PATHS.MINI_THUMBS_BASE_PATH, { recursive: true })
 
   let done = 0, skipped = 0, failed = 0, processed = 0
   let sizeBefore = 0, sizeAfter = 0
@@ -50,10 +51,11 @@ async function main() {
     if (!fs.existsSync(source)) { skipped++; return }
     try {
       const before = await fileSize(thumbAbs)
-      const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash } = await generateThumbnail(source)
+      const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash, miniThumbnailBuffer, miniThumbnailVersion } = await generateThumbnail(source)
       await fsp.writeFile(thumbAbs, thumbnailBuffer)
+      await fsp.writeFile(path.join(PATHS.MINI_THUMBS_BASE_PATH, thumbName), miniThumbnailBuffer)
       // better-sqlite3 同步写入，不会有并发锁冲突
-      update.run(`/thumb/${thumbName}?v=${thumbnailVersion}`, thumbnailHash, thumbhash, row.id)
+      update.run(`/thumb/${thumbName}?v=${thumbnailVersion}`, thumbnailHash, thumbhash, thumbName, `/mini-thumb/${thumbName}?v=${miniThumbnailVersion}`, row.id)
       sizeBefore += before
       sizeAfter += thumbnailBuffer.length
       done++

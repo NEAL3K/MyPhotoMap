@@ -96,6 +96,8 @@ interface ProcessFileResult {
   photoData?: any
   thumbnailBuffer?: Buffer
   thumbPath?: string
+  miniThumbnailBuffer?: Buffer
+  miniThumbPath?: string
   // 屏幕尺寸预览（只有需要预览的大图才有）
   previewBuffer?: Buffer
   previewKey?: string
@@ -183,7 +185,8 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
     }
     const aspectRatio = width && height ? width / height : undefined
-    const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash } = await generateThumbnail(thumbSource)
+    const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash, miniThumbnailBuffer, miniThumbnailVersion } = await generateThumbnail(thumbSource)
+    const miniThumbAbs = path.join(PATHS.MINI_THUMBS_BASE_PATH, thumbName)
     timers.thumbEnd = performance.now();
 
     // 屏幕尺寸预览：像素很多的照片和缩略图一起生成。失败不影响入库，之后补生成或查看时现场生成会再试
@@ -225,6 +228,8 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
       thumbhash,
+      miniThumbnailKey: thumbName,
+      miniThumbnailUrl: `/mini-thumb/${thumbName}?v=${miniThumbnailVersion}`,
       previewKey: previewKey ?? null,
       previewUrl,
       previewSize: previewBuffer?.length ?? null,
@@ -250,6 +255,8 @@ async function processPhotoFile(file: string, base: string): Promise<ProcessFile
       photoData,
       thumbnailBuffer,
       thumbPath: thumbAbs,
+      miniThumbnailBuffer,
+      miniThumbPath: miniThumbAbs,
       previewBuffer,
       previewKey,
       oldPreviewKey: existing?.previewKey ?? null,
@@ -374,6 +381,11 @@ export async function scanOnce(
           await fsp.mkdir(path.dirname(result.thumbPath), { recursive: true })
           await fsp.writeFile(result.thumbPath, result.thumbnailBuffer)
         }
+        // 写迷你缩略图文件
+        if (result.miniThumbPath && result.miniThumbnailBuffer) {
+          await fsp.mkdir(path.dirname(result.miniThumbPath), { recursive: true })
+          await fsp.writeFile(result.miniThumbPath, result.miniThumbnailBuffer)
+        }
         // 写预览文件；新记录里没有预览（不再需要，或这次没生成成功）时，清掉原来留下的旧文件
         if (result.previewKey && result.previewBuffer) {
           await writeScreenPreview(result.previewKey, result.previewBuffer)
@@ -395,6 +407,7 @@ export async function scanOnce(
               dateTaken=@dateTaken, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
               fileSize=@fileSize, lastModified=@lastModified,
               originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash, thumbhash=@thumbhash,
+              miniThumbnailKey=@miniThumbnailKey, miniThumbnailUrl=@miniThumbnailUrl,
               tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
               isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
               mimeType=@mimeType, scanRoot=@scanRoot,
@@ -468,7 +481,7 @@ export async function scanOnce(
     // 优化：使用 LIKE 查询，只获取当前文件夹下的记录
     // 注意：需要转义 LIKE 通配符 (%, _)
     const likePattern = baseNorm.replace(/%/g, '\\%').replace(/_/g, '\\_') + '%'
-    const rows = cancelled ? [] : db.prepare('SELECT id, storageKey, thumbnailKey, previewKey FROM photos WHERE storageKey LIKE ?').all(likePattern) as any[]
+    const rows = cancelled ? [] : db.prepare('SELECT id, storageKey, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE storageKey LIKE ?').all(likePattern) as any[]
 
     console.log(`[Scan] Cleanup: Found ${rows.length} records to check`)
 
@@ -494,6 +507,15 @@ export async function scanOnce(
           }
         } catch {
           // ignore thumb cleanup failures
+        }
+        try {
+          const miniKey = r.miniThumbnailKey || r.thumbnailKey
+          if (miniKey) {
+            const mini = safeJoin(PATHS.MINI_THUMBS_BASE_PATH, miniKey)
+            if (fs.existsSync(mini)) fs.unlinkSync(mini)
+          }
+        } catch {
+          // ignore mini thumb cleanup failures
         }
         removeScreenPreview(r.previewKey) // 屏幕尺寸预览
         try {

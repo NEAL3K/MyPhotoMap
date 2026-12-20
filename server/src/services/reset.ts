@@ -83,6 +83,21 @@ export async function resetDatabase(): Promise<ResetResult> {
       }
     }
 
+    // 3b. 清空迷你缩略图目录
+    try {
+      const dir = PATHS.MINI_THUMBS_BASE_PATH
+      for (const item of await fsp.readdir(dir, { withFileTypes: true })) {
+        try {
+          await fsp.rm(path.join(dir, item.name), { recursive: true, force: true })
+          if (!item.isDirectory()) result.thumbnailsDeleted++
+        } catch (err) {
+          console.error(`❌ 无法删除迷你缩略图 ${item.name}:`, err)
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('⚠️  无法清空迷你缩略图目录:', error)
+    }
+
     // 4. 清空 HEIC 预览图目录
     console.log('🖼️  正在清空预览图目录...')
     const previewsDir = PATHS.PREVIEWS_BASE_PATH

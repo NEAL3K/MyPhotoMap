@@ -35,8 +35,8 @@
           },
           avgPlaceholderStyle(c.p),
         ]">
-        <img v-if="c.p.thumbnailUrl" :src="c.p.thumbnailUrl" alt="" loading="lazy" decoding="async"
-          draggable="false" @load="onImgLoad" @vue:mounted="onImgMounted" />
+        <img v-if="camReady && c.p.thumbnailUrl" :src="initialThumbSrc(c.p)" alt="" loading="lazy" decoding="async"
+          draggable="false" @load="onImgLoad" @error="onImgError($event, c.p)" @vue:mounted="onImgMounted" />
       </div>
     </div>
 
@@ -68,6 +68,74 @@ import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref } from 'vue'
 import type { Photo } from '../../stores/photos'
 import type { AlbumCluster } from './types'
 import { decodeThumbHash, getCachedThumbHash, parseAvgColor } from '../../utils/thumbhash'
+
+// ---- 迷你缩略图档选档（按世界层 transform 后的屏幕像素边长，不用 srcset/sizes） ----
+// 升档阈值 160px，回差下限 140px，避免在档位边界来回切；只做「先小后大」，大图 decode() 完成后再替换
+const MINI_UP_PX = 160
+const MINI_DOWN_PX = 140
+const camReady = ref(false)
+let thumbBand: 'mini' | 'full' = 'mini'
+const upgradedIds = new Set<string>()
+const upgradingIds = new Set<string>()
+const effPx = (k = cam.k) => CELL * k * (window.devicePixelRatio || 1)
+function syncThumbBand(k = cam.k) {
+  const px = effPx(k)
+  if (thumbBand === 'mini' && px > MINI_UP_PX) thumbBand = 'full'
+  else if (thumbBand === 'full' && px < MINI_DOWN_PX) thumbBand = 'mini'
+}
+function initialThumbSrc(p: Photo): string | undefined {
+  if (!p.thumbnailUrl) return undefined
+  if (thumbBand === 'mini' && !upgradedIds.has(p.id) && p.miniThumbnailUrl) return p.miniThumbnailUrl
+  return p.thumbnailUrl
+}
+function onImgError(e: Event, p: Photo) {
+  const el = e.target as HTMLImageElement | null
+  if (!el || !p.thumbnailUrl) return
+  if (el.getAttribute('src') !== p.thumbnailUrl) {
+    upgradedIds.add(p.id)
+    el.src = p.thumbnailUrl
+  }
+}
+function maybeUpgradeThumbs() {
+  if (holding || animating || interacting || morph.value) return
+  syncThumbBand()
+  if (thumbBand !== 'full') return
+  const root = worldEl.value
+  if (!root || !cw || !ch) return
+  const pad = CELL * 1.5
+  const minX = -cam.x / cam.k - pad
+  const maxX = (cw - cam.x) / cam.k + pad
+  const minY = -cam.y / cam.k - pad
+  const maxY = (ch - cam.y) / cam.k + pad
+  for (const c of cells.value) {
+    if (c.gone || upgradedIds.has(c.id) || upgradingIds.has(c.id)) continue
+    if (!c.p.thumbnailUrl || !c.p.miniThumbnailUrl) {
+      upgradedIds.add(c.id)
+      continue
+    }
+    if (c.x + CELL < minX || c.x > maxX || c.y + CELL < minY || c.y > maxY) continue
+    upgradingIds.add(c.id)
+    const fullUrl = c.p.thumbnailUrl
+    const pid = c.id
+    const probe = new Image()
+    probe.decoding = 'async'
+    probe.src = fullUrl
+    probe.decode()
+      .then(() => {
+        upgradingIds.delete(pid)
+        upgradedIds.add(pid)
+        const img = worldEl.value?.querySelector(`.cell[data-pid="${CSS.escape(pid)}"] img`) as HTMLImageElement | null
+        if (!img) return
+        if (img.getAttribute('src') !== fullUrl) {
+          img.src = fullUrl
+          img.classList.add('is-loaded')
+        }
+      })
+      .catch(() => {
+        upgradingIds.delete(pid)
+      })
+  }
+}
 
 // 首帧只设平均色（或已有缓存的 thumbhash），避免 500 张同步解码卡住进页首帧；
 // 未命中缓存的 thumbhash 按帧时间片异步解码写入格子背景。
@@ -501,6 +569,7 @@ function touchWill() {
     willTimer = window.setTimeout(() => {
       interacting = false
       syncLabelWidths()
+      maybeUpgradeThumbs()
     }, 200)
   }
 }
@@ -774,6 +843,8 @@ onMounted(() => {
   ch = root.clientHeight
   buildLayout()
   fit(false)
+  thumbBand = effPx(cam.k) > MINI_UP_PX ? 'full' : 'mini'
+  camReady.value = true
   ro = new ResizeObserver(measure)
   ro.observe(root)
 })
@@ -786,6 +857,8 @@ onUnmounted(() => {
   if (thRaf) cancelAnimationFrame(thRaf)
   thQueue = []
   thEls = null
+  upgradingIds.clear()
+  upgradedIds.clear()
   clearTimeout(willTimer)
   clearTimeout(pulseTimer)
   clearTimeout(settleTimer)
@@ -805,6 +878,7 @@ function settle() {
   settleTimer = 0
   morph.value = false
   cells.value = cells.value.filter((c) => !c.gone).map((c) => (c.fresh ? { ...c, fresh: false } : c))
+  maybeUpgradeThumbs()
   const L = layout.value
   const clear = (c: Cluster) => (c.fresh ? { ...c, fresh: false } : c)
   layout.value = { ...L, clusters: L.clusters.map(clear), shown: L.shown.map(clear) }

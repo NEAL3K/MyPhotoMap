@@ -79,7 +79,7 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
   const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
   const args = root === null ? [] : [root]
 
-  const rows = db.prepare(`SELECT storageKey, thumbnailKey, previewKey FROM photos WHERE ${where}`).all(...args) as any[]
+  const rows = db.prepare(`SELECT storageKey, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE ${where}`).all(...args) as any[]
   if (rows.length === 0) return null
 
   const removedPhotos = db.transaction(() => db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes)()
@@ -89,6 +89,12 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
   for (const r of rows) {
     try {
       if (r.thumbnailKey && tryUnlink(safeJoin(PATHS.THUMBS_BASE_PATH, r.thumbnailKey))) thumbnailsDeleted++
+    } catch {
+      // 路径异常则跳过
+    }
+    try {
+      const miniKey = r.miniThumbnailKey || r.thumbnailKey
+      if (miniKey && tryUnlink(safeJoin(PATHS.MINI_THUMBS_BASE_PATH, miniKey))) thumbnailsDeleted++
     } catch {
       // 路径异常则跳过
     }
