@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
 import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewFilter, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
+import { computeAlbumFacets } from '../services/albumFacets'
 import { splitPhotos } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
@@ -22,9 +23,9 @@ function queryInt(v: unknown, name: string): number | undefined {
   return n
 }
 
-// 任何成功的修改（预览、成员查询等只读的 POST 除外）之后通知界面刷新；界面和命令行的改动走同一条路
+// 任何成功的修改（预览、分面、成员查询等只读的 POST 除外）之后通知界面刷新；界面和命令行的改动走同一条路
 albumsRouter.use((req, res, next) => {
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.path.endsWith('/preview') && req.path !== '/membership') {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.path.endsWith('/preview') && req.path !== '/membership' && req.path !== '/facets') {
     res.on('finish', () => {
       if (res.statusCode >= 400) return
       // 拆分同时改了原相册和目标相册，不指定是哪一本，各处都刷新
@@ -41,6 +42,9 @@ albumsRouter.get('/', route((_req, res) => res.json(listAlbums())))
 
 // 新建相册前预览：这组筛选条件会收进多少张、哪些照片（只读）。必须注册在 /:id 之前
 albumsRouter.post('/preview', route((req, res) => res.json(previewFilter(req.body))))
+
+// 分面计数：{ filter? }，返回每个维度排除自身条件后的候选项与张数（只读）。必须注册在 /:id 之前
+albumsRouter.post('/facets', route((req, res) => res.json(computeAlbumFacets((req.body ?? {}).filter))))
 
 // 一批照片各自在哪些相册里 { ids }（只读，POST 只是为了装下大量 id）。必须注册在 /:id 之前
 albumsRouter.post('/membership', route((req, res) => res.json(membershipOf(req.body))))

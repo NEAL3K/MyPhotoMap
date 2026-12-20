@@ -1,22 +1,58 @@
 import { ApiError } from '../utils/apiError'
+import {
+  FOCAL_BAND_KEYS,
+  LIGHT_SLOT_KEYS,
+  ORIENTATION_KEYS,
+  type FocalBandKey,
+  type LightSlotKey,
+  type OrientationKey,
+} from './filterDefs'
 
 /**
  * 照片筛选条件：照片查询、统计、相册规则共用的唯一定义。
- * 不同字段之间是“并且”，同一字段里的多个值是“或者”；没有任何条件（空对象 / 未提供）= 不限制。
+ * 不同维度之间是“并且”，同一维度内的多个值是“或者”。
+ * 地点维度（countries / cities / placeNames / placeGroupIds）内部各层级之间也是“或者”；
+ * 没有任何条件（空对象 / 未提供）= 不限制。
  */
+export type DateRange = { from: string; to: string }
+
 export type PhotoFilter = {
   dateFrom?: string // YYYY-MM-DD，含当天；按“一天”规则（拍摄地当地日期，见 days.ts）
   dateTo?: string // YYYY-MM-DD，含当天
+  dateRanges?: DateRange[] // 多段日期区间（每段含起止当天；单天写 from === to）
+  countries?: string[] // 国家，完全匹配
   placeGroupIds?: number[] // 地点组 id
   placeNames?: string[] // 最终地名（locationName）完全匹配
   cities?: string[] // 城市
   edited?: boolean // true = 只要成片，false = 只要未识别为成片的
   cameras?: string[] // EXIF 相机型号（Model）完全匹配
   lenses?: string[] // EXIF 镜头型号（LensModel）完全匹配
+  focalBands?: FocalBandKey[] // 焦段区间（与 focalMin/focalMax 二选一）
+  focalMin?: number // 最小焦距（mm，四舍五入整数比较，含）
+  focalMax?: number // 最大焦距（mm，四舍五入整数比较，含）
+  timeSlots?: LightSlotKey[] // 光线时段（拍摄地当地时间）
+  orientations?: OrientationKey[] // 构图（按已转正的宽高比）
 }
 
-const KEYS = ['dateFrom', 'dateTo', 'placeGroupIds', 'placeNames', 'cities', 'edited', 'cameras', 'lenses'] as const
+const KEYS = [
+  'dateFrom',
+  'dateTo',
+  'dateRanges',
+  'countries',
+  'placeGroupIds',
+  'placeNames',
+  'cities',
+  'edited',
+  'cameras',
+  'lenses',
+  'focalBands',
+  'focalMin',
+  'focalMax',
+  'timeSlots',
+  'orientations',
+] as const
 const MAX_VALUES = 500 // 单个字段最多多少个取值，防止误传超大数组
+const MAX_DATE_RANGES = 400
 const MAX_TEXT = 200
 
 const bad = (msg: string): never => {
@@ -53,6 +89,61 @@ function textList(field: string, v: unknown): string[] | undefined {
   return out
 }
 
+function enumList<T extends string>(field: string, v: unknown, allowed: readonly T[]): T[] | undefined {
+  const list = asList(field, v)
+  if (!list) return undefined
+  const out: T[] = []
+  for (const x of list) {
+    if (typeof x !== 'string' || !allowed.includes(x as T)) return bad(`${field} 的取值必须是 ${allowed.join(' / ')} 之一：${String(x)}`)
+    if (!out.includes(x as T)) out.push(x as T)
+  }
+  return out
+}
+
+function checkFocalNumber(field: string, v: unknown): number | undefined {
+  if (v == null || v === '') return undefined
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 10000) return bad(`${field} 必须是 0 到 10000 之间的数字`)
+  return Math.round(v)
+}
+
+function checkDateRanges(v: unknown): DateRange[] | undefined {
+  if (v == null) return undefined
+  if (!Array.isArray(v)) return bad('dateRanges 必须是 { from, to } 对象数组')
+  if (!v.length) return undefined
+  if (v.length > MAX_DATE_RANGES) bad(`dateRanges 最多 ${MAX_DATE_RANGES} 段`)
+  const out: DateRange[] = []
+  for (const item of v) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return bad('dateRanges 的每一项都必须是 { from, to } 对象')
+    const r = item as Record<string, unknown>
+    const from = checkDate('dateRanges[].from', r.from)
+    const to = checkDate('dateRanges[].to', r.to)
+    if (from > to) bad(`dateRanges 的起始（${from}）不能晚于结束（${to}）`)
+    out.push({ from, to })
+  }
+  // 排序并合并重叠或相邻的区间，保持入库规范、简洁
+  out.sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+  const merged: DateRange[] = []
+  for (const cur of out) {
+    const prev = merged[merged.length - 1]
+    if (!prev) {
+      merged.push({ ...cur })
+      continue
+    }
+    if (cur.from <= nextDay(prev.to)) {
+      if (cur.to > prev.to) prev.to = cur.to
+    } else {
+      merged.push({ ...cur })
+    }
+  }
+  return merged
+}
+
+function nextDay(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d + 1))
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`
+}
+
 /** 校验并规范化筛选条件；未知字段、非法取值抛出 400 的 ApiError。输出只含有取值的字段，顺序固定 */
 export function validateFilter(input: unknown): PhotoFilter {
   if (input == null) return {}
@@ -68,6 +159,12 @@ export function validateFilter(input: unknown): PhotoFilter {
   if (dateFrom && dateTo && dateFrom > dateTo) bad(`dateFrom（${dateFrom}）不能晚于 dateTo（${dateTo}）`)
   if (dateFrom) f.dateFrom = dateFrom
   if (dateTo) f.dateTo = dateTo
+
+  const dateRanges = checkDateRanges(raw.dateRanges)
+  if (dateRanges) f.dateRanges = dateRanges
+
+  const countries = textList('countries', raw.countries)
+  if (countries) f.countries = countries
 
   const ids = asList('placeGroupIds', raw.placeGroupIds)
   if (ids) {
@@ -92,6 +189,25 @@ export function validateFilter(input: unknown): PhotoFilter {
   if (cameras) f.cameras = cameras
   const lenses = textList('lenses', raw.lenses)
   if (lenses) f.lenses = lenses
+
+  const focalBands = enumList('focalBands', raw.focalBands, FOCAL_BAND_KEYS)
+  let focalMin = checkFocalNumber('focalMin', raw.focalMin)
+  let focalMax = checkFocalNumber('focalMax', raw.focalMax)
+  if (focalMin != null && focalMax != null && focalMin > focalMax) {
+    ;[focalMin, focalMax] = [focalMax, focalMin]
+  }
+  if (focalBands && (focalMin != null || focalMax != null)) {
+    bad('focalBands 与 focalMin/focalMax 不能同时使用，请二选一')
+  }
+  if (focalBands) f.focalBands = focalBands
+  if (focalMin != null) f.focalMin = focalMin
+  if (focalMax != null) f.focalMax = focalMax
+
+  const timeSlots = enumList('timeSlots', raw.timeSlots, LIGHT_SLOT_KEYS)
+  if (timeSlots) f.timeSlots = timeSlots
+
+  const orientations = enumList('orientations', raw.orientations, ORIENTATION_KEYS)
+  if (orientations) f.orientations = orientations
   return f
 }
 
@@ -105,6 +221,10 @@ export const CAMERA_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN js
 export const LENS_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.LensModel') END)`
 /** 照片所属的“一天”（SQL 函数 local_day 在 db.ts 注册，实现是 days.ts 的同一个函数） */
 export const DAY_SQL = (a = 'p') => `local_day(${a}.dateTaken, ${a}.exif)`
+export const FOCAL_MM_SQL = (a = 'p') => `focal_mm(${a}.exif)`
+export const FOCAL_BAND_SQL = (a = 'p') => `focal_band(${a}.exif)`
+export const LIGHT_SLOT_SQL = (a = 'p') => `light_slot(${a}.dateTaken, ${a}.exif)`
+export const ORIENTATION_SQL = (a = 'p') => `photo_orientation(${a}.width, ${a}.height, ${a}.aspectRatio)`
 
 /**
  * 把筛选条件转成参数化的 WHERE 片段（作用于 photos 表，别名默认 p）。传入应是 validateFilter 的结果。
@@ -114,8 +234,8 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
   const f = filter ?? {}
   const conds: string[] = []
   const params: unknown[] = []
-  const inList = (expr: string, values: unknown[]) => {
-    conds.push(`${expr} IN (${values.map(() => '?').join(',')})`)
+  const inList = (expr: string, values: unknown[], target = conds) => {
+    target.push(`${expr} IN (${values.map(() => '?').join(',')})`)
     params.push(...values)
   }
 
@@ -130,13 +250,51 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
     conds.push(`${day} <= ?`)
     params.push(f.dateTo)
   }
-  if (f.placeGroupIds?.length) inList(`${alias}.placeGroupId`, f.placeGroupIds)
-  if (f.placeNames?.length) inList(`${alias}.locationName`, f.placeNames)
-  if (f.cities?.length) inList(`${alias}.city`, f.cities)
+  if (f.dateRanges?.length) {
+    const parts: string[] = []
+    for (const r of f.dateRanges) {
+      if (r.from === r.to) {
+        parts.push(`${day} = ?`)
+        params.push(r.from)
+      } else {
+        parts.push(`${day} BETWEEN ? AND ?`)
+        params.push(r.from, r.to)
+      }
+    }
+    conds.push(parts.length === 1 ? parts[0] : `(${parts.join(' OR ')})`)
+  }
+
+  // 地点维度：国家 / 城市 / 地名 / 地点组之间是“或者”
+  const placeParts: string[] = []
+  if (f.countries?.length) inList(`${alias}.country`, f.countries, placeParts)
+  if (f.cities?.length) inList(`${alias}.city`, f.cities, placeParts)
+  if (f.placeNames?.length) inList(`${alias}.locationName`, f.placeNames, placeParts)
+  if (f.placeGroupIds?.length) inList(`${alias}.placeGroupId`, f.placeGroupIds, placeParts)
+  if (placeParts.length === 1) conds.push(placeParts[0])
+  else if (placeParts.length > 1) conds.push(`(${placeParts.join(' OR ')})`)
+
   if (f.edited === true) conds.push(`${alias}.isEdited = 1`)
   else if (f.edited === false) conds.push(`COALESCE(${alias}.isEdited, 0) = 0`)
   if (f.cameras?.length) inList(CAMERA_SQL(alias), f.cameras)
   if (f.lenses?.length) inList(LENS_SQL(alias), f.lenses)
+
+  if (f.focalBands?.length) inList(FOCAL_BAND_SQL(alias), f.focalBands)
+  else if (f.focalMin != null || f.focalMax != null) {
+    const fm = FOCAL_MM_SQL(alias)
+    if (f.focalMin != null && f.focalMax != null) {
+      conds.push(`${fm} BETWEEN ? AND ?`)
+      params.push(f.focalMin, f.focalMax)
+    } else if (f.focalMin != null) {
+      conds.push(`${fm} >= ?`)
+      params.push(f.focalMin)
+    } else {
+      conds.push(`${fm} <= ?`)
+      params.push(f.focalMax)
+    }
+  }
+
+  if (f.timeSlots?.length) inList(LIGHT_SLOT_SQL(alias), f.timeSlots)
+  if (f.orientations?.length) inList(ORIENTATION_SQL(alias), f.orientations)
 
   return { where: conds.length ? conds.join(' AND ') : '1=1', params }
 }

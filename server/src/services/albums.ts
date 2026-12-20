@@ -2,6 +2,7 @@ import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { BRIEF_COLUMNS, FROM_PHOTOS, orderLimitSql, type BriefPhoto, type PageOptions } from './photoQuery'
 import { DAY_SQL, filterToSql, isEmptyFilter, validateFilter, type PhotoFilter } from './photoFilter'
+import { diagnoseZeroFilter, type ZeroHint } from './albumFacets'
 
 /**
  * 相册成员规则（唯一定义处）：
@@ -439,24 +440,57 @@ export function listLoosePhotos(opts: PageOptions = {}): { total: number; photos
 
 // ---------- 预览（只读，不改任何数据） ----------
 
-/** 新建相册会收进哪些照片：给定筛选条件，返回数量、成片数、日期范围和前若干张 */
-export function previewFilter(input: unknown): { total: number; editedCount: number; dateFrom: string | null; dateTo: string | null; sample: BriefPhoto[] } {
+/** 新建相册会收进哪些照片：给定筛选条件，返回数量、成片数、日期范围、按时间均匀取样的若干张和零匹配诊断 */
+export function previewFilter(input: unknown): {
+  total: number
+  editedCount: number
+  dateFrom: string | null
+  dateTo: string | null
+  sample: BriefPhoto[]
+  zeroHint: ZeroHint | null
+} {
   const body = asBody(input)
   assertKeys(body, ['filter', 'limit'])
   const filter = validateFilter(body.filter)
-  if (isEmptyFilter(filter)) return { total: 0, editedCount: 0, dateFrom: null, dateTo: null, sample: [] } // 没有条件的相册只含手动加入的照片
-  const limit = body.limit == null ? 20 : body.limit
+  if (isEmptyFilter(filter)) return { total: 0, editedCount: 0, dateFrom: null, dateTo: null, sample: [], zeroHint: null } // 没有条件的相册只含手动加入的照片
+  const limit = body.limit == null ? 12 : body.limit
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0 || limit > 1000) throw new ApiError(400, 'limit 必须是 0 到 1000 之间的整数')
   const { where, params } = filterToSql(filter)
   const db = getDB()
   const stat = db
     .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(p.isEdited = 1), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
     .get(...params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
-  const tail = orderLimitSql({ limit })
-  const sample = limit
-    ? (db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[])
-    : []
-  return { total: stat.n, editedCount: stat.edited, dateFrom: stat.dFrom, dateTo: stat.dTo, sample }
+
+  let sample: BriefPhoto[] = []
+  if (limit > 0 && stat.n > 0) {
+    if (stat.n <= limit) {
+      const tail = orderLimitSql({ limit })
+      sample = db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[]
+    } else {
+      // 按时间均匀取样：取出有序 id 列表后均匀抽 limit 个，避免在 SQL 里反复 OFFSET
+      const orderedIds = db
+        .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC`)
+        .all(...params) as { id: string }[]
+      const picked: string[] = []
+      const seen = new Set<number>()
+      for (let i = 0; i < limit; i++) {
+        const idx = limit === 1 ? 0 : Math.min(orderedIds.length - 1, Math.floor((i * (orderedIds.length - 1)) / (limit - 1)))
+        if (seen.has(idx)) continue
+        seen.add(idx)
+        picked.push(orderedIds[idx].id)
+      }
+      if (picked.length) {
+        const rows = db
+          .prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE p.id IN (${picked.map(() => '?').join(',')})`)
+          .all(...picked) as BriefPhoto[]
+        const byId = new Map(rows.map((r) => [r.id, r]))
+        sample = picked.map((id) => byId.get(id)).filter((r): r is BriefPhoto => !!r)
+      }
+    }
+  }
+
+  const zeroHint = stat.n === 0 ? diagnoseZeroFilter(filter) : null
+  return { total: stat.n, editedCount: stat.edited, dateFrom: stat.dFrom, dateTo: stat.dTo, sample, zeroHint }
 }
 
 /**
