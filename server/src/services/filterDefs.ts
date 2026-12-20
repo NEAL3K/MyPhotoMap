@@ -26,11 +26,11 @@ export const FOCAL_BANDS: FocalBandDef[] = [
 
 export const FOCAL_BAND_KEYS: FocalBandKey[] = FOCAL_BANDS.map((b) => b.key)
 
-/** 解析焦距（mm）：EXIF 里可能是数字，也可能是 "31.0 mm" 这样的字符串；取不到或不是正数返回 null */
+/** 解析焦距（mm）：EXIF 里可能是数字，也可能是 "31.0 mm" 这样的字符串；小于 0.5mm（四舍五入为 0，如异常值 "0.1 mm" / "0.0 mm"）视作无效返回 null */
 export function parseFocalMmFromValue(v: unknown): number | null {
   if (v == null) return null
   const n = typeof v === 'number' ? v : parseFloat(String(v).replace(',', '.'))
-  return Number.isFinite(n) && n > 0 ? n : null
+  return Number.isFinite(n) && n >= 0.5 ? n : null
 }
 
 function parseExifObject(exif: string | Record<string, unknown> | null | undefined): Record<string, unknown> | null {
@@ -150,7 +150,7 @@ export function lensDisplayName(lensMake: string | null | undefined, lensModel: 
 export type FocalBin = { label: string; min: number; max: number | null }
 
 export const FOCAL_HIST_BINS: FocalBin[] = [
-  { label: '<16', min: 0, max: 15 },
+  { label: '<16', min: 1, max: 15 },
   { label: '16–19', min: 16, max: 19 },
   { label: '20–23', min: 20, max: 23 },
   { label: '24–27', min: 24, max: 27 },

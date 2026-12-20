@@ -64,7 +64,7 @@ const maxHour = computed(() => Math.max(1, ...props.hourHistogram))
 
 function barHeight(count: number): string {
   if (count <= 0) return '2px'
-  return `${Math.max(4, Math.round((count / maxHour.value) * 56))}px`
+  return `${Math.max(4, Math.round((count / maxHour.value) * 62))}px`
 }
 
 function slotOfHour(h: number): LightSlotKey {
@@ -128,7 +128,7 @@ function clearSlots() {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   gap: 3px;
-  height: 76px;
+  height: 84px;
   align-items: end;
   padding: 4px 2px 0;
 }

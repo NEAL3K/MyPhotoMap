@@ -248,17 +248,95 @@ export function formatOrientationChip(f: PhotoFilter): string {
   return f.orientations.map((k) => ORIENTATION_LABELS[k] ?? k).join('、')
 }
 
-/** 句子里每个条件块前面的自然连接词 */
-export function chipPrefix(dim: SentenceDim, isFirst: boolean): string {
-  if (dim === 'date') return isFirst ? '' : ''
-  if (dim === 'place') return '在'
-  if (dim === 'gear') return '用'
-  return ''
+export type SentenceItem = {
+  dim: SentenceDim
+  prefix: string
+  suffix: string
 }
 
-export function chipSuffix(dim: SentenceDim): string {
-  if (dim === 'gear') return '拍的'
-  return ''
+/**
+ * 把当前激活的条件拼成自然通顺的中文句子：
+ * - 场景组（date → place → gear）：date 无前缀，place 前缀「在」，gear 前缀「用」，彼此用「、」连接
+ * - 属性组（focal → slot → orientation）：彼此用「、」连接，顿号跟在前一项末尾防止折行到行首
+ * - 若没有 date 且以 place / gear 开头，省略「收进」，避免「收进 在」「收进 用」的生硬衔接
+ * - 场景组后接属性组或成片时补「拍的」（仅 date 时用「的」）；只有场景组时补「拍的照片」（仅 date 时用「的照片」）
+ * - 例：
+ *   - 仅日期：收进 [7 月 4–10 日] 的照片
+ *   - 仅地点：在 [中国] 拍的照片
+ *   - 仅器材：用 [SONY ILCE-7RM6] 拍的照片
+ *   - 仅焦段：收进 [广角] 照片
+ *   - 仅时段：收进 [午后] 拍的照片
+ *   - 仅构图：收进 [竖构图] 照片
+ *   - 仅成片：只收 [成片]
+ *   - 地点 + 器材 + 焦段 + 时段：在 [中国]、用 [SONY ILCE-7RM6] 拍的 [广角]、[午后] 照片
+ *   - 地点 + 器材 + 焦段 + 时段 + 成片：在 [中国]、用 [SONY ILCE-7RM6] 拍的 [广角]、[午后] [成片]
+ *   - 全部：收进 [7 月 4–10 日]、在 [东京]、用 [A7C II] 拍的 [广角]、[午后]、[竖构图] [成片]
+ */
+export function buildSentence(f: PhotoFilter): { lead: string; items: SentenceItem[]; tail: string } {
+  const active = DIM_ORDER.filter((d) => hasDim(f, d))
+  if (!active.length) return { lead: '收进', items: [], tail: '' }
+
+  const hasDate = active.includes('date')
+  const hasPlace = active.includes('place')
+  const hasGear = active.includes('gear')
+  const hasFocal = active.includes('focal')
+  const hasSlot = active.includes('slot')
+  const hasOrient = active.includes('orientation')
+  const hasEdited = active.includes('edited')
+
+  const scene: SentenceDim[] = []
+  if (hasDate) scene.push('date')
+  if (hasPlace) scene.push('place')
+  if (hasGear) scene.push('gear')
+
+  const attrs: SentenceDim[] = []
+  if (hasFocal) attrs.push('focal')
+  if (hasSlot) attrs.push('slot')
+  if (hasOrient) attrs.push('orientation')
+
+  const onlyEdited = hasEdited && !scene.length && !attrs.length
+  const hasAction = hasPlace || hasGear
+  const startsWithPrep = !hasDate && hasAction
+  const items: SentenceItem[] = []
+
+  scene.forEach((dim, i) => {
+    const isLastScene = i === scene.length - 1
+    let prefix = ''
+    if (dim === 'place') prefix = '在'
+    else if (dim === 'gear') prefix = '用'
+
+    let suffix = isLastScene ? '' : '、'
+    if (isLastScene) {
+      if (attrs.length || hasEdited) suffix = hasAction ? '拍的' : '的'
+    }
+    items.push({ dim, prefix, suffix })
+  })
+
+  attrs.forEach((dim, i) => {
+    const isLastAttr = i === attrs.length - 1
+    items.push({ dim, prefix: '', suffix: isLastAttr ? '' : '、' })
+  })
+
+  if (hasEdited) {
+    items.push({ dim: 'edited', prefix: '', suffix: '' })
+  }
+
+  let lead = '收进'
+  if (onlyEdited) lead = '只收'
+  else if (startsWithPrep) lead = ''
+
+  let tail = ''
+  if (!hasEdited) {
+    if (attrs.length) tail = !scene.length && attrs.length === 1 && hasSlot ? '拍的照片' : '照片'
+    else if (hasAction) tail = '拍的照片'
+    else if (hasDate) tail = '的照片'
+  }
+
+  return {
+    lead,
+    items,
+    tail,
+  }
 }
 
 /** 校验日期是否有非法区间（dateFrom > dateTo） */

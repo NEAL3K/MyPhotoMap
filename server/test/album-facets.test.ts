@@ -18,7 +18,8 @@ describe('筛选定义同步（前后端一致）', () => {
     for (const s of LIGHT_SLOTS) {
       assert.ok(webSrc.includes(`key: '${s.key}', label: '${s.label}', range: '${s.range}'`), `前端缺少时段定义 ${s.key}`)
     }
-    // 关键边界判定函数一致
+    // 关键边界判定函数一致（含 >= 0.5mm 排除 0/异常小值）
+    assert.ok(webSrc.includes('Number.isFinite(n) && n >= 0.5 ? n : null'))
     assert.ok(webSrc.includes("r < 24 ? 'ultra' : r <= 35 ? 'wide' : r <= 70 ? 'standard' : r <= 135 ? 'mid-tele' : 'tele'"))
     assert.ok(webSrc.includes("h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : h >= 17 && h < 20 ? 'dusk' : 'night'"))
   })
@@ -133,5 +134,53 @@ describe('PhotoFilter 扩展校验与 SQL 语义', () => {
     const empty = previewFilter({ filter: { orientations: ['landscape'], lenses: ['FE 85mm F1.8'] }, limit: 12 })
     assert.equal(empty.total, 0)
     assert.ok(empty.zeroHint)
+  })
+
+  it('缺失或异常信息（0/0.1mm/无法解析焦距、缺时间、缺尺寸、缺相机/镜头）不落入任何区间或直方图', async () => {
+    const { getDB } = await import('../src/db')
+    const { queryPhotos } = await import('../src/services/photoQuery')
+    const { computeAlbumFacets } = await import('../src/services/albumFacets')
+    const { validateFilter } = await import('../src/services/photoFilter')
+
+    const ins = getDB().prepare(`INSERT INTO photos
+      (id, storageKey, dateTaken, country, city, locationName, placeGroupId, isEdited, width, height, aspectRatio, thumbnailUrl, exif)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    ins.run('bad1', 'a/bad1.jpg', null, null, null, null, null, 0, null, null, null, null, JSON.stringify({ FocalLength: '0.1 mm' }))
+    ins.run('bad2', 'a/bad2.jpg', null, null, null, null, null, 0, 0, 0, null, null, JSON.stringify({ FocalLength: '0.0 mm' }))
+    ins.run('bad3', 'a/bad3.jpg', null, null, null, null, null, 0, null, null, null, null, JSON.stringify({ FocalLength: 'abc' }))
+    ins.run('bad5', 'a/bad5.jpg', null, null, null, null, null, 0, null, null, null, null, JSON.stringify({ FocalLength: '0.3 mm', Model: '  ' }))
+    ins.run('bad4', 'a/bad4.jpg', null, null, null, null, null, 0, null, null, null, null, JSON.stringify({}))
+
+    const ids = (raw: unknown) => queryPhotos(validateFilter(raw)).photos.map((p) => p.id)
+    // 坏值都不应出现在超广或任何焦段、时段、构图、相机、镜头里
+    assert.deepEqual(ids({ focalBands: ['ultra'] }), ['p4'])
+    assert.deepEqual(ids({ focalBands: ['ultra', 'wide', 'standard', 'mid-tele', 'tele'] }), ['p1', 'p2', 'p3', 'p4'])
+    assert.deepEqual(ids({ timeSlots: ['dawn', 'morning', 'afternoon', 'dusk', 'night'] }), ['p1', 'p2', 'p3', 'p4'])
+    assert.deepEqual(ids({ orientations: ['landscape', 'portrait', 'square'] }), ['p1', 'p2', 'p3', 'p4'])
+    assert.deepEqual(ids({ cameras: ['ILCE-7CM2', 'NIKON Z f', 'iPhone 16 Pro'] }), ['p1', 'p2', 'p3', 'p4'])
+
+    const facets = computeAlbumFacets({})
+    // 分段之和 === 直方图之和 === 4（bad1..bad4 均未混入）
+    const bandSum = facets.focalBands.reduce((s, b) => s + b.count, 0)
+    const histSum = facets.focalHistogram.reduce((s, b) => s + b.count, 0)
+    assert.equal(bandSum, 4)
+    assert.equal(histSum, 4)
+    assert.equal(facets.focalBounds?.min, 14)
+    assert.equal(facets.hourHistogram.reduce((s, n) => s + n, 0), 4)
+    assert.equal(facets.timeSlots.reduce((s, x) => s + x.count, 0), 4)
+    assert.equal(facets.orientations.reduce((s, x) => s + x.count, 0), 4)
+
+    // 三者同一份判定：分面计数 === 实际筛选结果张数
+    const bandIds = (k: string) => queryPhotos(validateFilter({ focalBands: [k] })).photos.length
+    for (const b of facets.focalBands) assert.equal(b.count, bandIds(b.key), `焦段 ${b.key} 计数与筛选结果不一致`)
+    for (const t of facets.timeSlots) {
+      assert.equal(t.count, queryPhotos(validateFilter({ timeSlots: [t.key] })).photos.length, `时段 ${t.key} 计数与筛选结果不一致`)
+    }
+    for (const o of facets.orientations) {
+      assert.equal(o.count, queryPhotos(validateFilter({ orientations: [o.key] })).photos.length, `构图 ${o.key} 计数与筛选结果不一致`)
+    }
+    for (const c of facets.cameras) {
+      assert.equal(c.count, queryPhotos(validateFilter({ cameras: [c.value] })).photos.length, `相机 ${c.value} 计数与筛选结果不一致`)
+    }
   })
 })

@@ -78,6 +78,9 @@
               <span>{{ m.month }} 月</span>
               <span class="dh-month-n">{{ m.totalCount }}</span>
             </button>
+            <div class="dh-weekdays" aria-hidden="true">
+              <span v-for="w in WEEKDAYS" :key="w">{{ w }}</span>
+            </div>
             <div class="dh-grid">
               <span v-for="b in m.leadBlanks" :key="`b-${b}`" class="dh-blank" aria-hidden="true"></span>
               <button
@@ -128,6 +131,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ (e: 'change', next: PhotoFilter): void }>()
+
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
 
 const customMode = ref(false)
 const customFrom = ref(props.filter.dateFrom ?? '')
@@ -619,6 +624,15 @@ html.dark .dh-err {
   opacity: 0.75;
 }
 
+.dh-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  font-size: 10px;
+  color: color-mix(in srgb, var(--p-muted) 78%, transparent);
+  text-align: center;
+}
+
 .dh-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -657,31 +671,35 @@ html.dark .dh-err {
 
 .dh-cell.lvl-1,
 .dh-legend i.lvl-1 {
-  background: color-mix(in srgb, var(--sg-accent) 18%, transparent);
+  background: color-mix(in srgb, var(--sg-accent) 12%, transparent);
 }
 
 .dh-cell.lvl-2,
 .dh-legend i.lvl-2 {
-  background: color-mix(in srgb, var(--sg-accent) 36%, transparent);
+  background: color-mix(in srgb, var(--sg-accent) 24%, transparent);
 }
 
 .dh-cell.lvl-3,
 .dh-legend i.lvl-3 {
-  background: color-mix(in srgb, var(--sg-accent) 58%, transparent);
+  background: color-mix(in srgb, var(--sg-accent) 38%, transparent);
 }
 
 .dh-cell.lvl-4,
 .dh-legend i.lvl-4 {
-  background: color-mix(in srgb, var(--sg-accent) 82%, transparent);
-  color: #fffaf0;
+  background: color-mix(in srgb, var(--sg-accent) 52%, transparent);
 }
 
-html.dark .dh-cell.lvl-4 {
-  color: #1a1610;
-}
-
+/* 选中态：实心强调色 + 反白字 + 粗字重，与“照片多（半透明同色）”一眼分开 */
 .dh-cell.sel {
-  box-shadow: inset 0 0 0 2px var(--p-text);
+  background: color-mix(in srgb, var(--sg-accent) 78%, #1a1610);
+  color: #fffaf0;
+  font-weight: 600;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--sg-accent) 45%, transparent);
+}
+
+html.dark .dh-cell.sel {
+  background: var(--sg-accent);
+  color: #1a1610;
 }
 
 .dh-cell:hover:not(:disabled) {

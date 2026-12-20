@@ -98,7 +98,7 @@ const maxBin = computed(() => Math.max(1, ...props.histogram.map((b) => b.count)
 
 function barHeight(count: number): string {
   if (count <= 0) return '2px'
-  return `${Math.max(4, Math.round((count / maxBin.value) * 56))}px`
+  return `${Math.max(4, Math.round((count / maxBin.value) * 62))}px`
 }
 
 const isBandActive = (k: FocalBandKey) => !!props.filter.focalBands?.includes(k)
@@ -195,7 +195,7 @@ function clearFocal() {
   display: grid;
   grid-template-columns: repeat(14, minmax(0, 1fr));
   gap: 4px;
-  height: 76px;
+  height: 84px;
   align-items: end;
   padding: 4px 2px 0;
 }
@@ -214,7 +214,7 @@ function clearFocal() {
   max-width: 18px;
   min-height: 2px;
   border-radius: 3px 3px 1px 1px;
-  background: color-mix(in srgb, var(--p-text) 20%, transparent);
+  background: color-mix(in srgb, var(--p-text) 24%, transparent);
   transition: height 0.2s ease, background-color 0.15s;
 }
 

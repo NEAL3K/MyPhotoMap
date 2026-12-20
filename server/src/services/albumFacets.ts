@@ -301,8 +301,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     const focalBand = focalMm == null ? null : focalBandKeyOf(focalMm)
     const orient = orientationOf(r.width, r.height, r.aspectRatio)
     const isEd = r.isEdited === 1
-    const model = r.model?.trim() || null
-    const lensModel = r.lensModel?.trim() || null
+    const model = typeof r.model === 'string' && r.model.trim() ? r.model : null
+    const lensModel = typeof r.lensModel === 'string' && r.lensModel.trim() ? r.lensModel : null
     const country = r.country?.trim() || null
     const city = r.city?.trim() || null
     const locName = r.locationName?.trim() || null
@@ -365,11 +365,6 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     if (lensModel && !lensMap.has(lensModel)) {
       lensMap.set(lensModel, { label: lensDisplayName(r.lensMake, lensModel) ?? lensModel, count: 0 })
     }
-    if (focalMm != null) {
-      hasAnyFocal = true
-      if (focalMm < focalMinSeen) focalMinSeen = focalMm
-      if (focalMm > focalMaxSeen) focalMaxSeen = focalMm
-    }
 
     // 全部通过
     if (fail === 0) {
@@ -414,6 +409,10 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     if (focalMm != null && (fail === 0 || fail === BIT_FOCAL)) {
       if (focalBand) focalBandCount.set(focalBand, (focalBandCount.get(focalBand) ?? 0) + 1)
       focalHist[focalHistBinIndex(focalMm)]++
+      // 范围与直方图同一份候选（排除焦段自身条件后）
+      hasAnyFocal = true
+      if (focalMm < focalMinSeen) focalMinSeen = focalMm
+      if (focalMm > focalMaxSeen) focalMaxSeen = focalMm
     }
     if (hour != null && (fail === 0 || fail === BIT_SLOT)) {
       hourHist[hour]++

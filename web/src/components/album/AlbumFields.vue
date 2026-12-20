@@ -34,33 +34,32 @@
         </div>
 
         <div ref="sentenceEl" class="sf-sentence" role="group" aria-label="收纳条件">
-          <span class="sf-lead">收进</span>
+          <span v-if="sentence.lead" class="sf-lead">{{ sentence.lead }}</span>
 
-          <template v-for="(dim, idx) in activeDims" :key="dim">
+          <template v-for="(item, idx) in sentence.items" :key="item.dim">
             <span class="sf-seg">
-              <span v-if="idx > 0" class="sf-dot" aria-hidden="true">·</span>
-              <span v-if="chipPrefix(dim, idx === 0)" class="sf-conn">{{ chipPrefix(dim, idx === 0) }}</span>
+              <span v-if="item.prefix" class="sf-conn">{{ item.prefix }}</span>
 
-              <span class="sf-chip-wrap" :data-fx="`chip:${dim}`" :class="{ open: openDim === dim }">
+              <span class="sf-chip-wrap" :data-fx="`chip:${item.dim}`" :class="{ open: openDim === item.dim }">
                 <button
-                  :ref="(el) => setChipRef(dim, el)"
+                  :ref="(el) => setChipRef(item.dim, el)"
                   type="button"
                   class="sf-chip"
-                  :class="{ 'is-toggle': dim === 'edited', 'is-open': openDim === dim }"
-                  :aria-haspopup="dim === 'edited' ? undefined : 'dialog'"
-                  :aria-expanded="dim === 'edited' ? undefined : openDim === dim"
-                  :aria-label="dim === 'edited' ? '只收成片，点击或按退格移除' : `${DIM_LABELS[dim]}：${chipText(dim)}，点击编辑，按退格移除`"
-                  @click="onChipClick(dim)"
-                  @keydown="onChipKey($event, dim)"
+                  :class="{ 'is-toggle': item.dim === 'edited', 'is-open': openDim === item.dim }"
+                  :aria-haspopup="item.dim === 'edited' ? undefined : 'dialog'"
+                  :aria-expanded="item.dim === 'edited' ? undefined : openDim === item.dim"
+                  :aria-label="item.dim === 'edited' ? '只收成片，点击或按退格移除' : `${DIM_LABELS[item.dim]}：${chipText(item.dim)}，点击编辑，按退格移除`"
+                  @click="onChipClick(item.dim)"
+                  @keydown="onChipKey($event, item.dim)"
                 >
-                  <span class="sf-chip-txt">{{ chipText(dim) }}</span>
+                  <span class="sf-chip-txt">{{ chipText(item.dim) }}</span>
                 </button>
                 <button
                   type="button"
                   class="sf-chip-x"
-                  :aria-label="`移除${DIM_LABELS[dim]}条件`"
+                  :aria-label="`移除${DIM_LABELS[item.dim]}条件`"
                   tabindex="-1"
-                  @click.stop="onRemoveDim(dim)"
+                  @click.stop="onRemoveDim(item.dim)"
                 >
                   <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
                     <path d="M3 3l6 6M9 3l-6 6" />
@@ -68,7 +67,9 @@
                 </button>
               </span>
 
-              <span v-if="chipSuffix(dim)" class="sf-conn">{{ chipSuffix(dim) }}</span>
+              <span v-if="item.suffix" :class="item.suffix === '、' ? 'sf-punc' : 'sf-conn'">{{ item.suffix }}</span>
+              <!-- 句尾「照片」跟最后一个条件块同组，换行时不会孤零零落到行首 -->
+              <span v-if="idx === sentence.items.length - 1 && sentence.tail" class="sf-tail">{{ sentence.tail }}</span>
             </span>
           </template>
 
@@ -132,8 +133,8 @@
         <span v-else>当前条件组合没有匹配到照片，试试放宽或移除某个条件。</span>
       </div>
 
-      <!-- 均匀取样迷你缩略图拼贴，切换时交叉淡入 -->
-      <div class="pv-grid-wrap">
+      <!-- 均匀取样迷你缩略图拼贴，切换时交叉淡入；有条件但 0 张时留空，只保留上方提示 -->
+      <div v-if="!(preview && preview.total === 0 && !isEmpty && dateOk)" class="pv-grid-wrap">
         <Transition name="pv-fade" mode="out-in">
           <div v-if="preview && preview.sample.length && !isEmpty && dateOk" :key="sampleKey" class="pv-grid">
             <div v-for="p in preview.sample" :key="p.id" class="pv-tile">
@@ -223,8 +224,7 @@ import { playFlip, snapshotRects } from '../../utils/flipMove'
 import {
   DIM_LABELS,
   DIM_ORDER,
-  chipPrefix,
-  chipSuffix,
+  buildSentence,
   cleanFilter,
   filterSignature,
   formatDateChip,
@@ -321,6 +321,7 @@ const setAddRef = (dim: SentenceDim, el: unknown) => {
 
 const activeDims = computed<SentenceDim[]>(() => DIM_ORDER.filter((d) => hasDim(currentObj.value, d)))
 const unusedDims = computed<SentenceDim[]>(() => DIM_ORDER.filter((d) => !hasDim(currentObj.value, d)))
+const sentence = computed(() => buildSentence(currentObj.value))
 
 function chipText(dim: SentenceDim): string {
   const f = currentObj.value
@@ -719,24 +720,30 @@ html.dark .sf-sentence {
 
 .sf-lead {
   color: var(--p-muted);
-  margin-right: 2px;
+  margin-right: 0;
 }
 
 .sf-seg {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
-.sf-dot {
-  color: var(--p-muted);
-  opacity: 0.55;
-  padding: 0 2px;
-}
-
-.sf-conn {
+.sf-punc {
   color: var(--p-muted);
   font-size: 15px;
+  margin-left: -4px;
+  margin-right: -4px;
+}
+
+.sf-conn,
+.sf-tail {
+  color: var(--p-muted);
+  font-size: 15px;
+}
+
+.sf-tail {
+  margin-left: 1px;
 }
 
 .sf-placeholder {
@@ -1005,8 +1012,13 @@ html.dark .pv-count.is-err {
   opacity: 0;
 }
 
-/* ---- Teleport 浮层 ---- */
+/* ---- Teleport 浮层（挂在 body 下，需自带 --p-* 变量供各浮层背景、边框与直方图使用） ---- */
 .fp-panel {
+  --p-bg: #f3f0ea;
+  --p-text: #1a1814;
+  --p-muted: #7a7366;
+  --p-line: rgba(26, 24, 20, 0.16);
+
   position: fixed;
   z-index: 80;
   box-sizing: border-box;
@@ -1022,6 +1034,11 @@ html.dark .pv-count.is-err {
 }
 
 html.dark .fp-panel {
+  --p-bg: #0e0e0d;
+  --p-text: #ece8df;
+  --p-muted: #8f897c;
+  --p-line: rgba(236, 232, 223, 0.18);
+
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.62);
 }
 
