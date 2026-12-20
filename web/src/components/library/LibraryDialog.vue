@@ -6,30 +6,29 @@
           <header class="lib-top">
             <h2 class="lib-top-title">图库</h2>
             <div class="lib-top-right">
-              <div ref="debugRef" class="lib-dbg">
-                <button type="button" class="lib-dbg-btn" :class="{ on: maintView === 'graph' || debugOpen }"
-                  :aria-expanded="debugOpen" aria-controls="lib-debug-panel" aria-label="调试"
-                  @click.stop="debugOpen = !debugOpen">
-                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"
-                    stroke-linecap="round" aria-hidden="true">
-                    <path d="M3 5.5h3M10 5.5h7M3 10h8M15 10h2M3 14.5h4.5M11.5 14.5h5.5" />
-                    <circle cx="8" cy="5.5" r="1.8" />
-                    <circle cx="13" cy="10" r="1.8" />
-                    <circle cx="9.5" cy="14.5" r="1.8" />
+              <!-- 视图切换：列表视图（A+B）/ 关系图视图，记住选择 -->
+              <div class="lib-seg" :class="{ graph: maintView === 'graph' }" role="radiogroup" aria-label="图库视图"
+                @keydown="onSegKey">
+                <span class="lib-seg-thumb" aria-hidden="true"></span>
+                <button type="button" role="radio" class="lib-seg-btn" :class="{ on: maintView === 'list' }"
+                  :aria-checked="maintView === 'list'" :tabindex="maintView === 'list' ? 0 : -1" aria-label="列表视图"
+                  v-tooltip.bottom="'列表视图'" @click="onPickView('list')">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
                   </svg>
-                  <span>调试</span>
                 </button>
-                <div v-if="debugOpen" id="lib-debug-panel" class="lib-dbg-pop" role="region" aria-label="图库调试">
-                  <div class="lib-dbg-row">
-                    <span class="lib-dbg-label">关系图视图</span>
-                    <button type="button" class="lib-dbg-switch" :class="{ on: maintView === 'graph' }"
-                      role="switch" :aria-checked="maintView === 'graph'" aria-label="切换关系图视图"
-                      @click="onToggleGraphView">
-                      <span class="lib-dbg-knob"></span>
-                    </button>
-                  </div>
-                  <p class="lib-dbg-hint">切换「空间与维护」及「全部图库」为派生关系图（选择会记住）</p>
-                </div>
+                <button type="button" role="radio" class="lib-seg-btn" :class="{ on: maintView === 'graph' }"
+                  :aria-checked="maintView === 'graph'" :tabindex="maintView === 'graph' ? 0 : -1" aria-label="关系图视图"
+                  v-tooltip.bottom="'关系图视图'" @click="onPickView('graph')">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 3v12" />
+                    <circle cx="18" cy="6" r="3" />
+                    <circle cx="6" cy="18" r="3" />
+                    <path d="M18 9a9 9 0 0 1-9 9" />
+                  </svg>
+                </button>
               </div>
               <button type="button" class="lib-close" aria-label="关闭图库" @click="close">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -156,7 +155,7 @@
             </aside>
 
             <section class="lib-main">
-              <!-- 全部图库视图：按调试开关切换 批量表 / 全局派生关系图 -->
+              <!-- 全部图库视图：按视图切换 批量表 / 全局派生关系图 -->
               <template v-if="batchOpen && libs.length">
                 <LibraryGraphView v-if="maintView === 'graph'"
                   mode="all"
@@ -263,7 +262,7 @@
                     </div>
                   </div>
 
-                  <!-- 空间与维护：按调试开关切换 A+B 列表视图 / C 派生关系图 -->
+                  <!-- 空间与维护：按视图切换 A+B 列表视图 / C 派生关系图 -->
                   <LibraryGraphView v-if="maintView === 'graph'"
                     mode="single"
                     :libs="libs"
@@ -461,7 +460,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ScanModal from '../ScanModal.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
@@ -518,16 +517,23 @@ const batchOpen = ref(false)
 const scanOpen = ref(false)
 const scanPath = ref('')
 
-// 调试切换（list / graph）
-const { maintView, toggleGraph } = useLibraryMaintView()
-const debugOpen = ref(false)
-const debugRef = ref<HTMLElement>()
+// 视图切换（list / graph，记住选择）
+const { maintView, setView } = useLibraryMaintView()
 
-function onToggleGraphView() {
-  toggleGraph()
-  if (maintView.value === 'graph') {
-    void loadMaintSummary()
-  }
+function onPickView(v: 'list' | 'graph') {
+  if (maintView.value === v) return
+  setView(v)
+  if (v === 'graph') void loadMaintSummary()
+}
+
+// 分段滑块的键盘操作：← → 切换并把焦点带到新选中的一侧
+function onSegKey(e: KeyboardEvent) {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return
+  e.preventDefault()
+  const seg = e.currentTarget as HTMLElement | null
+  const v = e.key === 'ArrowLeft' || e.key === 'Home' ? 'list' : 'graph'
+  onPickView(v)
+  void nextTick(() => seg?.querySelector<HTMLElement>('.lib-seg-btn.on')?.focus())
 }
 
 // 批量扫描的勾选模式（侧栏）
@@ -2106,20 +2112,10 @@ function close() {
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !props.show || scanOpen.value || confirmKind.value) return
-  if (debugOpen.value) {
-    debugOpen.value = false
-    return
-  }
   if (editingLibs.value) exitEditLibs()
   else if (selecting.value) exitSelect()
   else if (batchOpen.value) batchOpen.value = false
   else close()
-}
-
-function onDocPointerDebug(e: PointerEvent) {
-  if (!debugOpen.value) return
-  if (debugRef.value?.contains(e.target as Node)) return
-  debugOpen.value = false
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -2176,11 +2172,9 @@ watch(
 
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
-  document.addEventListener('pointerdown', onDocPointerDebug)
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
-  document.removeEventListener('pointerdown', onDocPointerDebug)
   offFinished()
   if (reloadTimer) clearTimeout(reloadTimer)
   if (openErrTimer) clearTimeout(openErrTimer)
@@ -2276,110 +2270,72 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-/* 调试胶囊与开关浮层（沿用 GlobeIntroDebug 风格） */
-.lib-dbg {
+/* 视图切换分段滑块：两侧图标，选中侧由滑块托住（日间 / 夜间都跟顶栏同一套 chrome 配色） */
+.lib-seg {
   position: relative;
-}
-
-.lib-dbg-btn {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   align-items: center;
-  gap: 5px;
+  width: 72px;
   height: 30px;
-  padding: 0 11px;
+  padding: 2px;
+  box-sizing: border-box;
   border: 1px solid var(--sd-chrome-line);
   border-radius: 999px;
   background: transparent;
-  color: var(--sd-chrome-text);
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.lib-dbg-btn:hover,
-.lib-dbg-btn.on {
+.lib-seg-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  height: calc(100% - 4px);
+  border-radius: 999px;
   background: var(--sd-chrome-hover);
-  color: var(--sd-chrome-strong);
-  border-color: color-mix(in srgb, var(--sd-chrome-text) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sd-chrome-text) 40%, transparent);
+  transition: transform 0.2s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
-.lib-dbg-btn:focus-visible {
+.lib-seg.graph .lib-seg-thumb {
+  transform: translateX(100%);
+}
+
+.lib-seg-btn {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sd-chrome-text);
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.lib-seg-btn:hover,
+.lib-seg-btn.on {
+  color: var(--sd-chrome-strong);
+}
+
+.lib-seg-btn:focus-visible {
   outline: 2px solid var(--sd-chrome-text);
   outline-offset: 1px;
 }
 
-.lib-dbg-pop {
-  position: absolute;
-  right: 0;
-  top: 38px;
-  z-index: 40;
-  width: 220px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--sd-chrome-line);
-  background: var(--sd-content);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+html[data-motion='low'] .lib-seg-thumb,
+html[data-motion='low'] .lib-seg-btn {
+  transition: none;
 }
 
-html.dark .lib-dbg-pop {
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
-}
-
-.lib-dbg-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.lib-dbg-label {
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-body);
-  color: var(--sd-chrome-strong);
-}
-
-.lib-dbg-switch {
-  position: relative;
-  width: 38px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--sd-chrome-text) 35%, transparent);
-  cursor: pointer;
-  transition: background-color 0.18s ease;
-}
-
-.lib-dbg-switch.on {
-  background: var(--sd-ok);
-}
-
-.lib-dbg-knob {
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.18s ease;
-}
-
-.lib-dbg-switch.on .lib-dbg-knob {
-  transform: translateX(16px);
-}
-
-.lib-dbg-switch:focus-visible {
-  outline: 2px solid var(--sd-chrome-text);
-  outline-offset: 2px;
-}
-
-.lib-dbg-hint {
-  margin: 8px 0 0;
-  font-size: var(--sd-fs-cap);
-  line-height: 1.4;
-  color: var(--sd-chrome-text);
+@media (prefers-reduced-motion: reduce) {
+  .lib-seg-thumb,
+  .lib-seg-btn {
+    transition: none;
+  }
 }
 
 .lib-close {
