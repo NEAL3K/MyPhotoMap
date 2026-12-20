@@ -7,49 +7,15 @@
     <div class="gr-cols">
       <section class="gr-col" aria-label="相机">
         <h4 class="gr-sub">相机</h4>
-        <div class="gr-list">
-          <p v-if="!cameras.length" class="gr-empty">没有相机信息。</p>
-          <label
-            v-for="c in cameras"
-            :key="c.value"
-            class="gr-item"
-            :class="{ dim: c.count === 0 && !isCam(c.value) }"
-          >
-            <input
-              type="checkbox"
-              :checked="isCam(c.value)"
-              :disabled="c.count === 0 && !isCam(c.value)"
-              @change="toggle('cameras', c.value)"
-            />
-            <span class="gr-name" v-tooltip.overflow="c.label">{{ c.label }}</span>
-            <span class="gr-n">{{ c.count }}</span>
-          </label>
-        </div>
+        <CheckList :rows="camRows" list-label="按相机选择" empty-text="没有相机信息。" @toggle="(k) => toggle('cameras', k)" />
       </section>
 
       <section class="gr-col" aria-label="镜头">
         <h4 class="gr-sub">镜头</h4>
-        <div class="gr-list">
-          <p v-if="!lenses.length" class="gr-empty">没有镜头信息。</p>
-          <label
-            v-for="l in lenses"
-            :key="l.value"
-            class="gr-item"
-            :class="{ dim: l.count === 0 && !isLens(l.value) }"
-          >
-            <input
-              type="checkbox"
-              :checked="isLens(l.value)"
-              :disabled="l.count === 0 && !isLens(l.value)"
-              @change="toggle('lenses', l.value)"
-            />
-            <span class="gr-name" v-tooltip.overflow="l.label">{{ l.label }}</span>
-            <span class="gr-n">{{ l.count }}</span>
-          </label>
-        </div>
+        <CheckList :rows="lensRows" list-label="按镜头选择" empty-text="没有镜头信息。" @toggle="(k) => toggle('lenses', k)" />
       </section>
     </div>
-    <p class="gr-tip">相机与镜头需同时满足；同一列内多选，满足任一即可。</p>
+    <FilterTip>相机与镜头需同时满足；同列多选满足任一即可；不选表示不限。</FilterTip>
   </div>
 </template>
 
@@ -60,6 +26,9 @@
  */
 import { computed } from 'vue'
 import type { PhotoFilter, ValueLabelFacet } from '../../../utils/suggestionsApi'
+import { zeroLast, type CheckRow } from '../../../utils/checkList'
+import CheckList from './CheckList.vue'
+import FilterTip from './FilterTip.vue'
 
 const props = defineProps<{
   filter: PhotoFilter
@@ -70,8 +39,13 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'change', next: PhotoFilter): void }>()
 
 const hasGear = computed(() => !!(props.filter.cameras?.length || props.filter.lenses?.length))
-const isCam = (v: string) => !!props.filter.cameras?.includes(v)
-const isLens = (v: string) => !!props.filter.lenses?.includes(v)
+
+function rowsOf(list: ValueLabelFacet[], picked: string[] | undefined): CheckRow[] {
+  const rows = list.map<CheckRow>((it) => ({ key: it.value, label: it.label, count: it.count, state: picked?.includes(it.value) ? 'checked' : 'none' }))
+  return zeroLast(rows, (r) => r)
+}
+const camRows = computed(() => rowsOf(props.cameras, props.filter.cameras))
+const lensRows = computed(() => rowsOf(props.lenses, props.filter.lenses))
 
 function toggle(key: 'cameras' | 'lenses', val: string) {
   const cur = props.filter[key] ?? []
@@ -124,8 +98,7 @@ function clearGear() {
   color: var(--p-text);
 }
 
-.gr-clear:focus-visible,
-.gr-item input:focus-visible {
+.gr-clear:focus-visible {
   outline: 2px solid var(--sg-accent);
   outline-offset: 1px;
 }
@@ -154,74 +127,6 @@ function clearGear() {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.06em;
-  color: var(--p-muted);
-}
-
-.gr-list {
-  min-width: 0;
-  max-height: 270px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  display: grid;
-  gap: 2px;
-  padding-right: 4px;
-  overscroll-behavior: contain;
-}
-
-.gr-item {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 30px;
-  padding: 0 6px;
-  font-size: 13px;
-  color: var(--p-text);
-  border-radius: 6px;
-  overflow: hidden;
-  cursor: pointer;
-}
-
-.gr-item:hover:not(.dim) {
-  background: color-mix(in srgb, var(--p-text) 5%, transparent);
-}
-
-.gr-item.dim {
-  opacity: 0.42;
-  cursor: default;
-}
-
-.gr-item input {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--sg-accent);
-}
-
-html.dark .gr-item input {
-  color-scheme: dark;
-}
-
-.gr-name {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gr-n {
-  flex: none;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--p-muted);
-}
-
-.gr-empty,
-.gr-tip {
-  margin: 0;
-  font-size: 12px;
   color: var(--p-muted);
 }
 </style>
