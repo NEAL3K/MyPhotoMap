@@ -1,0 +1,98 @@
+/*
+ * 图库对话框内的按钮统一样式（沿用相册弹窗 DialogShell / 建议抽屉的那套，色值取 styles.css 里的 --sg-accent）：
+ * - 主按钮：应用的强调色（日间琥珀、夜间浅琥珀）实心，每个区域最多一个
+ * - 次要按钮：透明底 + 低调描边（.act-btn 的默认样式）
+ * - 安静按钮：无描边，悬停才有底色（.act-btn.quiet）
+ * - 危险操作：只用红色文字，不加描边和底色，悬停时才出现淡红底色
+ * 样式以 .lib-overlay（图库对话框根）为前缀，覆盖 settings.css 里的通用 .act-btn。
+ */
+.lib-overlay {
+  --lib-accent: var(--sg-accent);
+  --lib-accent-ink: #fffaf0;
+  --lib-danger: #b4472c;
+  --lib-danger-soft: rgba(180, 71, 44, 0.1);
+}
+
+html.dark .lib-overlay {
+  --lib-accent-ink: #1a1610;
+  --lib-danger: #e48a6c;
+  --lib-danger-soft: rgba(228, 138, 108, 0.14);
+}
+
+.lib-overlay .act-btn {
+  color: var(--ui-text);
+}
+
+.lib-overlay .act-btn.quiet {
+  color: var(--ui-text-muted);
+}
+
+.lib-overlay .act-btn.quiet:hover:not(:disabled) {
+  color: var(--ui-text-highlighted);
+}
+
+.lib-overlay .act-btn.primary {
+  border-color: var(--lib-accent);
+  background: var(--lib-accent);
+  color: var(--lib-accent-ink);
+}
+
+.lib-overlay .act-btn.primary:hover:not(:disabled) {
+  border-color: var(--lib-accent);
+  background: var(--lib-accent);
+  color: var(--lib-accent-ink);
+  filter: brightness(1.07);
+}
+
+.lib-overlay .act-btn.primary:focus-visible {
+  outline-color: var(--lib-accent);
+}
+
+.lib-overlay .act-btn.danger {
+  border-color: transparent;
+  background: transparent;
+  color: var(--lib-danger);
+}
+
+.lib-overlay .act-btn.danger:hover:not(:disabled) {
+  background: var(--lib-danger-soft);
+  color: var(--lib-danger);
+}
+
+.lib-overlay .act-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 低调的红字链接式按钮（如批量栏最右的「删除…」） */
+.lib-overlay .lib-danger-link {
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lib-danger);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-cap);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.lib-overlay .lib-danger-link:hover:not(:disabled) {
+  background: var(--lib-danger-soft);
+}
+
+.lib-overlay .lib-danger-link:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.lib-overlay .lib-danger-link:focus-visible {
+  outline: 2px solid var(--lib-danger);
+  outline-offset: 1px;
+}
+
+html[data-motion='low'] .lib-overlay .lib-danger-link {
+  transition: none;
+}

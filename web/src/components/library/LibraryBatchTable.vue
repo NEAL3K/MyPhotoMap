@@ -87,17 +87,15 @@
     <Transition name="lbt-bar-fade">
       <div v-if="pickedLibs.length" class="lbt-bar" role="region" aria-label="批量操作">
         <span class="lbt-bar-count">已选 {{ pickedLibs.length }} 个图库</span>
-        <span class="tip-host" v-tooltip="fillTip">
-          <button type="button" class="act-btn primary lbt-btn" :disabled="busy || missingKinds.length === 0"
-            @click="emit('batch-fill', pickedLibs)">{{ fillLabel }}</button>
-        </span>
-        <span class="tip-host" v-tooltip="rebuildTip">
-          <button type="button" class="act-btn lbt-btn" :disabled="busy"
-            @click="emit('batch-rebuild', pickedLibs)">{{ rebuildLabel }}</button>
-        </span>
+        <LibraryActionMenu label="补齐" primary aria-label="补齐缺失的缓存" empty-label="已全部齐全"
+          :items="fillItems" :all-label="`全部补齐（${plan.fillTotal.toLocaleString()} 张）`" :notes="notes"
+          :disabled="busy" @pick="onFillPick" />
+        <LibraryActionMenu label="重新生成" aria-label="重新生成已有缓存" empty-label="无可重新生成"
+          :items="rebuildItems" :all-label="`全部重新生成（${plan.rebuildTotal.toLocaleString()} 张）`" :notes="notes"
+          :disabled="busy" @pick="onRebuildPick" />
         <div class="lbt-bar-right">
           <span class="tip-host" v-tooltip="deletePreviewTip">
-            <button type="button" class="lbt-del-link" :disabled="busy || batchStats.pvDone === 0"
+            <button type="button" class="lib-danger-link" :disabled="busy || delStats.pvDone === 0"
               @click="emit('batch-delete-previews', pickedLibs)">{{ deletePreviewLabel }}</button>
           </span>
         </div>
@@ -108,6 +106,8 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import LibraryActionMenu from './LibraryActionMenu.vue'
+import { batchPlan, skipNotes, type CacheKind } from './libraryCachePlan'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
@@ -124,8 +124,10 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'select', lib: LibraryInfo): void
   (e: 'set-mode', roots: (string | null)[], mode: PreviewMode): void
-  (e: 'batch-fill', libs: LibraryInfo[]): void
-  (e: 'batch-rebuild', libs: LibraryInfo[]): void
+  /** 补齐：直接执行，kinds 是要补的类别 */
+  (e: 'batch-fill', payload: { libs: LibraryInfo[]; kinds: CacheKind[] }): void
+  /** 重新生成：会覆盖已有文件，由上层弹出确认 */
+  (e: 'batch-rebuild', payload: { libs: LibraryInfo[]; kinds: CacheKind[] }): void
   (e: 'batch-delete-previews', libs: LibraryInfo[]): void
 }>()
 
@@ -203,75 +205,47 @@ function cacheCell(l: LibraryInfo) {
   return b > 0 ? formatBytes(b) : '—'
 }
 
-const batchStats = computed(() => {
-  let thumbMissing = 0
-  let miniMissing = 0
-  let hashMissing = 0
-  let heicMissing = 0
-  let pvMissing = 0
-  let pvEligible = 0
+// 底栏的张数只算真正会被生成的部分（被规则跳过的图库不计入，在菜单里用一行小字说明）
+const plan = computed(() => batchPlan(pickedLibs.value, props.summaries))
+const notes = computed(() => skipNotes(plan.value.kinds))
+const fillItems = computed(() =>
+  plan.value.kinds.filter((k) => k.fill > 0).map((k) => ({ key: k.key, label: k.label, count: k.fill })),
+)
+const rebuildItems = computed(() =>
+  plan.value.kinds.filter((k) => k.rebuild > 0).map((k) => ({ key: k.key, label: k.label, count: k.rebuild })),
+)
+
+function onFillPick(key: string) {
+  const kinds = key === 'all' ? fillItems.value.map((i) => i.key as CacheKind) : [key as CacheKind]
+  emit('batch-fill', { libs: pickedLibs.value, kinds })
+}
+
+function onRebuildPick(key: string) {
+  const kinds = key === 'all' ? rebuildItems.value.map((i) => i.key as CacheKind) : [key as CacheKind]
+  emit('batch-rebuild', { libs: pickedLibs.value, kinds })
+}
+
+const delStats = computed(() => {
   let pvDone = 0
   let pvBytes = 0
   for (const l of pickedLibs.value) {
     const s = props.summaries[keyOf(l)]
     if (!s) continue
-    thumbMissing += Math.max(0, s.photoCount - s.thumbDone)
-    miniMissing += Math.max(0, s.photoCount - s.miniDone)
-    hashMissing += Math.max(0, s.photoCount - s.thumbhashDone)
-    heicMissing += Math.max(0, s.heicEligible - s.heicDone)
-    pvMissing += Math.max(0, s.previewEligible - s.previewDone)
-    pvEligible += s.previewEligible
     pvDone += s.previewDone
     pvBytes += s.previewBytes
   }
-  return { thumbMissing, miniMissing, hashMissing, heicMissing, pvMissing, pvEligible, pvDone, pvBytes }
+  return { pvDone, pvBytes }
 })
-
-const missingKinds = computed(() => {
-  const st = batchStats.value
-  const list: { key: string; label: string; verb: string; count: number }[] = []
-  if (st.thumbMissing > 0) list.push({ key: 'thumb', label: '缩略图', verb: '补齐缺少的缩略图', count: st.thumbMissing })
-  if (st.miniMissing > 0) list.push({ key: 'mini-thumb', label: '迷你缩略图', verb: '生成缺少的迷你缩略图', count: st.miniMissing })
-  if (st.hashMissing > 0) list.push({ key: 'thumbhash', label: '占位图', verb: '补算缺少的占位图', count: st.hashMissing })
-  if (st.heicMissing > 0) list.push({ key: 'heic', label: 'HEIC 转换', verb: '转换缺少的 HEIC', count: st.heicMissing })
-  if (st.pvMissing > 0) list.push({ key: 'preview', label: '高像素预览', verb: '生成缺少的高像素预览', count: st.pvMissing })
-  return list
-})
-
-const fillLabel = computed(() => {
-  const ks = missingKinds.value
-  if (ks.length === 0) return '所有缓存已齐全'
-  if (ks.length === 1) return `${ks[0].verb}（${ks[0].count.toLocaleString()} 张）`
-  const total = ks.reduce((n, k) => n + k.count, 0)
-  return `补齐 ${ks.length} 类缺失缓存（${total.toLocaleString()} 张）`
-})
-
-const fillTip = computed(() => {
-  const ks = missingKinds.value
-  if (ks.length === 0) return '所选图库的缩略图、迷你缩略图、占位图、HEIC 转换和高像素预览均已齐全（不含地名）'
-  return `点击后可勾选：${ks.map((k) => `${k.label} ${k.count.toLocaleString()} 张`).join(' · ')}（不含地名）`
-})
-
-const rebuildLabel = computed(() => {
-  const el = batchStats.value.pvEligible
-  return el > 0 ? `重新生成高像素预览（${el.toLocaleString()} 张）` : '重新生成缓存…'
-})
-
-const rebuildTip = computed(() =>
-  batchStats.value.pvEligible > 0
-    ? '默认勾选高像素图片预览，点开后也可改选缩略图、迷你缩略图、占位图、HEIC 转换'
-    : '所选图库无高像素图片，点开后可选择缩略图、迷你缩略图、占位图或 HEIC 转换',
-)
 
 const deletePreviewLabel = computed(() => {
-  const { pvDone, pvBytes } = batchStats.value
+  const { pvDone, pvBytes } = delStats.value
   if (pvDone === 0) return '删除高像素预览'
   if (pvBytes > 0) return `删除高像素预览（${formatBytes(pvBytes)}）`
   return `删除高像素预览（${pvDone.toLocaleString()} 张）`
 })
 
 const deletePreviewTip = computed(() =>
-  batchStats.value.pvDone === 0 ? '所选图库暂无已生成的高像素预览' : '只删除已生成的屏幕尺寸预览，不动原图',
+  delStats.value.pvDone === 0 ? '所选图库暂无已生成的高像素预览' : '只删除已生成的屏幕尺寸预览，不动原图',
 )
 </script>
 
@@ -537,69 +511,14 @@ html.dark .lbt-bar {
   flex-shrink: 0;
 }
 
-.lbt-btn {
-  height: 28px;
-  padding: 0 11px;
-  font-size: var(--sd-fs-cap);
-  white-space: nowrap;
-}
-
 @media (max-width: 900px) {
   .lbt-bar {
     flex-wrap: wrap;
   }
 }
 
-.lbt-bar .act-btn.primary {
-  border: 0;
-  background: var(--ui-text-highlighted);
-  color: var(--ui-bg);
-}
-
-.lbt-bar .act-btn.primary:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
 .lbt-bar-right {
   margin-left: auto;
-}
-
-.lbt-del-link {
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: color-mix(in srgb, #dc3b42 78%, var(--ui-text-muted));
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease;
-}
-
-html.dark .lbt-del-link {
-  color: color-mix(in srgb, #f2686e 80%, var(--ui-text-muted));
-}
-
-.lbt-del-link:hover:not(:disabled) {
-  color: #dc3b42;
-  background: rgba(220, 59, 66, 0.1);
-}
-
-html.dark .lbt-del-link:hover:not(:disabled) {
-  color: #ff7a80;
-  background: rgba(242, 104, 110, 0.14);
-}
-
-.lbt-del-link:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.lbt-del-link:focus-visible {
-  outline: 2px solid #dc3b42;
-  outline-offset: 1px;
 }
 
 .lbt-bar-fade-enter-active,
@@ -616,8 +535,7 @@ html.dark .lbt-del-link:hover:not(:disabled) {
 html[data-motion='low'] .lbt-bar-fade-enter-active,
 html[data-motion='low'] .lbt-bar-fade-leave-active,
 html[data-motion='low'] .lib-box,
-html[data-motion='low'] .lbt-pill button,
-html[data-motion='low'] .lbt-del-link {
+html[data-motion='low'] .lbt-pill button {
   transition: none;
 }
 </style>
