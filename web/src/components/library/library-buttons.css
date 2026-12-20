@@ -73,7 +73,8 @@ html.dark .lib-overlay {
   background: transparent;
   color: var(--lib-danger);
   font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
+  /* 字号跟同一区域的按钮一致：默认同 .act-btn（批量表底栏），其他字号不同的区域用 --lib-danger-fs 覆盖 */
+  font-size: var(--lib-danger-fs, var(--sd-fs-name));
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.15s ease;
