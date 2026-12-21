@@ -12,6 +12,7 @@ const { getDB, prepareDB } = await import('../src/db')
 const { scanOnce } = await import('../src/services/scan')
 const { PATHS } = await import('../src/config')
 const { normalizeKey } = await import('../src/utils/keys')
+const { heicPreviewFileName, miniThumbFileName, screenPreviewFileName, thumbFileName } = await import('../src/utils/cacheNames')
 const { checkRelocate, applyRelocate, RelocateError } = await import('../src/services/libraryRelocate')
 const { getPreviewMode, setPreviewMode, setLastScanAt, getLastScanAt } = await import('../src/services/librarySettings')
 const { enqueueTask, cancelTask } = await import('../src/services/tasks')
@@ -133,11 +134,11 @@ describe('重新指定图库位置', () => {
     db.prepare('DELETE FROM photos WHERE scanRoot = ?').run(key(other))
   })
 
-  let thumbBefore: { name: string; mtimeMs: number }[] = []
+  let thumbBefore: { id: string; name: string; mtimeMs: number }[] = []
 
-  it('应用：路径、扫描根目录改到新位置，照片 id 与相册记录不变，缓存文件随之重命名', async () => {
+  it('应用：路径、扫描根目录改到新位置，照片 id、相册记录和缓存文件名均不变', async () => {
     const olds = photosOf(oldRoot)
-    thumbBefore = olds.map((p) => ({ name: p.thumbnailKey, mtimeMs: fs.statSync(path.join(PATHS.THUMBS_BASE_PATH, p.thumbnailKey)).mtimeMs }))
+    thumbBefore = olds.map((p) => ({ id: p.id, name: p.thumbnailKey, mtimeMs: fs.statSync(path.join(PATHS.THUMBS_BASE_PATH, p.thumbnailKey)).mtimeMs }))
 
     const r = await applyRelocate(oldRoot, newDir)
     assert.equal(r.relocated, 4)
@@ -148,21 +149,27 @@ describe('重新指定图库位置', () => {
     assert.equal(rows.length, 4)
     for (const p of rows) {
       const rel = p.storageKey.slice(newRoot.length + 1)
+      const prev = olds.find((x) => x.id === p.id)!
       assert.equal(p.id, idByRel[rel], `${rel} 的 id 应保持不变`)
       assert.equal(p.scanRoot, newRoot)
       assert.equal(p.originalUrl, `/local-image/${encodeURIComponent(p.storageKey)}`)
-      // 缓存文件名按新路径推出，旧名文件已没有
-      assert.ok(p.thumbnailKey.includes('moved'))
-      assert.ok(fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, p.thumbnailKey)), '缩略图应跟着改名')
-      assert.ok(p.thumbnailUrl.startsWith(`/thumb/${p.thumbnailKey}?v=`))
-      assert.ok(fs.existsSync(path.join(PATHS.MINI_THUMBS_BASE_PATH, p.miniThumbnailKey)), '迷你缩略图应跟着改名')
-      assert.ok(p.miniThumbnailUrl.startsWith(`/mini-thumb/${p.miniThumbnailKey}?v=`))
+      // 缓存文件名由照片 id 推出，搬家后不变、也没有被改名
+      assert.equal(p.thumbnailKey, thumbFileName(p.id))
+      assert.equal(p.thumbnailUrl, prev.thumbnailUrl)
+      assert.ok(fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, p.thumbnailKey)), '缩略图应原地保留')
+      assert.equal(p.miniThumbnailKey, miniThumbFileName(p.id))
+      assert.equal(p.miniThumbnailUrl, prev.miniThumbnailUrl)
+      assert.ok(fs.existsSync(path.join(PATHS.MINI_THUMBS_BASE_PATH, p.miniThumbnailKey)), '迷你缩略图应原地保留')
       if (p.previewKey) {
-        assert.ok(fs.existsSync(path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, p.previewKey)), '高像素预览应跟着改名')
-        assert.ok(p.previewUrl.startsWith(`/screen/${encodeURIComponent(p.previewKey)}?v=`))
+        assert.equal(p.previewKey, screenPreviewFileName(p.id))
+        assert.equal(p.previewUrl, prev.previewUrl)
+        assert.ok(fs.existsSync(path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, p.previewKey)), '高像素预览应原地保留')
       }
+      assert.equal(
+        fs.statSync(path.join(PATHS.THUMBS_BASE_PATH, p.thumbnailKey)).mtimeMs,
+        thumbBefore.find((t) => t.id === p.id)!.mtimeMs,
+      )
     }
-    for (const t of thumbBefore) assert.ok(!fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, t.name)), '旧名缩略图应不存在')
 
     // 相册手动记录、封面、移动记录按照片 id 记，原样对得上
     assert.equal((db.prepare('SELECT photoId FROM album_photos WHERE albumId = ?').get(albumId) as any).photoId, idByRel['b.jpg'])
@@ -224,18 +231,17 @@ describe('重新指定图库位置', () => {
 })
 
 describe('重新指定图库位置：HEIC 转换图与新旧路径互相嵌套', () => {
-  it('HEIC 转换图随路径重命名，originalUrl 指向新名；新根在旧根之内时文件不互相覆盖', async () => {
+  it('HEIC 转换图和缩略图按 id 命名，搬进旧根子目录后文件名和 originalUrl 均不变且互不覆盖', async () => {
     const rootA = key(path.join(home.dir, 'nest', 'P'))
     fs.mkdirSync(path.join(rootA, 'P'), { recursive: true })
     fs.mkdirSync(PATHS.PREVIEWS_BASE_PATH, { recursive: true })
     fs.mkdirSync(PATHS.THUMBS_BASE_PATH, { recursive: true })
-    const { escapeKey } = await import('../src/utils/keys')
 
-    // 旧根下有 x.heic 和 P/x.heic；整体搬进旧根自己的子文件夹 P 之后，x.heic 的新名正好是 P/x.heic 的旧名
+    // 旧根下有 x.heic 和 P/x.heic；整体搬进旧根自己的子文件夹 P 之后，路径发生嵌套，但缓存按 id 命名完全不动
     const mk = (id: string, rel: string) => {
       const storageKey = `${rootA}/${rel}`
-      const jpg = escapeKey(storageKey) + '.jpg'
-      const thumb = escapeKey(storageKey) + '.webp'
+      const jpg = heicPreviewFileName(id)
+      const thumb = thumbFileName(id)
       fs.writeFileSync(path.join(PATHS.PREVIEWS_BASE_PATH, jpg), `heic-preview:${rel}`)
       fs.writeFileSync(path.join(PATHS.THUMBS_BASE_PATH, thumb), `thumb:${rel}`)
       db.prepare('INSERT INTO photos (id, storageKey, thumbnailKey, thumbnailUrl, originalUrl, mimeType, scanRoot) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
@@ -258,7 +264,7 @@ describe('重新指定图库位置：HEIC 转换图与新旧路径互相嵌套',
     for (const [id, rel] of [['h1', 'x.heic'], ['h2', 'P/x.heic']] as const) {
       const p = rows[id]
       assert.equal(p.storageKey, `${rootA}/P/${rel}`)
-      const jpg = escapeKey(p.storageKey) + '.jpg'
+      const jpg = heicPreviewFileName(id)
       assert.equal(p.originalUrl, `/preview/${encodeURIComponent(jpg)}`)
       assert.equal(fs.readFileSync(path.join(PATHS.PREVIEWS_BASE_PATH, jpg), 'utf8'), `heic-preview:${rel}`, `${rel} 的转换图内容应对得上`)
       assert.equal(fs.readFileSync(path.join(PATHS.THUMBS_BASE_PATH, p.thumbnailKey), 'utf8'), `thumb:${rel}`)

@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import sharp from 'sharp'
 import { PATHS } from '../config'
 import { getDB } from '../db'
-import { escapeKey, normalizeKey } from '../utils/keys'
+import { screenPreviewFileName } from '../utils/cacheNames'
 import { getPreviewCacheLimitBytes, getPreviewMode } from './librarySettings'
 import { invalidateLibraryStorage } from './libraryStorage'
 
@@ -62,9 +62,6 @@ export function withPreviewUrl<T extends { id: string; previewUrl?: string | nul
   if (row.previewUrl) return row
   return { ...row, previewUrl: planScreenPreview(row) ? onDemandPreviewUrl(row.id) : null }
 }
-
-// 预览文件名：与缩略图同一套转义，扩展名固定 .jpg
-export const screenPreviewKey = (storageKey: string) => escapeKey(normalizeKey(storageKey)) + '.jpg'
 
 export const screenPreviewPath = (key: string) => path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
 
@@ -380,7 +377,7 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     return { status: 'not-needed' }
   }
 
-  const key = screenPreviewKey(row.storageKey)
+  const key = screenPreviewFileName(photoId)
   if (!force && row.previewKey === key && row.previewUrl) {
     try {
       const st = await fsp.stat(screenPreviewPath(key))

@@ -7,7 +7,8 @@ import { PATHS, IMAGE } from '../config'
 import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } from './exif'
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
-import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewKey, screenPreviewUrl, writeScreenPreview } from './screenPreview'
+import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewUrl, writeScreenPreview } from './screenPreview'
+import { heicPreviewFileName, miniThumbFileName, screenPreviewFileName, thumbFileName } from '../utils/cacheNames'
 import { getDisabledFeatures, getPreviewMode, setLastScanAt, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
@@ -20,9 +21,8 @@ import { performance } from 'node:perf_hooks';
 // const BATCH_SIZE = os.cpus().length
 const BATCH_SIZE = 8
 
-// 缩略图 / 预览图文件名：由绝对路径转义而来（实现放在 utils/keys.ts，预览服务也要用）
-import { escapeKey, normalizeKey } from '../utils/keys'
-export { escapeKey, normalizeKey }
+import { normalizeKey } from '../utils/keys'
+export { normalizeKey }
 const IMG_HEIC = 'image/heic'
 
 /**
@@ -146,18 +146,20 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     // 存储键使用完整路径，确保跨磁盘唯一性
     const storageKey = absPath
 
-    // 预计缩略图文件名与路径（由绝对路径转义）
-    const expectedThumbName = escapeKey(absPath) + '.webp'
-    const expectedPreviewName = escapeKey(absPath) + '.jpg'
-    const expectedPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, expectedPreviewName)
-    const expectedThumbAbs = path.join(PATHS.THUMBS_BASE_PATH, expectedThumbName)
-
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
     const db = getDB()
     // 按 storageKey 找已有记录并沿用它的 id：图库「重新指定位置」后照片 id 保持不变，不再等于 sha1(新路径)，
     // 所以不能再靠 sha1(路径) 反查；只有新照片才用 sha1(路径) 生成 id
     const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey, previewUrl, previewSize, previewLastViewedAt FROM photos WHERE storageKey = ?').get(storageKey) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null, previewKey?: string | null, previewUrl?: string | null, previewSize?: number | null, previewLastViewedAt?: string | null } | undefined
     const id = existing?.id ?? newPhotoId(storageKey)
+
+    // 预计缓存文件名与路径（统一由照片 id 推出）
+    const expectedThumbName = thumbFileName(id)
+    const expectedMiniThumbName = miniThumbFileName(id)
+    const expectedPreviewName = heicPreviewFileName(id)
+    const expectedPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, expectedPreviewName)
+    const expectedThumbAbs = path.join(PATHS.THUMBS_BASE_PATH, expectedThumbName)
+
     const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
     const existingThumbName = existing?.thumbnailKey || expectedThumbName
     const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
@@ -211,7 +213,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     }
     const aspectRatio = width && height ? width / height : undefined
     const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash, miniThumbnailBuffer, miniThumbnailVersion } = await generateThumbnail(thumbSource)
-    const miniThumbAbs = path.join(PATHS.MINI_THUMBS_BASE_PATH, thumbName)
+    const miniThumbAbs = path.join(PATHS.MINI_THUMBS_BASE_PATH, expectedMiniThumbName)
     timers.thumbEnd = performance.now();
 
     // 屏幕尺寸预览：按图库设置决定扫描时是否预先生成。on-demand / off 模式下扫描时不生成，但保留已有的预览记录（除非不再满足门槛）
@@ -233,7 +235,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
         try {
           const g = await generateScreenPreview(file, plan.edge)
           previewBuffer = g.buffer
-          previewKey = screenPreviewKey(storageKey)
+          previewKey = screenPreviewFileName(id)
           previewUrl = screenPreviewUrl(previewKey, g.version)
           previewSize = g.buffer.length
         } catch (e: any) {
@@ -265,8 +267,8 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
       thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
       thumbhash: disabled.thumbhash ? null : thumbhash,
-      miniThumbnailKey: disabled['mini-thumb'] ? null : thumbName,
-      miniThumbnailUrl: disabled['mini-thumb'] ? null : `/mini-thumb/${thumbName}?v=${miniThumbnailVersion}`,
+      miniThumbnailKey: disabled['mini-thumb'] ? null : expectedMiniThumbName,
+      miniThumbnailUrl: disabled['mini-thumb'] ? null : `/mini-thumb/${expectedMiniThumbName}?v=${miniThumbnailVersion}`,
       previewKey: previewKey ?? null,
       previewUrl,
       previewSize,
@@ -550,7 +552,7 @@ export async function scanOnce(
           // ignore thumb cleanup failures
         }
         try {
-          const miniKey = r.miniThumbnailKey || r.thumbnailKey
+          const miniKey = r.miniThumbnailKey || miniThumbFileName(r.id)
           if (miniKey) {
             const mini = safeJoin(PATHS.MINI_THUMBS_BASE_PATH, miniKey)
             if (fs.existsSync(mini)) fs.unlinkSync(mini)
@@ -561,7 +563,7 @@ export async function scanOnce(
         removeScreenPreview(r.previewKey) // 屏幕尺寸预览
         try {
           // HEIC 的预览图（不存在则跳过）
-          const preview = path.join(PATHS.PREVIEWS_BASE_PATH, escapeKey(normalizeKey(rawKey)) + '.jpg')
+          const preview = path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id))
           if (fs.existsSync(preview)) fs.unlinkSync(preview)
         } catch {
           // ignore preview cleanup failures

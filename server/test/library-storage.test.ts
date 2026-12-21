@@ -11,7 +11,7 @@ const { getDB, prepareDB } = await import('../src/db')
 const { PATHS } = await import('../src/config')
 const storage = await import('../src/services/libraryStorage')
 const { removeLibrary } = await import('../src/services/libraries')
-const { escapeKey, normalizeKey } = await import('../src/utils/keys')
+const { heicPreviewFileName, miniThumbFileName, screenPreviewFileName, thumbFileName } = await import('../src/utils/cacheNames')
 
 prepareDB()
 const db = getDB()
@@ -49,15 +49,16 @@ type Seed = { id: string; root: string | null; thumb?: number; mini?: number; he
 // 写入一张照片和它的各种文件；文件大小用参数指定（不传就不生成该文件）
 function seed(p: Seed) {
   const storageKey = `/photos/${p.id}.jpg`
-  const thumbName = escapeKey(storageKey) + '.webp'
-  const previewName = escapeKey(normalizeKey(storageKey)) + '.jpg'
-  const screenName = escapeKey(storageKey) + '.jpg'
+  const thumbName = thumbFileName(p.id)
+  const miniName = miniThumbFileName(p.id)
+  const previewName = heicPreviewFileName(p.id)
+  const screenName = screenPreviewFileName(p.id)
   if (p.thumb) put(PATHS.THUMBS_BASE_PATH, thumbName, p.thumb)
-  if (p.mini) put(PATHS.MINI_THUMBS_BASE_PATH, thumbName, p.mini)
+  if (p.mini) put(PATHS.MINI_THUMBS_BASE_PATH, miniName, p.mini)
   if (p.heic) put(PATHS.PREVIEWS_BASE_PATH, previewName, p.heic)
   if (p.screen) put(PATHS.SCREEN_PREVIEWS_BASE_PATH, screenName, p.screen)
   db.prepare('INSERT INTO photos (id, storageKey, thumbnailKey, miniThumbnailKey, previewKey, scanRoot, fileSize, dateTaken) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
-    p.id, storageKey, thumbName, p.mini ? thumbName : null, p.screen ? screenName : null, p.root, 1000, '2025-01-01T12:00:00.000Z',
+    p.id, storageKey, thumbName, p.mini ? miniName : null, p.screen ? screenName : null, p.root, 1000, '2025-01-01T12:00:00.000Z',
   )
 }
 
@@ -190,7 +191,7 @@ describe('缓存与刷新', () => {
     assert.deepEqual(itemOf(storage.getLibraryStorage().snapshot!, '/photos/A').screenPreviews, { files: 0, bytes: 0 })
 
     // 模拟补生成：写文件并登记 previewKey
-    const name = escapeKey('/photos/a1.jpg') + '.jpg'
+    const name = screenPreviewFileName('a1')
     put(PATHS.SCREEN_PREVIEWS_BASE_PATH, name, 2048)
     db.prepare('UPDATE photos SET previewKey = ? WHERE id = ?').run(name, 'a1')
     storage.invalidateLibraryStorage()

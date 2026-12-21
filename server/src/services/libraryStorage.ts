@@ -2,7 +2,8 @@ import fs, { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getDB } from '../db'
 import { PATHS } from '../config'
-import { escapeKey, normalizeKey } from '../utils/keys'
+import { normalizeKey } from '../utils/keys'
+import { heicPreviewFileName } from '../utils/cacheNames'
 import { onTaskChange } from './tasks'
 
 /**
@@ -114,9 +115,7 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
   // 认领一个文件：存在且还没被别的照片认领，才算进这个图库
   const claim = (c: Category, key: string | null | undefined, root: string | null) => {
     if (!key) return
-    let k = fold(normalizeKey(key))
-    // 旧数据的缩略图键可能带 thumbs/ 前缀（同 routes/images.ts 的兼容）
-    if (c === 'thumbs' && !files[c].has(k)) k = fold(normalizeKey(key).replace(/^thumbs\//, ''))
+    const k = fold(normalizeKey(key))
     if (claimed[c].has(k)) return
     const f = files[c].get(k)
     if (!f) return
@@ -128,10 +127,10 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
   }
 
   const rows = getDB()
-    .prepare('SELECT scanRoot, storageKey, thumbnailKey, miniThumbnailKey, previewKey FROM photos')
+    .prepare('SELECT id, scanRoot, thumbnailKey, miniThumbnailKey, previewKey FROM photos')
     .iterate() as IterableIterator<{
+      id: string
       scanRoot: string | null
-      storageKey: string | null
       thumbnailKey: string | null
       miniThumbnailKey: string | null
       previewKey: string | null
@@ -140,8 +139,8 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
     const root = r.scanRoot ?? null
     claim('thumbs', r.thumbnailKey, root)
     claim('miniThumbs', r.miniThumbnailKey, root)
-    // HEIC 转出的预览按原图路径命名（同 scan.ts / libraries.ts），没有的照片查不到文件，自然不算
-    if (r.storageKey) claim('previews', escapeKey(normalizeKey(r.storageKey)) + '.jpg', root)
+    // HEIC 转出的预览没有数据库列，统一按照片 id 命名（同 scan.ts / libraries.ts），没有的照片查不到文件，自然不算
+    claim('previews', heicPreviewFileName(r.id), root)
     claim('screenPreviews', r.previewKey, root)
   }
 

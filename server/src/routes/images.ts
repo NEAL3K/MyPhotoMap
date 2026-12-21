@@ -78,21 +78,8 @@ imagesRouter.get('/mini-thumb/*', (req, res) => {
 imagesRouter.get('/thumb/*', (req, res) => {
   try {
     const key = normalizeKey((req.params as any)[0] || '')
-    const candidates: string[] = []
-    // Primary path (new scheme)
-    candidates.push(safeJoin(PATHS.THUMBS_BASE_PATH, key))
-    // Back-compat: old scheme had an extra leading `thumbs/`
-    if (key.startsWith('thumbs/')) {
-      candidates.push(safeJoin(PATHS.THUMBS_BASE_PATH, key.replace(/^thumbs\//, '')))
-    } else {
-      candidates.push(safeJoin(PATHS.THUMBS_BASE_PATH, `thumbs/${key}`))
-    }
-
-    let file: string | undefined
-    for (const c of candidates) {
-      if (fs.existsSync(c)) { file = c; break }
-    }
-    if (!file) return res.status(404).end()
+    const file = safeJoin(PATHS.THUMBS_BASE_PATH, key)
+    if (!fs.existsSync(file)) return res.status(404).end()
 
     // 缩略图 URL 带 ?v=内容版本，内容变化 URL 即变化，因此可长期 immutable 缓存；
     // sendFile 自带 ETag / Last-Modified / 304 支持
