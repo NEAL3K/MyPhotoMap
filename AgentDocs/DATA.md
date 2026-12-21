@@ -69,7 +69,7 @@
 | HTTP / 命令行的参数 | `/api/photos/:id`、`/:id/screen`、`/:id/tiles`、`/:id/tile`、`/:id/portfolio`、`/:id/place`、`/api/photos?ids=`、`photomap album add --ids` 等 | — | id 不存在：相册加入 / 移出忽略并报告（`splitKnown`），其余 404 | — |
 | 内存缓存 | `services/tiles.ts` 的放大瓦片整图按照片 id 缓存 | — | 随进程，换张或关查看器时释放 | — |
 
-不引用照片 id 的：建议草稿 id（`sha1(预设 id|筛选条件 JSON)`）、`dismissed_suggestions`（只存筛选条件）、前端 `localStorage`（只存草稿 id、失败任务 id）。
+不引用照片 id 的：建议草稿 id（`sha1(预设 id|筛选条件 JSON)`）、`dismissed_suggestions`（只存筛选条件）、前端 `localStorage`（只存草稿 id、失败任务 id、以及按图库根路径记录断开高像素预览前模式的 `libraryPreviewModeMemory`）。
 
 ### 2.2 挂在照片行上的数据
 
@@ -166,7 +166,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 组的自动地名：`autoName` 等、`place_raw` | `place_groups`、`place_raw` | 外部地图服务；已存候选可免费重新挑选 | `geocodePendingGroups`（**走外部 API，花额度**）；`recomputeAutoNames()`（只用已存候选，不花额度）；清掉：`libraries.ts` 的 `clearLibraryAutoPlaceNames`（保留手动名） |
 | 缩略图、迷你缩略图、占位图、HEIC 转换图、高像素预览 | 文件 + 对应列 | 原图 | 各补齐任务（`*Backfill.ts`，`fill` 补缺 / `rebuild` 重做；是否允许按图库设置，见 `cacheRules.ts`）；图库对话框「空间与维护」的「补齐 / 全部重新生成」；`pnpm backfill-previews` |
 | EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
-| 缓存占用统计 | 内存快照 | 四个缓存目录第一层普通文件与 `photos` 引用关系（`scanStorage()`，HEIC 转换图仅认领 `mimeType = 'image/heic'`） | `libraryStorage.ts` 的 `invalidateLibraryStorage()`（清理残留缓存见 `cleanOrphanCache()`） |
+| 缓存占用统计 | 内存快照 | 四个缓存目录第一层普通文件与 `photos` 引用关系（`scanStorage()`，HEIC 转换图仅认领 `mimeType = 'image/heic'`） | `libraryStorage.ts` 的 `invalidateLibraryStorage()`、`scheduleLibraryStorageRefresh()`（5 秒节流合并 + 800ms 防抖，供 `screenPreview.ts` 的 `doEnsure()` 在按需生成预览后调用）；`getOnDemandPreviewDisplayBytes()` 优先按快照汇总按需图库占用（快照为 null 回退查库），淘汰逻辑仍查库；清理残留缓存见 `cleanOrphanCache()` |
 | 相册成员、实际封面、散页、相纸预览、建议草稿、图库列表的统计 | **不落库**，每次查询实时算 | — | — |
 
 重算入口**不能写用户数据**：上面这些只写派生列，不碰 `portfolioPick`、`placeOverride`；扫描对已有照片的 `UPDATE` 也不含这两列。
