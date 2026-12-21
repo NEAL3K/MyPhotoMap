@@ -3,15 +3,34 @@ import type { LibraryInfo, LibraryMaintSummary } from './types'
 /**
  * 批量补齐 / 重新生成「真正会处理哪些」的统一算法：批量表底栏、关系图节点卡片、单个图库的维护行都用它，
  * 显示的张数只算真正会被生成的部分。规则与后端 server/src/services/cacheRules.ts 保持一致（后端是最终把关的一方）：
- * - 迷你缩略图、占位图、HEIC 转换：该图库已停用这一项就跳过
- * - 高像素预览只有「预先生成」的图库才会被补齐 / 重新生成；「查看时生成」的图库等打开照片时才生成，「停用」的永远不生成，都跳过
+ * - 迷你缩略图、占位图、HEIC 转换：该图库已关闭这一项就跳过
+ * - 高像素预览只有「提前备好」的图库才会被补齐 / 重新生成；「看时再备」的图库打开照片时才备，「已关闭」的不备，都跳过
  */
 
 export type CacheKind = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
 export type SkipReason = 'on-demand' | 'off' | 'disabled'
 
+/** 高像素预览方式的统一文案与悬停提示（列表视图、关系图、批量表、设置中心共用，见 AgentDocs/COPY.md） */
+export const PREVIEW_MODE_COPY = {
+  eager: {
+    label: '提前备好',
+    tip: '扫描时就备好，打开最快，一直保留',
+  },
+  'on-demand': {
+    label: '看时再备',
+    tip: '打开照片时才备，更省空间；超出缓存上限后先清掉最久没看的',
+  },
+  off: {
+    label: '已关闭',
+    option: '关闭',
+    tip: '已关闭，查看照片时直接加载原图',
+  },
+} as const
+
+export const CACHE_LIMIT_TIP = '只管「看时再备」的预览；「提前备好」的不受影响'
+
 export const CACHE_KINDS: { key: CacheKind; label: string; verb: string; rebuildNote: string }[] = [
-  { key: 'thumb', label: '缩略图', verb: '缩略图', rebuildNote: '会一并刷新从它派生的占位图和迷你缩略图。' },
+  { key: 'thumb', label: '缩略图', verb: '缩略图', rebuildNote: '会一并刷新占位图和迷你缩略图。' },
   { key: 'mini-thumb', label: '迷你缩略图', verb: '迷你缩略图', rebuildNote: '从已有缩略图重新生成。' },
   { key: 'thumbhash', label: '占位图', verb: '占位图', rebuildNote: '从已有缩略图重新计算。' },
   { key: 'heic', label: 'HEIC 转换', verb: 'HEIC 转换', rebuildNote: '会重新读取 HEIC 原图。' },
@@ -85,14 +104,14 @@ export type LibKindStatus = { text: string; warn: boolean; muted: boolean }
 export function libKindStatus(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSummary | undefined): LibKindStatus {
   const p = libKindPlan(kind, lib, s)
   if (kind === 'preview') {
-    if (lib.previewMode === 'off') return { text: '已停用', warn: false, muted: true }
+    if (lib.previewMode === 'off') return { text: '已关闭', warn: false, muted: true }
     if (!s) return { text: '—', warn: false, muted: false }
     if (p.relevant === 0) return { text: '无大图', warn: false, muted: false }
-    // 查看时生成的图库没有「缺口」：只显示已有多少，不标黄
+    // 看时再备的图库没有「缺口」：只显示已有多少，不标黄
     const done = s.previewDone
     return { text: `${done.toLocaleString()} / ${p.relevant.toLocaleString()}`, warn: !p.skip && p.relevant - done > 0, muted: false }
   }
-  if (p.skip) return { text: '已停用', warn: false, muted: true }
+  if (p.skip) return { text: '已关闭', warn: false, muted: true }
   if (!s) return { text: '—', warn: false, muted: false }
   if (kind === 'heic' && p.total === 0) return { text: '无 HEIC', warn: false, muted: false }
   const missing = p.fill
@@ -180,7 +199,7 @@ export function kindPlanOf(kind: CacheKind, libs: LibraryInfo[], summaries: Reco
   return batchPlan(libs, summaries).kinds.find((k) => k.key === kind)!
 }
 
-/** 所选图库里「已经生成了多少张」，不管这些图库现在会不会再生成（删除已生成文件按它判断有没有东西可删） */
+/** 所选图库里「已经存了多少张」，不管这些图库现在会不会再备（清理缓存按它判断有没有东西可清） */
 export function generatedCount(kind: CacheKind, libs: LibraryInfo[], summaries: Record<string, LibraryMaintSummary>): number {
   let n = 0
   for (const l of libs) {
@@ -191,11 +210,10 @@ export function generatedCount(kind: CacheKind, libs: LibraryInfo[], summaries: 
   return n
 }
 
-/** 被跳过图库的一行说明，例如「2 个图库为查看时生成，不在此列」 */
+/** 被跳过图库的一行说明，例如「1 个图库为看时再备，不计入」 */
 export function skipNote(reason: SkipReason, count: number): string {
-  if (reason === 'on-demand') return `${count} 个图库为查看时生成，不在此列`
-  if (reason === 'off') return `${count} 个图库已停用预览，不在此列`
-  return `${count} 个图库已停用这一项，不在此列`
+  if (reason === 'on-demand') return `${count} 个图库为看时再备，不计入`
+  return `${count} 个图库已关闭，不计入`
 }
 
 /** 汇总所有类别里被跳过的说明（同一个图库、同一原因只说一次，按原因给出涉及的图库数） */
