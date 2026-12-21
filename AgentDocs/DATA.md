@@ -1,0 +1,217 @@
+# 数据依赖
+
+改数据库表、照片 id 或路径、缓存文件命名、扫描或删除逻辑前先读这一页。本页只记**不常变、一改就会牵连别处**的东西，不是接口大全；写法见 [DOCS.md](DOCS.md)。出处都写到文件和函数，不写行号。
+
+> **草稿标记**：带〔#120〕的条目，按 PR #120「重新指定图库位置」合并后的行为写，合并前代码里还没有（出处在分支 `NEAL3K/issue-118-relocate-library`）。#120 合并后删掉标记。
+
+目录：
+
+0. 总览：表和设置放在哪
+1. 照片怎么认
+2. 按照片 id 引用的地方
+3. 按路径引用的地方
+4. 派生数据和用户数据
+5. 改动前检查清单
+6. 维护本页
+
+---
+
+## 0. 总览：表和设置放在哪
+
+主库 `server/data/app.sqlite3`（路径见 `server/src/config.ts` 的 `PATHS.DB_PATH`，相对启动工作目录），建表和迁移都在 `server/src/db.ts` 的 `prepareDB()`：`CREATE TABLE IF NOT EXISTS` 建表，后加的列靠 `ALTER TABLE ADD COLUMN` 补，旧库不用重置。
+
+| 表 | 存什么 | 本页哪一节 |
+|---|---|---|
+| `photos` | 每张照片一行：文件信息、EXIF、缓存记录、派生判定、两列手动数据 | 全部 |
+| `albums` | 相册：名称、说明、封面、筛选条件（JSON）、顺序、来源预设 | 2、3、4.2 |
+| `album_photos` | 相册里的手动加入 / 移出 | 2、4.2 |
+| `album_moves` | 「移到相册」的移动记录，供放回用 | 2、4.2 |
+| `album_presets` | 自动建议的预设（内置 + 自定义） | 4.2 |
+| `dismissed_suggestions` | 被忽略的建议草稿：只记范围（筛选条件 JSON） | 2.3、3、4.2 |
+| `place_groups` / `place_raw` | 地点组与地理编码原始响应 | 2.3、4 |
+| `settings` | 键值设置 | 3、4.2 |
+| `api-usage.sqlite3`（另一个文件） | `api_usage` 用量、`api_keys` 密钥；重置数据库不会清它 | 4.2 |
+
+数据库只有两处外键，都指向 `albums`（`album_photos.albumId`、`album_moves.fromAlbumId`，`ON DELETE CASCADE`；`getDB()` 里 `foreign_keys = ON`）。**其余所有跨表引用（照片 id、地点组 id、相册 id）都没有外键、没有级联**，靠代码自己维护。
+
+---
+
+## 1. 照片怎么认
+
+| 概念 | 含义 | 出处 |
+|---|---|---|
+| 照片 id | `photos.id`，主键，40 位十六进制。新照片 = `sha1(storageKey)`；〔#120〕若这个 id 已被占用（例如旧路径的 id 还在一张搬了家的照片身上），改算 `sha1(storageKey + "\n" + 序号)`，序号从 1 起。**入库后不再随路径变化**；已入库的照片靠 `storageKey` 反查并沿用原 id，不再用 `sha1(路径)` 反查 | `services/scan.ts` 的 `processPhotoFile`；〔#120〕`newPhotoId` |
+| `storageKey` | 照片文件的完整绝对路径，正斜杠（`normalizeKey`），大小写、盘符写法照扫描时拿到的原样保留。`/local-image/*` 只放行库里 `storageKey` 精确匹配的路径 | `services/scan.ts`；`routes/local-images.ts` |
+| `scanRoot` | 扫描时给的文件夹，`normalizeKey(path.resolve(...))`；扫描根**只往外扩**：新旧根有包含关系时留外层的，与扫描顺序无关；旧记录为 NULL（「未归属」） | `utils/scanRoot.ts` 的 `pickOuterRoot` |
+| 图库 | **没有 libraries 表**。图库 = `photos` 里 `scanRoot` 的去重（`GROUP BY scanRoot`），NULL 单独算一组；图库级设置按根路径记在 `settings`（第 3 节） | `services/libraries.ts` 的 `listLibraries` |
+
+### 照片 id 什么时候不能变
+
+第 2 节列的引用处没有外键，id 一变，它们全部变成孤儿，而且没有任何清理逻辑会发现。所以：
+
+- **改路径不等于改 id**：搬家、改图库位置一律保留 id，只改路径字段（〔#120〕`services/libraryRelocate.ts` 的 `applyRelocate`）。不要用「删掉图库再重扫」代替搬家。
+- **删除后重扫回来，id 不一定相同**：新 id = `sha1(当前路径)`。照片 id 恰好等于 `sha1(现路径)`（从没搬过家）时，手动记录能接上；〔#120〕搬过家的照片被删后在新路径重扫，id 是新的，旧的手动记录接不上。
+- **磁盘上直接改名、移动文件**（不走 #120 的流程）：新路径 = 新 id，旧记录被下一次扫描清理删掉，手动记录变孤儿。
+
+---
+
+## 2. 按照片 id 引用的地方
+
+### 2.1 引用 `photos.id` 的字段
+
+「删除照片」指整行 `DELETE FROM photos`，有三个入口：扫描清理（文件没了，`scanOnce` 末尾）、移除图库（`services/libraries.ts` 的 `removeLibrary`）、重置数据库（`services/reset.ts`，连库文件一起删）。
+
+| 位置 | 用途 | 外键 | 删除照片后 | 重新扫描回来 |
+|---|---|---|---|---|
+| `album_photos.photoId` | 相册里的手动加入（1）/ 移出（-1） | 无 | 记录留着；成员查询都 `JOIN`/`EXISTS` 到 `photos`，所以不计入张数 | id 相同则立即继续生效；id 不同则成孤儿，不会自动清理（只有 `albums.ts` 的 `resetPhotos` 按 id 清） |
+| `album_moves.photoId` | 移动记录（放回用） | 无（`fromAlbumId` 有） | 同上 | 同上 |
+| `albums.coverPhotoId` | 手动设定的封面 | 无；写入时 `checkCover` 校验照片存在 | 留着；读取时只有它仍是成员才用，否则退回最早拍的成员，不报错 | id 相同则自动恢复 |
+| `photos.originalPhotoId` | 成片配对到的原片 | 无 | 派生，下次 `recomputeEditDetection` 整体重写 | 重算 |
+| 连拍组 id（`photos.seqGroupId`） | 部分组 id 由成员的拍摄时间和首张 id 哈希而来（`sequenceGroups.ts`） | 无 | 派生，整体重写 | 重算 |
+| HTTP / 命令行的参数 | `/api/photos/:id`、`/:id/screen`、`/:id/tiles`、`/:id/tile`、`/:id/portfolio`、`/:id/place`、`/api/photos?ids=`、`photomap album add --ids` 等 | — | id 不存在：相册加入 / 移出忽略并报告（`splitKnown`），其余 404 | — |
+| 内存缓存 | `services/tiles.ts` 的放大瓦片整图按照片 id 缓存 | — | 随进程，换张或关查看器时释放 | — |
+
+不引用照片 id 的：建议草稿 id（`sha1(预设 id|筛选条件 JSON)`）、`dismissed_suggestions`（只存筛选条件）、前端 `localStorage`（只存草稿 id、失败任务 id）。
+
+### 2.2 挂在照片行上的数据
+
+这类数据跟着**行**走：行被删，数据就没了，重扫是重新 `INSERT`，不会恢复。
+
+| 字段 | 用途 | 重扫时 | 行被删 |
+|---|---|---|---|
+| `photos.portfolioPick` | 手动成片标记：1 手动加入，-1 手动排除，NULL 自动 | 扫描的 `UPDATE` 不写它 | 丢 |
+| `photos.placeOverride` | 单张手动地名 | 同上 | 丢 |
+| `photos.placeGroupId` | 所属地点组 | 同上；由 `assignPlaceGroups` 维护 | 随行 |
+
+### 2.3 同类：按地点组 id 引用
+
+`place_groups.id` 自增、不复用，也没有外键。
+
+| 位置 | 用途 | 组被删（组内照片全没了）后 |
+|---|---|---|
+| `photos.placeGroupId` | 所属组 | `assignPlaceGroups` 末尾把指向不存在的组的照片置 NULL |
+| `place_raw.groupId` | 地理编码原始响应 | 随组一起删（同函数） |
+| `albums.filter.placeGroupIds`、`dismissed_suggestions.filter.placeGroupIds` | 「某几个地点组」的筛选条件；自动建议生成的相册就是这种 | **不处理**：条件里的旧组 id 匹配不到任何照片，相册悄悄变空；照片之后重扫回来会建**新**组、新 id，旧条件也接不上 |
+
+---
+
+## 3. 按路径引用的地方
+
+### 3.1 写法
+
+统一正斜杠；`storageKey` / `scanRoot` 保留扫描时的大小写；盘符根写成 `C:/`；非根目录不带尾斜杠。转换用 `utils/keys.ts` 的 `normalizeKey`（只换斜杠）和 `utils/folderPath.ts` 的 `normalizeFolderPath`（还折叠多余斜杠、去尾斜杠、处理 `//` 开头的 UNC）。
+
+### 3.2 数据库和设置里存了路径的地方
+
+| 位置 | 存的是什么 | 路径变了要怎么办 |
+|---|---|---|
+| `photos.storageKey` | 文件绝对路径 | 换成新路径 |
+| `photos.scanRoot` | 图库根；所有「按图库」的 SQL 都是 `scanRoot = ?` 精确等值 | 换成新根 |
+| `photos.originalUrl` | `/local-image/<encodeURIComponent(storageKey)>`；HEIC 且有转换图时是 `/preview/<转换图文件名>` | 重新拼 |
+| `photos.thumbnailKey` / `thumbnailUrl` | 缓存文件名（见 3.3）/ `/thumb/<文件名>?v=内容版本` | 文件重命名 + 两列同步改，URL 保留 `?v=` |
+| `photos.miniThumbnailKey` / `miniThumbnailUrl` | 同上，`/mini-thumb/…` | 同上 |
+| `photos.previewKey` / `previewUrl` | 同上，`/screen/…` | 同上 |
+| `photos.livePhotoVideoUrl` / `livePhotoVideoKey` | 扫描现在固定写 NULL，没有数据 | 不用管 |
+| `albums.filter` 的 `folders` | 文件夹路径前缀（规范化绝对路径，含子文件夹） | 旧根之内的路径换到新根，否则这类相册会变空 |
+| `dismissed_suggestions.filter` 的 `folders` | 同上 | 同上（〔#120〕`remapFilterFolders` 两张表都改） |
+| `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | JSON 对象，键 = 图库根（Windows 下小写，NULL 用 `__null__`）；值是高像素预览方式、已关闭的项、上次扫描时间 | 〔#120〕`moveLibrarySettings` 把键从旧根换到新根；移除图库用 `deleteLibrarySettings` 清 |
+| `settings`：`editedFolders` | 成片**文件夹名**（不含分隔符，不分大小写），不是路径；判定时只看 `scanRoot` 以下的目录段，所以 `scanRoot` 或相对路径变了，判定结果会变 | 路径变后重算成片判定 |
+| 后台任务的 `target`（内存，不落库） | 图库根，同写法 | 不用管，但搬家时要拒绝有任务在跑 |
+| 画廊网址的 `folder=` 参数（`web/src/utils/galleryFilterUrl.ts`） | 文件夹路径，存在网址里 | 书签里的旧网址不会被改 |
+| 环境变量 `PHOTOS_BASE_PATH`、`THUMBS_BASE_PATH`、`MINI_THUMBS_BASE_PATH`、`PREVIEWS_BASE_PATH`、`SCREEN_PREVIEWS_BASE_PATH` | 默认扫描目录和四个缓存目录，都**相对启动时的工作目录**解析 | — |
+
+不存路径的：`albums` 的其他列、`album_presets.params`（预设参数里没有文件夹字段）、`place_groups`、`place_raw`。
+
+### 3.3 缓存文件命名
+
+文件名由**路径**（不是 id）推出：`escapeKey(storageKey)` = 把 `/ \ : * ? " < > |` 换成 `_`，再去掉最后一个扩展名（`utils/keys.ts`）。所以同一个路径永远对应同一个文件名，改路径就要改文件名。
+
+| 缓存 | 目录（默认，相对启动工作目录） | 文件名 | 库里的记录 |
+|---|---|---|---|
+| 缩略图 | `PATHS.THUMBS_BASE_PATH`（`./data/thumbs`） | `escapeKey(storageKey).webp` | `thumbnailKey`、`thumbnailUrl` |
+| 迷你缩略图 | `MINI_THUMBS_BASE_PATH`（`./data/mini-thumbs`） | 与缩略图同名 | `miniThumbnailKey`、`miniThumbnailUrl` |
+| HEIC 转换图 | `PREVIEWS_BASE_PATH`（`./data/previews`） | `escapeKey(storageKey).jpg` | **没有列**，用到时由 `storageKey` 现算；`originalUrl` 指向它 |
+| 高像素预览（屏幕预览） | `SCREEN_PREVIEWS_BASE_PATH`（`./data/screen-previews`） | `screenPreviewKey(storageKey)`，同样是 `escapeKey(...).jpg` | `previewKey`、`previewUrl`、`previewSize`、`previewLastViewedAt` |
+| 占位图 | 无文件 | — | `thumbhash` 列 |
+
+按这套规则找文件的地方（改命名要全部改）：`services/scan.ts`（判断「未变化」、清理删除的照片）、`services/libraries.ts` 的 `removeLibrary`、`services/libraryStorage.ts`（认领文件、算占用）、`thumbBackfill.ts` / `miniThumbBackfill.ts` / `heicBackfill.ts` / `previewBackfill.ts` / `thumbhashBackfill.ts`、`screenPreview.ts`、`services/reset.ts`（清目录）、`routes/images.ts`（`/thumb`、`/mini-thumb`、`/preview`、`/screen` 按文件名读）、`src/scripts/regenerate-thumbnails.ts`（脚本里**自带一份** `escapeKey` 拷贝）、〔#120〕`libraryRelocate.ts`（重命名）。旧数据的缩略图键可能带 `thumbs/` 前缀，读取处都有兼容。
+
+URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃旧缓存。只改文件名不改内容时，保留原来的 `?v=`。
+
+### 3.4 路径比较规则
+
+同一个「是不是同一个路径」，代码里有几套不同的规则，**新代码按下表选工具，不要自己写 `toLowerCase`**：
+
+| 场景 | 规则 | 出处 |
+|---|---|---|
+| SQL 里 `scanRoot = ?`、`storageKey = ?` | 精确，区分大小写、区分斜杠 | `libraries.ts`、`scan.ts`、`*Backfill.ts` 的 `rootClause` |
+| 文件夹筛选（`filter.folders`） | 先规范化；盘符路径（`C:/`）和 UNC（`//` 开头）不分大小写，POSIX 路径区分；按目录边界匹配（前缀补 `/`，且文件路径要比前缀更长，所以只匹配目录**之下**的照片，不含目录本身） | `utils/folderPath.ts`；SQL 函数 `in_folder_prefix`（`db.ts`） |
+| 扫描根的包含关系 | 按路径段比较，**永远不分大小写**，`\` 与 `/` 等价，不看平台 | `utils/scanRoot.ts` 的 `isAncestorPath`、`pickOuterRoot` |
+| 图库级设置的键、后台任务 `target`、各补齐任务的 `sameRoot`、占用统计认领文件 | 看**运行平台**：Windows 整体转小写，其他平台精确 | `librarySettings.ts` 的 `keyOf`、`tasks.ts` 的 `sameTarget`、`*Backfill.ts`、`libraryStorage.ts` 的 `fold` |
+| 〔#120〕重新指定位置 | 是否同一路径看路径形态（盘符 / UNC 不分大小写）；与别的图库是否重叠用 `isAncestorPath`；`filter.folders` 的重映射用 `folderCompareKey` | `libraryRelocate.ts` 的 `sameKey` |
+| 成片文件夹名 | 目录段转小写后比；是否在 `scanRoot` 之下用 `isAncestorPath` | `editDetection.ts` 的 `inEditedFolder` |
+| 前端 | `LibraryDialog.vue` 的 `normRoot`（`\`→`/`、去尾 `/`、盘符路径转小写，不认 UNC）；〔#120〕`web/src/utils/folderPath.ts` 的 `normFolder`（同）；另有几处直接 `===`（`LibraryDialog.vue` 的占用快照匹配、`LibraryGraphCard.vue`、`composables/cacheMaint.ts`） | — |
+
+---
+
+## 4. 派生数据和用户数据
+
+### 4.1 可以随时重算的
+
+| 数据 | 存在哪 | 由什么算出 | 重算入口 |
+|---|---|---|---|
+| 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。自动触发：扫描结束、`removeLibrary`、〔#120〕`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
+| 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`；触发时机同上。线索列：`pnpm backfill-sequence-signals` |
+| 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的 GPS 与拍摄时间 | `places.ts` 的 `assignPlaceGroups()`；扫描结束、`removeLibrary` 调用。`pnpm backfill-places` |
+| 地名解析结果：`photos.locationName`、`city`、`country` | `photos` | `placeOverride` → 组的 `overrideName` → `autoName` → 组的 `city` | `places.ts` 的 `resolvePhotos()`（可只算一个组） |
+| 组的自动地名：`autoName` 等、`place_raw` | `place_groups`、`place_raw` | 外部地图服务；已存候选可免费重新挑选 | `geocodePendingGroups`（**走外部 API，花额度**）；`recomputeAutoNames()`（只用已存候选，不花额度）；清掉：`libraries.ts` 的 `clearLibraryAutoPlaceNames`（保留手动名） |
+| 缩略图、迷你缩略图、占位图、HEIC 转换图、高像素预览 | 文件 + 对应列 | 原图 | 各补齐任务（`*Backfill.ts`，`fill` 补缺 / `rebuild` 重做；是否允许按图库设置，见 `cacheRules.ts`）；`pnpm regen-thumbs`、`pnpm backfill-previews` |
+| EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
+| 缓存占用统计 | 内存快照 | 磁盘上的缓存文件 | `libraryStorage.ts` 的 `invalidateLibraryStorage()` |
+| 相册成员、实际封面、散页、相纸预览、建议草稿、图库列表的统计 | **不落库**，每次查询实时算 | — | — |
+
+重算入口**不能写用户数据**：上面这些只写派生列，不碰 `portfolioPick`、`placeOverride`；扫描对已有照片的 `UPDATE` 也不含这两列。
+
+### 4.2 用户数据：绝不能丢
+
+| 数据 | 位置 | 谁会让它丢 |
+|---|---|---|
+| 相册本身：名称、说明、手动封面、筛选条件、顺序、来源预设 | `albums` | 删相册；重置数据库 |
+| 相册里的手动加入 / 移出 | `album_photos` | 删相册（外键级联）；重置数据库。**删照片不会删它**，这是有意的（见第 2 节）；照片 id 变了会成孤儿 |
+| 移动记录 | `album_moves` | 删来源相册；重置数据库 |
+| 手动成片标记 | `photos.portfolioPick` | 照片行被删（移除图库、扫描清理）；重置数据库 |
+| 手动地名（单张） | `photos.placeOverride` | 同上 |
+| 手动地名（整组） | `place_groups.overrideName` | 组里照片全没了，空组被 `assignPlaceGroups` 删掉；重置数据库 |
+| 自定义预设、改过参数的内置预设 | `album_presets` | 删自定义预设；「恢复默认」；重置数据库（内置预设已存在时 `prepareDB` 不覆盖） |
+| 被忽略的建议 | `dismissed_suggestions` | 在界面里取消忽略；重置数据库 |
+| 成片文件夹、常驻地、相册墙背景参数、扫描线程数、高像素预览缓存上限 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`previewCacheLimitBytes` | 重置数据库 |
+| 图库级设置（预览方式、已关闭的项、上次扫描时间） | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | 移除图库；重置数据库 |
+| API 密钥、用量 | `api-usage.sqlite3` | 界面里删除；**重置数据库不会清** |
+
+新增用户数据列时：不要放进扫描的 `UPDATE` 语句，不要让任何重算入口写它；决定「行被删后要不要保住」，要保住就别存在照片行上，改存单独的表（像 `album_photos` 那样，按 id 记）。
+
+---
+
+## 5. 改动前检查清单
+
+| 要做的改动 | 先读 | 要对照、要做什么 |
+|---|---|---|
+| **改照片 id**（生成规则、与路径脱钩、迁移） | 1、2、4.2 | 第 2 节每一行都要同事务迁移：`album_photos`、`album_moves`、`albums.coverPhotoId`，并保住 `portfolioPick`、`placeOverride`；迁完重算成片、连拍；新 id 的唯一性（〔#120〕`newPhotoId`）。迁不了就不要改 |
+| **改照片路径 / 图库根**（搬家、改大小写、改规范化方式） | 1、3 全部、4.1 | id 保持不变；3.2 每一行都要改；3.3 的缓存文件按新路径重命名，库里的 key 和 URL 同步改，目标名撞上别张照片的旧名时要先改临时名；`filter.folders`（`albums`、`dismissed_suggestions` 两处）重映射；图库级设置换键；之后重算成片、连拍，`invalidateLibraryStorage()`；有后台任务时拒绝；全程一个事务、出错能回滚。参考〔#120〕`libraryRelocate.ts` |
+| **删除照片**（新增删除入口、改扫描清理或移除图库） | 2、3.3、4.2 | 删 `photos` 行，同时删四类缓存文件（HEIC 转换图没有列，要按路径现算文件名）；**不要**级联删 `album_photos`、`album_moves`；之后重算成片、连拍、`assignPlaceGroups()` + `resolvePhotos()`；整库移除时清图库级设置；`invalidateLibraryStorage()`。同时想清楚会丢的：`portfolioPick`、`placeOverride`、空组的 `overrideName`，以及引用被删组 id 的筛选条件 |
+| **改缓存命名**（`escapeKey`、后缀、目录、URL 格式） | 3.3、3.4 | 3.3 列出的所有读写方一个不漏；`libraryStorage.ts` 靠同一规则认领文件，改了占用会算成「其他」；旧文件怎么迁移；重置要清到新目录；脚本里的 `escapeKey` 拷贝；〔#120〕重命名逻辑 |
+| **改筛选条件格式**（`PhotoFilter` 增删改字段、`folders` 规范化） | 3.2、3.4、4.2 | `albums.filter` 和 `dismissed_suggestions.filter` 里已经存着旧格式：`validateFilter` 遇到不认识的字段会抛 400，`parseStoredFilter` 读库时再抛「筛选条件已损坏」，会让整个相册列表打不开，所以删字段、改名必须带迁移，只加可选字段才是安全的；路径类字段同步改重映射；同时改命令行 `server/cli/lib/filters.mjs`、前端 `albumFilter.ts`、`galleryFilterUrl.ts` |
+| **新增引用照片 id 的表或字段** | 2、4.2 | 先定三件事：有没有外键（照片没有，照片整行删除又重新插入，不要指望级联）；删照片时留还是清；重扫回来要不要恢复。写进第 2 节的表；用户数据登记到 4.2。引用的是地点组 id 的话看 2.3 |
+| **新增引用路径的表、字段或设置** | 3.2、3.4 | 写进 3.2；搬家流程里加上重映射；比较路径用 3.4 里已有的工具，选哪套规则要写清 |
+| **新增派生列** | 4.1 | 登记重算入口；确认扫描的 `UPDATE` 要不要覆盖它；`db.ts` 里用 `ALTER TABLE ADD COLUMN` 补列 |
+| **新增或修改任何表、列** | 0 | 只用 `prepareDB()` 的 `CREATE TABLE IF NOT EXISTS` + 补列，旧库要能原地升级 |
+
+**新增这类表或字段（引用照片 id、路径、缓存文件，或属于派生 / 用户数据）时，同一个 PR 里更新本页。**
+
+---
+
+## 6. 维护本页
+
+- 触发条件：第 5 节最后一行；#120 合并后删掉全文〔#120〕标记。
+- 本页写的是**约定和依赖关系**，不抄代码；改了函数名、文件名就更新出处。
+- 本页对应的代码范围登记在 [DOCS.md](DOCS.md) 第 3.1 节的对照表里；这些范围内的改动按第 5 节自查。
