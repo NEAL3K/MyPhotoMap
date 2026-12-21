@@ -86,7 +86,8 @@
 /**
  * 画廊筛选栏：
  * - 固定两行：第一行只放一句话条件（复用 FilterSentence.vue），第二行单独放搜索输入框；
- *   窗口较窄时第一行句子自然换行，输入框仍单独占一行。
+ *   窗口较窄时第一行句子自然换行，输入框仍单独占一行。输入框最宽 320px、靠左，窄到不足时与这一行同宽；
+ *   建议浮层以输入框为锚点左对齐，宽度按内容，不受输入框宽度限制。
  * - 搜索框从当前分面结果中就地匹配国家、城市、地名、地点组、相机、镜头、文件夹、年、月、日期。
  * - 右侧有条件时显示「存成相册」「清空」，没条件时显示「收起」。
  */
@@ -346,6 +347,7 @@ defineExpose({ focusSearch, handleGlobalEsc, closePopovers: () => { closeSugg();
 .gf-sbox {
   position: relative;
   width: 100%;
+  max-width: 320px;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -457,6 +459,7 @@ html.dark .gf-btn.primary:hover {
 
   position: fixed;
   z-index: 85;
+  width: max-content;
   min-width: 280px;
   max-width: min(520px, calc(100vw - 24px));
   box-sizing: border-box;
