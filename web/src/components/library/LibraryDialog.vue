@@ -175,7 +175,8 @@
                   @set-preview-mode="onGraphSetPreviewMode"
                   @batch-kind-fill="askBatchKindFill"
                   @batch-kind-rebuild="askBatchKindRebuild"
-                  @batch-kind-delete="askBatchKindDelete" />
+                  @batch-kind-delete="askBatchKindDelete"
+                  @limit-saved="onPreviewLimitSaved" />
                 <LibraryBatchTable v-else
                   :libs="libs"
                   :summaries="maintSummaries"
@@ -280,7 +281,8 @@
                     @open-folder="openFolder"
                     @disconnect-feature="askGraphDisconnect"
                     @reconnect-feature="askGraphReconnect"
-                    @set-preview-mode="onGraphSetPreviewMode" />
+                    @set-preview-mode="onGraphSetPreviewMode"
+                    @limit-saved="onPreviewLimitSaved" />
                   <LibraryMaintPanel v-else
                     :library="cur"
                     :cache-ready="curCacheReady"
@@ -1530,6 +1532,13 @@ async function doRebuildCache() {
     : ctx.key === 'heic' ? heicMaint
     : pvMaint
   await hook.start(ctx.root, 'rebuild')
+}
+
+// 调整按需缓存上限后（可能自动清理了一批旧预览），刷新统计摘要与当前图库状态
+function onPreviewLimitSaved() {
+  void storage.load()
+  void loadMaintSummary()
+  if (cur.value) void pvMaint.load(cur.value.root)
 }
 
 // 切换预览生成方式（单个或批量）

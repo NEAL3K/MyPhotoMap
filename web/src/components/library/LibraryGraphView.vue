@@ -230,6 +230,7 @@
           ref="cardRef"
           :node-key="cardNode"
           :mode="mode"
+          :all-libs="libs"
           :single-lib="singleLib"
           :selected-libs="targetLibs"
           :rows-by-key="rowsByKey"
@@ -248,6 +249,7 @@
           @batch-kind-fill="(k, ts) => emit('batch-kind-fill', k, ts)"
           @batch-kind-rebuild="(k, ts) => emit('batch-kind-rebuild', k, ts)"
           @batch-kind-delete="(k, ts) => emit('batch-kind-delete', k, ts)"
+          @limit-saved="emit('limit-saved')"
         />
       </div>
     </div>
@@ -298,7 +300,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
 import { scrollParentOf, smoothScrollTo } from './graphLayout'
-import { batchPlan, PREVIEW_MODE_COPY } from './libraryCachePlan'
+import { batchPlan, PREVIEW_MODE_COPY, previewBytesOf } from './libraryCachePlan'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
@@ -330,6 +332,7 @@ const emit = defineEmits<{
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-rebuild', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]): void
+  (e: 'limit-saved'): void
 }>()
 
 // ===== 全部图库模式下的范围选择器（默认全选） =====
@@ -653,18 +656,14 @@ const agg = computed(() => {
     placeGroups += l.placeGroups
     if (s) {
       hashBytes += s.thumbhashBytes
-      pvBytes += s.previewBytes
     }
     if (st) {
       thumbBytes += st.thumbs.bytes
       miniBytes += st.miniThumbs.bytes
       heicBytes += st.previews.bytes
-      if (st.screenPreviews.bytes > 0) {
-        pvBytes += st.screenPreviews.bytes - (s?.previewBytes ?? 0)
-      }
     }
+    pvBytes += previewBytesOf(l, props.summaries, props.storageByKey)
   }
-  pvBytes = Math.max(0, pvBytes)
 
   // 各类「已完成 X / 总数」：和卡片顶部、补齐按钮、批量表共用 libraryCachePlan 的同一份计划，只算会生成的图库
   const plan = batchPlan(ts, props.summaries)

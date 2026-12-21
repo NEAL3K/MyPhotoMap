@@ -16,45 +16,24 @@
       </div>
     </header>
 
-    <!-- ===== 单图库模式：固定三行（标题行 / 一句话现状 / 操作按钮），不写长解释 ===== -->
+    <!-- ===== 单图库模式：固定三行（标题行 / 一句话现状 / 操作按钮或按需缓存上限设置行），不写长解释 ===== -->
     <template v-if="mode === 'single' && singleLib">
-      <p class="lgc-desc">
-        <span>{{ singleDesc }}</span>
-        <template v-if="showSingleInlineLimit">
-          <span class="lgc-desc-sep" aria-hidden="true">·</span>
-          <button type="button" class="lgc-inline-limit" :aria-expanded="limitOpen"
-            v-tooltip="CACHE_LIMIT_TIP" @click="limitOpen = !limitOpen">
-            <template v-if="limitLoaded">
-              缓存上限 {{ formatMbLabel(limitSavedMb) }}（已用 {{ formatBytes(limitUsedBytes) }}）
-            </template>
-            <template v-else>缓存上限读取中…</template>
-            <svg class="lgc-detail-caret" :class="{ open: limitOpen }" viewBox="0 0 16 16" width="12" height="12"
-              fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
-              aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
-          </button>
-        </template>
-      </p>
+      <p class="lgc-desc">{{ singleDesc }}</p>
 
-      <!-- 单图库「按需」点击上限行后展开设置区（默认收起，不占行） -->
-      <div v-if="showSingleInlineLimit && limitOpen" class="lgc-limit lgc-limit-single">
-        <div class="lgc-limit-bar" role="progressbar" :aria-valuenow="limitUsedPct" aria-valuemin="0" aria-valuemax="100">
-          <div class="lgc-limit-fill" :class="{ warn: limitUsedPct >= 85 }" :style="{ width: `${limitUsedPct}%` }"></div>
-        </div>
-        <div class="lgc-limit-ctls">
-          <div class="lgc-presets" role="group" aria-label="缓存上限快捷档位">
-            <button v-for="p in CACHE_PRESETS" :key="p.mb" type="button" class="lgc-chip"
-              :class="{ on: limitInputMb === String(p.mb) }" :aria-pressed="limitInputMb === String(p.mb)"
-              :disabled="limitBusy" @click="pickLimitPreset(p.mb)">{{ p.label }}</button>
-          </div>
-          <div class="lgc-custom">
-            <input v-model="limitInputMb" class="lgc-input" type="number" min="16" step="64"
-              aria-label="自定义缓存上限（MB）" :disabled="limitBusy"
-              @blur="saveLimit" @keydown.enter.prevent="saveLimit" />
-            <span class="lgc-unit">MB</span>
-          </div>
-        </div>
-        <p v-if="limitMsg" class="lgc-limit-msg" :class="{ 'is-err': limitErr }">{{ limitMsg }}</p>
-      </div>
+      <!-- 单图库「按需」高像素预览：与全部图库共用同一条灰色「按需缓存上限」设置行，清理缓存放行内最右 -->
+      <OnDemandCacheLimitBar
+        v-if="isSingleOnDemandPreview"
+        mode="single"
+        :all-libs="allLibs"
+        :focus-lib="singleLib"
+        :summaries="summaries"
+        :storage-by-key="storageByKey"
+        :can-clear="!!singleDanger"
+        :clear-disabled="batchBusy"
+        v-model:open="limitOpen"
+        @clear="singleDanger?.action()"
+        @limit-saved="emit('limit-saved')"
+      />
 
       <!-- 运行中任务进度与取消 -->
       <LibraryTaskBar v-if="singleTask" :task="singleTask" class="lgc-task" />
@@ -68,8 +47,8 @@
         </button>
       </div>
 
-      <!-- 第三行：操作按钮，主按钮在左，「清理缓存」在右；用不了的操作直接隐藏，不放灰按钮 -->
-      <div v-if="!singleTask && hasSingleActions" class="lgc-actions">
+      <!-- 第三行：操作按钮，主按钮在左，「清理缓存」在右；用不了的操作直接隐藏，不放灰按钮（单图库按需的清理缓存已移入上方设置行） -->
+      <div v-if="!singleTask && !isSingleOnDemandPreview && hasSingleActions" class="lgc-actions">
         <div v-if="singlePrimary || singleSecondary.length" class="lgc-acts-left">
           <button v-if="singlePrimary" type="button" class="act-btn primary lgc-btn"
             @click="singlePrimary.action()">{{ singlePrimary.label }}</button>
@@ -83,46 +62,26 @@
       </div>
     </template>
 
-    <!-- ===== 全部图库模式：汇总 + 缓存上限设置 + 批量操作 + 明细列表 ===== -->
+    <!-- ===== 全部图库模式：汇总 + 按需缓存上限设置行 + 批量操作 + 明细列表 ===== -->
     <template v-else>
       <p class="lgc-desc">{{ batchDesc }}</p>
       <p v-for="n in skipNotes" :key="n" class="lgc-skip-note">{{ n }}</p>
 
-      <!-- 高像素预览全局上限设置（仅 preview 节点显示） -->
-      <div v-if="nodeKey === 'preview'" class="lgc-limit">
-        <button type="button" class="lgc-limit-toggle" :aria-expanded="limitOpen"
-          v-tooltip="CACHE_LIMIT_TIP" @click="limitOpen = !limitOpen">
-          <span class="lgc-limit-title">按需缓存上限</span>
-          <span class="lgc-limit-val">
-            <template v-if="limitLoaded">已用 {{ formatBytes(limitUsedBytes) }} / {{ formatMbLabel(limitSavedMb) }}</template>
-            <template v-else>读取中…</template>
-          </span>
-          <svg class="lgc-detail-caret" :class="{ open: limitOpen }" viewBox="0 0 16 16" width="12" height="12"
-            fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
-            aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
-        </button>
-        <div v-if="limitOpen" class="lgc-limit-body">
-          <div class="lgc-limit-bar" role="progressbar" :aria-valuenow="limitUsedPct" aria-valuemin="0" aria-valuemax="100">
-            <div class="lgc-limit-fill" :class="{ warn: limitUsedPct >= 85 }" :style="{ width: `${limitUsedPct}%` }"></div>
-          </div>
-          <div class="lgc-limit-ctls">
-            <div class="lgc-presets" role="group" aria-label="缓存上限快捷档位">
-              <button v-for="p in CACHE_PRESETS" :key="p.mb" type="button" class="lgc-chip"
-                :class="{ on: limitInputMb === String(p.mb) }" :aria-pressed="limitInputMb === String(p.mb)"
-                :disabled="limitBusy" @click="pickLimitPreset(p.mb)">{{ p.label }}</button>
-            </div>
-            <div class="lgc-custom">
-              <input v-model="limitInputMb" class="lgc-input" type="number" min="16" step="64"
-                aria-label="自定义缓存上限（MB）" :disabled="limitBusy"
-                @blur="saveLimit" @keydown.enter.prevent="saveLimit" />
-              <span class="lgc-unit">MB</span>
-            </div>
-          </div>
-        </div>
-        <p v-if="limitMsg" class="lgc-limit-msg" :class="{ 'is-err': limitErr }">{{ limitMsg }}</p>
-      </div>
+      <!-- 高像素预览全局上限设置（仅 preview 节点显示；与单图库共用同一组件，清理缓存放行内最右） -->
+      <OnDemandCacheLimitBar
+        v-if="nodeKey === 'preview'"
+        mode="all"
+        :all-libs="allLibs"
+        :summaries="summaries"
+        :storage-by-key="storageByKey"
+        :can-clear="batchDelCount > 0"
+        :clear-disabled="batchBusy || !selectedLibs.length"
+        v-model:open="limitOpen"
+        @clear="emit('batch-kind-delete', 'preview', selectedLibs)"
+        @limit-saved="emit('limit-saved')"
+      />
 
-      <!-- 批量操作按钮：动词不带数字，具体张数与大小放确认框；不可用的操作直接隐藏 -->
+      <!-- 批量操作按钮：动词不带数字，具体张数与大小放确认框；不可用的操作直接隐藏（preview 的清理缓存已移入上方设置行） -->
       <div v-if="hasBatchActions" class="lgc-actions">
         <div v-if="!allOff && (batchFillCount > 0 || batchRebuildTotal > 0)" class="lgc-acts-left">
           <span v-if="batchFillCount > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
@@ -133,7 +92,7 @@
             :disabled="batchBusy || !rebuildLibs.length"
             @click="emit('batch-kind-rebuild', cacheKind, rebuildLibs)">全部重新生成</button>
         </div>
-        <div v-if="canBatchDelete && batchDelCount > 0" class="lgc-acts-right">
+        <div v-if="canBatchDelete && nodeKey !== 'preview' && batchDelCount > 0" class="lgc-acts-right">
           <button type="button" class="lib-danger-link" :disabled="batchBusy || !selectedLibs.length"
             @click="emit('batch-kind-delete', cacheKind as 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', selectedLibs)">清理缓存</button>
         </div>
@@ -195,19 +154,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed } from 'vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
+import OnDemandCacheLimitBar from './OnDemandCacheLimitBar.vue'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import { askCancel, type TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 import {
-  CACHE_LIMIT_TIP,
   generatedCount,
   kindPlanOf,
   libKindPlan,
   libKindStatus,
   PREVIEW_MODE_COPY,
+  previewBytesOf,
   skipNote,
   skipReasonOf,
   type CacheKind,
@@ -219,6 +179,7 @@ export type { CacheKind }
 const props = defineProps<{
   nodeKey: GraphNodeKey
   mode: 'single' | 'all'
+  allLibs: LibraryInfo[]
   singleLib: LibraryInfo | null
   selectedLibs: LibraryInfo[]
   rowsByKey: Partial<Record<string, MaintRowSpec>>
@@ -232,7 +193,7 @@ const props = defineProps<{
 
 // 明细列表是否展开（由外层保存，切换节点时保持）
 const detailOpen = defineModel<boolean>('detailOpen', { default: false })
-// 「缓存上限」设置默认折成一行，点开才展开
+// 「按需缓存上限」设置行默认折成一行，点开原地展开
 const limitOpen = defineModel<boolean>('limitOpen', { default: false })
 
 const emit = defineEmits<{
@@ -243,6 +204,7 @@ const emit = defineEmits<{
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-rebuild', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]): void
+  (e: 'limit-saved'): void
 }>()
 
 const META: Record<GraphNodeKey, { title: string; tone: string }> = {
@@ -274,11 +236,9 @@ const singleSummary = computed(() => (props.singleLib ? props.summaries[keyOf(pr
 const singleTask = computed(() => singleRow.value?.task ?? null)
 const singleBanner = computed(() => singleRow.value?.banner ?? null)
 
-const showSingleInlineLimit = computed(() => {
-  if (props.mode !== 'single' || props.nodeKey !== 'preview' || props.singleLib?.previewMode !== 'on-demand') return false
-  const s = singleSummary.value
-  return !s || s.previewEligible > 0
-})
+const isSingleOnDemandPreview = computed(
+  () => props.mode === 'single' && props.nodeKey === 'preview' && props.singleLib?.previewMode === 'on-demand',
+)
 
 const singleDesc = computed(() => {
   const l = props.singleLib
@@ -302,7 +262,7 @@ const singleDesc = computed(() => {
     return `已有 ${l.namedGroups.toLocaleString()} / ${l.placeGroups.toLocaleString()} 个地点${offline ? ' · 文件夹当前离线' : ''}`
   }
   if (singleRow.value?.isError || singleTask.value) return singleRow.value?.desc ?? ''
-  // 5 类缓存的现状统一从 libraryCachePlan 取数，与节点、批量表同源
+  // 5 类缓存的现状统一从 libraryCachePlan 取数，与节点、批量表、进度条同源
   if (isCacheKind(props.nodeKey)) {
     const s = singleSummary.value
     if (!s) return singleRow.value?.desc || '读取状态中…'
@@ -312,7 +272,11 @@ const singleDesc = computed(() => {
     if (kind === 'preview') {
       if (p.relevant === 0) return '没有高像素照片'
       if (l.previewMode === 'off') return saved > 0 ? `已存 ${saved.toLocaleString()} 张缓存` : '暂无缓存'
-      return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张${l.previewMode === 'eager' && offline ? ' · 文件夹当前离线' : ''}`
+      if (l.previewMode === 'on-demand') {
+        const myBytes = previewBytesOf(l, props.summaries, props.storageByKey)
+        return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张 · 本图库占用 ${formatBytes(myBytes)}`
+      }
+      return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张${offline ? ' · 文件夹当前离线' : ''}`
     }
     if (kind === 'heic' && p.relevant === 0) return '没有 HEIC 照片'
     if (p.relevant === 0) return '没有照片'
@@ -327,6 +291,10 @@ const headerSize = computed(() => {
   if (props.mode === 'single' && props.singleLib) {
     if (props.nodeKey === 'orig') return formatSize(props.singleLib.totalSize)
     if (props.nodeKey === 'gps' || props.nodeKey === 'geocode') return ''
+    if (props.nodeKey === 'preview') {
+      const b = previewBytesOf(props.singleLib, props.summaries, props.storageByKey)
+      return b > 0 ? formatBytes(b) : ''
+    }
     return singleRow.value?.sizeText && singleRow.value.sizeText !== '—' ? singleRow.value.sizeText : ''
   }
   if (props.nodeKey === 'orig') {
@@ -458,7 +426,7 @@ const detailRows = computed(() => {
           : kind === 'mini-thumb' ? (st?.miniThumbs.bytes ?? 0)
             : kind === 'thumbhash' ? (s?.thumbhashBytes ?? 0)
               : kind === 'heic' ? (st?.previews.bytes ?? 0)
-                : (st?.screenPreviews.bytes || s?.previewBytes || 0)
+                : previewBytesOf(l, props.summaries, props.storageByKey)
       sizeText = bytes > 0 ? formatBytes(bytes) : '—'
     } else if (props.nodeKey === 'gps') {
       const pct = l.photoCount ? (Math.floor((l.gpsCount * 1000) / l.photoCount) / 10) : 0
@@ -484,8 +452,13 @@ const allOff = computed(() => {
   const p = nodePlan.value
   return !!p && props.selectedLibs.length > 0 && p.skipped.reduce((n, g) => n + g.libs.length, 0) === props.selectedLibs.length
 })
-// 不计入图库的小字说明，例如「1 个图库为按需，不计入」
+// 全部图库模式下，高像素预览所选图库全是「按需」时把两行合成一行
+const allSelectedOnDemand = computed(
+  () => props.nodeKey === 'preview' && props.selectedLibs.length > 0 && props.selectedLibs.every((l) => l.previewMode === 'on-demand'),
+)
+// 不计入图库的小字说明，例如「1 个图库为按需，不计入」（全是按需时已合入第一行，不再重复）
 const skipNotes = computed(() => {
+  if (allSelectedOnDemand.value) return []
   if (props.nodeKey === 'geocode') {
     const n = props.selectedLibs.filter((l) => l.disabledFeatures?.geocode).length
     return n > 0 ? [`${n} 个图库已关闭自动查地名，不计入`] : []
@@ -500,7 +473,8 @@ const batchDelCount = computed(() => (cacheKind.value ? generatedCount(cacheKind
 const hasBatchActions = computed(() => {
   if (!cacheKind.value) return false
   const hasLeft = !allOff.value && (batchFillCount.value > 0 || batchRebuildTotal.value > 0)
-  const hasRight = canBatchDelete.value && batchDelCount.value > 0
+  // preview 节点的清理缓存已放进上方灰色「按需缓存上限」设置行最右边，底部不再重复
+  const hasRight = canBatchDelete.value && props.nodeKey !== 'preview' && batchDelCount.value > 0
   return hasLeft || hasRight
 })
 
@@ -520,7 +494,8 @@ const batchDesc = computed(() => {
     const places = props.selectedLibs.reduce((sum, l) => sum + l.placeGroups, 0)
     return `已有 ${named.toLocaleString()} / ${places.toLocaleString()} 个地点`
   }
-  // 跟节点、按钮同一个数据来源（libraryCachePlan），只算会备好的图库；只写已有 X / Y 张，去掉「还差多少张」
+  if (allSelectedOnDemand.value) return `${n} 个图库都是按需，不计入`
+  // 跟节点、按钮同一个数据来源（libraryCachePlan），只算会生成的图库；只写已有 X / Y 张，去掉「还差多少张」
   const done = nodePlan.value?.done ?? 0
   const total = nodePlan.value?.total ?? 0
   if (total === 0) return skipNotes.value.length ? '所选图库均不计入' : '所选图库没有符合条件的照片'
@@ -538,108 +513,6 @@ function taskPctText(t: TaskInfo) {
   if (t.total > 0) return `${Math.floor((Math.min(t.processed, t.total) / t.total) * 100)}%`
   return '运行中'
 }
-
-// ===== 全局「缓存上限」（全部图库 preview 节点 & 单图库按需 preview 节点） =====
-const CACHE_PRESETS = [
-  { mb: 256, label: '256 MB' },
-  { mb: 512, label: '512 MB' },
-  { mb: 1024, label: '1 GB' },
-  { mb: 2048, label: '2 GB' },
-  { mb: 5120, label: '5 GB' },
-]
-const limitLoaded = ref(false)
-const limitSavedMb = ref(1024)
-const limitInputMb = ref('1024')
-const limitUsedBytes = ref(0)
-const limitBusy = ref(false)
-const limitMsg = ref('')
-const limitErr = ref(false)
-
-const limitUsedPct = computed(() => {
-  const cap = limitSavedMb.value * 1024 * 1024
-  if (cap <= 0) return 0
-  return Math.min(100, Math.round((limitUsedBytes.value / cap) * 100))
-})
-
-function formatMbLabel(mb: number) {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
-}
-
-async function loadPreviewLimit() {
-  try {
-    const res = await fetch('/api/config/preview-cache-limit')
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const d = await res.json()
-    limitSavedMb.value = Number(d.limitMb ?? 1024)
-    limitInputMb.value = String(limitSavedMb.value)
-    limitUsedBytes.value = Number(d.usedBytes ?? 0)
-    limitLoaded.value = true
-  } catch (e: any) {
-    limitErr.value = true
-    limitMsg.value = `读取上限失败：${e?.message || e}`
-  }
-}
-
-async function pickLimitPreset(mb: number) {
-  limitInputMb.value = String(mb)
-  await saveLimit()
-}
-
-async function saveLimit() {
-  if (limitBusy.value) return
-  const num = Math.round(Number(limitInputMb.value))
-  if (!Number.isFinite(num) || num < 16) {
-    limitErr.value = true
-    limitMsg.value = '缓存上限至少为 16 MB'
-    return
-  }
-  if (num === limitSavedMb.value) {
-    limitInputMb.value = String(num)
-    return
-  }
-  limitBusy.value = true
-  limitErr.value = false
-  limitMsg.value = '保存中…'
-  try {
-    const res = await fetch('/api/config/preview-cache-limit', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ limitMb: num }),
-    })
-    const d = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(d?.error || `HTTP ${res.status}`)
-    limitSavedMb.value = Number(d.limitMb ?? num)
-    limitInputMb.value = String(limitSavedMb.value)
-    limitUsedBytes.value = Number(d.usedBytes ?? limitUsedBytes.value)
-    const ev = Number(d.evicted ?? 0)
-    const freed = Number(d.freedBytes ?? 0)
-    limitMsg.value = ev > 0
-      ? `已保存（已清理 ${ev} 张，腾出 ${formatBytes(freed)}）`
-      : '已保存'
-  } catch (e: any) {
-    limitErr.value = true
-    limitMsg.value = `保存失败：${e?.message || e}`
-  } finally {
-    limitBusy.value = false
-  }
-}
-
-const needPreviewLimit = computed(
-  () => props.nodeKey === 'preview' && (props.mode === 'all' || props.singleLib?.previewMode === 'on-demand'),
-)
-watch(
-  () => [
-    needPreviewLimit.value,
-    props.singleLib ? `${keyOf(props.singleLib)}:${props.singleLib.previewMode}` : '',
-    props.selectedLibs.map((l) => `${keyOf(l)}:${l.previewMode}`).join('|'),
-  ],
-  () => {
-    if (needPreviewLimit.value) void loadPreviewLimit()
-  },
-)
-onMounted(() => {
-  if (needPreviewLimit.value) void loadPreviewLimit()
-})
 </script>
 
 <style scoped>
@@ -759,54 +632,11 @@ html.dark .lgc {
 }
 
 .lgc-desc {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
   margin: 6px 0 0;
   font-size: var(--sd-fs-body);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text);
   line-height: 1.5;
-}
-
-.lgc-desc-sep {
-  color: var(--ui-text-muted);
-}
-
-.lgc-inline-limit {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 1px 5px;
-  margin: -1px 0 -1px -2px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ui-text-muted);
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-body);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.lgc-inline-limit:hover {
-  background: var(--ui-bg-accented);
-  color: var(--ui-text-highlighted);
-}
-
-.lgc-inline-limit:focus-visible {
-  outline: 2px solid var(--ui-text-muted);
-  outline-offset: 1px;
-}
-
-.lgc-limit-single {
-  margin-top: 8px;
-}
-
-.lgc-limit-single .lgc-limit-bar {
-  margin-top: 0;
 }
 
 .lgc-note {
@@ -894,148 +724,9 @@ html.dark .lgc {
   white-space: nowrap;
 }
 
-/* 全局上限设置区 */
-.lgc-limit {
-  margin-top: 8px;
-  padding: 7px 12px;
-  border-radius: 10px;
-  background: var(--ui-bg-accented);
-}
-
-.lgc-limit-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
-  text-align: left;
-  cursor: pointer;
-}
-
-.lgc-limit-toggle .lgc-limit-val {
-  margin-left: auto;
-}
-
-.lgc-limit-toggle .lgc-detail-caret {
-  color: var(--ui-text-muted);
-}
-
-.lgc-limit-toggle:focus-visible {
-  outline: 2px solid var(--ui-text-muted);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-.lgc-limit-title {
-  color: var(--ui-text-highlighted);
-}
-
-.lgc-limit-val {
-  color: var(--ui-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.lgc-limit-bar {
-  height: 6px;
-  margin-top: 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ui-text-muted) 22%, transparent);
-  overflow: hidden;
-}
-
-.lgc-limit-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: #e59a24;
-  transition: width 0.25s ease;
-}
-
-.lgc-limit-fill.warn {
-  background: #dc3b42;
-}
-
-.lgc-limit-ctls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 9px;
-}
-
-.lgc-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.lgc-chip {
-  height: 25px;
-  padding: 0 9px;
-  border: 1px solid var(--ui-border-accented);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ui-text-muted);
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
-  cursor: pointer;
-}
-
-.lgc-chip:hover:not(:disabled) {
-  color: var(--ui-text-highlighted);
-}
-
-.lgc-chip.on {
-  border-color: var(--ui-text-highlighted);
-  background: var(--ui-bg);
-  color: var(--ui-text-highlighted);
-}
-
-html.dark .lgc-chip.on {
-  background: #3a3a41;
-}
-
-.lgc-custom {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.lgc-input {
-  width: 76px;
-  height: 25px;
-  padding: 0 7px;
-  border: 1px solid var(--ui-border-accented);
-  border-radius: 6px;
-  background: var(--ui-bg);
-  color: var(--ui-text-highlighted);
-  font-size: var(--sd-fs-cap);
-  font-variant-numeric: tabular-nums;
-}
-
-.lgc-unit {
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-}
-
-.lgc-limit-msg {
-  margin: 6px 0 0;
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-}
-
-.lgc-limit-msg.is-err {
-  color: #dc3b42;
-}
-
 /* 全部图库模式明细列表 */
 .lgc-detail {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 
 .lgc-detail-toggle {
@@ -1247,8 +938,4 @@ html.dark .lgc-mini-pill button.on {
 .sc-preview { --sc: #e59a24; }
 .sc-gps { --sc: #4f8ef7; }
 .sc-info { --sc: #5ba972; }
-
-html[data-motion='low'] .lgc-limit-fill {
-  transition: none;
-}
 </style>

@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 // 前端共用的计数函数是纯函数（只依赖类型），直接在这里测：关系图节点、卡片顶部、补齐按钮、批量表都从它取数
-import { batchPlan, generatedCount, kindPlanOf, libKindStatus, PREVIEW_MODE_COPY, skipNote, skipReasonOf } from '../../web/src/components/library/libraryCachePlan'
+import {
+  batchPlan,
+  generatedCount,
+  kindPlanOf,
+  libKindStatus,
+  ON_DEMAND_OTHER_COLOR,
+  ON_DEMAND_SHADES,
+  onDemandCachePlan,
+  PREVIEW_MODE_COPY,
+  previewBytesOf,
+  skipNote,
+  skipReasonOf,
+} from '../../web/src/components/library/libraryCachePlan'
 
 type Lib = Parameters<typeof batchPlan>[0][number]
 type Sum = Parameters<typeof batchPlan>[1][string]
@@ -179,5 +191,70 @@ describe('批量表格子 / 卡片明细行共用的单格状态', () => {
     const sums = { a: sum('a'), b: sum('b') }
     assert.equal(generatedCount('preview', libs, sums), 40)
     assert.equal(kindPlanOf('preview', libs, sums).done, 20)
+  })
+})
+
+describe('按需缓存上限分段计划（单图库与全部图库共用）', () => {
+  const MB = 1024 * 1024
+
+  it('只统计按需图库，常驻和已关闭不计入；同一图库在单图库与全部图库里颜色一致', () => {
+    const libs = [
+      lib('eager1', { previewMode: 'eager' }),
+      lib('od1', { previewMode: 'on-demand' }),
+      lib('od2', { previewMode: 'on-demand' }),
+      lib('off1', { previewMode: 'off' }),
+    ]
+    const sums = {
+      eager1: sum('eager1', { previewBytes: 50 * MB }),
+      od1: sum('od1', { previewBytes: 12 * MB }),
+      od2: sum('od2', { previewBytes: 30 * MB }),
+      off1: sum('off1', { previewBytes: 8 * MB }),
+    }
+    const all = onDemandCachePlan(libs, sums, undefined, 1024 * MB)
+    assert.equal(all.totalBytes, 42 * MB)
+    assert.equal(all.freeBytes, (1024 - 42) * MB)
+    // 按占用降序：od2 最深橙色，od1 次之
+    assert.deepEqual(all.segments.map((s) => s.key), ['od2', 'od1'])
+    assert.equal(all.segments[0].color, ON_DEMAND_SHADES[0])
+    assert.equal(all.segments[1].color, ON_DEMAND_SHADES[1])
+
+    // 单图库视角看 od1：颜色与全部图库一致，只亮 od1，其他按需为 od2
+    const single = onDemandCachePlan(libs, sums, undefined, 1024 * MB, libs[1])
+    assert.ok(single.focus)
+    assert.equal(single.focus.color, ON_DEMAND_SHADES[1])
+    assert.equal(single.focus.bytes, 12 * MB)
+    assert.equal(single.focus.otherBytes, 30 * MB)
+    assert.deepEqual(single.focus.segments.map((s) => [s.key, s.active]), [['od2', false], ['od1', true]])
+  })
+
+  it('超过 6 个按需图库时，尾部合并为「其他 N 个图库」；单图库选中尾部图库仍能高亮自己且同色', () => {
+    const sizes = [40, 30, 20, 15, 10, 5, 4, 3]
+    const libs = sizes.map((_, i) => lib(`l${i}`, { previewMode: 'on-demand' }))
+    const sums = Object.fromEntries(sizes.map((mb, i) => [`l${i}`, sum(`l${i}`, { previewBytes: mb * MB })]))
+
+    const all = onDemandCachePlan(libs, sums, undefined, 1024 * MB)
+    assert.equal(all.segments.length, 6)
+    assert.equal(all.segments[5].isOther, true)
+    assert.equal(all.segments[5].label, '其他 3 个图库')
+    assert.equal(all.segments[5].bytes, 12 * MB)
+    assert.equal(all.segments[5].color, ON_DEMAND_OTHER_COLOR)
+
+    // 单图库选中 l6（位于「其他 3 个图库」内）：独立亮出 4 MB，颜色与合并段一致，其余 8 MB 灰色
+    const single = onDemandCachePlan(libs, sums, undefined, 1024 * MB, libs[6])
+    assert.ok(single.focus)
+    assert.equal(single.focus.color, ON_DEMAND_OTHER_COLOR)
+    assert.equal(single.focus.bytes, 4 * MB)
+    assert.equal(single.focus.otherBytes, (127 - 4) * MB)
+    const active = single.focus.segments.filter((s) => s.active)
+    assert.equal(active.length, 1)
+    assert.equal(active[0].key, 'l6')
+    assert.equal(active[0].bytes, 4 * MB)
+  })
+
+  it('previewBytesOf 优先取磁盘快照，快照为 0 时回退数据库摘要', () => {
+    const l = lib('a', { previewMode: 'on-demand' })
+    const sums = { a: sum('a', { previewBytes: 10 * MB }) }
+    assert.equal(previewBytesOf(l, sums, { a: { screenPreviews: { bytes: 12 * MB } } }), 12 * MB)
+    assert.equal(previewBytesOf(l, sums, { a: { screenPreviews: { bytes: 0 } } }), 10 * MB)
   })
 })

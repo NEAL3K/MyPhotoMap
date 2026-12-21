@@ -1,4 +1,4 @@
-import type { LibraryInfo, LibraryMaintSummary } from './types'
+import { nameOf, type LibraryInfo, type LibraryMaintSummary } from './types'
 
 /**
  * 批量补齐 / 重新生成「真正会处理哪些」的统一算法：批量表底栏、关系图节点卡片、单个图库的维护行都用它，
@@ -227,4 +227,171 @@ export function skipNotes(kinds: KindPlan[]): string[] {
     }
   }
   return [...byReason].map(([reason, set]) => skipNote(reason, set.size))
+}
+
+/** 单个图库高像素预览占用的真实字节数（节点、卡片右上角、明细表、按需缓存上限进度条共用同一口径） */
+export function previewBytesOf(
+  lib: { root: string | null },
+  summaries: Record<string, LibraryMaintSummary>,
+  storageByKey?: Record<string, { screenPreviews?: { bytes: number } }>,
+): number {
+  const k = keyOf(lib)
+  const disk = storageByKey?.[k]?.screenPreviews?.bytes ?? 0
+  if (disk > 0) return disk
+  return Math.max(0, summaries[k]?.previewBytes ?? 0)
+}
+
+/** 按需缓存上限进度条色阶：沿用高像素预览橙色由深到浅（6 档），不与缩略图蓝/迷你紫/占位青/HEIC 粉混淆 */
+export const ON_DEMAND_SHADES = ['#b8650f', '#d07d1c', '#e9a23b', '#f0b866', '#f5cd92', '#f8dcb0'] as const
+export const ON_DEMAND_OTHER_COLOR = '#c9b8a0'
+
+export type OnDemandSegment = {
+  key: string
+  label: string
+  bytes: number
+  color: string
+  widthPct: number
+  isOther?: boolean
+  memberKeys: string[]
+}
+
+export type OnDemandCachePlan = {
+  totalBytes: number
+  limitBytes: number
+  freeBytes: number
+  segments: OnDemandSegment[]
+  focus: {
+    key: string
+    label: string
+    bytes: number
+    otherBytes: number
+    color: string
+    segments: (OnDemandSegment & { active: boolean })[]
+  } | null
+}
+
+/**
+ * 全部按需图库的缓存占用与分段计划（单图库卡片与全部图库卡片共用）：
+ * - 按各按需图库占用字节降序稳定分配高像素预览橙色色阶，保证同一图库在两边颜色一致
+ * - 超过 5 个（且余下 ≥ 2 个）或占比极小的尾部图库合并为「其他 N 个图库」
+ * - 传入 focusLib 时额外算出单图库视角：只亮本图库一段，其余按需图库以灰色显示
+ */
+export function onDemandCachePlan(
+  allLibs: LibraryInfo[],
+  summaries: Record<string, LibraryMaintSummary>,
+  storageByKey: Record<string, { screenPreviews?: { bytes: number } }> | undefined,
+  limitBytes: number,
+  focusLib?: LibraryInfo | null,
+): OnDemandCachePlan {
+  const safeLimit = Math.max(0, limitBytes)
+  const onDemandLibs = allLibs
+    .filter((l) => l.previewMode === 'on-demand')
+    .map((l) => ({
+      lib: l,
+      key: keyOf(l),
+      label: nameOf(l),
+      bytes: previewBytesOf(l, summaries, storageByKey),
+    }))
+
+  const totalBytes = onDemandLibs.reduce((sum, x) => sum + x.bytes, 0)
+  const freeBytes = Math.max(0, safeLimit - totalBytes)
+  const denom = Math.max(safeLimit, totalBytes, 1)
+
+  const nonEmpty = onDemandLibs
+    .filter((x) => x.bytes > 0)
+    .sort((a, b) => b.bytes - a.bytes || a.key.localeCompare(b.key))
+
+  // 决定单独展示哪些图库：最多 5 个橙色独立段；恰好 6 个时第 6 个直接用第 6 色显示原名，避免「其他 1 个图库」；
+  // 多于 6 个时，前 5 个中占比极小（< 2% 且后方连自己 ≥ 2 个）也并入「其他 N 个图库」。
+  let splitAt = nonEmpty.length
+  if (nonEmpty.length > 6) {
+    splitAt = 5
+    for (let i = 1; i < 5; i++) {
+      if (nonEmpty[i].bytes / totalBytes < 0.02 && nonEmpty.length - i >= 2) {
+        splitAt = i
+        break
+      }
+    }
+  }
+
+  const segments: OnDemandSegment[] = []
+  for (let i = 0; i < splitAt; i++) {
+    const it = nonEmpty[i]
+    const color = i < ON_DEMAND_SHADES.length ? ON_DEMAND_SHADES[i] : ON_DEMAND_OTHER_COLOR
+    segments.push({
+      key: it.key,
+      label: it.label,
+      bytes: it.bytes,
+      color,
+      widthPct: (it.bytes / denom) * 100,
+      memberKeys: [it.key],
+    })
+  }
+  if (splitAt < nonEmpty.length) {
+    const tail = nonEmpty.slice(splitAt)
+    const tailBytes = tail.reduce((s, x) => s + x.bytes, 0)
+    segments.push({
+      key: '__other__',
+      label: `其他 ${tail.length} 个图库`,
+      bytes: tailBytes,
+      color: ON_DEMAND_OTHER_COLOR,
+      widthPct: (tailBytes / denom) * 100,
+      isOther: true,
+      memberKeys: tail.map((x) => x.key),
+    })
+  }
+
+  let focus: OnDemandCachePlan['focus'] = null
+  if (focusLib) {
+    const fKey = keyOf(focusLib)
+    const fLabel = nameOf(focusLib)
+    const fBytes = previewBytesOf(focusLib, summaries, storageByKey)
+    const hit = segments.find((s) => s.memberKeys.includes(fKey))
+    const fColor = hit ? hit.color : ON_DEMAND_SHADES[0]
+    const fSegments: (OnDemandSegment & { active: boolean })[] = []
+    for (const s of segments) {
+      if (s.key === fKey) {
+        fSegments.push({ ...s, active: true })
+      } else if (s.isOther && s.memberKeys.includes(fKey)) {
+        // 本图库在「其他」合并段里：单图库视角把本图库独立亮出（沿用同色），其余留作灰色段
+        if (fBytes > 0) {
+          fSegments.push({
+            key: fKey,
+            label: fLabel,
+            bytes: fBytes,
+            color: fColor,
+            widthPct: (fBytes / denom) * 100,
+            memberKeys: [fKey],
+            active: true,
+          })
+        }
+        const restBytes = Math.max(0, s.bytes - fBytes)
+        const restCount = s.memberKeys.length - 1
+        if (restBytes > 0 && restCount > 0) {
+          fSegments.push({
+            key: '__other_rest__',
+            label: restCount === 1 ? '其他按需图库' : `其他 ${restCount} 个图库`,
+            bytes: restBytes,
+            color: ON_DEMAND_OTHER_COLOR,
+            widthPct: (restBytes / denom) * 100,
+            isOther: true,
+            memberKeys: s.memberKeys.filter((k) => k !== fKey),
+            active: false,
+          })
+        }
+      } else {
+        fSegments.push({ ...s, active: false })
+      }
+    }
+    focus = {
+      key: fKey,
+      label: fLabel,
+      bytes: fBytes,
+      otherBytes: Math.max(0, totalBytes - fBytes),
+      color: fColor,
+      segments: fSegments,
+    }
+  }
+
+  return { totalBytes, limitBytes: safeLimit, freeBytes, segments, focus }
 }
