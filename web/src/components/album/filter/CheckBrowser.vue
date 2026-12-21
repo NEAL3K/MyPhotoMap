@@ -23,7 +23,10 @@
       </section>
       <section class="cb-col cb-right" :aria-label="rightTitle">
         <FilterHeading>
-          {{ rightTitle }}<span v-if="openedNode" class="cb-ctx" v-tooltip.overflow="openedNode.label">{{ openedNode.label }}</span>
+          <template v-if="openedNode">
+            <span class="cb-ctx" v-tooltip.overflow="openedNode.label">{{ openedNode.label }}</span><span class="cb-ctx-sep">·</span><span class="cb-ctx-tail">{{ rightTitle }}</span>
+          </template>
+          <template v-else>{{ rightTitle }}</template>
         </FilterHeading>
         <CheckList v-if="openedNode" :rows="rightRows" fixed :list-label="`${rightTitle}：${openedNode.label}`" :empty-text="rightEmptyText" @toggle="emit('toggle', $event)" />
         <div v-else class="cb-hold">
@@ -208,12 +211,12 @@ const resultRows = computed<CheckRow[]>(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 400;
-  letter-spacing: 0;
 }
 
-.cb-ctx::before {
-  content: '· ';
+.cb-ctx-sep,
+.cb-ctx-tail {
+  flex: none;
+  white-space: nowrap;
 }
 
 .cb-hold {
