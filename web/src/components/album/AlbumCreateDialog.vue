@@ -10,7 +10,7 @@
         reset-label="清空条件"
         empty-soft
         preview-empty-text="请先设置范围"
-        empty-hint="至少设置一项条件：日期、地点、器材或成片。"
+        empty-hint="至少设置一项条件：文件夹、日期、地点、器材、焦段、时段、构图或成片。"
       />
       <p v-if="error" class="ac-error" role="alert">{{ error }}</p>
     </div>

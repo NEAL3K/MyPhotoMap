@@ -1,13 +1,15 @@
 import { FOCAL_BANDS, LIGHT_SLOTS } from './albumFilter'
+import { folderDisplayName } from './folderSelection'
 import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
 /** 一句话条件块的维度（器材合成一个块，含相机与镜头两列） */
-export type SentenceDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited'
+export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited'
 
-export const DIM_ORDER: SentenceDim[] = ['date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited']
+export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited']
 
 export const DIM_LABELS: Record<SentenceDim, string> = {
+  folder: '文件夹',
   date: '日期',
   place: '地点',
   gear: '器材',
@@ -50,6 +52,7 @@ export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
   }
   if (f.timeSlots?.length) out.timeSlots = [...f.timeSlots]
   if (f.orientations?.length) out.orientations = [...f.orientations]
+  if (f.folders?.length) out.folders = [...f.folders]
   if (f.edited === true || f.edited === false) out.edited = f.edited
   return out
 }
@@ -88,6 +91,8 @@ export function filterSignature(f: PhotoFilter | null | undefined): string {
 
 export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
   switch (dim) {
+    case 'folder':
+      return !!f.folders?.length
     case 'date':
       return !!(f.dateFrom || f.dateTo || f.dateRanges?.length)
     case 'place':
@@ -107,7 +112,9 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
 
 export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): PhotoFilter {
   const next = cleanFilter(f)
-  if (dim === 'date') {
+  if (dim === 'folder') {
+    delete next.folders
+  } else if (dim === 'date') {
     delete next.dateFrom
     delete next.dateTo
     delete next.dateRanges
@@ -298,13 +305,22 @@ export function formatOrientationChip(f: PhotoFilter): string {
   return f.orientations.map((k) => ORIENTATION_LABELS[k] ?? k).join('、')
 }
 
+export function formatFolderChip(f: PhotoFilter): string {
+  const list = f.folders ?? []
+  if (!list.length) return '选择文件夹'
+  const names = list.map(folderDisplayName)
+  if (names.length <= 2) return names.join('、')
+  return `${names.slice(0, 2).join('、')} 等 ${names.length} 个`
+}
+
 /**
  * 一句话的固定版式：每个条件在句子里有固定的位置，空位用占位块占着，填上值后值就留在原位，
  * 其余成分的顺序不因填了哪一个而改变。每个条件块前面的连接词跟它同组换行，句尾「照片」跟最后一个块。
  *
- *   收进 [日期] 在 [地点] 用 [器材] 拍的 [焦段] [时段] [构图] [成片] 照片
+ *   从 [文件夹] 收进 [日期] 在 [地点] 用 [器材] 拍的 [焦段] [时段] [构图] [成片] 照片
  */
 export const SENTENCE_SLOTS: { dim: SentenceDim; before: string }[] = [
+  { dim: 'folder', before: '从' },
   { dim: 'date', before: '收进' },
   { dim: 'place', before: '在' },
   { dim: 'gear', before: '用' },
