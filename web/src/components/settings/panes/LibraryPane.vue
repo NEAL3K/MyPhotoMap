@@ -14,7 +14,7 @@
     <p v-if="foldersStatus" class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus }}</p>
   </div>
   <div class="row row-block">
-    <span class="row-label">缓存上限</span><HelpTip :text="['只管「看时再备」的预览；「提前备好」的不受影响', '超出后先清掉最久没看的，默认 1 GB（1024 MB）']" />
+    <span class="row-label">缓存上限</span><HelpTip :text="['只管「按需」的预览；「常驻」的不受影响', '超出后先清掉最久没看的，默认 1 GB（1024 MB）']" />
     <div class="cache-limit-row">
       <div class="cache-presets" role="group" aria-label="缓存上限快捷档位">
         <button v-for="p in CACHE_PRESETS" :key="p.mb" type="button" class="act-btn cache-chip"
@@ -53,7 +53,7 @@ onBeforeUnmount(() => {
   if (childModalOpen) childModalOpen.value = false
 })
 
-// 「看时再备」高像素预览的缓存上限
+// 「按需」高像素预览的缓存上限
 const CACHE_PRESETS = [
   { mb: 256, label: '256 MB' },
   { mb: 512, label: '512 MB' },

@@ -3,7 +3,7 @@ import type { LibraryInfo, LibraryMaintSummary } from './types'
 /**
  * 批量补齐 / 重新生成「真正会处理哪些」的统一算法：批量表底栏、关系图节点卡片、单个图库的维护行都用它，
  * 显示的张数只算真正会被生成的部分。规则与后端 server/src/services/cacheRules.ts 保持一致（后端是最终把关的一方）：
- * - 高像素预览只有「提前备好」的图库才会被补齐 / 重新生成；「看时再备」的图库等打开照片时才备，一律跳过
+ * - 高像素预览只有「常驻」的图库才会被补齐 / 重新生成；「按需」的图库打开照片时才生成，一律跳过
  */
 
 export type CacheKind = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
@@ -12,16 +12,16 @@ export type SkipReason = 'on-demand'
 /** 高像素预览方式的统一文案与悬停提示（列表视图、关系图、批量表、设置中心共用，见 AgentDocs/COPY.md） */
 export const PREVIEW_MODE_COPY = {
   eager: {
-    label: '提前备好',
-    tip: '扫描时就备好，打开最快，一直保留',
+    label: '常驻',
+    tip: '扫描时就生成，一直保留，打开最快',
   },
   'on-demand': {
-    label: '看时再备',
-    tip: '打开照片时才备，更省空间；超出缓存上限后先清掉最久没看的',
+    label: '按需',
+    tip: '打开照片时才生成；超出缓存上限后，先清掉最久没看的',
   },
 } as const
 
-export const CACHE_LIMIT_TIP = '只管「看时再备」的预览；「提前备好」的不受影响'
+export const CACHE_LIMIT_TIP = '只管「按需」的预览；「常驻」的不受影响'
 
 export const CACHE_KINDS: { key: CacheKind; label: string; verb: string; rebuildNote: string }[] = [
   { key: 'thumb', label: '缩略图', verb: '缩略图', rebuildNote: '会一并刷新占位图和迷你缩略图。' },
@@ -139,9 +139,9 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
   }
 }
 
-/** 被跳过图库的一行说明，例如「2 个图库为看时再备，不计入」 */
+/** 被跳过图库的一行说明，例如「2 个图库为按需，不计入」 */
 export function skipNote(reason: SkipReason, count: number): string {
-  if (reason === 'on-demand') return `${count} 个图库为看时再备，不计入`
+  if (reason === 'on-demand') return `${count} 个图库为按需，不计入`
   return `${count} 个图库不计入`
 }
 
