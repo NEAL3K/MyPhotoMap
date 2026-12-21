@@ -39,7 +39,7 @@ const props = defineProps<{
   items: ActionMenuItem[]
   /** 列表最下面的「全部…」一行，只有一类时不显示 */
   allLabel?: string
-  /** 小字说明，例如「2 个图库为看时再备，不计入」 */
+  /** 小字说明，例如「2 个图库为按需，不计入」 */
   notes?: string[]
   /** 没有可选项时按钮上显示的文字（按钮同时禁用） */
   emptyLabel: string

@@ -377,7 +377,7 @@
             confirm-text="清理缓存" danger :busy="batchBusy" :error="batchOpError"
             @confirm="doBatchDeletePreviews" @cancel="confirmKind = null">
             <p>将清理所选图库已存的 {{ batchDelPreviewCount.toLocaleString() }} 张高像素预览，预计腾出 {{ formatBytes(batchDelPreviewBytes) }}。</p>
-            <p class="lc-sub">原图文件不受影响；设为「看时再备」的图库打开照片时会重新备好（可在设置中调整「缓存上限」）。</p>
+            <p class="lc-sub">原图文件不受影响；设为「按需」的图库打开照片时会重新生成（可在设置中调整「缓存上限」）。</p>
           </LibraryConfirm>
 
           <!-- 关系图：关闭项确认 -->
@@ -1004,7 +1004,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const pErr = pvMaint.error.value || (pvMaint.failed.value ? `上次失败：${pvMaint.failed.value.error ?? '未知错误'}` : '')
   const pBytes = p.screenPreviews.bytes || ps?.bytes || 0
   const modeLabel = PREVIEW_MODE_COPY[l.previewMode].label
-  // 「看时再备」/「已关闭」的图库：补齐和重新生成都不处理（后端同样会跳过），所以不给补齐和重新生成按钮
+  // 「按需」/「已关闭」的图库：补齐和重新生成都不处理（后端同样会跳过），所以不给补齐和重新生成按钮
   const pvSkip = skipReasonOf('preview', l)
   const onDemand = pvSkip !== null
   const pvMenu: RowMenuItem[] = [
@@ -1057,8 +1057,8 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     tagTip: PREVIEW_MODE_COPY[l.previewMode].tip,
     help: [
       '给约 1250 万像素以上的照片另存一份屏幕大小的预览，打开查看器时先显示它',
-      `提前备好：${PREVIEW_MODE_COPY.eager.tip}`,
-      `看时再备：${PREVIEW_MODE_COPY['on-demand'].tip}`,
+      `常驻：${PREVIEW_MODE_COPY.eager.tip}`,
+      `按需：${PREVIEW_MODE_COPY['on-demand'].tip}`,
     ],
     state: (onDemand ? 'idle' : ps && ps.eligible > 0 && ps.pending === 0 ? 'ok' : ps && ps.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
     isError: !!pErr,
@@ -1455,7 +1455,7 @@ function openDeleteCache(key: DelCacheCtx['key'], l: LibraryInfo, bytes: number,
     preview: {
       title: '清理高像素预览缓存',
       body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 张高像素预览${sizeDesc}。`,
-      note: '原图不受影响；打开照片时会重新备好。',
+      note: '原图不受影响；打开照片时会重新生成。',
     },
   }
   delCacheCtx.value = { key, root: l.root, ...map[key] }
