@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  applyChangesToLibs,
+  computeWireStates,
+  executeChangesAtomically,
+  isPreviewParentOff,
+  isWireDisconnected,
+  planConnect,
+  planConnectPartial,
+  planDisconnect,
+  planLockedPress,
+  planRewire,
+  readRememberedPreviewModes,
+  rememberedPreviewModeOf,
+  saveRememberedPreviewModes,
+  splitCubicBezier,
+  validTargetsFrom,
+  type RememberedPreviewModes,
+  type SettingChange,
+} from '../../web/src/components/library/graphWires'
+import type { LibraryInfo } from '../../web/src/components/library/types'
+
+function lib(root: string, patch: Partial<LibraryInfo> = {}): LibraryInfo {
+  return {
+    root,
+    name: root,
+    online: true,
+    photoCount: 100,
+    totalSize: 1024,
+    dateFrom: null,
+    dateTo: null,
+    gpsCount: 0,
+    namedCount: 0,
+    editedCount: 0,
+    placeGroups: 0,
+    pendingGroups: 0,
+    namedGroups: 0,
+    previewMode: 'eager',
+    disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false },
+    lastScanAt: null,
+    covers: [],
+    ...patch,
+  }
+}
+
+describe('computeWireStates：连线状态与黑白球判定', () => {
+  it('全部开启时没有黑白球，分支按个数标标签', () => {
+    const libs = [
+      lib('a', { previewMode: 'eager' }),
+      lib('b', { previewMode: 'eager' }),
+      lib('c', { previewMode: 'on-demand' }),
+    ]
+    const w = computeWireStates(libs)
+    assert.equal(w.thumb.state, 'locked')
+    assert.equal(w.gps.state, 'locked')
+    assert.equal(w.heic.state, 'connected')
+    assert.equal(w.heic.showHalfBall, false)
+    assert.equal(w.preview.state, 'connected')
+    assert.equal(w.preview.showHalfBall, false)
+    assert.equal(w['preview-eager'].visible, true)
+    assert.equal(w['preview-eager'].onCount, 2)
+    assert.equal(w['preview-eager'].showBranchCount, true)
+    assert.equal(w['preview-on-demand'].onCount, 1)
+    assert.equal(w['preview-on-demand'].showBranchCount, true)
+  })
+
+  it('单图库时不显示分支个数小标签也不画黑白球', () => {
+    const w = computeWireStates([lib('a', { previewMode: 'eager' })])
+    assert.equal(w['preview-eager'].visible, true)
+    assert.equal(w['preview-eager'].showBranchCount, false)
+    assert.equal(w['preview-on-demand'].visible, false)
+    assert.equal(w.heic.showHalfBall, false)
+  })
+
+  it('部分图库开启时出现黑白球并正确计数', () => {
+    const libs = [
+      lib('a', { disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false }, previewMode: 'eager' }),
+      lib('b', { disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: true, geocode: false }, previewMode: 'on-demand' }),
+      lib('c', { disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: true, geocode: false }, previewMode: 'off' }),
+    ]
+    const w = computeWireStates(libs)
+    assert.equal(w.heic.state, 'partial')
+    assert.equal(w.heic.onCount, 1)
+    assert.equal(w.heic.total, 3)
+    assert.equal(w.heic.showHalfBall, true)
+    assert.equal(w.preview.state, 'partial')
+    assert.equal(w.preview.onCount, 2)
+    assert.equal(w.preview.total, 3)
+    assert.equal(w.preview.showHalfBall, true)
+    // 分支线不用黑白球
+    assert.equal(w['preview-eager'].showHalfBall, false)
+    assert.equal(w['preview-on-demand'].showHalfBall, false)
+  })
+
+  it('高像素预览全部关闭时，两条分支连线都不画且父级判定为关闭', () => {
+    const libs = [lib('a', { previewMode: 'off' }), lib('b', { previewMode: 'off' })]
+    const w = computeWireStates(libs)
+    assert.equal(w.preview.state, 'disconnected')
+    assert.equal(w.preview.visible, false)
+    assert.equal(isPreviewParentOff(w), true)
+    assert.equal(w['preview-eager'].visible, false)
+    assert.equal(w['preview-on-demand'].visible, false)
+    assert.equal(isWireDisconnected('preview-eager', w), true)
+    assert.equal(isWireDisconnected('preview-on-demand', w), true)
+  })
+})
+
+describe('planConnect / planConnectPartial / planDisconnect：普通开关', () => {
+  it('锁住的线按下时阻断并抖动对应节点', () => {
+    assert.deepEqual(planLockedPress('thumb'), { type: 'blocked', reason: 'locked-thumb', shakeNode: 'thumb' })
+    assert.deepEqual(planLockedPress('gps'), { type: 'blocked', reason: 'locked-gps', shakeNode: 'gps' })
+    assert.deepEqual(planDisconnect('thumb', [lib('a')]), { type: 'blocked', reason: 'locked-thumb', shakeNode: 'thumb' })
+  })
+
+  it('断开 HEIC 转换只关开着的图库，并生成精确撤销', () => {
+    const libs = [
+      lib('a'),
+      lib('b', { disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: true, geocode: false } }),
+    ]
+    const plan = planDisconnect('heic', libs)
+    assert.equal(plan.type, 'apply')
+    if (plan.type !== 'apply') return
+    assert.equal(plan.action, 'disconnect')
+    assert.equal(plan.affectedCount, 1)
+    assert.deepEqual(plan.changes, [{ kind: 'feature', feature: 'heic', roots: ['a'], disabled: true }])
+    assert.deepEqual(plan.undoChanges, [{ kind: 'feature', feature: 'heic', roots: ['a'], disabled: false }])
+
+    const after = applyChangesToLibs(libs, plan.changes)
+    assert.equal(after[0].disabledFeatures.heic, true)
+    assert.equal(after[1].disabledFeatures.heic, true)
+    const undone = applyChangesToLibs(after, plan.undoChanges)
+    assert.equal(undone[0].disabledFeatures.heic, false)
+    assert.equal(undone[1].disabledFeatures.heic, true)
+  })
+
+  it('黑白球拖向目标只打开剩下没开的图库，撤销只恢复那几个', () => {
+    const libs = [
+      lib('a'),
+      lib('b', { disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: true, geocode: false } }),
+      lib('c', { disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: true, geocode: false } }),
+    ]
+    const plan = planConnectPartial('heic', libs, {})
+    assert.equal(plan.type, 'apply')
+    if (plan.type !== 'apply') return
+    assert.equal(plan.action, 'connect-rest')
+    assert.equal(plan.affectedCount, 2)
+    assert.deepEqual(plan.changes, [{ kind: 'feature', feature: 'heic', roots: ['b', 'c'], disabled: false }])
+    assert.deepEqual(plan.undoChanges, [{ kind: 'feature', feature: 'heic', roots: ['b', 'c'], disabled: true }])
+  })
+})
+
+describe('高像素预览：断开记忆与重连恢复', () => {
+  it('断开前记忆各图库原模式，重连按记录恢复（无记录默认常驻），撤销完全还原', () => {
+    const libs = [
+      lib('a', { previewMode: 'eager' }),
+      lib('b', { previewMode: 'on-demand' }),
+      lib('c', { previewMode: 'off' }),
+    ]
+    const disc = planDisconnect('preview', libs)
+    assert.equal(disc.type, 'apply')
+    if (disc.type !== 'apply') return
+    assert.equal(disc.affectedCount, 2)
+    assert.deepEqual(disc.memoryPatch, { a: 'eager', b: 'on-demand' })
+    assert.deepEqual(disc.changes, [{ kind: 'preview-mode', mode: 'off', roots: ['a', 'b'] }])
+
+    const afterDisc = applyChangesToLibs(libs, disc.changes)
+    assert.deepEqual(afterDisc.map((l) => l.previewMode), ['off', 'off', 'off'])
+
+    // 撤销断开：恢复各自原本模式
+    const undone = applyChangesToLibs(afterDisc, disc.undoChanges)
+    assert.deepEqual(undone.map((l) => l.previewMode), ['eager', 'on-demand', 'off'])
+
+    // 重新连上：a->eager, b->on-demand, c 无记录->eager
+    const memory: RememberedPreviewModes = { ...disc.memoryPatch }
+    const reconn = planConnect('orig', 'preview', afterDisc, memory)
+    assert.equal(reconn.type, 'apply')
+    if (reconn.type !== 'apply') return
+    assert.equal(reconn.affectedCount, 3)
+    const afterReconn = applyChangesToLibs(afterDisc, reconn.changes)
+    assert.deepEqual(afterReconn.map((l) => l.previewMode), ['eager', 'on-demand', 'eager'])
+  })
+
+  it('localStorage 记忆工具容错读写', () => {
+    const bag = new Map<string, string>()
+    const fakeStorage = {
+      getItem: (k: string) => bag.get(k) ?? null,
+      setItem: (k: string, v: string) => { bag.set(k, v) },
+    }
+    saveRememberedPreviewModes({ a: 'on-demand', b: 'eager' }, fakeStorage)
+    const loaded = readRememberedPreviewModes(fakeStorage)
+    assert.deepEqual(loaded, { a: 'on-demand', b: 'eager' })
+    assert.equal(rememberedPreviewModeOf('a', loaded), 'on-demand')
+    assert.equal(rememberedPreviewModeOf('missing', loaded), 'eager')
+    bag.set('libraryPreviewModeMemory', '{broken json')
+    assert.deepEqual(readRememberedPreviewModes(fakeStorage), {})
+  })
+})
+
+describe('高像素预览分支（常驻 / 按需）拖线与改连', () => {
+  it('单个图库切换分支直接 apply，多个图库需先确认', () => {
+    const single = [lib('a', { previewMode: 'eager' })]
+    const p1 = planConnect('preview', 'preview-on-demand', single, {})
+    assert.equal(p1.type, 'apply')
+    if (p1.type === 'apply') {
+      assert.equal(p1.action, 'switch-branch')
+      assert.equal(p1.fromBranch, 'eager')
+      assert.equal(p1.toBranch, 'on-demand')
+    }
+
+    const multi = [lib('a', { previewMode: 'eager' }), lib('b', { previewMode: 'eager' }), lib('c', { previewMode: 'on-demand' })]
+    const p2 = planConnect('preview', 'preview-on-demand', multi, {})
+    assert.equal(p2.type, 'confirm-branch')
+    if (p2.type === 'confirm-branch') {
+      assert.equal(p2.targets.length, 2)
+      assert.deepEqual(p2.changes, [{ kind: 'preview-mode', mode: 'on-demand', roots: ['a', 'b'] }])
+      assert.deepEqual(p2.undoChanges, [{ kind: 'preview-mode', mode: 'eager', roots: ['a', 'b'] }])
+    }
+  })
+
+  it('只剩一个分支有图库时禁止断开并提示', () => {
+    const onlyEager = [lib('a', { previewMode: 'eager' }), lib('b', { previewMode: 'eager' })]
+    assert.deepEqual(planDisconnect('preview-eager', onlyEager), {
+      type: 'blocked',
+      reason: 'last-preview-branch',
+      shakeNode: 'preview-eager',
+    })
+  })
+
+  it('两个分支都有图库时，断开其中一个分支会把它的图库迁到另一个分支（多图库需确认）', () => {
+    const mixed = [lib('a', { previewMode: 'eager' }), lib('b', { previewMode: 'on-demand' })]
+    const p = planDisconnect('preview-eager', mixed)
+    assert.equal(p.type, 'confirm-branch')
+    if (p.type === 'confirm-branch') {
+      assert.equal(p.fromBranch, 'eager')
+      assert.equal(p.toBranch, 'on-demand')
+      assert.deepEqual(p.targets.map((l) => l.root), ['a'])
+    }
+  })
+
+  it('部分开启时切换分支只动 active 的图库，off 的图库保持不动', () => {
+    const libs = [
+      lib('a', { previewMode: 'eager' }),
+      lib('b', { previewMode: 'off' }),
+    ]
+    const p = planConnect('preview', 'preview-on-demand', libs, {})
+    assert.equal(p.type, 'confirm-branch')
+    if (p.type === 'confirm-branch') {
+      assert.deepEqual(p.targets.map((l) => l.root), ['a'])
+      const after = applyChangesToLibs(libs, p.changes)
+      assert.deepEqual(after.map((l) => l.previewMode), ['on-demand', 'off'])
+    }
+  })
+
+  it('改连：把缩略图→迷你缩略图拖到占位图，同时关迷你、开占位图', () => {
+    const libs = [
+      lib('a', { disabledFeatures: { 'mini-thumb': false, thumbhash: true, heic: false, geocode: false } }),
+    ]
+    const valid = validTargetsFrom('thumb', libs, { excludeTarget: 'mini-thumb' })
+    assert.deepEqual(valid, ['thumbhash'])
+
+    const p = planRewire('mini-thumb', 'thumbhash', libs, {})
+    assert.equal(p.type, 'apply')
+    if (p.type !== 'apply') return
+    assert.equal(p.action, 'rewire')
+    const after = applyChangesToLibs(libs, p.changes)
+    assert.equal(after[0].disabledFeatures['mini-thumb'], true)
+    assert.equal(after[0].disabledFeatures.thumbhash, false)
+    const undone = applyChangesToLibs(after, p.undoChanges)
+    assert.equal(undone[0].disabledFeatures['mini-thumb'], false)
+    assert.equal(undone[0].disabledFeatures.thumbhash, true)
+  })
+
+  it('改连回到原目标为无操作，跨源节点为非法目标', () => {
+    const libs = [lib('a')]
+    assert.deepEqual(planRewire('heic', 'heic', libs, {}), { type: 'noop' })
+    assert.deepEqual(planRewire('heic', 'mini-thumb', libs, {}), { type: 'blocked', reason: 'invalid-target' })
+  })
+})
+
+describe('executeChangesAtomically：失败自动回滚', () => {
+  it('第二批失败时会把第一批成功修改过的图库恢复原样并抛出原错误', async () => {
+    const calls: string[] = []
+    const changes: SettingChange[] = [
+      { kind: 'feature', feature: 'heic', roots: ['a'], disabled: true },
+      { kind: 'feature', feature: 'thumbhash', roots: ['b'], disabled: false },
+    ]
+    const undo: SettingChange[] = [
+      { kind: 'feature', feature: 'heic', roots: ['a'], disabled: false },
+      { kind: 'feature', feature: 'thumbhash', roots: ['b'], disabled: true },
+    ]
+    await assert.rejects(
+      () =>
+        executeChangesAtomically(changes, undo, async (ch) => {
+          calls.push(`${ch.kind}:${ch.kind === 'feature' ? `${ch.feature}=${ch.disabled}` : ch.mode}:${ch.roots.join(',')}`)
+          if (ch.kind === 'feature' && ch.feature === 'thumbhash' && ch.disabled === false) {
+            throw new Error('网络中断')
+          }
+        }),
+      /网络中断/,
+    )
+    assert.deepEqual(calls, [
+      'feature:heic=true:a',
+      'feature:thumbhash=false:b',
+      'feature:heic=false:a',
+    ])
+  })
+})
+
+describe('splitCubicBezier：黑白球切分', () => {
+  it('切点位于曲线中点且两端端点准确匹配', () => {
+    const res = splitCubicBezier(100, 200, 300, 200, 0.5)
+    assert.equal(res.point.x, 200)
+    assert.equal(res.point.y, 200)
+    assert.ok(res.first.startsWith('M100 200'))
+    assert.ok(res.first.endsWith('200 200'))
+    assert.ok(res.second.startsWith('M200 200'))
+    assert.ok(res.second.endsWith('300 200'))
+  })
+})

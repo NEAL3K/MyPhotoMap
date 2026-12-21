@@ -87,37 +87,55 @@
       </div>
     </div>
 
-    <!-- 派生关系树（从「原图」开始，无图库根节点，不能增删图库） -->
-    <div ref="canvasRef" class="lgv-canvas" :class="{ 'has-card': !!selectedNode }">
-      <svg class="lgv-svg" :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
-        :aria-label="mode === 'all' ? '全部图库派生关系图' : '派生关系图'">
+    <!-- 派生关系树（从「原图」开始，节点固定，拖圆点连线或断开开关功能） -->
+    <div ref="canvasRef" class="lgv-canvas" :class="{ 'has-card': !!selectedNode, 'is-dragging': !!dragState }">
+      <svg ref="svgRef" class="lgv-svg" :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
+        :aria-label="mode === 'all' ? '全部图库派生关系图' : '派生关系图'"
+        @pointermove="onSvgPointerMove"
+        @pointerup="onSvgPointerUp"
+        @pointercancel="onSvgPointerCancel">
         <defs>
-          <!-- 半实心圆点（全部图库状态不一致时使用） -->
-          <clipPath id="lgv-half-left">
-            <rect x="-12" y="-12" width="12" height="24" />
+          <!-- 黑白球右半黑（左半白、右半黑） -->
+          <clipPath id="lgv-half-right">
+            <rect x="0" y="-12" width="12" height="24" />
+          </clipPath>
+          <!-- 图例黑白球右半黑 -->
+          <clipPath id="lgv-leg-half-right">
+            <rect x="6" y="0" width="6" height="12" />
           </clipPath>
         </defs>
 
-        <!-- ===== 连线层（整条线不响应点击，只有中点圆点能点；悬停/钉住时整条分支亮起） ===== -->
-        <template v-for="e in edges" :key="e.key">
-          <path v-if="!e.off" class="lgv-edge" :class="[e.accent, hlCls(e.key), { dashed: e.dashed, run: e.running, 'is-dim': e.dim }]"
+        <!-- ===== 连线层（断开、分支为空、或高像素预览关闭时的常驻/按需不画） ===== -->
+        <template v-for="e in visibleEdges" :key="e.key">
+          <template v-if="e.split">
+            <path class="lgv-edge"
+              :class="[e.accent, edgeCls(e.key), { run: e.running }]"
+              :d="e.split.first" />
+            <path class="lgv-edge is-partial-tail"
+              :class="[e.accent, edgeCls(e.key), { run: e.running }]"
+              :d="e.split.second" />
+          </template>
+          <path v-else class="lgv-edge"
+            :class="[e.accent, edgeCls(e.key), { run: e.running }]"
             :d="curve(e.x1, e.y1, e.x2, e.y2)" />
-          <g v-else>
-            <path class="lgv-edge off-seg" :class="[e.accent, hlCls(e.key)]" :d="curveStartHalf(e.x1, e.y1, e.x2, e.y2)" />
-            <path class="lgv-edge off-seg" :class="[e.accent, hlCls(e.key)]" :d="curveEndHalf(e.x1, e.y1, e.x2, e.y2)" />
-          </g>
         </template>
 
-        <!-- ===== 节点层（管文件；悬停预览整条分支，点击钉住并展开维护卡片） ===== -->
-        <g v-for="n in nodes" :key="n.key" class="lgv-node" :class="[n.accent, nodeCls(n.key), { off: n.off }]"
+        <!-- ===== 拖线临时路径（拖动中或松手缩回动画中） ===== -->
+        <path v-if="activeWirePath"
+          class="lgv-drag-wire"
+          :class="{ snapped: !!dragState?.snapTarget, 'snap-flash': snapFlashOn }"
+          :d="activeWirePath" />
+
+        <!-- ===== 节点层（管文件；悬停预览整条分支，点击选中并展开维护卡片） ===== -->
+        <g v-for="n in nodes" :key="n.key" class="lgv-node"
+          :class="[n.accent, nodeCls(n.key), { off: n.off, 'is-shaking': shakingNode === n.key, 'is-snap-target': dragState?.snapTarget === n.key }]"
           role="button" tabindex="0" :aria-pressed="selectedNode === n.key" :aria-label="n.aria"
           @mouseenter="hoverNodeKey = n.key" @mouseleave="hoverNodeKey = null"
-          @click.stop="toggleNode(n.key)" @keydown.enter.prevent="toggleNode(n.key)" @keydown.space.prevent="toggleNode(n.key)">
+          @click.stop="onNodeClick(n.key)" @keydown.enter.prevent="toggleNode(n.key)" @keydown.space.prevent="toggleNode(n.key)">
           <rect :x="n.x" :y="n.y" :width="n.w" :height="n.h" rx="11" />
           <rect class="lgv-accent" :x="n.x" :y="n.y + 14" width="4" :height="n.h - 28" rx="2" />
-          <text class="lgv-title" :x="n.x + 18" :y="n.sub2 ? n.cy - 12 : n.cy - 3">{{ n.title }}</text>
-          <text class="lgv-sub" :x="n.x + 18" :y="n.sub2 ? n.cy + 6 : n.cy + 17">{{ n.sub }}</text>
-          <text v-if="n.sub2" class="lgv-sub" :x="n.x + 18" :y="n.cy + 24">{{ n.sub2 }}</text>
+          <text class="lgv-title" :x="n.x + 18" :y="n.cy - 3">{{ n.title }}</text>
+          <text class="lgv-sub" :x="n.x + 18" :y="n.cy + 17">{{ n.sub }}</text>
           <g v-if="n.ring.on" :transform="`translate(${n.r - 22}, ${n.cy})`">
             <circle class="lgv-ring-bg" :r="n.dotR + 4" />
             <circle class="lgv-ring-fg run" :r="n.dotR + 4" :stroke-dasharray="ringDash(n.ring.progress, n.dotR + 4)" transform="rotate(-90)" />
@@ -125,87 +143,60 @@
           <circle v-else-if="n.dot" class="lgv-dot" :class="n.dot" :cx="n.r - 19" :cy="n.cy" :r="n.dotR" />
         </g>
 
-        <!-- ===== 线中点圆点开关层（只有圆点响应点击） ===== -->
-
-        <!-- 锁：原图 → 缩略图 -->
-        <g class="lgv-lock" :class="dotCls('thumb')" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posThumb.cy)})`"
-          v-tooltip="'相册墙离不开缩略图，无法关闭'">
-          <circle class="lgv-lock-bg" r="9.5" />
-          <g transform="translate(-5.5, -5.5)">
-            <rect x="2.2" y="5" width="6.6" height="4.8" rx="1" class="lgv-lock-ico" />
-            <path d="M3.7 5V3.7a1.8 1.8 0 0 1 3.6 0V5" class="lgv-lock-ico" />
-          </g>
+        <!-- ===== 黑白球（多图库部分开启时，沿同一条曲线中点切开，左白右黑） ===== -->
+        <g v-for="e in halfBallEdges" :key="`half-${e.key}`"
+          class="lgv-half-ball" :class="{ dimmed: hlState(e.key) === 'dim' }"
+          :transform="`translate(${e.split!.point.x}, ${e.split!.point.y})`"
+          role="button" tabindex="0"
+          :aria-label="`${nodeTitleOf(e.key)}已开启 ${e.wire.onCount} / ${e.wire.total} 个图库，拖到节点可全部开启`"
+          v-tooltip="'部分图库已开启；从这里连线到节点可全部开启'"
+          @pointerdown.stop.prevent="startPartialDrag($event, e)">
+          <circle r="18" fill="transparent" />
+          <text class="lgv-half-count" y="-14" text-anchor="middle">{{ e.wire.onCount }}/{{ e.wire.total }}</text>
+          <circle class="lgv-hb-base" r="9" />
+          <circle class="lgv-hb-dark" r="9" clip-path="url(#lgv-half-right)" />
+          <circle class="lgv-hb-stroke" r="9" />
         </g>
 
-        <!-- 圆点：原图 → HEIC 转换 -->
-        <g class="lgv-dot-ctl" :class="dotCls('heic')" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posHeic.cy)})`"
-          role="button" tabindex="0" :aria-label="featureAria('heic', agg.heic.state)"
-          v-tooltip="edgeTip('heic', agg.heic.state, agg.heic.countText)"
-          @click.stop="onFeatureDotClick($event, 'heic', agg.heic.state)"
-          @keydown.enter.prevent="onFeatureDotClick($event, 'heic', agg.heic.state)"
-          @keydown.space.prevent="onFeatureDotClick($event, 'heic', agg.heic.state)">
-          <circle r="18" fill="transparent" />
-          <circle class="lgv-sw-ring" :class="agg.heic.state" r="8" />
-          <circle v-if="agg.heic.state === 'on'" class="lgv-sw-fill" r="3.4" />
-          <circle v-else-if="agg.heic.state === 'mixed'" class="lgv-sw-half" r="6.4" clip-path="url(#lgv-half-left)" />
-          <path v-else class="lgv-sw-plus" :d="plusPath(0, 0, 3.6)" />
+        <!-- ===== 高像素预览分支个数小标签（多图库且分支非空时显示，不用黑白球） ===== -->
+        <g v-for="e in branchLabelEdges" :key="`br-${e.key}`"
+          class="lgv-branch-pill" :class="{ dimmed: hlState(e.key) === 'dim' }"
+          :transform="`translate(${e.split!.point.x}, ${e.split!.point.y})`">
+          <rect x="-18" y="-9.5" width="36" height="19" rx="9.5" class="lgv-branch-pill-bg" />
+          <text class="lgv-branch-pill-txt" y="3.5" text-anchor="middle">{{ e.wire.onCount }} 个</text>
         </g>
 
-        <!-- 圆点：原图 → 高像素预览 -->
-        <g class="lgv-dot-ctl" :class="dotCls('preview')" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posPreview.cy)})`"
-          role="button" tabindex="0" aria-label="切换高像素预览方式"
-          v-tooltip="previewTip"
-          @click.stop="openPreviewPop($event)"
-          @keydown.enter.prevent="openPreviewPop($event)"
-          @keydown.space.prevent="openPreviewPop($event)">
-          <circle r="18" fill="transparent" />
-          <circle class="lgv-sw-ring" :class="agg.preview.mode" r="8.5" />
-          <circle v-if="agg.preview.mode === 'eager'" class="lgv-sw-fill" r="3.5" />
-          <path v-else-if="agg.preview.mode === 'on-demand'" class="lgv-sw-dash-ico" d="M-4 0h2.4M1.6 0h2.4" />
-          <circle v-else-if="agg.preview.mode === 'mixed'" class="lgv-sw-half" r="6.8" clip-path="url(#lgv-half-left)" />
-          <path v-else class="lgv-sw-plus" :d="plusPath(0, 0, 3.6)" />
+        <!-- ===== 输出圆点（节点右边缘中间） ===== -->
+        <g v-for="p in outputPorts" :key="`out-${p.key}`"
+          class="lgv-port lgv-port-out" :class="{ disabled: p.disabled, dragging: dragState?.source === p.key }"
+          :transform="`translate(${p.x}, ${p.y})`"
+          @pointerdown.stop.prevent="startOutputDrag($event, p)">
+          <circle r="15" fill="transparent" />
+          <circle class="lgv-port-dot is-on" r="5" />
         </g>
 
-        <!-- 圆点：缩略图 → 迷你缩略图 -->
-        <g class="lgv-dot-ctl" :class="dotCls('mini-thumb')" :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posMini.cy)})`"
-          role="button" tabindex="0" :aria-label="featureAria('mini-thumb', agg.mini.state)"
-          v-tooltip="edgeTip('mini-thumb', agg.mini.state, agg.mini.countText)"
-          @click.stop="onFeatureDotClick($event, 'mini-thumb', agg.mini.state)"
-          @keydown.enter.prevent="onFeatureDotClick($event, 'mini-thumb', agg.mini.state)"
-          @keydown.space.prevent="onFeatureDotClick($event, 'mini-thumb', agg.mini.state)">
-          <circle r="18" fill="transparent" />
-          <circle class="lgv-sw-ring" :class="agg.mini.state" r="8" />
-          <circle v-if="agg.mini.state === 'on'" class="lgv-sw-fill" r="3.4" />
-          <circle v-else-if="agg.mini.state === 'mixed'" class="lgv-sw-half" r="6.4" clip-path="url(#lgv-half-left)" />
-          <path v-else class="lgv-sw-plus" :d="plusPath(0, 0, 3.6)" />
-        </g>
-
-        <!-- 圆点：缩略图 → 占位图 -->
-        <g class="lgv-dot-ctl" :class="dotCls('thumbhash')" :transform="`translate(${midX(C2_R, C3_X)}, ${midY(posThumb.cy, posHash.cy)})`"
-          role="button" tabindex="0" :aria-label="featureAria('thumbhash', agg.hash.state)"
-          v-tooltip="edgeTip('thumbhash', agg.hash.state, agg.hash.countText)"
-          @click.stop="onFeatureDotClick($event, 'thumbhash', agg.hash.state)"
-          @keydown.enter.prevent="onFeatureDotClick($event, 'thumbhash', agg.hash.state)"
-          @keydown.space.prevent="onFeatureDotClick($event, 'thumbhash', agg.hash.state)">
-          <circle r="18" fill="transparent" />
-          <circle class="lgv-sw-ring" :class="agg.hash.state" r="8" />
-          <circle v-if="agg.hash.state === 'on'" class="lgv-sw-fill" r="3.4" />
-          <circle v-else-if="agg.hash.state === 'mixed'" class="lgv-sw-half" r="6.4" clip-path="url(#lgv-half-left)" />
-          <path v-else class="lgv-sw-plus" :d="plusPath(0, 0, 3.6)" />
-        </g>
-
-        <!-- 圆点：位置 GPS → 地名 -->
-        <g class="lgv-dot-ctl" :class="dotCls('geocode')" :transform="`translate(${midX(C2_R, C3_X)}, ${posGeo.cy})`"
-          role="button" tabindex="0" :aria-label="featureAria('geocode', agg.geo.state)"
-          v-tooltip="edgeTip('geocode', agg.geo.state, agg.geo.countText)"
-          @click.stop="onFeatureDotClick($event, 'geocode', agg.geo.state)"
-          @keydown.enter.prevent="onFeatureDotClick($event, 'geocode', agg.geo.state)"
-          @keydown.space.prevent="onFeatureDotClick($event, 'geocode', agg.geo.state)">
-          <circle r="18" fill="transparent" />
-          <circle class="lgv-sw-ring" :class="agg.geo.state" r="8" />
-          <circle v-if="agg.geo.state === 'on'" class="lgv-sw-fill" r="3.4" />
-          <circle v-else-if="agg.geo.state === 'mixed'" class="lgv-sw-half" r="6.4" clip-path="url(#lgv-half-left)" />
-          <path v-else class="lgv-sw-plus" :d="plusPath(0, 0, 3.6)" />
+        <!-- ===== 输入圆点 / 锁图标（节点左边缘中间） ===== -->
+        <g v-for="p in inputPorts" :key="`in-${p.key}`"
+          class="lgv-port lgv-port-in"
+          :class="{
+            locked: p.locked,
+            connected: p.connected,
+            off: !p.connected && !p.locked,
+            'is-candidate': dragTargets.has(p.key),
+            'is-snapped': dragState?.snapTarget === p.key,
+          }"
+          :transform="`translate(${p.x}, ${p.y})`"
+          @pointerdown.stop.prevent="onInputPortPointerDown($event, p)">
+          <circle r="15" fill="transparent" />
+          <circle v-if="dragTargets.has(p.key)" class="lgv-port-pulse" r="10.5" />
+          <template v-if="p.locked">
+            <circle class="lgv-lock-bg" r="8.5" />
+            <g transform="translate(-4.6, -4.8)">
+              <rect x="1.8" y="4.2" width="5.6" height="4.2" rx="0.9" class="lgv-lock-ico" />
+              <path d="M3.1 4.2V3a1.5 1.5 0 0 1 3 0v1.2" class="lgv-lock-ico" />
+            </g>
+          </template>
+          <circle v-else class="lgv-port-dot" :class="p.connected ? 'is-on' : 'is-off'" r="5" />
         </g>
 
       </svg>
@@ -213,11 +204,24 @@
       <!-- 图例 -->
       <div class="lgv-legend" aria-hidden="true">
         <span><i class="sw solid"></i>已开启</span>
-        <span><i class="sw dashed"></i>{{ PREVIEW_MODE_COPY['on-demand'].label }}</span>
-        <span><i class="sw off"></i>已关闭</span>
+        <span>
+          <svg class="lgv-leg-ico" viewBox="0 0 14 14" width="12" height="12" aria-hidden="true">
+            <circle cx="7" cy="7" r="6" class="lgv-lock-bg" />
+            <rect x="4.5" y="6.8" width="5" height="3.8" rx="0.8" class="lgv-lock-ico" />
+            <path d="M5.6 6.8V5.6a1.4 1.4 0 0 1 2.8 0v1.2" class="lgv-lock-ico" />
+          </svg>
+          不可关闭
+        </span>
+        <span>
+          <svg class="lgv-leg-ico" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+            <circle cx="6" cy="6" r="5" class="lgv-hb-base" />
+            <circle cx="6" cy="6" r="5" class="lgv-hb-dark" clip-path="url(#lgv-leg-half-right)" />
+            <circle cx="6" cy="6" r="5" class="lgv-hb-stroke" />
+          </svg>
+          部分图库已开启
+        </span>
         <span><i class="sw run"></i>运行中</span>
-        <span><i class="sw lock"></i>不可关闭</span>
-        <span class="lgv-legend-hint">点节点管文件 · 点圆点管开关</span>
+        <span class="lgv-legend-hint">点节点看详情 · 拖圆点开启或关闭</span>
       </div>
     </div>
 
@@ -260,44 +264,6 @@
       :has-active-task="hasActiveTask" :busy="batchBusy"
       @clean="emit('clean-other-cache')" />
 
-    <!-- 高像素预览三选一气泡 -->
-    <Teleport to="body">
-      <div v-if="pvPopOpen" ref="pvPopRef" class="settings-dialog lgv-pop" role="menu" :style="pvPopStyle" @click.stop>
-        <button type="button" role="menuitem" class="lgv-pop-item" :class="{ on: agg.preview.mode === 'eager' }"
-          v-tooltip="PREVIEW_MODE_COPY.eager.tip" @click="pickPreviewMode('eager')">
-          <span class="lgv-line-swatch solid"></span>
-          <span>{{ PREVIEW_MODE_COPY.eager.label }}</span>
-          <span class="lgv-pop-sub">打开最快</span>
-        </button>
-        <button type="button" role="menuitem" class="lgv-pop-item" :class="{ on: agg.preview.mode === 'on-demand' }"
-          v-tooltip="PREVIEW_MODE_COPY['on-demand'].tip" @click="pickPreviewMode('on-demand')">
-          <span class="lgv-line-swatch dashed"></span>
-          <span>{{ PREVIEW_MODE_COPY['on-demand'].label }}</span>
-          <span class="lgv-pop-sub">更省空间</span>
-        </button>
-        <div class="lgv-pop-sep"></div>
-        <button type="button" role="menuitem" class="lgv-pop-item danger" :class="{ on: agg.preview.mode === 'off' }"
-          v-tooltip="PREVIEW_MODE_COPY.off.tip" @click="pickPreviewMode('off')">
-          <span class="lgv-line-swatch off"></span>
-          <span>{{ PREVIEW_MODE_COPY.off.option }}</span>
-          <span class="lgv-pop-sub">直接看原图</span>
-        </button>
-      </div>
-    </Teleport>
-
-    <!-- 全部图库状态不一致时的二选一气泡 -->
-    <Teleport to="body">
-      <div v-if="featPopKey" ref="featPopRef" class="settings-dialog lgv-pop" role="menu" :style="featPopStyle" @click.stop>
-        <button type="button" role="menuitem" class="lgv-pop-item" @click="pickFeatureState(false)">
-          <span class="lgv-line-swatch solid"></span>
-          <span>全部开启「{{ featName(featPopKey) }}」</span>
-        </button>
-        <button type="button" role="menuitem" class="lgv-pop-item danger" @click="pickFeatureState(true)">
-          <span class="lgv-line-swatch off"></span>
-          <span>全部关闭「{{ featName(featPopKey) }}」</span>
-        </button>
-      </div>
-    </Teleport>
   </div>
 </template>
 
@@ -307,7 +273,24 @@ import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/d
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
 import OrphanCacheRow from './OrphanCacheRow.vue'
 import { scrollParentOf, smoothScrollTo } from './graphLayout'
-import { batchPlan, cacheBytesOf, PREVIEW_MODE_COPY, previewSplitOf, type PreviewScope } from './libraryCachePlan'
+import {
+  canDragOutputPort,
+  computeWireStates,
+  isPreviewParentOff,
+  isWireDisconnected,
+  planConnect,
+  planConnectPartial,
+  planDisconnect,
+  planLockedPress,
+  planRewire,
+  splitCubicBezier,
+  validTargetsFrom,
+  WIRE_BY_TARGET,
+  type RememberedPreviewModes,
+  type WirePlan,
+  type WireState,
+} from './graphWires'
+import { batchPlan, cacheBytesOf, previewSplitOf, type PreviewScope } from './libraryCachePlan'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
@@ -330,14 +313,15 @@ const props = defineProps<{
   otherCacheFiles?: number
   hasActiveTask?: boolean
   resetKey?: string | null
+  rememberedPreviewModes?: RememberedPreviewModes
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'select-lib', lib: LibraryInfo): void
   (e: 'open-folder', lib: LibraryInfo): void
-  (e: 'disconnect-feature', feature: FeatureKey, targets: LibraryInfo[]): void
-  (e: 'reconnect-feature', feature: FeatureKey, targets: LibraryInfo[]): void
+  (e: 'wire-plan', plan: WirePlan): void
+  (e: 'wire-notice', message: string): void
   (e: 'set-preview-mode', mode: PreviewMode, targets: LibraryInfo[]): void
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-rebuild', kind: CacheKind, targets: LibraryInfo[]): void
@@ -551,7 +535,18 @@ function hlState(k: GraphNodeKey): HlState {
   return hov?.has(k) ? 'prev' : 'dim'
 }
 const hlCls = (k: GraphNodeKey) => (hlState(k) ? `hl-${hlState(k)}` : '')
-const dotCls = (k: GraphNodeKey) => (hlState(k) === 'dim' ? 'hl-dim' : '')
+
+function edgeCls(k: Exclude<GraphNodeKey, 'orig'>) {
+  const inPinned = !!pinnedPath.value?.has(k)
+  const isDetaching = dragState.value?.mode === 'detach' && dragState.value.fromTarget === k
+  return [
+    hlCls(k),
+    {
+      'is-selected-route': inPinned,
+      'is-detaching': isDetaching,
+    },
+  ]
+}
 
 function nodeCls(k: GraphNodeKey) {
   const st = hlState(k)
@@ -601,25 +596,6 @@ const curve = (x1: number, y1: number, x2: number, y2: number) => {
   const cx = (x1 + x2) / 2
   return `M${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`
 }
-const midX = (x1: number, x2: number) => (x1 + x2) / 2
-const midY = (y1: number, y2: number) => (y1 + y2) / 2
-// 断线两半（在圆点周围留出缺口）
-function bezierPoint(x1: number, y1: number, x2: number, y2: number, t: number) {
-  const cx = (x1 + x2) / 2
-  const mt = 1 - t
-  const x = mt * mt * mt * x1 + 3 * mt * mt * t * cx + 3 * mt * t * t * cx + t * t * t * x2
-  const y = mt * mt * mt * y1 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y2
-  return { x, y }
-}
-const curveStartHalf = (x1: number, y1: number, x2: number, y2: number) => {
-  const p = bezierPoint(x1, y1, x2, y2, 0.36)
-  return `M${x1} ${y1} L${p.x.toFixed(1)} ${p.y.toFixed(1)}`
-}
-const curveEndHalf = (x1: number, y1: number, x2: number, y2: number) => {
-  const p = bezierPoint(x1, y1, x2, y2, 0.64)
-  return `M${p.x.toFixed(1)} ${p.y.toFixed(1)} L${x2} ${y2}`
-}
-const plusPath = (x: number, y: number, r: number) => `M${x - r} ${y}h${r * 2}M${x} ${y - r}v${r * 2}`
 const ringDash = (ratio: number, r: number) => {
   const c = 2 * Math.PI * r
   const v = Math.max(0.12, Math.min(1, ratio)) * c
@@ -628,7 +604,6 @@ const ringDash = (ratio: number, r: number) => {
 
 // ===== 聚合统计 =====
 type EdgeState = 'on' | 'off' | 'mixed'
-type PreviewAggMode = PreviewMode | 'mixed'
 
 function taskProgress(kind: TaskInfo['kind'], roots: Set<string | null>) {
   const running = props.activeTasks.filter((t) => t.kind === kind && t.status === 'running' && roots.has(t.target))
@@ -644,12 +619,14 @@ function taskProgress(kind: TaskInfo['kind'], roots: Set<string | null>) {
   return { running: true, progress: n > 0 ? p / n : 0.28 }
 }
 
-function featureAgg(targets: LibraryInfo[], key: FeatureKey): { state: EdgeState; countText: string } {
-  if (!targets.length) return { state: 'on', countText: '' }
-  const onCount = targets.filter((l) => !l.disabledFeatures?.[key]).length
-  if (onCount === targets.length) return { state: 'on', countText: '' }
-  if (onCount === 0) return { state: 'off', countText: '' }
-  return { state: 'mixed', countText: `已开 ${onCount}/${targets.length}` }
+const wireStates = computed(() => computeWireStates(targetLibs.value))
+const previewParentOff = computed(() => isPreviewParentOff(wireStates.value))
+
+function featureEdgeState(key: FeatureKey): EdgeState {
+  const s = wireStates.value[key === 'mini-thumb' ? 'mini-thumb' : key === 'thumbhash' ? 'thumbhash' : key === 'heic' ? 'heic' : 'geocode'].state
+  if (s === 'disconnected') return 'off'
+  if (s === 'partial') return 'mixed'
+  return 'on'
 }
 
 const agg = computed(() => {
@@ -700,35 +677,12 @@ const agg = computed(() => {
   const heicCounting = !!pk('heic').counting
   const pvSplit = previewSplitOf(ts, props.summaries, props.storageByKey)
 
-  const miniA = featureAgg(ts, 'mini-thumb')
-  const hashA = featureAgg(ts, 'thumbhash')
-  const heicA = featureAgg(ts, 'heic')
-  const geoA = featureAgg(ts, 'geocode')
-
-  // 高像素预览三态分布（避免含糊的「混合」）
-  let pvMode: PreviewAggMode = 'eager'
-  let pvCountText = ''
-  if (ts.length > 0) {
-    let eager = 0
-    let onDemand = 0
-    let off = 0
-    for (const l of ts) {
-      if (l.previewMode === 'eager') eager++
-      else if (l.previewMode === 'on-demand') onDemand++
-      else off++
-    }
-    const kinds = [eager > 0, onDemand > 0, off > 0].filter(Boolean).length
-    if (kinds === 1) {
-      pvMode = eager > 0 ? 'eager' : onDemand > 0 ? 'on-demand' : 'off'
-    } else {
-      pvMode = 'mixed'
-      const parts: string[] = []
-      if (eager > 0) parts.push(`${PREVIEW_MODE_COPY.eager.label} ${eager}`)
-      if (onDemand > 0) parts.push(`${PREVIEW_MODE_COPY['on-demand'].label} ${onDemand}`)
-      if (off > 0) parts.push(`${PREVIEW_MODE_COPY.off.label} ${off}`)
-      pvCountText = parts.join(' · ')
-    }
-  }
+  const miniState = featureEdgeState('mini-thumb')
+  const hashState = featureEdgeState('thumbhash')
+  const heicState = featureEdgeState('heic')
+  const geoState = featureEdgeState('geocode')
+  const pvState = wireStates.value.preview.state
+  const pvOff = previewParentOff.value
 
   const gpsPctVal = photos && gpsCount ? Math.floor((gpsCount * 1000) / photos) / 10 : 0
   const gpsPct = gpsPctVal === 0 && gpsCount > 0 ? '<0.1' : String(gpsPctVal)
@@ -751,30 +705,30 @@ const agg = computed(() => {
       desc: `${formatBytes(thumbBytes)} · ${thumbPhotos === 0 ? '无照片' : thumbDone >= thumbPhotos ? '已完成' : `差 ${(thumbPhotos - thumbDone).toLocaleString()}`}`,
     },
     mini: {
-      ...miniA,
+      state: miniState,
       bytes: miniBytes,
       ...taskProgress('mini-thumb', rootSet),
-      dotTone: dotOf(miniA.state, miniDone, miniPhotos),
-      desc: miniA.state === 'off'
-        ? `已关闭${miniBytes > 0 ? ` · ${formatBytes(miniBytes)}` : ''}`
+      dotTone: dotOf(miniState, miniDone, miniPhotos),
+      desc: miniState === 'off'
+        ? '已关闭'
         : `${formatBytes(miniBytes)} · ${miniPhotos === 0 ? '无照片' : miniDone >= miniPhotos ? '已完成' : `差 ${(miniPhotos - miniDone).toLocaleString()}`}`,
     },
     hash: {
-      ...hashA,
+      state: hashState,
       bytes: hashBytes,
       ...taskProgress('thumbhash', rootSet),
-      dotTone: dotOf(hashA.state, hashDone, hashPhotos),
-      desc: hashA.state === 'off'
-        ? `已关闭${hashBytes > 0 ? ` · ${formatBytes(hashBytes)}` : ''}`
+      dotTone: dotOf(hashState, hashDone, hashPhotos),
+      desc: hashState === 'off'
+        ? '已关闭'
         : `${formatBytes(hashBytes)} · ${hashPhotos === 0 ? '无照片' : hashDone >= hashPhotos ? '已完成' : `差 ${(hashPhotos - hashDone).toLocaleString()}`}`,
     },
     heic: {
-      ...heicA,
+      state: heicState,
       bytes: heicBytes,
       ...taskProgress('heic', rootSet),
-      dotTone: heicCounting && heicA.state !== 'off' ? 'muted' : dotOf(heicA.state, heicDone, heicEligible),
-      desc: heicA.state === 'off'
-        ? `已关闭${heicBytes > 0 ? ` · ${formatBytes(heicBytes)}` : ''}`
+      dotTone: heicCounting && heicState !== 'off' ? 'muted' : dotOf(heicState, heicDone, heicEligible),
+      desc: heicState === 'off'
+        ? '已关闭'
         : heicEligible === 0
           ? '无 HEIC 照片'
           : heicCounting
@@ -782,16 +736,15 @@ const agg = computed(() => {
             : `${formatBytes(heicBytes)} · ${heicDone >= heicEligible ? '已完成' : `${heicDone}/${heicEligible}`}`,
     },
     preview: {
-      mode: pvMode,
-      countText: pvCountText,
+      state: pvState,
       /** 顶部「缓存 xx MB」与容量条用含已关闭图库的全部字节；节点与卡片用常驻+按需之和 */
       bytes: pvBytes,
       branchBytes: pvSplit.totalBytes,
       activeCount: pvSplit.activeCount,
       ...taskProgress('preview', rootSet),
       dotTone: null,
-      desc: pvMode === 'off' && ts.length > 0
-        ? `已关闭${pvBytes > 0 ? ` · ${formatBytes(pvBytes)}` : ''}`
+      desc: pvOff
+        ? '已关闭'
         : `${formatBytes(pvSplit.totalBytes)} · ${pvSplit.activeCount} 个图库`,
     },
     pvEager: {
@@ -801,27 +754,31 @@ const agg = computed(() => {
       done: pvSplit.eagerDone,
       total: pvSplit.eagerTotal,
       gapLibs: pvSplit.eagerGapLibs,
-      dotTone: pvSplit.eagerLibs.length === 0 ? null : pvSplit.eagerGapLibs > 0 ? 'warn' : 'ok',
-      desc: pvSplit.eagerLibs.length === 0
-        ? '暂无图库'
-        : `${formatBytes(pvSplit.eagerBytes)} · ${pvSplit.eagerDone.toLocaleString()}/${pvSplit.eagerTotal.toLocaleString()}`,
+      dotTone: pvOff || pvSplit.eagerLibs.length === 0 ? null : pvSplit.eagerGapLibs > 0 ? 'warn' : 'ok',
+      desc: pvOff
+        ? '—'
+        : pvSplit.eagerLibs.length === 0
+          ? '暂无图库'
+          : `${formatBytes(pvSplit.eagerBytes)} · ${pvSplit.eagerDone.toLocaleString()}/${pvSplit.eagerTotal.toLocaleString()}`,
     },
     pvOnDemand: {
       empty: pvSplit.onDemandLibs.length === 0,
       count: pvSplit.onDemandLibs.length,
       bytes: pvSplit.onDemandBytes,
       done: pvSplit.onDemandDone,
-      dotTone: pvSplit.onDemandLibs.length === 0 ? null : 'ok',
-      desc: pvSplit.onDemandLibs.length === 0
-        ? '暂无图库'
-        : `${formatBytes(pvSplit.onDemandBytes)} · ${pvSplit.onDemandDone.toLocaleString()} 张`,
+      dotTone: pvOff || pvSplit.onDemandLibs.length === 0 ? null : 'ok',
+      desc: pvOff
+        ? '—'
+        : pvSplit.onDemandLibs.length === 0
+          ? '暂无图库'
+          : `${formatBytes(pvSplit.onDemandBytes)} · ${pvSplit.onDemandDone.toLocaleString()} 张`,
     },
     geo: {
-      ...geoA,
+      state: geoState,
       ...taskProgress('geocode', rootSet),
-      dotTone: dotOf(geoA.state, namedGroups, placeGroups),
-      desc: geoA.state === 'off'
-        ? `已关闭自动 · ${namedGroups}/${placeGroups}`
+      dotTone: dotOf(geoState, namedGroups, placeGroups),
+      desc: geoState === 'off'
+        ? '已关闭'
         : placeGroups === 0
           ? '无 GPS 地点'
           : `已有 ${namedGroups}/${placeGroups}`,
@@ -829,43 +786,61 @@ const agg = computed(() => {
   }
 })
 
-// ===== 连线与节点数据（模板用 v-for 渲染，高亮状态按 key 统一计算） =====
+// ===== 连线与节点数据（模板用 v-for 渲染，高亮状态与拖线状态共用 wireStates） =====
 type EdgeSpec = {
-  key: GraphNodeKey
+  key: Exclude<GraphNodeKey, 'orig'>
   accent: string
   x1: number
   y1: number
   x2: number
   y2: number
-  off: boolean
-  dashed: boolean
   running: boolean
-  dim?: boolean
+  wire: WireState
+  split: { first: string; second: string; point: { x: number; y: number } } | null
 }
 
-const edges = computed<EdgeSpec[]>(() => {
+const allEdges = computed<EdgeSpec[]>(() => {
   const a = agg.value
+  const ws = wireStates.value
+  const mk = (
+    key: Exclude<GraphNodeKey, 'orig'>,
+    accent: string,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    running: boolean,
+  ): EdgeSpec => {
+    const wire = ws[key]
+    const needSplit = wire.showHalfBall || wire.showBranchCount
+    return {
+      key,
+      accent,
+      x1,
+      y1,
+      x2,
+      y2,
+      running,
+      wire,
+      split: needSplit ? splitCubicBezier(x1, y1, x2, y2, 0.5) : null,
+    }
+  }
   return [
-    { key: 'thumb', accent: 'sc-thumb', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posThumb.cy, off: false, dashed: false, running: a.thumb.running },
-    { key: 'heic', accent: 'sc-heic', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posHeic.cy, off: a.heic.state === 'off', dashed: false, running: a.heic.running },
-    {
-      key: 'preview', accent: 'sc-preview', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posPreview.cy,
-      off: a.preview.mode === 'off', dashed: a.preview.mode === 'on-demand', running: a.preview.running,
-    },
-    {
-      key: 'preview-eager', accent: 'sc-preview', x1: C2_R, y1: posPreview.cy, x2: C3_X, y2: posPvEager.cy,
-      off: false, dashed: false, running: a.preview.running && !a.pvEager.empty, dim: a.pvEager.empty,
-    },
-    {
-      key: 'preview-on-demand', accent: 'sc-preview', x1: C2_R, y1: posPreview.cy, x2: C3_X, y2: posPvOnDemand.cy,
-      off: false, dashed: true, running: false, dim: a.pvOnDemand.empty,
-    },
-    { key: 'gps', accent: 'sc-gps', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posGps.cy, off: false, dashed: false, running: false },
-    { key: 'mini-thumb', accent: 'sc-mini', x1: C2_R, y1: posThumb.cy, x2: C3_X, y2: posMini.cy, off: a.mini.state === 'off', dashed: false, running: a.mini.running },
-    { key: 'thumbhash', accent: 'sc-hash', x1: C2_R, y1: posThumb.cy, x2: C3_X, y2: posHash.cy, off: a.hash.state === 'off', dashed: false, running: a.hash.running },
-    { key: 'geocode', accent: 'sc-info', x1: C2_R, y1: posGps.cy, x2: C3_X, y2: posGeo.cy, off: a.geo.state === 'off', dashed: false, running: a.geo.running },
+    mk('thumb', 'sc-thumb', ORIG_R, ORIG_CY, C2_X, posThumb.cy, a.thumb.running),
+    mk('heic', 'sc-heic', ORIG_R, ORIG_CY, C2_X, posHeic.cy, a.heic.running),
+    mk('preview', 'sc-preview', ORIG_R, ORIG_CY, C2_X, posPreview.cy, a.preview.running),
+    mk('preview-eager', 'sc-preview', C2_R, posPreview.cy, C3_X, posPvEager.cy, a.preview.running && !a.pvEager.empty),
+    mk('preview-on-demand', 'sc-preview', C2_R, posPreview.cy, C3_X, posPvOnDemand.cy, false),
+    mk('gps', 'sc-gps', ORIG_R, ORIG_CY, C2_X, posGps.cy, false),
+    mk('mini-thumb', 'sc-mini', C2_R, posThumb.cy, C3_X, posMini.cy, a.mini.running),
+    mk('thumbhash', 'sc-hash', C2_R, posThumb.cy, C3_X, posHash.cy, a.hash.running),
+    mk('geocode', 'sc-info', C2_R, posGps.cy, C3_X, posGeo.cy, a.geo.running),
   ]
 })
+
+const visibleEdges = computed(() => allEdges.value.filter((e) => e.wire.visible))
+const halfBallEdges = computed(() => allEdges.value.filter((e) => e.wire.visible && e.wire.showHalfBall && e.split))
+const branchLabelEdges = computed(() => allEdges.value.filter((e) => e.wire.visible && e.wire.showBranchCount && e.split))
 
 type NodeSpec = {
   key: GraphNodeKey
@@ -879,8 +854,6 @@ type NodeSpec = {
   dotR: number
   title: string
   sub: string
-  /** 状态不一致时的第三行（如「常驻 5 · 按需 3」「已开 7/8」），字号与第二行一样 */
-  sub2?: string
   aria: string
   off: boolean
   ring: { on: boolean; progress: number }
@@ -889,9 +862,10 @@ type NodeSpec = {
 
 const nodes = computed<NodeSpec[]>(() => {
   const a = agg.value
+  const ws = wireStates.value
   const c2 = { x: C2_X, w: C2_W, h: C2_H, r: C2_R, dotR: 4 }
   const c3 = { x: C3_X, w: C3_W, h: C3_H, r: C3_R, dotR: 3.8 }
-  const list: NodeSpec[] = [
+  return [
     {
       key: 'orig', accent: 'sc-orig', x: ORIG_X, y: ORIG_Y, w: ORIG_W, h: ORIG_H, cy: ORIG_CY, r: ORIG_R, dotR: 4.5,
       title: '原图', sub: `${formatSize(a.origBytes)} · ${a.photos.toLocaleString()} 张`,
@@ -903,19 +877,19 @@ const nodes = computed<NodeSpec[]>(() => {
     },
     {
       key: 'heic', accent: 'sc-heic', ...c2, ...posHeic, title: 'HEIC 转换', sub: a.heic.desc,
-      aria: 'HEIC 转换：点击管理文件', off: a.heic.state === 'off', ring: { on: a.heic.running, progress: a.heic.progress }, dot: a.heic.dotTone,
+      aria: 'HEIC 转换：点击管理文件', off: isWireDisconnected('heic', ws), ring: { on: a.heic.running, progress: a.heic.progress }, dot: a.heic.dotTone,
     },
     {
       key: 'preview', accent: 'sc-preview', ...c2, ...posPreview, title: '高像素预览', sub: a.preview.desc,
-      aria: '高像素预览：点击管理文件', off: a.preview.mode === 'off', ring: { on: a.preview.running, progress: a.preview.progress }, dot: null,
+      aria: '高像素预览：点击管理文件', off: isWireDisconnected('preview', ws), ring: { on: a.preview.running, progress: a.preview.progress }, dot: null,
     },
     {
       key: 'preview-eager', accent: 'sc-preview', ...c3, ...posPvEager, title: '常驻', sub: a.pvEager.desc,
-      aria: '常驻高像素预览：点击管理常驻图库', off: a.pvEager.empty, ring: { on: a.preview.running && !a.pvEager.empty, progress: a.preview.progress }, dot: a.pvEager.dotTone,
+      aria: '常驻高像素预览：点击管理常驻图库', off: isWireDisconnected('preview-eager', ws), ring: { on: a.preview.running && !a.pvEager.empty, progress: a.preview.progress }, dot: a.pvEager.dotTone,
     },
     {
       key: 'preview-on-demand', accent: 'sc-preview', ...c3, ...posPvOnDemand, title: '按需', sub: a.pvOnDemand.desc,
-      aria: '按需高像素预览：点击管理按需图库与缓存上限', off: a.pvOnDemand.empty, ring: { on: false, progress: 0 }, dot: a.pvOnDemand.dotTone,
+      aria: '按需高像素预览：点击管理按需图库与缓存上限', off: isWireDisconnected('preview-on-demand', ws), ring: { on: false, progress: 0 }, dot: a.pvOnDemand.dotTone,
     },
     {
       key: 'gps', accent: 'sc-gps', ...c2, ...posGps, title: '位置 GPS', sub: `带 GPS ${a.gpsPct}%`,
@@ -923,27 +897,59 @@ const nodes = computed<NodeSpec[]>(() => {
     },
     {
       key: 'mini-thumb', accent: 'sc-mini', ...c3, ...posMini, title: '迷你缩略图', sub: a.mini.desc,
-      aria: '迷你缩略图：点击管理文件', off: a.mini.state === 'off', ring: { on: a.mini.running, progress: a.mini.progress }, dot: a.mini.dotTone,
+      aria: '迷你缩略图：点击管理文件', off: isWireDisconnected('mini-thumb', ws), ring: { on: a.mini.running, progress: a.mini.progress }, dot: a.mini.dotTone,
     },
     {
       key: 'thumbhash', accent: 'sc-hash', ...c3, ...posHash, title: '占位图', sub: a.hash.desc,
-      aria: '占位图：点击管理文件', off: a.hash.state === 'off', ring: { on: a.hash.running, progress: a.hash.progress }, dot: a.hash.dotTone,
+      aria: '占位图：点击管理文件', off: isWireDisconnected('thumbhash', ws), ring: { on: a.hash.running, progress: a.hash.progress }, dot: a.hash.dotTone,
     },
     {
       key: 'geocode', accent: 'sc-info', ...c3, ...posGeo, title: '地名', sub: a.geo.desc,
-      aria: '地名：点击管理查询', off: a.geo.state === 'off', ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
+      aria: '地名：点击管理查询', off: isWireDisconnected('geocode', ws), ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
     },
   ]
-  // 状态不一致时多一行说明，放在节点自己身上（不再用悬在两个节点之间的小标签）；加一行的节点上下各多出 8px，位置（中心线）不变
-  const sub2: Partial<Record<GraphNodeKey, string>> = {
-    heic: a.heic.state === 'mixed' ? a.heic.countText : '',
-    'mini-thumb': a.mini.state === 'mixed' ? a.mini.countText : '',
-    thumbhash: a.hash.state === 'mixed' ? a.hash.countText : '',
-    geocode: a.geo.state === 'mixed' ? a.geo.countText : '',
-  }
-  return list.map((n) => {
-    const t = sub2[n.key]
-    return t ? { ...n, sub2: t, h: n.h + 16, y: n.cy - (n.h + 16) / 2 } : n
+})
+
+const nodeByKey = computed<Record<GraphNodeKey, NodeSpec>>(() =>
+  Object.fromEntries(nodes.value.map((n) => [n.key, n])) as Record<GraphNodeKey, NodeSpec>,
+)
+const nodeTitleOf = (k: GraphNodeKey) => nodeByKey.value[k]?.title ?? k
+
+// 端口圆点坐标
+type OutputPort = { key: GraphNodeKey; x: number; y: number; disabled: boolean }
+const outputPorts = computed<OutputPort[]>(() => {
+  const byKey = nodeByKey.value
+  const list: GraphNodeKey[] = ['orig', 'thumb', 'preview', 'gps']
+  return list.map((k) => {
+    const n = byKey[k]
+    const disabled = k === 'preview' && previewParentOff.value
+    return { key: k, x: n.r, y: n.cy, disabled: disabled || !targetLibs.value.length }
+  })
+})
+
+type InputPort = {
+  key: Exclude<GraphNodeKey, 'orig'>
+  x: number
+  y: number
+  locked: boolean
+  connected: boolean
+}
+const inputPorts = computed<InputPort[]>(() => {
+  const byKey = nodeByKey.value
+  const ws = wireStates.value
+  const list: Exclude<GraphNodeKey, 'orig'>[] = [
+    'thumb', 'heic', 'preview', 'gps', 'mini-thumb', 'thumbhash', 'geocode', 'preview-eager', 'preview-on-demand',
+  ]
+  return list.map((k) => {
+    const n = byKey[k]
+    const w = ws[k]
+    return {
+      key: k,
+      x: n.x,
+      y: n.cy,
+      locked: w.state === 'locked',
+      connected: w.state === 'connected' || w.state === 'partial',
+    }
   })
 })
 
@@ -964,105 +970,332 @@ const barSegments = computed(() => {
     .map((s) => ({ ...s, weight: Math.max(s.bytes, s.running ? 64 * 1024 : 1) }))
 })
 
-// ===== 圆点开关操作与气泡菜单 =====
-const FEAT_NAMES: Record<FeatureKey, string> = {
-  'mini-thumb': '迷你缩略图',
-  thumbhash: '占位图',
-  heic: 'HEIC 转换',
-  geocode: '自动查地名',
-}
-const featName = (k: FeatureKey) => FEAT_NAMES[k]
+// ===== Pointer Events 拖线交互（鼠标与触屏通用） =====
+const svgRef = ref<SVGSVGElement>()
+const reducedMotion = () =>
+  document.documentElement.dataset.motion === 'low' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-function featureAria(key: FeatureKey, state: EdgeState) {
-  if (state === 'off') return `开启${FEAT_NAMES[key]}`
-  if (state === 'mixed') return `统一设置${FEAT_NAMES[key]}`
-  return `关闭${FEAT_NAMES[key]}`
+type DragState = {
+  mode: 'connect' | 'detach' | 'partial'
+  source: GraphNodeKey
+  fromTarget?: Exclude<GraphNodeKey, 'orig'>
+  fromX: number
+  fromY: number
+  curX: number
+  curY: number
+  snapTarget: Exclude<GraphNodeKey, 'orig'> | null
+  pointerId: number
 }
+const dragState = ref<DragState | null>(null)
+const retractWire = ref<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
+let retractRaf = 0
+let lastSnapTarget: Exclude<GraphNodeKey, 'orig'> | null = null
+const snapFlashOn = ref(false)
+let snapFlashTimer: ReturnType<typeof setTimeout> | null = null
+const shakingNode = ref<GraphNodeKey | null>(null)
+let shakeTimer: ReturnType<typeof setTimeout> | null = null
+let suppressNextNodeClick = false
 
-function edgeTip(key: FeatureKey, state: EdgeState, countText: string) {
-  if (state === 'off') return `已关闭，点圆点重新开启「${FEAT_NAMES[key]}」`
-  if (state === 'mixed') return `${countText}，点圆点统一开启或关闭`
-  return `已开启，点圆点关闭「${FEAT_NAMES[key]}」`
-}
-
-const previewTip = computed(() => {
-  const m = agg.value.preview.mode
-  if (m === 'eager') return PREVIEW_MODE_COPY.eager.tip
-  if (m === 'on-demand') return PREVIEW_MODE_COPY['on-demand'].tip
-  if (m === 'off') return `${PREVIEW_MODE_COPY.off.tip}（点圆点重新开启）`
-  return `${agg.value.preview.countText}（点圆点统一设置）`
+const dragTargets = computed<Set<Exclude<GraphNodeKey, 'orig'>>>(() => {
+  const d = dragState.value
+  if (!d) return new Set()
+  if (d.mode === 'partial' && d.fromTarget) return new Set([d.fromTarget])
+  const list = validTargetsFrom(d.source, targetLibs.value, d.mode === 'detach' ? { excludeTarget: d.fromTarget } : undefined)
+  return new Set(list)
 })
 
-const pvPopOpen = ref(false)
-const pvPopRef = ref<HTMLElement>()
-const pvPopStyle = ref<Record<string, string>>({})
+const activeWirePath = computed(() => {
+  const d = dragState.value
+  if (d) {
+    if (d.snapTarget) {
+      const tn = nodeByKey.value[d.snapTarget]
+      return curve(d.fromX, d.fromY, tn.x, tn.cy)
+    }
+    return curve(d.fromX, d.fromY, d.curX, d.curY)
+  }
+  const r = retractWire.value
+  if (r) return curve(r.x1, r.y1, r.x2, r.y2)
+  return ''
+})
 
-function openPreviewPop(e: Event) {
-  if (!targetLibs.value.length) return
-  featPopKey.value = null
-  const rect = (e.currentTarget as Element).getBoundingClientRect()
-  const left = Math.min(window.innerWidth - 220, Math.max(12, rect.left + rect.width / 2 - 102))
-  const top = Math.min(window.innerHeight - 150, Math.max(12, rect.bottom + 8))
-  pvPopStyle.value = { left: `${left}px`, top: `${top}px` }
-  pvPopOpen.value = !pvPopOpen.value
+function cancelRetract() {
+  if (retractRaf) cancelAnimationFrame(retractRaf)
+  retractRaf = 0
+  retractWire.value = null
 }
-function pickPreviewMode(mode: PreviewMode) {
-  pvPopOpen.value = false
-  if (!targetLibs.value.length) return
-  emit('set-preview-mode', mode, targetLibs.value)
+
+function startRetract(x1: number, y1: number, x2: number, y2: number) {
+  cancelRetract()
+  if (reducedMotion() || (Math.abs(x2 - x1) < 1 && Math.abs(y2 - y1) < 1)) return
+  const t0 = performance.now()
+  const duration = 180
+  retractWire.value = { x1, y1, x2, y2 }
+  const step = (now: number) => {
+    const p = Math.min(1, (now - t0) / duration)
+    const eased = 1 - Math.pow(1 - p, 3)
+    retractWire.value = {
+      x1,
+      y1,
+      x2: x2 + (x1 - x2) * eased,
+      y2: y2 + (y1 - y2) * eased,
+    }
+    if (p < 1) retractRaf = requestAnimationFrame(step)
+    else cancelRetract()
+  }
+  retractRaf = requestAnimationFrame(step)
 }
 
-const featPopKey = ref<FeatureKey | null>(null)
-const featPopRef = ref<HTMLElement>()
-const featPopStyle = ref<Record<string, string>>({})
+function triggerShake(nodeKey: GraphNodeKey) {
+  if (shakeTimer) clearTimeout(shakeTimer)
+  shakeTimer = null
+  if (reducedMotion()) return
+  shakingNode.value = null
+  void nextTick(() => {
+    shakingNode.value = nodeKey
+    shakeTimer = setTimeout(() => {
+      shakingNode.value = null
+    }, 360)
+  })
+}
 
-function onFeatureDotClick(e: Event, feature: FeatureKey, state: EdgeState) {
-  const targets = targetLibs.value
-  if (!targets.length) return
-  if (state === 'off') {
-    emit('reconnect-feature', feature, targets)
-  } else if (state === 'on') {
-    emit('disconnect-feature', feature, targets)
-  } else {
-    pvPopOpen.value = false
-    const rect = (e.currentTarget as Element).getBoundingClientRect()
-    const left = Math.min(window.innerWidth - 220, Math.max(12, rect.left + rect.width / 2 - 102))
-    const top = Math.min(window.innerHeight - 110, Math.max(12, rect.bottom + 8))
-    featPopStyle.value = { left: `${left}px`, top: `${top}px` }
-    featPopKey.value = featPopKey.value === feature ? null : feature
+function triggerSnapFlash() {
+  if (reducedMotion()) return
+  if (snapFlashTimer) clearTimeout(snapFlashTimer)
+  snapFlashOn.value = false
+  void nextTick(() => {
+    snapFlashOn.value = true
+    snapFlashTimer = setTimeout(() => {
+      snapFlashOn.value = false
+    }, 200)
+  })
+}
+
+function svgPoint(clientX: number, clientY: number): { x: number; y: number } {
+  const svg = svgRef.value
+  if (!svg) return { x: 0, y: 0 }
+  const ctm = svg.getScreenCTM()
+  if (!ctm) return { x: 0, y: 0 }
+  const pt = svg.createSVGPoint()
+  pt.x = clientX
+  pt.y = clientY
+  const res = pt.matrixTransform(ctm.inverse())
+  return { x: res.x, y: res.y }
+}
+
+const NODE_HIT_PAD = 14
+const PORT_HIT_R = 24
+
+function hitTestTarget(
+  vx: number,
+  vy: number,
+  candidates: Set<Exclude<GraphNodeKey, 'orig'>>,
+  allowKey?: Exclude<GraphNodeKey, 'orig'>,
+): Exclude<GraphNodeKey, 'orig'> | null {
+  let best: Exclude<GraphNodeKey, 'orig'> | null = null
+  let bestDist = Infinity
+  const keys = allowKey ? [...candidates, allowKey] : [...candidates]
+  for (const k of keys) {
+    const n = nodeByKey.value[k]
+    const dx = vx - n.x
+    const dy = vy - n.cy
+    const portDist = Math.hypot(dx, dy)
+    const inBox =
+      vx >= n.x - NODE_HIT_PAD &&
+      vx <= n.x + n.w + NODE_HIT_PAD &&
+      vy >= n.y - NODE_HIT_PAD &&
+      vy <= n.y + n.h + NODE_HIT_PAD
+    if (portDist <= PORT_HIT_R || inBox) {
+      if (portDist < bestDist) {
+        bestDist = portDist
+        best = k
+      }
+    }
+  }
+  return best
+}
+
+function emitPlan(plan: WirePlan) {
+  if (plan.type === 'noop') return
+  if (plan.type === 'blocked') {
+    if (plan.shakeNode) triggerShake(plan.shakeNode)
+    emit('wire-plan', plan)
+    return
+  }
+  emit('wire-plan', plan)
+}
+
+function startOutputDrag(e: PointerEvent, port: OutputPort) {
+  if (port.disabled || props.batchBusy) return
+  if (!canDragOutputPort(port.key, targetLibs.value)) return
+  cancelRetract()
+  const pt = svgPoint(e.clientX, e.clientY)
+  lastSnapTarget = null
+  dragState.value = {
+    mode: 'connect',
+    source: port.key,
+    fromX: port.x,
+    fromY: port.y,
+    curX: pt.x,
+    curY: pt.y,
+    snapTarget: null,
+    pointerId: e.pointerId,
+  }
+  svgRef.value?.setPointerCapture?.(e.pointerId)
+}
+
+function startPartialDrag(e: PointerEvent, edge: EdgeSpec) {
+  if (props.batchBusy || !edge.split) return
+  cancelRetract()
+  const pt = svgPoint(e.clientX, e.clientY)
+  lastSnapTarget = null
+  dragState.value = {
+    mode: 'partial',
+    source: WIRE_BY_TARGET[edge.key].source,
+    fromTarget: edge.key,
+    fromX: edge.split.point.x,
+    fromY: edge.split.point.y,
+    curX: pt.x,
+    curY: pt.y,
+    snapTarget: null,
+    pointerId: e.pointerId,
+  }
+  svgRef.value?.setPointerCapture?.(e.pointerId)
+}
+
+function onInputPortPointerDown(e: PointerEvent, port: InputPort) {
+  if (props.batchBusy) return
+  if (port.locked) {
+    emitPlan(planLockedPress(port.key))
+    return
+  }
+  if (!port.connected) return
+  const spec = WIRE_BY_TARGET[port.key]
+  const srcNode = nodeByKey.value[spec.source]
+  cancelRetract()
+  const pt = svgPoint(e.clientX, e.clientY)
+  lastSnapTarget = port.key
+  dragState.value = {
+    mode: 'detach',
+    source: spec.source,
+    fromTarget: port.key,
+    fromX: srcNode.r,
+    fromY: srcNode.cy,
+    curX: pt.x,
+    curY: pt.y,
+    snapTarget: port.key,
+    pointerId: e.pointerId,
+  }
+  svgRef.value?.setPointerCapture?.(e.pointerId)
+}
+
+function onSvgPointerMove(e: PointerEvent) {
+  const d = dragState.value
+  if (!d || e.pointerId !== d.pointerId) return
+  const pt = svgPoint(e.clientX, e.clientY)
+  const snap = hitTestTarget(
+    pt.x,
+    pt.y,
+    dragTargets.value,
+    d.mode === 'detach' ? d.fromTarget : undefined,
+  )
+  d.curX = pt.x
+  d.curY = pt.y
+  d.snapTarget = snap
+  if (snap && snap !== lastSnapTarget) {
+    triggerSnapFlash()
+  }
+  lastSnapTarget = snap
+}
+
+function finishDrag(e: PointerEvent, cancelled = false) {
+  const d = dragState.value
+  if (!d || e.pointerId !== d.pointerId) return
+  try {
+    svgRef.value?.releasePointerCapture?.(e.pointerId)
+  } catch { /* ignore */ }
+  const endPt = d.snapTarget
+    ? { x: nodeByKey.value[d.snapTarget].x, y: nodeByKey.value[d.snapTarget].cy }
+    : { x: d.curX, y: d.curY }
+  dragState.value = null
+  lastSnapTarget = null
+  suppressNextNodeClick = true
+  setTimeout(() => {
+    suppressNextNodeClick = false
+  }, 60)
+
+  if (cancelled) {
+    startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
+    return
+  }
+
+  const memory = props.rememberedPreviewModes ?? {}
+
+  if (d.mode === 'connect') {
+    if (!d.snapTarget) {
+      startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
+      return
+    }
+    emitPlan(planConnect(d.source, d.snapTarget, targetLibs.value, memory))
+    return
+  }
+
+  if (d.mode === 'partial') {
+    if (!d.snapTarget || d.snapTarget !== d.fromTarget) {
+      startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
+      return
+    }
+    emitPlan(planConnectPartial(d.fromTarget, targetLibs.value, memory))
+    return
+  }
+
+  if (d.mode === 'detach' && d.fromTarget) {
+    if (d.snapTarget === d.fromTarget) {
+      // 松手回到原目标：什么都不改
+      return
+    }
+    if (d.snapTarget) {
+      // 改连到同一源节点的另一个可连目标
+      emitPlan(planRewire(d.fromTarget, d.snapTarget, targetLibs.value, memory))
+      return
+    }
+    // 松手在空白处：缩回并关闭
+    const plan = planDisconnect(d.fromTarget, targetLibs.value)
+    startRetract(d.fromX, d.fromY, endPt.x, endPt.y)
+    emitPlan(plan)
   }
 }
 
-function pickFeatureState(disabled: boolean) {
-  const k = featPopKey.value
-  featPopKey.value = null
-  if (!k || !targetLibs.value.length) return
-  if (disabled) emit('disconnect-feature', k, targetLibs.value)
-  else emit('reconnect-feature', k, targetLibs.value)
+function onSvgPointerUp(e: PointerEvent) {
+  finishDrag(e, false)
+}
+function onSvgPointerCancel(e: PointerEvent) {
+  finishDrag(e, true)
+}
+
+function onNodeClick(k: GraphNodeKey) {
+  if (suppressNextNodeClick) return
+  toggleNode(k)
 }
 
 function onDocPointer(e: PointerEvent) {
   const t = e.target as Node
   if (scopeOpen.value && !scopeBtnRef.value?.contains(t) && !scopePopRef.value?.contains(t)) scopeOpen.value = false
-  if (pvPopOpen.value && !pvPopRef.value?.contains(t)) pvPopOpen.value = false
-  if (featPopKey.value && !featPopRef.value?.contains(t)) featPopKey.value = null
 }
 
 function onDocKey(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
-  if (scopeOpen.value) {
+  if (dragState.value) {
+    e.stopImmediatePropagation()
+    e.preventDefault()
+    const d = dragState.value
+    dragState.value = null
+    lastSnapTarget = null
+    startRetract(d.fromX, d.fromY, d.curX, d.curY)
+  } else if (scopeOpen.value) {
     e.stopImmediatePropagation()
     e.preventDefault()
     scopeOpen.value = false
     scopeBtnRef.value?.focus()
-  } else if (pvPopOpen.value) {
-    e.stopImmediatePropagation()
-    e.preventDefault()
-    pvPopOpen.value = false
-  } else if (featPopKey.value) {
-    e.stopImmediatePropagation()
-    e.preventDefault()
-    featPopKey.value = null
   } else if (selectedNode.value) {
     e.stopImmediatePropagation()
     e.preventDefault()
@@ -1075,7 +1308,10 @@ onMounted(() => {
   document.addEventListener('keydown', onDocKey, true)
 })
 onBeforeUnmount(() => {
+  cancelRetract()
   if (cardHideTimer) clearTimeout(cardHideTimer)
+  if (shakeTimer) clearTimeout(shakeTimer)
+  if (snapFlashTimer) clearTimeout(snapFlashTimer)
   stopScopeFloat?.()
   document.removeEventListener('pointerdown', onDocPointer)
   document.removeEventListener('keydown', onDocKey, true)
@@ -1344,6 +1580,11 @@ html.dark .lgv-canvas {
   background: #17171a;
 }
 
+.lgv-canvas.is-dragging {
+  user-select: none;
+  cursor: grabbing;
+}
+
 .lgv-svg {
   width: 100%;
   min-width: 480px;
@@ -1361,32 +1602,39 @@ html.dark .lgv-canvas {
   transition: stroke 0.18s ease, stroke-width 0.18s ease, opacity 0.18s ease;
 }
 
-.lgv-edge.dashed {
+.lgv-edge.is-partial-tail {
   stroke-dasharray: 5 4;
 }
 
-.lgv-edge.is-dim {
-  opacity: 0.35;
+.lgv-edge.is-detaching {
+  opacity: 0.22 !important;
 }
 
-.lgv-edge.off-seg {
-  stroke: color-mix(in srgb, var(--ui-text-muted) 38%, transparent);
-  stroke-dasharray: 2 4;
-}
-
-/* 分支高亮：连线随目标节点的类别色亮起并加粗，其余压暗 */
+/* 分支高亮：悬停预览 */
 .lgv-edge.hl-on {
   stroke: var(--sc);
-  stroke-width: 2.8;
+  stroke-width: 2.2;
 }
 
 .lgv-edge.hl-prev {
   stroke: color-mix(in srgb, var(--sc) 62%, transparent);
-  stroke-width: 2.2;
+  stroke-width: 2;
 }
 
 .lgv-edge.hl-dim {
   opacity: 0.22;
+}
+
+/* 选中节点的整条路线：橙色高亮 + 缓慢流动的虚线动画 */
+.lgv-edge.is-selected-route {
+  stroke: #e59a24;
+  stroke-width: 2.4;
+  stroke-dasharray: 7 5;
+  animation: lgv-flow 1.2s linear infinite;
+}
+
+@keyframes lgv-flow {
+  to { stroke-dashoffset: -12; }
 }
 
 .lgv-edge.run {
@@ -1398,6 +1646,106 @@ html.dark .lgv-canvas {
 
 @keyframes lgv-dash {
   to { stroke-dashoffset: -10; }
+}
+
+/* 临时拖线与缩回路径 */
+.lgv-drag-wire {
+  fill: none;
+  stroke: #e59a24;
+  stroke-width: 2.2;
+  stroke-dasharray: 6 4;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.lgv-drag-wire.snapped {
+  stroke-dasharray: none;
+  stroke-width: 2.6;
+}
+
+.lgv-drag-wire.snap-flash {
+  animation: lgv-snap-flash 0.2s ease-out;
+}
+
+@keyframes lgv-snap-flash {
+  0% { stroke-width: 4.5; filter: drop-shadow(0 0 6px rgba(229, 154, 36, 0.7)); }
+  100% { stroke-width: 2.6; filter: none; }
+}
+
+/* 端口圆点（输入 / 输出）与小锁 */
+.lgv-port {
+  touch-action: none;
+  transition: opacity 0.18s ease;
+}
+
+.lgv-port-out {
+  cursor: crosshair;
+}
+
+.lgv-port-out.disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.lgv-port-in.connected {
+  cursor: grab;
+}
+
+.lgv-port-in.locked {
+  cursor: pointer;
+}
+
+.lgv-port-in.off {
+  cursor: default;
+}
+
+.lgv-port-dot {
+  transition: transform 0.14s ease, stroke 0.14s ease, fill 0.14s ease;
+}
+
+.lgv-port-dot.is-on {
+  fill: color-mix(in srgb, var(--ui-text-muted) 88%, var(--ui-text-highlighted));
+  stroke: var(--ui-bg);
+  stroke-width: 1.5;
+}
+
+html.dark .lgv-port-dot.is-on {
+  fill: #a1a1aa;
+  stroke: #232326;
+}
+
+.lgv-port-dot.is-off {
+  fill: var(--ui-bg);
+  stroke: var(--ui-text-muted);
+  stroke-width: 1.4;
+  stroke-dasharray: 2.4 2;
+}
+
+html.dark .lgv-port-dot.is-off {
+  fill: #232326;
+  stroke: #71717a;
+}
+
+.lgv-port-out:not(.disabled):hover .lgv-port-dot,
+.lgv-port-in.connected:hover .lgv-port-dot,
+.lgv-port-in.is-snapped .lgv-port-dot {
+  transform: scale(1.22);
+  fill: #e59a24;
+  stroke-dasharray: none;
+  stroke: var(--ui-bg);
+}
+
+.lgv-port-pulse {
+  fill: none;
+  stroke: #e59a24;
+  stroke-width: 1.8;
+  pointer-events: none;
+  animation: lgv-pulse 1s ease-in-out infinite;
+}
+
+@keyframes lgv-pulse {
+  0%, 100% { opacity: 0.9; transform: scale(0.92); }
+  50% { opacity: 0.35; transform: scale(1.22); }
 }
 
 /* 锁定标记 */
@@ -1420,85 +1768,94 @@ html.dark .lgv-lock-bg {
   stroke-linejoin: round;
 }
 
-/* 圆点开关（唯一响应连线点击的地方；点它不改变钉住的分支） */
-.lgv-dot-ctl {
-  cursor: pointer;
-}
-
-.lgv-dot-ctl,
-.lgv-lock {
+/* 黑白球（部分图库开启） */
+.lgv-half-ball {
+  cursor: crosshair;
+  touch-action: none;
   transition: opacity 0.18s ease;
 }
 
-.lgv-dot-ctl.hl-dim,
-.lgv-lock.hl-dim {
+.lgv-half-ball.dimmed,
+.lgv-branch-pill.dimmed {
   opacity: 0.35;
 }
 
-.lgv-dot-ctl.hl-dim:hover {
-  opacity: 1;
-}
-
-.lgv-dot-ctl:focus-visible {
+.lgv-half-ball:focus-visible {
   outline: none;
 }
 
-.lgv-dot-ctl:focus-visible .lgv-sw-ring {
-  stroke: var(--ui-text-highlighted);
+.lgv-half-ball:focus-visible .lgv-hb-stroke {
+  stroke: #e59a24;
   stroke-width: 2.2;
 }
 
-.lgv-sw-ring {
+.lgv-half-ball:hover .lgv-hb-stroke {
+  stroke: #e59a24;
+  stroke-width: 2;
+}
+
+.lgv-hb-base {
+  fill: #ffffff;
+}
+
+.lgv-hb-dark {
+  fill: #27272a;
+}
+
+html.dark .lgv-hb-base {
+  fill: #f4f4f5;
+}
+
+html.dark .lgv-hb-dark {
+  fill: #18181b;
+}
+
+.lgv-hb-stroke {
+  fill: none;
+  stroke: #27272a;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+html.dark .lgv-hb-stroke {
+  stroke: #d4d4d8;
+}
+
+.lgv-half-count {
+  fill: var(--ui-text-muted);
+  font-family: var(--sd-font);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+/* 高像素预览分支个数小标签 */
+.lgv-branch-pill {
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.lgv-branch-pill-bg {
   fill: var(--ui-bg);
-  stroke: var(--ui-text-muted);
-  stroke-width: 1.4;
-  transition: transform 0.14s ease, stroke 0.14s ease, fill 0.14s ease;
+  stroke: var(--ui-border-accented);
+  stroke-width: 1;
 }
 
-html.dark .lgv-sw-ring {
-  fill: #232326;
+html.dark .lgv-branch-pill-bg {
+  fill: #27272a;
+  stroke: #3f3f46;
 }
 
-.lgv-sw-ring.off {
-  stroke: var(--sd-ok);
+.lgv-branch-pill-txt {
+  fill: var(--ui-text-muted);
+  font-family: var(--sd-font);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
-.lgv-sw-ring.on-demand {
-  stroke-dasharray: 3 2;
-}
-
-.lgv-dot-ctl:hover .lgv-sw-ring {
-  transform: scale(1.18);
-  stroke: var(--ui-text-highlighted);
-  fill: var(--ui-bg-accented);
-}
-
-.lgv-dot-ctl:hover .lgv-sw-ring.off {
-  stroke: var(--sd-ok);
-  fill: color-mix(in srgb, var(--sd-ok) 18%, var(--ui-bg));
-}
-
-.lgv-sw-fill {
-  fill: var(--ui-text-highlighted);
-  transition: transform 0.14s ease;
-}
-
-.lgv-sw-half {
-  fill: var(--ui-text-highlighted);
-}
-
-.lgv-sw-dash-ico {
-  fill: none;
-  stroke: var(--ui-text-highlighted);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-}
-
-.lgv-sw-plus {
-  fill: none;
-  stroke: var(--sd-ok);
-  stroke-width: 1.7;
-  stroke-linecap: round;
+.lgv-leg-ico {
+  display: block;
+  flex-shrink: 0;
 }
 
 /* 节点 */
@@ -1566,8 +1923,7 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
 
 /* 不用浏览器默认的聚焦描边（点击后会留下一圈框）；键盘聚焦时用下面的 :focus-visible 描边 */
 .lgv-node,
-.lgv-node:focus,
-.lgv-dot-ctl:focus {
+.lgv-node:focus {
   outline: none;
 }
 
@@ -1577,11 +1933,29 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
 }
 
 .lgv-node.off {
-  opacity: 0.56;
+  opacity: 0.4;
 }
 
 .lgv-node.off rect:first-of-type {
   stroke-dasharray: 4 3;
+}
+
+.lgv-node.is-snap-target rect:first-of-type {
+  stroke: #e59a24;
+  stroke-width: 2;
+  stroke-dasharray: none;
+}
+
+.lgv-node.is-shaking {
+  animation: lgv-shake 0.35s ease;
+}
+
+@keyframes lgv-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(3px); }
 }
 
 .lgv-accent {
@@ -1724,20 +2098,54 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
 .sc-info { --sc: #5ba972; }
 
 html[data-motion='low'] .lgv-edge.run,
-html[data-motion='low'] .lgv-seg.run {
+html[data-motion='low'] .lgv-edge.is-selected-route,
+html[data-motion='low'] .lgv-seg.run,
+html[data-motion='low'] .lgv-port-pulse,
+html[data-motion='low'] .lgv-drag-wire.snap-flash,
+html[data-motion='low'] .lgv-node.is-shaking {
   animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lgv-edge.run,
+  .lgv-edge.is-selected-route,
+  .lgv-seg.run,
+  .lgv-port-pulse,
+  .lgv-drag-wire.snap-flash,
+  .lgv-node.is-shaking {
+    animation: none;
+  }
+
+  .lgv-edge,
+  .lgv-seg,
+  .lgv-port,
+  .lgv-port-dot,
+  .lgv-half-ball,
+  .lgv-branch-pill,
+  .lgv-node,
+  .lgv-node rect:first-of-type,
+  .lgv-accent,
+  .lgv-title,
+  .lgv-sub,
+  .lgv-scope-btn,
+  .lgv-scope-caret,
+  .lgv-card-wrap,
+  .lgv-card-clip {
+    transition: none !important;
+  }
 }
 
 html[data-motion='low'] .lgv-edge,
 html[data-motion='low'] .lgv-seg,
-html[data-motion='low'] .lgv-sw-ring,
+html[data-motion='low'] .lgv-port,
+html[data-motion='low'] .lgv-port-dot,
+html[data-motion='low'] .lgv-half-ball,
+html[data-motion='low'] .lgv-branch-pill,
 html[data-motion='low'] .lgv-node,
 html[data-motion='low'] .lgv-node rect:first-of-type,
 html[data-motion='low'] .lgv-accent,
 html[data-motion='low'] .lgv-title,
 html[data-motion='low'] .lgv-sub,
-html[data-motion='low'] .lgv-dot-ctl,
-html[data-motion='low'] .lgv-lock,
 html[data-motion='low'] .lgv-scope-btn,
 html[data-motion='low'] .lgv-scope-caret,
 html[data-motion='low'] .lgv-card-wrap,
@@ -1766,72 +2174,6 @@ html.dark .lgv-pop {
   color: #ececee;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52);
 }
-
-.lgv-pop-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 34px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.lgv-pop-item:hover {
-  background: rgba(127, 127, 127, 0.14);
-}
-
-.lgv-pop-item.on {
-  background: rgba(127, 127, 127, 0.18);
-  font-weight: 600;
-}
-
-.lgv-pop-item.danger {
-  color: #b4472c;
-}
-
-html.dark .lgv-pop-item.danger {
-  color: #e48a6c;
-}
-
-.lgv-pop-item.danger:hover {
-  background: rgba(180, 71, 44, 0.1);
-}
-
-html.dark .lgv-pop-item.danger:hover {
-  background: rgba(228, 138, 108, 0.14);
-}
-
-.lgv-pop-sub {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--ui-text-muted);
-  font-weight: 400;
-}
-
-.lgv-pop-sep {
-  height: 1px;
-  margin: 4px 6px;
-  background: rgba(127, 127, 127, 0.22);
-}
-
-.lgv-line-swatch {
-  display: inline-block;
-  width: 14px;
-  height: 0;
-  flex-shrink: 0;
-  border-top: 2px solid currentColor;
-}
-
-.lgv-line-swatch.dashed { border-top-style: dashed; }
-.lgv-line-swatch.off { border-top-style: dotted; }
 
 /* 范围选择浮层 */
 .lgv-scope-pop {

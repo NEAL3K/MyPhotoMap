@@ -2,7 +2,7 @@
   <!-- 「按需」分支卡片里的「缓存上限」栏：进度条与说明常驻显示，点标题行展开/收起修改上限 -->
   <div class="ocl" :class="{ open }">
     <button type="button" class="ocl-toggle" :aria-expanded="open" @click="open = !open">
-      <span class="ocl-title">缓存上限</span>
+      <span class="ocl-title">按需缓存上限</span>
       <span class="ocl-val">
         <template v-if="limitLoaded">共占用 {{ formatBytes(totalDisplayBytes) }} / {{ formatMbLabel(limitSavedMb) }}</template>
         <template v-else>读取中…</template>
@@ -29,7 +29,7 @@
             v-tooltip="`${seg.label} · ${formatBytes(seg.bytes)}`"></div>
         </template>
       </div>
-      <p class="ocl-hint">所有按需图库共用这个上限，超出后先删最久没看的。</p>
+      <p class="ocl-hint">所有按需图库共用；超出后先清掉最久没看的</p>
     </div>
 
     <div v-if="open" class="ocl-body">

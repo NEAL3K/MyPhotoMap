@@ -1,6 +1,6 @@
 <template>
   <div class="lam-wrap">
-    <button ref="btnRef" type="button" class="act-btn lam-btn" :class="{ primary, open }"
+    <button ref="btnRef" type="button" class="lam-btn" :class="[danger ? 'lib-danger-link' : 'act-btn', { primary: !danger && primary, open, 'is-danger': danger }]"
       :disabled="disabled || !items.length" aria-haspopup="menu" :aria-expanded="open"
       :aria-label="ariaLabel || label" @click.stop="toggle">
       <span>{{ items.length ? label : emptyLabel }}</span>
@@ -14,11 +14,11 @@
         <button v-for="it in items" :key="it.key" type="button" role="menuitem" class="lam-item"
           @click="pick(it.key)">
           <span class="lam-name">{{ it.label }}</span>
-          <span class="lam-count">{{ it.count.toLocaleString() }} 张</span>
+          <span class="lam-count">{{ it.sub !== undefined ? it.sub : `${(it.count ?? 0).toLocaleString()} 张` }}</span>
         </button>
         <template v-if="allLabel && items.length > 1">
           <div class="lam-sep" role="separator"></div>
-          <button type="button" role="menuitem" class="lam-item lam-all" @click="pick('all')">
+          <button type="button" role="menuitem" class="lam-item lam-all" :class="{ 'is-danger': danger }" @click="pick('all')">
             <span class="lam-name">{{ allLabel }}</span>
           </button>
         </template>
@@ -32,7 +32,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 
-export type ActionMenuItem = { key: string; label: string; count: number }
+export type ActionMenuItem = { key: string; label: string; count?: number; sub?: string }
 
 const props = defineProps<{
   label: string
@@ -44,8 +44,10 @@ const props = defineProps<{
   /** 没有可选项时按钮上显示的文字（按钮同时禁用） */
   emptyLabel: string
   primary?: boolean
+  danger?: boolean
   disabled?: boolean
   ariaLabel?: string
+  placement?: 'top-start' | 'top-end' | 'bottom-start' | 'bottom-end'
 }>()
 
 const emit = defineEmits<{ (e: 'pick', key: string): void }>()
@@ -71,7 +73,7 @@ async function place() {
   if (!anchor || !pop) return
   const { x, y } = await computePosition(anchor, pop, {
     strategy: 'fixed',
-    placement: 'top-start',
+    placement: props.placement ?? 'top-start',
     middleware: [offset(6), flip({ padding: 10 }), shift({ padding: 10 })],
   })
   Object.assign(pop.style, { left: `${x}px`, top: `${y}px` })
@@ -122,7 +124,9 @@ onBeforeUnmount(() => {
 }
 
 .lam-btn {
-  gap: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   white-space: nowrap;
 }
 
@@ -202,6 +206,22 @@ html.dark .lam-pop {
 
 .lam-all .lam-name {
   font-weight: 600;
+}
+
+.lam-all.is-danger {
+  color: #b4472c;
+}
+
+html.dark .lam-all.is-danger {
+  color: #e48a6c;
+}
+
+.lam-all.is-danger:hover {
+  background: rgba(180, 71, 44, 0.1);
+}
+
+html.dark .lam-all.is-danger:hover {
+  background: rgba(228, 138, 108, 0.14);
 }
 
 .lam-sep {
