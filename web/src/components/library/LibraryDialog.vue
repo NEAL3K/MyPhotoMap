@@ -1658,7 +1658,7 @@ const KIND_META: Record<CacheKind, { label: string; url: string; delUrl?: string
   'mini-thumb': { label: '迷你缩略图', url: '/api/mini-thumbs/backfill', delUrl: '/api/mini-thumbs', note: '相册内页全貌视图会回退到常规缩略图。' },
   thumbhash: { label: '占位图', url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', note: '相册内页和查看器背景会回退到平均色。' },
   heic: { label: 'HEIC 转换', url: '/api/heic/backfill', delUrl: '/api/heic', note: '查看器在重新转换前无法显示这些 HEIC 照片。' },
-  preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: '原图不受影响；打开照片时会重新备好。' },
+  preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: '原图不受影响；打开照片时会重新生成。' },
 }
 
 function askBatchKindFill(kind: CacheKind, allTargets: LibraryInfo[]) {
@@ -1855,7 +1855,7 @@ function onGraphSetPreviewMode(mode: PreviewMode, targets: LibraryInfo[]) {
       body: `关闭后，${scopeLabel(targets)}不再准备高像素预览。`,
       warn: '查看器会直接加载原图，放大瓦片也随之失效。',
       deleteLabel: `同时清理已存的高像素预览缓存${sizeText}`,
-      note: '原图文件不受影响；重新开启后可切回「提前备好」或「看时再备」。',
+      note: '原图文件不受影响；重新开启后可切回「常驻」或「按需」。',
     }
     confirmKind.value = 'graph-disconnect'
     return

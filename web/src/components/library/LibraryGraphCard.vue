@@ -35,7 +35,7 @@
         </template>
       </p>
 
-      <!-- 单图库「看时再备」点击上限行后展开设置区（默认收起，不占行） -->
+      <!-- 单图库「按需」点击上限行后展开设置区（默认收起，不占行） -->
       <div v-if="showSingleInlineLimit && limitOpen" class="lgc-limit lgc-limit-single">
         <div class="lgc-limit-bar" role="progressbar" :aria-valuenow="limitUsedPct" aria-valuemin="0" aria-valuemax="100">
           <div class="lgc-limit-fill" :class="{ warn: limitUsedPct >= 85 }" :style="{ width: `${limitUsedPct}%` }"></div>
@@ -398,7 +398,7 @@ const singleSecondary = computed(() => {
     }
     return out
   }
-  // 看时再备 / 已关闭的缓存项不参与补齐与重新生成，直接隐藏，不放灰按钮
+  // 按需 / 已关闭的缓存项不参与补齐与重新生成，直接隐藏，不放灰按钮
   if (props.singleLib && isCacheKind(props.nodeKey) && skipReasonOf(props.nodeKey, props.singleLib) !== null) {
     return out
   }
@@ -475,7 +475,7 @@ const detailRows = computed(() => {
   })
 })
 
-// 补齐 / 重新生成只针对真正会备好的图库：已关闭的项、看时再备的预览一律不计入（后端同样会跳过）
+// 补齐 / 重新生成只针对真正会生成的图库：已关闭的项、按需的预览一律不计入（后端同样会跳过）
 const nodePlan = computed(() => (cacheKind.value ? kindPlanOf(cacheKind.value, props.selectedLibs, props.summaries) : null))
 const fillLibs = computed(() => nodePlan.value?.fillLibs ?? [])
 const rebuildLibs = computed(() => nodePlan.value?.rebuildLibs ?? [])
@@ -484,7 +484,7 @@ const allOff = computed(() => {
   const p = nodePlan.value
   return !!p && props.selectedLibs.length > 0 && p.skipped.reduce((n, g) => n + g.libs.length, 0) === props.selectedLibs.length
 })
-// 不计入图库的小字说明，例如「1 个图库为看时再备，不计入」
+// 不计入图库的小字说明，例如「1 个图库为按需，不计入」
 const skipNotes = computed(() => {
   if (props.nodeKey === 'geocode') {
     const n = props.selectedLibs.filter((l) => l.disabledFeatures?.geocode).length
@@ -539,7 +539,7 @@ function taskPctText(t: TaskInfo) {
   return '运行中'
 }
 
-// ===== 全局「缓存上限」（全部图库 preview 节点 & 单图库看时再备 preview 节点） =====
+// ===== 全局「缓存上限」（全部图库 preview 节点 & 单图库按需 preview 节点） =====
 const CACHE_PRESETS = [
   { mb: 256, label: '256 MB' },
   { mb: 512, label: '512 MB' },

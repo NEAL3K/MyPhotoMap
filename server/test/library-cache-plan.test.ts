@@ -49,7 +49,7 @@ function sum(root: string, patch: Partial<Sum> = {}): Sum {
 describe('关系图节点 / 卡片 / 按钮共用的计数', () => {
   const summaries = { a: sum('a'), b: sum('b'), c: sum('c') }
 
-  it('全部是提前备好时，高像素预览按全部图库计数', () => {
+  it('全部是常驻时，高像素预览按全部图库计数', () => {
     const libs = [lib('a'), lib('b'), lib('c')]
     const p = kindPlanOf('preview', libs, summaries)
     assert.equal(p.total, 150)
@@ -59,11 +59,11 @@ describe('关系图节点 / 卡片 / 按钮共用的计数', () => {
     assert.equal(p.skipped.length, 0)
   })
 
-  it('切换方式后计数立刻变化：看时再备 / 已关闭的图库不再计入，被跳过的会注明', () => {
+  it('切换方式后计数立刻变化：按需 / 已关闭的图库不再计入，被跳过的会注明', () => {
     const libs = [lib('a'), lib('b'), lib('c')]
     const before = kindPlanOf('preview', libs, summaries)
 
-    // 把 b 改成「看时再备」：总数、已有、缺口、重新生成都少掉 b 的那一份
+    // 把 b 改成「按需」：总数、已有、缺口、重新生成都少掉 b 的那一份
     libs[1] = lib('b', { previewMode: 'on-demand' })
     const mid = kindPlanOf('preview', libs, summaries)
     assert.equal(mid.total, before.total - 50)
@@ -79,7 +79,7 @@ describe('关系图节点 / 卡片 / 按钮共用的计数', () => {
     assert.equal(after.fill, 30)
     assert.deepEqual(after.skipped.map((s) => s.reason).sort(), ['off', 'on-demand'])
 
-    // 改回提前备好：回到原来的数字
+    // 改回常驻：回到原来的数字
     libs[1] = lib('b')
     libs[2] = lib('c')
     const back = kindPlanOf('preview', libs, summaries)
@@ -135,12 +135,12 @@ describe('关系图节点 / 卡片 / 按钮共用的计数', () => {
 describe('批量表格子 / 卡片明细行共用的单格状态', () => {
   const s = sum('a')
 
-  it('切换方式后，同一格的文字跟着变（提前备好 → 看时再备 → 已关闭），而节点合计同步变化', () => {
+  it('切换方式后，同一格的文字跟着变（常驻 → 按需 → 已关闭），而节点合计同步变化', () => {
     const eager = lib('a')
     const onDemand = lib('a', { previewMode: 'on-demand' })
     const off = lib('a', { previewMode: 'off' })
     assert.deepEqual(libKindStatus('preview', eager, s), { text: '20 / 50', warn: true, muted: false })
-    // 看时再备：仍显示已存张数，但没有缺口提示，节点合计里它不再算
+    // 按需：仍显示已存张数，但没有缺口提示，节点合计里它不再算
     assert.equal(libKindStatus('preview', onDemand, s).text, '20 / 50')
     assert.equal(libKindStatus('preview', onDemand, s).warn, false)
     assert.equal(kindPlanOf('preview', [eager], { a: s }).total, 50)
@@ -159,10 +159,10 @@ describe('批量表格子 / 卡片明细行共用的单格状态', () => {
   })
 
   it('文案常量与跳过说明统一符合 COPY.md 术语', () => {
-    assert.equal(PREVIEW_MODE_COPY.eager.label, '提前备好')
-    assert.equal(PREVIEW_MODE_COPY['on-demand'].label, '看时再备')
+    assert.equal(PREVIEW_MODE_COPY.eager.label, '常驻')
+    assert.equal(PREVIEW_MODE_COPY['on-demand'].label, '按需')
     assert.equal(PREVIEW_MODE_COPY.off.label, '已关闭')
-    assert.equal(skipNote('on-demand', 1), '1 个图库为看时再备，不计入')
+    assert.equal(skipNote('on-demand', 1), '1 个图库为按需，不计入')
     assert.equal(skipNote('off', 2), '2 个图库已关闭，不计入')
     assert.equal(skipNote('disabled', 2), '2 个图库已关闭，不计入')
   })

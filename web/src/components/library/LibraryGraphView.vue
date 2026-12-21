@@ -213,7 +213,7 @@
       <!-- 图例 -->
       <div class="lgv-legend" aria-hidden="true">
         <span><i class="sw solid"></i>已开启</span>
-        <span><i class="sw dashed"></i>看时再备</span>
+        <span><i class="sw dashed"></i>{{ PREVIEW_MODE_COPY['on-demand'].label }}</span>
         <span><i class="sw off"></i>已关闭</span>
         <span><i class="sw run"></i>运行中</span>
         <span><i class="sw lock"></i>不可关闭</span>
@@ -703,13 +703,9 @@ const agg = computed(() => {
     } else {
       pvMode = 'mixed'
       const parts: string[] = []
-      if (kinds === 3) {
-        parts.push(`提前 ${eager}`, `看时 ${onDemand}`, `关闭 ${off}`)
-      } else {
-        if (eager > 0) parts.push(`${PREVIEW_MODE_COPY.eager.label} ${eager}`)
-        if (onDemand > 0) parts.push(`${PREVIEW_MODE_COPY['on-demand'].label} ${onDemand}`)
-        if (off > 0) parts.push(`${PREVIEW_MODE_COPY.off.label} ${off}`)
-      }
+      if (eager > 0) parts.push(`${PREVIEW_MODE_COPY.eager.label} ${eager}`)
+      if (onDemand > 0) parts.push(`${PREVIEW_MODE_COPY['on-demand'].label} ${onDemand}`)
+      if (off > 0) parts.push(`${PREVIEW_MODE_COPY.off.label} ${off}`)
       pvCountText = parts.join(' · ')
     }
   }
@@ -833,7 +829,7 @@ type NodeSpec = {
   dotR: number
   title: string
   sub: string
-  /** 状态不一致时的第三行（如「提前备好 1 · 看时再备 7」「已开 7/8」），字号与第二行一样 */
+  /** 状态不一致时的第三行（如「常驻 5 · 按需 3」「已开 7/8」），字号与第二行一样 */
   sub2?: string
   aria: string
   off: boolean
