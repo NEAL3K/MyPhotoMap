@@ -6,7 +6,15 @@ import { getApiUsageWithReset } from '../services/apiUsage'
 import { getApiKeyStatus, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
 import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
 import { getResidence, setResidence } from '../services/residence'
-import { getPreviewCacheLimitBytes, setPreviewCacheLimitBytes, DEFAULT_PREVIEW_CACHE_LIMIT_MB, MIN_PREVIEW_CACHE_LIMIT_MB } from '../services/librarySettings'
+import {
+  getCpuThreadInfo,
+  getPreviewCacheLimitBytes,
+  getScanThreads,
+  setPreviewCacheLimitBytes,
+  setScanThreads,
+  DEFAULT_PREVIEW_CACHE_LIMIT_MB,
+  MIN_PREVIEW_CACHE_LIMIT_MB,
+} from '../services/librarySettings'
 import { evictOnDemandPreviews, getOnDemandPreviewBytes } from '../services/screenPreview'
 import { route } from '../utils/apiError'
 
@@ -66,6 +74,35 @@ configRouter.get('/residence', route((_req, res) => res.json(getResidence())))
 
 // 手动设置 { cities: string[] }；cities 为 null 或空数组 = 恢复自动推断
 configRouter.put('/residence', route((req, res) => res.json(setResidence(req.body?.cities))))
+
+// 扫描线程数（默认物理核心数，持久化在 settings 表）
+configRouter.get('/scan-threads', route((_req, res) => {
+  const cpu = getCpuThreadInfo()
+  res.json({
+    threadCount: getScanThreads(),
+    defaultThreads: cpu.defaultThreads,
+    physicalCores: cpu.physicalCores,
+    logicalCores: cpu.logicalCores,
+    maxThreads: cpu.maxThreads,
+  })
+}))
+
+configRouter.put('/scan-threads', route((req, res) => {
+  const cpu = getCpuThreadInfo()
+  const raw = req.body?.threadCount
+  const num = Number(raw)
+  if (!Number.isFinite(num) || !Number.isInteger(num) || num < 1 || num > cpu.maxThreads) {
+    return res.status(400).json({ error: `扫描线程须为 1–${cpu.maxThreads} 之间的整数` })
+  }
+  const saved = setScanThreads(num)
+  res.json({
+    threadCount: saved,
+    defaultThreads: cpu.defaultThreads,
+    physicalCores: cpu.physicalCores,
+    logicalCores: cpu.logicalCores,
+    maxThreads: cpu.maxThreads,
+  })
+}))
 
 // 「查看时生成」高像素预览的全局缓存上限（默认 1 GB）
 configRouter.get('/preview-cache-limit', route((_req, res) => {

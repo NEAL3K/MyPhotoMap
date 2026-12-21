@@ -46,6 +46,7 @@ export const categories: SettingsCategory[] = [
       { title: '图库', keywords: ['重置', '清空', '数据库'] },
       { title: '成片文件夹', keywords: ['成片', '识别', '文件夹', '修图', '作品'] },
       { title: '缓存上限', keywords: ['缓存', '预览', '上限', '按需', '常驻', '空间'] },
+      { title: '扫描线程', keywords: ['扫描', '线程', '并发', '速度', 'CPU'] },
       { title: '常驻地', keywords: ['常驻', '城市', '外地', '旅行', '相册', '家'] },
     ],
   },
