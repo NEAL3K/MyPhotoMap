@@ -7,6 +7,7 @@
         v-model:filter="filter"
         v-model:valid="valid"
         :base-filter="EMPTY_BASE"
+        :initial-filter="initialClean"
         reset-label="清空条件"
         empty-soft
         preview-empty-text="请先设置范围"
@@ -32,16 +33,23 @@
 import { computed, ref } from 'vue'
 import AlbumFields from './AlbumFields.vue'
 import DialogShell from './DialogShell.vue'
+import { cleanFilter } from '../../utils/filterSummary'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import { createAlbumWithFilter, type PhotoFilter } from '../../utils/suggestionsApi'
+
+const props = defineProps<{
+  /** 从画廊「存成相册」打开时带入的初始筛选条件 */
+  initialFilter?: PhotoFilter
+}>()
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', album: AlbumSummary): void }>()
 
 const EMPTY_BASE: PhotoFilter = {}
+const initialClean = cleanFilter(props.initialFilter)
 
 const name = ref('')
 const description = ref('')
-const filter = ref<PhotoFilter | null>({})
+const filter = ref<PhotoFilter | null>(cleanFilter(initialClean))
 const valid = ref(false)
 const busy = ref(false)
 const error = ref('')
