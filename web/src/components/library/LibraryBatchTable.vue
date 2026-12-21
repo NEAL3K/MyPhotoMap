@@ -464,7 +464,7 @@ html.dark .lbt-pill button.on {
   outline-offset: 1px;
 }
 
-.lbt-other {
+.lbt .lbt-other {
   margin: 14px 8px 0;
 }
 

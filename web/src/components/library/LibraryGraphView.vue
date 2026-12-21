@@ -1640,20 +1640,23 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
   transition: none;
 }
 
-/* 动画期间需要裁剪；上下左右多留出的空间（负 margin 抵消）让卡片阴影不被裁掉 */
+/* 动画期间需要裁剪；左右多留出的空间（负 margin 抵消）让卡片阴影不被裁掉；
+   底部留白只在展开态占文档流空间，不用负 margin，避免透明区域盖住下方元素 */
 .lgv-card-clip {
   min-height: 0;
   overflow: hidden;
-  padding: 0 8px 24px;
-  margin: 0 -8px -24px;
+  padding: 0 8px;
+  margin: 0 -8px;
 }
 
 .lgv-card-wrap:not(.open) .lgv-card-clip {
   opacity: 0;
-  transition: opacity 0.16s ease;
+  pointer-events: none;
+  transition: opacity 0.16s ease, padding-bottom 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 .lgv-card-wrap.open .lgv-card-clip {
+  padding-bottom: 24px;
   opacity: 1;
   transition: opacity 0.2s ease 0.04s;
 }
@@ -1912,7 +1915,7 @@ html.dark .lgv-scope-box.on {
   white-space: nowrap;
 }
 
-.lgv-orphan {
+.lgv.is-all .lgv-orphan {
   margin: 14px 0 0;
   flex-shrink: 0;
 }
