@@ -34,7 +34,7 @@
     <p v-if="keysError" class="desc is-error">
       密钥状态加载失败，<a href="#" class="retry" @click.prevent="loadKeys">点击重试</a>
     </p>
-    <div v-for="p in keyProviders" :key="p.provider" class="usage-group">
+    <div v-for="p in keyProviders" :key="p.provider" class="usage-group" :data-provider="p.provider">
       <div class="usage-provider key-head">
         <span class="key-dot" :class="{ on: p.source !== 'none' }" aria-hidden="true"></span>
         <span class="provider-name">{{ p.name }}</span><HelpTip :text="p.hint" />
@@ -54,7 +54,7 @@
 
       <form class="key-form" autocomplete="off" @submit.prevent="save(p.provider)">
         <input v-if="p.provider === 'google'" v-model="forms[p.provider].account" class="text-input" type="text" placeholder="账号标签（如 main）" maxlength="32" autocomplete="off" spellcheck="false" />
-        <input v-model="forms[p.provider].key" class="text-input" type="password" :placeholder="p.provider === 'mapbox' ? 'Token' : '密钥'" autocomplete="off" spellcheck="false" />
+        <input :ref="(el) => setKeyInputRef(p.provider, el)" v-model="forms[p.provider].key" class="text-input" type="password" :placeholder="p.provider === 'mapbox' ? 'Token' : '密钥'" autocomplete="off" spellcheck="false" />
         <input v-if="p.provider === 'amap'" v-model="forms[p.provider].secret" class="text-input" type="password" placeholder="签名密钥（选填）" autocomplete="off" spellcheck="false" />
         <button type="submit" class="act-btn" :disabled="busy === p.provider">{{ p.provider !== 'google' && p.source === 'ui' ? '更换' : '保存' }}</button>
       </form>
@@ -70,8 +70,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch, type ComponentPublicInstance } from 'vue'
 import HelpTip from '../HelpTip.vue'
+import { refreshMapboxToken } from '../../../composables/mapboxToken'
+import { clearSettingsFocus, settingsFocus, settingsFocusNonce } from '../../../composables/settingsControl'
+import { useMotion } from '../../../composables/motion'
 
 interface UsageItem {
   provider: 'google' | 'amap' | 'mapbox'
@@ -167,6 +170,27 @@ interface KeyStatus {
 
 const keyStatus = ref<KeyStatus[]>([])
 const keysError = ref(false)
+const keyInputs = new Map<KeyProv, HTMLInputElement>()
+const { isLow: motionLow } = useMotion()
+
+function setKeyInputRef(provider: KeyProv, el: Element | ComponentPublicInstance | null) {
+  if (el instanceof HTMLInputElement) keyInputs.set(provider, el)
+  else keyInputs.delete(provider)
+}
+
+async function focusPending() {
+  const target = settingsFocus.value
+  if (!target) return
+  await nextTick()
+  const input = keyInputs.get(target as KeyProv)
+  if (!input) return
+  const card = input.closest('.usage-group') as HTMLElement | null
+  ;(card ?? input).scrollIntoView({ block: 'center', behavior: motionLow.value ? 'auto' : 'smooth' })
+  input.focus({ preventScroll: true })
+  clearSettingsFocus()
+}
+
+watch([settingsFocus, settingsFocusNonce], () => { void focusPending() })
 const busy = ref('')
 const confirming = ref('')
 const forms = reactive<Record<KeyProv, { account: string; key: string; secret: string }>>({
@@ -193,8 +217,10 @@ async function loadKeys() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     keyStatus.value = (await res.json()).providers as KeyStatus[]
     keysError.value = false
+    void focusPending()
   } catch {
     keysError.value = true
+    clearSettingsFocus()
   }
 }
 
@@ -226,6 +252,7 @@ async function save(p: KeyProv) {
     f.account = ''
     msgs[p] = { text: '已保存', err: false }
     await refreshAll()
+    if (p === 'mapbox') void refreshMapboxToken()
   } catch {
     msgs[p] = { text: '网络错误，保存失败', err: true }
   } finally {
@@ -251,7 +278,10 @@ async function del(path: string, p: KeyProv) {
   try {
     const res = await fetch(`/api/config/api-keys/${path}`, { method: 'DELETE' })
     msgs[p] = res.ok ? { text: '已删除', err: false } : { text: await errText(res), err: true }
-    if (res.ok) await refreshAll()
+    if (res.ok) {
+      await refreshAll()
+      if (p === 'mapbox') void refreshMapboxToken()
+    }
   } catch {
     msgs[p] = { text: '网络错误，删除失败', err: true }
   }

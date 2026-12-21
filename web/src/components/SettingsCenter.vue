@@ -59,7 +59,7 @@
       </div>
     </Transition>
 
-    <SettingsDialog v-model:show="open" />
+    <SettingsDialog v-model:show="settingsOpen" />
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" />
     <PlaceEditDialog v-model:show="placesOpen" />
     <TaskCancelConfirm />
@@ -74,6 +74,7 @@ import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
+import { settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -81,7 +82,6 @@ import {
 
 const route = useRoute()
 const photos = usePhotosStore()
-const open = ref(false)
 const libraryOpen = ref(false)
 const placesOpen = ref(false)
 const libraryRoot = ref<string | undefined>(undefined)
@@ -121,7 +121,7 @@ watch(menuOpen, (v) => {
 
 function pick(which: 'settings' | 'library' | 'places') {
   menuOpen.value = false
-  if (which === 'settings') open.value = true
+  if (which === 'settings') settingsOpen.value = true
   else if (which === 'places') placesOpen.value = true
   else {
     libraryRoot.value = undefined
