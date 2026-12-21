@@ -6,6 +6,7 @@ import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewM
 import { evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
 import { getLibraryFolderTree } from '../services/folderTree'
+import { applyRelocate, checkRelocate, RelocateError } from '../services/libraryRelocate'
 
 export const librariesRouter = Router()
 
@@ -176,6 +177,45 @@ librariesRouter.delete('/', (req, res) => {
     res.json(result)
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 重新指定图库位置：解析 { root, newRoot }
+function parseRelocateBody(body: any): { root: string; newRoot: string } | { error: string } {
+  const root = body?.root
+  const newRoot = body?.newRoot
+  if (typeof root !== 'string' || root === '') return { error: 'root 必须是非空字符串' }
+  if (typeof newRoot !== 'string' || newRoot === '') return { error: 'newRoot 必须是非空字符串' }
+  return { root, newRoot }
+}
+
+function sendRelocateError(res: any, e: any) {
+  if (e instanceof RelocateError) {
+    const status = e.code === 'no-library' ? 404 : e.code === 'busy' || e.code === 'overlap' || e.code === 'empty' ? 409 : 400
+    return res.status(status).json({ error: e.message, code: e.code })
+  }
+  res.status(500).json({ error: e?.message || String(e) })
+}
+
+// 核对新位置：按原来的相对路径检查这个图库的照片在新位置是否存在，返回找到数 / 总数；不改任何数据
+librariesRouter.post('/relocate/check', async (req, res) => {
+  const p = parseRelocateBody(req.body)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  try {
+    res.json(await checkRelocate(p.root, p.newRoot))
+  } catch (e: any) {
+    sendRelocateError(res, e)
+  }
+})
+
+// 重新指定图库位置：一个事务内把该图库所有照片的路径改到新位置，照片 id 不变；有后台任务时拒绝
+librariesRouter.post('/relocate', async (req, res) => {
+  const p = parseRelocateBody(req.body)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  try {
+    res.json(await applyRelocate(p.root, p.newRoot))
+  } catch (e: any) {
+    sendRelocateError(res, e)
   }
 })
 

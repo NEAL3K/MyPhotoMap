@@ -146,7 +146,7 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
 }
 
 // 目录名：最后一段；盘符根目录等没有最后一段时用 root 本身
-function dirName(root: string): string {
+export function dirName(root: string): string {
   const parts = root.split('/').filter(Boolean)
   const last = parts[parts.length - 1]
   if (!last || /^[A-Za-z]:$/.test(last) && parts.length === 1) return root

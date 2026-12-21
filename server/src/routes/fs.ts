@@ -118,8 +118,21 @@ function parentOf(p: string): string | null {
   return parent === p ? null : parent
 }
 
+/** 从 p 往上找最近一级还存在的文件夹；一路到根都不存在（如盘符已断开）返回空串 */
+async function nearestExistingDir(p: string): Promise<string> {
+  let cur = path.normalize(p)
+  for (;;) {
+    if (await isDirectory(cur, DRIVE_PROBE_TIMEOUT_MS)) return cur
+    const parent = parentOf(cur)
+    if (parent === null) return ''
+    cur = parent
+  }
+}
+
 fsRouter.get('/dirs', async (req, res) => {
-  const raw = typeof req.query.path === 'string' ? req.query.path.trim() : ''
+  let raw = typeof req.query.path === 'string' ? req.query.path.trim() : ''
+  // nearest=1：路径不存在时改为列出往上最近一级还存在的文件夹（重新指定图库位置从旧路径附近开始选）
+  if (raw && req.query.nearest === '1' && path.isAbsolute(raw)) raw = await nearestExistingDir(raw)
 
   try {
     // 根视图

@@ -338,6 +338,8 @@ export function prepareDB() {
 
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
+  -- 扫描按 storageKey 找已有记录（照片 id 不一定等于 sha1(路径)），没有索引会逐张全表扫
+  CREATE INDEX IF NOT EXISTS idx_photos_storageKey ON photos(storageKey);
   `)
 
   // 迁移：补齐后加的列，旧库无需重置即可自动升级（新库同样走这里）

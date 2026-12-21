@@ -195,3 +195,17 @@ export function deleteLibrarySettings(root: string | null): void {
     writeMap(KEY_LAST_SCAN_AT, scans)
   }
 }
+
+/** 图库「重新指定位置」后，把图库级设置（高像素预览方式、已关闭的项、上次扫描时间）从旧根换到新根 */
+export function moveLibrarySettings(oldRoot: string, newRoot: string): void {
+  const from = keyOf(oldRoot)
+  const to = keyOf(newRoot)
+  if (from === to) return
+  for (const settingKey of [KEY_PREVIEW_MODES, KEY_DISABLED_FEATURES, KEY_LAST_SCAN_AT]) {
+    const map = readMap<unknown>(settingKey)
+    if (!(from in map)) continue
+    map[to] = map[from]
+    delete map[from]
+    writeMap(settingKey, map)
+  }
+}
