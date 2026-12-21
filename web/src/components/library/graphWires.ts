@@ -117,6 +117,8 @@ export type WireState = {
   total: number
   /** 是否画中间黑白球（仅普通可开关连线和原图→高像素预览在多图库部分开启时为 true） */
   showHalfBall: boolean
+  /** 中点之后的后半段是否为虚线（仅部分开启的黑白球连线为 true，分支线整条保持实线） */
+  tailDashed: boolean
   /** 是否画分支个数小标签（范围多于 1 个图库且该分支有图库时为 true） */
   showBranchCount: boolean
 }
@@ -135,26 +137,27 @@ export function computeWireStates(libs: LibraryInfo[]): WireStateMap {
     const f = spec.feature!
     const onCount = libs.filter((l) => !l.disabledFeatures?.[f]).length
     if (total === 0) {
-      return { spec, state: 'disconnected', visible: false, onCount: 0, total: 0, showHalfBall: false, showBranchCount: false }
+      return { spec, state: 'disconnected', visible: false, onCount: 0, total: 0, showHalfBall: false, tailDashed: false, showBranchCount: false }
     }
     if (onCount === total) {
-      return { spec, state: 'connected', visible: true, onCount, total, showHalfBall: false, showBranchCount: false }
+      return { spec, state: 'connected', visible: true, onCount, total, showHalfBall: false, tailDashed: false, showBranchCount: false }
     }
     if (onCount === 0) {
-      return { spec, state: 'disconnected', visible: true, onCount: 0, total, showHalfBall: false, showBranchCount: false }
+      return { spec, state: 'disconnected', visible: true, onCount: 0, total, showHalfBall: false, tailDashed: false, showBranchCount: false }
     }
-    return { spec, state: 'partial', visible: true, onCount, total, showHalfBall: total > 1, showBranchCount: false }
+    const half = total > 1
+    return { spec, state: 'partial', visible: true, onCount, total, showHalfBall: half, tailDashed: half, showBranchCount: false }
   }
 
   const pvOnCount = activePreviewLibs.length
   const previewState: WireState =
     total === 0
-      ? { spec: WIRE_BY_TARGET.preview, state: 'disconnected', visible: false, onCount: 0, total: 0, showHalfBall: false, showBranchCount: false }
+      ? { spec: WIRE_BY_TARGET.preview, state: 'disconnected', visible: false, onCount: 0, total: 0, showHalfBall: false, tailDashed: false, showBranchCount: false }
       : pvOnCount === total
-        ? { spec: WIRE_BY_TARGET.preview, state: 'connected', visible: true, onCount: pvOnCount, total, showHalfBall: false, showBranchCount: false }
+        ? { spec: WIRE_BY_TARGET.preview, state: 'connected', visible: true, onCount: pvOnCount, total, showHalfBall: false, tailDashed: false, showBranchCount: false }
         : pvOnCount === 0
-          ? { spec: WIRE_BY_TARGET.preview, state: 'disconnected', visible: false, onCount: 0, total, showHalfBall: false, showBranchCount: false }
-          : { spec: WIRE_BY_TARGET.preview, state: 'partial', visible: true, onCount: pvOnCount, total, showHalfBall: total > 1, showBranchCount: false }
+          ? { spec: WIRE_BY_TARGET.preview, state: 'disconnected', visible: false, onCount: 0, total, showHalfBall: false, tailDashed: false, showBranchCount: false }
+          : { spec: WIRE_BY_TARGET.preview, state: 'partial', visible: true, onCount: pvOnCount, total, showHalfBall: total > 1, tailDashed: total > 1, showBranchCount: false }
 
   const makeBranchState = (spec: WireSpec, count: number): WireState => {
     const visible = total > 0 && !previewAllOff && count > 0
@@ -165,13 +168,14 @@ export function computeWireStates(libs: LibraryInfo[]): WireStateMap {
       onCount: count,
       total: activePreviewLibs.length,
       showHalfBall: false,
+      tailDashed: false,
       showBranchCount: total > 1 && visible,
     }
   }
 
   return {
-    thumb: { spec: WIRE_BY_TARGET.thumb, state: 'locked', visible: total > 0, onCount: total, total, showHalfBall: false, showBranchCount: false },
-    gps: { spec: WIRE_BY_TARGET.gps, state: 'locked', visible: total > 0, onCount: total, total, showHalfBall: false, showBranchCount: false },
+    thumb: { spec: WIRE_BY_TARGET.thumb, state: 'locked', visible: total > 0, onCount: total, total, showHalfBall: false, tailDashed: false, showBranchCount: false },
+    gps: { spec: WIRE_BY_TARGET.gps, state: 'locked', visible: total > 0, onCount: total, total, showHalfBall: false, tailDashed: false, showBranchCount: false },
     heic: makeFeatureState(WIRE_BY_TARGET.heic),
     'mini-thumb': makeFeatureState(WIRE_BY_TARGET['mini-thumb']),
     thumbhash: makeFeatureState(WIRE_BY_TARGET.thumbhash),

@@ -107,7 +107,7 @@
 
         <!-- ===== 连线层（断开、分支为空、或高像素预览关闭时的常驻/按需不画） ===== -->
         <template v-for="e in visibleEdges" :key="e.key">
-          <template v-if="e.split">
+          <template v-if="e.wire.tailDashed && e.split">
             <path class="lgv-edge"
               :class="[e.accent, edgeCls(e.key), { run: e.running }]"
               :d="e.split.first" />

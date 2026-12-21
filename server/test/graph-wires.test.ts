@@ -84,13 +84,28 @@ describe('computeWireStates：连线状态与黑白球判定', () => {
     assert.equal(w.heic.onCount, 1)
     assert.equal(w.heic.total, 3)
     assert.equal(w.heic.showHalfBall, true)
+    assert.equal(w.heic.tailDashed, true)
     assert.equal(w.preview.state, 'partial')
     assert.equal(w.preview.onCount, 2)
     assert.equal(w.preview.total, 3)
     assert.equal(w.preview.showHalfBall, true)
-    // 分支线不用黑白球
+    assert.equal(w.preview.tailDashed, true)
+    // 分支线不用黑白球，后半段也不变虚线
     assert.equal(w['preview-eager'].showHalfBall, false)
+    assert.equal(w['preview-eager'].tailDashed, false)
     assert.equal(w['preview-on-demand'].showHalfBall, false)
+    assert.equal(w['preview-on-demand'].tailDashed, false)
+  })
+
+  it('多图库全部为常驻时，分支线只标个数且整条线保持实线', () => {
+    const libs = Array.from({ length: 8 }, (_, i) => lib(`l${i}`, { previewMode: 'eager' }))
+    const w = computeWireStates(libs)
+    assert.equal(w['preview-eager'].visible, true)
+    assert.equal(w['preview-eager'].onCount, 8)
+    assert.equal(w['preview-eager'].showBranchCount, true)
+    assert.equal(w['preview-eager'].showHalfBall, false)
+    assert.equal(w['preview-eager'].tailDashed, false)
+    assert.equal(w['preview-on-demand'].visible, false)
   })
 
   it('高像素预览全部关闭时，两条分支连线都不画且父级判定为关闭', () => {
