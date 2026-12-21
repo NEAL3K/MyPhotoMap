@@ -87,7 +87,7 @@ onTaskChange((task) => {
   // 扫描、查询地名结束后数据有变化：相册（按条件收纳的照片数、地名）也跟着刷新
   if (task.status === 'done' || task.status === 'cancelled') {
     const r = (task.result ?? {}) as Record<string, number>
-    const changed = task.kind === 'scan' ? (r.added ?? 0) + (r.updated ?? 0) + (r.cleaned ?? 0) > 0 : task.kind === 'geocode' && (r.done ?? 0) > 0
+    const changed = task.kind === 'scan' ? (r.added ?? 0) + (r.updated ?? 0) + (r.moved ?? 0) + (r.cleaned ?? 0) > 0 : task.kind === 'geocode' && (r.done ?? 0) > 0
     if (changed) broadcastEvent({ type: 'albums-changed' })
   }
 })
