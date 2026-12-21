@@ -162,7 +162,7 @@
 
 ### 配置
 
-密钥可以在设置面板的「接口与额度」里保存，也可以写在 `server/.env`。界面保存的按服务商整体覆盖 `.env`，规则见 `settings.md` 第 6 节。
+密钥可以在设置面板的「接口与额度」里保存，也可以写在 `server/.env`。界面保存的按服务商整体覆盖 `.env`，规则见 `settings.md` 第 6 节。其中 Mapbox 密钥除了用于这里的海外区域名查询，也同时供网页端的足迹页、星图页和两处小地图运行时读取。
 
 ```
 GOOGLE_MAPS_KEYS=账号A:AIza…,账号B:AIza…
@@ -356,7 +356,7 @@ pnpm run api-usage
 
 | 变量 | 必需 | 说明 |
 |---|---|---|
-| `MAPBOX_TOKEN` | 海外 | Mapbox 访问令牌 |
+| `MAPBOX_TOKEN` | 海外 / 地图 | Mapbox 访问令牌（同时用于海外地理编码与网页地图展示） |
 | `GOOGLE_MAPS_KEYS` | 海外景点 | `账号标签:key,…`。key 的「API 限制」里要允许 **Places API (New)**，否则报 `API_KEY_SERVICE_BLOCKED` |
 | `AMAP_KEY` | 国内 | 高德「**Web服务**」类型的 key。「Web端（JS API）」类型会报 `USERKEY_PLAT_NOMATCH` |
 | `AMAP_SECRET` | 否 | 只有在高德控制台开启了数字签名时才需要，否则报 `INVALID_USER_SIGNATURE` |

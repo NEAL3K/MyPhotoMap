@@ -83,7 +83,7 @@ Issue 标题沿用提交规范的格式，比如 `feat(gallery): ...`、`fix(sca
 - 真实照片库、缩略图和预览图在主仓库的 `server/data/`（`app.sqlite3`、`thumbs/`、`previews/`，另有外部 API 用量库 `api-usage.sqlite3`），被 git 忽略，新 checkout 里没有。
 - 后端的数据目录、`.env` 和默认的照片目录都按**启动时的工作目录**解析，不是按代码所在目录。
 - 在新 checkout 里直接起后端，会在那里生成一个空的 `server/data/app.sqlite3`，页面显示「还没有相册」。所以不要在新 checkout 里起后端看效果。
-- `web/.env`（地图 token 等）和 `server/.env` 也被 git 忽略，新 checkout 里没有，需要时从主仓库复制，不要提交。按下面「改了后端」的做法在主仓库目录下起后端时，读的是主仓库自己的 `server/.env`，不用复制。
+- `web/.env`（前端兜底用的 `VITE_MAPBOX_TOKEN` 等；现在地图运行时优先从后端取 Mapbox 密钥，一般不必复制）和 `server/.env` 也被 git 忽略，新 checkout 里没有，需要时从主仓库复制，不要提交。按下面「改了后端」的做法在主仓库目录下起后端时，读的是主仓库自己的 `server/.env`，不用复制。
 
 ### 只改了前端
 
