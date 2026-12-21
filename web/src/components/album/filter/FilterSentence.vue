@@ -413,8 +413,8 @@ html.dark .sf-sentence.is-dialog {
 }
 
 .sf-sentence.is-bar {
-  /* 画廊筛选栏：固定两行高，加条件不换版式 */
-  min-height: 68px;
+  /* 画廊筛选栏第一行：只放一句话条件，窄窗口下自然换行；第二行由搜索框独立占据 */
+  min-height: 30px;
   row-gap: 8px;
   column-gap: 6px;
   line-height: 30px;

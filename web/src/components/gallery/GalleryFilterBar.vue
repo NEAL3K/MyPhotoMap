@@ -15,30 +15,28 @@
         @change="onSentenceChange"
         @open-dim="onOpenDim"
         @request-facets="emit('request-facets')"
-      >
-        <template #tail>
-          <div ref="searchBoxRef" class="gf-sbox">
-            <input
-              ref="inputRef"
-              v-model="query"
-              type="text"
-              class="gf-input"
-              placeholder="搜地点、器材、日期…"
-              aria-label="搜地点、器材、日期"
-              role="combobox"
-              aria-autocomplete="list"
-              :aria-expanded="suggOpen && query.trim().length > 0"
-              :aria-controls="listboxId"
-              :aria-activedescendant="activeOptionId"
-              autocomplete="off"
-              spellcheck="false"
-              @focus="onFocus"
-              @input="onInput"
-              @keydown="onKeydown"
-            />
-          </div>
-        </template>
-      </FilterSentence>
+      />
+
+      <div ref="searchBoxRef" class="gf-sbox">
+        <input
+          ref="inputRef"
+          v-model="query"
+          type="text"
+          class="gf-input"
+          placeholder="搜地点、器材、日期…"
+          aria-label="搜地点、器材、日期"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="suggOpen && query.trim().length > 0"
+          :aria-controls="listboxId"
+          :aria-activedescendant="activeOptionId"
+          autocomplete="off"
+          spellcheck="false"
+          @focus="onFocus"
+          @input="onInput"
+          @keydown="onKeydown"
+        />
+      </div>
     </div>
 
     <div class="gf-side">
@@ -87,9 +85,9 @@
 <script setup lang="ts">
 /**
  * 画廊筛选栏：
- * - 复用 FilterSentence.vue（「从 [文件夹] [日期] 在 [地点] 用 [器材] 拍的 [焦段] [时段] [构图] [成片] 照片」），
- *   画廊里不显示「收进」，固定两行高，加条件不换版式。
- * - 句尾接搜索框：从当前分面结果中就地匹配国家、城市、地名、地点组、相机、镜头、文件夹、年、月、日期。
+ * - 固定两行：第一行只放一句话条件（复用 FilterSentence.vue），第二行单独放搜索输入框；
+ *   窗口较窄时第一行句子自然换行，输入框仍单独占一行。
+ * - 搜索框从当前分面结果中就地匹配国家、城市、地名、地点组、相机、镜头、文件夹、年、月、日期。
  * - 右侧有条件时显示「存成相册」「清空」，没条件时显示「收起」。
  */
 import { computePosition, offset, shift, type Placement } from '@floating-ui/dom'
@@ -340,13 +338,16 @@ defineExpose({ focusSearch, handleGlobalEsc, closePopovers: () => { closeSugg();
 .gf-sent {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .gf-sbox {
   position: relative;
-  flex: 1 1 150px;
-  min-width: 150px;
-  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+  display: flex;
   align-items: center;
 }
 
