@@ -997,6 +997,9 @@ main {
   grid-column: 2;
   grid-row: 2;
   min-width: 0;
+  /* 去掉通用规则的 margin: 0 auto：grid 项有 auto 外边距时不再拉伸，宽度会缩成内容宽度（只有一天时约 235px，照片被压成一列）。
+     居中与 1400px 上限已由上面的中列 minmax(0, 1400px) 负责 */
+  margin: 0;
 }
 
 .sidebar-slot {

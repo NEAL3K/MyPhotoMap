@@ -1,0 +1,331 @@
+/*
+ * 图库窗口右侧内嵌向导页（添加图库、重新指定位置）和选文件夹页（FolderPicker）共用的样式。
+ * 类名都以 lav- 开头，不加 scoped：三个组件共用同一份。
+ */
+.lav {
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  padding: 22px 36px 28px;
+  box-sizing: border-box;
+}
+
+.lav-step {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  animation: lav-in 0.2s ease;
+}
+
+@keyframes lav-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.lav-back {
+  align-self: flex-start;
+  margin-bottom: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.lav-back:hover {
+  color: var(--ui-text-highlighted);
+}
+
+.lav-back:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.lav-title {
+  margin: 0 0 6px;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-title);
+  font-weight: 400;
+  color: var(--ui-text-highlighted);
+}
+
+.lav-steps {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text-muted);
+}
+
+.lav-step-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lav-step-dot::before {
+  content: attr(data-n);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.lav-step-dot.on {
+  color: var(--ui-text-highlighted);
+}
+
+.lav-step-dot.on::before {
+  background: var(--ui-text-highlighted);
+  border-color: var(--ui-text-highlighted);
+  color: var(--ui-bg);
+}
+
+.lav-step-dot.ok::before {
+  content: '✓';
+  color: var(--sd-ok);
+  border-color: var(--sd-ok);
+}
+
+.lav-picker {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.lav-pathbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lav-path {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  height: var(--sd-ctl-h);
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: var(--sd-r-ctl);
+  background: var(--ui-bg);
+  color: var(--ui-text-highlighted);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: var(--sd-fs-body);
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.lav-path::placeholder {
+  font-family: var(--sd-font);
+  color: var(--ui-text-muted);
+}
+
+.lav-path:focus {
+  border-color: var(--ui-text-muted);
+}
+
+.lav-path.is-error {
+  border-color: var(--ui-error, #e5484d);
+}
+
+/* 预留一行错误提示高度，报错出现或消失时不挤压下方列表和底部按钮 */
+.lav-err-slot {
+  min-height: 20px;
+  margin: 4px 0 6px;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.4;
+  color: var(--ui-error, #e5484d);
+}
+
+.lav-list {
+  flex: 1;
+  min-height: 220px;
+  max-height: 460px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  padding: 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--sd-r-card);
+  background: var(--sd-base);
+  box-sizing: border-box;
+  transition: opacity 0.15s ease;
+}
+
+.lav-list.busy {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.lav-grp {
+  padding: 8px 10px 4px;
+  font-size: var(--sd-fs-cap);
+  color: var(--ui-text-muted);
+}
+
+.lav-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-text-highlighted);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-name);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.lav-row:hover {
+  background: var(--sd-chrome-hover);
+}
+
+.lav-row:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: -2px;
+}
+
+.lav-ico {
+  flex-shrink: 0;
+  color: var(--ui-text-muted);
+}
+
+.lav-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lav-chev {
+  flex-shrink: 0;
+  color: var(--ui-text-muted);
+  opacity: 0.55;
+}
+
+.lav-row.lav-parent .lav-name {
+  color: var(--ui-text-muted);
+}
+
+.lav-tag {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--ui-bg-accented);
+  font-size: var(--sd-fs-cap);
+  color: var(--ui-text-muted);
+}
+
+.lav-empty {
+  padding: 36px 12px;
+  text-align: center;
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text-muted);
+}
+
+.lav-card {
+  margin-bottom: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--sd-base);
+}
+
+.lav-kv {
+  margin-bottom: 4px;
+  font-size: var(--sd-fs-cap);
+  color: var(--ui-text-muted);
+}
+
+.lav-kv-v {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text-highlighted);
+  word-break: break-all;
+}
+
+.lav-does {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text-muted);
+}
+
+.lav-does span::before {
+  content: '✓ ';
+  color: var(--sd-ok);
+}
+
+.lav-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.lav-sel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--sd-fs-cap);
+  color: var(--ui-text-muted);
+}
+
+.lav-sel b {
+  font-weight: 400;
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--ui-text-highlighted);
+}
+
+@media (max-width: 640px) {
+  .lav {
+    padding: 16px 16px 20px;
+  }
+
+  .lav-foot {
+    flex-wrap: wrap;
+  }
+
+  .lav-sel {
+    flex-basis: 100%;
+  }
+}
+
+html[data-motion='low'] .lav-step,
+html[data-motion='low'] .lav-list,
+html[data-motion='low'] .lav-row,
+html[data-motion='low'] .lav-back,
+html[data-motion='low'] .lav-path {
+  animation: none;
+  transition: none;
+}
