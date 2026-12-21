@@ -98,10 +98,10 @@
       <LibraryActionMenu label="重新生成" aria-label="重新生成已有缓存" empty-label="无可重新生成"
         :items="rebuildItems" :all-label="`全部重新生成（${plan.rebuildTotal.toLocaleString()} 张）`" :notes="notes"
         :disabled="busy" @pick="onRebuildPick" />
-      <span v-if="delStats.pvDone > 0" class="tip-host" v-tooltip="'清理所选图库已存的高像素预览，不动原图'">
-        <button type="button" class="lib-danger-link" aria-label="清理所选图库的高像素预览缓存"
-          :disabled="busy" @click="emit('batch-delete-previews', pickedLibs)">清理缓存</button>
-      </span>
+      <LibraryActionMenu v-if="cleanItems.length" label="清理缓存" danger aria-label="清理所选图库的缓存"
+        empty-label="无可清理缓存" :items="cleanItems"
+        :all-label="`全部清理（${formatBytes(cleanTotalBytes)}）`"
+        :disabled="busy" @pick="onCleanPick" />
       <span v-if="scanPlan.skipText" class="lbt-bar-skip">{{ scanPlan.skipText }}</span>
       <div class="lbt-bar-right">
         <span class="tip-host" v-tooltip="removeTip">
@@ -117,12 +117,14 @@
 import { computed, ref, watch } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
 import OrphanCacheRow from './OrphanCacheRow.vue'
-import { batchPlan, batchScanPlan, generatedCount, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
+import type { StorageParts } from '../../composables/libraryStorage'
+import { batchPlan, batchScanPlan, cacheBytesOf, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
   libs: LibraryInfo[]
   summaries: Record<string, LibraryMaintSummary>
+  storageByKey: Record<string, StorageParts>
   cacheBytesByKey: Record<string, number>
   cacheReady: boolean
   totalCacheBytes: number
@@ -148,7 +150,7 @@ const emit = defineEmits<{
   (e: 'batch-fill', payload: { libs: LibraryInfo[]; kinds: CacheKind[] }): void
   /** 重新生成：会覆盖已有文件，由上层弹出确认 */
   (e: 'batch-rebuild', payload: { libs: LibraryInfo[]; kinds: CacheKind[] }): void
-  (e: 'batch-delete-previews', libs: LibraryInfo[]): void
+  (e: 'batch-delete-cache', payload: { libs: LibraryInfo[]; kinds: CleanableCacheKind[] }): void
   /** 移除图库：由上层弹出批量移除确认框 */
   (e: 'batch-remove', libs: LibraryInfo[]): void
   (e: 'clean-other-cache'): void
@@ -240,10 +242,29 @@ function onRebuildPick(key: string) {
   emit('batch-rebuild', { libs: pickedLibs.value, kinds })
 }
 
-const delStats = computed(() => ({
-  // 已存多少张与关系图卡片的「清理缓存」同一个函数
-  pvDone: generatedCount('preview', pickedLibs.value, props.summaries),
-}))
+type CleanableCacheKind = 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
+const CLEAN_KINDS: { key: CleanableCacheKind; label: string }[] = [
+  { key: 'mini-thumb', label: '迷你缩略图' },
+  { key: 'thumbhash', label: '占位图' },
+  { key: 'heic', label: 'HEIC 转换' },
+  { key: 'preview', label: '高像素预览' },
+]
+
+// 清理缓存下拉菜单：大小为 0 的项不显示，全部为 0 时整个按钮不显示；口径与关系图节点、卡片统一用 cacheBytesOf
+const cleanRows = computed(() =>
+  CLEAN_KINDS.map((c) => {
+    const bytes = pickedLibs.value.reduce((n, l) => n + cacheBytesOf(c.key, l, props.summaries, props.storageByKey), 0)
+    return { key: c.key, label: c.label, bytes }
+  }).filter((x) => x.bytes > 0),
+)
+const cleanItems = computed(() => cleanRows.value.map((x) => ({ key: x.key, label: x.label, sub: formatBytes(x.bytes) })))
+const cleanTotalBytes = computed(() => cleanRows.value.reduce((n, x) => n + x.bytes, 0))
+
+function onCleanPick(key: string) {
+  const kinds = key === 'all' ? cleanRows.value.map((x) => x.key) : [key as CleanableCacheKind]
+  if (!kinds.length) return
+  emit('batch-delete-cache', { libs: pickedLibs.value, kinds })
+}
 
 const scanningKeySet = computed(() => new Set(props.scanningKeys ?? []))
 const scanPlan = computed(() => batchScanPlan(pickedLibs.value, scanningKeySet.value))
