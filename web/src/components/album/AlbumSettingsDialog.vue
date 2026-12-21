@@ -1,5 +1,5 @@
 <template>
-  <DialogShell title="相册设置" :width="560" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
+  <DialogShell title="相册设置" :width="album.filter ? 980 : 520" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
     <div @keydown.enter="onEnter">
       <AlbumFields
         v-model:name="name"
@@ -8,10 +8,10 @@
         v-model:valid="valid"
         :base-filter="album.filter"
         reset-label="回到原来的范围"
-        range-hint="之前手动加入、移出的照片保持不变，只调整按条件收进来的部分。"
-        :preview-note="album.manualAddedCount || album.manualRemovedCount ? '只算按条件收进的照片；手动加入和移出的照片另算。' : ''"
+        range-hint="此前手动加入、移出的照片不受影响，仅调整按条件收进的部分。"
+        :preview-note="album.manualAddedCount || album.manualRemovedCount ? '仅统计按条件收进的照片，不含手动加入、移出的。' : ''"
       />
-      <p v-if="!album.filter" class="as-note">这本相册没有按条件收纳，里面只有手动加入的照片，所以只能改名称和说明。</p>
+      <p v-if="!album.filter" class="as-note">该相册没有收纳条件，仅含手动加入的照片，因此只能修改名称和说明。</p>
       <p v-if="error" class="as-error" role="alert">{{ error }}</p>
     </div>
     <template #footer>
@@ -30,6 +30,7 @@
 import { computed, ref } from 'vue'
 import AlbumFields from './AlbumFields.vue'
 import DialogShell from './DialogShell.vue'
+import { filterSignature } from '../../utils/filterSummary'
 import { updateAlbum, type AlbumSummary } from '../../utils/albumsApi'
 import type { PhotoFilter } from '../../utils/suggestionsApi'
 
@@ -44,8 +45,7 @@ const busy = ref(false)
 const error = ref('')
 
 // 范围是否和相册现有的不同：按规范化后的内容比较（键顺序、空列表不算差别）
-const norm = (f: PhotoFilter | null) => JSON.stringify(f ? Object.entries(f).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)).sort(([a], [b]) => (a < b ? -1 : 1)) : null)
-const filterChanged = computed(() => !!props.album.filter && norm(filter.value) !== norm(props.album.filter))
+const filterChanged = computed(() => !!props.album.filter && filterSignature(filter.value) !== filterSignature(props.album.filter))
 
 const patch = computed(() => {
   const p: { name?: string; description?: string | null; filter?: PhotoFilter } = {}
@@ -68,7 +68,7 @@ async function save() {
   try {
     emit('saved', await updateAlbum(props.album.id, patch.value))
   } catch (e: any) {
-    error.value = e?.message || '没能保存'
+    error.value = e?.message || '保存失败'
     busy.value = false
   }
 }

@@ -95,7 +95,7 @@ onMounted(async () => {
     albums.value = list.filter((a) => a.id !== props.album.id).sort(newestFirst)
     already.value = new Map(membership.map((m) => [m.albumId, m.memberIds.length]))
   } catch (e: any) {
-    loadError.value = `没能读取相册列表：${e?.message || '未知错误'}。仍可以新建一本相册。`
+    loadError.value = `读取相册列表失败：${e?.message || '未知错误'}。仍可新建相册。`
   } finally {
     loadingAlbums.value = false
   }
@@ -145,7 +145,7 @@ async function submit() {
       : { kind: 'new', name: name.value.trim(), description: description.value.trim() || null })
     emit('done', { id: r.album.id, name: r.album.name, isNew: r.created }, props.action, r.changed)
   } catch (e: any) {
-    error.value = `没能完成：${e?.message || '未知错误'}。没有改动任何内容，可以再试一次。`
+    error.value = `操作失败：${e?.message || '未知错误'}。内容未改动，可重试。`
     busy.value = false
   }
 }

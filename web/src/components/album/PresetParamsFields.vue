@@ -9,11 +9,11 @@
             aria-label="最少几天" @input="setInt('minDays', $event)" />
           <span class="f-unit">到</span>
           <input class="num" type="number" inputmode="numeric" min="1" max="366" step="1" :value="numText(modelValue.maxDays)"
-            placeholder="不限" aria-label="最多几天，留空为不限" @input="setNullableInt('maxDays', $event)" />
+            placeholder="不限" aria-label="最多天数，留空表示不限" @input="setNullableInt('maxDays', $event)" />
           <span class="f-unit">天</span>
         </span>
       </div>
-      <p class="f-help">从第一天到最后一天，首尾都算；右边留空即不限</p>
+      <p class="f-help">首尾两天均计入；结束天数留空表示不限</p>
     </div>
 
     <!-- 中间可空 -->
@@ -26,7 +26,7 @@
           <span class="f-unit">天</span>
         </span>
       </div>
-      <p class="f-help">中间有几天没拍照，仍算同一次</p>
+      <p class="f-help">允许间隔的无拍摄天数，不超过此值仍归为同一次</p>
     </div>
 
     <!-- 最少张数 -->
@@ -39,7 +39,7 @@
           <span class="f-unit">张</span>
         </span>
       </div>
-      <p class="f-help">照片比这少的不算一次经历</p>
+      <p class="f-help">少于此张数时不计为一次经历</p>
     </div>
 
     <!-- 只找外地 -->
@@ -64,7 +64,7 @@
           <span class="f-unit">米以内</span>
         </span>
       </div>
-      <p class="f-help">不勾时按天来找，适合旅行；勾上后按地点来找，适合展会、演出</p>
+      <p class="f-help">未勾选时按天识别（如旅行）；勾选后按地点范围识别（如展会、演出）</p>
     </div>
 
     <!-- 拍摄密度 -->
@@ -83,7 +83,7 @@
           <span class="f-unit">张</span>
         </span>
       </div>
-      <p class="f-help">短时间里集中拍了很多，多半是一场活动</p>
+      <p class="f-help">筛选在指定时段内密集拍摄的活动</p>
     </div>
 
     <!-- 只看成片 -->
@@ -92,7 +92,7 @@
         <input type="checkbox" :checked="modelValue.editedOnly" @change="set('editedOnly', ($event.target as HTMLInputElement).checked)" />
         <span class="f-label">只看成片</span>
       </label>
-      <p class="f-help">只按成片来判断；收进相册时，直出的照片一样收进</p>
+      <p class="f-help">仅按成片判定；收入相册时仍一并收入直出照片</p>
     </div>
 
     <!-- 命名 -->

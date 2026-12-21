@@ -2,7 +2,7 @@
 
 `docs/` 是给主人看的功能手册，规则不写进去；面向 Agent 的规范都在 `AgentDocs/`。什么时候读哪份：
 
-- 改界面（按钮、提示、快捷键、分组等）前，读 `AgentDocs/UI.md`。
+- 改界面（按钮、提示、快捷键、分组、布局、文案等）前，读 `AgentDocs/UI.md`。
 - 开 Issue、开分支、提交、开 PR、合并前，读 `AgentDocs/WORKFLOW.md`，并遵守它。
 - 写或改文档、核对文档前，读 `AgentDocs/DOCS.md`。
 - 排查主人反馈的 bug 前，读 `AgentDocs/DEBUGGING.md`。
