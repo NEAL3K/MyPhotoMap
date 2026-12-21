@@ -233,9 +233,9 @@
             </template>
           </LibraryConfirm>
 
-          <!-- 单项缓存删除确认 -->
-          <LibraryConfirm :show="confirmKind === 'delete-cache'" :title="delCacheCtx?.title ?? '删除缓存'"
-            confirm-text="删除" danger :busy="delCacheBusy" :error="delCacheError"
+          <!-- 单项缓存清理确认 -->
+          <LibraryConfirm :show="confirmKind === 'delete-cache'" :title="delCacheCtx?.title ?? '清理缓存'"
+            confirm-text="清理缓存" danger :busy="delCacheBusy" :error="delCacheError"
             @confirm="doDeleteCache" @cancel="confirmKind = null">
             <template v-if="delCacheCtx">
               <p>{{ delCacheCtx.body }}</p>
@@ -270,13 +270,13 @@
             <p class="lc-sub">不含地名查询，避免批量误耗 API 额度。</p>
           </LibraryConfirm>
 
-          <!-- 批量删除高像素预览确认 -->
+          <!-- 批量清理高像素预览缓存确认 -->
           <LibraryConfirm :show="confirmKind === 'batch-del-preview'"
-            :title="`删除 ${batchOpLibs.length} 个图库的高像素预览`"
-            confirm-text="删除预览" danger :busy="batchBusy" :error="batchOpError"
+            :title="`清理 ${batchOpLibs.length} 个图库的高像素预览`"
+            confirm-text="清理缓存" danger :busy="batchBusy" :error="batchOpError"
             @confirm="doBatchDeletePreviews" @cancel="confirmKind = null">
-            <p>将删除所选图库已生成的屏幕尺寸预览，预计腾出 {{ formatBytes(batchDelPreviewBytes) }}。</p>
-            <p class="lc-sub">原图文件不受影响；打开查看器时仍会现场生成（可在设置中调整「查看时生成」的缓存上限）。</p>
+            <p>将清理所选图库已存的 {{ batchDelPreviewCount.toLocaleString() }} 张高像素预览，预计腾出 {{ formatBytes(batchDelPreviewBytes) }}。</p>
+            <p class="lc-sub">原图文件不受影响；设为「看时再备」的图库打开照片时会重新备好（可在设置中调整「缓存上限」）。</p>
           </LibraryConfirm>
 
           <!-- 移除图库确认 -->
@@ -320,7 +320,7 @@ import {
 } from './types'
 import '../settings/settings.css'
 import './library-buttons.css'
-import { batchPlan, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
+import { batchPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
 
 type ThumbStatus = { total: number; done: number; pending: number; missingSource: number; bytes: number }
 type MiniThumbStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
@@ -426,7 +426,7 @@ const CACHE_CHOICES: { key: CacheChoiceKey; label: string; note: string; url: st
   { key: 'mini-thumb', label: '迷你缩略图', note: '从已有缩略图生成', url: '/api/mini-thumbs/backfill' },
   { key: 'thumbhash', label: '占位图', note: '从已有缩略图计算', url: '/api/thumbhash/backfill' },
   { key: 'heic', label: 'HEIC 转换', note: '需要图库在线', url: '/api/heic/backfill' },
-  { key: 'preview', label: '高像素图片预览', note: '需要图库在线', url: '/api/previews/backfill' },
+  { key: 'preview', label: '高像素预览', note: '需要图库在线', url: '/api/previews/backfill' },
 ]
 const batchBusy = ref(false)
 const batchOpMode = ref<MaintMode>('fill')
@@ -494,6 +494,12 @@ const sideLabel = computed(() => {
     : `${head}，${waitText.value}`
 })
 
+const batchDelPreviewCount = computed(() => {
+  let total = 0
+  for (const l of batchOpLibs.value) total += maintSummaries.value[keyOf(l)]?.previewDone ?? 0
+  return total
+})
+
 const batchDelPreviewBytes = computed(() => {
   const snap = storage.snapshot.value
   let total = 0
@@ -518,7 +524,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const tBytes = p.thumbs.bytes || ts?.bytes || 0
   const thumbMenu: RowMenuItem[] = [
     {
-      label: '重新生成全部',
+      label: '全部重新生成',
       disabled: offline || thumbMaint.busy.value || !!tTask || l.photoCount === 0,
       disabledTip: offline ? '文件夹当前无法访问' : '',
       action: () => openRebuild('thumb', l),
@@ -549,7 +555,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     task: tTask,
     primary: !tTask && ts && ts.pending > 0
       ? {
-          label: ts.done > 0 ? '继续补齐' : '补齐',
+          label: '补齐',
           disabled: offline || thumbMaint.busy.value || selecting.value,
           tip: offline ? '文件夹当前无法访问' : '',
           action: () => void thumbMaint.start(l.root, 'fill'),
@@ -565,13 +571,13 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const mBytes = p.miniThumbs.bytes || ms?.bytes || 0
   const miniMenu: RowMenuItem[] = [
     {
-      label: '重新生成全部',
+      label: '全部重新生成',
       disabled: miniMaint.busy.value || !!mTask || !ms || ms.done + ms.pending === 0,
       action: () => openRebuild('mini-thumb', l),
     },
     { divider: true },
     {
-      label: '删除迷你缩略图',
+      label: '清理缓存',
       danger: true,
       disabled: miniMaint.busy.value || !!mTask || (!ms || (ms.done === 0 && mBytes === 0)),
       action: () => openDeleteCache('mini-thumb', l, mBytes, ms?.done ?? 0),
@@ -601,7 +607,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     task: mTask,
     primary: !mTask && ms && ms.pending > 0
       ? {
-          label: ms.done > 0 ? '继续生成' : '补齐',
+          label: '补齐',
           disabled: miniMaint.busy.value || selecting.value,
           action: () => void miniMaint.start(l.root, 'fill'),
         }
@@ -616,13 +622,13 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const hBytes = curThumbhashBytes.value
   const hashMenu: RowMenuItem[] = [
     {
-      label: '重新生成全部',
+      label: '全部重新生成',
       disabled: hashMaint.busy.value || !!hTask || !hs || hs.done + hs.pending === 0,
       action: () => openRebuild('thumbhash', l),
     },
     { divider: true },
     {
-      label: '删除占位图',
+      label: '清理缓存',
       danger: true,
       disabled: hashMaint.busy.value || !!hTask || !hs || hs.done === 0,
       action: () => openDeleteCache('thumbhash', l, hBytes, hs?.done ?? 0),
@@ -653,7 +659,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     task: hTask,
     primary: !hTask && hs && hs.pending > 0
       ? {
-          label: hs.done > 0 ? '继续补算' : '补齐',
+          label: '补齐',
           disabled: hashMaint.busy.value || selecting.value,
           action: () => void hashMaint.start(l.root, 'fill'),
         }
@@ -668,14 +674,14 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const eBytes = p.previews.bytes || es?.bytes || 0
   const heicMenu: RowMenuItem[] = [
     {
-      label: '重新转换全部',
+      label: '全部重新生成',
       disabled: offline || heicMaint.busy.value || !!eTask || !es || es.eligible === 0,
       disabledTip: offline ? '文件夹当前无法访问' : '',
       action: () => openRebuild('heic', l),
     },
     { divider: true },
     {
-      label: '删除 HEIC 转换',
+      label: '清理缓存',
       danger: true,
       disabled: heicMaint.busy.value || !!eTask || (!es || (es.done === 0 && eBytes === 0)),
       action: () => openDeleteCache('heic', l, eBytes, es?.done ?? 0),
@@ -705,7 +711,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     task: eTask,
     primary: !eTask && es && es.pending > 0
       ? {
-          label: es.done > 0 ? '继续转换' : '补齐',
+          label: '补齐',
           disabled: offline || heicMaint.busy.value || selecting.value,
           tip: offline ? '文件夹当前无法访问' : '',
           action: () => void heicMaint.start(l.root, 'fill'),
@@ -714,63 +720,72 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     menu: heicMenu,
   }
 
-  // 5. 高像素图片预览
+  // 5. 高像素预览
   const ps = pvMaint.status.value
   const pTask = pvMaint.task.value
   const pErr = pvMaint.error.value || (pvMaint.failed.value ? `上次失败：${pvMaint.failed.value.error ?? '未知错误'}` : '')
   const pBytes = p.screenPreviews.bytes || ps?.bytes || 0
-  const modeLabel = l.previewMode === 'on-demand' ? '查看时生成' : '预先生成'
-  // 「查看时生成」的图库：打开照片时才生成，补齐和重新生成都不处理（后端同样会跳过），所以不给补齐按钮
+  const modeLabel = l.previewMode === 'on-demand' ? PREVIEW_MODE_COPY['on-demand'].label : PREVIEW_MODE_COPY.eager.label
+  // 「看时再备」的图库：打开照片时才备，补齐和重新生成都不处理（后端同样会跳过），所以不给补齐和重新生成按钮
   const onDemand = skipReasonOf('preview', l) === 'on-demand'
   const pvMenu: RowMenuItem[] = [
     {
-      label: '生成方式：预先生成',
+      label: `预览方式：${PREVIEW_MODE_COPY.eager.label}`,
       checked: l.previewMode === 'eager',
       disabled: batchBusy.value,
       action: () => void setPreviewModes([l.root], 'eager'),
     },
     {
-      label: '生成方式：查看时生成',
+      label: `预览方式：${PREVIEW_MODE_COPY['on-demand'].label}`,
       checked: l.previewMode === 'on-demand',
       disabled: batchBusy.value,
       action: () => void setPreviewModes([l.root], 'on-demand'),
     },
-    { divider: true },
-    {
-      label: '重新生成全部',
-      disabled: offline || onDemand || pvMaint.busy.value || !!pTask || !ps || ps.eligible === 0,
-      disabledTip: offline ? '文件夹当前无法访问' : onDemand ? '查看时生成的图库只在打开照片时生成，不参与重新生成' : '',
-      action: () => openRebuild('preview', l),
-    },
-    {
-      label: '删除这个图库的预览',
-      danger: true,
-      disabled: pvMaint.busy.value || !!pTask || (!ps || (ps.done === 0 && pBytes === 0)),
-      action: () => openDeleteCache('preview', l, pBytes, ps?.done ?? 0),
-    },
+    ...(!onDemand && ps && ps.eligible > 0
+      ? [
+          { divider: true },
+          {
+            label: '全部重新生成',
+            disabled: offline || pvMaint.busy.value || !!pTask,
+            disabledTip: offline ? '文件夹当前无法访问' : '',
+            action: () => openRebuild('preview', l),
+          },
+        ]
+      : []),
+    ...(ps && (ps.done > 0 || pBytes > 0)
+      ? [
+          ...(onDemand || !ps.eligible ? [{ divider: true }] : []),
+          {
+            label: '清理缓存',
+            danger: true,
+            disabled: pvMaint.busy.value || !!pTask,
+            action: () => openDeleteCache('preview', l, pBytes, ps.done),
+          },
+        ]
+      : []),
   ]
   const previewRow = {
     key: 'preview' as SpaceKey,
-    label: '高像素图片预览',
+    label: '高像素预览',
     tone: 'sc-preview',
     tag: modeLabel,
     help: [
-      '给约 1250 万像素以上的图片另存一份屏幕大小的预览，打开查看器时先显示它',
-      '预先生成：扫描时生成，不受缓存上限影响',
-      '查看时生成：扫描时不生成，打开时当场生成并存下，超出全局上限后删除最久没看过的',
+      '给约 1250 万像素以上的照片另存一份屏幕大小的预览，打开查看器时先显示它',
+      `提前备好：${PREVIEW_MODE_COPY.eager.tip}`,
+      `看时再备：${PREVIEW_MODE_COPY['on-demand'].tip}`,
     ],
     state: (onDemand ? 'idle' : ps && ps.eligible > 0 && ps.pending === 0 ? 'ok' : ps && ps.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
     isError: !!pErr,
     desc: pErr
       ? pErr
       : pTask
-        ? pTask.status === 'queued' ? '排队等待生成' : pTask.total > 0 ? `正在生成 ${pTask.processed} / ${pTask.total}` : '正在统计高像素图片'
+        ? pTask.status === 'queued' ? '排队等待处理' : pTask.total > 0 ? `正在处理 ${pTask.processed} / ${pTask.total}` : '正在统计高像素照片'
         : !ps
           ? '读取状态中…'
           : ps.eligible === 0
-            ? '没有高像素图片'
+            ? '没有高像素照片'
             : onDemand
-              ? `打开照片时才生成，已有 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张`
+              ? `已存 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张`
               : ps.pending === 0
                 ? `已完成（${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张）`
                 : `已有 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张，还差 ${ps.pending.toLocaleString()} 张`,
@@ -779,7 +794,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     task: pTask,
     primary: !pTask && !onDemand && ps && ps.pending > 0
       ? {
-          label: ps.done > 0 ? '继续生成' : '补齐',
+          label: '补齐',
           disabled: offline || pvMaint.busy.value || selecting.value,
           tip: offline ? '文件夹当前无法访问' : '',
           action: () => void pvMaint.start(l.root, 'fill'),
@@ -1097,30 +1112,30 @@ async function startGeocode() {
   }
 }
 
-// 单项删除缓存
+// 单项清理缓存
 function openDeleteCache(key: DelCacheCtx['key'], l: LibraryInfo, bytes: number, count: number) {
   delCacheError.value = ''
   const sizeDesc = bytes > 0 ? `，可腾出约 ${formatBytes(bytes)}` : ''
   const map: Record<DelCacheCtx['key'], Omit<DelCacheCtx, 'key' | 'root'>> = {
     'mini-thumb': {
-      title: '删除迷你缩略图',
-      body: `将删除「${nameOf(l)}」的 ${count.toLocaleString()} 张迷你缩略图${sizeDesc}。`,
+      title: '清理迷你缩略图缓存',
+      body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 张迷你缩略图${sizeDesc}。`,
       note: '相册内页全貌视图会回退到常规缩略图，可随时补齐。',
     },
     thumbhash: {
-      title: '删除占位图',
-      body: `将清除「${nameOf(l)}」的 ${count.toLocaleString()} 条占位图编码${sizeDesc}。`,
-      note: '相册内页和查看器背景会回退到平均色，可随时重新计算。',
+      title: '清理占位图缓存',
+      body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 条占位图数据${sizeDesc}。`,
+      note: '相册内页和查看器背景会回退到平均色，可随时补齐。',
     },
     heic: {
-      title: '删除 HEIC 转换',
-      body: `将删除「${nameOf(l)}」的 ${count.toLocaleString()} 个 HEIC 转换文件${sizeDesc}。`,
+      title: '清理 HEIC 转换缓存',
+      body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 个 HEIC 转换文件${sizeDesc}。`,
       note: '原图不受影响，但查看器在重新转换或扫描前无法显示这些 HEIC 照片。',
     },
     preview: {
-      title: '删除高像素图片预览',
-      body: `将删除「${nameOf(l)}」的 ${count.toLocaleString()} 张高像素预览${sizeDesc}。`,
-      note: '原图不受影响；之后打开照片时仍会现场生成预览。',
+      title: '清理高像素预览缓存',
+      body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 张高像素预览${sizeDesc}。`,
+      note: '原图不受影响；打开照片时会重新备好。',
     },
   }
   delCacheCtx.value = { key, root: l.root, ...map[key] }
@@ -1151,27 +1166,33 @@ async function doDeleteCache() {
 
 // 单项重新生成
 function openRebuild(key: RebuildCtx['key'], l: LibraryInfo) {
+  const s = maintSummaries.value[keyOf(l)]
+  const totalThumb = thumbMaint.status.value?.total ?? s?.photoCount ?? l.photoCount
+  const totalMini = miniMaint.status.value ? miniMaint.status.value.done + miniMaint.status.value.pending : s?.photoCount ?? l.photoCount
+  const totalHash = hashMaint.status.value ? hashMaint.status.value.done + hashMaint.status.value.pending : s?.photoCount ?? l.photoCount
+  const totalHeic = heicMaint.status.value?.eligible ?? s?.heicEligible ?? 0
+  const totalPv = pvMaint.status.value?.eligible ?? s?.previewEligible ?? 0
   const map: Record<RebuildCtx['key'], Omit<RebuildCtx, 'key' | 'root'>> = {
     thumb: {
-      title: '重新生成全部缩略图',
-      body: `将读取「${nameOf(l)}」的全部原图，重新生成缩略图。`,
-      note: '因为迷你缩略图和占位图都从缩略图派生，本次会一并刷新它们。',
+      title: '全部重新生成缩略图',
+      body: `将读取「${nameOf(l)}」的 ${totalThumb.toLocaleString()} 张原图，重新生成缩略图。`,
+      note: '本次会一并刷新占位图和迷你缩略图。',
     },
     'mini-thumb': {
-      title: '重新生成迷你缩略图',
-      body: `将从「${nameOf(l)}」现有的缩略图重新生成全部迷你缩略图。`,
+      title: '全部重新生成迷你缩略图',
+      body: `将从「${nameOf(l)}」现有的缩略图重新生成 ${totalMini.toLocaleString()} 张迷你缩略图。`,
     },
     thumbhash: {
-      title: '重新生成占位图',
-      body: `将从「${nameOf(l)}」现有的缩略图重新计算全部占位图编码。`,
+      title: '全部重新生成占位图',
+      body: `将从「${nameOf(l)}」现有的缩略图重新计算 ${totalHash.toLocaleString()} 张占位图。`,
     },
     heic: {
-      title: '重新转换 HEIC 照片',
-      body: `将读取「${nameOf(l)}」的全部 HEIC 原图并重新生成 JPEG 预览。`,
+      title: '全部重新生成 HEIC 转换',
+      body: `将读取「${nameOf(l)}」的 ${totalHeic.toLocaleString()} 张 HEIC 原图并重新转换。`,
     },
     preview: {
-      title: '重新生成高像素图片预览',
-      body: `将读取「${nameOf(l)}」的全部高像素原图并重新生成屏幕尺寸预览。`,
+      title: '全部重新生成高像素预览',
+      body: `将读取「${nameOf(l)}」的 ${totalPv.toLocaleString()} 张高像素原图并重新生成预览。`,
     },
   }
   rebuildCtx.value = { key, root: l.root, ...map[key] }
@@ -1290,7 +1311,7 @@ async function doBatchDeletePreviews() {
     void storage.load()
     void loadMaintSummary()
     if (cur.value) void pvMaint.load(cur.value.root)
-    showRemoved(`已删除 ${files} 张预览，腾出 ${formatBytes(freed)}`)
+    showRemoved(`已清理 ${files} 张预览缓存，腾出 ${formatBytes(freed)}`)
   } catch (e: any) {
     batchOpError.value = e?.message || '删除失败'
   } finally {

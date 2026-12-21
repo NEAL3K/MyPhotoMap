@@ -62,13 +62,15 @@
               </button>
             </td>
             <td>
-              <div class="lbt-pill" role="group" :aria-label="`${nameOf(l)} 预览生成方式`" v-tooltip="modeTip(l)">
+              <div class="lbt-pill" role="group" :aria-label="`${nameOf(l)} 高像素预览方式`">
                 <button type="button" :class="{ on: l.previewMode === 'eager' }"
                   :aria-pressed="l.previewMode === 'eager'" :disabled="busy"
-                  @click="onModeClick(l, 'eager')">预先</button>
+                  v-tooltip="modeOptionTip(l, 'eager')"
+                  @click="onModeClick(l, 'eager')">{{ PREVIEW_MODE_COPY.eager.label }}</button>
                 <button type="button" :class="{ on: l.previewMode === 'on-demand' }"
                   :aria-pressed="l.previewMode === 'on-demand'" :disabled="busy"
-                  @click="onModeClick(l, 'on-demand')">查看时</button>
+                  v-tooltip="modeOptionTip(l, 'on-demand')"
+                  @click="onModeClick(l, 'on-demand')">{{ PREVIEW_MODE_COPY['on-demand'].label }}</button>
               </div>
             </td>
             <td class="col-stat">{{ previewCell(l) }}</td>
@@ -93,10 +95,10 @@
         <LibraryActionMenu label="重新生成" aria-label="重新生成已有缓存" empty-label="无可重新生成"
           :items="rebuildItems" :all-label="`全部重新生成（${plan.rebuildTotal.toLocaleString()} 张）`" :notes="notes"
           :disabled="busy" @pick="onRebuildPick" />
-        <div class="lbt-bar-right">
-          <span class="tip-host" v-tooltip="deletePreviewTip">
-            <button type="button" class="lib-danger-link" :disabled="busy || delStats.pvDone === 0"
-              @click="emit('batch-delete-previews', pickedLibs)">{{ deletePreviewLabel }}</button>
+        <div v-if="delStats.pvDone > 0" class="lbt-bar-right">
+          <span class="tip-host" v-tooltip="'清理所选图库已存的高像素预览，不动原图'">
+            <button type="button" class="lib-danger-link" :disabled="busy"
+              @click="emit('batch-delete-previews', pickedLibs)">清理缓存</button>
           </span>
         </div>
       </div>
@@ -107,7 +109,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
-import { batchPlan, skipNotes, type CacheKind } from './libraryCachePlan'
+import { batchPlan, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
@@ -160,11 +162,11 @@ function onModeClick(l: LibraryInfo, mode: PreviewMode) {
   }
 }
 
-function modeTip(l: LibraryInfo) {
+function modeOptionTip(l: LibraryInfo, mode: 'eager' | 'on-demand') {
   if (picked.value.has(keyOf(l)) && pickedLibs.value.length > 1) {
     return `同时修改 ${pickedLibs.value.length} 个图库`
   }
-  return ''
+  return PREVIEW_MODE_COPY[mode].tip
 }
 
 function toggle(k: string) {
@@ -227,26 +229,13 @@ function onRebuildPick(key: string) {
 
 const delStats = computed(() => {
   let pvDone = 0
-  let pvBytes = 0
   for (const l of pickedLibs.value) {
     const s = props.summaries[keyOf(l)]
     if (!s) continue
     pvDone += s.previewDone
-    pvBytes += s.previewBytes
   }
-  return { pvDone, pvBytes }
+  return { pvDone }
 })
-
-const deletePreviewLabel = computed(() => {
-  const { pvDone, pvBytes } = delStats.value
-  if (pvDone === 0) return '删除高像素预览'
-  if (pvBytes > 0) return `删除高像素预览（${formatBytes(pvBytes)}）`
-  return `删除高像素预览（${pvDone.toLocaleString()} 张）`
-})
-
-const deletePreviewTip = computed(() =>
-  delStats.value.pvDone === 0 ? '所选图库暂无已生成的高像素预览' : '只删除已生成的屏幕尺寸预览，不动原图',
-)
 </script>
 
 <style scoped>
