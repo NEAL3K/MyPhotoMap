@@ -1,7 +1,7 @@
 import { existsSync } from 'fs'
 import { exiftool } from 'exiftool-vendored'
 import { getDB } from '../db'
-import { parseFocusPoint } from '../services/exif'
+import { parseFocusPoint, readExifTags } from '../services/exif'
 
 /**
  * 为已扫描的照片补全 exif.FocusPoint（目前仅 Sony 写入 FocusLocation）
@@ -19,7 +19,7 @@ type Result =
 async function processRow(row: Row): Promise<Result> {
   try {
     if (!existsSync(row.storageKey)) return { row, status: 'missing' }
-    const tags: any = await exiftool.read(row.storageKey)
+    const tags = await readExifTags(row.storageKey)
     const orientation = typeof tags.Orientation === 'number' ? tags.Orientation : Number(tags.Orientation) || undefined
     const focus = parseFocusPoint(tags.FocusLocation, orientation)
     if (!focus) return { row, status: 'skipped' }
