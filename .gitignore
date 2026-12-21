@@ -15,15 +15,8 @@ web/node_modules
 server/dist/
 web/dist/
 
-# Database files
-server/data/*.sqlite3
-server/data/*.sqlite3-shm
-server/data/*.sqlite3-wal
-server/data/.exif_workdir/
-
-# Generated thumbnails
-server/data/thumbs/
-server/data/previews/
+# Server runtime data (databases, thumbnails, previews, backups)
+server/data/
 
 # Environment variables
 server/.env
