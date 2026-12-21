@@ -36,7 +36,7 @@ CloseApplications=yes
 RestartApplications=no
 
 [Languages]
-Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："
@@ -61,6 +61,7 @@ Type: filesandordirs; Name: "{app}\app.prev"
 Type: filesandordirs; Name: "{app}\app.staging"
 Type: filesandordirs; Name: "{app}\app.failed"
 Type: filesandordirs; Name: "{app}\updates"
+Type: files; Name: "{app}\install-config.json"
 
 [Code]
 var
@@ -68,9 +69,13 @@ var
 
 function GetDefaultDataDir(): string;
 var
-  Saved: string;
+  ParamDir, Saved: string;
 begin
-  if RegQueryStringValue(HKEY_CURRENT_USER, 'Software\MyPhotoMap', 'DataDir', Saved) and (Trim(Saved) <> '') then
+  // 支持静默安装通过 /DATADIR="D:\MyPhotoMapData" 指定数据目录
+  ParamDir := Trim(ExpandConstant('{param:DATADIR|}'));
+  if ParamDir <> '' then
+    Result := ParamDir
+  else if RegQueryStringValue(HKEY_CURRENT_USER, 'Software\MyPhotoMap', 'DataDir', Saved) and (Trim(Saved) <> '') then
     Result := Saved
   else
     Result := ExpandConstant('{userappdata}\MyPhotoMap');
@@ -78,7 +83,10 @@ end;
 
 function GetDataDir(Param: string): string;
 begin
-  Result := Trim(DataDirPage.Values[0]);
+  if DataDirPage <> nil then
+    Result := Trim(DataDirPage.Values[0])
+  else
+    Result := GetDefaultDataDir();
 end;
 
 function TestDirWritable(DirPath: string): Boolean;
@@ -99,7 +107,8 @@ begin
       Exit;
   end;
 
-  ProbeFile := AddBackslash(CheckDir) + '.mpm-write-test-' + IntToStr(GetTickCount);
+  // 避免在 Pascal Script 中给 GetDateTimeString 传入 Char 导致运行期 Type Mismatch
+  ProbeFile := AddBackslash(CheckDir) + '.mpm-write-test.tmp';
   if SaveStringToFile(ProbeFile, 'ok', False) then
   begin
     DeleteFile(ProbeFile);
