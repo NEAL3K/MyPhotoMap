@@ -4,6 +4,7 @@ import path from 'node:path'
 import { PATHS } from '../config'
 import { getDB } from '../db'
 import { normalizeKey } from '../utils/keys'
+import { miniThumbFileName } from '../utils/cacheNames'
 import { generateMiniThumbnail } from './thumbnail'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
@@ -42,7 +43,7 @@ export type MiniThumbBackfillRun = {
   lastError: string | null
 }
 
-type Pending = { id: string; thumbKey: string; thumbAbs: string }
+type Pending = { id: string; miniKey: string; thumbAbs: string }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
@@ -113,7 +114,7 @@ function scanAll(
     if (!allowed(r.scanRoot ?? null)) continue
     const thumbAbs = safeResolve(PATHS.THUMBS_BASE_PATH, r.thumbnailKey)
     if (r.thumbnailKey && thumbAbs && fs.existsSync(thumbAbs)) {
-      list.push({ id: r.id, thumbKey: r.thumbnailKey, thumbAbs })
+      list.push({ id: r.id, miniKey: miniThumbFileName(r.id), thumbAbs })
     } else if (!exists) {
       missing++
     }
@@ -138,7 +139,7 @@ export function deleteLibraryMiniThumbs(root?: string | null): { deletedFiles: n
   const clear = db.prepare('UPDATE photos SET miniThumbnailKey = NULL, miniThumbnailUrl = NULL WHERE id = ?')
   db.transaction(() => {
     for (const r of rows) {
-      const key = r.miniThumbnailKey || r.thumbnailKey
+      const key = r.miniThumbnailKey || miniThumbFileName(r.id)
       const abs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, key)
       if (abs && fs.existsSync(abs)) {
         try {
@@ -242,12 +243,12 @@ export function runMiniThumbBackfill(opts: MiniThumbBackfillOptions = {}): Promi
       while (!opts.signal?.aborted && next < queue.length) {
         const item = queue[next++]
         try {
-          const dest = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, item.thumbKey)
+          const dest = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, item.miniKey)
           if (!dest) throw new Error('迷你缩略图路径无效')
           const { miniThumbnailBuffer, miniThumbnailVersion } = await generateMiniThumbnail(item.thumbAbs)
           await fsp.mkdir(path.dirname(dest), { recursive: true })
           await fsp.writeFile(dest, miniThumbnailBuffer)
-          update.run(item.thumbKey, `/mini-thumb/${item.thumbKey}?v=${miniThumbnailVersion}`, item.id)
+          update.run(item.miniKey, `/mini-thumb/${item.miniKey}?v=${miniThumbnailVersion}`, item.id)
           run.generated++
         } catch (e: any) {
           run.failed++

@@ -105,8 +105,8 @@
 |---|---|---|
 | `photos.storageKey` | 文件绝对路径 | 换成新路径 |
 | `photos.scanRoot` | 图库根；所有「按图库」的 SQL 都是 `scanRoot = ?` 精确等值 | 换成新根 |
-| `photos.originalUrl` | `/local-image/<encodeURIComponent(storageKey)>`；HEIC 且有转换图时是 `/preview/<转换图文件名>` | 重新拼 |
-| `photos.thumbnailKey` / `thumbnailUrl` | 缓存文件名（见 3.3）/ `/thumb/<文件名>?v=内容版本` | 文件重命名 + 两列同步改，URL 保留 `?v=` |
+| `photos.originalUrl` | `/local-image/<encodeURIComponent(storageKey)>`；HEIC 且有转换图时是 `/preview/<转换图文件名>` | 非 HEIC 换成新路径；HEIC 转换图按 id 命名，不用改 |
+| `photos.thumbnailKey` / `thumbnailUrl` | 缓存文件名（见 3.3）/ `/thumb/<文件名>?v=内容版本` | 按照片 id 命名，搬家不用改 |
 | `photos.miniThumbnailKey` / `miniThumbnailUrl` | 同上，`/mini-thumb/…` | 同上 |
 | `photos.previewKey` / `previewUrl` | 同上，`/screen/…` | 同上 |
 | `photos.livePhotoVideoUrl` / `livePhotoVideoKey` | 扫描现在固定写 NULL，没有数据 | 不用管 |
@@ -122,17 +122,17 @@
 
 ### 3.3 缓存文件命名
 
-文件名由**路径**（不是 id）推出：`escapeKey(storageKey)` = 把 `/ \ : * ? " < > |` 换成 `_`，再去掉最后一个扩展名（`utils/keys.ts`）。所以同一个路径永远对应同一个文件名，改路径就要改文件名。
+文件名统一由**照片 id**（`photos.id`）推出（`utils/cacheNames.ts`），与路径无关，避免同名不同格式（如 `IMG_1.jpg` / `IMG_1.heic`）或路径转义后撞名，搬家也不用再改名。
 
 | 缓存 | 目录（默认，相对启动工作目录） | 文件名 | 库里的记录 |
 |---|---|---|---|
-| 缩略图 | `PATHS.THUMBS_BASE_PATH`（`./data/thumbs`） | `escapeKey(storageKey).webp` | `thumbnailKey`、`thumbnailUrl` |
-| 迷你缩略图 | `MINI_THUMBS_BASE_PATH`（`./data/mini-thumbs`） | 与缩略图同名 | `miniThumbnailKey`、`miniThumbnailUrl` |
-| HEIC 转换图 | `PREVIEWS_BASE_PATH`（`./data/previews`） | `escapeKey(storageKey).jpg` | **没有列**，用到时由 `storageKey` 现算；`originalUrl` 指向它 |
-| 高像素预览（屏幕预览） | `SCREEN_PREVIEWS_BASE_PATH`（`./data/screen-previews`） | `screenPreviewKey(storageKey)`，同样是 `escapeKey(...).jpg` | `previewKey`、`previewUrl`、`previewSize`、`previewLastViewedAt` |
+| 缩略图 | `PATHS.THUMBS_BASE_PATH`（`./data/thumbs`） | `thumbFileName(id)` = `<id>.webp` | `thumbnailKey`、`thumbnailUrl` |
+| 迷你缩略图 | `MINI_THUMBS_BASE_PATH`（`./data/mini-thumbs`） | `miniThumbFileName(id)` = `<id>.webp` | `miniThumbnailKey`、`miniThumbnailUrl` |
+| HEIC 转换图 | `PREVIEWS_BASE_PATH`（`./data/previews`） | `heicPreviewFileName(id)` = `<id>.jpg` | **没有列**，用到时由 `cacheNames.ts` 按 id 算；`originalUrl` 指向它 |
+| 高像素预览（屏幕预览） | `SCREEN_PREVIEWS_BASE_PATH`（`./data/screen-previews`） | `screenPreviewFileName(id)` = `<id>.jpg` | `previewKey`、`previewUrl`、`previewSize`、`previewLastViewedAt` |
 | 占位图 | 无文件 | — | `thumbhash` 列 |
 
-按这套规则找文件的地方（改命名要全部改）：`services/scan.ts`（判断「未变化」、清理删除的照片）、`services/libraries.ts` 的 `removeLibrary`、`services/libraryStorage.ts`（认领文件、算占用）、`thumbBackfill.ts` / `miniThumbBackfill.ts` / `heicBackfill.ts` / `previewBackfill.ts` / `thumbhashBackfill.ts`、`screenPreview.ts`、`services/reset.ts`（清目录）、`routes/images.ts`（`/thumb`、`/mini-thumb`、`/preview`、`/screen` 按文件名读）、`src/scripts/regenerate-thumbnails.ts`（脚本里**自带一份** `escapeKey` 拷贝）、`libraryRelocate.ts`（重命名）。旧数据的缩略图键可能带 `thumbs/` 前缀，读取处都有兼容。
+全部缓存文件名都由 `utils/cacheNames.ts` 产生；读写方清单：`services/scan.ts`（判断「未变化」、写入缓存、清理删除的照片）、`services/libraries.ts` 的 `removeLibrary`、`services/libraryStorage.ts`（认领文件、算占用）、`thumbBackfill.ts` / `miniThumbBackfill.ts` / `heicBackfill.ts`、`screenPreview.ts`、`services/cacheMigration.ts`（旧路径转义名的一次性迁移，完成后写 `settings.cacheNaming = 'id-v1'`）。另：`services/reset.ts` 整体清空四个目录；`routes/images.ts`（`/thumb`、`/mini-thumb`、`/preview`、`/screen`）直接按 URL 文件名读取；`libraryRelocate.ts` 搬家不再重命名缓存文件。旧 `thumbs/` 前缀和 `utils/keys.ts` 的 `escapeKey` 已随迁移移除（`keys.ts` 只保留 `normalizeKey`）。
 
 URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃旧缓存。只改文件名不改内容时，保留原来的 `?v=`。
 
@@ -164,7 +164,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的 GPS 与拍摄时间 | `places.ts` 的 `assignPlaceGroups()`；扫描结束、`removeLibrary` 调用。`pnpm backfill-places` |
 | 地名解析结果：`photos.locationName`、`city`、`country` | `photos` | `placeOverride` → 组的 `overrideName` → `autoName` → 组的 `city` | `places.ts` 的 `resolvePhotos()`（可只算一个组） |
 | 组的自动地名：`autoName` 等、`place_raw` | `place_groups`、`place_raw` | 外部地图服务；已存候选可免费重新挑选 | `geocodePendingGroups`（**走外部 API，花额度**）；`recomputeAutoNames()`（只用已存候选，不花额度）；清掉：`libraries.ts` 的 `clearLibraryAutoPlaceNames`（保留手动名） |
-| 缩略图、迷你缩略图、占位图、HEIC 转换图、高像素预览 | 文件 + 对应列 | 原图 | 各补齐任务（`*Backfill.ts`，`fill` 补缺 / `rebuild` 重做；是否允许按图库设置，见 `cacheRules.ts`）；`pnpm regen-thumbs`、`pnpm backfill-previews` |
+| 缩略图、迷你缩略图、占位图、HEIC 转换图、高像素预览 | 文件 + 对应列 | 原图 | 各补齐任务（`*Backfill.ts`，`fill` 补缺 / `rebuild` 重做；是否允许按图库设置，见 `cacheRules.ts`）；图库对话框「空间与维护」的「补齐 / 全部重新生成」；`pnpm backfill-previews` |
 | EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
 | 缓存占用统计 | 内存快照 | 磁盘上的缓存文件 | `libraryStorage.ts` 的 `invalidateLibraryStorage()` |
 | 相册成员、实际封面、散页、相纸预览、建议草稿、图库列表的统计 | **不落库**，每次查询实时算 | — | — |
@@ -196,9 +196,9 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 要做的改动 | 先读 | 要对照、要做什么 |
 |---|---|---|
 | **改照片 id**（生成规则、与路径脱钩、迁移） | 1、2、4.2 | 第 2 节每一行都要同事务迁移：`album_photos`、`album_moves`、`albums.coverPhotoId`，并保住 `portfolioPick`、`placeOverride`；迁完重算成片、连拍；新 id 的唯一性（`newPhotoId`）。迁不了就不要改 |
-| **改照片路径 / 图库根**（搬家、改大小写、改规范化方式） | 1、3 全部、4.1 | id 保持不变；3.2 每一行都要改；3.3 的缓存文件按新路径重命名，库里的 key 和 URL 同步改，目标名撞上别张照片的旧名时要先改临时名；`filter.folders`（`albums`、`dismissed_suggestions` 两处）重映射；图库级设置换键；之后重算成片、连拍，`invalidateLibraryStorage()`；有后台任务时拒绝；全程一个事务、出错能回滚。参考`libraryRelocate.ts` |
-| **删除照片**（新增删除入口、改扫描清理或移除图库） | 2、3.3、4.2 | 删 `photos` 行，同时删四类缓存文件（HEIC 转换图没有列，要按路径现算文件名）；**不要**级联删 `album_photos`、`album_moves`；之后重算成片、连拍、`assignPlaceGroups()` + `resolvePhotos()`；整库移除时清图库级设置；`invalidateLibraryStorage()`。扫描清理须先复查根目录可访问性（失败则跳过整次清理并置 `cleanupSkipped`）、跳过 `walk()` 记下的 `unreadableDirs` 之下的记录、按带目录边界前缀加 `ESCAPE '\'` 查询并精确复核，且单文件检查用 `statSync`（仅 `ENOENT`/`ENOTDIR` 算已删除，其余错误只打日志跳过该文件，不记入 `unreadableDirs`）。同时想清楚会丢的：`portfolioPick`、`placeOverride`、空组的 `overrideName`，以及引用被删组 id 的筛选条件 |
-| **改缓存命名**（`escapeKey`、后缀、目录、URL 格式） | 3.3、3.4 | 3.3 列出的所有读写方一个不漏；`libraryStorage.ts` 靠同一规则认领文件，改了占用会算成「其他」；旧文件怎么迁移；重置要清到新目录；脚本里的 `escapeKey` 拷贝；重命名逻辑 |
+| **改照片路径 / 图库根**（搬家、改大小写、改规范化方式） | 1、3 全部、4.1 | id 保持不变；3.2 每一行都要改（缓存文件按照片 id 命名、不用改名，只需改非 HEIC 的 `originalUrl`）；`filter.folders`（`albums`、`dismissed_suggestions` 两处）重映射；图库级设置换键；之后重算成片、连拍，`invalidateLibraryStorage()`；有后台任务时拒绝；全程一个事务、出错能回滚。参考 `libraryRelocate.ts` |
+| **删除照片**（新增删除入口、改扫描清理或移除图库） | 2、3.3、4.2 | 删 `photos` 行，同时删四类缓存文件（HEIC 转换图没有列，用 `cacheNames.ts` 的 `heicPreviewFileName(id)` 算）；**不要**级联删 `album_photos`、`album_moves`；之后重算成片、连拍、`assignPlaceGroups()` + `resolvePhotos()`；整库移除时清图库级设置；`invalidateLibraryStorage()`。扫描清理须先复查根目录可访问性（失败则跳过整次清理并置 `cleanupSkipped`）、跳过 `walk()` 记下的 `unreadableDirs` 之下的记录、按带目录边界前缀加 `ESCAPE '\'` 查询并精确复核，且单文件检查用 `statSync`（仅 `ENOENT`/`ENOTDIR` 算已删除，其余错误只打日志跳过该文件，不记入 `unreadableDirs`）。同时想清楚会丢的：`portfolioPick`、`placeOverride`、空组的 `overrideName`，以及引用被删组 id 的筛选条件 |
+| **改缓存命名**（`utils/cacheNames.ts`、后缀、目录、URL 格式） | 3.3、3.4 | 3.3 列出的所有使用方一个不漏；`libraryStorage.ts` 靠同一规则认领文件，改了占用会算成「其他」；旧文件怎么迁移（参考 `services/cacheMigration.ts`）；重置要清到新目录 |
 | **改筛选条件格式**（`PhotoFilter` 增删改字段、`folders` 规范化） | 3.2、3.4、4.2 | `albums.filter` 和 `dismissed_suggestions.filter` 里已经存着旧格式：`validateFilter` 遇到不认识的字段会抛 400，`parseStoredFilter` 读库时再抛「筛选条件已损坏」，会让整个相册列表打不开，所以删字段、改名必须带迁移，只加可选字段才是安全的；路径类字段同步改重映射；同时改命令行 `server/cli/lib/filters.mjs`、前端 `albumFilter.ts`、`galleryFilterUrl.ts` |
 | **新增引用照片 id 的表或字段** | 2、4.2 | 先定三件事：有没有外键（照片没有，照片整行删除又重新插入，不要指望级联）；删照片时留还是清；重扫回来要不要恢复。写进第 2 节的表；用户数据登记到 4.2。引用的是地点组 id 的话看 2.3 |
 | **新增引用路径的表、字段或设置** | 3.2、3.4 | 写进 3.2；搬家流程里加上重映射；比较路径用 3.4 里已有的工具，选哪套规则要写清 |

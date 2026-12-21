@@ -1,14 +1,9 @@
 cd server
 pnpm run update-aspect-ratio
 
-## 重新生成所有缩略图（不重新扫描、不触发地理编码）
+## 重新生成所有缩略图（已移到界面）
 
-缩略图尺寸/质量调整后，用此脚本就地重生成并更新数据库中的 `thumbnailUrl`（带 `?v=` 版本）、`thumbnailHash`（平均色）、`thumbhash`（占位编码）以及 `data/mini-thumbs` 下的 160px WebP 迷你缩略图和 `miniThumbnailKey` / `miniThumbnailUrl`：
-
-```
-cd server
-pnpm run regen-thumbs
-```
+命令行脚本 `regen-thumbs` 已移除。如需重生成缩略图（并连带刷新平均色、占位图与迷你缩略图），在界面里进入齿轮菜单 →「图库」→ 选中图库 →「空间与维护」→「缩略图」→「全部重新生成」。
 
 ## 补算缩略图占位图（thumbhash）与补生成迷你缩略图（160px WebP）
 

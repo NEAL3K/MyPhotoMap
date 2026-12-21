@@ -3,13 +3,14 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { PATHS } from '../config'
 import { getDB } from '../db'
-import { escapeKey, normalizeKey } from '../utils/keys'
+import { normalizeKey } from '../utils/keys'
+import { heicPreviewFileName } from '../utils/cacheNames'
 import { createHeicPreview } from './heic'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 
 /**
- * HEIC 转换（data/previews/<escaped>.jpg）补齐、重新生成与删除：
+ * HEIC 转换（data/previews/<id>.jpg）补齐、重新生成与删除：
  * - 仅针对 mimeType = 'image/heic' 的照片。
  * - 删除仅移除转换后的 JPEG 文件，不改动原图和数据库照片记录；可随时补齐。
  */
@@ -72,8 +73,8 @@ function rootClause(root: string | null | undefined, alias = 'p'): { sql: string
   return { sql: `${col} = ?`, args: [root] }
 }
 
-function previewAbsOf(storageKey: string): string {
-  return path.join(PATHS.PREVIEWS_BASE_PATH, escapeKey(normalizeKey(storageKey)) + '.jpg')
+function previewAbsOf(id: string): string {
+  return path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(id))
 }
 
 function scanAll(
@@ -102,7 +103,7 @@ function scanAll(
       missingSource++
       continue
     }
-    const destAbs = previewAbsOf(r.storageKey)
+    const destAbs = previewAbsOf(r.id)
     const exists = fs.existsSync(destAbs)
     if (exists) {
       done++
@@ -128,13 +129,13 @@ export function deleteLibraryHeicPreviews(root?: string | null): { deletedFiles:
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
-    .prepare(`SELECT storageKey FROM photos p WHERE p.mimeType = ? AND p.storageKey IS NOT NULL AND ${rootSql}`)
-    .all(IMG_HEIC, ...args) as { storageKey: string }[]
+    .prepare(`SELECT p.id FROM photos p WHERE p.mimeType = ? AND p.storageKey IS NOT NULL AND ${rootSql}`)
+    .all(IMG_HEIC, ...args) as { id: string }[]
 
   let deletedFiles = 0
   let freedBytes = 0
   for (const r of rows) {
-    const abs = previewAbsOf(r.storageKey)
+    const abs = previewAbsOf(r.id)
     if (fs.existsSync(abs)) {
       try {
         const size = fs.statSync(abs).size

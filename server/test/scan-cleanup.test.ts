@@ -9,7 +9,8 @@ const home = useTempHome()
 
 // 动态加载：等工作目录切到临时目录后，数据库和缓存路径才会指向临时目录
 const { getDB, prepareDB } = await import('../src/db')
-const { scanOnce, escapeKey, normalizeKey, escapeLike, dirPrefix, isUnderDir, checkPhotoFileStatus } = await import('../src/services/scan')
+const { scanOnce, normalizeKey, escapeLike, dirPrefix, isUnderDir, checkPhotoFileStatus } = await import('../src/services/scan')
+const { heicPreviewFileName, miniThumbFileName, screenPreviewFileName } = await import('../src/utils/cacheNames')
 const { PATHS } = await import('../src/config')
 const { finishText } = await import('../../web/src/composables/tasks')
 const { exiftool } = await import('exiftool-vendored')
@@ -116,13 +117,14 @@ describe('扫描清理逻辑', () => {
 
     // 模拟四类缓存都存在（含 HEIC 转换图与屏幕预览）
     const thumbPath = path.join(PATHS.THUMBS_BASE_PATH, row1.thumbnailKey)
-    const miniPath = path.join(PATHS.MINI_THUMBS_BASE_PATH, row1.miniThumbnailKey || row1.thumbnailKey)
-    const previewKey = escapeKey(normalizeKey(path.resolve(p1))) + '.jpg'
-    const heicPreviewPath = path.join(PATHS.PREVIEWS_BASE_PATH, previewKey)
-    const screenPreviewPath = path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, previewKey)
+    const miniPath = path.join(PATHS.MINI_THUMBS_BASE_PATH, row1.miniThumbnailKey || miniThumbFileName(row1.id))
+    const heicPreviewKey = heicPreviewFileName(row1.id)
+    const screenPreviewKey = screenPreviewFileName(row1.id)
+    const heicPreviewPath = path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewKey)
+    const screenPreviewPath = path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, screenPreviewKey)
     fs.writeFileSync(heicPreviewPath, 'heic-preview')
     fs.writeFileSync(screenPreviewPath, 'screen-preview')
-    db.prepare('UPDATE photos SET previewKey = ? WHERE id = ?').run(previewKey, row1.id)
+    db.prepare('UPDATE photos SET previewKey = ? WHERE id = ?').run(screenPreviewKey, row1.id)
 
     assert.equal(fs.existsSync(thumbPath), true)
     assert.equal(fs.existsSync(miniPath), true)
