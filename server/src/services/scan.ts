@@ -98,9 +98,56 @@ export function checkPhotoFileStatus(fsPath: string): FileCheckStatus {
 type CleanupRow = {
   id: string
   storageKey: string
+  fileSize: number | null
+  lastModified: string | null
+  mimeType: string | null
+  originalUrl: string | null
+  scanRoot: string | null
   thumbnailKey: string | null
   miniThumbnailKey: string | null
   previewKey: string | null
+}
+
+/** 按目录边界查询指定目录下的所有照片记录（LIKE 先做粗筛，精确边界由 isUnderDir 复核） */
+function queryPhotosUnderDir(baseNorm: string): CleanupRow[] {
+  const db = getDB()
+  const likePattern = `${escapeLike(dirPrefix(baseNorm))}%`
+  return db
+    .prepare(
+      "SELECT id, storageKey, fileSize, lastModified, mimeType, originalUrl, scanRoot, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE storageKey LIKE ? ESCAPE '\\'",
+    )
+    .all(likePattern) as CleanupRow[]
+}
+
+/**
+ * 从候选记录里找出确认已在硬盘删除的照片记录：
+ * - 精确复核前缀与目录边界（SQLite LIKE 默认忽略 ASCII 大小写）
+ * - 落在 unreadableDirs 之下的记录跳过
+ * - 单文件 stat 报非 ENOENT/ENOTDIR 错误时只跳过该文件并打日志，不记入 unreadableDirs
+ */
+function filterDeletedPhotos(
+  rows: CleanupRow[],
+  baseNorm: string,
+  unreadableDirs: Set<string>,
+  label: string,
+): CleanupRow[] {
+  console.log(`[Scan] ${label}: Found ${rows.length} records to check`)
+
+  const deleted: CleanupRow[] = []
+  for (const r of rows) {
+    const absKey = normalizeKey(r.storageKey)
+    if (!isUnderDir(absKey, baseNorm)) continue
+    if (isInsideAnyDir(absKey, unreadableDirs)) continue
+
+    const fsPath = path.normalize(absKey)
+    const status = checkPhotoFileStatus(fsPath)
+    if (status === 'deleted') {
+      deleted.push(r)
+    } else if (status === 'unreadable') {
+      console.warn(`[Scan] ${label} skipped unreadable file: ${fsPath}`)
+    }
+  }
+  return deleted
 }
 
 /**
@@ -110,31 +157,99 @@ type CleanupRow = {
  * - 单文件 stat 报非 ENOENT/ENOTDIR 错误时只跳过该文件并打日志，不记入 unreadableDirs
  */
 function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>): CleanupRow[] {
-  const db = getDB()
   const baseNorm = normalizeKey(baseAbs)
-  const likePattern = `${escapeLike(dirPrefix(baseNorm))}%`
-  const rows = db
-    .prepare("SELECT id, storageKey, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE storageKey LIKE ? ESCAPE '\\'")
-    .all(likePattern) as CleanupRow[]
+  return filterDeletedPhotos(queryPhotosUnderDir(baseNorm), baseNorm, unreadableDirs, 'Cleanup')
+}
 
-  console.log(`[Scan] Cleanup: Found ${rows.length} records to check`)
+function movePairKey(fileName: string, fileSize: number, lastModified: string): string {
+  return `${fileName}\0${fileSize}\0${lastModified}`
+}
 
-  const deleted: CleanupRow[] = []
-  for (const r of rows) {
-    const absKey = normalizeKey(r.storageKey)
-    // 精确复核前缀与目录边界（SQLite LIKE 默认忽略 ASCII 大小写）
-    if (!isUnderDir(absKey, baseNorm)) continue
-    if (isInsideAnyDir(absKey, unreadableDirs)) continue
-
-    const fsPath = path.normalize(absKey)
-    const status = checkPhotoFileStatus(fsPath)
-    if (status === 'deleted') {
-      deleted.push(r)
-    } else if (status === 'unreadable') {
-      console.warn(`[Scan] Cleanup skipped unreadable file: ${fsPath}`)
-    }
+/**
+ * 在第一遍收集后、第二遍处理前检测图库内挪动位置的照片：
+ * - 配对键：文件名（区分大小写）+ 文件大小 + 修改时间（stat.mtime.toISOString()）
+ * - 严格一对一：同一键在消失侧与新出现侧均恰好 1 个才配对
+ * - 全部更新放在同一个事务中；任何一条失败整体回滚，按未配对继续扫描
+ */
+async function detectAndApplyMoves(
+  baseAbs: string,
+  allFiles: string[],
+  scanRoot: string,
+  unreadableDirs: Set<string>,
+): Promise<{ moved: number; movedFiles: string[] }> {
+  const photoFiles: { file: string; storageKey: string }[] = []
+  for (const file of allFiles) {
+    const storageKey = normalizeKey(file)
+    if (IMAGE.ALLOWED_EXT.test(storageKey)) photoFiles.push({ file, storageKey })
   }
-  return deleted
+  if (photoFiles.length === 0) return { moved: 0, movedFiles: [] }
+
+  const baseNorm = normalizeKey(baseAbs)
+  const rows = queryPhotosUnderDir(baseNorm)
+  const existingKeys = new Set(rows.map((r) => normalizeKey(r.storageKey)))
+  const addedCandidates = photoFiles.filter((p) => !existingKeys.has(p.storageKey))
+  if (addedCandidates.length === 0) return { moved: 0, movedFiles: [] }
+
+  // 仅对库里没有 storageKey 的新照片文件补做 stat；单文件 stat 失败不参与配对，第二遍照常处理
+  const addedByKey = new Map<string, { file: string; storageKey: string }[]>()
+  for (const cand of addedCandidates) {
+    let stat: fs.Stats
+    try {
+      stat = await fsp.stat(cand.file)
+    } catch {
+      continue
+    }
+    const key = movePairKey(path.basename(cand.file), stat.size, stat.mtime.toISOString())
+    const list = addedByKey.get(key)
+    if (list) list.push(cand)
+    else addedByKey.set(key, [cand])
+  }
+  if (addedByKey.size === 0) return { moved: 0, movedFiles: [] }
+
+  const goneRows = filterDeletedPhotos(rows, baseNorm, unreadableDirs, 'Move detection')
+  if (goneRows.length === 0) return { moved: 0, movedFiles: [] }
+
+  const goneByKey = new Map<string, CleanupRow[]>()
+  for (const r of goneRows) {
+    if (typeof r.fileSize !== 'number' || !r.lastModified) continue
+    const key = movePairKey(path.basename(r.storageKey), r.fileSize, r.lastModified)
+    const list = goneByKey.get(key)
+    if (list) list.push(r)
+    else goneByKey.set(key, [r])
+  }
+
+  const pairs: { row: CleanupRow; file: string; storageKey: string }[] = []
+  for (const [key, goneList] of goneByKey) {
+    if (goneList.length !== 1) continue
+    const addedList = addedByKey.get(key)
+    if (!addedList || addedList.length !== 1) continue
+    pairs.push({ row: goneList[0], file: addedList[0].file, storageKey: addedList[0].storageKey })
+  }
+  if (pairs.length === 0) return { moved: 0, movedFiles: [] }
+
+  const db = getDB()
+  try {
+    const updateMoved = db.prepare(`UPDATE photos SET
+      storageKey = @storageKey,
+      originalUrl = @originalUrl,
+      scanRoot = @scanRoot
+      WHERE id = @id`)
+    db.transaction(() => {
+      for (const { row, storageKey } of pairs) {
+        const originalUrl = row.originalUrl?.startsWith('/preview/')
+          ? row.originalUrl
+          : `/local-image/${encodeURIComponent(storageKey)}`
+        const nextScanRoot = pickOuterRoot(row.scanRoot, scanRoot)
+        updateMoved.run({ id: row.id, storageKey, originalUrl, scanRoot: nextScanRoot })
+      }
+    })()
+    const movedFiles = pairs.map((p) => path.basename(p.file))
+    console.log(`[Scan] Move detection: ${pairs.length} photo(s) matched and updated`)
+    return { moved: pairs.length, movedFiles }
+  } catch (e) {
+    console.error('[Scan] Move detection transaction failed, rolling back and continuing without pairing:', e)
+    return { moved: 0, movedFiles: [] }
+  }
 }
 
 async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<string> {
@@ -166,6 +281,7 @@ async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<s
 export type ScanResult = {
   added: number
   updated: number
+  moved: number
   skippedFiles: number
   existingPhotos: number
   errors: number
@@ -180,6 +296,7 @@ export type ScanResult = {
   fileDetails?: {
     added: string[]
     updated: string[]
+    moved: string[]
     existingPhotos: string[]
     skippedFiles: string[]
     errors: string[]
@@ -415,7 +532,7 @@ export async function scanOnce(
   threadCount?: number,
   shouldCancel?: () => boolean
 ): Promise<ScanResult> {
-  let added = 0, updated = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
+  let added = 0, updated = 0, moved = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
   const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
 
   // 使用传入的线程数或默认的BATCH_SIZE
@@ -424,6 +541,7 @@ export async function scanOnce(
   // 收集详细文件名
   const addedFiles: string[] = []
   const updatedFiles: string[] = []
+  let movedFiles: string[] = []
   const existingFiles: string[] = []
   const skippedFilesList: string[] = []
   const errorFiles: string[] = []
@@ -474,11 +592,25 @@ export async function scanOnce(
     })
   }
 
+  // 本次扫描根目录；未变化而被跳过的照片也要补写，扫描根只往外扩（最外层的根优先，与扫描顺序无关）
+  const scanRoot = normalizeKey(path.resolve(base))
+
+  // 第一遍结束后、第二遍开始前：认出图库内挪过位置的照片并只改路径（保留 id 和手动数据）
+  if (!cancelled && shouldCancel?.()) cancelled = true
+  if (!cancelled) {
+    const baseAbs = path.resolve(base)
+    if (!isScanRootAccessible(baseAbs)) {
+      console.warn(`[Scan] Move detection skipped: scan root is inaccessible: ${baseAbs}`)
+    } else {
+      const moveResult = await detectAndApplyMoves(baseAbs, allFiles, scanRoot, unreadableDirs)
+      moved = moveResult.moved
+      movedFiles = moveResult.movedFiles
+    }
+  }
+
   // 第二遍：批量并发处理文件
   console.log(`[Scan] 开始并发处理，批次大小: ${batchSize}（${threadCount ? '用户设置' : 'CPU核心数'}）\n`)
 
-  // 本次扫描根目录；未变化而被跳过的照片也要补写，扫描根只往外扩（最外层的根优先，与扫描顺序无关）
-  const scanRoot = normalizeKey(path.resolve(base))
   const previewMode = getPreviewMode(scanRoot)
   const disabledFeatures = getDisabledFeatures(scanRoot)
   const existingIds: string[] = []
@@ -696,6 +828,7 @@ export async function scanOnce(
   return {
     added,
     updated,
+    moved,
     skippedFiles,
     existingPhotos,
     errors,
@@ -706,6 +839,7 @@ export async function scanOnce(
     fileDetails: {
       added: addedFiles,
       updated: updatedFiles,
+      moved: movedFiles,
       existingPhotos: existingFiles,
       skippedFiles: skippedFilesList,
       errors: errorFiles,

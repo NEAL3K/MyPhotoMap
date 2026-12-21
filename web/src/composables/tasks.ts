@@ -136,6 +136,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (t.status !== 'done') return null
     const parts: string[] = []
     if (n('added') > 0) parts.push(`新增 ${n('added')} 张`)
+    if (n('moved') > 0) parts.push(`移动 ${n('moved')} 张`)
     if (n('updated') > 0) parts.push(`更新 ${n('updated')} 张`)
     if (n('cleaned') > 0) parts.push(`清理 ${n('cleaned')} 张`)
     let text = `扫描完成：${parts.length ? parts.join('，') : '没有新照片'}`
