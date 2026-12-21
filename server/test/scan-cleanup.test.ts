@@ -265,20 +265,34 @@ describe('扫描清理逻辑', () => {
     }
   })
 
-  it('文件 stat 报非 ENOENT 错误时不删记录和缓存，并将父目录记入 unreadableDirs', async () => {
+  it('文件 stat 报非 ENOENT/ENOTDIR 错误时只跳过该文件，不记入 unreadableDirs，不影响同目录其他文件清理', async () => {
     const lib = path.join(home.dir, 'stat-eacces')
+    const pBlocked = path.join(lib, 'blocked.jpg')
+    const pGone = path.join(lib, 'gone.jpg')
     const subDir = path.join(lib, 'nas_sub')
     const pSub = path.join(subDir, 'photo.jpg')
+    await makeJpeg(pBlocked, 55)
+    await makeJpeg(pGone, 85)
     await makeJpeg(pSub, 110)
 
-    const r1 = await scanOnce(lib, undefined, 1)
-    assert.equal(r1.added, 1)
+    const r1 = await scanOnce(lib, undefined, 2)
+    assert.equal(r1.added, 3)
+    const thumbBlocked = path.join(PATHS.THUMBS_BASE_PATH, rowByKey(pBlocked).thumbnailKey)
+    const thumbGone = path.join(PATHS.THUMBS_BASE_PATH, rowByKey(pGone).thumbnailKey)
     const thumbSub = path.join(PATHS.THUMBS_BASE_PATH, rowByKey(pSub).thumbnailKey)
-    const targetNorm = normalizeKey(path.resolve(pSub))
+    const blockedNorm = normalizeKey(path.resolve(pBlocked))
+    const subNorm = normalizeKey(path.resolve(pSub))
     const origStatSync = fs.statSync.bind(fs)
 
+    fs.unlinkSync(pGone)
     mock.method(fs, 'statSync', (p: any, opts: any) => {
-      if (normalizeKey(path.resolve(String(p))) === targetNorm) {
+      const norm = normalizeKey(path.resolve(String(p)))
+      if (norm === blockedNorm) {
+        const err: any = new Error('permission denied')
+        err.code = 'EACCES'
+        throw err
+      }
+      if (norm === subNorm) {
         const err: any = new Error('I/O error')
         err.code = 'EIO'
         throw err
@@ -287,12 +301,16 @@ describe('扫描清理逻辑', () => {
     })
 
     try {
-      const r2 = await scanOnce(lib, undefined, 1)
-      assert.equal(r2.cleaned, 0)
+      const r2 = await scanOnce(lib, undefined, 2)
+      assert.equal(r2.cleaned, 1)
       assert.equal(r2.cleanupSkipped, false)
-      assert.deepEqual(r2.unreadableDirs, [normalizeKey(path.resolve(subDir))])
-      assert.ok(rowByKey(pSub), 'stat 报 EIO 时记录应保留')
-      assert.equal(fs.existsSync(thumbSub), true, 'stat 报 EIO 时缓存应保留')
+      assert.deepEqual(r2.unreadableDirs, [])
+      assert.ok(rowByKey(pBlocked), '根目录单文件 stat 报 EACCES 时记录应保留')
+      assert.equal(fs.existsSync(thumbBlocked), true, '根目录单文件 stat 报 EACCES 时缓存应保留')
+      assert.equal(rowByKey(pGone), undefined, '同目录已删除的其他文件应照常清理')
+      assert.equal(fs.existsSync(thumbGone), false, '同目录已删除的其他文件缓存应照常清理')
+      assert.ok(rowByKey(pSub), '子目录单文件 stat 报 EIO 时记录应保留')
+      assert.equal(fs.existsSync(thumbSub), true, '子目录单文件 stat 报 EIO 时缓存应保留')
     } finally {
       mock.restoreAll()
     }

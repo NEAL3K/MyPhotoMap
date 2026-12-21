@@ -107,7 +107,7 @@ type CleanupRow = {
  * 找出扫描根目录内确认已在硬盘删除的照片记录：
  * - LIKE 使用带目录边界的前缀与 ESCAPE '\'
  * - 落在 unreadableDirs 之下的记录跳过
- * - stat 报非 ENOENT/ENOTDIR 错误时跳过，并将其父目录记入 unreadableDirs
+ * - 单文件 stat 报非 ENOENT/ENOTDIR 错误时只跳过该文件并打日志，不记入 unreadableDirs
  */
 function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>): CleanupRow[] {
   const db = getDB()
@@ -131,7 +131,7 @@ function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>): Cleanu
     if (status === 'deleted') {
       deleted.push(r)
     } else if (status === 'unreadable') {
-      unreadableDirs.add(normalizeKey(path.dirname(fsPath)))
+      console.warn(`[Scan] Cleanup skipped unreadable file: ${fsPath}`)
     }
   }
   return deleted
@@ -170,7 +170,7 @@ export type ScanResult = {
   existingPhotos: number
   errors: number
   cleaned: number
-  // 扫描或清理时读不到的文件夹（去重、正斜杠）
+  // 扫描时读不到的文件夹（去重、正斜杠）
   unreadableDirs: string[]
   // 清理前扫描根目录不可访问而整次跳过清理
   cleanupSkipped: boolean
