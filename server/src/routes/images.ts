@@ -17,6 +17,7 @@ export const imagesRouter = Router()
 
 imagesRouter.get('/image/*', (req, res) => {
   try {
+    if (!PATHS.PHOTOS_BASE_PATH) return res.status(404).end()
     const key = normalizeKey((req.params as any)[0] || '')
     const file = safeJoin(PATHS.PHOTOS_BASE_PATH, key)
     if (!fs.existsSync(file)) return res.status(404).end()

@@ -1,8 +1,9 @@
+import crypto from 'node:crypto'
 import express from 'express'
 import { createServer } from 'http'
-import path from 'node:path'
+import { exiftool } from 'exiftool-vendored'
 import { APP, PATHS } from './config'
-import { prepareDB } from './db'
+import { closeDB, closeUsageDB, prepareDB } from './db'
 import { migrateCacheNaming } from './services/cacheMigration'
 import { photosRouter } from './routes/photos'
 import { imagesRouter } from './routes/images'
@@ -26,8 +27,11 @@ import { tasksRouter } from './routes/tasks'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
 import { onStorageChange, watchStorageTasks } from './services/libraryStorage'
-import { loopbackGuard } from './middleware/auth'
-import { getToken, writeRuntimeFile } from './services/runtime'
+import { loopbackGuard, requireToken } from './middleware/auth'
+import { getToken, removeRuntimeFile, writeRuntimeFile } from './services/runtime'
+import { mountStaticWeb } from './services/staticWeb'
+
+const SERVER_BUILD_ID = crypto.randomBytes(8).toString('hex')
 
 prepareDB()
 migrateCacheNaming()
@@ -40,6 +44,38 @@ app.use('/api', loopbackGuard)
 
 // 界面取修改接口的令牌（跨站网页读不到响应；Host 经上面的防护校验）
 app.get('/api/session', (_req, res) => res.json({ token: getToken() }))
+
+// 版本与运行标识（供控制程序校验更新结果，以及前端重连后判断是否需要自动刷新）
+app.get('/api/version', (_req, res) => res.json({ version: APP.VERSION, buildId: SERVER_BUILD_ID, packaged: APP.PACKAGED }))
+
+// 优雅关停入口（仅限控制程序 / 命令行携带本次启动令牌调用）
+let shuttingDown = false
+async function gracefulShutdown(reason: string): Promise<void> {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`[shutdown] 正在停止服务（${reason}）...`)
+  const forceTimer = setTimeout(() => {
+    removeRuntimeFile()
+    process.exit(0)
+  }, 4000)
+  forceTimer.unref()
+  try {
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()))
+  } catch {}
+  try {
+    await exiftool.end()
+  } catch {}
+  try { closeDB() } catch {}
+  try { closeUsageDB() } catch {}
+  removeRuntimeFile()
+  clearTimeout(forceTimer)
+  process.exit(0)
+}
+
+app.post('/api/shutdown', requireToken, (_req, res) => {
+  res.json({ ok: true })
+  setImmediate(() => { void gracefulShutdown('api') })
+})
 
 // API routes
 app.use('/api/photos', photosRouter)
@@ -73,14 +109,24 @@ app.use('/local-image', localImagesRouter)
 
 // Health & info
 app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', photosPath: PATHS.PHOTOS_BASE_PATH, thumbsPath: PATHS.THUMBS_BASE_PATH })
+  res.json({
+    status: 'ok',
+    version: APP.VERSION,
+    buildId: SERVER_BUILD_ID,
+    packaged: APP.PACKAGED,
+    photosPath: PATHS.PHOTOS_BASE_PATH,
+    thumbsPath: PATHS.THUMBS_BASE_PATH,
+  })
 })
+
+// 打包模式下由后端直接托管构建好的网页（开发模式仍由 Vite 提供）
+const staticWebMounted = mountStaticWeb(app, PATHS.WEB_DIST_DIR)
 
 // 创建 HTTP 服务器
 const httpServer = createServer(app)
 
 // 初始化 WebSocket 服务器
-initWebSocketServer(httpServer)
+initWebSocketServer(httpServer, { version: APP.VERSION, buildId: SERVER_BUILD_ID, packaged: APP.PACKAGED })
 // 后台任务的状态和进度经全局事件通道推给所有打开的界面
 onTaskChange((task) => {
   broadcastEvent({ type: 'task', task })
@@ -99,8 +145,18 @@ onStorageChange(() => broadcastEvent({ type: 'storage-changed' }))
 // 启动服务器
 // 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放
 httpServer.listen(APP.PORT, '127.0.0.1', () => {
-  console.log(`MyPhotoMap server listening on http://localhost:${APP.PORT}`)
-  console.log(`WebSocket server ready on ws://localhost:${APP.PORT}/ws/events`)
-  writeRuntimeFile(APP.PORT)
+  const addr = httpServer.address()
+  const port = typeof addr === 'object' && addr ? addr.port : APP.PORT
+  console.log(`MyPhotoMap server listening on http://localhost:${port}`)
+  console.log(`WebSocket server ready on ws://localhost:${port}/ws/events`)
+  if (staticWebMounted) console.log(`Static web mounted from ${PATHS.WEB_DIST_DIR}`)
+  writeRuntimeFile(port)
 })
+
+// 控制程序以管道方式拉起后端时：父进程异常退出会关闭 stdin，后端随之优雅退出不留孤儿进程
+if (process.env.PHOTOMAP_STOP_ON_STDIN_CLOSE === '1') {
+  process.stdin.resume()
+  process.stdin.once('end', () => { void gracefulShutdown('stdin-end') })
+  process.stdin.once('close', () => { void gracefulShutdown('stdin-close') })
+}
 

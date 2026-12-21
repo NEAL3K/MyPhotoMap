@@ -1,23 +1,110 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { config as dotenv } from 'dotenv'
+import { runtimeDir } from './services/runtime'
 
-dotenv()
+const isPackagedEnv = process.env.PHOTOMAP_PACKAGED === '1'
+// 开发模式从启动目录加载 .env；打包模式不加载 .env，避免读取无关目录里的环境变量或密钥
+if (!isPackagedEnv) dotenv()
 
-const cwd = process.cwd()
+export interface ResolvedAppConfig {
+  packaged: boolean
+  port: number
+  version: string
+  dataDir: string
+  photosBasePath: string
+  thumbsBasePath: string
+  miniThumbsBasePath: string
+  previewsBasePath: string
+  screenPreviewsBasePath: string
+  dbPath: string
+  apiUsageDbPath: string
+  exifWorkdir: string
+  webDistDir: string
+}
+
+function parsePort(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 0 && n < 65536 ? n : fallback
+}
+
+function readVersionFromFile(filePath: string): string | null {
+  try {
+    const data = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { version?: unknown }
+    return typeof data.version === 'string' && data.version.trim() ? data.version.trim() : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 解析运行配置（供运行期与单元测试共用）。
+ * - 打包模式（PHOTOMAP_PACKAGED=1）：默认端口 5280（避开开发 5173/5175 与预览 5160-5199）；
+ *   数据目录取 PHOTOMAP_DATA_DIR || runtimeDir()；不再默认 ../test_photos。
+ * - 开发模式：保持原行为，数据目录相对启动目录 ./data（即使设了 PHOTOMAP_HOME 隔离 runtime.json 也仍读主仓库 data）。
+ */
+export function resolveRuntimeConfig(env: NodeJS.ProcessEnv, cwd: string): ResolvedAppConfig {
+  const packaged = env.PHOTOMAP_PACKAGED === '1'
+  const port = parsePort(env.PORT, packaged ? 5280 : 5175)
+  const useCustomDataDir = Boolean(env.PHOTOMAP_DATA_DIR) || packaged
+  const dataDir = useCustomDataDir
+    ? path.resolve(env.PHOTOMAP_DATA_DIR || runtimeDir())
+    : path.resolve(cwd, './data')
+  const resolveSub = (override: string | undefined, name: string) =>
+    override ? path.resolve(cwd, override) : path.join(dataDir, name)
+
+  const photosBasePath = env.PHOTOS_BASE_PATH
+    ? path.resolve(cwd, env.PHOTOS_BASE_PATH)
+    : packaged
+      ? ''
+      : path.resolve(cwd, '../test_photos')
+
+  const version =
+    env.PHOTOMAP_APP_VERSION?.trim() ||
+    (env.PHOTOMAP_VERSION_FILE ? readVersionFromFile(env.PHOTOMAP_VERSION_FILE) : null) ||
+    readVersionFromFile(path.resolve(cwd, 'package.json')) ||
+    '0.1.0'
+
+  const webDistDir = env.PHOTOMAP_WEB_DIR ? path.resolve(env.PHOTOMAP_WEB_DIR) : ''
+
+  return {
+    packaged,
+    port,
+    version,
+    dataDir,
+    photosBasePath,
+    thumbsBasePath: resolveSub(env.THUMBS_BASE_PATH, 'thumbs'),
+    miniThumbsBasePath: resolveSub(env.MINI_THUMBS_BASE_PATH, 'mini-thumbs'),
+    previewsBasePath: resolveSub(env.PREVIEWS_BASE_PATH, 'previews'),
+    screenPreviewsBasePath: resolveSub(env.SCREEN_PREVIEWS_BASE_PATH, 'screen-previews'),
+    dbPath: path.join(dataDir, 'app.sqlite3'),
+    apiUsageDbPath: path.join(dataDir, 'api-usage.sqlite3'),
+    exifWorkdir: path.join(dataDir, '.exif_workdir'),
+    webDistDir,
+  }
+}
+
+const resolved = resolveRuntimeConfig(process.env, process.cwd())
 
 export const APP = {
-  PORT: Number(process.env.PORT || 5175),
+  PORT: resolved.port,
+  PACKAGED: resolved.packaged,
+  VERSION: resolved.version,
 }
 
 export const PATHS = {
-  PHOTOS_BASE_PATH: path.resolve(cwd, process.env.PHOTOS_BASE_PATH || '../test_photos'),
-  THUMBS_BASE_PATH: path.resolve(cwd, process.env.THUMBS_BASE_PATH || './data/thumbs'),
-  MINI_THUMBS_BASE_PATH: path.resolve(cwd, process.env.MINI_THUMBS_BASE_PATH || './data/mini-thumbs'),
-  PREVIEWS_BASE_PATH: path.resolve(cwd, process.env.PREVIEWS_BASE_PATH || './data/previews'),
+  DATA_DIR: resolved.dataDir,
+  PHOTOS_BASE_PATH: resolved.photosBasePath,
+  THUMBS_BASE_PATH: resolved.thumbsBasePath,
+  MINI_THUMBS_BASE_PATH: resolved.miniThumbsBasePath,
+  PREVIEWS_BASE_PATH: resolved.previewsBasePath,
   // 查看器用的屏幕尺寸预览（services/screenPreview.ts），与缩略图同级；不同于上面 HEIC 转出的 JPEG
-  SCREEN_PREVIEWS_BASE_PATH: path.resolve(cwd, process.env.SCREEN_PREVIEWS_BASE_PATH || './data/screen-previews'),
-  DB_PATH: path.resolve(cwd, './data/app.sqlite3'),
-  API_USAGE_DB_PATH: path.resolve(cwd, './data/api-usage.sqlite3'),
+  SCREEN_PREVIEWS_BASE_PATH: resolved.screenPreviewsBasePath,
+  DB_PATH: resolved.dbPath,
+  API_USAGE_DB_PATH: resolved.apiUsageDbPath,
+  EXIF_WORKDIR: resolved.exifWorkdir,
+  WEB_DIST_DIR: resolved.webDistDir,
 }
 
 export const MAPBOX = {

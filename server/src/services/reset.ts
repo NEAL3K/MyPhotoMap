@@ -29,8 +29,7 @@ export async function resetDatabase(): Promise<ResetResult> {
 
     // 2. 删除数据库文件
     console.log('🗑️  正在删除数据库文件...')
-    const cwd = process.cwd()
-    const dataDir = path.resolve(cwd, './data')
+    const dataDir = PATHS.DATA_DIR
     const dbFiles = ['app.sqlite3', 'app.sqlite3-shm', 'app.sqlite3-wal']
 
     for (const file of dbFiles) {
