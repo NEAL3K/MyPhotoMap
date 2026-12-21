@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express'
 import { getDB } from '../db'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { validateFilter } from '../services/photoFilter'
-import { withPreviewUrl, ensureScreenPreview } from '../services/screenPreview'
+import { withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
 import { photoStats, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
@@ -108,6 +108,7 @@ photosRouter.get(
     const r = await ensureScreenPreview(req.params.id, { priority: 'high', signal: ctrl.signal })
     if (r.status === 'cancelled') return
     if (r.status === 'exists' || r.status === 'generated') {
+      recordPreviewViewedByPhotoId(req.params.id)
       res.setHeader('Cache-Control', 'no-store')
       return res.redirect(302, r.url)
     }

@@ -268,7 +268,7 @@ export function resetLibraryStorageCache(): void {
  */
 export function watchStorageTasks(): () => void {
   return onTaskChange((t) => {
-    if (t.kind !== 'scan' && t.kind !== 'preview' && t.kind !== 'mini-thumb') return
+    if (t.kind !== 'scan' && t.kind !== 'preview' && t.kind !== 'mini-thumb' && t.kind !== 'thumb' && t.kind !== 'heic') return
     if (t.status === 'running') {
       const now = Date.now()
       if (now - lastProgressAt < PROGRESS_INTERVAL_MS) return

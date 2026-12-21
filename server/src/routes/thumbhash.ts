@@ -1,12 +1,23 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { route } from '../utils/apiError'
-import { getThumbhashStatus } from '../services/thumbhashBackfill'
+import { deleteLibraryThumbhashes, getThumbhashStatus, type ThumbhashBackfillMode } from '../services/thumbhashBackfill'
 import { startThumbhashTask } from '../services/thumbhashTask'
+import { hasActiveTask } from '../services/tasks'
 
 export const thumbhashRouter = Router()
 
-// 旧照片 thumbhash 补算（只读已有 460px 缩略图，不读原图）：状态查询与触发后台任务（kind=thumbhash）
+function parseBodyRoot(body: any): { root: string | null | undefined } | { error: string } {
+  if (!body || typeof body !== 'object' || !('root' in body) || body.root === undefined) {
+    return { root: undefined }
+  }
+  if (body.root !== null && (typeof body.root !== 'string' || body.root === '')) {
+    return { error: 'root 必须是非空字符串或 null' }
+  }
+  return { root: body.root }
+}
+
+// 旧照片 thumbhash 补算 / 重新生成 / 删除
 thumbhashRouter.get(
   '/status',
   route((req, res) => {
@@ -23,22 +34,36 @@ thumbhashRouter.post(
   '/backfill',
   requireToken,
   route((req, res) => {
-    let root: string | null | undefined
-    if (req.body && typeof req.body === 'object' && 'root' in req.body && req.body.root !== undefined) {
-      if (req.body.root !== null && (typeof req.body.root !== 'string' || req.body.root === '')) {
-        return res.status(400).json({ error: 'root 必须是非空字符串或 null' })
-      }
-      root = req.body.root
+    const p = parseBodyRoot(req.body)
+    if ('error' in p) return res.status(400).json({ error: p.error })
+    const rawMode = req.body?.mode
+    if (rawMode !== undefined && rawMode !== 'fill' && rawMode !== 'rebuild') {
+      return res.status(400).json({ error: "mode 必须是 'fill' 或 'rebuild'" })
     }
-    const r = startThumbhashTask(root)
-    if (!r.started && !r.task) return res.json({ started: false, ...getThumbhashStatus(root) })
+    const mode: ThumbhashBackfillMode = rawMode === 'rebuild' ? 'rebuild' : 'fill'
+    const r = startThumbhashTask(p.root, mode)
+    if (!r.started && !r.task) return res.json({ started: false, ...getThumbhashStatus(p.root) })
     if (r.duplicate) {
       return res.status(409).json({
         error: '正在补算占位图',
-        message: root !== undefined ? '这个图库的占位图已经在补算或排队了，可以在设置按钮里查看进度' : '占位图已经在补算或排队了，可以在设置按钮里查看进度',
+        message: p.root !== undefined ? '这个图库的占位图已经在补算或排队了，可以在设置按钮里查看进度' : '占位图已经在补算或排队了，可以在设置按钮里查看进度',
         task: r.task,
       })
     }
-    res.status(202).json({ started: true, task: r.task, ...getThumbhashStatus(root) })
+    res.status(202).json({ started: true, task: r.task, ...getThumbhashStatus(p.root) })
+  }),
+)
+
+thumbhashRouter.delete(
+  '/',
+  requireToken,
+  route((req, res) => {
+    const p = parseBodyRoot(req.body)
+    if ('error' in p) return res.status(400).json({ error: p.error })
+    if (hasActiveTask(['scan', 'thumbhash', 'thumb'], p.root)) {
+      return res.status(409).json({ error: '有相关任务在进行，结束后再清除' })
+    }
+    const result = deleteLibraryThumbhashes(p.root)
+    res.json({ ...result, status: getThumbhashStatus(p.root) })
   }),
 )

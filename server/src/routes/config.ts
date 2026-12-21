@@ -6,6 +6,8 @@ import { getApiUsageWithReset } from '../services/apiUsage'
 import { getApiKeyStatus, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
 import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
 import { getResidence, setResidence } from '../services/residence'
+import { getPreviewCacheLimitBytes, setPreviewCacheLimitBytes, DEFAULT_PREVIEW_CACHE_LIMIT_MB, MIN_PREVIEW_CACHE_LIMIT_MB } from '../services/librarySettings'
+import { evictOnDemandPreviews } from '../services/screenPreview'
 import { route } from '../utils/apiError'
 
 export const configRouter = Router()
@@ -64,6 +66,46 @@ configRouter.get('/residence', route((_req, res) => res.json(getResidence())))
 
 // 手动设置 { cities: string[] }；cities 为 null 或空数组 = 恢复自动推断
 configRouter.put('/residence', route((req, res) => res.json(setResidence(req.body?.cities))))
+
+// 「查看时生成」高像素预览的全局缓存上限（默认 1 GB）
+configRouter.get('/preview-cache-limit', route((_req, res) => {
+  const limitBytes = getPreviewCacheLimitBytes()
+  res.json({
+    limitBytes,
+    limitMb: Math.round(limitBytes / 1024 / 1024),
+    defaultMb: DEFAULT_PREVIEW_CACHE_LIMIT_MB,
+    minMb: MIN_PREVIEW_CACHE_LIMIT_MB,
+  })
+}))
+
+configRouter.put('/preview-cache-limit', route((req, res) => {
+  const rawMb = req.body?.limitMb
+  const rawBytes = req.body?.limitBytes
+  let bytes: number
+  if (rawMb !== undefined) {
+    const mb = Number(rawMb)
+    if (!Number.isFinite(mb) || mb < MIN_PREVIEW_CACHE_LIMIT_MB) {
+      return res.status(400).json({ error: `缓存上限至少为 ${MIN_PREVIEW_CACHE_LIMIT_MB} MB` })
+    }
+    bytes = Math.round(mb * 1024 * 1024)
+  } else if (rawBytes !== undefined) {
+    const b = Number(rawBytes)
+    if (!Number.isFinite(b) || b < MIN_PREVIEW_CACHE_LIMIT_MB * 1024 * 1024) {
+      return res.status(400).json({ error: `缓存上限至少为 ${MIN_PREVIEW_CACHE_LIMIT_MB} MB` })
+    }
+    bytes = Math.round(b)
+  } else {
+    return res.status(400).json({ error: '缺少 limitMb 或 limitBytes' })
+  }
+  const savedBytes = setPreviewCacheLimitBytes(bytes)
+  const evict = evictOnDemandPreviews()
+  res.json({
+    limitBytes: savedBytes,
+    limitMb: Math.round(savedBytes / 1024 / 1024),
+    evicted: evict.evicted,
+    freedBytes: evict.freedBytes,
+  })
+}))
 
 // ---- API 密钥（界面保存的优先于 .env；永不返回或记录密钥原文）----
 const KEY_PROVIDERS: KeyProvider[] = ['google', 'amap', 'mapbox']

@@ -9,7 +9,9 @@ import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places'
 import { getApiUsage } from './apiUsage'
 import { invalidateLibraryStorage } from './libraryStorage'
+import { deleteLibrarySettings, getLastScanAt, getPreviewMode, type PreviewMode } from './librarySettings'
 import { enqueueTask, type TaskInfo } from './tasks'
+import { previewEligibleSql } from './screenPreview'
 import { iso1A2Code } from '@rapideditor/country-coder'
 
 export type LibraryInfo = {
@@ -25,6 +27,9 @@ export type LibraryInfo = {
   editedCount: number
   placeGroups: number
   pendingGroups: number
+  namedGroups: number
+  previewMode: PreviewMode
+  lastScanAt: string | null
   covers: { id: string; thumbnailUrl: string }[]
 }
 
@@ -132,7 +137,8 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
     console.error('[Library] 重算地点名失败:', e)
   }
 
-  // 文件删了，占用空间的统计要重算
+  // 文件删了，占用空间的统计要重算；同时清掉该图库的设置记录
+  deleteLibrarySettings(root)
   invalidateLibraryStorage()
 
   return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
@@ -222,6 +228,8 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
 
   const list: LibraryInfo[] = await Promise.all(stats.map(async (s) => {
     const root: string | null = s.root ?? null
+    const placeGroups = groupMap.get(root)?.placeGroups ?? 0
+    const pendingGroups = groupMap.get(root)?.pendingGroups ?? 0
     return {
       root,
       name: root === null ? null : dirName(root),
@@ -233,8 +241,11 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       gpsCount: s.gpsCount,
       namedCount: s.namedCount,
       editedCount: s.editedCount,
-      placeGroups: groupMap.get(root)?.placeGroups ?? 0,
-      pendingGroups: groupMap.get(root)?.pendingGroups ?? 0,
+      placeGroups,
+      pendingGroups,
+      namedGroups: Math.max(0, placeGroups - pendingGroups),
+      previewMode: getPreviewMode(root),
+      lastScanAt: getLastScanAt(root),
       covers: coverMap.get(root) ?? [],
     }
   }))
@@ -247,6 +258,56 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     const y = b.root.toLowerCase()
     return x < y ? -1 : x > y ? 1 : 0
   })
+}
+
+export type LibraryMaintSummary = {
+  root: string | null
+  photoCount: number
+  thumbDone: number
+  miniDone: number
+  thumbhashDone: number
+  thumbhashBytes: number
+  heicEligible: number
+  heicDone: number
+  previewEligible: number
+  previewDone: number
+  previewBytes: number
+}
+
+/** 一次 SQL 汇总全部图库的维护完成度（供批量管理表使用，不遍历磁盘，毫秒级） */
+export function listLibraryMaintSummary(): LibraryMaintSummary[] {
+  const db = getDB()
+  const rows = db
+    .prepare(
+      `SELECT p.scanRoot AS root,
+         COUNT(*) AS photoCount,
+         COALESCE(SUM(CASE WHEN p.thumbnailKey IS NOT NULL AND p.thumbnailKey != '' THEN 1 ELSE 0 END), 0) AS thumbDone,
+         COALESCE(SUM(CASE WHEN p.miniThumbnailKey IS NOT NULL AND p.miniThumbnailUrl IS NOT NULL THEN 1 ELSE 0 END), 0) AS miniDone,
+         COALESCE(SUM(CASE WHEN p.thumbhash IS NOT NULL AND p.thumbhash != '' THEN 1 ELSE 0 END), 0) AS thumbhashDone,
+         COALESCE(SUM(CASE WHEN p.thumbhash IS NOT NULL AND p.thumbhash != '' THEN LENGTH(p.thumbhash) ELSE 0 END), 0) AS thumbhashBytes,
+         COALESCE(SUM(CASE WHEN p.mimeType = 'image/heic' THEN 1 ELSE 0 END), 0) AS heicEligible,
+         COALESCE(SUM(CASE WHEN ${previewEligibleSql('p')} THEN 1 ELSE 0 END), 0) AS previewEligible,
+         COALESCE(SUM(CASE WHEN ${previewEligibleSql('p')} AND p.previewKey IS NOT NULL AND p.previewUrl IS NOT NULL THEN 1 ELSE 0 END), 0) AS previewDone,
+         COALESCE(SUM(CASE WHEN p.previewKey IS NOT NULL THEN COALESCE(p.previewSize, 0) ELSE 0 END), 0) AS previewBytes
+       FROM photos p
+       GROUP BY p.scanRoot`,
+    )
+    .all() as any[]
+
+  // heicDone 暂时用 storage 快照里的 file 数补充，这里先返回 heicEligible
+  return rows.map((r) => ({
+    root: r.root ?? null,
+    photoCount: Number(r.photoCount ?? 0),
+    thumbDone: Number(r.thumbDone ?? 0),
+    miniDone: Number(r.miniDone ?? 0),
+    thumbhashDone: Number(r.thumbhashDone ?? 0),
+    thumbhashBytes: Number(r.thumbhashBytes ?? 0),
+    heicEligible: Number(r.heicEligible ?? 0),
+    heicDone: 0,
+    previewEligible: Number(r.previewEligible ?? 0),
+    previewDone: Number(r.previewDone ?? 0),
+    previewBytes: Number(r.previewBytes ?? 0),
+  }))
 }
 
 export type GeocodeMode = 'fill' | 'refresh'

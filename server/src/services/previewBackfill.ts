@@ -1,7 +1,9 @@
 import fs from 'node:fs'
 import { getDB } from '../db'
 import { normalizeKey } from '../utils/keys'
-import { ensureScreenPreview, previewEligibleSql, removeStaleTempPreviews, screenPreviewPath } from './screenPreview'
+import { ensureScreenPreview, previewEligibleSql, removeScreenPreview, removeStaleTempPreviews, screenPreviewPath } from './screenPreview'
+import { invalidateLibraryStorage } from './libraryStorage'
+import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 
 /**
  * 给已入库的照片补生成屏幕尺寸预览（新扫描的照片在扫描时就生成了）。
@@ -22,7 +24,8 @@ const LOG_EVERY = 25
 export type PreviewStatus = {
   eligible: number // 需要预览的照片数
   done: number // 其中已有预览的
-  pending: number // 还没做的
+  pending: number // 还没做的，且会被补生成 / 重新生成处理的（「查看时生成」的图库不计入）
+  skipReason: SkipReason | null // 指定了图库且它是「查看时生成」时为 'on-demand'：补齐 / 重新生成都跳过，pending 恒为 0
   bytes: number // 预览文件占用的空间（字节）
   running: boolean
   run: BackfillRun | null // 最近一次（或正在进行的）补生成
@@ -68,25 +71,30 @@ function rootClause(root: string | null | undefined, alias = 'p'): { sql: string
   return { sql: `${col} = ?`, args: [root] }
 }
 
-/** 还没做的照片数（需要预览而没有的，加上预览已不再需要却还留着的）；可按图库 root 过滤 */
-export const countPendingPreviews = (root?: string | null) => listPending(root).length
+export type PreviewBackfillMode = 'fill' | 'rebuild'
 
-/** 需要做的照片：需要预览而没有（记录或文件缺失）的，加上预览已不再需要却还留着的 */
-function listPending(root?: string | null): Pending[] {
+/** 还没做的照片数（需要预览而没有的，加上预览已不再需要却还留着的）；可按图库 root 过滤 */
+export const countPendingPreviews = (root?: string | null, mode: PreviewBackfillMode = 'fill') => listPending(root, mode).length
+
+/** 需要做的照片：fill 只处理缺少或失效的；rebuild 处理全部满足门槛的及残留旧预览；「查看时生成」的图库一律跳过 */
+function listPending(root?: string | null, mode: PreviewBackfillMode = 'fill'): Pending[] {
   const db = getDB()
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
     .prepare(
-      `SELECT p.id, p.previewKey, p.previewUrl,
+      `SELECT p.id, p.scanRoot, p.previewKey, p.previewUrl,
         ${previewEligibleSql('p')} AS eligible
        FROM photos p
        WHERE (${previewEligibleSql('p')} OR p.previewKey IS NOT NULL) AND ${rootSql}
        ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
     )
-    .all(...args) as { id: string; previewKey: string | null; previewUrl: string | null; eligible: number }[]
+    .all(...args) as { id: string; scanRoot: string | null; previewKey: string | null; previewUrl: string | null; eligible: number }[]
+  const allowed = makeCacheAllowed('preview')
   const out: Pending[] = []
   for (const r of rows) {
+    if (!allowed(r.scanRoot ?? null)) continue
     if (!r.eligible) out.push({ id: r.id }) // 留着的旧预览：ensure 会清掉
+    else if (mode === 'rebuild') out.push({ id: r.id })
     else if (!r.previewKey || !r.previewUrl || !fs.existsSync(screenPreviewPath(r.previewKey))) out.push({ id: r.id })
   }
   return out
@@ -99,13 +107,22 @@ const lastRunByScope = new Map<string, BackfillRun>()
 export function getPreviewStatus(root?: string | null): PreviewStatus {
   const normRoot = normalizeRoot(root)
   const { sql: rootSql, args } = rootClause(normRoot, 'p')
-  const row = getDB()
+  const perRoot = getDB()
     .prepare(
-      `SELECT COUNT(*) AS eligible,
+      `SELECT p.scanRoot AS root, COUNT(*) AS eligible,
         COALESCE(SUM(CASE WHEN previewKey IS NOT NULL AND previewUrl IS NOT NULL THEN 1 ELSE 0 END), 0) AS done
-       FROM photos p WHERE ${previewEligibleSql('p')} AND ${rootSql}`,
+       FROM photos p WHERE ${previewEligibleSql('p')} AND ${rootSql}
+       GROUP BY p.scanRoot`,
     )
-    .get(...args) as { eligible: number; done: number }
+    .all(...args) as { root: string | null; eligible: number; done: number }[]
+  const allowed = makeCacheAllowed('preview')
+  const row = { eligible: 0, done: 0, pending: 0 }
+  for (const r of perRoot) {
+    row.eligible += r.eligible
+    row.done += r.done
+    // 「查看时生成」的图库不会被补生成，不算「还差」
+    if (allowed(r.root ?? null)) row.pending += r.eligible - r.done
+  }
   const bytes = (
     getDB()
       .prepare(`SELECT COALESCE(SUM(previewSize), 0) AS n FROM photos p WHERE ${rootSql}`)
@@ -124,7 +141,8 @@ export function getPreviewStatus(root?: string | null): PreviewStatus {
   return {
     eligible: row.eligible,
     done: row.done,
-    pending: row.eligible - row.done,
+    pending: row.pending,
+    skipReason: scopeSkipReason('preview', normRoot),
     bytes,
     running: isCurr,
     run,
@@ -136,6 +154,7 @@ const mb = (n: number) => (n / 1024 / 1024).toFixed(1)
 export type BackfillOptions = {
   // 只给这一个图库补生成（null 表示未归属图库）；不传时处理全库
   root?: string | null
+  mode?: PreviewBackfillMode
   concurrency?: number
   // 最多处理这么多张就停（试跑、测试用）
   maxItems?: number
@@ -145,12 +164,48 @@ export type BackfillOptions = {
 }
 
 /**
+ * 删除指定图库（或不传 root 时全库）已生成的高像素图片预览文件并清空数据库字段
+ */
+export function deleteLibraryPreviews(root?: string | null): { deletedFiles: number; freedBytes: number } {
+  const db = getDB()
+  const normRoot = normalizeRoot(root)
+  const { sql: rootSql, args } = rootClause(normRoot, 'p')
+  const rows = db
+    .prepare(`SELECT id, previewKey, previewSize FROM photos p WHERE p.previewKey IS NOT NULL AND ${rootSql}`)
+    .all(...args) as { id: string; previewKey: string; previewSize: number | null }[]
+
+  let deletedFiles = 0
+  let freedBytes = 0
+  const clear = db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?')
+  db.transaction(() => {
+    for (const r of rows) {
+      let size = Number(r.previewSize ?? 0)
+      if (size <= 0) {
+        try {
+          size = fs.statSync(screenPreviewPath(r.previewKey)).size
+        } catch {
+          size = 0
+        }
+      }
+      if (removeScreenPreview(r.previewKey)) {
+        deletedFiles++
+        freedBytes += size
+      }
+      clear.run(r.id)
+    }
+  })()
+  if (rows.length > 0) invalidateLibraryStorage()
+  return { deletedFiles, freedBytes }
+}
+
+/**
  * 开始补生成，返回的 Promise 在做完或被中断后 resolve。已经在跑时不会重复开始，返回正在跑的那一次
  */
 export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<BackfillRun> {
   if (current) return current.done
   const normRoot = normalizeRoot(opts.root)
-  const queue = listPending(normRoot).slice(0, opts.maxItems ?? Infinity)
+  const mode: PreviewBackfillMode = opts.mode === 'rebuild' ? 'rebuild' : 'fill'
+  const queue = listPending(normRoot, mode).slice(0, opts.maxItems ?? Infinity)
   const run: BackfillRun = {
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -188,7 +243,7 @@ export function runPreviewBackfill(opts: BackfillOptions = {}): Promise<Backfill
     const worker = async () => {
       while (!opts.signal?.aborted && next < queue.length) {
         const item = queue[next++]
-        const r = await ensureScreenPreview(item.id)
+        const r = await ensureScreenPreview(item.id, { force: mode === 'rebuild', batch: true })
         run.processed++
         if (r.status === 'generated') run.generated++
         else if (r.status === 'error') {
