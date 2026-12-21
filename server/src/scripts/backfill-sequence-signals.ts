@@ -1,7 +1,7 @@
 import { existsSync } from 'fs'
 import { exiftool } from 'exiftool-vendored'
 import { getDB, prepareDB } from '../db'
-import { buildSequenceSignals, type SequenceSignals } from '../services/exif'
+import { buildSequenceSignals, readExifTags, type SequenceSignals } from '../services/exif'
 import { recomputeSequenceGroups } from '../services/sequenceGroups'
 
 /**
@@ -20,7 +20,7 @@ type Result =
 async function processRow(row: Row): Promise<Result> {
   try {
     if (!existsSync(row.storageKey)) return { row, status: 'missing' }
-    const tags: any = await exiftool.read(row.storageKey)
+    const tags = await readExifTags(row.storageKey)
     return { row, status: 'updated', signals: buildSequenceSignals(tags) }
   } catch (err: any) {
     return { row, status: 'failed', error: err?.message || String(err) }

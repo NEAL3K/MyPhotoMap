@@ -73,6 +73,7 @@
                 stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>
+          <slot v-if="row.key === 'scan'" name="scan-extra" :row="row" />
         </div>
       </div>
     </div>

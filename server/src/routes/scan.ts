@@ -1,29 +1,14 @@
 import { Router } from 'express'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import os from 'node:os'
 import { startScanTask } from '../services/scanTask'
+import { getCpuThreadInfo } from '../services/librarySettings'
 
 export const scanRouter = Router()
 
 // 获取CPU信息端点
-scanRouter.get('/cpu-info', (req, res) => {
-  const cpus = os.cpus()
-  const logicalCores = cpus.length
-
-  // 检测超线程：通过比较逻辑核心数和物理核心数
-  // 注意：Node.js的os.cpus()返回逻辑核心数
-  // 在Windows上，如果支持超线程，逻辑核心数通常是物理核心数的2倍
-  // 这里我们假设如果逻辑核心数是偶数且大于2，则可能支持超线程
-  const hasHyperThreading = logicalCores > 2 && logicalCores % 2 === 0
-  const physicalCores = hasHyperThreading ? logicalCores / 2 : logicalCores
-
-  res.json({
-    logicalCores,
-    physicalCores,
-    hasHyperThreading,
-    cpuModel: cpus[0]?.model || 'Unknown'
-  })
+scanRouter.get('/cpu-info', (_req, res) => {
+  res.json(getCpuThreadInfo())
 })
 
 // 验证路径端点（不执行扫描）
@@ -137,7 +122,10 @@ scanRouter.post('/', async (req, res) => {
     }
 
     // 登记成后台任务后立即返回；进度和取消见 /api/tasks
-    const { task, duplicate } = startScanTask(normalizedPath, Number.isFinite(Number(threadCount)) ? Number(threadCount) : undefined)
+    const rawThreads = threadCount !== undefined && threadCount !== null && Number.isFinite(Number(threadCount))
+      ? Number(threadCount)
+      : undefined
+    const { task, duplicate } = startScanTask(normalizedPath, rawThreads)
     if (duplicate) {
       return res.status(409).json({
         error: '正在扫描',

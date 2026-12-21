@@ -1,7 +1,7 @@
 import { existsSync } from 'fs'
 import { exiftool } from 'exiftool-vendored'
 import { getDB } from '../db'
-import { parseShootingInfo } from '../services/exif'
+import { parseShootingInfo, readExifTags } from '../services/exif'
 
 /**
  * 为已扫描的照片补全拍摄参数（曝光补偿、曝光 / 测光模式、白平衡与色温、闪光灯、对焦距离、防抖、相机风格）
@@ -19,7 +19,7 @@ type Result =
 async function processRow(row: Row): Promise<Result> {
   try {
     if (!existsSync(row.storageKey)) return { row, status: 'missing' }
-    const tags: any = await exiftool.read(row.storageKey)
+    const tags = await readExifTags(row.storageKey)
     const info = parseShootingInfo(tags)
     if (Object.keys(info).length === 0) return { row, status: 'skipped' }
     const exif = row.exif ? JSON.parse(row.exif) : {}

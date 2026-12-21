@@ -273,7 +273,114 @@ export function parseShootingInfo(tags: any): ShootingInfo {
   return out
 }
 
-function buildExif(tags: any, metadata: Metadata): NeededExif {
+// 标准 EXIF 字段：优先取 ExifIFD / IFD0，避免 MakerNote 同名标签覆盖
+const EXIF_IFD_PREFERRED_TAGS = [
+  'FocalLength',
+  'FocalLengthIn35mmFormat',
+  'ExposureTime',
+  'FNumber',
+  'ISO',
+  'ExposureProgram',
+  'ExposureMode',
+  'ExposureCompensation',
+  'MeteringMode',
+  'Flash',
+  'ExifImageWidth',
+  'ExifImageHeight',
+  'LensMake',
+  'LensModel',
+  'OffsetTime',
+  'OffsetTimeOriginal',
+  'OffsetTimeDigitized',
+  'SubSecTimeOriginal',
+  'SubSecTime',
+] as const
+
+const IFD0_PREFERRED_TAGS = ['Make', 'Model', 'Orientation', 'Software'] as const
+
+// 时间字段：保留 MWG / Composite:SubSec* 以免丢失亚秒和时区偏移，缺失时再回退到 ExifIFD / IFD0
+const DATE_PRIORITY: Array<[string, string[]]> = [
+  ['DateTimeOriginal', ['MWG:DateTimeOriginal', 'Composite:SubSecDateTimeOriginal', 'ExifIFD:DateTimeOriginal']],
+  ['DateTimeDigitized', ['MWG:DateTimeDigitized', 'Composite:SubSecDateTimeDigitized', 'ExifIFD:DateTimeDigitized']],
+  ['CreateDate', ['MWG:CreateDate', 'Composite:SubSecCreateDate', 'ExifIFD:CreateDate']],
+  ['ModifyDate', ['MWG:ModifyDate', 'Composite:SubSecModifyDate', 'IFD0:ModifyDate']],
+]
+
+const GPS_PREFERRED_TAGS = ['GPSLatitude', 'GPSLongitude'] as const
+
+const isUsableWhiteBalance = (v: unknown): boolean => {
+  if (typeof v !== 'string') return false
+  const s = v.trim()
+  return s !== '' && !/^(unknown|n\/a|not defined|undefined|none)\b/i.test(s)
+}
+
+/**
+ * 将 exiftool `-G1` 读取的带组前缀对象归一化为扁平标签对象：
+ * - 先按原始顺序展开 `Group:TagName` -> `TagName`，保持 Composite / MWG / XMP / MakerNote 独有字段可用
+ * - 标准 EXIF 字段强制以 ExifIFD / IFD0 为准，不被 MakerNote 同名标签覆盖
+ * - 时间字段优先 MWG / Composite:SubSec*（保留亚秒和时区），GPS 优先 Composite（保留正负号）
+ * - WhiteBalance：ExifIFD 规范仅有 Auto/Manual，当 ExifIFD 为 Manual 且厂商字段给出具体预设（如 Daylight）时保留厂商值
+ */
+export function normalizeGroupedTags(raw: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {}
+  const makerWhiteBalances: unknown[] = []
+
+  for (const [key, value] of Object.entries(raw)) {
+    const colon = key.indexOf(':')
+    if (colon < 0) {
+      out[key] = value
+      continue
+    }
+    const group = key.slice(0, colon)
+    const name = key.slice(colon + 1)
+    out[name] = value
+    if (name === 'WhiteBalance' && group !== 'ExifIFD' && group !== 'IFD0' && group !== 'IFD1' && isUsableWhiteBalance(value)) {
+      makerWhiteBalances.push(value)
+    }
+  }
+
+  for (const tag of EXIF_IFD_PREFERRED_TAGS) {
+    const key = `ExifIFD:${tag}`
+    if (raw[key] !== undefined) out[tag] = raw[key]
+  }
+  for (const tag of IFD0_PREFERRED_TAGS) {
+    const key = `IFD0:${tag}`
+    if (raw[key] !== undefined) out[tag] = raw[key]
+  }
+  for (const [tag, candidates] of DATE_PRIORITY) {
+    for (const c of candidates) {
+      if (raw[c] !== undefined) {
+        out[tag] = raw[c]
+        break
+      }
+    }
+  }
+  for (const tag of GPS_PREFERRED_TAGS) {
+    const key = `Composite:${tag}`
+    if (raw[key] !== undefined) out[tag] = raw[key]
+  }
+
+  const exifWb = raw['ExifIFD:WhiteBalance']
+  if (exifWb !== undefined) {
+    const isManual = typeof exifWb === 'string' && /^manual$/i.test(exifWb.trim())
+    const specificMakerWb = makerWhiteBalances.find((v) => typeof v === 'string' && !/^(auto|manual)$/i.test(v.trim()))
+    if (isManual && specificMakerWb !== undefined) out.WhiteBalance = specificMakerWb
+    else out.WhiteBalance = exifWb
+  } else if (out.WhiteBalance !== undefined && !isUsableWhiteBalance(out.WhiteBalance)) {
+    delete out.WhiteBalance
+  }
+
+  return out
+}
+
+/** 统一 EXIF 读取入口：保留 `-fast` 并加 `-G1` 区分组名，防止 MakerNote 同名标签覆盖标准 EXIF */
+export async function readExifTags(filePath: string): Promise<Record<string, any>> {
+  const raw = (await exiftool.read(filePath, { readArgs: ['-fast', '-G1'] })) as Record<string, any>
+  return normalizeGroupedTags(raw)
+}
+
+/** 提取拍摄与基础参数，供扫描与回填脚本复用 */
+export function buildExif(tags: any, metadata: Metadata): NeededExif {
   return {
     DateTimeOriginal: formatDate(tags.DateTimeOriginal),
     DateTimeDigitized: formatDate(tags.DateTimeDigitized),
@@ -462,7 +569,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
     const metadata = await sharp(input).metadata()
 
     try {
-      const tags = await exiftool.read(input)
+      const tags = await readExifTags(input)
       return { exif: buildExif(tags, metadata), metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags) }
     } catch {
       // fallback with minimal info
@@ -484,7 +591,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
     await mkdir(tempDir, { recursive: true })
     tmp = path.resolve(tempDir, `${crypto.randomUUID()}.img`)
     await writeFile(tmp, input)
-    const tags = await exiftool.read(tmp)
+    const tags = await readExifTags(tmp)
     return { exif: buildExif(tags, metadata), metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags) }
   } catch {
     // fallback with minimal info

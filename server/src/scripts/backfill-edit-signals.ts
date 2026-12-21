@@ -1,7 +1,7 @@
 import { existsSync } from 'fs'
 import { exiftool } from 'exiftool-vendored'
 import { getDB, prepareDB } from '../db'
-import { buildEditSignals, type EditSignals } from '../services/exif'
+import { buildEditSignals, readExifTags, type EditSignals } from '../services/exif'
 
 /**
  * 为已扫描的照片补全“编辑痕迹”原始线索列（software / creatorTool / xmpHistory 等）
@@ -19,7 +19,7 @@ type Result =
 async function processRow(row: Row): Promise<Result> {
   try {
     if (!existsSync(row.storageKey)) return { row, status: 'missing' }
-    const tags: any = await exiftool.read(row.storageKey)
+    const tags = await readExifTags(row.storageKey)
     return { row, status: 'updated', signals: buildEditSignals(tags) }
   } catch (err: any) {
     return { row, status: 'failed', error: err?.message || String(err) }

@@ -197,8 +197,8 @@ importers:
         specifier: ^17.2.4
         version: 17.2.4
       exiftool-vendored:
-        specifier: ^35.9.0
-        version: 35.9.0
+        specifier: ^39.6.0
+        version: 39.6.0
       express:
         specifier: ^4.19.2
         version: 4.21.2(supports-color@8.1.1)
@@ -907,8 +907,8 @@ packages:
     resolution: {integrity: sha512-dfUnCxiN9H4ap84DvD2ubjw+3vUNpstxa0TneY/Paat8a3R4uQZDLSvWjmznAY/DoahqTHl9V46HF/Zs3F29pg==}
     engines: {node: '>= 10.0.0'}
 
-  '@photostructure/tz-lookup@11.4.0':
-    resolution: {integrity: sha512-yrFaDbQQZVJIzpCTnoghWO8Rttu22Hg7/JkfP3CM8UKniXYzD80cuv4UAsFkzP5Z6XWceWNsQTqUJHKyGNXzLg==}
+  '@photostructure/tz-lookup@11.8.0':
+    resolution: {integrity: sha512-RvTkAjjWAfgvoaHVXugwi9XOw4rwyrL8wuqox4PwRLW9FZwpmPhNUY31MgY7k5avK6sbD9S7i1/rUtM4A310/g==}
 
   '@rapideditor/country-coder@5.6.1':
     resolution: {integrity: sha512-/3xCpRIyhGv0lKxk26qNJgBWU6UnvE6SmOvE2GWE1CKu6pxcUVukECg6XVJLfmesYWyKHmaj1ZXtNOpz3lJkWg==}
@@ -1159,8 +1159,8 @@ packages:
   '@types/http-errors@2.0.5':
     resolution: {integrity: sha512-r8Tayk8HJnX0FztbZN7oVqGccWgw98T/0neJphO91KkmOzug1KkofZURD4UaD5uH8AqcFLfdPErnBod0u71/qg==}
 
-  '@types/luxon@3.7.1':
-    resolution: {integrity: sha512-H3iskjFIAn5SlJU7OuxUmTEpebK6TKB8rxZShDslBMZJ5u9S//KM1sbdAisiSrqwLQncVjnpi2OK2J51h+4lsg==}
+  '@types/luxon@3.7.6':
+    resolution: {integrity: sha512-6KSjliQAXK8ZLgFQO4B7iE4Rpf/B3rItzCFuXezBY/XIAGxOdLd7vRNK9/StRPwiS/yJsVbB7HKpW46B8tcEuQ==}
 
   '@types/mapbox__point-geometry@0.1.4':
     resolution: {integrity: sha512-mUWlSxAmYLfwnRBmgYV86tgYmMIICX4kza8YnE/eIlywGe2XoOxlpVnXWwir92xRLjwyarqwpu2EJKD2pk0IUA==}
@@ -1302,9 +1302,9 @@ packages:
     resolution: {integrity: sha512-ipDqC8FrAl/76p2SSWKSI+H9tFwm7vYqXQrItCuiVPt26Km0jS+NzSsBWAaBusvSbQcfJG+JitdMm+wZAgTYqg==}
     hasBin: true
 
-  batch-cluster@17.3.0:
-    resolution: {integrity: sha512-oVK+iQ19qW5upm3K7/1Ubjm1w1KI1r3btKnhZaMYA11B77+kOa1H9eccDkZydnExf0qQNz4K3QySlFp7YpH8Aw==}
-    engines: {node: '>=20'}
+  batch-cluster@19.6.0:
+    resolution: {integrity: sha512-tibOaQDbkVOLYXDTfEodesAdalJfeE84+R79RcjMm0YcP+NWIKolfIOO6xvu65CVtQWnl3BOGuUDT1HVynExVQ==}
+    engines: {node: '>=22'}
 
   better-sqlite3@12.6.2:
     resolution: {integrity: sha512-8VYKM3MjCa9WcaSAI3hzwhmyHVlH8tiGFwf0RlTsZPWJ1I5MkzjiudCo4KC4DxOaL/53A5B1sI/IbldNFDbsKA==}
@@ -1492,18 +1492,18 @@ packages:
     resolution: {integrity: sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==}
     engines: {node: '>= 0.6'}
 
-  exiftool-vendored.exe@13.50.0:
-    resolution: {integrity: sha512-LlD7iTAUD9TXfmbIF1IXU819Mu78kk2MK2UzCszf5B0gM5SMy14z9RdG+LBQv/mN+j6QBKh3giWPkalscbCBVA==}
+  exiftool-vendored.exe@13.69.0:
+    resolution: {integrity: sha512-grPgFOqR9pcwnuTNiokY2GNbK3hpxzkSRv4VB0EGngqpgn/6L+KweGHSz70fTsPYsbBsxyhz9GklMg1UKe/Z5g==}
     os: [win32]
 
-  exiftool-vendored.pl@13.50.0:
-    resolution: {integrity: sha512-s580ZCxUPojoHprhHbaupp/XgmAuW6qQU2NUyD3XZiZ9ME/bGQggxION5EFD1NYuVUCUIK/03wJFxqirWvh91Q==}
+  exiftool-vendored.pl@13.69.0:
+    resolution: {integrity: sha512-tCbhL4cDt2PcYOmuXb0QX+njNNALqKECpMe4o+HhtV6KY7aCSvOyeb3rGpglXi9BSJeuMb7dTkKeER4twShAnw==}
     os: ['!win32']
     hasBin: true
 
-  exiftool-vendored@35.9.0:
-    resolution: {integrity: sha512-L/yzkMTP17A6GulCQ6Sav4Siqa+HqDx7ais47Dz0gpeAa1wvoeFaENKqkceC5/xqS4ZsNy/sD8oEQU/Jud4EHQ==}
-    engines: {node: '>=20.0.0'}
+  exiftool-vendored@39.6.0:
+    resolution: {integrity: sha512-qM3cGibHvxz41ogjeGrvFOUCAm8yKjjWigMHX8AFJampPGEWO+I1kOQxLuumBU4yr2en/j3gc+DlHVVSrK/fog==}
+    engines: {node: '>=22'}
 
   expand-template@2.0.3:
     resolution: {integrity: sha512-XYfuKMvj4O35f/pOXLObndIRvyQ+/+6AhODh+OKWj9S9498pHHn/IMszH+gt0fBCRWMNfk1ZSp5x3AifmnI2vg==}
@@ -2704,7 +2704,7 @@ snapshots:
       '@parcel/watcher-win32-x64': 2.5.1
     optional: true
 
-  '@photostructure/tz-lookup@11.4.0': {}
+  '@photostructure/tz-lookup@11.8.0': {}
 
   '@rapideditor/country-coder@5.6.1':
     dependencies:
@@ -2889,7 +2889,7 @@ snapshots:
 
   '@types/http-errors@2.0.5': {}
 
-  '@types/luxon@3.7.1': {}
+  '@types/luxon@3.7.6': {}
 
   '@types/mapbox__point-geometry@0.1.4': {}
 
@@ -3060,7 +3060,7 @@ snapshots:
 
   baseline-browser-mapping@2.9.19: {}
 
-  batch-cluster@17.3.0: {}
+  batch-cluster@19.6.0: {}
 
   better-sqlite3@12.6.2:
     dependencies:
@@ -3278,22 +3278,22 @@ snapshots:
 
   etag@1.8.1: {}
 
-  exiftool-vendored.exe@13.50.0:
+  exiftool-vendored.exe@13.69.0:
     optional: true
 
-  exiftool-vendored.pl@13.50.0:
+  exiftool-vendored.pl@13.69.0:
     optional: true
 
-  exiftool-vendored@35.9.0:
+  exiftool-vendored@39.6.0:
     dependencies:
-      '@photostructure/tz-lookup': 11.4.0
-      '@types/luxon': 3.7.1
-      batch-cluster: 17.3.0
+      '@photostructure/tz-lookup': 11.8.0
+      '@types/luxon': 3.7.6
+      batch-cluster: 19.6.0
       he: 1.2.0
       luxon: 3.7.2
     optionalDependencies:
-      exiftool-vendored.exe: 13.50.0
-      exiftool-vendored.pl: 13.50.0
+      exiftool-vendored.exe: 13.69.0
+      exiftool-vendored.pl: 13.69.0
 
   expand-template@2.0.3: {}
 

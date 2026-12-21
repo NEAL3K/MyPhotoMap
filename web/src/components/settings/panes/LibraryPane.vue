@@ -30,6 +30,18 @@
     </div>
     <p v-if="cacheLimitStatus" class="desc" :class="{ 'is-error': cacheLimitError }">{{ cacheLimitStatus }}</p>
   </div>
+  <div class="row row-block">
+    <ScanThreadSlider
+      v-model="scanThreads"
+      :physical-cores="physicalCores"
+      :logical-cores="logicalCores"
+      :default-threads="defaultThreads"
+      :max-threads="maxThreads"
+      :disabled="scanThreadsSaving"
+      :error-text="scanThreadsError"
+      @change="onScanThreadsChange"
+    />
+  </div>
   <ResidenceSetting />
 
   <!-- 重置模态框（内部已 Teleport 到 body）；扫描入口在图库对话框里 -->
@@ -41,6 +53,8 @@ import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
 import ResetModal from '../../ResetModal.vue'
 import ResidenceSetting from './ResidenceSetting.vue'
+import ScanThreadSlider from '../../library/ScanThreadSlider.vue'
+import { useScanThreads } from '../../../composables/scanThreads'
 
 const showResetModal = ref(false)
 
@@ -187,9 +201,26 @@ async function saveFolders() {
   }
 }
 
+const {
+  threadCount: scanThreads,
+  defaultThreads,
+  physicalCores,
+  logicalCores,
+  maxThreads,
+  saving: scanThreadsSaving,
+  error: scanThreadsError,
+  loadScanThreads,
+  saveScanThreads,
+} = useScanThreads()
+
+async function onScanThreadsChange(val: number) {
+  await saveScanThreads(val).catch(() => { /* 错误已写入 scanThreadsError */ })
+}
+
 onMounted(() => {
   void loadFolders()
   void loadCacheLimit()
+  void loadScanThreads()
 })
 </script>
 
