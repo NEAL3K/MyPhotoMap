@@ -25,6 +25,21 @@ import { escapeKey, normalizeKey } from '../utils/keys'
 export { escapeKey, normalizeKey }
 const IMG_HEIC = 'image/heic'
 
+/**
+ * 新照片的 id：sha1(路径)。
+ * 照片 id 在入库后不再随路径变化（重新指定图库位置只改路径、不改 id），
+ * 所以旧路径的 sha1 可能还被已搬走的照片占着（之后又有别的照片放进旧路径）；撞上时加序号换一个，id 不能重复。
+ */
+export function newPhotoId(storageKey: string): string {
+  const db = getDB()
+  const taken = db.prepare('SELECT 1 FROM photos WHERE id = ?')
+  let id = crypto.createHash('sha1').update(storageKey).digest('hex')
+  for (let n = 1; taken.get(id); n++) {
+    id = crypto.createHash('sha1').update(`${storageKey}\n${n}`).digest('hex')
+  }
+  return id
+}
+
 export const safeJoin = (base: string, key: string) => {
   const resolved = path.resolve(base, key)
   const normalizedBase = path.resolve(base)
@@ -130,7 +145,6 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
 
     // 存储键使用完整路径，确保跨磁盘唯一性
     const storageKey = absPath
-    const id = crypto.createHash('sha1').update(storageKey).digest('hex')
 
     // 预计缩略图文件名与路径（由绝对路径转义）
     const expectedThumbName = escapeKey(absPath) + '.webp'
@@ -140,7 +154,10 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
 
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
     const db = getDB()
-    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey, previewUrl, previewSize, previewLastViewedAt FROM photos WHERE id = ?').get(id) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null, previewKey?: string | null, previewUrl?: string | null, previewSize?: number | null, previewLastViewedAt?: string | null } | undefined
+    // 按 storageKey 找已有记录并沿用它的 id：图库「重新指定位置」后照片 id 保持不变，不再等于 sha1(新路径)，
+    // 所以不能再靠 sha1(路径) 反查；只有新照片才用 sha1(路径) 生成 id
+    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey, previewUrl, previewSize, previewLastViewedAt FROM photos WHERE storageKey = ?').get(storageKey) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null, previewKey?: string | null, previewUrl?: string | null, previewSize?: number | null, previewLastViewedAt?: string | null } | undefined
+    const id = existing?.id ?? newPhotoId(storageKey)
     const sameMeta = existing && existing.fileSize === stat.size && existing.lastModified === stat.mtime.toISOString()
     const existingThumbName = existing?.thumbnailKey || expectedThumbName
     const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))

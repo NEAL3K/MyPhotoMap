@@ -177,6 +177,15 @@
                 @update:folder="addFolder = $event"
               />
 
+              <!-- 重新指定图库位置：内嵌两步页，和添加图库同一套样式 -->
+              <LibraryRelocateView
+                v-else-if="relocating && relocateLib"
+                ref="relocateViewRef"
+                :library="relocateLib"
+                @cancel="cancelRelocate"
+                @done="onRelocated"
+              />
+
               <!-- 全部图库视图：按视图切换 批量表 / 全局派生关系图 -->
               <template v-else-if="batchOpen && libs.length">
                 <LibraryGraphView v-if="maintView === 'graph'"
@@ -251,10 +260,22 @@
                       <p v-else class="lib-path">来源文件夹未记录<HelpTip
                           :text="['这些是较早扫描的照片，当时还没有记录来源文件夹', '重新扫描它们所在的文件夹后，会自动归入对应图库']" /></p>
                       <p class="lib-span">{{ spanText(cur) }}</p>
+                      <!-- 离线：路径下面给出提示和「重新指定位置」；「未归属」没有入口 -->
+                      <div v-if="cur.root !== null && !cur.online" class="lib-offline" role="status">
+                        <p class="lib-offline-text">找不到这个文件夹。如果是移动硬盘没插，插上就好；如果文件夹搬了家，可以重新指定位置，照片、相册和封面都会保留。</p>
+                        <span class="tip-host" v-tooltip="relocateTitle">
+                          <button type="button" class="act-btn" :disabled="relocateDisabled"
+                            @click="openRelocate(cur)">重新指定位置</button>
+                        </span>
+                      </div>
                       <div class="lib-btns">
                         <span class="tip-host" v-tooltip="openTitle(cur)">
                           <button type="button" class="act-btn lib-update" :disabled="openDisabled(cur)"
                             @click="openFolder(cur)">打开文件夹</button>
+                        </span>
+                        <span v-if="cur.root !== null && cur.online" class="tip-host lib-relocate-host" v-tooltip="relocateTitle">
+                          <button type="button" class="lib-link" :disabled="relocateDisabled" aria-label="更改图库位置"
+                            @click="openRelocate(cur)">更改位置…</button>
                         </span>
                       </div>
                       <p v-if="openError" class="lib-err">{{ openError }}</p>
@@ -519,6 +540,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import LibraryAddView, { type AddStep } from './LibraryAddView.vue'
+import LibraryRelocateView, { type RelocateCheck } from './LibraryRelocateView.vue'
 import ScanThreadSlider from './ScanThreadSlider.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
@@ -581,6 +603,11 @@ const addStep = ref<AddStep>('pick')
 const addFolder = ref('')
 const prevSelKey = ref<string | null>(null)
 const addViewRef = ref<InstanceType<typeof LibraryAddView>>()
+
+// 重新指定位置：内嵌两步页（打开期间侧栏仍选着这个图库）
+const relocating = ref(false)
+const relocateLib = ref<LibraryInfo | null>(null)
+const relocateViewRef = ref<InstanceType<typeof LibraryRelocateView>>()
 
 // 扫描线程设置（与设置页、添加图库确认页、关系图视图共用同一份）
 const {
@@ -1293,6 +1320,9 @@ const maintRowsByKey = computed<Partial<Record<string, MaintRowSpec>>>(() => {
 
 // 工具函数
 const removeDisabled = computed(() => blockingTask.value || removing.value || selecting.value || editingLibs.value)
+// 有任何后台任务（扫描、地名、缩略图、预览等）排队或运行时不能重新指定位置：任务正在按旧路径读写
+const relocateDisabled = computed(() => activeTasks.value.length > 0 || selecting.value || editingLibs.value)
+const relocateTitle = computed(() => (activeTasks.value.length > 0 ? '有扫描等任务在进行，结束后才能重新指定位置' : ''))
 const removeTitle = computed(() => (blockingTask.value ? '有扫描或地名任务在进行，结束后才能移除' : ''))
 const geoTitle = computed(() => (geoMode.value === 'fill' ? '补全缺失的地名' : '全部重新查询地名'))
 const geoBody = computed(() =>
@@ -1326,6 +1356,7 @@ const allPicked = computed(() => updatableKeys.value.length > 0 && picked.value.
 const somePicked = computed(() => picked.value.size > 0 && !allPicked.value)
 
 function enterSelect() {
+  cancelRelocate()
   exitEditLibs()
   picked.value = new Set(updatableKeys.value)
   selecting.value = true
@@ -1341,6 +1372,7 @@ function toggleAll() {
 }
 
 function enterEditLibs() {
+  cancelRelocate()
   exitSelect()
   removePicked.value = new Set()
   editingLibs.value = true
@@ -1366,6 +1398,7 @@ function onItemClick(l: LibraryInfo) {
   }
   if (!selecting.value) {
     adding.value = false
+    cancelRelocate()
     batchOpen.value = false
     rescanOpen.value = false
     selKey.value = keyOf(l)
@@ -1381,6 +1414,7 @@ function onItemClick(l: LibraryInfo) {
 
 function toggleBatchView() {
   adding.value = false
+  cancelRelocate()
   rescanOpen.value = false
   batchOpen.value = !batchOpen.value
   if (batchOpen.value) void loadMaintSummary()
@@ -2270,6 +2304,7 @@ function itemStatus(l: LibraryInfo) {
 }
 
 function openAdd() {
+  cancelRelocate()
   exitSelect()
   exitEditLibs()
   rescanOpen.value = false
@@ -2288,6 +2323,36 @@ function cancelAdd() {
   } else if (!selKey.value || !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
     selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
   }
+}
+
+function openRelocate(l: LibraryInfo) {
+  if (l.root === null || relocateDisabled.value) return
+  exitSelect()
+  exitEditLibs()
+  rescanOpen.value = false
+  batchOpen.value = false
+  adding.value = false
+  relocateLib.value = l
+  relocating.value = true
+}
+
+function cancelRelocate() {
+  relocating.value = false
+  relocateLib.value = null
+}
+
+async function onRelocated(r: RelocateCheck) {
+  relocating.value = false
+  relocateLib.value = null
+  // 路径变了，页面里其他地方缓存的照片地址也要刷新：关闭图库窗口时整页重新加载
+  dirty.value = true
+  geoDone.value = null
+  geoError.value = ''
+  selKey.value = r.newRoot
+  await load()
+  void storage.load()
+  void loadMaintSummary()
+  showRemoved('已改到新位置，相册、封面都保留了')
 }
 
 function onAddScanStarted(t: TaskInfo, _folderPath: string) {
@@ -2379,6 +2444,7 @@ async function startBatchScan() {
 
 function close() {
   adding.value = false
+  cancelRelocate()
   rescanOpen.value = false
   exitSelect()
   exitEditLibs()
@@ -2394,6 +2460,9 @@ function onKeydown(e: KeyboardEvent) {
   if (adding.value) {
     if (addViewRef.value?.handleEscape()) return
     cancelAdd()
+  } else if (relocating.value) {
+    if (relocateViewRef.value?.handleEscape()) return
+    cancelRelocate()
   } else if (rescanOpen.value) closeRescan()
   else if (editingLibs.value) exitEditLibs()
   else if (selecting.value) exitSelect()
@@ -2475,12 +2544,14 @@ watch(
       storage.stop()
       unlockScrollNow()
       adding.value = false
+      cancelRelocate()
       rescanOpen.value = false
       return
     }
     lockScroll()
     storage.start()
     adding.value = false
+    cancelRelocate()
     rescanOpen.value = false
     batchOpen.value = false
     exitSelect()
@@ -2662,6 +2733,7 @@ onBeforeUnmount(() => {
   outline-offset: 1px;
 }
 
+html[data-motion='low'] .lib-link,
 html[data-motion='low'] .lib-seg-thumb,
 html[data-motion='low'] .lib-seg-btn {
   transition: none;
@@ -3103,6 +3175,58 @@ html[data-motion='low'] .lib-seg-btn {
 
 .lib-update {
   margin-top: 4px;
+}
+
+/* 离线提示：路径下面一块，说明原因并给出「重新指定位置」 */
+.lib-offline {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  border-radius: var(--sd-r-ctl);
+  background: var(--ui-bg-accented);
+}
+
+.lib-offline-text {
+  margin: 0;
+  font-size: var(--sd-fs-body);
+  line-height: 1.5;
+  color: var(--ui-text-muted);
+}
+
+/* 「更改位置…」：不显眼的链接样式，只在悬停和键盘聚焦时才强调 */
+.lib-relocate-host {
+  align-self: center;
+  margin-left: 4px;
+}
+
+.lib-link {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-cap);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.lib-link:hover:not(:disabled) {
+  color: var(--ui-text-highlighted);
+  text-decoration: underline;
+}
+
+.lib-link:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+.lib-link:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .lib-stats {

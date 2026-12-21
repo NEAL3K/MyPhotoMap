@@ -282,7 +282,7 @@ export function prepareDB() {
   );
 
   -- 相册里的手动选择：mode 1 = 手动加入，-1 = 手动移出（筛选条件拉不回来）。
-  -- 不设照片外键：照片被移出图库后记录仍在，重新扫描回来（照片 id 由路径决定，保持不变）后继续生效
+  -- 不设照片外键：照片被移出图库后记录仍在，重新扫描回来后继续生效（照片 id 首次扫描时按路径生成，之后不随路径变化；换了路径重新扫描会得到新 id，搬家应用「重新指定位置」保留）
   CREATE TABLE IF NOT EXISTS album_photos (
     albumId INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
     photoId TEXT NOT NULL,
@@ -338,6 +338,8 @@ export function prepareDB() {
 
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
+  -- 扫描按 storageKey 找已有记录（照片 id 不一定等于 sha1(路径)），没有索引会逐张全表扫
+  CREATE INDEX IF NOT EXISTS idx_photos_storageKey ON photos(storageKey);
   `)
 
   // 迁移：补齐后加的列，旧库无需重置即可自动升级（新库同样走这里）
