@@ -110,7 +110,10 @@
                     <img v-if="l.covers[0]" :src="l.covers[0].thumbnailUrl" alt="" loading="lazy" />
                   </span>
                   <span class="lib-item-text">
-                    <span class="lib-item-name">{{ nameOf(l) }}</span>
+                    <span class="lib-item-name">
+                      <span class="lib-item-name-text">{{ nameOf(l) }}</span>
+                      <span v-if="hasUnreadResult(l)" class="lib-item-dot" aria-label="有新的任务结果"></span>
+                    </span>
                     <span class="lib-item-sub">
                       <template v-if="itemStatus(l)">{{ itemStatus(l) }}</template>
                       <template v-else>
@@ -187,8 +190,20 @@
               />
 
               <!-- 全部图库视图：按视图切换 批量表 / 全局派生关系图 -->
-              <template v-else-if="batchOpen && libs.length">
+              <div v-else-if="batchOpen && libs.length" class="lib-batch-wrap">
+                <div v-if="batchBanners.length" class="lib-batch-banners" :class="{ 'is-graph': maintView === 'graph' }">
+                  <TransitionGroup name="lib-banner-fade">
+                    <p v-for="b in batchBanners" :key="b.id" class="lib-banner" :class="{ warn: b.warn }" role="status">
+                      <span>{{ b.displayText }}</span>
+                      <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissTaskResult(b.key)">
+                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                          stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                      </button>
+                    </p>
+                  </TransitionGroup>
+                </div>
                 <LibraryGraphView v-if="maintView === 'graph'"
+                  class="lib-batch-body"
                   mode="all"
                   :libs="libs"
                   :single-lib="null"
@@ -213,6 +228,7 @@
                   @clean-other-cache="askCleanOtherCache"
                   @limit-saved="onPreviewLimitSaved" />
                 <LibraryBatchTable v-else
+                  class="lib-batch-body"
                   :libs="libs"
                   :summaries="maintSummaries"
                   :cache-bytes-by-key="cacheBytesByKey"
@@ -229,7 +245,7 @@
                   @batch-rebuild="askBatchRebuild"
                   @batch-delete-previews="askBatchDeletePreviews"
                   @clean-other-cache="askCleanOtherCache" />
-              </template>
+              </div>
 
               <!-- 单图库详情视图 -->
               <div v-else ref="detailScrollRef" class="lib-scroll">
@@ -254,6 +270,15 @@
                       <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                     </button></p>
+                  <Transition name="lib-banner-fade">
+                    <p v-if="curTaskBanner" :key="curTaskBanner.id" class="lib-banner" :class="{ warn: curTaskBanner.warn }" role="status">
+                      <span>{{ curTaskBanner.text }}</span>
+                      <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissTaskResult(curTaskBanner.key)">
+                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                          stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                      </button>
+                    </p>
+                  </Transition>
 
                   <div class="lib-head">
                     <div class="lib-collage" aria-hidden="true">
@@ -568,7 +593,8 @@ import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
 import { useLibraryStorage, emptyParts, type StorageParts } from '../../composables/libraryStorage'
 import { useScanThreads } from '../../composables/scanThreads'
-import { adoptTask, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
+import { adoptTask, onTaskFinished, setTaskResultHandler, useTasks, type TaskInfo } from '../../composables/tasks'
+import { createTaskResultStore, type LibraryViewState, type TaskResultEntry } from './taskResultState'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { smoothScrollTo } from './graphLayout'
 import { libraryName } from '../../utils/libraryName'
@@ -649,6 +675,48 @@ function normRoot(r: string | null): string {
   return /^[a-zA-Z]:(\/|$)/.test(s) ? s.toLowerCase() : s
 }
 const sameRoot = (a: string | null, b: string | null) => normRoot(a) === normRoot(b)
+
+// 图库窗口内的后台任务结果（单图库原文、全部图库带图库名、未看过的在侧栏亮圆点）
+const taskResultItems = ref<TaskResultEntry[]>([])
+const taskResults = createTaskResultStore({
+  normRoot,
+  onChange: (items) => {
+    taskResultItems.value = items
+  },
+})
+const currentViewState = (): LibraryViewState => ({
+  open: props.show,
+  batchOpen: batchOpen.value && libs.value.length > 0,
+  adding: adding.value,
+  relocating: relocating.value,
+  selKey: selKey.value,
+})
+function targetDisplayName(target: string): string {
+  const hit = libs.value.find((l) => l.root !== null && sameRoot(l.root, target))
+  return hit ? nameOf(hit) : libraryName(target)
+}
+const curTaskBanner = computed(() => {
+  const l = cur.value
+  if (!l || l.root === null) return null
+  const k = normRoot(l.root)
+  return taskResultItems.value.find((it) => it.key === k) ?? null
+})
+const batchBanners = computed(() =>
+  [...taskResultItems.value]
+    .sort((a, b) => b.id - a.id)
+    .map((it) => ({
+      ...it,
+      displayText: `${targetDisplayName(it.target)} ${it.text}`,
+    })),
+)
+function hasUnreadResult(l: LibraryInfo): boolean {
+  if (l.root === null) return false
+  const k = normRoot(l.root)
+  return taskResultItems.value.some((it) => it.key === k && it.unread)
+}
+function dismissTaskResult(key: string) {
+  taskResults.dismissByKey(key)
+}
 
 const addSubText = computed(() => {
   if (addStep.value === 'confirm' && addFolder.value) {
@@ -2581,6 +2649,28 @@ watch(selKey, () => {
   closeRescan()
 })
 
+// 窗口内的视图变化：可见的未读结果消点，正常结果开始 6 秒倒计时
+watch(
+  [() => props.show, selKey, batchOpen, adding, relocating, () => libs.value.length],
+  () => {
+    if (!props.show) {
+      taskResults.clearAll()
+      return
+    }
+    taskResults.markVisibleSeen(currentViewState())
+  },
+)
+
+// 某个图库开始了新任务（新出现的 task id）：清掉该图库留着的提示（含常驻警告）
+const seenActiveIds = new Set<string>(activeTasks.value.map((t) => t.id))
+watch(activeTasks, (list) => {
+  for (const t of list) {
+    if (seenActiveIds.has(t.id)) continue
+    seenActiveIds.add(t.id)
+    if (props.show && t.target) taskResults.clearForTarget(t.target)
+  }
+})
+
 watch(
   () => props.show,
   (v) => {
@@ -2617,9 +2707,15 @@ watch(
 
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
+  setTaskResultHandler((t, ft) => {
+    if (!t.target) return false
+    return taskResults.record({ taskId: t.id, target: t.target, text: ft.text, warn: ft.warn }, currentViewState())
+  })
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
+  setTaskResultHandler(null)
+  taskResults.clearAll()
   unlockScrollNow()
   offFinished()
   if (reloadTimer) clearTimeout(reloadTimer)
@@ -3027,11 +3123,27 @@ html[data-motion='low'] .lib-seg-btn {
 }
 
 .lib-item-name {
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
+}
+
+.lib-item-name-text {
+  overflow: hidden;
+  min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.lib-item-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sd-warn);
 }
 
 .lib-item-sub {
@@ -3357,9 +3469,35 @@ html[data-motion='low'] .lib-seg-btn {
   color: var(--sd-warn);
 }
 
+.lib-batch-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.lib-batch-banners {
+  flex-shrink: 0;
+  padding: 16px 28px 0;
+}
+
+.lib-batch-banners.is-graph {
+  padding: 16px 36px 0;
+}
+
+.lib-batch-banners .lib-banner:last-child {
+  margin-bottom: 0;
+}
+
+.lib-batch-wrap > .lib-batch-body {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
 .lib-banner {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   margin: 0 0 14px;
@@ -3367,7 +3505,18 @@ html[data-motion='low'] .lib-seg-btn {
   border-radius: var(--sd-r-ctl);
   background: var(--ui-bg-accented);
   font-size: var(--sd-fs-body);
+  line-height: 1.5;
   color: var(--ui-text-highlighted);
+}
+
+.lib-banner.warn {
+  background: color-mix(in srgb, var(--sd-warn) 18%, var(--ui-bg));
+  color: #5a3b16;
+}
+
+html.dark .lib-banner.warn {
+  background: color-mix(in srgb, var(--sd-warn) 18%, var(--ui-bg));
+  color: #f5d89e;
 }
 
 .lib-banner-x {
@@ -3388,6 +3537,44 @@ html[data-motion='low'] .lib-seg-btn {
 .lib-banner-x:hover {
   background: rgba(127, 127, 127, 0.18);
   color: var(--ui-text-highlighted);
+}
+
+.lib-banner-x:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+.lib-banner.warn .lib-banner-x {
+  color: currentColor;
+  opacity: 0.72;
+}
+
+.lib-banner.warn .lib-banner-x:hover {
+  background: rgba(127, 127, 127, 0.16);
+  color: currentColor;
+  opacity: 1;
+}
+
+.lib-banner-fade-enter-active,
+.lib-banner-fade-leave-active {
+  transition: opacity 0.25s ease;
+}
+
+.lib-banner-fade-enter-from,
+.lib-banner-fade-leave-to {
+  opacity: 0;
+}
+
+html[data-motion='low'] .lib-banner-fade-enter-active,
+html[data-motion='low'] .lib-banner-fade-leave-active {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-banner-fade-enter-active,
+  .lib-banner-fade-leave-active {
+    transition: none;
+  }
 }
 
 /* 确认框内容 */
