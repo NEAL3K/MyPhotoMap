@@ -4,7 +4,7 @@
  */
 import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
-import { toDisplayPath } from '../utils/libraryName'
+import { libraryName, toDisplayPath } from '../utils/libraryName'
 
 export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -127,7 +127,16 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (n('cleaned') > 0) parts.push(`清理 ${n('cleaned')} 张`)
     let text = `扫描完成：${parts.length ? parts.join('，') : '没有新照片'}`
     if (n('errors') > 0) text += `，${n('errors')} 张读取出错`
-    return { text, warn: n('errors') > 0 }
+    const unreadableDirs: string[] = Array.isArray(r.unreadableDirs) ? r.unreadableDirs : []
+    const cleanupSkipped = !!r.cleanupSkipped
+    if (cleanupSkipped) {
+      text += '。图库文件夹在扫描中途断开，这次没有清理已删除的照片'
+    } else if (unreadableDirs.length === 1) {
+      text += `，文件夹「${libraryName(unreadableDirs[0])}」读不到，里面的照片这次没有清理`
+    } else if (unreadableDirs.length > 1) {
+      text += `，有 ${unreadableDirs.length} 个文件夹读不到，里面的照片这次没有清理`
+    }
+    return { text, warn: n('errors') > 0 || cleanupSkipped || unreadableDirs.length > 0 }
   }
   if (t.kind === 'geocode') {
     if (t.status === 'cancelled') return { text: `地名查询已停止：已查询 ${n('done')} 个地点`, warn: false }

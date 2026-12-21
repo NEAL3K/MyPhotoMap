@@ -47,26 +47,118 @@ export const safeJoin = (base: string, key: string) => {
   return resolved
 }
 
-async function* walk(dir: string): AsyncGenerator<string> {
+/** SQLite LIKE 转义（配合 ESCAPE '\'）：先转义 \，再转义 % 和 _ */
+export function escapeLike(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')
+}
+
+/** 规范化目录路径的边界前缀（末尾保证单个 /，盘符根 C:/ 不会变成 C://） */
+export function dirPrefix(normDir: string): string {
+  return normDir.endsWith('/') ? normDir : `${normDir}/`
+}
+
+/** 判断规范化后的路径是否落在指定目录之下（精确匹配、按目录边界） */
+export function isUnderDir(normPath: string, normDir: string): boolean {
+  const prefix = dirPrefix(normDir)
+  return normPath.startsWith(prefix) && normPath.length > prefix.length
+}
+
+/** 判断路径是否落在任意一个目录之下 */
+function isInsideAnyDir(normPath: string, dirs: Iterable<string>): boolean {
+  for (const dir of dirs) {
+    if (isUnderDir(normPath, dir)) return true
+  }
+  return false
+}
+
+/** 检查扫描根目录当前是否仍可访问且为目录 */
+function isScanRootAccessible(baseAbs: string): boolean {
+  try {
+    return fs.statSync(baseAbs).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export type FileCheckStatus = 'exists' | 'deleted' | 'unreadable'
+
+/** 检查单个照片文件状态：只有 ENOENT / ENOTDIR 算已删除，其余错误一律算读不到 */
+export function checkPhotoFileStatus(fsPath: string): FileCheckStatus {
+  try {
+    fs.statSync(fsPath)
+    return 'exists'
+  } catch (error: any) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+      return 'deleted'
+    }
+    return 'unreadable'
+  }
+}
+
+type CleanupRow = {
+  id: string
+  storageKey: string
+  thumbnailKey: string | null
+  miniThumbnailKey: string | null
+  previewKey: string | null
+}
+
+/**
+ * 找出扫描根目录内确认已在硬盘删除的照片记录：
+ * - LIKE 使用带目录边界的前缀与 ESCAPE '\'
+ * - 落在 unreadableDirs 之下的记录跳过
+ * - stat 报非 ENOENT/ENOTDIR 错误时跳过，并将其父目录记入 unreadableDirs
+ */
+function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>): CleanupRow[] {
+  const db = getDB()
+  const baseNorm = normalizeKey(baseAbs)
+  const likePattern = `${escapeLike(dirPrefix(baseNorm))}%`
+  const rows = db
+    .prepare("SELECT id, storageKey, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE storageKey LIKE ? ESCAPE '\\'")
+    .all(likePattern) as CleanupRow[]
+
+  console.log(`[Scan] Cleanup: Found ${rows.length} records to check`)
+
+  const deleted: CleanupRow[] = []
+  for (const r of rows) {
+    const absKey = normalizeKey(r.storageKey)
+    // 精确复核前缀与目录边界（SQLite LIKE 默认忽略 ASCII 大小写）
+    if (!isUnderDir(absKey, baseNorm)) continue
+    if (isInsideAnyDir(absKey, unreadableDirs)) continue
+
+    const fsPath = path.normalize(absKey)
+    const status = checkPhotoFileStatus(fsPath)
+    if (status === 'deleted') {
+      deleted.push(r)
+    } else if (status === 'unreadable') {
+      unreadableDirs.add(normalizeKey(path.dirname(fsPath)))
+    }
+  }
+  return deleted
+}
+
+async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<string> {
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true })
     for (const e of entries) {
       const full = path.join(dir, e.name)
       try {
         if (e.isDirectory()) {
-          yield* walk(full)
+          yield* walk(full, unreadableDirs)
         } else {
           yield full
         }
       } catch (error: any) {
         // 跳過無法訪問的子目錄，繼續處理其他文件
         console.warn(`無法訪問 ${full}:`, error.message)
+        unreadableDirs.add(normalizeKey(path.resolve(full)))
         continue
       }
     }
   } catch (error: any) {
     // 如果無法讀取目錄，記錄錯誤但不中斷整個掃描
     console.error(`無法讀取目錄 ${dir}:`, error.message)
+    unreadableDirs.add(normalizeKey(path.resolve(dir)))
     // 生成器結束，不會yield任何內容
   }
 }
@@ -78,6 +170,10 @@ export type ScanResult = {
   existingPhotos: number
   errors: number
   cleaned: number
+  // 扫描或清理时读不到的文件夹（去重、正斜杠）
+  unreadableDirs: string[]
+  // 清理前扫描根目录不可访问而整次跳过清理
+  cleanupSkipped: boolean
   // 被取消而提前结束（已处理的照片都已完整入库）
   cancelled?: boolean
   // 新增: 详细文件记录
@@ -348,8 +444,10 @@ export async function scanOnce(
 
   // 第一遍：收集所有文件（用于计算总数）
   const allFiles: string[] = []
+  const unreadableDirs = new Set<string>()
+  let cleanupSkipped = false
   let cancelled = false
-  for await (const file of walk(base)) {
+  for await (const file of walk(base, unreadableDirs)) {
     allFiles.push(file)
     if (allFiles.length % 500 === 0 && shouldCancel?.()) {
       cancelled = true
@@ -515,56 +613,43 @@ export async function scanOnce(
   console.log('[Scan] Step 3: Cleanup - checking for deleted files...')
   try {
     const db = getDB()
-    // Normalize scanned base to forward slashes for prefix checks
     const baseAbs = path.resolve(base)
-    const baseNorm = normalizeKey(baseAbs)
-
-    // 优化：使用 LIKE 查询，只获取当前文件夹下的记录
-    // 注意：需要转义 LIKE 通配符 (%, _)
-    const likePattern = baseNorm.replace(/%/g, '\\%').replace(/_/g, '\\_') + '%'
-    const rows = cancelled ? [] : db.prepare('SELECT id, storageKey, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE storageKey LIKE ?').all(likePattern) as any[]
-
-    console.log(`[Scan] Cleanup: Found ${rows.length} records to check`)
-
-    for (const r of rows) {
-      const rawKey: string = r.storageKey
-      // Resolve to absolute path; tolerate old records that may be relative
-      let absKey = normalizeKey(rawKey)
-      if (!path.isAbsolute(absKey)) {
-        absKey = normalizeKey(path.resolve(baseAbs, absKey))
-      }
-      // Double-check the prefix (LIKE might match more than we want)
-      if (!absKey.startsWith(baseNorm)) continue
-      // Check existence using the absolute key directly (no PHOTOS_BASE_PATH dependency)
-      const fsPath = path.normalize(absKey)
-      if (!fs.existsSync(fsPath)) {
-        db.prepare('DELETE FROM photos WHERE id = ?').run(r.id)
-        try {
-          const thumb = safeJoin(PATHS.THUMBS_BASE_PATH, r.thumbnailKey)
-          if (fs.existsSync(thumb)) {
-            fs.unlinkSync(thumb)
-            cleaned++
-            cleanedFiles.push(path.basename(rawKey))
+    if (!cancelled) {
+      if (!isScanRootAccessible(baseAbs)) {
+        cleanupSkipped = true
+        console.warn(`[Scan] Cleanup skipped: scan root is inaccessible: ${baseAbs}`)
+      } else {
+        const deletedRows = findDeletedPhotos(baseAbs, unreadableDirs)
+        for (const r of deletedRows) {
+          const rawKey: string = r.storageKey
+          db.prepare('DELETE FROM photos WHERE id = ?').run(r.id)
+          try {
+            const thumb = safeJoin(PATHS.THUMBS_BASE_PATH, r.thumbnailKey ?? '')
+            if (fs.existsSync(thumb)) {
+              fs.unlinkSync(thumb)
+              cleaned++
+              cleanedFiles.push(path.basename(rawKey))
+            }
+          } catch {
+            // ignore thumb cleanup failures
           }
-        } catch {
-          // ignore thumb cleanup failures
-        }
-        try {
-          const miniKey = r.miniThumbnailKey || r.thumbnailKey
-          if (miniKey) {
-            const mini = safeJoin(PATHS.MINI_THUMBS_BASE_PATH, miniKey)
-            if (fs.existsSync(mini)) fs.unlinkSync(mini)
+          try {
+            const miniKey = r.miniThumbnailKey || r.thumbnailKey
+            if (miniKey) {
+              const mini = safeJoin(PATHS.MINI_THUMBS_BASE_PATH, miniKey)
+              if (fs.existsSync(mini)) fs.unlinkSync(mini)
+            }
+          } catch {
+            // ignore mini thumb cleanup failures
           }
-        } catch {
-          // ignore mini thumb cleanup failures
-        }
-        removeScreenPreview(r.previewKey) // 屏幕尺寸预览
-        try {
-          // HEIC 的预览图（不存在则跳过）
-          const preview = path.join(PATHS.PREVIEWS_BASE_PATH, escapeKey(normalizeKey(rawKey)) + '.jpg')
-          if (fs.existsSync(preview)) fs.unlinkSync(preview)
-        } catch {
-          // ignore preview cleanup failures
+          removeScreenPreview(r.previewKey) // 屏幕尺寸预览
+          try {
+            // HEIC 的预览图（不存在则跳过）
+            const preview = path.join(PATHS.PREVIEWS_BASE_PATH, escapeKey(normalizeKey(rawKey)) + '.jpg')
+            if (fs.existsSync(preview)) fs.unlinkSync(preview)
+          } catch {
+            // ignore preview cleanup failures
+          }
         }
       }
     }
@@ -613,6 +698,8 @@ export async function scanOnce(
     existingPhotos,
     errors,
     cleaned,
+    unreadableDirs: [...unreadableDirs],
+    cleanupSkipped,
     cancelled,
     fileDetails: {
       added: addedFiles,
