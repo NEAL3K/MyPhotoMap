@@ -3,7 +3,8 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { PATHS } from '../config'
 import { getDB } from '../db'
-import { escapeKey, normalizeKey } from '../utils/keys'
+import { normalizeKey } from '../utils/keys'
+import { heicPreviewFileName, miniThumbFileName, thumbFileName } from '../utils/cacheNames'
 import { generateThumbnail } from './thumbnail'
 import { createHeicPreview } from './heic'
 import { makeCacheAllowed } from './cacheRules'
@@ -48,6 +49,7 @@ type Pending = {
   id: string
   storageKey: string
   thumbnailKey: string
+  miniThumbnailKey: string
   mimeType: string | null
   hasThumbhash: boolean
   hasMini: boolean
@@ -97,11 +99,7 @@ function safeResolve(baseDir: string, key: string | null): string | null {
 function resolveThumbPath(key: string | null): string | null {
   if (!key) return null
   const p = safeResolve(PATHS.THUMBS_BASE_PATH, normalizeKey(key))
-  if (p && fs.existsSync(p)) return p
-  const stripped = normalizeKey(key).replace(/^thumbs\//, '')
-  const p2 = safeResolve(PATHS.THUMBS_BASE_PATH, stripped)
-  if (p2 && fs.existsSync(p2)) return p2
-  return null
+  return p && fs.existsSync(p) ? p : null
 }
 
 function scanAll(
@@ -152,26 +150,27 @@ function scanAll(
       continue
     }
     const normStorage = normalizeKey(r.storageKey)
-    const thumbKey = r.thumbnailKey ? normalizeKey(r.thumbnailKey).replace(/^thumbs\//, '') : escapeKey(normStorage) + '.webp'
+    const thumbKey = thumbFileName(r.id)
+    const miniKey = miniThumbFileName(r.id)
     const miniAbs = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey)
     // 已停用的项视为「已有」，补齐时不再顺带生成
     const hasMini = skipMini || !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && fs.existsSync(miniAbs))
     const hasThumbhash = skipThumbhash || !!(r.thumbhash && r.thumbhash !== '')
 
     if (r.mimeType === IMG_HEIC) {
-      const heicPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, escapeKey(normStorage) + '.jpg')
+      const heicPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id))
       if (fs.existsSync(heicPreviewAbs)) {
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'heic-preview', sourcePath: heicPreviewAbs })
+        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, miniThumbnailKey: miniKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'heic-preview', sourcePath: heicPreviewAbs })
       } else if (heicAllowed(rowRoot) && fs.existsSync(path.normalize(normStorage))) {
         // 已停用 HEIC 转换的图库不会为了做缩略图而转换，只能等预览已存在
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'heic-original', sourcePath: path.normalize(normStorage), heicPreviewPath: heicPreviewAbs })
+        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, miniThumbnailKey: miniKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'heic-original', sourcePath: path.normalize(normStorage), heicPreviewPath: heicPreviewAbs })
       } else if (!exists) {
         missingSource++
       }
     } else {
       const origAbs = path.normalize(normStorage)
       if (fs.existsSync(origAbs)) {
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'original', sourcePath: origAbs })
+        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, miniThumbnailKey: miniKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'original', sourcePath: origAbs })
       } else if (!exists) {
         missingSource++
       }
@@ -289,25 +288,25 @@ export function runThumbBackfill(opts: ThumbBackfillOptions = {}): Promise<Thumb
             // 连带刷新占位图和迷你缩略图，但所属图库已停用的那一项不碰
             if (!item.skipThumbhash) updateThumbhash.run(g.thumbhash, item.id)
             if (!item.skipMini) {
-              const miniDest = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, item.thumbnailKey)
+              const miniDest = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, item.miniThumbnailKey)
               if (!miniDest) throw new Error('迷你缩略图路径无效')
               await fsp.mkdir(path.dirname(miniDest), { recursive: true })
               const tmpMini = `${miniDest}.${process.pid}.tmp`
               await fsp.writeFile(tmpMini, g.miniThumbnailBuffer)
               await fsp.rename(tmpMini, miniDest)
-              updateMini.run(item.thumbnailKey, `/mini-thumb/${item.thumbnailKey}?v=${g.miniThumbnailVersion}`, item.id)
+              updateMini.run(item.miniThumbnailKey, `/mini-thumb/${item.miniThumbnailKey}?v=${g.miniThumbnailVersion}`, item.id)
             }
           } else {
             updateThumbOnly.run(item.thumbnailKey, thumbUrl, g.thumbnailHash, item.id)
             if (!item.hasThumbhash) updateThumbhash.run(g.thumbhash, item.id)
             if (!item.hasMini) {
-              const miniDest = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, item.thumbnailKey)
+              const miniDest = safeResolve(PATHS.MINI_THUMBS_BASE_PATH, item.miniThumbnailKey)
               if (miniDest) {
                 await fsp.mkdir(path.dirname(miniDest), { recursive: true })
                 const tmpMini = `${miniDest}.${process.pid}.tmp`
                 await fsp.writeFile(tmpMini, g.miniThumbnailBuffer)
                 await fsp.rename(tmpMini, miniDest)
-                updateMini.run(item.thumbnailKey, `/mini-thumb/${item.thumbnailKey}?v=${g.miniThumbnailVersion}`, item.id)
+                updateMini.run(item.miniThumbnailKey, `/mini-thumb/${item.miniThumbnailKey}?v=${g.miniThumbnailVersion}`, item.id)
               }
             }
           }

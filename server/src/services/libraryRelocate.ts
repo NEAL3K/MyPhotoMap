@@ -1,11 +1,9 @@
-import fs, { promises as fsp } from 'node:fs'
+import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getDB } from '../db'
-import { PATHS } from '../config'
-import { escapeKey, normalizeKey } from '../utils/keys'
+import { normalizeKey } from '../utils/keys'
 import { folderCompareKey, isWindowsPath, normalizeFolderPath } from '../utils/folderPath'
 import { isAncestorPath } from '../utils/scanRoot'
-import { screenPreviewKey } from './screenPreview'
 import { moveLibrarySettings } from './librarySettings'
 import { dirName } from './libraries'
 import { invalidateLibraryStorage } from './libraryStorage'
@@ -16,12 +14,9 @@ import { hasActiveTask } from './tasks'
 /**
  * 重新指定图库位置：文件夹搬了家（换盘符、换目录）后，把整个图库的根目录改到新位置。
  *
- * 照片 id 不变，所以相册里的手动记录、封面、移动记录都不用动；改的是照片自己的路径字段（storageKey、scanRoot、
- * originalUrl）和以路径命名的缓存文件（缩略图、迷你缩略图、HEIC 转换图、高像素预览）。
- *
- * 缓存文件的做法：按新路径重命名，并同步改库里的 key 和 URL。理由是全应用都按「文件名 = 由路径转义而来」
- * 判断缓存在不在（扫描判未变化、补生成、占用统计、移除图库、高像素预览按 key 核对），重命名后这条约定保持成立，
- * 其他地方不用改；改完再扫描，照片判为「未变化」，不会重新生成。
+ * 照片 id 不变，所以相册里的手动记录、封面、移动记录都不用动；缓存文件（缩略图、迷你缩略图、HEIC 转换图、
+ * 高像素预览）也按照片 id 命名，无需重命名。这里只改照片的路径字段（storageKey、scanRoot、非 HEIC 的 originalUrl）、
+ * 图库设置和相册筛选里的文件夹条件。
  */
 
 export type RelocateErrorCode = 'invalid' | 'no-library' | 'not-dir' | 'same' | 'overlap' | 'empty' | 'busy'
@@ -44,21 +39,12 @@ export type RelocateCheck = {
 export type RelocateResult = RelocateCheck & {
   /** 改了路径的照片数 */
   relocated: number
-  /** 随之重命名的缓存文件数 */
-  renamedFiles: number
 }
 
 type PhotoPaths = {
   id: string
   storageKey: string | null
-  thumbnailKey: string | null
-  thumbnailUrl: string | null
-  miniThumbnailKey: string | null
-  miniThumbnailUrl: string | null
-  previewKey: string | null
-  previewUrl: string | null
   originalUrl: string | null
-  mimeType: string | null
 }
 
 const withSlash = (p: string) => (p.endsWith('/') ? p : p + '/')
@@ -152,63 +138,6 @@ export async function checkRelocate(oldRoot: string, newRoot: string): Promise<R
   return { oldRoot: p.oldRoot, newRoot: p.newRoot, total: p.rows.length, found: p.found }
 }
 
-// ---- 缓存文件重命名 ----
-
-type Rename = { from: string; to: string }
-
-// 执行重命名；返回撤销函数。目标名恰好是另一张照片的旧名时（新旧根互相嵌套）先改到临时名，避免互相覆盖
-function runRenames(items: Rename[]): { count: number; undo: () => void } {
-  const byFrom = new Map<string, Rename>()
-  for (const it of items) {
-    if (it.from === it.to || byFrom.has(it.from)) continue
-    if (!fs.existsSync(it.from)) continue
-    byFrom.set(it.from, it)
-  }
-  const todo = [...byFrom.values()]
-  const lower = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p)
-  const froms = new Set(todo.map((t) => lower(t.from)))
-  const chained = todo.some((t) => froms.has(lower(t.to)))
-
-  const done: Rename[] = []
-  const undo = () => {
-    for (const d of done.reverse()) {
-      try {
-        fs.renameSync(d.to, d.from)
-      } catch (e) {
-        console.error('[Relocate] 撤销重命名失败:', d.to, e)
-      }
-    }
-  }
-  try {
-    if (chained) {
-      const tmp = todo.map((t, i) => ({ from: t.from, to: `${t.from}.relocating-${i}` }))
-      for (const t of tmp) {
-        fs.renameSync(t.from, t.to)
-        done.push(t)
-      }
-      for (let i = 0; i < todo.length; i++) {
-        fs.renameSync(tmp[i].to, todo[i].to)
-        done.push({ from: tmp[i].to, to: todo[i].to })
-      }
-    } else {
-      for (const t of todo) {
-        fs.renameSync(t.from, t.to)
-        done.push(t)
-      }
-    }
-  } catch (e) {
-    undo()
-    throw e
-  }
-  return { count: todo.length, undo }
-}
-
-// 保留 URL 里的 ?v=内容版本，只换文件名部分
-const withQueryOf = (oldUrl: string | null, base: string) => {
-  const i = oldUrl ? oldUrl.indexOf('?') : -1
-  return i >= 0 ? base + oldUrl!.slice(i) : base
-}
-
 // ---- 相册筛选里的文件夹条件 ----
 
 function remapFolderList(list: unknown, oldRoot: string, newRoot: string): { next: string[]; changed: boolean } | null {
@@ -253,7 +182,7 @@ function remapFilterFolders(oldRoot: string, newRoot: string) {
 }
 
 /**
- * 应用：一个事务内把图库所有照片的路径改到新位置，照片 id 不变；缓存文件随之重命名，任何一步出错整体撤销。
+ * 应用：一个事务内把图库所有照片的路径改到新位置，照片 id 与缓存文件名均不变。
  * 新位置里一张都没找到时拒绝；有后台任务在跑时拒绝（和移除图库的互斥规则一致，另外缩略图 / 预览等任务也不能同时跑）。
  */
 export async function applyRelocate(oldRootIn: string, newRootIn: string): Promise<RelocateResult> {
@@ -265,21 +194,16 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
 
   const { oldRoot, newRoot } = p
   const db = getDB()
-  let renamedFiles = 0
 
   const run = db.transaction(() => {
     const rows = db
-      .prepare('SELECT id, storageKey, thumbnailKey, thumbnailUrl, miniThumbnailKey, miniThumbnailUrl, previewKey, previewUrl, originalUrl, mimeType FROM photos WHERE scanRoot = ?')
+      .prepare('SELECT id, storageKey, originalUrl FROM photos WHERE scanRoot = ?')
       .all(oldRoot) as PhotoPaths[]
 
     const upd = db.prepare(`UPDATE photos SET
-      storageKey = @storageKey, scanRoot = @scanRoot, originalUrl = @originalUrl,
-      thumbnailKey = @thumbnailKey, thumbnailUrl = @thumbnailUrl,
-      miniThumbnailKey = @miniThumbnailKey, miniThumbnailUrl = @miniThumbnailUrl,
-      previewKey = @previewKey, previewUrl = @previewUrl
+      storageKey = @storageKey, scanRoot = @scanRoot, originalUrl = @originalUrl
       WHERE id = @id`)
 
-    const renames: Rename[] = []
     for (const r of rows) {
       const oldKey = r.storageKey ? normalizeKey(r.storageKey) : null
       const newKey = newKeyOf(oldRoot, newRoot, r.storageKey)
@@ -289,46 +213,18 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
         continue
       }
 
-      const newThumb = escapeKey(newKey) + '.webp'
-      const oldThumb = r.thumbnailKey ? normalizeKey(r.thumbnailKey).replace(/^thumbs\//, '') : null
-      if (oldThumb) renames.push({ from: path.join(PATHS.THUMBS_BASE_PATH, oldThumb), to: path.join(PATHS.THUMBS_BASE_PATH, newThumb) })
-
-      const oldMini = r.miniThumbnailKey ? normalizeKey(r.miniThumbnailKey) : null
-      if (oldMini) renames.push({ from: path.join(PATHS.MINI_THUMBS_BASE_PATH, oldMini), to: path.join(PATHS.MINI_THUMBS_BASE_PATH, newThumb) })
-
-      let newPreviewKey: string | null = null
-      if (r.previewKey) {
-        newPreviewKey = screenPreviewKey(newKey)
-        renames.push({ from: path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, r.previewKey), to: path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, newPreviewKey) })
-      }
-
-      // HEIC 转出的 JPEG：文件名由路径转义而来，originalUrl 也指向它
-      const oldHeic = escapeKey(oldKey) + '.jpg'
-      const newHeic = escapeKey(newKey) + '.jpg'
       const heicBacked = !!r.originalUrl && r.originalUrl.startsWith('/preview/')
-      if (heicBacked || r.mimeType === 'image/heic') {
-        renames.push({ from: path.join(PATHS.PREVIEWS_BASE_PATH, oldHeic), to: path.join(PATHS.PREVIEWS_BASE_PATH, newHeic) })
-      }
 
       upd.run({
         id: r.id,
         storageKey: newKey,
         scanRoot: newRoot,
-        originalUrl: heicBacked ? `/preview/${encodeURIComponent(newHeic)}` : r.originalUrl ? `/local-image/${encodeURIComponent(newKey)}` : r.originalUrl,
-        thumbnailKey: oldThumb ? newThumb : r.thumbnailKey,
-        thumbnailUrl: r.thumbnailUrl ? withQueryOf(r.thumbnailUrl, `/thumb/${newThumb}`) : r.thumbnailUrl,
-        miniThumbnailKey: oldMini ? newThumb : r.miniThumbnailKey,
-        miniThumbnailUrl: r.miniThumbnailUrl ? withQueryOf(r.miniThumbnailUrl, `/mini-thumb/${newThumb}`) : r.miniThumbnailUrl,
-        previewKey: newPreviewKey ?? r.previewKey,
-        previewUrl: r.previewUrl && newPreviewKey ? withQueryOf(r.previewUrl, `/screen/${encodeURIComponent(newPreviewKey)}`) : r.previewUrl,
+        originalUrl: heicBacked ? r.originalUrl : r.originalUrl ? `/local-image/${encodeURIComponent(newKey)}` : r.originalUrl,
       })
     }
 
     moveLibrarySettings(oldRoot, newRoot)
     remapFilterFolders(oldRoot, newRoot)
-
-    // 文件重命名放在事务里最后一步：它出错抛异常时，上面的数据库改动随事务一起回滚（文件已改的部分由 runRenames 自己撤销）
-    renamedFiles = runRenames(renames).count
     return rows.length
   })
   const relocated = run()
@@ -346,5 +242,5 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
   }
   invalidateLibraryStorage()
 
-  return { oldRoot, newRoot, total: p.rows.length, found: p.found, relocated, renamedFiles }
+  return { oldRoot, newRoot, total: p.rows.length, found: p.found, relocated }
 }

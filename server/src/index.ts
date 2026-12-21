@@ -3,6 +3,7 @@ import { createServer } from 'http'
 import path from 'node:path'
 import { APP, PATHS } from './config'
 import { prepareDB } from './db'
+import { migrateCacheNaming } from './services/cacheMigration'
 import { photosRouter } from './routes/photos'
 import { imagesRouter } from './routes/images'
 import { scanRouter } from './routes/scan'
@@ -29,6 +30,7 @@ import { loopbackGuard } from './middleware/auth'
 import { getToken, writeRuntimeFile } from './services/runtime'
 
 prepareDB()
+migrateCacheNaming()
 
 const app = express()
 app.use(express.json({ limit: '5mb' }))

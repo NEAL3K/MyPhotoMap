@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import { spawn } from 'node:child_process'
 import { getDB } from '../db'
 import { PATHS } from '../config'
-import { escapeKey, normalizeKey, safeJoin } from './scan'
+import { safeJoin } from './scan'
+import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
 import { removeScreenPreview } from './screenPreview'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
@@ -85,7 +86,7 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
   const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
   const args = root === null ? [] : [root]
 
-  const rows = db.prepare(`SELECT storageKey, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE ${where}`).all(...args) as any[]
+  const rows = db.prepare(`SELECT id, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE ${where}`).all(...args) as any[]
   if (rows.length === 0) return null
 
   const removedPhotos = db.transaction(() => db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes)()
@@ -99,17 +100,15 @@ export function removeLibrary(root: string | null): RemoveLibraryResult | null {
       // 路径异常则跳过
     }
     try {
-      const miniKey = r.miniThumbnailKey || r.thumbnailKey
+      const miniKey = r.miniThumbnailKey || miniThumbFileName(r.id)
       if (miniKey && tryUnlink(safeJoin(PATHS.MINI_THUMBS_BASE_PATH, miniKey))) thumbnailsDeleted++
     } catch {
       // 路径异常则跳过
     }
     if (removeScreenPreview(r.previewKey)) previewsDeleted++ // 屏幕尺寸预览
     try {
-      if (r.storageKey) {
-        const name = escapeKey(normalizeKey(r.storageKey)) + '.jpg'
-        if (tryUnlink(safeJoin(PATHS.PREVIEWS_BASE_PATH, name))) previewsDeleted++
-      }
+      const name = heicPreviewFileName(r.id)
+      if (tryUnlink(safeJoin(PATHS.PREVIEWS_BASE_PATH, name))) previewsDeleted++
     } catch {
       // 路径异常则跳过
     }
