@@ -582,7 +582,7 @@ type Estimate = {
   calls: { provider: string; sku: string; calls: number; remaining: number; limit: number }[]
 }
 
-const props = defineProps<{ show: boolean; initialRoot?: string }>()
+const props = defineProps<{ show: boolean; initialRoot?: string; startAdd?: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 
 const libs = ref<LibraryInfo[]>([])
@@ -2563,6 +2563,7 @@ watch(
     geoError.value = ''
     openError.value = ''
     void loadScanThreads()
+    if (props.startAdd) openAdd()
     load().then(() => {
       if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
     })

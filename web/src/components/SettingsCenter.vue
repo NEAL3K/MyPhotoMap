@@ -60,7 +60,7 @@
     </Transition>
 
     <SettingsDialog v-model:show="settingsOpen" />
-    <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" />
+    <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
     <TaskCancelConfirm />
   </div>
@@ -74,7 +74,7 @@ import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { settingsOpen } from '../composables/settingsControl'
+import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -82,9 +82,7 @@ import {
 
 const route = useRoute()
 const photos = usePhotosStore()
-const libraryOpen = ref(false)
 const placesOpen = ref(false)
-const libraryRoot = ref<string | undefined>(undefined)
 const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 
@@ -123,18 +121,18 @@ function pick(which: 'settings' | 'library' | 'places') {
   menuOpen.value = false
   if (which === 'settings') settingsOpen.value = true
   else if (which === 'places') placesOpen.value = true
-  else {
-    libraryRoot.value = undefined
-    libraryOpen.value = true
-  }
+  else openLibrary()
 }
 
 // 点任务这一行：打开图库管理，定位到任务对应的图库
 function openTask(t: TaskInfo) {
   menuOpen.value = false
-  libraryRoot.value = t.target ?? undefined
-  libraryOpen.value = true
+  openLibrary({ root: t.target ?? undefined })
 }
+
+watch(libraryOpen, (v) => {
+  if (!v) libraryStartAdd.value = false
+})
 
 // 点菜单外或按 Esc 关闭菜单
 function onDocPointer(e: PointerEvent) {
@@ -158,7 +156,7 @@ onMounted(() => {
       : t.kind === 'thumbhash' || t.kind === 'mini-thumb' || t.kind === 'thumb' || t.kind === 'heic'
         ? Number(r.generated ?? 0) > 0
         : Number(r.done ?? 0) > 0
-    if (changed && photos.items.length) void photos.fetchAll()
+    if (changed && (photos.items.length || t.kind === 'scan')) void photos.fetchAll()
   })
 })
 onBeforeUnmount(() => {
