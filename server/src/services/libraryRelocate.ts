@@ -2,8 +2,9 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getDB } from '../db'
 import { normalizeKey } from '../utils/keys'
-import { folderCompareKey, isWindowsPath, normalizeFolderPath } from '../utils/folderPath'
+import { folderCompareKey, normalizeFolderPath, resolveCanonicalPath, samePath } from '../utils/folderPath'
 import { isAncestorPath } from '../utils/scanRoot'
+import { resolveExistingLibraryRoot } from './libraryRoot'
 import { moveLibrarySettings } from './librarySettings'
 import { dirName } from './libraries'
 import { invalidateLibraryStorage } from './libraryStorage'
@@ -49,19 +50,11 @@ type PhotoPaths = {
 
 const withSlash = (p: string) => (p.endsWith('/') ? p : p + '/')
 
-// 规范化新位置：绝对路径、正斜杠、去掉非根目录的尾斜杠
-function normalizeRoot(p: string): string {
-  const n = normalizeKey(path.resolve(p))
-  return /^[a-zA-Z]:\/$/.test(n) || n === '/' ? n : n.replace(/\/+$/, '')
-}
-
-const sameKey = (a: string, b: string) => (isWindowsPath(a) || isWindowsPath(b) ? a.toLowerCase() === b.toLowerCase() : a === b)
-
 // storageKey 在旧根下的相对路径；不在旧根下返回 null
 function relativeTo(root: string, storageKey: string): string | null {
   const prefix = withSlash(root)
   const head = storageKey.slice(0, prefix.length)
-  if (!sameKey(head, prefix)) return null
+  if (!samePath(head, prefix)) return null
   return storageKey.slice(prefix.length)
 }
 
@@ -81,13 +74,13 @@ async function prepare(oldRootIn: string, newRootIn: string): Promise<Prepared> 
     throw new RelocateError('invalid', '路径格式错误')
   }
   const db = getDB()
-  const oldRoot = oldRootIn
-  const newRoot = normalizeRoot(newRootIn)
+  const oldRoot = resolveExistingLibraryRoot(oldRootIn)
+  const newRoot = resolveCanonicalPath(newRootIn)
 
   const rows = db.prepare('SELECT id, storageKey FROM photos WHERE scanRoot = ?').all(oldRoot) as Prepared['rows']
   if (rows.length === 0) throw new RelocateError('no-library', '图库不存在')
 
-  if (sameKey(normalizeKey(oldRoot), newRoot)) {
+  if (samePath(oldRoot, newRoot)) {
     throw new RelocateError('same', '这就是现在的位置，请选别的文件夹')
   }
 
@@ -152,7 +145,7 @@ function remapFolderList(list: unknown, oldRoot: string, newRoot: string): { nex
     const cmp = folderCompareKey(n)
     if (cmp === oldCmp || cmp.startsWith(withSlash(oldCmp))) {
       changed = true
-      return n === oldN ? newN : withSlash(newN) + n.slice(withSlash(oldN).length)
+      return cmp === oldCmp ? newN : withSlash(newN) + n.slice(withSlash(oldN).length)
     }
     return x
   })

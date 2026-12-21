@@ -5,13 +5,10 @@ import mime from 'mime'
 import { PATHS } from '../config'
 import { recordPreviewViewedByKey } from '../services/screenPreview'
 
+import { resolveWithinBase } from '../utils/folderPath'
+
 const normalizeKey = (key: string) => key.replace(/^\/+/, '').replace(/\\/g, '/')
-const safeJoin = (base: string, key: string) => {
-  const resolved = path.resolve(base, key)
-  const normalizedBase = path.resolve(base)
-  if (!resolved.startsWith(normalizedBase)) throw new Error('Path traversal detected')
-  return resolved
-}
+const safeJoin = (base: string, key: string) => resolveWithinBase(base, key)
 
 export const imagesRouter = Router()
 

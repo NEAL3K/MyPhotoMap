@@ -1,11 +1,11 @@
 import os from 'node:os'
 import { getSetting, setSetting } from '../db'
-import { normalizeKey } from '../utils/keys'
+import { pathCompareKey } from '../utils/folderPath'
 
 /**
  * 图库级设置与预览缓存全局上限：
  * 现有架构没有独立的 libraries 表，因此沿用 settings 键值表（与 editedFolders、residence 相同）。
- * 键使用规范化后的 scanRoot（Windows 下统一转小写），未归属图库（null）用 '__null__'。
+ * 键使用 pathCompareKey(scanRoot)（盘符/UNC 转小写、去尾斜杠、折多余斜杠，POSIX 保留大小写），未归属图库（null）用 '__null__'。
  */
 
 export type PreviewMode = 'eager' | 'on-demand' | 'off'
@@ -74,8 +74,7 @@ export function setScanThreads(value: number): number {
 
 export function keyOf(root: string | null): string {
   if (root === null) return '__null__'
-  const norm = normalizeKey(root)
-  return process.platform === 'win32' ? norm.toLowerCase() : norm
+  return pathCompareKey(root)
 }
 
 function readMap<T>(settingKey: string): Record<string, T> {

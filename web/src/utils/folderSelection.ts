@@ -8,27 +8,11 @@ import type { CheckState } from './checkList'
 import type { FolderNode, LibraryFolderTree, PhotoFilter } from './suggestionsApi'
 import { buildSelectionTree, computeStates, markedFromStored, toggleStored, type SelectionTree, type TreeSpec } from './treeSelection'
 
-function isWinPath(p: string): boolean {
-  return /^[a-zA-Z]:(?:\/|$)/.test(p) || p.startsWith('//')
-}
+import { normalizeFolderPath, pathCompareKey } from './folderPath'
 
-export function normalizeFolderPath(raw: string): string {
-  const s = raw.trim().replace(/\\/g, '/')
-  if (!s) return ''
-  if (s.startsWith('//') && !s.startsWith('///')) {
-    const rest = s.slice(2).replace(/\/+/g, '/').replace(/\/+$/, '')
-    return rest ? `//${rest}` : ''
-  }
-  const collapsed = s.replace(/\/+/g, '/')
-  if (collapsed === '/') return '/'
-  if (/^[a-zA-Z]:\/?$/.test(collapsed)) return `${collapsed[0]}:/`
-  return collapsed.replace(/\/+$/, '')
-}
+export { normalizeFolderPath }
 
-function compareKey(raw: string): string {
-  const norm = normalizeFolderPath(raw)
-  return isWinPath(norm) ? norm.toLowerCase() : norm
-}
+const compareKey = (raw: string): string => pathCompareKey(raw)
 
 /** 文件夹显示名（取最后一段；根目录保留 `/` 或 `C:/`） */
 export function folderDisplayName(raw: string): string {

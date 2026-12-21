@@ -39,8 +39,8 @@
 | 概念 | 含义 | 出处 |
 |---|---|---|
 | 照片 id | `photos.id`，主键，40 位十六进制。新照片 = `sha1(storageKey)`；若这个 id 已被占用（例如旧路径的 id 还在一张搬了家的照片身上），改算 `sha1(storageKey + "\n" + 序号)`，序号从 1 起。**入库后不再随路径变化**；已入库的照片靠 `storageKey` 反查并沿用原 id，不再用 `sha1(路径)` 反查 | `services/scan.ts` 的 `processPhotoFile`；`newPhotoId` |
-| `storageKey` | 照片文件的完整绝对路径，正斜杠（`normalizeKey`），大小写、盘符写法照扫描时拿到的原样保留。`/local-image/*` 只放行库里 `storageKey` 精确匹配的路径 | `services/scan.ts`；`routes/local-images.ts` |
-| `scanRoot` | 扫描时给的文件夹，`normalizeKey(path.resolve(...))`；扫描根**只往外扩**：新旧根有包含关系时留外层的，与扫描顺序无关；旧记录为 NULL（「未归属」） | `utils/scanRoot.ts` 的 `pickOuterRoot` |
+| `storageKey` | 照片文件的完整绝对路径，正斜杠（`normalizeKey`），随规范化后的 `scanRoot` 与目录枚举结果写入。`/local-image/*` 只放行库里 `storageKey` 精确匹配的路径 | `services/scan.ts`；`routes/local-images.ts` |
+| `scanRoot` | 扫描时给的文件夹，经 `resolveScanRoot` 处理：先用 `resolveCanonicalPath` 改写成硬盘真实大小写（正斜杠、折多余斜杠、盘符大写、去非根尾斜杠、保留 UNC `//`、不用 `realpath`），若库里已有 `samePath` 相同的图库根则沿用库中写法；扫描根**只往外扩**：新旧根有包含关系时留外层的，与扫描顺序无关；同目录不同大小写优先保留已有 `stored`；旧记录为 NULL（「未归属」） | `services/libraryRoot.ts`；`utils/folderPath.ts`；`utils/scanRoot.ts` 的 `pickOuterRoot` |
 | 图库 | **没有 libraries 表**。图库 = `photos` 里 `scanRoot` 的去重（`GROUP BY scanRoot`），NULL 单独算一组；图库级设置按根路径记在 `settings`（第 3 节） | `services/libraries.ts` 的 `listLibraries` |
 
 ### 照片 id 什么时候不能变
@@ -49,7 +49,7 @@
 
 - **改路径不等于改 id**：搬家、改图库位置一律保留 id，只改路径字段（`services/libraryRelocate.ts` 的 `applyRelocate`）。不要用「删掉图库再重扫」代替搬家。
 - **删除后重扫回来，id 不一定相同**：新 id = `sha1(当前路径)`。照片 id 恰好等于 `sha1(现路径)`（从没搬过家）时，手动记录能接上；搬过家的照片被删后在新路径重扫，id 是新的，旧的手动记录接不上。
-- **磁盘上直接移动文件 / 文件夹（同图库、不改名）**：下一次扫描在第一遍收集后、第二遍处理前按配对规则自动认出，保留 id 和手动数据（`services/scan.ts` 的 `detectAndApplyMoves`）；**改名、跨图库移动、文件内容变更或仅改路径大小写**（不走「重新指定位置」）：不会配对，新路径 = 新 id，旧记录被下一次扫描清理删掉，手动记录变孤儿。
+- **磁盘上直接移动文件 / 文件夹（同图库、不改名）**：下一次扫描在第一遍收集后、第二遍处理前按配对规则自动认出，保留 id 和手动数据（`services/scan.ts` 的 `detectAndApplyMoves`）；**改名、跨图库移动、文件内容变更，或在磁盘上直接把子目录 / 文件名仅变更大小写**（Windows 下旧路径仍可访问，不会被判作已删除）：不会配对。仅在扫描时对未改名的**图库根**传入不同大小写、斜杠或尾斜杠写法，入口 `resolveScanRoot` 会自动对齐并沿用已有写法，不会重复入库。
 
 ---
 
@@ -97,7 +97,7 @@
 
 ### 3.1 写法
 
-统一正斜杠；`storageKey` / `scanRoot` 保留扫描时的大小写；盘符根写成 `C:/`；非根目录不带尾斜杠。转换用 `utils/keys.ts` 的 `normalizeKey`（只换斜杠）和 `utils/folderPath.ts` 的 `normalizeFolderPath`（还折叠多余斜杠、去尾斜杠、处理 `//` 开头的 UNC）。
+统一正斜杠、折叠多余斜杠；Windows 盘符统一大写（盘符根写成 `C:/`）；非根目录不带尾斜杠；UNC 保留开头 `//`。纯路径规范化与比较统一用 `utils/folderPath.ts`（`normalizeFolderPath`、`pathCompareKey`、`samePath`、`resolveCanonicalPath`、`resolveWithinBase`），不再依赖 `process.platform`；`utils/keys.ts` 的 `normalizeKey` 仅做反斜杠转正斜杠。`resolveCanonicalPath` 从根开始逐级 `readdirSync` 对齐硬盘真实大小写（不用 `realpath`，不展开符号链接 / Junction / 映射盘符；UNC 前两段 `//server/share` 原样保留；不存在或有多个忽略大小写同名项时该段及之后保持原样）。
 
 ### 3.2 数据库和设置里存了路径的地方
 
@@ -112,7 +112,7 @@
 | `photos.livePhotoVideoUrl` / `livePhotoVideoKey` | 扫描现在固定写 NULL，没有数据 | 不用管 |
 | `albums.filter` 的 `folders` | 文件夹路径前缀（规范化绝对路径，含子文件夹） | 旧根之内的路径换到新根，否则这类相册会变空 |
 | `dismissed_suggestions.filter` 的 `folders` | 同上 | 同上（`remapFilterFolders` 两张表都改） |
-| `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | JSON 对象，键 = 图库根（Windows 下小写，NULL 用 `__null__`）；值是高像素预览方式、已关闭的项、上次扫描时间 | `moveLibrarySettings` 把键从旧根换到新根；移除图库用 `deleteLibrarySettings` 清 |
+| `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | JSON 对象，键 = `pathCompareKey(scanRoot)`（盘符 / UNC 转小写、去非根尾斜杠、折多余斜杠，POSIX 保留大小写，NULL 用 `__null__`）；值是高像素预览方式、已关闭的项、上次扫描时间。`db.ts` 的 `migrateLibrarySettingKeys` 在启动时幂等规整旧键 | `moveLibrarySettings` 把键从旧根换到新根；移除图库用 `deleteLibrarySettings` 清 |
 | `settings`：`editedFolders` | 成片**文件夹名**（不含分隔符，不分大小写），不是路径；判定时只看 `scanRoot` 以下的目录段，所以 `scanRoot` 或相对路径变了，判定结果会变 | 路径变后重算成片判定 |
 | 后台任务的 `target`（内存，不落库） | 图库根，同写法 | 不用管，但搬家时要拒绝有任务在跑 |
 | 画廊网址的 `folder=` 参数（`web/src/utils/galleryFilterUrl.ts`） | 文件夹路径，存在网址里 | 书签里的旧网址不会被改 |
@@ -138,18 +138,20 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 ### 3.4 路径比较规则
 
-同一个「是不是同一个路径」，代码里有几套不同的规则，**新代码按下表选工具，不要自己写 `toLowerCase`**：
+服务端与前端各自保留**唯一一套**同规则纯函数（盘符路径和 UNC 不分大小写，POSIX 区分大小写，不看运行平台），**不要自己写 `toLowerCase` 或直接 `===` 比较路径**：
 
 | 场景 | 规则 | 出处 |
 |---|---|---|
-| SQL 里 `scanRoot = ?`、`storageKey = ?` | 精确，区分大小写、区分斜杠 | `libraries.ts`、`scan.ts`、`*Backfill.ts` 的 `rootClause` |
+| 入口路径写入与已有图库对齐 | 扫描与重定位新位置先经 `resolveCanonicalPath` 改写成硬盘真实大小写；扫描再经 `findExistingLibraryRoot` 沿用库里已有 `samePath` 相同的 `scanRoot`；查询 / 维护 / 移除 / 重定位旧根经 `resolveExistingLibraryRoot` 对齐（不要求目录在线） | `routes/scan.ts`、`services/scan.ts`、`services/scanTask.ts`、`services/libraryRoot.ts`、`services/libraries.ts`、`services/libraryRelocate.ts` |
+| SQL 里 `scanRoot = ?`、`storageKey = ?` | 精确，区分大小写、区分斜杠（库里已统一写法，传入的根须已通过 `libraryRoot.ts` 对齐） | `libraries.ts`、`scan.ts`、`libraryRoot.ts` 的 `libraryRootClause`、`libraryRelocate.ts`、`routes/local-images.ts` |
 | 扫描清理与移动检测前缀匹配 | SQL 用带目录边界的 `storageKey LIKE ? ESCAPE '\'`（先转义 `\` 再转义 `%`、`_`，默认忽略 ASCII 大小写），JS 端再用 `isUnderDir` 按目录边界精确区分大小写复核；`unreadableDirs` 同样用 `isUnderDir` 精确匹配 | `scan.ts` 的 `escapeLike`、`dirPrefix`、`isUnderDir`、`queryPhotosUnderDir`、`filterDeletedPhotos`、`findDeletedPhotos`、`detectAndApplyMoves` |
 | 文件夹筛选（`filter.folders`） | 先规范化；盘符路径（`C:/`）和 UNC（`//` 开头）不分大小写，POSIX 路径区分；按目录边界匹配（前缀补 `/`，且文件路径要比前缀更长，所以只匹配目录**之下**的照片，不含目录本身） | `utils/folderPath.ts`；SQL 函数 `in_folder_prefix`（`db.ts`） |
-| 扫描根的包含关系 | 按路径段比较，**永远不分大小写**，`\` 与 `/` 等价，不看平台 | `utils/scanRoot.ts` 的 `isAncestorPath`、`pickOuterRoot` |
-| 图库级设置的键、后台任务 `target`、各补齐任务的 `sameRoot`、占用统计认领文件 | 看**运行平台**：Windows 整体转小写，其他平台精确 | `librarySettings.ts` 的 `keyOf`、`tasks.ts` 的 `sameTarget`、`*Backfill.ts`、`libraryStorage.ts` 的 `fold` |
-| 重新指定位置 | 是否同一路径看路径形态（盘符 / UNC 不分大小写）；与别的图库是否重叠用 `isAncestorPath`；`filter.folders` 的重映射用 `folderCompareKey` | `libraryRelocate.ts` 的 `sameKey` |
+| 扫描根的包含关系 | 按路径形态比较：盘符 / UNC 不分大小写，POSIX 区分，`\` 与 `/` 等价，不同时为 UNC / 非 UNC 返回 false；`pickOuterRoot` 遇同目录不同大小写时保留已有 `stored` | `utils/scanRoot.ts` 的 `isAncestorPath`、`pickOuterRoot` |
+| 图库级设置的键、后台任务 `target`、各补齐任务与 `*Task.ts`、占用统计图库键、`maint-summary` 匹配 | 统一用 `pathCompareKey` / `samePath` / `libraryRoot.ts`（`resolveRootOpt`、`libraryScopeKey`、`libraryRootClause`）；`libraryStorage.ts` 仅在缓存文件名（`<id>.webp` / `<id>.jpg`）去重上保留 `foldFile`（Windows 文件系统大小写不敏感） | `librarySettings.ts` 的 `keyOf`、`tasks.ts` 的 `sameTarget`、`*Backfill.ts`、`*Task.ts`、`libraryStorage.ts`、`routes/libraries.ts` |
+| 重新指定位置 | `oldRoot` 经 `resolveExistingLibraryRoot` 对齐，`newRoot` 经 `resolveCanonicalPath` 改写；判同与相对路径用 `samePath`；重叠用 `isAncestorPath`；`filter.folders` 重映射用 `folderCompareKey` | `libraryRelocate.ts` |
 | 成片文件夹名 | 目录段转小写后比；是否在 `scanRoot` 之下用 `isAncestorPath` | `editDetection.ts` 的 `inEditedFolder` |
-| 前端 | `LibraryDialog.vue` 的 `normRoot`（`\`→`/`、去尾 `/`、盘符路径转小写，不认 UNC）；`web/src/utils/folderPath.ts` 的 `normFolder`（同）；另有几处直接 `===`（`LibraryDialog.vue` 的占用快照匹配、`LibraryGraphCard.vue`、`composables/cacheMaint.ts`） | — |
+| 目录穿越边界校验 | `resolveWithinBase` 校验解析路径等于 `base` 或以 `base + path.sep` 开头 | `utils/folderPath.ts`、`routes/images.ts`、`services/scan.ts` 的 `safeJoin` |
+| 前端 | 统一复用 `web/src/utils/folderPath.ts` 的 `normalizeFolderPath` / `pathCompareKey` / `samePath` / `parentFolder`（含 UNC、盘符根保持 `C:/`、折叠 `//`）；图库窗口、关系图、维护状态、`folderSelection.ts`、`FolderPicker.vue`、`galleryFilterUrl.ts`、`graphWires.ts`（含 `localStorage` 旧键规范化）均已收口 | `web/src/utils/folderPath.ts` |
 
 ---
 

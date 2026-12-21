@@ -1,4 +1,4 @@
-import { nameOf, type LibraryInfo, type LibraryMaintSummary } from './types'
+import { keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary } from './types'
 
 /**
  * 批量补齐 / 重新生成「真正会处理哪些」的统一算法：批量表底栏、关系图节点卡片、单个图库的维护行都用它，
@@ -153,7 +153,7 @@ export type BatchPlan = {
   rebuildTotal: number
 }
 
-const keyOf = (l: { root: string | null }) => l.root ?? ''
+// keyOf 统一从 ./types 引入（基于 pathCompareKey）
 
 /** 图库是否可以立即登记重新扫描（未归属、离线或已有扫描任务时不可扫） */
 export function isScannable(lib: Pick<LibraryInfo, 'root' | 'online'>, isScanning: boolean): boolean {

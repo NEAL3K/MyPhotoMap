@@ -4,6 +4,7 @@
  * - 解码时严格校验枚举、日期、数字与 JSON，忽略非法值，避免旧网址或拼错参数导致报错。
  */
 import { cleanFilter } from './filterSummary'
+import { pathCompareKey } from './folderPath'
 import type { CameraLens, DateRange, FocalBandKey, LightSlotKey, OrientationKey, PhotoFilter } from './suggestionsApi'
 
 type QueryValue = string | null | undefined
@@ -151,8 +152,16 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
 /** 把查询参数对象解码为 PhotoFilter */
 export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
   const f: PhotoFilter = {}
-  const folders = uniqueStrings(toStrings(query.folder))
-  if (folders) f.folders = folders
+  const folderRaw = toStrings(query.folder)
+  const folders: string[] = []
+  const seenFolders = new Set<string>()
+  for (const raw of folderRaw) {
+    const k = pathCompareKey(raw)
+    if (!k || seenFolders.has(k)) continue
+    seenFolders.add(k)
+    folders.push(raw)
+  }
+  if (folders.length) f.folders = folders
 
   const dateRanges = parseDateRanges(toStrings(query.date))
   if (dateRanges) f.dateRanges = dateRanges
