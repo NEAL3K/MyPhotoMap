@@ -223,7 +223,10 @@ function onKey(e: KeyboardEvent, row: CheckRow) {
 
 .cl-row.opened {
   background: color-mix(in srgb, var(--p-text) 8%, transparent);
-  box-shadow: inset 3px 0 0 var(--sg-accent);
+}
+
+.cl-row.opened:hover:not(.dim) {
+  background: color-mix(in srgb, var(--p-text) 8%, transparent);
 }
 
 .cl-row.dim {
@@ -273,6 +276,10 @@ html.dark .cl-input {
   flex: none;
   margin-right: -2px;
   color: var(--p-muted);
+}
+
+.cl-row.opened .cl-chev {
+  color: var(--p-text);
 }
 
 .cl-path {
