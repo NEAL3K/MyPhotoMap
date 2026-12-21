@@ -274,6 +274,7 @@ import { placeholderStyle } from '../../utils/thumbhash'
 import { useMotion } from '../../composables/motion'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { usePhotosStore } from '../../stores/photos'
+import { settingsOpen } from '../../composables/settingsControl'
 import { inPortfolio } from '../../utils/portfolio'
 import { cameraName, lensName } from '../../utils/cameraNames'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
@@ -951,8 +952,8 @@ const shortcutRows = computed(() => {
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
-    // 修改地点对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (placeDialogOpen.value) return
+    // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
+    if (placeDialogOpen.value || settingsOpen.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -1889,7 +1890,7 @@ const postProcess = computed(() => {
     --v-text: #1f1c17;
     --v-text-muted: #70695d;
     --v-border: rgba(26, 24, 20, 0.12);
-    --v-accent: #1d5fa7;
+    --v-accent: var(--ui-link);
 
     position: absolute;
     top: calc(var(--v-top-h) + var(--v-card-gap));
@@ -1936,7 +1937,7 @@ const postProcess = computed(() => {
     --v-text: #f5f1eb;
     --v-text-muted: rgba(235, 226, 214, 0.58);
     --v-border: rgba(255, 245, 230, 0.11);
-    --v-accent: #6cb4ff;
+    --v-accent: var(--ui-link);
 }
 
 .sidebar::before,

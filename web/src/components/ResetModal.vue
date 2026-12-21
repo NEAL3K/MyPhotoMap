@@ -196,7 +196,8 @@ const handleClose = () => {
   display: flex;
   justify-content: center;
   align-items: center;
-  z-index: 1000;
+  /* 高于设置对话框（1050），低于地点 / 取消确认框（1100） */
+  z-index: 1080;
   backdrop-filter: blur(4px);
 }
 

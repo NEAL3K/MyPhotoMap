@@ -66,6 +66,8 @@
   --ui-text: #374151;
   --ui-text-highlighted: #111827;
   --ui-text-inverted: #ffffff;
+  /* 操作链接蓝色：照片查看器信息栏与小地图无密钥提示共用 */
+  --ui-link: #1d5fa7;
   /* 在地图背景上方使用的文字与阴影（方案1） */
   --ui-text-over-map: #22313f;
   --ui-text-shadow-over-map: 0 0 3px rgba(255, 255, 255, 0.45);
@@ -123,6 +125,7 @@
   --ui-text: #e5e7eb;
   --ui-text-highlighted: #ffffff;
   --ui-text-inverted: #111827;
+  --ui-link: #6cb4ff;
   /* 夜间在地图背景上方使用的文字与阴影（方案1） */
   --ui-text-over-map: #cfe4ff;
   --ui-text-shadow-over-map: 0 0 3px rgba(0, 0, 0, 0.55);

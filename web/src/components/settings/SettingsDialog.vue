@@ -81,6 +81,7 @@ import ShortcutsPane from './panes/ShortcutsPane.vue'
 import LibraryPane from './panes/LibraryPane.vue'
 import ApiPane from './panes/ApiPane.vue'
 import { lockPageScroll } from './useScrollLock'
+import { clearSettingsFocus, settingsCategory } from '../../composables/settingsControl'
 import './settings.css'
 
 const props = defineProps<{ show: boolean }>()
@@ -93,7 +94,7 @@ const panes: Record<CategoryId, Component> = {
   api: ApiPane,
 }
 
-const current = ref<CategoryId>('appearance')
+const current = settingsCategory
 const query = ref('')
 
 const visibleCategories = computed(() => {
@@ -179,6 +180,7 @@ watch(
       query.value = ''
       lock()
     } else {
+      clearSettingsFocus()
       unlock()
     }
   },
@@ -196,8 +198,8 @@ onBeforeUnmount(() => {
 .sd-overlay {
   position: fixed;
   inset: 0;
-  /* 高于设置按钮（500），低于扫描 / 重置模态框（1000） */
-  z-index: 900;
+  /* 高于查看器（1000），低于重置模态框（1080）、地点 / 取消确认框（1100） */
+  z-index: 1050;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -1,11 +1,11 @@
 ﻿<template>
   <div class="page">
-    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" :cosmos="onSatellite" :day-clip-path="dayClip" />
+    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" :cosmos="onSatellite || !token" :day-clip-path="dayClip" />
     <main class="main">
-      <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
-      <!-- 与宇宙同色的铺底：地图容器渐显前、渐显过程中都不会露出页面底色 -->
+      <!-- 与宇宙同色的铺底：加载密钥前及地图容器渐显过程中都不会露出页面底色 -->
       <div class="backdrop" aria-hidden="true"></div>
-      <div ref="mapEl" class="map" :class="{ 'markers-hidden': !markersVisible }"></div>
+      <MapNoKeyState v-if="tokenLoaded && !token" />
+      <div v-show="token" ref="mapEl" class="map" :class="{ 'markers-hidden': !markersVisible }"></div>
     </main>
     <GlobeLayerSwitch v-if="token" v-model:basemap="layers.basemap" v-model:terrain3d="layers.terrain3d" />
     <GlobeIntroDebug v-if="token" v-model="introParams" v-model:layers="layers" :low-motion="motionLow" @replay="replayIntro" @reset="resetIntroParams" />
@@ -23,6 +23,7 @@ import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import { computeNavDayClip } from '../utils/globeEdge'
 import { useMotion } from '../composables/motion'
+import { useMapboxToken } from '../composables/mapboxToken'
 import {
   DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
   startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
@@ -31,10 +32,11 @@ import { OCCLUDED_OPACITY, loadLayers, occlusionWanted, saveLayers, type GlobeLa
 import PageTopBar from '../components/PageTopBar.vue'
 import GlobeIntroDebug from '../components/map/GlobeIntroDebug.vue'
 import GlobeLayerSwitch from '../components/map/GlobeLayerSwitch.vue'
+import MapNoKeyState from '../components/map/MapNoKeyState.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
-const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
+const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
 let markersData: PhotoMarker[] = []
 // 每张照片在单位球上的坐标，用于判断它是否在地球背面
 let markersEcef = new Float64Array(0)
@@ -207,7 +209,7 @@ const scheduleMarkers = () => {
 // —— 日间顶栏随地球边缘局部遮罩 ——
 
 // 只有日间 + 曝光标尺 + 标准底图需要；夜间、卫星底图（顶栏统一用宇宙配色）与其它顶栏不算
-const clipWanted = () => !!token && mapTheme.value === 'day' && navStyle.value === 'ruler' && !onSatellite.value
+const clipWanted = () => !!token.value && mapTheme.value === 'day' && navStyle.value === 'ruler' && !onSatellite.value
 // 地图未就绪时默认初始视角（zoom 1.5）顶栏全在宇宙里
 const dayClip = ref<string | null>(clipWanted() ? 'inset(100%)' : null)
 let clipDirty = true
@@ -223,7 +225,7 @@ const updateClip = () => {
 const markClip = () => { clipDirty = true }
 const flushClip = () => { if (clipDirty && clipWanted()) updateClip() }
 
-watch([mapTheme, navStyle, onSatellite], () => {
+watch([token, mapTheme, navStyle, onSatellite], () => {
   if (!clipWanted()) { dayClip.value = null; return }
   clipDirty = true
   if (map) map.triggerRepaint()
@@ -388,6 +390,7 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('pitch', syncOcclusion)
 }
 
+let alive = true
 let locationsPromise: Promise<void> | null = null
 const loadLocations = () => {
   locationsPromise ??= fetch('/api/photos/locations')
@@ -396,65 +399,87 @@ const loadLocations = () => {
   return locationsPromise
 }
 
-onMounted(async () => {
-  if (!mapEl.value || !token) return
+// 主题监听（语言监听需要重建地图，单独处理）；只注册一次，随组件卸载释放
+setupMapWatchers(() => map)
+
+watch(lang, (newLang, oldLang) => {
+  if (!map || !mapEl.value || newLang === oldLang) return
+
+  // 入场飞行中切语言：停在当前位置，不重播
+  cancelIntro()
+  const center = map.getCenter()
+  const zoom = map.getZoom()
+  const bearing = map.getBearing()
+  const pitch = map.getPitch()
+
+  // 气泡先摘下放回池子，旧地图连同它的监听器一起销毁
+  pool.detachAll()
+  map.remove()
+
+  map = createMapboxMap(mapboxgl, mapEl.value, newLang, {
+    center: [center.lng, center.lat],
+    zoom,
+    bearing,
+    pitch,
+    basemap: layers.value.basemap,
+  })
+  bindMap(map)
+
+  const m1 = map
+  m1.on('style.load', () => { void onMapReady(m1) })
+})
+
+const destroyMap = () => {
+  abortIntro()
+  introPhase = 'waiting'
+  markersVisible.value = false
+  introTarget = null
+  targetSession = null
+  colorMode.setLocked(false)
+  pool.detachAll()
+  map?.remove()
+  map = null
+}
+
+const initMap = (tok: string) => {
+  destroyMap()
+  if (!mapEl.value || !tok) return
   // 入场前先整体透明；这里用脚本直接设置，之后的淡入也由脚本控制，不交给模板重渲染去覆盖
   setMapOpacity(0, 0)
-  mapboxgl.accessToken = token
+  mapboxgl.accessToken = tok
   try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch {}
 
   map = createMapboxMap(mapboxgl, mapEl.value, lang.value, { basemap: layers.value.basemap })
   bindMap(map)
 
   // 由于容器改为 position: fixed + 100vh，初始化后主动触发一次尺寸同步
-  try { requestAnimationFrame(() => { try { map!.resize() } catch {} }) } catch {}
+  try { requestAnimationFrame(() => { try { map?.resize() } catch {} }) } catch {}
 
   // 与地图样式加载并行解析目标位置，样式就绪时通常已经有结果
   targetSession = startIntroTargetSession(async () => { await loadLocations(); return markersData })
   const m0 = map
   m0.on('style.load', () => { void onMapReady(m0) })
-  for (const ev of INTERRUPT_EVENTS) mapEl.value.addEventListener(ev, cancelIntro, { capture: true, passive: true })
+}
 
-  // 主题监听（语言监听需要特殊处理，见下方）
-  setupMapWatchers(() => map)
+watch(token, (next, prev) => {
+  if (!alive || !tokenLoaded.value || next === prev) return
+  if (next) initMap(next)
+  else destroyMap()
+})
 
-  // 语言切换监听：由于 Standard 样式需要重建地图，单独处理
-  watch(lang, (newLang, oldLang) => {
-    if (!map || !mapEl.value || newLang === oldLang) return
-
-    // 入场飞行中切语言：停在当前位置，不重播
-    cancelIntro()
-    const center = map.getCenter()
-    const zoom = map.getZoom()
-    const bearing = map.getBearing()
-    const pitch = map.getPitch()
-
-    // 气泡先摘下放回池子，旧地图连同它的监听器一起销毁
-    pool.detachAll()
-    map.remove()
-
-    map = createMapboxMap(mapboxgl, mapEl.value, newLang, {
-      center: [center.lng, center.lat],
-      zoom,
-      bearing,
-      pitch,
-      basemap: layers.value.basemap,
-    })
-    bindMap(map)
-
-    const m1 = map
-    m1.on('style.load', () => { void onMapReady(m1) })
-  })
+onMounted(async () => {
+  if (mapEl.value) {
+    for (const ev of INTERRUPT_EVENTS) mapEl.value.addEventListener(ev, cancelIntro, { capture: true, passive: true })
+  }
+  const tok = await loadMapboxToken()
+  if (alive && tok) initMap(tok)
 })
 
 onBeforeUnmount(() => {
-  clearTimeout(markerTimer)
-  introRun++
+  alive = false
   if (mapEl.value) for (const ev of INTERRUPT_EVENTS) mapEl.value.removeEventListener(ev, cancelIntro, { capture: true })
-  colorMode.setLocked(false)
+  destroyMap()
   pool.destroy()
-  map?.remove()
-  map = null
 })
 </script>
 
@@ -474,8 +499,6 @@ onBeforeUnmount(() => {
   height: 100vh; /* 地图铺满整个视口，确保顶栏背后有内容可被模糊 */
   z-index: 0;
 }
-.tip { position: relative; z-index: 21; padding: 12px 16px; color: #c60; }
-
 /* 入场期间气泡先隐藏，镜头落稳后柔和浮现；作用在气泡外壳的子元素上，不与 Mapbox 自己设置的遮挡透明度冲突 */
 .map :deep(.map-marker > *) { transition: opacity 0.8s ease; }
 .map.markers-hidden :deep(.map-marker > *) { opacity: 0; transition: none; }

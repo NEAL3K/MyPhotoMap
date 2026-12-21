@@ -3,7 +3,7 @@ import path from 'node:path'
 import { promises as fsp } from 'node:fs'
 import { PATHS } from '../config'
 import { getApiUsageWithReset } from '../services/apiUsage'
-import { getApiKeyStatus, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
+import { getApiKeyStatus, getMapboxToken, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
 import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
 import { getResidence, setResidence } from '../services/residence'
 import {
@@ -146,8 +146,18 @@ configRouter.put('/preview-cache-limit', route((req, res) => {
   })
 }))
 
-// ---- API 密钥（界面保存的优先于 .env；永不返回或记录密钥原文）----
+// ---- API 密钥（界面保存的优先于 .env；密钥状态接口不返回原文，日志绝不记录密钥原文）----
 const KEY_PROVIDERS: KeyProvider[] = ['google', 'amap', 'mapbox']
+
+// 供本机前端地图运行时读取 Mapbox 密钥（已由 /api 的 loopbackGuard 限制仅本机访问）
+configRouter.get('/mapbox-token', (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ token: getMapboxToken() })
+  } catch {
+    res.status(500).json({ error: '读取 Mapbox 密钥失败' })
+  }
+})
 
 class BadInput extends Error {}
 

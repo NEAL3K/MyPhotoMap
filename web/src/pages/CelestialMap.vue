@@ -2,8 +2,8 @@
   <div class="page">
     <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="记忆星图" cosmos />
     <main class="main">
-      <div v-if="!token" class="tip">需要设置 VITE_MAPBOX_TOKEN 才能加载 Mapbox 地图。</div>
-      <div ref="mapEl" class="map" @mousemove="onMove" @mouseleave="clearGroup" @click="onClick">
+      <MapNoKeyState v-if="tokenLoaded && !token" />
+      <div v-show="token" ref="mapEl" class="map" @mousemove="onMove" @mouseleave="clearGroup" @click="onClick">
         <div v-show="token" class="cursor-ring" :style="ringStyle"></div>
         <ThumbnailPreview v-if="groupThumbs.length" :urls="groupThumbs" :x="ringCenter.x" :y="ringCenter.y" />
       </div>
@@ -17,12 +17,14 @@ import { useRouter } from 'vue-router'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
+import { useMapboxToken } from '../composables/mapboxToken'
 import ThumbnailPreview from '../components/ThumbnailPreview.vue'
 import PageTopBar from '../components/PageTopBar.vue'
+import MapNoKeyState from '../components/map/MapNoKeyState.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
-const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
+const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
 const { colorMode, mapTheme, lang, applyFog, applyLanguage, setupMapWatchers } = useMapCommon()
 const router = useRouter()
 
@@ -39,11 +41,34 @@ const ringStyle = computed(() => ({
 const activeGroup = ref<{ ids: string[], thumbs: string[] }>({ ids: [], thumbs: [] })
 const groupThumbs = computed(() => activeGroup.value.thumbs)
 
-onMounted(async () => {
-  if (!mapEl.value || !token) return
-  mapboxgl.accessToken = token
+let alive = true
+
+// 主题/语言监听（只注册一次）
+setupMapWatchers(() => map)
+
+// 同步图层配色（避免仅底图切换导致点样式不变）
+watch(mapTheme, () => {
+  try {
+    if (!map) return
+    const glow = mapTheme.value === 'day' ? '#3a5f7d' : '#bcd'
+    const core = mapTheme.value === 'day' ? '#222' : '#fff'
+    map.setPaintProperty('points-glow', 'circle-color', glow)
+    map.setPaintProperty('points-core', 'circle-color', core)
+  } catch {}
+})
+
+function destroyMap() {
+  clearGroup()
+  map?.remove()
+  map = null
+}
+
+function initMap(tok: string) {
+  destroyMap()
+  if (!mapEl.value || !tok) return
+  mapboxgl.accessToken = tok
   try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch {}
-  map = new mapboxgl.Map({
+  const m = new mapboxgl.Map({
     container: mapEl.value,
     style: 'mapbox://styles/mapbox/standard',
     config: {
@@ -55,22 +80,25 @@ onMounted(async () => {
     zoom: 1.5,
     projection: 'globe',
   })
-  try { requestAnimationFrame(() => { try { map!.resize() } catch {} }) } catch {}
-  map.on('style.load', async () => {
-    try { map!.resize() } catch {}
+  map = m
+  try { requestAnimationFrame(() => { try { if (map === m) m.resize() } catch {} }) } catch {}
+  m.on('style.load', async () => {
+    if (map !== m) return
+    try { m.resize() } catch {}
     // 统一使用通用雾效与语言配置
-    applyFog(map!)
-    applyLanguage(map!)
+    applyFog(m)
+    applyLanguage(m)
 
     const res = await fetch('/api/photos/locations')
     const list = await res.json()
+    if (map !== m) return
     const feats = list.filter((p: any) => p.longitude != null && p.latitude != null).map((p: any) => ({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [p.longitude, p.latitude] },
       properties: { id: p.id, thumbnailUrl: p.thumbnailUrl },
     }))
-    map!.addSource('photos', { type: 'geojson', data: { type: 'FeatureCollection', features: feats } })
-    map!.addLayer({
+    m.addSource('photos', { type: 'geojson', data: { type: 'FeatureCollection', features: feats } })
+    m.addLayer({
       id: 'points-glow',
       type: 'circle',
       source: 'photos',
@@ -81,7 +109,7 @@ onMounted(async () => {
         'circle-blur': 0.8,
       },
     })
-    map!.addLayer({
+    m.addLayer({
       id: 'points-core',
       type: 'circle',
       source: 'photos',
@@ -93,23 +121,23 @@ onMounted(async () => {
       },
     })
   })
+}
 
-  // 主题/语言监听
-  setupMapWatchers(() => map)
-
-  // 同步图层配色（避免仅底图切换导致点样式不变）
-  watch(mapTheme, () => {
-    try {
-      if (!map) return
-      const glow = mapTheme.value === 'day' ? '#3a5f7d' : '#bcd'
-      const core = mapTheme.value === 'day' ? '#222' : '#fff'
-      map.setPaintProperty('points-glow', 'circle-color', glow)
-      map.setPaintProperty('points-core', 'circle-color', core)
-    } catch {}
-  })
+watch(token, (next, prev) => {
+  if (!alive || !tokenLoaded.value || next === prev) return
+  if (next) initMap(next)
+  else destroyMap()
 })
 
-onBeforeUnmount(() => { map?.remove(); map = null })
+onMounted(async () => {
+  const tok = await loadMapboxToken()
+  if (alive && tok) initMap(tok)
+})
+
+onBeforeUnmount(() => {
+  alive = false
+  destroyMap()
+})
 
 function clearGroup() { activeGroup.value = { ids: [], thumbs: [] } }
 
@@ -145,7 +173,7 @@ function onClick() {
 </script>
 
 <style scoped>
-.page { min-height: 100%; background: transparent; }
+.page { min-height: 100%; background: #0a0e1a; }
 .main { padding-top: 64px; background: transparent; }
 .map {
   position: fixed;
@@ -155,6 +183,5 @@ function onClick() {
   cursor: none;
   z-index: 0;
 }
-.tip { position: relative; z-index: 21; padding: 12px 16px; color: #c60; }
 .cursor-ring { position: absolute; border: 2px dashed; border-radius: 999px; transform: translate(-50%, -50%); pointer-events: none; z-index: 9; backdrop-filter: blur(1px); }
 </style>
