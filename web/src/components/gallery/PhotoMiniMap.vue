@@ -168,7 +168,6 @@ onBeforeUnmount(() => {
     border: 1px solid var(--v-border);
     background: rgba(128, 128, 128, 0.12);
     color: var(--v-text-muted);
-    --nokey-link: var(--v-accent);
 }
 
 .mini-map-canvas {

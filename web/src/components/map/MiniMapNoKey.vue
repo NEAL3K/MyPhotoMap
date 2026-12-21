@@ -59,7 +59,7 @@ import { openSettings } from '../../composables/settingsControl'
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--nokey-link, #7db2ff);
+  color: var(--ui-link);
   font-size: 13px;
   cursor: pointer;
   transition: opacity 0.2s ease;

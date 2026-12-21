@@ -256,7 +256,6 @@ onBeforeUnmount(() => {
     border: 1px solid var(--g-border);
     background: var(--g-surface);
     color: var(--g-text-muted);
-    --nokey-link: var(--g-accent);
     transition: border-color 0.4s, background-color 0.4s;
 }
 
