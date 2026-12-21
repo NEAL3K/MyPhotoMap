@@ -559,7 +559,7 @@ import {
 } from './types'
 import '../settings/settings.css'
 import './library-buttons.css'
-import { batchPlan, generatedCount, isScannable, kindPlanOf, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
+import { batchPlan, cacheBytesOf, generatedCount, isScannable, kindPlanOf, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
 
 type ThumbStatus = { total: number; done: number; pending: number; missingSource: number; bytes: number }
 type MiniThumbStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
@@ -873,7 +873,7 @@ const curParts = computed<StorageParts>(() => {
   const snap = storage.snapshot.value
   const l = cur.value
   if (!snap || !l) return emptyParts()
-  return snap.libraries.find((x) => x.root === l.root) ?? emptyParts()
+  return snap.libraries.find((x) => sameRoot(x.root, l.root)) ?? emptyParts()
 })
 
 const curThumbhashBytes = computed(() => {
@@ -900,8 +900,10 @@ const allCacheBytes = computed(() =>
 const storageByKey = computed<Record<string, StorageParts>>(() => {
   const out: Record<string, StorageParts> = {}
   const snap = storage.snapshot.value
+  // 快照未就绪时保持空对象：cacheBytesOf 以键是否存在区分「尚未统计（回退摘要）」与「真实为 0」
+  if (!snap) return out
   for (const l of libs.value) {
-    out[keyOf(l)] = snap?.libraries.find((x) => x.root === l.root) ?? emptyParts()
+    out[keyOf(l)] = snap.libraries.find((x) => sameRoot(x.root, l.root)) ?? emptyParts()
   }
   return out
 })
@@ -911,7 +913,7 @@ const cacheBytesByKey = computed<Record<string, number>>(() => {
   const snap = storage.snapshot.value
   for (const l of libs.value) {
     const k = keyOf(l)
-    const p = snap?.libraries.find((x) => x.root === l.root)
+    const p = snap?.libraries.find((x) => sameRoot(x.root, l.root))
     const disk = p ? sumDiskBytes(p) : 0
     const th = maintSummaries.value[k]?.thumbhashBytes ?? 0
     out[k] = disk + th
@@ -933,11 +935,9 @@ const batchDelPreviewCount = computed(() => {
 })
 
 const batchDelPreviewBytes = computed(() => {
-  const snap = storage.snapshot.value
   let total = 0
   for (const l of batchOpLibs.value) {
-    const p = snap?.libraries.find((x) => x.root === l.root)
-    total += p?.screenPreviews.bytes ?? maintSummaries.value[keyOf(l)]?.previewBytes ?? 0
+    total += cacheBytesOf('preview', l, maintSummaries.value, storageByKey.value)
   }
   return total
 })
@@ -1177,7 +1177,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const ps = pvMaint.status.value
   const pTask = pvMaint.task.value
   const pErr = pvMaint.error.value || (pvMaint.failed.value ? `上次失败：${pvMaint.failed.value.error ?? '未知错误'}` : '')
-  const pBytes = p.screenPreviews.bytes || ps?.bytes || 0
+  const pBytes = cacheBytesOf('preview', l, maintSummaries.value, storageByKey.value)
   const modeLabel = PREVIEW_MODE_COPY[l.previewMode].label
   // 「按需」/「已关闭」的图库：补齐和重新生成都不处理（后端同样会跳过），所以不给补齐和重新生成按钮
   const pvSkip = skipReasonOf('preview', l)
@@ -1905,17 +1905,25 @@ async function doBatchKindRebuild() {
   }
 }
 
-function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]) {
+function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[], previewScope?: PreviewScope) {
   if (!targets.length) return
   const meta = KIND_META[kind]
   const count = generatedCount(kind, targets, maintSummaries.value)
   const bytes = bytesOfKindForTargets(kind, targets)
   const sizeText = bytes > 0 ? `，预计腾出 ${formatBytes(bytes)}` : ''
   batchOpError.value = ''
+  const title =
+    kind === 'preview' && previewScope === 'eager'
+      ? `清理 ${targets.length} 个常驻图库的高像素预览？`
+      : kind === 'preview' && previewScope === 'on-demand'
+        ? `清理 ${targets.length} 个按需图库的高像素预览？`
+        : kind === 'preview' && previewScope === 'all'
+          ? `清理全部 ${targets.length} 个图库的高像素预览？常驻和按需都会清。`
+          : `清理 ${targets.length} 个图库的${meta.label}缓存`
   batchKindDelCtx.value = {
     kind,
     targets,
-    title: `清理 ${targets.length} 个图库的${meta.label}缓存`,
+    title,
     body: `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张${meta.label}${sizeText}。`,
     note: `${meta.note} 原图文件不受影响。`,
   }
@@ -1953,15 +1961,10 @@ async function doBatchKindDelete() {
 }
 
 function bytesOfKindForTargets(kind: FeatureKey | 'preview', targets: LibraryInfo[]): number {
+  if (kind === 'geocode') return 0
   let total = 0
   for (const l of targets) {
-    const k = keyOf(l)
-    const st = storageByKey.value[k]
-    const s = maintSummaries.value[k]
-    if (kind === 'mini-thumb') total += st?.miniThumbs.bytes ?? 0
-    else if (kind === 'thumbhash') total += s?.thumbhashBytes ?? 0
-    else if (kind === 'heic') total += st?.previews.bytes ?? 0
-    else if (kind === 'preview') total += st?.screenPreviews.bytes || s?.previewBytes || 0
+    total += cacheBytesOf(kind, l, maintSummaries.value, storageByKey.value)
   }
   return total
 }

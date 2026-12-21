@@ -72,7 +72,7 @@ export function setScanThreads(value: number): number {
   return clamped
 }
 
-function keyOf(root: string | null): string {
+export function keyOf(root: string | null): string {
   if (root === null) return '__null__'
   const norm = normalizeKey(root)
   return process.platform === 'win32' ? norm.toLowerCase() : norm

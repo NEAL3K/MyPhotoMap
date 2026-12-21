@@ -1,11 +1,17 @@
 <template>
   <section class="lgc" role="region" :aria-label="`${nodeTitle} 维护详情`">
     <header class="lgc-head">
-      <div class="lgc-title-wrap">
-        <span class="lgc-sw" :class="toneClass" aria-hidden="true"></span>
-        <h5 class="lgc-title">{{ nodeTitle }}</h5>
-        <span v-if="badgeText" class="lgc-tag" :class="[badgeTone, { 'has-tip': !!badgeTip }]"
-          v-tooltip="badgeTip">{{ badgeText }}</span>
+      <div class="lgc-head-main">
+        <button v-if="nodeKey === 'preview-eager' || nodeKey === 'preview-on-demand'"
+          type="button" class="lgc-back" aria-label="返回高像素预览" @click="emit('select-node', 'preview')">
+          ‹ 高像素预览
+        </button>
+        <div class="lgc-title-wrap">
+          <span class="lgc-sw" :class="toneClass" aria-hidden="true"></span>
+          <h5 class="lgc-title">{{ nodeTitle }}</h5>
+          <span v-if="badgeText" class="lgc-tag" :class="[badgeTone, { 'has-tip': !!badgeTip }]"
+            v-tooltip="badgeTip">{{ badgeText }}</span>
+        </div>
       </div>
       <div class="lgc-head-right">
         <span v-if="headerSize" class="lgc-size">{{ headerSize }}</span>
@@ -16,24 +22,173 @@
       </div>
     </header>
 
-    <!-- ===== 单图库模式：固定三行（标题行 / 一句话现状 / 操作按钮或按需缓存上限设置行），不写长解释 ===== -->
-    <template v-if="mode === 'single' && singleLib">
-      <p class="lgc-desc">{{ singleDesc }}</p>
+    <!-- ===== 高像素预览三张卡片：总卡片 / 常驻 / 按需（单图库与全部图库同一结构） ===== -->
+    <template v-if="isPreviewCard">
+      <!-- 总卡片：高像素预览 -->
+      <template v-if="nodeKey === 'preview'">
+        <div class="lgc-pv-rows">
+          <button type="button" class="lgc-pv-row" :disabled="pvSplit.eagerLibs.length === 0"
+            @click="emit('select-node', 'preview-eager')">
+            <span class="lgc-pv-line solid" aria-hidden="true"></span>
+            <span class="lgc-pv-name">常驻</span>
+            <span v-if="pvSplit.eagerLibs.length > 0" class="lgc-pv-mid">
+              {{ pvSplit.eagerLibs.length }} 个图库 · 已有 {{ pvSplit.eagerDone.toLocaleString() }} / {{ pvSplit.eagerTotal.toLocaleString() }} 张
+            </span>
+            <span v-else class="lgc-pv-mid muted">暂无图库</span>
+            <template v-if="pvSplit.eagerLibs.length > 0">
+              <span class="lgc-pv-size">{{ formatBytes(pvSplit.eagerBytes) }}</span>
+              <span class="lgc-pv-chev" aria-hidden="true">›</span>
+            </template>
+          </button>
 
-      <!-- 单图库「按需」高像素预览：与全部图库共用同一条灰色「按需缓存上限」设置行，清理缓存放行内最右 -->
-      <OnDemandCacheLimitBar
-        v-if="isSingleOnDemandPreview"
-        mode="single"
-        :all-libs="allLibs"
-        :focus-lib="singleLib"
-        :summaries="summaries"
-        :storage-by-key="storageByKey"
-        :can-clear="!!singleDanger"
-        :clear-disabled="batchBusy"
-        v-model:open="limitOpen"
-        @clear="singleDanger?.action()"
-        @limit-saved="emit('limit-saved')"
-      />
+          <button type="button" class="lgc-pv-row" :disabled="pvSplit.onDemandLibs.length === 0"
+            @click="emit('select-node', 'preview-on-demand')">
+            <span class="lgc-pv-line dashed" aria-hidden="true"></span>
+            <span class="lgc-pv-name">按需</span>
+            <span v-if="pvSplit.onDemandLibs.length > 0" class="lgc-pv-mid">
+              {{ pvSplit.onDemandLibs.length }} 个图库 · 已有 {{ pvSplit.onDemandDone.toLocaleString() }} 张 · 上限 {{ limitLabelText }}
+            </span>
+            <span v-else class="lgc-pv-mid muted">暂无图库</span>
+            <template v-if="pvSplit.onDemandLibs.length > 0">
+              <span class="lgc-pv-size">{{ formatBytes(pvSplit.onDemandBytes) }}</span>
+              <span class="lgc-pv-chev" aria-hidden="true">›</span>
+            </template>
+          </button>
+
+          <div v-if="pvSplit.offLibs.length > 0" class="lgc-pv-row is-static">
+            <span class="lgc-pv-line dotted" aria-hidden="true"></span>
+            <span class="lgc-pv-name">关闭</span>
+            <span class="lgc-pv-mid muted">{{ pvSplit.offLibs.length }} 个图库 · 不生成</span>
+          </div>
+        </div>
+
+        <div v-if="pvActiveDelCount > 0" class="lgc-actions">
+          <div class="lgc-acts-right">
+            <button type="button" class="lib-danger-link" :disabled="batchBusy"
+              @click="emit('batch-kind-delete', 'preview', pvActiveLibs, 'all')">清理缓存</button>
+          </div>
+        </div>
+      </template>
+
+      <!-- 常驻卡片 -->
+      <template v-else-if="nodeKey === 'preview-eager'">
+        <p v-if="pvSplit.eagerLibs.length === 0" class="lgc-desc lgc-empty-msg">
+          还没有常驻图库。到「高像素预览」的各图库明细里，把准备方式切到「常驻」。
+        </p>
+        <template v-else>
+          <p class="lgc-desc">已有 {{ pvSplit.eagerDone.toLocaleString() }} / {{ pvSplit.eagerTotal.toLocaleString() }} 张</p>
+
+          <LibraryTaskBar v-if="mode === 'single' && singleTask" :task="singleTask" class="lgc-task" />
+          <div v-else-if="mode === 'single' && singleBanner" class="lgc-banner" :class="{ 'is-err': singleBanner.isError }">
+            <span class="lgc-banner-text">{{ singleBanner.text }}</span>
+            <button type="button" class="lgc-banner-x" aria-label="关闭提示" @click="singleBanner.dismiss()">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+
+          <div v-if="!(mode === 'single' && singleTask) && hasEagerActions" class="lgc-actions">
+            <div v-if="eagerPlan.fill > 0 || eagerPlan.rebuild > 0" class="lgc-acts-left">
+              <span v-if="eagerPlan.fill > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
+                <button type="button" class="act-btn primary lgc-btn" :disabled="batchBusy || !eagerPlan.fillLibs.length"
+                  @click="onEagerFill">补齐</button>
+              </span>
+              <button v-if="eagerPlan.rebuild > 0" type="button" class="act-btn lgc-btn"
+                :disabled="batchBusy || !eagerPlan.rebuildLibs.length"
+                @click="onEagerRebuild">全部重新生成</button>
+            </div>
+            <div v-if="eagerDelCount > 0" class="lgc-acts-right">
+              <button type="button" class="lib-danger-link" :disabled="batchBusy"
+                @click="emit('batch-kind-delete', 'preview', pvSplit.eagerLibs, 'eager')">清理缓存</button>
+            </div>
+          </div>
+        </template>
+      </template>
+
+      <!-- 按需卡片 -->
+      <template v-else-if="nodeKey === 'preview-on-demand'">
+        <p v-if="pvSplit.onDemandLibs.length === 0" class="lgc-desc lgc-empty-msg">
+          还没有按需图库。到「高像素预览」的各图库明细里，把准备方式切到「按需」。
+        </p>
+        <p v-else class="lgc-desc">
+          已有 {{ pvSplit.onDemandDone.toLocaleString() }} 张<span class="lgc-desc-note"> · 看到哪张生成哪张</span>
+        </p>
+
+        <OnDemandCacheLimitBar
+          :mode="mode"
+          :all-libs="allLibs"
+          :focus-lib="mode === 'single' ? singleLib : null"
+          :summaries="summaries"
+          :storage-by-key="storageByKey"
+          v-model:open="limitOpen"
+          @limit-saved="onLimitSaved"
+        />
+
+        <!-- 清理缓存放在缓存上限栏外面、下一行，只清按需图库 -->
+        <div v-if="pvSplit.onDemandLibs.length > 0 && onDemandDelCount > 0" class="lgc-actions">
+          <div class="lgc-acts-right">
+            <button type="button" class="lib-danger-link" :disabled="batchBusy"
+              @click="emit('batch-kind-delete', 'preview', pvSplit.onDemandLibs, 'on-demand')">清理缓存</button>
+          </div>
+        </div>
+      </template>
+
+      <!-- 各图库明细表（全部图库模式；三张卡片沿用同一张表，范围各异） -->
+      <template v-if="mode === 'all'">
+        <div v-if="pvDetailLibs.length" class="lgc-detail">
+          <button type="button" class="lgc-detail-toggle" :aria-expanded="detailOpen" @click="detailOpen = !detailOpen">
+            <svg class="lgc-detail-caret" :class="{ open: detailOpen }" viewBox="0 0 16 16" width="12" height="12"
+              fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+              aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
+            <span>各图库明细 · {{ pvDetailLibs.length }} 个</span>
+            <span v-if="!detailOpen && pvDetailBrief" class="lgc-detail-brief">{{ pvDetailBrief }}</span>
+          </button>
+          <div v-if="detailOpen" class="lgc-detail-body">
+            <div class="lgc-list" role="table" aria-label="各图库明细">
+              <div class="lgc-row lgc-row-head" role="row">
+                <span role="columnheader">图库</span>
+                <span role="columnheader" class="num">进度</span>
+                <span role="columnheader" class="num">大小</span>
+                <span role="columnheader" class="act">准备方式</span>
+              </div>
+              <div v-for="item in detailRows" :key="item.key" class="lgc-row" role="row">
+                <span role="cell" class="lgc-cell-name">
+                  <button type="button" class="lgc-row-name" @click="emit('select-lib', item.lib)">
+                    <span class="lgc-row-name-text">{{ nameOf(item.lib) }}</span>
+                    <span v-if="item.lib.root !== null && !item.lib.online" class="lgc-warn-tag">离线</span>
+                  </button>
+                </span>
+                <span role="cell" class="lgc-row-stat num" :class="{ muted: item.off, warn: item.warn }">{{ item.statusText }}</span>
+                <span role="cell" class="lgc-row-size num">{{ item.sizeText }}</span>
+                <div role="cell" class="lgc-cell-act">
+                  <div v-if="item.task" class="lgc-row-task">
+                    <span class="lgc-row-pct">{{ taskPctText(item.task) }}</span>
+                    <button type="button" class="lgc-row-cancel" :aria-label="`取消 ${nameOf(item.lib)} 的任务`"
+                      :disabled="item.task.cancelling" @click="askCancel(item.task)">取消</button>
+                  </div>
+                  <div v-else class="lgc-mini-pill" role="group"
+                    :aria-label="`${nameOf(item.lib)} 高像素预览方式`">
+                    <button type="button" :class="{ on: item.lib.previewMode === 'eager' }"
+                      :aria-pressed="item.lib.previewMode === 'eager'" :disabled="batchBusy"
+                      v-tooltip="PREVIEW_MODE_COPY.eager.tip"
+                      @click="emit('set-preview-mode', 'eager', [item.lib])">{{ PREVIEW_MODE_COPY.eager.label }}</button>
+                    <button type="button" :class="{ on: item.lib.previewMode === 'on-demand' }"
+                      :aria-pressed="item.lib.previewMode === 'on-demand'" :disabled="batchBusy"
+                      v-tooltip="PREVIEW_MODE_COPY['on-demand'].tip"
+                      @click="emit('set-preview-mode', 'on-demand', [item.lib])">{{ PREVIEW_MODE_COPY['on-demand'].label }}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p v-else-if="nodeKey === 'preview'" class="lgc-note">请先在上方选择至少一个图库。</p>
+      </template>
+    </template>
+
+    <!-- ===== 单图库模式：固定三行（标题行 / 一句话现状 / 操作按钮），不写长解释 ===== -->
+    <template v-else-if="mode === 'single' && singleLib">
+      <p class="lgc-desc">{{ singleDesc }}</p>
 
       <!-- 运行中任务进度与取消 -->
       <LibraryTaskBar v-if="singleTask" :task="singleTask" class="lgc-task" />
@@ -47,8 +202,8 @@
         </button>
       </div>
 
-      <!-- 第三行：操作按钮，主按钮在左，「清理缓存」在右；用不了的操作直接隐藏，不放灰按钮（单图库按需的清理缓存已移入上方设置行） -->
-      <div v-if="!singleTask && !isSingleOnDemandPreview && hasSingleActions" class="lgc-actions">
+      <!-- 第三行：操作按钮，主按钮在左，「清理缓存」在右；用不了的操作直接隐藏，不放灰按钮 -->
+      <div v-if="!singleTask && hasSingleActions" class="lgc-actions">
         <div v-if="singlePrimary || singleSecondary.length" class="lgc-acts-left">
           <button v-if="singlePrimary" type="button" class="act-btn primary lgc-btn"
             :disabled="nodeKey === 'orig' && rescanOpen"
@@ -86,26 +241,12 @@
       </div>
     </template>
 
-    <!-- ===== 全部图库模式：汇总 + 按需缓存上限设置行 + 批量操作 + 明细列表 ===== -->
+    <!-- ===== 全部图库模式：汇总 + 批量操作 + 明细列表 ===== -->
     <template v-else>
       <p class="lgc-desc">{{ batchDesc }}</p>
       <p v-for="n in skipNotes" :key="n" class="lgc-skip-note">{{ n }}</p>
 
-      <!-- 高像素预览全局上限设置（仅 preview 节点显示；与单图库共用同一组件，清理缓存放行内最右） -->
-      <OnDemandCacheLimitBar
-        v-if="nodeKey === 'preview'"
-        mode="all"
-        :all-libs="allLibs"
-        :summaries="summaries"
-        :storage-by-key="storageByKey"
-        :can-clear="batchDelCount > 0"
-        :clear-disabled="batchBusy || !selectedLibs.length"
-        v-model:open="limitOpen"
-        @clear="emit('batch-kind-delete', 'preview', selectedLibs)"
-        @limit-saved="emit('limit-saved')"
-      />
-
-      <!-- 批量操作按钮：动词不带数字，具体张数与大小放确认框；不可用的操作直接隐藏（preview 的清理缓存已移入上方设置行） -->
+      <!-- 批量操作按钮：动词不带数字，具体张数与大小放确认框；不可用的操作直接隐藏 -->
       <div v-if="hasBatchActions" class="lgc-actions">
         <div v-if="!allOff && (batchFillCount > 0 || batchRebuildTotal > 0)" class="lgc-acts-left">
           <span v-if="batchFillCount > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
@@ -116,7 +257,7 @@
             :disabled="batchBusy || !rebuildLibs.length"
             @click="emit('batch-kind-rebuild', cacheKind, rebuildLibs)">全部重新生成</button>
         </div>
-        <div v-if="canBatchDelete && nodeKey !== 'preview' && batchDelCount > 0" class="lgc-acts-right">
+        <div v-if="canBatchDelete && batchDelCount > 0" class="lgc-acts-right">
           <button type="button" class="lib-danger-link" :disabled="batchBusy || !selectedLibs.length"
             @click="emit('batch-kind-delete', cacheKind as 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', selectedLibs)">清理缓存</button>
         </div>
@@ -178,7 +319,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import OnDemandCacheLimitBar from './OnDemandCacheLimitBar.vue'
 import ScanThreadSlider from './ScanThreadSlider.vue'
@@ -189,18 +330,30 @@ import { adoptTask, askCancel, type TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 import {
+  cacheBytesOf,
   generatedCount,
   kindPlanOf,
   libKindPlan,
   libKindStatus,
   PREVIEW_MODE_COPY,
-  previewBytesOf,
+  previewSplitOf,
   skipNote,
   skipReasonOf,
   type CacheKind,
+  type PreviewScope,
 } from './libraryCachePlan'
 
-export type GraphNodeKey = 'orig' | 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview' | 'gps' | 'geocode'
+export type GraphNodeKey =
+  | 'orig'
+  | 'thumb'
+  | 'mini-thumb'
+  | 'thumbhash'
+  | 'heic'
+  | 'preview'
+  | 'preview-eager'
+  | 'preview-on-demand'
+  | 'gps'
+  | 'geocode'
 export type { CacheKind }
 
 const props = defineProps<{
@@ -225,12 +378,13 @@ const limitOpen = defineModel<boolean>('limitOpen', { default: false })
 
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'select-node', key: GraphNodeKey): void
   (e: 'select-lib', lib: LibraryInfo): void
   (e: 'open-folder', lib: LibraryInfo): void
   (e: 'set-preview-mode', mode: PreviewMode, targets: LibraryInfo[]): void
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-rebuild', kind: CacheKind, targets: LibraryInfo[]): void
-  (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]): void
+  (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[], scope?: PreviewScope): void
   (e: 'limit-saved'): void
 }>()
 
@@ -241,6 +395,8 @@ const META: Record<GraphNodeKey, { title: string; tone: string }> = {
   thumbhash: { title: '占位图', tone: 'sc-hash' },
   heic: { title: 'HEIC 转换', tone: 'sc-heic' },
   preview: { title: '高像素预览', tone: 'sc-preview' },
+  'preview-eager': { title: '常驻', tone: 'sc-preview' },
+  'preview-on-demand': { title: '按需', tone: 'sc-preview' },
   gps: { title: '位置（GPS）', tone: 'sc-gps' },
   geocode: { title: '地名', tone: 'sc-info' },
 }
@@ -248,24 +404,95 @@ const META: Record<GraphNodeKey, { title: string; tone: string }> = {
 const nodeTitle = computed(() => META[props.nodeKey].title)
 const toneClass = computed(() => META[props.nodeKey].tone)
 
+const isPreviewCard = computed(
+  () => props.nodeKey === 'preview' || props.nodeKey === 'preview-eager' || props.nodeKey === 'preview-on-demand',
+)
 const isCacheKind = (k: GraphNodeKey): k is CacheKind =>
   k === 'thumb' || k === 'mini-thumb' || k === 'thumbhash' || k === 'heic' || k === 'preview'
 const cacheKind = computed<CacheKind | null>(() => (isCacheKind(props.nodeKey) ? props.nodeKey : null))
 const canBatchDelete = computed(() => cacheKind.value !== null && cacheKind.value !== 'thumb')
 
+// ===== 高像素预览三张卡片共用同一份拆分统计（与关系图节点同源） =====
+const pvScopeLibs = computed(() => (props.mode === 'single' ? (props.singleLib ? [props.singleLib] : []) : props.selectedLibs))
+const pvSplit = computed(() => previewSplitOf(pvScopeLibs.value, props.summaries, props.storageByKey))
+const pvActiveLibs = computed(() => [...pvSplit.value.eagerLibs, ...pvSplit.value.onDemandLibs])
+const pvActiveDelCount = computed(() => generatedCount('preview', pvActiveLibs.value, props.summaries))
+const eagerPlan = computed(() => kindPlanOf('preview', pvSplit.value.eagerLibs, props.summaries))
+const eagerDelCount = computed(() => generatedCount('preview', pvSplit.value.eagerLibs, props.summaries))
+const onDemandDelCount = computed(() => generatedCount('preview', pvSplit.value.onDemandLibs, props.summaries))
+const hasEagerActions = computed(() => eagerPlan.value.fill > 0 || eagerPlan.value.rebuild > 0 || eagerDelCount.value > 0)
+
+const pvDetailLibs = computed(() => {
+  if (props.nodeKey === 'preview-eager') return pvSplit.value.eagerLibs
+  if (props.nodeKey === 'preview-on-demand') return pvSplit.value.onDemandLibs
+  return props.selectedLibs
+})
+const pvDetailBrief = computed(() => {
+  const n = pvSplit.value.eagerGapLibs
+  if (n <= 0) return ''
+  if (props.nodeKey === 'preview') return `${n} 个常驻图库有缺口`
+  if (props.nodeKey === 'preview-eager') return `${n} 个图库有缺口`
+  return ''
+})
+
+// 总卡片「按需」行显示当前全局缓存上限
+const limitMb = ref<number | null>(null)
+const limitLabelText = computed(() => {
+  const mb = limitMb.value
+  if (mb === null) return '…'
+  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
+})
+async function loadPreviewLimitMb() {
+  try {
+    const res = await fetch('/api/config/preview-cache-limit')
+    if (!res.ok) return
+    const d = await res.json()
+    if (Number.isFinite(Number(d.limitMb))) limitMb.value = Number(d.limitMb)
+  } catch {
+    // 忽略读取失败，维持占位
+  }
+}
+function onLimitSaved(savedMb: number) {
+  limitMb.value = savedMb
+  emit('limit-saved')
+}
+function onEagerFill() {
+  if (props.mode === 'single' && singlePrimary.value) {
+    singlePrimary.value.action()
+    return
+  }
+  emit('batch-kind-fill', 'preview', eagerPlan.value.fillLibs)
+}
+function onEagerRebuild() {
+  if (props.mode === 'single') {
+    const rebuild = singleSecondary.value.find((b) => b.label === '全部重新生成')
+    if (rebuild) {
+      rebuild.action()
+      return
+    }
+  }
+  emit('batch-kind-rebuild', 'preview', eagerPlan.value.rebuildLibs)
+}
+onMounted(() => {
+  void loadPreviewLimitMb()
+})
+watch(
+  () => isPreviewCard.value,
+  (v) => {
+    if (v && limitMb.value === null) void loadPreviewLimitMb()
+  },
+)
+
 // ===== 单图库模式：从 libraryCachePlan 与 rowsByKey 统一取数与操作 =====
 const singleRow = computed<MaintRowSpec | null>(() => {
   if (props.nodeKey === 'orig') return props.rowsByKey['scan'] ?? null
+  if (isPreviewCard.value) return props.rowsByKey['preview'] ?? null
   return props.rowsByKey[props.nodeKey] ?? null
 })
 
 const singleSummary = computed(() => (props.singleLib ? props.summaries[keyOf(props.singleLib)] : undefined))
 const singleTask = computed(() => singleRow.value?.task ?? null)
 const singleBanner = computed(() => singleRow.value?.banner ?? null)
-
-const isSingleOnDemandPreview = computed(
-  () => props.mode === 'single' && props.nodeKey === 'preview' && props.singleLib?.previewMode === 'on-demand',
-)
 
 const singleDesc = computed(() => {
   const l = props.singleLib
@@ -300,7 +527,7 @@ const singleDesc = computed(() => {
       if (p.relevant === 0) return '没有高像素照片'
       if (l.previewMode === 'off') return saved > 0 ? `已存 ${saved.toLocaleString()} 张缓存` : '暂无缓存'
       if (l.previewMode === 'on-demand') {
-        const myBytes = previewBytesOf(l, props.summaries, props.storageByKey)
+        const myBytes = cacheBytesOf('preview', l, props.summaries, props.storageByKey)
         return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张 · 本图库占用 ${formatBytes(myBytes)}`
       }
       return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张${offline ? ' · 文件夹当前离线' : ''}`
@@ -308,6 +535,7 @@ const singleDesc = computed(() => {
     if (kind === 'heic' && p.relevant === 0) return '没有 HEIC 照片'
     if (p.relevant === 0) return '没有照片'
     if (p.skip) return saved > 0 ? `已存 ${saved.toLocaleString()} 张缓存` : '暂无缓存'
+    if (p.counting) return '统计中…'
     const needOnline = (kind === 'thumb' || kind === 'heic') && offline
     return `已有 ${p.done.toLocaleString()} / ${p.total.toLocaleString()} 张${needOnline ? ' · 文件夹当前离线' : ''}`
   }
@@ -315,13 +543,22 @@ const singleDesc = computed(() => {
 })
 
 const headerSize = computed(() => {
+  if (props.nodeKey === 'preview') {
+    return pvSplit.value.totalBytes > 0 ? formatBytes(pvSplit.value.totalBytes) : ''
+  }
+  if (props.nodeKey === 'preview-eager') {
+    return pvSplit.value.eagerLibs.length > 0 && pvSplit.value.eagerBytes > 0
+      ? formatBytes(pvSplit.value.eagerBytes)
+      : ''
+  }
+  if (props.nodeKey === 'preview-on-demand') {
+    return pvSplit.value.onDemandLibs.length > 0 && pvSplit.value.onDemandBytes > 0
+      ? formatBytes(pvSplit.value.onDemandBytes)
+      : ''
+  }
   if (props.mode === 'single' && props.singleLib) {
     if (props.nodeKey === 'orig') return formatSize(props.singleLib.totalSize)
     if (props.nodeKey === 'gps' || props.nodeKey === 'geocode') return ''
-    if (props.nodeKey === 'preview') {
-      const b = previewBytesOf(props.singleLib, props.summaries, props.storageByKey)
-      return b > 0 ? formatBytes(b) : ''
-    }
     return singleRow.value?.sizeText && singleRow.value.sizeText !== '—' ? singleRow.value.sizeText : ''
   }
   if (props.nodeKey === 'orig') {
@@ -334,10 +571,18 @@ const headerSize = computed(() => {
 })
 
 const badgeText = computed(() => {
+  if (props.nodeKey === 'preview') {
+    return pvSplit.value.activeCount > 0 ? `${pvSplit.value.activeCount} 个图库合计` : '暂无图库'
+  }
+  if (props.nodeKey === 'preview-eager') {
+    return pvSplit.value.eagerLibs.length > 0 ? `${pvSplit.value.eagerLibs.length} 个图库` : '暂无图库'
+  }
+  if (props.nodeKey === 'preview-on-demand') {
+    return pvSplit.value.onDemandLibs.length > 0 ? `${pvSplit.value.onDemandLibs.length} 个图库` : '暂无图库'
+  }
   if (props.mode === 'single' && props.singleLib) {
     const l = props.singleLib
     if (singleTask.value) return singleTask.value.status === 'queued' ? '排队中' : '运行中'
-    if (props.nodeKey === 'preview') return PREVIEW_MODE_COPY[l.previewMode].label
     if (props.nodeKey === 'mini-thumb' && l.disabledFeatures?.['mini-thumb']) return '已关闭'
     if (props.nodeKey === 'thumbhash' && l.disabledFeatures?.thumbhash) return '已关闭'
     if (props.nodeKey === 'heic' && l.disabledFeatures?.heic) return '已关闭'
@@ -354,9 +599,8 @@ const badgeText = computed(() => {
 
 const badgeTip = computed(() => {
   if (props.nodeKey === 'thumb') return '相册墙离不开缩略图，无法关闭'
-  if (props.mode !== 'single' || !props.singleLib || singleTask.value) return ''
+  if (props.mode !== 'single' || !props.singleLib || singleTask.value || isPreviewCard.value) return ''
   const l = props.singleLib
-  if (props.nodeKey === 'preview') return PREVIEW_MODE_COPY[l.previewMode].tip
   if (props.nodeKey === 'geocode' && l.disabledFeatures?.geocode) return '扫描后不再自动查地名，仍可手动查询'
   if (
     (props.nodeKey === 'mini-thumb' && l.disabledFeatures?.['mini-thumb']) ||
@@ -501,14 +745,17 @@ const hasSingleActions = computed(() => !!singlePrimary.value || singleSecondary
 
 // ===== 全部图库模式：明细 + 批量操作 =====
 const taskKindOfNode = (k: GraphNodeKey): TaskInfo['kind'] | null =>
-  k === 'orig' ? 'scan' : k === 'gps' ? null : k
+  k === 'orig' ? 'scan'
+    : k === 'gps' ? null
+      : k === 'preview-eager' || k === 'preview-on-demand' ? 'preview'
+        : k
 
 const detailRows = computed(() => {
   const tk = taskKindOfNode(props.nodeKey)
-  return props.selectedLibs.map((l) => {
+  const list = isPreviewCard.value ? pvDetailLibs.value : props.selectedLibs
+  return list.map((l) => {
     const k = keyOf(l)
     const s = props.summaries[k]
-    const st = props.storageByKey[k]
     const task = tk ? props.activeTasks.find((t) => t.kind === tk && t.target === l.root) ?? null : null
     let statusText = '—'
     let bytes = 0
@@ -520,19 +767,14 @@ const detailRows = computed(() => {
       bytes = l.totalSize
       sizeText = formatSize(bytes)
       statusText = `${l.photoCount.toLocaleString()} 张`
-    } else if (isCacheKind(props.nodeKey)) {
+    } else if (isCacheKind(props.nodeKey) || isPreviewCard.value) {
       // 状态文字与批量表同一个函数；这里只补充大小
-      const kind = props.nodeKey
+      const kind: CacheKind = isPreviewCard.value ? 'preview' : (props.nodeKey as CacheKind)
       const stt = libKindStatus(kind, l, s)
       statusText = stt.text
       warn = stt.warn
       off = stt.muted
-      bytes =
-        kind === 'thumb' ? (st?.thumbs.bytes ?? 0)
-          : kind === 'mini-thumb' ? (st?.miniThumbs.bytes ?? 0)
-            : kind === 'thumbhash' ? (s?.thumbhashBytes ?? 0)
-              : kind === 'heic' ? (st?.previews.bytes ?? 0)
-                : previewBytesOf(l, props.summaries, props.storageByKey)
+      bytes = cacheBytesOf(kind, l, props.summaries, props.storageByKey)
       sizeText = bytes > 0 ? formatBytes(bytes) : '—'
     } else if (props.nodeKey === 'gps') {
       const pct = l.photoCount ? (Math.floor((l.gpsCount * 1000) / l.photoCount) / 10) : 0
@@ -579,8 +821,7 @@ const batchDelCount = computed(() => (cacheKind.value ? generatedCount(cacheKind
 const hasBatchActions = computed(() => {
   if (!cacheKind.value) return false
   const hasLeft = !allOff.value && (batchFillCount.value > 0 || batchRebuildTotal.value > 0)
-  // preview 节点的清理缓存已放进上方灰色「按需缓存上限」设置行最右边，底部不再重复
-  const hasRight = canBatchDelete.value && props.nodeKey !== 'preview' && batchDelCount.value > 0
+  const hasRight = canBatchDelete.value && batchDelCount.value > 0
   return hasLeft || hasRight
 })
 
@@ -602,6 +843,7 @@ const batchDesc = computed(() => {
   }
   if (allSelectedOnDemand.value) return `${n} 个图库都是按需，不计入`
   // 跟节点、按钮同一个数据来源（libraryCachePlan），只算会生成的图库；只写已有 X / Y 张，去掉「还差多少张」
+  if (nodePlan.value?.counting) return '统计中…'
   const done = nodePlan.value?.done ?? 0
   const total = nodePlan.value?.total ?? 0
   if (total === 0) return skipNotes.value.length ? '所选图库均不计入' : '所选图库没有符合条件的照片'
@@ -640,9 +882,137 @@ html.dark .lgc {
 
 .lgc-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+
+.lgc-head-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lgc-back {
+  padding: 0 2px;
+  margin-left: -2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-cap);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.lgc-back:hover {
+  color: var(--ui-text-highlighted);
+}
+
+.lgc-back:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+.lgc-desc-note {
+  color: var(--ui-text-muted);
+}
+
+.lgc-empty-msg {
+  color: var(--ui-text-muted);
+}
+
+/* 高像素预览总卡片的三行分支汇总 */
+.lgc-pv-rows {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+
+.lgc-pv-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  color: var(--ui-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.lgc-pv-row:hover:not(:disabled):not(.is-static) {
+  background: var(--ui-bg-accented);
+}
+
+.lgc-pv-row:disabled,
+.lgc-pv-row.is-static {
+  cursor: default;
+}
+
+.lgc-pv-row:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: -2px;
+}
+
+.lgc-pv-line {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  flex-shrink: 0;
+  border-top: 2px solid #e59a24;
+}
+
+.lgc-pv-line.dashed {
+  border-top-style: dashed;
+}
+
+.lgc-pv-line.dotted {
+  border-top-style: dotted;
+  border-top-color: var(--ui-text-muted);
+  opacity: 0.7;
+}
+
+.lgc-pv-name {
+  width: 36px;
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--ui-text-highlighted);
+}
+
+.lgc-pv-mid {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--sd-fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
+}
+
+.lgc-pv-mid.muted {
+  opacity: 0.7;
+}
+
+.lgc-pv-size {
+  flex-shrink: 0;
+  font-size: var(--sd-fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-highlighted);
+  white-space: nowrap;
+}
+
+.lgc-pv-chev {
+  flex-shrink: 0;
+  color: var(--ui-text-muted);
+  font-size: 14px;
+  line-height: 1;
 }
 
 .lgc-title-wrap {

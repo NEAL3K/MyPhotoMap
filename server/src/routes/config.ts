@@ -15,7 +15,7 @@ import {
   DEFAULT_PREVIEW_CACHE_LIMIT_MB,
   MIN_PREVIEW_CACHE_LIMIT_MB,
 } from '../services/librarySettings'
-import { evictOnDemandPreviews, getOnDemandPreviewBytes } from '../services/screenPreview'
+import { evictOnDemandPreviews, getOnDemandPreviewDisplayBytes } from '../services/screenPreview'
 import { route } from '../utils/apiError'
 
 export const configRouter = Router()
@@ -110,7 +110,7 @@ configRouter.get('/preview-cache-limit', route((_req, res) => {
   res.json({
     limitBytes,
     limitMb: Math.round(limitBytes / 1024 / 1024),
-    usedBytes: getOnDemandPreviewBytes(),
+    usedBytes: getOnDemandPreviewDisplayBytes(),
     defaultMb: DEFAULT_PREVIEW_CACHE_LIMIT_MB,
     minMb: MIN_PREVIEW_CACHE_LIMIT_MB,
   })
@@ -140,7 +140,7 @@ configRouter.put('/preview-cache-limit', route((req, res) => {
   res.json({
     limitBytes: savedBytes,
     limitMb: Math.round(savedBytes / 1024 / 1024),
-    usedBytes: getOnDemandPreviewBytes(),
+    usedBytes: getOnDemandPreviewDisplayBytes(),
     evicted: evict.evicted,
     freedBytes: evict.freedBytes,
   })

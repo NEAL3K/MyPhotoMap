@@ -1,25 +1,20 @@
 <template>
-  <!-- 单图库与全部图库共用的「按需缓存上限」灰色设置行：点左侧原地展开/收起，右侧「清理缓存」收起时也能点 -->
+  <!-- 「按需」分支卡片里的「缓存上限」栏：进度条与说明常驻显示，点标题行展开/收起修改上限 -->
   <div class="ocl" :class="{ open }">
-    <div class="ocl-head">
-      <button type="button" class="ocl-toggle" :aria-expanded="open" v-tooltip="CACHE_LIMIT_TIP" @click="open = !open">
-        <span class="ocl-title">按需缓存上限</span>
-        <span v-if="mode === 'single'" class="ocl-note">所有按需图库共用</span>
-        <span class="ocl-val">
-          <template v-if="limitLoaded">共占用 {{ formatBytes(totalDisplayBytes) }} / {{ formatMbLabel(limitSavedMb) }}</template>
-          <template v-else>读取中…</template>
-        </span>
-        <svg class="ocl-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
-          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M6 4l4 4-4 4" />
-        </svg>
-      </button>
-      <button v-if="canClear" type="button" class="lib-danger-link ocl-clear" :disabled="clearDisabled"
-        @click.stop="emit('clear')">清理缓存</button>
-    </div>
+    <button type="button" class="ocl-toggle" :aria-expanded="open" @click="open = !open">
+      <span class="ocl-title">缓存上限</span>
+      <span class="ocl-val">
+        <template v-if="limitLoaded">共占用 {{ formatBytes(totalDisplayBytes) }} / {{ formatMbLabel(limitSavedMb) }}</template>
+        <template v-else>读取中…</template>
+      </span>
+      <svg class="ocl-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
+        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 4l4 4-4 4" />
+      </svg>
+    </button>
 
-    <div v-if="open" class="ocl-body">
-      <!-- 按图库分段的进度条：高像素预览橙色色阶；单图库只亮本图库，其他按需图库为灰色 -->
+    <!-- 占用进度条（收起与展开都可见；高像素预览橙色色阶） -->
+    <div class="ocl-bar-wrap">
       <div class="ocl-bar" role="progressbar" :aria-label="barAriaLabel"
         :aria-valuenow="usedPct" aria-valuemin="0" aria-valuemax="100">
         <template v-if="mode === 'single' && plan.focus">
@@ -34,7 +29,10 @@
             v-tooltip="`${seg.label} · ${formatBytes(seg.bytes)}`"></div>
         </template>
       </div>
+      <p class="ocl-hint">所有按需图库共用这个上限，超出后先删最久没看的。</p>
+    </div>
 
+    <div v-if="open" class="ocl-body">
       <!-- 图例 -->
       <div v-if="mode === 'single' && plan.focus" class="ocl-legend">
         <span><i :style="{ background: plan.focus.color }"></i><b>本图库 {{ formatBytes(plan.focus.bytes) }}</b></span>
@@ -71,7 +69,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { StorageParts } from '../../composables/libraryStorage'
-import { CACHE_LIMIT_TIP, onDemandCachePlan } from './libraryCachePlan'
+import { onDemandCachePlan } from './libraryCachePlan'
 import { formatBytes, keyOf, type LibraryInfo, type LibraryMaintSummary } from './types'
 
 const props = defineProps<{
@@ -80,15 +78,12 @@ const props = defineProps<{
   focusLib?: LibraryInfo | null
   summaries: Record<string, LibraryMaintSummary>
   storageByKey: Record<string, StorageParts>
-  canClear?: boolean
-  clearDisabled?: boolean
 }>()
 
 const open = defineModel<boolean>('open', { default: false })
 
 const emit = defineEmits<{
-  (e: 'clear'): void
-  (e: 'limit-saved'): void
+  (e: 'limit-saved', limitMb: number): void
 }>()
 
 const CACHE_PRESETS = [
@@ -102,14 +97,13 @@ const CACHE_PRESETS = [
 const limitLoaded = ref(false)
 const limitSavedMb = ref(1024)
 const limitInputMb = ref('1024')
-const apiUsedBytes = ref(0)
 const limitBusy = ref(false)
 const limitMsg = ref('')
 const limitErr = ref(false)
 
 const limitBytes = computed(() => limitSavedMb.value * 1024 * 1024)
 
-// 与节点、卡片右上角、明细表共用 libraryCachePlan 的同一套计算
+// 占用字节只从 onDemandCachePlan 取数，与节点、卡片右上角、明细表同源
 const plan = computed(() =>
   onDemandCachePlan(
     props.allLibs,
@@ -120,8 +114,7 @@ const plan = computed(() =>
   ),
 )
 
-// 图库摘要就绪后直接用 plan.totalBytes（保证与各段之和、节点完全一致），加载前用接口返回值兜底
-const totalDisplayBytes = computed(() => (props.allLibs.length > 0 ? plan.value.totalBytes : apiUsedBytes.value))
+const totalDisplayBytes = computed(() => plan.value.totalBytes)
 
 const usedPct = computed(() => {
   if (limitBytes.value <= 0) return 0
@@ -141,7 +134,6 @@ async function loadLimit() {
     const d = await res.json()
     limitSavedMb.value = Number(d.limitMb ?? 1024)
     limitInputMb.value = String(limitSavedMb.value)
-    apiUsedBytes.value = Number(d.usedBytes ?? 0)
     limitLoaded.value = true
   } catch (e: any) {
     limitErr.value = true
@@ -179,13 +171,12 @@ async function saveLimit() {
     if (!res.ok) throw new Error(d?.error || `HTTP ${res.status}`)
     limitSavedMb.value = Number(d.limitMb ?? num)
     limitInputMb.value = String(limitSavedMb.value)
-    apiUsedBytes.value = Number(d.usedBytes ?? apiUsedBytes.value)
     const ev = Number(d.evicted ?? 0)
     const freed = Number(d.freedBytes ?? 0)
     limitMsg.value = ev > 0
       ? `已保存（已清理 ${ev} 张，腾出 ${formatBytes(freed)}）`
       : '已保存'
-    emit('limit-saved')
+    emit('limit-saved', limitSavedMb.value)
   } catch (e: any) {
     limitErr.value = true
     limitMsg.value = `保存失败：${e?.message || e}`
@@ -221,24 +212,16 @@ html.dark .ocl {
   --ocl-sep: #252529;
 }
 
-.ocl-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px 5px 12px;
-}
-
 .ocl-toggle {
   display: flex;
-  flex: 1;
-  flex-wrap: wrap;
+  width: 100%;
   align-items: center;
-  gap: 4px 8px;
+  gap: 8px;
   min-width: 0;
-  min-height: 28px;
-  padding: 2px 0;
+  min-height: 32px;
+  padding: 6px 12px 4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 10px 10px 0 0;
   background: transparent;
   font-family: var(--sd-font);
   font-size: var(--sd-fs-cap);
@@ -258,13 +241,8 @@ html.dark .ocl {
   white-space: nowrap;
 }
 
-.ocl-note {
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-  white-space: nowrap;
-}
-
 .ocl-val {
+  margin-left: auto;
   font-size: var(--sd-fs-cap);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-muted);
@@ -281,14 +259,23 @@ html.dark .ocl {
   transform: rotate(90deg);
 }
 
-.ocl-clear {
-  margin-left: auto;
-  flex-shrink: 0;
-  height: 28px;
+.ocl-bar-wrap {
+  padding: 2px 12px 10px;
+}
+
+.ocl.open .ocl-bar-wrap {
+  padding-bottom: 6px;
+}
+
+.ocl-hint {
+  margin: 6px 0 0;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.4;
+  color: var(--ui-text-muted);
 }
 
 .ocl-body {
-  padding: 2px 12px 12px;
+  padding: 0 12px 12px;
 }
 
 .ocl-bar {

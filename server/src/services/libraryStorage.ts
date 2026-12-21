@@ -218,10 +218,15 @@ const DEBOUNCE_MS = 800
 /** 任务运行中重算的最短间隔 */
 const PROGRESS_INTERVAL_MS = 8_000
 
+/** 现场生成预览等高频小变动触发重算的最短间隔（毫秒） */
+export const THROTTLE_MS = 5_000
+
 let snapshot: StorageSnapshot | null = null
 let running: Promise<StorageSnapshot | null> | null = null
 let rerun = false
 let timer: ReturnType<typeof setTimeout> | null = null
+let throttleTimer: ReturnType<typeof setTimeout> | null = null
+let lastThrottleAt = 0
 let lastProgressAt = 0
 const listeners = new Set<() => void>()
 
@@ -290,8 +295,34 @@ export function invalidateLibraryStorage(): void {
   timer.unref?.()
 }
 
+/** 通知有高频小变动（如看照片时现场生成预览）：合并请求，最多每 intervalMs（默认 5 秒）触发一次重算 */
+export function scheduleLibraryStorageRefresh(intervalMs = THROTTLE_MS): void {
+  const now = Date.now()
+  const wait = lastThrottleAt + intervalMs - now
+  if (wait <= 0) {
+    lastThrottleAt = now
+    if (throttleTimer) {
+      clearTimeout(throttleTimer)
+      throttleTimer = null
+    }
+    invalidateLibraryStorage()
+    return
+  }
+  if (throttleTimer) return
+  throttleTimer = setTimeout(() => {
+    throttleTimer = null
+    lastThrottleAt = Date.now()
+    invalidateLibraryStorage()
+  }, wait)
+  throttleTimer.unref?.()
+}
+
 /** 有待执行的重算时，立即执行并等它做完（测试用） */
 export async function flushLibraryStorage(): Promise<void> {
+  if (throttleTimer) {
+    clearTimeout(throttleTimer)
+    throttleTimer = null
+  }
   if (timer) {
     clearTimeout(timer)
     timer = null
@@ -303,6 +334,11 @@ export async function flushLibraryStorage(): Promise<void> {
 /** 开发 / 测试用：丢掉缓存 */
 export function resetLibraryStorageCache(): void {
   snapshot = null
+  if (throttleTimer) {
+    clearTimeout(throttleTimer)
+    throttleTimer = null
+  }
+  lastThrottleAt = 0
 }
 
 /**

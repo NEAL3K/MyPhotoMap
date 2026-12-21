@@ -125,7 +125,7 @@ export function getPreviewStatus(root?: string | null): PreviewStatus {
   }
   const bytes = (
     getDB()
-      .prepare(`SELECT COALESCE(SUM(previewSize), 0) AS n FROM photos p WHERE ${rootSql}`)
+      .prepare(`SELECT COALESCE(SUM(previewSize), 0) AS n FROM photos p WHERE p.previewKey IS NOT NULL AND ${rootSql}`)
       .get(...args) as { n: number }
   ).n
 

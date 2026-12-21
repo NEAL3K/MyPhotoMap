@@ -64,6 +64,8 @@ export type LibKindPlan = {
   /** 会生成的部分里，总共多少张、已经有多少张（被跳过时都是 0）：节点、卡片顶部的「已完成 X / Y」都用它 */
   total: number
   done: number
+  /** 硬盘快照尚未算完（仅 HEIC 可能为 true），此时 done 未知，不要当作 0 */
+  counting?: boolean
 }
 
 /** 单个图库某一类缓存的处理张数 */
@@ -72,6 +74,7 @@ export function libKindPlan(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSu
   let missing = 0
   let total = 0
   let done = 0
+  let counting = false
   if (kind === 'thumb') {
     total = s.photoCount
     done = s.thumbDone
@@ -83,15 +86,20 @@ export function libKindPlan(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSu
     done = s.thumbhashDone
   } else if (kind === 'heic') {
     total = s.heicEligible
-    done = s.heicDone
+    if (s.heicDone === null) {
+      counting = true
+      done = 0
+    } else {
+      done = s.heicDone
+    }
   } else {
     total = s.previewEligible
     done = s.previewDone
   }
-  missing = Math.max(0, total - done)
+  missing = counting ? 0 : Math.max(0, total - done)
   const skip = skipReasonOf(kind, lib)
   if (skip) return { fill: 0, rebuild: 0, skip, relevant: total, total: 0, done: 0 }
-  return { fill: missing, rebuild: total, skip: null, relevant: total, total, done }
+  return { fill: missing, rebuild: total, skip: null, relevant: total, total, done, ...(counting ? { counting: true } : {}) }
 }
 
 export type LibKindStatus = { text: string; warn: boolean; muted: boolean }
@@ -114,6 +122,7 @@ export function libKindStatus(kind: CacheKind, lib: LibraryInfo, s: LibraryMaint
   if (p.skip) return { text: '已关闭', warn: false, muted: true }
   if (!s) return { text: '—', warn: false, muted: false }
   if (kind === 'heic' && p.total === 0) return { text: '无 HEIC', warn: false, muted: false }
+  if (p.counting) return { text: '统计中…', warn: false, muted: true }
   const missing = p.fill
   return missing === 0 ? { text: '已完成', warn: false, muted: false } : { text: `差 ${missing.toLocaleString()} 张`, warn: true, muted: false }
 }
@@ -134,6 +143,8 @@ export type KindPlan = {
   rebuildLibs: LibraryInfo[]
   /** 因规则被跳过、且本来有东西可处理的图库 */
   skipped: { reason: SkipReason; libs: LibraryInfo[] }[]
+  /** 硬盘快照尚未算完（仅 HEIC 可能为 true） */
+  counting?: boolean
 }
 
 export type BatchPlan = {
@@ -202,6 +213,7 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
     let rebuild = 0
     let total = 0
     let done = 0
+    let counting = false
     for (const l of libs) {
       const p = libKindPlan(c.key, l, summaries[keyOf(l)])
       if (p.skip) {
@@ -211,6 +223,7 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
       activeLibs.push(l)
       total += p.total
       done += p.done
+      if (p.counting) counting = true
       if (p.fill > 0) {
         fill += p.fill
         fillLibs.push(l)
@@ -232,6 +245,7 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
       fillLibs,
       rebuildLibs,
       skipped: [...skippedMap].map(([reason, ls]) => ({ reason, libs: ls })),
+      ...(counting ? { counting: true } : {}),
     }
   })
   return {
@@ -252,7 +266,15 @@ export function generatedCount(kind: CacheKind, libs: LibraryInfo[], summaries: 
   for (const l of libs) {
     const s = summaries[keyOf(l)]
     if (!s) continue
-    n += kind === 'thumb' ? s.thumbDone : kind === 'mini-thumb' ? s.miniDone : kind === 'thumbhash' ? s.thumbhashDone : kind === 'heic' ? s.heicDone : s.previewDone
+    n += kind === 'thumb'
+      ? s.thumbDone
+      : kind === 'mini-thumb'
+        ? s.miniDone
+        : kind === 'thumbhash'
+          ? s.thumbhashDone
+          : kind === 'heic'
+            ? (s.heicDone ?? 0)
+            : s.previewDone
   }
   return n
 }
@@ -276,16 +298,84 @@ export function skipNotes(kinds: KindPlan[]): string[] {
   return [...byReason].map(([reason, set]) => skipNote(reason, set.size))
 }
 
-/** 单个图库高像素预览占用的真实字节数（节点、卡片右上角、明细表、按需缓存上限进度条共用同一口径） */
-export function previewBytesOf(
+export type StorageBytesEntry = {
+  thumbs?: { bytes: number }
+  miniThumbs?: { bytes: number }
+  previews?: { bytes: number }
+  screenPreviews?: { bytes: number }
+}
+
+/**
+ * 单个图库某类缓存占用的字节数（节点、卡片右上角、各图库明细、按需缓存上限、单图库维护行、清理确认框共用同一口径）：
+ * - 高像素预览：快照里有该图库记录就用它（包括 0，硬盘确实为 0 就显示 0），只有快照未就绪（缺该图库键）才回退 maint-summary
+ * - 缩略图 / 迷你缩略图 / HEIC：取硬盘快照；占位图：取 maint-summary 的 thumbhashBytes
+ */
+export function cacheBytesOf(
+  kind: CacheKind,
   lib: { root: string | null },
   summaries: Record<string, LibraryMaintSummary>,
-  storageByKey?: Record<string, { screenPreviews?: { bytes: number } }>,
+  storageByKey?: Record<string, StorageBytesEntry>,
 ): number {
   const k = keyOf(lib)
-  const disk = storageByKey?.[k]?.screenPreviews?.bytes ?? 0
-  if (disk > 0) return disk
+  const st = storageByKey?.[k]
+  if (kind === 'thumb') return Math.max(0, st?.thumbs?.bytes ?? 0)
+  if (kind === 'mini-thumb') return Math.max(0, st?.miniThumbs?.bytes ?? 0)
+  if (kind === 'thumbhash') return Math.max(0, summaries[k]?.thumbhashBytes ?? 0)
+  if (kind === 'heic') return Math.max(0, st?.previews?.bytes ?? 0)
+  const disk = st?.screenPreviews?.bytes
+  if (disk !== undefined) return Math.max(0, disk)
   return Math.max(0, summaries[k]?.previewBytes ?? 0)
+}
+
+export type PreviewScope = 'all' | 'eager' | 'on-demand'
+
+export type PreviewSplit = {
+  eagerLibs: LibraryInfo[]
+  onDemandLibs: LibraryInfo[]
+  offLibs: LibraryInfo[]
+  /** 常驻 + 按需的图库数（N） */
+  activeCount: number
+  eagerDone: number
+  eagerTotal: number
+  eagerBytes: number
+  eagerGapLibs: number
+  onDemandDone: number
+  onDemandBytes: number
+  /** 常驻 + 按需的大小之和（总节点与总卡片口径） */
+  totalBytes: number
+  /** 含已关闭图库的全部大小之和（顶部「缓存 xx MB」口径） */
+  allBytes: number
+}
+
+/** 高像素预览按「常驻 / 按需 / 关闭」拆分的统一取数（关系图节点与三张预览卡片共用） */
+export function previewSplitOf(
+  libs: LibraryInfo[],
+  summaries: Record<string, LibraryMaintSummary>,
+  storageByKey?: Record<string, StorageBytesEntry>,
+): PreviewSplit {
+  const eagerLibs = libs.filter((l) => l.previewMode === 'eager')
+  const onDemandLibs = libs.filter((l) => l.previewMode === 'on-demand')
+  const offLibs = libs.filter((l) => l.previewMode === 'off')
+  const eagerPlan = kindPlanOf('preview', eagerLibs, summaries)
+  const eagerBytes = eagerLibs.reduce((n, l) => n + cacheBytesOf('preview', l, summaries, storageByKey), 0)
+  const onDemandDone = generatedCount('preview', onDemandLibs, summaries)
+  const onDemandBytes = onDemandLibs.reduce((n, l) => n + cacheBytesOf('preview', l, summaries, storageByKey), 0)
+  const offBytes = offLibs.reduce((n, l) => n + cacheBytesOf('preview', l, summaries, storageByKey), 0)
+  const totalBytes = eagerBytes + onDemandBytes
+  return {
+    eagerLibs,
+    onDemandLibs,
+    offLibs,
+    activeCount: eagerLibs.length + onDemandLibs.length,
+    eagerDone: eagerPlan.done,
+    eagerTotal: eagerPlan.total,
+    eagerBytes,
+    eagerGapLibs: eagerPlan.fillLibs.length,
+    onDemandDone,
+    onDemandBytes,
+    totalBytes,
+    allBytes: totalBytes + offBytes,
+  }
 }
 
 /** 按需缓存上限进度条色阶：沿用高像素预览橙色由深到浅（6 档），不与缩略图蓝/迷你紫/占位青/HEIC 粉混淆 */
@@ -337,7 +427,7 @@ export function onDemandCachePlan(
       lib: l,
       key: keyOf(l),
       label: nameOf(l),
-      bytes: previewBytesOf(l, summaries, storageByKey),
+      bytes: cacheBytesOf('preview', l, summaries, storageByKey),
     }))
 
   const totalBytes = onDemandLibs.reduce((sum, x) => sum + x.bytes, 0)
@@ -392,7 +482,7 @@ export function onDemandCachePlan(
   if (focusLib) {
     const fKey = keyOf(focusLib)
     const fLabel = nameOf(focusLib)
-    const fBytes = previewBytesOf(focusLib, summaries, storageByKey)
+    const fBytes = cacheBytesOf('preview', focusLib, summaries, storageByKey)
     const hit = segments.find((s) => s.memberKeys.includes(fKey))
     const fColor = hit ? hit.color : ON_DEMAND_SHADES[0]
     const fSegments: (OnDemandSegment & { active: boolean })[] = []

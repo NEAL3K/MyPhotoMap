@@ -100,7 +100,7 @@
 
         <!-- ===== 连线层（整条线不响应点击，只有中点圆点能点；悬停/钉住时整条分支亮起） ===== -->
         <template v-for="e in edges" :key="e.key">
-          <path v-if="!e.off" class="lgv-edge" :class="[e.accent, hlCls(e.key), { dashed: e.dashed, run: e.running }]"
+          <path v-if="!e.off" class="lgv-edge" :class="[e.accent, hlCls(e.key), { dashed: e.dashed, run: e.running, 'is-dim': e.dim }]"
             :d="curve(e.x1, e.y1, e.x2, e.y2)" />
           <g v-else>
             <path class="lgv-edge off-seg" :class="[e.accent, hlCls(e.key)]" :d="curveStartHalf(e.x1, e.y1, e.x2, e.y2)" />
@@ -243,12 +243,13 @@
           v-model:detail-open="detailOpen"
           v-model:limit-open="limitOpen"
           @close="selectedNode = null"
+          @select-node="selectNode"
           @select-lib="emit('select-lib', $event)"
           @open-folder="emit('open-folder', $event)"
           @set-preview-mode="(m, ts) => emit('set-preview-mode', m, ts)"
           @batch-kind-fill="(k, ts) => emit('batch-kind-fill', k, ts)"
           @batch-kind-rebuild="(k, ts) => emit('batch-kind-rebuild', k, ts)"
-          @batch-kind-delete="(k, ts) => emit('batch-kind-delete', k, ts)"
+          @batch-kind-delete="(k, ts, scope) => emit('batch-kind-delete', k, ts, scope)"
           @limit-saved="emit('limit-saved')"
         />
       </div>
@@ -306,7 +307,7 @@ import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/d
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
 import OrphanCacheRow from './OrphanCacheRow.vue'
 import { scrollParentOf, smoothScrollTo } from './graphLayout'
-import { batchPlan, PREVIEW_MODE_COPY, previewBytesOf } from './libraryCachePlan'
+import { batchPlan, cacheBytesOf, PREVIEW_MODE_COPY, previewSplitOf, type PreviewScope } from './libraryCachePlan'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
@@ -340,7 +341,7 @@ const emit = defineEmits<{
   (e: 'set-preview-mode', mode: PreviewMode, targets: LibraryInfo[]): void
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-rebuild', kind: CacheKind, targets: LibraryInfo[]): void
-  (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]): void
+  (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[], scope?: PreviewScope): void
   (e: 'clean-other-cache'): void
   (e: 'limit-saved'): void
 }>()
@@ -449,6 +450,11 @@ function toggleNode(k: GraphNodeKey) {
   }
 }
 
+function selectNode(k: GraphNodeKey) {
+  selectedNode.value = k
+  void nextTick(() => revealCard())
+}
+
 // ===== 展开卡片时的布局：树和卡片同屏，只有一个滚动容器（外层面板），需要时平滑滚动 =====
 const rootRef = ref<HTMLElement>()
 const singleHeadRef = ref<HTMLElement>()
@@ -496,6 +502,7 @@ watch([detailOpen, limitOpen], () => {
 const focusKey = computed<GraphNodeKey | null>(() => {
   const k = hoverNodeKey.value ?? hoverBarKey.value ?? selectedNode.value
   if (!k || k === 'gps' || k === 'geocode') return null
+  if (k === 'preview-eager' || k === 'preview-on-demand') return 'preview'
   return k
 })
 
@@ -511,6 +518,8 @@ const PARENT: Record<GraphNodeKey, GraphNodeKey | null> = {
   thumb: 'orig',
   heic: 'orig',
   preview: 'orig',
+  'preview-eager': 'preview',
+  'preview-on-demand': 'preview',
   gps: 'orig',
   'mini-thumb': 'thumb',
   thumbhash: 'thumb',
@@ -559,11 +568,11 @@ function nodeCls(k: GraphNodeKey) {
 
 // ===== SVG 布局常量（节点之间横纵间距都留足，整棵树舒展） =====
 const VIEW_W = 806
-const VIEW_H = 396
+const VIEW_H = 422
 const ORIG_X = 8
 const ORIG_W = 158
 const ORIG_H = 68
-const ORIG_CY = 214
+const ORIG_CY = 226
 const ORIG_Y = ORIG_CY - ORIG_H / 2
 const ORIG_R = ORIG_X + ORIG_W
 
@@ -582,9 +591,11 @@ const posMini = rowAt(42, C3_H)
 const posThumb = rowAt(80, C2_H)
 const posHash = rowAt(118, C3_H)
 const posHeic = rowAt(176, C2_H)
+const posPvEager = rowAt(224, C3_H)
 const posPreview = rowAt(262, C2_H)
-const posGps = rowAt(348, C2_H)
-const posGeo = rowAt(348, C3_H)
+const posPvOnDemand = rowAt(300, C3_H)
+const posGps = rowAt(374, C2_H)
+const posGeo = rowAt(374, C3_H)
 
 const curve = (x1: number, y1: number, x2: number, y2: number) => {
   const cx = (x1 + x2) / 2
@@ -672,7 +683,7 @@ const agg = computed(() => {
       miniBytes += st.miniThumbs.bytes
       heicBytes += st.previews.bytes
     }
-    pvBytes += previewBytesOf(l, props.summaries, props.storageByKey)
+    pvBytes += cacheBytesOf('preview', l, props.summaries, props.storageByKey)
   }
 
   // 各类「已完成 X / 总数」：和卡片顶部、补齐按钮、批量表共用 libraryCachePlan 的同一份计划，只算会生成的图库
@@ -686,8 +697,8 @@ const agg = computed(() => {
   const hashPhotos = pk('thumbhash').total
   const heicDone = pk('heic').done
   const heicEligible = pk('heic').total
-  const pvDone = pk('preview').done
-  const pvEligible = pk('preview').total
+  const heicCounting = !!pk('heic').counting
+  const pvSplit = previewSplitOf(ts, props.summaries, props.storageByKey)
 
   const miniA = featureAgg(ts, 'mini-thumb')
   const hashA = featureAgg(ts, 'thumbhash')
@@ -761,28 +772,49 @@ const agg = computed(() => {
       ...heicA,
       bytes: heicBytes,
       ...taskProgress('heic', rootSet),
-      dotTone: dotOf(heicA.state, heicDone, heicEligible),
+      dotTone: heicCounting && heicA.state !== 'off' ? 'muted' : dotOf(heicA.state, heicDone, heicEligible),
       desc: heicA.state === 'off'
         ? `已关闭${heicBytes > 0 ? ` · ${formatBytes(heicBytes)}` : ''}`
         : heicEligible === 0
           ? '无 HEIC 照片'
-          : `${formatBytes(heicBytes)} · ${heicDone >= heicEligible ? '已完成' : `${heicDone}/${heicEligible}`}`,
+          : heicCounting
+            ? `${formatBytes(heicBytes)} · 统计中…`
+            : `${formatBytes(heicBytes)} · ${heicDone >= heicEligible ? '已完成' : `${heicDone}/${heicEligible}`}`,
     },
     preview: {
       mode: pvMode,
       countText: pvCountText,
+      /** 顶部「缓存 xx MB」与容量条用含已关闭图库的全部字节；节点与卡片用常驻+按需之和 */
       bytes: pvBytes,
+      branchBytes: pvSplit.totalBytes,
+      activeCount: pvSplit.activeCount,
       ...taskProgress('preview', rootSet),
-      dotTone: dotOf(pvMode === 'off' ? 'off' : 'on', pvDone, pvEligible),
-      desc: pvMode === 'off'
+      dotTone: null,
+      desc: pvMode === 'off' && ts.length > 0
         ? `已关闭${pvBytes > 0 ? ` · ${formatBytes(pvBytes)}` : ''}`
-        : pvMode === 'on-demand'
-          ? `${formatBytes(pvBytes)} · ${PREVIEW_MODE_COPY['on-demand'].label}`
-          : pvEligible === 0
-            ? pvMode === 'mixed' ? `${formatBytes(pvBytes)} · 无需补齐` : '无高像素照片'
-            : pvMode === 'mixed'
-              ? `${formatBytes(pvBytes)} · ${pvDone}/${pvEligible}`
-              : `${formatBytes(pvBytes)} · ${pvDone >= pvEligible ? '已完成' : `${pvDone}/${pvEligible}`}`,
+        : `${formatBytes(pvSplit.totalBytes)} · ${pvSplit.activeCount} 个图库`,
+    },
+    pvEager: {
+      empty: pvSplit.eagerLibs.length === 0,
+      count: pvSplit.eagerLibs.length,
+      bytes: pvSplit.eagerBytes,
+      done: pvSplit.eagerDone,
+      total: pvSplit.eagerTotal,
+      gapLibs: pvSplit.eagerGapLibs,
+      dotTone: pvSplit.eagerLibs.length === 0 ? null : pvSplit.eagerGapLibs > 0 ? 'warn' : 'ok',
+      desc: pvSplit.eagerLibs.length === 0
+        ? '暂无图库'
+        : `${formatBytes(pvSplit.eagerBytes)} · ${pvSplit.eagerDone.toLocaleString()}/${pvSplit.eagerTotal.toLocaleString()}`,
+    },
+    pvOnDemand: {
+      empty: pvSplit.onDemandLibs.length === 0,
+      count: pvSplit.onDemandLibs.length,
+      bytes: pvSplit.onDemandBytes,
+      done: pvSplit.onDemandDone,
+      dotTone: pvSplit.onDemandLibs.length === 0 ? null : 'ok',
+      desc: pvSplit.onDemandLibs.length === 0
+        ? '暂无图库'
+        : `${formatBytes(pvSplit.onDemandBytes)} · ${pvSplit.onDemandDone.toLocaleString()} 张`,
     },
     geo: {
       ...geoA,
@@ -808,6 +840,7 @@ type EdgeSpec = {
   off: boolean
   dashed: boolean
   running: boolean
+  dim?: boolean
 }
 
 const edges = computed<EdgeSpec[]>(() => {
@@ -817,7 +850,15 @@ const edges = computed<EdgeSpec[]>(() => {
     { key: 'heic', accent: 'sc-heic', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posHeic.cy, off: a.heic.state === 'off', dashed: false, running: a.heic.running },
     {
       key: 'preview', accent: 'sc-preview', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posPreview.cy,
-      off: a.preview.mode === 'off', dashed: a.preview.mode === 'on-demand' || a.preview.mode === 'mixed', running: a.preview.running,
+      off: a.preview.mode === 'off', dashed: a.preview.mode === 'on-demand', running: a.preview.running,
+    },
+    {
+      key: 'preview-eager', accent: 'sc-preview', x1: C2_R, y1: posPreview.cy, x2: C3_X, y2: posPvEager.cy,
+      off: false, dashed: false, running: a.preview.running && !a.pvEager.empty, dim: a.pvEager.empty,
+    },
+    {
+      key: 'preview-on-demand', accent: 'sc-preview', x1: C2_R, y1: posPreview.cy, x2: C3_X, y2: posPvOnDemand.cy,
+      off: false, dashed: true, running: false, dim: a.pvOnDemand.empty,
     },
     { key: 'gps', accent: 'sc-gps', x1: ORIG_R, y1: ORIG_CY, x2: C2_X, y2: posGps.cy, off: false, dashed: false, running: false },
     { key: 'mini-thumb', accent: 'sc-mini', x1: C2_R, y1: posThumb.cy, x2: C3_X, y2: posMini.cy, off: a.mini.state === 'off', dashed: false, running: a.mini.running },
@@ -866,7 +907,15 @@ const nodes = computed<NodeSpec[]>(() => {
     },
     {
       key: 'preview', accent: 'sc-preview', ...c2, ...posPreview, title: '高像素预览', sub: a.preview.desc,
-      aria: '高像素预览：点击管理文件', off: a.preview.mode === 'off', ring: { on: a.preview.running, progress: a.preview.progress }, dot: a.preview.dotTone,
+      aria: '高像素预览：点击管理文件', off: a.preview.mode === 'off', ring: { on: a.preview.running, progress: a.preview.progress }, dot: null,
+    },
+    {
+      key: 'preview-eager', accent: 'sc-preview', ...c3, ...posPvEager, title: '常驻', sub: a.pvEager.desc,
+      aria: '常驻高像素预览：点击管理常驻图库', off: a.pvEager.empty, ring: { on: a.preview.running && !a.pvEager.empty, progress: a.preview.progress }, dot: a.pvEager.dotTone,
+    },
+    {
+      key: 'preview-on-demand', accent: 'sc-preview', ...c3, ...posPvOnDemand, title: '按需', sub: a.pvOnDemand.desc,
+      aria: '按需高像素预览：点击管理按需图库与缓存上限', off: a.pvOnDemand.empty, ring: { on: false, progress: 0 }, dot: a.pvOnDemand.dotTone,
     },
     {
       key: 'gps', accent: 'sc-gps', ...c2, ...posGps, title: '位置 GPS', sub: `带 GPS ${a.gpsPct}%`,
@@ -888,7 +937,6 @@ const nodes = computed<NodeSpec[]>(() => {
   // 状态不一致时多一行说明，放在节点自己身上（不再用悬在两个节点之间的小标签）；加一行的节点上下各多出 8px，位置（中心线）不变
   const sub2: Partial<Record<GraphNodeKey, string>> = {
     heic: a.heic.state === 'mixed' ? a.heic.countText : '',
-    preview: a.preview.mode === 'mixed' ? a.preview.countText : '',
     'mini-thumb': a.mini.state === 'mixed' ? a.mini.countText : '',
     thumbhash: a.hash.state === 'mixed' ? a.hash.countText : '',
     geocode: a.geo.state === 'mixed' ? a.geo.countText : '',
@@ -1315,6 +1363,10 @@ html.dark .lgv-canvas {
 
 .lgv-edge.dashed {
   stroke-dasharray: 5 4;
+}
+
+.lgv-edge.is-dim {
+  opacity: 0.35;
 }
 
 .lgv-edge.off-seg {
