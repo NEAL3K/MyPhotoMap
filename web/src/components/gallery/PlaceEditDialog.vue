@@ -1233,7 +1233,6 @@ const subtitle = computed(() => {
 .pe-cand.on {
   background: var(--ui-bg-accented);
   color: var(--ui-text-highlighted);
-  box-shadow: inset 2px 0 0 var(--sd-chrome-strong);
 }
 
 .pe-cand:focus-visible {
