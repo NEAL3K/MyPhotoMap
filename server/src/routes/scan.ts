@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
+import { resolveCanonicalPath } from '../utils/folderPath'
 import { startScanTask } from '../services/scanTask'
 import { getCpuThreadInfo } from '../services/librarySettings'
 
@@ -33,8 +34,8 @@ scanRouter.post('/validate', async (req, res) => {
       })
     }
 
-    // 規範化路徑
-    const normalizedPath = path.normalize(trimmedPath)
+    // 規範化路徑（先做 path.resolve 與真實大小寫改寫）
+    const normalizedPath = resolveCanonicalPath(trimmedPath)
 
     try {
       const stat = await fsp.stat(normalizedPath)
@@ -94,8 +95,8 @@ scanRouter.post('/', async (req, res) => {
       })
     }
 
-    // 規範化路徑（處理 .. 和 . 等）
-    const normalizedPath = path.normalize(trimmedPath)
+    // 規範化路徑（先做 path.resolve 與真實大小寫改寫）
+    const normalizedPath = resolveCanonicalPath(trimmedPath)
 
     try {
       const stat = await fsp.stat(normalizedPath)

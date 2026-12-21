@@ -1,5 +1,5 @@
 import { enqueueTask, findActiveTask, type TaskInfo } from './tasks'
-import { normalizeKey } from '../utils/keys'
+import { resolveRootOpt } from './libraryRoot'
 import { countPendingPreviews, getPreviewStatus, runPreviewBackfill, type PreviewBackfillMode } from './previewBackfill'
 
 /**
@@ -12,7 +12,7 @@ export function startPreviewTask(
   root?: string | null,
   mode: PreviewBackfillMode = 'fill',
 ): { started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean } {
-  const normRoot = root === undefined ? undefined : root === null ? null : normalizeKey(root)
+  const normRoot = resolveRootOpt(root)
   const target = normRoot ?? null
   const existing = findActiveTask('preview', target)
   if (existing) {

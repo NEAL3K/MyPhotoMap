@@ -1,4 +1,4 @@
-import { normalizeKey } from '../utils/keys'
+import { resolveRootOpt } from './libraryRoot'
 import { enqueueTask, findActiveTask, type TaskInfo } from './tasks'
 import { countPendingThumbhashes, getThumbhashStatus, runThumbhashBackfill, type ThumbhashBackfillMode } from './thumbhashBackfill'
 
@@ -11,7 +11,7 @@ export function startThumbhashTask(
   root?: string | null,
   mode: ThumbhashBackfillMode = 'fill',
 ): { started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean } {
-  const normRoot = root === undefined ? undefined : root === null ? null : normalizeKey(root)
+  const normRoot = resolveRootOpt(root)
   const target = normRoot ?? null
   const existing = findActiveTask('thumbhash', target)
   if (existing) {

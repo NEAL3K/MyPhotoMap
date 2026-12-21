@@ -110,7 +110,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { sameFolder } from '../../utils/folderPath'
+import { samePath } from '../../utils/folderPath'
 import type { FsDirsResponse } from './types'
 import './library-wizard.css'
 
@@ -217,7 +217,7 @@ const upTarget = computed<string | null | undefined>(() => {
 })
 
 const canGoUp = computed(() => upTarget.value !== undefined)
-const isCurrent = (p: string) => !!props.currentPath && sameFolder(p, props.currentPath)
+const isCurrent = (p: string) => !!props.currentPath && samePath(p, props.currentPath)
 const blockedHere = computed(() => !loading.value && !!selectedPath.value && isCurrent(selectedPath.value))
 const canNext = computed(
   () => !loading.value && !!listing.value && listing.value.path !== null && !!selectedPath.value && !blockedHere.value,

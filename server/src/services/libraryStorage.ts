@@ -2,7 +2,7 @@ import fs, { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getDB } from '../db'
 import { PATHS } from '../config'
-import { normalizeKey } from '../utils/keys'
+import { pathCompareKey } from '../utils/folderPath'
 import { heicPreviewFileName } from '../utils/cacheNames'
 import { hasActiveTask, onTaskChange } from './tasks'
 
@@ -62,8 +62,8 @@ const dirOf = (c: Category) =>
         ? PATHS.PREVIEWS_BASE_PATH
         : PATHS.SCREEN_PREVIEWS_BASE_PATH
 
-// Windows 文件名不区分大小写
-const fold = (s: string) => (process.platform === 'win32' ? s.toLowerCase() : s)
+// 缓存文件名为 <id>.webp / <id>.jpg；Windows 上文件系统大小写不敏感，这里用小写做文件存在性去重
+const foldFile = (s: string) => (process.platform === 'win32' ? s.toLowerCase() : s)
 
 const STAT_CONCURRENCY = 24
 
@@ -84,7 +84,7 @@ async function listDir(root: string): Promise<Map<string, { name: string; size: 
       const name = names[next++]
       try {
         const st = await fsp.stat(path.join(root, name))
-        if (st.isFile()) out.set(fold(name), { name, size: st.size })
+        if (st.isFile()) out.set(foldFile(name), { name, size: st.size })
       } catch {
         // 统计途中被删了：不算
       }
@@ -107,7 +107,7 @@ async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: Orph
     screenPreviews: listed[3],
   }
 
-  const perRoot = new Map<string | null, StorageParts>()
+  const perRoot = new Map<string, { root: string | null; parts: StorageParts }>()
   const claimed: Record<Category, Set<string>> = {
     thumbs: new Set(),
     miniThumbs: new Set(),
@@ -118,15 +118,16 @@ async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: Orph
   // 认领一个文件：存在且还没被别的照片认领，才算进这个图库
   const claim = (c: Category, key: string | null | undefined, root: string | null) => {
     if (!key) return
-    const k = fold(normalizeKey(key))
+    const k = foldFile(key.replace(/\\/g, '/'))
     if (claimed[c].has(k)) return
     const f = files[c].get(k)
     if (!f) return
     claimed[c].add(k)
-    let parts = perRoot.get(root)
-    if (!parts) perRoot.set(root, (parts = emptyParts()))
-    parts[c].files++
-    parts[c].bytes += f.size
+    const rk = root === null ? '__null__' : pathCompareKey(root)
+    let entry = perRoot.get(rk)
+    if (!entry) perRoot.set(rk, (entry = { root, parts: emptyParts() }))
+    entry.parts[c].files++
+    entry.parts[c].bytes += f.size
   }
 
   const rows = getDB()
@@ -151,7 +152,7 @@ async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: Orph
   }
 
   // 数据库里没有照片的图库不会出现在列表里；这里只输出有文件的图库，界面按图库列表取，缺的当 0
-  const libraries: LibraryStorageItem[] = [...perRoot.entries()].map(([root, parts]) => ({ root, ...parts }))
+  const libraries: LibraryStorageItem[] = [...perRoot.values()].map(({ root, parts }) => ({ root, ...parts }))
 
   const other = emptyParts()
   const orphans: OrphanCacheFile[] = []

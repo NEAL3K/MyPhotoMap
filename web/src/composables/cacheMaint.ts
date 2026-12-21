@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { getToken } from '../utils/albumsApi'
+import { pathCompareKey, samePath } from '../utils/folderPath'
 import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo, type TaskKind } from './tasks'
 
 export type MaintMode = 'fill' | 'rebuild'
@@ -14,7 +15,7 @@ export type CacheMaintStatus = {
   bytes?: number
 }
 
-const keyOf = (root: string | null) => root ?? ''
+const keyOf = (root: string | null) => (root === null ? '' : pathCompareKey(root))
 
 /** 带鉴权令牌的 JSON 请求；401 时刷新令牌重试一次 */
 export async function authJson(url: string, method: string, body?: unknown): Promise<any> {
@@ -74,12 +75,12 @@ export function useCacheMaint<T extends CacheMaintStatus>(
   const task = computed<TaskInfo | null>(() => {
     const r = currentRoot.value
     if (r === undefined) return null
-    return activeTasks.value.find((t) => t.kind === opts.kind && t.target === r) ?? null
+    return activeTasks.value.find((t) => t.kind === opts.kind && samePath(t.target, r)) ?? null
   })
   const failed = computed<TaskInfo | null>(() => {
     const r = currentRoot.value
     if (r === undefined || task.value) return null
-    const last = tasks.value.find((t) => t.kind === opts.kind && t.target === r && !isActive(t))
+    const last = tasks.value.find((t) => t.kind === opts.kind && samePath(t.target, r) && !isActive(t))
     return last && last.status === 'failed' ? last : null
   })
 
@@ -94,7 +95,7 @@ export function useCacheMaint<T extends CacheMaintStatus>(
     if (root === undefined) return
     const k = keyOf(root)
     try {
-      const res = await fetch(`${opts.baseUrl}/status?root=${encodeURIComponent(k)}`)
+      const res = await fetch(`${opts.baseUrl}/status?root=${encodeURIComponent(root ?? '')}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = (await res.json()) as T
       statuses.value = { ...statuses.value, [k]: data }
@@ -154,7 +155,7 @@ export function useCacheMaint<T extends CacheMaintStatus>(
   const off = onTaskFinished((t) => {
     if (!refreshKinds.has(t.kind)) return
     const r = currentRoot.value
-    if (r !== undefined && (t.target === null || t.target === r)) {
+    if (r !== undefined && (t.target === null || samePath(t.target, r))) {
       void load(r)
     } else if (t.target !== null && statuses.value[keyOf(t.target)]) {
       const next = { ...statuses.value }

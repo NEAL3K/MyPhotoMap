@@ -1,4 +1,4 @@
-import { normalizeKey } from '../utils/keys'
+import { resolveRootOpt } from './libraryRoot'
 import { enqueueTask, findActiveTask, type TaskInfo } from './tasks'
 import { countPendingHeic, getHeicStatus, runHeicBackfill, type HeicBackfillMode } from './heicBackfill'
 
@@ -9,7 +9,7 @@ export function startHeicTask(
   root?: string | null,
   mode: HeicBackfillMode = 'fill',
 ): { started: boolean; pending: number; task?: TaskInfo; duplicate?: boolean } {
-  const normRoot = root === undefined ? undefined : root === null ? null : normalizeKey(root)
+  const normRoot = resolveRootOpt(root)
   const target = normRoot ?? null
   const existing = findActiveTask('heic', target)
   if (existing) {

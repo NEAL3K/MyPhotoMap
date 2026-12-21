@@ -14,6 +14,7 @@
  * 返回的对象会被写进结果摘要，界面按 kind 显示名称和完成提示。现有的三种见 scanTask.ts、libraries.ts（geocode）、previewTask.ts。
  */
 import crypto from 'node:crypto'
+import { samePath } from '../utils/folderPath'
 
 export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -133,10 +134,9 @@ export function onTaskChange(fn: (t: TaskInfo) => void): () => void {
 
 const isActive = (s: TaskStatus) => s === 'queued' || s === 'running'
 
-/** 目标比较：Windows 路径不区分大小写 */
+/** 目标比较：按路径形态统一规则（盘符 / UNC 不分大小写，POSIX 区分，忽略斜杠与尾斜杠差异） */
 function sameTarget(a: string | null, b: string | null): boolean {
-  if (a === null || b === null) return a === b
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  return samePath(a, b)
 }
 
 /** 当前任务（排队、运行中）在前，最近完成的在后 */

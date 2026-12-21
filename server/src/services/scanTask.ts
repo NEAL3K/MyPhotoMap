@@ -1,11 +1,11 @@
-import path from 'node:path'
-import { scanOnce, normalizeKey } from './scan'
+import { scanOnce } from './scan'
+import { resolveScanRoot } from './libraryRoot'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { startAutoGeocode } from './libraries'
 import { getDisabledFeatures, getScanThreads } from './librarySettings'
 
-/** 图库键：与 photos.scanRoot 同写法（绝对路径、/ 分隔） */
-export const libraryKeyOf = (folderPath: string) => normalizeKey(path.resolve(folderPath))
+/** 图库键：先改写成硬盘真实大小写，若库里已有同一图库则沿用库里写法 */
+export const libraryKeyOf = (folderPath: string) => resolveScanRoot(folderPath)
 
 /**
  * 把扫描登记成后台任务。同一个图库已有排队或运行中的扫描时不再新建，返回已有的任务。
