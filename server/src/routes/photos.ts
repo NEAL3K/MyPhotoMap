@@ -4,7 +4,7 @@ import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { validateFilter } from '../services/photoFilter'
 import { withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
-import { photoStats, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
+import { photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
 
 export const photosRouter = Router()
@@ -48,12 +48,15 @@ photosRouter.get('/locations', (_req, res) => {
   res.json(rows)
 })
 
-// 按筛选条件查询照片：{ filter?, limit?, offset?, order? }，返回 { total, photos }，每张带 localDay 和 placeSource。必须注册在 /:id 之前
+// 按筛选条件查询照片：{ filter?, limit?, offset?, order?, idsOnly? }，返回 { total, photos }（idsOnly=true 时仅返回 { total, ids }）。必须注册在 /:id 之前
 photosRouter.post(
   '/query',
   route((req, res) => {
     const body = req.body ?? {}
-    res.json(queryPhotos(validateFilter(body.filter), validatePage(body)))
+    const filter = validateFilter(body.filter)
+    const page = validatePage(body)
+    if (body.idsOnly === true) return res.json(queryPhotoIds(filter, page))
+    res.json(queryPhotos(filter, page))
   }),
 )
 

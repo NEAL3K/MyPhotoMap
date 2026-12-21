@@ -87,9 +87,24 @@ const years = computed(() =>
 const year = ref('')
 const yearIdx = computed(() => years.value.indexOf(year.value))
 
-// 年份列表变化（刷新/新增年份）：当前年不存在时回到最新一年
+// 年份列表变化（刷新/新增年份/筛选）：当前年不存在时跳到离当前年最近的有结果年份（同距离取较新的）
 watch(years, list => {
-    if (!list.includes(year.value)) year.value = list[list.length - 1] ?? ''
+    if (list.includes(year.value)) return
+    const cur = Number(year.value)
+    if (!cur || !list.length) {
+        year.value = list[list.length - 1] ?? ''
+        return
+    }
+    let best = list[list.length - 1]
+    let bestDist = Math.abs(Number(best) - cur)
+    for (let i = list.length - 2; i >= 0; i--) {
+        const d = Math.abs(Number(list[i]) - cur)
+        if (d < bestDist) {
+            bestDist = d
+            best = list[i]
+        }
+    }
+    year.value = best
 }, { immediate: true })
 
 function shiftYear(d: number) {
