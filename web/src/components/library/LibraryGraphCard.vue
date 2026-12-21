@@ -92,7 +92,7 @@
       <div v-if="nodeKey === 'preview'" class="lgc-limit">
         <button type="button" class="lgc-limit-toggle" :aria-expanded="limitOpen"
           v-tooltip="CACHE_LIMIT_TIP" @click="limitOpen = !limitOpen">
-          <span class="lgc-limit-title">缓存上限</span>
+          <span class="lgc-limit-title">按需缓存上限</span>
           <span class="lgc-limit-val">
             <template v-if="limitLoaded">已用 {{ formatBytes(limitUsedBytes) }} / {{ formatMbLabel(limitSavedMb) }}</template>
             <template v-else>读取中…</template>
