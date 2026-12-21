@@ -4,6 +4,7 @@ import path from 'node:path'
 import { PATHS } from './config'
 import { rowDayKey } from './services/days'
 import { cameraBrandOfExif, focalBandOfExif, lightSlotOf, orientationOf, parseFocalMm } from './services/filterDefs'
+import { matchesFolderPrefix } from './utils/folderPath'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -41,6 +42,10 @@ export function getDB() {
         typeof height === 'number' ? height : null,
         typeof aspectRatio === 'number' ? aspectRatio : null,
       ),
+    )
+    // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
+    db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
+      typeof storageKey === 'string' && typeof prefix === 'string' && matchesFolderPrefix(storageKey, prefix, ci === 1) ? 1 : 0,
     )
   }
   return db

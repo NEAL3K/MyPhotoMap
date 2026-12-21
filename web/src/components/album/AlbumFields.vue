@@ -130,6 +130,12 @@
           :aria-label="`编辑${DIM_LABELS[openDim]}`"
         >
           <p v-if="facetsError" class="fp-err">{{ facetsError }}</p>
+          <FolderTreePopover
+            v-else-if="openDim === 'folder'"
+            :filter="currentObj"
+            :folders="facets?.folders ?? []"
+            @change="applyNextFilter"
+          />
           <DateHeatmapPopover
             v-else-if="openDim === 'date'"
             :filter="currentObj"
@@ -198,6 +204,7 @@ import {
   filterSignature,
   formatDateChip,
   formatFocalChip,
+  formatFolderChip,
   formatGearChip,
   formatOrientationChip,
   formatPlaceChip,
@@ -218,8 +225,10 @@ import {
   type PhotoFilter,
   type PreviewTile,
 } from '../../utils/suggestionsApi'
+import { folderDisplayName } from '../../utils/folderSelection'
 import DateHeatmapPopover from './filter/DateHeatmapPopover.vue'
 import FocalPopover from './filter/FocalPopover.vue'
+import FolderTreePopover from './filter/FolderTreePopover.vue'
 import GearPopover from './filter/GearPopover.vue'
 import OrientationPopover from './filter/OrientationPopover.vue'
 import PlaceTreePopover from './filter/PlaceTreePopover.vue'
@@ -297,6 +306,7 @@ function chipAria(dim: SentenceDim): string {
 function chipText(dim: SentenceDim): string {
   const f = currentObj.value
   switch (dim) {
+    case 'folder': return formatFolderChip(f)
     case 'date': return formatDateChip(f)
     case 'place': return formatPlaceChip(f, facets.value, props.suggestedPlacesText)
     case 'gear': return formatGearChip(f, facets.value)
@@ -307,11 +317,30 @@ function chipText(dim: SentenceDim): string {
   }
 }
 
+// 只选一个文件夹且名称未填写（或仍是上一次自动填入的值）时，默认用文件夹名作为相册名；用户手动改过后不再覆盖
+let autoFolderName = ''
+
+function syncAutoFolderName(next: PhotoFilter) {
+  const onlyOne = next.folders?.length === 1 ? folderDisplayName(next.folders[0]) : ''
+  const curName = name.value
+  if (onlyOne) {
+    if (!curName.trim() || curName === autoFolderName) {
+      name.value = onlyOne
+      autoFolderName = onlyOne
+    }
+  } else if (autoFolderName && curName === autoFolderName) {
+    name.value = ''
+    autoFolderName = ''
+  }
+}
+
 async function applyNextFilter(next: PhotoFilter) {
   const low = document.documentElement.dataset.motion === 'low'
   const root = sentenceEl.value
   const before = root && !low ? snapshotRects(root) : null
-  currentObj.value = cleanFilter(next)
+  const cleaned = cleanFilter(next)
+  currentObj.value = cleaned
+  syncAutoFolderName(cleaned)
   await nextTick()
   if (root && before && !low) {
     playFlip(root, before, { duration: 280, stagger: 12, maxStagger: 80 })

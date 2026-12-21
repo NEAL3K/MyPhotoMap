@@ -78,6 +78,8 @@ export type PhotoFilter = {
   focalMax?: number
   timeSlots?: LightSlotKey[]
   orientations?: OrientationKey[]
+  /** 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」） */
+  folders?: string[]
 }
 
 export type Draft = {
@@ -142,7 +144,7 @@ export type BriefPhoto = {
   localDay: string | null
 }
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder'
 export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
 
 /** 预览网格里的一张：只有网格要用的字段 */
@@ -190,6 +192,22 @@ export type GearCameraFacet = { value: string; label: string; name: string; coun
 export type GearBrandFacet = { brand: string; count: number; cameras: GearCameraFacet[] }
 export type FocalHistBin = { label: string; min: number; max: number | null; count: number }
 
+export type FolderNode = {
+  path: string
+  name: string
+  count: number
+  directCount: number
+  children: FolderNode[]
+}
+
+export type LibraryFolderTree = {
+  root: string | null
+  name: string
+  count: number
+  directCount: number
+  children: FolderNode[]
+}
+
 export type AlbumFacetsResult = {
   total: number
   editedCount: number
@@ -204,6 +222,7 @@ export type AlbumFacetsResult = {
   hourHistogram: number[]
   orientations: { key: OrientationKey; label: string; count: number }[]
   edited: { yes: number; no: number }
+  folders: LibraryFolderTree[]
   zeroHint: ZeroHint | null
 }
 

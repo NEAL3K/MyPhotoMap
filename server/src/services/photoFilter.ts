@@ -1,4 +1,5 @@
 import { ApiError } from '../utils/apiError'
+import { folderCompareKey, folderPrefixOf, normalizeFolderPath } from '../utils/folderPath'
 import {
   FOCAL_BAND_KEYS,
   LIGHT_SLOT_KEYS,
@@ -39,6 +40,7 @@ export type PhotoFilter = {
   focalMax?: number // 最大焦距（mm，四舍五入整数比较，含）
   timeSlots?: LightSlotKey[] // 光线时段（拍摄地当地时间）
   orientations?: OrientationKey[] // 构图（按已转正的宽高比）
+  folders?: string[] // 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」）
 }
 
 const KEYS = [
@@ -59,10 +61,12 @@ const KEYS = [
   'focalMax',
   'timeSlots',
   'orientations',
+  'folders',
 ] as const
 const MAX_VALUES = 500 // 单个字段最多多少个取值，防止误传超大数组
 const MAX_DATE_RANGES = 400
 const MAX_TEXT = 200
+const MAX_PATH_TEXT = 1000
 
 const bad = (msg: string): never => {
   throw new ApiError(400, msg)
@@ -94,6 +98,25 @@ function textList(field: string, v: unknown): string[] | undefined {
     if (!t) return bad(`${field} 里不能有空字符串`)
     if (t.length > MAX_TEXT) return bad(`${field} 里的单项不能超过 ${MAX_TEXT} 个字符`)
     if (!out.includes(t)) out.push(t)
+  }
+  return out
+}
+
+function folderList(v: unknown): string[] | undefined {
+  const list = asList('folders', v)
+  if (!list) return undefined
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const x of list) {
+    if (typeof x !== 'string') return bad('folders 的每一项都必须是字符串')
+    const norm = normalizeFolderPath(x)
+    if (!norm) return bad('folders 里不能有空路径')
+    if (norm.length > MAX_PATH_TEXT) return bad(`folders 里的单项不能超过 ${MAX_PATH_TEXT} 个字符`)
+    const key = folderCompareKey(norm)
+    if (!seen.has(key)) {
+      seen.add(key)
+      out.push(norm)
+    }
   }
   return out
 }
@@ -251,6 +274,9 @@ export function validateFilter(input: unknown): PhotoFilter {
 
   const orientations = enumList('orientations', raw.orientations, ORIENTATION_KEYS)
   if (orientations) f.orientations = orientations
+
+  const folders = folderList(raw.folders)
+  if (folders) f.folders = folders
   return f
 }
 
@@ -353,6 +379,16 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
 
   if (f.timeSlots?.length) inList(LIGHT_SLOT_SQL(alias), f.timeSlots)
   if (f.orientations?.length) inList(ORIENTATION_SQL(alias), f.orientations)
+
+  if (f.folders?.length) {
+    const parts: string[] = []
+    for (const raw of f.folders) {
+      const { prefix, caseInsensitive } = folderPrefixOf(raw)
+      parts.push(`in_folder_prefix(${alias}.storageKey, ?, ?) = 1`)
+      params.push(prefix, caseInsensitive ? 1 : 0)
+    }
+    conds.push(parts.length === 1 ? parts[0] : `(${parts.join(' OR ')})`)
+  }
 
   return { where: conds.length ? conds.join(' AND ') : '1=1', params }
 }

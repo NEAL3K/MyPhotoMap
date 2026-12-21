@@ -20,6 +20,8 @@ export interface TreeNode {
   identity: string | null
   label: string
   count: number
+  /** 为 true 时表示节点本身还直接挂有不属于任何 children 的条目（如文件夹直属照片）：只勾满子项不会自动收拢成该上级 */
+  hasOwnItems?: boolean
   children: TreeNode[]
   parent: TreeNode | null
 }
@@ -37,6 +39,7 @@ export interface TreeSpec {
   identity: string | null
   label: string
   count: number
+  hasOwnItems?: boolean
   children?: TreeSpec[]
 }
 
@@ -49,6 +52,7 @@ export function buildSelectionTree(specs: TreeSpec[]): SelectionTree {
       identity: spec.identity,
       label: spec.label,
       count: spec.count,
+      ...(spec.hasOwnItems ? { hasOwnItems: true } : {}),
       children: [],
       parent,
     }
@@ -88,7 +92,7 @@ export function markedFromStored(tree: SelectionTree, stored: Iterable<string>):
   }
   const up = (n: TreeNode) => {
     for (const c of n.children) up(c)
-    if (n.children.length && !marked.has(n.key) && n.children.every((c) => marked.has(c.key))) marked.add(n.key)
+    if (n.children.length && !n.hasOwnItems && !marked.has(n.key) && n.children.every((c) => marked.has(c.key))) marked.add(n.key)
   }
   for (const r of tree.roots) up(r)
   return marked
@@ -133,9 +137,10 @@ export function toggleStored(tree: SelectionTree, stored: string[], key: string)
   if (!marked.has(node.key)) {
     const seen = new Set<string>()
     setMark(tree, node, true, marked, seen)
-    // 上级下可选子项全部已勾 → 上级也勾（随后收拢成上级）
+    // 上级下可选子项全部已勾 → 上级也勾（随后收拢成上级）；若上级本身还有直属条目（hasOwnItems）则不自动收拢
     for (const k of [...seen]) {
       for (let p = tree.byKey.get(k)!.parent; p; p = p.parent) {
+        if (p.hasOwnItems) break
         const kids = selectableChildren(p, marked)
         if (kids.length && kids.every((c) => marked.has(c.key))) setMark(tree, p, true, marked)
         else break

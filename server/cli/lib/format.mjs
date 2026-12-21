@@ -72,6 +72,7 @@ export function describeFilter(f) {
   else if (f.focalMin != null || f.focalMax != null) parts.push(`焦段 ${f.focalMin ?? 0}–${f.focalMax ?? '∞'}mm`)
   if (f.timeSlots?.length) parts.push(`时段 ${f.timeSlots.map((k) => SLOT_LABEL[k] ?? k).join('/')}`)
   if (f.orientations?.length) parts.push(`构图 ${f.orientations.map((k) => ORIENT_LABEL[k] ?? k).join('/')}`)
+  if (f.folders?.length) parts.push(`文件夹 ${f.folders.join('、')}`)
   return parts.join('，')
 }
 

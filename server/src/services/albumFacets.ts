@@ -1,5 +1,7 @@
 import { getDB } from '../db'
+import { folderPrefixOf, matchesFolderPrefix } from '../utils/folderPath'
 import { dayKey, parseOffsetMinutes } from './days'
+import { FolderCountAccumulator, type LibraryFolderTree } from './folderTree'
 import {
   FOCAL_BANDS,
   FOCAL_HIST_BINS,
@@ -25,7 +27,7 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
  * 一次轻量查询 + 位掩码单次线性扫描，算出每个维度「排除自身条件」后的候选值与张数，
  * 并在 total === 0 时直接得出「去掉哪个维度能恢复最多照片」。
  *
- * 维度掩码共 7 位（不同维度 AND，同一维度内部 OR）：
+ * 维度掩码共 8 位（不同维度 AND，同一维度内部 OR）：
  * - DATE (dateFrom / dateTo / dateRanges)
  * - PLACE (countries / cities / placeNames / placeGroupIds 互为 OR)
  * - GEAR (cameraBrands / cameras / cameraLenses 互为 OR，再与旧条件 lenses 取 AND)
@@ -33,6 +35,7 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
  * - SLOT (timeSlots)
  * - ORIENT (orientations)
  * - EDITED (edited)
+ * - FOLDER (folders 前缀边界匹配)
  */
 
 const BIT_DATE = 1 << 0
@@ -42,8 +45,9 @@ const BIT_FOCAL = 1 << 3
 const BIT_SLOT = 1 << 4
 const BIT_ORIENT = 1 << 5
 const BIT_EDITED = 1 << 6
+const BIT_FOLDER = 1 << 7
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder'
 
 const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_DATE, key: 'date', label: '日期' },
@@ -53,6 +57,7 @@ const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_SLOT, key: 'slot', label: '时段' },
   { bit: BIT_ORIENT, key: 'orientation', label: '构图' },
   { bit: BIT_EDITED, key: 'edited', label: '成片' },
+  { bit: BIT_FOLDER, key: 'folder', label: '文件夹' },
 ]
 
 export type DayFacet = {
@@ -128,10 +133,13 @@ export type AlbumFacetsResult = {
   hourHistogram: number[]
   orientations: { key: OrientationKey; label: string; count: number }[]
   edited: { yes: number; no: number }
+  folders: LibraryFolderTree[]
   zeroHint: ZeroHint | null
 }
 
 type RawPhotoRow = {
+  scanRoot: string | null
+  storageKey: string | null
   dateTaken: string | null
   country: string | null
   city: string | null
@@ -219,6 +227,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const rows = db
     .prepare(
       `SELECT
+        scanRoot,
+        storageKey,
         dateTaken,
         country,
         city,
@@ -259,6 +269,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const slotSet = f.timeSlots?.length ? new Set(f.timeSlots) : null
   const orientSet = f.orientations?.length ? new Set(f.orientations) : null
   const hasEditedFilter = f.edited !== undefined
+  const folderMatchers = f.folders?.length ? f.folders.map(folderPrefixOf) : null
 
   // 累加器
   let total = 0
@@ -318,6 +329,9 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   let editedYes = 0
   let editedNo = 0
 
+  // 文件夹树（排除文件夹条件自身）
+  const folderAcc = new FolderCountAccumulator()
+
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i]
     const offset = pickOffset(r.offset1, r.offset2)
@@ -373,8 +387,20 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     if (slotSet && (!slot || !slotSet.has(slot))) fail |= BIT_SLOT
     if (orientSet && (!orient || !orientSet.has(orient))) fail |= BIT_ORIENT
     if (hasEditedFilter && isEd !== f.edited) fail |= BIT_EDITED
+    if (folderMatchers) {
+      let ok = false
+      for (let j = 0; j < folderMatchers.length; j++) {
+        const m = folderMatchers[j]
+        if (matchesFolderPrefix(r.storageKey, m.prefix, m.caseInsensitive)) {
+          ok = true
+          break
+        }
+      }
+      if (!ok) fail |= BIT_FOLDER
+    }
 
     // 全库候选值登记（保证 0 张的候选项也作为灰色不可选项留在浮层里）
+    if (r.storageKey) folderAcc.add(r.scanRoot, r.storageKey, fail === 0 || fail === BIT_FOLDER ? 1 : 0)
     if (day) {
       dayTotal.set(day, (dayTotal.get(day) ?? 0) + 1)
       if (city) {
@@ -591,6 +617,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       count: orientCount.get(o.key) ?? 0,
     })),
     edited: { yes: editedYes, no: editedNo },
+    folders: folderAcc.build(),
     zeroHint,
   }
 }
