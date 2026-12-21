@@ -4,7 +4,7 @@ import path from 'node:path'
 import { PATHS } from './config'
 import { rowDayKey } from './services/days'
 import { cameraBrandOfExif, focalBandOfExif, lightSlotOf, orientationOf, parseFocalMm } from './services/filterDefs'
-import { matchesFolderPrefix } from './utils/folderPath'
+import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -361,6 +361,49 @@ export function prepareDB() {
   const now = new Date().toISOString()
   const seed = d.prepare('INSERT OR IGNORE INTO album_presets (id, name, description, builtin, enabled, params, createdAt, updatedAt) VALUES (?, ?, ?, 1, 1, ?, ?, ?)')
   for (const p of BUILTIN_PRESETS) seed.run(p.id, p.name, p.description, JSON.stringify(p.params), now, now)
+
+  // 迁移：把图库设置里可能带尾斜杠、反斜杠或多余斜杠的旧键统一规整为 pathCompareKey
+  migrateLibrarySettingKeys(d)
+}
+
+function migrateLibrarySettingKeys(d: Database.Database): void {
+  const readStmt = d.prepare('SELECT value FROM settings WHERE key = ?')
+  const writeStmt = d.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+  for (const settingKey of ['libraryPreviewModes', 'libraryDisabledFeatures', 'libraryLastScanAt'] as const) {
+    const row = readStmt.get(settingKey) as { value?: string } | undefined
+    if (!row?.value) continue
+    let parsed: Record<string, any>
+    try {
+      const obj = JSON.parse(row.value)
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue
+      parsed = obj
+    } catch {
+      continue
+    }
+    let changed = false
+    const next: Record<string, any> = {}
+    // 先放已经符合规范的键，确保冲突时规范键优先
+    const entries = Object.entries(parsed).sort(([a], [b]) => {
+      const aNorm = a === '__null__' || pathCompareKey(a) === a ? 0 : 1
+      const bNorm = b === '__null__' || pathCompareKey(b) === b ? 0 : 1
+      return aNorm - bNorm
+    })
+    for (const [k, v] of entries) {
+      const nk = k === '__null__' ? '__null__' : pathCompareKey(k)
+      if (nk !== k) changed = true
+      if (!(nk in next)) {
+        next[nk] = v
+      } else if (settingKey === 'libraryLastScanAt') {
+        if (typeof v === 'string' && (typeof next[nk] !== 'string' || v > next[nk])) next[nk] = v
+      } else if (settingKey === 'libraryDisabledFeatures' && v && typeof v === 'object' && next[nk] && typeof next[nk] === 'object') {
+        next[nk] = { ...v, ...next[nk] }
+        for (const [fk, fv] of Object.entries(v)) {
+          if (fv) next[nk][fk] = true
+        }
+      }
+    }
+    if (changed) writeStmt.run(settingKey, JSON.stringify(next))
+  }
 }
 
 export type PhotoRow = {

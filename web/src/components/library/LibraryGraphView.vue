@@ -294,6 +294,7 @@ import { batchPlan, cacheBytesOf, previewSplitOf, type PreviewScope } from './li
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
+import { pathCompareKey } from '../../utils/folderPath'
 import { formatBytes, formatSize, keyOf, nameOf, type FeatureKey, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
@@ -606,7 +607,8 @@ const ringDash = (ratio: number, r: number) => {
 type EdgeState = 'on' | 'off' | 'mixed'
 
 function taskProgress(kind: TaskInfo['kind'], roots: Set<string | null>) {
-  const running = props.activeTasks.filter((t) => t.kind === kind && t.status === 'running' && roots.has(t.target))
+  const rootKeys = new Set([...roots].map((r) => (r === null ? null : pathCompareKey(r))))
+  const running = props.activeTasks.filter((t) => t.kind === kind && t.status === 'running' && rootKeys.has(t.target === null ? null : pathCompareKey(t.target)))
   if (!running.length) return { running: false, progress: 0 }
   let p = 0
   let n = 0

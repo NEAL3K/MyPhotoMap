@@ -10,7 +10,9 @@ import { generateThumbnail } from './thumbnail'
 import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewUrl, writeScreenPreview } from './screenPreview'
 import { heicPreviewFileName, miniThumbFileName, screenPreviewFileName, thumbFileName } from '../utils/cacheNames'
 import { getDisabledFeatures, getPreviewMode, setLastScanAt, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
+import { resolveScanRoot } from './libraryRoot'
 import { getDB } from '../db'
+import { resolveWithinBase } from '../utils/folderPath'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
@@ -40,12 +42,7 @@ export function newPhotoId(storageKey: string): string {
   return id
 }
 
-export const safeJoin = (base: string, key: string) => {
-  const resolved = path.resolve(base, key)
-  const normalizedBase = path.resolve(base)
-  if (!resolved.startsWith(normalizedBase)) throw new Error('Path traversal detected')
-  return resolved
-}
+export const safeJoin = (base: string, key: string) => resolveWithinBase(base, key)
 
 /** SQLite LIKE 转义（配合 ESCAPE '\'）：先转义 \，再转义 % 和 _ */
 export function escapeLike(value: string): string {
@@ -494,7 +491,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
       livePhotoVideoUrl: null,
       livePhotoVideoKey: null,
       mimeType,
-      scanRoot: pickOuterRoot(existing?.scanRoot, normalizeKey(path.resolve(base))),
+      scanRoot: pickOuterRoot(existing?.scanRoot, base),
       ...editSignals,
       ...sequenceSignals,
       _isExisting: !!existing,
@@ -533,7 +530,10 @@ export async function scanOnce(
   shouldCancel?: () => boolean
 ): Promise<ScanResult> {
   let added = 0, updated = 0, moved = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
-  const base = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
+  const rawBase = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
+  // 入口统一改写成硬盘真实大小写；库里已有同一图库时沿用库里的写法，保证 storageKey / scanRoot 精确命中且不重复入库
+  const scanRoot = resolveScanRoot(rawBase)
+  const base = scanRoot || rawBase
 
   // 使用传入的线程数或默认的BATCH_SIZE
   const batchSize = threadCount && threadCount > 0 ? threadCount : BATCH_SIZE
@@ -592,13 +592,12 @@ export async function scanOnce(
     })
   }
 
-  // 本次扫描根目录；未变化而被跳过的照片也要补写，扫描根只往外扩（最外层的根优先，与扫描顺序无关）
-  const scanRoot = normalizeKey(path.resolve(base))
+  // 本次扫描根目录（已在入口经 resolveScanRoot 统一）
 
   // 第一遍结束后、第二遍开始前：认出图库内挪过位置的照片并只改路径（保留 id 和手动数据）
   if (!cancelled && shouldCancel?.()) cancelled = true
   if (!cancelled) {
-    const baseAbs = path.resolve(base)
+    const baseAbs = path.resolve(scanRoot)
     if (!isScanRootAccessible(baseAbs)) {
       console.warn(`[Scan] Move detection skipped: scan root is inaccessible: ${baseAbs}`)
     } else {
@@ -747,7 +746,7 @@ export async function scanOnce(
   console.log('[Scan] Step 3: Cleanup - checking for deleted files...')
   try {
     const db = getDB()
-    const baseAbs = path.resolve(base)
+    const baseAbs = path.resolve(scanRoot)
     if (!cancelled) {
       if (!isScanRootAccessible(baseAbs)) {
         cleanupSkipped = true

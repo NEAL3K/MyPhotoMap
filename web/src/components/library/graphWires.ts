@@ -1,5 +1,6 @@
 import type { FeatureKey, LibraryInfo, PreviewMode } from './types'
 import { keyOf } from './types'
+import { pathCompareKey } from '../../utils/folderPath'
 
 /**
  * 关系图拖线连节点的纯函数逻辑：
@@ -72,7 +73,7 @@ export function readRememberedPreviewModes(storage?: Pick<Storage, 'getItem'> | 
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     const out: RememberedPreviewModes = {}
     for (const [k, v] of Object.entries(parsed)) {
-      if (v === 'eager' || v === 'on-demand') out[k] = v
+      if (v === 'eager' || v === 'on-demand') out[k ? pathCompareKey(k) : ''] = v
     }
     return out
   } catch {

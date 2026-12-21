@@ -2,7 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from '../config'
 import { getDB } from '../db'
-import { normalizeKey } from '../utils/keys'
+import { samePath } from '../utils/folderPath'
+import { libraryRootClause as rootClause, libraryScopeKey as scopeKey, resolveRootOpt as normalizeRoot } from './libraryRoot'
+const sameRoot = samePath
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 import { computeThumbHash } from './thumbnail'
 
@@ -46,31 +48,6 @@ export type ThumbhashBackfillRun = {
 type Pending = { id: string; thumbAbs: string }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
-
-function normalizeRoot(root?: string | null): string | null | undefined {
-  if (root === undefined) return undefined
-  if (root === null) return null
-  return normalizeKey(root)
-}
-
-function sameRoot(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b
-  if (a === null || b === null) return a === b
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
-}
-
-function scopeKey(root: string | null | undefined): string {
-  if (root === undefined) return '__all__'
-  if (root === null) return '__null__'
-  return process.platform === 'win32' ? root.toLowerCase() : root
-}
-
-function rootClause(root: string | null | undefined, alias = 'p'): { sql: string; args: unknown[] } {
-  if (root === undefined) return { sql: '1=1', args: [] }
-  const col = alias ? `${alias}.scanRoot` : 'scanRoot'
-  if (root === null) return { sql: `${col} IS NULL`, args: [] }
-  return { sql: `${col} = ?`, args: [root] }
-}
 
 function resolveThumbPath(thumbnailKey: string | null): string | null {
   if (!thumbnailKey) return null

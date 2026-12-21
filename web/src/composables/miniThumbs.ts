@@ -1,10 +1,11 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { getToken } from '../utils/albumsApi'
+import { pathCompareKey, samePath } from '../utils/folderPath'
 import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo } from './tasks'
 
 export type MiniThumbStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
 
-const keyOf = (root: string | null) => root ?? ''
+const keyOf = (root: string | null) => (root === null ? '' : pathCompareKey(root))
 
 /**
  * 按图库管理旧照片迷你缩略图补生成：状态（待补生成 / 已有 / 缺少缩略图文件 / 占用空间）+ 开始。
@@ -32,12 +33,12 @@ export function useMiniThumbBackfill(currentRoot: Ref<string | null | undefined>
   const task = computed<TaskInfo | null>(() => {
     const r = currentRoot.value
     if (r === undefined) return null
-    return activeTasks.value.find((t) => t.kind === 'mini-thumb' && t.target === r) ?? null
+    return activeTasks.value.find((t) => t.kind === 'mini-thumb' && samePath(t.target, r)) ?? null
   })
   const failed = computed<TaskInfo | null>(() => {
     const r = currentRoot.value
     if (r === undefined || task.value) return null
-    const last = tasks.value.find((t) => t.kind === 'mini-thumb' && t.target === r && !isActive(t))
+    const last = tasks.value.find((t) => t.kind === 'mini-thumb' && samePath(t.target, r) && !isActive(t))
     return last && last.status === 'failed' ? last : null
   })
 
@@ -45,7 +46,7 @@ export function useMiniThumbBackfill(currentRoot: Ref<string | null | undefined>
     if (root === undefined) return
     const k = keyOf(root)
     try {
-      const res = await fetch(`/api/mini-thumbs/status?root=${encodeURIComponent(k)}`)
+      const res = await fetch(`/api/mini-thumbs/status?root=${encodeURIComponent(root ?? '')}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = (await res.json()) as MiniThumbStatus
       statuses.value = { ...statuses.value, [k]: data }
@@ -104,7 +105,7 @@ export function useMiniThumbBackfill(currentRoot: Ref<string | null | undefined>
   const off = onTaskFinished((t) => {
     if (t.kind !== 'mini-thumb' && t.kind !== 'scan') return
     const r = currentRoot.value
-    if (r !== undefined && (t.target === null || t.target === r)) {
+    if (r !== undefined && (t.target === null || samePath(t.target, r))) {
       void load(r)
     } else if (t.target !== null && statuses.value[keyOf(t.target)]) {
       const next = { ...statuses.value }

@@ -1,10 +1,11 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { getToken } from '../utils/albumsApi'
+import { pathCompareKey, samePath } from '../utils/folderPath'
 import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo } from './tasks'
 
 export type ThumbhashStatus = { total: number; done: number; pending: number; missing: number }
 
-const keyOf = (root: string | null) => root ?? ''
+const keyOf = (root: string | null) => (root === null ? '' : pathCompareKey(root))
 
 /**
  * 按图库管理旧照片 thumbhash 补算：状态（待补算 / 已有 / 缺少缩略图文件）+ 开始。
@@ -32,12 +33,12 @@ export function useThumbhashBackfill(currentRoot: Ref<string | null | undefined>
   const task = computed<TaskInfo | null>(() => {
     const r = currentRoot.value
     if (r === undefined) return null
-    return activeTasks.value.find((t) => t.kind === 'thumbhash' && t.target === r) ?? null
+    return activeTasks.value.find((t) => t.kind === 'thumbhash' && samePath(t.target, r)) ?? null
   })
   const failed = computed<TaskInfo | null>(() => {
     const r = currentRoot.value
     if (r === undefined || task.value) return null
-    const last = tasks.value.find((t) => t.kind === 'thumbhash' && t.target === r && !isActive(t))
+    const last = tasks.value.find((t) => t.kind === 'thumbhash' && samePath(t.target, r) && !isActive(t))
     return last && last.status === 'failed' ? last : null
   })
 
@@ -45,7 +46,7 @@ export function useThumbhashBackfill(currentRoot: Ref<string | null | undefined>
     if (root === undefined) return
     const k = keyOf(root)
     try {
-      const res = await fetch(`/api/thumbhash/status?root=${encodeURIComponent(k)}`)
+      const res = await fetch(`/api/thumbhash/status?root=${encodeURIComponent(root ?? '')}`)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = (await res.json()) as ThumbhashStatus
       statuses.value = { ...statuses.value, [k]: data }
@@ -104,7 +105,7 @@ export function useThumbhashBackfill(currentRoot: Ref<string | null | undefined>
   const off = onTaskFinished((t) => {
     if (t.kind !== 'thumbhash' && t.kind !== 'scan') return
     const r = currentRoot.value
-    if (r !== undefined && (t.target === null || t.target === r)) {
+    if (r !== undefined && (t.target === null || samePath(t.target, r))) {
       void load(r)
     } else if (t.target !== null && statuses.value[keyOf(t.target)]) {
       const next = { ...statuses.value }

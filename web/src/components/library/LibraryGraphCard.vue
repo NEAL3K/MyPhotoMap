@@ -355,6 +355,7 @@ import { computeWireStates, isWireSpec } from './graphWires'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import { adoptTask, askCancel, type TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
+import { samePath } from '../../utils/folderPath'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 import {
   cacheBytesOf,
@@ -842,7 +843,7 @@ const detailRows = computed(() => {
   return list.map((l) => {
     const k = keyOf(l)
     const s = props.summaries[k]
-    const task = tk ? props.activeTasks.find((t) => t.kind === tk && t.target === l.root) ?? null : null
+    const task = tk ? props.activeTasks.find((t) => t.kind === tk && samePath(t.target, l.root)) ?? null : null
     let statusText = '—'
     let bytes = 0
     let sizeText = '—'

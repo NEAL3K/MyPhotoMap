@@ -551,6 +551,7 @@ import { createTaskResultStore, type LibraryViewState, type TaskResultEntry } fr
 import { lockPageScroll } from '../settings/useScrollLock'
 import { smoothScrollTo } from './graphLayout'
 import { libraryName } from '../../utils/libraryName'
+import { pathCompareKey, samePath } from '../../utils/folderPath'
 import {
   formatBytes,
   formatLastScan,
@@ -622,12 +623,9 @@ const rescanThreads = ref(threadCount.value)
 const rescanStarting = ref(false)
 const rescanError = ref('')
 
-// 路径比对（Windows 盘符与大小写差异不产生重复占位项）
-function normRoot(r: string | null): string {
-  const s = (r ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
-  return /^[a-zA-Z]:(\/|$)/.test(s) ? s.toLowerCase() : s
-}
-const sameRoot = (a: string | null, b: string | null) => normRoot(a) === normRoot(b)
+// 路径比对（统一复用 utils/folderPath.ts：盘符 / UNC 不分大小写，POSIX 区分）
+const normRoot = pathCompareKey
+const sameRoot = samePath
 
 // 图库窗口内的后台任务结果（单图库原文、全部图库带图库名、未看过的在侧栏亮圆点）
 const taskResultItems = ref<TaskResultEntry[]>([])

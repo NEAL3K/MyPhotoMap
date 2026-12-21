@@ -7,11 +7,7 @@ import {
 } from '../../web/src/components/library/taskResultState'
 import { libraryName } from '../../web/src/utils/libraryName'
 
-// 与 LibraryDialog.vue 的 normRoot 保持同一套规则
-function normRoot(r: string | null): string {
-  const s = (r ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
-  return /^[a-zA-Z]:(\/|$)/.test(s) ? s.toLowerCase() : s
-}
+import { pathCompareKey as normRoot } from '../../web/src/utils/folderPath'
 
 function createFakeClock() {
   let now = 0

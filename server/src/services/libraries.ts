@@ -11,6 +11,7 @@ import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places
 import { getApiUsage } from './apiUsage'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
+import { resolveExistingLibraryRoot } from './libraryRoot'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
 import { iso1A2Code } from '@rapideditor/country-coder'
@@ -81,7 +82,8 @@ function tryUnlink(file: string): boolean {
 }
 
 // 移除图库：只删数据库记录和自己生成的缩略图/预览图，不碰原图
-export function removeLibrary(root: string | null): RemoveLibraryResult | null {
+export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null {
+  const root = rootIn === null ? null : resolveExistingLibraryRoot(rootIn)
   const db = getDB()
   const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
   const args = root === null ? [] : [root]
@@ -326,7 +328,8 @@ export type GeocodeEstimate = {
 type TargetGroup = { id: number; lat: number; lng: number; geocodedAt: string | null; geocodeError: string | null; shared: number }
 
 // 该图库涉及的地点组（至少有一张该图库照片），shared 表示是否也含其他图库的照片
-function libraryGroups(root: string | null): TargetGroup[] {
+function libraryGroups(rootIn: string | null): TargetGroup[] {
+  const root = rootIn === null ? null : resolveExistingLibraryRoot(rootIn)
   const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
   const other = root === null ? 'scanRoot IS NOT NULL' : '(scanRoot IS NULL OR scanRoot <> ?)'
   const args = root === null ? [] : [root]
@@ -339,7 +342,8 @@ function libraryGroups(root: string | null): TargetGroup[] {
   `).all(...args, ...args) as TargetGroup[]
 }
 
-export function hasPhotos(root: string | null): boolean {
+export function hasPhotos(rootIn: string | null): boolean {
+  const root = rootIn === null ? null : resolveExistingLibraryRoot(rootIn)
   const where = root === null ? 'scanRoot IS NULL' : 'scanRoot = ?'
   return !!getDB().prepare(`SELECT 1 FROM photos WHERE ${where} LIMIT 1`).get(...(root === null ? [] : [root]))
 }
@@ -492,7 +496,8 @@ export function clearLibraryAutoPlaceNames(root: string | null): { clearedGroups
 }
 
 // 在系统文件管理器中打开图库文件夹；'not-found' 图库不存在，'inaccessible' 目录无法访问
-export function openLibraryFolder(root: string): 'ok' | 'not-found' | 'inaccessible' {
+export function openLibraryFolder(rootIn: string): 'ok' | 'not-found' | 'inaccessible' {
+  const root = resolveExistingLibraryRoot(rootIn)
   if (!hasPhotos(root)) return 'not-found'
   try {
     if (!fs.statSync(root).isDirectory()) return 'inaccessible'
