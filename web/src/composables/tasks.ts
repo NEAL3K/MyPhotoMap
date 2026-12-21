@@ -42,6 +42,19 @@ const etaSec = ref<Record<string, number | null>>({})
 const notified = new Set<string>()
 const finishedHandlers = new Set<(t: TaskInfo) => void>()
 
+export type TaskResultHandler = (t: TaskInfo, ft: { text: string; warn: boolean }) => boolean
+let resultHandler: TaskResultHandler | null = null
+
+/** 由图库窗口注册：返回 true 表示窗口已接管本次结果提示，不再在齿轮旁弹出 */
+export function setTaskResultHandler(fn: TaskResultHandler | null) {
+  resultHandler = fn
+}
+
+/** 齿轮旁或全部图库顶部提示文字：有 target 时在原文前加「<图库名> 」 */
+export function toastTextForTask(t: Pick<TaskInfo, 'target'>, text: string): string {
+  return t.target ? `${libraryName(t.target)} ${text}` : text
+}
+
 export interface TaskToast {
   id: number
   text: string
@@ -196,7 +209,10 @@ function onFinished(t: TaskInfo) {
   if (notified.has(t.id)) return
   notified.add(t.id)
   const ft = finishText(t)
-  if (ft) showToast(ft.text, ft.warn)
+  if (ft) {
+    const handled = t.target ? (resultHandler?.(t, ft) ?? false) : false
+    if (!handled) showToast(toastTextForTask(t, ft.text), ft.warn)
+  }
   for (const h of [...finishedHandlers]) h(t)
 }
 
