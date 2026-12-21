@@ -92,6 +92,21 @@ export function orderLimitSql(page: PageOptions): { sql: string; params: unknown
   return { sql, params }
 }
 
+/** 按筛选条件查询照片 id（轻量模式，按拍摄时间排序；无分页时跳过额外的 COUNT 查询） */
+export function queryPhotoIds(filter: PhotoFilter, page: PageOptions = {}): { total: number; ids: string[] } {
+  const db = getDB()
+  const { where, params } = filterToSql(filter)
+  const tail = orderLimitSql(page)
+  const ids = (
+    db
+      .prepare(`SELECT p.id AS id FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`)
+      .all(...params, ...tail.params) as { id: string }[]
+  ).map((r) => r.id)
+  if (page.limit == null && !page.offset) return { total: ids.length, ids }
+  const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${FROM_PHOTOS} WHERE ${where}`).get(...params) as { n: number }).n
+  return { total, ids }
+}
+
 /** 按筛选条件查询照片（按拍摄时间排序），每张带 localDay（所属的一天）和 placeSource（地名来源） */
 export function queryPhotos(filter: PhotoFilter, page: PageOptions = {}): { total: number; photos: BriefPhoto[] } {
   const db = getDB()

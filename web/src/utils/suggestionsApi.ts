@@ -146,6 +146,30 @@ export type BriefPhoto = {
 
 export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder'
 export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
+export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number }
+export type StaleFilterField =
+  | 'folders'
+  | 'dateRanges'
+  | 'dateFrom'
+  | 'dateTo'
+  | 'countries'
+  | 'cities'
+  | 'placeNames'
+  | 'placeGroupIds'
+  | 'cameraBrands'
+  | 'cameras'
+  | 'cameraLenses'
+  | 'lenses'
+  | 'focalBands'
+  | 'timeSlots'
+  | 'orientations'
+export type StaleFilterValue = {
+  dim: FacetDimKey
+  field: StaleFilterField
+  value: string | number
+  subValue?: string
+  label: string
+}
 
 /** 预览网格里的一张：只有网格要用的字段 */
 export type PreviewTile = {
@@ -224,6 +248,9 @@ export type AlbumFacetsResult = {
   edited: { yes: number; no: number }
   folders: LibraryFolderTree[]
   zeroHint: ZeroHint | null
+  zeroHints?: ZeroHint[]
+  zeroPairHints?: ZeroPairHint[]
+  staleValues?: StaleFilterValue[]
 }
 
 // ---------- 请求 ----------
@@ -389,6 +416,10 @@ export const previewFilterPage = (filter: PhotoFilter, offset: number, limit = 6
 /** 按当前条件计算全部维度的分面计数（每个维度排除自身条件） */
 export const fetchAlbumFacets = (filter: PhotoFilter, signal?: AbortSignal) =>
   postRead<AlbumFacetsResult>('/api/albums/facets', { filter }, signal)
+
+/** 按筛选条件只查询匹配的照片 id（供画廊等已加载全量照片的页面过滤，筛选语义完全由服务端 PhotoFilter 决定） */
+export const queryPhotoIds = (filter: PhotoFilter, signal?: AbortSignal) =>
+  postRead<{ total: number; ids: string[] }>('/api/photos/query', { filter, idsOnly: true }, signal)
 
 export type CityStat = { city: string; count: number }
 

@@ -1,5 +1,5 @@
 import { getDB } from '../db'
-import { folderPrefixOf, matchesFolderPrefix } from '../utils/folderPath'
+import { folderDisplayName, folderPrefixOf, matchesFolderPrefix } from '../utils/folderPath'
 import { dayKey, parseOffsetMinutes } from './days'
 import { FolderCountAccumulator, type LibraryFolderTree } from './folderTree'
 import {
@@ -119,6 +119,37 @@ export type ZeroHint = {
   count: number
 }
 
+export type ZeroPairHint = {
+  dims: [FacetDimKey, FacetDimKey]
+  labels: [string, string]
+  count: number
+}
+
+export type StaleFilterField =
+  | 'folders'
+  | 'dateRanges'
+  | 'dateFrom'
+  | 'dateTo'
+  | 'countries'
+  | 'cities'
+  | 'placeNames'
+  | 'placeGroupIds'
+  | 'cameraBrands'
+  | 'cameras'
+  | 'cameraLenses'
+  | 'lenses'
+  | 'focalBands'
+  | 'timeSlots'
+  | 'orientations'
+
+export type StaleFilterValue = {
+  dim: FacetDimKey
+  field: StaleFilterField
+  value: string | number
+  subValue?: string // 仅 cameraLenses：镜头名，空串表示 noLens
+  label: string
+}
+
 export type AlbumFacetsResult = {
   total: number
   editedCount: number
@@ -135,6 +166,9 @@ export type AlbumFacetsResult = {
   edited: { yes: number; no: number }
   folders: LibraryFolderTree[]
   zeroHint: ZeroHint | null
+  zeroHints: ZeroHint[]
+  zeroPairHints: ZeroPairHint[]
+  staleValues: StaleFilterValue[]
 }
 
 type RawPhotoRow = {
@@ -275,6 +309,23 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   let total = 0
   let editedCount = 0
   const onlyFailed = new Map<number, number>() // bit -> 仅此维度不满足的照片数
+  const pairFailed = new Map<number, number>() // bitA | bitB -> 恰好这两个维度不满足的照片数
+  // 全库存在性检查：记录各个已选值是否在全库至少命中过 1 张照片（用于 0 张时提示失效值）
+  const seenFolders = folderMatchers ? new Uint8Array(folderMatchers.length) : null
+  const seenCountries = countrySet ? new Set<string>() : null
+  const seenCities = citySet ? new Set<string>() : null
+  const seenPlaceNames = placeNameSet ? new Set<string>() : null
+  const seenGroupIds = groupSet ? new Set<number>() : null
+  const seenBrands = brandSet ? new Set<string>() : null
+  const seenCameras = cameraSet ? new Set<string>() : null
+  const seenLenses = lensSet ? new Set<string>() : null
+  const seenCombo = comboMap ? new Set<string>() : null
+  const seenDateRanges = f.dateRanges?.length ? new Uint8Array(f.dateRanges.length) : null
+  let seenDateFrom = !f.dateFrom
+  let seenDateTo = !f.dateTo
+  const seenFocalBands = focalBandSet ? new Set<FocalBandKey>() : null
+  const seenSlots = slotSet ? new Set<LightSlotKey>() : null
+  const seenOrients = orientSet ? new Set<OrientationKey>() : null
 
   // 日期：记录排除 DATE 条件后的 count 与全库 totalCount，以及主城市
   const dayCount = new Map<string, number>()
@@ -350,27 +401,44 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     const locName = r.locationName?.trim() || null
     const gid = r.placeGroupId
 
-    // 算出每个维度是否未通过（位掩码）
+    // 算出每个维度是否未通过（位掩码）并同步记录全库存在性
     let fail = 0
-    if (hasDateFilter && !dayMatches(day, f.dateFrom, f.dateTo, f.dateRanges)) fail |= BIT_DATE
+    if (hasDateFilter) {
+      if (f.dateFrom && day && day >= f.dateFrom) seenDateFrom = true
+      if (f.dateTo && day && day <= f.dateTo) seenDateTo = true
+      if (seenDateRanges && f.dateRanges && day) {
+        for (let j = 0; j < f.dateRanges.length; j++) {
+          const r = f.dateRanges[j]
+          if (day >= r.from && day <= r.to) seenDateRanges[j] = 1
+        }
+      }
+      if (!dayMatches(day, f.dateFrom, f.dateTo, f.dateRanges)) fail |= BIT_DATE
+    }
     if (hasPlaceFilter) {
-      const ok =
-        (countrySet != null && country != null && countrySet.has(country)) ||
-        (citySet != null && city != null && citySet.has(city)) ||
-        (placeNameSet != null && locName != null && placeNameSet.has(locName)) ||
-        (groupSet != null && gid != null && groupSet.has(gid))
-      if (!ok) fail |= BIT_PLACE
+      const hitCountry = countrySet != null && country != null && countrySet.has(country)
+      const hitCity = citySet != null && city != null && citySet.has(city)
+      const hitPlace = placeNameSet != null && locName != null && placeNameSet.has(locName)
+      const hitGroup = groupSet != null && gid != null && groupSet.has(gid)
+      if (hitCountry && seenCountries && country) seenCountries.add(country)
+      if (hitCity && seenCities && city) seenCities.add(city)
+      if (hitPlace && seenPlaceNames && locName) seenPlaceNames.add(locName)
+      if (hitGroup && seenGroupIds && gid != null) seenGroupIds.add(gid)
+      if (!hitCountry && !hitCity && !hitPlace && !hitGroup) fail |= BIT_PLACE
     }
     const brand = model ? normalizeCameraBrand(r.make) : null
     if (hasGearFilter) {
       let ok = true
       if (brandSet || cameraSet || comboMap) {
         const combo = model && comboMap ? comboMap.get(model) : undefined
-        ok =
-          (brandSet != null && brand != null && brandSet.has(brand)) ||
-          (cameraSet != null && model != null && cameraSet.has(model)) ||
-          (combo != null && (lensModel != null ? combo.lenses.has(lensModel) : combo.noLens))
+        const hitBrand = brandSet != null && brand != null && brandSet.has(brand)
+        const hitCam = cameraSet != null && model != null && cameraSet.has(model)
+        const hitCombo = combo != null && (lensModel != null ? combo.lenses.has(lensModel) : combo.noLens)
+        if (hitBrand && seenBrands && brand) seenBrands.add(brand)
+        if (hitCam && seenCameras && model) seenCameras.add(model)
+        if (hitCombo && seenCombo && model) seenCombo.add(`${model}\u0000${lensModel ?? ''}`)
+        ok = hitBrand || hitCam || hitCombo
       }
+      if (lensSet && lensModel && lensSet.has(lensModel) && seenLenses) seenLenses.add(lensModel)
       if (ok && lensSet && (!lensModel || !lensSet.has(lensModel))) ok = false
       if (!ok) fail |= BIT_GEAR
     }
@@ -378,14 +446,24 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       if (focalRounded == null) {
         fail |= BIT_FOCAL
       } else if (focalBandSet) {
-        if (!focalBand || !focalBandSet.has(focalBand)) fail |= BIT_FOCAL
+        if (focalBand && focalBandSet.has(focalBand)) {
+          seenFocalBands?.add(focalBand)
+        } else {
+          fail |= BIT_FOCAL
+        }
       } else {
         if (f.focalMin != null && focalRounded < f.focalMin) fail |= BIT_FOCAL
         if (f.focalMax != null && focalRounded > f.focalMax) fail |= BIT_FOCAL
       }
     }
-    if (slotSet && (!slot || !slotSet.has(slot))) fail |= BIT_SLOT
-    if (orientSet && (!orient || !orientSet.has(orient))) fail |= BIT_ORIENT
+    if (slotSet) {
+      if (slot && slotSet.has(slot)) seenSlots?.add(slot)
+      else fail |= BIT_SLOT
+    }
+    if (orientSet) {
+      if (orient && orientSet.has(orient)) seenOrients?.add(orient)
+      else fail |= BIT_ORIENT
+    }
     if (hasEditedFilter && isEd !== f.edited) fail |= BIT_EDITED
     if (folderMatchers) {
       let ok = false
@@ -393,7 +471,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         const m = folderMatchers[j]
         if (matchesFolderPrefix(r.storageKey, m.prefix, m.caseInsensitive)) {
           ok = true
-          break
+          seenFolders![j] = 1
         }
       }
       if (!ok) fail |= BIT_FOLDER
@@ -453,7 +531,11 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       // 仅有一个维度未通过（fail 是 2 的幂）
       onlyFailed.set(fail, (onlyFailed.get(fail) ?? 0) + 1)
     } else {
-      // 两个及以上维度未通过，不计入任何单维度排除后的分面
+      // 恰好两个维度未通过时记录下来，供 0 张时计算「同时去掉两项才有」
+      const rest = fail & (fail - 1)
+      if ((rest & (rest - 1)) === 0) {
+        pairFailed.set(fail, (pairFailed.get(fail) ?? 0) + 1)
+      }
       continue
     }
 
@@ -576,18 +658,126 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     // 「其他品牌」永远排最后
     .sort((a, b) => Number(a.brand === OTHER_BRAND) - Number(b.brand === OTHER_BRAND) || byCountThenName<GearBrandFacet>((x) => x.brand)(a, b))
 
-  // 零匹配诊断：找出去掉哪一个维度能恢复最多照片
-  let zeroHint: ZeroHint | null = null
-  if (total === 0 && onlyFailed.size > 0) {
-    let best: ZeroHint | null = null
-    for (const d of DIM_META) {
-      const c = onlyFailed.get(d.bit) ?? 0
-      if (c > 0 && (!best || c > best.count)) {
-        best = { dim: d.key, label: d.label, count: c }
+  // 零匹配诊断：失效值、去掉一项、同时去掉两项
+  const zeroHints: ZeroHint[] = []
+  const zeroPairHints: ZeroPairHint[] = []
+  const staleValues: StaleFilterValue[] = []
+  if (total === 0) {
+    // 1. 全库已不存在照片的条件值（例如旧网址里已移除的文件夹或地名）
+    if (f.folders && seenFolders) {
+      // 若两个路径大小写不同但指向同一位置，只取原始项本身
+      for (let j = 0; j < f.folders.length; j++) {
+        if (!seenFolders[j]) {
+          staleValues.push({
+            dim: 'folder',
+            field: 'folders',
+            value: f.folders[j],
+            label: folderDisplayName(f.folders[j]),
+          })
+        }
       }
     }
-    zeroHint = best
+    if (f.countries && seenCountries) {
+      for (const v of f.countries) if (!seenCountries.has(v)) staleValues.push({ dim: 'place', field: 'countries', value: v, label: v })
+    }
+    if (f.cities && seenCities) {
+      for (const v of f.cities) if (!seenCities.has(v)) staleValues.push({ dim: 'place', field: 'cities', value: v, label: v })
+    }
+    if (f.placeNames && seenPlaceNames) {
+      for (const v of f.placeNames) if (!seenPlaceNames.has(v)) staleValues.push({ dim: 'place', field: 'placeNames', value: v, label: v })
+    }
+    if (f.placeGroupIds && seenGroupIds) {
+      for (const id of f.placeGroupIds) {
+        if (!seenGroupIds.has(id)) {
+          staleValues.push({ dim: 'place', field: 'placeGroupIds', value: id, label: groupMeta.get(id)?.label ?? `地点组 #${id}` })
+        }
+      }
+    }
+    if (f.cameraBrands && seenBrands) {
+      for (const v of f.cameraBrands) if (!seenBrands.has(v)) staleValues.push({ dim: 'gear', field: 'cameraBrands', value: v, label: v })
+    }
+    if (f.cameras && seenCameras) {
+      for (const v of f.cameras) if (!seenCameras.has(v)) staleValues.push({ dim: 'gear', field: 'cameras', value: v, label: v })
+    }
+    if (f.cameraLenses && seenCombo) {
+      for (const cl of f.cameraLenses) {
+        for (const l of cl.lenses ?? []) {
+          if (!seenCombo.has(`${cl.camera}\u0000${l}`)) {
+            staleValues.push({ dim: 'gear', field: 'cameraLenses', value: cl.camera, subValue: l, label: `${cl.camera} · ${l}` })
+          }
+        }
+        if (cl.noLens && !seenCombo.has(`${cl.camera}\u0000`)) {
+          staleValues.push({ dim: 'gear', field: 'cameraLenses', value: cl.camera, subValue: '', label: `${cl.camera} · 未记录镜头` })
+        }
+      }
+    }
+    if (f.lenses && seenLenses) {
+      for (const v of f.lenses) if (!seenLenses.has(v)) staleValues.push({ dim: 'gear', field: 'lenses', value: v, label: v })
+    }
+    if (f.dateRanges && seenDateRanges) {
+      for (let j = 0; j < f.dateRanges.length; j++) {
+        if (!seenDateRanges[j]) {
+          const r = f.dateRanges[j]
+          const val = r.from === r.to ? r.from : `${r.from}..${r.to}`
+          const fmtDay = (iso: string) => {
+            const [y, m, d] = iso.split('-').map(Number)
+            return `${y} 年 ${m} 月 ${d} 日`
+          }
+          const lbl = r.from === r.to ? fmtDay(r.from) : `${fmtDay(r.from)}–${fmtDay(r.to)}`
+          staleValues.push({ dim: 'date', field: 'dateRanges', value: val, label: lbl })
+        }
+      }
+    }
+    if (f.dateFrom && !seenDateFrom) staleValues.push({ dim: 'date', field: 'dateFrom', value: f.dateFrom, label: `${f.dateFrom} 起` })
+    if (f.dateTo && !seenDateTo) staleValues.push({ dim: 'date', field: 'dateTo', value: f.dateTo, label: `${f.dateTo} 前` })
+    if (f.focalBands && seenFocalBands) {
+      for (const k of f.focalBands) {
+        if (!seenFocalBands.has(k)) {
+          const label = FOCAL_BANDS.find((b) => b.key === k)?.label ?? k
+          staleValues.push({ dim: 'focal', field: 'focalBands', value: k, label })
+        }
+      }
+    }
+    if (f.timeSlots && seenSlots) {
+      for (const k of f.timeSlots) {
+        if (!seenSlots.has(k)) {
+          const label = LIGHT_SLOTS.find((s) => s.key === k)?.label ?? k
+          staleValues.push({ dim: 'slot', field: 'timeSlots', value: k, label })
+        }
+      }
+    }
+    if (f.orientations && seenOrients) {
+      for (const k of f.orientations) {
+        if (!seenOrients.has(k)) {
+          const label = ORIENTATIONS.find((o) => o.key === k)?.label ?? k
+          staleValues.push({ dim: 'orientation', field: 'orientations', value: k, label })
+        }
+      }
+    }
+
+    // 2. 去掉某一项后能恢复的照片数（按张数降序）
+    for (const d of DIM_META) {
+      const c = onlyFailed.get(d.bit) ?? 0
+      if (c > 0) zeroHints.push({ dim: d.key, label: d.label, count: c })
+    }
+    zeroHints.sort((a, b) => b.count - a.count)
+
+    // 3. 只有去掉任何一项都是 0 时，才统计两两同时去掉（popcount === 2 此时严格等于同时移除后的结果数）
+    if (zeroHints.length === 0 && pairFailed.size > 0) {
+      for (let i = 0; i < DIM_META.length; i++) {
+        for (let j = i + 1; j < DIM_META.length; j++) {
+          const a = DIM_META[i]
+          const b = DIM_META[j]
+          const c = pairFailed.get(a.bit | b.bit) ?? 0
+          if (c > 0) {
+            zeroPairHints.push({ dims: [a.key, b.key], labels: [a.label, b.label], count: c })
+          }
+        }
+      }
+      zeroPairHints.sort((x, y) => y.count - x.count)
+    }
   }
+  const zeroHint: ZeroHint | null = zeroHints[0] ?? null
 
   return {
     total,
@@ -619,6 +809,9 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     edited: { yes: editedYes, no: editedNo },
     folders: folderAcc.build(),
     zeroHint,
+    zeroHints,
+    zeroPairHints,
+    staleValues,
   }
 }
 

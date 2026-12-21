@@ -10,12 +10,34 @@
       <div class="gallery-layout" :class="{ wide: showSidebar }">
         <!-- 头部：工具栏、热力图、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列，位置与原来完全一致 -->
         <div class="gallery-head">
-          <!-- 工具栏：左侧摘要，右侧排序与刷新 -->
+          <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
           <div class="toolbar">
-            <div class="summary">共 {{ photos.length }} 张</div>
+            <div class="summary">
+              <template v-if="hasActiveFilter">
+                筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
+              </template>
+              <template v-else>共 {{ photos.length }} 张</template>
+            </div>
             <div class="actions">
+              <!-- 筛选按钮：展开/收起筛选栏；收起时若有条件，显示条件个数 -->
+              <button
+                type="button"
+                class="pill"
+                :class="{ active: barOpen }"
+                :aria-expanded="barOpen"
+                :aria-label="filterBtnAria"
+                @click="onFilterBtnClick"
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M20 20l-3.5-3.5" />
+                </svg>
+                <span>筛选</span>
+                <span v-if="activeDimCount && !barOpen" class="filter-dot">{{ activeDimCount }}</span>
+              </button>
               <!-- 选择模式：点击照片勾选，底部出现批量加入 / 移出相册的操作条 -->
-              <button class="pill" :class="{ active: selectMode }" :disabled="photos.length === 0"
+              <button class="pill" :class="{ active: selectMode }" :disabled="displayPhotos.length === 0"
                 v-tooltip="selectMode ? '' : '选择多张照片，批量加入或移出相册'" @click="toggleSelectMode">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -44,15 +66,82 @@
             </div>
           </div>
 
+          <!-- 筛选栏（复用一句话条件组件 + 搜索建议） -->
+          <GalleryFilterBar
+            v-if="barOpen"
+            ref="filterBarRef"
+            :filter="activeFilter"
+            :facets="facets"
+            :facets-loading="facetsLoading"
+            :facets-error="facetsError"
+            @change="onFilterChange"
+            @clear="clearFilter"
+            @close="closeFilterBar"
+            @save-album="createOpen = true"
+            @request-facets="ensureFacets(0)"
+          />
+
           <!-- 拍摄热力图 -->
           <PhotoHeatmap :groups="groupedPhotos" />
 
           <div v-if="error" class="error">{{ error }}</div>
+          <div v-else-if="filterError" class="error">{{ filterError }}</div>
 
-          <!-- 空状态 -->
+          <!-- 空状态：图库空 vs 筛选后 0 张（含放宽建议） -->
           <div v-if="!loading && !error && photos.length === 0" class="empty">
             <div class="empty-title">这里还没有照片</div>
             <div class="empty-hint">在左下角设置中打开「扫描」导入照片</div>
+          </div>
+          <div v-else-if="showZeroResult" class="zero">
+            <template v-if="zeroAdvice.kind === 'stale'">
+              <p class="zero-line">没有符合条件的照片。</p>
+              <p class="zero-line">{{ zeroAdvice.namesText }} 在图库里已经没有照片，可能已删除或移出图库。</p>
+              <div class="zero-row">
+                <button type="button" class="pill" @click="onDropStale">去掉{{ zeroAdvice.namesText }}</button>
+                <button type="button" class="pill ghost" @click="clearFilter">清空条件</button>
+              </div>
+            </template>
+            <template v-else-if="zeroAdvice.kind === 'one'">
+              <p class="zero-line">没有符合条件的照片。去掉下面任意一项就有：</p>
+              <div class="zero-row">
+                <button
+                  v-for="item in zeroAdvice.items"
+                  :key="item.dim"
+                  type="button"
+                  class="pill"
+                  @click="onDropDim(item.dim)"
+                >
+                  去掉「{{ item.label }}」<span class="zero-n">{{ item.count }} 张</span>
+                </button>
+              </div>
+              <div class="zero-row">
+                <button type="button" class="pill ghost" @click="clearFilter">清空条件</button>
+              </div>
+            </template>
+            <template v-else-if="zeroAdvice.kind === 'two'">
+              <p class="zero-line">没有符合条件的照片，去掉任何一项也还是 0 张。</p>
+              <p class="zero-line">同时去掉两项才有：</p>
+              <div class="zero-row">
+                <button
+                  v-for="item in zeroAdvice.items"
+                  :key="item.dims.join('+')"
+                  type="button"
+                  class="pill"
+                  @click="onDropDims(item.dims)"
+                >
+                  去掉「{{ item.labels[0] }}」和「{{ item.labels[1] }}」<span class="zero-n">{{ item.count }} 张</span>
+                </button>
+              </div>
+              <div class="zero-row">
+                <button type="button" class="pill ghost" @click="clearFilter">清空条件</button>
+              </div>
+            </template>
+            <template v-else>
+              <p class="zero-line">没有符合条件的照片，去掉其中两项也还是没有。</p>
+              <div class="zero-row">
+                <button type="button" class="pill ghost" @click="clearFilter">清空条件</button>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -137,18 +226,23 @@
     <!-- 页内照片查看器 -->
     <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences @exit="onViewerExit" />
 
+    <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
+    <AlbumCreateDialog v-if="createOpen" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
+
     <!-- 入场光圈转场 -->
     <ApertureIntro v-if="playIris" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, computed, ref, watch, nextTick } from 'vue'
+import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
+import GalleryFilterBar from '../components/gallery/GalleryFilterBar.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
 import {
   gridWidth, columnCount, packSmallDays, registerGroupEl, unregisterGroupEl,
@@ -161,23 +255,215 @@ import MonthSidebar from '../components/gallery/MonthSidebar.vue'
 import { useBrowsingMonth } from '../components/gallery/useBrowsingMonth'
 import ApertureIntro from '../components/gallery/ApertureIntro.vue'
 import { hasIrisPlayed, markIrisPlayed } from '../composables/irisTransition'
+import AlbumCreateDialog from '../components/album/AlbumCreateDialog.vue'
 import AlbumPicker from '../components/album/AlbumPicker.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
+import type { AlbumSummary } from '../utils/albumsApi'
 import { useNotice } from '../composables/useNotice'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
 import { beginJump, endJump } from '../components/gallery/jumpState'
+import { DIM_ORDER, cleanFilter, filterSignature, hasDim, isFilterEmpty, removeDim } from '../utils/filterSummary'
+import { decodeFilterQuery, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
+import { computeZeroAdvice, removeStaleValues } from '../utils/galleryZeroAdvice'
+import {
+  fetchAlbumFacets,
+  queryPhotoIds,
+  type AlbumFacetsResult,
+  type FacetDimKey,
+  type PhotoFilter,
+} from '../utils/suggestionsApi'
 
 // 光圈只在首次进入画廊时播放，之后直接显示；setup 时决定一次并立即标记
 const playIris = !hasIrisPlayed()
 markIrisPlayed()
 
+const route = useRoute()
+const router = useRouter()
 const store = usePhotosStore()
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
 const error = computed(() => store.error)
 const { value: currentMode } = useColorMode()
+
+// ---- 画廊筛选与搜索 ----
+const initialFilter = decodeFilterQuery(route.query)
+const activeFilter = ref<PhotoFilter>(initialFilter)
+const barOpen = ref(!isFilterEmpty(initialFilter))
+const filterBarRef = ref<InstanceType<typeof GalleryFilterBar> | null>(null)
+const createOpen = ref(false)
+
+const hasActiveFilter = computed(() => !isFilterEmpty(activeFilter.value))
+const activeDimCount = computed(() => DIM_ORDER.filter((d) => hasDim(activeFilter.value, d)).length)
+const filterBtnAria = computed(() =>
+  activeDimCount.value && !barOpen.value
+    ? `筛选，已设 ${activeDimCount.value} 项条件`
+    : barOpen.value
+      ? '收起筛选'
+      : '筛选',
+)
+
+// 服务端匹配的照片 id（条件判断严格交给服务端 PhotoFilter）
+const matchedIds = shallowRef<Set<string> | null>(null)
+const filterError = ref('')
+const filterLoading = ref(false)
+let queryTimer: number | null = null
+let queryCtrl: AbortController | null = null
+
+const facets = shallowRef<AlbumFacetsResult | null>(null)
+const facetsLoading = ref(false)
+const facetsError = ref('')
+let facetsTimer: number | null = null
+let facetsCtrl: AbortController | null = null
+let urlTimer: number | null = null
+
+// 无条件时直接透传 store.items（零开销，与原画廊性能完全一致）
+const displayPhotos = computed(() => {
+  if (!hasActiveFilter.value) return photos.value
+  const ids = matchedIds.value
+  if (!ids) return []
+  return photos.value.filter((p) => ids.has(p.id))
+})
+
+const showZeroResult = computed(
+  () =>
+    hasActiveFilter.value &&
+    !loading.value &&
+    !error.value &&
+    !filterError.value &&
+    !filterLoading.value &&
+    !facetsLoading.value &&
+    facets.value !== null &&
+    matchedIds.value !== null &&
+    displayPhotos.value.length === 0,
+)
+
+const zeroAdvice = computed(() => computeZeroAdvice(activeFilter.value, facets.value))
+
+function scheduleQuery(delay = 120) {
+  if (queryTimer != null) clearTimeout(queryTimer)
+  if (!hasActiveFilter.value) {
+    queryCtrl?.abort()
+    queryCtrl = null
+    matchedIds.value = null
+    filterError.value = ''
+    filterLoading.value = false
+    return
+  }
+  filterError.value = ''
+  filterLoading.value = true
+  queryTimer = window.setTimeout(async () => {
+    queryTimer = null
+    queryCtrl?.abort()
+    const mine = (queryCtrl = new AbortController())
+    try {
+      const r = await queryPhotoIds(cleanFilter(activeFilter.value), mine.signal)
+      if (mine !== queryCtrl) return
+      matchedIds.value = new Set(r.ids)
+      filterLoading.value = false
+    } catch (e: any) {
+      if (mine !== queryCtrl || e?.name === 'AbortError') return
+      filterError.value = e?.message || '筛选失败'
+      filterLoading.value = false
+    }
+  }, delay)
+}
+
+function ensureFacets(delay = 150) {
+  if (facetsTimer != null) clearTimeout(facetsTimer)
+  facetsLoading.value = true
+  facetsError.value = ''
+  facetsTimer = window.setTimeout(async () => {
+    facetsTimer = null
+    facetsCtrl?.abort()
+    const mine = (facetsCtrl = new AbortController())
+    try {
+      const r = await fetchAlbumFacets(cleanFilter(activeFilter.value), mine.signal)
+      if (mine !== facetsCtrl) return
+      facets.value = r
+      facetsLoading.value = false
+    } catch (e: any) {
+      if (mine !== facetsCtrl || e?.name === 'AbortError') return
+      facetsError.value = e?.message || '读取可选条件失败'
+      facetsLoading.value = false
+    }
+  }, delay)
+}
+
+function syncUrl(immediate = false) {
+  if (urlTimer != null) clearTimeout(urlTimer)
+  const run = () => {
+    urlTimer = null
+    const targetSig = filterSignature(activeFilter.value)
+    const curSig = filterSignature(decodeFilterQuery(route.query))
+    if (targetSig === curSig) return
+    const nextQuery = mergeFilterIntoQuery(route.query, activeFilter.value)
+    void router.push({ path: route.path, query: nextQuery })
+  }
+  if (immediate) run()
+  else urlTimer = window.setTimeout(run, 150)
+}
+
+function onFilterChange(next: PhotoFilter) {
+  const cleaned = cleanFilter(next)
+  activeFilter.value = cleaned
+  if (!isFilterEmpty(cleaned)) barOpen.value = true
+  scheduleQuery(120)
+  ensureFacets(150)
+  syncUrl(false)
+}
+
+function clearFilter() {
+  onFilterChange({})
+}
+
+function closeFilterBar() {
+  barOpen.value = false
+}
+
+function onFilterBtnClick() {
+  if (barOpen.value && !hasActiveFilter.value) {
+    filterBarRef.value?.closePopovers()
+    barOpen.value = false
+    return
+  }
+  barOpen.value = true
+  ensureFacets(0)
+  void nextTick(() => filterBarRef.value?.focusSearch())
+}
+
+function onDropStale() {
+  if (zeroAdvice.value.kind !== 'stale') return
+  onFilterChange(removeStaleValues(activeFilter.value, zeroAdvice.value.staleValues))
+}
+
+function onDropDim(dim: FacetDimKey) {
+  onFilterChange(removeDim(activeFilter.value, dim))
+}
+
+function onDropDims(dims: [FacetDimKey, FacetDimKey]) {
+  onFilterChange(removeDim(removeDim(activeFilter.value, dims[0]), dims[1]))
+}
+
+function onAlbumCreated(album: AlbumSummary) {
+  createOpen.value = false
+  notify(`已创建相册「${album.name}」`)
+}
+
+// 浏览器前进 / 后退时同步网址里的条件
+watch(
+  () => route.query,
+  (q) => {
+    if (route.path !== '/gallery') return
+    const decoded = decodeFilterQuery(q)
+    if (filterSignature(decoded) === filterSignature(activeFilter.value)) return
+    activeFilter.value = decoded
+    if (!isFilterEmpty(decoded)) barOpen.value = true
+    scheduleQuery(0)
+    if (barOpen.value) ensureFacets(0)
+  },
+)
 
 // 顶栏所需的主题与语言：主题跟随全局日夜模式，语言在画廊无意义（隐藏按钮）
 const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ? 'night' : 'day'))
@@ -190,8 +476,8 @@ function toggleSortOrder() {
   sortAscending.value = !sortAscending.value
 }
 
-// 将照片按日期分组
-const groupedPhotos = computed(() => groupPhotosByDate(photos.value, sortAscending.value))
+// 将当前展示的照片（无筛选时为全量）按日期分组
+const groupedPhotos = computed(() => groupPhotosByDate(displayPhotos.value, sortAscending.value))
 
 // 小日期并排：每个月按当前列数把连续的小日期装进共用的行；列数为 0（宽度未测量）时不并排。
 // 依赖列数而不是宽度，所以宽度变化但列数不变时不会重算
@@ -388,15 +674,30 @@ watch(cardPhotoIds, (map) => {
   if (kept.length !== selected.value.size) selected.value = new Set(kept)
 })
 
-// Esc 退出选择模式（选择器打开时它自己先处理 Esc；查看器 / 输入框里的 Esc 不归这里）
+// Esc：优先退出选择模式；其次处理筛选栏（关浮层或在没条件时收起）；查看器 / 对话框 / 输入框不抢
 function onSelectKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !selectMode.value || viewerPhotoId.value) return
+  if (e.key !== 'Escape' || viewerPhotoId.value || createOpen.value) return
+  if (selectMode.value) {
+    const tag = (e.target as HTMLElement | null)?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return
+    exitSelectMode()
+    return
+  }
   const tag = (e.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
-  exitSelectMode()
+  if (barOpen.value) {
+    filterBarRef.value?.handleGlobalEsc()
+  }
 }
 onMounted(() => window.addEventListener('keydown', onSelectKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onSelectKeydown))
+onUnmounted(() => {
+  window.removeEventListener('keydown', onSelectKeydown)
+  if (queryTimer != null) clearTimeout(queryTimer)
+  if (facetsTimer != null) clearTimeout(facetsTimer)
+  if (urlTimer != null) clearTimeout(urlTimer)
+  queryCtrl?.abort()
+  facetsCtrl?.abort()
+})
 
 // 折叠状态管理
 const collapsedIds = ref(new Set<string>())
@@ -443,7 +744,7 @@ onUnmounted(() => {
   wideObserver?.disconnect()
 })
 
-const showSidebar = computed(() => isWide.value && photos.value.length > 0)
+const showSidebar = computed(() => isWide.value && displayPhotos.value.length > 0)
 
 // 当前浏览的月份：由滚动位置判定；数据、折叠、排序变化后重新判定
 const browsingMonthKey = useBrowsingMonth(groupedPhotos, showSidebar, [collapsedIds, sortAscending, gridReady])
@@ -459,13 +760,19 @@ const browsingMonthGroup = computed<MonthGroup | null>(() =>
   ?? groupedPhotos.value[0]?.months[0] ?? null
 )
 
-function refresh() {
-  store.fetchAll()
+async function refresh() {
+  await store.fetchAll()
+  if (hasActiveFilter.value) scheduleQuery(0)
+  if (barOpen.value || hasActiveFilter.value) ensureFacets(0)
 }
 
 // 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致照片布局重排、入场动画重播
 onMounted(() => {
-  if (store.items.length === 0 && !store.loading) refresh()
+  if (store.items.length === 0 && !store.loading) void refresh()
+  else {
+    if (hasActiveFilter.value) scheduleQuery(0)
+    if (barOpen.value || hasActiveFilter.value) ensureFacets(0)
+  }
 })
 </script>
 
@@ -496,6 +803,12 @@ onMounted(() => {
   --g-dot-glow: none;
   --g-stars-opacity: 0;
   --g-nebula-opacity: 0;
+
+  /* 供复用的 FilterSentence 与新建相册对话框使用 */
+  --p-bg: var(--g-panel-solid);
+  --p-text: var(--g-text);
+  --p-muted: var(--g-text-muted);
+  --p-line: var(--g-border);
 
   position: relative;
   min-height: 100%;
@@ -717,12 +1030,40 @@ main {
   font-family: var(--font-kaiti);
   font-size: 18px;
   color: var(--g-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   transition: color 0.4s;
+}
+
+.summary-n {
+  color: var(--g-text);
+  font-weight: 500;
+}
+
+.summary-of {
+  font-size: 13px;
+  margin-left: 8px;
+  color: var(--g-text-muted);
 }
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
+}
+
+.filter-dot {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--sg-accent);
+  color: var(--g-bg);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .pill {
@@ -860,5 +1201,51 @@ main {
   font-family: var(--font-kaiti);
   font-size: 14px;
   color: var(--g-text-muted);
+}
+
+/* 0 张结果与放宽建议 */
+.zero {
+  max-width: 1400px;
+  margin: 48px auto;
+  text-align: center;
+  color: var(--g-text-muted);
+  line-height: 2;
+}
+
+.zero-line {
+  margin: 0;
+  font-size: 15px;
+}
+
+.zero-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 10px;
+}
+
+.zero-n {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--g-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pill.ghost {
+  border-color: transparent;
+  background: none;
+  color: var(--g-text-muted);
+}
+
+.pill.ghost:hover:not(:disabled) {
+  color: var(--g-text);
+  border-color: transparent;
+}
+
+@media (max-width: 640px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
 }
 </style>
