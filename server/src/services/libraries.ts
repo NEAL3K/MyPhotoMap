@@ -269,9 +269,11 @@ export type LibraryMaintSummary = {
   thumbhashDone: number
   thumbhashBytes: number
   heicEligible: number
-  heicDone: number
+  /** null 表示硬盘快照尚未算完，还在统计；没有可可靠判断 HEIC 已转换的数据库列 */
+  heicDone: number | null
   previewEligible: number
   previewDone: number
+  /** 仅在硬盘快照尚未就绪（null）时作展示兜底；展示一律以 /api/libraries/storage 的 screenPreviews.bytes 为准 */
   previewBytes: number
 }
 
@@ -295,7 +297,7 @@ export function listLibraryMaintSummary(): LibraryMaintSummary[] {
     )
     .all() as any[]
 
-  // heicDone 暂时用 storage 快照里的 file 数补充，这里先返回 heicEligible
+  // 数据库没有能可靠表示「HEIC 已转换」的列（删除/补齐只动文件），快照未就绪时保持 null
   return rows.map((r) => ({
     root: r.root ?? null,
     photoCount: Number(r.photoCount ?? 0),
@@ -304,7 +306,7 @@ export function listLibraryMaintSummary(): LibraryMaintSummary[] {
     thumbhashDone: Number(r.thumbhashDone ?? 0),
     thumbhashBytes: Number(r.thumbhashBytes ?? 0),
     heicEligible: Number(r.heicEligible ?? 0),
-    heicDone: 0,
+    heicDone: null,
     previewEligible: Number(r.previewEligible ?? 0),
     previewDone: Number(r.previewDone ?? 0),
     previewBytes: Number(r.previewBytes ?? 0),

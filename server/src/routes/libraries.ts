@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask } from '../services/tasks'
 import { cleanOrphanCache, getLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
-import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
+import { FEATURE_KEYS, keyOf as libraryKeyOf, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
 import { getLibraryFolderTree } from '../services/folderTree'
@@ -64,9 +64,9 @@ librariesRouter.get('/maint-summary', (_req, res) => {
     const items = listLibraryMaintSummary()
     const storage = getLibraryStorage().snapshot
     if (storage) {
+      const byKey = new Map(storage.libraries.map((l) => [libraryKeyOf(l.root), l]))
       for (const it of items) {
-        const match = storage.libraries.find((l) => l.root === it.root)
-        if (match) it.heicDone = match.previews.files
+        it.heicDone = byKey.get(libraryKeyOf(it.root))?.previews.files ?? 0
       }
     }
     res.json({ items })

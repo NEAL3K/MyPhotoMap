@@ -14,7 +14,9 @@ const home = useTempHome()
 const { getDB, prepareDB } = await import('../src/db')
 const sp = await import('../src/services/screenPreview')
 const { getPreviewStatus, runPreviewBackfill } = await import('../src/services/previewBackfill')
-const { removeLibrary } = await import('../src/services/libraries')
+const { listLibraryMaintSummary, removeLibrary } = await import('../src/services/libraries')
+const { setPreviewMode } = await import('../src/services/librarySettings')
+const storage = await import('../src/services/libraryStorage')
 const { scanOnce } = await import('../src/services/scan')
 const { PATHS } = await import('../src/config')
 const { exiftool } = await import('exiftool-vendored')
@@ -367,5 +369,83 @@ describe('扫描', () => {
     await scanOnce(dir)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM photos WHERE title = ?').get('big')?.['n' as never], 0)
     assert.equal(previewFiles().length, 0)
+  })
+})
+
+describe('占用口径统一与重算合并', () => {
+  it('getPreviewStatus 与 listLibraryMaintSummary 都忽略 previewKey 为空的残留 previewSize', () => {
+    seed({ id: 'keep', file: '/x/keep.jpg', width: 4200, height: 3000, scanRoot: '/lib/s' })
+    seed({ id: 'ghost', file: '/x/ghost.jpg', width: 4200, height: 3000, scanRoot: '/lib/s' })
+    db.prepare('UPDATE photos SET previewKey = ?, previewUrl = ?, previewSize = ? WHERE id = ?').run('keep.jpg', '/screen/keep.jpg?v=1', 5000, 'keep')
+    db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = ? WHERE id = ?').run(9999, 'ghost')
+
+    const status = getPreviewStatus('/lib/s')
+    const sum = listLibraryMaintSummary().find((x) => x.root === '/lib/s')!
+    assert.equal(status.bytes, 5000)
+    assert.equal(sum.previewBytes, 5000)
+    assert.equal(sum.heicDone, null)
+  })
+
+  it('usedBytes 展示口径只算按需图库：快照就绪时用快照（含 0），快照为 null 时回退查库', async () => {
+    storage.resetLibraryStorageCache()
+    setPreviewMode('/lib/e', 'eager')
+    setPreviewMode('/lib/o', 'on-demand')
+    setPreviewMode('/lib/x', 'off')
+    const fe = path.join(photosDir, 'ue.jpg')
+    const fo = path.join(photosDir, 'uo.jpg')
+    const fx = path.join(photosDir, 'ux.jpg')
+    await bigJpeg(fe)
+    await bigJpeg(fo)
+    await bigJpeg(fx)
+    seed({ id: 'ue', file: fe, width: 4200, height: 3000, scanRoot: '/lib/e' })
+    seed({ id: 'uo', file: fo, width: 4200, height: 3000, scanRoot: '/lib/o' })
+    seed({ id: 'ux', file: fx, width: 4200, height: 3000, scanRoot: '/lib/x' })
+    const re = await sp.ensureScreenPreview('ue')
+    const ro = await sp.ensureScreenPreview('uo')
+    assert.equal(re.status, 'generated')
+    assert.equal(ro.status, 'generated')
+    // 给已关闭图库塞一条带 previewSize 的记录，不应计入按需 usedBytes
+    db.prepare('UPDATE photos SET previewKey = ?, previewUrl = ?, previewSize = ? WHERE id = ?').run('ux.jpg', '/screen/ux.jpg?v=1', 7777, 'ux')
+
+    // 快照为 null：回退查库，仍只算按需图库
+    storage.resetLibraryStorageCache()
+    const dbBytes = sp.getOnDemandPreviewBytes()
+    assert.equal(dbBytes, (ro as { bytes: number }).bytes)
+    assert.equal(sp.sumOnDemandPreviewBytes({
+      computedAt: new Date().toISOString(),
+      libraries: [
+        { root: '/lib/e', thumbs: { files: 0, bytes: 0 }, miniThumbs: { files: 0, bytes: 0 }, previews: { files: 0, bytes: 0 }, screenPreviews: { files: 1, bytes: 1111 } },
+        { root: '/lib/o', thumbs: { files: 0, bytes: 0 }, miniThumbs: { files: 0, bytes: 0 }, previews: { files: 0, bytes: 0 }, screenPreviews: { files: 1, bytes: 2222 } },
+        { root: '/lib/x', thumbs: { files: 0, bytes: 0 }, miniThumbs: { files: 0, bytes: 0 }, previews: { files: 0, bytes: 0 }, screenPreviews: { files: 1, bytes: 3333 } },
+      ],
+      other: { thumbs: { files: 0, bytes: 0 }, miniThumbs: { files: 0, bytes: 0 }, previews: { files: 0, bytes: 0 }, screenPreviews: { files: 0, bytes: 0 } },
+      total: { thumbs: { files: 0, bytes: 0 }, miniThumbs: { files: 0, bytes: 0 }, previews: { files: 0, bytes: 0 }, screenPreviews: { files: 3, bytes: 6666 } },
+    }), 2222)
+
+    // 快照算完后：展示口径直接读快照
+    await storage.refreshLibraryStorage()
+    assert.equal(sp.getOnDemandPreviewDisplayBytes(), (ro as { bytes: number }).bytes)
+  })
+
+  it('doEnsure 连续生成多张预览时会合并快照重算（最多每 5 秒触发一次）', async () => {
+    storage.resetLibraryStorageCache()
+    await storage.refreshLibraryStorage()
+    let runs = 0
+    const off = storage.onStorageChange(() => { runs++ })
+    try {
+      for (let i = 0; i < 4; i++) {
+        const f = path.join(photosDir, `coal-${i}.jpg`)
+        await bigJpeg(f)
+        seed({ id: `coal-${i}`, file: f, width: 4200, height: 3000, scanRoot: '/lib/c' })
+        const r = await sp.ensureScreenPreview(`coal-${i}`)
+        assert.equal(r.status, 'generated')
+      }
+      // 等过首次 800ms 防抖（远小于 5 秒节流窗口）
+      await new Promise((r) => setTimeout(r, 1100))
+      assert.equal(runs, 1)
+    } finally {
+      off()
+      storage.resetLibraryStorageCache()
+    }
   })
 })

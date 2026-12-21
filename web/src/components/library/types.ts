@@ -30,9 +30,11 @@ export type LibraryMaintSummary = {
   thumbhashDone: number
   thumbhashBytes: number
   heicEligible: number
-  heicDone: number
+  /** null 表示硬盘快照尚未算完，界面显示「统计中…」 */
+  heicDone: number | null
   previewEligible: number
   previewDone: number
+  /** 仅在硬盘快照未就绪时作兜底；展示一律优先取 /api/libraries/storage 快照 */
   previewBytes: number
 }
 

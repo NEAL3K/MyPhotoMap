@@ -6,7 +6,7 @@ import { PATHS } from '../config'
 import { getDB } from '../db'
 import { screenPreviewFileName } from '../utils/cacheNames'
 import { getPreviewCacheLimitBytes, getPreviewMode } from './librarySettings'
-import { invalidateLibraryStorage } from './libraryStorage'
+import { getLibraryStorage, invalidateLibraryStorage, scheduleLibraryStorageRefresh, type StorageSnapshot } from './libraryStorage'
 
 /**
  * 屏幕尺寸预览：查看器显示照片用的中间档。
@@ -314,9 +314,26 @@ function listOnDemandPreviewCandidates(): {
   return { totalBytes, candidates }
 }
 
-/** 当前所有「查看时生成」图库已占用的屏幕预览总字节数 */
+/** 当前所有「查看时生成」图库已占用的屏幕预览总字节数（查库，供淘汰逻辑和快照未就绪时兜底） */
 export function getOnDemandPreviewBytes(): number {
   return listOnDemandPreviewCandidates().totalBytes
+}
+
+/** 按硬盘快照汇总所有「按需」图库的高像素预览字节数（展示口径） */
+export function sumOnDemandPreviewBytes(snapshot: StorageSnapshot): number {
+  let total = 0
+  for (const item of snapshot.libraries) {
+    if (getPreviewMode(item.root ?? null) === 'on-demand') {
+      total += item.screenPreviews.bytes
+    }
+  }
+  return total
+}
+
+/** 「按需」高像素预览展示用字节数：优先取硬盘快照，快照未就绪（null）时回退查库 */
+export function getOnDemandPreviewDisplayBytes(): number {
+  const snap = getLibraryStorage().snapshot
+  return snap ? sumOnDemandPreviewBytes(snap) : getOnDemandPreviewBytes()
 }
 
 /**
@@ -405,6 +422,8 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     if (getPreviewMode(row.scanRoot ?? null) === 'on-demand') {
       evictOnDemandPreviews()
     }
+    // 通知硬盘快照重算（内部合并，最多每 5 秒触发一次）
+    scheduleLibraryStorageRefresh()
     return { status: 'generated', url, bytes: buffer.length, ms: performance.now() - t0 }
   } catch (e) {
     return { status: 'error', error: (e as Error).message || String(e) }

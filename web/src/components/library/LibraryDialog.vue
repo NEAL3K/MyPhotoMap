@@ -160,10 +160,10 @@
                   :other-cache-bytes="otherCacheBytes"
                   :other-cache-files="otherCacheFiles"
                   :has-active-task="hasAnyActiveTask"
+                  :remembered-preview-modes="rememberedPreviewModes"
                   @close="batchOpen = false"
                   @select-lib="onBatchSelect"
-                  @disconnect-feature="askGraphDisconnect"
-                  @reconnect-feature="askGraphReconnect"
+                  @wire-plan="onWirePlan"
                   @set-preview-mode="onGraphSetPreviewMode"
                   @batch-kind-fill="askBatchKindFill"
                   @batch-kind-rebuild="askBatchKindRebuild"
@@ -174,6 +174,7 @@
                   class="lib-batch-body"
                   :libs="libs"
                   :summaries="maintSummaries"
+                  :storage-by-key="storageByKey"
                   :cache-bytes-by-key="cacheBytesByKey"
                   :cache-ready="allCacheReady"
                   :total-cache-bytes="allCacheBytes"
@@ -190,7 +191,7 @@
                   @batch-scan="startBatchScan"
                   @batch-fill="onBatchFill"
                   @batch-rebuild="askBatchRebuild"
-                  @batch-delete-previews="askBatchDeletePreviews"
+                  @batch-delete-cache="askBatchDeleteCache"
                   @batch-remove="askBatchRemove"
                   @clean-other-cache="askCleanOtherCache" />
               </div>
@@ -301,10 +302,11 @@
                     :open-tip="openTitle(cur)"
                     :batch-busy="batchBusy"
                     :reset-key="selKey"
+                    :remembered-preview-modes="rememberedPreviewModes"
                     @open-folder="openFolder"
-                    @disconnect-feature="askGraphDisconnect"
-                    @reconnect-feature="askGraphReconnect"
+                    @wire-plan="onWirePlan"
                     @set-preview-mode="onGraphSetPreviewMode"
+                    @batch-kind-delete="askBatchKindDelete"
                     @limit-saved="onPreviewLimitSaved" />
                   <LibraryMaintPanel v-else
                     :library="cur"
@@ -419,40 +421,24 @@
             <p class="lc-sub">不含地名查询，避免批量误耗 API 额度。</p>
           </LibraryConfirm>
 
-          <!-- 批量清理高像素预览缓存确认 -->
-          <LibraryConfirm :show="confirmKind === 'batch-del-preview'"
-            :title="`清理 ${batchOpLibs.length} 个图库的高像素预览`"
+          <!-- 列表操作栏：批量清理缓存确认（单类或全部可清理缓存） -->
+          <LibraryConfirm :show="confirmKind === 'batch-del-cache'"
+            :title="batchDelCacheCtx?.title ?? '清理缓存'"
             confirm-text="清理缓存" danger :busy="batchBusy" :error="batchOpError"
-            @confirm="doBatchDeletePreviews" @cancel="confirmKind = null">
-            <p>将清理所选图库已存的 {{ batchDelPreviewCount.toLocaleString() }} 张高像素预览，预计腾出 {{ formatBytes(batchDelPreviewBytes) }}。</p>
-            <p class="lc-sub">原图文件不受影响；设为「按需」的图库打开照片时会重新生成（可在设置中调整「缓存上限」）。</p>
-          </LibraryConfirm>
-
-          <!-- 关系图：关闭项确认 -->
-          <LibraryConfirm :show="confirmKind === 'graph-disconnect'"
-            :title="graphDiscCtx?.title ?? '关闭这一项'"
-            confirm-text="关闭" danger :busy="graphOpBusy" :error="graphOpError"
-            @confirm="doGraphDisconnect" @cancel="confirmKind = null">
-            <template v-if="graphDiscCtx">
-              <p>{{ graphDiscCtx.body }}</p>
-              <p v-if="graphDiscCtx.warn" class="lc-sub lc-warn">{{ graphDiscCtx.warn }}</p>
-              <label class="lc-check lc-check-top">
-                <input v-model="graphDiscAlsoDelete" type="checkbox" />
-                <span>{{ graphDiscCtx.deleteLabel }}</span>
-              </label>
-              <p v-if="graphDiscCtx.note" class="lc-sub">{{ graphDiscCtx.note }}</p>
+            @confirm="doBatchDeleteCache" @cancel="confirmKind = null">
+            <template v-if="batchDelCacheCtx">
+              <p>{{ batchDelCacheCtx.body }}</p>
             </template>
           </LibraryConfirm>
 
-          <!-- 关系图：重新开启后询问是否马上补齐 -->
-          <LibraryConfirm :show="confirmKind === 'graph-reconnect'"
-            :title="graphRecCtx?.title ?? '已重新开启'"
-            :confirm-text="graphRecCtx?.confirmText ?? '马上补齐'"
+          <!-- 关系图：多图库切换常驻 / 按需确认 -->
+          <LibraryConfirm :show="confirmKind === 'wire-branch'"
+            :title="wireBranchCtx?.title ?? '切换准备方式'"
+            :confirm-text="wireBranchCtx?.confirmText ?? '确定'"
             :busy="graphOpBusy" :error="graphOpError"
-            @confirm="doGraphReconnectFill" @cancel="confirmKind = null">
-            <template v-if="graphRecCtx">
-              <p>{{ graphRecCtx.body }}</p>
-              <p v-if="graphRecCtx.note" class="lc-sub">{{ graphRecCtx.note }}</p>
+            @confirm="doConfirmWireBranch" @cancel="confirmKind = null">
+            <template v-if="wireBranchCtx">
+              <p>{{ wireBranchCtx.body }}</p>
             </template>
           </LibraryConfirm>
 
@@ -504,7 +490,7 @@
             :busy="batchBusy" :error="batchOpError" @confirm="doBatchKindDelete" @cancel="confirmKind = null">
             <template v-if="batchKindDelCtx">
               <p>{{ batchKindDelCtx.body }}</p>
-              <p class="lc-sub">{{ batchKindDelCtx.note }}</p>
+              <p v-if="batchKindDelCtx.note" class="lc-sub">{{ batchKindDelCtx.note }}</p>
             </template>
           </LibraryConfirm>
 
@@ -518,6 +504,15 @@
               <p v-for="n in batchKindRebuildCtx.notes" :key="n" class="lc-sub">{{ n }}。</p>
             </template>
           </LibraryConfirm>
+
+          <!-- 关系图拖线底部深色提示（可带 5 秒撤销） -->
+          <Transition name="wire-toast-fade">
+            <div v-if="wireToast" class="wire-toast" role="status" aria-live="polite">
+              <span class="wire-toast-text">{{ wireToast.text }}</span>
+              <button v-if="wireToast.canUndo" type="button" class="wire-toast-undo"
+                :disabled="graphOpBusy" @click="undoWireToast">撤销</button>
+            </div>
+          </Transition>
         </div>
       </div>
     </Transition>
@@ -535,6 +530,17 @@ import WaterStat from './WaterStat.vue'
 import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from './LibraryMaintPanel.vue'
 import LibraryBatchTable from './LibraryBatchTable.vue'
 import LibraryGraphView from './LibraryGraphView.vue'
+import {
+  applyChangesToLibs,
+  buildUndoChanges,
+  executeChangesAtomically,
+  FEATURE_LABELS,
+  readRememberedPreviewModes,
+  saveRememberedPreviewModes,
+  type RememberedPreviewModes,
+  type SettingChange,
+  type WirePlan,
+} from './graphWires'
 import type { RowMenuItem } from './RowMenu.vue'
 import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
@@ -559,7 +565,7 @@ import {
 } from './types'
 import '../settings/settings.css'
 import './library-buttons.css'
-import { batchPlan, generatedCount, isScannable, kindPlanOf, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
+import { batchPlan, cacheBytesOf, generatedCount, isScannable, kindPlanOf, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
 
 type ThumbStatus = { total: number; done: number; pending: number; missingSource: number; bytes: number }
 type MiniThumbStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
@@ -752,13 +758,12 @@ type ConfirmKind =
   | 'delete-cache'
   | 'rebuild-cache'
   | 'batch-op'
-  | 'batch-del-preview'
+  | 'batch-del-cache'
   | 'batch-kind-fill'
   | 'batch-kind-delete'
   | 'batch-kind-rebuild'
   | 'clean-other-cache'
-  | 'graph-disconnect'
-  | 'graph-reconnect'
+  | 'wire-branch'
   | 'remove'
   | 'batch-remove'
   | null
@@ -766,32 +771,37 @@ const confirmKind = ref<ConfirmKind>(null)
 
 // 全局关系图单类批量补齐 / 清理 / 重新生成上下文
 const batchKindFillCtx = ref<{ kind: CacheKind; targets: LibraryInfo[]; title: string; body: string; notes: string[] } | null>(null)
-const batchKindDelCtx = ref<{ kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'; targets: LibraryInfo[]; title: string; body: string; note: string } | null>(null)
+const batchKindDelCtx = ref<{ kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'; targets: LibraryInfo[]; title: string; body: string; note?: string } | null>(null)
 const batchKindRebuildCtx = ref<{ kind: CacheKind; targets: LibraryInfo[]; title: string; body: string; note?: string; notes: string[] } | null>(null)
 
-// 关系图断开 / 重连确认上下文
-type GraphDiscCtx = {
-  kind: FeatureKey | 'preview'
-  targets: LibraryInfo[]
+// 列表操作栏批量清理缓存上下文
+type CleanableCacheKind = 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
+const batchDelCacheCtx = ref<{ libs: LibraryInfo[]; kinds: CleanableCacheKind[]; title: string; body: string } | null>(null)
+
+// 关系图拖线：常驻 / 按需批量切换确认、高像素预览模式记忆与底部撤销提示
+const rememberedPreviewModes = ref<RememberedPreviewModes>(
+  typeof window !== 'undefined' ? readRememberedPreviewModes(window.localStorage) : {},
+)
+type WireBranchCtx = {
   title: string
   body: string
-  warn?: string
-  deleteLabel: string
-  note?: string
-}
-type GraphRecCtx = {
-  kind: FeatureKey | 'preview'
-  targets: LibraryInfo[]
-  title: string
-  body: string
-  note?: string
   confirmText: string
+  changes: SettingChange[]
+  undoChanges: SettingChange[]
+  memoryPatch: RememberedPreviewModes
+  doneText: string
 }
-const graphDiscCtx = ref<GraphDiscCtx | null>(null)
-const graphDiscAlsoDelete = ref(false)
-const graphRecCtx = ref<GraphRecCtx | null>(null)
+const wireBranchCtx = ref<WireBranchCtx | null>(null)
 const graphOpBusy = ref(false)
 const graphOpError = ref('')
+type WireToastState = {
+  text: string
+  canUndo: boolean
+  undoChanges?: SettingChange[]
+  prevMemory?: RememberedPreviewModes
+}
+const wireToast = ref<WireToastState | null>(null)
+let wireToastTimer: ReturnType<typeof setTimeout> | null = null
 const removeTargetLib = ref<LibraryInfo | null>(null)
 const removeTarget = computed(() => removeTargetLib.value ?? cur.value)
 
@@ -873,7 +883,7 @@ const curParts = computed<StorageParts>(() => {
   const snap = storage.snapshot.value
   const l = cur.value
   if (!snap || !l) return emptyParts()
-  return snap.libraries.find((x) => x.root === l.root) ?? emptyParts()
+  return snap.libraries.find((x) => sameRoot(x.root, l.root)) ?? emptyParts()
 })
 
 const curThumbhashBytes = computed(() => {
@@ -900,8 +910,10 @@ const allCacheBytes = computed(() =>
 const storageByKey = computed<Record<string, StorageParts>>(() => {
   const out: Record<string, StorageParts> = {}
   const snap = storage.snapshot.value
+  // 快照未就绪时保持空对象：cacheBytesOf 以键是否存在区分「尚未统计（回退摘要）」与「真实为 0」
+  if (!snap) return out
   for (const l of libs.value) {
-    out[keyOf(l)] = snap?.libraries.find((x) => x.root === l.root) ?? emptyParts()
+    out[keyOf(l)] = snap.libraries.find((x) => sameRoot(x.root, l.root)) ?? emptyParts()
   }
   return out
 })
@@ -911,7 +923,7 @@ const cacheBytesByKey = computed<Record<string, number>>(() => {
   const snap = storage.snapshot.value
   for (const l of libs.value) {
     const k = keyOf(l)
-    const p = snap?.libraries.find((x) => x.root === l.root)
+    const p = snap?.libraries.find((x) => sameRoot(x.root, l.root))
     const disk = p ? sumDiskBytes(p) : 0
     const th = maintSummaries.value[k]?.thumbhashBytes ?? 0
     out[k] = disk + th
@@ -924,22 +936,6 @@ const sideLabel = computed(() => {
   return allCacheReady.value
     ? `${head}，缓存 ${formatBytes(allCacheBytes.value)}，打开全部图库批量管理`
     : `${head}，${waitText.value}`
-})
-
-const batchDelPreviewCount = computed(() => {
-  let total = 0
-  for (const l of batchOpLibs.value) total += maintSummaries.value[keyOf(l)]?.previewDone ?? 0
-  return total
-})
-
-const batchDelPreviewBytes = computed(() => {
-  const snap = storage.snapshot.value
-  let total = 0
-  for (const l of batchOpLibs.value) {
-    const p = snap?.libraries.find((x) => x.root === l.root)
-    total += p?.screenPreviews.bytes ?? maintSummaries.value[keyOf(l)]?.previewBytes ?? 0
-  }
-  return total
 })
 
 // 构建 A 方案分组维护行数据
@@ -1177,7 +1173,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const ps = pvMaint.status.value
   const pTask = pvMaint.task.value
   const pErr = pvMaint.error.value || (pvMaint.failed.value ? `上次失败：${pvMaint.failed.value.error ?? '未知错误'}` : '')
-  const pBytes = p.screenPreviews.bytes || ps?.bytes || 0
+  const pBytes = cacheBytesOf('preview', l, maintSummaries.value, storageByKey.value)
   const modeLabel = PREVIEW_MODE_COPY[l.previewMode].label
   // 「按需」/「已关闭」的图库：补齐和重新生成都不处理（后端同样会跳过），所以不给补齐和重新生成按钮
   const pvSkip = skipReasonOf('preview', l)
@@ -1776,30 +1772,233 @@ async function doCleanOtherCache() {
   }
 }
 
-function askBatchDeletePreviews(targets: LibraryInfo[]) {
-  batchOpLibs.value = targets
-  batchOpError.value = ''
-  confirmKind.value = 'batch-del-preview'
+function clearWireToast() {
+  if (wireToastTimer) clearTimeout(wireToastTimer)
+  wireToastTimer = null
+  wireToast.value = null
 }
 
-async function doBatchDeletePreviews() {
+function showWireToast(state: WireToastState, durationMs: number) {
+  if (wireToastTimer) clearTimeout(wireToastTimer)
+  wireToast.value = state
+  wireToastTimer = setTimeout(() => {
+    wireToastTimer = null
+    wireToast.value = null
+  }, durationMs)
+}
+
+async function execSettingChange(ch: SettingChange) {
+  if (ch.kind === 'feature') {
+    await authJson('/api/libraries/feature-state', 'PUT', {
+      roots: ch.roots,
+      feature: ch.feature,
+      disabled: ch.disabled,
+    })
+  } else {
+    await authJson('/api/libraries/preview-mode', 'PUT', {
+      roots: ch.roots,
+      mode: ch.mode,
+    })
+  }
+}
+
+async function refreshAfterWireChange() {
+  void storage.load()
+  void loadMaintSummary()
+  if (cur.value) {
+    void miniMaint.load(cur.value.root)
+    void hashMaint.load(cur.value.root)
+    void heicMaint.load(cur.value.root)
+    void pvMaint.load(cur.value.root)
+  }
+}
+
+function updateRememberedModes(next: RememberedPreviewModes) {
+  rememberedPreviewModes.value = next
+  if (typeof window !== 'undefined') saveRememberedPreviewModes(next, window.localStorage)
+}
+
+async function runWireChanges(
+  changes: SettingChange[],
+  undoChanges: SettingChange[],
+  memoryPatch: RememberedPreviewModes,
+  successText: string,
+) {
+  const prevLibs = libs.value
+  const prevMemory = { ...rememberedPreviewModes.value }
+  graphOpBusy.value = true
+  try {
+    await executeChangesAtomically(changes, undoChanges, execSettingChange)
+    libs.value = applyChangesToLibs(prevLibs, changes)
+    if (Object.keys(memoryPatch).length > 0) {
+      updateRememberedModes({ ...prevMemory, ...memoryPatch })
+    }
+    void refreshAfterWireChange()
+    showWireToast({ text: successText, canUndo: true, undoChanges, prevMemory }, 5000)
+  } catch (e: any) {
+    libs.value = prevLibs
+    updateRememberedModes(prevMemory)
+    showWireToast({ text: `修改失败：${e?.message || e}`, canUndo: false }, 4000)
+  } finally {
+    graphOpBusy.value = false
+  }
+}
+
+async function undoWireToast() {
+  const t = wireToast.value
+  if (!t || !t.canUndo || !t.undoChanges?.length || graphOpBusy.value) return
+  const prevLibs = libs.value
+  const prevMemory = { ...rememberedPreviewModes.value }
+  const undoChanges = t.undoChanges
+  const restoreMemory = t.prevMemory ?? prevMemory
+  graphOpBusy.value = true
+  clearWireToast()
+  try {
+    // 撤销前先算反向操作，确保撤销本身也具备失败自动回滚能力
+    const revertOfUndo = buildUndoChanges(prevLibs, undoChanges)
+    await executeChangesAtomically(undoChanges, revertOfUndo, execSettingChange)
+    libs.value = applyChangesToLibs(prevLibs, undoChanges)
+    updateRememberedModes(restoreMemory)
+    void refreshAfterWireChange()
+    showWireToast({ text: '已撤销', canUndo: false }, 2200)
+  } catch (e: any) {
+    libs.value = prevLibs
+    updateRememberedModes(prevMemory)
+    showWireToast({ text: `撤销失败：${e?.message || e}`, canUndo: false }, 4000)
+  } finally {
+    graphOpBusy.value = false
+  }
+}
+
+function wireSuccessMessage(plan: Extract<WirePlan, { type: 'apply' }>): string {
+  const labelOfNode = (k?: string) => {
+    if (!k) return ''
+    if (k === 'preview') return '高像素预览'
+    if (k === 'heic' || k === 'mini-thumb' || k === 'thumbhash' || k === 'geocode') return FEATURE_LABELS[k]
+    return k
+  }
+  const targetLabel =
+    plan.featureOrPreview === 'preview'
+      ? '高像素预览'
+      : plan.featureOrPreview === 'preview-branch'
+        ? ''
+        : FEATURE_LABELS[plan.featureOrPreview]
+
+  if (plan.action === 'connect') return `已开启 ${targetLabel}`
+  if (plan.action === 'connect-rest') return `已为其余 ${plan.affectedCount} 个图库开启 ${targetLabel}`
+  if (plan.action === 'disconnect') {
+    const scopePart = plan.affectedCount > 1 ? `${plan.affectedCount} 个图库的 ` : ''
+    return plan.featureOrPreview === 'geocode'
+      ? `已关闭 ${scopePart}${targetLabel}`
+      : `已关闭 ${scopePart}${targetLabel}，已有缓存保留`
+  }
+  if (plan.action === 'switch-branch') {
+    const toLabel = plan.toBranch === 'eager' ? '常驻' : '按需'
+    return `「${nameOf(plan.targets[0])}」改成${toLabel}`
+  }
+  // rewire
+  return `已开启 ${labelOfNode(plan.toNode)}，已关闭 ${labelOfNode(plan.fromNode)}`
+}
+
+function onWirePlan(plan: WirePlan) {
+  if (plan.type === 'noop') return
+  if (plan.type === 'blocked') {
+    const msg =
+      plan.reason === 'locked-thumb' ? '缩略图不能关闭'
+      : plan.reason === 'locked-gps' ? '位置 GPS 不能关闭'
+      : plan.reason === 'last-preview-branch' ? '高像素预览需保留常驻或按需之一；要关闭高像素预览，拖开原图到它的连线'
+      : ''
+    if (msg) showWireToast({ text: msg, canUndo: false }, 2600)
+    return
+  }
+  if (plan.type === 'confirm-branch') {
+    const fromLabel = plan.fromBranch === 'eager' ? '常驻' : '按需'
+    const toLabel = plan.toBranch === 'eager' ? '常驻' : '按需'
+    graphOpError.value = ''
+    wireBranchCtx.value = {
+      title: `把 ${plan.targets.length} 个${fromLabel}图库都改成${toLabel}？`,
+      body: '只改部分图库时，在下方「各图库明细」里逐个切换。',
+      confirmText: `改成${toLabel}`,
+      changes: plan.changes,
+      undoChanges: plan.undoChanges,
+      memoryPatch: plan.memoryPatch,
+      doneText: `已把 ${plan.targets.length} 个${fromLabel}图库改成${toLabel}`,
+    }
+    confirmKind.value = 'wire-branch'
+    return
+  }
+  void runWireChanges(plan.changes, plan.undoChanges, plan.memoryPatch, wireSuccessMessage(plan))
+}
+
+async function doConfirmWireBranch() {
+  const ctx = wireBranchCtx.value
+  if (!ctx) return
+  confirmKind.value = null
+  wireBranchCtx.value = null
+  await runWireChanges(ctx.changes, ctx.undoChanges, ctx.memoryPatch, ctx.doneText)
+}
+
+function askBatchDeleteCache(payload: { libs: LibraryInfo[]; kinds: CleanableCacheKind[] }) {
+  const { libs: targets, kinds } = payload
+  if (!targets.length || !kinds.length) return
+  batchOpError.value = ''
+  const nonEmpty = kinds
+    .map((k) => ({ key: k, label: KIND_META[k].label, bytes: bytesOfKindForTargets(k, targets) }))
+    .filter((x) => x.bytes > 0)
+  if (!nonEmpty.length) return
+  const totalBytes = nonEmpty.reduce((n, x) => n + x.bytes, 0)
+  let title = ''
+  let body = ''
+  if (nonEmpty.length === 1) {
+    const only = nonEmpty[0]
+    if (only.key === 'preview') {
+      const count = generatedCount('preview', targets, maintSummaries.value)
+      title = `清理全部 ${targets.length} 个图库的高像素预览？常驻和按需都会清。`
+      body = `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张高像素预览，预计腾出 ${formatBytes(only.bytes)}。原图不受影响；打开照片时会重新生成。`
+    } else if (only.key === 'heic') {
+      title = `清理 ${targets.length} 个图库的 HEIC 转换`
+      body = `预计腾出 ${formatBytes(only.bytes)}。查看器在重新转换前无法显示这些 HEIC 照片。原图不受影响。`
+    } else {
+      title = `清理 ${targets.length} 个图库的${only.label}`
+      body = `预计腾出 ${formatBytes(only.bytes)}。原图不受影响。`
+    }
+  } else {
+    const names = nonEmpty.map((x) => x.label).join('、')
+    const hasHeic = nonEmpty.some((x) => x.key === 'heic')
+    title = `清理 ${targets.length} 个图库的全部可清理缓存`
+    body = `预计腾出 ${formatBytes(totalBytes)}。包括${names}，缩略图不清理。${hasHeic ? '查看器在重新转换前无法显示 HEIC 照片。' : ''}原图不受影响。`
+  }
+  batchDelCacheCtx.value = { libs: targets, kinds: nonEmpty.map((x) => x.key), title, body }
+  confirmKind.value = 'batch-del-cache'
+}
+
+async function doBatchDeleteCache() {
+  const ctx = batchDelCacheCtx.value
+  if (!ctx) return
   batchBusy.value = true
   batchOpError.value = ''
   let freed = 0
-  let files = 0
   try {
-    for (const l of batchOpLibs.value) {
-      const d = await authJson('/api/previews', 'DELETE', { root: l.root })
-      freed += Number(d?.freedBytes ?? 0)
-      files += Number(d?.deletedFiles ?? 0)
+    for (const k of ctx.kinds) {
+      const delUrl = KIND_META[k].delUrl
+      if (!delUrl) continue
+      for (const l of ctx.libs) {
+        const d = await authJson(delUrl, 'DELETE', { root: l.root })
+        freed += Number(d?.freedBytes ?? 0)
+      }
     }
     confirmKind.value = null
     void storage.load()
     void loadMaintSummary()
-    if (cur.value) void pvMaint.load(cur.value.root)
-    showRemoved(`已清理 ${files} 张预览缓存，腾出 ${formatBytes(freed)}`)
+    if (cur.value) {
+      void miniMaint.load(cur.value.root)
+      void hashMaint.load(cur.value.root)
+      void heicMaint.load(cur.value.root)
+      void pvMaint.load(cur.value.root)
+    }
+    showRemoved(`已清理所选图库的缓存，腾出 ${formatBytes(freed)}`)
   } catch (e: any) {
-    batchOpError.value = e?.message || '删除失败'
+    batchOpError.value = `清理失败：${e?.message || e}`
   } finally {
     batchBusy.value = false
   }
@@ -1905,19 +2104,41 @@ async function doBatchKindRebuild() {
   }
 }
 
-function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]) {
+function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[], previewScope?: PreviewScope) {
   if (!targets.length) return
   const meta = KIND_META[kind]
   const count = generatedCount(kind, targets, maintSummaries.value)
   const bytes = bytesOfKindForTargets(kind, targets)
-  const sizeText = bytes > 0 ? `，预计腾出 ${formatBytes(bytes)}` : ''
+  const sizeText = bytes > 0 ? formatBytes(bytes) : '0 B'
   batchOpError.value = ''
-  batchKindDelCtx.value = {
-    kind,
-    targets,
-    title: `清理 ${targets.length} 个图库的${meta.label}缓存`,
-    body: `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张${meta.label}${sizeText}。`,
-    note: `${meta.note} 原图文件不受影响。`,
+  if (kind === 'preview') {
+    const title =
+      previewScope === 'eager'
+        ? `清理 ${targets.length} 个常驻图库的高像素预览？`
+        : previewScope === 'on-demand'
+          ? `清理 ${targets.length} 个按需图库的高像素预览？`
+          : `清理全部 ${targets.length} 个图库的高像素预览？常驻和按需都会清。`
+    batchKindDelCtx.value = {
+      kind,
+      targets,
+      title,
+      body: `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张高像素预览${bytes > 0 ? `，预计腾出 ${sizeText}` : ''}。`,
+      note: '原图不受影响；打开照片时会重新生成。',
+    }
+  } else if (kind === 'heic') {
+    batchKindDelCtx.value = {
+      kind,
+      targets,
+      title: `清理 ${targets.length} 个图库的 HEIC 转换`,
+      body: `预计腾出 ${sizeText}。查看器在重新转换前无法显示这些 HEIC 照片。原图不受影响。`,
+    }
+  } else {
+    batchKindDelCtx.value = {
+      kind,
+      targets,
+      title: `清理 ${targets.length} 个图库的${meta.label}`,
+      body: `预计腾出 ${sizeText}。原图不受影响。`,
+    }
   }
   confirmKind.value = 'batch-kind-delete'
 }
@@ -1953,254 +2174,17 @@ async function doBatchKindDelete() {
 }
 
 function bytesOfKindForTargets(kind: FeatureKey | 'preview', targets: LibraryInfo[]): number {
+  if (kind === 'geocode') return 0
   let total = 0
   for (const l of targets) {
-    const k = keyOf(l)
-    const st = storageByKey.value[k]
-    const s = maintSummaries.value[k]
-    if (kind === 'mini-thumb') total += st?.miniThumbs.bytes ?? 0
-    else if (kind === 'thumbhash') total += s?.thumbhashBytes ?? 0
-    else if (kind === 'heic') total += st?.previews.bytes ?? 0
-    else if (kind === 'preview') total += st?.screenPreviews.bytes || s?.previewBytes || 0
+    total += cacheBytesOf(kind, l, maintSummaries.value, storageByKey.value)
   }
   return total
 }
 
-function scopeLabel(targets: LibraryInfo[]) {
-  return targets.length === 1 ? `「${nameOf(targets[0])}」` : `所选 ${targets.length} 个图库`
-}
-
-function askGraphDisconnect(feature: FeatureKey, targets: LibraryInfo[]) {
-  graphOpError.value = ''
-  graphDiscAlsoDelete.value = false
-  const label = scopeLabel(targets)
-  if (feature === 'geocode') {
-    graphDiscCtx.value = {
-      kind: 'geocode',
-      targets,
-      title: '关闭自动查地名',
-      body: `关闭后，${label}在扫描结束后不再自动向地图服务查询地名。`,
-      deleteLabel: '同时清掉自动查到的地名（保留手动改过的地名）',
-      note: '与其他图库共用的地点组不会清空；之后重新开启可恢复自动查询。',
-    }
-  } else {
-    const bytes = bytesOfKindForTargets(feature, targets)
-    const sizeText = bytes > 0 ? `，约可腾出 ${formatBytes(bytes)}` : ''
-    const names: Record<Exclude<FeatureKey, 'geocode'>, string> = {
-      'mini-thumb': '迷你缩略图',
-      thumbhash: '占位图',
-      heic: 'HEIC 转换',
-    }
-    const notes: Record<Exclude<FeatureKey, 'geocode'>, string> = {
-      'mini-thumb': '相册内页全貌视图会回退到常规缩略图。',
-      thumbhash: '相册内页和查看器背景会回退到平均色。',
-      heic: '若清理缓存，查看器在重新转换前无法显示 HEIC 照片。',
-    }
-    graphDiscCtx.value = {
-      kind: feature,
-      targets,
-      title: `关闭${names[feature]}`,
-      body: `关闭后，${label}在扫描时不再准备${names[feature]}。`,
-      deleteLabel: `同时清理已存的${names[feature]}缓存${sizeText}`,
-      note: notes[feature],
-    }
-  }
-  confirmKind.value = 'graph-disconnect'
-}
-
 function onGraphSetPreviewMode(mode: PreviewMode, targets: LibraryInfo[]) {
   if (!targets.length) return
-  if (mode === 'off') {
-    graphOpError.value = ''
-    graphDiscAlsoDelete.value = false
-    const bytes = bytesOfKindForTargets('preview', targets)
-    const sizeText = bytes > 0 ? `，约可腾出 ${formatBytes(bytes)}` : ''
-    graphDiscCtx.value = {
-      kind: 'preview',
-      targets,
-      title: '关闭高像素预览',
-      body: `关闭后，${scopeLabel(targets)}不再准备高像素预览。`,
-      warn: '查看器会直接加载原图，放大瓦片也随之失效。',
-      deleteLabel: `同时清理已存的高像素预览缓存${sizeText}`,
-      note: '原图文件不受影响；重新开启后可切回「常驻」或「按需」。',
-    }
-    confirmKind.value = 'graph-disconnect'
-    return
-  }
-
-  const wasAllOff = targets.every((l) => l.previewMode === 'off')
-  void (async () => {
-    await setPreviewModes(targets.map((l) => l.root), mode)
-    if (wasAllOff && mode === 'eager') {
-      graphOpError.value = ''
-      graphRecCtx.value = {
-        kind: 'preview',
-        targets,
-        title: `已切回「${PREVIEW_MODE_COPY.eager.label}」`,
-        body: `已为${scopeLabel(targets)}重新开启高像素预览，是否马上补齐缺少的预览？`,
-        note: '将在后台读取原图处理，可随时取消。',
-        confirmText: '马上补齐',
-      }
-      confirmKind.value = 'graph-reconnect'
-    }
-  })()
-}
-
-async function doGraphDisconnect() {
-  const ctx = graphDiscCtx.value
-  if (!ctx) return
-  graphOpBusy.value = true
-  graphOpError.value = ''
-  try {
-    const roots = ctx.targets.map((l) => l.root)
-    const keySet = new Set(roots.map((r) => r ?? ''))
-    if (ctx.kind === 'preview') {
-      await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode: 'off' })
-      libs.value = libs.value.map((l) => (keySet.has(keyOf(l)) ? { ...l, previewMode: 'off' } : l))
-      if (graphDiscAlsoDelete.value) {
-        let freed = 0
-        let files = 0
-        for (const r of roots) {
-          const d = await authJson('/api/previews', 'DELETE', { root: r })
-          freed += Number(d?.freedBytes ?? 0)
-          files += Number(d?.deletedFiles ?? 0)
-        }
-        showRemoved(`已关闭高像素预览，并清理 ${files} 张缓存（腾出 ${formatBytes(freed)}）`)
-      } else {
-        showRemoved(`已关闭${scopeLabel(ctx.targets)}的高像素预览`)
-      }
-    } else if (ctx.kind === 'geocode') {
-      await authJson('/api/libraries/feature-state', 'PUT', { roots, feature: 'geocode', disabled: true })
-      libs.value = libs.value.map((l) =>
-        keySet.has(keyOf(l)) ? { ...l, disabledFeatures: { ...l.disabledFeatures, geocode: true } } : l,
-      )
-      if (graphDiscAlsoDelete.value) {
-        const d = await authJson('/api/libraries/geocode/clear-auto', 'POST', { roots })
-        const cleared = Number(d?.clearedGroups ?? 0)
-        const kept = Number(d?.keptSharedGroups ?? 0)
-        showRemoved(
-          kept > 0
-            ? `已关闭自动查地名，并清掉 ${cleared} 个独有地点的自动地名（${kept} 个共用地点保留）`
-            : `已关闭自动查地名，并清掉 ${cleared} 个地点的自动地名（手动地名保留）`,
-        )
-      } else {
-        showRemoved(`已关闭${scopeLabel(ctx.targets)}的自动查地名`)
-      }
-    } else {
-      await authJson('/api/libraries/feature-state', 'PUT', { roots, feature: ctx.kind, disabled: true })
-      libs.value = libs.value.map((l) =>
-        keySet.has(keyOf(l)) ? { ...l, disabledFeatures: { ...l.disabledFeatures, [ctx.kind]: true } } : l,
-      )
-      if (graphDiscAlsoDelete.value) {
-        const delUrl =
-          ctx.kind === 'mini-thumb' ? '/api/mini-thumbs'
-          : ctx.kind === 'thumbhash' ? '/api/thumbhash'
-          : '/api/heic'
-        let freed = 0
-        for (const r of roots) {
-          const d = await authJson(delUrl, 'DELETE', { root: r })
-          freed += Number(d?.freedBytes ?? 0)
-        }
-        showRemoved(`已关闭，并清理缓存腾出 ${formatBytes(freed)}`)
-      } else {
-        showRemoved(`已关闭${scopeLabel(ctx.targets)}的该项`)
-      }
-    }
-    confirmKind.value = null
-    void storage.load()
-    void reloadList()
-    if (cur.value) {
-      void miniMaint.load(cur.value.root)
-      void hashMaint.load(cur.value.root)
-      void heicMaint.load(cur.value.root)
-      void pvMaint.load(cur.value.root)
-    }
-  } catch (e: any) {
-    graphOpError.value = e?.message || '操作失败'
-  } finally {
-    graphOpBusy.value = false
-  }
-}
-
-async function askGraphReconnect(feature: FeatureKey, targets: LibraryInfo[]) {
-  graphOpBusy.value = true
-  graphOpError.value = ''
-  try {
-    const roots = targets.map((l) => l.root)
-    const keySet = new Set(roots.map((r) => r ?? ''))
-    await authJson('/api/libraries/feature-state', 'PUT', { roots, feature, disabled: false })
-    libs.value = libs.value.map((l) =>
-      keySet.has(keyOf(l)) ? { ...l, disabledFeatures: { ...l.disabledFeatures, [feature]: false } } : l,
-    )
-    const names: Record<FeatureKey, string> = {
-      'mini-thumb': '迷你缩略图',
-      thumbhash: '占位图',
-      heic: 'HEIC 转换',
-      geocode: '自动查地名',
-    }
-    graphRecCtx.value = {
-      kind: feature,
-      targets,
-      title: `已重新开启「${names[feature]}」`,
-      body: feature === 'geocode'
-        ? `已恢复${scopeLabel(targets)}扫描后自动查地名，是否马上补全当前缺失的地名？`
-        : `已重新开启${scopeLabel(targets)}的${names[feature]}，是否马上补齐缺的？`,
-      note: feature === 'geocode' ? '将先估算地图服务 API 用量并请你确认。' : '将在后台排队运行，可随时取消；点「取消」仅保持开启。',
-      confirmText: '马上补齐',
-    }
-    confirmKind.value = 'graph-reconnect'
-  } catch (e: any) {
-    showRemoved(`重新开启失败：${e?.message || e}`)
-  } finally {
-    graphOpBusy.value = false
-  }
-}
-
-async function doGraphReconnectFill() {
-  const ctx = graphRecCtx.value
-  if (!ctx) return
-  if (ctx.kind === 'geocode') {
-    confirmKind.value = null
-    if (ctx.targets.length === 1) {
-      selKey.value = keyOf(ctx.targets[0])
-      await askGeocode('fill')
-    } else {
-      // 批量模式：登记每个有缺失地点的图库
-      for (const l of ctx.targets) {
-        if (l.pendingGroups <= 0) continue
-        try {
-          const d = (await postJson('/api/libraries/geocode', { root: l.root, mode: 'fill' })) as { task?: TaskInfo }
-          if (d.task) adoptTask(d.task)
-        } catch { /* 单个跳过 */ }
-      }
-      showRemoved(`已将 ${ctx.targets.length} 个图库的补全地名任务加入队列`)
-    }
-    return
-  }
-
-  graphOpBusy.value = true
-  graphOpError.value = ''
-  try {
-    const url =
-      ctx.kind === 'preview' ? '/api/previews/backfill'
-      : ctx.kind === 'mini-thumb' ? '/api/mini-thumbs/backfill'
-      : ctx.kind === 'thumbhash' ? '/api/thumbhash/backfill'
-      : '/api/heic/backfill'
-    for (const l of ctx.targets) {
-      try {
-        const d = await authJson(url, 'POST', { root: l.root, mode: 'fill' })
-        if (d?.task) adoptTask(d.task as TaskInfo)
-      } catch (e: any) {
-        if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
-      }
-    }
-    confirmKind.value = null
-    showRemoved(`已将${scopeLabel(ctx.targets)}的补齐任务加入队列`)
-  } catch (e: any) {
-    graphOpError.value = e?.message || '启动补齐失败'
-  } finally {
-    graphOpBusy.value = false
-  }
+  void setPreviewModes(targets.map((l) => l.root), mode)
 }
 let removedTimer: ReturnType<typeof setTimeout> | null = null
 function showRemoved(msg: string) {
@@ -2602,6 +2586,7 @@ onBeforeUnmount(() => {
   if (reloadTimer) clearTimeout(reloadTimer)
   if (openErrTimer) clearTimeout(openErrTimer)
   if (removedTimer) clearTimeout(removedTimer)
+  if (wireToastTimer) clearTimeout(wireToastTimer)
 })
 </script>
 
@@ -3594,5 +3579,86 @@ html[data-motion='low'] .lib-banner-fade-leave-active {
 :global(html[data-motion='low'] .lib-side-sum),
 :global(html[data-motion='low'] .lib-rescan) {
   transition: none;
+}
+/* 关系图拖线底部深色提示（可带 5 秒撤销） */
+.wire-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100% - 48px);
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #232326;
+  color: #f4f4f5;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  line-height: 1.4;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+  transform: translateX(-50%);
+}
+
+:global(html.dark .wire-toast) {
+  background: #3a3a41;
+  color: #f4f4f5;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.wire-toast-text {
+  min-width: 0;
+}
+
+.wire-toast-undo {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #f5b951;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-body);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wire-toast-undo:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.wire-toast-undo:focus-visible {
+  outline: 2px solid #f5b951;
+  outline-offset: 1px;
+}
+
+.wire-toast-undo:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.wire-toast-fade-enter-active,
+.wire-toast-fade-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.wire-toast-fade-enter-from,
+.wire-toast-fade-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 6px);
+}
+
+:global(html[data-motion='low'] .wire-toast-fade-enter-active),
+:global(html[data-motion='low'] .wire-toast-fade-leave-active) {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wire-toast-fade-enter-active,
+  .wire-toast-fade-leave-active {
+    transition: none;
+  }
 }
 </style>

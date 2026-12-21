@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 import {
   batchPlan,
   batchScanPlan,
+  cacheBytesOf,
   generatedCount,
   isScannable,
   kindPlanOf,
@@ -12,7 +13,7 @@ import {
   ON_DEMAND_SHADES,
   onDemandCachePlan,
   PREVIEW_MODE_COPY,
-  previewBytesOf,
+  previewSplitOf,
   skipNote,
   skipReasonOf,
 } from '../../web/src/components/library/libraryCachePlan'
@@ -253,11 +254,69 @@ describe('按需缓存上限分段计划（单图库与全部图库共用）', (
     assert.equal(active[0].bytes, 4 * MB)
   })
 
-  it('previewBytesOf 优先取磁盘快照，快照为 0 时回退数据库摘要', () => {
+  it('cacheBytesOf：快照有记录时以快照为准（含 0，不回退）；快照缺该图库时回退 maint-summary', () => {
     const l = lib('a', { previewMode: 'on-demand' })
-    const sums = { a: sum('a', { previewBytes: 10 * MB }) }
-    assert.equal(previewBytesOf(l, sums, { a: { screenPreviews: { bytes: 12 * MB } } }), 12 * MB)
-    assert.equal(previewBytesOf(l, sums, { a: { screenPreviews: { bytes: 0 } } }), 10 * MB)
+    const sums = { a: sum('a', { previewBytes: 10 * MB, thumbhashBytes: 123 }) }
+    assert.equal(cacheBytesOf('preview', l, sums, { a: { screenPreviews: { bytes: 12 * MB } } }), 12 * MB)
+    // 快照已有该图库且硬盘确实为 0：直接返回 0，不回退到数据库摘要
+    assert.equal(cacheBytesOf('preview', l, sums, { a: { screenPreviews: { bytes: 0 } } }), 0)
+    // 快照尚未就绪（缺该图库键）：回退到 maint-summary
+    assert.equal(cacheBytesOf('preview', l, sums, {}), 10 * MB)
+    assert.equal(cacheBytesOf('preview', l, sums, undefined), 10 * MB)
+    // 其他类别
+    const st = { a: { thumbs: { bytes: 1 * MB }, miniThumbs: { bytes: 2 * MB }, previews: { bytes: 3 * MB } } }
+    assert.equal(cacheBytesOf('thumb', l, sums, st), 1 * MB)
+    assert.equal(cacheBytesOf('mini-thumb', l, sums, st), 2 * MB)
+    assert.equal(cacheBytesOf('heic', l, sums, st), 3 * MB)
+    assert.equal(cacheBytesOf('thumbhash', l, sums, st), 123)
+  })
+
+  it('previewSplitOf：常驻、按需、关闭分开统计，总大小 = 常驻 + 按需；切换方式后同步变化', () => {
+    const libs = [
+      lib('e1', { previewMode: 'eager' }),
+      lib('od1', { previewMode: 'on-demand' }),
+      lib('off1', { previewMode: 'off' }),
+    ]
+    const sums = {
+      e1: sum('e1', { previewEligible: 100, previewDone: 60 }),
+      od1: sum('od1', { previewEligible: 80, previewDone: 15 }),
+      off1: sum('off1', { previewEligible: 50, previewDone: 5 }),
+    }
+    const storage = {
+      e1: { screenPreviews: { bytes: 100 * MB } },
+      od1: { screenPreviews: { bytes: 20 * MB } },
+      off1: { screenPreviews: { bytes: 7 * MB } },
+    }
+    const s1 = previewSplitOf(libs, sums, storage)
+    assert.equal(s1.activeCount, 2)
+    assert.equal(s1.eagerDone, 60)
+    assert.equal(s1.eagerTotal, 100)
+    assert.equal(s1.eagerGapLibs, 1)
+    assert.equal(s1.eagerBytes, 100 * MB)
+    assert.equal(s1.onDemandDone, 15)
+    assert.equal(s1.onDemandBytes, 20 * MB)
+    assert.equal(s1.totalBytes, 120 * MB)
+    assert.equal(s1.allBytes, 127 * MB)
+
+    // 把 e1 切成按需：常驻清空，按需变成 2 个图库且字节跟着挪过去
+    libs[0] = lib('e1', { previewMode: 'on-demand' })
+    const s2 = previewSplitOf(libs, sums, storage)
+    assert.equal(s2.eagerLibs.length, 0)
+    assert.equal(s2.eagerBytes, 0)
+    assert.equal(s2.onDemandLibs.length, 2)
+    assert.equal(s2.onDemandDone, 75)
+    assert.equal(s2.onDemandBytes, 120 * MB)
+    assert.equal(s2.totalBytes, 120 * MB)
+  })
+
+  it('HEIC heicDone 为 null（快照未就绪）时显示「统计中…」，且不把缺失算成全部', () => {
+    const l = lib('a')
+    const sums = { a: sum('a', { heicEligible: 10, heicDone: null }) }
+    assert.deepEqual(libKindStatus('heic', l, sums.a), { text: '统计中…', warn: false, muted: true })
+    const p = kindPlanOf('heic', [l], sums)
+    assert.equal(p.counting, true)
+    assert.equal(p.fill, 0)
+    assert.equal(generatedCount('heic', [l], sums), 0)
   })
 })
 
