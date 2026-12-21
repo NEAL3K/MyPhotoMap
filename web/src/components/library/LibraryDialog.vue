@@ -199,6 +199,9 @@
                   :cache-ready="allCacheReady"
                   :wait-text="waitText"
                   :batch-busy="batchBusy"
+                  :other-cache-bytes="otherCacheBytes"
+                  :other-cache-files="otherCacheFiles"
+                  :has-active-task="hasAnyActiveTask"
                   @close="batchOpen = false"
                   @select-lib="onBatchSelect"
                   @disconnect-feature="askGraphDisconnect"
@@ -207,6 +210,7 @@
                   @batch-kind-fill="askBatchKindFill"
                   @batch-kind-rebuild="askBatchKindRebuild"
                   @batch-kind-delete="askBatchKindDelete"
+                  @clean-other-cache="askCleanOtherCache"
                   @limit-saved="onPreviewLimitSaved" />
                 <LibraryBatchTable v-else
                   :libs="libs"

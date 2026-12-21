@@ -254,6 +254,11 @@
       </div>
     </div>
 
+    <OrphanCacheRow v-if="mode === 'all'" class="lgv-orphan"
+      :files="otherCacheFiles ?? 0" :bytes="otherCacheBytes ?? 0"
+      :has-active-task="hasActiveTask" :busy="batchBusy"
+      @clean="emit('clean-other-cache')" />
+
     <!-- 高像素预览三选一气泡 -->
     <Teleport to="body">
       <div v-if="pvPopOpen" ref="pvPopRef" class="settings-dialog lgv-pop" role="menu" :style="pvPopStyle" @click.stop>
@@ -299,6 +304,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
+import OrphanCacheRow from './OrphanCacheRow.vue'
 import { scrollParentOf, smoothScrollTo } from './graphLayout'
 import { batchPlan, PREVIEW_MODE_COPY, previewBytesOf } from './libraryCachePlan'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
@@ -319,6 +325,9 @@ const props = defineProps<{
   openDisabled?: boolean
   openTip?: string
   batchBusy?: boolean
+  otherCacheBytes?: number
+  otherCacheFiles?: number
+  hasActiveTask?: boolean
   resetKey?: string | null
 }>()
 
@@ -332,6 +341,7 @@ const emit = defineEmits<{
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-rebuild', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]): void
+  (e: 'clean-other-cache'): void
   (e: 'limit-saved'): void
 }>()
 
@@ -1900,5 +1910,10 @@ html.dark .lgv-scope-box.on {
   color: var(--ui-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.lgv-orphan {
+  margin: 14px 0 0;
+  flex-shrink: 0;
 }
 </style>

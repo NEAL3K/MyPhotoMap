@@ -81,14 +81,8 @@
           </tr>
         </tbody>
       </table>
-      <p v-if="otherCacheFiles > 0" class="lbt-other">
-        <span>另有无对应照片的残留缓存 {{ formatBytes(otherCacheBytes) }}</span>
-        <span class="lbt-other-sep" aria-hidden="true"> · </span>
-        <span class="tip-host" v-tooltip="hasActiveTask ? '有任务在进行，完成后再清理' : ''">
-          <button type="button" class="lbt-other-clean" :disabled="hasActiveTask || busy"
-            aria-label="清理残留缓存" @click="emit('clean-other-cache')">清理</button>
-        </span>
-      </p>
+      <OrphanCacheRow class="lbt-other" :files="otherCacheFiles" :bytes="otherCacheBytes"
+        :has-active-task="hasActiveTask" :busy="busy" @clean="emit('clean-other-cache')" />
     </div>
 
     <!-- 底部批量操作栏：仅勾选后出现，绝不放移除图库 -->
@@ -115,6 +109,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
+import OrphanCacheRow from './OrphanCacheRow.vue'
 import { batchPlan, generatedCount, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
@@ -470,46 +465,7 @@ html.dark .lbt-pill button.on {
 }
 
 .lbt-other {
-  display: flex;
-  align-items: center;
   margin: 14px 8px 0;
-  font-size: var(--sd-fs-cap);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-muted);
-}
-
-.lbt-other-sep {
-  white-space: pre;
-}
-
-.lbt-other-clean {
-  min-width: 32px;
-  min-height: 32px;
-  margin: -6px 0 -6px -4px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ui-text-muted);
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.lbt-other-clean:hover:not(:disabled) {
-  color: var(--ui-text-highlighted);
-  text-decoration: underline;
-}
-
-.lbt-other-clean:focus-visible {
-  outline: 2px solid var(--ui-text-muted);
-  outline-offset: -2px;
-}
-
-.lbt-other-clean:disabled {
-  opacity: 0.45;
-  cursor: default;
 }
 
 /* 底部批量操作栏 */
@@ -562,8 +518,7 @@ html.dark .lbt-bar {
 html[data-motion='low'] .lbt-bar-fade-enter-active,
 html[data-motion='low'] .lbt-bar-fade-leave-active,
 html[data-motion='low'] .lib-box,
-html[data-motion='low'] .lbt-pill button,
-html[data-motion='low'] .lbt-other-clean {
+html[data-motion='low'] .lbt-pill button {
   transition: none;
 }
 </style>
