@@ -51,13 +51,37 @@
       <div v-if="!singleTask && !isSingleOnDemandPreview && hasSingleActions" class="lgc-actions">
         <div v-if="singlePrimary || singleSecondary.length" class="lgc-acts-left">
           <button v-if="singlePrimary" type="button" class="act-btn primary lgc-btn"
-            @click="singlePrimary.action()">{{ singlePrimary.label }}</button>
+            :disabled="nodeKey === 'orig' && rescanOpen"
+            @click="onSinglePrimary">{{ singlePrimary.label }}</button>
           <button v-for="(btn, i) in singleSecondary" :key="i" type="button" class="act-btn lgc-btn"
             v-tooltip="btn.tip || ''" @click="btn.action()">{{ btn.label }}</button>
         </div>
         <div v-if="singleDanger" class="lgc-acts-right">
           <button type="button" class="lib-danger-link"
             @click="singleDanger.action()">{{ singleDanger.label }}</button>
+        </div>
+      </div>
+
+      <!-- 原图节点「重新扫描」内联展开 -->
+      <div v-if="nodeKey === 'orig' && !singleTask" ref="rescanWrapRef" class="lgc-rescan" :class="{ open: rescanOpen }" :inert="!rescanOpen">
+        <div class="lgc-rescan-clip">
+          <div class="lgc-rescan-in">
+            <ScanThreadSlider
+              v-model="rescanThreads"
+              :physical-cores="physicalCores"
+              :logical-cores="logicalCores"
+              :default-threads="defaultThreads"
+              :max-threads="maxThreads"
+              :disabled="rescanStarting"
+              :error-text="rescanError"
+            />
+            <div class="lgc-rescan-btns">
+              <button type="button" class="act-btn quiet lgc-btn" :disabled="rescanStarting" @click="rescanOpen = false">取消</button>
+              <button type="button" class="act-btn primary lgc-btn" :disabled="rescanStarting" @click="startRescan">
+                {{ rescanStarting ? '启动中…' : '开始扫描' }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </template>
@@ -154,11 +178,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import OnDemandCacheLimitBar from './OnDemandCacheLimitBar.vue'
+import ScanThreadSlider from './ScanThreadSlider.vue'
+import { useScanThreads } from '../../composables/scanThreads'
+import { scrollParentOf, smoothScrollTo } from './graphLayout'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
-import { askCancel, type TaskInfo } from '../../composables/tasks'
+import { adoptTask, askCancel, type TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 import {
@@ -354,6 +381,85 @@ const singlePrimary = computed(() => {
   if (!p || p.disabled) return null
   return p
 })
+
+// 原图节点内联重新扫描
+const {
+  threadCount: savedThreads,
+  defaultThreads,
+  physicalCores,
+  logicalCores,
+  maxThreads,
+  loadScanThreads,
+  saveScanThreads,
+} = useScanThreads()
+const rescanWrapRef = ref<HTMLElement>()
+const rescanOpen = ref(false)
+const rescanThreads = ref(savedThreads.value)
+const rescanStarting = ref(false)
+const rescanError = ref('')
+
+watch(
+  () => [props.nodeKey, props.singleLib?.root, !!singleTask.value],
+  () => {
+    rescanOpen.value = false
+    rescanError.value = ''
+  },
+)
+
+function onSinglePrimary() {
+  if (props.nodeKey === 'orig' && props.singleLib?.root) {
+    rescanError.value = ''
+    rescanThreads.value = savedThreads.value
+    rescanOpen.value = true
+    void loadScanThreads().then(() => {
+      if (rescanOpen.value) rescanThreads.value = savedThreads.value
+    })
+    void nextTick(() => {
+      const wrap = rescanWrapRef.value
+      const sc = wrap ? scrollParentOf(wrap) : null
+      if (!wrap || !sc) return
+      const inner = wrap.querySelector<HTMLElement>('.lgc-rescan-in')
+      const estH = inner ? inner.offsetHeight + 16 : 130
+      const scRect = sc.getBoundingClientRect()
+      const wRect = wrap.getBoundingClientRect()
+      const bottomNeed = (wRect.top - scRect.top) + estH + 24 - sc.clientHeight
+      if (bottomNeed > 0) smoothScrollTo(sc, sc.scrollTop + bottomNeed, 260)
+    })
+    return
+  }
+  singlePrimary.value?.action()
+}
+
+async function startRescan() {
+  const root = props.singleLib?.root
+  if (!root || rescanStarting.value) return
+  rescanStarting.value = true
+  rescanError.value = ''
+  try {
+    await saveScanThreads(rescanThreads.value).catch(() => { /* 保存失败不阻断扫描 */ })
+    const res = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folderPath: root, threadCount: rescanThreads.value }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      if (res.status === 409 && data?.task) {
+        adoptTask(data.task as TaskInfo)
+        rescanOpen.value = false
+        return
+      }
+      rescanError.value = String(data?.message || data?.error || '扫描失败')
+      return
+    }
+    if (data?.task) adoptTask(data.task as TaskInfo)
+    rescanOpen.value = false
+  } catch (e: any) {
+    rescanError.value = `扫描失败：${e?.message || '无法连接到服务器'}`
+  } finally {
+    rescanStarting.value = false
+  }
+}
 
 const singleSecondary = computed(() => {
   const out: { label: string; tip?: string; action: () => void }[] = []
@@ -938,4 +1044,36 @@ html.dark .lgc-mini-pill button.on {
 .sc-preview { --sc: #e59a24; }
 .sc-gps { --sc: #4f8ef7; }
 .sc-info { --sc: #5ba972; }
+
+.lgc-rescan {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.24s ease;
+}
+
+.lgc-rescan.open {
+  grid-template-rows: 1fr;
+}
+
+.lgc-rescan-clip {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.lgc-rescan-in {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--ui-border-accented);
+}
+
+.lgc-rescan-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+html[data-motion='low'] .lgc-rescan {
+  transition: none;
+}
 </style>

@@ -2,7 +2,7 @@
   <Teleport to="body">
     <Transition name="pe-fade">
       <div v-if="show" class="settings-dialog pe-overlay" @pointerdown="onOverlayDown" @click.self="onOverlayClick">
-        <div class="pe-container" role="dialog" aria-modal="true" aria-label="地点">
+        <div ref="containerRef" class="pe-container" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1">
           <header class="pe-top" :inert="confirmOpen">
             <img v-if="snap?.thumbnailUrl" class="pe-top-thumb" :src="snap.thumbnailUrl" alt="" draggable="false" />
             <div class="pe-top-text">
@@ -202,6 +202,7 @@ import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceGroupSummary, PlaceCandidate } from '../../stores/photos'
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
+import { lockPageScroll } from '../settings/useScrollLock'
 
 const props = defineProps<{
   show: boolean
@@ -285,16 +286,50 @@ watch(placeGroup, (g) => {
   applyGroupToList(g)
 })
 
-// ---- 打开 / 关闭 ----
-watch(() => props.show, (open) => {
+// ---- 打开 / 关闭（含背景滚动锁定） ----
+const containerRef = ref<HTMLElement>()
+let unlockScroll: (() => void) | null = null
+let lastFocus: HTMLElement | null = null
+const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
+
+function guardScrollKeys(e: KeyboardEvent) {
+  if (!SCROLL_KEYS.has(e.key) || e.defaultPrevented) return
+  const t = e.target
+  if (t instanceof HTMLElement) {
+    if (containerRef.value?.contains(t) || t.closest('[role="dialog"]')) return
+    if (t.isContentEditable || t.closest('input, textarea, select, button, a[href]')) return
+  }
+  e.preventDefault()
+}
+
+function lockScroll() {
+  if (unlockScroll) return
+  unlockScroll = lockPageScroll()
+  document.addEventListener('keydown', guardScrollKeys, true)
+  lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  nextTick(() => containerRef.value?.focus({ preventScroll: true }))
+}
+
+function unlockScrollNow() {
+  if (!unlockScroll) return
+  unlockScroll()
+  unlockScroll = null
+  document.removeEventListener('keydown', guardScrollKeys, true)
+  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
+  lastFocus = null
+}
+
+watch(() => props.show, (open, prev) => {
   if (open) {
+    lockScroll()
     window.addEventListener('keydown', onWindowKeydown, true)
     void openEditor()
   } else {
+    unlockScrollNow()
     window.removeEventListener('keydown', onWindowKeydown, true)
-    resetPending()
+    if (prev) resetPending()
   }
-})
+}, { immediate: true })
 
 // 从查看器打开时，切换到其他照片自动关闭；从菜单打开时不适用
 watch(() => props.photo?.id, () => {
@@ -303,6 +338,7 @@ watch(() => props.photo?.id, () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onWindowKeydown, true)
+  unlockScrollNow()
   clearTimeout(savedTimer)
 })
 
@@ -788,6 +824,11 @@ const subtitle = computed(() => {
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.4);
+  overscroll-behavior: contain;
+}
+
+.pe-container:focus {
+  outline: none;
 }
 
 /* 配色与设置对话框一致 */

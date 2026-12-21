@@ -2,7 +2,7 @@
   <Teleport to="body">
     <Transition name="lib-fade">
       <div v-if="show" class="settings-dialog lib-overlay" @click.self="close">
-        <div class="lib-container" role="dialog" aria-modal="true" aria-label="图库">
+        <div ref="containerRef" class="lib-container" role="dialog" aria-modal="true" aria-label="图库" tabindex="-1">
           <header class="lib-top">
             <h2 class="lib-top-title">图库</h2>
             <div class="lib-top-right">
@@ -85,13 +85,13 @@
               </div>
 
               <nav class="lib-list" aria-label="图库列表">
-                <button v-for="l in libs" :key="keyOf(l)" type="button" class="lib-item"
+                <button v-for="l in displayLibs" :key="keyOf(l)" type="button" class="lib-item"
                   :class="{
-                    active: !batchOpen && !editingLibs && keyOf(l) === selKey,
+                    active: !adding && !batchOpen && !editingLibs && sameRoot(l.root, selKey),
                     'is-off': selecting && !updatable(l),
                     'is-picked': editingLibs && removePicked.has(keyOf(l)),
                   }"
-                  :aria-current="!selecting && !editingLibs && !batchOpen && keyOf(l) === selKey ? 'true' : undefined"
+                  :aria-current="!adding && !selecting && !editingLibs && !batchOpen && sameRoot(l.root, selKey) ? 'true' : undefined"
                   :role="selecting || editingLibs ? 'checkbox' : undefined"
                   :aria-checked="editingLibs ? (removePicked.has(keyOf(l)) ? 'true' : 'false') : selecting ? (picked.has(keyOf(l)) ? 'true' : 'false') : undefined"
                   :aria-disabled="selecting && !updatable(l) ? 'true' : undefined"
@@ -120,8 +120,20 @@
                     </span>
                   </span>
                 </button>
-                <button v-if="libs.length && !selecting && !editingLibs" type="button" class="lib-add"
-                  aria-label="添加图库" @click="openScan('')">
+                <button v-if="adding" type="button" class="lib-item active" aria-current="true">
+                  <span class="lib-thumb lib-thumb-ph" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
+                      stroke-linecap="round">
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                  </span>
+                  <span class="lib-item-text">
+                    <span class="lib-item-name">新图库</span>
+                    <span class="lib-item-sub">{{ addSubText }}</span>
+                  </span>
+                </button>
+                <button v-else-if="displayLibs.length && !selecting && !editingLibs" type="button" class="lib-add"
+                  aria-label="添加图库" @click="openAdd">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                     stroke-linecap="round" aria-hidden="true">
                     <path d="M12 5v14M5 12h14" />
@@ -155,8 +167,18 @@
             </aside>
 
             <section class="lib-main">
+              <!-- 添加图库：内嵌两步向导 -->
+              <LibraryAddView
+                v-if="adding"
+                ref="addViewRef"
+                @cancel="cancelAdd"
+                @started="onAddScanStarted"
+                @update:step="addStep = $event"
+                @update:folder="addFolder = $event"
+              />
+
               <!-- 全部图库视图：按视图切换 批量表 / 全局派生关系图 -->
-              <template v-if="batchOpen && libs.length">
+              <template v-else-if="batchOpen && libs.length">
                 <LibraryGraphView v-if="maintView === 'graph'"
                   mode="all"
                   :libs="libs"
@@ -194,20 +216,20 @@
               </template>
 
               <!-- 单图库详情视图 -->
-              <div v-else class="lib-scroll">
+              <div v-else ref="detailScrollRef" class="lib-scroll">
                 <p v-if="loading" class="lib-hint">加载中…</p>
                 <div v-else-if="error" class="lib-state">
                   <p class="lib-hint">{{ error }}</p>
                   <button type="button" class="act-btn" @click="load">重试</button>
                 </div>
-                <div v-else-if="!libs.length" class="lib-state">
+                <div v-else-if="!displayLibs.length" class="lib-state">
                   <p v-if="removedMsg" class="lib-banner" role="status"><span>{{ removedMsg }}</span>
                     <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
                       <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
                         stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
                     </button></p>
                   <p class="lib-state-title">还没有图库</p>
-                  <button type="button" class="act-btn" @click="openScan('')">添加图库</button>
+                  <button type="button" class="act-btn" @click="openAdd">添加图库</button>
                 </div>
 
                 <template v-else-if="cur">
@@ -242,24 +264,24 @@
                   <div class="lib-stats">
                     <div class="lib-stat">
                       <span class="lib-stat-label">照片</span>
-                      <span class="lib-stat-num">{{ cur.photoCount }}</span>
+                      <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.photoCount }}</span>
                     </div>
                     <div class="lib-stat">
                       <span class="lib-stat-label">空间</span>
-                      <span class="lib-stat-num">{{ formatSize(cur.totalSize) }}</span>
-                      <span class="lib-stat-sub">{{ curCacheReady ? (curCacheTotalBytes > 0 ? `缓存 ${formatBytes(curCacheTotalBytes)}` : '无缓存') : waitText }}</span>
+                      <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : formatSize(cur.totalSize) }}</span>
+                      <span v-if="!isPendingLib(cur)" class="lib-stat-sub">{{ curCacheReady ? (curCacheTotalBytes > 0 ? `缓存 ${formatBytes(curCacheTotalBytes)}` : '无缓存') : waitText }}</span>
                     </div>
                     <div class="lib-stat">
                       <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
                         :replay-key="selKey" />
                       <span class="lib-stat-label">带 GPS</span>
-                      <span class="lib-stat-num">{{ gpsPercent(cur) }}%</span>
+                      <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : `${gpsPercent(cur)}%` }}</span>
                     </div>
                     <div class="lib-stat">
                       <WaterStat tone="amber" :ratio="cur.photoCount ? cur.editedCount / cur.photoCount : 0"
                         :replay-key="selKey" />
                       <span class="lib-stat-label">成片</span>
-                      <span class="lib-stat-num">{{ cur.editedCount }}</span>
+                      <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.editedCount }}</span>
                     </div>
                   </div>
 
@@ -290,7 +312,31 @@
                     :wait-text="waitText"
                     :groups="maintGroups"
                     :reset-key="selKey"
-                    :selecting="selecting" />
+                    :selecting="selecting">
+                    <template #scan-extra="{ row }">
+                      <div v-if="!row.task" ref="rescanWrapRef" class="lib-rescan" :class="{ open: rescanOpen }" :inert="!rescanOpen">
+                        <div class="lib-rescan-clip">
+                          <div class="lib-rescan-in">
+                            <ScanThreadSlider
+                              v-model="rescanThreads"
+                              :physical-cores="physicalCores"
+                              :logical-cores="logicalCores"
+                              :default-threads="defaultThreads"
+                              :max-threads="maxThreads"
+                              :disabled="rescanStarting"
+                              :error-text="rescanError"
+                            />
+                            <div class="lib-rescan-btns">
+                              <button type="button" class="act-btn quiet" :disabled="rescanStarting" @click="closeRescan">取消</button>
+                              <button type="button" class="act-btn primary" :disabled="rescanStarting" @click="startInlineRescan(cur)">
+                                {{ rescanStarting ? '启动中…' : '开始扫描' }}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </template>
+                  </LibraryMaintPanel>
 
                   <div class="lib-group lib-group-last">
                     <div class="lib-row">
@@ -468,13 +514,12 @@
       </div>
     </Transition>
   </Teleport>
-
-  <ScanModal v-model:show="scanOpen" :initial-path="scanPath" @started="onScanStarted" />
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import ScanModal from '../ScanModal.vue'
+import LibraryAddView, { type AddStep } from './LibraryAddView.vue'
+import ScanThreadSlider from './ScanThreadSlider.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
@@ -485,7 +530,11 @@ import type { RowMenuItem } from './RowMenu.vue'
 import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
 import { useLibraryStorage, emptyParts, type StorageParts } from '../../composables/libraryStorage'
+import { useScanThreads } from '../../composables/scanThreads'
 import { adoptTask, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
+import { lockPageScroll } from '../settings/useScrollLock'
+import { smoothScrollTo } from './graphLayout'
+import { libraryName } from '../../utils/libraryName'
 import {
   formatBytes,
   formatLastScan,
@@ -527,8 +576,44 @@ const error = ref('')
 const selKey = ref<string | null>(null)
 const batchOpen = ref(false)
 
-const scanOpen = ref(false)
-const scanPath = ref('')
+const adding = ref(false)
+const addStep = ref<AddStep>('pick')
+const addFolder = ref('')
+const prevSelKey = ref<string | null>(null)
+const addViewRef = ref<InstanceType<typeof LibraryAddView>>()
+
+// 扫描线程设置（与设置页、添加图库确认页、关系图视图共用同一份）
+const {
+  threadCount,
+  defaultThreads,
+  physicalCores,
+  logicalCores,
+  maxThreads,
+  loadScanThreads,
+  saveScanThreads,
+} = useScanThreads()
+
+// 已有图库「重新扫描」内联面板
+const detailScrollRef = ref<HTMLElement>()
+const rescanWrapRef = ref<HTMLElement>()
+const rescanOpen = ref(false)
+const rescanThreads = ref(threadCount.value)
+const rescanStarting = ref(false)
+const rescanError = ref('')
+
+// 路径比对（Windows 盘符与大小写差异不产生重复占位项）
+function normRoot(r: string | null): string {
+  const s = (r ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^[a-zA-Z]:(\/|$)/.test(s) ? s.toLowerCase() : s
+}
+const sameRoot = (a: string | null, b: string | null) => normRoot(a) === normRoot(b)
+
+const addSubText = computed(() => {
+  if (addStep.value === 'confirm' && addFolder.value) {
+    return libraryName(addFolder.value.replace(/\\/g, '/'))
+  }
+  return '选择文件夹'
+})
 
 // 视图切换（list / graph，记住选择）
 const { maintView, setView } = useLibraryMaintView()
@@ -567,7 +652,7 @@ let openErrTimer: ReturnType<typeof setTimeout> | null = null
 // 后台任务
 const { activeTasks } = useTasks()
 const taskOf = (kind: TaskInfo['kind'], l: LibraryInfo) =>
-  activeTasks.value.find((t) => t.kind === kind && t.target === l.root) ?? null
+  activeTasks.value.find((t) => t.kind === kind && (l.root === null ? t.target === null : sameRoot(t.target, l.root))) ?? null
 const scanTaskOf = (l: LibraryInfo) => taskOf('scan', l)
 const geoTaskOf = (l: LibraryInfo) => taskOf('geocode', l)
 const blockingTask = computed(() => activeTasks.value.some((t) => t.kind === 'scan' || t.kind === 'geocode'))
@@ -695,7 +780,38 @@ const storage = useLibraryStorage(computed(() => props.show))
 const sumDiskBytes = (p: StorageParts) => p.thumbs.bytes + p.miniThumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
 const waitText = computed(() => (storage.failed.value ? '缓存读取失败' : '统计缓存中…'))
 
-const cur = computed(() => libs.value.find((l) => keyOf(l) === selKey.value) ?? null)
+// 刚启动扫描但数据库尚无照片的新图库：临时显示在侧栏并保持选中（#92），有照片入库后无缝衔接为真实图库
+const pendingScanLibs = computed<LibraryInfo[]>(() => {
+  const out: LibraryInfo[] = []
+  for (const t of activeTasks.value) {
+    if (t.kind !== 'scan' || !t.target) continue
+    if (libs.value.some((l) => sameRoot(l.root, t.target))) continue
+    out.push({
+      root: t.target,
+      name: libraryName(t.target),
+      online: true,
+      photoCount: 0,
+      totalSize: 0,
+      dateFrom: null,
+      dateTo: null,
+      gpsCount: 0,
+      namedCount: 0,
+      editedCount: 0,
+      placeGroups: 0,
+      pendingGroups: 0,
+      namedGroups: 0,
+      previewMode: 'eager',
+      disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false },
+      lastScanAt: null,
+      covers: [],
+    })
+  }
+  return out
+})
+
+const displayLibs = computed<LibraryInfo[]>(() => [...libs.value, ...pendingScanLibs.value])
+const isPendingLib = (l: LibraryInfo) => pendingScanLibs.value.some((p) => sameRoot(p.root, l.root))
+const cur = computed(() => displayLibs.value.find((l) => sameRoot(l.root, selKey.value)) ?? null)
 
 const curParts = computed<StorageParts>(() => {
   const snap = storage.snapshot.value
@@ -1109,9 +1225,9 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     primary: !sTask
       ? {
           label: '重新扫描',
-          disabled: updateDisabled(l),
+          disabled: updateDisabled(l) || rescanOpen.value,
           tip: updateTitle(l),
-          action: () => openScan(l.root ?? ''),
+          action: () => openRescan(),
         }
       : null,
   }
@@ -1249,7 +1365,9 @@ function onItemClick(l: LibraryInfo) {
     return
   }
   if (!selecting.value) {
+    adding.value = false
     batchOpen.value = false
+    rescanOpen.value = false
     selKey.value = keyOf(l)
     return
   }
@@ -1262,6 +1380,8 @@ function onItemClick(l: LibraryInfo) {
 }
 
 function toggleBatchView() {
+  adding.value = false
+  rescanOpen.value = false
   batchOpen.value = !batchOpen.value
   if (batchOpen.value) void loadMaintSummary()
 }
@@ -1290,10 +1410,14 @@ async function load() {
     if (!res.ok) throw new Error(`请求失败（${res.status}）`)
     const data = (await res.json()) as { libraries: LibraryInfo[] }
     libs.value = data.libraries ?? []
-    if (!libs.value.some((l) => keyOf(l) === selKey.value)) {
+    if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
       const want = props.initialRoot
-      const hit = want !== undefined ? libs.value.find((l) => keyOf(l) === want) : undefined
-      selKey.value = hit ? keyOf(hit) : libs.value[0] ? keyOf(libs.value[0]) : null
+      const hit = want !== undefined ? displayLibs.value.find((l) => sameRoot(l.root, want)) : undefined
+      selKey.value = hit ? keyOf(hit) : displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
+    } else if (selKey.value === null) {
+      const want = props.initialRoot
+      const hit = want !== undefined ? displayLibs.value.find((l) => sameRoot(l.root, want)) : undefined
+      selKey.value = hit ? keyOf(hit) : displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
     }
     void loadMaintSummary()
   } catch (e: any) {
@@ -2139,17 +2263,101 @@ function itemStatus(l: LibraryInfo) {
     : '查询地名'
   if (t.status === 'queued') return `${name}排队中`
   if (t.cancelling) return '正在停止…'
+  if (t.kind === 'scan') {
+    return t.total > 0 ? `正在扫描 · ${Math.floor((Math.min(t.processed, t.total) / t.total) * 100)}%` : '正在扫描'
+  }
   return t.total > 0 ? `${name}中 ${Math.floor((Math.min(t.processed, t.total) / t.total) * 100)}%` : `${name}中…`
 }
 
-function openScan(path: string) {
-  scanPath.value = path
-  scanOpen.value = true
+function openAdd() {
+  exitSelect()
+  exitEditLibs()
+  rescanOpen.value = false
+  batchOpen.value = false
+  if (!adding.value) prevSelKey.value = selKey.value
+  addStep.value = 'pick'
+  addFolder.value = ''
+  adding.value = true
 }
 
-function onScanStarted(t: TaskInfo) {
-  scheduleReload(1500)
-  if (t.target !== null) selKey.value = libs.value.some((l) => l.root === t.target) ? t.target : selKey.value
+function cancelAdd() {
+  adding.value = false
+  const back = prevSelKey.value
+  if (back !== null && displayLibs.value.some((l) => sameRoot(l.root, back))) {
+    selKey.value = back
+  } else if (!selKey.value || !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
+    selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
+  }
+}
+
+function onAddScanStarted(t: TaskInfo, _folderPath: string) {
+  adding.value = false
+  batchOpen.value = false
+  rescanOpen.value = false
+  if (t.target !== null) {
+    const existing = libs.value.find((l) => sameRoot(l.root, t.target))
+    selKey.value = existing ? keyOf(existing) : t.target
+  }
+  scheduleReload(1000)
+}
+
+function openRescan() {
+  rescanError.value = ''
+  rescanThreads.value = threadCount.value
+  rescanOpen.value = true
+  void loadScanThreads().then(() => {
+    if (rescanOpen.value) rescanThreads.value = threadCount.value
+  })
+  // 展开动画启动后平滑滚动外层详情容器，确保「扫描」行和展开内容同屏可见（UI.md §9.2）
+  void nextTick(() => {
+    const sc = detailScrollRef.value
+    const wrap = rescanWrapRef.value
+    if (!sc || !wrap) return
+    const inner = wrap.querySelector<HTMLElement>('.lib-rescan-in')
+    const estH = inner ? inner.offsetHeight + 16 : 140
+    const scRect = sc.getBoundingClientRect()
+    const wRect = wrap.getBoundingClientRect()
+    const bottomNeed = (wRect.top - scRect.top) + estH + 24 - sc.clientHeight
+    if (bottomNeed > 0) {
+      smoothScrollTo(sc, sc.scrollTop + bottomNeed, 260)
+    }
+  })
+}
+
+function closeRescan() {
+  rescanOpen.value = false
+  rescanError.value = ''
+}
+
+async function startInlineRescan(l: LibraryInfo) {
+  if (!l.root || rescanStarting.value) return
+  rescanStarting.value = true
+  rescanError.value = ''
+  try {
+    await saveScanThreads(rescanThreads.value).catch(() => { /* 保存失败不阻断扫描 */ })
+    const res = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folderPath: l.root, threadCount: rescanThreads.value }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      if (res.status === 409 && data?.task) {
+        adoptTask(data.task as TaskInfo)
+        closeRescan()
+        return
+      }
+      rescanError.value = String(data?.message || data?.error || '扫描失败')
+      return
+    }
+    if (data?.task) adoptTask(data.task as TaskInfo)
+    closeRescan()
+    scheduleReload(1500)
+  } catch (e: any) {
+    rescanError.value = `扫描失败：${e?.message || '无法连接到服务器'}`
+  } finally {
+    rescanStarting.value = false
+  }
 }
 
 async function startBatchScan() {
@@ -2158,11 +2366,8 @@ async function startBatchScan() {
   if (!targets.length) return
   exitSelect()
 
-  let threads = 4
-  try {
-    const r = await fetch('/api/scan/cpu-info')
-    if (r.ok) threads = (await r.json()).physicalCores || 4
-  } catch { /* 取不到用默认值 */ }
+  await loadScanThreads()
+  const threads = threadCount.value
 
   for (const l of targets) {
     try {
@@ -2173,6 +2378,8 @@ async function startBatchScan() {
 }
 
 function close() {
+  adding.value = false
+  rescanOpen.value = false
   exitSelect()
   exitEditLibs()
   if (dirty.value) {
@@ -2183,11 +2390,48 @@ function close() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !props.show || scanOpen.value || confirmKind.value) return
-  if (editingLibs.value) exitEditLibs()
+  if (e.key !== 'Escape' || !props.show || confirmKind.value) return
+  if (adding.value) {
+    if (addViewRef.value?.handleEscape()) return
+    cancelAdd()
+  } else if (rescanOpen.value) closeRescan()
+  else if (editingLibs.value) exitEditLibs()
   else if (selecting.value) exitSelect()
   else if (batchOpen.value) batchOpen.value = false
   else close()
+}
+
+// 打开期间锁定背景页面滚动（与 #91 一致，同 SettingsDialog）
+const containerRef = ref<HTMLElement>()
+let unlockScroll: (() => void) | null = null
+let lastFocus: HTMLElement | null = null
+const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
+
+function guardScrollKeys(e: KeyboardEvent) {
+  if (!SCROLL_KEYS.has(e.key) || e.defaultPrevented) return
+  const t = e.target
+  if (t instanceof HTMLElement) {
+    if (containerRef.value?.contains(t) || t.closest('[role="dialog"]')) return
+    if (t.isContentEditable || t.closest('input, textarea, select, button, a[href]')) return
+  }
+  e.preventDefault()
+}
+
+function lockScroll() {
+  if (unlockScroll) return
+  unlockScroll = lockPageScroll()
+  document.addEventListener('keydown', guardScrollKeys, true)
+  lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  nextTick(() => containerRef.value?.focus({ preventScroll: true }))
+}
+
+function unlockScrollNow() {
+  if (!unlockScroll) return
+  unlockScroll()
+  unlockScroll = null
+  document.removeEventListener('keydown', guardScrollKeys, true)
+  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
+  lastFocus = null
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null
@@ -2207,14 +2451,21 @@ watch(
   },
 )
 
-const offFinished = onTaskFinished((t) => {
+const offFinished = onTaskFinished(async (t) => {
   if (!props.show) return
   if (t.kind === 'geocode') {
     geoKey.value = t.target ?? ''
     geoDone.value = t
     geoError.value = ''
   }
-  void reloadList()
+  await reloadList()
+  if (t.kind === 'scan' && t.target && sameRoot(selKey.value, t.target) && !displayLibs.value.some((l) => sameRoot(l.root, t.target))) {
+    selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
+  }
+})
+
+watch(selKey, () => {
+  closeRescan()
 })
 
 watch(
@@ -2222,9 +2473,15 @@ watch(
   (v) => {
     if (!v) {
       storage.stop()
+      unlockScrollNow()
+      adding.value = false
+      rescanOpen.value = false
       return
     }
+    lockScroll()
     storage.start()
+    adding.value = false
+    rescanOpen.value = false
     batchOpen.value = false
     exitSelect()
     exitEditLibs()
@@ -2235,6 +2492,7 @@ watch(
     geoDone.value = null
     geoError.value = ''
     openError.value = ''
+    void loadScanThreads()
     load().then(() => {
       if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
     })
@@ -2247,6 +2505,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
+  unlockScrollNow()
   offFinished()
   if (reloadTimer) clearTimeout(reloadTimer)
   if (openErrTimer) clearTimeout(openErrTimer)
@@ -2263,6 +2522,11 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.4);
+  overscroll-behavior: contain;
+}
+
+.lib-container:focus {
+  outline: none;
 }
 
 .lib-container {
@@ -2596,6 +2860,47 @@ html[data-motion='low'] .lib-seg-btn {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.lib-thumb-ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 1.5px dashed color-mix(in srgb, var(--sd-chrome-text) 55%, transparent);
+  background: transparent;
+  color: var(--sd-chrome-text);
+}
+
+/* 已有图库「重新扫描」内联展开区 */
+.lib-rescan {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.24s ease;
+}
+
+.lib-rescan.open {
+  grid-template-rows: 1fr;
+}
+
+.lib-rescan-clip {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.lib-rescan-in {
+  margin: 8px 4px 4px 18px;
+  padding: 12px 14px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--sd-r-card);
+  background: var(--sd-base);
+}
+
+.lib-rescan-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .lib-item-text {
@@ -3140,7 +3445,8 @@ html[data-motion='low'] .lib-seg-btn {
 :global(html[data-motion='low'] .lib-fade-leave-active .lib-container),
 :global(html[data-motion='low'] .lib-item),
 :global(html[data-motion='low'] .lib-close),
-:global(html[data-motion='low'] .lib-side-sum) {
+:global(html[data-motion='low'] .lib-side-sum),
+:global(html[data-motion='low'] .lib-rescan) {
   transition: none;
 }
 </style>

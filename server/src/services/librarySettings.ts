@@ -1,3 +1,4 @@
+import os from 'node:os'
 import { getSetting, setSetting } from '../db'
 import { normalizeKey } from '../utils/keys'
 
@@ -17,10 +18,59 @@ const KEY_PREVIEW_MODES = 'libraryPreviewModes'
 const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
 const KEY_LAST_SCAN_AT = 'libraryLastScanAt'
 const KEY_PREVIEW_CACHE_LIMIT = 'previewCacheLimitBytes'
+const KEY_SCAN_THREADS = 'scanThreadCount'
 
 export const DEFAULT_PREVIEW_CACHE_LIMIT_MB = 1024 // 默认 1 GB
 export const MIN_PREVIEW_CACHE_LIMIT_MB = 16
 export const MAX_PREVIEW_CACHE_LIMIT_MB = 1024 * 1024 // 1 TB
+
+export type CpuThreadInfo = {
+  logicalCores: number
+  physicalCores: number
+  hasHyperThreading: boolean
+  maxThreads: number
+  defaultThreads: number
+  cpuModel: string
+}
+
+/** 读取本机 CPU 线程信息与推荐默认扫描线程数（默认取物理核心数） */
+export function getCpuThreadInfo(): CpuThreadInfo {
+  const cpus = os.cpus()
+  const logicalCores = Math.max(1, cpus.length)
+  // Node.js os.cpus() 返回逻辑核心数；Windows 上支持超线程时通常是物理核心数的 2 倍
+  const hasHyperThreading = logicalCores > 2 && logicalCores % 2 === 0
+  const physicalCores = hasHyperThreading ? logicalCores / 2 : logicalCores
+  return {
+    logicalCores,
+    physicalCores,
+    hasHyperThreading,
+    maxThreads: logicalCores,
+    defaultThreads: physicalCores,
+    cpuModel: cpus[0]?.model || 'Unknown',
+  }
+}
+
+export function clampScanThreads(value: number, maxThreads = getCpuThreadInfo().maxThreads): number {
+  const n = Math.round(Number(value))
+  if (!Number.isFinite(n)) return getCpuThreadInfo().defaultThreads
+  return Math.max(1, Math.min(Math.max(1, maxThreads), n))
+}
+
+export function getScanThreads(): number {
+  const cpu = getCpuThreadInfo()
+  const raw = getSetting(KEY_SCAN_THREADS)
+  if (!raw) return cpu.defaultThreads
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed < 1) return cpu.defaultThreads
+  return clampScanThreads(parsed, cpu.maxThreads)
+}
+
+export function setScanThreads(value: number): number {
+  const cpu = getCpuThreadInfo()
+  const clamped = clampScanThreads(value, cpu.maxThreads)
+  setSetting(KEY_SCAN_THREADS, String(clamped))
+  return clamped
+}
 
 function keyOf(root: string | null): string {
   if (root === null) return '__null__'
