@@ -28,7 +28,7 @@
       <template v-if="nodeKey === 'preview'">
         <template v-if="previewAllOff">
           <p v-if="pvAllOffBytes > 0" class="lgc-desc">已有缓存 {{ formatBytes(pvAllOffBytes) }}</p>
-          <div v-if="pvAllOffBytes > 0" class="lgc-actions">
+          <div v-if="mode === 'single' && pvAllOffBytes > 0" class="lgc-actions">
             <div class="lgc-acts-right">
               <button type="button" class="lib-danger-link" :disabled="batchBusy"
                 @click="onPreviewOffClean">清理缓存</button>
@@ -37,7 +37,7 @@
         </template>
         <template v-else>
           <div class="lgc-pv-rows">
-            <button type="button" class="lgc-pv-row" :disabled="pvSplit.eagerLibs.length === 0"
+            <button type="button" class="lgc-pv-row"
               v-tooltip="PREVIEW_MODE_COPY.eager.tip"
               @click="emit('select-node', 'preview-eager')">
               <span class="lgc-pv-line solid" aria-hidden="true"></span>
@@ -46,13 +46,11 @@
                 {{ pvSplit.eagerLibs.length }} 个图库 · 已有 {{ pvSplit.eagerDone.toLocaleString() }} / {{ pvSplit.eagerTotal.toLocaleString() }} 张
               </span>
               <span v-else class="lgc-pv-mid muted">暂无图库</span>
-              <template v-if="pvSplit.eagerLibs.length > 0">
-                <span class="lgc-pv-size">{{ formatBytes(pvSplit.eagerBytes) }}</span>
-                <span class="lgc-pv-chev" aria-hidden="true">›</span>
-              </template>
+              <span class="lgc-pv-size" :class="{ muted: pvSplit.eagerLibs.length === 0 }">{{ formatBytes(pvSplit.eagerLibs.length > 0 ? pvSplit.eagerBytes : 0) }}</span>
+              <span class="lgc-pv-chev" aria-hidden="true">›</span>
             </button>
 
-            <button type="button" class="lgc-pv-row" :disabled="pvSplit.onDemandLibs.length === 0"
+            <button type="button" class="lgc-pv-row"
               v-tooltip="PREVIEW_MODE_COPY['on-demand'].tip"
               @click="emit('select-node', 'preview-on-demand')">
               <span class="lgc-pv-line dashed" aria-hidden="true"></span>
@@ -61,10 +59,8 @@
                 {{ pvSplit.onDemandLibs.length }} 个图库 · 已有 {{ pvSplit.onDemandDone.toLocaleString() }} 张 · 上限 {{ limitLabelText }}
               </span>
               <span v-else class="lgc-pv-mid muted">暂无图库</span>
-              <template v-if="pvSplit.onDemandLibs.length > 0">
-                <span class="lgc-pv-size">{{ formatBytes(pvSplit.onDemandBytes) }}</span>
-                <span class="lgc-pv-chev" aria-hidden="true">›</span>
-              </template>
+              <span class="lgc-pv-size" :class="{ muted: pvSplit.onDemandLibs.length === 0 }">{{ formatBytes(pvSplit.onDemandLibs.length > 0 ? pvSplit.onDemandBytes : 0) }}</span>
+              <span class="lgc-pv-chev" aria-hidden="true">›</span>
             </button>
 
             <div v-if="pvSplit.offLibs.length > 0" class="lgc-pv-row is-static">
@@ -74,7 +70,8 @@
             </div>
           </div>
 
-          <div v-if="pvCleanItems.length" class="lgc-actions">
+          <!-- 单图库没有明细行，清理按钮保留在这里；全部图库已并入下方「各图库明细」行右侧 -->
+          <div v-if="mode === 'single' && pvCleanItems.length" class="lgc-actions">
             <div class="lgc-acts-right">
               <LibraryActionMenu label="清理缓存" danger placement="bottom-end" aria-label="清理高像素预览缓存"
                 empty-label="无可清理缓存" :items="pvCleanItems"
@@ -99,8 +96,9 @@
             </button>
           </div>
 
-          <div v-if="!(mode === 'single' && singleTask) && hasEagerActions" class="lgc-actions">
-            <div v-if="eagerPlan.fill > 0 || eagerPlan.rebuild > 0" class="lgc-acts-left">
+          <!-- 有「补齐 / 全部重新生成」时保持独立操作行；只有「清理缓存」时（全部图库）并入下方明细行右侧 -->
+          <div v-if="!(mode === 'single' && singleTask) && showEagerActionRow" class="lgc-actions">
+            <div v-if="hasEagerPrimaryActions" class="lgc-acts-left">
               <span v-if="eagerPlan.fill > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
                 <button type="button" class="act-btn primary lgc-btn" :disabled="batchBusy || !eagerPlan.fillLibs.length"
                   @click="onEagerFill">补齐</button>
@@ -109,7 +107,7 @@
                 :disabled="batchBusy || !eagerPlan.rebuildLibs.length"
                 @click="onEagerRebuild">全部重新生成</button>
             </div>
-            <div v-if="eagerDelCount > 0" class="lgc-acts-right">
+            <div v-if="eagerCanClean" class="lgc-acts-right">
               <button type="button" class="lib-danger-link" :disabled="batchBusy"
                 @click="emit('batch-kind-delete', 'preview', pvSplit.eagerLibs, 'eager')">清理缓存</button>
             </div>
@@ -133,8 +131,8 @@
           @limit-saved="onLimitSaved"
         />
 
-        <!-- 清理缓存放在缓存上限栏外面、下一行，只清按需图库 -->
-        <div v-if="pvSplit.onDemandLibs.length > 0 && onDemandDelCount > 0" class="lgc-actions">
+        <!-- 单图库没有明细行，清理按钮保留在这里；全部图库已并入下方「各图库明细」行右侧 -->
+        <div v-if="mode === 'single' && pvSplit.onDemandLibs.length > 0 && onDemandCanClean" class="lgc-actions">
           <div class="lgc-acts-right">
             <button type="button" class="lib-danger-link" :disabled="batchBusy"
               @click="emit('batch-kind-delete', 'preview', pvSplit.onDemandLibs, 'on-demand')">清理缓存</button>
@@ -145,13 +143,31 @@
       <!-- 各图库明细表（全部图库模式；三张卡片沿用同一张表，范围各异） -->
       <template v-if="mode === 'all'">
         <div v-if="pvDetailLibs.length" class="lgc-detail">
-          <button type="button" class="lgc-detail-toggle" :aria-expanded="detailOpen" @click="detailOpen = !detailOpen">
-            <svg class="lgc-detail-caret" :class="{ open: detailOpen }" viewBox="0 0 16 16" width="12" height="12"
-              fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
-              aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
-            <span>各图库明细 · {{ pvDetailLibs.length }} 个</span>
-            <span v-if="!detailOpen && pvDetailBrief" class="lgc-detail-brief">{{ pvDetailBrief }}</span>
-          </button>
+          <div class="lgc-detail-bar">
+            <button type="button" class="lgc-detail-toggle is-inline" :aria-expanded="detailOpen" @click="detailOpen = !detailOpen">
+              <svg class="lgc-detail-caret" :class="{ open: detailOpen }" viewBox="0 0 16 16" width="12" height="12"
+                fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+                aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
+              <span>各图库明细 · {{ pvDetailLibs.length }} 个</span>
+              <span v-if="!detailOpen && pvDetailBrief" class="lgc-detail-brief is-follow">{{ pvDetailBrief }}</span>
+            </button>
+            <div v-if="showPvDetailClean" class="lgc-detail-right">
+              <LibraryActionMenu v-if="nodeKey === 'preview' && !previewAllOff"
+                label="清理缓存" danger placement="bottom-end" aria-label="清理高像素预览缓存"
+                empty-label="无可清理缓存" :items="pvCleanItems"
+                :all-label="`全部清理（${formatBytes(pvCleanTotalBytes)}）`"
+                :disabled="batchBusy" @pick="onPreviewCleanPick" />
+              <button v-else-if="nodeKey === 'preview' && previewAllOff"
+                type="button" class="lib-danger-link" :disabled="batchBusy"
+                @click="onPreviewOffClean">清理缓存</button>
+              <button v-else-if="nodeKey === 'preview-eager'"
+                type="button" class="lib-danger-link" :disabled="batchBusy"
+                @click="emit('batch-kind-delete', 'preview', pvSplit.eagerLibs, 'eager')">清理缓存</button>
+              <button v-else-if="nodeKey === 'preview-on-demand'"
+                type="button" class="lib-danger-link" :disabled="batchBusy"
+                @click="emit('batch-kind-delete', 'preview', pvSplit.onDemandLibs, 'on-demand')">清理缓存</button>
+            </div>
+          </div>
           <div v-if="detailOpen" class="lgc-detail-body">
             <div class="lgc-list" role="table" aria-label="各图库明细">
               <div class="lgc-row lgc-row-head" role="row">
@@ -428,9 +444,11 @@ const pvScopeLibs = computed(() => (props.mode === 'single' ? (props.singleLib ?
 const pvSplit = computed(() => previewSplitOf(pvScopeLibs.value, props.summaries, props.storageByKey))
 const pvActiveLibs = computed(() => [...pvSplit.value.eagerLibs, ...pvSplit.value.onDemandLibs])
 const eagerPlan = computed(() => kindPlanOf('preview', pvSplit.value.eagerLibs, props.summaries))
-const eagerDelCount = computed(() => generatedCount('preview', pvSplit.value.eagerLibs, props.summaries))
-const onDemandDelCount = computed(() => generatedCount('preview', pvSplit.value.onDemandLibs, props.summaries))
-const hasEagerActions = computed(() => eagerPlan.value.fill > 0 || eagerPlan.value.rebuild > 0 || eagerDelCount.value > 0)
+const eagerCanClean = computed(() => pvSplit.value.eagerBytes > 0)
+const onDemandCanClean = computed(() => pvSplit.value.onDemandBytes > 0)
+const hasEagerPrimaryActions = computed(() => eagerPlan.value.fill > 0 || eagerPlan.value.rebuild > 0)
+// 全部图库模式下，如果常驻卡片只有「清理缓存」，则并入下方「各图库明细」行右侧，不再单独占一行
+const showEagerActionRow = computed(() => hasEagerPrimaryActions.value || (props.mode === 'single' && eagerCanClean.value))
 const previewAllOff = computed(() => pvScopeLibs.value.length > 0 && pvSplit.value.activeCount === 0)
 const pvAllOffBytes = computed(() => pvSplit.value.allBytes)
 
@@ -447,6 +465,18 @@ const pvCleanRows = computed(() => {
 })
 const pvCleanItems = computed(() => pvCleanRows.value.map((r) => ({ key: r.key, label: r.label, sub: formatBytes(r.bytes) })))
 const pvCleanTotalBytes = computed(() => pvCleanRows.value.reduce((n, r) => n + r.bytes, 0))
+const showPvDetailClean = computed(() => {
+  if (props.nodeKey === 'preview') {
+    return previewAllOff.value ? pvAllOffBytes.value > 0 : pvCleanItems.value.length > 0
+  }
+  if (props.nodeKey === 'preview-eager') {
+    return !hasEagerPrimaryActions.value && eagerCanClean.value
+  }
+  if (props.nodeKey === 'preview-on-demand') {
+    return onDemandCanClean.value
+  }
+  return false
+})
 
 function onPreviewCleanPick(key: string) {
   if (key === 'eager') emit('batch-kind-delete', 'preview', pvSplit.value.eagerLibs, 'eager')
@@ -1067,8 +1097,14 @@ html.dark .lgc {
   flex-shrink: 0;
   font-size: var(--sd-fs-cap);
   font-variant-numeric: tabular-nums;
+  text-align: right;
   color: var(--ui-text-highlighted);
   white-space: nowrap;
+}
+
+.lgc-pv-size.muted {
+  color: var(--ui-text-muted);
+  opacity: 0.7;
 }
 
 .lgc-pv-chev {
@@ -1268,6 +1304,13 @@ html.dark .lgc {
   margin-top: 8px;
 }
 
+.lgc-detail-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+
 .lgc-detail-toggle {
   display: flex;
   align-items: center;
@@ -1283,6 +1326,17 @@ html.dark .lgc {
   font-size: var(--sd-fs-cap);
   text-align: left;
   cursor: pointer;
+}
+
+.lgc-detail-toggle.is-inline {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.lgc-detail-right {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .lgc-detail-toggle:hover {
@@ -1307,6 +1361,11 @@ html.dark .lgc {
 .lgc-detail-brief {
   margin-left: auto;
   color: var(--sd-warn);
+  white-space: nowrap;
+}
+
+.lgc-detail-brief.is-follow {
+  margin-left: 4px;
 }
 
 html[data-motion='low'] .lgc-detail-caret {
