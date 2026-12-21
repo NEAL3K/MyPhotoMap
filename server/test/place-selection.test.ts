@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  buildPlaceTree,
-  computeStates,
-  markedFromFilter,
-  toggleNode,
-  type PlaceSelection,
-} from '../../web/src/utils/placeSelection'
+import { buildPlaceTree, placeStates, togglePlaceNode as toggleNode, type PlaceSelection } from '../../web/src/utils/placeSelection'
 
 // 中国 → 广州市(天河区, 越秀区) / 深圳市(福田区) / 珠海市(无地名，0 张)；日本 → 东京；未知国家 → 巴黎
 const countries = [
@@ -26,13 +20,13 @@ const tree = buildPlaceTree(countries)
 const keyOf = (...path: string[]) => {
   for (const n of tree.byKey.values()) {
     const chain: string[] = []
-    for (let p: typeof n | null = n; p; p = p.parent) chain.unshift(p.value)
+    for (let p: typeof n | null = n; p; p = p.parent) chain.unshift(p.label)
     if (chain.join('/') === path.join('/')) return n.key
   }
   throw new Error(`no node ${path.join('/')}`)
 }
 const sel = (s: Partial<PlaceSelection> = {}): PlaceSelection => s
-const stateOf = (s: PlaceSelection, ...path: string[]) => computeStates(tree, markedFromFilter(tree, s)).get(keyOf(...path))
+const stateOf = (s: PlaceSelection, ...path: string[]) => placeStates(tree, s).get(keyOf(...path))
 
 describe('地点树三态联动', () => {
   it('勾国家：只存国家，后代全部显示已勾', () => {
@@ -117,14 +111,14 @@ describe('地点树三态联动', () => {
     const t2 = buildPlaceTree([
       { name: 'A国', count: 2, cities: [{ name: 'X', count: 1, places: [{ name: '市中心', count: 1 }] }, { name: 'Y', count: 1, places: [{ name: '市中心', count: 1 }, { name: '港口', count: 0 }] }] },
     ])
-    const first = [...t2.byKey.values()].find((n) => n.value === '市中心')!
+    const first = [...t2.byKey.values()].find((n) => n.label === '市中心')!
     const s1 = toggleNode(t2, {}, first.key)
     // 两处「市中心」同时勾上，其所在城市、国家的可选子项全勾满，一路收拢到国家
     assert.deepEqual(s1, { countries: ['A国'], cities: [], placeNames: [] })
     const s2 = toggleNode(t2, s1, first.key)
     // 取消任一处，两处同时取消；0 张的「港口」仍属已覆盖项，保留
     assert.deepEqual(s2, { countries: [], cities: [], placeNames: ['港口'] })
-    const states = computeStates(t2, markedFromFilter(t2, s2))
-    for (const n of t2.byKey.values()) if (n.value === '市中心') assert.equal(states.get(n.key), 'none')
+    const states = placeStates(t2, s2)
+    for (const n of t2.byKey.values()) if (n.label === '市中心') assert.equal(states.get(n.key), 'none')
   })
 })

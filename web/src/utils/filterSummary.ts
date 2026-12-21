@@ -1,4 +1,5 @@
 import { FOCAL_BANDS, LIGHT_SLOTS } from './albumFilter'
+import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
 /** 一句话条件块的维度（器材合成一个块，含相机与镜头两列） */
@@ -32,7 +33,15 @@ export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
   if (f.cities?.length) out.cities = [...f.cities]
   if (f.placeNames?.length) out.placeNames = [...f.placeNames]
   if (f.placeGroupIds?.length) out.placeGroupIds = [...f.placeGroupIds]
+  if (f.cameraBrands?.length) out.cameraBrands = [...f.cameraBrands]
   if (f.cameras?.length) out.cameras = [...f.cameras]
+  if (f.cameraLenses?.length) {
+    out.cameraLenses = f.cameraLenses.map((c) => ({
+      camera: c.camera,
+      ...(c.lenses?.length ? { lenses: [...c.lenses] } : {}),
+      ...(c.noLens ? { noLens: true } : {}),
+    }))
+  }
   if (f.lenses?.length) out.lenses = [...f.lenses]
   if (f.focalBands?.length) out.focalBands = [...f.focalBands]
   else {
@@ -59,6 +68,18 @@ export function filterSignature(f: PhotoFilter | null | undefined): string {
       if (k === 'dateRanges' && Array.isArray(v)) {
         return [k, [...(v as DateRange[])].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))]
       }
+      if (k === 'cameraLenses' && Array.isArray(v)) {
+        return [
+          k,
+          v
+            .map((c) => ({
+              camera: c.camera,
+              ...(c.lenses?.length ? { lenses: [...c.lenses].sort((a, b) => a.localeCompare(b)) } : {}),
+              ...(c.noLens ? { noLens: true } : {}),
+            }))
+            .sort((a, b) => a.camera.localeCompare(b.camera)),
+        ]
+      }
       if (Array.isArray(v)) return [k, [...v].sort((a, b) => String(a).localeCompare(String(b)))]
       return [k, v]
     })
@@ -72,7 +93,7 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
     case 'place':
       return !!(f.countries?.length || f.cities?.length || f.placeNames?.length || f.placeGroupIds?.length)
     case 'gear':
-      return !!(f.cameras?.length || f.lenses?.length)
+      return !!(f.cameraBrands?.length || f.cameras?.length || f.cameraLenses?.length || f.lenses?.length)
     case 'focal':
       return !!(f.focalBands?.length || f.focalMin != null || f.focalMax != null)
     case 'slot':
@@ -96,11 +117,9 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.placeNames
     delete next.placeGroupIds
   } else if (dim === 'gear') {
+    delete next.cameraBrands
     delete next.cameras
-    delete next.lenses
-  } else if (dim === 'camera') {
-    delete next.cameras
-  } else if (dim === 'lens') {
+    delete next.cameraLenses
     delete next.lenses
   } else if (dim === 'focal') {
     delete next.focalBands
@@ -232,11 +251,25 @@ export function formatPlaceChip(f: PhotoFilter, facets: AlbumFacetsResult | null
 }
 
 export function formatGearChip(f: PhotoFilter, facets: AlbumFacetsResult | null): string {
-  const camLabel = new Map((facets?.cameras ?? []).map((c) => [c.value, c.label]))
-  const lensLabel = new Map((facets?.lenses ?? []).map((l) => [l.value, l.label]))
-  const names = [
-    ...(f.cameras ?? []).map((v) => camLabel.get(v) ?? v),
-    ...(f.lenses ?? []).map((v) => lensLabel.get(v) ?? v),
+  // 旧的 cameras + lenses（并且）先换算成「相机配镜头」的写法再显示
+  const g = normalizeLegacyGear(f, facets?.gear ?? null)
+  const camName = new Map<string, string>()
+  const lensLabel = new Map<string, string>()
+  for (const b of facets?.gear ?? []) {
+    for (const c of b.cameras) {
+      if (!camName.has(c.value)) camName.set(c.value, c.name)
+      for (const l of c.lenses) if (!l.none && !lensLabel.has(l.value)) lensLabel.set(l.value, l.label)
+    }
+  }
+  const names: string[] = [
+    ...(g.cameraBrands ?? []),
+    ...(g.cameras ?? []).map((v) => camName.get(v) ?? v),
+    ...(g.cameraLenses ?? []).map((c) => {
+      const lenses = [...(c.lenses ?? []).map((v) => lensLabel.get(v) ?? v), ...(c.noLens ? ['未记录镜头'] : [])]
+      const cam = camName.get(c.camera) ?? c.camera
+      return lenses.length === 1 ? `${cam} · ${lenses[0]}` : `${cam} · ${lenses.length} 支镜头`
+    }),
+    ...(g.lenses ?? []).map((v) => lensLabel.get(v) ?? v),
   ]
   if (!names.length) return '选择器材'
   if (names.length <= 2) return names.join('、')

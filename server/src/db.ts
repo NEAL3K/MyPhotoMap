@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
 import { rowDayKey } from './services/days'
-import { focalBandOfExif, lightSlotOf, orientationOf, parseFocalMm } from './services/filterDefs'
+import { cameraBrandOfExif, focalBandOfExif, lightSlotOf, orientationOf, parseFocalMm } from './services/filterDefs'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -30,6 +30,10 @@ export function getDB() {
     )
     db.function('light_slot', { deterministic: true }, (dateTaken: unknown, exif: unknown) =>
       lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null, typeof exif === 'string' ? exif : null),
+    )
+    // 相机品牌（Make 归一化，规则在 filterDefs.ts）
+    db.function('camera_brand', { deterministic: true }, (exif: unknown) =>
+      cameraBrandOfExif(typeof exif === 'string' ? exif : null),
     )
     db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
       orientationOf(

@@ -10,8 +10,17 @@ export interface CheckRow {
   state: CheckState
   /** 树形缩进层级，从 0 起 */
   depth?: number
+  /** 可展开（行首显示展开箭头） */
   hasChildren?: boolean
   open?: boolean
+  /** 点名字是「展开 / 打开」而不是勾选（勾选只通过复选框） */
+  activate?: boolean
+  /** 点名字会在另一列打开它的下级：行尾显示指向右列的箭头 */
+  chevron?: boolean
+  /** 已在另一列打开（与「已勾选」不同，用侧边标记表示） */
+  opened?: boolean
+  /** 搜索结果里显示在名字前的上级路径，如「Sony › 」 */
+  pathPrefix?: string
 }
 
 /** 0 张且未勾选：变灰、不可点。已勾选（含半选）的即使变成 0 张也保持可取消 */

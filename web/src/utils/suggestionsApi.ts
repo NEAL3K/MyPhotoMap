@@ -54,6 +54,8 @@ export type FocalBandKey = 'ultra' | 'wide' | 'standard' | 'mid-tele' | 'tele'
 export type LightSlotKey = 'dawn' | 'morning' | 'afternoon' | 'dusk' | 'night'
 export type OrientationKey = 'landscape' | 'portrait' | 'square'
 
+export type CameraLens = { camera: string; lenses?: string[]; noLens?: boolean }
+
 export type PhotoFilter = {
   dateFrom?: string
   dateTo?: string
@@ -63,7 +65,13 @@ export type PhotoFilter = {
   placeNames?: string[]
   cities?: string[]
   edited?: boolean
+  /** 相机品牌（EXIF Make 归一化后的名称）：该品牌的所有相机 */
+  cameraBrands?: string[]
+  /** 相机型号（EXIF Model）：这台相机的所有照片 */
   cameras?: string[]
+  /** 相机 + 镜头组合：这台相机配这些镜头（noLens：没有镜头信息）拍的照片 */
+  cameraLenses?: CameraLens[]
+  /** 旧条件：镜头型号，不限相机，与上面三项是「并且」；界面不再写入，读出时换算成组合 */
   lenses?: string[]
   focalBands?: FocalBandKey[]
   focalMin?: number
@@ -134,7 +142,7 @@ export type BriefPhoto = {
   localDay: string | null
 }
 
-export type FacetDimKey = 'date' | 'place' | 'camera' | 'lens' | 'focal' | 'slot' | 'orientation' | 'edited'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited'
 export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
 
 /** 预览网格里的一张：只有网格要用的字段 */
@@ -176,6 +184,10 @@ export type PlaceGroupFacet = {
   count: number
 }
 export type ValueLabelFacet = { value: string; label: string; count: number }
+/** 器材分面：品牌 → 相机 → 镜头，数量排除器材自身条件 */
+export type GearLensFacet = { value: string; label: string; count: number; none?: boolean }
+export type GearCameraFacet = { value: string; label: string; name: string; count: number; lenses: GearLensFacet[] }
+export type GearBrandFacet = { brand: string; count: number; cameras: GearCameraFacet[] }
 export type FocalHistBin = { label: string; min: number; max: number | null; count: number }
 
 export type AlbumFacetsResult = {
@@ -184,8 +196,7 @@ export type AlbumFacetsResult = {
   dates: DayFacet[]
   countries: PlaceNode[]
   placeGroups: PlaceGroupFacet[]
-  cameras: ValueLabelFacet[]
-  lenses: ValueLabelFacet[]
+  gear: GearBrandFacet[]
   focalBands: { key: FocalBandKey; label: string; range: string; count: number }[]
   focalHistogram: FocalHistBin[]
   focalBounds: { min: number; max: number } | null

@@ -145,6 +145,99 @@ export function lensDisplayName(lensMake: string | null | undefined, lensModel: 
   return lensModel?.trim() || lensMake?.trim() || null
 }
 
+// ---------- 相机品牌归一化（唯一规则：筛选、分面、SQL 函数都用这里） ----------
+
+/** 没有 Make 的相机归到这里 */
+export const OTHER_BRAND = '其他品牌'
+
+// 键：Make 去掉标点、转小写后的第一个词（或整串）；值：统一显示名
+const BRAND_ALIASES: Record<string, string> = {
+  sony: 'Sony',
+  apple: 'Apple',
+  nikon: 'Nikon',
+  canon: 'Canon',
+  fujifilm: 'Fujifilm',
+  fuji: 'Fujifilm',
+  huawei: 'Huawei',
+  honor: 'Honor',
+  oppo: 'OPPO',
+  oneplus: 'OnePlus',
+  vivo: 'vivo',
+  xiaomi: 'Xiaomi',
+  samsung: 'Samsung',
+  google: 'Google',
+  panasonic: 'Panasonic',
+  leica: 'Leica',
+  olympus: 'Olympus',
+  'om digital solutions': 'OM System',
+  'om system': 'OM System',
+  ricoh: 'Ricoh',
+  pentax: 'Pentax',
+  hasselblad: 'Hasselblad',
+  dji: 'DJI',
+  gopro: 'GoPro',
+  insta360: 'Insta360',
+  sigma: 'Sigma',
+  zeiss: 'Zeiss',
+  motorola: 'Motorola',
+  lg: 'LG',
+  htc: 'HTC',
+  nokia: 'Nokia',
+  kodak: 'Kodak',
+  casio: 'Casio',
+  realme: 'realme',
+  meizu: 'Meizu',
+  zte: 'ZTE',
+}
+
+// 公司后缀（整词匹配）：归一化时去掉
+const BRAND_SUFFIX = new Set(['corporation', 'corp', 'co', 'ltd', 'limited', 'inc', 'company', 'imaging', 'gmbh', 'ag', 'electronics', 'camera'])
+
+/** 把 EXIF Make（如 SONY、NIKON CORPORATION、OLYMPUS IMAGING CORP.）归一为统一的品牌显示名；没有 Make 返回「其他品牌」 */
+export function normalizeCameraBrand(make: string | null | undefined): string {
+  const raw = typeof make === 'string' ? make.trim() : ''
+  if (!raw) return OTHER_BRAND
+  const words = raw
+    .toLowerCase()
+    .replace(/[.,]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+  const whole = words.join(' ')
+  if (BRAND_ALIASES[whole]) return BRAND_ALIASES[whole]
+  for (const key of Object.keys(BRAND_ALIASES)) {
+    if (key.includes(' ') && whole.startsWith(key)) return BRAND_ALIASES[key]
+  }
+  if (BRAND_ALIASES[words[0]]) return BRAND_ALIASES[words[0]]
+  // 没有登记的品牌：去掉公司后缀；全大写的改成首字母大写
+  const kept = raw
+    .replace(/[.,]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !BRAND_SUFFIX.has(w.toLowerCase()))
+  const name = (kept.length ? kept : [raw]).join(' ')
+  return name === name.toUpperCase() && name.length > 4 ? name.charAt(0) + name.slice(1).toLowerCase() : name
+}
+
+/** SQL 函数 camera_brand 的实现：既没有 Make 也没有 Model 的照片返回 null（不属于任何相机） */
+export function cameraBrandOfExif(exif: string | Record<string, unknown> | null | undefined): string | null {
+  const obj = parseExifObject(exif)
+  if (!obj) return null
+  const make = typeof obj.Make === 'string' ? obj.Make.trim() : ''
+  const model = typeof obj.Model === 'string' ? obj.Model.trim() : ''
+  if (!make && !model) return null
+  return normalizeCameraBrand(make)
+}
+
+/** 品牌下的相机显示名：型号开头重复了品牌（如 Canon EOS R、NIKON Z f）就去掉品牌词 */
+export function cameraModelLabel(make: string | null | undefined, brand: string, model: string): string {
+  const m = model.trim()
+  const lower = m.toLowerCase()
+  const heads = [brand, (make ?? '').trim().split(/\s+/)[0] ?? ''].map((x) => x.toLowerCase()).filter(Boolean)
+  for (const h of heads) {
+    if (lower.startsWith(h + ' ') && m.length > h.length + 1) return m.slice(h.length + 1).trim()
+  }
+  return m
+}
+
 // ---------- 焦距直方图分桶（对数/常用摄影焦段感知，14 桶紧凑可读） ----------
 
 export type FocalBin = { label: string; min: number; max: number | null }

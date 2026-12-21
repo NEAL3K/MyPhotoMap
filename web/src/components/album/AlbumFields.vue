@@ -147,8 +147,7 @@
           <GearPopover
             v-else-if="openDim === 'gear'"
             :filter="currentObj"
-            :cameras="facets?.cameras ?? []"
-            :lenses="facets?.lenses ?? []"
+            :gear="facets?.gear ?? []"
             @change="applyNextFilter"
           />
           <FocalPopover
@@ -326,7 +325,7 @@ function resetRange() {
 }
 
 function onRemoveDim(dim: SentenceDim | FacetDimKey) {
-  if (openDim.value === dim || (openDim.value === 'gear' && (dim === 'camera' || dim === 'lens'))) {
+  if (openDim.value === dim) {
     closePopover(false)
   }
   applyNextFilter(removeDim(currentObj.value, dim))
@@ -370,7 +369,10 @@ async function placePopover() {
       size({
         padding: 12,
         apply({ availableHeight, elements }) {
-          elements.floating.style.maxHeight = `${Math.max(180, Math.floor(availableHeight))}px`
+          const h = Math.max(180, Math.floor(availableHeight))
+          elements.floating.style.maxHeight = `${h}px`
+          // 两列浏览的列表高度按可用高度缩放（见 CheckBrowser），内容不必在浮层里再滚一层
+          elements.floating.style.setProperty('--fp-avail', `${h}px`)
         },
       }),
     ],
@@ -1098,7 +1100,8 @@ html.dark .pv-count.is-err {
   box-sizing: border-box;
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 24px);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 16px 18px;
   color: var(--p-text);
   background: var(--sg-panel);

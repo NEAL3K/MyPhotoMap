@@ -12,9 +12,14 @@ import {
  * 照片筛选条件：照片查询、统计、相册规则共用的唯一定义。
  * 不同维度之间是“并且”，同一维度内的多个值是“或者”。
  * 地点维度（countries / cities / placeNames / placeGroupIds）内部各层级之间也是“或者”；
+ * 器材维度：cameraBrands / cameras / cameraLenses 之间是“或者”（品牌下的全部相机、整台相机、相机配某些镜头），
+ * 旧条件 lenses 与它们是“并且”（所以旧的 cameras + lenses 仍表示“这些相机配这些镜头”）；
  * 没有任何条件（空对象 / 未提供）= 不限制。
  */
 export type DateRange = { from: string; to: string }
+
+/** 相机 + 镜头组合：lenses 与 noLens 至少有一项；noLens = 这台相机没有镜头信息的照片 */
+export type CameraLens = { camera: string; lenses?: string[]; noLens?: boolean }
 
 export type PhotoFilter = {
   dateFrom?: string // YYYY-MM-DD，含当天；按“一天”规则（拍摄地当地日期，见 days.ts）
@@ -25,8 +30,10 @@ export type PhotoFilter = {
   placeNames?: string[] // 最终地名（locationName）完全匹配
   cities?: string[] // 城市
   edited?: boolean // true = 只要成片，false = 只要未识别为成片的
-  cameras?: string[] // EXIF 相机型号（Model）完全匹配
-  lenses?: string[] // EXIF 镜头型号（LensModel）完全匹配
+  cameraBrands?: string[] // 相机品牌（EXIF Make 归一化后的显示名，如 Sony）：该品牌的所有相机
+  cameras?: string[] // EXIF 相机型号（Model）完全匹配：这台相机的所有照片
+  cameraLenses?: CameraLens[] // 相机 + 镜头组合：这台相机配这些镜头拍的照片
+  lenses?: string[] // EXIF 镜头型号（LensModel）完全匹配；不限相机，与上面三项是“并且”（旧条件，界面不再写入）
   focalBands?: FocalBandKey[] // 焦段区间（与 focalMin/focalMax 二选一）
   focalMin?: number // 最小焦距（mm，四舍五入整数比较，含）
   focalMax?: number // 最大焦距（mm，四舍五入整数比较，含）
@@ -43,7 +50,9 @@ const KEYS = [
   'placeNames',
   'cities',
   'edited',
+  'cameraBrands',
   'cameras',
+  'cameraLenses',
   'lenses',
   'focalBands',
   'focalMin',
@@ -96,6 +105,36 @@ function enumList<T extends string>(field: string, v: unknown, allowed: readonly
   for (const x of list) {
     if (typeof x !== 'string' || !allowed.includes(x as T)) return bad(`${field} 的取值必须是 ${allowed.join(' / ')} 之一：${String(x)}`)
     if (!out.includes(x as T)) out.push(x as T)
+  }
+  return out
+}
+
+/** 相机 + 镜头组合：同一台相机的多条合并，镜头去重；至少要有镜头或 noLens 之一 */
+function checkCameraLenses(v: unknown): CameraLens[] | undefined {
+  const list = asList('cameraLenses', v)
+  if (!list) return undefined
+  const out: CameraLens[] = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return bad('cameraLenses 的每一项都必须是 { camera, lenses?, noLens? } 对象')
+    const r = item as Record<string, unknown>
+    for (const k of Object.keys(r)) if (!['camera', 'lenses', 'noLens'].includes(k)) bad(`cameraLenses 里有不认识的字段：${k}`)
+    if (typeof r.camera !== 'string' || !r.camera.trim()) return bad('cameraLenses[].camera 必须是非空字符串')
+    const camera = r.camera.trim()
+    if (camera.length > MAX_TEXT) return bad(`cameraLenses[].camera 不能超过 ${MAX_TEXT} 个字符`)
+    const lenses = textList('cameraLenses[].lenses', r.lenses)
+    if (r.noLens != null && typeof r.noLens !== 'boolean') return bad('cameraLenses[].noLens 必须是 true 或 false')
+    const noLens = r.noLens === true
+    if (!lenses && !noLens) return bad(`cameraLenses 里的相机「${camera}」需要给出 lenses 或 noLens: true；要这台相机的全部照片请用 cameras`)
+    let cur = out.find((x) => x.camera === camera)
+    if (!cur) {
+      cur = { camera }
+      out.push(cur)
+    }
+    for (const l of lenses ?? []) {
+      cur.lenses ??= []
+      if (!cur.lenses.includes(l)) cur.lenses.push(l)
+    }
+    if (noLens) cur.noLens = true
   }
   return out
 }
@@ -185,8 +224,12 @@ export function validateFilter(input: unknown): PhotoFilter {
     f.edited = raw.edited as boolean
   }
 
+  const cameraBrands = textList('cameraBrands', raw.cameraBrands)
+  if (cameraBrands) f.cameraBrands = cameraBrands
   const cameras = textList('cameras', raw.cameras)
   if (cameras) f.cameras = cameras
+  const cameraLenses = checkCameraLenses(raw.cameraLenses)
+  if (cameraLenses) f.cameraLenses = cameraLenses
   const lenses = textList('lenses', raw.lenses)
   if (lenses) f.lenses = lenses
 
@@ -219,6 +262,8 @@ export function isEmptyFilter(f: PhotoFilter | null | undefined): boolean {
 // EXIF 是 JSON 文本，个别损坏的值会让 json_extract 报错，所以先判断是否合法
 export const CAMERA_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.Model') END)`
 export const LENS_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.LensModel') END)`
+/** 相机品牌（Make 归一化后的显示名；SQL 函数 camera_brand 在 db.ts 注册，实现在 filterDefs.ts） */
+export const BRAND_SQL = (a = 'p') => `camera_brand(${a}.exif)`
 /** 照片所属的“一天”（SQL 函数 local_day 在 db.ts 注册，实现是 days.ts 的同一个函数） */
 export const DAY_SQL = (a = 'p') => `local_day(${a}.dateTaken, ${a}.exif)`
 export const FOCAL_MM_SQL = (a = 'p') => `focal_mm(${a}.exif)`
@@ -275,7 +320,20 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
 
   if (f.edited === true) conds.push(`${alias}.isEdited = 1`)
   else if (f.edited === false) conds.push(`COALESCE(${alias}.isEdited, 0) = 0`)
-  if (f.cameras?.length) inList(CAMERA_SQL(alias), f.cameras)
+  // 器材维度：品牌 / 整台相机 / 相机配镜头 三者“或者”；旧条件 lenses 与它们“并且”
+  const gearParts: string[] = []
+  if (f.cameraBrands?.length) inList(BRAND_SQL(alias), f.cameraBrands, gearParts)
+  if (f.cameras?.length) inList(CAMERA_SQL(alias), f.cameras, gearParts)
+  for (const c of f.cameraLenses ?? []) {
+    const lensConds: string[] = []
+    if (c.lenses?.length) inList(LENS_SQL(alias), c.lenses, lensConds)
+    if (c.noLens) lensConds.push(`COALESCE(${LENS_SQL(alias)}, '') = ''`)
+    gearParts.push(`(${CAMERA_SQL(alias)} = ? AND ${lensConds.length === 1 ? lensConds[0] : `(${lensConds.join(' OR ')})`})`)
+    // 参数顺序：先镜头条件里的占位符，再相机；这里按 SQL 文本出现顺序调整
+    params.splice(params.length - (c.lenses?.length ?? 0), 0, c.camera)
+  }
+  if (gearParts.length === 1) conds.push(gearParts[0])
+  else if (gearParts.length > 1) conds.push(`(${gearParts.join(' OR ')})`)
   if (f.lenses?.length) inList(LENS_SQL(alias), f.lenses)
 
   if (f.focalBands?.length) inList(FOCAL_BAND_SQL(alias), f.focalBands)

@@ -5,10 +5,12 @@ import {
   FOCAL_HIST_BINS,
   LIGHT_SLOTS,
   ORIENTATIONS,
-  cameraDisplayName,
+  OTHER_BRAND,
+  cameraModelLabel,
   focalBandKeyOf,
   focalHistBinIndex,
   lensDisplayName,
+  normalizeCameraBrand,
   lightSlotKeyOfHour,
   orientationOf,
   parseFocalMmFromValue,
@@ -23,11 +25,10 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
  * 一次轻量查询 + 位掩码单次线性扫描，算出每个维度「排除自身条件」后的候选值与张数，
  * 并在 total === 0 时直接得出「去掉哪个维度能恢复最多照片」。
  *
- * 维度掩码共 8 位（不同维度 AND，同一维度内部 OR）：
+ * 维度掩码共 7 位（不同维度 AND，同一维度内部 OR）：
  * - DATE (dateFrom / dateTo / dateRanges)
  * - PLACE (countries / cities / placeNames / placeGroupIds 互为 OR)
- * - CAMERA (cameras)
- * - LENS (lenses)
+ * - GEAR (cameraBrands / cameras / cameraLenses 互为 OR，再与旧条件 lenses 取 AND)
  * - FOCAL (focalBands 或 focalMin/focalMax)
  * - SLOT (timeSlots)
  * - ORIENT (orientations)
@@ -36,20 +37,18 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
 
 const BIT_DATE = 1 << 0
 const BIT_PLACE = 1 << 1
-const BIT_CAMERA = 1 << 2
-const BIT_LENS = 1 << 3
-const BIT_FOCAL = 1 << 4
-const BIT_SLOT = 1 << 5
-const BIT_ORIENT = 1 << 6
-const BIT_EDITED = 1 << 7
+const BIT_GEAR = 1 << 2
+const BIT_FOCAL = 1 << 3
+const BIT_SLOT = 1 << 4
+const BIT_ORIENT = 1 << 5
+const BIT_EDITED = 1 << 6
 
-export type FacetDimKey = 'date' | 'place' | 'camera' | 'lens' | 'focal' | 'slot' | 'orientation' | 'edited'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited'
 
 const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_DATE, key: 'date', label: '日期' },
   { bit: BIT_PLACE, key: 'place', label: '地点' },
-  { bit: BIT_CAMERA, key: 'camera', label: '相机' },
-  { bit: BIT_LENS, key: 'lens', label: '镜头' },
+  { bit: BIT_GEAR, key: 'gear', label: '器材' },
   { bit: BIT_FOCAL, key: 'focal', label: '焦段' },
   { bit: BIT_SLOT, key: 'slot', label: '时段' },
   { bit: BIT_ORIENT, key: 'orientation', label: '构图' },
@@ -90,6 +89,18 @@ export type ValueLabelFacet = {
   count: number
 }
 
+/** 器材分面：品牌 → 相机 → 镜头，数量均排除器材维度自身的条件 */
+export type GearLensFacet = { value: string; label: string; count: number; none?: boolean }
+export type GearCameraFacet = {
+  value: string // EXIF Model，条件里存的就是它
+  label: string // 去掉重复品牌词后的显示名
+  name: string // 完整显示名：品牌 + 型号
+  count: number
+  /** 这台相机用过的镜头；有没记录镜头的照片时最后多一项 none（value 为空） */
+  lenses: GearLensFacet[]
+}
+export type GearBrandFacet = { brand: string; count: number; cameras: GearCameraFacet[] }
+
 export type FocalHistBin = {
   label: string
   min: number
@@ -109,8 +120,7 @@ export type AlbumFacetsResult = {
   dates: DayFacet[]
   countries: PlaceNode[]
   placeGroups: PlaceGroupFacet[]
-  cameras: ValueLabelFacet[]
-  lenses: ValueLabelFacet[]
+  gear: GearBrandFacet[]
   focalBands: { key: FocalBandKey; label: string; range: string; count: number }[]
   focalHistogram: FocalHistBin[]
   focalBounds: { min: number; max: number } | null
@@ -236,8 +246,13 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const groupSet = f.placeGroupIds?.length ? new Set(f.placeGroupIds) : null
   const hasPlaceFilter = !!(countrySet || citySet || placeNameSet || groupSet)
   const hasDateFilter = !!(f.dateFrom || f.dateTo || f.dateRanges?.length)
+  const brandSet = f.cameraBrands?.length ? new Set(f.cameraBrands) : null
   const cameraSet = f.cameras?.length ? new Set(f.cameras) : null
+  const comboMap = f.cameraLenses?.length
+    ? new Map(f.cameraLenses.map((c) => [c.camera, { lenses: new Set(c.lenses ?? []), noLens: !!c.noLens }]))
+    : null
   const lensSet = f.lenses?.length ? new Set(f.lenses) : null
+  const hasGearFilter = !!(brandSet || cameraSet || comboMap || lensSet)
   const focalBandSet = f.focalBands?.length ? new Set(f.focalBands) : null
   const hasFocalRange = f.focalMin != null || f.focalMax != null
   const hasFocalFilter = !!(focalBandSet || hasFocalRange)
@@ -280,9 +295,10 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     return acc
   }
 
-  // 相机 / 镜头：保留全库出现过的值 + 排除自身后的计数
-  const cameraMap = new Map<string, { label: string; count: number }>()
-  const lensMap = new Map<string, { label: string; count: number }>()
+  // 器材：品牌 -> 相机 -> 镜头；保留全库出现过的值 + 排除器材条件后的计数
+  type CameraAcc = { label: string; count: number; lenses: Map<string, { label: string; count: number }>; hasNoLens: boolean; noLensCount: number }
+  type BrandAcc = { count: number; cameras: Map<string, CameraAcc> }
+  const brandMap = new Map<string, BrandAcc>()
 
   // 焦段
   const focalBandCount = new Map<FocalBandKey, number>()
@@ -331,8 +347,19 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         (groupSet != null && gid != null && groupSet.has(gid))
       if (!ok) fail |= BIT_PLACE
     }
-    if (cameraSet && (!model || !cameraSet.has(model))) fail |= BIT_CAMERA
-    if (lensSet && (!lensModel || !lensSet.has(lensModel))) fail |= BIT_LENS
+    const brand = model ? normalizeCameraBrand(r.make) : null
+    if (hasGearFilter) {
+      let ok = true
+      if (brandSet || cameraSet || comboMap) {
+        const combo = model && comboMap ? comboMap.get(model) : undefined
+        ok =
+          (brandSet != null && brand != null && brandSet.has(brand)) ||
+          (cameraSet != null && model != null && cameraSet.has(model)) ||
+          (combo != null && (lensModel != null ? combo.lenses.has(lensModel) : combo.noLens))
+      }
+      if (ok && lensSet && (!lensModel || !lensSet.has(lensModel))) ok = false
+      if (!ok) fail |= BIT_GEAR
+    }
     if (hasFocalFilter) {
       if (focalRounded == null) {
         fail |= BIT_FOCAL
@@ -374,11 +401,22 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       groupSeen.add(gid)
       if (offset && !groupOffset.has(gid)) groupOffset.set(gid, parseOffsetMinutes(offset))
     }
-    if (model && !cameraMap.has(model)) {
-      cameraMap.set(model, { label: cameraDisplayName(r.make, model) ?? model, count: 0 })
-    }
-    if (lensModel && !lensMap.has(lensModel)) {
-      lensMap.set(lensModel, { label: lensDisplayName(r.lensMake, lensModel) ?? lensModel, count: 0 })
+    let camAcc: CameraAcc | null = null
+    let brandAcc: BrandAcc | null = null
+    if (model && brand) {
+      brandAcc = brandMap.get(brand) ?? null
+      if (!brandAcc) {
+        brandAcc = { count: 0, cameras: new Map() }
+        brandMap.set(brand, brandAcc)
+      }
+      camAcc = brandAcc.cameras.get(model) ?? null
+      if (!camAcc) {
+        camAcc = { label: cameraModelLabel(r.make, brand, model), count: 0, lenses: new Map(), hasNoLens: false, noLensCount: 0 }
+        brandAcc.cameras.set(model, camAcc)
+      }
+      if (lensModel) {
+        if (!camAcc.lenses.has(lensModel)) camAcc.lenses.set(lensModel, { label: lensDisplayName(r.lensMake, lensModel) ?? lensModel, count: 0 })
+      } else camAcc.hasNoLens = true
     }
 
     // 全部通过
@@ -415,11 +453,11 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       }
       if (gid != null) groupCount.set(gid, (groupCount.get(gid) ?? 0) + 1)
     }
-    if (model && (fail === 0 || fail === BIT_CAMERA)) {
-      cameraMap.get(model)!.count++
-    }
-    if (lensModel && (fail === 0 || fail === BIT_LENS)) {
-      lensMap.get(lensModel)!.count++
+    if (camAcc && brandAcc && (fail === 0 || fail === BIT_GEAR)) {
+      brandAcc.count++
+      camAcc.count++
+      if (lensModel) camAcc.lenses.get(lensModel)!.count++
+      else camAcc.noLensCount++
     }
     if (focalMm != null && (fail === 0 || fail === BIT_FOCAL)) {
       if (focalBand) focalBandCount.set(focalBand, (focalBandCount.get(focalBand) ?? 0) + 1)
@@ -493,13 +531,24 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     })
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'))
 
-  const cameras: ValueLabelFacet[] = [...cameraMap.entries()]
-    .map(([value, v]) => ({ value, label: v.label, count: v.count }))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'))
-
-  const lenses: ValueLabelFacet[] = [...lensMap.entries()]
-    .map(([value, v]) => ({ value, label: v.label, count: v.count }))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'))
+  const byCountThenName = <T extends { count: number }>(name: (x: T) => string) => (a: T, b: T) =>
+    b.count - a.count || name(a).localeCompare(name(b), 'zh-CN')
+  const gear: GearBrandFacet[] = [...brandMap.entries()]
+    .map(([brand, bAcc]) => ({
+      brand,
+      count: bAcc.count,
+      cameras: [...bAcc.cameras.entries()]
+        .map(([value, c]) => {
+          const lenses: GearLensFacet[] = [...c.lenses.entries()]
+            .map(([lv, l]) => ({ value: lv, label: l.label, count: l.count }))
+            .sort(byCountThenName((x) => x.label))
+          if (c.hasNoLens) lenses.push({ value: '', label: '未记录镜头', count: c.noLensCount, none: true })
+          return { value, label: c.label, name: `${brand} ${c.label}`, count: c.count, lenses }
+        })
+        .sort(byCountThenName((x) => x.label)),
+    }))
+    // 「其他品牌」永远排最后
+    .sort((a, b) => Number(a.brand === OTHER_BRAND) - Number(b.brand === OTHER_BRAND) || byCountThenName<GearBrandFacet>((x) => x.brand)(a, b))
 
   // 零匹配诊断：找出去掉哪一个维度能恢复最多照片
   let zeroHint: ZeroHint | null = null
@@ -520,8 +569,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     dates,
     countries,
     placeGroups,
-    cameras,
-    lenses,
+    gear,
     focalBands: FOCAL_BANDS.map((b) => ({
       key: b.key,
       label: b.label,

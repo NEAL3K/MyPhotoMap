@@ -9,8 +9,10 @@ export const FILTER_OPTIONS = {
   city: { type: 'string', valueName: '城市', multiple: true, description: '城市，完全匹配；可重复（地点层级之间是“或者”）' },
   'place-name': { type: 'string', valueName: '地名', multiple: true, description: '最终地名，完全匹配；可重复（地点层级之间是“或者”）' },
   'place-group': { type: 'string', valueName: '地点组id', multiple: true, description: '地点组 id（正整数）；可重复，也可用逗号分隔（地点层级之间是“或者”）' },
-  camera: { type: 'string', valueName: '型号', multiple: true, description: 'EXIF 相机型号（Model），完全匹配；可重复' },
-  lens: { type: 'string', valueName: '型号', multiple: true, description: 'EXIF 镜头型号（LensModel），完全匹配；可重复' },
+  'camera-brand': { type: 'string', valueName: '品牌', multiple: true, description: '相机品牌（EXIF Make 归一化后的名称，如 Sony、Apple、Nikon），该品牌的所有相机；可重复（器材各项之间是“或者”）' },
+  camera: { type: 'string', valueName: '型号', multiple: true, description: 'EXIF 相机型号（Model），完全匹配，这台相机的所有照片；可重复（器材各项之间是“或者”）' },
+  'camera-lens': { type: 'string', valueName: '型号::镜头', multiple: true, description: '相机配镜头的组合：“相机型号::镜头型号”（EXIF Model 与 LensModel）；镜头部分留空表示这台相机没有镜头信息的照片；同一台相机可重复多次；可重复' },
+  lens: { type: 'string', valueName: '型号', multiple: true, description: 'EXIF 镜头型号（LensModel），完全匹配，不限相机；与上面的器材条件是“并且”' },
   'focal-band': { type: 'string', valueName: '区间', multiple: true, description: '焦段区间（ultra/wide/standard/mid-tele/tele）；可重复，与 --focal-min/max 二选一' },
   'focal-min': { type: 'string', valueName: 'mm', description: '最小焦距（mm，四舍五入整数比较，含）' },
   'focal-max': { type: 'string', valueName: 'mm', description: '最大焦距（mm，四舍五入整数比较，含）' },
@@ -18,7 +20,7 @@ export const FILTER_OPTIONS = {
   orientation: { type: 'string', valueName: '构图', multiple: true, description: '构图（landscape/portrait/square，按转正后宽高比）；可重复' },
   edited: { type: 'boolean', description: '只要成片' },
   'not-edited': { type: 'boolean', description: '只要非成片' },
-  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeNames cities edited cameras lenses focalBands focalMin focalMax timeSlots orientations）；不能与上面的单项参数混用' },
+  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeNames cities edited cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax timeSlots orientations）；不能与上面的单项参数混用' },
 }
 
 const FLAG_KEYS = Object.keys(FILTER_OPTIONS)
@@ -69,7 +71,18 @@ export function buildFilter(values) {
         return Number(s)
       })
   }
+  if (values['camera-brand']) f.cameraBrands = values['camera-brand']
   if (values.camera) f.cameras = values.camera
+  if (values['camera-lens']) {
+    f.cameraLenses = values['camera-lens'].map((raw) => {
+      const i = raw.indexOf('::')
+      if (i < 0) throw usageError(`--camera-lens 格式应为 相机型号::镜头型号（镜头留空表示没有镜头信息）：${raw}`)
+      const camera = raw.slice(0, i).trim()
+      const lens = raw.slice(i + 2).trim()
+      if (!camera) throw usageError(`--camera-lens 缺少相机型号：${raw}`)
+      return lens ? { camera, lenses: [lens] } : { camera, noLens: true }
+    })
+  }
   if (values.lens) f.lenses = values.lens
   if (values['focal-band']) f.focalBands = values['focal-band']
   if (values['focal-min'] !== undefined) {

@@ -107,11 +107,15 @@ describe('PhotoFilter 扩展校验与 SQL 语义', () => {
     assert.equal(r.editedCount, 1)
     // 构图自身被排除，所以横/竖/方计数分别为 1/1/2
     assert.deepEqual(r.orientations.map((o) => o.count), [1, 1, 2])
-    // 相机在构图生效（仅 p1）下只剩 ILCE-7CM2 为 1，且 label 与画廊一致
-    const a7c2 = r.cameras.find((c) => c.value === 'ILCE-7CM2')!
-    assert.equal(a7c2.label, 'SONY ILCE-7CM2')
+    // 器材在构图生效（仅 p1）下只剩 ILCE-7CM2 为 1，品牌按归一化名称分组
+    const sony = r.gear.find((b) => b.brand === 'Sony')!
+    const a7c2 = sony.cameras.find((c) => c.value === 'ILCE-7CM2')!
+    assert.equal(a7c2.name, 'Sony ILCE-7CM2')
     assert.equal(a7c2.count, 1)
-    assert.equal(r.cameras.find((c) => c.value === 'NIKON Z f')!.count, 0)
+    assert.equal(sony.count, 1)
+    const nikon = r.gear.find((b) => b.brand === 'Nikon')!
+    assert.equal(nikon.cameras.find((c) => c.value === 'NIKON Z f')!.count, 0)
+    assert.equal(nikon.cameras[0].label, 'Z f')
 
     // 零匹配诊断：横构图 + 竖构图（只有 p1 是横，加上镜头 FE 85mm F1.8 后为 0）
     const z = computeAlbumFacets({ orientations: ['landscape'], lenses: ['FE 85mm F1.8'] })
@@ -201,8 +205,11 @@ describe('PhotoFilter 扩展校验与 SQL 语义', () => {
     for (const o of facets.orientations) {
       assert.equal(o.count, queryPhotos(validateFilter({ orientations: [o.key] })).photos.length, `构图 ${o.key} 计数与筛选结果不一致`)
     }
-    for (const c of facets.cameras) {
-      assert.equal(c.count, queryPhotos(validateFilter({ cameras: [c.value] })).photos.length, `相机 ${c.value} 计数与筛选结果不一致`)
+    for (const b of facets.gear) {
+      assert.equal(b.count, queryPhotos(validateFilter({ cameraBrands: [b.brand] })).photos.length, `品牌 ${b.brand} 计数与筛选结果不一致`)
+      for (const c of b.cameras) {
+        assert.equal(c.count, queryPhotos(validateFilter({ cameras: [c.value] })).photos.length, `相机 ${c.value} 计数与筛选结果不一致`)
+      }
     }
   })
 })

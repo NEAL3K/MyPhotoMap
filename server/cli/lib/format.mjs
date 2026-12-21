@@ -62,7 +62,11 @@ export function describeFilter(f) {
   if (placeParts.length) parts.push(`地点 ${placeParts.join('/')}`)
   if (f.edited === true) parts.push('只要成片')
   if (f.edited === false) parts.push('只要非成片')
+  if (f.cameraBrands?.length) parts.push(`品牌 ${f.cameraBrands.join('/')}`)
   if (f.cameras?.length) parts.push(`相机 ${f.cameras.join('/')}`)
+  if (f.cameraLenses?.length) {
+    parts.push(`相机配镜头 ${f.cameraLenses.map((c) => `${c.camera}（${[...(c.lenses ?? []), ...(c.noLens ? ['未记录镜头'] : [])].join('/')}）`).join('、')}`)
+  }
   if (f.lenses?.length) parts.push(`镜头 ${f.lenses.join('/')}`)
   if (f.focalBands?.length) parts.push(`焦段 ${f.focalBands.map((k) => FOCAL_LABEL[k] ?? k).join('/')}`)
   else if (f.focalMin != null || f.focalMax != null) parts.push(`焦段 ${f.focalMin ?? 0}–${f.focalMax ?? '∞'}mm`)
