@@ -61,7 +61,7 @@
                   @click="row.primary.action()">{{ row.primary.label }}</button>
               </span>
             </div>
-            <RowMenu v-if="row.menu && row.menu.length" :items="row.menu" :disabled="selecting" />
+            <RowMenu v-if="row.menu && row.menu.length" :items="row.menu" />
             <span v-else class="lmp-menu-ph" aria-hidden="true"></span>
           </div>
 
@@ -119,7 +119,6 @@ const props = defineProps<{
   waitText: string
   groups: MaintGroupSpec[]
   resetKey?: string | null
-  selecting?: boolean
 }>()
 
 const BAR_KEYS: SpaceKey[] = ['thumb', 'mini-thumb', 'thumbhash', 'heic', 'preview']

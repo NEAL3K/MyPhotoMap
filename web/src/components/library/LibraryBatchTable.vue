@@ -1,5 +1,5 @@
 <template>
-  <!-- 全部图库的批量管理表：点击左下角汇总进入。不含移除图库。 -->
+  <!-- 全部图库的批量管理表：点击左下角汇总进入。默认全选，底部集中放全部批量操作。 -->
   <div class="lbt">
     <div class="lbt-head">
       <div class="lbt-title-wrap">
@@ -85,24 +85,31 @@
         :has-active-task="hasActiveTask" :busy="busy" @clean="emit('clean-other-cache')" />
     </div>
 
-    <!-- 底部批量操作栏：仅勾选后出现，绝不放移除图库 -->
-    <Transition name="lbt-bar-fade">
-      <div v-if="pickedLibs.length" class="lbt-bar" role="region" aria-label="批量操作">
-        <span class="lbt-bar-count">已选 {{ pickedLibs.length }} 个图库</span>
-        <LibraryActionMenu label="补齐" primary aria-label="补齐缺失的缓存" empty-label="已全部齐全"
-          :items="fillItems" :all-label="`全部补齐（${plan.fillTotal.toLocaleString()} 张）`" :notes="notes"
-          :disabled="busy" @pick="onFillPick" />
-        <LibraryActionMenu label="重新生成" aria-label="重新生成已有缓存" empty-label="无可重新生成"
-          :items="rebuildItems" :all-label="`全部重新生成（${plan.rebuildTotal.toLocaleString()} 张）`" :notes="notes"
-          :disabled="busy" @pick="onRebuildPick" />
-        <div v-if="delStats.pvDone > 0" class="lbt-bar-right">
-          <span class="tip-host" v-tooltip="'清理所选图库已存的高像素预览，不动原图'">
-            <button type="button" class="lib-danger-link" :disabled="busy"
-              @click="emit('batch-delete-previews', pickedLibs)">清理缓存</button>
-          </span>
-        </div>
+    <!-- 底部批量操作栏：常驻显示；左边重新扫描 / 补齐 / 重新生成 / 清理缓存，最右边放移除图库 -->
+    <div class="lbt-bar" role="region" aria-label="批量操作">
+      <span class="lbt-bar-count">已选 {{ pickedLibs.length }} 个图库</span>
+      <span class="tip-host" v-tooltip="scanPlan.disabledTip">
+        <button type="button" class="act-btn" aria-label="重新扫描所选图库"
+          :disabled="busy || scanPlan.disabled" @click="emit('batch-scan', scanPlan.scannable)">重新扫描</button>
+      </span>
+      <LibraryActionMenu label="补齐" primary aria-label="补齐缺失的缓存" empty-label="已全部齐全"
+        :items="fillItems" :all-label="`全部补齐（${plan.fillTotal.toLocaleString()} 张）`" :notes="notes"
+        :disabled="busy" @pick="onFillPick" />
+      <LibraryActionMenu label="重新生成" aria-label="重新生成已有缓存" empty-label="无可重新生成"
+        :items="rebuildItems" :all-label="`全部重新生成（${plan.rebuildTotal.toLocaleString()} 张）`" :notes="notes"
+        :disabled="busy" @pick="onRebuildPick" />
+      <span v-if="delStats.pvDone > 0" class="tip-host" v-tooltip="'清理所选图库已存的高像素预览，不动原图'">
+        <button type="button" class="lib-danger-link" aria-label="清理所选图库的高像素预览缓存"
+          :disabled="busy" @click="emit('batch-delete-previews', pickedLibs)">清理缓存</button>
+      </span>
+      <span v-if="scanPlan.skipText" class="lbt-bar-skip">{{ scanPlan.skipText }}</span>
+      <div class="lbt-bar-right">
+        <span class="tip-host" v-tooltip="removeTip">
+          <button type="button" class="act-btn danger" aria-label="移除所选图库"
+            :disabled="removeDisabled" @click="emit('batch-remove', pickedLibs)">移除图库</button>
+        </span>
       </div>
-    </Transition>
+    </div>
   </div>
 </template>
 
@@ -110,7 +117,7 @@
 import { computed, ref, watch } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
 import OrphanCacheRow from './OrphanCacheRow.vue'
-import { batchPlan, generatedCount, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
+import { batchPlan, batchScanPlan, generatedCount, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
@@ -123,26 +130,43 @@ const props = defineProps<{
   otherCacheFiles: number
   hasActiveTask?: boolean
   busy?: boolean
+  /** 正在扫描或排队中的图库 key（与上层 sameRoot 口径一致） */
+  scanningKeys?: string[]
+  /** 有扫描或地名任务在进行（移除图库互斥规则照旧） */
+  blockingTask?: boolean
+  /** 正在执行移除 */
+  removing?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'select', lib: LibraryInfo): void
   (e: 'set-mode', roots: (string | null)[], mode: PreviewMode): void
+  /** 重新扫描：直接登记后台扫描队列，已跳过不可扫的图库 */
+  (e: 'batch-scan', libs: LibraryInfo[]): void
   /** 补齐：直接执行，kinds 是要补的类别 */
   (e: 'batch-fill', payload: { libs: LibraryInfo[]; kinds: CacheKind[] }): void
   /** 重新生成：会覆盖已有文件，由上层弹出确认 */
   (e: 'batch-rebuild', payload: { libs: LibraryInfo[]; kinds: CacheKind[] }): void
   (e: 'batch-delete-previews', libs: LibraryInfo[]): void
+  /** 移除图库：由上层弹出批量移除确认框 */
+  (e: 'batch-remove', libs: LibraryInfo[]): void
   (e: 'clean-other-cache'): void
 }>()
 
-const picked = ref<Set<string>>(new Set())
+// 默认全选；只初始化一次，避免覆盖用户手动清空的选择
+let initialized = props.libs.length > 0
+const picked = ref<Set<string>>(new Set(props.libs.map(keyOf)))
 
-// 图库列表变化时清理已不存在的 key
+// 图库列表变化时清理已不存在的 key；首次从空变成非空时默认全选
 watch(
   () => props.libs.map(keyOf),
   (keys) => {
+    if (!initialized && keys.length > 0) {
+      initialized = true
+      picked.value = new Set(keys)
+      return
+    }
     const valid = new Set(keys)
     const next = new Set([...picked.value].filter((k) => valid.has(k)))
     if (next.size !== picked.value.size) picked.value = next
@@ -220,6 +244,11 @@ const delStats = computed(() => ({
   // 已存多少张与关系图卡片的「清理缓存」同一个函数
   pvDone: generatedCount('preview', pickedLibs.value, props.summaries),
 }))
+
+const scanningKeySet = computed(() => new Set(props.scanningKeys ?? []))
+const scanPlan = computed(() => batchScanPlan(pickedLibs.value, scanningKeySet.value))
+const removeDisabled = computed(() => pickedLibs.value.length === 0 || !!props.blockingTask || !!props.removing)
+const removeTip = computed(() => (props.blockingTask ? '有扫描或地名任务在进行，结束后才能移除' : ''))
 </script>
 
 <style scoped>
@@ -489,9 +518,17 @@ html.dark .lbt-bar {
 .lbt-bar-count {
   margin-right: 2px;
   font-size: var(--sd-fs-cap);
+  font-variant-numeric: tabular-nums;
   color: var(--ui-text-muted);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.lbt-bar-skip {
+  font-size: var(--sd-fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
+  white-space: nowrap;
 }
 
 @media (max-width: 900px) {
@@ -502,21 +539,9 @@ html.dark .lbt-bar {
 
 .lbt-bar-right {
   margin-left: auto;
+  flex-shrink: 0;
 }
 
-.lbt-bar-fade-enter-active,
-.lbt-bar-fade-leave-active {
-  transition: opacity 0.16s ease, transform 0.16s ease;
-}
-
-.lbt-bar-fade-enter-from,
-.lbt-bar-fade-leave-to {
-  opacity: 0;
-  transform: translateY(6px);
-}
-
-html[data-motion='low'] .lbt-bar-fade-enter-active,
-html[data-motion='low'] .lbt-bar-fade-leave-active,
 html[data-motion='low'] .lib-box,
 html[data-motion='low'] .lbt-pill button {
   transition: none;

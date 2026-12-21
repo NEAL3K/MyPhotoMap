@@ -41,71 +41,13 @@
 
           <div class="lib-layout">
             <aside class="lib-side">
-              <div class="lib-side-head" :class="{ selecting: selecting || editingLibs }">
-                <template v-if="editingLibs">
-                  <button type="button" class="lib-check-all" role="checkbox"
-                    :aria-checked="allRemovePicked ? 'true' : someRemovePicked ? 'mixed' : 'false'" @click="toggleAllRemove">
-                    <span class="lib-box" :class="{ on: allRemovePicked || someRemovePicked }" aria-hidden="true">
-                      <svg v-if="allRemovePicked" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
-                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
-                      <svg v-else-if="someRemovePicked" viewBox="0 0 16 16" width="12" height="12" fill="none"
-                        stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h8" /></svg>
-                    </span>
-                    全选
-                  </button>
-                  <div class="lib-batch-btns">
-                    <button type="button" class="act-btn quiet" @click="exitEditLibs">取消</button>
-                  </div>
-                </template>
-                <template v-else-if="selecting">
-                  <button type="button" class="lib-check-all" role="checkbox"
-                    :aria-checked="allPicked ? 'true' : somePicked ? 'mixed' : 'false'" @click="toggleAll">
-                    <span class="lib-box" :class="{ on: allPicked || somePicked }" aria-hidden="true">
-                      <svg v-if="allPicked" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
-                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
-                      <svg v-else-if="somePicked" viewBox="0 0 16 16" width="12" height="12" fill="none"
-                        stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h8" /></svg>
-                    </span>
-                    全选
-                  </button>
-                  <div class="lib-batch-btns">
-                    <button type="button" class="act-btn quiet" @click="exitSelect">取消</button>
-                    <button type="button" class="act-btn primary" :disabled="!picked.size"
-                      @click="startBatchScan">扫描 {{ picked.size }} 个</button>
-                  </div>
-                </template>
-                <template v-else>
-                  <span class="tip-host" v-tooltip="removeTitle">
-                    <button type="button" class="act-btn quiet" :disabled="!libs.length || blockingTask"
-                      @click="enterEditLibs">编辑</button>
-                  </span>
-                  <button type="button" class="act-btn quiet" :disabled="!canUpdateAll"
-                    @click="enterSelect">批量重新扫描</button>
-                </template>
-              </div>
-
               <nav class="lib-list" aria-label="图库列表">
                 <button v-for="l in displayLibs" :key="keyOf(l)" type="button" class="lib-item"
                   :class="{
-                    active: !adding && !batchOpen && !editingLibs && sameRoot(l.root, selKey),
-                    'is-off': selecting && !updatable(l),
-                    'is-picked': editingLibs && removePicked.has(keyOf(l)),
+                    active: !adding && !batchOpen && sameRoot(l.root, selKey),
                   }"
-                  :aria-current="!adding && !selecting && !editingLibs && !batchOpen && sameRoot(l.root, selKey) ? 'true' : undefined"
-                  :role="selecting || editingLibs ? 'checkbox' : undefined"
-                  :aria-checked="editingLibs ? (removePicked.has(keyOf(l)) ? 'true' : 'false') : selecting ? (picked.has(keyOf(l)) ? 'true' : 'false') : undefined"
-                  :aria-disabled="selecting && !updatable(l) ? 'true' : undefined"
-                  v-tooltip="selecting ? updateTitle(l) : ''" @click="onItemClick(l)">
-                  <span v-if="editingLibs" class="lib-box" :class="{ on: removePicked.has(keyOf(l)) }" aria-hidden="true">
-                    <svg v-if="removePicked.has(keyOf(l))" viewBox="0 0 16 16" width="12" height="12" fill="none"
-                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path
-                        d="M3.5 8.5l3 3 6-6.5" /></svg>
-                  </span>
-                  <span v-else-if="selecting" class="lib-box" :class="{ on: picked.has(keyOf(l)) }" aria-hidden="true">
-                    <svg v-if="picked.has(keyOf(l))" viewBox="0 0 16 16" width="12" height="12" fill="none"
-                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path
-                        d="M3.5 8.5l3 3 6-6.5" /></svg>
-                  </span>
+                  :aria-current="!adding && !batchOpen && sameRoot(l.root, selKey) ? 'true' : undefined"
+                  @click="onItemClick(l)">
                   <span class="lib-thumb">
                     <img v-if="l.covers[0]" :src="l.covers[0].thumbnailUrl" alt="" loading="lazy" />
                   </span>
@@ -135,7 +77,7 @@
                     <span class="lib-item-sub">{{ addSubText }}</span>
                   </span>
                 </button>
-                <button v-else-if="displayLibs.length && !selecting && !editingLibs" type="button" class="lib-add"
+                <button v-else-if="displayLibs.length" type="button" class="lib-add"
                   aria-label="添加图库" @click="openAdd">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                     stroke-linecap="round" aria-hidden="true">
@@ -144,16 +86,10 @@
                 </button>
               </nav>
 
-              <!-- 底部：编辑态显示「移除所选」，正常态显示「全部图库」汇总入口 -->
-              <div v-if="libs.length && editingLibs" class="lib-side-foot">
-                <button type="button" class="act-btn danger lib-side-remove-btn"
-                  :disabled="removePicked.size === 0 || blockingTask" @click="askBatchRemove">
-                  移除所选（{{ removePicked.size }} 个）
-                </button>
-              </div>
-              <div v-else-if="libs.length" class="lib-side-foot">
+              <!-- 底部：「全部图库」汇总入口 -->
+              <div v-if="libs.length" class="lib-side-foot">
                 <button type="button" class="lib-side-sum" :class="{ active: batchOpen }"
-                  :disabled="selecting" :aria-pressed="batchOpen" :aria-label="sideLabel"
+                  :aria-pressed="batchOpen" :aria-label="sideLabel"
                   @click="toggleBatchView">
                   <span class="lib-side-line">{{ libs.length }} 个图库 · {{ allPhotos }} 张</span>
                   <span class="lib-side-line lib-side-line2">
@@ -191,7 +127,14 @@
 
               <!-- 全部图库视图：按视图切换 批量表 / 全局派生关系图 -->
               <div v-else-if="batchOpen && libs.length" class="lib-batch-wrap">
-                <div v-if="batchBanners.length" class="lib-batch-banners" :class="{ 'is-graph': maintView === 'graph' }">
+                <div v-if="removedMsg || batchBanners.length" class="lib-batch-banners" :class="{ 'is-graph': maintView === 'graph' }">
+                  <p v-if="removedMsg" class="lib-banner" role="status">
+                    <span>{{ removedMsg }}</span>
+                    <button type="button" class="lib-banner-x" aria-label="关闭提示" @click="dismissRemoved">
+                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button>
+                  </p>
                   <TransitionGroup name="lib-banner-fade">
                     <p v-for="b in batchBanners" :key="b.id" class="lib-banner" :class="{ warn: b.warn }" role="status">
                       <span>{{ b.displayText }}</span>
@@ -238,12 +181,17 @@
                   :other-cache-files="otherCacheFiles"
                   :has-active-task="hasAnyActiveTask"
                   :busy="batchBusy"
+                  :scanning-keys="scanningKeys"
+                  :blocking-task="blockingTask"
+                  :removing="removing"
                   @close="batchOpen = false"
                   @select="onBatchSelect"
                   @set-mode="setPreviewModes"
+                  @batch-scan="startBatchScan"
                   @batch-fill="onBatchFill"
                   @batch-rebuild="askBatchRebuild"
                   @batch-delete-previews="askBatchDeletePreviews"
+                  @batch-remove="askBatchRemove"
                   @clean-other-cache="askCleanOtherCache" />
               </div>
 
@@ -364,8 +312,7 @@
                     :total-cache-bytes="curCacheTotalBytes"
                     :wait-text="waitText"
                     :groups="maintGroups"
-                    :reset-key="selKey"
-                    :selecting="selecting">
+                    :reset-key="selKey">
                     <template #scan-extra="{ row }">
                       <div v-if="!row.task" ref="rescanWrapRef" class="lib-rescan" :class="{ open: rescanOpen }" :inert="!rescanOpen">
                         <div class="lib-rescan-clip">
@@ -612,7 +559,7 @@ import {
 } from './types'
 import '../settings/settings.css'
 import './library-buttons.css'
-import { batchPlan, generatedCount, kindPlanOf, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
+import { batchPlan, generatedCount, isScannable, kindPlanOf, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
 
 type ThumbStatus = { total: number; done: number; pending: number; missingSource: number; bytes: number }
 type MiniThumbStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
@@ -744,16 +691,8 @@ function onSegKey(e: KeyboardEvent) {
   void nextTick(() => seg?.querySelector<HTMLElement>('.lib-seg-btn.on')?.focus())
 }
 
-// 批量扫描的勾选模式（侧栏）
-const selecting = ref(false)
-const picked = ref<Set<string>>(new Set())
-
-// 批量移除的编辑模式（侧栏）
-const editingLibs = ref(false)
-const removePicked = ref<Set<string>>(new Set())
-const batchRemoveLibs = computed(() => libs.value.filter((l) => removePicked.value.has(keyOf(l))))
-const allRemovePicked = computed(() => libs.value.length > 0 && removePicked.value.size === libs.value.length)
-const someRemovePicked = computed(() => removePicked.value.size > 0 && !allRemovePicked.value)
+// 批量移除确认框当前要移除的图库
+const batchRemoveLibs = ref<LibraryInfo[]>([])
 
 // 打开文件夹
 const openError = ref('')
@@ -1049,7 +988,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     primary: !tTask && ts && ts.pending > 0
       ? {
           label: '补齐',
-          disabled: offline || thumbMaint.busy.value || selecting.value,
+          disabled: offline || thumbMaint.busy.value,
           tip: offline ? '文件夹当前无法访问' : '',
           action: () => void thumbMaint.start(l.root, 'fill'),
         }
@@ -1108,7 +1047,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     primary: !mTask && !miniOff && ms && ms.pending > 0
       ? {
           label: '补齐',
-          disabled: miniMaint.busy.value || selecting.value,
+          disabled: miniMaint.busy.value,
           action: () => void miniMaint.start(l.root, 'fill'),
         }
       : null,
@@ -1167,7 +1106,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     primary: !hTask && !hashOff && hs && hs.pending > 0
       ? {
           label: '补齐',
-          disabled: hashMaint.busy.value || selecting.value,
+          disabled: hashMaint.busy.value,
           action: () => void hashMaint.start(l.root, 'fill'),
         }
       : null,
@@ -1226,7 +1165,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     primary: !eTask && !heicOff && es && es.pending > 0
       ? {
           label: '补齐',
-          disabled: offline || heicMaint.busy.value || selecting.value,
+          disabled: offline || heicMaint.busy.value,
           tip: offline ? '文件夹当前无法访问' : '',
           action: () => void heicMaint.start(l.root, 'fill'),
         }
@@ -1319,7 +1258,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     primary: !pTask && !onDemand && ps && ps.pending > 0
       ? {
           label: '补齐',
-          disabled: offline || pvMaint.busy.value || selecting.value,
+          disabled: offline || pvMaint.busy.value,
           tip: offline ? '文件夹当前无法访问' : '',
           action: () => void pvMaint.start(l.root, 'fill'),
         }
@@ -1410,9 +1349,9 @@ const maintRowsByKey = computed<Partial<Record<string, MaintRowSpec>>>(() => {
 })
 
 // 工具函数
-const removeDisabled = computed(() => blockingTask.value || removing.value || selecting.value || editingLibs.value)
+const removeDisabled = computed(() => blockingTask.value || removing.value)
 // 有任何后台任务（扫描、地名、缩略图、预览等）排队或运行时不能重新指定位置：任务正在按旧路径读写
-const relocateDisabled = computed(() => activeTasks.value.length > 0 || selecting.value || editingLibs.value)
+const relocateDisabled = computed(() => activeTasks.value.length > 0)
 const relocateTitle = computed(() => (activeTasks.value.length > 0 ? '有扫描等任务在进行，结束后才能重新指定位置' : ''))
 const removeTitle = computed(() => (blockingTask.value ? '有扫描或地名任务在进行，结束后才能移除' : ''))
 const geoTitle = computed(() => (geoMode.value === 'fill' ? '补全缺失的地名' : '全部重新查询地名'))
@@ -1440,67 +1379,15 @@ async function postJson(url: string, body: unknown, method = 'POST') {
   return res.json()
 }
 
-const updatable = (l: LibraryInfo) => l.root !== null && l.online && !scanTaskOf(l)
-const canUpdateAll = computed(() => libs.value.some(updatable))
-const updatableKeys = computed(() => libs.value.filter(updatable).map(keyOf))
-const allPicked = computed(() => updatableKeys.value.length > 0 && picked.value.size === updatableKeys.value.length)
-const somePicked = computed(() => picked.value.size > 0 && !allPicked.value)
-
-function enterSelect() {
-  cancelRelocate()
-  exitEditLibs()
-  picked.value = new Set(updatableKeys.value)
-  selecting.value = true
-}
-
-function exitSelect() {
-  selecting.value = false
-  picked.value = new Set()
-}
-
-function toggleAll() {
-  picked.value = allPicked.value ? new Set() : new Set(updatableKeys.value)
-}
-
-function enterEditLibs() {
-  cancelRelocate()
-  exitSelect()
-  removePicked.value = new Set()
-  editingLibs.value = true
-}
-
-function exitEditLibs() {
-  editingLibs.value = false
-  removePicked.value = new Set()
-}
-
-function toggleAllRemove() {
-  removePicked.value = allRemovePicked.value ? new Set() : new Set(libs.value.map(keyOf))
-}
+const updatable = (l: LibraryInfo) => isScannable(l, !!scanTaskOf(l))
+const scanningKeys = computed(() => libs.value.filter((l) => !!scanTaskOf(l)).map(keyOf))
 
 function onItemClick(l: LibraryInfo) {
-  if (editingLibs.value) {
-    const next = new Set(removePicked.value)
-    const k = keyOf(l)
-    if (next.has(k)) next.delete(k)
-    else next.add(k)
-    removePicked.value = next
-    return
-  }
-  if (!selecting.value) {
-    adding.value = false
-    cancelRelocate()
-    batchOpen.value = false
-    rescanOpen.value = false
-    selKey.value = keyOf(l)
-    return
-  }
-  if (!updatable(l)) return
-  const next = new Set(picked.value)
-  const k = keyOf(l)
-  if (next.has(k)) next.delete(k)
-  else next.add(k)
-  picked.value = next
+  adding.value = false
+  cancelRelocate()
+  batchOpen.value = false
+  rescanOpen.value = false
+  selKey.value = keyOf(l)
 }
 
 function toggleBatchView() {
@@ -1575,7 +1462,7 @@ function gpsPercent(l: LibraryInfo) {
 }
 
 function updateDisabled(l: LibraryInfo) {
-  return selecting.value || !updatable(l)
+  return !updatable(l)
 }
 function updateTitle(l: LibraryInfo) {
   if (l.root === null) return '未归属的照片没有可扫描的文件夹'
@@ -1925,8 +1812,9 @@ function askRemove() {
   confirmKind.value = 'remove'
 }
 
-function askBatchRemove() {
-  if (!batchRemoveLibs.value.length) return
+function askBatchRemove(targets: LibraryInfo[]) {
+  if (!targets.length || blockingTask.value || removing.value) return
+  batchRemoveLibs.value = targets
   removeError.value = ''
   confirmKind.value = 'batch-remove'
 }
@@ -2373,7 +2261,7 @@ async function doBatchRemove() {
       selKey.value = null
     }
     confirmKind.value = null
-    exitEditLibs()
+    batchRemoveLibs.value = []
     await load()
     void storage.load()
     if (failed.length) {
@@ -2417,8 +2305,6 @@ function itemStatus(l: LibraryInfo) {
 
 function openAdd() {
   cancelRelocate()
-  exitSelect()
-  exitEditLibs()
   rescanOpen.value = false
   batchOpen.value = false
   if (!adding.value) prevSelKey.value = selKey.value
@@ -2439,8 +2325,6 @@ function cancelAdd() {
 
 function openRelocate(l: LibraryInfo) {
   if (l.root === null || relocateDisabled.value) return
-  exitSelect()
-  exitEditLibs()
   rescanOpen.value = false
   batchOpen.value = false
   adding.value = false
@@ -2537,20 +2421,23 @@ async function startInlineRescan(l: LibraryInfo) {
   }
 }
 
-async function startBatchScan() {
-  const chosen = picked.value
-  const targets = libs.value.filter((l) => updatable(l) && chosen.has(keyOf(l)))
+async function startBatchScan(selected: LibraryInfo[]) {
+  const targets = selected.filter((l) => updatable(l))
   if (!targets.length) return
-  exitSelect()
 
-  await loadScanThreads()
-  const threads = threadCount.value
+  batchBusy.value = true
+  try {
+    await loadScanThreads()
+    const threads = threadCount.value
 
-  for (const l of targets) {
-    try {
-      const d = (await postJson('/api/scan', { folderPath: l.root, threadCount: threads })) as { task?: TaskInfo }
-      if (d.task) adoptTask(d.task)
-    } catch { /* 单个失败不影响其余 */ }
+    for (const l of targets) {
+      try {
+        const d = (await postJson('/api/scan', { folderPath: l.root, threadCount: threads })) as { task?: TaskInfo }
+        if (d.task) adoptTask(d.task)
+      } catch { /* 单个失败不影响其余 */ }
+    }
+  } finally {
+    batchBusy.value = false
   }
 }
 
@@ -2558,8 +2445,6 @@ function close() {
   adding.value = false
   cancelRelocate()
   rescanOpen.value = false
-  exitSelect()
-  exitEditLibs()
   if (dirty.value) {
     window.location.reload()
     return
@@ -2576,8 +2461,6 @@ function onKeydown(e: KeyboardEvent) {
     if (relocateViewRef.value?.handleEscape()) return
     cancelRelocate()
   } else if (rescanOpen.value) closeRescan()
-  else if (editingLibs.value) exitEditLibs()
-  else if (selecting.value) exitSelect()
   else if (batchOpen.value) batchOpen.value = false
   else close()
 }
@@ -2688,8 +2571,6 @@ watch(
     cancelRelocate()
     rescanOpen.value = false
     batchOpen.value = false
-    exitSelect()
-    exitEditLibs()
     selKey.value = null
     dirty.value = false
     confirmKind.value = null
@@ -2928,79 +2809,6 @@ html[data-motion='low'] .lib-seg-btn {
   box-sizing: border-box;
 }
 
-.lib-side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.lib-side-head.selecting {
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 4px;
-}
-
-.lib-check-all,
-.lib-batch-btns .act-btn {
-  white-space: nowrap;
-}
-
-.lib-batch-btns {
-  display: flex;
-  gap: 2px;
-  margin-left: auto;
-}
-
-.lib-batch-btns .act-btn {
-  padding: 0 10px;
-}
-
-.lib-check-all {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: var(--sd-ctl-h);
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--sd-r-ctl);
-  background: transparent;
-  color: var(--sd-chrome-text);
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-name);
-  cursor: pointer;
-}
-
-.lib-check-all:hover {
-  background: var(--sd-chrome-hover);
-  color: var(--sd-chrome-strong);
-}
-
-.lib-check-all:focus-visible {
-  outline: 2px solid var(--sd-chrome-text);
-  outline-offset: 1px;
-}
-
-.lib-box {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  box-sizing: border-box;
-  border: 1.5px solid var(--sd-chrome-text);
-  border-radius: 4px;
-  color: var(--sd-base);
-}
-
-.lib-box.on {
-  border-color: var(--sd-chrome-strong);
-  background: var(--sd-chrome-strong);
-}
-
-.lib-side .act-btn:disabled,
 .lib-main .act-btn:disabled {
   opacity: 0.45;
   cursor: default;
@@ -3039,23 +2847,6 @@ html[data-motion='low'] .lib-seg-btn {
 .lib-item.active {
   background: var(--sd-chrome-hover);
   color: var(--sd-chrome-strong);
-}
-
-.lib-item.is-off {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.lib-item.is-picked {
-  background: color-mix(in srgb, #dc3b42 10%, transparent);
-  color: var(--sd-chrome-strong);
-}
-
-.lib-side-remove-btn {
-  width: 100%;
-  justify-content: center;
-  height: 36px;
-  font-size: var(--sd-fs-body);
 }
 
 .lib-thumb {

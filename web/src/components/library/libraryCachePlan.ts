@@ -144,6 +144,53 @@ export type BatchPlan = {
 
 const keyOf = (l: { root: string | null }) => l.root ?? ''
 
+/** 图库是否可以立即登记重新扫描（未归属、离线或已有扫描任务时不可扫） */
+export function isScannable(lib: Pick<LibraryInfo, 'root' | 'online'>, isScanning: boolean): boolean {
+  return lib.root !== null && lib.online && !isScanning
+}
+
+export type BatchScanPlan = {
+  scannable: LibraryInfo[]
+  skippedCount: number
+  disabled: boolean
+  disabledTip: string
+  skipText: string
+}
+
+/** 批量重新扫描的统一判定：批量表按钮、提示文字与登记逻辑共用同一口径 */
+export function batchScanPlan(libs: LibraryInfo[], scanningKeys: Set<string>): BatchScanPlan {
+  if (!libs.length) {
+    return { scannable: [], skippedCount: 0, disabled: true, disabledTip: '', skipText: '' }
+  }
+  const scannable: LibraryInfo[] = []
+  let hasOfflineOrNull = false
+  let hasScanning = false
+  for (const l of libs) {
+    const scanning = scanningKeys.has(keyOf(l))
+    if (isScannable(l, scanning)) {
+      scannable.push(l)
+    } else if (l.root === null || !l.online) {
+      hasOfflineOrNull = true
+    } else if (scanning) {
+      hasScanning = true
+    }
+  }
+  const skippedCount = libs.length - scannable.length
+  if (scannable.length === 0) {
+    const disabledTip = hasScanning
+      ? (hasOfflineOrNull ? '所选图库都不能扫描（离线、未归属或正在扫描）' : '所选图库正在扫描')
+      : '所选图库都不能扫描（离线或未归属）'
+    return { scannable, skippedCount, disabled: true, disabledTip, skipText: '' }
+  }
+  return {
+    scannable,
+    skippedCount,
+    disabled: false,
+    disabledTip: '',
+    skipText: skippedCount > 0 ? `其中 ${skippedCount} 个不能扫描，将跳过` : '',
+  }
+}
+
 /** 所选图库的整体计划：每类各有多少张会被补齐 / 重新生成，哪些图库被跳过 */
 export function batchPlan(libs: LibraryInfo[], summaries: Record<string, LibraryMaintSummary>): BatchPlan {
   const kinds: KindPlan[] = CACHE_KINDS.map((c) => {

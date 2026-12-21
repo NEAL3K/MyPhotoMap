@@ -3,7 +3,9 @@ import { describe, it } from 'node:test'
 // 前端共用的计数函数是纯函数（只依赖类型），直接在这里测：关系图节点、卡片顶部、补齐按钮、批量表都从它取数
 import {
   batchPlan,
+  batchScanPlan,
   generatedCount,
+  isScannable,
   kindPlanOf,
   libKindStatus,
   ON_DEMAND_OTHER_COLOR,
@@ -256,5 +258,69 @@ describe('按需缓存上限分段计划（单图库与全部图库共用）', (
     const sums = { a: sum('a', { previewBytes: 10 * MB }) }
     assert.equal(previewBytesOf(l, sums, { a: { screenPreviews: { bytes: 12 * MB } } }), 12 * MB)
     assert.equal(previewBytesOf(l, sums, { a: { screenPreviews: { bytes: 0 } } }), 10 * MB)
+  })
+})
+
+describe('批量重新扫描筛选与提示（batchScanPlan）', () => {
+  const online1 = lib('a', { online: true })
+  const online2 = lib('b', { online: true })
+  const offline = lib('c', { online: false })
+  const orphan = { ...lib('d', { online: false }), root: null } as unknown as Lib
+
+  it('isScannable 排除未归属、离线和正在扫描的图库', () => {
+    assert.equal(isScannable(online1, false), true)
+    assert.equal(isScannable(online1, true), false)
+    assert.equal(isScannable(offline, false), false)
+    assert.equal(isScannable(orphan, false), false)
+  })
+
+  it('未勾选任何图库时置灰且不显示提示', () => {
+    const p = batchScanPlan([], new Set())
+    assert.equal(p.disabled, true)
+    assert.equal(p.scannable.length, 0)
+    assert.equal(p.skippedCount, 0)
+    assert.equal(p.disabledTip, '')
+    assert.equal(p.skipText, '')
+  })
+
+  it('全部可扫描时启用且无跳过说明', () => {
+    const p = batchScanPlan([online1, online2], new Set())
+    assert.equal(p.disabled, false)
+    assert.deepEqual(p.scannable, [online1, online2])
+    assert.equal(p.skippedCount, 0)
+    assert.equal(p.skipText, '')
+  })
+
+  it('混合可扫与离线 / 未归属时跳过不能扫的并显示跳过数量', () => {
+    const p = batchScanPlan([online1, offline, orphan], new Set())
+    assert.equal(p.disabled, false)
+    assert.deepEqual(p.scannable, [online1])
+    assert.equal(p.skippedCount, 2)
+    assert.equal(p.skipText, '其中 2 个不能扫描，将跳过')
+    assert.equal(p.disabledTip, '')
+  })
+
+  it('全为离线或未归属时置灰并给出提示', () => {
+    const p = batchScanPlan([offline, orphan], new Set())
+    assert.equal(p.disabled, true)
+    assert.equal(p.scannable.length, 0)
+    assert.equal(p.skippedCount, 2)
+    assert.equal(p.skipText, '')
+    assert.equal(p.disabledTip, '所选图库都不能扫描（离线或未归属）')
+  })
+
+  it('正在扫描的图库同样被跳过并区分提示', () => {
+    const mixed = batchScanPlan([online1, online2], new Set(['a']))
+    assert.equal(mixed.disabled, false)
+    assert.deepEqual(mixed.scannable, [online2])
+    assert.equal(mixed.skipText, '其中 1 个不能扫描，将跳过')
+
+    const onlyScanning = batchScanPlan([online1], new Set(['a']))
+    assert.equal(onlyScanning.disabled, true)
+    assert.equal(onlyScanning.disabledTip, '所选图库正在扫描')
+
+    const scanningAndOffline = batchScanPlan([online1, offline], new Set(['a']))
+    assert.equal(scanningAndOffline.disabled, true)
+    assert.equal(scanningAndOffline.disabledTip, '所选图库都不能扫描（离线、未归属或正在扫描）')
   })
 })
