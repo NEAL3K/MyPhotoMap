@@ -157,6 +157,9 @@
                   :cache-ready="allCacheReady"
                   :wait-text="waitText"
                   :batch-busy="batchBusy"
+                  :other-cache-bytes="otherCacheBytes"
+                  :other-cache-files="otherCacheFiles"
+                  :has-active-task="hasAnyActiveTask"
                   @close="batchOpen = false"
                   @select-lib="onBatchSelect"
                   @disconnect-feature="askGraphDisconnect"
@@ -165,6 +168,7 @@
                   @batch-kind-fill="askBatchKindFill"
                   @batch-kind-rebuild="askBatchKindRebuild"
                   @batch-kind-delete="askBatchKindDelete"
+                  @clean-other-cache="askCleanOtherCache"
                   @limit-saved="onPreviewLimitSaved" />
                 <LibraryBatchTable v-else
                   class="lib-batch-body"
@@ -174,6 +178,8 @@
                   :cache-ready="allCacheReady"
                   :total-cache-bytes="allCacheBytes"
                   :other-cache-bytes="otherCacheBytes"
+                  :other-cache-files="otherCacheFiles"
+                  :has-active-task="hasAnyActiveTask"
                   :busy="batchBusy"
                   :scanning-keys="scanningKeys"
                   :blocking-task="blockingTask"
@@ -185,7 +191,8 @@
                   @batch-fill="onBatchFill"
                   @batch-rebuild="askBatchRebuild"
                   @batch-delete-previews="askBatchDeletePreviews"
-                  @batch-remove="askBatchRemove" />
+                  @batch-remove="askBatchRemove"
+                  @clean-other-cache="askCleanOtherCache" />
               </div>
 
               <!-- 单图库详情视图 -->
@@ -449,6 +456,14 @@
             </template>
           </LibraryConfirm>
 
+          <!-- 残留缓存清理确认 -->
+          <LibraryConfirm :show="confirmKind === 'clean-other-cache'"
+            title="清理残留缓存？" confirm-text="清理" danger
+            :busy="cleanOtherBusy" :error="cleanOtherError"
+            @confirm="doCleanOtherCache" @cancel="confirmKind = null">
+            <p>删除 {{ otherCacheFiles.toLocaleString() }} 个已经没有对应照片的缓存文件，腾出 {{ formatBytes(otherCacheBytes) }}。不会动任何照片和图库。</p>
+          </LibraryConfirm>
+
           <!-- 移除图库确认（单个） -->
           <LibraryConfirm :show="confirmKind === 'remove'" title="移除图库" confirm-text="移除" danger :busy="removing"
             :error="removeError" @confirm="doRemove" @cancel="confirmKind = null">
@@ -690,6 +705,7 @@ const taskOf = (kind: TaskInfo['kind'], l: LibraryInfo) =>
 const scanTaskOf = (l: LibraryInfo) => taskOf('scan', l)
 const geoTaskOf = (l: LibraryInfo) => taskOf('geocode', l)
 const blockingTask = computed(() => activeTasks.value.some((t) => t.kind === 'scan' || t.kind === 'geocode'))
+const hasAnyActiveTask = computed(() => activeTasks.value.length > 0)
 
 // 5 类缓存维护 hook
 const curRoot = computed<string | null | undefined>(() => (props.show && cur.value ? cur.value.root : undefined))
@@ -740,6 +756,7 @@ type ConfirmKind =
   | 'batch-kind-fill'
   | 'batch-kind-delete'
   | 'batch-kind-rebuild'
+  | 'clean-other-cache'
   | 'graph-disconnect'
   | 'graph-reconnect'
   | 'remove'
@@ -803,6 +820,10 @@ const batchOpLibs = ref<LibraryInfo[]>([])
 const batchOpKinds = ref<CacheChoiceKey[]>([])
 const batchOpError = ref('')
 
+// 残留缓存清理状态
+const cleanOtherBusy = ref(false)
+const cleanOtherError = ref('')
+
 // 移除图库
 const removing = ref(false)
 const removeError = ref('')
@@ -812,6 +833,7 @@ const dirty = ref(false)
 // 缓存占用统计（来自后台扫描目录快照 + thumbhash DB 字节数）
 const storage = useLibraryStorage(computed(() => props.show))
 const sumDiskBytes = (p: StorageParts) => p.thumbs.bytes + p.miniThumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
+const sumDiskFiles = (p: StorageParts) => p.thumbs.files + p.miniThumbs.files + p.previews.files + p.screenPreviews.files
 const waitText = computed(() => (storage.failed.value ? '缓存读取失败' : '统计缓存中…'))
 
 // 刚启动扫描但数据库尚无照片的新图库：临时显示在侧栏并保持选中（#92），有照片入库后无缝衔接为真实图库
@@ -870,6 +892,7 @@ const totalThumbhashBytes = computed(() =>
   Object.values(maintSummaries.value).reduce((n, s) => n + (s.thumbhashBytes ?? 0), 0),
 )
 const otherCacheBytes = computed(() => (storage.snapshot.value ? sumDiskBytes(storage.snapshot.value.other) : 0))
+const otherCacheFiles = computed(() => (storage.snapshot.value ? sumDiskFiles(storage.snapshot.value.other) : 0))
 const allCacheBytes = computed(() =>
   storage.snapshot.value ? sumDiskBytes(storage.snapshot.value.total) + totalThumbhashBytes.value : 0,
 )
@@ -1729,6 +1752,27 @@ async function runBatchOp() {
     showRemoved(queued > 0 ? `已将 ${queued} 项${mode === 'fill' ? '补齐' : '重新生成'}任务加入队列` : '没有需要处理的内容')
   } finally {
     batchBusy.value = false
+  }
+}
+
+// 残留缓存清理
+function askCleanOtherCache() {
+  if (hasAnyActiveTask.value || otherCacheFiles.value <= 0) return
+  cleanOtherError.value = ''
+  confirmKind.value = 'clean-other-cache'
+}
+
+async function doCleanOtherCache() {
+  cleanOtherBusy.value = true
+  cleanOtherError.value = ''
+  try {
+    await authJson('/api/libraries/orphan-cache', 'DELETE')
+    confirmKind.value = null
+    void storage.load()
+  } catch (e: any) {
+    cleanOtherError.value = `清理失败：${e?.message || e}`
+  } finally {
+    cleanOtherBusy.value = false
   }
 }
 

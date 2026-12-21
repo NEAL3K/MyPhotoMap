@@ -81,9 +81,8 @@
           </tr>
         </tbody>
       </table>
-      <p v-if="otherCacheBytes > 0" class="lbt-other">
-        另有无对应照片的残留缓存 {{ formatBytes(otherCacheBytes) }}
-      </p>
+      <OrphanCacheRow class="lbt-other" :files="otherCacheFiles" :bytes="otherCacheBytes"
+        :has-active-task="hasActiveTask" :busy="busy" @clean="emit('clean-other-cache')" />
     </div>
 
     <!-- 底部批量操作栏：常驻显示；左边重新扫描 / 补齐 / 重新生成 / 清理缓存，最右边放移除图库 -->
@@ -117,6 +116,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
+import OrphanCacheRow from './OrphanCacheRow.vue'
 import { batchPlan, batchScanPlan, generatedCount, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
@@ -127,6 +127,8 @@ const props = defineProps<{
   cacheReady: boolean
   totalCacheBytes: number
   otherCacheBytes: number
+  otherCacheFiles: number
+  hasActiveTask?: boolean
   busy?: boolean
   /** 正在扫描或排队中的图库 key（与上层 sameRoot 口径一致） */
   scanningKeys?: string[]
@@ -149,6 +151,7 @@ const emit = defineEmits<{
   (e: 'batch-delete-previews', libs: LibraryInfo[]): void
   /** 移除图库：由上层弹出批量移除确认框 */
   (e: 'batch-remove', libs: LibraryInfo[]): void
+  (e: 'clean-other-cache'): void
 }>()
 
 // 默认全选；只初始化一次，避免覆盖用户手动清空的选择
@@ -490,10 +493,8 @@ html.dark .lbt-pill button.on {
   outline-offset: 1px;
 }
 
-.lbt-other {
+.lbt .lbt-other {
   margin: 14px 8px 0;
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
 }
 
 /* 底部批量操作栏 */

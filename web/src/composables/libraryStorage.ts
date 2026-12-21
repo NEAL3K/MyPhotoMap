@@ -9,7 +9,7 @@ export type StorageSnapshot = {
   libraries: LibraryStorageItem[]
   /** 不属于任何图库的残留文件 */
   other: StorageParts
-  /** 各图库加残留文件的合计（等于硬盘上三个目录的实际大小） */
+  /** 各图库加残留文件的合计（等于四个缓存目录第一层文件的实际大小） */
   total: StorageParts
 }
 

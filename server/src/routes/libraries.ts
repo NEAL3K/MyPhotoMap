@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask } from '../services/tasks'
-import { getLibraryStorage } from '../services/libraryStorage'
+import { cleanOrphanCache, getLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
 import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
@@ -42,6 +42,18 @@ librariesRouter.get('/storage', (_req, res) => {
   try {
     res.json(getLibraryStorage())
   } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 清理四个缓存目录第一层里没有对应照片的残留缓存文件；不改数据库；有任何后台任务排队或运行中时拒绝（409）
+librariesRouter.delete('/orphan-cache', requireToken, async (_req, res) => {
+  try {
+    res.json(await cleanOrphanCache())
+  } catch (e: any) {
+    if (e instanceof OrphanCleanupBusyError) {
+      return res.status(409).json({ error: e.message })
+    }
     res.status(500).json({ error: e?.message || String(e) })
   }
 })
