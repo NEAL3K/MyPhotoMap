@@ -57,7 +57,7 @@
 
 ### 2.1 引用 `photos.id` 的字段
 
-「删除照片」指整行 `DELETE FROM photos`，有三个入口：扫描清理（文件没了，`scanOnce` 末尾）、移除图库（`services/libraries.ts` 的 `removeLibrary`）、重置数据库（`services/reset.ts`，连库文件一起删）。
+「删除照片」指整行 `DELETE FROM photos`，有三个入口：扫描清理（仅在非取消、根目录仍可访问、不在 `unreadableDirs` 之下，且单文件 `stat` 报 `ENOENT`/`ENOTDIR` 时删除，`scan.ts` 的 `findDeletedPhotos` 与 `scanOnce` 末尾）、移除图库（`services/libraries.ts` 的 `removeLibrary`）、重置数据库（`services/reset.ts`，连库文件一起删）。
 
 | 位置 | 用途 | 外键 | 删除照片后 | 重新扫描回来 |
 |---|---|---|---|---|
@@ -143,6 +143,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 场景 | 规则 | 出处 |
 |---|---|---|
 | SQL 里 `scanRoot = ?`、`storageKey = ?` | 精确，区分大小写、区分斜杠 | `libraries.ts`、`scan.ts`、`*Backfill.ts` 的 `rootClause` |
+| 扫描清理前缀匹配 | SQL 用带目录边界的 `storageKey LIKE ? ESCAPE '\'`（先转义 `\` 再转义 `%`、`_`，默认忽略 ASCII 大小写），JS 端再用 `isUnderDir` 按目录边界精确区分大小写复核；`unreadableDirs` 同样用 `isUnderDir` 精确匹配 | `scan.ts` 的 `escapeLike`、`dirPrefix`、`isUnderDir`、`findDeletedPhotos` |
 | 文件夹筛选（`filter.folders`） | 先规范化；盘符路径（`C:/`）和 UNC（`//` 开头）不分大小写，POSIX 路径区分；按目录边界匹配（前缀补 `/`，且文件路径要比前缀更长，所以只匹配目录**之下**的照片，不含目录本身） | `utils/folderPath.ts`；SQL 函数 `in_folder_prefix`（`db.ts`） |
 | 扫描根的包含关系 | 按路径段比较，**永远不分大小写**，`\` 与 `/` 等价，不看平台 | `utils/scanRoot.ts` 的 `isAncestorPath`、`pickOuterRoot` |
 | 图库级设置的键、后台任务 `target`、各补齐任务的 `sameRoot`、占用统计认领文件 | 看**运行平台**：Windows 整体转小写，其他平台精确 | `librarySettings.ts` 的 `keyOf`、`tasks.ts` 的 `sameTarget`、`*Backfill.ts`、`libraryStorage.ts` 的 `fold` |
@@ -196,7 +197,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 |---|---|---|
 | **改照片 id**（生成规则、与路径脱钩、迁移） | 1、2、4.2 | 第 2 节每一行都要同事务迁移：`album_photos`、`album_moves`、`albums.coverPhotoId`，并保住 `portfolioPick`、`placeOverride`；迁完重算成片、连拍；新 id 的唯一性（`newPhotoId`）。迁不了就不要改 |
 | **改照片路径 / 图库根**（搬家、改大小写、改规范化方式） | 1、3 全部、4.1 | id 保持不变；3.2 每一行都要改（缓存文件按照片 id 命名、不用改名，只需改非 HEIC 的 `originalUrl`）；`filter.folders`（`albums`、`dismissed_suggestions` 两处）重映射；图库级设置换键；之后重算成片、连拍，`invalidateLibraryStorage()`；有后台任务时拒绝；全程一个事务、出错能回滚。参考 `libraryRelocate.ts` |
-| **删除照片**（新增删除入口、改扫描清理或移除图库） | 2、3.3、4.2 | 删 `photos` 行，同时删四类缓存文件（HEIC 转换图没有列，用 `cacheNames.ts` 的 `heicPreviewFileName(id)` 算）；**不要**级联删 `album_photos`、`album_moves`；之后重算成片、连拍、`assignPlaceGroups()` + `resolvePhotos()`；整库移除时清图库级设置；`invalidateLibraryStorage()`。同时想清楚会丢的：`portfolioPick`、`placeOverride`、空组的 `overrideName`，以及引用被删组 id 的筛选条件 |
+| **删除照片**（新增删除入口、改扫描清理或移除图库） | 2、3.3、4.2 | 删 `photos` 行，同时删四类缓存文件（HEIC 转换图没有列，用 `cacheNames.ts` 的 `heicPreviewFileName(id)` 算）；**不要**级联删 `album_photos`、`album_moves`；之后重算成片、连拍、`assignPlaceGroups()` + `resolvePhotos()`；整库移除时清图库级设置；`invalidateLibraryStorage()`。扫描清理须先复查根目录可访问性（失败则跳过整次清理并置 `cleanupSkipped`）、跳过 `walk()` 记下的 `unreadableDirs` 之下的记录、按带目录边界前缀加 `ESCAPE '\'` 查询并精确复核，且单文件检查用 `statSync`（仅 `ENOENT`/`ENOTDIR` 算已删除，其余错误只打日志跳过该文件，不记入 `unreadableDirs`）。同时想清楚会丢的：`portfolioPick`、`placeOverride`、空组的 `overrideName`，以及引用被删组 id 的筛选条件 |
 | **改缓存命名**（`utils/cacheNames.ts`、后缀、目录、URL 格式） | 3.3、3.4 | 3.3 列出的所有使用方一个不漏；`libraryStorage.ts` 靠同一规则认领文件，改了占用会算成「其他」；旧文件怎么迁移（参考 `services/cacheMigration.ts`）；重置要清到新目录 |
 | **改筛选条件格式**（`PhotoFilter` 增删改字段、`folders` 规范化） | 3.2、3.4、4.2 | `albums.filter` 和 `dismissed_suggestions.filter` 里已经存着旧格式：`validateFilter` 遇到不认识的字段会抛 400，`parseStoredFilter` 读库时再抛「筛选条件已损坏」，会让整个相册列表打不开，所以删字段、改名必须带迁移，只加可选字段才是安全的；路径类字段同步改重映射；同时改命令行 `server/cli/lib/filters.mjs`、前端 `albumFilter.ts`、`galleryFilterUrl.ts` |
 | **新增引用照片 id 的表或字段** | 2、4.2 | 先定三件事：有没有外键（照片没有，照片整行删除又重新插入，不要指望级联）；删照片时留还是清；重扫回来要不要恢复。写进第 2 节的表；用户数据登记到 4.2。引用的是地点组 id 的话看 2.3 |

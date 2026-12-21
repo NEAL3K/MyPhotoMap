@@ -44,6 +44,8 @@ export function startScanTask(folderPath: string, threadCount?: number): { task:
         errors: r.errors,
         existingPhotos: r.existingPhotos,
         skippedFiles: r.skippedFiles,
+        unreadableDirs: r.unreadableDirs,
+        cleanupSkipped: r.cleanupSkipped,
         cancelled: !!r.cancelled,
       }
     },
