@@ -748,8 +748,8 @@ namespace MyPhotoMapLauncher
                         if (!res.Ok)
                         {
                             _pendingUpdate = null;
-                            _updateMsgLabel.ForeColor = Color.FromArgb(192, 57, 43);
-                            _updateMsgLabel.Text = "检查失败：" + res.Error;
+                            _updateMsgLabel.ForeColor = Color.FromArgb(145, 75, 0);
+                            _updateMsgLabel.Text = res.Error;
                             _checkUpdateBtn.Text = "检查更新";
                             return;
                         }

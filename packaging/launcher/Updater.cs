@@ -150,9 +150,26 @@ namespace MyPhotoMapLauncher
             {
                 _logger.Error("检查更新失败：" + ex.Message);
                 res.Ok = false;
-                res.Error = ex.Message;
+                res.Error = FriendlyCheckError(ex);
                 return res;
             }
+        }
+
+        private static string FriendlyCheckError(Exception ex)
+        {
+            WebException wex = ex as WebException;
+            if (wex != null)
+            {
+                HttpWebResponse resp = wex.Response as HttpWebResponse;
+                if (resp != null && resp.StatusCode == HttpStatusCode.NotFound)
+                    return "暂时检查不到更新";
+                if (wex.Status == WebExceptionStatus.Timeout
+                    || wex.Status == WebExceptionStatus.ConnectFailure
+                    || wex.Status == WebExceptionStatus.NameResolutionFailure
+                    || wex.Status == WebExceptionStatus.ProxyNameResolutionFailure)
+                    return "暂时无法连接更新服务器";
+            }
+            return "暂时检查不到更新";
         }
 
         public UpdateApplyResult ApplyUpdate(UpdateCheckResult info, ServerManager server, Action<int, string> onProgress)
