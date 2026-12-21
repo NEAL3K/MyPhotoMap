@@ -1,7 +1,7 @@
 <template>
     <div class="mini-map">
-        <div v-if="!token" class="mini-map-tip">未配置地图 token</div>
-        <div ref="mapEl" class="mini-map-canvas"></div>
+        <MiniMapNoKey v-if="tokenLoaded && !token" />
+        <div v-show="token" ref="mapEl" class="mini-map-canvas"></div>
     </div>
 </template>
 
@@ -11,6 +11,8 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../../composables/useMapCommon'
+import { useMapboxToken } from '../../composables/mapboxToken'
+import MiniMapNoKey from '../map/MiniMapNoKey.vue'
 
 const props = defineProps<{
     latitude: number
@@ -23,13 +25,15 @@ const props = defineProps<{
 
 // 街区级：标记约占一两个街口，能看清在哪条街上
 const ZOOM = 13.5
-const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
+const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
 let marker: mapboxgl.Marker | null = null
 let markerEl: HTMLDivElement | null = null
+let alive = true
 
 const { applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon()
+setupMapWatchers(() => map)
 
 // 标记：沿用足迹页单张照片的样式（白色内描边的圆角缩略图卡片），无缩略图时退回为蓝色圆点
 function buildMarkerEl() {
@@ -82,11 +86,28 @@ watch(() => props.active, () => {
     }
 })
 
-onMounted(scheduleInit)
+onMounted(() => {
+    void loadMapboxToken()
+    scheduleInit()
+})
 
-function initMap() {
-    if (!mapEl.value || !token || map) return
-    mapboxgl.accessToken = token
+function destroyMap() {
+    if (initTimer != null) {
+        clearTimeout(initTimer)
+        initTimer = null
+    }
+    try { marker?.remove() } catch { /* 忽略 */ }
+    marker = null
+    markerEl = null
+    try { map?.remove() } catch { /* 忽略 */ }
+    map = null
+}
+
+async function initMap() {
+    if (map || !isActive()) return
+    const tok = await loadMapboxToken()
+    if (!alive || !mapEl.value || !tok || map || !isActive()) return
+    mapboxgl.accessToken = tok
     try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch { /* 忽略 */ }
 
     const center: [number, number] = [props.longitude, props.latitude]
@@ -108,12 +129,18 @@ function initMap() {
     })
     marker = new mapboxgl.Marker({ element: markerEl, anchor: 'center' }).setLngLat(center).addTo(map)
 
-    map.on('style.load', () => { if (map) applyFog(map) })
-    setupMapWatchers(() => map)
-    requestAnimationFrame(() => { try { map?.resize() } catch { /* 忽略 */ } })
+    const m = map
+    m.on('style.load', () => { if (map === m) applyFog(m) })
+    requestAnimationFrame(() => { try { if (map === m) m.resize() } catch { /* 忽略 */ } })
     // 初始样式的日夜预设与当前主题可能不一致时校正
-    applyStyle(map)
+    applyStyle(m)
 }
+
+watch(token, (next, prev) => {
+    if (!alive || !tokenLoaded.value || next === prev) return
+    destroyMap()
+    if (next && isActive()) scheduleInit()
+})
 
 // 切换照片：不重建地图，只移动标记并平移视角
 watch(() => [props.latitude, props.longitude] as const, ([lat, lng]) => {
@@ -127,12 +154,8 @@ watch(() => [props.latitude, props.longitude] as const, ([lat, lng]) => {
 watch(() => props.thumbnailUrl, () => { if (markerEl) updateMarkerEl(markerEl) })
 
 onBeforeUnmount(() => {
-    if (initTimer != null) clearTimeout(initTimer)
-    try { marker?.remove() } catch { /* 忽略 */ }
-    marker = null
-    markerEl = null
-    try { map?.remove() } catch { /* 忽略 */ }
-    map = null
+    alive = false
+    destroyMap()
 })
 </script>
 
@@ -144,21 +167,13 @@ onBeforeUnmount(() => {
     overflow: hidden;
     border: 1px solid var(--v-border);
     background: rgba(128, 128, 128, 0.12);
+    color: var(--v-text-muted);
+    --nokey-link: var(--v-accent);
 }
 
 .mini-map-canvas {
     position: absolute;
     inset: 0;
-}
-
-.mini-map-tip {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12px;
-    color: var(--v-text-muted);
 }
 
 /* 标记由 mapbox 挂在地图容器内，不在本组件作用域里，用 :deep 命中 */

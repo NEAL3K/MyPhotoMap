@@ -1,7 +1,7 @@
 <template>
     <div class="month-map">
-        <div v-if="!token" class="month-map-tip">未配置地图 token</div>
-        <template v-else>
+        <MiniMapNoKey v-if="tokenLoaded && !token" />
+        <template v-else-if="token">
             <!-- 地图实例常驻：没有位置时只把画布遮住，不销毁，避免来回切换时重新加载 -->
             <div ref="mapEl" class="month-map-canvas" :class="{ hidden: points.length === 0 }"></div>
             <div v-if="points.length === 0" class="month-map-tip">这个月的照片没有位置信息</div>
@@ -16,6 +16,8 @@ import { onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../../composables/useMapCommon'
+import { useMapboxToken } from '../../composables/mapboxToken'
+import MiniMapNoKey from '../map/MiniMapNoKey.vue'
 
 const props = defineProps<{
     // 去重后的位置 [经度, 纬度]
@@ -29,15 +31,17 @@ const SINGLE_ZOOM = 12
 const MAX_ZOOM = 14
 const FIT_PADDING = 24
 
-const token = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
+const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
+let alive = true
 // 样式已加载且圆点图层就绪；样式重载（如 setStyle）时会重新置位
 let ready = false
 // 第一次取景直接跳到位，之后的月份切换才有过渡
 let fitted = false
 
 const { mapTheme, applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon()
+setupMapWatchers(() => map)
 
 function isLowMotion() {
     return document.documentElement.dataset.motion === 'low'
@@ -140,36 +144,49 @@ function handleResize() {
     if (ready) fit(true)
 }
 
-onMounted(() => {
-    if (!mapEl.value || !token) return
-    mapboxgl.accessToken = token
+function destroyMap() {
+    resizeObserver?.disconnect()
+    resizeObserver = null
+    if (resizeRaf) cancelAnimationFrame(resizeRaf)
+    resizeRaf = 0
+    try { map?.remove() } catch { /* 忽略 */ }
+    map = null
+    ready = false
+    fitted = false
+    lastSig = ''
+}
+
+function initMap(tok: string) {
+    destroyMap()
+    if (!mapEl.value || !tok) return
+    mapboxgl.accessToken = tok
     try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch { /* 忽略 */ }
 
     const first = props.points[0]
-    map = createMapboxMap(mapboxgl, mapEl.value, lang.value, {
+    const m = createMapboxMap(mapboxgl, mapEl.value, lang.value, {
         center: first ?? [0, 20],
         zoom: first ? SINGLE_ZOOM : 1.5,
         projection: 'mercator',
     })
+    map = m
     // 完全不可交互：既不拖动也不缩放，滚轮和触摸都留给页面
-    map.dragPan.disable()
-    map.scrollZoom.disable()
-    map.boxZoom.disable()
-    map.doubleClickZoom.disable()
-    map.touchZoomRotate.disable()
-    map.dragRotate.disable()
-    map.keyboard.disable()
-    map.touchPitch?.disable?.()
+    m.dragPan.disable()
+    m.scrollZoom.disable()
+    m.boxZoom.disable()
+    m.doubleClickZoom.disable()
+    m.touchZoomRotate.disable()
+    m.dragRotate.disable()
+    m.keyboard.disable()
+    m.touchPitch?.disable?.()
 
-    map.on('style.load', () => {
-        if (!map) return
+    m.on('style.load', () => {
+        if (map !== m) return
         ready = false
-        applyFog(map)
+        applyFog(m)
         lastSig = props.points.map((p) => `${p[0]},${p[1]}`).join(';')
         sync()
     })
-    setupMapWatchers(() => map)
-    requestAnimationFrame(() => { try { map?.resize() } catch { /* 忽略 */ } })
+    requestAnimationFrame(() => { try { if (map === m) m.resize() } catch { /* 忽略 */ } })
     lastW = mapEl.value.clientWidth
     lastH = mapEl.value.clientHeight
     if (typeof ResizeObserver !== 'undefined') {
@@ -179,11 +196,27 @@ onMounted(() => {
         resizeObserver.observe(mapEl.value)
     }
     // 初始样式的日夜预设与当前主题可能不一致时校正
-    applyStyle(map)
+    applyStyle(m)
+}
+
+let lastSig = ''
+
+onMounted(async () => {
+    const tok = await loadMapboxToken()
+    if (!alive || !tok) return
+    await nextTick()
+    if (alive && token.value) initMap(token.value)
+})
+
+watch(token, async (next, prev) => {
+    if (!alive || !tokenLoaded.value || next === prev) return
+    destroyMap()
+    if (!next) return
+    await nextTick()
+    if (alive && token.value === next) initMap(next)
 })
 
 // 换月：只更新数据并重新取景。位置没变（如切换排序导致重新分组）时不动，避免无谓的镜头移动
-let lastSig = ''
 watch(() => props.points, (pts) => {
     const sig = pts.map((p) => `${p[0]},${p[1]}`).join(';')
     if (sig === lastSig) return
@@ -204,13 +237,8 @@ watch(mapTheme, async () => {
 })
 
 onBeforeUnmount(() => {
-    resizeObserver?.disconnect()
-    resizeObserver = null
-    if (resizeRaf) cancelAnimationFrame(resizeRaf)
-    resizeRaf = 0
-    try { map?.remove() } catch { /* 忽略 */ }
-    map = null
-    ready = false
+    alive = false
+    destroyMap()
 })
 </script>
 
@@ -227,6 +255,8 @@ onBeforeUnmount(() => {
     overflow: hidden;
     border: 1px solid var(--g-border);
     background: var(--g-surface);
+    color: var(--g-text-muted);
+    --nokey-link: var(--g-accent);
     transition: border-color 0.4s, background-color 0.4s;
 }
 

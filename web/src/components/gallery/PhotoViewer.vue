@@ -274,6 +274,7 @@ import { placeholderStyle } from '../../utils/thumbhash'
 import { useMotion } from '../../composables/motion'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { usePhotosStore } from '../../stores/photos'
+import { settingsOpen } from '../../composables/settingsControl'
 import { inPortfolio } from '../../utils/portfolio'
 import { cameraName, lensName } from '../../utils/cameraNames'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
@@ -951,8 +952,8 @@ const shortcutRows = computed(() => {
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
-    // 修改地点对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (placeDialogOpen.value) return
+    // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
+    if (placeDialogOpen.value || settingsOpen.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
