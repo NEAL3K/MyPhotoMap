@@ -6,6 +6,7 @@ import { getDB } from '../db'
 import { normalizeKey } from '../utils/keys'
 import { generateMiniThumbnail } from './thumbnail'
 import { invalidateLibraryStorage } from './libraryStorage'
+import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 
 /**
  * 给已入库但还没有迷你缩略图（长边 160px WebP）的照片补生成。
@@ -25,6 +26,7 @@ export type MiniThumbStatus = {
   pending: number // 待补生成且 460px 缩略图存在的张数
   missing: number // 还没生成且 460px 缩略图缺失的张数
   bytes: number // 数据库已有记录对应的迷你缩略图实际存在的文件总字节（概览用，精确统计见 #90）
+  skipReason: SkipReason | null // 指定了图库且它停用了迷你缩略图时为 'disabled'：补齐 / 重新生成都会跳过，pending 恒为 0
   running: boolean
   run: MiniThumbBackfillRun | null
 }
@@ -87,13 +89,14 @@ function scanAll(
   const { sql: rootSql, args } = rootClause(normalizeRoot(root), 'p')
   const rows = db
     .prepare(
-      `SELECT p.id, p.thumbnailKey, p.miniThumbnailKey, p.miniThumbnailUrl
+      `SELECT p.id, p.scanRoot, p.thumbnailKey, p.miniThumbnailKey, p.miniThumbnailUrl
        FROM photos p
        WHERE ${rootSql}
        ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
     )
-    .all(...args) as { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null; miniThumbnailUrl: string | null }[]
+    .all(...args) as { id: string; scanRoot: string | null; thumbnailKey: string | null; miniThumbnailKey: string | null; miniThumbnailUrl: string | null }[]
 
+  const allowed = makeCacheAllowed('mini-thumb')
   const list: Pending[] = []
   let done = 0
   let missing = 0
@@ -106,6 +109,8 @@ function scanAll(
       try { bytes += fs.statSync(miniAbs!).size } catch {}
       if (mode === 'fill') continue
     }
+    // 已停用迷你缩略图的图库：补齐和重新生成都跳过
+    if (!allowed(r.scanRoot ?? null)) continue
     const thumbAbs = safeResolve(PATHS.THUMBS_BASE_PATH, r.thumbnailKey)
     if (r.thumbnailKey && thumbAbs && fs.existsSync(thumbAbs)) {
       list.push({ id: r.id, thumbKey: r.thumbnailKey, thumbAbs })
@@ -175,6 +180,7 @@ export function getMiniThumbStatus(root?: string | null): MiniThumbStatus {
     pending: s.list.length,
     missing: s.missing,
     bytes: s.bytes,
+    skipReason: scopeSkipReason('mini-thumb', normRoot),
     running: isCurr,
     run,
   }

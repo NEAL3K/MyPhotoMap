@@ -1,4 +1,6 @@
-export type PreviewMode = 'eager' | 'on-demand'
+export type PreviewMode = 'eager' | 'on-demand' | 'off'
+export type FeatureKey = 'mini-thumb' | 'thumbhash' | 'heic' | 'geocode'
+export type DisabledFeaturesMap = Record<FeatureKey, boolean>
 
 export type LibraryInfo = {
   root: string | null
@@ -15,6 +17,7 @@ export type LibraryInfo = {
   pendingGroups: number
   namedGroups: number
   previewMode: PreviewMode
+  disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null
   covers: { id: string; thumbnailUrl: string }[]
 }

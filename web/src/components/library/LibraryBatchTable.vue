@@ -32,9 +32,9 @@
             </th>
             <th>图库</th>
             <th>高像素预览方式</th>
-            <th>高像素预览</th>
-            <th>迷你缩略图</th>
-            <th>占位图</th>
+            <th class="col-stat">高像素预览</th>
+            <th class="col-stat">迷你缩略图</th>
+            <th class="col-stat">占位图</th>
             <th class="col-num">缓存合计</th>
           </tr>
         </thead>
@@ -72,6 +72,7 @@
                   v-tooltip="modeOptionTip(l, 'on-demand')"
                   @click="onModeClick(l, 'on-demand')">{{ PREVIEW_MODE_COPY['on-demand'].label }}</button>
               </div>
+              <span v-if="l.previewMode === 'off'" class="lbt-off-tag" v-tooltip="PREVIEW_MODE_COPY.off.tip">{{ PREVIEW_MODE_COPY.off.label }}</span>
             </td>
             <td class="col-stat">{{ previewCell(l) }}</td>
             <td class="col-stat">{{ miniCell(l) }}</td>
@@ -109,7 +110,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
-import { batchPlan, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
+import { batchPlan, generatedCount, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
@@ -180,26 +181,11 @@ function toggleAll() {
   picked.value = allChecked.value ? new Set() : new Set(props.libs.map(keyOf))
 }
 
-function previewCell(l: LibraryInfo) {
-  const s = props.summaries[keyOf(l)]
-  if (!s) return '—'
-  if (s.previewEligible === 0) return '无大图'
-  return `${s.previewDone.toLocaleString()} / ${s.previewEligible.toLocaleString()}`
-}
-
-function miniCell(l: LibraryInfo) {
-  const s = props.summaries[keyOf(l)]
-  if (!s) return '—'
-  const diff = Math.max(0, s.photoCount - s.miniDone)
-  return diff === 0 ? '完成' : `差 ${diff.toLocaleString()} 张`
-}
-
-function hashCell(l: LibraryInfo) {
-  const s = props.summaries[keyOf(l)]
-  if (!s) return '—'
-  const diff = Math.max(0, s.photoCount - s.thumbhashDone)
-  return diff === 0 ? '完成' : `差 ${diff.toLocaleString()} 张`
-}
+// 三列状态的文字与关系图卡片的明细行同一个函数（libKindStatus），不在这里另算
+const cellText = (kind: CacheKind, l: LibraryInfo) => libKindStatus(kind, l, props.summaries[keyOf(l)]).text
+const previewCell = (l: LibraryInfo) => cellText('preview', l)
+const miniCell = (l: LibraryInfo) => cellText('mini-thumb', l)
+const hashCell = (l: LibraryInfo) => cellText('thumbhash', l)
 
 function cacheCell(l: LibraryInfo) {
   if (!props.cacheReady) return '…'
@@ -227,15 +213,10 @@ function onRebuildPick(key: string) {
   emit('batch-rebuild', { libs: pickedLibs.value, kinds })
 }
 
-const delStats = computed(() => {
-  let pvDone = 0
-  for (const l of pickedLibs.value) {
-    const s = props.summaries[keyOf(l)]
-    if (!s) continue
-    pvDone += s.previewDone
-  }
-  return { pvDone }
-})
+const delStats = computed(() => ({
+  // 已存多少张与关系图卡片的「清理缓存」同一个函数
+  pvDone: generatedCount('preview', pickedLibs.value, props.summaries),
+}))
 </script>
 
 <style scoped>
@@ -323,6 +304,11 @@ const delStats = computed(() => {
   white-space: nowrap;
 }
 
+.lbt-table th.col-num,
+.lbt-table th.col-stat {
+  text-align: right;
+}
+
 .lbt-table td {
   padding: 10px 8px;
   border-bottom: 1px solid var(--ui-border);
@@ -351,6 +337,7 @@ const delStats = computed(() => {
   font-size: var(--sd-fs-cap);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-muted);
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -425,6 +412,12 @@ const delStats = computed(() => {
 
 .lib-warn {
   color: var(--sd-warn);
+}
+
+.lbt-off-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--ui-text-muted);
 }
 
 /* 行内生成方式切换胶囊 */

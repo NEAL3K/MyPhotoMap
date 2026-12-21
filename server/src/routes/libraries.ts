@@ -1,8 +1,8 @@
 import { Router } from 'express'
-import { listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
+import { clearLibraryAutoPlaceNames, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask } from '../services/tasks'
 import { getLibraryStorage } from '../services/libraryStorage'
-import { setPreviewMode, setPreviewModesBatch, type PreviewMode } from '../services/librarySettings'
+import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
 import { getLibraryFolderTree } from '../services/folderTree'
@@ -62,12 +62,12 @@ librariesRouter.get('/maint-summary', (_req, res) => {
   }
 })
 
-// 设置单个或批量图库的高像素图片预览生成方式（eager / on-demand）
+// 设置单个或批量图库的高像素图片预览生成方式（eager / on-demand / off）
 librariesRouter.put('/preview-mode', requireToken, (req, res) => {
   const body = req.body ?? {}
   const mode = body.mode as PreviewMode
-  if (mode !== 'eager' && mode !== 'on-demand') {
-    return res.status(400).json({ error: "mode 必须是 'eager' 或 'on-demand'" })
+  if (mode !== 'eager' && mode !== 'on-demand' && mode !== 'off') {
+    return res.status(400).json({ error: "mode 必须是 'eager'、'on-demand' 或 'off'" })
   }
   try {
     if (Array.isArray(body.roots)) {
@@ -86,6 +86,65 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
     }
     const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
     res.json({ ok: true, mode, ...evict })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 停用或重新启用单个/批量图库的派生项（mini-thumb / thumbhash / heic / geocode）
+librariesRouter.put('/feature-state', requireToken, (req, res) => {
+  const body = req.body ?? {}
+  const feature = body.feature as FeatureKey
+  if (!FEATURE_KEYS.includes(feature)) {
+    return res.status(400).json({ error: `feature 必须是 ${FEATURE_KEYS.join(' / ')} 之一` })
+  }
+  if (typeof body.disabled !== 'boolean') {
+    return res.status(400).json({ error: 'disabled 必须是布尔值' })
+  }
+  try {
+    if (Array.isArray(body.roots)) {
+      const roots: (string | null)[] = []
+      for (const r of body.roots) {
+        if (r !== null && (typeof r !== 'string' || r === '')) {
+          return res.status(400).json({ error: 'roots 里的每一项必须是非空字符串或 null' })
+        }
+        roots.push(r)
+      }
+      setFeaturesDisabledBatch(roots, feature, body.disabled)
+    } else {
+      const p = parseRoot(body)
+      if ('error' in p) return res.status(400).json({ error: p.error })
+      setFeatureDisabled(p.root, feature, body.disabled)
+    }
+    res.json({ ok: true, feature, disabled: body.disabled })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 清空指定图库（或批量）独有地点组的自动地名（保留共用组和手动改过的地名）
+librariesRouter.post('/geocode/clear-auto', requireToken, (req, res) => {
+  const body = req.body ?? {}
+  try {
+    let clearedGroups = 0
+    let keptSharedGroups = 0
+    if (Array.isArray(body.roots)) {
+      for (const r of body.roots) {
+        if (r !== null && (typeof r !== 'string' || r === '')) {
+          return res.status(400).json({ error: 'roots 里的每一项必须是非空字符串或 null' })
+        }
+        const res1 = clearLibraryAutoPlaceNames(r)
+        clearedGroups += res1.clearedGroups
+        keptSharedGroups += res1.keptSharedGroups
+      }
+    } else {
+      const p = parseRoot(body)
+      if ('error' in p) return res.status(400).json({ error: p.error })
+      const res1 = clearLibraryAutoPlaceNames(p.root)
+      clearedGroups = res1.clearedGroups
+      keptSharedGroups = res1.keptSharedGroups
+    }
+    res.json({ ok: true, clearedGroups, keptSharedGroups })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

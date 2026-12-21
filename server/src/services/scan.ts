@@ -8,7 +8,7 @@ import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } fr
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
 import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewKey, screenPreviewUrl, writeScreenPreview } from './screenPreview'
-import { getPreviewMode, setLastScanAt } from './librarySettings'
+import { getDisabledFeatures, getPreviewMode, setLastScanAt, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { getDB } from '../db'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
@@ -112,7 +112,7 @@ interface ProcessFileResult {
 /**
  * 处理单个照片文件（用于并发批处理）
 */
-async function processPhotoFile(file: string, base: string, previewMode: 'eager' | 'on-demand'): Promise<ProcessFileResult> {
+async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap): Promise<ProcessFileResult> {
   // 储存时间记录字典，用于记录每个阶段处理时间
   const timers: Record<string, number> = {};
   const start = performance.now();
@@ -179,20 +179,25 @@ async function processPhotoFile(file: string, base: string, previewMode: 'eager'
     let thumbSource = file
     // 使用原始文件路径，不复制文件
     let originalUrl = `/local-image/${encodeURIComponent(absPath)}`
+    // HEIC：停用时跳过自动转换（未转换的 HEIC 无法生成缩略图时保持原记录或按出错处理）
     if (isHeic) {
-      // HEIC：解码一次生成预览 JPEG，缩略图也从预览图生成；originalUrl 指向预览图
-      const decoded = await createHeicPreview(file, expectedPreviewAbs)
-      width = decoded.width
-      height = decoded.height
-      thumbSource = expectedPreviewAbs
-      originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
+      if (!disabled.heic) {
+        const decoded = await createHeicPreview(file, expectedPreviewAbs)
+        width = decoded.width
+        height = decoded.height
+        thumbSource = expectedPreviewAbs
+        originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
+      } else if (fs.existsSync(expectedPreviewAbs)) {
+        thumbSource = expectedPreviewAbs
+        originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
+      }
     }
     const aspectRatio = width && height ? width / height : undefined
     const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash, miniThumbnailBuffer, miniThumbnailVersion } = await generateThumbnail(thumbSource)
     const miniThumbAbs = path.join(PATHS.MINI_THUMBS_BASE_PATH, thumbName)
     timers.thumbEnd = performance.now();
 
-    // 屏幕尺寸预览：按图库设置决定扫描时是否预先生成。on-demand 模式下扫描时不生成，但保留已有的预览记录（除非不再满足门槛）
+    // 屏幕尺寸预览：按图库设置决定扫描时是否预先生成。on-demand / off 模式下扫描时不生成，但保留已有的预览记录（除非不再满足门槛）
     let previewBuffer: Buffer | undefined
     let previewKey: string | undefined
     let previewUrl: string | null = null
@@ -200,7 +205,7 @@ async function processPhotoFile(file: string, base: string, previewMode: 'eager'
     let keepOldPreview = false
     const plan = isHeic ? null : planScreenPreview({ width, height, mimeType })
     if (plan) {
-      if (previewMode === 'on-demand') {
+      if (previewMode === 'on-demand' || previewMode === 'off') {
         if (existing?.previewKey) {
           keepOldPreview = true
           previewKey = existing.previewKey
@@ -242,9 +247,9 @@ async function processPhotoFile(file: string, base: string, previewMode: 'eager'
       // ?v= 为缩略图内容版本，重新生成后 URL 变化，浏览器长期缓存随之失效
       thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,
       thumbnailHash,
-      thumbhash,
-      miniThumbnailKey: thumbName,
-      miniThumbnailUrl: `/mini-thumb/${thumbName}?v=${miniThumbnailVersion}`,
+      thumbhash: disabled.thumbhash ? null : thumbhash,
+      miniThumbnailKey: disabled['mini-thumb'] ? null : thumbName,
+      miniThumbnailUrl: disabled['mini-thumb'] ? null : `/mini-thumb/${thumbName}?v=${miniThumbnailVersion}`,
       previewKey: previewKey ?? null,
       previewUrl,
       previewSize,
@@ -271,8 +276,8 @@ async function processPhotoFile(file: string, base: string, previewMode: 'eager'
       photoData,
       thumbnailBuffer,
       thumbPath: thumbAbs,
-      miniThumbnailBuffer,
-      miniThumbPath: miniThumbAbs,
+      miniThumbnailBuffer: disabled['mini-thumb'] ? undefined : miniThumbnailBuffer,
+      miniThumbPath: disabled['mini-thumb'] ? undefined : miniThumbAbs,
       previewBuffer,
       previewKey,
       keepOldPreview,
@@ -358,6 +363,7 @@ export async function scanOnce(
   // 本次扫描根目录；未变化而被跳过的照片也要补写，扫描根只往外扩（最外层的根优先，与扫描顺序无关）
   const scanRoot = normalizeKey(path.resolve(base))
   const previewMode = getPreviewMode(scanRoot)
+  const disabledFeatures = getDisabledFeatures(scanRoot)
   const existingIds: string[] = []
 
   const startTime = Date.now()
@@ -373,7 +379,7 @@ export async function scanOnce(
     console.log(`\n处理批次 ${Math.floor(i / batchSize) + 1}/${Math.ceil(allFiles.length / batchSize)} (文件 ${batchStart + 1}-${batchEnd})`)
 
     // 并发处理这一批文件
-    const results = await Promise.all(batch.map(file => processPhotoFile(file, base, previewMode)))
+    const results = await Promise.all(batch.map(file => processPhotoFile(file, base, previewMode, disabledFeatures)))
 
     // 批量写入结果（串行，避免SQLite锁冲突）
     const db = getDB()

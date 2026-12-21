@@ -45,7 +45,7 @@
             <span class="lmp-sw" :class="{ dot: row.isDot, ok: row.state === 'ok', warn: row.state === 'warn' }" aria-hidden="true"></span>
             <span class="lmp-name">
               <span>{{ row.label }}</span>
-              <span v-if="row.tag" class="lmp-tag">{{ row.tag }}</span>
+              <span v-if="row.tag" class="lmp-tag" v-tooltip="row.tagTip || ''">{{ row.tag }}</span>
               <HelpTip v-if="row.help" :text="row.help" />
             </span>
             <span class="lmp-desc" :class="{ 'is-err': row.isError }">
@@ -93,6 +93,7 @@ export type MaintRowSpec = {
   tone: string
   isDot?: boolean
   tag?: string
+  tagTip?: string
   help?: string[]
   state?: 'ok' | 'warn' | 'idle'
   isError?: boolean

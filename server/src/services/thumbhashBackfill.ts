@@ -3,6 +3,7 @@ import path from 'node:path'
 import { PATHS } from '../config'
 import { getDB } from '../db'
 import { normalizeKey } from '../utils/keys'
+import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 import { computeThumbHash } from './thumbnail'
 
 /**
@@ -26,6 +27,7 @@ export type ThumbhashStatus = {
   pending: number // 待处理且缩略图文件存在的张数
   missing: number // 还没算且缩略图文件缺失的张数
   bytes: number // 数据库里 thumbhash 字段占用的字节数（约 36 B / 张）
+  skipReason: SkipReason | null // 指定了图库且它停用了占位图时为 'disabled'：补齐 / 重新生成都会跳过，pending 恒为 0
   running: boolean
   run: ThumbhashBackfillRun | null
 }
@@ -84,16 +86,19 @@ function scanPending(root?: string | null, mode: ThumbhashBackfillMode = 'fill')
   const cond = mode === 'rebuild' ? '1=1' : `(p.thumbhash IS NULL OR p.thumbhash = '')`
   const rows = db
     .prepare(
-      `SELECT p.id, p.thumbnailKey, p.thumbhash
+      `SELECT p.id, p.scanRoot, p.thumbnailKey, p.thumbhash
        FROM photos p
        WHERE ${cond} AND ${rootSql}
        ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
     )
-    .all(...args) as { id: string; thumbnailKey: string | null; thumbhash: string | null }[]
+    .all(...args) as { id: string; scanRoot: string | null; thumbnailKey: string | null; thumbhash: string | null }[]
 
+  const allowed = makeCacheAllowed('thumbhash')
   const list: Pending[] = []
   let missing = 0
   for (const r of rows) {
+    // 已停用占位图的图库：补齐和重新生成都跳过
+    if (!allowed(r.scanRoot ?? null)) continue
     const thumbAbs = resolveThumbPath(r.thumbnailKey)
     if (thumbAbs) list.push({ id: r.id, thumbAbs })
     else if (!r.thumbhash) missing++
@@ -150,6 +155,7 @@ export function getThumbhashStatus(root?: string | null): ThumbhashStatus {
     pending: list.length,
     missing,
     bytes: row.bytes,
+    skipReason: scopeSkipReason('thumbhash', normRoot),
     running: isCurr,
     run,
   }

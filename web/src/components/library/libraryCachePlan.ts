@@ -1,13 +1,14 @@
-import type { LibraryInfo, LibraryMaintSummary } from './types'
+import { nameOf, type LibraryInfo, type LibraryMaintSummary } from './types'
 
 /**
  * 批量补齐 / 重新生成「真正会处理哪些」的统一算法：批量表底栏、关系图节点卡片、单个图库的维护行都用它，
  * 显示的张数只算真正会被生成的部分。规则与后端 server/src/services/cacheRules.ts 保持一致（后端是最终把关的一方）：
- * - 高像素预览只有「常驻」的图库才会被补齐 / 重新生成；「按需」的图库打开照片时才生成，一律跳过
+ * - 迷你缩略图、占位图、HEIC 转换：该图库已关闭这一项就跳过
+ * - 高像素预览只有「常驻」的图库才会被补齐 / 重新生成；「按需」的图库打开照片时才生成，「已关闭」的不生成，都跳过
  */
 
 export type CacheKind = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
-export type SkipReason = 'on-demand'
+export type SkipReason = 'on-demand' | 'off' | 'disabled'
 
 /** 高像素预览方式的统一文案与悬停提示（列表视图、关系图、批量表、设置中心共用，见 AgentDocs/COPY.md） */
 export const PREVIEW_MODE_COPY = {
@@ -18,6 +19,11 @@ export const PREVIEW_MODE_COPY = {
   'on-demand': {
     label: '按需',
     tip: '打开照片时才生成；超出缓存上限后，先清掉最久没看的',
+  },
+  off: {
+    label: '已关闭',
+    option: '关闭',
+    tip: '已关闭，查看照片时直接加载原图',
   },
 } as const
 
@@ -35,7 +41,14 @@ export const cacheKindLabel = (k: CacheKind) => CACHE_KINDS.find((c) => c.key ==
 
 /** 这个图库的这一项会不会被批量补齐 / 重新生成跳过；不跳过返回 null */
 export function skipReasonOf(kind: CacheKind, lib: LibraryInfo): SkipReason | null {
-  if (kind === 'preview' && lib.previewMode === 'on-demand') return 'on-demand'
+  if (kind === 'preview') {
+    if (lib.previewMode === 'on-demand') return 'on-demand'
+    if (lib.previewMode === 'off') return 'off'
+    return null
+  }
+  if (kind === 'mini-thumb' || kind === 'thumbhash' || kind === 'heic') {
+    return lib.disabledFeatures?.[kind] ? 'disabled' : null
+  }
   return null
 }
 
@@ -48,33 +61,61 @@ export type LibKindPlan = {
   skip: SkipReason | null
   /** 被跳过之前这一项本来有多少张可处理（用来决定要不要提示「不在此列」） */
   relevant: number
+  /** 会生成的部分里，总共多少张、已经有多少张（被跳过时都是 0）：节点、卡片顶部的「已完成 X / Y」都用它 */
+  total: number
+  done: number
 }
 
 /** 单个图库某一类缓存的处理张数 */
 export function libKindPlan(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSummary | undefined): LibKindPlan {
-  if (!s) return { fill: 0, rebuild: 0, skip: null, relevant: 0 }
+  if (!s) return { fill: 0, rebuild: 0, skip: null, relevant: 0, total: 0, done: 0 }
   let missing = 0
   let total = 0
+  let done = 0
   if (kind === 'thumb') {
     total = s.photoCount
-    missing = s.photoCount - s.thumbDone
+    done = s.thumbDone
   } else if (kind === 'mini-thumb') {
     total = s.photoCount
-    missing = s.photoCount - s.miniDone
+    done = s.miniDone
   } else if (kind === 'thumbhash') {
     total = s.photoCount
-    missing = s.photoCount - s.thumbhashDone
+    done = s.thumbhashDone
   } else if (kind === 'heic') {
     total = s.heicEligible
-    missing = s.heicEligible - s.heicDone
+    done = s.heicDone
   } else {
     total = s.previewEligible
-    missing = s.previewEligible - s.previewDone
+    done = s.previewDone
   }
-  missing = Math.max(0, missing)
+  missing = Math.max(0, total - done)
   const skip = skipReasonOf(kind, lib)
-  if (skip) return { fill: 0, rebuild: 0, skip, relevant: total }
-  return { fill: missing, rebuild: total, skip: null, relevant: total }
+  if (skip) return { fill: 0, rebuild: 0, skip, relevant: total, total: 0, done: 0 }
+  return { fill: missing, rebuild: total, skip: null, relevant: total, total, done }
+}
+
+export type LibKindStatus = { text: string; warn: boolean; muted: boolean }
+
+/**
+ * 单个图库某一类缓存的一格状态文字（批量表的格子、关系图卡片的明细行共用）：
+ * 「已关闭」「无 HEIC」「无大图」「已完成」「差 N 张」或预览的「已存 / 可准备」。
+ * 数字来自 libKindPlan，和节点、卡片顶部、补齐按钮同源。
+ */
+export function libKindStatus(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSummary | undefined): LibKindStatus {
+  const p = libKindPlan(kind, lib, s)
+  if (kind === 'preview') {
+    if (lib.previewMode === 'off') return { text: '已关闭', warn: false, muted: true }
+    if (!s) return { text: '—', warn: false, muted: false }
+    if (p.relevant === 0) return { text: '无大图', warn: false, muted: false }
+    // 按需的图库没有「缺口」：只显示已有多少，不标黄
+    const done = s.previewDone
+    return { text: `${done.toLocaleString()} / ${p.relevant.toLocaleString()}`, warn: !p.skip && p.relevant - done > 0, muted: false }
+  }
+  if (p.skip) return { text: '已关闭', warn: false, muted: true }
+  if (!s) return { text: '—', warn: false, muted: false }
+  if (kind === 'heic' && p.total === 0) return { text: '无 HEIC', warn: false, muted: false }
+  const missing = p.fill
+  return missing === 0 ? { text: '已完成', warn: false, muted: false } : { text: `差 ${missing.toLocaleString()} 张`, warn: true, muted: false }
 }
 
 export type KindPlan = {
@@ -83,6 +124,11 @@ export type KindPlan = {
   rebuildNote: string
   fill: number
   rebuild: number
+  /** 会生成的图库合计：总共多少张、已经有多少张 */
+  total: number
+  done: number
+  /** 会生成的图库（没被跳过的），不管有没有缺口 */
+  activeLibs: LibraryInfo[]
   /** 补齐 / 重新生成各自要处理的图库（只含张数大于 0 的） */
   fillLibs: LibraryInfo[]
   rebuildLibs: LibraryInfo[]
@@ -104,14 +150,20 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
     const fillLibs: LibraryInfo[] = []
     const rebuildLibs: LibraryInfo[] = []
     const skippedMap = new Map<SkipReason, LibraryInfo[]>()
+    const activeLibs: LibraryInfo[] = []
     let fill = 0
     let rebuild = 0
+    let total = 0
+    let done = 0
     for (const l of libs) {
       const p = libKindPlan(c.key, l, summaries[keyOf(l)])
       if (p.skip) {
         if (p.relevant > 0) skippedMap.set(p.skip, [...(skippedMap.get(p.skip) ?? []), l])
         continue
       }
+      activeLibs.push(l)
+      total += p.total
+      done += p.done
       if (p.fill > 0) {
         fill += p.fill
         fillLibs.push(l)
@@ -127,6 +179,9 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
       rebuildNote: c.rebuildNote,
       fill,
       rebuild,
+      total,
+      done,
+      activeLibs,
       fillLibs,
       rebuildLibs,
       skipped: [...skippedMap].map(([reason, ls]) => ({ reason, libs: ls })),
@@ -139,10 +194,26 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
   }
 }
 
-/** 被跳过图库的一行说明，例如「2 个图库为按需，不计入」 */
+/** 单个类别的计划（关系图节点、卡片顶部、补齐 / 重新生成按钮共用这一个入口，保证数字永远一致） */
+export function kindPlanOf(kind: CacheKind, libs: LibraryInfo[], summaries: Record<string, LibraryMaintSummary>): KindPlan {
+  return batchPlan(libs, summaries).kinds.find((k) => k.key === kind)!
+}
+
+/** 所选图库里「已经存了多少张」，不管这些图库现在会不会再生成（清理缓存按它判断有没有东西可清） */
+export function generatedCount(kind: CacheKind, libs: LibraryInfo[], summaries: Record<string, LibraryMaintSummary>): number {
+  let n = 0
+  for (const l of libs) {
+    const s = summaries[keyOf(l)]
+    if (!s) continue
+    n += kind === 'thumb' ? s.thumbDone : kind === 'mini-thumb' ? s.miniDone : kind === 'thumbhash' ? s.thumbhashDone : kind === 'heic' ? s.heicDone : s.previewDone
+  }
+  return n
+}
+
+/** 被跳过图库的一行说明，例如「1 个图库为按需，不计入」 */
 export function skipNote(reason: SkipReason, count: number): string {
   if (reason === 'on-demand') return `${count} 个图库为按需，不计入`
-  return `${count} 个图库不计入`
+  return `${count} 个图库已关闭，不计入`
 }
 
 /** 汇总所有类别里被跳过的说明（同一个图库、同一原因只说一次，按原因给出涉及的图库数） */
@@ -156,4 +227,171 @@ export function skipNotes(kinds: KindPlan[]): string[] {
     }
   }
   return [...byReason].map(([reason, set]) => skipNote(reason, set.size))
+}
+
+/** 单个图库高像素预览占用的真实字节数（节点、卡片右上角、明细表、按需缓存上限进度条共用同一口径） */
+export function previewBytesOf(
+  lib: { root: string | null },
+  summaries: Record<string, LibraryMaintSummary>,
+  storageByKey?: Record<string, { screenPreviews?: { bytes: number } }>,
+): number {
+  const k = keyOf(lib)
+  const disk = storageByKey?.[k]?.screenPreviews?.bytes ?? 0
+  if (disk > 0) return disk
+  return Math.max(0, summaries[k]?.previewBytes ?? 0)
+}
+
+/** 按需缓存上限进度条色阶：沿用高像素预览橙色由深到浅（6 档），不与缩略图蓝/迷你紫/占位青/HEIC 粉混淆 */
+export const ON_DEMAND_SHADES = ['#b8650f', '#d07d1c', '#e9a23b', '#f0b866', '#f5cd92', '#f8dcb0'] as const
+export const ON_DEMAND_OTHER_COLOR = '#c9b8a0'
+
+export type OnDemandSegment = {
+  key: string
+  label: string
+  bytes: number
+  color: string
+  widthPct: number
+  isOther?: boolean
+  memberKeys: string[]
+}
+
+export type OnDemandCachePlan = {
+  totalBytes: number
+  limitBytes: number
+  freeBytes: number
+  segments: OnDemandSegment[]
+  focus: {
+    key: string
+    label: string
+    bytes: number
+    otherBytes: number
+    color: string
+    segments: (OnDemandSegment & { active: boolean })[]
+  } | null
+}
+
+/**
+ * 全部按需图库的缓存占用与分段计划（单图库卡片与全部图库卡片共用）：
+ * - 按各按需图库占用字节降序稳定分配高像素预览橙色色阶，保证同一图库在两边颜色一致
+ * - 超过 5 个（且余下 ≥ 2 个）或占比极小的尾部图库合并为「其他 N 个图库」
+ * - 传入 focusLib 时额外算出单图库视角：只亮本图库一段，其余按需图库以灰色显示
+ */
+export function onDemandCachePlan(
+  allLibs: LibraryInfo[],
+  summaries: Record<string, LibraryMaintSummary>,
+  storageByKey: Record<string, { screenPreviews?: { bytes: number } }> | undefined,
+  limitBytes: number,
+  focusLib?: LibraryInfo | null,
+): OnDemandCachePlan {
+  const safeLimit = Math.max(0, limitBytes)
+  const onDemandLibs = allLibs
+    .filter((l) => l.previewMode === 'on-demand')
+    .map((l) => ({
+      lib: l,
+      key: keyOf(l),
+      label: nameOf(l),
+      bytes: previewBytesOf(l, summaries, storageByKey),
+    }))
+
+  const totalBytes = onDemandLibs.reduce((sum, x) => sum + x.bytes, 0)
+  const freeBytes = Math.max(0, safeLimit - totalBytes)
+  const denom = Math.max(safeLimit, totalBytes, 1)
+
+  const nonEmpty = onDemandLibs
+    .filter((x) => x.bytes > 0)
+    .sort((a, b) => b.bytes - a.bytes || a.key.localeCompare(b.key))
+
+  // 决定单独展示哪些图库：最多 5 个橙色独立段；恰好 6 个时第 6 个直接用第 6 色显示原名，避免「其他 1 个图库」；
+  // 多于 6 个时，前 5 个中占比极小（< 2% 且后方连自己 ≥ 2 个）也并入「其他 N 个图库」。
+  let splitAt = nonEmpty.length
+  if (nonEmpty.length > 6) {
+    splitAt = 5
+    for (let i = 1; i < 5; i++) {
+      if (nonEmpty[i].bytes / totalBytes < 0.02 && nonEmpty.length - i >= 2) {
+        splitAt = i
+        break
+      }
+    }
+  }
+
+  const segments: OnDemandSegment[] = []
+  for (let i = 0; i < splitAt; i++) {
+    const it = nonEmpty[i]
+    const color = i < ON_DEMAND_SHADES.length ? ON_DEMAND_SHADES[i] : ON_DEMAND_OTHER_COLOR
+    segments.push({
+      key: it.key,
+      label: it.label,
+      bytes: it.bytes,
+      color,
+      widthPct: (it.bytes / denom) * 100,
+      memberKeys: [it.key],
+    })
+  }
+  if (splitAt < nonEmpty.length) {
+    const tail = nonEmpty.slice(splitAt)
+    const tailBytes = tail.reduce((s, x) => s + x.bytes, 0)
+    segments.push({
+      key: '__other__',
+      label: `其他 ${tail.length} 个图库`,
+      bytes: tailBytes,
+      color: ON_DEMAND_OTHER_COLOR,
+      widthPct: (tailBytes / denom) * 100,
+      isOther: true,
+      memberKeys: tail.map((x) => x.key),
+    })
+  }
+
+  let focus: OnDemandCachePlan['focus'] = null
+  if (focusLib) {
+    const fKey = keyOf(focusLib)
+    const fLabel = nameOf(focusLib)
+    const fBytes = previewBytesOf(focusLib, summaries, storageByKey)
+    const hit = segments.find((s) => s.memberKeys.includes(fKey))
+    const fColor = hit ? hit.color : ON_DEMAND_SHADES[0]
+    const fSegments: (OnDemandSegment & { active: boolean })[] = []
+    for (const s of segments) {
+      if (s.key === fKey) {
+        fSegments.push({ ...s, active: true })
+      } else if (s.isOther && s.memberKeys.includes(fKey)) {
+        // 本图库在「其他」合并段里：单图库视角把本图库独立亮出（沿用同色），其余留作灰色段
+        if (fBytes > 0) {
+          fSegments.push({
+            key: fKey,
+            label: fLabel,
+            bytes: fBytes,
+            color: fColor,
+            widthPct: (fBytes / denom) * 100,
+            memberKeys: [fKey],
+            active: true,
+          })
+        }
+        const restBytes = Math.max(0, s.bytes - fBytes)
+        const restCount = s.memberKeys.length - 1
+        if (restBytes > 0 && restCount > 0) {
+          fSegments.push({
+            key: '__other_rest__',
+            label: restCount === 1 ? '其他按需图库' : `其他 ${restCount} 个图库`,
+            bytes: restBytes,
+            color: ON_DEMAND_OTHER_COLOR,
+            widthPct: (restBytes / denom) * 100,
+            isOther: true,
+            memberKeys: s.memberKeys.filter((k) => k !== fKey),
+            active: false,
+          })
+        }
+      } else {
+        fSegments.push({ ...s, active: false })
+      }
+    }
+    focus = {
+      key: fKey,
+      label: fLabel,
+      bytes: fBytes,
+      otherBytes: Math.max(0, totalBytes - fBytes),
+      color: fColor,
+      segments: fSegments,
+    }
+  }
+
+  return { totalBytes, limitBytes: safeLimit, freeBytes, segments, focus }
 }

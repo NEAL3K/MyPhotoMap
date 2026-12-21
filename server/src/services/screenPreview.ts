@@ -54,8 +54,11 @@ export function previewUrlSql(alias = 'p'): string {
   return `COALESCE(${a}previewUrl, CASE WHEN ${previewEligibleSql(alias)} THEN '/api/photos/' || ${a}id || '/screen' END)`
 }
 
-/** 给 SELECT * 查出来的照片补上 previewUrl（规则同 previewUrlSql） */
-export function withPreviewUrl<T extends { id: string; previewUrl?: string | null }>(row: T & PreviewInfo): T {
+/** 给 SELECT * 查出来的照片补上 previewUrl（规则同 previewUrlSql；所属图库停用预览时返回 null） */
+export function withPreviewUrl<T extends { id: string; previewUrl?: string | null; scanRoot?: string | null }>(row: T & PreviewInfo): T {
+  if (getPreviewMode(row.scanRoot ?? null) === 'off') {
+    return { ...row, previewUrl: null }
+  }
   if (row.previewUrl) return row
   return { ...row, previewUrl: planScreenPreview(row) ? onDemandPreviewUrl(row.id) : null }
 }
@@ -184,8 +187,8 @@ function pump() {
 /**
  * 保证这张照片的预览存在：已有就直接返回；需要但没有就现场生成并存下；不需要的返回 not-needed
  * （照片被改成不再需要预览时，顺手清掉旧文件和记录）。生成失败返回 error，不抛出。
- * force 为 true 时即使已有文件也重新生成。
- * batch 为 true 表示是后台批量补生成 / 重新生成：只有「预先生成」的图库才做，「查看时生成」的等打开照片时再生成。
+ * force 为 true 时即使已有文件也重新生成（图库停用预览时仍然不生成，force 也越不过）。
+ * batch 为 true 表示是后台批量补生成 / 重新生成：只有「预先生成」的图库才做，「查看时生成」的等打开照片时再生成，停用的不生成。
  */
 export function ensureScreenPreview(
   photoId: string,
@@ -260,13 +263,10 @@ export function recordPreviewViewedByKey(key: string): void {
   }
 }
 
-/**
- * 清理超出全局缓存上限的「查看时生成」预览：
- * - 只针对当前生成方式为 on-demand 的图库；设为 eager（预先生成）的图库不受上限影响
- * - 按 previewLastViewedAt 从早到晚（NULL 视为最久没看过）淘汰，直到总字节数 ≤ 上限
- */
-export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
-  const limitBytes = getPreviewCacheLimitBytes()
+function listOnDemandPreviewCandidates(): {
+  totalBytes: number
+  candidates: { id: string; previewKey: string; size: number; lastViewed: string }[]
+} {
   const db = getDB()
   const rows = db
     .prepare(
@@ -314,6 +314,23 @@ export function evictOnDemandPreviews(): { evicted: number; freedBytes: number }
       lastViewed: r.previewLastViewedAt ?? '',
     })
   }
+  return { totalBytes, candidates }
+}
+
+/** 当前所有「查看时生成」图库已占用的屏幕预览总字节数 */
+export function getOnDemandPreviewBytes(): number {
+  return listOnDemandPreviewCandidates().totalBytes
+}
+
+/**
+ * 清理超出全局缓存上限的「查看时生成」预览：
+ * - 只针对当前生成方式为 on-demand 的图库；设为 eager（预先生成）的图库不受上限影响
+ * - 按 previewLastViewedAt 从早到晚（NULL 视为最久没看过）淘汰，直到总字节数 ≤ 上限
+ */
+export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
+  const limitBytes = getPreviewCacheLimitBytes()
+  const db = getDB()
+  const { totalBytes, candidates } = listOnDemandPreviewCandidates()
 
   if (totalBytes <= limitBytes) return { evicted: 0, freedBytes: 0 }
 
@@ -344,8 +361,8 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     .get(photoId) as PhotoPreviewRow | undefined
   if (!row) return { status: 'missing' }
 
-  // 批量补生成 / 重新生成只管「预先生成」的图库：查看时生成的等打开照片时再生成
-  if (batch && getPreviewMode(row.scanRoot ?? null) === 'on-demand') {
+  // 批量补生成 / 重新生成只管「预先生成」的图库：查看时生成的等打开照片时再生成，停用的永远不生成
+  if (batch && getPreviewMode(row.scanRoot ?? null) !== 'eager') {
     return { status: 'not-needed' }
   }
 
@@ -355,6 +372,11 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
       removeScreenPreview(row.previewKey)
       db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?').run(photoId)
     }
+    return { status: 'not-needed' }
+  }
+
+  // 停用预览的图库永远不生成，force（重新生成）也不例外
+  if (getPreviewMode(row.scanRoot ?? null) === 'off') {
     return { status: 'not-needed' }
   }
 
