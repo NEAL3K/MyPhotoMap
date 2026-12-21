@@ -22,6 +22,10 @@
         </div>
       </div>
       <div class="head-tools">
+        <button v-if="album && album.manualRemovedCount > 0 && !splitting" ref="removedBtn" type="button"
+          class="tool-btn" :aria-expanded="removedOpen" aria-label="查看已移出的照片" @click="removedOpen = true">
+          已移出 {{ album.manualRemovedCount }} 张
+        </button>
         <AlbumLayoutMenu v-model="layoutMode" />
         <AlbumFilterPopover v-model="filter" :facets="facets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
@@ -37,6 +41,9 @@
     <!-- 拆分：选目标（新相册或已有的相册）后确认 -->
     <AlbumSplitDialog v-if="splitAction && album" :album="album" :ids="pickedIds" :action="splitAction" :total="photos.length"
       @close="splitAction = null" @done="onSplitDone" />
+
+    <!-- 已移出照片侧栏：支持查看和一键放回 -->
+    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @restored="onRestored" />
 
     <AlbumToast :notice="notice" variant="album" />
 
@@ -73,7 +80,7 @@
  * 可按相机、镜头、焦段、地点、时间做纯前端的精细筛选；点照片在通用查看器里看大图（胶片条换成相册的齿孔胶片）。
  * 只接收一组照片，不关心它们从哪来（相册接口、预览页按日期取的一段都可以）。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import type { Photo } from '../../stores/photos'
 import type { AlbumSummary } from '../../utils/albumsApi'
@@ -81,6 +88,7 @@ import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
 import AlbumLayoutMenu from './AlbumLayoutMenu.vue'
+import AlbumRemovedDrawer from './AlbumRemovedDrawer.vue'
 import AlbumSplitDialog from './AlbumSplitDialog.vue'
 import AlbumToast from './AlbumToast.vue'
 import type { LayoutMode } from './types'
@@ -176,6 +184,57 @@ function onSplitDone(target: { name: string; isNew: boolean }, action: 'move' | 
   notify(`已把 ${count} 张照片${action === 'move' ? '移到' : '复制到'}${target.isNew ? '新相册' : ''}「${target.name}」`)
 }
 
+// ---- 已移出照片：放回后在照片墙上用琥珀色描边短暂提示重新收进来的照片 ----
+const removedOpen = ref(false)
+const removedBtn = ref<HTMLElement | null>(null)
+let pendingPulse = new Set<string>()
+let pendingPulseTimer = 0
+
+function clearPendingPulse() {
+  clearTimeout(pendingPulseTimer)
+  pendingPulseTimer = 0
+  pendingPulse = new Set()
+}
+
+function onRestored(payload: { returnIds: string[]; clearedCount: number; hasFilter: boolean }) {
+  const { returnIds, clearedCount, hasFilter } = payload
+  if (!hasFilter || returnIds.length === clearedCount) {
+    notify(`已放回 ${clearedCount} 张照片`)
+  } else if (returnIds.length === 0) {
+    notify(`已清掉 ${clearedCount} 条移出记录（不符合当前条件，不会回到相册）`)
+  } else {
+    notify(`已清掉 ${clearedCount} 条移出记录，${returnIds.length} 张已回到相册`)
+  }
+  clearPendingPulse()
+  if (returnIds.length) {
+    pendingPulse = new Set(returnIds)
+    pendingPulseTimer = window.setTimeout(clearPendingPulse, 6000)
+    tryPulseRestored()
+  }
+}
+
+function tryPulseRestored() {
+  if (!pendingPulse.size) return
+  const present = props.photos.filter((p) => pendingPulse.has(p.id)).map((p) => p.id)
+  if (!present.length) return
+  nextTick(() => {
+    requestAnimationFrame(() => {
+      canvasRef.value?.pulsePhotos(present)
+      for (const id of present) pendingPulse.delete(id)
+      if (!pendingPulse.size) clearPendingPulse()
+    })
+  })
+}
+
+watch(() => props.photos, () => {
+  if (pendingPulse.size) tryPulseRestored()
+})
+
+watch(() => props.album?.id, () => {
+  removedOpen.value = false
+  clearPendingPulse()
+})
+
 // Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
 // 走到这里的是没有别的东西盖着的 Esc：先退出拆分的选择状态，再没有了才回相册墙（和点「← 相册」一样，带离开的过渡）
 const router = useRouter()
@@ -196,7 +255,10 @@ onMounted(() => {
   window.addEventListener('keydown', onEscape)
   if (props.startSplit) startSplit()
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onEscape))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onEscape)
+  clearPendingPulse()
+})
 
 // ---- 筛选（含「只看成片」）与排布：只管这次查看，不改相册成员，也不记住；切换相册（页面重新挂载）时回到默认 ----
 const filter = ref(emptyFilter())

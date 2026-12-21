@@ -281,26 +281,30 @@ export const COMMANDS = [
 
   {
     name: 'album show',
-    summary: '查看一本相册；加 --photos 同时列出相册里的照片',
-    usage: 'photomap album show <相册id> [--photos [--edited-only] [--limit N] [--offset N] [--order asc|desc]]',
+    summary: '查看一本相册；加 --photos 同时列出相册里的照片，加 --removed 列出被手动移出的照片',
+    usage: 'photomap album show <相册id> [(--photos [--edited-only] | --removed) [--limit N] [--offset N] [--order asc|desc]]',
     positionals: [{ name: '相册id', required: true, description: '相册 id（正整数，见 album list）' }],
     options: {
       photos: { type: 'boolean', description: '同时列出相册里的照片（每张标明 source：manual 手动加入 / filter 筛选条件归入）' },
+      removed: { type: 'boolean', description: '同时列出被手动移出的照片（带移出时间与是否符合当前筛选条件）' },
       'edited-only': { type: 'boolean', description: '只看成片（需配合 --photos）' },
       ...PAGE_OPTIONS,
     },
     examples: [
       { command: 'photomap album show 3', description: '相册概览' },
       { command: 'photomap album show 3 --photos --edited-only --limit 20 --pretty', description: '前 20 张成片' },
+      { command: 'photomap album show 3 --removed --pretty', description: '查看被手动移出的照片' },
     ],
-    output: '概览对象；加 --photos 时为 { album, photos:{ total, photos:[…, source] } }',
+    output: '概览对象；加 --photos 时为 { album, photos:{ total, photos:[…, source] } }；加 --removed 时为 { album, removed:{ total, photos:[…, removedAt, matchesFilter] } }',
     async run({ positionals, values }) {
       expectPositionals(positionals, 1, 1, 'photomap album show <相册id>')
       const id = parseId(positionals[0])
-      const paging = ['limit', 'offset', 'order', 'edited-only'].filter((k) => values[k] !== undefined)
-      if (!values.photos && paging.length) throw usageError(`${paging.map((k) => '--' + k).join('、')} 需要配合 --photos 使用`)
+      if (values.photos && values.removed) throw usageError('--photos 与 --removed 不能同时使用')
+      if (!values.photos && values['edited-only'] !== undefined) throw usageError('--edited-only 需要配合 --photos 使用')
+      const paging = ['limit', 'offset', 'order'].filter((k) => values[k] !== undefined)
+      if (!values.photos && !values.removed && paging.length) throw usageError(`${paging.map((k) => '--' + k).join('、')} 需要配合 --photos 或 --removed 使用`)
       const album = await api('GET', `/api/albums/${id}`)
-      if (!values.photos) return { data: album, text: () => albumDetail(album) }
+      if (!values.photos && !values.removed) return { data: album, text: () => albumDetail(album) }
       const q = new URLSearchParams()
       const limit = parseInt0(values.limit, '--limit', 1)
       const offset = parseInt0(values.offset, '--offset', 0)
@@ -308,6 +312,19 @@ export const COMMANDS = [
       if (limit !== undefined) q.set('limit', limit)
       if (offset !== undefined) q.set('offset', offset)
       if (order) q.set('order', order)
+      if (values.removed) {
+        const removed = await api('GET', `/api/albums/${id}/removed?${q}`)
+        const fmtTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '-')
+        const afterReset = (p) => (!album.filter ? '手动加入' : p.matchesFilter ? '会收回' : '不收回')
+        return {
+          data: { album, removed },
+          text: () =>
+            `${albumDetail(album)}\n\n${photosTable(removed.photos, [
+              { title: '移出时间', get: (p) => fmtTime(p.removedAt) },
+              { title: '放回后', get: afterReset },
+            ])}\n\n共被移出 ${removed.total} 张，显示 ${removed.photos.length} 张`,
+        }
+      }
       if (values['edited-only']) q.set('editedOnly', '1')
       const photos = await api('GET', `/api/albums/${id}/photos?${q}`)
       return {

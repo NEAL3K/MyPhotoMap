@@ -1,6 +1,6 @@
 <template>
   <div class="row row-block">
-    <span class="row-label">常驻地</span><HelpTip :text="['只用来判断照片是不是在外地拍的，比如自动识别多日旅行时，要求在常驻地以外。不会显示在别的地方', '没有手动设置时，自动取拍照天数最多的城市；可以设置多个，比如在两个城市生活过']" />
+    <span class="row-label">常驻地</span><HelpTip :text="['仅用于判断照片是否为外地拍摄（如自动识别多日旅行时限定在常驻地以外），不在界面其他位置显示', '未手动设置时，自动取拍摄天数最多的城市；支持添加多个（如曾居住于多个城市）']" />
     <p v-if="loadError" class="desc is-error">
       读取失败：{{ loadError }}，<button type="button" class="res-link" @click="load">点击重试</button>
     </p>
@@ -25,7 +25,7 @@
       <div class="res-status">
         <p class="desc">
           <template v-if="state.mode === 'auto'">
-            {{ state.inferred ? '自动推断：拍照天数最多的城市' : '图库里还没有带城市和拍摄日期的照片，暂时推断不出常驻地' }}
+            {{ state.inferred ? '自动推断：拍照天数最多的城市' : '图库中暂无同时包含城市和拍摄日期的照片，暂无法推断常驻地' }}
           </template>
           <template v-else>
             手动设置<template v-if="state.inferred">，自动推断的是 {{ state.inferred.city }}</template>

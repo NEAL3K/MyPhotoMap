@@ -748,7 +748,27 @@ function pulse(id: string) {
   }, 1750)
 }
 
-defineExpose({ focusPhoto })
+let multiPulseTimer = 0
+let multiPulsed: HTMLElement[] = []
+function pulsePhotos(ids: string[]) {
+  clearTimeout(multiPulseTimer)
+  for (const el of multiPulsed) el.classList.remove('pulse')
+  multiPulsed = []
+  for (const id of ids) {
+    const el = cellEl(id)
+    if (!el) continue
+    void el.offsetWidth
+    el.classList.add('pulse')
+    multiPulsed.push(el)
+  }
+  if (!multiPulsed.length) return
+  multiPulseTimer = window.setTimeout(() => {
+    for (const el of multiPulsed) el.classList.remove('pulse')
+    multiPulsed = []
+  }, 1750)
+}
+
+defineExpose({ focusPhoto, pulsePhotos })
 
 // ---------- 滚轮 ----------
 function onWheel(e: WheelEvent) {
@@ -861,6 +881,7 @@ onUnmounted(() => {
   upgradedIds.clear()
   clearTimeout(willTimer)
   clearTimeout(pulseTimer)
+  clearTimeout(multiPulseTimer)
   clearTimeout(settleTimer)
 })
 

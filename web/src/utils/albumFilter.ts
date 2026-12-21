@@ -13,12 +13,12 @@ export const UNKNOWN_DAY = '未知日期'
 
 // ---------- 焦段 ----------
 
-/** 焦距（mm）：EXIF 里可能是数字，也可能是 "31.0 mm" 这样的字符串；取不到或不是正数返回 null */
+/** 焦距（mm）：EXIF 里可能是数字，也可能是 "31.0 mm" 这样的字符串；小于 0.5mm（四舍五入为 0，如异常值 "0.1 mm" / "0.0 mm"）视作无效返回 null */
 export function parseFocalMm(exif: PhotoExif | null | undefined): number | null {
   const v = exif?.FocalLength
   if (v == null) return null
   const n = typeof v === 'number' ? v : parseFloat(String(v).replace(',', '.'))
-  return Number.isFinite(n) && n > 0 ? n : null
+  return Number.isFinite(n) && n >= 0.5 ? n : null
 }
 
 export interface FocalBand {

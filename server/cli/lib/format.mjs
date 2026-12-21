@@ -44,18 +44,35 @@ export function dateRange(from, to) {
   return from === to ? from : `${from ?? '…'} ~ ${to ?? '…'}`
 }
 
+const FOCAL_LABEL = { ultra: '超广', wide: '广角', standard: '标准', 'mid-tele': '中长焦', tele: '长焦' }
+const SLOT_LABEL = { dawn: '清晨', morning: '上午', afternoon: '午后', dusk: '黄昏', night: '夜晚' }
+const ORIENT_LABEL = { landscape: '横构图', portrait: '竖构图', square: '方构图' }
+
 /** 筛选条件的一句话描述 */
 export function describeFilter(f) {
   if (!f || !Object.keys(f).length) return '无筛选条件（只含手动加入的照片）'
   const parts = []
   if (f.dateFrom || f.dateTo) parts.push(`日期 ${dateRange(f.dateFrom, f.dateTo)}`)
-  if (f.cities) parts.push(`城市 ${f.cities.join('/')}`)
-  if (f.placeNames) parts.push(`地名 ${f.placeNames.join('/')}`)
-  if (f.placeGroupIds) parts.push(`地点组 ${f.placeGroupIds.join('/')}`)
+  if (f.dateRanges?.length) parts.push(`日期 ${f.dateRanges.map((r) => (r.from === r.to ? r.from : `${r.from}~${r.to}`)).join('、')}`)
+  const placeParts = []
+  if (f.countries?.length) placeParts.push(...f.countries)
+  if (f.cities?.length) placeParts.push(...f.cities)
+  if (f.placeNames?.length) placeParts.push(...f.placeNames)
+  if (f.placeGroupIds?.length) placeParts.push(...f.placeGroupIds.map((id) => `地点组#${id}`))
+  if (placeParts.length) parts.push(`地点 ${placeParts.join('/')}`)
   if (f.edited === true) parts.push('只要成片')
   if (f.edited === false) parts.push('只要非成片')
-  if (f.cameras) parts.push(`相机 ${f.cameras.join('/')}`)
-  if (f.lenses) parts.push(`镜头 ${f.lenses.join('/')}`)
+  if (f.cameraBrands?.length) parts.push(`品牌 ${f.cameraBrands.join('/')}`)
+  if (f.cameras?.length) parts.push(`相机 ${f.cameras.join('/')}`)
+  if (f.cameraLenses?.length) {
+    parts.push(`相机配镜头 ${f.cameraLenses.map((c) => `${c.camera}（${[...(c.lenses ?? []), ...(c.noLens ? ['未记录镜头'] : [])].join('/')}）`).join('、')}`)
+  }
+  if (f.lenses?.length) parts.push(`镜头 ${f.lenses.join('/')}`)
+  if (f.focalBands?.length) parts.push(`焦段 ${f.focalBands.map((k) => FOCAL_LABEL[k] ?? k).join('/')}`)
+  else if (f.focalMin != null || f.focalMax != null) parts.push(`焦段 ${f.focalMin ?? 0}–${f.focalMax ?? '∞'}mm`)
+  if (f.timeSlots?.length) parts.push(`时段 ${f.timeSlots.map((k) => SLOT_LABEL[k] ?? k).join('/')}`)
+  if (f.orientations?.length) parts.push(`构图 ${f.orientations.map((k) => ORIENT_LABEL[k] ?? k).join('/')}`)
+  if (f.folders?.length) parts.push(`文件夹 ${f.folders.join('、')}`)
   return parts.join('，')
 }
 

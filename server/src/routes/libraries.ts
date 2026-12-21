@@ -5,6 +5,7 @@ import { getLibraryStorage } from '../services/libraryStorage'
 import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
+import { getLibraryFolderTree } from '../services/folderTree'
 
 export const librariesRouter = Router()
 
@@ -144,6 +145,15 @@ librariesRouter.post('/geocode/clear-auto', requireToken, (req, res) => {
       keptSharedGroups = res1.keptSharedGroups
     }
     res.json({ ok: true, clearedGroups, keptSharedGroups })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 已扫描图库的文件夹树：从数据库现有 storageKey 聚合每个目录的照片数（含子目录合计），不重扫硬盘
+librariesRouter.get('/folders', (_req, res) => {
+  try {
+    res.json(getLibraryFolderTree())
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

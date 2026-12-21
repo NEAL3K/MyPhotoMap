@@ -2,6 +2,7 @@ import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { BRIEF_COLUMNS, FROM_PHOTOS, orderLimitSql, type BriefPhoto, type PageOptions } from './photoQuery'
 import { DAY_SQL, filterToSql, isEmptyFilter, validateFilter, type PhotoFilter } from './photoFilter'
+import { diagnoseZeroFilter, type ZeroHint } from './albumFacets'
 
 /**
  * 相册成员规则（唯一定义处）：
@@ -439,24 +440,80 @@ export function listLoosePhotos(opts: PageOptions = {}): { total: number; photos
 
 // ---------- 预览（只读，不改任何数据） ----------
 
-/** 新建相册会收进哪些照片：给定筛选条件，返回数量、成片数、日期范围和前若干张 */
-export function previewFilter(input: unknown): { total: number; editedCount: number; dateFrom: string | null; dateTo: string | null; sample: BriefPhoto[] } {
+/** 新建相册会收进哪些照片：给定筛选条件，返回数量、成片数、日期范围、按时间均匀取样的若干张和零匹配诊断 */
+export function previewFilter(input: unknown): {
+  total: number
+  editedCount: number
+  dateFrom: string | null
+  dateTo: string | null
+  sample: BriefPhoto[]
+  zeroHint: ZeroHint | null
+} {
   const body = asBody(input)
   assertKeys(body, ['filter', 'limit'])
   const filter = validateFilter(body.filter)
-  if (isEmptyFilter(filter)) return { total: 0, editedCount: 0, dateFrom: null, dateTo: null, sample: [] } // 没有条件的相册只含手动加入的照片
-  const limit = body.limit == null ? 20 : body.limit
+  if (isEmptyFilter(filter)) return { total: 0, editedCount: 0, dateFrom: null, dateTo: null, sample: [], zeroHint: null } // 没有条件的相册只含手动加入的照片
+  const limit = body.limit == null ? 12 : body.limit
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0 || limit > 1000) throw new ApiError(400, 'limit 必须是 0 到 1000 之间的整数')
   const { where, params } = filterToSql(filter)
   const db = getDB()
   const stat = db
     .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(p.isEdited = 1), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
     .get(...params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
-  const tail = orderLimitSql({ limit })
-  const sample = limit
-    ? (db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[])
-    : []
-  return { total: stat.n, editedCount: stat.edited, dateFrom: stat.dFrom, dateTo: stat.dTo, sample }
+
+  let sample: BriefPhoto[] = []
+  if (limit > 0 && stat.n > 0) {
+    if (stat.n <= limit) {
+      const tail = orderLimitSql({ limit })
+      sample = db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[]
+    } else {
+      // 按时间均匀取样：取出有序 id 列表后均匀抽 limit 个，避免在 SQL 里反复 OFFSET
+      const orderedIds = db
+        .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC`)
+        .all(...params) as { id: string }[]
+      const picked: string[] = []
+      const seen = new Set<number>()
+      for (let i = 0; i < limit; i++) {
+        const idx = limit === 1 ? 0 : Math.min(orderedIds.length - 1, Math.floor((i * (orderedIds.length - 1)) / (limit - 1)))
+        if (seen.has(idx)) continue
+        seen.add(idx)
+        picked.push(orderedIds[idx].id)
+      }
+      if (picked.length) {
+        const rows = db
+          .prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE p.id IN (${picked.map(() => '?').join(',')})`)
+          .all(...picked) as BriefPhoto[]
+        const byId = new Map(rows.map((r) => [r.id, r]))
+        sample = picked.map((id) => byId.get(id)).filter((r): r is BriefPhoto => !!r)
+      }
+    }
+  }
+
+  const zeroHint = stat.n === 0 ? diagnoseZeroFilter(filter) : null
+  return { total: stat.n, editedCount: stat.edited, dateFrom: stat.dFrom, dateTo: stat.dTo, sample, zeroHint }
+}
+
+/**
+ * 新建相册预览里的照片网格：按拍摄时间顺序分批取出命中的照片（只含网格要用的轻量字段），
+ * 前端在网格内滚动到底时再取下一批。没有条件时返回空
+ */
+export function previewFilterPage(input: unknown): { photos: { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isEdited: number | null; localDay: string | null }[] } {
+  const body = asBody(input)
+  assertKeys(body, ['filter', 'offset', 'limit'])
+  const filter = validateFilter(body.filter)
+  if (isEmptyFilter(filter)) return { photos: [] }
+  const limit = body.limit == null ? 60 : body.limit
+  const offset = body.offset == null ? 0 : body.offset
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 500) throw new ApiError(400, 'limit 必须是 1 到 500 之间的整数')
+  if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0) throw new ApiError(400, 'offset 必须是不小于 0 的整数')
+  const { where, params } = filterToSql(filter)
+  const photos = getDB()
+    .prepare(
+      `SELECT p.id, p.thumbnailUrl, p.miniThumbnailUrl, p.isEdited, ${DAY_SQL()} AS localDay FROM photos p WHERE ${where}
+       ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, limit, offset) as { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isEdited: number | null; localDay: string | null }[]
+  return { photos }
 }
 
 /**
@@ -495,4 +552,44 @@ export function membershipOf(input: unknown): { albumId: number; memberIds: stri
     }
     return { albumId: r.id, memberIds }
   })
+}
+
+// ---------- 手动移出的照片 ----------
+
+export type RemovedPhoto = BriefPhoto & {
+  removedAt: string | null // album_photos.addedAt（移出时间）
+  matchesFilter: boolean // 当前筛选条件下是否会被自动收进（无筛选条件的相册恒为 false）
+}
+
+/**
+ * 列出相册里手动移出（mode = -1）的照片，支持分页和按拍摄时间排序（无日期排最后）。
+ * 同时返回 removedAt（移出时间）与 matchesFilter（清除移出记录后是否符合当前筛选条件），
+ * 不改已有 previewPhotos（它走 membershipSql，会把 mode = -1 全部算作 nonMembers）。
+ */
+export function listRemovedPhotos(albumId: number, opts: PageOptions = {}): { total: number; photos: RemovedPhoto[] } {
+  const row = getRow(albumId)
+  const filter = parseStoredFilter(row.filter)
+  const f = isEmptyFilter(filter) ? null : filterToSql(filter)
+  const matchExpr = f ? `(CASE WHEN (${f.where}) THEN 1 ELSE 0 END)` : '0'
+  const matchParams = f ? f.params : []
+  const db = getDB()
+  const total = (
+    db
+      .prepare('SELECT COUNT(*) AS n FROM album_photos ap JOIN photos p ON p.id = ap.photoId WHERE ap.albumId = ? AND ap.mode = -1')
+      .get(albumId) as { n: number }
+  ).n
+  const tail = orderLimitSql(opts)
+  const raw = db
+    .prepare(
+      `SELECT ${BRIEF_COLUMNS}, ap.addedAt AS removedAt, ${matchExpr} AS matchesFilter
+       FROM album_photos ap
+       JOIN photos p ON p.id = ap.photoId
+       LEFT JOIN place_groups g ON g.id = p.placeGroupId
+       WHERE ap.albumId = ? AND ap.mode = -1${tail.sql}`,
+    )
+    .all(...matchParams, albumId, ...tail.params) as (BriefPhoto & { removedAt: string | null; matchesFilter: number })[]
+  return {
+    total,
+    photos: raw.map((r) => ({ ...r, matchesFilter: r.matchesFilter === 1 })),
+  }
 }
