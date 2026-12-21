@@ -98,7 +98,7 @@ export type LibKindStatus = { text: string; warn: boolean; muted: boolean }
 
 /**
  * 单个图库某一类缓存的一格状态文字（批量表的格子、关系图卡片的明细行共用）：
- * 「已停用」「无 HEIC」「无大图」「已完成」「差 N 张」或预览的「已有 / 可生成」。
+ * 「已关闭」「无 HEIC」「无大图」「已完成」「差 N 张」或预览的「已存 / 可准备」。
  * 数字来自 libKindPlan，和节点、卡片顶部、补齐按钮同源。
  */
 export function libKindStatus(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSummary | undefined): LibKindStatus {

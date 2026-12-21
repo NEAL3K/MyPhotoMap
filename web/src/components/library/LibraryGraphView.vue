@@ -129,7 +129,7 @@
 
         <!-- 锁：原图 → 缩略图 -->
         <g class="lgv-lock" :class="dotCls('thumb')" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posThumb.cy)})`"
-          v-tooltip="'相册墙离不开缩略图，无法停用'">
+          v-tooltip="'相册墙离不开缩略图，无法关闭'">
           <circle class="lgv-lock-bg" r="9.5" />
           <g transform="translate(-5.5, -5.5)">
             <rect x="2.2" y="5" width="6.6" height="4.8" rx="1" class="lgv-lock-ico" />
@@ -153,7 +153,7 @@
 
         <!-- 圆点：原图 → 高像素预览 -->
         <g class="lgv-dot-ctl" :class="dotCls('preview')" :transform="`translate(${midX(ORIG_R, C2_X)}, ${midY(ORIG_CY, posPreview.cy)})`"
-          role="button" tabindex="0" aria-label="切换高像素预览生成方式"
+          role="button" tabindex="0" aria-label="切换高像素预览方式"
           v-tooltip="previewTip"
           @click.stop="openPreviewPop($event)"
           @keydown.enter.prevent="openPreviewPop($event)"
@@ -213,15 +213,15 @@
       <!-- 图例 -->
       <div class="lgv-legend" aria-hidden="true">
         <span><i class="sw solid"></i>已开启</span>
-        <span><i class="sw dashed"></i>查看时生成</span>
-        <span><i class="sw off"></i>已停用</span>
+        <span><i class="sw dashed"></i>看时再备</span>
+        <span><i class="sw off"></i>已关闭</span>
         <span><i class="sw run"></i>运行中</span>
-        <span><i class="sw lock"></i>不可停用</span>
+        <span><i class="sw lock"></i>不可关闭</span>
         <span class="lgv-legend-hint">点节点管文件 · 点圆点管开关</span>
       </div>
     </div>
 
-    <!-- 节点详情卡片（单图库完整维护操作 / 全部图库明细与预览上限）。
+    <!-- 节点详情卡片（单图库三行卡片 / 全部图库明细与缓存上限）。
          外面套一层高度动画：展开 / 收起时下面的内容平滑让位，不会瞬间跳动 -->
     <div ref="cardWrapRef" class="lgv-card-wrap" :class="{ open: !!selectedNode }">
       <div class="lgv-card-clip">
@@ -256,23 +256,23 @@
     <Teleport to="body">
       <div v-if="pvPopOpen" ref="pvPopRef" class="settings-dialog lgv-pop" role="menu" :style="pvPopStyle" @click.stop>
         <button type="button" role="menuitem" class="lgv-pop-item" :class="{ on: agg.preview.mode === 'eager' }"
-          @click="pickPreviewMode('eager')">
+          v-tooltip="PREVIEW_MODE_COPY.eager.tip" @click="pickPreviewMode('eager')">
           <span class="lgv-line-swatch solid"></span>
-          <span>预先生成</span>
-          <span class="lgv-pop-sub">扫描时生成</span>
+          <span>{{ PREVIEW_MODE_COPY.eager.label }}</span>
+          <span class="lgv-pop-sub">打开最快</span>
         </button>
         <button type="button" role="menuitem" class="lgv-pop-item" :class="{ on: agg.preview.mode === 'on-demand' }"
-          @click="pickPreviewMode('on-demand')">
+          v-tooltip="PREVIEW_MODE_COPY['on-demand'].tip" @click="pickPreviewMode('on-demand')">
           <span class="lgv-line-swatch dashed"></span>
-          <span>查看时生成</span>
-          <span class="lgv-pop-sub">打开时生成</span>
+          <span>{{ PREVIEW_MODE_COPY['on-demand'].label }}</span>
+          <span class="lgv-pop-sub">更省空间</span>
         </button>
         <div class="lgv-pop-sep"></div>
         <button type="button" role="menuitem" class="lgv-pop-item danger" :class="{ on: agg.preview.mode === 'off' }"
-          @click="pickPreviewMode('off')">
+          v-tooltip="PREVIEW_MODE_COPY.off.tip" @click="pickPreviewMode('off')">
           <span class="lgv-line-swatch off"></span>
-          <span>不生成</span>
-          <span class="lgv-pop-sub">退回原图</span>
+          <span>{{ PREVIEW_MODE_COPY.off.option }}</span>
+          <span class="lgv-pop-sub">直接看原图</span>
         </button>
       </div>
     </Teleport>
@@ -286,7 +286,7 @@
         </button>
         <button type="button" role="menuitem" class="lgv-pop-item danger" @click="pickFeatureState(true)">
           <span class="lgv-line-swatch off"></span>
-          <span>全部停用「{{ featName(featPopKey) }}」</span>
+          <span>全部关闭「{{ featName(featPopKey) }}」</span>
         </button>
       </div>
     </Teleport>
@@ -298,7 +298,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
 import { scrollParentOf, smoothScrollTo } from './graphLayout'
-import { batchPlan } from './libraryCachePlan'
+import { batchPlan, PREVIEW_MODE_COPY } from './libraryCachePlan'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
@@ -462,9 +462,9 @@ function revealCard(expanded = false) {
   if (!sc || !canvas || !wrap || !keepTop || !selectedNode.value) return
   const scRect = sc.getBoundingClientRect()
   const toContent = (r: DOMRect) => r.top - scRect.top + sc.scrollTop
-  // 用卡片占位框（至少 250px 高）的底边算，这样每张卡片的滚动目标一样
+  // 按卡片实际自然高度计算底边，不人为垫高留白
   const wr = wrap.getBoundingClientRect()
-  const bottom = toContent(wr) + Math.max(wr.height, 250)
+  const bottom = toContent(wr) + wr.height
   const t1 = bottom - sc.clientHeight + EDGE_PAD
   // 用户主动展开明细 / 上限设置时，允许多滚一点把新内容带进来，但树至少还留 120px 在视野里
   const t2 = expanded
@@ -703,9 +703,13 @@ const agg = computed(() => {
     } else {
       pvMode = 'mixed'
       const parts: string[] = []
-      if (eager > 0) parts.push(`预先 ${eager}`)
-      if (onDemand > 0) parts.push(`查看时 ${onDemand}`)
-      if (off > 0) parts.push(`停用 ${off}`)
+      if (kinds === 3) {
+        parts.push(`提前 ${eager}`, `看时 ${onDemand}`, `关闭 ${off}`)
+      } else {
+        if (eager > 0) parts.push(`${PREVIEW_MODE_COPY.eager.label} ${eager}`)
+        if (onDemand > 0) parts.push(`${PREVIEW_MODE_COPY['on-demand'].label} ${onDemand}`)
+        if (off > 0) parts.push(`${PREVIEW_MODE_COPY.off.label} ${off}`)
+      }
       pvCountText = parts.join(' · ')
     }
   }
@@ -736,7 +740,7 @@ const agg = computed(() => {
       ...taskProgress('mini-thumb', rootSet),
       dotTone: dotOf(miniA.state, miniDone, miniPhotos),
       desc: miniA.state === 'off'
-        ? `已停用${miniBytes > 0 ? ` · ${formatBytes(miniBytes)}` : ''}`
+        ? `已关闭${miniBytes > 0 ? ` · ${formatBytes(miniBytes)}` : ''}`
         : `${formatBytes(miniBytes)} · ${miniPhotos === 0 ? '无照片' : miniDone >= miniPhotos ? '已完成' : `差 ${(miniPhotos - miniDone).toLocaleString()}`}`,
     },
     hash: {
@@ -745,7 +749,7 @@ const agg = computed(() => {
       ...taskProgress('thumbhash', rootSet),
       dotTone: dotOf(hashA.state, hashDone, hashPhotos),
       desc: hashA.state === 'off'
-        ? `已停用${hashBytes > 0 ? ` · ${formatBytes(hashBytes)}` : ''}`
+        ? `已关闭${hashBytes > 0 ? ` · ${formatBytes(hashBytes)}` : ''}`
         : `${formatBytes(hashBytes)} · ${hashPhotos === 0 ? '无照片' : hashDone >= hashPhotos ? '已完成' : `差 ${(hashPhotos - hashDone).toLocaleString()}`}`,
     },
     heic: {
@@ -754,7 +758,7 @@ const agg = computed(() => {
       ...taskProgress('heic', rootSet),
       dotTone: dotOf(heicA.state, heicDone, heicEligible),
       desc: heicA.state === 'off'
-        ? `已停用${heicBytes > 0 ? ` · ${formatBytes(heicBytes)}` : ''}`
+        ? `已关闭${heicBytes > 0 ? ` · ${formatBytes(heicBytes)}` : ''}`
         : heicEligible === 0
           ? '无 HEIC 照片'
           : `${formatBytes(heicBytes)} · ${heicDone >= heicEligible ? '已完成' : `${heicDone}/${heicEligible}`}`,
@@ -766,11 +770,11 @@ const agg = computed(() => {
       ...taskProgress('preview', rootSet),
       dotTone: dotOf(pvMode === 'off' ? 'off' : 'on', pvDone, pvEligible),
       desc: pvMode === 'off'
-        ? `已停用${pvBytes > 0 ? ` · ${formatBytes(pvBytes)}` : ''}`
+        ? `已关闭${pvBytes > 0 ? ` · ${formatBytes(pvBytes)}` : ''}`
         : pvMode === 'on-demand'
-          ? `${formatBytes(pvBytes)} · 查看时生成`
+          ? `${formatBytes(pvBytes)} · ${PREVIEW_MODE_COPY['on-demand'].label}`
           : pvEligible === 0
-            ? pvMode === 'mixed' ? `${formatBytes(pvBytes)} · 无需补齐` : '无高像素图片'
+            ? pvMode === 'mixed' ? `${formatBytes(pvBytes)} · 无需补齐` : '无高像素照片'
             : pvMode === 'mixed'
               ? `${formatBytes(pvBytes)} · ${pvDone}/${pvEligible}`
               : `${formatBytes(pvBytes)} · ${pvDone >= pvEligible ? '已完成' : `${pvDone}/${pvEligible}`}`,
@@ -780,7 +784,7 @@ const agg = computed(() => {
       ...taskProgress('geocode', rootSet),
       dotTone: dotOf(geoA.state, namedGroups, placeGroups),
       desc: geoA.state === 'off'
-        ? `已停用自动 · ${namedGroups}/${placeGroups}`
+        ? `已关闭自动 · ${namedGroups}/${placeGroups}`
         : placeGroups === 0
           ? '无 GPS 地点'
           : `已有 ${namedGroups}/${placeGroups}`,
@@ -829,7 +833,7 @@ type NodeSpec = {
   dotR: number
   title: string
   sub: string
-  /** 状态不一致时的第三行（如「预先 1 · 查看时 7」「已开 7/8」），字号与第二行一样 */
+  /** 状态不一致时的第三行（如「提前备好 1 · 看时再备 7」「已开 7/8」），字号与第二行一样 */
   sub2?: string
   aria: string
   off: boolean
@@ -919,20 +923,20 @@ const featName = (k: FeatureKey) => FEAT_NAMES[k]
 function featureAria(key: FeatureKey, state: EdgeState) {
   if (state === 'off') return `开启${FEAT_NAMES[key]}`
   if (state === 'mixed') return `统一设置${FEAT_NAMES[key]}`
-  return `停用${FEAT_NAMES[key]}`
+  return `关闭${FEAT_NAMES[key]}`
 }
 
 function edgeTip(key: FeatureKey, state: EdgeState, countText: string) {
-  if (state === 'off') return `已停用，点圆点重新开启「${FEAT_NAMES[key]}」`
-  if (state === 'mixed') return `${countText}，点圆点统一开启或停用`
-  return `已开启，点圆点停用「${FEAT_NAMES[key]}」`
+  if (state === 'off') return `已关闭，点圆点重新开启「${FEAT_NAMES[key]}」`
+  if (state === 'mixed') return `${countText}，点圆点统一开启或关闭`
+  return `已开启，点圆点关闭「${FEAT_NAMES[key]}」`
 }
 
 const previewTip = computed(() => {
   const m = agg.value.preview.mode
-  if (m === 'eager') return '预先生成（点圆点切换）'
-  if (m === 'on-demand') return '查看时生成（点圆点切换）'
-  if (m === 'off') return '已停用（点圆点重新开启）'
+  if (m === 'eager') return PREVIEW_MODE_COPY.eager.tip
+  if (m === 'on-demand') return PREVIEW_MODE_COPY['on-demand'].tip
+  if (m === 'off') return `${PREVIEW_MODE_COPY.off.tip}（点圆点重新开启）`
   return `${agg.value.preview.countText}（点圆点统一设置）`
 })
 
@@ -1618,34 +1622,16 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
   border-radius: 2px;
 }
 
-/* 卡片过渡 */
+/* 卡片过渡：按卡片自然高度展开，不加固定高度占位，避免矮卡片下面留白 */
 .lgv-card-wrap {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
-/* 占位：卡片打开时这一格至少 250px 高（卡片更高时跟着卡片），收起时一起回落 */
-.lgv-card-wrap::before {
-  content: '';
-  grid-area: 1 / 1;
-  height: 0;
-  transition: height 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
-}
-
-.lgv-card-clip {
-  grid-area: 1 / 1;
-}
-
-/* 展开时直接占好位置（树不动，滚动动画才能一步到位）；只有收起时高度才平滑回落，避免滚动位置被突然截断 */
+/* 展开时直接占好自然高度（树不动，滚动动画才能一步到位）；只有收起时高度才平滑回落 */
 .lgv-card-wrap.open {
   grid-template-rows: 1fr;
-  transition: none;
-}
-
-/* 不管哪张卡片都占同样高的位置：切换节点时可滚动区域的高度不变，树在屏幕上的位置也就不会跟着卡片高矮挪动 */
-.lgv-card-wrap.open::before {
-  height: 250px;
   transition: none;
 }
 
@@ -1695,7 +1681,6 @@ html[data-motion='low'] .lgv-lock,
 html[data-motion='low'] .lgv-scope-btn,
 html[data-motion='low'] .lgv-scope-caret,
 html[data-motion='low'] .lgv-card-wrap,
-html[data-motion='low'] .lgv-card-wrap::before,
 html[data-motion='low'] .lgv-card-clip {
   transition: none !important;
 }

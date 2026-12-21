@@ -173,7 +173,7 @@
                   @disconnect-feature="askGraphDisconnect"
                   @reconnect-feature="askGraphReconnect"
                   @set-preview-mode="onGraphSetPreviewMode"
-                  @batch-kind-fill="doBatchKindFill"
+                  @batch-kind-fill="askBatchKindFill"
                   @batch-kind-rebuild="askBatchKindRebuild"
                   @batch-kind-delete="askBatchKindDelete" />
                 <LibraryBatchTable v-else
@@ -380,10 +380,10 @@
             <p class="lc-sub">原图文件不受影响；设为「看时再备」的图库打开照片时会重新备好（可在设置中调整「缓存上限」）。</p>
           </LibraryConfirm>
 
-          <!-- 关系图：断开连线（停用项）确认 -->
+          <!-- 关系图：关闭项确认 -->
           <LibraryConfirm :show="confirmKind === 'graph-disconnect'"
-            :title="graphDiscCtx?.title ?? '断开连线'"
-            confirm-text="断开" danger :busy="graphOpBusy" :error="graphOpError"
+            :title="graphDiscCtx?.title ?? '关闭这一项'"
+            confirm-text="关闭" danger :busy="graphOpBusy" :error="graphOpError"
             @confirm="doGraphDisconnect" @cancel="confirmKind = null">
             <template v-if="graphDiscCtx">
               <p>{{ graphDiscCtx.body }}</p>
@@ -396,9 +396,9 @@
             </template>
           </LibraryConfirm>
 
-          <!-- 关系图：重新连接后询问是否马上补齐 -->
+          <!-- 关系图：重新开启后询问是否马上补齐 -->
           <LibraryConfirm :show="confirmKind === 'graph-reconnect'"
-            :title="graphRecCtx?.title ?? '已重新连接'"
+            :title="graphRecCtx?.title ?? '已重新开启'"
             :confirm-text="graphRecCtx?.confirmText ?? '马上补齐'"
             :busy="graphOpBusy" :error="graphOpError"
             @confirm="doGraphReconnectFill" @cancel="confirmKind = null">
@@ -432,9 +432,19 @@
             <p class="lc-sub">之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
           </LibraryConfirm>
 
-          <!-- 全局关系图：单类批量删除确认 -->
+          <!-- 全局关系图：单类批量补齐确认 -->
+          <LibraryConfirm :show="confirmKind === 'batch-kind-fill'"
+            :title="batchKindFillCtx?.title ?? '补齐缓存'" confirm-text="开始补齐"
+            :busy="batchBusy" :error="batchOpError" @confirm="doBatchKindFill" @cancel="confirmKind = null">
+            <template v-if="batchKindFillCtx">
+              <p>{{ batchKindFillCtx.body }}</p>
+              <p v-for="n in batchKindFillCtx.notes" :key="n" class="lc-sub">{{ n }}。</p>
+            </template>
+          </LibraryConfirm>
+
+          <!-- 全局关系图：单类批量清理缓存确认 -->
           <LibraryConfirm :show="confirmKind === 'batch-kind-delete'"
-            :title="batchKindDelCtx?.title ?? '删除缓存'" confirm-text="删除" danger
+            :title="batchKindDelCtx?.title ?? '清理缓存'" confirm-text="清理缓存" danger
             :busy="batchBusy" :error="batchOpError" @confirm="doBatchKindDelete" @cancel="confirmKind = null">
             <template v-if="batchKindDelCtx">
               <p>{{ batchKindDelCtx.body }}</p>
@@ -444,11 +454,12 @@
 
           <!-- 全局关系图：单类批量重新生成确认 -->
           <LibraryConfirm :show="confirmKind === 'batch-kind-rebuild'"
-            :title="batchKindRebuildCtx?.title ?? '重新生成'" confirm-text="开始重新生成"
+            :title="batchKindRebuildCtx?.title ?? '全部重新生成'" confirm-text="开始重新生成"
             :busy="batchBusy" :error="batchOpError" @confirm="doBatchKindRebuild" @cancel="confirmKind = null">
             <template v-if="batchKindRebuildCtx">
               <p>{{ batchKindRebuildCtx.body }}</p>
               <p v-if="batchKindRebuildCtx.note" class="lc-sub">{{ batchKindRebuildCtx.note }}</p>
+              <p v-for="n in batchKindRebuildCtx.notes" :key="n" class="lc-sub">{{ n }}。</p>
             </template>
           </LibraryConfirm>
         </div>
@@ -487,7 +498,7 @@ import {
 } from './types'
 import '../settings/settings.css'
 import './library-buttons.css'
-import { batchPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
+import { batchPlan, generatedCount, kindPlanOf, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind } from './libraryCachePlan'
 
 type ThumbStatus = { total: number; done: number; pending: number; missingSource: number; bytes: number }
 type MiniThumbStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
@@ -605,6 +616,7 @@ type ConfirmKind =
   | 'rebuild-cache'
   | 'batch-op'
   | 'batch-del-preview'
+  | 'batch-kind-fill'
   | 'batch-kind-delete'
   | 'batch-kind-rebuild'
   | 'graph-disconnect'
@@ -614,9 +626,10 @@ type ConfirmKind =
   | null
 const confirmKind = ref<ConfirmKind>(null)
 
-// 全局关系图单类批量删除 / 重新生成上下文
+// 全局关系图单类批量补齐 / 清理 / 重新生成上下文
+const batchKindFillCtx = ref<{ kind: CacheKind; targets: LibraryInfo[]; title: string; body: string; notes: string[] } | null>(null)
 const batchKindDelCtx = ref<{ kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'; targets: LibraryInfo[]; title: string; body: string; note: string } | null>(null)
-const batchKindRebuildCtx = ref<{ kind: CacheKind; targets: LibraryInfo[]; title: string; body: string; note?: string } | null>(null)
+const batchKindRebuildCtx = ref<{ kind: CacheKind; targets: LibraryInfo[]; title: string; body: string; note?: string; notes: string[] } | null>(null)
 
 // 关系图断开 / 重连确认上下文
 type GraphDiscCtx = {
@@ -753,8 +766,6 @@ const batchDelPreviewBytes = computed(() => {
   }
   return total
 })
-
-const OFF_ROW_TIP = '已停用，先在关系图里连上才能重新生成'
 
 // 构建 A 方案分组维护行数据
 const maintGroups = computed<MaintGroupSpec[]>(() => {
@@ -1043,6 +1054,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     label: '高像素预览',
     tone: 'sc-preview',
     tag: modeLabel,
+    tagTip: PREVIEW_MODE_COPY[l.previewMode].tip,
     help: [
       '给约 1250 万像素以上的照片另存一份屏幕大小的预览，打开查看器时先显示它',
       `提前备好：${PREVIEW_MODE_COPY.eager.tip}`,
@@ -1642,21 +1654,37 @@ function askBatchRemove() {
 
 // ===== 关系图操作（全局树单类批量操作） =====
 const KIND_META: Record<CacheKind, { label: string; url: string; delUrl?: string; note: string }> = {
-  thumb: { label: '缩略图', url: '/api/thumbs/backfill', note: '会一并刷新从它派生的占位图和迷你缩略图。' },
+  thumb: { label: '缩略图', url: '/api/thumbs/backfill', note: '会一并刷新占位图和迷你缩略图。' },
   'mini-thumb': { label: '迷你缩略图', url: '/api/mini-thumbs/backfill', delUrl: '/api/mini-thumbs', note: '相册内页全貌视图会回退到常规缩略图。' },
   thumbhash: { label: '占位图', url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', note: '相册内页和查看器背景会回退到平均色。' },
   heic: { label: 'HEIC 转换', url: '/api/heic/backfill', delUrl: '/api/heic', note: '查看器在重新转换前无法显示这些 HEIC 照片。' },
-  preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: '原图不受影响；之后打开照片时仍会现场生成。' },
+  preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: '原图不受影响；打开照片时会重新备好。' },
 }
 
-async function doBatchKindFill(kind: CacheKind, allTargets: LibraryInfo[]) {
-  // 已停用的项、查看时生成的预览不参与补齐（后端同样会跳过）
-  const targets = allTargets.filter((l) => skipReasonOf(kind, l) === null)
-  if (!targets.length) return
+function askBatchKindFill(kind: CacheKind, allTargets: LibraryInfo[]) {
+  const plan = kindPlanOf(kind, allTargets, maintSummaries.value)
+  const targets = plan.fillLibs
+  if (!targets.length || plan.fill === 0) return
+  const meta = KIND_META[kind]
+  batchOpError.value = ''
+  batchKindFillCtx.value = {
+    kind,
+    targets,
+    title: `补齐 ${targets.length} 个图库的${meta.label}`,
+    body: `将为所选 ${targets.length} 个图库补齐 ${plan.fill.toLocaleString()} 张${meta.label}，依次加入后台队列。`,
+    notes: skipNotes([plan]),
+  }
+  confirmKind.value = 'batch-kind-fill'
+}
+
+async function doBatchKindFill() {
+  const ctx = batchKindFillCtx.value
+  if (!ctx) return
   batchBusy.value = true
+  batchOpError.value = ''
   try {
-    const meta = KIND_META[kind]
-    for (const l of targets) {
+    const meta = KIND_META[ctx.kind]
+    for (const l of ctx.targets) {
       try {
         const d = await authJson(meta.url, 'POST', { root: l.root, mode: 'fill' })
         if (d?.task) adoptTask(d.task as TaskInfo)
@@ -1664,23 +1692,26 @@ async function doBatchKindFill(kind: CacheKind, allTargets: LibraryInfo[]) {
         if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
       }
     }
-    showRemoved(`已将 ${targets.length} 个图库的「${meta.label}」补齐任务加入队列`)
+    confirmKind.value = null
+    showRemoved(`已将 ${ctx.targets.length} 个图库的「${meta.label}」补齐任务加入队列`)
   } finally {
     batchBusy.value = false
   }
 }
 
 function askBatchKindRebuild(kind: CacheKind, allTargets: LibraryInfo[]) {
-  const targets = allTargets.filter((l) => skipReasonOf(kind, l) === null)
-  if (!targets.length) return
+  const plan = kindPlanOf(kind, allTargets, maintSummaries.value)
+  const targets = plan.rebuildLibs
+  if (!targets.length || plan.rebuild === 0) return
   const meta = KIND_META[kind]
   batchOpError.value = ''
   batchKindRebuildCtx.value = {
     kind,
     targets,
-    title: `重新生成 ${targets.length} 个图库的${meta.label}`,
-    body: `将为所选 ${targets.length} 个图库全部重新生成${meta.label}，依次加入后台队列。`,
+    title: `全部重新生成 ${targets.length} 个图库的${meta.label}`,
+    body: `将为所选 ${targets.length} 个图库重新生成 ${plan.rebuild.toLocaleString()} 张${meta.label}，覆盖已有文件并依次加入后台队列。`,
     note: meta.note,
+    notes: skipNotes([plan]),
   }
   confirmKind.value = 'batch-kind-rebuild'
 }
@@ -1710,14 +1741,15 @@ async function doBatchKindRebuild() {
 function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]) {
   if (!targets.length) return
   const meta = KIND_META[kind]
+  const count = generatedCount(kind, targets, maintSummaries.value)
   const bytes = bytesOfKindForTargets(kind, targets)
   const sizeText = bytes > 0 ? `，预计腾出 ${formatBytes(bytes)}` : ''
   batchOpError.value = ''
   batchKindDelCtx.value = {
     kind,
     targets,
-    title: `删除 ${targets.length} 个图库的${meta.label}`,
-    body: `将删除所选 ${targets.length} 个图库已生成的${meta.label}${sizeText}。`,
+    title: `清理 ${targets.length} 个图库的${meta.label}缓存`,
+    body: `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张${meta.label}${sizeText}。`,
     note: `${meta.note} 原图文件不受影响。`,
   }
   confirmKind.value = 'batch-kind-delete'
@@ -1745,9 +1777,9 @@ async function doBatchKindDelete() {
       void heicMaint.load(cur.value.root)
       void pvMaint.load(cur.value.root)
     }
-    showRemoved(`已删除所选图库的${KIND_META[ctx.kind].label}，腾出 ${formatBytes(freed)}`)
+    showRemoved(`已清理所选图库的${KIND_META[ctx.kind].label}缓存，腾出 ${formatBytes(freed)}`)
   } catch (e: any) {
-    batchOpError.value = e?.message || '删除失败'
+    batchOpError.value = e?.message || '清理失败'
   } finally {
     batchBusy.value = false
   }
@@ -1779,10 +1811,10 @@ function askGraphDisconnect(feature: FeatureKey, targets: LibraryInfo[]) {
     graphDiscCtx.value = {
       kind: 'geocode',
       targets,
-      title: '断开自动查地名',
-      body: `断开后，${label}在扫描结束后不再自动向地图服务查询地名。`,
+      title: '关闭自动查地名',
+      body: `关闭后，${label}在扫描结束后不再自动向地图服务查询地名。`,
       deleteLabel: '同时清掉自动查到的地名（保留手动改过的地名）',
-      note: '与其他图库共用的地点组不会清空；之后重新连接可恢复自动查询。',
+      note: '与其他图库共用的地点组不会清空；之后重新开启可恢复自动查询。',
     }
   } else {
     const bytes = bytesOfKindForTargets(feature, targets)
@@ -1795,14 +1827,14 @@ function askGraphDisconnect(feature: FeatureKey, targets: LibraryInfo[]) {
     const notes: Record<Exclude<FeatureKey, 'geocode'>, string> = {
       'mini-thumb': '相册内页全貌视图会回退到常规缩略图。',
       thumbhash: '相册内页和查看器背景会回退到平均色。',
-      heic: '若删除转换文件，查看器在重新转换前无法显示 HEIC 照片。',
+      heic: '若清理缓存，查看器在重新转换前无法显示 HEIC 照片。',
     }
     graphDiscCtx.value = {
       kind: feature,
       targets,
-      title: `断开${names[feature]}`,
-      body: `停用后，${label}在扫描时不再生成${names[feature]}。`,
-      deleteLabel: `同时删除已生成的${names[feature]}${sizeText}`,
+      title: `关闭${names[feature]}`,
+      body: `关闭后，${label}在扫描时不再准备${names[feature]}。`,
+      deleteLabel: `同时清理已存的${names[feature]}缓存${sizeText}`,
       note: notes[feature],
     }
   }
@@ -1819,11 +1851,11 @@ function onGraphSetPreviewMode(mode: PreviewMode, targets: LibraryInfo[]) {
     graphDiscCtx.value = {
       kind: 'preview',
       targets,
-      title: '断开高像素图片预览',
-      body: `断开后，${scopeLabel(targets)}不再生成高像素图片预览。`,
-      warn: '查看器会退回直接加载原图，放大瓦片也随之失效。',
-      deleteLabel: `同时删除已生成的预览文件${sizeText}`,
-      note: '原图文件不受影响；重新连接后可恢复预先生成或查看时生成。',
+      title: '关闭高像素预览',
+      body: `关闭后，${scopeLabel(targets)}不再准备高像素预览。`,
+      warn: '查看器会直接加载原图，放大瓦片也随之失效。',
+      deleteLabel: `同时清理已存的高像素预览缓存${sizeText}`,
+      note: '原图文件不受影响；重新开启后可切回「提前备好」或「看时再备」。',
     }
     confirmKind.value = 'graph-disconnect'
     return
@@ -1832,14 +1864,14 @@ function onGraphSetPreviewMode(mode: PreviewMode, targets: LibraryInfo[]) {
   const wasAllOff = targets.every((l) => l.previewMode === 'off')
   void (async () => {
     await setPreviewModes(targets.map((l) => l.root), mode)
-    if (wasAllOff) {
+    if (wasAllOff && mode === 'eager') {
       graphOpError.value = ''
       graphRecCtx.value = {
         kind: 'preview',
         targets,
-        title: `已切回「${mode === 'eager' ? '预先生成' : '查看时生成'}」`,
-        body: `已为${scopeLabel(targets)}重新启用高像素图片预览，是否马上补齐缺少的预览？`,
-        note: mode === 'on-demand' ? '不补齐的话，打开照片时也会自动现场生成并存下。' : '将在后台读取原图生成，可随时取消。',
+        title: `已切回「${PREVIEW_MODE_COPY.eager.label}」`,
+        body: `已为${scopeLabel(targets)}重新开启高像素预览，是否马上补齐缺少的预览？`,
+        note: '将在后台读取原图处理，可随时取消。',
         confirmText: '马上补齐',
       }
       confirmKind.value = 'graph-reconnect'
@@ -1866,9 +1898,9 @@ async function doGraphDisconnect() {
           freed += Number(d?.freedBytes ?? 0)
           files += Number(d?.deletedFiles ?? 0)
         }
-        showRemoved(`已停用高像素预览，并删除 ${files} 张预览（腾出 ${formatBytes(freed)}）`)
+        showRemoved(`已关闭高像素预览，并清理 ${files} 张缓存（腾出 ${formatBytes(freed)}）`)
       } else {
-        showRemoved(`已停用${scopeLabel(ctx.targets)}的高像素预览`)
+        showRemoved(`已关闭${scopeLabel(ctx.targets)}的高像素预览`)
       }
     } else if (ctx.kind === 'geocode') {
       await authJson('/api/libraries/feature-state', 'PUT', { roots, feature: 'geocode', disabled: true })
@@ -1881,11 +1913,11 @@ async function doGraphDisconnect() {
         const kept = Number(d?.keptSharedGroups ?? 0)
         showRemoved(
           kept > 0
-            ? `已停用自动查地名，并清掉 ${cleared} 个独有地点的自动地名（${kept} 个共用地点保留）`
-            : `已停用自动查地名，并清掉 ${cleared} 个地点的自动地名（手动地名保留）`,
+            ? `已关闭自动查地名，并清掉 ${cleared} 个独有地点的自动地名（${kept} 个共用地点保留）`
+            : `已关闭自动查地名，并清掉 ${cleared} 个地点的自动地名（手动地名保留）`,
         )
       } else {
-        showRemoved(`已停用${scopeLabel(ctx.targets)}的自动查地名`)
+        showRemoved(`已关闭${scopeLabel(ctx.targets)}的自动查地名`)
       }
     } else {
       await authJson('/api/libraries/feature-state', 'PUT', { roots, feature: ctx.kind, disabled: true })
@@ -1902,9 +1934,9 @@ async function doGraphDisconnect() {
           const d = await authJson(delUrl, 'DELETE', { root: r })
           freed += Number(d?.freedBytes ?? 0)
         }
-        showRemoved(`已停用，并腾出 ${formatBytes(freed)}`)
+        showRemoved(`已关闭，并清理缓存腾出 ${formatBytes(freed)}`)
       } else {
-        showRemoved(`已停用${scopeLabel(ctx.targets)}的该项`)
+        showRemoved(`已关闭${scopeLabel(ctx.targets)}的该项`)
       }
     }
     confirmKind.value = null
@@ -1942,16 +1974,16 @@ async function askGraphReconnect(feature: FeatureKey, targets: LibraryInfo[]) {
     graphRecCtx.value = {
       kind: feature,
       targets,
-      title: `已重新连接「${names[feature]}」`,
+      title: `已重新开启「${names[feature]}」`,
       body: feature === 'geocode'
         ? `已恢复${scopeLabel(targets)}扫描后自动查地名，是否马上补全当前缺失的地名？`
-        : `已重新启用${scopeLabel(targets)}的${names[feature]}，是否马上补齐缺的？`,
-      note: feature === 'geocode' ? '将先估算地图服务 API 用量并请你确认。' : '将在后台排队运行，可随时取消；点「取消」仅保持启用。',
+        : `已重新开启${scopeLabel(targets)}的${names[feature]}，是否马上补齐缺的？`,
+      note: feature === 'geocode' ? '将先估算地图服务 API 用量并请你确认。' : '将在后台排队运行，可随时取消；点「取消」仅保持开启。',
       confirmText: '马上补齐',
     }
     confirmKind.value = 'graph-reconnect'
   } catch (e: any) {
-    showRemoved(`重新连接失败：${e?.message || e}`)
+    showRemoved(`重新开启失败：${e?.message || e}`)
   } finally {
     graphOpBusy.value = false
   }
