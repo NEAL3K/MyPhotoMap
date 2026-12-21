@@ -40,6 +40,7 @@ export function startScanTask(folderPath: string, threadCount?: number): { task:
       return {
         added: r.added,
         updated: r.updated,
+        moved: r.moved,
         cleaned: r.cleaned,
         errors: r.errors,
         existingPhotos: r.existingPhotos,
