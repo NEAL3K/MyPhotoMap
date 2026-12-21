@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
 import { rowDayKey } from './services/days'
+import { cameraBrandOfExif, focalBandOfExif, lightSlotOf, orientationOf, parseFocalMm } from './services/filterDefs'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -18,6 +19,28 @@ export function getDB() {
     // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
     db.function('local_day', { deterministic: true }, (dateTaken: unknown, exif: unknown) =>
       rowDayKey({ dateTaken: typeof dateTaken === 'string' ? dateTaken : null, exif: typeof exif === 'string' ? exif : null }),
+    )
+    // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
+    db.function('focal_mm', { deterministic: true }, (exif: unknown) => {
+      const mm = parseFocalMm(typeof exif === 'string' ? exif : null)
+      return mm == null ? null : Math.round(mm)
+    })
+    db.function('focal_band', { deterministic: true }, (exif: unknown) =>
+      focalBandOfExif(typeof exif === 'string' ? exif : null),
+    )
+    db.function('light_slot', { deterministic: true }, (dateTaken: unknown, exif: unknown) =>
+      lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null, typeof exif === 'string' ? exif : null),
+    )
+    // 相机品牌（Make 归一化，规则在 filterDefs.ts）
+    db.function('camera_brand', { deterministic: true }, (exif: unknown) =>
+      cameraBrandOfExif(typeof exif === 'string' ? exif : null),
+    )
+    db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
+      orientationOf(
+        typeof width === 'number' ? width : null,
+        typeof height === 'number' ? height : null,
+        typeof aspectRatio === 'number' ? aspectRatio : null,
+      ),
     )
   }
   return db

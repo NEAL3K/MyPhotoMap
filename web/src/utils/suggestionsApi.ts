@@ -49,15 +49,35 @@ export type Preset = {
   draftCount?: number // withCount 时才有
 }
 
+export type DateRange = { from: string; to: string }
+export type FocalBandKey = 'ultra' | 'wide' | 'standard' | 'mid-tele' | 'tele'
+export type LightSlotKey = 'dawn' | 'morning' | 'afternoon' | 'dusk' | 'night'
+export type OrientationKey = 'landscape' | 'portrait' | 'square'
+
+export type CameraLens = { camera: string; lenses?: string[]; noLens?: boolean }
+
 export type PhotoFilter = {
   dateFrom?: string
   dateTo?: string
+  dateRanges?: DateRange[]
+  countries?: string[]
   placeGroupIds?: number[]
   placeNames?: string[]
   cities?: string[]
   edited?: boolean
+  /** 相机品牌（EXIF Make 归一化后的名称）：该品牌的所有相机 */
+  cameraBrands?: string[]
+  /** 相机型号（EXIF Model）：这台相机的所有照片 */
   cameras?: string[]
+  /** 相机 + 镜头组合：这台相机配这些镜头（noLens：没有镜头信息）拍的照片 */
+  cameraLenses?: CameraLens[]
+  /** 旧条件：镜头型号，不限相机，与上面三项是「并且」；界面不再写入，读出时换算成组合 */
   lenses?: string[]
+  focalBands?: FocalBandKey[]
+  focalMin?: number
+  focalMax?: number
+  timeSlots?: LightSlotKey[]
+  orientations?: OrientationKey[]
 }
 
 export type Draft = {
@@ -114,17 +134,86 @@ export type DismissedSuggestion = {
   dismissedAt: string
 }
 
-export type BriefPhoto = { id: string; thumbnailUrl: string | null; isEdited: number | boolean; localDay: string | null }
+export type BriefPhoto = {
+  id: string
+  thumbnailUrl: string | null
+  miniThumbnailUrl?: string | null
+  isEdited: number | boolean
+  localDay: string | null
+}
 
-export type FilterPreview = { total: number; editedCount: number; dateFrom: string | null; dateTo: string | null; sample: BriefPhoto[] }
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited'
+export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
+
+/** 预览网格里的一张：只有网格要用的字段 */
+export type PreviewTile = {
+  id: string
+  thumbnailUrl: string | null
+  miniThumbnailUrl: string | null
+  isEdited: number | null
+  localDay: string | null
+}
+
+export type FilterPreview = {
+  total: number
+  editedCount: number
+  dateFrom: string | null
+  dateTo: string | null
+  sample: BriefPhoto[]
+  zeroHint?: ZeroHint | null
+}
+
+export type DayFacet = { day: string; count: number; totalCount: number; topCity: string | null }
+export type PlaceNode = {
+  name: string
+  count: number
+  cities?: {
+    name: string
+    count: number
+    places: { name: string; count: number }[]
+  }[]
+}
+export type PlaceGroupFacet = {
+  id: number
+  label: string
+  country: string | null
+  city: string | null
+  startTime: string | null
+  endTime: string | null
+  offsetMinutes: number | null
+  count: number
+}
+export type ValueLabelFacet = { value: string; label: string; count: number }
+/** 器材分面：品牌 → 相机 → 镜头，数量排除器材自身条件 */
+export type GearLensFacet = { value: string; label: string; count: number; none?: boolean }
+export type GearCameraFacet = { value: string; label: string; name: string; count: number; lenses: GearLensFacet[] }
+export type GearBrandFacet = { brand: string; count: number; cameras: GearCameraFacet[] }
+export type FocalHistBin = { label: string; min: number; max: number | null; count: number }
+
+export type AlbumFacetsResult = {
+  total: number
+  editedCount: number
+  dates: DayFacet[]
+  countries: PlaceNode[]
+  placeGroups: PlaceGroupFacet[]
+  gear: GearBrandFacet[]
+  focalBands: { key: FocalBandKey; label: string; range: string; count: number }[]
+  focalHistogram: FocalHistBin[]
+  focalBounds: { min: number; max: number } | null
+  timeSlots: { key: LightSlotKey; label: string; range: string; count: number }[]
+  hourHistogram: number[]
+  orientations: { key: OrientationKey; label: string; count: number }[]
+  edited: { yes: number; no: number }
+  zeroHint: ZeroHint | null
+}
 
 // ---------- 请求 ----------
 
 /** 服务端的提示面向命令行，几种常见的换成界面上的说法 */
 function plain(msg: string): string {
-  if (msg.includes('找不到草稿')) return '这条建议刚刚有了变化，列表已重新整理，请再试一次'
-  if (msg.includes('令牌')) return '软件刚刚重启过，请刷新页面后再试'
-  if (msg.includes('预设 id 已被占用')) return '已经有同名的预设了，换个名字试试'
+  if (msg.includes('找不到草稿')) return '建议已更新，请重新操作'
+  if (msg.includes('令牌')) return '服务已重启，请刷新页面'
+  if (msg.includes('预设 id 已被占用')) return '已有同名预设'
   return msg
 }
 
@@ -270,9 +359,17 @@ export const restoreDismissed = (id: number) => mutate<{ restored: true; dismiss
 
 // ---------- 按自定义范围收入相册 ----------
 
-/** 按筛选条件预览会收进多少张，并取前几张缩略图 */
-export const previewFilter = (filter: PhotoFilter, limit = 8, signal?: AbortSignal) =>
+/** 按筛选条件预览会收进多少张，并按时间均匀取样若干张缩略图 */
+export const previewFilter = (filter: PhotoFilter, limit = 12, signal?: AbortSignal) =>
   postRead<FilterPreview>('/api/albums/preview', { filter, limit }, signal)
+
+/** 预览网格：命中的照片按拍摄时间顺序分批取（offset 起 limit 张） */
+export const previewFilterPage = (filter: PhotoFilter, offset: number, limit = 60, signal?: AbortSignal) =>
+  postRead<{ photos: PreviewTile[] }>('/api/albums/preview/page', { filter, offset, limit }, signal)
+
+/** 按当前条件计算全部维度的分面计数（每个维度排除自身条件） */
+export const fetchAlbumFacets = (filter: PhotoFilter, signal?: AbortSignal) =>
+  postRead<AlbumFacetsResult>('/api/albums/facets', { filter }, signal)
 
 export type CityStat = { city: string; count: number }
 

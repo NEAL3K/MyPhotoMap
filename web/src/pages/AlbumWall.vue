@@ -5,12 +5,15 @@
         <h1>相册</h1>
         <p v-if="loaded">{{ summary }}</p>
         <span class="head-spacer"></span>
-        <!-- 自动建议的入口：有没看过的新建议时数字显示为琥珀色 -->
-        <button type="button" class="suggest" :class="{ 'has-new': sug.hasNew }" aria-haspopup="dialog" :aria-expanded="sugOpen"
-          v-tooltip.bottom="suggestTip" @click="sugOpen = true">
-          <span>建议</span>
-          <span v-if="sug.count" class="suggest-n">{{ sug.count }}</span>
-        </button>
+        <div class="head-actions">
+          <button type="button" class="head-btn" aria-haspopup="dialog" :aria-expanded="createOpen" @click="createOpen = true">新建相册</button>
+          <!-- 自动建议的入口：有没看过的新建议时数字显示为琥珀色 -->
+          <button type="button" class="suggest" :class="{ 'has-new': sug.hasNew }" aria-haspopup="dialog" :aria-expanded="sugOpen"
+            v-tooltip.bottom="suggestTip" @click="sugOpen = true">
+            <span>建议</span>
+            <span v-if="sug.count" class="suggest-n">{{ sug.count }}</span>
+          </button>
+        </div>
       </header>
 
       <p v-if="error" class="note is-error">{{ error }}</p>
@@ -20,9 +23,8 @@
         <!-- 还没有相册 -->
         <div v-if="!shown.length" class="intro">
           <p class="intro-title">还没有相册</p>
-          <p class="intro-text">在画廊里点「选择」挑好照片，再用「加入相册…」里的「新建相册」创建。<br />想按日期、地点等条件自动收进照片，暂时用命令行创建，例如：</p>
-          <code class="intro-code">photomap album create --name 名称 --from 2025-08-18 --to 2025-09-05</code>
-          <p class="intro-text">建好后这里会自动出现，不用刷新。详细用法见 <code>photomap help album</code>。</p>
+          <p class="intro-text">通过右上角「新建相册」按条件收纳照片，或在「建议」中把识别出的经历收为相册。</p>
+          <p class="intro-text">也可在画廊中点「选择」，通过「加入相册…」里的「新建相册」手动挑选照片创建。</p>
         </div>
 
         <div class="sections">
@@ -73,8 +75,16 @@
         </div>
       </template>
 
+      <AlbumCreateDialog v-if="createOpen" @close="createOpen = false" @done="onCreated" />
       <SuggestionsDrawer v-model:open="sugOpen" @summary="sug = $event" />
       <AlbumActions ref="actions" @deleted="onDeleted" @saved="load()" @split="onSplit" />
+
+      <Transition name="wall-toast-fade">
+        <div v-if="toast" :key="toast.id" class="wall-toast" role="status" aria-live="polite">
+          <span class="wall-toast-text">{{ toast.text }}</span>
+          <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="wall-toast-link">查看</RouterLink>
+        </div>
+      </Transition>
     </main>
   </AlbumPageShell>
 </template>
@@ -102,6 +112,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { RouterLink, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumActions from '../components/album/AlbumActions.vue'
+import AlbumCreateDialog from '../components/album/AlbumCreateDialog.vue'
 import AlbumStack from '../components/album/AlbumStack.vue'
 import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
@@ -252,6 +263,7 @@ onBeforeUnmount(() => {
   if (queue.length) markAlbumCreated(...queue) // 还没来得及播的留给下次回到相册墙
   observer?.disconnect()
   fxTimers.forEach((id) => clearTimeout(id))
+  if (toastTimer != null) clearTimeout(toastTimer)
   fx?.cancel()
 })
 
@@ -542,6 +554,19 @@ function onSplit(album: AlbumSummary) {
   router.push({ path: `/albums/${album.id}`, query: { split: '1' } })
 }
 
+// 「新建相册」弹窗与创建完成提示
+const createOpen = ref(false)
+const toast = ref<{ id: number; text: string; albumId?: number } | null>(null)
+let toastTimer: number | null = null
+let toastId = 0
+
+function onCreated(album: AlbumSummary) {
+  createOpen.value = false
+  if (toastTimer != null) clearTimeout(toastTimer)
+  toast.value = { id: ++toastId, text: `已新建「${album.name}」`, albumId: album.id }
+  toastTimer = window.setTimeout(() => (toast.value = null), 6000)
+}
+
 // 「建议」面板与入口上的条数
 const sugOpen = ref(false)
 const sug = ref({ count: 0, hasNew: false, loaded: false })
@@ -600,27 +625,42 @@ const summary = computed(() => {
   flex: 1;
 }
 
-/* 「建议」入口：轻量文字按钮，条数是一枚小圆标，有新建议时为琥珀色 */
+.head-actions {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 「新建相册」与「建议」入口：轻量圆角胶囊文字按钮 */
+.head-btn,
 .suggest {
   align-self: center;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 34px;
-  padding: 0 12px 0 14px;
+  padding: 0 14px;
   font-size: 15px;
   color: var(--p-text);
   background: transparent;
   border: 1px solid var(--p-line);
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
   transition: border-color 0.15s, background-color 0.15s;
 }
 
+.suggest {
+  padding: 0 12px 0 14px;
+}
+
+.head-btn:hover,
 .suggest:hover {
   border-color: color-mix(in srgb, var(--p-text) 35%, transparent);
 }
 
+.head-btn:focus-visible,
 .suggest:focus-visible {
   outline: 2px solid var(--p-muted);
   outline-offset: 2px;
@@ -648,7 +688,72 @@ const summary = computed(() => {
   background: #d6ae62;
 }
 
+html[data-motion='low'] .head-btn,
 html[data-motion='low'] .suggest {
+  transition: none;
+}
+
+/* ---- 创建完成提示（可点击「去看看」） ---- */
+.wall-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 36px;
+  z-index: 50;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 40px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  font-size: 14px;
+  color: var(--p-text);
+  background: var(--sg-panel);
+  border: 1px solid var(--sg-accent);
+  border-radius: 999px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+}
+
+html.dark .wall-toast {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+}
+
+.wall-toast-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wall-toast-link {
+  color: var(--sg-accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.wall-toast-link:hover {
+  text-decoration: underline;
+}
+
+.wall-toast-link:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.wall-toast-fade-enter-active,
+.wall-toast-fade-leave-active {
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.wall-toast-fade-enter-from,
+.wall-toast-fade-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 8px);
+}
+
+html[data-motion='low'] .wall-toast-fade-enter-active,
+html[data-motion='low'] .wall-toast-fade-leave-active {
   transition: none;
 }
 
@@ -682,23 +787,6 @@ html[data-motion='low'] .suggest {
   font-size: 13px;
   line-height: 1.8;
   color: var(--p-muted);
-}
-
-.intro-text code,
-.intro-code {
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.intro-code {
-  display: block;
-  margin: 10px 0;
-  padding: 10px 14px;
-  overflow-x: auto;
-  white-space: nowrap;
-  color: var(--p-text);
-  background: color-mix(in srgb, var(--p-line) 45%, transparent);
-  border-radius: 4px;
 }
 
 /* ---- 年份分段 ---- */
