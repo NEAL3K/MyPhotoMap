@@ -4,18 +4,20 @@ import { getDB } from '../db'
 import { PATHS } from '../config'
 import { normalizeKey } from '../utils/keys'
 import { heicPreviewFileName } from '../utils/cacheNames'
-import { onTaskChange } from './tasks'
+import { hasActiveTask, onTaskChange } from './tasks'
 
 /**
- * 图库占用空间统计：缩略图、HEIC 预览、屏幕尺寸预览各占多少文件、多少字节（原图大小在 listLibraries 里，来自数据库）。
+ * 图库占用空间统计与残留缓存清理：缩略图、迷你缩略图、HEIC 预览、屏幕尺寸预览各占多少文件、多少字节
+ * （原图大小在 listLibraries 里，来自数据库）。
  *
- * 统计方式：把三个目录里的文件全部 stat 一遍（真实大小，不是估算），再按数据库里每张照片记录的文件名认领，
+ * 统计方式：只读取四个缓存目录的第一层文件并全部 stat 一遍（真实大小，不是估算，不进子目录），
+ * 再按数据库里每张照片记录的文件名认领（HEIC 预览只认领 mimeType = 'image/heic' 的照片按 cacheNames.ts 算出的文件名），
  * 认领到的文件算进照片所属的图库；没有任何照片认领的残留文件单独记在 other 里。
- * 所以各图库之和加上 other，就等于三个目录在硬盘上的实际大小。
+ * 清理残留缓存与统计共用同一个扫描定义（scanStorage），保证显示与删除范围完全一致。
  *
  * 不拖慢界面：统计放在后台算，结果缓存在内存里。接口只返回缓存，从不等统计；
  * 还没有缓存时返回 computing（界面显示「统计中」），算完推送 storage-changed 让界面刷新。
- * 缓存失效：移除图库、重置数据库、扫描或预览任务结束后立即标记过期（短暂防抖合并），
+ * 缓存失效：移除图库、重置数据库、清理残留缓存、扫描或预览任务结束后立即标记过期（短暂防抖合并），
  * 扫描、预览任务运行中每隔几秒也重算一次；查看器现场生成预览这类没有逐项登记的变化，靠「读取时缓存超过一分钟就在后台刷新」兜底。
  * 统计过程中旧缓存照常可读。
  */
@@ -28,10 +30,17 @@ export type StorageSnapshot = {
   libraries: LibraryStorageItem[]
   /** 不属于任何图库的残留文件（照片记录已不在，文件还在） */
   other: StorageParts
-  /** 各图库加残留文件的合计，等于三个目录的实际大小 */
+  /** 各图库加残留文件的合计，等于四个目录第一层文件的实际大小 */
   total: StorageParts
 }
 export type StorageState = { computing: boolean; snapshot: StorageSnapshot | null }
+export type CleanOrphanResult = { deletedFiles: number; freedBytes: number; failedFiles: number }
+
+export class OrphanCleanupBusyError extends Error {
+  constructor(message = '有任务在进行，完成后再清理') {
+    super(message)
+  }
+}
 
 const emptyBucket = (): Bucket => ({ files: 0, bytes: 0 })
 const emptyParts = (): StorageParts => ({
@@ -58,32 +67,24 @@ const fold = (s: string) => (process.platform === 'win32' ? s.toLowerCase() : s)
 
 const STAT_CONCURRENCY = 24
 
-/** 递归列出目录里所有文件及其大小（目录不存在返回空）；键是相对路径（/ 分隔） */
+/** 只列出目录第一层的普通文件及其大小（不进子目录，不碰目录本身；目录不存在返回空） */
 async function listDir(root: string): Promise<Map<string, { name: string; size: number }>> {
   const out = new Map<string, { name: string; size: number }>()
-  const files: string[] = []
-  async function walk(dir: string, rel: string) {
-    let entries: fs.Dirent[]
-    try {
-      entries = await fsp.readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      const r = rel ? `${rel}/${e.name}` : e.name
-      if (e.isDirectory()) await walk(path.join(dir, e.name), r)
-      else files.push(r)
-    }
+  let entries: fs.Dirent[]
+  try {
+    entries = await fsp.readdir(root, { withFileTypes: true })
+  } catch {
+    return out
   }
-  await walk(root, '')
+  const names = entries.filter((e) => !e.isDirectory()).map((e) => e.name)
 
   let next = 0
   const worker = async () => {
-    while (next < files.length) {
-      const rel = files[next++]
+    while (next < names.length) {
+      const name = names[next++]
       try {
-        const st = await fsp.stat(path.join(root, rel))
-        if (st.isFile()) out.set(fold(rel), { name: rel, size: st.size })
+        const st = await fsp.stat(path.join(root, name))
+        if (st.isFile()) out.set(fold(name), { name, size: st.size })
       } catch {
         // 统计途中被删了：不算
       }
@@ -93,8 +94,10 @@ async function listDir(root: string): Promise<Map<string, { name: string; size: 
   return out
 }
 
-/** 现算一遍（读硬盘，几万个文件要几秒）。一般不要直接调，用 getLibraryStorage / refreshLibraryStorage */
-export async function computeLibraryStorage(): Promise<StorageSnapshot> {
+type OrphanCacheFile = { category: Category; name: string; size: number; absPath: string }
+
+/** 统一扫描四个缓存目录的第一层文件并与数据库比对，统计和清理共用这一个定义 */
+async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: OrphanCacheFile[] }> {
   // 先列文件，再读数据库：读库是同步的，放最后，期间不会有新写入插进来
   const listed = await Promise.all(CATEGORIES.map((c) => listDir(dirOf(c))))
   const files: Record<Category, Map<string, { name: string; size: number }>> = {
@@ -127,10 +130,11 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
   }
 
   const rows = getDB()
-    .prepare('SELECT id, scanRoot, thumbnailKey, miniThumbnailKey, previewKey FROM photos')
+    .prepare('SELECT id, scanRoot, mimeType, thumbnailKey, miniThumbnailKey, previewKey FROM photos')
     .iterate() as IterableIterator<{
       id: string
       scanRoot: string | null
+      mimeType: string | null
       thumbnailKey: string | null
       miniThumbnailKey: string | null
       previewKey: string | null
@@ -139,8 +143,10 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
     const root = r.scanRoot ?? null
     claim('thumbs', r.thumbnailKey, root)
     claim('miniThumbs', r.miniThumbnailKey, root)
-    // HEIC 转出的预览没有数据库列，统一按照片 id 命名（同 scan.ts / libraries.ts），没有的照片查不到文件，自然不算
-    claim('previews', heicPreviewFileName(r.id), root)
+    // HEIC 转换图没有数据库列，只认领 mimeType = 'image/heic' 的照片按 cacheNames.ts 算出的文件名
+    if (r.mimeType === 'image/heic') {
+      claim('previews', heicPreviewFileName(r.id), root)
+    }
     claim('screenPreviews', r.previewKey, root)
   }
 
@@ -148,11 +154,14 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
   const libraries: LibraryStorageItem[] = [...perRoot.entries()].map(([root, parts]) => ({ root, ...parts }))
 
   const other = emptyParts()
+  const orphans: OrphanCacheFile[] = []
   for (const c of CATEGORIES) {
+    const dir = dirOf(c)
     for (const [k, f] of files[c]) {
       if (claimed[c].has(k)) continue
       other[c].files++
       other[c].bytes += f.size
+      orphans.push({ category: c, name: f.name, size: f.size, absPath: path.join(dir, f.name) })
     }
   }
 
@@ -162,7 +171,42 @@ export async function computeLibraryStorage(): Promise<StorageSnapshot> {
     total[c].bytes = other[c].bytes + libraries.reduce((n, l) => n + l[c].bytes, 0)
   }
 
-  return { computedAt: new Date().toISOString(), libraries, other, total }
+  return {
+    snapshot: { computedAt: new Date().toISOString(), libraries, other, total },
+    orphans,
+  }
+}
+
+/** 现算一遍（读硬盘，几万个文件要几秒）。一般不要直接调，用 getLibraryStorage / refreshLibraryStorage */
+export async function computeLibraryStorage(): Promise<StorageSnapshot> {
+  return (await scanStorage()).snapshot
+}
+
+/**
+ * 清理四个缓存目录第一层里没有任何照片引用的残留文件；不改数据库，不动子目录和目录本身。
+ * 有任何后台任务排队或运行中时拒绝，避免扫描刚写完文件、还没写库时被误删。
+ */
+export async function cleanOrphanCache(): Promise<CleanOrphanResult> {
+  if (hasActiveTask()) throw new OrphanCleanupBusyError()
+  const { orphans } = await scanStorage()
+  // 列文件期间可能有任务开始或排队，删除前再校验一次
+  if (hasActiveTask()) throw new OrphanCleanupBusyError()
+
+  let deletedFiles = 0
+  let freedBytes = 0
+  let failedFiles = 0
+  for (const f of orphans) {
+    try {
+      await fsp.unlink(f.absPath)
+      deletedFiles++
+      freedBytes += f.size
+    } catch (e) {
+      failedFiles++
+      console.warn(`[Storage] 清理残留缓存失败 (${f.absPath}):`, e)
+    }
+  }
+  invalidateLibraryStorage()
+  return { deletedFiles, freedBytes, failedFiles }
 }
 
 // ---------- 缓存与刷新 ----------

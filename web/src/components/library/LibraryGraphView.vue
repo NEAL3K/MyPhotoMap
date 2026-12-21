@@ -254,6 +254,11 @@
       </div>
     </div>
 
+    <OrphanCacheRow v-if="mode === 'all'" class="lgv-orphan"
+      :files="otherCacheFiles ?? 0" :bytes="otherCacheBytes ?? 0"
+      :has-active-task="hasActiveTask" :busy="batchBusy"
+      @clean="emit('clean-other-cache')" />
+
     <!-- 高像素预览三选一气泡 -->
     <Teleport to="body">
       <div v-if="pvPopOpen" ref="pvPopRef" class="settings-dialog lgv-pop" role="menu" :style="pvPopStyle" @click.stop>
@@ -299,6 +304,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
+import OrphanCacheRow from './OrphanCacheRow.vue'
 import { scrollParentOf, smoothScrollTo } from './graphLayout'
 import { batchPlan, PREVIEW_MODE_COPY, previewBytesOf } from './libraryCachePlan'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
@@ -319,6 +325,9 @@ const props = defineProps<{
   openDisabled?: boolean
   openTip?: string
   batchBusy?: boolean
+  otherCacheBytes?: number
+  otherCacheFiles?: number
+  hasActiveTask?: boolean
   resetKey?: string | null
 }>()
 
@@ -332,6 +341,7 @@ const emit = defineEmits<{
   (e: 'batch-kind-fill', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-rebuild', kind: CacheKind, targets: LibraryInfo[]): void
   (e: 'batch-kind-delete', kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[]): void
+  (e: 'clean-other-cache'): void
   (e: 'limit-saved'): void
 }>()
 
@@ -1630,20 +1640,23 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
   transition: none;
 }
 
-/* 动画期间需要裁剪；上下左右多留出的空间（负 margin 抵消）让卡片阴影不被裁掉 */
+/* 动画期间需要裁剪；左右多留出的空间（负 margin 抵消）让卡片阴影不被裁掉；
+   底部留白只在展开态占文档流空间，不用负 margin，避免透明区域盖住下方元素 */
 .lgv-card-clip {
   min-height: 0;
   overflow: hidden;
-  padding: 0 8px 24px;
-  margin: 0 -8px -24px;
+  padding: 0 8px;
+  margin: 0 -8px;
 }
 
 .lgv-card-wrap:not(.open) .lgv-card-clip {
   opacity: 0;
-  transition: opacity 0.16s ease;
+  pointer-events: none;
+  transition: opacity 0.16s ease, padding-bottom 0.26s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 .lgv-card-wrap.open .lgv-card-clip {
+  padding-bottom: 24px;
   opacity: 1;
   transition: opacity 0.2s ease 0.04s;
 }
@@ -1900,5 +1913,10 @@ html.dark .lgv-scope-box.on {
   color: var(--ui-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.lgv.is-all .lgv-orphan {
+  margin: 14px 0 0;
+  flex-shrink: 0;
 }
 </style>
