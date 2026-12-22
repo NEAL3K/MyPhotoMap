@@ -300,3 +300,48 @@ describe('停用的项与停用预览的图库：补齐和重新生成一律跳�
     }
   })
 })
+
+describe('给界面的跳过原因和补齐任务实际用的是同一个结果', () => {
+  it('图库列表和两个改设置接口返回的 cacheSkip 与 cacheSkipReason 一致', async () => {
+    setup()
+    const { librariesRouter } = await import('../src/routes/libraries')
+    const { cacheSkipReason } = await import('../src/services/cacheRules')
+    const app = express()
+    app.use(express.json())
+    app.use('/api/libraries', librariesRouter)
+    const server = app.listen(0)
+    try {
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/libraries`
+      const send = async (url: string, body?: unknown) => {
+        const res = await fetch(base + url, {
+          method: body ? 'PUT' : 'GET',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        })
+        assert.equal(res.status, 200)
+        return (await res.json()) as any
+      }
+      const check = (items: any[]) => {
+        assert.ok(items.length > 0)
+        for (const l of items) {
+          for (const kind of ['mini-thumb', 'thumbhash', 'heic', 'preview'] as const) {
+            assert.equal(l.cacheSkip[kind], cacheSkipReason(kind, l.root), `${l.root} ${kind}`)
+          }
+        }
+      }
+      for (const mode of ['on-demand', 'off', 'eager']) {
+        const res = await send('/preview-mode', { roots: [rootA], mode })
+        assert.equal(res.libraries[0].previewMode, mode)
+        check(res.libraries)
+        check((await send('')).libraries)
+      }
+      for (const disabled of [true, false]) {
+        const res = await send('/feature-state', { root: rootA, feature: 'heic', disabled })
+        assert.equal(res.libraries[0].cacheSkip.heic, disabled ? 'disabled' : null)
+        check(res.libraries)
+      }
+    } finally {
+      server.close()
+    }
+  })
+})

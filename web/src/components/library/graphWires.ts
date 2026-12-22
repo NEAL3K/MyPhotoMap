@@ -1,4 +1,4 @@
-import type { FeatureKey, LibraryInfo, PreviewMode } from './types'
+import type { FeatureKey, LibraryInfo, LibrarySettingsState, PreviewMode } from './types'
 import { keyOf } from './types'
 import { pathCompareKey } from '../../utils/folderPath'
 
@@ -605,26 +605,13 @@ export function planRewire(
   }
 }
 
-/** 根据 changes 把前端 libs 副本就地算出更新后的新数组（用于即时更新界面状态或回滚） */
-export function applyChangesToLibs(libs: LibraryInfo[], changes: SettingChange[]): LibraryInfo[] {
-  const byKey = new Map(libs.map((l) => [keyOf(l), l]))
-  const updated = new Map<string, LibraryInfo>()
-  for (const ch of changes) {
-    for (const r of ch.roots) {
-      const k = rootKey(r)
-      const base = updated.get(k) ?? byKey.get(k)
-      if (!base) continue
-      if (ch.kind === 'feature') {
-        updated.set(k, {
-          ...base,
-          disabledFeatures: { ...base.disabledFeatures, [ch.feature]: ch.disabled },
-        })
-      } else {
-        updated.set(k, { ...base, previewMode: ch.mode })
-      }
-    }
-  }
-  return libs.map((l) => updated.get(keyOf(l)) ?? l)
+/** 改设置接口返回的图库新状态；同一个图库改了多次时后面的覆盖前面的 */
+export type ChangedLibraries = (LibrarySettingsState & { root: string | null })[]
+
+/** 把后端返回的新状态（含跳过原因）换进 libs，界面不用等整个列表重读 */
+export function applyLibraryStates(libs: LibraryInfo[], states: ChangedLibraries): LibraryInfo[] {
+  const byKey = new Map(states.map(({ root, ...s }) => [rootKey(root), s]))
+  return libs.map((l) => ({ ...l, ...byKey.get(keyOf(l)) }))
 }
 
 /**

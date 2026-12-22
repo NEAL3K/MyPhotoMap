@@ -290,7 +290,7 @@ import {
   type WirePlan,
   type WireState,
 } from './graphWires'
-import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, previewSplitOf, type PreviewScope } from './libraryCachePlan'
+import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, kindState, previewSplitOf, type PreviewScope } from './libraryCachePlan'
 import { placeTotals } from './placeTotals'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
@@ -691,14 +691,15 @@ const agg = computed(() => {
   // 缓存节点的圆点和进度文字：都从同一份计划取，补齐不了的（缺原图 / 缺缩略图）不标黄
   const cacheDot = (state: EdgeState, p: typeof thumb) => {
     if (state === 'off') return 'off'
-    if (p.total === 0 || p.counting) return 'muted'
-    if (p.fill > 0) return 'warn'
-    return p.blocked > 0 ? 'muted' : 'ok'
+    if (p.total === 0) return 'muted'
+    const s = kindState(p)
+    return s === 'gap' ? 'warn' : s === 'done' ? 'ok' : 'muted'
   }
   const progress = (p: typeof thumb, gap = `差 ${p.fill.toLocaleString()}`) => {
-    if (p.counting) return p.busy ?? '统计中…'
-    if (p.fill > 0) return gap
-    return p.blocked > 0 ? `${blockedLabel(p.key)} ${p.blocked.toLocaleString()}` : '已完成'
+    const s = kindState(p)
+    if (s === 'counting') return p.busy ?? '统计中…'
+    if (s === 'gap') return gap
+    return s === 'blocked' ? `${blockedLabel(p.key)} ${p.blocked.toLocaleString()}` : '已完成'
   }
 
   return {

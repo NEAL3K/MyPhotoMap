@@ -6,11 +6,11 @@ import { skipReasonOf, type PreviewScope } from './libraryCachePlan'
 import type { LibraryInfo } from './types'
 
 type CleanKind = 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
-type Lib = Pick<LibraryInfo, 'previewMode' | 'disabledFeatures'>
+type Lib = Pick<LibraryInfo, 'previewMode' | 'disabledFeatures' | 'cacheSkip'>
 
 /** libs 是这次实际会被清理的图库。「原图不受影响」由确认框自己写在前后 */
 export function cleanupNote(kind: CleanKind, libs: Lib[]): string {
-  const closed = libs.filter((l) => skipReasonOf(kind, l as LibraryInfo) === (kind === 'preview' ? 'off' : 'disabled')).length
+  const closed = libs.filter((l) => skipReasonOf(kind, l) === (kind === 'preview' ? 'off' : 'disabled')).length
   const all = closed > 0 && closed === libs.length
   const mixed = closed > 0 && !all
   if (kind === 'preview') {
