@@ -96,7 +96,6 @@ import FilmReel from '../portfolio/FilmReel.vue'
 import PhotoViewer from '../gallery/PhotoViewer.vue'
 import { groupAlbumClusters } from '../../utils/albumDays'
 import { activeCount, applyFilter, computeFacets, emptyFilter, pruneFilter } from '../../utils/albumFilter'
-import { inPortfolio } from '../../utils/portfolio'
 import { useViewerExit } from '../../composables/viewerExit'
 import { useMotion } from '../../composables/motion'
 import { useNotice } from '../../composables/useNotice'
@@ -278,7 +277,7 @@ const allDays = computed(() => groupAlbumClusters(props.photos, 'day', false))
 const filtered = computed(() => applyFilter(props.photos, filter.value))
 const clusters = computed(() => groupAlbumClusters(filtered.value, layoutMode.value, onlyEdited.value))
 const matchedCount = computed(() => clusters.value.reduce((n, c) => n + c.photos.length, 0))
-const editedTotal = computed(() => props.photos.filter(inPortfolio).length)
+const editedTotal = computed(() => props.photos.filter((p) => p.isFinal === 1).length)
 
 const summary = computed(() => {
   const n = props.photos.length

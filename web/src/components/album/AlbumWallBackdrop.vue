@@ -160,7 +160,6 @@ import {
   fetchAlbums, fetchBackdropTuning, fetchLoose, fetchMemberIds, saveBackdropTuning,
   type BackdropMode as Mode, type BackdropTuning as Tuning,
 } from '../../utils/albumsApi'
-import { inPortfolio } from '../../utils/portfolio'
 
 // 浏览器里旧版本存过的参数：数据库里还没有保存值时作为面板初始值载入，保存成功后删除
 const LOCAL_KEY_V2 = 'album-backdrop-tuning-v2'
@@ -364,9 +363,9 @@ const byTime = (a: Photo, b: Photo) =>
 
 // 一组照片里取 n 张：成片按时间均匀取，成片不够再用直出补
 function pickFrom(list: Photo[], n: number): Photo[] {
-  const edited = list.filter(inPortfolio).sort(byTime)
+  const edited = list.filter((p) => p.isFinal === 1).sort(byTime)
   if (edited.length >= n) return spread(edited, n)
-  const rest = list.filter((p) => !inPortfolio(p)).sort(byTime)
+  const rest = list.filter((p) => p.isFinal !== 1).sort(byTime)
   return [...edited, ...spread(rest, n - edited.length)]
 }
 

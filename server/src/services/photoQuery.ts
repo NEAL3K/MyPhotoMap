@@ -22,7 +22,7 @@ END)`
 // 查询结果里的照片：常用的轻量字段，不含整段 EXIF
 export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
   p.thumbnailUrl, p.miniThumbnailUrl, p.originalUrl, ${previewUrlSql('p')} AS previewUrl, p.scanRoot, p.storageKey, p.latitude, p.longitude, p.country, p.city, p.locationName,
-  p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isEdited, p.originalPhotoId,
+  p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isFinal, p.originalPhotoId,
   ${CAMERA_SQL()} AS camera, ${LENS_SQL()} AS lens`
 
 export type BriefPhoto = {
@@ -45,7 +45,7 @@ export type BriefPhoto = {
   locationName: string | null
   placeGroupId: number | null
   placeSource: PlaceSource | null
-  isEdited: number | null
+  isFinal: number // 是不是成片（含手动标记）
   originalPhotoId: string | null
   camera: string | null
   lens: string | null
@@ -141,7 +141,7 @@ const KEY_SQL: Record<StatsBy, string> = {
   country: 'p.country',
   camera: CAMERA_SQL(),
   lens: LENS_SQL(),
-  edited: 'COALESCE(p.isEdited, 0)',
+  edited: 'p.isFinal',
 }
 
 /** 按某个维度分组计数（可先用筛选条件缩小范围）。日期升序，其余按张数降序；null 组排最后 */

@@ -185,10 +185,14 @@ export const EDIT_DERIVED_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   originalPhotoId: 'TEXT', // 配对到的原片 id
 }
 
-// 作品集手动挑选：1 = 手动加入，-1 = 手动排除，NULL = 自动（按 isEdited）。扫描不会改写此列
+// 手动成片标记：1 手动加入，-1 手动排除，NULL 自动。扫描不会改写此列。判断是不是成片只读 isFinal
 export const PORTFOLIO_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   portfolioPick: 'INTEGER',
 }
+
+// 「是不是成片」的唯一定义：手动标过的以手动为准，没标过的按自动识别。
+// 用虚拟计算列：不占存储、不用回填，手动标记或重算成片后立即一致，SELECT * 和接口自动带上
+export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE COALESCE(isEdited = 1, 0) END'
 
 // 地点组（services/places.ts）：所属组与单张手动地名。扫描不会改写 placeOverride
 export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
@@ -349,6 +353,10 @@ export function prepareDB() {
   for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
+  // 计算列依赖上面补的两列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
+  if (!(d.prepare('PRAGMA table_xinfo(photos)').all() as { name: string }[]).some((c) => c.name === 'isFinal')) {
+    d.exec(`ALTER TABLE photos ADD COLUMN isFinal INTEGER GENERATED ALWAYS AS (${FINAL_EXPR}) VIRTUAL`)
+  }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
@@ -490,6 +498,7 @@ export type PhotoRow = {
   editReasons?: string | null // JSON 数组
   originalPhotoId?: string | null
   portfolioPick?: number | null // 1 手动加入 / -1 手动排除 / null 自动
+  isFinal?: number // 1 / 0，是不是成片（计算列，只读）
   placeGroupId?: number | null // 所属地点组
   placeOverride?: string | null // 单张手动地名
 }
