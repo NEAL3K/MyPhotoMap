@@ -441,7 +441,7 @@ watch(photo, (p) => {
     if (!p) albumPickerOpen.value = false
 })
 useAppEvents((e) => {
-    if ((e.type === 'albums-changed' || e.type === 'reconnected') && photo.value) refreshAlbumCount()
+    if (photo.value) refreshAlbumCount()
 })
 onUnmounted(() => {
     if (albumCountTimer != null) clearTimeout(albumCountTimer)

@@ -1,4 +1,6 @@
 import { defineStore } from 'pinia'
+import { subscribeAppEvents } from '../composables/appEvents'
+import { coalesce, mergePhotos, patchPhotos } from '../utils/photoSync'
 
 /**
  * 照片的 EXIF 信息结构
@@ -179,18 +181,103 @@ export interface PlaceGroupSummary {
   incomplete: boolean
 }
 
+// 读取的先后编号：后发的请求先回来时，先发的那份结果不再写入
+let requested = 0
+let applied = 0
+// 读取还没回来时又有改动写进了本地：回来的结果可能是改动前的，需要再读一次
+let inFlight = 0
+let missed = false
+let reloadSoon: (() => void) | null = null
+let syncing = false
+// 已经处理过的改地名编号：自己发起的改动，接口返回和推送通知只处理先到的那一次
+const seenRevs = new Set<string>()
+
+async function requestPhotos(): Promise<Photo[]> {
+  const res = await fetch('/api/photos')
+  if (!res.ok) throw new Error(await res.text())
+  const data = await res.json()
+
+  // 统一在 Store 中解析 exif，避免各个组件重复解析
+  return (data || []).map((row: any) => {
+    let parsedExif: PhotoExif | null = null
+    if (row && row.exif) {
+      try {
+        // 某些情况下后端可能已经返回对象，这里做一次类型兼容
+        parsedExif = typeof row.exif === 'string' ? JSON.parse(row.exif) : row.exif
+      } catch {
+        // 如果解析失败，保持为空，避免影响页面渲染
+        parsedExif = null
+      }
+    }
+    return {
+      ...row,
+      exif: parsedExif,
+    } as Photo
+  })
+}
+
 export const usePhotosStore = defineStore('photos', {
   state: () => ({
     items: [] as Photo[],
     loading: false,
     error: '' as string | null,
-    markVersion: 0, // 手动成片标记改过几次；按成片筛选的结果据此重新查询
+    version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
   }),
   actions: {
+    /**
+     * 订阅服务端的改动通知（本窗口、别的窗口、命令行的改动都经这里），已读进来的照片跟着更新。
+     * 整个应用只订阅这一次（App.vue），页面不用各自处理
+     */
+    startSync() {
+      if (syncing) return
+      syncing = true
+      subscribeAppEvents((e) => {
+        if (e.type === 'albums-changed') {
+          if (e.photo) this.applyMark(e.photo)
+        } else if (e.type === 'photos-changed' && e.rev && e.photos) {
+          this.applyPlaces(e.rev, e.photos)
+        } else {
+          this.reload() // 整体变化，或断线重连（期间的通知收不到）
+        }
+      })
+    },
+    /** 静默重新读取（不显示加载状态）；短时间内的多次通知合并成一次。还没读过照片时不用读 */
+    reload() {
+      if (!this.items.length && !this.loading) return
+      reloadSoon ??= coalesce(() => this.load().catch(() => {}), 250) // 静默读取失败保持现状
+      reloadSoon()
+    },
+    async load() {
+      const mine = ++requested
+      inFlight++
+      try {
+        const fresh = await requestPhotos()
+        if (mine > applied) {
+          applied = mine
+          this.items = mergePhotos(this.items, fresh)
+          this.version++
+        }
+      } finally {
+        inFlight--
+        if (!inFlight && missed) {
+          missed = false
+          this.reload()
+        }
+      }
+    },
     /** 把服务端返回或广播的成片标记结果写到已读进来的照片上 */
     applyMark(mark: { id: string; portfolioPick: number | null; isFinal: number }) {
-      const photo = this.items.find((p) => p.id === mark.id)
-      if (photo) Object.assign(photo, { portfolioPick: mark.portfolioPick, isFinal: mark.isFinal })
+      if (inFlight) missed = true
+      if (patchPhotos(this.items, [mark])) this.version++
+    },
+    /** 改地名的结果写到已读进来的照片上；rev 相同的只处理一次 */
+    applyPlaces(rev: string, photos: { id: string; locationName: string | null; placeOverride: string | null }[]) {
+      if (seenRevs.has(rev)) return
+      seenRevs.add(rev)
+      if (inFlight) missed = true
+      patchPhotos(this.items, photos)
+      // 整组改名时照片字段可能都没变（都单独改过），筛选项里的组名仍然变了，照样算一次
+      this.version++
     },
     /**
      * 设置照片的手动成片标记，接口成功后同步本地对象
@@ -202,10 +289,7 @@ export const usePhotosStore = defineStore('photos', {
         body: JSON.stringify({ pick }),
       })
       if (!res.ok) throw new Error(await res.text())
-      const data = await res.json()
-      const photo = this.items.find((p) => p.id === id)
-      this.applyMark(data)
-      this.markVersion++
+      this.applyMark(await res.json())
     },
     /**
      * 读取全部地点组的轻量信息（不含候选和照片）
@@ -235,13 +319,7 @@ export const usePhotosStore = defineStore('photos', {
       })
       if (!res.ok) throw new Error(await res.text())
       const data = await res.json()
-      for (const u of data.updated || []) {
-        const photo = this.items.find((p) => p.id === String(u.id))
-        if (photo) {
-          photo.locationName = u.locationName
-          photo.placeOverride = u.placeOverride
-        }
-      }
+      this.applyPlaces(data.rev, data.updated || [])
       return data.group as PlaceGroup
     },
     /**
@@ -269,34 +347,13 @@ export const usePhotosStore = defineStore('photos', {
       return await res.json()
     },
     /**
-     * 从后端加载全部照片信息
-     * 同时将 exif 字段从字符串安全解析为对象
+     * 从后端加载全部照片信息（带加载状态，页面首次读取和手动刷新用）
      */
     async fetchAll() {
       this.loading = true
       this.error = null
       try {
-        const res = await fetch('/api/photos')
-        if (!res.ok) throw new Error(await res.text())
-        const data = await res.json()
-
-        // 统一在 Store 中解析 exif，避免各个组件重复解析
-        this.items = (data || []).map((row: any) => {
-          let parsedExif: PhotoExif | null = null
-          if (row && row.exif) {
-            try {
-              // 某些情况下后端可能已经返回对象，这里做一次类型兼容
-              parsedExif = typeof row.exif === 'string' ? JSON.parse(row.exif) : row.exif
-            } catch {
-              // 如果解析失败，保持为空，避免影响页面渲染
-              parsedExif = null
-            }
-          }
-          return {
-            ...row,
-            exif: parsedExif,
-          } as Photo
-        })
+        await this.load()
       } catch (e: any) {
         this.error = e?.message || String(e)
       } finally {

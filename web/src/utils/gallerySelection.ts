@@ -12,3 +12,11 @@ export function isAllSelected(cards: ReadonlyMap<string, unknown>, selected: Rea
 export function toggleAllSelected(cards: ReadonlyMap<string, unknown>, selected: ReadonlySet<string>): Set<string> {
   return isAllSelected(cards, selected) ? new Set() : new Set(cards.keys())
 }
+
+/** 照片变化后重新定位已选卡片：只保留仍在结果里的照片所在的卡片，不再符合的从选中里去掉 */
+export function reselect(cards: ReadonlyMap<string, string[]>, pickedIds: readonly string[]): Set<string> {
+  const picked = new Set(pickedIds)
+  const next = new Set<string>()
+  for (const [key, ids] of cards) if (ids.some((id) => picked.has(id))) next.add(key)
+  return next
+}

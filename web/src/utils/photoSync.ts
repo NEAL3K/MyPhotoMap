@@ -1,0 +1,66 @@
+/**
+ * 照片 store 收到改动后怎样更新已读进来的照片。纯函数，由 stores/photos.ts 使用
+ */
+
+type SyncPhoto = { id: string; previewUrl?: string | null }
+
+/**
+ * 重新读取的结果并进原来的列表：同一张照片沿用原对象（看图器、卡片不会被整个换掉），顺序和增删按新结果
+ */
+export function mergePhotos<T extends SyncPhoto>(current: T[], fresh: T[]): T[] {
+  const byId = new Map(current.map((p) => [p.id, p]))
+  return fresh.map((next) => {
+    const old = byId.get(next.id)
+    if (!old) return next
+    // 页面手里是现场生成地址、服务端已经给出文件地址：两者是同一张预览（前者会跳转到后者），
+    // 不换，免得看图器里正在显示的这张重新读一遍
+    const keep = old.previewUrl?.startsWith('/api/') && next.previewUrl?.startsWith('/screen/') ? old.previewUrl : next.previewUrl
+    return Object.assign(old, next, { previewUrl: keep })
+  })
+}
+
+/** 把几个字段写到对应的照片上；返回是否真的有变化 */
+export function patchPhotos<T extends { id: string }>(items: T[], patches: ({ id: string } & Partial<T>)[]): boolean {
+  const byId = new Map(items.map((p) => [p.id, p]))
+  let changed = false
+  for (const patch of patches) {
+    const photo = byId.get(String(patch.id))
+    if (!photo) continue
+    for (const [key, value] of Object.entries(patch)) {
+      if (key === 'id' || photo[key as keyof T] === value) continue
+      photo[key as keyof T] = value as T[keyof T]
+      changed = true
+    }
+  }
+  return changed
+}
+
+/**
+ * 把短时间里的多次触发合并成一次执行；执行期间又被触发，结束后再执行一次
+ */
+export function coalesce(run: () => Promise<unknown>, delay: number): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let running = false
+  let again = false
+  const trigger = () => {
+    if (running) {
+      again = true
+      return
+    }
+    if (timer !== null) return
+    timer = setTimeout(async () => {
+      timer = null
+      running = true
+      try {
+        await run()
+      } finally {
+        running = false
+        if (again) {
+          again = false
+          trigger()
+        }
+      }
+    }, delay)
+  }
+  return trigger
+}

@@ -297,7 +297,7 @@ import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { useNavStyle } from '../composables/navStyle'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { useNotice } from '../composables/useNotice'
-import { isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
+import { isAllSelected, reselect, toggleAllSelected } from '../utils/gallerySelection'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
@@ -630,19 +630,25 @@ const orderedPhotos = computed(() =>
 )
 const viewerPhotoId = ref<string | null>(null)
 
-// 改过成片标记（右键菜单或看图器里）：按最新结果刷新筛选和可选项计数。
+// 照片数据变了（成片标记、地名、成片文件夹等，本窗口或别处改的）：按最新结果刷新筛选和可选项计数。
 // 看图期间不刷，免得当前这张从列表里消失，关掉查看器时再刷
-let seenMarkVersion = store.markVersion
-watch([viewerPhotoId, () => store.markVersion], async ([id]) => {
-  if (id !== null || seenMarkVersion === store.markVersion) return
-  seenMarkVersion = store.markVersion
+let seenVersion = store.version
+watch([viewerPhotoId, () => store.version], async ([id]) => {
+  if (id !== null || seenVersion === store.version) return
+  seenVersion = store.version
   if (facets.value) ensureFacets(0)
-  if (activeFilter.value.edited === undefined) return
+  if (!hasActiveFilter.value) return
   queryCtrl?.abort()
   const mine = (queryCtrl = new AbortController())
   try {
     const r = await queryPhotoIds(cleanFilter(activeFilter.value), mine.signal)
-    if (mine === queryCtrl) matchedIds.value = new Set(r.ids)
+    if (mine !== queryCtrl) return
+    const picked = selectedPhotoIds.value
+    matchedIds.value = new Set(r.ids)
+    filterError.value = ''
+    filterLoading.value = false
+    // 不再符合条件的照片从选中里去掉
+    if (selected.value.size) selected.value = reselect(cardPhotoIds.value, picked)
   } catch (e: any) {
     if (mine === queryCtrl && e?.name !== 'AbortError') filterError.value = e?.message || '筛选失败'
   }
