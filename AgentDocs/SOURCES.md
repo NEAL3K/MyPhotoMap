@@ -39,6 +39,7 @@
 | 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
 | 焦段、时段的分档 | `server/src/services/filterDefs.ts`；前端镜像 `web/src/utils/albumFilter.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS` 等 | 筛选、分面、相册排布 | 两端比对：`album-facets.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
+| 地点对话框「应用范围」的默认值与勾选、没勾照片时不能保存的原因 | `web/src/components/gallery/placeScope.ts`（`defaultScopeState`、`saveBlockedReason`） | 地点对话框：打开、换地点组、保存后、「保存」的提示 | 行为：`place-scope.test.ts` |
 | 照片的地名 | `photos.locationName` / `city` / `country`，由 `server/src/services/places.ts` 的 `resolvePhotos` 写入 | 画廊、查看器、相册、查询结果 | 无 |
 | 拍摄时间按哪个钟点显示 | `web/src/utils/localDay.ts` 的 `localWallTime`（时区偏移取 `exifOffset`），各处只决定显示格式 | 画廊卡片、查看器、`/home`、`/home2`、星图的分组页、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
 | 照片属于哪一天（拍摄地当地日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `localDayParts`、`photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组、地图悬停卡片 | 两端比对：`capture-time.test.ts` |
