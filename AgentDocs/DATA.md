@@ -112,7 +112,7 @@
 | `photos.livePhotoVideoUrl` / `livePhotoVideoKey` | 扫描现在固定写 NULL，没有数据 | 不用管 |
 | `albums.filter` 的 `folders` | 文件夹路径前缀（规范化绝对路径，含子文件夹） | 旧根之内的路径换到新根，否则这类相册会变空 |
 | `dismissed_suggestions.filter` 的 `folders` | 同上 | 同上（`remapFilterFolders` 两张表都改） |
-| `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | JSON 对象，键 = `pathCompareKey(scanRoot)`（盘符 / UNC 转小写、去非根尾斜杠、折多余斜杠，POSIX 保留大小写，NULL 用 `__null__`）；值是高像素预览方式、已关闭的项、上次扫描时间。`db.ts` 的 `migrateLibrarySettingKeys` 在启动时幂等规整旧键 | `moveLibrarySettings` 把键从旧根换到新根；移除图库用 `deleteLibrarySettings` 清 |
+| `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | JSON 对象，键 = `pathCompareKey(scanRoot)`（盘符 / UNC 转小写、去非根尾斜杠、折多余斜杠，POSIX 保留大小写，NULL 用 `__null__`）；值是高像素预览方式、已关闭的项、上次扫描时间。预览方式三种值都显式存，**没有记录 = 按需**（新图库）；改默认值前就有的图库由 `db.ts` 的 `pinExistingLibrariesToEager` 一次性补写 `eager`，做完写 `settings.libraryPreviewDefault`。改默认值时要同样考虑已有图库。`db.ts` 的 `migrateLibrarySettingKeys` 在启动时幂等规整旧键 | `moveLibrarySettings` 把键从旧根换到新根；移除图库用 `deleteLibrarySettings` 清 |
 | `settings`：`libraryScanErrors` | 上次扫描出错的文件：JSON 对象，键同上（图库级设置键）；值 `{ total, items: [{ path, reason }] }`，`path` 是相对图库根的路径，`items` 每个图库最多 500 条，超出只计进 `total`。扫描结束（含被停止）时由 `services/scanErrors.ts` 的 `recordScanErrors` 更新：重新处理过的换成新结果，没处理到、读不到、不在扫描范围内的保留 | `moveScanErrors` 换键（相对路径不用改）；移除图库用 `deleteScanErrors` 清。丢了重扫即可重建 |
 | `settings`：`editedFolders` | 成片**文件夹名**（不含分隔符，不分大小写），不是路径；判定时只看 `scanRoot` 以下的目录段，所以 `scanRoot` 或相对路径变了，判定结果会变 | 路径变后重算成片判定 |
 | 后台任务的 `target`（内存，不落库） | 图库根，同写法 | 不用管，但搬家时要拒绝有任务在跑 |

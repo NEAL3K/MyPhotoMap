@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   applyChangesToLibs,
+  buildUndoChanges,
   computeWireStates,
   executeChangesAtomically,
   isPreviewParentOff,
@@ -166,7 +167,7 @@ describe('planConnect / planConnectPartial / planDisconnect：普通开关', () 
 })
 
 describe('高像素预览：断开记忆与重连恢复', () => {
-  it('断开前记忆各图库原模式，重连按记录恢复（无记录默认常驻），撤销完全还原', () => {
+  it('断开前记忆各图库原模式，重连按记录恢复（无记录默认按需），撤销完全还原', () => {
     const libs = [
       lib('a', { previewMode: 'eager' }),
       lib('b', { previewMode: 'on-demand' }),
@@ -186,14 +187,14 @@ describe('高像素预览：断开记忆与重连恢复', () => {
     const undone = applyChangesToLibs(afterDisc, disc.undoChanges)
     assert.deepEqual(undone.map((l) => l.previewMode), ['eager', 'on-demand', 'off'])
 
-    // 重新连上：a->eager, b->on-demand, c 无记录->eager
+    // 重新连上：a->eager, b->on-demand, c 无记录->on-demand
     const memory: RememberedPreviewModes = { ...disc.memoryPatch }
     const reconn = planConnect('orig', 'preview', afterDisc, memory)
     assert.equal(reconn.type, 'apply')
     if (reconn.type !== 'apply') return
     assert.equal(reconn.affectedCount, 3)
     const afterReconn = applyChangesToLibs(afterDisc, reconn.changes)
-    assert.deepEqual(afterReconn.map((l) => l.previewMode), ['eager', 'on-demand', 'eager'])
+    assert.deepEqual(afterReconn.map((l) => l.previewMode), ['eager', 'on-demand', 'on-demand'])
   })
 
   it('localStorage 记忆工具容错读写', () => {
@@ -206,7 +207,7 @@ describe('高像素预览：断开记忆与重连恢复', () => {
     const loaded = readRememberedPreviewModes(fakeStorage)
     assert.deepEqual(loaded, { a: 'on-demand', b: 'eager' })
     assert.equal(rememberedPreviewModeOf('a', loaded), 'on-demand')
-    assert.equal(rememberedPreviewModeOf('missing', loaded), 'eager')
+    assert.equal(rememberedPreviewModeOf('missing', loaded), 'on-demand')
     bag.set('libraryPreviewModeMemory', '{broken json')
     assert.deepEqual(readRememberedPreviewModes(fakeStorage), {})
   })
@@ -331,5 +332,52 @@ describe('splitCubicBezier：黑白球切分', () => {
     assert.ok(res.first.endsWith('200 200'))
     assert.ok(res.second.startsWith('M200 200'))
     assert.ok(res.second.endsWith('300 200'))
+  })
+})
+
+// 图库根在 Windows 上带大写盘符，图库键是整段小写：匹配图库时必须两边都走同一个键
+describe('带大写的路径与未归属图库', () => {
+  const roots: (string | null)[] = ['C:/Users/Me/Photos/Test', '//NAS/Share/Trip', '/home/Me/Photos', null]
+  const make = () => roots.map((r) => lib(r as string, { root: r, name: r ?? '未归属' }))
+
+  it('改高像素预览方式后界面数据跟着变，撤销能还原', () => {
+    const libs = make()
+    const changes: SettingChange[] = [{ kind: 'preview-mode', mode: 'on-demand', roots }]
+    const undo = buildUndoChanges(libs, changes)
+    assert.deepEqual(undo, [{ kind: 'preview-mode', mode: 'eager', roots }])
+    const after = applyChangesToLibs(libs, changes)
+    assert.deepEqual(after.map((l) => l.previewMode), roots.map(() => 'on-demand'))
+    assert.deepEqual(applyChangesToLibs(after, undo), libs)
+  })
+
+  it('关闭缓存项后界面数据跟着变，撤销能还原', () => {
+    const libs = make()
+    const plan = planDisconnect('mini-thumb', libs)
+    assert.equal(plan.type, 'apply')
+    if (plan.type !== 'apply') return
+    const after = applyChangesToLibs(libs, plan.changes)
+    assert.ok(after.every((l) => l.disabledFeatures['mini-thumb']))
+    assert.deepEqual(applyChangesToLibs(after, plan.undoChanges), libs)
+  })
+
+  it('批量修改中途失败时，只把已经改成功的图库改回去', async () => {
+    const libs = make()
+    libs[1] = { ...libs[1], previewMode: 'on-demand' }
+    const changes: SettingChange[] = [
+      { kind: 'preview-mode', mode: 'off', roots: [roots[0], roots[1]] },
+      { kind: 'preview-mode', mode: 'off', roots: [roots[2]] },
+    ]
+    const sent: SettingChange[] = []
+    await assert.rejects(
+      executeChangesAtomically(changes, buildUndoChanges(libs, changes), async (ch) => {
+        if (ch.roots.includes(roots[2])) throw new Error('写入失败')
+        sent.push(ch)
+      }),
+      /写入失败/,
+    )
+    assert.deepEqual(sent.slice(1), [
+      { kind: 'preview-mode', mode: 'eager', roots: [roots[0]] },
+      { kind: 'preview-mode', mode: 'on-demand', roots: [roots[1]] },
+    ])
   })
 })

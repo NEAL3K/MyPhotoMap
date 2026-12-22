@@ -93,28 +93,23 @@ function writeMap<T>(settingKey: string, map: Record<string, T>): void {
   setSetting(settingKey, JSON.stringify(map))
 }
 
+/** 没有记录的图库（新添加的）默认按需；改默认值之前就有的图库已由 db.ts 补写过「常驻」 */
 export function getPreviewMode(root: string | null): PreviewMode {
   const map = readMap<string>(KEY_PREVIEW_MODES)
   const v = map[keyOf(root)]
-  if (v === 'on-demand' || v === 'off') return v
-  return 'eager'
+  if (v === 'eager' || v === 'off') return v
+  return 'on-demand'
 }
 
 export function setPreviewMode(root: string | null, mode: PreviewMode): void {
   const map = readMap<PreviewMode>(KEY_PREVIEW_MODES)
-  const k = keyOf(root)
-  if (mode === 'eager') delete map[k]
-  else map[k] = mode
+  map[keyOf(root)] = mode
   writeMap(KEY_PREVIEW_MODES, map)
 }
 
 export function setPreviewModesBatch(roots: (string | null)[], mode: PreviewMode): void {
   const map = readMap<PreviewMode>(KEY_PREVIEW_MODES)
-  for (const root of roots) {
-    const k = keyOf(root)
-    if (mode === 'eager') delete map[k]
-    else map[k] = mode
-  }
+  for (const root of roots) map[keyOf(root)] = mode
   writeMap(KEY_PREVIEW_MODES, map)
 }
 

@@ -15,7 +15,7 @@ const { getDB, prepareDB } = await import('../src/db')
 const sp = await import('../src/services/screenPreview')
 const { getPreviewStatus, runPreviewBackfill } = await import('../src/services/previewBackfill')
 const { listLibraryMaintSummary, removeLibrary } = await import('../src/services/libraries')
-const { setPreviewMode } = await import('../src/services/librarySettings')
+const { setPreviewMode, setPreviewModesBatch } = await import('../src/services/librarySettings')
 const storage = await import('../src/services/libraryStorage')
 const { scanOnce } = await import('../src/services/scan')
 const { PATHS } = await import('../src/config')
@@ -44,6 +44,8 @@ const rowOf = (id: string) => db.prepare('SELECT previewKey, previewUrl, preview
 const previewFiles = () => (fs.existsSync(PATHS.SCREEN_PREVIEWS_BASE_PATH) ? fs.readdirSync(PATHS.SCREEN_PREVIEWS_BASE_PATH) : [])
 
 beforeEach(() => {
+  // 默认是按需；本文件的用例从「这些图库常驻」出发
+  setPreviewModesBatch([null, '/lib/a', '/lib/b', '/lib/s', path.join(home.dir, 'scan-lib')], 'eager')
   db.exec('DELETE FROM photos')
   fs.rmSync(PATHS.SCREEN_PREVIEWS_BASE_PATH, { recursive: true, force: true })
 })

@@ -3,7 +3,8 @@ import { clearLibraryAutoPlaceNames, listLibraries, listLibraryMaintSummary, rem
 import { hasActiveTask } from '../services/tasks'
 import { cleanOrphanCache, getLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
 import { FEATURE_KEYS, keyOf as libraryKeyOf, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
-import { evictOnDemandPreviews } from '../services/screenPreview'
+import { libraryScopeKey } from '../services/libraryRoot'
+import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
 import { listScanErrors, revealScanError } from '../services/scanErrors'
 import { getLibraryFolderTree } from '../services/folderTree'
@@ -100,6 +101,30 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
     }
     const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
     res.json({ ok: true, mode, ...evict })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 预估这批改动会清掉多少预览（只读），界面在改成按需前据此决定要不要先确认
+librariesRouter.post('/preview-mode/eviction-estimate', (req, res) => {
+  const changes = req.body?.changes
+  if (!Array.isArray(changes)) return res.status(400).json({ error: 'changes 必须是数组' })
+  const overrides = new Map<string, PreviewMode>()
+  for (const c of changes) {
+    const mode = c?.mode as PreviewMode
+    if ((mode !== 'eager' && mode !== 'on-demand' && mode !== 'off') || !Array.isArray(c.roots)) {
+      return res.status(400).json({ error: 'changes 里的每一项需要 mode 和 roots' })
+    }
+    for (const r of c.roots) {
+      if (r !== null && (typeof r !== 'string' || r === '')) {
+        return res.status(400).json({ error: 'roots 里的每一项必须是非空字符串或 null' })
+      }
+      overrides.set(libraryScopeKey(r), mode)
+    }
+  }
+  try {
+    res.json(estimateOnDemandEviction(overrides))
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
