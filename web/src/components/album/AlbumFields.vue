@@ -1,123 +1,118 @@
 <template>
   <div class="af" :class="{ 'is-split': hasPreview && !compact, 'is-compact': compact, 'is-meta-only': !hasPreview }">
-    <!-- 左栏：名称、说明、一句话条件 -->
-    <div class="af-left">
-      <div class="af-meta">
-        <label class="af-field">
-          <span class="af-label">相册名称</span>
-          <input
-            v-model="name"
-            class="sc-input af-input"
-            type="text"
-            maxlength="100"
-            spellcheck="false"
-            :placeholder="namePlaceholder || undefined"
+    <!-- 紧凑版把预览排在最前面（文档顺序即 Tab 顺序） -->
+    <template v-for="part in compact ? ['preview', 'fields'] : ['fields', 'preview']" :key="part">
+      <!-- 名称、说明、一句话条件 -->
+      <div v-if="part === 'fields'" class="af-left">
+        <slot name="intro" />
+        <div class="af-meta">
+          <label class="af-field">
+            <span class="af-label">相册名称</span>
+            <input
+              v-model="name"
+              class="sc-input af-input"
+              type="text"
+              maxlength="100"
+              spellcheck="false"
+              :placeholder="namePlaceholder || undefined"
+            />
+          </label>
+          <label class="af-field">
+            <span class="af-label">一句话说明<span class="af-opt">选填</span></span>
+            <input
+              v-model="description"
+              class="sc-input af-input"
+              type="text"
+              maxlength="500"
+            />
+          </label>
+        </div>
+
+        <AlbumCoverPick v-if="coverFor && !compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" @reset="coverId = null" />
+
+        <!-- 一句话拼出的收纳范围 -->
+        <section v-if="baseFilter" class="sf" aria-labelledby="sf-title">
+          <div class="sf-head">
+            <h3 id="sf-title">收纳范围</h3>
+            <button type="button" class="sf-reset" :class="{ 'is-hidden': !changed }" :tabindex="changed ? 0 : -1" @click="resetRange">{{ resetLabel }}</button>
+          </div>
+
+          <!-- 固定版式：每个条件有固定的位置，空位用占位块占着，填上值后值留在原位，其余成分不重新排序 -->
+          <FilterSentence
+            ref="sentenceComp"
+            :filter="currentObj"
+            :facets="facets"
+            :facets-loading="facetsLoading"
+            :facets-error="facetsError"
+            :suggested-places-text="suggestedPlacesText"
+            :place-default-tab="placeDefaultTab"
+            variant="dialog"
+            aria-label="收纳条件"
+            @change="onSentenceChange"
+            @request-facets="ensureFacets(0)"
           />
-        </label>
-        <label class="af-field">
-          <span class="af-label">一句话说明<span class="af-opt">选填</span></span>
-          <input
-            v-model="description"
-            class="sc-input af-input"
-            type="text"
-            maxlength="500"
-          />
-        </label>
+
+          <!-- 提示区预留两行高度，提示出现或消失不挤动下面的内容 -->
+          <div class="sf-notes">
+            <p v-if="hasHiddenEditedFalse" class="sf-note">当前限定了「只收未识别为成片的」，此项保持不变。</p>
+            <p v-if="changed && rangeHint" class="sf-note">{{ rangeHint }}</p>
+            <p v-if="!dateOk" class="sf-note is-error">开始日期要早于结束日期。</p>
+            <p v-else-if="isEmpty" class="sf-note" :class="{ 'is-error': !emptySoft }">{{ emptyHint }}</p>
+          </div>
+        </section>
       </div>
 
-      <!-- 封面：左边是相册墙上的样子，在右侧（紧凑版在下方）的照片里点一张设定 -->
-      <section v-if="coverFor" class="cv" aria-labelledby="cv-title">
-        <h3 id="cv-title" class="af-label">封面</h3>
-        <div class="cv-row">
-          <AlbumStack class="cv-stack" :urls="coverUrls" :empty="!coverUrls.length" />
-          <div class="cv-text" aria-live="polite">
-            <span class="cv-state">{{ coverState }}</span>
-            <span class="cv-hint">{{ coverHint }}</span>
-            <button type="button" class="sf-reset cv-reset" :class="{ 'is-hidden': !coverId }" :tabindex="coverId ? 0 : -1" @click="coverId = null">恢复自动</button>
+      <!-- 实时预览（宽版在右栏，紧凑版在最顶部）。摘要区与照片网格的高度固定，任何状态下下面的内容都不动 -->
+      <aside v-else-if="hasPreview" class="pv" :class="{ dim: previewing, 'is-compact': compact }">
+        <div class="pv-head" aria-live="polite">
+          <p v-if="!dateOk" class="pv-count is-muted">日期范围有误</p>
+          <p v-else-if="isEmpty" class="pv-count is-muted">{{ previewEmptyText }}</p>
+          <p v-else-if="previewError" class="pv-count is-err">{{ previewError }}</p>
+          <p v-else class="pv-count">
+            <span class="pv-lead">{{ coverFor?.albumId ? '相册共' : '将收进' }}</span>
+            <b class="pv-num">{{ formattedCount }}</b>
+            <span class="pv-unit">张</span>
+          </p>
+          <p class="pv-sub">{{ previewMeta || '\u00a0' }}</p>
+        </div>
+
+        <AlbumCoverPick v-if="coverFor && compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" @reset="coverId = null" />
+
+        <p v-if="coverFor" class="pv-note">点一张照片，设为封面</p>
+
+        <!-- 照片网格：高度固定，在内部滚动看完全部命中的照片，到底再分批取 -->
+        <div ref="gridEl" class="pv-grid-wrap">
+          <!-- 零匹配诊断：告诉人是哪一个条件筛没了，并可一键去掉 -->
+          <div v-if="showZero" class="pv-zero">
+            <template v-if="preview?.zeroHint">
+              <span>去掉「{{ preview.zeroHint.label }}」后有 <b>{{ preview.zeroHint.count.toLocaleString() }}</b> 张</span>
+              <button type="button" class="pv-zero-btn" @click="onRemoveDim(preview.zeroHint.dim)">去掉「{{ preview.zeroHint.label }}」</button>
+            </template>
+            <span v-else>当前条件组合没有匹配的照片，请放宽或移除某个条件。</span>
+          </div>
+          <div v-else-if="tiles.length && !isEmpty && dateOk" class="pv-grid">
+            <component
+              :is="coverFor ? 'button' : 'div'"
+              v-for="p in tiles"
+              :key="p.id"
+              :type="coverFor ? 'button' : undefined"
+              class="pv-tile"
+              :class="{ 'is-pick': coverFor, 'is-cover': p.id === cover?.coverPhotoId, 'is-auto': p.id === cover?.coverPhotoId && p.id !== coverId }"
+              :aria-label="coverFor ? `设为封面${p.localDay ? `（${p.localDay}）` : ''}` : undefined"
+              :aria-pressed="coverFor ? p.id === coverId : undefined"
+              @click="coverFor && (coverId = p.id)"
+            >
+              <img :src="p.miniThumbnailUrl || p.thumbnailUrl || ''" alt="" loading="lazy" decoding="async" draggable="false" />
+              <span v-if="coverFor" class="pv-badge" aria-hidden="true">{{ p.id === cover?.coverPhotoId ? '封面' : '设为封面' }}</span>
+            </component>
+            <div v-if="hasMore" ref="sentinelEl" class="pv-more" aria-hidden="true"></div>
+          </div>
+          <div v-else-if="isEmpty || !dateOk || previewing" class="pv-grid pv-blanks" aria-hidden="true">
+            <span v-for="i in 12" :key="i" class="pv-blank"></span>
           </div>
         </div>
-      </section>
-
-      <!-- 一句话拼出的收纳范围 -->
-      <section v-if="baseFilter" class="sf" aria-labelledby="sf-title">
-        <div class="sf-head">
-          <h3 id="sf-title">收纳范围</h3>
-          <button type="button" class="sf-reset" :class="{ 'is-hidden': !changed }" :tabindex="changed ? 0 : -1" @click="resetRange">{{ resetLabel }}</button>
-        </div>
-
-        <!-- 固定版式：每个条件有固定的位置，空位用占位块占着，填上值后值留在原位，其余成分不重新排序 -->
-        <FilterSentence
-          ref="sentenceComp"
-          :filter="currentObj"
-          :facets="facets"
-          :facets-loading="facetsLoading"
-          :facets-error="facetsError"
-          :suggested-places-text="suggestedPlacesText"
-          :place-default-tab="placeDefaultTab"
-          variant="dialog"
-          aria-label="收纳条件"
-          @change="onSentenceChange"
-          @request-facets="ensureFacets(0)"
-        />
-
-        <!-- 提示区预留两行高度，提示出现或消失不挤动下面的内容 -->
-        <div class="sf-notes">
-          <p v-if="hasHiddenEditedFalse" class="sf-note">当前限定了「只收未识别为成片的」，此项保持不变。</p>
-          <p v-if="changed && rangeHint" class="sf-note">{{ rangeHint }}</p>
-          <p v-if="!dateOk" class="sf-note is-error">开始日期要早于结束日期。</p>
-          <p v-else-if="isEmpty" class="sf-note" :class="{ 'is-error': !emptySoft }">{{ emptyHint }}</p>
-        </div>
-      </section>
-    </div>
-
-    <!-- 右栏：实时预览。摘要区与照片网格的高度固定，任何状态下网格的起点都不动 -->
-    <aside v-if="hasPreview" class="pv" :class="{ dim: previewing, 'is-compact': compact }">
-      <div class="pv-head" aria-live="polite">
-        <p v-if="!dateOk" class="pv-count is-muted">日期范围有误</p>
-        <p v-else-if="isEmpty" class="pv-count is-muted">{{ previewEmptyText }}</p>
-        <p v-else-if="previewError" class="pv-count is-err">{{ previewError }}</p>
-        <p v-else class="pv-count">
-          <span class="pv-lead">{{ coverFor?.albumId ? '相册共' : '将收进' }}</span>
-          <b class="pv-num">{{ formattedCount }}</b>
-          <span class="pv-unit">张</span>
-        </p>
-        <p class="pv-sub">{{ previewMeta || '\u00a0' }}</p>
-      </div>
-
-      <p v-if="coverFor" class="pv-note">点一张照片，设为封面</p>
-
-      <!-- 照片网格：高度固定，在内部滚动看完全部命中的照片，到底再分批取 -->
-      <div ref="gridEl" class="pv-grid-wrap">
-        <!-- 零匹配诊断：告诉人是哪一个条件筛没了，并可一键去掉 -->
-        <div v-if="showZero" class="pv-zero">
-          <template v-if="preview?.zeroHint">
-            <span>去掉「{{ preview.zeroHint.label }}」后有 <b>{{ preview.zeroHint.count.toLocaleString() }}</b> 张</span>
-            <button type="button" class="pv-zero-btn" @click="onRemoveDim(preview.zeroHint.dim)">去掉「{{ preview.zeroHint.label }}」</button>
-          </template>
-          <span v-else>当前条件组合没有匹配的照片，请放宽或移除某个条件。</span>
-        </div>
-        <div v-else-if="tiles.length && !isEmpty && dateOk" class="pv-grid">
-          <component
-            :is="coverFor ? 'button' : 'div'"
-            v-for="p in tiles"
-            :key="p.id"
-            :type="coverFor ? 'button' : undefined"
-            class="pv-tile"
-            :class="{ 'is-pick': coverFor, 'is-cover': p.id === cover?.coverPhotoId, 'is-auto': p.id === cover?.coverPhotoId && p.id !== coverId }"
-            :aria-label="coverFor ? `设为封面${p.localDay ? `（${p.localDay}）` : ''}` : undefined"
-            :aria-pressed="coverFor ? p.id === coverId : undefined"
-            @click="coverFor && (coverId = p.id)"
-          >
-            <img :src="p.miniThumbnailUrl || p.thumbnailUrl || ''" alt="" loading="lazy" decoding="async" draggable="false" />
-            <span v-if="coverFor" class="pv-badge" aria-hidden="true">{{ p.id === cover?.coverPhotoId ? '封面' : '设为封面' }}</span>
-          </component>
-          <div v-if="hasMore" ref="sentinelEl" class="pv-more" aria-hidden="true"></div>
-        </div>
-        <div v-else-if="isEmpty || !dateOk || previewing" class="pv-grid pv-blanks" aria-hidden="true">
-          <span v-for="i in 12" :key="i" class="pv-blank"></span>
-        </div>
-      </div>
-    </aside>
+      </aside>
+    </template>
 
   </div>
 </template>
@@ -153,7 +148,7 @@ import {
   type PreviewTile,
 } from '../../utils/suggestionsApi'
 import { folderDisplayName } from '../../utils/folderSelection'
-import AlbumStack from './AlbumStack.vue'
+import AlbumCoverPick from './AlbumCoverPick.vue'
 import FilterSentence from './filter/FilterSentence.vue'
 
 const props = withDefaults(defineProps<{
@@ -537,57 +532,6 @@ const coverHint = computed(() => {
   letter-spacing: 0.04em;
 }
 
-.cv {
-  display: grid;
-  gap: 6px;
-  /* AlbumStack 的相纸颜色和投影由使用它的页面给（相册墙同值） */
-  --card-paper: #fbf9f5;
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.08);
-}
-
-html.dark .cv {
-  --card-paper: #181816;
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-
-.cv h3 {
-  margin: 0;
-}
-
-.cv-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-height: 112px;
-}
-
-.cv-stack {
-  flex: none;
-  width: 128px;
-  margin: 6px 10px;
-}
-
-.cv-text {
-  display: grid;
-  justify-items: start;
-  gap: 2px;
-  min-width: 0;
-  font-size: 15px;
-  color: var(--p-text);
-}
-
-/* 说明预留两行，有没有原因提示都不挤动下面的内容 */
-.cv-hint {
-  min-height: 39px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--p-muted);
-}
-
-.cv-reset {
-  padding-left: 0;
-}
-
 .af-opt {
   margin-left: 6px;
   font-size: 12px;
@@ -740,6 +684,13 @@ html.dark .pv-count.is-err {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--sg-accent);
+}
+
+.af.is-compact .pv-sub {
+  /* 紧凑版下面还有整张表单：补充说明固定一行，不随条件换行把表单顶下去 */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .pv-sub {

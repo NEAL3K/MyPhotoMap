@@ -1,0 +1,105 @@
+<template>
+  <!-- 封面：相册墙上的样子和当前状态；在预览网格里点一张照片设定 -->
+  <section class="cv" aria-label="封面">
+    <h3>封面</h3>
+    <div class="cv-row">
+      <AlbumStack class="cv-stack" :urls="urls" :empty="!urls.length" />
+      <div class="cv-text" aria-live="polite">
+        <span>{{ state }}</span>
+        <span class="cv-hint">{{ hint }}</span>
+        <button type="button" class="cv-reset" :class="{ 'is-hidden': !canReset }" :tabindex="canReset ? 0 : -1" @click="emit('reset')">恢复自动</button>
+      </div>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+/** AlbumFields 里的封面一节：宽版放在表单栏，紧凑版放在顶部的预览里 */
+import AlbumStack from './AlbumStack.vue'
+
+defineProps<{
+  /** 叠放的几张缩略图，第一张是封面 */
+  urls: (string | null)[]
+  state: string
+  hint: string
+  canReset: boolean
+}>()
+const emit = defineEmits<{ (e: 'reset'): void }>()
+</script>
+
+<style scoped>
+.cv {
+  display: grid;
+  gap: 6px;
+  /* AlbumStack 的相纸颜色和投影由使用它的页面给（相册墙同值） */
+  --card-paper: #fbf9f5;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+html.dark .cv {
+  --card-paper: #181816;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--p-muted);
+}
+
+.cv-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 112px;
+}
+
+.cv-stack {
+  flex: none;
+  width: 128px;
+  margin: 6px 10px;
+}
+
+.cv-text {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+  font-size: 15px;
+  color: var(--p-text);
+}
+
+/* 说明预留两行，有没有原因提示都不挤动下面的内容 */
+.cv-hint {
+  min-height: 39px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--p-muted);
+}
+
+.cv-reset {
+  min-height: 32px;
+  padding: 0 6px 0 0;
+  font-size: 13px;
+  color: var(--sg-accent);
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.cv-reset.is-hidden {
+  visibility: hidden;
+}
+
+.cv-reset:hover {
+  text-decoration: underline;
+}
+
+.cv-reset:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 1px;
+}
+</style>

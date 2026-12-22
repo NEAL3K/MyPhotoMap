@@ -1,7 +1,5 @@
 <template>
   <div class="sc">
-    <p class="sc-reason">{{ reasonText }}</p>
-
     <AlbumFields
       v-model:name="name"
       v-model:description="description"
@@ -17,7 +15,11 @@
       :place-default-tab="baseFilter.placeGroupIds?.length ? 'groups' : 'tree'"
       reset-label="回到建议的范围"
       range-hint="修改范围后将按新范围单独创建相册，不影响该建议所属的预设。"
-    />
+    >
+      <template #intro>
+        <p class="sc-reason">{{ reasonText }}</p>
+      </template>
+    </AlbumFields>
 
     <p v-if="error" class="sc-error" role="alert">{{ error }}</p>
 
