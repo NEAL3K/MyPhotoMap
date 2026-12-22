@@ -20,7 +20,7 @@ export const categories: SettingsCategory[] = [
     label: '外观',
     group: '偏好',
     items: [
-      { title: '日夜模式', keywords: ['外观', '日间', '夜间', '深色', '浅色', '主题', 'dark', 'light'] },
+      { title: '日夜模式', keywords: ['外观', '跟随系统', '日间', '夜间', '深色', '浅色', '主题', 'dark', 'light'] },
       { title: '动效', keywords: ['动画', '性能', '过渡', 'motion'] },
       { title: '夜空', keywords: ['星云', '银河', '背景', '画廊'] },
       { title: '导航', keywords: ['标尺', '胶片', '经典', '菜单'] },

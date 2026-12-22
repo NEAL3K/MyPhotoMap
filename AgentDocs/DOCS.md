@@ -112,7 +112,7 @@
 | `docs/shooting-info.md` | `server/src/services/exif.ts`；`server/src/scripts/backfill-shooting-info.ts`；`web/src/utils/shootingInfo.ts`；`web/src/components/gallery/PhotoViewer.vue`（「拍摄参数」） | 拍摄参数（曝光补偿、测光、白平衡、对焦距离、防抖等）的入库规则与显示格式 |
 | `docs/globe-intro.md` | `web/src/utils/globeIntro.ts`、`globeEdge.ts`；`web/src/components/map/GlobeIntroDebug.vue`；`web/src/pages/MapGlobe.vue`；`web/src/composables/useMapCommon.ts`；`web/src/main.ts`（IP 定位预热） | 足迹页入场动画：目标位置的回退顺序、定位缓存与 IP 定位、占屏比例、交互规则、调试面板的入场栏 |
 | `docs/globe-layers.md` | `web/src/utils/globeLayers.ts`；`web/src/components/map/GlobeLayerSwitch.vue`、`GlobeIntroDebug.vue`（地形栏）、`MapNoKeyState.vue`；`web/src/pages/MapGlobe.vue`；`web/src/composables/mapboxToken.ts`；`web/src/utils/mapMarkerPool.ts`；`web/src/components/nav/RulerNav.vue`、`web/src/components/PageTopBar.vue`（顶栏可读性） | 足迹页的底图（标准 / 卫星）、3D 地形、气泡的地形遮挡淡化、深色背景下顶栏的可读性、无 Mapbox 密钥时的空状态 |
-| `docs/settings.md` | `web/src/components/SettingsCenter.vue`；`web/src/components/settings/`；`web/src/components/ResetModal.vue`；`web/src/composables/colorMode.ts`、`motion.ts`、`nightSky.ts`、`navStyle.ts`、`viewerExit.ts`、`shortcuts.ts`、`mapboxToken.ts`、`settingsControl.ts`；`web/src/utils/serverVersion.ts`；`server/src/config.ts`（版本号取值）；`server/src/routes/config.ts`、`server/src/routes/reset.ts`；`server/src/services/apiKeys.ts`、`apiUsage.ts`、`reset.ts`；`server/src/index.ts`（只监听本机） | 设置中心：各分类、快捷键页的用户侧行为、成片文件夹、缓存上限、重置、API 额度与密钥（含前端地图运行时读取 Mapbox 密钥与无密钥跳转）、本机访问与安全（齿轮的任务进度环和菜单见 `library.md`「后台任务」） |
+| `docs/settings.md` | `web/src/components/SettingsCenter.vue`；`web/src/components/settings/`；`web/src/components/ResetModal.vue`；`web/src/composables/colorMode.ts`、`motion.ts`、`nightSky.ts`、`navStyle.ts`、`viewerExit.ts`、`shortcuts.ts`、`mapboxToken.ts`、`settingsControl.ts`；`web/src/utils/serverVersion.ts`、`dayNight.ts`；`web/vite.config.ts`（首屏日夜脚本）；`server/src/config.ts`（版本号取值）；`server/src/routes/config.ts`、`server/src/routes/reset.ts`；`server/src/services/apiKeys.ts`、`apiUsage.ts`、`reset.ts`；`server/src/index.ts`（只监听本机） | 设置中心：各分类、日夜模式、快捷键页的用户侧行为、成片文件夹、缓存上限、重置、API 额度与密钥（含前端地图运行时读取 Mapbox 密钥与无密钥跳转）、本机访问与安全（齿轮的任务进度环和菜单见 `library.md`「后台任务」） |
 | `docs/install.md` | `packaging/`；`server/src/config.ts`（打包模式的端口与数据目录）；`server/src/services/staticWeb.ts`；`server/src/index.ts`（版本、关闭服务） | Windows 安装版：安装位置与数据位置、控制面板各项、更新包与完整安装包、卸载、发布新版本的步骤 |
 | `AgentDocs/UI.md` | `web/src/composables/shortcuts.ts`；`web/src/directives/tooltip.ts`；`web/src/styles.css`（`.app-tooltip`、`.tip-host`、字体变量）；`web/src/components/settings/panes/ShortcutsPane.vue`、`web/src/components/settings/settings.css`、`web/src/components/settings/HelpTip.vue`；`web/src/components/nav/RulerNav.vue`、`web/src/components/PageTopBar.vue`；`web/src/components/gallery/PhotoViewer.vue`（快捷键处理的参考写法） | 界面规范：图标与文字按钮、悬浮提示、快捷键登记、无障碍、分组与层级、字体、深色顶栏、滚动与展开、同一个数只算一次、界面稳定、同类控件 |
 | `AgentDocs/COPY.md` | 无对应代码（约束全站界面文案与 `docs/` 术语） | 界面文案规范：选词原则（日常常用词且不说口语安抚）、选填标记与报错格式、禁用词对照、全应用术语表、按钮与提示长度规则、自查方法 |
@@ -132,7 +132,7 @@
 - `web/src/components/MapCluster.vue`、`PhotoHoverPreview.vue`、`ThumbnailPreview.vue`，`web/src/utils/clustering.ts`、`screenCluster.ts`、`mapMarkers.ts`（足迹页和星图的气泡聚合与悬浮预览，足迹页只有入场和图层两份文档）；
 - `server/scripts/`、`server/src/scripts/`里的一次性脚本（`dump-photos.ts`、`reset-db.ts`、`scan-once.ts`、`update-aspect-ratio.ts`、`backfill-focus-point.ts`）；
 - `server/test/`（后端的自动测试，`pnpm test` 运行，各测试对应的功能见各自的文档）；
-- 构建与依赖配置：`package.json`、`pnpm-lock.yaml`、`tsconfig.json`、`vite.config.ts` 等。
+- 构建与依赖配置：`package.json`、`pnpm-lock.yaml`、`tsconfig.json`、`vite.config.ts`（其中首屏日夜脚本见 3.1 的 `docs/settings.md`）等。
 
 以上之外、又不在 3.1 里的代码，就是对照表缺的。
 
