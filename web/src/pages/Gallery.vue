@@ -5,13 +5,22 @@
     <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
     <div class="sky-band-stars" aria-hidden="true"></div>
 
+    <!-- 滚下去后垫在顶部导航下面的深底（日间为浅底） -->
+    <div class="top-veil" :class="{ on: scrolled }" aria-hidden="true"></div>
+
+    <!-- 固定行出现时盖在导航和固定行背后的一份页面背景（星云、星点、暖光与页面本身对齐），照片在固定行下沿收住。
+         显示与否、下沿位置由 useReadingPosition 直接写在元素上 -->
+    <div ref="coverEl" class="top-cover" aria-hidden="true">
+      <div class="sky-band-stars"></div>
+    </div>
+
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
     <GalleryQuickActions :show="toolbarAway" :filter-open="floating" :filter-count="activeDimCount"
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
 
     <!-- 当前月标题滚出去后固定在导航下面的一行 -->
-    <GalleryPinnedHeader :scrolled="scrolled" :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
+    <GalleryPinnedHeader :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
       :select-mode="selectMode" :day-select-state="daySelectState" @toggle="togglePinned" @select-day="selectDay" />
 
     <!-- 就地展开的筛选条挂在这里（main 自成层叠上下文，里面的元素盖不过顶栏） -->
@@ -994,6 +1003,7 @@ const showSidebar = computed(() => isWide.value && displayPhotos.value.length > 
 // 当前读到的位置（固定行的月 / 日、侧栏的当前月份）：由滚动位置判定；数据、折叠、并排布局变化后重新判定
 const position = useReadingPosition(groupedPhotos, [collapsedIds, monthLayouts, gridReady])
 const browsingMonthKey = position.browsingMonth
+const coverEl = position.cover
 
 // fullMonth → 月分组；只随分组数据重建
 const monthIndex = computed(() => {
@@ -1098,7 +1108,8 @@ onMounted(() => {
 }
 
 /* 夜间星云与暗角：固定在视口，位于星点和内容之下，不拦截指针 */
-.gallery-page::after {
+.gallery-page::after,
+.top-cover::after {
   content: '';
   position: fixed;
   inset: 0;
@@ -1124,7 +1135,8 @@ onMounted(() => {
   --mw-inner: 5%;          /* 内核半宽 */
 }
 
-:global(html[data-night-sky='milkyway'] .gallery-page::after) {
+:global(html[data-night-sky='milkyway'] .gallery-page::after),
+:global(html[data-night-sky='milkyway'] .gallery-page .top-cover::after) {
   background:
     /* 抗色带噪点（约 4%，160px 平铺） */
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='.04'/></svg>") 0 0 / 160px 160px,
@@ -1183,7 +1195,8 @@ onMounted(() => {
 }
 
 /* 纯 CSS 星点（仅夜间可见），固定在视口中 */
-.gallery-page::before {
+.gallery-page::before,
+.top-cover::before {
   content: '';
   position: fixed;
   inset: 0;
@@ -1207,7 +1220,8 @@ onMounted(() => {
 }
 
 /* 低动效：隐藏星点层以减少合成开销 */
-:global(html[data-motion='low'] .gallery-page::before) {
+:global(html[data-motion='low'] .gallery-page::before),
+:global(html[data-motion='low'] .gallery-page .top-cover::before) {
   display: none;
 }
 
@@ -1263,8 +1277,7 @@ main {
   margin-right: 24px;
   /* 吸附在固定行下方；吸附范围是第二行（整条照片流），滚动全程都在 */
   position: sticky;
-  /* 固定行下面的渐变结束处，侧栏不被它盖淡 */
-  --sidebar-top: calc(var(--pin-top) + 98px);
+  --sidebar-top: calc(var(--pin-top) + var(--pin-h) + 12px);
   top: var(--sidebar-top);
   /* 与年份标题自带的上外边距一致（该外边距在网格项内不会折叠到外面），
      让侧栏顶边对齐第一个年份标题而不是照片流的容器顶边 */
@@ -1308,6 +1321,41 @@ main {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* 滚下去后顶部导航下面的底色：让导航压在亮照片上也看得清。在照片之上、顶栏（20）之下 */
+.top-veil {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: var(--scroll-lock-w, 0px);
+  height: 112px;
+  z-index: 19;
+  pointer-events: none;
+  background: linear-gradient(
+    var(--g-bg) 30%,
+    color-mix(in srgb, var(--g-bg) 92%, transparent) 62%,
+    transparent
+  );
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.top-veil.on {
+  opacity: 1;
+}
+
+/* 页面背景的复制层：底色、暖光与页面同一套变量，星云和星点与页面层共用下面的规则。排在 .top-veil 之后、盖住它 */
+.top-cover {
+  position: fixed;
+  inset: 0;
+  right: var(--scroll-lock-w, 0px);
+  z-index: 19;
+  visibility: hidden;
+  background-color: var(--g-bg);
+  background-image: var(--g-bg-image);
+  background-repeat: no-repeat;
+  transition: background-color 0.4s ease;
 }
 
 /* 固定图标与就地筛选条的位置：标尺 / 经典导航在宽屏时右上角是空的，图标放进顶栏那一行；

@@ -81,33 +81,25 @@ export function pinnedAt(
 }
 
 /*
- * 换内容时三段透明度错开，原标题、旧文字、新文字不会同时看得清：
- * 原标题在进入固定行的前 40% 淡出，旧文字前 45% 淡出，新文字在后 55% 淡入
+ * 换内容时旧文字前 45% 淡出，新文字在后 55% 淡入，两者不会同时看得清
  */
-export const headerFade = (p: number) => Math.max(0, 1 - p / 0.4)
 export const leaveFade = (p: number) => Math.max(0, 1 - p / 0.45)
 export const enterFade = (p: number) => Math.max(0, (p - 0.45) / 0.55)
 
-/** 固定行的底色有多「到位」（0 = 没有固定行时原来的顶部渐变，1 = 固定行的渐变） */
-export function veilAmount(p: Pinned): number {
+/**
+ * 固定行背后的背景盖层有多不透明：0 = 没有固定行（导航下面是原来的样子），1 = 照片在固定行下沿收住。
+ * 固定行出现、消失时按换内容的进度过渡
+ */
+export function coverAmount(p: Pinned): number {
     const from = p.month ? 1 : 0
     const to = p.next ? (p.next.month ? 1 : 0) : from
     return from + (to - from) * p.progress
 }
 
-/** 渐变结束在固定行顶端之下这么多（固定行下沿再往下约 50px） */
-export const VEIL_REACH = 94
+/** 标题上方的内距：被盖层切掉这么多还看不出缺字 */
+const HEADER_INSET = 6
 
-/** 原来的顶部渐变与固定行渐变的色标：[位置 px, 不透明度]，一一对应才能按比例过渡 */
-const PLAIN_STOPS = [[0, 1], [17, 1], [34, 1], [45, 0.973], [57, 0.946], [69, 0.92], [90, 0.46], [112, 0]]
-const PINNED_STOPS = [[-4, 1], [8, 0.95], [20, 0.86], [33, 0.72], [47, 0.5], [62, 0.28], [78, 0.1], [VEIL_REACH, 0]]
-
-/** 顶部唯一的一层底色；amount 见 veilAmount */
-export function veilGradient(amount: number, pinTop: number): string {
-    const stops = PLAIN_STOPS.map(([y0, a0], i) => {
-        const y = y0 + (pinTop + PINNED_STOPS[i][0] - y0) * amount
-        const a = a0 + (PINNED_STOPS[i][1] - a0) * amount
-        return `color-mix(in srgb, var(--g-bg) ${Math.round(a * 1000) / 10}%, transparent) ${Math.round(y * 10) / 10}px`
-    })
-    return `linear-gradient(${stops.join(', ')})`
+/** 滑进固定行的原标题的不透明度：在收住线及以下完全可见，文字被切到之前已经消失 */
+export function headerOpacity(top: number, line: number): number {
+    return Math.min(1, Math.max(0, (top - line + HEADER_INSET) / HEADER_INSET))
 }

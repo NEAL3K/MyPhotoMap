@@ -1,7 +1,4 @@
 <template>
-    <!-- 顶部导航下面唯一的一层底色：平时是原来的短渐变，有固定行时向下延长、盖住固定行 -->
-    <div class="top-veil" :class="{ on: scrolled }" :style="veil" aria-hidden="true"></div>
-
     <!-- 不显示时用 visibility 隐藏而不是移除：位置判断要读它的实际位置与高度 -->
     <div ref="root" class="pin" :class="{ on: layers.length }">
         <!-- 换日期 / 换月时叠两层：旧内容上移淡出，新内容从下面上移淡入。进来的那层只是画面，不能点 -->
@@ -50,14 +47,13 @@
 
 <script setup lang="ts">
 /**
- * 当前月标题滚出去后固定在导航下面的一行：折叠整个月、折叠这一天。位置由画廊页的 --pin-* 变量决定。
- * 顶部导航下面的底色也在这里，和固定行是同一层渐变
+ * 当前月标题滚出去后固定在导航下面的一行：折叠整个月、折叠这一天。位置由画廊页的 --pin-* 变量决定
  */
 import { computed, ref, watchEffect } from 'vue'
 import type { DayGroup, MonthGroup, YearGroup } from '../../utils/groupPhotosByDate'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import type { ReadingPosition } from './useReadingPosition'
-import { enterFade, leaveFade, veilAmount, veilGradient, type PinContent } from './readingPosition'
+import { enterFade, leaveFade, type PinContent } from './readingPosition'
 
 const props = defineProps<{
     // 传整个对象而不是解开后的值：推走距离逐帧变化时只重渲染这一行
@@ -65,8 +61,6 @@ const props = defineProps<{
     groups: YearGroup[]
     isCollapsed: (id: string) => boolean
     selectMode: boolean
-    // 页面已离开顶部：导航下面要垫底色
-    scrolled: boolean
     daySelectState: (day: DayGroup) => 'none' | 'some' | 'all'
 }>()
 
@@ -87,12 +81,6 @@ const months = computed(() => {
     const map = new Map<string, { year: YearGroup; month: MonthGroup }>()
     for (const year of props.groups) for (const month of year.months) map.set(month.fullMonth, { year, month })
     return map
-})
-
-const veil = computed(() => {
-    const amount = veilAmount(pinned.value)
-    // 固定行顶端随窗口宽度变化，取它的实际位置
-    return amount ? { background: veilGradient(amount, props.position.pinTop()) } : undefined
 })
 
 function textsOf(content: PinContent) {
@@ -169,28 +157,6 @@ function pressedOf(day: DayGroup | null) {
 </script>
 
 <style scoped>
-/* 在照片之上、顶栏（20）之下；不挡照片的点击、右键和悬停 */
-.top-veil {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: var(--scroll-lock-w, 0px);
-    height: calc(var(--pin-top) + 94px);
-    z-index: 19;
-    pointer-events: none;
-    background: linear-gradient(
-        var(--g-bg) 34px,
-        color-mix(in srgb, var(--g-bg) 92%, transparent) 69px,
-        transparent 112px
-    );
-    opacity: 0;
-    transition: opacity 0.2s ease;
-}
-
-.top-veil.on {
-    opacity: 1;
-}
-
 /* 左右留白与 main 一致，里面照片列的位置才和下面的标题相同。整行没有底色，只有按钮接受点击 */
 .pin {
     position: fixed;
@@ -296,7 +262,6 @@ function pressedOf(day: DayGroup | null) {
     transform: rotate(-90deg);
 }
 
-/* 张数与日期同色：亮照片从下面经过时灰字看不清 */
 .pin-count {
     flex-shrink: 0;
     margin-left: auto;
@@ -304,7 +269,7 @@ function pressedOf(day: DayGroup | null) {
     border: 1px solid var(--g-border);
     border-radius: 999px;
     background: var(--g-surface);
-    color: var(--g-text);
+    color: var(--g-text-muted);
     font-family: var(--font-kaiti);
     font-size: 14px;
     line-height: 20px;
@@ -341,8 +306,7 @@ html.dark .day-mark.all {
 }
 
 html[data-motion='low'] .chevron,
-html[data-motion='low'] .pin-btn,
-html[data-motion='low'] .top-veil {
+html[data-motion='low'] .pin-btn {
     transition: none;
 }
 
