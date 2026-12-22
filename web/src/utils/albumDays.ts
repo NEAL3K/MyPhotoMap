@@ -4,7 +4,6 @@ import { dayPlaceLabel } from './dayPlaceLabel'
 import { photoDayKey } from './localDay'
 import { FOCAL_BANDS, LIGHT_SLOTS, UNKNOWN_DAY, focalBandOf, lightSlotOf, parseFocalMm, placeLabel } from './albumFilter'
 import { lensName } from './cameraNames'
-import { inPortfolio } from './portfolio'
 
 function takenTime(p: Photo): number {
   const t = p.dateTaken ? new Date(p.dateTaken).getTime() : NaN
@@ -122,7 +121,7 @@ export function groupAlbumClusters(photos: Photo[], mode: LayoutMode, onlyEdited
 
   const out: AlbumCluster[] = []
   for (const b of list) {
-    const shown = onlyEdited ? b.all.filter(inPortfolio) : b.all
+    const shown = onlyEdited ? b.all.filter((p) => p.isFinal === 1) : b.all
     if (!shown.length) continue
     out.push({
       key: b.key,
@@ -130,7 +129,7 @@ export function groupAlbumClusters(photos: Photo[], mode: LayoutMode, onlyEdited
       sub: mode === 'day' ? dayPlaceLabel(b.all) : '',
       tag: b.tag,
       photos: shown,
-      editedCount: onlyEdited ? shown.length : shown.filter(inPortfolio).length,
+      editedCount: onlyEdited ? shown.length : shown.filter((p) => p.isFinal === 1).length,
     })
   }
   return out

@@ -295,7 +295,6 @@ import PointAlbumPicker from '../components/gallery/PointAlbumPicker.vue'
 import GalleryQuickActions from '../components/gallery/GalleryQuickActions.vue'
 import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { useNavStyle } from '../composables/navStyle'
-import { inPortfolio } from '../utils/portfolio'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { useNotice } from '../composables/useNotice'
 import { isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
@@ -631,6 +630,24 @@ const orderedPhotos = computed(() =>
 )
 const viewerPhotoId = ref<string | null>(null)
 
+// 改过成片标记（右键菜单或看图器里）：按最新结果刷新筛选和可选项计数。
+// 看图期间不刷，免得当前这张从列表里消失，关掉查看器时再刷
+let seenMarkVersion = store.markVersion
+watch([viewerPhotoId, () => store.markVersion], async ([id]) => {
+  if (id !== null || seenMarkVersion === store.markVersion) return
+  seenMarkVersion = store.markVersion
+  if (facets.value) ensureFacets(0)
+  if (activeFilter.value.edited === undefined) return
+  queryCtrl?.abort()
+  const mine = (queryCtrl = new AbortController())
+  try {
+    const r = await queryPhotoIds(cleanFilter(activeFilter.value), mine.signal)
+    if (mine === queryCtrl) matchedIds.value = new Set(r.ids)
+  } catch (e: any) {
+    if (mine === queryCtrl && e?.name !== 'AbortError') filterError.value = e?.message || '筛选失败'
+  }
+})
+
 // ---- 退出看图：按设置把最后看的那张（连拍组则是它所在的卡片）滚到视口中央，或停在原处 ----
 const { galleryExitBehavior } = useViewerExit()
 const { isLow } = useMotion()
@@ -811,7 +828,7 @@ function openCardMenu(photo: Photo, e: MouseEvent) {
         { key: 'open', label: '打开' },
         { key: 'select', label: isSelected ? '取消选择' : '选择' },
         { key: 'add', label: '加入相册…' },
-        { key: 'portfolio', label: inPortfolio(photo) ? '取消成片' : '标为成片' },
+        { key: 'portfolio', label: photo.isFinal ? '取消成片' : '标为成片' },
       ]
   picker.value = null
   pointPicker.value = null
@@ -835,7 +852,7 @@ function onCardMenuSelect(key: string) {
 
 // 一组连拍 / 包围只标它的封面（菜单里「打开」看到的那张）
 async function togglePortfolio(photo: Photo) {
-  const on = inPortfolio(photo)
+  const on = !!photo.isFinal
   try {
     await store.setPortfolioPick(photo.id, on ? 'exclude' : 'add')
     notify(on ? '已取消成片' : '已标为成片')

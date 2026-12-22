@@ -29,7 +29,7 @@ function parsePort(raw: string | undefined, fallback: number): number {
   return Number.isInteger(n) && n >= 0 && n < 65536 ? n : fallback
 }
 
-function readVersionFromFile(filePath: string): string | null {
+function readVersionFromFile(filePath: string | URL): string | null {
   try {
     const data = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { version?: unknown }
     return typeof data.version === 'string' && data.version.trim() ? data.version.trim() : null
@@ -63,8 +63,9 @@ export function resolveRuntimeConfig(env: NodeJS.ProcessEnv, cwd: string): Resol
   const version =
     env.PHOTOMAP_APP_VERSION?.trim() ||
     (env.PHOTOMAP_VERSION_FILE ? readVersionFromFile(env.PHOTOMAP_VERSION_FILE) : null) ||
-    readVersionFromFile(path.resolve(cwd, 'package.json')) ||
-    '0.1.0'
+    // 开发版取代码旁的 server/package.json，不看启动目录（换个目录起后端时版本号不能跟着变）
+    readVersionFromFile(new URL('../package.json', import.meta.url)) ||
+    '' // 读不到就留空，界面不显示，不编一个版本号
 
   const webDistDir = env.PHOTOMAP_WEB_DIR ? path.resolve(env.PHOTOMAP_WEB_DIR) : ''
 

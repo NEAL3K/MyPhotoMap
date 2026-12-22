@@ -179,7 +179,7 @@ type RawPhotoRow = {
   city: string | null
   locationName: string | null
   placeGroupId: number | null
-  isEdited: number | null
+  isFinal: number
   width: number | null
   height: number | null
   aspectRatio: number | null
@@ -268,7 +268,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         city,
         locationName,
         placeGroupId,
-        isEdited,
+        isFinal,
         width,
         height,
         aspectRatio,
@@ -393,7 +393,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     const focalRounded = focalMm == null ? null : Math.round(focalMm)
     const focalBand = focalMm == null ? null : focalBandKeyOf(focalMm)
     const orient = orientationOf(r.width, r.height, r.aspectRatio)
-    const isEd = r.isEdited === 1
+    const isEd = r.isFinal === 1
     const model = typeof r.model === 'string' && r.model.trim() ? r.model : null
     const lensModel = typeof r.lensModel === 'string' && r.lensModel.trim() ? r.lensModel : null
     const country = r.country?.trim() || null
