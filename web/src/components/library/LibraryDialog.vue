@@ -1106,7 +1106,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     key: 'thumbhash' as SpaceKey,
     label: '占位图',
     tone: 'sc-hash',
-    help: ['从已有缩略图计算的极小模糊占位编码（thumbhash），存在数据库里', '用于相册内页加载过渡和查看器背景，不读原图'],
+    help: ['从已有缩略图计算的极小模糊占位编码（thumbhash），存在数据库里', '用于画廊、相册内页的加载过渡和查看器背景，不读原图'],
     state: (hashOff ? 'idle' : hs && hs.pending === 0 && hs.missing === 0 ? 'ok' : hs && hs.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
     isError: !!hErr,
     desc: hErr
@@ -1607,7 +1607,7 @@ function openDeleteCache(key: DelCacheCtx['key'], l: LibraryInfo, bytes: number,
     thumbhash: {
       title: '清理占位图缓存',
       body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 条占位图数据${sizeDesc}。`,
-      note: '相册内页和查看器背景会回退到平均色，可随时补齐。',
+      note: '画廊、相册内页和查看器背景会回退到平均色，可随时补齐。',
     },
     heic: {
       title: '清理 HEIC 转换缓存',
@@ -2155,7 +2155,7 @@ function askBatchRemove(targets: LibraryInfo[]) {
 const KIND_META: Record<CacheKind, { label: string; url: string; delUrl?: string; note: string }> = {
   thumb: { label: '缩略图', url: '/api/thumbs/backfill', note: '会一并刷新占位图和迷你缩略图。' },
   'mini-thumb': { label: '迷你缩略图', url: '/api/mini-thumbs/backfill', delUrl: '/api/mini-thumbs', note: '相册内页全貌视图会回退到常规缩略图。' },
-  thumbhash: { label: '占位图', url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', note: '相册内页和查看器背景会回退到平均色。' },
+  thumbhash: { label: '占位图', url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', note: '画廊、相册内页和查看器背景会回退到平均色。' },
   heic: { label: 'HEIC 转换', url: '/api/heic/backfill', delUrl: '/api/heic', note: '查看器在重新转换前无法显示这些 HEIC 照片。' },
   preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: '原图不受影响；打开照片时会重新生成。' },
 }
