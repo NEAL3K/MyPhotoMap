@@ -46,7 +46,7 @@ describe('器材条件：品牌、整台相机、相机 + 镜头组合，旧条�
     prepareDB()
     const ins = getDB().prepare(`INSERT INTO photos (id, storageKey, dateTaken, isEdited, thumbnailUrl, exif) VALUES (?, ?, ?, ?, ?, ?)`)
     const add = (id: string, exif: Record<string, unknown>) =>
-      ins.run(id, `a/${id}.jpg`, '2026-07-04T09:00:00.000Z', 0, `/thumb/${id}.webp`, JSON.stringify(exif))
+      ins.run(id, `a/${id}.jpg`, '2026-07-04T09:00:00.000', 0, `/thumb/${id}.webp`, JSON.stringify(exif))
     // A7R：两支镜头 + 一张没记录镜头；A7C：一支与 A7R 相同的镜头 + 另一支
     add('r1', { Make: 'SONY', Model: 'ILCE-7RM6', LensModel: 'FE 70-200' })
     add('r2', { Make: 'SONY', Model: 'ILCE-7RM6', LensModel: 'FE 70-200' })

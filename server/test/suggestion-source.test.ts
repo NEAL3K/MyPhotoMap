@@ -5,6 +5,7 @@ import { useTempHome } from './helpers'
 const home = useTempHome()
 
 // 动态加载：必须等工作目录切到临时目录之后，数据库路径才会指向临时库
+const { wallFromDate } = await import('../src/services/days')
 const { getDB, prepareDB, setSetting } = await import('../src/db')
 const { createAlbum, deleteAlbum, getAlbum, parseSourcePresetIds, updateAlbum } = await import('../src/services/albums')
 const { confirmDraft, mergeDrafts, querySuggestions } = await import('../src/services/suggestions')
@@ -26,7 +27,7 @@ function seed() {
   g.run(2, 31.3, 120.59, 31.3, 120.59) // 苏州
   g.run(3, 31.19, 121.3, 31.19, 121.3) // 展馆
   const ins = db.prepare('INSERT INTO photos (id, dateTaken, city, placeGroupId, isEdited) VALUES (?, ?, ?, ?, 0)')
-  const at = (day: number, h: number, m = 0) => new Date(2026, 4, day, h, m).toISOString() // 本机时间，和“一天”的算法一致
+  const at = (day: number, h: number, m = 0) => wallFromDate(new Date(2026, 4, day, h, m))
   for (let d = 1; d <= 5; d++) {
     for (let i = 0; i < 8; i++) {
       const suzhou = d >= 4

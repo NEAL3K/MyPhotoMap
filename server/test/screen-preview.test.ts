@@ -37,7 +37,7 @@ async function bigJpeg(file: string, width = 4200, height = 3000, orientation?: 
 type Seed = { id: string; file: string; width: number; height: number; mime?: string; scanRoot?: string }
 function seed(p: Seed) {
   db.prepare('INSERT INTO photos (id, storageKey, width, height, mimeType, scanRoot, dateTaken) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    p.id, p.file.replace(/\\/g, '/'), p.width, p.height, p.mime ?? 'image/jpeg', p.scanRoot ?? null, '2025-01-01T12:00:00.000Z',
+    p.id, p.file.replace(/\\/g, '/'), p.width, p.height, p.mime ?? 'image/jpeg', p.scanRoot ?? null, '2025-01-01T12:00:00.000',
   )
 }
 const rowOf = (id: string) => db.prepare('SELECT previewKey, previewUrl, previewSize FROM photos WHERE id = ?').get(id) as { previewKey: string | null; previewUrl: string | null; previewSize: number | null }

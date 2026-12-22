@@ -1,26 +1,44 @@
-import { ref, onMounted, watch } from 'vue'
+import { ref, readonly } from 'vue'
 import { useMotion } from './motion'
+import {
+  DAY_NIGHT_STORAGE_KEY, SYSTEM_DARK_QUERY, parseSetting, resolveDayNight,
+  type DayNightSetting, type Mode,
+} from '../utils/dayNight'
 
-type Mode = 'light' | 'dark'
-
-const STORAGE_KEY = 'color-mode'
-
-// 读取初始模式：本地存储 > 默认日间
-function readInitial(): Mode {
+// 读取保存的选项；没保存过就是「跟随系统」
+function readSetting(): DayNightSetting {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved === 'light' || saved === 'dark') return saved
+    return parseSetting(localStorage.getItem(DAY_NIGHT_STORAGE_KEY))
   } catch { /* 本地存储不可用时忽略 */ }
-  return 'light'
+  return 'system'
 }
 
-// 模块级状态，所有调用方共享
-const mode = ref<Mode>(readInitial())
+// 系统深浅色的查询对象；读不到时为 null，按日间处理
+function querySystem(): MediaQueryList | null {
+  try {
+    return window.matchMedia(SYSTEM_DARK_QUERY)
+  } catch {
+    return null
+  }
+}
+const systemQuery = querySystem()
+
+function modeFor(next: DayNightSetting): Mode {
+  return resolveDayNight(next, systemQuery?.matches ?? false)
+}
+
+// 模块级状态，所有调用方共享。
+// setting 是外观里选的选项；mode 是当前实际的日间 / 夜间，全应用只读这一个
+// （样式读它写在 <html> 上的 dark 类）
+const setting = ref<DayNightSetting>(readSetting())
+const mode = ref<Mode>(modeFor(setting.value))
 
 // 主题切换是否被临时禁用（如地图动画期间），所有调用方共享
 const locked = ref(false)
 function setLocked(v: boolean) {
   locked.value = v
+  // 补上锁定期间错过的系统切换
+  if (!v) syncSystem()
 }
 
 function apply(modeVal: Mode) {
@@ -41,23 +59,27 @@ function endSwitching() {
   })
 }
 
-export interface SetModeOptions {
+export interface SwitchOptions {
   origin?: { x: number; y: number }
   animate?: boolean
 }
 
-export function setMode(next: Mode, opts: SetModeOptions = {}) {
+// 把页面换到 next；commit 是要和换色放在同一帧里的其他状态变化
+function switchTo(next: Mode, opts: SwitchOptions, commit?: () => void) {
   const root = document.documentElement
   const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished: Promise<void> } }
   const { isLow } = useMotion()
 
-  // 与当前一致时不处理
-  if (mode.value === next && root.classList.contains('dark') === (next === 'dark')) return
+  // 与当前一致时不用换色
+  if (mode.value === next && root.classList.contains('dark') === (next === 'dark')) {
+    commit?.()
+    return
+  }
 
   const update = () => {
+    commit?.()
     mode.value = next
     apply(next)
-    try { localStorage.setItem(STORAGE_KEY, next) } catch { /* 忽略 */ }
   }
 
   root.classList.add(SWITCHING_CLASS)
@@ -86,27 +108,34 @@ export function setMode(next: Mode, opts: SetModeOptions = {}) {
   transition.finished.finally(endSwitching)
 }
 
+// 用户在外观里选择
+export function setDayNight(next: DayNightSetting, opts: SwitchOptions = {}) {
+  try { localStorage.setItem(DAY_NIGHT_STORAGE_KEY, next) } catch { /* 忽略 */ }
+  switchTo(modeFor(next), opts, () => { setting.value = next })
+}
+
+// 「跟随系统」下按系统现在的深浅色换色；固定日间 / 夜间时不做事。
+// 系统换色不是在页面里点出来的，不做圆形揭示动画
+function syncSystem() {
+  if (setting.value !== 'system' || locked.value) return
+  switchTo(modeFor('system'), { animate: false })
+}
+
 // 模块加载时立即应用，避免首屏闪烁
 apply(mode.value)
 
-// 应用启动时调用，保证页面挂载前 <html> 的 dark 类已就绪
+// 应用启动时调用：保证页面挂载前 <html> 的 dark 类已就绪，并开始跟随系统的变化
 export function initColorMode() {
   apply(mode.value)
+  systemQuery?.addEventListener('change', syncSystem)
 }
 
 export function useColorMode() {
-  onMounted(() => {
-    apply(mode.value)
-  })
-  // 兼容外部直接写 value 的用法：类名与状态不一致时同步（瞬时）
-  watch(mode, (v) => {
-    if (document.documentElement.classList.contains('dark') !== (v === 'dark')) apply(v)
-  })
   return {
-    value: mode,
+    value: readonly(mode),
+    setting: readonly(setting),
     locked,
     setLocked,
-    setMode,
-    toggle: (origin?: { x: number; y: number }) => setMode(mode.value === 'dark' ? 'light' : 'dark', { origin }),
+    setDayNight,
   }
 }

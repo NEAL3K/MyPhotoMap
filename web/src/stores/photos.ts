@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { subscribeAppEvents } from '../composables/appEvents'
-import { coalesce, mergePhotos, patchPhotos } from '../utils/photoSync'
+import { coalesce, isFullChange, mergePhotos, patchPhotos } from '../utils/photoSync'
 
 /**
  * 照片的 EXIF 信息结构
@@ -240,7 +240,7 @@ export const usePhotosStore = defineStore('photos', {
           if (e.photo) this.applyMark(e.photo)
         } else if (e.type === 'photos-changed' && e.rev && e.photos) {
           this.applyPlaces(e.rev, e.photos)
-        } else {
+        } else if (isFullChange(e)) {
           this.reload() // 整体变化，或断线重连（期间的通知收不到）
         }
       })

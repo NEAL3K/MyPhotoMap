@@ -315,6 +315,10 @@ const { isLow } = useMotion()
 
 const index = computed(() => (props.photoId ? props.photos.findIndex((p) => p.id === props.photoId) : -1))
 const photo = computed<Photo | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
+// 正在看的这张从列表里没了（图库被移除、数据库重置）：退出看图，回到列表
+watch(photo, (next, prev) => {
+    if (!next && prev && props.photoId === prev.id) emit('update:photoId', null)
+})
 // 背景从打开查看器到关闭都固定用打开时那张照片的 thumbhash（回退平均色 / 深色底）
 const lockedBgStyle = ref<CSSProperties | undefined>(undefined)
 watch(photo, (next, prev) => {

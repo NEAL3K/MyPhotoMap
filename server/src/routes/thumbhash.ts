@@ -5,6 +5,7 @@ import { route } from '../utils/apiError'
 import { deleteLibraryThumbhashes, getThumbhashStatus, type ThumbhashBackfillMode } from '../services/thumbhashBackfill'
 import { startThumbhashTask } from '../services/thumbhashTask'
 import { hasActiveTask } from '../services/tasks'
+import { broadcastEvent } from '../services/websocket'
 
 export const thumbhashRouter = Router()
 
@@ -66,5 +67,6 @@ thumbhashRouter.delete(
     }
     const result = deleteLibraryThumbhashes(p.root)
     res.json({ ...result, finishedAt: settleLibraryStorage() })
+    broadcastEvent({ type: 'photos-changed' }) // 已读进来的照片带着清掉的缓存地址
   }),
 )

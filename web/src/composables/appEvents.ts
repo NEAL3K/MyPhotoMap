@@ -16,12 +16,17 @@ type Handler = (e: AppEvent) => void
 /** 图库占用空间统计更新了（或重连后需要重新读取） */
 export type StorageEvent = { type: 'storage-changed' } | { type: 'reconnected' }
 
+/** 图库的设置变了（或重连后需要重新读取） */
+export type LibraryEvent = { type: 'libraries-changed' } | { type: 'reconnected' }
+
 const handlers = new Set<Handler>()
 // 任务事件单独一路订阅：任务进度很密，不能让只关心相册的页面被它触发刷新
 const taskHandlers = new Set<(e: TaskEvent) => void>()
 // 占用空间统计的事件同样单独订阅，不触发相册页的刷新
 const storageHandlers = new Set<(e: StorageEvent) => void>()
-const hasSubscribers = () => handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0
+// 图库设置的变化只有图库窗口和缓存上限关心
+const libraryHandlers = new Set<(e: LibraryEvent) => void>()
+const hasSubscribers = () => handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
@@ -59,6 +64,7 @@ function connect() {
         for (const h of [...handlers]) h({ type: 'reconnected' })
         for (const h of [...taskHandlers]) h({ type: 'reconnected' })
         for (const h of [...storageHandlers]) h({ type: 'reconnected' })
+        for (const h of [...libraryHandlers]) h({ type: 'reconnected' })
       } else {
         if (typeof msg?.version === 'string' && msg.version) initialServerVersion = msg.version
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
@@ -68,6 +74,8 @@ function connect() {
       for (const h of [...handlers]) h(msg as AppEvent)
     } else if (msg?.type === 'task') {
       for (const h of [...taskHandlers]) h(msg as TaskEvent)
+    } else if (msg?.type === 'libraries-changed') {
+      for (const h of [...libraryHandlers]) h(msg as LibraryEvent)
     } else if (msg?.type === 'storage-changed') {
       for (const h of [...storageHandlers]) h(msg as StorageEvent)
     }
@@ -129,6 +137,16 @@ export function subscribeStorageEvents(handler: (e: StorageEvent) => void): () =
   connect()
   return () => {
     storageHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+/** 订阅图库设置的变化（不绑组件生命周期）；返回取消函数 */
+export function subscribeLibraryEvents(handler: (e: LibraryEvent) => void): () => void {
+  libraryHandlers.add(handler)
+  connect()
+  return () => {
+    libraryHandlers.delete(handler)
     closeIfIdle()
   }
 }

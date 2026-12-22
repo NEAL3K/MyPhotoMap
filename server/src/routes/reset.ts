@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { resetDatabase } from '../services/reset'
+import { broadcastLibraryChanged } from '../services/websocket'
 
 export const resetRouter = Router()
 
@@ -18,6 +19,7 @@ resetRouter.post('/', async (req, res) => {
           exifCacheDeleted: result.exifCacheDeleted
         }
       })
+      broadcastLibraryChanged()
     } else {
       res.status(500).json({
         ok: false,

@@ -26,6 +26,8 @@
 import { onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { localWallTime } from '@/utils/localDay'
+import { useAppEvents } from '@/composables/appEvents'
+import { isFullChange } from '@/utils/photoSync'
 
 const route = useRoute()
 const photos = ref<any[]>([])
@@ -44,6 +46,9 @@ async function load() {
 }
 
 onMounted(load)
+useAppEvents((e) => {
+  if (isFullChange(e)) void load()
+})
 </script>
 
 <style scoped>

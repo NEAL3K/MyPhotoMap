@@ -87,13 +87,13 @@ describe('服务端 queryPhotoIds 与分面零匹配诊断', () => {
       (id, scanRoot, storageKey, dateTaken, country, city, locationName, placeGroupId, isEdited, width, height, aspectRatio, exif)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 
-    ins.run('p1', 'D:/Lib', 'D:/Lib/2025东京/p1.jpg', '2025-07-04T09:00:00.000Z', '日本', '东京', '浅草寺', 1, 1, 4000, 3000, 4 / 3,
+    ins.run('p1', 'D:/Lib', 'D:/Lib/2025东京/p1.jpg', '2025-07-04T09:00:00.000', '日本', '东京', '浅草寺', 1, 1, 4000, 3000, 4 / 3,
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', LensModel: 'FE 20-70mm F4 G', FocalLength: 24, OffsetTimeOriginal: '+09:00' }))
-    ins.run('p2', 'D:/Lib', 'D:/Lib/2025东京/p2.jpg', '2025-07-05T02:00:00.000Z', '日本', '东京', '涩谷', 1, 0, 3000, 4000, 0.75,
+    ins.run('p2', 'D:/Lib', 'D:/Lib/2025东京/p2.jpg', '2025-07-05T02:00:00.000', '日本', '东京', '涩谷', 1, 0, 3000, 4000, 0.75,
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', LensModel: 'FE 70-200mm F2.8 GM OSS II', FocalLength: 100, OffsetTimeOriginal: '+09:00' }))
-    ins.run('p3', 'D:/Lib', 'D:/Lib/2026悉尼/p3.jpg', '2026-07-01T06:00:00.000Z', '澳大利亚', '悉尼', '歌剧院', 2, 1, 4000, 3000, 4 / 3,
+    ins.run('p3', 'D:/Lib', 'D:/Lib/2026悉尼/p3.jpg', '2026-07-01T06:00:00.000', '澳大利亚', '悉尼', '歌剧院', 2, 1, 4000, 3000, 4 / 3,
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7RM6', LensModel: 'FE 20-70mm F4 G', FocalLength: 50, OffsetTimeOriginal: '+10:00' }))
-    ins.run('p4', 'D:/Lib', 'D:/Lib/2026北京/p4.jpg', '2026-11-02T15:00:00.000Z', '中国', '北京', '故宫', 3, 0, 2000, 2000, 1,
+    ins.run('p4', 'D:/Lib', 'D:/Lib/2026北京/p4.jpg', '2026-11-02T15:00:00.000', '中国', '北京', '故宫', 3, 0, 2000, 2000, 1,
       JSON.stringify({ Make: 'Apple', Model: 'iPhone 16 Pro', LensModel: '主摄', FocalLength: 24, OffsetTimeOriginal: '+08:00' }))
   })
 
