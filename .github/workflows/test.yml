@@ -1,0 +1,49 @@
+name: 测试
+
+on:
+  pull_request:
+    # 整个 PR 只改了文档时不运行
+    paths-ignore:
+      - 'docs/**'
+      - 'AgentDocs/**'
+      - '**/*.md'
+
+permissions:
+  contents: read
+
+# 同一个 PR 有新推送时，取消还没跑完的上一次
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 只在 Windows 上有意义的测试另见 test-windows.yml。
+# 不缓存依赖：实测装依赖只要几秒，恢复缓存并不更快
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: 安装 pnpm
+        run: npm install -g --allow-scripts=pnpm "$(node -p "require('./package.json').packageManager")"
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 后端测试
+        run: pnpm --filter myphotomap-server test
+
+      - name: 后端构建（类型检查）
+        run: pnpm --filter myphotomap-server build
+
+      - name: 网页构建
+        run: pnpm --filter myphotomap-web build

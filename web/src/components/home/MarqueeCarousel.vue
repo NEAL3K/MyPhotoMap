@@ -44,7 +44,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import type { Photo } from '@/stores/photos'
-import { exifOffset, localWallTime } from '@/utils/localDay'
+import { localWallTime } from '@/utils/localDay'
 import GlitchImage from './GlitchImage.vue'
 
 // ========== 配置常量 ==========
@@ -524,7 +524,7 @@ const containerStyle = computed(() => {
 
 // 格式化日期
 const formatDate = (photo: Photo) => {
-  const date = localWallTime(photo.dateTaken, exifOffset(photo.exif))
+  const date = localWallTime(photo.dateTaken)
   if (!date) return ''
   return date.toLocaleDateString('zh-CN', {
     timeZone: 'UTC',

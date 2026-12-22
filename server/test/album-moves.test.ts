@@ -7,6 +7,7 @@ const home = useTempHome()
 // 动态加载：必须等工作目录切到临时目录之后，数据库路径才会指向临时库
 const { getDB, prepareDB } = await import('../src/db')
 const { addPhotos, createAlbum, deleteAlbum, getAlbum, listAlbumPhotos, removePhotos, updateAlbum } = await import('../src/services/albums')
+const { wallFromDate } = await import('../src/services/days')
 const { activeMovesFrom, splitPhotos, undoMoves } = await import('../src/services/albumMoves')
 
 prepareDB()
@@ -14,7 +15,7 @@ const db = getDB()
 const P = Array.from({ length: 10 }, (_, i) => `p${i + 1}`)
 const ins = db.prepare('INSERT INTO photos (id, dateTaken, isEdited) VALUES (?, ?, 0)')
 // p1–p5 在 1 月 1 日，p6–p10 在 1 月 2 日（中午，避开时区边界）
-P.forEach((id, i) => ins.run(id, new Date(2025, 0, i < 5 ? 1 : 2, 12, i).toISOString()))
+P.forEach((id, i) => ins.run(id, wallFromDate(new Date(2025, 0, i < 5 ? 1 : 2, 12, i))))
 
 const ids = (albumId: number) => listAlbumPhotos(albumId, { limit: 1000 }).photos.map((p) => p.id).sort()
 const modeOf = (albumId: number, photoId: string) =>
@@ -295,6 +296,6 @@ describe('边界', () => {
     assert.deepEqual(undoMoves(a, { ids: ['p1'] }), { restored: 1, skipped: [] })
     assert.equal(modeOf(a, 'p1'), 1)
     assert.equal(modeOf(b, 'p1'), null)
-    db.prepare('INSERT INTO photos (id, dateTaken, isEdited) VALUES (?, ?, 0)').run('p1', new Date(2025, 0, 1, 12, 0).toISOString())
+    db.prepare('INSERT INTO photos (id, dateTaken, isEdited) VALUES (?, ?, 0)').run('p1', wallFromDate(new Date(2025, 0, 1, 12, 0)))
   })
 })

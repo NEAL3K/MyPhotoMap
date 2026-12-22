@@ -124,10 +124,10 @@
               <div class="zero-row">
                 <button
                   v-for="item in zeroAdvice.items"
-                  :key="item.dim"
+                  :key="item.dim + (item.value ?? '')"
                   type="button"
                   class="pill"
-                  @click="onDropDim(item.dim)"
+                  @click="onDropDim(item.dim, item.value)"
                 >
                   去掉「{{ item.label }}」<span class="zero-n">{{ item.count }} 张</span>
                 </button>
@@ -142,10 +142,10 @@
               <div class="zero-row">
                 <button
                   v-for="item in zeroAdvice.items"
-                  :key="item.dims.join('+')"
+                  :key="item.labels.join('+')"
                   type="button"
                   class="pill"
-                  @click="onDropDims(item.dims)"
+                  @click="onDropDims(item.dims, item.values)"
                 >
                   去掉「{{ item.labels[0] }}」和「{{ item.labels[1] }}」<span class="zero-n">{{ item.count }} 张</span>
                 </button>
@@ -307,7 +307,7 @@ import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
 import { predecodeThumbHashes } from '../utils/thumbhash'
-import { DIM_ORDER, cleanFilter, filterSignature, hasDim, isFilterEmpty, removeDim } from '../utils/filterSummary'
+import { DIM_ORDER, cleanFilter, filterSignature, hasDim, isFilterEmpty, removeCondition } from '../utils/filterSummary'
 import { decodeFilterQuery, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
 import { computeZeroAdvice, removeStaleValues } from '../utils/galleryZeroAdvice'
 import {
@@ -553,12 +553,12 @@ function onDropStale() {
   onFilterChange(removeStaleValues(activeFilter.value, zeroAdvice.value.staleValues))
 }
 
-function onDropDim(dim: FacetDimKey) {
-  onFilterChange(removeDim(activeFilter.value, dim))
+function onDropDim(dim: FacetDimKey, value?: string) {
+  onFilterChange(removeCondition(activeFilter.value, dim, value))
 }
 
-function onDropDims(dims: [FacetDimKey, FacetDimKey]) {
-  onFilterChange(removeDim(removeDim(activeFilter.value, dims[0]), dims[1]))
+function onDropDims(dims: [FacetDimKey, FacetDimKey], values?: [string | undefined, string | undefined]) {
+  onFilterChange(removeCondition(removeCondition(activeFilter.value, dims[0], values?.[0]), dims[1], values?.[1]))
 }
 
 function onAlbumCreated(album: AlbumSummary) {

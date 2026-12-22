@@ -52,8 +52,8 @@ function setup() {
   db.exec('DELETE FROM photos')
   const ins = db.prepare('INSERT INTO photos (id, storageKey, width, height, mimeType, scanRoot, dateTaken) VALUES (?, ?, 4200, 3000, ?, ?, ?)')
   for (let i = 0; i < N; i++) {
-    ins.run(`a${i}`, path.join(libA, `a${i}.jpg`).replace(/\\/g, '/'), 'image/jpeg', rootA, '2025-02-01T10:00:00.000Z')
-    ins.run(`b${i}`, path.join(libB, `b${i}.jpg`).replace(/\\/g, '/'), 'image/jpeg', rootB, '2025-02-01T10:00:00.000Z')
+    ins.run(`a${i}`, path.join(libA, `a${i}.jpg`).replace(/\\/g, '/'), 'image/jpeg', rootA, '2025-02-01T10:00:00.000')
+    ins.run(`b${i}`, path.join(libB, `b${i}.jpg`).replace(/\\/g, '/'), 'image/jpeg', rootB, '2025-02-01T10:00:00.000')
   }
 }
 const countWithPreview = (root: string) =>

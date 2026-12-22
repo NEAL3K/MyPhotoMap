@@ -16,6 +16,7 @@ import { useTempHome } from './helpers'
 const home = useTempHome()
 
 const { PATHS } = await import('../src/config')
+const { wallFromDate } = await import('../src/services/days')
 const { getDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
@@ -60,6 +61,7 @@ const SILENT: Record<string, string> = {
   'POST /api/presets/preview': '只读：按参数试算',
   'POST /api/suggestions/query': '只读：读取建议',
   'POST /api/photos/query': '只读：按条件查询',
+  'POST /api/photos/filename-match': '只读：搜索建议的文件名张数',
   'POST /api/photos/stats': '只读：分组统计',
   'DELETE /api/photos/:id/tiles': '只释放内存里的放大用整图',
   'POST /api/scan/validate': '只读：检查路径',
@@ -103,7 +105,7 @@ function seed() {
   g.run(3, 30.27, 120.15, 30.27, 120.15, '西湖')
   const insert = db.prepare('INSERT INTO photos (id, storageKey, scanRoot, dateTaken, city, placeGroupId, isEdited) VALUES (?, ?, ?, ?, ?, ?, 0)')
   const add = (id: string, m: number, day: number, h: number, min: number, city: string, group: number) =>
-    insert.run(id, `${root}/${id}.jpg`, root, new Date(2026, m, day, h, min).toISOString(), city, group)
+    insert.run(id, `${root}/${id}.jpg`, root, wallFromDate(new Date(2026, m, day, h, min)), city, group)
   for (let d = 1; d <= 5; d++) for (let i = 0; i < 8; i++) add(`trip1-${d}-${i}`, 4, d, 9 + i, 0, '上海', 1)
   for (let i = 0; i < 40; i++) add(`expo-${i}`, 4, 3, 10, i, '上海', 2)
   for (let d = 10; d <= 12; d++) for (let i = 0; i < 10; i++) add(`trip2-${d}-${i}`, 5, d, 9 + i, 0, '成都', 3)

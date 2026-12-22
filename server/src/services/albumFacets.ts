@@ -1,6 +1,7 @@
 import { getDB } from '../db'
 import { folderDisplayName, folderPrefixOf, matchesFolderPrefix } from '../utils/folderPath'
-import { dayKey, parseOffsetMinutes } from './days'
+import { fileNameContains } from '../utils/fileName'
+import { dayKey, hourOf, takenMs } from './days'
 import { FolderCountAccumulator, type LibraryFolderTree } from './folderTree'
 import {
   FOCAL_BANDS,
@@ -27,7 +28,7 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
  * 一次轻量查询 + 位掩码单次线性扫描，算出每个维度「排除自身条件」后的候选值与张数，
  * 并在 total === 0 时直接得出「去掉哪个维度能恢复最多照片」。
  *
- * 维度掩码共 8 位（不同维度 AND，同一维度内部 OR）：
+ * 维度掩码共 9 位（不同维度 AND，同一维度内部 OR）：
  * - DATE (dateFrom / dateTo / dateRanges)
  * - PLACE (countries / cities / placeNames / placeGroupIds 互为 OR)
  * - GEAR (cameraBrands / cameras / cameraLenses 互为 OR，再与旧条件 lenses 取 AND)
@@ -36,6 +37,7 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
  * - ORIENT (orientations)
  * - EDITED (edited)
  * - FOLDER (folders 前缀边界匹配)
+ * - NAME (fileNames，几个要全部符合；放宽建议里每个单独算一项)
  */
 
 const BIT_DATE = 1 << 0
@@ -46,8 +48,9 @@ const BIT_SLOT = 1 << 4
 const BIT_ORIENT = 1 << 5
 const BIT_EDITED = 1 << 6
 const BIT_FOLDER = 1 << 7
+const BIT_NAME = 1 << 8
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'name'
 
 const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_DATE, key: 'date', label: '日期' },
@@ -58,6 +61,7 @@ const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_ORIENT, key: 'orientation', label: '构图' },
   { bit: BIT_EDITED, key: 'edited', label: '成片' },
   { bit: BIT_FOLDER, key: 'folder', label: '文件夹' },
+  { bit: BIT_NAME, key: 'name', label: '文件名' },
 ]
 
 export type DayFacet = {
@@ -82,10 +86,8 @@ export type PlaceGroupFacet = {
   label: string
   country: string | null
   city: string | null
-  startTime: string | null // 这组照片的起止时间（供同名地点组区分）
+  startTime: string | null // 这组最早、最晚那两张照片的钟点（供同名地点组区分）
   endTime: string | null
-  startOffsetMinutes: number | null // 起、止那两张照片各自的拍摄地时区偏移（分钟）；没有记录则为 null
-  endOffsetMinutes: number | null
   count: number
 }
 
@@ -118,12 +120,14 @@ export type ZeroHint = {
   dim: FacetDimKey
   label: string
   count: number
+  value?: string // 仅文件名：几个文件名条件要全部符合，所以每个单独算一项，这里是要去掉的那一个
 }
 
 export type ZeroPairHint = {
   dims: [FacetDimKey, FacetDimKey]
   labels: [string, string]
   count: number
+  values?: [string | undefined, string | undefined] // 同 ZeroHint.value
 }
 
 export type StaleFilterField =
@@ -142,6 +146,7 @@ export type StaleFilterField =
   | 'focalBands'
   | 'timeSlots'
   | 'orientations'
+  | 'fileNames'
 
 export type StaleFilterValue = {
   dim: FacetDimKey
@@ -189,8 +194,7 @@ type RawPhotoRow = {
   lensMake: string | null
   lensModel: string | null
   focal: string | number | null
-  offset1: string | null
-  offset2: string | null
+  tzOffset: string | null
 }
 
 type PlaceGroupRow = {
@@ -223,20 +227,6 @@ function dayMatches(day: string | null, dateFrom?: string, dateTo?: string, date
   return true
 }
 
-function localHourFromDate(dateTaken: string | null, offset: string | null): number | null {
-  if (!dateTaken) return null
-  const d = new Date(dateTaken)
-  if (isNaN(d.getTime())) return null
-  const min = parseOffsetMinutes(offset)
-  return min != null ? new Date(d.getTime() + min * 60_000).getUTCHours() : d.getHours()
-}
-
-function pickOffset(o1: string | null, o2: string | null): string | null {
-  if (o1 && parseOffsetMinutes(o1) != null) return o1.trim()
-  if (o2 && parseOffsetMinutes(o2) != null) return o2.trim()
-  return null
-}
-
 /** 根据当前筛选条件计算全部维度的分面计数（每个维度排除自身条件） */
 export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const f: PhotoFilter = validateFilter(rawFilter)
@@ -265,6 +255,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         scanRoot,
         storageKey,
         dateTaken,
+        tzOffset,
         country,
         city,
         locationName,
@@ -277,9 +268,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         CASE WHEN json_valid(exif) THEN json_extract(exif, '$.Model') END AS model,
         CASE WHEN json_valid(exif) THEN json_extract(exif, '$.LensMake') END AS lensMake,
         CASE WHEN json_valid(exif) THEN json_extract(exif, '$.LensModel') END AS lensModel,
-        CASE WHEN json_valid(exif) THEN json_extract(exif, '$.FocalLength') END AS focal,
-        CASE WHEN json_valid(exif) THEN json_extract(exif, '$.OffsetTimeOriginal') END AS offset1,
-        CASE WHEN json_valid(exif) THEN json_extract(exif, '$.OffsetTime') END AS offset2
+        CASE WHEN json_valid(exif) THEN json_extract(exif, '$.FocalLength') END AS focal
       FROM photos`,
     )
     .all() as RawPhotoRow[]
@@ -306,11 +295,14 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const hasEditedFilter = f.edited !== undefined
   const folderMatchers = f.folders?.length ? f.folders.map(folderPrefixOf) : null
 
+  const nameNeedles = f.fileNames?.length ? f.fileNames.map((x) => x.toLowerCase()) : null
+
   // 累加器
   let total = 0
   let editedCount = 0
-  const onlyFailed = new Map<number, number>() // bit -> 仅此维度不满足的照片数
-  const pairFailed = new Map<number, number>() // bitA | bitB -> 恰好这两个维度不满足的照片数
+  // 放宽建议按「项」计数：一个维度是一项（值为它的位），每个文件名条件单独是一项（值为 -(序号+1)）
+  const onlyFailed = new Map<number, number>() // 项 -> 仅此项不满足的照片数
+  const pairFailed = new Map<string, number>() // "项A,项B" -> 恰好这两项不满足的照片数
   // 全库存在性检查：记录各个已选值是否在全库至少命中过 1 张照片（用于 0 张时提示失效值）
   const seenFolders = folderMatchers ? new Uint8Array(folderMatchers.length) : null
   const seenCountries = countrySet ? new Set<string>() : null
@@ -323,6 +315,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const seenCombo = comboMap ? new Set<string>() : null
   const seenDateRanges = f.dateRanges?.length ? new Uint8Array(f.dateRanges.length) : null
   let seenDateFrom = !f.dateFrom
+  const seenNames = nameNeedles ? new Uint8Array(nameNeedles.length) : null
   let seenDateTo = !f.dateTo
   const seenFocalBands = focalBandSet ? new Set<FocalBandKey>() : null
   const seenSlots = slotSet ? new Set<LightSlotKey>() : null
@@ -339,8 +332,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const countryMap = new Map<string, CountryAcc>()
   const groupCount = new Map<number, number>()
   const groupSeen = new Set<number>()
-  const groupStartOffset = new Map<number, number | null>()
-  const groupEndOffset = new Map<number, number | null>()
+  const groupStartWall = new Map<number, string>()
+  const groupEndWall = new Map<number, string>()
 
   const getCountryAcc = (name: string) => {
     let acc = countryMap.get(name)
@@ -387,9 +380,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
 
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i]
-    const offset = pickOffset(r.offset1, r.offset2)
-    const day = dayKey(r.dateTaken, offset)
-    const hour = localHourFromDate(r.dateTaken, offset)
+    const day = dayKey(r.dateTaken)
+    const hour = hourOf(r.dateTaken)
     const slot = hour == null ? null : lightSlotKeyOfHour(hour)
     const focalMm = parseFocalMmFromValue(r.focal)
     const focalRounded = focalMm == null ? null : Math.round(focalMm)
@@ -479,6 +471,15 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       if (!ok) fail |= BIT_FOLDER
     }
 
+    let failedNames: number[] | null = null
+    if (nameNeedles) {
+      for (let j = 0; j < nameNeedles.length; j++) {
+        if (fileNameContains(r.storageKey, nameNeedles[j])) seenNames![j] = 1
+        else (failedNames ??= []).push(-(j + 1))
+      }
+      if (failedNames) fail |= BIT_NAME
+    }
+
     // 全库候选值登记（保证 0 张的候选项也作为灰色不可选项留在浮层里）
     if (r.storageKey) folderAcc.add(r.scanRoot, r.storageKey, fail === 0 || fail === BIT_FOLDER ? 1 : 0)
     if (day) {
@@ -507,8 +508,9 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       groupSeen.add(gid)
       // 起止时间属于哪张照片，就用哪张的时区
       const meta = groupMeta.get(gid)
-      if (r.dateTaken && r.dateTaken === meta?.startTime) groupStartOffset.set(gid, parseOffsetMinutes(offset))
-      if (r.dateTaken && r.dateTaken === meta?.endTime) groupEndOffset.set(gid, parseOffsetMinutes(offset))
+      const at = takenMs(r.dateTaken, r.tzOffset)
+      if (at != null && meta?.startTime && at === Date.parse(meta.startTime)) groupStartWall.set(gid, r.dateTaken!)
+      if (at != null && meta?.endTime && at === Date.parse(meta.endTime)) groupEndWall.set(gid, r.dateTaken!)
     }
     let camAcc: CameraAcc | null = null
     let brandAcc: BrandAcc | null = null
@@ -532,16 +534,21 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     if (fail === 0) {
       total++
       if (isEd) editedCount++
-    } else if ((fail & (fail - 1)) === 0) {
-      // 仅有一个维度未通过（fail 是 2 的幂）
-      onlyFailed.set(fail, (onlyFailed.get(fail) ?? 0) + 1)
     } else {
-      // 恰好两个维度未通过时记录下来，供 0 张时计算「同时去掉两项才有」
-      const rest = fail & (fail - 1)
-      if ((rest & (rest - 1)) === 0) {
-        pairFailed.set(fail, (pairFailed.get(fail) ?? 0) + 1)
+      // 记下恰好一项、两项不满足的照片，供 0 张时算「去掉哪一项 / 哪两项才有」
+      const items = failedNames ?? []
+      let dims = fail & ~BIT_NAME
+      while (dims && items.length <= 2) {
+        items.push(dims & -dims)
+        dims &= dims - 1
       }
-      continue
+      if (items.length === 1) onlyFailed.set(items[0], (onlyFailed.get(items[0]) ?? 0) + 1)
+      else if (items.length === 2) {
+        const key = items.sort((a, b) => a - b).join(',')
+        pairFailed.set(key, (pairFailed.get(key) ?? 0) + 1)
+      }
+      // 两个以上维度不满足的照片不进任何分面
+      if (fail & (fail - 1)) continue
     }
 
     // 只要除本维度外全部通过（fail === 0 || fail === BIT_X），就计入该维度分面
@@ -636,10 +643,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         label: meta?.label ?? `地点组 #${id}`,
         country: meta?.country ?? null,
         city: meta?.city ?? null,
-        startTime: meta?.startTime ?? null,
-        endTime: meta?.endTime ?? null,
-        startOffsetMinutes: groupStartOffset.get(id) ?? null,
-        endOffsetMinutes: groupEndOffset.get(id) ?? null,
+        startTime: groupStartWall.get(id) ?? null,
+        endTime: groupEndWall.get(id) ?? null,
         count: groupCount.get(id) ?? 0,
       }
     })
@@ -761,22 +766,37 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       }
     }
 
+    if (f.fileNames && seenNames) {
+      for (let j = 0; j < f.fileNames.length; j++) {
+        if (!seenNames[j]) staleValues.push({ dim: 'name', field: 'fileNames', value: f.fileNames[j], label: `文件名含 ${f.fileNames[j]}` })
+      }
+    }
+
     // 2. 去掉某一项后能恢复的照片数（按张数降序）
-    for (const d of DIM_META) {
-      const c = onlyFailed.get(d.bit) ?? 0
-      if (c > 0) zeroHints.push({ dim: d.key, label: d.label, count: c })
+    const items: { id: number; dim: FacetDimKey; label: string; value?: string }[] = [
+      ...DIM_META.filter((d) => d.bit !== BIT_NAME).map((d) => ({ id: d.bit, dim: d.key, label: d.label })),
+      ...(f.fileNames ?? []).map((v, j) => ({ id: -(j + 1), dim: 'name' as const, label: `文件名含 ${v}`, value: v })),
+    ]
+    for (const { id, ...item } of items) {
+      const c = onlyFailed.get(id) ?? 0
+      if (c > 0) zeroHints.push({ ...item, count: c })
     }
     zeroHints.sort((a, b) => b.count - a.count)
 
-    // 3. 只有去掉任何一项都是 0 时，才统计两两同时去掉（popcount === 2 此时严格等于同时移除后的结果数）
+    // 3. 只有去掉任何一项都是 0 时，才统计两两同时去掉（恰好两项不满足的张数此时严格等于同时移除后的结果数）
     if (zeroHints.length === 0 && pairFailed.size > 0) {
-      for (let i = 0; i < DIM_META.length; i++) {
-        for (let j = i + 1; j < DIM_META.length; j++) {
-          const a = DIM_META[i]
-          const b = DIM_META[j]
-          const c = pairFailed.get(a.bit | b.bit) ?? 0
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i]
+          const b = items[j]
+          const c = pairFailed.get([a.id, b.id].sort((x, y) => x - y).join(',')) ?? 0
           if (c > 0) {
-            zeroPairHints.push({ dims: [a.key, b.key], labels: [a.label, b.label], count: c })
+            zeroPairHints.push({
+              dims: [a.dim, b.dim],
+              labels: [a.label, b.label],
+              count: c,
+              ...(a.value !== undefined || b.value !== undefined ? { values: [a.value, b.value] as [string | undefined, string | undefined] } : {}),
+            })
           }
         }
       }

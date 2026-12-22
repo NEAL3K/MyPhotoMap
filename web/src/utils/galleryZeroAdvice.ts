@@ -12,6 +12,7 @@ import {
   formatFocalChip,
   formatFolderChip,
   formatGearChip,
+  formatNameChip,
   formatOrientationChip,
   formatPlaceChip,
   formatSlotChip,
@@ -26,18 +27,18 @@ export type ZeroAdvice =
     }
   | {
       kind: 'one'
-      items: { dim: FacetDimKey; label: string; count: number }[]
+      items: { dim: FacetDimKey; label: string; count: number; value?: string }[]
     }
   | {
       kind: 'two'
-      items: { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number }[]
+      items: { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number; values?: [string | undefined, string | undefined] }[]
     }
   | {
       kind: 'none'
     }
 
 /** 按钮上显示的条件简称：优先取当前条件的值文案（与原型 chipText 一致） */
-export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: AlbumFacetsResult | null): string {
+export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: AlbumFacetsResult | null, value?: string): string {
   switch (dim) {
     case 'folder': return formatFolderChip(filter)
     case 'date': return formatDateChip(filter)
@@ -47,6 +48,7 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
     case 'slot': return formatSlotChip(filter)
     case 'orientation': return formatOrientationChip(filter)
     case 'edited': return '成片'
+    case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join('、'))
   }
 }
 
@@ -69,8 +71,9 @@ export function computeZeroAdvice(filter: PhotoFilter, facets: AlbumFacetsResult
       kind: 'one',
       items: singles.map((h) => ({
         dim: h.dim,
-        label: dimValueLabel(h.dim, filter, facets),
+        label: dimValueLabel(h.dim, filter, facets, h.value),
         count: h.count,
+        value: h.value,
       })),
     }
   }
@@ -85,10 +88,11 @@ export function computeZeroAdvice(filter: PhotoFilter, facets: AlbumFacetsResult
       items: pairs.map((p) => ({
         dims: p.dims,
         labels: [
-          dimValueLabel(p.dims[0], filter, facets),
-          dimValueLabel(p.dims[1], filter, facets),
+          dimValueLabel(p.dims[0], filter, facets, p.values?.[0]),
+          dimValueLabel(p.dims[1], filter, facets, p.values?.[1]),
         ],
         count: p.count,
+        values: p.values,
       })),
     }
   }
@@ -160,6 +164,10 @@ export function removeStaleValues(filter: PhotoFilter, staleValues: StaleFilterV
         if (!next.dateRanges?.length) delete next.dateRanges
         break
       }
+      case 'fileNames':
+        next.fileNames = next.fileNames?.filter((x) => x !== s.value)
+        if (!next.fileNames?.length) delete next.fileNames
+        break
       case 'dateFrom':
         delete next.dateFrom
         break

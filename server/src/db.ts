@@ -2,9 +2,11 @@ import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
-import { rowDayKey } from './services/days'
+import { dayKey, takenMs } from './services/days'
+import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTimeUpgrade'
 import { cameraBrandOfExif, focalBandOfExif, lightSlotOf, orientationOf, parseFocalMm } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
+import { fileNameContains, fileNameOf } from './utils/fileName'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -18,8 +20,10 @@ export function getDB() {
     // 相册手动记录靠外键随相册一起删除
     db.pragma('foreign_keys = ON')
     // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
-    db.function('local_day', { deterministic: true }, (dateTaken: unknown, exif: unknown) =>
-      rowDayKey({ dateTaken: typeof dateTaken === 'string' ? dateTaken : null, exif: typeof exif === 'string' ? exif : null }),
+    db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
+    // 比较先后用的时刻；不知道时区时按本机时区，所以不声明 deterministic
+    db.function('taken_ms', (dateTaken: unknown, tzOffset: unknown) =>
+      takenMs(typeof dateTaken === 'string' ? dateTaken : null, typeof tzOffset === 'string' ? tzOffset : null),
     )
     // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
     db.function('focal_mm', { deterministic: true }, (exif: unknown) => {
@@ -29,9 +33,7 @@ export function getDB() {
     db.function('focal_band', { deterministic: true }, (exif: unknown) =>
       focalBandOfExif(typeof exif === 'string' ? exif : null),
     )
-    db.function('light_slot', { deterministic: true }, (dateTaken: unknown, exif: unknown) =>
-      lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null, typeof exif === 'string' ? exif : null),
-    )
+    db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
     // 相机品牌（Make 归一化，规则在 filterDefs.ts）
     db.function('camera_brand', { deterministic: true }, (exif: unknown) =>
       cameraBrandOfExif(typeof exif === 'string' ? exif : null),
@@ -42,6 +44,13 @@ export function getDB() {
         typeof height === 'number' ? height : null,
         typeof aspectRatio === 'number' ? aspectRatio : null,
       ),
+    )
+    // 文件名与“文件名含”匹配（规则在 utils/fileName.ts）
+    db.function('file_name', { deterministic: true }, (storageKey: unknown) =>
+      fileNameOf(typeof storageKey === 'string' ? storageKey : null),
+    )
+    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, needle: unknown) =>
+      typeof storageKey === 'string' && typeof needle === 'string' && fileNameContains(storageKey, needle) ? 1 : 0,
     )
     // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
     db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
@@ -200,6 +209,13 @@ export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   placeOverride: 'TEXT', // 单张手动地名；NULL = 跟随组
 }
 
+// 拍摄时间：dateTaken 是照片里记录的钟点（不带时区），时区单独存
+export const TIME_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  tzOffset: 'TEXT', // "+08:00"；不知道为 NULL
+  tzInferred: 'INTEGER', // 1 = 时区是按 GPS 等推断的
+  timePending: 'INTEGER', // 1 = 升级时还没从原图补读（硬盘没连上等），之后启动或扫描时补
+}
+
 // 简单的键值设置（值为字符串，JSON 由调用方序列化）
 export function getSetting(key: string): string | null {
   const row = getDB().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
@@ -214,6 +230,8 @@ export function setSetting(key: string, value: string) {
 
 export function prepareDB() {
   const d = getDB()
+  // 旧库改存拍摄钟点之前先备份；备份不成就抛错，不做任何改动
+  backupBeforeUpgrade(d, PATHS.DB_PATH)
   d.exec(`
   CREATE TABLE IF NOT EXISTS photos (
     id TEXT PRIMARY KEY UNIQUE,
@@ -350,13 +368,14 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   // 计算列依赖上面补的两列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
   if (!(d.prepare('PRAGMA table_xinfo(photos)').all() as { name: string }[]).some((c) => c.name === 'isFinal')) {
     d.exec(`ALTER TABLE photos ADD COLUMN isFinal INTEGER GENERATED ALWAYS AS (${FINAL_EXPR}) VIRTUAL`)
   }
+  upgradeCaptureTimes(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
@@ -451,7 +470,10 @@ export type PhotoRow = {
   width?: number
   height?: number
   aspectRatio?: number
-  dateTaken?: string
+  dateTaken?: string // 照片里记录的钟点，不带时区
+  tzOffset?: string | null
+  tzInferred?: number | null
+  timePending?: number | null
   storageKey?: string
   thumbnailKey?: string
   fileSize?: number

@@ -53,7 +53,9 @@ export interface Photo {
   width?: number
   height?: number
   aspectRatio?: number
-  dateTaken?: string
+  dateTaken?: string // 照片里记录的钟点，不带时区
+  tzOffset?: string | null // "+08:00"；不知道为空
+  tzInferred?: number | null // 1 = 时区是推断的
   originalUrl?: string
   // 屏幕尺寸预览：像素很多的照片才有，查看器平时显示它；没有则直接用原图
   previewUrl?: string | null

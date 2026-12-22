@@ -25,7 +25,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import { exifOffset, localWallTime } from '@/utils/localDay'
+import { localWallTime } from '@/utils/localDay'
 import { useAppEvents } from '@/composables/appEvents'
 import { isFullChange } from '@/utils/photoSync'
 
@@ -35,7 +35,7 @@ const photos = ref<any[]>([])
 // 按拍摄地时间显示
 function formatDate(p: any) {
   if (!p.dateTaken) return ''
-  return localWallTime(p.dateTaken, exifOffset(p.exif))?.toLocaleString(undefined, { timeZone: 'UTC' }) ?? p.dateTaken
+  return localWallTime(p.dateTaken)?.toLocaleString(undefined, { timeZone: 'UTC' }) ?? p.dateTaken
 }
 
 async function load() {

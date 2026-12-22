@@ -4,7 +4,9 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { PATHS, IMAGE } from '../config'
-import { extractExifData, extractDateTaken, detectMimeType, type NeededExif } from './exif'
+import { extractExifData, detectMimeType, type NeededExif } from './exif'
+import { readCaptureTime } from './captureTime'
+import { refreshCaptureTime } from './captureTimeUpgrade'
 import { createHeicPreview } from './heic'
 import { generateThumbnail } from './thumbnail'
 import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewUrl, writeScreenPreview } from './screenPreview'
@@ -25,6 +27,7 @@ import { performance } from 'node:perf_hooks';
 const BATCH_SIZE = 8
 
 import { normalizeKey } from '../utils/keys'
+import { broadcastEvent } from './websocket'
 export { normalizeKey }
 const IMG_HEIC = 'image/heic'
 
@@ -354,6 +357,8 @@ interface ProcessFileResult {
   previewKey?: string
   // on-demand 模式下跳过生成，但照片仍满足门槛时保留已有预览
   keepOldPreview?: boolean
+  // 文件没变，但这次补读到了拍摄时间
+  timeRefreshed?: boolean
   // 这张照片原来留下的预览文件名：新记录没有预览时要把它清掉
   oldPreviewKey?: string | null
   error?: string
@@ -386,7 +391,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const db = getDB()
     // 按 storageKey 找已有记录并沿用它的 id：图库「重新指定位置」后照片 id 保持不变，不再等于 sha1(新路径)，
     // 所以不能再靠 sha1(路径) 反查；只有新照片才用 sha1(路径) 生成 id
-    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey, previewUrl, previewSize, previewLastViewedAt FROM photos WHERE storageKey = ?').get(storageKey) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null, previewKey?: string | null, previewUrl?: string | null, previewSize?: number | null, previewLastViewedAt?: string | null } | undefined
+    const existing = db.prepare('SELECT id, fileSize, lastModified, thumbnailKey, mimeType, scanRoot, previewKey, previewUrl, previewSize, previewLastViewedAt, timePending FROM photos WHERE storageKey = ?').get(storageKey) as { id: string, fileSize: number, lastModified: string, thumbnailKey?: string, mimeType?: string | null, scanRoot?: string | null, previewKey?: string | null, previewUrl?: string | null, previewSize?: number | null, previewLastViewedAt?: string | null; timePending?: number | null } | undefined
     const id = existing?.id ?? newPhotoId(storageKey)
 
     // 预计缓存文件名与路径（统一由照片 id 推出）
@@ -404,14 +409,16 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const hasPreview = existing?.mimeType !== IMG_HEIC || fs.existsSync(expectedPreviewAbs)
 
     if (existing && sameMeta && hasThumb && hasPreview) {
-      return { file, fileName, id, status: 'existing' }
+      // 升级时硬盘没连上、还没从原图补读拍摄时间的，这次补上
+      const timeRefreshed = !!existing.timePending && !!(await refreshCaptureTime(existing.id, file))
+      return { file, fileName, id, status: 'existing', timeRefreshed }
     }
 
     timers.exifStart = performance.now();
     // 需要处理：直接传文件路径（性能优化）
-    const { exif, metadata, editSignals, sequenceSignals } = await extractExifData(file)
+    const { exif, metadata, editSignals, sequenceSignals, tags } = await extractExifData(file)
     timers.exifEnd = performance.now();
-    const dateTaken = extractDateTaken(path.basename(file), exif || undefined, stat.mtime)
+    const captureTime = await readCaptureTime(file, tags, stat.mtime)
     // 按真实内容判断类型（扩展名可能是错的）
     const mimeType = detectMimeType(metadata) ?? null
     const isHeic = mimeType === IMG_HEIC
@@ -494,7 +501,8 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
       width,
       height,
       aspectRatio,
-      dateTaken,
+      ...captureTime,
+      timePending: 0,
       storageKey,
       thumbnailKey: thumbName,
       fileSize: stat.size,
@@ -643,6 +651,7 @@ export async function scanOnce(
   const previewMode = getPreviewMode(scanRoot)
   const disabledFeatures = getDisabledFeatures(scanRoot)
   const existingIds: string[] = []
+  let timeRefreshed = false
 
   const startTime = Date.now()
   for (let i = 0; i < allFiles.length && !cancelled; i += batchSize) {
@@ -672,6 +681,7 @@ export async function scanOnce(
         skippedFilesList.push(result.fileName)
       } else if (result.status === 'existing') {
         existingPhotos++
+        if (result.timeRefreshed) timeRefreshed = true
         existingFiles.push(result.fileName)
         if (result.id) existingIds.push(result.id)
       } else if (result.status === 'error') {
@@ -708,7 +718,7 @@ export async function scanOnce(
             const stmt = db.prepare(`UPDATE photos SET
               title=@title, description=@description,
               width=@width, height=@height, aspectRatio=@aspectRatio,
-              dateTaken=@dateTaken, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
+              dateTaken=@dateTaken, tzOffset=@tzOffset, tzInferred=@tzInferred, timePending=@timePending, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
               fileSize=@fileSize, lastModified=@lastModified,
               originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash, thumbhash=@thumbhash,
               miniThumbnailKey=@miniThumbnailKey, miniThumbnailUrl=@miniThumbnailUrl,
@@ -848,6 +858,9 @@ export async function scanOnce(
   } catch (e) {
     console.error('[Scan] Place groups error:', e)
   }
+
+  // 扫描任务只在有新增、更新时通知界面，这里补上只补读了时间的情况
+  if (timeRefreshed) broadcastEvent({ type: 'photos-changed' })
 
   // 出错文件明细：停止的扫描也记，没处理到的文件保留原记录
   try {

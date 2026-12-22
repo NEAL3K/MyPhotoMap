@@ -11,10 +11,10 @@ const { addPhotos, createAlbum, getAlbum, previewCover, previewFilter, previewFi
 prepareDB()
 const db = getDB()
 const ins = db.prepare('INSERT INTO photos (id, dateTaken, city, isEdited, thumbnailUrl) VALUES (?, ?, ?, ?, ?)')
-ins.run('p1', '2025-01-01T10:00:00.000Z', '东京', 0, '/t/p1')
-ins.run('p2', '2025-01-01T11:00:00.000Z', '东京', 0, '/t/p2')
-ins.run('p3', '2025-01-02T10:00:00.000Z', '京都', 0, '/t/p3')
-ins.run('p4', '2025-01-02T11:00:00.000Z', '京都', 0, '/t/p4')
+ins.run('p1', '2025-01-01T10:00:00.000', '东京', 0, '/t/p1')
+ins.run('p2', '2025-01-01T11:00:00.000', '东京', 0, '/t/p2')
+ins.run('p3', '2025-01-02T10:00:00.000', '京都', 0, '/t/p3')
+ins.run('p4', '2025-01-02T11:00:00.000', '京都', 0, '/t/p4')
 
 const pageIds = (albumId: number | undefined, filter: object) => previewFilterPage({ albumId, filter }).photos.map((p) => p.id)
 

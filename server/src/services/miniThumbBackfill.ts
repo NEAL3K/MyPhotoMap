@@ -11,6 +11,7 @@ import { miniThumbFileName } from '../utils/cacheNames'
 import { generateMiniThumbnail } from './thumbnail'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
+import { TAKEN_SQL } from './photoFilter'
 
 /**
  * 给已入库但还没有迷你缩略图（长边 160px WebP）的照片补生成。
@@ -71,7 +72,7 @@ function scanAll(
       `SELECT p.id, p.scanRoot, p.thumbnailKey, p.miniThumbnailKey, p.miniThumbnailUrl
        FROM photos p
        WHERE ${rootSql}
-       ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
+       ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} DESC, p.id`,
     )
     .all(...args) as { id: string; scanRoot: string | null; thumbnailKey: string | null; miniThumbnailKey: string | null; miniThumbnailUrl: string | null }[]
 
