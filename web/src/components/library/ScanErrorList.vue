@@ -1,5 +1,14 @@
 <template>
   <div class="se-list">
+    <!-- 表头在滚动区域之外，列表滚动时不跟着走。提示放在表头里，免得像又一个文件名 -->
+    <div class="se-head">
+      <span class="se-head-file">
+        文件
+        <span role="status" class="se-note" :class="{ 'is-err': failure }">{{ note }}</span>
+      </span>
+      <span>原因</span>
+      <button type="button" class="se-link" :disabled="!items.length" @click="copy">{{ copyLabel }}</button>
+    </div>
     <ul v-if="items.length" class="se-scroll">
       <li v-for="item in items" :key="item.rel" class="se-item">
         <span class="se-file" v-tooltip="display(item.path)">{{ display(item.rel) }}</span>
@@ -7,10 +16,6 @@
         <button type="button" class="se-link" :aria-label="`打开位置：${display(item.rel)}`" @click="reveal(item.rel)">打开位置</button>
       </li>
     </ul>
-    <div class="se-foot">
-      <span role="status">{{ message || hint }}</span>
-      <button type="button" class="se-link" :disabled="!items.length" @click="copy">复制列表</button>
-    </div>
   </div>
 </template>
 
@@ -25,23 +30,32 @@ const props = defineProps<{ library: LibraryInfo }>()
 const items = ref<Item[]>([])
 const total = ref(0)
 const loading = ref(true)
-const message = ref('')
-let timer: ReturnType<typeof setTimeout> | undefined
+const failure = ref('')
+const copyLabel = ref('复制列表')
+let failureTimer: ReturnType<typeof setTimeout> | undefined
+let copyTimer: ReturnType<typeof setTimeout> | undefined
 let seq = 0
 
-const hint = computed(() => {
+const note = computed(() => {
+  if (failure.value) return failure.value
   if (loading.value) return '读取中…'
-  if (total.value > items.value.length) return `只列出前 ${items.value.length.toLocaleString()} 个。重新扫描时会再试一次`
-  return '重新扫描时会再试一次'
+  if (total.value > items.value.length) return `只列出前 ${items.value.length.toLocaleString()} 个`
+  return ''
 })
 
 const isWindows = computed(() => /^([A-Za-z]:|\/\/)/.test(props.library.root ?? ''))
 const display = (p: string) => (isWindows.value ? p.replace(/\//g, '\\') : p)
 
-function say(text: string) {
-  message.value = text
-  clearTimeout(timer)
-  timer = setTimeout(() => (message.value = ''), 3000)
+function fail(text: string) {
+  failure.value = text
+  clearTimeout(failureTimer)
+  failureTimer = setTimeout(() => (failure.value = ''), 3000)
+}
+
+function flashCopy(text: string) {
+  copyLabel.value = text
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => (copyLabel.value = '复制列表'), 1500)
 }
 
 async function load() {
@@ -53,9 +67,9 @@ async function load() {
     if (current !== seq) return
     items.value = data.items
     total.value = data.total
-    message.value = ''
+    failure.value = ''
   } catch (e) {
-    if (current === seq) message.value = `读取失败：${(e as Error).message}`
+    if (current === seq) failure.value = `读取失败：${(e as Error).message}`
   } finally {
     if (current === seq) loading.value = false
   }
@@ -68,24 +82,27 @@ async function reveal(rel: string) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ root: props.library.root, path: rel }),
     })
-    if (!res.ok) say(`打开失败：${(await res.json().catch(() => null))?.error || res.status}`)
+    if (!res.ok) fail(`打开失败：${(await res.json().catch(() => null))?.error || res.status}`)
   } catch (e) {
-    say(`打开失败：${(e as Error).message}`)
+    fail(`打开失败：${(e as Error).message}`)
   }
 }
 
 async function copy() {
   try {
     await navigator.clipboard.writeText(items.value.map((i) => `${display(i.path)}\t${i.reason}`).join('\n'))
-    say(`已复制 ${items.value.length.toLocaleString()} 个文件的路径和原因`)
+    flashCopy('已复制')
   } catch {
-    say('复制失败')
+    flashCopy('复制失败')
   }
 }
 
 // 图库信息每次重新读取都是新对象：扫描结束、搬家之后跟着刷新明细
 watch(() => props.library, load, { immediate: true })
-onBeforeUnmount(() => clearTimeout(timer))
+onBeforeUnmount(() => {
+  clearTimeout(failureTimer)
+  clearTimeout(copyTimer)
+})
 </script>
 
 <style scoped>
@@ -106,15 +123,45 @@ onBeforeUnmount(() => clearTimeout(timer))
   list-style: none;
 }
 
+/* 表头与每一行用同一套列和内边距：列对齐，「复制列表」与「打开位置」右边缘对齐 */
+.se-head,
 .se-item {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 76px;
   gap: 10px;
   align-items: center;
   padding: 2px 6px 2px 10px;
-  border-bottom: 1px solid var(--ui-border);
+}
+
+/* 和列表一样预留滚动条位置 */
+.se-head {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-muted);
+}
+
+.se-head-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.se-note {
+  margin-left: 8px;
+}
+
+.se-note.is-err {
+  color: var(--ui-text-highlighted);
+}
+
+.se-item {
   content-visibility: auto;
   contain-intrinsic-size: auto 37px;
+}
+
+.se-item + .se-item {
+  border-top: 1px solid var(--ui-border);
 }
 
 .se-file {
@@ -128,19 +175,8 @@ onBeforeUnmount(() => clearTimeout(timer))
   color: var(--ui-text-muted);
 }
 
-/* 和列表一样预留滚动条位置，「复制列表」与「打开位置」右边缘对齐 */
-.se-foot {
-  overflow: hidden;
-  scrollbar-gutter: stable;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 2px 6px 2px 10px;
-  color: var(--ui-text-muted);
-}
-
 .se-link {
+  justify-self: end;
   min-height: 32px;
   padding: 0 8px;
   border: 0;
@@ -155,6 +191,10 @@ onBeforeUnmount(() => clearTimeout(timer))
 .se-link:hover:not(:disabled) {
   background: var(--ui-bg-accented);
   color: var(--ui-text-highlighted);
+}
+
+.se-head .se-link:hover:not(:disabled) {
+  background: var(--ui-border);
 }
 
 .se-link:disabled {

@@ -31,10 +31,15 @@ const open = defineModel<boolean>({ required: true })
   border: 0;
   border-radius: var(--sd-r-ctl);
   background: transparent;
-  color: var(--sd-warn);
+  /* 日间用更深的橙色，浅底上的小字对比度才够；夜间沿用警告色 */
+  color: #985608;
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
+}
+
+html.dark .se-toggle {
+  color: var(--sd-warn);
 }
 
 .se-toggle:hover {
