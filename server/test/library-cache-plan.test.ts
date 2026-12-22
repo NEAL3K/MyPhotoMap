@@ -34,6 +34,7 @@ function lib(root: string, patch: Partial<Lib> = {}): Lib {
     namedCount: 0,
     editedCount: 0,
     placeGroups: 0,
+    placeBuckets: [],
     pendingGroups: 0,
     namedGroups: 0,
     previewMode: 'eager',

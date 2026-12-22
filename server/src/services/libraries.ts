@@ -32,11 +32,45 @@ export type LibraryInfo = {
   placeGroups: number
   pendingGroups: number
   namedGroups: number
+  /** 这个图库的地点按「还出现在哪些图库」分堆，多个图库合计时同一个 key 只算一次 */
+  placeBuckets: PlaceBucket[]
   previewMode: PreviewMode
   disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null
   scanErrorCount: number
   covers: { id: string; thumbnailUrl: string }[]
+}
+
+/** 出现在同一批图库里的一堆地点组；key 由这批图库决定 */
+export type PlaceBucket = { key: string; groups: number; pending: number }
+
+// 每个图库涉及哪几堆地点。只算有照片的地点组，与「地点」对话框（listPlaceGroups）一致
+function placeBucketsByRoot(): Map<string | null, PlaceBucket[]> {
+  const rows = getDB().prepare(`
+    SELECT DISTINCT p.placeGroupId AS id, p.scanRoot AS root,
+      (g.geocodedAt IS NULL OR g.geocodeError IS NOT NULL) AS pending
+    FROM photos p JOIN place_groups g ON g.id = p.placeGroupId
+    ORDER BY p.placeGroupId, p.scanRoot
+  `).all() as { id: number; root: string | null; pending: number }[]
+  const groups = new Map<number, { roots: (string | null)[]; pending: number }>()
+  for (const r of rows) {
+    const g = groups.get(r.id) ?? { roots: [], pending: r.pending }
+    g.roots.push(r.root)
+    groups.set(r.id, g)
+  }
+  const buckets = new Map<string, PlaceBucket & { roots: (string | null)[] }>()
+  for (const g of groups.values()) {
+    const key = JSON.stringify(g.roots)
+    const b = buckets.get(key) ?? { key, roots: g.roots, groups: 0, pending: 0 }
+    b.groups++
+    b.pending += g.pending
+    buckets.set(key, b)
+  }
+  const byRoot = new Map<string | null, PlaceBucket[]>()
+  for (const { roots, ...b } of buckets.values()) {
+    for (const root of roots) byRoot.set(root, [...(byRoot.get(root) ?? []), b])
+  }
+  return byRoot
 }
 
 // 贪心挑 4 张尽量不相似的成片（日、地点组都不同优先）
@@ -220,22 +254,13 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     coverMap.set(root, pickDiverse(cands))
   }
 
-  // 地点组数与未命名组数
-  const groupRows = db.prepare(`
-    SELECT p.scanRoot AS root,
-      COUNT(DISTINCT p.placeGroupId) AS placeGroups,
-      COUNT(DISTINCT CASE WHEN g.geocodedAt IS NULL OR g.geocodeError IS NOT NULL THEN p.placeGroupId END) AS pendingGroups
-    FROM photos p JOIN place_groups g ON g.id = p.placeGroupId
-    WHERE p.placeGroupId IS NOT NULL
-    GROUP BY p.scanRoot
-  `).all() as any[]
-  const groupMap = new Map<string | null, { placeGroups: number; pendingGroups: number }>()
-  for (const r of groupRows) groupMap.set(r.root ?? null, { placeGroups: r.placeGroups, pendingGroups: r.pendingGroups })
+  const bucketMap = placeBucketsByRoot()
 
   const list: LibraryInfo[] = await Promise.all(stats.map(async (s) => {
     const root: string | null = s.root ?? null
-    const placeGroups = groupMap.get(root)?.placeGroups ?? 0
-    const pendingGroups = groupMap.get(root)?.pendingGroups ?? 0
+    const placeBuckets = bucketMap.get(root) ?? []
+    const placeGroups = placeBuckets.reduce((n, b) => n + b.groups, 0)
+    const pendingGroups = placeBuckets.reduce((n, b) => n + b.pending, 0)
     return {
       root,
       name: root === null ? null : dirName(root),
@@ -249,7 +274,8 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       editedCount: s.editedCount,
       placeGroups,
       pendingGroups,
-      namedGroups: Math.max(0, placeGroups - pendingGroups),
+      namedGroups: placeGroups - pendingGroups,
+      placeBuckets,
       previewMode: getPreviewMode(root),
       disabledFeatures: getDisabledFeatures(root),
       lastScanAt: getLastScanAt(root),
