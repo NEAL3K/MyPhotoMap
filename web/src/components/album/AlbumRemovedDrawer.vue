@@ -53,7 +53,7 @@
               </div>
               <div class="rd-meta">
                 <span class="rd-date">{{ formatDate(p) }}</span>
-                <span v-if="p.locationName || p.city" class="rd-place" v-tooltip.overflow="p.locationName || p.city || ''">{{ p.locationName || p.city }}</span>
+                <span v-if="p.locationName" class="rd-place" v-tooltip.overflow="p.locationName || ''">{{ p.locationName }}</span>
               </div>
             </button>
           </div>
@@ -209,7 +209,7 @@ function formatDate(p: RemovedPhoto): string {
 }
 
 function itemAria(p: RemovedPhoto): string {
-  const base = [p.title || p.localDay || '照片', p.locationName || p.city].filter(Boolean).join('，')
+  const base = [p.title || p.localDay || '照片', p.locationName].filter(Boolean).join('，')
   const state = selected.value.has(p.id) ? '已选' : '未选'
   const tip = hasFilter.value && !p.matchesFilter ? '，不符合当前筛选条件' : ''
   return `${base}（${state}${tip}）`

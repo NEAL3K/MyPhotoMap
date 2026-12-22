@@ -67,3 +67,16 @@ export function parentFolder(p: string): string | null {
   if (head === '') return '/'
   return /^[a-zA-Z]:$/.test(head) ? head + '/' : head
 }
+
+/**
+ * 文件夹、图库的显示名：最后一段；根目录保留 `/` 或 `C:/`。
+ * 与 server/src/utils/folderPath.ts 的同名函数一致（两端比对见 server/test/library-rules.test.ts）。
+ * 界面要当场算：添加图库时刚选中的文件夹、任务和照片信息里的根路径，手上没有后端给的名字。图库列表里的图库直接用后端的 name
+ */
+export function folderDisplayName(raw: string): string {
+  const norm = normalizeFolderPath(raw)
+  if (!norm) return raw
+  if (norm === '/' || /^[a-zA-Z]:\/$/.test(norm)) return norm
+  const i = norm.lastIndexOf('/')
+  return i >= 0 ? norm.slice(i + 1) : norm
+}

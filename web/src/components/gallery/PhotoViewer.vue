@@ -275,9 +275,9 @@ import { useMotion } from '../../composables/motion'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { usePhotosStore } from '../../stores/photos'
 import { settingsOpen } from '../../composables/settingsControl'
-import { cameraName, lensName } from '../../utils/cameraNames'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
+import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
 import { SCOPES, getAction, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
@@ -1029,13 +1029,6 @@ const fileName = computed(() => {
     return key ? key.split('/').pop() || key : photo.value?.title || ''
 })
 
-function formatBytes(bytes?: number) {
-    if (!bytes) return ''
-    if (bytes < 1024) return `${bytes} B`
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-    return `${(bytes / 1024 / 1024).toFixed(2)} MB`
-}
-
 // t 是 localDay.ts 给出的钟点；认不出时显示原文
 function formatDateTime(t: Date | null, raw?: string | null) {
     if (!t) return raw ?? ''
@@ -1077,7 +1070,7 @@ const basicRows = computed<InfoRow[]>(() => {
         // 旧记录没有扫描根目录，不显示这一行
         ['图库', p.scanRoot ? libraryName(p.scanRoot) : ''],
         ['文件名', fileName.value],
-        ['文件大小', formatBytes(p.fileSize)],
+        ['文件大小', formatPhotoFileSize(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
         ['拍摄时间', formatDateTime(localWallTime(p.dateTaken), p.dateTaken)],
@@ -1113,8 +1106,8 @@ const shootingRows = computed<InfoRow[]>(() => {
     const exif = photo.value?.exif
     if (!exif) return []
     return compactRows([
-        ['相机', cameraName(exif)],
-        ['镜头', lensName(exif)],
+        ['相机', photo.value?.cameraName],
+        ['镜头', photo.value?.lensName],
         ['焦距', formatFocal(exif.FocalLength)],
         ['光圈', exif.FNumber ? `f/${exif.FNumber}` : ''],
         ['快门', formatShutter(exif.ExposureTime)],

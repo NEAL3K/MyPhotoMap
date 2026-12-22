@@ -217,7 +217,7 @@ export type ValueLabelFacet = { value: string; label: string; count: number }
 export type GearLensFacet = { value: string; label: string; count: number; none?: boolean }
 export type GearCameraFacet = { value: string; label: string; name: string; count: number; lenses: GearLensFacet[] }
 export type GearBrandFacet = { brand: string; count: number; cameras: GearCameraFacet[] }
-export type FocalHistBin = { label: string; min: number; max: number | null; count: number }
+export type FocalHistBin = { label: string; min: number; max: number | null; count: number; band: FocalBandKey }
 
 export type FolderNode = {
   path: string

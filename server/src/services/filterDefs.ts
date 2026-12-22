@@ -1,8 +1,8 @@
 import { hourOf } from './days'
 
 /**
- * 筛选条件共用定义：焦段区间、光线时段、构图、相机/镜头显示名。
- * 焦段区间与光线时段的边界与前端 web/src/utils/albumFilter.ts 保持一致（由服务端测试断言同步）。
+ * 照片分类与名称的唯一规则：焦段区间、光线时段、构图、相机/镜头显示名。
+ * 界面读接口给出的结果（photoLabels、分面）；区间的中文名称另有两份：web/src/utils/albumFilter.ts、server/cli/lib/format.mjs。
  */
 
 // ---------- 焦段 ----------
@@ -123,17 +123,45 @@ export function orientationOf(width: number | null | undefined, height: number |
   return 'square'
 }
 
-// ---------- 相机 / 镜头显示名（与 web/src/utils/cameraNames.ts 保持一致） ----------
+// ---------- 相机 / 镜头显示名 ----------
 
-export function cameraDisplayName(make: string | null | undefined, model: string | null | undefined): string | null {
-  const m = model?.trim() || null
-  const mk = make?.trim() || null
+/**
+ * 相机显示名：Make + Model；部分厂商的 Model 已包含品牌名（比较时忽略大小写），
+ * 此时只用 Model，避免品牌重复。缺一项时用另一项；都没有返回 null。不去首尾空格，要拿它当选项值的地方自己去
+ */
+export function cameraDisplayName(make: unknown, model: unknown): string | null {
+  const mk = make ? String(make) : ''
+  const m = model ? String(model) : ''
   if (m && mk && !m.toLowerCase().startsWith(mk.toLowerCase())) return `${mk} ${m}`
-  return m || mk
+  return m || mk || null
 }
 
-export function lensDisplayName(lensMake: string | null | undefined, lensModel: string | null | undefined): string | null {
-  return lensModel?.trim() || lensMake?.trim() || null
+/** 镜头显示名：LensModel，缺失时用 LensMake；都没有返回 null */
+export function lensDisplayName(lensMake: unknown, lensModel: unknown): string | null {
+  return String(lensModel || lensMake || '') || null
+}
+
+// ---------- 单张照片的分类和名称 ----------
+
+export type PhotoLabels = {
+  focalMm: number | null
+  focalBand: FocalBandKey | null
+  lightSlot: LightSlotKey | null
+  cameraName: string | null
+  lensName: string | null
+}
+
+/** 照片接口随每张照片给出的分类和名称，界面只显示，不再从 EXIF 和拍摄时间自己推 */
+export function photoLabels(row: { exif?: string | null; dateTaken?: string | null }): PhotoLabels {
+  const exif = parseExifObject(row.exif)
+  const focalMm = exif ? parseFocalMmFromValue(exif.FocalLength) : null
+  return {
+    focalMm,
+    focalBand: focalMm == null ? null : focalBandKeyOf(focalMm),
+    lightSlot: lightSlotOf(row.dateTaken),
+    cameraName: exif ? cameraDisplayName(exif.Make, exif.Model) : null,
+    lensName: exif ? lensDisplayName(exif.LensMake, exif.LensModel) : null,
+  }
 }
 
 // ---------- 相机品牌归一化（唯一规则：筛选、分面、SQL 函数都用这里） ----------

@@ -307,7 +307,7 @@ const reelItems = computed(() => liveEntries.value.map((e, i) => {
   return {
     id: p.id,
     thumb: p.thumbnailUrl,
-    label: `${e.title} ${p.locationName || p.city || ''}`.trim(),
+    label: `${e.title} ${p.locationName || ''}`.trim(),
     divider: e.divider,
   }
 }))

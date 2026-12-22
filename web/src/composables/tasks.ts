@@ -5,6 +5,7 @@
 import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
 import { libraryName, toDisplayPath } from '../utils/libraryName'
+import { formatSize } from '../utils/fileSize'
 
 export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -123,11 +124,6 @@ function showToast(text: string, warn = false) {
   toastTimer = setTimeout(() => (toast.value = null), warn ? Math.max(6000, text.length * 150) : 4000)
 }
 
-function formatBytes(bytes: number): string {
-  const mb = bytes / 1024 / 1024
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
-}
-
 /** 地名查询做完后的结果：查了几个、几个失败、为什么（原因由服务端写好）。齿轮提示和图库管理共用 */
 export function geocodeSummary(r: Record<string, any>): string {
   let text = `已查询 ${Number(r.done ?? 0)} 个地点`
@@ -191,7 +187,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     let text = `迷你缩略图${verb}完成：已生成 ${n('generated')} 张`
     if (n('failed') > 0) text += `，${n('failed')} 张失败`
     if (n('missing') > 0) text += `，${n('missing')} 张缺少缩略图文件`
-    if (n('bytes') > 0) text += `，共占用 ${formatBytes(n('bytes'))}`
+    if (n('bytes') > 0) text += `，共占用 ${formatSize(n('bytes'))}`
     return { text, warn: n('failed') > 0 }
   }
   if (t.kind === 'thumbhash') {
@@ -208,7 +204,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
   if (t.status !== 'done') return null
   let text = `预览${verb}完成：新生成 ${n('generated')} 张`
   if (n('failed') > 0) text += `，${n('failed')} 张失败`
-  if (n('bytes') > 0) text += `，预览共占用 ${formatBytes(n('bytes'))}`
+  if (n('bytes') > 0) text += `，预览共占用 ${formatSize(n('bytes'))}`
   return { text, warn: n('failed') > 0 }
 }
 

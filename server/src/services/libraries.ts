@@ -11,15 +11,16 @@ import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
 import { getLibraryStorage, getMissingThumbIds, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
-import { keyOf as libraryKeyOf, deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
+import { keyOf as libraryKeyOf, deleteLibrarySettings, getLastScanAt, getLibrarySettingsState, type LibrarySettingsState } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
-import { enqueueTask, type TaskInfo } from './tasks'
+import { enqueueTask, listTasks, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { usesAmap } from './region'
+import { folderDisplayName, samePath } from '../utils/folderPath'
 
-export type LibraryInfo = {
+export type LibraryInfo = LibrarySettingsState & {
   root: string | null
   name: string | null
   online: boolean
@@ -35,11 +36,11 @@ export type LibraryInfo = {
   namedGroups: number
   /** 这个图库的地点按「还出现在哪些图库」分堆，多个图库合计时同一个 key 只算一次 */
   placeBuckets: PlaceBucket[]
-  previewMode: PreviewMode
-  disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null
   scanErrorCount: number
   covers: { id: string; thumbnailUrl: string }[]
+  /** 正在扫描（或排队）、还没有照片入库的新图库：只有占位，张数都是 0 */
+  pending: boolean
 }
 
 /** 出现在同一批图库里的一堆地点组；key 由这批图库决定 */
@@ -185,20 +186,45 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
   return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
 }
 
-// 目录名：最后一段；盘符根目录等没有最后一段时用 root 本身
-export function dirName(root: string): string {
-  const parts = root.split('/').filter(Boolean)
-  const last = parts[parts.length - 1]
-  if (!last || /^[A-Za-z]:$/.test(last) && parts.length === 1) return root
-  return last
-}
-
 async function isOnline(root: string): Promise<boolean> {
   try {
     return (await fs.promises.stat(root)).isDirectory()
   } catch {
     return false
   }
+}
+
+// 新图库在第一张照片入库前就排进列表，和真实图库按同一条规则排序，界面不用自己猜它的位置。
+// 任务结束（完成、失败、取消）后下一次读取就没有这一行了
+function pendingLibraries(existing: LibraryInfo[]): LibraryInfo[] {
+  const out: LibraryInfo[] = []
+  for (const t of listTasks()) {
+    const root = t.target
+    if (t.kind !== 'scan' || root === null || (t.status !== 'queued' && t.status !== 'running')) continue
+    if (existing.some((l) => samePath(l.root, root))) continue
+    out.push({
+      root,
+      name: folderDisplayName(root),
+      online: true,
+      photoCount: 0,
+      totalSize: 0,
+      dateFrom: null,
+      dateTo: null,
+      gpsCount: 0,
+      namedCount: 0,
+      editedCount: 0,
+      placeGroups: 0,
+      pendingGroups: 0,
+      namedGroups: 0,
+      placeBuckets: [],
+      ...getLibrarySettingsState(root),
+      lastScanAt: null,
+      scanErrorCount: 0,
+      covers: [],
+      pending: true,
+    })
+  }
+  return out
 }
 
 export async function listLibraries(): Promise<LibraryInfo[]> {
@@ -267,7 +293,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     const pendingGroups = placeBuckets.reduce((n, b) => n + b.pending, 0)
     return {
       root,
-      name: root === null ? null : dirName(root),
+      name: root === null ? null : folderDisplayName(root),
       online: root === null ? false : await isOnline(root),
       photoCount: s.photoCount,
       totalSize: s.totalSize,
@@ -280,13 +306,14 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       pendingGroups,
       namedGroups: placeGroups - pendingGroups,
       placeBuckets,
-      previewMode: getPreviewMode(root),
-      disabledFeatures: getDisabledFeatures(root),
+      ...getLibrarySettingsState(root),
       lastScanAt: getLastScanAt(root),
       scanErrorCount: getScanErrorCount(root),
       covers: coverMap.get(root) ?? [],
+      pending: false,
     }
   }))
+  list.push(...pendingLibraries(list))
 
   // 有 root 的按不区分大小写升序，NULL 排最后
   return list.sort((a, b) => {
