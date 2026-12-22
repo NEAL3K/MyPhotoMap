@@ -56,6 +56,7 @@
                 </template>
                 <p v-if="!visibleCategories.length" class="sd-empty">没有匹配的设置</p>
               </nav>
+              <p v-if="serverVersion" class="sd-version">版本 {{ serverVersion }}</p>
             </aside>
 
             <section class="sd-main">
@@ -82,6 +83,7 @@ import LibraryPane from './panes/LibraryPane.vue'
 import ApiPane from './panes/ApiPane.vue'
 import { lockPageScroll } from './useScrollLock'
 import { clearSettingsFocus, settingsCategory } from '../../composables/settingsControl'
+import { fetchServerVersion } from '../../utils/serverVersion'
 import './settings.css'
 
 const props = defineProps<{ show: boolean }>()
@@ -128,6 +130,13 @@ const currentLabel = computed(() => categories.find((c) => c.id === current.valu
 // 图库页里的扫描 / 重置模态框打开时，Esc 交给它们处理，不关闭下层的设置对话框
 const childModalOpen = ref(false)
 provide('settingsChildModalOpen', childModalOpen)
+
+// 侧栏底部的版本号：以正在运行的后端为准，每次打开重新读取
+const serverVersion = ref<string | null>(null)
+async function loadServerVersion() {
+  serverVersion.value = null
+  serverVersion.value = await fetchServerVersion()
+}
 
 function close() {
   emit('update:show', false)
@@ -178,6 +187,7 @@ watch(
   (v) => {
     if (v) {
       query.value = ''
+      loadServerVersion()
       lock()
     } else {
       clearSettingsFocus()
@@ -408,6 +418,17 @@ onBeforeUnmount(() => {
   margin: 8px 6px;
   font-size: var(--sd-fs-cap);
   color: var(--sd-chrome-text);
+}
+
+/* 贴在侧栏底部；侧栏放不下时排在分类之后随侧栏滚动，不盖住分类 */
+.sd-version {
+  flex-shrink: 0;
+  margin: auto 10px 0;
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--sd-chrome-text);
+  user-select: text;
 }
 
 .sd-main {
