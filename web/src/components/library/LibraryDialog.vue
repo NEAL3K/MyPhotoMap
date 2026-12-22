@@ -1337,9 +1337,9 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   }
 
   return [
+    { title: '照片信息', rows: [scanRow, geoRow] },
     { title: '相册墙', rows: [thumbRow, miniRow, hashRow] },
     { title: '查看器', rows: [heicRow, previewRow] },
-    { title: '照片信息', rows: [scanRow, geoRow] },
   ]
 })
 
