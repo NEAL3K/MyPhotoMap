@@ -33,6 +33,7 @@
 | 焦段、时段的分档 | `server/src/services/filterDefs.ts`；前端镜像 `web/src/utils/albumFilter.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS` 等 | 筛选、分面、相册排布 | 两端比对：`album-facets.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
 | 照片的地名 | `photos.locationName` / `city` / `country`，由 `server/src/services/places.ts` 的 `resolvePhotos` 写入 | 画廊、查看器、相册、查询结果 | 无 |
+| 地图服务的失败算哪一类、给人看的原因 | `server/src/services/geoErrors.ts`（保存密钥的检查结果在 `geo.ts` 的 `checkApiKey`） | 查询任务停队、任务结果、地点对话框、保存密钥 | 行为：`geocode-errors.test.ts` |
 | 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
 | 批量补齐 / 重新生成是否跳过某图库（后端执行） | `server/src/services/cacheRules.ts` 的 `cacheSkipReason`、`makeCacheAllowed` | 各 `*Backfill.ts` | 行为：`cache-rules.test.ts` |
