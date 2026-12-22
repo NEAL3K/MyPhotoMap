@@ -272,7 +272,7 @@ import { isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
-import { beginJump, endJump } from '../components/gallery/jumpState'
+import { predecodeThumbHashes } from '../utils/thumbhash'
 import { DIM_ORDER, cleanFilter, filterSignature, hasDim, isFilterEmpty, removeDim } from '../utils/filterSummary'
 import { decodeFilterQuery, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
 import { computeZeroAdvice, removeStaleValues } from '../utils/galleryZeroAdvice'
@@ -295,6 +295,18 @@ const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
 const error = computed(() => store.error)
 const { value: currentMode } = useColorMode()
+
+// 空闲时提前解好占位模糊图，滚动或跳转到照片很多的一天时不用当场解码
+let stopPredecode = () => {}
+watch(
+  photos,
+  (list) => {
+    stopPredecode()
+    stopPredecode = predecodeThumbHashes(list.map((p) => p.thumbhash))
+  },
+  { immediate: true },
+)
+onUnmounted(() => stopPredecode())
 
 // ---- 画廊筛选与搜索 ----
 const initialFilter = decodeFilterQuery(route.query)
@@ -586,14 +598,12 @@ async function onViewerExit(lastId: string) {
     // 卡片所在的分组离视口太远还没挂载：先跳到那一天（查看器正在淡出，盖住这一跳），等分组挂载
     const anchor = place.anchors.map((id) => document.getElementById(id)).find((el): el is HTMLElement => !!el)
     if (!anchor) return
-    beginJump()
     const top = window.scrollY + anchor.getBoundingClientRect().top - window.innerHeight / 3
     window.scrollTo({ top: Math.max(0, top), behavior: 'instant' as ScrollBehavior })
     for (let i = 0; i < 12 && !card; i++) {
       await nextFrame()
       card = findCard(place.card)
     }
-    endJump()
     // 那一天被折叠了：停在日期标题处
     if (!card) return
   }
@@ -801,7 +811,7 @@ async function refresh() {
   if (barOpen.value || hasActiveFilter.value) ensureFacets(0)
 }
 
-// 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致照片布局重排、入场动画重播
+// 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致照片布局重排
 onMounted(() => {
   if (store.items.length === 0 && !store.loading) void refresh()
   else {

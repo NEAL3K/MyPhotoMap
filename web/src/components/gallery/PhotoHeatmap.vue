@@ -50,7 +50,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
-import { beginJump, endJump } from './jumpState'
 
 const props = defineProps<{
     groups: YearGroup[]
@@ -236,7 +235,6 @@ function cancelJump() {
     if (jumpRaf) {
         cancelAnimationFrame(jumpRaf)
         jumpRaf = 0
-        endJump()
     }
 }
 
@@ -267,7 +265,6 @@ function jumpToDate(date: string) {
     cancelJump()
     const first = targetTop(date)
     if (first === null) return
-    beginJump()
     instantScrollTo(first)
     let settleStart = 0
     let okFrames = 0
@@ -275,7 +272,7 @@ function jumpToDate(date: string) {
     const step = (now: number) => {
         jumpRaf = 0
         const ty = targetTop(date)
-        if (ty === null) { endJump(); return }
+        if (ty === null) return
         if (!settleStart) settleStart = now
         if (Math.abs(ty - window.scrollY) <= 1.5) okFrames++
         else {
@@ -283,7 +280,6 @@ function jumpToDate(date: string) {
             instantScrollTo(ty)
         }
         if (okFrames >= 2 || now - settleStart > 300) {
-            endJump()
             return
         }
         jumpRaf = requestAnimationFrame(step)
