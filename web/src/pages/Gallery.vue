@@ -1,9 +1,20 @@
 <template>
-  <div class="gallery-page">
+  <div class="gallery-page" :class="`nav-${navStyle}`">
     <PageTopBar title="时光画廊" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
 
     <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
     <div class="sky-band-stars" aria-hidden="true"></div>
+
+    <!-- 滚下去后垫在顶部导航下面的深底（日间为浅底） -->
+    <div class="top-veil" :class="{ on: scrolled }" aria-hidden="true"></div>
+
+    <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
+    <GalleryQuickActions :show="toolbarAway" :filter-open="floating" :filter-count="activeDimCount"
+      :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending"
+      @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
+
+    <!-- 就地展开的筛选条挂在这里（main 自成层叠上下文，里面的元素盖不过顶栏） -->
+    <div ref="floatHost"></div>
 
     <main>
       <!-- 布局容器：窄屏下只是一层不影响布局的块；左侧空白足够宽时变成网格，侧栏放在照片列左边的空白里 -->
@@ -11,7 +22,7 @@
         <!-- 头部：工具栏、热力图、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列，位置与原来完全一致 -->
         <div class="gallery-head">
           <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
-          <div class="toolbar">
+          <div ref="toolbarRef" class="toolbar">
             <div class="summary">
               <template v-if="hasActiveFilter">
                 筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
@@ -66,20 +77,26 @@
             </div>
           </div>
 
-          <!-- 筛选栏（复用一句话条件组件 + 搜索建议） -->
-          <GalleryFilterBar
-            v-if="barOpen"
-            ref="filterBarRef"
-            :filter="activeFilter"
-            :facets="facets"
-            :facets-loading="facetsLoading"
-            :facets-error="facetsError"
-            @change="onFilterChange"
-            @clear="clearFilter"
-            @close="closeFilterBar"
-            @save-album="createOpen = true"
-            @request-facets="ensureFacets(0)"
-          />
+          <!-- 筛选栏（复用一句话条件组件 + 搜索建议）。滚下去后从固定图标打开时，同一个实例浮到顶部，
+               原位置按原高度占着，照片不移动 -->
+          <div class="filter-slot" :style="floating && reservedHeight ? { height: `${reservedHeight}px`, marginBottom: '14px' } : undefined">
+            <Teleport :to="floatHost ?? 'body'" :disabled="!floating">
+              <div v-if="barOpen || floating" ref="filterWrapRef" :class="{ 'filter-float': floating }">
+                <GalleryFilterBar
+                  ref="filterBarRef"
+                  :filter="activeFilter"
+                  :facets="facets"
+                  :facets-loading="facetsLoading"
+                  :facets-error="facetsError"
+                  @change="onFilterChange"
+                  @clear="clearFilter"
+                  @close="closeFilterBar"
+                  @save-album="createOpen = true"
+                  @request-facets="ensureFacets(0)"
+                />
+              </div>
+            </Teleport>
+          </div>
 
           <!-- 拍摄热力图 -->
           <PhotoHeatmap :groups="groupedPhotos" />
@@ -179,13 +196,14 @@
 
                         <PhotoGroup :cards="item.day.cards" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
                           :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
-                          @open="viewerPhotoId = $event.id" @select="onCardSelect" />
+                          @open="viewerPhotoId = $event.id" @select="onCardSelect" @menu="openCardMenu" />
                       </template>
 
                       <!-- 并排行：若干小日期共用一行，不可单独折叠（忽略这些日期的折叠状态） -->
                       <PhotoGroup v-else :packed-days="item.days" :collapsed="false"
                         :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
-                        @open="viewerPhotoId = $event.id" @select="onCardSelect" @select-day="selectDay" />
+                        @open="viewerPhotoId = $event.id" @select="onCardSelect" @select-day="selectDay"
+                        @menu="openCardMenu" />
                     </template>
                   </template>
                 </template>
@@ -230,6 +248,12 @@
     </Transition>
     <AlbumToast :notice="notice" variant="gallery" />
 
+    <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
+    <AlbumMenu v-if="cardMenu" :key="cardMenu.id" :items="cardMenu.items" :x="cardMenu.x" :y="cardMenu.y"
+      label="照片菜单" @select="onCardMenuSelect" @close="cardMenu = null" />
+    <PointAlbumPicker v-if="pointPicker" :key="pointPicker.id" :x="pointPicker.x" :y="pointPicker.y"
+      :photo-ids="pointPicker.ids" @close="pointPicker = null" @notice="notify" />
+
     <!-- 页内照片查看器 -->
     <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences @exit="onViewerExit" />
 
@@ -266,6 +290,12 @@ import { hasIrisPlayed, markIrisPlayed } from '../composables/irisTransition'
 import AlbumCreateDialog from '../components/album/AlbumCreateDialog.vue'
 import AlbumPicker from '../components/album/AlbumPicker.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
+import AlbumMenu, { type AlbumMenuItem } from '../components/album/AlbumMenu.vue'
+import PointAlbumPicker from '../components/gallery/PointAlbumPicker.vue'
+import GalleryQuickActions from '../components/gallery/GalleryQuickActions.vue'
+import { useToolbarAway } from '../components/gallery/useToolbarAway'
+import { useNavStyle } from '../composables/navStyle'
+import { inPortfolio } from '../utils/portfolio'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { useNotice } from '../composables/useNotice'
 import { isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
@@ -439,9 +469,69 @@ function clearFilter() {
   onFilterChange({})
 }
 
+// 「收起」：浮着的时候连同原位置的筛选条一起收起，照片保持不动
 function closeFilterBar() {
-  barOpen.value = false
+  if (!floating.value) {
+    barOpen.value = false
+    return
+  }
+  void keepViewport(() => {
+    floating.value = false
+    barOpen.value = false
+  })
 }
+
+// ---- 滚下去以后：工具栏缩成固定图标，筛选条就地展开 ----
+const { navStyle } = useNavStyle()
+const toolbarRef = ref<HTMLElement | null>(null)
+const { toolbarAway, scrolled } = useToolbarAway(toolbarRef)
+const floatHost = ref<HTMLElement | null>(null)
+const filterWrapRef = ref<HTMLElement | null>(null)
+const floating = ref(false)
+// 浮起前筛选条在原位置占的高度；原来没展开则为 0
+const reservedHeight = ref(0)
+
+// 在不让照片移动的前提下改动它们上方的内容
+async function keepViewport(change: () => void) {
+  const anchor = probeRef.value
+  if (!anchor) return change()
+  const root = document.documentElement
+  const before = anchor.getBoundingClientRect().top
+  root.style.overflowAnchor = 'none' // 浏览器自带的滚动锚定会和下面的补偿叠加
+  change()
+  await nextTick()
+  const delta = anchor.getBoundingClientRect().top - before
+  if (delta) window.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior })
+  root.style.overflowAnchor = ''
+}
+
+function toggleFloatingFilter() {
+  filterBarRef.value?.closePopovers()
+  if (floating.value) {
+    closeFloatingFilter()
+    return
+  }
+  reservedHeight.value = barOpen.value ? (filterWrapRef.value?.querySelector<HTMLElement>('.gf-bar')?.offsetHeight ?? 0) : 0
+  floating.value = true
+  ensureFacets(0)
+  void nextTick(() => filterBarRef.value?.focusSearch())
+}
+
+// 再点一次图标或按 Esc：有条件时筛选条回到原位置，原来没展开又没设条件则一起收起
+function closeFloatingFilter() {
+  filterBarRef.value?.closePopovers()
+  void keepViewport(() => {
+    if (!hasActiveFilter.value && !reservedHeight.value) barOpen.value = false
+    floating.value = false
+  })
+}
+
+// 工具栏回到屏幕里：浮着的筛选条归位
+watch(toolbarAway, (away) => {
+  if (away || !floating.value) return
+  if (!hasActiveFilter.value && !reservedHeight.value) barOpen.value = false
+  floating.value = false
+})
 
 function onFilterBtnClick() {
   if (barOpen.value && !hasActiveFilter.value) {
@@ -663,6 +753,7 @@ function togglePicker(kind: 'add' | 'remove') {
 }
 
 function onCardSelect(photo: Photo, shift: boolean) {
+  selectMode.value = true // 右键菜单的「选择」在选择模式外调用：进入选择模式并选中这张
   const key = photo.id
   const next = new Set(selected.value)
   const order = visibleCardKeys.value
@@ -695,6 +786,64 @@ function selectDay(day: DayGroup) {
   anchorKey = null
 }
 
+// ---- 卡片右键菜单 ----
+type CardMenu = { id: number; x: number; y: number; photo: Photo; items: AlbumMenuItem[] }
+const cardMenu = shallowRef<CardMenu | null>(null)
+const pointPicker = shallowRef<{ id: number; x: number; y: number; ids: string[] } | null>(null)
+let popupSeq = 0
+
+function openCardMenu(photo: Photo, e: MouseEvent) {
+  // 键盘菜单键有时不带坐标：放在卡片左上角
+  let { clientX: x, clientY: y } = e
+  if (!x && !y) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    x = r.left + 12
+    y = r.top + 12
+  }
+  const isSelected = selected.value.has(photo.id)
+  // 在已选的多张上右键：针对全部已选
+  const items: AlbumMenuItem[] = isSelected && selected.value.size > 1
+    ? [
+        { key: 'add-selected', label: '加入相册…' },
+        { key: 'clear-selected', label: '取消选择' },
+      ]
+    : [
+        { key: 'open', label: '打开' },
+        { key: 'select', label: isSelected ? '取消选择' : '选择' },
+        { key: 'add', label: '加入相册…' },
+        { key: 'portfolio', label: inPortfolio(photo) ? '取消成片' : '标为成片' },
+      ]
+  picker.value = null
+  pointPicker.value = null
+  cardMenu.value = { id: ++popupSeq, x, y, photo, items }
+}
+
+function onCardMenuSelect(key: string) {
+  const menu = cardMenu.value
+  if (!menu) return
+  cardMenu.value = null
+  const { photo, x, y } = menu
+  if (key === 'open') viewerPhotoId.value = photo.id
+  else if (key === 'select') onCardSelect(photo, false)
+  else if (key === 'clear-selected') exitSelectMode()
+  else if (key === 'portfolio') void togglePortfolio(photo)
+  else {
+    const ids = key === 'add-selected' ? selectedPhotoIds.value : (cardPhotoIds.value.get(photo.id) ?? [photo.id])
+    pointPicker.value = { id: ++popupSeq, x, y, ids: [...ids] }
+  }
+}
+
+// 一组连拍 / 包围只标它的封面（菜单里「打开」看到的那张）
+async function togglePortfolio(photo: Photo) {
+  const on = inPortfolio(photo)
+  try {
+    await store.setPortfolioPick(photo.id, on ? 'exclude' : 'add')
+    notify(on ? '已取消成片' : '已标为成片')
+  } catch {
+    notify(on ? '取消成片失败' : '标为成片失败', true)
+  }
+}
+
 // 照片刷新后，已选的卡片可能不存在了（被移走、分组变化）：只留下仍然存在的
 watch(cardPhotoIds, (map) => {
   if (!selected.value.size) return
@@ -703,8 +852,18 @@ watch(cardPhotoIds, (map) => {
 })
 
 // Esc：优先退出选择模式；其次处理筛选栏（关浮层或在没条件时收起）；查看器 / 对话框 / 输入框不抢
+// 查看器先于这里处理同一次 Esc 并把 viewerPhotoId 清空，所以要在捕获阶段先记下它当时是否开着
+let viewerWasOpen = false
+function noteViewerOpen(e: KeyboardEvent) {
+  if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
+}
 function onSelectKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || viewerPhotoId.value || createOpen.value) return
+  if (e.key !== 'Escape' || viewerWasOpen || createOpen.value) return
+  // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
+  if (floating.value) {
+    if (!filterBarRef.value?.handleGlobalEsc()) closeFloatingFilter()
+    return
+  }
   if (selectMode.value) {
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -717,8 +876,12 @@ function onSelectKeydown(e: KeyboardEvent) {
     filterBarRef.value?.handleGlobalEsc()
   }
 }
-onMounted(() => window.addEventListener('keydown', onSelectKeydown))
+onMounted(() => {
+  window.addEventListener('keydown', noteViewerOpen, true)
+  window.addEventListener('keydown', onSelectKeydown)
+})
 onUnmounted(() => {
+  window.removeEventListener('keydown', noteViewerOpen, true)
   window.removeEventListener('keydown', onSelectKeydown)
   if (queryTimer != null) clearTimeout(queryTimer)
   if (facetsTimer != null) clearTimeout(facetsTimer)
@@ -791,7 +954,7 @@ const browsingMonthGroup = computed<MonthGroup | null>(() =>
 async function refresh() {
   await store.fetchAll()
   if (hasActiveFilter.value) scheduleQuery(0)
-  if (barOpen.value || hasActiveFilter.value) ensureFacets(0)
+  if (barOpen.value || floating.value || hasActiveFilter.value) ensureFacets(0)
 }
 
 // 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致照片布局重排
@@ -1082,6 +1245,76 @@ main {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* 滚下去后顶部导航下面的底色：让导航压在亮照片上也看得清。在照片之上、顶栏（20）之下 */
+.top-veil {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: var(--scroll-lock-w, 0px);
+  height: 112px;
+  z-index: 19;
+  pointer-events: none;
+  background: linear-gradient(
+    var(--g-bg) 30%,
+    color-mix(in srgb, var(--g-bg) 92%, transparent) 62%,
+    transparent
+  );
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.top-veil.on {
+  opacity: 1;
+}
+
+/* 固定图标与就地筛选条的位置：标尺 / 经典导航在宽屏时右上角是空的，图标放进顶栏那一行；
+   胶片条占满整行、窄窗口放不下时，图标放到顶栏下面（右侧让开时间轴） */
+.gallery-page {
+  --qa-top: 20px;
+  --qa-right: 16px;
+  --float-top: 80px;
+}
+
+.gallery-page.nav-film {
+  --qa-top: 84px;
+  --qa-right: 72px;
+  --float-top: 128px;
+}
+
+@media (max-width: 1100px) {
+  .gallery-page.nav-ruler {
+    --qa-top: 84px;
+    --qa-right: 72px;
+    --float-top: 128px;
+  }
+}
+
+@media (max-width: 720px) {
+  .gallery-page.nav-classic {
+    --qa-top: 84px;
+    --qa-right: 72px;
+    --float-top: 128px;
+  }
+}
+
+/* 就地展开的筛选条：左右与页面内容对齐，盖在照片上，垫不透明底 */
+.filter-float {
+  position: fixed;
+  top: var(--float-top);
+  left: 24px;
+  right: calc(72px + var(--scroll-lock-w, 0px));
+  max-width: 1400px;
+  margin: 0 auto;
+  z-index: 25;
+  border-radius: 14px;
+  background: var(--g-panel-solid);
+  box-shadow: var(--g-shadow-hover);
+}
+
+.filter-float :deep(.gf-bar) {
+  margin: 0;
 }
 
 .filter-dot {
