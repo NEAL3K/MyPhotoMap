@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { keyOf } from '../../web/src/components/library/types'
 import {
-  applyChangesToLibs,
   buildUndoChanges,
   computeWireStates,
   executeChangesAtomically,
@@ -43,6 +43,28 @@ function lib(root: string, patch: Partial<LibraryInfo> = {}): LibraryInfo {
     covers: [],
     ...patch,
   }
+}
+
+/** 模拟后端按 changes 改完之后的图库列表 */
+function applyChangesToLibs(libs: LibraryInfo[], changes: SettingChange[]): LibraryInfo[] {
+  const byKey = new Map(libs.map((l) => [keyOf(l), l]))
+  const updated = new Map<string, LibraryInfo>()
+  for (const ch of changes) {
+    for (const r of ch.roots) {
+      const k = keyOf({ root: r })
+      const base = updated.get(k) ?? byKey.get(k)
+      if (!base) continue
+      if (ch.kind === 'feature') {
+        updated.set(k, {
+          ...base,
+          disabledFeatures: { ...base.disabledFeatures, [ch.feature]: ch.disabled },
+        })
+      } else {
+        updated.set(k, { ...base, previewMode: ch.mode })
+      }
+    }
+  }
+  return libs.map((l) => updated.get(keyOf(l)) ?? l)
 }
 
 describe('computeWireStates：连线状态与黑白球判定', () => {

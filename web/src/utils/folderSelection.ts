@@ -8,20 +8,11 @@ import type { CheckState } from './checkList'
 import type { FolderNode, LibraryFolderTree, PhotoFilter } from './suggestionsApi'
 import { buildSelectionTree, computeStates, markedFromStored, toggleStored, type SelectionTree, type TreeSpec } from './treeSelection'
 
-import { normalizeFolderPath, pathCompareKey } from './folderPath'
+import { folderDisplayName, normalizeFolderPath, pathCompareKey } from './folderPath'
 
-export { normalizeFolderPath }
+export { folderDisplayName, normalizeFolderPath }
 
 const compareKey = (raw: string): string => pathCompareKey(raw)
-
-/** 文件夹显示名（取最后一段；根目录保留 `/` 或 `C:/`） */
-export function folderDisplayName(raw: string): string {
-  const norm = normalizeFolderPath(raw)
-  if (!norm) return raw
-  if (norm === '/' || /^[a-zA-Z]:\/$/.test(norm)) return norm
-  const i = norm.lastIndexOf('/')
-  return i >= 0 ? norm.slice(i + 1) : norm
-}
 
 export function buildFolderTree(libraries: LibraryFolderTree[]): SelectionTree {
   const toSpec = (node: FolderNode): TreeSpec => ({

@@ -371,6 +371,7 @@ import {
   type CacheKind,
   type PreviewScope,
 } from './libraryCachePlan'
+import { formatLimitMb } from '../../utils/fileSize'
 import { placeTotals } from './placeTotals'
 
 export type GraphNodeKey =
@@ -530,7 +531,7 @@ const limitMb = ref<number | null>(null)
 const limitLabelText = computed(() => {
   const mb = limitMb.value
   if (mb === null) return '…'
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
+  return formatLimitMb(mb)
 })
 async function loadPreviewLimitMb() {
   try {

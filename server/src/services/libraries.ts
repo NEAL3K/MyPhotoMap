@@ -11,15 +11,16 @@ import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
 import { getLibraryStorage, getMissingThumbIds, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
-import { keyOf as libraryKeyOf, deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
+import { keyOf as libraryKeyOf, deleteLibrarySettings, getLastScanAt, getLibrarySettingsState, type LibrarySettingsState } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { usesAmap } from './region'
+import { folderDisplayName } from '../utils/folderPath'
 
-export type LibraryInfo = {
+export type LibraryInfo = LibrarySettingsState & {
   root: string | null
   name: string | null
   online: boolean
@@ -35,8 +36,6 @@ export type LibraryInfo = {
   namedGroups: number
   /** 这个图库的地点按「还出现在哪些图库」分堆，多个图库合计时同一个 key 只算一次 */
   placeBuckets: PlaceBucket[]
-  previewMode: PreviewMode
-  disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null
   scanErrorCount: number
   covers: { id: string; thumbnailUrl: string }[]
@@ -185,14 +184,6 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
   return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
 }
 
-// 目录名：最后一段；盘符根目录等没有最后一段时用 root 本身
-export function dirName(root: string): string {
-  const parts = root.split('/').filter(Boolean)
-  const last = parts[parts.length - 1]
-  if (!last || /^[A-Za-z]:$/.test(last) && parts.length === 1) return root
-  return last
-}
-
 async function isOnline(root: string): Promise<boolean> {
   try {
     return (await fs.promises.stat(root)).isDirectory()
@@ -267,7 +258,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     const pendingGroups = placeBuckets.reduce((n, b) => n + b.pending, 0)
     return {
       root,
-      name: root === null ? null : dirName(root),
+      name: root === null ? null : folderDisplayName(root),
       online: root === null ? false : await isOnline(root),
       photoCount: s.photoCount,
       totalSize: s.totalSize,
@@ -280,8 +271,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       pendingGroups,
       namedGroups: placeGroups - pendingGroups,
       placeBuckets,
-      previewMode: getPreviewMode(root),
-      disabledFeatures: getDisabledFeatures(root),
+      ...getLibrarySettingsState(root),
       lastScanAt: getLastScanAt(root),
       scanErrorCount: getScanErrorCount(root),
       covers: coverMap.get(root) ?? [],

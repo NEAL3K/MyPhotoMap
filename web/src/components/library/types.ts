@@ -2,7 +2,16 @@ export type PreviewMode = 'eager' | 'on-demand' | 'off'
 export type FeatureKey = 'mini-thumb' | 'thumbhash' | 'heic' | 'geocode'
 export type DisabledFeaturesMap = Record<FeatureKey, boolean>
 
-export type LibraryInfo = {
+/** 图库的缓存设置和由它得出的跳过原因，都由后端给出（server/src/services/cacheSkip.ts），界面只显示 */
+export type SkipReason = 'on-demand' | 'off' | 'disabled'
+export type LibrarySettingsState = {
+  previewMode: PreviewMode
+  disabledFeatures: DisabledFeaturesMap
+  /** 批量补齐 / 重新生成时这一项为什么跳过这个图库；null 表示不跳过 */
+  cacheSkip: Record<'mini-thumb' | 'thumbhash' | 'heic' | 'preview', SkipReason | null>
+}
+
+export type LibraryInfo = LibrarySettingsState & {
   root: string | null
   name: string | null
   online: boolean
@@ -18,8 +27,6 @@ export type LibraryInfo = {
   namedGroups: number
   /** 按「还出现在哪些图库」分堆的地点数；合计用 placeTotals.ts */
   placeBuckets: { key: string; groups: number; pending: number }[]
-  previewMode: PreviewMode
-  disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null
   scanErrorCount?: number
   covers: { id: string; thumbnailUrl: string }[]
@@ -75,16 +82,7 @@ export type SpaceKey = 'orig' | 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 
 export const keyOf = (l: { root: string | null }) => (l.root === null ? '' : pathCompareKey(l.root))
 export const nameOf = (l: { root: string | null; name: string | null }) => (l.root === null ? '未归属' : l.name || l.root)
 
-export function formatSize(bytes: number): string {
-  const mb = bytes / 1024 / 1024
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
-}
-
-export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return formatSize(bytes)
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${bytes} B`
-}
+export { formatBytes, formatSize } from '../../utils/fileSize'
 
 export function formatLastScan(iso: string | null): string {
   if (!iso) return '未记录上次扫描时间'

@@ -4,7 +4,7 @@
     <button type="button" class="ocl-toggle" :aria-expanded="open" @click="open = !open">
       <span class="ocl-title">按需缓存上限</span>
       <span class="ocl-val">
-        <template v-if="limitLoaded">共占用 {{ formatBytes(totalDisplayBytes) }} / {{ formatMbLabel(limitSavedMb) }}</template>
+        <template v-if="limitLoaded">共占用 {{ formatBytes(totalDisplayBytes) }} / {{ formatLimitMb(limitSavedMb) }}</template>
         <template v-else>读取中…</template>
       </span>
       <svg class="ocl-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
@@ -71,6 +71,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { onDemandCachePlan } from './libraryCachePlan'
 import { subscribeLibraryEvents } from '../../composables/appEvents'
+import { formatLimitMb } from '../../utils/fileSize'
 import { formatBytes, keyOf, type LibraryInfo, type LibraryMaintSummary } from './types'
 
 const props = defineProps<{
@@ -122,11 +123,7 @@ const usedPct = computed(() => {
   return Math.min(100, Math.round((totalDisplayBytes.value / limitBytes.value) * 100))
 })
 
-const barAriaLabel = computed(() => `按需缓存共占用 ${formatBytes(totalDisplayBytes.value)}，上限 ${formatMbLabel(limitSavedMb.value)}`)
-
-function formatMbLabel(mb: number) {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
-}
+const barAriaLabel = computed(() => `按需缓存共占用 ${formatBytes(totalDisplayBytes.value)}，上限 ${formatLimitMb(limitSavedMb.value)}`)
 
 async function loadLimit() {
   try {

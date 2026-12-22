@@ -550,7 +550,8 @@ import ScanErrorToggle from './ScanErrorToggle.vue'
 import LibraryBatchTable from './LibraryBatchTable.vue'
 import LibraryGraphView from './LibraryGraphView.vue'
 import {
-  applyChangesToLibs,
+  applyLibraryStates,
+  type ChangedLibraries,
   buildUndoChanges,
   executeChangesAtomically,
   FEATURE_LABELS,
@@ -584,11 +585,12 @@ import {
   type LibraryMaintSummary,
   type PreviewMode,
   type SpaceKey,
+  type LibrarySettingsState,
 } from './types'
 import '../settings/settings.css'
 import './library-buttons.css'
 import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from './cachePending'
-import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
+import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, kindState, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
 import { cleanupNote, previewCleanupTitle } from './cleanupNotes'
 import { reloadGate } from '../../utils/reloadGate'
 import { subscribeLibraryEvents } from '../../composables/appEvents'
@@ -909,9 +911,13 @@ function releaseOps() {
   pendingOps.value = releaseFresh(pendingOps.value, s === null || c === null ? null : s < c ? s : c, Date.now())
 }
 
+/** 新图库的默认设置和跳过原因，随图库列表给出 */
+const newLibrary = ref<LibrarySettingsState | null>(null)
+
 // 刚启动扫描但数据库尚无照片的新图库：临时显示在侧栏并保持选中（#92），有照片入库后无缝衔接为真实图库
 const pendingScanLibs = computed<LibraryInfo[]>(() => {
   const out: LibraryInfo[] = []
+  if (!newLibrary.value) return out
   for (const t of activeTasks.value) {
     if (t.kind !== 'scan' || !t.target) continue
     if (libs.value.some((l) => sameRoot(l.root, t.target))) continue
@@ -930,8 +936,7 @@ const pendingScanLibs = computed<LibraryInfo[]>(() => {
       pendingGroups: 0,
       namedGroups: 0,
       placeBuckets: [],
-      previewMode: 'on-demand',
-      disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false },
+      ...newLibrary.value,
       lastScanAt: null,
       covers: [],
     })
@@ -1032,17 +1037,19 @@ function rowCounts(kind: CacheKind, l: LibraryInfo) {
 type RowCounts = NonNullable<ReturnType<typeof rowCounts>>
 
 function rowState(c: RowCounts | null, off = false): 'ok' | 'warn' | 'idle' {
-  if (off || !c || c.counting) return 'idle'
-  if (c.fill > 0) return 'warn'
-  return c.total > 0 && c.blocked === 0 ? 'ok' : 'idle'
+  if (off || !c) return 'idle'
+  const s = kindState(c)
+  if (s === 'gap') return 'warn'
+  return s === 'done' && c.total > 0 ? 'ok' : 'idle'
 }
 
 function rowDesc(kind: CacheKind, c: RowCounts | null, emptyText: string): string {
   if (!c) return '读取状态中…'
   if (c.total === 0) return emptyText
-  if (c.counting) return c.busy ?? '统计中…'
-  if (c.fill > 0) return `已有 ${c.done.toLocaleString()} / ${c.total.toLocaleString()} 张，还差 ${c.fill.toLocaleString()} 张${blockedNote(kind, c.blocked)}`
-  if (c.blocked > 0) return `已有 ${c.done.toLocaleString()} 张，${c.blocked.toLocaleString()} 张${blockedLabel(kind)}`
+  const s = kindState(c)
+  if (s === 'counting') return c.busy ?? '统计中…'
+  if (s === 'gap') return `已有 ${c.done.toLocaleString()} / ${c.total.toLocaleString()} 张，还差 ${c.fill.toLocaleString()} 张${blockedNote(kind, c.blocked)}`
+  if (s === 'blocked') return `已有 ${c.done.toLocaleString()} 张，${c.blocked.toLocaleString()} 张${blockedLabel(kind)}`
   return `已完成（${c.done.toLocaleString()} 张）`
 }
 
@@ -1502,7 +1509,8 @@ async function load() {
   try {
     const res = await fetch('/api/libraries')
     if (!res.ok) throw new Error(`请求失败（${res.status}）`)
-    const data = (await res.json()) as { libraries: LibraryInfo[] }
+    const data = (await res.json()) as { libraries: LibraryInfo[]; newLibrary: LibrarySettingsState }
+    newLibrary.value = data.newLibrary
     libs.value = data.libraries ?? []
     if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
       const want = props.initialRoot
@@ -1526,7 +1534,9 @@ const listReload = reloadGate(
   async () => {
     const res = await fetch('/api/libraries')
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return ((await res.json()) as { libraries: LibraryInfo[] }).libraries ?? []
+    const data = (await res.json()) as { libraries: LibraryInfo[]; newLibrary: LibrarySettingsState }
+    newLibrary.value = data.newLibrary
+    return data.libraries ?? []
   },
   (list) => {
     libs.value = list
@@ -1836,7 +1846,7 @@ async function applyPreviewModes(roots: (string | null)[], mode: PreviewMode) {
   try {
     const res = await listReload.hold(async () => {
       const r = await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
-      libs.value = applyChangesToLibs(libs.value, [{ kind: 'preview-mode', roots, mode }])
+      libs.value = applyLibraryStates(libs.value, r.libraries)
       return r
     })
     void storage.load()
@@ -1962,20 +1972,22 @@ function showWireToast(state: WireToastState, durationMs: number) {
   }, durationMs)
 }
 
-/** 返回这一步顺带清掉了多少张预览 */
-async function execSettingChange(ch: SettingChange): Promise<number> {
+/** 返回这一步顺带清掉了多少张预览；改完的图库状态（含跳过原因）按后端返回的记进 states */
+async function execSettingChange(ch: SettingChange, states: ChangedLibraries): Promise<number> {
   if (ch.kind === 'feature') {
-    await authJson('/api/libraries/feature-state', 'PUT', {
+    const res = await authJson('/api/libraries/feature-state', 'PUT', {
       roots: ch.roots,
       feature: ch.feature,
       disabled: ch.disabled,
     })
+    states.push(...res.libraries)
     return 0
   }
   const res = await authJson('/api/libraries/preview-mode', 'PUT', {
     roots: ch.roots,
     mode: ch.mode,
   })
+  states.push(...res.libraries)
   return Number(res?.evicted ?? 0)
 }
 
@@ -1998,13 +2010,14 @@ async function runWireChanges(
   const prevLibs = libs.value
   const prevMemory = { ...rememberedPreviewModes.value }
   graphOpBusy.value = true
+  const states: ChangedLibraries = []
   let evicted = 0
   try {
     await listReload.hold(async () => {
       await executeChangesAtomically(orderForExecution(changes), orderForExecution(undoChanges), async (ch) => {
-        evicted += await execSettingChange(ch)
+        evicted += await execSettingChange(ch, states)
       })
-      libs.value = applyChangesToLibs(prevLibs, changes)
+      libs.value = applyLibraryStates(prevLibs, states)
     })
     if (Object.keys(memoryPatch).length > 0) {
       updateRememberedModes({ ...prevMemory, ...memoryPatch })
@@ -2048,15 +2061,16 @@ async function applyUndo(undoChanges: SettingChange[], restoreMemory: Remembered
   const prevLibs = libs.value
   const prevMemory = { ...rememberedPreviewModes.value }
   graphOpBusy.value = true
+  const states: ChangedLibraries = []
   let evicted = 0
   try {
     // 撤销前先算反向操作，确保撤销本身也具备失败自动回滚能力
     const revertOfUndo = buildUndoChanges(prevLibs, undoChanges)
     await listReload.hold(async () => {
       await executeChangesAtomically(orderForExecution(undoChanges), orderForExecution(revertOfUndo), async (ch) => {
-        evicted += await execSettingChange(ch)
+        evicted += await execSettingChange(ch, states)
       })
-      libs.value = applyChangesToLibs(prevLibs, undoChanges)
+      libs.value = applyLibraryStates(prevLibs, states)
     })
     updateRememberedModes(restoreMemory)
     void refreshAfterWireChange()
