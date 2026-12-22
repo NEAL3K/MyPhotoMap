@@ -126,7 +126,7 @@
                   </span>
                 </div>
 
-                <div class="pe-grid-wrap">
+                <div ref="gridWrapRef" class="pe-grid-wrap">
                   <p v-if="placeLoading" class="pe-hint">读取中…</p>
                   <div v-else class="pe-grid" :class="{ pickable: placeScope === 'photos' }">
                     <button v-for="ph in groupPhotos" :key="ph.id" type="button" class="pe-thumb"
@@ -171,8 +171,9 @@
                 <button type="button" class="act-btn quiet" :disabled="placeSaving || noPick || noGroup"
                   @click="savePlace(true)">恢复自动</button>
                 <button type="button" class="act-btn quiet" :disabled="placeSaving" @click="tryClose">取消</button>
-                <button type="button" class="act-btn primary" :disabled="placeSaving || noPick || noGroup"
-                  @click="savePlace(false)">保存</button>
+                <button v-tooltip="saveTip" type="button" class="act-btn primary"
+                  :disabled="placeSaving || noGroup" :aria-disabled="saveTip ? 'true' : undefined"
+                  :aria-description="saveTip || undefined" @click="savePlace(false)">保存</button>
               </div>
             </footer>
           </div>
@@ -203,6 +204,8 @@ import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceGroupSummary, PlaceCandid
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
+import { defaultScopeState, saveBlockedReason, PLACE_SCOPE_OPTIONS as scopeOptions } from './placeScope'
+import type { PlaceScope } from './placeScope'
 
 const props = defineProps<{
   show: boolean
@@ -215,13 +218,6 @@ const emit = defineEmits<{
 }>()
 
 const store = usePhotosStore()
-
-// 只改一张时用“选择照片”（默认只勾当前这张）
-type Scope = 'group' | 'photos'
-const scopeOptions: Array<{ value: Scope; label: string }> = [
-  { value: 'group', label: '整组' },
-  { value: 'photos', label: '选择照片' },
-]
 
 // 打开时记下照片的关键信息（仅从查看器打开时有）：关闭过渡期间 photo 可能已变化或为空
 const snap = ref<{
@@ -256,13 +252,14 @@ watch(incompleteCount, (n) => {
   if (n === 0 && filter.value === 'pending') filter.value = 'all'
 })
 const listRef = ref<HTMLElement | null>(null)
+const gridWrapRef = ref<HTMLElement | null>(null)
 
 // ---- 当前选中组的编辑状态 ----
 const placeGroup = ref<PlaceGroup | null>(null)
 const placeLoading = ref(false)
 const placeError = ref('')
 const placeText = ref('')
-const placeScope = ref<Scope>('group')
+const placeScope = ref<PlaceScope>('photos')
 // “选择照片”范围下勾选的照片 id
 const pickedIds = ref<string[]>([])
 const farLoading = ref(false)
@@ -272,7 +269,7 @@ const regeoLoading = ref(false)
 const savedTip = ref(false)
 const inputRef = ref<HTMLInputElement | null>(null)
 // 打开该组时的默认值：用来判断是否有未保存的修改
-const baseline = ref<{ text: string; scope: Scope; picked: string[] }>({ text: '', scope: 'group', picked: [] })
+const baseline = ref<{ text: string; scope: PlaceScope; picked: string[] }>({ text: '', scope: 'photos', picked: [] })
 // 关闭 / 切换组后丢弃迟到的响应：openToken 管整个对话框，placeToken 管当前选中的组
 let openToken = 0
 let placeToken = 0
@@ -569,16 +566,13 @@ function applySelect(id: number) {
 
   const s = snap.value
   if (s && s.groupId === id) {
-    // 照片所在的组：照片的当前地名；照片已单独改过则默认“选择照片”并勾当前这张
+    // 照片所在的组：照片的当前地名
     placeText.value = s.locationName || ''
-    placeScope.value = s.placeOverride ? 'photos' : 'group'
-    pickedIds.value = [s.id]
   } else {
     const sum = groups.value.find((g) => g.id === id)
     placeText.value = sum ? finalName(sum) : ''
-    placeScope.value = 'group'
-    pickedIds.value = []
   }
+  resetScope(id)
   baseline.value = { text: placeText.value, scope: placeScope.value, picked: [...pickedIds.value] }
 
   placeLoading.value = true
@@ -590,9 +584,29 @@ function applySelect(id: number) {
     } catch (e: any) {
       if (token === placeToken) placeError.value = e?.message || String(e)
     } finally {
-      if (token === placeToken) placeLoading.value = false
+      if (token === placeToken) {
+        placeLoading.value = false
+        nextTick(scrollCurrentThumbIntoView)
+      }
     }
   })()
+}
+
+// 应用范围和勾选回到默认值（换组、保存后都走这里）
+function resetScope(groupId: number) {
+  const d = defaultScopeState(snap.value, groupId)
+  placeScope.value = d.scope
+  pickedIds.value = d.picked
+}
+
+// 当前照片排在后面时，把照片列表滚到能看见它的位置；只滚列表本身，不带动对话框
+function scrollCurrentThumbIntoView() {
+  const wrap = gridWrapRef.value
+  const thumb = wrap?.querySelector<HTMLElement>('.pe-thumb.current')
+  if (!wrap || !thumb) return
+  const top = thumb.offsetTop - wrap.offsetTop
+  if (top >= wrap.scrollTop && top + thumb.offsetHeight <= wrap.scrollTop + wrap.clientHeight) return
+  wrap.scrollTop = top - (wrap.clientHeight - thumb.offsetHeight) / 2
 }
 
 // ---- 切换组时的未保存修改 ----
@@ -645,8 +659,12 @@ function keepEditing() {
 }
 
 // ---- 保存 ----
-// 选择照片范围下没勾任何照片时禁用保存
-const noPick = computed(() => placeScope.value === 'photos' && !pickedIds.value.length)
+// 选择照片范围下没勾任何照片时不能保存
+const blockedReason = computed(() => saveBlockedReason(placeScope.value, pickedIds.value))
+const noPick = computed(() => !!blockedReason.value)
+// 「保存」只因没勾照片而不可用时不用 disabled：按钮要能悬浮、能用 Tab 聚焦，才看得到、读得到原因
+// （点击和回车由 savePlace 里的 noPick 挡下）
+const saveTip = computed(() => (!placeSaving.value && !noGroup.value ? blockedReason.value : ''))
 
 async function savePlace(restoreAuto: boolean) {
   const gid = selectedId.value
@@ -672,9 +690,8 @@ async function savePlace(restoreAuto: boolean) {
     } else {
       // 菜单：留在当前组，输入框和范围回到该组的默认值，并给出短暂的“已保存”提示
       placeText.value = finalName(g)
-      placeScope.value = 'group'
-      pickedIds.value = []
-      baseline.value = { text: placeText.value, scope: 'group', picked: [] }
+      resetScope(gid)
+      baseline.value = { text: placeText.value, scope: placeScope.value, picked: [...pickedIds.value] }
       savedTip.value = true
       clearTimeout(savedTimer)
       savedTimer = setTimeout(() => { savedTip.value = false }, 2200)
@@ -1609,7 +1626,8 @@ const subtitle = computed(() => {
   margin-left: auto;
 }
 
-.pe-main .act-btn:disabled {
+.pe-main .act-btn:disabled,
+.pe-main .act-btn[aria-disabled='true'] {
   opacity: 0.4;
   cursor: default;
 }
@@ -1633,7 +1651,8 @@ const subtitle = computed(() => {
   opacity: 0.88;
 }
 
-.pe-main .act-btn.primary:disabled:hover {
+.pe-main .act-btn.primary:disabled:hover,
+.pe-main .act-btn.primary[aria-disabled='true']:hover {
   opacity: 0.4;
 }
 
