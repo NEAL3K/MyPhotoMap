@@ -16,7 +16,7 @@ import { resolveExistingLibraryRoot } from './libraryRoot'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
-import { DAY_SQL } from './photoFilter'
+import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { usesAmap } from './region'
 
 export type LibraryInfo = {
@@ -223,7 +223,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       SELECT scanRoot, id, thumbnailUrl,
         ROW_NUMBER() OVER (
           PARTITION BY scanRoot
-          ORDER BY (dateTaken IS NULL), dateTaken DESC, id
+          ORDER BY (dateTaken IS NULL), ${TAKEN_SQL('photos')} DESC, id
         ) AS rn
       FROM photos WHERE id NOT IN (SELECT value FROM json_each(?))
     ) WHERE rn <= 4 ORDER BY root, rn
@@ -242,7 +242,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       SELECT scanRoot, id, thumbnailUrl, dateTaken, placeGroupId,
         ROW_NUMBER() OVER (
           PARTITION BY scanRoot
-          ORDER BY (dateTaken IS NULL), dateTaken DESC, id
+          ORDER BY (dateTaken IS NULL), ${TAKEN_SQL('photos')} DESC, id
         ) AS rn
       FROM photos WHERE isFinal = 1 AND id NOT IN (SELECT value FROM json_each(?))
     ) WHERE rn <= 200 ORDER BY root, rn

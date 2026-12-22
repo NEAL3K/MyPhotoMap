@@ -4,6 +4,7 @@ import { useTempHome } from './helpers'
 
 const home = useTempHome()
 
+const { wallFromDate } = await import('../src/services/days')
 const { getDB, prepareDB, setSetting } = await import('../src/db')
 const { deleteAlbum, getAlbum } = await import('../src/services/albums')
 const { batchConfirmDrafts, querySuggestions } = await import('../src/services/suggestions')
@@ -19,7 +20,7 @@ function seed() {
   g.run(2, 31.19, 121.3, 31.19, 121.3) // 展馆
   g.run(3, 30.27, 120.15, 30.27, 120.15) // 杭州西湖
   const ins = db.prepare('INSERT INTO photos (id, dateTaken, city, placeGroupId, isEdited) VALUES (?, ?, ?, ?, 0)')
-  const at = (m: number, day: number, h: number, min = 0) => new Date(2026, m, day, h, min).toISOString()
+  const at = (m: number, day: number, h: number, min = 0) => wallFromDate(new Date(2026, m, day, h, min))
 
   // 5 月旅行 + 展会（上海）
   for (let d = 1; d <= 5; d++) {

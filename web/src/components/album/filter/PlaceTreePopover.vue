@@ -115,9 +115,9 @@ const dupLabels = computed(() => {
   return new Set([...seen].filter(([, n]) => n > 1).map(([l]) => l))
 })
 
-/** 拍摄地当地时间的月、日、时、分（规则见 utils/localDay.ts） */
-function localParts(iso: string, offsetMinutes: number | null) {
-  const t = localWallTime(iso, offsetMinutes)
+/** 钟点的月、日、时、分（规则见 utils/localDay.ts） */
+function localParts(wall: string) {
+  const t = localWallTime(wall)
   return t ? { m: t.getUTCMonth() + 1, day: t.getUTCDate(), hh: t.getUTCHours(), mm: t.getUTCMinutes() } : null
 }
 
@@ -127,8 +127,8 @@ function groupSub(g: PlaceGroupFacet): string {
   const parts: string[] = []
   if (g.city && g.city !== g.label) parts.push(g.city)
   if (dupLabels.value.has(g.label) && g.startTime) {
-    const a = localParts(g.startTime, g.startOffsetMinutes)
-    const b = g.endTime ? localParts(g.endTime, g.endOffsetMinutes) : null
+    const a = localParts(g.startTime)
+    const b = g.endTime ? localParts(g.endTime) : null
     if (a) {
       let t = `${a.m} 月 ${a.day} 日 ${clock(a)}`
       if (b) t += b.m === a.m && b.day === a.day ? `–${clock(b)}` : `–${b.m} 月 ${b.day} 日 ${clock(b)}`

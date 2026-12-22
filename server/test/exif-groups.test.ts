@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { tagDate } from '../src/services/captureTime'
 import { test } from 'node:test'
 import { ExifDateTime } from 'exiftool-vendored'
 import {
@@ -127,7 +128,7 @@ test('MakerNote 独有字段（CreativeStyle / ReleaseMode2 / ShutterCount / Foc
   assert.equal(seq.focusPosition, 219)
 })
 
-test('buildExif 集成：经 normalizeGroupedTags 后日期保留亚秒与时区，且 FocalLength / ExposureTime 不被覆写', () => {
+test('buildExif 集成：经 normalizeGroupedTags 后日期保留亚秒与钟点，且 FocalLength / ExposureTime 不被覆写', () => {
   const tags = normalizeGroupedTags({
     'IFD0:Make': 'SONY',
     'IFD0:Model': 'ILCE-7RM6',
@@ -145,7 +146,7 @@ test('buildExif 集成：经 normalizeGroupedTags 后日期保留亚秒与时区
     'Composite:GPSLatitude': -33.856784,
   })
   const exif = buildExif(tags, { width: 9984, height: 6656, space: 'srgb', format: 'jpeg' } as any)
-  assert.equal(exif.DateTimeOriginal, '2026-07-10T02:45:55.318Z')
+  assert.deepEqual(tagDate(tags.DateTimeOriginal), { wall: '2026-07-10T10:45:55.318', offsetMinutes: 480 })
   assert.equal(exif.OffsetTimeOriginal, '+08:00')
   assert.equal(exif.FocalLength, '200.0 mm')
   assert.equal(exif.ExposureTime, '1/200')

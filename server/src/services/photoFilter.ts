@@ -291,10 +291,12 @@ export const LENS_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN json
 /** 相机品牌（Make 归一化后的显示名；SQL 函数 camera_brand 在 db.ts 注册，实现在 filterDefs.ts） */
 export const BRAND_SQL = (a = 'p') => `camera_brand(${a}.exif)`
 /** 照片所属的“一天”（SQL 函数 local_day 在 db.ts 注册，实现是 days.ts 的同一个函数） */
-export const DAY_SQL = (a = 'p') => `local_day(${a}.dateTaken, ${a}.exif)`
+export const DAY_SQL = (a = 'p') => `local_day(${a}.dateTaken)`
+/** 比较先后用的时刻（SQL 函数 taken_ms 在 db.ts 注册，实现是 days.ts 的 takenMs）。按时间排序一律用它，不直接排钟点 */
+export const TAKEN_SQL = (a = 'p') => `taken_ms(${a}.dateTaken, ${a}.tzOffset)`
 export const FOCAL_MM_SQL = (a = 'p') => `focal_mm(${a}.exif)`
 export const FOCAL_BAND_SQL = (a = 'p') => `focal_band(${a}.exif)`
-export const LIGHT_SLOT_SQL = (a = 'p') => `light_slot(${a}.dateTaken, ${a}.exif)`
+export const LIGHT_SLOT_SQL = (a = 'p') => `light_slot(${a}.dateTaken)`
 export const ORIENTATION_SQL = (a = 'p') => `photo_orientation(${a}.width, ${a}.height, ${a}.aspectRatio)`
 
 /**

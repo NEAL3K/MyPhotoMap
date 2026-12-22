@@ -100,7 +100,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
-import { exifOffset, localWallTime } from '../../utils/localDay'
+import { localWallTime } from '../../utils/localDay'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
 import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
@@ -379,10 +379,10 @@ onUnmounted(() => {
 // 复用格式化器：每次 toLocaleTimeString 都会新建一个，数百张卡片渲染时很慢
 const timeFormatter = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: false })
 
-function formatDate(p: { dateTaken?: string; exif?: Parameters<typeof exifOffset>[0] }) {
+function formatDate(p: { dateTaken?: string }) {
     if (!p.dateTaken) return ''
     // 仅显示 HH:mm，按拍摄地时间
-    const date = localWallTime(p.dateTaken, exifOffset(p.exif))
+    const date = localWallTime(p.dateTaken)
     return date ? timeFormatter.format(date) : p.dateTaken
 }
 </script>

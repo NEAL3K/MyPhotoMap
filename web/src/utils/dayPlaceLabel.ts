@@ -1,10 +1,9 @@
 import type { Photo } from '../stores/photos'
+import { takenMs } from './localDay'
 
 /** 拍摄时间戳；缺失或无法解析时排在最后（Infinity），相同时间保持原有顺序 */
 function takenTime(p: Photo): number {
-    if (!p.dateTaken) return Infinity
-    const t = new Date(p.dateTaken).getTime()
-    return isNaN(t) ? Infinity : t
+    return takenMs(p) ?? Infinity
 }
 
 /**

@@ -11,6 +11,7 @@ import { heicPreviewFileName } from '../utils/cacheNames'
 import { createHeicPreview } from './heic'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
+import { TAKEN_SQL } from './photoFilter'
 
 /**
  * HEIC 转换（data/previews/<id>.jpg）补齐、重新生成与删除：
@@ -66,7 +67,7 @@ function scanAll(
       `SELECT p.id, p.scanRoot, p.storageKey
        FROM photos p
        WHERE p.mimeType = ? AND ${rootSql}
-       ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
+       ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} DESC, p.id`,
     )
     .all(IMG_HEIC, ...args) as { id: string; scanRoot: string | null; storageKey: string | null }[]
 

@@ -6,6 +6,7 @@ export interface PhotoMarker {
   thumbnailUrl?: string
   thumbnailHash?: string
   dateTaken?: string
+  tzOffset?: string | null
   localDay?: string // 拍摄地当地日期 YYYY-MM-DD
   city?: string
   // exif?: any
@@ -85,6 +86,7 @@ export function photosToMarkers(photos: any[]): PhotoMarker[] {
       thumbnailUrl: p.thumbnailUrl,
       thumbnailHash: p.thumbnailHash,
       dateTaken: p.dateTaken,
+      tzOffset: p.tzOffset,
       localDay: p.localDay,
       city: p.city,
     }))

@@ -144,6 +144,7 @@ let cache: { sig: string; baseCols: Tile[][] } | null = null
 </script>
 
 <script setup lang="ts">
+import { takenMs } from '../../utils/localDay'
 /**
  * 相册墙（L1）的背景。只用缩略图，绝不读原图；照片库没有照片时不渲染。
  *
@@ -359,7 +360,7 @@ function spread<T>(list: T[], n: number): T[] {
 }
 
 const byTime = (a: Photo, b: Photo) =>
-  (a.dateTaken ?? '').localeCompare(b.dateTaken ?? '') || a.id.localeCompare(b.id)
+  (takenMs(a) ?? -Infinity) - (takenMs(b) ?? -Infinity) || a.id.localeCompare(b.id)
 
 // 一组照片里取 n 张：成片按时间均匀取，成片不够再用直出补
 function pickFrom(list: Photo[], n: number): Photo[] {

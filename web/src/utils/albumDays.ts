@@ -1,13 +1,12 @@
 import type { Photo } from '../stores/photos'
 import type { AlbumCluster, LayoutMode } from '../components/album/types'
 import { dayPlaceLabel } from './dayPlaceLabel'
-import { photoDayKey } from './localDay'
+import { photoDayKey, takenMs } from './localDay'
 import { FOCAL_BANDS, LIGHT_SLOTS, UNKNOWN_DAY, focalBandOf, lightSlotOf, parseFocalMm, placeLabel } from './albumFilter'
 import { lensName } from './cameraNames'
 
 function takenTime(p: Photo): number {
-  const t = p.dateTaken ? new Date(p.dateTaken).getTime() : NaN
-  return isNaN(t) ? Infinity : t
+  return takenMs(p) ?? Infinity
 }
 
 /** 按拍摄时间升序（缺日期的排最后），时间相同保持原顺序 */
