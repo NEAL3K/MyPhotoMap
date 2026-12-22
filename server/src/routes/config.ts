@@ -76,7 +76,10 @@ configRouter.put('/edited-folders', (req, res) => {
 configRouter.get('/residence', route((_req, res) => res.json(getResidence())))
 
 // 手动设置 { cities: string[] }；cities 为 null 或空数组 = 恢复自动推断
-configRouter.put('/residence', route((req, res) => res.json(setResidence(req.body?.cities))))
+configRouter.put('/residence', route((req, res) => {
+  res.json(setResidence(req.body?.cities))
+  broadcastEvent({ type: 'suggestions-changed' }) // 按常驻地判断外地的建议跟着变
+}))
 
 // 扫描线程数（默认物理核心数，持久化在 settings 表）
 configRouter.get('/scan-threads', route((_req, res) => {
@@ -147,6 +150,8 @@ configRouter.put('/preview-cache-limit', route((req, res) => {
     evicted: evict.evicted,
     freedBytes: evict.freedBytes,
   })
+  broadcastEvent({ type: 'libraries-changed' })
+  if (evict.evicted > 0) broadcastEvent({ type: 'photos-changed' }) // 清掉的预览地址要重读
 }))
 
 // ---- API 密钥（界面保存的优先于 .env；密钥状态接口不返回原文，日志绝不记录密钥原文）----

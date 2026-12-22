@@ -18,6 +18,27 @@
 - **第二份**：只有界面必须当场算的分类和判断，才能在前端（`web/` 不引用 `server/`）留第二份。两边注释写明为什么必须当场算、互相指明另一份在哪，并配测试比对两边结果。
 - **缓存文件以硬盘为准**：缓存文件有没有、有几个、占多大，看硬盘上真实存在的文件。后台统计一次并记住结果，各处共用这一份，不要每次显示都扫硬盘。
 - **改完要通知**：任何改动（写入、清理、改设置、改名、后台任务）完成后，通知用到这个数据的地方重新读取。统计是延后重算的，等重算完再通知，不能让界面重读到旧的统计。
+
+  | 做了什么 | 发哪种通知 | 谁会重读 |
+  |---|---|---|
+  | 相册的任何改动、照片的成片标记 | `albums-changed`（成片标记带 `photo`） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改那张的标记 |
+  | 改地名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
+  | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
+  | 移除图库、更改图库位置、重置数据库 | `photos-changed` + `suggestions-changed` | 同上，加建议抽屉与预设管理 |
+  | 清理迷你缩略图 / 占位图 / HEIC 转换 / 高像素预览 | `photos-changed`（统计算完另发 `storage-changed`） | 整体重读照片；图库窗口重读占用统计 |
+  | 切换高像素预览方式 | `libraries-changed` + `photos-changed` | 图库窗口、缓存上限栏；整体重读照片 |
+  | 开关迷你缩略图 / 占位图 / HEIC 转换 / 地名 | `libraries-changed` | 图库窗口、缓存上限栏 |
+  | 改按需缓存上限 | `libraries-changed`（清掉了预览时另发 `photos-changed`） | 图库窗口、缓存上限栏；整体重读照片 |
+  | 改常驻地 | `suggestions-changed` | 建议抽屉 |
+  | 预设的任何改动 | `presets-changed` + `suggestions-changed` | 建议抽屉、预设管理 |
+  | 确认、批量收入、合并建议 | `albums-changed` + `suggestions-changed` | 相册各处、建议抽屉 |
+  | 忽略、取消忽略建议 | `suggestions-changed` | 建议抽屉 |
+  | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处 |
+
+  - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
+  - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store），不要定时去查。
+  - 断线重连后整体重读一次，断开期间的通知收不到。
+  - 后端新增会改数据的接口，要在 `server/test/route-notifications.test.ts` 登记：发哪些通知，或为什么不用发。漏登记测试会失败。
 - **口径可以不同，但要写明**：名字或注释里说清楚各算的是什么（例如含不含残留缓存）。没写明的差异按算错处理。
 - **新增显示或使用位置前**先搜字段名找现成的来源；没有就先抽出来，新旧两处一起改用它。
 - **新增来源、换来源、改函数名或文件名时，同一个 PR 更新第 2 节的表**。
@@ -51,6 +72,9 @@
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
 | 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片 | 行为：`live-refresh.test.ts` |
 | 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
+| 改数据的接口各发哪些通知 | 各路由里的 `broadcastEvent`（`server/src/services/websocket.ts`）；登记表在 `server/test/route-notifications.test.ts` | 全部打开着的界面 | 行为 + 防绕过：`route-notifications.test.ts`、`library-events.test.ts` |
+| 清理缓存确认框里「清理之后会怎样」、高像素预览清理的标题 | `web/src/components/library/cleanupNotes.ts`（`cleanupNote`、`previewCleanupTitle`） | 单个图库、批量表、关系图卡片的清理确认框 | 行为：`cleanup-notes.test.ts` |
+| 别处改了设置时图库窗口怎样重读（本窗口正在写时推迟，丢掉过时的返回） | `web/src/utils/reloadGate.ts` | 图库窗口的图库列表 | 行为：`reload-gate.test.ts` |
 | 批量补齐 / 重新生成是否跳过某图库（后端执行） | `server/src/services/cacheRules.ts` 的 `cacheSkipReason`、`makeCacheAllowed` | 各 `*Backfill.ts` | 行为：`cache-rules.test.ts` |
 | 图库缓存的总数、已有、还差、被跳过、单格状态文字（界面） | `web/src/components/library/libraryCachePlan.ts`（`batchPlan`、`kindPlanOf`、`libKindStatus`、`generatedCount`、`previewSplitOf`） | 关系图节点、卡片、补齐按钮、批量表 | 行为：`library-cache-plan.test.ts` |
 | 图库缓存的大小 | 硬盘占用：`server/src/services/libraryStorage.ts` 的 `getLibraryStorage`（占位图例外，取数据库里的字节数）；界面取数：`libraryCachePlan.ts` 的 `cacheBytesOf`、`previewSplitOf`（首次统计完成前，高像素预览回退数据库记的大小） | 接口、关系图、卡片、列表、清理菜单和确认框 | 行为：`library-storage.test.ts` |
@@ -74,7 +98,7 @@
 - 「待取地名」的条件（没查过或上次出错）：`libraries.ts` 的 `placeBucketsByRoot`、`pickTargets`，`places.ts` 的 `geocodePendingGroups`、`listPlaceGroups`（`incomplete`），前端 `PlaceEditDialog.vue` 的 `incomplete` 各写一份，由 [Issue #167（合并重复规则）](https://github.com/NEAL3K/MyPhotoMap/issues/167) 处理。
 - 镜头显示名：服务端 `filterDefs.ts` 的 `lensDisplayName` 与前端 `web/src/utils/cameraNames.ts` 的 `lensName` 各写一份。
 - 某城市算不算外地：`residence.ts` 的 `isAwayCity` 没有人用，`suggestions.ts` 的 `isHome` 自己又判断了一遍。
-- 改完的通知不全：移除图库、更改图库位置、重置数据库后不推送事件，已打开的页面里照片仍是旧的；清理缓存后只通知占用统计，已读进来的照片不重读；改图库派生项开关（`server/src/routes/libraries.ts` 的 `/feature-state`）后不推送事件，其他已打开的窗口不会重读。
+- 改完的通知不全：换地图密钥、改相册墙背景参数后不推送事件，其他已打开的窗口要手动刷新才会用上。
 - 命令行帮助里的版本号：`server/cli/photomap.mjs` 的 `version()` 自己读 `server/package.json`，不是正在运行的 `APP.VERSION`。
 
 上表和本节都不是全量普查的结果；没列到的数据按第 3 节查。

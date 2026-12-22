@@ -5,6 +5,14 @@
 type SyncPhoto = { id: string; previewUrl?: string | null }
 
 /**
+ * 这条通知是不是要把照片整体重新读取：断线重连，或不带单张内容的 photos-changed
+ * （移除图库、更改位置、重置、改成片文件夹、改预览方式等）
+ */
+export function isFullChange(e: { type: string; rev?: string; photos?: unknown }): boolean {
+  return e.type === 'reconnected' || (e.type === 'photos-changed' && !(e.rev && e.photos))
+}
+
+/**
  * 重新读取的结果并进原来的列表：同一张照片沿用原对象（看图器、卡片不会被整个换掉），顺序和增删按新结果
  */
 export function mergePhotos<T extends SyncPhoto>(current: T[], fresh: T[]): T[] {

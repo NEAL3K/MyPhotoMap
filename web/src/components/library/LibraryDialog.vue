@@ -589,6 +589,9 @@ import '../settings/settings.css'
 import './library-buttons.css'
 import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from './cachePending'
 import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
+import { cleanupNote, previewCleanupTitle } from './cleanupNotes'
+import { reloadGate } from '../../utils/reloadGate'
+import { subscribeLibraryEvents } from '../../composables/appEvents'
 
 type GeocodeMode = 'fill' | 'refresh'
 type Estimate = {
@@ -850,7 +853,6 @@ const cleanOtherError = ref('')
 const removing = ref(false)
 const removeError = ref('')
 const removedMsg = ref('')
-const dirty = ref(false)
 
 // 缓存占用统计（来自后台扫描目录快照 + thumbhash DB 字节数）
 const storage = useLibraryStorage(computed(() => props.show))
@@ -1519,13 +1521,26 @@ async function load() {
   }
 }
 
-async function reloadList() {
-  try {
+// 别处改了设置、占用统计更新时静默重读；本窗口正在改开关时等改完再读（见 reloadGate）
+const listReload = reloadGate(
+  async () => {
     const res = await fetch('/api/libraries')
-    if (res.ok) libs.value = ((await res.json()) as { libraries: LibraryInfo[] }).libraries ?? []
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return ((await res.json()) as { libraries: LibraryInfo[] }).libraries ?? []
+  },
+  (list) => {
+    libs.value = list
+    // 选中的图库在别处被移除或换了位置：改选第一个
+    if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
+      selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
+    }
     void loadMaintSummary()
-  } catch { /* 保持旧数据 */ }
-}
+  },
+)
+const reloadList = () => listReload.run()
+onBeforeUnmount(subscribeLibraryEvents(() => {
+  if (props.show) void reloadList()
+}))
 
 const ym = (iso: string) => iso.slice(0, 7)
 function spanText(l: LibraryInfo) {
@@ -1653,22 +1668,22 @@ function openDeleteCache(key: DelCacheCtx['key'], l: LibraryInfo, bytes: number,
     'mini-thumb': {
       title: '清理迷你缩略图缓存',
       body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 张迷你缩略图${sizeDesc}。`,
-      note: '相册内页全貌视图会回退到常规缩略图，可随时补齐。',
+      note: cleanupNote('mini-thumb', [l]),
     },
     thumbhash: {
       title: '清理占位图缓存',
       body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 条占位图数据${sizeDesc}。`,
-      note: '画廊、相册内页和查看器背景会回退到平均色，可随时补齐。',
+      note: cleanupNote('thumbhash', [l]),
     },
     heic: {
       title: '清理 HEIC 转换缓存',
       body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 个 HEIC 转换文件${sizeDesc}。`,
-      note: '原图不受影响，但查看器在重新转换或扫描前无法显示这些 HEIC 照片。',
+      note: `原图不受影响。${cleanupNote('heic', [l])}`,
     },
     preview: {
       title: '清理高像素预览缓存',
       body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 张高像素预览${sizeDesc}。`,
-      note: '原图不受影响；打开照片时会重新生成。',
+      note: `原图不受影响。${cleanupNote('preview', [l])}`,
     },
   }
   delCacheCtx.value = { key, root: l.root, ...map[key] }
@@ -1819,8 +1834,11 @@ async function setPreviewModes(roots: (string | null)[], mode: PreviewMode) {
 async function applyPreviewModes(roots: (string | null)[], mode: PreviewMode) {
   batchBusy.value = true
   try {
-    const res = await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
-    libs.value = applyChangesToLibs(libs.value, [{ kind: 'preview-mode', roots, mode }])
+    const res = await listReload.hold(async () => {
+      const r = await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
+      libs.value = applyChangesToLibs(libs.value, [{ kind: 'preview-mode', roots, mode }])
+      return r
+    })
     void storage.load()
     void loadMaintSummary()
     if (res?.evicted > 0) showRemoved(`已清理 ${res.evicted} 张高像素预览，腾出 ${formatBytes(res.freedBytes)}`)
@@ -1982,10 +2000,12 @@ async function runWireChanges(
   graphOpBusy.value = true
   let evicted = 0
   try {
-    await executeChangesAtomically(orderForExecution(changes), orderForExecution(undoChanges), async (ch) => {
-      evicted += await execSettingChange(ch)
+    await listReload.hold(async () => {
+      await executeChangesAtomically(orderForExecution(changes), orderForExecution(undoChanges), async (ch) => {
+        evicted += await execSettingChange(ch)
+      })
+      libs.value = applyChangesToLibs(prevLibs, changes)
     })
-    libs.value = applyChangesToLibs(prevLibs, changes)
     if (Object.keys(memoryPatch).length > 0) {
       updateRememberedModes({ ...prevMemory, ...memoryPatch })
     }
@@ -2032,10 +2052,12 @@ async function applyUndo(undoChanges: SettingChange[], restoreMemory: Remembered
   try {
     // 撤销前先算反向操作，确保撤销本身也具备失败自动回滚能力
     const revertOfUndo = buildUndoChanges(prevLibs, undoChanges)
-    await executeChangesAtomically(orderForExecution(undoChanges), orderForExecution(revertOfUndo), async (ch) => {
-      evicted += await execSettingChange(ch)
+    await listReload.hold(async () => {
+      await executeChangesAtomically(orderForExecution(undoChanges), orderForExecution(revertOfUndo), async (ch) => {
+        evicted += await execSettingChange(ch)
+      })
+      libs.value = applyChangesToLibs(prevLibs, undoChanges)
     })
-    libs.value = applyChangesToLibs(prevLibs, undoChanges)
     updateRememberedModes(restoreMemory)
     void refreshAfterWireChange()
     // 撤销只改回设置，清掉的预览文件不会回来
@@ -2136,6 +2158,9 @@ async function doConfirmWireBranch() {
   await runWireChanges(ctx.changes, ctx.undoChanges, ctx.memoryPatch, ctx.doneText)
 }
 
+/** 这批图库里确实存着这一项缓存的：清理后会怎样只看它们 */
+const withCache = (kind: CacheKind, libs: LibraryInfo[]) => libs.filter((l) => generatedCount(kind, [l], maintSummaries.value) > 0)
+
 function askBatchDeleteCache(payload: { libs: LibraryInfo[]; kinds: CleanableCacheKind[] }) {
   const { libs: targets, kinds } = payload
   if (!targets.length || !kinds.length) return
@@ -2151,20 +2176,24 @@ function askBatchDeleteCache(payload: { libs: LibraryInfo[]; kinds: CleanableCac
     const only = nonEmpty[0]
     if (only.key === 'preview') {
       const count = generatedCount('preview', targets, maintSummaries.value)
-      title = `清理全部 ${targets.length} 个图库的高像素预览？常驻和按需都会清。`
-      body = `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张高像素预览，预计腾出 ${formatBytes(only.bytes)}。原图不受影响；打开照片时会重新生成。`
+      title = previewCleanupTitle(targets, 'all')
+      body = `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张高像素预览，预计腾出 ${formatBytes(only.bytes)}。原图不受影响。${cleanupNote('preview', withCache('preview', targets))}`
     } else if (only.key === 'heic') {
       title = `清理 ${targets.length} 个图库的 HEIC 转换`
-      body = `预计腾出 ${formatBytes(only.bytes)}。查看器在重新转换前无法显示这些 HEIC 照片。原图不受影响。`
+      body = `预计腾出 ${formatBytes(only.bytes)}。${cleanupNote('heic', withCache('heic', targets))}原图不受影响。`
     } else {
       title = `清理 ${targets.length} 个图库的${only.label}`
       body = `预计腾出 ${formatBytes(only.bytes)}。原图不受影响。`
     }
   } else {
     const names = nonEmpty.map((x) => x.label).join('、')
-    const hasHeic = nonEmpty.some((x) => x.key === 'heic')
+    // 会影响能不能看的两项单独说明
+    const effects = (['heic', 'preview'] as const)
+      .filter((k) => nonEmpty.some((x) => x.key === k))
+      .map((k) => cleanupNote(k, withCache(k, targets)))
+      .join('')
     title = `清理 ${targets.length} 个图库的全部可清理缓存`
-    body = `预计腾出 ${formatBytes(totalBytes)}。包括${names}，缩略图不清理。${hasHeic ? '查看器在重新转换前无法显示 HEIC 照片。' : ''}原图不受影响。`
+    body = `预计腾出 ${formatBytes(totalBytes)}。包括${names}，缩略图不清理。${effects}原图不受影响。`
   }
   batchDelCacheCtx.value = { libs: targets, kinds: nonEmpty.map((x) => x.key), title, body }
   confirmKind.value = 'batch-del-cache'
@@ -2219,7 +2248,7 @@ const KIND_META: Record<CacheKind, { label: string; url: string; delUrl?: string
   'mini-thumb': { label: '迷你缩略图', url: '/api/mini-thumbs/backfill', delUrl: '/api/mini-thumbs', note: '相册内页全貌视图会回退到常规缩略图。' },
   thumbhash: { label: '占位图', url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', note: '画廊、相册内页和查看器背景会回退到平均色。' },
   heic: { label: 'HEIC 转换', url: '/api/heic/backfill', delUrl: '/api/heic', note: '查看器在重新转换前无法显示这些 HEIC 照片。' },
-  preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: '原图不受影响；打开照片时会重新生成。' },
+  preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: `原图不受影响。${cleanupNote('preview', [])}` },
 }
 
 function askBatchKindFill(kind: CacheKind, allTargets: LibraryInfo[]) {
@@ -2295,25 +2324,20 @@ function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview
   const sizeText = bytes > 0 ? formatBytes(bytes) : '0 B'
   batchOpError.value = ''
   if (kind === 'preview') {
-    const title =
-      previewScope === 'eager'
-        ? `清理 ${targets.length} 个常驻图库的高像素预览？`
-        : previewScope === 'on-demand'
-          ? `清理 ${targets.length} 个按需图库的高像素预览？`
-          : `清理全部 ${targets.length} 个图库的高像素预览？常驻和按需都会清。`
+    const title = previewCleanupTitle(targets, previewScope ?? 'all')
     batchKindDelCtx.value = {
       kind,
       targets,
       title,
       body: `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张高像素预览${bytes > 0 ? `，预计腾出 ${sizeText}` : ''}。`,
-      note: '原图不受影响；打开照片时会重新生成。',
+      note: `原图不受影响。${cleanupNote('preview', withCache('preview', targets))}`,
     }
   } else if (kind === 'heic') {
     batchKindDelCtx.value = {
       kind,
       targets,
       title: `清理 ${targets.length} 个图库的 HEIC 转换`,
-      body: `预计腾出 ${sizeText}。查看器在重新转换前无法显示这些 HEIC 照片。原图不受影响。`,
+      body: `预计腾出 ${sizeText}。${cleanupNote('heic', withCache('heic', targets))}原图不受影响。`,
     }
   } else {
     batchKindDelCtx.value = {
@@ -2386,7 +2410,6 @@ async function doRemove() {
     const d = (await postJson('/api/libraries', { root: l.root }, 'DELETE')) as { removedPhotos: number }
     confirmKind.value = null
     removeTargetLib.value = null
-    dirty.value = true
     geoDone.value = null
     geoError.value = ''
     selKey.value = null
@@ -2418,7 +2441,6 @@ async function doBatchRemove() {
       }
     }
     if (okCount > 0) {
-      dirty.value = true
       geoDone.value = null
       geoError.value = ''
       selKey.value = null
@@ -2503,8 +2525,6 @@ function cancelRelocate() {
 async function onRelocated(r: RelocateCheck) {
   relocating.value = false
   relocateLib.value = null
-  // 路径变了，页面里其他地方缓存的照片地址也要刷新：关闭图库窗口时整页重新加载
-  dirty.value = true
   geoDone.value = null
   geoError.value = ''
   selKey.value = r.newRoot
@@ -2608,10 +2628,6 @@ function close() {
   adding.value = false
   cancelRelocate()
   rescanOpen.value = false
-  if (dirty.value) {
-    window.location.reload()
-    return
-  }
   emit('update:show', false)
 }
 
@@ -2736,7 +2752,6 @@ watch(
     batchOpen.value = false
     batchPicked.value = new Set()
     selKey.value = null
-    dirty.value = false
     confirmKind.value = null
     dismissRemoved()
     geoDone.value = null

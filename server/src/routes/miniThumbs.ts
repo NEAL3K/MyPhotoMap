@@ -5,6 +5,7 @@ import { route } from '../utils/apiError'
 import { deleteLibraryMiniThumbs, getMiniThumbStatus, type MiniThumbBackfillMode } from '../services/miniThumbBackfill'
 import { startMiniThumbTask } from '../services/miniThumbTask'
 import { hasActiveTask } from '../services/tasks'
+import { broadcastEvent } from '../services/websocket'
 
 export const miniThumbsRouter = Router()
 
@@ -66,5 +67,6 @@ miniThumbsRouter.delete(
     }
     const result = deleteLibraryMiniThumbs(p.root)
     res.json({ ...result, finishedAt: settleLibraryStorage() })
+    broadcastEvent({ type: 'photos-changed' }) // 已读进来的照片带着清掉的缓存地址
   }),
 )
