@@ -7,9 +7,9 @@ namespace MyPhotoMapLauncher
 {
     internal static class BrowserLauncher
     {
-        public static void OpenApp(string url, Logger logger)
+        public static void OpenApp(string url, bool useDefaultBrowser, Logger logger)
         {
-            string edge = FindEdgePath();
+            string edge = useDefaultBrowser ? null : FindEdgePath();
             if (!string.IsNullOrEmpty(edge))
             {
                 try

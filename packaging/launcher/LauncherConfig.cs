@@ -54,10 +54,13 @@ namespace MyPhotoMapLauncher
     internal sealed class UserSettings
     {
         public bool OpenBrowserOnStart;
+        // true：用系统默认浏览器打开；false：独立窗口（Edge 应用模式）
+        public bool UseDefaultBrowser;
 
         public UserSettings()
         {
-            OpenBrowserOnStart = true;
+            OpenBrowserOnStart = false;
+            UseDefaultBrowser = false;
         }
     }
 
@@ -175,6 +178,7 @@ namespace MyPhotoMapLauncher
                 object v = d["openBrowserOnStart"];
                 if (v is bool) s.OpenBrowserOnStart = (bool)v;
             }
+            if (d != null) s.UseDefaultBrowser = GetString(d, "openMode") == "browser";
             return s;
         }
 
@@ -185,6 +189,7 @@ namespace MyPhotoMapLauncher
                 if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
                 Dictionary<string, object> d = new Dictionary<string, object>();
                 d["openBrowserOnStart"] = s.OpenBrowserOnStart;
+                d["openMode"] = s.UseDefaultBrowser ? "browser" : "window";
                 JavaScriptSerializer js = new JavaScriptSerializer();
                 File.WriteAllText(SettingsFilePath, js.Serialize(d), Encoding.UTF8);
             }

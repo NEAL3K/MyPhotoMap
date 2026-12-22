@@ -301,6 +301,9 @@ namespace MyPhotoMapLauncher
         private readonly Button _checkUpdateBtn;
         private readonly CheckBox _autoStartCheck;
         private readonly CheckBox _openOnStartCheck;
+        private readonly RadioButton _openInWindowRadio;
+        private readonly RadioButton _openInBrowserRadio;
+        private readonly ToolTip _toolTip;
         private readonly Button _restartBtn;
         private readonly Button _logsBtn;
         private readonly Button _exitBtn;
@@ -339,7 +342,7 @@ namespace MyPhotoMapLauncher
             ForeColor = Color.FromArgb(27, 27, 27);
             AutoScaleMode = AutoScaleMode.None;
             Font = new Font("Microsoft YaHei UI", 9.5f);
-            ClientSize = new Size(S(520), S(374));
+            ClientSize = new Size(S(520), S(406));
 
             int pad = S(22);
             int innerW = ClientSize.Width - pad * 2;
@@ -469,6 +472,37 @@ namespace MyPhotoMapLauncher
             _openOnStartCheck.CheckedChanged += OnOpenOnStartChanged;
             Controls.Add(_openOnStartCheck);
 
+            // 打开方式：放在单独的面板里，让两个单选互斥
+            Panel openModeRow = new Panel();
+            openModeRow.Location = new Point(pad, S(312));
+            openModeRow.Size = new Size(innerW, S(26));
+            Controls.Add(openModeRow);
+
+            Label openModeLabel = new Label();
+            openModeLabel.Text = "打开方式";
+            openModeLabel.AutoSize = true;
+            openModeLabel.Location = new Point(0, S(2));
+            openModeRow.Controls.Add(openModeLabel);
+
+            _openInWindowRadio = new RadioButton();
+            _openInWindowRadio.Text = "独立窗口";
+            _openInWindowRadio.AutoSize = true;
+            _openInWindowRadio.Location = new Point(S(132), 0);
+            _openInWindowRadio.Checked = !settings.UseDefaultBrowser;
+            openModeRow.Controls.Add(_openInWindowRadio);
+
+            _openInBrowserRadio = new RadioButton();
+            _openInBrowserRadio.Text = "默认浏览器";
+            _openInBrowserRadio.AutoSize = true;
+            _openInBrowserRadio.Location = new Point(S(232), 0);
+            _openInBrowserRadio.Checked = settings.UseDefaultBrowser;
+            _openInBrowserRadio.CheckedChanged += OnOpenModeChanged;
+            openModeRow.Controls.Add(_openInBrowserRadio);
+
+            _toolTip = new ToolTip();
+            _toolTip.SetToolTip(_openInWindowRadio, "用 Edge 打开，不显示地址栏和标签页；未安装 Edge 时使用默认浏览器");
+            _toolTip.SetToolTip(_openInBrowserRadio, "在系统默认浏览器的标签页中打开");
+
             _suppressAutoCheckSave = false;
 
             // 工具栏
@@ -476,22 +510,22 @@ namespace MyPhotoMapLauncher
             toolsLabel.Text = "工具";
             toolsLabel.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
             toolsLabel.TextAlign = ContentAlignment.MiddleLeft;
-            toolsLabel.Location = new Point(pad, S(318));
+            toolsLabel.Location = new Point(pad, S(350));
             toolsLabel.Size = new Size(S(42), S(32));
             Controls.Add(toolsLabel);
 
             _restartBtn = MakeButton("重启服务", Color.FromArgb(217, 83, 79), Color.White, S(88), S(32));
-            _restartBtn.Location = new Point(pad + S(46), S(318));
+            _restartBtn.Location = new Point(pad + S(46), S(350));
             _restartBtn.Click += delegate { RestartServiceAsync(); };
             Controls.Add(_restartBtn);
 
             _logsBtn = MakeButton("查看日志", Color.FromArgb(236, 236, 238), Color.FromArgb(27, 27, 27), S(88), S(32));
-            _logsBtn.Location = new Point(_restartBtn.Right + S(10), S(318));
+            _logsBtn.Location = new Point(_restartBtn.Right + S(10), S(350));
             _logsBtn.Click += delegate { BrowserLauncher.OpenFolder(_logger.LogsDir, _logger); };
             Controls.Add(_logsBtn);
 
             _exitBtn = MakeButton("退出", Color.FromArgb(236, 236, 238), Color.FromArgb(27, 27, 27), S(70), S(32));
-            _exitBtn.Location = new Point(_logsBtn.Right + S(10), S(318));
+            _exitBtn.Location = new Point(_logsBtn.Right + S(10), S(350));
             _exitBtn.Click += delegate { ExitApp(); };
             Controls.Add(_exitBtn);
 
@@ -560,7 +594,7 @@ namespace MyPhotoMapLauncher
                     UserSettings s = _config.LoadUserSettings();
                     if (s.OpenBrowserOnStart && (!_options.IsStartup || triggeredFromWindow))
                     {
-                        BrowserLauncher.OpenApp(_server.BaseUrl, _logger);
+                        BrowserLauncher.OpenApp(_server.BaseUrl, s.UseDefaultBrowser, _logger);
                     }
                 }
             });
@@ -588,7 +622,7 @@ namespace MyPhotoMapLauncher
                     return;
                 }
             }
-            BrowserLauncher.OpenApp(_server.BaseUrl, _logger);
+            BrowserLauncher.OpenApp(_server.BaseUrl, _config.LoadUserSettings().UseDefaultBrowser, _logger);
         }
 
         public void ShowPanel()
@@ -811,6 +845,14 @@ namespace MyPhotoMapLauncher
             if (_suppressAutoCheckSave) return;
             UserSettings s = _config.LoadUserSettings();
             s.OpenBrowserOnStart = _openOnStartCheck.Checked;
+            _config.SaveUserSettings(s);
+        }
+
+        private void OnOpenModeChanged(object sender, EventArgs e)
+        {
+            if (_suppressAutoCheckSave) return;
+            UserSettings s = _config.LoadUserSettings();
+            s.UseDefaultBrowser = _openInBrowserRadio.Checked;
             _config.SaveUserSettings(s);
         }
 
