@@ -187,6 +187,11 @@ export const usePhotosStore = defineStore('photos', {
     markVersion: 0, // 手动成片标记改过几次；按成片筛选的结果据此重新查询
   }),
   actions: {
+    /** 把服务端返回或广播的成片标记结果写到已读进来的照片上 */
+    applyMark(mark: { id: string; portfolioPick: number | null; isFinal: number }) {
+      const photo = this.items.find((p) => p.id === mark.id)
+      if (photo) Object.assign(photo, { portfolioPick: mark.portfolioPick, isFinal: mark.isFinal })
+    },
     /**
      * 设置照片的手动成片标记，接口成功后同步本地对象
      */
@@ -199,7 +204,7 @@ export const usePhotosStore = defineStore('photos', {
       if (!res.ok) throw new Error(await res.text())
       const data = await res.json()
       const photo = this.items.find((p) => p.id === id)
-      if (photo) Object.assign(photo, { portfolioPick: data.portfolioPick, isFinal: data.isFinal })
+      this.applyMark(data)
       this.markVersion++
     },
     /**

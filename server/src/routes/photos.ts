@@ -6,7 +6,7 @@ import { withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } fro
 import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
 import { photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
-import { broadcastEvent } from '../services/websocket'
+import { broadcastEvent, type PhotoMark } from '../services/websocket'
 
 export const photosRouter = Router()
 
@@ -89,8 +89,8 @@ export function setPortfolioPick(id: string, pick: unknown): { status: number; b
 photosRouter.put('/:id/portfolio', (req, res) => {
   const r = setPortfolioPick(req.params.id, req.body?.pick)
   res.status(r.status).json(r.body)
-  // 相册的成片数、叠放照片、散页随之变化
-  if (r.status === 200) broadcastEvent({ type: 'albums-changed' })
+  // 相册的成片数、叠放照片、散页随之变化；带上改后的结果，别的窗口里已读进来的照片一起更新
+  if (r.status === 200) broadcastEvent({ type: 'albums-changed', photo: r.body as PhotoMark })
 })
 
 // 手动改地名：scope = photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动

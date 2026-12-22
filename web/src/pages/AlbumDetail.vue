@@ -131,6 +131,7 @@ watch(target, () => load(true))
 
 // 散页随任何相册的变化而变；一本相册只关心自己（和被删除时的 404）
 useAppEvents((e) => {
+  if (e.type === 'albums-changed' && e.photo) store.applyMark(e.photo)
   if (e.type === 'albums-changed' && target.value !== 'loose' && e.albumId != null && e.albumId !== target.value) return
   load()
 })

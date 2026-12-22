@@ -113,7 +113,9 @@ describe('别处不直接读自动识别结果和手动标记', () => {
     portfolioPick: {
       'server/src/db.ts': 3,
       'server/src/routes/photos.ts': 3,
-      'web/src/stores/photos.ts': 3,
+      'server/src/services/websocket.ts': 1, // 广播里的结果类型
+      'web/src/composables/appEvents.ts': 1, // 同上
+      'web/src/stores/photos.ts': 4,
     },
   }
 
