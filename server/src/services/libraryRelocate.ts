@@ -2,12 +2,11 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getDB } from '../db'
 import { normalizeKey } from '../utils/keys'
-import { folderCompareKey, normalizeFolderPath, resolveCanonicalPath, samePath } from '../utils/folderPath'
+import { folderCompareKey, normalizeFolderPath, resolveCanonicalPath, samePath, folderDisplayName } from '../utils/folderPath'
 import { isAncestorPath } from '../utils/scanRoot'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { moveLibrarySettings } from './librarySettings'
 import { moveScanErrors } from './scanErrors'
-import { dirName } from './libraries'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
@@ -95,14 +94,14 @@ async function prepare(oldRootIn: string, newRootIn: string): Promise<Prepared> 
   const others = db.prepare('SELECT DISTINCT scanRoot AS root FROM photos WHERE scanRoot IS NOT NULL AND scanRoot <> ?').all(oldRoot) as { root: string }[]
   for (const o of others) {
     if (isAncestorPath(o.root, newRoot) || isAncestorPath(newRoot, o.root)) {
-      throw new RelocateError('overlap', `和图库「${dirName(o.root)}」重叠，请选别的文件夹`, { libraryName: dirName(o.root) })
+      throw new RelocateError('overlap', `和图库「${folderDisplayName(o.root)}」重叠，请选别的文件夹`, { libraryName: folderDisplayName(o.root) })
     }
   }
   const clash = db
     .prepare("SELECT scanRoot AS root FROM photos WHERE scanRoot IS NOT ? AND storageKey LIKE ? ESCAPE '\\' LIMIT 1")
     .get(oldRoot, likeEscape(withSlash(newRoot)) + '%') as { root: string | null } | undefined
   if (clash) {
-    const name = clash.root === null ? '未归属' : dirName(clash.root)
+    const name = clash.root === null ? '未归属' : folderDisplayName(clash.root)
     throw new RelocateError('overlap', `和图库「${name}」重叠，请选别的文件夹`, { libraryName: name })
   }
 

@@ -13,11 +13,12 @@ import {
   withBusy,
   type PendingOps,
 } from '../../web/src/components/library/cachePending'
+import { cacheSkipOf } from '../src/services/cacheSkip'
 
 type Lib = Parameters<typeof libKindStatus>[1]
 type Sum = NonNullable<Parameters<typeof libKindStatus>[2]>
 
-const lib = { root: '/a', previewMode: 'eager', disabledFeatures: {} } as unknown as Lib
+const lib = { root: '/a', previewMode: 'eager', disabledFeatures: {}, cacheSkip: cacheSkipOf('eager', {} as never) } as unknown as Lib
 const KEY = '/a'
 const sum = (heicDone: number) =>
   ({

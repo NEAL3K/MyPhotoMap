@@ -17,12 +17,13 @@ import {
   skipNote,
   skipReasonOf,
 } from '../../web/src/components/library/libraryCachePlan'
+import { cacheSkipOf } from '../src/services/cacheSkip'
 
 type Lib = Parameters<typeof batchPlan>[0][number]
 type Sum = Parameters<typeof batchPlan>[1][string]
 
 function lib(root: string, patch: Partial<Lib> = {}): Lib {
-  return {
+  const l = {
     root,
     name: root,
     online: true,
@@ -42,7 +43,9 @@ function lib(root: string, patch: Partial<Lib> = {}): Lib {
     lastScanAt: null,
     covers: [],
     ...patch,
-  } as Lib
+  }
+  // 跳过原因按后端同一个函数算，和接口给界面的一样
+  return { ...l, cacheSkip: cacheSkipOf(l.previewMode!, l.disabledFeatures!) } as Lib
 }
 
 function sum(root: string, patch: Partial<Sum> = {}): Sum {

@@ -5,9 +5,13 @@ import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 import { COMMANDS, GROUPS, findCommand } from './lib/commands.mjs'
 import { CliError, EXIT } from './lib/errors.mjs'
+import { discover } from './lib/runtime.mjs'
 import { commandHelp, groupHelp, helpJson, overviewHelp } from './lib/help.mjs'
 
-function version() {
+// 帮助里的版本号：软件在运行就用它报的版本（和界面同一个来源），没在运行才读安装目录里写的
+async function version() {
+  const running = await discover()
+  if (running.running && running.health.version) return running.health.version
   try {
     return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
   } catch {
@@ -66,8 +70,8 @@ async function main(argv) {
   if (rest.length === 0 || isHelp) {
     const topic = isHelp ? words.slice(1) : []
     const json = rest.includes('--json')
-    if (json) return out(JSON.stringify(helpJson(version()), null, pretty ? 2 : 0))
-    if (topic.length === 0) return out(overviewHelp(version()))
+    if (json) return out(JSON.stringify(helpJson(await version()), null, pretty ? 2 : 0))
+    if (topic.length === 0) return out(overviewHelp(await version()))
     const found = findCommand(topic)
     if (found) return out(commandHelp(found.command))
     if (GROUPS.includes(topic[0])) return out(groupHelp(topic[0]))

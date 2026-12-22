@@ -167,7 +167,10 @@ export function parentDirOf(storageKey: string | null | undefined): string | nul
   return /^[a-zA-Z]:$/.test(dir) ? `${dir}/` : dir
 }
 
-/** 目录的显示名（最后一段；根目录保留 `/` 或 `C:/`） */
+/**
+ * 目录、图库的显示名（最后一段；根目录保留 `/` 或 `C:/`）。
+ * 界面要当场算名字的地方用镜像 web/src/utils/folderPath.ts（原因见那边注释）
+ */
 export function folderDisplayName(folderPath: string): string {
   const norm = normalizeFolderPath(folderPath)
   if (!norm) return folderPath
