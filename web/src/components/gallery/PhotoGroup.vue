@@ -28,7 +28,8 @@
                         :data-pid="p.id"
                         :href="p.originalUrl" target="_blank"
                         rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
-                        @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
+                        @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)"
+                        @mousedown="onCardMouseDown" @contextmenu.prevent="emit('menu', p, $event)">
                         <div class="card-inner" :class="{
                             ready: !p.thumbnailUrl || readyIds.has(p.id),
                             failed: !p.thumbnailUrl || failedIds.has(p.id),
@@ -126,6 +127,8 @@ const emit = defineEmits<{
     (e: 'select', photo: Photo, shift: boolean): void
     // 并排行里某一天的全选 / 取消当天
     (e: 'select-day', day: DayGroup): void
+    // 右键（或键盘菜单键、触屏长按）打开卡片菜单
+    (e: 'menu', photo: Photo, event: MouseEvent): void
 }>()
 
 const isSelected = (p: Photo) => !!props.selectedKeys?.has(p.id)
@@ -147,6 +150,11 @@ function onCardClick(e: MouseEvent, p: Photo) {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
     e.preventDefault()
     emit('open', p)
+}
+
+// 选择模式下 Shift+点击是选范围，不让浏览器顺带选中页面文字
+function onCardMouseDown(e: MouseEvent) {
+    if (props.selectMode && e.shiftKey) e.preventDefault()
 }
 
 // 选择模式下中键也不在新标签打开原图
