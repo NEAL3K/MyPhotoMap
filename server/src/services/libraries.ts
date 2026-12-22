@@ -14,11 +14,11 @@ import { getLibraryStorage, getMissingThumbIds, invalidateLibraryStorage, type C
 import { keyOf as libraryKeyOf, deleteLibrarySettings, getLastScanAt, getLibrarySettingsState, type LibrarySettingsState } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
-import { enqueueTask, type TaskInfo } from './tasks'
+import { enqueueTask, listTasks, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { usesAmap } from './region'
-import { folderDisplayName } from '../utils/folderPath'
+import { folderDisplayName, samePath } from '../utils/folderPath'
 
 export type LibraryInfo = LibrarySettingsState & {
   root: string | null
@@ -39,6 +39,8 @@ export type LibraryInfo = LibrarySettingsState & {
   lastScanAt: string | null
   scanErrorCount: number
   covers: { id: string; thumbnailUrl: string }[]
+  /** 正在扫描（或排队）、还没有照片入库的新图库：只有占位，张数都是 0 */
+  pending: boolean
 }
 
 /** 出现在同一批图库里的一堆地点组；key 由这批图库决定 */
@@ -192,6 +194,39 @@ async function isOnline(root: string): Promise<boolean> {
   }
 }
 
+// 新图库在第一张照片入库前就排进列表，和真实图库按同一条规则排序，界面不用自己猜它的位置。
+// 任务结束（完成、失败、取消）后下一次读取就没有这一行了
+function pendingLibraries(existing: LibraryInfo[]): LibraryInfo[] {
+  const out: LibraryInfo[] = []
+  for (const t of listTasks()) {
+    const root = t.target
+    if (t.kind !== 'scan' || root === null || (t.status !== 'queued' && t.status !== 'running')) continue
+    if (existing.some((l) => samePath(l.root, root))) continue
+    out.push({
+      root,
+      name: folderDisplayName(root),
+      online: true,
+      photoCount: 0,
+      totalSize: 0,
+      dateFrom: null,
+      dateTo: null,
+      gpsCount: 0,
+      namedCount: 0,
+      editedCount: 0,
+      placeGroups: 0,
+      pendingGroups: 0,
+      namedGroups: 0,
+      placeBuckets: [],
+      ...getLibrarySettingsState(root),
+      lastScanAt: null,
+      scanErrorCount: 0,
+      covers: [],
+      pending: true,
+    })
+  }
+  return out
+}
+
 export async function listLibraries(): Promise<LibraryInfo[]> {
   const db = getDB()
   const stats = db.prepare(`
@@ -275,8 +310,10 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       lastScanAt: getLastScanAt(root),
       scanErrorCount: getScanErrorCount(root),
       covers: coverMap.get(root) ?? [],
+      pending: false,
     }
   }))
+  list.push(...pendingLibraries(list))
 
   // 有 root 的按不区分大小写升序，NULL 排最后
   return list.sort((a, b) => {

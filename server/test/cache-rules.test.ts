@@ -340,7 +340,6 @@ describe('给界面的跳过原因和补齐任务实际用的是同一个结果'
         assert.equal(res.libraries[0].cacheSkip.heic, disabled ? 'disabled' : null)
         check(res.libraries)
       }
-      assert.deepEqual((await send('')).newLibrary.cacheSkip, { 'mini-thumb': null, thumbhash: null, heic: null, preview: 'on-demand' })
     } finally {
       server.close()
     }

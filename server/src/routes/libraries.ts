@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask } from '../services/tasks'
 import { cleanOrphanCache, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
-import { FEATURE_KEYS, getLibrarySettingsState, newLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
+import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
@@ -32,7 +32,7 @@ function parseGeocodeBody(body: any): { root: string | null; mode: GeocodeMode }
 // 列出所有图库及统计
 librariesRouter.get('/', async (_req, res) => {
   try {
-    res.json({ libraries: await listLibraries(), newLibrary: newLibrarySettingsState() })
+    res.json({ libraries: await listLibraries() })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

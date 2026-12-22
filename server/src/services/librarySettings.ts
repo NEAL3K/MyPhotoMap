@@ -99,17 +99,10 @@ const NEW_LIBRARY_PREVIEW_MODE: PreviewMode = 'on-demand'
 /** 一个图库的缓存设置，连同由它得出的「哪几项批量补齐时跳过」，给界面用 */
 export type LibrarySettingsState = { previewMode: PreviewMode; disabledFeatures: DisabledFeaturesMap; cacheSkip: CacheSkip }
 
-function settingsState(previewMode: PreviewMode, disabledFeatures: DisabledFeaturesMap): LibrarySettingsState {
-  return { previewMode, disabledFeatures, cacheSkip: cacheSkipOf(previewMode, disabledFeatures) }
-}
-
 export function getLibrarySettingsState(root: string | null): LibrarySettingsState {
-  return settingsState(getPreviewMode(root), getDisabledFeatures(root))
-}
-
-/** 还没有任何设置记录的新图库（界面在刚开始扫描、照片还没入库时用它占位） */
-export function newLibrarySettingsState(): LibrarySettingsState {
-  return settingsState(NEW_LIBRARY_PREVIEW_MODE, { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false })
+  const previewMode = getPreviewMode(root)
+  const disabledFeatures = getDisabledFeatures(root)
+  return { previewMode, disabledFeatures, cacheSkip: cacheSkipOf(previewMode, disabledFeatures) }
 }
 
 /** 没有记录的图库（新添加的）默认按需；改默认值之前就有的图库已由 db.ts 补写过「常驻」 */

@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { after, describe, it } from 'node:test'
+import { useTempHome } from './helpers'
+// 界面的纯函数：什么时候重读、哪些行播插入动画
+import { insertedRows, listOutOfDate } from '../../web/src/components/library/libraryRows'
+
+const home = useTempHome()
+const { getDB, prepareDB } = await import('../src/db')
+const { listLibraries } = await import('../src/services/libraries')
+const { cancelTask, enqueueTask } = await import('../src/services/tasks')
+const { libraryKeyOf } = await import('../src/services/scanTask')
+
+prepareDB()
+const db = getDB()
+after(async () => {
+  await home.cleanup()
+})
+
+const dir = (name: string) => {
+  const p = path.join(home.dir, name)
+  fs.mkdirSync(p, { recursive: true })
+  return libraryKeyOf(p)
+}
+const addPhoto = (root: string, id: string) =>
+  db.prepare("INSERT INTO photos (id, storageKey, width, height, mimeType, scanRoot) VALUES (?, ?, 10, 10, 'image/jpeg', ?)").run(id, `${root}/${id}.jpg`, root)
+
+/** 登记一个由测试控制什么时候结束的扫描任务 */
+function scan(root: string) {
+  let finish!: (error?: Error) => void
+  const done = new Promise<void>((resolve, reject) => {
+    finish = (error) => (error ? reject(error) : resolve())
+  })
+  const { task } = enqueueTask({ kind: 'scan', target: root, run: () => done })
+  return { task, finish: async (error?: Error) => (finish(error), await new Promise((r) => setTimeout(r, 10))) }
+}
+const rows = async () => (await listLibraries()).map((l) => [path.basename(l.root!), l.pending, l.photoCount])
+
+describe('扫描中的新图库占位行', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map(dir)
+
+  it('按最终位置排进列表，第一张照片入库后原位换成真实数据，扫描结束也不消失', async () => {
+    addPhoto(a, 'a1')
+    addPhoto(c, 'c1')
+    const s = scan(b)
+    assert.deepEqual(await rows(), [['a', false, 1], ['b', true, 0], ['c', false, 1]])
+    addPhoto(b, 'b1')
+    assert.deepEqual(await rows(), [['a', false, 1], ['b', false, 1], ['c', false, 1]])
+    await s.finish()
+    assert.deepEqual(await rows(), [['a', false, 1], ['b', false, 1], ['c', false, 1]])
+  })
+
+  it('没扫到照片、失败、取消：占位行撤掉；排队中的也有占位行', async () => {
+    const [d, e, f] = ['d', 'e', 'f'].map(dir)
+    const s1 = scan(d)
+    const s2 = scan(e)
+    const s3 = scan(f)
+    const pending = async () => (await listLibraries()).filter((l) => l.pending).map((l) => path.basename(l.root!))
+    assert.deepEqual(await pending(), ['d', 'e', 'f'])
+    cancelTask(s3.task.id)
+    assert.deepEqual(await pending(), ['d', 'e'])
+    await s1.finish()
+    assert.deepEqual(await pending(), ['e'])
+    await s2.finish(new Error('读不了'))
+    assert.deepEqual(await pending(), [])
+  })
+})
+
+describe('界面什么时候重读图库列表', () => {
+  const real = { root: 'D:/a' }
+  const placeholder = { root: 'D:/b', pending: true }
+
+  it('扫描中的文件夹还没有行，或占位行的扫描已结束时重读；读到新列表前占位行不撤', () => {
+    assert.equal(listOutOfDate([real], ['D:/b']), true)
+    assert.equal(listOutOfDate([real, placeholder], ['d:\\b']), false)
+    assert.equal(listOutOfDate([real, placeholder], []), true)
+    assert.equal(listOutOfDate([real], ['D:/a']), false)
+    assert.equal(listOutOfDate([real], []), false)
+  })
+
+  it('只有因扫描新出现的行播插入动画，原位替换和别的变化不播', () => {
+    assert.deepEqual(insertedRows([real], [real, placeholder], ['D:/b']), [placeholder])
+    assert.deepEqual(insertedRows([real, placeholder], [real, { root: 'D:/b' }], ['D:/b']), [])
+    // 重新指定位置之类换了根，没有扫描
+    assert.deepEqual(insertedRows([real], [{ root: 'E:/a' }], []), [])
+  })
+})

@@ -30,6 +30,8 @@ export type LibraryInfo = LibrarySettingsState & {
   lastScanAt: string | null
   scanErrorCount?: number
   covers: { id: string; thumbnailUrl: string }[]
+  /** 正在扫描、还没有照片入库的占位行（后端放进列表、排好位置） */
+  pending?: boolean
 }
 
 export type LibraryMaintSummary = {

@@ -41,32 +41,37 @@
 
           <div class="lib-layout">
             <aside class="lib-side">
-              <nav class="lib-list" aria-label="图库列表">
-                <button v-for="l in displayLibs" :key="keyOf(l)" type="button" class="lib-item"
-                  :class="{
-                    active: !adding && !batchOpen && sameRoot(l.root, selKey),
-                  }"
-                  :aria-current="!adding && !batchOpen && sameRoot(l.root, selKey) ? 'true' : undefined"
-                  @click="onItemClick(l)">
-                  <span class="lib-thumb">
-                    <img v-if="l.covers[0] && coverSrc(l.covers[0].thumbnailUrl)" :src="coverSrc(l.covers[0].thumbnailUrl)!" alt="" loading="lazy"
-                      @error="onCoverError(l.covers[0].thumbnailUrl)" />
-                  </span>
-                  <span class="lib-item-text">
-                    <span class="lib-item-name">
-                      <span class="lib-item-name-text">{{ nameOf(l) }}</span>
-                      <span v-if="hasUnreadResult(l)" class="lib-item-dot" aria-label="有新的任务结果"></span>
-                    </span>
-                    <span class="lib-item-sub">
-                      <template v-if="itemStatus(l)">{{ itemStatus(l) }}</template>
-                      <template v-else>
-                        {{ l.photoCount }} 张 · {{ formatSize(l.totalSize) }}
-                        <span v-if="l.root !== null && !l.online" class="lib-warn"> 离线</span>
-                      </template>
-                    </span>
-                  </span>
-                </button>
-                <button v-if="adding" type="button" class="lib-item active" aria-current="true">
+              <nav ref="listRef" class="lib-list" aria-label="图库列表">
+                <div v-for="l in displayLibs" :key="keyOf(l)" class="lib-slot" :data-key="keyOf(l)"
+                  :class="{ fresh: freshKeys.has(keyOf(l)), inserted: insertedKeys.has(keyOf(l)) }">
+                  <div class="lib-slot-clip">
+                    <button type="button" class="lib-item"
+                      :class="{
+                        active: !adding && !batchOpen && sameRoot(l.root, selKey),
+                      }"
+                      :aria-current="!adding && !batchOpen && sameRoot(l.root, selKey) ? 'true' : undefined"
+                      @click="onItemClick(l)">
+                      <span class="lib-thumb">
+                        <img v-if="l.covers[0] && coverSrc(l.covers[0].thumbnailUrl)" :src="coverSrc(l.covers[0].thumbnailUrl)!" alt="" loading="lazy"
+                          @error="onCoverError(l.covers[0].thumbnailUrl)" />
+                      </span>
+                      <span class="lib-item-text">
+                        <span class="lib-item-name">
+                          <span class="lib-item-name-text">{{ nameOf(l) }}</span>
+                          <span v-if="hasUnreadResult(l)" class="lib-item-dot" aria-label="有新的任务结果"></span>
+                        </span>
+                        <span class="lib-item-sub">
+                          <template v-if="itemStatus(l)">{{ itemStatus(l) }}</template>
+                          <template v-else>
+                            {{ l.photoCount }} 张 · {{ formatSize(l.totalSize) }}
+                            <span v-if="l.root !== null && !l.online" class="lib-warn"> 离线</span>
+                          </template>
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+                <button v-if="adding" type="button" class="lib-item lib-item-adding active" aria-current="true">
                   <span class="lib-thumb lib-thumb-ph" aria-hidden="true">
                     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                       stroke-linecap="round">
@@ -585,13 +590,13 @@ import {
   type LibraryMaintSummary,
   type PreviewMode,
   type SpaceKey,
-  type LibrarySettingsState,
 } from './types'
 import '../settings/settings.css'
 import './library-buttons.css'
 import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from './cachePending'
 import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, kindState, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
 import { cleanupNote, previewCleanupTitle } from './cleanupNotes'
+import { insertedRows, listOutOfDate } from './libraryRows'
 import { reloadGate } from '../../utils/reloadGate'
 import { subscribeLibraryEvents } from '../../composables/appEvents'
 
@@ -607,7 +612,10 @@ type Estimate = {
 const props = defineProps<{ show: boolean; initialRoot?: string; startAdd?: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 
-const libs = ref<LibraryInfo[]>([])
+/** 后端给的图库列表，含扫描中还没有照片的占位行；侧栏按它显示 */
+const displayLibs = ref<LibraryInfo[]>([])
+/** 有照片的图库：汇总、批量管理只算这些 */
+const libs = computed(() => displayLibs.value.filter((l) => !l.pending))
 /** 服务器给的图库汇总；界面各处读下面叠加了「进行中」的 maintSummaries */
 const loadedSummaries = ref<Record<string, LibraryMaintSummary>>({})
 const countedAt = ref<string | null>(null)
@@ -911,42 +919,29 @@ function releaseOps() {
   pendingOps.value = releaseFresh(pendingOps.value, s === null || c === null ? null : s < c ? s : c, Date.now())
 }
 
-/** 新图库的默认设置和跳过原因，随图库列表给出 */
-const newLibrary = ref<LibrarySettingsState | null>(null)
-
-// 刚启动扫描但数据库尚无照片的新图库：临时显示在侧栏并保持选中（#92），有照片入库后无缝衔接为真实图库
-const pendingScanLibs = computed<LibraryInfo[]>(() => {
-  const out: LibraryInfo[] = []
-  if (!newLibrary.value) return out
-  for (const t of activeTasks.value) {
-    if (t.kind !== 'scan' || !t.target) continue
-    if (libs.value.some((l) => sameRoot(l.root, t.target))) continue
-    out.push({
-      root: t.target,
-      name: libraryName(t.target),
-      online: true,
-      photoCount: 0,
-      totalSize: 0,
-      dateFrom: null,
-      dateTo: null,
-      gpsCount: 0,
-      namedCount: 0,
-      editedCount: 0,
-      placeGroups: 0,
-      pendingGroups: 0,
-      namedGroups: 0,
-      placeBuckets: [],
-      ...newLibrary.value,
-      lastScanAt: null,
-      covers: [],
-    })
-  }
-  return out
-})
-
-const displayLibs = computed<LibraryInfo[]>(() => [...libs.value, ...pendingScanLibs.value])
-const isPendingLib = (l: LibraryInfo) => pendingScanLibs.value.some((p) => sameRoot(p.root, l.root))
+const isPendingLib = (l: LibraryInfo) => !!l.pending
 const cur = computed(() => displayLibs.value.find((l) => sameRoot(l.root, selKey.value)) ?? null)
+
+const scanRoots = computed(() => activeTasks.value.flatMap((t) => (t.kind === 'scan' && t.target ? [t.target] : [])))
+
+// 因扫描新插进列表的行：fresh 播一次插入动画，inserted 让之后出现的封面淡入。打开窗口时第一次读到的不算
+const freshKeys = ref(new Set<string>())
+const insertedKeys = ref(new Set<string>())
+let listLoaded = false
+let freshTimer: ReturnType<typeof setTimeout> | null = null
+function setList(list: LibraryInfo[]) {
+  if (listLoaded) {
+    const added = insertedRows(displayLibs.value, list, scanRoots.value).map(keyOf)
+    if (added.length) {
+      freshKeys.value = new Set([...freshKeys.value, ...added])
+      insertedKeys.value = new Set([...insertedKeys.value, ...added])
+      if (freshTimer) clearTimeout(freshTimer)
+      freshTimer = setTimeout(() => (freshKeys.value = new Set()), 500)
+    }
+  }
+  listLoaded = true
+  displayLibs.value = list
+}
 
 const curParts = computed<StorageParts>(() => {
   const snap = storage.snapshot.value
@@ -1509,9 +1504,8 @@ async function load() {
   try {
     const res = await fetch('/api/libraries')
     if (!res.ok) throw new Error(`请求失败（${res.status}）`)
-    const data = (await res.json()) as { libraries: LibraryInfo[]; newLibrary: LibrarySettingsState }
-    newLibrary.value = data.newLibrary
-    libs.value = data.libraries ?? []
+    const data = (await res.json()) as { libraries: LibraryInfo[] }
+    setList(data.libraries ?? [])
     if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
       const want = props.initialRoot
       const hit = want !== undefined ? displayLibs.value.find((l) => sameRoot(l.root, want)) : undefined
@@ -1534,12 +1528,10 @@ const listReload = reloadGate(
   async () => {
     const res = await fetch('/api/libraries')
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = (await res.json()) as { libraries: LibraryInfo[]; newLibrary: LibrarySettingsState }
-    newLibrary.value = data.newLibrary
-    return data.libraries ?? []
+    return ((await res.json()) as { libraries: LibraryInfo[] }).libraries ?? []
   },
   (list) => {
-    libs.value = list
+    setList(list)
     // 选中的图库在别处被移除或换了位置：改选第一个
     if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
       selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
@@ -1846,7 +1838,7 @@ async function applyPreviewModes(roots: (string | null)[], mode: PreviewMode) {
   try {
     const res = await listReload.hold(async () => {
       const r = await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
-      libs.value = applyLibraryStates(libs.value, r.libraries)
+      displayLibs.value = applyLibraryStates(displayLibs.value, r.libraries)
       return r
     })
     void storage.load()
@@ -2007,7 +1999,7 @@ async function runWireChanges(
   memoryPatch: RememberedPreviewModes,
   successText: string,
 ) {
-  const prevLibs = libs.value
+  const prevLibs = displayLibs.value
   const prevMemory = { ...rememberedPreviewModes.value }
   graphOpBusy.value = true
   const states: ChangedLibraries = []
@@ -2017,7 +2009,7 @@ async function runWireChanges(
       await executeChangesAtomically(orderForExecution(changes), orderForExecution(undoChanges), async (ch) => {
         evicted += await execSettingChange(ch, states)
       })
-      libs.value = applyLibraryStates(prevLibs, states)
+      displayLibs.value = applyLibraryStates(prevLibs, states)
     })
     if (Object.keys(memoryPatch).length > 0) {
       updateRememberedModes({ ...prevMemory, ...memoryPatch })
@@ -2026,7 +2018,7 @@ async function runWireChanges(
     const text = evicted > 0 ? `${successText}，已清理 ${evicted} 张预览` : successText
     showWireToast({ text, canUndo: true, undoChanges, prevMemory, evicted }, 5000)
   } catch (e: any) {
-    libs.value = prevLibs
+    displayLibs.value = prevLibs
     updateRememberedModes(prevMemory)
     showWireToast({ text: `修改失败：${e?.message || e}`, canUndo: false }, 4000)
   } finally {
@@ -2058,7 +2050,7 @@ async function undoWireToast() {
 }
 
 async function applyUndo(undoChanges: SettingChange[], restoreMemory: RememberedPreviewModes, clearedBefore: number) {
-  const prevLibs = libs.value
+  const prevLibs = displayLibs.value
   const prevMemory = { ...rememberedPreviewModes.value }
   graphOpBusy.value = true
   const states: ChangedLibraries = []
@@ -2070,7 +2062,7 @@ async function applyUndo(undoChanges: SettingChange[], restoreMemory: Remembered
       await executeChangesAtomically(orderForExecution(undoChanges), orderForExecution(revertOfUndo), async (ch) => {
         evicted += await execSettingChange(ch, states)
       })
-      libs.value = applyLibraryStates(prevLibs, states)
+      displayLibs.value = applyLibraryStates(prevLibs, states)
     })
     updateRememberedModes(restoreMemory)
     void refreshAfterWireChange()
@@ -2080,7 +2072,7 @@ async function applyUndo(undoChanges: SettingChange[], restoreMemory: Remembered
       : '已撤销'
     showWireToast({ text, canUndo: false }, clearedBefore > 0 || evicted > 0 ? 4000 : 2200)
   } catch (e: any) {
-    libs.value = prevLibs
+    displayLibs.value = prevLibs
     updateRememberedModes(prevMemory)
     showWireToast({ text: `撤销失败：${e?.message || e}`, canUndo: false }, 4000)
   } finally {
@@ -2485,7 +2477,8 @@ function itemStatus(l: LibraryInfo) {
     taskOf('mini-thumb', l) ??
     taskOf('thumbhash', l) ??
     geoTaskOf(l)
-  if (!t) return ''
+  // 占位行：任务刚结束、新列表还没读回来时保持原样
+  if (!t) return l.pending ? '正在扫描' : ''
   const name =
     t.kind === 'scan' ? '扫描'
     : t.kind === 'thumb' ? '缩略图'
@@ -2507,6 +2500,7 @@ function openAdd() {
   rescanOpen.value = false
   batchOpen.value = false
   if (!adding.value) prevSelKey.value = selKey.value
+  dropAddWait()
   addStep.value = 'pick'
   addFolder.value = ''
   adding.value = true
@@ -2548,16 +2542,61 @@ async function onRelocated(r: RelocateCheck) {
   showRemoved('已改到新位置，相册、封面都保留了')
 }
 
+// 开始扫描后，等列表里有了这个图库再收起向导，「新图库」行和插入的行在同一帧换掉
+let addingRoot: string | null = null
+let addTimer: ReturnType<typeof setTimeout> | null = null
+const listRef = ref<HTMLElement>()
+
+function dropAddWait() {
+  addingRoot = null
+  if (addTimer) clearTimeout(addTimer)
+  addTimer = null
+}
+
 function onAddScanStarted(t: TaskInfo, _folderPath: string) {
+  scheduleReload(1000)
+  if (t.target === null) {
+    adding.value = false
+    return
+  }
+  dropAddWait()
+  addingRoot = t.target
+  if (displayLibs.value.some((l) => sameRoot(l.root, t.target))) return finishAdd()
+  // 列表一直读不回来时不把向导晾在那里
+  addTimer = setTimeout(finishAdd, 1500)
+  void reloadList()
+}
+
+function finishAdd() {
+  const root = addingRoot
+  dropAddWait()
+  // 等的这会儿用户已经点去别处了
+  if (root === null || !adding.value) return
   adding.value = false
   batchOpen.value = false
   rescanOpen.value = false
-  if (t.target !== null) {
-    const existing = libs.value.find((l) => sameRoot(l.root, t.target))
-    selKey.value = existing ? keyOf(existing) : t.target
-  }
-  scheduleReload(1000)
+  const hit = displayLibs.value.find((l) => sameRoot(l.root, root))
+  selKey.value = hit ? keyOf(hit) : root
+  if (hit) void nextTick(() => revealRow(keyOf(hit)))
 }
+
+/** 把新图库的行滚到看得见的位置并接住键盘焦点 */
+function revealRow(key: string) {
+  const list = listRef.value
+  const slot = list?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
+  const item = slot?.querySelector<HTMLElement>('.lib-item')
+  if (!list || !slot || !item) return
+  item.focus({ preventScroll: true })
+  // 行可能还在展开，按展开完的高度算
+  const top = slot.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+  const bottom = top + item.offsetHeight
+  if (top < list.scrollTop) smoothScrollTo(list, top, 420)
+  else if (bottom > list.scrollTop + list.clientHeight) smoothScrollTo(list, bottom - list.clientHeight, 420)
+}
+
+watch(displayLibs, (list) => {
+  if (addingRoot !== null && list.some((l) => sameRoot(l.root, addingRoot))) finishAdd()
+})
 
 function openRescan() {
   rescanError.value = ''
@@ -2701,6 +2740,17 @@ function scheduleReload(ms: number) {
     if (activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running')) scheduleReload(4000)
   }, ms)
 }
+// 扫描开始、结束时马上重读列表（占位行出现、撤掉）；读失败就隔一会儿再读
+let syncTimer: ReturnType<typeof setTimeout> | null = null
+async function syncScanRows() {
+  if (syncTimer) clearTimeout(syncTimer)
+  syncTimer = null
+  if (!props.show || !listOutOfDate(displayLibs.value, scanRoots.value)) return
+  await reloadList()
+  if (!syncTimer && listOutOfDate(displayLibs.value, scanRoots.value)) syncTimer = setTimeout(syncScanRows, 1500)
+}
+watch(() => scanRoots.value.join('\n'), () => void syncScanRows())
+
 watch(
   () => activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running'),
   (on) => {
@@ -2760,6 +2810,10 @@ watch(
     }
     lockScroll()
     storage.start()
+    listLoaded = false
+    dropAddWait()
+    freshKeys.value = new Set()
+    insertedKeys.value = new Set()
     adding.value = false
     cancelRelocate()
     rescanOpen.value = false
@@ -2794,6 +2848,9 @@ onBeforeUnmount(() => {
   unlockScrollNow()
   offFinished()
   if (reloadTimer) clearTimeout(reloadTimer)
+  if (syncTimer) clearTimeout(syncTimer)
+  if (freshTimer) clearTimeout(freshTimer)
+  dropAddWait()
   if (openErrTimer) clearTimeout(openErrTimer)
   if (removedTimer) clearTimeout(removedTimer)
   if (wireToastTimer) clearTimeout(wireToastTimer)
@@ -3019,6 +3076,74 @@ html[data-motion='low'] .lib-seg-btn {
   overflow-y: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
+}
+
+/* 侧栏里的一行外面套一层格子：新插进来时先把下面的行挤开，再淡入放进去 */
+.lib-slot {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-rows: 1fr;
+}
+
+.lib-slot-clip {
+  display: flex;
+  flex-direction: column;
+}
+
+.lib-slot.fresh {
+  animation: lib-slot-open 0.28s cubic-bezier(0.22, 0.8, 0.3, 1) backwards;
+}
+
+.lib-slot.fresh .lib-slot-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lib-slot.fresh .lib-item {
+  animation: lib-item-in 0.24s cubic-bezier(0.22, 0.8, 0.3, 1) 0.13s backwards;
+}
+
+.lib-slot.inserted .lib-thumb img {
+  animation: lib-cover-in 0.24s ease backwards;
+}
+
+@keyframes lib-slot-open {
+  from {
+    grid-template-rows: 0fr;
+    margin-top: -2px;
+  }
+}
+
+@keyframes lib-item-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes lib-cover-in {
+  from {
+    opacity: 0;
+  }
+}
+
+html[data-motion='low'] .lib-slot.fresh,
+html[data-motion='low'] .lib-slot.fresh .lib-item,
+html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-slot.fresh,
+  .lib-slot.fresh .lib-item,
+  .lib-slot.inserted .lib-thumb img {
+    animation: none;
+  }
+}
+
+/* 和「+」同高同位置，两者互换时下面不跳 */
+.lib-item-adding {
+  margin-top: 4px;
 }
 
 .lib-item {
