@@ -278,6 +278,7 @@ import { settingsOpen } from '../../composables/settingsControl'
 import { cameraName, lensName } from '../../utils/cameraNames'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
+import { exifOffset, localWallTime } from '../../utils/localDay'
 import { SCOPES, getAction, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
@@ -441,7 +442,7 @@ watch(photo, (p) => {
     if (!p) albumPickerOpen.value = false
 })
 useAppEvents((e) => {
-    if ((e.type === 'albums-changed' || e.type === 'reconnected') && photo.value) refreshAlbumCount()
+    if (photo.value) refreshAlbumCount()
 })
 onUnmounted(() => {
     if (albumCountTimer != null) clearTimeout(albumCountTimer)
@@ -1031,19 +1032,13 @@ function formatBytes(bytes?: number) {
     return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
-// 有拍摄时区（如 "+08:00"）时按照片当地时间显示，否则按本机时区显示
-function formatDateTime(d?: string, offset?: string) {
+// 按拍摄地时间显示（规则见 utils/localDay.ts）
+function formatDateTime(d?: string, offset?: string | null) {
     if (!d) return ''
-    const date = new Date(d)
-    if (isNaN(date.getTime())) return d
+    const t = localWallTime(d, offset)
+    if (!t) return d
     const pad = (n: number) => String(n).padStart(2, '0')
-    const m = offset?.match(/^([+-])(\d{2}):?(\d{2})$/)
-    if (m) {
-        const minutes = (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]))
-        const t = new Date(date.getTime() + minutes * 60_000)
-        return `${t.getUTCFullYear()}/${pad(t.getUTCMonth() + 1)}/${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`
-    }
-    return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+    return `${t.getUTCFullYear()}/${pad(t.getUTCMonth() + 1)}/${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`
 }
 
 // 十进制度数加南北 / 东西半球，如 31.4740°N；保留 4 位小数，精度约 10 米
@@ -1074,7 +1069,7 @@ const basicRows = computed<InfoRow[]>(() => {
     const exif = p.exif || {}
     const w = p.width || exif.ImageWidth
     const h = p.height || exif.ImageHeight
-    const offset = exif.OffsetTimeOriginal || exif.OffsetTime
+    const offset = exifOffset(p.exif)
     const lat = p.latitude ?? exif.GPSLatitude
     const lng = p.longitude ?? exif.GPSLongitude
     return compactRows([
@@ -1236,7 +1231,7 @@ const postProcess = computed(() => {
         const arr = p.editReasons ? JSON.parse(p.editReasons) : []
         if (Array.isArray(arr)) reasons = arr.map(String)
     } catch { /* 忽略解析失败 */ }
-    const offset = p.exif?.OffsetTimeOriginal || p.exif?.OffsetTime
+    const offset = exifOffset(p.exif)
     const basisItems = [...new Set(reasons.map(reasonLabel))]
     if (viaDxo(p)) basisItems.push('DxO 中间文件')
     return {

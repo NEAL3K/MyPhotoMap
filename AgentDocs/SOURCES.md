@@ -40,10 +40,15 @@
 | 焦段、时段的分档 | `server/src/services/filterDefs.ts`；前端镜像 `web/src/utils/albumFilter.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS` 等 | 筛选、分面、相册排布 | 两端比对：`album-facets.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
 | 照片的地名 | `photos.locationName` / `city` / `country`，由 `server/src/services/places.ts` 的 `resolvePhotos` 写入 | 画廊、查看器、相册、查询结果 | 无 |
+| 拍摄时间按哪个钟点显示 | `web/src/utils/localDay.ts` 的 `localWallTime`（时区偏移取 `exifOffset`），各处只决定显示格式 | 画廊卡片、查看器、`/home`、`/home2`、星图的分组页、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
+| 照片属于哪一天（拍摄地当地日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `localDayParts`、`photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组、地图悬停卡片 | 两端比对：`capture-time.test.ts` |
+| 操作时间（移出、忽略、启动） | 按本机时区：界面用不带偏移的 `localDayParts`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、命令行 | 行为：`capture-time.test.ts` |
 | 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |
 | 地图服务的失败算哪一类、给人看的原因 | `server/src/services/geoErrors.ts`（保存密钥的检查结果在 `geo.ts` 的 `checkApiKey`） | 查询任务停队、任务结果、地点对话框、保存密钥 | 行为：`geocode-errors.test.ts` |
 | 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
+| 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片 | 行为：`live-refresh.test.ts` |
+| 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
 | 批量补齐 / 重新生成是否跳过某图库（后端执行） | `server/src/services/cacheRules.ts` 的 `cacheSkipReason`、`makeCacheAllowed` | 各 `*Backfill.ts` | 行为：`cache-rules.test.ts` |
 | 图库缓存的总数、已有、还差、被跳过、单格状态文字（界面） | `web/src/components/library/libraryCachePlan.ts`（`batchPlan`、`kindPlanOf`、`libKindStatus`、`generatedCount`、`previewSplitOf`） | 关系图节点、卡片、补齐按钮、批量表 | 行为：`library-cache-plan.test.ts` |
 | 图库缓存的大小 | 硬盘占用：`server/src/services/libraryStorage.ts` 的 `getLibraryStorage`；界面取数：`libraryCachePlan.ts` 的 `cacheBytesOf`、`previewSplitOf` | 接口、关系图、卡片、清理菜单和确认框 | 行为：`library-storage.test.ts` |
@@ -55,7 +60,8 @@
 
 ### 还没统一（不要当成来源照抄；按第 1 节开 Issue 安排统一，收好后挪进上表）
 
-- 「一天」怎么算：`server/src/services/days.ts` 与 `web/src/utils/localDay.ts` 是镜像，没有两端比对；`PlaceTreePopover.vue` 的 `localParts`、`PhotoViewer.vue` 的日期显示另外做了时区换算。
+- 拍摄地当地小时（时段）：`filterDefs.ts` 的 `localHour`、`albumFacets.ts` 的 `localHourFromDate`、`web/src/utils/albumFilter.ts` 的 `localHour` 各写一份换算。
+- 图库封面挑选：`libraries.ts` 的 `pickDiverse` 按 UTC 日期区分照片，没有用「一天」的规则（只影响挑哪几张，不显示日期）。
 - 缓存跳过规则：`libraryCachePlan.ts` 的 `skipReasonOf` 是 `cacheRules.ts` 的镜像，没有两端比对。
 - 关系图节点的「差 N」：`LibraryGraphView.vue` 自己做 `总数 - 已有`，没有取 `libraryCachePlan.ts` 的结果。
 - 筛选匹配：`suggestions.ts` 的 `matches` 在内存里把日期、地点组、城市三项又写了一遍。
@@ -64,7 +70,7 @@
 - 镜头显示名：服务端 `filterDefs.ts` 的 `lensDisplayName` 与前端 `web/src/utils/cameraNames.ts` 的 `lensName` 各写一份。
 - 某城市算不算外地：`residence.ts` 的 `isAwayCity` 没有人用，`suggestions.ts` 的 `isHome` 自己又判断了一遍。
 - 缓存张数和大小没有全部以硬盘为准（普查见 [Issue #159（普查同一数据各算各的）](https://github.com/NEAL3K/MyPhotoMap/issues/159)）：缩略图、迷你缩略图、高像素预览的「已有」张数取自数据库字段（`server/src/services/libraries.ts` 的 `listLibraryMaintSummary`）；硬盘统计还没有某图库的高像素预览大小时，`libraryCachePlan.ts` 的 `cacheBytesOf` 回退数据库里记的大小。
-- 改完的通知不全：例如 `server/src/routes/libraries.ts` 改图库派生项开关（`/feature-state`）后不推送事件，其他已打开的窗口不会重读。
+- 改完的通知不全：移除图库、更改图库位置、重置数据库后不推送事件，已打开的页面里照片仍是旧的；清理缓存后只通知占用统计，已读进来的照片不重读；改图库派生项开关（`server/src/routes/libraries.ts` 的 `/feature-state`）后不推送事件，其他已打开的窗口不会重读。
 - 命令行帮助里的版本号：`server/cli/photomap.mjs` 的 `version()` 自己读 `server/package.json`，不是正在运行的 `APP.VERSION`。
 
 上表和本节都不是全量普查的结果；没列到的数据按第 3 节查。

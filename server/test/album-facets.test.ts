@@ -159,7 +159,7 @@ describe('PhotoFilter 扩展校验与 SQL 语义', () => {
     const g = computeAlbumFacets({}).placeGroups.find((x) => x.id === 1)!
     assert.equal(g.startTime, '2026-07-04T09:00:00.000Z')
     assert.equal(g.endTime, '2026-07-04T10:00:00.000Z')
-    assert.equal(g.offsetMinutes, 540) // p1 带 +09:00
+    assert.equal(g.startOffsetMinutes, 540) // 起始那张 p1 带 +09:00
   })
 
   it('缺失或异常信息（0/0.1mm/无法解析焦距、缺时间、缺尺寸、缺相机/镜头）不落入任何区间或直方图', async () => {

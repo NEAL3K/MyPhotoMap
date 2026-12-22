@@ -711,7 +711,7 @@ const badgeTip = computed(() => {
   if (props.nodeKey === 'thumb') return '相册墙离不开缩略图，无法关闭'
   if (isNodeAllOff.value) {
     if (props.nodeKey === 'preview') {
-      return '已关闭，查看照片时直接加载原图；从左侧节点的圆点连线到这里可重新开启'
+      return '已关闭，不再生成；已有预览继续使用；从左侧节点的圆点连线到这里可重新开启'
     }
     if (props.nodeKey === 'geocode') {
       return '已关闭，已有地名保留；从左侧节点的圆点连线到这里可重新开启'

@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { getPlaceGroup, listPlaceGroups, geocodeGroup, fetchFarCandidates } from '../services/places'
+import { broadcastEvent } from '../services/websocket'
 
 export const placesRouter = Router()
 
@@ -19,6 +20,8 @@ placesRouter.post('/groups/:id/regeocode', async (req, res) => {
   const id = Number(req.params.id)
   if (!getPlaceGroup(id)) return res.status(404).json({ error: 'Not found' })
   const r = await geocodeGroup(id)
+  // 失败时也可能已写入一部分（区域名先生效）
+  broadcastEvent({ type: 'photos-changed' })
   if (!r.ok) return res.status(502).json({ error: r.error || '地理编码失败', group: getPlaceGroup(id) })
   res.json(getPlaceGroup(id))
 })

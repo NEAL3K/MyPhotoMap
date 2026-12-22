@@ -101,8 +101,8 @@ async function reload() {
 onMounted(reload)
 // 查看器切到另一张照片时重新读取；别处改动相册（命令行、别的窗口）时刷新
 watch(() => props.photoIds.join('\n'), () => reload())
-useAppEvents((e) => {
-  if (e.type === 'albums-changed' || e.type === 'reconnected') reload()
+useAppEvents(() => {
+  reload()
 })
 
 type Row = { album: AlbumSummary; members: number; state: 'none' | 'some' | 'all' }

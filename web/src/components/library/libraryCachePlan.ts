@@ -23,7 +23,7 @@ export const PREVIEW_MODE_COPY = {
   off: {
     label: '已关闭',
     option: '关闭',
-    tip: '已关闭，查看照片时直接加载原图',
+    tip: '已关闭，不再生成；已有预览继续使用',
   },
 } as const
 

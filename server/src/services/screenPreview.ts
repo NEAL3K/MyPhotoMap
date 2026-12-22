@@ -49,19 +49,20 @@ export function previewEligibleSql(alias = 'p'): string {
 // 还没生成（或没生成完）的预览：先给一个现场生成的地址，请求到它时再生成并跳转到带版本号的文件地址
 export const onDemandPreviewUrl = (photoId: string) => `/api/photos/${encodeURIComponent(photoId)}/screen`
 
-/** 列表接口里的 previewUrl：已生成的用文件地址，需要但还没生成的用现场生成地址，不需要的为 NULL */
-export function previewUrlSql(alias = 'p'): string {
-  const a = alias ? `${alias}.` : ''
-  return `COALESCE(${a}previewUrl, CASE WHEN ${previewEligibleSql(alias)} THEN '/api/photos/' || ${a}id || '/screen' END)`
+/**
+ * 各接口给界面的 previewUrl，只在这里定：
+ * 已经生成的给文件地址（图库把高像素预览「关闭」后照样用，关闭只表示以后不再生成）；
+ * 没生成的，关闭的图库给 null，其余需要预览的给现场生成地址，不需要的给 null
+ */
+export function photoPreviewUrl(row: PreviewInfo & { id: string; previewUrl?: string | null; scanRoot?: string | null }): string | null {
+  if (row.previewUrl) return row.previewUrl
+  if (getPreviewMode(row.scanRoot ?? null) === 'off') return null
+  return planScreenPreview(row) ? onDemandPreviewUrl(row.id) : null
 }
 
-/** 给 SELECT * 查出来的照片补上 previewUrl（规则同 previewUrlSql；所属图库停用预览时返回 null） */
+/** 给 SELECT * 查出来的照片补上 previewUrl */
 export function withPreviewUrl<T extends { id: string; previewUrl?: string | null; scanRoot?: string | null }>(row: T & PreviewInfo): T {
-  if (getPreviewMode(row.scanRoot ?? null) === 'off') {
-    return { ...row, previewUrl: null }
-  }
-  if (row.previewUrl) return row
-  return { ...row, previewUrl: planScreenPreview(row) ? onDemandPreviewUrl(row.id) : null }
+  return { ...row, previewUrl: photoPreviewUrl(row) }
 }
 
 export const screenPreviewPath = (key: string) => path.join(PATHS.SCREEN_PREVIEWS_BASE_PATH, key)
@@ -185,7 +186,7 @@ function pump() {
 /**
  * 保证这张照片的预览存在：已有就直接返回；需要但没有就现场生成并存下；不需要的返回 not-needed
  * （照片被改成不再需要预览时，顺手清掉旧文件和记录）。生成失败返回 error，不抛出。
- * force 为 true 时即使已有文件也重新生成（图库停用预览时仍然不生成，force 也越不过）。
+ * force 为 true 时即使已有文件也重新生成（图库关闭预览时仍然不生成，force 也越不过）。
  * batch 为 true 表示是后台批量补生成 / 重新生成：只有「预先生成」的图库才做，「查看时生成」的等打开照片时再生成，停用的不生成。
  */
 export function ensureScreenPreview(
@@ -405,11 +406,6 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     return { status: 'not-needed' }
   }
 
-  // 停用预览的图库永远不生成，force（重新生成）也不例外
-  if (getPreviewMode(row.scanRoot ?? null) === 'off') {
-    return { status: 'not-needed' }
-  }
-
   const key = screenPreviewFileName(photoId)
   if (!force && row.previewKey === key && row.previewUrl) {
     try {
@@ -419,6 +415,11 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
     } catch {
       // 文件被删了，往下重新生成
     }
+  }
+
+  // 关闭预览的图库永远不生成，force（重新生成）也不例外；已有的文件在上面照常给出
+  if (getPreviewMode(row.scanRoot ?? null) === 'off') {
+    return { status: 'not-needed' }
   }
 
   const t0 = performance.now()

@@ -6,7 +6,7 @@ import { onUnmounted } from 'vue'
  * 重连成功后补发一次 'reconnected'，订阅者可据此整体刷新（断线期间的事件收不到）。
  */
 // photo：这次变化是改了某张照片的成片标记时带上
-export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'reconnected' }
+export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'photos-changed'; rev?: string; photos?: { id: string; locationName: string | null; placeOverride: string | null }[] } | { type: 'reconnected' }
 
 /** 后台任务的事件：单个任务的最新快照，或重连后需要整体重新读取 */
 export type TaskEvent = { type: 'task'; task: unknown } | { type: 'reconnected' }
@@ -64,7 +64,7 @@ function connect() {
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
       }
       everOpened = true
-    } else if (msg?.type === 'albums-changed') {
+    } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
     } else if (msg?.type === 'task') {
       for (const h of [...taskHandlers]) h(msg as TaskEvent)
@@ -84,14 +84,19 @@ function connect() {
   sock.onerror = () => sock.close()
 }
 
-/** 订阅事件；页面卸载时自动取消。返回手动取消函数 */
-export function useAppEvents(handler: Handler): () => void {
+/** 订阅事件（不绑组件生命周期）；返回取消函数 */
+export function subscribeAppEvents(handler: Handler): () => void {
   handlers.add(handler)
   connect()
-  const off = () => {
+  return () => {
     handlers.delete(handler)
     closeIfIdle()
   }
+}
+
+/** 订阅事件；页面卸载时自动取消。返回手动取消函数 */
+export function useAppEvents(handler: Handler): () => void {
+  const off = subscribeAppEvents(handler)
   onUnmounted(off)
   return off
 }

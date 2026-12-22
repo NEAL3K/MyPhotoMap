@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
 import { getDB } from '../db'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
-import { validateFilter } from '../services/photoFilter'
+import { DAY_SQL, validateFilter } from '../services/photoFilter'
 import { withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
 import { photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
@@ -44,7 +45,7 @@ photosRouter.get('/', (req, res) => {
 photosRouter.get('/locations', (_req, res) => {
   const db = getDB()
   const rows = db
-    .prepare('SELECT id, latitude, longitude, thumbnailUrl, originalUrl, dateTaken FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL')
+    .prepare(`SELECT id, latitude, longitude, thumbnailUrl, originalUrl, dateTaken, ${DAY_SQL('photos')} AS localDay FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL`)
     .all()
   res.json(rows)
 })
@@ -101,7 +102,9 @@ photosRouter.put('/:id/place', (req, res) => {
   if (name != null && typeof name !== 'string') return res.status(400).json({ error: 'name 必须是字符串或 null' })
   try {
     const r = setPlaceName(req.params.id, scope, name ?? null, photoIds)
-    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId) })
+    const rev = randomUUID()
+    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId), rev })
+    broadcastEvent({ type: 'photos-changed', rev, photos: r.updated })
   } catch (e) {
     if (e instanceof PlaceError) return res.status(e.status).json({ error: e.message })
     throw e

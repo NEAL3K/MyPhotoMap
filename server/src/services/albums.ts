@@ -1,6 +1,6 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
-import { BRIEF_COLUMNS, FROM_PHOTOS, orderLimitSql, type BriefPhoto, type PageOptions } from './photoQuery'
+import { BRIEF_COLUMNS, FROM_PHOTOS, briefRows, orderLimitSql, type BriefPhoto, type PageOptions } from './photoQuery'
 import { DAY_SQL, filterToSql, isEmptyFilter, validateFilter, type PhotoFilter } from './photoFilter'
 import { diagnoseZeroFilter, type ZeroHint } from './albumFacets'
 
@@ -386,7 +386,7 @@ export function listAlbumPhotos(albumId: number, opts: PageOptions & { editedOnl
        FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`,
     )
     .all(albumId, ...m.params, ...tail.params) as AlbumPhoto[]
-  return { total, photos }
+  return { total, photos: briefRows(photos) }
 }
 
 // ---------- 散页：不属于任何相册的成片 ----------
@@ -435,7 +435,7 @@ export function listLoosePhotos(opts: PageOptions = {}): { total: number; photos
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${FROM_PHOTOS} WHERE ${where}`).get(...params) as { n: number }).n
   const tail = orderLimitSql(opts)
   const photos = db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[]
-  return { total, photos }
+  return { total, photos: briefRows(photos) }
 }
 
 // ---------- 预览（只读，不改任何数据） ----------
@@ -506,7 +506,7 @@ export function previewFilter(input: unknown): {
   if (limit > 0 && stat.n > 0) {
     if (stat.n <= limit) {
       const tail = orderLimitSql({ limit })
-      sample = db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[]
+      sample = briefRows(db.prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`).all(...params, ...tail.params) as BriefPhoto[])
     } else {
       // 按时间均匀取样：取出有序 id 列表后均匀抽 limit 个，避免在 SQL 里反复 OFFSET
       const orderedIds = db
@@ -524,7 +524,7 @@ export function previewFilter(input: unknown): {
         const rows = db
           .prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE p.id IN (${picked.map(() => '?').join(',')})`)
           .all(...picked) as BriefPhoto[]
-        const byId = new Map(rows.map((r) => [r.id, r]))
+        const byId = new Map(briefRows(rows).map((r) => [r.id, r]))
         sample = picked.map((id) => byId.get(id)).filter((r): r is BriefPhoto => !!r)
       }
     }
@@ -631,6 +631,6 @@ export function listRemovedPhotos(albumId: number, opts: PageOptions = {}): { to
     .all(...matchParams, albumId, ...tail.params) as (BriefPhoto & { removedAt: string | null; matchesFilter: number })[]
   return {
     total,
-    photos: raw.map((r) => ({ ...r, matchesFilter: r.matchesFilter === 1 })),
+    photos: briefRows(raw).map((r) => ({ ...r, matchesFilter: r.matchesFilter === 1 })),
   }
 }

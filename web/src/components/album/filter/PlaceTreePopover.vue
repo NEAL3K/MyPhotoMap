@@ -65,6 +65,7 @@
  */
 import { computed, ref } from 'vue'
 import type { PhotoFilter, PlaceGroupFacet, PlaceNode } from '../../../utils/suggestionsApi'
+import { localWallTime } from '../../../utils/localDay'
 import { zeroLast, type CheckRow } from '../../../utils/checkList'
 import { applyPlaceSelection, buildPlaceTree, placeStates, togglePlaceNode } from '../../../utils/placeSelection'
 import CheckBrowser from './CheckBrowser.vue'
@@ -114,15 +115,10 @@ const dupLabels = computed(() => {
   return new Set([...seen].filter(([, n]) => n > 1).map(([l]) => l))
 })
 
-/** 拍摄地当地时间：有时区偏移按偏移算，没有按本机时区（与「一天」的规则一致） */
+/** 拍摄地当地时间的月、日、时、分（规则见 utils/localDay.ts） */
 function localParts(iso: string, offsetMinutes: number | null) {
-  const d = new Date(iso)
-  if (isNaN(d.getTime())) return null
-  if (offsetMinutes == null) {
-    return { m: d.getMonth() + 1, day: d.getDate(), hh: d.getHours(), mm: d.getMinutes() }
-  }
-  const t = new Date(d.getTime() + offsetMinutes * 60_000)
-  return { m: t.getUTCMonth() + 1, day: t.getUTCDate(), hh: t.getUTCHours(), mm: t.getUTCMinutes() }
+  const t = localWallTime(iso, offsetMinutes)
+  return t ? { m: t.getUTCMonth() + 1, day: t.getUTCDate(), hh: t.getUTCHours(), mm: t.getUTCMinutes() } : null
 }
 
 const clock = (p: { hh: number; mm: number }) => `${String(p.hh).padStart(2, '0')}:${String(p.mm).padStart(2, '0')}`
@@ -131,8 +127,8 @@ function groupSub(g: PlaceGroupFacet): string {
   const parts: string[] = []
   if (g.city && g.city !== g.label) parts.push(g.city)
   if (dupLabels.value.has(g.label) && g.startTime) {
-    const a = localParts(g.startTime, g.offsetMinutes)
-    const b = g.endTime ? localParts(g.endTime, g.offsetMinutes) : null
+    const a = localParts(g.startTime, g.startOffsetMinutes)
+    const b = g.endTime ? localParts(g.endTime, g.endOffsetMinutes) : null
     if (a) {
       let t = `${a.m} 月 ${a.day} 日 ${clock(a)}`
       if (b) t += b.m === a.m && b.day === a.day ? `–${clock(b)}` : `–${b.m} 月 ${b.day} 日 ${clock(b)}`

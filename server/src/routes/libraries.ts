@@ -6,6 +6,7 @@ import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewM
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
+import { broadcastEvent } from '../services/websocket'
 import { listScanErrors, revealScanError } from '../services/scanErrors'
 import { getLibraryFolderTree } from '../services/folderTree'
 import { applyRelocate, checkRelocate, RelocateError } from '../services/libraryRelocate'
@@ -96,6 +97,7 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
     invalidateLibraryStorage()
     const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
     res.json({ ok: true, mode, ...evict })
+    broadcastEvent({ type: 'photos-changed' })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
@@ -181,6 +183,7 @@ librariesRouter.post('/geocode/clear-auto', requireToken, (req, res) => {
       keptSharedGroups = res1.keptSharedGroups
     }
     res.json({ ok: true, clearedGroups, keptSharedGroups })
+    if (clearedGroups > 0) broadcastEvent({ type: 'photos-changed' })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
