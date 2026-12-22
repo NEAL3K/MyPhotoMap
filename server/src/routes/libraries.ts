@@ -6,7 +6,7 @@ import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewM
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
-import { broadcastEvent } from '../services/websocket'
+import { broadcastEvent, broadcastLibraryChanged } from '../services/websocket'
 import { listScanErrors, revealScanError } from '../services/scanErrors'
 import { getLibraryFolderTree } from '../services/folderTree'
 import { applyRelocate, checkRelocate, RelocateError } from '../services/libraryRelocate'
@@ -213,6 +213,7 @@ librariesRouter.delete('/', (req, res) => {
     const result = removeLibrary(root)
     if (!result) return res.status(404).json({ error: '图库不存在' })
     res.json(result)
+    broadcastLibraryChanged()
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
@@ -252,6 +253,7 @@ librariesRouter.post('/relocate', async (req, res) => {
   if ('error' in p) return res.status(400).json({ error: p.error })
   try {
     res.json(await applyRelocate(p.root, p.newRoot))
+    broadcastLibraryChanged()
   } catch (e: any) {
     sendRelocateError(res, e)
   }

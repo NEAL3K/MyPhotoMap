@@ -5,7 +5,8 @@ import type { TaskInfo } from './tasks'
 /**
  * 全局事件通道（/ws/events）：数据被改动后通知所有已打开的界面刷新，不管改动来自界面还是命令行。
  * - albums-changed：相册被创建、修改、删除，或成员被手动调整（确认 / 合并建议也会新建相册），或某张照片改了成片标记（带 photo）；
- * - photos-changed：照片的地名、成片判定、高像素预览地址等变了（改地名、重新获取或清除地名、改成片文件夹、改预览方式）。
+ * - photos-changed：照片的地名、成片判定、高像素预览地址等变了（改地名、重新获取或清除地名、改成片文件夹、改预览方式），
+ *   或照片本身变了（移除图库、更改图库位置、重置数据库）。
  *   改地名时带上改后的值（photos）和编号 rev，发起的窗口已经用接口返回值更新过，按编号认出来不再处理；不带 photos 的要整体重新读取；
  * - presets-changed：预设被新建、修改、复制、恢复默认或删除；
  * - suggestions-changed：建议可能变了（预设变了，或有草稿被确认、合并、忽略、取消忽略）；
@@ -39,6 +40,12 @@ export function broadcastEvent(event: AppEvent): void {
       eventClients.delete(ws)
     }
   }
+}
+
+/** 移除图库、更改图库位置、重置数据库成功后调用：照片整体变了，建议也跟着变 */
+export function broadcastLibraryChanged(): void {
+  broadcastEvent({ type: 'photos-changed' })
+  broadcastEvent({ type: 'suggestions-changed' })
 }
 
 export interface WsServerMeta {
