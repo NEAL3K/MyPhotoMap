@@ -39,6 +39,7 @@
 | 图库缓存的大小 | 硬盘占用：`server/src/services/libraryStorage.ts` 的 `getLibraryStorage`；界面取数：`libraryCachePlan.ts` 的 `cacheBytesOf`、`previewSplitOf` | 接口、关系图、卡片、清理菜单和确认框 | 行为：`library-storage.test.ts` |
 | 关系图连线状态、黑白球、分支个数 | `web/src/components/library/graphWires.ts` 的 `computeWireStates` | 连线、端口、节点、详情卡片 | 行为：`graph-wires.test.ts` |
 | 后台任务的状态与排队 | `server/src/services/tasks.ts`（`listTasks`、`enqueueTask`、`findActiveTask`） | 任务接口、推送、任务菜单 | 行为：`tasks.test.ts` |
+| 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送 | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。
 
@@ -51,6 +52,7 @@
 - 地点组显示名：`albumFacets.ts` 自己按「手动名 → 自动名 → 城市」取，与 `places.ts`、`photoQuery.ts` 的 `PLACE_SOURCE_SQL` 各写一份优先级。
 - 镜头显示名：服务端 `filterDefs.ts` 的 `lensDisplayName` 与前端 `web/src/utils/cameraNames.ts` 的 `lensName` 各写一份。
 - 某城市算不算外地：`residence.ts` 的 `isAwayCity` 没有人用，`suggestions.ts` 的 `isHome` 自己又判断了一遍。
+- 命令行帮助里的版本号：`server/cli/photomap.mjs` 的 `version()` 自己读 `server/package.json`，不是正在运行的 `APP.VERSION`。
 
 上表和本节都不是全量普查的结果；没列到的数据按第 3 节查。
 
