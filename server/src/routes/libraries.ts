@@ -1,8 +1,8 @@
 import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask } from '../services/tasks'
-import { cleanOrphanCache, getLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
-import { FEATURE_KEYS, keyOf as libraryKeyOf, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
+import { cleanOrphanCache, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
+import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
@@ -61,18 +61,11 @@ librariesRouter.delete('/orphan-cache', requireToken, async (_req, res) => {
   }
 })
 
-// 各图库的维护完成度汇总（供批量管理表使用，只读库，毫秒级）
+// 各图库的维护完成度汇总：总数查库，已有张数取后台统计的缓存，不等硬盘；还没统计完的张数为 null
 librariesRouter.get('/maint-summary', (_req, res) => {
   try {
     const items = listLibraryMaintSummary()
-    const storage = getLibraryStorage().snapshot
-    if (storage) {
-      const byKey = new Map(storage.libraries.map((l) => [libraryKeyOf(l.root), l]))
-      for (const it of items) {
-        it.heicDone = byKey.get(libraryKeyOf(it.root))?.previews.files ?? 0
-      }
-    }
-    res.json({ items })
+    res.json({ items, countedAt: getLibraryStorage().snapshot?.startedAt ?? null })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
@@ -100,6 +93,8 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
       if ('error' in p) return res.status(400).json({ error: p.error })
       setPreviewMode(p.root, mode)
     }
+    // 只有「常驻」的图库有缺口、要核对原图，改了方式要重新统计
+    invalidateLibraryStorage()
     const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
     res.json({ ok: true, mode, ...evict })
     broadcastEvent({ type: 'photos-changed' })
@@ -157,6 +152,8 @@ librariesRouter.put('/feature-state', requireToken, (req, res) => {
       if ('error' in p) return res.status(400).json({ error: p.error })
       setFeatureDisabled(p.root, feature, body.disabled)
     }
+    // 停用 HEIC 转换会影响哪些缩略图还能生成
+    invalidateLibraryStorage()
     res.json({ ok: true, feature, disabled: body.disabled })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })

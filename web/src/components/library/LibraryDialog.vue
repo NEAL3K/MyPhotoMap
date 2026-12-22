@@ -49,7 +49,8 @@
                   :aria-current="!adding && !batchOpen && sameRoot(l.root, selKey) ? 'true' : undefined"
                   @click="onItemClick(l)">
                   <span class="lib-thumb">
-                    <img v-if="l.covers[0]" :src="l.covers[0].thumbnailUrl" alt="" loading="lazy" />
+                    <img v-if="l.covers[0] && coverSrc(l.covers[0].thumbnailUrl)" :src="coverSrc(l.covers[0].thumbnailUrl)!" alt="" loading="lazy"
+                      @error="onCoverError(l.covers[0].thumbnailUrl)" />
                   </span>
                   <span class="lib-item-text">
                     <span class="lib-item-name">
@@ -233,7 +234,8 @@
                   <div class="lib-head">
                     <div class="lib-collage" aria-hidden="true">
                       <div v-for="i in 4" :key="i" class="lib-cell">
-                        <img v-if="cur.covers[i - 1]" :src="cur.covers[i - 1].thumbnailUrl" alt="" />
+                        <img v-if="cur.covers[i - 1] && coverSrc(cur.covers[i - 1].thumbnailUrl)" :src="coverSrc(cur.covers[i - 1].thumbnailUrl)!" alt=""
+                          @error="onCoverError(cur.covers[i - 1].thumbnailUrl)" />
                       </div>
                     </div>
                     <div class="lib-info">
@@ -535,7 +537,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, reactive } from 'vue'
 import LibraryAddView, { type AddStep } from './LibraryAddView.vue'
 import LibraryRelocateView, { type RelocateCheck } from './LibraryRelocateView.vue'
 import ScanThreadSlider from './ScanThreadSlider.vue'
@@ -585,13 +587,8 @@ import {
 } from './types'
 import '../settings/settings.css'
 import './library-buttons.css'
-import { batchPlan, cacheBytesOf, generatedCount, isScannable, kindPlanOf, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
-
-type ThumbStatus = { total: number; done: number; pending: number; missingSource: number; bytes: number }
-type MiniThumbStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
-type ThumbhashStatus = { total: number; done: number; pending: number; missing: number; bytes: number }
-type HeicStatus = { eligible: number; done: number; pending: number; missingSource: number; bytes: number }
-type PreviewStatus = { eligible: number; done: number; pending: number; bytes: number }
+import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from './cachePending'
+import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
 
 type GeocodeMode = 'fill' | 'refresh'
 type Estimate = {
@@ -606,7 +603,11 @@ const props = defineProps<{ show: boolean; initialRoot?: string; startAdd?: bool
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 
 const libs = ref<LibraryInfo[]>([])
-const maintSummaries = ref<Record<string, LibraryMaintSummary>>({})
+/** 服务器给的图库汇总；界面各处读下面叠加了「进行中」的 maintSummaries */
+const loadedSummaries = ref<Record<string, LibraryMaintSummary>>({})
+const countedAt = ref<string | null>(null)
+const pendingOps = ref<PendingOps>({})
+const maintSummaries = computed(() => withBusy(loadedSummaries.value, pendingOps.value))
 const loading = ref(false)
 const error = ref('')
 const selKey = ref<string | null>(null)
@@ -727,7 +728,7 @@ const openError = ref('')
 let openErrTimer: ReturnType<typeof setTimeout> | null = null
 
 // 后台任务
-const { activeTasks } = useTasks()
+const { activeTasks, tasks } = useTasks()
 const taskOf = (kind: TaskInfo['kind'], l: LibraryInfo) =>
   activeTasks.value.find((t) => t.kind === kind && (l.root === null ? t.target === null : sameRoot(t.target, l.root))) ?? null
 const scanTaskOf = (l: LibraryInfo) => taskOf('scan', l)
@@ -737,34 +738,17 @@ const hasAnyActiveTask = computed(() => activeTasks.value.length > 0)
 
 // 5 类缓存维护 hook
 const curRoot = computed<string | null | undefined>(() => (props.show && cur.value ? cur.value.root : undefined))
-const thumbMaint = useCacheMaint<ThumbStatus>(curRoot, {
-  kind: 'thumb',
-  baseUrl: '/api/thumbs',
-  canDelete: false,
+const opHooks = (kind: CacheKind) => ({
+  onBegin: (root: string | null, action: 'build' | 'delete') => beginOp([{ root }], kind, action),
+  onTask: (root: string | null, task: TaskInfo) => followOpTask(root, kind, task),
+  onFail: (root: string | null) => dropOp([{ root }], kind),
+  onDeleted: (root: string | null, finishedAt: string) => doneOp(root, kind, finishedAt),
 })
-const miniMaint = useCacheMaint<MiniThumbStatus>(curRoot, {
-  kind: 'mini-thumb',
-  baseUrl: '/api/mini-thumbs',
-  canDelete: true,
-  refreshOn: ['mini-thumb', 'thumb', 'scan'],
-})
-const hashMaint = useCacheMaint<ThumbhashStatus>(curRoot, {
-  kind: 'thumbhash',
-  baseUrl: '/api/thumbhash',
-  canDelete: true,
-  refreshOn: ['thumbhash', 'thumb', 'scan'],
-})
-const heicMaint = useCacheMaint<HeicStatus>(curRoot, {
-  kind: 'heic',
-  baseUrl: '/api/heic',
-  canDelete: true,
-  refreshOn: ['heic', 'thumb', 'scan'],
-})
-const pvMaint = useCacheMaint<PreviewStatus>(curRoot, {
-  kind: 'preview',
-  baseUrl: '/api/previews',
-  canDelete: true,
-})
+const thumbMaint = useCacheMaint(curRoot, { kind: 'thumb', baseUrl: '/api/thumbs', canDelete: false, ...opHooks('thumb') })
+const miniMaint = useCacheMaint(curRoot, { kind: 'mini-thumb', baseUrl: '/api/mini-thumbs', canDelete: true, ...opHooks('mini-thumb') })
+const hashMaint = useCacheMaint(curRoot, { kind: 'thumbhash', baseUrl: '/api/thumbhash', canDelete: true, ...opHooks('thumbhash') })
+const heicMaint = useCacheMaint(curRoot, { kind: 'heic', baseUrl: '/api/heic', canDelete: true, ...opHooks('heic') })
+const pvMaint = useCacheMaint(curRoot, { kind: 'preview', baseUrl: '/api/previews', canDelete: true, ...opHooks('preview') })
 
 // 地名任务
 const estimating = ref<GeocodeMode | null>(null)
@@ -873,6 +857,55 @@ const storage = useLibraryStorage(computed(() => props.show))
 const sumDiskBytes = (p: StorageParts) => p.thumbs.bytes + p.miniThumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
 const sumDiskFiles = (p: StorageParts) => p.thumbs.files + p.miniThumbs.files + p.previews.files + p.screenPreviews.files
 const waitText = computed(() => (storage.failed.value ? '缓存读取失败' : '统计缓存中…'))
+// 服务器每次统计完成，张数和占用空间一起换成新的
+watch(() => storage.snapshot.value?.computedAt, () => {
+  // 缩略图补回或丢失会改变封面，图库列表也一起重读（里面会读图库汇总）
+  if (props.show) void reloadList()
+  for (const c of Object.values(coverState)) {
+    if (c.failed) Object.assign(c, { failed: false, retry: c.retry + 1 })
+  }
+})
+
+// 封面加载失败就先不显示；下次统计完换个地址再试（浏览器会记住同一地址的失败）
+const coverState = reactive<Record<string, { failed: boolean; retry: number }>>({})
+const coverSrc = (url: string) => {
+  const c = coverState[url]
+  if (!c) return url
+  return c.failed ? null : `${url}${url.includes('?') ? '&' : '?'}retry=${c.retry}`
+}
+const onCoverError = (url: string) => {
+  coverState[url] = { failed: true, retry: coverState[url]?.retry ?? 0 }
+}
+
+// ===== 缓存操作「进行中」（规则见 cachePending.ts） =====
+function beginOp(targets: { root: string | null }[], kind: CacheKind, action: 'build' | 'delete') {
+  pendingOps.value = beginOps(pendingOps.value, targets.map(keyOf), kind, action)
+}
+function followOpTask(root: string | null, kind: CacheKind, task: TaskInfo) {
+  pendingOps.value = attachTask(pendingOps.value, keyOf({ root }), kind, task.id)
+  syncOps()
+}
+function dropOp(targets: { root: string | null }[], kind: CacheKind) {
+  pendingOps.value = dropOps(pendingOps.value, targets.map(keyOf), kind)
+  void refreshCounts()
+}
+function doneOp(root: string | null, kind: CacheKind, finishedAt: string) {
+  pendingOps.value = doneOps(pendingOps.value, [keyOf({ root })], kind, finishedAt, Date.now())
+  void refreshCounts()
+}
+function syncOps() {
+  pendingOps.value = followTasks(pendingOps.value, tasks.value, (root) => keyOf({ root }), new Date().toISOString(), Date.now())
+}
+function refreshCounts() {
+  void storage.load()
+  void loadMaintSummary()
+}
+// 张数和大小都读到了操作之后的统计，一次撤掉进行中
+function releaseOps() {
+  const s = storage.snapshot.value?.startedAt ?? null
+  const c = countedAt.value
+  pendingOps.value = releaseFresh(pendingOps.value, s === null || c === null ? null : s < c ? s : c, Date.now())
+}
 
 // 刚启动扫描但数据库尚无照片的新图库：临时显示在侧栏并保持选中（#92），有照片入库后无缝衔接为真实图库
 const pendingScanLibs = computed<LibraryInfo[]>(() => {
@@ -918,7 +951,7 @@ const curParts = computed<StorageParts>(() => {
 const curThumbhashBytes = computed(() => {
   const l = cur.value
   if (!l) return 0
-  return hashMaint.status.value?.bytes ?? maintSummaries.value[keyOf(l)]?.thumbhashBytes ?? 0
+  return maintSummaries.value[keyOf(l)]?.thumbhashBytes ?? 0
 })
 
 const curCacheReady = computed(() => !!storage.snapshot.value && !!cur.value)
@@ -967,6 +1000,55 @@ const sideLabel = computed(() => {
     : `${head}，${waitText.value}`
 })
 
+watch(tasks, () => syncOps(), { immediate: true })
+watch([() => storage.snapshot.value?.startedAt, countedAt], () => releaseOps())
+// 推送丢了（断线）也要能结束：有等着新统计的项时每秒自己读一次
+let settleTimer: ReturnType<typeof setInterval> | null = null
+watch(
+  () => Object.values(pendingOps.value).some((o) => o.after !== null),
+  (waiting) => {
+    if (settleTimer) clearInterval(settleTimer)
+    settleTimer = waiting
+      ? setInterval(() => {
+          refreshCounts()
+          releaseOps()
+        }, 1000)
+      : null
+  },
+)
+onBeforeUnmount(() => {
+  if (settleTimer) clearInterval(settleTimer)
+})
+
+/** 列表维护行的张数：和关系图、批量表同一份图库汇总；还没读到返回 null */
+function rowCounts(kind: CacheKind, l: LibraryInfo) {
+  const s = maintSummaries.value[keyOf(l)]
+  if (!s) return null
+  const p = libKindPlan(kind, l, s)
+  return { counting: !!p.counting, busy: p.busy, total: p.relevant, done: generatedCount(kind, [l], maintSummaries.value), fill: p.fill, blocked: p.blocked }
+}
+type RowCounts = NonNullable<ReturnType<typeof rowCounts>>
+
+function rowState(c: RowCounts | null, off = false): 'ok' | 'warn' | 'idle' {
+  if (off || !c || c.counting) return 'idle'
+  if (c.fill > 0) return 'warn'
+  return c.total > 0 && c.blocked === 0 ? 'ok' : 'idle'
+}
+
+function rowDesc(kind: CacheKind, c: RowCounts | null, emptyText: string): string {
+  if (!c) return '读取状态中…'
+  if (c.total === 0) return emptyText
+  if (c.counting) return c.busy ?? '统计中…'
+  if (c.fill > 0) return `已有 ${c.done.toLocaleString()} / ${c.total.toLocaleString()} 张，还差 ${c.fill.toLocaleString()} 张${blockedNote(kind, c.blocked)}`
+  if (c.blocked > 0) return `已有 ${c.done.toLocaleString()} 张，${c.blocked.toLocaleString()} 张${blockedLabel(kind)}`
+  return `已完成（${c.done.toLocaleString()} 张）`
+}
+
+/** 正在清理或生成时不显示大小：手上的还是操作前的 */
+const rowBytes = (c: RowCounts | null, bytes: number) => (c?.busy ? 0 : bytes)
+
+const savedNote = (c: RowCounts | null) => (c && !c.counting ? `（已存 ${c.done.toLocaleString()} 张）` : '')
+
 // 构建 A 方案分组维护行数据
 const maintGroups = computed<MaintGroupSpec[]>(() => {
   const l = cur.value
@@ -975,10 +1057,10 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const p = curParts.value
 
   // 1. 缩略图（不提供删除）
-  const ts = thumbMaint.status.value
+  const tc = rowCounts('thumb', l)
   const tTask = thumbMaint.task.value
   const tErr = thumbMaint.error.value || (thumbMaint.failed.value ? `上次失败：${thumbMaint.failed.value.error ?? '未知错误'}` : '')
-  const tBytes = p.thumbs.bytes || ts?.bytes || 0
+  const tBytes = rowBytes(tc, p.thumbs.bytes)
   const thumbMenu: RowMenuItem[] = [
     {
       label: '全部重新生成',
@@ -992,25 +1074,17 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     key: 'thumb' as SpaceKey,
     label: '缩略图',
     tone: 'sc-thumb',
-    state: (ts && ts.pending === 0 && ts.missingSource === 0 ? 'ok' : ts && ts.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: rowState(tc),
     isError: !!tErr,
     desc: tErr
       ? tErr
       : tTask
         ? tTask.status === 'queued' ? '排队等待处理' : tTask.total > 0 ? `正在处理 ${tTask.processed} / ${tTask.total}` : '正在统计待处理照片'
-        : !ts
-          ? '读取状态中…'
-          : ts.total === 0
-            ? '没有照片'
-            : ts.pending === 0 && ts.missingSource === 0
-              ? `已完成（${ts.done.toLocaleString()} 张）`
-              : ts.pending === 0
-                ? `已有 ${ts.done.toLocaleString()} 张，${ts.missingSource} 张缺少原图`
-                : `已有 ${ts.done.toLocaleString()} / ${ts.total.toLocaleString()} 张，还差 ${ts.pending.toLocaleString()} 张${ts.missingSource ? `（${ts.missingSource} 张缺原图）` : ''}`,
+        : rowDesc('thumb', tc, '没有照片'),
     sizeText: tBytes > 0 ? formatBytes(tBytes) : '—',
     bytes: tBytes,
     task: tTask,
-    primary: !tTask && ts && ts.pending > 0
+    primary: !tTask && tc && tc.fill > 0
       ? {
           label: '补齐',
           disabled: offline || thumbMaint.busy.value,
@@ -1022,17 +1096,17 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   }
 
   // 2. 迷你缩略图
-  const ms = miniMaint.status.value
+  const mc = rowCounts('mini-thumb', l)
   const mTask = miniMaint.task.value
   const mErr = miniMaint.error.value || (miniMaint.failed.value ? `上次失败：${miniMaint.failed.value.error ?? '未知错误'}` : '')
-  const mBytes = p.miniThumbs.bytes || ms?.bytes || 0
+  const mBytes = rowBytes(mc, p.miniThumbs.bytes)
   const miniOff = skipReasonOf('mini-thumb', l) === 'disabled'
   const miniMenu: RowMenuItem[] = [
     ...(!miniOff
       ? [
           {
             label: '全部重新生成',
-            disabled: miniMaint.busy.value || !!mTask || !ms || ms.done + ms.pending === 0,
+            disabled: miniMaint.busy.value || !!mTask || !mc || mc.counting || mc.total - mc.blocked === 0,
             action: () => openRebuild('mini-thumb', l),
           },
           { divider: true },
@@ -1041,35 +1115,27 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     {
       label: '清理缓存',
       danger: true,
-      disabled: miniMaint.busy.value || !!mTask || (!ms || (ms.done === 0 && mBytes === 0)),
-      action: () => openDeleteCache('mini-thumb', l, mBytes, ms?.done ?? 0),
+      disabled: miniMaint.busy.value || !!mTask || (!mc || (mc.done === 0 && mBytes === 0)),
+      action: () => openDeleteCache('mini-thumb', l, mBytes, mc?.done ?? 0),
     },
   ]
   const miniRow = {
     key: 'mini-thumb' as SpaceKey,
     label: '迷你缩略图',
     tone: 'sc-mini',
-    state: (miniOff ? 'idle' : ms && ms.pending === 0 && ms.missing === 0 ? 'ok' : ms && ms.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: rowState(mc, miniOff),
     isError: !!mErr,
     desc: mErr
       ? mErr
       : miniOff
-        ? `已关闭${ms ? `（已存 ${ms.done.toLocaleString()} 张）` : ''}`
+        ? `已关闭${savedNote(mc)}`
       : mTask
         ? mTask.status === 'queued' ? '排队等待生成' : mTask.total > 0 ? `正在处理 ${mTask.processed} / ${mTask.total}` : '正在统计待生成照片'
-        : !ms
-          ? '读取状态中…'
-          : ms.total === 0
-            ? '没有照片'
-            : ms.pending === 0 && ms.missing === 0
-              ? `已完成（${ms.done.toLocaleString()} 张）`
-              : ms.pending === 0
-                ? `已有 ${ms.done.toLocaleString()} 张，${ms.missing} 张缺少缩略图`
-                : `已有 ${ms.done.toLocaleString()} / ${ms.total.toLocaleString()} 张，还差 ${ms.pending.toLocaleString()} 张`,
+        : rowDesc('mini-thumb', mc, '没有照片'),
     sizeText: mBytes > 0 ? formatBytes(mBytes) : '—',
     bytes: mBytes,
     task: mTask,
-    primary: !mTask && !miniOff && ms && ms.pending > 0
+    primary: !mTask && !miniOff && mc && mc.fill > 0
       ? {
           label: '补齐',
           disabled: miniMaint.busy.value,
@@ -1080,17 +1146,17 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   }
 
   // 3. 占位图（thumbhash）
-  const hs = hashMaint.status.value
+  const hc = rowCounts('thumbhash', l)
   const hTask = hashMaint.task.value
   const hErr = hashMaint.error.value || (hashMaint.failed.value ? `上次失败：${hashMaint.failed.value.error ?? '未知错误'}` : '')
-  const hBytes = curThumbhashBytes.value
+  const hBytes = rowBytes(hc, curThumbhashBytes.value)
   const hashOff = skipReasonOf('thumbhash', l) === 'disabled'
   const hashMenu: RowMenuItem[] = [
     ...(!hashOff
       ? [
           {
             label: '全部重新生成',
-            disabled: hashMaint.busy.value || !!hTask || !hs || hs.done + hs.pending === 0,
+            disabled: hashMaint.busy.value || !!hTask || !hc || hc.counting || hc.total - hc.blocked === 0,
             action: () => openRebuild('thumbhash', l),
           },
           { divider: true },
@@ -1099,8 +1165,8 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     {
       label: '清理缓存',
       danger: true,
-      disabled: hashMaint.busy.value || !!hTask || !hs || hs.done === 0,
-      action: () => openDeleteCache('thumbhash', l, hBytes, hs?.done ?? 0),
+      disabled: hashMaint.busy.value || !!hTask || !hc || hc.done === 0,
+      action: () => openDeleteCache('thumbhash', l, hBytes, hc?.done ?? 0),
     },
   ]
   const hashRow = {
@@ -1108,27 +1174,19 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     label: '占位图',
     tone: 'sc-hash',
     help: ['从已有缩略图计算的极小模糊占位编码（thumbhash），存在数据库里', '用于画廊、相册内页的加载过渡和查看器背景，不读原图'],
-    state: (hashOff ? 'idle' : hs && hs.pending === 0 && hs.missing === 0 ? 'ok' : hs && hs.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: rowState(hc, hashOff),
     isError: !!hErr,
     desc: hErr
       ? hErr
       : hashOff
-        ? `已关闭${hs ? `（已存 ${hs.done.toLocaleString()} 张）` : ''}`
+        ? `已关闭${savedNote(hc)}`
       : hTask
         ? hTask.status === 'queued' ? '排队等待补算' : hTask.total > 0 ? `正在处理 ${hTask.processed} / ${hTask.total}` : '正在统计待补算照片'
-        : !hs
-          ? '读取状态中…'
-          : hs.total === 0
-            ? '没有照片'
-            : hs.pending === 0 && hs.missing === 0
-              ? `已完成（${hs.done.toLocaleString()} 张）`
-              : hs.pending === 0
-                ? `已有 ${hs.done.toLocaleString()} 张，${hs.missing} 张缺少缩略图`
-                : `已有 ${hs.done.toLocaleString()} / ${hs.total.toLocaleString()} 张，还差 ${hs.pending.toLocaleString()} 张`,
+        : rowDesc('thumbhash', hc, '没有照片'),
     sizeText: hBytes > 0 ? formatBytes(hBytes) : '—',
     bytes: hBytes,
     task: hTask,
-    primary: !hTask && !hashOff && hs && hs.pending > 0
+    primary: !hTask && !hashOff && hc && hc.fill > 0
       ? {
           label: '补齐',
           disabled: hashMaint.busy.value,
@@ -1139,17 +1197,17 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   }
 
   // 4. HEIC 转换
-  const es = heicMaint.status.value
+  const ec = rowCounts('heic', l)
   const eTask = heicMaint.task.value
   const eErr = heicMaint.error.value || (heicMaint.failed.value ? `上次失败：${heicMaint.failed.value.error ?? '未知错误'}` : '')
-  const eBytes = p.previews.bytes || es?.bytes || 0
+  const eBytes = rowBytes(ec, p.previews.bytes)
   const heicOff = skipReasonOf('heic', l) === 'disabled'
   const heicMenu: RowMenuItem[] = [
     ...(!heicOff
       ? [
           {
             label: '全部重新生成',
-            disabled: offline || heicMaint.busy.value || !!eTask || !es || es.eligible === 0,
+            disabled: offline || heicMaint.busy.value || !!eTask || !ec || ec.total === 0,
             disabledTip: offline ? '文件夹当前无法访问' : '',
             action: () => openRebuild('heic', l),
           },
@@ -1159,35 +1217,27 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     {
       label: '清理缓存',
       danger: true,
-      disabled: heicMaint.busy.value || !!eTask || (!es || (es.done === 0 && eBytes === 0)),
-      action: () => openDeleteCache('heic', l, eBytes, es?.done ?? 0),
+      disabled: heicMaint.busy.value || !!eTask || (!ec || (ec.done === 0 && eBytes === 0)),
+      action: () => openDeleteCache('heic', l, eBytes, ec?.done ?? 0),
     },
   ]
   const heicRow = {
     key: 'heic' as SpaceKey,
     label: 'HEIC 转换',
     tone: 'sc-heic',
-    state: (heicOff ? 'idle' : es && es.eligible > 0 && es.pending === 0 && es.missingSource === 0 ? 'ok' : es && es.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: rowState(ec, heicOff),
     isError: !!eErr,
     desc: eErr
       ? eErr
       : heicOff
-        ? `已关闭${es ? `（已存 ${es.done.toLocaleString()} 张）` : ''}`
+        ? `已关闭${savedNote(ec)}`
       : eTask
         ? eTask.status === 'queued' ? '排队等待转换' : eTask.total > 0 ? `正在转换 ${eTask.processed} / ${eTask.total}` : '正在统计 HEIC 照片'
-        : !es
-          ? '读取状态中…'
-          : es.eligible === 0
-            ? '没有 HEIC 照片'
-            : es.pending === 0 && es.missingSource === 0
-              ? `已完成（${es.done.toLocaleString()} 张）`
-              : es.pending === 0
-                ? `已有 ${es.done.toLocaleString()} 张，${es.missingSource} 张缺少原图`
-                : `已有 ${es.done.toLocaleString()} / ${es.eligible.toLocaleString()} 张，还差 ${es.pending.toLocaleString()} 张`,
+        : rowDesc('heic', ec, '没有 HEIC 照片'),
     sizeText: eBytes > 0 ? formatBytes(eBytes) : '—',
     bytes: eBytes,
     task: eTask,
-    primary: !eTask && !heicOff && es && es.pending > 0
+    primary: !eTask && !heicOff && ec && ec.fill > 0
       ? {
           label: '补齐',
           disabled: offline || heicMaint.busy.value,
@@ -1199,10 +1249,10 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   }
 
   // 5. 高像素预览
-  const ps = pvMaint.status.value
+  const pc = rowCounts('preview', l)
   const pTask = pvMaint.task.value
   const pErr = pvMaint.error.value || (pvMaint.failed.value ? `上次失败：${pvMaint.failed.value.error ?? '未知错误'}` : '')
-  const pBytes = cacheBytesOf('preview', l, maintSummaries.value, storageByKey.value)
+  const pBytes = rowBytes(pc, cacheBytesOf('preview', l, maintSummaries.value, storageByKey.value))
   const modeLabel = PREVIEW_MODE_COPY[l.previewMode].label
   // 「按需」/「已关闭」的图库：补齐和重新生成都不处理（后端同样会跳过），所以不给补齐和重新生成按钮
   const pvSkip = skipReasonOf('preview', l)
@@ -1226,7 +1276,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       disabled: batchBusy.value,
       action: () => void setPreviewModes([l.root], 'off'),
     },
-    ...(!onDemand && ps && ps.eligible > 0
+    ...(!onDemand && pc && pc.total > 0
       ? [
           { divider: true },
           {
@@ -1237,14 +1287,14 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
           },
         ]
       : []),
-    ...(ps && (ps.done > 0 || pBytes > 0)
+    ...(pc && (pc.done > 0 || pBytes > 0)
       ? [
-          ...(onDemand || !ps.eligible ? [{ divider: true }] : []),
+          ...(onDemand || !pc.total ? [{ divider: true }] : []),
           {
             label: '清理缓存',
             danger: true,
             disabled: pvMaint.busy.value || !!pTask,
-            action: () => openDeleteCache('preview', l, pBytes, ps.done),
+            action: () => openDeleteCache('preview', l, pBytes, pc.done),
           },
         ]
       : []),
@@ -1260,27 +1310,29 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       `常驻：${PREVIEW_MODE_COPY.eager.tip}`,
       `按需：${PREVIEW_MODE_COPY['on-demand'].tip}`,
     ],
-    state: (onDemand ? 'idle' : ps && ps.eligible > 0 && ps.pending === 0 ? 'ok' : ps && ps.pending > 0 ? 'warn' : 'idle') as 'ok' | 'warn' | 'idle',
+    state: rowState(pc, onDemand),
     isError: !!pErr,
     desc: pErr
       ? pErr
       : pTask
         ? pTask.status === 'queued' ? '排队等待处理' : pTask.total > 0 ? `正在处理 ${pTask.processed} / ${pTask.total}` : '正在统计高像素照片'
-        : !ps
+        : !pc
           ? '读取状态中…'
-          : ps.eligible === 0
+          : pc.total === 0
             ? '没有高像素照片'
             : pvSkip === 'off'
-              ? `已关闭${ps.done > 0 ? `（已存 ${ps.done.toLocaleString()} 张）` : ''}`
-              : pvSkip === 'on-demand'
-                ? `已存 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张`
-              : ps.pending === 0
-                ? `已完成（${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张）`
-                : `已有 ${ps.done.toLocaleString()} / ${ps.eligible.toLocaleString()} 张，还差 ${ps.pending.toLocaleString()} 张`,
+              ? `已关闭${pc.done > 0 ? savedNote(pc) : ''}`
+              : pc.counting
+                ? pc.busy ?? '统计中…'
+                : pvSkip === 'on-demand'
+                  ? `已存 ${pc.done.toLocaleString()} / ${pc.total.toLocaleString()} 张`
+                  : pc.fill === 0 && pc.blocked === 0
+                    ? `已完成（${pc.done.toLocaleString()} / ${pc.total.toLocaleString()} 张）`
+                    : rowDesc('preview', pc, '没有高像素照片'),
     sizeText: pBytes > 0 ? formatBytes(pBytes) : '—',
     bytes: pBytes,
     task: pTask,
-    primary: !pTask && !onDemand && ps && ps.pending > 0
+    primary: !pTask && !onDemand && pc && pc.fill > 0
       ? {
           label: '补齐',
           disabled: offline || pvMaint.busy.value,
@@ -1432,10 +1484,13 @@ async function loadMaintSummary() {
   try {
     const res = await fetch('/api/libraries/maint-summary')
     if (!res.ok) return
-    const data = (await res.json()) as { items: LibraryMaintSummary[] }
+    const data = (await res.json()) as { items: LibraryMaintSummary[]; countedAt: string | null }
+    // 几个请求同时在路上时，旧的回来得晚，不能盖掉新的
+    if (countedAt.value !== null && data.countedAt !== null && data.countedAt < countedAt.value) return
+    countedAt.value = data.countedAt
     const map: Record<string, LibraryMaintSummary> = {}
     for (const it of data.items ?? []) map[keyOf(it)] = it
-    maintSummaries.value = map
+    loadedSummaries.value = map
   } catch { /* 保持旧数据 */ }
 }
 
@@ -1645,11 +1700,16 @@ async function doDeleteCache() {
 // 单项重新生成
 function openRebuild(key: RebuildCtx['key'], l: LibraryInfo) {
   const s = maintSummaries.value[keyOf(l)]
-  const totalThumb = thumbMaint.status.value?.total ?? s?.photoCount ?? l.photoCount
-  const totalMini = miniMaint.status.value ? miniMaint.status.value.done + miniMaint.status.value.pending : s?.photoCount ?? l.photoCount
-  const totalHash = hashMaint.status.value ? hashMaint.status.value.done + hashMaint.status.value.pending : s?.photoCount ?? l.photoCount
-  const totalHeic = heicMaint.status.value?.eligible ?? s?.heicEligible ?? 0
-  const totalPv = pvMaint.status.value?.eligible ?? s?.previewEligible ?? 0
+  // 会重新生成的张数：补齐不了的（缺原图 / 缺缩略图）不算
+  const rebuildable = (kind: CacheKind) => {
+    const c = rowCounts(kind, l)
+    return c ? c.total - c.blocked : 0
+  }
+  const totalThumb = s?.photoCount ?? l.photoCount
+  const totalMini = rebuildable('mini-thumb')
+  const totalHash = rebuildable('thumbhash')
+  const totalHeic = s?.heicEligible ?? 0
+  const totalPv = s?.previewEligible ?? 0
   const map: Record<RebuildCtx['key'], Omit<RebuildCtx, 'key' | 'root'>> = {
     thumb: {
       title: '全部重新生成缩略图',
@@ -1694,7 +1754,6 @@ async function doRebuildCache() {
 function onPreviewLimitSaved() {
   void storage.load()
   void loadMaintSummary()
-  if (cur.value) void pvMaint.load(cur.value.root)
 }
 
 /** 问服务端这批改动会清掉多少预览；不会改成按需时不用问。读取失败会抛出，调用方不得继续修改 */
@@ -1809,21 +1868,17 @@ async function runBatchOp() {
   try {
     const mode = batchOpMode.value
     let queued = 0
-    for (const k of batchOpPlan.value.kinds) {
-      if (!batchOpKinds.value.includes(k.key)) continue
+    // 先把要处理的全部记成进行中（记了之后计划里就没有它们了，所以先取出来）
+    const jobs = batchOpPlan.value.kinds
+      .filter((k) => batchOpKinds.value.includes(k.key))
+      .map((k) => ({ key: k.key, libs: mode === 'fill' ? k.fillLibs : k.rebuildLibs }))
+    for (const j of jobs) beginOp(j.libs, j.key, 'build')
+    for (const k of jobs) {
       const meta = CACHE_CHOICES.find((c) => c.key === k.key)
       if (!meta) continue
       // 只处理真正会生成的图库（被规则跳过的不发请求）
-      for (const l of mode === 'fill' ? k.fillLibs : k.rebuildLibs) {
-        try {
-          const data = await authJson(meta.url, 'POST', { root: l.root, mode })
-          if (data?.task) {
-            adoptTask(data.task as TaskInfo)
-            queued++
-          }
-        } catch (e: any) {
-          if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
-        }
+      for (const l of k.libs) {
+        if (await startBackfill(meta.url, l, k.key, mode)) queued++
       }
     }
     confirmKind.value = null
@@ -1831,6 +1886,26 @@ async function runBatchOp() {
   } finally {
     batchBusy.value = false
   }
+}
+
+/** 批量里给一个图库发补齐 / 重新生成；返回是否新加了任务 */
+async function startBackfill(url: string, l: LibraryInfo, kind: CacheKind, mode: MaintMode): Promise<boolean> {
+  const follow = (task: TaskInfo) => {
+    adoptTask(task)
+    followOpTask(l.root, kind, task)
+  }
+  try {
+    const data = await authJson(url, 'POST', { root: l.root, mode })
+    if (data?.task) {
+      follow(data.task as TaskInfo)
+      return true
+    }
+    dropOp([l], kind)
+  } catch (e: any) {
+    if (e?.data?.task) follow(e.data.task as TaskInfo)
+    else dropOp([l], kind)
+  }
+  return false
 }
 
 // 残留缓存清理
@@ -1889,12 +1964,6 @@ async function execSettingChange(ch: SettingChange): Promise<number> {
 async function refreshAfterWireChange() {
   void storage.load()
   void loadMaintSummary()
-  if (cur.value) {
-    void miniMaint.load(cur.value.root)
-    void hashMaint.load(cur.value.root)
-    void heicMaint.load(cur.value.root)
-    void pvMaint.load(cur.value.root)
-  }
 }
 
 function updateRememberedModes(next: RememberedPreviewModes) {
@@ -2107,6 +2176,8 @@ async function doBatchDeleteCache() {
   batchBusy.value = true
   batchOpError.value = ''
   let freed = 0
+  // 先把要清的全部记成进行中
+  for (const k of ctx.kinds) beginOp(ctx.libs, k, 'delete')
   try {
     for (const k of ctx.kinds) {
       const delUrl = KIND_META[k].delUrl
@@ -2114,19 +2185,14 @@ async function doBatchDeleteCache() {
       for (const l of ctx.libs) {
         const d = await authJson(delUrl, 'DELETE', { root: l.root })
         freed += Number(d?.freedBytes ?? 0)
+        doneOp(l.root, k, d?.finishedAt ?? new Date().toISOString())
       }
     }
     confirmKind.value = null
-    void storage.load()
-    void loadMaintSummary()
-    if (cur.value) {
-      void miniMaint.load(cur.value.root)
-      void hashMaint.load(cur.value.root)
-      void heicMaint.load(cur.value.root)
-      void pvMaint.load(cur.value.root)
-    }
     showRemoved(`已清理所选图库的缓存，腾出 ${formatBytes(freed)}`)
   } catch (e: any) {
+    // 已经清完的项各自记了结束时间，只撤掉还没轮到和失败的
+    for (const k of ctx.kinds) dropOp(ctx.libs.filter((l) => pendingOps.value[`${keyOf(l)}|${k}`]?.after === null), k)
     batchOpError.value = `清理失败：${e?.message || e}`
   } finally {
     batchBusy.value = false
@@ -2179,14 +2245,8 @@ async function doBatchKindFill() {
   batchOpError.value = ''
   try {
     const meta = KIND_META[ctx.kind]
-    for (const l of ctx.targets) {
-      try {
-        const d = await authJson(meta.url, 'POST', { root: l.root, mode: 'fill' })
-        if (d?.task) adoptTask(d.task as TaskInfo)
-      } catch (e: any) {
-        if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
-      }
-    }
+    beginOp(ctx.targets, ctx.kind, 'build')
+    for (const l of ctx.targets) await startBackfill(meta.url, l, ctx.kind, 'fill')
     confirmKind.value = null
     showRemoved(`已将 ${ctx.targets.length} 个图库的「${meta.label}」补齐任务加入队列`)
   } finally {
@@ -2218,14 +2278,8 @@ async function doBatchKindRebuild() {
   batchOpError.value = ''
   try {
     const meta = KIND_META[ctx.kind]
-    for (const l of ctx.targets) {
-      try {
-        const d = await authJson(meta.url, 'POST', { root: l.root, mode: 'rebuild' })
-        if (d?.task) adoptTask(d.task as TaskInfo)
-      } catch (e: any) {
-        if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
-      }
-    }
+    beginOp(ctx.targets, ctx.kind, 'build')
+    for (const l of ctx.targets) await startBackfill(meta.url, l, ctx.kind, 'rebuild')
     confirmKind.value = null
     showRemoved(`已将 ${ctx.targets.length} 个图库的「${meta.label}」重新生成任务加入队列`)
   } finally {
@@ -2280,22 +2334,18 @@ async function doBatchKindDelete() {
   batchBusy.value = true
   batchOpError.value = ''
   let freed = 0
+  beginOp(ctx.targets, ctx.kind, 'delete')
   try {
     for (const l of ctx.targets) {
       const d = await authJson(delUrl, 'DELETE', { root: l.root })
       freed += Number(d?.freedBytes ?? 0)
+      doneOp(l.root, ctx.kind, d?.finishedAt ?? new Date().toISOString())
     }
     confirmKind.value = null
-    void storage.load()
-    void loadMaintSummary()
-    if (cur.value) {
-      void miniMaint.load(cur.value.root)
-      void hashMaint.load(cur.value.root)
-      void heicMaint.load(cur.value.root)
-      void pvMaint.load(cur.value.root)
-    }
     showRemoved(`已清理所选图库的${KIND_META[ctx.kind].label}缓存，腾出 ${formatBytes(freed)}`)
   } catch (e: any) {
+    // 已经清完的项各自记了结束时间，只撤掉还没轮到和失败的
+    dropOp(ctx.targets.filter((l) => pendingOps.value[`${keyOf(l)}|${ctx.kind}`]?.after === null), ctx.kind)
     batchOpError.value = e?.message || '清理失败'
   } finally {
     batchBusy.value = false

@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { settleLibraryStorage } from '../services/libraryStorage'
 import { requireToken } from '../middleware/auth'
 import { route } from '../utils/apiError'
 import { deleteLibraryPreviews, getPreviewStatus, type PreviewBackfillMode } from '../services/previewBackfill'
@@ -64,6 +65,6 @@ previewsRouter.delete(
       return res.status(409).json({ error: '有扫描或预览任务在进行，结束后再删除' })
     }
     const result = deleteLibraryPreviews(p.root)
-    res.json({ ...result, status: getPreviewStatus(p.root) })
+    res.json({ ...result, finishedAt: settleLibraryStorage() })
   }),
 )

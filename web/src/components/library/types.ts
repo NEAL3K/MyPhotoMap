@@ -28,15 +28,23 @@ export type LibraryInfo = {
 export type LibraryMaintSummary = {
   root: string | null
   photoCount: number
-  thumbDone: number
-  miniDone: number
-  thumbhashDone: number
+  /** xxDone：已有几张（以硬盘上的文件为准）；null 表示后台还没统计完，界面显示「统计中…」 */
+  thumbDone: number | null
+  miniDone: number | null
+  thumbhashDone: number | null
   thumbhashBytes: number
   heicEligible: number
-  /** null 表示硬盘快照尚未算完，界面显示「统计中…」 */
   heicDone: number | null
   previewEligible: number
-  previewDone: number
+  previewDone: number | null
+  /** xxBlocked：缺着但补齐不了的张数（缩略图、HEIC、高像素预览缺原图，迷你缩略图、占位图缺缩略图） */
+  thumbBlocked: number | null
+  miniBlocked: number | null
+  thumbhashBlocked: number | null
+  heicBlocked: number | null
+  previewBlocked: number | null
+  /** 界面叠加：这几项正在清理 / 生成中，新张数到达前不显示旧数（见 cachePending.ts） */
+  busy?: Partial<Record<'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', string>>
   /** 仅在硬盘快照未就绪时作兜底；展示一律优先取 /api/libraries/storage 快照 */
   previewBytes: number
 }

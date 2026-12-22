@@ -40,3 +40,13 @@ export function makeCacheAllowed(kind: RuleKind): (root: string | null) => boole
 export function scopeSkipReason(kind: RuleKind, root: string | null | undefined): SkipReason | null {
   return root === undefined ? null : cacheSkipReason(kind, root)
 }
+
+/**
+ * 生成缩略图要读哪个文件（补齐任务与张数统计共用）：普通照片读原图；HEIC 优先读已转换的图，
+ * 没有时读原图顺手转换，图库停用了 HEIC 转换就读不了（null）。读原图的情况还要调用方确认原图在不在
+ */
+export function thumbSource(mimeType: string | null, hasHeicPreview: boolean, heicAllowed: boolean): 'heic-preview' | 'original' | null {
+  if (mimeType !== 'image/heic') return 'original'
+  if (hasHeicPreview) return 'heic-preview'
+  return heicAllowed ? 'original' : null
+}

@@ -202,7 +202,7 @@ const miniCell = (l: LibraryInfo) => cellText('mini-thumb', l)
 const hashCell = (l: LibraryInfo) => cellText('thumbhash', l)
 
 function cacheCell(l: LibraryInfo) {
-  if (!props.cacheReady) return '…'
+  if (!props.cacheReady || props.summaries[keyOf(l)]?.busy) return '…'
   const b = props.cacheBytesByKey[keyOf(l)] ?? 0
   return b > 0 ? formatBytes(b) : '—'
 }

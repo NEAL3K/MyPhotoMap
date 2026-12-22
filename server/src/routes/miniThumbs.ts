@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { settleLibraryStorage } from '../services/libraryStorage'
 import { requireToken } from '../middleware/auth'
 import { route } from '../utils/apiError'
 import { deleteLibraryMiniThumbs, getMiniThumbStatus, type MiniThumbBackfillMode } from '../services/miniThumbBackfill'
@@ -64,6 +65,6 @@ miniThumbsRouter.delete(
       return res.status(409).json({ error: '有相关任务在进行，结束后再删除' })
     }
     const result = deleteLibraryMiniThumbs(p.root)
-    res.json({ ...result, status: getMiniThumbStatus(p.root) })
+    res.json({ ...result, finishedAt: settleLibraryStorage() })
   }),
 )
