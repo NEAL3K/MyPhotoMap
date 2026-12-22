@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Home from './pages/Home.vue'
-import Home2 from './pages/Home2.vue'
 import Gallery from './pages/Gallery.vue'
 import MapGlobe from './pages/MapGlobe.vue'
 import CelestialMap from './pages/CelestialMap.vue'
@@ -12,11 +11,9 @@ import AlbumDetail from './pages/AlbumDetail.vue'
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    // 画廊是应用首页；/home、/home2 保留为仅可通过地址访问的隐藏页面
+    // 画廊是应用首页；/home 保留为仅可通过地址访问的隐藏页面
     { path: '/', redirect: '/gallery' },
     { path: '/home', component: Home },
-    // 新增一版可选 Home 设计：基于相机背面 UI 的 Home2 页面
-    { path: '/home2', component: Home2 },
     // 相册墙（导航里的“相册”）与相册内页；/albums/loose 是散页
     { path: '/albums', component: AlbumWall },
     { path: '/albums/:id', component: AlbumDetail },

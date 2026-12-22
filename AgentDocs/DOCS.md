@@ -128,7 +128,7 @@
 
 下面这些代码目前没有对应的文档。PR 只改了它们时，核对流程不报「对照表缺这块代码」。
 
-- `web/src/pages/Home.vue`、`Home2.vue`、`Group.vue`、`CelestialMap.vue`，以及 `web/src/components/home/`、`web/src/Assets/`（隐藏页面、星图和素材）；
+- `web/src/pages/Home.vue`、`Group.vue`、`CelestialMap.vue`，以及 `web/src/components/home/`（隐藏页面和星图）；
 - `web/src/components/MapCluster.vue`、`PhotoHoverPreview.vue`、`ThumbnailPreview.vue`，`web/src/utils/clustering.ts`、`screenCluster.ts`、`mapMarkers.ts`（足迹页和星图的气泡聚合与悬浮预览，足迹页只有入场和图层两份文档）；
 - `server/scripts/`、`server/src/scripts/`里的一次性脚本（`dump-photos.ts`、`reset-db.ts`、`scan-once.ts`、`update-aspect-ratio.ts`、`backfill-focus-point.ts`）；
 - `server/test/`（后端的自动测试，`pnpm test` 运行，各测试对应的功能见各自的文档）；

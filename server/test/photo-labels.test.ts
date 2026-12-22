@@ -120,8 +120,8 @@ describe('接口里的分类和地点名', () => {
 })
 
 it('界面不再自己从 EXIF 推分类和名称', () => {
-  // 这两处显示的是原样字段（不是上面的名称规则）：查看器的焦距读数，/home2 只写型号
-  const allowed: Record<string, number> = { 'components/gallery/PhotoViewer.vue': 1, 'pages/Home2.vue': 2 }
+  // 这一处显示的是原样字段（不是上面的名称规则）：查看器的焦距读数
+  const allowed: Record<string, number> = { 'components/gallery/PhotoViewer.vue': 1 }
   const src = path.join(root, 'web/src')
   const found: Record<string, number> = {}
   for (const name of fs.readdirSync(src, { recursive: true, encoding: 'utf8' })) {

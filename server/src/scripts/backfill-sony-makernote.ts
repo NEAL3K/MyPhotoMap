@@ -15,7 +15,7 @@ import { recomputeSequenceGroups } from '../services/sequenceGroups'
 
 /**
  * 存量修正：为受旧版 ExifTool（Sony MakerNote 0x9416 / 0x940e 错位）影响的照片
- * （ILCE-7RM6 机身直出 + 缺失 Make/Model 但同样中招的 example-photo.jpg）
+ * （ILCE-7RM6 机身直出）
  * 从原图重新提取 EXIF 拍摄参数与连拍线索并写回数据库，然后重算连拍 / 包围分组。
  *
  * 用法：
@@ -32,7 +32,6 @@ const TARGET_SQL = `
          burstUuid, bracketMode, bracketShot, focusPosition
   FROM photos
   WHERE (json_extract(exif, '$.Model') = 'ILCE-7RM6' AND (software IS NULL OR software LIKE 'ILCE-7RM6%'))
-     OR storageKey LIKE '%example-photo.jpg'
   ORDER BY storageKey
 `
 
@@ -204,12 +203,6 @@ async function main() {
         for (const f of r.changedFields) fieldCounts[f] = (fieldCounts[f] ?? 0) + 1
         if (samples.length < 5 && r.sampleDiff) {
           samples.push({ file: r.row.storageKey, diff: r.sampleDiff })
-        } else if (
-          r.row.storageKey.includes('DSC00249') ||
-          r.row.storageKey.includes('DSC05755') ||
-          r.row.storageKey.includes('example-photo')
-        ) {
-          samples.push({ file: r.row.storageKey, diff: r.sampleDiff ?? {} })
         }
       } else if (r.status === 'unchanged') {
         unchanged++
