@@ -6,7 +6,7 @@
             <button type="button" class="pin-btn" :class="{ collapsed: monthCollapsed }" :aria-expanded="!monthCollapsed"
                 :aria-label="`${monthCollapsed ? '展开' : '折叠'}整个月：${current.monthTitle}`"
                 @click="emit('toggle', 'month', current.month.fullMonth, $event.detail === 0)">
-                <svg class="chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
+                <svg class="chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
                     stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="6 9 12 15 18 9" />
                 </svg>
@@ -32,7 +32,7 @@
                             :aria-expanded="!dayCollapsed"
                             :aria-label="`${dayCollapsed ? '展开' : '折叠'}这一天：${current.dayText}`"
                             @click="emit('toggle', 'day', current.day.fullDate, $event.detail === 0)">
-                            <svg class="chevron" viewBox="0 0 24 24" width="12" height="12" fill="none"
+                            <svg class="chevron" viewBox="0 0 24 24" width="14" height="14" fill="none"
                                 stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
                                 aria-hidden="true">
                                 <polyline points="6 9 12 15 18 9" />
@@ -139,7 +139,16 @@ const pressed = computed(() => {
     background: var(--g-bg);
 }
 
-/* 左右与照片列对齐；胶片条、窄窗口下右上角三个图标落在这一行，给它们让位 */
+/* 左右留白与 main 一致，里面照片列的位置才和下面的标题相同 */
+.pin {
+    padding: 0 calc(72px - var(--scroll-lock-w, 0px)) 0 24px;
+}
+
+/*
+ * 箭头、文字起点和张数右边缘与月标题对齐：左 6px + 按钮内距 10px = 月标题的 16px，右 12px 同月标题的内距
+ * （悬停底色比文字多向外伸 10px）。胶片条、窄窗口下右上角三个图标落在这一行，
+ * 照片列右侧的空白放不下它们时，张数改为让到图标左边
+ */
 .pin-inner {
     display: flex;
     align-items: center;
@@ -147,8 +156,8 @@ const pressed = computed(() => {
     height: 100%;
     max-width: 1400px;
     margin: 0 auto;
-    box-sizing: content-box;
-    padding: 0 calc(72px + var(--pin-right-space) - var(--scroll-lock-w, 0px)) 0 24px;
+    box-sizing: border-box;
+    padding: 0 max(12px, var(--pin-right-space) - max(0px, (100% - 1400px) / 2)) 0 6px;
 }
 
 .pin-clip {
@@ -170,7 +179,7 @@ const pressed = computed(() => {
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     height: 32px;
     padding: 0 10px;
     border: 0;
@@ -264,20 +273,20 @@ html[data-motion='low'] .pin-btn {
     transition: none;
 }
 
-/* 很窄时收紧间距，给地名多留些位置。时间轴的刻度在这一行下面，右侧不用让它 */
+/* 很窄时收紧日期一侧的间距，给地名多留些位置；年月一侧保持与月标题对齐 */
 @media (max-width: 640px) {
-    .pin-inner {
-        gap: 2px;
-        padding: 0 12px;
-    }
-
+    .pin-inner,
     .pin-move {
-        gap: 4px;
+        gap: 2px;
     }
 
     .pin-btn {
+        padding-right: 4px;
+    }
+
+    .pin-day {
         gap: 4px;
-        padding: 0 6px;
+        padding-left: 4px;
     }
 }
 </style>
