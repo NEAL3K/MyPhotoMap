@@ -1,7 +1,7 @@
 /**
  * 把旧库里换算过的拍摄时间（UTC）改回钟点，分两步：
- * 1. prepareDB 里：先备份，再只用库里已有的数据在一个事务里改完（记录了时区的照片到这一步就是准的；
- *    其余先保持现在显示的钟点，标记 timePending）。中途断了整个回滚，下次启动重做。
+ * 1. prepareDB 里：先备份，再只用库里已有的数据在一个事务里改完。钟点确实来自照片里带时区的拍摄时间的，
+ *    到这一步就是准的；其余先保持现在显示的钟点，标记 timePending。中途断了整个回滚，下次启动重做。
  * 2. 启动后：从原图补读标记过的照片（只读原图）。逐张提交，断了、硬盘没连上，下次启动或扫描时接着做。
  */
 import fs from 'node:fs'
@@ -64,11 +64,26 @@ export function upgradeCaptureTimes(d: Database.Database): number {
       const min = parseOffsetMinutes(offset)
       const t = Date.parse(r.dateTaken)
       // 与升级前界面显示的钟点一致：记录了时区按它还原，没有按本机时区
+      // 原图不在、补读不了时就一直保持这个钟点
       const wall = Number.isNaN(t) ? null : min != null ? new Date(t + min * 60_000).toISOString().slice(0, -1) : wallFromDate(new Date(t))
-      update.run(wall, offset, offset ? 0 : 1, stripDateTags(r.exif), r.id)
+      update.run(wall, offset, takenFromExif(r.exif, r.dateTaken) ? 0 : 1, stripDateTags(r.exif), r.id)
     }
     return rows.length
   })()
+}
+
+/**
+ * 旧值是不是照片里带时区的拍摄时间换算来的。只看有没有时区不够：没写日期的照片也可能记了时区，
+ * 它的旧值来自文件名或修改时间（按电脑时区换算），要读原图才知道该是几点、有没有时区
+ */
+function takenFromExif(exif: string | null, dateTaken: string): boolean {
+  if (!exif) return false
+  try {
+    const obj = JSON.parse(exif)
+    return obj.DateTimeOriginal === dateTaken && parseOffsetMinutes(obj.OffsetTimeOriginal) != null
+  } catch {
+    return false
+  }
 }
 
 // exif JSON 里原来另存着一份换算过的时间，删掉：拍摄时间只有 dateTaken 一处

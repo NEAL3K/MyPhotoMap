@@ -16,6 +16,8 @@ const sharp = (await import('sharp')).default
 const { queryPhotos } = await import('../src/services/photoQuery')
 const { backupBeforeUpgrade, refreshPendingCaptureTimes, UpgradeBlockedError } = await import('../src/services/captureTimeUpgrade')
 const { takenMs, wallText } = await import('../src/services/days')
+const { readCaptureTime } = await import('../src/services/captureTime')
+const { readExifTags } = await import('../src/services/exif')
 const web = await import('../../web/src/utils/localDay')
 
 const lib = path.join(home.dir, 'lib')
@@ -49,6 +51,10 @@ describe('拍摄时间存钟点', () => {
     await photo('unknown', { DateTimeOriginal: '2024:03:05 06:07:08' })
     // 悉尼这一天没有 02:30（夏令时拨快），钟点照原样存
     await photo('2024_10_06_02_30_name')
+    // 没有任何拍摄日期、但记了时区：日期分别来自文件名和修改时间
+    await photo('2025_04_15_00_36_offset', { OffsetTimeOriginal: '+08:00' })
+    const byMtime = await photo('mtime_offset', { OffsetTimeOriginal: '+10:00' })
+    fs.utimesSync(byMtime, new Date(2025, 4, 9, 2, 53, 29), new Date(2025, 4, 9, 2, 53, 29))
     await scanOnce(lib)
   })
   after(async () => {
@@ -106,9 +112,12 @@ describe('拍摄时间存钟点', () => {
     const exif = (title: string, extra: Record<string, unknown>) => JSON.stringify({ ...JSON.parse(row(title).exif), ...extra })
     // 以前按坐标推断时区换算、但没把时区存下来：在悉尼显示成 22:18
     set.run('2018-09-30T12:18:53.000Z', exif('inferred', { DateTimeOriginal: '2018-09-30T12:18:53.000Z' }), 'inferred')
-    set.run('2024-12-31T14:30:00.000Z', exif('recorded', { OffsetTimeOriginal: '+09:00' }), 'recorded')
+    set.run('2024-12-31T14:30:00.000Z', exif('recorded', { OffsetTimeOriginal: '+09:00', DateTimeOriginal: '2024-12-31T14:30:00.000Z' }), 'recorded')
     set.run('2024-03-04T19:07:08.000Z', exif('unknown', {}), 'unknown')
     set.run('2024-10-05T16:30:00.000Z', exif('2024_10_06_02_30_name', {}), '2024_10_06_02_30_name')
+    // 旧版把文件名、修改时间按电脑时区换算，时区标签原样留在 exif 里
+    set.run(new Date(2025, 3, 15, 0, 36).toISOString(), exif('2025_04_15_00_36_offset', { OffsetTimeOriginal: '+08:00' }), '2025_04_15_00_36_offset')
+    set.run(new Date(2025, 4, 9, 2, 53, 29).toISOString(), exif('mtime_offset', { OffsetTimeOriginal: '+10:00' }), 'mtime_offset')
     db.prepare("UPDATE photos SET portfolioPick = 1, placeOverride = '手动地名' WHERE title = 'inferred'").run()
   }
 
@@ -135,6 +144,21 @@ describe('拍摄时间存钟点', () => {
     }
   })
 
+  it('升级并补读后，每张都和现在重新读原图的结果一样', async () => {
+    closeDB()
+    prepareDB()
+    await refreshPendingCaptureTimes()
+    for (const r of getDB().prepare('SELECT * FROM photos ORDER BY title').all() as Record<string, any>[]) {
+      const fresh = await readCaptureTime(r.storageKey, await readExifTags(r.storageKey), fs.statSync(r.storageKey).mtime)
+      assert.deepEqual([r.title, r.dateTaken, r.tzOffset, r.tzInferred, r.timePending], [r.title, fresh.dateTaken, fresh.tzOffset, fresh.tzInferred, 0])
+    }
+    assert.deepEqual(timeOf('2025_04_15_00_36_offset'), ['2025-04-15T00:36:00.000', null, 0])
+    assert.deepEqual(timeOf('mtime_offset'), ['2025-05-09T02:53:29.000', null, 0])
+    // 换回旧格式，接着测分步的行为
+    fs.rmSync(path.join(home.dir, 'data', 'backups'), { recursive: true, force: true })
+    downgrade()
+  })
+
   it('升级：先备份；记录了时区的直接算出钟点，其余保持现在显示的时间并待补读；重复运行不再改', async () => {
     closeDB()
     prepareDB()
@@ -155,7 +179,7 @@ describe('拍摄时间存钟点', () => {
     const file = row('inferred').storageKey as string
     fs.renameSync(file, `${file}.off`)
     const first = await refreshPendingCaptureTimes()
-    assert.equal(first.left, 1)
+    assert.equal(first.left, 1) // 其余连得上的都补完了
     assert.equal(row('inferred').dateTaken, '2018-09-30T22:18:53.000')
     assert.equal(row('inferred').timePending, 1)
     fs.renameSync(`${file}.off`, file)
