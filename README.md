@@ -127,9 +127,9 @@
 
 ### 近期计划
 
-- [ ] 相机 RAW 格式支持（[#192](https://github.com/NEAL3K/MyPhotoMap/issues/192)）
-- [ ] 重做星图，适配现在的界面和使用方式（[#194](https://github.com/NEAL3K/MyPhotoMap/issues/194)）
-- [ ] 无 GPS 照片手动补全地点（[#190](https://github.com/NEAL3K/MyPhotoMap/issues/190)），后续扩展 GPX 轨迹自动匹配
+- [ ] 相机 RAW 格式支持（[#8](https://github.com/NEAL3K/MyPhotoMap/issues/8)）
+- [ ] 重做星图，适配现在的界面和使用方式（[#9](https://github.com/NEAL3K/MyPhotoMap/issues/9)）
+- [ ] 无 GPS 照片手动补全地点（[#7](https://github.com/NEAL3K/MyPhotoMap/issues/7)），后续扩展 GPX 轨迹自动匹配
 - [ ] 适配更多相机品牌的连拍与包围曝光识别（尼康、富士、佳能更多机型等）
 - [ ] 重复与相似照片识别，辅助跨目录去重与连拍挑片
 - [ ] 选片标记（星级评分、自定义标签）
