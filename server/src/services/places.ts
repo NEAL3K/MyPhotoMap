@@ -2,6 +2,7 @@ import { getDB } from '../db'
 import { distanceMeters } from '../utils/gcj02'
 import { geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, RULES_VERSION, type PlaceCandidate, type RawRecord } from './geo'
 import { QuotaExceededError } from './apiUsage'
+import { usesAmap } from './region'
 
 /**
  * 地点组：把相邻拍摄的照片归成一组，每组只请求一次地理编码。
@@ -232,17 +233,24 @@ export async function geocodeGroup(id: number): Promise<{ ok: boolean; error?: s
   }
 }
 
-// 串行处理“待请求”的组：geocodedAt 为空，或上次请求出错（geocodeError 非空，含已命名组重新获取失败）。
-// force 时全部；ids 指定时只处理这些组。额度用完即停止
+/** 查询分两队：高德一队，Mapbox + Google 一队。两队同时进行，队内一个查完再查下一个 */
+export type GeocodeQueue = 'amap' | 'google'
+export const queueOf = (g: { lat: number; lng: number }): GeocodeQueue => (usesAmap(g.lat, g.lng) ? 'amap' : 'google')
+
+export type QueueResult = { done: number; failed: number; quotaExceeded: boolean; firstError: string }
+
+// 处理“待请求”的组：geocodedAt 为空，或上次请求出错（geocodeError 非空，含已命名组重新获取失败）。
+// force 时全部；ids 指定时只处理这些组。某一队的服务额度用完只停那一队
 export async function geocodePendingGroups(
   opts: {
     force?: boolean
     ids?: number[]
-    // 每查完一个组检查一次，返回 true 就停止（后台任务被取消）
+    // 每查一个组之前检查，返回 true 就停止（后台任务被取消）
     shouldStop?: () => boolean
+    // index 是两队合计已查完的个数
     onProgress?: (info: { index: number; total: number; group: { id: number; lat: number; lng: number }; ok: boolean; autoName: string | null; provider: string | null; error?: string }) => void
   } = {},
-): Promise<{ done: number; failed: number; quotaExceeded: boolean }> {
+): Promise<{ done: number; failed: number; quotaExceeded: boolean; queues: Record<GeocodeQueue, QueueResult> }> {
   const db = getDB()
   let groups = db
     .prepare(`SELECT id, lat, lng FROM place_groups ${opts.force || opts.ids ? '' : 'WHERE geocodedAt IS NULL OR geocodeError IS NOT NULL'} ORDER BY id`)
@@ -251,23 +259,38 @@ export async function geocodePendingGroups(
     const want = new Set(opts.ids)
     groups = groups.filter((g) => want.has(g.id))
   }
-  let done = 0
-  let failed = 0
-  let quotaExceeded = false
-  for (let i = 0; i < groups.length; i++) {
-    const g = groups[i]
-    const r = await geocodeGroup(g.id)
-    if (r.ok) done++
-    else failed++
-    const row = db.prepare('SELECT autoName, provider FROM place_groups WHERE id = ?').get(g.id) as { autoName: string | null; provider: string | null }
-    opts.onProgress?.({ index: i + 1, total: groups.length, group: g, ok: r.ok, autoName: row.autoName, provider: row.provider, error: r.error })
-    if (r.quota) {
-      quotaExceeded = true
-      break
+  let index = 0
+  const run = async (queue: GeocodeQueue): Promise<QueueResult> => {
+    const res: QueueResult = { done: 0, failed: 0, quotaExceeded: false, firstError: '' }
+    for (const g of groups.filter((x) => queueOf(x) === queue)) {
+      if (opts.shouldStop?.()) break
+      const r = await geocodeGroup(g.id)
+      if (r.ok) res.done++
+      else {
+        res.failed++
+        res.firstError ||= r.error ?? ''
+      }
+      const row = db.prepare('SELECT autoName, provider FROM place_groups WHERE id = ?').get(g.id) as { autoName: string | null; provider: string | null }
+      opts.onProgress?.({ index: ++index, total: groups.length, group: g, ok: r.ok, autoName: row.autoName, provider: row.provider, error: r.error })
+      if (r.quota) {
+        res.quotaExceeded = true
+        break
+      }
     }
-    if (opts.shouldStop?.()) break
+    return res
   }
-  return { done, failed, quotaExceeded }
+  // 等两队都停下再返回；其中一队意外抛错时，另一队不会在返回之后还在后台跑
+  const settled = await Promise.allSettled([run('amap'), run('google')])
+  const [amap, google] = settled.map((s) => {
+    if (s.status === 'rejected') throw s.reason
+    return s.value
+  })
+  return {
+    done: amap.done + google.done,
+    failed: amap.failed + google.failed,
+    quotaExceeded: amap.quotaExceeded || google.quotaExceeded,
+    queues: { amap, google },
+  }
 }
 
 // 仅用已存候选按当前规则重算 autoName（不发请求）
@@ -389,7 +412,8 @@ export async function fetchFarCandidates(id: number): Promise<{ ok: boolean; quo
   if (g.farFetchedAt) return { ok: true }
   if (g.provider !== 'amap' && g.provider !== 'google') return { ok: false, error: '这个地点组还没有完成地理编码' }
   try {
-    const r = g.provider === 'google' ? await googleNearby(g.lat, g.lng, 3000, 'far') : await fetchAmapFar(g.lat, g.lng)
+    // 按坐标选服务，和查询地名一致：旧版本用高德查过的港澳组，远处景点也走 Google
+    const r = usesAmap(g.lat, g.lng) ? await fetchAmapFar(g.lat, g.lng) : await googleNearby(g.lat, g.lng, 3000, 'far')
     const near = parseCandidates(g.candidates).filter((c) => !isFar(c))
     // 与已有近处候选重复的去掉（按 placeId 或同名）；远处结果里同名的（如一串同名小湖）只留最近的
     const nearIds = new Set(near.map((c) => c.placeId).filter(Boolean))
