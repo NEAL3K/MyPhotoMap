@@ -117,6 +117,7 @@
 | `AgentDocs/UI.md` | `web/src/composables/shortcuts.ts`；`web/src/directives/tooltip.ts`；`web/src/styles.css`（`.app-tooltip`、`.tip-host`、字体变量）；`web/src/components/settings/panes/ShortcutsPane.vue`、`web/src/components/settings/settings.css`、`web/src/components/settings/HelpTip.vue`；`web/src/components/nav/RulerNav.vue`、`web/src/components/PageTopBar.vue`；`web/src/components/gallery/PhotoViewer.vue`（快捷键处理的参考写法） | 界面规范：图标与文字按钮、悬浮提示、快捷键登记、无障碍、分组与层级、字体、深色顶栏、滚动与展开、同一个数只算一次、界面稳定、同类控件 |
 | `AgentDocs/COPY.md` | 无对应代码（约束全站界面文案与 `docs/` 术语） | 界面文案规范：选词原则（日常常用词且不说口语安抚）、选填标记与报错格式、禁用词对照、全应用术语表、按钮与提示长度规则、自查方法 |
 | `AgentDocs/DATA.md` | `server/src/db.ts`；`server/src/services/scan.ts`、`libraries.ts`、`libraryRoot.ts`、`librarySettings.ts`、`libraryStorage.ts`、`libraryRelocate.ts`、`cacheMigration.ts`、`albums.ts`、`albumMoves.ts`、`photoFilter.ts`、`editDetection.ts`、`sequenceGroups.ts`、`places.ts`、`screenPreview.ts`、`reset.ts`、`*Backfill.ts`；`server/src/utils/cacheNames.ts`、`keys.ts`、`folderPath.ts`、`scanRoot.ts`；`server/src/scripts/` | 数据依赖：照片 id 与路径怎么来、按照片 id / 路径引用的表和字段、缓存文件命名、路径比较规则、派生数据与用户数据、改动前检查清单 |
+| `AgentDocs/SOURCES.md` | 来源清单（第 2 节）里列出的文件和测试 | 同一个数据只有一个来源：规则、来源清单、普查办法与提示词、自动检查 |
 | `AgentDocs/WORKFLOW.md` | `.github/`（`ISSUE_TEMPLATE/`、`pull_request_template.md`）；`server/package.json`、`web/package.json`（预览用的启动命令） | Issue、分支、提交、PR、合并、看板、Milestone、Release 的流程与约定，本地预览的做法 |
 | `AgentDocs/DEBUGGING.md` | 无对应代码 | 排查主人反馈 bug 的做法：先列方向、细问主人、做小实验，再查；卡住就停下再问 |
 | `AgentDocs/CLEANUP.md` | 无对应代码 | 任务收尾清理临时文件的规则 |
