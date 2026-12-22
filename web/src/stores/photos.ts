@@ -78,7 +78,8 @@ export interface Photo {
   // exif 字段在数据库中为 JSON 字符串，这里统一转换为对象，便于前端使用
   exif?: PhotoExif | null
   // 是否被自动识别为修过的照片（1 / 0）
-  isEdited?: number | null
+  isEdited?: number | null // 自动识别结果，只用于修图信息；判断是不是成片用 isFinal
+  isFinal?: number // 1 / 0，服务端算好的成片结果（含手动标记）
   // 识别命中的原因码（JSON 数组字符串）
   editReasons?: string | null
   // 修图软件线索（EXIF Software / XMP CreatorTool）、文件修改时间（ISO）、导出前的源文件名
@@ -183,10 +184,16 @@ export const usePhotosStore = defineStore('photos', {
     items: [] as Photo[],
     loading: false,
     error: '' as string | null,
+    markVersion: 0, // 手动成片标记改过几次；按成片筛选的结果据此重新查询
   }),
   actions: {
+    /** 把服务端返回或广播的成片标记结果写到已读进来的照片上 */
+    applyMark(mark: { id: string; portfolioPick: number | null; isFinal: number }) {
+      const photo = this.items.find((p) => p.id === mark.id)
+      if (photo) Object.assign(photo, { portfolioPick: mark.portfolioPick, isFinal: mark.isFinal })
+    },
     /**
-     * 设置照片的作品集挑选状态，接口成功后同步本地对象
+     * 设置照片的手动成片标记，接口成功后同步本地对象
      */
     async setPortfolioPick(id: string, pick: 'add' | 'exclude' | 'auto') {
       const res = await fetch(`/api/photos/${encodeURIComponent(id)}/portfolio`, {
@@ -197,7 +204,8 @@ export const usePhotosStore = defineStore('photos', {
       if (!res.ok) throw new Error(await res.text())
       const data = await res.json()
       const photo = this.items.find((p) => p.id === id)
-      if (photo) photo.portfolioPick = data.portfolioPick
+      this.applyMark(data)
+      this.markVersion++
     },
     /**
      * 读取全部地点组的轻量信息（不含候选和照片）

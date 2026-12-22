@@ -53,8 +53,8 @@ class Context {
   constructor() {
     const db = getDB()
     const rows = db
-      .prepare(`SELECT p.id, p.dateTaken, ${DAY_SQL()} AS day, p.city, p.locationName, p.placeGroupId, p.isEdited FROM photos p`)
-      .all() as { id: string; dateTaken: string | null; day: string | null; city: string | null; locationName: string | null; placeGroupId: number | null; isEdited: number | null }[]
+      .prepare(`SELECT p.id, p.dateTaken, ${DAY_SQL()} AS day, p.city, p.locationName, p.placeGroupId, p.isFinal FROM photos p`)
+      .all() as { id: string; dateTaken: string | null; day: string | null; city: string | null; locationName: string | null; placeGroupId: number | null; isFinal: number }[]
     this.photos = []
     for (const r of rows) {
       if (!r.day) continue // 没有拍摄日期的照片不参与识别
@@ -67,7 +67,7 @@ class Context {
         city: r.city || null,
         loc: r.locationName || null,
         gid: r.placeGroupId,
-        edited: r.isEdited === 1,
+        edited: r.isFinal === 1,
       })
     }
     this.photos.sort((a, b) => a.dayN - b.dayN || (a.ts ?? 0) - (b.ts ?? 0) || (a.id < b.id ? -1 : 1))

@@ -4,14 +4,17 @@ import type { TaskInfo } from './tasks'
 
 /**
  * 全局事件通道（/ws/events）：数据被改动后通知所有已打开的界面刷新，不管改动来自界面还是命令行。
- * - albums-changed：相册被创建、修改、删除，或成员被手动调整（确认 / 合并建议也会新建相册）；
+ * - albums-changed：相册被创建、修改、删除，或成员被手动调整（确认 / 合并建议也会新建相册），或某张照片改了成片标记（带 photo）；
  * - presets-changed：预设被新建、修改、复制、恢复默认或删除；
  * - suggestions-changed：建议可能变了（预设变了，或有草稿被确认、合并、忽略、取消忽略）；
  * - storage-changed：图库占用空间的统计重新算完了（界面按需重新读取）；
  * - task：后台任务（扫描、查询地名、预览补生成）的状态或进度有变化，附带该任务的最新快照
  */
+/** 一张照片改了成片标记后的结果 */
+export type PhotoMark = { id: string; portfolioPick: number | null; isFinal: number }
+
 export type AppEvent =
-  | { type: 'albums-changed'; albumId?: number }
+  | { type: 'albums-changed'; albumId?: number; photo?: PhotoMark }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
   | { type: 'storage-changed' }

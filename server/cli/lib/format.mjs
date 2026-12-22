@@ -86,7 +86,7 @@ export function photosTable(photos, extra = []) {
     { title: '地名', get: (p) => p.locationName },
     { title: '来源', get: (p) => placeSourceLabel(p.placeSource) },
     { title: '城市', get: (p) => p.city },
-    { title: '成片', get: (p) => (p.isEdited === 1 ? '是' : '') },
+    { title: '成片', get: (p) => (p.isFinal === 1 ? '是' : '') },
     { title: '相机', get: (p) => p.camera },
     ...extra,
   ])
