@@ -64,7 +64,7 @@
 | 地点对话框「应用范围」的默认值与勾选、没勾照片时不能保存的原因 | `web/src/components/gallery/placeScope.ts`（`defaultScopeState`、`saveBlockedReason`） | 地点对话框：打开、换地点组、保存后、「保存」的提示 | 行为：`place-scope.test.ts` |
 | 照片的地名 | `photos.locationName` / `city` / `country`，由 `server/src/services/places.ts` 的 `resolvePhotos` 写入 | 画廊、查看器、相册、查询结果 | 无 |
 | 拍摄时间（钟点）与时区怎么从照片取 | `server/src/services/captureTime.ts` 的 `readCaptureTime`，存进 `dateTaken`、`tzOffset`、`tzInferred` | 扫描、升级后的补读 | 行为：`capture-store.test.ts` |
-| 拍摄时间的显示 | 直接读钟点 `dateTaken`；界面经 `web/src/utils/localDay.ts` 的 `localWallTime`，各处只决定显示格式 | 画廊卡片、查看器、`/home`、`/home2`、星图的分组页、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
+| 拍摄时间的显示 | 直接读钟点 `dateTaken`；界面经 `web/src/utils/localDay.ts` 的 `localWallTime`，各处只决定显示格式 | 画廊卡片、查看器、`/home`、星图的分组页、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
 | 拍摄时间比较先后的时刻 | `server/src/services/days.ts` 的 `takenMs`（SQL 里是 `taken_ms`、`photoFilter.ts` 的 `TAKEN_SQL`）；界面镜像 `localDay.ts` 的 `takenMs` | 排序、地点分组、连拍分组、成片判定、建议 | 两端比对 + 防绕过：`capture-time.test.ts`、`capture-store.test.ts` |
 | 拍摄时间的小时（时段用） | `days.ts` 的 `hourOf`（SQL 里是 `light_slot`）；界面镜像 `localDay.ts` 的 `photoHour` | 时段筛选、分面、相册排布 | 两端比对：`capture-time.test.ts` |
 | 照片属于哪一天（钟点里的日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组、地图悬停卡片 | 两端比对：`capture-time.test.ts` |
