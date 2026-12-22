@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { assertNoSecrets, loadLocalSecrets, webBuildEnv } from './secret-guard.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '..')
@@ -232,6 +233,7 @@ function buildWeb() {
     cwd: repoRoot,
     stdio: 'inherit',
     shell: true,
+    env: webBuildEnv(),
   })
   if (r.status !== 0) throw new Error('网页构建失败')
 }
@@ -291,6 +293,16 @@ function main() {
     notes: opts.notes,
   }
   fs.writeFileSync(path.join(stageAppDir, 'version.json'), JSON.stringify(versionJson, null, 2), 'utf8')
+
+  // 出包前扫一遍网页、后端和版本信息。更新包和安装包里的 app/ 都从这个暂存目录来
+  console.log('检查要打包的文件里有没有密钥…')
+  try {
+    assertNoSecrets(stageAppDir, loadLocalSecrets(repoRoot))
+  } catch (err) {
+    fs.rmSync(stageAppDir, { recursive: true, force: true })
+    console.error(`\n${err.message}`)
+    process.exit(1)
+  }
 
   // 4. 打出增量更新包 zip
   const updateZipName = `MyPhotoMap-update-${version}.zip`
