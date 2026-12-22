@@ -3,7 +3,7 @@
 import { api } from './client.mjs'
 import { usageError, EXIT, CliError } from './errors.mjs'
 import { FILTER_OPTIONS, buildFilter, hasFilterFlags } from './filters.mjs'
-import { dateRange, describeFilter, keyValues, photosTable, shortId, table } from './format.mjs'
+import { dateRange, describeFilter, keyValues, localDateTime, photosTable, shortId, table } from './format.mjs'
 import { discover } from './runtime.mjs'
 import { PRESET_COMMANDS, SUGGEST_COMMANDS } from './presets.mjs'
 
@@ -208,7 +208,7 @@ export const COMMANDS = [
         throw new CliError(`MyPhotoMap 没有运行（${info.reason}）`, { exitCode: EXIT.NOT_RUNNING, extra: { code: 'NOT_RUNNING', running: false, runtimeFile: info.file } })
       }
       const data = { running: true, port: info.port, pid: info.pid, startedAt: info.startedAt, runtimeFile: info.file }
-      return { data, text: () => keyValues([['状态', '运行中'], ['端口', info.port], ['进程号', info.pid], ['启动时间', info.startedAt], ['运行信息文件', info.file]]) }
+      return { data, text: () => keyValues([['状态', '运行中'], ['端口', info.port], ['进程号', info.pid], ['启动时间', localDateTime(info.startedAt)], ['运行信息文件', info.file]]) }
     },
   },
 
@@ -314,13 +314,12 @@ export const COMMANDS = [
       if (order) q.set('order', order)
       if (values.removed) {
         const removed = await api('GET', `/api/albums/${id}/removed?${q}`)
-        const fmtTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '-')
         const afterReset = (p) => (!album.filter ? '手动加入' : p.matchesFilter ? '会收回' : '不收回')
         return {
           data: { album, removed },
           text: () =>
             `${albumDetail(album)}\n\n${photosTable(removed.photos, [
-              { title: '移出时间', get: (p) => fmtTime(p.removedAt) },
+              { title: '移出时间', get: (p) => localDateTime(p.removedAt) },
               { title: '放回后', get: afterReset },
             ])}\n\n共被移出 ${removed.total} 张，显示 ${removed.photos.length} 张`,
         }

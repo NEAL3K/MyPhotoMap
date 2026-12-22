@@ -493,10 +493,10 @@ function buildSections(list: PlaceGroupSummary[]): GroupSection[] {
   })
   const map = new Map<string, GroupSection>()
   for (const g of sorted) {
-    const t = timeOf(g)
-    const d = t === null ? null : new Date(t)
-    const timeLabel = d ? `${d.getFullYear()} 年 ${d.getMonth() + 1} 月` : '未知时间'
-    const key = `${d ? d.getFullYear() * 100 + d.getMonth() : 'none'}|${g.city || ''}`
+    // 年月按拍摄地当地日期（后端给出），不按本机时区
+    const month = g.startDay?.slice(0, 7)
+    const timeLabel = month ? `${Number(month.slice(0, 4))} 年 ${Number(month.slice(5))} 月` : '未知时间'
+    const key = `${month ?? 'none'}|${g.city || ''}`
     let sec = map.get(key)
     if (!sec) {
       // 有时间没城市时只写年月；没时间有城市写“未知时间 · 城市”；两者都没有只写“未知时间”
@@ -538,6 +538,7 @@ function applyGroupToList(g: PlaceGroup) {
     country: g.country,
     district: g.district,
     startTime: g.startTime,
+    startDay: g.startDay,
     endTime: g.endTime,
     photoCount: g.photoCount,
     overrideCount: g.photos ? g.photos.filter((p) => p.placeOverride).length : old.overrideCount,

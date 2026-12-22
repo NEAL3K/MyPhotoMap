@@ -14,7 +14,7 @@
           <img :src="p.thumbnailUrl" :alt="p.title" />
           <div class="meta">
             <div class="title">{{ p.title }}</div>
-            <div class="date">{{ formatDate(p.dateTaken) }}</div>
+            <div class="date">{{ formatDate(p) }}</div>
           </div>
         </a>
       </div>
@@ -25,13 +25,15 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { exifOffset, localWallTime } from '@/utils/localDay'
 
 const route = useRoute()
 const photos = ref<any[]>([])
 
-function formatDate(d?: string) {
-  if (!d) return ''
-  try { return new Date(d).toLocaleString() } catch { return d }
+// 按拍摄地时间显示
+function formatDate(p: any) {
+  if (!p.dateTaken) return ''
+  return localWallTime(p.dateTaken, exifOffset(p.exif))?.toLocaleString(undefined, { timeZone: 'UTC' }) ?? p.dateTaken
 }
 
 async function load() {
