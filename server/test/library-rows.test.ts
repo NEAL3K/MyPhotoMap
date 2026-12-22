@@ -4,7 +4,7 @@ import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import { useTempHome } from './helpers'
 // 界面的纯函数：什么时候重读、哪些行播插入动画
-import { insertedRows, listOutOfDate } from '../../web/src/components/library/libraryRows'
+import { finishedScanIds, insertedRows, listOutOfDate, rowScanStatus, unreadScans } from '../../web/src/components/library/libraryRows'
 
 const home = useTempHome()
 const { getDB, prepareDB } = await import('../src/db')
@@ -84,5 +84,37 @@ describe('界面什么时候重读图库列表', () => {
     assert.deepEqual(insertedRows([real, placeholder], [real, { root: 'D:/b' }], ['D:/b']), [])
     // 重新指定位置之类换了根，没有扫描
     assert.deepEqual(insertedRows([real], [{ root: 'E:/a' }], []), [])
+  })
+})
+
+describe('扫描结束到读到新列表之间', () => {
+  // 扫描途中读到过一次：48 张。任务结束后、下一次列表回来前，不能把这个旧张数露出来
+  const row = { root: 'D:/b' }
+  const running = [{ id: 't1', kind: 'scan', target: 'D:/b', status: 'running' }]
+  const done = [{ id: 't1', kind: 'scan', target: 'D:/b', status: 'done' }]
+
+  it('结束后没读过列表时仍显示「正在扫描」，读到结束之后的列表才换成张数（新图库和重新扫描一样）', () => {
+    let settled = new Set<string>()
+    // 扫描中开始的读取，回来时不算数
+    const early = finishedScanIds(running)
+    settled = new Set([...settled, ...early])
+    assert.equal(rowScanStatus(row, unreadScans(done, settled), 0), '正在扫描')
+    assert.equal(rowScanStatus({ ...row, pending: true }, unreadScans(done, settled), 0), '正在扫描')
+    // 别的图库不受影响
+    assert.equal(rowScanStatus({ root: 'D:/a' }, unreadScans(done, settled), 0), null)
+    settled = new Set([...settled, ...finishedScanIds(done)])
+    assert.equal(rowScanStatus(row, unreadScans(done, settled), 0), null)
+  })
+
+  it('取消、失败的扫描同样处理；别的任务不算', () => {
+    for (const status of ['cancelled', 'failed']) assert.equal(unreadScans([{ ...done[0], status }], new Set()).length, 1)
+    assert.equal(unreadScans([{ ...done[0], kind: 'thumb' }], new Set()).length, 0)
+  })
+
+  it('列表一直读不到时不停在「正在扫描」', () => {
+    const unread = unreadScans(done, new Set())
+    assert.equal(rowScanStatus(row, unread, 2), '正在扫描')
+    assert.equal(rowScanStatus(row, unread, 3), null)
+    assert.equal(rowScanStatus({ ...row, pending: true }, unread, 3), '读取失败')
   })
 })

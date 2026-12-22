@@ -596,7 +596,7 @@ import './library-buttons.css'
 import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from './cachePending'
 import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, kindState, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
 import { cleanupNote, previewCleanupTitle } from './cleanupNotes'
-import { insertedRows, listOutOfDate } from './libraryRows'
+import { finishedScanIds, insertedRows, listOutOfDate, rowScanStatus, unreadScans } from './libraryRows'
 import { reloadGate } from '../../utils/reloadGate'
 import { subscribeLibraryEvents } from '../../composables/appEvents'
 
@@ -929,7 +929,29 @@ const freshKeys = ref(new Set<string>())
 const insertedKeys = ref(new Set<string>())
 let listLoaded = false
 let freshTimer: ReturnType<typeof setTimeout> | null = null
-function setList(list: LibraryInfo[]) {
+// 扫描结束后还没读到过列表的扫描任务、连续读取失败的次数（见 libraryRows.ts）
+const settledScans = ref(new Set<string>())
+const listFailures = ref(0)
+const unread = computed(() => unreadScans(tasks.value, settledScans.value))
+
+type ListRead = { libraries: LibraryInfo[]; finished: string[] }
+async function readLibraries(): Promise<ListRead> {
+  const finished = finishedScanIds(tasks.value)
+  try {
+    // 超时算读取失败，界面不能一直等着
+    const res = await fetch('/api/libraries', { signal: AbortSignal.timeout(10000) })
+    if (!res.ok) throw new Error(`请求失败（${res.status}）`)
+    const data = (await res.json()) as { libraries: LibraryInfo[] }
+    listFailures.value = 0
+    return { libraries: data.libraries ?? [], finished }
+  } catch (e) {
+    listFailures.value++
+    throw e
+  }
+}
+
+function setList({ libraries: list, finished }: ListRead) {
+  settledScans.value = new Set([...settledScans.value, ...finished])
   if (listLoaded) {
     const added = insertedRows(displayLibs.value, list, scanRoots.value).map(keyOf)
     if (added.length) {
@@ -1502,10 +1524,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const res = await fetch('/api/libraries')
-    if (!res.ok) throw new Error(`请求失败（${res.status}）`)
-    const data = (await res.json()) as { libraries: LibraryInfo[] }
-    setList(data.libraries ?? [])
+    setList(await readLibraries())
     if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
       const want = props.initialRoot
       const hit = want !== undefined ? displayLibs.value.find((l) => sameRoot(l.root, want)) : undefined
@@ -1525,13 +1544,9 @@ async function load() {
 
 // 别处改了设置、占用统计更新时静默重读；本窗口正在改开关时等改完再读（见 reloadGate）
 const listReload = reloadGate(
-  async () => {
-    const res = await fetch('/api/libraries')
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return ((await res.json()) as { libraries: LibraryInfo[] }).libraries ?? []
-  },
-  (list) => {
-    setList(list)
+  readLibraries,
+  (read) => {
+    setList(read)
     // 选中的图库在别处被移除或换了位置：改选第一个
     if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
       selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
@@ -2469,16 +2484,19 @@ async function doBatchRemove() {
 
 // 侧栏第二行状态文案
 function itemStatus(l: LibraryInfo) {
+  const scan = scanTaskOf(l)
+  // 扫描刚结束、结束后的列表还没读回来：不露出扫描途中读到的旧张数
+  const ended = scan ? null : rowScanStatus(l, unread.value, listFailures.value)
+  if (ended !== null) return ended
   const t =
-    scanTaskOf(l) ??
+    scan ??
     taskOf('thumb', l) ??
     taskOf('heic', l) ??
     taskOf('preview', l) ??
     taskOf('mini-thumb', l) ??
     taskOf('thumbhash', l) ??
     geoTaskOf(l)
-  // 占位行：任务刚结束、新列表还没读回来时保持原样
-  if (!t) return l.pending ? '正在扫描' : ''
+  if (!t) return ''
   const name =
     t.kind === 'scan' ? '扫描'
     : t.kind === 'thumb' ? '缩略图'
@@ -2567,6 +2585,9 @@ function onAddScanStarted(t: TaskInfo, _folderPath: string) {
   void reloadList()
 }
 
+/** 这个文件夹的扫描还没结束，或结束后的列表还没读到 */
+const scanOngoing = (root: string) => [...scanRoots.value, ...unread.value.map((t) => t.target)].some((r) => sameRoot(r, root))
+
 function finishAdd() {
   const root = addingRoot
   dropAddWait()
@@ -2576,7 +2597,8 @@ function finishAdd() {
   batchOpen.value = false
   rescanOpen.value = false
   const hit = displayLibs.value.find((l) => sameRoot(l.root, root))
-  selKey.value = hit ? keyOf(hit) : root
+  // 列表里没有它：扫描还在进行（列表暂时读不到）就继续选着它；已经结束、没有照片则和以前一样回到第一个图库
+  selKey.value = hit ? keyOf(hit) : scanOngoing(root) ? root : displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
   if (hit) void nextTick(() => revealRow(keyOf(hit)))
 }
 
@@ -2594,8 +2616,11 @@ function revealRow(key: string) {
   else if (bottom > list.scrollTop + list.clientHeight) smoothScrollTo(list, bottom - list.clientHeight, 420)
 }
 
+// 新行到了，或扫描已经结束且结束后的列表里也没有它：不用等满
 watch(displayLibs, (list) => {
-  if (addingRoot !== null && list.some((l) => sameRoot(l.root, addingRoot))) finishAdd()
+  const root = addingRoot
+  if (root === null) return
+  if (list.some((l) => sameRoot(l.root, root)) || !scanOngoing(root)) finishAdd()
 })
 
 function openRescan() {
@@ -2745,11 +2770,12 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null
 async function syncScanRows() {
   if (syncTimer) clearTimeout(syncTimer)
   syncTimer = null
-  if (!props.show || !listOutOfDate(displayLibs.value, scanRoots.value)) return
+  if (!props.show || !needsRead()) return
   await reloadList()
-  if (!syncTimer && listOutOfDate(displayLibs.value, scanRoots.value)) syncTimer = setTimeout(syncScanRows, 1500)
+  if (!syncTimer && needsRead()) syncTimer = setTimeout(syncScanRows, 1500)
 }
-watch(() => scanRoots.value.join('\n'), () => void syncScanRows())
+const needsRead = () => unread.value.length > 0 || listOutOfDate(displayLibs.value, scanRoots.value)
+watch(() => [...scanRoots.value, ...unread.value.map((t) => t.id)].join('\n'), () => void syncScanRows())
 
 watch(
   () => activeTasks.value.some((t) => t.kind === 'scan' && t.status === 'running'),
