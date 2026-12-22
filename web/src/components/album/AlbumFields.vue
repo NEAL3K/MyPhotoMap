@@ -39,7 +39,7 @@
 
           <!-- 固定版式：每个条件有固定的位置，空位用占位块占着，填上值后值留在原位，其余成分不重新排序 -->
           <FilterSentence
-            ref="sentenceComp"
+            :ref="setSentence"
             :filter="currentObj"
             :facets="facets"
             :facets-loading="facetsLoading"
@@ -81,7 +81,7 @@
         <p v-if="coverFor" class="pv-note">点一张照片，设为封面</p>
 
         <!-- 照片网格：高度固定，在内部滚动看完全部命中的照片，到底再分批取 -->
-        <div ref="gridEl" class="pv-grid-wrap">
+        <div :ref="setGrid" class="pv-grid-wrap">
           <!-- 零匹配诊断：告诉人是哪一个条件筛没了，并可一键去掉 -->
           <div v-if="showZero" class="pv-zero">
             <template v-if="preview?.zeroHint">
@@ -105,7 +105,7 @@
               <img :src="p.miniThumbnailUrl || p.thumbnailUrl || ''" alt="" loading="lazy" decoding="async" draggable="false" />
               <span v-if="coverFor" class="pv-badge" aria-hidden="true">{{ p.id === cover?.coverPhotoId ? '封面' : '设为封面' }}</span>
             </component>
-            <div v-if="hasMore" ref="sentinelEl" class="pv-more" aria-hidden="true"></div>
+            <div v-if="hasMore" :ref="setSentinel" class="pv-more" aria-hidden="true"></div>
           </div>
           <div v-else-if="isEmpty || !dateOk || previewing" class="pv-grid pv-blanks" aria-hidden="true">
             <span v-for="i in 12" :key="i" class="pv-blank"></span>
@@ -213,6 +213,10 @@ watch([dateOk, isEmpty], () => { valid.value = dateOk.value && !isEmpty.value },
 
 // ---- 一句话条件组件 ----
 const sentenceComp = ref<InstanceType<typeof FilterSentence> | null>(null)
+// 模板里这几处在 v-for 之内，字符串 ref 会变成数组，所以用函数 ref
+const setSentence = (el: unknown) => { sentenceComp.value = el as InstanceType<typeof FilterSentence> | null }
+const setGrid = (el: unknown) => { gridEl.value = el as HTMLElement | null }
+const setSentinel = (el: unknown) => { sentinelEl.value = el as HTMLElement | null }
 
 // 只选一个文件夹且名称未填写（或仍是上一次自动填入的值）时，默认用文件夹名作为相册名；用户手动改过后不再覆盖
 let autoFolderName = ''
