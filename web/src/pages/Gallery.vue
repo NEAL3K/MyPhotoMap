@@ -202,7 +202,17 @@
     <!-- 选择模式的批量操作条 -->
     <Transition name="sel-bar">
       <div v-if="selectMode" class="sel-bar" role="toolbar" aria-label="批量操作">
-        <span class="sel-count">已选 {{ selectedPhotoIds.length }} 张</span>
+        <!-- 张数与全选按钮的文字叠放一份隐藏的最长写法占位，数字或文字变化时操作条不左右移动 -->
+        <span class="sel-count sel-fixed">
+          <span class="sel-ghost" aria-hidden="true">已选 {{ photos.length }} 张</span>
+          <span>已选 {{ selectedPhotoIds.length }} 张</span>
+        </span>
+        <button class="pill" :disabled="!cardPhotoIds.size" @click="toggleSelectAll">
+          <span class="sel-fixed">
+            <span class="sel-ghost" aria-hidden="true">取消全选</span>
+            <span>{{ allSelected ? '取消全选' : '全选' }}</span>
+          </span>
+        </button>
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'add' }" :disabled="!selectedPhotoIds.length"
             @click="togglePicker('add')">加入相册…</button>
@@ -258,6 +268,7 @@ import AlbumPicker from '../components/album/AlbumPicker.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { useNotice } from '../composables/useNotice'
+import { isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
@@ -615,6 +626,15 @@ const selectedPhotoIds = computed(() => {
   for (const k of selected.value) for (const id of cardPhotoIds.value.get(k) ?? []) ids.push(id)
   return ids
 })
+
+// 全选的范围是当前筛选结果里的全部卡片，折叠起来的也算
+const allSelected = computed(() => isAllSelected(cardPhotoIds.value, selected.value))
+
+function toggleSelectAll() {
+  selected.value = toggleAllSelected(cardPhotoIds.value, selected.value)
+  anchorKey = null
+  picker.value = null
+}
 
 function exitSelectMode() {
   selectMode.value = false
@@ -1108,6 +1128,10 @@ main {
   display: flex;
   align-items: center;
   gap: 10px;
+  /* left: 50% 定位下，收缩宽度默认只能用到视口右半边：按内容取宽，放不下时才换行 */
+  width: max-content;
+  flex-wrap: wrap;
+  justify-content: center;
   max-width: calc(100vw - 32px);
   padding: 8px 14px;
   border: 1px solid var(--g-float-border);
@@ -1122,6 +1146,20 @@ main {
 .sel-bar .pill {
   border-color: var(--g-float-border);
   background: var(--g-float-hover);
+  white-space: nowrap;
+}
+
+.sel-fixed {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.sel-fixed > * {
+  grid-area: 1 / 1;
+}
+
+.sel-ghost {
+  visibility: hidden;
 }
 
 .sel-count {
