@@ -361,6 +361,8 @@ let snapshot: StorageSnapshot | null = null
 let missingThumbIds: string[] = []
 let running: Promise<StorageSnapshot | null> | null = null
 let rerun = false
+/** 数据库正在重置：不开始新的统计 */
+let paused = false
 let timer: ReturnType<typeof setTimeout> | null = null
 let throttleTimer: ReturnType<typeof setTimeout> | null = null
 let lastThrottleAt = 0
@@ -374,6 +376,7 @@ export function onStorageChange(fn: () => void): () => void {
 }
 
 function startRun(): Promise<StorageSnapshot | null> {
+  if (paused) return Promise.resolve(snapshot)
   if (running) {
     // 统计途中又有变化：这一轮结束后再来一轮
     rerun = true
@@ -431,6 +434,19 @@ export function settleLibraryStorage(): string {
   }
   void startRun()
   return at
+}
+
+/**
+ * 重置数据库前调用：等进行中的统计结束，之后不再开始新的，直到调用返回的函数。
+ * 否则统计会在库关掉后重新打开一个空库，占住文件让重置删不掉
+ */
+export async function pauseLibraryStorage(): Promise<() => void> {
+  paused = true
+  rerun = false
+  while (running) await running
+  return () => {
+    paused = false
+  }
 }
 
 /** 立即重算并等结果（测试、脚本用）；已在统计时等当前这轮及其后续的一轮 */
