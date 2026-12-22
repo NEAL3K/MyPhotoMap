@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { clearLibraryAutoPlaceNames, listLibraries, listLibraryMaintSummary, removeLibrary, estimateLibraryGeocode, startLibraryGeocode, openLibraryFolder, type GeocodeMode } from '../services/libraries'
 import { hasActiveTask } from '../services/tasks'
 import { cleanOrphanCache, getLibraryStorage, invalidateLibraryStorage, OrphanCleanupBusyError } from '../services/libraryStorage'
-import { FEATURE_KEYS, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
+import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
@@ -71,6 +71,9 @@ librariesRouter.get('/maint-summary', (_req, res) => {
   }
 })
 
+// 改完设置后这些图库的新状态，界面不自己推
+const settingsOf = (roots: (string | null)[]) => roots.map((root) => ({ root, ...getLibrarySettingsState(root) }))
+
 // 设置单个或批量图库的高像素图片预览生成方式（eager / on-demand / off）
 librariesRouter.put('/preview-mode', requireToken, (req, res) => {
   const body = req.body ?? {}
@@ -79,8 +82,8 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
     return res.status(400).json({ error: "mode 必须是 'eager'、'on-demand' 或 'off'" })
   }
   try {
+    const roots: (string | null)[] = []
     if (Array.isArray(body.roots)) {
-      const roots: (string | null)[] = []
       for (const r of body.roots) {
         if (r !== null && (typeof r !== 'string' || r === '')) {
           return res.status(400).json({ error: 'roots 里的每一项必须是非空字符串或 null' })
@@ -91,12 +94,13 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
     } else {
       const p = parseRoot(body)
       if ('error' in p) return res.status(400).json({ error: p.error })
+      roots.push(p.root)
       setPreviewMode(p.root, mode)
     }
     // 只有「常驻」的图库有缺口、要核对原图，改了方式要重新统计
     invalidateLibraryStorage()
     const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
-    res.json({ ok: true, mode, ...evict })
+    res.json({ ok: true, mode, ...evict, libraries: settingsOf(roots) })
     broadcastEvent({ type: 'libraries-changed' })
     broadcastEvent({ type: 'photos-changed' })
   } catch (e: any) {
@@ -139,8 +143,8 @@ librariesRouter.put('/feature-state', requireToken, (req, res) => {
     return res.status(400).json({ error: 'disabled 必须是布尔值' })
   }
   try {
+    const roots: (string | null)[] = []
     if (Array.isArray(body.roots)) {
-      const roots: (string | null)[] = []
       for (const r of body.roots) {
         if (r !== null && (typeof r !== 'string' || r === '')) {
           return res.status(400).json({ error: 'roots 里的每一项必须是非空字符串或 null' })
@@ -151,11 +155,12 @@ librariesRouter.put('/feature-state', requireToken, (req, res) => {
     } else {
       const p = parseRoot(body)
       if ('error' in p) return res.status(400).json({ error: p.error })
+      roots.push(p.root)
       setFeatureDisabled(p.root, feature, body.disabled)
     }
     // 停用 HEIC 转换会影响哪些缩略图还能生成
     invalidateLibraryStorage()
-    res.json({ ok: true, feature, disabled: body.disabled })
+    res.json({ ok: true, feature, disabled: body.disabled, libraries: settingsOf(roots) })
     broadcastEvent({ type: 'libraries-changed' })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })

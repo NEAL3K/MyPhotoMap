@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { cleanupNote, previewCleanupTitle } from '../../web/src/components/library/cleanupNotes'
+import { cacheSkipOf } from '../src/services/cacheSkip'
 import { isFullChange } from '../../web/src/utils/photoSync'
 
 type Lib = Parameters<typeof cleanupNote>[1][number]
 
-const lib = (previewMode: Lib['previewMode'], disabled: Partial<Lib['disabledFeatures']> = {}) =>
-  ({ previewMode, disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false, ...disabled } }) as Lib
+const lib = (previewMode: Lib['previewMode'], disabled: Partial<Lib['disabledFeatures']> = {}) => {
+  const disabledFeatures = { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false, ...disabled }
+  return { previewMode, disabledFeatures, cacheSkip: cacheSkipOf(previewMode, disabledFeatures) } as Lib
+}
 
 describe('清理缓存的确认文字与图库当前的方式一致', () => {
   it('高像素预览：常驻、按需会重新生成；已关闭的不再生成', () => {

@@ -49,6 +49,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatLimitMb, formatSize } from '../../../utils/fileSize'
 import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
 import ResetModal from '../../ResetModal.vue'
@@ -80,15 +81,6 @@ const cacheLimitSaved = ref('1024')
 const cacheLimitBusy = ref(false)
 const cacheLimitStatus = ref('')
 const cacheLimitError = ref(false)
-
-function formatMb(mb: number): string {
-  return mb >= 1024 ? `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB` : `${mb} MB`
-}
-
-function formatFreed(bytes: number): string {
-  const mb = bytes / 1024 / 1024
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
-}
 
 async function loadCacheLimit() {
   try {
@@ -137,8 +129,8 @@ async function saveCacheLimit() {
     const ev = Number(data.evicted ?? 0)
     const freed = Number(data.freedBytes ?? 0)
     cacheLimitStatus.value = ev > 0
-      ? `已保存 · 上限 ${formatMb(data.limitMb)}（已清理 ${ev} 张，腾出 ${formatFreed(freed)}）`
-      : `已保存 · 上限 ${formatMb(data.limitMb)}`
+      ? `已保存 · 上限 ${formatLimitMb(data.limitMb)}（已清理 ${ev} 张，腾出 ${formatSize(freed)}）`
+      : `已保存 · 上限 ${formatLimitMb(data.limitMb)}`
   } catch (e: any) {
     cacheLimitError.value = true
     cacheLimitStatus.value = `保存失败：${e?.message || e}`
