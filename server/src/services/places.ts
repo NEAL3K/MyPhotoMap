@@ -5,6 +5,7 @@ import { GeoError } from './geoErrors'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
 import { usesAmap } from './region'
+import { GROUP_NAME_SQL, PHOTO_PLACE_NAME_SQL } from './placeName'
 
 /**
  * 地点组：把相邻拍摄的照片归成一组，每组只请求一次地理编码。
@@ -139,13 +140,13 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
 
 // ---------- 解析写回 ----------
 
-// locationName = placeOverride ?? overrideName ?? autoName ?? city；city / country 取自组。无组的照片三列置 NULL
+// locationName 的取法见 placeName.ts；city / country 取自组。无组的照片三列置 NULL
 export function resolvePhotos(groupId?: number) {
   const db = getDB()
   const where = groupId == null ? '' : 'AND p.placeGroupId = ' + Number(groupId)
   db.prepare(
     `UPDATE photos AS p SET
-       locationName = COALESCE(NULLIF(p.placeOverride, ''), (SELECT COALESCE(NULLIF(g.overrideName, ''), NULLIF(g.autoName, ''), NULLIF(g.city, '')) FROM place_groups g WHERE g.id = p.placeGroupId)),
+       locationName = ${PHOTO_PLACE_NAME_SQL('p')},
        city = (SELECT g.city FROM place_groups g WHERE g.id = p.placeGroupId),
        country = (SELECT g.country FROM place_groups g WHERE g.id = p.placeGroupId)
      WHERE p.placeGroupId IS NOT NULL ${where}`,
@@ -360,7 +361,7 @@ function groupStartDay(id: number): string | null {
 
 export function getPlaceGroup(id: number) {
   const db = getDB()
-  const g = db.prepare('SELECT * FROM place_groups WHERE id = ?').get(id) as GroupRow | undefined
+  const g = db.prepare(`SELECT *, ${GROUP_NAME_SQL('place_groups')} AS name FROM place_groups WHERE id = ?`).get(id) as (GroupRow & { name: string | null }) | undefined
   if (!g) return null
   const photos = db
     .prepare(`SELECT id, thumbnailUrl, dateTaken, locationName, placeOverride FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
@@ -377,6 +378,7 @@ export function getPlaceGroup(id: number) {
     autoName: g.autoName,
     autoSource: g.autoSource,
     overrideName: g.overrideName,
+    name: g.name,
     geocodedAt: g.geocodedAt,
     geocodeError: g.geocodeError,
     farFetchedAt: g.farFetchedAt,
@@ -394,7 +396,7 @@ export function getPlaceGroup(id: number) {
 export function listPlaceGroups() {
   const rows = getDB()
     .prepare(
-      `SELECT g.id, g.overrideName, g.autoName, g.city, g.country, g.district, g.startTime, g.endTime,
+      `SELECT g.id, g.overrideName, g.autoName, ${GROUP_NAME_SQL('g')} AS name, g.city, g.country, g.district, g.startTime, g.endTime,
               g.geocodedAt, g.geocodeError,
               a.photoCount, a.overrideCount,
               f.id AS firstPhotoId, f.thumbnailUrl AS coverThumbnailUrl,
@@ -414,6 +416,7 @@ export function listPlaceGroups() {
     id: number
     overrideName: string | null
     autoName: string | null
+    name: string | null
     city: string | null
     country: string | null
     district: string | null
@@ -431,6 +434,7 @@ export function listPlaceGroups() {
     id: r.id,
     overrideName: r.overrideName,
     autoName: r.autoName,
+    name: r.name,
     city: r.city,
     country: r.country,
     district: r.district,

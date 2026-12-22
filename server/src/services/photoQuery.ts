@@ -1,22 +1,8 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { photoPreviewUrl } from './screenPreview'
+import { PLACE_SOURCE_SQL, type PlaceSource } from './placeName'
 import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, validateFilter, type PhotoFilter, TAKEN_SQL } from './photoFilter'
-
-/**
- * 地名来源：与 places.ts 的 resolvePhotos 同一个优先级
- * placeOverride（单张手动）→ 组 overrideName（整组手动）→ 组 autoName（自动挑选）→ 组 city（城市名）。
- * 没有地点组（无 GPS）、或各级都为空 = null
- */
-export type PlaceSource = 'photo' | 'group' | 'auto' | 'city'
-
-export const PLACE_SOURCE_SQL = `(CASE
-  WHEN p.placeGroupId IS NULL THEN NULL
-  WHEN NULLIF(p.placeOverride, '') IS NOT NULL THEN 'photo'
-  WHEN NULLIF(g.overrideName, '') IS NOT NULL THEN 'group'
-  WHEN NULLIF(g.autoName, '') IS NOT NULL THEN 'auto'
-  WHEN NULLIF(g.city, '') IS NOT NULL THEN 'city'
-END)`
 
 // 查询结果里的照片：常用的轻量字段，不含整段 EXIF
 export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, p.tzOffset, p.tzInferred, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,

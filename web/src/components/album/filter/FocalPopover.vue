@@ -80,7 +80,6 @@
  * 区间与精确范围二选一，后操作的生效（沿用 #42）。
  */
 import { computed } from 'vue'
-import { focalBandOf } from '../../../utils/albumFilter'
 import type { FocalBandKey, FocalHistBin, PhotoFilter } from '../../../utils/suggestionsApi'
 
 const props = defineProps<{
@@ -105,10 +104,7 @@ const isBandActive = (k: FocalBandKey) => !!props.filter.focalBands?.includes(k)
 
 function isBinActive(b: FocalHistBin): boolean {
   if (!hasFocal.value) return false
-  const mid = b.max == null ? b.min : Math.round((b.min + b.max) / 2)
-  if (props.filter.focalBands?.length) {
-    return props.filter.focalBands.includes(focalBandOf(mid).key as FocalBandKey)
-  }
+  if (props.filter.focalBands?.length) return props.filter.focalBands.includes(b.band)
   const lo = props.filter.focalMin ?? 0
   const hi = props.filter.focalMax ?? Infinity
   const a = Math.min(lo, hi)

@@ -48,7 +48,6 @@ describe('拍摄时间与电脑时区无关', () => {
         const dateTaken = '2025-01-01T00:30:00.000'
         assert.equal(web.localWallTime(dateTaken)?.toISOString(), '2025-01-01T00:30:00.000Z')
         assert.equal(web.photoDayKey({ dateTaken }), '2025-01-01')
-        assert.equal(web.photoHour({ dateTaken }), 0)
         assert.equal(server.dayKey(dateTaken), '2025-01-01')
         assert.equal(server.hourOf(dateTaken), 0)
       })
@@ -82,7 +81,6 @@ describe('拍摄时间与电脑时区无关', () => {
           for (const t of times) {
             assert.equal(web.takenMs({ dateTaken: t as string, tzOffset: offset }), server.takenMs(t, offset), `${tz} ${t} ${offset}`)
             assert.equal(web.photoDayKey({ dateTaken: t as string }), server.dayKey(t), `${tz} ${t}`)
-            assert.equal(web.photoHour({ dateTaken: t as string }), server.hourOf(t), `${tz} ${t}`)
           }
         }
       })

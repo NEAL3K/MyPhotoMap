@@ -21,6 +21,7 @@ import {
   type LightSlotKey,
   type OrientationKey,
 } from './filterDefs'
+import { GROUP_NAME_SQL } from './placeName'
 import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
 
 /**
@@ -114,6 +115,7 @@ export type FocalHistBin = {
   min: number
   max: number | null
   count: number
+  band: FocalBandKey
 }
 
 export type ZeroHint = {
@@ -199,8 +201,7 @@ type RawPhotoRow = {
 
 type PlaceGroupRow = {
   id: number
-  overrideName: string | null
-  autoName: string | null
+  name: string | null
   city: string | null
   country: string | null
   startTime: string | null
@@ -234,11 +235,11 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
 
   // 查询 place_groups 元信息（数量通常很少，全读出来映射显示名）
   const groupRows = db
-    .prepare('SELECT id, overrideName, autoName, city, country, startTime, endTime FROM place_groups')
+    .prepare(`SELECT id, ${GROUP_NAME_SQL('place_groups')} AS name, city, country, startTime, endTime FROM place_groups`)
     .all() as PlaceGroupRow[]
   const groupMeta = new Map<number, { label: string; country: string | null; city: string | null; startTime: string | null; endTime: string | null }>()
   for (const g of groupRows) {
-    const label = g.overrideName?.trim() || g.autoName?.trim() || g.city?.trim() || `地点组 #${g.id}`
+    const label = g.name?.trim() || `地点组 #${g.id}`
     groupMeta.set(g.id, {
       label,
       country: g.country?.trim() || null,
@@ -526,7 +527,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         brandAcc.cameras.set(model, camAcc)
       }
       if (lensModel) {
-        if (!camAcc.lenses.has(lensModel)) camAcc.lenses.set(lensModel, { label: lensDisplayName(r.lensMake, lensModel) ?? lensModel, count: 0 })
+        if (!camAcc.lenses.has(lensModel)) camAcc.lenses.set(lensModel, { label: lensDisplayName(r.lensMake, lensModel)!.trim(), count: 0 })
       } else camAcc.hasNoLens = true
     }
 
@@ -818,7 +819,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       range: b.range,
       count: focalBandCount.get(b.key) ?? 0,
     })),
-    focalHistogram: FOCAL_HIST_BINS.map((b, i) => ({ ...b, count: focalHist[i] })),
+    // band：这根柱子中点所在的焦段区间，界面据此在选了区间时点亮柱子
+    focalHistogram: FOCAL_HIST_BINS.map((b, i) => ({ ...b, count: focalHist[i], band: focalBandKeyOf(b.max == null ? b.min : Math.round((b.min + b.max) / 2)) })),
     focalBounds: hasAnyFocal ? { min: Math.round(focalMinSeen), max: Math.round(focalMaxSeen) } : null,
     timeSlots: LIGHT_SLOTS.map((s) => ({
       key: s.key,

@@ -37,7 +37,6 @@
 // 统计只针对传入的这一个月，月份切换时才重新计算。
 import { computed } from 'vue'
 import type { MonthGroup } from '../../utils/groupPhotosByDate'
-import { cameraName, lensName } from '../../utils/cameraNames'
 import MonthMiniMap from './MonthMiniMap.vue'
 
 const props = defineProps<{
@@ -95,12 +94,10 @@ const stats = computed(() => {
                     points.push([lng, lat])
                 }
             }
-            if (exif) {
-                const cam = cameraName(exif)
-                if (cam) cameras.set(cam, (cameras.get(cam) ?? 0) + 1)
-                const lens = lensName(exif)
-                if (lens) lenses.set(lens, (lenses.get(lens) ?? 0) + 1)
-            }
+            const cam = p.cameraName
+            if (cam) cameras.set(cam, (cameras.get(cam) ?? 0) + 1)
+            const lens = p.lensName
+            if (lens) lenses.set(lens, (lenses.get(lens) ?? 0) + 1)
         }
     }
     return { points, cameras: top(cameras), lenses: top(lenses) }
