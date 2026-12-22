@@ -1,7 +1,6 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
-import { previewUrlSql } from './screenPreview'
-import { getPreviewMode } from './librarySettings'
+import { photoPreviewUrl } from './screenPreview'
 import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, type PhotoFilter } from './photoFilter'
 
 /**
@@ -21,7 +20,7 @@ END)`
 
 // 查询结果里的照片：常用的轻量字段，不含整段 EXIF
 export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
-  p.thumbnailUrl, p.miniThumbnailUrl, p.originalUrl, ${previewUrlSql('p')} AS previewUrl, p.scanRoot, p.storageKey, p.latitude, p.longitude, p.country, p.city, p.locationName,
+  p.thumbnailUrl, p.miniThumbnailUrl, p.originalUrl, p.previewUrl, p.mimeType, p.scanRoot, p.storageKey, p.latitude, p.longitude, p.country, p.city, p.locationName,
   p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isFinal, p.originalPhotoId,
   ${CAMERA_SQL()} AS camera, ${LENS_SQL()} AS lens`
 
@@ -49,6 +48,14 @@ export type BriefPhoto = {
   originalPhotoId: string | null
   camera: string | null
   lens: string | null
+}
+
+/** BRIEF_COLUMNS 查出来的行都经过它：补上 previewUrl，去掉只为算它取的 mimeType */
+export function briefRows<T extends BriefPhoto>(rows: T[]): T[] {
+  return rows.map((r) => {
+    const { mimeType, ...rest } = r as T & { mimeType?: string | null; scanRoot?: string | null }
+    return { ...rest, previewUrl: photoPreviewUrl({ ...rest, mimeType }) } as unknown as T
+  })
 }
 
 export const FROM_PHOTOS = 'photos p LEFT JOIN place_groups g ON g.id = p.placeGroupId'
@@ -113,14 +120,13 @@ export function queryPhotos(filter: PhotoFilter, page: PageOptions = {}): { tota
   const { where, params } = filterToSql(filter)
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${FROM_PHOTOS} WHERE ${where}`).get(...params) as { n: number }).n
   const tail = orderLimitSql(page)
-  const photos = (
+  const photos = briefRows(
     db
       .prepare(`SELECT ${BRIEF_COLUMNS} FROM ${FROM_PHOTOS} WHERE ${where}${tail.sql}`)
-      .all(...params, ...tail.params) as (BriefPhoto & { scanRoot?: string | null })[]
+      .all(...params, ...tail.params) as (BriefPhoto & { scanRoot?: string | null })[],
   ).map((p) => {
-    const off = getPreviewMode(p.scanRoot ?? null) === 'off'
     const { scanRoot: _sr, ...rest } = p
-    return off ? { ...rest, previewUrl: null } : rest
+    return rest
   })
   return { total, photos }
 }

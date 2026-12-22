@@ -461,7 +461,8 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const plan = isHeic ? null : planScreenPreview({ width, height, mimeType })
     if (plan) {
       if (previewMode === 'on-demand' || previewMode === 'off') {
-        if (existing?.previewKey) {
+        // 原图内容变过的旧预览不再保留（关闭预览的图库会一直用已有预览，留着就一直是旧画面）
+        if (existing?.previewKey && sameMeta) {
           keepOldPreview = true
           previewKey = existing.previewKey
           previewUrl = existing.previewUrl ?? null
