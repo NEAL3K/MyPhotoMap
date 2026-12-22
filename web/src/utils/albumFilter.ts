@@ -47,6 +47,8 @@ export const LIGHT_SLOTS: LightSlot[] = [
 
 /** 地点：照片的最终地名（服务端按 placeName.ts 写好）；没有返回 null */
 export const placeLabel = (p: Photo): string | null => p.locationName?.trim() || null
+/** 地点筛选的取值：和画廊一样按存的原样完全匹配 */
+const placeValue = (p: Photo): string | null => p.locationName || null
 
 const cameraOf = (p: Photo) => p.cameraName?.trim() || null
 const lensOf = (p: Photo) => p.lensName?.trim() || null
@@ -73,7 +75,11 @@ export function activeCount(f: AlbumFilter): number {
   )
 }
 
-/** 某张照片是否符合精细筛选；没有对应信息的照片在该维度有条件时一律不符合。「只看成片」不在这里判断，由分团时处理（标签里的地点不受它影响） */
+/**
+ * 前端唯一一份“照片是否符合条件”的判断；另一份（画廊、相册规则、分面、建议用）是 server/src/services/photoFilter.ts 的 filterClauses。
+ * 这里必须当场算：内页筛选只作用于已读进来的照片，每点一下都要立刻反应。两边由 server/test/filter-single-source.test.ts 比对
+ *
+ * 某张照片是否符合精细筛选；没有对应信息的照片在该维度有条件时一律不符合。「只看成片」不在这里判断，由分团时处理（标签里的地点不受它影响） */
 export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
   if (f.cameras.length) {
     const v = cameraOf(p)
@@ -99,7 +105,7 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
     }
   }
   if (f.places.length) {
-    const v = placeLabel(p)
+    const v = placeValue(p)
     if (!v || !f.places.includes(v)) return false
   }
   if (f.days.length && !f.days.includes(dayOf(p))) return false
@@ -151,7 +157,7 @@ export function computeFacets(photos: Photo[]): AlbumFacets {
     lenses: byCount(countBy(photos, lensOf)),
     focalBands: FOCAL_BANDS.filter((b) => bandCount.has(b.key)).map((b) => ({ key: b.key, label: b.label, hint: b.range, count: bandCount.get(b.key)! })),
     focalRange: min <= max ? { min: Math.round(min), max: Math.round(max) } : null,
-    places: byCount(countBy(photos, placeLabel)),
+    places: byCount(countBy(photos, placeValue)),
     // 日期按时间正序，未知日期排最后
     days: [...days.entries()]
       .sort((a, b) => (a[0] === UNKNOWN_DAY ? 1 : b[0] === UNKNOWN_DAY ? -1 : a[0].localeCompare(b[0])))

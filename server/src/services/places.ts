@@ -241,6 +241,12 @@ export async function geocodeGroup(id: number, ctx?: GeoContext): Promise<GroupO
   }
 }
 
+/**
+ * 地点组是否“待取地名”的唯一规则：没查过（geocodedAt 为空），或最近一次请求出错（含已命名组重新获取失败）。
+ * 界面读接口给出的 incomplete / pending，不自己判断
+ */
+export const PENDING_SQL = (a: string) => `(${a}.geocodedAt IS NULL OR ${a}.geocodeError IS NOT NULL)`
+
 /** 查询分两队：高德一队，Mapbox + Google 一队。两队同时进行，队内一个查完再查下一个 */
 export type GeocodeQueue = 'amap' | 'google'
 export const queueOf = (g: { lat: number; lng: number }): GeocodeQueue => (usesAmap(g.lat, g.lng) ? 'amap' : 'google')
@@ -263,7 +269,7 @@ export type QueueResult = {
 export type GeocodeState = { ctx: GeoContext; streak: Record<GeocodeQueue, number> }
 export const newGeocodeState = (): GeocodeState => ({ ctx: newGeoContext(), streak: { amap: 0, google: 0 } })
 
-// 处理“待请求”的组：geocodedAt 为空，或上次请求出错（geocodeError 非空，含已命名组重新获取失败）。
+// 处理“待请求”的组（PENDING_SQL）。
 // force 时全部；ids 指定时只处理这些组。某一队的密钥用不了、额度用完或连续临时故障，只停那一队
 export async function geocodePendingGroups(
   opts: {
@@ -278,7 +284,7 @@ export async function geocodePendingGroups(
 ): Promise<{ done: number; failed: number; quotaExceeded: boolean; queues: Record<GeocodeQueue, QueueResult> }> {
   const db = getDB()
   let groups = db
-    .prepare(`SELECT id, lat, lng FROM place_groups ${opts.force || opts.ids ? '' : 'WHERE geocodedAt IS NULL OR geocodeError IS NOT NULL'} ORDER BY id`)
+    .prepare(`SELECT id, lat, lng FROM place_groups ${opts.force || opts.ids ? '' : `WHERE ${PENDING_SQL('place_groups')}`} ORDER BY id`)
     .all() as { id: number; lat: number; lng: number }[]
   if (opts.ids) {
     const want = new Set(opts.ids)
@@ -361,7 +367,9 @@ function groupStartDay(id: number): string | null {
 
 export function getPlaceGroup(id: number) {
   const db = getDB()
-  const g = db.prepare(`SELECT *, ${GROUP_NAME_SQL('place_groups')} AS name FROM place_groups WHERE id = ?`).get(id) as (GroupRow & { name: string | null }) | undefined
+  const g = db.prepare(`SELECT *, ${GROUP_NAME_SQL('place_groups')} AS name, ${PENDING_SQL('place_groups')} AS incomplete FROM place_groups WHERE id = ?`).get(id) as
+    | (GroupRow & { name: string | null; incomplete: number })
+    | undefined
   if (!g) return null
   const photos = db
     .prepare(`SELECT id, thumbnailUrl, dateTaken, locationName, placeOverride FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
@@ -381,6 +389,7 @@ export function getPlaceGroup(id: number) {
     name: g.name,
     geocodedAt: g.geocodedAt,
     geocodeError: g.geocodeError,
+    incomplete: g.incomplete === 1,
     farFetchedAt: g.farFetchedAt,
     startTime: g.startTime,
     startDay: groupStartDay(id),
@@ -397,7 +406,7 @@ export function listPlaceGroups() {
   const rows = getDB()
     .prepare(
       `SELECT g.id, g.overrideName, g.autoName, ${GROUP_NAME_SQL('g')} AS name, g.city, g.country, g.district, g.startTime, g.endTime,
-              g.geocodedAt, g.geocodeError,
+              ${PENDING_SQL('g')} AS incomplete,
               a.photoCount, a.overrideCount,
               f.id AS firstPhotoId, f.thumbnailUrl AS coverThumbnailUrl,
               ${DAY_SQL('fp')} AS startDay
@@ -423,8 +432,7 @@ export function listPlaceGroups() {
     startTime: string | null
     startDay: string | null
     endTime: string | null
-    geocodedAt: string | null
-    geocodeError: string | null
+    incomplete: number
     photoCount: number
     overrideCount: number
     firstPhotoId: string
@@ -445,8 +453,7 @@ export function listPlaceGroups() {
     overrideCount: r.overrideCount,
     coverThumbnailUrl: r.coverThumbnailUrl,
     firstPhotoId: r.firstPhotoId,
-    // 还没完成地理编码，或最近一次请求出错
-    incomplete: !r.geocodedAt || !!r.geocodeError,
+    incomplete: r.incomplete === 1,
   }))
 }
 

@@ -8,10 +8,20 @@
     <!-- 滚下去后垫在顶部导航下面的深底（日间为浅底） -->
     <div class="top-veil" :class="{ on: scrolled }" aria-hidden="true"></div>
 
+    <!-- 固定行出现时盖在导航和固定行背后的一份页面背景（星云、星点、暖光与页面本身对齐），照片在固定行下沿收住。
+         显示与否、下沿位置由 useReadingPosition 直接写在元素上 -->
+    <div ref="coverEl" class="top-cover" aria-hidden="true">
+      <div class="sky-band-stars"></div>
+    </div>
+
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
     <GalleryQuickActions :show="toolbarAway" :filter-open="floating" :filter-count="activeDimCount"
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
+
+    <!-- 当前月标题滚出去后固定在导航下面的一行 -->
+    <GalleryPinnedHeader :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
+      :select-mode="selectMode" :day-select-state="daySelectState" @toggle="togglePinned" @select-day="selectDay" />
 
     <!-- 就地展开的筛选条挂在这里（main 自成层叠上下文，里面的元素盖不过顶栏） -->
     <div ref="floatHost"></div>
@@ -284,7 +294,8 @@ import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import MonthSidebar from '../components/gallery/MonthSidebar.vue'
-import { useBrowsingMonth } from '../components/gallery/useBrowsingMonth'
+import { useReadingPosition } from '../components/gallery/useReadingPosition'
+import GalleryPinnedHeader from '../components/gallery/GalleryPinnedHeader.vue'
 import ApertureIntro from '../components/gallery/ApertureIntro.vue'
 import { hasIrisPlayed, markIrisPlayed } from '../composables/irisTransition'
 import AlbumCreateDialog from '../components/album/AlbumCreateDialog.vue'
@@ -679,7 +690,7 @@ function centerOn(el: HTMLElement) {
   const r = el.getBoundingClientRect()
   const vh = window.innerHeight
   // 已经完整落在视口中间一段就不动
-  if (r.top >= vh * 0.12 && r.bottom <= vh * 0.88) return
+  if (r.top >= Math.max(vh * 0.12, position.pinBottom()) && r.bottom <= vh * 0.88) return
   const top = window.scrollY + r.top + r.height / 2 - vh / 2
   window.scrollTo({ top: Math.max(0, top), behavior: isLow.value ? ('instant' as ScrollBehavior) : 'smooth' })
 }
@@ -940,6 +951,25 @@ function toggleCollapse(id: string) {
   collapsedIds.value = newSet
 }
 
+// ---- 固定行 ----
+// 在固定行里折叠 / 展开：停在原标题处。月标题停在固定行的位置（由固定行代表它），日标题停在固定行下面
+async function togglePinned(level: 'month' | 'day', key: string, byKeyboard: boolean) {
+  const id = `${level}-${key}`
+  const root = document.documentElement
+  root.style.overflowAnchor = 'none' // 落点由下面决定，不让浏览器的滚动锚定插手
+  toggleCollapse(id)
+  await nextTick()
+  const header = document.getElementById(id)
+  if (header) {
+    const target = level === 'month' ? position.pinTop() : position.pinBottom()
+    window.scrollBy({ top: header.getBoundingClientRect().top - target, behavior: 'instant' as ScrollBehavior })
+    // 折叠这一天后固定行换成前一天，键盘焦点跟到原标题上，才能原地再展开
+    if (byKeyboard && level === 'day') header.focus({ preventScroll: true })
+  }
+  await nextFrame()
+  root.style.overflowAnchor = ''
+}
+
 // ---- 宽屏月份侧栏 ----
 // 侧栏只放在照片列左边的空白里，照片列的位置与宽度完全不变。
 // 空白宽度 G = (视口宽 − main 左右留白 − 照片列宽) / 2；侧栏贴着照片列，中间隔一个间距，
@@ -970,8 +1000,10 @@ onUnmounted(() => {
 
 const showSidebar = computed(() => isWide.value && displayPhotos.value.length > 0)
 
-// 当前浏览的月份：由滚动位置判定；数据、折叠、排序变化后重新判定
-const browsingMonthKey = useBrowsingMonth(groupedPhotos, showSidebar, [collapsedIds, sortAscending, gridReady])
+// 当前读到的位置（固定行的月 / 日、侧栏的当前月份）：由滚动位置判定；数据、折叠、并排布局变化后重新判定
+const position = useReadingPosition(groupedPhotos, [collapsedIds, monthLayouts, gridReady])
+const browsingMonthKey = position.browsingMonth
+const coverEl = position.cover
 
 // fullMonth → 月分组；只随分组数据重建
 const monthIndex = computed(() => {
@@ -1042,6 +1074,12 @@ onMounted(() => {
   background-image: var(--g-bg-image);
   color: var(--g-text);
   transition: background-color 0.4s ease, color 0.4s ease;
+
+  /* 固定行的位置与高度；标题跳转落点（--pin-scroll-margin）跟着它，让目标停在固定行下面 */
+  --pin-top: 80px;
+  --pin-h: 44px;
+  --pin-right-space: 0px;
+  --pin-scroll-margin: calc(var(--pin-top) + var(--pin-h) + 4px);
 }
 
 :global(.dark .gallery-page) {
@@ -1070,7 +1108,8 @@ onMounted(() => {
 }
 
 /* 夜间星云与暗角：固定在视口，位于星点和内容之下，不拦截指针 */
-.gallery-page::after {
+.gallery-page::after,
+.top-cover::after {
   content: '';
   position: fixed;
   inset: 0;
@@ -1096,7 +1135,8 @@ onMounted(() => {
   --mw-inner: 5%;          /* 内核半宽 */
 }
 
-:global(html[data-night-sky='milkyway'] .gallery-page::after) {
+:global(html[data-night-sky='milkyway'] .gallery-page::after),
+:global(html[data-night-sky='milkyway'] .gallery-page .top-cover::after) {
   background:
     /* 抗色带噪点（约 4%，160px 平铺） */
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='.04'/></svg>") 0 0 / 160px 160px,
@@ -1155,7 +1195,8 @@ onMounted(() => {
 }
 
 /* 纯 CSS 星点（仅夜间可见），固定在视口中 */
-.gallery-page::before {
+.gallery-page::before,
+.top-cover::before {
   content: '';
   position: fixed;
   inset: 0;
@@ -1179,7 +1220,8 @@ onMounted(() => {
 }
 
 /* 低动效：隐藏星点层以减少合成开销 */
-:global(html[data-motion='low'] .gallery-page::before) {
+:global(html[data-motion='low'] .gallery-page::before),
+:global(html[data-motion='low'] .gallery-page .top-cover::before) {
   display: none;
 }
 
@@ -1233,9 +1275,10 @@ main {
   /* 紧贴照片列，留 24px 间距；最宽 300px（侧栏与地图的宽度上限，改这里即可）。左列宽度由挂载条件保证至少能容下最小宽度 */
   width: min(300px, calc(100% - 24px));
   margin-right: 24px;
-  /* 吸附在固定顶栏下方；吸附范围是第二行（整条照片流），滚动全程都在 */
+  /* 吸附在固定行下方；吸附范围是第二行（整条照片流），滚动全程都在 */
   position: sticky;
-  top: 92px;
+  --sidebar-top: calc(var(--pin-top) + var(--pin-h) + 12px);
+  top: var(--sidebar-top);
   /* 与年份标题自带的上外边距一致（该外边距在网格项内不会折叠到外面），
      让侧栏顶边对齐第一个年份标题而不是照片流的容器顶边 */
   margin-top: 24px;
@@ -1302,25 +1345,39 @@ main {
   opacity: 1;
 }
 
+/* 页面背景的复制层：底色、暖光与页面同一套变量，星云和星点与页面层共用下面的规则。排在 .top-veil 之后、盖住它 */
+.top-cover {
+  position: fixed;
+  inset: 0;
+  right: var(--scroll-lock-w, 0px);
+  z-index: 19;
+  visibility: hidden;
+  background-color: var(--g-bg);
+  background-image: var(--g-bg-image);
+  background-repeat: no-repeat;
+  transition: background-color 0.4s ease;
+}
+
 /* 固定图标与就地筛选条的位置：标尺 / 经典导航在宽屏时右上角是空的，图标放进顶栏那一行；
    胶片条占满整行、窄窗口放不下时，图标放到顶栏下面（右侧让开时间轴） */
 .gallery-page {
   --qa-top: 20px;
   --qa-right: 16px;
-  --float-top: 80px;
+  /* 就地筛选条在固定行下面 */
+  --float-top: 128px;
 }
 
 .gallery-page.nav-film {
   --qa-top: 84px;
   --qa-right: 72px;
-  --float-top: 128px;
+  --pin-right-space: 132px;
 }
 
 @media (max-width: 1100px) {
   .gallery-page.nav-ruler {
     --qa-top: 84px;
     --qa-right: 72px;
-    --float-top: 128px;
+    --pin-right-space: 132px;
   }
 }
 
@@ -1328,7 +1385,18 @@ main {
   .gallery-page.nav-classic {
     --qa-top: 84px;
     --qa-right: 72px;
-    --float-top: 128px;
+    --pin-right-space: 132px;
+  }
+}
+
+/* 很窄时固定行和三个图标并排放不下：固定行移到图标下面 */
+@media (max-width: 640px) {
+  .gallery-page.nav-film,
+  .gallery-page.nav-ruler,
+  .gallery-page.nav-classic {
+    --pin-top: 124px;
+    --pin-right-space: 0px;
+    --float-top: 172px;
   }
 }
 

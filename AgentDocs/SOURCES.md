@@ -56,7 +56,8 @@
 | 图库 / 文件夹显示名 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `folderDisplayName`（`libraryName`、`folderSelection.ts` 只是转出它）。添加图库时刚选中的文件夹、任务和照片信息里的根路径要当场显示，所以界面留一份 | 图库列表与提示、任务、文件夹筛选、相册条件、查看器 | 两端比对：`library-rules.test.ts` |
 | 传入的路径对应哪个图库根 | `server/src/services/libraryRoot.ts`（`resolveScanRoot`、`resolveExistingLibraryRoot`、`libraryRootClause`） | 扫描、查询、维护、移除、重新指定位置 | 行为：`path-compare.test.ts` |
 | 缓存文件名 | `server/src/utils/cacheNames.ts` | 扫描、补齐、移除图库、占用统计、预览 | 无 |
-| 一张照片按筛选条件是否匹配 | `server/src/services/photoFilter.ts` 的 `filterToSql`（例外见下面「还没统一」） | 相册、画廊、照片查询与统计 | 行为：`folder-filter.test.ts`、`gallery-filter.test.ts`、`gear-filter.test.ts` |
+| 一张照片按筛选条件是否匹配 | `server/src/services/photoFilter.ts` 的 `filterClauses`（按维度给出 SQL 条件；整个条件是 `filterToSql`）。第二份只有相册内页的临时筛选 `web/src/utils/albumFilter.ts` 的 `matchesFilter`：它只作用于已读进来的照片，每点一下要立刻反应，不能等请求；改匹配规则时两份一起改 | 相册、画廊、照片查询与统计、分面的选项张数、自动建议 | 行为与两端比对：`filter-single-source.test.ts`；另有 `folder-filter.test.ts`、`gallery-filter.test.ts`、`gear-filter.test.ts` |
+| 相机型号、镜头型号怎么从照片取（去首尾空格，纯空格算没有记录） | `server/src/services/filterDefs.ts` 的 `gearText`；SQL 里只经 `photoFilter.ts` 的 `CAMERA_SQL`、`LENS_SQL` 取，「未记录镜头」是 `NO_LENS_SQL`。数据库里的 EXIF 原值不改 | 筛选、分面、相册规则、相机与镜头显示名、统计、查询结果、命令行 | 行为：`filter-single-source.test.ts` |
 | 文件名是否匹配“文件名含”、搜索建议「文件名」一行的张数和例子（加上这一条后还剩几张；几个文件名条件要全部符合） | 匹配规则 `server/src/utils/fileName.ts`（SQL 里是 `file_name`、`file_name_contains`）；张数和例子 `server/src/services/photoQuery.ts` 的 `matchFileName`（走 `filterToSql`） | 筛选条件、分面计数、画廊搜索建议 | 行为：`filename-search.test.ts` |
 | 相册里有哪些照片 | `server/src/services/albums.ts` 的 `membershipSql` | 相册张数、内页、封面、散页、设置与收入确认页的照片列表 | 行为：`album-*.test.ts` |
 | 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
@@ -73,9 +74,11 @@
 | 拍摄时间的小时（时段用） | `days.ts` 的 `hourOf`（SQL 里是 `light_slot`）；界面不算小时，读 `lightSlot` | 时段筛选、分面、照片接口 | 行为：`capture-time.test.ts`、`photo-labels.test.ts` |
 | 照片属于哪一天（钟点里的日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组、地图悬停卡片 | 两端比对：`capture-time.test.ts` |
 | 操作时间（移出、忽略、启动） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、命令行 | 行为：`capture-time.test.ts` |
+| 地点组是否待取地名（没查过，或上次请求出错） | `server/src/services/places.ts` 的 `PENDING_SQL`；地点组接口给出 `incomplete`，图库接口给出 `pendingGroups`，界面不自己判断 | 查询地名的目标与估算、地点对话框「未完成」、图库窗口的待取数 | 行为与防绕过：`filter-single-source.test.ts` |
 | 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |
 | 地图服务的失败算哪一类、给人看的原因 | `server/src/services/geoErrors.ts`（保存密钥的检查结果在 `geo.ts` 的 `checkApiKey`） | 查询任务停队、任务结果、地点对话框、保存密钥 | 行为：`geocode-errors.test.ts` |
 | 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
+| 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
 | 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片 | 行为：`live-refresh.test.ts` |
 | 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
@@ -92,6 +95,8 @@
 | 缩略图文件不在的照片（图库封面跳过） | `libraryStorage.ts` 的 `getMissingThumbIds`（同一次后台统计） | `libraries.ts` 的 `listLibraries` 封面挑选 | 行为：`cache-counts.test.ts` |
 | 关系图连线状态、黑白球、分支个数 | `web/src/components/library/graphWires.ts` 的 `computeWireStates` | 连线、端口、节点、详情卡片 | 行为：`graph-wires.test.ts` |
 | 后台任务的状态与排队 | `server/src/services/tasks.ts`（`listTasks`、`enqueueTask`、`findActiveTask`） | 任务接口、推送、任务菜单 | 行为：`tasks.test.ts` |
+| 画廊现在读到哪（固定行的月 / 日与换到下一个的进度、固定行背后的背景盖层与原标题淡出、宽屏侧栏的当前月份） | `web/src/components/gallery/readingPosition.ts`（量页面元素与节流在 `useReadingPosition.ts`） | `GalleryPinnedHeader.vue`、`MonthSidebar.vue` | 行为：`reading-position.test.ts` |
+| 画廊日期标签文字（日期 + 地点） | `web/src/utils/dayPlaceLabel.ts` 的 `dayPlaceLabel`、`withPlace` | 日标题、并排行标签、固定行 | 无 |
 | 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「跟随系统」的判断在 `web/src/utils/dayNight.ts`（系统深浅色取 `prefers-color-scheme`），首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图和星图底图、设置里的说明文字 | 行为：`day-night.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
@@ -99,9 +104,6 @@
 
 ### 还没统一（不要当成来源照抄；按第 1 节开 Issue 安排统一，收好后挪进上表）
 
-- 筛选匹配：`suggestions.ts` 的 `matches` 在内存里把日期、地点组、城市三项又写了一遍。
-- 「待取地名」的条件（没查过或上次出错）：`libraries.ts` 的 `placeBucketsByRoot`、`pickTargets`，`places.ts` 的 `geocodePendingGroups`、`listPlaceGroups`（`incomplete`），前端 `PlaceEditDialog.vue` 的 `incomplete` 各写一份，由 [Issue #167（合并重复规则）](https://github.com/NEAL3K/MyPhotoMap/issues/167) 处理。
-- 某城市算不算外地：`residence.ts` 的 `isAwayCity` 没有人用，`suggestions.ts` 的 `isHome` 自己又判断了一遍。
 - 改完的通知不全：换地图密钥、改相册墙背景参数后不推送事件，其他已打开的窗口要手动刷新才会用上。
 
 上表和本节都不是全量普查的结果；没列到的数据按第 3 节查。

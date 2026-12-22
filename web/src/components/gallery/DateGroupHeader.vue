@@ -1,5 +1,8 @@
 <template>
-    <div class="date-group-header" :class="[`level-${level}`, { collapsed, 'select-day': daySelect }]" @click="onClick">
+    <div class="date-group-header" :class="[`level-${level}`, { collapsed, 'select-day': daySelect }]" role="button"
+        tabindex="0" :aria-label="ariaLabel" :aria-expanded="daySelect ? undefined : !collapsed"
+        :aria-pressed="daySelect ? (selectState === 'some' ? 'mixed' : selectState === 'all') : undefined"
+        @click="onClick" @keydown.enter.prevent="onClick" @keydown.space.prevent="onClick">
         <!-- 选择模式（仅日级标题）：点标题是全选 / 取消当天，不再折叠；箭头换成与卡片一致的勾选圈 -->
         <span v-if="daySelect" class="day-mark" :class="selectState" aria-hidden="true">
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6"
@@ -23,7 +26,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Photo } from '../../stores/photos'
-import { dayPlaceLabel } from '../../utils/dayPlaceLabel'
+import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 
 const props = defineProps<{
     label: string
@@ -39,7 +42,7 @@ const props = defineProps<{
 
 // 按天缓存：只依赖本天照片的地名与城市，地名被修改时自动更新
 const place = computed(() => (props.photos ? dayPlaceLabel(props.photos) : ''))
-const fullLabel = computed(() => (place.value ? `${props.label} · ${place.value}` : props.label))
+const fullLabel = computed(() => withPlace(props.label, place.value))
 // 有地点且文字被省略时，悬浮显示完整标签（.overflow：完整可见时不提示）；空值不显示提示
 const tip = computed(() => (place.value ? fullLabel.value : ''))
 
@@ -50,6 +53,12 @@ const emit = defineEmits<{
 
 // 选择模式下的日级标题：点击全选 / 取消当天，放弃折叠
 const daySelect = computed(() => !!props.selectMode && props.level === 'day')
+// 读屏要分得清是折叠哪一级
+const LEVEL_NAMES = { year: '整年', month: '整个月', day: '这一天' } as const
+const ariaLabel = computed(() => {
+    const action = daySelect.value ? '全选' : props.collapsed ? '展开' : '折叠'
+    return `${action}${LEVEL_NAMES[props.level]}：${fullLabel.value}，${props.count} 张`
+})
 function onClick() {
     if (daySelect.value) emit('select-day')
     else emit('toggle')
@@ -65,13 +74,18 @@ function onClick() {
     cursor: pointer;
     user-select: none;
     border-radius: 10px;
-    /* 避免 TimelineNav 的 scrollIntoView 把标题藏到固定顶栏下面 */
-    scroll-margin-top: 88px;
+    /* 时间轴、热力图跳转的落点：让开顶栏和固定行 */
+    scroll-margin-top: var(--pin-scroll-margin, 88px);
     transition: background-color 0.2s, color 0.4s;
 }
 
 .date-group-header:hover {
     background: color-mix(in oklab, var(--g-accent, #a8812a), transparent 92%);
+}
+
+.date-group-header:focus-visible {
+    outline: 2px solid var(--g-accent, #a8812a);
+    outline-offset: -2px;
 }
 
 .icon {

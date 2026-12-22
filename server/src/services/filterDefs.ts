@@ -44,19 +44,9 @@ function parseExifObject(exif: string | Record<string, unknown> | null | undefin
   }
 }
 
-export function parseFocalMm(exif: string | Record<string, unknown> | null | undefined): number | null {
-  const obj = parseExifObject(exif)
-  return obj ? parseFocalMmFromValue(obj.FocalLength) : null
-}
-
 export function focalBandKeyOf(mm: number): FocalBandKey {
   const r = Math.round(mm)
   return r < 24 ? 'ultra' : r <= 35 ? 'wide' : r <= 70 ? 'standard' : r <= 135 ? 'mid-tele' : 'tele'
-}
-
-export function focalBandOfExif(exif: string | Record<string, unknown> | null | undefined): FocalBandKey | null {
-  const mm = parseFocalMm(exif)
-  return mm == null ? null : focalBandKeyOf(mm)
 }
 
 // ---------- 光线时段 ----------
@@ -126,19 +116,28 @@ export function orientationOf(width: number | null | undefined, height: number |
 // ---------- 相机 / 镜头显示名 ----------
 
 /**
+ * 相机型号、镜头型号（以及拼显示名用的厂商）读出来一律先过这里：去掉首尾空格（有的镜头会在型号后面补一串空格），
+ * 中间的不动；全是空格等于没有记录，返回 null。不是文字的值原样返回。数据库里的 EXIF 不改。
+ * 显示名直接调它；SQL 里是 gear_text（photoFilter.ts 的 CAMERA_SQL、LENS_SQL），筛选、分面、统计、查询结果都经它取值
+ */
+export function gearText(v: unknown): unknown {
+  return typeof v === 'string' ? v.trim() || null : v
+}
+
+/**
  * 相机显示名：Make + Model；部分厂商的 Model 已包含品牌名（比较时忽略大小写），
- * 此时只用 Model，避免品牌重复。缺一项时用另一项；都没有返回 null。不去首尾空格，要拿它当选项值的地方自己去
+ * 此时只用 Model，避免品牌重复。缺一项时用另一项；都没有返回 null
  */
 export function cameraDisplayName(make: unknown, model: unknown): string | null {
-  const mk = make ? String(make) : ''
-  const m = model ? String(model) : ''
+  const mk = String(gearText(make) || '')
+  const m = String(gearText(model) || '')
   if (m && mk && !m.toLowerCase().startsWith(mk.toLowerCase())) return `${mk} ${m}`
   return m || mk || null
 }
 
 /** 镜头显示名：LensModel，缺失时用 LensMake；都没有返回 null */
 export function lensDisplayName(lensMake: unknown, lensModel: unknown): string | null {
-  return String(lensModel || lensMake || '') || null
+  return String(gearText(lensModel) || gearText(lensMake) || '') || null
 }
 
 // ---------- 单张照片的分类和名称 ----------
