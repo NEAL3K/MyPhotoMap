@@ -874,9 +874,19 @@ async function togglePortfolio(photo: Photo) {
 
 // 照片刷新后，已选的卡片可能不存在了（被移走、分组变化）：只留下仍然存在的
 watch(cardPhotoIds, (map) => {
+  // 右键菜单和「加入相册」浮层对着的照片没了：收起
+  if (cardMenu.value && !map.has(cardMenu.value.photo.id)) cardMenu.value = null
+  if (pointPicker.value) {
+    const inLibrary = new Set(store.items.map((p) => p.id))
+    const ids = pointPicker.value.ids.filter((id) => inLibrary.has(id))
+    if (!ids.length) pointPicker.value = null
+    else if (ids.length !== pointPicker.value.ids.length) pointPicker.value = { ...pointPicker.value, ids }
+  }
   if (!selected.value.size) return
   const kept = [...selected.value].filter((k) => map.has(k))
-  if (kept.length !== selected.value.size) selected.value = new Set(kept)
+  if (kept.length === selected.value.size) return
+  selected.value = new Set(kept)
+  if (!kept.length) picker.value = null
 })
 
 // Esc：优先退出选择模式；其次处理筛选栏（关浮层或在没条件时收起）；查看器 / 对话框 / 输入框不抢

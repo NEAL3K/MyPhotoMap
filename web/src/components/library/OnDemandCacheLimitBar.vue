@@ -67,9 +67,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { onDemandCachePlan } from './libraryCachePlan'
+import { subscribeLibraryEvents } from '../../composables/appEvents'
 import { formatBytes, keyOf, type LibraryInfo, type LibraryMaintSummary } from './types'
 
 const props = defineProps<{
@@ -194,6 +195,10 @@ watch(
 onMounted(() => {
   void loadLimit()
 })
+// 别的窗口改了上限：跟着换；自己正在保存或输入框里有没保存的数字时不动
+onBeforeUnmount(subscribeLibraryEvents(() => {
+  if (!limitBusy.value && limitInputMb.value === String(limitSavedMb.value)) void loadLimit()
+}))
 </script>
 
 <style scoped>

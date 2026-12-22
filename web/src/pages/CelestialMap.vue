@@ -18,6 +18,8 @@ import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
 import { useMapboxToken } from '../composables/mapboxToken'
+import { useAppEvents } from '../composables/appEvents'
+import { isFullChange } from '../utils/photoSync'
 import ThumbnailPreview from '../components/ThumbnailPreview.vue'
 import PageTopBar from '../components/PageTopBar.vue'
 import MapNoKeyState from '../components/map/MapNoKeyState.vue'
@@ -89,15 +91,9 @@ function initMap(tok: string) {
     applyFog(m)
     applyLanguage(m)
 
-    const res = await fetch('/api/photos/locations')
-    const list = await res.json()
+    const data = await fetchPoints()
     if (map !== m) return
-    const feats = list.filter((p: any) => p.longitude != null && p.latitude != null).map((p: any) => ({
-      type: 'Feature',
-      geometry: { type: 'Point', coordinates: [p.longitude, p.latitude] },
-      properties: { id: p.id, thumbnailUrl: p.thumbnailUrl },
-    }))
-    m.addSource('photos', { type: 'geojson', data: { type: 'FeatureCollection', features: feats } })
+    m.addSource('photos', { type: 'geojson', data })
     m.addLayer({
       id: 'points-glow',
       type: 'circle',
@@ -122,6 +118,27 @@ function initMap(tok: string) {
     })
   })
 }
+
+async function fetchPoints() {
+  const res = await fetch('/api/photos/locations')
+  const list = await res.json()
+  return {
+    type: 'FeatureCollection' as const,
+    features: list.filter((p: any) => p.longitude != null && p.latitude != null).map((p: any) => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: [p.longitude, p.latitude] },
+      properties: { id: p.id, thumbnailUrl: p.thumbnailUrl },
+    })),
+  }
+}
+
+// 照片整体变了（图库被移除、数据库重置等）：换掉地图上的点
+useAppEvents((e) => {
+  if (!isFullChange(e)) return
+  void fetchPoints()
+    .then((data) => (map?.getSource('photos') as mapboxgl.GeoJSONSource | undefined)?.setData(data))
+    .catch(() => {})
+})
 
 watch(token, (next, prev) => {
   if (!alive || !tokenLoaded.value || next === prev) return
