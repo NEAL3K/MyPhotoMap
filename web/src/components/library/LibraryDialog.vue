@@ -573,7 +573,7 @@ import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
 import { useLibraryStorage, emptyParts, type StorageParts } from '../../composables/libraryStorage'
 import { useScanThreads } from '../../composables/scanThreads'
-import { adoptTask, onTaskFinished, setTaskResultHandler, useTasks, type TaskInfo, geocodeSummary } from '../../composables/tasks'
+import { adoptTask, finishText, onTaskFinished, setTaskResultHandler, toastTextForTask, useTasks, type TaskInfo, geocodeSummary } from '../../composables/tasks'
 import { createTaskResultStore, type LibraryViewState, type TaskResultEntry } from './taskResultState'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { smoothScrollTo } from './graphLayout'
@@ -596,7 +596,7 @@ import './library-buttons.css'
 import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from './cachePending'
 import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, kindState, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
 import { cleanupNote, previewCleanupTitle } from './cleanupNotes'
-import { finishedScanIds, insertedRows, listOutOfDate, rowScanStatus, unreadScans } from './libraryRows'
+import { addScanNotice, finishedScanIds, insertedRows, listOutOfDate, rowScanStatus, unreadScans } from './libraryRows'
 import { reloadGate } from '../../utils/reloadGate'
 import { subscribeLibraryEvents } from '../../composables/appEvents'
 
@@ -2579,6 +2579,7 @@ function onAddScanStarted(t: TaskInfo, _folderPath: string) {
   }
   dropAddWait()
   addingRoot = t.target
+  addedScans.value = [...addedScans.value, t.id]
   if (displayLibs.value.some((l) => sameRoot(l.root, t.target))) return finishAdd()
   // 列表一直读不回来时不把向导晾在那里
   addTimer = setTimeout(finishAdd, 1500)
@@ -2783,6 +2784,25 @@ watch(
     if (on && props.show) scheduleReload(1500)
   },
 )
+
+// 本窗口从「添加图库」发起的扫描。结束后列表里没有它（没扫到照片、失败、取消）时在顶部说一声。
+// 用任务列表判断而不是结束回调：很快的扫描会在这里记下任务之前就结束了
+const addedScans = ref<string[]>([])
+watch([addedScans, tasks, unread, displayLibs], () => {
+  for (const id of addedScans.value) {
+    const t = tasks.value.find((x) => x.id === id)
+    if (!t) continue
+    const finished = t.status !== 'queued' && t.status !== 'running'
+    // 结束时窗口关着：齿轮旁已经提示过，重新打开不再说
+    const r = finished && !props.show ? { settled: true, text: null } : addScanNotice(t, unread.value, displayLibs.value, finishText(t)?.text ?? null)
+    if (!r.settled) continue
+    addedScans.value = addedScans.value.filter((x) => x !== id)
+    if (!r.text) continue
+    showRemoved(toastTextForTask(t, r.text))
+    // 同一条结果不在「全部图库」顶部再列一次
+    if (t.target) taskResults.dismissByKey(t.target)
+  }
+})
 
 const offFinished = onTaskFinished(async (t) => {
   if (!props.show) return
