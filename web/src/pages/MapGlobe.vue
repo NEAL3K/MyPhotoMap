@@ -24,6 +24,8 @@ import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import { computeNavDayClip } from '../utils/globeEdge'
 import { useMotion } from '../composables/motion'
 import { useMapboxToken } from '../composables/mapboxToken'
+import { useAppEvents } from '../composables/appEvents'
+import { isFullChange } from '../utils/photoSync'
 import {
   DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
   startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
@@ -160,7 +162,7 @@ const setMarkersData = (list: PhotoMarker[]) => {
 }
 
 const computeAndUpdate = () => {
-  if (!map || !markersData.length) return
+  if (!map) return
   const m = map
   const canvas = m.getCanvas()
   const W = canvas.clientWidth, H = canvas.clientHeight
@@ -392,12 +394,26 @@ const bindMap = (m: mapboxgl.Map) => {
 
 let alive = true
 let locationsPromise: Promise<void> | null = null
+let locationsSig = ''
+/** 读照片位置；和手里的一样时返回 false（地图上的标记不用重画） */
+const fetchLocations = async () => {
+  const list = await (await fetch('/api/photos/locations')).json()
+  const sig = JSON.stringify(list)
+  if (sig === locationsSig) return false
+  locationsSig = sig
+  setMarkersData(photosToMarkers(list))
+  return true
+}
 const loadLocations = () => {
-  locationsPromise ??= fetch('/api/photos/locations')
-    .then((res) => res.json())
-    .then((list) => setMarkersData(photosToMarkers(list)))
+  locationsPromise ??= fetchLocations().then(() => {})
   return locationsPromise
 }
+
+// 照片整体变了（图库被移除、数据库重置等）：重新读位置
+useAppEvents((e) => {
+  if (!isFullChange(e) || !locationsPromise) return
+  void fetchLocations().then((changed) => { if (changed && alive) computeAndUpdate() }).catch(() => {})
+})
 
 // 主题监听（语言监听需要重建地图，单独处理）；只注册一次，随组件卸载释放
 setupMapWatchers(() => map)

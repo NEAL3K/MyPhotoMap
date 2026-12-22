@@ -434,6 +434,18 @@ function recomputeCols(colCount: number): boolean {
   return true
 }
 
+// 背景里有照片库已经没有的照片（图库被移除、数据库重置）：重新排，免得留下读不出的图
+function dropStale() {
+  const urls = new Set(store.items.map((p) => p.thumbnailUrl))
+  if (baseCols.value.every((col) => col.every((t) => urls.has(t.url)))) return
+  cache = null
+  if (!recomputeCols(tuning.value.cols)) baseCols.value = []
+}
+
+watch(() => store.version, () => {
+  if (dataReady) dropStale()
+})
+
 // 仅在用户主动调整列数时重新按确定性算法分列
 watch(() => tuning.value.cols, (n) => {
   if (!dataReady) return
@@ -482,6 +494,7 @@ onMounted(async () => {
   loadedBuckets = await Promise.all(targets.map((t) => fetchMemberIds(t).catch(() => [] as string[])))
   if (!alive) return
   dataReady = true
+  if (store.version) dropStale() // 用了上次缓存的排布时，照片可能已经变了
 
   // 照片库还没读到时等第一次读完，只算这一次
   if (!recomputeCols(tuning.value.cols)) {

@@ -5,6 +5,7 @@ import { route } from '../utils/apiError'
 import { deleteLibraryPreviews, getPreviewStatus, type PreviewBackfillMode } from '../services/previewBackfill'
 import { startPreviewTask } from '../services/previewTask'
 import { hasActiveTask } from '../services/tasks'
+import { broadcastEvent } from '../services/websocket'
 
 export const previewsRouter = Router()
 
@@ -66,5 +67,6 @@ previewsRouter.delete(
     }
     const result = deleteLibraryPreviews(p.root)
     res.json({ ...result, finishedAt: settleLibraryStorage() })
+    broadcastEvent({ type: 'photos-changed' }) // 已读进来的照片带着清掉的缓存地址
   }),
 )
