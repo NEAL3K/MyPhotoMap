@@ -50,6 +50,31 @@
         </button>
       </span>
 
+      <!-- 文件名条件没有固定空位（只能从画廊搜索框加），有几个显示几个，排在句尾「照片」之前 -->
+      <template v-if="slot.dim === 'edited'">
+        <span v-for="name in filter.fileNames ?? []" :key="name" class="sf-chip-wrap sf-name">
+          <button
+            type="button"
+            class="sf-chip is-name"
+            :aria-label="`${formatNameChip(name)}，按退格移除`"
+            @keydown="onNameKey($event, name)"
+          >
+            <span class="sf-chip-txt" v-tooltip.overflow="formatNameChip(name)">{{ formatNameChip(name) }}</span>
+          </button>
+          <button
+            type="button"
+            class="sf-chip-x"
+            :aria-label="`移除条件：${formatNameChip(name)}`"
+            tabindex="-1"
+            @click.stop="removeName(name)"
+          >
+            <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 3l6 6M9 3l-6 6" />
+            </svg>
+          </button>
+        </span>
+      </template>
+
       <span v-if="slot.dim === 'edited'" class="sf-tail">{{ SENTENCE_TAIL }}</span>
     </span>
 
@@ -141,6 +166,7 @@ import {
   formatFocalChip,
   formatFolderChip,
   formatGearChip,
+  formatNameChip,
   formatOrientationChip,
   formatPlaceChip,
   formatSlotChip,
@@ -226,6 +252,7 @@ function chipText(dim: SentenceDim): string {
     case 'slot': return formatSlotChip(f)
     case 'orientation': return formatOrientationChip(f)
     case 'edited': return '成片'
+    case 'name': return (f.fileNames ?? []).map(formatNameChip).join('、')
   }
 }
 
@@ -243,6 +270,17 @@ async function applyNextFilter(next: PhotoFilter) {
 function onRemoveDim(dim: SentenceDim) {
   if (openDim.value === dim) closePopover(false)
   applyNextFilter(removeDim(props.filter, dim))
+}
+
+function removeName(name: string) {
+  applyNextFilter({ ...props.filter, fileNames: (props.filter.fileNames ?? []).filter((x) => x !== name) })
+}
+
+function onNameKey(e: KeyboardEvent, name: string) {
+  if (e.key === 'Backspace' || e.key === 'Delete') {
+    e.preventDefault()
+    removeName(name)
+  }
 }
 
 // ---- 浮层打开 / 定位 / Esc / 点击外部 ----
@@ -423,8 +461,10 @@ html.dark .sf-sentence.is-dialog {
 
 .sf-seg {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
 }
 
 .sf-conn,
@@ -506,6 +546,19 @@ html.dark .sf-sentence.is-dialog {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 文件名条件只能移除、不能点开编辑；长文件名省略，窄窗口下不超出这一行 */
+.sf-chip.is-name {
+  max-width: 100%;
+  min-width: 0;
+  cursor: default;
+}
+
+.sf-name,
+.sf-name .sf-chip-txt {
+  min-width: 0;
+  max-width: min(280px, 100%);
 }
 
 .sf-chip-x {

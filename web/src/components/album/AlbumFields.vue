@@ -86,7 +86,7 @@
           <div v-if="showZero" class="pv-zero">
             <template v-if="preview?.zeroHint">
               <span>去掉「{{ preview.zeroHint.label }}」后有 <b>{{ preview.zeroHint.count.toLocaleString() }}</b> 张</span>
-              <button type="button" class="pv-zero-btn" @click="onRemoveDim(preview.zeroHint.dim)">去掉「{{ preview.zeroHint.label }}」</button>
+              <button type="button" class="pv-zero-btn" @click="onRemoveDim(preview.zeroHint.dim, preview.zeroHint.value)">去掉「{{ preview.zeroHint.label }}」</button>
             </template>
             <span v-else>当前条件组合没有匹配的照片，请放宽或移除某个条件。</span>
           </div>
@@ -133,7 +133,7 @@ import {
   hasDim,
   isDateValid,
   isFilterEmpty,
-  removeDim,
+  removeCondition,
 } from '../../utils/filterSummary'
 import {
   fetchAlbumFacets,
@@ -246,11 +246,11 @@ function resetRange() {
   onSentenceChange(cleanFilter(props.baseFilter))
 }
 
-function onRemoveDim(dim: FacetDimKey) {
+function onRemoveDim(dim: FacetDimKey, value?: string) {
   if (sentenceComp.value?.openDim === dim) {
     sentenceComp.value.closePopover(false)
   }
-  onSentenceChange(removeDim(currentObj.value, dim))
+  onSentenceChange(removeCondition(currentObj.value, dim, value))
 }
 
 onMounted(() => {

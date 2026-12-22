@@ -6,6 +6,7 @@ import { dayKey, takenMs } from './services/days'
 import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTimeUpgrade'
 import { cameraBrandOfExif, focalBandOfExif, lightSlotOf, orientationOf, parseFocalMm } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
+import { fileNameContains, fileNameOf } from './utils/fileName'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -43,6 +44,13 @@ export function getDB() {
         typeof height === 'number' ? height : null,
         typeof aspectRatio === 'number' ? aspectRatio : null,
       ),
+    )
+    // 文件名与“文件名含”匹配（规则在 utils/fileName.ts）
+    db.function('file_name', { deterministic: true }, (storageKey: unknown) =>
+      fileNameOf(typeof storageKey === 'string' ? storageKey : null),
+    )
+    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, needle: unknown) =>
+      typeof storageKey === 'string' && typeof needle === 'string' && fileNameContains(storageKey, needle) ? 1 : 0,
     )
     // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
     db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>

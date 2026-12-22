@@ -9,7 +9,7 @@ import { buildGearTree, toggleGearNode } from './gearSelection'
 import { applyPlaceSelection, buildPlaceTree, togglePlaceNode } from './placeSelection'
 import type { AlbumFacetsResult, DateRange, FolderNode, PhotoFilter } from './suggestionsApi'
 
-export type SuggestionKind = '国家' | '城市' | '地名' | '地点组' | '相机' | '镜头' | '文件夹' | '年' | '月' | '日期'
+export type SuggestionKind = '国家' | '城市' | '地名' | '地点组' | '相机' | '镜头' | '文件夹' | '年' | '月' | '日期' | '文件名'
 
 const KIND_ORDER: Record<SuggestionKind, number> = {
   国家: 0,
@@ -22,6 +22,7 @@ const KIND_ORDER: Record<SuggestionKind, number> = {
   年: 7,
   月: 8,
   日期: 9,
+  文件名: 10,
 }
 
 export type SearchSuggestion = {
@@ -30,7 +31,8 @@ export type SearchSuggestion = {
   kind: SuggestionKind
   label: string
   path?: string
-  count: number
+  /** 结果还没回来的「文件名」行没有张数 */
+  count?: number
   /** 内部匹配用 */
   matchKey: string
   /** 应用该建议时所需载荷 */
@@ -43,6 +45,7 @@ export type SearchSuggestion = {
     | { type: 'lens'; camera: string; lens: string }
     | { type: 'folder'; path: string }
     | { type: 'date'; range: DateRange }
+    | { type: 'fileName'; text: string }
 }
 
 const UNKNOWN_COUNTRY = '未知国家'
@@ -111,7 +114,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
   const out: SearchSuggestion[] = []
   const seen = new Set<string>()
   const add = (item: SearchSuggestion) => {
-    if (item.count <= 0 || seen.has(item.id)) return
+    if (!item.count || seen.has(item.id)) return
     seen.add(item.id)
     out.push(item)
   }
@@ -298,6 +301,8 @@ function isAlreadySelected(filter: PhotoFilter, item: SearchSuggestion, facets: 
       return !!filter.folders?.includes(p.path)
     case 'date':
       return isRangeAlreadySelected(filter, p.range)
+    case 'fileName':
+      return !!filter.fileNames?.includes(p.text)
   }
 }
 
@@ -320,12 +325,12 @@ export function matchSearchSuggestions(
   if (monthMatch && Number(monthMatch[1]) >= 1 && Number(monthMatch[1]) <= 12) {
     const targetMonth = Number(monthMatch[1])
     matched = candidates.filter((it) => {
-      if (it.kind !== '月' || it.count <= 0 || isAlreadySelected(filter, it, facets)) return false
+      if (it.kind !== '月' || !it.count || isAlreadySelected(filter, it, facets)) return false
       return Number(it.id.slice(6).split('-')[1]) === targetMonth
     })
   } else {
     matched = candidates.filter((it) => {
-      if (it.count <= 0 || isAlreadySelected(filter, it, facets)) return false
+      if (!it.count || isAlreadySelected(filter, it, facets)) return false
       return normalizeSearchText(it.label).includes(qNorm) || normalizeSearchText(it.matchKey).includes(qNorm)
     })
   }
@@ -333,13 +338,44 @@ export function matchSearchSuggestions(
   matched.sort(
     (a, b) =>
       KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
-      b.count - a.count ||
+      (b.count ?? 0) - (a.count ?? 0) ||
       a.label.localeCompare(b.label, 'zh-CN'),
   )
 
   const dates = matched.filter((x) => x.kind === '日期').slice(0, dateLimit)
   const others = matched.filter((x) => x.kind !== '日期')
   return others.concat(dates).slice(0, limit)
+}
+
+/**
+ * 把「文件名」一行接在建议最后（不占其他建议的条数上限）。match 是服务端对某次输入的匹配结果；
+ * pending 时上一次有匹配就先保留这一行，只是不带张数和例子。同样的文字已经选过就不再列
+ */
+export function withFileNameSuggestion(
+  list: SearchSuggestion[],
+  query: string,
+  match: { text: string; count: number; examples: string[] } | null,
+  pending: boolean,
+  filter: PhotoFilter,
+): SearchSuggestion[] {
+  const text = query.trim()
+  if (!text || !match || match.count <= 0) return list
+  const fresh = !pending && match.text === text
+  if (filter.fileNames?.some((x) => x.toLowerCase() === text.toLowerCase())) return list
+  const examples = match.examples.join('、') + (match.count > match.examples.length ? ' …' : '')
+  return [
+    ...list,
+    {
+      id: 'filename',
+      dim: 'name',
+      kind: '文件名',
+      label: `含「${text}」`,
+      path: fresh ? examples : undefined,
+      count: fresh ? match.count : undefined,
+      matchKey: text,
+      payload: { type: 'fileName', text },
+    },
+  ]
 }
 
 /** 将一条搜索建议合并到当前 PhotoFilter（三态树维度复用收拢规则） */
@@ -408,6 +444,10 @@ export function applySearchSuggestion(
         if (node) return cleanFilter(toggleFolderNode(tree, next, node.key))
       }
       next.folders = [...new Set([...(next.folders ?? []), p.path])]
+      return next
+    }
+    case 'fileName': {
+      next.fileNames = [...(next.fileNames ?? []), p.text]
       return next
     }
     case 'date': {
