@@ -261,7 +261,11 @@ export const usePhotosStore = defineStore('photos', {
      */
     async regeocodePlaceGroup(id: number): Promise<PlaceGroup> {
       const res = await fetch(`/api/places/groups/${id}/regeocode`, { method: 'POST' })
-      if (!res.ok) throw new Error(await res.text())
+      if (!res.ok) {
+        let msg = ''
+        try { msg = (await res.json()).error } catch { /* 非 JSON */ }
+        throw new Error(msg || `请求失败（${res.status}）`)
+      }
       return await res.json()
     },
     /**

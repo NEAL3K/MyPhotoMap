@@ -7,7 +7,8 @@ import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
 import { removeScreenPreview } from './screenPreview'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
-import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, queueOf, type GeocodeQueue } from './places'
+import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, type GeocodeQueue } from './places'
+import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
@@ -401,23 +402,16 @@ export function estimateLibraryGeocode(root: string | null, mode: GeocodeMode): 
   }
 }
 
-// 一个地名都没查成时给人看的原因
-function geocodeFailureReason(quotaExceeded: boolean, firstError: string): string {
-  if (quotaExceeded) return '地图服务本周期的额度已用完，没有查询任何地名'
-  if (/缺少.*key/i.test(firstError)) return '还没有配置地图服务的 key，没有查询任何地名'
-  return firstError ? `没有查询到任何地名：${firstError.slice(0, 120)}` : '没有查询到任何地名，请检查网络'
-}
-
-// 两队都没查成且原因不同时分开写，不让一边的原因盖掉另一边
-function geocodeFailureReasons(reasons: Map<GeocodeQueue, { quotaExceeded: boolean; firstError: string }>): string {
+// 查询失败给人看的原因。两队原因不同时分开写，不让一边的原因盖掉另一边
+function geocodeReason(failures: Map<GeocodeQueue, GeoError | string>): string {
   const text = (queue: GeocodeQueue) => {
-    const r = reasons.get(queue)
-    return r ? geocodeFailureReason(r.quotaExceeded, r.firstError) : ''
+    const f = failures.get(queue)
+    return f === undefined ? '' : typeof f === 'string' ? f.slice(0, 120) : f.message
   }
   const amap = text('amap')
   const google = text('google')
   if (amap && google && amap !== google) return `中国大陆地点：${amap}；其他地区地点：${google}`
-  return amap || google || geocodeFailureReason(false, '')
+  return amap || google
 }
 
 /**
@@ -437,9 +431,11 @@ export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { s
       // 排队期间别的任务可能已经查过一部分，开跑时再挑目标，避免重复请求、多耗额度。
       // 跑的过程中扫描又带来新地点时，本轮结束后接着查这些新增的（已试过的不重复），不用另开任务
       const tried = new Set<number>()
-      // 停下的队（额度用完，或一整轮一个都没查成：缺 key、断网）不再续跑，避免空转；另一队照常
+      // 停下的队（密钥用不了、额度用完、连续临时故障，或一整轮一个都没查成）不再续跑，避免空转；另一队照常
       const stopped = new Set<GeocodeQueue>()
-      const reasons = new Map<GeocodeQueue, { quotaExceeded: boolean; firstError: string }>()
+      // 每一队报告哪个原因：停队的原因优先，其次是第一个不只和单个地点有关的失败
+      const failures = new Map<GeocodeQueue, GeoError | string>()
+      const state = newGeocodeState()
       let processed = 0
       let done = 0
       let failed = 0
@@ -453,6 +449,7 @@ export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { s
         ctx.report(processed, tried.size)
         const r = await geocodePendingGroups({
           ids,
+          state,
           shouldStop: ctx.cancelled,
           onProgress: () => ctx.report(++processed, tried.size),
         })
@@ -460,13 +457,19 @@ export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { s
         failed += r.failed
         if (r.quotaExceeded) quotaExceeded = true
         for (const [queue, q] of Object.entries(r.queues) as [GeocodeQueue, (typeof r.queues)[GeocodeQueue]][]) {
-          if (q.failed > 0 && !reasons.has(queue)) reasons.set(queue, q)
-          if (q.quotaExceeded || (q.done === 0 && q.failed > 0)) stopped.add(queue)
+          const failure = q.stop ?? (q.failure || q.firstError)
+          if (failure && (q.stop || !failures.has(queue))) failures.set(queue, failure)
+          // 一个都没查成时停队，但全是单个地点自己的问题（q.failure 为空）不算
+          if (q.stop || (q.done === 0 && q.failure)) stopped.add(queue)
         }
       }
+      // 停下的那一队还剩多少地点没查（含运行中扫描新带来的）
+      const skipped = ctx.cancelled() || !stopped.size ? 0 : tried.size - processed + pickTargets(root, mode).targets.filter((g) => !tried.has(g.id) && stopped.has(queueOf(g))).length
+      const cause = geocodeReason(failures)
+      const reason = cause && skipped > 0 ? `${cause}。剩余 ${skipped} 个地点未查询` : cause
       // 一个都没查成且不是被取消：当作失败，让用户在齿轮里看到原因，而不是显示“完成”
-      if (!ctx.cancelled() && done === 0 && (failed > 0 || quotaExceeded)) throw new Error(geocodeFailureReasons(reasons))
-      return { done, failed, quotaExceeded, mode }
+      if (!ctx.cancelled() && done === 0 && failed > 0) throw new Error(reason || '没有查询到任何地名')
+      return { done, failed, quotaExceeded, mode, ...(reason ? { reason } : {}) }
     },
   })
   return { started: !duplicate, total, task, duplicate }

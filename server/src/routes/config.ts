@@ -3,6 +3,7 @@ import path from 'node:path'
 import { promises as fsp } from 'node:fs'
 import { PATHS } from '../config'
 import { getApiUsageWithReset } from '../services/apiUsage'
+import { checkApiKey } from '../services/geo'
 import { getApiKeyStatus, getMapboxToken, setApiKey, deleteApiKeys, type KeyProvider } from '../services/apiKeys'
 import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../services/editDetection'
 import { getResidence, setResidence } from '../services/residence'
@@ -177,23 +178,26 @@ configRouter.get('/api-keys', (_req, res) => {
   }
 })
 
-configRouter.put('/api-keys/:provider', (req, res) => {
+configRouter.put('/api-keys/:provider', async (req, res) => {
   try {
     const provider = req.params.provider as KeyProvider
     if (!KEY_PROVIDERS.includes(provider)) return res.status(404).json({ error: '未知的服务商' })
     const body = req.body ?? {}
     const key = cleanKey(body.key, '密钥')
+    let account = 'default'
+    let secret: string | null = null
     if (provider === 'google') {
-      const account = typeof body.account === 'string' ? body.account.trim() : ''
+      account = typeof body.account === 'string' ? body.account.trim() : ''
       if (!/^[A-Za-z0-9_\-一-龥]{1,32}$/.test(account)) return res.status(400).json({ error: '账号标签需为 1–32 个字符，仅限字母、数字、下划线、连字符或中文' })
       setApiKey('google', account, key)
     } else if (provider === 'amap') {
-      const secret = body.secret == null || body.secret === '' ? null : cleanKey(body.secret, '签名密钥')
+      secret = body.secret == null || body.secret === '' ? null : cleanKey(body.secret, '签名密钥')
       setApiKey('amap', 'default', key, secret)
     } else {
       setApiKey('mapbox', 'default', key)
     }
-    res.json({ ok: true })
+    // 当场用刚保存的这一个密钥试 1 次；用不了也照样保存，原因随结果返回
+    res.json({ ok: true, check: await checkApiKey(provider, account, key, secret) })
   } catch (e: any) {
     if (e instanceof BadInput) return res.status(400).json({ error: e.message })
     res.status(500).json({ error: '保存失败' })

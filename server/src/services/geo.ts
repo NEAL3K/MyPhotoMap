@@ -1,13 +1,15 @@
 import crypto from 'node:crypto'
-import { getAmapCreds } from './apiKeys'
+import { getAmapCreds, getGoogleKeys } from './apiKeys'
 import { wgs2gcj, distanceMeters } from '../utils/gcj02'
-import { reserveApiCall, QuotaExceededError } from './apiUsage'
+import { reserveApiCall, reserveForKey, accountCount, accountFingerprints, fingerprint as keyFingerprint, QuotaExceededError, type Provider } from './apiUsage'
+import { GeoError, amapError, googleError, mapboxError, httpError, networkError, quotaError, noKeyError, invalidKeyError } from './geoErrors'
 import { regionCode } from './region'
 
 /**
  * 地点命名的地理编码：国内用高德，其他地区用 Mapbox v6（区域名）+ Google Places Nearby（景点）。
  * 只负责“给一个坐标，返回区域名 + 全部候选 + 自动挑选的名字”，不碰地点组表；
  * 原始响应放进 raw，由调用方写入 place_raw。API 计数在 apiUsage 里（每次请求前 reserve）。
+ * 失败一律抛 GeoError（分类和中文原因见 geoErrors.ts）。
  */
 
 // 自动挑选规则版本：规则变化后加一，再用 recomputeAutoNames 只重算 autoName
@@ -45,12 +47,62 @@ export type GeocodeResult = {
   raw: RawRecord[]
   warning?: string // 非致命问题（如 Google 失败 / 额度用完），写入 geocodeError
   partial?: boolean // 只拿到区域名（景点查询失败）：先写入，组保持待重试
-  quotaExceeded?: boolean // 额度用完：调用方应停止本轮
+  failure?: GeoError // partial 时景点查询失败的原因
 }
+
+/** 一次查询任务里跨地点记住的东西：被拒绝的 Google 密钥（指纹 → 原因），后面的地点不再用它 */
+export type GeoContext = { rejected: Map<string, GeoError> }
+export const newGeoContext = (): GeoContext => ({ rejected: new Map() })
 
 export type AutoPick = { name: string | null; source: string | null }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+export const RETRY = { delayMs: 1000 } // 第 n 次重试前等 n × delayMs；测试里设 0
+
+// 可重试的失败最多试 3 次；密钥、额度、认定重试也没用的失败直接抛出
+async function withRetry<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await attempt()
+    } catch (e) {
+      if (i >= 3 || !(e instanceof GeoError) || !e.retry) throw e
+    }
+    await sleep(RETRY.delayMs * i)
+  }
+}
+
+// 计数（本地额度用完、没配密钥时不发请求）
+function reserve(provider: Provider, sku: string, exclude?: ReadonlySet<string>) {
+  try {
+    return reserveApiCall(provider, sku, exclude)
+  } catch (e: any) {
+    if (e instanceof QuotaExceededError) throw quotaError(provider, provider === 'amap' ? 'day' : 'month')
+    if (/^缺少 /.test(e?.message ?? '')) throw noKeyError(provider)
+    throw e
+  }
+}
+
+/**
+ * 发一次请求并取回响应文本。fetch 自己抛的错误信息可能带网址或请求头（里面有密钥），
+ * 一律换成固定文案。
+ */
+async function send(service: Provider, url: string, init: RequestInit, timeoutMs: number): Promise<{ status: number; ok: boolean; text: string }> {
+  try {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
+    return { status: res.status, ok: res.ok, text: await res.text() }
+  } catch (e: any) {
+    throw networkError(service, e?.name === 'TimeoutError' || e?.name === 'AbortError')
+  }
+}
+
+function parseBody(service: Provider, text: string): any {
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw httpError(service, 502) // 200 却不是 JSON：网络登录页、代理出错等
+  }
+}
 
 // ---------- 通用 ----------
 
@@ -104,40 +156,26 @@ function amapLabel(kind: string): string | undefined {
   return AMAP_LABELS.find(([p]) => kind.startsWith(p))?.[1]
 }
 
-// 高德 GET 请求：每次尝试（含重试）都先 reserve；返回解析后的 JSON 与原始文本
-async function amapGet(path: string, sku: 'regeo' | 'place_around', baseParams: Record<string, string>, errPrefix: string): Promise<{ data: any; text: string }> {
-  let lastErr = ''
-  for (let i = 0; i < 3; i++) {
-    if (i) await sleep(1000 * i)
-    const { key } = reserveApiCall('amap', sku) // 额度用完时抛 QuotaExceededError，不发请求
-    const params: Record<string, string> = { key, ...baseParams }
-    const { secret } = getAmapCreds()
-    if (secret) {
-      const raw = Object.keys(params)
-        .sort()
-        .map((k) => `${k}=${params[k]}`)
-        .join('&')
-      params.sig = crypto.createHash('md5').update(raw + secret).digest('hex')
-    }
-    try {
-      const res = await fetch(`https://restapi.amap.com${path}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) })
-      if (!res.ok) {
-        lastErr = `HTTP ${res.status}`
-        continue
-      }
-      const text = await res.text()
-      const data: any = JSON.parse(text)
-      if (data?.status !== '1') {
-        lastErr = `status=${data?.status} ${data?.info ?? ''}`
-        continue
-      }
-      return { data, text }
-    } catch (e: any) {
-      lastErr = e?.message || String(e)
-    }
+// 发一次高德请求；返回解析后的 JSON 与原始文本
+async function amapOnce(path: string, key: string, secret: string, baseParams: Record<string, string>, timeoutMs: number): Promise<{ data: any; text: string }> {
+  const params: Record<string, string> = { key, ...baseParams }
+  if (secret) {
+    const raw = Object.keys(params)
+      .sort()
+      .map((k) => `${k}=${params[k]}`)
+      .join('&')
+    params.sig = crypto.createHash('md5').update(raw + secret).digest('hex')
   }
-  throw new Error(`${errPrefix}：${lastErr}`)
+  const res = await send('amap', `https://restapi.amap.com${path}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': UA } }, timeoutMs)
+  if (!res.ok) throw httpError('amap', res.status)
+  const data = parseBody('amap', res.text)
+  if (data?.status !== '1') throw amapError(data)
+  return { data, text: res.text }
 }
+
+// 高德 GET 请求：每次尝试（含重试）都先计数
+const amapGet = (path: string, sku: 'regeo' | 'place_around', params: Record<string, string>) =>
+  withRetry(() => amapOnce(path, reserve('amap', sku).key, getAmapCreds().secret, params, 15000))
 
 // 高德字段为空时常是 [] 而不是字符串
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
@@ -145,7 +183,7 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : nul
 async function geocodeAmap(lat: number, lng: number): Promise<GeocodeResult> {
   const [gLng, gLat] = wgs2gcj(lng, lat)
   const request = { location: `${gLng.toFixed(6)},${gLat.toFixed(6)}`, extensions: 'all', radius: '300', roadlevel: '0' }
-  const { data, text } = await amapGet('/v3/geocode/regeo', 'regeo', request, '高德逆地理编码失败')
+  const { data, text } = await amapGet('/v3/geocode/regeo', 'regeo', request)
   const reg = data.regeocode
   const comp = reg?.addressComponent ?? {}
   const city = str(comp.city) ?? str(comp.province) // 直辖市 city 为 []
@@ -195,7 +233,7 @@ async function geocodeAmap(lat: number, lng: number): Promise<GeocodeResult> {
 export async function fetchAmapFar(lat: number, lng: number): Promise<{ candidates: PlaceCandidate[]; raw: RawRecord }> {
   const [gLng, gLat] = wgs2gcj(lng, lat)
   const request = { location: `${gLng.toFixed(6)},${gLat.toFixed(6)}`, radius: '3000', types: '110000|140000', sortrule: 'weight', offset: '20', page: '1', extensions: 'base' }
-  const { data, text } = await amapGet('/v3/place/around', 'place_around', request, '高德周边搜索失败')
+  const { data, text } = await amapGet('/v3/place/around', 'place_around', request)
   const candidates: PlaceCandidate[] = []
   for (const p of data.pois ?? []) {
     if (!p?.name) continue
@@ -253,8 +291,51 @@ const GOOGLE_FIELD_MASK = [
   .map((f) => `places.${f}`)
   .join(',')
 
-// Nearby Search：每次请求（含重试）先 reserve；403/400 不重试
-export async function googleNearby(lat: number, lng: number, radius: number, kind: 'near' | 'far'): Promise<{ candidates: PlaceCandidate[]; raw: RawRecord }> {
+// 发一次 Google Nearby Search，返回原始响应文本
+async function googleOnce(key: string, request: unknown, fieldMask: string, timeoutMs: number): Promise<string> {
+  // 请求头放不进去的字符（中文等）：这个密钥肯定不对，不用发
+  if (/[^\x21-\x7e]/.test(key)) throw invalidKeyError('google')
+  const res = await send(
+    'google',
+    'https://places.googleapis.com/v1/places:searchNearby',
+    { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': fieldMask }, body: JSON.stringify(request) },
+    timeoutMs,
+  )
+  if (!res.ok) throw googleError(res.status, res.text)
+  return res.text
+}
+
+/**
+ * 有多个账号时，一个账号的密钥无效或额度用完就换下一个，都用不了才抛出。
+ * 被拒绝的密钥记在 ctx 里，本轮后面的地点不再试。
+ */
+async function googleSearch(request: unknown, ctx: GeoContext): Promise<{ text: string; data: any }> {
+  for (;;) {
+    let used: { account: string; fingerprint: string } | null = null
+    try {
+      return await withRetry(async () => {
+        const r = reserve('google', 'nearby_pro', new Set(ctx.rejected.keys()))
+        used = r
+        const text = await googleOnce(r.key, request, GOOGLE_FIELD_MASK, 15000)
+        return { text, data: parseBody('google', text) }
+      })
+    } catch (e) {
+      if (!(e instanceof GeoError)) throw e
+      // 本地额度都满了、剩下没有可用的密钥：之前有密钥被拒绝的，报那个（它需要用户处理）
+      if (!used) throw [...ctx.rejected.values()].find((x) => x.kind === 'key') ?? e
+      if (e.kind !== 'key' && e.kind !== 'quota') throw e
+      const { account, fingerprint } = used as { account: string; fingerprint: string }
+      const reason = accountCount('google') > 1 ? new GeoError(e.service, e.kind, `${e.problem}（账号 ${account}）`, e.action) : e
+      // 额度按账号算：整个账号跳过；密钥问题只跳过这一个
+      for (const fp of e.kind === 'quota' ? accountFingerprints('google', account) : [fingerprint]) ctx.rejected.set(fp, reason)
+      if (!hasUsableGoogleKey(ctx)) throw [...ctx.rejected.values()].find((x) => x.kind === 'key') ?? reason
+    }
+  }
+}
+
+const hasUsableGoogleKey = (ctx: GeoContext) => getGoogleKeys().some((k) => !ctx.rejected.has(keyFingerprint(k.key)))
+
+export async function googleNearby(lat: number, lng: number, radius: number, kind: 'near' | 'far', ctx: GeoContext = newGeoContext()): Promise<{ candidates: PlaceCandidate[]; raw: RawRecord }> {
   const request = {
     languageCode: 'zh-CN',
     rankPreference: 'POPULARITY',
@@ -262,61 +343,42 @@ export async function googleNearby(lat: number, lng: number, radius: number, kin
     includedTypes: GOOGLE_INCLUDED_TYPES,
     locationRestriction: { circle: { center: { latitude: lat, longitude: lng }, radius } },
   }
-  let lastErr = ''
-  for (let i = 0; i < 3; i++) {
-    if (i) await sleep(1000 * i)
-    const { key } = reserveApiCall('google', 'nearby_pro')
-    try {
-      const res = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': GOOGLE_FIELD_MASK },
-        body: JSON.stringify(request),
-        signal: AbortSignal.timeout(15000),
-      })
-      const text = await res.text()
-      if (!res.ok) {
-        lastErr = `HTTP ${res.status} ${text.replace(key, '***').slice(0, 200)}`
-        if (res.status === 400 || res.status === 403) break
-        continue
-      }
-      const places: any[] = JSON.parse(text)?.places ?? []
-      const candidates: PlaceCandidate[] = []
-      places.forEach((p, rank) => {
-        const name = p?.displayName?.text
-        if (!name) return
-        const loc = p.location
-        candidates.push({
-          name,
-          source: kind === 'near' ? 'google' : 'google-far',
-          kind: p.primaryType,
-          label: p.primaryTypeDisplayName?.text ?? p.googleMapsTypeLabel?.text,
-          distance: loc ? Math.round(distanceMeters(lat, lng, loc.latitude, loc.longitude)) : undefined,
-          placeId: p.id,
-          rank,
-          parentId: p.containingPlaces?.[0]?.id,
-        })
-      })
-      return { candidates, raw: { provider: 'google', kind, request, response: text } }
-    } catch (e: any) {
-      lastErr = e?.message || String(e)
-    }
-  }
-  throw new Error(`Google Places 失败：${lastErr}`)
+  const { text, data } = await googleSearch(request, ctx)
+  const places: any[] = data?.places ?? []
+  const candidates: PlaceCandidate[] = []
+  places.forEach((p, rank) => {
+    const name = p?.displayName?.text
+    if (!name) return
+    const loc = p.location
+    candidates.push({
+      name,
+      source: kind === 'near' ? 'google' : 'google-far',
+      kind: p.primaryType,
+      label: p.primaryTypeDisplayName?.text ?? p.googleMapsTypeLabel?.text,
+      distance: loc ? Math.round(distanceMeters(lat, lng, loc.latitude, loc.longitude)) : undefined,
+      placeId: p.id,
+      rank,
+      parentId: p.containingPlaces?.[0]?.id,
+    })
+  })
+  return { candidates, raw: { provider: 'google', kind, request, response: text } }
 }
 
-async function geocodeOverseas(lat: number, lng: number, countryCode: string | null): Promise<GeocodeResult> {
+async function mapboxOnce(token: string, params: Record<string, string>, timeoutMs: number): Promise<{ text: string; data: any }> {
+  const url = new URL('https://api.mapbox.com/search/geocode/v6/reverse')
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
+  url.searchParams.set('access_token', token)
+  const res = await send('mapbox', String(url), { headers: { 'User-Agent': UA, Accept: 'application/json' } }, timeoutMs)
+  if (!res.ok) throw mapboxError(res.status)
+  return { text: res.text, data: parseBody('mapbox', res.text) }
+}
+
+async function geocodeOverseas(lat: number, lng: number, countryCode: string | null, gctx: GeoContext): Promise<GeocodeResult> {
   // 区域名：Mapbox v6。失败则整组失败（抛出）
-  const { key: token } = reserveApiCall('mapbox', 'geocode')
   // 港澳用 zh 会返回繁体（澳門、中西區），指定简体，和其他地名一致
   const language = countryCode === 'HK' || countryCode === 'MO' ? 'zh-Hans' : 'zh'
   const reqParams = { longitude: String(lng), latitude: String(lat), language, types: 'neighborhood,locality,place,region,country' }
-  const url = new URL('https://api.mapbox.com/search/geocode/v6/reverse')
-  for (const [k, v] of Object.entries(reqParams)) url.searchParams.set(k, v)
-  url.searchParams.set('access_token', token)
-  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) })
-  if (!res.ok) throw new Error(`Mapbox HTTP ${res.status}`)
-  const mbText = await res.text()
-  const mb: any = JSON.parse(mbText)
+  const { text: mbText, data: mb } = await withRetry(() => mapboxOnce(reserve('mapbox', 'geocode').key, reqParams, 15000))
   const props = mb?.features?.[0]?.properties ?? {}
   const ctx: Record<string, any> = { ...(props.context ?? {}) }
   // 命中的要素自身不在 context 里，补上
@@ -328,27 +390,23 @@ async function geocodeOverseas(lat: number, lng: number, countryCode: string | n
 
   // 景点：近处查询失败或额度用完时先用区域名顶上，标记 partial，组保持待重试
   let near: PlaceCandidate[] = []
-  let warning: string | undefined
+  let failure: GeoError | undefined
   let partial = false
-  let quotaExceeded = false
+  let warning: string | undefined
   try {
-    const r = await googleNearby(lat, lng, 300, 'near')
+    const r = await googleNearby(lat, lng, 300, 'near', gctx)
     near = r.candidates
     raw.push(r.raw)
   } catch (e: any) {
     partial = true
-    if (e instanceof QuotaExceededError) {
-      quotaExceeded = true
-      warning = 'quota exceeded: google nearby_pro'
-    } else {
-      warning = `google failed: ${e?.message || e}`
-    }
-    console.warn(`[Places] ${e?.message || e}`)
+    if (e instanceof GeoError) failure = e
+    warning = e?.message || String(e)
+    console.warn(`[Places] ${warning}`)
   }
 
   const candidates = dedupe([...near, ...areaCandidates(district, city)])
   const pick = pickAutoName('google', candidates, { city, district })
-  return { countryCode, provider: 'google', country, city, district, candidates, autoName: pick.name, autoSource: pick.source, raw, warning, partial, quotaExceeded }
+  return { countryCode, provider: 'google', country, city, district, candidates, autoName: pick.name, autoSource: pick.source, raw, warning, partial, failure }
 }
 
 // ---------- 自动挑选（可脱离请求，用已存候选重算） ----------
@@ -397,8 +455,45 @@ export function pickAutoName(
 
 // ---------- 入口 ----------
 
-export async function geocodePlace(lat: number, lng: number): Promise<GeocodeResult> {
+export async function geocodePlace(lat: number, lng: number, ctx: GeoContext = newGeoContext()): Promise<GeocodeResult> {
   const code = regionCode(lat, lng)
   if (code === 'CN') return geocodeAmap(lat, lng)
-  return geocodeOverseas(lat, lng, code)
+  return geocodeOverseas(lat, lng, code, ctx)
+}
+
+// ---------- 保存密钥时的检查 ----------
+
+export type KeyCheck = { status: 'ok' | 'rejected' | 'unknown'; message: string }
+
+const CHECK_TIMEOUT = 10000
+
+/** 用刚保存的那一个密钥发 1 次真实请求（计入用量，不重试） */
+export async function checkApiKey(provider: Provider, account: string, key: string, secret: string | null): Promise<KeyCheck> {
+  try {
+    const sku = provider === 'amap' ? 'regeo' : provider === 'google' ? 'nearby_pro' : 'geocode'
+    try {
+      reserveForKey(provider, sku, account, key)
+    } catch (e) {
+      if (!(e instanceof QuotaExceededError)) throw e
+      // 本地计数已到上限：没有发请求，密钥对不对不知道
+      return { status: 'unknown', message: `已保存，未能检查密钥：${quotaError(provider, provider === 'amap' ? 'day' : 'month').problem}` }
+    }
+    if (provider === 'amap') {
+      await amapOnce('/v3/geocode/regeo', key, secret ?? '', { location: '116.397000,39.908000' }, CHECK_TIMEOUT)
+    } else if (provider === 'google') {
+      const request = { maxResultCount: 1, locationRestriction: { circle: { center: { latitude: 35.6812, longitude: 139.7671 }, radius: 50 } } }
+      await googleOnce(key, request, 'places.id', CHECK_TIMEOUT)
+    } else {
+      await mapboxOnce(key, { longitude: '139.7671', latitude: '35.6812', types: 'country' }, CHECK_TIMEOUT)
+    }
+    return { status: 'ok', message: '已保存，密钥可以使用' }
+  } catch (e) {
+    if (!(e instanceof GeoError)) return { status: 'unknown', message: '已保存，未能检查密钥' }
+    if (e.kind === 'key') {
+      const action = e.action.includes('控制台') || e.action.includes('工单') ? e.action : e.action.includes('签名') ? '请检查签名密钥后重新保存' : '请检查后重新保存'
+      return { status: 'rejected', message: `已保存，但密钥无法使用：${e.problem}，${action}` }
+    }
+    if (e.kind === 'quota') return { status: 'rejected', message: `已保存，但密钥暂时无法使用：${e.message}` }
+    return { status: 'unknown', message: `已保存，未能检查密钥：${e.problem}` }
+  }
 }

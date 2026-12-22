@@ -396,7 +396,8 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   width: max-content;
   max-width: min(420px, calc(100vw - 80px));
   padding: 7px 14px;
-  border-radius: 999px;
+  /* 单行时仍是胶囊形，长提示换行后不会变成椭圆 */
+  border-radius: 17px;
   border: 1px solid var(--ui-border-accented);
   background: rgb(from var(--ui-bg) r g b / 0.94);
   backdrop-filter: blur(10px) saturate(140%);
@@ -501,8 +502,10 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   white-space: nowrap;
 }
 
+/* 失败原因要读全，换行显示 */
 .task-row.failed .task-sub {
   color: #e5484d;
+  white-space: normal;
 }
 
 .task-bar {

@@ -144,7 +144,7 @@ pnpm run recompute-edit-detection
 
 ## 地点命名（place_groups / locationName）
 
-把相邻拍摄的照片归成地点组，每组请求一次地理编码（中国大陆用高德，其他地区含港澳台用 Mapbox 取区域名 + Google Places Nearby 取景点），把结果写回 photos 的 country / city / locationName。需要 `server/.env` 里有 `AMAP_KEY`、`MAPBOX_TOKEN` 和 `GOOGLE_MAPS_KEYS`（格式 `账号标签:key,账号标签:key`，同账号可多个 key；可选 `AMAP_SECRET`）；这些密钥也可以在应用的「设置 → API」里保存（界面保存的优先于 `.env`）。手动改过的地名（单张 / 整组）永远不会被覆盖；新扫描的照片会自动分组并在后台补请求，通常不必手动运行：
+把相邻拍摄的照片归成地点组，每组请求一次地理编码（中国大陆用高德，其他地区含港澳台用 Mapbox 取区域名 + Google Places Nearby 取景点），把结果写回 photos 的 country / city / locationName。需要 `server/.env` 里有 `AMAP_KEY`、`MAPBOX_TOKEN` 和 `GOOGLE_MAPS_KEYS`（格式 `账号标签:key,账号标签:key`，同账号可多个 key；可选 `AMAP_SECRET`）；这些密钥也可以在应用的「设置 → 接口与额度」里保存（界面保存的优先于 `.env`）。手动改过的地名（单张 / 整组）永远不会被覆盖；新扫描的照片会自动分组并在后台补请求，通常不必手动运行：
 
 ```
 cd server
@@ -158,7 +158,7 @@ pnpm run backfill-places --recompute   # 不发请求，只用已存候选按当
 
 ## 查看外部 API 用量与剩余额度
 
-每次高德 / Mapbox / Google 请求前都会计数（按账号限额，库里只存 key 指纹）。某个服务额度用完时不再向它发请求，用它的那部分地点停止查询，另一边照常。限额默认值可在 `.env` 里用 `GOOGLE_NEARBY_PRO_LIMIT`（月）、`AMAP_REGEO_DAILY_LIMIT` / `AMAP_AROUND_DAILY_LIMIT`（日）、`MAPBOX_GEOCODE_LIMIT`（月）覆盖。用量存放在 `data/api-usage.sqlite3`，重置数据库不会清掉它：
+每次高德 / Mapbox / Google 请求前都会计数（按账号限额，库里只存 key 指纹）。某个服务额度用完或密钥用不了时停止查询用它的那部分地点，临时故障连续多个地点失败也会停，另一边照常（规则见 `docs/place-names.md` 第 8 节）。限额默认值可在 `.env` 里用 `GOOGLE_NEARBY_PRO_LIMIT`（月）、`AMAP_REGEO_DAILY_LIMIT` / `AMAP_AROUND_DAILY_LIMIT`（日）、`MAPBOX_GEOCODE_LIMIT`（月）覆盖。用量存放在 `data/api-usage.sqlite3`，重置数据库不会清掉它：
 
 ```
 cd server

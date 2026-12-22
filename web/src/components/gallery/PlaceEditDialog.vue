@@ -732,7 +732,7 @@ async function fetchFar() {
     const g = await store.fetchFarCandidates(id)
     if (token === placeToken) placeGroup.value = g
   } catch (e: any) {
-    if (token === placeToken) farError.value = e?.message || String(e)
+    if (token === placeToken) farError.value = `查找失败：${e?.message || String(e)}`
   } finally {
     if (token === placeToken) farLoading.value = false
   }
@@ -748,7 +748,7 @@ async function regeocode() {
     const g = await store.regeocodePlaceGroup(id)
     if (token === placeToken) placeGroup.value = g
   } catch (e: any) {
-    if (token === placeToken) placeError.value = e?.message || String(e)
+    if (token === placeToken) placeError.value = `获取失败：${e?.message || String(e)}`
   } finally {
     if (token === placeToken) regeoLoading.value = false
   }

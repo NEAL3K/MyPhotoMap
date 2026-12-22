@@ -1,7 +1,7 @@
 import { getDB } from '../db'
 import { distanceMeters } from '../utils/gcj02'
-import { geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, RULES_VERSION, type PlaceCandidate, type RawRecord } from './geo'
-import { QuotaExceededError } from './apiUsage'
+import { geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, newGeoContext, RULES_VERSION, type GeoContext, type PlaceCandidate, type RawRecord } from './geo'
+import { GeoError } from './geoErrors'
 import { usesAmap } from './region'
 
 /**
@@ -192,13 +192,15 @@ const parseCandidates = (json: string | null): PlaceCandidate[] => {
 
 const isFar = (c: PlaceCandidate) => c.source.endsWith('-far')
 
-// 请求一个组并写回；失败时写 geocodeError、保持 geocodedAt 不变，返回错误信息。quota = 额度用完（调用方应停止本轮）
-export async function geocodeGroup(id: number): Promise<{ ok: boolean; error?: string; quota?: boolean }> {
+export type GroupOutcome = { ok: boolean; error?: string; quota?: boolean; failure?: GeoError }
+
+// 请求一个组并写回；失败时写 geocodeError、保持 geocodedAt 不变，返回错误信息。quota = 额度用完
+export async function geocodeGroup(id: number, ctx?: GeoContext): Promise<GroupOutcome> {
   const db = getDB()
   const g = db.prepare('SELECT id, lat, lng, candidates FROM place_groups WHERE id = ?').get(id) as { id: number; lat: number; lng: number; candidates: string | null } | undefined
   if (!g) return { ok: false, error: '地点组不存在' }
   try {
-    const r = await geocodePlace(g.lat, g.lng)
+    const r = await geocodePlace(g.lat, g.lng, ctx)
     // 重新获取只重算 near 部分，已有的远处候选（及 farFetchedAt）保留
     const keptFar = parseCandidates(g.candidates).filter(isFar)
     db.transaction(() => {
@@ -224,12 +226,12 @@ export async function geocodeGroup(id: number): Promise<{ ok: boolean; error?: s
       saveRaw(id, r.raw)
     })()
     resolvePhotos(id)
-    return r.partial ? { ok: false, error: r.warning, quota: r.quotaExceeded } : { ok: true }
+    return r.partial ? { ok: false, error: r.warning, quota: r.failure?.kind === 'quota', failure: r.failure } : { ok: true }
   } catch (e: any) {
-    const quota = e instanceof QuotaExceededError
-    const msg = quota ? `quota exceeded: ${e.message}` : e?.message || String(e)
+    const failure = e instanceof GeoError ? e : undefined
+    const msg = e?.message || String(e)
     db.prepare('UPDATE place_groups SET geocodeError = ? WHERE id = ?').run(msg, id)
-    return { ok: false, error: msg, quota }
+    return { ok: false, error: msg, quota: failure?.kind === 'quota', failure }
   }
 }
 
@@ -237,14 +239,31 @@ export async function geocodeGroup(id: number): Promise<{ ok: boolean; error?: s
 export type GeocodeQueue = 'amap' | 'google'
 export const queueOf = (g: { lat: number; lng: number }): GeocodeQueue => (usesAmap(g.lat, g.lng) ? 'amap' : 'google')
 
-export type QueueResult = { done: number; failed: number; quotaExceeded: boolean; firstError: string }
+/** 一队里连续这么多个地点遇到临时故障就停下 */
+const MAX_TEMPORARY_STREAK = 5
+
+export type QueueResult = {
+  done: number
+  failed: number
+  quotaExceeded: boolean
+  firstError: string
+  /** 第一个不只和单个地点有关的失败 */
+  failure: GeoError | null
+  /** 这一队为什么停下（密钥、额度、连续临时故障）；null 表示没有停 */
+  stop: GeoError | null
+}
+
+/** 跨多次调用保留的状态：后台任务分轮查询时，连续失败数和被拒绝的密钥要接着算 */
+export type GeocodeState = { ctx: GeoContext; streak: Record<GeocodeQueue, number> }
+export const newGeocodeState = (): GeocodeState => ({ ctx: newGeoContext(), streak: { amap: 0, google: 0 } })
 
 // 处理“待请求”的组：geocodedAt 为空，或上次请求出错（geocodeError 非空，含已命名组重新获取失败）。
-// force 时全部；ids 指定时只处理这些组。某一队的服务额度用完只停那一队
+// force 时全部；ids 指定时只处理这些组。某一队的密钥用不了、额度用完或连续临时故障，只停那一队
 export async function geocodePendingGroups(
   opts: {
     force?: boolean
     ids?: number[]
+    state?: GeocodeState
     // 每查一个组之前检查，返回 true 就停止（后台任务被取消）
     shouldStop?: () => boolean
     // index 是两队合计已查完的个数
@@ -260,20 +279,27 @@ export async function geocodePendingGroups(
     groups = groups.filter((g) => want.has(g.id))
   }
   let index = 0
+  const state = opts.state ?? newGeocodeState()
   const run = async (queue: GeocodeQueue): Promise<QueueResult> => {
-    const res: QueueResult = { done: 0, failed: 0, quotaExceeded: false, firstError: '' }
+    const res: QueueResult = { done: 0, failed: 0, quotaExceeded: false, firstError: '', failure: null, stop: null }
     for (const g of groups.filter((x) => queueOf(x) === queue)) {
       if (opts.shouldStop?.()) break
-      const r = await geocodeGroup(g.id)
-      if (r.ok) res.done++
-      else {
+      const r = await geocodeGroup(g.id, state.ctx)
+      if (r.ok) {
+        res.done++
+        state.streak[queue] = 0
+      } else {
         res.failed++
         res.firstError ||= r.error ?? ''
       }
       const row = db.prepare('SELECT autoName, provider FROM place_groups WHERE id = ?').get(g.id) as { autoName: string | null; provider: string | null }
       opts.onProgress?.({ index: ++index, total: groups.length, group: g, ok: r.ok, autoName: row.autoName, provider: row.provider, error: r.error })
-      if (r.quota) {
-        res.quotaExceeded = true
+      if (r.quota) res.quotaExceeded = true
+      const f = r.failure
+      if (f && f.kind !== 'item') res.failure ??= f
+      if (f?.kind === 'temporary') state.streak[queue]++
+      if (f && (f.kind === 'key' || f.kind === 'quota' || state.streak[queue] >= MAX_TEMPORARY_STREAK)) {
+        res.stop = f
         break
       }
     }
@@ -425,7 +451,7 @@ export async function fetchFarCandidates(id: number): Promise<{ ok: boolean; quo
     })()
     return { ok: true }
   } catch (e: any) {
-    if (e instanceof QuotaExceededError) return { ok: false, quota: true, error: `quota exceeded: ${e.message}` }
+    if (e instanceof GeoError && e.kind === 'quota') return { ok: false, quota: true, error: e.message }
     return { ok: false, error: e?.message || String(e) }
   }
 }
