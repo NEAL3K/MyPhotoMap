@@ -151,6 +151,7 @@ export interface PlaceGroup {
   geocodedAt: string | null
   geocodeError: string | null
   startTime: string | null
+  startDay: string | null // 最早那张照片的拍摄地当地日期
   endTime: string | null
   photoCount: number
   candidates: PlaceCandidate[]
@@ -168,6 +169,7 @@ export interface PlaceGroupSummary {
   country: string | null
   district: string | null
   startTime: string | null
+  startDay: string | null // 最早那张照片的拍摄地当地日期
   endTime: string | null
   photoCount: number
   // 组内有单张手动地名的照片数

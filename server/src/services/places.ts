@@ -2,6 +2,7 @@ import { getDB } from '../db'
 import { distanceMeters } from '../utils/gcj02'
 import { geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, newGeoContext, RULES_VERSION, type GeoContext, type PlaceCandidate, type RawRecord } from './geo'
 import { GeoError } from './geoErrors'
+import { DAY_SQL } from './photoFilter'
 import { usesAmap } from './region'
 
 /**
@@ -345,6 +346,14 @@ export function recomputeAutoNames(): { total: number; changed: number } {
 
 // ---------- 手动改名与读取 ----------
 
+// 组里最早那张照片的拍摄地当地日期（「地点」对话框按它分年月）
+function groupStartDay(id: number): string | null {
+  const row = getDB()
+    .prepare(`SELECT ${DAY_SQL('photos')} AS day FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC LIMIT 1`)
+    .get(id) as { day: string | null } | undefined
+  return row?.day ?? null
+}
+
 export function getPlaceGroup(id: number) {
   const db = getDB()
   const g = db.prepare('SELECT * FROM place_groups WHERE id = ?').get(id) as GroupRow | undefined
@@ -368,6 +377,7 @@ export function getPlaceGroup(id: number) {
     geocodeError: g.geocodeError,
     farFetchedAt: g.farFetchedAt,
     startTime: g.startTime,
+    startDay: groupStartDay(id),
     endTime: g.endTime,
     photoCount: photos.length,
     candidates: parseCandidates(g.candidates),
@@ -383,7 +393,8 @@ export function listPlaceGroups() {
       `SELECT g.id, g.overrideName, g.autoName, g.city, g.country, g.district, g.startTime, g.endTime,
               g.geocodedAt, g.geocodeError,
               a.photoCount, a.overrideCount,
-              f.id AS firstPhotoId, f.thumbnailUrl AS coverThumbnailUrl
+              f.id AS firstPhotoId, f.thumbnailUrl AS coverThumbnailUrl,
+              ${DAY_SQL('fp')} AS startDay
          FROM place_groups g
          JOIN (SELECT placeGroupId,
                       COUNT(*) AS photoCount,
@@ -392,6 +403,7 @@ export function listPlaceGroups() {
          JOIN (SELECT placeGroupId, id, thumbnailUrl,
                       ROW_NUMBER() OVER (PARTITION BY placeGroupId ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC) AS rn
                  FROM photos WHERE placeGroupId IS NOT NULL) f ON f.placeGroupId = g.id AND f.rn = 1
+         JOIN photos fp ON fp.id = f.id
         ORDER BY g.startTime IS NULL, g.startTime DESC, g.id DESC`,
     )
     .all() as {
@@ -402,6 +414,7 @@ export function listPlaceGroups() {
     country: string | null
     district: string | null
     startTime: string | null
+    startDay: string | null
     endTime: string | null
     geocodedAt: string | null
     geocodeError: string | null
@@ -418,6 +431,7 @@ export function listPlaceGroups() {
     country: r.country,
     district: r.district,
     startTime: r.startTime,
+    startDay: r.startDay,
     endTime: r.endTime,
     photoCount: r.photoCount,
     overrideCount: r.overrideCount,

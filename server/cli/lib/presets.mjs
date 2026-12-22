@@ -2,7 +2,7 @@
 // 参数的含义和校验都以服务端为准（server/src/services/presetParams.ts），这里只把命令行参数翻译成请求
 import { api } from './client.mjs'
 import { usageError } from './errors.mjs'
-import { dateRange, describeFilter, keyValues, table } from './format.mjs'
+import { dateRange, describeFilter, keyValues, localDateTime, table } from './format.mjs'
 
 // ---------- 预设参数 ----------
 
@@ -481,7 +481,7 @@ export const SUGGEST_COMMANDS = [
                 { title: '预设', get: (r) => r.presetId },
                 { title: '名称', get: (r) => r.title },
                 { title: '日期', get: (r) => dateRange(r.dateFrom, r.dateTo) },
-                { title: '忽略时间', get: (r) => r.dismissedAt },
+                { title: '忽略时间', get: (r) => localDateTime(r.dismissedAt) },
               ])
             : '没有忽略过的草稿',
       }

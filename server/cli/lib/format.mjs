@@ -39,6 +39,14 @@ export function shortId(id) {
   return id && id.length > 12 ? id.slice(0, 10) + '…' : id
 }
 
+/** 操作时间（移出、忽略、启动）按本机时区显示：YYYY-MM-DD HH:mm */
+export function localDateTime(iso) {
+  const d = iso ? new Date(iso) : null
+  if (!d || Number.isNaN(d.getTime())) return iso ? String(iso) : '-'
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 export function dateRange(from, to) {
   if (!from && !to) return null
   return from === to ? from : `${from ?? '…'} ~ ${to ?? '…'}`
