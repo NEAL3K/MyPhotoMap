@@ -541,6 +541,23 @@ const orderedPhotos = computed(() =>
 )
 const viewerPhotoId = ref<string | null>(null)
 
+// 看图时改过成片标记：关掉查看器后按最新结果刷新筛选和可选项计数。看图期间不刷，免得当前这张从列表里消失
+let seenMarkVersion = store.markVersion
+watch(viewerPhotoId, async (id) => {
+  if (id !== null || seenMarkVersion === store.markVersion) return
+  seenMarkVersion = store.markVersion
+  if (facets.value) ensureFacets(0)
+  if (activeFilter.value.edited === undefined) return
+  queryCtrl?.abort()
+  const mine = (queryCtrl = new AbortController())
+  try {
+    const r = await queryPhotoIds(cleanFilter(activeFilter.value), mine.signal)
+    if (mine === queryCtrl) matchedIds.value = new Set(r.ids)
+  } catch (e: any) {
+    if (mine === queryCtrl && e?.name !== 'AbortError') filterError.value = e?.message || '筛选失败'
+  }
+})
+
 // ---- 退出看图：按设置把最后看的那张（连拍组则是它所在的卡片）滚到视口中央，或停在原处 ----
 const { galleryExitBehavior } = useViewerExit()
 const { isLow } = useMotion()
