@@ -170,10 +170,13 @@ test('图库设置、查看时预览 LRU 淘汰与各类缓存维护（fill / re
     setPreviewMode(rootA, 'off')
     assert.equal(getPreviewMode(rootA), 'off')
     const pRow = db.prepare('SELECT id, width, height, mimeType, scanRoot, previewUrl FROM photos WHERE id = ?').get('a1') as any
-    assert.equal(withPreviewUrl(pRow).previewUrl, null)
+    // 关闭只表示不再生成：已有的预览照常给出（没有预览的情况见 live-refresh.test.ts）
+    assert.equal(withPreviewUrl(pRow).previewUrl, pRow.previewUrl)
+    assert.ok(pRow.previewUrl)
     const ensureOff = await ensureScreenPreview('a1', { priority: 'high' })
-    assert.equal(ensureOff.status, 'not-needed')
-    await assert.rejects(() => acquireTileSource('a1'), /停用/)
+    assert.equal(ensureOff.status, 'exists')
+    assert.equal((await ensureScreenPreview('a1', { force: true })).status, 'not-needed')
+    assert.ok(await acquireTileSource('a1'))
 
     setFeatureDisabled(rootA, 'mini-thumb', true)
     setFeatureDisabled(rootA, 'geocode', true)

@@ -17,6 +17,7 @@ import {
   MIN_PREVIEW_CACHE_LIMIT_MB,
 } from '../services/librarySettings'
 import { evictOnDemandPreviews, getOnDemandPreviewDisplayBytes } from '../services/screenPreview'
+import { broadcastEvent } from '../services/websocket'
 import { route } from '../utils/apiError'
 
 export const configRouter = Router()
@@ -65,6 +66,7 @@ configRouter.put('/edited-folders', (req, res) => {
     setEditedFolders(folders)
     const summary = recomputeEditDetection()
     res.json({ folders, summary })
+    broadcastEvent({ type: 'photos-changed' })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

@@ -98,7 +98,7 @@ describe('生成判定', () => {
     const jsIds = cases.map(([w, h, m], i) => [`c${i}`, sp.planScreenPreview({ width: w, height: h, mimeType: m })] as const).filter(([, p]) => p).map(([id]) => id).sort()
     assert.deepEqual(sqlIds, jsIds)
     // 列表里的 previewUrl：需要但没生成的指向现场生成地址，不需要的为空
-    const urls = Object.fromEntries((db.prepare(`SELECT p.id, ${sp.previewUrlSql('p')} AS u FROM photos p`).all() as { id: string; u: string | null }[]).map((r) => [r.id, r.u]))
+    const urls = Object.fromEntries((db.prepare('SELECT * FROM photos').all() as Parameters<typeof sp.photoPreviewUrl>[0][]).map((r) => [r.id, sp.photoPreviewUrl(r)]))
     assert.equal(urls.c0, null)
     assert.equal(urls.c1, '/api/photos/c1/screen')
     assert.equal(urls.nodim, null)
