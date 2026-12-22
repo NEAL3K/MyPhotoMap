@@ -291,6 +291,7 @@ import {
   type WireState,
 } from './graphWires'
 import { batchPlan, cacheBytesOf, previewSplitOf, type PreviewScope } from './libraryCachePlan'
+import { placeTotals } from './placeTotals'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
@@ -637,8 +638,6 @@ const agg = computed(() => {
   let photos = 0
   let origBytes = 0
   let gpsCount = 0
-  let namedGroups = 0
-  let placeGroups = 0
   let thumbBytes = 0
   let miniBytes = 0
   let hashBytes = 0
@@ -652,8 +651,6 @@ const agg = computed(() => {
     photos += l.photoCount
     origBytes += l.totalSize
     gpsCount += l.gpsCount
-    namedGroups += l.namedGroups
-    placeGroups += l.placeGroups
     if (s) {
       hashBytes += s.thumbhashBytes
     }
@@ -664,6 +661,8 @@ const agg = computed(() => {
     }
     pvBytes += cacheBytesOf('preview', l, props.summaries, props.storageByKey)
   }
+
+  const { named: namedGroups, groups: placeGroups } = placeTotals(ts)
 
   // 各类「已完成 X / 总数」：和卡片顶部、补齐按钮、批量表共用 libraryCachePlan 的同一份计划，只算会生成的图库
   const plan = batchPlan(ts, props.summaries)

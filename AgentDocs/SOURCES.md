@@ -40,6 +40,7 @@
 | 焦段、时段的分档 | `server/src/services/filterDefs.ts`；前端镜像 `web/src/utils/albumFilter.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS` 等 | 筛选、分面、相册排布 | 两端比对：`album-facets.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
 | 照片的地名 | `photos.locationName` / `city` / `country`，由 `server/src/services/places.ts` 的 `resolvePhotos` 写入 | 画廊、查看器、相册、查询结果 | 无 |
+| 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |
 | 地图服务的失败算哪一类、给人看的原因 | `server/src/services/geoErrors.ts`（保存密钥的检查结果在 `geo.ts` 的 `checkApiKey`） | 查询任务停队、任务结果、地点对话框、保存密钥 | 行为：`geocode-errors.test.ts` |
 | 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
@@ -59,6 +60,7 @@
 - 关系图节点的「差 N」：`LibraryGraphView.vue` 自己做 `总数 - 已有`，没有取 `libraryCachePlan.ts` 的结果。
 - 筛选匹配：`suggestions.ts` 的 `matches` 在内存里把日期、地点组、城市三项又写了一遍。
 - 地点组显示名：`albumFacets.ts` 自己按「手动名 → 自动名 → 城市」取，与 `places.ts`、`photoQuery.ts` 的 `PLACE_SOURCE_SQL` 各写一份优先级。
+- 「待取地名」的条件（没查过或上次出错）：`libraries.ts` 的 `placeBucketsByRoot`、`pickTargets`，`places.ts` 的 `geocodePendingGroups`、`listPlaceGroups`（`incomplete`），前端 `PlaceEditDialog.vue` 的 `incomplete` 各写一份，由 [Issue #167（合并重复规则）](https://github.com/NEAL3K/MyPhotoMap/issues/167) 处理。
 - 镜头显示名：服务端 `filterDefs.ts` 的 `lensDisplayName` 与前端 `web/src/utils/cameraNames.ts` 的 `lensName` 各写一份。
 - 某城市算不算外地：`residence.ts` 的 `isAwayCity` 没有人用，`suggestions.ts` 的 `isHome` 自己又判断了一遍。
 - 缓存张数和大小没有全部以硬盘为准（普查见 [Issue #159（普查同一数据各算各的）](https://github.com/NEAL3K/MyPhotoMap/issues/159)）：缩略图、迷你缩略图、高像素预览的「已有」张数取自数据库字段（`server/src/services/libraries.ts` 的 `listLibraryMaintSummary`）；硬盘统计还没有某图库的高像素预览大小时，`libraryCachePlan.ts` 的 `cacheBytesOf` 回退数据库里记的大小。
