@@ -5,16 +5,13 @@
     <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
     <div class="sky-band-stars" aria-hidden="true"></div>
 
-    <!-- 滚下去后垫在顶部导航下面的深底（日间为浅底） -->
-    <div class="top-veil" :class="{ on: scrolled }" aria-hidden="true"></div>
-
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
     <GalleryQuickActions :show="toolbarAway" :filter-open="floating" :filter-count="activeDimCount"
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
 
     <!-- 当前月标题滚出去后固定在导航下面的一行 -->
-    <GalleryPinnedHeader :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
+    <GalleryPinnedHeader :scrolled="scrolled" :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
       :select-mode="selectMode" :day-select-state="daySelectState" @toggle="togglePinned" @select-day="selectDay" />
 
     <!-- 就地展开的筛选条挂在这里（main 自成层叠上下文，里面的元素盖不过顶栏） -->
@@ -1266,7 +1263,8 @@ main {
   margin-right: 24px;
   /* 吸附在固定行下方；吸附范围是第二行（整条照片流），滚动全程都在 */
   position: sticky;
-  --sidebar-top: calc(var(--pin-scroll-margin) + 8px);
+  /* 固定行下面的渐变结束处，侧栏不被它盖淡 */
+  --sidebar-top: calc(var(--pin-top) + 98px);
   top: var(--sidebar-top);
   /* 与年份标题自带的上外边距一致（该外边距在网格项内不会折叠到外面），
      让侧栏顶边对齐第一个年份标题而不是照片流的容器顶边 */
@@ -1310,28 +1308,6 @@ main {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-}
-
-/* 滚下去后顶部导航下面的底色：让导航压在亮照片上也看得清。在照片之上、顶栏（20）之下 */
-.top-veil {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: var(--scroll-lock-w, 0px);
-  height: 112px;
-  z-index: 19;
-  pointer-events: none;
-  background: linear-gradient(
-    var(--g-bg) 30%,
-    color-mix(in srgb, var(--g-bg) 92%, transparent) 62%,
-    transparent
-  );
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.top-veil.on {
-  opacity: 1;
 }
 
 /* 固定图标与就地筛选条的位置：标尺 / 经典导航在宽屏时右上角是空的，图标放进顶栏那一行；
