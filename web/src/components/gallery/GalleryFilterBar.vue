@@ -23,11 +23,12 @@
           v-model="query"
           type="text"
           class="gf-input"
-          placeholder="搜地点、器材、日期…"
-          aria-label="搜地点、器材、日期"
+          placeholder="搜文件名、地点、器材、日期…"
+          aria-label="搜文件名、地点、器材、日期"
+          maxlength="255"
           role="combobox"
           aria-autocomplete="list"
-          :aria-expanded="suggOpen && query.trim().length > 0"
+          :aria-expanded="popupVisible"
           :aria-controls="listboxId"
           :aria-activedescendant="activeOptionId"
           autocomplete="off"
@@ -51,7 +52,7 @@
     <Teleport to="body">
       <Transition name="gf-pop">
         <div
-          v-if="suggOpen && query.trim().length > 0"
+          v-if="popupVisible"
           ref="suggEl"
           class="gf-sg"
           :style="suggStyle"
@@ -69,12 +70,12 @@
               @mousedown.prevent="pickSuggestion(s)"
             >
               <span class="gf-k">{{ s.kind }}</span>
-              <span class="gf-lbl">{{ s.label }}</span>
+              <span class="gf-lbl" v-tooltip.overflow="s.label">{{ s.label }}</span>
               <span v-if="s.path" class="gf-path" v-tooltip.overflow="s.path">{{ s.path }}</span>
               <span class="gf-n">{{ s.count }}</span>
             </div>
           </div>
-          <div v-else class="gf-empty-s">没有匹配的地点、器材或日期。</div>
+          <div v-else class="gf-empty-s">没有匹配的文件名、地点、器材或日期。</div>
           <div v-if="suggestions.length" class="gf-foot">↑↓ 选择 · Enter 加入 · 输入框为空时 Backspace 删掉最后一项</div>
         </div>
       </Transition>
@@ -89,18 +90,20 @@
  *   窗口较窄时第一行句子自然换行，输入框仍单独占一行。输入框最宽 320px、靠左，窄到不足时与这一行同宽；
  *   建议浮层以输入框为锚点左对齐，宽度按内容，不受输入框宽度限制。
  * - 搜索框从当前分面结果中就地匹配国家、城市、地名、地点组、相机、镜头、文件夹、年、月、日期。
+ * - 「文件名」一行固定排在最后，有没有匹配、有几张由服务端按同一套筛选条件判断。
  * - 右侧有条件时显示「存成相册」「清空」，没条件时显示「收起」。
  */
 import { computePosition, offset, shift, type Placement } from '@floating-ui/dom'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { DIM_ORDER, hasDim, isFilterEmpty, removeDim, type SentenceDim } from '../../utils/filterSummary'
 import {
   applySearchSuggestion,
   buildSearchCandidates,
   matchSearchSuggestions,
+  withFileNameSuggestion,
   type SearchSuggestion,
 } from '../../utils/gallerySearch'
-import type { AlbumFacetsResult, PhotoFilter } from '../../utils/suggestionsApi'
+import { matchFileName, type AlbumFacetsResult, type PhotoFilter } from '../../utils/suggestionsApi'
 import FilterSentence from '../album/filter/FilterSentence.vue'
 
 const props = defineProps<{
@@ -133,7 +136,58 @@ let lockedPlacement: Placement | null = null
 const hasCondition = computed(() => !isFilterEmpty(props.filter))
 
 const candidates = computed(() => (props.facets ? buildSearchCandidates(props.facets) : []))
-const suggestions = computed(() => matchSearchSuggestions(query.value, candidates.value, props.filter, 8, 3, props.facets))
+
+// 文件名匹配要问服务端。结果没回来之前：上一次有匹配就保留这一行（张数和例子留空），避免浮层忽高忽低
+const nameMatch = shallowRef<{ text: string; count: number; examples: string[] } | null>(null)
+const namePending = ref(false)
+let nameTimer: number | null = null
+let nameCtrl: AbortController | null = null
+
+function cancelNameMatch() {
+  if (nameTimer != null) clearTimeout(nameTimer)
+  nameTimer = null
+  nameCtrl?.abort()
+  nameCtrl = null
+}
+
+function scheduleNameMatch() {
+  cancelNameMatch()
+  const text = query.value.trim()
+  if (!text) {
+    nameMatch.value = null
+    namePending.value = false
+    return
+  }
+  namePending.value = true
+  nameTimer = window.setTimeout(async () => {
+    nameTimer = null
+    const mine = (nameCtrl = new AbortController())
+    try {
+      const r = await matchFileName(props.filter, text, mine.signal)
+      if (mine !== nameCtrl) return
+      nameMatch.value = { text, ...r }
+    } catch {
+      if (mine !== nameCtrl) return
+      nameMatch.value = null
+    }
+    namePending.value = false
+    // 后端查询是同步的，取消请求拦不住已经开始的计算：等手停一下再问，免得大图库里排队
+  }, 150)
+}
+
+// facets 变化说明照片数据或条件变了，张数也要重读
+watch([() => query.value.trim(), () => props.filter, () => props.facets], scheduleNameMatch)
+
+const suggestions = computed(() => {
+  const list = matchSearchSuggestions(query.value, candidates.value, props.filter, 8, 3, props.facets)
+  return withFileNameSuggestion(list, query.value, nameMatch.value, namePending.value, props.filter)
+})
+
+// 只有文件名可能匹配、结果还没回来时先不弹，免得闪一下「没有匹配」
+const popupVisible = computed(
+  () => suggOpen.value && !!query.value.trim() && (suggestions.value.length > 0 || !namePending.value),
+)
+
 
 const activeOptionId = computed(() =>
   suggOpen.value && suggestions.value.length ? `${listboxId}-opt-${activeIdx.value}` : undefined,
@@ -195,6 +249,8 @@ function onSentenceChange(next: PhotoFilter) {
 }
 
 function pickSuggestion(item: SearchSuggestion) {
+  // 「文件名」一行的结果还没回来时不让选：加上后可能一张不剩
+  if (item.payload.type === 'fileName' && item.count === undefined) return
   const next = applySearchSuggestion(props.filter, item, props.facets)
   query.value = ''
   activeIdx.value = 0
@@ -204,6 +260,12 @@ function pickSuggestion(item: SearchSuggestion) {
 }
 
 function removeLastCondition(): boolean {
+  // 文件名条件一个块一个，退格一次只删最后一个
+  const names = props.filter.fileNames
+  if (names?.length) {
+    emit('change', names.length > 1 ? { ...props.filter, fileNames: names.slice(0, -1) } : removeDim(props.filter, 'name'))
+    return true
+  }
   for (let i = DIM_ORDER.length - 1; i >= 0; i--) {
     const d = DIM_ORDER[i]
     if (hasDim(props.filter, d)) {
@@ -215,6 +277,8 @@ function removeLastCondition(): boolean {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  // 输入法组字时的回车、方向键、退格交给输入法
+  if (e.isComposing || e.keyCode === 229) return
   if (e.key === 'ArrowDown' && suggOpen.value && suggestions.value.length) {
     e.preventDefault()
     activeIdx.value = (activeIdx.value + 1) % suggestions.value.length
@@ -300,7 +364,7 @@ function handleGlobalEsc(): boolean {
 }
 
 watch(
-  () => [suggestions.value.length, props.facets],
+  () => [suggestions.value.length, props.facets, popupVisible.value],
   () => {
     if (suggOpen.value) void nextTick(placeSugg)
   },
@@ -313,6 +377,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelNameMatch()
   window.removeEventListener('pointerdown', onGlobalPointerDown, true)
   window.removeEventListener('resize', onScrollOrResize)
   window.removeEventListener('scroll', onScrollOrResize, true)
@@ -442,6 +507,11 @@ html.dark .gf-btn.primary:hover {
     flex-direction: column;
   }
 
+  /* 竖排时句子要占满整行，否则按内容撑宽，长文件名条件会伸出屏幕 */
+  .gf-sent {
+    align-self: stretch;
+  }
+
   .gf-side {
     flex-direction: row;
     align-self: flex-end;
@@ -482,7 +552,8 @@ html.dark .gf-sg {
 }
 
 .gf-opts {
-  max-height: 268px;
+  /* 8 条建议加固定在最后的「文件名」一行都不用滚动 */
+  max-height: 306px;
   overflow-y: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;

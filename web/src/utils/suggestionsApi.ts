@@ -80,6 +80,8 @@ export type PhotoFilter = {
   orientations?: OrientationKey[]
   /** 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」） */
   folders?: string[]
+  /** 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」） */
+  fileNames?: string[]
 }
 
 export type Draft = {
@@ -144,9 +146,10 @@ export type BriefPhoto = {
   localDay: string | null
 }
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder'
-export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
-export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number }
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'name'
+/** value 仅文件名：要去掉的是哪一个文件名条件 */
+export type ZeroHint = { dim: FacetDimKey; label: string; count: number; value?: string }
+export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number; values?: [string | undefined, string | undefined] }
 export type StaleFilterField =
   | 'folders'
   | 'dateRanges'
@@ -163,6 +166,7 @@ export type StaleFilterField =
   | 'focalBands'
   | 'timeSlots'
   | 'orientations'
+  | 'fileNames'
 export type StaleFilterValue = {
   dim: FacetDimKey
   field: StaleFilterField
@@ -429,6 +433,10 @@ export const fetchAlbumFacets = (filter: PhotoFilter, signal?: AbortSignal) =>
 /** 按筛选条件只查询匹配的照片 id（供画廊等已加载全量照片的页面过滤，筛选语义完全由服务端 PhotoFilter 决定） */
 export const queryPhotoIds = (filter: PhotoFilter, signal?: AbortSignal) =>
   postRead<{ total: number; ids: string[] }>('/api/photos/query', { filter, idsOnly: true }, signal)
+
+/** 当前条件（含已有的文件名条件）再加「文件名含 text」后还剩几张，带两个文件名例子 */
+export const matchFileName = (filter: PhotoFilter, text: string, signal?: AbortSignal) =>
+  postRead<{ count: number; examples: string[] }>('/api/photos/filename-match', { filter, text }, signal)
 
 export type CityStat = { city: string; count: number }
 

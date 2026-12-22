@@ -4,9 +4,9 @@ import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
 /** 一句话条件块的维度（器材合成一个块，含相机与镜头两列） */
-export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited'
+export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'name'
 
-export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited']
+export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'name']
 
 export const DIM_LABELS: Record<SentenceDim, string> = {
   folder: '文件夹',
@@ -17,6 +17,7 @@ export const DIM_LABELS: Record<SentenceDim, string> = {
   slot: '时段',
   orientation: '构图',
   edited: '成片',
+  name: '文件名',
 }
 
 export const ORIENTATION_LABELS: Record<string, string> = {
@@ -54,6 +55,7 @@ export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
   if (f.orientations?.length) out.orientations = [...f.orientations]
   if (f.folders?.length) out.folders = [...f.folders]
   if (f.edited === true || f.edited === false) out.edited = f.edited
+  if (f.fileNames?.length) out.fileNames = [...f.fileNames]
   return out
 }
 
@@ -107,6 +109,8 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
       return !!f.orientations?.length
     case 'edited':
       return f.edited === true
+    case 'name':
+      return !!f.fileNames?.length
   }
 }
 
@@ -138,8 +142,18 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.orientations
   } else if (dim === 'edited') {
     delete next.edited
+  } else if (dim === 'name') {
+    delete next.fileNames
   }
   return next
+}
+
+/** 去掉放宽建议里的一项：文件名带 value 时只去掉那一个文件名条件，其余按整个维度去掉 */
+export function removeCondition(f: PhotoFilter, dim: SentenceDim | FacetDimKey, value?: string): PhotoFilter {
+  if (dim !== 'name' || value === undefined) return removeDim(f, dim)
+  const next = cleanFilter(f)
+  next.fileNames = next.fileNames?.filter((x) => x !== value)
+  return cleanFilter(next)
 }
 
 // ---------- 日期工具 ----------
@@ -303,6 +317,11 @@ export function formatSlotChip(f: PhotoFilter): string {
 export function formatOrientationChip(f: PhotoFilter): string {
   if (!f.orientations?.length) return '选择构图'
   return f.orientations.map((k) => ORIENTATION_LABELS[k] ?? k).join('、')
+}
+
+/** 一个文件名条件的说法；条件块、0 张建议等共用 */
+export function formatNameChip(name: string): string {
+  return `文件名含 ${name}`
 }
 
 export function formatFolderChip(f: PhotoFilter): string {
