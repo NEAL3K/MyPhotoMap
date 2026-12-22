@@ -53,16 +53,16 @@
                 width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
               <span>{{ row.desc }}</span>
+              <slot v-if="row.key === 'scan'" name="scan-desc" :row="row" />
             </span>
             <span class="lmp-size">{{ row.sizeText }}</span>
-            <div class="lmp-act">
+            <div class="lmp-act" :class="{ 'is-end': !row.menu?.length }">
               <span v-if="row.primary" class="tip-host" v-tooltip="row.primary.disabled ? row.primary.tip : ''">
                 <button type="button" class="act-btn lmp-btn" :disabled="row.primary.disabled"
                   @click="row.primary.action()">{{ row.primary.label }}</button>
               </span>
             </div>
-            <RowMenu v-if="row.menu && row.menu.length" :items="row.menu" />
-            <span v-else class="lmp-menu-ph" aria-hidden="true"></span>
+            <RowMenu v-if="row.menu?.length" :items="row.menu" />
           </div>
 
           <LibraryTaskBar v-if="row.task" :task="row.task" />
@@ -438,11 +438,19 @@ html.dark .lmp-seg:hover {
   white-space: nowrap;
 }
 
+/* 按钮列定宽下限要装得下四个字的按钮，否则各行的大小列对不齐 */
 .lmp-act {
+  --act-w: 84px;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  min-width: 72px;
+  min-width: var(--act-w);
+}
+
+/* 没有「更多操作」的行：按钮连菜单那一列一起占，靠到行的右边；宽度含列间距，大小列位置不变 */
+.lmp-act.is-end {
+  grid-column: span 2;
+  min-width: calc(var(--act-w) + 10px + 32px);
 }
 
 .lmp-btn {
@@ -450,11 +458,6 @@ html.dark .lmp-seg:hover {
   padding: 0 11px;
   font-size: var(--sd-fs-body);
   white-space: nowrap;
-}
-
-.lmp-menu-ph {
-  width: 32px;
-  height: 32px;
 }
 
 .lmp-banner {
@@ -512,7 +515,9 @@ html.dark .lmp-seg:hover {
     grid-column: 2 / 4;
     grid-row: 2;
   }
-  .lmp-act {
+  .lmp-act,
+  .lmp-act.is-end {
+    min-width: 0;
     grid-column: 2 / 5;
     grid-row: 3;
     justify-content: flex-start;

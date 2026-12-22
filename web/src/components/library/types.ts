@@ -19,6 +19,7 @@ export type LibraryInfo = {
   previewMode: PreviewMode
   disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null
+  scanErrorCount?: number
   covers: { id: string; thumbnailUrl: string }[]
 }
 

@@ -17,6 +17,7 @@ import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
+import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
 import { performance } from 'node:perf_hooks';
 
 // 批处理配置：使用CPU核心数
@@ -249,6 +250,30 @@ async function detectAndApplyMoves(
   }
 }
 
+// AppleDouble 文件头（00 05 16 07）
+const APPLE_DOUBLE_MAGIC = Buffer.from([0x00, 0x05, 0x16, 0x07])
+
+/**
+ * 苹果电脑往别的文件系统拷贝时生成的附属文件（`._原文件名`），不是照片。
+ * 文件名和文件头都符合才算，免得漏掉真以 `._` 开头的照片；读不出文件头的按普通文件处理（照常报错，不静默跳过）。
+ */
+async function isAppleDouble(file: string): Promise<boolean> {
+  if (!path.basename(file).startsWith('._')) return false
+  try {
+    const handle = await fsp.open(file, 'r')
+    try {
+      const head = Buffer.alloc(APPLE_DOUBLE_MAGIC.length)
+      const { bytesRead } = await handle.read(head, 0, head.length, 0)
+      return bytesRead === head.length && head.equals(APPLE_DOUBLE_MAGIC)
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return false
+  }
+}
+
+/** 列出目录下（含子目录）的所有文件，不含 AppleDouble 附属文件：扫描的总数、挪动识别、入库都以这份清单为准 */
 async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<string> {
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true })
@@ -257,7 +282,7 @@ async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<s
       try {
         if (e.isDirectory()) {
           yield* walk(full, unreadableDirs)
-        } else {
+        } else if (!(await isAppleDouble(full))) {
           yield full
         }
       } catch (error: any) {
@@ -332,6 +357,7 @@ interface ProcessFileResult {
   // 这张照片原来留下的预览文件名：新记录没有预览时要把它清掉
   oldPreviewKey?: string | null
   error?: string
+  errorReason?: ScanErrorReason
 }
 
 /**
@@ -517,7 +543,8 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
       file,
       fileName,
       status: 'error',
-      error: e.message || String(e)
+      error: e.message || String(e),
+      errorReason: classifyScanError(e),
     }
   }
 }
@@ -545,6 +572,8 @@ export async function scanOnce(
   const existingFiles: string[] = []
   const skippedFilesList: string[] = []
   const errorFiles: string[] = []
+  const scanErrors: { file: string; reason: ScanErrorReason }[] = []
+  const processedPaths = new Set<string>()
   const cleanedFiles: string[] = []
 
   // 確保基礎路徑存在且可訪問
@@ -634,6 +663,7 @@ export async function scanOnce(
     for (let j = 0; j < results.length; j++) {
       const result = results[j]
       processedFiles++
+      processedPaths.add(normalizeKey(result.file))
 
       // 统计结果
       if (result.status === 'skipped') {
@@ -646,6 +676,7 @@ export async function scanOnce(
       } else if (result.status === 'error') {
         errors++
         errorFiles.push(result.fileName)
+        scanErrors.push({ file: normalizeKey(result.file), reason: result.errorReason ?? 'unknown' })
         console.error('Scan error for', result.file, result.error)
       } else if (result.status === 'added' || result.status === 'updated') {
         // 写缩略图文件
@@ -815,6 +846,19 @@ export async function scanOnce(
     resolvePhotos()
   } catch (e) {
     console.error('[Scan] Place groups error:', e)
+  }
+
+  // 出错文件明细：停止的扫描也记，没处理到的文件保留原记录
+  try {
+    recordScanErrors({
+      scanRoot: base,
+      errors: scanErrors,
+      processed: processedPaths,
+      unreadableDirs,
+      partial: cancelled || cleanupSkipped,
+    })
+  } catch (e) {
+    console.error('[Scan] 保存出错文件明细失败:', e)
   }
 
   if (!cancelled) setLastScanAt(scanRoot)

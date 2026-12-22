@@ -12,6 +12,7 @@ import { getApiUsage } from './apiUsage'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
+import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
 import { iso1A2Code } from '@rapideditor/country-coder'
@@ -33,6 +34,7 @@ export type LibraryInfo = {
   previewMode: PreviewMode
   disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null
+  scanErrorCount: number
   covers: { id: string; thumbnailUrl: string }[]
 }
 
@@ -141,6 +143,7 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
 
   // 文件删了，占用空间的统计要重算；同时清掉该图库的设置记录
   deleteLibrarySettings(root)
+  deleteScanErrors(root)
   invalidateLibraryStorage()
 
   return { removedPhotos, thumbnailsDeleted, previewsDeleted, placeGroupsRemoved }
@@ -249,6 +252,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       previewMode: getPreviewMode(root),
       disabledFeatures: getDisabledFeatures(root),
       lastScanAt: getLastScanAt(root),
+      scanErrorCount: getScanErrorCount(root),
       covers: coverMap.get(root) ?? [],
     }
   }))
