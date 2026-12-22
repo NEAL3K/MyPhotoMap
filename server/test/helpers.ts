@@ -13,6 +13,9 @@ export function useTempHome(): { dir: string; cleanup: () => Promise<void> } {
     dir,
     cleanup: async () => {
       const { closeDB, closeUsageDB } = await import('../src/db')
+      // 后台统计还在跑就关库，它会重新打开一个空库
+      const { flushLibraryStorage } = await import('../src/services/libraryStorage')
+      await flushLibraryStorage()
       closeDB()
       closeUsageDB()
       process.chdir(os.tmpdir())

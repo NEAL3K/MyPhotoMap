@@ -5,6 +5,7 @@ export type StorageBucket = { files: number; bytes: number }
 export type StorageParts = { thumbs: StorageBucket; miniThumbs: StorageBucket; previews: StorageBucket; screenPreviews: StorageBucket }
 export type LibraryStorageItem = StorageParts & { root: string | null }
 export type StorageSnapshot = {
+  startedAt: string
   computedAt: string
   libraries: LibraryStorageItem[]
   /** 不属于任何图库的残留文件 */
@@ -36,7 +37,8 @@ export function useLibraryStorage(active: Ref<boolean>) {
       const res = await fetch('/api/libraries/storage')
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const d = (await res.json()) as { computing: boolean; snapshot: StorageSnapshot | null }
-      snapshot.value = d.snapshot
+      // 几个请求同时在路上时，旧的回来得晚，不能盖掉新的
+      if (!d.snapshot || !snapshot.value || d.snapshot.startedAt >= snapshot.value.startedAt) snapshot.value = d.snapshot
       computing.value = d.computing
       failed.value = false
       // 服务器说还在算：稍后再来确认一次（推送丢了也不会一直显示「统计中」）

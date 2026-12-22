@@ -52,7 +52,10 @@
 | 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
 | 批量补齐 / 重新生成是否跳过某图库（后端执行） | `server/src/services/cacheRules.ts` 的 `cacheSkipReason`、`makeCacheAllowed` | 各 `*Backfill.ts` | 行为：`cache-rules.test.ts` |
 | 图库缓存的总数、已有、还差、被跳过、单格状态文字（界面） | `web/src/components/library/libraryCachePlan.ts`（`batchPlan`、`kindPlanOf`、`libKindStatus`、`generatedCount`、`previewSplitOf`） | 关系图节点、卡片、补齐按钮、批量表 | 行为：`library-cache-plan.test.ts` |
-| 图库缓存的大小 | 硬盘占用：`server/src/services/libraryStorage.ts` 的 `getLibraryStorage`；界面取数：`libraryCachePlan.ts` 的 `cacheBytesOf`、`previewSplitOf` | 接口、关系图、卡片、清理菜单和确认框 | 行为：`library-storage.test.ts` |
+| 图库缓存的大小 | 硬盘占用：`server/src/services/libraryStorage.ts` 的 `getLibraryStorage`（占位图例外，取数据库里的字节数）；界面取数：`libraryCachePlan.ts` 的 `cacheBytesOf`、`previewSplitOf`（首次统计完成前，高像素预览回退数据库记的大小） | 接口、关系图、卡片、列表、清理菜单和确认框 | 行为：`library-storage.test.ts` |
+| 图库缓存的已有张数、补齐不了的张数 | `libraryStorage.ts` 的后台统计（`CacheCounts`，看硬盘文件；占位图看数据库），经 `listLibraryMaintSummary` 给出；缩略图能从哪里生成在 `cacheRules.ts` 的 `thumbSource`。各类缓存的 `/status` 接口按同一规则现查硬盘 | 关系图节点、卡片、列表、批量表 | 行为：`cache-counts.test.ts`（含与 `/status` 接口比对） |
+| 清理、补齐、重新生成的进行中状态 | `web/src/components/library/cachePending.ts`（何时开始和结束、显示哪个词）；操作结束时间由删除接口的返回值和任务的结束时间给出 | 关系图节点、卡片、列表、批量表 | 行为：`cache-pending.test.ts` |
+| 缩略图文件不在的照片（图库封面跳过） | `libraryStorage.ts` 的 `getMissingThumbIds`（同一次后台统计） | `libraries.ts` 的 `listLibraries` 封面挑选 | 行为：`cache-counts.test.ts` |
 | 关系图连线状态、黑白球、分支个数 | `web/src/components/library/graphWires.ts` 的 `computeWireStates` | 连线、端口、节点、详情卡片 | 行为：`graph-wires.test.ts` |
 | 后台任务的状态与排队 | `server/src/services/tasks.ts`（`listTasks`、`enqueueTask`、`findActiveTask`） | 任务接口、推送、任务菜单 | 行为：`tasks.test.ts` |
 | 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「自动」的时间点与判断在 `web/src/utils/dayNight.ts`，首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图和星图底图、设置里的说明文字 | 行为：`day-night.test.ts` |
@@ -65,13 +68,11 @@
 - 拍摄地当地小时（时段）：`filterDefs.ts` 的 `localHour`、`albumFacets.ts` 的 `localHourFromDate`、`web/src/utils/albumFilter.ts` 的 `localHour` 各写一份换算。
 - 图库封面挑选：`libraries.ts` 的 `pickDiverse` 按 UTC 日期区分照片，没有用「一天」的规则（只影响挑哪几张，不显示日期）。
 - 缓存跳过规则：`libraryCachePlan.ts` 的 `skipReasonOf` 是 `cacheRules.ts` 的镜像，没有两端比对。
-- 关系图节点的「差 N」：`LibraryGraphView.vue` 自己做 `总数 - 已有`，没有取 `libraryCachePlan.ts` 的结果。
 - 筛选匹配：`suggestions.ts` 的 `matches` 在内存里把日期、地点组、城市三项又写了一遍。
 - 地点组显示名：`albumFacets.ts` 自己按「手动名 → 自动名 → 城市」取，与 `places.ts`、`photoQuery.ts` 的 `PLACE_SOURCE_SQL` 各写一份优先级。
 - 「待取地名」的条件（没查过或上次出错）：`libraries.ts` 的 `placeBucketsByRoot`、`pickTargets`，`places.ts` 的 `geocodePendingGroups`、`listPlaceGroups`（`incomplete`），前端 `PlaceEditDialog.vue` 的 `incomplete` 各写一份，由 [Issue #167（合并重复规则）](https://github.com/NEAL3K/MyPhotoMap/issues/167) 处理。
 - 镜头显示名：服务端 `filterDefs.ts` 的 `lensDisplayName` 与前端 `web/src/utils/cameraNames.ts` 的 `lensName` 各写一份。
 - 某城市算不算外地：`residence.ts` 的 `isAwayCity` 没有人用，`suggestions.ts` 的 `isHome` 自己又判断了一遍。
-- 缓存张数和大小没有全部以硬盘为准（普查见 [Issue #159（普查同一数据各算各的）](https://github.com/NEAL3K/MyPhotoMap/issues/159)）：缩略图、迷你缩略图、高像素预览的「已有」张数取自数据库字段（`server/src/services/libraries.ts` 的 `listLibraryMaintSummary`）；硬盘统计还没有某图库的高像素预览大小时，`libraryCachePlan.ts` 的 `cacheBytesOf` 回退数据库里记的大小。
 - 改完的通知不全：移除图库、更改图库位置、重置数据库后不推送事件，已打开的页面里照片仍是旧的；清理缓存后只通知占用统计，已读进来的照片不重读；改图库派生项开关（`server/src/routes/libraries.ts` 的 `/feature-state`）后不推送事件，其他已打开的窗口不会重读。
 - 命令行帮助里的版本号：`server/cli/photomap.mjs` 的 `version()` 自己读 `server/package.json`，不是正在运行的 `APP.VERSION`。
 

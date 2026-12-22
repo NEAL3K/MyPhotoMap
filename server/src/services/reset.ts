@@ -2,7 +2,7 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { closeDB, prepareDB } from '../db'
 import { PATHS } from '../config'
-import { invalidateLibraryStorage } from './libraryStorage'
+import { invalidateLibraryStorage, pauseLibraryStorage } from './libraryStorage'
 
 export interface ResetResult {
   success: boolean
@@ -14,6 +14,7 @@ export interface ResetResult {
 }
 
 export async function resetDatabase(): Promise<ResetResult> {
+  const resumeStorage = await pauseLibraryStorage()
   try {
     const result: ResetResult = {
       success: true,
@@ -148,6 +149,7 @@ export async function resetDatabase(): Promise<ResetResult> {
     // 6. 重新初始化数据库（会自动重新打开连接）
     console.log('🔄 正在重新初始化数据库...')
     prepareDB()
+    resumeStorage()
     invalidateLibraryStorage()
     console.log('🎉 数据库重置完成！')
 
@@ -163,5 +165,7 @@ export async function resetDatabase(): Promise<ResetResult> {
       exifCacheDeleted: false,
       error: error instanceof Error ? error.message : String(error)
     }
+  } finally {
+    resumeStorage()
   }
 }

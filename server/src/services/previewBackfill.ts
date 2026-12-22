@@ -84,21 +84,20 @@ const lastRunByScope = new Map<string, BackfillRun>()
 export function getPreviewStatus(root?: string | null): PreviewStatus {
   const normRoot = normalizeRoot(root)
   const { sql: rootSql, args } = rootClause(normRoot, 'p')
-  const perRoot = getDB()
+  const rows = getDB()
     .prepare(
-      `SELECT p.scanRoot AS root, COUNT(*) AS eligible,
-        COALESCE(SUM(CASE WHEN previewKey IS NOT NULL AND previewUrl IS NOT NULL THEN 1 ELSE 0 END), 0) AS done
-       FROM photos p WHERE ${previewEligibleSql('p')} AND ${rootSql}
-       GROUP BY p.scanRoot`,
+      `SELECT p.scanRoot AS root, p.previewKey, p.previewUrl
+       FROM photos p WHERE ${previewEligibleSql('p')} AND ${rootSql}`,
     )
-    .all(...args) as { root: string | null; eligible: number; done: number }[]
+    .all(...args) as { root: string | null; previewKey: string | null; previewUrl: string | null }[]
   const allowed = makeCacheAllowed('preview')
   const row = { eligible: 0, done: 0, pending: 0 }
-  for (const r of perRoot) {
-    row.eligible += r.eligible
-    row.done += r.done
+  for (const r of rows) {
+    row.eligible++
+    // 「已有」以硬盘上的文件为准
+    if (r.previewKey && r.previewUrl && fs.existsSync(screenPreviewPath(r.previewKey))) row.done++
     // 「查看时生成」和停用的图库不会被补生成，不算「还差」
-    if (allowed(r.root ?? null)) row.pending += r.eligible - r.done
+    else if (allowed(r.root ?? null)) row.pending++
   }
   const bytes = (
     getDB()

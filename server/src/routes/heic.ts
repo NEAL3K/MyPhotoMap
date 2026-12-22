@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { settleLibraryStorage } from '../services/libraryStorage'
 import { requireToken } from '../middleware/auth'
 import { route } from '../utils/apiError'
 import { deleteLibraryHeicPreviews, getHeicStatus, type HeicBackfillMode } from '../services/heicBackfill'
@@ -64,6 +65,6 @@ heicRouter.delete(
       return res.status(409).json({ error: '有相关任务在进行，结束后再删除' })
     }
     const result = deleteLibraryHeicPreviews(p.root)
-    res.json({ ...result, status: getHeicStatus(p.root) })
+    res.json({ ...result, finishedAt: settleLibraryStorage() })
   }),
 )
