@@ -249,6 +249,30 @@ async function detectAndApplyMoves(
   }
 }
 
+// AppleDouble 文件头（00 05 16 07）
+const APPLE_DOUBLE_MAGIC = Buffer.from([0x00, 0x05, 0x16, 0x07])
+
+/**
+ * 苹果电脑往别的文件系统拷贝时生成的附属文件（`._原文件名`），不是照片。
+ * 文件名和文件头都符合才算，免得漏掉真以 `._` 开头的照片；读不出文件头的按普通文件处理（照常报错，不静默跳过）。
+ */
+async function isAppleDouble(file: string): Promise<boolean> {
+  if (!path.basename(file).startsWith('._')) return false
+  try {
+    const handle = await fsp.open(file, 'r')
+    try {
+      const head = Buffer.alloc(APPLE_DOUBLE_MAGIC.length)
+      const { bytesRead } = await handle.read(head, 0, head.length, 0)
+      return bytesRead === head.length && head.equals(APPLE_DOUBLE_MAGIC)
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return false
+  }
+}
+
+/** 列出目录下（含子目录）的所有文件，不含 AppleDouble 附属文件：扫描的总数、挪动识别、入库都以这份清单为准 */
 async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<string> {
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true })
@@ -257,7 +281,7 @@ async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<s
       try {
         if (e.isDirectory()) {
           yield* walk(full, unreadableDirs)
-        } else {
+        } else if (!(await isAppleDouble(full))) {
           yield full
         }
       } catch (error: any) {
