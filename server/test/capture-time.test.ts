@@ -145,6 +145,7 @@ describe('时间的换算与显示只在约定的地方', () => {
     'web/src/components/library/types.ts': 20, // “上次扫描”：操作时间
     'web/src/components/settings/panes/ApiPane.vue': 4, // 额度重置时间：操作时间
     'web/src/utils/albumFilter.ts': 1, // 时段
+    'web/src/utils/dayNight.ts': 5, // 自动日夜：按电脑现在几点
     'web/src/utils/filterSummary.ts': 2, // “今年”
     'web/src/utils/localDay.ts': 6, // 唯一的拍摄时间换算
   }

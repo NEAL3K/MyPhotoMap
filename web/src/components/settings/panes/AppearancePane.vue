@@ -1,9 +1,9 @@
 <template>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">日夜模式</span>
+      <span class="row-label">日夜模式</span><HelpTip :text="autoHelp" />
     </div>
-    <SegmentedControl aria-label="日夜模式" :options="modeOptions" :model-value="colorMode" :disabled="locked"
+    <SegmentedControl aria-label="日夜模式" :options="modeOptions" :model-value="dayNight" :disabled="locked"
       @change="onModeClick" />
   </div>
   <div class="row">
@@ -49,6 +49,7 @@ import HelpTip from '../HelpTip.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 import { useMotion, type MotionLevel } from '../../../composables/motion'
 import { useColorMode } from '../../../composables/colorMode'
+import { DAY_START_HOUR, NIGHT_START_HOUR, type DayNightSetting } from '../../../utils/dayNight'
 import { useNightSky, type NightSky } from '../../../composables/nightSky'
 import { useNavStyle, type NavStyle } from '../../../composables/navStyle'
 import { useViewerExit, type ViewerExitBehavior } from '../../../composables/viewerExit'
@@ -56,7 +57,7 @@ import { useViewerExit, type ViewerExitBehavior } from '../../../composables/vie
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
 const { navStyle, setNavStyle } = useNavStyle()
-const { value: colorMode, locked, setMode } = useColorMode()
+const { setting: dayNight, locked, setDayNight } = useColorMode()
 const { galleryExitBehavior, setGalleryExitBehavior, albumExitBehavior, setAlbumExitBehavior } = useViewerExit()
 
 const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
@@ -75,15 +76,18 @@ const options: { value: MotionLevel; label: string }[] = [
   { value: 'low', label: '低' },
 ]
 
-const modeOptions: { value: 'light' | 'dark'; label: string }[] = [
+const autoHelp = `自动：按电脑时间，${DAY_START_HOUR}:00～${NIGHT_START_HOUR}:00 为日间，其余时间为夜间`
+
+const modeOptions: { value: DayNightSetting; label: string }[] = [
+  { value: 'auto', label: '自动' },
   { value: 'light', label: '日间' },
   { value: 'dark', label: '夜间' },
 ]
 
 // 以被点击按钮的中心作为圆形揭示动画的起点
-function onModeClick(value: 'light' | 'dark', e: MouseEvent) {
+function onModeClick(value: DayNightSetting, e: MouseEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-  setMode(value, { origin: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })
+  setDayNight(value, { origin: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })
 }
 
 const skyOptions: { value: NightSky; label: string }[] = [
