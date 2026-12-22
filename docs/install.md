@@ -68,11 +68,101 @@
 
 ## 7. 维护：发布新版本
 
-1. 修改 `server/package.json` 和 `web/package.json` 的版本号。更新是否可用只看版本号大小，不能重复使用已发布的版本号。
-2. 合并到 `main` 后，在最新的 `main` 上运行 `node packaging/build-package.mjs --compile-installer --notes "更新说明1|更新说明2"`（需要 Inno Setup 6）。说明会显示在控制面板的更新提示里。
-3. 在发布仓库 `NEAL3K/MyPhotoMap-releases` 建同版本号的 Release，上传安装包、更新包和版本清单三个文件，缺少版本清单时控制面板无法识别新版本。
+要发两份 Release，版本号和标题一致：
 
-发布仓库是公开的，不要放源代码、密钥或照片。打包参数和控制面板的启动参数见 `packaging/README.md`。
+| 仓库 | 写给谁 | 写什么 | 上传的文件 |
+|---|---|---|---|
+| 源码仓库 `NEAL3K/MyPhotoMap` | 开发者 | 开发进展：交付了什么、工作方式的变化、下一步 | 无 |
+| 发布仓库 `NEAL3K/MyPhotoMap-releases` | 使用者 | 有什么功能、安装方法、安装包的 SHA-256 | 安装包、更新包、版本清单 |
+
+写法参考两个仓库已发布的 v0.2.0。发布仓库是公开的，不要放源代码、密钥或照片。
+
+下面的命令在仓库根目录的 PowerShell 里运行。先记下版本号：
+
+```powershell
+$v = "<版本号>"   # 不带 v
+```
+
+### 7.1 改版本号并打包
+
+1. 修改 `server/package.json` 和 `web/package.json` 的版本号，合并到 `main`。更新是否可用只看版本号大小，不能重复使用已发布的版本号。
+2. 在最新的 `main` 上打包（需要 Inno Setup 6）。说明会显示在控制面板的更新提示里：
+
+```powershell
+node packaging/build-package.mjs --compile-installer --notes "更新说明1|更新说明2"
+```
+
+产物在 `packaging/dist/`。打包脚本会自动挡住密钥：网页构建不带 `.env` 和系统环境变量里的 Mapbox 密钥；出包前再扫一遍网页和后端文件，发现 Mapbox 密钥，或本机 `web/`、`server/` 的 `.env` 里在用的密钥，就停止打包并指出是哪个文件。用 `--skip-web-build` 沿用旧的网页产物时同样会扫。
+
+### 7.2 上传前检查
+
+每次发布都按顺序做完。
+
+**不要在正在日常使用 MyPhotoMap 的 Windows 账户里做**：测试安装和正式安装是同一个软件，会覆盖现有程序和记录的数据位置。在 Windows 沙盒、虚拟机或另一个 Windows 账户里做，把 `packaging/dist/`、`packaging/serve-update.mjs` 和上一个版本的安装包复制过去，下面命令里的路径按实际位置改。
+
+1. **静默安装**新版本，数据放到一个测试文件夹：
+
+```powershell
+Start-Process ".\packaging\dist\MyPhotoMap-Setup-$v.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DATADIR=$env:USERPROFILE\mpm-release-test"
+```
+
+2. **启动并打开网页**。静默安装不会自动启动：
+
+```powershell
+$app = "$env:LOCALAPPDATA\Programs\MyPhotoMap"
+& "$app\MyPhotoMap.exe"
+```
+
+在控制面板点「打开 MyPhotoMap」，网页能打开、版本号正确。添加一个放了几张测试照片的文件夹，扫描完能看到照片。
+
+3. **卸载后数据还在**。先在控制面板点「退出」，再静默卸载：
+
+```powershell
+Start-Process "$app\unins000.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+Test-Path "$env:USERPROFILE\mpm-release-test\app.sqlite3"   # 应为 True
+```
+
+4. **从上一个版本实际更新到新版本**。先静默安装上一个版本：命令同第 1 步，换成它的安装包，`/DATADIR` 换一个新的测试文件夹（旧版本不一定能读新版本写过的数据）。启动后添加测试照片并扫描，然后退出。起一个本机更新源，它提供的就是即将上传的更新包：
+
+```powershell
+& "$app\runtime\node.exe" .\packaging\serve-update.mjs .\packaging\dist
+```
+
+另开一个 PowerShell 窗口，让旧版本从本机更新源检查更新：
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\MyPhotoMap\MyPhotoMap.exe" --update-url http://127.0.0.1:18080/update-manifest.json
+```
+
+点「检查更新」并完成更新，版本号变成新版本，网页能打开，照片还在。如果控制面板提示要下载完整安装包（第 5 节），就退出后直接运行新版本安装包覆盖安装，再做同样的确认。
+
+检查不通过就修好后重新打包，从第 1 步再来。
+
+### 7.3 发布源码仓库的 Release
+
+把开发进展写进一个文本文件，然后：
+
+```powershell
+git tag -a "v$v" -m "v$v"
+git push origin "v$v"
+gh release create "v$v" -R NEAL3K/MyPhotoMap --verify-tag --title "v$v · <标题>" --notes-file <开发进展.md>
+```
+
+### 7.4 发布安装包
+
+先取安装包的 SHA-256，写进使用说明的末尾：
+
+```powershell
+(Get-FileHash ".\packaging\dist\MyPhotoMap-Setup-$v.exe" -Algorithm SHA256).Hash.ToLower()
+```
+
+```powershell
+gh release create "v$v" -R NEAL3K/MyPhotoMap-releases --title "v$v · <标题>" --notes-file <使用说明.md> ".\packaging\dist\MyPhotoMap-Setup-$v.exe" ".\packaging\dist\MyPhotoMap-update-$v.zip" ".\packaging\dist\update-manifest.json"
+```
+
+三个文件缺一不可，缺少版本清单时控制面板无法识别新版本。不要标成预发布或草稿，控制面板只认最新的正式 Release。
+
+打包参数和控制面板的启动参数见 `packaging/README.md`。
 
 ## 8. 已知限制
 

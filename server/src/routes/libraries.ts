@@ -6,6 +6,7 @@ import { FEATURE_KEYS, keyOf as libraryKeyOf, setFeatureDisabled, setFeaturesDis
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
 import { requireToken } from '../middleware/auth'
+import { listScanErrors, revealScanError } from '../services/scanErrors'
 import { getLibraryFolderTree } from '../services/folderTree'
 import { applyRelocate, checkRelocate, RelocateError } from '../services/libraryRelocate'
 
@@ -278,6 +279,33 @@ librariesRouter.post('/geocode', (req, res) => {
     if (result === null) return res.status(404).json({ error: '图库不存在' })
     if (result.duplicate) return res.status(409).json({ error: '这个图库的地名任务已在进行', task: result.task })
     res.status(result.started ? 202 : 200).json(result)
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 上次扫描出错的文件明细
+librariesRouter.get('/scan-errors', (req, res) => {
+  const root = req.query.root
+  if (typeof root !== 'string' || root === '') return res.status(400).json({ error: 'root 必须是非空字符串' })
+  try {
+    res.json(listScanErrors(root))
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 在系统文件管理器中选中一个出错的文件（只认明细里记着的路径）
+librariesRouter.post('/scan-errors/reveal', (req, res) => {
+  const { root, path: rel } = req.body ?? {}
+  if (typeof root !== 'string' || root === '' || typeof rel !== 'string' || rel === '') {
+    return res.status(400).json({ error: 'root 和 path 必须是非空字符串' })
+  }
+  try {
+    const r = revealScanError(root, rel)
+    if (r === 'not-found') return res.status(404).json({ error: '列表里没有这个文件' })
+    if (r === 'inaccessible') return res.status(409).json({ error: '文件已不在原位置' })
+    res.json({ ok: true })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

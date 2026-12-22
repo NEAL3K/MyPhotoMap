@@ -8,6 +8,10 @@
 - `launcher/`：.NET Framework 4.8 WinForms 控制程序 `MyPhotoMap.exe`（使用系统自带 `csc.exe` 编译，无需额外安装 .NET SDK）
 - `installer/MyPhotoMap.iss`：Inno Setup 6 安装向导脚本（含数据存放位置选择与写权限检测、快捷方式、卸载保留数据）
 - `build-package.mjs`：一条命令组装完整程序目录、生成轻量增量更新包 zip、`update-manifest.json` 和 Release 说明模板
+- `secret-guard.mjs`：打包时不让密钥进包（网页构建不带密钥，出包前扫描）
+- `serve-update.mjs`：发布前验证更新用的本机更新源
+
+发布新版本的步骤见 [docs/install.md](../docs/install.md) 第 7 节。
 
 ## 常用命令
 

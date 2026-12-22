@@ -43,6 +43,28 @@ export async function computeThumbHash(input: Buffer | string): Promise<string> 
   return Buffer.from(hash).toString('base64')
 }
 
+// WebP 单边上限（像素）
+const WEBP_MAX_EDGE = 16383
+
+/**
+ * 按固定宽度缩成 WebP。超长图（长截图等）缩到这个宽度后高度仍超过 WebP 上限时，改为按比例缩到高度不超过上限。
+ * 只在编码因超限失败后才走第二种缩法：本来能生成的缩略图一个字节都不变。
+ */
+async function renderThumbnail(input: Buffer | string): Promise<Buffer> {
+  const render = (height: number | null) =>
+    sharp(input)
+      .rotate()
+      .resize(THUMB_WIDTH, height, { fit: height ? 'inside' : 'cover', withoutEnlargement: true, fastShrinkOnLoad: true })
+      .webp({ quality: THUMB_QUALITY })
+      .toBuffer()
+  try {
+    return await render(null)
+  } catch (e) {
+    if (!/too large for the WebP format/i.test((e as Error).message)) throw e
+    return render(WEBP_MAX_EDGE)
+  }
+}
+
 /**
  * 生成缩略图（460px 缩略图 + 160px 迷你缩略图 + 平均色 + thumbhash）
  * @param input - 可以是Buffer或文件路径
@@ -55,11 +77,7 @@ export async function computeThumbHash(input: Buffer | string): Promise<string> 
  * - miniThumbnailBuffer / miniThumbnailVersion：迷你缩略图档（长边 160px WebP）及内容哈希
  */
 export async function generateThumbnail(input: Buffer | string) {
-  const thumbnailBuffer = await sharp(input)
-    .rotate()
-    .resize(THUMB_WIDTH, null, { withoutEnlargement: true, fastShrinkOnLoad: true })
-    .webp({ quality: THUMB_QUALITY })
-    .toBuffer()
+  const thumbnailBuffer = await renderThumbnail(input)
 
   const { channels } = await sharp(thumbnailBuffer).stats()
   const r = Math.round(channels[0]?.mean || 0)

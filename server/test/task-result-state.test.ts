@@ -185,7 +185,7 @@ describe('createTaskResultStore（图库窗口任务结果状态）', () => {
     const allView = baseView({ batchOpen: true, selKey: 'C:/Photos/A' })
     store.record({ taskId: 't1', target: 'C:/Photos/RandomPick', text: '扫描完成：新增 3 张', warn: false }, allView)
     clock.advance(2000)
-    store.record({ taskId: 't2', target: 'C:/Photos/Trip', text: '扫描完成：新增 1 张，1 张读取出错', warn: true }, allView)
+    store.record({ taskId: 't2', target: 'C:/Photos/Trip', text: '扫描完成：新增 1 张，1 个文件出错', warn: true }, allView)
 
     assert.equal(store.list().length, 2)
     assert.equal(store.hasUnread('C:/Photos/RandomPick'), false)
@@ -198,7 +198,7 @@ describe('createTaskResultStore（图库窗口任务结果状态）', () => {
 
     // 拼接图库名格式符合预期
     const t = store.getForRoot('C:/Photos/Trip')!
-    assert.equal(`${libraryName(t.target)} ${t.text}`, 'Trip 扫描完成：新增 1 张，1 张读取出错')
+    assert.equal(`${libraryName(t.target)} ${t.text}`, 'Trip 扫描完成：新增 1 张，1 个文件出错')
 
     // 未读结果在切换到全部图库时也会消点
     store.record(

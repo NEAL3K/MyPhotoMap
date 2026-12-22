@@ -316,6 +316,9 @@
                     :wait-text="waitText"
                     :groups="maintGroups"
                     :reset-key="selKey">
+                    <template #scan-desc="{ row }">
+                      <ScanErrorToggle v-if="!row.task && cur.scanErrorCount" v-model="errorsOpen" :count="cur.scanErrorCount" />
+                    </template>
                     <template #scan-extra="{ row }">
                       <div v-if="!row.task" ref="rescanWrapRef" class="lib-rescan" :class="{ open: rescanOpen }" :inert="!rescanOpen">
                         <div class="lib-rescan-clip">
@@ -338,6 +341,7 @@
                           </div>
                         </div>
                       </div>
+                      <ScanErrorList v-if="errorsOpen && !row.task && cur.root !== null && cur.scanErrorCount" :library="cur" />
                     </template>
                   </LibraryMaintPanel>
 
@@ -539,6 +543,8 @@ import LibraryConfirm from './LibraryConfirm.vue'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
 import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from './LibraryMaintPanel.vue'
+import ScanErrorList from './ScanErrorList.vue'
+import ScanErrorToggle from './ScanErrorToggle.vue'
 import LibraryBatchTable from './LibraryBatchTable.vue'
 import LibraryGraphView from './LibraryGraphView.vue'
 import {
@@ -604,6 +610,9 @@ const maintSummaries = ref<Record<string, LibraryMaintSummary>>({})
 const loading = ref(false)
 const error = ref('')
 const selKey = ref<string | null>(null)
+// 「扫描」行的出错文件明细是否展开；换图库时收起
+const errorsOpen = ref(false)
+watch(selKey, () => { errorsOpen.value = false })
 const batchOpen = ref(false)
 // 批量表的勾选放在这里：切换列表 / 关系图、刷新数据时保留，重新打开图库窗口时清空
 const batchPicked = ref<Set<string>>(new Set())
@@ -1349,9 +1358,9 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   }
 
   return [
+    { title: '照片信息', rows: [scanRow, geoRow] },
     { title: '相册墙', rows: [thumbRow, miniRow, hashRow] },
     { title: '查看器', rows: [heicRow, previewRow] },
-    { title: '照片信息', rows: [scanRow, geoRow] },
   ]
 })
 
