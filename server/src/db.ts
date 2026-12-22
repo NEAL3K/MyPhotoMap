@@ -364,6 +364,36 @@ export function prepareDB() {
 
   // 迁移：把图库设置里可能带尾斜杠、反斜杠或多余斜杠的旧键统一规整为 pathCompareKey
   migrateLibrarySettingKeys(d)
+  // 迁移：高像素预览默认值改为按需后，原有图库保持常驻（须在键规整之后）
+  pinExistingLibrariesToEager(d)
+}
+
+/**
+ * 以前「没有记录」就是常驻，现在是按需。升级时给库里已有、没有记录的图库补写常驻，只做一次：
+ * 做完记下标记，之后新添加的图库没有记录，按默认值走。
+ */
+function pinExistingLibrariesToEager(d: Database.Database): void {
+  const marker = 'libraryPreviewDefault'
+  const readStmt = d.prepare('SELECT value FROM settings WHERE key = ?')
+  const writeStmt = d.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+  d.transaction(() => {
+    if (readStmt.get(marker)) return
+    let modes: Record<string, unknown> = {}
+    try {
+      const raw = (readStmt.get('libraryPreviewModes') as { value?: string } | undefined)?.value
+      const obj = raw ? JSON.parse(raw) : null
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) modes = obj
+    } catch {
+      // 损坏时按空对象处理（与读取设置时一致）
+    }
+    const libraries = d.prepare('SELECT DISTINCT scanRoot FROM photos').all() as { scanRoot: string | null }[]
+    for (const { scanRoot } of libraries) {
+      const k = scanRoot === null ? '__null__' : pathCompareKey(scanRoot)
+      if (!(k in modes)) modes[k] = 'eager'
+    }
+    writeStmt.run('libraryPreviewModes', JSON.stringify(modes))
+    writeStmt.run(marker, 'on-demand')
+  })()
 }
 
 function migrateLibrarySettingKeys(d: Database.Database): void {

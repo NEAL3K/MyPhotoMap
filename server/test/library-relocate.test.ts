@@ -54,6 +54,7 @@ describe('重新指定图库位置', () => {
 
   it('准备：扫描旧位置的图库，并留下相册里的手动记录、文件夹条件、图库设置', async () => {
     await makeLibrary(oldDir)
+    setPreviewMode(oldRoot, 'eager') // 要让扫描生成高像素预览
     const r = await scanOnce(oldDir, undefined, 2)
     assert.equal(r.added, 4)
 
@@ -184,7 +185,7 @@ describe('重新指定图库位置', () => {
 
     // 图库设置跟着换到新根
     assert.equal(getPreviewMode(newRoot), 'on-demand')
-    assert.equal(getPreviewMode(oldRoot), 'eager')
+    assert.equal(getPreviewMode(oldRoot), 'on-demand') // 旧位置的记录已搬走，回到默认
     assert.equal(getLastScanAt(newRoot), '2026-12-20T09:00:00.000Z')
     assert.equal(getLastScanAt(oldRoot), null)
   })

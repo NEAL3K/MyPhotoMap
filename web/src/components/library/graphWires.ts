@@ -93,13 +93,13 @@ export function saveRememberedPreviewModes(
   }
 }
 
-/** 恢复某个图库断开前记下的高像素预览模式；没有记录默认常驻 */
+/** 恢复某个图库断开前记下的高像素预览模式；没有记录默认按需（与新图库的默认一致） */
 export function rememberedPreviewModeOf(
   libKey: string,
   memory: RememberedPreviewModes,
 ): 'eager' | 'on-demand' {
   const v = memory[libKey]
-  return v === 'eager' || v === 'on-demand' ? v : 'eager'
+  return v === 'eager' || v === 'on-demand' ? v : 'on-demand'
 }
 
 export function isWireSpec(k: GraphNodeKey): k is Exclude<GraphNodeKey, 'orig'> {

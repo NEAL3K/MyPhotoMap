@@ -12,7 +12,7 @@ const home = useTempHome()
 // 动态加载：等工作目录切到临时目录后，数据库和缓存路径才会指向临时目录
 const { getDB, prepareDB } = await import('../src/db')
 const { libraryKeyOf } = await import('../src/services/scanTask')
-const { setPreviewMode, setFeatureDisabled, getDisabledFeatures } = await import('../src/services/librarySettings')
+const { setPreviewMode, setPreviewModesBatch, setFeatureDisabled, getDisabledFeatures } = await import('../src/services/librarySettings')
 const { runThumbBackfill } = await import('../src/services/thumbBackfill')
 const { countPendingMiniThumbs, getMiniThumbStatus, runMiniThumbBackfill } = await import('../src/services/miniThumbBackfill')
 const { countPendingThumbhashes, getThumbhashStatus, runThumbhashBackfill } = await import('../src/services/thumbhashBackfill')
@@ -45,6 +45,8 @@ for (let i = 0; i < N; i++) {
 }
 
 function setup() {
+  // 默认是按需；本文件的用例从「两个图库都常驻」出发
+  setPreviewModesBatch([rootA, rootB], 'eager')
   const rows = db.prepare('SELECT previewKey FROM photos WHERE previewKey IS NOT NULL').all() as { previewKey: string }[]
   for (const r of rows) fs.rmSync(screenPreviewPath(r.previewKey), { force: true })
   db.exec('DELETE FROM photos')

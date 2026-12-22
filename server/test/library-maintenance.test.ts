@@ -38,7 +38,8 @@ test('图库设置、查看时预览 LRU 淘汰与各类缓存维护（fill / re
     const rootB = normalizeKey(path.join(home.dir, 'libB'))
     fs.mkdirSync(rootA, { recursive: true })
     fs.mkdirSync(rootB, { recursive: true })
-    assert.equal(getPreviewMode(rootA), 'eager')
+    assert.equal(getPreviewMode(rootA), 'on-demand')
+    setPreviewModesBatch([rootA, rootB], 'eager')
 
     setPreviewMode(rootA, 'on-demand')
     assert.equal(getPreviewMode(rootA), 'on-demand')

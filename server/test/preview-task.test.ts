@@ -17,6 +17,7 @@ const { getPreviewStatus, countPendingPreviews } = await import('../src/services
 const { screenPreviewPath } = await import('../src/services/screenPreview')
 const { previewsRouter } = await import('../src/routes/previews')
 const { getToken } = await import('../src/services/runtime')
+const { setPreviewMode, setPreviewModesBatch } = await import('../src/services/librarySettings')
 const { cancelTask, enqueueTask, getTask, listTasks, onTaskChange } = await import('../src/services/tasks')
 const { exiftool } = await import('exiftool-vendored')
 
@@ -66,6 +67,7 @@ after(async () => {
 
 describe('预览补生成任务', () => {
   it('扫描入库后（扫描时已生成预览）没有要补的，不登记任务', async () => {
+    setPreviewMode(libraryKeyOf(lib), 'eager')
     const { task: scan } = startScanTask(lib, 2)
     await until(() => finished(scan.id), '扫描结束')
     assert.equal(getPreviewStatus().eligible, N)
@@ -176,6 +178,7 @@ describe('按图库预览补生成、排队与接口', async () => {
   fs.mkdirSync(orphanDir, { recursive: true })
   const rootA = libraryKeyOf(libA)
   const rootB = libraryKeyOf(libB)
+  setPreviewModesBatch([rootA, rootB, null], 'eager')
 
   const NA = 5
   const NB = 4

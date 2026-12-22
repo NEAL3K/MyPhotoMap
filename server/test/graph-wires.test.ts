@@ -167,7 +167,7 @@ describe('planConnect / planConnectPartial / planDisconnect：普通开关', () 
 })
 
 describe('高像素预览：断开记忆与重连恢复', () => {
-  it('断开前记忆各图库原模式，重连按记录恢复（无记录默认常驻），撤销完全还原', () => {
+  it('断开前记忆各图库原模式，重连按记录恢复（无记录默认按需），撤销完全还原', () => {
     const libs = [
       lib('a', { previewMode: 'eager' }),
       lib('b', { previewMode: 'on-demand' }),
@@ -187,14 +187,14 @@ describe('高像素预览：断开记忆与重连恢复', () => {
     const undone = applyChangesToLibs(afterDisc, disc.undoChanges)
     assert.deepEqual(undone.map((l) => l.previewMode), ['eager', 'on-demand', 'off'])
 
-    // 重新连上：a->eager, b->on-demand, c 无记录->eager
+    // 重新连上：a->eager, b->on-demand, c 无记录->on-demand
     const memory: RememberedPreviewModes = { ...disc.memoryPatch }
     const reconn = planConnect('orig', 'preview', afterDisc, memory)
     assert.equal(reconn.type, 'apply')
     if (reconn.type !== 'apply') return
     assert.equal(reconn.affectedCount, 3)
     const afterReconn = applyChangesToLibs(afterDisc, reconn.changes)
-    assert.deepEqual(afterReconn.map((l) => l.previewMode), ['eager', 'on-demand', 'eager'])
+    assert.deepEqual(afterReconn.map((l) => l.previewMode), ['eager', 'on-demand', 'on-demand'])
   })
 
   it('localStorage 记忆工具容错读写', () => {
@@ -207,7 +207,7 @@ describe('高像素预览：断开记忆与重连恢复', () => {
     const loaded = readRememberedPreviewModes(fakeStorage)
     assert.deepEqual(loaded, { a: 'on-demand', b: 'eager' })
     assert.equal(rememberedPreviewModeOf('a', loaded), 'on-demand')
-    assert.equal(rememberedPreviewModeOf('missing', loaded), 'eager')
+    assert.equal(rememberedPreviewModeOf('missing', loaded), 'on-demand')
     bag.set('libraryPreviewModeMemory', '{broken json')
     assert.deepEqual(readRememberedPreviewModes(fakeStorage), {})
   })

@@ -864,7 +864,7 @@ const pendingScanLibs = computed<LibraryInfo[]>(() => {
       placeGroups: 0,
       pendingGroups: 0,
       namedGroups: 0,
-      previewMode: 'eager',
+      previewMode: 'on-demand',
       disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false },
       lastScanAt: null,
       covers: [],
