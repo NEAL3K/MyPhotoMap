@@ -136,3 +136,56 @@ describe('缓存张数以硬盘上的文件为准', () => {
     })
   }
 })
+
+describe('手动操作后马上重新统计', () => {
+  it('缓存任务一结束就重算，不等防抖；统计开始时间不早于任务结束时间', async () => {
+    seed('a')
+    await storage.refreshLibraryStorage()
+    const off = storage.watchStorageTasks()
+    try {
+      const { enqueueTask } = await import('../src/services/tasks')
+      const notified = new Promise<void>((resolve) => {
+        const stop = storage.onStorageChange(() => {
+          stop()
+          resolve()
+        })
+      })
+      let finishedAt = ''
+      const { onTaskChange } = await import('../src/services/tasks')
+      const offTask = onTaskChange((t) => {
+        if (t.status === 'done') finishedAt = t.finishedAt!
+      })
+      const began = Date.now()
+      enqueueTask({ kind: 'thumbhash', target: ROOT, run: async () => {} })
+      await notified
+      offTask()
+      assert.ok(Date.now() - began < 700, '不应等 800ms 防抖')
+      assert.ok(storage.getLibraryStorage().snapshot!.startedAt >= finishedAt)
+    } finally {
+      off()
+    }
+  })
+})
+
+describe('图库封面', () => {
+  it('缩略图文件不在的照片不做封面，补回后又能用', async () => {
+    const { listLibraries } = await import('../src/services/libraries')
+    seed('a')
+    seed('b')
+    await storage.refreshLibraryStorage()
+    const covers = async () => (await listLibraries()).find((l) => l.root === ROOT)!.covers.map((c) => c.id).sort()
+    assert.deepEqual(await covers(), ['a', 'b'])
+
+    fs.rmSync(thumbFile('a'))
+    await storage.refreshLibraryStorage()
+    assert.deepEqual(await covers(), ['b'])
+
+    fs.rmSync(thumbFile('b'))
+    await storage.refreshLibraryStorage()
+    assert.deepEqual(await covers(), [])
+
+    put(thumbFile('a'))
+    await storage.refreshLibraryStorage()
+    assert.deepEqual(await covers(), ['a'])
+  })
+})

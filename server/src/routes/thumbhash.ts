@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { settleLibraryStorage } from '../services/libraryStorage'
 import { requireToken } from '../middleware/auth'
 import { route } from '../utils/apiError'
 import { deleteLibraryThumbhashes, getThumbhashStatus, type ThumbhashBackfillMode } from '../services/thumbhashBackfill'
@@ -64,6 +65,6 @@ thumbhashRouter.delete(
       return res.status(409).json({ error: '有相关任务在进行，结束后再清除' })
     }
     const result = deleteLibraryThumbhashes(p.root)
-    res.json({ ...result, status: getThumbhashStatus(p.root) })
+    res.json({ ...result, finishedAt: settleLibraryStorage() })
   }),
 )

@@ -43,6 +43,8 @@ export type LibraryMaintSummary = {
   thumbhashBlocked: number | null
   heicBlocked: number | null
   previewBlocked: number | null
+  /** 界面叠加：这几项正在清理 / 生成中，新张数到达前不显示旧数（见 cachePending.ts） */
+  busy?: Partial<Record<'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', string>>
   /** 仅在硬盘快照未就绪时作兜底；展示一律优先取 /api/libraries/storage 快照 */
   previewBytes: number
 }

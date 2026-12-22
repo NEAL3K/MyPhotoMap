@@ -10,7 +10,7 @@ import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, type GeocodeQueue } from './places'
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
-import { getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
+import { getLibraryStorage, getMissingThumbIds, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
 import { keyOf as libraryKeyOf, deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
@@ -214,6 +214,9 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     FROM photos GROUP BY scanRoot
   `).all() as any[]
 
+  // 缩略图文件不在的照片做封面会是裂图
+  const noThumb = JSON.stringify(getMissingThumbIds())
+
   const coverRows = db.prepare(`
     SELECT scanRoot AS root, id, thumbnailUrl FROM (
       SELECT scanRoot, id, thumbnailUrl,
@@ -221,9 +224,9 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
           PARTITION BY scanRoot
           ORDER BY (dateTaken IS NULL), dateTaken DESC, id
         ) AS rn
-      FROM photos
+      FROM photos WHERE id NOT IN (SELECT value FROM json_each(?))
     ) WHERE rn <= 4 ORDER BY root, rn
-  `).all() as any[]
+  `).all(noThumb) as any[]
 
   const coverMap = new Map<string | null, { id: string; thumbnailUrl: string }[]>()
   for (const r of coverRows) {
@@ -240,9 +243,9 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
           PARTITION BY scanRoot
           ORDER BY (dateTaken IS NULL), dateTaken DESC, id
         ) AS rn
-      FROM photos WHERE isFinal = 1
+      FROM photos WHERE isFinal = 1 AND id NOT IN (SELECT value FROM json_each(?))
     ) WHERE rn <= 200 ORDER BY root, rn
-  `).all() as any[]
+  `).all(noThumb) as any[]
   const editedMap = new Map<string | null, any[]>()
   for (const r of editedRows) {
     const l = editedMap.get(r.root) ?? []

@@ -63,7 +63,8 @@ librariesRouter.delete('/orphan-cache', requireToken, async (_req, res) => {
 // 各图库的维护完成度汇总：总数查库，已有张数取后台统计的缓存，不等硬盘；还没统计完的张数为 null
 librariesRouter.get('/maint-summary', (_req, res) => {
   try {
-    res.json({ items: listLibraryMaintSummary() })
+    const items = listLibraryMaintSummary()
+    res.json({ items, countedAt: getLibraryStorage().snapshot?.startedAt ?? null })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

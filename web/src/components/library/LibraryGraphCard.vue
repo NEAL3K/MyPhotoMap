@@ -228,7 +228,7 @@
       </div>
 
       <!-- 第三行：操作按钮，主按钮在左，「清理缓存」在右；用不了的操作直接隐藏，不放灰按钮 -->
-      <div v-if="!singleTask && hasSingleActions" class="lgc-actions">
+      <div v-if="!singleTask && !cardBusy && hasSingleActions" class="lgc-actions">
         <div v-if="singlePrimary || singleSecondary.length" class="lgc-acts-left">
           <button v-if="singlePrimary" type="button" class="act-btn primary lgc-btn"
             :disabled="nodeKey === 'orig' && rescanOpen"
@@ -449,10 +449,11 @@ const pvActiveLibs = computed(() => [...pvSplit.value.eagerLibs, ...pvSplit.valu
 const eagerPlan = computed(() => kindPlanOf('preview', pvSplit.value.eagerLibs, props.summaries))
 const eagerProgress = computed(() => {
   const s = pvSplit.value
+  if (s.eagerBusy) return s.eagerBusy
   return s.eagerCounting ? '统计中…' : `已有 ${s.eagerDone.toLocaleString()} / ${s.eagerTotal.toLocaleString()} 张${blockedNote('preview', s.eagerBlocked)}`
 })
 const onDemandProgress = computed(() =>
-  pvSplit.value.onDemandCounting ? '统计中…' : `已有 ${pvSplit.value.onDemandDone.toLocaleString()} 张`,
+  pvSplit.value.onDemandBusy ?? (pvSplit.value.onDemandCounting ? '统计中…' : `已有 ${pvSplit.value.onDemandDone.toLocaleString()} 张`),
 )
 const eagerCanClean = computed(() => pvSplit.value.eagerBytes > 0)
 const onDemandCanClean = computed(() => pvSplit.value.onDemandBytes > 0)
@@ -612,6 +613,7 @@ const singleDesc = computed(() => {
     if (!s) return singleRow.value?.desc || '读取状态中…'
     const kind = props.nodeKey
     const p = libKindPlan(kind, l, s)
+    if (p.busy) return p.busy
     const saved = generatedCount(kind, [l], props.summaries)
     const myBytes = cacheBytesOf(kind, l, props.summaries, props.storageByKey)
     if (p.skip) return myBytes > 0 ? `已有缓存 ${formatBytes(myBytes)}` : ''
@@ -632,7 +634,16 @@ const singleDesc = computed(() => {
   return singleRow.value?.desc ?? ''
 })
 
+/** 这张卡片范围内正在进行的操作（「清理中」等） */
+const cardBusy = computed(() => {
+  if (!cacheKind.value && !isPreviewCard.value) return undefined
+  const kind: CacheKind = cacheKind.value ?? 'preview'
+  const libs = props.mode === 'single' ? (props.singleLib ? [props.singleLib] : []) : pvDetailLibs.value
+  return libs.map((l) => props.summaries[keyOf(l)]?.busy?.[kind]).find(Boolean)
+})
+
 const headerSize = computed(() => {
+  if (cardBusy.value) return ''
   if (props.nodeKey === 'preview') {
     return pvSplit.value.totalBytes > 0 ? formatBytes(pvSplit.value.totalBytes) : ''
   }
@@ -677,6 +688,7 @@ const badgeText = computed(() => {
   if (props.mode === 'single' && props.singleLib) {
     const l = props.singleLib
     if (singleTask.value) return singleTask.value.status === 'queued' ? '排队中' : '运行中'
+    if (cardBusy.value) return cardBusy.value
     if (props.nodeKey === 'mini-thumb' && l.disabledFeatures?.['mini-thumb']) return '已关闭'
     if (props.nodeKey === 'thumbhash' && l.disabledFeatures?.thumbhash) return '已关闭'
     if (props.nodeKey === 'heic' && l.disabledFeatures?.heic) return '已关闭'
@@ -711,7 +723,7 @@ const badgeTip = computed(() => {
 
 const badgeTone = computed(() => {
   const b = badgeText.value
-  if (b === '运行中' || b === '排队中' || b === '待补齐') return 'warn'
+  if (b === '运行中' || b === '生成中' || b === '清理中' || b === '排队中' || b === '待补齐') return 'warn'
   if (b === '已完成') return 'ok'
   if (b === '已关闭') return 'off'
   return ''
@@ -951,7 +963,7 @@ const batchDesc = computed(() => {
   }
   if (allSelectedOnDemand.value) return `${n} 个图库都是按需，不计入`
   // 跟节点、按钮同一个数据来源（libraryCachePlan），只算会生成的图库；只写已有 X / Y 张，去掉「还差多少张」
-  if (nodePlan.value?.counting) return '统计中…'
+  if (nodePlan.value?.counting) return nodePlan.value.busy ?? '统计中…'
   const done = nodePlan.value?.done ?? 0
   const total = nodePlan.value?.total ?? 0
   if (total === 0) return skipNotes.value.length ? '所选图库均不计入' : '所选图库没有符合条件的照片'

@@ -30,6 +30,8 @@ export type Bucket = { files: number; bytes: number }
 export type StorageParts = { thumbs: Bucket; miniThumbs: Bucket; previews: Bucket; screenPreviews: Bucket }
 export type LibraryStorageItem = StorageParts & { root: string | null }
 export type StorageSnapshot = {
+  /** 这一轮统计开始的时间：晚于某个操作结束时间的统计，一定包含它的结果 */
+  startedAt: string
   computedAt: string
   libraries: LibraryStorageItem[]
   /** 不属于任何图库的残留文件（照片记录已不在，文件还在） */
@@ -184,7 +186,8 @@ async function checkSources(checks: SourceCheck[]): Promise<void> {
 }
 
 /** 统一扫描四个缓存目录的第一层文件并与数据库比对，统计和清理共用这一个定义 */
-async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: OrphanCacheFile[] }> {
+async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: OrphanCacheFile[]; missingThumbs: string[] }> {
+  const startedAt = new Date().toISOString()
   // 先列文件，再读数据库：读库是同步的，放最后，期间不会有新写入插进来
   const listed = await Promise.all(CATEGORIES.map((c) => listDir(dirOf(c))))
   const files: Record<Category, Map<string, { name: string; size: number }>> = {
@@ -219,6 +222,7 @@ async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: Orph
 
   const counts: Record<string, CacheCounts> = {}
   const countsByRoot = new Map<string | null, CacheCounts>()
+  const missingThumbs: string[] = []
   // 读完数据库后统一异步核对，不卡住其他请求
   const sourceChecks: SourceCheck[] = []
   const heicAllowed = makeCacheAllowed('heic')
@@ -239,6 +243,7 @@ async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: Orph
 
     if (hasThumb) n.thumbDone++
     else {
+      missingThumbs.push(r.id)
       const source = thumbSource(r.mimeType, hasHeic, heicAllowed(root))
       if (source === null) n.thumbBlocked++
       else if (source === 'original') needsOriginal(() => n.thumbBlocked++)
@@ -301,8 +306,9 @@ async function scanStorage(): Promise<{ snapshot: StorageSnapshot; orphans: Orph
   await checkSources(sourceChecks)
 
   return {
-    snapshot: { computedAt: new Date().toISOString(), libraries, other, total, counts },
+    snapshot: { startedAt, computedAt: new Date().toISOString(), libraries, other, total, counts },
     orphans,
+    missingThumbs,
   }
 }
 
@@ -351,6 +357,8 @@ const PROGRESS_INTERVAL_MS = 8_000
 export const THROTTLE_MS = 5_000
 
 let snapshot: StorageSnapshot | null = null
+/** 最近一次统计里缩略图文件不在的照片（图库封面避开它们） */
+let missingThumbIds: string[] = []
 let running: Promise<StorageSnapshot | null> | null = null
 let rerun = false
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -373,7 +381,9 @@ function startRun(): Promise<StorageSnapshot | null> {
   }
   running = (async () => {
     try {
-      snapshot = await computeLibraryStorage()
+      const scanned = await scanStorage()
+      snapshot = scanned.snapshot
+      missingThumbIds = scanned.missingThumbs
       return snapshot
     } catch (e) {
       console.error('[Storage] 统计占用空间失败:', e)
@@ -401,6 +411,26 @@ export function getLibraryStorage(): StorageState {
   const stale = !snapshot || Date.now() - Date.parse(snapshot.computedAt) > STALE_MS
   if (stale && !running) void startRun()
   return { computing: running !== null, snapshot }
+}
+
+/** 缩略图文件不在的照片 id，取最近一次后台统计；还没统计过时为空 */
+export function getMissingThumbIds(): string[] {
+  getLibraryStorage()
+  return missingThumbIds
+}
+
+/**
+ * 主人手动点的清理、补齐、重新生成结束时调用：不等防抖，马上重新统计。
+ * 返回结束时间，startedAt 不早于它的统计才包含这次操作的结果
+ */
+export function settleLibraryStorage(): string {
+  const at = new Date().toISOString()
+  if (timer) {
+    clearTimeout(timer)
+    timer = null
+  }
+  void startRun()
+  return at
 }
 
 /** 立即重算并等结果（测试、脚本用）；已在统计时等当前这轮及其后续的一轮 */
@@ -463,6 +493,7 @@ export async function flushLibraryStorage(): Promise<void> {
 /** 开发 / 测试用：丢掉缓存 */
 export function resetLibraryStorageCache(): void {
   snapshot = null
+  missingThumbIds = []
   if (throttleTimer) {
     clearTimeout(throttleTimer)
     throttleTimer = null
@@ -471,7 +502,7 @@ export function resetLibraryStorageCache(): void {
 }
 
 /**
- * 跟着后台任务更新：扫描、预览任务结束（含取消、失败）立即标记过期；运行中每隔几秒重算一次，
+ * 跟着后台任务更新：扫描、缓存任务结束（含取消、失败）马上重算；运行中每隔几秒重算一次，
  * 这样补生成预览时界面上的数字会随进度增长。服务器启动时调用一次
  */
 export function watchStorageTasks(): () => void {
@@ -483,7 +514,7 @@ export function watchStorageTasks(): () => void {
       lastProgressAt = now
       invalidateLibraryStorage()
     } else if (t.status === 'done' || t.status === 'failed' || t.status === 'cancelled') {
-      invalidateLibraryStorage()
+      settleLibraryStorage()
     }
   })
 }

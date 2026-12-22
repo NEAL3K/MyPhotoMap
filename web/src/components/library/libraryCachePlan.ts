@@ -68,6 +68,8 @@ export type LibKindPlan = {
   counting?: boolean
   /** 缺着但补齐不了的张数，不算进 fill */
   blocked: number
+  /** 正在进行的操作（「清理中」等）；有值时 done、fill、rebuild 都是 0 */
+  busy?: string
 }
 
 /** 单个图库某一类缓存的处理张数 */
@@ -83,14 +85,16 @@ export function libKindPlan(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSu
           : kind === 'heic'
             ? [s.heicEligible, s.heicDone, s.heicBlocked]
             : [s.previewEligible, s.previewDone, s.previewBlocked]
-  const counting = counted === null
-  const done = counted ?? 0
-  const blocked = uncountable ?? 0
-  const pending = counting ? { counting: true } : {}
+  // 正在清理 / 生成：和还没统计完一样不给张数，另外也不能再点同一个操作
+  const busy = s.busy?.[kind]
+  const counting = !!busy || counted === null
+  const done = busy ? 0 : (counted ?? 0)
+  const blocked = busy ? 0 : (uncountable ?? 0)
+  const pending = counting ? { counting: true, ...(busy ? { busy } : {}) } : {}
   const skip = skipReasonOf(kind, lib)
   if (skip) return { fill: 0, rebuild: 0, skip, relevant: total, total: 0, done: 0, blocked: 0, ...pending }
   const fill = counting ? 0 : Math.max(0, total - done - blocked)
-  return { fill, rebuild: total, skip: null, relevant: total, total, done, blocked, ...pending }
+  return { fill, rebuild: busy ? 0 : total, skip: null, relevant: total, total, done, blocked, ...pending }
 }
 
 /** 缺着但这一项补齐不了时的说法 */
@@ -109,7 +113,8 @@ export type LibKindStatus = { text: string; warn: boolean; muted: boolean }
  */
 export function libKindStatus(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSummary | undefined): LibKindStatus {
   const p = libKindPlan(kind, lib, s)
-  const counting = { text: '统计中…', warn: false, muted: true }
+  const counting = { text: p.busy ?? '统计中…', warn: false, muted: true }
+  if (p.busy) return counting
   if (kind === 'preview') {
     if (lib.previewMode === 'off') return { text: '已关闭', warn: false, muted: true }
     if (!s) return { text: '—', warn: false, muted: false }
@@ -147,6 +152,8 @@ export type KindPlan = {
   skipped: { reason: SkipReason; libs: LibraryInfo[] }[]
   /** 后台还没统计完 */
   counting?: boolean
+  /** 所选图库里有正在进行的操作；有值时不给补齐、重新生成 */
+  busy?: string
 }
 
 export type BatchPlan = {
@@ -217,6 +224,7 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
     let done = 0
     let blocked = 0
     let counting = false
+    let busy: string | undefined
     for (const l of libs) {
       const p = libKindPlan(c.key, l, summaries[keyOf(l)])
       if (p.skip) {
@@ -228,6 +236,7 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
       done += p.done
       blocked += p.blocked
       if (p.counting) counting = true
+      busy ??= p.busy
       if (p.fill > 0) {
         fill += p.fill
         fillLibs.push(l)
@@ -241,16 +250,17 @@ export function batchPlan(libs: LibraryInfo[], summaries: Record<string, Library
       key: c.key,
       label: c.label,
       rebuildNote: c.rebuildNote,
-      fill,
-      rebuild,
+      fill: busy ? 0 : fill,
+      rebuild: busy ? 0 : rebuild,
       total,
       done,
       blocked,
       activeLibs,
-      fillLibs,
-      rebuildLibs,
+      fillLibs: busy ? [] : fillLibs,
+      rebuildLibs: busy ? [] : rebuildLibs,
       skipped: [...skippedMap].map(([reason, ls]) => ({ reason, libs: ls })),
       ...(counting ? { counting: true } : {}),
+      ...(busy ? { busy } : {}),
     }
   })
   return {
@@ -270,7 +280,7 @@ export function generatedCount(kind: CacheKind, libs: LibraryInfo[], summaries: 
   let n = 0
   for (const l of libs) {
     const s = summaries[keyOf(l)]
-    if (!s) continue
+    if (!s || s.busy?.[kind]) continue
     n += kind === 'thumb'
       ? (s.thumbDone ?? 0)
       : kind === 'mini-thumb'
@@ -322,6 +332,8 @@ export function cacheBytesOf(
   storageByKey?: Record<string, StorageBytesEntry>,
 ): number {
   const k = keyOf(lib)
+  // 进行中：旧的大小也不显示
+  if (summaries[k]?.busy?.[kind]) return 0
   const st = storageByKey?.[k]
   if (kind === 'thumb') return Math.max(0, st?.thumbs?.bytes ?? 0)
   if (kind === 'mini-thumb') return Math.max(0, st?.miniThumbs?.bytes ?? 0)
@@ -348,6 +360,8 @@ export type PreviewSplit = {
   /** 常驻 / 按需各自是否还没统计完 */
   eagerCounting: boolean
   onDemandCounting: boolean
+  eagerBusy?: string
+  onDemandBusy?: string
   onDemandDone: number
   onDemandBytes: number
   /** 常驻 + 按需的大小之和（总节点与总卡片口径） */
@@ -382,7 +396,9 @@ export function previewSplitOf(
     eagerGapLibs: eagerPlan.fillLibs.length,
     eagerBlocked: eagerPlan.blocked,
     eagerCounting: !!eagerPlan.counting,
-    onDemandCounting: onDemandLibs.some((l) => summaries[keyOf(l)]?.previewDone === null),
+    onDemandCounting: onDemandLibs.some((l) => summaries[keyOf(l)]?.previewDone === null || !!summaries[keyOf(l)]?.busy?.preview),
+    eagerBusy: eagerPlan.busy,
+    onDemandBusy: onDemandLibs.map((l) => summaries[keyOf(l)]?.busy?.preview).find(Boolean),
     onDemandDone,
     onDemandBytes,
     totalBytes,

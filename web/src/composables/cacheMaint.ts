@@ -37,7 +37,16 @@ export async function authJson(url: string, method: string, body?: unknown): Pro
  */
 export function useCacheMaint(
   currentRoot: Ref<string | null | undefined>,
-  opts: { kind: TaskKind; baseUrl: string; canDelete?: boolean },
+  opts: {
+    kind: TaskKind
+    baseUrl: string
+    canDelete?: boolean
+    /** 「进行中」记录：点下去、拿到任务、请求失败、删除完成 */
+    onBegin?: (root: string | null, action: 'build' | 'delete') => void
+    onTask?: (root: string | null, task: TaskInfo) => void
+    onFail?: (root: string | null) => void
+    onDeleted?: (root: string | null, finishedAt: string) => void
+  },
 ) {
   const { tasks, activeTasks } = useTasks()
   const busyKeys = ref<Record<string, boolean>>({})
@@ -77,13 +86,22 @@ export function useCacheMaint(
     if (busyKeys.value[k]) return
     busyKeys.value = { ...busyKeys.value, [k]: true }
     clearErr(k)
+    opts.onBegin?.(root, 'build')
+    const follow = (t: TaskInfo) => {
+      adoptTask(t)
+      opts.onTask?.(root, t)
+    }
     try {
       const data = await authJson(`${opts.baseUrl}/backfill`, 'POST', { root, mode })
-      if (data?.task) adoptTask(data.task as TaskInfo)
+      if (data?.task) follow(data.task as TaskInfo)
+      else opts.onFail?.(root)
     } catch (e: any) {
       // 409：该图库已经有一个在跑或排队，直接接上它
-      if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
-      else errorKeys.value = { ...errorKeys.value, [k]: `启动失败：${e?.message || e}` }
+      if (e?.data?.task) follow(e.data.task as TaskInfo)
+      else {
+        errorKeys.value = { ...errorKeys.value, [k]: `启动失败：${e?.message || e}` }
+        opts.onFail?.(root)
+      }
     } finally {
       busyKeys.value = { ...busyKeys.value, [k]: false }
     }
@@ -94,9 +112,13 @@ export function useCacheMaint(
     const k = keyOf(root)
     busyKeys.value = { ...busyKeys.value, [k]: true }
     clearErr(k)
+    opts.onBegin?.(root, 'delete')
     try {
-      return await authJson(opts.baseUrl, 'DELETE', { root })
+      const data = await authJson(opts.baseUrl, 'DELETE', { root })
+      opts.onDeleted?.(root, data?.finishedAt ?? new Date().toISOString())
+      return data
     } catch (e: any) {
+      opts.onFail?.(root)
       errorKeys.value = { ...errorKeys.value, [k]: `删除失败：${e?.message || e}` }
       throw e
     } finally {
