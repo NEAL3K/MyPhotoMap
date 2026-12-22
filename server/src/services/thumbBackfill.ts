@@ -11,6 +11,7 @@ import { heicPreviewFileName, miniThumbFileName, thumbFileName } from '../utils/
 import { generateThumbnail } from './thumbnail'
 import { createHeicPreview } from './heic'
 import { makeCacheAllowed, thumbSource } from './cacheRules'
+import { TAKEN_SQL } from './photoFilter'
 
 /**
  * 缩略图（460px WebP）补齐与重新生成：
@@ -91,7 +92,7 @@ function scanAll(
       `SELECT p.id, p.scanRoot, p.storageKey, p.thumbnailKey, p.mimeType, p.thumbhash, p.miniThumbnailKey, p.miniThumbnailUrl
        FROM photos p
        WHERE ${rootSql}
-       ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
+       ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} DESC, p.id`,
     )
     .all(...args) as {
       id: string

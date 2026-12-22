@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
 import { getDB } from '../db'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
-import { DAY_SQL, validateFilter } from '../services/photoFilter'
+import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
 import { photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
@@ -14,7 +14,7 @@ export const photosRouter = Router()
 // 反向关系：哪些成片的 originalPhotoId 指向这张原片。一次查询得到 原片 id -> 成片 id 列表
 function editedIdsByOriginal(): Map<string, string[]> {
   const rows = getDB()
-    .prepare('SELECT id, originalPhotoId FROM photos WHERE originalPhotoId IS NOT NULL ORDER BY dateTaken ASC, id ASC')
+    .prepare(`SELECT id, originalPhotoId FROM photos WHERE originalPhotoId IS NOT NULL ORDER BY ${TAKEN_SQL('photos')} ASC, id ASC`)
     .all() as { id: string; originalPhotoId: string }[]
   const map = new Map<string, string[]>()
   for (const r of rows) {
@@ -38,14 +38,14 @@ photosRouter.get('/', (req, res) => {
     const rows = db.prepare(`SELECT * FROM photos WHERE id IN (${placeholders})`).all(...ids)
     return res.json(withEditedIds(rows as { id: string }[]))
   }
-  const rows = db.prepare('SELECT * FROM photos ORDER BY dateTaken DESC').all()
+  const rows = db.prepare(`SELECT * FROM photos ORDER BY ${TAKEN_SQL('photos')} DESC, rowid DESC`).all()
   res.json(withEditedIds(rows as { id: string }[]))
 })
 
 photosRouter.get('/locations', (_req, res) => {
   const db = getDB()
   const rows = db
-    .prepare(`SELECT id, latitude, longitude, thumbnailUrl, originalUrl, dateTaken, ${DAY_SQL('photos')} AS localDay FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL`)
+    .prepare(`SELECT id, latitude, longitude, thumbnailUrl, originalUrl, dateTaken, tzOffset, ${DAY_SQL('photos')} AS localDay FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL`)
     .all()
   res.json(rows)
 })

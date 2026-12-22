@@ -50,27 +50,27 @@ describe('PhotoFilter.folders 查询、分面、预览与相册成员规则', ()
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 
     // Windows 图库：包含目录边界近似名、多层子目录、盘符大小写差异
-    ins.run('f1', 'D:/照片', 'D:/照片/2025京都/a.jpg', '2025-11-01T02:00:00.000Z', '日本', '京都', 1, 4000, 3000, 4 / 3, '/thumb/f1.webp', '/mini/f1.webp',
+    ins.run('f1', 'D:/照片', 'D:/照片/2025京都/a.jpg', '2025-11-01T02:00:00.000', '日本', '京都', 1, 4000, 3000, 4 / 3, '/thumb/f1.webp', '/mini/f1.webp',
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', OffsetTimeOriginal: '+09:00' }))
-    ins.run('f2', 'D:/照片', 'D:/照片/2025京都/成片/b.jpg', '2025-11-02T02:00:00.000Z', '日本', '京都', 1, 3000, 4000, 0.75, '/thumb/f2.webp', '/mini/f2.webp',
+    ins.run('f2', 'D:/照片', 'D:/照片/2025京都/成片/b.jpg', '2025-11-02T02:00:00.000', '日本', '京都', 1, 3000, 4000, 0.75, '/thumb/f2.webp', '/mini/f2.webp',
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', OffsetTimeOriginal: '+09:00' }))
-    ins.run('f3', 'd:\\照片\\', 'D:/照片/2025京都/RAW/未修/c.jpg', '2025-11-02T03:00:00.000Z', '日本', '京都', 0, 4000, 3000, 4 / 3, '/thumb/f3.webp', null,
+    ins.run('f3', 'd:\\照片\\', 'D:/照片/2025京都/RAW/未修/c.jpg', '2025-11-02T03:00:00.000', '日本', '京都', 0, 4000, 3000, 4 / 3, '/thumb/f3.webp', null,
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', OffsetTimeOriginal: '+09:00' }))
     // 边界干扰目录：2025京都之旅
-    ins.run('f4', 'D:/照片', 'D:/照片/2025京都之旅/d.jpg', '2025-11-03T02:00:00.000Z', '日本', '大阪', 1, 4000, 3000, 4 / 3, '/thumb/f4.webp', null,
+    ins.run('f4', 'D:/照片', 'D:/照片/2025京都之旅/d.jpg', '2025-11-03T02:00:00.000', '日本', '大阪', 1, 4000, 3000, 4 / 3, '/thumb/f4.webp', null,
       JSON.stringify({ Make: 'Apple', Model: 'iPhone 16 Pro', OffsetTimeOriginal: '+09:00' }))
     // 直属图库根目录的照片
-    ins.run('f5', 'D:/照片', 'D:/照片/cover.jpg', '2025-10-01T02:00:00.000Z', '中国', '上海', 0, 2000, 2000, 1, '/thumb/f5.webp', null,
+    ins.run('f5', 'D:/照片', 'D:/照片/cover.jpg', '2025-10-01T02:00:00.000', '中国', '上海', 0, 2000, 2000, 1, '/thumb/f5.webp', null,
       JSON.stringify({ Make: 'Apple', Model: 'iPhone 16 Pro', OffsetTimeOriginal: '+08:00' }))
 
     // 另一图库（POSIX，区分大小写）
-    ins.run('p1', '/Volumes/SSD/Trips', '/Volumes/SSD/Trips/2026/Tokyo/x.jpg', '2026-07-04T09:00:00.000Z', '日本', '东京', 1, 4000, 3000, 4 / 3, '/thumb/p1.webp', null,
+    ins.run('p1', '/Volumes/SSD/Trips', '/Volumes/SSD/Trips/2026/Tokyo/x.jpg', '2026-07-04T09:00:00.000', '日本', '东京', 1, 4000, 3000, 4 / 3, '/thumb/p1.webp', null,
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', OffsetTimeOriginal: '+09:00' }))
-    ins.run('p2', '/Volumes/SSD/Trips', '/Volumes/SSD/Trips/2026/tokyo/y.jpg', '2026-07-04T10:00:00.000Z', '日本', '东京', 0, 4000, 3000, 4 / 3, '/thumb/p2.webp', null,
+    ins.run('p2', '/Volumes/SSD/Trips', '/Volumes/SSD/Trips/2026/tokyo/y.jpg', '2026-07-04T10:00:00.000', '日本', '东京', 0, 4000, 3000, 4 / 3, '/thumb/p2.webp', null,
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', OffsetTimeOriginal: '+09:00' }))
 
     // 旧数据（无 scanRoot）
-    ins.run('l1', null, 'E:/旧库/旅行/z.jpg', '2024-05-01T02:00:00.000Z', '中国', '北京', 1, 4000, 3000, 4 / 3, '/thumb/l1.webp', null,
+    ins.run('l1', null, 'E:/旧库/旅行/z.jpg', '2024-05-01T02:00:00.000', '中国', '北京', 1, 4000, 3000, 4 / 3, '/thumb/l1.webp', null,
       JSON.stringify({ Make: 'Canon', Model: 'EOS R5', OffsetTimeOriginal: '+08:00' }))
   })
 
@@ -180,7 +180,7 @@ describe('PhotoFilter.folders 查询、分面、预览与相册成员规则', ()
 
     // 模拟补扫进入子目录的新照片 f_new
     getDB().prepare(`INSERT INTO photos (id, scanRoot, storageKey, dateTaken, isEdited) VALUES (?, ?, ?, ?, ?)`).run(
-      'f_new', 'D:/照片', 'D:/照片/2025京都/新增/n.jpg', '2025-11-04T02:00:00.000Z', 0,
+      'f_new', 'D:/照片', 'D:/照片/2025京都/新增/n.jpg', '2025-11-04T02:00:00.000', 0,
     )
     const afterRescan = listAlbumPhotos(album.id).photos
     assert.deepEqual(afterRescan.map((p) => p.id), ['f1', 'f3', 'f4', 'f_new'])

@@ -88,7 +88,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useAppEvents } from '../../composables/appEvents'
-import { localDayParts } from '../../utils/localDay'
+import { instantWallTime } from '../../utils/localDay'
 import {
   addToAlbum, fetchAllRemovedPhotos, resetAlbumPhotos,
   type AlbumSummary, type RemovedPhoto,
@@ -202,9 +202,9 @@ async function doRestore() {
 }
 
 function formatDate(p: RemovedPhoto): string {
-  // 移出时间是操作时间，按本机时区（localDayParts 不传偏移）；没有移出时间时显示拍摄日
-  const removed = localDayParts(p.removedAt)
-  if (removed) return `移出于 ${removed.map((n) => String(n).padStart(2, '0')).join('.')}`
+  // 移出时间是操作时间，按本机时区；没有移出时间时显示拍摄日
+  const removed = instantWallTime(p.removedAt)
+  if (removed) return `移出于 ${removed.toISOString().slice(0, 10).replace(/-/g, '.')}`
   return p.localDay ? p.localDay.replace(/-/g, '.') : '无日期'
 }
 

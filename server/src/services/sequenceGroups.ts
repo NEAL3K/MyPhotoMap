@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { getDB } from '../db'
+import { takenMs } from './days'
 
 /**
  * 识别“连拍 / 曝光包围 / 对焦包围”，把属于同一串的照片归成一组。
@@ -21,6 +22,7 @@ export type SequenceRow = {
   id: string
   title?: string | null
   dateTaken?: string | null
+  tzOffset?: string | null
   fileSize?: number | null
   exif?: string | null
   isEdited?: number | null
@@ -58,9 +60,7 @@ function parseExif(s: string | null | undefined): { Make?: string; Model?: strin
 }
 
 function timeMs(row: SequenceRow): number | null {
-  if (!row.dateTaken) return null
-  const t = Date.parse(row.dateTaken)
-  return Number.isNaN(t) ? null : t
+  return takenMs(row.dateTaken, row.tzOffset)
 }
 
 // 亚秒（"971" → 0.971），只用来给同一秒内的照片排先后
@@ -153,7 +153,7 @@ function detectSonyLike(rows: SequenceRow[], out: Map<string, SequenceAssignment
     // 只比快门计数不够：个别机型的计数会停在同一个值上，那是不同的照片，不能当重复处理
     const byShutter = new Map<string, SequenceRow[]>()
     for (const r of list) {
-      const k = `${r.shutterCount}|${r.dateTaken}|${r.subSecTimeOriginal ?? ''}`
+      const k = `${r.shutterCount}|${timeMs(r)}|${r.subSecTimeOriginal ?? ''}`
       const l = byShutter.get(k)
       if (l) l.push(r)
       else byShutter.set(k, [r])
@@ -206,7 +206,7 @@ function detectApple(rows: SequenceRow[], out: Map<string, SequenceAssignment>, 
     // 同一次快门的重复文件：拍摄时间（含亚秒）与文件大小都相同
     const byShot = new Map<string, SequenceRow[]>()
     for (const r of list) {
-      const k = `${r.dateTaken}|${r.subSecTimeOriginal ?? ''}|${r.fileSize ?? ''}`
+      const k = `${timeMs(r)}|${r.subSecTimeOriginal ?? ''}|${r.fileSize ?? ''}`
       const l = byShot.get(k)
       if (l) l.push(r)
       else byShot.set(k, [r])
@@ -244,7 +244,7 @@ function detectCanonBracket(rows: SequenceRow[], out: Map<string, SequenceAssign
     let chain: SequenceRow[] = []
     const flush = () => {
       if (chain.length >= 2) {
-        const groupId = 'c_' + shortHash(`${body}|${chain[0].dateTaken}|${chain[0].id}`)
+        const groupId = 'c_' + shortHash(`${body}|${new Date(timeMs(chain[0]) ?? 0).toISOString()}|${chain[0].id}`)
         chain.forEach((r, i) => out.set(r.id, { groupId, kind: 'exposure-bracket', index: i + 1 }))
       }
       chain = []
@@ -278,7 +278,7 @@ export function recomputeSequenceGroups(): SequenceSummary {
   const db = getDB()
   const rows = db
     .prepare(
-      `SELECT id, title, dateTaken, fileSize, exif, isEdited, subSecTimeOriginal, releaseMode, releaseMode2,
+      `SELECT id, title, dateTaken, tzOffset, fileSize, exif, isEdited, subSecTimeOriginal, releaseMode, releaseMode2,
         seqNumber, shutterCount, bodySerial, burstUuid, bracketMode, bracketShot, focusPosition
        FROM photos`,
     )

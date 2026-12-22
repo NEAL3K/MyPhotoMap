@@ -1,4 +1,5 @@
 import type { PhotoMarker } from './clustering'
+import { takenMs } from './localDay'
 
 // 足迹页入场动画：入场参数的默认值与本地读写、「当前所在地」的解析、占屏比例到 zoom 的换算。
 // 地图与动画的驱动都在 MapGlobe.vue，这里只放不依赖地图实例的纯逻辑。
@@ -283,7 +284,7 @@ const latestPhotoSpot = (markers: PhotoMarker[]): IntroTarget | null => {
   let bestT = -Infinity
   for (const m of markers) {
     if (!validLngLat(m.longitude, m.latitude)) continue
-    const t = m.dateTaken ? Date.parse(m.dateTaken) : Number.NaN
+    const t = takenMs(m) ?? Number.NaN
     if (Number.isFinite(t) && t > bestT) { best = m; bestT = t }
   }
   best ??= markers.find((m) => validLngLat(m.longitude, m.latitude)) ?? null

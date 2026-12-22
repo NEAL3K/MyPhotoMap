@@ -278,7 +278,7 @@ import { settingsOpen } from '../../composables/settingsControl'
 import { cameraName, lensName } from '../../utils/cameraNames'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
-import { exifOffset, localWallTime } from '../../utils/localDay'
+import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
 import { SCOPES, getAction, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
@@ -315,6 +315,10 @@ const { isLow } = useMotion()
 
 const index = computed(() => (props.photoId ? props.photos.findIndex((p) => p.id === props.photoId) : -1))
 const photo = computed<Photo | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
+// 正在看的这张从列表里没了（图库被移除、数据库重置）：退出看图，回到列表
+watch(photo, (next, prev) => {
+    if (!next && prev && props.photoId === prev.id) emit('update:photoId', null)
+})
 // 背景从打开查看器到关闭都固定用打开时那张照片的 thumbhash（回退平均色 / 深色底）
 const lockedBgStyle = ref<CSSProperties | undefined>(undefined)
 watch(photo, (next, prev) => {
@@ -1032,11 +1036,9 @@ function formatBytes(bytes?: number) {
     return `${(bytes / 1024 / 1024).toFixed(2)} MB`
 }
 
-// 按拍摄地时间显示（规则见 utils/localDay.ts）
-function formatDateTime(d?: string, offset?: string | null) {
-    if (!d) return ''
-    const t = localWallTime(d, offset)
-    if (!t) return d
+// t 是 localDay.ts 给出的钟点；认不出时显示原文
+function formatDateTime(t: Date | null, raw?: string | null) {
+    if (!t) return raw ?? ''
     const pad = (n: number) => String(n).padStart(2, '0')
     return `${t.getUTCFullYear()}/${pad(t.getUTCMonth() + 1)}/${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`
 }
@@ -1069,7 +1071,6 @@ const basicRows = computed<InfoRow[]>(() => {
     const exif = p.exif || {}
     const w = p.width || exif.ImageWidth
     const h = p.height || exif.ImageHeight
-    const offset = exifOffset(p.exif)
     const lat = p.latitude ?? exif.GPSLatitude
     const lng = p.longitude ?? exif.GPSLongitude
     return compactRows([
@@ -1079,8 +1080,8 @@ const basicRows = computed<InfoRow[]>(() => {
         ['文件大小', formatBytes(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
-        ['拍摄时间', formatDateTime(p.dateTaken, offset)],
-        ['时区', offset ? `UTC${offset}` : ''],
+        ['拍摄时间', formatDateTime(localWallTime(p.dateTaken), p.dateTaken)],
+        ['时区', p.tzOffset ? `UTC${p.tzOffset}${p.tzInferred ? '（推断）' : ''}` : ''],
         ['色彩空间', exif.ColorSpace],
         ['国家', p.country],
         ['城市', p.city],
@@ -1185,9 +1186,9 @@ function softwareChain(p: Photo) {
 }
 
 // 导出时间距拍摄多久，取最合适的单位
-function formatDelay(from?: string, to?: string | null) {
-    if (!from || !to) return ''
-    const ms = new Date(to).getTime() - new Date(from).getTime()
+function formatDelay(from: number | null, to?: string | null) {
+    if (from == null || !to) return ''
+    const ms = new Date(to).getTime() - from
     if (!Number.isFinite(ms) || ms <= 0) return ''
     const min = ms / 60_000
     if (min < 60) return `拍摄后 ${Math.max(1, Math.round(min))} 分钟`
@@ -1231,14 +1232,13 @@ const postProcess = computed(() => {
         const arr = p.editReasons ? JSON.parse(p.editReasons) : []
         if (Array.isArray(arr)) reasons = arr.map(String)
     } catch { /* 忽略解析失败 */ }
-    const offset = exifOffset(p.exif)
     const basisItems = [...new Set(reasons.map(reasonLabel))]
     if (viaDxo(p)) basisItems.push('DxO 中间文件')
     return {
         basis: basisItems.length ? `识别依据：${basisItems.join('、')}` : '',
         software: softwareChain(p),
-        exportTime: p.modifyDate ? formatDateTime(p.modifyDate, offset) : '',
-        exportDelay: formatDelay(p.dateTaken, p.modifyDate),
+        exportTime: p.modifyDate ? formatDateTime(instantWallTime(p.modifyDate, p.tzOffset), p.modifyDate) : '',
+        exportDelay: formatDelay(takenMs(p), p.modifyDate),
         cards,
     }
 })

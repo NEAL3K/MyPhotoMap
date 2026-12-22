@@ -60,7 +60,7 @@ function seed(p: Seed) {
   if (p.heic) put(PATHS.PREVIEWS_BASE_PATH, previewName, p.heic)
   if (p.screen) put(PATHS.SCREEN_PREVIEWS_BASE_PATH, screenName, p.screen)
   db.prepare('INSERT INTO photos (id, storageKey, mimeType, thumbnailKey, miniThumbnailKey, previewKey, scanRoot, fileSize, dateTaken) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-    p.id, storageKey, p.mimeType ?? 'image/jpeg', thumbName, p.mini ? miniName : null, p.screen ? screenName : null, p.root, 1000, '2025-01-01T12:00:00.000Z',
+    p.id, storageKey, p.mimeType ?? 'image/jpeg', thumbName, p.mini ? miniName : null, p.screen ? screenName : null, p.root, 1000, '2025-01-01T12:00:00.000',
   )
 }
 

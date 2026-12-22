@@ -70,7 +70,7 @@ async function call(method: string, url: string, body?: unknown) {
 const changed = () => events.filter((e) => e.type === 'photos-changed')
 
 const PHOTO = `INSERT INTO photos (id, storageKey, scanRoot, width, height, mimeType, previewKey, previewUrl, previewSize, placeGroupId, dateTaken, isEdited)
-  VALUES (@id, @storageKey, @scanRoot, 6000, 4000, 'image/jpeg', @previewKey, @previewUrl, @previewSize, @placeGroupId, '2025-01-01T10:00:00.000Z', @isEdited)`
+  VALUES (@id, @storageKey, @scanRoot, 6000, 4000, 'image/jpeg', @previewKey, @previewUrl, @previewSize, @placeGroupId, '2025-01-01T10:00:00.000', @isEdited)`
 
 function seed(id: string, over: Record<string, unknown> = {}) {
   db.prepare(PHOTO).run({ id, storageKey: `/lib/x/${id}.jpg`, scanRoot: '/lib/x', previewKey: null, previewUrl: null, previewSize: null, placeGroupId: null, isEdited: 1, ...over })

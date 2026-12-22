@@ -40,20 +40,21 @@ describe('PhotoFilter 扩展校验与 SQL 语义', () => {
       (id, storageKey, dateTaken, country, city, locationName, placeGroupId, isEdited, width, height, aspectRatio, thumbnailUrl, miniThumbnailUrl, exif)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 
-    ins.run('p1', 'a/p1.jpg', '2026-07-04T09:00:00.000Z', '日本', '东京', '涩谷', 1, 1, 4000, 3000, 4 / 3, '/thumb/p1.webp', '/mini-thumb/p1.webp',
+    ins.run('p1', 'a/p1.jpg', '2026-07-04T18:00:00.000', '日本', '东京', '涩谷', 1, 1, 4000, 3000, 4 / 3, '/thumb/p1.webp', '/mini-thumb/p1.webp',
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', LensModel: 'FE 24mm F1.4 GM', FocalLength: 24, OffsetTimeOriginal: '+09:00' }))
     // p1 当地时间 18:00 (dusk) / 广角 / 横构图 / 成片
 
-    ins.run('p2', 'a/p2.jpg', '2026-07-05T02:00:00.000Z', '日本', '京都', '稻荷山', 2, 0, 3000, 4000, 0.75, '/thumb/p2.webp', '/mini-thumb/p2.webp',
+    ins.run('p2', 'a/p2.jpg', '2026-07-05T11:00:00.000', '日本', '京都', '稻荷山', 2, 0, 3000, 4000, 0.75, '/thumb/p2.webp', '/mini-thumb/p2.webp',
       JSON.stringify({ Make: 'SONY', Model: 'ILCE-7CM2', LensModel: 'FE 85mm F1.8', FocalLength: '85.0 mm', OffsetTimeOriginal: '+09:00' }))
     // p2 当地时间 11:00 (morning) / 中长焦 / 竖构图 / 非成片
 
-    ins.run('p3', 'a/p3.jpg', '2026-11-01T06:00:00.000Z', '中国', '北京', '故宫', 3, 1, 2000, 2000, 1, '/thumb/p3.webp', null,
+    ins.run('p3', 'a/p3.jpg', '2026-11-01T14:00:00.000', '中国', '北京', '故宫', 3, 1, 2000, 2000, 1, '/thumb/p3.webp', null,
       JSON.stringify({ Make: 'NIKON CORPORATION', Model: 'NIKON Z f', LensModel: 'NIKKOR Z 50mm f/1.8 S', FocalLength: 50, OffsetTimeOriginal: '+08:00' }))
     // p3 当地时间 14:00 (afternoon) / 标准 / 方构图 / 成片
 
-    ins.run('p4', 'a/p4.jpg', '2026-11-02T15:00:00.000Z', '中国', '北京', '天安门', 3, 0, 1050, 1000, 1.05, '/thumb/p4.webp', null,
+    ins.run('p4', 'a/p4.jpg', '2026-11-02T23:00:00.000', '中国', '北京', '天安门', 3, 0, 1050, 1000, 1.05, '/thumb/p4.webp', null,
       JSON.stringify({ Make: 'Apple', Model: 'iPhone 16 Pro', LensMake: 'Apple', LensModel: 'iPhone 16 Pro 6.765mm', FocalLength: 14, OffsetTimeOriginal: '+08:00' }))
+    db.exec("UPDATE photos SET tzOffset = json_extract(exif, '$.OffsetTimeOriginal')")
     // p4 当地时间 23:00 (night) / 超广 / 1.05 临界算方构图 / 非成片
   })
 
@@ -152,14 +153,13 @@ describe('PhotoFilter 扩展校验与 SQL 语义', () => {
     assert.throws(() => previewFilterPage({ filter: { edited: true }, offset: -1 }))
   })
 
-  it('地点组分面带起止时间与拍摄地时区偏移，供同名地点组区分', async () => {
+  it('地点组分面带起止两张照片的钟点，供同名地点组区分', async () => {
     const { getDB } = await import('../src/db')
     const { computeAlbumFacets } = await import('../src/services/albumFacets')
-    getDB().prepare('UPDATE place_groups SET startTime = ?, endTime = ? WHERE id = 1').run('2026-07-04T09:00:00.000Z', '2026-07-04T10:00:00.000Z')
+    getDB().prepare('UPDATE place_groups SET startTime = ?, endTime = ? WHERE id = 1').run('2026-07-04T09:00:00.000Z', '2026-07-04T09:00:00.000Z')
     const g = computeAlbumFacets({}).placeGroups.find((x) => x.id === 1)!
-    assert.equal(g.startTime, '2026-07-04T09:00:00.000Z')
-    assert.equal(g.endTime, '2026-07-04T10:00:00.000Z')
-    assert.equal(g.startOffsetMinutes, 540) // 起始那张 p1 带 +09:00
+    assert.equal(g.startTime, '2026-07-04T18:00:00.000')
+    assert.equal(g.endTime, '2026-07-04T18:00:00.000')
   })
 
   it('缺失或异常信息（0/0.1mm/无法解析焦距、缺时间、缺尺寸、缺相机/镜头）不落入任何区间或直方图', async () => {

@@ -82,7 +82,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
-import type { Photo } from '../../stores/photos'
+import { usePhotosStore, type Photo } from '../../stores/photos'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
@@ -292,12 +292,17 @@ function snapshot(): ReelEntry[] {
   return out
 }
 
-// 照片对象以最新数据为准（如修改了地点），已不在本相册的沿用打开时的那份
+// 照片对象以最新数据为准（如修改了地点），已不在本相册的沿用打开时的那份；照片库里已经没有的（图库被移除）去掉
+const store = usePhotosStore()
 const byId = computed(() => new Map(props.photos.map((p) => [p.id, p])))
-const viewerPhotos = computed(() => entries.value.map((e) => byId.value.get(e.photo.id) ?? e.photo))
+const liveEntries = computed(() => {
+  const inLibrary = new Set(store.items.map((p) => p.id))
+  return entries.value.filter((e) => inLibrary.has(e.photo.id))
+})
+const viewerPhotos = computed(() => liveEntries.value.map((e) => byId.value.get(e.photo.id) ?? e.photo))
 
 // 胶片栏：每组第一张前加竖排的分隔（第一组不加）：按天是月.日，其余是简短的分组名
-const reelItems = computed(() => entries.value.map((e, i) => {
+const reelItems = computed(() => liveEntries.value.map((e, i) => {
   const p = viewerPhotos.value[i]
   return {
     id: p.id,
