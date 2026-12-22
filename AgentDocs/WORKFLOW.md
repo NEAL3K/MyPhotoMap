@@ -281,10 +281,7 @@ tag 名只写版本号，纪念意义放在 Release 标题里，比如 `v0.1.0 �
 
 ### 发布方式
 
-- **网页**：Releases → Draft a new release → Choose a tag 输入新版本号并选 Create new tag → Target 选 `main` → 填标题和说明 → Publish。
-- **命令行**：在最新的 `main` 上执行 `git tag -a v0.2.0 -m "说明"` 和 `git push origin v0.2.0`，再到网页上基于这个 tag 发 Release。
-
-Release 说明写这个阶段交付了什么、工作方式有什么变化、下一步是什么。可以用 Generate release notes 自动列出合并过的 PR，再补充手写内容。
+每个版本要发**两个仓库**：源码仓库 `NEAL3K/MyPhotoMap` 写开发进展，公开仓库 `NEAL3K/MyPhotoMap-releases` 写给使用者看并上传安装包。打包、上传前检查、两份 Release 的写法和命令见 [docs/install.md](../docs/install.md) 第 7 节，照着做。
 
 ---
 
