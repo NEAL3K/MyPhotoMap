@@ -63,7 +63,7 @@ export type RemovedPhoto = {
   thumbnailUrl: string | null
   city: string | null
   locationName: string | null
-  isEdited: number | null
+  isFinal: number
   removedAt: string | null
   matchesFilter: boolean
 }

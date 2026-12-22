@@ -20,19 +20,25 @@
         </div>
         <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
         <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
-            :class="{ 'animate-in': shouldAnimate, instant: instantShow, 'select-mode': selectMode }">
+            :class="{ 'select-mode': selectMode }">
             <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry">
                 <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
-                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p) }" v-for="{ p, index, long, seq, cardStyle, imgStyle } in cells" :key="p.id"
-                        :style="cardStyle" :data-pid="p.id"
+                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p) }" v-for="{ p, long, seq, imgStyle, phStyle } in cells" :key="p.id"
+                        :data-pid="p.id"
                         :href="p.originalUrl" target="_blank"
                         rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
-                        @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)">
-                        <!-- 悬浮效果放在内层，避免与外层入场动画的 transform 冲突 -->
-                        <div class="card-inner" :class="{ ready: !p.thumbnailUrl || readyIds.has(p.id) }">
+                        @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)"
+                        @mousedown="onCardMouseDown" @contextmenu.prevent="emit('menu', p, $event)">
+                        <div class="card-inner" :class="{
+                            ready: !p.thumbnailUrl || readyIds.has(p.id),
+                            failed: !p.thumbnailUrl || failedIds.has(p.id),
+                            'has-ph': !!phStyle,
+                        }">
                             <div class="img-container" :class="{ long }" :style="imgStyle">
-                                <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img" loading="lazy"
+                                <!-- 占位（模糊图或平均色）：卡片一挂载就有，真图在它上面淡入 -->
+                                <span v-if="phStyle" class="thumb-ph" :style="phStyle" aria-hidden="true"></span>
+                                <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img thumb-img" loading="lazy"
                                     decoding="async" @load="onThumbLoad($event, p.id)"
                                     @error="onThumbError($event, p.id)" />
                                 <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
@@ -94,7 +100,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
-import { jumping } from './jumpState'
+import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
 import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
@@ -121,6 +127,8 @@ const emit = defineEmits<{
     (e: 'select', photo: Photo, shift: boolean): void
     // 并排行里某一天的全选 / 取消当天
     (e: 'select-day', day: DayGroup): void
+    // 右键（或键盘菜单键、触屏长按）打开卡片菜单
+    (e: 'menu', photo: Photo, event: MouseEvent): void
 }>()
 
 const isSelected = (p: Photo) => !!props.selectedKeys?.has(p.id)
@@ -142,6 +150,11 @@ function onCardClick(e: MouseEvent, p: Photo) {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
     e.preventDefault()
     emit('open', p)
+}
+
+// 选择模式下 Shift+点击是选范围，不让浏览器顺带选中页面文字
+function onCardMouseDown(e: MouseEvent) {
+    if (props.selectMode && e.shiftKey) e.preventDefault()
 }
 
 // 选择模式下中键也不在新标签打开原图
@@ -166,32 +179,51 @@ function onCardLeave(p: Photo) {
     if (gifHover.value === p.id) gifHover.value = null
 }
 
-// 缩略图解码完成的照片 id：卡片整体（底色、阴影、图片）在此之前保持透明，避免快速滚动时闪出空白卡面
+// 缩略图解码完成的照片 id：真图在此之前保持透明，下面露出占位。
 // 刻意不用响应式：每张图就绪都会触发整组卡片重渲染（一天数百张时极卡），
 // 改为直接给对应 .card-inner 加类；集合仅用于之后因其他原因重渲染时算出一致的 class
 const readyIds = new Set<string>()
-function markReady(img: HTMLImageElement, id: string) {
+// 缩略图加载失败的照片 id：占位一直留着
+const failedIds = new Set<string>()
+function markReady(img: HTMLImageElement, id: string, failed: boolean) {
     // 解码期间该组可能已卸载又重新挂载，此时 img 已不在文档中，不记录
     if (!img.isConnected) return
     noteThumbReady()
     readyIds.add(id)
-    img.closest('.card-inner')?.classList.add('ready')
+    if (failed) failedIds.add(id)
+    else failedIds.delete(id)
+    const inner = img.closest('.card-inner')
+    inner?.classList.toggle('failed', failed)
+    inner?.classList.add('ready')
 }
 // 加载完成后等位图解码好再淡入；解码失败也照常显示
 function onThumbLoad(e: Event, id: string) {
     const img = e.target as HTMLImageElement
-    img.decode().then(() => markReady(img, id), () => markReady(img, id))
+    img.decode().then(() => markReady(img, id, false), () => markReady(img, id, false))
 }
 function onThumbError(e: Event, id: string) {
-    markReady(e.target as HTMLImageElement, id)
+    markReady(e.target as HTMLImageElement, id, true)
+}
+
+// 占位背景：thumbhash 模糊图 → 平均色 → 无（露出卡面的浅灰底）。
+// 模糊图按原图比例铺开、顶端对齐，与真图的裁切一致（thumbhash 自带的比例很粗，直接 cover 会让长图错位）
+function thumbPlaceholder(p: Photo): Record<string, string> | undefined {
+    const url = decodeThumbHash(p.thumbhash)
+    if (url) {
+        const raw = p.aspectRatio || (p.width && p.height ? p.width / p.height : 0)
+        return {
+            backgroundImage: `url("${url}")`,
+            backgroundSize: raw ? `100% ${(photoRatio(p) / raw) * 100}%` : 'cover',
+            backgroundPosition: 'center top',
+        }
+    }
+    const avg = parseAvgColor(p.thumbnailHash)
+    return avg ? { backgroundColor: avg } : undefined
 }
 
 const containerRef = ref<HTMLElement | null>(null)
 const gridRef = ref<HTMLElement | null>(null)
 const shouldRender = ref(false)
-const shouldAnimate = ref(false)
-// 时间轴跳转期间挂载、或卸载后重新挂载：直接显示，不播放入场动画（入场动画只在首次挂载播放）
-const instantShow = ref(false)
 // 卸载前实测的网格高度，卸载期间作为占位高度；输入变化后失效，回退到估算值
 const measuredHeight = ref<number | null>(null)
 
@@ -237,14 +269,13 @@ const labelsStyle = computed(() => {
 })
 
 // 渲染用的列结构：每列为其中的卡片。
-// index 为照片在 photos 中的原始下标（用于入场动画错峰）；long 表示被裁剪的长图
+// long 表示被裁剪的长图
 interface Cell {
     p: Photo
-    index: number
     long: boolean
     seq: PhotoCard['seq']
-    cardStyle: Record<string, string | number>
     imgStyle: Record<string, string | number>
+    phStyle: Record<string, string> | undefined
 }
 const columns = computed<Cell[][]>(() => {
     const m = estimate.value
@@ -253,9 +284,9 @@ const columns = computed<Cell[][]>(() => {
         col.map(i => {
             const p = photoList.value[i]
             return {
-                p, index: i, long: isLongPhoto(p), seq: cardList.value[i].seq,
-                cardStyle: { '--card-index': i },
+                p, long: isLongPhoto(p), seq: cardList.value[i].seq,
                 imgStyle: { aspectRatio: photoRatio(p) },
+                phStyle: thumbPlaceholder(p),
             }
         })
     )
@@ -276,6 +307,7 @@ watch(() => props.collapsed, (c) => {
     if (!c) return
     resetGif()
     readyIds.clear()
+    failedIds.clear()
 })
 
 // 滞后区间：进入近区（200px）才挂载，离开远区（视口高度 1.5 倍）才卸载，避免在边界来回挂载/卸载
@@ -287,22 +319,7 @@ let mountObserver: IntersectionObserver | null = null
 let unmountObserver: IntersectionObserver | null = null
 
 function mountGroup() {
-    if (shouldRender.value) return
-    const firstTime = !hasMounted
-    hasMounted = true
     shouldRender.value = true
-    if (jumping.value || !firstTime) {
-        instantShow.value = true
-        shouldAnimate.value = false
-        return
-    }
-    // 等待 DOM 渲染后再触发动画
-    nextTick(() => {
-        requestAnimationFrame(() => {
-            // 动画等待期间可能已被卸载或切换为即时显示
-            if (shouldRender.value && !instantShow.value) shouldAnimate.value = true
-        })
-    })
 }
 
 function unmountGroup() {
@@ -311,12 +328,10 @@ function unmountGroup() {
     const h = gridRef.value?.offsetHeight
     measuredHeight.value = h && h > 0 ? h : null
     shouldRender.value = false
-    shouldAnimate.value = false
     readyIds.clear()
+    failedIds.clear()
     resetGif()
 }
-
-let hasMounted = false
 
 // 与 mountObserver 的 rootMargin 语义一致：是否落在视口 ± MOUNT_MARGIN_PX 内
 function inMountRange(el: HTMLElement) {
@@ -527,34 +542,6 @@ html.dark .day-mark.all {
     display: block;
     text-decoration: none;
     color: inherit;
-    /* 初始隐藏状态 */
-    opacity: 0;
-    transform: translateY(24px);
-}
-
-/* 跳转期间挂载：直接完整显示 */
-.instant .card {
-    opacity: 1;
-    transform: none;
-}
-
-/* 触发入场动画 */
-.animate-in .card {
-    animation: card-slide-in 0.35s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-    /* 基于索引计算延迟，营造瀑布流逐渐出现的效果，最多延迟 12 张图片 */
-    animation-delay: calc(min(var(--card-index), 12) * 35ms);
-}
-
-@keyframes card-slide-in {
-    from {
-        opacity: 0;
-        transform: translateY(24px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
 }
 
 .card-inner {
@@ -563,13 +550,7 @@ html.dark .day-mark.all {
     overflow: hidden;
     background: var(--g-surface, #eee);
     box-shadow: var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
-    /* 缩略图解码完成前整张卡面透明，完成后淡入 */
-    opacity: 0;
-    transition: box-shadow 0.3s ease, background-color 0.4s, opacity 0.2s ease;
-}
-
-.card-inner.ready {
-    opacity: 1;
+    transition: box-shadow 0.3s ease, background-color 0.4s;
 }
 
 .card:hover .card-inner {
@@ -598,6 +579,33 @@ html.dark .day-mark.all {
 
 .card:hover .lazy-img {
     transform: scale(1.04);
+}
+
+/* 缩略图解码完成前透明，露出下面的占位；完成后在占位上淡入，期间不会露出空白 */
+.thumb-img {
+    opacity: 0;
+    transition: transform 0.4s ease, opacity 0.2s ease;
+}
+
+.card-inner.ready .thumb-img {
+    opacity: 1;
+}
+
+.thumb-ph {
+    position: absolute;
+    inset: 0;
+    background-repeat: no-repeat;
+}
+
+/* 真图淡入完成后撤掉占位，免得透明图片透出模糊的底 */
+.card-inner.ready:not(.failed) .thumb-ph {
+    visibility: hidden;
+    transition: visibility 0s linear 0.2s;
+}
+
+/* 加载失败：有占位就一直显示占位，不露出破图标记 */
+.card-inner.failed.has-ph .thumb-img {
+    visibility: hidden;
 }
 
 /* 长图标记：底部渐变暗示下方还有内容，右上角显示“长图”角标 */
@@ -684,7 +692,7 @@ html.dark .day-mark.all {
 /* 悬浮：不像单张那样放大图片，而是整叠沿对角线展开并回到卡片格子的正中——静止时封面与其他卡片对齐、叠层只向右下伸出；
    悬浮后中间一层落在格子中心，封面向左上、最后一层向右下各伸出 --stack-spread，层间距随之拉大，停下时两侧对称 */
 .card.is-seq .card-inner {
-    transition: box-shadow 0.3s ease, background-color 0.4s, opacity 0.2s ease,
+    transition: box-shadow 0.3s ease, background-color 0.4s,
         transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -853,18 +861,15 @@ html.dark .select-mark.on {
     font-size: 12px;
 }
 
-/* 低动效：无位移与错峰，仅做短暂淡入；悬浮不缩放图片（保留遮罩淡入） */
-:global(html[data-motion='low'] .photo-group .card) {
-    transform: none;
-}
-
-:global(html[data-motion='low'] .photo-group .animate-in .card) {
-    animation: card-fade-in 0.15s ease-out forwards;
-    animation-delay: 0s;
-}
+/* 低动效：悬浮不缩放图片（保留遮罩淡入） */
 
 :global(html[data-motion='low'] .photo-group .card-inner) {
     transition: box-shadow 0.3s ease, background-color 0.4s;
+}
+
+/* 低动效：真图好了直接换上 */
+:global(html[data-motion='low'] .photo-group .thumb-img) {
+    transition: none;
 }
 
 :global(html[data-motion='low'] .photo-group .card:hover .lazy-img) {
@@ -875,7 +880,10 @@ html.dark .select-mark.on {
     transform: none;
 }
 
-:global(html[data-motion='low'] .photo-group .card.is-seq .card-inner),
+:global(html[data-motion='low'] .photo-group .card.is-seq .card-inner) {
+    transition: box-shadow 0.3s ease, background-color 0.4s;
+}
+
 :global(html[data-motion='low'] .photo-group .stack-layer) {
     transition: opacity 0.2s ease, box-shadow 0.3s ease, background-color 0.4s;
 }
@@ -891,15 +899,5 @@ html.dark .select-mark.on {
 
 :global(html[data-motion='low'] .photo-group .card.is-seq:hover .stack-2) {
     transform: translate(calc(var(--stack-step) * 2), calc(var(--stack-step) * 2));
-}
-
-@keyframes card-fade-in {
-    from {
-        opacity: 0;
-    }
-
-    to {
-        opacity: 1;
-    }
 }
 </style>

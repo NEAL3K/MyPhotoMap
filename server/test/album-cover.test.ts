@@ -58,6 +58,18 @@ describe('手动封面', () => {
     assert.deepEqual(ok.photos.map((p) => p.id), updateAlbum(a.id, { coverPhotoId: 'p4' }).previewPhotoIds)
   })
 
+  it('叠放的几张与相册墙同一套取法：有成片时下面两张只从成片里取（含手动标记）', () => {
+    const a = createAlbum({ name: 'a', filter: { dateFrom: '2025-01-01', dateTo: '2025-01-02' } })
+    db.exec("UPDATE photos SET portfolioPick = 1 WHERE id IN ('p3', 'p4')")
+    try {
+      const ids = previewCover({ albumId: a.id, filter: a.filter!, coverPhotoId: 'p2' }).photos.map((p) => p.id)
+      assert.deepEqual(ids, ['p2', 'p3', 'p4'])
+      assert.deepEqual(updateAlbum(a.id, { coverPhotoId: 'p2' }).previewPhotoIds, ids)
+    } finally {
+      db.exec('UPDATE photos SET portfolioPick = NULL')
+    }
+  })
+
   it('没有收纳范围的相册：预览列出手动加入的照片', () => {
     const a = createAlbum({ name: 'a' })
     addPhotos(a.id, { ids: ['p3', 'p1'] })

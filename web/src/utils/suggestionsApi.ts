@@ -140,7 +140,7 @@ export type BriefPhoto = {
   id: string
   thumbnailUrl: string | null
   miniThumbnailUrl?: string | null
-  isEdited: number | boolean
+  isFinal: number
   localDay: string | null
 }
 
@@ -176,7 +176,7 @@ export type PreviewTile = {
   id: string
   thumbnailUrl: string | null
   miniThumbnailUrl: string | null
-  isEdited: number | null
+  isFinal: number
   localDay: string | null
 }
 

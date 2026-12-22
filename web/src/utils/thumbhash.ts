@@ -35,6 +35,22 @@ export function decodeThumbHash(hash?: string | null): string | null {
   }
 }
 
+/**
+ * 浏览器空闲时按给定顺序提前解码（一张约 0.2ms，一天上千张时集中在挂载那一刻解码能感觉到卡顿）。
+ * 返回取消函数
+ */
+export function predecodeThumbHashes(hashes: (string | null | undefined)[]): () => void {
+  if (typeof requestIdleCallback !== 'function') return () => {}
+  let i = 0
+  let id = 0
+  const step = (deadline: IdleDeadline) => {
+    while (i < hashes.length && deadline.timeRemaining() > 1) decodeThumbHash(hashes[i++])
+    if (i < hashes.length) id = requestIdleCallback(step)
+  }
+  id = requestIdleCallback(step)
+  return () => cancelIdleCallback(id)
+}
+
 /** 解析平均色字段 avg(r,g,b) 为 CSS rgb() 字符串；无效返回 null */
 export function parseAvgColor(thumbnailHash?: string | null): string | null {
   if (!thumbnailHash) return null

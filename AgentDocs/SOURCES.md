@@ -1,0 +1,103 @@
+# 同一个数据只有一个来源
+
+适用于整个软件：界面、后端查询、接口、命令行、后台任务。新增或修改任何数字、状态、判断、换算规则前先读；要普查旧代码时照第 3 节做。完整规则只写在这一页，别处引用。界面上的做法见 [UI.md](UI.md) 第 10 节。
+
+目录：1. 规则　2. 来源清单　3. 怎么复查　4. 自动检查
+
+---
+
+## 1. 规则
+
+- **一个数据、一个判断只在一个地方算**。其他地方读它的结果或调它的函数，不照着再写一遍公式、SQL 或 `if`。
+- **放在哪里**：依赖数据库或跨图库的放服务端（列、查询片段、服务函数），前端和命令行通过接口取；前端能从已有数据推出的，放一个共用函数。命令行只读接口，不自己推。
+- **前后端没法共用代码时**（`web/` 不引用 `server/`），可以各留一份镜像，但两边注释互相指明，并有测试比对结果。
+- **口径可以不同，但要写明**：名字或注释里说清楚各算的是什么（例如含不含残留缓存）。没写明的差异按算错处理。
+- **新增显示或使用位置前**先搜字段名找现成的来源；没有就先抽出来，新旧两处一起改用它。
+- **新增来源、换来源、改函数名或文件名时，同一个 PR 更新第 2 节的表**。
+
+---
+
+## 2. 来源清单
+
+只收已经统一、在代码里核对过的。「自动检查」里：**防绕过**指别处另写一遍时测试会失败；**行为**指只测来源本身算得对；**两端比对**指测前后端镜像一致。
+
+| 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
+|---|---|---|---|
+| 是不是成片 | `photos.isFinal` 计算列；定义只在 `server/src/db.ts` 的 `FINAL_EXPR` | 相册、筛选、分面、建议、照片查询与统计、图库成片数、命令行、前端 | 防绕过：`server/test/final-rule.test.ts` |
+| 路径规范化与比较 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `normalizeFolderPath`、`pathCompareKey`、`samePath`；细则见 [DATA.md](DATA.md) 3.4 | 扫描、维护、图库设置、任务、文件夹筛选、图库窗口 | 两端比对：`path-compare.test.ts` |
+| 传入的路径对应哪个图库根 | `server/src/services/libraryRoot.ts`（`resolveScanRoot`、`resolveExistingLibraryRoot`、`libraryRootClause`） | 扫描、查询、维护、移除、重新指定位置 | 行为：`path-compare.test.ts` |
+| 缓存文件名 | `server/src/utils/cacheNames.ts` | 扫描、补齐、移除图库、占用统计、预览 | 无 |
+| 一张照片按筛选条件是否匹配 | `server/src/services/photoFilter.ts` 的 `filterToSql`（例外见下面「还没统一」） | 相册、画廊、照片查询与统计 | 行为：`folder-filter.test.ts`、`gallery-filter.test.ts`、`gear-filter.test.ts` |
+| 相册里有哪些照片 | `server/src/services/albums.ts` 的 `membershipSql` | 相册张数、内页、封面、散页、设置与收入确认页的照片列表 | 行为：`album-*.test.ts` |
+| 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
+| 焦段、时段的分档 | `server/src/services/filterDefs.ts`；前端镜像 `web/src/utils/albumFilter.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS` 等 | 筛选、分面、相册排布 | 两端比对：`album-facets.test.ts` |
+| 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
+| 照片的地名 | `photos.locationName` / `city` / `country`，由 `server/src/services/places.ts` 的 `resolvePhotos` 写入 | 画廊、查看器、相册、查询结果 | 无 |
+| 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
+| 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
+| 批量补齐 / 重新生成是否跳过某图库（后端执行） | `server/src/services/cacheRules.ts` 的 `cacheSkipReason`、`makeCacheAllowed` | 各 `*Backfill.ts` | 行为：`cache-rules.test.ts` |
+| 图库缓存的总数、已有、还差、被跳过、单格状态文字（界面） | `web/src/components/library/libraryCachePlan.ts`（`batchPlan`、`kindPlanOf`、`libKindStatus`、`generatedCount`、`previewSplitOf`） | 关系图节点、卡片、补齐按钮、批量表 | 行为：`library-cache-plan.test.ts` |
+| 图库缓存的大小 | 硬盘占用：`server/src/services/libraryStorage.ts` 的 `getLibraryStorage`；界面取数：`libraryCachePlan.ts` 的 `cacheBytesOf`、`previewSplitOf` | 接口、关系图、卡片、清理菜单和确认框 | 行为：`library-storage.test.ts` |
+| 关系图连线状态、黑白球、分支个数 | `web/src/components/library/graphWires.ts` 的 `computeWireStates` | 连线、端口、节点、详情卡片 | 行为：`graph-wires.test.ts` |
+| 后台任务的状态与排队 | `server/src/services/tasks.ts`（`listTasks`、`enqueueTask`、`findActiveTask`） | 任务接口、推送、任务菜单 | 行为：`tasks.test.ts` |
+| 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送 | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
+
+测试文件都在 `server/test/`。
+
+### 还没统一（不要当成来源照抄；改到这些地方时顺带收口，收好后挪进上表）
+
+- 「一天」怎么算：`server/src/services/days.ts` 与 `web/src/utils/localDay.ts` 是镜像，没有两端比对；`PlaceTreePopover.vue` 的 `localParts`、`PhotoViewer.vue` 的日期显示另外做了时区换算。
+- 缓存跳过规则：`libraryCachePlan.ts` 的 `skipReasonOf` 是 `cacheRules.ts` 的镜像，没有两端比对。
+- 关系图节点的「差 N」：`LibraryGraphView.vue` 自己做 `总数 - 已有`，没有取 `libraryCachePlan.ts` 的结果。
+- 筛选匹配：`suggestions.ts` 的 `matches` 在内存里把日期、地点组、城市三项又写了一遍。
+- 地点组显示名：`albumFacets.ts` 自己按「手动名 → 自动名 → 城市」取，与 `places.ts`、`photoQuery.ts` 的 `PLACE_SOURCE_SQL` 各写一份优先级。
+- 镜头显示名：服务端 `filterDefs.ts` 的 `lensDisplayName` 与前端 `web/src/utils/cameraNames.ts` 的 `lensName` 各写一份。
+- 某城市算不算外地：`residence.ts` 的 `isAwayCity` 没有人用，`suggestions.ts` 的 `isHome` 自己又判断了一遍。
+- 命令行帮助里的版本号：`server/cli/photomap.mjs` 的 `version()` 自己读 `server/package.json`，不是正在运行的 `APP.VERSION`。
+
+上表和本节都不是全量普查的结果；没列到的数据按第 3 节查。
+
+---
+
+## 3. 怎么复查
+
+**先只查不改**：交报告给主人，确认后再开分支改。
+
+1. **圈范围，找会多处出现的数据**。按页面和入口过一遍：画廊、查看器、相册墙、相册内页、图库窗口（关系图、卡片、批量表）、设置、任务菜单、`photomap` 命令、接口返回。把出现两次以上的张数、大小、进度、状态、名称、日期、「能不能点」逐个记下。第 2 节已收的也抽查，看有没有新的绕过。
+2. **追每一处的取法**，一直追到数据库列或原始字段为止，记下文件和函数。搜索时覆盖 `server/src`、`server/cli`、`web/src`：
+   - 搜列名和字段名（`rg -n "isEdited|portfolioPick" server/src server/cli web/src`）；
+   - 搜页面上的文字（如「差 」「已关闭」），找到拼出它的代码；
+   - 搜 `COUNT(`、`SUM(`、`.filter(` 加 `.length`、两数相减、`COALESCE`、`?? ` 兜底链；
+   - 搜注释里的「镜像」「同一套」「一致」「两边同步」，这些地方就是手抄的第二份。
+3. **分清口径不同和算错**。对每一组不一致，写出两处各自「把哪些照片 / 图库算进去、什么时候更新」。两种定义都说得通、且代码注释或界面文字已说明 → 口径不同；本该是同一个意思，或没有任何说明 → 算错。拿不准就列出来问主人。
+4. **实测**。改一个设置或标记（如给一张照片点成片旗标、把一个图库的高像素预览改成「按需」、关掉迷你缩略图），不刷新和刷新后各看一遍所有出现处，是否一起变、数是否相同；`photomap` 和接口也核对。**只在相册库的副本上改，不写真实库**：把主仓库的 `server/data/` 整个复制到 `<临时目录>/data/`（复制时没有别的进程在写库），按 [WORKFLOW.md](WORKFLOW.md) 第 4 节「改了后端」的命令起预览，但 `Set-Location` 换成 `<临时目录>`。数据目录按启动目录找，所以读写的是副本；不要把主仓库的 `.env` 带过去，里面的缓存目录设置可能指回真实文件。副本里不触发扫描、重置、回填。做完删掉副本（里面有 API 密钥）。没有副本就只做只读核对（看页面、查接口和命令行，不改任何设置和标记），并在报告里写明没实测。
+5. **写报告**，每个数据一段：
+   - 数据名称，出现在哪些地方；
+   - 每处的取法（文件和函数）；
+   - 结论：一致 / 口径不同 / 算错 / 目前一致但各写各的；
+   - 实测做了什么、看到什么；没实测的写明；
+   - 建议的唯一来源、要改哪些地方、要配什么测试。
+   算错的排前面。
+
+可以直接复制使用的提示词：
+
+```
+普查 MyPhotoMap 里「同一个数据不止一个来源」的问题。先读 AGENTS.md 和 AgentDocs/SOURCES.md，
+按 SOURCES.md 第 3 节做，范围：<全软件 / 某个页面或功能>。
+只查不改：不改代码、不开 PR。实测只在相册库的副本上改设置和标记，不写真实库；没有副本就只做只读核对，并写明没实测。
+按第 3 节第 5 步的项目交报告，算错的排前面，拿不准是不是口径不同的单独列出来问我。
+```
+
+---
+
+## 4. 自动检查
+
+**什么时候要配**：这条规则在两处以上用到，而且另写一遍不会报错、只会悄悄得出不同结果（判断、优先级、换算、分档、路径比较）。
+
+三种写法，按需组合：
+
+- **行为**：改一个标记或设置，断言每个使用入口（服务函数、接口处理函数）的结果一起变。前端纯函数可以直接在 `server/test/` 里引用。
+- **防绕过**：扫描 `server/src`、`server/cli`、`web/src`，限定哪些文件能读原始字段、各几次，多一处就失败，失败信息写明该用什么。新增允许项时在注释里写清为什么它要的是原始值。
+- **两端比对**：前后端镜像用同一组输入跑两份函数，结果必须相同。优先这样，不要只比对源码文本。
+
+范例 `server/test/final-rule.test.ts`：前半用四种组合的照片核对相册、散页、查询、分面、统计、图库的结果（行为）；后半的 `allowed` 表限定 `isEdited`、`portfolioPick` 的出现位置和次数（防绕过）。写完要故意在别处直接读一次原始字段，确认测试会失败，再撤掉。

@@ -344,8 +344,8 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
   if (placeParts.length === 1) conds.push(placeParts[0])
   else if (placeParts.length > 1) conds.push(`(${placeParts.join(' OR ')})`)
 
-  if (f.edited === true) conds.push(`${alias}.isEdited = 1`)
-  else if (f.edited === false) conds.push(`COALESCE(${alias}.isEdited, 0) = 0`)
+  if (f.edited === true) conds.push(`${alias}.isFinal = 1`)
+  else if (f.edited === false) conds.push(`${alias}.isFinal = 0`)
   // 器材维度：品牌 / 整台相机 / 相机配镜头 三者“或者”；旧条件 lenses 与它们“并且”
   const gearParts: string[] = []
   if (f.cameraBrands?.length) inList(BRAND_SQL(alias), f.cameraBrands, gearParts)

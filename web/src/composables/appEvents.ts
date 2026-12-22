@@ -5,7 +5,8 @@ import { onUnmounted } from 'vue'
  * 所有订阅者共用一条连接；没有订阅者时断开，断线后自动重连。
  * 重连成功后补发一次 'reconnected'，订阅者可据此整体刷新（断线期间的事件收不到）。
  */
-export type AppEvent = { type: 'albums-changed'; albumId?: number } | { type: 'reconnected' }
+// photo：这次变化是改了某张照片的成片标记时带上
+export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'reconnected' }
 
 /** 后台任务的事件：单个任务的最新快照，或重连后需要整体重新读取 */
 export type TaskEvent = { type: 'task'; task: unknown } | { type: 'reconnected' }

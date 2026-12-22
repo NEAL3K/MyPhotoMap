@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
-import { iso1A2Code } from '@rapideditor/country-coder'
 import { getAmapCreds } from './apiKeys'
 import { wgs2gcj, distanceMeters } from '../utils/gcj02'
 import { reserveApiCall, QuotaExceededError } from './apiUsage'
+import { regionCode } from './region'
 
 /**
  * 地点命名的地理编码：国内用高德，其他地区用 Mapbox v6（区域名）+ Google Places Nearby（景点）。
@@ -307,7 +307,9 @@ export async function googleNearby(lat: number, lng: number, radius: number, kin
 async function geocodeOverseas(lat: number, lng: number, countryCode: string | null): Promise<GeocodeResult> {
   // 区域名：Mapbox v6。失败则整组失败（抛出）
   const { key: token } = reserveApiCall('mapbox', 'geocode')
-  const reqParams = { longitude: String(lng), latitude: String(lat), language: 'zh', types: 'neighborhood,locality,place,region,country' }
+  // 港澳用 zh 会返回繁体（澳門、中西區），指定简体，和其他地名一致
+  const language = countryCode === 'HK' || countryCode === 'MO' ? 'zh-Hans' : 'zh'
+  const reqParams = { longitude: String(lng), latitude: String(lat), language, types: 'neighborhood,locality,place,region,country' }
   const url = new URL('https://api.mapbox.com/search/geocode/v6/reverse')
   for (const [k, v] of Object.entries(reqParams)) url.searchParams.set(k, v)
   url.searchParams.set('access_token', token)
@@ -396,7 +398,7 @@ export function pickAutoName(
 // ---------- 入口 ----------
 
 export async function geocodePlace(lat: number, lng: number): Promise<GeocodeResult> {
-  const code = iso1A2Code([lng, lat]) ?? null
+  const code = regionCode(lat, lng)
   if (code === 'CN') return geocodeAmap(lat, lng)
   return geocodeOverseas(lat, lng, code)
 }

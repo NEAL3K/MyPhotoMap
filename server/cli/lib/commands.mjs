@@ -223,7 +223,7 @@ export const COMMANDS = [
       { command: 'photomap photos query --all --pretty', description: '全部照片，表格显示' },
     ],
     output:
-      '{ total, returned, offset, limit, truncated, photos:[{ id, dateTaken, localDay, city, locationName, placeSource(photo|group|auto|city|null), isEdited, camera, lens, … }] }。不加 --limit / --all 时默认最多 100 条，total 是符合条件的总数',
+      '{ total, returned, offset, limit, truncated, photos:[{ id, dateTaken, localDay, city, locationName, placeSource(photo|group|auto|city|null), isFinal, camera, lens, … }] }。不加 --limit / --all 时默认最多 100 条，total 是符合条件的总数',
     async run({ values }) {
       if (values.all && values.limit !== undefined) throw usageError('--all 与 --limit 不能同时使用')
       const limit = values.all ? undefined : (parseInt0(values.limit, '--limit', 1) ?? 100)
