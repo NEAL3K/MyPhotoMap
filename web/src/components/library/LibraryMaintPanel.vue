@@ -53,6 +53,7 @@
                 width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
               <span>{{ row.desc }}</span>
+              <slot v-if="row.key === 'scan'" name="scan-desc" :row="row" />
             </span>
             <span class="lmp-size">{{ row.sizeText }}</span>
             <div class="lmp-act">

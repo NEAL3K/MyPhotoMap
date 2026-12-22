@@ -140,7 +140,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (n('updated') > 0) parts.push(`更新 ${n('updated')} 张`)
     if (n('cleaned') > 0) parts.push(`清理 ${n('cleaned')} 张`)
     let text = `扫描完成：${parts.length ? parts.join('，') : '没有新照片'}`
-    if (n('errors') > 0) text += `，${n('errors')} 张读取出错`
+    if (n('errors') > 0) text += `，${n('errors')} 个文件出错`
     const unreadableDirs: string[] = Array.isArray(r.unreadableDirs) ? r.unreadableDirs : []
     const cleanupSkipped = !!r.cleanupSkipped
     if (cleanupSkipped) {

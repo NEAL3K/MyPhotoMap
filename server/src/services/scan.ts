@@ -17,6 +17,7 @@ import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
+import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
 import { performance } from 'node:perf_hooks';
 
 // 批处理配置：使用CPU核心数
@@ -356,6 +357,7 @@ interface ProcessFileResult {
   // 这张照片原来留下的预览文件名：新记录没有预览时要把它清掉
   oldPreviewKey?: string | null
   error?: string
+  errorReason?: ScanErrorReason
 }
 
 /**
@@ -541,7 +543,8 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
       file,
       fileName,
       status: 'error',
-      error: e.message || String(e)
+      error: e.message || String(e),
+      errorReason: classifyScanError(e),
     }
   }
 }
@@ -569,6 +572,8 @@ export async function scanOnce(
   const existingFiles: string[] = []
   const skippedFilesList: string[] = []
   const errorFiles: string[] = []
+  const scanErrors: { file: string; reason: ScanErrorReason }[] = []
+  const processedPaths = new Set<string>()
   const cleanedFiles: string[] = []
 
   // 確保基礎路徑存在且可訪問
@@ -658,6 +663,7 @@ export async function scanOnce(
     for (let j = 0; j < results.length; j++) {
       const result = results[j]
       processedFiles++
+      processedPaths.add(normalizeKey(result.file))
 
       // 统计结果
       if (result.status === 'skipped') {
@@ -670,6 +676,7 @@ export async function scanOnce(
       } else if (result.status === 'error') {
         errors++
         errorFiles.push(result.fileName)
+        scanErrors.push({ file: normalizeKey(result.file), reason: result.errorReason ?? 'unknown' })
         console.error('Scan error for', result.file, result.error)
       } else if (result.status === 'added' || result.status === 'updated') {
         // 写缩略图文件
@@ -839,6 +846,19 @@ export async function scanOnce(
     resolvePhotos()
   } catch (e) {
     console.error('[Scan] Place groups error:', e)
+  }
+
+  // 出错文件明细：停止的扫描也记，没处理到的文件保留原记录
+  try {
+    recordScanErrors({
+      scanRoot: base,
+      errors: scanErrors,
+      processed: processedPaths,
+      unreadableDirs,
+      partial: cancelled || cleanupSkipped,
+    })
+  } catch (e) {
+    console.error('[Scan] 保存出错文件明细失败:', e)
   }
 
   if (!cancelled) setLastScanAt(scanRoot)

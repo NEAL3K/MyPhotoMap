@@ -6,6 +6,7 @@ import { folderCompareKey, normalizeFolderPath, resolveCanonicalPath, samePath }
 import { isAncestorPath } from '../utils/scanRoot'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { moveLibrarySettings } from './librarySettings'
+import { moveScanErrors } from './scanErrors'
 import { dirName } from './libraries'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { recomputeEditDetection } from './editDetection'
@@ -217,6 +218,7 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
     }
 
     moveLibrarySettings(oldRoot, newRoot)
+    moveScanErrors(oldRoot, newRoot)
     remapFilterFolders(oldRoot, newRoot)
     return rows.length
   })
