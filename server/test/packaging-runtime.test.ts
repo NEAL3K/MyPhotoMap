@@ -21,6 +21,18 @@ describe('打包运行配置 resolveRuntimeConfig', () => {
     assert.equal(cfg.webDistDir, '')
   })
 
+  it('开发版版本号取代码旁的 server/package.json，与启动目录无关', () => {
+    const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    assert.equal(resolveRuntimeConfig({}, path.resolve('/unrelated/cwd')).version, version)
+  })
+
+  it('版本号读不到时留空，不用写死的号顶替', (t) => {
+    t.mock.method(fs, 'readFileSync', () => {
+      throw new Error('ENOENT')
+    })
+    assert.equal(resolveRuntimeConfig({}, path.resolve('/unrelated/cwd')).version, '')
+  })
+
   it('打包模式使用独立默认端口、统一数据目录且不默认 ../test_photos', () => {
     const dataDir = path.resolve('/tmp/mpm-custom-data')
     const webDir = path.resolve('/tmp/mpm-app/web')
