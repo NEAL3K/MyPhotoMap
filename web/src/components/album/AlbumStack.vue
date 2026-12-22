@@ -93,16 +93,32 @@ const imgClass = (url: string) => (ready[url] ? ['is-ready', `is-${ready[url]}`]
 }
 
 /* depth 0 = 最上面（封面），1 = 中间，2 = 最底下 */
+/* 平移量按 --stack-scale 缩放：比相册墙小的预览用它等比缩小静止错位和展开幅度，默认 1 */
 .depth-2 {
   z-index: 1;
-  transform: rotate(-4deg) translate(-6px, 4px);
+  transform: rotate(-4deg) translate(calc(-6px * var(--stack-scale, 1)), calc(4px * var(--stack-scale, 1)));
 }
 .depth-1 {
   z-index: 2;
-  transform: rotate(3deg) translate(8px, -2px);
+  transform: rotate(3deg) translate(calc(8px * var(--stack-scale, 1)), calc(-2px * var(--stack-scale, 1)));
 }
 .depth-0 {
   z-index: 3; /* 封面始终压在最前 */
+}
+
+/* 悬停 / 键盘聚焦：下面两张相纸微微张开，封面轻轻抬起（克制的幅度）。
+   由使用页面在悬停目标（叠放本身或它的外层）上加 .stack-host */
+.stack-host:hover .depth-2,
+.stack-host:focus-visible .depth-2 {
+  transform: rotate(-6.5deg) translate(calc(-16px * var(--stack-scale, 1)), calc(5px * var(--stack-scale, 1)));
+}
+.stack-host:hover .depth-1,
+.stack-host:focus-visible .depth-1 {
+  transform: rotate(5.5deg) translate(calc(18px * var(--stack-scale, 1)), calc(-4px * var(--stack-scale, 1)));
+}
+.stack-host:hover .depth-0,
+.stack-host:focus-visible .depth-0 {
+  transform: translateY(calc(-3px * var(--stack-scale, 1)));
 }
 
 /* ---- 入场 ----

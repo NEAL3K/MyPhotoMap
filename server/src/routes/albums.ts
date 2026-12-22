@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
-import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
+import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { computeAlbumFacets } from '../services/albumFacets'
 import { splitPhotos } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
@@ -45,6 +45,9 @@ albumsRouter.get('/', route((_req, res) => res.json(listAlbums())))
 albumsRouter.post('/preview', route((req, res) => res.json(previewFilter(req.body))))
 // 预览里的照片网格：同样的条件，按拍摄时间分批取（只读）
 albumsRouter.post('/preview/page', route((req, res) => res.json(previewFilterPage(req.body))))
+
+// 保存前的封面预览（只读）。必须注册在 /:id/preview 之前
+albumsRouter.post('/cover/preview', route((req, res) => res.json(previewCover(req.body))))
 
 // 分面计数：{ filter? }，返回每个维度排除自身条件后的候选项与张数（只读）。必须注册在 /:id 之前
 albumsRouter.post('/facets', route((req, res) => res.json(computeAlbumFacets((req.body ?? {}).filter))))

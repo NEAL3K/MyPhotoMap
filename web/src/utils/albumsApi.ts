@@ -8,7 +8,8 @@ export type AlbumSummary = {
   description: string | null
   filter: PhotoFilter | null // null = 没有收纳范围，只含手动加入的照片
   position: number | null
-  coverPhotoId: string | null
+  coverPhotoId: string | null // 实际封面
+  coverSelectedId: string | null // 手动选的封面；暂时不在相册里时仍保留
   photoCount: number
   editedCount: number
   dateFrom: string | null // 'YYYY-MM-DD'
@@ -183,7 +184,7 @@ export function created<T extends { id: number }>(album: T): T {
 }
 
 /** 修改相册：只改带上的字段；description、filter 传 null 表示清除 */
-export const updateAlbum = (id: number, patch: { name?: string; description?: string | null; filter?: PhotoFilter | null }) =>
+export const updateAlbum = (id: number, patch: { name?: string; description?: string | null; filter?: PhotoFilter | null; coverPhotoId?: string | null }) =>
   mutate<AlbumSummary>('PATCH', `/api/albums/${id}`, patch)
 
 /** 删除相册：只删相册和它的手动记录，照片不动 */
