@@ -7,7 +7,8 @@ import path from 'node:path'
  * 每个测试文件各自在独立进程里跑，互不影响，也不会碰到 server/data/ 里的真实数据库
  */
 export function useTempHome(): { dir: string; cleanup: () => Promise<void> } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'photomap-test-'))
+  // Windows 的临时目录可能是 8.3 短名（RUNNER~1），和硬盘上的真实名字对不上，统一换成长名
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'photomap-test-')))
   process.chdir(dir)
   return {
     dir,
