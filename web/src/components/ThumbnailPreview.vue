@@ -7,6 +7,8 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+
 const props = defineProps<{ urls: string[]; x: number; y: number }>()
 const urlsToShow = computed(() => {
   if (props.urls.length >= 9) return props.urls.slice(0, 9)
