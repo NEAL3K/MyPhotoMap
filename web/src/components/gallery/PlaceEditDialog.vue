@@ -457,14 +457,9 @@ function onWindowKeydown(e: KeyboardEvent) {
 }
 
 // ---- 列表的名称、分段、筛选 ----
-// 最终地名：整组手动名 → 自动名 → 城市名 → 未命名
-function groupName(g: Pick<PlaceGroupSummary, 'overrideName' | 'autoName' | 'city'>) {
-  return g.overrideName || g.autoName || g.city || '未命名'
-}
-
-// 组的最终地名（不含“未命名”兜底），用作输入框预填
-function finalName(g: Pick<PlaceGroupSummary, 'overrideName' | 'autoName' | 'city'>) {
-  return g.overrideName || g.autoName || g.city || ''
+// 列表里的名称。组名本身由服务端给出（g.name）
+function groupName(g: Pick<PlaceGroupSummary, 'name'>) {
+  return g.name || '未命名'
 }
 
 interface GroupSection {
@@ -531,6 +526,7 @@ function applyGroupToList(g: PlaceGroup) {
     ...old,
     overrideName: g.overrideName,
     autoName: g.autoName,
+    name: g.name,
     city: g.city,
     country: g.country,
     district: g.district,
@@ -570,7 +566,7 @@ function applySelect(id: number) {
     placeText.value = s.locationName || ''
   } else {
     const sum = groups.value.find((g) => g.id === id)
-    placeText.value = sum ? finalName(sum) : ''
+    placeText.value = sum?.name || ''
   }
   resetScope(id)
   baseline.value = { text: placeText.value, scope: placeScope.value, picked: [...pickedIds.value] }
@@ -689,7 +685,7 @@ async function savePlace(restoreAuto: boolean) {
       emit('update:show', false)
     } else {
       // 菜单：留在当前组，输入框和范围回到该组的默认值，并给出短暂的“已保存”提示
-      placeText.value = finalName(g)
+      placeText.value = g.name || ''
       resetScope(gid)
       baseline.value = { text: placeText.value, scope: placeScope.value, picked: [...pickedIds.value] }
       savedTip.value = true
