@@ -3,6 +3,7 @@ import path from 'node:path'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import sharp, { type Metadata } from 'sharp'
 import { exiftool } from 'exiftool-vendored'
+import { PATHS } from '../config'
 
 export interface NeededExif {
   DateTimeOriginal?: string
@@ -587,7 +588,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
 
   let tmp: string | null = null
   try {
-    const tempDir = path.resolve(process.cwd(), 'data/.exif_workdir')
+    const tempDir = PATHS.EXIF_WORKDIR
     await mkdir(tempDir, { recursive: true })
     tmp = path.resolve(tempDir, `${crypto.randomUUID()}.img`)
     await writeFile(tmp, input)

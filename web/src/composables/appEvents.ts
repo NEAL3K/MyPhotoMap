@@ -24,6 +24,18 @@ const hasSubscribers = () => handlers.size > 0 || taskHandlers.size > 0 || stora
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
+let initialServerVersion: string | null = null
+let initialServerBuildId: string | null = null
+
+function shouldReloadOnReconnect(msg: any): boolean {
+  const version = typeof msg?.version === 'string' && msg.version ? msg.version : null
+  const buildId = typeof msg?.buildId === 'string' && msg.buildId ? msg.buildId : null
+  const packaged = Boolean(msg?.packaged)
+  // 版本变化一律刷新；打包模式下即使同版本号重装/更新了产物（buildId 变化）也刷新
+  if (version && initialServerVersion && version !== initialServerVersion) return true
+  if (packaged && buildId && initialServerBuildId && buildId !== initialServerBuildId) return true
+  return false
+}
 
 function connect() {
   if (ws || !hasSubscribers()) return
@@ -39,9 +51,16 @@ function connect() {
     }
     if (msg?.type === 'connected') {
       if (everOpened) {
+        if (shouldReloadOnReconnect(msg)) {
+          window.location.reload()
+          return
+        }
         for (const h of [...handlers]) h({ type: 'reconnected' })
         for (const h of [...taskHandlers]) h({ type: 'reconnected' })
         for (const h of [...storageHandlers]) h({ type: 'reconnected' })
+      } else {
+        if (typeof msg?.version === 'string' && msg.version) initialServerVersion = msg.version
+        if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
       }
       everOpened = true
     } else if (msg?.type === 'albums-changed') {

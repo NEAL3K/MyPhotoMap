@@ -88,10 +88,7 @@
           <div v-else-if="filterError" class="error">{{ filterError }}</div>
 
           <!-- 空状态：图库空 vs 筛选后 0 张（含放宽建议） -->
-          <div v-if="!loading && !error && photos.length === 0" class="empty">
-            <div class="empty-title">这里还没有照片</div>
-            <div class="empty-hint">在左下角设置中打开「扫描」导入照片</div>
-          </div>
+          <GalleryEmptyState v-if="!loading && !error && photos.length === 0" />
           <div v-else-if="showZeroResult" class="zero">
             <template v-if="zeroAdvice.kind === 'stale'">
               <p class="zero-line">没有符合条件的照片。</p>
@@ -249,6 +246,7 @@ import {
   type MonthItem,
 } from '../components/gallery/groupMetrics'
 import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
+import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import MonthSidebar from '../components/gallery/MonthSidebar.vue'
@@ -1185,25 +1183,6 @@ main {
 
 :global(.dark .gallery-page .error) {
   color: #ff9a9d;
-}
-
-.empty {
-  max-width: 1400px;
-  margin: 96px auto;
-  text-align: center;
-}
-
-.empty-title {
-  font-family: var(--font-kaiti);
-  font-size: 28px;
-  color: var(--g-accent);
-}
-
-.empty-hint {
-  margin-top: 8px;
-  font-family: var(--font-kaiti);
-  font-size: 14px;
-  color: var(--g-text-muted);
 }
 
 /* 0 张结果与放宽建议 */

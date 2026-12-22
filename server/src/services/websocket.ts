@@ -32,10 +32,16 @@ export function broadcastEvent(event: AppEvent): void {
   }
 }
 
+export interface WsServerMeta {
+  version?: string
+  buildId?: string
+  packaged?: boolean
+}
+
 /**
  * 初始化 WebSocket 服务器
  */
-export function initWebSocketServer(httpServer: HTTPServer): WebSocketServer {
+export function initWebSocketServer(httpServer: HTTPServer, meta: WsServerMeta = {}): WebSocketServer {
   const wss = new WebSocketServer({
     noServer: true  // 使用 noServer 模式，手动处理升级请求
   })
@@ -50,7 +56,7 @@ export function initWebSocketServer(httpServer: HTTPServer): WebSocketServer {
         eventClients.add(ws)
         ws.on('close', () => eventClients.delete(ws))
         ws.on('error', () => eventClients.delete(ws))
-        ws.send(JSON.stringify({ type: 'connected' }))
+        ws.send(JSON.stringify({ type: 'connected', ...meta }))
       })
       return
     }
