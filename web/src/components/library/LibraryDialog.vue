@@ -1677,8 +1677,7 @@ async function setPreviewModes(roots: (string | null)[], mode: PreviewMode) {
   batchBusy.value = true
   try {
     await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
-    const targets = new Set(roots.map((r) => r ?? ''))
-    libs.value = libs.value.map((l) => (targets.has(keyOf(l)) ? { ...l, previewMode: mode } : l))
+    libs.value = applyChangesToLibs(libs.value, [{ kind: 'preview-mode', roots, mode }])
     void storage.load()
     void loadMaintSummary()
   } catch (e: any) {

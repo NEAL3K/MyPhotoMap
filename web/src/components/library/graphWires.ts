@@ -280,6 +280,9 @@ export type WirePlan =
       memoryPatch: RememberedPreviewModes
     }
 
+/** 改动指令里的根路径对应的图库键；匹配图库一律用它，不能拿原样路径比（Windows 路径的键是小写） */
+const rootKey = (root: string | null) => keyOf({ root })
+
 /** 把同类型、同目标值的改动合并去重 */
 export function mergeSettingChanges(changes: SettingChange[]): SettingChange[] {
   const featMap = new Map<string, { feature: FeatureKey; disabled: boolean; roots: Map<string, string | null> }>()
@@ -295,7 +298,7 @@ export function mergeSettingChanges(changes: SettingChange[]): SettingChange[] {
         featMap.set(id, entry)
         order.push('feat')
       }
-      for (const r of ch.roots) entry.roots.set(r ?? '', r)
+      for (const r of ch.roots) entry.roots.set(rootKey(r), r)
     } else {
       let roots = pvMap.get(ch.mode)
       if (!roots) {
@@ -303,7 +306,7 @@ export function mergeSettingChanges(changes: SettingChange[]): SettingChange[] {
         pvMap.set(ch.mode, roots)
         order.push('pv')
       }
-      for (const r of ch.roots) roots.set(r ?? '', r)
+      for (const r of ch.roots) roots.set(rootKey(r), r)
     }
   }
   const out: SettingChange[] = []
@@ -329,7 +332,7 @@ export function buildUndoChanges(libs: LibraryInfo[], changes: SettingChange[]):
       const prevTrue: (string | null)[] = []
       const prevFalse: (string | null)[] = []
       for (const r of ch.roots) {
-        const l = byKey.get(r ?? '')
+        const l = byKey.get(rootKey(r))
         if (!l) continue
         if (l.disabledFeatures?.[ch.feature]) prevTrue.push(l.root)
         else prevFalse.push(l.root)
@@ -339,7 +342,7 @@ export function buildUndoChanges(libs: LibraryInfo[], changes: SettingChange[]):
     } else {
       const byMode = new Map<PreviewMode, (string | null)[]>()
       for (const r of ch.roots) {
-        const l = byKey.get(r ?? '')
+        const l = byKey.get(rootKey(r))
         if (!l) continue
         const list = byMode.get(l.previewMode) ?? []
         list.push(l.root)
@@ -608,7 +611,7 @@ export function applyChangesToLibs(libs: LibraryInfo[], changes: SettingChange[]
   const updated = new Map<string, LibraryInfo>()
   for (const ch of changes) {
     for (const r of ch.roots) {
-      const k = r ?? ''
+      const k = rootKey(r)
       const base = updated.get(k) ?? byKey.get(k)
       if (!base) continue
       if (ch.kind === 'feature') {
@@ -644,10 +647,10 @@ export async function executeChangesAtomically(
       // 只回滚已经成功的那部分图库
       const touched = new Set<string>()
       for (const s of succeeded) {
-        for (const r of s.roots) touched.add(r ?? '')
+        for (const r of s.roots) touched.add(rootKey(r))
       }
       const rollback = undoChanges
-        .map((u) => ({ ...u, roots: u.roots.filter((r) => touched.has(r ?? '')) }))
+        .map((u) => ({ ...u, roots: u.roots.filter((r) => touched.has(rootKey(r))) }))
         .filter((u) => u.roots.length > 0)
       for (const u of rollback) {
         try {

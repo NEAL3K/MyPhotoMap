@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   applyChangesToLibs,
+  buildUndoChanges,
   computeWireStates,
   executeChangesAtomically,
   isPreviewParentOff,
@@ -331,5 +332,52 @@ describe('splitCubicBezier：黑白球切分', () => {
     assert.ok(res.first.endsWith('200 200'))
     assert.ok(res.second.startsWith('M200 200'))
     assert.ok(res.second.endsWith('300 200'))
+  })
+})
+
+// 图库根在 Windows 上带大写盘符，图库键是整段小写：匹配图库时必须两边都走同一个键
+describe('带大写的路径与未归属图库', () => {
+  const roots: (string | null)[] = ['C:/Users/Me/Photos/Test', '//NAS/Share/Trip', '/home/Me/Photos', null]
+  const make = () => roots.map((r) => lib(r as string, { root: r, name: r ?? '未归属' }))
+
+  it('改高像素预览方式后界面数据跟着变，撤销能还原', () => {
+    const libs = make()
+    const changes: SettingChange[] = [{ kind: 'preview-mode', mode: 'on-demand', roots }]
+    const undo = buildUndoChanges(libs, changes)
+    assert.deepEqual(undo, [{ kind: 'preview-mode', mode: 'eager', roots }])
+    const after = applyChangesToLibs(libs, changes)
+    assert.deepEqual(after.map((l) => l.previewMode), roots.map(() => 'on-demand'))
+    assert.deepEqual(applyChangesToLibs(after, undo), libs)
+  })
+
+  it('关闭缓存项后界面数据跟着变，撤销能还原', () => {
+    const libs = make()
+    const plan = planDisconnect('mini-thumb', libs)
+    assert.equal(plan.type, 'apply')
+    if (plan.type !== 'apply') return
+    const after = applyChangesToLibs(libs, plan.changes)
+    assert.ok(after.every((l) => l.disabledFeatures['mini-thumb']))
+    assert.deepEqual(applyChangesToLibs(after, plan.undoChanges), libs)
+  })
+
+  it('批量修改中途失败时，只把已经改成功的图库改回去', async () => {
+    const libs = make()
+    libs[1] = { ...libs[1], previewMode: 'on-demand' }
+    const changes: SettingChange[] = [
+      { kind: 'preview-mode', mode: 'off', roots: [roots[0], roots[1]] },
+      { kind: 'preview-mode', mode: 'off', roots: [roots[2]] },
+    ]
+    const sent: SettingChange[] = []
+    await assert.rejects(
+      executeChangesAtomically(changes, buildUndoChanges(libs, changes), async (ch) => {
+        if (ch.roots.includes(roots[2])) throw new Error('写入失败')
+        sent.push(ch)
+      }),
+      /写入失败/,
+    )
+    assert.deepEqual(sent.slice(1), [
+      { kind: 'preview-mode', mode: 'eager', roots: [roots[0]] },
+      { kind: 'preview-mode', mode: 'on-demand', roots: [roots[1]] },
+    ])
   })
 })
