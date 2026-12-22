@@ -5,7 +5,7 @@ import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { DAY_SQL, validateFilter } from '../services/photoFilter'
 import { withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
-import { photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
+import { matchFileName, photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
 import { broadcastEvent, type PhotoMark } from '../services/websocket'
 
@@ -59,6 +59,16 @@ photosRouter.post(
     const page = validatePage(body)
     if (body.idsOnly === true) return res.json(queryPhotoIds(filter, page))
     res.json(queryPhotos(filter, page))
+  }),
+)
+
+// 画廊搜索建议的「文件名」一行：{ filter?, text }，返回 { count, examples }
+photosRouter.post(
+  '/filename-match',
+  route((req, res) => {
+    const body = req.body ?? {}
+    if (typeof body.text !== 'string') throw new ApiError(400, 'text 必须是字符串')
+    res.json(matchFileName(validateFilter(body.filter), body.text))
   }),
 )
 

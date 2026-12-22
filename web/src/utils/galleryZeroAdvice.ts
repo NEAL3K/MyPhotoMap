@@ -12,6 +12,7 @@ import {
   formatFocalChip,
   formatFolderChip,
   formatGearChip,
+  formatNameChip,
   formatOrientationChip,
   formatPlaceChip,
   formatSlotChip,
@@ -47,6 +48,7 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
     case 'slot': return formatSlotChip(filter)
     case 'orientation': return formatOrientationChip(filter)
     case 'edited': return '成片'
+    case 'name': return formatNameChip((filter.fileNames ?? []).join('、'))
   }
 }
 
@@ -160,6 +162,10 @@ export function removeStaleValues(filter: PhotoFilter, staleValues: StaleFilterV
         if (!next.dateRanges?.length) delete next.dateRanges
         break
       }
+      case 'fileNames':
+        next.fileNames = next.fileNames?.filter((x) => x !== s.value)
+        if (!next.fileNames?.length) delete next.fileNames
+        break
       case 'dateFrom':
         delete next.dateFrom
         break

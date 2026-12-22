@@ -21,7 +21,8 @@ export const FILTER_OPTIONS = {
   edited: { type: 'boolean', description: '只要成片' },
   'not-edited': { type: 'boolean', description: '只要非成片' },
   folder: { type: 'string', valueName: '路径', multiple: true, description: '文件夹路径（包含子文件夹，按目录边界匹配）；可重复（多个文件夹之间是“或者”）' },
-  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeNames cities edited cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax timeSlots orientations folders）；不能与上面的单项参数混用' },
+  'file-name': { type: 'string', valueName: '文字', multiple: true, description: '文件名里包含这段文字（含扩展名，不分大小写，按普通字符匹配）；可重复（之间是“或者”）' },
+  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeNames cities edited cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax timeSlots orientations folders fileNames）；不能与上面的单项参数混用' },
 }
 
 const FLAG_KEYS = Object.keys(FILTER_OPTIONS)
@@ -101,5 +102,6 @@ export function buildFilter(values) {
   if (values.edited) f.edited = true
   if (values['not-edited']) f.edited = false
   if (values.folder) f.folders = values.folder
+  if (values['file-name']) f.fileNames = values['file-name']
   return f
 }

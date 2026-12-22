@@ -1,5 +1,6 @@
 import { getDB } from '../db'
 import { folderDisplayName, folderPrefixOf, matchesFolderPrefix } from '../utils/folderPath'
+import { fileNameContains } from '../utils/fileName'
 import { dayKey, parseOffsetMinutes } from './days'
 import { FolderCountAccumulator, type LibraryFolderTree } from './folderTree'
 import {
@@ -27,7 +28,7 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
  * 一次轻量查询 + 位掩码单次线性扫描，算出每个维度「排除自身条件」后的候选值与张数，
  * 并在 total === 0 时直接得出「去掉哪个维度能恢复最多照片」。
  *
- * 维度掩码共 8 位（不同维度 AND，同一维度内部 OR）：
+ * 维度掩码共 9 位（不同维度 AND，同一维度内部 OR）：
  * - DATE (dateFrom / dateTo / dateRanges)
  * - PLACE (countries / cities / placeNames / placeGroupIds 互为 OR)
  * - GEAR (cameraBrands / cameras / cameraLenses 互为 OR，再与旧条件 lenses 取 AND)
@@ -36,6 +37,7 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
  * - ORIENT (orientations)
  * - EDITED (edited)
  * - FOLDER (folders 前缀边界匹配)
+ * - NAME (fileNames)
  */
 
 const BIT_DATE = 1 << 0
@@ -46,8 +48,9 @@ const BIT_SLOT = 1 << 4
 const BIT_ORIENT = 1 << 5
 const BIT_EDITED = 1 << 6
 const BIT_FOLDER = 1 << 7
+const BIT_NAME = 1 << 8
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'name'
 
 const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_DATE, key: 'date', label: '日期' },
@@ -58,6 +61,7 @@ const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_ORIENT, key: 'orientation', label: '构图' },
   { bit: BIT_EDITED, key: 'edited', label: '成片' },
   { bit: BIT_FOLDER, key: 'folder', label: '文件夹' },
+  { bit: BIT_NAME, key: 'name', label: '文件名' },
 ]
 
 export type DayFacet = {
@@ -142,6 +146,7 @@ export type StaleFilterField =
   | 'focalBands'
   | 'timeSlots'
   | 'orientations'
+  | 'fileNames'
 
 export type StaleFilterValue = {
   dim: FacetDimKey
@@ -306,6 +311,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const hasEditedFilter = f.edited !== undefined
   const folderMatchers = f.folders?.length ? f.folders.map(folderPrefixOf) : null
 
+  const nameNeedles = f.fileNames?.length ? f.fileNames.map((x) => x.toLowerCase()) : null
+
   // 累加器
   let total = 0
   let editedCount = 0
@@ -323,6 +330,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const seenCombo = comboMap ? new Set<string>() : null
   const seenDateRanges = f.dateRanges?.length ? new Uint8Array(f.dateRanges.length) : null
   let seenDateFrom = !f.dateFrom
+  const seenNames = nameNeedles ? new Uint8Array(nameNeedles.length) : null
   let seenDateTo = !f.dateTo
   const seenFocalBands = focalBandSet ? new Set<FocalBandKey>() : null
   const seenSlots = slotSet ? new Set<LightSlotKey>() : null
@@ -477,6 +485,17 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         }
       }
       if (!ok) fail |= BIT_FOLDER
+    }
+
+    if (nameNeedles) {
+      let ok = false
+      for (let j = 0; j < nameNeedles.length; j++) {
+        if (fileNameContains(r.storageKey, nameNeedles[j])) {
+          ok = true
+          seenNames![j] = 1
+        }
+      }
+      if (!ok) fail |= BIT_NAME
     }
 
     // 全库候选值登记（保证 0 张的候选项也作为灰色不可选项留在浮层里）
@@ -758,6 +777,12 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
           const label = ORIENTATIONS.find((o) => o.key === k)?.label ?? k
           staleValues.push({ dim: 'orientation', field: 'orientations', value: k, label })
         }
+      }
+    }
+
+    if (f.fileNames && seenNames) {
+      for (let j = 0; j < f.fileNames.length; j++) {
+        if (!seenNames[j]) staleValues.push({ dim: 'name', field: 'fileNames', value: f.fileNames[j], label: `文件名含 ${f.fileNames[j]}` })
       }
     }
 

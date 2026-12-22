@@ -80,6 +80,8 @@ export type PhotoFilter = {
   orientations?: OrientationKey[]
   /** 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」） */
   folders?: string[]
+  /** 文件名包含的文字（含扩展名，不分大小写，多个之间为「或者」） */
+  fileNames?: string[]
 }
 
 export type Draft = {
@@ -144,7 +146,7 @@ export type BriefPhoto = {
   localDay: string | null
 }
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'name'
 export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
 export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number }
 export type StaleFilterField =
@@ -163,6 +165,7 @@ export type StaleFilterField =
   | 'focalBands'
   | 'timeSlots'
   | 'orientations'
+  | 'fileNames'
 export type StaleFilterValue = {
   dim: FacetDimKey
   field: StaleFilterField
@@ -431,6 +434,10 @@ export const fetchAlbumFacets = (filter: PhotoFilter, signal?: AbortSignal) =>
 /** 按筛选条件只查询匹配的照片 id（供画廊等已加载全量照片的页面过滤，筛选语义完全由服务端 PhotoFilter 决定） */
 export const queryPhotoIds = (filter: PhotoFilter, signal?: AbortSignal) =>
   postRead<{ total: number; ids: string[] }>('/api/photos/query', { filter, idsOnly: true }, signal)
+
+/** 文件名里含 text 的照片（叠加当前其他条件，不受已选文件名条件限制）有几张，带两个文件名例子 */
+export const matchFileName = (filter: PhotoFilter, text: string, signal?: AbortSignal) =>
+  postRead<{ count: number; examples: string[] }>('/api/photos/filename-match', { filter, text }, signal)
 
 export type CityStat = { city: string; count: number }
 
