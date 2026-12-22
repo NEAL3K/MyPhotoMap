@@ -1,14 +1,12 @@
-import { keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary } from './types'
+import { keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type SkipReason } from './types'
 
 /**
  * 批量补齐 / 重新生成「真正会处理哪些」的统一算法：批量表底栏、关系图节点卡片、单个图库的维护行都用它，
- * 显示的张数只算真正会被生成的部分。规则与后端 server/src/services/cacheRules.ts 保持一致（后端是最终把关的一方）：
- * - 迷你缩略图、占位图、HEIC 转换：该图库已关闭这一项就跳过
- * - 高像素预览只有「常驻」的图库才会被补齐 / 重新生成；「按需」的图库打开照片时才生成，「已关闭」的不生成，都跳过
+ * 显示的张数只算真正会被生成的部分。哪个图库的哪一项跳过由后端算好（LibraryInfo.cacheSkip，规则在 server/src/services/cacheSkip.ts）。
  */
 
 export type CacheKind = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
-export type SkipReason = 'on-demand' | 'off' | 'disabled'
+export type { SkipReason }
 
 /** 高像素预览方式的统一文案与悬停提示（列表视图、关系图、批量表、设置中心共用，见 AgentDocs/COPY.md） */
 export const PREVIEW_MODE_COPY = {
@@ -39,17 +37,9 @@ export const CACHE_KINDS: { key: CacheKind; label: string; verb: string; rebuild
 
 export const cacheKindLabel = (k: CacheKind) => CACHE_KINDS.find((c) => c.key === k)?.label ?? k
 
-/** 这个图库的这一项会不会被批量补齐 / 重新生成跳过；不跳过返回 null */
-export function skipReasonOf(kind: CacheKind, lib: LibraryInfo): SkipReason | null {
-  if (kind === 'preview') {
-    if (lib.previewMode === 'on-demand') return 'on-demand'
-    if (lib.previewMode === 'off') return 'off'
-    return null
-  }
-  if (kind === 'mini-thumb' || kind === 'thumbhash' || kind === 'heic') {
-    return lib.disabledFeatures?.[kind] ? 'disabled' : null
-  }
-  return null
+/** 这个图库的这一项会不会被批量补齐 / 重新生成跳过（后端给的结果）；不跳过返回 null */
+export function skipReasonOf(kind: CacheKind, lib: Pick<LibraryInfo, 'cacheSkip'>): SkipReason | null {
+  return kind === 'thumb' ? null : lib.cacheSkip[kind]
 }
 
 export type LibKindPlan = {
@@ -104,6 +94,16 @@ export const blockedLabel = (kind: CacheKind) => (kind === 'mini-thumb' || kind 
 export const blockedNote = (kind: CacheKind, blocked: number) =>
   blocked > 0 ? `（${blocked.toLocaleString()} 张${blockedLabel(kind)}）` : ''
 
+/**
+ * 一类缓存现在处在哪种状态：还没统计完 / 正在操作、差几张、剩下的补齐不了、没有缺口。
+ * 节点圆点和文字、批量表格子、单图库维护行都按它分支
+ */
+export function kindState(p: { counting?: boolean; fill: number; blocked: number }): 'counting' | 'gap' | 'blocked' | 'done' {
+  if (p.counting) return 'counting'
+  if (p.fill > 0) return 'gap'
+  return p.blocked > 0 ? 'blocked' : 'done'
+}
+
 export type LibKindStatus = { text: string; warn: boolean; muted: boolean }
 
 /**
@@ -127,9 +127,10 @@ export function libKindStatus(kind: CacheKind, lib: LibraryInfo, s: LibraryMaint
   if (p.skip) return { text: '已关闭', warn: false, muted: true }
   if (!s) return { text: '—', warn: false, muted: false }
   if (kind === 'heic' && p.total === 0) return { text: '无 HEIC', warn: false, muted: false }
-  if (p.counting) return counting
-  if (p.fill > 0) return { text: `差 ${p.fill.toLocaleString()} 张${blockedNote(kind, p.blocked)}`, warn: true, muted: false }
-  if (p.blocked > 0) return { text: `${p.blocked.toLocaleString()} 张${blockedLabel(kind)}`, warn: false, muted: false }
+  const state = kindState(p)
+  if (state === 'counting') return counting
+  if (state === 'gap') return { text: `差 ${p.fill.toLocaleString()} 张${blockedNote(kind, p.blocked)}`, warn: true, muted: false }
+  if (state === 'blocked') return { text: `${p.blocked.toLocaleString()} 张${blockedLabel(kind)}`, warn: false, muted: false }
   return { text: '已完成', warn: false, muted: false }
 }
 
