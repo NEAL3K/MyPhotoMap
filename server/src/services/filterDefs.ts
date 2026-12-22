@@ -1,4 +1,4 @@
-import { exifOffset, parseOffsetMinutes } from './days'
+import { hourOf } from './days'
 
 /**
  * 筛选条件共用定义：焦段区间、光线时段、构图、相机/镜头显示名。
@@ -79,21 +79,12 @@ export const LIGHT_SLOTS: LightSlotDef[] = [
 
 export const LIGHT_SLOT_KEYS: LightSlotKey[] = LIGHT_SLOTS.map((s) => s.key)
 
-/** 拍摄地当地时间的小时（0–23），规则与 days.ts 的“一天”一致：有时区偏移按偏移，没有按本机时区 */
-export function localHour(dateTaken: string | null | undefined, exif: string | Record<string, unknown> | null | undefined): number | null {
-  if (!dateTaken) return null
-  const d = new Date(dateTaken)
-  if (isNaN(d.getTime())) return null
-  const min = parseOffsetMinutes(exifOffset(exif))
-  return min != null ? new Date(d.getTime() + min * 60_000).getUTCHours() : d.getHours()
-}
-
 export function lightSlotKeyOfHour(h: number): LightSlotKey {
   return h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : h >= 17 && h < 20 ? 'dusk' : 'night'
 }
 
-export function lightSlotOf(dateTaken: string | null | undefined, exif: string | Record<string, unknown> | null | undefined): LightSlotKey | null {
-  const h = localHour(dateTaken, exif)
+export function lightSlotOf(dateTaken: string | null | undefined): LightSlotKey | null {
+  const h = hourOf(dateTaken)
   return h == null ? null : lightSlotKeyOfHour(h)
 }
 

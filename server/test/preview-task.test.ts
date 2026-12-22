@@ -212,22 +212,22 @@ describe('按图库预览补生成、排队与接口', async () => {
     for (let i = 0; i < NA; i++) {
       const f = path.join(libA, `a${i}.jpg`).replace(/\\/g, '/')
       db.prepare('INSERT INTO photos (id, storageKey, width, height, mimeType, scanRoot, dateTaken) VALUES (?, ?, 4200, 3000, ?, ?, ?)').run(
-        `a${i}`, f, 'image/jpeg', rootA, '2025-02-01T10:00:00.000Z',
+        `a${i}`, f, 'image/jpeg', rootA, '2025-02-01T10:00:00.000',
       )
     }
     db.prepare('INSERT INTO photos (id, storageKey, width, height, mimeType, scanRoot, dateTaken) VALUES (?, ?, 3000, 2000, ?, ?, ?)').run(
-      'a-small', path.join(libA, 'a-small.jpg').replace(/\\/g, '/'), 'image/jpeg', rootA, '2025-02-01T10:00:00.000Z',
+      'a-small', path.join(libA, 'a-small.jpg').replace(/\\/g, '/'), 'image/jpeg', rootA, '2025-02-01T10:00:00.000',
     )
     for (let i = 0; i < NB; i++) {
       const f = path.join(libB, `b${i}.jpg`).replace(/\\/g, '/')
       db.prepare('INSERT INTO photos (id, storageKey, width, height, mimeType, scanRoot, dateTaken) VALUES (?, ?, 4200, 3000, ?, ?, ?)').run(
-        `b${i}`, f, 'image/jpeg', rootB, '2025-02-02T10:00:00.000Z',
+        `b${i}`, f, 'image/jpeg', rootB, '2025-02-02T10:00:00.000',
       )
     }
     for (let i = 0; i < NO; i++) {
       const f = path.join(orphanDir, `o${i}.jpg`).replace(/\\/g, '/')
       db.prepare('INSERT INTO photos (id, storageKey, width, height, mimeType, scanRoot, dateTaken) VALUES (?, ?, 4200, 3000, ?, NULL, ?)').run(
-        `o${i}`, f, 'image/jpeg', '2025-02-03T10:00:00.000Z',
+        `o${i}`, f, 'image/jpeg', '2025-02-03T10:00:00.000',
       )
     }
   }

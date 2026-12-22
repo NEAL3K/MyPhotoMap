@@ -3,7 +3,7 @@ import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { addPhotos, createAlbum, getAlbum, membershipSql, parseSourcePresetIds, parseStoredFilter, previewFilter, type AlbumSummary } from './albums'
-import { DAY_SQL, filterToSql, validateFilter, type PhotoFilter } from './photoFilter'
+import { DAY_SQL, filterToSql, validateFilter, type PhotoFilter, TAKEN_SQL } from './photoFilter'
 import { mergePresetParams, validatePresetParams, type PresetParams } from './presetParams'
 import { getPreset, listPresets, type Preset } from './presets'
 import { residenceCities } from './residence'
@@ -53,15 +53,14 @@ class Context {
   constructor() {
     const db = getDB()
     const rows = db
-      .prepare(`SELECT p.id, p.dateTaken, ${DAY_SQL()} AS day, p.city, p.locationName, p.placeGroupId, p.isFinal FROM photos p`)
-      .all() as { id: string; dateTaken: string | null; day: string | null; city: string | null; locationName: string | null; placeGroupId: number | null; isFinal: number }[]
+      .prepare(`SELECT p.id, ${TAKEN_SQL()} AS ts, ${DAY_SQL()} AS day, p.city, p.locationName, p.placeGroupId, p.isFinal FROM photos p`)
+      .all() as { id: string; ts: number | null; day: string | null; city: string | null; locationName: string | null; placeGroupId: number | null; isFinal: number }[]
     this.photos = []
     for (const r of rows) {
       if (!r.day) continue // 没有拍摄日期的照片不参与识别
-      const t = r.dateTaken ? Date.parse(r.dateTaken) : NaN
       this.photos.push({
         id: r.id,
-        ts: Number.isNaN(t) ? null : t,
+        ts: r.ts,
         day: r.day,
         dayN: dayNumber(r.day),
         city: r.city || null,

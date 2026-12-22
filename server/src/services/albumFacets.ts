@@ -1,6 +1,6 @@
 import { getDB } from '../db'
 import { folderDisplayName, folderPrefixOf, matchesFolderPrefix } from '../utils/folderPath'
-import { dayKey, parseOffsetMinutes } from './days'
+import { dayKey, hourOf, takenMs } from './days'
 import { FolderCountAccumulator, type LibraryFolderTree } from './folderTree'
 import {
   FOCAL_BANDS,
@@ -82,10 +82,8 @@ export type PlaceGroupFacet = {
   label: string
   country: string | null
   city: string | null
-  startTime: string | null // 这组照片的起止时间（供同名地点组区分）
+  startTime: string | null // 这组最早、最晚那两张照片的钟点（供同名地点组区分）
   endTime: string | null
-  startOffsetMinutes: number | null // 起、止那两张照片各自的拍摄地时区偏移（分钟）；没有记录则为 null
-  endOffsetMinutes: number | null
   count: number
 }
 
@@ -189,8 +187,7 @@ type RawPhotoRow = {
   lensMake: string | null
   lensModel: string | null
   focal: string | number | null
-  offset1: string | null
-  offset2: string | null
+  tzOffset: string | null
 }
 
 type PlaceGroupRow = {
@@ -223,20 +220,6 @@ function dayMatches(day: string | null, dateFrom?: string, dateTo?: string, date
   return true
 }
 
-function localHourFromDate(dateTaken: string | null, offset: string | null): number | null {
-  if (!dateTaken) return null
-  const d = new Date(dateTaken)
-  if (isNaN(d.getTime())) return null
-  const min = parseOffsetMinutes(offset)
-  return min != null ? new Date(d.getTime() + min * 60_000).getUTCHours() : d.getHours()
-}
-
-function pickOffset(o1: string | null, o2: string | null): string | null {
-  if (o1 && parseOffsetMinutes(o1) != null) return o1.trim()
-  if (o2 && parseOffsetMinutes(o2) != null) return o2.trim()
-  return null
-}
-
 /** 根据当前筛选条件计算全部维度的分面计数（每个维度排除自身条件） */
 export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const f: PhotoFilter = validateFilter(rawFilter)
@@ -265,6 +248,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         scanRoot,
         storageKey,
         dateTaken,
+        tzOffset,
         country,
         city,
         locationName,
@@ -277,9 +261,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         CASE WHEN json_valid(exif) THEN json_extract(exif, '$.Model') END AS model,
         CASE WHEN json_valid(exif) THEN json_extract(exif, '$.LensMake') END AS lensMake,
         CASE WHEN json_valid(exif) THEN json_extract(exif, '$.LensModel') END AS lensModel,
-        CASE WHEN json_valid(exif) THEN json_extract(exif, '$.FocalLength') END AS focal,
-        CASE WHEN json_valid(exif) THEN json_extract(exif, '$.OffsetTimeOriginal') END AS offset1,
-        CASE WHEN json_valid(exif) THEN json_extract(exif, '$.OffsetTime') END AS offset2
+        CASE WHEN json_valid(exif) THEN json_extract(exif, '$.FocalLength') END AS focal
       FROM photos`,
     )
     .all() as RawPhotoRow[]
@@ -339,8 +321,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const countryMap = new Map<string, CountryAcc>()
   const groupCount = new Map<number, number>()
   const groupSeen = new Set<number>()
-  const groupStartOffset = new Map<number, number | null>()
-  const groupEndOffset = new Map<number, number | null>()
+  const groupStartWall = new Map<number, string>()
+  const groupEndWall = new Map<number, string>()
 
   const getCountryAcc = (name: string) => {
     let acc = countryMap.get(name)
@@ -387,9 +369,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
 
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i]
-    const offset = pickOffset(r.offset1, r.offset2)
-    const day = dayKey(r.dateTaken, offset)
-    const hour = localHourFromDate(r.dateTaken, offset)
+    const day = dayKey(r.dateTaken)
+    const hour = hourOf(r.dateTaken)
     const slot = hour == null ? null : lightSlotKeyOfHour(hour)
     const focalMm = parseFocalMmFromValue(r.focal)
     const focalRounded = focalMm == null ? null : Math.round(focalMm)
@@ -507,8 +488,9 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       groupSeen.add(gid)
       // 起止时间属于哪张照片，就用哪张的时区
       const meta = groupMeta.get(gid)
-      if (r.dateTaken && r.dateTaken === meta?.startTime) groupStartOffset.set(gid, parseOffsetMinutes(offset))
-      if (r.dateTaken && r.dateTaken === meta?.endTime) groupEndOffset.set(gid, parseOffsetMinutes(offset))
+      const at = takenMs(r.dateTaken, r.tzOffset)
+      if (at != null && meta?.startTime && at === Date.parse(meta.startTime)) groupStartWall.set(gid, r.dateTaken!)
+      if (at != null && meta?.endTime && at === Date.parse(meta.endTime)) groupEndWall.set(gid, r.dateTaken!)
     }
     let camAcc: CameraAcc | null = null
     let brandAcc: BrandAcc | null = null
@@ -636,10 +618,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         label: meta?.label ?? `地点组 #${id}`,
         country: meta?.country ?? null,
         city: meta?.city ?? null,
-        startTime: meta?.startTime ?? null,
-        endTime: meta?.endTime ?? null,
-        startOffsetMinutes: groupStartOffset.get(id) ?? null,
-        endOffsetMinutes: groupEndOffset.get(id) ?? null,
+        startTime: groupStartWall.get(id) ?? null,
+        endTime: groupEndWall.get(id) ?? null,
         count: groupCount.get(id) ?? 0,
       }
     })

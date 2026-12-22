@@ -1,7 +1,7 @@
 import type { Photo, PhotoExif } from '../stores/photos'
 import type { AlbumFilter, AlbumFacets, FacetOption } from '../components/album/types'
 import { cameraName, lensName } from './cameraNames'
-import { exifOffset, parseOffsetMinutes, photoDayKey } from './localDay'
+import { photoDayKey, photoHour } from './localDay'
 
 /**
  * 相册内页的精细筛选：只在前端对已加载的照片做，不改相册成员。
@@ -58,17 +58,8 @@ export const LIGHT_SLOTS: LightSlot[] = [
   { key: 'night', label: '夜晚', range: '20–05' },
 ]
 
-/** 拍摄地当地时间的小时（0–23），规则与 localDay.ts 的“一天”一致：有时区偏移按偏移，没有按本机时区；没有拍摄时间返回 null */
-export function localHour(photo: Pick<Photo, 'dateTaken' | 'exif'>): number | null {
-  if (!photo.dateTaken) return null
-  const d = new Date(photo.dateTaken)
-  if (isNaN(d.getTime())) return null
-  const min = parseOffsetMinutes(exifOffset(photo.exif))
-  return min != null ? new Date(d.getTime() + min * 60_000).getUTCHours() : d.getHours()
-}
-
-export function lightSlotOf(photo: Pick<Photo, 'dateTaken' | 'exif'>): LightSlot | null {
-  const h = localHour(photo)
+export function lightSlotOf(photo: Pick<Photo, 'dateTaken'>): LightSlot | null {
+  const h = photoHour(photo)
   if (h == null) return null
   const key = h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : h >= 17 && h < 20 ? 'dusk' : 'night'
   return LIGHT_SLOTS.find((s) => s.key === key)!

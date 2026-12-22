@@ -42,10 +42,10 @@ describe('成片判断', () => {
   beforeEach(() => {
     db.exec('DELETE FROM album_photos; DELETE FROM albums; DELETE FROM photos')
     const ins = db.prepare('INSERT INTO photos (id, dateTaken, city, isEdited, portfolioPick, thumbnailUrl) VALUES (?, ?, ?, ?, ?, ?)')
-    ins.run('auto', '2025-01-01T10:00:00.000Z', '东京', 1, null, '/t/1')
-    ins.run('added', '2025-01-01T11:00:00.000Z', '东京', 0, 1, '/t/2')
-    ins.run('excluded', '2025-01-01T12:00:00.000Z', '东京', 1, -1, '/t/3')
-    ins.run('plain', '2025-01-01T13:00:00.000Z', '东京', null, null, '/t/4')
+    ins.run('auto', '2025-01-01T10:00:00.000', '东京', 1, null, '/t/1')
+    ins.run('added', '2025-01-01T11:00:00.000', '东京', 0, 1, '/t/2')
+    ins.run('excluded', '2025-01-01T12:00:00.000', '东京', 1, -1, '/t/3')
+    ins.run('plain', '2025-01-01T13:00:00.000', '东京', null, null, '/t/4')
   })
   after(() => home.cleanup())
 

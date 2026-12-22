@@ -1,3 +1,4 @@
+import { takenMs } from './days'
 import { getDB, getSetting, setSetting } from '../db'
 import { pathSegments, isAncestorPath } from '../utils/scanRoot'
 
@@ -37,6 +38,7 @@ export type DetectionRow = {
   id: string
   title?: string | null
   dateTaken?: string | null
+  tzOffset?: string | null
   storageKey?: string | null
   scanRoot?: string | null
   exif?: string | null
@@ -159,7 +161,7 @@ function parseRow(row: DetectionRow, folders: Set<string>): Parsed {
 
   const weakBase: string[] = []
   // 修改时间晚于拍摄时间超过 1 小时
-  const taken = Date.parse(exif.DateTimeOriginal || row.dateTaken || '')
+  const taken = takenMs(row.dateTaken, row.tzOffset) ?? NaN
   const modified = Date.parse(row.modifyDate || '')
   if (!isNaN(taken) && !isNaN(modified) && modified - taken > MODIFY_LATE_MS) weakBase.push('modify-late')
   // 文件名 / 标题带导出后缀
@@ -204,7 +206,7 @@ export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<str
   }
   for (const c of candidates) {
     if (c.row.dateTaken && c.row.subSecTimeOriginal && c.model) {
-      push(byTime, `${c.row.dateTaken}|${c.row.subSecTimeOriginal}|${c.model}`, c)
+      push(byTime, `${takenMs(c.row.dateTaken, c.row.tzOffset)}|${c.row.subSecTimeOriginal}|${c.model}`, c)
     }
     push(byDocId, c.row.originalDocumentId, c)
     if (c.row.documentId !== c.row.originalDocumentId) push(byDocId, c.row.documentId, c)
@@ -220,7 +222,7 @@ export function detectEdits(rows: DetectionRow[], folderList: string[]): Map<str
     // 不按导出前文件名配对：相机文件编号满一万会循环，不同时期的同名照片会被错配
     const r = p.row
     if (r.dateTaken && r.subSecTimeOriginal && p.model) {
-      const hit = pick(byTime.get(`${r.dateTaken}|${r.subSecTimeOriginal}|${p.model}`), p)
+      const hit = pick(byTime.get(`${takenMs(r.dateTaken, r.tzOffset)}|${r.subSecTimeOriginal}|${p.model}`), p)
       if (hit) return hit
     }
     const df = safeJSON(r.derivedFrom)
@@ -277,7 +279,7 @@ export function recomputeEditDetection(): EditSummary {
   const db = getDB()
   const rows = db
     .prepare(
-      `SELECT id, title, dateTaken, storageKey, scanRoot, exif, software, creatorTool, modifyDate, subSecTimeOriginal,
+      `SELECT id, title, dateTaken, tzOffset, storageKey, scanRoot, exif, software, creatorTool, modifyDate, subSecTimeOriginal,
         crsProcessVersion, crsHasSettings, xmpHistory, derivedFrom, documentId, originalDocumentId, preservedFileName
        FROM photos`,
     )

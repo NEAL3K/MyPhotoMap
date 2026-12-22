@@ -4,6 +4,11 @@ import { createServer } from 'http'
 import { exiftool } from 'exiftool-vendored'
 import { APP, PATHS } from './config'
 import { closeDB, closeUsageDB, prepareDB } from './db'
+import { refreshPendingCaptureTimes, UpgradeBlockedError } from './services/captureTimeUpgrade'
+import { upgradeBlockedHandler } from './middleware/upgradeBlocked'
+import { recomputeEditDetection } from './services/editDetection'
+import { recomputeSequenceGroups } from './services/sequenceGroups'
+import { assignPlaceGroups } from './services/places'
 import { migrateCacheNaming } from './services/cacheMigration'
 import { photosRouter } from './routes/photos'
 import { imagesRouter } from './routes/images'
@@ -33,8 +38,16 @@ import { mountStaticWeb } from './services/staticWeb'
 
 const SERVER_BUILD_ID = crypto.randomBytes(8).toString('hex')
 
-prepareDB()
-migrateCacheNaming()
+// 旧库升级前的备份做不成时不升级：照常起服务，但只回答说明，不读写照片数据
+let upgradeBlocked: string | null = null
+try {
+  prepareDB()
+  migrateCacheNaming()
+} catch (e) {
+  if (!(e instanceof UpgradeBlockedError)) throw e
+  upgradeBlocked = e.message
+  console.error(`[upgrade] ${e.message}`)
+}
 
 const app = express()
 app.use(express.json({ limit: '5mb' }))
@@ -76,6 +89,8 @@ app.post('/api/shutdown', requireToken, (_req, res) => {
   res.json({ ok: true })
   setImmediate(() => { void gracefulShutdown('api') })
 })
+
+if (upgradeBlocked) app.use(upgradeBlockedHandler(upgradeBlocked, { version: APP.VERSION, buildId: SERVER_BUILD_ID, packaged: APP.PACKAGED }))
 
 // API routes
 app.use('/api/photos', photosRouter)
@@ -142,6 +157,18 @@ onTaskChange((task) => {
 watchStorageTasks()
 onStorageChange(() => broadcastEvent({ type: 'storage-changed' }))
 
+// 升级后从原图补读拍摄时间（硬盘没连上的留到下次启动或扫描）
+async function catchUpCaptureTimes(): Promise<void> {
+  const r = await refreshPendingCaptureTimes()
+  if (r.done + r.left > 0) console.log(`[upgrade] 从原图补读拍摄时间：完成 ${r.done} 张，读不到 ${r.left} 张`)
+  if (!r.changed) return
+  recomputeEditDetection()
+  recomputeSequenceGroups()
+  assignPlaceGroups()
+  broadcastEvent({ type: 'photos-changed' })
+  broadcastEvent({ type: 'albums-changed' })
+}
+
 // 启动服务器
 // 只监听本机回环地址：API 密钥可经接口修改，不对局域网开放
 httpServer.listen(APP.PORT, '127.0.0.1', () => {
@@ -151,6 +178,7 @@ httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`WebSocket server ready on ws://localhost:${port}/ws/events`)
   if (staticWebMounted) console.log(`Static web mounted from ${PATHS.WEB_DIST_DIR}`)
   writeRuntimeFile(port)
+  if (!upgradeBlocked) void catchUpCaptureTimes().catch((e) => console.error('[upgrade] 补读拍摄时间失败：', e))
 })
 
 // 控制程序以管道方式拉起后端时：父进程异常退出会关闭 stdin，后端随之优雅退出不留孤儿进程

@@ -206,8 +206,6 @@ export type PlaceGroupFacet = {
   city: string | null
   startTime: string | null
   endTime: string | null
-  startOffsetMinutes: number | null
-  endOffsetMinutes: number | null
   count: number
 }
 export type ValueLabelFacet = { value: string; label: string; count: number }
