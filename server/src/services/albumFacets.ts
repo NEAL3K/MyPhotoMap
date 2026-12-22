@@ -37,7 +37,7 @@ import { validateFilter, type DateRange, type PhotoFilter } from './photoFilter'
  * - ORIENT (orientations)
  * - EDITED (edited)
  * - FOLDER (folders 前缀边界匹配)
- * - NAME (fileNames)
+ * - NAME (fileNames，几个要全部符合；放宽建议里每个单独算一项)
  */
 
 const BIT_DATE = 1 << 0
@@ -122,12 +122,14 @@ export type ZeroHint = {
   dim: FacetDimKey
   label: string
   count: number
+  value?: string // 仅文件名：几个文件名条件要全部符合，所以每个单独算一项，这里是要去掉的那一个
 }
 
 export type ZeroPairHint = {
   dims: [FacetDimKey, FacetDimKey]
   labels: [string, string]
   count: number
+  values?: [string | undefined, string | undefined] // 同 ZeroHint.value
 }
 
 export type StaleFilterField =
@@ -316,8 +318,9 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   // 累加器
   let total = 0
   let editedCount = 0
-  const onlyFailed = new Map<number, number>() // bit -> 仅此维度不满足的照片数
-  const pairFailed = new Map<number, number>() // bitA | bitB -> 恰好这两个维度不满足的照片数
+  // 放宽建议按「项」计数：一个维度是一项（值为它的位），每个文件名条件单独是一项（值为 -(序号+1)）
+  const onlyFailed = new Map<number, number>() // 项 -> 仅此项不满足的照片数
+  const pairFailed = new Map<string, number>() // "项A,项B" -> 恰好这两项不满足的照片数
   // 全库存在性检查：记录各个已选值是否在全库至少命中过 1 张照片（用于 0 张时提示失效值）
   const seenFolders = folderMatchers ? new Uint8Array(folderMatchers.length) : null
   const seenCountries = countrySet ? new Set<string>() : null
@@ -487,15 +490,13 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       if (!ok) fail |= BIT_FOLDER
     }
 
+    let failedNames: number[] | null = null
     if (nameNeedles) {
-      let ok = false
       for (let j = 0; j < nameNeedles.length; j++) {
-        if (fileNameContains(r.storageKey, nameNeedles[j])) {
-          ok = true
-          seenNames![j] = 1
-        }
+        if (fileNameContains(r.storageKey, nameNeedles[j])) seenNames![j] = 1
+        else (failedNames ??= []).push(-(j + 1))
       }
-      if (!ok) fail |= BIT_NAME
+      if (failedNames) fail |= BIT_NAME
     }
 
     // 全库候选值登记（保证 0 张的候选项也作为灰色不可选项留在浮层里）
@@ -551,16 +552,21 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     if (fail === 0) {
       total++
       if (isEd) editedCount++
-    } else if ((fail & (fail - 1)) === 0) {
-      // 仅有一个维度未通过（fail 是 2 的幂）
-      onlyFailed.set(fail, (onlyFailed.get(fail) ?? 0) + 1)
     } else {
-      // 恰好两个维度未通过时记录下来，供 0 张时计算「同时去掉两项才有」
-      const rest = fail & (fail - 1)
-      if ((rest & (rest - 1)) === 0) {
-        pairFailed.set(fail, (pairFailed.get(fail) ?? 0) + 1)
+      // 记下恰好一项、两项不满足的照片，供 0 张时算「去掉哪一项 / 哪两项才有」
+      const items = failedNames ?? []
+      let dims = fail & ~BIT_NAME
+      while (dims && items.length <= 2) {
+        items.push(dims & -dims)
+        dims &= dims - 1
       }
-      continue
+      if (items.length === 1) onlyFailed.set(items[0], (onlyFailed.get(items[0]) ?? 0) + 1)
+      else if (items.length === 2) {
+        const key = items.sort((a, b) => a - b).join(',')
+        pairFailed.set(key, (pairFailed.get(key) ?? 0) + 1)
+      }
+      // 两个以上维度不满足的照片不进任何分面
+      if (fail & (fail - 1)) continue
     }
 
     // 只要除本维度外全部通过（fail === 0 || fail === BIT_X），就计入该维度分面
@@ -787,21 +793,30 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     }
 
     // 2. 去掉某一项后能恢复的照片数（按张数降序）
-    for (const d of DIM_META) {
-      const c = onlyFailed.get(d.bit) ?? 0
-      if (c > 0) zeroHints.push({ dim: d.key, label: d.label, count: c })
+    const items: { id: number; dim: FacetDimKey; label: string; value?: string }[] = [
+      ...DIM_META.filter((d) => d.bit !== BIT_NAME).map((d) => ({ id: d.bit, dim: d.key, label: d.label })),
+      ...(f.fileNames ?? []).map((v, j) => ({ id: -(j + 1), dim: 'name' as const, label: `文件名含 ${v}`, value: v })),
+    ]
+    for (const { id, ...item } of items) {
+      const c = onlyFailed.get(id) ?? 0
+      if (c > 0) zeroHints.push({ ...item, count: c })
     }
     zeroHints.sort((a, b) => b.count - a.count)
 
-    // 3. 只有去掉任何一项都是 0 时，才统计两两同时去掉（popcount === 2 此时严格等于同时移除后的结果数）
+    // 3. 只有去掉任何一项都是 0 时，才统计两两同时去掉（恰好两项不满足的张数此时严格等于同时移除后的结果数）
     if (zeroHints.length === 0 && pairFailed.size > 0) {
-      for (let i = 0; i < DIM_META.length; i++) {
-        for (let j = i + 1; j < DIM_META.length; j++) {
-          const a = DIM_META[i]
-          const b = DIM_META[j]
-          const c = pairFailed.get(a.bit | b.bit) ?? 0
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i]
+          const b = items[j]
+          const c = pairFailed.get([a.id, b.id].sort((x, y) => x - y).join(',')) ?? 0
           if (c > 0) {
-            zeroPairHints.push({ dims: [a.key, b.key], labels: [a.label, b.label], count: c })
+            zeroPairHints.push({
+              dims: [a.dim, b.dim],
+              labels: [a.label, b.label],
+              count: c,
+              ...(a.value !== undefined || b.value !== undefined ? { values: [a.value, b.value] as [string | undefined, string | undefined] } : {}),
+            })
           }
         }
       }

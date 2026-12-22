@@ -60,6 +60,7 @@ const SILENT: Record<string, string> = {
   'POST /api/presets/preview': '只读：按参数试算',
   'POST /api/suggestions/query': '只读：读取建议',
   'POST /api/photos/query': '只读：按条件查询',
+  'POST /api/photos/filename-match': '只读：搜索建议的文件名张数',
   'POST /api/photos/stats': '只读：分组统计',
   'DELETE /api/photos/:id/tiles': '只释放内存里的放大用整图',
   'POST /api/scan/validate': '只读：检查路径',

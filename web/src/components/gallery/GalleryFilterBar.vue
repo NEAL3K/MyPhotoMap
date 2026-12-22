@@ -249,6 +249,8 @@ function onSentenceChange(next: PhotoFilter) {
 }
 
 function pickSuggestion(item: SearchSuggestion) {
+  // 「文件名」一行的结果还没回来时不让选：加上后可能一张不剩
+  if (item.payload.type === 'fileName' && item.count === undefined) return
   const next = applySearchSuggestion(props.filter, item, props.facets)
   query.value = ''
   activeIdx.value = 0

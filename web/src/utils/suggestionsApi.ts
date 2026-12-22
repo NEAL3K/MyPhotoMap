@@ -80,7 +80,7 @@ export type PhotoFilter = {
   orientations?: OrientationKey[]
   /** 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」） */
   folders?: string[]
-  /** 文件名包含的文字（含扩展名，不分大小写，多个之间为「或者」） */
+  /** 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」） */
   fileNames?: string[]
 }
 
@@ -147,8 +147,9 @@ export type BriefPhoto = {
 }
 
 export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'name'
-export type ZeroHint = { dim: FacetDimKey; label: string; count: number }
-export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number }
+/** value 仅文件名：要去掉的是哪一个文件名条件 */
+export type ZeroHint = { dim: FacetDimKey; label: string; count: number; value?: string }
+export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number; values?: [string | undefined, string | undefined] }
 export type StaleFilterField =
   | 'folders'
   | 'dateRanges'
@@ -435,7 +436,7 @@ export const fetchAlbumFacets = (filter: PhotoFilter, signal?: AbortSignal) =>
 export const queryPhotoIds = (filter: PhotoFilter, signal?: AbortSignal) =>
   postRead<{ total: number; ids: string[] }>('/api/photos/query', { filter, idsOnly: true }, signal)
 
-/** 文件名里含 text 的照片（叠加当前其他条件，不受已选文件名条件限制）有几张，带两个文件名例子 */
+/** 当前条件（含已有的文件名条件）再加「文件名含 text」后还剩几张，带两个文件名例子 */
 export const matchFileName = (filter: PhotoFilter, text: string, signal?: AbortSignal) =>
   postRead<{ count: number; examples: string[] }>('/api/photos/filename-match', { filter, text }, signal)
 

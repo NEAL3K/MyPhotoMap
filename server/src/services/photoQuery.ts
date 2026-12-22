@@ -134,13 +134,13 @@ export function queryPhotos(filter: PhotoFilter, page: PageOptions = {}): { tota
 export type FileNameMatch = { count: number; examples: string[] }
 
 /**
- * 搜索建议里的「文件名」一行：在当前条件上把文件名条件换成 text 后有几张，并给两个文件名例子（按路径倒序取，不重名；不按拍摄时间排，
+ * 搜索建议里的「文件名」一行：在当前条件（含已有的文件名条件）上再加「文件名含 text」后还剩几张，并给两个文件名例子（按路径倒序取，不重名；不按拍摄时间排，
  * 是为了只有文件名条件时能只走 storageKey 索引（所以也不带地点组联表），大图库里边输边查不用读整行）。
- * 和分面计数同一口径：不受已选的其他文件名条件限制
+ * 张数和例子都来自加上之后的结果，和选中后实际筛出的一致
  */
 export function matchFileName(filter: PhotoFilter, text: string): FileNameMatch {
   if (!text.trim()) return { count: 0, examples: [] }
-  const { where, params } = filterToSql(validateFilter({ ...filter, fileNames: [text] }))
+  const { where, params } = filterToSql(validateFilter({ ...filter, fileNames: [...(filter.fileNames ?? []), text] }))
   const rows = getDB()
     .prepare(`SELECT file_name(p.storageKey) AS name, COUNT(*) OVER () AS n FROM photos p WHERE ${where} ORDER BY p.storageKey DESC LIMIT 50`)
     .all(...params) as { name: string; n: number }[]

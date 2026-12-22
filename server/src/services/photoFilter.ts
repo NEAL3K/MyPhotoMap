@@ -11,7 +11,7 @@ import {
 
 /**
  * 照片筛选条件：照片查询、统计、相册规则共用的唯一定义。
- * 不同维度之间是“并且”，同一维度内的多个值是“或者”。
+ * 不同维度之间是“并且”，同一维度内的多个值是“或者”（文件名条件例外：几个都要符合）。
  * 地点维度（countries / cities / placeNames / placeGroupIds）内部各层级之间也是“或者”；
  * 器材维度：cameraBrands / cameras / cameraLenses 之间是“或者”（品牌下的全部相机、整台相机、相机配某些镜头），
  * 旧条件 lenses 与它们是“并且”（所以旧的 cameras + lenses 仍表示“这些相机配这些镜头”）；
@@ -41,7 +41,7 @@ export type PhotoFilter = {
   timeSlots?: LightSlotKey[] // 光线时段（拍摄地当地时间）
   orientations?: OrientationKey[] // 构图（按已转正的宽高比）
   folders?: string[] // 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」）
-  fileNames?: string[] // 文件名包含的文字（含扩展名，不分大小写，多个之间为「或者」；规则在 utils/fileName.ts）
+  fileNames?: string[] // 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」，先后顺序不影响；规则在 utils/fileName.ts）
 }
 
 const KEYS = [
@@ -403,9 +403,9 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
   }
 
   if (f.fileNames?.length) {
-    const parts = f.fileNames.map(() => `file_name_contains(${alias}.storageKey, ?) = 1`)
+    // 几个文件名条件要全部符合
+    conds.push(...f.fileNames.map(() => `file_name_contains(${alias}.storageKey, ?) = 1`))
     params.push(...f.fileNames.map((x) => x.toLowerCase()))
-    conds.push(parts.length === 1 ? parts[0] : `(${parts.join(' OR ')})`)
   }
 
   return { where: conds.length ? conds.join(' AND ') : '1=1', params }

@@ -148,6 +148,14 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
   return next
 }
 
+/** 去掉放宽建议里的一项：文件名带 value 时只去掉那一个文件名条件，其余按整个维度去掉 */
+export function removeCondition(f: PhotoFilter, dim: SentenceDim | FacetDimKey, value?: string): PhotoFilter {
+  if (dim !== 'name' || value === undefined) return removeDim(f, dim)
+  const next = cleanFilter(f)
+  next.fileNames = next.fileNames?.filter((x) => x !== value)
+  return cleanFilter(next)
+}
+
 // ---------- 日期工具 ----------
 
 export function nextIsoDay(iso: string): string {

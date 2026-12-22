@@ -4,7 +4,7 @@ import { useTempHome } from './helpers'
 import { decodeFilterQuery, encodeFilterQuery } from '../../web/src/utils/galleryFilterUrl'
 import { applySearchSuggestion, withFileNameSuggestion } from '../../web/src/utils/gallerySearch'
 import { computeZeroAdvice, removeStaleValues } from '../../web/src/utils/galleryZeroAdvice'
-import { filterSignature, removeDim } from '../../web/src/utils/filterSummary'
+import { filterSignature, removeCondition, removeDim } from '../../web/src/utils/filterSummary'
 
 const home = useTempHome()
 
@@ -46,9 +46,12 @@ describe('按文件名筛选', () => {
     assert.deepEqual(await ids({ fileNames: ['\\'] }), [])
   })
 
-  it('多个文件名之间是“或者”，与其他条件是“并且”', async () => {
-    assert.deepEqual(await ids({ fileNames: ['0629', '海边'] }), ['p1', 'p4'])
-    assert.deepEqual(await ids({ fileNames: ['0629', '海边'], cities: ['悉尼'] }), ['p4'])
+  it('几个文件名条件要全部符合、顺序无关，与其他条件是“并且”', async () => {
+    assert.deepEqual(await ids({ fileNames: ['dsc', '.jpg'] }), ['p1', 'p2'])
+    assert.deepEqual(await ids({ fileNames: ['.jpg', 'dsc'] }), ['p1', 'p2'])
+    assert.deepEqual(await ids({ fileNames: ['dsc', '_', '29'] }), ['p1'])
+    assert.deepEqual(await ids({ fileNames: ['0629', '海边'] }), [])
+    assert.deepEqual(await ids({ fileNames: ['海边', '.heic'], cities: ['悉尼'] }), ['p4'])
     assert.deepEqual(await ids({ fileNames: ['dsc'], dateFrom: '2025-01-02' }), ['p2'])
   })
 
@@ -61,16 +64,21 @@ describe('按文件名筛选', () => {
     assert.deepEqual(validateFilter({ cities: ['悉尼'] }), { cities: ['悉尼'] })
   })
 
-  it('建议里的张数与选中后筛出的张数一致（含已有其他条件）', async () => {
+  it('建议里的张数与选中后筛出的张数一致（含已有文件名和其他条件）', async () => {
     const { matchFileName } = await import('../src/services/photoQuery')
-    for (const base of [{}, { cities: ['东京'] }, { cities: ['悉尼'], dateFrom: '2026-01-04' }]) {
+    for (const base of [{}, { fileNames: ['dsc'] }, { fileNames: ['.jpg'], cities: ['东京'] }, { cities: ['东京'] }, { cities: ['悉尼'], dateFrom: '2026-01-04' }]) {
       for (const text of ['dsc', '.jpg', '%', 'zzz']) {
         const m = matchFileName(base, text)
-        assert.equal(m.count, (await ids({ ...base, fileNames: [text] })).length, `${JSON.stringify(base)} ${text}`)
+        const selected = { ...base, fileNames: [...((base as { fileNames?: string[] }).fileNames ?? []), text] }
+        assert.equal(m.count, (await ids(selected)).length, `${JSON.stringify(base)} ${text}`)
       }
     }
-    // 口径同分面：不受已选的文件名条件限制
-    assert.equal(matchFileName({ fileNames: ['海边'] }, 'dsc').count, 2)
+    // 加上后一张不剩：张数为 0，界面就不列这一行
+    const none = matchFileName({ fileNames: ['海边'] }, 'dsc')
+    assert.deepEqual(none, { count: 0, examples: [] })
+    assert.equal(withFileNameSuggestion([], 'dsc', { text: 'dsc', ...none }, false, { fileNames: ['海边'] }).length, 0)
+    // 例子也从加上后的结果里取
+    assert.deepEqual(matchFileName({ fileNames: ['_'] }, 'dsc').examples, ['DSC_0629.JPG'])
     assert.deepEqual(matchFileName({}, 'dsc').examples, ['DSC_0629.JPG', 'DSC0630.jpg'])
     assert.deepEqual(matchFileName({}, '   '), { count: 0, examples: [] })
   })
@@ -93,12 +101,42 @@ describe('按文件名筛选', () => {
     assert.deepEqual(removeStaleValues(filter, stale.staleValues as any), { fileNames: ['dsc'], cities: ['悉尼'] })
   })
 
+  it('几个文件名条件互相卡住时，建议去掉其中某一个', async () => {
+    const { computeAlbumFacets } = await import('../src/services/albumFacets')
+    const two = { fileNames: ['dsc', '海边'] }
+    const f = computeAlbumFacets(two)
+    assert.equal(f.total, 0)
+    assert.equal(f.staleValues.length, 0)
+    assert.deepEqual(f.zeroHints.map((h) => [h.dim, h.value, h.count]), [['name', '海边', 2], ['name', 'dsc', 1]])
+    const advice = computeZeroAdvice(two, f as any)
+    assert.ok(advice.kind === 'one')
+    assert.deepEqual(advice.items.map((i) => [i.label, i.count]), [['文件名含 海边', 2], ['文件名含 dsc', 1]])
+    for (const i of advice.items) assert.equal((await ids(removeCondition(two, i.dim, i.value))).length, i.count)
+
+    // 文件名和其他维度一起卡住
+    const mixed = computeAlbumFacets({ fileNames: ['dsc', '.jpg'], cities: ['悉尼'] })
+    assert.deepEqual(mixed.zeroHints.map((h) => [h.dim, h.value, h.count]), [['place', undefined, 2], ['name', 'dsc', 2]])
+
+    // 去掉任何一项都是 0：给出同时去掉哪两项，张数与去掉后一致
+    const three = { fileNames: ['0629', '海边', '100%'] }
+    const g = computeAlbumFacets(three)
+    assert.equal(g.zeroHints.length, 0)
+    assert.equal(g.zeroPairHints.length, 3)
+    for (const h of g.zeroPairHints) {
+      const rest = removeCondition(removeCondition(three, h.dims[0], h.values![0]), h.dims[1], h.values![1])
+      assert.equal((await ids(rest)).length, h.count)
+    }
+  })
+
   it('存成相册：成员与筛选一致，条件原样读回', async () => {
     const { createAlbum, getAlbum, listAlbums } = await import('../src/services/albums')
     const a = createAlbum({ name: '文件名相册', filter: { fileNames: ['dsc'], cities: ['东京'] } })
     assert.equal(a.photoCount, 2)
     assert.deepEqual(getAlbum(a.id).filter, { cities: ['东京'], fileNames: ['dsc'] })
     assert.equal(listAlbums().length, 1)
+    const b = createAlbum({ name: '两个文件名', filter: { fileNames: ['.jpg', '0630'] } })
+    assert.equal(b.photoCount, 1)
+    assert.equal(b.photoCount, (await ids(getAlbum(b.id).filter)).length)
   })
 
   it('网址参数往返；移除条件；建议行固定在最后', () => {
