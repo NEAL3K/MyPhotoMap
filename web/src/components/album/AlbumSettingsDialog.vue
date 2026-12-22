@@ -1,17 +1,18 @@
 <template>
-  <DialogShell title="相册设置" :width="album.filter ? 980 : 520" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
+  <DialogShell title="相册设置" :width="980" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
     <div @keydown.enter="onEnter">
       <AlbumFields
         v-model:name="name"
         v-model:description="description"
         v-model:filter="filter"
         v-model:valid="valid"
+        v-model:cover-id="coverId"
+        :cover-for="{ albumId: album.id }"
         :base-filter="album.filter"
         reset-label="回到原来的范围"
         range-hint="此前手动加入、移出的照片不受影响，仅调整按条件收进的部分。"
-        :preview-note="album.manualAddedCount || album.manualRemovedCount ? '仅统计按条件收进的照片，不含手动加入、移出的。' : ''"
       />
-      <p v-if="!album.filter" class="as-note">该相册没有收纳条件，仅含手动加入的照片，因此只能修改名称和说明。</p>
+      <p v-if="!album.filter" class="as-note">该相册没有收纳条件，仅含手动加入的照片。</p>
       <p v-if="error" class="as-error" role="alert">{{ error }}</p>
     </div>
     <template #footer>
@@ -23,8 +24,8 @@
 
 <script setup lang="ts">
 /**
- * 相册设置：改名称、说明；按条件收纳的相册还能改收纳范围（表单见 AlbumFields，建议确认也用它）。
- * 没有收纳范围的相册（合并出来的、手动建的）只显示名称和说明。
+ * 相册设置：改名称、说明、封面；按条件收纳的相册还能改收纳范围（表单见 AlbumFields，建议确认也用它）。
+ * 没有收纳范围的相册（合并出来的、手动建的）没有收纳范围一节。右侧列出的是实际成员，封面从中选。
  * 改了范围后，之前手动加入、移出的记录保持不变。只提交改过的字段。
  */
 import { computed, ref } from 'vue'
@@ -43,15 +44,17 @@ const filter = ref<PhotoFilter | null>(props.album.filter)
 const valid = ref(true)
 const busy = ref(false)
 const error = ref('')
+const coverId = ref<string | null>(props.album.coverSelectedId)
 
 // 范围是否和相册现有的不同：按规范化后的内容比较（键顺序、空列表不算差别）
 const filterChanged = computed(() => !!props.album.filter && filterSignature(filter.value) !== filterSignature(props.album.filter))
 
 const patch = computed(() => {
-  const p: { name?: string; description?: string | null; filter?: PhotoFilter } = {}
+  const p: { name?: string; description?: string | null; filter?: PhotoFilter; coverPhotoId?: string | null } = {}
   if (name.value.trim() !== props.album.name) p.name = name.value.trim()
   if ((description.value.trim() || null) !== (props.album.description ?? null)) p.description = description.value.trim() || null
   if (filterChanged.value && filter.value) p.filter = filter.value
+  if (coverId.value !== props.album.coverSelectedId) p.coverPhotoId = coverId.value
   return p
 })
 

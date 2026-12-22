@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { after, beforeEach, describe, it } from 'node:test'
+import { useTempHome } from './helpers'
+
+const home = useTempHome()
+
+// 动态加载：必须等工作目录切到临时目录之后，数据库路径才会指向临时库
+const { getDB, prepareDB } = await import('../src/db')
+const { addPhotos, createAlbum, getAlbum, previewCover, previewFilter, previewFilterPage, removePhotos, updateAlbum } = await import('../src/services/albums')
+
+prepareDB()
+const db = getDB()
+const ins = db.prepare('INSERT INTO photos (id, dateTaken, city, isEdited, thumbnailUrl) VALUES (?, ?, ?, ?, ?)')
+ins.run('p1', '2025-01-01T10:00:00.000Z', '东京', 0, '/t/p1')
+ins.run('p2', '2025-01-01T11:00:00.000Z', '东京', 0, '/t/p2')
+ins.run('p3', '2025-01-02T10:00:00.000Z', '京都', 0, '/t/p3')
+ins.run('p4', '2025-01-02T11:00:00.000Z', '京都', 0, '/t/p4')
+
+const pageIds = (albumId: number | undefined, filter: object) => previewFilterPage({ albumId, filter }).photos.map((p) => p.id)
+
+beforeEach(() => {
+  db.exec('DELETE FROM album_photos; DELETE FROM albums')
+})
+after(() => home.cleanup())
+
+describe('手动封面', () => {
+  it('所选封面不在收纳范围内时暂用最早一张并保留选择，范围改回后恢复', () => {
+    const a = createAlbum({ name: 'a', filter: { cities: ['京都'] }, coverPhotoId: 'p4' })
+    assert.deepEqual([a.coverPhotoId, a.coverChosen, a.coverSelectedId], ['p4', true, 'p4'])
+
+    const out = updateAlbum(a.id, { filter: { cities: ['东京'] } })
+    assert.deepEqual([out.coverPhotoId, out.coverChosen, out.coverSelectedId], ['p1', false, 'p4'])
+    assert.equal(out.previewPhotoIds[0], 'p1')
+
+    const back = updateAlbum(a.id, { filter: { cities: ['京都'] } })
+    assert.deepEqual([back.coverPhotoId, back.coverChosen], ['p4', true])
+
+    const auto = updateAlbum(a.id, { coverPhotoId: null })
+    assert.deepEqual([auto.coverPhotoId, auto.coverChosen, auto.coverSelectedId], ['p3', false, null])
+  })
+
+  it('预览按实际成员：含手动加入、不含手动移出；原因区分移出与范围外', () => {
+    const a = createAlbum({ name: 'a', filter: { cities: ['京都'] } })
+    addPhotos(a.id, { ids: ['p2'] })
+    removePhotos(a.id, { ids: ['p3'] })
+    const filter = { cities: ['京都'] }
+
+    assert.deepEqual(pageIds(a.id, filter), ['p2', 'p4'])
+    assert.equal(previewFilter({ albumId: a.id, filter, limit: 0 }).total, 2)
+    assert.deepEqual(pageIds(undefined, filter), ['p3', 'p4'])
+
+    const removed = previewCover({ albumId: a.id, filter, coverPhotoId: 'p3' })
+    assert.deepEqual([removed.coverPhotoId, removed.reason], ['p2', 'removed'])
+    const outside = previewCover({ albumId: a.id, filter, coverPhotoId: 'p1' })
+    assert.deepEqual([outside.coverPhotoId, outside.reason], ['p2', 'outside'])
+    const ok = previewCover({ albumId: a.id, filter, coverPhotoId: 'p4' })
+    assert.deepEqual([ok.coverPhotoId, ok.reason, ok.photos[0]], ['p4', null, { id: 'p4', thumbnailUrl: '/t/p4' }])
+    assert.deepEqual(ok.photos.map((p) => p.id), updateAlbum(a.id, { coverPhotoId: 'p4' }).previewPhotoIds)
+  })
+
+  it('没有收纳范围的相册：预览列出手动加入的照片', () => {
+    const a = createAlbum({ name: 'a' })
+    addPhotos(a.id, { ids: ['p3', 'p1'] })
+    assert.deepEqual(pageIds(a.id, {}), ['p1', 'p3'])
+    assert.equal(previewFilter({ albumId: a.id, filter: {}, limit: 0 }).total, 2)
+    assert.equal(previewCover({ albumId: a.id, filter: {}, coverPhotoId: 'p3' }).coverPhotoId, 'p3')
+    assert.equal(getAlbum(a.id).coverPhotoId, 'p1')
+  })
+
+  it('还没建的相册没有条件时没有预览', () => {
+    assert.deepEqual(previewCover({ filter: {} }), { coverPhotoId: null, reason: null, photos: [] })
+  })
+})

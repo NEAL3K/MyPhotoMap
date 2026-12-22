@@ -687,10 +687,10 @@ export type ConfirmResult =
   | { dryRun: true; draft: Draft; wouldCreate: { name: string; description: string | null; filter: PhotoFilter }; preview: ReturnType<typeof previewFilter> }
   | { draft: Draft; album: AlbumSummary }
 
-/** 确认草稿：用草稿的筛选条件新建正式相册（记下来源预设），名称默认用建议名。{ draftId, name?, description?, presetId?, overrides?, dryRun? } */
+/** 确认草稿：用草稿的筛选条件新建正式相册（记下来源预设），名称默认用建议名。{ draftId, name?, description?, coverPhotoId?, presetId?, overrides?, dryRun? } */
 export function confirmDraft(input: unknown): ConfirmResult {
   const body = asBody(input)
-  assertKeys(body, ['draftId', 'name', 'description', 'presetId', 'overrides', 'dryRun'])
+  assertKeys(body, ['draftId', 'name', 'description', 'coverPhotoId', 'presetId', 'overrides', 'dryRun'])
   const id = checkDraftId(body.draftId)
   const name = textOrUndefined(body.name, 'name')
   if (name != null && !name.trim()) throw new ApiError(400, '相册名称不能为空')
@@ -702,7 +702,7 @@ export function confirmDraft(input: unknown): ConfirmResult {
   if (dryRun) {
     return { dryRun: true, draft, wouldCreate: { name: albumBody.name.trim(), description: albumBody.description, filter: draft.suggestedFilter }, preview: previewFilter({ filter: draft.suggestedFilter, limit: 0 }) }
   }
-  return { draft, album: createAlbum(albumBody, [draft.presetId]) }
+  return { draft, album: createAlbum({ ...albumBody, coverPhotoId: body.coverPhotoId }, [draft.presetId]) }
 }
 
 export type BatchConfirmItem = { draft: Draft; album: AlbumSummary }

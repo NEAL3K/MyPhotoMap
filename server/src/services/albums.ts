@@ -37,6 +37,7 @@ export type AlbumSummary = {
   position: number | null
   coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则取最早拍摄的成员；相册为空时 null
   coverChosen: boolean // 封面是否是手动设定的
+  coverSelectedId: string | null // 库里存的手动选择：照片暂时不在相册里时仍保留（此时 coverChosen 为 false），回到相册后恢复
   createdAt: string
   updatedAt: string
   photoCount: number
@@ -109,6 +110,18 @@ function spread<T>(list: T[], k: number): T[] {
   return out
 }
 
+/** 实际封面（唯一定义处）：手动选的那张仍在 where 范围内就用它，否则取最早拍摄的一张；范围里没有照片时为 null */
+function pickCover(where: string, params: unknown[], selected: string | null): { cover: string | null; chosen: boolean } {
+  const db = getDB()
+  if (selected && db.prepare(`SELECT 1 FROM photos p WHERE ${where} AND p.id = ?`).get(...params, selected)) {
+    return { cover: selected, chosen: true }
+  }
+  const first = db
+    .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT 1`)
+    .get(...params) as { id: string } | undefined
+  return { cover: first?.id ?? null, chosen: false }
+}
+
 /**
  * 相册墙上叠放的相纸（最多 3 张）：第一张是封面，再从其余成员里按拍摄时间均匀取 2 张。
  * 相册里有成片时只从成片里取（成片不够 2 张才用其余照片补）；cover 为 null（空相册）时返回 []。
@@ -144,21 +157,7 @@ function summarize(row: AlbumRow): AlbumSummary {
     )
     .all(...m.params) as { city: string; count: number }[]
 
-  let cover: string | null = null
-  let coverChosen = false
-  if (row.coverPhotoId) {
-    const ok = db.prepare(`SELECT p.id FROM photos p WHERE ${m.where} AND p.id = ?`).get(...m.params, row.coverPhotoId)
-    if (ok) {
-      cover = row.coverPhotoId
-      coverChosen = true
-    }
-  }
-  if (!cover && stat.n > 0) {
-    const first = db
-      .prepare(`SELECT p.id FROM photos p WHERE ${m.where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT 1`)
-      .get(...m.params) as { id: string } | undefined
-    cover = first?.id ?? null
-  }
+  const { cover, chosen: coverChosen } = pickCover(m.where, m.params, row.coverPhotoId)
   const manual = db
     .prepare('SELECT COALESCE(SUM(mode = 1), 0) AS added, COALESCE(SUM(mode = -1), 0) AS removed FROM album_photos WHERE albumId = ?')
     .get(row.id) as { added: number; removed: number }
@@ -172,6 +171,7 @@ function summarize(row: AlbumRow): AlbumSummary {
     position: row.position,
     coverPhotoId: cover,
     coverChosen,
+    coverSelectedId: row.coverPhotoId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     photoCount: stat.n,
@@ -440,6 +440,47 @@ export function listLoosePhotos(opts: PageOptions = {}): { total: number; photos
 
 // ---------- 预览（只读，不改任何数据） ----------
 
+/**
+ * 预览要看哪些照片。给了 albumId 就是这本相册换成 filter 后的实际成员（含手动加入、不含手动移出）；
+ * 没给（还没建的相册）就是按条件收进的照片，没有条件时返回 null
+ */
+function previewScope(albumId: unknown, filter: PhotoFilter): { where: string; params: unknown[] } | null {
+  if (albumId == null) return isEmptyFilter(filter) ? null : filterToSql(filter)
+  if (typeof albumId !== 'number' || !Number.isInteger(albumId) || albumId <= 0) throw new ApiError(400, 'albumId 必须是正整数')
+  getRow(albumId)
+  return membershipSql(albumId, filter)
+}
+
+/**
+ * 保存前的封面预览（只读）：{ filter?, albumId?, coverPhotoId? }。返回实际封面和相册墙上会叠放的几张（取法与相册墙相同），
+ * 以及所选封面暂时用不上的原因：removed = 已被手动移出这本相册，outside = 不在当前收纳范围内
+ */
+export function previewCover(input: unknown): {
+  coverPhotoId: string | null
+  reason: 'removed' | 'outside' | null
+  photos: { id: string; thumbnailUrl: string | null }[]
+} {
+  const body = asBody(input)
+  assertKeys(body, ['filter', 'albumId', 'coverPhotoId'])
+  const scope = previewScope(body.albumId, validateFilter(body.filter))
+  const selected = typeof body.coverPhotoId === 'string' && body.coverPhotoId ? body.coverPhotoId : null
+  if (!scope) return { coverPhotoId: null, reason: null, photos: [] }
+  const db = getDB()
+  const { cover, chosen } = pickCover(scope.where, scope.params, selected)
+  let reason: 'removed' | 'outside' | null = null
+  if (selected && !chosen) {
+    const removed = body.albumId != null && db.prepare('SELECT 1 FROM album_photos WHERE albumId = ? AND photoId = ? AND mode = -1').get(body.albumId, selected)
+    reason = removed ? 'removed' : 'outside'
+  }
+  const { edited } = db.prepare(`SELECT COALESCE(SUM(p.isEdited = 1), 0) AS edited FROM photos p WHERE ${scope.where}`).get(...scope.params) as { edited: number }
+  const thumb = db.prepare('SELECT thumbnailUrl FROM photos WHERE id = ?')
+  const photos = pickPreviewIds(scope.where, scope.params, cover, edited).map((id) => ({
+    id,
+    thumbnailUrl: (thumb.get(id) as { thumbnailUrl: string | null }).thumbnailUrl,
+  }))
+  return { coverPhotoId: cover, reason, photos }
+}
+
 /** 新建相册会收进哪些照片：给定筛选条件，返回数量、成片数、日期范围、按时间均匀取样的若干张和零匹配诊断 */
 export function previewFilter(input: unknown): {
   total: number
@@ -450,12 +491,13 @@ export function previewFilter(input: unknown): {
   zeroHint: ZeroHint | null
 } {
   const body = asBody(input)
-  assertKeys(body, ['filter', 'limit'])
+  assertKeys(body, ['filter', 'limit', 'albumId'])
   const filter = validateFilter(body.filter)
-  if (isEmptyFilter(filter)) return { total: 0, editedCount: 0, dateFrom: null, dateTo: null, sample: [], zeroHint: null } // 没有条件的相册只含手动加入的照片
+  const scope = previewScope(body.albumId, filter)
+  if (!scope) return { total: 0, editedCount: 0, dateFrom: null, dateTo: null, sample: [], zeroHint: null } // 没有条件的相册只含手动加入的照片
   const limit = body.limit == null ? 12 : body.limit
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0 || limit > 1000) throw new ApiError(400, 'limit 必须是 0 到 1000 之间的整数')
-  const { where, params } = filterToSql(filter)
+  const { where, params } = scope
   const db = getDB()
   const stat = db
     .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(p.isEdited = 1), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
@@ -489,7 +531,7 @@ export function previewFilter(input: unknown): {
     }
   }
 
-  const zeroHint = stat.n === 0 ? diagnoseZeroFilter(filter) : null
+  const zeroHint = stat.n === 0 && !isEmptyFilter(filter) ? diagnoseZeroFilter(filter) : null
   return { total: stat.n, editedCount: stat.edited, dateFrom: stat.dFrom, dateTo: stat.dTo, sample, zeroHint }
 }
 
@@ -499,14 +541,14 @@ export function previewFilter(input: unknown): {
  */
 export function previewFilterPage(input: unknown): { photos: { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isEdited: number | null; localDay: string | null }[] } {
   const body = asBody(input)
-  assertKeys(body, ['filter', 'offset', 'limit'])
-  const filter = validateFilter(body.filter)
-  if (isEmptyFilter(filter)) return { photos: [] }
+  assertKeys(body, ['filter', 'offset', 'limit', 'albumId'])
+  const scope = previewScope(body.albumId, validateFilter(body.filter))
+  if (!scope) return { photos: [] }
   const limit = body.limit == null ? 60 : body.limit
   const offset = body.offset == null ? 0 : body.offset
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 500) throw new ApiError(400, 'limit 必须是 1 到 500 之间的整数')
   if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0) throw new ApiError(400, 'offset 必须是不小于 0 的整数')
-  const { where, params } = filterToSql(filter)
+  const { where, params } = scope
   const photos = getDB()
     .prepare(
       `SELECT p.id, p.thumbnailUrl, p.miniThumbnailUrl, p.isEdited, ${DAY_SQL()} AS localDay FROM photos p WHERE ${where}

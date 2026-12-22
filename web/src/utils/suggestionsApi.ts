@@ -356,7 +356,7 @@ export type DraftScope = { presetId?: string; overrides?: Partial<PresetParams> 
 export const querySuggestions = (body: DraftScope & { includeDismissed?: boolean } = {}, signal?: AbortSignal) =>
   postRead<SuggestionsResult>('/api/suggestions/query', body, signal)
 
-export const confirmSuggestion = (body: DraftScope & { draftId: string; name?: string; description?: string }) =>
+export const confirmSuggestion = (body: DraftScope & { draftId: string; name?: string; description?: string; coverPhotoId?: string }) =>
   mutate<{ draft: Draft; album: AlbumSummary }>('POST', '/api/suggestions/confirm', body).then((r) => ({ ...r, album: created(r.album) }))
 
 export type BatchConfirmScopeItem = DraftScope & { draftId: string; name?: string; description?: string }
@@ -406,12 +406,22 @@ export const restoreDismissed = (id: number) => mutate<{ restored: true; dismiss
 // ---------- 按自定义范围收入相册 ----------
 
 /** 按筛选条件预览会收进多少张，并按时间均匀取样若干张缩略图 */
-export const previewFilter = (filter: PhotoFilter, limit = 12, signal?: AbortSignal) =>
-  postRead<FilterPreview>('/api/albums/preview', { filter, limit }, signal)
+export const previewFilter = (filter: PhotoFilter, limit = 12, signal?: AbortSignal, albumId?: number) =>
+  postRead<FilterPreview>('/api/albums/preview', { filter, limit, albumId }, signal)
 
 /** 预览网格：命中的照片按拍摄时间顺序分批取（offset 起 limit 张） */
-export const previewFilterPage = (filter: PhotoFilter, offset: number, limit = 60, signal?: AbortSignal) =>
-  postRead<{ photos: PreviewTile[] }>('/api/albums/preview/page', { filter, offset, limit }, signal)
+export const previewFilterPage = (filter: PhotoFilter, offset: number, limit = 60, signal?: AbortSignal, albumId?: number) =>
+  postRead<{ photos: PreviewTile[] }>('/api/albums/preview/page', { filter, offset, limit, albumId }, signal)
+
+export type CoverPreview = {
+  coverPhotoId: string | null // 保存后实际用哪张
+  reason: 'removed' | 'outside' | null // 所选封面暂时用不上的原因
+  photos: { id: string; thumbnailUrl: string | null }[] // 相册墙上叠放的几张，第一张是封面
+}
+
+/** 保存前的封面预览；albumId 省略表示还没建的相册 */
+export const previewCover = (body: { filter: PhotoFilter; albumId?: number; coverPhotoId: string | null }, signal?: AbortSignal) =>
+  postRead<CoverPreview>('/api/albums/cover/preview', body, signal)
 
 /** 按当前条件计算全部维度的分面计数（每个维度排除自身条件） */
 export const fetchAlbumFacets = (filter: PhotoFilter, signal?: AbortSignal) =>
@@ -436,7 +446,7 @@ export async function fetchCityStats(filter: PhotoFilter, signal?: AbortSignal):
 }
 
 /** 用自定义的筛选条件新建正式相册（单条草稿改过收纳范围时用；不改动预设） */
-export const createAlbumWithFilter = (body: { name: string; description?: string | null; filter: PhotoFilter }) =>
+export const createAlbumWithFilter = (body: { name: string; description?: string | null; filter: PhotoFilter; coverPhotoId?: string }) =>
   mutate<AlbumSummary>('POST', '/api/albums', body).then(created)
 
 // ---------- 参数工具 ----------

@@ -8,6 +8,8 @@
       v-model:filter="filter"
       v-model:changed="changed"
       v-model:valid="valid"
+      v-model:cover-id="coverId"
+      :cover-for="{}"
       :base-filter="baseFilter"
       compact
       require-dates
@@ -61,6 +63,7 @@ const changed = ref(false)
 const valid = ref(true)
 const busy = ref(false)
 const error = ref('')
+const coverId = ref<string | null>(null)
 
 const reasonText = computed(() => props.draft.reason.replace(/^按「[^」]*」识别[：:]\s*/, ''))
 
@@ -83,11 +86,12 @@ async function submit() {
   try {
     const desc = description.value.trim()
     let album: AlbumSummary
+    const cover = coverId.value ? { coverPhotoId: coverId.value } : {}
     if (!changed.value) {
-      const r = await confirmSuggestion({ ...props.scope, draftId: props.draft.draftId, name: name.value.trim(), ...(desc ? { description: desc } : {}) })
+      const r = await confirmSuggestion({ ...props.scope, draftId: props.draft.draftId, name: name.value.trim(), ...(desc ? { description: desc } : {}), ...cover })
       album = r.album
     } else {
-      album = await createAlbumWithFilter({ name: name.value.trim(), description: desc || null, filter: filter.value })
+      album = await createAlbumWithFilter({ name: name.value.trim(), description: desc || null, filter: filter.value, ...cover })
     }
     emit('done', album)
   } catch (e: any) {

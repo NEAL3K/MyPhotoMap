@@ -1,5 +1,5 @@
 <template>
-  <div class="af" :class="{ 'is-split': !!baseFilter && !compact, 'is-compact': compact, 'is-meta-only': !baseFilter }">
+  <div class="af" :class="{ 'is-split': hasPreview && !compact, 'is-compact': compact, 'is-meta-only': !hasPreview }">
     <!-- 左栏：名称、说明、一句话条件 -->
     <div class="af-left">
       <div class="af-meta">
@@ -24,6 +24,19 @@
           />
         </label>
       </div>
+
+      <!-- 封面：左边是相册墙上的样子，在右侧（紧凑版在下方）的照片里点一张设定 -->
+      <section v-if="coverFor" class="cv" aria-labelledby="cv-title">
+        <h3 id="cv-title" class="af-label">封面</h3>
+        <div class="cv-row">
+          <AlbumStack class="cv-stack" :urls="coverUrls" :empty="!coverUrls.length" />
+          <div class="cv-text" aria-live="polite">
+            <span class="cv-state">{{ coverState }}</span>
+            <span class="cv-hint">{{ coverHint }}</span>
+            <button type="button" class="sf-reset cv-reset" :class="{ 'is-hidden': !coverId }" :tabindex="coverId ? 0 : -1" @click="coverId = null">恢复自动</button>
+          </div>
+        </div>
+      </section>
 
       <!-- 一句话拼出的收纳范围 -->
       <section v-if="baseFilter" class="sf" aria-labelledby="sf-title">
@@ -58,20 +71,20 @@
     </div>
 
     <!-- 右栏：实时预览。摘要区与照片网格的高度固定，任何状态下网格的起点都不动 -->
-    <aside v-if="baseFilter" class="pv" :class="{ dim: previewing, 'is-compact': compact }" aria-live="polite">
-      <div class="pv-head">
+    <aside v-if="hasPreview" class="pv" :class="{ dim: previewing, 'is-compact': compact }">
+      <div class="pv-head" aria-live="polite">
         <p v-if="!dateOk" class="pv-count is-muted">日期范围有误</p>
         <p v-else-if="isEmpty" class="pv-count is-muted">{{ previewEmptyText }}</p>
         <p v-else-if="previewError" class="pv-count is-err">{{ previewError }}</p>
         <p v-else class="pv-count">
-          <span class="pv-lead">将收进</span>
+          <span class="pv-lead">{{ coverFor?.albumId ? '相册共' : '将收进' }}</span>
           <b class="pv-num">{{ formattedCount }}</b>
           <span class="pv-unit">张</span>
         </p>
         <p class="pv-sub">{{ previewMeta || '\u00a0' }}</p>
       </div>
 
-      <p v-if="previewNote" class="pv-note">{{ previewNote }}</p>
+      <p v-if="coverFor" class="pv-note">点一张照片，设为封面</p>
 
       <!-- 照片网格：高度固定，在内部滚动看完全部命中的照片，到底再分批取 -->
       <div ref="gridEl" class="pv-grid-wrap">
@@ -84,9 +97,20 @@
           <span v-else>当前条件组合没有匹配的照片，请放宽或移除某个条件。</span>
         </div>
         <div v-else-if="tiles.length && !isEmpty && dateOk" class="pv-grid">
-          <div v-for="p in tiles" :key="p.id" class="pv-tile">
+          <component
+            :is="coverFor ? 'button' : 'div'"
+            v-for="p in tiles"
+            :key="p.id"
+            :type="coverFor ? 'button' : undefined"
+            class="pv-tile"
+            :class="{ 'is-pick': coverFor, 'is-cover': p.id === cover?.coverPhotoId, 'is-auto': p.id === cover?.coverPhotoId && p.id !== coverId }"
+            :aria-label="coverFor ? `设为封面${p.localDay ? `（${p.localDay}）` : ''}` : undefined"
+            :aria-pressed="coverFor ? p.id === coverId : undefined"
+            @click="coverFor && (coverId = p.id)"
+          >
             <img :src="p.miniThumbnailUrl || p.thumbnailUrl || ''" alt="" loading="lazy" decoding="async" draggable="false" />
-          </div>
+            <span v-if="coverFor" class="pv-badge" aria-hidden="true">{{ p.id === cover?.coverPhotoId ? '封面' : '设为封面' }}</span>
+          </component>
           <div v-if="hasMore" ref="sentinelEl" class="pv-more" aria-hidden="true"></div>
         </div>
         <div v-else-if="isEmpty || !dateOk || previewing" class="pv-grid pv-blanks" aria-hidden="true">
@@ -100,8 +124,9 @@
 
 <script setup lang="ts">
 /**
- * 相册名称、说明与「一句话」收纳范围表单，带右侧实时预览（大数字滚动 + 均匀取样拼贴 + 零匹配诊断）。
+ * 相册名称、说明、封面与「一句话」收纳范围表单，带右侧实时预览（大数字滚动 + 均匀取样拼贴 + 零匹配诊断）。
  * 由 AlbumCreateDialog、AlbumSettingsDialog、SuggestionConfirm、AlbumSplitDialog（baseFilter=null）共用。
+ * - 封面只在传了 coverFor 时出现（相册设置、建议确认）；给了 albumId 时右侧列出实际成员，含手动加入、不含手动移出。
  * - 不同维度之间是「并且」，同一维度内部（含地点跨层级）是「或者」。
  * - 条件块与浮层复用 FilterSentence.vue，浮层候选项使用分面计数（排除自身维度），0 张变灰不可选。
  */
@@ -117,19 +142,24 @@ import {
 } from '../../utils/filterSummary'
 import {
   fetchAlbumFacets,
+  previewCover,
   previewFilter,
   previewFilterPage,
   type AlbumFacetsResult,
+  type CoverPreview,
   type FacetDimKey,
   type FilterPreview,
   type PhotoFilter,
   type PreviewTile,
 } from '../../utils/suggestionsApi'
 import { folderDisplayName } from '../../utils/folderSelection'
+import AlbumStack from './AlbumStack.vue'
 import FilterSentence from './filter/FilterSentence.vue'
 
 const props = withDefaults(defineProps<{
   baseFilter: PhotoFilter | null
+  /** 传了才能选封面；albumId 省略表示还没建的相册 */
+  coverFor?: { albumId?: number } | null
   /** 初始填入的筛选条件（默认等于 baseFilter）；例如从画廊「存成相册」带入时，清空按钮仍能回到空范围 */
   initialFilter?: PhotoFilter | null
   /** 建议确认等较窄容器内使用单栏紧凑布局 */
@@ -142,12 +172,12 @@ const props = withDefaults(defineProps<{
   placeDefaultTab?: 'tree' | 'groups'
   resetLabel?: string
   rangeHint?: string
-  previewNote?: string
   emptyHint?: string
   emptySoft?: boolean
   previewEmptyText?: string
   namePlaceholder?: string
 }>(), {
+  coverFor: null,
   compact: false,
   requireDates: false,
   resetLabel: '回到原来的范围',
@@ -162,6 +192,10 @@ const description = defineModel<string>('description', { required: true })
 const filter = defineModel<PhotoFilter | null>('filter', { default: null })
 const changed = defineModel<boolean>('changed', { default: false })
 const valid = defineModel<boolean>('valid', { default: true })
+const coverId = defineModel<string | null>('coverId', { default: null })
+
+const hasPreview = computed(() => !!props.baseFilter || !!props.coverFor)
+const albumId = props.coverFor?.albumId
 
 const baseClean = cleanFilter(props.baseFilter)
 const baseSig = props.baseFilter ? filterSignature(baseClean) : 'null'
@@ -229,6 +263,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (previewTimer != null) clearTimeout(previewTimer)
   if (facetsTimer != null) clearTimeout(facetsTimer)
+  if (coverTimer != null) clearTimeout(coverTimer)
+  coverCtrl?.abort()
   if (countRaf != null) cancelAnimationFrame(countRaf)
   previewCtrl?.abort()
   pageCtrl?.abort()
@@ -320,12 +356,12 @@ let gridGen = 0 // 条件变了就加一，过期的分批结果丢弃
 const showZero = computed(() => !!preview.value && preview.value.total === 0 && !isEmpty.value && dateOk.value && !previewError.value)
 
 async function loadMore() {
-  if (loadingMore || !hasMore.value || !props.baseFilter) return
+  if (loadingMore || !hasMore.value || !hasPreview.value) return
   loadingMore = true
   const gen = gridGen
   const ctrl = (pageCtrl = new AbortController())
   try {
-    const r = await previewFilterPage(cleanFilter(currentObj.value), tiles.value.length, PAGE_SIZE, ctrl.signal)
+    const r = await previewFilterPage(cleanFilter(currentObj.value), tiles.value.length, PAGE_SIZE, ctrl.signal, albumId)
     if (gen !== gridGen) return
     tiles.value = tiles.value.concat(r.photos)
     hasMore.value = r.photos.length === PAGE_SIZE && tiles.value.length < (preview.value?.total ?? 0)
@@ -351,7 +387,7 @@ function observeSentinel() {
 watch([sentinelEl, () => tiles.value.length], () => nextTick(observeSentinel), { flush: 'post' })
 
 function schedulePreview(delay = 150) {
-  if (!props.baseFilter) return
+  if (!hasPreview.value) return
   if (previewTimer != null) clearTimeout(previewTimer)
   if (!dateOk.value || isEmpty.value) {
     previewCtrl?.abort()
@@ -378,8 +414,8 @@ function schedulePreview(delay = 150) {
     try {
       const f = cleanFilter(currentObj.value)
       const [r, page] = await Promise.all([
-        previewFilter(f, 0, mine.signal),
-        previewFilterPage(f, 0, PAGE_SIZE, mine.signal),
+        previewFilter(f, 0, mine.signal, albumId),
+        previewFilterPage(f, 0, PAGE_SIZE, mine.signal, albumId),
       ])
       if (mine !== previewCtrl || gen !== gridGen) return
       preview.value = r
@@ -403,9 +439,54 @@ watch(
     ensureFacets(150)
   },
 )
-if (props.baseFilter) {
+if (hasPreview.value) {
   schedulePreview(0)
 }
+
+// ---- 封面预览：范围或所选封面变了就重新问服务端，实际用哪张、叠放哪几张都由它决定 ----
+const cover = ref<CoverPreview | null>(null)
+const coverError = ref('')
+let coverTimer: number | null = null
+let coverCtrl: AbortController | null = null
+
+function scheduleCover(delay = 150) {
+  if (!props.coverFor) return
+  if (coverTimer != null) clearTimeout(coverTimer)
+  coverCtrl?.abort()
+  coverError.value = ''
+  if (!dateOk.value || isEmpty.value) {
+    cover.value = null
+    return
+  }
+  coverTimer = window.setTimeout(async () => {
+    coverTimer = null
+    const mine = (coverCtrl = new AbortController())
+    try {
+      const r = await previewCover({ filter: cleanFilter(currentObj.value), albumId, coverPhotoId: coverId.value }, mine.signal)
+      if (mine === coverCtrl) cover.value = r
+    } catch (e: any) {
+      if (mine !== coverCtrl || e?.name === 'AbortError') return
+      cover.value = null
+      coverError.value = e?.message || '读取封面失败'
+    }
+  }, delay)
+}
+
+watch(() => filterSignature(currentObj.value), () => scheduleCover())
+watch(coverId, () => scheduleCover(0))
+scheduleCover(0)
+
+const coverUrls = computed(() => cover.value?.photos.map((p) => p.thumbnailUrl) ?? [])
+const coverState = computed(() => (cover.value && coverId.value === cover.value.coverPhotoId ? '已选封面' : '自动'))
+const coverHint = computed(() => {
+  if (coverError.value) return coverError.value
+  const c = cover.value
+  if (!c) return ''
+  if (c.reason === 'removed') return '所选封面已移出相册，暂用最早拍摄的一张'
+  if (c.reason === 'outside') return '所选封面不在当前范围内，暂用最早拍摄的一张'
+  if (!c.coverPhotoId) return '相册里还没有照片'
+  return coverId.value ? '' : '使用最早拍摄的一张'
+})
 </script>
 
 <style scoped>
@@ -454,6 +535,57 @@ if (props.baseFilter) {
   font-weight: 600;
   color: var(--p-muted);
   letter-spacing: 0.04em;
+}
+
+.cv {
+  display: grid;
+  gap: 6px;
+  /* AlbumStack 的相纸颜色和投影由使用它的页面给（相册墙同值） */
+  --card-paper: #fbf9f5;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+html.dark .cv {
+  --card-paper: #181816;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.cv h3 {
+  margin: 0;
+}
+
+.cv-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 112px;
+}
+
+.cv-stack {
+  flex: none;
+  width: 128px;
+  margin: 6px 10px;
+}
+
+.cv-text {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+  font-size: 15px;
+  color: var(--p-text);
+}
+
+/* 说明预留两行，有没有原因提示都不挤动下面的内容 */
+.cv-hint {
+  min-height: 39px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--p-muted);
+}
+
+.cv-reset {
+  padding-left: 0;
 }
 
 .af-opt {
@@ -706,6 +838,75 @@ html.dark .pv-count.is-err {
   border-radius: 8px;
   overflow: hidden;
   background: color-mix(in srgb, var(--p-text) 5%, transparent);
+}
+
+.pv-tile.is-pick {
+  position: relative;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+}
+
+/* 描边画在图片之上、缩在格子里面，不被网格的滚动区裁掉 */
+.pv-tile.is-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px var(--sg-accent);
+}
+
+.pv-tile.is-auto::after {
+  box-shadow: inset 0 0 0 2px var(--p-muted);
+}
+
+.pv-tile.is-pick:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: -2px;
+}
+
+.pv-badge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 0 5px;
+  font-size: 12px;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72));
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.pv-tile.is-pick:hover .pv-badge,
+.pv-tile.is-pick:focus-visible .pv-badge {
+  opacity: 1;
+}
+
+.pv-tile.is-cover .pv-badge {
+  left: 6px;
+  right: auto;
+  top: 6px;
+  bottom: auto;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-weight: 600;
+  color: #fffaf0;
+  background: var(--sg-accent);
+  opacity: 1;
+}
+
+html.dark .pv-tile.is-cover .pv-badge {
+  color: #1a1610;
+}
+
+.pv-tile.is-auto .pv-badge {
+  color: var(--sg-panel);
+  background: var(--p-muted);
+}
+
+html[data-motion='low'] .pv-badge {
+  transition: none;
 }
 
 .pv-tile img {
