@@ -1,7 +1,6 @@
-import type { Photo, PhotoExif } from '../stores/photos'
+import type { Photo } from '../stores/photos'
 import type { AlbumFilter, AlbumFacets, FacetOption } from '../components/album/types'
-import { cameraName, lensName } from './cameraNames'
-import { photoDayKey, photoHour } from './localDay'
+import { photoDayKey } from './localDay'
 
 /**
  * 相册内页的精细筛选：只在前端对已加载的照片做，不改相册成员。
@@ -11,15 +10,9 @@ import { photoDayKey, photoHour } from './localDay'
 
 export const UNKNOWN_DAY = '未知日期'
 
-// ---------- 焦段 ----------
-
-/** 焦距（mm）：EXIF 里可能是数字，也可能是 "31.0 mm" 这样的字符串；小于 0.5mm（四舍五入为 0，如异常值 "0.1 mm" / "0.0 mm"）视作无效返回 null */
-export function parseFocalMm(exif: PhotoExif | null | undefined): number | null {
-  const v = exif?.FocalLength
-  if (v == null) return null
-  const n = typeof v === 'number' ? v : parseFloat(String(v).replace(',', '.'))
-  return Number.isFinite(n) && n >= 0.5 ? n : null
-}
+// ---------- 焦段、时段的名称 ----------
+// 每张照片属于哪个区间由服务端算好（photo.focalBand / lightSlot），这里只有区间的名称和顺序。
+// 条件块、排布标题要当场显示，不能等请求，所以名称留了这一份；另一份在 server/src/services/filterDefs.ts（测试比对）
 
 export interface FocalBand {
   key: string
@@ -27,7 +20,7 @@ export interface FocalBand {
   range: string
 }
 
-// 常用摄影焦段，由短到长；判断时先把焦距四舍五入到整数 mm，与区间写法一致
+// 由短到长
 export const FOCAL_BANDS: FocalBand[] = [
   { key: 'ultra', label: '超广', range: '<24mm' },
   { key: 'wide', label: '广角', range: '24–35mm' },
@@ -35,14 +28,6 @@ export const FOCAL_BANDS: FocalBand[] = [
   { key: 'mid-tele', label: '中长焦', range: '71–135mm' },
   { key: 'tele', label: '长焦', range: '>135mm' },
 ]
-
-export function focalBandOf(mm: number): FocalBand {
-  const r = Math.round(mm)
-  const key = r < 24 ? 'ultra' : r <= 35 ? 'wide' : r <= 70 ? 'standard' : r <= 135 ? 'mid-tele' : 'tele'
-  return FOCAL_BANDS.find((b) => b.key === key)!
-}
-
-// ---------- 光线时段 ----------
 
 export interface LightSlot {
   key: string
@@ -58,22 +43,13 @@ export const LIGHT_SLOTS: LightSlot[] = [
   { key: 'night', label: '夜晚', range: '20–05' },
 ]
 
-export function lightSlotOf(photo: Pick<Photo, 'dateTaken'>): LightSlot | null {
-  const h = photoHour(photo)
-  if (h == null) return null
-  const key = h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : h >= 17 && h < 20 ? 'dusk' : 'night'
-  return LIGHT_SLOTS.find((s) => s.key === key)!
-}
-
 // ---------- 单张照片的各维度取值 ----------
 
-/** 地点：优先具体地名（手动地名 > 自动地名），没有再退到城市；都没有返回 null */
-export function placeLabel(p: Photo): string | null {
-  return p.placeOverride?.trim() || p.locationName?.trim() || p.city?.trim() || null
-}
+/** 地点：照片的最终地名（服务端按 placeName.ts 写好）；没有返回 null */
+export const placeLabel = (p: Photo): string | null => p.locationName?.trim() || null
 
-const cameraOf = (p: Photo) => (p.exif ? cameraName(p.exif)?.trim() || null : null)
-const lensOf = (p: Photo) => (p.exif ? lensName(p.exif)?.trim() || null : null)
+const cameraOf = (p: Photo) => p.cameraName?.trim() || null
+const lensOf = (p: Photo) => p.lensName?.trim() || null
 const dayOf = (p: Photo) => photoDayKey(p) ?? UNKNOWN_DAY
 
 // ---------- 筛选条件 ----------
@@ -108,10 +84,10 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
     if (!v || !f.lenses.includes(v)) return false
   }
   if (f.focalBands.length || hasFocalRange(f)) {
-    const mm = parseFocalMm(p.exif)
+    const mm = p.focalMm
     if (mm == null) return false
     if (f.focalBands.length) {
-      if (!f.focalBands.includes(focalBandOf(mm).key)) return false
+      if (!p.focalBand || !f.focalBands.includes(p.focalBand)) return false
     } else {
       // 起止填反时当作互换；按四舍五入后的整数 mm 比较，与区间一致
       const a = f.focalMin ?? 0
@@ -128,8 +104,7 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
   }
   if (f.days.length && !f.days.includes(dayOf(p))) return false
   if (f.slots.length) {
-    const s = lightSlotOf(p)
-    if (!s || !f.slots.includes(s.key)) return false
+    if (!p.lightSlot || !f.slots.includes(p.lightSlot)) return false
   }
   return true
 }
@@ -163,15 +138,12 @@ export function computeFacets(photos: Photo[]): AlbumFacets {
   let min = Infinity
   let max = -Infinity
   for (const p of photos) {
-    const mm = parseFocalMm(p.exif)
-    if (mm != null) {
-      const k = focalBandOf(mm).key
-      bandCount.set(k, (bandCount.get(k) ?? 0) + 1)
-      min = Math.min(min, mm)
-      max = Math.max(max, mm)
+    if (p.focalMm != null && p.focalBand) {
+      bandCount.set(p.focalBand, (bandCount.get(p.focalBand) ?? 0) + 1)
+      min = Math.min(min, p.focalMm)
+      max = Math.max(max, p.focalMm)
     }
-    const s = lightSlotOf(p)
-    if (s) slotCount.set(s.key, (slotCount.get(s.key) ?? 0) + 1)
+    if (p.lightSlot) slotCount.set(p.lightSlot, (slotCount.get(p.lightSlot) ?? 0) + 1)
   }
   const days = countBy(photos, dayOf)
   return {

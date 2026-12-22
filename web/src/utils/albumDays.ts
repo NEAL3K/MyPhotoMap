@@ -2,8 +2,7 @@ import type { Photo } from '../stores/photos'
 import type { AlbumCluster, LayoutMode } from '../components/album/types'
 import { dayPlaceLabel } from './dayPlaceLabel'
 import { photoDayKey, takenMs } from './localDay'
-import { FOCAL_BANDS, LIGHT_SLOTS, UNKNOWN_DAY, focalBandOf, lightSlotOf, parseFocalMm, placeLabel } from './albumFilter'
-import { lensName } from './cameraNames'
+import { FOCAL_BANDS, LIGHT_SLOTS, UNKNOWN_DAY, placeLabel } from './albumFilter'
 
 function takenTime(p: Photo): number {
   return takenMs(p) ?? Infinity
@@ -85,7 +84,7 @@ export function groupAlbumClusters(photos: Photo[], mode: LayoutMode, onlyEdited
         break
       }
       case 'slot': {
-        const s = lightSlotOf(p)
+        const s = LIGHT_SLOTS.find((x) => x.key === p.lightSlot)
         if (s) add(s.key, `${s.label} ${s.range}`, s.label, LIGHT_SLOTS.indexOf(s), p)
         else add('unknown', '未知时段', '未知', LAST, p)
         break
@@ -97,15 +96,14 @@ export function groupAlbumClusters(photos: Photo[], mode: LayoutMode, onlyEdited
         break
       }
       case 'lens': {
-        const v = p.exif ? lensName(p.exif)?.trim() : ''
+        const v = p.lensName?.trim()
         if (v) add('l:' + v, v, lensTag(v), 0, p)
         else add('unknown', '未知镜头', '未知', LAST, p)
         break
       }
       case 'focal': {
-        const mm = parseFocalMm(p.exif)
-        if (mm != null) {
-          const b = focalBandOf(mm)
+        const b = FOCAL_BANDS.find((x) => x.key === p.focalBand)
+        if (b) {
           add(b.key, `${b.label} ${b.range}`, b.label, FOCAL_BANDS.indexOf(b), p)
         } else add('unknown', '未知焦段', '未知', LAST, p)
         break

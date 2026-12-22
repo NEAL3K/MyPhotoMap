@@ -2,7 +2,7 @@ import type { Photo } from '../stores/photos'
 
 /**
  * 拍摄时间：photo.dateTaken 是照片里记录的钟点（YYYY-MM-DDTHH:mm:ss.sss，不带时区），时区另存在 photo.tzOffset。
- * 显示、分天、时段直接读钟点，不做任何换算；只有比较先后时才用 takenMs。
+ * 显示、分天直接读钟点，不做任何换算（时段由服务端按钟点算好）；只有比较先后时才用 takenMs。
  * 与服务端 server/src/services/days.ts 互为镜像（界面要当场排序、分组），改动时两边同步。
  */
 
@@ -56,10 +56,4 @@ export function instantWallTime(iso: string | null | undefined, offset?: string 
 /** 一张照片所属的天（YYYY-MM-DD）；没有有效拍摄时间返回 null */
 export function photoDayKey(photo: Pick<Photo, 'dateTaken'>): string | null {
     return photo.dateTaken && /^\d{4}-\d\d-\d\d/.test(photo.dateTaken) ? photo.dateTaken.slice(0, 10) : null
-}
-
-/** 拍摄时的小时（0–23）；没有返回 null */
-export function photoHour(photo: Pick<Photo, 'dateTaken'>): number | null {
-    const m = photo.dateTaken?.match(/^\d{4}-\d\d-\d\dT(\d\d)/)
-    return m ? Number(m[1]) : null
 }
