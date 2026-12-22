@@ -2,7 +2,7 @@
     <div ref="containerRef" class="photo-group" :class="{ collapsed, packed: isPacked }" :style="[LAYOUT_CSS_VARS, groupStyle]">
         <!-- 并排行的日期标签条：始终渲染（不随懒加载卸载），让时间轴与热力图按 id 找到的锚点一直存在；
              列网格与下方瀑布流一致，每个标签对齐到自己那天的起始列 -->
-        <div v-if="packedDays" class="packed-labels" :style="labelsStyle">
+        <div v-if="packedDays" class="packed-labels" :data-month="monthOfDay(packedDays[0].fullDate)" :style="labelsStyle">
             <span v-for="(d, di) in packedDays" :key="d.fullDate" :id="`day-${d.fullDate}`" class="packed-label"
                 :class="{ selectable: selectMode }"
                 :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.cards.length}` }"
@@ -105,7 +105,8 @@ import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
 import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
-import { dayPlaceLabel } from '../../utils/dayPlaceLabel'
+import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
+import { monthOfDay } from './readingPosition'
 import {
     gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
     registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT, LAYOUT_CSS_VARS,
@@ -261,7 +262,7 @@ const dayStarts = computed<number[]>(() => {
 // 按并排行缓存，只依赖这几天照片的地名与城市，地名被修改时自动更新
 const dayPlaces = computed<string[]>(() => (props.packedDays ?? []).map(d => dayPlaceLabel(d.photos)))
 const dayLabels = computed<string[]>(() =>
-    (props.packedDays ?? []).map((d, i) => (dayPlaces.value[i] ? `${d.date}日 · ${dayPlaces.value[i]}` : `${d.date}日`))
+    (props.packedDays ?? []).map((d, i) => withPlace(`${d.date}日`, dayPlaces.value[i]))
 )
 const dayTips = computed<string[]>(() => dayLabels.value.map((l, i) => (dayPlaces.value[i] ? l : '')))
 const labelsStyle = computed(() => {
@@ -415,8 +416,8 @@ function formatDate(p: { dateTaken?: string }) {
     gap: 6px;
     min-width: 0;
     padding-left: 4px;
-    /* 避免时间轴/热力图跳转时把标签藏到固定顶栏下面 */
-    scroll-margin-top: 88px;
+    /* 时间轴/热力图跳转的落点：让开顶栏和固定行 */
+    scroll-margin-top: var(--pin-scroll-margin, 88px);
     font-family: var(--font-kaiti);
     font-size: 15px;
     font-weight: 500;

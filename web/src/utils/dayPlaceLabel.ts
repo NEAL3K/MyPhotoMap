@@ -6,6 +6,11 @@ function takenTime(p: Photo): number {
     return takenMs(p) ?? Infinity
 }
 
+/** 日期标签的写法：有地点时接在日期后面，如「7日 · 卡尔顿」 */
+export function withPlace(date: string, place: string): string {
+    return place ? `${date} · ${place}` : date
+}
+
 /**
  * 画廊日期标签里的地点部分（不含日期与分隔符）；当天没有任何地名时返回 ''。
  *
