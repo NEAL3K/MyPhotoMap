@@ -416,34 +416,32 @@ onUnmounted(() => {
 }
 
 /* 深色模式 */
-@media (prefers-color-scheme: dark) {
-  .cluster-preview,
-  .single-preview {
-    background: rgba(30, 30, 30, 0.98);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3),
-                0 2px 8px rgba(0, 0, 0, 0.2),
-                inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-  }
+html.dark .cluster-preview,
+html.dark .single-preview {
+  background: rgba(30, 30, 30, 0.98);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3),
+              0 2px 8px rgba(0, 0, 0, 0.2),
+              inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
 
-  .thumbnail-item {
-    background: #2a2a2a;
-  }
+html.dark .thumbnail-item {
+  background: #2a2a2a;
+}
 
-  .more-indicator {
-    color: #aaa;
-  }
+html.dark .more-indicator {
+  color: #aaa;
+}
 
-  .preview-image-container {
-    background: #2a2a2a;
-  }
+html.dark .preview-image-container {
+  background: #2a2a2a;
+}
 
-  .preview-title {
-    color: #f5f5f5;
-  }
+html.dark .preview-title {
+  color: #f5f5f5;
+}
 
-  .meta-item {
-    color: #aaa;
-  }
+html.dark .meta-item {
+  color: #aaa;
 }
 
 /* 过渡动画类 */

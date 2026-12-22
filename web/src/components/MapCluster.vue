@@ -266,10 +266,8 @@ const badgeHeight = computed(() => {
 /* 清理：不再使用 border 宽度降级（已改为 inset 内边框） */
 
 /* 深色模式适配 */
-@media (prefers-color-scheme: dark) {
-  .preview-placeholder {
-    background: #2a2a2a;
-    color: #666;
-  }
+html.dark .preview-placeholder {
+  background: #2a2a2a;
+  color: #666;
 }
 </style>
