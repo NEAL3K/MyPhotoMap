@@ -79,7 +79,6 @@ describe('拍摄时间存钟点', () => {
         const r = row('recorded')
         assert.equal(web.localWallTime(r.dateTaken)?.toISOString(), '2024-12-31T23:30:00.000Z')
         assert.equal(web.photoDayKey(r), '2024-12-31')
-        assert.equal(web.photoHour(r), 23)
         const q = queryPhotos({ dateFrom: '2024-12-31', dateTo: '2024-12-31', timeSlots: ['night'] }, {}).photos
         assert.deepEqual(q.map((p) => [p.title, p.localDay]), [['recorded', '2024-12-31']])
         assert.deepEqual(queryPhotos({ timeSlots: ['dusk'] }, {}).photos, [])

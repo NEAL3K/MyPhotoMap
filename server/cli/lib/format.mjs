@@ -52,8 +52,9 @@ export function dateRange(from, to) {
   return from === to ? from : `${from ?? '…'} ~ ${to ?? '…'}`
 }
 
-const FOCAL_LABEL = { ultra: '超广', wide: '广角', standard: '标准', 'mid-tele': '中长焦', tele: '长焦' }
-const SLOT_LABEL = { dawn: '清晨', morning: '上午', afternoon: '午后', dusk: '黄昏', night: '夜晚' }
+// 区间的中文名称；分档本身和名称的来源是 server/src/services/filterDefs.ts（命令行不引用 TS 源码，测试比对）
+export const FOCAL_LABEL = { ultra: '超广', wide: '广角', standard: '标准', 'mid-tele': '中长焦', tele: '长焦' }
+export const SLOT_LABEL = { dawn: '清晨', morning: '上午', afternoon: '午后', dusk: '黄昏', night: '夜晚' }
 const ORIENT_LABEL = { landscape: '横构图', portrait: '竖构图', square: '方构图' }
 
 /** 筛选条件的一句话描述 */

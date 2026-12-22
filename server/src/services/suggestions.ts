@@ -393,7 +393,7 @@ function rankCities(photos: Photo[]): { city: string; count: number }[] {
 function rankPlaces(photos: Photo[]): { name: string; count: number }[] {
   const m = new Map<string, number>()
   for (const p of photos) {
-    const n = p.loc || p.city
+    const n = p.loc
     if (n) m.set(n, (m.get(n) ?? 0) + 1)
   }
   return [...m.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'))

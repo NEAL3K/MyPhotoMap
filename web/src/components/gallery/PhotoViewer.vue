@@ -275,7 +275,6 @@ import { useMotion } from '../../composables/motion'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 import { usePhotosStore } from '../../stores/photos'
 import { settingsOpen } from '../../composables/settingsControl'
-import { cameraName, lensName } from '../../utils/cameraNames'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
@@ -1107,8 +1106,8 @@ const shootingRows = computed<InfoRow[]>(() => {
     const exif = photo.value?.exif
     if (!exif) return []
     return compactRows([
-        ['相机', cameraName(exif)],
-        ['镜头', lensName(exif)],
+        ['相机', photo.value?.cameraName],
+        ['镜头', photo.value?.lensName],
         ['焦距', formatFocal(exif.FocalLength)],
         ['光圈', exif.FNumber ? `f/${exif.FNumber}` : ''],
         ['快门', formatShutter(exif.ExposureTime)],
