@@ -117,7 +117,7 @@ namespace MyPhotoMapLauncher
                     if (!string.IsNullOrEmpty(pageUrl)) res.InstallerPageUrl = pageUrl;
                 }
                 if (string.IsNullOrEmpty(res.InstallerPageUrl))
-                    res.InstallerPageUrl = "https://github.com/NEAL3K/MyPhotoMap-releases/releases/latest";
+                    res.InstallerPageUrl = LauncherConfig.DefaultDownloadPageUrl;
 
                 // 底层组件（Node 版本、原生依赖、依赖列表）兼容性判断
                 AppVersionMeta localRuntime = _config.LoadRuntimeManifest();

@@ -86,7 +86,8 @@ namespace MyPhotoMapLauncher
     internal sealed class LauncherConfig
     {
         public const int DefaultPort = 5280;
-        public const string DefaultUpdateUrl = "https://api.github.com/repos/NEAL3K/MyPhotoMap-releases/releases/latest";
+        public const string DefaultUpdateUrl = "https://api.github.com/repos/NEAL3K/MyPhotoMap/releases/latest";
+        public const string DefaultDownloadPageUrl = "https://github.com/NEAL3K/MyPhotoMap/releases/latest";
         private const string RegAppKey = @"Software\MyPhotoMap";
         private const string RegRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RegRunValueName = "MyPhotoMap";

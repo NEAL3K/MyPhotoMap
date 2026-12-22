@@ -313,7 +313,8 @@ function main() {
   const updateZipSha256 = sha256File(updateZipPath)
 
   // 5. 生成更新清单和 Release 说明模板
-  const urlBase = opts.updateUrlBase || `https://github.com/NEAL3K/MyPhotoMap-releases/releases/download/v${version}`
+  const releasesUrl = 'https://github.com/NEAL3K/MyPhotoMap/releases'
+  const urlBase = opts.updateUrlBase || `${releasesUrl}/download/v${version}`
   const installerName = `MyPhotoMap-Setup-${version}.exe`
   const manifest = {
     version,
@@ -333,7 +334,7 @@ function main() {
     installer: {
       fileName: installerName,
       url: `${urlBase}/${installerName}`,
-      pageUrl: 'https://github.com/NEAL3K/MyPhotoMap-releases/releases/latest',
+      pageUrl: `${releasesUrl}/latest`,
     },
   }
   const manifestPath = path.join(opts.outDir, 'update-manifest.json')
@@ -345,12 +346,22 @@ function main() {
     '## 更新内容',
     ...(opts.notes.length ? opts.notes.map((n) => `- ${n}`) : ['- （发布前补充更新说明）']),
     '',
+    '## 安装',
+    `下载 \`${installerName}\` 并运行。需要 64 位 Windows，不需要管理员权限。`,
+    '',
+    '安装包没有数字签名，Windows 可能提示「未知发布者」，点「更多信息」→「仍要运行」。',
+    '',
+    '## 开发进展',
+    '- （发布前补充：交付了什么、工作方式的变化、下一步）',
+    '',
     '## 文件说明',
     `- 完整安装包：\`${installerName}\`（首次安装或底层组件变更时使用）`,
     `- 增量更新包：\`${updateZipName}\`（${fmtMB(updateZipSize)}，由控制面板自动下载校验）`,
     `- 版本清单：\`update-manifest.json\``,
     '',
-    `> SHA-256（\`${updateZipName}\`）：\`${updateZipSha256}\``,
+    '## 校验值',
+    `- SHA-256（\`${installerName}\`）：（发布前补充）`,
+    `- SHA-256（\`${updateZipName}\`）：\`${updateZipSha256}\``,
     '',
   ]
   fs.writeFileSync(path.join(opts.outDir, 'release-notes.md'), notesMdLines.join('\n'), 'utf8')

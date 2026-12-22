@@ -7,7 +7,8 @@
 - 给界面起名、写按钮、标签、提示、报错或确认框文案前，读 `AgentDocs/COPY.md`，遵守选词原则、去口语规则与术语表。
 - 改数据库表、照片 id 或路径、缓存文件命名、扫描或删除逻辑前，读 `AgentDocs/DATA.md`：哪些数据按照片 id、路径引用，哪些能重算、哪些是主人手动做的不能丢。新增这类表或字段时，同步更新它。
 - 开 Issue、开分支、提交、开 PR、合并前，读 `AgentDocs/WORKFLOW.md`，并遵守它。
-- 打包安装包、发布版本前，读 `docs/install.md` 第 7 节（打包、上传前检查、两个仓库的 Release）和 `packaging/README.md`。
+- 贴截图、造测试数据、写文档例子前，读 `AgentDocs/WORKFLOW.md` 第 11 节（仓库公开，哪些内容不能写进去）。
+- 打包安装包、发布版本前，读 `docs/install.md` 第 7 节（打包、上传前检查、发布 Release）和 `packaging/README.md`。
 - 写或改文档、核对文档前，读 `AgentDocs/DOCS.md`。
 - 排查主人反馈的 bug 前，读 `AgentDocs/DEBUGGING.md`。
 - 任务收尾清理临时文件，读 `AgentDocs/CLEANUP.md`。
