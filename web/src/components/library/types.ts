@@ -16,6 +16,8 @@ export type LibraryInfo = {
   placeGroups: number
   pendingGroups: number
   namedGroups: number
+  /** 按「还出现在哪些图库」分堆的地点数；合计用 placeTotals.ts */
+  placeBuckets: { key: string; groups: number; pending: number }[]
   previewMode: PreviewMode
   disabledFeatures: DisabledFeaturesMap
   lastScanAt: string | null

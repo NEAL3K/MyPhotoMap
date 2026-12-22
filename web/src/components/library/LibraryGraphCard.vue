@@ -268,7 +268,7 @@
 
     <!-- ===== 全部图库模式：汇总 + 批量操作 + 明细列表 ===== -->
     <template v-else>
-      <p v-if="batchDesc" class="lgc-desc">{{ batchDesc }}</p>
+      <p v-if="batchDesc" class="lgc-desc"><span v-tooltip="batchDescTip">{{ batchDesc }}</span></p>
       <p v-for="n in skipNotes" :key="n" class="lgc-skip-note">{{ n }}</p>
 
       <!-- 批量操作按钮：动词不带数字，具体张数与大小放确认框；不可用的操作直接隐藏 -->
@@ -370,6 +370,7 @@ import {
   type CacheKind,
   type PreviewScope,
 } from './libraryCachePlan'
+import { placeTotals } from './placeTotals'
 
 export type GraphNodeKey =
   | 'orig'
@@ -915,6 +916,11 @@ const hasBatchActions = computed(() => {
   return hasLeft || hasRight
 })
 
+// 各图库明细加起来大于总数时，悬停总数说明原因
+const batchDescTip = computed(() =>
+  props.nodeKey === 'geocode' && placeTotals(props.selectedLibs).overlapped ? '跨图库的地点只算一次' : '',
+)
+
 const batchDesc = computed(() => {
   const n = props.selectedLibs.length
   if (!n) return '未选择图库'
@@ -931,9 +937,8 @@ const batchDesc = computed(() => {
     return `共 ${gps.toLocaleString()} / ${totalPhotos.toLocaleString()} 张带 GPS`
   }
   if (props.nodeKey === 'geocode') {
-    const named = props.selectedLibs.reduce((sum, l) => sum + l.namedGroups, 0)
-    const places = props.selectedLibs.reduce((sum, l) => sum + l.placeGroups, 0)
-    return `已有 ${named.toLocaleString()} / ${places.toLocaleString()} 个地点`
+    const { named, groups } = placeTotals(props.selectedLibs)
+    return `已有 ${named.toLocaleString()} / ${groups.toLocaleString()} 个地点`
   }
   if (allSelectedOnDemand.value) return `${n} 个图库都是按需，不计入`
   // 跟节点、按钮同一个数据来源（libraryCachePlan），只算会生成的图库；只写已有 X / Y 张，去掉「还差多少张」
