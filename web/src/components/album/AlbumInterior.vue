@@ -8,7 +8,7 @@
       </RouterLink>
       <div class="head-main">
         <h1 class="album-title">{{ title }}</h1>
-        <p v-if="!splitting" class="album-sub">{{ summary }}</p>
+        <p v-if="!splitting" v-show="album?.description" v-tooltip.overflow="album?.description" class="album-sub">{{ album?.description }}</p>
         <!-- 拆分的选择状态：已选张数、两个动作和退出。Esc 也能退出 -->
         <div v-else class="split-bar" role="toolbar" aria-label="拆分相册">
           <p class="split-count" aria-live="polite">拆分 · 已选 <b>{{ pickedCount }}</b> 张</p>
@@ -96,7 +96,6 @@ import FilmReel from '../portfolio/FilmReel.vue'
 import PhotoViewer from '../gallery/PhotoViewer.vue'
 import { groupAlbumClusters } from '../../utils/albumDays'
 import { activeCount, applyFilter, computeFacets, emptyFilter, pruneFilter } from '../../utils/albumFilter'
-import { inPortfolio } from '../../utils/portfolio'
 import { useViewerExit } from '../../composables/viewerExit'
 import { useMotion } from '../../composables/motion'
 import { useNotice } from '../../composables/useNotice'
@@ -274,19 +273,9 @@ function clearFilter() {
   filter.value = emptyFilter()
 }
 
-const allDays = computed(() => groupAlbumClusters(props.photos, 'day', false))
 const filtered = computed(() => applyFilter(props.photos, filter.value))
 const clusters = computed(() => groupAlbumClusters(filtered.value, layoutMode.value, onlyEdited.value))
 const matchedCount = computed(() => clusters.value.reduce((n, c) => n + c.photos.length, 0))
-const editedTotal = computed(() => props.photos.filter(inPortfolio).length)
-
-const summary = computed(() => {
-  const n = props.photos.length
-  const d = allDays.value
-  const range = d.length ? (d.length > 1 ? `${d[0].title} – ${d[d.length - 1].title}` : d[0].title) : ''
-  return [range, `${d.length} 天`, `${n} 张`, `成片 ${editedTotal.value}`].filter(Boolean).join(' · ')
-})
-
 // ---- 看大图 ----
 // 打开时把当前筛选与排布下的顺序记下来，看图期间列表固定：在查看器里取消成片、移出相册，
 // 这一张也不会从胶片条里消失，退出后画布再按最新数据排
@@ -559,7 +548,8 @@ onBeforeRouteLeave(() => {
 .album-title {
   margin: 0;
   min-width: 0;
-  flex: 0 1 auto;
+  flex: 0 0 auto; /* 标题不让位给说明：哪怕只缩不到一像素也会出省略号 */
+  max-width: 100%;
   font-size: 22px;
   font-weight: 700;
   line-height: 1.3;
@@ -572,10 +562,8 @@ onBeforeRouteLeave(() => {
 .album-sub {
   margin: 0;
   min-width: 0;
-  flex: 0 1000 auto; /* 空间不够时先截摘要，再截标题 */
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.06em;
+  flex: 1 1 0; /* 占标题右边剩下的宽度，放不下就截断 */
+  font-size: 14px;
   color: var(--p-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -644,7 +632,7 @@ onBeforeRouteLeave(() => {
     gap: 16px;
   }
 
-  /* 窄屏：摘要换到标题下面一行 */
+  /* 窄屏：说明换到标题下面一行 */
   .head-main {
     flex-wrap: wrap;
     row-gap: 4px;
