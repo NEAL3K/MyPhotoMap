@@ -32,7 +32,7 @@
           <section v-for="g in yearGroups" :key="g.key" class="sec" :data-fx="`sec:${g.key}`">
             <div class="label">{{ g.label }}</div>
             <div class="row">
-              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
+              <RouterLink v-for="a in g.albums" :key="a.id" :to="`/albums/${a.id}`" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
                 @contextmenu.prevent="openMenu($event, a)">
                 <AlbumStack :urls="thumbs(a.previewPhotoIds)" :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
@@ -48,7 +48,7 @@
           <section v-if="emptyAlbums.length" class="sec" data-fx="sec:empty">
             <div class="label minor">未有照片</div>
             <div class="row">
-              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
+              <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
                 @contextmenu.prevent="openMenu($event, a)">
                 <AlbumStack :urls="[]" empty :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
@@ -63,7 +63,7 @@
           <section v-if="loose && loose.photoCount > 0" class="sec" data-fx="sec:loose">
             <div class="label minor">散页</div>
             <div class="row">
-              <RouterLink to="/albums/loose" class="card" v-bind="enterAttrs('loose')">
+              <RouterLink to="/albums/loose" class="card stack-host" v-bind="enterAttrs('loose')">
                 <AlbumStack :urls="thumbs(loose.previewPhotoIds)" :enter="enterOf('loose')" />
                 <div class="txt">
                   <h2 class="name">散页</h2>
@@ -826,20 +826,6 @@ html[data-motion='low'] .wall-toast-fade-leave-active {
   text-decoration: none;
   cursor: pointer;
   outline: none;
-}
-
-/* 悬停 / 键盘聚焦：下面两张相纸微微张开，封面轻轻抬起（克制的幅度） */
-.card:hover :deep(.depth-2),
-.card:focus-visible :deep(.depth-2) {
-  transform: rotate(-6.5deg) translate(-16px, 5px);
-}
-.card:hover :deep(.depth-1),
-.card:focus-visible :deep(.depth-1) {
-  transform: rotate(5.5deg) translate(18px, -4px);
-}
-.card:hover :deep(.depth-0),
-.card:focus-visible :deep(.depth-0) {
-  transform: translateY(-3px);
 }
 
 .card:focus-visible .txt {
