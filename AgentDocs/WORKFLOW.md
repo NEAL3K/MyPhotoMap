@@ -219,15 +219,15 @@ pnpm exec tsx --test --test-concurrency=5 test/*.test.ts
 | 检查 | 跑什么 | 什么时候跑 |
 |---|---|---|
 | Linux（`.github/workflows/test.yml`） | 后端全部测试、后端构建（类型检查）、网页构建 | 每次推送 |
-| Windows（`.github/workflows/test-windows.yml`） | 按系统区分的测试文件（内容里判断了 `win32` 的） | PR 改到打包脚本、路径、缓存相关等文件时，名单在工作流的 `paths` 里 |
+| Windows（`.github/workflows/test-windows.yml`） | 按系统区分的测试文件（内容里判断了 `win32` 的） | 每次推送 |
 
 - **整个 PR 只改文档**（`docs/`、`AgentDocs/`、`*.md`）时两项都不跑。GitHub 看的是整个 PR 改了哪些文件，所以代码 PR 收尾时单独推文档，会再跑一次。
 - 同一个 PR 有新推送时，没跑完的上一次自动取消。PR 和 `main` 有冲突时不会运行，先解决冲突。
 - **看结果**：PR 页面底部的检查列表，或 `gh pr checks <PR 编号>`。
 - **没通过不能请主人合并**。先看日志（`gh run view <运行 id> --log-failed`），弄清原因再处理；不跳过测试、不改弱断言。确认是 GitHub 机器偶发故障时才直接重跑（`gh run rerun <运行 id> --failed`）。分支保护没有开，检查失败时合并按钮仍能点，靠这条规则守住。
-- **新增按系统区分的测试**时，把文件加进 `test-windows.yml` 的 `paths`，漏了 `server/test/ci-windows-paths.test.ts` 会失败。新增和路径、缓存、打包有关的源文件时，也看一下 `paths` 是否匹配得到。
-- **免费额度**：仓库私有时按分钟扣账号每月的额度，用完会停止运行。这时改为本机跑全部测试、后端构建和网页构建，并在 PR 的「怎么测的」里写明。
-- **以后改成 Windows 每次都跑**：把 `test-windows.yml` 的 `paths` 整段换成 `test.yml` 里的 `paths-ignore`；要在 Windows 上跑全部测试，再把运行命令改成 `pnpm --filter myphotomap-server test`。
+- **新增按系统区分的测试**不用登记：Windows 工作流按内容挑文件，测试里用 `process.platform === 'win32'` 或 `!== 'win32'` 判断系统的都会跑到。
+- **费用**：仓库公开，GitHub 的标准机器免费。GitHub Actions 因故跑不了时，改为本机跑全部测试、后端构建和网页构建，并在 PR 的「怎么测的」里写明。
+- **以后要在 Windows 上跑全部测试**，把 `test-windows.yml` 的运行命令改成 `pnpm --filter myphotomap-server test`。
 - **以后要设成必过检查**（分支保护），先改路径过滤的写法：被 `paths` / `paths-ignore` 跳过的工作流不会报结果，必过检查会一直显示等待。要改成工作流总是触发、在任务里用 `if` 决定跑不跑。
 
 ### 合并

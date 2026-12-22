@@ -1,56 +1,13 @@
 name: 测试（Windows）
 
 # 只跑按系统区分的测试文件：打包脚本（压缩用 PowerShell）、文件名不分大小写、盘符和路径写法。
-# Windows 机器单价高，所以只在改到下面这些文件时运行。拿不准就加进来。
-# 要改成每次都跑：把 paths 整段换成 test.yml 里的 paths-ignore
 on:
   pull_request:
-    paths:
-      # 打包脚本和它检查的网页密钥读取
-      - 'packaging/**'
-      - 'web/src/composables/mapboxToken.ts'
-      # 依赖、运行配置
-      - 'package.json'
-      - 'server/package.json'
-      - 'web/package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'server/src/config.ts'
-      # 路径和缓存文件
-      - 'server/src/db.ts'
-      - 'server/src/utils/**'
-      - 'server/src/services/scan*.ts'
-      - 'server/src/services/library*.ts'
-      - 'server/src/services/cache*.ts'
-      - 'server/src/services/preview*.ts'
-      - 'server/src/services/thumb*.ts'
-      - 'server/src/services/heic*.ts'
-      - 'server/src/services/miniThumb*.ts'
-      - 'server/src/services/screenPreview.ts'
-      - 'server/src/services/reset.ts'
-      - 'server/src/services/tasks.ts'
-      - 'server/src/services/folderTree.ts'
-      - 'server/src/services/tiles.ts'
-      - 'server/src/routes/libraries.ts'
-      - 'server/src/routes/scan.ts'
-      - 'server/src/routes/reset.ts'
-      - 'server/src/routes/fs.ts'
-      - 'server/src/routes/images.ts'
-      - 'server/src/routes/local-images.ts'
-      - 'server/src/routes/heic.ts'
-      - 'server/src/routes/previews.ts'
-      - 'server/src/routes/thumbs.ts'
-      - 'server/src/routes/miniThumbs.ts'
-      - 'server/src/routes/thumbhash.ts'
-      - 'web/src/utils/folderPath.ts'
-      - 'web/src/utils/galleryFilterUrl.ts'
-      - 'web/src/components/library/graphWires.ts'
-      # 这里会跑的测试和本工作流
-      - 'server/test/helpers.ts'
-      - 'server/test/library-storage.test.ts'
-      - 'server/test/packaging-secrets.test.ts'
-      - 'server/test/path-compare.test.ts'
-      - '.github/workflows/**'
+    # 整个 PR 只改了文档时不运行
+    paths-ignore:
+      - 'docs/**'
+      - 'AgentDocs/**'
+      - '**/*.md'
 
 permissions:
   contents: read
@@ -83,7 +40,7 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
-      # 按内容挑文件：测试里出现对 win32 的判断就在这里跑（名单是否齐全由 ci-windows-paths.test.ts 检查）
+      # 按内容挑文件：测试里出现对 win32 的判断就在这里跑
       - name: 按系统区分的测试
         working-directory: server
         run: |
