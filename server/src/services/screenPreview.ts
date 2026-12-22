@@ -5,7 +5,8 @@ import sharp from 'sharp'
 import { PATHS } from '../config'
 import { getDB } from '../db'
 import { screenPreviewFileName } from '../utils/cacheNames'
-import { getPreviewCacheLimitBytes, getPreviewMode } from './librarySettings'
+import { getPreviewCacheLimitBytes, getPreviewMode, type PreviewMode } from './librarySettings'
+import { libraryScopeKey } from './libraryRoot'
 import { getLibraryStorage, invalidateLibraryStorage, scheduleLibraryStorageRefresh, type StorageSnapshot } from './libraryStorage'
 
 /**
@@ -260,7 +261,10 @@ export function recordPreviewViewedByKey(key: string): void {
   }
 }
 
-function listOnDemandPreviewCandidates(): {
+/** 预估用：假设这些图库（键为 libraryScopeKey）已经改成对应的方式 */
+export type PreviewModeOverrides = ReadonlyMap<string, PreviewMode>
+
+function listOnDemandPreviewCandidates(overrides?: PreviewModeOverrides): {
   totalBytes: number
   candidates: { id: string; previewKey: string; size: number; lastViewed: string }[]
 } {
@@ -282,10 +286,10 @@ function listOnDemandPreviewCandidates(): {
   // 按图库缓存 mode 判定，减少重复读 settings
   const modeCache = new Map<string, boolean>()
   const isOnDemand = (root: string | null) => {
-    const k = root ?? '__null__'
+    const k = libraryScopeKey(root)
     let hit = modeCache.get(k)
     if (hit === undefined) {
-      hit = getPreviewMode(root) === 'on-demand'
+      hit = (overrides?.get(k) ?? getPreviewMode(root)) === 'on-demand'
       modeCache.set(k, hit)
     }
     return hit
@@ -341,31 +345,43 @@ export function getOnDemandPreviewDisplayBytes(): number {
  * - 只针对当前生成方式为 on-demand 的图库；设为 eager（预先生成）的图库不受上限影响
  * - 按 previewLastViewedAt 从早到晚（NULL 视为最久没看过）淘汰，直到总字节数 ≤ 上限
  */
-export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
+/** 算出超出缓存上限时要清掉哪些预览（只读）。预估和实际清理共用这一处 */
+function planOnDemandEviction(overrides?: PreviewModeOverrides) {
   const limitBytes = getPreviewCacheLimitBytes()
-  const db = getDB()
-  const { totalBytes, candidates } = listOnDemandPreviewCandidates()
-
-  if (totalBytes <= limitBytes) return { evicted: 0, freedBytes: 0 }
+  const { totalBytes, candidates } = listOnDemandPreviewCandidates(overrides)
+  const victims: typeof candidates = []
+  let freedBytes = 0
+  if (totalBytes <= limitBytes) return { limitBytes, victims, freedBytes }
 
   candidates.sort((a, b) => {
     if (a.lastViewed !== b.lastViewed) return a.lastViewed < b.lastViewed ? -1 : 1
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
 
-  const clear = db.prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?')
-  let evicted = 0
-  let freedBytes = 0
   for (const c of candidates) {
     if (totalBytes - freedBytes <= limitBytes) break
-    removeScreenPreview(c.previewKey)
-    clear.run(c.id)
-    evicted++
+    victims.push(c)
     freedBytes += c.size
   }
+  return { limitBytes, victims, freedBytes }
+}
 
-  if (evicted > 0) invalidateLibraryStorage()
-  return { evicted, freedBytes }
+/** 改成给定方式后会清掉多少预览；不改任何设置和文件 */
+export function estimateOnDemandEviction(overrides: PreviewModeOverrides): { evicted: number; freedBytes: number; limitBytes: number } {
+  const { limitBytes, victims, freedBytes } = planOnDemandEviction(overrides)
+  return { evicted: victims.length, freedBytes, limitBytes }
+}
+
+export function evictOnDemandPreviews(): { evicted: number; freedBytes: number } {
+  const { victims, freedBytes } = planOnDemandEviction()
+  if (!victims.length) return { evicted: 0, freedBytes: 0 }
+  const clear = getDB().prepare('UPDATE photos SET previewKey = NULL, previewUrl = NULL, previewSize = NULL, previewLastViewedAt = NULL WHERE id = ?')
+  for (const c of victims) {
+    removeScreenPreview(c.previewKey)
+    clear.run(c.id)
+  }
+  invalidateLibraryStorage()
+  return { evicted: victims.length, freedBytes }
 }
 
 async function doEnsure(photoId: string, force = false, markViewed = false, batch = false): Promise<EnsureResult> {

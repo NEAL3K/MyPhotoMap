@@ -435,11 +435,20 @@
           <LibraryConfirm :show="confirmKind === 'wire-branch'"
             :title="wireBranchCtx?.title ?? '切换准备方式'"
             :confirm-text="wireBranchCtx?.confirmText ?? '确定'"
-            :busy="graphOpBusy" :error="graphOpError"
+            :danger="!!wireBranchCtx?.eviction" :busy="graphOpBusy" :error="graphOpError"
             @confirm="doConfirmWireBranch" @cancel="confirmKind = null">
             <template v-if="wireBranchCtx">
+              <p v-if="wireBranchCtx.eviction">{{ wireBranchCtx.eviction.title }}。{{ wireBranchCtx.eviction.body }}</p>
               <p>{{ wireBranchCtx.body }}</p>
             </template>
+          </LibraryConfirm>
+
+          <!-- 改成按需会超出缓存上限时的确认 -->
+          <LibraryConfirm :show="confirmKind === 'evict'"
+            :title="evictCtx?.title ?? '改成按需'"
+            confirm-text="改成按需" danger :busy="batchBusy || graphOpBusy"
+            @confirm="doConfirmEvict" @cancel="confirmKind = null">
+            <p v-if="evictCtx">{{ evictCtx.body }}</p>
           </LibraryConfirm>
 
           <!-- 残留缓存清理确认 -->
@@ -541,6 +550,7 @@ import {
   type SettingChange,
   type WirePlan,
 } from './graphWires'
+import { evictionCopy, mayEvict, orderForExecution, previewChangesOf, type EvictionCopy, type EvictionEstimate } from './previewEviction'
 import type { RowMenuItem } from './RowMenu.vue'
 import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
@@ -762,6 +772,7 @@ type ConfirmKind =
   | 'batch-kind-rebuild'
   | 'clean-other-cache'
   | 'wire-branch'
+  | 'evict'
   | 'remove'
   | 'batch-remove'
   | null
@@ -788,8 +799,11 @@ type WireBranchCtx = {
   undoChanges: SettingChange[]
   memoryPatch: RememberedPreviewModes
   doneText: string
+  /** 改成按需会清掉预览时，清理多少也写在这一个框里 */
+  eviction?: EvictionCopy | null
 }
 const wireBranchCtx = ref<WireBranchCtx | null>(null)
+const evictCtx = ref<(EvictionCopy & { run: () => Promise<void> }) | null>(null)
 const graphOpBusy = ref(false)
 const graphOpError = ref('')
 type WireToastState = {
@@ -797,6 +811,8 @@ type WireToastState = {
   canUndo: boolean
   undoChanges?: SettingChange[]
   prevMemory?: RememberedPreviewModes
+  /** 这次修改顺带清掉的预览张数（撤销找不回来） */
+  evicted?: number
 }
 const wireToast = ref<WireToastState | null>(null)
 let wireToastTimer: ReturnType<typeof setTimeout> | null = null
@@ -1671,15 +1687,55 @@ function onPreviewLimitSaved() {
   if (cur.value) void pvMaint.load(cur.value.root)
 }
 
+/** 问服务端这批改动会清掉多少预览；不会改成按需时不用问。读取失败会抛出，调用方不得继续修改 */
+async function evictionOf(changes: SettingChange[]): Promise<EvictionCopy | null> {
+  if (!mayEvict(changes)) return null
+  try {
+    const estimate = (await postJson('/api/libraries/preview-mode/eviction-estimate', {
+      changes: previewChangesOf(changes),
+    })) as EvictionEstimate
+    return evictionCopy(estimate)
+  } catch (e: any) {
+    throw new Error(`读取缓存占用失败（${e?.message || e}），设置未改`)
+  }
+}
+
+function askEvict(copy: EvictionCopy, run: () => Promise<void>) {
+  evictCtx.value = { ...copy, run }
+  confirmKind.value = 'evict'
+}
+
+async function doConfirmEvict() {
+  const ctx = evictCtx.value
+  if (!ctx) return
+  confirmKind.value = null
+  evictCtx.value = null
+  await ctx.run()
+}
+
 // 切换预览生成方式（单个或批量）
 async function setPreviewModes(roots: (string | null)[], mode: PreviewMode) {
   if (!roots.length) return
   batchBusy.value = true
   try {
-    await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
+    const copy = await evictionOf([{ kind: 'preview-mode', roots, mode }])
+    if (copy) askEvict(copy, () => applyPreviewModes(roots, mode))
+    else await applyPreviewModes(roots, mode)
+  } catch (e: any) {
+    showRemoved(`设置失败：${e?.message || e}`)
+  } finally {
+    batchBusy.value = false
+  }
+}
+
+async function applyPreviewModes(roots: (string | null)[], mode: PreviewMode) {
+  batchBusy.value = true
+  try {
+    const res = await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
     libs.value = applyChangesToLibs(libs.value, [{ kind: 'preview-mode', roots, mode }])
     void storage.load()
     void loadMaintSummary()
+    if (res?.evicted > 0) showRemoved(`已清理 ${res.evicted} 张高像素预览，腾出 ${formatBytes(res.freedBytes)}`)
   } catch (e: any) {
     showRemoved(`设置失败：${e?.message || e}`)
   } finally {
@@ -1784,19 +1840,21 @@ function showWireToast(state: WireToastState, durationMs: number) {
   }, durationMs)
 }
 
-async function execSettingChange(ch: SettingChange) {
+/** 返回这一步顺带清掉了多少张预览 */
+async function execSettingChange(ch: SettingChange): Promise<number> {
   if (ch.kind === 'feature') {
     await authJson('/api/libraries/feature-state', 'PUT', {
       roots: ch.roots,
       feature: ch.feature,
       disabled: ch.disabled,
     })
-  } else {
-    await authJson('/api/libraries/preview-mode', 'PUT', {
-      roots: ch.roots,
-      mode: ch.mode,
-    })
+    return 0
   }
+  const res = await authJson('/api/libraries/preview-mode', 'PUT', {
+    roots: ch.roots,
+    mode: ch.mode,
+  })
+  return Number(res?.evicted ?? 0)
 }
 
 async function refreshAfterWireChange() {
@@ -1824,14 +1882,18 @@ async function runWireChanges(
   const prevLibs = libs.value
   const prevMemory = { ...rememberedPreviewModes.value }
   graphOpBusy.value = true
+  let evicted = 0
   try {
-    await executeChangesAtomically(changes, undoChanges, execSettingChange)
+    await executeChangesAtomically(orderForExecution(changes), orderForExecution(undoChanges), async (ch) => {
+      evicted += await execSettingChange(ch)
+    })
     libs.value = applyChangesToLibs(prevLibs, changes)
     if (Object.keys(memoryPatch).length > 0) {
       updateRememberedModes({ ...prevMemory, ...memoryPatch })
     }
     void refreshAfterWireChange()
-    showWireToast({ text: successText, canUndo: true, undoChanges, prevMemory }, 5000)
+    const text = evicted > 0 ? `${successText}，已清理 ${evicted} 张预览` : successText
+    showWireToast({ text, canUndo: true, undoChanges, prevMemory, evicted }, 5000)
   } catch (e: any) {
     libs.value = prevLibs
     updateRememberedModes(prevMemory)
@@ -1844,20 +1906,45 @@ async function runWireChanges(
 async function undoWireToast() {
   const t = wireToast.value
   if (!t || !t.canUndo || !t.undoChanges?.length || graphOpBusy.value) return
+  const undoChanges = t.undoChanges
+  const restoreMemory = t.prevMemory ?? { ...rememberedPreviewModes.value }
+  const clearedBefore = t.evicted ?? 0
+  clearWireToast()
+  graphOpBusy.value = true
+  let copy: EvictionCopy | null
+  try {
+    // 撤销也可能把图库改回按需并触发清理，同样要先问
+    copy = await evictionOf(undoChanges)
+  } catch (e: any) {
+    graphOpBusy.value = false
+    showWireToast({ text: `撤销失败：${e?.message || e}`, canUndo: false }, 4000)
+    return
+  }
+  graphOpBusy.value = false
+  const run = () => applyUndo(undoChanges, restoreMemory, clearedBefore)
+  if (copy) askEvict(copy, run)
+  else await run()
+}
+
+async function applyUndo(undoChanges: SettingChange[], restoreMemory: RememberedPreviewModes, clearedBefore: number) {
   const prevLibs = libs.value
   const prevMemory = { ...rememberedPreviewModes.value }
-  const undoChanges = t.undoChanges
-  const restoreMemory = t.prevMemory ?? prevMemory
   graphOpBusy.value = true
-  clearWireToast()
+  let evicted = 0
   try {
     // 撤销前先算反向操作，确保撤销本身也具备失败自动回滚能力
     const revertOfUndo = buildUndoChanges(prevLibs, undoChanges)
-    await executeChangesAtomically(undoChanges, revertOfUndo, execSettingChange)
+    await executeChangesAtomically(orderForExecution(undoChanges), orderForExecution(revertOfUndo), async (ch) => {
+      evicted += await execSettingChange(ch)
+    })
     libs.value = applyChangesToLibs(prevLibs, undoChanges)
     updateRememberedModes(restoreMemory)
     void refreshAfterWireChange()
-    showWireToast({ text: '已撤销', canUndo: false }, 2200)
+    // 撤销只改回设置，清掉的预览文件不会回来
+    const text = evicted > 0 ? `已撤销设置，已清理 ${evicted} 张预览`
+      : clearedBefore > 0 ? '已撤销设置，清理掉的预览未恢复'
+      : '已撤销'
+    showWireToast({ text, canUndo: false }, clearedBefore > 0 || evicted > 0 ? 4000 : 2200)
   } catch (e: any) {
     libs.value = prevLibs
     updateRememberedModes(prevMemory)
@@ -1897,7 +1984,7 @@ function wireSuccessMessage(plan: Extract<WirePlan, { type: 'apply' }>): string 
   return `已开启 ${labelOfNode(plan.toNode)}，已关闭 ${labelOfNode(plan.fromNode)}`
 }
 
-function onWirePlan(plan: WirePlan) {
+async function onWirePlan(plan: WirePlan) {
   if (plan.type === 'noop') return
   if (plan.type === 'blocked') {
     const msg =
@@ -1908,13 +1995,26 @@ function onWirePlan(plan: WirePlan) {
     if (msg) showWireToast({ text: msg, canUndo: false }, 2600)
     return
   }
+  // 读缓存占用期间挡住其他操作，避免同时发起两次修改
+  let copy: EvictionCopy | null
+  batchBusy.value = true
+  try {
+    copy = await evictionOf(plan.changes)
+  } catch (e: any) {
+    showWireToast({ text: `修改失败：${e?.message || e}`, canUndo: false }, 4000)
+    return
+  } finally {
+    batchBusy.value = false
+  }
   if (plan.type === 'confirm-branch') {
     const fromLabel = plan.fromBranch === 'eager' ? '常驻' : '按需'
     const toLabel = plan.toBranch === 'eager' ? '常驻' : '按需'
     graphOpError.value = ''
     wireBranchCtx.value = {
       title: `把 ${plan.targets.length} 个${fromLabel}图库都改成${toLabel}？`,
+      // 多图库本来就要确认：清理多少并进同一个框，不再弹第二次
       body: '只改部分图库时，在下方「各图库明细」里逐个切换。',
+      eviction: copy,
       confirmText: `改成${toLabel}`,
       changes: plan.changes,
       undoChanges: plan.undoChanges,
@@ -1924,7 +2024,10 @@ function onWirePlan(plan: WirePlan) {
     confirmKind.value = 'wire-branch'
     return
   }
-  void runWireChanges(plan.changes, plan.undoChanges, plan.memoryPatch, wireSuccessMessage(plan))
+  const successText = wireSuccessMessage(plan)
+  const run = () => runWireChanges(plan.changes, plan.undoChanges, plan.memoryPatch, successText)
+  if (copy) askEvict(copy, run)
+  else await run()
 }
 
 async function doConfirmWireBranch() {
