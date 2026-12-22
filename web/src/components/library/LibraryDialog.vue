@@ -565,7 +565,7 @@ import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
 import { useLibraryStorage, emptyParts, type StorageParts } from '../../composables/libraryStorage'
 import { useScanThreads } from '../../composables/scanThreads'
-import { adoptTask, onTaskFinished, setTaskResultHandler, useTasks, type TaskInfo } from '../../composables/tasks'
+import { adoptTask, onTaskFinished, setTaskResultHandler, useTasks, type TaskInfo, geocodeSummary } from '../../composables/tasks'
 import { createTaskResultStore, type LibraryViewState, type TaskResultEntry } from './taskResultState'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { smoothScrollTo } from './graphLayout'
@@ -1536,15 +1536,10 @@ const geoBar = computed(() => {
   if (geoError.value) return { text: geoError.value }
   const d = geoDone.value
   if (!d) return { text: '' }
-  if (d.status === 'failed') return { text: `查询出错：${d.error ?? '未知错误'}` }
+  if (d.status === 'failed') return { text: `查询失败：${d.error ?? '未知错误'}` }
   const r = d.result ?? {}
-  const done = Number(r.done ?? 0)
-  const failed = Number(r.failed ?? 0)
-  if (d.status === 'cancelled') return { text: `已停止，已查询 ${done} 个地点` }
-  let t = `已查询 ${done} 个地点`
-  if (failed > 0) t += `，${failed} 个失败`
-  if (r.quotaExceeded) t += '。额度用完，剩余的地点没有查询'
-  return { text: t }
+  if (d.status === 'cancelled') return { text: `已停止，已查询 ${Number(r.done ?? 0)} 个地点` }
+  return { text: geocodeSummary(r) }
 })
 function dismissGeo() {
   geoError.value = ''
@@ -2635,7 +2630,7 @@ watch(
 const offFinished = onTaskFinished(async (t) => {
   if (!props.show) return
   if (t.kind === 'geocode') {
-    geoKey.value = t.target ?? ''
+    geoKey.value = keyOf({ root: t.target })
     geoDone.value = t
     geoError.value = ''
   }

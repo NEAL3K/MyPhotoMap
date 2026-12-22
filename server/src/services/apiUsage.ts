@@ -49,18 +49,30 @@ const skuDef = (provider: Provider, sku: string): SkuDef => {
   return d
 }
 
-// 原子地选一个还有余量的账号并计数 +1，返回要用的 key
-export function reserveApiCall(provider: Provider, sku: string): { key: string; account: string; fingerprint: string } {
+function countCall(provider: Provider, sku: string, account: string, fp: string, period: string) {
+  getUsageDB()
+    .prepare(
+      `INSERT INTO api_usage (provider, account, keyFingerprint, sku, period, count, updatedAt) VALUES (?, ?, ?, ?, ?, 1, ?)
+       ON CONFLICT(provider, account, keyFingerprint, sku, period) DO UPDATE SET count = count + 1, updatedAt = excluded.updatedAt`,
+    )
+    .run(provider, account, fp, sku, period, new Date().toISOString())
+}
+
+const accountUsed = (provider: Provider, sku: string, account: string, period: string): number =>
+  (getUsageDB().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM api_usage WHERE provider=? AND account=? AND sku=? AND period=?').get(provider, account, sku, period) as { n: number }).n
+
+// 原子地选一个还有余量的账号并计数 +1，返回要用的 key。exclude：本轮已被服务商拒绝的 key 指纹
+export function reserveApiCall(provider: Provider, sku: string, exclude?: ReadonlySet<string>): { key: string; account: string; fingerprint: string } {
   const def = skuDef(provider, sku)
-  const keys = configuredKeys(provider)
-  if (!keys.length) throw new Error(`缺少 ${provider} 的 key`)
+  const configured = configuredKeys(provider)
+  if (!configured.length) throw new Error(`缺少 ${provider} 的 key`)
+  const keys = exclude ? configured.filter((k) => !exclude.has(fingerprint(k.key))) : configured
   const period = periodKey(def)
   const db = getUsageDB()
   return db.transaction(() => {
-    const sum = db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM api_usage WHERE provider=? AND account=? AND sku=? AND period=?')
     const used = db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM api_usage WHERE provider=? AND account=? AND keyFingerprint=? AND sku=? AND period=?')
     for (const account of new Set(keys.map((k) => k.account))) {
-      if ((sum.get(provider, account, sku, period) as { n: number }).n >= def.limit) continue
+      if (accountUsed(provider, sku, account, period) >= def.limit) continue
       // 同账号多个 key：取本周期用量最少的
       let best: KeyEntry | null = null
       let bestN = Infinity
@@ -72,15 +84,31 @@ export function reserveApiCall(provider: Provider, sku: string): { key: string; 
         }
       }
       const fp = fingerprint(best!.key)
-      db.prepare(
-        `INSERT INTO api_usage (provider, account, keyFingerprint, sku, period, count, updatedAt) VALUES (?, ?, ?, ?, ?, 1, ?)
-         ON CONFLICT(provider, account, keyFingerprint, sku, period) DO UPDATE SET count = count + 1, updatedAt = excluded.updatedAt`,
-      ).run(provider, account, fp, sku, period, new Date().toISOString())
+      countCall(provider, sku, account, fp, period)
       return { key: best!.key, account, fingerprint: fp }
     }
     throw new QuotaExceededError(`${provider} ${sku} 本周期额度已用完`)
   })()
 }
+
+/** 给指定的那一个 key 计数（保存密钥时的检查用）；它所在账号额度用完时抛 QuotaExceededError */
+export function reserveForKey(provider: Provider, sku: string, account: string, key: string): void {
+  const def = skuDef(provider, sku)
+  const period = periodKey(def)
+  getUsageDB().transaction(() => {
+    if (accountUsed(provider, sku, account, period) >= def.limit) throw new QuotaExceededError(`${provider} ${sku} 本周期额度已用完`)
+    countCall(provider, sku, account, fingerprint(key), period)
+  })()
+}
+
+/** 同一服务商下配置了几个账号（提示里要不要写账号名） */
+export const accountCount = (provider: Provider): number => new Set(configuredKeys(provider).map((k) => k.account)).size
+
+/** 这个账号下所有 key 的指纹 */
+export const accountFingerprints = (provider: Provider, account: string): string[] =>
+  configuredKeys(provider)
+    .filter((k) => k.account === account)
+    .map((k) => fingerprint(k.key))
 
 export type ApiUsageRow = { provider: Provider; account: string; keyFingerprint: string; sku: string; period: string; count: number; limit: number }
 

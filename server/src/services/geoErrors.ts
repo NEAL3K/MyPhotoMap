@@ -1,0 +1,167 @@
+/**
+ * 地图服务的失败分类与给人看的原因。分类依据各服务商的官方错误码说明：
+ * 高德 https://lbs.amap.com/api/webservice/guide/tools/info
+ * Google google/api/error_reason.proto（响应里 ErrorInfo.reason）
+ * Mapbox https://docs.mapbox.com/api/search/geocoding/#geocoding-api-errors
+ *
+ * 这里生成的文字会进日志、数据库和接口返回，只能由固定文案和错误码组成，不能带服务商的响应正文（可能含密钥）。
+ */
+
+export type GeoService = 'amap' | 'google' | 'mapbox'
+
+/**
+ * key：这个密钥用不了（无效、类型不对、权限、白名单、计费……），不重试，停下这一队
+ * quota：额度用完，不重试，停下这一队
+ * temporary：断网、超时、请求太快、服务故障以及认不出的错误，可重试，连续多个地点失败才停队
+ * item：只和这一个地点有关（比如坐标参数不对），不停队
+ * nokey：没配置密钥，不会发出请求
+ */
+export type GeoErrorKind = 'key' | 'quota' | 'temporary' | 'item' | 'nokey'
+
+export const SERVICE_NAMES: Record<GeoService, string> = { amap: '高德地图', google: 'Google Places', mapbox: 'Mapbox' }
+
+/** 任务结果、地点对话框里的处理办法；保存密钥时的检查另有一套（用户已经在「接口与额度」里） */
+const TO_SETTINGS = '请到「接口与额度」检查密钥'
+
+export class GeoError extends Error {
+  constructor(
+    public service: GeoService,
+    public kind: GeoErrorKind,
+    /** 出了什么问题（不含处理办法） */
+    public problem: string,
+    /** 该怎么办；空串表示没有可做的 */
+    public action: string,
+    public retry = kind === 'temporary',
+  ) {
+    super(action ? `${problem}，${action}` : problem)
+  }
+}
+
+const keyError = (service: GeoService, problem: string, action = TO_SETTINGS) => new GeoError(service, 'key', problem, action)
+
+export function quotaError(service: GeoService, period: 'day' | 'month'): GeoError {
+  return period === 'day'
+    ? new GeoError(service, 'quota', `${lead(service)}今天的额度已用完`, '请明天重试')
+    : new GeoError(service, 'quota', `${lead(service)}本月的额度已用完`, '请下个月重试')
+}
+
+export const noKeyError = (service: GeoService) =>
+  new GeoError(service, 'nokey', `尚未配置${service === 'amap' ? '' : ' '}${lead(service)}密钥`, '请到「接口与额度」填写')
+
+export const invalidKeyError = (service: GeoService) => keyError(service, `${lead(service)}密钥无效`)
+
+// 服务名后面接中文时：英文名要留一个空格
+const lead = (service: GeoService) => (service === 'amap' ? SERVICE_NAMES.amap : `${SERVICE_NAMES[service]} `)
+
+export function networkError(service: GeoService, timeout: boolean): GeoError {
+  const name = service === 'amap' ? SERVICE_NAMES.amap : ` ${SERVICE_NAMES[service]}`
+  const problem = timeout ? `连接${name}${service === 'amap' ? '' : ' '}超时` : `无法连接${name}`
+  return new GeoError(service, 'temporary', problem, '请检查网络后重试')
+}
+
+const rateError = (service: GeoService) => new GeoError(service, 'temporary', `${lead(service)}请求过于频繁`, '请稍后重试')
+const serverError = (service: GeoService) => new GeoError(service, 'temporary', `${lead(service)}服务暂时故障`, '请稍后重试')
+const itemError = (service: GeoService, code: string) => new GeoError(service, 'item', `${lead(service)}无法处理部分地点的请求（错误码 ${code}）`, '')
+const otherError = (service: GeoService, code: string, retry = true) =>
+  new GeoError(service, 'temporary', `${lead(service)}请求失败（错误码 ${code}）`, '请稍后重试', retry)
+
+/** 非 200 且响应里没有可识别信息时，按 HTTP 状态归类 */
+export function httpError(service: GeoService, status: number): GeoError {
+  if (status === 429) return rateError(service)
+  if (status >= 500 || status === 408) return serverError(service)
+  return otherError(service, String(status))
+}
+
+// ---------- 高德 ----------
+
+const AMAP_CONSOLE = '请到高德开放平台控制台检查'
+
+const AMAP_KEY_CODES: Record<string, [string, string?]> = {
+  '10001': ['高德地图密钥无效'],
+  '10002': ['高德地图密钥没有该服务的使用权限', AMAP_CONSOLE],
+  '10005': ['高德地图的 IP 白名单不包含本机', AMAP_CONSOLE],
+  '10006': ['高德地图密钥绑定的域名无效', AMAP_CONSOLE],
+  '10007': ['高德地图数字签名未通过验证', '请到「接口与额度」检查签名密钥'],
+  '10008': ['高德地图密钥的安全码未通过验证', AMAP_CONSOLE],
+  '10009': ['高德地图密钥类型不符（需要「Web服务」类型）', '请到「接口与额度」更换密钥'],
+  '10010': ['高德地图已封停本机 IP 的请求', '请向高德提交工单解除'],
+  '10012': ['高德地图密钥没有该服务的使用权限', AMAP_CONSOLE],
+  '10013': ['高德地图密钥已被删除', '请到「接口与额度」更换密钥'],
+  '10026': ['高德账号已被封禁', AMAP_CONSOLE],
+  '10041': ['高德地图接口权限已过期', AMAP_CONSOLE],
+  '40002': ['高德地图购买的服务已到期', AMAP_CONSOLE],
+}
+const AMAP_DAILY_QUOTA = ['10003', '10044', '10045']
+const AMAP_BALANCE = ['40000', '40003']
+const AMAP_RATE = ['10004', '10014', '10015', '10019', '10020', '10021', '10029']
+const AMAP_SERVER = ['10016', '10017']
+const AMAP_ITEM = ['20000', '20001', '20011', '20012', '20800', '20801']
+
+/** status !== '1' 的响应体 */
+export function amapError(data: any): GeoError {
+  const code = /^\d{5}$/.test(String(data?.infocode)) ? String(data.infocode) : '未知'
+  const k = AMAP_KEY_CODES[code]
+  if (k) return keyError('amap', k[0], k[1])
+  if (AMAP_DAILY_QUOTA.includes(code)) return quotaError('amap', 'day')
+  if (AMAP_BALANCE.includes(code)) return new GeoError('amap', 'quota', '高德地图的服务余额已用完', AMAP_CONSOLE)
+  if (AMAP_RATE.includes(code)) return rateError('amap')
+  if (AMAP_SERVER.includes(code) || /^3\d{4}$/.test(code)) return serverError('amap')
+  if (AMAP_ITEM.includes(code)) return itemError('amap', code)
+  return otherError('amap', code)
+}
+
+// ---------- Google ----------
+
+const GOOGLE_CONSOLE = '请到 Google Cloud 控制台检查'
+
+const GOOGLE_KEY_REASONS: Record<string, [string, string?]> = {
+  API_KEY_INVALID: ['Google Places 密钥无效'],
+  CREDENTIALS_MISSING: ['Google Places 密钥无效'],
+  ACCESS_TOKEN_TYPE_UNSUPPORTED: ['Google Places 密钥无效'],
+  API_KEY_SERVICE_BLOCKED: ['Google 密钥的 API 限制不包含 Places API (New)', GOOGLE_CONSOLE],
+  API_KEY_HTTP_REFERRER_BLOCKED: ['Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
+  API_KEY_IP_ADDRESS_BLOCKED: ['Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
+  API_KEY_ANDROID_APP_BLOCKED: ['Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
+  API_KEY_IOS_APP_BLOCKED: ['Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
+  SERVICE_DISABLED: ['Google 项目未启用 Places API (New)', GOOGLE_CONSOLE],
+  BILLING_DISABLED: ['Google 项目未启用结算', GOOGLE_CONSOLE],
+  CONSUMER_SUSPENDED: ['Google 项目已被停用', GOOGLE_CONSOLE],
+  CONSUMER_INVALID: ['Google 项目无法使用', GOOGLE_CONSOLE],
+  USER_PROJECT_DENIED: ['Google 项目无法使用', GOOGLE_CONSOLE],
+}
+
+export function googleError(status: number, body: string): GeoError {
+  let error: any
+  try {
+    error = JSON.parse(body)?.error
+  } catch {
+    return httpError('google', status)
+  }
+  const details: any[] = Array.isArray(error?.details) ? error.details : []
+  const info = details.find((d) => typeof d?.reason === 'string')
+  const reason: string = info?.reason ?? ''
+  const k = GOOGLE_KEY_REASONS[reason]
+  if (k) return keyError('google', k[0], k[1])
+  if (reason === 'RESOURCE_QUOTA_EXCEEDED') return quotaError('google', 'month')
+  if (reason === 'RATE_LIMIT_EXCEEDED' || status === 429) {
+    // 429 既可能是每分钟限速，也可能是按天 / 按月的配额用完；看超的是哪一条限制，分不清的按限速处理
+    const limit = `${info?.metadata?.quota_limit ?? ''} ${info?.metadata?.quota_unit ?? ''}`
+    if (/PerDay|\/d\//i.test(limit)) return quotaError('google', 'day')
+    if (/PerMonth|\/mo\//i.test(limit)) return quotaError('google', 'month')
+    return rateError('google')
+  }
+  if (status === 401) return invalidKeyError('google')
+  if (status === 400 && error?.status === 'INVALID_ARGUMENT') return itemError('google', '400')
+  // 认不出的 403 等：不当成密钥无效，也不重试（重试结果一样）
+  if (status >= 400 && status < 500 && status !== 408) return otherError('google', String(status), false)
+  return httpError('google', status)
+}
+
+// ---------- Mapbox ----------
+
+export function mapboxError(status: number): GeoError {
+  if (status === 401) return invalidKeyError('mapbox')
+  if (status === 403) return keyError('mapbox', 'Mapbox 拒绝访问（账号异常，或密钥设有网址限制）', '请到 Mapbox 控制台检查')
+  if (status === 400 || status === 422) return itemError('mapbox', String(status))
+  return httpError('mapbox', status)
+}

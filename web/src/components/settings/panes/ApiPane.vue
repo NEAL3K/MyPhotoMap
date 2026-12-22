@@ -56,9 +56,9 @@
         <input v-if="p.provider === 'google'" v-model="forms[p.provider].account" class="text-input" type="text" placeholder="账号标签（如 main）" maxlength="32" autocomplete="off" spellcheck="false" />
         <input :ref="(el) => setKeyInputRef(p.provider, el)" v-model="forms[p.provider].key" class="text-input" type="password" :placeholder="p.provider === 'mapbox' ? 'Token' : '密钥'" autocomplete="off" spellcheck="false" />
         <input v-if="p.provider === 'amap'" v-model="forms[p.provider].secret" class="text-input" type="password" placeholder="签名密钥（选填）" autocomplete="off" spellcheck="false" />
-        <button type="submit" class="act-btn" :disabled="busy === p.provider">{{ p.provider !== 'google' && p.source === 'ui' ? '更换' : '保存' }}</button>
+        <button type="submit" class="act-btn key-save" :disabled="busy[p.provider]">{{ busy[p.provider] ? '检查中…' : p.provider !== 'google' && p.source === 'ui' ? '更换' : '保存' }}</button>
       </form>
-      <p v-if="msgs[p.provider]" class="desc" :class="{ 'is-error': msgs[p.provider].err }">{{ msgs[p.provider].text }}</p>
+      <p v-if="msgs[p.provider]" class="desc" :class="{ 'is-error': msgs[p.provider].err }" role="status">{{ msgs[p.provider].text }}</p>
 
       <div v-if="p.source === 'ui'" class="key-clear">
         <button type="button" class="act-btn" :class="confirming === p.provider ? 'danger' : 'quiet'" @click="askDelete(p.provider, () => del(p.provider, p.provider))">
@@ -191,7 +191,7 @@ async function focusPending() {
 }
 
 watch([settingsFocus, settingsFocusNonce], () => { void focusPending() })
-const busy = ref('')
+const busy = reactive<Partial<Record<KeyProv, boolean>>>({})
 const confirming = ref('')
 const forms = reactive<Record<KeyProv, { account: string; key: string; secret: string }>>({
   google: { account: '', key: '', secret: '' },
@@ -235,12 +235,15 @@ async function errText(res: Response): Promise<string> {
   }
 }
 
+// 保存后服务端会用这个密钥试 1 次，期间按钮显示「检查中…」，不能重复提交
 async function save(p: KeyProv) {
+  if (busy[p]) return
   const f = forms[p]
   const body: Record<string, string> = { key: f.key }
   if (p === 'google') body.account = f.account
   if (p === 'amap' && f.secret) body.secret = f.secret
-  busy.value = p
+  busy[p] = true
+  delete msgs[p]
   try {
     const res = await fetch(`/api/config/api-keys/${p}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     if (!res.ok) {
@@ -250,13 +253,14 @@ async function save(p: KeyProv) {
     f.key = ''
     f.secret = ''
     f.account = ''
-    msgs[p] = { text: '已保存', err: false }
+    const { check } = (await res.json()) as { check?: { status: 'ok' | 'rejected' | 'unknown'; message: string } }
+    msgs[p] = { text: check?.message ?? '已保存', err: check?.status === 'rejected' }
     await refreshAll()
     if (p === 'mapbox') void refreshMapboxToken()
   } catch {
     msgs[p] = { text: '网络错误，保存失败', err: true }
   } finally {
-    busy.value = ''
+    busy[p] = false
   }
 }
 
@@ -444,6 +448,11 @@ onMounted(() => {
 .settings-dialog .key-form .text-input {
   flex: 1 1 140px;
   min-width: 0;
+}
+
+/* 「检查中…」与「保存」换字时宽度不变 */
+.settings-dialog .key-save {
+  min-width: 6em;
 }
 
 .settings-dialog .key-clear {

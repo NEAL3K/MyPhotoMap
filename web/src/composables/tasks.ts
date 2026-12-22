@@ -119,12 +119,21 @@ function updateEta(t: TaskInfo) {
 function showToast(text: string, warn = false) {
   if (toastTimer) clearTimeout(toastTimer)
   toast.value = { id: ++toastSeq, text, warn }
-  toastTimer = setTimeout(() => (toast.value = null), warn ? 6000 : 4000)
+  // 长提示（比如查询失败的原因）多留一会儿
+  toastTimer = setTimeout(() => (toast.value = null), warn ? Math.max(6000, text.length * 150) : 4000)
 }
 
 function formatBytes(bytes: number): string {
   const mb = bytes / 1024 / 1024
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`
+}
+
+/** 地名查询做完后的结果：查了几个、几个失败、为什么（原因由服务端写好）。齿轮提示和图库管理共用 */
+export function geocodeSummary(r: Record<string, any>): string {
+  let text = `已查询 ${Number(r.done ?? 0)} 个地点`
+  if (Number(r.failed ?? 0) > 0) text += `，${Number(r.failed)} 个失败`
+  if (r.reason) text += `。${r.reason}`
+  return text
 }
 
 /** 任务结束的提示文字；失败不弹提示（齿轮上留红点，菜单里看原因） */
@@ -155,10 +164,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
   if (t.kind === 'geocode') {
     if (t.status === 'cancelled') return { text: `地名查询已停止：已查询 ${n('done')} 个地点`, warn: false }
     if (t.status !== 'done') return null
-    let text = `地名查询完成：已查询 ${n('done')} 个地点`
-    if (n('failed') > 0) text += `，${n('failed')} 个失败`
-    if (r.quotaExceeded) text += '。额度用完，剩余的地点没有查询'
-    return { text, warn: n('failed') > 0 || !!r.quotaExceeded }
+    return { text: `地名查询完成：${geocodeSummary(r)}`, warn: n('failed') > 0 || !!r.reason }
   }
   if (t.kind === 'thumb') {
     const verb = r.mode === 'rebuild' ? '重新生成' : '补齐'

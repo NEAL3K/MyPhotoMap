@@ -178,7 +178,7 @@ describe('两队同时查询', () => {
     const { task } = await runTask()
     assert.equal(task.status, 'done')
     // 高德：1 个成功、1 个撞上额度、1 个没查；另一队 3 个全部成功
-    assert.deepEqual(task.result, { done: 4, failed: 1, quotaExceeded: true, mode: 'fill' })
+    assert.deepEqual(task.result, { done: 4, failed: 1, quotaExceeded: true, mode: 'fill', reason: '高德地图今天的额度已用完，请明天重试。剩余 1 个地点未查询' })
     assert.equal(count('amap'), 1)
     assert.equal(count('mapbox'), 3)
     assert.equal(task.processed, 5)
@@ -190,7 +190,7 @@ describe('两队同时查询', () => {
     leaveQuota('mapbox', 'geocode', 0)
     const { task } = await runTask()
     assert.equal(task.status, 'done')
-    assert.deepEqual(task.result, { done: 3, failed: 1, quotaExceeded: true, mode: 'fill' })
+    assert.deepEqual(task.result, { done: 3, failed: 1, quotaExceeded: true, mode: 'fill', reason: 'Mapbox 本月的额度已用完，请下个月重试。剩余 2 个地点未查询' })
     assert.equal(count('mapbox'), 0)
     assert.equal(count('amap'), 3)
   })
@@ -200,7 +200,7 @@ describe('两队同时查询', () => {
     getUsageDB().prepare("DELETE FROM api_keys WHERE provider = 'amap'").run()
     const { task } = await runTask()
     assert.equal(task.status, 'done')
-    assert.deepEqual(task.result, { done: 2, failed: 2, quotaExceeded: false, mode: 'fill' })
+    assert.deepEqual(task.result, { done: 2, failed: 2, quotaExceeded: false, mode: 'fill', reason: '尚未配置高德地图密钥，请到「接口与额度」填写' })
   })
 
   it('两边都没查成且原因不同：失败原因两边都写明', async () => {
@@ -210,7 +210,7 @@ describe('两队同时查询', () => {
     const { task } = await runTask()
     assert.equal(task.status, 'failed')
     assert.match(task.error!, /中国大陆地点：.*额度已用完/)
-    assert.match(task.error!, /其他地区地点：.*key/)
+    assert.match(task.error!, /其他地区地点：尚未配置 Mapbox 密钥/)
   })
 
   it('运行中新增的地点接着查，不重复；停下的那一队不再续跑', async () => {
@@ -225,7 +225,7 @@ describe('两队同时查询', () => {
     }
     const { task } = await runTask()
     assert.equal(task.status, 'done')
-    assert.deepEqual(task.result, { done: 2, failed: 1, quotaExceeded: false, mode: 'fill' })
+    assert.deepEqual(task.result, { done: 2, failed: 1, quotaExceeded: false, mode: 'fill', reason: 'Mapbox 无法处理部分地点的请求（错误码 400）。剩余 1 个地点未查询' })
     assert.equal(count('amap'), 2)
     assert.equal(count('mapbox'), 1)
     assert.equal(task.processed, 3)
@@ -259,7 +259,7 @@ describe('两队同时查询', () => {
     assert.equal(r.failed, 2)
     assert.equal(r.queues.amap.done, 2)
     assert.equal(r.queues.google.failed, 2)
-    assert.match(r.queues.google.firstError, /Mapbox HTTP 400/)
+    assert.match(r.queues.google.firstError, /Mapbox .*错误码 400/)
     assert.equal(group(first).geocodeError, null)
   })
 })

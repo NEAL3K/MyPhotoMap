@@ -196,7 +196,7 @@ describe('地名一个都没查成时的结果', () => {
 
     const t = geocodeTasks(root)[0]
     assert.equal(t.status, 'failed')
-    assert.match(t.error ?? '', /key/)
+    assert.match(t.error ?? '', /尚未配置高德地图密钥/)
     assert.equal(requests, before, '没有 key 时不应发出任何请求')
     assert.equal(pendingOf(root), CITIES.length)
     // 原因要能读懂：不能是内部的英文报错
