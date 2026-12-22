@@ -4,7 +4,7 @@ import path from 'node:path'
 import { PATHS } from './config'
 import { dayKey, takenMs } from './services/days'
 import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTimeUpgrade'
-import { cameraBrandOfExif, focalBandOfExif, lightSlotOf, orientationOf, parseFocalMm } from './services/filterDefs'
+import { cameraBrandOfExif, focalBandKeyOf, gearText, lightSlotOf, orientationOf, parseFocalMmFromValue } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
 import { fileNameContains, fileNameOf } from './utils/fileName'
 import { BUILTIN_PRESETS } from './services/presetParams'
@@ -26,18 +26,20 @@ export function getDB() {
       takenMs(typeof dateTaken === 'string' ? dateTaken : null, typeof tzOffset === 'string' ? tzOffset : null),
     )
     // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
-    db.function('focal_mm', { deterministic: true }, (exif: unknown) => {
-      const mm = parseFocalMm(typeof exif === 'string' ? exif : null)
+    // 焦段和品牌只传要用的那一两个字段（由 SQLite 取出），不搬整段 EXIF：分面要对每张照片都算一遍
+    db.function('focal_mm', { deterministic: true }, (focalLength: unknown) => {
+      const mm = parseFocalMmFromValue(focalLength)
       return mm == null ? null : Math.round(mm)
     })
-    db.function('focal_band', { deterministic: true }, (exif: unknown) =>
-      focalBandOfExif(typeof exif === 'string' ? exif : null),
-    )
+    db.function('focal_band', { deterministic: true }, (focalLength: unknown) => {
+      const mm = parseFocalMmFromValue(focalLength)
+      return mm == null ? null : focalBandKeyOf(mm)
+    })
     db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
+    // 相机型号、镜头型号去首尾空格（规则在 filterDefs.ts）
+    db.function('gear_text', { deterministic: true }, (v: unknown) => gearText(v))
     // 相机品牌（Make 归一化，规则在 filterDefs.ts）
-    db.function('camera_brand', { deterministic: true }, (exif: unknown) =>
-      cameraBrandOfExif(typeof exif === 'string' ? exif : null),
-    )
+    db.function('camera_brand', { deterministic: true }, (make: unknown, model: unknown) => cameraBrandOfExif({ Make: make, Model: model }))
     db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
       orientationOf(
         typeof width === 'number' ? width : null,
