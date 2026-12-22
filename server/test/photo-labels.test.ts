@@ -43,7 +43,7 @@ describe('焦段、时段、相机和镜头名称由服务端给出', () => {
     assert.deepEqual(names({ Make: 'SONY', Model: 'ILCE-7CM2', LensModel: 'FE 50mm' }), ['SONY ILCE-7CM2', 'FE 50mm'])
     assert.deepEqual(names({ Make: 'Canon', Model: 'canon EOS R', LensMake: 'Canon' }), ['canon EOS R', 'Canon'])
     assert.deepEqual(names({ Model: 'X100' }), ['X100', null])
-    assert.deepEqual(names({ Make: 'SONY', LensModel: 'LUMIX   ' }), ['SONY', 'LUMIX   '])
+    assert.deepEqual(names({ Make: 'SONY', LensModel: 'LUMIX   ' }), ['SONY', 'LUMIX'])
     assert.deepEqual(names({}), [null, null])
     assert.deepEqual(defs.photoLabels({ exif: 'not json' }), { focalMm: null, focalBand: null, lightSlot: null, cameraName: null, lensName: null })
   })

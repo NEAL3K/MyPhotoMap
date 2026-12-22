@@ -6,7 +6,7 @@ import { addPhotos, createAlbum, getAlbum, membershipSql, parseSourcePresetIds, 
 import { DAY_SQL, filterToSql, validateFilter, type PhotoFilter, TAKEN_SQL } from './photoFilter'
 import { mergePresetParams, validatePresetParams, type PresetParams } from './presetParams'
 import { getPreset, listPresets, type Preset } from './presets'
-import { residenceCities } from './residence'
+import { isAwayCity, residenceCities } from './residence'
 
 /**
  * 相册的自动建议：按预设在图库里找“事件”，以草稿的形式给出。草稿每次实时计算，不落表；
@@ -109,8 +109,23 @@ class Context {
     return this._dismissed
   }
 
-  isHome(city: string | null): boolean {
-    return !!city && this.residence.includes(city)
+  private _matched = new Map<string, Photo[]>()
+
+  /** 符合筛选条件的照片（参与识别的那些，顺序同 photos）。符不符合由 photoFilter 的 SQL 判断；同样的条件一次请求只查一次 */
+  matched(f: PhotoFilter): Photo[] {
+    const s = filterToSql(f)
+    const key = JSON.stringify([s.where, s.params])
+    let list = this._matched.get(key)
+    if (!list) {
+      const ids = new Set((getDB().prepare(`SELECT p.id AS id FROM photos p WHERE ${s.where}`).all(...s.params) as { id: string }[]).map((r) => r.id))
+      this._matched.set(key, (list = this.photos.filter((p) => ids.has(p.id))))
+    }
+    return list
+  }
+
+  /** 这张照片的城市是否在外地；没有城市的不算 */
+  isAway(city: string | null): boolean {
+    return isAwayCity(city, this.residence) === true
   }
 }
 
@@ -121,18 +136,6 @@ function dayNumber(day: string): number {
 
 function dayString(n: number): string {
   return new Date(n * DAY_MS).toISOString().slice(0, 10)
-}
-
-/**
- * 草稿的筛选条件只会用到日期、地点组、城市三项，这里在内存里判断，语义与 photoFilter.filterToSql 相同
- * （日期含首尾；地点组、城市完全匹配）
- */
-function matches(p: Photo, f: PhotoFilter): boolean {
-  if (f.dateFrom && p.day < f.dateFrom) return false
-  if (f.dateTo && p.day > f.dateTo) return false
-  if (f.placeGroupIds && (p.gid == null || !f.placeGroupIds.includes(p.gid))) return false
-  if (f.cities && (!p.city || !f.cities.includes(p.city))) return false
-  return true
 }
 
 // ---------- 草稿 ----------
@@ -223,7 +226,7 @@ function daySegments(params: PresetParams, ctx: Context, inPool: (p: Photo) => b
     const withCity = list.filter((p) => p.city)
     if (!withCity.length) kinds.set(n, 'unknown')
     else {
-      const away = withCity.filter((p) => !ctx.isHome(p.city)).length
+      const away = withCity.filter((p) => ctx.isAway(p.city)).length
       kinds.set(n, away / withCity.length >= AWAY_SHARE ? 'away' : away === 0 ? 'home' : 'mixed')
     }
   }
@@ -375,8 +378,8 @@ function spatialSegments(params: PresetParams, ctx: Context, inPool: (p: Photo) 
   if (params.awayOnly) {
     // 要求在外地：段里有城市的照片，外地的要占一半以上
     return out.filter((s) => {
-      const ps = pool.filter((p) => matches(p, s.filter) && p.city)
-      return ps.length > 0 && ps.filter((p) => !ctx.isHome(p.city)).length / ps.length >= AWAY_SHARE
+      const ps = ctx.matched(s.filter).filter((p) => inPool(p) && p.gid != null && ctx.groups.has(p.gid) && p.city)
+      return ps.length > 0 && ps.filter((p) => ctx.isAway(p.city)).length / ps.length >= AWAY_SHARE
     })
   }
   return out
@@ -459,7 +462,7 @@ function finalize(preset: PresetLike, params: PresetParams, seg: Segment, ctx: C
   if (days < params.minDays) return null
   if (params.maxDays != null && days > params.maxDays) return null
 
-  const matched = ctx.photos.filter((p) => matches(p, seg.filter))
+  const matched = ctx.matched(seg.filter)
   const counted = matched.filter(inPool)
   if (counted.length < params.minPhotos) return null
 
@@ -472,7 +475,7 @@ function finalize(preset: PresetLike, params: PresetParams, seg: Segment, ctx: C
 
   const filter = validateFilter(seg.filter) // 规范化字段顺序，指纹稳定
   const topCitiesAll = rankCities(matched)
-  const cities = (params.awayOnly ? topCitiesAll.filter((c) => !ctx.isHome(c.city)) : topCitiesAll).map((c) => c.city)
+  const cities = (params.awayOnly ? topCitiesAll.filter((c) => ctx.isAway(c.city)) : topCitiesAll).map((c) => c.city)
   const topPlaces = rankPlaces(matched)
 
   let title: string
@@ -796,7 +799,8 @@ export function mergeDrafts(input: unknown) {
   const dryRun = checkBool(body.dryRun, 'dryRun')
   const { drafts, ctx } = findDrafts(body, ids)
 
-  const merged = ctx.photos.filter((p) => drafts.some((d) => matches(p, d.suggestedFilter)))
+  const inDrafts = new Set(drafts.flatMap((d) => ctx.matched(d.suggestedFilter)))
+  const merged = ctx.photos.filter((p) => inDrafts.has(p))
   const total = merged.length
   const editedCount = merged.filter((p) => p.edited).length
   const dateFrom = merged[0]?.day ?? null

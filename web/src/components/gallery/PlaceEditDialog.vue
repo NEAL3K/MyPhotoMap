@@ -535,7 +535,7 @@ function applyGroupToList(g: PlaceGroup) {
     endTime: g.endTime,
     photoCount: g.photoCount,
     overrideCount: g.photos ? g.photos.filter((p) => p.placeOverride).length : old.overrideCount,
-    incomplete: !g.geocodedAt || !!g.geocodeError,
+    incomplete: g.incomplete,
   }
 }
 
