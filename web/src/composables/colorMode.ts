@@ -1,30 +1,44 @@
 import { ref, readonly } from 'vue'
 import { useMotion } from './motion'
 import {
-  DAY_NIGHT_STORAGE_KEY, modeAt, msUntilNextSwitch, parseSetting,
+  DAY_NIGHT_STORAGE_KEY, SYSTEM_DARK_QUERY, parseSetting, resolveDayNight,
   type DayNightSetting, type Mode,
 } from '../utils/dayNight'
 
-// 读取保存的选项；没保存过就是「自动」
+// 读取保存的选项；没保存过就是「跟随系统」
 function readSetting(): DayNightSetting {
   try {
     return parseSetting(localStorage.getItem(DAY_NIGHT_STORAGE_KEY))
   } catch { /* 本地存储不可用时忽略 */ }
-  return 'auto'
+  return 'system'
+}
+
+// 系统深浅色的查询对象；读不到时为 null，按日间处理
+function querySystem(): MediaQueryList | null {
+  try {
+    return window.matchMedia(SYSTEM_DARK_QUERY)
+  } catch {
+    return null
+  }
+}
+const systemQuery = querySystem()
+
+function modeFor(next: DayNightSetting): Mode {
+  return resolveDayNight(next, systemQuery?.matches ?? false)
 }
 
 // 模块级状态，所有调用方共享。
 // setting 是外观里选的选项；mode 是当前实际的日间 / 夜间，全应用只读这一个
 // （样式读它写在 <html> 上的 dark 类）
 const setting = ref<DayNightSetting>(readSetting())
-const mode = ref<Mode>(modeAt(setting.value, new Date()))
+const mode = ref<Mode>(modeFor(setting.value))
 
 // 主题切换是否被临时禁用（如地图动画期间），所有调用方共享
 const locked = ref(false)
 function setLocked(v: boolean) {
   locked.value = v
-  // 补上锁定期间错过的自动切换
-  if (!v) syncAuto()
+  // 补上锁定期间错过的系统切换
+  if (!v) syncSystem()
 }
 
 function apply(modeVal: Mode) {
@@ -97,36 +111,23 @@ function switchTo(next: Mode, opts: SwitchOptions, commit?: () => void) {
 // 用户在外观里选择
 export function setDayNight(next: DayNightSetting, opts: SwitchOptions = {}) {
   try { localStorage.setItem(DAY_NIGHT_STORAGE_KEY, next) } catch { /* 忽略 */ }
-  switchTo(modeAt(next, new Date()), opts, () => { setting.value = next })
-  syncAuto()
+  switchTo(modeFor(next), opts, () => { setting.value = next })
 }
 
-let timer: ReturnType<typeof setTimeout> | undefined
-// 电脑睡眠时定时器会跟着停走，改系统时间、时区也不会通知页面，所以最长隔这么久重算一次
-const RECHECK_MS = 30_000
-
-// 「自动」下按现在的时间换色，并排好下一次检查；固定日间 / 夜间时不做事
-function syncAuto() {
-  clearTimeout(timer)
-  if (setting.value !== 'auto') return
-  const now = new Date()
-  // 到点自动换色不做圆形揭示动画
-  if (!locked.value) switchTo(modeAt('auto', now), { animate: false })
-  timer = setTimeout(syncAuto, Math.min(msUntilNextSwitch(now), RECHECK_MS))
+// 「跟随系统」下按系统现在的深浅色换色；固定日间 / 夜间时不做事。
+// 系统换色不是在页面里点出来的，不做圆形揭示动画
+function syncSystem() {
+  if (setting.value !== 'system' || locked.value) return
+  switchTo(modeFor('system'), { animate: false })
 }
 
 // 模块加载时立即应用，避免首屏闪烁
 apply(mode.value)
 
-// 应用启动时调用：保证页面挂载前 <html> 的 dark 类已就绪，并开始按时间自动切换
+// 应用启动时调用：保证页面挂载前 <html> 的 dark 类已就绪，并开始跟随系统的变化
 export function initColorMode() {
   apply(mode.value)
-  // 睡眠唤醒、切回标签页时马上重算，不等定时器
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') syncAuto()
-  })
-  window.addEventListener('focus', syncAuto)
-  syncAuto()
+  systemQuery?.addEventListener('change', syncSystem)
 }
 
 export function useColorMode() {

@@ -1,7 +1,7 @@
 <template>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">日夜模式</span><HelpTip :text="autoHelp" />
+      <span class="row-label">日夜模式</span>
     </div>
     <SegmentedControl aria-label="日夜模式" :options="modeOptions" :model-value="dayNight" :disabled="locked"
       @change="onModeClick" />
@@ -49,7 +49,7 @@ import HelpTip from '../HelpTip.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 import { useMotion, type MotionLevel } from '../../../composables/motion'
 import { useColorMode } from '../../../composables/colorMode'
-import { DAY_START_HOUR, NIGHT_START_HOUR, type DayNightSetting } from '../../../utils/dayNight'
+import type { DayNightSetting } from '../../../utils/dayNight'
 import { useNightSky, type NightSky } from '../../../composables/nightSky'
 import { useNavStyle, type NavStyle } from '../../../composables/navStyle'
 import { useViewerExit, type ViewerExitBehavior } from '../../../composables/viewerExit'
@@ -76,10 +76,8 @@ const options: { value: MotionLevel; label: string }[] = [
   { value: 'low', label: '低' },
 ]
 
-const autoHelp = `自动：按电脑时间，${DAY_START_HOUR}:00～${NIGHT_START_HOUR}:00 为日间，其余时间为夜间`
-
 const modeOptions: { value: DayNightSetting; label: string }[] = [
-  { value: 'auto', label: '自动' },
+  { value: 'system', label: '跟随系统' },
   { value: 'light', label: '日间' },
   { value: 'dark', label: '夜间' },
 ]
