@@ -108,12 +108,13 @@ describe('错误分类', () => {
   it('高德', () => {
     const key = ['10001', '10002', '10005', '10006', '10007', '10008', '10009', '10010', '10012', '10013', '10026', '10041', '40002']
     assert.deepEqual(new Set(kinds(key)), new Set(['key']))
-    assert.deepEqual(new Set(kinds(['10003', '10044', '10045', '40000', '40003'])), new Set(['quota']))
+    assert.deepEqual(new Set(kinds(['10003', '10044', '40000'])), new Set(['quota']))
     assert.deepEqual(new Set(kinds(['10004', '10014', '10015', '10016', '10017', '10019', '10020', '10021', '10029', '30001', '20003', '99999'])), new Set(['temporary']))
-    assert.deepEqual(new Set(kinds(['20000', '20001', '20011', '20012', '20800'])), new Set(['item']))
+    assert.deepEqual(new Set(kinds(['10045', '40003', '20000', '20001', '20011', '20012', '20800'])), new Set(['item']))
     assert.match(amapError({ infocode: '10003' }).message, /今天.*明天重试/)
     assert.match(amapError({ infocode: '10009' }).message, /类型不符.*Web服务/)
     assert.match(amapError({ infocode: '10007' }).message, /签名/)
+    for (const code of ['10045', '40003', '20011']) assert.equal(amapError({ infocode: code }).message, '高德地图将部分地点判定为境外，无法查询')
   })
 
   it('Google', () => {
@@ -300,6 +301,56 @@ describe('临时故障', () => {
     assert.equal(task.status, 'done')
     assert.deepEqual([task.result!.done, task.result!.failed], [2, 1])
     assert.match(String(task.result!.reason), /错误码 20000/)
+  })
+})
+
+describe('高德算作境外的地点（10045）', () => {
+  it('只算这一个失败：不重试、不停队，下一次补全也不被它挡住', async () => {
+    const [abroad, ...rest] = addGroups(CN, 8)
+    let first = true
+    reply = () => {
+      if (!first) return 'ok'
+      first = false
+      return amapFail('10045')
+    }
+    const task = await runTask()
+    assert.equal(task.status, 'done')
+    assert.deepEqual([task.result!.done, task.result!.failed, task.result!.quotaExceeded], [7, 1, false])
+    assert.equal(task.result!.reason, '高德地图将部分地点判定为境外，无法查询')
+    assert.equal(count('amap'), 8)
+    assert.ok(rest.every((id) => group(id).geocodedAt))
+    assert.equal(group(abroad).geocodedAt, null)
+
+    // 下一次补全：它还是最先查到，仍然失败，新来的内地地点照常查
+    const added = addGroups(CN, 3)
+    calls.length = 0
+    let n = 0
+    reply = () => (n++ === 0 ? amapFail('10045') : 'ok')
+    const again = await runTask()
+    assert.deepEqual([again.status, again.result!.done, again.result!.failed], ['done', 3, 1])
+    assert.equal(count('amap'), 4)
+    assert.ok(added.every((id) => group(id).geocodedAt))
+  })
+
+  it('这一轮只有它时，运行中新增的地点仍接着查', async () => {
+    addGroups(CN, 1)
+    let added: number[] = []
+    reply = () => {
+      if (added.length) return 'ok'
+      added = addGroups(CN, 2)
+      return amapFail('10045')
+    }
+    const task = await runTask()
+    assert.deepEqual([task.status, task.result!.done, task.result!.failed], ['done', 2, 1])
+    assert.ok(added.every((id) => group(id).geocodedAt))
+  })
+
+  it('连续很多个也不停队', async () => {
+    addGroups(CN, 7)
+    reply = () => amapFail('10045')
+    const r = await geocodePendingGroups()
+    assert.equal(r.queues.amap.stop, null)
+    assert.equal(count('amap'), 7)
   })
 })
 

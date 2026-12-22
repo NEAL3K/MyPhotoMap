@@ -459,7 +459,8 @@ export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { s
         for (const [queue, q] of Object.entries(r.queues) as [GeocodeQueue, (typeof r.queues)[GeocodeQueue]][]) {
           const failure = q.stop ?? (q.failure || q.firstError)
           if (failure && (q.stop || !failures.has(queue))) failures.set(queue, failure)
-          if (q.stop || (q.done === 0 && q.failed > 0)) stopped.add(queue)
+          // 一个都没查成时停队，但全是单个地点自己的问题（q.failure 为空）不算
+          if (q.stop || (q.done === 0 && q.failure)) stopped.add(queue)
         }
       }
       // 停下的那一队还剩多少地点没查（含运行中扫描新带来的）

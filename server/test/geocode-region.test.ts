@@ -23,7 +23,7 @@ type Call = { service: Service; url: string }
 const calls: Call[] = []
 const inflight = { amap: 0, overseas: 0 }
 const peak = { amap: 0, overseas: 0, both: 0 }
-let fail: Partial<Record<Service, boolean>> = {}
+let fail: Partial<Record<Service, boolean | number>> = {}
 let onCall: ((c: Call) => void | Promise<void>) | null = null
 
 const realFetch = globalThis.fetch
@@ -39,7 +39,7 @@ globalThis.fetch = (async (input: any) => {
     await onCall?.({ service, url })
     await new Promise((r) => setTimeout(r, 5))
     // Mapbox 只试一次；Google 的 400 不重试；高德用非 200 会重试，测试里只在需要时用
-    if (fail[service]) return new Response('{}', { status: 400 })
+    if (fail[service]) return new Response('{}', { status: fail[service] === true ? 400 : Number(fail[service]) })
     const body =
       service === 'amap'
         ? { status: '1', regeocode: { addressComponent: { city: '深圳市', district: '罗湖区' }, aois: [], pois: [] }, pois: [] }
@@ -215,7 +215,7 @@ describe('两队同时查询', () => {
 
   it('运行中新增的地点接着查，不重复；停下的那一队不再续跑', async () => {
     fill(1)
-    fail = { amap: false, mapbox: true }
+    fail = { amap: false, mapbox: 403 }
     let added = false
     onCall = (c) => {
       if (added || c.service !== 'amap') return
@@ -225,7 +225,7 @@ describe('两队同时查询', () => {
     }
     const { task } = await runTask()
     assert.equal(task.status, 'done')
-    assert.deepEqual(task.result, { done: 2, failed: 1, quotaExceeded: false, mode: 'fill', reason: 'Mapbox 无法处理部分地点的请求（错误码 400）。剩余 1 个地点未查询' })
+    assert.deepEqual(task.result, { done: 2, failed: 1, quotaExceeded: false, mode: 'fill', reason: 'Mapbox 拒绝访问（账号异常，或密钥设有网址限制），请到 Mapbox 控制台检查。剩余 1 个地点未查询' })
     assert.equal(count('amap'), 2)
     assert.equal(count('mapbox'), 1)
     assert.equal(task.processed, 3)

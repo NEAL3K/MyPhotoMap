@@ -91,11 +91,13 @@ const AMAP_KEY_CODES: Record<string, [string, string?]> = {
   '10041': ['高德地图接口权限已过期', AMAP_CONSOLE],
   '40002': ['高德地图购买的服务已到期', AMAP_CONSOLE],
 }
-const AMAP_DAILY_QUOTA = ['10003', '10044', '10045']
-const AMAP_BALANCE = ['40000', '40003']
+const AMAP_DAILY_QUOTA = ['10003', '10044']
+const AMAP_BALANCE = ['40000']
+// 海外服务的超限 / 余额耗尽：只说明高德把这个坐标算作境外（边界附近的地点），内地地点照常能查
+const AMAP_ABROAD = ['10045', '20011', '40003']
 const AMAP_RATE = ['10004', '10014', '10015', '10019', '10020', '10021', '10029']
 const AMAP_SERVER = ['10016', '10017']
-const AMAP_ITEM = ['20000', '20001', '20011', '20012', '20800', '20801']
+const AMAP_ITEM = ['20000', '20001', '20012', '20800', '20801']
 
 /** status !== '1' 的响应体 */
 export function amapError(data: any): GeoError {
@@ -106,6 +108,7 @@ export function amapError(data: any): GeoError {
   if (AMAP_BALANCE.includes(code)) return new GeoError('amap', 'quota', '高德地图的服务余额已用完', AMAP_CONSOLE)
   if (AMAP_RATE.includes(code)) return rateError('amap')
   if (AMAP_SERVER.includes(code) || /^3\d{4}$/.test(code)) return serverError('amap')
+  if (AMAP_ABROAD.includes(code)) return new GeoError('amap', 'item', '高德地图将部分地点判定为境外，无法查询', '')
   if (AMAP_ITEM.includes(code)) return itemError('amap', code)
   return otherError('amap', code)
 }
