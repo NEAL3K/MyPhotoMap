@@ -128,7 +128,10 @@ onBeforeUnmount(() => clearTimeout(timer))
   color: var(--ui-text-muted);
 }
 
+/* 和列表一样预留滚动条位置，「复制列表」与「打开位置」右边缘对齐 */
 .se-foot {
+  overflow: hidden;
+  scrollbar-gutter: stable;
   display: flex;
   justify-content: space-between;
   align-items: center;
