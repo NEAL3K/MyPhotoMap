@@ -23,10 +23,10 @@ node packaging/build-package.mjs --out "$env:TEMP\mpm-pkg-test"
 node packaging/build-package.mjs --out "$env:TEMP\mpm-update-test" --version 0.1.1 --notes "示例更新 1|示例更新 2" --skip-deps --skip-web-build --update-url-base "http://127.0.0.1:18080"
 ```
 
-编译安装向导（第二阶段安装 Inno Setup 6 后）：
+编译安装向导（需要已安装 Inno Setup 6）：
 
 ```powershell
-node packaging/build-package.mjs --compile-installer --notes "首次试玩版"
+node packaging/build-package.mjs --compile-installer --notes "更新说明 1|更新说明 2"
 ```
 
 ## 控制程序启动参数
