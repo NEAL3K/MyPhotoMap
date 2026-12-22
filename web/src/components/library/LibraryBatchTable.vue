@@ -1,5 +1,5 @@
 <template>
-  <!-- 全部图库的批量管理表：点击左下角汇总进入。默认全选，底部集中放全部批量操作。 -->
+  <!-- 全部图库的批量管理表：点击左下角汇总进入。默认不勾选，底部集中放全部批量操作。 -->
   <div class="lbt">
     <div class="lbt-head">
       <div class="lbt-title-wrap">
@@ -87,6 +87,8 @@
 
     <!-- 底部批量操作栏：常驻显示；左边重新扫描 / 补齐 / 重新生成 / 清理缓存，最右边放移除图库 -->
     <div class="lbt-bar" role="region" aria-label="批量操作">
+      <span v-if="!pickedLibs.length" class="lbt-bar-count">勾选图库后可批量操作</span>
+      <template v-else>
       <span class="lbt-bar-count">已选 {{ pickedLibs.length }} 个图库</span>
       <span class="tip-host" v-tooltip="scanPlan.disabledTip">
         <button type="button" class="act-btn" aria-label="重新扫描所选图库"
@@ -109,13 +111,15 @@
             :disabled="removeDisabled" @click="emit('batch-remove', pickedLibs)">移除图库</button>
         </span>
       </div>
+      </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
+import { planRowMode } from './batchSelection'
 import OrphanCacheRow from './OrphanCacheRow.vue'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { batchPlan, batchScanPlan, cacheBytesOf, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
@@ -138,12 +142,16 @@ const props = defineProps<{
   blockingTask?: boolean
   /** 正在执行移除 */
   removing?: boolean
+  /** 勾选的图库键；由图库窗口保存，切换视图和刷新数据时不丢 */
+  picked: Set<string>
 }>()
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'select', lib: LibraryInfo): void
-  (e: 'set-mode', roots: (string | null)[], mode: PreviewMode): void
+  (e: 'update:picked', picked: Set<string>): void
+  /** confirm：会连带改到其他勾选图库，上层要先确认 */
+  (e: 'set-mode', targets: LibraryInfo[], mode: PreviewMode, confirm: boolean): void
   /** 重新扫描：直接登记后台扫描队列，已跳过不可扫的图库 */
   (e: 'batch-scan', libs: LibraryInfo[]): void
   /** 补齐：直接执行，kinds 是要补的类别 */
@@ -156,58 +164,35 @@ const emit = defineEmits<{
   (e: 'clean-other-cache'): void
 }>()
 
-// 默认全选；只初始化一次，避免覆盖用户手动清空的选择
-let initialized = props.libs.length > 0
-const picked = ref<Set<string>>(new Set(props.libs.map(keyOf)))
-
-// 图库列表变化时清理已不存在的 key；首次从空变成非空时默认全选
-watch(
-  () => props.libs.map(keyOf),
-  (keys) => {
-    if (!initialized && keys.length > 0) {
-      initialized = true
-      picked.value = new Set(keys)
-      return
-    }
-    const valid = new Set(keys)
-    const next = new Set([...picked.value].filter((k) => valid.has(k)))
-    if (next.size !== picked.value.size) picked.value = next
-  },
-)
-
 const totalPhotos = computed(() => props.libs.reduce((n, l) => n + l.photoCount, 0))
 const totalOriginals = computed(() => props.libs.reduce((n, l) => n + l.totalSize, 0))
 const cacheText = computed(() => (props.cacheReady ? formatBytes(props.totalCacheBytes) : '统计中…'))
 
-const allChecked = computed(() => props.libs.length > 0 && picked.value.size === props.libs.length)
-const someChecked = computed(() => picked.value.size > 0 && !allChecked.value)
-const pickedLibs = computed(() => props.libs.filter((l) => picked.value.has(keyOf(l))))
-const pickedRoots = computed(() => pickedLibs.value.map((l) => l.root))
+const pickedLibs = computed(() => props.libs.filter((l) => props.picked.has(keyOf(l))))
+const allChecked = computed(() => props.libs.length > 0 && pickedLibs.value.length === props.libs.length)
+const someChecked = computed(() => pickedLibs.value.length > 0 && !allChecked.value)
 
 function onModeClick(l: LibraryInfo, mode: PreviewMode) {
-  if (picked.value.has(keyOf(l)) && pickedLibs.value.length > 0) {
-    emit('set-mode', pickedRoots.value, mode)
-  } else {
-    emit('set-mode', [l.root], mode)
-  }
+  const plan = planRowMode(props.libs, props.picked, l, mode)
+  if (plan) emit('set-mode', plan.targets, mode, plan.confirm)
 }
 
 function modeOptionTip(l: LibraryInfo, mode: 'eager' | 'on-demand') {
-  if (picked.value.has(keyOf(l)) && pickedLibs.value.length > 1) {
+  if (props.picked.has(keyOf(l)) && pickedLibs.value.length > 1) {
     return `同时修改 ${pickedLibs.value.length} 个图库`
   }
   return PREVIEW_MODE_COPY[mode].tip
 }
 
 function toggle(k: string) {
-  const next = new Set(picked.value)
+  const next = new Set(props.picked)
   if (next.has(k)) next.delete(k)
   else next.add(k)
-  picked.value = next
+  emit('update:picked', next)
 }
 
 function toggleAll() {
-  picked.value = allChecked.value ? new Set() : new Set(props.libs.map(keyOf))
+  emit('update:picked', allChecked.value ? new Set() : new Set(props.libs.map(keyOf)))
 }
 
 // 三列状态的文字与关系图卡片的明细行同一个函数（libKindStatus），不在这里另算
@@ -522,6 +507,9 @@ html.dark .lbt-pill button.on {
 .lbt-bar {
   display: flex;
   flex-wrap: nowrap;
+  /* 没勾选时只有一行字，高度和有按钮时一致，表格不跳 */
+  min-height: 52px;
+  box-sizing: border-box;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;

@@ -187,7 +187,8 @@
                   :removing="removing"
                   @close="batchOpen = false"
                   @select="onBatchSelect"
-                  @set-mode="setPreviewModes"
+                  v-model:picked="batchPicked"
+                  @set-mode="onTableSetMode"
                   @batch-scan="startBatchScan"
                   @batch-fill="onBatchFill"
                   @batch-rebuild="askBatchRebuild"
@@ -443,12 +444,13 @@
             </template>
           </LibraryConfirm>
 
-          <!-- 改成按需会超出缓存上限时的确认 -->
-          <LibraryConfirm :show="confirmKind === 'evict'"
-            :title="evictCtx?.title ?? '改成按需'"
-            confirm-text="改成按需" danger :busy="batchBusy || graphOpBusy"
-            @confirm="doConfirmEvict" @cancel="confirmKind = null">
-            <p v-if="evictCtx">{{ evictCtx.body }}</p>
+          <!-- 改高像素预览方式前的确认：批量表连带改多个图库，或改成按需会超出缓存上限 -->
+          <LibraryConfirm :show="confirmKind === 'mode'"
+            :title="modeConfirmCtx?.title ?? '改高像素预览方式'"
+            :confirm-text="modeConfirmCtx?.confirmText ?? '确定'"
+            :danger="!!modeConfirmCtx?.danger" :busy="batchBusy || graphOpBusy"
+            @confirm="doConfirmMode" @cancel="confirmKind = null">
+            <p v-for="p in modeConfirmCtx?.paragraphs ?? []" :key="p">{{ p }}</p>
           </LibraryConfirm>
 
           <!-- 残留缓存清理确认 -->
@@ -551,6 +553,7 @@ import {
   type WirePlan,
 } from './graphWires'
 import { evictionCopy, mayEvict, orderForExecution, previewChangesOf, type EvictionCopy, type EvictionEstimate } from './previewEviction'
+import { rowModeConfirm, type ModeConfirm } from './batchSelection'
 import type { RowMenuItem } from './RowMenu.vue'
 import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
@@ -602,6 +605,8 @@ const loading = ref(false)
 const error = ref('')
 const selKey = ref<string | null>(null)
 const batchOpen = ref(false)
+// 批量表的勾选放在这里：切换列表 / 关系图、刷新数据时保留，重新打开图库窗口时清空
+const batchPicked = ref<Set<string>>(new Set())
 
 const adding = ref(false)
 const addStep = ref<AddStep>('pick')
@@ -772,7 +777,7 @@ type ConfirmKind =
   | 'batch-kind-rebuild'
   | 'clean-other-cache'
   | 'wire-branch'
-  | 'evict'
+  | 'mode'
   | 'remove'
   | 'batch-remove'
   | null
@@ -803,7 +808,7 @@ type WireBranchCtx = {
   eviction?: EvictionCopy | null
 }
 const wireBranchCtx = ref<WireBranchCtx | null>(null)
-const evictCtx = ref<(EvictionCopy & { run: () => Promise<void> }) | null>(null)
+const modeConfirmCtx = ref<(ModeConfirm & { run: () => Promise<void> }) | null>(null)
 const graphOpBusy = ref(false)
 const graphOpError = ref('')
 type WireToastState = {
@@ -1700,17 +1705,36 @@ async function evictionOf(changes: SettingChange[]): Promise<EvictionCopy | null
   }
 }
 
-function askEvict(copy: EvictionCopy, run: () => Promise<void>) {
-  evictCtx.value = { ...copy, run }
-  confirmKind.value = 'evict'
+function askMode(confirm: ModeConfirm, run: () => Promise<void>) {
+  modeConfirmCtx.value = { ...confirm, run }
+  confirmKind.value = 'mode'
 }
 
-async function doConfirmEvict() {
-  const ctx = evictCtx.value
+function askEvict(copy: EvictionCopy, run: () => Promise<void>) {
+  askMode({ title: copy.title, paragraphs: [copy.body], confirmText: '改成按需', danger: true }, run)
+}
+
+async function doConfirmMode() {
+  const ctx = modeConfirmCtx.value
   if (!ctx) return
   confirmKind.value = null
-  evictCtx.value = null
+  modeConfirmCtx.value = null
   await ctx.run()
+}
+
+/** 批量表行内开关：只改一行走普通切换；连带改多个图库时确认一次，清理多少写在同一个框里 */
+async function onTableSetMode(targets: LibraryInfo[], mode: PreviewMode, confirm: boolean) {
+  const roots = targets.map((l) => l.root)
+  if (!confirm) return setPreviewModes(roots, mode)
+  batchBusy.value = true
+  try {
+    const eviction = await evictionOf([{ kind: 'preview-mode', roots, mode }])
+    askMode(rowModeConfirm(targets, mode, eviction), () => applyPreviewModes(roots, mode))
+  } catch (e: any) {
+    showRemoved(`设置失败：${e?.message || e}`)
+  } finally {
+    batchBusy.value = false
+  }
 }
 
 // 切换预览生成方式（单个或批量）
@@ -2655,6 +2679,7 @@ watch(
     cancelRelocate()
     rescanOpen.value = false
     batchOpen.value = false
+    batchPicked.value = new Set()
     selKey.value = null
     dirty.value = false
     confirmKind.value = null
