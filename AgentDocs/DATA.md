@@ -112,6 +112,7 @@
 | `photos.livePhotoVideoUrl` / `livePhotoVideoKey` | 扫描现在固定写 NULL，没有数据 | 不用管 |
 | `albums.filter` 的 `folders` | 文件夹路径前缀（规范化绝对路径，含子文件夹） | 旧根之内的路径换到新根，否则这类相册会变空 |
 | `dismissed_suggestions.filter` 的 `folders` | 同上 | 同上（`remapFilterFolders` 两张表都改） |
+| `albums.filter` 的 `fileNames` | 文件名里要包含的文字，不是路径 | 不用改；只比文件名，目录搬家不影响。在软件之外改了文件名，这张照片可能掉出相册 |
 | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | JSON 对象，键 = `pathCompareKey(scanRoot)`（盘符 / UNC 转小写、去非根尾斜杠、折多余斜杠，POSIX 保留大小写，NULL 用 `__null__`）；值是高像素预览方式、已关闭的项、上次扫描时间。预览方式三种值都显式存，**没有记录 = 按需**（新图库）；改默认值前就有的图库由 `db.ts` 的 `pinExistingLibrariesToEager` 一次性补写 `eager`，做完写 `settings.libraryPreviewDefault`。改默认值时要同样考虑已有图库。`db.ts` 的 `migrateLibrarySettingKeys` 在启动时幂等规整旧键 | `moveLibrarySettings` 把键从旧根换到新根；移除图库用 `deleteLibrarySettings` 清 |
 | `settings`：`libraryScanErrors` | 上次扫描出错的文件：JSON 对象，键同上（图库级设置键）；值 `{ total, items: [{ path, reason }] }`，`path` 是相对图库根的路径，`items` 每个图库最多 500 条，超出只计进 `total`。扫描结束（含被停止）时由 `services/scanErrors.ts` 的 `recordScanErrors` 更新：重新处理过的换成新结果，没处理到、读不到、不在扫描范围内的保留 | `moveScanErrors` 换键（相对路径不用改）；移除图库用 `deleteScanErrors` 清。丢了重扫即可重建 |
 | `settings`：`editedFolders` | 成片**文件夹名**（不含分隔符，不分大小写），不是路径；判定时只看 `scanRoot` 以下的目录段，所以 `scanRoot` 或相对路径变了，判定结果会变 | 路径变后重算成片判定 |
@@ -147,6 +148,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | SQL 里 `scanRoot = ?`、`storageKey = ?` | 精确，区分大小写、区分斜杠（库里已统一写法，传入的根须已通过 `libraryRoot.ts` 对齐） | `libraries.ts`、`scan.ts`、`libraryRoot.ts` 的 `libraryRootClause`、`libraryRelocate.ts`、`routes/local-images.ts` |
 | 扫描清理与移动检测前缀匹配 | SQL 用带目录边界的 `storageKey LIKE ? ESCAPE '\'`（先转义 `\` 再转义 `%`、`_`，默认忽略 ASCII 大小写），JS 端再用 `isUnderDir` 按目录边界精确区分大小写复核；`unreadableDirs` 同样用 `isUnderDir` 精确匹配 | `scan.ts` 的 `escapeLike`、`dirPrefix`、`isUnderDir`、`queryPhotosUnderDir`、`filterDeletedPhotos`、`findDeletedPhotos`、`detectAndApplyMoves` |
 | 文件夹筛选（`filter.folders`） | 先规范化；盘符路径（`C:/`）和 UNC（`//` 开头）不分大小写，POSIX 路径区分；按目录边界匹配（前缀补 `/`，且文件路径要比前缀更长，所以只匹配目录**之下**的照片，不含目录本身） | `utils/folderPath.ts`；SQL 函数 `in_folder_prefix`（`db.ts`） |
+| 文件名筛选（`filter.fileNames`） | 只取路径最后一段（含扩展名），不分大小写，按普通字符做包含匹配；几项全部符合 | `utils/fileName.ts`；SQL 函数 `file_name_contains`（`db.ts`） |
 | 扫描根的包含关系 | 按路径形态比较：盘符 / UNC 不分大小写，POSIX 区分，`\` 与 `/` 等价，不同时为 UNC / 非 UNC 返回 false；`pickOuterRoot` 遇同目录不同大小写时保留已有 `stored` | `utils/scanRoot.ts` 的 `isAncestorPath`、`pickOuterRoot` |
 | 图库级设置的键、后台任务 `target`、各补齐任务与 `*Task.ts`、占用统计图库键、`maint-summary` 匹配 | 统一用 `pathCompareKey` / `samePath` / `libraryRoot.ts`（`resolveRootOpt`、`libraryScopeKey`、`libraryRootClause`）；`libraryStorage.ts` 仅在缓存文件名（`<id>.webp` / `<id>.jpg`）去重上保留 `foldFile`（Windows 文件系统大小写不敏感） | `librarySettings.ts` 的 `keyOf`、`tasks.ts` 的 `sameTarget`、`*Backfill.ts`、`*Task.ts`、`libraryStorage.ts`、`routes/libraries.ts` |
 | 重新指定位置 | `oldRoot` 经 `resolveExistingLibraryRoot` 对齐，`newRoot` 经 `resolveCanonicalPath` 改写；判同与相对路径用 `samePath`；重叠用 `isAncestorPath`；`filter.folders` 重映射用 `folderCompareKey` | `libraryRelocate.ts` |
