@@ -1,0 +1,11 @@
+heic-decode (https://github.com/catdad-experiments/heic-decode)
+
+The upstream repository and the npm package do not include a license file.
+Its package.json declares:
+
+  "author": "Kiril Vatev" (email omitted)
+  "license": "ISC"
+
+LICENSE-ISC.txt is the unmodified ISC license template from the SPDX license
+list. The "<year> <owner>" placeholders are left as is because upstream does
+not state a copyright line.

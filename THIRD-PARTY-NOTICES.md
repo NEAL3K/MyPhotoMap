@@ -24,3 +24,5 @@ MyPhotoMap 自己的代码按 [MIT 许可证](LICENSE) 发布。下面这些内�
 ## Windows 安装包另外带的内容
 
 安装包在上述依赖之外还带有 [Node.js](https://github.com/nodejs/node/blob/main/LICENSE) 运行环境（MIT，含它自己引用的第三方组件）。网页构建产物里包含 mapbox-gl、gsap、Vue 等前端依赖。
+
+各组件的许可文本随安装包分发：网页依赖的在 `app/licenses`，其余在安装目录的 `licenses` 和各依赖自己的文件夹里。

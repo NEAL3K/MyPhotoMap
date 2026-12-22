@@ -10,6 +10,8 @@
 - `build-package.mjs`：一条命令组装完整程序目录、生成轻量增量更新包 zip、`update-manifest.json` 和 Release 说明模板
 - `secret-guard.mjs`：打包时不让密钥进包（网页构建不带密钥，出包前扫描）
 - `serve-update.mjs`：发布前验证更新用的本机更新源
+- `licenses.mjs`：把许可文本收进安装包和更新包，缺任何一份就停止打包
+- `licenses/`：依赖包里没有自带、需要从官方来源补的许可文本（来源见目录里的 `README.md`）
 
 发布新版本的步骤见 [docs/install.md](../docs/install.md) 第 7 节。
 
@@ -36,7 +38,7 @@ node packaging/build-package.mjs --compile-installer --notes "更新说明 1|更
 ## 控制程序启动参数
 
 - `--data-dir <路径>`：覆盖数据文件夹位置
-- `--update-url <URL>`：覆盖检查更新的清单地址（默认指向 `NEAL3K/MyPhotoMap-releases` 的 latest release）
+- `--update-url <URL>`：覆盖检查更新的清单地址（默认指向 `NEAL3K/MyPhotoMap` 的 latest release）
 - `--port <端口>`：覆盖首选端口（默认 `5280`，被占用时自动换空闲端口）
 - `--startup`：开机自启时静默运行到托盘
 - `--no-open`：启动后不自动打开浏览器

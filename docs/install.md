@@ -51,7 +51,7 @@
 
 ## 5. 更新
 
-点「检查更新」才会联网查询，软件不会自动检查，也不会自动安装。更新来自公开的发布仓库，那里只有安装包，没有源代码。
+点「检查更新」才会联网查询，软件不会自动检查，也不会自动安装。更新来自本项目 GitHub 仓库 `NEAL3K/MyPhotoMap` 里最新发布的版本。
 
 更新分两种：
 
@@ -82,14 +82,15 @@
 
 ## 7. 维护：发布新版本
 
-要发两份 Release，版本号和标题一致：
+每个版本在 `NEAL3K/MyPhotoMap` 发一份 Release，源码、说明和安装包都在这里。说明只写一份，先写给使用者看的部分，再写开发进展：
 
-| 仓库 | 写给谁 | 写什么 | 上传的文件 |
-|---|---|---|---|
-| 源码仓库 `NEAL3K/MyPhotoMap` | 开发者 | 开发进展：交付了什么、工作方式的变化、下一步 | 无 |
-| 发布仓库 `NEAL3K/MyPhotoMap-releases` | 使用者 | 有什么功能、安装方法、安装包的 SHA-256 | 安装包、更新包、版本清单 |
+| 部分 | 写给谁 | 写什么 |
+|---|---|---|
+| 功能、安装方法 | 使用者 | 有什么功能、怎么安装 |
+| 开发进展 | 开发者 | 交付了什么、工作方式的变化、下一步 |
+| 校验值 | 使用者 | 安装包的 SHA-256 |
 
-写法参考两个仓库已发布的 v0.2.0。发布仓库是公开的，不要放源代码、密钥或照片。
+上传的文件是安装包、更新包和版本清单。打包时生成的 `packaging/dist/release-notes.md` 是这份说明的底稿。仓库和 Release 都是公开的，说明和附件里不能出现的内容见 `AgentDocs/WORKFLOW.md` 第 11 节。
 
 下面的命令在仓库根目录的 PowerShell 里运行。先记下版本号：
 
@@ -107,6 +108,8 @@ node packaging/build-package.mjs --compile-installer --notes "更新说明1|更�
 ```
 
 产物在 `packaging/dist/`。打包脚本会自动挡住密钥：网页构建不带 `.env` 和系统环境变量里的 Mapbox 密钥；出包前再扫一遍网页和后端文件，发现 Mapbox 密钥，或本机 `web/`、`server/` 的 `.env` 里在用的密钥，就停止打包并指出是哪个文件。用 `--skip-web-build` 沿用旧的网页产物时同样会扫。
+
+打包脚本还会收集许可文本。网页里用到的库放在 `app/licenses`（随更新包分发），Node.js 和后端依赖的放在安装目录的 `licenses`，项目自己的 `LICENSE` 和第三方说明两处都有。少一份就停止打包并指出是哪个包，按提示从官方来源补到 `packaging/licenses/`。
 
 ### 7.2 上传前检查
 
@@ -152,29 +155,23 @@ Test-Path "$env:USERPROFILE\mpm-release-test\app.sqlite3"   # 应为 True
 
 检查不通过就修好后重新打包，从第 1 步再来。
 
-### 7.3 发布源码仓库的 Release
+### 7.3 发布 Release
 
-把开发进展写进一个文本文件，然后：
-
-```powershell
-git tag -a "v$v" -m "v$v"
-git push origin "v$v"
-gh release create "v$v" -R NEAL3K/MyPhotoMap --verify-tag --title "v$v · <标题>" --notes-file <开发进展.md>
-```
-
-### 7.4 发布安装包
-
-先取安装包的 SHA-256，写进使用说明的末尾：
+先取安装包的 SHA-256，写进说明的校验值部分：
 
 ```powershell
 (Get-FileHash ".\packaging\dist\MyPhotoMap-Setup-$v.exe" -Algorithm SHA256).Hash.ToLower()
 ```
 
+然后打 tag，带上三个文件发布：
+
 ```powershell
-gh release create "v$v" -R NEAL3K/MyPhotoMap-releases --title "v$v · <标题>" --notes-file <使用说明.md> ".\packaging\dist\MyPhotoMap-Setup-$v.exe" ".\packaging\dist\MyPhotoMap-update-$v.zip" ".\packaging\dist\update-manifest.json"
+git tag -a "v$v" -m "v$v"
+git push origin "v$v"
+gh release create "v$v" -R NEAL3K/MyPhotoMap --verify-tag --title "v$v · <标题>" --notes-file <版本说明.md> ".\packaging\dist\MyPhotoMap-Setup-$v.exe" ".\packaging\dist\MyPhotoMap-update-$v.zip" ".\packaging\dist\update-manifest.json"
 ```
 
-三个文件缺一不可，缺少版本清单时控制面板无法识别新版本。不要标成预发布或草稿，控制面板只认最新的正式 Release。
+三个文件缺一不可，缺少版本清单时控制面板无法识别新版本。不要标成预发布或草稿，控制面板只认最新的正式 Release，所以这个仓库里的每个正式 Release 都要带这三个文件。
 
 打包参数和控制面板的启动参数见 `packaging/README.md`。
 
