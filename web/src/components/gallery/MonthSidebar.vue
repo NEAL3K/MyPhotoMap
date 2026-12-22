@@ -127,7 +127,7 @@ const summary = computed(() => {
     color: var(--g-text);
     font-family: var(--font-kaiti);
     /* 高度不超过视口（顶部留给固定顶栏），极矮的窗口里内部滚动 */
-    max-height: calc(100vh - 92px - 24px);
+    max-height: calc(100vh - var(--sidebar-top, 92px) - 24px);
     overflow-y: auto;
     scrollbar-width: thin;
     transition: background-color 0.4s, border-color 0.4s, color 0.4s;
