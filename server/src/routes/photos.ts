@@ -6,6 +6,7 @@ import { withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } fro
 import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
 import { photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
+import { broadcastEvent, type PhotoMark } from '../services/websocket'
 
 export const photosRouter = Router()
 
@@ -71,18 +72,25 @@ photosRouter.post(
   }),
 )
 
-// 作品集手动挑选：add → 1，exclude → -1，auto → NULL
+// 手动成片标记：add = 要它是成片，exclude = 要它不是，auto = 清除标记。
+// 想要的结果和自动识别一致时不记手动标记（存 NULL），之后跟着自动识别走
 export function setPortfolioPick(id: string, pick: unknown): { status: number; body: object } {
   const value = pick === 'add' ? 1 : pick === 'exclude' ? -1 : pick === 'auto' ? null : undefined
   if (value === undefined) return { status: 400, body: { error: 'pick 必须是 add / exclude / auto' } }
-  const r = getDB().prepare('UPDATE photos SET portfolioPick = ? WHERE id = ?').run(value, id)
+  const db = getDB()
+  const r = db
+    .prepare('UPDATE photos SET portfolioPick = CASE WHEN COALESCE(isEdited = 1, 0) = ? THEN NULL ELSE ? END WHERE id = ?')
+    .run(value === null ? null : Number(value === 1), value, id)
   if (!r.changes) return { status: 404, body: { error: 'Not found' } }
-  return { status: 200, body: { id, portfolioPick: value } }
+  const row = db.prepare('SELECT portfolioPick, isFinal FROM photos WHERE id = ?').get(id) as { portfolioPick: number | null; isFinal: number }
+  return { status: 200, body: { id, ...row } }
 }
 
 photosRouter.put('/:id/portfolio', (req, res) => {
   const r = setPortfolioPick(req.params.id, req.body?.pick)
   res.status(r.status).json(r.body)
+  // 相册的成片数、叠放照片、散页随之变化；带上改后的结果，别的窗口里已读进来的照片一起更新
+  if (r.status === 200) broadcastEvent({ type: 'albums-changed', photo: r.body as PhotoMark })
 })
 
 // 手动改地名：scope = photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动

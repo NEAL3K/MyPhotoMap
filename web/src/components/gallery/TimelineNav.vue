@@ -43,7 +43,6 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
-import { beginJump, endJump } from './jumpState'
 
 const props = defineProps<{
     groups: YearGroup[]
@@ -650,7 +649,6 @@ function cancelJump() {
     if (jumpRaf) {
         cancelAnimationFrame(jumpRaf)
         jumpRaf = 0
-        endJump()
     }
 }
 
@@ -779,7 +777,6 @@ function settleTo(target: () => number | null) {
     cancelJump()
     const first = target()
     if (first === null) return
-    beginJump()
     instantScrollTo(first)
     let settleStart = 0
     let okFrames = 0
@@ -787,7 +784,7 @@ function settleTo(target: () => number | null) {
     const step = (now: number) => {
         jumpRaf = 0
         const ty = target()
-        if (ty === null) { endJump(); return }
+        if (ty === null) return
         if (!settleStart) settleStart = now
         if (Math.abs(ty - window.scrollY) <= 1.5) okFrames++
         else {
@@ -795,7 +792,6 @@ function settleTo(target: () => number | null) {
             instantScrollTo(ty)
         }
         if (okFrames >= 2 || now - settleStart > 300) {
-            endJump()
             return
         }
         jumpRaf = requestAnimationFrame(step)
@@ -978,7 +974,6 @@ function onPointerMove(e: PointerEvent) {
     setHover(loc)
     if (moved) {
         if (dragMode === 'scrub') {
-            beginJump()
             pendingIdx = idxOf(loc)
             if (!scrubRaf) {
                 scrubRaf = requestAnimationFrame(() => {
@@ -991,7 +986,6 @@ function onPointerMove(e: PointerEvent) {
             const n = N.value
             if ((dragMode === 'pan' || dragMode === 'follow') && pageFrom < 0) {
                 cancelJump()
-                beginJump()
                 pageFrom = scrollToPos(window.scrollY)
             }
             if (dragMode === 'pan') {
@@ -1029,7 +1023,6 @@ function onPointerUp(e: PointerEvent) {
         } else if (pendingIdx >= 0) {
             // 擦洗结束后做一次落点修正
             if (scrubRaf) { cancelAnimationFrame(scrubRaf); scrubRaf = 0; jumpNow(pendingIdx) }
-            endJump()
             startJump(pendingIdx)
         }
     } else if (moved && pageFrom >= 0) {
@@ -1062,7 +1055,6 @@ function onPointerCancel(e: PointerEvent) {
     if (root.hasPointerCapture(e.pointerId)) root.releasePointerCapture(e.pointerId)
     dragging.value = false
     if (scrubRaf) { cancelAnimationFrame(scrubRaf); scrubRaf = 0 }
-    if (moved && (dragMode === 'scrub' || pageFrom >= 0)) endJump()
     requestFrame()
 }
 
@@ -1103,7 +1095,6 @@ function onWheel(e: WheelEvent) {
         const d = notches * WHEEL_PAN * size
         if (wheelPos < 0) {
             cancelJump()
-            beginJump()
             wheelPos = scrollToPos(window.scrollY)
         }
         wheelPos = Math.min(N.value, Math.max(0, wheelPos + d))

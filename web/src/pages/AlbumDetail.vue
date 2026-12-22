@@ -35,7 +35,6 @@ import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumInterior from '../components/album/AlbumInterior.vue'
 import { useAppEvents } from '../composables/appEvents'
 import { usePhotosStore, type Photo } from '../stores/photos'
-import { inPortfolio } from '../utils/portfolio'
 import { AlbumNotFoundError, fetchAlbum, fetchMemberIds, type AlbumSummary } from '../utils/albumsApi'
 import { setPendingDelete } from '../utils/pendingAlbumDelete'
 
@@ -115,7 +114,7 @@ const photos = computed<Photo[]>(() => {
 // 看片台的封面微光：相册封面的缩略图；没有封面（散页）时用第一张成片，再没有就用第一张
 const ambientImage = computed(() => {
   const list = photos.value
-  const cover = (coverId.value && list.find((p) => p.id === coverId.value)) || list.find(inPortfolio) || list[0]
+  const cover = (coverId.value && list.find((p) => p.id === coverId.value)) || list.find((p) => p.isFinal === 1) || list[0]
   return cover?.thumbnailUrl
 })
 
@@ -132,6 +131,7 @@ watch(target, () => load(true))
 
 // 散页随任何相册的变化而变；一本相册只关心自己（和被删除时的 404）
 useAppEvents((e) => {
+  if (e.type === 'albums-changed' && e.photo) store.applyMark(e.photo)
   if (e.type === 'albums-changed' && target.value !== 'loose' && e.albumId != null && e.albumId !== target.value) return
   load()
 })

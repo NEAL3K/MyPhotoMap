@@ -77,7 +77,7 @@
 
 | 字段 | 用途 | 重扫时 | 行被删 |
 |---|---|---|---|
-| `photos.portfolioPick` | 手动成片标记：1 手动加入，-1 手动排除，NULL 自动 | 扫描的 `UPDATE` 不写它 | 丢 |
+| `photos.portfolioPick` | 手动成片标记：1 手动加入，-1 手动排除，NULL 自动。看图器改标记时，想要的结果和自动识别一致就存 NULL（`routes/photos.ts` 的 `setPortfolioPick`） | 扫描的 `UPDATE` 不写它 | 丢 |
 | `photos.placeOverride` | 单张手动地名 | 同上 | 丢 |
 | `photos.placeGroupId` | 所属地点组 | 同上；由 `assignPlaceGroups` 维护 | 随行 |
 
@@ -163,6 +163,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 数据 | 存在哪 | 由什么算出 | 重算入口 |
 |---|---|---|---|
 | 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。自动触发：扫描结束、`removeLibrary`、`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
+| 最终成片结果：`isFinal` | `photos` 的虚拟计算列（不占存储） | `portfolioPick`，为 NULL 时取 `isEdited`；定义只在 `db.ts` 的 `FINAL_EXPR` | 不用重算，读取时现算。改表达式要在迁移里删列重建 |
 | 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`；触发时机同上。线索列：`pnpm backfill-sequence-signals` |
 | 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的 GPS 与拍摄时间 | `places.ts` 的 `assignPlaceGroups()`；扫描结束、`removeLibrary` 调用。`pnpm backfill-places` |
 | 地名解析结果：`photos.locationName`、`city`、`country` | `photos` | `placeOverride` → 组的 `overrideName` → `autoName` → 组的 `city` | `places.ts` 的 `resolvePhotos()`（可只算一个组） |
@@ -171,6 +172,8 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
 | 缓存占用统计 | 内存快照 | 四个缓存目录第一层普通文件与 `photos` 引用关系（`scanStorage()`，HEIC 转换图仅认领 `mimeType = 'image/heic'`） | `libraryStorage.ts` 的 `invalidateLibraryStorage()`、`scheduleLibraryStorageRefresh()`（5 秒节流合并 + 800ms 防抖，供 `screenPreview.ts` 的 `doEnsure()` 在按需生成预览后调用）；`getOnDemandPreviewDisplayBytes()` 优先按快照汇总按需图库占用（快照为 null 回退查库），淘汰逻辑仍查库；清理残留缓存见 `cleanOrphanCache()` |
 | 相册成员、实际封面、散页、相纸预览、建议草稿、图库列表的统计 | **不落库**，每次查询实时算 | — | — |
+
+**判断「是不是成片」一律读 `isFinal`**（SQL、接口返回、前端、命令行相同）。`isEdited` 只表示自动识别结果，仅识别过程、原片配对、修图信息、连拍挑重复文件使用；`server/test/final-rule.test.ts` 限定了能读 `isEdited` / `portfolioPick` 的文件和次数。`PRAGMA table_info` 不列出计算列，判断它是否存在要用 `table_xinfo`。
 
 重算入口**不能写用户数据**：上面这些只写派生列，不碰 `portfolioPick`、`placeOverride`；扫描对已有照片的 `UPDATE` 也不含这两列。
 

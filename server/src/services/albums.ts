@@ -121,7 +121,7 @@ function pickPreviewIds(where: string, params: unknown[], cover: string | null, 
     (db
       .prepare(`SELECT p.id AS id FROM photos p WHERE ${where} AND p.id != ?${extra} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC`)
       .all(...params, cover) as { id: string }[]).map((r) => r.id)
-  let pool = editedCount > 0 ? ids(' AND p.isEdited = 1') : ids('')
+  let pool = editedCount > 0 ? ids(' AND p.isFinal = 1') : ids('')
   if (pool.length < 2 && editedCount > 0) pool = ids('')
   // 先取跨度里靠前的、再取靠后的，叠放时靠后的压在靠前的上面
   return [cover, ...spread(pool, 2)]
@@ -133,7 +133,7 @@ function summarize(row: AlbumRow): AlbumSummary {
   const m = membershipSql(row.id, filter)
   const stat = db
     .prepare(
-      `SELECT COUNT(*) AS n, COALESCE(SUM(p.isEdited = 1), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo
+      `SELECT COUNT(*) AS n, COALESCE(SUM(p.isFinal), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo
        FROM photos p WHERE ${m.where}`,
     )
     .get(...m.params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
@@ -375,7 +375,7 @@ export type AlbumPhoto = BriefPhoto & { source: 'manual' | 'filter' } // manual 
 export function listAlbumPhotos(albumId: number, opts: PageOptions & { editedOnly?: boolean } = {}): { total: number; photos: AlbumPhoto[] } {
   const row = getRow(albumId)
   const m = membershipSql(albumId, parseStoredFilter(row.filter))
-  const where = `${m.where}${opts.editedOnly ? ' AND p.isEdited = 1' : ''}`
+  const where = `${m.where}${opts.editedOnly ? ' AND p.isFinal = 1' : ''}`
   const db = getDB()
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${FROM_PHOTOS} WHERE ${where}`).get(...m.params) as { n: number }).n
   const tail = orderLimitSql(opts)
@@ -391,10 +391,10 @@ export function listAlbumPhotos(albumId: number, opts: PageOptions & { editedOnl
 
 // ---------- 散页：不属于任何相册的成片 ----------
 
-/** 散页 = 自动判定的成片（isEdited = 1）中，不是任何一本相册成员的；成员按各相册的成员规则算，所以与相册内页永远一致 */
+/** 散页 = 成片（isFinal = 1）中，不是任何一本相册成员的；成员按各相册的成员规则算，所以与相册内页永远一致 */
 function looseSql(): { where: string; params: unknown[] } {
   const rows = getDB().prepare('SELECT id, filter FROM albums').all() as { id: number; filter: string | null }[]
-  if (!rows.length) return { where: 'p.isEdited = 1', params: [] }
+  if (!rows.length) return { where: 'p.isFinal = 1', params: [] }
   const parts: string[] = []
   const params: unknown[] = []
   for (const r of rows) {
@@ -402,7 +402,7 @@ function looseSql(): { where: string; params: unknown[] } {
     parts.push(m.where)
     params.push(...m.params)
   }
-  return { where: `p.isEdited = 1 AND NOT (${parts.join(' OR ')})`, params }
+  return { where: `p.isFinal = 1 AND NOT (${parts.join(' OR ')})`, params }
 }
 
 export type LooseSummary = {
@@ -458,7 +458,7 @@ export function previewFilter(input: unknown): {
   const { where, params } = filterToSql(filter)
   const db = getDB()
   const stat = db
-    .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(p.isEdited = 1), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
+    .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(p.isFinal), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
     .get(...params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
 
   let sample: BriefPhoto[] = []
@@ -497,7 +497,7 @@ export function previewFilter(input: unknown): {
  * 新建相册预览里的照片网格：按拍摄时间顺序分批取出命中的照片（只含网格要用的轻量字段），
  * 前端在网格内滚动到底时再取下一批。没有条件时返回空
  */
-export function previewFilterPage(input: unknown): { photos: { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isEdited: number | null; localDay: string | null }[] } {
+export function previewFilterPage(input: unknown): { photos: { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isFinal: number; localDay: string | null }[] } {
   const body = asBody(input)
   assertKeys(body, ['filter', 'offset', 'limit'])
   const filter = validateFilter(body.filter)
@@ -509,10 +509,10 @@ export function previewFilterPage(input: unknown): { photos: { id: string; thumb
   const { where, params } = filterToSql(filter)
   const photos = getDB()
     .prepare(
-      `SELECT p.id, p.thumbnailUrl, p.miniThumbnailUrl, p.isEdited, ${DAY_SQL()} AS localDay FROM photos p WHERE ${where}
+      `SELECT p.id, p.thumbnailUrl, p.miniThumbnailUrl, p.isFinal, ${DAY_SQL()} AS localDay FROM photos p WHERE ${where}
        ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT ? OFFSET ?`,
     )
-    .all(...params, limit, offset) as { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isEdited: number | null; localDay: string | null }[]
+    .all(...params, limit, offset) as { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isFinal: number; localDay: string | null }[]
   return { photos }
 }
 

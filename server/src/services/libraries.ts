@@ -175,7 +175,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
       MAX(dateTaken) AS dateTo,
       SUM(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 1 ELSE 0 END) AS gpsCount,
       SUM(CASE WHEN locationName IS NOT NULL AND locationName <> '' THEN 1 ELSE 0 END) AS namedCount,
-      SUM(CASE WHEN isEdited = 1 THEN 1 ELSE 0 END) AS editedCount
+      SUM(isFinal) AS editedCount
     FROM photos GROUP BY scanRoot
   `).all() as any[]
 
@@ -205,7 +205,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
           PARTITION BY scanRoot
           ORDER BY (dateTaken IS NULL), dateTaken DESC, id
         ) AS rn
-      FROM photos WHERE isEdited = 1
+      FROM photos WHERE isFinal = 1
     ) WHERE rn <= 200 ORDER BY root, rn
   `).all() as any[]
   const editedMap = new Map<string | null, any[]>()
