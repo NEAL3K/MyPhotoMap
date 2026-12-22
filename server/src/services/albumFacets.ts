@@ -84,7 +84,8 @@ export type PlaceGroupFacet = {
   city: string | null
   startTime: string | null // 这组照片的起止时间（供同名地点组区分）
   endTime: string | null
-  offsetMinutes: number | null // 拍摄地时区偏移（分钟），取组内第一张带偏移的照片；没有则为 null
+  startOffsetMinutes: number | null // 起、止那两张照片各自的拍摄地时区偏移（分钟）；没有记录则为 null
+  endOffsetMinutes: number | null
   count: number
 }
 
@@ -338,7 +339,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const countryMap = new Map<string, CountryAcc>()
   const groupCount = new Map<number, number>()
   const groupSeen = new Set<number>()
-  const groupOffset = new Map<number, number | null>()
+  const groupStartOffset = new Map<number, number | null>()
+  const groupEndOffset = new Map<number, number | null>()
 
   const getCountryAcc = (name: string) => {
     let acc = countryMap.get(name)
@@ -503,7 +505,10 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     }
     if (gid != null) {
       groupSeen.add(gid)
-      if (offset && !groupOffset.has(gid)) groupOffset.set(gid, parseOffsetMinutes(offset))
+      // 起止时间属于哪张照片，就用哪张的时区
+      const meta = groupMeta.get(gid)
+      if (r.dateTaken && r.dateTaken === meta?.startTime) groupStartOffset.set(gid, parseOffsetMinutes(offset))
+      if (r.dateTaken && r.dateTaken === meta?.endTime) groupEndOffset.set(gid, parseOffsetMinutes(offset))
     }
     let camAcc: CameraAcc | null = null
     let brandAcc: BrandAcc | null = null
@@ -633,7 +638,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         city: meta?.city ?? null,
         startTime: meta?.startTime ?? null,
         endTime: meta?.endTime ?? null,
-        offsetMinutes: groupOffset.get(id) ?? null,
+        startOffsetMinutes: groupStartOffset.get(id) ?? null,
+        endOffsetMinutes: groupEndOffset.get(id) ?? null,
         count: groupCount.get(id) ?? 0,
       }
     })

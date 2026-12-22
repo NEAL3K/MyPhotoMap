@@ -16,6 +16,7 @@ import { resolveExistingLibraryRoot } from './libraryRoot'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
+import { DAY_SQL } from './photoFilter'
 import { usesAmap } from './region'
 
 export type LibraryInfo = {
@@ -24,7 +25,7 @@ export type LibraryInfo = {
   online: boolean
   photoCount: number
   totalSize: number
-  dateFrom: string | null
+  dateFrom: string | null // 拍摄地当地日期 YYYY-MM-DD，与相册的日期范围同一规则
   dateTo: string | null
   gpsCount: number
   namedCount: number
@@ -206,8 +207,8 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     SELECT scanRoot AS root,
       COUNT(*) AS photoCount,
       COALESCE(SUM(fileSize), 0) AS totalSize,
-      MIN(dateTaken) AS dateFrom,
-      MAX(dateTaken) AS dateTo,
+      MIN(${DAY_SQL('photos')}) AS dateFrom,
+      MAX(${DAY_SQL('photos')}) AS dateTo,
       SUM(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 1 ELSE 0 END) AS gpsCount,
       SUM(CASE WHEN locationName IS NOT NULL AND locationName <> '' THEN 1 ELSE 0 END) AS namedCount,
       SUM(isFinal) AS editedCount

@@ -58,7 +58,7 @@
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
                                 <div class="title">{{ p.title }}</div>
-                                <div class="date">{{ formatDate(p.dateTaken) }}</div>
+                                <div class="date">{{ formatDate(p) }}</div>
                             </div>
                         </div>
                         <!-- 叠放效果：组里第 2、3 张压暗后向右下斜向错开，叠在封面后面；只有两张时只叠一层 -->
@@ -100,6 +100,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
+import { exifOffset, localWallTime } from '../../utils/localDay'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
 import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
@@ -376,18 +377,13 @@ onUnmounted(() => {
 })
 
 // 复用格式化器：每次 toLocaleTimeString 都会新建一个，数百张卡片渲染时很慢
-const timeFormatter = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+const timeFormatter = new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: false })
 
-function formatDate(d?: string) {
-    if (!d) return ''
-    try {
-        const date = new Date(d)
-        if (isNaN(date.getTime())) return d
-        // 仅显示 HH:mm
-        return timeFormatter.format(date)
-    } catch {
-        return d
-    }
+function formatDate(p: { dateTaken?: string; exif?: Parameters<typeof exifOffset>[0] }) {
+    if (!p.dateTaken) return ''
+    // 仅显示 HH:mm，按拍摄地时间
+    const date = localWallTime(p.dateTaken, exifOffset(p.exif))
+    return date ? timeFormatter.format(date) : p.dateTaken
 }
 </script>
 

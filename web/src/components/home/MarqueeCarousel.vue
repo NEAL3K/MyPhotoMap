@@ -17,7 +17,7 @@
             <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
             <div class="photo-overlay">
               <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
-              <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
+              <div class="photo-date">{{ formatDate(item.photo) }}</div>
             </div>
           </div>
         </div>
@@ -31,7 +31,7 @@
             <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
             <div class="photo-overlay">
               <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
-              <div class="photo-date">{{ formatDate(item.photo.dateTaken) }}</div>
+              <div class="photo-date">{{ formatDate(item.photo) }}</div>
             </div>
           </div>
         </div>
@@ -44,6 +44,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import type { Photo } from '@/stores/photos'
+import { exifOffset, localWallTime } from '@/utils/localDay'
 import GlitchImage from './GlitchImage.vue'
 
 // ========== 配置常量 ==========
@@ -522,19 +523,15 @@ const containerStyle = computed(() => {
 })
 
 // 格式化日期
-const formatDate = (dateStr?: string) => {
-  if (!dateStr) return ''
-  try {
-    // console.log('formatDate', dateStr)
-    const date = new Date(dateStr)
-    return date.toLocaleDateString('zh-CN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    })
-  } catch {
-    return ''
-  }
+const formatDate = (photo: Photo) => {
+  const date = localWallTime(photo.dateTaken, exifOffset(photo.exif))
+  if (!date) return ''
+  return date.toLocaleDateString('zh-CN', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
 }
 
 // 故障效果改为仅在 hover 触发，移除随机触发逻辑
