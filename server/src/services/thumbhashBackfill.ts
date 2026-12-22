@@ -5,6 +5,7 @@ import { getDB } from '../db'
 import { samePath } from '../utils/folderPath'
 import { libraryRootClause as rootClause, libraryScopeKey as scopeKey, resolveRootOpt as normalizeRoot } from './libraryRoot'
 const sameRoot = samePath
+import { invalidateLibraryStorage } from './libraryStorage'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 import { computeThumbHash } from './thumbnail'
 
@@ -97,6 +98,7 @@ export function deleteLibraryThumbhashes(root?: string | null): { clearedPhotos:
   const res = db
     .prepare(`UPDATE photos SET thumbhash = NULL WHERE thumbhash IS NOT NULL AND ${rootClause(normRoot, '').sql}`)
     .run(...args)
+  invalidateLibraryStorage()
   return { clearedPhotos: res.changes, freedBytes: stat.bytes }
 }
 

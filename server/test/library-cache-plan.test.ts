@@ -58,6 +58,11 @@ function sum(root: string, patch: Partial<Sum> = {}): Sum {
     previewEligible: 50,
     previewDone: 20,
     previewBytes: 0,
+    thumbBlocked: 0,
+    miniBlocked: 0,
+    thumbhashBlocked: 0,
+    heicBlocked: 0,
+    previewBlocked: 0,
     ...patch,
   } as Sum
 }
@@ -382,5 +387,30 @@ describe('批量重新扫描筛选与提示（batchScanPlan）', () => {
     const scanningAndOffline = batchScanPlan([online1, offline], new Set(['a']))
     assert.equal(scanningAndOffline.disabled, true)
     assert.equal(scanningAndOffline.disabledTip, '所选图库都不能扫描（离线、未归属或正在扫描）')
+  })
+})
+
+describe('缺着但补齐不了的单独显示', () => {
+  const libs = [lib('a')]
+
+  it('不算进「差 N 张」，也不进补齐按钮的张数', () => {
+    const s = { a: sum('a', { thumbDone: 90, thumbBlocked: 4 }) }
+    const p = kindPlanOf('thumb', libs, s)
+    assert.deepEqual([p.fill, p.blocked, p.done, p.total], [6, 4, 90, 100])
+    assert.equal(libKindStatus('thumb', libs[0], s.a).text, '差 6 张（4 张缺原图）')
+  })
+
+  it('只剩补齐不了的：不标黄，按种类写缺原图或缺缩略图', () => {
+    const s = sum('a', { thumbDone: 96, thumbBlocked: 4, miniDone: 97, miniBlocked: 3 })
+    assert.deepEqual(libKindStatus('thumb', libs[0], s), { text: '4 张缺原图', warn: false, muted: false })
+    assert.equal(libKindStatus('mini-thumb', libs[0], s).text, '3 张缺缩略图')
+  })
+
+  it('任何一类还没统计完都显示「统计中…」，不当作 0 张', () => {
+    const s = sum('a', { thumbDone: null, miniDone: null, thumbhashDone: null, previewDone: null })
+    for (const k of ['thumb', 'mini-thumb', 'thumbhash', 'preview'] as const) {
+      assert.equal(libKindStatus(k, libs[0], s).text, '统计中…', k)
+      assert.equal(kindPlanOf(k, libs, { a: s }).fill, 0, k)
+    }
   })
 })

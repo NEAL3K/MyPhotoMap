@@ -10,8 +10,8 @@ import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, type GeocodeQueue } from './places'
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
-import { invalidateLibraryStorage } from './libraryStorage'
-import { deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
+import { getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
+import { keyOf as libraryKeyOf, deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, type TaskInfo } from './tasks'
@@ -297,52 +297,54 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
 export type LibraryMaintSummary = {
   root: string | null
   photoCount: number
-  thumbDone: number
-  miniDone: number
-  thumbhashDone: number
   thumbhashBytes: number
   heicEligible: number
-  /** null 表示硬盘快照尚未算完，还在统计；没有可可靠判断 HEIC 已转换的数据库列 */
-  heicDone: number | null
   previewEligible: number
-  previewDone: number
-  /** 仅在硬盘快照尚未就绪（null）时作展示兜底；展示一律以 /api/libraries/storage 的 screenPreviews.bytes 为准 */
+  /** 仅在硬盘快照尚未就绪时作展示兜底；展示一律以 /api/libraries/storage 的 screenPreviews.bytes 为准 */
   previewBytes: number
+} & {
+  /** 缓存张数（含义见 libraryStorage 的 CacheCounts）；null 表示这个图库还没统计完 */
+  [K in keyof CacheCounts]: number | null
 }
 
-/** 一次 SQL 汇总全部图库的维护完成度（供批量管理表使用，不遍历磁盘，毫秒级） */
+const NOT_COUNTED: Record<keyof CacheCounts, null> = {
+  thumbDone: null,
+  thumbBlocked: null,
+  miniDone: null,
+  miniBlocked: null,
+  thumbhashDone: null,
+  thumbhashBlocked: null,
+  heicDone: null,
+  heicBlocked: null,
+  previewDone: null,
+  previewBlocked: null,
+}
+
+/** 全部图库的维护完成度（批量管理表、关系图、列表共用）：总数查数据库，已有张数取后台硬盘统计，不在请求里扫硬盘 */
 export function listLibraryMaintSummary(): LibraryMaintSummary[] {
   const db = getDB()
   const rows = db
     .prepare(
       `SELECT p.scanRoot AS root,
          COUNT(*) AS photoCount,
-         COALESCE(SUM(CASE WHEN p.thumbnailKey IS NOT NULL AND p.thumbnailKey != '' THEN 1 ELSE 0 END), 0) AS thumbDone,
-         COALESCE(SUM(CASE WHEN p.miniThumbnailKey IS NOT NULL AND p.miniThumbnailUrl IS NOT NULL THEN 1 ELSE 0 END), 0) AS miniDone,
-         COALESCE(SUM(CASE WHEN p.thumbhash IS NOT NULL AND p.thumbhash != '' THEN 1 ELSE 0 END), 0) AS thumbhashDone,
          COALESCE(SUM(CASE WHEN p.thumbhash IS NOT NULL AND p.thumbhash != '' THEN LENGTH(p.thumbhash) ELSE 0 END), 0) AS thumbhashBytes,
          COALESCE(SUM(CASE WHEN p.mimeType = 'image/heic' THEN 1 ELSE 0 END), 0) AS heicEligible,
          COALESCE(SUM(CASE WHEN ${previewEligibleSql('p')} THEN 1 ELSE 0 END), 0) AS previewEligible,
-         COALESCE(SUM(CASE WHEN ${previewEligibleSql('p')} AND p.previewKey IS NOT NULL AND p.previewUrl IS NOT NULL THEN 1 ELSE 0 END), 0) AS previewDone,
          COALESCE(SUM(CASE WHEN p.previewKey IS NOT NULL THEN COALESCE(p.previewSize, 0) ELSE 0 END), 0) AS previewBytes
        FROM photos p
        GROUP BY p.scanRoot`,
     )
     .all() as any[]
 
-  // 数据库没有能可靠表示「HEIC 已转换」的列（删除/补齐只动文件），快照未就绪时保持 null
+  const counts = getLibraryStorage().snapshot?.counts
   return rows.map((r) => ({
     root: r.root ?? null,
     photoCount: Number(r.photoCount ?? 0),
-    thumbDone: Number(r.thumbDone ?? 0),
-    miniDone: Number(r.miniDone ?? 0),
-    thumbhashDone: Number(r.thumbhashDone ?? 0),
     thumbhashBytes: Number(r.thumbhashBytes ?? 0),
     heicEligible: Number(r.heicEligible ?? 0),
-    heicDone: null,
     previewEligible: Number(r.previewEligible ?? 0),
-    previewDone: Number(r.previewDone ?? 0),
     previewBytes: Number(r.previewBytes ?? 0),
+    ...(counts?.[libraryKeyOf(r.root ?? null)] ?? NOT_COUNTED),
   }))
 }
 

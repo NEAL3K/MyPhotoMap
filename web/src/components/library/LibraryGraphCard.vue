@@ -43,7 +43,7 @@
               <span class="lgc-pv-line solid" aria-hidden="true"></span>
               <span class="lgc-pv-name">常驻</span>
               <span v-if="pvSplit.eagerLibs.length > 0" class="lgc-pv-mid">
-                {{ pvSplit.eagerLibs.length }} 个图库 · 已有 {{ pvSplit.eagerDone.toLocaleString() }} / {{ pvSplit.eagerTotal.toLocaleString() }} 张
+                {{ pvSplit.eagerLibs.length }} 个图库 · {{ eagerProgress }}
               </span>
               <span v-else class="lgc-pv-mid muted">暂无图库</span>
               <span class="lgc-pv-size" :class="{ muted: pvSplit.eagerLibs.length === 0 }">{{ formatBytes(pvSplit.eagerLibs.length > 0 ? pvSplit.eagerBytes : 0) }}</span>
@@ -56,7 +56,7 @@
               <span class="lgc-pv-line dashed" aria-hidden="true"></span>
               <span class="lgc-pv-name">按需</span>
               <span v-if="pvSplit.onDemandLibs.length > 0" class="lgc-pv-mid">
-                {{ pvSplit.onDemandLibs.length }} 个图库 · 已有 {{ pvSplit.onDemandDone.toLocaleString() }} 张 · 上限 {{ limitLabelText }}
+                {{ pvSplit.onDemandLibs.length }} 个图库 · {{ onDemandProgress }} · 上限 {{ limitLabelText }}
               </span>
               <span v-else class="lgc-pv-mid muted">暂无图库</span>
               <span class="lgc-pv-size" :class="{ muted: pvSplit.onDemandLibs.length === 0 }">{{ formatBytes(pvSplit.onDemandLibs.length > 0 ? pvSplit.onDemandBytes : 0) }}</span>
@@ -85,7 +85,7 @@
       <!-- 常驻卡片 -->
       <template v-else-if="nodeKey === 'preview-eager'">
         <template v-if="pvSplit.eagerLibs.length > 0">
-          <p class="lgc-desc">已有 {{ pvSplit.eagerDone.toLocaleString() }} / {{ pvSplit.eagerTotal.toLocaleString() }} 张</p>
+          <p class="lgc-desc">{{ eagerProgress }}</p>
 
           <LibraryTaskBar v-if="mode === 'single' && singleTask" :task="singleTask" class="lgc-task" />
           <div v-else-if="mode === 'single' && singleBanner" class="lgc-banner" :class="{ 'is-err': singleBanner.isError }">
@@ -118,7 +118,7 @@
       <!-- 按需卡片 -->
       <template v-else-if="nodeKey === 'preview-on-demand'">
         <p v-if="pvSplit.onDemandLibs.length > 0" class="lgc-desc">
-          已有 {{ pvSplit.onDemandDone.toLocaleString() }} 张
+          {{ onDemandProgress }}
         </p>
 
         <OnDemandCacheLimitBar
@@ -358,6 +358,7 @@ import type { StorageParts } from '../../composables/libraryStorage'
 import { samePath } from '../../utils/folderPath'
 import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 import {
+  blockedNote,
   cacheBytesOf,
   generatedCount,
   kindPlanOf,
@@ -446,6 +447,13 @@ const pvScopeLibs = computed(() => (props.mode === 'single' ? (props.singleLib ?
 const pvSplit = computed(() => previewSplitOf(pvScopeLibs.value, props.summaries, props.storageByKey))
 const pvActiveLibs = computed(() => [...pvSplit.value.eagerLibs, ...pvSplit.value.onDemandLibs])
 const eagerPlan = computed(() => kindPlanOf('preview', pvSplit.value.eagerLibs, props.summaries))
+const eagerProgress = computed(() => {
+  const s = pvSplit.value
+  return s.eagerCounting ? '统计中…' : `已有 ${s.eagerDone.toLocaleString()} / ${s.eagerTotal.toLocaleString()} 张${blockedNote('preview', s.eagerBlocked)}`
+})
+const onDemandProgress = computed(() =>
+  pvSplit.value.onDemandCounting ? '统计中…' : `已有 ${pvSplit.value.onDemandDone.toLocaleString()} 张`,
+)
 const eagerCanClean = computed(() => pvSplit.value.eagerBytes > 0)
 const onDemandCanClean = computed(() => pvSplit.value.onDemandBytes > 0)
 const hasEagerPrimaryActions = computed(() => eagerPlan.value.fill > 0 || eagerPlan.value.rebuild > 0)
@@ -609,16 +617,17 @@ const singleDesc = computed(() => {
     if (p.skip) return myBytes > 0 ? `已有缓存 ${formatBytes(myBytes)}` : ''
     if (kind === 'preview') {
       if (p.relevant === 0) return '没有高像素照片'
+      if (p.counting) return '统计中…'
       if (l.previewMode === 'on-demand') {
         return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张 · 本图库占用 ${formatBytes(myBytes)}`
       }
-      return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张${offline ? ' · 文件夹当前离线' : ''}`
+      return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张${blockedNote(kind, p.blocked)}${offline ? ' · 文件夹当前离线' : ''}`
     }
     if (kind === 'heic' && p.relevant === 0) return '没有 HEIC 照片'
     if (p.relevant === 0) return '没有照片'
     if (p.counting) return '统计中…'
     const needOnline = (kind === 'thumb' || kind === 'heic') && offline
-    return `已有 ${p.done.toLocaleString()} / ${p.total.toLocaleString()} 张${needOnline ? ' · 文件夹当前离线' : ''}`
+    return `已有 ${p.done.toLocaleString()} / ${p.total.toLocaleString()} 张${blockedNote(kind, p.blocked)}${needOnline ? ' · 文件夹当前离线' : ''}`
   }
   return singleRow.value?.desc ?? ''
 })
@@ -946,7 +955,7 @@ const batchDesc = computed(() => {
   const done = nodePlan.value?.done ?? 0
   const total = nodePlan.value?.total ?? 0
   if (total === 0) return skipNotes.value.length ? '所选图库均不计入' : '所选图库没有符合条件的照片'
-  return `已有 ${done.toLocaleString()} / ${total.toLocaleString()} 张`
+  return `已有 ${done.toLocaleString()} / ${total.toLocaleString()} 张${blockedNote(cacheKind.value!, nodePlan.value?.blocked ?? 0)}`
 })
 
 // 明细收起时在标题行后面给一句简讯：哪几个图库还有缺口

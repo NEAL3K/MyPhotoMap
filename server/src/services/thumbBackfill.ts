@@ -10,7 +10,7 @@ const sameRoot = samePath
 import { heicPreviewFileName, miniThumbFileName, thumbFileName } from '../utils/cacheNames'
 import { generateThumbnail } from './thumbnail'
 import { createHeicPreview } from './heic'
-import { makeCacheAllowed } from './cacheRules'
+import { makeCacheAllowed, thumbSource } from './cacheRules'
 
 /**
  * 缩略图（460px WebP）补齐与重新生成：
@@ -135,23 +135,20 @@ function scanAll(
     const hasMini = skipMini || !!(r.miniThumbnailKey && r.miniThumbnailUrl && miniAbs && fs.existsSync(miniAbs))
     const hasThumbhash = skipThumbhash || !!(r.thumbhash && r.thumbhash !== '')
 
-    if (r.mimeType === IMG_HEIC) {
-      const heicPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id))
-      if (fs.existsSync(heicPreviewAbs)) {
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, miniThumbnailKey: miniKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'heic-preview', sourcePath: heicPreviewAbs })
-      } else if (heicAllowed(rowRoot) && fs.existsSync(path.normalize(normStorage))) {
-        // 已停用 HEIC 转换的图库不会为了做缩略图而转换，只能等预览已存在
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, miniThumbnailKey: miniKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'heic-original', sourcePath: path.normalize(normStorage), heicPreviewPath: heicPreviewAbs })
-      } else if (!exists) {
-        missingSource++
-      }
-    } else {
-      const origAbs = path.normalize(normStorage)
-      if (fs.existsSync(origAbs)) {
-        list.push({ id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, miniThumbnailKey: miniKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini, sourceKind: 'original', sourcePath: origAbs })
-      } else if (!exists) {
-        missingSource++
-      }
+    const heicPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id))
+    const source = thumbSource(r.mimeType, r.mimeType === IMG_HEIC && fs.existsSync(heicPreviewAbs), heicAllowed(rowRoot))
+    const base = { id: r.id, storageKey: normStorage, thumbnailKey: thumbKey, miniThumbnailKey: miniKey, mimeType: r.mimeType, hasThumbhash, hasMini, skipThumbhash, skipMini }
+    const origAbs = path.normalize(normStorage)
+    if (source === 'heic-preview') {
+      list.push({ ...base, sourceKind: 'heic-preview', sourcePath: heicPreviewAbs })
+    } else if (source === 'original' && fs.existsSync(origAbs)) {
+      list.push(
+        r.mimeType === IMG_HEIC
+          ? { ...base, sourceKind: 'heic-original', sourcePath: origAbs, heicPreviewPath: heicPreviewAbs }
+          : { ...base, sourceKind: 'original', sourcePath: origAbs },
+      )
+    } else if (!exists) {
+      missingSource++
     }
   }
 

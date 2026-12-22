@@ -1,19 +1,9 @@
-import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import { getToken } from '../utils/albumsApi'
 import { pathCompareKey, samePath } from '../utils/folderPath'
-import { adoptTask, isActive, onTaskFinished, useTasks, type TaskInfo, type TaskKind } from './tasks'
+import { adoptTask, isActive, useTasks, type TaskInfo, type TaskKind } from './tasks'
 
 export type MaintMode = 'fill' | 'rebuild'
-
-export type CacheMaintStatus = {
-  total?: number
-  eligible?: number
-  done: number
-  pending: number
-  missing?: number
-  missingSource?: number
-  bytes?: number
-}
 
 const keyOf = (root: string | null) => (root === null ? '' : pathCompareKey(root))
 
@@ -42,27 +32,17 @@ export async function authJson(url: string, method: string, body?: unknown): Pro
 }
 
 /**
- * 通用图库缓存维护 hook：统一管理状态读取、补齐 / 重新生成后台任务、以及删除。
+ * 通用图库缓存维护 hook：补齐 / 重新生成后台任务，以及删除。
+ * 「已有几张」不在这里读：各处统一取图库汇总（maint-summary），服务器统计完推送后重读。
  */
-export function useCacheMaint<T extends CacheMaintStatus>(
+export function useCacheMaint(
   currentRoot: Ref<string | null | undefined>,
-  opts: {
-    kind: TaskKind
-    baseUrl: string
-    canDelete?: boolean
-    /** 哪些任务结束后需要重新读取统计（默认自身和 scan） */
-    refreshOn?: TaskKind[]
-  },
+  opts: { kind: TaskKind; baseUrl: string; canDelete?: boolean },
 ) {
   const { tasks, activeTasks } = useTasks()
-  const statuses = ref<Record<string, T>>({})
   const busyKeys = ref<Record<string, boolean>>({})
   const errorKeys = ref<Record<string, string>>({})
 
-  const status = computed<T | null>(() => {
-    const r = currentRoot.value
-    return r === undefined ? null : (statuses.value[keyOf(r)] ?? null)
-  })
   const busy = computed(() => {
     const r = currentRoot.value
     return r === undefined ? false : !!busyKeys.value[keyOf(r)]
@@ -91,20 +71,6 @@ export function useCacheMaint<T extends CacheMaintStatus>(
     errorKeys.value = next
   }
 
-  async function load(root: string | null | undefined = currentRoot.value) {
-    if (root === undefined) return
-    const k = keyOf(root)
-    try {
-      const res = await fetch(`${opts.baseUrl}/status?root=${encodeURIComponent(root ?? '')}`)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = (await res.json()) as T
-      statuses.value = { ...statuses.value, [k]: data }
-      clearErr(k)
-    } catch (e: any) {
-      errorKeys.value = { ...errorKeys.value, [k]: `读取失败：${e?.message || e}` }
-    }
-  }
-
   async function start(root: string | null | undefined = currentRoot.value, mode: MaintMode = 'fill') {
     if (root === undefined) return
     const k = keyOf(root)
@@ -114,12 +80,10 @@ export function useCacheMaint<T extends CacheMaintStatus>(
     try {
       const data = await authJson(`${opts.baseUrl}/backfill`, 'POST', { root, mode })
       if (data?.task) adoptTask(data.task as TaskInfo)
-      await load(root)
     } catch (e: any) {
       // 409：该图库已经有一个在跑或排队，直接接上它
       if (e?.data?.task) adoptTask(e.data.task as TaskInfo)
       else errorKeys.value = { ...errorKeys.value, [k]: `启动失败：${e?.message || e}` }
-      await load(root)
     } finally {
       busyKeys.value = { ...busyKeys.value, [k]: false }
     }
@@ -131,10 +95,7 @@ export function useCacheMaint<T extends CacheMaintStatus>(
     busyKeys.value = { ...busyKeys.value, [k]: true }
     clearErr(k)
     try {
-      const data = await authJson(opts.baseUrl, 'DELETE', { root })
-      if (data?.status) statuses.value = { ...statuses.value, [k]: data.status as T }
-      else await load(root)
-      return data
+      return await authJson(opts.baseUrl, 'DELETE', { root })
     } catch (e: any) {
       errorKeys.value = { ...errorKeys.value, [k]: `删除失败：${e?.message || e}` }
       throw e
@@ -143,27 +104,5 @@ export function useCacheMaint<T extends CacheMaintStatus>(
     }
   }
 
-  watch(
-    currentRoot,
-    (r) => {
-      if (r !== undefined) void load(r)
-    },
-    { immediate: true },
-  )
-
-  const refreshKinds = new Set<TaskKind>(opts.refreshOn ?? [opts.kind, 'scan'])
-  const off = onTaskFinished((t) => {
-    if (!refreshKinds.has(t.kind)) return
-    const r = currentRoot.value
-    if (r !== undefined && (t.target === null || samePath(t.target, r))) {
-      void load(r)
-    } else if (t.target !== null && statuses.value[keyOf(t.target)]) {
-      const next = { ...statuses.value }
-      delete next[keyOf(t.target)]
-      statuses.value = next
-    }
-  })
-  onBeforeUnmount(off)
-
-  return { status, busy, error, task, failed, load, start, remove }
+  return { busy, error, task, failed, start, remove }
 }

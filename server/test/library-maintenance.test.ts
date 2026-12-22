@@ -149,6 +149,8 @@ test('图库设置、查看时预览 LRU 淘汰与各类缓存维护（fill / re
     assert.equal(libA.lastScanAt, '2026-12-20T09:00:00.000Z')
     assert.equal(libA.namedGroups, 0)
 
+    const { refreshLibraryStorage } = await import('../src/services/libraryStorage')
+    await refreshLibraryStorage()
     const summary = listLibraryMaintSummary()
     const sumA = summary.find((s) => s.root === rootA)!
     assert.equal(sumA.thumbDone, 2)

@@ -290,7 +290,7 @@ import {
   type WirePlan,
   type WireState,
 } from './graphWires'
-import { batchPlan, cacheBytesOf, previewSplitOf, type PreviewScope } from './libraryCachePlan'
+import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, previewSplitOf, type PreviewScope } from './libraryCachePlan'
 import { placeTotals } from './placeTotals'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
@@ -667,15 +667,10 @@ const agg = computed(() => {
   // 各类「已完成 X / 总数」：和卡片顶部、补齐按钮、批量表共用 libraryCachePlan 的同一份计划，只算会生成的图库
   const plan = batchPlan(ts, props.summaries)
   const pk = (k: CacheKind) => plan.kinds.find((x) => x.key === k)!
-  const thumbDone = pk('thumb').done
-  const thumbPhotos = pk('thumb').total
-  const miniDone = pk('mini-thumb').done
-  const miniPhotos = pk('mini-thumb').total
-  const hashDone = pk('thumbhash').done
-  const hashPhotos = pk('thumbhash').total
-  const heicDone = pk('heic').done
-  const heicEligible = pk('heic').total
-  const heicCounting = !!pk('heic').counting
+  const thumb = pk('thumb')
+  const mini = pk('mini-thumb')
+  const hash = pk('thumbhash')
+  const heic = pk('heic')
   const pvSplit = previewSplitOf(ts, props.summaries, props.storageByKey)
 
   const miniState = featureEdgeState('mini-thumb')
@@ -693,6 +688,18 @@ const agg = computed(() => {
     if (total === 0) return 'muted'
     return done >= total ? 'ok' : 'warn'
   }
+  // 缓存节点的圆点和进度文字：都从同一份计划取，补齐不了的（缺原图 / 缺缩略图）不标黄
+  const cacheDot = (state: EdgeState, p: typeof thumb) => {
+    if (state === 'off') return 'off'
+    if (p.total === 0 || p.counting) return 'muted'
+    if (p.fill > 0) return 'warn'
+    return p.blocked > 0 ? 'muted' : 'ok'
+  }
+  const progress = (p: typeof thumb, gap = `差 ${p.fill.toLocaleString()}`) => {
+    if (p.counting) return '统计中…'
+    if (p.fill > 0) return gap
+    return p.blocked > 0 ? `${blockedLabel(p.key)} ${p.blocked.toLocaleString()}` : '已完成'
+  }
 
   return {
     photos,
@@ -702,39 +709,37 @@ const agg = computed(() => {
     thumb: {
       bytes: thumbBytes,
       ...taskProgress('thumb', rootSet),
-      dotTone: dotOf('on', thumbDone, thumbPhotos),
-      desc: `${formatBytes(thumbBytes)} · ${thumbPhotos === 0 ? '无照片' : thumbDone >= thumbPhotos ? '已完成' : `差 ${(thumbPhotos - thumbDone).toLocaleString()}`}`,
+      dotTone: cacheDot('on', thumb),
+      desc: `${formatBytes(thumbBytes)} · ${thumb.total === 0 ? '无照片' : progress(thumb)}`,
     },
     mini: {
       state: miniState,
       bytes: miniBytes,
       ...taskProgress('mini-thumb', rootSet),
-      dotTone: dotOf(miniState, miniDone, miniPhotos),
+      dotTone: cacheDot(miniState, mini),
       desc: miniState === 'off'
         ? '已关闭'
-        : `${formatBytes(miniBytes)} · ${miniPhotos === 0 ? '无照片' : miniDone >= miniPhotos ? '已完成' : `差 ${(miniPhotos - miniDone).toLocaleString()}`}`,
+        : `${formatBytes(miniBytes)} · ${mini.total === 0 ? '无照片' : progress(mini)}`,
     },
     hash: {
       state: hashState,
       bytes: hashBytes,
       ...taskProgress('thumbhash', rootSet),
-      dotTone: dotOf(hashState, hashDone, hashPhotos),
+      dotTone: cacheDot(hashState, hash),
       desc: hashState === 'off'
         ? '已关闭'
-        : `${formatBytes(hashBytes)} · ${hashPhotos === 0 ? '无照片' : hashDone >= hashPhotos ? '已完成' : `差 ${(hashPhotos - hashDone).toLocaleString()}`}`,
+        : `${formatBytes(hashBytes)} · ${hash.total === 0 ? '无照片' : progress(hash)}`,
     },
     heic: {
       state: heicState,
       bytes: heicBytes,
       ...taskProgress('heic', rootSet),
-      dotTone: heicCounting && heicState !== 'off' ? 'muted' : dotOf(heicState, heicDone, heicEligible),
+      dotTone: cacheDot(heicState, heic),
       desc: heicState === 'off'
         ? '已关闭'
-        : heicEligible === 0
+        : heic.total === 0
           ? '无 HEIC 照片'
-          : heicCounting
-            ? `${formatBytes(heicBytes)} · 统计中…`
-            : `${formatBytes(heicBytes)} · ${heicDone >= heicEligible ? '已完成' : `${heicDone}/${heicEligible}`}`,
+          : `${formatBytes(heicBytes)} · ${progress(heic, `${heic.done}/${heic.total}`)}`,
     },
     preview: {
       state: pvState,
@@ -760,7 +765,7 @@ const agg = computed(() => {
         ? '—'
         : pvSplit.eagerLibs.length === 0
           ? '暂无图库'
-          : `${formatBytes(pvSplit.eagerBytes)} · ${pvSplit.eagerDone.toLocaleString()}/${pvSplit.eagerTotal.toLocaleString()}`,
+          : `${formatBytes(pvSplit.eagerBytes)} · ${pvSplit.eagerCounting ? '统计中…' : `${pvSplit.eagerDone.toLocaleString()}/${pvSplit.eagerTotal.toLocaleString()}${blockedNote('preview', pvSplit.eagerBlocked)}`}`,
     },
     pvOnDemand: {
       empty: pvSplit.onDemandLibs.length === 0,
@@ -772,7 +777,7 @@ const agg = computed(() => {
         ? '—'
         : pvSplit.onDemandLibs.length === 0
           ? '暂无图库'
-          : `${formatBytes(pvSplit.onDemandBytes)} · ${pvSplit.onDemandDone.toLocaleString()} 张`,
+          : `${formatBytes(pvSplit.onDemandBytes)} · ${pvSplit.onDemandCounting ? '统计中…' : `${pvSplit.onDemandDone.toLocaleString()} 张`}`,
     },
     geo: {
       state: geoState,
