@@ -590,6 +590,8 @@ import './library-buttons.css'
 import { attachTask, beginOps, doneOps, dropOps, followTasks, releaseFresh, withBusy, type PendingOps } from './cachePending'
 import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, generatedCount, isScannable, kindPlanOf, libKindPlan, PREVIEW_MODE_COPY, skipNotes, skipReasonOf, type CacheKind, type PreviewScope } from './libraryCachePlan'
 import { cleanupNote, previewCleanupTitle } from './cleanupNotes'
+import { reloadGate } from '../../utils/reloadGate'
+import { subscribeLibraryEvents } from '../../composables/appEvents'
 
 type GeocodeMode = 'fill' | 'refresh'
 type Estimate = {
@@ -1519,17 +1521,26 @@ async function load() {
   }
 }
 
-async function reloadList() {
-  try {
+// 别处改了设置、占用统计更新时静默重读；本窗口正在改开关时等改完再读（见 reloadGate）
+const listReload = reloadGate(
+  async () => {
     const res = await fetch('/api/libraries')
-    if (res.ok) libs.value = ((await res.json()) as { libraries: LibraryInfo[] }).libraries ?? []
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return ((await res.json()) as { libraries: LibraryInfo[] }).libraries ?? []
+  },
+  (list) => {
+    libs.value = list
     // 选中的图库在别处被移除或换了位置：改选第一个
     if (selKey.value !== null && !displayLibs.value.some((l) => sameRoot(l.root, selKey.value))) {
       selKey.value = displayLibs.value[0] ? keyOf(displayLibs.value[0]) : null
     }
     void loadMaintSummary()
-  } catch { /* 保持旧数据 */ }
-}
+  },
+)
+const reloadList = () => listReload.run()
+onBeforeUnmount(subscribeLibraryEvents(() => {
+  if (props.show) void reloadList()
+}))
 
 const ym = (iso: string) => iso.slice(0, 7)
 function spanText(l: LibraryInfo) {
@@ -1823,8 +1834,11 @@ async function setPreviewModes(roots: (string | null)[], mode: PreviewMode) {
 async function applyPreviewModes(roots: (string | null)[], mode: PreviewMode) {
   batchBusy.value = true
   try {
-    const res = await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
-    libs.value = applyChangesToLibs(libs.value, [{ kind: 'preview-mode', roots, mode }])
+    const res = await listReload.hold(async () => {
+      const r = await authJson('/api/libraries/preview-mode', 'PUT', { roots, mode })
+      libs.value = applyChangesToLibs(libs.value, [{ kind: 'preview-mode', roots, mode }])
+      return r
+    })
     void storage.load()
     void loadMaintSummary()
     if (res?.evicted > 0) showRemoved(`已清理 ${res.evicted} 张高像素预览，腾出 ${formatBytes(res.freedBytes)}`)
@@ -1986,10 +2000,12 @@ async function runWireChanges(
   graphOpBusy.value = true
   let evicted = 0
   try {
-    await executeChangesAtomically(orderForExecution(changes), orderForExecution(undoChanges), async (ch) => {
-      evicted += await execSettingChange(ch)
+    await listReload.hold(async () => {
+      await executeChangesAtomically(orderForExecution(changes), orderForExecution(undoChanges), async (ch) => {
+        evicted += await execSettingChange(ch)
+      })
+      libs.value = applyChangesToLibs(prevLibs, changes)
     })
-    libs.value = applyChangesToLibs(prevLibs, changes)
     if (Object.keys(memoryPatch).length > 0) {
       updateRememberedModes({ ...prevMemory, ...memoryPatch })
     }
@@ -2036,10 +2052,12 @@ async function applyUndo(undoChanges: SettingChange[], restoreMemory: Remembered
   try {
     // 撤销前先算反向操作，确保撤销本身也具备失败自动回滚能力
     const revertOfUndo = buildUndoChanges(prevLibs, undoChanges)
-    await executeChangesAtomically(orderForExecution(undoChanges), orderForExecution(revertOfUndo), async (ch) => {
-      evicted += await execSettingChange(ch)
+    await listReload.hold(async () => {
+      await executeChangesAtomically(orderForExecution(undoChanges), orderForExecution(revertOfUndo), async (ch) => {
+        evicted += await execSettingChange(ch)
+      })
+      libs.value = applyChangesToLibs(prevLibs, undoChanges)
     })
-    libs.value = applyChangesToLibs(prevLibs, undoChanges)
     updateRememberedModes(restoreMemory)
     void refreshAfterWireChange()
     // 撤销只改回设置，清掉的预览文件不会回来

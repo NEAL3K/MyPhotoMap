@@ -97,6 +97,7 @@ librariesRouter.put('/preview-mode', requireToken, (req, res) => {
     invalidateLibraryStorage()
     const evict = mode === 'on-demand' ? evictOnDemandPreviews() : { evicted: 0, freedBytes: 0 }
     res.json({ ok: true, mode, ...evict })
+    broadcastEvent({ type: 'libraries-changed' })
     broadcastEvent({ type: 'photos-changed' })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
@@ -155,6 +156,7 @@ librariesRouter.put('/feature-state', requireToken, (req, res) => {
     // 停用 HEIC 转换会影响哪些缩略图还能生成
     invalidateLibraryStorage()
     res.json({ ok: true, feature, disabled: body.disabled })
+    broadcastEvent({ type: 'libraries-changed' })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

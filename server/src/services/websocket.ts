@@ -8,6 +8,7 @@ import type { TaskInfo } from './tasks'
  * - photos-changed：照片的地名、成片判定、高像素预览地址等变了（改地名、重新获取或清除地名、改成片文件夹、改预览方式），
  *   或照片本身变了（移除图库、更改图库位置、重置数据库）。
  *   改地名时带上改后的值（photos）和编号 rev，发起的窗口已经用接口返回值更新过，按编号认出来不再处理；不带 photos 的要整体重新读取；
+ * - libraries-changed：图库的设置变了（高像素预览方式、迷你缩略图等开关、缓存上限），打开着的图库窗口重新读取；
  * - presets-changed：预设被新建、修改、复制、恢复默认或删除；
  * - suggestions-changed：建议可能变了（预设变了，或有草稿被确认、合并、忽略、取消忽略）；
  * - storage-changed：图库缓存的统计（占用空间和张数）重新算完了（界面按需重新读取）；
@@ -22,6 +23,7 @@ export type PhotoPlacePatch = { id: string; locationName: string | null; placeOv
 export type AppEvent =
   | { type: 'albums-changed'; albumId?: number; photo?: PhotoMark }
   | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[] }
+  | { type: 'libraries-changed' }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
   | { type: 'storage-changed' }

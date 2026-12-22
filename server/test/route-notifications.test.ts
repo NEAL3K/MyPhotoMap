@@ -1,0 +1,296 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { createServer } from 'node:http'
+import { after, before, describe, it } from 'node:test'
+import express, { type Router } from 'express'
+import WebSocket from 'ws'
+import { useTempHome } from './helpers'
+
+/**
+ * 改了数据就要通知已打开的界面。src/routes/ 里每个 POST / PUT / PATCH / DELETE 接口都必须在下面的 CASES 里登记：
+ * - 要通知的：给一个成功请求和一个失败请求，实际发出去，比对收到的通知（成功收到且只收到 sends 里这几种，失败一条都没有）；
+ * - 不用通知的：在 SILENT 里写明原因。
+ * 新增接口没登记、登记的接口已经不存在、去掉了某处通知，这里都会失败。全部用临时数据
+ */
+const home = useTempHome()
+
+const { PATHS } = await import('../src/config')
+const { getDB, prepareDB, setSetting } = await import('../src/db')
+const { initWebSocketServer } = await import('../src/services/websocket')
+const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
+const { createAlbum } = await import('../src/services/albums')
+const { duplicatePreset } = await import('../src/services/presets')
+const { setPreviewMode } = await import('../src/services/librarySettings')
+const { getToken } = await import('../src/services/runtime')
+
+prepareDB()
+
+const MOUNTS: Record<string, string> = {
+  albumBackdrop: '/api/album-backdrop-tuning',
+  miniThumbs: '/api/mini-thumbs',
+}
+const app = express()
+app.use(express.json())
+const routes: string[] = []
+const routesDir = new URL('../src/routes/', import.meta.url)
+for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
+  const name = file.slice(0, -3)
+  for (const value of Object.values(await import(new URL(file, routesDir).href))) {
+    const stack = (value as { stack?: { route?: { path: string; methods: Record<string, boolean> } }[] })?.stack
+    if (!stack) continue
+    app.use(MOUNTS[name] ?? `/api/${name}`, value as Router)
+    for (const { route } of stack) {
+      if (!route) continue
+      for (const method of Object.keys(route.methods)) {
+        if (method !== 'get') routes.push(`${method.toUpperCase()} ${MOUNTS[name] ?? `/api/${name}`}${route.path === '/' ? '' : route.path}`)
+      }
+    }
+  }
+}
+
+/** 不用通知的接口和原因 */
+const SILENT: Record<string, string> = {
+  'POST /api/albums/preview': '只读：新建前预览',
+  'POST /api/albums/preview/page': '只读：预览分批读取',
+  'POST /api/albums/cover/preview': '只读：封面预览',
+  'POST /api/albums/facets': '只读：分面计数',
+  'POST /api/albums/membership': '只读：查照片在哪些相册',
+  'POST /api/albums/:id/preview': '只读：加入、移出前预览',
+  'POST /api/presets/preview': '只读：按参数试算',
+  'POST /api/suggestions/query': '只读：读取建议',
+  'POST /api/photos/query': '只读：按条件查询',
+  'POST /api/photos/stats': '只读：分组统计',
+  'DELETE /api/photos/:id/tiles': '只释放内存里的放大用整图',
+  'POST /api/scan/validate': '只读：检查路径',
+  'POST /api/libraries/preview-mode/eviction-estimate': '只读：预估清理量',
+  'POST /api/libraries/geocode/estimate': '只读：预估额度',
+  'POST /api/libraries/scan-errors/reveal': '只在系统文件管理器里选中文件',
+  'POST /api/libraries/open': '只打开文件夹',
+  'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
+  'POST /api/scan': '后台任务：任务事件推进度，结束后界面自己重读',
+  'POST /api/libraries/geocode': '后台任务：同上',
+  'POST /api/thumbs/backfill': '后台任务：同上',
+  'POST /api/mini-thumbs/backfill': '后台任务：同上',
+  'POST /api/thumbhash/backfill': '后台任务：同上',
+  'POST /api/heic/backfill': '后台任务：同上',
+  'POST /api/previews/backfill': '后台任务：任务事件推进度；生成的预览地址下次读照片时带上，没带上时打开照片现场生成',
+  'POST /api/tasks/:id/cancel': '任务状态变化走任务事件',
+  'POST /api/places/groups/:id/far': '只给地点组添远处景点候选，照片地名不变；打开地点对话框时现读',
+  'POST /api/config/photos-path': '只改本次运行的默认扫描目录，界面和命令行都不读来显示',
+  'PUT /api/config/scan-threads': '扫描线程数在打开扫描面板时现读',
+  'PUT /api/config/api-keys/:provider': '密钥只在设置页打开时现读；已打开的地图页换密钥后要刷新（已知，暂未处理）',
+  'DELETE /api/config/api-keys/:provider/:account': '同上',
+  'DELETE /api/config/api-keys/:provider': '同上',
+  'PUT /api/album-backdrop-tuning': '相册墙背景参数在页面打开时读；已打开的其他窗口不跟着变（已知，暂未处理）',
+}
+
+type Request = { url: string; body?: unknown }
+// okStatus：成功请求预期的状态码不是 2xx 时写明
+type Case = { okStatus?: number; sends: string[]; ok: () => Request | Promise<Request>; bad: () => Request | Promise<Request> }
+
+const slash = (p: string) => p.replace(/\\/g, '/')
+const root = slash(path.join(home.dir, 'lib'))
+const newRoot = slash(path.join(home.dir, 'moved'))
+
+/** 每个请求前把数据摆回原样：两趟旅行、一次展会，都在同一个图库里 */
+function seed() {
+  const db = getDB()
+  db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM dismissed_suggestions; DELETE FROM settings')
+  const g = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (?, ?, ?, ?, ?, ?)')
+  g.run(1, 31.23, 121.47, 31.23, 121.47, '外滩')
+  g.run(2, 31.19, 121.3, 31.19, 121.3, '展馆')
+  g.run(3, 30.27, 120.15, 30.27, 120.15, '西湖')
+  const insert = db.prepare('INSERT INTO photos (id, storageKey, scanRoot, dateTaken, city, placeGroupId, isEdited) VALUES (?, ?, ?, ?, ?, ?, 0)')
+  const add = (id: string, m: number, day: number, h: number, min: number, city: string, group: number) =>
+    insert.run(id, `${root}/${id}.jpg`, root, new Date(2026, m, day, h, min).toISOString(), city, group)
+  for (let d = 1; d <= 5; d++) for (let i = 0; i < 8; i++) add(`trip1-${d}-${i}`, 4, d, 9 + i, 0, '上海', 1)
+  for (let i = 0; i < 40; i++) add(`expo-${i}`, 4, 3, 10, i, '上海', 2)
+  for (let d = 10; d <= 12; d++) for (let i = 0; i < 10; i++) add(`trip2-${d}-${i}`, 5, d, 9 + i, 0, '成都', 3)
+  setSetting('residenceCities', JSON.stringify(['北京']))
+}
+
+const PHOTO = 'trip1-1-0'
+const album = () => createAlbum({ name: 'a', filter: { dateFrom: '2026-05-01', dateTo: '2026-05-05' } }).id
+const trips = () => querySuggestions({}).groups.find((g) => g.preset.id === 'trip')!.drafts.map((d) => d.draftId)
+const post = (url: string, body?: unknown) => () => ({ url, body })
+/** 清理缓存类接口：root 类型不对就拒绝 */
+const cleanup = (url: string): Case => ({ sends: ['photos-changed'], ok: post(url, { root }), bad: post(url, { root: 123 }) })
+const onAlbum = (suffix: string, body: () => unknown): Case => ({
+  sends: ['albums-changed'],
+  ok: () => ({ url: `/api/albums/${album()}${suffix}`, body: body() }),
+  bad: () => ({ url: `/api/albums/999999${suffix}`, body: body() }),
+})
+const PRESETS = ['presets-changed', 'suggestions-changed']
+const CONFIRMED = ['albums-changed', 'suggestions-changed']
+const LIBRARY = ['photos-changed', 'suggestions-changed']
+const copy = () => duplicatePreset('trip', {}).id
+
+const CASES: Record<string, Case> = {
+  'POST /api/albums': { sends: ['albums-changed'], ok: post('/api/albums', { name: 'a' }), bad: post('/api/albums', {}) },
+  'PATCH /api/albums/:id': onAlbum('', () => ({ name: 'b' })),
+  'DELETE /api/albums/:id': onAlbum('', () => undefined),
+  'POST /api/albums/:id/photos': onAlbum('/photos', () => ({ ids: ['expo-1'] })),
+  'POST /api/albums/:id/photos/remove': onAlbum('/photos/remove', () => ({ ids: [PHOTO] })),
+  'POST /api/albums/:id/photos/reset': onAlbum('/photos/reset', () => ({ ids: [PHOTO] })),
+  'POST /api/albums/:id/split': onAlbum('/split', () => ({ ids: [PHOTO], action: 'copy', to: { name: 'c' } })),
+
+  'POST /api/presets': {
+    sends: PRESETS,
+    ok: () => {
+      const { name, kind, params } = duplicatePreset('trip', {})
+      return { url: '/api/presets', body: { name: `${name} 2`, kind, params } }
+    },
+    bad: post('/api/presets', {}),
+  },
+  'POST /api/presets/:id/duplicate': { sends: PRESETS, ok: post('/api/presets/trip/duplicate', {}), bad: post('/api/presets/none/duplicate', {}) },
+  'PATCH /api/presets/:id': { sends: PRESETS, ok: () => ({ url: `/api/presets/${copy()}`, body: { name: '改名' } }), bad: post('/api/presets/none', { name: 'x' }) },
+  'POST /api/presets/:id/reset': { sends: PRESETS, ok: post('/api/presets/trip/reset', {}), bad: post('/api/presets/none/reset', {}) },
+  'DELETE /api/presets/:id': { sends: PRESETS, ok: () => ({ url: `/api/presets/${copy()}` }), bad: post('/api/presets/none') },
+
+  'POST /api/suggestions/confirm': {
+    sends: CONFIRMED,
+    ok: () => ({ url: '/api/suggestions/confirm', body: { draftId: trips()[0], presetId: 'trip' } }),
+    bad: post('/api/suggestions/confirm', { draftId: 'none' }),
+  },
+  'POST /api/suggestions/batch-confirm': {
+    sends: CONFIRMED,
+    ok: () => ({ url: '/api/suggestions/batch-confirm', body: { items: [{ draftId: trips()[0], presetId: 'trip' }] } }),
+    bad: post('/api/suggestions/batch-confirm', { items: [] }),
+  },
+  'POST /api/suggestions/merge': {
+    sends: CONFIRMED,
+    ok: () => ({ url: '/api/suggestions/merge', body: { draftIds: trips(), name: '合并', presetId: 'trip' } }),
+    bad: post('/api/suggestions/merge', { draftIds: [], name: 'x' }),
+  },
+  'POST /api/suggestions/dismiss': {
+    sends: ['suggestions-changed'],
+    ok: () => ({ url: '/api/suggestions/dismiss', body: { draftId: trips()[0], presetId: 'trip' } }),
+    bad: post('/api/suggestions/dismiss', { draftId: 'none' }),
+  },
+  'DELETE /api/suggestions/dismissed/:id': {
+    sends: ['suggestions-changed'],
+    ok: () => {
+      dismissDraft({ draftId: trips()[0], presetId: 'trip' })
+      return { url: `/api/suggestions/dismissed/${(listDismissed() as unknown as { id: number }[])[0].id}` }
+    },
+    bad: post('/api/suggestions/dismissed/abc'),
+  },
+
+  'PUT /api/photos/:id/portfolio': { sends: ['albums-changed'], ok: post(`/api/photos/${PHOTO}/portfolio`, { pick: 'add' }), bad: post(`/api/photos/${PHOTO}/portfolio`, { pick: 'x' }) },
+  'PUT /api/photos/:id/place': { sends: ['photos-changed'], ok: post(`/api/photos/${PHOTO}/place`, { scope: 'group', name: '花园' }), bad: post(`/api/photos/${PHOTO}/place`, { scope: 'x' }) },
+  // 没有密钥，查询本身会失败，但区域名可能已经写入，照样通知
+  'POST /api/places/groups/:id/regeocode': { okStatus: 502, sends: ['photos-changed'], ok: post('/api/places/groups/1/regeocode'), bad: post('/api/places/groups/999/regeocode') },
+
+  'PUT /api/config/edited-folders': { sends: ['photos-changed'], ok: post('/api/config/edited-folders', { folders: ['out'] }), bad: post('/api/config/edited-folders', { folders: 'out' }) },
+  'PUT /api/config/residence': { sends: ['suggestions-changed'], ok: post('/api/config/residence', { cities: ['上海'] }), bad: post('/api/config/residence', { cities: 5 }) },
+  'PUT /api/config/preview-cache-limit': {
+    sends: ['libraries-changed', 'photos-changed'],
+    ok: () => {
+      // 上限调小，清掉一张按需预览
+      setPreviewMode(root, 'on-demand')
+      getDB().prepare("UPDATE photos SET previewKey = 'x.jpg', previewUrl = '/screen/x.jpg', previewSize = 100000000 WHERE id = ?").run(PHOTO)
+      return { url: '/api/config/preview-cache-limit', body: { limitMb: 16 } }
+    },
+    bad: post('/api/config/preview-cache-limit', { limitMb: 1 }),
+  },
+
+  'PUT /api/libraries/preview-mode': { sends: ['libraries-changed', 'photos-changed'], ok: post('/api/libraries/preview-mode', { root, mode: 'off' }), bad: post('/api/libraries/preview-mode', { root, mode: 'x' }) },
+  'PUT /api/libraries/feature-state': {
+    sends: ['libraries-changed'],
+    ok: post('/api/libraries/feature-state', { root, feature: 'heic', disabled: true }),
+    bad: post('/api/libraries/feature-state', { root, feature: 'x', disabled: true }),
+  },
+  'POST /api/libraries/geocode/clear-auto': { sends: ['photos-changed'], ok: post('/api/libraries/geocode/clear-auto', { root }), bad: post('/api/libraries/geocode/clear-auto', { root: '' }) },
+  'DELETE /api/libraries': { sends: LIBRARY, ok: post('/api/libraries', { root }), bad: post('/api/libraries', { root: `${root}-none` }) },
+  'POST /api/libraries/relocate/check': { sends: [], ok: () => relocate('/check'), bad: post('/api/libraries/relocate/check', {}) },
+  'POST /api/libraries/relocate': { sends: LIBRARY, ok: () => relocate(''), bad: post('/api/libraries/relocate', { root, newRoot: `${newRoot}-none` }) },
+
+  'DELETE /api/mini-thumbs': cleanup('/api/mini-thumbs'),
+  'DELETE /api/thumbhash': cleanup('/api/thumbhash'),
+  'DELETE /api/heic': cleanup('/api/heic'),
+  'DELETE /api/previews': cleanup('/api/previews'),
+
+  'POST /api/reset': {
+    sends: LIBRARY,
+    ok: post('/api/reset'),
+    bad: () => {
+      const db = getDB()
+      const close = db.close.bind(db)
+      db.close = () => {
+        db.close = close
+        throw new Error('关闭失败')
+      }
+      return { url: '/api/reset' }
+    },
+  },
+}
+
+/** 更改图库位置：在新位置放好同样相对路径的文件 */
+function relocate(suffix: string): Request {
+  fs.mkdirSync(newRoot, { recursive: true })
+  const ids = getDB().prepare('SELECT id FROM photos').all() as { id: string }[]
+  for (const { id } of ids) fs.writeFileSync(`${newRoot}/${id}.jpg`, 'x')
+  return { url: `/api/libraries/relocate${suffix}`, body: { root, newRoot } }
+}
+
+const server = createServer(app)
+initWebSocketServer(server)
+let base = ''
+let ws: WebSocket
+let events: { type: string }[] = []
+
+before(async () => {
+  // 重置会删整个数据目录，先确认指向临时目录
+  for (const dir of [PATHS.DATA_DIR, PATHS.THUMBS_BASE_PATH]) assert.match(dir, /photomap-test-/)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as { port: number }).port
+  base = `http://127.0.0.1:${port}`
+  ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`)
+  ws.on('message', (data) => events.push(JSON.parse(String(data))))
+  await new Promise((resolve) => ws.once('message', resolve))
+})
+
+after(async () => {
+  ws.close()
+  server.closeAllConnections()
+  server.close()
+  await home.cleanup()
+})
+
+async function send(method: string, request: () => Request | Promise<Request>) {
+  seed()
+  const { url, body } = await request()
+  events = []
+  const res = await fetch(base + url, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': getToken() },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await res.text()
+  await new Promise((r) => setTimeout(r, 40))
+  return { status: res.status, text, types: [...new Set(events.map((e) => e.type))].sort() }
+}
+
+describe('改数据的接口都登记了通知', () => {
+  it('每个接口要么在 CASES 里实测，要么在 SILENT 里写明原因', () => {
+    assert.ok(routes.length > 40, `只找到 ${routes.length} 个接口`)
+    const listed = [...Object.keys(CASES), ...Object.keys(SILENT)]
+    assert.deepEqual(routes.filter((r) => !listed.includes(r)), [], '新接口没有登记：成功后要发通知，或在 SILENT 里写明为什么不用')
+    assert.deepEqual(listed.filter((r) => !routes.includes(r)), [], '登记的接口已经不存在')
+    assert.deepEqual(Object.keys(CASES).filter((r) => r in SILENT), [])
+    assert.deepEqual(Object.entries(SILENT).filter(([, reason]) => !reason.trim()), [])
+  })
+
+  for (const [route, c] of Object.entries(CASES)) {
+    it(route, async () => {
+      const method = route.split(' ')[0]
+      const ok = await send(method, c.ok)
+      assert.ok(ok.status < 400 || ok.status === c.okStatus, `成功请求返回 ${ok.status} ${ok.text}`)
+      assert.deepEqual(ok.types, [...c.sends].sort(), '成功后收到的通知不对')
+      const bad = await send(method, c.bad)
+      assert.ok(bad.status >= 400, `失败请求返回 ${bad.status} ${bad.text}`)
+      assert.deepEqual(bad.types, [], '失败了不该通知')
+    })
+  }
+})
