@@ -298,12 +298,13 @@ export function isEmptyFilter(f: PhotoFilter | null | undefined): boolean {
 }
 
 // EXIF 是 JSON 文本，个别损坏的值会让 json_extract 报错，所以先判断是否合法
-export const CAMERA_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.Model') END)`
-export const LENS_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.LensModel') END)`
+// 相机型号、镜头型号只从这两处取（去了首尾空格；条件里的值由 validateFilter 同样去掉，已存的条件带空格也对得上）
+export const CAMERA_SQL = (a = 'p') => `gear_text(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.Model') END)`
+export const LENS_SQL = (a = 'p') => `gear_text(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.LensModel') END)`
 /** 相机品牌（Make 归一化后的显示名；SQL 函数 camera_brand 在 db.ts 注册，实现在 filterDefs.ts） */
 export const BRAND_SQL = (a = 'p') => `camera_brand((CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.Make') END), ${CAMERA_SQL(a)})`
-/** 「未记录镜头」：没有镜头型号这个字段，或是空字符串 */
-export const NO_LENS_SQL = (a = 'p') => `COALESCE(${LENS_SQL(a)}, '') = ''`
+/** 「未记录镜头」：没有镜头型号这个字段，或只有空格 */
+export const NO_LENS_SQL = (a = 'p') => `${LENS_SQL(a)} IS NULL`
 /** 照片所属的“一天”（SQL 函数 local_day 在 db.ts 注册，实现是 days.ts 的同一个函数） */
 export const DAY_SQL = (a = 'p') => `local_day(${a}.dateTaken)`
 /** 比较先后用的时刻（SQL 函数 taken_ms 在 db.ts 注册，实现是 days.ts 的 takenMs）。按时间排序一律用它，不直接排钟点 */

@@ -36,7 +36,7 @@ const SAMPLES: Sample[] = [
   // 边角一：只有厂商、没有型号
   { id: 'c1', date: '2026-07-06T18:00:00.000', country: '日本', city: '东京', place: '涩谷', group: 1, exif: { Make: 'SONY', FocalLength: 50 } },
   { id: 'c2', date: '2026-07-06T18:30:00.000', exif: { Make: 'Ricoh' } },
-  // 边角二：镜头型号是空字符串（算未记录）、纯空格、数字
+  // 边角二：镜头型号是空字符串、纯空格（都算未记录）、数字
   { id: 'd1', date: '2026-07-07T09:00:00.000', exif: sony({ LensModel: '' }) },
   { id: 'd2', date: '2026-07-07T09:10:00.000', exif: sony({ LensModel: '   ' }) },
   { id: 'd3', date: '2026-07-07T09:20:00.000', exif: sony({ LensModel: 50 }) },
@@ -135,8 +135,8 @@ describe('分面的张数就是勾上之后筛出的张数', () => {
     // 只有厂商的品牌没有相机可挂，但仍列得出、勾得上
     assert.deepEqual(r.gear.find((b) => b.brand === 'Ricoh'), { brand: 'Ricoh', count: 1, cameras: [] })
     const lenses = sonyBrand.cameras.find((c) => c.value === 'ILCE-7CM2')!.lenses
-    assert.deepEqual(query({ cameraLenses: [{ camera: 'ILCE-7CM2', noLens: true }] }).ids.sort(), ['d1'])
-    assert.equal(lenses.find((l) => l.none)!.count, 1)
+    assert.deepEqual(query({ cameraLenses: [{ camera: 'ILCE-7CM2', noLens: true }] }).ids.sort(), ['d1', 'd2'])
+    assert.equal(lenses.find((l) => l.none)!.count, 2)
     const japan = r.countries.find((c) => c.name === '日本')!
     assert.equal(japan.count, query({ countries: ['日本'] }).total)
     assert.ok(!query({ countries: ['日本'] }).ids.includes('e1'))
@@ -150,6 +150,51 @@ describe('分面的张数就是勾上之后筛出的张数', () => {
       dateRanges: [{ from: '2020-01-01', to: '2020-01-02' }],
     }).staleValues.map((s) => `${s.field}:${s.value}`)
     assert.deepEqual(stale, ['folders:/nope', 'cities:大阪', 'cameraBrands:Leica', 'dateRanges:2020-01-01..2020-01-02', 'focalBands:tele', 'fileNames:zzz'])
+  })
+})
+
+describe('相机型号、镜头型号首尾的空格不算数', () => {
+  const add = async (id: string, exif: Record<string, unknown>) => {
+    const { getDB } = await import('../src/db')
+    getDB().prepare("INSERT INTO photos (id, title, storageKey, scanRoot, dateTaken, exif) VALUES (?, ?, ?, '/lib', '2026-07-09T10:00:00.000', ?)")
+      .run(id, id, `/lib/${id}/x.jpg`, JSON.stringify(exif))
+  }
+  const LENS = 'LUMIX S 70-300/F4.5-5.6'
+
+  it('分面、筛选、已存条件、统计、查询结果一致，数据库里的原值不动', async () => {
+    const { getDB } = await import('../src/db')
+    const { photoStats, queryPhotos } = await import('../src/services/photoQuery')
+    const { photoLabels } = await import('../src/services/filterDefs')
+    const { parseStoredFilter } = await import('../src/services/albums')
+    const raw = { Make: 'Panasonic', Model: ' DC-S5M2 ', LensModel: `${LENS}          ` }
+    await add('s1', raw)
+    await add('s2', { Make: 'Panasonic', Model: 'DC-S5M2', LensModel: `  ${LENS}` })
+    await add('s3', { Make: 'Panasonic', Model: 'DC-S5M2', LensModel: '     ', LensMake: '  Panasonic ' })
+    try {
+      const camera = facets({}).gear.find((b) => b.brand === 'Panasonic')!.cameras
+      assert.deepEqual(camera.map((c) => [c.value, c.count]), [['DC-S5M2', 3]])
+      assert.deepEqual(camera[0].lenses.map((l) => [l.value, l.label, l.count]), [[LENS, LENS, 2], ['', '未记录镜头', 1]])
+      const ids = (f: PhotoFilter) => query(f).ids.sort()
+      // 条件值带不带空格、新旧几种写法，结果一样
+      for (const [c, l] of [['DC-S5M2', LENS], [' DC-S5M2  ', `${LENS}     `]]) {
+        assert.deepEqual(ids({ cameras: [c] }), ['s1', 's2', 's3'])
+        assert.deepEqual(ids({ lenses: [l] }), ['s1', 's2'])
+        assert.deepEqual(ids({ cameraLenses: [{ camera: c, lenses: [l] }] }), ['s1', 's2'])
+        assert.deepEqual(ids({ cameraLenses: [{ camera: c, noLens: true }] }), ['s3'])
+        const stored = parseStoredFilter(JSON.stringify({ cameraLenses: [{ camera: c, lenses: [l] }] }))!
+        assert.deepEqual(ids(stored), ['s1', 's2'])
+      }
+      assert.equal(photoStats('camera', {}).find((x) => x.key === 'DC-S5M2')!.count, 3)
+      assert.equal(photoStats('lens', {}).find((x) => x.key === LENS)!.count, 2)
+      const brief = queryPhotos({ cameras: ['DC-S5M2'] }).photos.find((p) => p.id === 's1') as any
+      assert.deepEqual([brief.camera, brief.lens], ['DC-S5M2', LENS])
+      const labels = photoLabels({ exif: JSON.stringify(raw) })
+      assert.deepEqual([labels.cameraName, labels.lensName], ['Panasonic DC-S5M2', LENS])
+      const stored = (getDB().prepare("SELECT exif FROM photos WHERE id = 's1'").get() as { exif: string }).exif
+      assert.equal(stored, JSON.stringify(raw))
+    } finally {
+      getDB().prepare("DELETE FROM photos WHERE id IN ('s1', 's2', 's3')").run()
+    }
   })
 })
 

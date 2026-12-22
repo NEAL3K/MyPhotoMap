@@ -21,7 +21,7 @@ import {
   type OrientationKey,
 } from './filterDefs'
 import { GROUP_NAME_SQL } from './placeName'
-import { NO_LENS_SQL, filterClauses, filterToSql, validateFilter, type FilterDim, type PhotoFilter } from './photoFilter'
+import { CAMERA_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterToSql, validateFilter, type FilterDim, type PhotoFilter } from './photoFilter'
 
 /**
  * 分面计数与零匹配诊断服务：
@@ -254,9 +254,9 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         p.height,
         p.aspectRatio,
         CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.Make') END AS make,
-        CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.Model') END AS model,
+        ${CAMERA_SQL()} AS model,
         CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.LensMake') END AS lensMake,
-        CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.LensModel') END AS lensModel,
+        ${LENS_SQL()} AS lensModel,
         CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.FocalLength') END AS focal,
         ${NO_LENS_SQL()} AS noLens${clauses.map((c, i) => `,\n        (${c.where}) IS TRUE AS m${i}`).join('')}
       FROM photos p`,
@@ -336,8 +336,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     const focalBand = focalMm == null ? null : focalBandKeyOf(focalMm)
     const orient = orientationOf(r.width, r.height, r.aspectRatio)
     const isEd = r.isFinal === 1
-    const model = typeof r.model === 'string' && r.model.trim() ? r.model : null
-    const lensModel = typeof r.lensModel === 'string' && r.lensModel.trim() ? r.lensModel : null
+    const model = typeof r.model === 'string' ? r.model : null
+    const lensModel = typeof r.lensModel === 'string' ? r.lensModel : null
     const country = r.country?.trim() || null
     const city = r.city?.trim() || null
     const locName = r.locationName?.trim() || null
@@ -404,7 +404,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         brandAcc.cameras.set(model, camAcc)
       }
       if (lensModel) {
-        if (!camAcc.lenses.has(lensModel)) camAcc.lenses.set(lensModel, { label: lensDisplayName(r.lensMake, lensModel)!.trim(), count: 0 })
+        if (!camAcc.lenses.has(lensModel)) camAcc.lenses.set(lensModel, { label: lensDisplayName(r.lensMake, lensModel)!, count: 0 })
       } else if (r.noLens) camAcc.hasNoLens = true
     }
 
