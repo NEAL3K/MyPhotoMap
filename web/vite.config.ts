@@ -23,8 +23,26 @@ const dayNightBoot: Plugin = {
   ],
 }
 
+// 记下打进产物的第三方包，打包安装包时按这份清单收集许可文本（packaging/licenses.mjs）
+const bundledPackages: Plugin = {
+  name: 'bundled-packages',
+  apply: 'build',
+  generateBundle(_options, bundle) {
+    const dirs = new Set<string>()
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type !== 'chunk') continue
+      for (const id of chunk.moduleIds) {
+        // 贪婪匹配：嵌套安装时取最里层的包
+        const dir = id.replace(/\0/g, '').replace(/\\/g, '/').match(/^.*\/node_modules\/(?:@[^/]+\/)?[^/?]+/)?.[0]
+        if (dir) dirs.add(dir.slice(dir.indexOf('/node_modules/') + 1))
+      }
+    }
+    this.emitFile({ type: 'asset', fileName: 'bundled-packages.json', source: JSON.stringify([...dirs].sort()) })
+  },
+}
+
 export default defineConfig({
-  plugins: [vue(), dayNightBoot],
+  plugins: [vue(), dayNightBoot, bundledPackages],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))

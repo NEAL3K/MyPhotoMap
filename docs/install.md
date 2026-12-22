@@ -109,6 +109,8 @@ node packaging/build-package.mjs --compile-installer --notes "更新说明1|更�
 
 产物在 `packaging/dist/`。打包脚本会自动挡住密钥：网页构建不带 `.env` 和系统环境变量里的 Mapbox 密钥；出包前再扫一遍网页和后端文件，发现 Mapbox 密钥，或本机 `web/`、`server/` 的 `.env` 里在用的密钥，就停止打包并指出是哪个文件。用 `--skip-web-build` 沿用旧的网页产物时同样会扫。
 
+打包脚本还会收集许可文本。网页里用到的库放在 `app/licenses`（随更新包分发），Node.js 和后端依赖的放在安装目录的 `licenses`，项目自己的 `LICENSE` 和第三方说明两处都有。少一份就停止打包并指出是哪个包，按提示从官方来源补到 `packaging/licenses/`。
+
 ### 7.2 上传前检查
 
 每次发布都按顺序做完。

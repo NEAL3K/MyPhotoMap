@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { addAppLicenses, addRuntimeLicenses } from './licenses.mjs'
 import { assertNoSecrets, loadLocalSecrets, webBuildEnv } from './secret-guard.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -294,6 +295,9 @@ function main() {
   }
   fs.writeFileSync(path.join(stageAppDir, 'version.json'), JSON.stringify(versionJson, null, 2), 'utf8')
 
+  console.log('收集许可文本…')
+  addAppLicenses(repoRoot, stageAppDir)
+
   // 出包前扫一遍网页、后端和版本信息。更新包和安装包里的 app/ 都从这个暂存目录来
   console.log('检查要打包的文件里有没有密钥…')
   try {
@@ -417,7 +421,9 @@ function main() {
     // 6.4 复制纯净生产依赖到 node_modules/
     copyProdNodeModules(path.join(appOutDir, 'node_modules'), meta.deps)
 
-    // 6.5 复制 app/（含 version.json、server/index.mjs、web/）
+    addRuntimeLicenses(repoRoot, appOutDir, process.execPath)
+
+    // 6.5 复制 app/（含 version.json、server/index.mjs、web/、许可文本）
     fs.cpSync(stageAppDir, path.join(appOutDir, 'app'), { recursive: true })
 
     // 6.6 检查是否需要编译 Inno Setup 安装程序

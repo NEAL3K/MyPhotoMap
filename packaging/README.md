@@ -10,6 +10,8 @@
 - `build-package.mjs`：一条命令组装完整程序目录、生成轻量增量更新包 zip、`update-manifest.json` 和 Release 说明模板
 - `secret-guard.mjs`：打包时不让密钥进包（网页构建不带密钥，出包前扫描）
 - `serve-update.mjs`：发布前验证更新用的本机更新源
+- `licenses.mjs`：把许可文本收进安装包和更新包，缺任何一份就停止打包
+- `licenses/`：依赖包里没有自带、需要从官方来源补的许可文本（来源见目录里的 `README.md`）
 
 发布新版本的步骤见 [docs/install.md](../docs/install.md) 第 7 节。
 

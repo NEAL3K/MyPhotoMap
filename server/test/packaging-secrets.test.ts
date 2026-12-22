@@ -72,7 +72,7 @@ test('打包用的网页构建不带密钥，.env 和系统环境变量里的都
 /** 搭一个最小的仓库，跑真正的打包脚本（沿用 web/dist，不装依赖） */
 function packageWith(files: Record<string, string>) {
   const root = tmpDir()
-  for (const name of ['build-package.mjs', 'secret-guard.mjs']) {
+  for (const name of ['build-package.mjs', 'secret-guard.mjs', 'licenses.mjs']) {
     fs.mkdirSync(path.join(root, 'packaging'), { recursive: true })
     fs.copyFileSync(path.join(repoRoot, 'packaging', name), path.join(root, 'packaging', name))
   }
@@ -80,6 +80,9 @@ function packageWith(files: Record<string, string>) {
   write(path.join(root, 'server/package.json'), '{"version":"9.9.9"}')
   write(path.join(root, 'server/src/index.ts'), 'console.log(process.env.PORT)\n')
   write(path.join(root, 'web/dist/index.html'), '<!doctype html>')
+  write(path.join(root, 'web/dist/bundled-packages.json'), '[]')
+  write(path.join(root, 'LICENSE'), 'x')
+  write(path.join(root, 'THIRD-PARTY-NOTICES.md'), 'x')
   for (const [name, content] of Object.entries(files)) write(path.join(root, name), content)
 
   const out = path.join(root, 'out')
