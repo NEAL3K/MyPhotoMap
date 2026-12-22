@@ -100,7 +100,7 @@
 
 **disabled 按钮**
 
-disabled 的按钮收不到悬停事件，提示要挂在外面一层：用 `<span class="tip-host" v-tooltip="…">` 包住按钮（`.tip-host` 在 `styles.css`，是 `inline-flex`）。例子见相册建议抽屉的「合并」按钮、图库对话框里的更新 / 刷新按钮。这也是「按钮为什么不能点」类提示的标准写法。
+disabled 的按钮收不到悬停事件，提示要挂在外面一层：用 `<span class="tip-host" v-tooltip="…">` 包住按钮（`.tip-host` 在 `styles.css`，是 `inline-flex`）。例子见相册建议抽屉的「合并」按钮、图库对话框里的更新 / 刷新按钮。这也是「按钮为什么不能点」类提示的标准写法。如果键盘和读屏用户也需要知道原因（`disabled` 的按钮不能用 Tab 聚焦），改用 `aria-disabled` 加 `aria-description`，提示直接挂在按钮上，点击和回车在处理函数里挡下；例子见地点对话框的「保存」。
 
 **限制**：滚动时提示是收起而不是跟随元素移动。
 
