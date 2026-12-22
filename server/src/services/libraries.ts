@@ -7,7 +7,7 @@ import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
 import { removeScreenPreview } from './screenPreview'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
-import { assignPlaceGroups, resolvePhotos, geocodePendingGroups } from './places'
+import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, queueOf, type GeocodeQueue } from './places'
 import { getApiUsage } from './apiUsage'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { deleteLibrarySettings, getDisabledFeatures, getLastScanAt, getPreviewMode, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
@@ -15,7 +15,7 @@ import { resolveExistingLibraryRoot } from './libraryRoot'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
-import { iso1A2Code } from '@rapideditor/country-coder'
+import { usesAmap } from './region'
 
 export type LibraryInfo = {
   root: string | null
@@ -363,9 +363,9 @@ export function estimateLibraryGeocode(root: string | null, mode: GeocodeMode): 
   if (!hasPhotos(root)) return null
   const { all, pending, targets } = pickTargets(root, mode)
 
-  // 中国：amap regeo 1 次；其他：mapbox geocode + google nearby_pro 各 1 次
+  // 中国大陆：amap regeo 1 次；其他（含港澳台）：mapbox geocode + google nearby_pro 各 1 次
   let cn = 0
-  for (const g of targets) if (iso1A2Code([g.lng, g.lat]) === 'CN') cn++
+  for (const g of targets) if (usesAmap(g.lat, g.lng)) cn++
   const overseas = targets.length - cn
   const need = [
     { provider: 'amap', sku: 'regeo', calls: cn },
@@ -408,6 +408,18 @@ function geocodeFailureReason(quotaExceeded: boolean, firstError: string): strin
   return firstError ? `没有查询到任何地名：${firstError.slice(0, 120)}` : '没有查询到任何地名，请检查网络'
 }
 
+// 两队都没查成且原因不同时分开写，不让一边的原因盖掉另一边
+function geocodeFailureReasons(reasons: Map<GeocodeQueue, { quotaExceeded: boolean; firstError: string }>): string {
+  const text = (queue: GeocodeQueue) => {
+    const r = reasons.get(queue)
+    return r ? geocodeFailureReason(r.quotaExceeded, r.firstError) : ''
+  }
+  const amap = text('amap')
+  const google = text('google')
+  if (amap && google && amap !== google) return `中国大陆地点：${amap}；其他地区地点：${google}`
+  return amap || google || geocodeFailureReason(false, '')
+}
+
 /**
  * 把「补全 / 重新请求地名」登记成后台任务（走网络，可与扫描并行）。
  * 返回 null：图库不存在；{ started: false }：没有需要查询的地点；
@@ -425,32 +437,35 @@ export function startLibraryGeocode(root: string | null, mode: GeocodeMode): { s
       // 排队期间别的任务可能已经查过一部分，开跑时再挑目标，避免重复请求、多耗额度。
       // 跑的过程中扫描又带来新地点时，本轮结束后接着查这些新增的（已试过的不重复），不用另开任务
       const tried = new Set<number>()
+      // 停下的队（额度用完，或一整轮一个都没查成：缺 key、断网）不再续跑，避免空转；另一队照常
+      const stopped = new Set<GeocodeQueue>()
+      const reasons = new Map<GeocodeQueue, { quotaExceeded: boolean; firstError: string }>()
+      let processed = 0
       let done = 0
       let failed = 0
       let quotaExceeded = false
-      let firstError = ''
-      for (;;) {
-        const ids = pickTargets(root, mode).targets.map((g) => g.id).filter((id) => !tried.has(id))
+      while (!ctx.cancelled()) {
+        const ids = pickTargets(root, mode)
+          .targets.filter((g) => !tried.has(g.id) && !stopped.has(queueOf(g)))
+          .map((g) => g.id)
         if (!ids.length) break
-        const base = tried.size
         for (const id of ids) tried.add(id)
-        ctx.report(base, tried.size)
+        ctx.report(processed, tried.size)
         const r = await geocodePendingGroups({
           ids,
           shouldStop: ctx.cancelled,
-          onProgress: (info) => {
-            if (!info.ok && !firstError && info.error) firstError = info.error
-            ctx.report(base + info.index, tried.size)
-          },
+          onProgress: () => ctx.report(++processed, tried.size),
         })
         done += r.done
         failed += r.failed
         if (r.quotaExceeded) quotaExceeded = true
-        // 本轮一个都没查成（缺 key、断网）、额度用完或被取消：不再续跑，避免空转
-        if (r.done === 0 || r.quotaExceeded || ctx.cancelled()) break
+        for (const [queue, q] of Object.entries(r.queues) as [GeocodeQueue, (typeof r.queues)[GeocodeQueue]][]) {
+          if (q.failed > 0 && !reasons.has(queue)) reasons.set(queue, q)
+          if (q.quotaExceeded || (q.done === 0 && q.failed > 0)) stopped.add(queue)
+        }
       }
       // 一个都没查成且不是被取消：当作失败，让用户在齿轮里看到原因，而不是显示“完成”
-      if (!ctx.cancelled() && done === 0 && (failed > 0 || quotaExceeded)) throw new Error(geocodeFailureReason(quotaExceeded, firstError))
+      if (!ctx.cancelled() && done === 0 && (failed > 0 || quotaExceeded)) throw new Error(geocodeFailureReasons(reasons))
       return { done, failed, quotaExceeded, mode }
     },
   })
