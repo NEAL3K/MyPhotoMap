@@ -1135,7 +1135,8 @@ main {
   max-width: calc(100vw - 32px);
   padding: 8px 14px;
   border: 1px solid var(--g-float-border);
-  border-radius: 999px;
+  /* 单行时是胶囊形，窄窗口换行后不会变成椭圆 */
+  border-radius: 28px;
   background: var(--g-float-bg);
   backdrop-filter: blur(16px) saturate(1.2);
   box-shadow: var(--g-shadow-hover);
