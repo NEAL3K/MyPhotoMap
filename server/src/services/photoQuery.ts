@@ -1,7 +1,7 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { photoPreviewUrl } from './screenPreview'
-import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, validateFilter, type PhotoFilter } from './photoFilter'
+import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, validateFilter, type PhotoFilter, TAKEN_SQL } from './photoFilter'
 
 /**
  * 地名来源：与 places.ts 的 resolvePhotos 同一个优先级
@@ -19,7 +19,7 @@ export const PLACE_SOURCE_SQL = `(CASE
 END)`
 
 // 查询结果里的照片：常用的轻量字段，不含整段 EXIF
-export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
+export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, p.tzOffset, p.tzInferred, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
   p.thumbnailUrl, p.miniThumbnailUrl, p.originalUrl, p.previewUrl, p.mimeType, p.scanRoot, p.storageKey, p.latitude, p.longitude, p.country, p.city, p.locationName,
   p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isFinal, p.originalPhotoId,
   ${CAMERA_SQL()} AS camera, ${LENS_SQL()} AS lens`
@@ -28,6 +28,8 @@ export type BriefPhoto = {
   id: string
   title: string | null
   dateTaken: string | null
+  tzOffset: string | null
+  tzInferred: number | null
   localDay: string | null
   width: number | null
   height: number | null
@@ -83,7 +85,7 @@ export function validatePage(input: { limit?: unknown; offset?: unknown; order?:
 /** 按拍摄时间排序 + 分页的尾部 SQL；没有日期的照片排最后 */
 export function orderLimitSql(page: PageOptions): { sql: string; params: unknown[] } {
   const dir = page.order === 'desc' ? 'DESC' : 'ASC'
-  let sql = ` ORDER BY (p.dateTaken IS NULL), p.dateTaken ${dir}, p.id ${dir}`
+  let sql = ` ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ${dir}, p.id ${dir}`
   const params: unknown[] = []
   if (page.limit != null) {
     sql += ' LIMIT ?'

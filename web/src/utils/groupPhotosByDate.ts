@@ -1,5 +1,5 @@
 import type { Photo, SequenceKind } from '../stores/photos'
-import { exifOffset, localDayParts } from './localDay'
+import { photoDayKey, takenMs } from './localDay'
 
 /** 一组连拍 / 包围曝光：members 按拍摄顺序，第一张就是封面 */
 export interface SequenceInfo {
@@ -44,9 +44,7 @@ export function buildSequences(photos: Photo[]): Map<string, SequenceInfo> {
         }
         s.members.sort((a, b) => {
             if (a.seqIndex != null && b.seqIndex != null && a.seqIndex !== b.seqIndex) return a.seqIndex - b.seqIndex
-            const ta = a.dateTaken ? new Date(a.dateTaken).getTime() : 0
-            const tb = b.dateTaken ? new Date(b.dateTaken).getTime() : 0
-            return ta - tb
+            return (takenMs(a) ?? 0) - (takenMs(b) ?? 0)
         })
     }
     return map
@@ -90,13 +88,11 @@ export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = fals
         let fullDate: string
         let fullMonth: string
 
-        // “一天”按拍摄地的当地时间（有时区记录用该时区，否则本机时区），规则见 localDay.ts
-        const parts = photo.dateTaken ? localDayParts(photo.dateTaken, exifOffset(photo.exif)) : null
-        if (parts) {
-            year = String(parts[0])
-            // 格式化为 YYYY-MM-DD 和 MM（带前导零）可以保证 字符串排序 与 时间排序 一致
-            month = String(parts[1]).padStart(2, '0')
-            day = String(parts[2]).padStart(2, '0')
+        // “一天”就是拍摄钟点的日期，规则见 localDay.ts
+        const key = photoDayKey(photo)
+        if (key) {
+            // YYYY-MM-DD 和 MM（带前导零）可以保证 字符串排序 与 时间排序 一致
+            ;[year, month, day] = key.split('-')
             fullMonth = `${year}-${month}`
             fullDate = `${fullMonth}-${day}`
         } else {
@@ -137,8 +133,8 @@ export function groupPhotosByDate(photos: Photo[], sortAscending: boolean = fals
             for (const [fullDate, photoList] of dayMap) {
                 // 对每天的照片按时间排列（正序或倒序）
                 photoList.sort((a, b) => {
-                    const ta = a.dateTaken ? new Date(a.dateTaken).getTime() : 0
-                    const tb = b.dateTaken ? new Date(b.dateTaken).getTime() : 0
+                    const ta = takenMs(a) ?? 0
+                    const tb = takenMs(b) ?? 0
                     return sortAscending ? ta - tb : tb - ta
                 })
 

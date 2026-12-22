@@ -1,12 +1,9 @@
 import type { Photo } from '../stores/photos'
 
 /**
- * 照片所属的“一天”：按拍摄地的当地时间。
- * 与服务端 server/src/services/days.ts 的 exifOffset / dayKey 互为镜像，改动时两边同步。
- *
- * - 记录了时区偏移（OffsetTimeOriginal，回退 OffsetTime）：UTC 时刻 + 偏移，取其日期；
- * - 没有记录：按本机时区（这类照片的 dateTaken 是把 EXIF 墙上时间当作本机时间换算出来的，
- *   本机时区的日期恰好还原拍摄当时的日期）。
+ * 拍摄时间：photo.dateTaken 是照片里记录的钟点（YYYY-MM-DDTHH:mm:ss.sss，不带时区），时区另存在 photo.tzOffset。
+ * 显示、分天、时段直接读钟点，不做任何换算；只有比较先后时才用 takenMs。
+ * 与服务端 server/src/services/days.ts 互为镜像（界面要当场排序、分组），改动时两边同步。
  */
 
 /** "+09:00" / "-0330" → 分钟数；不合法返回 null */
@@ -19,36 +16,36 @@ export function parseOffsetMinutes(offset: string | null | undefined): number | 
     return (m[1] === '-' ? -1 : 1) * (h * 60 + min)
 }
 
-/** 照片 EXIF 里的拍摄时区偏移（OffsetTimeOriginal，回退 OffsetTime）；取不到返回 null。没经过照片 store 的接口数据里 exif 是 JSON 字符串，也接受 */
-export function exifOffset(exif: Photo['exif'] | string | null | undefined): string | null {
-    if (!exif) return null
-    let obj: NonNullable<Photo['exif']> | null
-    if (typeof exif === 'string') {
-        try {
-            obj = JSON.parse(exif)
-        } catch {
-            return null
-        }
-    } else {
-        obj = exif
-    }
-    if (!obj || typeof obj !== 'object') return null
-    for (const v of [obj.OffsetTimeOriginal, obj.OffsetTime]) {
-        if (typeof v === 'string' && parseOffsetMinutes(v) != null) return v.trim()
-    }
-    return null
+/**
+ * 比较先后用的时刻（毫秒）：有时区按时区，不知道时区按本机时区。缺失或无效返回 null。
+ * 按时间排序一律用它，不直接对 dateTaken 做 new Date
+ */
+export function takenMs(photo: { dateTaken?: string | null; tzOffset?: string | null }): number | null {
+    if (!photo.dateTaken) return null
+    const min = parseOffsetMinutes(photo.tzOffset)
+    const t = min == null ? Date.parse(photo.dateTaken) : Date.parse(photo.dateTaken + 'Z') - min * 60_000
+    return Number.isNaN(t) ? null : t
 }
 
 /**
- * 拍摄地当时的钟表时间。返回的 Date 把年月日时分秒放在 UTC 字段里，显示时只能用 getUTC* 或带 timeZone: 'UTC' 的格式化。
- * offset 可传 "+09:00" 这样的字符串或分钟数；没有时区记录时按本机时区还原。dateTaken 缺失或无效返回 null。
- * 界面上显示拍摄时间一律经过这里，不直接对 dateTaken 取本机时间。
+ * 拍摄时的钟点。返回的 Date 把年月日时分秒放在 UTC 字段里，显示时只能用 getUTC* 或带 timeZone: 'UTC' 的格式化。
+ * dateTaken 缺失或无效返回 null。界面上显示拍摄时间一律经过这里
  */
-export function localWallTime(dateTaken: string | null | undefined, offset?: string | number | null): Date | null {
+export function localWallTime(dateTaken: string | null | undefined): Date | null {
     if (!dateTaken) return null
-    const d = new Date(dateTaken)
-    if (isNaN(d.getTime())) return null
-    const min = typeof offset === 'number' ? offset : parseOffsetMinutes(offset)
+    const d = new Date(dateTaken + 'Z')
+    return Number.isNaN(d.getTime()) ? null : d
+}
+
+/**
+ * 一个时刻（UTC 时间串，如操作时间、导出时间）的钟点，返回值的用法同 localWallTime。
+ * 传了时区按时区，没传按本机时区
+ */
+export function instantWallTime(iso: string | null | undefined, offset?: string | null): Date | null {
+    if (!iso) return null
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return null
+    const min = parseOffsetMinutes(offset)
     if (min != null) return new Date(d.getTime() + min * 60_000)
     const t = new Date(0)
     t.setUTCFullYear(d.getFullYear(), d.getMonth(), d.getDate())
@@ -56,15 +53,13 @@ export function localWallTime(dateTaken: string | null | undefined, offset?: str
     return t
 }
 
-/** 拍摄时刻 + 偏移 → 当地日期的 [年, 月, 日]（月 1 起）；dateTaken 缺失或无效返回 null */
-export function localDayParts(dateTaken: string | null | undefined, offset?: string | null): [number, number, number] | null {
-    const t = localWallTime(dateTaken, offset)
-    return t ? [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()] : null
+/** 一张照片所属的天（YYYY-MM-DD）；没有有效拍摄时间返回 null */
+export function photoDayKey(photo: Pick<Photo, 'dateTaken'>): string | null {
+    return photo.dateTaken && /^\d{4}-\d\d-\d\d/.test(photo.dateTaken) ? photo.dateTaken.slice(0, 10) : null
 }
 
-/** 一张照片所属的天（YYYY-MM-DD）；没有有效拍摄时间返回 null */
-export function photoDayKey(photo: Pick<Photo, 'dateTaken' | 'exif'>): string | null {
-    const p = localDayParts(photo.dateTaken, exifOffset(photo.exif))
-    if (!p) return null
-    return `${p[0]}-${String(p[1]).padStart(2, '0')}-${String(p[2]).padStart(2, '0')}`
+/** 拍摄时的小时（0–23）；没有返回 null */
+export function photoHour(photo: Pick<Photo, 'dateTaken'>): number | null {
+    const m = photo.dateTaken?.match(/^\d{4}-\d\d-\d\dT(\d\d)/)
+    return m ? Number(m[1]) : null
 }

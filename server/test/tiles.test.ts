@@ -41,7 +41,7 @@ async function patternPng(file: string, width = W, height = H) {
 
 function seed(id: string, file: string, width: number, height: number, mime = 'image/png') {
   db.prepare('INSERT INTO photos (id, storageKey, width, height, mimeType, dateTaken) VALUES (?, ?, ?, ?, ?, ?)').run(
-    id, file.replace(/\\/g, '/'), width, height, mime, '2025-01-01T12:00:00.000Z',
+    id, file.replace(/\\/g, '/'), width, height, mime, '2025-01-01T12:00:00.000',
   )
 }
 

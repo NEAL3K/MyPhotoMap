@@ -6,6 +6,7 @@ const sameRoot = samePath
 import { ensureScreenPreview, previewEligibleSql, removeScreenPreview, removeStaleTempPreviews, screenPreviewPath } from './screenPreview'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
+import { TAKEN_SQL } from './photoFilter'
 
 /**
  * 给已入库的照片补生成屏幕尺寸预览（新扫描的照片在扫描时就生成了）。
@@ -63,7 +64,7 @@ function listPending(root?: string | null, mode: PreviewBackfillMode = 'fill'): 
         ${previewEligibleSql('p')} AS eligible
        FROM photos p
        WHERE (${previewEligibleSql('p')} OR p.previewKey IS NOT NULL) AND ${rootSql}
-       ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
+       ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} DESC, p.id`,
     )
     .all(...args) as { id: string; scanRoot: string | null; previewKey: string | null; previewUrl: string | null; eligible: number }[]
   const allowed = makeCacheAllowed('preview')

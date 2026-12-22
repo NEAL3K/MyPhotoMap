@@ -1,7 +1,7 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { BRIEF_COLUMNS, FROM_PHOTOS, briefRows, orderLimitSql, type BriefPhoto, type PageOptions } from './photoQuery'
-import { DAY_SQL, filterToSql, isEmptyFilter, validateFilter, type PhotoFilter } from './photoFilter'
+import { DAY_SQL, filterToSql, isEmptyFilter, validateFilter, type PhotoFilter, TAKEN_SQL } from './photoFilter'
 import { diagnoseZeroFilter, type ZeroHint } from './albumFacets'
 
 /**
@@ -117,7 +117,7 @@ function pickCover(where: string, params: unknown[], selected: string | null): {
     return { cover: selected, chosen: true }
   }
   const first = db
-    .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT 1`)
+    .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT 1`)
     .get(...params) as { id: string } | undefined
   return { cover: first?.id ?? null, chosen: false }
 }
@@ -132,7 +132,7 @@ function pickPreviewIds(where: string, params: unknown[], cover: string | null):
   const db = getDB()
   const ids = (extra: string) =>
     (db
-      .prepare(`SELECT p.id AS id FROM photos p WHERE ${where} AND p.id != ?${extra} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC`)
+      .prepare(`SELECT p.id AS id FROM photos p WHERE ${where} AND p.id != ?${extra} ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC`)
       .all(...params, cover) as { id: string }[]).map((r) => r.id)
   let pool = ids(' AND p.isFinal = 1')
   if (pool.length < 2) pool = ids('')
@@ -421,7 +421,7 @@ export function getLoose(): LooseSummary {
   let cover: string | null = null
   if (stat.n > 0) {
     const first = db
-      .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT 1`)
+      .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT 1`)
       .get(...params) as { id: string } | undefined
     cover = first?.id ?? null
   }
@@ -510,7 +510,7 @@ export function previewFilter(input: unknown): {
     } else {
       // 按时间均匀取样：取出有序 id 列表后均匀抽 limit 个，避免在 SQL 里反复 OFFSET
       const orderedIds = db
-        .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC`)
+        .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC`)
         .all(...params) as { id: string }[]
       const picked: string[] = []
       const seen = new Set<number>()
@@ -551,7 +551,7 @@ export function previewFilterPage(input: unknown): { photos: { id: string; thumb
   const photos = getDB()
     .prepare(
       `SELECT p.id, p.thumbnailUrl, p.miniThumbnailUrl, p.isFinal, ${DAY_SQL()} AS localDay FROM photos p WHERE ${where}
-       ORDER BY (p.dateTaken IS NULL), p.dateTaken ASC, p.id ASC LIMIT ? OFFSET ?`,
+       ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT ? OFFSET ?`,
     )
     .all(...params, limit, offset) as { id: string; thumbnailUrl: string | null; miniThumbnailUrl: string | null; isFinal: number; localDay: string | null }[]
   return { photos }

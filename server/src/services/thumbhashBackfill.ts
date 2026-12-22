@@ -8,6 +8,7 @@ const sameRoot = samePath
 import { invalidateLibraryStorage } from './libraryStorage'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 import { computeThumbHash } from './thumbnail'
+import { TAKEN_SQL } from './photoFilter'
 
 /**
  * 给已入库但还没有 thumbhash 的照片补算 thumbhash。
@@ -67,7 +68,7 @@ function scanPending(root?: string | null, mode: ThumbhashBackfillMode = 'fill')
       `SELECT p.id, p.scanRoot, p.thumbnailKey, p.thumbhash
        FROM photos p
        WHERE ${cond} AND ${rootSql}
-       ORDER BY (p.dateTaken IS NULL), p.dateTaken DESC, p.id`,
+       ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} DESC, p.id`,
     )
     .all(...args) as { id: string; scanRoot: string | null; thumbnailKey: string | null; thumbhash: string | null }[]
 

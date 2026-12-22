@@ -2,7 +2,8 @@ import { getDB } from '../db'
 import { distanceMeters } from '../utils/gcj02'
 import { geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, newGeoContext, RULES_VERSION, type GeoContext, type PlaceCandidate, type RawRecord } from './geo'
 import { GeoError } from './geoErrors'
-import { DAY_SQL } from './photoFilter'
+import { DAY_SQL, TAKEN_SQL } from './photoFilter'
+import { takenMs } from './days'
 import { usesAmap } from './region'
 
 /**
@@ -26,8 +27,11 @@ export class PlaceError extends Error {
 
 // ---------- 分组（纯 DB） ----------
 
-type PhotoPoint = { id: string; latitude: number; longitude: number; dateTaken: string | null; placeGroupId: number | null }
+type PhotoPoint = { id: string; latitude: number; longitude: number; dateTaken: string | null; tzOffset: string | null; placeGroupId: number | null }
 type GroupState = { id: number; lat: number; lng: number; anchorLat: number; anchorLng: number; start: number | null; end: number | null }
+
+// place_groups 的 startTime / endTime 只用来比较先后，存时刻（UTC）
+const toIso = (t: number | null) => (t == null ? null : new Date(t).toISOString())
 
 const toMs = (s: string | null | undefined): number | null => {
   if (!s) return null
@@ -54,9 +58,9 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
   const run = db.transaction(() => {
     const photos = db
       .prepare(
-        `SELECT id, latitude, longitude, dateTaken, placeGroupId FROM photos
+        `SELECT id, latitude, longitude, dateTaken, tzOffset, placeGroupId FROM photos
          WHERE latitude IS NOT NULL AND longitude IS NOT NULL
-         ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC`,
+         ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`,
       )
       .all() as PhotoPoint[]
     const groups = new Map<number, GroupState>()
@@ -83,7 +87,7 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
 
     // 2. 未分组的先并入现有组（取最近），否则按顺序新建
     for (const p of pending) {
-      const t = toMs(p.dateTaken)
+      const t = takenMs(p.dateTaken, p.tzOffset)
       let best: GroupState | null = null
       let bestD = Infinity
       for (const g of groups.values()) {
@@ -94,7 +98,7 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
         }
       }
       if (!best) {
-        const r = insertGroup.run({ lat: p.latitude, lng: p.longitude, startTime: p.dateTaken, endTime: p.dateTaken })
+        const r = insertGroup.run({ lat: p.latitude, lng: p.longitude, startTime: toIso(t), endTime: toIso(t) })
         best = { id: Number(r.lastInsertRowid), lat: p.latitude, lng: p.longitude, anchorLat: p.latitude, anchorLng: p.longitude, start: t, end: t }
         groups.set(best.id, best)
         created++
@@ -110,13 +114,13 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
     // 3. 重算每组的中心与时间范围，空组删除
     const stats = db
       .prepare(
-        `SELECT placeGroupId AS id, AVG(latitude) AS lat, AVG(longitude) AS lng, MIN(dateTaken) AS startTime, MAX(dateTaken) AS endTime
+        `SELECT placeGroupId AS id, AVG(latitude) AS lat, AVG(longitude) AS lng, MIN(${TAKEN_SQL('photos')}) AS startMs, MAX(${TAKEN_SQL('photos')}) AS endMs
          FROM photos WHERE placeGroupId IS NOT NULL AND latitude IS NOT NULL GROUP BY placeGroupId`,
       )
-      .all() as { id: number; lat: number; lng: number; startTime: string | null; endTime: string | null }[]
+      .all() as { id: number; lat: number; lng: number; startMs: number | null; endMs: number | null }[]
     const alive = new Set(stats.map((s) => s.id))
     const upd = db.prepare('UPDATE place_groups SET lat=@lat, lng=@lng, startTime=@startTime, endTime=@endTime WHERE id=@id')
-    for (const s of stats) upd.run(s)
+    for (const { startMs, endMs, ...s } of stats) upd.run({ ...s, startTime: toIso(startMs), endTime: toIso(endMs) })
     const del = db.prepare('DELETE FROM place_groups WHERE id = ?')
     const delRaw = db.prepare('DELETE FROM place_raw WHERE groupId = ?')
     for (const id of groups.keys()) {
@@ -349,7 +353,7 @@ export function recomputeAutoNames(): { total: number; changed: number } {
 // 组里最早那张照片的拍摄地当地日期（「地点」对话框按它分年月）
 function groupStartDay(id: number): string | null {
   const row = getDB()
-    .prepare(`SELECT ${DAY_SQL('photos')} AS day FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC LIMIT 1`)
+    .prepare(`SELECT ${DAY_SQL('photos')} AS day FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC LIMIT 1`)
     .get(id) as { day: string | null } | undefined
   return row?.day ?? null
 }
@@ -359,7 +363,7 @@ export function getPlaceGroup(id: number) {
   const g = db.prepare('SELECT * FROM place_groups WHERE id = ?').get(id) as GroupRow | undefined
   if (!g) return null
   const photos = db
-    .prepare('SELECT id, thumbnailUrl, dateTaken, locationName, placeOverride FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC')
+    .prepare(`SELECT id, thumbnailUrl, dateTaken, locationName, placeOverride FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
     .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOverride: string | null }[]
   return {
     id: g.id,
@@ -401,7 +405,7 @@ export function listPlaceGroups() {
                       SUM(CASE WHEN placeOverride IS NOT NULL AND placeOverride <> '' THEN 1 ELSE 0 END) AS overrideCount
                  FROM photos WHERE placeGroupId IS NOT NULL GROUP BY placeGroupId) a ON a.placeGroupId = g.id
          JOIN (SELECT placeGroupId, id, thumbnailUrl,
-                      ROW_NUMBER() OVER (PARTITION BY placeGroupId ORDER BY dateTaken IS NULL, dateTaken ASC, id ASC) AS rn
+                      ROW_NUMBER() OVER (PARTITION BY placeGroupId ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC) AS rn
                  FROM photos WHERE placeGroupId IS NOT NULL) f ON f.placeGroupId = g.id AND f.rn = 1
          JOIN photos fp ON fp.id = f.id
         ORDER BY g.startTime IS NULL, g.startTime DESC, g.id DESC`,

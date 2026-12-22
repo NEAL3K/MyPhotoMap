@@ -14,7 +14,7 @@ describe('按文件名筛选', () => {
     prepareDB()
     const ins = getDB().prepare('INSERT INTO photos (id, scanRoot, storageKey, dateTaken, city) VALUES (?, ?, ?, ?, ?)')
     const add = (id: string, file: string, day: string, city: string) =>
-      ins.run(id, 'D:/Lib', `D:/Lib/${file}`, `${day}T03:00:00.000Z`, city)
+      ins.run(id, 'D:/Lib', `D:/Lib/${file}`, `${day}T03:00:00.000`, city)
     add('p1', 'a/DSC_0629.JPG', '2025-01-01', '东京')
     add('p2', 'a/DSC0630.jpg', '2025-01-02', '东京')
     add('p3', 'b/IMG 100% (2).PNG', '2026-01-03', '悉尼')
