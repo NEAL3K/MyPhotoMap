@@ -44,19 +44,9 @@ function parseExifObject(exif: string | Record<string, unknown> | null | undefin
   }
 }
 
-export function parseFocalMm(exif: string | Record<string, unknown> | null | undefined): number | null {
-  const obj = parseExifObject(exif)
-  return obj ? parseFocalMmFromValue(obj.FocalLength) : null
-}
-
 export function focalBandKeyOf(mm: number): FocalBandKey {
   const r = Math.round(mm)
   return r < 24 ? 'ultra' : r <= 35 ? 'wide' : r <= 70 ? 'standard' : r <= 135 ? 'mid-tele' : 'tele'
-}
-
-export function focalBandOfExif(exif: string | Record<string, unknown> | null | undefined): FocalBandKey | null {
-  const mm = parseFocalMm(exif)
-  return mm == null ? null : focalBandKeyOf(mm)
 }
 
 // ---------- 光线时段 ----------

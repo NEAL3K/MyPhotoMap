@@ -7,7 +7,7 @@ import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
 import { removeScreenPreview } from './screenPreview'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
-import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, type GeocodeQueue } from './places'
+import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
 import { getLibraryStorage, getMissingThumbIds, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
@@ -49,7 +49,7 @@ export type PlaceBucket = { key: string; groups: number; pending: number }
 function placeBucketsByRoot(): Map<string | null, PlaceBucket[]> {
   const rows = getDB().prepare(`
     SELECT DISTINCT p.placeGroupId AS id, p.scanRoot AS root,
-      (g.geocodedAt IS NULL OR g.geocodeError IS NOT NULL) AS pending
+      ${PENDING_SQL('g')} AS pending
     FROM photos p JOIN place_groups g ON g.id = p.placeGroupId
     ORDER BY p.placeGroupId, p.scanRoot
   `).all() as { id: number; root: string | null; pending: number }[]
@@ -362,7 +362,7 @@ export type GeocodeEstimate = {
   calls: { provider: string; sku: string; calls: number; remaining: number; limit: number }[]
 }
 
-type TargetGroup = { id: number; lat: number; lng: number; geocodedAt: string | null; geocodeError: string | null; shared: number }
+type TargetGroup = { id: number; lat: number; lng: number; pending: number; shared: number }
 
 // 该图库涉及的地点组（至少有一张该图库照片），shared 表示是否也含其他图库的照片
 function libraryGroups(rootIn: string | null): TargetGroup[] {
@@ -371,7 +371,7 @@ function libraryGroups(rootIn: string | null): TargetGroup[] {
   const other = root === null ? 'scanRoot IS NOT NULL' : '(scanRoot IS NULL OR scanRoot <> ?)'
   const args = root === null ? [] : [root]
   return getDB().prepare(`
-    SELECT g.id, g.lat, g.lng, g.geocodedAt, g.geocodeError,
+    SELECT g.id, g.lat, g.lng, ${PENDING_SQL('g')} AS pending,
       EXISTS (SELECT 1 FROM photos p2 WHERE p2.placeGroupId = g.id AND ${other.replace(/scanRoot/g, 'p2.scanRoot')}) AS shared
     FROM place_groups g
     WHERE g.id IN (SELECT placeGroupId FROM photos WHERE placeGroupId IS NOT NULL AND ${where})
@@ -387,7 +387,7 @@ export function hasPhotos(rootIn: string | null): boolean {
 
 function pickTargets(root: string | null, mode: GeocodeMode) {
   const all = libraryGroups(root)
-  const pending = all.filter((g) => g.geocodedAt === null || g.geocodeError !== null)
+  const pending = all.filter((g) => g.pending === 1)
   return { all, pending, targets: mode === 'fill' ? pending : all }
 }
 

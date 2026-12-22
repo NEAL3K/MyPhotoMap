@@ -162,6 +162,8 @@ export interface PlaceGroup {
   name: string | null // 整组显示的名字（手动 → 自动 → 城市）
   geocodedAt: string | null
   geocodeError: string | null
+  /** 待取地名（服务端判断） */
+  incomplete: boolean
   startTime: string | null
   startDay: string | null // 最早那张照片的拍摄地当地日期
   endTime: string | null

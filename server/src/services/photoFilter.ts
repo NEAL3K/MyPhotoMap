@@ -301,24 +301,41 @@ export function isEmptyFilter(f: PhotoFilter | null | undefined): boolean {
 export const CAMERA_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.Model') END)`
 export const LENS_SQL = (a = 'p') => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.LensModel') END)`
 /** 相机品牌（Make 归一化后的显示名；SQL 函数 camera_brand 在 db.ts 注册，实现在 filterDefs.ts） */
-export const BRAND_SQL = (a = 'p') => `camera_brand(${a}.exif)`
+export const BRAND_SQL = (a = 'p') => `camera_brand((CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.Make') END), ${CAMERA_SQL(a)})`
+/** 「未记录镜头」：没有镜头型号这个字段，或是空字符串 */
+export const NO_LENS_SQL = (a = 'p') => `COALESCE(${LENS_SQL(a)}, '') = ''`
 /** 照片所属的“一天”（SQL 函数 local_day 在 db.ts 注册，实现是 days.ts 的同一个函数） */
 export const DAY_SQL = (a = 'p') => `local_day(${a}.dateTaken)`
 /** 比较先后用的时刻（SQL 函数 taken_ms 在 db.ts 注册，实现是 days.ts 的 takenMs）。按时间排序一律用它，不直接排钟点 */
 export const TAKEN_SQL = (a = 'p') => `taken_ms(${a}.dateTaken, ${a}.tzOffset)`
-export const FOCAL_MM_SQL = (a = 'p') => `focal_mm(${a}.exif)`
-export const FOCAL_BAND_SQL = (a = 'p') => `focal_band(${a}.exif)`
+const FOCAL_LENGTH_SQL = (a: string) => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.FocalLength') END)`
+export const FOCAL_MM_SQL = (a = 'p') => `focal_mm(${FOCAL_LENGTH_SQL(a)})`
+export const FOCAL_BAND_SQL = (a = 'p') => `focal_band(${FOCAL_LENGTH_SQL(a)})`
 export const LIGHT_SLOT_SQL = (a = 'p') => `light_slot(${a}.dateTaken)`
 export const ORIENTATION_SQL = (a = 'p') => `photo_orientation(${a}.width, ${a}.height, ${a}.aspectRatio)`
 
+export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'name'
+
+/** 一个维度的条件；文件名条件几个都要符合，所以每个单独一项（value 是那一个文字） */
+export type FilterClause = { dim: FilterDim; where: string; params: unknown[]; value?: string }
+
 /**
- * 把筛选条件转成参数化的 WHERE 片段（作用于 photos 表，别名默认 p）。传入应是 validateFilter 的结果。
- * 无条件时返回恒真的 1=1。照片查询、统计、相册成员规则都用它，是筛选语义的唯一实现
+ * 把筛选条件按维度转成参数化的条件片段（作用于 photos 表，别名默认 p），项与项之间是“并且”。传入应是 validateFilter 的结果。
+ * 这是“一张照片是否符合筛选条件”的唯一实现：照片查询、统计、相册成员规则（经 filterToSql）、分面计数、自动建议都用它。
+ * 第二份只有相册内页的临时筛选（web/src/utils/albumFilter.ts 的 matchesFilter：对已读进来的照片当场判断，
+ * 点一下不等请求），两边由 server/test/filter-single-source.test.ts 比对
  */
-export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p'): { where: string; params: unknown[] } {
+export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p'): FilterClause[] {
   const f = filter ?? {}
-  const conds: string[] = []
-  const params: unknown[] = []
+  const out: FilterClause[] = []
+  let conds: string[] = []
+  let params: unknown[] = []
+  /** 把攒下的条件收成一项 */
+  const end = (dim: FilterDim) => {
+    if (conds.length) out.push({ dim, where: conds.length === 1 ? conds[0] : `(${conds.join(' AND ')})`, params })
+    conds = []
+    params = []
+  }
   const inList = (expr: string, values: unknown[], target = conds) => {
     target.push(`${expr} IN (${values.map(() => '?').join(',')})`)
     params.push(...values)
@@ -349,6 +366,8 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
     conds.push(parts.length === 1 ? parts[0] : `(${parts.join(' OR ')})`)
   }
 
+  end('date')
+
   // 地点维度：国家 / 城市 / 地名 / 地点组之间是“或者”
   const placeParts: string[] = []
   if (f.countries?.length) inList(`${alias}.country`, f.countries, placeParts)
@@ -358,8 +377,12 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
   if (placeParts.length === 1) conds.push(placeParts[0])
   else if (placeParts.length > 1) conds.push(`(${placeParts.join(' OR ')})`)
 
+  end('place')
+
   if (f.edited === true) conds.push(`${alias}.isFinal = 1`)
   else if (f.edited === false) conds.push(`${alias}.isFinal = 0`)
+  end('edited')
+
   // 器材维度：品牌 / 整台相机 / 相机配镜头 三者“或者”；旧条件 lenses 与它们“并且”
   const gearParts: string[] = []
   if (f.cameraBrands?.length) inList(BRAND_SQL(alias), f.cameraBrands, gearParts)
@@ -367,7 +390,7 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
   for (const c of f.cameraLenses ?? []) {
     const lensConds: string[] = []
     if (c.lenses?.length) inList(LENS_SQL(alias), c.lenses, lensConds)
-    if (c.noLens) lensConds.push(`COALESCE(${LENS_SQL(alias)}, '') = ''`)
+    if (c.noLens) lensConds.push(NO_LENS_SQL(alias))
     gearParts.push(`(${CAMERA_SQL(alias)} = ? AND ${lensConds.length === 1 ? lensConds[0] : `(${lensConds.join(' OR ')})`})`)
     // 参数顺序：先镜头条件里的占位符，再相机；这里按 SQL 文本出现顺序调整
     params.splice(params.length - (c.lenses?.length ?? 0), 0, c.camera)
@@ -375,6 +398,7 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
   if (gearParts.length === 1) conds.push(gearParts[0])
   else if (gearParts.length > 1) conds.push(`(${gearParts.join(' OR ')})`)
   if (f.lenses?.length) inList(LENS_SQL(alias), f.lenses)
+  end('gear')
 
   if (f.focalBands?.length) inList(FOCAL_BAND_SQL(alias), f.focalBands)
   else if (f.focalMin != null || f.focalMax != null) {
@@ -391,8 +415,12 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
     }
   }
 
+  end('focal')
+
   if (f.timeSlots?.length) inList(LIGHT_SLOT_SQL(alias), f.timeSlots)
+  end('slot')
   if (f.orientations?.length) inList(ORIENTATION_SQL(alias), f.orientations)
+  end('orientation')
 
   if (f.folders?.length) {
     const parts: string[] = []
@@ -404,11 +432,16 @@ export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p')
     conds.push(parts.length === 1 ? parts[0] : `(${parts.join(' OR ')})`)
   }
 
-  if (f.fileNames?.length) {
-    // 几个文件名条件要全部符合
-    conds.push(...f.fileNames.map(() => `file_name_contains(${alias}.storageKey, ?) = 1`))
-    params.push(...f.fileNames.map((x) => x.toLowerCase()))
-  }
+  end('folder')
 
-  return { where: conds.length ? conds.join(' AND ') : '1=1', params }
+  for (const x of f.fileNames ?? []) {
+    out.push({ dim: 'name', where: `file_name_contains(${alias}.storageKey, ?) = 1`, params: [x.toLowerCase()], value: x })
+  }
+  return out
+}
+
+/** 整个条件的 WHERE 片段；无条件时返回恒真的 1=1 */
+export function filterToSql(filter: PhotoFilter | null | undefined, alias = 'p'): { where: string; params: unknown[] } {
+  const clauses = filterClauses(filter, alias)
+  return { where: clauses.length ? clauses.map((c) => c.where).join(' AND ') : '1=1', params: clauses.flatMap((c) => c.params) }
 }
