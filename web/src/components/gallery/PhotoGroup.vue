@@ -24,7 +24,7 @@
             <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry">
                 <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
-                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p) }" v-for="{ p, long, seq, imgStyle, phStyle } in cells" :key="p.id"
+                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p), trashed: allInTrash(p, seq) }" v-for="{ p, long, seq, imgStyle, phStyle } in cells" :key="p.id"
                         :data-pid="p.id"
                         :href="p.originalUrl" target="_blank"
                         rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
@@ -51,6 +51,10 @@
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
                                 <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
+                            <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
+                            <span v-if="trashedIn(p, seq)" class="trash-tag" role="img" :aria-label="seq ? `${trashedIn(p, seq)} 张在垃圾桶里` : '在垃圾桶里'">
+                                <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashedIn(p, seq) }}</template>
+                            </span>
                             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
                             <span v-if="selectMode" class="select-mark" :class="{ on: isSelected(p) }" aria-hidden="true">
                                 <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
@@ -101,6 +105,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
+import { useTrashStore } from '../../stores/trash'
+import TrashIcon from '../trash/TrashIcon.vue'
 import { localWallTime } from '../../utils/localDay'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
@@ -133,6 +139,11 @@ const emit = defineEmits<{
     // 右键（或键盘菜单键、触屏长按）打开卡片菜单
     (e: 'menu', photo: Photo, event: MouseEvent): void
 }>()
+
+// 卡片里有几张在垃圾桶里；全部都在时整张卡片变淡
+const trash = useTrashStore()
+const trashedIn = (p: Photo, seq: PhotoCard['seq']) => (!trash.count ? 0 : seq ? seq.members.filter((m) => trash.byId.has(m.id)).length : Number(trash.byId.has(p.id)))
+const allInTrash = (p: Photo, seq: PhotoCard['seq']) => trashedIn(p, seq) === (seq?.members.length ?? 1)
 
 const isSelected = (p: Photo) => !!props.selectedKeys?.has(p.id)
 
@@ -720,6 +731,35 @@ html.dark .day-mark.all {
 
 .card.is-seq:not(:has(.stack-2)):hover .stack-1 {
     transform: translate(calc(var(--stack-spread) / 2), calc(var(--stack-spread) / 2));
+}
+
+/* ---- 在垃圾桶里：图片变淡，右下角标出（右上角是 RAW、长图角标） ---- */
+.card.trashed .lazy-img,
+.card.trashed .stack-layer img {
+    opacity: 0.32;
+    filter: grayscale(0.6);
+}
+
+.trash-tag {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 26px;
+    height: 26px;
+    box-sizing: border-box;
+    justify-content: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.62);
+    color: #fff;
+    font-family: var(--font-kaiti);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
 }
 
 /* ---- 选择模式 ---- */

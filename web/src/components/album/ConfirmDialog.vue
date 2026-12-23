@@ -1,11 +1,12 @@
 <template>
-  <DialogShell :title="title" :width="460" :busy="busy" initial-focus=".cd-cancel" @close="emit('cancel')">
-    <p class="cd-text">{{ message }}</p>
+  <DialogShell :title="title" :width="460" :busy="busy" :initial-focus="focusConfirm ? '.cd-confirm' : '.cd-cancel'" @close="emit('cancel')">
+    <p v-if="message" class="cd-text">{{ message }}</p>
     <p v-if="detail" class="cd-detail">{{ detail }}</p>
     <p v-if="error" class="cd-error" role="alert">{{ error }}</p>
     <template #footer>
+      <label v-if="skipId" class="cd-skip"><input v-model="skip" type="checkbox" :disabled="busy" />以后不再显示</label>
       <button type="button" class="ds-btn cd-cancel" :disabled="busy" @click="emit('cancel')">{{ cancelLabel }}</button>
-      <button type="button" class="ds-btn" :class="danger ? 'danger' : 'primary'" :disabled="busy" @click="emit('confirm')">{{ busy ? busyLabel : confirmLabel }}</button>
+      <button type="button" class="ds-btn cd-confirm" :class="danger ? 'danger' : 'primary'" :disabled="busy" @click="onConfirm">{{ busy ? busyLabel : confirmLabel }}</button>
     </template>
   </DialogShell>
 </template>
@@ -13,14 +14,17 @@
 <script setup lang="ts">
 /**
  * 通用确认框：一句标题、一段说明、「取消」和确认两个按钮。
- * 焦点默认落在「取消」上，回车不会误触破坏性的确认；Tab 在两个按钮间切换，Esc 取消。
+ * 焦点默认落在「取消」上，回车不会误触破坏性的确认（focusConfirm 改为落在确认上，只给能撤销的操作用）；Tab 在两个按钮间切换，Esc 取消。
  * 确认后的实际操作由上层做：busy 时按钮禁用，出错时把提示放进 error。
+ * 传 skipId 就在左下角多一个「以后不再显示」：勾选并确认后记住，取消不算（composables/confirmSkip.ts）。
  */
+import { ref } from 'vue'
 import DialogShell from './DialogShell.vue'
+import { skipConfirm, type ConfirmId } from '../../composables/confirmSkip'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   title: string
-  message: string
+  message?: string
   detail?: string
   confirmLabel?: string
   cancelLabel?: string
@@ -28,9 +32,17 @@ withDefaults(defineProps<{
   danger?: boolean
   busy?: boolean
   error?: string
-}>(), { confirmLabel: '确定', cancelLabel: '取消', busyLabel: '处理中…', danger: false, busy: false })
+  skipId?: ConfirmId
+  focusConfirm?: boolean
+}>(), { confirmLabel: '确定', cancelLabel: '取消', busyLabel: '处理中…', danger: false, busy: false, focusConfirm: false })
 
 const emit = defineEmits<{ (e: 'confirm'): void; (e: 'cancel'): void }>()
+
+const skip = ref(false)
+function onConfirm() {
+  if (props.skipId && skip.value) skipConfirm(props.skipId)
+  emit('confirm')
+}
 </script>
 
 <style scoped>
@@ -39,6 +51,26 @@ const emit = defineEmits<{ (e: 'confirm'): void; (e: 'cancel'): void }>()
   font-size: 15px;
   line-height: 1.7;
   color: var(--p-text);
+}
+
+.cd-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin-right: auto;
+  font-size: 14px;
+  color: var(--p-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cd-skip input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--sg-accent);
+  cursor: pointer;
 }
 
 .cd-detail {

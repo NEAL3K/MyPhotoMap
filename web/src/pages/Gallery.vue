@@ -16,7 +16,7 @@
 
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
     <GalleryQuickActions :show="toolbarAway" :filter-open="floating" :filter-count="activeDimCount"
-      :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending"
+      :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending" :trash-count="trash.count"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
 
     <!-- 当前月标题滚出去后固定在导航下面的一行 -->
@@ -84,6 +84,10 @@
                 </svg>
                 {{ loading ? '加载中…' : '刷新' }}
               </button>
+              <RouterLink to="/gallery/trash" class="pill trash-pill" v-tooltip.bottom="'垃圾桶'" :aria-label="trash.count ? `垃圾桶，${trash.count} 张` : '垃圾桶'">
+                <TrashIcon width="16" height="16" />
+                <span v-if="trash.count" class="filter-dot" aria-hidden="true">{{ trash.count }}</span>
+              </RouterLink>
             </div>
           </div>
 
@@ -278,8 +282,10 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
+import { useTrashStore } from '../stores/trash'
+import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'
@@ -332,6 +338,7 @@ markIrisPlayed()
 const route = useRoute()
 const router = useRouter()
 const store = usePhotosStore()
+const trash = useTrashStore()
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
 const error = computed(() => store.error)

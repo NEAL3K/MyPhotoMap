@@ -11,12 +11,12 @@
 
                 <div ref="mainViewRef" class="main-view">
                     <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
-                    <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }"
+                    <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging, 'in-trash': inTrash && !review, returning }"
                         :style="{ '--frame-w': frameWidth ? `${frameWidth}px` : '100%' }">
                         <div class="stage-inner">
                             <!-- 缩略图 → 屏幕尺寸预览 → 原图：缩略图先占位，预览画出来后淡入覆盖；
                                  原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
-                            <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
+                            <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle" @pointerdown="onPhotoPointerDown">
                                 <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
                                     <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
                                     <img v-if="baseSrc && !baseFailed" :key="photo.id" class="img base-img"
@@ -62,6 +62,20 @@
                             <path d="M9 6l6 6-6 6" />
                         </svg>
                     </button>
+
+                    <!-- 垃圾桶：点一下放进去；已经在里面的（白底）再点一下放回。照片也可以拖上来 -->
+                    <div class="trash-bar">
+                        <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="'撤销'" aria-label="撤销放进垃圾桶" @click="undoTrash">
+                            <UndoIcon />
+                        </button>
+                        <button ref="canRef" type="button" class="can-btn can" :class="{ on: inTrash, 'drag-to': draggingPhoto, over: overCan }"
+                            v-tooltip.top.dark="inTrash ? '放回' : '放进垃圾桶'" :aria-label="inTrash ? '放回' : '放进垃圾桶'" :aria-pressed="inTrash" @click="toggleTrash">
+                            <TrashIcon />
+                            <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
+                        </button>
+                    </div>
+                    <div v-if="ghost" class="drag-ghost" :class="{ over: overCan, dropped: ghost.dropped }" aria-hidden="true"
+                        :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
 
                     <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
                     <div v-if="photo.fileKind" class="source-bar">
@@ -169,6 +183,11 @@
                             </button>
                         </div>
                     </slot>
+                </div>
+
+                <div class="confirm-host">
+                    <ConfirmDialog v-if="askingTrash" title="把这张照片放进垃圾桶？" confirm-label="放进垃圾桶" danger focus-confirm skip-id="trash.put"
+                        @confirm="putInTrash()" @cancel="askingTrash = false" />
                 </div>
 
                 <!-- 照片信息卡片：悬浮在主视图右侧，上下让出顶栏与胶片条，四周留均匀呼吸间距。
@@ -314,6 +333,10 @@ import {
     formatWhiteBalance,
 } from '../../utils/shootingInfo'
 import type { SequenceKind } from '../../stores/photos'
+import ConfirmDialog from '../album/ConfirmDialog.vue'
+import TrashIcon from '../trash/TrashIcon.vue'
+import UndoIcon from '../trash/UndoIcon.vue'
+import { useViewerTrash } from '../trash/useViewerTrash'
 
 const props = defineProps<{
     // 查看器内切换的照片顺序（与画廊当前排序一致）
@@ -325,6 +348,8 @@ const props = defineProps<{
     groupSequences?: boolean
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
     openFrom?: { x: number; y: number; w: number; h: number } | null
+    // 垃圾桶审核页打开的：列表里全是垃圾桶里的照片，照片不变暗，只能放回
+    review?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -762,6 +787,12 @@ function maxScale(frameWidth: number) {
 const { transformStyle, isZoomed, isDragging, isMoving, focusView, scale, targetView, frameWidth, zoomAt, zoomToRegion, reset } =
     usePanZoom({ stageRef, frameRef, isLow, maxScale })
 
+// ---- 垃圾桶 ----
+const {
+    trash, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
+    toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
+} = useViewerTrash({ photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, close, notify })
+
 // ---- 放大瓦片 ----
 // 有预览的照片放大到比预览更清晰时，不在浏览器里加载整张原图，而是向服务器按视口请求 512×512 的小块（见 useTileLayer.ts）；
 // 瓦片不可用（服务器解码失败、图太大）时才退回加载原图
@@ -1049,7 +1080,7 @@ const shortcutRows = computed(() => {
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (placeDialogOpen.value || settingsOpen.value) return
+    if (placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -1078,6 +1109,14 @@ function onKeydown(e: KeyboardEvent) {
     else if (matches(e, 'viewer.source')) {
         if (albumPickerOpen.value || e.repeat || photo.value.fileKind !== 'jpg+raw') return
         void setRaw(!rawOn.value)
+    }
+    else if (matches(e, 'viewer.trash')) {
+        if (albumPickerOpen.value || e.repeat) return
+        askTrash()
+    }
+    else if (matches(e, 'viewer.undoTrash')) {
+        if (albumPickerOpen.value || e.repeat || !canUndo.value) return
+        void undoTrash()
     }
     else if (matches(e, 'viewer.prev')) go(-1)
     else if (matches(e, 'viewer.next')) go(1)
@@ -1743,6 +1782,152 @@ const postProcess = computed(() => {
     color: var(--v-text);
 }
 
+/* ---- 右下角：垃圾桶 ---- */
+/* 垃圾桶里的照片变暗；从图标里出来的动画放完之前先不显示 */
+.frame .zoom-layer {
+    transition: opacity 0.2s ease;
+}
+
+.stage.in-trash .zoom-layer {
+    opacity: 0.35;
+}
+
+.stage.returning .frame {
+    visibility: hidden;
+}
+
+.trash-bar {
+    position: absolute;
+    z-index: 2;
+    right: var(--v-card-gap);
+    bottom: calc(var(--v-film-h) + var(--v-seq-h) + 4px);
+    display: flex;
+    gap: 6px;
+    transition: transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+}
+
+/* 信息卡片展开时跟着「下一张」一起让开 */
+.viewer.info-open .trash-bar {
+    transform: translateX(calc(-1 * var(--v-stage-reserve)));
+}
+
+.can-btn {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--v-text);
+    opacity: 0.5;
+    cursor: pointer;
+    transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease, scale 0.2s ease;
+}
+
+.can-btn svg {
+    width: 22px;
+    height: 22px;
+    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7));
+}
+
+.can-btn:hover,
+.can-btn:focus-visible {
+    opacity: 1;
+}
+
+.can-btn:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: 2px;
+}
+
+.can.on {
+    background: #f5f1eb;
+    color: #1f1d1a;
+    opacity: 1;
+}
+
+.can.on svg {
+    filter: none;
+}
+
+.can.drag-to {
+    z-index: 1;
+    background: #4a4744;
+    opacity: 1;
+    scale: 1.5;
+}
+
+.can.drag-to.over {
+    background: #c4453a;
+    scale: 1.72;
+}
+
+.can-count {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #f5f1eb;
+    color: #1f1d1a;
+    font-family: var(--font-kaiti);
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.can.on .can-count {
+    background: #1f1d1a;
+    color: #f5f1eb;
+}
+
+.drag-ghost {
+    position: fixed;
+    z-index: 4;
+    width: 150px;
+    translate: -50% -50%;
+    pointer-events: none;
+    transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.drag-ghost img {
+    display: block;
+    width: 100%;
+    border-radius: 6px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.drag-ghost.over {
+    transform: scale(0.5);
+}
+
+.drag-ghost.dropped {
+    transform: scale(0.05);
+    opacity: 0;
+}
+
+/* 确认框跟随日夜模式，不用大图的深色 */
+.confirm-host {
+    --p-text: #1a1814;
+    --p-muted: #7a7366;
+    --p-line: rgba(26, 24, 20, 0.16);
+
+    position: relative;
+    z-index: 5;
+    font-family: var(--font-kaiti);
+}
+
+html.dark .confirm-host {
+    --p-text: #ece8df;
+    --p-muted: #9d968a;
+    --p-line: rgba(236, 232, 223, 0.18);
+}
+
 /* ---- 左上角：显示的文件 ---- */
 .source-bar {
     position: absolute;
@@ -2399,6 +2584,10 @@ const postProcess = computed(() => {
 :global(html[data-motion='low'] .viewer .shortcuts-panel),
 :global(html[data-motion='low'] .viewer .seq-strip),
 :global(html[data-motion='low'] .viewer .sidebar),
+:global(html[data-motion='low'] .viewer .trash-bar),
+:global(html[data-motion='low'] .viewer .can-btn),
+:global(html[data-motion='low'] .viewer .drag-ghost),
+:global(html[data-motion='low'] .viewer .zoom-layer),
 :global(html[data-motion='low'] .viewer .sidebar::before),
 :global(html[data-motion='low'] .viewer .sidebar::after),
 :global(html[data-motion='low'] .viewer .nav-btn) {

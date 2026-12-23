@@ -3,6 +3,7 @@
     <div v-if="notice" :key="notice.id" class="album-toast" :class="[`v-${variant}`, { error: notice.error }]"
       role="status" aria-live="polite">
       {{ notice.text }}
+      <button v-if="notice.action" type="button" class="toast-act" @click="notice.action.run">{{ notice.action.label }}</button>
     </div>
   </Transition>
 </template>
@@ -31,6 +32,25 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>(
   transform: translateX(-50%);
   pointer-events: none;
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
+}
+
+.toast-act {
+  margin: -4px -8px -4px 8px;
+  padding: 4px 8px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.toast-act:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  border-radius: 6px;
 }
 
 .v-gallery {

@@ -19,6 +19,8 @@ export type ShortcutId =
   | 'viewer.portfolio'
   | 'viewer.info'
   | 'viewer.source'
+  | 'viewer.trash'
+  | 'viewer.undoTrash'
   | 'suggest.dismiss'
   | 'suggest.restore'
   | 'globe.replay'
@@ -42,6 +44,8 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.portfolio', scope: 'viewer', label: '标为 / 取消成片', defaultKey: 'p' },
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
+  { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
+  { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
   { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', hint: '焦点在建议卡片上时', defaultKey: 'x' },
   { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '焦点在已忽略列表的条目上时', defaultKey: 'r' },
   { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },
@@ -77,9 +81,12 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.portfolio' },
       { type: 'action', id: 'viewer.info' },
       { type: 'action', id: 'viewer.source' },
+      { type: 'action', id: 'viewer.trash' },
+      { type: 'action', id: 'viewer.undoTrash' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
+      { type: 'mouse', keys: '拖到垃圾桶图标', label: '放进垃圾桶（未放大时）' },
       { type: 'mouse', keys: '双击图片', label: '放大到 100%（原图像素）/ 还原' },
       { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换' },
     ],
@@ -142,6 +149,7 @@ export type KeyCheck = 'ok' | 'reserved' | 'unsupported'
 export function checkKey(scope: ShortcutScope, key: string): KeyCheck {
   if (RESERVED.has(key)) return 'reserved'
   if (key.length === 1) return 'ok'
+  if (key === 'Delete') return 'ok'
   if (NAV_KEYS.has(key)) return scope === 'globe' ? 'unsupported' : 'ok'
   return 'unsupported'
 }
