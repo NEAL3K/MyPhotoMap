@@ -2,7 +2,7 @@
   <!-- 遮罩层 -->
   <Teleport to="body">
     <Transition name="modal-fade">
-      <div v-if="show" class="modal-overlay" @click.self="handleCancel">
+      <div v-if="show" class="modal-overlay" v-on="overlay">
         <!-- 磨砂玻璃容器 -->
         <div class="modal-container">
           <Transition name="step-fade" mode="out-in">
@@ -91,6 +91,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useOverlayDismiss } from '../composables/overlayDismiss'
 
 const props = defineProps<{
   show: boolean
@@ -131,6 +132,7 @@ const handleCancel = () => {
   if (step.value === 'resetting') return // 重置中不允许取消
   emit('update:show', false)
 }
+const overlay = useOverlayDismiss(handleCancel)
 
 const handleReset = async () => {
   if (!confirmed.value) return

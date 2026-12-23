@@ -47,6 +47,7 @@
                                     @load="gifReady = true" />
                                 <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': long }">GIF</span>
                                 <span v-if="long" class="long-badge">长图</span>
+                                <span v-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
                                 <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
@@ -814,6 +815,11 @@ html.dark .select-mark.on {
 
 .gif-live.ready {
     opacity: 1;
+}
+
+/* 与长图角标并排，放在它左边 */
+.raw-with-long {
+    right: 56px;
 }
 
 /* 角标放左上角，避免与右上角的长图角标重叠 */

@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="lib-fade">
-      <div v-if="show" class="settings-dialog lib-overlay" @click.self="close">
+      <div v-if="show" class="settings-dialog lib-overlay" v-on="overlay">
         <div ref="containerRef" class="lib-container" role="dialog" aria-modal="true" aria-label="图库" tabindex="-1">
           <header class="lib-top">
             <h2 class="lib-top-title">图库</h2>
@@ -547,6 +547,7 @@ import LibraryAddView, { type AddStep } from './LibraryAddView.vue'
 import LibraryRelocateView, { type RelocateCheck } from './LibraryRelocateView.vue'
 import ScanThreadSlider from './ScanThreadSlider.vue'
 import LibraryConfirm from './LibraryConfirm.vue'
+import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
 import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from './LibraryMaintPanel.vue'
@@ -2709,6 +2710,7 @@ function close() {
   rescanOpen.value = false
   emit('update:show', false)
 }
+const overlay = useOverlayDismiss(close)
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !props.show || confirmKind.value) return

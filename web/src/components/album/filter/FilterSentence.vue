@@ -50,23 +50,23 @@
         </button>
       </span>
 
-      <!-- 文件名条件没有固定空位（只能从画廊搜索框加），有几个显示几个，排在句尾「照片」之前 -->
+      <!-- RAW 和文件名条件没有固定空位（只能从画廊搜索框加），有几个显示几个，排在句尾「照片」之前 -->
       <template v-if="slot.dim === 'edited'">
-        <span v-for="name in filter.fileNames ?? []" :key="name" class="sf-chip-wrap sf-name">
+        <span v-for="c in extraChips" :key="c.key" class="sf-chip-wrap sf-name">
           <button
             type="button"
             class="sf-chip is-name"
-            :aria-label="`${formatNameChip(name)}，按退格移除`"
-            @keydown="onNameKey($event, name)"
+            :aria-label="`${c.label}，按退格移除`"
+            @keydown="onExtraKey($event, c)"
           >
-            <span class="sf-chip-txt" v-tooltip.overflow="formatNameChip(name)">{{ formatNameChip(name) }}</span>
+            <span class="sf-chip-txt" v-tooltip.overflow="c.label">{{ c.label }}</span>
           </button>
           <button
             type="button"
             class="sf-chip-x"
-            :aria-label="`移除条件：${formatNameChip(name)}`"
+            :aria-label="`移除条件：${c.label}`"
             tabindex="-1"
-            @click.stop="removeName(name)"
+            @click.stop="removeExtra(c)"
           >
             <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
               <path d="M3 3l6 6M9 3l-6 6" />
@@ -171,6 +171,7 @@ import {
   formatPlaceChip,
   formatSlotChip,
   hasDim,
+  removeCondition,
   removeDim,
   type SentenceDim,
 } from '../../../utils/filterSummary'
@@ -252,6 +253,7 @@ function chipText(dim: SentenceDim): string {
     case 'slot': return formatSlotChip(f)
     case 'orientation': return formatOrientationChip(f)
     case 'edited': return '成片'
+    case 'raw': return DIM_LABELS.raw
     case 'name': return (f.fileNames ?? []).map(formatNameChip).join('、')
   }
 }
@@ -272,14 +274,21 @@ function onRemoveDim(dim: SentenceDim) {
   applyNextFilter(removeDim(props.filter, dim))
 }
 
-function removeName(name: string) {
-  applyNextFilter({ ...props.filter, fileNames: (props.filter.fileNames ?? []).filter((x) => x !== name) })
+/** 没有固定空位的条件块：只能移除，不能点开编辑。value 仅文件名，是那一个文字 */
+type ExtraChip = { key: string; dim: 'raw' | 'name'; label: string; value?: string }
+const extraChips = computed<ExtraChip[]>(() => [
+  ...(filled('raw') ? [{ key: 'raw', dim: 'raw' as const, label: DIM_LABELS.raw }] : []),
+  ...(props.filter.fileNames ?? []).map((x) => ({ key: `name:${x}`, dim: 'name' as const, label: formatNameChip(x), value: x })),
+])
+
+function removeExtra(c: ExtraChip) {
+  applyNextFilter(removeCondition(props.filter, c.dim, c.value))
 }
 
-function onNameKey(e: KeyboardEvent, name: string) {
+function onExtraKey(e: KeyboardEvent, c: ExtraChip) {
   if (e.key === 'Backspace' || e.key === 'Delete') {
     e.preventDefault()
-    removeName(name)
+    removeExtra(c)
   }
 }
 
@@ -548,7 +557,7 @@ html.dark .sf-sentence.is-dialog {
   white-space: nowrap;
 }
 
-/* 文件名条件只能移除、不能点开编辑；长文件名省略，窄窗口下不超出这一行 */
+/* RAW 和文件名条件只能移除、不能点开编辑；长文件名省略，窄窗口下不超出这一行 */
 .sf-chip.is-name {
   max-width: 100%;
   min-width: 0;

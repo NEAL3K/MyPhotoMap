@@ -111,6 +111,7 @@ describe('别处不直接读自动识别结果和手动标记', () => {
       'web/src/components/gallery/PhotoViewer.vue': 1, // 修图信息与原片卡片
     },
     portfolioPick: {
+      'server/src/services/scan.ts': 5, // 同名 JPG 和 RAW 的两条记录合成一条时搬运手动标记
       'server/src/db.ts': 3,
       'server/src/routes/photos.ts': 3,
       'server/src/services/websocket.ts': 1, // 广播里的结果类型

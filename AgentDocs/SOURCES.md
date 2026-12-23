@@ -58,7 +58,11 @@
 | 缓存文件名 | `server/src/utils/cacheNames.ts` | 扫描、补齐、移除图库、占用统计、预览 | 无 |
 | 一张照片按筛选条件是否匹配 | `server/src/services/photoFilter.ts` 的 `filterClauses`（按维度给出 SQL 条件；整个条件是 `filterToSql`）。第二份只有相册内页的临时筛选 `web/src/utils/albumFilter.ts` 的 `matchesFilter`：它只作用于已读进来的照片，每点一下要立刻反应，不能等请求；改匹配规则时两份一起改 | 相册、画廊、照片查询与统计、分面的选项张数、自动建议 | 行为与两端比对：`filter-single-source.test.ts`；另有 `folder-filter.test.ts`、`gallery-filter.test.ts`、`gear-filter.test.ts` |
 | 相机型号、镜头型号怎么从照片取（去首尾空格，纯空格算没有记录） | `server/src/services/filterDefs.ts` 的 `gearText`；SQL 里只经 `photoFilter.ts` 的 `CAMERA_SQL`、`LENS_SQL` 取，「未记录镜头」是 `NO_LENS_SQL`。数据库里的 EXIF 原值不改 | 筛选、分面、相册规则、相机与镜头显示名、统计、查询结果、命令行 | 行为：`filter-single-source.test.ts` |
-| 文件名是否匹配“文件名含”、搜索建议「文件名」一行的张数和例子（加上这一条后还剩几张；几个文件名条件要全部符合） | 匹配规则 `server/src/utils/fileName.ts`（SQL 里是 `file_name`、`file_name_contains`）；张数和例子 `server/src/services/photoQuery.ts` 的 `matchFileName`（走 `filterToSql`） | 筛选条件、分面计数、画廊搜索建议 | 行为：`filename-search.test.ts` |
+| 文件名是否匹配“文件名含”、搜索建议「文件名」一行的张数和例子（加上这一条后还剩几张；几个文件名条件要全部符合） | 匹配规则 `server/src/utils/fileName.ts` 的 `matchedFileName`（SQL 里是 `file_name_contains`），同名 JPG 和 RAW 的两个文件名都查；张数和例子 `server/src/services/photoQuery.ts` 的 `matchFileName`（走 `filterToSql`） | 筛选条件、分面计数、画廊搜索建议 | 行为：`filename-search.test.ts` |
+| 哪些文件是相机 RAW、一张照片有哪些文件（「JPG + RAW」「RAW」） | `server/src/utils/rawFile.ts` 的 `RAW_EXT`、`isRawPath`、`rawKindOf`（SQL 里是 `has_raw`）；界面读照片接口的 `fileKind`（`services/raw.ts` 的 `rawLabels`），不自己看后缀 | 扫描、配对、筛选、分面、命令行、画廊角标、查看器 | 行为：`raw.test.ts`、`raw-search.test.ts` |
+| 同名 JPG 和 RAW 怎么配对 | `server/src/services/raw.ts` 的 `pairRawFiles`；结果存进 `photos.rawKey` | 扫描 | 行为：`raw.test.ts` |
+| RAW 的画面从哪里来 | `server/src/services/raw.ts`：`readRawImage` 用随包 ExifTool **只读**列出内嵌数据和各层小图，取像素最多的一张，方向按 RAW 主信息；不按品牌分别写规则，不写任何文件。要解码原图的地方一律先经过 `imageSource`，sharp 不直接打开 RAW（DNG 会被当成很小的 TIFF 打开，不报错） | 扫描、缩略图补齐、高像素预览、放大瓦片、查看器 | 行为：`raw.test.ts` |
+| 自带预览图算不算「预览较小」 | `server/src/services/raw.ts` 的 `isSmallPreview`，随 `/files` 接口给出 `small` | 查看器 | 行为：`raw.test.ts` |
 | 相册里有哪些照片 | `server/src/services/albums.ts` 的 `membershipSql` | 相册张数、内页、封面、散页、设置与收入确认页的照片列表 | 行为：`album-*.test.ts` |
 | 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
 | 焦段、时段的分档 | `server/src/services/filterDefs.ts`（`focalBandKeyOf`、`lightSlotKeyOfHour`）；界面读照片接口随每张给出的 `focalMm`、`focalBand`、`lightSlot`（`photoLabels`），焦段浮层的柱子读分面结果里的 `band` | 筛选、分面、相册内页筛选与排布、焦段浮层 | 行为 + 防绕过：`photo-labels.test.ts` |
@@ -104,6 +108,8 @@
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。
+
+**核对 RAW 格式用的样片**：自动测试里的 RAW 由代码生成，不放真实文件。要增加后缀、改读取规则时，从 [raw.pixls.us](https://raw.pixls.us/) 下载对应机型的公开样片，核对识别、预览图、方向、时间和机型；下载后只读使用，不提交进仓库，授权以该网站每个文件的标注为准。
 
 ### 还没统一（不要当成来源照抄；按第 1 节开 Issue 安排统一，收好后挪进上表）
 

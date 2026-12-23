@@ -11,7 +11,6 @@
       </div>
       <p class="lgv-all-sub">
         已选 {{ selectedLibs.length }} 个 · {{ agg.photos.toLocaleString() }} 张 · 原图 {{ formatSize(agg.origBytes) }}
-        <template v-if="cacheReady"> · 缓存 {{ formatBytes(totalCacheBytes) }}</template>
       </p>
       <div class="lgv-scope-bar">
         <button ref="scopeBtnRef" type="button" class="lgv-scope-btn" :class="{ open: scopeOpen }"
@@ -58,33 +57,14 @@
     </div>
     <div v-else ref="singleHeadRef" class="lgv-single-head">
       <h4 class="lgv-single-title">空间与维护</h4>
-      <span class="lgv-single-tot">
-        原图 <b>{{ formatSize(agg.origBytes) }}</b>
-        <template v-if="cacheReady"> · 缓存 <b>{{ formatBytes(totalCacheBytes) }}</b></template>
-      </span>
+      <span class="lgv-single-tot">原图 <b>{{ formatSize(agg.origBytes) }}</b></span>
     </div>
 
-    <!-- 细容量条（原图 ≈ 压缩；悬停或选中节点时对应色块提亮、其他压暗） -->
+    <!-- 空间条：悬停或选中节点时对应色块提亮、其他压暗；点某一段等于点对应节点 -->
     <div ref="capRef" class="lgv-cap-wrap">
-      <div class="lgv-cap-bar" aria-label="空间占比">
-        <button type="button" class="lgv-seg is-orig" :class="segClass('orig')"
-          v-tooltip="`原图：${formatSize(agg.origBytes)}（不按比例）`"
-          @mouseenter="hoverBarKey = 'orig'" @mouseleave="hoverBarKey = null"
-          @click.stop="toggleNode('orig')">
-          <span>{{ formatSize(agg.origBytes) }}</span>
-        </button>
-        <span class="lgv-brk" aria-hidden="true">≈</span>
-        <div v-if="barSegments.length" class="lgv-cache-track">
-          <button v-for="s in barSegments" :key="s.key" type="button" class="lgv-seg"
-            :class="[s.tone, segClass(s.key), { run: s.running }]"
-            :style="{ flex: `${s.weight} 0 5px` }"
-            v-tooltip="`${s.label}：${formatBytes(s.bytes)}${s.running ? '（运行中）' : ''}`"
-            :aria-label="`${s.label}：${formatBytes(s.bytes)}`"
-            @mouseenter="hoverBarKey = s.key" @mouseleave="hoverBarKey = null"
-            @click.stop="toggleNode(s.key)"></button>
-        </div>
-        <div v-else class="lgv-cap-empty">{{ cacheReady ? '暂无缓存' : waitText }}</div>
-      </div>
+      <LibraryStorageBar slim :items="barItems" :total-bytes="totalCacheBytes" :cache-ready="cacheReady"
+        :wait-text="waitText" :selected-key="barKeyOf(selectedNode)" :lit-key="litKey"
+        @select="toggleNode" @hover="hoverBarKey = $event" />
     </div>
 
     <!-- 派生关系树（从「原图」开始，节点固定，拖圆点连线或断开开关功能） -->
@@ -292,11 +272,12 @@ import {
 } from './graphWires'
 import { batchPlan, blockedLabel, blockedNote, cacheBytesOf, kindState, previewSplitOf, type PreviewScope } from './libraryCachePlan'
 import { placeTotals } from './placeTotals'
+import LibraryStorageBar, { type StorageBarItem } from './LibraryStorageBar.vue'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
 import type { TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { pathCompareKey } from '../../utils/folderPath'
-import { formatBytes, formatSize, keyOf, nameOf, type FeatureKey, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
+import { formatBytes, formatSize, keyOf, nameOf, type CacheSpaceKey, type FeatureKey, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
   mode: 'single' | 'all'
@@ -409,7 +390,7 @@ const targetLibs = computed(() => (props.mode === 'all' ? selectedLibs.value : p
 // ===== 节点选中 & 容量条联动 =====
 const selectedNode = ref<GraphNodeKey | null>(null)
 const hoverNodeKey = ref<GraphNodeKey | null>(null)
-const hoverBarKey = ref<GraphNodeKey | null>(null)
+const hoverBarKey = ref<CacheSpaceKey | null>(null)
 const cardRef = ref<{ $el?: HTMLElement } | null>(null)
 
 // 卡片内容比选中状态多留一会儿：收起时先让高度动画走完，再把卡片摘掉，下面的内容不会突然上跳
@@ -485,17 +466,13 @@ watch([detailOpen, limitOpen], () => {
   void nextTick(() => revealCard(true))
 })
 
-const focusKey = computed<GraphNodeKey | null>(() => {
-  const k = hoverNodeKey.value ?? hoverBarKey.value ?? selectedNode.value
-  if (!k || k === 'gps' || k === 'geocode') return null
-  if (k === 'preview-eager' || k === 'preview-on-demand') return 'preview'
-  return k
-})
-
-function segClass(k: GraphNodeKey) {
-  if (!focusKey.value) return ''
-  return focusKey.value === k ? 'on' : 'dim'
+// 节点对应空间条上的哪一段；原图、位置和地名不在条上
+function barKeyOf(k: GraphNodeKey | null): CacheSpaceKey | null {
+  if (!k || k === 'orig' || k === 'gps' || k === 'geocode') return null
+  return k === 'preview-eager' || k === 'preview-on-demand' ? 'preview' : k
 }
+
+const litKey = computed(() => barKeyOf(hoverNodeKey.value ?? hoverBarKey.value ?? selectedNode.value))
 
 // ===== 分支高亮：悬停预览整条路径，点击钉住（再点同一个取消，点另一个切换） =====
 // 每个节点的上一级；从「原图」到某节点的路径 = 该节点 + 所有祖先；连线以它指向的子节点命名
@@ -964,17 +941,15 @@ const totalCacheBytes = computed(
   () => agg.value.thumb.bytes + agg.value.mini.bytes + agg.value.hash.bytes + agg.value.heic.bytes + agg.value.preview.bytes,
 )
 
-const barSegments = computed(() => {
-  const raw: { key: GraphNodeKey; label: string; tone: string; bytes: number; running: boolean }[] = [
-    { key: 'thumb', label: '缩略图', tone: 'sc-thumb', bytes: agg.value.thumb.bytes, running: agg.value.thumb.running },
-    { key: 'mini-thumb', label: '迷你缩略图', tone: 'sc-mini', bytes: agg.value.mini.bytes, running: agg.value.mini.running },
-    { key: 'thumbhash', label: '占位图', tone: 'sc-hash', bytes: agg.value.hash.bytes, running: agg.value.hash.running },
-    { key: 'heic', label: 'HEIC 转换', tone: 'sc-heic', bytes: agg.value.heic.bytes, running: agg.value.heic.running },
-    { key: 'preview', label: '高像素预览', tone: 'sc-preview', bytes: agg.value.preview.bytes, running: agg.value.preview.running },
+const barItems = computed<StorageBarItem[]>(() => {
+  const { thumb, mini, hash, heic, preview } = agg.value
+  return [
+    { key: 'thumb', label: '缩略图', tone: 'sc-thumb', bytes: thumb.bytes, running: thumb.running },
+    { key: 'mini-thumb', label: '迷你缩略图', tone: 'sc-mini', bytes: mini.bytes, running: mini.running },
+    { key: 'thumbhash', label: '占位图', tone: 'sc-hash', bytes: hash.bytes, running: hash.running },
+    { key: 'heic', label: 'HEIC 转换', tone: 'sc-heic', bytes: heic.bytes, running: heic.running },
+    { key: 'preview', label: '高像素预览', tone: 'sc-preview', bytes: preview.bytes, running: preview.running },
   ]
-  return raw
-    .filter((s) => s.bytes > 0 || s.running)
-    .map((s) => ({ ...s, weight: Math.max(s.bytes, s.running ? 64 * 1024 : 1) }))
 })
 
 // ===== Pointer Events 拖线交互（鼠标与触屏通用） =====
@@ -1325,6 +1300,7 @@ onBeforeUnmount(() => {
 })
 </script>
 
+<style scoped src="./spaceTones.css"></style>
 <style scoped>
 .lgv {
   margin-top: 28px;
@@ -1480,95 +1456,10 @@ onBeforeUnmount(() => {
   transform: rotate(180deg);
 }
 
-/* 细容量条 */
+/* 空间条 */
 .lgv-cap-wrap {
   margin-bottom: 10px;
   flex-shrink: 0;
-}
-
-.lgv-cap-bar {
-  display: flex;
-  align-items: stretch;
-  height: 12px;
-  gap: 4px;
-}
-
-.lgv-cache-track {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  gap: 2px;
-}
-
-.lgv-cap-empty {
-  display: grid;
-  flex: 1;
-  place-items: center;
-  border-radius: 4px;
-  background: var(--ui-bg-accented);
-  font-size: 10px;
-  color: var(--ui-text-muted);
-}
-
-.lgv-seg {
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: var(--sc, #888);
-  cursor: pointer;
-  transition: opacity 0.15s ease, transform 0.15s ease, filter 0.15s ease;
-}
-
-.lgv-seg:hover,
-.lgv-seg.on {
-  opacity: 1;
-  filter: brightness(1.1);
-  transform: scaleY(1.25);
-}
-
-.lgv-seg.dim {
-  opacity: 0.24;
-}
-
-.lgv-seg.is-orig {
-  flex: 0 0 88px;
-  display: grid;
-  place-items: center;
-  padding: 0 6px;
-  background: repeating-linear-gradient(135deg, rgba(113, 113, 122, 0.28) 0 5px, rgba(113, 113, 122, 0.18) 5px 10px);
-  font-size: 10px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-highlighted);
-  white-space: nowrap;
-}
-
-html.dark .lgv-seg.is-orig {
-  background: repeating-linear-gradient(135deg, #4b4b54 0 5px, #5a5a64 5px 10px);
-  color: #f0f0f2;
-}
-
-.lgv-seg.run {
-  background-image: repeating-linear-gradient(
-    135deg,
-    var(--sc, #888) 0 5px,
-    color-mix(in srgb, var(--sc, #888) 60%, #000) 5px 10px
-  );
-  background-size: 14px 14px;
-  animation: lgv-stripe 1s linear infinite;
-}
-
-@keyframes lgv-stripe {
-  to { background-position: 14px 0; }
-}
-
-.lgv-brk {
-  display: grid;
-  place-items: center;
-  width: 11px;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--ui-text-muted);
 }
 
 /* 关系树画布 */
@@ -2094,19 +1985,8 @@ html.dark .lgv-node.hl-prev rect:first-of-type {
   transition: opacity 0.2s ease 0.04s;
 }
 
-/* 类别色 */
-.sc-orig { --sc: #71717a; }
-.sc-thumb { --sc: #4f8ef7; }
-.sc-mini { --sc: #8b76e8; }
-.sc-hash { --sc: #2fb3a3; }
-.sc-heic { --sc: #d96ea6; }
-.sc-preview { --sc: #e59a24; }
-.sc-gps { --sc: #4f8ef7; }
-.sc-info { --sc: #5ba972; }
-
 html[data-motion='low'] .lgv-edge.run,
 html[data-motion='low'] .lgv-edge.is-selected-route,
-html[data-motion='low'] .lgv-seg.run,
 html[data-motion='low'] .lgv-port-pulse,
 html[data-motion='low'] .lgv-drag-wire.snap-flash,
 html[data-motion='low'] .lgv-node.is-shaking {
@@ -2116,7 +1996,6 @@ html[data-motion='low'] .lgv-node.is-shaking {
 @media (prefers-reduced-motion: reduce) {
   .lgv-edge.run,
   .lgv-edge.is-selected-route,
-  .lgv-seg.run,
   .lgv-port-pulse,
   .lgv-drag-wire.snap-flash,
   .lgv-node.is-shaking {
@@ -2124,7 +2003,6 @@ html[data-motion='low'] .lgv-node.is-shaking {
   }
 
   .lgv-edge,
-  .lgv-seg,
   .lgv-port,
   .lgv-port-dot,
   .lgv-half-ball,
@@ -2143,7 +2021,6 @@ html[data-motion='low'] .lgv-node.is-shaking {
 }
 
 html[data-motion='low'] .lgv-edge,
-html[data-motion='low'] .lgv-seg,
 html[data-motion='low'] .lgv-port,
 html[data-motion='low'] .lgv-port-dot,
 html[data-motion='low'] .lgv-half-ball,

@@ -30,6 +30,8 @@
 | `settings` | 键值设置 | 3、4.2 |
 | `api-usage.sqlite3`（另一个文件） | `api_usage` 用量、`api_keys` 密钥；重置数据库不会清它 | 4.2 |
 
+`photos` 上与 RAW 有关的索引：`idx_photos_rawKey`（扫描按 RAW 路径找回照片）、`idx_photos_fileNames`（按文件名筛选时只读索引）。
+
 数据库只有两处外键，都指向 `albums`（`album_photos.albumId`、`album_moves.fromAlbumId`，`ON DELETE CASCADE`；`getDB()` 里 `foreign_keys = ON`）。**其余所有跨表引用（照片 id、地点组 id、相册 id）都没有外键、没有级联**，靠代码自己维护。
 
 ---
@@ -40,6 +42,7 @@
 |---|---|---|
 | 照片 id | `photos.id`，主键，40 位十六进制。新照片 = `sha1(storageKey)`；若这个 id 已被占用（例如旧路径的 id 还在一张搬了家的照片身上），改算 `sha1(storageKey + "\n" + 序号)`，序号从 1 起。**入库后不再随路径变化**；已入库的照片靠 `storageKey` 反查并沿用原 id，不再用 `sha1(路径)` 反查 | `services/scan.ts` 的 `processPhotoFile`；`newPhotoId` |
 | `storageKey` | 照片文件的完整绝对路径，正斜杠（`normalizeKey`），随规范化后的 `scanRoot` 与目录枚举结果写入。`/local-image/*` 只放行库里 `storageKey` 精确匹配的路径 | `services/scan.ts`；`routes/local-images.ts` |
+| `rawKey` | 同名 RAW 的完整绝对路径，写法同 `storageKey`。**一张照片一行**：JPG 和 RAW 都有时 `storageKey` 是 JPG、`rawKey` 是 RAW；只有 RAW 时 `storageKey` 就是 RAW，`rawKey` 为 NULL，`mimeType` 是 `image/x-raw`。判断有没有 RAW 用 `rawKindOf` / `has_raw`，不要只看 `rawKey` | `services/raw.ts` 的 `pairRawFiles`；`services/scan.ts` 的 `nextRawKey`；`utils/rawFile.ts` |
 | `scanRoot` | 扫描时给的文件夹，经 `resolveScanRoot` 处理：先用 `resolveCanonicalPath` 改写成硬盘真实大小写（正斜杠、折多余斜杠、盘符大写、去非根尾斜杠、保留 UNC `//`、不用 `realpath`），若库里已有 `samePath` 相同的图库根则沿用库中写法；扫描根**只往外扩**：新旧根有包含关系时留外层的，与扫描顺序无关；同目录不同大小写优先保留已有 `stored`；旧记录为 NULL（「未归属」） | `services/libraryRoot.ts`；`utils/folderPath.ts`；`utils/scanRoot.ts` 的 `pickOuterRoot` |
 | 图库 | **没有 libraries 表**。图库 = `photos` 里 `scanRoot` 的去重（`GROUP BY scanRoot`），NULL 单独算一组；图库级设置按根路径记在 `settings`（第 3 节） | `services/libraries.ts` 的 `listLibraries` |
 
@@ -49,6 +52,7 @@
 
 - **改路径不等于改 id**：搬家、改图库位置一律保留 id，只改路径字段（`services/libraryRelocate.ts` 的 `applyRelocate`）。不要用「删掉图库再重扫」代替搬家。
 - **删除后重扫回来，id 不一定相同**：新 id = `sha1(当前路径)`。照片 id 恰好等于 `sha1(现路径)`（从没搬过家）时，手动记录能接上；搬过家的照片被删后在新路径重扫，id 是新的，旧的手动记录接不上。
+- **同一张照片换了文件，id 不变**：只有 RAW 的补上同名 JPG，或 JPG 被删只剩 RAW，下次扫描由 `scan.ts` 的 `findExisting` 找回原来那一行，改 `storageKey`、`rawKey`，重做画面。原来各有一行的 JPG 和 RAW 放到一起时，`mergeRawRecord` 保留 JPG 的 id，把 RAW 那行的 `album_photos`、`album_moves`、`albums.coverPhotoId`、`portfolioPick`、`placeOverride` 并过来（两边都有时以 JPG 的为准）。**新增引用照片 id 的表或照片行上的手动数据时，这个函数也要补**。
 - **磁盘上直接移动文件 / 文件夹（同图库、不改名）**：下一次扫描在第一遍收集后、第二遍处理前按配对规则自动认出，保留 id 和手动数据（`services/scan.ts` 的 `detectAndApplyMoves`）；**改名、跨图库移动、文件内容变更，或在磁盘上直接把子目录 / 文件名仅变更大小写**（Windows 下旧路径仍可访问，不会被判作已删除）：不会配对。仅在扫描时对未改名的**图库根**传入不同大小写、斜杠或尾斜杠写法，入口 `resolveScanRoot` 会自动对齐并沿用已有写法，不会重复入库。
 
 ---
@@ -104,6 +108,7 @@
 | 位置 | 存的是什么 | 路径变了要怎么办 |
 |---|---|---|
 | `photos.storageKey` | 文件绝对路径 | 换成新路径 |
+| `photos.rawKey` | 同名 RAW 的绝对路径，没有为 NULL | 和 `storageKey` 一起换成新路径（`applyRelocate`、`detectAndApplyMoves` 都已处理） |
 | `photos.scanRoot` | 图库根；所有「按图库」的 SQL 都是 `scanRoot = ?` 精确等值 | 换成新根 |
 | `photos.originalUrl` | `/local-image/<encodeURIComponent(storageKey)>`；HEIC 且有转换图时是 `/preview/<转换图文件名>` | 非 HEIC 换成新路径；HEIC 转换图按 id 命名，不用改 |
 | `photos.thumbnailKey` / `thumbnailUrl` | 缓存文件名（见 3.3）/ `/thumb/<文件名>?v=内容版本` | 按照片 id 命名，搬家不用改 |
@@ -148,7 +153,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | SQL 里 `scanRoot = ?`、`storageKey = ?` | 精确，区分大小写、区分斜杠（库里已统一写法，传入的根须已通过 `libraryRoot.ts` 对齐） | `libraries.ts`、`scan.ts`、`libraryRoot.ts` 的 `libraryRootClause`、`libraryRelocate.ts`、`routes/local-images.ts` |
 | 扫描清理与移动检测前缀匹配 | SQL 用带目录边界的 `storageKey LIKE ? ESCAPE '\'`（先转义 `\` 再转义 `%`、`_`，默认忽略 ASCII 大小写），JS 端再用 `isUnderDir` 按目录边界精确区分大小写复核；`unreadableDirs` 同样用 `isUnderDir` 精确匹配 | `scan.ts` 的 `escapeLike`、`dirPrefix`、`isUnderDir`、`queryPhotosUnderDir`、`filterDeletedPhotos`、`findDeletedPhotos`、`detectAndApplyMoves` |
 | 文件夹筛选（`filter.folders`） | 先规范化；盘符路径（`C:/`）和 UNC（`//` 开头）不分大小写，POSIX 路径区分；按目录边界匹配（前缀补 `/`，且文件路径要比前缀更长，所以只匹配目录**之下**的照片，不含目录本身） | `utils/folderPath.ts`；SQL 函数 `in_folder_prefix`（`db.ts`） |
-| 文件名筛选（`filter.fileNames`） | 只取路径最后一段（含扩展名），不分大小写，按普通字符做包含匹配；几项全部符合 | `utils/fileName.ts`；SQL 函数 `file_name_contains`（`db.ts`） |
+| 文件名筛选（`filter.fileNames`） | 只取路径最后一段（含扩展名），不分大小写，按普通字符做包含匹配；`storageKey`、`rawKey` 两个文件名任何一个包含就算；几项全部符合 | `utils/fileName.ts`；SQL 函数 `file_name_contains`（`db.ts`） |
 | 扫描根的包含关系 | 按路径形态比较：盘符 / UNC 不分大小写，POSIX 区分，`\` 与 `/` 等价，不同时为 UNC / 非 UNC 返回 false；`pickOuterRoot` 遇同目录不同大小写时保留已有 `stored` | `utils/scanRoot.ts` 的 `isAncestorPath`、`pickOuterRoot` |
 | 图库级设置的键、后台任务 `target`、各补齐任务与 `*Task.ts`、占用统计图库键、`maint-summary` 匹配 | 统一用 `pathCompareKey` / `samePath` / `libraryRoot.ts`（`resolveRootOpt`、`libraryScopeKey`、`libraryRootClause`）；`libraryStorage.ts` 仅在缓存文件名（`<id>.webp` / `<id>.jpg`）去重上保留 `foldFile`（Windows 文件系统大小写不敏感） | `librarySettings.ts` 的 `keyOf`、`tasks.ts` 的 `sameTarget`、`*Backfill.ts`、`*Task.ts`、`libraryStorage.ts`、`routes/libraries.ts` |
 | 重新指定位置 | `oldRoot` 经 `resolveExistingLibraryRoot` 对齐，`newRoot` 经 `resolveCanonicalPath` 改写；判同与相对路径用 `samePath`；重叠用 `isAncestorPath`；`filter.folders` 重映射用 `folderCompareKey` | `libraryRelocate.ts` |
@@ -171,6 +176,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的 GPS 与拍摄时间 | `places.ts` 的 `assignPlaceGroups()`；扫描结束、`removeLibrary` 调用。`pnpm backfill-places` |
 | 地名解析结果：`photos.locationName`、`city`、`country` | `photos` | `placeOverride` → 组的 `overrideName` → `autoName` → 组的 `city` | `places.ts` 的 `resolvePhotos()`（可只算一个组；优先级在 `placeName.ts`） |
 | 组的自动地名：`autoName` 等、`place_raw` | `place_groups`、`place_raw` | 外部地图服务；已存候选可免费重新挑选 | `geocodePendingGroups`（**走外部 API，花额度**）；`recomputeAutoNames()`（只用已存候选，不花额度）；清掉：`libraries.ts` 的 `clearLibraryAutoPlaceNames`（保留手动名） |
+| 没有自带预览图：`rawNoPreview`（1 = 只有 RAW 且画面是占位图；不是只有 RAW 的为 NULL） | `photos` | RAW 文件 | 扫描；文件变了或换了文件时随整行重写 |
 | 缩略图、迷你缩略图、占位图、HEIC 转换图、高像素预览 | 文件 + 对应列 | 原图 | 各补齐任务（`*Backfill.ts`，`fill` 补缺 / `rebuild` 重做；是否允许按图库设置，见 `cacheRules.ts`）；图库对话框「空间与维护」的「补齐 / 全部重新生成」；`pnpm backfill-previews` |
 | EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
 | 缓存占用统计 | 内存快照 | 四个缓存目录第一层普通文件与 `photos` 引用关系（`scanStorage()`，HEIC 转换图仅认领 `mimeType = 'image/heic'`） | `libraryStorage.ts` 的 `invalidateLibraryStorage()`、`scheduleLibraryStorageRefresh()`（5 秒节流合并 + 800ms 防抖，供 `screenPreview.ts` 的 `doEnsure()` 在按需生成预览后调用）；`getOnDemandPreviewDisplayBytes()` 优先按快照汇总按需图库占用（快照为 null 回退查库），淘汰逻辑仍查库；清理残留缓存见 `cleanOrphanCache()` |
@@ -209,6 +215,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | **改照片 id**（生成规则、与路径脱钩、迁移） | 1、2、4.2 | 第 2 节每一行都要同事务迁移：`album_photos`、`album_moves`、`albums.coverPhotoId`，并保住 `portfolioPick`、`placeOverride`；迁完重算成片、连拍；新 id 的唯一性（`newPhotoId`）。迁不了就不要改 |
 | **改照片路径 / 图库根**（搬家、扫描配对、改大小写、改规范化方式） | 1、3 全部、4.1 | id 保持不变；3.2 每一行都要改（缓存文件按照片 id 命名、不用改名，只需改非 HEIC 的 `originalUrl`）；整库搬家还要重映射 `filter.folders`（`albums`、`dismissed_suggestions` 两处）并给图库级设置换键；之后重算成片、连拍，`invalidateLibraryStorage()`；整库搬家在有后台任务时拒绝；全程一个事务、出错能回滚。参考 `libraryRelocate.ts`。图库内扫描配对（`scan.ts` 的 `detectAndApplyMoves`）在第一遍收集后、第二遍处理前执行，复用 `queryPhotosUnderDir` / `filterDeletedPhotos` 的 `unreadableDirs` 与 `ENOENT`/`ENOTDIR` 判断，配对键 = `文件名（区分大小写） + fileSize + stat.mtime.toISOString()`，严格一对一（任一边 > 1 不配），只在同一次扫描、本次根目录之下（按目录边界，不限 `scanRoot`、`scanRoot` 用 `pickOuterRoot`）配对，单事务仅改 `storageKey`、非 `/preview/` 的 `originalUrl`、`scanRoot`（不改 `filter.folders`），失败整体回滚并按未配对继续扫描；只挪动照片时 `scanTask.ts`、`index.ts` 与 `SettingsCenter.vue` 仍需按 `moved` 触发刷新 |
 | **删除照片**（新增删除入口、改扫描清理或移除图库） | 2、3.3、4.2 | 删 `photos` 行，同时删四类缓存文件（HEIC 转换图没有列，用 `cacheNames.ts` 的 `heicPreviewFileName(id)` 算）；**不要**级联删 `album_photos`、`album_moves`；之后重算成片、连拍、`assignPlaceGroups()` + `resolvePhotos()`；整库移除时清图库级设置；`invalidateLibraryStorage()`。扫描清理须先复查根目录可访问性（失败则跳过整次清理并置 `cleanupSkipped`）、跳过 `walk()` 记下的 `unreadableDirs` 之下的记录、按带目录边界前缀加 `ESCAPE '\'` 查询并精确复核，且单文件检查用 `statSync`（仅 `ENOENT`/`ENOTDIR` 算已删除，其余错误只打日志跳过该文件，不记入 `unreadableDirs`）。同时想清楚会丢的：`portfolioPick`、`placeOverride`、空组的 `overrideName`，以及引用被删组 id 的筛选条件 |
+| **只删除 JPG、RAW 中的一个**（新增删除入口） | 1、2 | 不要删 `photos` 行。只删 RAW：`rawKey` 置 NULL，其他不动。只删 JPG：同一行改用 RAW，`storageKey` 换成 RAW、`rawKey` 置 NULL，并重读信息、重做画面和缓存；目前只有扫描会做（`findExisting` + `processPhotoFile`），没有可单独调用的函数 |
 | **改缓存命名**（`utils/cacheNames.ts`、后缀、目录、URL 格式） | 3.3、3.4 | 3.3 列出的所有使用方一个不漏；`libraryStorage.ts` 的 `scanStorage()` 同时决定占用统计与残留清理范围，改了会把在用文件算成残留并误删；旧文件怎么迁移（参考 `services/cacheMigration.ts`）；重置要清到新目录 |
 | **改筛选条件格式**（`PhotoFilter` 增删改字段、`folders` 规范化） | 3.2、3.4、4.2 | `albums.filter` 和 `dismissed_suggestions.filter` 里已经存着旧格式：`validateFilter` 遇到不认识的字段会抛 400，`parseStoredFilter` 读库时再抛「筛选条件已损坏」，会让整个相册列表打不开，所以删字段、改名必须带迁移，只加可选字段才是安全的；路径类字段同步改重映射；同时改命令行 `server/cli/lib/filters.mjs`、前端 `albumFilter.ts`、`galleryFilterUrl.ts` |
 | **新增引用照片 id 的表或字段** | 2、4.2 | 先定三件事：有没有外键（照片没有，照片整行删除又重新插入，不要指望级联）；删照片时留还是清；重扫回来要不要恢复。写进第 2 节的表；用户数据登记到 4.2。引用的是地点组 id 的话看 2.3 |

@@ -21,7 +21,7 @@ import {
   type OrientationKey,
 } from './filterDefs'
 import { GROUP_NAME_SQL } from './placeName'
-import { CAMERA_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterToSql, validateFilter, type FilterDim, type PhotoFilter } from './photoFilter'
+import { CAMERA_SQL, HAS_RAW_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterToSql, validateFilter, type FilterDim, type PhotoFilter } from './photoFilter'
 
 /**
  * 分面计数与零匹配诊断服务：
@@ -29,7 +29,7 @@ import { CAMERA_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterToSql, validate
  * 一次轻量查询（各项是否符合各成一列）+ 位掩码单次线性扫描，算出每个维度「排除自身条件」后的候选值与张数，
  * 并在 total === 0 时直接得出「去掉哪个维度能恢复最多照片」。
  *
- * 维度掩码共 9 位（不同维度 AND，同一维度内部 OR）：
+ * 维度掩码共 10 位（不同维度 AND，同一维度内部 OR）：
  * - DATE (dateFrom / dateTo / dateRanges)
  * - PLACE (countries / cities / placeNames / placeGroupIds 互为 OR)
  * - GEAR (cameraBrands / cameras / cameraLenses 互为 OR，再与旧条件 lenses 取 AND)
@@ -38,6 +38,7 @@ import { CAMERA_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterToSql, validate
  * - ORIENT (orientations)
  * - EDITED (edited)
  * - FOLDER (folders 前缀边界匹配)
+ * - RAW (hasRaw)
  * - NAME (fileNames，几个要全部符合；放宽建议里每个单独算一项)
  */
 
@@ -50,6 +51,7 @@ const BIT_ORIENT = 1 << 5
 const BIT_EDITED = 1 << 6
 const BIT_FOLDER = 1 << 7
 const BIT_NAME = 1 << 8
+const BIT_RAW = 1 << 9
 
 export type FacetDimKey = FilterDim
 
@@ -62,6 +64,7 @@ const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_ORIENT, key: 'orientation', label: '构图' },
   { bit: BIT_EDITED, key: 'edited', label: '成片' },
   { bit: BIT_FOLDER, key: 'folder', label: '文件夹' },
+  { bit: BIT_RAW, key: 'raw', label: 'RAW' },
   { bit: BIT_NAME, key: 'name', label: '文件名' },
 ]
 
@@ -148,6 +151,7 @@ export type StaleFilterField =
   | 'focalBands'
   | 'timeSlots'
   | 'orientations'
+  | 'hasRaw'
   | 'fileNames'
 
 export type StaleFilterValue = {
@@ -172,6 +176,7 @@ export type AlbumFacetsResult = {
   hourHistogram: number[]
   orientations: { key: OrientationKey; label: string; count: number }[]
   edited: { yes: number; no: number }
+  raw: number // 有 RAW 文件的照片
   folders: LibraryFolderTree[]
   zeroHint: ZeroHint | null
   zeroHints: ZeroHint[]
@@ -198,6 +203,7 @@ type RawPhotoRow = {
   focal: string | number | null
   tzOffset: string | null
   noLens: number | null
+  hasRaw: number
   /** m0、m1……：是否符合第 i 项条件 */
   [match: `m${number}`]: number
 }
@@ -258,7 +264,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.LensMake') END AS lensMake,
         ${LENS_SQL()} AS lensModel,
         CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.FocalLength') END AS focal,
-        ${NO_LENS_SQL()} AS noLens${clauses.map((c, i) => `,\n        (${c.where}) IS TRUE AS m${i}`).join('')}
+        ${NO_LENS_SQL()} AS noLens,
+        ${HAS_RAW_SQL()} AS hasRaw${clauses.map((c, i) => `,\n        (${c.where}) IS TRUE AS m${i}`).join('')}
       FROM photos p`,
     )
     .all(...clauses.flatMap((c) => c.params)) as RawPhotoRow[]
@@ -323,6 +330,9 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   // 成片
   let editedYes = 0
   let editedNo = 0
+
+  // 有 RAW 文件
+  let rawCount = 0
 
   // 文件夹树（排除文件夹条件自身）
   const folderAcc = new FolderCountAccumulator()
@@ -472,6 +482,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       if (isEd) editedYes++
       else editedNo++
     }
+    if (r.hasRaw && (fail === 0 || fail === BIT_RAW)) rawCount++
   }
 
   // 组装按天分面
@@ -597,6 +608,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     for (const k of f.orientations ?? []) {
       if (gone({ orientations: [k] })) staleValues.push({ dim: 'orientation', field: 'orientations', value: k, label: ORIENTATIONS.find((o) => o.key === k)?.label ?? k })
     }
+    if (f.hasRaw && gone({ hasRaw: true })) staleValues.push({ dim: 'raw', field: 'hasRaw', value: 'raw', label: 'RAW' })
     for (const v of f.fileNames ?? []) {
       if (gone({ fileNames: [v] })) staleValues.push({ dim: 'name', field: 'fileNames', value: v, label: `文件名含 ${v}` })
     }
@@ -663,6 +675,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       count: orientCount.get(o.key) ?? 0,
     })),
     edited: { yes: editedYes, no: editedNo },
+    raw: rawCount,
     folders: folderAcc.build(),
     zeroHint,
     zeroHints,

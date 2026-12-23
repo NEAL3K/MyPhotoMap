@@ -80,6 +80,8 @@ export type PhotoFilter = {
   orientations?: OrientationKey[]
   /** 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」） */
   folders?: string[]
+  /** 有 RAW 文件的照片（同时有 JPG 的也算） */
+  hasRaw?: true
   /** 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」） */
   fileNames?: string[]
 }
@@ -146,7 +148,7 @@ export type BriefPhoto = {
   localDay: string | null
 }
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'name'
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'raw' | 'name'
 /** value 仅文件名：要去掉的是哪一个文件名条件 */
 export type ZeroHint = { dim: FacetDimKey; label: string; count: number; value?: string }
 export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number; values?: [string | undefined, string | undefined] }
@@ -166,6 +168,7 @@ export type StaleFilterField =
   | 'focalBands'
   | 'timeSlots'
   | 'orientations'
+  | 'hasRaw'
   | 'fileNames'
 export type StaleFilterValue = {
   dim: FacetDimKey
@@ -249,6 +252,8 @@ export type AlbumFacetsResult = {
   hourHistogram: number[]
   orientations: { key: OrientationKey; label: string; count: number }[]
   edited: { yes: number; no: number }
+  /** 有 RAW 文件的照片张数 */
+  raw: number
   folders: LibraryFolderTree[]
   zeroHint: ZeroHint | null
   zeroHints?: ZeroHint[]
