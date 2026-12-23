@@ -10,7 +10,7 @@ import { computed, ref } from 'vue'
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
 
-export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album'
+export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places'
 
 export type ShortcutId =
   | 'viewer.prev'
@@ -20,6 +20,8 @@ export type ShortcutId =
   | 'viewer.info'
   | 'viewer.confirmPlace'
   | 'viewer.source'
+  | 'places.prev'
+  | 'places.next'
   | 'suggest.dismiss'
   | 'suggest.restore'
   | 'globe.replay'
@@ -44,6 +46,8 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
+  { id: 'places.prev', scope: 'places', label: '上一张', defaultKey: 'ArrowLeft' },
+  { id: 'places.next', scope: 'places', label: '下一张', defaultKey: 'ArrowRight' },
   { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', hint: '焦点在建议卡片上时', defaultKey: 'x' },
   { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '焦点在已忽略列表的条目上时', defaultKey: 'r' },
   { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },
@@ -85,6 +89,18 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
       { type: 'mouse', keys: '双击图片', label: '放大到 100%（原图像素）/ 还原' },
       { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换' },
+    ],
+  },
+  {
+    id: 'places',
+    label: '地点',
+    rows: [
+      { type: 'action', id: 'places.prev' },
+      { type: 'action', id: 'places.next' },
+      { type: 'fixed', keys: '空格', label: '勾选 / 取消勾选当前照片' },
+      { type: 'fixed', keys: '回车', label: '搜索地名', hint: '焦点在搜索框里时' },
+      { type: 'fixed', keys: 'Esc', label: '关闭' },
+      { type: 'mouse', keys: '缩略图上滚轮', label: '横向滚动缩略图' },
     ],
   },
   {

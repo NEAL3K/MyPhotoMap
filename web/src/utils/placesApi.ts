@@ -20,6 +20,8 @@ export interface PlaceSuggestion extends LatLng {
 export interface UnplacedPhoto {
   id: string
   thumbnailUrl: string | null
+  /** 大图：已有的预览，没有就是原图 */
+  imageUrl: string | null
   dateTaken: string | null
 }
 
@@ -48,10 +50,18 @@ export interface PlaceHit extends LatLng {
   provider: 'amap' | 'google'
 }
 
+/** 主人手动写过的地名；坐标是用着它的最近那张照片的 */
+export interface HandName extends LatLng {
+  name: string
+  city: string | null
+  country: string | null
+  groupId: number | null
+}
+
 /** 选中的一个地点；lat 为 null 是只写名字 */
 export interface PlaceChoice {
   key: string
-  kind: 'suggestion' | 'favorite' | 'album' | 'web' | 'name' | 'current'
+  kind: 'suggestion' | 'favorite' | 'hand' | 'candidate' | 'album' | 'web' | 'name' | 'current'
   name: string | null
   lat: number | null
   lng: number | null
@@ -59,6 +69,8 @@ export interface PlaceChoice {
   country: string | null
   groupId: number | null
   meta: string
+  /** 自动挑选的那个地名 */
+  auto?: boolean
 }
 
 export type FillPlace = Pick<PlaceChoice, 'name' | 'lat' | 'lng' | 'city' | 'country' | 'groupId'>
@@ -93,11 +105,17 @@ async function change<T extends Changed>(url: string, method: string, body?: unk
 export const fetchUnplaced = () => request<UnplacedGroup[]>('/unplaced')
 export const fetchSuggestions = (photoId: string) => request<PlaceSuggestion[]>(`/suggest?photoId=${encodeURIComponent(photoId)}`)
 export const searchPlaces = (query: string) => request<{ results: PlaceHit[]; warnings: string[] }>('/search', 'POST', { query })
+/** 这一组和周围的照片用过的手写地名：给地点组 id，或几个坐标 */
+export const fetchHandNames = (at: number | LatLng[]) =>
+  request<HandName[]>(`/hand-names?${typeof at === 'number' ? `group=${at}` : `at=${at.map((p) => `${p.lat},${p.lng}`).join(';')}`}`)
 export const fetchFavorites = () => request<FavoritePlace[]>('/favorites')
 
 /** previous 交给 restoreFill 就是撤销 */
 export const fillPlaces = (items: FillItem[]) => change<Changed & { previous: unknown[] }>('/fill', 'POST', { items })
 export const restoreFill = (previous: unknown[]) => change('/fill/restore', 'POST', { previous })
+
+/** 撤销改名：previous 来自改地名接口 */
+export const restoreName = (previous: unknown) => change('/rename/restore', 'POST', { previous })
 
 export type FavoriteInput = LatLng & { name: string; radius: number }
 export type FavoriteChange = Changed & { favorite: FavoritePlace | null; albumsAffected: string[] }
@@ -127,6 +145,7 @@ export const suggestionChoice = (s: PlaceSuggestion): PlaceChoice => ({
 export const favoriteChoice = (f: FavoritePlace): PlaceChoice => ({
   key: `f:${f.id}`, kind: 'favorite', name: f.name, lat: f.lat, lng: f.lng, city: null, country: null, groupId: null, meta: '',
 })
+export const handChoice = (h: HandName): PlaceChoice => ({ key: `h:${h.name}`, kind: 'hand', name: h.name, lat: h.lat, lng: h.lng, city: h.city, country: h.country, groupId: h.groupId, meta: '' })
 const albumChoice = (g: PlaceGroupSummary): PlaceChoice => ({
   key: `g:${g.id}`, kind: 'album', name: g.name, lat: g.lat, lng: g.lng, city: g.city, country: g.country, groupId: g.id, meta: g.city && g.city !== g.name ? g.city : '',
 })
@@ -158,6 +177,24 @@ export function matchAlbumPlaces(groups: PlaceGroupSummary[], query: string, lim
   }
   // 名字匹配的排在只有城市匹配的前面
   return [...out.values()].sort((a, b) => Number(has(b.name, q)) - Number(has(a.name, q))).slice(0, limit)
+}
+
+export const matchNames = <T extends { name: string | null }>(list: T[], query: string) => {
+  const q = query.trim().toLowerCase()
+  return q ? list.filter((x) => has(x.name, q)) : list
+}
+
+/** 同名又在 1 公里内的算同一个地点。byName：只用名字、不用坐标时，同名就算 */
+const SAME_PLACE = 1000
+const samePlace = (a: PlaceChoice, b: PlaceChoice, byName: boolean) =>
+  a.key === b.key || (!!a.name && a.name === b.name && (byName || a.lat == null || b.lat == null || distanceMeters({ lat: a.lat, lng: a.lng! }, { lat: b.lat, lng: b.lng! }) <= SAME_PLACE))
+
+/** 几段选项合在一起：同一个地点只留最前面那个，空的段去掉 */
+export function uniqueChoices(sections: PlaceChoice[][], byName: boolean): PlaceChoice[][] {
+  const kept: PlaceChoice[] = []
+  return sections
+    .map((s) => s.filter((c) => !kept.some((k) => samePlace(k, c, byName)) && kept.push(c)))
+    .filter((s) => s.length)
 }
 
 /** 常用地点离这里多远以内算「附近」：圆的边缘再往外这么多米 */

@@ -1,31 +1,57 @@
-// 地点对话框「应用范围」的默认值：打开对话框、换地点组、保存后留在对话框里，都从这里取
+// 「地点」界面里不涉及显示的规则：默认勾选哪些照片、保存时改整组还是只改勾选的、保存后跳到哪一组
 
-export type PlaceScope = 'photos' | 'group'
+type NamedPhoto = { id: string; locationName: string | null; placeOverride: string | null }
 
-export interface PlaceScopeState {
-  scope: PlaceScope
-  // “选择照片”范围下勾选的照片 id
-  picked: string[]
+/** 从查看器打开时只勾那一张；从菜单打开、或这一组里没有那张时全部勾上 */
+export function defaultPicked(photos: readonly { id: string }[], currentId: string | null): Set<string> {
+  const current = photos.find((p) => p.id === currentId)
+  return new Set((current ? [current] : photos).map((p) => p.id))
 }
 
-// 从查看器打开时记下的当前照片；从菜单打开时没有
-export interface CurrentPhoto {
-  id: string
-  groupId: number
+/** 整组改名，或只改这几张；不能保存时给出原因 */
+export type NamePlan = { scope: 'group' } | { scope: 'photos'; ids: string[] } | { blocked: string }
+
+const sameName = (photos: readonly NamedPhoto[]) => photos.every((p) => p.locationName === photos[0].locationName)
+
+/**
+ * 全部勾选就是改整组，单独命名过的照片保留原名；只勾一部分就只改勾选的。两种情况例外：
+ * - 照片都单独命名过：改组名看不到变化。名字都一样时直接改这些照片，不一样时要分别勾选，免得把写过的名字一次盖掉
+ * - 整组显示的是常用地点的名字（favoriteName）：它比组名优先，所以改写到没有单独命名的照片上
+ */
+export function planSave(photos: readonly NamedPhoto[], picked: ReadonlySet<string>, name: string | null, favoriteName: string | null): NamePlan {
+  const chosen = photos.filter((p) => picked.has(p.id))
+  if (!chosen.length) return { blocked: '先勾选照片' }
+  if (!name) return { blocked: '先选择地点' }
+  const free = photos.filter((p) => !p.placeOverride)
+  const all = chosen.length === photos.length
+  if (all && !free.length && !sameName(photos)) return { blocked: '照片都已单独命名，请分别勾选' }
+  const targets = all && free.length ? free : chosen
+  if (targets.every((p) => p.locationName === name)) return { blocked: '地名没有变化' }
+  return all && free.length && !favoriteName ? { scope: 'group' } : { scope: 'photos', ids: targets.map((p) => p.id) }
 }
 
-export function defaultScopeState(current: CurrentPhoto | null, groupId: number): PlaceScopeState {
-  return { scope: 'photos', picked: current && current.groupId === groupId ? [current.id] : [] }
+/** 恢复自动地名：范围和保存一致。没有手动改过的地名时为 null */
+export function planRestore(photos: readonly NamedPhoto[], picked: ReadonlySet<string>, overrideName: string | null): Exclude<NamePlan, { blocked: string }> | null {
+  const named = photos.filter((p) => picked.has(p.id) && p.placeOverride)
+  if (photos.length && photos.every((p) => picked.has(p.id))) {
+    if (overrideName) return { scope: 'group' }
+    if (named.length < photos.length || !sameName(photos)) return null
+  }
+  return named.length ? { scope: 'photos', ids: named.map((p) => p.id) } : null
 }
 
-export const PLACE_SCOPE_OPTIONS: Array<{ value: PlaceScope; label: string }> = [
-  { value: 'photos', label: '选择照片' },
-  { value: 'group', label: '整组' },
-]
+type Segment = { photos: readonly { id: string }[]; suggestions: readonly unknown[] }
+const holds = (g: Segment, id: string | null | undefined) => !!id && g.photos.some((p) => p.id === id)
+export const findSegment = <T extends Segment>(list: readonly T[], photoId: string | null | undefined) => list.find((g) => holds(g, photoId)) ?? null
 
-// 保存不可用时给「保存」按钮的提示；可以保存时为空
-// favoriteName：整组都显示这个常用地点的名字。它比整组地名优先，改整组地名看不到变化，只能单独改照片
-export function saveBlockedReason(scope: PlaceScope, picked: readonly string[], favoriteName?: string | null): string {
-  if (scope === 'group' && favoriteName) return `这些照片在常用地点「${favoriteName}」的范围内，请用「选择照片」修改`
-  return scope === 'photos' && !picked.length ? '先勾选照片' : ''
+/** 「只看有推荐的」；keepId 所在的那一组始终列出来（从查看器打开的、刚撤销的） */
+export const visibleSegments = <T extends Segment>(list: readonly T[], onlySuggested: boolean, keepId: string | null): T[] =>
+  list.filter((g) => !onlySuggested || g.suggestions.length > 0 || holds(g, keepId))
+
+/** 保存后要看的照片：还有没填的就留在这一组，否则去下一组，最后一组则去上一组 */
+export function photoAfterSave<T extends Segment>(list: readonly T[], current: Segment, savedIds: ReadonlySet<string>): string | null {
+  const left = current.photos.find((p) => !savedIds.has(p.id))
+  if (left) return left.id
+  const i = list.findIndex((g) => holds(g, current.photos[0]?.id))
+  return (list[i + 1] ?? list[i - 1])?.photos[0].id ?? null
 }

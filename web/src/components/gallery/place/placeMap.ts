@@ -2,7 +2,7 @@ import { inject, onBeforeUnmount, provide, shallowRef, watchEffect, type Injecti
 import type { LatLng } from '../../../utils/placesApi'
 
 /**
- * 「地点」对话框里的地图：Mapbox 按创建次数计费，所以整个对话框只建一个，
+ * 「地点」界面里的地图：Mapbox 按创建次数计费，所以整个界面只建一个，
  * 各个标签页用 usePlaceMap 说明放在哪、显示什么，切换时把同一个地图挪过去
  */
 export interface PlaceMapView {
@@ -10,6 +10,8 @@ export interface PlaceMapView {
   key: string
   point: LatLng
   draggable: boolean
+  /** false = 只显示地图，不画图钉 */
+  pin?: boolean
   /** 米；有值时画出圆和调节半径的圆点 */
   radius?: number
   dots?: LatLng[]

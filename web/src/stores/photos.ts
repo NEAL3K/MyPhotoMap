@@ -155,6 +155,7 @@ export interface PlaceCandidate {
 export interface PlaceGroupPhoto {
   id: string
   thumbnailUrl: string | null
+  imageUrl: string | null // 大图：已有的预览，没有就是原图
   dateTaken: string | null
   geoLat: number
   geoLng: number
@@ -206,6 +207,8 @@ export interface PlaceGroupSummary {
   district: string | null
   startTime: string | null
   startDay: string | null // 最早那张照片的拍摄地当地日期
+  startWall: string | null // 最早、最晚那两张照片里记录的钟点
+  endWall: string | null
   endTime: string | null
   photoCount: number
   // 组内有单张手动地名的照片数
@@ -345,9 +348,9 @@ export const usePhotosStore = defineStore('photos', {
     },
     /**
      * 修改地名：scope 为 photo 只改这张，group 改整组；name 为 null 表示恢复自动。
-     * 成功后用返回的 updated 同步本地照片，并返回最新的地点组
+     * 成功后用返回的 updated 同步本地照片，并返回最新的地点组，以及撤销用的 previous
      */
-    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos', name: string | null, photoIds?: string[]): Promise<PlaceGroup> {
+    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos', name: string | null, photoIds?: string[]): Promise<{ group: PlaceGroup; previous: unknown }> {
       const res = await fetch(`/api/photos/${encodeURIComponent(photoId)}/place`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -356,7 +359,7 @@ export const usePhotosStore = defineStore('photos', {
       if (!res.ok) throw new Error(await res.text())
       const data = await res.json()
       this.applyPlaces(data.rev, data.updated || [])
-      return data.group as PlaceGroup
+      return data
     },
     /**
      * 按需获取远处（3 公里内）的知名景点，结果存在组上

@@ -1,59 +1,30 @@
 <template>
-  <section class="pe-col pe-names">
-    <PlacePicker ref="pickerRef" :suggestions="entry.suggestions" :favorites="favorites" :groups="groups" :selected="choice"
-      name-only starrable @pick="pick" @star="(c) => emit('star', c)" />
-  </section>
+  <PhotoStage ref="stage" v-model:picked="picked" :photos="stagePhotos" :start-id="currentId" />
 
-  <section class="pe-col pe-scope">
-    <div class="pe-count-row">
-      <span>已选 {{ picked.size }} 张</span>
-      <button v-if="entry.photos.length > 1" type="button" class="pe-link" @click="toggleAll">{{ allPicked ? '取消全选' : '全选' }}</button>
-    </div>
-    <div class="pe-grid-wrap">
-      <div class="pe-grid pickable">
-        <button v-for="(ph, i) in entry.photos" :key="ph.id" type="button" class="pe-thumb"
-          :class="{ on: picked.has(ph.id), dim: !picked.has(ph.id), current: ph.id === currentId }"
-          :aria-pressed="picked.has(ph.id)" :aria-label="`第 ${i + 1} 张 ${wallClock(ph.dateTaken)}`"
-          v-tooltip.bottom="wallClock(ph.dateTaken)" @click="toggle(ph.id)">
-          <img v-if="ph.thumbnailUrl" :src="ph.thumbnailUrl" alt="" loading="lazy" draggable="false" />
-          <span v-if="picked.has(ph.id)" class="pe-thumb-check" aria-hidden="true">
-            <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"
-              stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
-          </span>
-          <span v-if="ph.id === currentId" class="pe-thumb-cur">当前</span>
-        </button>
-      </div>
-    </div>
-    <div ref="mapHost" class="pe-map">
-      <p v-if="!point" class="pe-map-empty">{{ choice ? '没有坐标，不显示在地图上' : '选择地点后可在地图上调整位置' }}</p>
-    </div>
+  <section class="pe-right">
+    <PlacePicker ref="picker" :sections="sections" :more="favorites.length > FIRST_FAVORITES || hands.length > FIRST_HANDS" :selected="choice" :typed="{ meta: '不上地图' }" starrable
+      @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })">
+      <button v-if="entry.current" type="button" class="pe-link" :disabled="saving" @click="save(null)">清除地点</button>
+    </PlacePicker>
+    <div v-show="point" ref="mapHost" class="pe-map"></div>
+    <SaveButton :blocked="blocked" :saving="saving" :error="error" @save="save(choice)" />
   </section>
-
-  <Teleport :to="footer">
-    <p v-if="error" class="pe-error" role="alert">{{ error }}</p>
-    <footer class="pe-foot">
-      <div class="pe-foot-left">
-        <button v-if="entry.current" type="button" class="pe-link" :disabled="saving" @click="save(null)">清除地点</button>
-      </div>
-      <div class="pe-foot-right">
-        <button type="button" class="act-btn quiet" :disabled="saving" @click="emit('cancel')">取消</button>
-        <button v-tooltip="blocked" type="button" class="act-btn primary" :disabled="saving"
-          :aria-disabled="blocked ? 'true' : undefined" :aria-description="blocked || undefined"
-          @click="choice && !blocked && save(choice)">保存</button>
-      </div>
-    </footer>
-  </Teleport>
 </template>
 
 <script setup lang="ts">
-/** 给没有 GPS 的照片填地点：左边选地点，右边选照片、在地图上拖图钉调整位置 */
+/** 「未标地点」：给没有 GPS 的照片选地点，在地图上拖图钉调整位置 */
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { PlaceGroupSummary } from '../../../stores/photos'
-import { fillPlaces, suggestionChoice, type FavoritePlace, type LatLng, type PlaceChoice, type PlaceSuggestion, type UnplacedPhoto } from '../../../utils/placesApi'
-import { wallClock } from './placeText'
-import { isAllSelected, toggleAllSelected } from '../../../utils/gallerySelection'
-import { usePlaceMap } from './placeMap'
+import {
+  favoriteChoice, fetchHandNames, fillPlaces, handChoice, matchAlbumPlaces, matchFavorites, matchNames, suggestionChoice,
+  type FavoritePlace, type HandName, type LatLng, type PlaceChoice, type PlaceSuggestion, type UnplacedPhoto,
+} from '../../../utils/placesApi'
+import { defaultPicked } from '../placeScope'
+import PhotoStage, { type StagePhoto } from './PhotoStage.vue'
 import PlacePicker from './PlacePicker.vue'
+import SaveButton from './SaveButton.vue'
+import { usePlaceMap } from './placeMap'
+import { wallClock } from './placeText'
 
 export interface FillEntry {
   id: string
@@ -67,39 +38,40 @@ const props = defineProps<{
   entry: FillEntry
   favorites: FavoritePlace[]
   groups: PlaceGroupSummary[]
-  /** 从查看器打开时的那张照片：默认只选它；从菜单打开时默认全选 */
+  /** 从查看器打开时的那张照片 */
   currentId: string | null
-  footer: HTMLElement
 }>()
 const emit = defineEmits<{
-  (e: 'saved', previous: unknown[], cleared: boolean): void
-  (e: 'star', c: PlaceChoice): void
-  (e: 'cancel'): void
+  (e: 'saved', r: { previous: unknown[]; photoIds: string[]; cleared: boolean }): void
+  (e: 'star', name: string, at: LatLng): void
 }>()
 
-const pickerRef = ref<InstanceType<typeof PlacePicker> | null>(null)
+const stage = ref<InstanceType<typeof PhotoStage> | null>(null)
+const picker = ref<InstanceType<typeof PlacePicker> | null>(null)
 const choice = shallowRef<PlaceChoice | null>(null)
 const point = shallowRef<LatLng | null>(null)
 const picked = ref(new Set<string>())
+const hands = shallowRef<HandName[]>([])
 const saving = ref(false)
 const error = ref('')
 let initial = ''
 
-const defaultPicked = () => {
-  const ids = props.entry.photos.map((p) => p.id)
-  return new Set(props.currentId && ids.includes(props.currentId) ? [props.currentId] : ids)
-}
+const stagePhotos = computed<StagePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, imageUrl: p.imageUrl, label: wallClock(p.dateTaken) })))
 const state = () => JSON.stringify([choice.value?.key ?? null, point.value, [...picked.value].sort()])
 
 // 换了一段照片：默认选中最近的推荐（保存才算确认）
-watch(() => props.entry, () => {
-  pickerRef.value?.reset()
+watch(() => props.entry, async (entry) => {
+  picker.value?.reset()
   error.value = ''
-  saving.value = false
-  const first = props.entry.current ?? (props.entry.suggestions[0] ? suggestionChoice(props.entry.suggestions[0]) : null)
-  pick(first)
-  picked.value = defaultPicked()
+  hands.value = []
+  pick(entry.current ?? (entry.suggestions[0] ? suggestionChoice(entry.suggestions[0]) : null))
+  picked.value = defaultPicked(entry.photos, props.currentId)
   initial = state()
+  // 没有坐标的照片，周围指推荐地点（或已填的地点）的周围
+  const at = entry.current?.lat != null ? [{ lat: entry.current.lat, lng: entry.current.lng! }] : entry.suggestions
+  if (!at.length) return
+  const list = await fetchHandNames(at.map(({ lat, lng }) => ({ lat, lng }))).catch(() => [])
+  if (entry === props.entry) hands.value = list
 }, { immediate: true })
 
 function pick(c: PlaceChoice | null) {
@@ -107,14 +79,16 @@ function pick(c: PlaceChoice | null) {
   point.value = c?.lat != null && c.lng != null ? { lat: c.lat, lng: c.lng } : null
 }
 
-function toggle(id: string) {
-  const next = new Set(picked.value)
-  if (!next.delete(id)) next.add(id)
-  picked.value = next
+const FIRST_FAVORITES = 3
+const FIRST_HANDS = 5
+function sections(q: string, expanded: boolean): PlaceChoice[][] {
+  if (q) return [matchNames(props.entry.suggestions, q).map(suggestionChoice), matchFavorites(props.favorites, q).map(favoriteChoice), matchNames(hands.value, q).map(handChoice), matchAlbumPlaces(props.groups, q)]
+  return [
+    props.entry.suggestions.map(suggestionChoice),
+    (expanded ? props.favorites : props.favorites.slice(0, FIRST_FAVORITES)).map(favoriteChoice),
+    (expanded ? hands.value : hands.value.slice(0, FIRST_HANDS)).map(handChoice),
+  ]
 }
-const photoIds = computed(() => new Set(props.entry.photos.map((p) => p.id)))
-const allPicked = computed(() => isAllSelected(photoIds.value, picked.value))
-const toggleAll = () => { picked.value = toggleAllSelected(photoIds.value, picked.value) }
 
 const mapHost = ref<HTMLElement | null>(null)
 usePlaceMap(mapHost, () => point.value && choice.value
@@ -126,13 +100,14 @@ const blocked = computed(() => (!choice.value ? '先选择地点' : !picked.valu
 async function save(c: PlaceChoice | null) {
   if (saving.value) return
   const entry = props.entry
+  const photoIds = c ? [...picked.value] : entry.photos.map((p) => p.id)
   saving.value = true
   error.value = ''
   try {
     const place = c && { name: c.name, lat: point.value?.lat ?? null, lng: point.value?.lng ?? null, city: c.city, country: c.country, groupId: c.groupId }
-    const r = await fillPlaces([{ photoIds: c ? [...picked.value] : entry.photos.map((p) => p.id), place }])
+    const r = await fillPlaces([{ photoIds, place }])
     initial = state()
-    emit('saved', r.previous, !c)
+    emit('saved', { previous: r.previous, photoIds, cleared: !c })
   } catch (e: any) {
     if (entry === props.entry) error.value = `保存失败：${e?.message || String(e)}`
   } finally {
@@ -140,5 +115,5 @@ async function save(c: PlaceChoice | null) {
   }
 }
 
-defineExpose({ isDirty: () => state() !== initial, isSaving: () => saving.value })
+defineExpose({ isDirty: () => state() !== initial, isSaving: () => saving.value, stage })
 </script>

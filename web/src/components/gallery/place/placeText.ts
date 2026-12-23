@@ -8,9 +8,11 @@ export function wallClock(wall: string | null): string {
   return t ? `${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}` : ''
 }
 
+/** 「09:05–11:20」；跨天时写明结束在哪天：「19:20–22 日 08:05」 */
 export function clockRange(a: string | null, b: string | null): string {
   const from = wallClock(a)
   const to = wallClock(b)
+  if (from && to && a!.slice(0, 10) !== b!.slice(0, 10)) return `${from}–${localWallTime(b)!.getUTCDate()} 日 ${to}`
   return from && to && from !== to ? `${from}–${to}` : from
 }
 

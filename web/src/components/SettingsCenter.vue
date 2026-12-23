@@ -166,6 +166,8 @@ onBeforeUnmount(() => {
 })
 
 // 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
+// 浏览器后退、切到别的页面时，盖在上面的「地点」跟着关掉（和查看器一样）
+watch(() => route.path, () => { placesOpen.value = false })
 const onMap = computed(() => route.path === '/map' || route.path === '/celestial')
 </script>
 

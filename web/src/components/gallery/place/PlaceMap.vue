@@ -6,7 +6,7 @@
 </template>
 
 <script setup lang="ts">
-// 「地点」对话框里的地图：一枚图钉，可以拖动；常用地点另外画出范围圆和范围内外的照片
+// 「地点」界面里的地图：一枚图钉，可以拖动；常用地点另外画出范围圆和范围内外的照片
 import { ref, watch } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
@@ -33,6 +33,7 @@ let panned = false
 let pin: mapboxgl.Marker | null = null
 let handle: mapboxgl.Marker | null = null
 let handleEl: HTMLDivElement | null = null
+let handleLabel: HTMLSpanElement | null = null
 let draggingHandle = false
 let ro: ResizeObserver | null = null
 setupMapWatchers(() => map)
@@ -89,6 +90,10 @@ function create(tok: string) {
   handleEl.tabIndex = 0
   handleEl.addEventListener('keydown', onHandleKey)
   handle = new mapboxgl.Marker({ element: handleEl, draggable: true }).setLngLat([v.point.lng, v.point.lat])
+  // 半径写在圆点下面，拖动时跟着变
+  handleLabel = document.createElement('span')
+  handleLabel.className = 'pm-handle-label'
+  handleEl.append(handleLabel)
   handleEl.setAttribute('role', 'slider')
   handleEl.setAttribute('aria-label', '范围半径')
   handleEl.setAttribute('aria-valuemin', String(FAVORITE_RADIUS.min))
@@ -129,6 +134,7 @@ function destroy() {
   pin = null
   handle = null
   handleEl = null
+  handleLabel = null
 }
 
 useMapWithToken(source, create, destroy)
@@ -155,12 +161,14 @@ function draw() {
   const at: [number, number] = [v.point.lng, v.point.lat]
   pin?.setLngLat(at)
   pin?.setDraggable(v.draggable)
+  if (pin) pin.getElement().style.visibility = v.pin === false ? 'hidden' : ''
   pin?.getElement().classList.toggle('is-draggable', v.draggable)
   if (v.radius != null && handle && handleEl) {
     if (!draggingHandle) handle.setLngLat(eastOf(v.point, v.radius))
     handle.addTo(map)
     handleEl.setAttribute('aria-valuenow', String(v.radius))
     handleEl.setAttribute('aria-valuetext', `${v.radius} 米`)
+    handleLabel!.textContent = `${v.radius} 米`
   } else handle?.remove()
   const set = (id: string, features: GeoJSON.Feature[]) => (map?.getSource(id) as mapboxgl.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features })
   set('pm-circle', v.radius == null ? [] : [circle(v.point, v.radius)])
@@ -209,6 +217,23 @@ watch(() => props.view, (v, old) => {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.pm :deep(.pm-handle-label) {
+  position: absolute;
+  top: 27px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.78);
+  color: #fff;
+  font-family: var(--font-kaiti);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .pm :deep(.pm-handle:focus-visible) {
