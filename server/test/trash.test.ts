@@ -1,0 +1,417 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { after, before, beforeEach, describe, it } from 'node:test'
+import sharp from 'sharp'
+import { useTempHome } from './helpers'
+import { rawBytes, twoTone } from './rawFixture'
+import type { Recycler, RecycleOutcome } from '../src/services/recycleBin'
+
+/**
+ * 垃圾桶与删除。照片都是在临时目录里现做的；除了最后一项（只在 Windows 上）用真的回收站，
+ * 其余用假的：成功就把文件挪进临时目录里的 bin，失败就原样不动
+ */
+const home = useTempHome()
+const { getDB, prepareDB } = await import('../src/db')
+const { PATHS } = await import('../src/config')
+const { scanOnce, normalizeKey } = await import('../src/services/scan')
+const { KEEP_DAYS, purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
+const { addToTrash, chooseFiles, putBack, setDefaultFiles, startDelete, trashState } = await import('../src/services/trash')
+const { getTask } = await import('../src/services/tasks')
+const { openRecycler } = await import('../src/services/recycleBin')
+const { exiftool } = await import('exiftool-vendored')
+
+const lib = path.join(home.dir, 'lib')
+const binDir = path.join(home.dir, 'bin')
+const at = (name: string) => path.join(lib, name)
+const key = (name: string) => normalizeKey(at(name))
+const T0 = new Date('2024-05-01T08:00:00.000Z')
+
+let raw: Buffer
+async function put(name: string, r = 100) {
+  fs.mkdirSync(lib, { recursive: true })
+  fs.writeFileSync(at(name), /\.arw$/i.test(name) ? raw : await sharp({ create: { width: 90, height: 60, channels: 3, background: { r, g: 90, b: 90 } } }).jpeg().toBuffer())
+  fs.utimesSync(at(name), T0, T0)
+}
+const scan = () => scanOnce(lib, undefined, 2)
+const row = (name: string) => getDB().prepare('SELECT * FROM photos WHERE storageKey = ?').get(key(name)) as any
+const id = (name: string) => row(name).id as string
+const count = (table: string) => getDB().prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get()
+const exists = (name: string) => fs.existsSync(at(name))
+const fromBin = (name: string) => fs.renameSync(path.join(binDir, name), at(name))
+const inTrash = () => trashState().items.map((i) => i.id)
+
+function fakeBin(fail: Record<string, RecycleOutcome> = {}, onFile?: (name: string) => void): Recycler {
+  return {
+    async recycle(file) {
+      const name = path.basename(file)
+      onFile?.(name)
+      if (fail[name]) return fail[name]
+      fs.renameSync(file, path.join(binDir, name))
+      return null
+    },
+    close: () => {},
+  }
+}
+
+async function deleteAll(bin: Recycler = fakeBin()) {
+  const { task } = startDelete({ rev: trashState().rev }, () => bin)
+  while (['queued', 'running'].includes(getTask(task.id)!.status)) await new Promise((r) => setTimeout(r, 5))
+  const done = getTask(task.id)!
+  assert.notEqual(done.status, 'failed', done.error)
+  return done.result as { deleted: number; failed: number }
+}
+
+/** 主人手动做的数据：放进相册并当封面、有移动记录、标成片、单张地名、整组地名 */
+function mark(photoId: string) {
+  const db = getDB()
+  const now = new Date().toISOString()
+  const album = (name: string) => Number(db.prepare('INSERT INTO albums (name, coverPhotoId, createdAt, updatedAt) VALUES (?, ?, ?, ?)').run(name, photoId, now, now).lastInsertRowid)
+  const [a, b] = [album('a'), album('b')]
+  const join = db.prepare('INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, ?, ?)')
+  join.run(a, photoId, -1, now)
+  join.run(b, photoId, 1, now)
+  db.prepare('INSERT INTO album_moves (photoId, fromAlbumId, toAlbumId, movedAt) VALUES (?, ?, ?, ?)').run(photoId, a, b, now)
+  db.prepare("UPDATE photos SET portfolioPick = 1, placeOverride = '湖边' WHERE id = ?").run(photoId)
+}
+const age = (days: number) => {
+  const t = new Date(Date.now() - days * 86_400_000).toISOString()
+  getDB().prepare('UPDATE deleted_photos SET deletedAt = ?').run(t)
+  getDB().prepare('UPDATE deleted_files SET deletedAt = ?').run(t)
+}
+function assertMarked(name: string, photoId: string) {
+  const r = row(name)
+  assert.equal(r.id, photoId)
+  assert.equal(r.portfolioPick, 1)
+  assert.equal(r.placeOverride, '湖边')
+  assert.deepEqual(getDB().prepare('SELECT photoId, mode FROM album_photos ORDER BY mode').all(), [{ photoId, mode: -1 }, { photoId, mode: 1 }])
+  assert.equal(getDB().prepare('SELECT photoId FROM album_moves').pluck().get(), photoId)
+  assert.deepEqual(getDB().prepare('SELECT coverPhotoId FROM albums').pluck().all(), [photoId, photoId])
+}
+
+before(async () => {
+  prepareDB()
+  raw = rawBytes({ embedded: await twoTone(300, 200) })
+})
+beforeEach(() => {
+  getDB().exec('DELETE FROM trash; DELETE FROM deleted_photos; DELETE FROM deleted_files; DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM settings')
+  for (const d of [lib, binDir]) {
+    fs.rmSync(d, { recursive: true, force: true })
+    fs.mkdirSync(d, { recursive: true })
+  }
+})
+after(async () => {
+  await exiftool.end()
+  await home.cleanup()
+})
+
+describe('垃圾桶', () => {
+  it('放进、放回都不动文件；放回后能原样撤销', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    const a = id('a.jpg')
+    addToTrash({ ids: [a, 'none'] })
+    chooseFiles({ ids: [a], files: 'raw' })
+    assert.deepEqual(trashState().items, [{ id: a, files: 'raw', error: null }])
+    const { undo } = putBack({ ids: [a] })
+    assert.deepEqual(inTrash(), [])
+    addToTrash(undo)
+    assert.equal(trashState().items[0].files, 'raw')
+    assert.ok(exists('a.jpg') && exists('a.arw'))
+    assert.throws(() => addToTrash({ ids: ['none'] }), /照片不存在/)
+  })
+
+  it('撤销放回后，照片回到原来的位置', async () => {
+    for (const n of ['a.jpg', 'b.jpg', 'c.jpg']) await put(n)
+    await scan()
+    const ids = ['a.jpg', 'b.jpg', 'c.jpg'].map(id)
+    for (const one of ids) {
+      addToTrash({ ids: [one] })
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    addToTrash(putBack({ ids: [ids[1]] }).undo)
+    assert.deepEqual(trashState().items.map((i) => i.id), ids)
+  })
+
+  it('删除哪个文件：没单独选过的跟着默认值，单独选的不影响默认值', async () => {
+    for (const n of ['a.jpg', 'a.arw', 'b.jpg', 'b.arw', 'c.jpg', 'd.arw']) await put(n)
+    await scan()
+    addToTrash({ ids: [id('a.jpg'), id('b.jpg'), id('c.jpg'), id('d.arw')] })
+    assert.deepEqual(trashState().counts, { jpg: 3, raw: 3, other: 0 })
+    chooseFiles({ ids: [id('a.jpg'), id('c.jpg')], files: 'jpg' })
+    assert.equal(trashState().defaultFiles, 'both')
+    assert.deepEqual(trashState().counts, { jpg: 3, raw: 2, other: 0 })
+    setDefaultFiles({ files: 'raw' })
+    assert.deepEqual(trashState().items.map((i) => i.files), ['jpg', 'raw', null, null])
+    assert.deepEqual(trashState().counts, { jpg: 2, raw: 2, other: 0 })
+  })
+
+  it('清单和确认时看到的不一样就不删；确认后放回或改选的那张不删', async () => {
+    for (const n of ['a.jpg', 'b.jpg', 'c.jpg', 'c.arw']) await put(n)
+    await scan()
+    const [a, b, c] = [id('a.jpg'), id('b.jpg'), id('c.jpg')]
+    addToTrash({ ids: [a, b] })
+    const { rev } = trashState()
+    addToTrash({ ids: [c] })
+    assert.throws(() => startDelete({ rev }), /有变化/)
+    assert.throws(() => startDelete({}), /有变化/)
+    const r = await deleteAll(fakeBin({}, (n) => {
+      if (n !== 'a.jpg') return
+      putBack({ ids: [b] })
+      chooseFiles({ ids: [c], files: 'raw' })
+    }))
+    assert.deepEqual(r, { deleted: 1, failed: 0, cancelled: false })
+    assert.ok(!exists('a.jpg') && exists('b.jpg') && exists('c.jpg') && exists('c.arw'))
+    assert.deepEqual(inTrash(), [c])
+  })
+
+  it('重新扫描后，单独放进垃圾桶的 RAW 不会让后来配上的 JPG 跟着被删', async () => {
+    await put('a.jpg')
+    fs.mkdirSync(at('raw'), { recursive: true })
+    await put('raw/a.arw')
+    await scan()
+    addToTrash({ ids: [id('raw/a.arw')] })
+    fs.renameSync(at('raw/a.arw'), at('a.ARW'))
+    await scan()
+    assert.equal(count('photos'), 1)
+    assert.deepEqual(inTrash(), [])
+  })
+})
+
+describe('删除', () => {
+  it('整张删掉：文件进回收站，记录、缩略图清掉，其他照片不受影响', async () => {
+    for (const n of ['a.jpg', 'a.arw', 'b.jpg']) await put(n)
+    await scan()
+    const thumb = path.join(PATHS.THUMBS_BASE_PATH, row('a.jpg').thumbnailKey)
+    assert.ok(fs.existsSync(thumb))
+    addToTrash({ ids: [id('a.jpg')] })
+    assert.deepEqual(await deleteAll(), { deleted: 1, failed: 0, cancelled: false })
+    assert.deepEqual(fs.readdirSync(binDir).sort(), ['a.arw', 'a.jpg'])
+    assert.ok(!fs.existsSync(thumb) && exists('b.jpg'))
+    assert.equal(count('photos'), 1)
+    assert.deepEqual(inTrash(), [])
+  })
+
+  it('只删 JPG：RAW 不动，照片改用 RAW，编号和手动数据不变', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    const a = id('a.jpg')
+    mark(a)
+    addToTrash({ ids: [a] })
+    chooseFiles({ ids: [a], files: 'jpg' })
+    await deleteAll()
+    assert.deepEqual(fs.readFileSync(at('a.arw')), raw)
+    assert.equal(exists('a.jpg'), false)
+    assertMarked('a.arw', a)
+    assert.equal(row('a.arw').rawKey, null)
+    assert.deepEqual([row('a.arw').width, row('a.arw').mimeType], [300, 'image/x-raw'])
+    assert.deepEqual(inTrash(), [])
+    // 还原 JPG 后重新扫描，合回同一张
+    fromBin('a.jpg')
+    await scan()
+    assertMarked('a.jpg', a)
+    assert.equal(row('a.jpg').rawKey, key('a.arw'))
+  })
+
+  it('只删 RAW：JPG 不动，其他都不变', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    const before = row('a.jpg')
+    const bytes = fs.readFileSync(at('a.jpg'))
+    addToTrash({ ids: [before.id] })
+    chooseFiles({ ids: [before.id], files: 'raw' })
+    await deleteAll()
+    assert.deepEqual(fs.readFileSync(at('a.jpg')), bytes)
+    assert.equal(exists('a.arw'), false)
+    assert.deepEqual(row('a.jpg'), { ...before, rawKey: null })
+    assert.deepEqual(inTrash(), [])
+  })
+
+  it('放不进回收站：文件仍在原处，照片留在垃圾桶里并写明原因', async () => {
+    await put('a.jpg')
+    await scan()
+    const before = row('a.jpg')
+    addToTrash({ ids: [before.id] })
+    assert.deepEqual(await deleteAll(fakeBin({ 'a.jpg': 'no-bin' })), { deleted: 0, failed: 1, cancelled: false })
+    assert.ok(exists('a.jpg'))
+    assert.deepEqual(row('a.jpg'), before)
+    assert.deepEqual(trashState().items, [{ id: before.id, files: null, error: '所在位置不支持 Windows 回收站' }])
+    assert.equal(count('deleted_photos') as number + (count('deleted_files') as number), 0)
+  })
+
+  it('中途失败：没有删掉的仍在垃圾桶里，已经删掉的不受影响', async () => {
+    for (const n of ['a.jpg', 'b.jpg', 'c.jpg']) await put(n)
+    await scan()
+    const b = id('b.jpg')
+    const c = id('c.jpg')
+    addToTrash({ ids: [id('a.jpg'), b, c] })
+    // 从第二个文件起，回收站进程断了
+    let broken = false
+    const good = fakeBin()
+    const bin: Recycler = { recycle: async (f) => (broken ? 'failed' : ((broken = true), good.recycle(f))), close: () => {} }
+    assert.deepEqual(await deleteAll(bin), { deleted: 1, failed: 2, cancelled: false })
+    assert.ok(!exists('a.jpg') && exists('b.jpg') && exists('c.jpg'))
+    assert.deepEqual(inTrash(), [b, c])
+    assert.equal(count('photos'), 2)
+  })
+
+  it('同名的两个文件只删成一个：另一个还在，照片留在垃圾桶里', async () => {
+    for (const n of ['a.jpg', 'a.arw', 'b.jpg', 'b.arw']) await put(n)
+    await scan()
+    const [a, b] = [id('a.jpg'), id('b.jpg')]
+    addToTrash({ ids: [a, b] })
+    await deleteAll(fakeBin({ 'a.arw': 'in-use', 'b.jpg': 'in-use' }))
+    assert.deepEqual([exists('a.jpg'), exists('a.arw'), exists('b.jpg'), exists('b.arw')], [false, true, true, false])
+    assert.equal(id('a.arw'), a)
+    assert.equal(id('b.jpg'), b)
+    assert.deepEqual(trashState().items.map((i) => [i.id, i.files, i.error]), [[a, null, '文件正在被其他软件使用'], [b, null, '文件正在被其他软件使用']])
+    await deleteAll()
+    assert.equal(count('photos'), 0)
+  })
+})
+
+describe('从回收站还原', () => {
+  it('30 天内：编号、手动成片标记、地名、相册记录都恢复', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    // 编号不等于路径算出来的（换过图库位置的照片）也要认得回来
+    getDB().prepare("UPDATE photos SET id = 'moved-id'").run()
+    mark('moved-id')
+    addToTrash({ ids: ['moved-id'] })
+    await deleteAll()
+    assert.equal(count('photos'), 0)
+    age(KEEP_DAYS - 1)
+    await scan()
+    fromBin('a.jpg')
+    fromBin('a.arw')
+    await scan()
+    assertMarked('a.jpg', 'moved-id')
+    assert.equal(row('a.jpg').rawKey, key('a.arw'))
+    assert.deepEqual([count('deleted_photos'), count('deleted_files')], [0, 0])
+  })
+
+  it('两个文件分两次删，只还原先删的 JPG 也认得回来', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    const a = id('a.jpg')
+    mark(a)
+    addToTrash({ ids: [a] })
+    chooseFiles({ ids: [a], files: 'jpg' })
+    await deleteAll()
+    addToTrash({ ids: [a] })
+    await deleteAll()
+    fromBin('a.jpg')
+    await scan()
+    assertMarked('a.jpg', a)
+  })
+
+  it('整组的手动地名：组随照片删空了，还原后写回新组', async () => {
+    await put('a.jpg')
+    await scan()
+    const { assignPlaceGroups, resolvePhotos } = await import('../src/services/places')
+    const a = id('a.jpg')
+    const gps = () => getDB().prepare('UPDATE photos SET latitude = 30.25, longitude = 120.15 WHERE id = ?').run(a)
+    gps()
+    assignPlaceGroups()
+    getDB().prepare("UPDATE place_groups SET overrideName = '断桥'").run()
+    addToTrash({ ids: [a] })
+    await deleteAll()
+    assert.equal(count('place_groups'), 0)
+    fromBin('a.jpg')
+    // 测试照片没有 GPS，入库时补上
+    getDB().exec("CREATE TRIGGER gps AFTER INSERT ON photos BEGIN UPDATE photos SET latitude = 30.25, longitude = 120.15 WHERE id = NEW.id; END")
+    try {
+      await scan()
+    } finally {
+      getDB().exec('DROP TRIGGER gps')
+    }
+    resolvePhotos()
+    assert.equal(getDB().prepare('SELECT overrideName FROM place_groups').pluck().get(), '断桥')
+    assert.equal(row('a.jpg').locationName, '断桥')
+  })
+
+  it('超过 30 天：保留的信息自动清除，再还原当作新照片', async () => {
+    for (const n of ['a.jpg', 'b.jpg']) await put(n)
+    await scan()
+    const a = id('a.jpg')
+    mark(a)
+    addToTrash({ ids: [a] })
+    await deleteAll()
+    age(KEEP_DAYS + 1)
+    assert.equal(purgeDeletedPhotos(), 1)
+    for (const t of ['deleted_photos', 'deleted_files', 'album_photos', 'album_moves']) assert.equal(count(t), 0, t)
+    assert.deepEqual(getDB().prepare('SELECT coverPhotoId FROM albums').pluck().all(), [null, null])
+    fromBin('a.jpg')
+    await scan()
+    assert.deepEqual([row('a.jpg').portfolioPick, row('a.jpg').placeOverride], [null, null])
+    assert.equal(count('photos'), 2)
+  })
+
+  it('超过 30 天、软件一直没开过：扫描时先清除，不会恢复', async () => {
+    await put('a.jpg')
+    await scan()
+    mark(id('a.jpg'))
+    addToTrash({ ids: [id('a.jpg')] })
+    await deleteAll()
+    age(KEEP_DAYS + 1)
+    fromBin('a.jpg')
+    await scan()
+    assert.deepEqual([row('a.jpg').portfolioPick, row('a.jpg').placeOverride, count('album_photos'), count('album_moves')], [null, null, 0, 0])
+  })
+
+  it('清除只针对软件删除的照片，不动移除图库后留着的相册记录', async () => {
+    await put('a.jpg')
+    await scan()
+    mark(id('a.jpg'))
+    getDB().prepare('DELETE FROM photos').run()
+    purgeDeletedPhotos()
+    assert.equal(count('album_photos'), 2)
+  })
+
+  it('原处放进来的是另一张照片：不接手原来那张的标记和相册', async () => {
+    await put('a.jpg')
+    await scan()
+    const a = id('a.jpg')
+    mark(a)
+    addToTrash({ ids: [a] })
+    await deleteAll()
+    fs.writeFileSync(at('a.jpg'), await twoTone(80, 40))
+    await scan()
+    assert.notEqual(id('a.jpg'), a)
+    assert.equal(row('a.jpg').portfolioPick, null)
+  })
+
+  it('文件已进回收站、记录还没删软件就关了：下次扫描照样保留', async () => {
+    await put('a.jpg')
+    await scan()
+    const a = id('a.jpg')
+    mark(a)
+    addToTrash({ ids: [a] })
+    fs.renameSync(at('a.jpg'), path.join(binDir, 'a.jpg'))
+    await scan()
+    assert.deepEqual([count('photos'), inTrash().length], [0, 0])
+    fromBin('a.jpg')
+    await scan()
+    assertMarked('a.jpg', a)
+  })
+
+  it('真的回收站：刚看过、刚扫描过的照片也能放进去', { skip: process.platform !== 'win32' }, async () => {
+    await put('photomap-test-real.jpg')
+    await put('photomap-test-real.arw')
+    await scan()
+    const a = id('photomap-test-real.jpg')
+    await sharp(at('photomap-test-real.jpg')).toBuffer()
+    addToTrash({ ids: [a] })
+    chooseFiles({ ids: [a], files: 'jpg' })
+    assert.deepEqual(await deleteAll(openRecycler()), { deleted: 1, failed: 0, cancelled: false })
+    assert.ok(!exists('photomap-test-real.jpg') && exists('photomap-test-real.arw'))
+    addToTrash({ ids: [a] })
+    assert.deepEqual(await deleteAll(openRecycler()), { deleted: 1, failed: 0, cancelled: false })
+    assert.equal(exists('photomap-test-real.arw'), false)
+  })
+})

@@ -16,7 +16,7 @@
 import crypto from 'node:crypto'
 import { samePath } from '../utils/folderPath'
 
-export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic'
+export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 type Lane = 'disk' | 'net'
 
@@ -28,6 +28,7 @@ const LANE_OF: Record<TaskKind, Lane> = {
   'mini-thumb': 'disk',
   thumb: 'disk',
   heic: 'disk',
+  delete: 'disk',
   geocode: 'net',
 }
 

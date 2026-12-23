@@ -21,6 +21,7 @@ import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
+import { applyDeletedMarks, deletedPhotoOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, purgeDeletedPhotos } from './deletedPhotos'
 import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
 import sharp from 'sharp'
 import { performance } from 'node:perf_hooks';
@@ -38,12 +39,13 @@ const IMG_HEIC = 'image/heic'
  * 新照片的 id：sha1(路径)。
  * 照片 id 在入库后不再随路径变化（重新指定图库位置只改路径、不改 id），
  * 所以旧路径的 sha1 可能还被已搬走的照片占着（之后又有别的照片放进旧路径）；撞上时加序号换一个，id 不能重复。
+ * 刚删除、还在保留期的照片也占着自己的 id：同一路径放进来的另一张照片不能接手它的相册记录。
  */
 export function newPhotoId(storageKey: string): string {
   const db = getDB()
   const taken = db.prepare('SELECT 1 FROM photos WHERE id = ?')
   let id = crypto.createHash('sha1').update(storageKey).digest('hex')
-  for (let n = 1; taken.get(id); n++) {
+  for (let n = 1; taken.get(id) || isDeletedPhotoId(id); n++) {
     id = crypto.createHash('sha1').update(`${storageKey}\n${n}`).digest('hex')
   }
   return id
@@ -182,6 +184,8 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     db.prepare('DELETE FROM album_photos WHERE photoId = ?').run(rawId)
     db.prepare('UPDATE album_moves SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('UPDATE albums SET coverPhotoId = ? WHERE coverPhotoId = ?').run(jpegId, rawId)
+    // 垃圾桶里的选择不并过来：放进去的是 RAW 那一条，不能让 JPG 跟着被删
+    db.prepare('DELETE FROM trash WHERE photoId = ?').run(rawId)
     db.prepare('DELETE FROM photos WHERE id = ?').run(rawId)
   })()
   for (const [dir, key] of [[PATHS.THUMBS_BASE_PATH, raw.thumbnailKey], [PATHS.MINI_THUMBS_BASE_PATH, raw.miniThumbnailKey]] as const) {
@@ -470,7 +474,8 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     if (held) return { file, fileName, status: 'existing' }
     const rawKey = nextRawKey(pairedRaw, existing?.rawKey, listed)
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
-    const id = existing?.id ?? newPhotoId(storageKey)
+    // 从回收站还原的照片用回原来的 id，相册记录和手动标记才接得上
+    const id = existing?.id ?? (await deletedPhotoOf([storageKey, pairedRaw])) ?? newPhotoId(storageKey)
 
     // 预计缓存文件名与路径（统一由照片 id 推出）
     const expectedThumbName = thumbFileName(id)
@@ -638,6 +643,101 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
   }
 }
 
+/** 把一张照片的处理结果写下来：缩略图等缓存文件和数据库里的一行 */
+async function writeProcessed(result: ProcessFileResult): Promise<void> {
+  // 写缩略图文件
+  if (result.thumbPath && result.thumbnailBuffer) {
+    await fsp.mkdir(path.dirname(result.thumbPath), { recursive: true })
+    await fsp.writeFile(result.thumbPath, result.thumbnailBuffer)
+  }
+  // 写迷你缩略图文件
+  if (result.miniThumbPath && result.miniThumbnailBuffer) {
+    await fsp.mkdir(path.dirname(result.miniThumbPath), { recursive: true })
+    await fsp.writeFile(result.miniThumbPath, result.miniThumbnailBuffer)
+  }
+  // 写预览文件；新记录里没有预览（不再需要，或这次没生成成功）时，清掉原来留下的旧文件（on-demand 保留的不删）
+  if (result.previewKey && result.previewBuffer) {
+    await writeScreenPreview(result.previewKey, result.previewBuffer)
+  } else if (result.oldPreviewKey && !result.keepOldPreview) {
+    removeScreenPreview(result.oldPreviewKey)
+  }
+
+  const db = getDB()
+  // 写入数据库
+  if (result.photoData) {
+    const row = result.photoData
+    const isExisting = row._isExisting
+    delete row._isExisting
+
+    if (isExisting) {
+      const stmt = db.prepare(`UPDATE photos SET
+        title=@title, description=@description,
+        width=@width, height=@height, aspectRatio=@aspectRatio,
+        dateTaken=@dateTaken, tzOffset=@tzOffset, tzInferred=@tzInferred, timePending=@timePending, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
+        fileSize=@fileSize, lastModified=@lastModified,
+        originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash, thumbhash=@thumbhash,
+        miniThumbnailKey=@miniThumbnailKey, miniThumbnailUrl=@miniThumbnailUrl,
+        tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
+        isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
+        mimeType=@mimeType, scanRoot=@scanRoot, rawKey=@rawKey, rawNoPreview=@rawNoPreview,
+        previewKey=@previewKey, previewUrl=@previewUrl, previewSize=@previewSize, previewLastViewedAt=@previewLastViewedAt,
+        software=@software, creatorTool=@creatorTool, modifyDate=@modifyDate,
+        subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
+        crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
+        documentId=@documentId, originalDocumentId=@originalDocumentId,
+        preservedFileName=@preservedFileName, rawFileName=@rawFileName, hasDxoXmp=@hasDxoXmp,
+        releaseMode=@releaseMode, releaseMode2=@releaseMode2, seqNumber=@seqNumber,
+        shutterCount=@shutterCount, bodySerial=@bodySerial, burstUuid=@burstUuid,
+        bracketMode=@bracketMode, bracketShot=@bracketShot, focusPosition=@focusPosition
+        WHERE id=@id`)
+      stmt.run(row)
+    } else {
+      const keys = Object.keys(row)
+      const placeholders = keys.map((k) => `@${k}`).join(',')
+      const stmt = db.prepare(`INSERT INTO photos (${keys.join(',')}) VALUES (${placeholders})`)
+      stmt.run(row)
+      applyDeletedMarks(row.id)
+    }
+  }
+}
+
+/**
+ * JPG 已经不在、同名 RAW 还在的照片，立即改用 RAW：id 不变，重读照片信息，重做缩略图和预览。
+ * 与扫描时遇到这种情况是同一套处理。RAW 读不了时返回 false，保留原来的一行，下次扫描再试
+ */
+export async function switchToRaw(id: string): Promise<boolean> {
+  const row = getDB().prepare('SELECT rawKey, scanRoot FROM photos WHERE id = ?').get(id) as { rawKey: string | null; scanRoot: string | null } | undefined
+  if (!row?.rawKey) return false
+  const root = row.scanRoot ?? path.posix.dirname(row.rawKey)
+  const result = await processPhotoFile(path.normalize(row.rawKey), root, getPreviewMode(root), getDisabledFeatures(root), new Map(), new Set([row.rawKey]))
+  if (result.status !== 'updated' || result.photoData?.id !== id) return false
+  await writeProcessed(result)
+  return true
+}
+
+/** 删掉一张照片的记录和它的缓存文件，不碰原图，也不动相册记录。返回是否删掉了缩略图 */
+export function removePhotoRecord(r: { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }): boolean {
+  getDB().transaction(() => {
+    getDB().prepare('DELETE FROM trash WHERE photoId = ?').run(r.id)
+    getDB().prepare('DELETE FROM photos WHERE id = ?').run(r.id)
+  })()
+  const unlink = (dir: string, key: string): boolean => {
+    try {
+      const file = safeJoin(dir, key)
+      if (!fs.existsSync(file)) return false
+      fs.unlinkSync(file)
+      return true
+    } catch {
+      return false // 缓存文件删不掉不影响照片记录
+    }
+  }
+  const thumb = !!r.thumbnailKey && unlink(PATHS.THUMBS_BASE_PATH, r.thumbnailKey)
+  unlink(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey || miniThumbFileName(r.id))
+  removeScreenPreview(r.previewKey) // 屏幕尺寸预览
+  unlink(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id)) // HEIC 的预览图
+  return thumb
+}
+
 // shouldCancel：每处理完一张照片检查一次，返回 true 就在当前这张写完后停下
 export async function scanOnce(
   folderPath?: string,
@@ -699,6 +799,8 @@ export async function scanOnce(
   const pairs = pairRawFiles([...listed])
   const pairedRaws = new Set(pairs.values())
   const files = allFiles.filter((f) => !pairedRaws.has(normalizeKey(f)))
+
+  purgeDeletedPhotos() // 过了保留期的先清掉，这次扫描按新照片入库
 
   const totalFiles = files.length
   let processedFiles = 0
@@ -793,64 +895,13 @@ export async function scanOnce(
         scanErrors.push({ file: normalizeKey(result.file), reason: result.errorReason ?? 'unknown' })
         console.error('Scan error for', result.file, result.error)
       } else if (result.status === 'added' || result.status === 'updated') {
-        // 写缩略图文件
-        if (result.thumbPath && result.thumbnailBuffer) {
-          await fsp.mkdir(path.dirname(result.thumbPath), { recursive: true })
-          await fsp.writeFile(result.thumbPath, result.thumbnailBuffer)
-        }
-        // 写迷你缩略图文件
-        if (result.miniThumbPath && result.miniThumbnailBuffer) {
-          await fsp.mkdir(path.dirname(result.miniThumbPath), { recursive: true })
-          await fsp.writeFile(result.miniThumbPath, result.miniThumbnailBuffer)
-        }
-        // 写预览文件；新记录里没有预览（不再需要，或这次没生成成功）时，清掉原来留下的旧文件（on-demand 保留的不删）
-        if (result.previewKey && result.previewBuffer) {
-          await writeScreenPreview(result.previewKey, result.previewBuffer)
-        } else if (result.oldPreviewKey && !result.keepOldPreview) {
-          removeScreenPreview(result.oldPreviewKey)
-        }
-
-        // 写入数据库
-        if (result.photoData) {
-          const row = result.photoData
-          const isExisting = row._isExisting
-          delete row._isExisting
-
-          // const start = performance.now()
-          if (isExisting) {
-            const stmt = db.prepare(`UPDATE photos SET
-              title=@title, description=@description,
-              width=@width, height=@height, aspectRatio=@aspectRatio,
-              dateTaken=@dateTaken, tzOffset=@tzOffset, tzInferred=@tzInferred, timePending=@timePending, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
-              fileSize=@fileSize, lastModified=@lastModified,
-              originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash, thumbhash=@thumbhash,
-              miniThumbnailKey=@miniThumbnailKey, miniThumbnailUrl=@miniThumbnailUrl,
-              tags=@tags, exif=@exif, latitude=@latitude, longitude=@longitude,
-              isLivePhoto=@isLivePhoto, livePhotoVideoUrl=@livePhotoVideoUrl, livePhotoVideoKey=@livePhotoVideoKey,
-              mimeType=@mimeType, scanRoot=@scanRoot, rawKey=@rawKey, rawNoPreview=@rawNoPreview,
-              previewKey=@previewKey, previewUrl=@previewUrl, previewSize=@previewSize, previewLastViewedAt=@previewLastViewedAt,
-              software=@software, creatorTool=@creatorTool, modifyDate=@modifyDate,
-              subSecTimeOriginal=@subSecTimeOriginal, crsProcessVersion=@crsProcessVersion,
-              crsHasSettings=@crsHasSettings, xmpHistory=@xmpHistory, derivedFrom=@derivedFrom,
-              documentId=@documentId, originalDocumentId=@originalDocumentId,
-              preservedFileName=@preservedFileName, rawFileName=@rawFileName, hasDxoXmp=@hasDxoXmp,
-              releaseMode=@releaseMode, releaseMode2=@releaseMode2, seqNumber=@seqNumber,
-              shutterCount=@shutterCount, bodySerial=@bodySerial, burstUuid=@burstUuid,
-              bracketMode=@bracketMode, bracketShot=@bracketShot, focusPosition=@focusPosition
-              WHERE id=@id`)
-            stmt.run(row)
-            updated++
-            updatedFiles.push(result.fileName)
-          } else {
-            const keys = Object.keys(row)
-            const placeholders = keys.map((k) => `@${k}`).join(',')
-            const stmt = db.prepare(`INSERT INTO photos (${keys.join(',')}) VALUES (${placeholders})`)
-            stmt.run(row)
-            added++
-            addedFiles.push(result.fileName)
-          }
-          // const totalTime = performance.now() - start;
-          // console.log(`写入数据库 ${result.fileName}：${totalTime.toFixed(2)}ms`)
+        await writeProcessed(result)
+        if (result.status === 'added') {
+          added++
+          addedFiles.push(result.fileName)
+        } else {
+          updated++
+          updatedFiles.push(result.fileName)
         }
       }
 
@@ -917,34 +968,11 @@ export async function scanOnce(
       } else {
         const deletedRows = findDeletedPhotos(baseAbs, unreadableDirs, failedRaws)
         for (const r of deletedRows) {
-          const rawKey: string = r.storageKey
-          db.prepare('DELETE FROM photos WHERE id = ?').run(r.id)
-          try {
-            const thumb = safeJoin(PATHS.THUMBS_BASE_PATH, r.thumbnailKey ?? '')
-            if (fs.existsSync(thumb)) {
-              fs.unlinkSync(thumb)
-              cleaned++
-              cleanedFiles.push(path.basename(rawKey))
-            }
-          } catch {
-            // ignore thumb cleanup failures
-          }
-          try {
-            const miniKey = r.miniThumbnailKey || miniThumbFileName(r.id)
-            if (miniKey) {
-              const mini = safeJoin(PATHS.MINI_THUMBS_BASE_PATH, miniKey)
-              if (fs.existsSync(mini)) fs.unlinkSync(mini)
-            }
-          } catch {
-            // ignore mini thumb cleanup failures
-          }
-          removeScreenPreview(r.previewKey) // 屏幕尺寸预览
-          try {
-            // HEIC 的预览图（不存在则跳过）
-            const preview = path.join(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id))
-            if (fs.existsSync(preview)) fs.unlinkSync(preview)
-          } catch {
-            // ignore preview cleanup failures
+          // 删到一半软件被关掉的：文件已进回收站、记录还没来得及删，照样保留手动数据
+          if (db.prepare('SELECT 1 FROM trash WHERE photoId = ?').get(r.id)) keepDeletedPhoto(r.id)
+          if (removePhotoRecord(r)) {
+            cleaned++
+            cleanedFiles.push(path.basename(r.storageKey))
           }
         }
       }
@@ -975,6 +1003,7 @@ export async function scanOnce(
   try {
     const g = assignPlaceGroups()
     console.log(`[Scan] Place groups: +${g.created} created, ${g.assigned} assigned, ${g.removed} removed`)
+    finishRestores()
     resolvePhotos()
   } catch (e) {
     console.error('[Scan] Place groups error:', e)
