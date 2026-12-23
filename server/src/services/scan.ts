@@ -2,7 +2,6 @@ import { promises as fsp } from 'node:fs'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import os from 'node:os'
 import { PATHS, IMAGE } from '../config'
 import { buildEditSignals, buildExif, buildSequenceSignals, extractExifData, detectMimeType, type NeededExif } from './exif'
 import { isUnrelatedFile } from '../utils/rawFile'
@@ -17,6 +16,7 @@ import { heicPreviewFileName, miniThumbFileName, screenPreviewFileName, thumbFil
 import { getDisabledFeatures, getPreviewMode, setLastScanAt, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { resolveScanRoot } from './libraryRoot'
 import { getDB } from '../db'
+import { createLimiter, mapInOrder, type Limiter } from '../utils/concurrency'
 import { resolveWithinBase } from '../utils/folderPath'
 import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
@@ -26,9 +26,8 @@ import { classifyScanError, recordScanErrors, type ScanErrorReason } from './sca
 import sharp from 'sharp'
 import { performance } from 'node:perf_hooks';
 
-// 批处理配置：使用CPU核心数
-// const BATCH_SIZE = os.cpus().length
-const BATCH_SIZE = 8
+// 没有指定扫描线程数时用的值（命令行脚本）
+const DEFAULT_THREADS = 8
 
 import { normalizeKey } from '../utils/keys'
 import { broadcastEvent } from './websocket'
@@ -442,7 +441,7 @@ function nextRawKey(pairedRaw: string | null, old: string | null | undefined, li
  * - view：RAW 的画面（最大的自带预览图，没有时用占位图），宽高已按方向转正；普通照片为 null
  * - small：相机自带的小预览图，做缩略图时代替整张原图；没有合适的为 null
  */
-async function readPhotoSource(file: string) {
+async function readPhotoSource(file: string, readGate: Limiter) {
   if (!isRawPath(file)) {
     const info = await extractExifData(file)
     const { metadata, exif, editSignals } = info
@@ -464,9 +463,10 @@ async function readPhotoSource(file: string) {
 }
 
 /**
- * 处理单个照片文件（用于并发批处理）
+ * 处理单个照片文件。readGate：整张读原图的排队，一次只读一张——机械硬盘上几张一起读会互相打断，反而更慢；
+ * 读进内存后各自解码，互不等待
 */
-async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>): Promise<ProcessFileResult> {
+async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, readGate: Limiter): Promise<ProcessFileResult> {
   // 储存时间记录字典，用于记录每个阶段处理时间
   const timers: Record<string, number> = {};
   const start = performance.now();
@@ -514,7 +514,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
 
     timers.exifStart = performance.now();
     // 需要处理：直接传文件路径（性能优化）
-    const { exif, metadata, editSignals, sequenceSignals, tags, small, view, noPreview } = await readPhotoSource(file)
+    const { exif, metadata, editSignals, sequenceSignals, tags, small, view, noPreview } = await readPhotoSource(file, readGate)
     timers.exifEnd = performance.now();
     const captureTime = await readCaptureTime(file, tags, stat.mtime)
     // 按真实内容判断类型（扩展名可能是错的）
@@ -536,9 +536,9 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const thumbName = expectedThumbName
     const thumbAbs = expectedThumbAbs
     timers.thumbStart = performance.now();
-    let viewJpeg: Buffer | undefined
-    const readView = async () => (viewJpeg ??= await view?.read())
-    let thumbSource: string | Buffer = small ?? (await readView()) ?? file
+    let full: Buffer | undefined
+    const readFull = async () => (full ??= await (view ? view.read() : readGate(() => fsp.readFile(file))))
+    let thumbSource: string | Buffer | null = small
     // 使用原始文件路径，不复制文件
     let originalUrl = `/local-image/${encodeURIComponent(absPath)}`
     // HEIC：停用时跳过自动转换（未转换的 HEIC 无法生成缩略图时保持原记录或按出错处理）
@@ -555,7 +555,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
       }
     }
     const aspectRatio = width && height ? width / height : undefined
-    const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash, miniThumbnailBuffer, miniThumbnailVersion } = await generateThumbnail(thumbSource)
+    const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash, miniThumbnailBuffer, miniThumbnailVersion } = await generateThumbnail(thumbSource ?? (await readFull()))
     const miniThumbAbs = path.join(PATHS.MINI_THUMBS_BASE_PATH, expectedMiniThumbName)
     timers.thumbEnd = performance.now();
 
@@ -577,7 +577,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
         }
       } else {
         try {
-          const g = await generateScreenPreview((await readView()) ?? file, plan.edge)
+          const g = await generateScreenPreview(await readFull(), plan.edge)
           previewBuffer = g.buffer
           previewKey = screenPreviewFileName(id)
           previewUrl = screenPreviewUrl(previewKey, g.version)
@@ -673,8 +673,7 @@ export async function scanOnce(
   const scanRoot = resolveScanRoot(rawBase)
   const base = scanRoot || rawBase
 
-  // 使用传入的线程数或默认的BATCH_SIZE
-  const batchSize = threadCount && threadCount > 0 ? threadCount : BATCH_SIZE
+  const threads = threadCount && threadCount > 0 ? threadCount : DEFAULT_THREADS
 
   // 收集详细文件名
   const addedFiles: string[] = []
@@ -754,8 +753,8 @@ export async function scanOnce(
     }
   }
 
-  // 第二遍：批量并发处理文件
-  console.log(`[Scan] 开始并发处理，批次大小: ${batchSize}（${threadCount ? '用户设置' : 'CPU核心数'}）\n`)
+  // 第二遍：同时处理 threads 张，做完一张补一张
+  console.log(`[Scan] 开始处理 ${files.length} 个文件，扫描线程 ${threads}，Node 后台线程 ${process.env.UV_THREADPOOL_SIZE || 4}\n`)
 
   const previewMode = getPreviewMode(scanRoot)
   const disabledFeatures = getDisabledFeatures(scanRoot)
@@ -764,7 +763,8 @@ export async function scanOnce(
   const failedRaws = new Set<string>()
   let changedQuietly = false // 只补读了时间，或只有配对变化
 
-  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed)
+  const readGate = createLimiter(1)
+  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, readGate)
   const processEntry = async (file: string): Promise<ProcessFileResult[]> => {
     const result = await processOne(file)
     const raw = pairs.get(normalizeKey(file))
@@ -774,24 +774,10 @@ export async function scanOnce(
   }
 
   const startTime = Date.now()
-  for (let i = 0; i < files.length && !cancelled; i += batchSize) {
-    if (shouldCancel?.()) {
-      cancelled = true
-      break
-    }
-    const batch = files.slice(i, i + batchSize)
-    const batchStart = i
-    const batchEnd = Math.min(i + batchSize, files.length)
-
-    console.log(`\n处理批次 ${Math.floor(i / batchSize) + 1}/${Math.ceil(files.length / batchSize)} (文件 ${batchStart + 1}-${batchEnd})`)
-
-    // 并发处理这一批文件
-    const results = (await Promise.all(batch.map(processEntry))).flat()
-
-    // 批量写入结果（串行，避免SQLite锁冲突）
+  // 结果按文件顺序逐张写入（串行，避免 SQLite 锁冲突）
+  for await (const results of mapInOrder(files, threads, processEntry, { stop: () => cancelled || !!shouldCancel?.() })) {
     const db = getDB()
-    for (let j = 0; j < results.length; j++) {
-      const result = results[j]
+    for (const result of results) {
       if (!result.extra) processedFiles++
       const resultKey = normalizeKey(result.file)
       processedPaths.add(resultKey)
@@ -879,13 +865,15 @@ export async function scanOnce(
       // 报告进度
       reportProgress('scanning', result.file)
 
-      // 这一张已完整写完；被取消就丢弃本批剩下的结果（它们还没写缩略图和数据库）。已经全部处理完则不算取消
+      // 这一张已完整写完；被取消就丢弃其余已经做好的结果（它们还没写缩略图和数据库）。已经全部处理完则不算取消
       if (processedFiles < totalFiles && shouldCancel?.()) {
         cancelled = true
         break
       }
     }
+    if (cancelled) break
   }
+  if (processedFiles < totalFiles) cancelled = true
 
   // 未变化的照片没有其他写库动作，这里批量补写 scanRoot（单事务）；只在根往外扩时才更新
   if (existingIds.length > 0) {
@@ -924,7 +912,7 @@ export async function scanOnce(
   const avgTime = totalFiles > 0 ? (parseFloat(elapsedTime) / totalFiles * 1000).toFixed(0) : '0'
   console.log(`⏱️  总耗时: ${elapsedTime} 秒`)
   console.log(`⚡ 平均速度: ${avgTime} 毫秒/张`)
-  console.log(`🧵 线程数: ${batchSize}`)
+  console.log(`🧵 线程数: ${threads}`)
 
   // Cleanup for deleted files within the scanned folder only (no global cleanup)
   // 被取消时不清理：没扫完整个文件夹，也让取消尽快结束
