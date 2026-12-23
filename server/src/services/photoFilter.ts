@@ -41,6 +41,7 @@ export type PhotoFilter = {
   timeSlots?: LightSlotKey[] // 光线时段（拍摄地当地时间）
   orientations?: OrientationKey[] // 构图（按已转正的宽高比）
   folders?: string[] // 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」）
+  hasRaw?: true // 有 RAW 文件的照片（同时有 JPG 的也算），不看是哪种后缀；不需要时不写这一项
   fileNames?: string[] // 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」，先后顺序不影响；JPG 和同名 RAW 的文件名都查；规则在 utils/fileName.ts）
 }
 
@@ -63,6 +64,7 @@ const KEYS = [
   'timeSlots',
   'orientations',
   'folders',
+  'hasRaw',
   'fileNames',
 ] as const
 const MAX_VALUES = 500 // 单个字段最多多少个取值，防止误传超大数组
@@ -287,6 +289,11 @@ export function validateFilter(input: unknown): PhotoFilter {
   const folders = folderList(raw.folders)
   if (folders) f.folders = folders
 
+  if (raw.hasRaw != null) {
+    if (raw.hasRaw !== true) bad('hasRaw 只能是 true')
+    f.hasRaw = true
+  }
+
   const fileNames = fileNameList(raw.fileNames)
   if (fileNames) f.fileNames = fileNames
   return f
@@ -312,10 +319,12 @@ export const TAKEN_SQL = (a = 'p') => `taken_ms(${a}.dateTaken, ${a}.tzOffset)`
 const FOCAL_LENGTH_SQL = (a: string) => `(CASE WHEN json_valid(${a}.exif) THEN json_extract(${a}.exif, '$.FocalLength') END)`
 export const FOCAL_MM_SQL = (a = 'p') => `focal_mm(${FOCAL_LENGTH_SQL(a)})`
 export const FOCAL_BAND_SQL = (a = 'p') => `focal_band(${FOCAL_LENGTH_SQL(a)})`
+/** 有没有 RAW 文件（SQL 函数 has_raw 在 db.ts 注册，实现在 utils/rawFile.ts） */
+export const HAS_RAW_SQL = (a = 'p') => `has_raw(${a}.storageKey, ${a}.rawKey)`
 export const LIGHT_SLOT_SQL = (a = 'p') => `light_slot(${a}.dateTaken)`
 export const ORIENTATION_SQL = (a = 'p') => `photo_orientation(${a}.width, ${a}.height, ${a}.aspectRatio)`
 
-export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'name'
+export type FilterDim = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'raw' | 'name'
 
 /** 一个维度的条件；文件名条件几个都要符合，所以每个单独一项（value 是那一个文字） */
 export type FilterClause = { dim: FilterDim; where: string; params: unknown[]; value?: string }
@@ -434,6 +443,9 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
   }
 
   end('folder')
+
+  if (f.hasRaw) conds.push(`${HAS_RAW_SQL(alias)} = 1`)
+  end('raw')
 
   for (const x of f.fileNames ?? []) {
     out.push({ dim: 'name', where: `file_name_contains(${alias}.storageKey, ${alias}.rawKey, ?) = 1`, params: [x.toLowerCase()], value: x })

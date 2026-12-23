@@ -17,7 +17,8 @@ const { scanOnce, normalizeKey } = await import('../src/services/scan')
 const { applyRelocate } = await import('../src/services/libraryRelocate')
 const { runThumbBackfill } = await import('../src/services/thumbBackfill')
 const { ensureScreenPreview } = await import('../src/services/screenPreview')
-const { isSmallPreview, pairRawFiles, RAW_MIME, readRawImage } = await import('../src/services/raw')
+const { isSmallPreview, orientationFromRotation, pairRawFiles, RAW_MIME, readRawImage } = await import('../src/services/raw')
+const { isRawPath } = await import('../src/utils/rawFile')
 const { photosRouter } = await import('../src/routes/photos')
 const { localImagesRouter } = await import('../src/routes/local-images')
 const { exiftool } = await import('exiftool-vendored')
@@ -64,6 +65,35 @@ function rawBytes(opts: { embedded?: Buffer; orientation?: number; width?: numbe
     ifd.writeUInt32LE(value === -1 ? dataAt : value === -2 ? dataAt + 6 : value === -3 ? dataAt + strings.length : value, o + 8)
   })
   return Buffer.concat([ifd, strings, embedded ?? Buffer.alloc(0)])
+}
+
+/** 预览图直接存成 TIFF 的一层（哈苏 3FR 的做法）：IFD0 写预览，主信息的尺寸另写 */
+function layerBytes(picture: Buffer, size: { width: number; height: number }, jpeg: boolean): Buffer {
+  const entries: [number, number, number, number][] = [
+    [0x100, 4, 1, size.width],
+    [0x101, 4, 1, size.height],
+    [0x102, 3, 3, -1],
+    [0x103, 3, 1, jpeg ? 7 : 1],
+    [0x106, 3, 1, jpeg ? 6 : 2],
+    [0x111, 4, 1, -2],
+    [0x115, 3, 1, 3],
+    [0x116, 4, 1, size.height],
+    [0x117, 4, 1, picture.length],
+  ]
+  const at = 8 + 2 + entries.length * 12 + 4
+  const head = Buffer.alloc(at + 6)
+  head.write('II*\0', 0, 'latin1')
+  head.writeUInt32LE(8, 4)
+  head.writeUInt16LE(entries.length, 8)
+  entries.forEach(([tag, type, count, value], i) => {
+    const o = 10 + i * 12
+    head.writeUInt16LE(tag, o)
+    head.writeUInt16LE(type, o + 2)
+    head.writeUInt32LE(count, o + 4)
+    head.writeUInt32LE(value === -1 ? at : value === -2 ? at + 6 : value, o + 8)
+  })
+  for (const o of [0, 2, 4]) head.writeUInt16LE(8, at + o)
+  return Buffer.concat([head, picture])
 }
 
 const T0 = new Date('2024-05-01T08:00:00.000Z')
@@ -277,6 +307,51 @@ describe('文件变化后保留照片', () => {
   })
 })
 
+describe('支持的格式', () => {
+  it('各种 TIFF 类的 RAW 后缀都能入库并取到预览图，大写后缀也算', async () => {
+    const exts = ['3FR', 'arq', 'ARW', 'cr2', 'dng', 'erf', 'fff', 'gpr', 'iiq', 'kdc', 'mef', 'NEF', 'nrw', 'pef', 'rwl', 'sr2', 'srf', 'srw']
+    for (const e of exts) put(at(`${e}.${e}`), rawBytes({ embedded }))
+    const r = await scan()
+    assert.deepEqual([r.added, r.errors], [exts.length, 0])
+    for (const x of rows()) assert.deepEqual([x.mimeType, x.width, x.height, x.rawNoPreview], [RAW_MIME, 300, 200, 0], x.storageKey)
+  })
+
+  it('不是 TIFF 类的后缀也在清单里；视频和无关后缀不在', () => {
+    for (const e of ['cr3', 'crw', 'mrw', 'orf', 'ori', 'raf', 'rw2', 'x3f']) assert.ok(isRawPath(`a/1.${e}`), e)
+    for (const e of ['raw', 'mos', 'dcr', 'crm', 'jpg', 'arw.xmp', 'tif']) assert.ok(!isRawPath(`a/1.${e}`), e)
+    assert.deepEqual([...pairRawFiles(['a/1.dng', 'a/1.jpg', 'a/1.CR3'])], [['a/1.jpg', 'a/1.CR3']])
+  })
+
+  it('后缀碰巧相同的无关文件不报错，也不和同名 JPG 配对；损坏的 ARW 照常报错', async () => {
+    put(at('a.jpg'), await jpegOf(30))
+    put(at('b.fff'), Buffer.from('FFF\0thermal'))
+    put(at('c.jpg.ori'), await jpegOf(31))
+    put(at('disk.raw'), Buffer.alloc(4096))
+    let r = await scan()
+    assert.deepEqual([r.added, r.errors], [1, 0])
+    assert.equal(one().rawKey, null)
+    put(at('bad.arw'), Buffer.from('not a photo'))
+    r = await scan()
+    assert.equal(r.errors, 1)
+  })
+
+  it('预览图存成 TIFF 的一层时也能取到：JPEG 原样用，没有压缩的转成 JPEG，太小的不用', async () => {
+    const size = { width: 600, height: 400 }
+    const jpeg = await twoTone(600, 400)
+    put(at('a.3fr'), layerBytes(jpeg, size, true))
+    put(at('b.iiq'), layerBytes(await sharp(jpeg).raw().toBuffer(), size, false))
+    const small = await sharp(jpeg).resize(150, 100).raw().toBuffer()
+    put(at('c.iiq'), layerBytes(small, { width: 150, height: 100 }, false))
+    for (const f of ['a.3fr', 'b.iiq']) {
+      const { preview } = await readRawImage(at(f))
+      assert.deepEqual([preview?.width, preview?.height], [600, 400], f)
+      const px = await sharp(preview!.jpeg).raw().toBuffer()
+      assert.ok(px[0] > 200 && px[2] < 60, f)
+    }
+    assert.equal((await readRawImage(at('c.iiq'))).preview, null)
+  })
+})
+
 describe('自带预览图', () => {
   it('竖拍按 RAW 的方向转正，内嵌图自己写的方向不算', async () => {
     const wrong = await sharp(await twoTone(300, 200)).withMetadata({ orientation: 3 }).jpeg().toBuffer()
@@ -293,6 +368,10 @@ describe('自带预览图', () => {
     assert.ok(bottom[2] > 200 && bottom[0] < 60)
     const served = await sharp(Buffer.from(await (await fetch(base + row.originalUrl)).arrayBuffer())).metadata()
     assert.equal(served.orientation, 6)
+  })
+
+  it('只写了旋转角度的（CRW）换算成方向', () => {
+    assert.deepEqual([90, 180, 270, 0, undefined].map(orientationFromRotation), [6, 3, 8, undefined, undefined])
   })
 
   it('没有内嵌图、内嵌的不是 JPEG：照常入库，用占位图', async () => {

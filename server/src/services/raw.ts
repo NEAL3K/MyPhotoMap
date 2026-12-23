@@ -1,6 +1,6 @@
 /**
  * 相机 RAW 的唯一读取入口。软件不解码 RAW，画面只用文件里相机自带的 JPEG 预览图：
- * 用 ExifTool 列出全部内嵌数据，取像素最多的 JPEG，方向按 RAW 主信息写进取出的 JPEG，
+ * 用 ExifTool 列出全部内嵌数据和各层小图，取像素最多的那张（多数是 JPEG），方向按 RAW 主信息写进取出的 JPEG，
  * 之后缩略图、预览、放大瓦片、浏览器都当普通 JPEG 处理。不按品牌分别写规则，只读原文件。
  */
 import crypto from 'node:crypto'
@@ -8,14 +8,15 @@ import fs, { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import sharp from 'sharp'
 import { exiftool } from 'exiftool-vendored'
-import { IMAGE, PATHS } from '../config'
+import { PATHS } from '../config'
 import { readExifTags } from './exif'
 import { fileNameOf } from '../utils/fileName'
+import { isRawPath, rawKindOf, type RawKind } from '../utils/rawFile'
 
 /** 只有 RAW 文件的照片，photos.mimeType 记这个值 */
 export const RAW_MIME = 'image/x-raw'
 
-export const isRawPath = (p: string | null | undefined): boolean => !!p && IMAGE.RAW_EXT.test(p)
+export { isRawPath }
 
 export type Size = { width: number; height: number }
 
@@ -88,15 +89,36 @@ export type RawImage = {
   preview: (Size & { jpeg: Buffer }) | null
 }
 
+/** 佳能早期的 CRW 没有通用的方向标签，只写要顺时针转多少度 */
+export const orientationFromRotation = (degrees: unknown): number | undefined =>
+  ({ 90: 6, 180: 3, 270: 8 } as Record<string, number>)[String(degrees)]
+
 const validOrientation = (v: unknown): number => {
   const n = Number(v)
   return Number.isInteger(n) && n >= 1 && n <= 8 ? n : 1
 }
 
-// ExifImageWidth 有的机型写的是自带预览图的尺寸，ImageSize 有的机型带着边缘的无效像素：两者接近时用前者，否则用后者
-function sensorSize(tags: Record<string, any>): Size | null {
+/** 文件里的一层图（TIFF 的 IFD0、SubIFD……）：带组名标签里同一组的那几项 */
+function imageLayers(raw: Record<string, any>) {
+  const groups = Object.keys(raw).filter((k) => /^(Sub)?IFD\d*:ImageWidth$/.test(k)).map((k) => k.slice(0, k.indexOf(':') + 1))
+  return groups.map((g) => ({
+    width: Number(raw[`${g}ImageWidth`]),
+    height: Number(raw[`${g}ImageHeight`]),
+    compression: String(raw[`${g}Compression`] ?? ''),
+    color: String(raw[`${g}BitsPerSample`] ?? '') === '8 8 8',
+    // 分成多段存的是列表，不是数字
+    offset: Number(raw[`${g}StripOffsets`]),
+    bytes: Number(raw[`${g}StripByteCounts`]),
+  }))
+}
+type Layer = ReturnType<typeof imageLayers>[number]
+
+// ExifImageWidth 有的机型写的是自带预览图的尺寸，ImageSize 有的机型带着边缘的无效像素：两者接近时用前者，否则用后者。
+// 有的机型 ImageSize 写的是最小的缩略图，所以再和各层里最大的比一下
+function sensorSize(tags: Record<string, any>, layers: Layer[]): Size | null {
   const m = /^(\d+)\s*x\s*(\d+)$/.exec(String(tags.ImageSize ?? '').trim())
-  const full = m ? { width: Number(m[1]), height: Number(m[2]) } : null
+  let full = m ? { width: Number(m[1]), height: Number(m[2]) } : null
+  for (const l of layers) if (full && l.width * l.height > full.width * full.height * 2) full = { width: l.width, height: l.height }
   const exif = { width: Number(tags.ExifImageWidth), height: Number(tags.ExifImageHeight) }
   if (!(exif.width > 0 && exif.height > 0)) return full
   return full && exif.width < full.width * 0.9 ? full : exif
@@ -116,24 +138,53 @@ async function extractTag(file: string, tag: string): Promise<Buffer | null> {
   }
 }
 
+/** 没有压缩的小图比这还小（长边）就不用：放大后看不清，不如占位图 */
+const MIN_PLAIN_EDGE = 300
+
+/** 有的机型把预览图直接存成 TIFF 的一层，ExifTool 不当内嵌数据列出（如哈苏 3FR）：按它给的位置从文件里读 */
+async function readLayer(file: string, l: Layer): Promise<Buffer | null> {
+  const handle = await fsp.open(file, 'r')
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(l.bytes), 0, l.bytes, l.offset)
+    if (bytesRead < l.bytes) return null
+    if (l.compression === 'JPEG') return buffer
+    return await sharp(buffer, { raw: { width: l.width, height: l.height, channels: 3 } }).jpeg({ quality: 92 }).toBuffer()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** 这一层是不是能直接当画面的彩色图：整段存放的 JPEG，或没有压缩的 RGB */
+const isPictureLayer = (l: Layer): boolean =>
+  l.color && l.offset > 0 && l.bytes > 0 &&
+  (l.compression === 'JPEG' || (l.compression === 'Uncompressed' && l.bytes === l.width * l.height * 3 && Math.max(l.width, l.height) >= MIN_PLAIN_EDGE))
+
 /** 读一个 RAW 文件。文件读不了或不是 RAW 时抛错；是 RAW 但没有自带预览图时 preview 为 null */
 export async function readRawImage(file: string): Promise<RawImage> {
   await fsp.access(file, fs.constants.R_OK)
   const { tags, raw } = await readExifTags(file, true)
-  if (!/^image\//.test(String(raw['File:MIMEType'] ?? '')) || raw['ExifTool:Error']) throw new Error(`unsupported image format: ${raw['ExifTool:Error'] ?? 'not a RAW file'}`)
+  // 个别格式（ARQ）ExifTool 认得出，但没有给它图片类的 MIME
+  const recognized = /^image\//.test(String(raw['File:MIMEType'] ?? '')) || isRawPath(`.${raw['File:FileType']}`)
+  if (!recognized || raw['ExifTool:Error']) throw new Error(`unsupported image format: ${raw['ExifTool:Error'] ?? 'not a RAW file'}`)
 
+  tags.Orientation ??= orientationFromRotation(tags.Rotation)
   const orientation = validOrientation(tags.Orientation)
-  const sensor = sensorSize(tags)
-  const candidates = Object.entries(raw)
+  const layers = imageLayers(raw)
+  const sensor = sensorSize(tags, layers)
+  const tagged = Object.entries(raw)
     .map(([tag, v]) => ({ tag, bytes: Number((v as { bytes?: unknown } | null)?.bytes) }))
     .filter((c) => c.bytes > 0 && !/(Offsets|ByteCounts)$/.test(c.tag))
-    .sort((a, b) => b.bytes - a.bytes)
+  const candidates = [
+    ...tagged.map((c) => ({ bytes: c.bytes, read: () => extractTag(file, c.tag) })),
+    // 大小相同的就是上面已经列出的那一份
+    ...layers.filter((l) => isPictureLayer(l) && !tagged.some((c) => c.bytes === l.bytes)).map((l) => ({ bytes: l.bytes, read: () => readLayer(file, l) })),
+  ].sort((a, b) => b.bytes - a.bytes)
 
   let best: (Size & { data: Buffer }) | null = null
   for (const c of candidates) {
     // 已经和照片一样大，不会有更大的了
     if (best && sensor && best.width * best.height >= sensor.width * sensor.height * 0.95) break
-    const data = await extractTag(file, c.tag)
+    const data = await c.read()
     const size = data && jpegSize(data)
     if (size && (!best || size.width * size.height > best.width * best.height)) best = { ...size, data }
   }
@@ -234,8 +285,7 @@ export function pairRawFiles(files: string[]): Map<string, string> {
 type RawRow = { storageKey?: string | null; rawKey?: string | null; width?: number | null; height?: number | null; exif?: string | null }
 
 export type RawLabels = {
-  /** 这张照片有哪些文件：'jpg+raw' 两个都有，'raw' 只有 RAW；普通照片为 null */
-  fileKind: 'jpg+raw' | 'raw' | null
+  fileKind: RawKind
   /** 只有 RAW 时照片本身的尺寸（按显示方向）；width / height 是自带预览图的 */
   shotWidth: number | null
   shotHeight: number | null
@@ -243,8 +293,8 @@ export type RawLabels = {
 
 /** 随照片接口给出，界面据此显示标记和分辨率，不自己看扩展名 */
 export function rawLabels(row: RawRow): RawLabels {
-  if (row.rawKey) return { fileKind: 'jpg+raw', shotWidth: null, shotHeight: null }
-  if (!isRawPath(row.storageKey)) return { fileKind: null, shotWidth: null, shotHeight: null }
+  const fileKind = rawKindOf(row.storageKey, row.rawKey)
+  if (fileKind !== 'raw') return { fileKind, shotWidth: null, shotHeight: null }
   let exif: { ImageWidth?: number; ImageHeight?: number; Orientation?: number } = {}
   try {
     exif = JSON.parse(row.exif || '{}') ?? {}
@@ -252,7 +302,7 @@ export function rawLabels(row: RawRow): RawLabels {
     // 损坏时按没有记录处理
   }
   const shot = exif.ImageWidth && exif.ImageHeight ? displaySize({ width: exif.ImageWidth, height: exif.ImageHeight }, exif.Orientation) : null
-  return { fileKind: 'raw', shotWidth: shot?.width ?? null, shotHeight: shot?.height ?? null }
+  return { fileKind, shotWidth: shot?.width ?? null, shotHeight: shot?.height ?? null }
 }
 
 type FileInfo = { name: string; size: number | null }

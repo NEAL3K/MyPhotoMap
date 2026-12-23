@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { config as dotenv } from 'dotenv'
 import { runtimeDir } from './services/runtime'
+import { RAW_EXT } from './utils/rawFile'
 
 const isPackagedEnv = process.env.PHOTOMAP_PACKAGED === '1'
 // 开发模式从启动目录加载 .env；打包模式不加载 .env，避免读取无关目录里的环境变量或密钥
@@ -148,8 +149,7 @@ export const API_LIMITS = resolveApiLimits(process.env)
 
 export const IMAGE = {
   // Allowed extensions to scan
-  ALLOWED_EXT: /\.(jpe?g|png|webp|gif|heic|heif|bmp|arw|rw2|raf|nef|dng)$/i,
-  // 其中的相机 RAW（services/raw.ts）
-  RAW_EXT: /\.(arw|rw2|raf|nef|dng)$/i,
+  // 相机 RAW 的后缀在 utils/rawFile.ts
+  ALLOWED_EXT: new RegExp(`\\.(jpe?g|png|webp|gif|heic|heif|bmp)$|${RAW_EXT.source}`, 'i'),
 }
 

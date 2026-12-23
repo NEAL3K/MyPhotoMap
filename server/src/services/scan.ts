@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import os from 'node:os'
 import { PATHS, IMAGE } from '../config'
 import { buildEditSignals, buildExif, buildSequenceSignals, extractExifData, detectMimeType, type NeededExif } from './exif'
+import { isUnrelatedFile } from '../utils/rawFile'
 import { displaySize, isRawPath, pairRawFiles, RAW_MIME, rawPlaceholder, readRawImage } from './raw'
 import { readCaptureTime } from './captureTime'
 import { refreshCaptureTime } from './captureTimeUpgrade'
@@ -306,7 +307,7 @@ async function isAppleDouble(file: string): Promise<boolean> {
   }
 }
 
-/** 列出目录下（含子目录）的所有文件，不含 AppleDouble 附属文件：扫描的总数、挪动识别、入库都以这份清单为准 */
+/** 列出目录下（含子目录）的所有文件，不含 AppleDouble 附属文件和后缀碰巧与 RAW 相同的无关文件：扫描的总数、挪动识别、入库都以这份清单为准 */
 async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<string> {
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true })
@@ -315,7 +316,7 @@ async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<s
       try {
         if (e.isDirectory()) {
           yield* walk(full, unreadableDirs)
-        } else if (!(await isAppleDouble(full))) {
+        } else if (!(await isAppleDouble(full)) && !(await isUnrelatedFile(full))) {
           yield full
         }
       } catch (error: any) {

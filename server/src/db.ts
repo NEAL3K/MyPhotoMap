@@ -7,6 +7,7 @@ import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTime
 import { cameraBrandOfExif, focalBandKeyOf, gearText, lightSlotOf, orientationOf, parseFocalMmFromValue } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
 import { matchedFileName } from './utils/fileName'
+import { rawKindOf } from './utils/rawFile'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -53,6 +54,10 @@ export function getDB() {
       matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
         ? 1
         : 0,
+    )
+    // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
+    db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
+      rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
     )
     // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
     db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
