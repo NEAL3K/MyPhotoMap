@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 import { keyOf } from '../../web/src/components/library/types'
 import {
   buildUndoChanges,
+  canDragInputPort,
+  canDragOutputPort,
   computeWireStates,
   executeChangesAtomically,
   isPreviewParentOff,
@@ -17,6 +19,8 @@ import {
   saveRememberedPreviewModes,
   splitCubicBezier,
   validTargetsFrom,
+  FEATURE_LABELS,
+  WIRE_BY_TARGET,
   type RememberedPreviewModes,
   type SettingChange,
 } from '../../web/src/components/library/graphWires'
@@ -142,6 +146,56 @@ describe('computeWireStates：连线状态与黑白球判定', () => {
     assert.equal(isWireDisconnected('preview-eager', w), true)
     assert.equal(isWireDisconnected('preview-on-demand', w), true)
   })
+
+  for (const feature of ['heic', 'mini-thumb', 'thumbhash', 'geocode'] as const) {
+    const withFeature = (root: string, disabled: boolean) => {
+      const base = lib(root)
+      return { ...base, disabledFeatures: { ...base.disabledFeatures, [feature]: disabled } }
+    }
+
+    it(`${FEATURE_LABELS[feature]}：全部关闭时不画线，部分开启和全部开启时画线`, () => {
+      for (const libs of [[withFeature('a', true)], [withFeature('a', true), withFeature('b', true)]]) {
+        const off = computeWireStates(libs)[feature]
+        assert.equal(off.visible, false)
+        assert.equal(off.state, 'disconnected')
+        assert.equal(off.showHalfBall, false)
+      }
+
+      const partial = computeWireStates([withFeature('a', false), withFeature('b', true)])[feature]
+      assert.equal(partial.visible, true)
+      assert.equal(partial.showHalfBall, true)
+      assert.equal(partial.tailDashed, true)
+
+      for (const libs of [[withFeature('a', false)], [withFeature('a', false), withFeature('b', false)]]) {
+        const on = computeWireStates(libs)[feature]
+        assert.equal(on.visible, true)
+        assert.equal(on.showHalfBall, false)
+        assert.equal(on.tailDashed, false)
+      }
+    })
+
+    it(`${FEATURE_LABELS[feature]}：关闭后不能从输入圆点拖开，仍能从源节点拖线开启，撤销后线恢复`, () => {
+      const libs = [withFeature('a', false), withFeature('b', false)]
+      const source = WIRE_BY_TARGET[feature].source
+      const plan = planDisconnect(feature, libs)
+      assert.equal(plan.type, 'apply')
+      if (plan.type !== 'apply') return
+
+      const off = applyChangesToLibs(libs, plan.changes)
+      assert.equal(computeWireStates(off)[feature].visible, false)
+      assert.equal(canDragInputPort(feature, off), false)
+      assert.equal(canDragOutputPort(source, off), true)
+      assert.ok(validTargetsFrom(source, off).includes(feature))
+      assert.equal(computeWireStates(applyChangesToLibs(off, plan.undoChanges))[feature].visible, true)
+
+      const reconnect = planConnect(source, feature, off, {})
+      assert.equal(reconnect.type, 'apply')
+      if (reconnect.type !== 'apply') return
+      const on = applyChangesToLibs(off, reconnect.changes)
+      assert.equal(computeWireStates(on)[feature].state, 'connected')
+      assert.equal(computeWireStates(on)[feature].visible, true)
+    })
+  }
 })
 
 describe('planConnect / planConnectPartial / planDisconnect：普通开关', () => {
