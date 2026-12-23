@@ -1,0 +1,10 @@
+/* 各类缓存与信息的类别色（日夜均可辨认）：空间条、维护行、关系图节点和卡片共用。
+   组件里用 <style scoped src="./spaceTones.css"> 引入 */
+.sc-orig { --sc: #71717a; }
+.sc-thumb { --sc: #4f8ef7; }
+.sc-mini { --sc: #8b76e8; }
+.sc-hash { --sc: #2fb3a3; }
+.sc-heic { --sc: #d96ea6; }
+.sc-preview { --sc: #e59a24; }
+.sc-gps { --sc: #4f8ef7; }
+.sc-info { --sc: #5ba972; }
