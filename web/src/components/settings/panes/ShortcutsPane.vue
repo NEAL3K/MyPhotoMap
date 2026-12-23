@@ -1,6 +1,6 @@
 <template>
   <div class="sc-intro">
-    <p class="desc">点按键后按下新按键即可修改，按 Esc 取消。同一范围内的按键不能重复；Esc、回车、空格是固定按键。</p>
+    <p class="desc">点按键后按下新按键即可修改，按 Esc 取消。</p>
     <button type="button" class="act-btn" :disabled="!anyModified" aria-label="全部恢复默认按键" @click="onResetAll">
       全部恢复默认
     </button>
