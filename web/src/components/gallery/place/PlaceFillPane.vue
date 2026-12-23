@@ -7,11 +7,7 @@
   <section class="pe-col pe-scope">
     <div class="pe-count-row">
       <span>已选 {{ picked.size }} 张</span>
-      <span v-if="entry.photos.length > 1" class="pe-pickbar">
-        <button type="button" class="pe-link" @click="pickAll(true)">全选</button>
-        <span aria-hidden="true">·</span>
-        <button type="button" class="pe-link" @click="pickAll(false)">全不选</button>
-      </span>
+      <button v-if="entry.photos.length > 1" type="button" class="pe-link" @click="toggleAll">{{ allPicked ? '取消全选' : '全选' }}</button>
     </div>
     <div class="pe-grid-wrap">
       <div class="pe-grid pickable">
@@ -55,6 +51,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import type { PlaceGroupSummary } from '../../../stores/photos'
 import { fillPlaces, suggestionChoice, type FavoritePlace, type LatLng, type PlaceChoice, type PlaceSuggestion, type UnplacedPhoto } from '../../../utils/placesApi'
 import { wallClock } from './placeText'
+import { isAllSelected, toggleAllSelected } from '../../../utils/gallerySelection'
 import { usePlaceMap } from './placeMap'
 import PlacePicker from './PlacePicker.vue'
 
@@ -115,7 +112,9 @@ function toggle(id: string) {
   if (!next.delete(id)) next.add(id)
   picked.value = next
 }
-const pickAll = (all: boolean) => { picked.value = new Set(all ? props.entry.photos.map((p) => p.id) : []) }
+const photoIds = computed(() => new Set(props.entry.photos.map((p) => p.id)))
+const allPicked = computed(() => isAllSelected(photoIds.value, picked.value))
+const toggleAll = () => { picked.value = toggleAllSelected(photoIds.value, picked.value) }
 
 const mapHost = ref<HTMLElement | null>(null)
 usePlaceMap(mapHost, () => point.value && choice.value

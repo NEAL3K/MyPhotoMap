@@ -538,13 +538,6 @@ html.dark .pe-main {
   color: var(--ui-text);
 }
 
-.pe-pickbar {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ui-text-muted);
-}
-
 .pe-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));

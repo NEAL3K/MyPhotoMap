@@ -3,7 +3,7 @@
     <Transition name="pe-fade">
       <div v-if="show" class="settings-dialog pe-overlay" @keydown.stop v-on="overlay">
         <div ref="containerRef" class="pe-container" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1">
-          <header class="pe-top" :inert="confirmOpen || batchOpen">
+          <header class="pe-top" :inert="confirmOpen">
             <img v-if="snap?.thumbnailUrl" class="pe-top-thumb" :src="snap.thumbnailUrl" alt="" draggable="false" />
             <div class="pe-top-text">
               <h2 class="pe-top-title">地点</h2>
@@ -18,7 +18,7 @@
             </button>
           </header>
 
-          <div class="pe-main" :inert="confirmOpen || batchOpen">
+          <div class="pe-main" :inert="confirmOpen">
             <div class="pe-body">
               <!-- 左栏：地点组列表（窄屏折叠成顶部的下拉选择） -->
               <aside class="pe-side">
@@ -45,7 +45,6 @@
                   <option v-if="favoriteId === null" value="" disabled>{{ adding ? '添加' : '没有常用地点' }}</option>
                   <option v-for="f in favorites" :key="f.id" :value="f.id">{{ f.name }} · {{ f.photoCount }} 张</option>
                 </select>
-                <button v-if="tab === 'unplaced' && batchGroups.length > 1" type="button" class="act-btn pe-side-btn" @click="guard(() => { batchOpen = true })">批量确认</button>
                 <button v-if="tab === 'favorites'" type="button" class="act-btn pe-side-btn" @click="guard(startAdding)">添加</button>
 
                 <nav v-if="tab === 'unplaced'" ref="unplacedRef" class="pe-list pe-side-wide" aria-label="没有地点的照片">
@@ -168,11 +167,7 @@
 
                 <div class="pe-count-row">
                   <span>将修改 {{ targetCount ?? '…' }} 张</span>
-                  <span v-if="placeScope === 'photos'" class="pe-pickbar">
-                    <button type="button" class="pe-link" @click="pickAll(true)">全选</button>
-                    <span aria-hidden="true">·</span>
-                    <button type="button" class="pe-link" @click="pickAll(false)">全不选</button>
-                  </span>
+                  <button v-if="placeScope === 'photos'" type="button" class="pe-link" :disabled="!groupPhotos.length" @click="toggleAll">{{ allPicked ? '取消全选' : '全选' }}</button>
                 </div>
 
                 <div ref="gridWrapRef" class="pe-grid-wrap">
@@ -234,8 +229,6 @@
             </template>
           </div>
 
-          <BatchConfirm v-if="batchOpen" :groups="batchGroups" @close="batchOpen = false" @saved="onBatchSaved" />
-
           <!-- 切换地点组时的未保存修改确认 -->
           <Transition name="pe-fade">
             <div v-if="confirmOpen" class="pe-confirm" v-on="confirmOverlay">
@@ -262,6 +255,7 @@ import { ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceGroupSummary, PlaceCandidate } from '../../stores/photos'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
+import { isAllSelected, toggleAllSelected } from '../../utils/gallerySelection'
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
@@ -274,7 +268,6 @@ import {
   createFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, matchFavorites, nearbyFavorites, restoreFill, UNNAMED_PLACE,
   type FavoriteChange, type FavoritePlace, type LatLng, type PlaceChoice, type UnplacedGroup,
 } from '../../utils/placesApi'
-import BatchConfirm from './place/BatchConfirm.vue'
 import FavoritePlacePane from './place/FavoritePlacePane.vue'
 import PlaceFillPane, { type FillEntry } from './place/PlaceFillPane.vue'
 import PlaceMap from './place/PlaceMap.vue'
@@ -518,7 +511,6 @@ const confirmOverlay = useOverlayDismiss(() => keepEditing())
 // 一次只收起最上面的一层
 function escape() {
   if (confirmOpen.value) keepEditing()
-  else if (batchOpen.value) batchOpen.value = false
   else tryClose()
 }
 
@@ -820,8 +812,10 @@ function onThumbClick(ph: PlaceGroupPhoto) {
     : [...pickedIds.value, ph.id]
 }
 
-function pickAll(all: boolean) {
-  pickedIds.value = all ? groupPhotos.value.map((x) => x.id) : []
+const groupPhotoIds = computed(() => new Set(groupPhotos.value.map((x) => x.id)))
+const allPicked = computed(() => isAllSelected(groupPhotoIds.value, pickedSet.value))
+function toggleAll() {
+  pickedIds.value = [...toggleAllSelected(groupPhotoIds.value, pickedSet.value)]
 }
 
 // ---- 远处景点与重新获取 ----
@@ -972,7 +966,6 @@ function resetPanes() {
   favoritesError.value = ''
   favoriteId.value = null
   adding.value = false
-  batchOpen.value = false
   mapSlot.host.value = null
   mapSlot.view.value = null
   mapSeen.value = false
@@ -986,8 +979,6 @@ const unplacedRef = ref<HTMLElement | null>(null)
 const entry = shallowRef<FillEntry | null>(null)
 // 从查看器打开、已经填过地点的照片不在「未标地点」里，单独列一条
 const extraEntry = shallowRef<FillEntry | null>(null)
-const batchOpen = ref(false)
-const batchGroups = computed(() => unplaced.value.filter((g) => g.suggestions.length))
 const asEntry = (g: UnplacedGroup): FillEntry => ({ id: g.id, photos: g.photos, suggestions: g.suggestions, current: null })
 
 const unplacedDays = computed(() => {
@@ -1082,11 +1073,6 @@ function onFilled(previous: unknown[], cleared: boolean) {
   notify(cleared ? '已清除' : '已保存', false, undoFill(previous))
   if (snap.value) emit('update:show', false)
   else void refreshUnplaced()
-}
-function onBatchSaved(previous: unknown[]) {
-  batchOpen.value = false
-  notify('已保存', false, undoFill(previous))
-  void refreshUnplaced()
 }
 
 // ---- 常用地点 ----
