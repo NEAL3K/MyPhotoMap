@@ -24,6 +24,8 @@ export const PLACE_SCOPE_OPTIONS: Array<{ value: PlaceScope; label: string }> = 
 ]
 
 // 保存不可用时给「保存」按钮的提示；可以保存时为空
-export function saveBlockedReason(scope: PlaceScope, picked: readonly string[]): string {
+// favoriteName：整组都显示这个常用地点的名字。它比整组地名优先，改整组地名看不到变化，只能单独改照片
+export function saveBlockedReason(scope: PlaceScope, picked: readonly string[], favoriteName?: string | null): string {
+  if (scope === 'group' && favoriteName) return `这些照片在常用地点「${favoriteName}」的范围内，请用「选择照片」修改`
   return scope === 'photos' && !picked.length ? '先勾选照片' : ''
 }

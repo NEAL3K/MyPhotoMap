@@ -1,9 +1,9 @@
 <template>
   <Teleport to="body">
     <Transition name="pe-fade">
-      <div v-if="show" class="settings-dialog pe-overlay" @pointerdown="onOverlayDown" @click.self="onOverlayClick">
+      <div v-if="show" class="settings-dialog pe-overlay" @keydown.stop @pointerdown="onOverlayDown" @click.self="onOverlayClick">
         <div ref="containerRef" class="pe-container" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1">
-          <header class="pe-top" :inert="confirmOpen">
+          <header class="pe-top" :inert="confirmOpen || batchOpen">
             <img v-if="snap?.thumbnailUrl" class="pe-top-thumb" :src="snap.thumbnailUrl" alt="" draggable="false" />
             <div class="pe-top-text">
               <h2 class="pe-top-title">地点</h2>
@@ -18,11 +18,12 @@
             </button>
           </header>
 
-          <div class="pe-main" :inert="confirmOpen">
+          <div class="pe-main" :inert="confirmOpen || batchOpen">
             <div class="pe-body">
               <!-- 左栏：地点组列表（窄屏折叠成顶部的下拉选择） -->
               <aside class="pe-side">
-                <select class="pe-select" :value="selectedId ?? ''" aria-label="地点组" :disabled="placeSaving"
+                <SegmentedControl :model-value="tab" class="pe-filter pe-tabs" aria-label="照片范围" :options="TABS" @change="(t) => requestTab(t)" />
+                <select v-if="tab === 'all'" class="pe-select" :value="selectedId ?? ''" aria-label="地点组" :disabled="placeSaving"
                   @change="onSelectChange">
                   <option v-if="selectedId === null" value="" disabled>
                     {{ groupsLoading ? '读取中…' : '没有地点组' }}
@@ -33,7 +34,54 @@
                   </optgroup>
                 </select>
 
-                <div class="pe-side-wide">
+                <select v-else-if="tab === 'unplaced'" class="pe-select" :value="entry?.id ?? ''" aria-label="没有地点的照片" @change="onEntryChange">
+                  <option v-if="!entry" value="" disabled>{{ unplacedLoading ? '读取中…' : '没有未标地点的照片' }}</option>
+                  <option v-if="extraEntry" :value="extraEntry.id">当前照片</option>
+                  <optgroup v-for="sec in unplacedDays" :key="sec.key" :label="sec.title">
+                    <option v-for="g in sec.items" :key="g.id" :value="g.id">{{ clockRange(g.startTime, g.endTime) || '未知时间' }} · {{ g.photoCount }} 张</option>
+                  </optgroup>
+                </select>
+                <select v-else class="pe-select" :value="favoriteId ?? ''" aria-label="常用地点" @change="onFavoriteChange">
+                  <option v-if="favoriteId === null" value="" disabled>{{ adding ? '添加' : '没有常用地点' }}</option>
+                  <option v-for="f in favorites" :key="f.id" :value="f.id">{{ f.name }} · {{ f.photoCount }} 张</option>
+                </select>
+                <button v-if="tab === 'unplaced' && batchGroups.length > 1" type="button" class="act-btn pe-side-btn" @click="guard(() => { batchOpen = true })">批量确认</button>
+                <button v-if="tab === 'favorites'" type="button" class="act-btn pe-side-btn" @click="guard(startAdding)">添加</button>
+
+                <nav v-if="tab === 'unplaced'" ref="unplacedRef" class="pe-list pe-side-wide" aria-label="没有地点的照片">
+                  <p v-if="unplacedLoading && !unplaced.length" class="pe-side-hint">读取中…</p>
+                  <p v-else-if="unplacedError" class="pe-side-hint pe-err">{{ unplacedError }}</p>
+                  <p v-else-if="!unplaced.length && !extraEntry" class="pe-side-hint">没有未标地点的照片</p>
+                  <button v-if="extraEntry" type="button" class="pe-gitem" :class="{ active: entry?.id === extraEntry.id }" @click="requestEntry(extraEntry)">
+                    <span class="pe-gthumb"><img v-if="extraEntry.photos[0].thumbnailUrl" :src="extraEntry.photos[0].thumbnailUrl" alt="" draggable="false" /></span>
+                    <span class="pe-gtext"><span class="pe-gname">{{ extraEntry.current?.name || UNNAMED_PLACE }}</span><span class="pe-gsub">当前照片</span></span>
+                  </button>
+                  <div v-for="sec in unplacedDays" :key="sec.key" class="pe-gsec">
+                    <div class="pe-gsec-title">{{ sec.title }}</div>
+                    <button v-for="g in sec.items" :key="g.id" type="button" class="pe-gitem" :class="{ active: g.id === entry?.id }" :data-gid="g.id"
+                      :aria-current="g.id === entry?.id ? 'true' : undefined" @click="requestEntry(g)">
+                      <span class="pe-gthumb"><img v-if="g.photos[0].thumbnailUrl" :src="g.photos[0].thumbnailUrl" alt="" loading="lazy" draggable="false" /></span>
+                      <span class="pe-gtext">
+                        <span class="pe-gname">{{ g.suggestions[0] ? g.suggestions[0].name || UNNAMED_PLACE : '未标地点' }}</span>
+                        <span class="pe-gsub">
+                          <span>{{ [clockRange(g.startTime, g.endTime), `${g.photoCount} 张`].filter(Boolean).join(' · ') }}</span>
+                          <span v-if="g.suggestions.length" class="pe-gtag">推荐</span>
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                </nav>
+
+                <nav v-if="tab === 'favorites'" class="pe-list pe-side-wide" aria-label="常用地点">
+                  <p v-if="favoritesError" class="pe-side-hint pe-err">{{ favoritesError }}</p>
+                  <button v-for="f in favorites" :key="f.id" type="button" class="pe-gitem" :class="{ active: f.id === favoriteId }"
+                    :aria-current="f.id === favoriteId ? 'true' : undefined" @click="requestFavorite(f.id)">
+                    <span class="pe-gtext"><span class="pe-gname">{{ f.name }}</span><span class="pe-gsub">{{ f.photoCount }} 张</span></span>
+                  </button>
+                </nav>
+
+                <div v-if="tab === 'all'" class="pe-side-wide">
+                  <div class="pe-search-row">
                   <div class="pe-search">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
                       stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -43,7 +91,10 @@
                     <input v-model="search" type="text" placeholder="搜索地名或城市" spellcheck="false"
                       aria-label="搜索地点组" />
                   </div>
-                  <SegmentedControl v-model="filter" class="pe-filter" aria-label="筛选" :options="filterOptions" />
+                  <select v-model="filter" class="pe-status" aria-label="筛选">
+                    <option v-for="o in filterOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+                  </select>
+                  </div>
 
                   <nav ref="listRef" class="pe-list" aria-label="地点组列表">
                     <p v-if="groupsLoading" class="pe-side-hint">读取中…</p>
@@ -61,7 +112,7 @@
                               draggable="false" />
                           </span>
                           <span class="pe-gtext">
-                            <span class="pe-gname">{{ groupName(g) }}</span>
+                            <span class="pe-gname" v-tooltip="originalTip(g)">{{ groupName(g) }}</span>
                             <span class="pe-gsub">
                               <span>{{ g.photoCount }} 张</span>
                               <span v-if="g.overrideName" class="pe-gtag">整组</span>
@@ -75,46 +126,44 @@
                 </div>
               </aside>
 
+              <PlaceFillPane v-if="tab === 'unplaced' && entry && footerHost" ref="paneRef" :entry="entry" :favorites="favorites" :groups="groups"
+                :current-id="snap?.id ?? null" :footer="footerHost" @saved="onFilled" @star="onStar" @cancel="tryClose" />
+              <FavoritePlacePane v-if="tab === 'favorites' && footerHost" ref="paneRef" :favorite="favorite" :adding="adding" :groups="groups"
+                :select-name="selectName" :footer="footerHost" @saved="onFavoriteSaved" @removed="onFavoriteRemoved" @cancel="tryClose" />
+
               <!-- 中栏：地名 -->
-              <section class="pe-col pe-names">
-                <h3 class="pe-col-title">地名</h3>
+              <section v-if="tab === 'all'" class="pe-col pe-names">
                 <input ref="inputRef" v-model="placeText" class="text-input pe-input" type="text" maxlength="100"
-                  placeholder="输入地名" aria-label="地名" spellcheck="false" :disabled="noGroup" />
+                  placeholder="输入地名" aria-label="地名" spellcheck="false" :disabled="noGroup" @input="typing = true" />
 
                 <div class="pe-cands">
                   <p v-if="placeLoading" class="pe-hint">读取中…</p>
                   <p v-else-if="noGroup" class="pe-hint">没有选中的地点组</p>
                   <template v-else-if="placeGroup">
-                    <div v-for="sec in placeSections" :key="sec.title" class="pe-section">
-                      <div class="pe-section-title">{{ sec.title }}</div>
-                      <button v-for="(c, i) in sec.items" :key="i" type="button" class="pe-cand"
-                        :class="{ on: c.name === placeText }" :aria-pressed="c.name === placeText"
-                        @click="placeText = c.name">
-                        <span class="pe-cand-name">{{ c.name }}<span v-if="c === autoCandidate"
-                            class="pe-auto-tag">自动</span></span>
-                        <span class="pe-cand-meta">{{ candidateMeta(c) }}</span>
+                    <div v-for="r in nameRows.rows" :key="r.key" class="pe-cand-row">
+                      <button type="button" class="pe-cand" :class="{ on: r.name === placeText }" :aria-pressed="r.name === placeText"
+                        @click="pickName(r.name)">
+                        <span class="pe-cand-name">
+                          <svg v-if="r.favorite" class="pe-cand-star" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" role="img" aria-label="常用地点"><path :d="STAR" /></svg>{{ r.name }}<span v-if="r.auto" class="pe-auto-tag">自动</span></span>
+                        <span class="pe-cand-meta">{{ r.meta }}</span>
                       </button>
-                      <template v-if="sec.far">
-                        <p v-if="farFetched && !sec.items.length" class="pe-hint">附近 3 公里内没有找到</p>
-                        <p v-if="farError" class="pe-hint pe-err">{{ farError }}</p>
-                        <button v-if="!farFetched" type="button" class="pe-link pe-far-btn" :disabled="farLoading"
-                          @click="fetchFar">
-                          {{ farLoading ? '查找中…' : '查找远处的知名景点' }}
-                        </button>
-                      </template>
+                      <button v-if="!r.favorite" type="button" class="pe-star" :aria-label="`把「${r.name}」设为常用地点`" v-tooltip="'设为常用地点'" @click="starName(r.name)">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path :d="STAR" /></svg>
+                      </button>
                     </div>
-                    <p v-if="!placeSections.length" class="pe-hint">暂无候选</p>
+                    <button v-if="nameRows.more" type="button" class="pe-link pe-more" @click="namesExpanded = true">更多</button>
+                    <p v-if="!nameRows.rows.length && !typing" class="pe-hint">暂无候选</p>
+                    <p v-if="farFetched && !hasFar" class="pe-hint">附近 3 公里内没有找到知名景点</p>
+                    <p v-if="farError" class="pe-hint pe-err">{{ farError }}</p>
+                    <button v-if="!farFetched" type="button" class="pe-link pe-more" :disabled="farLoading" @click="fetchFar">
+                      {{ farLoading ? '查找中…' : '查找远处的知名景点' }}
+                    </button>
                   </template>
                 </div>
               </section>
 
               <!-- 右栏：应用范围 -->
-              <section class="pe-col pe-scope">
-                <div class="pe-col-head">
-                  <h3 class="pe-col-title">应用范围</h3>
-                  <p class="pe-legend"><span class="pe-thumb-dot pe-legend-dot" aria-hidden="true"></span>
-                    已单独改过地名的照片；选「整组」时不会修改它们</p>
-                </div>
+              <section v-if="tab === 'all'" class="pe-col pe-scope">
                 <SegmentedControl v-model="placeScope" class="pe-seg" aria-label="修改范围" :options="scopeOptions" />
 
                 <div class="pe-count-row">
@@ -142,14 +191,20 @@
                           <path d="M3.5 8.5l3 3 6-6.5" />
                         </svg>
                       </span>
-                      <span v-if="ph.placeOverride" class="pe-thumb-dot"></span>
+                      <span v-if="ph.placeOverride" class="pe-thumb-dot" v-tooltip.bottom="'已单独改过地名，选「整组」时不修改'"></span>
                       <span v-if="ph.id === snap?.id" class="pe-thumb-cur">当前</span>
                     </button>
                   </div>
                 </div>
+                <div ref="allMapHost" class="pe-map"></div>
               </section>
             </div>
 
+            <div ref="footerHost" class="pe-foot-host"></div>
+            <div ref="mapHolder" hidden></div>
+            <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" /></Teleport>
+
+            <template v-if="tab === 'all'">
             <p v-if="placeError" class="pe-error" role="alert">{{ placeError }}</p>
 
             <footer class="pe-foot">
@@ -176,14 +231,17 @@
                   :aria-description="saveTip || undefined" @click="savePlace(false)">保存</button>
               </div>
             </footer>
+            </template>
           </div>
+
+          <BatchConfirm v-if="batchOpen" :groups="batchGroups" @close="batchOpen = false" @saved="onBatchSaved" />
 
           <!-- 切换地点组时的未保存修改确认 -->
           <Transition name="pe-fade">
             <div v-if="confirmOpen" class="pe-confirm" @click.self="keepEditing">
               <div class="pe-confirm-panel" role="alertdialog" aria-modal="true" aria-label="有未保存的修改">
                 <h3 class="pe-confirm-title">有未保存的修改</h3>
-                <p class="pe-confirm-body">当前地点组的名称或范围尚未保存，切换后将丢失这些修改。</p>
+                <p class="pe-confirm-body">切换后将丢失这些修改。</p>
                 <div class="pe-confirm-actions">
                   <button type="button" class="act-btn quiet" @click="discardAndSwitch">放弃修改</button>
                   <button ref="keepBtnRef" type="button" class="act-btn primary" @click="keepEditing">继续编辑</button>
@@ -194,11 +252,13 @@
         </div>
       </div>
     </Transition>
+    <!-- 放在对话框外：从查看器打开时保存即关闭，撤销仍要能点 -->
+    <AlbumToast class="pe-toast" :notice="notice" variant="gallery" />
   </Teleport>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceGroupSummary, PlaceCandidate } from '../../stores/photos'
 import '../settings/settings.css'
@@ -206,6 +266,21 @@ import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { defaultScopeState, saveBlockedReason, PLACE_SCOPE_OPTIONS as scopeOptions } from './placeScope'
 import type { PlaceScope } from './placeScope'
+import AlbumToast from '../album/AlbumToast.vue'
+import { useNotice } from '../../composables/useNotice'
+import { distanceMeters, hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
+import {
+  createFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, matchFavorites, nearbyFavorites, restoreFill, UNNAMED_PLACE,
+  type FavoriteChange, type FavoritePlace, type LatLng, type PlaceChoice, type UnplacedGroup,
+} from '../../utils/placesApi'
+import BatchConfirm from './place/BatchConfirm.vue'
+import FavoritePlacePane from './place/FavoritePlacePane.vue'
+import PlaceFillPane, { type FillEntry } from './place/PlaceFillPane.vue'
+import PlaceMap from './place/PlaceMap.vue'
+import { providePlaceMap, usePlaceMap } from './place/placeMap'
+import { clockRange, dayTitle } from './place/placeText'
+import { STAR } from './place/star'
+import './place/placeDialog.css'
 
 const props = defineProps<{
   show: boolean
@@ -222,7 +297,8 @@ const store = usePhotosStore()
 // 打开时记下照片的关键信息（仅从查看器打开时有）：关闭过渡期间 photo 可能已变化或为空
 const snap = ref<{
   id: string
-  groupId: number
+  // 没有坐标的照片没有地点组
+  groupId: number | null
   thumbnailUrl?: string
   city?: string | null
   locationName?: string | null
@@ -241,7 +317,7 @@ const filter = ref<Filter>('all')
 const incompleteCount = computed(() => groups.value.filter((g) => g.incomplete).length)
 const filterOptions = computed<Array<{ value: Filter; label: string }>>(() => {
   const opts: Array<{ value: Filter; label: string }> = [
-    { value: 'all', label: '全部' },
+    { value: 'all', label: '不限' },
     { value: 'edited', label: '手动命名' },
   ]
   if (incompleteCount.value > 0) opts.push({ value: 'pending', label: `未完成 ${incompleteCount.value}` })
@@ -348,22 +424,19 @@ function resetPending() {
   placeSaving.value = false
   groupsLoading.value = false
   confirmOpen.value = false
-  pendingId.value = null
+  pendingAction = null
+  resetPanes()
   clearTimeout(savedTimer)
   savedTip.value = false
 }
 
 async function openEditor() {
   const p = props.photo
-  if (p && !p.placeGroupId) {
-    emit('update:show', false)
-    return
-  }
   const token = ++openToken
   snap.value = p
     ? {
         id: p.id,
-        groupId: p.placeGroupId as number,
+        groupId: p.placeGroupId ?? null,
         thumbnailUrl: p.thumbnailUrl,
         city: p.city,
         locationName: p.locationName,
@@ -379,10 +452,20 @@ async function openEditor() {
   placeError.value = ''
   farError.value = ''
   confirmOpen.value = false
-  pendingId.value = null
+  pendingAction = null
   savedTip.value = false
 
-  if (snap.value) {
+  resetPanes()
+  void loadFavorites(token)
+  // 从查看器打开、照片没有自带 GPS：到「未标地点」里填或改
+  if (p && !hasOwnGps(p)) {
+    tab.value = 'unplaced'
+    void loadGroups(token)
+    void openUnplaced(token, p)
+    return
+  }
+
+  if (snap.value?.groupId != null) {
     // 查看器：先选中照片所在的组，列表并行读取
     applySelect(snap.value.groupId)
     nextTick(() => {
@@ -424,7 +507,7 @@ async function loadGroups(token: number) {
 
 // 保存中不允许关闭，避免结果无处显示
 function tryClose() {
-  if (placeSaving.value) return
+  if (placeSaving.value || paneRef.value?.isSaving()) return
   emit('update:show', false)
 }
 
@@ -434,22 +517,26 @@ function onOverlayDown(e: PointerEvent) {
   downOnOverlay = e.target === e.currentTarget
 }
 function onOverlayClick() {
-  if (downOnOverlay) {
-    if (confirmOpen.value) keepEditing()
-    else tryClose()
-  }
+  if (downOnOverlay) escape()
   downOnOverlay = false
 }
 
-// 对话框打开期间，所有按键都在捕获阶段拦下，不传给查看器：
+// 一次只收起最上面的一层
+function escape() {
+  if (confirmOpen.value) keepEditing()
+  else if (batchOpen.value) batchOpen.value = false
+  else tryClose()
+}
+
+// 对话框打开期间，按键不传给查看器：
 // Esc 只关对话框（确认层打开时只收起确认层），Enter 只在输入框里保存。浏览器的默认行为（输入、按钮的空格 / 回车触发）不受影响
 function onWindowKeydown(e: KeyboardEvent) {
   if (!props.show) return
-  e.stopPropagation()
+  // 焦点在对话框里的按键放行给里面的控件（地图上的滑块等要用方向键），由最外层的 @keydown.stop 拦下
+  if (!(e.target instanceof Node && containerRef.value?.contains(e.target)) || e.key === 'Escape') e.stopPropagation()
   if (e.key === 'Escape') {
     e.preventDefault()
-    if (confirmOpen.value) keepEditing()
-    else tryClose()
+    escape()
   } else if (e.key === 'Enter' && !e.isComposing && e.target === inputRef.value) {
     e.preventDefault()
     void savePlace(false)
@@ -459,8 +546,10 @@ function onWindowKeydown(e: KeyboardEvent) {
 // ---- 列表的名称、分段、筛选 ----
 // 列表里的名称。组名本身由服务端给出（g.name）
 function groupName(g: Pick<PlaceGroupSummary, 'name'>) {
-  return g.name || '未命名'
+  return g.name || UNNAMED_PLACE
 }
+// 显示常用地点名字的组，悬停能看到原地名
+const originalTip = (g: PlaceGroupSummary) => (g.favoriteName && g.baseName && g.baseName !== g.favoriteName ? `原地名：${g.baseName}` : '')
 
 interface GroupSection {
   key: string
@@ -509,7 +598,7 @@ const sectionsFiltered = computed(() => {
   const keep = (g: PlaceGroupSummary) => {
     if (f === 'edited' && !(g.overrideName || g.overrideCount > 0)) return false
     if (f === 'pending' && !g.incomplete) return false
-    if (q && !groupName(g).toLowerCase().includes(q) && !(g.city || '').toLowerCase().includes(q)) return false
+    if (q && ![g.name, g.baseName, g.city].some((v) => v?.toLowerCase().includes(q))) return false
     return true
   }
   return sectionsAll.value
@@ -527,6 +616,8 @@ function applyGroupToList(g: PlaceGroup) {
     overrideName: g.overrideName,
     autoName: g.autoName,
     name: g.name,
+    baseName: g.baseName,
+    favoriteName: g.favoriteName,
     city: g.city,
     country: g.country,
     district: g.district,
@@ -553,6 +644,8 @@ function applySelect(id: number) {
   const token = ++placeToken
   selectedId.value = id
   placeGroup.value = null
+  typing.value = false
+  namesExpanded.value = false
   placeError.value = ''
   farError.value = ''
   farLoading.value = false
@@ -607,7 +700,7 @@ function scrollCurrentThumbIntoView() {
 
 // ---- 切换组时的未保存修改 ----
 const confirmOpen = ref(false)
-const pendingId = ref<number | null>(null)
+let pendingAction: (() => void) | null = null
 const keepBtnRef = ref<HTMLButtonElement | null>(null)
 
 // 输入框文字、范围、（选择照片范围下的）勾选与打开该组时的默认值不同
@@ -623,15 +716,20 @@ const isDirty = computed(() => {
   return false
 })
 
-function requestSelect(id: number) {
-  if (id === selectedId.value || placeSaving.value) return
-  if (isDirty.value) {
-    pendingId.value = id
+// 有未保存的修改时先问一声
+function guard(action: () => void) {
+  if (placeSaving.value || paneRef.value?.isSaving()) return
+  if (tab.value === 'all' ? isDirty.value : paneRef.value?.isDirty()) {
+    pendingAction = action
     confirmOpen.value = true
     nextTick(() => keepBtnRef.value?.focus())
     return
   }
-  applySelect(id)
+  action()
+}
+
+function requestSelect(id: number) {
+  if (id !== selectedId.value) guard(() => applySelect(id))
 }
 
 // 窄屏的下拉选择：确认前先把控件还原成当前组，实际切换后再由 selectedId 驱动
@@ -643,20 +741,20 @@ function onSelectChange(e: Event) {
 }
 
 function discardAndSwitch() {
-  const id = pendingId.value
+  const action = pendingAction
   confirmOpen.value = false
-  pendingId.value = null
-  if (id !== null) applySelect(id)
+  pendingAction = null
+  action?.()
 }
 
 function keepEditing() {
   confirmOpen.value = false
-  pendingId.value = null
+  pendingAction = null
 }
 
 // ---- 保存 ----
 // 选择照片范围下没勾任何照片时不能保存
-const blockedReason = computed(() => saveBlockedReason(placeScope.value, pickedIds.value))
+const blockedReason = computed(() => saveBlockedReason(placeScope.value, pickedIds.value, placeGroup.value?.favoriteName))
 const noPick = computed(() => !!blockedReason.value)
 // 「保存」只因没勾照片而不可用时不用 disabled：按钮要能悬浮、能用 Tab 聚焦，才看得到、读得到原因
 // （点击和回车由 savePlace 里的 noPick 挡下）
@@ -781,8 +879,8 @@ function candidateMeta(c: PlaceCandidate) {
   return parts.join(' · ')
 }
 
-// 候选分段：所在地（包含或 50 m 内）/ 附近 / 远处知名 / 区域
-const placeSections = computed(() => {
+// 候选分四类：所在地（包含或 50 m 内）、附近、远处知名、区域
+const sortedCandidates = computed(() => {
   const list = placeGroup.value?.candidates ?? []
   const here: PlaceCandidate[] = []
   const near: PlaceCandidate[] = []
@@ -794,16 +892,13 @@ const placeSections = computed(() => {
     else if ((c.distance ?? 0) <= 50) here.push(c)
     else near.push(c)
   }
-  // 附近按人气排名排序（Google 候选有 rank；没有 rank 的保持原顺序排在后面）
-  near.sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity))
-  return [
-    { title: '所在地', items: here, far: false },
-    { title: '附近', items: near, far: false },
-    // 远处知名段始终显示，用来放“查找”按钮
-    { title: '远处知名', items: far, far: true },
-    { title: '区域', items: area, far: false },
-  ].filter((s) => s.far || s.items.length)
+  // 近的在前；一样近时按人气排名（Google 候选有 rank）
+  const byDistance = (a: PlaceCandidate, b: PlaceCandidate) => (a.distance ?? 0) - (b.distance ?? 0) || (a.rank ?? Infinity) - (b.rank ?? Infinity)
+  here.sort(byDistance)
+  near.sort(byDistance)
+  return [...here, ...near, ...area, ...far]
 })
+const hasFar = computed(() => sortedCandidates.value.some((c) => c.source.endsWith('-far')))
 
 // 自动挑选结果对应的候选（打“自动”标记）
 const autoCandidate = computed(() => {
@@ -812,8 +907,318 @@ const autoCandidate = computed(() => {
   return g.candidates.find((c) => c.name === g.autoName && !c.source.endsWith('-far')) ?? null
 })
 
+// 地名列表：附近的常用地点在最上面，候选先列最近的 5 个，其余收在「更多」里；
+// 输入文字时在全部候选里找。当前选中的始终列出来
+const FIRST_NAMES = 5
+const typing = ref(false)
+const namesExpanded = ref(false)
+type NameRow = { key: string; name: string; meta: string; favorite: boolean; auto: boolean }
+const nameRows = computed<{ rows: NameRow[]; more: boolean }>(() => {
+  const g = placeGroup.value
+  if (!g) return { rows: [], more: false }
+  const q = typing.value ? placeText.value.trim().toLowerCase() : ''
+  const near = nearbyFavorites(favorites.value, g)
+  const favs: NameRow[] = (q ? matchFavorites(near, q) : near).map((f) => ({ key: `f${f.id}`, name: f.name, meta: '', favorite: true, auto: false }))
+  const taken = new Set(favs.map((f) => f.name))
+  const all: NameRow[] = sortedCandidates.value
+    .map((c, i) => ({ key: `c${i}`, name: c.name, meta: candidateMeta(c), favorite: false, auto: c === autoCandidate.value }))
+    .filter((c) => !taken.has(c.name) && (!q || c.name.toLowerCase().includes(q)))
+  const open = !!q || namesExpanded.value
+  const shown = open ? all : all.filter((c, i) => i < FIRST_NAMES || c.name === placeText.value)
+  const rows = [...favs, ...shown]
+  const current = placeText.value.trim()
+  if (!q && current && !rows.some((r) => r.name === current)) rows.splice(favs.length, 0, { key: 'current', name: current, meta: '', favorite: false, auto: false })
+  return { rows, more: shown.length < all.length }
+})
+function pickName(name: string) {
+  typing.value = false
+  placeText.value = name
+}
+
+// ---- 标签页：全部（有坐标的地点组）/ 未标地点 / 常用地点 ----
+type Tab = 'all' | 'unplaced' | 'favorites'
+const TABS: Array<{ value: Tab; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'unplaced', label: '未标地点' },
+  { value: 'favorites', label: '常用地点' },
+]
+const tab = ref<Tab>('all')
+const paneRef = ref<{ isDirty: () => boolean; isSaving: () => boolean } | null>(null)
+const footerHost = ref<HTMLElement | null>(null)
+const { notice, notify, clear: clearNotice } = useNotice()
+const fail = (what: string, e: any) => notify(`${what}失败：${e?.message || String(e)}`, true)
+
+function requestTab(t: Tab) {
+  if (t !== tab.value) guard(() => openTab(t))
+}
+function openTab(t: Tab) {
+  tab.value = t
+  adding.value = false
+  selectName.value = false
+  if (t === 'unplaced' && !entry.value) void openUnplaced(openToken, null)
+  else if (t === 'favorites') favoriteId.value = favorites.value[0]?.id ?? null
+  else if (t === 'all') {
+    // 别的标签页可能改过地点：重新读取；原来选中的组没了就选第一组
+    const token = openToken
+    void loadGroups(token).then(() => {
+      if (token !== openToken || tab.value !== 'all') return
+      const keep = groups.value.find((g) => g.id === selectedId.value)?.id ?? sectionsAll.value[0]?.items[0]?.id
+      if (keep != null) applySelect(keep)
+      else selectedId.value = null
+    })
+  }
+}
+function resetPanes() {
+  tab.value = 'all'
+  entry.value = null
+  extraEntry.value = null
+  unplaced.value = []
+  unplacedError.value = ''
+  favorites.value = []
+  favoritesError.value = ''
+  favoriteId.value = null
+  adding.value = false
+  batchOpen.value = false
+  mapSlot.host.value = null
+  mapSlot.view.value = null
+  mapSeen.value = false
+}
+
+// ---- 未标地点 ----
+const unplaced = shallowRef<UnplacedGroup[]>([])
+const unplacedLoading = ref(false)
+const unplacedError = ref('')
+const unplacedRef = ref<HTMLElement | null>(null)
+const entry = shallowRef<FillEntry | null>(null)
+// 从查看器打开、已经填过地点的照片不在「未标地点」里，单独列一条
+const extraEntry = shallowRef<FillEntry | null>(null)
+const batchOpen = ref(false)
+const batchGroups = computed(() => unplaced.value.filter((g) => g.suggestions.length))
+const asEntry = (g: UnplacedGroup): FillEntry => ({ id: g.id, photos: g.photos, suggestions: g.suggestions, current: null })
+
+const unplacedDays = computed(() => {
+  const out: { key: string; title: string; items: UnplacedGroup[] }[] = []
+  for (const g of unplaced.value) {
+    const key = g.day ?? 'none'
+    if (out[out.length - 1]?.key !== key) out.push({ key, title: dayTitle(g.day), items: [] })
+    out[out.length - 1].items.push(g)
+  }
+  return out
+})
+
+async function loadUnplaced(token: number): Promise<boolean> {
+  unplacedLoading.value = true
+  unplacedError.value = ''
+  try {
+    const list = await fetchUnplaced()
+    if (token !== openToken) return false
+    unplaced.value = list
+    return true
+  } catch (e: any) {
+    if (token === openToken) unplacedError.value = `读取失败：${e?.message || String(e)}`
+    return false
+  } finally {
+    if (token === openToken) unplacedLoading.value = false
+  }
+}
+
+async function openUnplaced(token: number, photo: Photo | null) {
+  if (photo && !isUnplaced(photo)) {
+    const at = photoPoint(photo)
+    const suggestions = await fetchSuggestions(photo.id).catch(() => [])
+    if (token !== openToken) return
+    extraEntry.value = {
+      id: `photo:${photo.id}`,
+      photos: [{ id: photo.id, thumbnailUrl: photo.thumbnailUrl ?? null, dateTaken: photo.dateTaken ?? null }],
+      suggestions,
+      current: {
+        key: 'current', kind: 'current', name: photo.locationName ?? null, lat: at?.lat ?? null, lng: at?.lng ?? null,
+        city: photo.city ?? null, country: photo.country ?? null, groupId: photo.placeGroupId ?? null, meta: '',
+      },
+    }
+    entry.value = extraEntry.value
+  }
+  if (!(await loadUnplaced(token)) || entry.value) return
+  const own = photo && unplaced.value.find((g) => g.photos.some((p) => p.id === photo.id))
+  selectEntry(own ?? unplaced.value[0] ?? null)
+}
+
+function selectEntry(g: UnplacedGroup | null) {
+  entry.value = g && asEntry(g)
+  if (g) nextTick(() => unplacedRef.value?.querySelector<HTMLElement>(`[data-gid="${g.id}"]`)?.scrollIntoView({ block: 'nearest' }))
+}
+function requestEntry(g: UnplacedGroup | FillEntry) {
+  if (g.id === entry.value?.id) return
+  guard(() => { entry.value = 'current' in g ? g : asEntry(g) })
+}
+function onEntryChange(e: Event) {
+  const el = e.target as HTMLSelectElement
+  const id = el.value
+  el.value = entry.value?.id ?? ''
+  const g = extraEntry.value?.id === id ? extraEntry.value : unplaced.value.find((x) => x.id === id)
+  if (g) requestEntry(g)
+}
+
+// 填地点、撤销之后：重新读取，留在原来的位置；这一段还有没填的照片时继续显示它
+async function refreshUnplaced() {
+  const token = openToken
+  const old = entry.value
+  const index = old ? unplaced.value.findIndex((g) => g.id === old.id) : -1
+  void loadGroups(token)
+  if (!(await loadUnplaced(token)) || !old || entry.value !== old) return
+  const ids = new Set(old.photos.map((p) => p.id))
+  selectEntry(unplaced.value.find((g) => g.photos.some((p) => ids.has(p.id))) ?? unplaced.value[Math.min(Math.max(index, 0), unplaced.value.length - 1)] ?? null)
+}
+
+const undoFill = (previous: unknown[]) => ({
+  label: '撤销',
+  run: async () => {
+    clearNotice()
+    try {
+      await restoreFill(previous)
+      notify('已撤销')
+      if (props.show && tab.value === 'unplaced') await refreshUnplaced()
+    } catch (e) {
+      fail('撤销', e)
+    }
+  },
+})
+
+function onFilled(previous: unknown[], cleared: boolean) {
+  notify(cleared ? '已清除' : '已保存', false, undoFill(previous))
+  if (snap.value) emit('update:show', false)
+  else void refreshUnplaced()
+}
+function onBatchSaved(previous: unknown[]) {
+  batchOpen.value = false
+  notify('已保存', false, undoFill(previous))
+  void refreshUnplaced()
+}
+
+// ---- 常用地点 ----
+const favorites = shallowRef<FavoritePlace[]>([])
+const favoritesError = ref('')
+const favoriteId = ref<number | null>(null)
+const favorite = computed(() => (adding.value ? null : favorites.value.find((f) => f.id === favoriteId.value) ?? null))
+const adding = ref(false)
+const selectName = ref(false)
+
+async function loadFavorites(token = openToken) {
+  favoritesError.value = ''
+  try {
+    const list = await fetchFavorites()
+    if (token === openToken) favorites.value = list
+  } catch (e: any) {
+    if (token === openToken) favoritesError.value = `读取失败：${e?.message || String(e)}`
+  }
+}
+function startAdding() {
+  adding.value = true
+  favoriteId.value = null
+}
+function requestFavorite(id: number) {
+  if (id === favoriteId.value) return
+  guard(() => {
+    adding.value = false
+    selectName.value = false
+    favoriteId.value = id
+  })
+}
+function onFavoriteChange(e: Event) {
+  const el = e.target as HTMLSelectElement
+  const id = Number(el.value)
+  el.value = favoriteId.value === null ? '' : String(favoriteId.value)
+  requestFavorite(id)
+}
+
+async function onFavoriteSaved(r: FavoriteChange) {
+  selectName.value = false
+  await loadFavorites()
+  adding.value = false
+  favoriteId.value = r.favorite?.id ?? null
+  notify('已保存')
+}
+async function onFavoriteRemoved(old: FavoritePlace, r: FavoriteChange) {
+  await loadFavorites()
+  favoriteId.value = favorites.value[0]?.id ?? null
+  const albums = r.albumsAffected.map((n) => `「${n}」`).join('')
+  notify(albums ? `已移除，相册${albums}的地点条件不再匹配照片` : '已移除', false, {
+    label: '撤销',
+    run: async () => {
+      clearNotice()
+      try {
+        await createFavorite(old)
+        await loadFavorites()
+        if (!adding.value) favoriteId.value = old.id
+        notify('已撤销')
+      } catch (e) {
+        fail('撤销', e)
+      }
+    },
+  })
+}
+
+// 点地名旁的星：以照片所在的位置为圆心设好，再到「常用地点」里改名、调范围
+function starName(name: string) {
+  const g = placeGroup.value
+  if (g) star(name, g)
+}
+function onStar(c: PlaceChoice) {
+  if (c.name && c.lat != null && c.lng != null) star(c.name, { lat: c.lat, lng: c.lng })
+}
+function star(name: string, at: LatLng) {
+  guard(async () => {
+    try {
+      const r = await createFavorite({ name: name.slice(0, 30), lat: at.lat, lng: at.lng, radius: FAVORITE_RADIUS.default })
+      await loadFavorites()
+      tab.value = 'favorites'
+      adding.value = false
+      selectName.value = true
+      favoriteId.value = r.favorite!.id
+      notify('已设为常用地点', false, {
+        label: '撤销',
+        run: async () => {
+          clearNotice()
+          try {
+            await deleteFavorite(r.favorite!.id)
+            await loadFavorites()
+            if (favoriteId.value === r.favorite!.id) favoriteId.value = favorites.value[0]?.id ?? null
+            notify('已撤销')
+          } catch (e) {
+            fail('撤销', e)
+          }
+        },
+      })
+    } catch (e) {
+      fail('设置', e)
+    }
+  })
+}
+
+// ---- 地图：三个标签页共用一个 ----
+const mapSlot = providePlaceMap()
+const mapHolder = ref<HTMLElement | null>(null)
+const mapTarget = computed(() => mapSlot.host.value ?? mapHolder.value)
+const mapSeen = ref(false)
+watch(() => mapSlot.view.value, (v) => { if (v) mapSeen.value = true })
+const allMapHost = ref<HTMLElement | null>(null)
+usePlaceMap(allMapHost, () => {
+  const g = placeGroup.value
+  if (!g) return null
+  const own = groupPhotos.value.find((p) => p.id === snap.value?.id)
+  const point = own ? { lat: own.geoLat, lng: own.geoLng } : { lat: g.lat, lng: g.lng }
+  // 组里的照片都画成点；和图钉重合的不画
+  const dots = groupPhotos.value.map((p) => ({ lat: p.geoLat, lng: p.geoLng })).filter((p) => distanceMeters(p, point) > 1)
+  return { key: `group:${g.id}`, point, draggable: false, dots }
+}, mapSlot)
+
 // ---- 标题栏副标题：城市 · 这一组共 N 张（针对选中的组）----
 const subtitle = computed(() => {
+  if (tab.value === 'unplaced') {
+    const g = unplaced.value.find((x) => x.id === entry.value?.id)
+    return g ? `${dayTitle(g.day)} · ${g.photoCount} 张` : ''
+  }
+  if (tab.value === 'favorites') return ''
   if (selectedId.value === null) return groupsLoading.value ? '读取中…' : ''
   const sum = groups.value.find((g) => g.id === selectedId.value)
   const s = snap.value
@@ -825,938 +1230,3 @@ const subtitle = computed(() => {
   return parts.join(' · ') || (placeLoading.value ? '读取中…' : '')
 })
 </script>
-
-<style scoped>
-.pe-overlay {
-  /* 弹窗挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
-  font-family: var(--font-kaiti);
-  position: fixed;
-  inset: 0;
-  /* 盖在照片查看器（1000）之上 */
-  z-index: 1100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
-  overscroll-behavior: contain;
-}
-
-.pe-container:focus {
-  outline: none;
-}
-
-/* 配色与设置对话框一致 */
-.pe-container {
-  --sd-base: #f1eee6;
-  --sd-chrome-tint: transparent;
-  --sd-chrome-line: #e2ddd1;
-  --sd-chrome-text: var(--ui-text-muted);
-  --sd-chrome-strong: var(--ui-text-highlighted);
-  --sd-chrome-hover: #e4dfd3;
-  --sd-chrome-field: #faf8f3;
-  --sd-content: #faf8f3;
-
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: min(1240px, 94vw);
-  /* 固定高度（同设置对话框）：切换组、内容多少都不改变对话框大小 */
-  height: min(760px, 90vh);
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid #d6d0c3;
-  background: var(--sd-base);
-  color: var(--ui-text);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-}
-
-:global(html.dark .pe-container) {
-  --sd-base: #18181a;
-  --sd-chrome-tint: transparent;
-  --sd-chrome-line: rgba(255, 255, 255, 0.08);
-  --sd-chrome-text: #a1a1a8;
-  --sd-chrome-strong: #f4f4f5;
-  --sd-chrome-hover: rgba(255, 255, 255, 0.1);
-  --sd-chrome-field: rgba(255, 255, 255, 0.07);
-  --sd-content: #1f1f22;
-  border-color: var(--sd-chrome-line);
-}
-
-/* 标题栏之外的内容区：底色与控件配色同设置页右侧 */
-.pe-main {
-  --ui-bg: #faf8f3;
-  --ui-bg-accented: #ebe7dd;
-  --ui-border: #e6e1d6;
-  --ui-border-accented: #d6d0c3;
-
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--sd-content);
-}
-
-:global(html.dark .pe-main) {
-  --ui-bg: #1f1f22;
-  --ui-bg-accented: #2c2c30;
-  --ui-border: #333337;
-  --ui-border-accented: #3d3d42;
-}
-
-/* ---- 标题栏 ---- */
-.pe-top {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-  padding: 12px 14px 12px 20px;
-  border-bottom: 1px solid var(--sd-chrome-line);
-  background: var(--sd-chrome-tint);
-}
-
-.pe-top-thumb {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
-  object-fit: cover;
-  background: var(--sd-chrome-hover);
-}
-
-.pe-top-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.pe-top-title {
-  margin: 0;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-section);
-  font-weight: 400;
-  color: var(--sd-chrome-strong);
-}
-
-.pe-top-sub {
-  margin: 2px 0 0;
-  font-size: var(--sd-fs-cap);
-  color: var(--sd-chrome-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pe-top-sub:empty {
-  display: none;
-}
-
-.pe-close {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--sd-chrome-text);
-  cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-.pe-close:hover:not(:disabled) {
-  background: var(--sd-chrome-hover);
-  color: var(--sd-chrome-strong);
-}
-
-.pe-close:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.pe-close:focus-visible {
-  outline: 2px solid var(--sd-chrome-text);
-  outline-offset: 1px;
-}
-
-/* ---- 三栏主体 ---- */
-.pe-body {
-  display: flex;
-  flex: 1 1 auto;
-  min-height: min(340px, 45vh);
-}
-
-/* ---- 左栏：地点组列表（观感参照图库对话框的左侧列表） ---- */
-.pe-side {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  width: 272px;
-  min-height: 0;
-  padding: 12px;
-  box-sizing: border-box;
-  border-right: 1px solid var(--sd-chrome-line);
-  background: var(--sd-base);
-}
-
-.pe-side-wide {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-}
-
-/* 窄屏才出现的下拉选择 */
-.pe-select {
-  display: none;
-  box-sizing: border-box;
-  width: 100%;
-  height: var(--sd-ctl-h);
-  padding: 0 8px;
-  border: 1px solid var(--sd-chrome-line);
-  border-radius: var(--sd-r-ctl);
-  background: var(--sd-chrome-field);
-  color: var(--sd-chrome-strong);
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-body);
-}
-
-.pe-select:disabled {
-  opacity: 0.5;
-}
-
-.pe-search {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  box-sizing: border-box;
-  height: var(--sd-ctl-h);
-  padding: 0 9px;
-  border: 1px solid var(--sd-chrome-line);
-  border-radius: var(--sd-r-ctl);
-  background: var(--sd-chrome-field);
-  color: var(--sd-chrome-text);
-}
-
-.pe-search:focus-within {
-  border-color: var(--sd-chrome-text);
-}
-
-.pe-search input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--sd-chrome-strong);
-  font-size: var(--sd-fs-body);
-}
-
-.pe-search input::placeholder {
-  color: var(--sd-chrome-text);
-}
-
-/* 筛选：沿用分段按钮，换成侧栏的配色 */
-.pe-filter {
-  display: flex;
-  width: 100%;
-  background: var(--sd-chrome-hover);
-}
-
-.pe-filter :deep(.seg-btn) {
-  flex: 1;
-  min-width: 0;
-  padding: 0 4px;
-  color: var(--sd-chrome-text);
-  font-size: var(--sd-fs-body);
-}
-
-.pe-filter :deep(.seg-btn:hover) {
-  color: var(--sd-chrome-strong);
-}
-
-/* 选中滑块：日间露出所在栏的底色（阴影沿用公共样式）；夜间用公共样式里比底槽亮的滑块 */
-.pe-filter :deep(.seg-thumb) {
-  background: var(--sd-base);
-}
-
-.pe-filter :deep(.seg-btn.active) {
-  color: var(--sd-chrome-strong);
-}
-
-.pe-list {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.pe-side-hint {
-  margin: 8px 4px;
-  font-size: var(--sd-fs-cap);
-  line-height: 1.5;
-  color: var(--sd-chrome-text);
-}
-
-.pe-gsec + .pe-gsec {
-  margin-top: 8px;
-}
-
-.pe-gsec-title {
-  padding: 4px 8px 2px;
-  font-size: var(--sd-fs-cap);
-  color: var(--sd-chrome-text);
-}
-
-.pe-gitem {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--sd-chrome-text);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-.pe-gitem:hover {
-  color: var(--sd-chrome-strong);
-}
-
-.pe-gitem.active {
-  background: var(--sd-chrome-hover);
-  color: var(--sd-chrome-strong);
-}
-
-.pe-gitem:focus-visible {
-  outline: 2px solid var(--sd-chrome-text);
-  outline-offset: -1px;
-}
-
-.pe-gthumb {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  overflow: hidden;
-  border-radius: 8px;
-  background: var(--sd-chrome-hover);
-}
-
-.pe-gthumb img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.pe-gtext {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.pe-gname {
-  overflow: hidden;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-name);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pe-gsub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  font-size: var(--sd-fs-cap);
-  white-space: nowrap;
-}
-
-.pe-gtag {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--sd-chrome-hover);
-  color: var(--sd-chrome-text);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.pe-gitem.active .pe-gtag {
-  background: var(--sd-chrome-field);
-}
-
-.pe-col {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  min-height: 0;
-  padding: 16px 20px;
-  box-sizing: border-box;
-}
-
-.pe-names {
-  flex: 1 1 0;
-  border-right: 1px solid var(--ui-border);
-}
-
-.pe-scope {
-  flex: 1.2 1 0;
-}
-
-.pe-col-title {
-  margin: 0;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-name);
-  font-weight: 400;
-  color: var(--ui-text-highlighted);
-}
-
-.pe-input {
-  flex: none;
-}
-
-.pe-cands,
-.pe-grid-wrap {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-/* 三栏的滚动区：细、半透明，并与内容留出间隙 */
-.pe-list,
-.pe-cands,
-.pe-grid-wrap {
-  padding-right: 6px;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--sd-chrome-text) 35%, transparent) transparent;
-}
-
-.pe-hint {
-  margin: 6px 0 2px;
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-}
-
-.pe-err {
-  color: var(--ui-error, #e5484d);
-  word-break: break-all;
-}
-
-/* ---- 候选列表 ---- */
-.pe-section + .pe-section {
-  margin-top: 10px;
-}
-
-.pe-section-title {
-  margin-bottom: 2px;
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-}
-
-.pe-cand {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 10px;
-  width: 100%;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ui-text);
-  font-size: var(--sd-fs-body);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.pe-cand:hover {
-  background: color-mix(in srgb, var(--ui-bg-accented) 60%, transparent);
-}
-
-.pe-cand.on {
-  background: var(--ui-bg-accented);
-  color: var(--ui-text-highlighted);
-}
-
-.pe-cand:focus-visible {
-  outline: 2px solid var(--ui-text-muted);
-  outline-offset: -1px;
-}
-
-.pe-cand-name {
-  word-break: break-all;
-}
-
-.pe-cand-meta {
-  flex: none;
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-}
-
-/* 候选里的“自动”小标记 */
-.pe-auto-tag {
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: var(--ui-bg-accented);
-  color: var(--ui-text-muted);
-  font-size: 11px;
-}
-
-.pe-cand.on .pe-auto-tag {
-  background: var(--ui-bg);
-}
-
-.pe-far-btn {
-  margin-top: 4px;
-}
-
-.pe-link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ui-text-muted);
-  font-size: var(--sd-fs-cap);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.pe-link:hover:not(:disabled) {
-  color: var(--ui-text-highlighted);
-}
-
-.pe-link:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-/* ---- 右栏：范围 ---- */
-.pe-seg {
-  display: flex;
-  width: 100%;
-}
-
-.pe-seg :deep(.seg-btn) {
-  flex: 1;
-  min-width: 0;
-  padding: 0 6px;
-  font-size: var(--sd-fs-body);
-}
-
-.pe-count-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 18px;
-  font-size: var(--sd-fs-body);
-  color: var(--ui-text);
-}
-
-.pe-pickbar {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ui-text-muted);
-}
-
-.pe-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
-  gap: 8px;
-  padding: 2px;
-}
-
-.pe-thumb {
-  position: relative;
-  aspect-ratio: 1;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--ui-bg-accented);
-  cursor: default;
-}
-
-.pe-grid.pickable .pe-thumb {
-  cursor: pointer;
-}
-
-.pe-thumb img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: opacity 0.15s ease;
-}
-
-/* 不会被修改的照片变暗 */
-.pe-thumb.dim img {
-  opacity: 0.32;
-}
-
-/* 会被修改的照片：描边 + 右上角的勾 */
-.pe-thumb.on::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 2px solid var(--sd-chrome-strong);
-  border-radius: 8px;
-  pointer-events: none;
-}
-
-.pe-thumb:focus-visible {
-  outline: 2px solid var(--ui-text-muted);
-  outline-offset: 1px;
-}
-
-.pe-thumb-check {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--sd-chrome-strong);
-  color: var(--sd-content);
-}
-
-/* 已单独改过地名的小圆点 */
-.pe-thumb-dot {
-  position: absolute;
-  left: 5px;
-  top: 5px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--sd-warn);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
-}
-
-.pe-thumb-cur {
-  position: absolute;
-  left: 4px;
-  bottom: 4px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.62);
-  color: #fff;
-  font-size: 11px;
-  line-height: 1.3;
-}
-
-/* 右栏标题行：左边标题，右边图例 */
-.pe-col-head {
-  display: flex;
-  flex: none;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.pe-col-head .pe-col-title {
-  flex: none;
-}
-
-.pe-legend {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  min-width: 0;
-  text-align: right;
-  font-size: var(--sd-fs-cap);
-  line-height: 1.4;
-  color: var(--ui-text-muted);
-}
-
-.pe-legend-dot {
-  position: static;
-  flex: none;
-}
-
-/* ---- 错误与底栏 ---- */
-.pe-error {
-  flex: none;
-  margin: 0;
-  padding: 8px 20px;
-  border-top: 1px solid var(--ui-border);
-  background: color-mix(in srgb, var(--ui-error, #e5484d) 10%, transparent);
-  color: var(--ui-error, #e5484d);
-  font-size: var(--sd-fs-cap);
-  line-height: 1.4;
-  word-break: break-all;
-}
-
-.pe-foot {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--ui-border);
-}
-
-.pe-foot-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  flex: 1 1 200px;
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-}
-
-.pe-auto {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pe-foot-left .pe-link {
-  flex: none;
-}
-
-/* 菜单打开时保存成功的短暂提示 */
-.pe-saved {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  color: var(--sd-ok);
-}
-
-/* ---- 切换组时的未保存修改确认层 ---- */
-.pe-confirm {
-  position: absolute;
-  inset: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.4);
-}
-
-.pe-confirm-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 400px;
-  max-width: 100%;
-  padding: 22px 24px;
-  box-sizing: border-box;
-  border-radius: 12px;
-  border: 1px solid var(--sd-chrome-line);
-  background: var(--sd-content);
-  color: var(--ui-text);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
-  /* 确认层不在 .pe-main 内，单独套一份日夜配色 */
-  --ui-bg: #faf8f3;
-  --ui-bg-accented: #ebe7dd;
-  --ui-border: #e6e1d6;
-  --ui-border-accented: #d6d0c3;
-}
-
-:global(html.dark .pe-confirm-panel) {
-  --ui-bg: #1f1f22;
-  --ui-bg-accented: #2c2c30;
-  --ui-border: #333337;
-  --ui-border-accented: #3d3d42;
-}
-
-.pe-confirm-title {
-  margin: 0;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-section);
-  font-weight: 400;
-  color: var(--sd-chrome-strong);
-}
-
-.pe-confirm-body {
-  margin: 0;
-  font-size: var(--sd-fs-body);
-  line-height: 1.6;
-  color: var(--ui-text-muted);
-}
-
-.pe-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.pe-confirm .act-btn.primary {
-  border: 0;
-  background: var(--ui-text-highlighted);
-  color: var(--ui-bg);
-}
-
-.pe-confirm .act-btn.primary:hover {
-  background: var(--ui-text-highlighted);
-  color: var(--ui-bg);
-  opacity: 0.88;
-}
-
-.pe-foot-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-
-.pe-main .act-btn:disabled,
-.pe-main .act-btn[aria-disabled='true'] {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.pe-main .act-btn:disabled:hover {
-  background: transparent;
-  color: var(--ui-text-muted);
-}
-
-/* 实心主按钮（与图库对话框一致） */
-.pe-main .act-btn.primary {
-  border: 0;
-  background: var(--sd-chrome-strong);
-  color: var(--sd-base);
-}
-
-.pe-main .act-btn.primary:hover:not(:disabled),
-.pe-main .act-btn.primary:disabled:hover {
-  background: var(--sd-chrome-strong);
-  color: var(--sd-base);
-  opacity: 0.88;
-}
-
-.pe-main .act-btn.primary:disabled:hover,
-.pe-main .act-btn.primary[aria-disabled='true']:hover {
-  opacity: 0.4;
-}
-
-/* ---- 进出场 ---- */
-.pe-fade-enter-active,
-.pe-fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.pe-fade-enter-active .pe-container,
-.pe-fade-leave-active .pe-container {
-  transition: transform 0.2s ease;
-}
-
-.pe-fade-enter-from,
-.pe-fade-leave-to {
-  opacity: 0;
-}
-
-.pe-fade-enter-from .pe-container,
-.pe-fade-leave-to .pe-container {
-  transform: scale(0.96) translateY(8px);
-}
-
-/* 中等宽度：三栏放不下时收窄左栏和各栏边距，右栏标题行允许折行 */
-@media (min-width: 641px) and (max-width: 1000px) {
-  .pe-side {
-    width: 208px;
-    padding: 10px;
-  }
-
-  .pe-col {
-    padding: 12px 14px;
-  }
-
-  .pe-col-head {
-    flex-wrap: wrap;
-    gap: 2px 12px;
-  }
-
-  .pe-legend {
-    text-align: left;
-  }
-}
-
-/* 窄屏：地点组列表折叠成顶部的下拉选择；中、右栏上下堆叠，整个主体一起滚动，两个列表各自限高 */
-@media (max-width: 640px) {
-  .pe-top {
-    padding: 10px 10px 10px 16px;
-  }
-
-  .pe-side {
-    width: auto;
-    padding: 10px 16px;
-    border-right: 0;
-    border-bottom: 1px solid var(--sd-chrome-line);
-  }
-
-  .pe-select {
-    display: block;
-  }
-
-  .pe-side-wide {
-    display: none;
-  }
-
-  .pe-body {
-    flex-direction: column;
-    min-height: 0;
-    overflow-y: auto;
-  }
-
-  .pe-col {
-    flex: none;
-    padding: 14px 16px;
-  }
-
-  .pe-names {
-    border-right: 0;
-    border-bottom: 1px solid var(--ui-border);
-  }
-
-  .pe-cands {
-    flex: none;
-    max-height: 220px;
-  }
-
-  .pe-grid-wrap {
-    flex: none;
-    max-height: 200px;
-  }
-
-  .pe-error,
-  .pe-foot {
-    padding-left: 16px;
-    padding-right: 16px;
-  }
-}
-
-/* 低动效：无动画 */
-:global(html[data-motion='low'] .pe-fade-enter-active),
-:global(html[data-motion='low'] .pe-fade-leave-active),
-:global(html[data-motion='low'] .pe-fade-enter-active .pe-container),
-:global(html[data-motion='low'] .pe-fade-leave-active .pe-container),
-:global(html[data-motion='low'] .pe-cand),
-:global(html[data-motion='low'] .pe-gitem),
-:global(html[data-motion='low'] .pe-close),
-:global(html[data-motion='low'] .pe-thumb img) {
-  transition: none;
-}
-</style>

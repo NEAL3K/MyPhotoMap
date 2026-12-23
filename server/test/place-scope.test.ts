@@ -34,3 +34,9 @@ test('没勾照片时给出不能保存的原因；整组不受勾选影响', ()
   assert.equal(saveBlockedReason('photos', ['p1']), '')
   assert.equal(saveBlockedReason('group', []), '')
 })
+
+test('整组都显示常用地点的名字时，不能改整组地名；单独改照片不受影响', () => {
+  assert.match(saveBlockedReason('group', [], '家'), /常用地点「家」/)
+  assert.equal(saveBlockedReason('photos', ['p1'], '家'), '')
+  assert.equal(saveBlockedReason('group', [], null), '')
+})

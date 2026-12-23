@@ -1,0 +1,40 @@
+import { inject, onBeforeUnmount, provide, shallowRef, watchEffect, type InjectionKey, type Ref, type ShallowRef } from 'vue'
+import type { LatLng } from '../../../utils/placesApi'
+
+/**
+ * 「地点」对话框里的地图：Mapbox 按创建次数计费，所以整个对话框只建一个，
+ * 各个标签页用 usePlaceMap 说明放在哪、显示什么，切换时把同一个地图挪过去
+ */
+export interface PlaceMapView {
+  /** 换了地点时变化：视野重新对准；只是拖动图钉、改半径不用变 */
+  key: string
+  point: LatLng
+  draggable: boolean
+  /** 米；有值时画出圆和调节半径的圆点 */
+  radius?: number
+  dots?: LatLng[]
+  onMove?: (p: LatLng) => void
+  onRadius?: (r: number) => void
+}
+
+type Slot = { host: ShallowRef<HTMLElement | null>; view: ShallowRef<PlaceMapView | null> }
+const KEY: InjectionKey<Slot> = Symbol('place-map')
+
+export function providePlaceMap(): Slot {
+  const slot: Slot = { host: shallowRef(null), view: shallowRef(null) }
+  provide(KEY, slot)
+  return slot
+}
+
+export function usePlaceMap(host: Ref<HTMLElement | null>, view: () => PlaceMapView | null, slot: Slot = inject(KEY)!) {
+  watchEffect(() => {
+    if (!host.value) return
+    slot.host.value = host.value
+    slot.view.value = view()
+  }, { flush: 'post' })
+  onBeforeUnmount(() => {
+    if (slot.host.value !== host.value) return
+    slot.host.value = null
+    slot.view.value = null
+  })
+}

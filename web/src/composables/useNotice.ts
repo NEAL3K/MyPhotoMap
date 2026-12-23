@@ -1,6 +1,7 @@
 import { onUnmounted, ref } from 'vue'
 
-export type Notice = { id: number; text: string; error: boolean }
+export type NoticeAction = { label: string; run: () => void }
+export type Notice = { id: number; text: string; error: boolean; action?: NoticeAction }
 
 /** 一条会自动消失的短提示（加入 / 移出相册后的反馈）；配合 AlbumToast 显示 */
 export function useNotice(ms = 3200) {
@@ -14,11 +15,11 @@ export function useNotice(ms = 3200) {
     notice.value = null
   }
 
-  function notify(text: string, error = false) {
+  function notify(text: string, error = false, action?: NoticeAction) {
     if (timer != null) clearTimeout(timer)
-    notice.value = { id: ++seq, text, error }
-    // 错误多留一会儿，方便读完
-    timer = window.setTimeout(clear, error ? ms * 2 : ms)
+    notice.value = { id: ++seq, text, error, action }
+    // 错误多留一会儿，能撤销的留 10 秒
+    timer = window.setTimeout(clear, action ? 10_000 : error ? ms * 2 : ms)
   }
 
   onUnmounted(() => {
