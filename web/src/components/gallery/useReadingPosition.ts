@@ -3,17 +3,18 @@ import type { YearGroup } from '../../utils/groupPhotosByDate'
 import { coverAmount, headerOpacity, lastAtOrAbove, monthOfDay, pinnedAt, type Mark, type Pinned } from './readingPosition'
 import { useMotion } from '../../composables/motion'
 
-/** 月份侧栏的阅读线在固定行下沿之下这么多：跳转落点（固定行下沿 + 4px）也算到了目标月份 */
+/** 侧栏（月份与地图上的日期）的阅读线在固定行下沿之下这么多：跳转落点（固定行下沿 + 4px）也算到了目标月份、目标日期 */
 const BROWSING_GAP = 8
 
 function markOf(el: HTMLElement): Mark {
-    if (!el.id) return { kind: 'row', key: el.dataset.month ?? '' }
+    if (!el.id) return { kind: 'row', key: el.dataset.month ?? '', day: el.dataset.day }
     const cut = el.id.indexOf('-')
     return { kind: el.id.slice(0, cut) as Mark['kind'], key: el.id.slice(cut + 1) }
 }
 
 /**
- * 画廊当前读到的位置：固定行的月 / 日与换到下一个的进度（pinned），以及宽屏侧栏的「当前月份」（browsingMonth）。
+ * 画廊当前读到的位置：固定行的月 / 日与换到下一个的进度（pinned），以及宽屏侧栏的「当前月份」（browsingMonth）
+ * 和正在看的那一天（browsingDay：并排行是行里第一天，停在年 / 月标题上为 null）。
  * 固定行的位置与高度以它元素的实际样式为准（el 由固定行组件填入）。
  * 固定行没有底色，照片由 cover（一份页面背景的复制层，由画廊页提供）在固定行下沿收住；正滑进这条线的原标题在这里调淡。
  * cover 和原标题逐帧变化，直接改它们的样式，不经过画廊页的重新渲染。
@@ -23,6 +24,7 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, deps: Ref<unknown>[
     const el = shallowRef<HTMLElement | null>(null)
     const cover = shallowRef<HTMLElement | null>(null)
     const browsingMonth = ref<string | null>(null)
+    const browsingDay = ref<string | null>(null)
     const pinned = shallowRef<Pinned>({ month: null, day: null, next: null, progress: 0, whole: false })
     const { isLow } = useMotion()
     let faded: HTMLElement[] = []
@@ -104,14 +106,17 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, deps: Ref<unknown>[
 
         const i = lastAtOrAbove(list.length, topOf, pinBottom() + BROWSING_GAP)
         let month: string | null = null
+        let day: string | null = null
         if (i >= 0) {
             const mark = markAt(i)
+            day = mark.kind === 'day' ? mark.key : (mark.day ?? null)
             if (mark.kind === 'day') month = monthOfDay(mark.key)
             else if (mark.kind === 'year') month = groups.value.find((y) => y.year === mark.key)?.months[0]?.fullMonth ?? null
             else month = mark.key
         }
         month ??= groups.value[0]?.months[0]?.fullMonth ?? null
         if (month !== browsingMonth.value) browsingMonth.value = month
+        if (day !== browsingDay.value) browsingDay.value = day
     }
 
     function schedule() {
@@ -145,7 +150,7 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, deps: Ref<unknown>[
         fade([])
     })
 
-    return { el, cover, pinned, browsingMonth, pinTop, pinBottom }
+    return { el, cover, pinned, browsingMonth, browsingDay, pinTop, pinBottom }
 }
 
 export type ReadingPosition = ReturnType<typeof useReadingPosition>

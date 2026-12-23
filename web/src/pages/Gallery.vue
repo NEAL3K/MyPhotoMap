@@ -172,7 +172,7 @@
         <!-- 宽屏侧栏：当前浏览月份的概览；左侧空白放不下时不挂载，也就不会创建地图。
              与照片流同处网格的第二行，所以顶部与第一个年份标题对齐，向下滚动时吸附在顶栏下方 -->
         <div v-if="showSidebar" class="sidebar-slot">
-          <MonthSidebar :month="browsingMonthGroup" />
+          <MonthSidebar :month="browsingMonthGroup" :position="position" :layouts="monthLayouts" />
         </div>
 
         <!-- 按日期分组展示 -->
@@ -1000,7 +1000,7 @@ onUnmounted(() => {
 
 const showSidebar = computed(() => isWide.value && displayPhotos.value.length > 0)
 
-// 当前读到的位置（固定行的月 / 日、侧栏的当前月份）：由滚动位置判定；数据、折叠、并排布局变化后重新判定
+// 当前读到的位置（固定行的月 / 日、侧栏的当前月份与日期）：由滚动位置判定；数据、折叠、并排布局变化后重新判定
 const position = useReadingPosition(groupedPhotos, [collapsedIds, monthLayouts, gridReady])
 const browsingMonthKey = position.browsingMonth
 const coverEl = position.cover

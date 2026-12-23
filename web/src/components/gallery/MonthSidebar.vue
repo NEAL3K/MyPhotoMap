@@ -3,7 +3,7 @@
         <template v-if="month">
             <h2 class="title">{{ title }}</h2>
 
-            <MonthMiniMap :points="stats.points" />
+            <DayMiniMap :points="points" :label="dayMapLabel(mapDays)" :empty-text="noPointsText(mapDays)" />
 
             <div class="summary">{{ summary }}</div>
 
@@ -33,14 +33,22 @@
 </template>
 
 <script setup lang="ts">
-// 画廊宽屏侧栏：显示当前浏览月份的概览（位置小地图、拍摄天数、常用器材）。
-// 统计只针对传入的这一个月，月份切换时才重新计算。
-import { computed } from 'vue'
-import type { MonthGroup } from '../../utils/groupPhotosByDate'
-import MonthMiniMap from './MonthMiniMap.vue'
+// 画廊宽屏侧栏：显示当前浏览月份的概览（拍摄天数、常用器材）和正在看的那一天的位置小地图。
+// 统计只针对传入的这一个月，月份切换时才重新计算；地图按天换，停下来才换。
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import type { DayGroup, MonthGroup } from '../../utils/groupPhotosByDate'
+import DayMiniMap from './DayMiniMap.vue'
+import { createSettler, dayMapLabel, noPointsText, pointsOf, readingDays } from './dayMap'
+import type { MonthItem } from './groupMetrics'
+import { monthOfDay } from './readingPosition'
+import type { ReadingPosition } from './useReadingPosition'
 
 const props = defineProps<{
     month: MonthGroup | null
+    // 传整个对象而不是解开后的日期：换天时只重渲染侧栏，不带动整个画廊页
+    position: ReadingPosition
+    // fullMonth → 这个月的显示单元（单独的一天 / 并排行）
+    layouts: Map<string, MonthItem[]>
 }>()
 
 interface Gear { name: string; count: number }
@@ -67,41 +75,54 @@ function top(counts: Map<string, number>): Gear[] {
         .slice(0, TOP_N)
 }
 
-// 一趟遍历本月照片：位置去重、相机与镜头计数。没有器材信息的照片不计入
+// 一趟遍历本月照片：相机与镜头计数。没有器材信息的照片不计入
 const stats = computed(() => {
-    const m = props.month
-    const points: Array<[number, number]> = []
     const cameras = new Map<string, number>()
     const lenses = new Map<string, number>()
-    if (!m) return { points, cameras: [] as Gear[], lenses: [] as Gear[] }
-
-    const seen = new Set<string>()
-    for (const d of m.days) {
+    for (const d of props.month?.days ?? []) {
         for (const p of d.photos) {
-            const exif = p.exif
-            // 与照片查看器的坐标取值一致：优先库里的坐标，缺失时用 EXIF
-            const lat = Number(p.latitude ?? exif?.GPSLatitude)
-            const lng = Number(p.longitude ?? exif?.GPSLongitude)
-            if (
-                (p.latitude != null || exif?.GPSLatitude != null) &&
-                (p.longitude != null || exif?.GPSLongitude != null) &&
-                Number.isFinite(lat) && Number.isFinite(lng) &&
-                !(lat === 0 && lng === 0)
-            ) {
-                const key = `${lat.toFixed(5)},${lng.toFixed(5)}`
-                if (!seen.has(key)) {
-                    seen.add(key)
-                    points.push([lng, lat])
-                }
-            }
             const cam = p.cameraName
             if (cam) cameras.set(cam, (cameras.get(cam) ?? 0) + 1)
             const lens = p.lensName
             if (lens) lenses.set(lens, (lenses.get(lens) ?? 0) + 1)
         }
     }
-    return { points, cameras: top(cameras), lenses: top(lenses) }
+    return { cameras: top(cameras), lenses: top(lenses) }
 })
+
+// ---- 地图画哪几天 ----
+// 正在看的几天随滚动立即变，地图上的几天（shownKeys）等停下来才跟上
+const reading = computed(() =>
+    readingDays(props.layouts.get(props.month?.fullMonth ?? '') ?? [], props.position.browsingDay.value)
+)
+const readingKey = computed(() => reading.value.map((d) => d.fullDate).join(' '))
+const shownKeys = ref(readingKey.value)
+
+function dayOf(key: string): DayGroup | undefined {
+    for (const item of props.layouts.get(monthOfDay(key)) ?? []) {
+        const day = item.kind === 'day' ? item.day : item.days.find((d) => d.fullDate === key)
+        if (day?.fullDate === key) return day
+    }
+}
+
+// 按日期键现取分组：筛选、刷新后同一天的位置立即更新；原来那几天都不在了就直接用正在看的
+const mapDays = computed(() => {
+    const days = shownKeys.value.split(' ').map(dayOf).filter((d): d is DayGroup => !!d)
+    return days.length ? days : reading.value
+})
+const points = computed(() => pointsOf(mapDays.value))
+
+const settler = createSettler(
+    () => { shownKeys.value = readingKey.value },
+    () => window.scrollY,
+    () => window.innerHeight,
+)
+watch(readingKey, (key) => {
+    // 很快又滚回原来那天：不用换
+    if (key === shownKeys.value) settler.cancel()
+    else settler.arm()
+})
+onBeforeUnmount(settler.cancel)
 
 const summary = computed(() => {
     const m = props.month

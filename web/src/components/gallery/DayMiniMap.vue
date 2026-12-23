@@ -1,17 +1,18 @@
 <template>
-    <div class="month-map">
+    <div class="day-map">
         <MiniMapNoKey v-if="tokenLoaded && !token" />
         <template v-else-if="token">
             <!-- 地图实例常驻：没有位置时只把画布遮住，不销毁，避免来回切换时重新加载 -->
-            <div ref="mapEl" class="month-map-canvas" :class="{ hidden: points.length === 0 }"></div>
-            <div v-if="points.length === 0" class="month-map-tip">这个月的照片没有位置信息</div>
+            <div ref="mapEl" class="day-map-canvas" :class="{ hidden: points.length === 0 }"></div>
+            <div v-if="points.length === 0" class="day-map-tip">{{ emptyText }}</div>
+            <div class="day-map-date" v-tooltip.overflow="label">{{ label }}</div>
         </template>
     </div>
 </template>
 
 <script setup lang="ts">
-// 画廊宽屏侧栏里的月份小地图：一个常驻的 Mapbox 实例，用小圆点标出这个月照片的拍摄位置，
-// 切换月份时只更新数据并重新取景。地图不可交互，不会抢走页面滚动。
+// 画廊宽屏侧栏里的小地图：一个常驻的 Mapbox 实例，用小圆点标出正在看的那一天（并排行是那几天）照片的拍摄位置，
+// 换天时只更新数据并重新取景。地图不可交互，不会抢走页面滚动。
 import { onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
@@ -22,14 +23,19 @@ import MiniMapNoKey from '../map/MiniMapNoKey.vue'
 const props = defineProps<{
     // 去重后的位置 [经度, 纬度]
     points: Array<[number, number]>
+    // 画的是哪天，写在地图左上角
+    label: string
+    // 没有位置时的说明
+    emptyText: string
 }>()
 
-const SOURCE_ID = 'month-points'
-const LAYER_ID = 'month-points-dot'
+const SOURCE_ID = 'day-points'
+const LAYER_ID = 'day-points-dot'
 // 只有一个位置时的缩放：街区到城区级别
 const SINGLE_ZOOM = 12
 const MAX_ZOOM = 14
-const FIT_PADDING = 24
+// 上边多留一些，圆点不会落在日期下面
+const FIT_PADDING = { top: 46, right: 24, bottom: 24, left: 24 }
 
 const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
 const mapEl = ref<HTMLDivElement | null>(null)
@@ -37,7 +43,7 @@ let map: mapboxgl.Map | null = null
 let alive = true
 // 样式已加载且圆点图层就绪；样式重载（如 setStyle）时会重新置位
 let ready = false
-// 第一次取景直接跳到位，之后的月份切换才有过渡
+// 第一次取景直接跳到位，之后换天才有过渡
 let fitted = false
 
 const { mapTheme, applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon()
@@ -216,7 +222,7 @@ watch(token, async (next, prev) => {
     if (alive && token.value === next) initMap(next)
 })
 
-// 换月：只更新数据并重新取景。位置没变（如切换排序导致重新分组）时不动，避免无谓的镜头移动
+// 换天：只更新数据并重新取景。位置没变（如切换排序导致重新分组）时不动，避免无谓的镜头移动
 watch(() => props.points, (pts) => {
     const sig = pts.map((p) => `${p[0]},${p[1]}`).join(';')
     if (sig === lastSig) return
@@ -243,7 +249,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.month-map {
+.day-map {
     position: relative;
     /* 随侧栏宽度成比例伸缩（近似方形），但高度封顶，矮而宽的窗口里下面的统计仍能露出 */
     aspect-ratio: 1 / 1;
@@ -259,17 +265,17 @@ onBeforeUnmount(() => {
     transition: border-color 0.4s, background-color 0.4s;
 }
 
-.month-map-canvas {
+.day-map-canvas {
     position: absolute;
     inset: 0;
 }
 
 /* 无位置信息：遮住画布（保持尺寸，实例不销毁） */
-.month-map-canvas.hidden {
+.day-map-canvas.hidden {
     visibility: hidden;
 }
 
-.month-map-tip {
+.day-map-tip {
     position: absolute;
     inset: 0;
     display: flex;
@@ -282,15 +288,36 @@ onBeforeUnmount(() => {
     color: var(--g-text-muted);
 }
 
+/* 画的是哪天：浮在地图左上角，不占位置；太长时单行省略 */
+.day-map-date {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+    box-sizing: border-box;
+    padding: 2px 10px;
+    border: 1px solid var(--g-border);
+    border-radius: 999px;
+    background: var(--g-panel-solid);
+    color: var(--g-text);
+    font-family: var(--font-kaiti);
+    font-size: 14px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
 /* 非交互地图：光标保持默认，不显示手型 */
-.month-map :deep(.mapboxgl-canvas-container),
-.month-map :deep(.mapboxgl-canvas-container.mapboxgl-interactive) {
+.day-map :deep(.mapboxgl-canvas-container),
+.day-map :deep(.mapboxgl-canvas-container.mapboxgl-interactive) {
     cursor: default;
 }
 
 /* 与照片信息面板里的小地图一致：压缩归属栏尺寸 */
-.month-map :deep(.mapboxgl-ctrl-bottom-right),
-.month-map :deep(.mapboxgl-ctrl-bottom-left) {
+.day-map :deep(.mapboxgl-ctrl-bottom-right),
+.day-map :deep(.mapboxgl-ctrl-bottom-left) {
     transform: scale(0.85);
     transform-origin: bottom right;
 }

@@ -2,7 +2,7 @@
     <div ref="containerRef" class="photo-group" :class="{ collapsed, packed: isPacked }" :style="[LAYOUT_CSS_VARS, groupStyle]">
         <!-- 并排行的日期标签条：始终渲染（不随懒加载卸载），让时间轴与热力图按 id 找到的锚点一直存在；
              列网格与下方瀑布流一致，每个标签对齐到自己那天的起始列 -->
-        <div v-if="packedDays" class="packed-labels" :data-month="monthOfDay(packedDays[0].fullDate)" :style="labelsStyle">
+        <div v-if="packedDays" class="packed-labels" :data-month="monthOfDay(packedDays[0].fullDate)" :data-day="packedDays[0].fullDate" :style="labelsStyle">
             <span v-for="(d, di) in packedDays" :key="d.fullDate" :id="`day-${d.fullDate}`" class="packed-label"
                 :class="{ selectable: selectMode }"
                 :style="{ gridColumn: `${dayStarts[di] + 1} / span ${d.cards.length}` }"
