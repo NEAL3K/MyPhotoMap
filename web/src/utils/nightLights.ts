@@ -1,0 +1,201 @@
+// 足迹页「夜景」底图的灯光：把照片按城市合并成灯，并给出地图图层的样式。
+// 只放不依赖地图实例的纯逻辑；挂图层、悬停和点击在 MapGlobe.vue 里。
+
+import type { ExpressionSpecification, CircleLayerSpecification, SymbolLayerSpecification } from 'mapbox-gl'
+import type { PhotoMarker } from './clustering'
+
+export interface NightLight {
+  name: string // 悬停显示的地名；没有地名时为 ''
+  count: number
+  lngLat: [number, number]
+  photos: PhotoMarker[]
+}
+
+/** 同一座城市里，离灯超过这个距离（公里）的照片另起一盏：市区只有一盏，自驾路线连成一串 */
+export const LIGHT_RADIUS_KM = 40
+
+/** 灯光淡出、气泡淡入的缩放区间；低动效时在中点直接切换 */
+export const FADE_START = 8
+export const FADE_END = 9
+export const FADE_MID = (FADE_START + FADE_END) / 2
+
+/** 点灯后的落点范围：最低已经完全变成气泡，最高停在街区一级 */
+export const LANDING_MIN_ZOOM = 9.3
+export const LANDING_MAX_ZOOM = 14
+
+const DEG = Math.PI / 180
+const EARTH_KM = 6371
+const CELL_DEG = 0.05 // 找照片最密处用的小格，约 5 公里
+
+function distanceKm(a: [number, number], b: [number, number]): number {
+  const dLat = (b[1] - a[1]) * DEG
+  const dLng = (b[0] - a[0]) * DEG
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * DEG) * Math.cos(b[1] * DEG) * Math.sin(dLng / 2) ** 2
+  return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)))
+}
+
+/**
+ * 灯用的城市名。日本的地名查到的是区：「大阪市中央区」归到「大阪市」；
+ * 前面不带市名的区只有东京 23 区，归到「东京」
+ */
+export function lightCity(p: Pick<PhotoMarker, 'city' | 'country'>): string {
+  const city = p.city?.trim() ?? ''
+  if (p.country?.trim() !== '日本' || !city.endsWith('区')) return city
+  const i = city.indexOf('市')
+  return i > 0 ? city.slice(0, i + 1) : '东京'
+}
+
+/** 没有城市名时，这盏灯的照片都在同一个地点就用地点名 */
+function lightName(city: string, photos: PhotoMarker[]): string {
+  if (city) return city
+  const first = photos[0].locationName?.trim() ?? ''
+  return photos.every((p) => (p.locationName?.trim() ?? '') === first) ? first : ''
+}
+
+const mean = (list: PhotoMarker[]): [number, number] => [
+  list.reduce((s, p) => s + p.longitude, 0) / list.length,
+  list.reduce((s, p) => s + p.latitude, 0) / list.length,
+]
+
+/** 一座城市的照片分成几盏灯：每次在剩下的照片最密的小格放一盏，收走附近的照片 */
+function splitCity(city: string, photos: PhotoMarker[]): NightLight[] {
+  const cells = new Map<string, PhotoMarker[]>()
+  for (const p of photos) {
+    const key = `${Math.floor(p.longitude / CELL_DEG)}:${Math.floor(p.latitude / CELL_DEG)}`
+    const cell = cells.get(key)
+    if (cell) cell.push(p)
+    else cells.set(key, [p])
+  }
+  // 一次排好序即可：格子只会被前面的灯收走一部分，剩下的仍以原来的疏密为准
+  const seeds = [...cells.values()].sort((a, b) => b.length - a.length)
+  const lights: NightLight[] = []
+  let rest = photos
+  const left = new Set(photos)
+  for (const cell of seeds) {
+    const seed = cell.filter((p) => left.has(p))
+    if (!seed.length) continue
+    const lngLat = mean(seed)
+    const near: PhotoMarker[] = []
+    const far: PhotoMarker[] = []
+    for (const p of rest) (distanceKm(lngLat, [p.longitude, p.latitude]) <= LIGHT_RADIUS_KM ? near : far).push(p)
+    for (const p of near) left.delete(p)
+    rest = far
+    lights.push({ name: lightName(city, near), count: near.length, lngLat, photos: near })
+  }
+  return lights
+}
+
+/** 全部照片合并成灯，张数少的在前（画在下面） */
+export function buildLights(markers: PhotoMarker[]): NightLight[] {
+  const cities = new Map<string, { city: string; photos: PhotoMarker[] }>()
+  for (const p of markers) {
+    const city = lightCity(p)
+    const key = `${p.country?.trim() ?? ''}|${city}`
+    const entry = cities.get(key)
+    if (entry) entry.photos.push(p)
+    else cities.set(key, { city, photos: [p] })
+  }
+  return [...cities.values()].flatMap((c) => splitCity(c.city, c.photos)).sort((a, b) => a.count - b.count)
+}
+
+export const lightLabel = (l: Pick<NightLight, 'name' | 'count'>): string => {
+  const count = `${l.count.toLocaleString()} 张`
+  return l.name ? `${l.name} · ${count}` : count
+}
+
+/** 张数换成 0–1 的强度：取对数压住差距，1 张为 0，2000 张以上为 1 */
+export const lightStrength = (count: number): number => Math.min(1, Math.log10(Math.max(1, count)) / Math.log10(2000))
+
+export function lightsGeoJSON(lights: NightLight[]) {
+  return {
+    type: 'FeatureCollection' as const,
+    features: lights.map((l) => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: l.lngLat },
+      properties: { s: lightStrength(l.count) },
+    })),
+  }
+}
+
+/** 当前缩放下灯光还剩多少（1 = 全是灯光，0 = 全是气泡） */
+export function lightsShare(zoom: number, lowMotion: boolean): number {
+  if (lowMotion) return zoom < FADE_MID ? 1 : 0
+  return Math.min(1, Math.max(0, (FADE_END - zoom) / (FADE_END - FADE_START)))
+}
+
+// —— 地图图层 ——
+
+export const LIGHTS_SOURCE_ID = 'night-lights'
+
+const s: ExpressionSpecification = ['get', 's']
+const byStrength = (weak: number, strong: number): ExpressionSpecification => ['+', weak, ['*', strong - weak, s]]
+// 远看缩小，避免密集地区糊成一片
+const radius = (weak: number, strong: number): ExpressionSpecification => [
+  'interpolate', ['linear'], ['zoom'],
+  1, byStrength(weak * 0.6, strong * 0.45),
+  4, byStrength(weak, strong * 0.8),
+  8, byStrength(weak * 1.4, strong * 1.5),
+]
+// 亮度写进颜色的透明度；图层不透明度只管淡入淡出，这样改它不用重算每盏灯
+const color = (rgb: string, weak: number, strong: number): ExpressionSpecification => [
+  'interpolate', ['linear'], s, 0, `rgba(${rgb}, ${weak})`, 1, `rgba(${rgb}, ${strong})`,
+]
+
+const layer = (id: string, paint: CircleLayerSpecification['paint']): CircleLayerSpecification => ({
+  id,
+  type: 'circle',
+  source: LIGHTS_SOURCE_ID,
+  slot: 'top',
+  maxzoom: FADE_END,
+  // 自发光，不被夜间光照压暗
+  paint: { 'circle-emissive-strength': 1, 'circle-opacity': 0, ...paint },
+})
+
+/** 由外到内：橙黄光晕、暖黄光团、偏白灯芯 */
+export const LIGHT_LAYERS: readonly CircleLayerSpecification[] = [
+  layer('night-lights-halo', { 'circle-radius': radius(9, 38), 'circle-color': color('255, 150, 50', 0.32, 0.55), 'circle-blur': 1 }),
+  layer('night-lights-glow', { 'circle-radius': radius(4.5, 15), 'circle-color': color('255, 190, 90', 0.6, 0.9), 'circle-blur': 0.9 }),
+  layer('night-lights-core', { 'circle-radius': radius(1.7, 4.2), 'circle-color': color('255, 244, 218', 0.95, 1), 'circle-blur': 0.35 }),
+]
+
+export const NIGHT_PLACES_SOURCE_ID = 'night-places'
+export const NIGHT_PLACES_SOURCE = { type: 'vector' as const, url: 'mapbox://mapbox.mapbox-streets-v8' }
+
+/** 夜景的地点文字：远看只有国家名，拉近后逐步加上主要城市；放在灯的下方，不压住灯芯。语言跟随地图 */
+export const NIGHT_PLACES_LAYER: SymbolLayerSpecification = {
+  id: 'night-places',
+  type: 'symbol',
+  source: NIGHT_PLACES_SOURCE_ID,
+  'source-layer': 'place_label',
+  slot: 'top',
+  filter: ['all',
+    // 有争议的地名按地区分了几份，只取一份，与标准样式的默认取法一致，避免重复
+    ['match', ['get', 'worldview'], ['all', 'US'], true, false],
+    ['match', ['get', 'class'],
+      ['country', 'disputed_country'], ['<', ['zoom'], 6],
+      'settlement', ['<=', ['get', 'symbolrank'], ['step', ['zoom'], 0, 3.5, 6, 4.5, 8, 6, 10, 7.5, 12, 9, 15]],
+      false]],
+  layout: {
+    'text-field': ['get', 'name'],
+    'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+    'text-size': ['interpolate', ['linear'], ['zoom'], 2, 11, 6, 13, 10, 15],
+    'text-anchor': 'top',
+    'text-offset': [0, 0.9],
+    'text-letter-spacing': 0.06,
+    'text-padding': 12,
+    'symbol-sort-key': ['get', 'symbolrank'],
+  },
+  paint: {
+    'text-color': 'hsl(220, 16%, 68%)',
+    'text-opacity': 0.85,
+    'text-halo-color': 'hsla(222, 40%, 6%, 0.8)',
+    'text-halo-width': 1,
+    'text-emissive-strength': 1,
+  },
+}
+
+export const lightsOpacity = (visible: boolean, lowMotion: boolean): number | ExpressionSpecification => {
+  if (!visible) return 0
+  if (lowMotion) return ['step', ['zoom'], 1, FADE_MID, 0]
+  return ['interpolate', ['linear'], ['zoom'], FADE_START, 1, FADE_END, 0]
+}

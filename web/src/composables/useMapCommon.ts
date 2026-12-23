@@ -1,7 +1,7 @@
 import { ref, watch } from 'vue'
 import type mapboxgl from 'mapbox-gl'
 import { useColorMode } from './colorMode'
-import { BASEMAP_STYLES, TERRAIN_SOURCE, TERRAIN_SOURCE_ID, type Basemap, type GlobeLayers } from '../utils/globeLayers'
+import { BASEMAP_STYLES, basemapConfig, lightPresetFor, TERRAIN_SOURCE, TERRAIN_SOURCE_ID, type Basemap, type GlobeLayers } from '../utils/globeLayers'
 
 export type MapTheme = 'day' | 'night'
 export type Language = 'zh' | 'en'
@@ -12,6 +12,7 @@ export function useMapCommon() {
   // 否则在已处于暗色模式时，mapTheme 会错误地初始化为 day
   const mapTheme = ref<MapTheme>(colorMode.value.value === 'dark' ? 'night' : 'day')
   const lang = ref<Language>('zh')
+  let currentBasemap: Basemap = 'standard' // 地图正在用的底图，由创建和切换底图时记下
 
   // 在创建时即监听日夜模式，保证 mapTheme 始终与 colorMode 同步
   watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })
@@ -22,7 +23,7 @@ export function useMapCommon() {
     try {
       // 优先使用 Mapbox Standard 样式，
       // 并通过 setConfigProperty 这个新版API来设置 `basemap.lightPreset` 属性。
-      const preset = mapTheme.value === 'night' ? 'night' : 'day';
+      const preset = lightPresetFor(currentBasemap, mapTheme.value);
 
       const doApply = () => {
         (m as any).setConfigProperty?.('basemap', 'lightPreset', preset);
@@ -77,7 +78,7 @@ export function useMapCommon() {
   const applyFog = (m: mapboxgl.Map) => {
     // console.log('applyFog', mapTheme.value)
     try {
-      if (mapTheme.value === 'day') {
+      if (lightPresetFor(currentBasemap, mapTheme.value) === 'day') {
         m.setFog?.({
           color: 'rgba(235,242,255,0.28)',
           'high-color': 'rgba(120,170,240,0.12)',
@@ -111,12 +112,13 @@ export function useMapCommon() {
     } catch { /* 样式还没就绪时忽略，style.load 后会再同步一次 */ }
   }
 
-  // 切换底图：整体换样式（Standard ↔ Standard Satellite 没法差量更新）。
+  // 切换底图：整体换样式（三种底图之间不做差量更新）。
   // 语言是地图实例自己的属性，换样式后依然有效；光照预设属于样式配置，要随新样式一起带上。
   // 地形、雾效会随旧样式一起丢掉，由 style.load 之后的同步重新挂上
   const switchBasemap = (m: mapboxgl.Map, basemap: Basemap) => {
+    currentBasemap = basemap
     m.setStyle(BASEMAP_STYLES[basemap], {
-      config: { basemap: { lightPreset: mapTheme.value === 'night' ? 'night' : 'day' } },
+      config: { basemap: basemapConfig(basemap, mapTheme.value) },
     } as any)
   }
 
@@ -140,14 +142,13 @@ export function useMapCommon() {
       localFontFamily?: string
     }
   ): mapboxgl.Map => {
+    currentBasemap = options?.basemap ?? 'standard'
     const m = new mapboxglModule.Map({
       container,
-      style: BASEMAP_STYLES[options?.basemap ?? 'standard'],
+      style: BASEMAP_STYLES[currentBasemap],
       language: langMap[language] || language,
       config: {
-        basemap: {
-          lightPreset: mapTheme.value === 'night' ? 'night' : 'day',
-        }
+        basemap: basemapConfig(currentBasemap, mapTheme.value),
       } as any,
       center: options?.center || [0, 20],
       zoom: options?.zoom || 1.5,
