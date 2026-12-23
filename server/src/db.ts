@@ -6,7 +6,7 @@ import { dayKey, takenMs } from './services/days'
 import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTimeUpgrade'
 import { cameraBrandOfExif, focalBandKeyOf, gearText, lightSlotOf, orientationOf, parseFocalMmFromValue } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
-import { fileNameContains, fileNameOf } from './utils/fileName'
+import { matchedFileName } from './utils/fileName'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -47,12 +47,12 @@ export function getDB() {
         typeof aspectRatio === 'number' ? aspectRatio : null,
       ),
     )
-    // 文件名与“文件名含”匹配（规则在 utils/fileName.ts）
-    db.function('file_name', { deterministic: true }, (storageKey: unknown) =>
-      fileNameOf(typeof storageKey === 'string' ? storageKey : null),
-    )
-    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, needle: unknown) =>
-      typeof storageKey === 'string' && typeof needle === 'string' && fileNameContains(storageKey, needle) ? 1 : 0,
+    // “文件名含”匹配，JPG 和同名 RAW 的文件名都查（规则在 utils/fileName.ts）
+    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, needle: unknown) =>
+      typeof needle === 'string' &&
+      matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
+        ? 1
+        : 0,
     )
     // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
     db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
@@ -387,6 +387,8 @@ export function prepareDB() {
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 扫描按 rawKey 找回只剩 RAW 的照片
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
+  // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_fileNames ON photos(storageKey, rawKey)')
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
   if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')

@@ -41,7 +41,7 @@ export type PhotoFilter = {
   timeSlots?: LightSlotKey[] // 光线时段（拍摄地当地时间）
   orientations?: OrientationKey[] // 构图（按已转正的宽高比）
   folders?: string[] // 文件夹路径前缀（规范化绝对路径，含子文件夹，按目录边界匹配，多个之间为「或者」）
-  fileNames?: string[] // 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」，先后顺序不影响；规则在 utils/fileName.ts）
+  fileNames?: string[] // 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」，先后顺序不影响；JPG 和同名 RAW 的文件名都查；规则在 utils/fileName.ts）
 }
 
 const KEYS = [
@@ -436,7 +436,7 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
   end('folder')
 
   for (const x of f.fileNames ?? []) {
-    out.push({ dim: 'name', where: `file_name_contains(${alias}.storageKey, ?) = 1`, params: [x.toLowerCase()], value: x })
+    out.push({ dim: 'name', where: `file_name_contains(${alias}.storageKey, ${alias}.rawKey, ?) = 1`, params: [x.toLowerCase()], value: x })
   }
   return out
 }
