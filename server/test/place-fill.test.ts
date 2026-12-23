@@ -58,13 +58,13 @@ describe('推荐', () => {
     add('lake1', { at: at('11:56:00'), gps: LAKE })
     add('lake2', { at: at('11:30:00'), gps: LAKE })
     add('hill', { at: at('12:20:00'), gps: HILL })
-    for (let i = 0; i < 3; i++) add(`far${i}`, { at: at(`1${5 + i}:00:00`), gps: north(HILL, 5000 * (i + 1)) })
+    for (let i = 0; i < 3; i++) add(`far${i}`, { at: at(`13:${30 + i}:00`), gps: north(HILL, 5000 * (i + 1)) })
     add('other-day', { at: at('12:00:00', '2026-05-02'), gps: north(LAKE, 9000) })
     settle()
     getDB().exec("UPDATE place_groups SET autoName = 'G' || id WHERE lat > 30.28")
     resolvePhotos()
     const s = suggestPlaces('x')
-    assert.deepEqual(s.map((v) => [v.photoId, v.offsetMs / 60000]), [['lake1', -4], ['hill', 20], ['far0', 180]])
+    assert.deepEqual(s.map((v) => [v.photoId, v.offsetMs / 60000]), [['lake1', -4], ['hill', 20], ['far0', 90]])
     assert.deepEqual([s[0].name, s[0].city, s[0].lat], ['湖边', '杭州市', LAKE.lat])
     assert.deepEqual(suggestPlaces('lake1'), [], '自带 GPS 的没有推荐')
   })
@@ -74,10 +74,35 @@ describe('推荐', () => {
     add('same', { at: at('12:01:00'), tz: '+02:00', inferred: 1, make: 'Sony', model: 'A7', serial: '1', gps: LAKE })
     settle()
     assert.equal(suggestPlaces('x')[0].offsetMs, 60000)
-    getDB().exec("UPDATE photos SET tzOffset = '+08:00' WHERE id = 'x'")
+    getDB().exec("UPDATE photos SET tzOffset = '+03:00' WHERE id = 'x'")
     assert.equal(suggestPlaces('x')[0].offsetMs, 60000, '两张时区不同也只比钟点')
     getDB().exec("UPDATE photos SET bodySerial = '2' WHERE id = 'same'")
-    assert.equal(suggestPlaces('x')[0].offsetMs, 60000 + 6 * 3600000, '换了机身就按真实时刻')
+    assert.equal(suggestPlaces('x')[0].offsetMs, 60000 + 3600000, '换了机身就按真实时刻')
+    getDB().exec("UPDATE photos SET tzOffset = '+08:00' WHERE id = 'x'")
+    assert.deepEqual(suggestPlaces('x'), [], '真实时刻差 6 小时，不推荐')
+  })
+
+  it('相差超过 2 小时不推荐，正好 2 小时仍推荐，前后一样；查看器和未标地点一致', () => {
+    add('ref', { at: at('12:00:00'), gps: LAKE })
+    const times: [string, string, boolean][] = [
+      ['a', '09:59:59', false], ['b', '10:00:00', true], ['c', '14:00:00', true], ['d', '14:00:01', false],
+    ]
+    for (const [id, time] of times) add(id, { at: at(time) })
+    settle()
+    assert.deepEqual(times.map(([id]) => suggestPlaces(id).length > 0), times.map((t) => t[2]))
+    assert.deepEqual(listUnplaced().map((g) => [g.photos.map((p) => p.id), g.suggestions.map((s) => s.name)]), [
+      [['a'], []], [['b', 'c'], ['湖边']], [['d'], []],
+    ])
+  })
+
+  it('一段只列每张照片都有的推荐', () => {
+    add('lake', { at: at('10:00:00'), gps: LAKE })
+    add('hill', { at: at('12:30:00'), gps: HILL })
+    add('x', { at: at('10:10:00') }) // 离山顶 2 小时 20 分
+    add('y', { at: at('11:00:00') })
+    settle()
+    assert.deepEqual(suggestPlaces('y').map((s) => s.name), ['湖边', '山顶'])
+    assert.deepEqual(listUnplaced().map((g) => [g.photos.map((p) => p.id), g.suggestions.map((s) => s.name)]), [[['x', 'y'], ['湖边']]])
   })
 
   it('拍摄时间来自文件修改时间的，两边都不参与', () => {
@@ -138,7 +163,7 @@ describe('推荐', () => {
     add('none', { at: null })
     settle()
     assert.deepEqual(listUnplaced().map((g) => [g.day, g.photos.map((p) => p.id), g.suggestions.map((s) => s.name)]), [
-      ['2026-05-02', ['b1'], ['湖边', '山顶']], ['2026-05-02', ['b2'], ['山顶', '湖边']],
+      ['2026-05-02', ['b1'], ['湖边']], ['2026-05-02', ['b2'], ['山顶']],
       ['2026-05-01', ['a1', 'a2'], []], ['2026-05-01', ['a3'], []], [null, ['none'], []],
     ])
   })

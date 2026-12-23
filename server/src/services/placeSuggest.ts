@@ -8,6 +8,8 @@ import { DAY_SQL } from './photoFilter'
  */
 
 export const MAX_SUGGESTIONS = 3
+/** 参考照片与这张相差超过这么久就不推荐，正好这么久仍推荐 */
+export const MAX_OFFSET = 2 * 3600 * 1000
 /** 没有推荐的照片按时间分段：相邻两张隔得比这更久就分开 */
 const SPLIT_GAP = 2 * 3600 * 1000
 
@@ -89,12 +91,12 @@ function suggestFor(p: Row, dayRefs: Ref[]): PlaceSuggestion[] {
   const all: PlaceSuggestion[] = []
   for (const r of dayRefs) {
     const offsetMs = offsetOf(p, r)
-    if (offsetMs != null) all.push({ photoId: r.id, groupId: r.groupId, name: r.name || null, country: r.country, city: r.city, lat: r.lat, lng: r.lng, offsetMs })
+    if (offsetMs != null && Math.abs(offsetMs) <= MAX_OFFSET) all.push({ photoId: r.id, groupId: r.groupId, name: r.name || null, country: r.country, city: r.city, lat: r.lat, lng: r.lng, offsetMs })
   }
   return merge(all)
 }
 
-/** 一张照片的推荐，按时间远近最多 3 个。自带 GPS 的照片没有推荐 */
+/** 一张照片的推荐：前后 2 小时内，按时间远近最多 3 个。自带 GPS 的照片没有推荐 */
 export function suggestPlaces(photoId: string): PlaceSuggestion[] {
   const p = getDB()
     .prepare(`SELECT ${ROW_SQL} FROM photos p WHERE p.id = ? AND (p.latitude IS NULL OR p.longitude IS NULL) AND COALESCE(p.timeFromFile, 0) = 0`)
@@ -115,7 +117,7 @@ export type UnplacedGroup = {
 
 /**
  * 全部没有地点的照片，按天、时间排好后分段：换了一天、最近的推荐换了地方，或没有推荐时隔得太久就另起一段。
- * 新的在前
+ * 新的在前。一段可以一次填同一个地点，所以只列段里每张照片都有的推荐
  */
 export function listUnplaced(): UnplacedGroup[] {
   const photos = getDB()
@@ -131,18 +133,19 @@ export function listUnplaced(): UnplacedGroup[] {
   }
 
   const out: UnplacedGroup[] = []
-  let cur: { group: UnplacedGroup; key: string | null; last: number | null; all: PlaceSuggestion[] } | null = null
+  let cur: { group: UnplacedGroup; key: string | null; last: number | null; all: PlaceSuggestion[]; common: Set<string> } | null = null
   const close = () => {
-    if (cur) cur.group.suggestions = merge(cur.all).slice(0, MAX_SUGGESTIONS)
+    if (cur) cur.group.suggestions = merge(cur.all.filter((s) => cur!.common.has(keyOf(s)))).slice(0, MAX_SUGGESTIONS)
   }
   for (const p of photos) {
     const list = p.day && !p.fromFile ? suggestFor(p, byDay.get(p.day) ?? []) : []
+    const keys = new Set(list.map(keyOf))
     const key = list[0] ? keyOf(list[0]) : null
     const at = takenMs(p.dateTaken, '+00:00')
     const split = !cur || cur.group.day !== p.day || cur.key !== key || (key === null && at != null && cur.last != null && at - cur.last > SPLIT_GAP)
     if (split) {
       close()
-      cur = { group: { id: p.id, day: p.day, startTime: p.dateTaken, endTime: p.dateTaken, photoCount: 0, photos: [], suggestions: [] }, key, last: at, all: [] }
+      cur = { group: { id: p.id, day: p.day, startTime: p.dateTaken, endTime: p.dateTaken, photoCount: 0, photos: [], suggestions: [] }, key, last: at, all: [], common: keys }
       out.push(cur.group)
     }
     cur!.group.photos.push({ id: p.id, thumbnailUrl: p.thumbnailUrl, dateTaken: p.dateTaken })
@@ -150,6 +153,7 @@ export function listUnplaced(): UnplacedGroup[] {
     cur!.group.endTime = p.dateTaken
     cur!.last = at
     cur!.all.push(...list)
+    for (const k of cur!.common) if (!keys.has(k)) cur!.common.delete(k)
   }
   close()
   return out
