@@ -1,18 +1,19 @@
 <template>
-    <div class="day-map">
+    <div class="mini-map">
         <MiniMapNoKey v-if="tokenLoaded && !token" />
         <template v-else-if="token">
             <!-- 地图实例常驻：没有位置时只把画布遮住，不销毁，避免来回切换时重新加载 -->
-            <div ref="mapEl" class="day-map-canvas" :class="{ hidden: points.length === 0 }"></div>
-            <div v-if="points.length === 0" class="day-map-tip">{{ emptyText }}</div>
-            <div class="day-map-date" v-tooltip.overflow="label">{{ label }}</div>
+            <div ref="mapEl" class="mini-map-canvas" :class="{ hidden: points.length === 0 }"></div>
+            <div v-if="points.length === 0" class="mini-map-tip">{{ emptyText }}</div>
         </template>
+        <!-- 没有密钥、画不出地图时也显示：下面的张数和器材同样只算这几天 -->
+        <div v-if="label" class="mini-map-date" v-tooltip.overflow="label">{{ label }}</div>
     </div>
 </template>
 
 <script setup lang="ts">
-// 画廊宽屏侧栏里的小地图：一个常驻的 Mapbox 实例，用小圆点标出正在看的那一天（并排行是那几天）照片的拍摄位置，
-// 换天时只更新数据并重新取景。地图不可交互，不会抢走页面滚动。
+// 画廊宽屏侧栏里的小地图：一个常驻的 Mapbox 实例，用小圆点标出传入的拍摄位置（按日是正在看的那几天，按月是整个月），
+// 换天、换月、切换日 / 月时只更新数据并重新取景。地图不可交互，不会抢走页面滚动。
 import { onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
@@ -23,19 +24,20 @@ import MiniMapNoKey from '../map/MiniMapNoKey.vue'
 const props = defineProps<{
     // 去重后的位置 [经度, 纬度]
     points: Array<[number, number]>
-    // 画的是哪天，写在地图左上角
+    // 画的是哪天，写在地图左上角；按月时为空，不显示
     label: string
     // 没有位置时的说明
     emptyText: string
 }>()
 
-const SOURCE_ID = 'day-points'
-const LAYER_ID = 'day-points-dot'
+const SOURCE_ID = 'sidebar-points'
+const LAYER_ID = 'sidebar-points-dot'
 // 只有一个位置时的缩放：街区到城区级别
 const SINGLE_ZOOM = 12
 const MAX_ZOOM = 14
-// 上边多留一些，圆点不会落在日期下面
-const FIT_PADDING = { top: 46, right: 24, bottom: 24, left: 24 }
+const FIT_PADDING = 24
+// 左上角写着日期时上边多留一些，圆点不会落在日期下面
+const LABEL_PADDING = 46
 
 const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
 const mapEl = ref<HTMLDivElement | null>(null)
@@ -43,7 +45,7 @@ let map: mapboxgl.Map | null = null
 let alive = true
 // 样式已加载且圆点图层就绪；样式重载（如 setStyle）时会重新置位
 let ready = false
-// 第一次取景直接跳到位，之后换天才有过渡
+// 第一次取景直接跳到位，之后更换才有过渡
 let fitted = false
 
 const { mapTheme, applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon()
@@ -117,7 +119,7 @@ function fit(instant = false) {
     }
     const bounds = new mapboxgl.LngLatBounds(pts[0], pts[0])
     for (const p of pts) bounds.extend(p)
-    map.fitBounds(bounds, { padding: FIT_PADDING, maxZoom: MAX_ZOOM, duration, essential: true })
+    map.fitBounds(bounds, { padding: { top: props.label ? LABEL_PADDING : FIT_PADDING, right: FIT_PADDING, bottom: FIT_PADDING, left: FIT_PADDING }, maxZoom: MAX_ZOOM, duration, essential: true })
 }
 
 function sync() {
@@ -189,7 +191,7 @@ function initMap(tok: string) {
         if (map !== m) return
         ready = false
         applyFog(m)
-        lastSig = props.points.map((p) => `${p[0]},${p[1]}`).join(';')
+        lastSig = signature()
         sync()
     })
     requestAnimationFrame(() => { try { if (map === m) m.resize() } catch { /* 忽略 */ } })
@@ -206,6 +208,8 @@ function initMap(tok: string) {
 }
 
 let lastSig = ''
+// 位置，加上有没有日期（取景的上边距不同）
+const signature = () => `${!!props.label}|${props.points.map((p) => `${p[0]},${p[1]}`).join(';')}`
 
 onMounted(async () => {
     const tok = await loadMapboxToken()
@@ -222,9 +226,9 @@ watch(token, async (next, prev) => {
     if (alive && token.value === next) initMap(next)
 })
 
-// 换天：只更新数据并重新取景。位置没变（如切换排序导致重新分组）时不动，避免无谓的镜头移动
-watch(() => props.points, (pts) => {
-    const sig = pts.map((p) => `${p[0]},${p[1]}`).join(';')
+// 换天、换月、切换日 / 月：只更新数据并重新取景。位置没变（如切换排序导致重新分组）时不动，避免无谓的镜头移动
+watch([() => props.points, () => !!props.label], () => {
+    const sig = signature()
     if (sig === lastSig) return
     lastSig = sig
     sync()
@@ -249,7 +253,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.day-map {
+.mini-map {
     position: relative;
     /* 随侧栏宽度成比例伸缩（近似方形），但高度封顶，矮而宽的窗口里下面的统计仍能露出 */
     aspect-ratio: 1 / 1;
@@ -265,17 +269,17 @@ onBeforeUnmount(() => {
     transition: border-color 0.4s, background-color 0.4s;
 }
 
-.day-map-canvas {
+.mini-map-canvas {
     position: absolute;
     inset: 0;
 }
 
 /* 无位置信息：遮住画布（保持尺寸，实例不销毁） */
-.day-map-canvas.hidden {
+.mini-map-canvas.hidden {
     visibility: hidden;
 }
 
-.day-map-tip {
+.mini-map-tip {
     position: absolute;
     inset: 0;
     display: flex;
@@ -289,7 +293,7 @@ onBeforeUnmount(() => {
 }
 
 /* 画的是哪天：浮在地图左上角，不占位置；太长时单行省略 */
-.day-map-date {
+.mini-map-date {
     position: absolute;
     top: 8px;
     left: 8px;
@@ -310,14 +314,14 @@ onBeforeUnmount(() => {
 }
 
 /* 非交互地图：光标保持默认，不显示手型 */
-.day-map :deep(.mapboxgl-canvas-container),
-.day-map :deep(.mapboxgl-canvas-container.mapboxgl-interactive) {
+.mini-map :deep(.mapboxgl-canvas-container),
+.mini-map :deep(.mapboxgl-canvas-container.mapboxgl-interactive) {
     cursor: default;
 }
 
 /* 与照片信息面板里的小地图一致：压缩归属栏尺寸 */
-.day-map :deep(.mapboxgl-ctrl-bottom-right),
-.day-map :deep(.mapboxgl-ctrl-bottom-left) {
+.mini-map :deep(.mapboxgl-ctrl-bottom-right),
+.mini-map :deep(.mapboxgl-ctrl-bottom-left) {
     transform: scale(0.85);
     transform-origin: bottom right;
 }
