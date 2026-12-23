@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="pe-fade">
-      <div v-if="show" class="settings-dialog pe-overlay" @pointerdown="onOverlayDown" @click.self="onOverlayClick">
+      <div v-if="show" class="settings-dialog pe-overlay" v-on="overlay">
         <div ref="containerRef" class="pe-container" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1">
           <header class="pe-top" :inert="confirmOpen">
             <img v-if="snap?.thumbnailUrl" class="pe-top-thumb" :src="snap.thumbnailUrl" alt="" draggable="false" />
@@ -180,7 +180,7 @@
 
           <!-- 切换地点组时的未保存修改确认 -->
           <Transition name="pe-fade">
-            <div v-if="confirmOpen" class="pe-confirm" @click.self="keepEditing">
+            <div v-if="confirmOpen" class="pe-confirm" v-on="confirmOverlay">
               <div class="pe-confirm-panel" role="alertdialog" aria-modal="true" aria-label="有未保存的修改">
                 <h3 class="pe-confirm-title">有未保存的修改</h3>
                 <p class="pe-confirm-body">当前地点组的名称或范围尚未保存，切换后将丢失这些修改。</p>
@@ -201,6 +201,7 @@
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceGroupSummary, PlaceCandidate } from '../../stores/photos'
+import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
@@ -428,18 +429,11 @@ function tryClose() {
   emit('update:show', false)
 }
 
-// 只有按下和松开都落在遮罩上才关闭，避免在输入框里拖选文字、松开在框外时误关
-let downOnOverlay = false
-function onOverlayDown(e: PointerEvent) {
-  downOnOverlay = e.target === e.currentTarget
-}
-function onOverlayClick() {
-  if (downOnOverlay) {
-    if (confirmOpen.value) keepEditing()
-    else tryClose()
-  }
-  downOnOverlay = false
-}
+const overlay = useOverlayDismiss(() => {
+  if (confirmOpen.value) keepEditing()
+  else tryClose()
+})
+const confirmOverlay = useOverlayDismiss(() => keepEditing())
 
 // 对话框打开期间，所有按键都在捕获阶段拦下，不传给查看器：
 // Esc 只关对话框（确认层打开时只收起确认层），Enter 只在输入框里保存。浏览器的默认行为（输入、按钮的空格 / 回车触发）不受影响

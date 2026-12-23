@@ -1,6 +1,6 @@
 <template>
   <Transition name="lc-fade">
-    <div v-if="show" class="lc-mask" @click.self="onCancel">
+    <div v-if="show" class="lc-mask" v-on="overlay">
       <div class="lc-panel" role="alertdialog" aria-modal="true" :aria-label="title">
         <h3 class="lc-title">{{ title }}</h3>
         <div class="lc-body">
@@ -20,6 +20,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue'
+import { useOverlayDismiss } from '../../composables/overlayDismiss'
 
 const props = defineProps<{
   show: boolean
@@ -35,6 +36,7 @@ function onCancel() {
   if (props.busy) return
   emit('cancel')
 }
+const overlay = useOverlayDismiss(onCancel)
 
 // 捕获阶段拦截 Esc，避免同时关闭图库对话框
 function onKeydown(e: KeyboardEvent) {
