@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'custom-strip': !!$slots.filmstrip }" role="dialog" aria-modal="true"
+            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'has-source': !!photo.fileKind, 'custom-strip': !!$slots.filmstrip }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：打开查看器时固定为当前照片放大的 thumbhash（回退平均色 / 深色底），直到关闭都不再变动；去掉全屏 blur(48px) -->
                 <div class="viewer-bg-wrap" aria-hidden="true">
@@ -1366,7 +1366,9 @@ const postProcess = computed(() => {
     --v-nav-size: 44px;
     --v-nav-edge: var(--v-card-gap);
     --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
-    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-card-gap));
+    /* 顶栏下面另占一行的高度：只有窄屏且照片有 RAW 时才有（JPG / RAW 按钮移到第二行） */
+    --v-source-h: 0px;
+    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
     --v-film-h: 84px;
     /* 组内胶片条高度（含上下留白）；舞台与信息卡片底部均始终预留该槽位，照片与卡片上下齐平且不随进出连拍组跳动 */
     --v-seq-h: 62px;
@@ -2052,13 +2054,13 @@ const postProcess = computed(() => {
     --v-accent: var(--ui-link);
 
     position: absolute;
-    top: calc(var(--v-top-h) + var(--v-card-gap));
+    top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
     right: var(--v-card-gap);
     z-index: 2;
     display: flex;
     flex-direction: column;
     width: var(--v-card-w);
-    max-height: calc(100% - var(--v-top-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
+    max-height: calc(100% - var(--v-top-h) - var(--v-source-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
     overflow: hidden;
     border: 1px solid var(--c-border);
     border-radius: 16px;
@@ -2368,7 +2370,11 @@ const postProcess = computed(() => {
         right: calc(var(--v-card-w) + var(--v-card-gap));
     }
 
-    /* 顶栏放不下，移到第二行 */
+    /* 顶栏放不下，移到第二行；照片和信息卡片跟着下移，互不遮挡 */
+    .viewer.has-source {
+        --v-source-h: calc(var(--v-btn-size) + 6px);
+    }
+
     .source-bar {
         top: calc(var(--v-top-h) + 6px);
     }
