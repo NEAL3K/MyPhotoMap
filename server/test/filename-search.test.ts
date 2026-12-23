@@ -139,6 +139,57 @@ describe('按文件名筛选', () => {
     assert.equal(b.photoCount, (await ids(getAlbum(b.id).filter)).length)
   })
 
+  it('同时有 JPG 和 RAW：两个文件名任意一个符合就算，只出现一次，不匹配 RAW 的文件夹名', async () => {
+    const { getDB } = await import('../src/db')
+    const { matchFileName, queryPhotos } = await import('../src/services/photoQuery')
+    const { computeAlbumFacets } = await import('../src/services/albumFacets')
+    const { createAlbum } = await import('../src/services/albums')
+    const ins = getDB().prepare('INSERT INTO photos (id, scanRoot, storageKey, rawKey, dateTaken) VALUES (?, ?, ?, ?, ?)')
+    const add = (id: string, file: string, raw: string | null) =>
+      ins.run(id, 'D:/Lib', `D:/Lib/${file}`, raw && `D:/Lib/${raw}`, '2024-01-01T03:00:00.000')
+    add('r1', '旅行raw夹/QX01234.JPG', '旅行raw夹/QX01234.ARW')
+    add('r2', 'c/QX05678.ARW', null)
+    add('r3', 'c/QX09999.JPG', null)
+    try {
+      const cases: [string, string[]][] = [
+        ['QX01234', ['r1']],
+        ['QX01234.JPG', ['r1']],
+        ['qx01234.jpg', ['r1']],
+        ['QX01234.ARW', ['r1']],
+        ['qx01234.arw', ['r1']],
+        ['.ARW', ['r1', 'r2']],
+        ['.arw', ['r1', 'r2']],
+        ['QX', ['r1', 'r2', 'r3']],
+        ['QX05678.ARW', ['r2']],
+        ['QX05678.JPG', []],
+        ['QX09999.ARW', []],
+        ['旅行raw夹', []],
+      ]
+      for (const [text, want] of cases) {
+        const filter = { fileNames: [text] }
+        assert.deepEqual(await ids(filter), want, text)
+        const page = queryPhotos(filter)
+        assert.deepEqual([page.total, page.photos.length], [want.length, want.length], text)
+        assert.equal(matchFileName({}, text).count, want.length, text)
+        assert.equal(computeAlbumFacets(filter).total, want.length, text)
+      }
+      // 几个条件可以分别符合 JPG 和 RAW；和其他条件仍是“并且”
+      assert.deepEqual(await ids({ fileNames: ['.jpg', '.arw'] }), ['r1'])
+      assert.deepEqual(await ids({ fileNames: ['.arw'], dateFrom: '2025-01-01' }), [])
+      // 例子写符合的那个文件名
+      assert.deepEqual(matchFileName({}, ' QX01234.arw ').examples, ['QX01234.ARW'])
+      assert.deepEqual(matchFileName({}, 'QX01234').examples, ['QX01234.JPG'])
+      assert.equal(createAlbum({ name: 'RAW 文件名', filter: { fileNames: ['.arw'] } }).photoCount, 2)
+      // 只按文件名搜索时不读整行
+      const plan = getDB()
+        .prepare("EXPLAIN QUERY PLAN SELECT p.storageKey, p.rawKey FROM photos p WHERE file_name_contains(p.storageKey, p.rawKey, 'x') = 1 ORDER BY p.storageKey DESC")
+        .all() as { detail: string }[]
+      assert.match(plan.map((r) => r.detail).join(), /COVERING INDEX idx_photos_fileNames/)
+    } finally {
+      getDB().prepare("DELETE FROM photos WHERE id IN ('r1', 'r2', 'r3')").run()
+    }
+  })
+
   it('网址参数往返；移除条件；建议行固定在最后', () => {
     const f = { fileNames: ['DSC_', '100% (2)', '海边 日落'] }
     assert.equal(filterSignature(decodeFilterQuery(encodeFilterQuery(f))), filterSignature(f))

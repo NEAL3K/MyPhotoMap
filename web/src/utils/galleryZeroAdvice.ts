@@ -7,6 +7,7 @@
  *  4. 都不行
  */
 import {
+  DIM_LABELS,
   cleanFilter,
   formatDateChip,
   formatFocalChip,
@@ -48,6 +49,7 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
     case 'slot': return formatSlotChip(filter)
     case 'orientation': return formatOrientationChip(filter)
     case 'edited': return '成片'
+    case 'raw': return DIM_LABELS.raw
     case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join('、'))
   }
 }
@@ -164,6 +166,9 @@ export function removeStaleValues(filter: PhotoFilter, staleValues: StaleFilterV
         if (!next.dateRanges?.length) delete next.dateRanges
         break
       }
+      case 'hasRaw':
+        delete next.hasRaw
+        break
       case 'fileNames':
         next.fileNames = next.fileNames?.filter((x) => x !== s.value)
         if (!next.fileNames?.length) delete next.fileNames

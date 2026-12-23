@@ -73,5 +73,6 @@ export function useImagePreload() {
         for (const url of [...entries.keys()]) release(url)
     }
 
-    return { load, ready, keep, clear }
+    // drop：丢掉一张（如读取失败，下次重新读）
+    return { load, ready, keep, clear, drop: release }
 }

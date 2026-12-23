@@ -9,6 +9,7 @@ import { libraryRootClause as rootClause, libraryScopeKey as scopeKey, resolveRo
 const sameRoot = samePath
 import { heicPreviewFileName, miniThumbFileName, thumbFileName } from '../utils/cacheNames'
 import { generateThumbnail } from './thumbnail'
+import { imageSource } from './raw'
 import { createHeicPreview } from './heic'
 import { makeCacheAllowed, thumbSource } from './cacheRules'
 import { TAKEN_SQL } from './photoFilter'
@@ -245,10 +246,12 @@ export function runThumbBackfill(opts: ThumbBackfillOptions = {}): Promise<Thumb
       while (!opts.signal?.aborted && next < queue.length) {
         const item = queue[next++]
         try {
-          let src = item.sourcePath
+          let src: string | Buffer = item.sourcePath
           if (item.sourceKind === 'heic-original' && item.heicPreviewPath) {
             await createHeicPreview(item.sourcePath, item.heicPreviewPath)
             src = item.heicPreviewPath
+          } else if (item.sourceKind === 'original') {
+            src = await imageSource(item.sourcePath)
           }
           const thumbDest = safeResolve(PATHS.THUMBS_BASE_PATH, item.thumbnailKey)
           if (!thumbDest) throw new Error('缩略图路径无效')

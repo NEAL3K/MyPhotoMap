@@ -82,6 +82,7 @@ export function describeFilter(f) {
   if (f.timeSlots?.length) parts.push(`时段 ${f.timeSlots.map((k) => SLOT_LABEL[k] ?? k).join('/')}`)
   if (f.orientations?.length) parts.push(`构图 ${f.orientations.map((k) => ORIENT_LABEL[k] ?? k).join('/')}`)
   if (f.folders?.length) parts.push(`文件夹 ${f.folders.join('、')}`)
+  if (f.hasRaw) parts.push('有 RAW')
   if (f.fileNames?.length) parts.push(...f.fileNames.map((n) => `文件名含 ${n}`))
   return parts.join('，')
 }
