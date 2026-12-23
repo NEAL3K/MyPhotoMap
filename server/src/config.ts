@@ -148,6 +148,8 @@ export const API_LIMITS = resolveApiLimits(process.env)
 
 export const IMAGE = {
   // Allowed extensions to scan
-  ALLOWED_EXT: /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i,
+  ALLOWED_EXT: /\.(jpe?g|png|webp|gif|heic|heif|bmp|arw|rw2|raf|nef|dng)$/i,
+  // 其中的相机 RAW（services/raw.ts）
+  RAW_EXT: /\.(arw|rw2|raf|nef|dng)$/i,
 }
 

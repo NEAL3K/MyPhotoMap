@@ -370,9 +370,13 @@ export function normalizeGroupedTags(raw: Record<string, any>): Record<string, a
 }
 
 /** 统一 EXIF 读取入口：保留 `-fast` 并加 `-G1` 区分组名，防止 MakerNote 同名标签覆盖标准 EXIF */
-export async function readExifTags(filePath: string): Promise<Record<string, any>> {
+export async function readExifTags(filePath: string): Promise<Record<string, any>>
+/** withRaw：连同未归一化的带组名标签一起返回，取 RAW 内嵌图用（raw.ts） */
+export async function readExifTags(filePath: string, withRaw: true): Promise<{ tags: Record<string, any>; raw: Record<string, any> }>
+export async function readExifTags(filePath: string, withRaw?: true) {
   const raw = (await exiftool.read(filePath, { readArgs: ['-fast', '-G1'] })) as Record<string, any>
-  return normalizeGroupedTags(raw)
+  const tags = normalizeGroupedTags(raw)
+  return withRaw ? { tags, raw } : tags
 }
 
 /** 提取拍摄与基础参数，供扫描与回填脚本复用 */

@@ -218,6 +218,12 @@ export const TIME_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   timePending: 'INTEGER', // 1 = 升级时还没从原图补读（硬盘没连上等），之后启动或扫描时补
 }
 
+// 相机 RAW（services/raw.ts）
+export const RAW_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  rawKey: 'TEXT', // 同名 RAW 的绝对路径，此时 storageKey 是 JPEG；只有 RAW 文件的照片 storageKey 就是 RAW，此列为 NULL
+  rawNoPreview: 'INTEGER', // 1 = 只有 RAW 文件，且里面没有可用的自带预览图（画面是占位图）
+}
+
 // 简单的键值设置（值为字符串，JSON 由调用方序列化）
 export function getSetting(key: string): string | null {
   const row = getDB().prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
@@ -370,7 +376,7 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS, ...RAW_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
   // 计算列依赖上面补的两列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
@@ -379,6 +385,8 @@ export function prepareDB() {
   }
   upgradeCaptureTimes(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
+  // 扫描按 rawKey 找回只剩 RAW 的照片
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
   if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')
@@ -499,6 +507,8 @@ export type PhotoRow = {
   // 按真实内容识别的 MIME 类型（不依赖扩展名）
   mimeType?: string
   scanRoot?: string | null // 扫描根目录（正斜杠绝对路径）
+  rawKey?: string | null // 同名 RAW 的绝对路径
+  rawNoPreview?: number | null // 1 = 只有 RAW 且没有自带预览图
   previewKey?: string | null // 屏幕尺寸预览的文件名
   previewUrl?: string | null // 带内容版本的预览 URL
   previewSize?: number | null // 预览文件大小（字节）

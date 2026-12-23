@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import { PATHS } from '../config'
 import { getDB } from '../db'
 import { screenPreviewFileName } from '../utils/cacheNames'
+import { imageSource, RAW_MIME } from './raw'
 import { getPreviewCacheLimitBytes, getPreviewMode, type PreviewMode } from './librarySettings'
 import { libraryScopeKey } from './libraryRoot'
 import { getLibraryStorage, invalidateLibraryStorage, scheduleLibraryStorageRefresh, type StorageSnapshot } from './libraryStorage'
@@ -25,8 +26,8 @@ export const PREVIEW_EDGE = 2880
 export const PREVIEW_EDGE_WIDE = 3840
 export const PREVIEW_WIDE_RATIO = 2
 export const PREVIEW_QUALITY = 85
-// 只有这几种格式生成预览：GIF 可能是动图，HEIC 见上，其余 sharp 读不了
-export const PREVIEW_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+// 只有这几种格式生成预览（RAW 用相机自带的预览图，宽高也是它的）：GIF 可能是动图，HEIC 见上，其余 sharp 读不了
+export const PREVIEW_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', RAW_MIME]
 
 export type PreviewInfo = { width?: number | null; height?: number | null; mimeType?: string | null }
 
@@ -424,7 +425,7 @@ async function doEnsure(photoId: string, force = false, markViewed = false, batc
 
   const t0 = performance.now()
   try {
-    const { buffer, version } = await generateScreenPreview(row.storageKey, plan.edge)
+    const { buffer, version } = await generateScreenPreview(await imageSource(row.storageKey), plan.edge)
     await writeScreenPreview(key, buffer)
     const url = screenPreviewUrl(key, version)
     const viewedAt = markViewed ? new Date().toISOString() : (force ? null : row.previewLastViewedAt)
