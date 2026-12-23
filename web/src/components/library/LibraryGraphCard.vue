@@ -833,8 +833,8 @@ const singleSecondary = computed(() => {
   const menu = singleRow.value?.menu ?? []
   for (const it of menu) {
     if (it.divider || it.hint || it.danger || it.disabled) continue
-    // 高像素预览的方式切换改由连线圆点控制，不在操作行重复放按钮
-    if (props.nodeKey === 'preview' && it.label?.startsWith('预览方式：')) continue
+    // 归在小标题下的是高像素预览的方式切换，改由连线圆点控制，不在操作行重复放按钮
+    if (it.group) continue
     if (!it.label || !it.action) continue
     const tip =
       props.nodeKey === 'thumb' ? '会一并刷新占位图和迷你缩略图'
@@ -952,7 +952,7 @@ const batchDesc = computed(() => {
   }
   const totalPhotos = props.selectedLibs.reduce((sum, l) => sum + l.photoCount, 0)
   if (props.nodeKey === 'orig') {
-    return `共 ${totalPhotos.toLocaleString()} 张照片，原图合计 ${formatSize(props.selectedLibs.reduce((s, l) => s + l.totalSize, 0))}`
+    return `${totalPhotos.toLocaleString()} 张照片`
   }
   if (props.nodeKey === 'gps') {
     const gps = props.selectedLibs.reduce((sum, l) => sum + l.gpsCount, 0)
