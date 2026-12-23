@@ -32,6 +32,7 @@
                         @mousedown="onCardMouseDown" @contextmenu.prevent="emit('menu', p, $event)">
                         <div class="card-inner" :class="{
                             ready: !p.thumbnailUrl || readyIds.has(p.id),
+                            instant: instantIds.has(p.id),
                             failed: !p.thumbnailUrl || failedIds.has(p.id),
                             'has-ph': !!phStyle,
                         }">
@@ -39,7 +40,7 @@
                                 <!-- 占位（模糊图或平均色）：卡片一挂载就有，真图在它上面淡入 -->
                                 <span v-if="phStyle" class="thumb-ph" :style="phStyle" aria-hidden="true"></span>
                                 <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img thumb-img" loading="lazy"
-                                    decoding="async" @load="onThumbLoad($event, p.id)"
+                                    decoding="async" @load="onThumbLoad($event, p)"
                                     @error="onThumbError($event, p.id)" />
                                 <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
                                 <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
@@ -107,6 +108,7 @@ import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import { monthOfDay } from './readingPosition'
+import { isThumbSeen, markThumbSeen, forgetThumb } from './seenThumbs'
 import {
     gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
     registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT, LAYOUT_CSS_VARS,
@@ -187,23 +189,34 @@ function onCardLeave(p: Photo) {
 const readyIds = new Set<string>()
 // 缩略图加载失败的照片 id：占位一直留着
 const failedIds = new Set<string>()
-function markReady(img: HTMLImageElement, id: string, failed: boolean) {
+// 之前已经显示过、这次不播放淡入的照片 id。在就绪那一刻定下，之后重渲染不会打断首次淡入
+const instantIds = new Set<string>()
+function markReady(img: HTMLImageElement, id: string, failed: boolean, instant = false) {
     // 解码期间该组可能已卸载又重新挂载，此时 img 已不在文档中，不记录
     if (!img.isConnected) return
     noteThumbReady()
     readyIds.add(id)
     if (failed) failedIds.add(id)
     else failedIds.delete(id)
+    if (instant) instantIds.add(id)
+    else instantIds.delete(id)
     const inner = img.closest('.card-inner')
     inner?.classList.toggle('failed', failed)
+    inner?.classList.toggle('instant', instant)
     inner?.classList.add('ready')
 }
-// 加载完成后等位图解码好再淡入；解码失败也照常显示
-function onThumbLoad(e: Event, id: string) {
+// 加载完成后等位图解码好再显示：第一次看的淡入，看过的直接显示；解码失败也照常显示，但不算看过
+function onThumbLoad(e: Event, p: Photo) {
     const img = e.target as HTMLImageElement
-    img.decode().then(() => markReady(img, id, false), () => markReady(img, id, false))
+    const { id, thumbnailUrl: url } = p
+    img.decode().then(() => {
+        if (!img.isConnected) return
+        markReady(img, id, false, !!url && isThumbSeen(id, url))
+        if (url) markThumbSeen(id, url)
+    }, () => markReady(img, id, false))
 }
 function onThumbError(e: Event, id: string) {
+    forgetThumb(id)
     markReady(e.target as HTMLImageElement, id, true)
 }
 
@@ -310,6 +323,7 @@ watch(() => props.collapsed, (c) => {
     resetGif()
     readyIds.clear()
     failedIds.clear()
+    instantIds.clear()
 })
 
 // 滞后区间：进入近区（200px）才挂载，离开远区（视口高度 1.5 倍）才卸载，避免在边界来回挂载/卸载
@@ -332,6 +346,7 @@ function unmountGroup() {
     shouldRender.value = false
     readyIds.clear()
     failedIds.clear()
+    instantIds.clear()
     resetGif()
 }
 
@@ -588,6 +603,11 @@ html.dark .day-mark.all {
     opacity: 1;
 }
 
+/* 本次打开网页期间已经显示过的照片：准备好就直接显示，不再淡入（悬浮放大的过渡保留） */
+.card-inner:where(.instant) .thumb-img {
+    transition: transform 0.4s ease;
+}
+
 .thumb-ph {
     position: absolute;
     inset: 0;
@@ -684,6 +704,11 @@ html.dark .day-mark.all {
 /* 封面就绪后叠层才淡入，与卡面同步 */
 .card-inner.ready ~ .stack-layer {
     opacity: 1;
+}
+
+/* 封面不淡入时叠层也直接出现，只保留悬浮展开的过渡 */
+.card-inner.instant ~ .stack-layer {
+    transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.45s ease;
 }
 
 /* 悬浮：不像单张那样放大图片，而是整叠沿对角线展开并回到卡片格子的正中——静止时封面与其他卡片对齐、叠层只向右下伸出；
@@ -883,6 +908,10 @@ html.dark .select-mark.on {
 
 :global(html[data-motion='low'] .photo-group .stack-layer) {
     transition: opacity 0.2s ease, box-shadow 0.3s ease, background-color 0.4s;
+}
+
+:global(html[data-motion='low'] .photo-group .card-inner.instant ~ .stack-layer) {
+    transition: none;
 }
 
 /* 低动效：叠层保持静止的错开位置，悬浮时不拉开、不抬起 */
