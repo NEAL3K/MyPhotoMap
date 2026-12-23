@@ -78,7 +78,16 @@ export function useMapCommon() {
   const applyFog = (m: mapboxgl.Map) => {
     // console.log('applyFog', mapTheme.value)
     try {
-      if (lightPresetFor(currentBasemap, mapTheme.value) === 'day') {
+      if (currentBasemap === 'night') {
+        // 地球边缘一圈蓝色大气光；拉近后收掉，倾斜浏览时远处不泛蓝
+        m.setFog?.({
+          color: ['interpolate', ['linear'], ['zoom'], 5, 'rgba(84,128,220,0.22)', 7, 'rgba(8,12,20,0.65)'],
+          'high-color': ['interpolate', ['linear'], ['zoom'], 5, 'rgba(84,128,220,0.3)', 7, 'rgba(20,32,60,0.3)'],
+          'space-color': '#0a1122',
+          'horizon-blend': 0.035,
+          'star-intensity': 0.7,
+        } as any)
+      } else if (lightPresetFor(currentBasemap, mapTheme.value) === 'day') {
         m.setFog?.({
           color: 'rgba(235,242,255,0.28)',
           'high-color': 'rgba(120,170,240,0.12)',

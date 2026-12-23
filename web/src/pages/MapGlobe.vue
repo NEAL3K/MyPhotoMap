@@ -25,7 +25,8 @@ import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import {
   FADE_START, LANDING_MAX_ZOOM, LANDING_MIN_ZOOM, LIGHT_LAYERS, LIGHTS_SOURCE_ID,
-  NIGHT_PLACES_LAYER, NIGHT_PLACES_SOURCE, NIGHT_PLACES_SOURCE_ID,
+  NIGHT_GROUND_LAYERS, NIGHT_PLACES_LAYER, NIGHT_PLACES_SOURCE, NIGHT_PLACES_SOURCE_ID,
+  NIGHT_RELIEF_SOURCE, NIGHT_RELIEF_SOURCE_ID,
   buildLights, lightLabel, lightsGeoJSON, lightsOpacity, lightsShare, type NightLight,
 } from '../utils/nightLights'
 import { computeNavDayClip } from '../utils/globeEdge'
@@ -251,9 +252,11 @@ const syncLightsOpacity = (m: mapboxgl.Map) => {
 
 const mountLights = (m: mapboxgl.Map) => {
   if (!onNight.value) return
+  if (!m.getSource(NIGHT_PLACES_SOURCE_ID)) m.addSource(NIGHT_PLACES_SOURCE_ID, { ...NIGHT_PLACES_SOURCE })
+  if (!m.getSource(NIGHT_RELIEF_SOURCE_ID)) m.addSource(NIGHT_RELIEF_SOURCE_ID, { ...NIGHT_RELIEF_SOURCE })
+  for (const l of NIGHT_GROUND_LAYERS) if (!m.getLayer(l.id)) m.addLayer(l)
   if (!lightsSource(m)) m.addSource(LIGHTS_SOURCE_ID, { type: 'geojson', data: lightsGeoJSON(lights) })
   for (const l of LIGHT_LAYERS) if (!m.getLayer(l.id)) m.addLayer(l)
-  if (!m.getSource(NIGHT_PLACES_SOURCE_ID)) m.addSource(NIGHT_PLACES_SOURCE_ID, { ...NIGHT_PLACES_SOURCE })
   if (!m.getLayer(NIGHT_PLACES_LAYER.id)) m.addLayer(NIGHT_PLACES_LAYER)
   syncLightsOpacity(m)
 }

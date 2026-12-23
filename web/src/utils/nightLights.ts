@@ -1,7 +1,10 @@
 // 足迹页「夜景」底图的灯光：把照片按城市合并成灯，并给出地图图层的样式。
 // 只放不依赖地图实例的纯逻辑；挂图层、悬停和点击在 MapGlobe.vue 里。
 
-import type { ExpressionSpecification, CircleLayerSpecification, SymbolLayerSpecification } from 'mapbox-gl'
+import type {
+  BackgroundLayerSpecification, CircleLayerSpecification, ExpressionSpecification, FillLayerSpecification,
+  LineLayerSpecification, SymbolLayerSpecification,
+} from 'mapbox-gl'
 import type { PhotoMarker } from './clustering'
 
 export interface NightLight {
@@ -160,6 +163,64 @@ export const LIGHT_LAYERS: readonly CircleLayerSpecification[] = [
 
 export const NIGHT_PLACES_SOURCE_ID = 'night-places'
 export const NIGHT_PLACES_SOURCE = { type: 'vector' as const, url: 'mapbox://mapbox.mapbox-streets-v8' }
+export const NIGHT_RELIEF_SOURCE_ID = 'night-relief'
+export const NIGHT_RELIEF_SOURCE = { type: 'vector' as const, url: 'mapbox://mapbox.mapbox-terrain-v2' }
+
+// 有争议的地名和边界按地区分了几份，只取一份，与标准样式的默认取法一致，避免重复
+const ONE_WORLDVIEW: ExpressionSpecification = ['match', ['get', 'worldview'], ['all', 'US'], true, false]
+
+/**
+ * 夜景的陆地和水面，各用一种颜色盖住样式自带的地表。
+ * 自带的植被会按类别变色，冰雪固定是白色，都不能用样式配置改成同一种颜色；
+ * 放在 bottom 插槽：盖住地表，不盖河流。
+ * 盖色会连山体明暗一起盖掉，拉近后补一层很淡的，3D 地形才看得出起伏；自带国界的底线颜色改不了、偏亮，也另画
+ */
+export const NIGHT_GROUND_LAYERS: readonly (BackgroundLayerSpecification | FillLayerSpecification | LineLayerSpecification)[] = [
+  {
+    id: 'night-land',
+    type: 'background',
+    slot: 'bottom',
+    paint: { 'background-color': 'rgb(17, 27, 48)', 'background-emissive-strength': 1 },
+  },
+  {
+    id: 'night-relief',
+    type: 'fill',
+    source: NIGHT_RELIEF_SOURCE_ID,
+    'source-layer': 'hillshade',
+    slot: 'bottom',
+    minzoom: 5,
+    paint: {
+      'fill-color': ['match', ['get', 'class'], 'shadow', 'rgba(2, 5, 14, 0.22)', 'rgba(130, 160, 220, 0.05)'],
+      'fill-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0, 7, 1, 14, 1, 16, 0],
+      'fill-emissive-strength': 1,
+      'fill-antialias': false,
+    },
+  },
+  {
+    id: 'night-water',
+    type: 'fill',
+    source: NIGHT_PLACES_SOURCE_ID,
+    'source-layer': 'water',
+    slot: 'bottom',
+    paint: { 'fill-color': 'rgb(5, 10, 24)', 'fill-emissive-strength': 1, 'fill-antialias': false },
+  },
+  {
+    id: 'night-borders',
+    type: 'line',
+    source: NIGHT_PLACES_SOURCE_ID,
+    'source-layer': 'admin',
+    slot: 'bottom',
+    filter: ['all', ONE_WORLDVIEW, ['==', ['get', 'maritime'], 'false'], ['<=', ['get', 'admin_level'], ['step', ['zoom'], 0, 4, 1]]],
+    layout: { 'line-join': 'round' },
+    paint: {
+      'line-color': ['match', ['get', 'admin_level'], 0, 'rgb(58, 76, 112)', 'rgb(34, 47, 76)'],
+      'line-width': ['interpolate', ['linear'], ['zoom'], 2, 0.6, 8, 1.4],
+      // 有争议的边界画虚线
+      'line-dasharray': ['match', ['get', 'disputed'], 'true', ['literal', [2, 2]], ['literal', [1]]],
+      'line-emissive-strength': 1,
+    },
+  },
+]
 
 /** 夜景的地点文字：远看只有国家名，拉近后逐步加上主要城市；放在灯的下方，不压住灯芯。语言跟随地图 */
 export const NIGHT_PLACES_LAYER: SymbolLayerSpecification = {
@@ -169,8 +230,7 @@ export const NIGHT_PLACES_LAYER: SymbolLayerSpecification = {
   'source-layer': 'place_label',
   slot: 'top',
   filter: ['all',
-    // 有争议的地名按地区分了几份，只取一份，与标准样式的默认取法一致，避免重复
-    ['match', ['get', 'worldview'], ['all', 'US'], true, false],
+    ONE_WORLDVIEW,
     ['match', ['get', 'class'],
       ['country', 'disputed_country'], ['<', ['zoom'], 6],
       'settlement', ['<=', ['get', 'symbolrank'], ['step', ['zoom'], 0, 3.5, 6, 4.5, 8, 6, 10, 7.5, 12, 9, 15]],

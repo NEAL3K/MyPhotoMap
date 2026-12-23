@@ -21,12 +21,13 @@ export const BASEMAP_STYLES: Readonly<Record<Basemap, string>> = Object.freeze({
 const NIGHT_LAND = 'hsl(222, 24%, 40%)'
 const NIGHT_ROAD = 'hsla(222, 24%, 40%, 0)'
 
-// 「夜景」：标准样式的夜间光照，陆地统一成一种暗色，道路透明。
+// 「夜景」：标准样式的夜间光照，道路透明；陆地和水面由 nightLights.ts 的 NIGHT_GROUND_LAYERS 统一盖色，这里的配色只在它们加载前露出。
 // 不用自带的 monochrome 配色：它会把地球外的星空也变成灰色。
 // 自带的地点文字只能整体开关、不能减少，所以关掉，由 nightLights.ts 的 NIGHT_PLACES_LAYER 另画少量地名
 const NIGHT_CONFIG = Object.freeze({
   lightPreset: 'night',
   showPlaceLabels: false,
+  showAdminBoundaries: false,
   showRoadLabels: false,
   showTransitLabels: false,
   showPointOfInterestLabels: false,
@@ -42,7 +43,6 @@ const NIGHT_CONFIG = Object.freeze({
   colorEducation: NIGHT_LAND,
   colorIndustrial: NIGHT_LAND,
   colorWater: 'hsl(222, 45%, 12%)',
-  colorAdminBoundaries: 'hsl(222, 20%, 50%)',
 })
 
 // 底图用夜间光照还是日间光照：夜景始终是夜间，其余跟随软件外观
