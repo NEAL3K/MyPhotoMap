@@ -1,6 +1,6 @@
 <template>
     <aside class="month-sidebar" aria-label="正在看的照片概览">
-        <template v-if="month">
+        <template v-if="view.month">
             <div class="head">
                 <h2 class="title">{{ title }}</h2>
                 <SegmentedControl class="range" aria-label="按日或按月统计" :options="RANGE_OPTIONS"
@@ -54,6 +54,8 @@ const props = defineProps<{
     position: ReadingPosition
     // fullMonth → 这个月的显示单元（单独的一天 / 并排行）
     layouts: Map<string, MonthItem[]>
+    // 筛选结果还没回来：照片列暂时是空的，这里停在原来的内容上，地图不重建
+    pending?: boolean
 }>()
 
 const { sidebarRange, setSidebarRange } = useSidebarRange()
@@ -62,8 +64,15 @@ const RANGE_OPTIONS: { value: SidebarRange; label: string }[] = [
     { value: 'month', label: '月' },
 ]
 
+interface View { month: MonthGroup | null; items: MonthItem[]; day: string | null }
+const view = computed<View>((held) => props.pending && held ? held : {
+    month: props.month,
+    items: (props.month && props.layouts.get(props.month.fullMonth)) ?? [],
+    day: props.position.browsingDay.value,
+})
+
 const title = computed(() => {
-    const m = props.month
+    const m = view.value.month
     if (!m) return ''
     if (m.fullMonth.startsWith('未知日期')) return '未知日期'
     const [y, mm] = m.fullMonth.split('-')
@@ -72,9 +81,9 @@ const title = computed(() => {
 
 // 卡片上的内容都按这几天算
 const days = computed(() => {
-    if (!props.month) return []
-    if (sidebarRange.value === 'month') return props.month.days
-    return readingDays(props.layouts.get(props.month.fullMonth) ?? [], props.position.browsingDay.value)
+    const { month, items, day } = view.value
+    if (!month) return []
+    return sidebarRange.value === 'month' ? month.days : readingDays(items, day)
 })
 const points = computed(() => pointsOf(days.value))
 const gear = computed(() => gearOf(days.value))
