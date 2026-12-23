@@ -1,5 +1,5 @@
 <template>
-  <div class="pe-confirm" @click.self="!saving && emit('close')">
+  <div class="pe-confirm" v-on="overlay">
     <div ref="panelRef" class="pe-confirm-panel bc" role="dialog" aria-modal="true" aria-label="批量确认推荐的地点" tabindex="-1">
       <h3 class="pe-confirm-title">批量确认</h3>
       <div class="bc-list">
@@ -25,6 +25,7 @@
 <script setup lang="ts">
 /** 一次确认多段照片的推荐：每段用时间最近的那个，可以逐段去掉勾 */
 import { onMounted, ref } from 'vue'
+import { useOverlayDismiss } from '../../../composables/overlayDismiss'
 import { fillPlaces, offsetText, suggestionPlace, UNNAMED_PLACE, type UnplacedGroup } from '../../../utils/placesApi'
 import { clockRange, dayTitle } from './placeText'
 
@@ -36,6 +37,7 @@ const checked = ref(props.groups.map((g) => g.id))
 const saving = ref(false)
 const error = ref('')
 onMounted(() => panelRef.value?.focus())
+const overlay = useOverlayDismiss(() => { if (!saving.value) emit('close') })
 
 async function save() {
   if (saving.value) return

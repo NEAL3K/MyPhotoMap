@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="pe-fade">
-      <div v-if="show" class="settings-dialog pe-overlay" @keydown.stop @pointerdown="onOverlayDown" @click.self="onOverlayClick">
+      <div v-if="show" class="settings-dialog pe-overlay" @keydown.stop v-on="overlay">
         <div ref="containerRef" class="pe-container" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1">
           <header class="pe-top" :inert="confirmOpen || batchOpen">
             <img v-if="snap?.thumbnailUrl" class="pe-top-thumb" :src="snap.thumbnailUrl" alt="" draggable="false" />
@@ -238,7 +238,7 @@
 
           <!-- 切换地点组时的未保存修改确认 -->
           <Transition name="pe-fade">
-            <div v-if="confirmOpen" class="pe-confirm" @click.self="keepEditing">
+            <div v-if="confirmOpen" class="pe-confirm" v-on="confirmOverlay">
               <div class="pe-confirm-panel" role="alertdialog" aria-modal="true" aria-label="有未保存的修改">
                 <h3 class="pe-confirm-title">有未保存的修改</h3>
                 <p class="pe-confirm-body">切换后将丢失这些修改。</p>
@@ -261,6 +261,7 @@
 import { ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupPhoto, PlaceGroupSummary, PlaceCandidate } from '../../stores/photos'
+import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
@@ -511,15 +512,8 @@ function tryClose() {
   emit('update:show', false)
 }
 
-// 只有按下和松开都落在遮罩上才关闭，避免在输入框里拖选文字、松开在框外时误关
-let downOnOverlay = false
-function onOverlayDown(e: PointerEvent) {
-  downOnOverlay = e.target === e.currentTarget
-}
-function onOverlayClick() {
-  if (downOnOverlay) escape()
-  downOnOverlay = false
-}
+const overlay = useOverlayDismiss(() => escape())
+const confirmOverlay = useOverlayDismiss(() => keepEditing())
 
 // 一次只收起最上面的一层
 function escape() {
