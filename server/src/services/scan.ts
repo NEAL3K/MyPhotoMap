@@ -290,10 +290,14 @@ const APPLE_DOUBLE_MAGIC = Buffer.from([0x00, 0x05, 0x16, 0x07])
 
 /**
  * 苹果电脑往别的文件系统拷贝时生成的附属文件（`._原文件名`），不是照片。
- * 文件名和文件头都符合才算，免得漏掉真以 `._` 开头的照片；读不出文件头的按普通文件处理（照常报错，不静默跳过）。
+ * 旁边有同名原文件的直接算，不打开：重新扫描大图库时，逐个打开它们比检查照片还慢。
+ * 旁边没有的再看文件头，免得漏掉真以 `._` 开头的照片；读不出文件头的按普通文件处理（照常报错，不静默跳过）。
+ * siblings：同一文件夹里的文件名
  */
-async function isAppleDouble(file: string): Promise<boolean> {
-  if (!path.basename(file).startsWith('._')) return false
+async function isAppleDouble(file: string, siblings: Set<string>): Promise<boolean> {
+  const name = path.basename(file)
+  if (!name.startsWith('._')) return false
+  if (siblings.has(name.slice(2))) return true
   try {
     const handle = await fsp.open(file, 'r')
     try {
@@ -312,12 +316,13 @@ async function isAppleDouble(file: string): Promise<boolean> {
 async function* walk(dir: string, unreadableDirs: Set<string>): AsyncGenerator<string> {
   try {
     const entries = await fsp.readdir(dir, { withFileTypes: true })
+    const names = new Set(entries.filter((e) => !e.isDirectory()).map((e) => e.name))
     for (const e of entries) {
       const full = path.join(dir, e.name)
       try {
         if (e.isDirectory()) {
           yield* walk(full, unreadableDirs)
-        } else if (!(await isAppleDouble(full)) && !(await isUnrelatedFile(full))) {
+        } else if (!(await isAppleDouble(full, names)) && !(await isUnrelatedFile(full))) {
           yield full
         }
       } catch (error: any) {
