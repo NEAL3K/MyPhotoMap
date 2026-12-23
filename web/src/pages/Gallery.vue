@@ -172,7 +172,8 @@
         <!-- 宽屏侧栏：当前浏览月份的概览；左侧空白放不下时不挂载，也就不会创建地图。
              与照片流同处网格的第二行，所以顶部与第一个年份标题对齐，向下滚动时吸附在顶栏下方 -->
         <div v-if="showSidebar" class="sidebar-slot">
-          <MonthSidebar :month="browsingMonthGroup" :position="position" :layouts="monthLayouts" />
+          <MonthSidebar :month="browsingMonthGroup" :position="position" :layouts="monthLayouts"
+            :pending="awaitingFirstMatch" />
         </div>
 
         <!-- 按日期分组展示 -->
@@ -386,6 +387,11 @@ const displayPhotos = computed(() => {
   if (!ids) return []
   return photos.value.filter((p) => ids.has(p.id))
 })
+
+// 第一次加条件、结果还没回来：这时没有可显示的照片，但不等于 0 张
+const awaitingFirstMatch = computed(
+  () => hasActiveFilter.value && matchedIds.value === null && filterLoading.value && !filterError.value,
+)
 
 const showZeroResult = computed(
   () =>
@@ -998,7 +1004,9 @@ onUnmounted(() => {
   wideObserver?.disconnect()
 })
 
-const showSidebar = computed(() => isWide.value && displayPhotos.value.length > 0)
+// 等第一次筛选结果时保持原样：本来显示着就留着，地图不用重建
+const showSidebar = computed<boolean>((shown) =>
+  isWide.value && (displayPhotos.value.length > 0 || (awaitingFirstMatch.value && !!shown)))
 
 // 当前读到的位置（固定行的月 / 日、侧栏的当前月份与日期）：由滚动位置判定；数据、折叠、并排布局变化后重新判定
 const position = useReadingPosition(groupedPhotos, [collapsedIds, monthLayouts, gridReady])

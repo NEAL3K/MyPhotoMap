@@ -14,11 +14,12 @@
 <script setup lang="ts">
 // 画廊宽屏侧栏里的小地图：一个常驻的 Mapbox 实例，用小圆点标出传入的拍摄位置（按日是正在看的那几天，按月是整个月），
 // 换天、换月、切换日 / 月时只更新数据并重新取景。地图不可交互，不会抢走页面滚动。
-import { onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue'
+import { ref, watch, nextTick } from 'vue'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../../composables/useMapCommon'
 import { useMapboxToken } from '../../composables/mapboxToken'
+import { useMapWithToken } from '../../composables/useMapWithToken'
 import MiniMapNoKey from '../map/MiniMapNoKey.vue'
 
 const props = defineProps<{
@@ -39,10 +40,10 @@ const FIT_PADDING = 24
 // 左上角写着日期时上边多留一些，圆点不会落在日期下面
 const LABEL_PADDING = 46
 
-const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
+const tokenSource = useMapboxToken()
+const { token, loaded: tokenLoaded } = tokenSource
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
-let alive = true
 // 样式已加载且圆点图层就绪；样式重载（如 setStyle）时会重新置位
 let ready = false
 // 第一次取景直接跳到位，之后更换才有过渡
@@ -165,8 +166,7 @@ function destroyMap() {
 }
 
 function initMap(tok: string) {
-    destroyMap()
-    if (!mapEl.value || !tok) return
+    if (!mapEl.value) return
     mapboxgl.accessToken = tok
     try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch { /* 忽略 */ }
 
@@ -211,20 +211,7 @@ let lastSig = ''
 // 位置，加上有没有日期（取景的上边距不同）
 const signature = () => `${!!props.label}|${props.points.map((p) => `${p[0]},${p[1]}`).join(';')}`
 
-onMounted(async () => {
-    const tok = await loadMapboxToken()
-    if (!alive || !tok) return
-    await nextTick()
-    if (alive && token.value) initMap(token.value)
-})
-
-watch(token, async (next, prev) => {
-    if (!alive || !tokenLoaded.value || next === prev) return
-    destroyMap()
-    if (!next) return
-    await nextTick()
-    if (alive && token.value === next) initMap(next)
-})
+useMapWithToken(tokenSource, initMap, destroyMap)
 
 // 换天、换月、切换日 / 月：只更新数据并重新取景。位置没变（如切换排序导致重新分组）时不动，避免无谓的镜头移动
 watch([() => props.points, () => !!props.label], () => {
@@ -244,11 +231,6 @@ watch(mapTheme, async () => {
         map.setPaintProperty(LAYER_ID, 'circle-color', accent)
         map.setPaintProperty(LAYER_ID, 'circle-stroke-color', stroke)
     } catch { /* 忽略 */ }
-})
-
-onBeforeUnmount(() => {
-    alive = false
-    destroyMap()
 })
 </script>
 
