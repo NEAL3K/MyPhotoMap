@@ -13,7 +13,7 @@ import { fitsThumbnail, readEmbeddedPreview } from './embeddedPreview'
 import { generateThumbnail } from './thumbnail'
 import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewUrl, writeScreenPreview } from './screenPreview'
 import { heicPreviewFileName, miniThumbFileName, screenPreviewFileName, thumbFileName } from '../utils/cacheNames'
-import { getDisabledFeatures, getPreviewMode, setLastScanAt, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
+import { getDisabledFeatures, getHeicDecodes, getPreviewMode, setLastScanAt, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { resolveScanRoot } from './libraryRoot'
 import { getDB } from '../db'
 import { createLimiter, mapInOrder, type Limiter } from '../utils/concurrency'
@@ -466,7 +466,7 @@ async function readPhotoSource(file: string, readGate: Limiter) {
  * 处理单个照片文件。readGate：整张读原图的排队，一次只读一张——机械硬盘上几张一起读会互相打断，反而更慢；
  * 读进内存后各自解码，互不等待
 */
-async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, readGate: Limiter): Promise<ProcessFileResult> {
+async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, readGate: Limiter, heicGate: Limiter): Promise<ProcessFileResult> {
   // 储存时间记录字典，用于记录每个阶段处理时间
   const timers: Record<string, number> = {};
   const start = performance.now();
@@ -544,7 +544,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     // HEIC：停用时跳过自动转换（未转换的 HEIC 无法生成缩略图时保持原记录或按出错处理）
     if (isHeic) {
       if (!disabled.heic) {
-        const decoded = await createHeicPreview(file, expectedPreviewAbs)
+        const decoded = await createHeicPreview(file, expectedPreviewAbs, { slot: heicGate, read: () => readGate(() => fsp.readFile(file)) })
         width = decoded.width
         height = decoded.height
         thumbSource = expectedPreviewAbs
@@ -764,7 +764,8 @@ export async function scanOnce(
   let changedQuietly = false // 只补读了时间，或只有配对变化
 
   const readGate = createLimiter(1)
-  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, readGate)
+  const heicGate = createLimiter(getHeicDecodes(threads))
+  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, readGate, heicGate)
   const processEntry = async (file: string): Promise<ProcessFileResult[]> => {
     const result = await processOne(file)
     const raw = pairs.get(normalizeKey(file))
