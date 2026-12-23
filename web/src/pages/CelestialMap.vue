@@ -12,12 +12,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
 import { useMapboxToken } from '../composables/mapboxToken'
+import { useMapWithToken } from '../composables/useMapWithToken'
 import { useAppEvents } from '../composables/appEvents'
 import { isFullChange } from '../utils/photoSync'
 import ThumbnailPreview from '../components/ThumbnailPreview.vue'
@@ -26,7 +27,8 @@ import MapNoKeyState from '../components/map/MapNoKeyState.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
-const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
+const tokenSource = useMapboxToken()
+const { token, loaded: tokenLoaded } = tokenSource
 const { colorMode, mapTheme, lang, applyFog, applyLanguage, setupMapWatchers } = useMapCommon()
 const router = useRouter()
 
@@ -42,8 +44,6 @@ const ringStyle = computed(() => ({
 
 const activeGroup = ref<{ ids: string[], thumbs: string[] }>({ ids: [], thumbs: [] })
 const groupThumbs = computed(() => activeGroup.value.thumbs)
-
-let alive = true
 
 // 主题/语言监听（只注册一次）
 setupMapWatchers(() => map)
@@ -66,8 +66,7 @@ function destroyMap() {
 }
 
 function initMap(tok: string) {
-  destroyMap()
-  if (!mapEl.value || !tok) return
+  if (!mapEl.value) return
   mapboxgl.accessToken = tok
   try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch {}
   const m = new mapboxgl.Map({
@@ -140,21 +139,7 @@ useAppEvents((e) => {
     .catch(() => {})
 })
 
-watch(token, (next, prev) => {
-  if (!alive || !tokenLoaded.value || next === prev) return
-  if (next) initMap(next)
-  else destroyMap()
-})
-
-onMounted(async () => {
-  const tok = await loadMapboxToken()
-  if (alive && tok) initMap(tok)
-})
-
-onBeforeUnmount(() => {
-  alive = false
-  destroyMap()
-})
+useMapWithToken(tokenSource, initMap, destroyMap)
 
 function clearGroup() { activeGroup.value = { ids: [], thumbs: [] } }
 

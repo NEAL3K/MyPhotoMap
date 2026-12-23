@@ -24,6 +24,7 @@ import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import { computeNavDayClip } from '../utils/globeEdge'
 import { useMotion } from '../composables/motion'
 import { useMapboxToken } from '../composables/mapboxToken'
+import { useMapWithToken } from '../composables/useMapWithToken'
 import { useAppEvents } from '../composables/appEvents'
 import { isFullChange } from '../utils/photoSync'
 import {
@@ -38,7 +39,8 @@ import MapNoKeyState from '../components/map/MapNoKeyState.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
 let map: mapboxgl.Map | null = null
-const { token, loaded: tokenLoaded, loadMapboxToken } = useMapboxToken()
+const tokenSource = useMapboxToken()
+const { token, loaded: tokenLoaded } = tokenSource
 let markersData: PhotoMarker[] = []
 // 每张照片在单位球上的坐标，用于判断它是否在地球背面
 let markersEcef = new Float64Array(0)
@@ -458,8 +460,7 @@ const destroyMap = () => {
 }
 
 const initMap = (tok: string) => {
-  destroyMap()
-  if (!mapEl.value || !tok) return
+  if (!mapEl.value) return
   // 入场前先整体透明；这里用脚本直接设置，之后的淡入也由脚本控制，不交给模板重渲染去覆盖
   setMapOpacity(0, 0)
   mapboxgl.accessToken = tok
@@ -477,24 +478,17 @@ const initMap = (tok: string) => {
   m0.on('style.load', () => { void onMapReady(m0) })
 }
 
-watch(token, (next, prev) => {
-  if (!alive || !tokenLoaded.value || next === prev) return
-  if (next) initMap(next)
-  else destroyMap()
-})
+useMapWithToken(tokenSource, initMap, destroyMap)
 
-onMounted(async () => {
+onMounted(() => {
   if (mapEl.value) {
     for (const ev of INTERRUPT_EVENTS) mapEl.value.addEventListener(ev, cancelIntro, { capture: true, passive: true })
   }
-  const tok = await loadMapboxToken()
-  if (alive && tok) initMap(tok)
 })
 
 onBeforeUnmount(() => {
   alive = false
   if (mapEl.value) for (const ev of INTERRUPT_EVENTS) mapEl.value.removeEventListener(ev, cancelIntro, { capture: true })
-  destroyMap()
   pool.destroy()
 })
 </script>
