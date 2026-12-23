@@ -2,13 +2,8 @@ import type { DayGroup } from '../../utils/groupPhotosByDate'
 import type { MonthItem } from './groupMetrics'
 
 /*
- * 画廊宽屏侧栏的地图卡片画哪几天、写什么字、什么时候换（纯函数，不碰 DOM 与地图）
+ * 画廊宽屏侧栏的地图卡片画哪几天、写什么字（纯函数，不碰 DOM 与地图）
  */
-
-/** 停在同一天（或同一行）这么久才换地图（ms） */
-export const SETTLE_MS = 180
-/** 这段时间里滚动超过视口高度的这个比例，算还在快速滚动，继续等 */
-export const FAST_RATIO = 0.2
 
 const daysOf = (item: MonthItem): DayGroup[] => (item.kind === 'row' ? item.days : [item.day])
 
@@ -53,26 +48,4 @@ export function dayMapLabel(days: DayGroup[]): string {
 export function noPointsText(days: DayGroup[]): string {
     if (isUnknown(days)) return '这些照片没有位置信息'
     return days.length > 1 ? '这几天的照片没有位置信息' : '这一天的照片没有位置信息'
-}
-
-/**
- * 停下来才执行：每次 arm 重新计时，到点时如果这段时间滚动得很快就再等一轮。
- * 只在读到的日期变化时 arm，不监听滚动
- */
-export function createSettler(apply: () => void, scrollY: () => number, viewportHeight: () => number) {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    function cancel() {
-        clearTimeout(timer)
-        timer = undefined
-    }
-    function arm() {
-        cancel()
-        const from = scrollY()
-        timer = setTimeout(() => {
-            timer = undefined
-            if (Math.abs(scrollY() - from) > viewportHeight() * FAST_RATIO) arm()
-            else apply()
-        }, SETTLE_MS)
-    }
-    return { arm, cancel }
 }

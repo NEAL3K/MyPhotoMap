@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createSettler, dayMapLabel, noPointsText, pointsOf, readingDays, SETTLE_MS } from '../../web/src/components/gallery/dayMap'
+import { dayMapLabel, noPointsText, pointsOf, readingDays } from '../../web/src/components/gallery/dayMap'
 import type { DayGroup } from '../../web/src/utils/groupPhotosByDate'
 
 const day = (fullDate: string, photos: unknown[] = []) =>
@@ -42,26 +42,4 @@ test('文字：一天、几天、未知日期', () => {
   assert.equal(noPointsText([d9]), '这一天的照片没有位置信息')
   assert.equal(noPointsText([d7, d6]), '这几天的照片没有位置信息')
   assert.equal(noPointsText([unknown]), '这些照片没有位置信息')
-})
-
-test('停下来才换：连续换天重新计时，滚得快时继续等，取消后不换', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  let y = 0
-  let applied = 0
-  const s = createSettler(() => applied++, () => y, () => 1000)
-  s.arm()
-  t.mock.timers.tick(SETTLE_MS - 1)
-  s.arm()
-  t.mock.timers.tick(SETTLE_MS - 1)
-  assert.equal(applied, 0)
-  y = 900 // 同一天很长，日期没变但还在快速滚动
-  t.mock.timers.tick(1)
-  assert.equal(applied, 0)
-  y = 950
-  t.mock.timers.tick(SETTLE_MS)
-  assert.equal(applied, 1)
-  s.arm()
-  s.cancel()
-  t.mock.timers.tick(SETTLE_MS * 2)
-  assert.equal(applied, 1)
 })
