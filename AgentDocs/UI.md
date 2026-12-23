@@ -2,6 +2,8 @@
 
 改界面（按钮、开关、提示、快捷键、分组、布局）前先读这一页；界面文案规范统一见 [COPY.md](COPY.md)。本页面向 Agent，可以直接写组件名、文件路径和修饰符；给主人看的功能说明在 `docs/`（快捷键的用户侧行为见 [settings.md](../docs/settings.md)）。
 
+- **先靠布局表达，再考虑加文字。** 不加不必要的次要标签和说明文字（Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.）。加副标题、小标签或说明之前，先试着用位置、分组、大小和对齐表达清楚；仍然看不懂时才加文字。
+
 目录：
 
 1. 按钮：图标还是文字
