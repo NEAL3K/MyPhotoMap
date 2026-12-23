@@ -5,9 +5,10 @@ import { useTempHome } from './helpers'
 /** 没有 GPS 的照片：推荐、填地点、撤销；常用地点：范围、名字优先级、增删改后的筛选与相册。坐标都是编的 */
 const home = useTempHome()
 const { getDB, prepareDB, setSetting } = await import('../src/db')
-const { assignPlaceGroups, resolvePhotos, setPlaceName, listPlaceGroups, getPlaceGroup } = await import('../src/services/places')
+const { assignPlaceGroups, resolvePhotos, setPlaceName, restorePlaceName, listPlaceGroups, getPlaceGroup } = await import('../src/services/places')
 const { suggestPlaces, listUnplaced } = await import('../src/services/placeSuggest')
 const { fillPlaces, restoreFills, validateFill } = await import('../src/services/placeFill')
+const { handNames, readHandNameScope } = await import('../src/services/handNames')
 const { createFavorite, updateFavorite, deleteFavorite, listFavorites } = await import('../src/services/favoritePlaces')
 const { queryPhotos, photoStats } = await import('../src/services/photoQuery')
 const { computeAlbumFacets } = await import('../src/services/albumFacets')
@@ -328,6 +329,67 @@ describe('常用地点', () => {
     for (const bad of [{ name: ' ' }, { name: 'x'.repeat(31) }, { radius: 49 }, { radius: 501 }, { lat: 91 }]) assert.throws(() => updateFavorite(id, bad), status(400), JSON.stringify(bad))
     assert.equal(updateFavorite(id, { name: '家' }).favorite!.name, '家')
     assert.throws(() => updateFavorite(999, {}), status(404))
+  })
+})
+
+describe('手写过的地名', () => {
+  const near = (p: { lat: number; lng: number }) => handNames({ groupId: null, at: [p] }).map((n) => n.name)
+
+  it('单张、整组、填地点时的名字都算；300 米外的不算，自动地名不算', () => {
+    add('single', { gps: LAKE })
+    add('auto', { gps: LAKE })
+    add('whole', { gps: north(LAKE, 250), at: at('10:00:00', '2026-05-03') })
+    add('filled', { at: at('10:00:00', '2026-05-05') })
+    add('far', { gps: north(LAKE, 320), at: at('10:00:00', '2026-05-07') })
+    settle()
+    setPlaceName('single', 'photo', '台阶')
+    setPlaceName('whole', 'group', '小店')
+    setPlaceName('far', 'group', '对岸')
+    fillPlaces([{ photoIds: ['filled'], place: place({ name: '长椅', ...north(LAKE, 100) }) }])
+    assert.deepEqual(near(LAKE), ['台阶', '长椅', '小店'])
+    assert.deepEqual(near(HILL), [])
+    assert.deepEqual(handNames(readHandNameScope({ group: String(row('far').placeGroupId) })).map((n) => n.name), ['对岸', '小店', '长椅'])
+  })
+
+  it('同名只列一次，用得多的在前；没有照片再用的不出现', () => {
+    for (const id of ['a', 'b', 'c']) add(id, { gps: LAKE })
+    settle()
+    setPlaceName('a', 'photo', '台阶')
+    setPlaceName('a', 'photos', '小店', ['b', 'c'])
+    assert.deepEqual(near(LAKE), ['小店', '台阶'])
+    setPlaceName('a', 'photo', null)
+    assert.deepEqual(near(LAKE), ['小店'])
+    setPlaceName('a', 'group', '湖心')
+    setPlaceName('a', 'photo', '台阶')
+    assert.deepEqual(near(LAKE), ['小店', '台阶'], '组里照片都单独命名后，组名没有照片在用')
+  })
+
+  it('跨 180 度经线也能找到；参数不对时拒绝', () => {
+    add('w', { gps: { lat: 0, lng: 179.9995 } })
+    settle()
+    setPlaceName('w', 'photo', '海上')
+    assert.deepEqual(near({ lat: 0, lng: -179.9995 }), ['海上'])
+    for (const q of [{}, { at: '' }, { at: '30' }, { at: '91,0' }, { at: '30,' }]) assert.throws(() => readHandNameScope(q), status(400), JSON.stringify(q))
+    assert.throws(() => readHandNameScope({ group: '999' }), status(404))
+  })
+})
+
+describe('撤销改名', () => {
+  it('整组改名不动单独命名的照片，撤销后都回到原样', () => {
+    for (const id of ['a', 'b']) add(id, { gps: LAKE })
+    settle()
+    setPlaceName('a', 'photo', '台阶')
+    const whole = setPlaceName('a', 'group', '湖心')
+    assert.deepEqual([name('a'), name('b')], ['台阶', '湖心'])
+    const some = setPlaceName('a', 'photos', '小店', ['a', 'b'])
+    restorePlaceName(some.previous)
+    assert.deepEqual([name('a'), name('b')], ['台阶', '湖心'])
+    assert.deepEqual(restorePlaceName(whole.previous).updated.map((p) => [p.id, p.locationName]).sort(), [['a', '台阶'], ['b', '湖边']])
+  })
+
+  it('格式不对、组已不存在时拒绝', () => {
+    for (const bad of [null, {}, { groupId: 1, photos: [] }, { groupId: 1, photos: [{ id: 1, placeOverride: null }] }]) assert.throws(() => restorePlaceName(bad), status(400))
+    assert.throws(() => restorePlaceName({ groupId: 999, overrideName: null, photos: [] }), status(404))
   })
 })
 

@@ -115,7 +115,7 @@ photosRouter.put('/:id/place', (req, res) => {
   try {
     const r = setPlaceName(req.params.id, scope, name ?? null, photoIds)
     const rev = randomUUID()
-    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId), rev })
+    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId), previous: r.previous, rev })
     broadcastEvent({ type: 'photos-changed', rev, photos: r.updated })
   } catch (e) {
     if (e instanceof PlaceError) return res.status(e.status).json({ error: e.message })

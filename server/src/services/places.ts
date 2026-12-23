@@ -1,4 +1,5 @@
 import { getDB } from '../db'
+import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, newGeoContext, RULES_VERSION, type GeoContext, type PlaceCandidate, type RawRecord } from './geo'
 import { GeoError } from './geoErrors'
@@ -6,6 +7,7 @@ import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
 import { usesAmap } from './region'
 import { GROUP_BASE_NAME_SQL, GROUP_FAVORITE_SQL, GROUP_NAME_SQL, PHOTO_PLACE_NAMES_SQL } from './placeName'
+import { READY_IMAGE_SQL } from './screenPreview'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
@@ -401,8 +403,8 @@ export function getPlaceGroup(id: number) {
     | undefined
   if (!g) return null
   const photos = db
-    .prepare(`SELECT id, thumbnailUrl, dateTaken, locationName, placeOriginalName, placeOverride, geoLat, geoLng FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
-    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeOverride: string | null; geoLat: number; geoLng: number }[]
+    .prepare(`SELECT id, thumbnailUrl, ${READY_IMAGE_SQL('photos')} AS imageUrl, dateTaken, locationName, placeOriginalName, placeOverride, geoLat, geoLng FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
+    .all(id) as { id: string; thumbnailUrl: string | null; imageUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeOverride: string | null; geoLat: number; geoLng: number }[]
   return {
     id: g.id,
     lat: g.lat,
@@ -440,10 +442,10 @@ export function listPlaceGroups() {
               ${PENDING_SQL('g')} AS incomplete,
               a.photoCount, a.overrideCount,
               f.id AS firstPhotoId, f.thumbnailUrl AS coverThumbnailUrl,
-              ${DAY_SQL('fp')} AS startDay
+              ${DAY_SQL('fp')} AS startDay, fp.dateTaken AS startWall, a.endWall
          FROM place_groups g
          JOIN (SELECT placeGroupId,
-                      COUNT(*) AS photoCount,
+                      COUNT(*) AS photoCount, MAX(dateTaken) AS endWall,
                       SUM(CASE WHEN placeOverride IS NOT NULL AND placeOverride <> '' THEN 1 ELSE 0 END) AS overrideCount
                  FROM photos WHERE placeGroupId IS NOT NULL GROUP BY placeGroupId) a ON a.placeGroupId = g.id
          JOIN (SELECT placeGroupId, id, thumbnailUrl,
@@ -466,6 +468,8 @@ export function listPlaceGroups() {
     district: string | null
     startTime: string | null
     startDay: string | null
+    startWall: string | null
+    endWall: string | null
     endTime: string | null
     incomplete: number
     photoCount: number
@@ -487,6 +491,8 @@ export function listPlaceGroups() {
     district: r.district,
     startTime: r.startTime,
     startDay: r.startDay,
+    startWall: r.startWall,
+    endWall: r.endWall,
     endTime: r.endTime,
     photoCount: r.photoCount,
     overrideCount: r.overrideCount,
@@ -524,6 +530,9 @@ export async function fetchFarCandidates(id: number): Promise<{ ok: boolean; quo
   }
 }
 
+/** 改名之前的样子，撤销时原样放回。整组改名只记组名，单张改名只记照片 */
+export type NameState = { groupId: number; overrideName?: string | null; photos: { id: string; placeOverride: string | null }[] }
+
 // scope = photo 改单张；group 改整组（overrideName）；photos 改 photoIds 指定的若干张（须都在同一组）。name 为 null / 空串 = 清除
 export function setPlaceName(photoId: string, scope: 'photo' | 'group' | 'photos', name: string | null, photoIds?: string[]) {
   const db = getDB()
@@ -533,28 +542,49 @@ export function setPlaceName(photoId: string, scope: 'photo' | 'group' | 'photos
   const value = name == null ? null : name.trim() || null
   if (value && value.length > MAX_NAME_LENGTH) throw new PlaceError(400, `地名不能超过 ${MAX_NAME_LENGTH} 个字符`)
 
+  const previous: NameState = { groupId: photo.placeGroupId, photos: [] }
   let ids: string[]
-  if (scope === 'photo') {
-    db.prepare('UPDATE photos SET placeOverride = ? WHERE id = ?').run(value, photoId)
-    ids = [photoId]
-  } else if (scope === 'photos') {
-    const list = [...new Set(photoIds ?? [])]
+  if (scope !== 'group') {
+    const list = scope === 'photo' ? [photoId] : [...new Set(photoIds ?? [])]
     if (!list.length) throw new PlaceError(400, 'photoIds 不能为空')
     const inGroup = db
       .prepare(`SELECT COUNT(*) AS n FROM photos WHERE placeGroupId = ? AND id IN (${list.map(() => '?').join(',')})`)
       .get(photo.placeGroupId, ...list) as { n: number }
     if (inGroup.n !== list.length) throw new PlaceError(400, 'photoIds 必须全部属于这张照片所在的地点组')
+    previous.photos = db.prepare('SELECT p.id, p.placeOverride FROM json_each(?) j JOIN photos p ON p.id = j.value').all(JSON.stringify(list)) as NameState['photos']
     const upd = db.prepare('UPDATE photos SET placeOverride = ? WHERE id = ?')
     db.transaction(() => list.forEach((id) => upd.run(value, id)))()
     ids = list
   } else {
+    previous.overrideName = db.prepare('SELECT overrideName FROM place_groups WHERE id = ?').pluck().get(photo.placeGroupId) as string | null
     db.prepare('UPDATE place_groups SET overrideName = ? WHERE id = ?').run(value, photo.placeGroupId)
-    ids = (db.prepare('SELECT id FROM photos WHERE placeGroupId = ?').all(photo.placeGroupId) as { id: string }[]).map((r) => r.id)
+    ids = groupPhotoIds(photo.placeGroupId)
   }
 
   resolvePhotos(photo.placeGroupId)
   return {
     updated: placePatches(ids),
     groupId: photo.placeGroupId,
+    previous,
   }
+}
+
+const groupPhotoIds = (id: number) => getDB().prepare('SELECT id FROM photos WHERE placeGroupId = ?').pluck().all(id) as string[]
+
+/** 撤销改名：按 setPlaceName 返回的 previous 放回 */
+export function restorePlaceName(raw: any): { updated: PhotoPlacePatch[] } {
+  const db = getDB()
+  const text = (v: unknown) => v === null || (typeof v === 'string' && v.length <= MAX_NAME_LENGTH)
+  const group = raw?.overrideName !== undefined
+  if (!Number.isInteger(raw?.groupId) || !Array.isArray(raw.photos) || (!group && !raw.photos.length) || (group && !text(raw.overrideName)) || raw.photos.some((p: any) => typeof p?.id !== 'string' || !text(p.placeOverride)))
+    throw new ApiError(400, 'previous 格式不正确')
+  const state = raw as NameState
+  return db.transaction(() => {
+    if (group && !db.prepare('UPDATE place_groups SET overrideName = ? WHERE id = ?').run(state.overrideName, state.groupId).changes) throw new ApiError(404, '地点组不存在')
+    const upd = db.prepare('UPDATE photos SET placeOverride = ? WHERE id = ?')
+    for (const p of state.photos) upd.run(p.placeOverride, p.id)
+    const ids = [...(group ? groupPhotoIds(state.groupId) : []), ...state.photos.map((p) => p.id)]
+    resolvePhotos({ ids })
+    return { updated: placePatches(ids) }
+  })()
 }

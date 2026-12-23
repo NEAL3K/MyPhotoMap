@@ -190,6 +190,11 @@ const CASES: Record<string, Case> = {
   'POST /api/places/groups/:id/regeocode': { okStatus: 502, sends: ['photos-changed'], ok: post('/api/places/groups/1/regeocode'), bad: post('/api/places/groups/999/regeocode') },
 
   'POST /api/places/fill': { sends: ['photos-changed', 'suggestions-changed'], ok: post('/api/places/fill', { items: [fill] }), bad: post('/api/places/fill', { items: [] }) },
+  'POST /api/places/rename/restore': {
+    sends: ['photos-changed'],
+    ok: post('/api/places/rename/restore', { previous: { groupId: 1, overrideName: null, photos: [] } }),
+    bad: post('/api/places/rename/restore', { previous: {} }),
+  },
   'POST /api/places/fill/restore': {
     sends: ['photos-changed', 'suggestions-changed'],
     ok: () => ({ url: '/api/places/fill/restore', body: { previous: fillPlaces([fill]).previous } }),

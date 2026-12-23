@@ -13,6 +13,9 @@ const text = (column: string) => `NULLIF(${column}, '')`
 const OVERRIDE = (p: string) => text(`${p}.placeOverride`)
 const FAVORITE = (p: string) => `(SELECT f.name FROM favorite_places f WHERE f.id = ${p}.favoritePlaceId)`
 
+/** 照片用着的手写名字：单张改的、整组改的、没有 GPS 的照片填的，没有为 NULL；要先把地点组 LEFT JOIN 成 g */
+export const HAND_NAME_SQL = (p: string) => `COALESCE(${OVERRIDE(p)}, ${text('g.overrideName')}, ${text(`${p}.manualName`)})`
+
 /** 照片在没有单张手动名、不看常用地点时的名字；要先把地点组 LEFT JOIN 成 g（没有组时只剩填地点时的地名） */
 const BASE_CHAIN = (p: string): [value: string, source: PlaceSource][] => [
   [text('g.overrideName'), 'group'],

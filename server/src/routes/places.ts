@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
-import { getPlaceGroup, listPlaceGroups, geocodeGroup, fetchFarCandidates } from '../services/places'
+import { getPlaceGroup, listPlaceGroups, geocodeGroup, fetchFarCandidates, restorePlaceName } from '../services/places'
 import { createFavorite, deleteFavorite, listFavorites, updateFavorite, type FavoriteChange } from '../services/favoritePlaces'
 import { fillPlaces, restoreFills, validateFill } from '../services/placeFill'
 import { searchPlaces } from '../services/placeSearch'
+import { handNames, readHandNameScope } from '../services/handNames'
 import { listUnplaced, suggestPlaces } from '../services/placeSuggest'
 import { broadcastEvent, type PhotoPlacePatch } from '../services/websocket'
 import { route } from '../utils/apiError'
@@ -77,6 +78,20 @@ placesRouter.post(
     res.json({ ...r, rev: announce(r.updated, true) })
   }),
 )
+
+// 撤销改名：{ previous }，来自改地名接口的返回
+placesRouter.post(
+  '/rename/restore',
+  route((req, res) => {
+    const r = restorePlaceName(req.body?.previous)
+    const rev = randomUUID()
+    broadcastEvent({ type: 'photos-changed', rev, photos: r.updated })
+    res.json({ ...r, rev })
+  }),
+)
+
+// 主人在这一带手动写过的地名，只查数据库：?group=地点组 id，或 ?at=纬度,经度;纬度,经度
+placesRouter.get('/hand-names', route((req, res) => void res.json(handNames(readHandNameScope(req.query)))))
 
 // 按名字搜地点：{ query }，每次调用都会消耗地图服务的额度
 placesRouter.post('/search', route(async (req, res) => void res.json(await searchPlaces(req.body?.query))))

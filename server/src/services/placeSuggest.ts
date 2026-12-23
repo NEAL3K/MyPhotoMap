@@ -1,6 +1,7 @@
 import { getDB } from '../db'
 import { takenMs } from './days'
 import { DAY_SQL } from './photoFilter'
+import { READY_IMAGE_SQL } from './screenPreview'
 
 /**
  * 给没有地点的照片推荐地点：参考同一天前后拍的、自带 GPS 的照片。
@@ -111,7 +112,7 @@ export type UnplacedGroup = {
   startTime: string | null // 最早、最晚那两张的钟点
   endTime: string | null
   photoCount: number
-  photos: { id: string; thumbnailUrl: string | null; dateTaken: string | null }[]
+  photos: { id: string; thumbnailUrl: string | null; imageUrl: string | null; dateTaken: string | null }[]
   suggestions: PlaceSuggestion[]
 }
 
@@ -121,8 +122,8 @@ export type UnplacedGroup = {
  */
 export function listUnplaced(): UnplacedGroup[] {
   const photos = getDB()
-    .prepare(`SELECT ${ROW_SQL}, COALESCE(p.timeFromFile, 0) AS fromFile FROM photos p WHERE ${UNPLACED_SQL()} ORDER BY day IS NULL, day DESC, p.dateTaken, p.id`)
-    .all() as (Row & { fromFile: number })[]
+    .prepare(`SELECT ${ROW_SQL}, ${READY_IMAGE_SQL('p')} AS imageUrl, COALESCE(p.timeFromFile, 0) AS fromFile FROM photos p WHERE ${UNPLACED_SQL()} ORDER BY day IS NULL, day DESC, p.dateTaken, p.id`)
+    .all() as (Row & { imageUrl: string | null; fromFile: number })[]
   if (!photos.length) return []
   const byDay = new Map<string, Ref[]>()
   for (const r of refs()) {
@@ -148,7 +149,7 @@ export function listUnplaced(): UnplacedGroup[] {
       cur = { group: { id: p.id, day: p.day, startTime: p.dateTaken, endTime: p.dateTaken, photoCount: 0, photos: [], suggestions: [] }, key, last: at, all: [], common: keys }
       out.push(cur.group)
     }
-    cur!.group.photos.push({ id: p.id, thumbnailUrl: p.thumbnailUrl, dateTaken: p.dateTaken })
+    cur!.group.photos.push({ id: p.id, thumbnailUrl: p.thumbnailUrl, imageUrl: p.imageUrl, dateTaken: p.dateTaken })
     cur!.group.photoCount++
     cur!.group.endTime = p.dateTaken
     cur!.last = at
