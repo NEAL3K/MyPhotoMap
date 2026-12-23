@@ -11,9 +11,11 @@
         </div>
 
         <div class="hm-body">
-            <div class="hm-main" :style="{ minWidth: svgW + 'px', maxWidth: svgW * MAX_SCALE + 'px' }">
-                <div class="hm-grid-wrap">
-                    <svg ref="svgRef" class="hm-svg" :viewBox="`0 0 ${svgW} ${svgH}`">
+            <div class="hm-main" :style="{ maxWidth: svgW * MAX_SCALE + 'px' }">
+                <!-- 放不下时只有网格左右滚动；图例、统计和气泡留在滚动区外面 -->
+                <div ref="scrollRef" class="hm-scroll" @scroll.passive="hover = null" @wheel.passive="markUserScrolled"
+                    @pointerdown="markUserScrolled" @keydown="markUserScrolled">
+                    <svg ref="svgRef" class="hm-svg" :style="{ minWidth: svgW + 'px' }" :viewBox="`0 0 ${svgW} ${svgH}`">
                         <text v-for="l in monthLabels" :key="l.key" class="hm-lab" :x="l.x" :y="l.y">{{ l.text }}</text>
                         <text v-for="l in rowLabels" :key="l.key" class="hm-lab" :x="l.x" :y="l.y"
                             text-anchor="end">{{ l.text }}</text>
@@ -21,9 +23,10 @@
                             :x="c.x" :y="c.y" :width="CELL" :height="CELL" rx="2" ry="2"
                             @mouseenter="onHover(c)" @mouseleave="hover = null" @click="onCellClick(c)" />
                     </svg>
+                </div>
 
-                    <div v-if="hover" class="hm-bubble" :style="{ left: hover.x + 'px', top: hover.y + 'px' }">{{ hover.text }}
-                    </div>
+                <div v-if="hover" ref="bubbleRef" class="hm-bubble" :style="{ left: hover.x + 'px', top: hover.y + 'px' }">
+                    {{ hover.text }}
                 </div>
 
                 <div class="hm-legend">
@@ -48,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
 
 const props = defineProps<{
@@ -215,17 +218,49 @@ const hover = ref<{ x: number; y: number; text: string } | null>(null)
 
 // SVG 按容器宽度缩放，气泡定位需换算为实际像素
 const svgRef = ref<SVGSVGElement | null>(null)
+const scrollRef = ref<HTMLElement | null>(null)
+const bubbleRef = ref<HTMLElement | null>(null)
 const svgPx = ref(0)
 const scale = computed(() => (svgPx.value > 0 ? svgPx.value / svgW.value : 1))
 let ro: ResizeObserver | null = null
 
-function onHover(c: Cell) {
+async function onHover(c: Cell) {
     hover.value = {
-        x: (c.x + CELL / 2) * scale.value,
+        x: (c.x + CELL / 2) * scale.value - (scrollRef.value?.scrollLeft ?? 0),
         y: c.y * scale.value,
         text: `${c.label} · ${c.count > 0 ? c.count + '张' : '无照片'}`,
     }
+    // 窄窗口里靠右的气泡不能伸出视口，否则页面会被撑出横向滚动条
+    await nextTick()
+    const el = bubbleRef.value
+    if (!el || !hover.value) return
+    const over = el.getBoundingClientRect().right - document.documentElement.clientWidth
+    if (over > 0) hover.value.x -= over
 }
+
+// ---------- 网格的横向位置 ----------
+// 网格放不下时默认让当年最近一个有照片的日子露出来；用户自己滚过之后不再改位置，直到这个日子变化（换年份、筛选）
+let userScrolled = false
+
+function markUserScrolled() {
+    userScrolled = true
+}
+
+/** 当年最后一个有照片的日子 */
+const latestCell = computed(() => [...cells.value].reverse().find(c => c.count > 0))
+
+function showLatest() {
+    const el = scrollRef.value
+    const c = latestCell.value
+    if (!el || !c || userScrolled) return
+    // 右侧多露一列，看得出后面还有没有
+    el.scrollLeft = (c.x + CELL + STEP) * scale.value - el.clientWidth
+}
+
+watch(() => latestCell.value?.date, () => {
+    userScrolled = false
+    void nextTick(showLatest)
+})
 
 // ---------- 跳转 ----------
 // 与 TimelineNav 相同的做法：瞬时跳转 + 每帧修正落点（分组懒加载会改变页面高度）
@@ -296,15 +331,17 @@ function onUserInterrupt() {
     cancelJump()
 }
 
-// svg 在 v-if 内，挂载/卸载时重新监听
+// svg 在 v-if 内，挂载/卸载时重新监听。放不下时窗口变窄只有滚动区变、网格不变，所以两个都要看
 watch(svgRef, el => {
     ro?.disconnect()
     ro = null
-    if (!el) return
-    ro = new ResizeObserver(entries => {
-        svgPx.value = entries[0]?.contentRect.width ?? 0
+    if (!el || !scrollRef.value) return
+    ro = new ResizeObserver(() => {
+        svgPx.value = el.getBoundingClientRect().width
+        showLatest()
     })
     ro.observe(el)
+    ro.observe(scrollRef.value)
 })
 
 onMounted(() => {
@@ -379,17 +416,33 @@ onBeforeUnmount(() => {
 /* 网格占满剩余宽度（在 min/max 宽度之间等比放大），统计靠右 */
 .hm-body {
     display: flex;
+    /* 很窄时网格可视区不足 360px，统计换到下面一行 */
+    flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
     gap: 40px;
 }
 
 .hm-main {
-    flex: 1 1 0;
+    position: relative;
+    flex: 1 1 360px;
+    min-width: 0;
 }
 
-.hm-grid-wrap {
-    position: relative;
+/* 只横向滚动，竖直方向的滚轮 / 触控板照常滚页面；横向滑到头不触发浏览器的后退 */
+.hm-scroll {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--g-accent) 40%, transparent) transparent;
+    /* 最下一行格子的悬停描边不被裁掉 */
+    padding-bottom: 1px;
+    margin-bottom: -1px;
+}
+
+.hm-scroll:focus-visible {
+    outline: 2px solid var(--g-accent);
 }
 
 .hm-svg {
@@ -474,6 +527,7 @@ onBeforeUnmount(() => {
 }
 
 .hm-stats {
+    margin-left: auto;
     display: flex;
     flex-direction: column;
     align-items: flex-end;
