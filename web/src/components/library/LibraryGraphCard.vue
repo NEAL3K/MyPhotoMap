@@ -984,6 +984,7 @@ function taskPctText(t: TaskInfo) {
 }
 </script>
 
+<style scoped src="./spaceTones.css"></style>
 <style scoped>
 .lgc {
   --lib-danger-fs: var(--sd-fs-body);
@@ -1554,16 +1555,6 @@ html[data-motion='low'] .lgc-detail-caret {
 html.dark .lgc-mini-pill button.on {
   background: #3e3e43;
 }
-
-/* 类别色（与 LibraryMaintPanel 保持一致） */
-.sc-orig { --sc: #71717a; }
-.sc-thumb { --sc: #4f8ef7; }
-.sc-mini { --sc: #8b76e8; }
-.sc-hash { --sc: #2fb3a3; }
-.sc-heic { --sc: #d96ea6; }
-.sc-preview { --sc: #e59a24; }
-.sc-gps { --sc: #4f8ef7; }
-.sc-info { --sc: #5ba972; }
 
 .lgc-rescan {
   display: grid;
