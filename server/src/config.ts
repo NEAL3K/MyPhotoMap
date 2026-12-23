@@ -132,12 +132,19 @@ export const GOOGLE = {
 
 // API 额度（可用 env 覆盖）；周期与上限见 services/apiUsage.ts
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) ? Number(v) : d)
-export const API_LIMITS = {
-  GOOGLE_NEARBY_PRO: num(process.env.GOOGLE_NEARBY_PRO_LIMIT, 4800), // 月（America/Los_Angeles）
-  AMAP_REGEO: num(process.env.AMAP_REGEO_DAILY_LIMIT, 4500), // 日（Asia/Shanghai）
-  AMAP_AROUND: num(process.env.AMAP_AROUND_DAILY_LIMIT, 4500), // 日（Asia/Shanghai）
-  MAPBOX_GEOCODE: num(process.env.MAPBOX_GEOCODE_LIMIT, 95000), // 月（UTC）
+export function resolveApiLimits(env: NodeJS.ProcessEnv, warn: (message: string) => void = console.warn) {
+  // 旧变量是每天的值，周期对不上，既不沿用也不换算：换成每月的默认值（在免费额度内），并提示改用新变量
+  if (env.AMAP_AROUND_DAILY_LIMIT) {
+    warn('[config] AMAP_AROUND_DAILY_LIMIT 已不再使用：高德地点搜索改为按月限额，请改用 AMAP_SEARCH_MONTHLY_LIMIT（每月次数，默认 4500）')
+  }
+  return {
+    GOOGLE_NEARBY_PRO: num(env.GOOGLE_NEARBY_PRO_LIMIT, 4800), // 月（America/Los_Angeles）
+    AMAP_REGEO: num(env.AMAP_REGEO_DAILY_LIMIT, 4500), // 日（Asia/Shanghai）
+    AMAP_SEARCH: num(env.AMAP_SEARCH_MONTHLY_LIMIT, 4500), // 月（Asia/Shanghai）；个人认证开发者整类搜索合计每月免费 5000 次
+    MAPBOX_GEOCODE: num(env.MAPBOX_GEOCODE_LIMIT, 95000), // 月（UTC）
+  }
 }
+export const API_LIMITS = resolveApiLimits(process.env)
 
 export const IMAGE = {
   // Allowed extensions to scan

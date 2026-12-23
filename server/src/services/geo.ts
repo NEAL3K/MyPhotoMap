@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { getAmapCreds, getGoogleKeys } from './apiKeys'
 import { wgs2gcj, distanceMeters } from '../utils/gcj02'
-import { reserveApiCall, reserveForKey, accountCount, accountFingerprints, fingerprint as keyFingerprint, QuotaExceededError, type Provider } from './apiUsage'
+import { reserveApiCall, reserveForKey, accountCount, accountFingerprints, skuPeriod, fingerprint as keyFingerprint, QuotaExceededError, type Provider } from './apiUsage'
 import { GeoError, amapError, googleError, mapboxError, httpError, networkError, quotaError, noKeyError, invalidKeyError } from './geoErrors'
 import { regionCode } from './region'
 
@@ -77,7 +77,7 @@ function reserve(provider: Provider, sku: string, exclude?: ReadonlySet<string>)
   try {
     return reserveApiCall(provider, sku, exclude)
   } catch (e: any) {
-    if (e instanceof QuotaExceededError) throw quotaError(provider, provider === 'amap' ? 'day' : 'month')
+    if (e instanceof QuotaExceededError) throw quotaError(provider, e.period)
     if (/^缺少 /.test(e?.message ?? '')) throw noKeyError(provider)
     throw e
   }
@@ -156,8 +156,11 @@ function amapLabel(kind: string): string | undefined {
   return AMAP_LABELS.find(([p]) => kind.startsWith(p))?.[1]
 }
 
+// search：高德「基础搜索服务」整类（周边、关键字等）合用一份月额度，新接的搜索接口也记在它上面
+type AmapSku = 'regeo' | 'search'
+
 // 发一次高德请求；返回解析后的 JSON 与原始文本
-async function amapOnce(path: string, key: string, secret: string, baseParams: Record<string, string>, timeoutMs: number): Promise<{ data: any; text: string }> {
+async function amapOnce(path: string, sku: AmapSku, key: string, secret: string, baseParams: Record<string, string>, timeoutMs: number): Promise<{ data: any; text: string }> {
   const params: Record<string, string> = { key, ...baseParams }
   if (secret) {
     const raw = Object.keys(params)
@@ -169,13 +172,13 @@ async function amapOnce(path: string, key: string, secret: string, baseParams: R
   const res = await send('amap', `https://restapi.amap.com${path}?${new URLSearchParams(params)}`, { headers: { 'User-Agent': UA } }, timeoutMs)
   if (!res.ok) throw httpError('amap', res.status)
   const data = parseBody('amap', res.text)
-  if (data?.status !== '1') throw amapError(data)
+  if (data?.status !== '1') throw amapError(data, skuPeriod('amap', sku))
   return { data, text: res.text }
 }
 
 // 高德 GET 请求：每次尝试（含重试）都先计数
-const amapGet = (path: string, sku: 'regeo' | 'place_around', params: Record<string, string>) =>
-  withRetry(() => amapOnce(path, reserve('amap', sku).key, getAmapCreds().secret, params, 15000))
+const amapGet = (path: string, sku: AmapSku, params: Record<string, string>) =>
+  withRetry(() => amapOnce(path, sku, reserve('amap', sku).key, getAmapCreds().secret, params, 15000))
 
 // 高德字段为空时常是 [] 而不是字符串
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
@@ -233,7 +236,7 @@ async function geocodeAmap(lat: number, lng: number): Promise<GeocodeResult> {
 export async function fetchAmapFar(lat: number, lng: number): Promise<{ candidates: PlaceCandidate[]; raw: RawRecord }> {
   const [gLng, gLat] = wgs2gcj(lng, lat)
   const request = { location: `${gLng.toFixed(6)},${gLat.toFixed(6)}`, radius: '3000', types: '110000|140000', sortrule: 'weight', offset: '20', page: '1', extensions: 'base' }
-  const { data, text } = await amapGet('/v3/place/around', 'place_around', request)
+  const { data, text } = await amapGet('/v3/place/around', 'search', request)
   const candidates: PlaceCandidate[] = []
   for (const p of data.pois ?? []) {
     if (!p?.name) continue
@@ -476,10 +479,10 @@ export async function checkApiKey(provider: Provider, account: string, key: stri
     } catch (e) {
       if (!(e instanceof QuotaExceededError)) throw e
       // 本地计数已到上限：没有发请求，密钥对不对不知道
-      return { status: 'unknown', message: `已保存，未能检查密钥：${quotaError(provider, provider === 'amap' ? 'day' : 'month').problem}` }
+      return { status: 'unknown', message: `已保存，未能检查密钥：${quotaError(provider, e.period).problem}` }
     }
     if (provider === 'amap') {
-      await amapOnce('/v3/geocode/regeo', key, secret ?? '', { location: '116.397000,39.908000' }, CHECK_TIMEOUT)
+      await amapOnce('/v3/geocode/regeo', 'regeo', key, secret ?? '', { location: '116.397000,39.908000' }, CHECK_TIMEOUT)
     } else if (provider === 'google') {
       const request = { maxResultCount: 1, locationRestriction: { circle: { center: { latitude: 35.6812, longitude: 139.7671 }, radius: 50 } } }
       await googleOnce(key, request, 'places.id', CHECK_TIMEOUT)

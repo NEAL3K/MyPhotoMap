@@ -158,7 +158,7 @@ pnpm run backfill-places --recompute   # 不发请求，只用已存候选按当
 
 ## 查看外部 API 用量与剩余额度
 
-每次高德 / Mapbox / Google 请求前都会计数（按账号限额，库里只存 key 指纹）。某个服务额度用完或密钥用不了时停止查询用它的那部分地点，临时故障连续多个地点失败也会停，另一边照常（规则见 `docs/place-names.md` 第 8 节）。限额默认值可在 `.env` 里用 `GOOGLE_NEARBY_PRO_LIMIT`（月）、`AMAP_REGEO_DAILY_LIMIT` / `AMAP_AROUND_DAILY_LIMIT`（日）、`MAPBOX_GEOCODE_LIMIT`（月）覆盖。用量存放在 `data/api-usage.sqlite3`，重置数据库不会清掉它：
+每次高德 / Mapbox / Google 请求前都会计数（按账号限额，库里只存 key 指纹）。某个服务额度用完或密钥用不了时停止查询用它的那部分地点，临时故障连续多个地点失败也会停，另一边照常（规则见 `docs/place-names.md` 第 8 节）。限额默认值可在 `.env` 里用 `GOOGLE_NEARBY_PRO_LIMIT`（月）、`AMAP_REGEO_DAILY_LIMIT`（日）、`AMAP_SEARCH_MONTHLY_LIMIT`（月）、`MAPBOX_GEOCODE_LIMIT`（月）覆盖。用量存放在 `data/api-usage.sqlite3`，重置数据库不会清掉它：
 
 ```
 cd server

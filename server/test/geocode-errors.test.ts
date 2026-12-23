@@ -360,7 +360,7 @@ describe('远处景点', () => {
     await geocodeGroup(id)
     reply = () => amapFail('10003')
     const r = await fetchFarCandidates(id)
-    assert.deepEqual(r, { ok: false, quota: true, error: '高德地图今天的额度已用完，请明天重试' })
+    assert.deepEqual(r, { ok: false, quota: true, error: '高德地图的地点搜索额度已用完，请到高德开放平台控制台检查' })
   })
 })
 

@@ -39,10 +39,13 @@ export class GeoError extends Error {
 
 const keyError = (service: GeoService, problem: string, action = TO_SETTINGS) => new GeoError(service, 'key', problem, action)
 
+// 高德只有地点搜索按月计，逆地理编码按天计：写明是搜索，免得以为查地名也停了
+const AMAP_SEARCH_QUOTA = '地点搜索额度'
+
 export function quotaError(service: GeoService, period: 'day' | 'month'): GeoError {
   return period === 'day'
     ? new GeoError(service, 'quota', `${lead(service)}今天的额度已用完`, '请明天重试')
-    : new GeoError(service, 'quota', `${lead(service)}本月的额度已用完`, '请下个月重试')
+    : new GeoError(service, 'quota', `${lead(service)}本月的${service === 'amap' ? AMAP_SEARCH_QUOTA : '额度'}已用完`, '请下个月重试')
 }
 
 export const noKeyError = (service: GeoService) =>
@@ -99,12 +102,15 @@ const AMAP_RATE = ['10004', '10014', '10015', '10019', '10020', '10021', '10029'
 const AMAP_SERVER = ['10016', '10017']
 const AMAP_ITEM = ['20000', '20001', '20012', '20800', '20801']
 
-/** status !== '1' 的响应体 */
-export function amapError(data: any): GeoError {
+/** status !== '1' 的响应体；period：这次请求的计费项按天还是按月计 */
+export function amapError(data: any, period: 'day' | 'month' = 'day'): GeoError {
   const code = /^\d{5}$/.test(String(data?.infocode)) ? String(data.infocode) : '未知'
   const k = AMAP_KEY_CODES[code]
   if (k) return keyError('amap', k[0], k[1])
-  if (AMAP_DAILY_QUOTA.includes(code)) return quotaError('amap', 'day')
+  if (AMAP_DAILY_QUOTA.includes(code)) {
+    // 高德只有「日访问量超限」的错误码，没有说明月额度用完返回什么；按月计的搜索不写何时恢复，请用户去控制台看
+    return period === 'day' ? quotaError('amap', 'day') : new GeoError('amap', 'quota', `高德地图的${AMAP_SEARCH_QUOTA}已用完`, AMAP_CONSOLE)
+  }
   if (AMAP_BALANCE.includes(code)) return new GeoError('amap', 'quota', '高德地图的服务余额已用完', AMAP_CONSOLE)
   if (AMAP_RATE.includes(code)) return rateError('amap')
   if (AMAP_SERVER.includes(code) || /^3\d{4}$/.test(code)) return serverError('amap')
