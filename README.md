@@ -1,7 +1,6 @@
 # MyPhotoMap
 
 **本地优先的个人照片画廊与三维足迹地图。**  
-按时间、经历与拍摄地点重新翻看每一张照片。
 
 [![Release](https://img.shields.io/github/v/release/NEAL3K/MyPhotoMap)](https://github.com/NEAL3K/MyPhotoMap/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%2064--bit-0078D6)
