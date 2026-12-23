@@ -6,10 +6,11 @@ import os from 'node:os'
 import { PATHS, IMAGE } from '../config'
 import { buildEditSignals, buildExif, buildSequenceSignals, extractExifData, detectMimeType, type NeededExif } from './exif'
 import { isUnrelatedFile } from '../utils/rawFile'
-import { displaySize, isRawPath, pairRawFiles, RAW_MIME, rawPlaceholder, readRawImage } from './raw'
+import { displaySize, isRawPath, listRawPictures, pairRawFiles, RAW_MIME, rawPlaceholder, type RawPicture } from './raw'
 import { readCaptureTime } from './captureTime'
 import { refreshCaptureTime } from './captureTimeUpgrade'
 import { createHeicPreview } from './heic'
+import { fitsThumbnail, readEmbeddedPreview } from './embeddedPreview'
 import { generateThumbnail } from './thumbnail'
 import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewUrl, writeScreenPreview } from './screenPreview'
 import { heicPreviewFileName, miniThumbFileName, screenPreviewFileName, thumbFileName } from '../utils/cacheNames'
@@ -431,16 +432,30 @@ function nextRawKey(pairedRaw: string | null, old: string | null | undefined, li
   return !listed.has(old) && checkPhotoFileStatus(path.normalize(old)) === 'unreadable' ? old : null
 }
 
-/** 读照片信息和要缩小的画面。RAW 用自带的预览图，没有时用占位图；宽高是画面的（已按方向转正） */
+/**
+ * 读照片信息和做缩略图用的小图。
+ * - view：RAW 的画面（最大的自带预览图，没有时用占位图），宽高已按方向转正；普通照片为 null
+ * - small：相机自带的小预览图，做缩略图时代替整张原图；没有合适的为 null
+ */
 async function readPhotoSource(file: string) {
-  if (!isRawPath(file)) return { ...(await extractExifData(file)), view: null, noPreview: false }
-  const { tags, photo, preview } = await readRawImage(file)
-  const view = preview ?? (await rawPlaceholder(photo))
-  const metadata = await sharp(view.jpeg).metadata()
+  if (!isRawPath(file)) {
+    const info = await extractExifData(file)
+    const { metadata, exif, editSignals } = info
+    const small = metadata.format === 'jpeg'
+      ? await readEmbeddedPreview(file, { width: metadata.width, height: metadata.height, orientation: exif?.Orientation || 1, icc: metadata.icc, edit: editSignals })
+      : null
+    return { ...info, small, view: null, noPreview: false }
+  }
+  const { tags, photo, best, smaller } = await listRawPictures(file)
+  const placeholder = best ? null : await rawPlaceholder(photo)
+  const view: RawPicture = best ?? { width: placeholder!.width, height: placeholder!.height, read: async () => placeholder!.jpeg }
+  const small = best && smaller.find((p) => fitsThumbnail(p, best))
+  const smallJpeg = small ? await small.read() : null
+  const metadata = await sharp(smallJpeg ?? (await view.read())).metadata()
   // exif 里的宽高与普通照片一样，是没有转正的相机尺寸
   const size = photo && displaySize(photo, tags.Orientation)
   const exif: NeededExif = { ...buildExif(tags, metadata), ImageWidth: size?.width, ImageHeight: size?.height }
-  return { exif, metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags), tags, view, noPreview: !preview }
+  return { exif, metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags), tags, small: smallJpeg, view, noPreview: !best }
 }
 
 /**
@@ -494,7 +509,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
 
     timers.exifStart = performance.now();
     // 需要处理：直接传文件路径（性能优化）
-    const { exif, metadata, editSignals, sequenceSignals, tags, view, noPreview } = await readPhotoSource(file)
+    const { exif, metadata, editSignals, sequenceSignals, tags, small, view, noPreview } = await readPhotoSource(file)
     timers.exifEnd = performance.now();
     const captureTime = await readCaptureTime(file, tags, stat.mtime)
     // 按真实内容判断类型（扩展名可能是错的）
@@ -516,7 +531,9 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const thumbName = expectedThumbName
     const thumbAbs = expectedThumbAbs
     timers.thumbStart = performance.now();
-    let thumbSource: string | Buffer = view?.jpeg ?? file
+    let viewJpeg: Buffer | undefined
+    const readView = async () => (viewJpeg ??= await view?.read())
+    let thumbSource: string | Buffer = small ?? (await readView()) ?? file
     // 使用原始文件路径，不复制文件
     let originalUrl = `/local-image/${encodeURIComponent(absPath)}`
     // HEIC：停用时跳过自动转换（未转换的 HEIC 无法生成缩略图时保持原记录或按出错处理）
@@ -555,7 +572,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
         }
       } else {
         try {
-          const g = await generateScreenPreview(view?.jpeg ?? file, plan.edge)
+          const g = await generateScreenPreview((await readView()) ?? file, plan.edge)
           previewBuffer = g.buffer
           previewKey = screenPreviewFileName(id)
           previewUrl = screenPreviewUrl(previewKey, g.version)
