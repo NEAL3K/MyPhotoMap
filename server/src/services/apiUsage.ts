@@ -10,14 +10,27 @@ import { getGoogleKeys, getAmapCreds, getMapboxToken } from './apiKeys'
 
 export type Provider = 'google' | 'amap' | 'mapbox'
 
-export class QuotaExceededError extends Error {}
+export type PeriodType = 'month' | 'day'
 
-type SkuDef = { limit: number; period: 'month' | 'day'; tz: string }
+export class QuotaExceededError extends Error {
+  constructor(
+    provider: Provider,
+    sku: string,
+    /** 用完的是当天还是当月的额度，提示按它写 */
+    public period: PeriodType,
+  ) {
+    super(`${provider} ${sku} 本周期额度已用完`)
+  }
+}
+
+/** legacyDaily：这个计费项以前按天计数时用的 sku；当月的这些记录仍算进月用量 */
+type SkuDef = { limit: number; period: PeriodType; tz: string; legacyDaily?: string }
 
 const SKUS: Record<string, SkuDef> = {
   'google:nearby_pro': { limit: API_LIMITS.GOOGLE_NEARBY_PRO, period: 'month', tz: 'America/Los_Angeles' },
   'amap:regeo': { limit: API_LIMITS.AMAP_REGEO, period: 'day', tz: 'Asia/Shanghai' },
-  'amap:place_around': { limit: API_LIMITS.AMAP_AROUND, period: 'day', tz: 'Asia/Shanghai' },
+  // 高德「基础搜索服务」整类共用一份月额度：周边、关键字、多边形、ID 查询、输入提示都要记在这一项
+  'amap:search': { limit: API_LIMITS.AMAP_SEARCH, period: 'month', tz: 'Asia/Shanghai', legacyDaily: 'place_around' },
   'mapbox:geocode': { limit: API_LIMITS.MAPBOX_GEOCODE, period: 'month', tz: 'UTC' },
 }
 
@@ -49,6 +62,9 @@ const skuDef = (provider: Provider, sku: string): SkuDef => {
   return d
 }
 
+/** 这个计费项按天还是按月计 */
+export const skuPeriod = (provider: Provider, sku: string): PeriodType => skuDef(provider, sku).period
+
 function countCall(provider: Provider, sku: string, account: string, fp: string, period: string) {
   getUsageDB()
     .prepare(
@@ -58,8 +74,18 @@ function countCall(provider: Provider, sku: string, account: string, fp: string,
     .run(provider, account, fp, sku, period, new Date().toISOString())
 }
 
-const accountUsed = (provider: Provider, sku: string, account: string, period: string): number =>
-  (getUsageDB().prepare('SELECT COALESCE(SUM(count), 0) AS n FROM api_usage WHERE provider=? AND account=? AND sku=? AND period=?').get(provider, account, sku, period) as { n: number }).n
+// 本周期已用次数：给了 fp 只算这一个 key，否则算整个账号
+function usedCount(provider: Provider, sku: string, account: string, period: string, fp?: string): number {
+  const { legacyDaily } = skuDef(provider, sku)
+  const row = getUsageDB()
+    .prepare(
+      `SELECT COALESCE(SUM(count), 0) AS n FROM api_usage
+       WHERE provider = @provider AND account = @account AND (@fp IS NULL OR keyFingerprint = @fp)
+         AND ((sku = @sku AND period = @period) OR (sku = @legacyDaily AND period LIKE @period || '-%'))`,
+    )
+    .get({ provider, account, sku, period, fp: fp ?? null, legacyDaily: legacyDaily ?? null }) as { n: number }
+  return row.n
+}
 
 // 原子地选一个还有余量的账号并计数 +1，返回要用的 key。exclude：本轮已被服务商拒绝的 key 指纹
 export function reserveApiCall(provider: Provider, sku: string, exclude?: ReadonlySet<string>): { key: string; account: string; fingerprint: string } {
@@ -70,14 +96,13 @@ export function reserveApiCall(provider: Provider, sku: string, exclude?: Readon
   const period = periodKey(def)
   const db = getUsageDB()
   return db.transaction(() => {
-    const used = db.prepare('SELECT COALESCE(SUM(count), 0) AS n FROM api_usage WHERE provider=? AND account=? AND keyFingerprint=? AND sku=? AND period=?')
     for (const account of new Set(keys.map((k) => k.account))) {
-      if (accountUsed(provider, sku, account, period) >= def.limit) continue
+      if (usedCount(provider, sku, account, period) >= def.limit) continue
       // 同账号多个 key：取本周期用量最少的
       let best: KeyEntry | null = null
       let bestN = Infinity
       for (const k of keys.filter((x) => x.account === account)) {
-        const n = (used.get(provider, account, fingerprint(k.key), sku, period) as { n: number }).n
+        const n = usedCount(provider, sku, account, period, fingerprint(k.key))
         if (n < bestN) {
           best = k
           bestN = n
@@ -87,7 +112,7 @@ export function reserveApiCall(provider: Provider, sku: string, exclude?: Readon
       countCall(provider, sku, account, fp, period)
       return { key: best!.key, account, fingerprint: fp }
     }
-    throw new QuotaExceededError(`${provider} ${sku} 本周期额度已用完`)
+    throw new QuotaExceededError(provider, sku, def.period)
   })()
 }
 
@@ -96,7 +121,7 @@ export function reserveForKey(provider: Provider, sku: string, account: string, 
   const def = skuDef(provider, sku)
   const period = periodKey(def)
   getUsageDB().transaction(() => {
-    if (accountUsed(provider, sku, account, period) >= def.limit) throw new QuotaExceededError(`${provider} ${sku} 本周期额度已用完`)
+    if (usedCount(provider, sku, account, period) >= def.limit) throw new QuotaExceededError(provider, sku, def.period)
     countCall(provider, sku, account, fingerprint(key), period)
   })()
 }
@@ -114,8 +139,6 @@ export type ApiUsageRow = { provider: Provider; account: string; keyFingerprint:
 
 // 当前周期的用量（含用量为 0 的已配置 key）
 export function getApiUsage(): ApiUsageRow[] {
-  const db = getUsageDB()
-  const get = db.prepare('SELECT count FROM api_usage WHERE provider=? AND account=? AND keyFingerprint=? AND sku=? AND period=?')
   const rows: ApiUsageRow[] = []
   for (const provider of ['google', 'amap', 'mapbox'] as Provider[]) {
     const keys = configuredKeys(provider)
@@ -125,8 +148,7 @@ export function getApiUsage(): ApiUsageRow[] {
       const period = periodKey(def)
       for (const k of keys) {
         const fp = fingerprint(k.key)
-        const r = get.get(provider, k.account, fp, sku, period) as { count: number } | undefined
-        rows.push({ provider, account: k.account, keyFingerprint: fp, sku, period, count: r?.count ?? 0, limit: def.limit })
+        rows.push({ provider, account: k.account, keyFingerprint: fp, sku, period, count: usedCount(provider, sku, k.account, period, fp), limit: def.limit })
       }
     }
   }
@@ -150,7 +172,7 @@ function nextResetAt(def: SkuDef): string {
   return new Date(t).toISOString()
 }
 
-export type ApiUsageItem = ApiUsageRow & { periodType: 'month' | 'day'; resetsAt: string }
+export type ApiUsageItem = ApiUsageRow & { periodType: PeriodType; resetsAt: string }
 
 // 供设置页使用：在用量行上附加周期类型与重置时间
 export function getApiUsageWithReset(): ApiUsageItem[] {

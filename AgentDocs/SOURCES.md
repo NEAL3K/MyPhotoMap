@@ -77,6 +77,7 @@
 | 地点组是否待取地名（没查过，或上次请求出错） | `server/src/services/places.ts` 的 `PENDING_SQL`；地点组接口给出 `incomplete`，图库接口给出 `pendingGroups`，界面不自己判断 | 查询地名的目标与估算、地点对话框「未完成」、图库窗口的待取数 | 行为与防绕过：`filter-single-source.test.ts` |
 | 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |
 | 地图服务的失败算哪一类、给人看的原因 | `server/src/services/geoErrors.ts`（保存密钥的检查结果在 `geo.ts` 的 `checkApiKey`） | 查询任务停队、任务结果、地点对话框、保存密钥 | 行为：`geocode-errors.test.ts` |
+| 外部接口的用量、限额、周期（按天还是按月）和重置时间 | `server/src/services/apiUsage.ts`（`SKUS`、`usedCount`、`nextResetAt`）；默认限额在 `config.ts` 的 `resolveApiLimits` | 发请求前的检查、额度用完的提示、设置页、用量估算、命令行 | 行为：`api-usage.test.ts` |
 | 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
 | 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |

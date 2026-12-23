@@ -97,7 +97,7 @@ const fmt = (n: number) => n.toLocaleString('en-US')
 const SKUS: Record<string, string> = {
   nearby_pro: '附近景点搜索',
   regeo: '逆地理编码',
-  place_around: '周边搜索',
+  search: '地点搜索',
   geocode: '地理编码',
 }
 
