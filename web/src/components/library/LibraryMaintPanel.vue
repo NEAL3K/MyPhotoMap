@@ -60,6 +60,7 @@ import LibraryStorageBar, { type StorageBarItem } from './LibraryStorageBar.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import RowMenu, { type RowMenuItem } from './RowMenu.vue'
 import { formatSize, type CacheSpaceKey, type LibraryInfo, type SpaceKey } from './types'
+import { outsidePress } from '../../composables/overlayDismiss'
 import type { TaskInfo } from '../../composables/tasks'
 
 export type MaintRowSpec = {
@@ -108,16 +109,29 @@ function toggleSelect(k: CacheSpaceKey) {
   selectedKey.value = selectedKey.value === k ? null : k
 }
 
+// 点别处取消选中；在容量条或按钮上按下、拖到别处松开不算
+function isElsewhere(e: Event) {
+  return e.target instanceof Element && !e.target.closest('.lsb-seg, .lmp-btn, .rm-btn, .rm-pop')
+}
+const press = outsidePress<Event>(isElsewhere)
+
 function onDocClick(e: MouseEvent) {
-  if (selectedKey.value === null) return
-  const target = e.target as Element | null
-  if (!target) return
-  if (target.closest('.lmp-btn, .rm-btn, .rm-pop')) return
-  selectedKey.value = null
+  const pressedElsewhere = press.take()
+  // 键盘触发的 click 没有按下和松开，只看落点
+  const byPointer = !!(e as PointerEvent).pointerType
+  if (isElsewhere(e) && (pressedElsewhere || !byPointer)) selectedKey.value = null
 }
 
-onMounted(() => document.addEventListener('click', onDocClick))
-onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
+onMounted(() => {
+  document.addEventListener('pointerdown', press.onDown, true)
+  document.addEventListener('pointerup', press.onUp, true)
+  document.addEventListener('click', onDocClick)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', press.onDown, true)
+  document.removeEventListener('pointerup', press.onUp, true)
+  document.removeEventListener('click', onDocClick)
+})
 
 const barItems = computed(() => {
   const flat = props.groups.flatMap((g) => g.rows)

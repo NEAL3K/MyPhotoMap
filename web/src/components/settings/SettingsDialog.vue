@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="sd-fade">
-      <div v-if="show" class="settings-dialog sd-overlay" @click.self="close">
+      <div v-if="show" class="settings-dialog sd-overlay" v-on="overlay">
         <div ref="containerRef" class="sd-container" role="dialog" aria-modal="true" aria-label="设置" tabindex="-1">
           <header class="sd-top">
             <h2 class="sd-top-title">设置</h2>
@@ -83,6 +83,7 @@ import LibraryPane from './panes/LibraryPane.vue'
 import ApiPane from './panes/ApiPane.vue'
 import { lockPageScroll } from './useScrollLock'
 import { clearSettingsFocus, settingsCategory } from '../../composables/settingsControl'
+import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import { fetchServerVersion } from '../../utils/serverVersion'
 import './settings.css'
 
@@ -141,6 +142,7 @@ async function loadServerVersion() {
 function close() {
   emit('update:show', false)
 }
+const overlay = useOverlayDismiss(close)
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && props.show && !childModalOpen.value) close()
