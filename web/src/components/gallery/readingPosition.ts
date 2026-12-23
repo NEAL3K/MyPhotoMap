@@ -8,6 +8,8 @@ export interface Mark {
     kind: 'year' | 'month' | 'day' | 'row'
     /** 年标题是年份；月标题、并排行是 fullMonth；日标题是 fullDate */
     key: string
+    /** 并排行里的第一天（fullDate） */
+    day?: string
 }
 
 /** 固定行上显示的内容 */

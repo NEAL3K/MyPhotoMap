@@ -1,16 +1,20 @@
 <template>
-    <aside class="month-sidebar" aria-label="当前月份概览">
+    <aside class="month-sidebar" aria-label="正在看的照片概览">
         <template v-if="month">
-            <h2 class="title">{{ title }}</h2>
+            <div class="head">
+                <h2 class="title">{{ title }}</h2>
+                <SegmentedControl class="range" aria-label="按日或按月统计" :options="RANGE_OPTIONS"
+                    :model-value="sidebarRange" @update:model-value="setSidebarRange" />
+            </div>
 
-            <MonthMiniMap :points="stats.points" />
+            <SidebarMiniMap :points="points" :label="label" :empty-text="noPointsText(days, sidebarRange)" />
 
-            <div class="summary">{{ summary }}</div>
+            <div class="summary">{{ summaryText(days, sidebarRange) }}</div>
 
             <section class="gear">
                 <h3 class="gear-title">相机</h3>
-                <ul v-if="stats.cameras.length" class="gear-list">
-                    <li v-for="g in stats.cameras" :key="g.name" class="gear-row">
+                <ul v-if="gear.cameras.length" class="gear-list">
+                    <li v-for="g in gear.cameras" :key="g.name" class="gear-row">
                         <span class="gear-name" v-tooltip.overflow="g.name">{{ g.name }}</span>
                         <span class="gear-count">· {{ g.count }}</span>
                     </li>
@@ -20,8 +24,8 @@
 
             <section class="gear">
                 <h3 class="gear-title">镜头</h3>
-                <ul v-if="stats.lenses.length" class="gear-list">
-                    <li v-for="g in stats.lenses" :key="g.name" class="gear-row">
+                <ul v-if="gear.lenses.length" class="gear-list">
+                    <li v-for="g in gear.lenses" :key="g.name" class="gear-row">
                         <span class="gear-name" v-tooltip.overflow="g.name">{{ g.name }}</span>
                         <span class="gear-count">· {{ g.count }}</span>
                     </li>
@@ -33,82 +37,49 @@
 </template>
 
 <script setup lang="ts">
-// 画廊宽屏侧栏：显示当前浏览月份的概览（位置小地图、拍摄天数、常用器材）。
-// 统计只针对传入的这一个月，月份切换时才重新计算。
+// 画廊宽屏侧栏：位置小地图、张数、常用器材。标题是当前浏览的月份；
+// 其余内容按日时只算正在看的那一天（并排行是那几天），按月时算整个月。只算这一段，换天、换月、切换时才重新计算。
 import { computed } from 'vue'
 import type { MonthGroup } from '../../utils/groupPhotosByDate'
-import MonthMiniMap from './MonthMiniMap.vue'
+import { useSidebarRange, type SidebarRange } from '../../composables/sidebarRange'
+import SegmentedControl from '../settings/SegmentedControl.vue'
+import SidebarMiniMap from './SidebarMiniMap.vue'
+import { dayLabel, gearOf, noPointsText, pointsOf, readingDays, summaryText } from './sidebarStats'
+import type { MonthItem } from './groupMetrics'
+import type { ReadingPosition } from './useReadingPosition'
 
 const props = defineProps<{
     month: MonthGroup | null
+    // 传整个对象而不是解开后的日期：换天时只重渲染侧栏，不带动整个画廊页
+    position: ReadingPosition
+    // fullMonth → 这个月的显示单元（单独的一天 / 并排行）
+    layouts: Map<string, MonthItem[]>
 }>()
 
-interface Gear { name: string; count: number }
-
-const TOP_N = 3
-
-function isUnknown() {
-    return props.month?.fullMonth.startsWith('未知日期') ?? false
-}
+const { sidebarRange, setSidebarRange } = useSidebarRange()
+const RANGE_OPTIONS: { value: SidebarRange; label: string }[] = [
+    { value: 'day', label: '日' },
+    { value: 'month', label: '月' },
+]
 
 const title = computed(() => {
     const m = props.month
     if (!m) return ''
-    if (isUnknown()) return '未知日期'
+    if (m.fullMonth.startsWith('未知日期')) return '未知日期'
     const [y, mm] = m.fullMonth.split('-')
     return `${y}年${parseInt(mm)}月`
 })
 
-// 前 N 名，次数相同时保持首次出现的先后（sort 是稳定的）
-function top(counts: Map<string, number>): Gear[] {
-    return [...counts]
-        .map(([name, count]) => ({ name, count }))
-        .sort((a, b) => b.count - a.count)
-        .slice(0, TOP_N)
-}
-
-// 一趟遍历本月照片：位置去重、相机与镜头计数。没有器材信息的照片不计入
-const stats = computed(() => {
-    const m = props.month
-    const points: Array<[number, number]> = []
-    const cameras = new Map<string, number>()
-    const lenses = new Map<string, number>()
-    if (!m) return { points, cameras: [] as Gear[], lenses: [] as Gear[] }
-
-    const seen = new Set<string>()
-    for (const d of m.days) {
-        for (const p of d.photos) {
-            const exif = p.exif
-            // 与照片查看器的坐标取值一致：优先库里的坐标，缺失时用 EXIF
-            const lat = Number(p.latitude ?? exif?.GPSLatitude)
-            const lng = Number(p.longitude ?? exif?.GPSLongitude)
-            if (
-                (p.latitude != null || exif?.GPSLatitude != null) &&
-                (p.longitude != null || exif?.GPSLongitude != null) &&
-                Number.isFinite(lat) && Number.isFinite(lng) &&
-                !(lat === 0 && lng === 0)
-            ) {
-                const key = `${lat.toFixed(5)},${lng.toFixed(5)}`
-                if (!seen.has(key)) {
-                    seen.add(key)
-                    points.push([lng, lat])
-                }
-            }
-            const cam = p.cameraName
-            if (cam) cameras.set(cam, (cameras.get(cam) ?? 0) + 1)
-            const lens = p.lensName
-            if (lens) lenses.set(lens, (lenses.get(lens) ?? 0) + 1)
-        }
-    }
-    return { points, cameras: top(cameras), lenses: top(lenses) }
+// 卡片上的内容都按这几天算
+const days = computed(() => {
+    if (!props.month) return []
+    if (sidebarRange.value === 'month') return props.month.days
+    return readingDays(props.layouts.get(props.month.fullMonth) ?? [], props.position.browsingDay.value)
 })
-
-const summary = computed(() => {
-    const m = props.month
-    if (!m) return ''
-    // 未知日期没有"天"的概念，只显示张数
-    return isUnknown() ? `共 ${m.photoCount} 张` : `拍摄 ${m.days.length} 天 · ${m.photoCount} 张`
-})
+const points = computed(() => pointsOf(days.value))
+const gear = computed(() => gearOf(days.value))
+// 按月时标题已经写了月份，地图上不再写
+const label = computed(() => (sidebarRange.value === 'day' ? dayLabel(days.value) : ''))
 </script>
 
 <style scoped>
@@ -130,12 +101,88 @@ const summary = computed(() => {
     transition: background-color 0.4s, border-color 0.4s, color 0.4s;
 }
 
+.head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
 .title {
     margin: 0;
+    white-space: nowrap;
     font-size: 22px;
     font-weight: 600;
     letter-spacing: 1px;
     color: var(--g-text);
+}
+
+/* 分段按钮在画廊里的配色。上下负外距：比标题高出的部分不把地图往下推 */
+.range {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    height: 30px;
+    margin: -4px 0;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--g-surface);
+}
+
+.range :deep(.seg-thumb) {
+    position: absolute;
+    left: 0;
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--g-accent), transparent 78%);
+    opacity: 0;
+    pointer-events: none;
+}
+
+.range :deep(.seg-thumb.is-on) {
+    opacity: 1;
+}
+
+.range :deep(.seg-thumb.is-anim) {
+    transition: transform 0.22s cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+
+.range :deep(.seg-btn) {
+    position: relative;
+    width: 32px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--g-text-muted);
+    font-family: var(--font-kaiti);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    transition: color 0.2s ease;
+}
+
+/* 可点区域上下各多出 3px，够 32px 高 */
+.range :deep(.seg-btn)::before {
+    content: '';
+    position: absolute;
+    inset: -3px 0;
+}
+
+.range :deep(.seg-btn:hover),
+.range :deep(.seg-btn.active) {
+    color: var(--g-text);
+}
+
+.range :deep(.seg-btn:focus-visible) {
+    outline: 2px solid var(--g-accent);
+    outline-offset: 1px;
+}
+
+html[data-motion='low'] .range :deep(.seg-thumb),
+html[data-motion='low'] .range :deep(.seg-btn) {
+    transition: none;
 }
 
 .summary {
