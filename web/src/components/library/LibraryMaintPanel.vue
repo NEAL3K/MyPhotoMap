@@ -2,22 +2,15 @@
   <section class="lmp" aria-label="空间与维护">
     <div class="lmp-head">
       <h4 class="lmp-title">空间与维护</h4>
-      <span class="lmp-tot">
-        原图 <b>{{ formatSize(library.totalSize) }}</b>
-        <template v-if="cacheReady"> · 缓存 <b>{{ formatBytes(totalCacheBytes) }}</b></template>
-      </span>
+      <span class="lmp-tot">原图 <b>{{ formatSize(library.totalSize) }}</b></span>
     </div>
 
-    <!-- 联动容量条：原图用「≈」断开压缩显示，缓存部分按真实字节比例放大。
-         悬停某段只略微提亮该段本身；点击选中某段时，该段与对应行提亮，其他缓存段与缓存行压暗。 -->
+    <!-- 联动容量条：只画缓存，各段按真实字节比例占满整条；原图只在标题行写数字。
+         悬停某段只略微提亮该段本身；点击选中某段时，该段与对应行提亮，其他缓存段与缓存行压暗。
+         首次统计完成前各类大小不全，不画分段，只显示等待文字。 -->
+    <div class="lmp-tot lmp-cache-tot">缓存 <b>{{ cacheReady ? formatBytes(totalCacheBytes) : '—' }}</b></div>
     <div class="lmp-bar">
-      <button type="button" class="lmp-seg is-orig" :class="segClass('orig')"
-        :aria-pressed="selectedKey === 'orig'" :aria-label="`原图 ${formatSize(library.totalSize)}`"
-        @click.stop="toggleSelect('orig')">
-        <span>原图 {{ formatSize(library.totalSize) }}</span>
-      </button>
-      <div class="lmp-brk" aria-hidden="true">≈</div>
-      <div v-if="segments.length" class="lmp-cache-track">
+      <template v-if="cacheReady && segments.length">
         <button v-for="s in segments" :key="s.key" type="button" class="lmp-seg"
           :class="[s.tone, segClass(s.key), { run: s.running }]"
           :style="{ flex: `${s.weight} 0 6px` }"
@@ -26,14 +19,10 @@
           v-tooltip="`${s.label}：${formatBytes(s.bytes)}${s.running ? '（生成中）' : ''}`"
           @click.stop="toggleSelect(s.key)">
         </button>
-      </div>
+      </template>
       <div v-else class="lmp-cache-empty">
         <span>{{ cacheReady ? '暂无缓存' : waitText }}</span>
       </div>
-    </div>
-    <div class="lmp-scale">
-      <span>原图（不按比例）</span>
-      <span>缓存 {{ cacheReady ? formatBytes(totalCacheBytes) : waitText }}</span>
     </div>
 
     <!-- 分组列表：靠留白和小号次要色标题区分，不加多余分隔线；行本身不可点，不做悬停高亮 -->
@@ -206,18 +195,15 @@ function rowClass(k: SpaceKey) {
   color: var(--ui-text-highlighted);
 }
 
+.lmp-cache-tot {
+  margin-bottom: 6px;
+}
+
 /* 联动容量条 */
 .lmp-bar {
   display: flex;
   align-items: stretch;
   height: 24px;
-  gap: 4px;
-}
-
-.lmp-cache-track {
-  display: flex;
-  flex: 1;
-  min-width: 0;
   gap: 3px;
 }
 
@@ -252,34 +238,8 @@ function rowClass(k: SpaceKey) {
   z-index: 3;
 }
 
-.lmp-seg.is-orig {
-  flex: 0 0 132px;
-  display: grid;
-  place-items: center;
-  padding: 0 8px;
-  background: repeating-linear-gradient(135deg, rgba(113, 113, 122, 0.28) 0 6px, rgba(113, 113, 122, 0.18) 6px 12px);
-  font-size: var(--sd-fs-cap);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-highlighted);
-  white-space: nowrap;
-}
-
-html.dark .lmp-seg.is-orig {
-  background: repeating-linear-gradient(135deg, #4a4a52 0 6px, #55555d 6px 12px);
-  color: #e4e4e7;
-}
-
 html.dark .lmp-seg:hover {
   filter: brightness(1.14);
-}
-
-.lmp-brk {
-  display: grid;
-  place-items: center;
-  width: 14px;
-  flex-shrink: 0;
-  font-size: 15px;
-  color: var(--ui-text-muted);
 }
 
 .lmp-seg.on {
@@ -307,15 +267,6 @@ html.dark .lmp-seg:hover {
   to {
     background-position: 17px 0;
   }
-}
-
-.lmp-scale {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 6px;
-  font-size: var(--sd-fs-cap);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-muted);
 }
 
 /* 分组与维护行：遵守 UI.md，组间纯留白、标题为小号次要色 */
@@ -499,7 +450,6 @@ html.dark .lmp-seg:hover {
 }
 
 /* 类别色（日夜均可辨认） */
-.sc-orig { --sc: #71717a; }
 .sc-thumb { --sc: #4f8ef7; }
 .sc-mini { --sc: #8b76e8; }
 .sc-hash { --sc: #2fb3a3; }

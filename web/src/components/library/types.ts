@@ -79,7 +79,7 @@ export interface FsDirsResponse {
 import { pathCompareKey } from '../../utils/folderPath'
 
 /** 空间与维护联动高亮键 */
-export type SpaceKey = 'orig' | 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview' | 'scan' | 'geocode'
+export type SpaceKey = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'preview' | 'scan' | 'geocode'
 
 export const keyOf = (l: { root: string | null }) => (l.root === null ? '' : pathCompareKey(l.root))
 export const nameOf = (l: { root: string | null; name: string | null }) => (l.root === null ? '未归属' : l.name || l.root)
