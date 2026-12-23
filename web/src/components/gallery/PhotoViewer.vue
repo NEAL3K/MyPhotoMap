@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'custom-strip': !!$slots.filmstrip }" role="dialog" aria-modal="true"
+            <div v-if="photo" class="viewer" :class="{ 'info-open': infoOpen, 'has-source': !!photo.fileKind, 'custom-strip': !!$slots.filmstrip }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" @click.capture="onViewerClickCapture">
                 <!-- 背景：打开查看器时固定为当前照片放大的 thumbhash（回退平均色 / 深色底），直到关闭都不再变动；去掉全屏 blur(48px) -->
                 <div class="viewer-bg-wrap" aria-hidden="true">
@@ -62,6 +62,16 @@
                             <path d="M9 6l6 6-6 6" />
                         </svg>
                     </button>
+
+                    <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
+                    <div v-if="photo.fileKind" class="source-bar">
+                        <div v-if="photo.fileKind === 'jpg+raw'" class="source-seg" role="group" aria-label="显示的文件">
+                            <button :class="{ active: !rawOn }" :aria-pressed="!rawOn" @click="setRaw(false)">JPG</button>
+                            <button :class="{ active: rawOn }" :aria-pressed="rawOn" @click="setRaw(true)">RAW</button>
+                        </div>
+                        <div v-else class="source-seg"><span class="active">RAW</span></div>
+                        <span class="source-note" aria-live="polite">{{ rawNote }}</span>
+                    </div>
 
                     <div class="top-actions">
                         <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
@@ -202,6 +212,18 @@
                                     <span class="info-value">{{ row.value }}</span>
                                 </div>
                             </template>
+                        </section>
+
+                        <!-- 有 RAW 的照片：JPG、RAW 两个文件各自的名称和大小 -->
+                        <section v-if="fileRows.length" class="info-group">
+                            <h3 class="group-title">文件</h3>
+                            <div v-for="row in fileRows" :key="row.label" class="info-row">
+                                <span class="info-label">{{ row.label }}</span>
+                                <span class="info-value info-value-stack">
+                                    {{ row.name }}
+                                    <small v-for="note in row.notes" :key="note">{{ note }}</small>
+                                </span>
+                            </div>
                         </section>
 
                         <section v-if="shootingRows.length" class="info-group">
@@ -520,7 +542,69 @@ const originalFailed = ref(false)
 // 预览读不出来（现场生成失败等）的那张照片，退回原图
 const brokenPreviewId = ref<string | null>(null)
 
-const hasPreview = computed(() => !!photo.value?.previewUrl && brokenPreviewId.value !== photo.value.id)
+// ---- JPG / RAW 切换 ----
+// 显示 RAW 就是显示 RAW 文件里相机自带的预览图。rawOn 是选中的，rawShown 是画面上的：读完才换，期间留着原来的画面
+const rawOn = ref(false)
+const rawShown = ref(false)
+interface PhotoFiles {
+    jpg: { name: string; size: number | null } | null
+    raw: { name: string; size: number | null; readable: boolean; preview: { width: number; height: number } | null; small: boolean } | null
+}
+const files = ref<PhotoFiles | null>(null)
+watch(() => [photo.value?.id, photo.value?.fileKind] as const, async ([id, kind]) => {
+    files.value = null
+    if (!id || !kind) return
+    try {
+        const res = await fetch(`/api/photos/${encodeURIComponent(id)}/files`)
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const data = (await res.json()) as PhotoFiles
+        if (photo.value?.id === id) files.value = data
+    } catch (e) {
+        console.error('读取文件信息失败', e)
+    }
+}, { immediate: true })
+const rawUrlOf = (id: string) => `/api/photos/${encodeURIComponent(id)}/raw`
+const viewingRaw = computed(() => rawOn.value || photo.value?.fileKind === 'raw')
+const rawNote = computed(() => {
+    const raw = files.value?.raw
+    if (!viewingRaw.value || !raw) return ''
+    if (!raw.readable) return '读取失败'
+    if (!raw.preview) return '没有自带预览图'
+    return raw.small ? `预览较小 · ${raw.preview.width} × ${raw.preview.height}` : '相机自带预览图'
+})
+// 正在显示的自带预览图的尺寸；显示的不是 RAW 时为 null
+const rawSize = computed(() => {
+    const p = photo.value
+    if (rawShown.value) return files.value?.raw?.preview ?? null
+    return p?.fileKind === 'raw' && p.width && p.height ? { width: p.width, height: p.height } : null
+})
+
+async function setRaw(on: boolean) {
+    const p = photo.value
+    if (!p || p.fileKind !== 'jpg+raw' || rawOn.value === on) return
+    rawOn.value = on
+    const url = on ? `${rawUrlOf(p.id)}?screen=1` : baseUrlOf(p)
+    const src = await preload.load(url)
+    if (photo.value?.id !== p.id || rawOn.value !== on) return
+    // 读不出来时预读给回原地址
+    if (on && !src.startsWith('blob:')) {
+        preload.drop(url)
+        rawOn.value = false
+        notify('RAW 读取失败', true)
+        return
+    }
+    tileLayer.reset()
+    releaseHiRes()
+    resetZoom(false)
+    rawShown.value = on
+    baseInstant.value = true
+    baseSrc.value = src
+}
+
+const hasPreview = computed(() => {
+    if (rawShown.value) return !!rawSize.value && !!previewWidth.value && rawSize.value.width > previewWidth.value
+    return !!photo.value?.previewUrl && brokenPreviewId.value !== photo.value.id
+})
 const baseUrlOf = (p: Photo | undefined) => (p?.previewUrl && brokenPreviewId.value !== p.id ? p.previewUrl : p?.originalUrl) || null
 
 // ---- 预读 ----
@@ -532,8 +616,11 @@ const baseSrc = ref<string | null>(null)
 // 没命中（第一张、跳转、快翻）才保留从缩略图淡入到预览的过渡
 const baseInstant = ref(false)
 
-watch(() => [photo.value?.id, props.photos, brokenPreviewId.value] as const, () => {
+watch(() => [photo.value?.id, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
     const p = photo.value
+    // 换张回到 JPG；同一张照片的数据刷新时不打断正在看的 RAW
+    if (curId !== old?.[0] || p?.fileKind !== 'jpg+raw') rawOn.value = rawShown.value = false
+    else if (rawOn.value) return
     if (!p) {
         preload.clear()
         baseSrc.value = null
@@ -588,7 +675,7 @@ function onBaseLoad(e: Event) {
 
 function onBaseError() {
     // 预览读不出来：改用原图；原图本身也读不出来才算失败
-    if (hasPreview.value && photo.value?.originalUrl) {
+    if (!rawShown.value && hasPreview.value && photo.value?.originalUrl) {
         brokenPreviewId.value = photo.value.id
         baseLoaded.value = false
         return
@@ -612,11 +699,12 @@ function releaseHiRes() {
 
 async function loadHiRes() {
     const p = photo.value
-    const url = p?.originalUrl
+    const url = p && rawShown.value ? rawUrlOf(p.id) : p?.originalUrl
     if (!p || !url || hiResSrc.value) return
     const id = p.id
+    const raw = rawShown.value
     const src = await hiResPreload.load(url)
-    if (photo.value?.id !== id) return // 读取期间已经换张，那一份已随换张释放
+    if (photo.value?.id !== id || rawShown.value !== raw) return // 读取期间已经换张，那一份已随换张释放
     if (!hiResWanted.value && !isZoomed.value) return releaseHiRes() // 读取期间又还原了，不再需要
     hiResSrc.value = src
 }
@@ -658,7 +746,7 @@ function imagePixelWidth() {
     if (hi) return hi.naturalWidth
     // 没有预览时平时显示的就是原图（HEIC 是转出的 JPEG，尺寸以它为准）；有预览时用数据库记录的原图宽度
     const base = !hasPreview.value && stageRef.value?.querySelector<HTMLImageElement>('.base-img.loaded')
-    return (base && base.naturalWidth) || photo.value?.width || 0
+    return (base && base.naturalWidth) || rawSize.value?.width || photo.value?.width || 0
 }
 
 // 显示为 100% 时的缩放比：原图 1 像素对应屏幕 1 个物理像素。
@@ -689,6 +777,7 @@ const { transformStyle, isZoomed, isDragging, isMoving, focusView, scale, target
 
 const tileLayer = useTileLayer({
     photoId: computed(() => photo.value?.id ?? null),
+    raw: rawShown,
     stageRef, frameRef, target: targetView, frameWidth, dpr, moving: isMoving,
 })
 const useTiles = computed(() => hasPreview.value && !tileLayer.failed.value)
@@ -700,7 +789,7 @@ function cancelWarm() {
     if (warmTimer) clearTimeout(warmTimer)
     warmTimer = null
 }
-watch([() => photo.value?.id, baseLoaded, useTiles], ([id, loaded, usable]) => {
+watch([() => photo.value?.id, baseLoaded, useTiles, rawShown], ([id, loaded, usable]) => {
     cancelWarm()
     if (!id || !loaded || !usable) return
     warmTimer = setTimeout(() => {
@@ -770,8 +859,11 @@ function toggleFocusZoom() {
 // 按照片比例确定画框，缩略图与原图叠放在同一画框内，切换时不跳动
 const frameStyle = computed(() => {
     const p = photo.value
-    const ratio = p?.aspectRatio || (p?.width && p?.height ? p.width / p.height : undefined)
-    return ratio ? { '--ratio': String(ratio) } : undefined
+    const raw = rawSize.value
+    const ratio = (rawShown.value && raw ? raw.width / raw.height : p?.aspectRatio) || (p?.width && p?.height ? p.width / p.height : undefined)
+    if (!ratio) return undefined
+    // RAW 的自带预览图可能很小：画框不超过它的实际像素，不放大
+    return { '--ratio': String(ratio), ...(raw ? { '--max-w': `${raw.width / dpr.value}px` } : {}) }
 })
 
 // ---- 胶片条：当前项保持居中；滚轮与居中都走平滑滚动（带惯性，与相册胶片条同一套） ----
@@ -996,6 +1088,10 @@ function onKeydown(e: KeyboardEvent) {
         if (albumPickerOpen.value || e.repeat) return
         infoOpen.value = !infoOpen.value
     }
+    else if (matches(e, 'viewer.source')) {
+        if (albumPickerOpen.value || e.repeat || photo.value.fileKind !== 'jpg+raw') return
+        void setRaw(!rawOn.value)
+    }
     else if (matches(e, 'viewer.prev')) go(-1)
     else if (matches(e, 'viewer.next')) go(1)
     else return
@@ -1075,13 +1171,14 @@ const basicRows = computed<InfoRow[]>(() => {
     const p = photo.value
     if (!p) return []
     const exif = p.exif || {}
-    const w = p.width || exif.ImageWidth
-    const h = p.height || exif.ImageHeight
+    const w = p.shotWidth || p.width || exif.ImageWidth
+    const h = p.shotHeight || p.height || exif.ImageHeight
     return compactRows([
         // 旧记录没有扫描根目录，不显示这一行
         ['图库', p.scanRoot ? libraryName(p.scanRoot) : ''],
-        ['文件名', fileName.value],
-        ['文件大小', formatPhotoFileSize(p.fileSize)],
+        // 有 RAW 的照片在「文件」一组里分别列出
+        ['文件名', p.fileKind ? '' : fileName.value],
+        ['文件大小', p.fileKind ? '' : formatPhotoFileSize(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
         ['拍摄时间', formatDateTime(localWallTime(p.dateTaken), p.dateTaken)],
@@ -1092,6 +1189,20 @@ const basicRows = computed<InfoRow[]>(() => {
         ['地点', p.locationName || (suggestion.value ? suggestion.value.name || UNNAMED_PLACE : isUnplaced(p) ? '未标地点' : UNNAMED_PLACE)],
         ['坐标', gps.value ? `${toDeg(gps.value.lat, 'N', 'S')}, ${toDeg(gps.value.lng, 'E', 'W')}` : ''],
     ])
+})
+
+// 有 RAW 的照片：两个文件各自的名称、大小，RAW 另写自带预览图的尺寸
+const fileRows = computed(() => {
+    const f = files.value
+    if (!photo.value?.fileKind || !f) return []
+    const rows: { label: string; name: string; notes: string[] }[] = []
+    if (f.jpg) rows.push({ label: 'JPG', name: f.jpg.name, notes: [formatPhotoFileSize(f.jpg.size ?? undefined)].filter(Boolean) })
+    if (f.raw) {
+        const { size, readable, preview } = f.raw
+        const note = !readable ? '读取失败' : preview ? `自带预览图 ${preview.width} × ${preview.height}` : '没有自带预览图'
+        rows.push({ label: 'RAW', name: f.raw.name, notes: [formatPhotoFileSize(size ?? undefined), note].filter(Boolean) })
+    }
+    return rows
 })
 
 // 图库行悬停提示：照片文件的完整路径（storageKey 本身就是绝对路径）
@@ -1304,7 +1415,9 @@ const postProcess = computed(() => {
     --v-nav-size: 44px;
     --v-nav-edge: var(--v-card-gap);
     --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
-    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-card-gap));
+    /* 顶栏下面另占一行的高度：只有窄屏且照片有 RAW 时才有（JPG / RAW 按钮移到第二行） */
+    --v-source-h: 0px;
+    --v-stage-pad-top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
     --v-film-h: 84px;
     /* 组内胶片条高度（含上下留白）；舞台与信息卡片底部均始终预留该槽位，照片与卡片上下齐平且不随进出连拍组跳动 */
     --v-seq-h: 62px;
@@ -1422,7 +1535,7 @@ const postProcess = computed(() => {
 }
 
 .frame.has-ratio {
-    width: min(100cqw, 100cqh * var(--ratio));
+    width: min(100cqw, 100cqh * var(--ratio), var(--max-w, 100cqw));
     height: auto;
     aspect-ratio: var(--ratio);
 }
@@ -1679,6 +1792,67 @@ const postProcess = computed(() => {
     color: var(--v-text);
 }
 
+/* ---- 左上角：显示的文件 ---- */
+.source-bar {
+    position: absolute;
+    z-index: 2;
+    top: var(--v-top-gap);
+    left: var(--v-card-gap);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: var(--v-btn-size);
+    font-family: var(--font-kaiti);
+    font-size: 14px;
+}
+
+.source-seg {
+    display: flex;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--v-btn);
+    backdrop-filter: blur(8px);
+}
+
+.source-seg > * {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 52px;
+    height: 32px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 999px;
+    background: none;
+    color: var(--v-text-muted);
+    font: inherit;
+}
+
+.source-seg > button {
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease;
+}
+
+.source-seg > button:hover,
+.source-seg > .active {
+    color: var(--v-text);
+}
+
+.source-seg > button.active {
+    background: var(--v-btn-hover);
+}
+
+.source-seg > button:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: 2px;
+}
+
+.source-note {
+    color: var(--v-text-muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
 /* ---- 快捷键面板 ---- */
 .shortcuts-panel {
     position: absolute;
@@ -1929,13 +2103,13 @@ const postProcess = computed(() => {
     --v-accent: var(--ui-link);
 
     position: absolute;
-    top: calc(var(--v-top-h) + var(--v-card-gap));
+    top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
     right: var(--v-card-gap);
     z-index: 2;
     display: flex;
     flex-direction: column;
     width: var(--v-card-w);
-    max-height: calc(100% - var(--v-top-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
+    max-height: calc(100% - var(--v-top-h) - var(--v-source-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
     overflow: hidden;
     border: 1px solid var(--c-border);
     border-radius: 16px;
@@ -2286,6 +2460,15 @@ const postProcess = computed(() => {
 
     .viewer.info-open .nav-zone-next {
         right: calc(var(--v-card-w) + var(--v-card-gap));
+    }
+
+    /* 顶栏放不下，移到第二行；照片和信息卡片跟着下移，互不遮挡 */
+    .viewer.has-source {
+        --v-source-h: calc(var(--v-btn-size) + 6px);
+    }
+
+    .source-bar {
+        top: calc(var(--v-top-h) + 6px);
     }
 }
 

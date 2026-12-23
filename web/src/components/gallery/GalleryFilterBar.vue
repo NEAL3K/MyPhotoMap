@@ -89,7 +89,7 @@
  * - 固定两行：第一行只放一句话条件（复用 FilterSentence.vue），第二行单独放搜索输入框；
  *   窗口较窄时第一行句子自然换行，输入框仍单独占一行。输入框最宽 320px、靠左，窄到不足时与这一行同宽；
  *   建议浮层以输入框为锚点左对齐，宽度按内容，不受输入框宽度限制。
- * - 搜索框从当前分面结果中就地匹配国家、城市、地名、地点组、相机、镜头、文件夹、年、月、日期。
+ * - 搜索框从当前分面结果中就地匹配国家、城市、地名、地点组、相机、镜头、文件夹、RAW、年、月、日期。
  * - 「文件名」一行固定排在最后，有没有匹配、有几张由服务端按同一套筛选条件判断。
  * - 右侧有条件时显示「存成相册」「清空」，没条件时显示「收起」。
  */
@@ -249,8 +249,8 @@ function onSentenceChange(next: PhotoFilter) {
 }
 
 function pickSuggestion(item: SearchSuggestion) {
-  // 「文件名」一行的结果还没回来时不让选：加上后可能一张不剩
-  if (item.payload.type === 'fileName' && item.count === undefined) return
+  // 「文件名」一行的结果还没回来时不让选：加上后可能一张不剩。其他建议还没读到时也先不选，免得回车选错（如搜「raw」）
+  if (item.payload.type === 'fileName' && (item.count === undefined || (!props.facets && !props.facetsError))) return
   const next = applySearchSuggestion(props.filter, item, props.facets)
   query.value = ''
   activeIdx.value = 0

@@ -1,4 +1,5 @@
 import { getDB } from '../db'
+import { matchedFileName } from '../utils/fileName'
 import { ApiError } from '../utils/apiError'
 import { photoPreviewUrl } from './screenPreview'
 import { PLACE_SOURCE_SQL, type PlaceSource } from './placeName'
@@ -124,16 +125,18 @@ export type FileNameMatch = { count: number; examples: string[] }
 
 /**
  * 搜索建议里的「文件名」一行：在当前条件（含已有的文件名条件）上再加「文件名含 text」后还剩几张，并给两个文件名例子（按路径倒序取，不重名；不按拍摄时间排，
- * 是为了只有文件名条件时能只走 storageKey 索引（所以也不带地点组联表），大图库里边输边查不用读整行）。
- * 张数和例子都来自加上之后的结果，和选中后实际筛出的一致
+ * 是为了只有文件名条件时能只走文件名索引 idx_photos_fileNames（所以也不带地点组联表），大图库里边输边查不用读整行）。
+ * 例子用符合 text 的那个文件名：只有 RAW 的文件名符合时就是 RAW 的。张数和例子都来自加上之后的结果，和选中后实际筛出的一致
  */
 export function matchFileName(filter: PhotoFilter, text: string): FileNameMatch {
   if (!text.trim()) return { count: 0, examples: [] }
   const { where, params } = filterToSql(validateFilter({ ...filter, fileNames: [...(filter.fileNames ?? []), text] }))
   const rows = getDB()
-    .prepare(`SELECT file_name(p.storageKey) AS name, COUNT(*) OVER () AS n FROM photos p WHERE ${where} ORDER BY p.storageKey DESC LIMIT 50`)
-    .all(...params) as { name: string; n: number }[]
-  return { count: rows[0]?.n ?? 0, examples: [...new Set(rows.map((r) => r.name))].slice(0, 2) }
+    .prepare(`SELECT p.storageKey, p.rawKey, COUNT(*) OVER () AS n FROM photos p WHERE ${where} ORDER BY p.storageKey DESC LIMIT 50`)
+    .all(...params) as { storageKey: string; rawKey: string | null; n: number }[]
+  const needle = text.trim().toLowerCase()
+  const names = rows.flatMap((r) => matchedFileName(r.storageKey, r.rawKey, needle) ?? [])
+  return { count: rows[0]?.n ?? 0, examples: [...new Set(names)].slice(0, 2) }
 }
 
 export type StatsBy = 'place' | 'day' | 'city' | 'country' | 'camera' | 'lens' | 'edited'

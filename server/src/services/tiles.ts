@@ -3,7 +3,8 @@ import v8 from 'node:v8'
 import vm from 'node:vm'
 import sharp from 'sharp'
 import { getDB } from '../db'
-import { photoPreviewUrl, planScreenPreview, type PreviewInfo } from './screenPreview'
+import { photoPreviewUrl, planScreenPreview, PREVIEW_MIN_PIXELS, type PreviewInfo } from './screenPreview'
+import { imageSource, loadRawImage } from './raw'
 
 /**
  * 放大瓦片：查看器放大到比屏幕尺寸预览更清晰时，浏览器不再整张加载几十 MB 的原图，而是按视口请求 512×512 的小块。
@@ -107,16 +108,27 @@ export function getTileCacheInfo() {
     : { photoId: null as string | null, width: 0, height: 0, bytes: 0 }
 }
 
+/** 两个文件都有的照片切到 RAW 时，瓦片用 RAW 的自带预览图：以这个键代替照片 id，和 JPEG 那份整图分开 */
+const RAW_SUFFIX = '#raw'
+export const tileKey = (photoId: string, raw: boolean) => (raw ? photoId + RAW_SUFFIX : photoId)
+
 type PhotoRow = PreviewInfo & { id: string; storageKey: string | null; scanRoot: string | null; previewUrl: string | null }
 
-function findPhoto(photoId: string): PhotoRow & { storageKey: string } {
+type Source = { id: string; storageKey: string; raw: boolean }
+
+function findPhoto(key: string): Source {
+  if (key.endsWith(RAW_SUFFIX)) {
+    const raw = getDB().prepare('SELECT rawKey FROM photos WHERE id = ?').pluck().get(key.slice(0, -RAW_SUFFIX.length)) as string | null | undefined
+    if (!raw) throw new TileError(404, '这张照片没有 RAW 文件')
+    return { id: key, storageKey: raw, raw: true }
+  }
   const row = getDB()
     .prepare('SELECT id, storageKey, scanRoot, width, height, mimeType, previewUrl FROM photos WHERE id = ?')
-    .get(photoId) as PhotoRow | undefined
+    .get(key) as PhotoRow | undefined
   if (!row) throw new TileError(404, '照片不存在')
   // 只有查看器在用屏幕尺寸预览的照片才做瓦片：小图、以及关闭预览且没生成过预览的照片直接用原图
   if (!row.storageKey || !planScreenPreview(row) || !photoPreviewUrl(row)) throw new TileError(404, '这张照片不需要瓦片，直接用原图')
-  return row as PhotoRow & { storageKey: string }
+  return { id: row.id, storageKey: row.storageKey, raw: false }
 }
 
 async function versionOf(file: string): Promise<string> {
@@ -128,18 +140,26 @@ async function versionOf(file: string): Promise<string> {
   }
 }
 
-async function decodeWhole(row: PhotoRow & { storageKey: string }): Promise<Entry> {
+async function sourceOf(row: Source): Promise<string | Buffer> {
+  if (!row.raw) return imageSource(row.storageKey)
+  const { preview } = await loadRawImage(row.storageKey)
+  if (!preview || preview.width * preview.height <= PREVIEW_MIN_PIXELS) throw new TileError(404, '这张照片不需要瓦片，直接用原图')
+  return preview.jpeg
+}
+
+async function decodeWhole(row: Source): Promise<Entry> {
   const version = await versionOf(row.storageKey)
   try {
     // 只读文件头：先看像素数，太大就不解码
-    const meta = await sharp(row.storageKey).metadata()
+    const src = await sourceOf(row)
+    const meta = await sharp(src).metadata()
     const swap = (meta.orientation ?? 1) >= 5
     const w0 = (swap ? meta.height : meta.width) ?? 0
     const h0 = (swap ? meta.width : meta.height) ?? 0
     if (!w0 || !h0) throw new Error('读不出图片尺寸')
     if (w0 * h0 > TILE_LIMITS.maxPixels) throw new TileError(413, `图片 ${(w0 * h0 / 1e6).toFixed(0)}MP 太大，不做瓦片`)
 
-    const { data, info } = await sharp(row.storageKey, { limitInputPixels: TILE_LIMITS.maxPixels + 1 })
+    const { data, info } = await sharp(src, { limitInputPixels: TILE_LIMITS.maxPixels + 1 })
       .rotate()
       .removeAlpha()
       .toColourspace('srgb') // 带 ICC 描述文件的（AdobeRGB、P3 等）在这里转成 sRGB，瓦片不再带描述文件
