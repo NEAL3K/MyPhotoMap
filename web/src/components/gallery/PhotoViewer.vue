@@ -178,10 +178,17 @@
                                 <div v-if="row.label === '地点'" class="info-row">
                                     <span class="info-label">{{ row.label }}</span>
                                     <span class="info-value">
-                                        <button v-if="photo.placeGroupId" class="place-name-btn"
-                                            :class="{ active: placeDialogOpen }" v-tooltip.bottom.dark="'修改地点'"
+                                        <button type="button" class="place-name-btn"
+                                            :class="{ active: placeDialogOpen, suggested: !!suggestion }" v-tooltip.bottom.dark="placeTip"
                                             @click="placeDialogOpen = true">{{ row.value }}</button>
-                                        <template v-else>{{ row.value }}</template>
+                                        <span v-if="suggestion" class="place-tag"
+                                            v-tooltip.bottom.dark="`${offsetText(suggestion.offsetMs)}在这里拍过`">推荐</span>
+                                        <span v-else-if="isFilled(photo)" class="place-tag">手动填</span>
+                                        <button v-if="suggestion" type="button" class="place-confirm" aria-label="确认推荐的地点"
+                                            v-tooltip.bottom.dark="`确认（${keyLabel(keyOf('viewer.confirmPlace'))}）`" :disabled="confirming" @click="confirmPlace">
+                                            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
+                                                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
+                                        </button>
                                     </span>
                                 </div>
                                 <!-- 图库行：悬停显示这张照片的完整文件路径 -->
@@ -256,13 +263,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, type CSSProperties } from 'vue'
+import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted, type CSSProperties } from 'vue'
 import { usePanZoom } from './usePanZoom'
 import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
 import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
+import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
+import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
 import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
@@ -978,6 +987,10 @@ function onKeydown(e: KeyboardEvent) {
         if (albumPickerOpen.value || e.repeat) return
         togglePortfolio()
     }
+    else if (matches(e, 'viewer.confirmPlace')) {
+        if (albumPickerOpen.value || e.repeat || !suggestion.value) return
+        void confirmPlace()
+    }
     else if (matches(e, 'viewer.info')) {
         // 忽略规则与成片键一致
         if (albumPickerOpen.value || e.repeat) return
@@ -1064,8 +1077,6 @@ const basicRows = computed<InfoRow[]>(() => {
     const exif = p.exif || {}
     const w = p.width || exif.ImageWidth
     const h = p.height || exif.ImageHeight
-    const lat = p.latitude ?? exif.GPSLatitude
-    const lng = p.longitude ?? exif.GPSLongitude
     return compactRows([
         // 旧记录没有扫描根目录，不显示这一行
         ['图库', p.scanRoot ? libraryName(p.scanRoot) : ''],
@@ -1078,8 +1089,8 @@ const basicRows = computed<InfoRow[]>(() => {
         ['色彩空间', exif.ColorSpace],
         ['国家', p.country],
         ['城市', p.city],
-        ['地点', p.locationName],
-        ['坐标', lat != null && lng != null ? `${toDeg(lat, 'N', 'S')}, ${toDeg(lng, 'E', 'W')}` : ''],
+        ['地点', p.locationName || (suggestion.value ? suggestion.value.name || UNNAMED_PLACE : isUnplaced(p) ? '未标地点' : UNNAMED_PLACE)],
+        ['坐标', gps.value ? `${toDeg(gps.value.lat, 'N', 'S')}, ${toDeg(gps.value.lng, 'E', 'W')}` : ''],
     ])
 })
 
@@ -1090,17 +1101,55 @@ const filePath = computed(() => {
     return full ? toDisplayPath(full) : ''
 })
 
-// 小地图用的 GPS：与「坐标」行取值一致，缺失或非有限数值时不显示地图
-const gps = computed(() => {
-    const p = photo.value
-    if (!p) return null
-    const exif = p.exif || {}
-    const lat = Number(p.latitude ?? exif.GPSLatitude)
-    const lng = Number(p.longitude ?? exif.GPSLongitude)
-    if (p.latitude == null && exif.GPSLatitude == null) return null
-    if (p.longitude == null && exif.GPSLongitude == null) return null
-    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null
+// 小地图和「坐标」行用的位置；没有坐标时都不显示。推荐在确认前不算位置
+const gps = computed(() => (photo.value ? photoPoint(photo.value) : null))
+
+// ---- 没有地点的照片：推荐与确认 ----
+const suggestion = shallowRef<PlaceSuggestion | null>(null)
+const confirming = ref(false)
+watch(() => (photo.value && infoOpen.value && isUnplaced(photo.value) ? photo.value.id : null), async (id, _old, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
+    suggestion.value = null
+    if (!id) return
+    // 连续翻页时不逐张请求
+    await new Promise((r) => setTimeout(r, 150))
+    if (stale) return
+    try {
+        const list = await fetchSuggestions(id)
+        if (!stale) suggestion.value = list[0] ?? null
+    } catch { /* 读不到推荐时照常显示「未标地点」 */ }
+}, { immediate: true })
+
+const placeTip = computed(() => {
+    const original = photo.value?.placeOriginalName
+    return original ? `原地名：${original}` : '修改地点'
 })
+
+async function confirmPlace() {
+    const p = photo.value
+    const s = suggestion.value
+    if (!p || !s || confirming.value) return
+    confirming.value = true
+    try {
+        const { previous } = await fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }])
+        notify('已确认', false, {
+            label: '撤销',
+            run: async () => {
+                try {
+                    await restoreFill(previous)
+                    notify('已撤销')
+                } catch (e: any) {
+                    notify(`撤销失败：${e?.message || String(e)}`, true)
+                }
+            },
+        })
+    } catch (e: any) {
+        notify(`确认失败：${e?.message || String(e)}`, true)
+    } finally {
+        confirming.value = false
+    }
+}
 
 const shootingRows = computed<InfoRow[]>(() => {
     const exif = photo.value?.exif
@@ -2159,6 +2208,49 @@ const postProcess = computed(() => {
     text-decoration-style: solid;
     text-decoration-color: var(--v-accent);
     outline: none;
+}
+
+/* 推荐还没确认，淡一些 */
+.place-name-btn.suggested {
+    opacity: 0.65;
+}
+
+.place-tag {
+    margin-left: 6px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(128, 128, 128, 0.2);
+    color: var(--v-text-muted);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.place-confirm {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    margin: -8px -6px -8px 2px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--v-accent);
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+.place-confirm:hover:not(:disabled) {
+    background: rgba(128, 128, 128, 0.2);
+}
+
+.place-confirm:focus-visible {
+    outline: 2px solid var(--v-accent);
+}
+
+.place-confirm:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 /* 窄窗口（含 800×900）：默认收起，但展开时依然推开照片，留出箭头与照片间距 */

@@ -18,6 +18,7 @@ export type ShortcutId =
   | 'viewer.focusZoom'
   | 'viewer.portfolio'
   | 'viewer.info'
+  | 'viewer.confirmPlace'
   | 'suggest.dismiss'
   | 'suggest.restore'
   | 'globe.replay'
@@ -40,6 +41,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.focusZoom', scope: 'viewer', label: '放大到对焦点 / 还原', hint: '仅限有对焦点的照片', defaultKey: 'f' },
   { id: 'viewer.portfolio', scope: 'viewer', label: '标为 / 取消成片', defaultKey: 'p' },
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
+  { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', hint: '焦点在建议卡片上时', defaultKey: 'x' },
   { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '焦点在已忽略列表的条目上时', defaultKey: 'r' },
   { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },
@@ -74,6 +76,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.focusZoom' },
       { type: 'action', id: 'viewer.portfolio' },
       { type: 'action', id: 'viewer.info' },
+      { type: 'action', id: 'viewer.confirmPlace' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
