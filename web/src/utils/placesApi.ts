@@ -1,0 +1,170 @@
+import type { PhotoPlacePatch } from '../composables/appEvents'
+import type { PlaceGroupSummary } from '../stores/photos'
+import { usePhotosStore } from '../stores/photos'
+import { distanceMeters } from './photoPoint'
+
+/** 没有 GPS 的照片填地点、常用地点、按名字搜地点：接口和界面共用的规则 */
+
+export type LatLng = { lat: number; lng: number }
+
+export interface PlaceSuggestion extends LatLng {
+  photoId: string
+  groupId: number | null
+  name: string | null
+  country: string | null
+  city: string | null
+  /** 参考照片比这张早（负）或晚（正）多少毫秒 */
+  offsetMs: number
+}
+
+export interface UnplacedPhoto {
+  id: string
+  thumbnailUrl: string | null
+  dateTaken: string | null
+}
+
+export interface UnplacedGroup {
+  id: string
+  day: string | null
+  startTime: string | null
+  endTime: string | null
+  photoCount: number
+  photos: UnplacedPhoto[]
+  suggestions: PlaceSuggestion[]
+}
+
+export interface FavoritePlace extends LatLng {
+  id: number
+  name: string
+  radius: number
+  photoCount: number
+  originalNames: string[]
+}
+
+export interface PlaceHit extends LatLng {
+  name: string
+  city: string | null
+  country: string | null
+  provider: 'amap' | 'google'
+}
+
+/** 选中的一个地点；lat 为 null 是只写名字 */
+export interface PlaceChoice {
+  key: string
+  kind: 'suggestion' | 'favorite' | 'album' | 'web' | 'name' | 'current'
+  name: string | null
+  lat: number | null
+  lng: number | null
+  city: string | null
+  country: string | null
+  groupId: number | null
+  meta: string
+}
+
+export type FillPlace = Pick<PlaceChoice, 'name' | 'lat' | 'lng' | 'city' | 'country' | 'groupId'>
+export type FillItem = { photoIds: string[]; place: FillPlace | null }
+
+/** 常用地点的半径范围（米），与服务端 favoritePlaces.ts 的 FAVORITE_RADIUS 一致 */
+export const FAVORITE_RADIUS = { min: 50, max: 500, step: 10, default: 200 }
+/** 未命名的地点在界面上的叫法 */
+export const UNNAMED_PLACE = '未命名'
+
+async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+  const res = await fetch(`/api/places${url}`, {
+    method,
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  })
+  if (!res.ok) {
+    let msg = ''
+    try { msg = (await res.json()).error } catch { /* 非 JSON */ }
+    throw new Error(msg || `请求失败（${res.status}）`)
+  }
+  return await res.json()
+}
+
+type Changed = { updated: PhotoPlacePatch[]; rev: string }
+/** 改动写到已读进来的照片上（同一编号的推送不再处理） */
+async function change<T extends Changed>(url: string, method: string, body?: unknown): Promise<T> {
+  const r = await request<T>(url, method, body)
+  usePhotosStore().applyPlaces(r.rev, r.updated)
+  return r
+}
+
+export const fetchUnplaced = () => request<UnplacedGroup[]>('/unplaced')
+export const fetchSuggestions = (photoId: string) => request<PlaceSuggestion[]>(`/suggest?photoId=${encodeURIComponent(photoId)}`)
+export const searchPlaces = (query: string) => request<{ results: PlaceHit[]; warnings: string[] }>('/search', 'POST', { query })
+export const fetchFavorites = () => request<FavoritePlace[]>('/favorites')
+
+/** previous 交给 restoreFill 就是撤销 */
+export const fillPlaces = (items: FillItem[]) => change<Changed & { previous: unknown[] }>('/fill', 'POST', { items })
+export const restoreFill = (previous: unknown[]) => change('/fill/restore', 'POST', { previous })
+
+export type FavoriteInput = LatLng & { name: string; radius: number }
+export type FavoriteChange = Changed & { favorite: FavoritePlace | null; albumsAffected: string[] }
+export const createFavorite = (f: FavoriteInput & { id?: number }) => change<FavoriteChange>('/favorites', 'POST', f)
+export const updateFavorite = (id: number, f: Partial<FavoriteInput>) => change<FavoriteChange>(`/favorites/${id}`, 'PATCH', f)
+export const deleteFavorite = (id: number) => change<FavoriteChange>(`/favorites/${id}`, 'DELETE')
+
+// ---------- 显示 ----------
+
+/** 参考照片与这张的间隔：「前 4 分钟」「后 2 秒」 */
+export function offsetText(ms: number): string {
+  const s = Math.round(Math.abs(ms) / 1000)
+  if (!s) return '同一时刻'
+  const side = ms < 0 ? '前' : '后'
+  if (s < 60) return `${side} ${s} 秒`
+  const min = Math.round(s / 60)
+  if (min < 60) return `${side} ${min} 分钟`
+  const rest = min % 60
+  return `${side} ${Math.floor(min / 60)} 小时${rest ? ` ${rest} 分钟` : ''}`
+}
+
+export const suggestionPlace = (s: PlaceSuggestion): FillPlace => ({ name: s.name, lat: s.lat, lng: s.lng, city: s.city, country: s.country, groupId: s.groupId })
+
+export const suggestionChoice = (s: PlaceSuggestion): PlaceChoice => ({
+  ...suggestionPlace(s), key: `s:${s.photoId}`, kind: 'suggestion', meta: offsetText(s.offsetMs),
+})
+export const favoriteChoice = (f: FavoritePlace): PlaceChoice => ({
+  key: `f:${f.id}`, kind: 'favorite', name: f.name, lat: f.lat, lng: f.lng, city: null, country: null, groupId: null, meta: '',
+})
+const albumChoice = (g: PlaceGroupSummary): PlaceChoice => ({
+  key: `g:${g.id}`, kind: 'album', name: g.name, lat: g.lat, lng: g.lng, city: g.city, country: g.country, groupId: g.id, meta: g.city && g.city !== g.name ? g.city : '',
+})
+export const nameChoice = (name: string): PlaceChoice => ({
+  key: `n:${name}`, kind: 'name', name, lat: null, lng: null, city: null, country: null, groupId: null, meta: '',
+})
+export const webChoice = (h: PlaceHit): PlaceChoice => ({
+  key: `w:${h.provider}:${h.lat},${h.lng}:${h.name}`, kind: 'web', name: h.name, lat: h.lat, lng: h.lng, city: h.city, country: h.country, groupId: null,
+  meta: h.city ?? h.country ?? '',
+})
+
+const has = (text: string | null | undefined, q: string) => !!text && text.toLowerCase().includes(q)
+
+/** 输入文字时，从常用地点里找：名字和原地名都算 */
+export const matchFavorites = (list: FavoritePlace[], query: string) => {
+  const q = query.trim().toLowerCase()
+  return q ? list.filter((f) => has(f.name, q) || f.originalNames.some((n) => has(n, q))) : list
+}
+
+/** 相册里已有的地点：同名同城市只留最近去的那次；常用地点另外列，不重复出现 */
+export function matchAlbumPlaces(groups: PlaceGroupSummary[], query: string, limit = 8): PlaceChoice[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return []
+  const out = new Map<string, PlaceChoice>()
+  for (const g of groups) {
+    if (g.favoriteName || !g.name || !(has(g.name, q) || has(g.city, q))) continue
+    const key = `${g.name}\u0000${g.city ?? ''}`
+    if (!out.has(key)) out.set(key, albumChoice(g))
+  }
+  // 名字匹配的排在只有城市匹配的前面
+  return [...out.values()].sort((a, b) => Number(has(b.name, q)) - Number(has(a.name, q))).slice(0, limit)
+}
+
+/** 常用地点离这里多远以内算「附近」：圆的边缘再往外这么多米 */
+const NEARBY_MARGIN = 500
+export const nearbyFavorites = (list: FavoritePlace[], at: LatLng) =>
+  list
+    .map((f) => ({ f, d: distanceMeters(f, at) }))
+    .filter(({ f, d }) => d <= f.radius + NEARBY_MARGIN)
+    .sort((a, b) => a.d - b.d)
+    .map(({ f }) => f)

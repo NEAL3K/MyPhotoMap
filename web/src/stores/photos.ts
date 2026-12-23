@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import type { PhotoPlacePatch } from '../composables/appEvents'
 import { subscribeAppEvents } from '../composables/appEvents'
 import { coalesce, isFullChange, mergePhotos, patchPhotos } from '../utils/photoSync'
 import type { FocalBandKey, LightSlotKey } from '../utils/suggestionsApi'
@@ -75,8 +76,15 @@ export interface Photo {
   fileSize?: number
   // 按真实内容识别的 MIME 类型
   mimeType?: string
+  // 照片自带的 GPS；要在地图上用位置时读 utils/photoPoint.ts，它还包括手动填的坐标
   latitude?: number | null
   longitude?: number | null
+  geoLat?: number | null
+  geoLng?: number | null
+  manualLat?: number | null
+  // 填地点时选中的地名；显示常用地点的名字时，原来的地名
+  manualName?: string | null
+  placeOriginalName?: string | null
   country?: string | null
   city?: string | null
   locationName?: string | null
@@ -143,6 +151,8 @@ export interface PlaceGroupPhoto {
   id: string
   thumbnailUrl: string | null
   dateTaken: string | null
+  geoLat: number
+  geoLng: number
   locationName: string | null
   placeOverride: string | null
 }
@@ -159,7 +169,9 @@ export interface PlaceGroup {
   autoName: string | null
   autoSource: string | null
   overrideName: string | null
-  name: string | null // 整组显示的名字（手动 → 自动 → 城市）
+  name: string | null // 整组显示的名字，优先级由服务端定
+  baseName: string | null // 不看常用地点时的名字
+  favoriteName: string | null // 整组都在同一个常用地点里时它的名字
   geocodedAt: string | null
   geocodeError: string | null
   /** 待取地名（服务端判断） */
@@ -179,7 +191,11 @@ export interface PlaceGroupSummary {
   id: number
   overrideName: string | null
   autoName: string | null
-  name: string | null // 整组显示的名字（手动 → 自动 → 城市）
+  name: string | null // 整组显示的名字，优先级由服务端定
+  baseName: string | null // 不看常用地点时的名字
+  favoriteName: string | null // 整组都在同一个常用地点里时它的名字
+  lat: number
+  lng: number
   city: string | null
   country: string | null
   district: string | null
@@ -286,7 +302,7 @@ export const usePhotosStore = defineStore('photos', {
       if (patchPhotos(this.items, [mark])) this.version++
     },
     /** 改地名的结果写到已读进来的照片上；rev 相同的只处理一次 */
-    applyPlaces(rev: string, photos: { id: string; locationName: string | null; placeOverride: string | null }[]) {
+    applyPlaces(rev: string, photos: PhotoPlacePatch[]) {
       if (seenRevs.has(rev)) return
       seenRevs.add(rev)
       if (inFlight) missed = true

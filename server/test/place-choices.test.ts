@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { distanceMeters as serverDistance } from '../src/utils/gcj02'
+import { distanceMeters, hasOwnGps, isFilled, isUnplaced, photoPoint } from '../../web/src/utils/photoPoint'
+import {
+  matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
+  type FavoritePlace, type PlaceSuggestion,
+} from '../../web/src/utils/placesApi'
+
+const fav = (id: number, name: string, lat: number, lng: number, originalNames: string[] = []): FavoritePlace => ({ id, name, lat, lng, radius: 200, photoCount: 1, originalNames })
+const group = (id: number, name: string | null, city: string | null, extra = {}) => ({ id, name, city, country: '中国', lat: 30, lng: 120, favoriteName: null, ...extra }) as any
+
+test('推荐与照片的间隔：秒、分钟、小时', () => {
+  assert.equal(offsetText(0), '同一时刻')
+  assert.equal(offsetText(-2000), '前 2 秒')
+  assert.equal(offsetText(4 * 60_000), '后 4 分钟')
+  assert.equal(offsetText(-60 * 60_000), '前 1 小时')
+  assert.equal(offsetText(-(3 * 60 + 5) * 60_000), '前 3 小时 5 分钟')
+  // 59 分 40 秒四舍五入到 60 分钟时进位成小时
+  assert.equal(offsetText(59 * 60_000 + 40_000), '后 1 小时')
+})
+
+test('照片的位置：自带 GPS、手动填的坐标、只写名字、没有地点', () => {
+  const own = { latitude: 30, longitude: 120, geoLat: 30, geoLng: 120, locationName: '湖边' }
+  const filled = { latitude: null, longitude: null, manualLat: 31, geoLat: 31, geoLng: 121 }
+  const nameOnly = { latitude: null, longitude: null, geoLat: null, geoLng: null, locationName: '湖边' }
+  const none = { latitude: null, longitude: null, geoLat: null, geoLng: null, locationName: null }
+  assert.deepEqual([own, filled, nameOnly, none].map(photoPoint), [{ lat: 30, lng: 120 }, { lat: 31, lng: 121 }, null, null])
+  assert.deepEqual([own, filled, nameOnly, none].map(hasOwnGps), [true, false, false, false])
+  assert.deepEqual([own, filled, nameOnly, none].map(isFilled), [false, true, true, false])
+  assert.deepEqual([own, filled, nameOnly, none].map(isUnplaced), [false, false, false, true])
+})
+
+test('距离：界面与服务端结果相同', () => {
+  const a = { lat: 30.25, lng: 120.15 }
+  const b = { lat: 30.26, lng: 120.17 }
+  assert.ok(Math.abs(distanceMeters(a, b) - serverDistance(a.lat, a.lng, b.lat, b.lng)) < 0.001)
+})
+
+test('附近的常用地点：由近到远，远处的不列', () => {
+  const list = [fav(1, '公司', 30.004, 120), fav(2, '家', 30, 120), fav(3, '老家', 31, 120)]
+  assert.deepEqual(nearbyFavorites(list, { lat: 30, lng: 120 }).map((f) => f.name), ['家', '公司'])
+})
+
+test('找常用地点：名字和原地名都能找到', () => {
+  const list = [fav(1, '家', 30, 120, ['湖边小区']), fav(2, '公司', 30, 121)]
+  assert.deepEqual(matchFavorites(list, '小区').map((f) => f.id), [1])
+  assert.deepEqual(matchFavorites(list, ' 公司 ').map((f) => f.id), [2])
+  assert.equal(matchFavorites(list, '').length, 2)
+})
+
+test('找相册里的地点：同名同城市只列一次，名字匹配的在前，常用地点不重复列', () => {
+  const groups = [
+    group(1, '断桥', '西湖市'), group(2, '西湖', '杭州市'), group(3, '西湖', '杭州市'), group(4, '西湖', '惠州市'),
+    group(5, '西湖家', '杭州市', { favoriteName: '西湖家' }), group(6, null, '西湖市'),
+  ]
+  assert.deepEqual(matchAlbumPlaces(groups, '西湖').map((c) => c.groupId), [2, 4, 1])
+  assert.deepEqual(matchAlbumPlaces(groups, ' '), [])
+})
+
+test('选项带坐标；网上搜到的显示城市', () => {
+  const s: PlaceSuggestion = { photoId: 'a', groupId: 3, name: '断桥', country: '中国', city: '杭州市', lat: 30, lng: 120, offsetMs: -240_000 }
+  assert.deepEqual([suggestionChoice(s).meta, suggestionChoice(s).lat, suggestionChoice(s).groupId], ['前 4 分钟', 30, 3])
+  assert.equal(webChoice({ name: '铁塔', lat: 48, lng: 2, city: '巴黎', country: '法国', provider: 'google' }).meta, '巴黎')
+})

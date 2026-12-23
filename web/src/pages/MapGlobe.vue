@@ -413,7 +413,7 @@ const loadLocations = () => {
 
 // 照片整体变了（图库被移除、数据库重置等）：重新读位置
 useAppEvents((e) => {
-  if (!isFullChange(e) || !locationsPromise) return
+  if ((!isFullChange(e) && !(e.type === 'photos-changed' && e.moved)) || !locationsPromise) return
   void fetchLocations().then((changed) => { if (changed && alive) computeAndUpdate() }).catch(() => {})
 })
 
