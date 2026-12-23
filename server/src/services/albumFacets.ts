@@ -186,6 +186,7 @@ type RawPhotoRow = {
   country: string | null
   city: string | null
   locationName: string | null
+  placeOriginalName: string | null
   placeGroupId: number | null
   isFinal: number
   width: number | null
@@ -209,6 +210,20 @@ type PlaceGroupRow = {
   country: string | null
   startTime: string | null
   endTime: string | null
+}
+
+/** 归类用的节点名，不能作为条件保存；界面见 placeSelection.ts */
+export const UNKNOWN_COUNTRY = '未知国家'
+export const UNKNOWN_CITY = '未知城市'
+
+/** 一张照片的地名（去掉首尾空格）；exact：和存的原样相同，筛选能匹配到 */
+function placeNamesOf(r: { locationName: string | null; placeOriginalName: string | null }): { name: string; exact: boolean }[] {
+  const out: { name: string; exact: boolean }[] = []
+  for (const raw of [r.locationName, r.placeOriginalName]) {
+    const name = raw?.trim()
+    if (name && !out.some((x) => x.name === name)) out.push({ name, exact: raw === name })
+  }
+  return out
 }
 
 /** 根据当前筛选条件计算全部维度的分面计数（每个维度排除自身条件） */
@@ -248,6 +263,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
         p.country,
         p.city,
         p.locationName,
+        p.placeOriginalName,
         p.placeGroupId,
         p.isFinal,
         p.width,
@@ -340,7 +356,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     const lensModel = typeof r.lensModel === 'string' ? r.lensModel : null
     const country = r.country?.trim() || null
     const city = r.city?.trim() || null
-    const locName = r.locationName?.trim() || null
+    // 显示常用地点名字的照片，原地名也算一个地名：筛选两个都能匹配
+    const names = placeNamesOf(r)
     const gid = r.placeGroupId
 
     // 哪些项没通过（位掩码）
@@ -371,12 +388,12 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       const cAcc = getCountryAcc(country)
       if (city) {
         const ciAcc = getCityAcc(cAcc, city)
-        if (locName && !ciAcc.places.has(locName)) ciAcc.places.set(locName, 0)
+        for (const n of names) if (!ciAcc.places.has(n.name)) ciAcc.places.set(n.name, 0)
       }
-    } else if (city) {
-      const cAcc = getCountryAcc('未知国家')
-      const ciAcc = getCityAcc(cAcc, city)
-      if (locName && !ciAcc.places.has(locName)) ciAcc.places.set(locName, 0)
+    } else if (city || names.length) {
+      const cAcc = getCountryAcc(UNKNOWN_COUNTRY)
+      const ciAcc = getCityAcc(cAcc, city ?? UNKNOWN_CITY)
+      for (const n of names) if (!ciAcc.places.has(n.name)) ciAcc.places.set(n.name, 0)
     }
     if (gid != null) {
       groupSeen.add(gid)
@@ -434,13 +451,13 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       dayCount.set(day, (dayCount.get(day) ?? 0) + 1)
     }
     if (fail === 0 || fail === BIT_PLACE) {
-      if (country || city) {
-        const cAcc = getCountryAcc(country ?? '未知国家')
+      if (country || city || names.length) {
+        const cAcc = getCountryAcc(country ?? UNKNOWN_COUNTRY)
         if (!country || r.country === country) cAcc.count++
-        if (city) {
-          const ciAcc = getCityAcc(cAcc, city)
-          if (r.city === city) ciAcc.count++
-          if (locName && r.locationName === locName) ciAcc.places.set(locName, (ciAcc.places.get(locName) ?? 0) + 1)
+        if (city || !country) {
+          const ciAcc = getCityAcc(cAcc, city ?? UNKNOWN_CITY)
+          if (!city || r.city === city) ciAcc.count++
+          for (const n of names) if (n.exact) ciAcc.places.set(n.name, (ciAcc.places.get(n.name) ?? 0) + 1)
         }
       }
       if (gid != null) groupCount.set(gid, (groupCount.get(gid) ?? 0) + 1)

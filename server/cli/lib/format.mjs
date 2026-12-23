@@ -86,7 +86,7 @@ export function describeFilter(f) {
   return parts.join('，')
 }
 
-const SOURCE_LABEL = { photo: '单张手动', group: '整组手动', auto: '自动挑选', city: '城市名' }
+const SOURCE_LABEL = { photo: '单张手动', favorite: '常用地点', group: '整组手动', filled: '手动填', auto: '自动挑选', city: '城市名' }
 export const placeSourceLabel = (s) => (s ? SOURCE_LABEL[s] ?? s : '无地名')
 
 export function photosTable(photos, extra = []) {

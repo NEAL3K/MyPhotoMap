@@ -718,7 +718,7 @@ export async function scanOnce(
             const stmt = db.prepare(`UPDATE photos SET
               title=@title, description=@description,
               width=@width, height=@height, aspectRatio=@aspectRatio,
-              dateTaken=@dateTaken, tzOffset=@tzOffset, tzInferred=@tzInferred, timePending=@timePending, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
+              dateTaken=@dateTaken, tzOffset=@tzOffset, tzInferred=@tzInferred, timeFromFile=@timeFromFile, timePending=@timePending, storageKey=@storageKey, thumbnailKey=@thumbnailKey,
               fileSize=@fileSize, lastModified=@lastModified,
               originalUrl=@originalUrl, thumbnailUrl=@thumbnailUrl, thumbnailHash=@thumbnailHash, thumbhash=@thumbhash,
               miniThumbnailKey=@miniThumbnailKey, miniThumbnailUrl=@miniThumbnailUrl,

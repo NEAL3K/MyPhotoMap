@@ -2,11 +2,12 @@ import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
-import { dayKey, takenMs } from './services/days'
+import { dayKey, takenMs, wallFromDate } from './services/days'
 import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTimeUpgrade'
 import { cameraBrandOfExif, focalBandKeyOf, gearText, lightSlotOf, orientationOf, parseFocalMmFromValue } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
 import { fileNameContains, fileNameOf } from './utils/fileName'
+import { distanceMeters } from './utils/gcj02'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -53,6 +54,10 @@ export function getDB() {
     )
     db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, needle: unknown) =>
       typeof storageKey === 'string' && typeof needle === 'string' && fileNameContains(storageKey, needle) ? 1 : 0,
+    )
+    // 两点距离（米）：常用地点的范围判断
+    db.function('dist_m', { deterministic: true }, (lat1: unknown, lng1: unknown, lat2: unknown, lng2: unknown) =>
+      [lat1, lng1, lat2, lng2].every((v) => typeof v === 'number') ? distanceMeters(lat1 as number, lng1 as number, lat2 as number, lng2 as number) : null,
     )
     // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
     db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
@@ -205,16 +210,33 @@ export const PORTFOLIO_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
 // 用虚拟计算列：不占存储、不用回填，手动标记或重算成片后立即一致，SELECT * 和接口自动带上
 export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE COALESCE(isEdited = 1, 0) END'
 
-// 地点组（services/places.ts）：所属组与单张手动地名。扫描不会改写 placeOverride
-export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
-  placeGroupId: 'INTEGER', // place_groups.id；无 GPS 为 NULL
+// 地点组（services/places.ts）：所属组与单张手动地名。扫描不会改写 placeOverride 和 manual* 列
+export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER' | 'REAL'> = {
+  placeGroupId: 'INTEGER', // place_groups.id；没有坐标为 NULL
   placeOverride: 'TEXT', // 单张手动地名；NULL = 跟随组
+  // 给没有 GPS 的照片手动填的地点（services/placeFill.ts）：主人手动做的，扫描、重新获取地名都不改
+  manualLat: 'REAL', // WGS-84；只写名字的没有坐标
+  manualLng: 'REAL',
+  manualName: 'TEXT', // 填的时候选中的地点叫什么
+  manualCity: 'TEXT',
+  manualCountry: 'TEXT',
+  // 由 resolvePhotos 推导，可随时重算
+  favoritePlaceId: 'INTEGER', // 坐标落在哪个常用地点的范围里
+  placeOriginalName: 'TEXT', // 显示常用地点的名字时，原来的地名；没有替换为 NULL
 }
+
+/**
+ * 照片坐标的唯一定义：照片自带的 GPS 优先，没有才用手动填的。地图、分组、统计都读 geoLat / geoLng，
+ * 只有「推荐地点」要参考照片自带的 GPS，直接读 latitude / longitude。虚拟计算列，SELECT * 和接口自动带上
+ */
+const geoExpr = (own: string, manual: string) => `CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN ${own} ELSE ${manual} END`
+export const GEO_COLUMNS = { geoLat: geoExpr('latitude', 'manualLat'), geoLng: geoExpr('longitude', 'manualLng') }
 
 // 拍摄时间：dateTaken 是照片里记录的钟点（不带时区），时区单独存
 export const TIME_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   tzOffset: 'TEXT', // "+08:00"；不知道为 NULL
   tzInferred: 'INTEGER', // 1 = 时区是按 GPS 等推断的
+  timeFromFile: 'INTEGER', // 1 = 照片和文件名里都没有拍摄时间，用的是文件修改时间
   timePending: 'INTEGER', // 1 = 升级时还没从原图补读（硬盘没连上等），之后启动或扫描时补
 }
 
@@ -290,6 +312,16 @@ export function prepareDB() {
     groupId INTEGER NOT NULL, provider TEXT NOT NULL, kind TEXT NOT NULL, -- provider: amap|mapbox|google；kind: near|far
     fetchedAt TEXT NOT NULL, request TEXT, response TEXT, -- request：参数 JSON（不含 key）
     PRIMARY KEY (groupId, provider, kind)
+  );
+
+  -- 常用地点：范围（圆）内的照片显示 name，原地名保留在照片的 placeOriginalName
+  CREATE TABLE IF NOT EXISTS favorite_places (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    lat REAL NOT NULL, lng REAL NOT NULL, -- 圆心（WGS-84）
+    radius INTEGER NOT NULL, -- 米
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
   );
 
   -- 相册：filter 是 PhotoFilter 的 JSON（NULL = 没有筛选条件，只含手动加入的照片）；position 为手动排序（NULL = 按日期）。
@@ -373,11 +405,14 @@ export function prepareDB() {
   for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
-  // 计算列依赖上面补的两列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
-  if (!(d.prepare('PRAGMA table_xinfo(photos)').all() as { name: string }[]).some((c) => c.name === 'isFinal')) {
-    d.exec(`ALTER TABLE photos ADD COLUMN isFinal INTEGER GENERATED ALWAYS AS (${FINAL_EXPR}) VIRTUAL`)
+  // 计算列依赖上面补的列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
+  const allCols = new Set((d.prepare('PRAGMA table_xinfo(photos)').all() as { name: string }[]).map((c) => c.name))
+  if (!allCols.has('isFinal')) d.exec(`ALTER TABLE photos ADD COLUMN isFinal INTEGER GENERATED ALWAYS AS (${FINAL_EXPR}) VIRTUAL`)
+  for (const [name, expr] of Object.entries(GEO_COLUMNS)) {
+    if (!allCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} REAL GENERATED ALWAYS AS (${expr}) VIRTUAL`)
   }
   upgradeCaptureTimes(d)
+  if (!existingCols.has('timeFromFile')) markFileTimes(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
@@ -395,6 +430,23 @@ export function prepareDB() {
   migrateLibrarySettingKeys(d)
   // 迁移：高像素预览默认值改为按需后，原有图库保持常驻（须在键规整之后）
   pinExistingLibrariesToEager(d)
+}
+
+/**
+ * 旧记录没存拍摄时间的来源：钟点和文件修改时间完全一致、又没有任何相机信息的，是用文件修改时间顶替的。
+ * 有相机信息的不算：从存储卡复制出来的照片，文件修改时间本来就等于拍摄时间
+ */
+function markFileTimes(d: Database.Database): void {
+  const rows = d
+    .prepare("SELECT id, dateTaken, lastModified FROM photos WHERE dateTaken IS NOT NULL AND lastModified IS NOT NULL AND (CASE WHEN json_valid(exif) THEN COALESCE(json_extract(exif, '$.Make'), json_extract(exif, '$.Model'), json_extract(exif, '$.ExposureTime')) END) IS NULL")
+    .all() as { id: string; dateTaken: string; lastModified: string }[]
+  const mark = d.prepare('UPDATE photos SET timeFromFile = 1 WHERE id = ?')
+  d.transaction(() => {
+    for (const r of rows) {
+      const t = new Date(r.lastModified)
+      if (!Number.isNaN(t.getTime()) && wallFromDate(t) === r.dateTaken) mark.run(r.id)
+    }
+  })()
 }
 
 /**
@@ -475,6 +527,7 @@ export type PhotoRow = {
   dateTaken?: string // 照片里记录的钟点，不带时区
   tzOffset?: string | null
   tzInferred?: number | null
+  timeFromFile?: number | null
   timePending?: number | null
   storageKey?: string
   thumbnailKey?: string
@@ -525,4 +578,13 @@ export type PhotoRow = {
   isFinal?: number // 1 / 0，是不是成片（计算列，只读）
   placeGroupId?: number | null // 所属地点组
   placeOverride?: string | null // 单张手动地名
+  manualLat?: number | null // 手动填的地点
+  manualLng?: number | null
+  manualName?: string | null
+  manualCity?: string | null
+  manualCountry?: string | null
+  favoritePlaceId?: number | null
+  placeOriginalName?: string | null
+  geoLat?: number | null // 坐标（计算列，只读）
+  geoLng?: number | null
 }

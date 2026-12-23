@@ -6,7 +6,7 @@ import { CAMERA_SQL, DAY_SQL, LENS_SQL, filterToSql, validateFilter, type PhotoF
 
 // 查询结果里的照片：常用的轻量字段，不含整段 EXIF
 export const BRIEF_COLUMNS = `p.id, p.title, p.dateTaken, p.tzOffset, p.tzInferred, ${DAY_SQL()} AS localDay, p.width, p.height, p.aspectRatio,
-  p.thumbnailUrl, p.miniThumbnailUrl, p.originalUrl, p.previewUrl, p.mimeType, p.scanRoot, p.storageKey, p.latitude, p.longitude, p.country, p.city, p.locationName,
+  p.thumbnailUrl, p.miniThumbnailUrl, p.originalUrl, p.previewUrl, p.mimeType, p.scanRoot, p.storageKey, p.geoLat AS latitude, p.geoLng AS longitude, p.country, p.city, p.locationName, p.placeOriginalName,
   p.placeGroupId, ${PLACE_SOURCE_SQL} AS placeSource, p.isFinal, p.originalPhotoId,
   ${CAMERA_SQL()} AS camera, ${LENS_SQL()} AS lens`
 
@@ -25,11 +25,12 @@ export type BriefPhoto = {
   originalUrl: string | null
   previewUrl: string | null // 屏幕尺寸预览；不需要预览的照片为 null
   storageKey: string | null
-  latitude: number | null
+  latitude: number | null // 有效坐标：照片自带的，没有时是手动填的
   longitude: number | null
   country: string | null
   city: string | null
   locationName: string | null
+  placeOriginalName: string | null // 显示常用地点的名字时，原来的地名
   placeGroupId: number | null
   placeSource: PlaceSource | null
   isFinal: number // 是不是成片（含手动标记）

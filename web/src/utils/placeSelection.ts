@@ -1,7 +1,8 @@
 /**
  * 地点的三态选择：树为 国家 → 城市 → 地名 三层，条件里仍分存 countries / cities / placeNames 三个数组。
  * 联动与收拢规则见 treeSelection.ts；这里只负责把筛选条件和树互相转换。
- * 「未知国家」是服务端为没有国家信息的城市造的归类节点，不能作为条件保存，只做展示和联动。
+ * 「未知国家」「未知城市」是服务端为没有国家、城市信息的照片造的归类节点（只写了名字的照片两样都没有），
+ * 不能作为条件保存，只做展示和联动。
  */
 import type { CheckState } from './checkList'
 import type { PhotoFilter, PlaceNode } from './suggestionsApi'
@@ -11,7 +12,8 @@ export type PlaceKind = 'countries' | 'cities' | 'placeNames'
 export type PlaceSelection = Pick<PhotoFilter, PlaceKind>
 
 const KINDS: PlaceKind[] = ['countries', 'cities', 'placeNames']
-const UNKNOWN_COUNTRY = '未知国家'
+export const UNKNOWN_COUNTRY = '未知国家'
+export const UNKNOWN_CITY = '未知城市'
 const SEP = '\u0000'
 const identity = (kind: PlaceKind, value: string) => `${kind}${SEP}${value}`
 
@@ -23,7 +25,7 @@ export function buildPlaceTree(countries: PlaceNode[]): SelectionTree {
     count: co.count,
     children: (co.cities ?? []).map((ci) => ({
       id: `ci:${ci.name}`,
-      identity: identity('cities', ci.name),
+      identity: ci.name === UNKNOWN_CITY ? null : identity('cities', ci.name),
       label: ci.name,
       count: ci.count,
       children: (ci.places ?? []).map((pl) => ({ id: `p:${pl.name}`, identity: identity('placeNames', pl.name), label: pl.name, count: pl.count })),

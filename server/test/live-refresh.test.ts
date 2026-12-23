@@ -89,7 +89,7 @@ describe('改动后发出通知', () => {
     assert.equal(changed().length, 1)
     assert.ok(r.json.rev)
     assert.equal(changed()[0].rev, r.json.rev)
-    assert.deepEqual(changed()[0].photos, [{ id: 'a', locationName: '花园', placeOverride: null }])
+    assert.deepEqual(changed()[0].photos.map((p: any) => [p.id, p.locationName, p.placeOverride]), [['a', '花园', null]])
   })
 
   it('改成片文件夹', async () => {

@@ -5,12 +5,13 @@ import { GeoError } from './geoErrors'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
 import { usesAmap } from './region'
-import { GROUP_NAME_SQL, PHOTO_PLACE_NAME_SQL } from './placeName'
+import { GROUP_BASE_NAME_SQL, GROUP_FAVORITE_SQL, GROUP_NAME_SQL, PHOTO_PLACE_NAMES_SQL } from './placeName'
+import type { PhotoPlacePatch } from './websocket'
 
 /**
  * 地点组：把相邻拍摄的照片归成一组，每组只请求一次地理编码。
  * photos.country / city / locationName 是“最终解析结果”，由 resolvePhotos 写入。
- * 解析顺序：photos.placeOverride → place_groups.overrideName → autoName → city
+ * 名字的优先级见 placeName.ts。坐标一律读 geoLat / geoLng（照片自带的 GPS，没有时用手动填的，见 db.ts）
  */
 
 export type { PlaceCandidate }
@@ -18,7 +19,7 @@ export type { PlaceCandidate }
 const JOIN_DISTANCE = 200 // 米：与组锚点的最大距离
 const REASSIGN_DISTANCE = 400 // 米：已入组照片偏离组中心超过此值则重新分配
 const TIME_MARGIN = 6 * 3600 * 1000 // 6 小时：入组时间窗口
-const MAX_NAME_LENGTH = 100
+export const MAX_NAME_LENGTH = 100
 
 export class PlaceError extends Error {
   constructor(public status: number, message: string) {
@@ -59,8 +60,8 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
   const run = db.transaction(() => {
     const photos = db
       .prepare(
-        `SELECT id, latitude, longitude, dateTaken, tzOffset, placeGroupId FROM photos
-         WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+        `SELECT id, geoLat AS latitude, geoLng AS longitude, dateTaken, tzOffset, placeGroupId FROM photos
+         WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL
          ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`,
       )
       .all() as PhotoPoint[]
@@ -115,8 +116,8 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
     // 3. 重算每组的中心与时间范围，空组删除
     const stats = db
       .prepare(
-        `SELECT placeGroupId AS id, AVG(latitude) AS lat, AVG(longitude) AS lng, MIN(${TAKEN_SQL('photos')}) AS startMs, MAX(${TAKEN_SQL('photos')}) AS endMs
-         FROM photos WHERE placeGroupId IS NOT NULL AND latitude IS NOT NULL GROUP BY placeGroupId`,
+        `SELECT placeGroupId AS id, AVG(geoLat) AS lat, AVG(geoLng) AS lng, MIN(${TAKEN_SQL('photos')}) AS startMs, MAX(${TAKEN_SQL('photos')}) AS endMs
+         FROM photos WHERE placeGroupId IS NOT NULL AND geoLat IS NOT NULL GROUP BY placeGroupId`,
       )
       .all() as { id: number; lat: number; lng: number; startMs: number | null; endMs: number | null }[]
     const alive = new Set(stats.map((s) => s.id))
@@ -131,8 +132,8 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
         removed++
       }
     }
-    // 指向已不存在的组、或已无 GPS 的照片：清掉分组
-    db.prepare('UPDATE photos SET placeGroupId = NULL WHERE placeGroupId IS NOT NULL AND (latitude IS NULL OR longitude IS NULL OR placeGroupId NOT IN (SELECT id FROM place_groups))').run()
+    // 指向已不存在的组、或已没有坐标的照片：清掉分组
+    db.prepare('UPDATE photos SET placeGroupId = NULL WHERE placeGroupId IS NOT NULL AND (geoLat IS NULL OR geoLng IS NULL OR placeGroupId NOT IN (SELECT id FROM place_groups))').run()
   })
   run()
   return { created, assigned, removed }
@@ -140,20 +141,48 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
 
 // ---------- 解析写回 ----------
 
-// locationName 的取法见 placeName.ts；city / country 取自组。无组的照片三列置 NULL
-export function resolvePhotos(groupId?: number) {
+/** 坐标落在哪个常用地点的范围里；重叠时取圆心最近的 */
+const FAVORITE_ID_SQL = `(SELECT id FROM (SELECT f.id, f.radius, dist_m(f.lat, f.lng, p.geoLat, p.geoLng) AS d FROM favorite_places f)
+  WHERE d <= radius ORDER BY d, id LIMIT 1)`
+
+// 地名的取法见 placeName.ts；city / country 取自组，组里还没有时用填地点时记下的。
+// 只写了名字的照片没有组，只有地名
+export function resolvePhotos(scope?: number | { ids: string[] }) {
   const db = getDB()
-  const where = groupId == null ? '' : 'AND p.placeGroupId = ' + Number(groupId)
-  db.prepare(
-    `UPDATE photos AS p SET
-       locationName = ${PHOTO_PLACE_NAME_SQL('p')},
-       city = (SELECT g.city FROM place_groups g WHERE g.id = p.placeGroupId),
-       country = (SELECT g.country FROM place_groups g WHERE g.id = p.placeGroupId)
-     WHERE p.placeGroupId IS NOT NULL ${where}`,
-  ).run()
-  if (groupId == null) {
-    db.prepare('UPDATE photos SET locationName = NULL, city = NULL, country = NULL WHERE placeGroupId IS NULL').run()
-  }
+  const where = scope == null ? '' : typeof scope === 'number' ? 'WHERE p.placeGroupId = ?' : 'WHERE p.id IN (SELECT value FROM json_each(?))'
+  const args = scope == null ? [] : [typeof scope === 'number' ? scope : JSON.stringify(scope.ids)]
+  const area = (column: string, manual: string) =>
+    `CASE WHEN p.geoLat IS NOT NULL THEN COALESCE((SELECT g.${column} FROM place_groups g WHERE g.id = p.placeGroupId), CASE WHEN p.latitude IS NULL THEN p.${manual} END) END`
+  db.transaction(() => {
+    db.prepare(`UPDATE photos AS p SET favoritePlaceId = ${FAVORITE_ID_SQL} ${where}`).run(...args)
+    db.prepare(
+      `UPDATE photos AS p SET
+         (locationName, placeOriginalName) = (${PHOTO_PLACE_NAMES_SQL('p')}),
+         city = ${area('city', 'manualCity')},
+         country = ${area('country', 'manualCountry')}
+       ${where}`,
+    ).run(...args)
+  })()
+}
+
+const GEOCODE_COLUMNS = ['countryCode', 'provider', 'country', 'city', 'district', 'candidates', 'autoName', 'autoSource', 'geocodedAt', 'rulesVersion', 'farFetchedAt']
+
+/** 地点组查到的地名和候选；还没查过返回 null */
+export const geocodeOf = (id: number) =>
+  (getDB().prepare(`SELECT ${GEOCODE_COLUMNS.join(', ')} FROM place_groups WHERE id = ? AND geocodedAt IS NOT NULL`).get(id) as Record<string, unknown> | undefined) ?? null
+
+/** 把别的组查到的内容给一个还没查过的组（两组是同一个地点时用，省一次请求） */
+export const setGeocode = (id: number, from: Record<string, unknown>) =>
+  getDB().prepare(`UPDATE place_groups SET ${GEOCODE_COLUMNS.map((c) => `${c} = @${c}`).join(', ')} WHERE id = @id AND geocodedAt IS NULL`).run({ ...from, id })
+
+/** 这些照片现在的地点，随接口返回并广播给已打开的界面 */
+export function placePatches(ids: string[]): PhotoPlacePatch[] {
+  return getDB()
+    .prepare(
+      `SELECT p.id, p.locationName, p.placeOriginalName, p.placeOverride, p.country, p.city, p.placeGroupId, p.geoLat, p.geoLng, p.manualLat, p.manualName
+       FROM json_each(?) j JOIN photos p ON p.id = j.value`,
+    )
+    .all(JSON.stringify(ids)) as PhotoPlacePatch[]
 }
 
 // ---------- 地理编码 ----------
@@ -367,13 +396,13 @@ function groupStartDay(id: number): string | null {
 
 export function getPlaceGroup(id: number) {
   const db = getDB()
-  const g = db.prepare(`SELECT *, ${GROUP_NAME_SQL('place_groups')} AS name, ${PENDING_SQL('place_groups')} AS incomplete FROM place_groups WHERE id = ?`).get(id) as
-    | (GroupRow & { name: string | null; incomplete: number })
+  const g = db.prepare(`SELECT *, ${GROUP_NAME_SQL('place_groups')} AS name, ${GROUP_BASE_NAME_SQL('place_groups')} AS baseName, ${GROUP_FAVORITE_SQL('place_groups')} AS favoriteName, ${PENDING_SQL('place_groups')} AS incomplete FROM place_groups WHERE id = ?`).get(id) as
+    | (GroupRow & { name: string | null; baseName: string | null; favoriteName: string | null; incomplete: number })
     | undefined
   if (!g) return null
   const photos = db
-    .prepare(`SELECT id, thumbnailUrl, dateTaken, locationName, placeOverride FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
-    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOverride: string | null }[]
+    .prepare(`SELECT id, thumbnailUrl, dateTaken, locationName, placeOriginalName, placeOverride, geoLat, geoLng FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
+    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeOverride: string | null; geoLat: number; geoLng: number }[]
   return {
     id: g.id,
     lat: g.lat,
@@ -387,6 +416,8 @@ export function getPlaceGroup(id: number) {
     autoSource: g.autoSource,
     overrideName: g.overrideName,
     name: g.name,
+    baseName: g.baseName,
+    favoriteName: g.favoriteName,
     geocodedAt: g.geocodedAt,
     geocodeError: g.geocodeError,
     incomplete: g.incomplete === 1,
@@ -405,7 +436,7 @@ export function getPlaceGroup(id: number) {
 export function listPlaceGroups() {
   const rows = getDB()
     .prepare(
-      `SELECT g.id, g.overrideName, g.autoName, ${GROUP_NAME_SQL('g')} AS name, g.city, g.country, g.district, g.startTime, g.endTime,
+      `SELECT g.id, g.overrideName, g.autoName, ${GROUP_NAME_SQL('g')} AS name, ${GROUP_BASE_NAME_SQL('g')} AS baseName, ${GROUP_FAVORITE_SQL('g')} AS favoriteName, g.lat, g.lng, g.city, g.country, g.district, g.startTime, g.endTime,
               ${PENDING_SQL('g')} AS incomplete,
               a.photoCount, a.overrideCount,
               f.id AS firstPhotoId, f.thumbnailUrl AS coverThumbnailUrl,
@@ -426,6 +457,10 @@ export function listPlaceGroups() {
     overrideName: string | null
     autoName: string | null
     name: string | null
+    baseName: string | null
+    favoriteName: string | null
+    lat: number
+    lng: number
     city: string | null
     country: string | null
     district: string | null
@@ -443,6 +478,10 @@ export function listPlaceGroups() {
     overrideName: r.overrideName,
     autoName: r.autoName,
     name: r.name,
+    baseName: r.baseName,
+    favoriteName: r.favoriteName,
+    lat: r.lat,
+    lng: r.lng,
     city: r.city,
     country: r.country,
     district: r.district,
@@ -490,7 +529,7 @@ export function setPlaceName(photoId: string, scope: 'photo' | 'group' | 'photos
   const db = getDB()
   const photo = db.prepare('SELECT id, placeGroupId FROM photos WHERE id = ?').get(photoId) as { id: string; placeGroupId: number | null } | undefined
   if (!photo) throw new PlaceError(404, 'Not found')
-  if (photo.placeGroupId == null) throw new PlaceError(409, '这张照片没有地点组（无 GPS）')
+  if (photo.placeGroupId == null) throw new PlaceError(409, '这张照片没有地点组（没有坐标）')
   const value = name == null ? null : name.trim() || null
   if (value && value.length > MAX_NAME_LENGTH) throw new PlaceError(400, `地名不能超过 ${MAX_NAME_LENGTH} 个字符`)
 
@@ -514,9 +553,8 @@ export function setPlaceName(photoId: string, scope: 'photo' | 'group' | 'photos
   }
 
   resolvePhotos(photo.placeGroupId)
-  const get = db.prepare('SELECT id, locationName, placeOverride FROM photos WHERE id = ?')
   return {
-    updated: ids.map((id) => get.get(id) as { id: string; locationName: string | null; placeOverride: string | null }),
+    updated: placePatches(ids),
     groupId: photo.placeGroupId,
   }
 }

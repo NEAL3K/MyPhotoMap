@@ -1,0 +1,167 @@
+import { getDB } from '../db'
+import { ApiError } from '../utils/apiError'
+import { placePatches, resolvePhotos } from './places'
+import type { PhotoPlacePatch } from './websocket'
+
+/**
+ * 常用地点：主人给一个圆形范围起的名字（如「家」）。范围内的照片显示这个名字，原地名一起保留（见 placeName.ts）。
+ * 哪些照片在范围内由 resolvePhotos 按坐标算，这里只管增删改
+ */
+
+export const FAVORITE_RADIUS = { min: 50, max: 500, default: 200 }
+const MAX_NAME = 30
+
+export type FavoritePlace = {
+  id: number
+  name: string
+  lat: number
+  lng: number
+  radius: number
+  photoCount: number
+  /** 范围内的照片原来叫什么，张数多的在前 */
+  originalNames: string[]
+}
+
+export type FavoriteChange = {
+  favorite: FavoritePlace | null
+  /** 名字有变化的照片 */
+  updated: PhotoPlacePatch[]
+  /** 地点条件里的旧名字换成了新名字的相册数 */
+  albumsRenamed: number
+  /** 移除后，地点条件仍写着这个名字、但已经没有照片叫它的相册 */
+  albumsAffected: string[]
+}
+
+type FavoriteRow = { id: number; name: string; lat: number; lng: number; radius: number }
+
+export function listFavorites(): FavoritePlace[] {
+  const db = getDB()
+  const rows = db.prepare('SELECT id, name, lat, lng, radius FROM favorite_places ORDER BY id').all() as FavoriteRow[]
+  const names = db
+    .prepare(
+      `SELECT favoritePlaceId AS id, placeOriginalName AS name, COUNT(*) AS n FROM photos
+       WHERE favoritePlaceId IS NOT NULL GROUP BY favoritePlaceId, placeOriginalName ORDER BY n DESC, name`,
+    )
+    .all() as { id: number; name: string | null; n: number }[]
+  return rows.map((f) => {
+    const mine = names.filter((x) => x.id === f.id)
+    return { ...f, photoCount: mine.reduce((sum, x) => sum + x.n, 0), originalNames: mine.flatMap((x) => (x.name ? [x.name] : [])) }
+  })
+}
+
+const one = (id: number) => listFavorites().find((f) => f.id === id) ?? null
+
+export type FavoriteInput = { name?: unknown; lat?: unknown; lng?: unknown; radius?: unknown }
+
+function readInput(input: FavoriteInput, old: FavoriteRow | null): Omit<FavoriteRow, 'id'> {
+  const name = input.name === undefined && old ? old.name : typeof input.name === 'string' ? input.name.trim() : ''
+  if (!name) throw new ApiError(400, '名字不能为空')
+  if (name.length > MAX_NAME) throw new ApiError(400, `名字不能超过 ${MAX_NAME} 个字符`)
+  const lat = input.lat === undefined && old ? old.lat : input.lat
+  const lng = input.lng === undefined && old ? old.lng : input.lng
+  assertCoords(lat, lng)
+  const radius = input.radius === undefined ? (old?.radius ?? FAVORITE_RADIUS.default) : input.radius
+  if (typeof radius !== 'number' || !(radius >= FAVORITE_RADIUS.min && radius <= FAVORITE_RADIUS.max)) {
+    throw new ApiError(400, `范围必须在 ${FAVORITE_RADIUS.min} 到 ${FAVORITE_RADIUS.max} 米之间`)
+  }
+  const same = getDB().prepare('SELECT id FROM favorite_places WHERE name = ?').get(name) as { id: number } | undefined
+  if (same) {
+    const mine = old && (old as FavoriteRow).id === same.id
+    if (!mine) throw new ApiError(409, '已有同名的常用地点')
+  }
+  return { name, lat: lat as number, lng: lng as number, radius: Math.round(radius) }
+}
+
+export function assertCoords(lat: unknown, lng: unknown): asserts lat is number {
+  const ok = typeof lat === 'number' && typeof lng === 'number' && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+  if (!ok) throw new ApiError(400, '坐标不正确')
+}
+
+type NameRow = { id: string; locationName: string | null; placeOriginalName: string | null }
+const names = () => getDB().prepare('SELECT id, locationName, placeOriginalName FROM photos WHERE geoLat IS NOT NULL').all() as NameRow[]
+
+/** 改动常用地点并重算全部照片的名字，返回名字变了的照片 */
+function change(write: () => number | null, albums: () => Partial<FavoriteChange> = () => ({})): FavoriteChange {
+  return getDB().transaction(() => {
+    const before = new Map(names().map((p) => [p.id, p]))
+    const id = write()
+    resolvePhotos()
+    const changed = names().filter((p) => {
+      const old = before.get(p.id)
+      return old?.locationName !== p.locationName || old?.placeOriginalName !== p.placeOriginalName
+    })
+    return { favorite: id == null ? null : one(id), updated: placePatches(changed.map((p) => p.id)), albumsRenamed: 0, albumsAffected: [], ...albums() }
+  })()
+}
+
+/** id：撤销移除时用原来的编号放回去 */
+export function createFavorite(input: FavoriteInput & { id?: unknown }): FavoriteChange {
+  const v = readInput(input, null)
+  const db = getDB()
+  const free = typeof input.id === 'number' && Number.isInteger(input.id) && !db.prepare('SELECT 1 FROM favorite_places WHERE id = ?').get(input.id)
+  const now = new Date().toISOString()
+  return change(() =>
+    Number(
+      db
+        .prepare('INSERT INTO favorite_places (id, name, lat, lng, radius, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(free ? input.id : null, v.name, v.lat, v.lng, v.radius, now, now).lastInsertRowid,
+    ),
+  )
+}
+
+const rowOf = (id: number) => {
+  const row = getDB().prepare('SELECT id, name, lat, lng, radius FROM favorite_places WHERE id = ?').get(id) as FavoriteRow | undefined
+  if (!row) throw new ApiError(404, '常用地点不存在')
+  return row
+}
+
+export function updateFavorite(id: number, input: FavoriteInput): FavoriteChange {
+  const old = rowOf(id)
+  const v = readInput(input, old)
+  return change(
+    () => {
+      getDB().prepare('UPDATE favorite_places SET name = ?, lat = ?, lng = ?, radius = ?, updatedAt = ? WHERE id = ?').run(v.name, v.lat, v.lng, v.radius, new Date().toISOString(), id)
+      return id
+    },
+    () => ({ albumsRenamed: v.name === old.name ? 0 : renameInAlbums(old.name, v.name) }),
+  )
+}
+
+export function deleteFavorite(id: number): FavoriteChange {
+  const old = rowOf(id)
+  return change(
+    () => {
+      getDB().prepare('DELETE FROM favorite_places WHERE id = ?').run(id)
+      return null
+    },
+    () => ({ albumsAffected: stillUsed(old.name) ? [] : albumsUsing(old.name).map((a) => a.name) }),
+  )
+}
+
+// ---------- 相册的地点条件 ----------
+
+const stillUsed = (name: string) => !!getDB().prepare('SELECT 1 FROM photos WHERE locationName = ? OR placeOriginalName = ? LIMIT 1').get(name, name)
+
+function albumsUsing(name: string): { id: number; name: string; filter: { placeNames: string[] } }[] {
+  const rows = getDB().prepare('SELECT id, name, filter FROM albums WHERE filter IS NOT NULL').all() as { id: number; name: string; filter: string }[]
+  return rows.flatMap((r) => {
+    try {
+      const filter = JSON.parse(r.filter)
+      return Array.isArray(filter?.placeNames) && filter.placeNames.includes(name) ? [{ id: r.id, name: r.name, filter }] : []
+    } catch {
+      return [] // 条件损坏的相册不动
+    }
+  })
+}
+
+/** 改名后，相册地点条件里的旧名字跟着换，相册不会因为改名少照片；还有别的照片叫旧名字时两个都留 */
+function renameInAlbums(from: string, to: string): number {
+  const keep = stillUsed(from)
+  const save = getDB().prepare('UPDATE albums SET filter = ?, updatedAt = ? WHERE id = ?')
+  const list = albumsUsing(from)
+  for (const a of list) {
+    const next = a.filter.placeNames.flatMap((n) => (n !== from ? [n] : keep ? [n, to] : [to]))
+    save.run(JSON.stringify({ ...a.filter, placeNames: [...new Set(next)] }), new Date().toISOString(), a.id)
+  }
+  return list.length
+}

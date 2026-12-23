@@ -28,7 +28,7 @@ export type PhotoFilter = {
   dateRanges?: DateRange[] // 多段日期区间（每段含起止当天；单天写 from === to）
   countries?: string[] // 国家，完全匹配
   placeGroupIds?: number[] // 地点组 id
-  placeNames?: string[] // 最终地名（locationName）完全匹配
+  placeNames?: string[] // 地名完全匹配：显示的名字，或被常用地点替换掉的原地名
   cities?: string[] // 城市
   edited?: boolean // true = 只要成片，false = 只要未识别为成片的
   cameraBrands?: string[] // 相机品牌（EXIF Make 归一化后的显示名，如 Sony）：该品牌的所有相机
@@ -373,7 +373,10 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
   const placeParts: string[] = []
   if (f.countries?.length) inList(`${alias}.country`, f.countries, placeParts)
   if (f.cities?.length) inList(`${alias}.city`, f.cities, placeParts)
-  if (f.placeNames?.length) inList(`${alias}.locationName`, f.placeNames, placeParts)
+  if (f.placeNames?.length) {
+    inList(`${alias}.locationName`, f.placeNames, placeParts)
+    inList(`${alias}.placeOriginalName`, f.placeNames, placeParts)
+  }
   if (f.placeGroupIds?.length) inList(`${alias}.placeGroupId`, f.placeGroupIds, placeParts)
   if (placeParts.length === 1) conds.push(placeParts[0])
   else if (placeParts.length > 1) conds.push(`(${placeParts.join(' OR ')})`)

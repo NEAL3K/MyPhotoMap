@@ -1,0 +1,194 @@
+import { getDB } from '../db'
+import { ApiError } from '../utils/apiError'
+import { distanceMeters } from '../utils/gcj02'
+import { takenMs } from './days'
+import { assertCoords } from './favoritePlaces'
+import { assignPlaceGroups, geocodeOf, MAX_NAME_LENGTH, placePatches, resolvePhotos, setGeocode } from './places'
+import type { PhotoPlacePatch } from './websocket'
+
+/**
+ * 给没有 GPS 的照片填地点：确认推荐、选一个地点，或只写名字。
+ * 填的内容存在照片的 manual* 列（只写名字的存 placeOverride），不碰照片自带的 latitude / longitude，也不写原图。
+ */
+
+export type FillPlace = {
+  name: string | null
+  lat: number | null // 只写名字的没有坐标
+  lng: number | null
+  city: string | null
+  country: string | null
+  /** 这个地点来自哪个已有的地点组：查过的地名、候选直接沿用，不再请求地图服务 */
+  groupId: number | null
+}
+
+/** place 为 null = 清除已填的地点 */
+export type FillItem = { photoIds: string[]; place: FillPlace | null }
+
+/** 填之前的样子，撤销时原样放回 */
+export type FillState = {
+  id: string
+  placeOverride: string | null
+  manualLat: number | null
+  manualLng: number | null
+  manualName: string | null
+  manualCity: string | null
+  manualCountry: string | null
+  placeGroupId: number | null
+}
+
+export type FillResult = { updated: PhotoPlacePatch[]; previous: FillState[] }
+
+const STATE_COLUMNS = ['placeOverride', 'manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'placeGroupId'] as const
+const SAME_PLACE = 200 // 米：离原来的地点组不超过这个距离，才算还在那里
+const SAME_VISIT = 24 * 3600 * 1000 // 与地点组的时间相差不到一天才直接并进去，否则会把那个组的时间范围拉长
+
+const optionalText = (v: unknown, label: string): string | null => {
+  if (v == null) return null
+  if (typeof v !== 'string') throw new ApiError(400, `${label} 必须是字符串`)
+  const s = v.trim()
+  if (s.length > MAX_NAME_LENGTH) throw new ApiError(400, `地名不能超过 ${MAX_NAME_LENGTH} 个字符`)
+  return s || null
+}
+
+function readPlace(raw: unknown): FillPlace | null {
+  if (raw === null) return null
+  if (typeof raw !== 'object' || raw === undefined) throw new ApiError(400, 'place 必须是对象或 null')
+  const o = raw as Record<string, unknown>
+  const name = optionalText(o.name, 'name')
+  const located = o.lat != null || o.lng != null
+  if (located) assertCoords(o.lat, o.lng)
+  else if (!name) throw new ApiError(400, '地名不能为空')
+  if (o.groupId != null && !Number.isInteger(o.groupId)) throw new ApiError(400, 'groupId 必须是整数')
+  return {
+    name,
+    lat: located ? (o.lat as number) : null,
+    lng: located ? (o.lng as number) : null,
+    city: optionalText(o.city, 'city'),
+    country: optionalText(o.country, 'country'),
+    groupId: (o.groupId as number | null | undefined) ?? null,
+  }
+}
+
+const isIdList = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string')
+
+export function validateFill(raw: unknown): FillItem[] {
+  if (!Array.isArray(raw) || !raw.length) throw new ApiError(400, 'items 必须是非空数组')
+  const seen = new Set<string>()
+  return raw.map((x) => {
+    if (!isIdList(x?.photoIds)) throw new ApiError(400, 'photoIds 必须是非空字符串数组')
+    for (const id of x.photoIds) {
+      if (seen.has(id)) throw new ApiError(400, '同一张照片不能填两次')
+      seen.add(id)
+    }
+    return { photoIds: x.photoIds, place: readPlace(x.place) }
+  })
+}
+
+type PhotoRow = FillState & { latitude: number | null; longitude: number | null; dateTaken: string | null; tzOffset: string | null }
+
+function load(ids: string[]): Map<string, PhotoRow> {
+  const rows = getDB()
+    .prepare(`SELECT p.id, p.latitude, p.longitude, p.dateTaken, p.tzOffset, ${STATE_COLUMNS.map((c) => `p.${c}`).join(', ')} FROM json_each(?) j JOIN photos p ON p.id = j.value`)
+    .all(JSON.stringify(ids)) as PhotoRow[]
+  const map = new Map(rows.map((r) => [r.id, r]))
+  if (ids.some((id) => !map.has(id))) throw new ApiError(404, '照片不存在')
+  if (rows.some((r) => r.latitude != null && r.longitude != null)) throw new ApiError(409, '照片自带 GPS，不能手动填坐标')
+  return map
+}
+
+const stateOf = (r: PhotoRow): FillState => ({ id: r.id, ...(Object.fromEntries(STATE_COLUMNS.map((c) => [c, r[c]])) as Omit<FillState, 'id'>) })
+
+function write(states: FillState[]) {
+  const stmt = getDB().prepare(`UPDATE photos SET ${STATE_COLUMNS.map((c) => `${c} = @${c}`).join(', ')} WHERE id = @id`)
+  for (const s of states) stmt.run(s)
+}
+
+type SourceGroup = { id: number; lat: number; lng: number; startTime: string | null; endTime: string | null; city: string | null; country: string | null }
+
+export function fillPlaces(items: FillItem[]): FillResult {
+  const db = getDB()
+  return db.transaction(() => {
+    const ids = items.flatMap((i) => i.photoIds)
+    const rows = load(ids)
+    const previous = ids.map((id) => stateOf(rows.get(id)!))
+    const cloneFrom = new Map<string, number>()
+    const next = items.flatMap(({ photoIds, place }) => {
+      const located = place?.lat != null && place.lng != null
+      const source =
+        located && place.groupId != null
+          ? (db.prepare('SELECT id, lat, lng, startTime, endTime, city, country FROM place_groups WHERE id = ?').get(place.groupId) as SourceGroup | undefined)
+          : undefined
+      const near = !!source && distanceMeters(source.lat, source.lng, place!.lat!, place!.lng!) <= SAME_PLACE
+      // 选的是常用地点、坐标又在它的范围里：名字由常用地点给，不另记一份，以后改名、移除才会跟着变
+      const favorite =
+        located &&
+        !!db.prepare('SELECT 1 FROM favorite_places WHERE name = ? AND dist_m(lat, lng, ?, ?) <= radius').get(place.name, place.lat, place.lng)
+      return photoIds.map((id): FillState => {
+        const p = rows.get(id)!
+        const t = takenMs(p.dateTaken, p.tzOffset)
+        const joins = near && t != null && !!source!.startTime && !!source!.endTime && t >= Date.parse(source!.startTime) - SAME_VISIT && t <= Date.parse(source!.endTime) + SAME_VISIT
+        if (near) cloneFrom.set(id, source!.id)
+        return {
+          id,
+          placeOverride: place && !located ? place.name : null,
+          manualLat: located ? place.lat : null,
+          manualLng: located ? place.lng : null,
+          manualName: located && !favorite ? place.name : null,
+          manualCity: located ? (place.city ?? (near ? source!.city : null)) : null,
+          manualCountry: located ? (place.country ?? (near ? source!.country : null)) : null,
+          placeGroupId: joins ? source!.id : null,
+        }
+      })
+    })
+    write(next)
+    regroup(ids, cloneFrom)
+    return { updated: placePatches(ids), previous }
+  })()
+}
+
+/** 撤销：按 fillPlaces 返回的 previous 原样放回 */
+export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
+  if (!Array.isArray(raw) || !raw.length) throw new ApiError(400, 'previous 必须是非空数组')
+  const states = raw.map((x): FillState => {
+    if (typeof x?.id !== 'string') throw new ApiError(400, 'previous 里缺少照片 id')
+    const located = x.manualLat != null || x.manualLng != null
+    if (located) assertCoords(x.manualLat, x.manualLng)
+    if (x.placeGroupId != null && !Number.isInteger(x.placeGroupId)) throw new ApiError(400, 'placeGroupId 必须是整数')
+    return {
+      id: x.id,
+      placeOverride: optionalText(x.placeOverride, 'placeOverride'),
+      manualLat: located ? x.manualLat : null,
+      manualLng: located ? x.manualLng : null,
+      manualName: optionalText(x.manualName, 'manualName'),
+      manualCity: optionalText(x.manualCity, 'manualCity'),
+      manualCountry: optionalText(x.manualCountry, 'manualCountry'),
+      placeGroupId: x.placeGroupId ?? null,
+    }
+  })
+  return getDB().transaction(() => {
+    const ids = states.map((s) => s.id)
+    load(ids)
+    write(states)
+    regroup(ids, new Map())
+    return { updated: placePatches(ids) }
+  })()
+}
+
+// 坐标变了：重新分组。新建的组如果来自已有的地点，沿用那边查过的地名和候选
+function regroup(ids: string[], cloneFrom: Map<string, number>) {
+  const db = getDB()
+  // 原来的组可能在分组时变空删掉，先把要沿用的内容取出来
+  const sources = new Map<number, Record<string, unknown>>()
+  for (const gid of new Set(cloneFrom.values())) {
+    const row = geocodeOf(gid)
+    if (row) sources.set(gid, row)
+  }
+  assignPlaceGroups()
+  const groupOf = db.prepare('SELECT placeGroupId FROM photos WHERE id = ?').pluck()
+  for (const [id, gid] of cloneFrom) {
+    const row = sources.get(gid)
+    const target = groupOf.get(id) as number | null
+    if (row && target != null && target !== gid) setGeocode(target, row)
+  }
+  resolvePhotos({ ids })
+}
