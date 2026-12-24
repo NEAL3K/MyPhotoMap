@@ -43,7 +43,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
   { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', defaultKey: 'x' },
-  { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', defaultKey: 'r' },
+  { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '仅限已忽略列表里的条目', defaultKey: 'r' },
   { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },
   { id: 'globe.reset', scope: 'globe', label: '恢复默认参数', defaultKey: 'd' },
   { id: 'globe.copy', scope: 'globe', label: '复制参数', defaultKey: 'c' },
