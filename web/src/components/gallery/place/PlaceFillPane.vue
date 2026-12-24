@@ -1,9 +1,9 @@
 <template>
-  <PhotoStage ref="stage" v-model:picked="picked" :photos="stagePhotos" :start-id="currentId" />
+  <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)" />
 
   <section class="pe-right">
-    <PlacePicker ref="picker" :sections="sections" :more="favorites.length > FIRST_FAVORITES || hands.length > FIRST_HANDS" :selected="choice" :typed="{ meta: '不上地图' }" starrable
-      @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })">
+    <PlacePicker ref="picker" :sections="sections" :more="favorites.length > FIRST_FAVORITES || hands.length > FIRST_HANDS" :selected="choice" :typed="{ meta: '不上地图' }" :favorites="favorites"
+      @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
       <button v-if="entry.current" type="button" class="pe-link" :disabled="saving" @click="save(null)">清除地点</button>
     </PlacePicker>
     <div v-show="point" ref="mapHost" class="pe-map"></div>
@@ -20,7 +20,7 @@ import {
   type FavoritePlace, type HandName, type LatLng, type PlaceChoice, type PlaceSuggestion, type UnplacedPhoto,
 } from '../../../utils/placesApi'
 import { defaultPicked } from '../placeScope'
-import PhotoStage, { type StagePhoto } from './PhotoStage.vue'
+import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { usePlaceMap } from './placeMap'
@@ -44,9 +44,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'saved', r: { previous: unknown[]; photoIds: string[]; cleared: boolean }): void
   (e: 'star', name: string, at: LatLng): void
+  (e: 'open-favorite', id: number): void
+  (e: 'notice', text: string, error: boolean): void
 }>()
 
-const stage = ref<InstanceType<typeof PhotoStage> | null>(null)
+const stage = ref<InstanceType<typeof PlacePhotos> | null>(null)
 const picker = ref<InstanceType<typeof PlacePicker> | null>(null)
 const choice = shallowRef<PlaceChoice | null>(null)
 const point = shallowRef<LatLng | null>(null)
@@ -56,7 +58,7 @@ const saving = ref(false)
 const error = ref('')
 let initial = ''
 
-const stagePhotos = computed<StagePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, imageUrl: p.imageUrl, label: wallClock(p.dateTaken) })))
+const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, label: wallClock(p.dateTaken) })))
 const state = () => JSON.stringify([choice.value?.key ?? null, point.value, [...picked.value].sort()])
 
 // 换了一段照片：默认选中最近的推荐（保存才算确认）

@@ -13,47 +13,45 @@
           <!-- 左侧列表；窄屏时「全部」「未标地点」换成下拉选择 -->
           <aside class="pe-side">
             <template v-if="tab === 'all'">
-              <div class="pe-filters">
-                <div class="pe-search">
-                  <input v-model="search" type="text" placeholder="地名或城市" spellcheck="false" aria-label="搜索照片组" />
-                </div>
-                <select v-model="filter" class="pe-select" aria-label="筛选">
-                  <option v-for="o in filterOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-                </select>
+              <div class="pe-search">
+                <input v-model="search" type="text" placeholder="地名或城市" spellcheck="false" aria-label="搜索照片组" />
+              </div>
+              <div class="pe-checks">
+                <label class="pe-only"><input v-model="onlyNamed" type="checkbox" />只看手动命名的</label>
+                <label v-if="incompleteCount" class="pe-only"><input v-model="onlyIncomplete" type="checkbox" />只看未完成的（{{ incompleteCount }}）</label>
               </div>
               <select class="pe-select pe-narrow" :value="selectedId ?? ''" aria-label="照片组" @change="onGroupChange">
                 <option v-if="!groupListed" :value="selectedId ?? ''" disabled>{{ groupsHint || '选择照片组' }}</option>
                 <optgroup v-for="sec in sectionsFiltered" :key="sec.key" :label="sec.title">
-                  <option v-for="g in sec.items" :key="g.id" :value="g.id">{{ clockRange(g.startWall, g.endWall) }} {{ groupName(g) }}（{{ g.photoCount }}）</option>
+                  <option v-for="g in sec.items" :key="g.id" :value="g.id">{{ optionText(groupName(g), g.startWall, g.endWall, g.photoCount) }}</option>
                 </optgroup>
               </select>
               <nav ref="listRef" class="pe-list pe-wide" aria-label="照片组">
                 <p v-if="groupsHint" class="pe-hint" :class="{ 'pe-err': groupsError }">{{ groupsHint }}</p>
-                <div v-for="sec in sectionsFiltered" :key="sec.key" class="pe-gsec">
+                <div v-for="sec in sectionsFiltered" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
                   <div class="pe-gsec-title">{{ sec.title }}</div>
-                  <PlaceRow v-for="g in sec.items" :key="g.id" :data-gid="g.id" :thumb="g.coverThumbnailUrl" :count="g.photoCount" :time="clockRange(g.startWall, g.endWall)"
-                    :place="groupName(g)" :tip="originalTip(g)" :active="g.id === selectedId" @click="requestGroup(g.id)" />
+                  <PlaceRow v-for="g in sec.items" :key="g.id" :data-gid="g.id" :thumb="g.coverThumbnailUrl" :name="groupName(g)" :tip="originalTip(g)" :start="g.startWall" :end="g.endWall"
+                    :count="g.photoCount" :active="g.id === selectedId" @click="requestGroup(g.id)" />
                 </div>
               </nav>
             </template>
 
             <template v-else-if="tab === 'unplaced'">
-              <label class="pe-only"><input type="checkbox" :checked="onlySuggested" @change="onOnlyChange" />只看有推荐的</label>
+              <div class="pe-checks">
+                <label class="pe-only"><input type="checkbox" :checked="onlySuggested" @change="onOnlyChange" />只看有推荐的</label>
+              </div>
               <select class="pe-select pe-narrow" :value="entry?.id ?? ''" aria-label="没有地点的照片" @change="onEntryChange">
                 <option v-if="!entry" value="" disabled>{{ unplacedHint }}</option>
-                <option v-if="extraEntry" :value="extraEntry.id">{{ wallClock(extraEntry.photos[0].dateTaken) }} {{ extraEntry.current?.name || UNNAMED_PLACE }}</option>
-                <optgroup v-for="sec in unplacedDays" :key="sec.key" :label="sec.title">
-                  <option v-for="g in sec.items" :key="g.id" :value="g.id">{{ clockRange(g.startTime, g.endTime) || '未知时间' }} {{ suggestedName(g) }}（{{ g.photoCount }}）</option>
+                <optgroup v-for="sec in unplacedSections" :key="sec.key" :label="sec.title">
+                  <option v-for="r in sec.items" :key="r.id" :value="r.id">{{ optionText(r.name, r.start, r.end, r.photos.length) }}</option>
                 </optgroup>
               </select>
               <nav ref="listRef" class="pe-list pe-wide" aria-label="没有地点的照片">
-                <PlaceRow v-if="extraEntry" :thumb="extraEntry.photos[0].thumbnailUrl" :count="1" :time="wallClock(extraEntry.photos[0].dateTaken)" :place="extraEntry.current?.name || UNNAMED_PLACE"
-                  :active="entry?.id === extraEntry.id" @click="requestEntry(extraEntry)" />
                 <p v-if="unplacedHint" class="pe-hint" :class="{ 'pe-err': unplacedError }">{{ unplacedHint }}</p>
-                <div v-for="sec in unplacedDays" :key="sec.key" class="pe-gsec">
+                <div v-for="sec in unplacedSections" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
                   <div class="pe-gsec-title">{{ sec.title }}</div>
-                  <PlaceRow v-for="g in sec.items" :key="g.id" :data-gid="g.id" :thumb="g.photos[0].thumbnailUrl" :count="g.photoCount" :time="clockRange(g.startTime, g.endTime)"
-                    :place="suggestedName(g)" :active="g.id === entry?.id" @click="requestEntry(g)" />
+                  <PlaceRow v-for="r in sec.items" :key="r.id" :data-gid="r.id" :thumb="r.photos[0].thumbnailUrl" :name="r.name" :start="r.start" :end="r.end"
+                    :count="r.photos.length" :active="r.id === entry?.id" @click="requestEntry(r.id)" />
                 </div>
               </nav>
             </template>
@@ -65,8 +63,8 @@
                 <div v-for="f in favorites" :key="f.id" class="pe-fav" :class="{ active: f.id === favoriteId }">
                   <button type="button" class="pe-gitem" :aria-current="f.id === favoriteId ? 'true' : undefined" @click="requestFavorite(f.id)">
                     <span class="pe-gtext">
-                      <span class="pe-gtime" v-tooltip="f.originalNames.length ? `原地名：${f.originalNames.join('、')}` : ''">{{ f.name }}</span>
-                      <span class="pe-gplace">{{ (f.id === favoriteId ? liveCount : null) ?? f.photoCount }} 张</span>
+                      <span class="pe-gname" v-tooltip="f.originalNames.length ? `原地名：${f.originalNames.join('、')}` : ''">{{ f.name }}</span>
+                      <span class="pe-gmeta">{{ (f.id === favoriteId ? liveCount : null) ?? f.photoCount }} 张</span>
                     </span>
                   </button>
                   <button type="button" class="pe-icon pe-trash" :aria-label="`移除「${f.name}」`" v-tooltip="'移除'" :disabled="removing" @click="removeFavorite(f)">
@@ -80,8 +78,9 @@
           </aside>
 
           <GroupNamePane v-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :rev="groupRev" :current-id="currentId" :favorites="favorites"
-            @loaded="applyGroupToList" @saved="onNamed" @star="star" />
-          <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="groups" :current-id="currentId" @saved="onFilled" @star="star" />
+            @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
+          <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="groups" :current-id="currentId" @saved="onFilled"
+            @star="star" @open-favorite="openFavorite" @notice="notify" />
           <FavoritePlacePane v-else-if="tab === 'favorites'" ref="paneRef" :favorite="favorite" :adding="adding" :groups="groups" :select-name="selectName"
             @saved="onFavoriteSaved" @count="(n) => (liveCount = n)" />
         </div>
@@ -114,7 +113,6 @@ import { ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupSummary } from '../../stores/photos'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
-import { matches } from '../../composables/shortcuts'
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
@@ -132,7 +130,7 @@ import PlaceFillPane, { type FillEntry } from './place/PlaceFillPane.vue'
 import PlaceMap from './place/PlaceMap.vue'
 import PlaceRow from './place/PlaceRow.vue'
 import { providePlaceMap } from './place/placeMap'
-import { clockRange, dayTitle, wallClock } from './place/placeText'
+import { monthTitle, timeSpan } from './place/placeText'
 import './place/placeDialog.css'
 
 const props = defineProps<{
@@ -153,7 +151,7 @@ const TABS: Array<{ value: Tab; label: string }> = [
 const tab = ref<Tab>('all')
 /** 从查看器打开时的那张照片 */
 const currentId = ref<string | null>(null)
-type Pane = { isDirty: () => boolean; isSaving: () => boolean; stage: { step: (n: number) => void; toggleCurrent: () => void; focus: () => void } | null }
+type Pane = { isDirty: () => boolean; isSaving: () => boolean; stage: { handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
 const { notice, notify, clear: clearNotice } = useNotice()
 const fail = (what: string, e: any) => notify(`${what}失败：${e?.message || String(e)}`, true)
@@ -197,7 +195,8 @@ function start() {
   const token = ++openToken
   currentId.value = p?.id ?? null
   search.value = ''
-  filter.value = 'all'
+  onlyNamed.value = false
+  onlyIncomplete.value = false
   groups.value = []
   groupsError.value = ''
   selectedId.value = null
@@ -246,19 +245,17 @@ function onWindowKeydown(e: KeyboardEvent) {
     e.preventDefault()
     // 一次只收起最上面的一层
     if (confirmOpen.value) keepEditing()
-    else tryClose()
+    else if (!paneRef.value?.stage?.unzoom()) tryClose()
     return
   }
   if (e.key === 'Tab') return trapTab(e)
   const stage = paneRef.value?.stage
   if (confirmOpen.value || !stage || e.isComposing) return
   if (t.closest?.('input, select, textarea, [role="radiogroup"], .pe-map')) return
-  if (matches(e, 'places.prev')) stage.step(-1)
-  else if (matches(e, 'places.next')) stage.step(1)
   // 焦点在按钮上时空格仍是按下那个按钮
-  else if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !t.closest?.('button')) {
+  if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !t.closest?.('button')) {
     if (!e.repeat) stage.toggleCurrent()
-  } else return
+  } else if (!stage.handleKey(e)) return
   e.preventDefault()
 }
 
@@ -337,21 +334,11 @@ const selectedId = ref<number | null>(null)
 const groupRev = ref(0)
 const listRef = ref<HTMLElement | null>(null)
 const search = ref('')
-type Filter = 'all' | 'edited' | 'pending'
-const filter = ref<Filter>('all')
-// “未完成”只在存在未完成组时出现，并带数量
+const onlyNamed = ref(false)
+// 有没取到地名的组时才能筛
+const onlyIncomplete = ref(false)
 const incompleteCount = computed(() => groups.value.filter((g) => g.incomplete).length)
-const filterOptions = computed<Array<{ value: Filter; label: string }>>(() => {
-  const opts: Array<{ value: Filter; label: string }> = [
-    { value: 'all', label: '不限' },
-    { value: 'edited', label: '手动命名' },
-  ]
-  if (incompleteCount.value > 0) opts.push({ value: 'pending', label: `未完成 ${incompleteCount.value}` })
-  return opts
-})
-watch(incompleteCount, (n) => {
-  if (n === 0 && filter.value === 'pending') filter.value = 'all'
-})
+watch(incompleteCount, (n) => { if (!n) onlyIncomplete.value = false })
 
 async function loadGroups(token: number) {
   groupsLoading.value = true
@@ -392,6 +379,11 @@ const onGroupChange = (e: Event) => requestGroup(Number(revert(e, selectedId.val
 function groupName(g: Pick<PlaceGroupSummary, 'name'>) {
   return g.name || UNNAMED_PLACE
 }
+/** 窄屏下拉框里的一项 */
+function optionText(name: string, start: string | null, end: string | null, count: number) {
+  const t = timeSpan(start, end)
+  return `${[name, t.start + t.end].filter(Boolean).join(' ')}（${count}）`
+}
 // 显示常用地点名字的组，悬停能看到原地名
 const originalTip = (g: PlaceGroupSummary) => (g.favoriteName && g.baseName && g.baseName !== g.favoriteName ? `原地名：${g.baseName}` : '')
 
@@ -406,7 +398,7 @@ function timeOf(g: PlaceGroupSummary) {
   return Number.isNaN(t) ? null : t
 }
 
-// 按拍摄时间从新到旧排序，同一天归一段；无时间的组排最后
+// 按拍摄时间从新到旧排序，同一个月归一段；无时间的组排最后
 function buildSections(list: PlaceGroupSummary[]): GroupSection[] {
   const sorted = [...list].sort((a, b) => {
     const ta = timeOf(a)
@@ -419,9 +411,9 @@ function buildSections(list: PlaceGroupSummary[]): GroupSection[] {
   const map = new Map<string, GroupSection>()
   for (const g of sorted) {
     // 按拍摄地当地日期（后端给出），不按本机时区
-    const key = g.startDay ?? 'none'
+    const key = g.startDay?.slice(0, 7) ?? 'none'
     let sec = map.get(key)
-    if (!sec) map.set(key, (sec = { key, title: dayTitle(g.startDay), items: [] }))
+    if (!sec) map.set(key, (sec = { key, title: monthTitle(g.startDay), items: [] }))
     sec.items.push(g)
   }
   return [...map.values()]
@@ -431,11 +423,10 @@ const sectionsAll = computed(() => buildSections(groups.value))
 
 const sectionsFiltered = computed(() => {
   const q = search.value.trim().toLowerCase()
-  const f = filter.value
-  if (!q && f === 'all') return sectionsAll.value
+  if (!q && !onlyNamed.value && !onlyIncomplete.value) return sectionsAll.value
   const keep = (g: PlaceGroupSummary) => {
-    if (f === 'edited' && !(g.overrideName || g.overrideCount > 0)) return false
-    if (f === 'pending' && !g.incomplete) return false
+    if (onlyNamed.value && !(g.overrideName || g.overrideCount > 0)) return false
+    if (onlyIncomplete.value && !g.incomplete) return false
     if (q && ![g.name, g.baseName, g.city].some((v) => v?.toLowerCase().includes(q))) return false
     return true
   }
@@ -508,7 +499,6 @@ const entry = shallowRef<FillEntry | null>(null)
 // 从查看器打开、已经填过地点的照片不在「未标地点」里，单独列一条
 const extraEntry = shallowRef<FillEntry | null>(null)
 const asEntry = (g: UnplacedGroup): FillEntry => ({ id: g.id, photos: g.photos, suggestions: g.suggestions, current: null })
-const suggestedName = (g: UnplacedGroup) => (g.suggestions[0] ? g.suggestions[0].name || UNNAMED_PLACE : '')
 
 const ONLY_KEY = 'places-only-suggested'
 const readOnly = () => { try { return localStorage.getItem(ONLY_KEY) !== '0' } catch { return true } }
@@ -518,16 +508,23 @@ const keepId = ref<string | null>(null)
 const visible = computed(() => visibleSegments(unplaced.value, onlySuggested.value, keepId.value))
 const unplacedHint = computed(() => {
   if (unplacedError.value) return unplacedError.value
-  if (visible.value.length) return ''
+  if (visible.value.length || extraEntry.value) return ''
   if (unplacedLoading.value) return '读取中…'
-  return unplaced.value.length ? '没有符合条件的照片' : extraEntry.value ? '' : '没有未标地点的照片'
+  return unplaced.value.length ? '没有符合条件的照片' : '没有未标地点的照片'
 })
-const unplacedDays = computed(() => {
-  const out: { key: string; title: string; items: UnplacedGroup[] }[] = []
+type EntryRow = { id: string; name: string; start: string | null; end: string | null; photos: UnplacedGroup['photos'] }
+const unplacedSections = computed(() => {
+  const out: { key: string; title: string; items: EntryRow[] }[] = []
+  const x = extraEntry.value
+  if (x) {
+    const at = x.photos[0].dateTaken
+    out.push({ key: 'extra', title: monthTitle(at && at.slice(0, 10)), items: [{ id: x.id, name: x.current?.name || UNNAMED_PLACE, start: at, end: null, photos: x.photos }] })
+  }
   for (const g of visible.value) {
-    const key = g.day ?? 'none'
-    if (out[out.length - 1]?.key !== key) out.push({ key, title: dayTitle(g.day), items: [] })
-    out[out.length - 1].items.push(g)
+    const key = g.day?.slice(0, 7) ?? 'none'
+    if (out[out.length - 1]?.key !== key) out.push({ key, title: monthTitle(g.day), items: [] })
+    const top = g.suggestions[0]
+    out[out.length - 1].items.push({ id: g.id, name: top ? top.name || UNNAMED_PLACE : '未标地点', start: g.startTime, end: g.endTime, photos: g.photos })
   }
   return out
 })
@@ -554,7 +551,9 @@ async function loadUnplaced(token: number): Promise<boolean> {
   try {
     const list = await fetchUnplaced()
     if (token !== openToken) return false
-    unplaced.value = list
+    // 从晚到早，和「全部」一个顺序；没有拍摄时间的排最后
+    const at = (g: UnplacedGroup) => g.startTime ?? g.day ?? ''
+    unplaced.value = [...list].sort((a, b) => at(b).localeCompare(at(a)))
     return true
   } catch (e: any) {
     if (token === openToken) unplacedError.value = `读取失败：${e?.message || String(e)}`
@@ -571,7 +570,7 @@ async function openUnplaced(token: number, photo: Photo | null) {
     if (token !== openToken) return
     extraEntry.value = {
       id: `photo:${photo.id}`,
-      photos: [{ id: photo.id, thumbnailUrl: photo.thumbnailUrl ?? null, imageUrl: photo.previewUrl?.startsWith('/screen/') ? photo.previewUrl : photo.originalUrl ?? null, dateTaken: photo.dateTaken ?? null }],
+      photos: [{ id: photo.id, thumbnailUrl: photo.thumbnailUrl ?? null, dateTaken: photo.dateTaken ?? null }],
       suggestions,
       current: {
         key: 'current', kind: 'current', name: photo.locationName ?? null, lat: at?.lat ?? null, lng: at?.lng ?? null,
@@ -588,14 +587,13 @@ function selectEntry(g: UnplacedGroup | null) {
   entry.value = g && asEntry(g)
   if (g) revealRow(g.id)
 }
-function requestEntry(g: UnplacedGroup | FillEntry) {
-  if (g.id !== entry.value?.id) guard(() => { entry.value = 'current' in g ? g : asEntry(g) })
+function requestEntry(id: string) {
+  if (id === entry.value?.id) return
+  const g = unplaced.value.find((x) => x.id === id)
+  const next = extraEntry.value?.id === id ? extraEntry.value : g && asEntry(g)
+  if (next) guard(() => { entry.value = next })
 }
-function onEntryChange(e: Event) {
-  const id = revert(e, entry.value?.id ?? null)
-  const g = extraEntry.value?.id === id ? extraEntry.value : unplaced.value.find((x) => x.id === id)
-  if (g) requestEntry(g)
-}
+const onEntryChange = (e: Event) => requestEntry(revert(e, entry.value?.id ?? null))
 
 /** 重新读取，再显示这张照片所在的那一段；找不到就显示第一段 */
 async function showUnplaced(photoId: string | null) {
@@ -644,6 +642,13 @@ function showFavorite(id: number | null) {
   adding.value = false
   selectName.value = false
   favoriteId.value = id
+}
+/** 点地名旁的实心星 */
+function openFavorite(id: number) {
+  guard(() => {
+    tab.value = 'favorites'
+    showFavorite(id)
+  })
 }
 function requestFavorite(id: number) {
   if (id !== favoriteId.value) guard(() => showFavorite(id))

@@ -155,7 +155,6 @@ export interface PlaceCandidate {
 export interface PlaceGroupPhoto {
   id: string
   thumbnailUrl: string | null
-  imageUrl: string | null // 大图：已有的预览，没有就是原图
   dateTaken: string | null
   geoLat: number
   geoLng: number
@@ -231,8 +230,9 @@ let syncing = false
 // 已经处理过的改地名编号：自己发起的改动，接口返回和推送通知只处理先到的那一次
 const seenRevs = new Set<string>()
 
-async function requestPhotos(): Promise<Photo[]> {
-  const res = await fetch('/api/photos')
+/** 读取照片；给了 ids 就只读这几张 */
+export async function requestPhotos(ids?: string[]): Promise<Photo[]> {
+  const res = await fetch(ids ? `/api/photos?ids=${ids.map(encodeURIComponent).join(',')}` : '/api/photos')
   if (!res.ok) throw new Error(await res.text())
   const data = await res.json()
 

@@ -1,10 +1,10 @@
 <template>
-  <PhotoStage ref="stage" v-model:picked="picked" :photos="stagePhotos" :start-id="currentId" />
+  <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="group?.id ?? 0" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)" />
 
   <section class="pe-right">
     <template v-if="group">
-      <PlacePicker ref="picker" :sections="sections" :more="more" :selected="choice" by-name :typed="{ meta: '' }" starrable @pick="(c) => (name = c.name)"
-        @star="(c) => emit('star', c.name!, group!)">
+      <PlacePicker ref="picker" :sections="sections" :more="more" :selected="choice" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (name = c.name)"
+        @star="(c) => emit('star', c.name!, group!)" @open-favorite="(id) => emit('open-favorite', id)">
         <button v-if="!group.farFetchedAt" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '查找远处的知名景点' }}</button>
         <button type="button" class="pe-link" :disabled="!!busy" @click="regeocode">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
         <button v-if="restore" type="button" class="pe-link" :disabled="saving" v-tooltip="group.autoName ? `自动：${group.autoName}` : ''" @click="apply(restore, null)">恢复自动地名</button>
@@ -27,7 +27,7 @@ import {
   type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
 import { defaultPicked, planRestore, planSave, type NamePlan } from '../placeScope'
-import PhotoStage, { type StagePhoto } from './PhotoStage.vue'
+import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { usePlaceMap } from './placeMap'
@@ -45,10 +45,12 @@ const emit = defineEmits<{
   /** kept：勾选了、但保留原来名字的张数 */
   (e: 'saved', r: { group: PlaceGroup; previous: unknown; photoIds: string[]; kept: number; restored: boolean }): void
   (e: 'star', name: string, at: LatLng): void
+  (e: 'open-favorite', id: number): void
+  (e: 'notice', text: string, error: boolean): void
 }>()
 
 const store = usePhotosStore()
-const stage = ref<InstanceType<typeof PhotoStage> | null>(null)
+const stage = ref<InstanceType<typeof PlacePhotos> | null>(null)
 const picker = ref<InstanceType<typeof PlacePicker> | null>(null)
 const group = shallowRef<PlaceGroup | null>(null)
 const hands = shallowRef<HandName[]>([])
@@ -64,8 +66,8 @@ let initial = ''
 let token = 0
 
 const photos = computed(() => group.value?.photos ?? [])
-const stagePhotos = computed<StagePhoto[]>(() => photos.value.map((p) => ({
-  id: p.id, thumbnailUrl: p.thumbnailUrl, imageUrl: p.imageUrl, named: !!p.placeOverride, label: p.placeOverride ? `${p.placeOverride}（单独命名）` : p.locationName ?? '',
+const stagePhotos = computed<PlacePhoto[]>(() => photos.value.map((p) => ({
+  id: p.id, thumbnailUrl: p.thumbnailUrl, named: !!p.placeOverride, label: p.placeOverride ? `${p.placeOverride}（单独命名）` : p.locationName ?? '',
 })))
 const state = () => JSON.stringify([name.value, [...picked.value].sort()])
 

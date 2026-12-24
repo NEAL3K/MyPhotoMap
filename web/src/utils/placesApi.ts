@@ -20,8 +20,6 @@ export interface PlaceSuggestion extends LatLng {
 export interface UnplacedPhoto {
   id: string
   thumbnailUrl: string | null
-  /** 大图：已有的预览，没有就是原图 */
-  imageUrl: string | null
   dateTaken: string | null
 }
 
@@ -156,6 +154,10 @@ export const webChoice = (h: PlaceHit): PlaceChoice => ({
   key: `w:${h.provider}:${h.lat},${h.lng}:${h.name}`, kind: 'web', name: h.name, lat: h.lat, lng: h.lng, city: h.city, country: h.country, groupId: null,
   meta: h.city ?? h.country ?? '',
 })
+
+/** 这个选项是不是已经设成了常用地点：就是它，或者同名并在它的范围里 */
+export const favoriteOf = (c: PlaceChoice, list: FavoritePlace[]) =>
+  list.find((f) => c.key === `f:${f.id}` || (c.name === f.name && c.lat != null && distanceMeters(f, { lat: c.lat, lng: c.lng! }) <= f.radius)) ?? null
 
 const has = (text: string | null | undefined, q: string) => !!text && text.toLowerCase().includes(q)
 

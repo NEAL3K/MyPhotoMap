@@ -61,9 +61,6 @@ export function photoPreviewUrl(row: PreviewInfo & { id: string; previewUrl?: st
   return planScreenPreview(row) ? onDemandPreviewUrl(row.id) : null
 }
 
-/** 不生成新预览时能直接显示的大图：已有的预览，没有就用原图 */
-export const READY_IMAGE_SQL = (p: string) => `COALESCE(${p}.previewUrl, ${p}.originalUrl)`
-
 /** 给 SELECT * 查出来的照片补上 previewUrl */
 export function withPreviewUrl<T extends { id: string; previewUrl?: string | null; scanRoot?: string | null }>(row: T & PreviewInfo): T {
   return { ...row, previewUrl: photoPreviewUrl(row) }

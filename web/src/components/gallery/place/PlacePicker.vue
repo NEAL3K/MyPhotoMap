@@ -11,18 +11,21 @@
   </form>
 
   <div class="pe-cands" role="group" aria-label="地名">
-    <div v-for="s in rows" :key="s[0].key" class="pe-cand-group">
-      <div v-for="c in s" :key="c.key" class="pe-cand-row">
-        <button type="button" class="pe-cand" :class="{ on: isOn(c) }" :aria-pressed="isOn(c)" @click="emit('pick', c)">
-          <span class="pe-cand-name">
-            <svg v-if="c.kind === 'favorite'" class="pe-cand-star" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" role="img" aria-label="常用地点"><path :d="STAR" /></svg>{{ c.name || UNNAMED_PLACE }}<span v-if="c.auto" class="pe-auto-tag">自动</span>
-          </span>
+    <div v-for="s in rows" :key="s[0].c.key" class="pe-cand-group">
+      <div v-for="{ c, fav } in s" :key="c.key" class="pe-cand-row" :class="{ on: isOn(c) }">
+        <button type="button" class="pe-cand" :aria-pressed="isOn(c)" @click="emit('pick', c)">
+          <span class="pe-cand-name">{{ c.name || UNNAMED_PLACE }}<span v-if="c.auto" class="pe-auto-tag">自动</span></span>
           <span class="pe-cand-meta">{{ c.meta }}</span>
         </button>
-        <button v-if="starrable && c.lat != null && c.name && c.kind !== 'favorite'" type="button" class="pe-icon pe-star"
+        <!-- 实心：已经是常用地点，点开它的设置；空心：设为常用地点；没有坐标的空着，名字和说明仍对齐 -->
+        <button v-if="fav" type="button" class="pe-icon pe-star is-on" :aria-label="`打开常用地点「${fav.name}」`" v-tooltip="'打开常用地点'" @click="emit('open-favorite', fav.id)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path :d="STAR" /></svg>
+        </button>
+        <button v-else-if="favorites && c.lat != null && c.name" type="button" class="pe-icon pe-star"
           :aria-label="`把「${c.name}」设为常用地点`" v-tooltip="'设为常用地点'" @click="emit('star', c)">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path :d="STAR" /></svg>
         </button>
+        <span v-else-if="favorites" class="pe-star-gap"></span>
       </div>
     </div>
 
@@ -42,7 +45,7 @@
 <script setup lang="ts">
 /** 搜索框和地名列表。输入时先在已有的地名里找，按回车或点搜索才向高德、Google 请求。当前选中的始终可见 */
 import { computed, ref, watch } from 'vue'
-import { nameChoice, searchPlaces, uniqueChoices, UNNAMED_PLACE, webChoice, type PlaceChoice } from '../../../utils/placesApi'
+import { favoriteOf, nameChoice, searchPlaces, uniqueChoices, UNNAMED_PLACE, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
 import { STAR } from './star'
 
 const props = defineProps<{
@@ -55,9 +58,10 @@ const props = defineProps<{
   byName?: boolean
   /** 可以直接用输入的文字当地名；值是这一项右侧的说明 */
   typed?: { meta: string }
-  starrable?: boolean
+  /** 每行右侧用星标出是不是常用地点；不传就没有星 */
+  favorites?: FavoritePlace[]
 }>()
-const emit = defineEmits<{ (e: 'pick', c: PlaceChoice): void; (e: 'star', c: PlaceChoice): void }>()
+const emit = defineEmits<{ (e: 'pick', c: PlaceChoice): void; (e: 'star', c: PlaceChoice): void; (e: 'open-favorite', id: number): void }>()
 
 const query = ref('')
 const q = computed(() => query.value.trim())
@@ -82,7 +86,7 @@ const rows = computed(() => {
   if (props.typed && q.value && !named) sections.push([{ ...nameChoice(q.value), meta: props.typed.meta }])
   // 选中的不在里面时补在最前面；和别的选项算同一个地点时，留下选中的那个
   if (props.selected && !sections.some((s) => s.some(isOn))) sections.unshift([props.selected])
-  return uniqueChoices(sections, !!props.byName)
+  return uniqueChoices(sections, !!props.byName).map((s) => s.map((c) => ({ c, fav: favoriteOf(c, props.favorites ?? []) })))
 })
 
 async function search() {

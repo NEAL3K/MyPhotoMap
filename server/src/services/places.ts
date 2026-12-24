@@ -7,7 +7,6 @@ import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
 import { usesAmap } from './region'
 import { GROUP_BASE_NAME_SQL, GROUP_FAVORITE_SQL, GROUP_NAME_SQL, PHOTO_PLACE_NAMES_SQL } from './placeName'
-import { READY_IMAGE_SQL } from './screenPreview'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
@@ -403,8 +402,8 @@ export function getPlaceGroup(id: number) {
     | undefined
   if (!g) return null
   const photos = db
-    .prepare(`SELECT id, thumbnailUrl, ${READY_IMAGE_SQL('photos')} AS imageUrl, dateTaken, locationName, placeOriginalName, placeOverride, geoLat, geoLng FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
-    .all(id) as { id: string; thumbnailUrl: string | null; imageUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeOverride: string | null; geoLat: number; geoLng: number }[]
+    .prepare(`SELECT id, thumbnailUrl, dateTaken, locationName, placeOriginalName, placeOverride, geoLat, geoLng FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
+    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeOverride: string | null; geoLat: number; geoLng: number }[]
   return {
     id: g.id,
     lat: g.lat,
