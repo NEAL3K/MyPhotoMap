@@ -80,7 +80,7 @@
                   </span>
                   <span class="lib-item-text">
                     <span class="lib-item-name">新图库</span>
-                    <span class="lib-item-sub">{{ addSubText }}</span>
+                    <span v-if="addSubText" class="lib-item-sub">{{ addSubText }}</span>
                   </span>
                 </button>
                 <button v-else-if="displayLibs.length" type="button" class="lib-add"
@@ -183,7 +183,6 @@
                   :storage-by-key="storageByKey"
                   :cache-bytes-by-key="cacheBytesByKey"
                   :cache-ready="allCacheReady"
-                  :total-cache-bytes="allCacheBytes"
                   :other-cache-bytes="otherCacheBytes"
                   :other-cache-files="otherCacheFiles"
                   :has-active-task="hasAnyActiveTask"
@@ -277,9 +276,8 @@
                       <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.photoCount }}</span>
                     </div>
                     <div class="lib-stat">
-                      <span class="lib-stat-label">空间</span>
+                      <span class="lib-stat-label">原图</span>
                       <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : formatSize(cur.totalSize) }}</span>
-                      <span v-if="!isPendingLib(cur)" class="lib-stat-sub">{{ curCacheReady ? (curCacheTotalBytes > 0 ? `缓存 ${formatBytes(curCacheTotalBytes)}` : '无缓存') : waitText }}</span>
                     </div>
                     <div class="lib-stat">
                       <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
@@ -712,7 +710,7 @@ const addSubText = computed(() => {
   if (addStep.value === 'confirm' && addFolder.value) {
     return libraryName(addFolder.value.replace(/\\/g, '/'))
   }
-  return '选择文件夹'
+  return ''
 })
 
 // 视图切换（list / graph，记住选择）
@@ -1066,7 +1064,7 @@ function rowDesc(kind: CacheKind, c: RowCounts | null, emptyText: string): strin
   if (c.total === 0) return emptyText
   const s = kindState(c)
   if (s === 'counting') return c.busy ?? '统计中…'
-  if (s === 'gap') return `已有 ${c.done.toLocaleString()} / ${c.total.toLocaleString()} 张，还差 ${c.fill.toLocaleString()} 张${blockedNote(kind, c.blocked)}`
+  if (s === 'gap') return `已有 ${c.done.toLocaleString()} / ${c.total.toLocaleString()} 张${blockedNote(kind, c.blocked)}`
   if (s === 'blocked') return `已有 ${c.done.toLocaleString()} 张，${c.blocked.toLocaleString()} 张${blockedLabel(kind)}`
   return `已完成（${c.done.toLocaleString()} 张）`
 }
@@ -1075,6 +1073,8 @@ function rowDesc(kind: CacheKind, c: RowCounts | null, emptyText: string): strin
 const rowBytes = (c: RowCounts | null, bytes: number) => (c?.busy ? 0 : bytes)
 
 const savedNote = (c: RowCounts | null) => (c && !c.counting ? `（已存 ${c.done.toLocaleString()} 张）` : '')
+
+const PREVIEW_MODE_GROUP = '预览方式'
 
 // 构建 A 方案分组维护行数据
 const maintGroups = computed<MaintGroupSpec[]>(() => {
@@ -1285,20 +1285,24 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const pvSkip = skipReasonOf('preview', l)
   const onDemand = pvSkip !== null
   const pvMenu: RowMenuItem[] = [
+    { heading: PREVIEW_MODE_GROUP },
     {
-      label: `预览方式：${PREVIEW_MODE_COPY.eager.label}`,
+      group: PREVIEW_MODE_GROUP,
+      label: PREVIEW_MODE_COPY.eager.label,
       checked: l.previewMode === 'eager',
       disabled: batchBusy.value,
       action: () => void setPreviewModes([l.root], 'eager'),
     },
     {
-      label: `预览方式：${PREVIEW_MODE_COPY['on-demand'].label}`,
+      group: PREVIEW_MODE_GROUP,
+      label: PREVIEW_MODE_COPY['on-demand'].label,
       checked: l.previewMode === 'on-demand',
       disabled: batchBusy.value,
       action: () => void setPreviewModes([l.root], 'on-demand'),
     },
     {
-      label: `预览方式：${PREVIEW_MODE_COPY.off.option}`,
+      group: PREVIEW_MODE_GROUP,
+      label: PREVIEW_MODE_COPY.off.option,
       checked: l.previewMode === 'off',
       disabled: batchBusy.value,
       action: () => void setPreviewModes([l.root], 'off'),
@@ -3575,16 +3579,6 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   z-index: 1;
   font-size: var(--sd-fs-section);
   color: var(--ui-text-highlighted);
-}
-
-.lib-stat-sub {
-  position: relative;
-  z-index: 1;
-  min-height: 1.5em;
-  font-size: var(--sd-fs-cap);
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-muted);
 }
 
 .lib-group {

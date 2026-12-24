@@ -54,6 +54,22 @@ describe('建议按预设判断是否已收', () => {
     assert.equal(group(q, 'event').drafts[0].photoCount, 40)
   })
 
+  it('识别依据不重复日期和张数；只看成片时写出计入的成片数', () => {
+    clearAlbums()
+    const reasonOf = (presetId: string, overrides?: object) => group(querySuggestions({ presetId, overrides }), presetId).drafts[0].reason
+    assert.equal(reasonOf('trip'), '按「多日旅行」识别：在常驻地以外 5 天，其中 5 天以外地照片为主')
+    assert.equal(reasonOf('trip', { awayOnly: false }), '按「多日旅行」识别：5 天都有照片')
+    assert.match(reasonOf('event'), /^按「展会活动」识别：1 天内照片集中在同一个地点，\d+ 小时内最多拍了 40 张$/)
+
+    const mark = getDB().prepare("UPDATE photos SET isEdited = ? WHERE id LIKE 'trip-%-0' OR id LIKE 'trip-%-1'")
+    mark.run(1)
+    try {
+      assert.match(reasonOf('trip', { editedOnly: true, minPhotos: 5 }), /，共 10 张成片$/)
+    } finally {
+      mark.run(0)
+    }
+  })
+
   it('确认旅行建议后记下来源，漫展建议照常出现，旅行建议自己被盖住', () => {
     clearAlbums()
     const trip = group(querySuggestions({}), 'trip').drafts[0]

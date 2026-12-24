@@ -60,7 +60,6 @@
                 @input="setRange('focalMax', $event)" />
             </label>
             <span class="range-unit">mm</span>
-            <span class="range-note">精确范围与上面的区间二选一，后选的生效</span>
           </div>
         </section>
 
@@ -428,12 +427,6 @@ html.dark .panel {
 .range-dash,
 .range-unit {
   font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--p-muted);
-}
-
-.range-note {
-  flex-basis: 100%;
   font-size: 12px;
   color: var(--p-muted);
 }

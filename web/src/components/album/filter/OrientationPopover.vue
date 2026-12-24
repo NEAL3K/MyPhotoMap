@@ -31,8 +31,6 @@
         <span class="or-n">{{ o.count }}</span>
       </button>
     </div>
-
-    <p class="or-tip">按转正后的宽高比判定：&gt;1.05 为横，&lt;0.95 为竖，其余为方。</p>
   </div>
 </template>
 
@@ -156,12 +154,6 @@ function clearOrient() {
 
 .or-btn.active .or-n {
   color: color-mix(in srgb, var(--sg-accent) 85%, transparent);
-}
-
-.or-tip {
-  margin: 0;
-  font-size: 12px;
-  color: var(--p-muted);
 }
 
 .or-clear:focus-visible,

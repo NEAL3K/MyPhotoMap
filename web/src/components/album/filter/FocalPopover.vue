@@ -69,7 +69,6 @@
         />
       </label>
       <span class="fc-unit">mm</span>
-      <span class="fc-note">与区间互斥，以最后设置的为准</span>
     </div>
   </div>
 </template>
@@ -309,14 +308,9 @@ function clearFocal() {
 }
 
 .fc-dash,
-.fc-unit,
-.fc-note {
+.fc-unit {
   font-size: 12px;
   color: var(--p-muted);
-}
-
-.fc-note {
-  margin-left: auto;
 }
 
 .fc-clear:focus-visible,
