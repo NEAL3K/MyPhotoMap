@@ -441,7 +441,7 @@ function nextRawKey(pairedRaw: string | null, old: string | null | undefined, li
  * - view：RAW 的画面（最大的自带预览图，没有时用占位图），宽高已按方向转正；普通照片为 null
  * - small：相机自带的小预览图，做缩略图时代替整张原图；没有合适的为 null
  */
-async function readPhotoSource(file: string, readGate: Limiter) {
+async function readPhotoSource(file: string, gates: ScanGates) {
   if (!isRawPath(file)) {
     const info = await extractExifData(file)
     const { metadata, exif, editSignals } = info
@@ -455,18 +455,39 @@ async function readPhotoSource(file: string, readGate: Limiter) {
   const view: RawPicture = best ?? { width: placeholder!.width, height: placeholder!.height, read: async () => placeholder!.jpeg }
   const small = best && smaller.find((p) => fitsThumbnail(p, best))
   const smallJpeg = small ? await small.read() : null
-  const metadata = await sharp(smallJpeg ?? (await view.read())).metadata()
+  const metadata = await sharp(smallJpeg ?? (await gates.read(() => view.read()))).metadata()
   // exif 里的宽高与普通照片一样，是没有转正的相机尺寸
   const size = photo && displaySize(photo, tags.Orientation)
   const exif: NeededExif = { ...buildExif(tags, metadata), ImageWidth: size?.width, ImageHeight: size?.height }
   return { exif, metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags), tags, small: smallJpeg, view, noPreview: !best }
 }
 
-/**
- * 处理单个照片文件。readGate：整张读原图的排队，一次只读一张——机械硬盘上几张一起读会互相打断，反而更慢；
- * 读进内存后各自解码，互不等待
-*/
-async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, readGate: Limiter, heicGate: Limiter): Promise<ProcessFileResult> {
+/** 扫描时各种费资源的步骤各自排队，张数上限不同 */
+interface ScanGates {
+  /** 整张读原图：一次只读一张。机械硬盘上几张一起读会互相打断，反而更慢；读进内存后各自解码，互不等待 */
+  read: Limiter
+  /** 解码 HEIC */
+  heic: Limiter
+  /** 预先生成高像素预览 */
+  preview: Limiter
+}
+
+/** 扫描时最多同时生成几张高像素预览：每张要在内存里放一份几千万像素的画面，再多内存涨得多、速度不再提高 */
+const MAX_PREVIEW_JOBS = 8
+
+/** 扫描时已经是几张照片同时处理，每张照片少用几个图像处理线程，合起来不超过原来的总数；更省内存，也更快 */
+async function* shareImageThreads<T>(workers: number, results: AsyncGenerator<T>): AsyncGenerator<T> {
+  const total = sharp.concurrency()
+  sharp.concurrency(Math.max(1, Math.ceil(total / Math.max(1, workers))))
+  try {
+    yield* results
+  } finally {
+    sharp.concurrency(total)
+  }
+}
+
+/** 处理单个照片文件 */
+async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, gates: ScanGates): Promise<ProcessFileResult> {
   // 储存时间记录字典，用于记录每个阶段处理时间
   const timers: Record<string, number> = {};
   const start = performance.now();
@@ -514,7 +535,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
 
     timers.exifStart = performance.now();
     // 需要处理：直接传文件路径（性能优化）
-    const { exif, metadata, editSignals, sequenceSignals, tags, small, view, noPreview } = await readPhotoSource(file, readGate)
+    const { exif, metadata, editSignals, sequenceSignals, tags, small, view, noPreview } = await readPhotoSource(file, gates)
     timers.exifEnd = performance.now();
     const captureTime = await readCaptureTime(file, tags, stat.mtime)
     // 按真实内容判断类型（扩展名可能是错的）
@@ -537,14 +558,14 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const thumbAbs = expectedThumbAbs
     timers.thumbStart = performance.now();
     let full: Buffer | undefined
-    const readFull = async () => (full ??= await (view ? view.read() : readGate(() => fsp.readFile(file))))
+    const readFull = async () => (full ??= await gates.read(() => (view ? view.read() : fsp.readFile(file))))
     let thumbSource: string | Buffer | null = small
     // 使用原始文件路径，不复制文件
     let originalUrl = `/local-image/${encodeURIComponent(absPath)}`
     // HEIC：停用时跳过自动转换（未转换的 HEIC 无法生成缩略图时保持原记录或按出错处理）
     if (isHeic) {
       if (!disabled.heic) {
-        const decoded = await createHeicPreview(file, expectedPreviewAbs, { slot: heicGate, read: () => readGate(() => fsp.readFile(file)) })
+        const decoded = await createHeicPreview(file, expectedPreviewAbs, { slot: gates.heic, read: () => gates.read(() => fsp.readFile(file)) })
         width = decoded.width
         height = decoded.height
         thumbSource = expectedPreviewAbs
@@ -577,7 +598,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
         }
       } else {
         try {
-          const g = await generateScreenPreview(await readFull(), plan.edge)
+          const g = await gates.preview(async () => generateScreenPreview(await readFull(), plan.edge))
           previewBuffer = g.buffer
           previewKey = screenPreviewFileName(id)
           previewUrl = screenPreviewUrl(previewKey, g.version)
@@ -763,9 +784,12 @@ export async function scanOnce(
   const failedRaws = new Set<string>()
   let changedQuietly = false // 只补读了时间，或只有配对变化
 
-  const readGate = createLimiter(1)
-  const heicGate = createLimiter(getHeicDecodes(threads))
-  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, readGate, heicGate)
+  const gates: ScanGates = {
+    read: createLimiter(1),
+    heic: createLimiter(getHeicDecodes(threads)),
+    preview: createLimiter(MAX_PREVIEW_JOBS),
+  }
+  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, gates)
   const processEntry = async (file: string): Promise<ProcessFileResult[]> => {
     const result = await processOne(file)
     const raw = pairs.get(normalizeKey(file))
@@ -776,7 +800,8 @@ export async function scanOnce(
 
   const startTime = Date.now()
   // 结果按文件顺序逐张写入（串行，避免 SQLite 锁冲突）
-  for await (const results of mapInOrder(files, threads, processEntry, { stop: () => cancelled || !!shouldCancel?.() })) {
+  const processed = mapInOrder(files, threads, processEntry, { stop: () => cancelled || !!shouldCancel?.() })
+  for await (const results of shareImageThreads(Math.min(threads, files.length), processed)) {
     const db = getDB()
     for (const result of results) {
       if (!result.extra) processedFiles++
