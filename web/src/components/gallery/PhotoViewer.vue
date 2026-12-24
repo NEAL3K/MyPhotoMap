@@ -179,7 +179,7 @@
                     :class="{ closed: !infoOpen, 'fade-top': scrollFadeTop, 'fade-bottom': scrollFadeBottom }"
                     :inert="!infoOpen" aria-label="照片信息">
                     <div ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
-                        <h2 class="sidebar-title">{{ photo.title || fileName }}</h2>
+                        <h2 class="sidebar-title">{{ heading }}</h2>
 
                         <section class="info-group">
                             <h3 class="group-title">基本信息</h3>
@@ -194,11 +194,39 @@
                                         <template v-else>{{ row.value }}</template>
                                     </span>
                                 </div>
-                                <!-- 图库行：悬停显示这张照片的完整文件路径 -->
-                                <div v-else-if="row.label === '图库'" class="info-row">
+                                <!-- 路径行：照片所在文件夹，放不下时省略前面、保留末尾，悬停看全。
+                                     图标复制带文件名的完整路径；JPG、RAW 都有时先选哪一个 -->
+                                <div v-else-if="row.label === '路径'" class="info-row">
                                     <span class="info-label">{{ row.label }}</span>
-                                    <span class="info-value info-value-hint"
-                                        v-tooltip.bottom.dark="filePath">{{ row.value }}</span>
+                                    <span class="info-value path-value">
+                                        <span class="path-text" v-tooltip.bottom.dark="row.value"><bdi>{{ row.value }}</bdi></span>
+                                        <button ref="copyBtnRef" type="button" class="copy-btn" :class="{ done: copied }"
+                                            aria-label="复制路径" :aria-haspopup="copyTargets.length > 1 ? 'menu' : undefined"
+                                            :aria-expanded="copyTargets.length > 1 ? copyMenuOpen : undefined"
+                                            @click="onCopyClick">
+                                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                                <path v-if="copied" d="M5 12.5l4.5 4.5L19 7.5" />
+                                                <template v-else>
+                                                    <rect x="9" y="9" width="11" height="11" rx="2" />
+                                                    <path d="M5 15V6a2 2 0 0 1 2-2h8" />
+                                                </template>
+                                            </svg>
+                                        </button>
+                                        <span v-if="copyMenuOpen" ref="copyMenuRef" class="copy-menu" role="menu"
+                                            aria-label="复制哪个文件的路径" @keydown="onCopyMenuKey">
+                                            <button v-for="t in copyTargets" :key="t.label" type="button" role="menuitem"
+                                                :disabled="!t.path" @click="copyPath(t.path)">{{ t.label }}</button>
+                                        </span>
+                                        <span class="sr-only" role="status">{{ copied ? '已复制' : '' }}</span>
+                                    </span>
+                                </div>
+                                <!-- 只有 RAW 的照片：大小下面写明自带预览图的情况 -->
+                                <div v-else-if="row.label === '文件大小' && photo.fileKind === 'raw'" class="info-row">
+                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-value info-value-stack">
+                                        {{ row.value }}
+                                        <small>{{ rawFileNote || '\u00a0' }}</small>
+                                    </span>
                                 </div>
                                 <div v-else class="info-row">
                                     <span class="info-label">{{ row.label }}</span>
@@ -207,15 +235,15 @@
                             </template>
                         </section>
 
-                        <!-- 有 RAW 的照片：JPG、RAW 两个文件各自的名称和大小 -->
+                        <!-- JPG、RAW 都有的照片：两个文件各自的名称和大小 -->
                         <section v-if="fileRows.length" class="info-group">
                             <h3 class="group-title">文件</h3>
-                            <div v-for="row in fileRows" :key="row.label" class="info-row">
-                                <span class="info-label">{{ row.label }}</span>
-                                <span class="info-value info-value-stack">
+                            <div v-for="row in fileRows" :key="row.name" class="info-row">
+                                <span class="info-value file-name">
                                     {{ row.name }}
-                                    <small v-for="note in row.notes" :key="note">{{ note }}</small>
+                                    <small v-if="row.note">{{ row.note }}</small>
                                 </span>
+                                <span class="info-label file-size">{{ row.size }}</span>
                             </div>
                         </section>
 
@@ -289,6 +317,7 @@ import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import { useNotice } from '../../composables/useNotice'
+import { copyText } from '../../utils/copyText'
 import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
@@ -1024,11 +1053,14 @@ watch(photo, (p) => {
 // 面板打开时，点击面板以外的地方先收起面板（捕获阶段处理）。
 // 点在图片、空白处或左右点击热区只收起面板，不翻页、不退出放大；
 // 点在按钮上（翻页按钮、胶片条、顶栏）照常生效。
+// 复制路径的小菜单同样处理。
 function onViewerClickCapture(e: MouseEvent) {
-    if (!shortcutsOpen.value) return
     const target = e.target as Element | null
-    if (target?.closest('.shortcuts-panel, .shortcuts-btn')) return
-    shortcutsOpen.value = false
+    const inShortcuts = !shortcutsOpen.value || !!target?.closest('.shortcuts-panel, .shortcuts-btn')
+    const inCopyMenu = !copyMenuOpen.value || !!target?.closest('.copy-menu, .copy-btn')
+    if (!inShortcuts) shortcutsOpen.value = false
+    if (!inCopyMenu) copyMenuOpen.value = false
+    if (inShortcuts && inCopyMenu) return
     if (!target?.closest('button') || target.closest('.nav-zone')) e.stopPropagation()
 }
 
@@ -1054,7 +1086,8 @@ function onKeydown(e: KeyboardEvent) {
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape') {
-        if (shortcutsOpen.value) shortcutsOpen.value = false
+        if (copyMenuOpen.value) closeCopyMenu()
+        else if (shortcutsOpen.value) shortcutsOpen.value = false
         // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
         else if (infoOpen.value && narrowQuery.matches) infoOpen.value = false
         else if (isZoomed.value) reset(true)
@@ -1090,7 +1123,7 @@ function onKeydown(e: KeyboardEvent) {
 // 每到一片，浏览器都要把整页（画廊在下面有上万个节点）重新排版一次，正好落在打开的淡入动画里，明显掉帧。
 // 这里在画廊空闲时先把这些固定文字要用的分片取回来，打开时就不必再等字体、反复重排
 const WARM_TEXT_CJK =
-    '基本信息拍摄参数位置后期图库文件名大小分辨率像素时间时区色彩空间国家城市地点坐标相机镜头焦距光圈快门' +
+    '基本信息拍摄参数位置后期图库路径文件名大小分辨率像素时间时区色彩空间国家城市地点坐标相机镜头焦距光圈快门' +
     '曝光补偿模式测光白平衡闪灯对焦距离防抖创意外观计数软件导出查看成片原未修图识别依据自动手动程序优先' +
     '中央重点平均多区点开关闭强制关闭未闪光约天小时分钟秒年月日'
 const WARM_TEXT_LATIN = ' 0123456789.,:/×°+-()·ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -1124,6 +1157,15 @@ const fileName = computed(() => {
     const key = photo.value?.storageKey
     return key ? key.split('/').pop() || key : photo.value?.title || ''
 })
+
+// 标题写文件名：一个文件的带后缀；JPG、RAW 都有的不带，后缀在「文件」一组里写。
+// 照片标题和文件名不同时标题写照片标题，文件名另起一行
+const fileStem = computed(() => fileName.value.replace(/\.[^.]+$/, ''))
+const ownTitle = computed(() => {
+    const t = photo.value?.title
+    return t && t !== fileName.value && t !== fileStem.value ? t : ''
+})
+const heading = computed(() => ownTitle.value || (photo.value?.fileKind === 'jpg+raw' ? fileStem.value : fileName.value))
 
 // t 是 localDay.ts 给出的钟点；认不出时显示原文
 function formatDateTime(t: Date | null, raw?: string | null) {
@@ -1165,9 +1207,10 @@ const basicRows = computed<InfoRow[]>(() => {
     return compactRows([
         // 旧记录没有扫描根目录，不显示这一行
         ['图库', p.scanRoot ? libraryName(p.scanRoot) : ''],
-        // 有 RAW 的照片在「文件」一组里分别列出
-        ['文件名', p.fileKind ? '' : fileName.value],
-        ['文件大小', p.fileKind ? '' : formatPhotoFileSize(p.fileSize)],
+        ['路径', folderPath.value],
+        // JPG、RAW 都有的照片在「文件」一组里分别列出
+        ['文件名', ownTitle.value && p.fileKind !== 'jpg+raw' ? fileName.value : ''],
+        ['文件大小', p.fileKind === 'jpg+raw' ? '' : formatPhotoFileSize(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
         ['拍摄时间', formatDateTime(localWallTime(p.dateTaken), p.dateTaken)],
@@ -1180,26 +1223,100 @@ const basicRows = computed<InfoRow[]>(() => {
     ])
 })
 
-// 有 RAW 的照片：两个文件各自的名称、大小，RAW 另写自带预览图的尺寸
+const rawFileNote = computed(() => {
+    const raw = files.value?.raw
+    if (!raw) return ''
+    if (!raw.readable) return '读取失败'
+    return raw.preview ? `自带预览图 ${raw.preview.width} × ${raw.preview.height}` : '没有自带预览图'
+})
+
+// JPG、RAW 都有的照片：每个文件一行，RAW 另写自带预览图的尺寸
 const fileRows = computed(() => {
     const f = files.value
-    if (!photo.value?.fileKind || !f) return []
-    const rows: { label: string; name: string; notes: string[] }[] = []
-    if (f.jpg) rows.push({ label: 'JPG', name: f.jpg.name, notes: [formatPhotoFileSize(f.jpg.size ?? undefined)].filter(Boolean) })
-    if (f.raw) {
-        const { size, readable, preview } = f.raw
-        const note = !readable ? '读取失败' : preview ? `自带预览图 ${preview.width} × ${preview.height}` : '没有自带预览图'
-        rows.push({ label: 'RAW', name: f.raw.name, notes: [formatPhotoFileSize(size ?? undefined), note].filter(Boolean) })
-    }
+    if (photo.value?.fileKind !== 'jpg+raw' || !f) return []
+    const rows: { name: string; size: string; note: string }[] = []
+    if (f.jpg) rows.push({ name: f.jpg.name, size: formatPhotoFileSize(f.jpg.size ?? undefined), note: '' })
+    if (f.raw) rows.push({ name: f.raw.name, size: formatPhotoFileSize(f.raw.size ?? undefined), note: rawFileNote.value })
     return rows
 })
 
-// 图库行悬停提示：照片文件的完整路径（storageKey 本身就是绝对路径）
-const filePath = computed(() => {
-    const p = photo.value
-    const full = p?.storageKey || p?.scanRoot
-    return full ? toDisplayPath(full) : ''
+// ---- 路径与复制 ----
+// storageKey 本身就是绝对路径；JPG 和同名 RAW 一定在同一个文件夹（见后端的配对规则）
+const folderKey = computed(() => {
+    const key = photo.value?.storageKey ?? ''
+    return key.slice(0, key.lastIndexOf('/') + 1)
 })
+const folderPath = computed(() => {
+    const dir = folderKey.value
+    // 根目录（C:/ 或 /）保留末尾的斜杠
+    return toDisplayPath(/^([A-Za-z]:)?\/$/.test(dir) ? dir : dir.slice(0, -1))
+})
+// 可以复制的文件；RAW 的文件名还没读到时 path 为空，不能选
+const copyTargets = computed<{ label: string; path: string }[]>(() => {
+    const p = photo.value
+    if (!p?.storageKey) return []
+    const own = toDisplayPath(p.storageKey)
+    if (p.fileKind !== 'jpg+raw') return [{ label: '', path: own }]
+    const raw = files.value?.raw?.name
+    return [{ label: 'JPG', path: own }, { label: 'RAW', path: raw ? toDisplayPath(folderKey.value + raw) : '' }]
+})
+// 路径行在 v-for 里，模板 ref 是数组
+const copyBtnRef = ref<HTMLButtonElement[]>([])
+const copyMenuRef = ref<HTMLElement[]>([])
+const copyMenuOpen = ref(false)
+const copied = ref(false)
+let copiedTimer = 0
+
+function resetCopy() {
+    clearTimeout(copiedTimer)
+    copied.value = false
+    copyMenuOpen.value = false
+}
+watch(() => [photo.value?.id, infoOpen.value], resetCopy)
+
+function closeCopyMenu() {
+    copyMenuOpen.value = false
+    copyBtnRef.value[0]?.focus({ preventScroll: true })
+}
+
+function copyMenuItems() {
+    return [...(copyMenuRef.value[0]?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])]
+}
+
+async function onCopyClick() {
+    if (copyTargets.value.length < 2) return copyPath(copyTargets.value[0]?.path)
+    copyMenuOpen.value = !copyMenuOpen.value
+    if (!copyMenuOpen.value) return
+    await nextTick()
+    copyMenuItems()[0]?.focus({ preventScroll: true })
+}
+
+function onCopyMenuKey(e: KeyboardEvent) {
+    if (e.key === 'Tab') return closeCopyMenu()
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    e.stopPropagation()
+    const items = copyMenuItems()
+    const i = items.indexOf(document.activeElement as HTMLButtonElement)
+    items[(i + step + items.length) % items.length]?.focus()
+}
+
+async function copyPath(path?: string) {
+    if (!path) return
+    if (copyMenuOpen.value) closeCopyMenu()
+    const id = photo.value?.id
+    const ok = await copyText(path)
+    if (!ok) {
+        notify('复制路径失败', true)
+        return
+    }
+    if (photo.value?.id !== id) return // 复制期间已经换了一张
+    copied.value = true
+    clearTimeout(copiedTimer)
+    copiedTimer = window.setTimeout(() => (copied.value = false), 1500)
+}
+onUnmounted(() => clearTimeout(copiedTimer))
 
 // 小地图用的 GPS：与「坐标」行取值一致，缺失或非有限数值时不显示地图
 const gps = computed(() => {
@@ -2303,9 +2420,130 @@ const postProcess = computed(() => {
     overflow-wrap: anywhere;
 }
 
-/* 图库行：悬停有路径提示，用问号光标暗示可悬停 */
-.info-value-hint {
-    cursor: help;
+/* ---- 路径行 ---- */
+.path-value {
+    position: relative;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+/* 省略号放在开头：整体按从右往左排，文字本身仍从左往右 */
+.path-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+}
+
+.path-text bdi {
+    direction: ltr;
+    unicode-bidi: isolate;
+}
+
+/* 点击范围 32px，用负外边距抵消，不撑高这一行，图标右缘与其他数值对齐 */
+.copy-btn {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    margin: -6px -8px -6px 0;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--v-text-muted);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+.copy-btn:hover {
+    background: var(--c-link-hover);
+    color: var(--v-text);
+}
+
+.copy-btn:focus-visible,
+.copy-menu button:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: -2px;
+}
+
+.copy-btn svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.copy-btn.done {
+    color: #3d7a4c;
+}
+
+html.dark .copy-btn.done {
+    color: #8ccf9a;
+}
+
+.copy-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: -8px;
+    z-index: 2;
+    display: grid;
+    min-width: 84px;
+    padding: 4px;
+    border: 1px solid var(--v-border);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--v-text) 6%, var(--c-bg-top));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.copy-menu button {
+    min-height: 32px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font: inherit;
+    color: var(--v-text);
+    text-align: left;
+    cursor: pointer;
+}
+
+.copy-menu button:hover:not(:disabled) {
+    background: var(--c-link-hover);
+}
+
+.copy-menu button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+html[data-motion='low'] .copy-btn {
+    transition: none;
+}
+
+/* 「文件」一组：左边完整文件名（RAW 下面带一行小字），右边大小 */
+.file-name {
+    min-width: 0;
+    text-align: left;
+}
+
+.file-name small {
+    display: block;
+    font-size: 11px;
+    color: var(--v-text-muted);
+    opacity: 0.8;
+}
+
+.file-size {
+    font-family: var(--font-data);
+    font-variant-numeric: tabular-nums;
 }
 
 /* ---- 地点行 ---- */

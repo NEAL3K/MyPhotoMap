@@ -1,9 +1,6 @@
 <template>
   <section class="lmp" aria-label="空间与维护">
-    <div class="lmp-head">
-      <h4 class="lmp-title">空间与维护</h4>
-      <span class="lmp-tot">原图 <b>{{ formatSize(library.totalSize) }}</b></span>
-    </div>
+    <h4 class="lmp-title">空间与维护</h4>
 
     <!-- 点击选中某段时，该段与对应行提亮，其他缓存段与缓存行压暗；悬停只略微提亮该段本身 -->
     <LibraryStorageBar :items="barItems" :total-bytes="totalCacheBytes" :cache-ready="cacheReady" :wait-text="waitText"
@@ -59,7 +56,7 @@ import HelpTip from '../settings/HelpTip.vue'
 import LibraryStorageBar, { type StorageBarItem } from './LibraryStorageBar.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import RowMenu, { type RowMenuItem } from './RowMenu.vue'
-import { formatSize, type CacheSpaceKey, type LibraryInfo, type SpaceKey } from './types'
+import { type CacheSpaceKey, type LibraryInfo, type SpaceKey } from './types'
 import { outsidePress } from '../../composables/overlayDismiss'
 import type { TaskInfo } from '../../composables/tasks'
 
@@ -156,32 +153,13 @@ function rowClass(k: SpaceKey) {
   margin-top: 32px;
 }
 
-.lmp-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
 .lmp-title {
-  margin: 0;
+  margin: 0 0 10px;
   font-family: var(--sd-font);
   font-size: var(--sd-fs-body);
   font-weight: 600;
   letter-spacing: 0.07em;
   color: var(--ui-text-muted);
-}
-
-.lmp-tot {
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.lmp-tot b {
-  font-weight: 600;
-  color: var(--ui-text-highlighted);
 }
 
 /* 分组与维护行：遵守 UI.md，组间纯留白、标题为小号次要色 */

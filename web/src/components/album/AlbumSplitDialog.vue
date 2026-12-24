@@ -1,8 +1,8 @@
 <template>
-  <DialogShell :title="action === 'move' ? '移到相册' : '复制到相册'" :width="540" :busy="busy" initial-focus=".sd-opt[tabindex='0']" @close="emit('close')">
+  <DialogShell :title="`${action === 'move' ? '移动' : '复制'} ${ids.length} 张到相册`" :width="540" :busy="busy" initial-focus=".sd-opt[tabindex='0']" @close="emit('close')">
     <div @keydown.enter="onEnter">
-      <p class="sd-intro">{{ intro }}</p>
-      <p v-if="emptiesSource" class="sd-warn">选中的是这本相册的全部照片，移走后原相册会变成空相册。</p>
+      <p v-if="emptiesSource" class="sd-intro">选中的是这本相册的全部照片，移走后原相册会变成空相册。</p>
+      <p v-else-if="action === 'move'" class="sd-intro">移走后，原相册里不再有它们。</p>
 
       <div class="sd-list" role="radiogroup" aria-label="目标相册" @keydown="onListKey">
         <button type="button" role="radio" class="sd-opt" :class="{ on: choice === 'new' }" :aria-checked="choice === 'new'"
@@ -10,7 +10,6 @@
           <span class="sd-dot" aria-hidden="true"></span>
           <span class="sd-text">
             <span class="sd-name">新相册</span>
-            <span class="sd-sub">只含这些照片</span>
           </span>
         </button>
 
@@ -35,7 +34,7 @@
           <AlbumFields v-model:name="name" v-model:description="description" :base-filter="null" />
         </div>
         <div class="sd-pane" :class="{ off: choice === 'new' }" :aria-hidden="choice === 'new'">
-          <p class="sd-note">{{ targetAlbum?.filter ? '这本相册按条件收纳：照片以手动加入的方式放进去，收纳范围不变。' : '照片以手动加入的方式放进这本相册。' }}</p>
+          <p v-if="targetAlbum?.filter" class="sd-note">收纳范围不变。</p>
         </div>
       </div>
 
@@ -110,9 +109,6 @@ function rowSub(a: AlbumSummary): string {
   return parts.join(' · ')
 }
 
-const intro = computed(() => props.action === 'move'
-  ? `选中的 ${props.ids.length} 张照片会移到下面选的相册，原相册里不再有它们。`
-  : `选中的 ${props.ids.length} 张照片会复制到下面选的相册，原相册保持不变。`)
 const emptiesSource = computed(() => props.action === 'move' && props.ids.length >= props.total)
 const canSubmit = computed(() => !busy.value && (choice.value !== 'new' || !!name.value.trim()))
 
@@ -166,13 +162,6 @@ function onEnter(e: KeyboardEvent) {
   font-size: 14px;
   line-height: 1.7;
   color: var(--p-text);
-}
-
-.sd-warn {
-  margin: -6px 0 14px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--p-muted);
 }
 
 /* 目标列表：一行一个，靠留白分组、选中行淡淡压底，不画线 */
