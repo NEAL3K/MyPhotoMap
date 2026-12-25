@@ -1,3 +1,4 @@
+import { resetConfirmGeneration } from '../services/confirmSkip'
 import { Router } from 'express'
 import { hasActiveTask } from '../services/tasks'
 import { resetDatabase } from '../services/reset'
@@ -12,6 +13,7 @@ resetRouter.post('/', async (req, res) => {
     const result = await resetDatabase()
 
     if (result.success) {
+      resetConfirmGeneration()
       res.json({
         ok: true,
         message: '数据库重置成功',

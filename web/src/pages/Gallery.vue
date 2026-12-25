@@ -279,7 +279,7 @@ import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
-import { isSkipped, rememberConfirm, repeatedClick, type ConfirmId } from '../composables/confirmSkip'
+import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
@@ -744,7 +744,7 @@ function moveSelection() {
   else pendingIds.value = ids
 }
 
-async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmId) {
+async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmChoice) {
   pendingIds.value = null
   moving.value = true
   try {

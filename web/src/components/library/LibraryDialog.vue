@@ -441,7 +441,14 @@
           <ConfirmDialog v-if="confirmKind === 'batch-remove'"
             :title="`移除所选 ${batchRemoveLibs.length} 个图库`" confirm-label="移除" danger
             :busy="removing" :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p>将移除{{ batchRemoveLibs.map((l) => '「' + nameOf(l) + '」').join('、') }}的照片记录与缓存。原图不受影响。</p>
+            <p>将移除以下图库的照片记录与缓存，<strong>原图不会动</strong>：</p>
+            <div class="lc-rm-list">
+              <div v-for="l in batchRemoveLibs" :key="keyOf(l)" class="lc-rm-row">
+                <span class="lc-rm-name">{{ nameOf(l) }}</span>
+                <span class="lc-rm-meta">{{ l.photoCount.toLocaleString() }} 张</span>
+                <span class="lc-rm-size">{{ allCacheReady ? formatBytes(cacheBytesByKey[keyOf(l)] ?? 0) : '统计中…' }}</span>
+              </div>
+            </div>
             <p class="lc-sub">之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
           </ConfirmDialog>
 
@@ -487,9 +494,9 @@ import LibraryAddView, { type AddStep } from './LibraryAddView.vue'
 import LibraryRelocateView, { type RelocateCheck } from './LibraryRelocateView.vue'
 import ScanThreadSlider from './ScanThreadSlider.vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
-import { isSkipped, repeatedClick, rememberConfirm, type ConfirmId } from '../../composables/confirmSkip'
+import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice, type ConfirmId } from '../../composables/confirmSkip'
 import { showResult } from '../../composables/useNotice'
-import { canSkipGeocode, libraryConfirmId, type LibraryAction } from './confirmPolicy'
+import { canSkipGeocode, libraryConfirmId, recheckLibraries, type ConfirmKind } from './confirmPolicy'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
@@ -668,26 +675,25 @@ const estimate = ref<Estimate | null>(null)
 const geoMode = ref<GeocodeMode>('fill')
 
 // 确认框状态
-type ConfirmKind = LibraryAction | 'remove' | 'batch-remove' | null
-const confirmKind = ref<ConfirmKind>(null)
+const confirmKind = ref<ConfirmKind | null>(null)
 const skipId = ref<ConfirmId>()
 const offline = ref(false)
 
 // 弹窗打开后可能拔掉硬盘、切换图库，或从其他窗口改设置。执行前按原来的路径复核。
 let checkingDirect: typeof pendingConfirm
-let pendingConfirm: ((id?: ConfirmId, direct?: boolean) => Promise<void>) | undefined
-function executeConfirmed(id?: ConfirmId) {
+let pendingConfirm: ((id?: ConfirmChoice, direct?: boolean) => Promise<void>) | undefined
+function executeConfirmed(id?: ConfirmChoice) {
   return pendingConfirm?.(id)
 }
 
-function requestConfirm(kind: Exclude<ConfirmKind, null>, run: (id?: ConfirmId) => Promise<unknown>, libs: LibraryInfo[] = [], kinds: CacheKind[] = [], allowed = true) {
+function requestConfirm(kind: ConfirmKind, run: (id?: ConfirmChoice) => Promise<unknown>, libs: LibraryInfo[] = [], kinds: CacheKind[] = [], allowed = true) {
   if (!props.show) return
   offline.value = libs.some((l) => l.root !== null && !l.online)
   const id = allowed && kind !== 'remove' && kind !== 'batch-remove' ? libraryConfirmId(kind, libs, kinds) : undefined
   skipId.value = id
   if (id && isSkipped(id) && repeatedClick(id)) return
   let checking = false
-  async function execute(remember?: ConfirmId, direct = false) {
+  async function execute(remember?: ConfirmChoice, direct = false) {
     if (checking) return
     checking = true
     const current = () => pendingConfirm === execute && props.show && (direct || confirmKind.value === kind)
@@ -697,17 +703,12 @@ function requestConfirm(kind: Exclude<ConfirmKind, null>, run: (id?: ConfirmId) 
         const list = await readLibraries()
         if (checkingDirect === execute) checkingDirect = undefined
         if (!current()) return
-        const byRoot = new Map(list.libraries.map((l) => [keyOf(l), l]))
-        const changed = libs.some((l) => {
-          const fresh = byRoot.get(keyOf(l))
-          return !fresh || fresh.photoCount !== l.photoCount || fresh.online !== l.online ||
-            fresh.previewMode !== l.previewMode || kinds.some((k) => k !== 'thumb' && fresh.cacheSkip[k] !== l.cacheSkip[k])
-        })
-        if (changed || (kind === 'geocode' && (!cur.value || !sameRoot(cur.value.root, libs[0].root)))) {
+        const decision = recheckLibraries(kind, libs, list.libraries, kinds)
+        if (decision.action !== 'execute' || (kind === 'geocode' && (!cur.value || !sameRoot(cur.value.root, libs[0].root)))) {
           setList(list)
           // 硬盘掉线或缓存被关闭时，清理仍可执行，但必须按最新状态重新显示影响。
-          const targets = libs.map((l) => byRoot.get(keyOf(l))).filter((l): l is LibraryInfo => !!l)
-          if (id && kind !== 'remove' && kind !== 'batch-remove' && targets.length === libs.length && !libraryConfirmId(kind, targets, kinds)) {
+          if (decision.action === 'reopen') {
+            const { targets } = decision
             if (kind === 'delete-cache' && delCacheCtx.value) {
               const key = delCacheCtx.value.key
               openDeleteCache(key, targets[0], bytesOfKindForTargets(key, targets), generatedCount(key, targets, maintSummaries.value))
@@ -1584,7 +1585,7 @@ async function askGeocode(mode: GeocodeMode) {
   }
 }
 
-async function startGeocode(l: LibraryInfo, mode: GeocodeMode, remember?: ConfirmId) {
+async function startGeocode(l: LibraryInfo, mode: GeocodeMode, remember?: ConfirmChoice) {
   confirmKind.value = null
   try {
     const d = (await postJson('/api/libraries/geocode', { root: l.root, mode })) as { started: boolean; total: number; task?: TaskInfo }
@@ -1634,7 +1635,7 @@ function openDeleteCache(key: DelCacheCtx['key'], l: LibraryInfo, bytes: number,
   return requestConfirm('delete-cache', doDeleteCache, [l], [key])
 }
 
-async function doDeleteCache(remember?: ConfirmId) {
+async function doDeleteCache(remember?: ConfirmChoice) {
   const ctx = delCacheCtx.value
   if (!ctx) return
   delCacheBusy.value = true
@@ -1700,7 +1701,7 @@ function openRebuild(key: RebuildCtx['key'], l: LibraryInfo) {
   return requestConfirm('rebuild-cache', doRebuildCache, [l], [key])
 }
 
-async function doRebuildCache(remember?: ConfirmId) {
+async function doRebuildCache(remember?: ConfirmChoice) {
   const ctx = rebuildCtx.value
   confirmKind.value = null
   if (!ctx) return
@@ -1752,7 +1753,7 @@ function askEvict(targets: LibraryInfo[], copy: EvictionCopy, run: () => Promise
   return askMode(targets, { title: copy.title, paragraphs: [copy.body], confirmText: '改成按需', danger: true }, run)
 }
 
-async function doConfirmMode(remember?: ConfirmId) {
+async function doConfirmMode(remember?: ConfirmChoice) {
   const ctx = modeConfirmCtx.value
   if (!ctx) return
   confirmKind.value = null
@@ -1841,11 +1842,11 @@ function askBatchRebuild(payload: { libs: LibraryInfo[]; kinds: CacheKind[] }) {
   return requestConfirm('batch-op', doBatchOp, payload.libs, payload.kinds)
 }
 
-async function doBatchOp(remember?: ConfirmId) {
+async function doBatchOp(remember?: ConfirmChoice) {
   await runBatchOp(remember)
 }
 
-async function runBatchOp(remember?: ConfirmId) {
+async function runBatchOp(remember?: ConfirmChoice) {
   if (!batchOpKinds.value.length) return
   batchBusy.value = true
   batchOpError.value = ''
@@ -1904,7 +1905,7 @@ function askCleanOtherCache() {
   return requestConfirm('clean-other-cache', doCleanOtherCache)
 }
 
-async function doCleanOtherCache(remember?: ConfirmId) {
+async function doCleanOtherCache(remember?: ConfirmChoice) {
   cleanOtherBusy.value = true
   cleanOtherError.value = ''
   try {
@@ -2134,7 +2135,7 @@ async function onWirePlan(plan: WirePlan) {
   else await run()
 }
 
-async function doConfirmWireBranch(remember?: ConfirmId) {
+async function doConfirmWireBranch(remember?: ConfirmChoice) {
   const ctx = wireBranchCtx.value
   if (!ctx) return
   confirmKind.value = null
@@ -2184,7 +2185,7 @@ function askBatchDeleteCache(payload: { libs: LibraryInfo[]; kinds: CleanableCac
   return requestConfirm('batch-del-cache', doBatchDeleteCache, targets, batchDelCacheCtx.value.kinds)
 }
 
-async function doBatchDeleteCache(remember?: ConfirmId) {
+async function doBatchDeleteCache(remember?: ConfirmChoice) {
   const ctx = batchDelCacheCtx.value
   if (!ctx) return
   batchBusy.value = true
@@ -2260,7 +2261,7 @@ function askBatchKindRebuild(kind: CacheKind, allTargets: LibraryInfo[]) {
   return requestConfirm('batch-kind-rebuild', doBatchKindRebuild, allTargets, [kind])
 }
 
-async function doBatchKindRebuild(remember?: ConfirmId) {
+async function doBatchKindRebuild(remember?: ConfirmChoice) {
   const ctx = batchKindRebuildCtx.value
   if (!ctx) return
   batchOpMode.value = 'rebuild'
@@ -2304,7 +2305,7 @@ function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview
   return requestConfirm('batch-kind-delete', doBatchKindDelete, targets, [kind])
 }
 
-async function doBatchKindDelete(remember?: ConfirmId) {
+async function doBatchKindDelete(remember?: ConfirmChoice) {
   const ctx = batchKindDelCtx.value
   if (!ctx) return
   const delUrl = KIND_META[ctx.kind].delUrl
@@ -3544,6 +3545,47 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   height: 4px;
   border-radius: 50%;
   background: currentColor;
+}
+
+.lib-container :deep(.lc-rm-list) {
+  display: flex;
+  flex-direction: column;
+  max-height: min(200px, 35vh);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  margin: 4px 0;
+  border-top: 1px solid var(--ui-border);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.lib-container :deep(.lc-rm-row) {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--ui-border);
+  font-size: var(--sd-fs-body);
+}
+
+.lib-container :deep(.lc-rm-row:last-child) {
+  border-bottom: 0;
+}
+
+.lib-container :deep(.lc-rm-name) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-text-highlighted);
+}
+
+.lib-container :deep(.lc-rm-meta),
+.lib-container :deep(.lc-rm-size) {
+  font-size: var(--sd-fs-cap);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-muted);
+  white-space: nowrap;
 }
 
 .lib-container :deep(.lc-sub) {

@@ -3,7 +3,7 @@ import { computed, nextTick, onUnmounted, ref, watch, type Ref } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
 import { showResult } from '../../composables/useNotice'
-import { isSkipped, repeatedClick, rememberConfirm, type ConfirmId } from '../../composables/confirmSkip'
+import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice } from '../../composables/confirmSkip'
 import { genie } from './genie'
 
 const DRAG_THRESHOLD = 6
@@ -53,7 +53,7 @@ export function useViewerTrash(o: {
     else asking.value = true
   }
 
-  async function put(animate = true, remember?: ConfirmId) {
+  async function put(animate = true, remember?: ConfirmChoice) {
     if (putting || (!asking.value && repeatedClick('trash.put'))) return
     asking.value = false
     const id = o.photo.value?.id
@@ -68,7 +68,7 @@ export function useViewerTrash(o: {
     if (next) o.select(next.id)
     try {
       await saving
-      showResult('已放进垃圾桶')
+      o.notify('已放进垃圾桶')
       await rememberConfirm(remember)
     } catch (e) {
       done.value = done.value.filter((x) => x !== id)

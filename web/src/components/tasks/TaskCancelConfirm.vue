@@ -9,7 +9,7 @@
 import { computed, ref, watch } from 'vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import { cancelAsk, cancelCopy, cancelTask } from '../../composables/tasks'
-import { isSkipped, repeatedClick, rememberConfirm, type ConfirmId } from '../../composables/confirmSkip'
+import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice } from '../../composables/confirmSkip'
 import { showResult } from '../../composables/useNotice'
 
 const busy = ref(false)
@@ -22,7 +22,7 @@ watch(cancelAsk, (task) => {
   else if (direct.value) void confirm()
 })
 
-async function confirm(id?: ConfirmId) {
+async function confirm(id?: ConfirmChoice) {
   const task = cancelAsk.value
   if (!task || busy.value) return
   busy.value = true

@@ -21,7 +21,7 @@
  */
 import { ref } from 'vue'
 import DialogShell from './DialogShell.vue'
-import { submittedId, type ConfirmId } from '../../composables/confirmSkip'
+import { submittedId, type ConfirmChoice, type ConfirmId } from '../../composables/confirmSkip'
 
 withDefaults(defineProps<{
   title: string
@@ -37,7 +37,7 @@ withDefaults(defineProps<{
   disabled?: boolean
 }>(), { confirmLabel: '确定', cancelLabel: '取消', busyLabel: '处理中…', danger: false, busy: false })
 
-const emit = defineEmits<{ (e: 'confirm', id?: ConfirmId): void; (e: 'cancel'): void }>()
+const emit = defineEmits<{ (e: 'confirm', id?: ConfirmChoice): void; (e: 'cancel'): void }>()
 
 const skip = ref(false)
 </script>

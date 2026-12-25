@@ -2,7 +2,7 @@
  * 后台任务（扫描、查询地名、预览补生成）的全局状态：齿轮按钮、图库管理共用同一份。
  * 任务列表由服务器维护，界面启动时读一次，之后靠 /ws/events 的 task 事件实时更新；断线重连后重新读一次。
  */
-import { rememberConfirm, type ConfirmId } from './confirmSkip'
+import { rememberConfirm, type ConfirmChoice } from './confirmSkip'
 import { showResult } from './useNotice'
 import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
@@ -142,42 +142,42 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (t.status !== 'done') return null
     return { text: `地名查询完成：${geocodeSummary(r)}`, warn: n('failed') > 0 || !!r.reason }
   }
+  const problems: string[] = []
+  if (n('failed') > 0) problems.push(`，${n('failed')} 张失败`)
+  if (n('missingSource') > 0) problems.push(`，${n('missingSource')} 张缺少原图`)
+  if (n('missing') > 0) problems.push(`，${n('missing')} 张缺少缩略图文件`)
   if (t.kind === 'thumb') {
     const verb = r.mode === 'rebuild' ? '重新生成' : '补齐'
     if (t.status === 'cancelled') return { text: `缩略图${verb}已停止：已处理 ${n('generated')} 张，可从中断处继续`, warn: false }
     if (t.status !== 'done') return null
     let text = `缩略图${verb}完成：已处理 ${n('generated')} 张`
-    if (n('failed') > 0) text += `，${n('failed')} 张失败`
-    if (n('missingSource') > 0) text += `，${n('missingSource')} 张缺少原图`
-    return { text, warn: n('failed') > 0 }
+    text += problems.join('')
+    return { text, warn: problems.length > 0 }
   }
   if (t.kind === 'heic') {
     const verb = r.mode === 'rebuild' ? '重新转换' : '补齐'
     if (t.status === 'cancelled') return { text: `HEIC ${verb}已停止：已转换 ${n('generated')} 张，可从中断处继续`, warn: false }
     if (t.status !== 'done') return null
     let text = `HEIC ${verb}完成：已转换 ${n('generated')} 张`
-    if (n('failed') > 0) text += `，${n('failed')} 张失败`
-    if (n('missingSource') > 0) text += `，${n('missingSource')} 张缺少原图`
-    return { text, warn: n('failed') > 0 }
+    text += problems.join('')
+    return { text, warn: problems.length > 0 }
   }
   if (t.kind === 'mini-thumb') {
     const verb = r.mode === 'rebuild' ? '重新生成' : '生成'
     if (t.status === 'cancelled') return { text: `迷你缩略图${verb}已停止：已生成 ${n('generated')} 张，可从中断处继续`, warn: false }
     if (t.status !== 'done') return null
     let text = `迷你缩略图${verb}完成：已生成 ${n('generated')} 张`
-    if (n('failed') > 0) text += `，${n('failed')} 张失败`
-    if (n('missing') > 0) text += `，${n('missing')} 张缺少缩略图文件`
+    text += problems.join('')
     if (n('bytes') > 0) text += `，共占用 ${formatSize(n('bytes'))}`
-    return { text, warn: n('failed') > 0 }
+    return { text, warn: problems.length > 0 }
   }
   if (t.kind === 'thumbhash') {
     const verb = r.mode === 'rebuild' ? '重新生成' : '补算'
     if (t.status === 'cancelled') return { text: `占位图${verb}已停止：已处理 ${n('generated')} 张，可从中断处继续`, warn: false }
     if (t.status !== 'done') return null
     let text = `占位图${verb}完成：已处理 ${n('generated')} 张`
-    if (n('failed') > 0) text += `，${n('failed')} 张失败`
-    if (n('missing') > 0) text += `，${n('missing')} 张缺少缩略图文件`
-    return { text, warn: n('failed') > 0 }
+    text += problems.join('')
+    return { text, warn: problems.length > 0 }
   }
   if (t.kind === 'delete') {
     if (t.status !== 'done' && t.status !== 'cancelled') return null
@@ -193,9 +193,9 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
   if (t.status === 'cancelled') return { text: `预览${verb}已停止：已生成 ${n('generated')} 张，可从中断处继续`, warn: false }
   if (t.status !== 'done') return null
   let text = `预览${verb}完成：新生成 ${n('generated')} 张`
-  if (n('failed') > 0) text += `，${n('failed')} 张失败`
+  text += problems.join('')
   if (n('bytes') > 0) text += `，预览共占用 ${formatSize(n('bytes'))}`
-  return { text, warn: n('failed') > 0 }
+  return { text, warn: problems.length > 0 }
 }
 
 // 整批成功才记住。结束事件可能早于启动请求返回，需同时检查现有快照。
@@ -203,7 +203,7 @@ function taskSucceeded(t: TaskInfo) {
   return t.status === 'done' && !finishText(t)?.warn
 }
 const confirmedTasks = new Map<string, (ok: boolean) => void>()
-export function trackConfirmedTasks(ids: string[], remember?: ConfirmId) {
+export function trackConfirmedTasks(ids: string[], remember?: ConfirmChoice) {
   if (!remember) return
   const pending = new Set(ids)
   let success = true
@@ -441,6 +441,10 @@ export function askCancel(t: TaskInfo) {
 /** 确认框文案：按任务种类、是否已开始区分 */
 export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm: string } {
   const queued = t.status === 'queued'
+  if (t.kind === 'delete')
+    return queued
+      ? { title: '取消排队的删除？', body: '照片会留在垃圾桶里。', confirm: '移出队列' }
+      : { title: '停止删除照片？', body: '处理完当前照片后停止。未处理的照片会留在垃圾桶里，已放进 Windows 回收站的文件不会自动恢复。', confirm: '停止删除' }
   if (t.kind === 'scan')
     return queued
       ? { title: '取消排队的扫描？', body: '尚未开始扫描，不会产生任何改动。', confirm: '移出队列' }

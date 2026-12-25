@@ -308,9 +308,9 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
   - **例外情形不给勾选框**：平时可以关掉，但某些情形后果和平时不同（原图文件夹离线、那一项缓存已关闭、地名额度不够），这些情形不传 `skipId`，已关掉的也照样弹出。图库窗口的判定统一写在 `web/src/components/library/confirmPolicy.ts`，不在各入口另写条件。
 - **接入「以后不再显示」的步骤**：
   1. 在 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记一个标识。标识存进数据库，登记后不要改名；服务端只校验格式，不用改。
-  2. 打开前用 `isSkipped(id)` 判断，已关掉就直接执行，并用 `repeatedClick(id)` 挡住连点。图库窗口里的确认一律走 `LibraryDialog.vue` 的 `requestConfirm`，它负责例外判定、执行前按最新列表复核图库（被移除、张数或设置变了就要求重新操作），以及直接执行。
-  3. 给 `ConfirmDialog` 传 `skip-id`。`confirm` 事件只在勾选时带回标识，没勾选时是 `undefined`。
-  4. 操作真正成功后才调用 `rememberConfirm(id)`；发起后台任务的改用 `tasks.ts` 的 `trackConfirmedTasks(任务 id 列表, id)`，整批任务都成功结束才记住。取消、失败、部分失败都不记。
+  2. 打开前用 `isSkipped(id)` 判断，已关掉就直接执行，并用 `repeatedClick(id)` 挡住连点。图库窗口里的确认一律走 `LibraryDialog.vue` 的 `requestConfirm`，它负责例外判定、执行前按最新列表复核图库（移除时核对张数，其他操作只核对图库是否仍在、在线状态和相关设置），以及直接执行。
+  3. 给 `ConfirmDialog` 传 `skip-id`。`confirm` 事件只在勾选时带回包含标识和恢复版本的 ConfirmChoice，没勾选时是 `undefined`。
+  4. 操作真正成功后才调用 `rememberConfirm(choice)`；发起后台任务的改用 `tasks.ts` 的 `trackConfirmedTasks(任务 id 列表, choice)`，整批任务都成功结束才记住。取消、失败、部分失败都不记。
   5. 结果用 `web/src/composables/useNotice.ts` 的 `showResult` 显示在窗口底部，失败传 `error`，提示保留到手动关闭。
   6. 在 `docs/settings.md`「确认弹窗」的表里补一行，在 `server/test/confirm-skip.test.ts` 补用例。
 

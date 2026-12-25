@@ -60,7 +60,10 @@
     <TaskCancelConfirm />
     <Teleport to="body">
       <div v-if="results.length" class="operation-results">
-        <AlbumToast v-for="item in results" :key="item.id" :notice="item" variant="album" />
+        <div class="result-list">
+          <AlbumToast v-for="item in results" :key="item.id" :notice="item" variant="album" />
+        </div>
+        <button v-if="results.length > 1" type="button" class="dismiss-results" @click="results.splice(0)">全部关闭</button>
       </div>
     </Teleport>
   </div>
@@ -184,6 +187,30 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   left: 0;
   right: 0;
   pointer-events: none;
+}
+
+.result-list {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-height: 35dvh;
+  max-width: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  padding: 8px;
+  margin: -8px;
+}
+
+.dismiss-results {
+  pointer-events: auto;
+  background: var(--p-bg);
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 14px;
+  color: var(--p-text);
+  padding: 5px 14px;
+  font: inherit;
+  cursor: pointer;
 }
 
 .operation-results :deep(.album-toast) {

@@ -80,7 +80,7 @@ import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { selectCard, isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
 import { useColorMode } from '../composables/colorMode'
 import { showResult } from '../composables/useNotice'
-import { isSkipped, repeatedClick, type ConfirmId } from '../composables/confirmSkip'
+import { isSkipped, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import { useNotice } from '../composables/useNotice'
 import { isActive, trackConfirmedTasks, useTasks } from '../composables/tasks'
 import { usePhotosStore } from '../stores/photos'
@@ -204,7 +204,7 @@ function askDelete(input: Plan) {
   confirming.value = { ...input, n: input.ids.length, message: filesText(input.counts) }
 }
 
-async function submit({ rev, ids, kinds }: Plan, remember?: ConfirmId) {
+async function submit({ rev, ids, kinds }: Plan, remember?: ConfirmChoice) {
   if (busy.value) return
   starting.value = true
   try {

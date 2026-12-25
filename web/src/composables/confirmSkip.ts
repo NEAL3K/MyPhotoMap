@@ -8,27 +8,34 @@ const IDS = [
 export type ConfirmId = (typeof IDS)[number]
 
 const url = '/api/config/skipped-confirms'
+// 记录勾选时的版本，普通保存不改变它。恢复后，正在请求或等待后台任务的选择均失效。
+let generation = ''
+export type ConfirmChoice = { id: ConfirmId; generation: string }
 const skipped = ref<ConfirmId[]>([])
 export const anySkipped = computed(() => skipped.value.length > 0)
 export const isSkipped = (id: ConfirmId): boolean => skipped.value.includes(id)
 
 // 后到的旧响应不能覆盖「全部恢复」或另一个浏览器刚保存的选择。
 let version = 0
-async function sync(id?: ConfirmId | null) {
+async function sync(choice?: ConfirmChoice | null) {
   const current = ++version
-  if (id == null) skipped.value = []
+  if (choice == null) skipped.value = []
+  if (choice === null) generation = ''
   try {
-    const response = await fetch(url, id === undefined ? undefined : {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+    const response = await fetch(url, choice === undefined ? undefined : {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(choice ?? { id: null }),
     })
     if (!response.ok) throw new Error()
     const ids = await response.json()
     if (!Array.isArray(ids)) throw new Error()
-    if (current === version) skipped.value = IDS.filter((key) => ids.includes(key))
+    if (current === version) {
+      generation = response.headers.get('X-Confirm-Generation') ?? ''
+      skipped.value = IDS.filter((key) => ids.includes(key))
+    }
   } catch {
     if (current === version) skipped.value = []
-    if (id !== undefined) {
-      showResult(id === null ? '恢复确认弹窗失败' : '保存确认弹窗设置失败', true)
+    if (choice !== undefined) {
+      showResult(choice === null ? '恢复确认弹窗失败' : '保存确认弹窗设置失败', true)
       await loadConfirms()
     }
   }
@@ -53,10 +60,10 @@ export function repeatedClick(id: ConfirmId, now = Date.now()) {
 
 // 取消不提交选择，只有确认且勾选时才把 id 交给执行方。
 export function submittedId(id: ConfirmId | undefined, checked: boolean, confirmed: boolean) {
-  return checked && confirmed ? id : undefined
+  return checked && confirmed && id ? { id, generation } : undefined
 }
 
 // 确认框只传回勾选的操作，实际成功后才保存。
-export async function rememberConfirm(id?: ConfirmId) {
-  if (id && !isSkipped(id)) await sync(id)
+export async function rememberConfirm(choice?: ConfirmChoice) {
+  if (choice && choice.generation === generation && !isSkipped(choice.id)) await sync(choice)
 }

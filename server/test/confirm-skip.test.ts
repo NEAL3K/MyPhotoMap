@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { useTempHome } from './helpers'
 import { anySkipped, invalidateConfirms, isSkipped, loadConfirms, repeatedClick, rememberConfirm, restoreConfirms, submittedId } from '../../web/src/composables/confirmSkip'
-import { canSkipGeocode, libraryConfirmId } from '../../web/src/components/library/confirmPolicy'
+import { canSkipGeocode, libraryConfirmId, recheckLibraries } from '../../web/src/components/library/confirmPolicy'
 
 test('确认成功才保存，重新读取、全部恢复与断线保护', async (t) => {
   const home = useTempHome()
@@ -10,19 +10,21 @@ test('确认成功才保存，重新读取、全部恢复与断线保护', async
   process.env.PHOTOMAP_DATA_DIR = home.dir
   try {
     const { prepareDB, getSetting } = await import('../src/db')
-    const { skippedConfirms, updateConfirms } = await import('../src/services/confirmSkip')
+    const { confirmGeneration, resetConfirmGeneration, skippedConfirms, updateConfirms } = await import('../src/services/confirmSkip')
     prepareDB()
     const request = t.mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) => {
-      const ids = init?.body ? updateConfirms(JSON.parse(String(init.body)).id) : skippedConfirms()
-      return Response.json(ids)
+      const body = init?.body && JSON.parse(String(init.body))
+      const ids = body ? updateConfirms(body.id, body.generation) : skippedConfirms()
+      return Response.json(ids, { headers: { 'X-Confirm-Generation': confirmGeneration() } })
     })
     assert.equal(isSkipped('trash.put'), false)
     await rememberConfirm(submittedId('trash.put', true, false))
     await rememberConfirm(submittedId('trash.put', false, true))
     assert.equal(request.mock.callCount(), 0)
+    await loadConfirms()
     await rememberConfirm(submittedId('trash.put', true, true))
     assert.deepEqual([isSkipped('trash.put'), isSkipped('trash.delete')], [true, false])
-    await rememberConfirm('trash.delete')
+    await rememberConfirm(submittedId('trash.delete', true, true))
     assert.equal(getSetting('skippedConfirms'), '["trash.put","trash.delete"]')
     const pendingRead = loadConfirms()
     invalidateConfirms()
@@ -42,12 +44,26 @@ test('确认成功才保存，重新读取、全部恢复与断线保护', async
     tasks.value = ['done', 'failed'].map((status, i) => ({
       id: String(i), kind: 'delete', target: null, status, error: '删除失败', result: { deleted: 1 },
     })) as typeof tasks.value
-    trackConfirmedTasks(['0', '1'], 'trash.delete')
+    trackConfirmedTasks(['0', '1'], submittedId('trash.delete', true, true))
     await loadConfirms()
     assert.equal(anySkipped.value, false)
-    trackConfirmedTasks(['0'], 'trash.delete')
+    trackConfirmedTasks(['0'], submittedId('trash.delete', true, true))
     await loadConfirms()
     assert.equal(isSkipped('trash.delete'), true)
+    const old = submittedId('mode', true, true)!
+    await restoreConfirms()
+    await rememberConfirm(old)
+    assert.deepEqual(updateConfirms(old.id, old.generation), [])
+    const pending = submittedId('geocode', true, true)!
+    resetConfirmGeneration()
+    assert.deepEqual(updateConfirms(pending.id, pending.generation), [])
+    await loadConfirms()
+    const one = submittedId('mode', true, true)!
+    const two = submittedId('geocode', true, true)!
+    await rememberConfirm(one)
+    await loadConfirms()
+    await rememberConfirm(two)
+    assert.deepEqual(skippedConfirms(), ['mode', 'geocode'])
   } finally {
     await home.cleanup()
   }
@@ -71,4 +87,31 @@ test('双击时只执行一次，其他操作不受影响', () => {
   assert.equal(repeatedClick('trash.put', 1100), true)
   assert.equal(repeatedClick('delete-cache', 1100), false)
   assert.equal(repeatedClick('trash.put', 1600), false)
+})
+
+test('执行前按操作复核目标，扫描增加张数只拦截移除', () => {
+  const lib = {
+    root: 'demo', online: true, photoCount: 5, previewMode: 'eager',
+    disabledFeatures: { heic: false, 'mini-thumb': false, thumbhash: false, geocode: false },
+    cacheSkip: { heic: null, preview: null, 'mini-thumb': null, thumbhash: null },
+  } as const
+  const more = { ...lib, photoCount: 6 }
+  for (const kind of ['rebuild-cache', 'delete-cache', 'batch-op', 'batch-del-cache', 'batch-kind-delete', 'batch-kind-rebuild', 'mode', 'wire-branch', 'geocode'] as const) {
+    assert.equal(recheckLibraries(kind, [lib], [more], ['mini-thumb']).action, 'execute')
+    assert.equal(recheckLibraries(kind, [lib], [], []).action, 'reject')
+  }
+  for (const kind of ['remove', 'batch-remove'] as const) {
+    assert.equal(recheckLibraries(kind, [lib], [more], []).action, 'reject')
+  }
+  const offline = { ...lib, online: false }
+  const disabled = { ...lib, cacheSkip: { ...lib.cacheSkip, heic: 'disabled' as const } }
+  for (const target of [offline, disabled]) {
+    const result = recheckLibraries('delete-cache', [lib], [target], ['heic'])
+    assert.equal(result.action, 'reopen')
+    assert.equal(libraryConfirmId('delete-cache', result.targets, ['heic']), undefined)
+    assert.equal(recheckLibraries('rebuild-cache', [lib], [target], ['heic']).action, 'reject')
+  }
+  const switched = { ...lib, previewMode: 'on-demand' as const }
+  assert.equal(recheckLibraries('mode', [lib], [switched], []).action, 'reject')
+  assert.equal(recheckLibraries('delete-cache', [lib], [switched], ['mini-thumb']).action, 'execute')
 })
