@@ -200,7 +200,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 手动地名（整组） | `place_groups.overrideName` | 组里照片全没了，空组被 `assignPlaceGroups` 删掉；重置数据库 |
 | 自定义预设、改过参数的内置预设 | `album_presets` | 删自定义预设；「恢复默认」；重置数据库（内置预设已存在时 `prepareDB` 不覆盖） |
 | 被忽略的建议 | `dismissed_suggestions` | 在界面里取消忽略；重置数据库 |
-| 成片文件夹、常驻地、相册墙背景参数、扫描线程数、高像素预览缓存上限 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`previewCacheLimitBytes` | 重置数据库 |
+| 成片文件夹、常驻地、相册墙背景参数、扫描线程数、HEIC 同时解码张数、高像素预览缓存上限 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`heicDecodeCount`、`previewCacheLimitBytes` | 重置数据库 |
 | 图库级设置（预览方式、已关闭的项、上次扫描时间） | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | 移除图库；重置数据库 |
 | API 密钥、用量 | `api-usage.sqlite3` | 界面里删除；**重置数据库不会清** |
 

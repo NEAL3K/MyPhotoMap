@@ -436,6 +436,16 @@ function nextRawKey(pairedRaw: string | null, old: string | null | undefined, li
   return !listed.has(old) && checkPhotoFileStatus(path.normalize(old)) === 'unreadable' ? old : null
 }
 
+/** RAW 的小图只用于加速。读取或解析图头失败时，仍可用最大画面。 */
+async function readSmallRawPreview(small: RawPicture) {
+  try {
+    const jpeg = await small.read()
+    return { jpeg, metadata: await sharp(jpeg).metadata() }
+  } catch {
+    return null
+  }
+}
+
 /**
  * 读照片信息和做缩略图用的小图。
  * - view：RAW 的画面（最大的自带预览图，没有时用占位图），宽高已按方向转正；普通照片为 null
@@ -451,12 +461,12 @@ async function readPhotoSource(file: string, gates: ScanGates) {
   const placeholder = best ? null : await rawPlaceholder(photo)
   const view: RawPicture = best ?? { width: placeholder!.width, height: placeholder!.height, read: async () => placeholder!.jpeg }
   const small = best && smaller.find((p) => fitsThumbnail(p, best))
-  const smallJpeg = small ? await small.read() : null
-  const metadata = await sharp(smallJpeg ?? (await gates.read(() => view.read()))).metadata()
+  const preview = small ? await readSmallRawPreview(small) : null
+  const metadata = preview?.metadata ?? (await sharp(await gates.read(() => view.read())).metadata())
   // exif 里的宽高与普通照片一样，是没有转正的相机尺寸
   const size = photo && displaySize(photo, tags.Orientation)
   const exif: NeededExif = { ...buildExif(tags, metadata), ImageWidth: size?.width, ImageHeight: size?.height }
-  return { exif, metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags), tags, small: smallJpeg, view, noPreview: !best }
+  return { exif, metadata, editSignals: buildEditSignals(tags), sequenceSignals: buildSequenceSignals(tags), tags, small: preview?.jpeg ?? null, view, noPreview: !best }
 }
 
 /** 扫描时各种费资源的步骤各自排队，张数上限不同 */
@@ -556,7 +566,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     timers.thumbStart = performance.now();
     let full: Buffer | undefined
     const readFull = async () => (full ??= await gates.read(() => (view ? view.read() : fsp.readFile(file))))
-    let thumbSource: string | Buffer | null = small
+    let heicPreview: string | undefined
     // 使用原始文件路径，不复制文件
     let originalUrl = `/local-image/${encodeURIComponent(absPath)}`
     // HEIC：停用时跳过自动转换（未转换的 HEIC 无法生成缩略图时保持原记录或按出错处理）
@@ -565,15 +575,18 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
         const decoded = await createHeicPreview(file, expectedPreviewAbs, { slot: gates.heic, read: () => gates.read(() => fsp.readFile(file)) })
         width = decoded.width
         height = decoded.height
-        thumbSource = expectedPreviewAbs
+        heicPreview = expectedPreviewAbs
         originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
       } else if (fs.existsSync(expectedPreviewAbs)) {
-        thumbSource = expectedPreviewAbs
+        heicPreview = expectedPreviewAbs
         originalUrl = `/preview/${encodeURIComponent(expectedPreviewName)}`
       }
     }
     const aspectRatio = width && height ? width / height : undefined
-    const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash, miniThumbnailBuffer, miniThumbnailVersion } = await generateThumbnail(thumbSource ?? (await readFull()))
+    // 能读出小图尺寸不代表画面完整。仅相机小图失败时重试，大图和 HEIC 转换图的错误照常上报。
+    const thumb = small ? await generateThumbnail(small).catch(() => null) : null
+    const { thumbnailBuffer, thumbnailHash, thumbnailVersion, thumbhash, miniThumbnailBuffer, miniThumbnailVersion } =
+      thumb ?? (await generateThumbnail(heicPreview ?? (await readFull())))
     const miniThumbAbs = path.join(PATHS.MINI_THUMBS_BASE_PATH, expectedMiniThumbName)
     timers.thumbEnd = performance.now();
 

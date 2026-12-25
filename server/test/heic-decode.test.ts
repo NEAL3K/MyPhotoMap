@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Worker } from 'node:worker_threads'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
@@ -65,6 +66,30 @@ describe('保存接口', () => {
 })
 
 describe('解码线程', () => {
+  // 用 Pillow HEIF 生成的纯红色 32×16 图片，测试时无需安装编码器。
+  const red = Buffer.from('AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAXxtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAABoAABAAAAAAAAADYAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAA5waXRtAAAAAAABAAAA/GlwcnAAAADcaXBjbwAAAHVodmNDAQNwAAAAkAAAAAAAHvAA/P34+AAADwNgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAHroCQGEAAQApQgEBA3AAAAMAkAAAAwAAAwAeoCCBBZbqrprm4CGgwIAAAAyAAAADAIRiAAEABkQBwXPBiQAAABNjb2xybmNseAABAA0ABoAAAAAUaXNwZQAAAAAAAABAAAAAQAAAAChjbGFwAAAAIAAAAAEAAAAQAAAAAf///+AAAAAC////0AAAAAIAAAAQcGl4aQAAAAADCAgIAAAAGGlwbWEAAAAAAAAAAQABBYECAwWEAAAAPm1kYXQAAAAyKAGvBPIWhzRxZNLf/Jd///8rTey/kupBJtUI7P1SxGAmv3XroGTEzROpbNAoK6inXqY=', 'base64')
+
+  async function checkRed(result: ReturnType<typeof decodeHeic>) {
+    const { width, height, data } = await result
+    assert.deepEqual([width, height, data.length], [32, 16, 32 * 16 * 4])
+    assert.ok(data[0] > 240 && data[1] < 15 && data[2] < 15 && data[3] === 255)
+  }
+
+  it('解码线程意外退出只影响正在解码的那张，其他线程和后续解码正常', async (t) => {
+    const post = Worker.prototype.postMessage
+    t.mock.method(Worker.prototype, 'postMessage', function (this: Worker, ...args: Parameters<typeof post>) {
+      post.apply(this, args)
+      void this.terminate()
+    }, { times: 1 })
+    const failed = assert.rejects(decodeHeic(red), /HEIC 解码线程意外结束/)
+    await Promise.all([failed, checkRed(decodeHeic(red))])
+    await Promise.all([checkRed(decodeHeic(red)), checkRed(decodeHeic(red))])
+  })
+
+  it('成功解码 HEIC 并传回 RGBA 像素', async () => {
+    await checkRed(decodeHeic(red))
+  })
+
   it('文件损坏时报原来的错误，之后还能继续用；不拦着进程退出', async () => {
     const small = Buffer.from('not a heic file at all')
     const results = await Promise.allSettled([1, 2, 3].map(() => decodeHeic(small)))

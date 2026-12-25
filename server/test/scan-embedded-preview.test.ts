@@ -85,12 +85,17 @@ function rawWith(small: Buffer, full: Buffer, orientation: number): Buffer {
 
 let n = 0
 /** 扫描一张照片，返回记录和缩略图 */
-async function thumbOf(data: Buffer, fileName = 'a.jpg') {
+async function scanImage(data: Buffer, fileName: string) {
   const lib = path.join(home.dir, `lib${n++}`)
   fs.mkdirSync(lib)
   fs.writeFileSync(path.join(lib, fileName), data)
   const r = await scanOnce(lib, undefined, 1)
-  assert.equal(r.added, 1, JSON.stringify(r))
+  return { lib, r }
+}
+
+async function thumbOf(data: Buffer, fileName = 'a.jpg') {
+  const { lib, r } = await scanImage(data, fileName)
+  assert.deepEqual([r.added, r.errors], [1, 0], JSON.stringify(r))
   const row = getDB().prepare('SELECT * FROM photos WHERE storageKey = ?').get(normalizeKey(path.join(lib, fileName))) as any
   // 先读进内存：Windows 上 sharp 会占着打开的文件
   const thumb = fs.readFileSync(path.join(PATHS.THUMBS_BASE_PATH, row.thumbnailKey))
@@ -188,6 +193,45 @@ describe('用自带预览图做缩略图', () => {
     assert.ok(t.height! > t.width!)
     assert.equal((await thumbOf(rawWith(await solid(160, 120, BLUE).jpeg().toBuffer(), full, 1), 'a.ARW')).top, 'red')
   })
+
+  it('RAW 小图尺寸可读但图头无法解析时改用最大画面', async () => {
+    const full = await solid(1500, 1000, RED).jpeg().toBuffer()
+    const small = await solid(900, 600, BLUE).jpeg().toBuffer()
+    // 保留宽高，破坏 JPEG 帧头的采样精度。
+    const frame = small.indexOf(Buffer.from([0xff, 0xc0]))
+    assert.ok(frame > 0)
+    small[frame + 4] = 0
+    await assert.rejects(sharp(small).metadata())
+    const t = await thumbOf(rawWith(small, full, 6), 'a.ARW')
+    assert.equal(t.top, 'red')
+    assert.ok(t.height! > t.width!)
+  })
+
+  for (const fileName of ['a.jpg', 'a.ARW']) {
+    const pack = (small: Buffer, full: Buffer) => fileName.endsWith('.ARW')
+      ? rawWith(small, full, 6)
+      : withMpf(withOrientation(full, 6), small)
+
+    it(`${fileName} 小图能读尺寸但解码失败时，用转正的大图入库`, async () => {
+      const full = await solid(1500, 1000, RED).jpeg().toBuffer()
+      const small = await solid(900, 600, BLUE).jpeg().toBuffer()
+      const mid = Math.floor(small.length / 2)
+      for (const broken of [small.subarray(0, mid), Buffer.from(small).fill(0, mid), Buffer.from(small).fill(0xff, mid, mid + 64)]) {
+        assert.equal((await sharp(broken).metadata()).width, 900)
+        const t = await thumbOf(pack(broken, full), fileName)
+        assert.equal(t.top, 'red')
+        assert.ok(t.height! > t.width!)
+        assert.deepEqual([t.row.width, t.row.height], [1000, 1500])
+      }
+    })
+
+    it(`${fileName} 小图和大图都解码失败时仍报错`, async () => {
+      const full = await solid(1500, 1000, RED).jpeg().toBuffer()
+      const small = await solid(900, 600, BLUE).jpeg().toBuffer()
+      const { r } = await scanImage(pack(small.subarray(0, small.length / 2), full.subarray(0, full.length / 2)), fileName)
+      assert.deepEqual([r.added, r.errors, r.fileDetails.errors.length], [0, 1, 1])
+    })
+  }
 
   it('没变的照片再扫不重做缩略图', async () => {
     const t = await thumbOf(withMpf(await solid(3000, 2000, RED).jpeg().toBuffer(), await solid(1616, 1080, BLUE).jpeg().toBuffer()))
