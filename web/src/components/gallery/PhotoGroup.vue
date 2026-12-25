@@ -18,13 +18,15 @@
                 <span class="packed-label-text" v-tooltip.overflow="dayTips[di]">{{ dayLabels[di] }}</span>
             </span>
         </div>
-        <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图 -->
-        <div v-if="shouldRender && !collapsed" ref="gridRef" class="photo-grid"
+        <!-- 懒渲染：进入视窗附近才挂载瀑布流网格，远离视窗后卸载以释放 DOM 与已解码的位图；
+             网格里也只放屏幕附近的卡片，每张按算好的位置绝对定位，放入、移除都不影响其他卡片和页面高度 -->
+        <div v-if="shouldRender && !collapsed" class="photo-grid"
             :class="{ 'select-mode': selectMode }">
             <!-- 瀑布流：分列（masonry-col） -->
-            <div v-if="estimate" class="masonry">
-                <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
-                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p) }" v-for="{ p, long, seq, imgStyle, phStyle } in cells" :key="p.id"
+            <div v-if="estimate" class="masonry" :style="{ height: estimate.height - GRID_PADDING_Y + 'px' }">
+                <div v-for="(cells, ci) in nearColumns" :key="ci" class="masonry-col">
+                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p) }" v-for="{ p, top, long, seq, imgStyle, phStyle } in cells" :key="p.id"
+                        :style="{ top: top + 'px' }"
                         :data-pid="p.id"
                         :href="p.originalUrl" target="_blank"
                         rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
@@ -32,14 +34,15 @@
                         @mousedown="onCardMouseDown" @contextmenu.prevent="emit('menu', p, $event)">
                         <div class="card-inner" :class="{
                             ready: !p.thumbnailUrl || readyIds.has(p.id),
+                            seen: seenIds.has(p.id),
                             failed: !p.thumbnailUrl || failedIds.has(p.id),
                             'has-ph': !!phStyle,
                         }">
                             <div class="img-container" :class="{ long }" :style="imgStyle">
                                 <!-- 占位（模糊图或平均色）：卡片一挂载就有，真图在它上面淡入 -->
                                 <span v-if="phStyle" class="thumb-ph" :style="phStyle" aria-hidden="true"></span>
-                                <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img thumb-img" loading="lazy"
-                                    decoding="async" @load="onThumbLoad($event, p.id)"
+                                <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img thumb-img" :loading="seenIds.has(p.id) ? 'eager' : 'lazy'"
+                                    :decoding="seenIds.has(p.id) ? 'sync' : 'async'" @load="onThumbLoad($event, p)"
                                     @error="onThumbError($event, p.id)" />
                                 <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
                                 <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
@@ -65,10 +68,10 @@
                         <!-- 叠放效果：组里第 2、3 张压暗后向右下斜向错开，叠在封面后面；只有两张时只叠一层 -->
                         <template v-if="seq">
                             <span v-if="seq.members[2]" class="stack-layer stack-2" aria-hidden="true">
-                                <img :src="seq.members[2].thumbnailUrl" alt="" loading="lazy" decoding="async" />
+                                <img :src="seq.members[2].thumbnailUrl" alt="" :loading="seenIds.has(p.id) ? 'eager' : 'lazy'" decoding="async" />
                             </span>
                             <span class="stack-layer stack-1" aria-hidden="true">
-                                <img :src="seq.members[1].thumbnailUrl" alt="" loading="lazy" decoding="async" />
+                                <img :src="seq.members[1].thumbnailUrl" alt="" :loading="seenIds.has(p.id) ? 'eager' : 'lazy'" decoding="async" />
                             </span>
                         </template>
                     </a>
@@ -80,9 +83,9 @@
             已折叠 {{ collapsedPhotoCount }} 张照片
         </div>
         <!-- 未进入视窗时的占位 -->
-        <!-- 曾经挂载过、卸载后的占位：一整块实测高度，避免滚动跳动 -->
-        <div v-else-if="measuredHeight !== null" class="loading-placeholder"
-            :style="{ height: measuredHeight + 'px' }"></div>
+        <!-- 曾经挂载过、卸载后的占位：一整块同样高的空白，避免滚动跳动 -->
+        <div v-else-if="visited && estimate" class="loading-placeholder"
+            :style="{ height: estimate.height + 'px' }"></div>
         <div v-else class="loading-placeholder" :style="estimate ? { height: estimate.height + 'px' } : undefined">
             <!-- 有估算时按真实列布局显示骨架；照片过多时只画一整块 -->
             <template v-if="estimate && photoList.length <= 40">
@@ -99,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { localWallTime } from '../../utils/localDay'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
@@ -108,9 +111,14 @@ import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import { monthOfDay } from './readingPosition'
+import { isThumbSeen, markThumbSeen, forgetThumb } from './seenThumbs'
+import {
+    nextRange, onViewportChange, registerLocator, MOUNT_SCREENS, KEEP_SCREENS, type CardRange,
+} from './cardWindow'
 import {
     gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
-    registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT, LAYOUT_CSS_VARS,
+    registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT, GRID_PADDING_TOP, GRID_PADDING_Y,
+    GAP, LAYOUT_CSS_VARS,
 } from './groupMetrics'
 
 // 两种用法：cards = 单独成组的一天（瀑布流）；packedDays = 并排在同一行的若干小日期（每天占与卡片数相同的列数）。
@@ -188,6 +196,9 @@ function onCardLeave(p: Photo) {
 const readyIds = new Set<string>()
 // 缩略图加载失败的照片 id：占位一直留着
 const failedIds = new Set<string>()
+// 放进网页时就已经看过的照片 id：图片从一开始就可见，不等加载事件和解码，也不淡入；没准备好时下面仍垫着占位。
+// 在放进网页那一刻定下，之后重渲染不会打断第一次看的照片的淡入
+const seenIds = new Set<string>()
 function markReady(img: HTMLImageElement, id: string, failed: boolean) {
     // 解码期间该组可能已卸载又重新挂载，此时 img 已不在文档中，不记录
     if (!img.isConnected) return
@@ -199,12 +210,18 @@ function markReady(img: HTMLImageElement, id: string, failed: boolean) {
     inner?.classList.toggle('failed', failed)
     inner?.classList.add('ready')
 }
-// 加载完成后等位图解码好再淡入；解码失败也照常显示
-function onThumbLoad(e: Event, id: string) {
+// 加载完成后等位图解码好再显示：第一次看的此时开始淡入，看过的此时撤掉占位；解码失败也照常显示，但不算看过
+function onThumbLoad(e: Event, p: Photo) {
     const img = e.target as HTMLImageElement
-    img.decode().then(() => markReady(img, id, false), () => markReady(img, id, false))
+    const { id, thumbnailUrl: url } = p
+    img.decode().then(() => {
+        if (!img.isConnected) return
+        markReady(img, id, false)
+        if (url) markThumbSeen(id, url)
+    }, () => markReady(img, id, false))
 }
 function onThumbError(e: Event, id: string) {
+    forgetThumb(id)
     markReady(e.target as HTMLImageElement, id, true)
 }
 
@@ -225,10 +242,9 @@ function thumbPlaceholder(p: Photo): Record<string, string> | undefined {
 }
 
 const containerRef = ref<HTMLElement | null>(null)
-const gridRef = ref<HTMLElement | null>(null)
 const shouldRender = ref(false)
-// 卸载前实测的网格高度，卸载期间作为占位高度；输入变化后失效，回退到估算值
-const measuredHeight = ref<number | null>(null)
+// 曾经挂载过：卸载后的占位不再画骨架
+const visited = ref(false)
 
 const isPacked = computed(() => !!props.packedDays)
 // 本组全部卡片（并排行为各天卡片按显示顺序拼接）
@@ -242,7 +258,7 @@ const collapsedPhotoCount = computed(() =>
     cardList.value.reduce((n, c) => n + (c.seq ? c.seq.members.length : 1), 0)
 )
 
-// 估算瀑布流高度，作为占位高度与挂载后的 min-height，避免布局抖动
+// 瀑布流的布局：占位高度、挂载后的高度和每张卡片的位置都取自这里，三者一致，挂载与卸载不会引起跳动
 const estimate = computed(() =>
     props.packedDays
         ? estimatePackedRow(props.packedDays, gridWidth.value)
@@ -271,10 +287,12 @@ const labelsStyle = computed(() => {
     return n ? { gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` } : undefined
 })
 
-// 渲染用的列结构：每列为其中的卡片。
+// 渲染用的列结构：每列为其中的卡片。top 是卡片在列里的位置（px），
 // long 表示被裁剪的长图
 interface Cell {
     p: Photo
+    top: number
+    height: number
     long: boolean
     seq: PhotoCard['seq']
     imgStyle: Record<string, string | number>
@@ -283,77 +301,130 @@ interface Cell {
 const columns = computed<Cell[][]>(() => {
     const m = estimate.value
     if (!m) return []
-    return m.items.map(col =>
-        col.map(i => {
+    return m.items.map((col, ci) => {
+        let y = 0
+        return col.map((i, k) => {
             const p = photoList.value[i]
+            const top = y
+            const height = m.columns[ci][k]
+            y += height + GAP
             return {
-                p, long: isLongPhoto(p), seq: cardList.value[i].seq,
+                p, top, height, long: isLongPhoto(p), seq: cardList.value[i].seq,
                 imgStyle: { aspectRatio: photoRatio(p) },
                 phStyle: thumbPlaceholder(p),
             }
         })
-    )
+    })
+})
+
+// 只渲染屏幕附近的卡片：照片很多的一天不必整天都留在网页里
+const range = shallowRef<CardRange | null>(null)
+// 瀑布流顶端在屏幕上的位置
+const gridTop = (el: HTMLElement) =>
+    el.getBoundingClientRect().top + (isPacked.value ? PACKED_LABEL_HEIGHT : 0) + GRID_PADDING_TOP
+function updateRange() {
+    const el = containerRef.value
+    const m = estimate.value
+    if (!el || !m || !shouldRender.value || props.collapsed) return
+    range.value = nextRange(range.value, gridTop(el), window.innerHeight, m.height - GRID_PADDING_Y)
+}
+// 上下多留一个卡片间距，连拍叠层伸出卡片外的部分也算在内
+const nearColumns = computed<Cell[][]>(() => {
+    const r = range.value
+    if (!r) return columns.value.map(() => [])
+    return columns.value.map(col => col.filter(c => c.top + c.height + GAP >= r[0] && c.top <= r[1]))
+})
+// 已经放进网页的照片 id
+const nearIds = new Set<string>()
+// 移除的卡片不再留就绪记录：再放回来是新的图片元素，要重新等它准备好。
+// 新放进来的先判断是否看过（在渲染之前执行）
+watch(nearColumns, (cols) => {
+    const kept = new Set(cols.flatMap(col => col.map(c => c.p.id)))
+    for (const ids of [readyIds, failedIds, seenIds, nearIds])
+        for (const id of ids) if (!kept.has(id)) ids.delete(id)
+    for (const col of cols)
+        for (const { p } of col) {
+            if (nearIds.has(p.id)) continue
+            nearIds.add(p.id)
+            if (p.thumbnailUrl && isThumbSeen(p.id, p.thumbnailUrl)) seenIds.add(p.id)
+        }
+    if (gifHover.value && !kept.has(gifHover.value)) resetGif()
 })
 const groupStyle = computed(() => {
     if (props.collapsed) return undefined
-    const h = measuredHeight.value ?? estimate.value?.height
-    // 并排行的总高度还要加上日期标签条（measuredHeight 与估算高度都只含下方网格）
+    const h = estimate.value?.height
+    // 并排行的总高度还要加上日期标签条（估算高度只含下方网格）
     return h ? { minHeight: h + (isPacked.value ? PACKED_LABEL_HEIGHT : 0) + 'px' } : undefined
 })
 
-// 照片、宽度或折叠状态变化后，旧的实测高度不再可信
-watch([photoList, gridWidth, () => props.collapsed], () => {
-    measuredHeight.value = null
-})
+// 照片、宽度变化或重新展开后，按新的排版重算范围
+watch([estimate, () => props.collapsed], () => {
+    range.value = null
+    updateRange()
+}, { flush: 'post' })
 // 折叠时 DOM 已被移除，同步清理 GIF 悬浮状态与淡入状态；并允许展开后重新按可见性挂载
 watch(() => props.collapsed, (c) => {
     if (!c) return
     resetGif()
     readyIds.clear()
     failedIds.clear()
+    seenIds.clear()
+    nearIds.clear()
 })
 
-// 滞后区间：进入近区（200px）才挂载，离开远区（视口高度 1.5 倍）才卸载，避免在边界来回挂载/卸载
-const MOUNT_MARGIN_PX = 500
-const MOUNT_MARGIN = `${MOUNT_MARGIN_PX}px`
-const UNMOUNT_MARGIN = '150% 0px'
+// 滞后区间：进入近区才挂载，离开远区才卸载，避免在边界来回挂载/卸载；与卡片的保留范围一致
+const UNMOUNT_MARGIN = `${KEEP_SCREENS * 100}% 0px`
 
-let mountObserver: IntersectionObserver | null = null
 let unmountObserver: IntersectionObserver | null = null
+let stopViewport: (() => void) | null = null
+let stopLocator: (() => void) | null = null
 
 function mountGroup() {
+    if (shouldRender.value) return
     shouldRender.value = true
+    visited.value = true
+    updateRange()
+}
+
+// 在滚动事件里当场判断、当帧放入，不等 IntersectionObserver 的异步通知：跳到远处时不会晚一两帧
+function onViewport() {
+    if (shouldRender.value) updateRange()
+    else if (containerRef.value && inMountRange(containerRef.value)) mountGroup()
 }
 
 function unmountGroup() {
     if (!shouldRender.value) return
-    // 卸载前记录真实高度（折叠时没有网格，不记录）
-    const h = gridRef.value?.offsetHeight
-    measuredHeight.value = h && h > 0 ? h : null
     shouldRender.value = false
+    range.value = null
     readyIds.clear()
     failedIds.clear()
+    seenIds.clear()
+    nearIds.clear()
     resetGif()
 }
 
-// 与 mountObserver 的 rootMargin 语义一致：是否落在视口 ± MOUNT_MARGIN_PX 内
+// 是否落在屏幕上下的挂载范围内
 function inMountRange(el: HTMLElement) {
     const r = el.getBoundingClientRect()
-    return r.bottom >= -MOUNT_MARGIN_PX && r.top <= window.innerHeight + MOUNT_MARGIN_PX
+    const margin = MOUNT_SCREENS * window.innerHeight
+    return r.bottom >= -margin && r.top <= window.innerHeight + margin
+}
+
+// 卡片在屏幕上的位置，不要求它在网页里；供退出看图时滚回那张照片
+function locate(id: string) {
+    const el = containerRef.value
+    if (!el || props.collapsed || !cardList.value.some(c => c.photo.id === id)) return null
+    for (const col of columns.value)
+        for (const c of col) if (c.p.id === id) return { top: gridTop(el) + c.top, height: c.height }
+    return null
 }
 
 onMounted(() => {
     if (!containerRef.value) return
     registerGroupEl(containerRef.value)
+    stopLocator = registerLocator(locate)
+    stopViewport = onViewportChange(containerRef.value.parentElement ?? document.body, onViewport)
 
-    mountObserver = new IntersectionObserver(
-        (entries) => {
-            for (const entry of entries) {
-                if (entry.isIntersecting) mountGroup()
-            }
-        },
-        { rootMargin: MOUNT_MARGIN, threshold: 0 }
-    )
     unmountObserver = new IntersectionObserver(
         (entries) => {
             for (const entry of entries) {
@@ -363,7 +434,6 @@ onMounted(() => {
         { rootMargin: UNMOUNT_MARGIN, threshold: 0 }
     )
 
-    mountObserver.observe(containerRef.value)
     unmountObserver.observe(containerRef.value)
 
     // 视窗内的分组首次渲染时直接挂载，避免先画一帧骨架；用 nextTick 等估算高度生效后再判断位置
@@ -373,8 +443,9 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-    mountObserver?.disconnect()
     unmountObserver?.disconnect()
+    stopViewport?.()
+    stopLocator?.()
     if (containerRef.value) unregisterGroupEl(containerRef.value)
 })
 
@@ -484,11 +555,9 @@ html.dark .day-mark.all {
 }
 
 .masonry-col {
+    position: relative;
     flex: 1 1 0;
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--grid-gap);
 }
 
 .collapsed-placeholder {
@@ -537,6 +606,9 @@ html.dark .day-mark.all {
 }
 
 .card {
+    position: absolute;
+    left: 0;
+    right: 0;
     display: block;
     text-decoration: none;
     color: inherit;
@@ -587,6 +659,12 @@ html.dark .day-mark.all {
 
 .card-inner.ready .thumb-img {
     opacity: 1;
+}
+
+/* 本次打开网页期间已经显示过的照片：一开始就可见，不再淡入（悬浮放大的过渡保留） */
+.card-inner:where(.seen) .thumb-img {
+    opacity: 1;
+    transition: transform 0.4s ease;
 }
 
 .thumb-ph {
@@ -647,7 +725,6 @@ html.dark .day-mark.all {
    经根节点的 CSS 变量 --stack-step、--stack-spread 传入，在那里调整。
    isolation 让 .card 自成层叠上下文，负 z-index 不会漏到卡片之外 */
 .card.is-seq {
-    position: relative;
     isolation: isolate;
 }
 
@@ -685,6 +762,12 @@ html.dark .day-mark.all {
 /* 封面就绪后叠层才淡入，与卡面同步 */
 .card-inner.ready ~ .stack-layer {
     opacity: 1;
+}
+
+/* 封面不淡入时叠层也直接出现，只保留悬浮展开的过渡 */
+.card-inner.seen ~ .stack-layer {
+    opacity: 1;
+    transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.45s ease;
 }
 
 /* 悬浮：不像单张那样放大图片，而是整叠沿对角线展开并回到卡片格子的正中——静止时封面与其他卡片对齐、叠层只向右下伸出；
@@ -889,6 +972,10 @@ html.dark .select-mark.on {
 
 :global(html[data-motion='low'] .photo-group .stack-layer) {
     transition: opacity 0.2s ease, box-shadow 0.3s ease, background-color 0.4s;
+}
+
+:global(html[data-motion='low'] .photo-group .card-inner.seen ~ .stack-layer) {
+    transition: none;
 }
 
 /* 低动效：叠层保持静止的错开位置，悬浮时不拉开、不抬起 */

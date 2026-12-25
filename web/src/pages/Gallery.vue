@@ -286,6 +286,7 @@ import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import GalleryFilterBar from '../components/gallery/GalleryFilterBar.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
+import { locateCard, type CardBox } from '../components/gallery/cardWindow'
 import {
   gridWidth, columnCount, packSmallDays, registerGroupEl, unregisterGroupEl,
   type MonthItem,
@@ -692,13 +693,12 @@ const findCard = (id: string) =>
   document.querySelector<HTMLElement>(`.gallery-content .card[data-pid="${CSS.escape(id)}"]`)
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
 
-function centerOn(el: HTMLElement) {
-  const r = el.getBoundingClientRect()
+function centerOn(r: CardBox, instant = false) {
   const vh = window.innerHeight
   // 已经完整落在视口中间一段就不动
-  if (r.top >= Math.max(vh * 0.12, position.pinBottom()) && r.bottom <= vh * 0.88) return
+  if (r.top >= Math.max(vh * 0.12, position.pinBottom()) && r.top + r.height <= vh * 0.88) return
   const top = window.scrollY + r.top + r.height / 2 - vh / 2
-  window.scrollTo({ top: Math.max(0, top), behavior: isLow.value ? ('instant' as ScrollBehavior) : 'smooth' })
+  window.scrollTo({ top: Math.max(0, top), behavior: instant || isLow.value ? ('instant' as ScrollBehavior) : 'smooth' })
 }
 
 async function onViewerExit(lastId: string) {
@@ -706,21 +706,16 @@ async function onViewerExit(lastId: string) {
   const place = photoPlace.value.get(lastId)
   if (!place) return
   await nextTick() // 等查看器开始淡出（页面滚动此时仍锁着，视口被冻结时程序里的 scrollTo 照常生效）
-  let card = findCard(place.card)
-  if (!card) {
-    // 卡片所在的分组离视口太远还没挂载：先跳到那一天（查看器正在淡出，盖住这一跳），等分组挂载
-    const anchor = place.anchors.map((id) => document.getElementById(id)).find((el): el is HTMLElement => !!el)
-    if (!anchor) return
-    const top = window.scrollY + anchor.getBoundingClientRect().top - window.innerHeight / 3
-    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' as ScrollBehavior })
-    for (let i = 0; i < 12 && !card; i++) {
-      await nextFrame()
-      card = findCard(place.card)
-    }
-    // 那一天被折叠了：停在日期标题处
-    if (!card) return
-  }
-  centerOn(card)
+  const card = findCard(place.card)
+  if (card) return centerOn(card.getBoundingClientRect())
+  // 卡片离屏幕太远、不在网页里：按布局算出它的位置直接跳过去（查看器正在淡出，盖住这一跳）
+  const box = locateCard(place.card)
+  if (box) return centerOn(box, true)
+  // 那一天被折叠了：停在日期标题处
+  const anchor = place.anchors.map((id) => document.getElementById(id)).find((el): el is HTMLElement => !!el)
+  if (!anchor) return
+  const top = window.scrollY + anchor.getBoundingClientRect().top - window.innerHeight / 3
+  window.scrollTo({ top: Math.max(0, top), behavior: 'instant' as ScrollBehavior })
 }
 
 // ---- 选择模式：批量加入 / 移出相册 ----
