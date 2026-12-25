@@ -33,10 +33,13 @@
   | 预设的任何改动 | `presets-changed` + `suggestions-changed` | 建议抽屉、预设管理 |
   | 确认、批量收入、合并建议 | `albums-changed` + `suggestions-changed` | 相册各处、建议抽屉 |
   | 忽略、取消忽略建议 | `suggestions-changed` | 建议抽屉 |
+  | 放进垃圾桶、恢复、改默认删除的文件类型 | `trash-changed` | 垃圾桶 store：画廊垃圾桶按钮的张数、卡片标记、查看器、垃圾桶页 |
+  | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
+  | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
-  - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store），不要定时去查。
+  - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store，垃圾桶用 `web/src/stores/trash.ts`），不要定时去查。垃圾桶 store 另在收到不带 `photos` 的 `photos-changed` 时重读，因为移除图库、重置会让垃圾桶里的照片消失而不发 `trash-changed`。
   - 断线重连后整体重读一次，断开期间的通知收不到。
   - 后端新增会改数据的接口，要在 `server/test/route-notifications.test.ts` 登记：发哪些通知，或为什么不用发。漏登记测试会失败。
 - **口径可以不同，但要写明**：名字或注释里说清楚各算的是什么（例如含不含残留缓存）。没写明的差异按算错处理。
@@ -107,6 +110,12 @@
 | 画廊侧栏按日 / 按月算哪几天、位置、张数、器材和说明文字 | `web/src/components/gallery/sidebarStats.ts`（读到哪天取自上一行的 `browsingDay`；选的是日还是月在 `web/src/composables/sidebarRange.ts`） | `MonthSidebar.vue`、`SidebarMiniMap.vue` | 行为：`sidebar-stats.test.ts` |
 | 画廊日期标签文字（日期 + 地点） | `web/src/utils/dayPlaceLabel.ts` 的 `dayPlaceLabel`、`withPlace` | 日标题、并排行标签、固定行 | 无 |
 | 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「跟随系统」的判断在 `web/src/utils/dayNight.ts`（系统深浅色取 `prefers-color-scheme`），首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图和星图底图、设置里的说明文字 | 行为：`day-night.test.ts` |
+| 垃圾桶里有哪些照片、先后顺序、各有哪些类型的文件、上次没删成的原因、清单版本 | `server/src/services/trash.ts` 的 `trashState`（顺序按 `addedAt`；文件类型由 `kind` 按 `isRawPath` 和 `.jpg` / `.jpeg` 后缀分 `jpg` / `raw` / `other`；版本 `rev` 是整份清单的哈希）。界面只读 `web/src/stores/trash.ts`，画廊卡片标记、按钮张数、查看器、垃圾桶页都从它取 | 画廊、查看器、垃圾桶页 | 行为：`trash.test.ts` |
+| 一次删除涉及哪些照片、各类文件几个（确认框的张数和文件数、删除按钮能不能点） | 界面：`web/src/utils/trashFiles.ts` 的 `deletion`、`filesText`，单张、选中、全部共用；`jpg` 选项同时包括 `other`。服务端 `startDelete` 按传来的 `ids` 和 `kinds` 从当前垃圾桶重新取路径，`rev` 不一致就拒绝，所以路径和最终范围只以服务端为准 | 垃圾桶页的三种删除、确认框 | 行为：`trash-web.test.ts`、`trash.test.ts` |
+| 垃圾桶默认删哪类文件 | `settings.trashFiles`，经 `services/trash.ts` 的 `getDefaultFiles` 读（无效值按 `both`），随垃圾桶状态给出 `defaultFiles`；勾选怎样切换在 `trashFiles.ts` 的 `toggleFile` | 垃圾桶页文件选择的初始值、设置 → 图库 → 删除照片 | 行为：`trash-web.test.ts` |
+| 文件能不能、有没有放进 Windows 回收站，失败原因 | `server/src/services/recycleBin.ts` 的 `openRecycler`（全软件删除原图只走这里）；删除前的文件核对在 `trash.ts` 的 `deleteOne`（对照 `filesAtAdd`），原因文字在 `trash.ts` 的 `FAILURE_TEXT` | 垃圾桶页删除 | 行为：`recycle-bin.test.ts`、`trash.test.ts` |
+| 已删除照片的手动数据保留多久、哪个还原文件算原来那张 | `server/src/services/deletedPhotos.ts`：`KEEP_DAYS`、`purgeDeletedPhotos`（到期清除）、`deletedPhotoOf`（路径、大小、修改时间都相等）、`isDeletedPhotoId`（新 id 避开） | 启动和每日清理、扫描 | 行为：`trash.test.ts` |
+| 确认框是否已跳过（「以后不再显示」） | `web/src/composables/confirmSkip.ts`（`isSkipped`、`skipConfirm`、`restoreConfirms`；新确认框在 `IDS` 登记） | 画廊、查看器、垃圾桶页的确认框，设置 → 外观 → 确认弹窗 | 行为：`trash-web.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。
@@ -116,6 +125,7 @@
 ### 还没统一（不要当成来源照抄；按第 1 节开 Issue 安排统一，收好后挪进上表）
 
 - 改完的通知不全：换地图密钥、改相册墙背景参数后不推送事件，其他已打开的窗口要手动刷新才会用上。
+- 扫描清理掉垃圾桶里的照片（文件在软件外被删）时不发 `trash-changed`，扫描结束通常也不发 `photos-changed`，垃圾桶 store 不重读：画廊垃圾桶按钮的张数会多算，直到下一次垃圾桶变化、打开垃圾桶页或刷新页面。垃圾桶页打开时重读，且只显示还在库里的照片，不受影响。
 
 上表和本节都不是全量普查的结果；没列到的数据按第 3 节查。
 
