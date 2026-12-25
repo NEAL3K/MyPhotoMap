@@ -824,7 +824,7 @@ const { transformStyle, isZoomed, isDragging, isMoving, focusView, scale, target
 const {
     trash, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
     toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
-} = useViewerTrash({ photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, close, notify })
+} = useViewerTrash({ photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
 
 // ---- 放大瓦片 ----
 // 有预览的照片放大到比预览更清晰时，不在浏览器里加载整张原图，而是向服务器按视口请求 512×512 的小块（见 useTileLayer.ts）；

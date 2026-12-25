@@ -24,7 +24,6 @@ export function useViewerTrash(o: {
   isZoomed: Ref<boolean>
   frameRef: Ref<HTMLElement | null>
   select: (id: string) => void
-  close: () => void
   notify: (text: string, error?: boolean, action?: NoticeAction) => void
 }) {
   const trash = useTrashStore()
@@ -40,8 +39,8 @@ export function useViewerTrash(o: {
   const shownImage = () =>
     o.frameRef.value?.querySelector<HTMLImageElement>('.base-img.loaded') ?? o.frameRef.value?.querySelector<HTMLImageElement>('.thumb-img') ?? null
 
-  /** 点图标：不在垃圾桶里的放进去，已在的放回 */
   let putting = false
+  /** 画廊大图右下角的垃圾桶图标和恢复按钮 */
   function toggle() {
     if (putting || (inTrash.value && isSkipped('trash.put') && repeatedClick('trash.put'))) return
     if (inTrash.value) void putBack()

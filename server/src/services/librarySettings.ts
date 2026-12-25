@@ -20,6 +20,7 @@ const KEY_DISABLED_FEATURES = 'libraryDisabledFeatures'
 const KEY_LAST_SCAN_AT = 'libraryLastScanAt'
 const KEY_PREVIEW_CACHE_LIMIT = 'previewCacheLimitBytes'
 const KEY_SCAN_THREADS = 'scanThreadCount'
+const KEY_HEIC_DECODES = 'heicDecodeCount'
 
 export const DEFAULT_PREVIEW_CACHE_LIMIT_MB = 1024 // 默认 1 GB
 export const MIN_PREVIEW_CACHE_LIMIT_MB = 16
@@ -72,6 +73,37 @@ export function setScanThreads(value: number): number {
   setSetting(KEY_SCAN_THREADS, String(clamped))
   return clamped
 }
+
+// 同时解码几张 HEIC 时，扫描大约占多少内存（GB）：实测的几个点，中间按直线估
+const HEIC_MEMORY_GB = [[1, 0.7], [4, 1.6], [8, 2.8], [12, 3.5], [16, 4.3]] as const
+
+export function heicMemoryGb(count: number): number {
+  let i = 1
+  while (i < HEIC_MEMORY_GB.length - 1 && count > HEIC_MEMORY_GB[i][0]) i++
+  const [n0, m0] = HEIC_MEMORY_GB[i - 1]
+  const [n1, m1] = HEIC_MEMORY_GB[i]
+  return m0 + ((m1 - m0) * (count - n0)) / (n1 - n0)
+}
+
+/** 没改过时的 HEIC 同时解码数：占用不超过电脑内存的四分之一，也不超过物理核心数（再多提速很小） */
+export function defaultHeicDecodes(totalBytes = os.totalmem(), physicalCores = getCpuThreadInfo().physicalCores): number {
+  let n = 1
+  while (n < physicalCores && heicMemoryGb(n + 1) <= totalBytes / 1024 ** 3 / 4) n++
+  return n
+}
+
+/** 用户选的 HEIC 同时解码数；没选过时为默认值。实际用几张还要看扫描线程数，见 getHeicDecodes */
+export function getHeicDecodeChoice(): number {
+  const n = Number(getSetting(KEY_HEIC_DECODES))
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, getCpuThreadInfo().maxThreads) : defaultHeicDecodes()
+}
+
+export function setHeicDecodeChoice(value: number): void {
+  setSetting(KEY_HEIC_DECODES, String(clampScanThreads(value)))
+}
+
+/** 实际同时解码几张 HEIC：不超过扫描线程数。线程调低时跟着降，但不改用户的选择 */
+export const getHeicDecodes = (threads = getScanThreads()): number => Math.min(getHeicDecodeChoice(), threads)
 
 export function keyOf(root: string | null): string {
   if (root === null) return '__null__'

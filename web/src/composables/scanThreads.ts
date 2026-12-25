@@ -1,8 +1,9 @@
 /**
  * 扫描线程数的全局共享状态：设置页、添加图库确认页、重新扫描内联面板、批量重新扫描共用同一份。
+ * HEIC 同时解码数一起放在这里：它不超过扫描线程数，只在设置页调。
  * 读取与保存走 /api/config/scan-threads（后端持久化在 settings 表）。
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 export interface ScanThreadsState {
   threadCount: number
@@ -10,6 +11,8 @@ export interface ScanThreadsState {
   physicalCores: number
   logicalCores: number
   maxThreads: number
+  heicDecodeChoice?: number
+  heicMemoryGb?: number[]
 }
 
 const threadCount = ref(4)
@@ -17,6 +20,17 @@ const defaultThreads = ref(4)
 const physicalCores = ref(4)
 const logicalCores = ref(4)
 const maxThreads = ref(4)
+// 用户选的 HEIC 同时解码数；扫描线程调低时实际用的跟着降，调回来就恢复
+const heicChoice = ref(1)
+let savedHeicChoice = 1
+const heicMemoryGb = ref<number[]>([])
+const heicSaving = ref(false)
+const heicError = ref('')
+const heicDecodes = computed({
+  get: () => Math.min(heicChoice.value, threadCount.value),
+  // 拖到头又停在原处的不算改过
+  set: (v: number) => { if (v !== heicDecodes.value) heicChoice.value = v },
+})
 const loaded = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -34,6 +48,8 @@ function apply(data: Partial<ScanThreadsState>) {
   logicalCores.value = logi
   defaultThreads.value = def
   threadCount.value = cur
+  if (data.heicDecodeChoice) heicChoice.value = savedHeicChoice = data.heicDecodeChoice
+  if (data.heicMemoryGb) heicMemoryGb.value = data.heicMemoryGb
 }
 
 export function clampThreadCount(value: number): number {
@@ -125,8 +141,35 @@ export async function saveScanThreads(value: number): Promise<number> {
   }
 }
 
+/** 保存 HEIC 同时解码数；没有真的改动时不存，默认值就还是默认值 */
+export async function saveHeicDecodes(): Promise<void> {
+  if (heicChoice.value === savedHeicChoice) return
+  heicSaving.value = true
+  heicError.value = ''
+  try {
+    const res = await fetch('/api/config/scan-threads', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ heicDecodeChoice: heicChoice.value }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
+    apply(data)
+  } catch (e: any) {
+    heicChoice.value = savedHeicChoice
+    heicError.value = `保存失败：${e?.message || e}`
+  } finally {
+    heicSaving.value = false
+  }
+}
+
 export function useScanThreads() {
   return {
+    heicDecodes,
+    heicMemoryGb,
+    heicSaving,
+    heicError,
+    saveHeicDecodes,
     threadCount,
     defaultThreads,
     physicalCores,

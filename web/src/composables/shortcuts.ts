@@ -19,6 +19,8 @@ export type ShortcutId =
   | 'viewer.portfolio'
   | 'viewer.info'
   | 'viewer.source'
+  | 'viewer.trash'
+  | 'viewer.undoTrash'
   | 'suggest.dismiss'
   | 'suggest.restore'
   | 'globe.replay'
