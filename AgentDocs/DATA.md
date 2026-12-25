@@ -213,7 +213,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 成片文件夹、常驻地、相册墙背景参数、扫描线程数、HEIC 同时解码张数、高像素预览缓存上限、垃圾桶默认删哪类文件 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`heicDecodeCount`、`previewCacheLimitBytes`、`trashFiles`（`both` / `jpg` / `raw` / `none`，没有或无效时按 `both`） | 重置数据库 |
 | 软件垃圾桶里的照片 | `trash` | 恢复、删除完成；照片行被删（扫描清理、移除图库）；重置数据库 |
 | 由软件删除的照片保留的手动数据 | `deleted_photos`、`deleted_files`，以及仍留在 `album_photos`、`album_moves`、`albums.coverPhotoId` 里的记录 | 到期：`deletedAt` 早于等于 `KEEP_DAYS`（30）天前，由 `purgeDeletedPhotos` 清，照片已在库里的不清；每个 `deleted_files` 行按自己的 `deletedAt` 到期。启动时一次（升级受阻时不跑）、之后每 24 小时、每次扫描处理前各调一次。重置数据库 |
-| 跳过了哪些确认框 | 前端 `localStorage` 的 `skipped-confirms`（`trash.put`、`trash.delete`，见 `web/src/composables/confirmSkip.ts`） | 设置 → 外观 → 确认弹窗 →「全部恢复」；换浏览器或清除站点数据 |
+| 关掉了哪些确认框（「以后不再显示」） | `settings`：`skippedConfirms`（JSON 字符串数组，元素是 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记的标识；读写只走 `server/src/services/confirmSkip.ts`，一次只追加一个或整体清空，坏值按空数组） | 设置 → 通用 → 确认弹窗 →「全部恢复」；重置数据库 |
 | 图库级设置（预览方式、已关闭的项、上次扫描时间） | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | 移除图库；重置数据库 |
 | API 密钥、用量 | `api-usage.sqlite3` | 界面里删除；**重置数据库不会清** |
 

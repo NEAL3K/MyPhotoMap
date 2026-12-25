@@ -214,7 +214,7 @@ cd server && pnpm add -g link:.
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
 - [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图与 3D 地形
-- [docs/settings.md](docs/settings.md) — 设置中心：外观、快捷键、图库配置、API 密钥与额度
+- [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、API 密钥与额度
 - [docs/install.md](docs/install.md) — Windows 安装版：控制面板、增量更新、升级备份与发布流程
 - [packaging/README.md](packaging/README.md) — 打包脚本参数与控制面板启动参数
 
