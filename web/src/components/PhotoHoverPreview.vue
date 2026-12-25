@@ -18,12 +18,12 @@
         @leave="onLeave"
       >
         <div
-          v-if="isVisible"
+          v-if="isVisible || card"
           ref="floatingRef"
           class="hover-card-wrapper"
-          :style="floatingStyles"
-          @mouseenter="handleCardMouseEnter"
-          @mouseleave="handleCardMouseLeave"
+          :style="card ? { position: 'fixed', left: card.x + 'px', top: card.y + 'px' } : floatingStyles"
+          @mouseenter="card ? emit('hold') : handleCardMouseEnter()"
+          @mouseleave="card ? emit('dismiss') : handleCardMouseLeave()"
         >
         <!-- 聚合点：显示缩略图网格 -->
         <div v-if="isCluster && clusteredPhotos?.length" class="cluster-preview">
@@ -48,7 +48,9 @@
         </div>
 
         <!-- 单个照片：显示详细预览 -->
-        <div v-else-if="marker" class="single-preview">
+        <component v-else-if="marker" :is="card ? 'button' : 'div'" class="single-preview"
+          :class="{ 'spot-card': card }" :aria-label="card?.label" @click="card && emit('open')"
+          @keydown.esc="card && emit('dismiss')">
           <div class="preview-image-container">
             <img
               :src="marker.thumbnailUrl"
@@ -57,7 +59,8 @@
               loading="lazy"
             />
           </div>
-          <div class="preview-info">
+          <div v-if="card" class="spot-label"><span v-if="card.name">{{ card.name }}</span>{{ card.count }}</div>
+          <div v-else class="preview-info">
             <h3 v-if="marker.title" class="preview-title">{{ marker.title }}</h3>
             <div class="preview-meta">
               <div v-if="marker.city" class="meta-item">
@@ -78,7 +81,7 @@
               </div>
             </div>
           </div>
-        </div>
+        </component>
         </div>
       </Transition>
     </Teleport>
@@ -90,7 +93,9 @@ import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { computePosition, flip, shift, offset as floatingOffset, autoUpdate } from '@floating-ui/dom'
 import type { PhotoMarker } from '../utils/clustering'
 
+const emit = defineEmits(['hold', 'dismiss', 'open'])
 interface Props {
+  card?: { x: number; y: number; label: string; name: string; count: string }
   marker?: PhotoMarker
   isCluster?: boolean
   clusteredPhotos?: PhotoMarker[]
@@ -455,4 +460,20 @@ html.dark .meta-item {
   opacity: 0;
   transform: scale(0.95) translateY(4px);
 }
+
+.single-preview.spot-card {
+  display: block;
+  width: 156px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: #121e33;
+  color: #fff4da;
+  cursor: pointer;
+  box-shadow: 0 4px 18px #0008;
+}
+.spot-card:focus-visible { outline: 2px solid white; }
+.spot-card .preview-image-container { height: 94px; }
+.spot-label { display: flex; justify-content: center; gap: 8px; padding: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.spot-label span { overflow: hidden; text-overflow: ellipsis; }
 </style>

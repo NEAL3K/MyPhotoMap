@@ -5,6 +5,7 @@ import type {
   BackgroundLayerSpecification, CircleLayerSpecification, ExpressionSpecification, FillLayerSpecification,
   LineLayerSpecification, SymbolLayerSpecification,
 } from 'mapbox-gl'
+import { takenMs } from './localDay'
 import type { PhotoMarker } from './clustering'
 
 export interface NightLight {
@@ -17,12 +18,12 @@ export interface NightLight {
 /** 同一座城市里，离灯超过这个距离（公里）的照片另起一盏：市区只有一盏，自驾路线连成一串 */
 export const LIGHT_RADIUS_KM = 40
 
-/** 灯光淡出、气泡淡入的缩放区间；低动效时在中点直接切换 */
+/** 灯光淡出、位置光点淡入的缩放区间；低动效时在中点直接切换 */
 export const FADE_START = 8
 export const FADE_END = 9
 export const FADE_MID = (FADE_START + FADE_END) / 2
 
-/** 点灯后的落点范围：最低已经完全变成气泡，最高停在街区一级 */
+/** 点灯后的落点范围：最低已经完全变成位置光点，最高停在街区一级 */
 export const LANDING_MIN_ZOOM = 9.3
 export const LANDING_MAX_ZOOM = 14
 
@@ -101,6 +102,45 @@ export function buildLights(markers: PhotoMarker[]): NightLight[] {
   return [...cities.values()].flatMap((c) => splitCity(c.city, c.photos)).sort((a, b) => a.count - b.count)
 }
 
+// 以编号最小的照片为固定中心。球面直角坐标分桶，跨格、跨日期变更线也能找到近邻。
+export function buildSpots(markers: PhotoMarker[]): NightLight[] {
+  const size = 0.005 // 公里
+  const bins = new Map<string, NightLight[]>()
+  const spots: NightLight[] = []
+  for (const p of [...markers].sort((a, b) => a.id.localeCompare(b.id))) {
+    const lat = p.latitude * DEG, lon = p.longitude * DEG
+    const r = EARTH_KM / size
+    const [x, y, z] = [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]
+      .map(v => Math.floor(v * r))
+    const lngLat: [number, number] = [p.longitude, p.latitude]
+    let nearest: NightLight | undefined
+    let best = size
+    for (let i = x - 1; i <= x + 1; i++)
+      for (let j = y - 1; j <= y + 1; j++)
+        for (let k = z - 1; k <= z + 1; k++) {
+          for (const spot of bins.get([i, j, k].join()) ?? []) {
+            const d = distanceKm(spot.lngLat, lngLat)
+            if (d <= best) { best = d; nearest = spot }
+          }
+        }
+    if (!nearest) {
+      nearest = { lngLat, photos: [], count: 0, name: '' }
+      const key = [x, y, z].join()
+      if (!bins.has(key)) bins.set(key, [])
+      bins.get(key)!.push(nearest)
+      spots.push(nearest)
+    }
+    nearest.photos.push(p)
+    nearest.count++
+  }
+  for (const spot of spots) {
+    spot.photos.sort((a, b) => (takenMs(a) ?? Infinity) - (takenMs(b) ?? Infinity))
+    spot.name = spot.photos.find(p => p.locationName?.trim())?.locationName?.trim()
+      || spot.photos.find(p => p.city?.trim())?.city?.trim() || ''
+  }
+  return spots
+}
+
 export const lightLabel = (l: Pick<NightLight, 'name' | 'count'>): string => {
   const count = `${l.count.toLocaleString()} 张`
   return l.name ? `${l.name} · ${count}` : count
@@ -120,7 +160,7 @@ export function lightsGeoJSON(lights: NightLight[]) {
   }
 }
 
-/** 当前缩放下灯光还剩多少（1 = 全是灯光，0 = 全是气泡） */
+/** 当前缩放下灯光还剩多少（1 = 全是灯光，0 = 全是位置光点） */
 export function lightsShare(zoom: number, lowMotion: boolean): number {
   if (lowMotion) return zoom < FADE_MID ? 1 : 0
   return Math.min(1, Math.max(0, (FADE_END - zoom) / (FADE_END - FADE_START)))
@@ -160,6 +200,13 @@ export const LIGHT_LAYERS: readonly CircleLayerSpecification[] = [
   layer('night-lights-glow', { 'circle-radius': radius(4.5, 15), 'circle-color': color('255, 190, 90', 0.6, 0.9), 'circle-blur': 0.9 }),
   layer('night-lights-core', { 'circle-radius': radius(1.7, 4.2), 'circle-color': color('255, 244, 218', 0.95, 1), 'circle-blur': 0.35 }),
 ]
+
+export const SPOTS_SOURCE_ID = 'night-spots'
+export const SPOT_LAYERS: CircleLayerSpecification[] = LIGHT_LAYERS.map((l, i) => ({
+  ...l, id: l.id.replace('lights', 'spots'), source: SPOTS_SOURCE_ID,
+  minzoom: FADE_START, maxzoom: 24,
+  paint: { ...l.paint, 'circle-radius': [byStrength(9, 17), byStrength(4, 8), byStrength(1.6, 3)][i] },
+}))
 
 export const NIGHT_PLACES_SOURCE_ID = 'night-places'
 export const NIGHT_PLACES_SOURCE = { type: 'vector' as const, url: 'mapbox://mapbox.mapbox-streets-v8' }
@@ -203,6 +250,16 @@ export const NIGHT_GROUND_LAYERS: readonly (BackgroundLayerSpecification | FillL
     'source-layer': 'water',
     slot: 'bottom',
     paint: { 'fill-color': 'rgb(5, 10, 24)', 'fill-emissive-strength': 1, 'fill-antialias': false },
+  },
+  {
+    id: 'night-roads', type: 'line', source: NIGHT_PLACES_SOURCE_ID, 'source-layer': 'road',
+    slot: 'middle', minzoom: FADE_START,
+    filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'street', 'street_limited']]],
+    paint: {
+      'line-color': '#859ac2', 'line-emissive-strength': 1,
+      'line-opacity': ['interpolate', ['linear'], ['zoom'], FADE_START, 0, 12, 0.17],
+      'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.45, 16, 1.2],
+    },
   },
   {
     id: 'night-borders',
@@ -254,8 +311,9 @@ export const NIGHT_PLACES_LAYER: SymbolLayerSpecification = {
   },
 }
 
-export const lightsOpacity = (visible: boolean, lowMotion: boolean): number | ExpressionSpecification => {
+export const lightsOpacity = (visible: boolean, lowMotion: boolean, spots = false): number | ExpressionSpecification => {
   if (!visible) return 0
-  if (lowMotion) return ['step', ['zoom'], 1, FADE_MID, 0]
-  return ['interpolate', ['linear'], ['zoom'], FADE_START, 1, FADE_END, 0]
+  const from = spots ? 0 : 1, to = 1 - from
+  if (lowMotion) return ['step', ['zoom'], from, FADE_MID, to]
+  return ['interpolate', ['linear'], ['zoom'], FADE_START, from, FADE_END, to]
 }

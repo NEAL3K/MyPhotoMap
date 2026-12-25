@@ -1,6 +1,7 @@
+import { mapPhotoList } from '../../web/src/utils/mapPhotoList'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FADE_END, FADE_MID, FADE_START, LANDING_MIN_ZOOM, buildLights, lightCity, lightLabel, lightStrength, lightsShare } from '../../web/src/utils/nightLights'
+import { FADE_END, FADE_MID, FADE_START, LANDING_MIN_ZOOM, buildLights, buildSpots, lightCity, lightLabel, lightStrength, lightsShare } from '../../web/src/utils/nightLights'
 import { basemapConfig, sanitizeLayers } from '../../web/src/utils/globeLayers'
 import type { PhotoMarker } from '../../web/src/utils/clustering'
 
@@ -49,7 +50,7 @@ test('强度随张数增加并压住差距，1 张为 0，不超过 1', () => {
   assert.equal(lightStrength(100000), 1)
 })
 
-test('灯光与气泡按缩放交接，低动效直接切换，点灯落点已全是气泡', () => {
+test('城市灯与位置光点按缩放交接，低动效直接切换，点灯落点已全是位置光点', () => {
   assert.equal(lightsShare(FADE_START, false), 1)
   assert.equal(lightsShare(FADE_MID, false), 0.5)
   assert.equal(lightsShare(FADE_END, false), 0)
@@ -64,4 +65,30 @@ test('夜景不随日夜外观变亮；选择能存取，不认识的底图退�
   assert.deepEqual(basemapConfig('satellite', 'night'), { lightPreset: 'night' })
   assert.equal(sanitizeLayers({ basemap: 'night' }).basemap, 'night')
   assert.equal(sanitizeLayers({ basemap: 'other' }).basemap, 'standard')
+})
+
+test('位置光点跨格合并 5 米内的照片，顺序固定，封面按真实拍摄时间选取', () => {
+  const a = photo(0, 0, null, { dateTaken: '2020-01-01T10:00:00', tzOffset: '+00:00' })
+  const b = photo(-0.00002, 0, null, { dateTaken: '2020-01-01T11:00:00', tzOffset: '+02:00', locationName: '甲地' })
+  const c = photo(0.001, 0, null)
+  const spots = buildSpots([a, b, c])
+  assert.deepEqual(spots, buildSpots([c, b, a]))
+  assert.equal(spots.length, 2)
+  const pair = spots.find(p => p.count === 2)!
+  assert.deepEqual(pair.photos, [b, a])
+  assert.equal(lightLabel(pair), '甲地 · 2 张')
+  assert.equal(lightLabel(spots.find(p => p.count === 1)!), '1 张')
+})
+
+test('几百张照片分批取回，恢复指定顺序，缺图时拒绝打开', async () => {
+  const ids = Array.from({ length: 600 }, (_, i) => String(i).padStart(36, '0'))
+  let requests = 0
+  const photos = await mapPhotoList(ids, async query => {
+    requests++
+    assert.ok(query.length <= 3501)
+    return query.split(',').reverse().map(id => ({ id }))
+  })
+  assert.ok(requests > 1)
+  assert.deepEqual(photos.map(p => p.id), ids)
+  await assert.rejects(mapPhotoList(['a', 'b'], async () => [{ id: 'a' }]))
 })

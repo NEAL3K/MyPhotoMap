@@ -217,6 +217,10 @@ async function requestPhotos(): Promise<Photo[]> {
   if (!res.ok) throw new Error(await res.text())
   const data = await res.json()
 
+  return parsePhotos(data)
+}
+
+export function parsePhotos(data: unknown[]): Photo[] {
   // 统一在 Store 中解析 exif，避免各个组件重复解析
   return (data || []).map((row: any) => {
     let parsedExif: PhotoExif | null = null
