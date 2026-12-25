@@ -283,8 +283,26 @@ describe('常用地点', () => {
     assert.deepEqual(summary.namedRows, detail.namedRows)
     assert.deepEqual(summary.namedRows.map(r => [r.name, r.photoCount]), [['厨房', 1], ['整组名', 1]])
     assert.deepEqual(detail.photos.map(p => p.handName), ['厨房', '整组名'])
+    assert.deepEqual(summary.namedRows.map(r => r.favoriteNames), [[], ['家']])
     assert.deepEqual([name('a'), row('a').placeOriginalName, name('b')], ['厨房', null, '家'])
     assert.deepEqual(queryPhotos({}, {}).photos.map((p) => p.placeSource).sort(), ['favorite', 'photo'])
+  })
+
+  it('手写名和自动名只有在常用地点实际覆盖时才保留对应关系，移除后恢复', () => {
+    add('a', { gps: LAKE })
+    settle()
+    const home = createFavorite(HOME).favorite!
+    const detail = () => getPlaceGroup(row('a').placeGroupId)!
+    assert.equal(detail().photos[0].placeOriginalName, '湖边')
+    setPlaceName('a', 'group', '小院')
+    assert.deepEqual(listPlaceGroups()[0].namedRows[0].favoriteNames, ['家'])
+    setPlaceName('a', 'group', '家')
+    assert.deepEqual(detail().namedRows[0].favoriteNames, [])
+    setPlaceName('a', 'group', '小院')
+    deleteFavorite(home.id)
+    assert.deepEqual(listPlaceGroups()[0].namedRows[0].favoriteNames, [])
+    assert.equal(detail().photos[0].locationName, '小院')
+    assert.equal(detail().photos[0].placeOriginalName, null)
   })
 
   it('重叠时取圆心最近的', () => {

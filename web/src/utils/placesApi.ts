@@ -161,10 +161,46 @@ export const favoriteOf = (c: PlaceChoice, list: FavoritePlace[]) =>
 
 const has = (text: string | null | undefined, q: string) => !!text && text.toLowerCase().includes(q)
 
+// 合并只影响显示，候选本身的名字、坐标、星标和保存值保持不变。
+export function placeLabel(name: string, originals: readonly string[]) {
+  const other = originals.filter(n => n !== name)
+  return other.length ? `${name}（${other.join('、')}）` : name
+}
+
+type DisplayPhoto = { locationName: string | null; placeOriginalName?: string | null }
+
+/** 每个常用地点只列本组实际被覆盖的原地名，按照片顺序去重。 */
+export function coveredNames(photos: readonly DisplayPhoto[]) {
+  const result = new Map<string, string[]>()
+  for (const { locationName, placeOriginalName } of photos) {
+    if (!locationName || !placeOriginalName || locationName === placeOriginalName) continue
+    const names = result.get(locationName) ?? []
+    if (!names.includes(placeOriginalName)) names.push(placeOriginalName)
+    result.set(locationName, names)
+  }
+  return result
+}
+
+/** 先保留常用地点，再隐藏它在本组盖住的原名。推荐和异地搜索结果仍是独立的坐标。 */
+export function choiceRows(sections: PlaceChoice[][], favorites: FavoritePlace[], originals: Map<string, string[]>) {
+  const rows = sections.map(section => section.map(c => {
+    const fav = favoriteOf(c, favorites)
+    const names = fav ? originals.get(fav.name) ?? [] : []
+    return { c, fav, names, label: placeLabel(c.name || UNNAMED_PLACE, names) }
+  }))
+  // 粘贴完整标签时也不能再生成一个会把括号写入数据库的手写选项。
+  const hidden = new Set(rows.flatMap(section => section.flatMap(r =>
+    r.names.length ? [...r.names, r.label].map(n => n.toLowerCase()) : []
+  )))
+  return rows.map(section => section.filter(({ c, fav }) =>
+    fav || !c.name || !hidden.has(c.name.toLowerCase()) || !['hand', 'candidate', 'name'].includes(c.kind)
+  )).filter(section => section.length)
+}
+
 /** 输入文字时，从常用地点里找：名字和原地名都算 */
 export const matchFavorites = (list: FavoritePlace[], query: string) => {
   const q = query.trim().toLowerCase()
-  return q ? list.filter((f) => has(f.name, q) || f.originalNames.some((n) => has(n, q))) : list
+  return q ? list.filter((f) => has(placeLabel(f.name, f.originalNames), q)) : list
 }
 
 /** 相册里已有的地点：同名同城市只留最近去的那次；常用地点另外列，不重复出现 */

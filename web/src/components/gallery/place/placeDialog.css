@@ -637,7 +637,9 @@ html.dark .pe-root {
 }
 
 .pe-cand-group + .pe-cand-group {
-  margin-top: 14px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--ui-border);
 }
 
 /* 底色盖住整行，包括星 */

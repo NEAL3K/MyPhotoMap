@@ -12,9 +12,9 @@
 
   <div ref="listRef" class="pe-cands" role="group" aria-label="地名">
     <div v-for="s in rows" :key="s[0].c.key" class="pe-cand-group">
-      <div v-for="{ c, fav } in s" :key="c.key" class="pe-cand-row" :class="{ on: isOn(c) }">
+      <div v-for="{ c, fav, label } in s" :key="c.key" class="pe-cand-row" :class="{ on: isOn(c) }">
         <button type="button" class="pe-cand" :aria-pressed="isOn(c)" @click="emit('pick', c)">
-          <span class="pe-cand-name">{{ c.name || UNNAMED_PLACE }}<span v-if="c.auto" class="pe-auto-tag">自动</span></span>
+          <span class="pe-cand-name">{{ label }}<span v-if="c.auto" class="pe-auto-tag">自动</span></span>
           <span class="pe-cand-meta">{{ c.meta }}</span>
         </button>
         <!-- 实心：已经是常用地点，点开它的设置；空心：设为常用地点；没有坐标的空着，名字和说明仍对齐 -->
@@ -45,7 +45,7 @@
 <script setup lang="ts">
 /** 搜索框和地名列表。输入时先在已有的地名里找，按回车或点搜索才向高德、Google 请求。当前选中的始终可见 */
 import { computed, ref, watch } from 'vue'
-import { favoriteOf, nameChoice, searchPlaces, uniqueChoices, UNNAMED_PLACE, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
+import { choiceRows, nameChoice, searchPlaces, uniqueChoices, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
 import { STAR } from './star'
 
 const props = defineProps<{
@@ -60,6 +60,7 @@ const props = defineProps<{
   typed?: { meta: string }
   /** 每行右侧用星标出是不是常用地点；不传就没有星 */
   favorites?: FavoritePlace[]
+  originals?: Map<string, string[]>
 }>()
 const emit = defineEmits<{ (e: 'pick', c: PlaceChoice): void; (e: 'star', c: PlaceChoice): void; (e: 'open-favorite', id: number): void }>()
 
@@ -98,7 +99,7 @@ const rows = computed(() => {
   if (props.typed && q.value && !named) sections.push([{ ...nameChoice(q.value), meta: props.typed.meta }])
   // 选中的不在里面时补在最前面；和别的选项算同一个地点时，留下选中的那个
   if (props.selected && !sections.some((s) => s.some(isOn))) sections.unshift([props.selected])
-  return uniqueChoices(sections, !!props.byName).map((s) => s.map((c) => ({ c, fav: favoriteOf(c, props.favorites ?? []) })))
+  return choiceRows(uniqueChoices(sections, !!props.byName), props.favorites ?? [], props.originals ?? new Map())
 })
 
 async function search() {

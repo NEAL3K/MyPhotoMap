@@ -2,7 +2,7 @@
   <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)" />
 
   <section class="pe-right">
-    <PlacePicker ref="picker" :sections="sections" :more="favorites.length > FIRST_FAVORITES || hands.length > FIRST_HANDS" :selected="choice" :typed="{ meta: '不上地图' }" :favorites="favorites"
+    <PlacePicker ref="picker" :sections="sections" :more="favorites.length > FIRST_FAVORITES || hands.length > FIRST_HANDS" :selected="choice" :originals="originals" :typed="{ meta: '不上地图' }" :favorites="favorites"
       @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
       <button v-if="entry.current" type="button" class="pe-link" :disabled="saving" @click="save(null)">清除地点</button>
     </PlacePicker>
@@ -16,7 +16,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { PlaceGroupSummary } from '../../../stores/photos'
 import {
-  favoriteChoice, fetchHandNames, fillPlaces, handChoice, matchAlbumPlaces, matchFavorites, matchNames, suggestionChoice,
+  coveredNames, favoriteChoice, fetchHandNames, fillPlaces, handChoice, matchAlbumPlaces, matchFavorites, matchNames, suggestionChoice,
   type FavoritePlace, type HandName, type LatLng, type PlaceChoice, type PlaceSuggestion, type UnplacedPhoto,
 } from '../../../utils/placesApi'
 import { defaultPicked } from '../placeScope'
@@ -32,6 +32,7 @@ export interface FillEntry {
   suggestions: PlaceSuggestion[]
   /** 已经填过的地点（从查看器打开时） */
   current: PlaceChoice | null
+  originalName?: string | null
 }
 
 const props = defineProps<{
@@ -58,6 +59,7 @@ const saving = ref(false)
 const error = ref('')
 let initial = ''
 
+const originals = computed(() => coveredNames([{ locationName: props.entry.current?.name ?? null, placeOriginalName: props.entry.originalName }]))
 const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, name: props.entry.current ? props.entry.current.name : '未标地点', label: wallClock(p.dateTaken) })))
 const state = () => JSON.stringify([choice.value?.key ?? null, point.value, [...picked.value].sort()])
 

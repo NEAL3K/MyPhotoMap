@@ -123,7 +123,7 @@ import AlbumToast from '../album/AlbumToast.vue'
 import { useNotice } from '../../composables/useNotice'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import {
-  createFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, restoreFill, restoreName, UNNAMED_PLACE,
+  createFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
   type FavoriteChange, type FavoritePlace, type LatLng, type UnplacedGroup,
 } from '../../utils/placesApi'
 import FavoritePlacePane from './place/FavoritePlacePane.vue'
@@ -339,7 +339,7 @@ const groupRev = ref(0)
 const listRef = ref<HTMLElement | null>(null)
 const search = ref('')
 const onlyNamed = ref(false)
-type GroupRow = PlaceGroupSummary & { hand?: string }
+type GroupRow = PlaceGroupSummary & { hand?: string; favoriteNames?: string[] }
 const selectedHand = ref<string | null>(null)
 const keyOf = (id: number | null, hand?: string | null) => JSON.stringify([id, hand])
 const rowKey = (g: GroupRow) => keyOf(g.id, g.hand)
@@ -411,7 +411,8 @@ function onGroupChange(e: Event) {
 
 // ---- 列表的名称、分段、筛选 ----
 // 列表里的名称。组名本身由服务端给出（g.name）
-function groupName(g: Pick<PlaceGroupSummary, 'name'>) {
+function groupName(g: GroupRow) {
+  if (g.hand && g.favoriteNames?.length) return placeLabel(g.favoriteNames.join('、'), [g.hand])
   return g.name || UNNAMED_PLACE
 }
 /** 窄屏下拉框里的一项 */
@@ -420,7 +421,7 @@ function optionText(name: string, start: string | null, end: string | null, coun
   return `${[name, t.start + t.end].filter(Boolean).join(' ')}（${count}）`
 }
 // 显示常用地点名字的组，悬停能看到原地名
-const originalTip = (g: GroupRow) => g.hand ?? (g.favoriteName && g.baseName && g.baseName !== g.favoriteName ? `原地名：${g.baseName}` : '')
+const originalTip = (g: GroupRow) => g.hand ? groupName(g) : (g.favoriteName && g.baseName && g.baseName !== g.favoriteName ? `原地名：${g.baseName}` : '')
 
 interface GroupSection {
   key: string
@@ -459,9 +460,9 @@ const sectionsAll = computed(() => buildSections(groups.value))
 const sectionsFiltered = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q && !onlyNamed.value && !onlyIncomplete.value) return sectionsAll.value
-  const keep = (g: PlaceGroupSummary) => {
+  const keep = (g: GroupRow) => {
     if (onlyIncomplete.value && !g.incomplete) return false
-    if (q && ![g.name, onlyNamed.value ? null : g.baseName, g.city].some((v) => v?.toLowerCase().includes(q))) return false
+    if (q && ![groupName(g), onlyNamed.value ? null : g.baseName, g.city].some((v) => v?.toLowerCase().includes(q))) return false
     return true
   }
   return sectionsAll.value
@@ -612,6 +613,7 @@ async function openUnplaced(token: number, photo: Photo | null) {
     if (token !== openToken) return
     extraEntry.value = {
       id: `photo:${photo.id}`,
+      originalName: photo.placeOriginalName,
       photos: [{ id: photo.id, thumbnailUrl: photo.thumbnailUrl ?? null, dateTaken: photo.dateTaken ?? null }],
       suggestions,
       current: {

@@ -3,7 +3,7 @@
 
   <section class="pe-right">
     <template v-if="group">
-      <PlacePicker ref="picker" :sections="sections" :more="more" :selected="choice" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c.name)"
+      <PlacePicker ref="picker" :sections="sections" :more="more" :selected="choice" :originals="originals" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c.name)"
         @star="(c) => emit('star', c.name!, group!)" @open-favorite="(id) => emit('open-favorite', id)">
         <button v-if="!group.farFetchedAt" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '查找远处的知名景点' }}</button>
         <button type="button" class="pe-link" :disabled="!!busy" @click="regeocode">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
@@ -23,7 +23,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { usePhotosStore, type PlaceCandidate, type PlaceGroup } from '../../../stores/photos'
 import { distanceMeters } from '../../../utils/photoPoint'
 import {
-  favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites,
+  coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites,
   type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
 import { defaultPicked, planRestore, planSave, type NamePlan } from '../placeScope'
@@ -70,6 +70,7 @@ let token = 0
 
 const allPhotos = computed(() => group.value?.photos ?? [])
 const photos = computed(() => props.handName === null ? allPhotos.value : allPhotos.value.filter(p => p.handName === props.handName))
+const originals = computed(() => coveredNames(allPhotos.value))
 const stagePhotos = computed<PlacePhoto[]>(() => photos.value.map((p) => ({
   id: p.id, thumbnailUrl: p.thumbnailUrl, name: p.locationName, named: !!p.placeOverride, label: p.placeOverride ? `${p.placeOverride}（单独命名）` : p.locationName ?? '',
 })))
@@ -135,8 +136,9 @@ function sections(q: string, expanded: boolean): PlaceChoice[][] {
   const g = group.value
   if (!g) return []
   const cut = <T extends { name: string | null }>(list: T[]) => (q || expanded ? list : list.filter((c, i) => i < FIRST || c.name === name.value))
+  const nearby = nearbyFavorites(props.favorites, g).map(f => ({ ...f, originalNames: originals.value.get(f.name) ?? [] }))
   return [
-    matchFavorites(nearbyFavorites(props.favorites, g), q).map(favoriteChoice),
+    matchFavorites(nearby, q).map(favoriteChoice),
     cut(matchNames(hands.value, q)).map(handChoice),
     cut(matchNames(candidates.value, q)),
   ].map((s) => s.map((c) => ({ ...c, auto: c.kind !== 'favorite' && c.name === g.autoName })))

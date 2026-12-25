@@ -161,9 +161,11 @@ export interface PlaceGroupPhoto {
   locationName: string | null
   placeOverride: string | null
   handName: string | null
+  placeOriginalName: string | null
 }
 
 export interface NamedRow {
+  favoriteNames: string[]
   name: string
   photoCount: number
   coverThumbnailUrl: string | null

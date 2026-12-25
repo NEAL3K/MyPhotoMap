@@ -3,12 +3,30 @@ import test from 'node:test'
 import { distanceMeters as serverDistance } from '../src/utils/gcj02'
 import { distanceMeters, hasOwnGps, isFilled, isUnplaced, photoPoint } from '../../web/src/utils/photoPoint'
 import {
-  matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
+  choiceRows, coveredNames, favoriteChoice, nameChoice, placeLabel, matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
   type FavoritePlace, type PlaceSuggestion,
 } from '../../web/src/utils/placesApi'
 
 const fav = (id: number, name: string, lat: number, lng: number, originalNames: string[] = []): FavoritePlace => ({ id, name, lat, lng, radius: 200, photoCount: 1, originalNames })
 const group = (id: number, name: string | null, city: string | null, extra = {}) => ({ id, name, city, country: '中国', lat: 30, lng: 120, favoriteName: null, ...extra }) as any
+
+test('合并常用地点只显示本组原名，保留星标、保存值和附近其他候选', () => {
+  const home = fav(1, '家', 30, 120, ['小院', '湖边', '东门'])
+  const local = coveredNames(['小院', '湖边', '小院', '家', null].map(placeOriginalName => ({ locationName: '家', placeOriginalName })))
+  assert.equal(placeLabel('家', ['家']), '家')
+  const scoped = { ...home, originalNames: local.get('家')! }
+  for (const text of ['家', '小院', '家（小院、湖边）']) assert.deepEqual(matchFavorites([scoped], text), [scoped])
+  const rows = choiceRows([
+    [favoriteChoice(home)],
+    [{ ...nameChoice('小院'), kind: 'hand' }, nameChoice('家（小院、湖边）')],
+    ['湖边', '东门'].map(name => ({ ...nameChoice(name), kind: 'candidate' as const })),
+  ], [home], local)
+  assert.deepEqual(rows.map(s => s.map(r => r.label)), [['家（小院、湖边）'], ['东门']])
+  assert.equal(rows[0][0].fav, home)
+  assert.equal(rows[0][0].c.name, '家')
+  assert.equal(rows[0][0].c.kind, 'favorite')
+  assert.deepEqual(choiceRows([[nameChoice('小院')]], [], local)[0].map(r => r.label), ['小院'])
+})
 
 test('推荐与照片的间隔：秒、分钟、小时', () => {
   assert.equal(offsetText(0), '同一时刻')

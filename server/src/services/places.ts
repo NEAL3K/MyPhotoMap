@@ -434,18 +434,22 @@ export function getPlaceGroup(id: number) {
   }
 }
 
-type HandPhoto = { handName: string | null; thumbnailUrl: string | null; dateTaken: string | null }
+type HandPhoto = { locationName: string | null; placeOriginalName: string | null; handName: string | null; thumbnailUrl: string | null; dateTaken: string | null }
 
 // 输入与看图顺序一致，所以每个名字的第一张就是封面。
 function namedRows(photos: HandPhoto[]) {
-  type Row = { name: string; photoCount: number; coverThumbnailUrl: string | null; startWall: string | null; endWall: string | null }
+  type Row = { name: string; favoriteNames: string[]; photoCount: number; coverThumbnailUrl: string | null; startWall: string | null; endWall: string | null }
   const rows = new Map<string, Row>()
   for (const p of photos) {
     if (!p.handName) continue
     let row = rows.get(p.handName)
     if (!row) {
-      row = { name: p.handName, photoCount: 0, coverThumbnailUrl: p.thumbnailUrl, startWall: p.dateTaken, endWall: null }
+      row = { name: p.handName, favoriteNames: [], photoCount: 0, coverThumbnailUrl: p.thumbnailUrl, startWall: p.dateTaken, endWall: null }
       rows.set(p.handName, row)
+    }
+    // 只记录实际覆盖这个手写名的常用地点，不能从组中心或附近的同名候选推断。
+    if (p.placeOriginalName === p.handName && p.locationName && !row.favoriteNames.includes(p.locationName)) {
+      row.favoriteNames.push(p.locationName)
     }
     row.photoCount++
     if (p.dateTaken) row.endWall = p.dateTaken
@@ -458,7 +462,7 @@ function namedRows(photos: HandPhoto[]) {
 export function listPlaceGroups() {
   const named = new Map<number, HandPhoto[]>()
   const hand = HAND_NAME_SQL('p')
-  const items = getDB().prepare(`SELECT p.placeGroupId, p.thumbnailUrl, p.dateTaken, ${hand} AS handName
+  const items = getDB().prepare(`SELECT p.placeGroupId, p.thumbnailUrl, p.dateTaken, p.locationName, p.placeOriginalName, ${hand} AS handName
     FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE ${hand} IS NOT NULL
     ORDER BY p.dateTaken IS NULL, ${TAKEN_SQL('p')}, p.id`).iterate() as Iterable<HandPhoto & { placeGroupId: number }>
   for (const p of items) {
