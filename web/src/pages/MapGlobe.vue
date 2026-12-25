@@ -7,10 +7,18 @@
       <MapNoKeyState v-if="tokenLoaded && !token" />
       <div v-show="token" ref="mapEl" @focusin="prepareKeyboard" @keydown.esc="clearHover" class="map" :class="{ 'markers-hidden': !markersVisible }"></div>
       <button v-for="hit in keyboardHits" :key="hit.light.photos[0].id" class="spot-key"
-        :style="{ left: hit.x + 'px', top: hit.y + 'px' }" :aria-label="lightLabel(hit.light)"
-        @focus="showHit(hit)" @blur="clearHover" @keydown.esc="clearHover" @click="activate(hit)" />
-      <PhotoHoverPreview v-if="hovered?.spot" :marker="hovered.light.photos[0]" :card="card"
-        @hold="hold" @dismiss="clearHover" @open="openPhotos(hovered.light.photos)" />
+        :style="{ left: hit.x + 'px', top: hit.y + 'px' }" :aria-label="hit.spot && ring && ring.x === hit.x && ring.y === hit.y ? lightLabel(ring.group) : lightLabel(hit.light)"
+        @focus="focusHit(hit)" @blur="clearHover" @keydown.esc="clearHover" @click="activate(hit)" />
+      <div v-if="ring" class="light-ring" aria-hidden="true" :class="{ filled: ring.group.count }"
+        :style="{ width: RING_RADIUS * 2 + 'px', height: RING_RADIUS * 2 + 'px',
+          transform: 'translate(' + (ring.x - RING_RADIUS) + 'px,' + (ring.y - RING_RADIUS) + 'px)' }">
+      </div>
+      <template v-if="ring">
+        <i v-for="h in ring.hits" :key="h.light.photos[0].id" class="lit-spot"
+          :style="{ left: h.x + 'px', top: h.y + 'px' }" />
+      </template>
+      <PhotoHoverPreview v-if="ring?.group.count" :marker="ring.group.thumbs[0]" :card="card"
+        @dismiss="clearHover" @open="openRing" />
       <div v-else-if="hovered" class="app-tooltip tooltip-dark is-on light-tip" role="tooltip"
         :style="{ left: `${hovered.x}px`, top: `${hovered.y}px` }">{{ lightLabel(hovered.light) }}</div>
       <div v-if="error" role="alert" class="light-error">{{ error }}</div>
@@ -22,10 +30,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import PhotoHoverPreview from '../components/PhotoHoverPreview.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
+import { chronological, indexSpots, ringGroup, RING_RADIUS, type Hit, type Pixel } from '../utils/nightRing'
 import { mapPhotoList } from '../utils/mapPhotoList'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
@@ -134,13 +143,14 @@ watch(() => layers.value.basemap, (basemap) => {
   cancelIntro() // 入场飞行中换底图：停在当前位置，不重播
   clearHover()
   keyboardHits.value = []
+  lookup = undefined
   switchBasemap(map, basemap)
   scheduleMarkers()
 })
 
 // 开关或倍率变化：拖动倍率滑块时每次 input 都会走到这里，实时作用于地图
 watch(() => [layers.value.terrain3d, layers.value.terrainExaggeration] as const, () => {
-  if (map) applyTerrain(map, layers.value)
+  if (map) { applyTerrain(map, layers.value); refreshRing() }
   syncOcclusion()
 })
 
@@ -193,6 +203,7 @@ const setMarkersData = (list: PhotoMarker[]) => {
   })
   lights = buildLights(list)
   spots = buildSpots(list)
+  lookup = undefined
   if (map) (map.getSource(SPOTS_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(lightsGeoJSON(spots))
   if (map) lightsSource(map)?.setData(lightsGeoJSON(lights))
 }
@@ -276,84 +287,103 @@ const mountLights = (m: mapboxgl.Map) => {
   syncLightsOpacity(m)
 }
 
-type Hit = { light: NightLight; x: number; y: number; spot: boolean }
+type Ring = Pixel & { hits: Hit[]; group: ReturnType<typeof ringGroup>; touch: boolean }
+const ring = shallowRef<Ring | null>(null)
+let pointer: Pixel | null = null
+let lookup: ReturnType<typeof indexSpots> | undefined
+let touch = false
+let moving = false
 const hovered = ref<Hit | null>(null)
-const keyboardHits = ref<Hit[]>([])
+const keyboardHits = shallowRef<Hit[]>([])
 const viewerPhotos = ref<Photo[]>([])
 const viewerId = ref<string | null>(null)
 const error = ref('')
 let loading = false
-let dismissTimer: number | undefined
-let switchTimer: number | undefined
-const hold = () => {
-  window.clearTimeout(dismissTimer)
-  window.clearTimeout(switchTimer)
-  dismissTimer = undefined
-}
-const clearHover = () => {
-  hold()
+function hideLights() {
+  ring.value = null
   hovered.value = null
   if (map) map.getCanvas().style.cursor = ''
 }
-const dismiss = () => {
-  if (!hovered.value?.spot) return clearHover()
-  if (dismissTimer == null) dismissTimer = window.setTimeout(clearHover, 260)
+function clearHover() {
+  pointer = null
+  hideLights()
 }
 const card = computed(() => {
-  const h = hovered.value!
+  const { x, y, group, touch } = ring.value!
+  const gap = RING_RADIUS + 8
+  const above = y - gap - 146
   return {
-    x: Math.max(4, Math.min(innerWidth - 160, h.x - 78)),
-    y: h.y > 200 ? h.y - 140 : h.y + 12,
-    label: lightLabel(h.light),
-    name: h.light.name,
-    count: lightLabel({ name: '', count: h.light.count }),
+    x: Math.max(4, Math.min(innerWidth - 160, x - 78)),
+    y: above > 54 ? above : Math.min(innerHeight - 150, y + gap),
+    label: lightLabel(group), name: group.name, touch, thumbs: group.thumbs,
+    count: lightLabel({ name: '', count: group.count }),
   }
 })
-function showHit(hit: Hit) {
-  hold()
-  hovered.value = hit
-  if (map) map.getCanvas().style.cursor = 'pointer'
-}
-function* visibleHits(m: mapboxgl.Map): Generator<Hit> {
-  if (!onNight.value || !markersVisible.value || m.isMoving() || viewerId.value) return
-  const spot = lightsShare(m.getZoom(), motionLow.value) < 0.5
+const near = (m: mapboxgl.Map) => lightsShare(m.getZoom(), motionLow.value) < 0.5
+function visibleHits(m: mapboxgl.Map): Hit[] {
+  const spot = near(m)
   const behind = makeBehindTest(m)
+  const camera = layers.value.terrain3d && m.getPitch() > 0
+    ? m.getFreeCameraOptions().position?.toLngLat() : null
+  const hits: Hit[] = []
   for (const light of spot ? spots : lights) {
     if (behind?.(...toEcef(...light.lngLat))) continue
-    const { x, y } = m.project(light.lngLat)
-    if (x >= 0 && x < innerWidth && y >= 0 && y < innerHeight) yield { light, x, y, spot }
+    const p = m.project(light.lngLat)
+    if (!(p.x >= 0 && p.x < innerWidth && p.y >= 0 && p.y < innerHeight)) continue
+    // 与 Mapbox Marker 相同，从屏幕反投影到最近地表，排除山后的点。
+    if (camera && camera.distanceTo(m.unproject(p)) < camera.distanceTo(mapboxgl.LngLat.convert(light.lngLat)) * 0.9) continue
+    hits.push({ light, x: p.x, y: p.y, spot })
   }
+  return hits
 }
 function prepareKeyboard() {
-  if (map && map.getCanvas().matches(':focus-visible')) keyboardHits.value = Array.from(visibleHits(map))
-}
-function lightAt(point: { x: number; y: number }) {
-  if (!map) return
-  let best: Hit | undefined
-  let distance = Infinity
-  for (const hit of visibleHits(map)) {
-    const d = Math.hypot(hit.x - point.x, hit.y - point.y)
-    if (d < distance && d <= (hit.spot ? 9 : 16)) { best = hit; distance = d }
+  if (map && onNight.value && markersVisible.value && map.getCanvas().matches(':focus-visible')) {
+    keyboardHits.value = visibleHits(map)
   }
-  return best
 }
-const onLightHover = (e: mapboxgl.MapMouseEvent) => {
-  const hit = lightAt(e.point)
-  if (!hit) {
-    window.clearTimeout(switchTimer)
-    return dismiss()
+function focusHit(hit: Hit) {
+  touch = false
+  pointAt(hit)
+}
+function pointAt(point: Pixel) {
+  if (!map || !onNight.value || !markersVisible.value || loading || viewerId.value) return
+  pointer = { x: point.x, y: point.y }
+  if (moving) return
+  if (near(map)) {
+    hovered.value = null
+    lookup ??= indexSpots(visibleHits(map))
+    const hits = lookup(point)
+    const old = ring.value
+    const same = old && old.hits.length === hits.length && hits.every((h, i) => h === old.hits[i])
+    const group = same ? old.group : ringGroup(hits, old?.group.thumbs)
+    ring.value = { ...pointer, hits, group, touch }
+  } else {
+    ring.value = null
+    let distance = 16
+    let best: Hit | null = null
+    for (const hit of visibleHits(map)) {
+      const d = Math.hypot(hit.x - point.x, hit.y - point.y)
+      if (d <= distance) { best = hit; distance = d }
+    }
+    hovered.value = best
   }
-  // 从光点移向卡片时可能经过另一盏灯，稍停后再换卡片。
-  if (hovered.value?.spot && hovered.value.light.photos[0].id !== hit.light.photos[0].id) {
-    hold()
-    switchTimer = window.setTimeout(() => showHit(hit), 110)
-  } else showHit(hit)
+  map.getCanvas().style.cursor = ring.value?.group.count || hovered.value ? 'pointer' : ''
 }
-const onLightClick = (e: mapboxgl.MapMouseEvent) => {
-  const hit = lightAt(e.point)
-  if (!hit) return clearHover()
-  if (hit.spot) return showHit(hit)
-  activate(hit)
+function refreshRing() {
+  lookup = undefined
+  if (pointer && !moving) pointAt(pointer)
+}
+function openRing() {
+  if (ring.value?.group.count) void openPhotos(chronological(ring.value.group.photos))
+}
+function onLightHover(e: mapboxgl.MapMouseEvent) {
+  if (!touch) pointAt(e.point)
+}
+function onLightClick(e: mapboxgl.MapMouseEvent) {
+  if (!onNight.value || moving) return
+  pointAt(e.point)
+  if (hovered.value) activate(hovered.value)
+  else if (!touch) openRing()
 }
 usePhotosStore().$onAction(action => {
   if (action.name === 'applyMark' || action.name === 'applyPlaces') {
@@ -385,8 +415,8 @@ async function openPhotos(photos: PhotoMarker[]) {
   }
 }
 function activate(hit: Hit) {
-  if (hit.spot) return openPhotos(hit.light.photos)
-  clearHover()
+  if (hit.spot) { focusHit(hit); openRing(); return }
+  hideLights()
   const bounds = new mapboxgl.LngLatBounds()
   for (const p of hit.light.photos) bounds.extend([p.longitude, p.latitude])
   moveWithThemeLocked((m) => {
@@ -435,7 +465,7 @@ watch([token, mapTheme, navStyle, onDarkBasemap], () => {
 // 切换语言重建地图不会重播；低动效直接定位。
 
 const { isLow: motionLow } = useMotion()
-watch(motionLow, () => { if (map) { syncLightsOpacity(map) } })
+watch(motionLow, () => { if (map) { syncLightsOpacity(map); refreshRing() } })
 const introParams = ref<IntroParams>(loadIntroParams())
 watch(introParams, (p) => saveIntroParams(p), { deep: true })
 
@@ -587,9 +617,31 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('dragstart', cancelIntro)
   m.on('zoom', syncOcclusion)
   m.on('pitch', syncOcclusion)
-  m.on('movestart', () => { clearHover(); keyboardHits.value = [] })
+  moving = false
+  lookup = undefined
+  const canvas = m.getCanvas()
+  canvas.addEventListener('pointerdown', e => { touch = e.pointerType === 'touch' })
+  canvas.addEventListener('pointermove', e => {
+    if (e.pointerType === 'mouse') touch = false
+    if (!touch && onNight.value && (moving || e.buttons)) pointer = { x: e.clientX, y: e.clientY }
+  })
+  canvas.addEventListener('pointerleave', () => { if (!touch) clearHover() })
+  m.on('movestart', e => {
+    moving = e.originalEvent?.type !== 'wheel' && !m.scrollZoom.isActive()
+    if (moving) hideLights()
+    keyboardHits.value = []
+  })
+  m.on('dragstart', () => { moving = true; hideLights() })
+  m.on('drag', e => {
+    if (onNight.value && e.originalEvent instanceof MouseEvent) {
+      const { clientX: x, clientY: y } = e.originalEvent
+      pointer = document.elementFromPoint(x, y) === canvas ? { x, y } : null
+    }
+  })
+  m.on('move', refreshRing)
+  m.on('moveend', () => { moving = false; refreshRing() })
+  m.on('idle', refreshRing)
   m.on('mousemove', onLightHover)
-  m.on('mouseout', dismiss)
   m.on('click', onLightClick)
 }
 
@@ -714,6 +766,16 @@ onBeforeUnmount(() => {
 }
 /* 入场期间气泡先隐藏，镜头落稳后柔和浮现；作用在气泡外壳的子元素上，不与 Mapbox 自己设置的遮挡透明度冲突 */
 .map :deep(.map-marker > *) { transition: opacity 0.8s ease; }
+.light-ring {
+  position: fixed; top: 0; left: 0; pointer-events: none;
+  border-radius: 50%; outline: 1px solid #ffe2a342;
+  background: #ffe2a305;
+}
+.light-ring.filled { outline-color: #ffe2a3be; background: #ffd58c0e; box-shadow: inset 0 0 18px #ffc87014; }
+.lit-spot {
+  pointer-events: none; position: fixed; width: 4px; height: 4px; transform: translate(-50%, -50%);
+  border-radius: 50%; background: #fff8dc; box-shadow: 0 0 5px 2px #ffd482, 0 0 12px 4px #ffa23288;
+}
 .spot-key { position: fixed; transform: translate(-50%, -50%); width: 16px; height: 16px; border: none; border-radius: 50%; background: transparent; pointer-events: none; }
 .spot-key:focus-visible { outline: 2px solid white; }
 .light-error { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: #121e33; color: white; padding: 10px; }

@@ -1,3 +1,4 @@
+import { indexSpots, ringGroup, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
 import { mapPhotoList } from '../../web/src/utils/mapPhotoList'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -91,4 +92,38 @@ test('几百张照片分批取回，恢复指定顺序，缺图时拒绝打开',
   assert.ok(requests > 1)
   assert.deepEqual(photos.map(p => p.id), ids)
   await assert.rejects(mapPhotoList(['a', 'b'], async () => [{ id: 'a' }]))
+})
+
+const hit = (x: number, y: number, ...photos: PhotoMarker[]): Hit => ({
+  x, y, spot: true, light: { name: '', lngLat: [0, 0], photos, count: photos.length },
+})
+
+test('光圈按屏幕上的圆形选取，跨格包含边缘，排除方框角落和圈外光点', () => {
+  const r = RING_RADIUS
+  const center = hit(1, 1)
+  const edge = hit(1 + r, 1)
+  const select = indexSpots([center, edge, hit(1 + r, 1 + r), hit(1 - r - 0.1, 1)])
+  assert.deepEqual(select({ x: 1, y: 1 }), [center, edge])
+  assert.equal(ringGroup(select({ x: 500, y: 500 })).count, 0)
+})
+
+test('圈内按编号去重，以照片最多的地名为准，查看器按时间跨光点排序', () => {
+  const a = photo(0, 0, '乙市', { dateTaken: '2020-02-02' })
+  const b = photo(0, 0, '甲市', { dateTaken: '2020-02-01' })
+  const c = photo(0, 0, '乙市')
+  const g = ringGroup([hit(1, 1, b), hit(2, 2, a, c, { ...b })])
+  assert.equal(g.name, '乙市')
+  assert.equal(g.count, 3)
+  assert.equal(g.thumbs.length, 1)
+  assert.deepEqual(chronological(g.photos), [b, a, c])
+})
+
+test('四张以上保留仍在圈内的缩略图和格位，退到三张时只留一张', () => {
+  const ps = times(5, () => photo(0, 0, null))
+  const first = ringGroup([hit(1, 1, ...ps.slice(0, 4))])
+  const next = ringGroup([hit(2, 2, ...ps.slice(1).reverse())], first.thumbs)
+  assert.deepEqual(next.thumbs, [ps[4], ps[1], ps[2], ps[3]])
+  const last = ringGroup([hit(2, 2, ...ps.slice(1, 4))], next.thumbs)
+  assert.deepEqual(last.thumbs, [ps[1]])
+  assert.equal(last.name, '')
 })
