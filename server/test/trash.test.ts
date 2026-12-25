@@ -31,7 +31,7 @@ const T0 = new Date('2024-05-01T08:00:00.000Z')
 let raw: Buffer
 async function put(name: string, r = 100) {
   fs.mkdirSync(lib, { recursive: true })
-  fs.writeFileSync(at(name), /\.arw$/i.test(name) ? raw : await sharp({ create: { width: 90, height: 60, channels: 3, background: { r, g: 90, b: 90 } } }).jpeg().toBuffer())
+  fs.writeFileSync(at(name), /\.(arw|dng|nef)$/i.test(name) ? raw : await sharp({ create: { width: 90, height: 60, channels: 3, background: { r, g: 90, b: 90 } } }).jpeg().toBuffer())
   fs.utimesSync(at(name), T0, T0)
 }
 const scan = () => scanOnce(lib, undefined, 2)
@@ -270,6 +270,31 @@ describe('垃圾桶', () => {
 })
 
 describe('删除', () => {
+  for (const [kind, keep] of [['jpg', 'arw'], ['raw', 'jpg']]) {
+    it(`只删 ${kind} 时，保留文件不在或有变化，整张跳过`, async () => {
+      for (const name of ['a.jpg', 'a.arw', 'b.jpg', 'b.arw']) await put(name)
+      await scan()
+      const ids = [id('a.jpg'), id('b.jpg')]
+      await addToTrash({ ids })
+      fs.unlinkSync(at('a.' + keep))
+      fs.appendFileSync(at('b.' + keep), 'changed')
+      assert.equal((await deleteAll(fakeBin(), [kind])).failed, 2)
+      assert.deepEqual(fs.readdirSync(binDir), [])
+      assert.deepEqual(inTrash(), ids)
+      assert.deepEqual(trashState().items.map((i) => i.error), ['找不到要保留的文件', '要保留的文件有变化'])
+    })
+  }
+
+  it('空间不足、路径太长、路径末尾有点时分别说明原因，文件都留下', async () => {
+    const names = ['a.jpg', 'b.jpg', 'c.jpg']
+    for (const name of names) await put(name)
+    await scan()
+    await addToTrash({ ids: names.map(id) })
+    await deleteAll(fakeBin({ 'a.jpg': 'no-space', 'b.jpg': 'too-long', 'c.jpg': 'unsafe-path' }))
+    assert.deepEqual(trashState().items.map((i) => i.error), ['Windows 回收站空间不足', '文件路径太长', '文件名或文件夹名以点或空格结尾'])
+    assert.ok(names.every(exists))
+  })
+
   it('同路径文件被替换、配对变化或原文件消失时不把新文件送进回收站', async () => {
     for (const name of ['a.jpg', 'a.arw', 'b.jpg', 'c.jpg']) await put(name)
     await scan()
@@ -373,7 +398,7 @@ describe('删除', () => {
     // 从第二个文件起，回收站进程断了
     let broken = false
     const good = fakeBin()
-    const bin: Recycler = { recycle: async (f) => (broken ? 'failed' : ((broken = true), good.recycle(f))), close: () => {} }
+    const bin: Recycler = { recycle: async (f, stamp) => (broken ? 'failed' : ((broken = true), good.recycle(f, stamp))), close: () => {} }
     assert.deepEqual(await deleteAll(bin), { jpg: 1, raw: 0, other: 0, deleted: 1, failed: 2, cancelled: false })
     assert.ok(!exists('a.jpg') && exists('b.jpg') && exists('c.jpg'))
     assert.deepEqual(inTrash(), [b, c])
@@ -388,9 +413,9 @@ describe('删除', () => {
     await addToTrash({ ids: [a] })
     const good = fakeBin()
     const result = await deleteAll({
-      async recycle(file) {
+      async recycle(file, stamp) {
         if (file.endsWith('.arw')) throw new Error('回收站暂时不可用')
-        return good.recycle(file)
+        return good.recycle(file, stamp)
       },
       close() {},
     })
@@ -416,6 +441,26 @@ describe('删除', () => {
 })
 
 describe('从回收站还原', () => {
+  it('还原时多出同名 NEF，JPG 和原 DNG 分开入库，只能有一张接回旧编号和标记', async () => {
+    await put('a.jpg')
+    await put('a.dng')
+    await scan()
+    const a = id('a.jpg')
+    mark(a)
+    await addToTrash({ ids: [a] })
+    await deleteAll()
+    fromBin('a.jpg')
+    fromBin('a.dng')
+    await put('a.nef')
+    const result = await scan()
+    assert.equal(result.errors, 0)
+    assert.equal(count('photos'), 2)
+    assert.equal(row('a.jpg').rawKey, key('a.nef'))
+    assert.notEqual(id('a.jpg'), id('a.dng'))
+    assertMarked(id('a.jpg') === a ? 'a.jpg' : 'a.dng', a)
+    assert.equal(getDB().prepare('SELECT COUNT(*) FROM photos WHERE portfolioPick = 1').pluck().get(), 1)
+  })
+
   it('30 天内：编号、手动成片标记、地名、相册记录都恢复', async () => {
     await put('a.jpg')
     await put('a.arw')
@@ -559,7 +604,7 @@ describe('从回收站还原', () => {
     assertMarked('a.jpg', a)
   })
 
-  it('真的回收站：刚看过、刚扫描过的照片也能放进去', { skip: process.platform !== 'win32' }, async () => {
+  it('真的回收站：刚看过、刚扫描过的照片也能放进去', { skip: process.platform !== 'win32' || process.env.PHOTOMAP_TEST_REAL_BIN !== '1' }, async () => {
     await put('photomap-test-real.jpg')
     await put('photomap-test-real.arw')
     await scan()

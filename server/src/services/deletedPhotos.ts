@@ -82,7 +82,7 @@ export function keepDeletedPhoto(photoId: string): void {
 }
 
 /** 新出现的文件是不是刚删除的某张照片还原回来的：路径、大小、修改时间都要对得上。是就返回原来的 id */
-export async function deletedPhotoOf(files: (string | null)[]): Promise<string | null> {
+export async function deletedPhotoOf(files: (string | null)[], claimed: Set<string>): Promise<string | null> {
   const find = getDB().prepare(
     'SELECT f.photoId, f.fileSize, f.lastModified FROM deleted_files f JOIN deleted_photos d ON d.photoId = f.photoId WHERE f.path = ? AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.id = f.photoId)',
   )
@@ -90,7 +90,11 @@ export async function deletedPhotoOf(files: (string | null)[]): Promise<string |
     const kept = file ? (find.get(file) as { photoId: string; fileSize: number | null; lastModified: string | null } | undefined) : undefined
     if (!kept) continue
     const now = await stampOf(file!)
-    if (now.fileSize != null && now.fileSize === kept.fileSize && now.lastModified === kept.lastModified) return kept.photoId
+    // 并行读取时另一份文件可能也已查到这个编号。最后一次 await 之后同步认领，不能等写库。
+    if (now.fileSize != null && now.fileSize === kept.fileSize && now.lastModified === kept.lastModified && !claimed.has(kept.photoId)) {
+      claimed.add(kept.photoId)
+      return kept.photoId
+    }
   }
   return null
 }
