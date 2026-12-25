@@ -18,12 +18,12 @@
         @leave="onLeave"
       >
         <div
-          v-if="isVisible"
+          v-if="isVisible || card"
           ref="floatingRef"
-          class="hover-card-wrapper"
-          :style="floatingStyles"
-          @mouseenter="handleCardMouseEnter"
-          @mouseleave="handleCardMouseLeave"
+          class="hover-card-wrapper" :class="{ 'ring-preview': card && !card.touch }"
+          :style="card ? { position: 'fixed', left: card.x + 'px', top: card.y + 'px' } : floatingStyles"
+          @mouseenter="!card && handleCardMouseEnter()"
+          @mouseleave="!card && handleCardMouseLeave()"
         >
         <!-- 聚合点：显示缩略图网格 -->
         <div v-if="isCluster && clusteredPhotos?.length" class="cluster-preview">
@@ -48,8 +48,13 @@
         </div>
 
         <!-- 单个照片：显示详细预览 -->
-        <div v-else-if="marker" class="single-preview">
-          <div class="preview-image-container">
+        <component v-else-if="marker" :is="card?.touch ? 'button' : 'div'" class="single-preview"
+          :class="{ 'spot-card': card }" :aria-label="card?.label" @click="card?.touch && emit('open')"
+          @keydown.esc="card && emit('dismiss')">
+          <div v-if="card" class="spot-images" :class="{ grid: card.thumbs.length === 4 }">
+            <img v-for="p in card.thumbs" :key="p.id" :src="p.thumbnailUrl" alt="" />
+          </div>
+          <div v-else class="preview-image-container">
             <img
               :src="marker.thumbnailUrl"
               :alt="marker.title || '照片'"
@@ -57,7 +62,8 @@
               loading="lazy"
             />
           </div>
-          <div class="preview-info">
+          <div v-if="card" class="spot-label"><span v-if="card.name">{{ card.name }}</span>{{ card.count }}</div>
+          <div v-else class="preview-info">
             <h3 v-if="marker.title" class="preview-title">{{ marker.title }}</h3>
             <div class="preview-meta">
               <div v-if="marker.city" class="meta-item">
@@ -78,7 +84,7 @@
               </div>
             </div>
           </div>
-        </div>
+        </component>
         </div>
       </Transition>
     </Teleport>
@@ -90,7 +96,9 @@ import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { computePosition, flip, shift, offset as floatingOffset, autoUpdate } from '@floating-ui/dom'
 import type { PhotoMarker } from '../utils/clustering'
 
+const emit = defineEmits(['dismiss', 'open'])
 interface Props {
+  card?: { x: number; y: number; label: string; name: string; count: string; thumbs: PhotoMarker[]; touch: boolean }
   marker?: PhotoMarker
   isCluster?: boolean
   clusteredPhotos?: PhotoMarker[]
@@ -455,4 +463,24 @@ html.dark .meta-item {
   opacity: 0;
   transform: scale(0.95) translateY(4px);
 }
+
+.single-preview.spot-card {
+  display: block;
+  width: 156px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: #121e33;
+  color: #fff4da;
+  cursor: pointer;
+  box-shadow: 0 4px 18px #0008;
+}
+.spot-card:focus-visible { outline: 2px solid white; }
+.hover-card-wrapper.ring-preview { pointer-events: none; }
+.spot-images { display: grid; height: 112px; grid-template: 100% / 100%; }
+.spot-images.grid { grid-template: repeat(2, 1fr) / repeat(2, 1fr); gap: 2px; }
+.spot-images img { width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: cover; }
+.spot-label { height: 34px; box-sizing: border-box; align-items: center; }
+.spot-label { display: flex; justify-content: center; gap: 8px; padding: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.spot-label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 </style>

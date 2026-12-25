@@ -8,7 +8,9 @@ export interface PhotoMarker {
   dateTaken?: string
   tzOffset?: string | null
   localDay?: string // 拍摄地当地日期 YYYY-MM-DD
-  city?: string
+  city?: string | null
+  country?: string | null
+  locationName?: string | null
   // exif?: any
 }
 
@@ -89,6 +91,8 @@ export function photosToMarkers(photos: any[]): PhotoMarker[] {
       tzOffset: p.tzOffset,
       localDay: p.localDay,
       city: p.city,
+      country: p.country,
+      locationName: p.locationName,
     }))
 }
 
