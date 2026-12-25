@@ -1,7 +1,8 @@
 <template>
-  <div class="trash-page">
+  <div class="trash-page gallery-theme">
     <PageTopBar title="垃圾桶" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
 
+    <div class="sky-band-stars" aria-hidden="true"></div>
     <main>
       <header ref="toolbar" class="head">
         <button type="button" class="icon-btn" v-tooltip.bottom="'返回画廊'" aria-label="返回画廊" @click="leave">
@@ -21,7 +22,9 @@
             </template>
           </div>
         </template>
-        <div class="top-veil" :class="{ on: scrolled }" aria-hidden="true"></div>
+        <div v-show="scrolled" class="head-mask" aria-hidden="true">
+          <div class="top-cover"><div class="sky-band-stars"></div></div>
+        </div>
       </header>
 
       <p v-if="error" class="empty" role="alert">{{ error }}</p>
@@ -236,46 +239,24 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped src="../components/gallery/galleryVeil.css"></style>
+<style src="../components/gallery/galleryTheme.css"></style>
 <style scoped src="../components/gallery/selectedCard.css"></style>
 <style scoped>
 .trash-page {
-  --p-bg: #f3f0ea;
-  --p-text: #1a1814;
-  --p-muted: #7a7366;
-  --p-line: rgba(26, 24, 20, 0.16);
+  min-height: 100vh;
+  overflow-x: clip;
   --t-danger: #b4472c;
   --t-danger-text: #fff8f5;
-  --g-bar-bg: rgba(243, 240, 234, 0.8);
-  --g-bar-bg-solid: rgba(243, 240, 234, 0.97);
-  --g-border: rgba(26, 24, 20, 0.1);
-
-  --g-bg: var(--p-bg);
-  --g-text: var(--p-text);
-  --g-float-bg: var(--p-bg);
-  --g-float-border: var(--p-line);
-  --g-float-hover: var(--g-border);
-  --g-shadow-hover: 0 8px 30px #0003;
-  min-height: 100vh;
-  background: var(--p-bg);
-  color: var(--p-text);
-  font-family: var(--font-kaiti);
 }
 
-:global(html.dark .trash-page) {
-  --g-accent: #f0e68c;
-  --p-bg: #151513;
-  --p-text: #ece8df;
-  --p-muted: #9d968a;
-  --p-line: rgba(236, 232, 223, 0.18);
+html.dark .trash-page {
   --t-danger: #e48a6c;
   --t-danger-text: #1a100c;
-  --g-bar-bg: rgba(21, 21, 19, 0.8);
-  --g-bar-bg-solid: rgba(21, 21, 19, 0.97);
-  --g-border: rgba(236, 232, 223, 0.1);
 }
 
 main {
+  position: relative;
+  z-index: 1;
   box-sizing: border-box;
   max-width: 1400px;
   margin: 0 auto;
@@ -291,7 +272,6 @@ main {
   flex-wrap: wrap;
   gap: 8px 12px;
   padding: 10px 0;
-  background: var(--p-bg);
 }
 
 .head h1 {
@@ -306,19 +286,19 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
-.head::before {
-  content: '';
+/* 遮罩跟随工具栏换行，里面固定的画廊背景与视口对齐。 */
+.head-mask {
   position: absolute;
-  inset: -100px -50vw 0;
-  background: var(--p-bg);
+  inset: -100px -50vw -22px;
   z-index: -1;
+  pointer-events: none;
+  mask-image: linear-gradient(black calc(100% - 22px), transparent);
 }
-.head .top-veil {
-  position: absolute;
-  inset: 100% -50vw auto;
-  height: 22px;
+
+.head-mask .top-cover {
+  visibility: visible;
 }
-.trash-page { overflow-x: clip; }
+
 .actions {
   margin-left: auto;
   display: flex;
