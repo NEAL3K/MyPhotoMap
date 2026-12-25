@@ -25,48 +25,21 @@
     <SegmentedControl aria-label="导航风格" :options="navOptions" :model-value="navStyle"
       @update:model-value="setNavStyle" />
   </div>
-  <div class="row row-block">
-    <div class="row-text">
-      <span class="row-label">退出看图</span>
-    </div>
-    <div class="sub-rows">
-      <div class="sub-row">
-        <span class="sub-label">画廊</span>
-        <SegmentedControl aria-label="画廊退出看图" :options="exitOptions" :model-value="galleryExitBehavior"
-          @update:model-value="setGalleryExitBehavior" />
-      </div>
-      <div class="sub-row">
-        <span class="sub-label">相册</span>
-        <SegmentedControl aria-label="相册退出看图" :options="exitOptions" :model-value="albumExitBehavior"
-          @update:model-value="setAlbumExitBehavior" />
-      </div>
-    </div>
-  </div>
-  <ConfirmRestoreRow />
 </template>
 
 <script setup lang="ts">
 import HelpTip from '../HelpTip.vue'
 import SegmentedControl from '../SegmentedControl.vue'
-import ConfirmRestoreRow from '../ConfirmRestoreRow.vue'
 import { useMotion, type MotionLevel } from '../../../composables/motion'
 import { useColorMode } from '../../../composables/colorMode'
 import type { DayNightSetting } from '../../../utils/dayNight'
 import { useNightSky, type NightSky } from '../../../composables/nightSky'
 import { useNavStyle, type NavStyle } from '../../../composables/navStyle'
-import { useViewerExit, type ViewerExitBehavior } from '../../../composables/viewerExit'
 
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
 const { navStyle, setNavStyle } = useNavStyle()
 const { setting: dayNight, locked, setDayNight } = useColorMode()
-const { galleryExitBehavior, setGalleryExitBehavior, albumExitBehavior, setAlbumExitBehavior } = useViewerExit()
-
-const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
-  { value: 'follow', label: '定位当前' },
-  { value: 'stay', label: '保持原位' },
-]
-
 const navOptions: { value: NavStyle; label: string }[] = [
   { value: 'ruler', label: '标尺' },
   { value: 'film', label: '胶片' },
@@ -95,27 +68,3 @@ const skyOptions: { value: NightSky; label: string }[] = [
   { value: 'milkyway', label: '银河' },
 ]
 </script>
-
-<style scoped>
-.sub-rows {
-  margin-top: 10px;
-  padding-left: 14px;
-  border-left: 2px solid var(--ui-border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.sub-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.sub-label {
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-body);
-  color: var(--ui-text-toned);
-}
-</style>

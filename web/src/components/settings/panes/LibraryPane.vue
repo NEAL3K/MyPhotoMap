@@ -13,7 +13,6 @@
       aria-label="成片文件夹" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
     <p v-if="foldersStatus" class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus }}</p>
   </div>
-  <TrashDefaultRow />
   <div class="row row-block">
     <span class="row-label">缓存上限</span><HelpTip :text="['只管「按需」的预览；「常驻」的不受影响', '超出后先清掉最久没看的，默认 1 GB（1024 MB）']" />
     <div class="cache-limit-row">
@@ -66,7 +65,6 @@ import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
 import ResetModal from '../../ResetModal.vue'
 import ResidenceSetting from './ResidenceSetting.vue'
-import TrashDefaultRow from '../../trash/TrashDefaultRow.vue'
 import ScanThreadSlider from '../../library/ScanThreadSlider.vue'
 import SliderRow from '../../library/SliderRow.vue'
 import { useScanThreads } from '../../../composables/scanThreads'

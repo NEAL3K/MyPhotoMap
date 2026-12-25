@@ -252,7 +252,7 @@
         </button>
     </SelectionBar>
     <ConfirmDialog v-if="pendingIds" :title="`把 ${pendingIds.length} 张照片放进垃圾桶？`" confirm-label="放进垃圾桶"
-      danger focus-confirm skip-id="trash.put" @confirm="movePhotos(pendingIds, false)" @cancel="pendingIds = null" />
+      danger skip-id="trash.put" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
     <AlbumToast :notice="notice" variant="gallery" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
@@ -279,7 +279,7 @@ import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
-import { isSkipped } from '../composables/confirmSkip'
+import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
@@ -309,7 +309,7 @@ import GalleryQuickActions from '../components/gallery/GalleryQuickActions.vue'
 import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { useNavStyle } from '../composables/navStyle'
 import type { AlbumSummary } from '../utils/albumsApi'
-import { useNotice } from '../composables/useNotice'
+import { showResult, useNotice } from '../composables/useNotice'
 import { selectCard, isAllSelected, reselect, toggleAllSelected } from '../utils/gallerySelection'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
@@ -736,18 +736,23 @@ const pendingIds = ref<string[] | null>(null)
 const moving = ref(false)
 const restoring = computed(() => selectedPhotoIds.value.length > 0 && selectedPhotoIds.value.every((id) => trash.has(id)))
 function moveSelection() {
+  if (moving.value || pendingIds.value || !selectedPhotoIds.value.length) return
+  if (!restoring.value && isSkipped('trash.put') && repeatedClick('trash.put')) return
   picker.value = null
   const ids = selectedPhotoIds.value.filter((id) => trash.has(id) === restoring.value)
   if (restoring.value || isSkipped('trash.put')) void movePhotos(ids, restoring.value)
   else pendingIds.value = ids
 }
 
-async function movePhotos(ids: string[], restore: boolean) {
+async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmChoice) {
   pendingIds.value = null
   moving.value = true
   try {
     const undo = restore ? await trash.putBack(ids) : null
-    if (!restore) await trash.add({ ids })
+    if (!restore) {
+      await trash.add({ ids })
+      void rememberConfirm(remember)
+    }
     exitSelectMode()
     notify(`${restore ? '已恢复' : '已放进垃圾桶'} ${ids.length} 张`, false, {
       label: '撤销',
@@ -762,7 +767,7 @@ async function movePhotos(ids: string[], restore: boolean) {
       },
     })
   } catch (e) {
-    notify(`操作失败：${(e as Error).message}`, true)
+    showResult(`操作失败：${(e as Error).message}`, true)
   } finally {
     moving.value = false
   }

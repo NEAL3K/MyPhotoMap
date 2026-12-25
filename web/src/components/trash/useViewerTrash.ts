@@ -2,7 +2,8 @@ import type { NoticeAction } from '../../composables/useNotice'
 import { computed, nextTick, onUnmounted, ref, watch, type Ref } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
-import { isSkipped } from '../../composables/confirmSkip'
+import { showResult } from '../../composables/useNotice'
+import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice } from '../../composables/confirmSkip'
 import { genie } from './genie'
 
 const DRAG_THRESHOLD = 6
@@ -38,8 +39,10 @@ export function useViewerTrash(o: {
   const shownImage = () =>
     o.frameRef.value?.querySelector<HTMLImageElement>('.base-img.loaded') ?? o.frameRef.value?.querySelector<HTMLImageElement>('.thumb-img') ?? null
 
+  let putting = false
   /** 画廊大图右下角的垃圾桶图标和恢复按钮 */
   function toggle() {
+    if (putting || (inTrash.value && isSkipped('trash.put') && repeatedClick('trash.put'))) return
     if (inTrash.value) void putBack()
     else ask()
   }
@@ -50,12 +53,14 @@ export function useViewerTrash(o: {
     else asking.value = true
   }
 
-  async function put(animate = true) {
+  async function put(animate = true, remember?: ConfirmChoice) {
+    if (putting || (!asking.value && repeatedClick('trash.put'))) return
     asking.value = false
     const id = o.photo.value?.id
     if (!id || inTrash.value) return
     const img = shownImage()
     if (animate && !o.isLow.value && img && o.frameRef.value && canRef.value) void genie(img, o.frameRef.value.getBoundingClientRect(), canRef.value)
+    putting = true
     const saving = trash.add({ ids: [id] })
     done.value = [...done.value.filter((x) => x !== id), id]
     // 下一张不在垃圾桶里的；后面没有了就停在这张
@@ -63,9 +68,13 @@ export function useViewerTrash(o: {
     if (next) o.select(next.id)
     try {
       await saving
+      showResult('已放进垃圾桶')
+      await rememberConfirm(remember)
     } catch (e) {
       done.value = done.value.filter((x) => x !== id)
-      o.notify(`放进垃圾桶失败：${(e as Error).message}`, true)
+      showResult(`放进垃圾桶失败：${(e as Error).message}`, true)
+    } finally {
+      putting = false
     }
   }
 

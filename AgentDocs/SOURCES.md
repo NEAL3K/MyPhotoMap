@@ -36,6 +36,7 @@
   | 放进垃圾桶、恢复、改默认删除的文件类型、扫描清理垃圾桶或移动、更新照片 | `trash-changed` | 垃圾桶 store：画廊垃圾桶按钮的张数、卡片标记、查看器、垃圾桶页 |
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
+  | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
@@ -112,10 +113,12 @@
 | 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「跟随系统」的判断在 `web/src/utils/dayNight.ts`（系统深浅色取 `prefers-color-scheme`），首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图和星图底图、设置里的说明文字 | 行为：`day-night.test.ts` |
 | 垃圾桶里有哪些照片、先后顺序、各有哪些类型的文件、上次没删成的原因、清单版本 | `server/src/services/trash.ts` 的 `trashState`（顺序按 `addedAt`；文件类型由 `kind` 按 `isRawPath` 和 `.jpg` / `.jpeg` 后缀分 `jpg` / `raw` / `other`；版本 `rev` 是整份清单的哈希）。界面只读 `web/src/stores/trash.ts`，画廊卡片标记、按钮张数、查看器、垃圾桶页都从它取 | 画廊、查看器、垃圾桶页 | 行为：`trash.test.ts` |
 | 一次删除涉及哪些照片、各类文件几个（确认框的张数和文件数、删除按钮能不能点） | 界面：`web/src/utils/trashFiles.ts` 的 `deletion`、`filesText`，单张、选中、全部共用；`jpg` 选项同时包括 `other`。去向不明的照片不参加删除，桶内有此类照片时强制确认。服务端 `startDelete` 按传来的 `ids` 和 `kinds` 从当前垃圾桶重新取路径，`rev` 不一致就拒绝，所以路径和最终范围只以服务端为准。完成提示用 `deleteOne` 按实际成功的文件累加的 `jpg`、`raw`、`other`，与确认框共用 `filesText` | 垃圾桶页的三种删除、确认框 | 行为：`trash-web.test.ts`、`trash.test.ts` |
-| 垃圾桶默认删哪类文件 | `settings.trashFiles`，经 `services/trash.ts` 的 `getDefaultFiles` 读（无效值按 `both`），随垃圾桶状态给出 `defaultFiles`；勾选怎样切换在 `trashFiles.ts` 的 `toggleFile` | 垃圾桶页文件选择的初始值、设置 → 图库 → 删除照片 | 行为：`trash-web.test.ts` |
+| 垃圾桶默认删哪类文件 | `settings.trashFiles`，经 `services/trash.ts` 的 `getDefaultFiles` 读（无效值按 `both`），随垃圾桶状态给出 `defaultFiles`；勾选怎样切换在 `trashFiles.ts` 的 `toggleFile` | 垃圾桶页文件选择的初始值、设置 → 通用 → 删除照片 | 行为：`trash-web.test.ts` |
 | 文件能不能、有没有放进 Windows 回收站，失败原因 | `server/src/services/recycleBin.ts` 的 `openRecycler`（全软件删除原图只走这里）。每批每卷用 `SHQueryRecycleBin` 读取已用空间，`BinSpace` 按容量和本批文件逐个扣减，保留 10% 余量（最多 128 MiB），无容量设置时按卷大小 1% 估算（最多 256 MiB），与组策略 `RecycleBinSize` 指定的卷容量百分比取较小值；删除前的文件核对在 `trash.ts` 的 `deleteOne`（先经 `Entry.Check` 排除云端占位文件和链接，再对照 `filesAtAdd`），回收后按 `PostDeleteItem` 返回的位置核对普通文件和大小，不能确认去向时整批停止，原因文字在 `trash.ts` 的 `FAILURE_TEXT` 和 `stoppedMessage` | 垃圾桶页删除 | 行为：`recycle-bin.test.ts`、`trash.test.ts` |
 | 已删除照片的手动数据保留多久、哪个还原文件算原来那张 | `server/src/services/deletedPhotos.ts`：`KEEP_DAYS`、`purgeDeletedPhotos`（到期清除）、`deletedPhotoOf`（路径、大小、修改时间都相等，同次扫描同一编号只认领一次）、`isDeletedPhotoId`（新 id 避开） | 启动和每日清理、扫描 | 行为：`trash.test.ts` |
-| 确认框是否已跳过（「以后不再显示」） | `web/src/composables/confirmSkip.ts`（`isSkipped`、`skipConfirm`、`restoreConfirms`；新确认框在 `IDS` 登记） | 画廊、查看器、垃圾桶页的确认框，设置 → 外观 → 确认弹窗 | 行为：`trash-web.test.ts` |
+| 确认框是否已关掉（「以后不再显示」） | 保存在 `server/src/services/confirmSkip.ts`（`settings.skippedConfirms`，用 `confirmGeneration` 挡住全部恢复或重置前的旧请求）；界面只读 `web/src/composables/confirmSkip.ts`（`isSkipped`、`anySkipped`、`rememberConfirm`、`restoreConfirms`；刚打开、断线、读取失败时一律按未关掉）。图库窗口的确认框给不给勾选框、记在哪个标识下，由 `web/src/components/library/confirmPolicy.ts`（`libraryConfirmId`、`canSkipGeocode`、`recheckLibraries`）统一判定 | 所有带「以后不再显示」的确认框（清单见 `docs/settings.md`「确认弹窗」）、设置 → 通用 → 确认弹窗 | 行为：`confirm-skip.test.ts` |
+| 一次确认发起的后台任务是否全部成功（决定记不记住「以后不再显示」） | `web/src/composables/tasks.ts` 的 `trackConfirmedTasks`（任务 `done` 且 `finishText` 不是警告才算成功，已结束的任务按记下的结果算） | 重新生成、批量操作、删除照片的确认框 | 行为：`task-result-state.test.ts` |
+| 操作和任务结果提示（文字、失败与警告是否手动关闭） | 文字：`tasks.ts` 的 `finishText`；显示：`web/src/composables/useNotice.ts` 的 `showResult`、`results`，由 `SettingsCenter.vue` 在窗口底部渲染 | 后台任务结束、图库窗口各项操作、取消任务、放进垃圾桶 | 行为：`task-result-state.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。

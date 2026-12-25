@@ -1,4 +1,5 @@
 import { onUnmounted } from 'vue'
+import { invalidateConfirms, loadConfirms } from './confirmSkip'
 
 /**
  * 服务端全局事件通道（数据被改动后通知已打开的界面刷新）。
@@ -61,6 +62,7 @@ function connect() {
       return
     }
     if (msg?.type === 'connected') {
+      void loadConfirms()
       if (everOpened) {
         if (shouldReloadOnReconnect(msg)) {
           window.location.reload()
@@ -78,6 +80,8 @@ function connect() {
       everOpened = true
     } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
+    } else if (msg?.type === 'confirms-changed') {
+      void loadConfirms()
     } else if (msg?.type === 'task') {
       for (const h of [...taskHandlers]) h(msg as TaskEvent)
     } else if (msg?.type === 'libraries-changed') {
@@ -89,7 +93,10 @@ function connect() {
     }
   }
   sock.onclose = () => {
-    if (ws === sock) ws = null
+    if (ws === sock) {
+      ws = null
+      invalidateConfirms()
+    }
     if (hasSubscribers() && retry == null) {
       retry = window.setTimeout(() => {
         retry = null

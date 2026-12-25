@@ -1,5 +1,5 @@
 // 设置分类注册表：侧栏分类 + 可搜索的设置项
-export type CategoryId = 'appearance' | 'shortcuts' | 'library' | 'api'
+export type CategoryId = 'general' | 'appearance' | 'shortcuts' | 'library' | 'api'
 
 export interface SettingsItem {
   title: string
@@ -16,6 +16,16 @@ export interface SettingsCategory {
 
 export const categories: SettingsCategory[] = [
   {
+    id: 'general',
+    label: '通用',
+    group: '偏好',
+    items: [
+      { title: '退出看图', keywords: ['查看器', '看图', '退出', '定位当前', '保持原位', '画廊', '相册', '位置'] },
+      { title: '删除照片', keywords: ['垃圾桶', '回收站', '删 JPG', '删 RAW', '同名'] },
+      { title: '确认弹窗', keywords: ['全部恢复', '以后不再显示', '提示', '弹窗'] },
+    ],
+  },
+  {
     id: 'appearance',
     label: '外观',
     group: '偏好',
@@ -24,8 +34,6 @@ export const categories: SettingsCategory[] = [
       { title: '动效', keywords: ['动画', '性能', '过渡', 'motion'] },
       { title: '夜空', keywords: ['星云', '银河', '背景', '画廊'] },
       { title: '导航', keywords: ['标尺', '胶片', '经典', '菜单'] },
-      { title: '退出看图', keywords: ['查看器', '看图', '退出', '定位', '原位', '画廊', '相册', '位置'] },
-      { title: '确认弹窗', keywords: ['全部恢复', '以后不再显示', '提示', '弹窗'] },
     ],
   },
   {
@@ -46,7 +54,6 @@ export const categories: SettingsCategory[] = [
     items: [
       { title: '图库', keywords: ['重置', '清空', '数据库'] },
       { title: '成片文件夹', keywords: ['成片', '识别', '文件夹', '修图', '作品'] },
-      { title: '删除照片', keywords: ['垃圾桶', '回收站', 'JPG', 'RAW', '同名'] },
       { title: '缓存上限', keywords: ['缓存', '预览', '上限', '按需', '常驻', '空间'] },
       { title: '扫描线程', keywords: ['扫描', '线程', '并发', '速度', 'CPU'] },
       { title: 'HEIC 同时解码', keywords: ['HEIC', '解码', '内存', '扫描', '速度'] },

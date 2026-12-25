@@ -27,6 +27,7 @@ export type AppEvent =
   | { type: 'libraries-changed' }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
+  | { type: 'confirms-changed' }
   | { type: 'storage-changed' }
   | { type: 'trash-changed' }
   | { type: 'task'; task: TaskInfo }

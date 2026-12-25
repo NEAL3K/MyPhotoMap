@@ -21,6 +21,7 @@ const { getDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
 const { createAlbum } = await import('../src/services/albums')
+const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
 const { getToken } = await import('../src/services/runtime')
@@ -187,6 +188,11 @@ const CASES: Record<string, Case> = {
 
   'PUT /api/config/edited-folders': { sends: ['photos-changed'], ok: post('/api/config/edited-folders', { folders: ['out'] }), bad: post('/api/config/edited-folders', { folders: 'out' }) },
   'PUT /api/config/residence': { sends: ['suggestions-changed'], ok: post('/api/config/residence', { cities: ['上海'] }), bad: post('/api/config/residence', { cities: 5 }) },
+  'PUT /api/config/skipped-confirms': {
+    sends: ['confirms-changed'],
+    ok: post('/api/config/skipped-confirms', { id: 'trash.put', generation: confirmGeneration() }),
+    bad: post('/api/config/skipped-confirms', { id: 1 }),
+  },
   'PUT /api/config/preview-cache-limit': {
     sends: ['libraries-changed', 'photos-changed'],
     ok: () => {
@@ -219,7 +225,7 @@ const CASES: Record<string, Case> = {
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
   'POST /api/reset': {
-    sends: LIBRARY,
+    sends: [...LIBRARY, 'confirms-changed'],
     ok: post('/api/reset'),
     bad: () => {
       const db = getDB()

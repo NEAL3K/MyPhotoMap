@@ -1,238 +1,153 @@
+import { loadConfirms, restoreConfirms, submittedId } from '../../web/src/composables/confirmSkip'
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
-import {
-  createTaskResultStore,
-  WINDOW_RESULT_AUTO_HIDE_MS,
-  type LibraryViewState,
-} from '../../web/src/components/library/taskResultState'
-import { libraryName } from '../../web/src/utils/libraryName'
+import { test } from 'node:test'
+import { adoptTask, cancelCopy, startTaskSync, trackConfirmedTasks, type TaskInfo } from '../../web/src/composables/tasks'
+import { results } from '../../web/src/composables/useNotice'
 
-import { pathCompareKey as normRoot } from '../../web/src/utils/folderPath'
-
-function createFakeClock() {
-  let now = 0
-  let seq = 0
-  const jobs = new Map<number, { at: number; fn: () => void }>()
-  return {
-    setTimer(fn: () => void, ms: number) {
-      const id = ++seq
-      jobs.set(id, { at: now + ms, fn })
-      return id as unknown as ReturnType<typeof setTimeout>
-    },
-    clearTimer(handle: ReturnType<typeof setTimeout>) {
-      jobs.delete(handle as unknown as number)
-    },
-    advance(ms: number) {
-      const target = now + ms
-      while (true) {
-        let nextId: number | null = null
-        let nextAt = Infinity
-        for (const [id, job] of jobs) {
-          if (job.at <= target && job.at < nextAt) {
-            nextId = id
-            nextAt = job.at
-          }
-        }
-        if (nextId === null) break
-        const job = jobs.get(nextId)!
-        jobs.delete(nextId)
-        now = job.at
-        job.fn()
-      }
-      now = target
-    },
-    pendingCount() {
-      return jobs.size
-    },
-  }
-}
-
-const baseView = (patch: Partial<LibraryViewState> = {}): LibraryViewState => ({
-  open: true,
-  batchOpen: false,
-  adding: false,
-  relocating: false,
-  selKey: 'C:/Photos/A',
-  ...patch,
+const task = (id: string, patch: Partial<TaskInfo> = {}): TaskInfo => ({
+  id, target: '图库/旅行', kind: 'mini-thumb', status: 'done', cancelling: false,
+  processed: 5, total: 5, createdAt: '', startedAt: null, finishedAt: '',
+  result: { generated: 5 }, ...patch,
 })
 
-describe('createTaskResultStore（图库窗口任务结果状态）', () => {
-  it('窗口关闭或任务没有 target 时不接管，返回 false', () => {
-    const clock = createFakeClock()
-    const store = createTaskResultStore({ normRoot, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
-
-    assert.equal(
-      store.record({ taskId: 't1', target: 'C:/Photos/A', text: '扫描完成：没有新照片', warn: false }, baseView({ open: false })),
-      false,
-    )
-    assert.equal(
-      store.record({ taskId: 't2', target: '', text: '预览生成完成：新生成 1 张', warn: false }, baseView()),
-      false,
-    )
-    assert.equal(store.list().length, 0)
-    assert.equal(clock.pendingCount(), 0)
+test('后台任务共用底部提示；成功显示六秒，失败和警告手动关闭', async (t) => {
+  // 只模拟首次读取和事件连接，后续走与页面相同的任务更新、去重和提示分发。
+  const originalSocket = globalThis.WebSocket
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    globalThis.WebSocket = originalSocket
+    results.value = []
   })
+  Object.assign(globalThis, { window: { location: { protocol: 'http:', host: 'localhost' } }, WebSocket: class {} })
+  const requests = t.mock.method(globalThis, 'fetch', async (url: string) => Response.json(
+    url === '/api/tasks' ? { tasks: [task('old')] } : ['rebuild-cache'],
+  ))
+  startTaskSync()
+  await new Promise((resolve) => setImmediate(resolve))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const texts = () => results.value.map((item) => item.text)
+  adoptTask(task('old'))
+  adoptTask(task('fill', { status: 'running' }))
+  assert.deepEqual(texts(), [])
 
-  it('正在看当前图库时立即显示（无圆点），正常结果 6 秒后消失', () => {
-    const clock = createFakeClock()
-    const store = createTaskResultStore({ normRoot, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+  adoptTask(task('fill'))
+  assert.deepEqual(texts(), ['旅行 迷你缩略图生成完成：已生成 5 张'])
+  t.mock.timers.tick(5999)
+  assert.equal(results.value.length, 1)
+  // 完成事件先于请求返回时，不能再弹一次或重新计时。
+  trackConfirmedTasks(['fill'], submittedId('rebuild-cache', true, true))
+  adoptTask(task('fill'))
+  t.mock.timers.tick(1)
+  assert.deepEqual(texts(), [])
 
-    const handled = store.record(
-      { taskId: 't1', target: 'c:\\Photos\\A\\', text: '扫描完成：新增 3 张，清理 1 张', warn: false },
-      baseView({ selKey: 'C:/Photos/A' }),
-    )
-    assert.equal(handled, true)
-    assert.equal(store.hasUnread('C:/Photos/A'), false)
-    assert.equal(store.getForRoot('C:/Photos/A')?.text, '扫描完成：新增 3 张，清理 1 张')
+  adoptTask(task('failed', { status: 'failed', error: '文件不可读' }))
+  trackConfirmedTasks(['partial'], submittedId('batch-op', true, true))
+  adoptTask(task('partial', { result: { generated: 4, failed: 1 } }))
+  const failures = ['旅行 生成迷你缩略图失败：文件不可读', '旅行 迷你缩略图生成完成：已生成 4 张，1 张失败']
+  assert.deepEqual(texts(), failures)
+  adoptTask(task('scan', { kind: 'scan', target: '图库/空目录', result: { added: 0 } }))
+  assert.deepEqual(texts(), [...failures, '空目录 扫描完成：没有新照片'])
+  t.mock.timers.tick(60000)
+  assert.deepEqual(texts(), failures)
+  for (const item of results.value) {
+    assert.ok(item.error)
+    item.action!.run()
+  }
+  assert.deepEqual(texts(), [])
 
-    clock.advance(WINDOW_RESULT_AUTO_HIDE_MS - 1)
-    assert.equal(store.list().length, 1)
+  adoptTask(task('cancel', { kind: 'scan', status: 'cancelled', result: {} }))
+  assert.deepEqual(texts(), ['旅行 扫描已停止'])
+  t.mock.timers.tick(6000)
+  adoptTask(task('missing', { kind: 'scan', status: 'failed', error: '文件夹读不了' }))
+  assert.deepEqual(texts(), ['旅行 扫描失败：文件夹读不了'])
+  adoptTask(task('geo', { kind: 'geocode', result: { done: 2, failed: 1 } }))
+  t.mock.timers.tick(6000)
+  assert.deepEqual(texts(), ['旅行 扫描失败：文件夹读不了', '旅行 地名查询完成：已查询 2 个地点，1 个失败'])
+  // 一次提交的任务多于最近列表的容量，先完成的任务也要计入整批结果。
+  const ids = Array.from({ length: 12 }, (_, i) => 'fast-' + i)
+  ids.forEach((id, i) => adoptTask(task(id, { finishedAt: String(100 + i) })))
+  const before = requests.mock.callCount()
+  trackConfirmedTasks(['partial', ...ids], submittedId('batch-op', true, true))
+  assert.equal(requests.mock.callCount(), before)
+  trackConfirmedTasks(ids, submittedId('batch-op', true, true))
+  assert.equal(requests.mock.callCount(), before + 1)
+})
 
-    clock.advance(1)
-    assert.equal(store.list().length, 0)
+test('五种缓存任务有缺失时提示保留，整批不保存；恢复后旧任务不再保存', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let generation = 'first'
+  const saved: string[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.body) {
+      const { id } = JSON.parse(String(init.body))
+      if (id === null) { generation = 'second'; saved.length = 0 }
+      else saved.push(id)
+    }
+    return Response.json(saved, { headers: { 'X-Confirm-Generation': generation } })
   })
+  await loadConfirms()
+  for (const kind of ['thumb', 'heic', 'mini-thumb', 'thumbhash', 'preview'] as const) {
+    const field = kind === 'mini-thumb' || kind === 'thumbhash' ? 'missing' : 'missingSource'
+    const id = 'missing-' + kind
+    trackConfirmedTasks([id], submittedId('batch-op', true, true))
+    adoptTask(task(id, { kind, result: { generated: 2, [field]: 3 } }))
+    t.mock.timers.tick(7000)
+    const last = results.value.at(-1)!
+    assert.ok(last.error && last.action)
+    assert.match(last.text, field === 'missing' ? /3 张缺少缩略图/ : /3 张缺少原图/)
+    last.action.run()
+  }
+  assert.deepEqual(saved, [])
+  trackConfirmedTasks(['waiting'], submittedId('batch-op', true, true))
+  await restoreConfirms()
+  adoptTask(task('waiting'))
+  assert.deepEqual(saved, [])
+  trackConfirmedTasks(['other'], submittedId('batch-op', true, true))
+  await loadConfirms()
+  adoptTask(task('other'))
+  assert.deepEqual(saved, ['batch-op'])
+  trackConfirmedTasks(['before-reset'], submittedId('rebuild-cache', true, true))
+  generation = 'reset'
+  await loadConfirms()
+  adoptTask(task('before-reset'))
+  assert.deepEqual(saved, ['batch-op'])
+})
 
-  it('警告结果在当前图库常驻，手动关闭或同图库开始新任务才消失', () => {
-    const clock = createFakeClock()
-    const store = createTaskResultStore({ normRoot, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
+test('取消删除任务说明保留哪些照片', () => {
+  assert.match(cancelCopy(task('del', { kind: 'delete', status: 'running' })).body, /留在垃圾桶.*Windows 回收站.*不会自动恢复/)
+  assert.equal(cancelCopy(task('del', { kind: 'delete', status: 'queued' })).title, '取消排队的删除？')
+})
 
-    store.record(
-      { taskId: 't1', target: 'C:/Photos/A', text: '扫描完成：新增 3 张，文件夹「锁住」读不到，里面的照片这次没有清理', warn: true },
-      baseView(),
-    )
-    clock.advance(60_000)
-    assert.equal(store.list().length, 1)
-    assert.equal(store.getForRoot('C:/Photos/A')?.warn, true)
-    assert.equal(clock.pendingCount(), 0)
-
-    // 别的图库开始新任务不影响当前图库警告
-    assert.equal(store.clearForTarget('C:/Photos/B'), false)
-    assert.equal(store.list().length, 1)
-
-    // 同图库开始新任务后清除警告（支持路径大小写/斜杠差异）
-    assert.equal(store.clearForTarget('c:\\photos\\a'), true)
-    assert.equal(store.list().length, 0)
-
-    // 手动点击 ✕ 关闭
-    store.record({ taskId: 't2', target: 'C:/Photos/A', text: '地名查询完成：已查询 1 个地点，1 个失败', warn: true }, baseView())
-    assert.equal(store.dismissByKey('C:/Photos/A'), true)
-    assert.equal(store.list().length, 0)
-  })
-
-  it('正在看别的图库 / 添加 / 重定位时亮小圆点，切过去后消点并从此时起 6 秒消失', () => {
-    const clock = createFakeClock()
-    const store = createTaskResultStore({ normRoot, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
-
-    store.record(
-      { taskId: 't1', target: 'C:/Photos/B', text: '缩略图补齐完成：已处理 5 张', warn: false },
-      baseView({ selKey: 'C:/Photos/A' }),
-    )
-    assert.equal(store.hasUnread('C:/Photos/B'), true)
-    assert.equal(clock.pendingCount(), 0)
-
-    // 等待很久仍然保留未读圆点
-    clock.advance(30_000)
-    assert.equal(store.hasUnread('C:/Photos/B'), true)
-
-    // 在添加页/重定位页仍未看到
-    assert.equal(store.markVisibleSeen(baseView({ selKey: 'C:/Photos/B', adding: true })), false)
-    assert.equal(store.hasUnread('C:/Photos/B'), true)
-    assert.equal(store.markVisibleSeen(baseView({ selKey: 'C:/Photos/B', relocating: true })), false)
-    assert.equal(store.hasUnread('C:/Photos/B'), true)
-
-    // 真正切到 B：消点并开始 6 秒倒计时
-    assert.equal(store.markVisibleSeen(baseView({ selKey: 'C:/Photos/B' })), true)
-    assert.equal(store.hasUnread('C:/Photos/B'), false)
-    assert.equal(clock.pendingCount(), 1)
-
-    // 2 秒后切走再切回，不重置计时
-    clock.advance(2000)
-    assert.equal(store.markVisibleSeen(baseView({ selKey: 'C:/Photos/A' })), false)
-    assert.equal(store.markVisibleSeen(baseView({ selKey: 'C:/Photos/B' })), false)
-
-    clock.advance(3999)
-    assert.equal(store.list().length, 1)
-    clock.advance(1)
-    assert.equal(store.list().length, 0)
-  })
-
-  it('同一个图库的新结果替换旧结果（包括警告替换正常、正常替换警告）', () => {
-    const clock = createFakeClock()
-    const store = createTaskResultStore({ normRoot, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
-
-    store.record({ taskId: 't1', target: 'C:/Photos/A', text: '旧警告', warn: true }, baseView())
-    const oldId = store.getForRoot('C:/Photos/A')!.id
-
-    store.record({ taskId: 't2', target: 'C:/Photos/A', text: '新正常', warn: false }, baseView())
-    const cur = store.getForRoot('C:/Photos/A')!
-    assert.ok(cur.id > oldId)
-    assert.equal(cur.text, '新正常')
-    assert.equal(cur.warn, false)
-    assert.equal(store.list().length, 1)
-
-    clock.advance(3000)
-    // 再来一条警告，取消之前正常结果的定时器并常驻
-    store.record({ taskId: 't3', target: 'C:/Photos/A', text: '新警告', warn: true }, baseView())
-    clock.advance(10_000)
-    assert.equal(store.list().length, 1)
-    assert.equal(store.getForRoot('C:/Photos/A')?.text, '新警告')
-  })
-
-  it('全部图库视图下多个图库的结果并存，进入时未读消点且各自独立消失', () => {
-    const clock = createFakeClock()
-    const store = createTaskResultStore({ normRoot, setTimer: clock.setTimer, clearTimer: clock.clearTimer })
-
-    const allView = baseView({ batchOpen: true, selKey: 'C:/Photos/A' })
-    store.record({ taskId: 't1', target: 'C:/Photos/RandomPick', text: '扫描完成：新增 3 张', warn: false }, allView)
-    clock.advance(2000)
-    store.record({ taskId: 't2', target: 'C:/Photos/Trip', text: '扫描完成：新增 1 张，1 个文件出错', warn: true }, allView)
-
-    assert.equal(store.list().length, 2)
-    assert.equal(store.hasUnread('C:/Photos/RandomPick'), false)
-    assert.equal(store.hasUnread('C:/Photos/Trip'), false)
-
-    // 第一个在 6 秒后消失（此时距第二个完成 4 秒）
-    clock.advance(4000)
-    assert.equal(store.list().length, 1)
-    assert.equal(store.getForRoot('C:/Photos/Trip')?.warn, true)
-
-    // 拼接图库名格式符合预期
-    const t = store.getForRoot('C:/Photos/Trip')!
-    assert.equal(`${libraryName(t.target)} ${t.text}`, 'Trip 扫描完成：新增 1 张，1 个文件出错')
-
-    // 未读结果在切换到全部图库时也会消点
-    store.record(
-      { taskId: 't3', target: 'C:/Photos/C', text: '占位图补算完成：已处理 2 张', warn: false },
-      baseView({ batchOpen: false, selKey: 'C:/Photos/A' }),
-    )
-    assert.equal(store.hasUnread('C:/Photos/C'), true)
-    assert.equal(store.markVisibleSeen(allView), true)
-    assert.equal(store.hasUnread('C:/Photos/C'), false)
-    clock.advance(WINDOW_RESULT_AUTO_HIDE_MS)
-    assert.equal(store.getForRoot('C:/Photos/C'), null)
-    assert.equal(store.getForRoot('C:/Photos/Trip')?.warn, true)
-  })
-
-  it('关闭图库窗口时清空所有结果并取消定时器', () => {
-    const clock = createFakeClock()
-    let emits = 0
-    const store = createTaskResultStore({
-      normRoot,
-      setTimer: clock.setTimer,
-      clearTimer: clock.clearTimer,
-      onChange: () => emits++,
-    })
-
-    store.record({ taskId: 't1', target: 'C:/Photos/A', text: '完成', warn: false }, baseView())
-    store.record({ taskId: 't2', target: 'C:/Photos/B', text: '警告', warn: true }, baseView())
-    assert.equal(store.list().length, 2)
-    assert.equal(clock.pendingCount(), 1)
-
-    store.clearAll()
-    assert.equal(store.list().length, 0)
-    assert.equal(clock.pendingCount(), 0)
-    const emitsAfter = emits
-    clock.advance(10_000)
-    assert.equal(emits, emitsAfter)
-  })
+test('删除异常停批、部分失败和空间不足都保留提示，不记住勾选', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json([], {
+    headers: { 'X-Confirm-Generation': 'deletion' },
+  }))
+  await loadConfirms()
+  const stopped = '删除已停止，已放入回收站 1 个文件。无法确认「b.jpg」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。后续文件未删除。'
+  const cases = [
+    task('abort', { kind: 'delete', target: null, status: 'failed', error: stopped, result: undefined }),
+    task('partial-delete', { kind: 'delete', target: null, result: { jpg: 1, deleted: 1, failed: 2 } }),
+    task('no-space', { kind: 'delete', target: null, result: { jpg: 0, deleted: 0, failed: 1 } }),
+  ]
+  results.value = []
+  for (const item of cases) {
+    const choice = submittedId('trash.delete', true, true)
+    if (item.id === 'no-space') {
+      // 小批次可能在启动请求返回前就已完成。
+      adoptTask(item)
+      trackConfirmedTasks([item.id], choice)
+    } else {
+      trackConfirmedTasks([item.id], choice)
+      adoptTask(item)
+    }
+  }
+  t.mock.timers.tick(60000)
+  assert.equal(requests.mock.callCount(), 1, '只读取，不保存')
+  assert.deepEqual(results.value.map((n) => n.text), [stopped, '1 个 JPG 已放入 Windows 回收站，2 张删除失败', '1 张删除失败'])
+  for (const notice of results.value) {
+    assert.ok(notice.error)
+    notice.action!.run()
+  }
+  assert.equal(results.value.length, 0)
 })

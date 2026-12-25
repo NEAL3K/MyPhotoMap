@@ -189,8 +189,8 @@
                 </div>
 
                 <div class="confirm-host">
-                    <ConfirmDialog v-if="askingTrash" title="把这张照片放进垃圾桶？" confirm-label="放进垃圾桶" danger focus-confirm skip-id="trash.put"
-                        @confirm="putInTrash()" @cancel="askingTrash = false" />
+                    <ConfirmDialog v-if="askingTrash" title="把这张照片放进垃圾桶？" confirm-label="放进垃圾桶" danger skip-id="trash.put"
+                        @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
                 </div>
 
                 <!-- 照片信息卡片：悬浮在主视图右侧，上下让出顶栏与胶片条，四周留均匀呼吸间距。

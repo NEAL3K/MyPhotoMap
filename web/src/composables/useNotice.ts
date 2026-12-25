@@ -28,3 +28,14 @@ export function useNotice(ms = 3200) {
 
   return { notice, notify, clear }
 }
+
+// 操作可能在图库窗口关闭或切换页面后才结束。失败保留到手动关闭。
+export const results = ref<Notice[]>([])
+let resultId = 0
+export function showResult(text: string, error = false) {
+  const id = ++resultId
+  const run = () => { results.value = results.value.filter((item) => item.id !== id) }
+  results.value = results.value.filter((item) => item.error && item.text !== text)
+  results.value.push({ id, text, error, action: error ? { label: '关闭', run } : undefined })
+  if (!error) setTimeout(run, 6000)
+}
