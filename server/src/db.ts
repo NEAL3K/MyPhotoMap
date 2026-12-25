@@ -375,6 +375,7 @@ export function prepareDB() {
   CREATE TABLE IF NOT EXISTS trash (
     photoId TEXT PRIMARY KEY,
     addedAt TEXT NOT NULL,
+    filesAtAdd TEXT,
     error TEXT
   );
 
@@ -397,6 +398,7 @@ export function prepareDB() {
     deletedAt TEXT NOT NULL
   );
 
+  CREATE INDEX IF NOT EXISTS idx_deleted_files_photoId ON deleted_files(photoId);
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
   -- 扫描按 storageKey 找已有记录（照片 id 不一定等于 sha1(路径)），没有索引会逐张全表扫
@@ -420,6 +422,10 @@ export function prepareDB() {
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
   // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_fileNames ON photos(storageKey, rawKey)')
+  // 早期预览版的垃圾桶没有记录文件特征。保留原有条目，删除时核对可用的扫描信息。
+  if (!(d.prepare('PRAGMA table_info(trash)').all() as { name: string }[]).some((c) => c.name === 'filesAtAdd')) {
+    d.exec('ALTER TABLE trash ADD COLUMN filesAtAdd TEXT')
+  }
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
   if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')

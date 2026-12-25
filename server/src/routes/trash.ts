@@ -8,7 +8,7 @@ export const trashRouter = Router()
 
 trashRouter.get('/', route((_req, res) => res.json(trashState())))
 // 放进垃圾桶 { ids, addedAt? }；放回 { ids }，返回里的 undo 可原样交给放进垃圾桶来撤销
-trashRouter.post('/', requireToken, route((req, res) => res.json(addToTrash(req.body ?? {}))))
+trashRouter.post('/', requireToken, route(async (req, res) => res.json(await addToTrash(req.body ?? {}))))
 trashRouter.post('/restore', requireToken, route((req, res) => res.json(putBack(req.body ?? {}))))
 // 默认值 { files }
 trashRouter.put('/default-files', requireToken, route((req, res) => res.json(setDefaultFiles(req.body ?? {}))))

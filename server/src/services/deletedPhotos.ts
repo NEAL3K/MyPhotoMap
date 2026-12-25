@@ -6,6 +6,7 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { getDB } from '../db'
+import type { RecycleFailure } from './recycleBin'
 
 export const KEEP_DAYS = 30
 
@@ -16,9 +17,18 @@ export const isDeletedPhotoId = (id: string): boolean => has('SELECT 1 FROM dele
 
 export type FileStamp = { path: string; fileSize: number | null; lastModified: string | null }
 
-export async function stampOf(file: string): Promise<FileStamp> {
-  const s = await fsp.stat(path.normalize(file)).catch(() => null)
-  return { path: file, fileSize: s?.size ?? null, lastModified: s?.mtime.toISOString() ?? null }
+export async function stampOf(file: string): Promise<FileStamp & { failure?: RecycleFailure }> {
+  try {
+    const s = await fsp.stat(path.normalize(file))
+    if (!s.isFile()) return { path: file, fileSize: null, lastModified: null, failure: 'failed' }
+    return { path: file, fileSize: s.size, lastModified: s.mtime.toISOString() }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    const failure = code === 'ENOENT' || code === 'ENOTDIR' ? 'missing'
+      : code === 'EACCES' || code === 'EPERM' ? 'denied'
+      : code === 'EBUSY' ? 'in-use' : 'failed'
+    return { path: file, fileSize: null, lastModified: null, failure }
+  }
 }
 
 /** 记下一个已放进回收站的文件，还原时凭它认出是哪张照片 */
@@ -90,7 +100,7 @@ export function purgeDeletedPhotos(): number {
   const before = new Date(Date.now() - KEEP_DAYS * 86_400_000).toISOString()
   return db.transaction(() => {
     // 照片已经在库里的（还原了一半）不能动它的相册记录
-    const ids = db.prepare('SELECT photoId FROM deleted_photos WHERE deletedAt < ? AND photoId NOT IN (SELECT id FROM photos)').pluck().all(before) as string[]
+    const ids = db.prepare('SELECT photoId FROM deleted_photos WHERE deletedAt <= ? AND photoId NOT IN (SELECT id FROM photos)').pluck().all(before) as string[]
     for (const sql of [
       'DELETE FROM album_photos WHERE photoId = ?',
       'DELETE FROM album_moves WHERE photoId = ?',
@@ -101,8 +111,8 @@ export function purgeDeletedPhotos(): number {
       const s = db.prepare(sql)
       for (const id of ids) s.run(id)
     }
-    // 只删了其中一个文件、照片还在的，文件记录到期也清掉
-    db.prepare('DELETE FROM deleted_files WHERE deletedAt < ? AND photoId NOT IN (SELECT photoId FROM deleted_photos)').run(before)
+    // 两个文件分开删除时，各自的保留期从实际删除当天算起。
+    db.prepare('DELETE FROM deleted_files WHERE deletedAt <= ?').run(before)
     return ids.length
   })()
 }

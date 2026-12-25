@@ -5,12 +5,13 @@
 import crypto from 'node:crypto'
 import sharp from 'sharp'
 import { getDB, getSetting, setSetting } from '../db'
+import { createLimiter } from '../utils/concurrency'
 import { ApiError } from '../utils/apiError'
 import { isRawPath } from '../utils/rawFile'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
-import { keepDeletedFile, keepDeletedPhoto, stampOf } from './deletedPhotos'
+import { keepDeletedFile, keepDeletedPhoto, stampOf, type FileStamp } from './deletedPhotos'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { openRecycler, type Recycler, type RecycleFailure } from './recycleBin'
 import { removePhotoRecord, switchToRaw } from './scan'
@@ -18,17 +19,19 @@ import { enqueueTask, hasActiveTask, type TaskInfo } from './tasks'
 import { releaseTileSource, tileKey } from './tiles'
 import { broadcastEvent } from './websocket'
 
-/** 同名 JPG 和 RAW 都有时，删除哪个 */
-export type TrashFiles = 'both' | 'jpg' | 'raw' | 'none'
+/** 垃圾桶中同时有普通照片和 RAW 时的默认勾选 */
+type TrashFiles = 'both' | 'jpg' | 'raw' | 'none'
 const isTrashFiles = (v: unknown): v is TrashFiles => v === 'both' || v === 'jpg' || v === 'raw' || v === 'none'
 
 const DEFAULT_KEY = 'trashFiles'
-export const getDefaultFiles = (): TrashFiles => {
+const getDefaultFiles = (): TrashFiles => {
   const v = getSetting(DEFAULT_KEY)
   return isTrashFiles(v) ? v : 'both'
 }
 
-const FAILURE_TEXT: Record<RecycleFailure, string> = {
+type DeleteFailure = RecycleFailure | 'changed'
+const FAILURE_TEXT: Record<DeleteFailure, string> = {
+  changed: '文件有变化，请恢复照片并重新扫描',
   'no-bin': '所在位置不支持 Windows 回收站',
   missing: '找不到文件',
   'in-use': '文件正在被其他软件使用',
@@ -36,8 +39,10 @@ const FAILURE_TEXT: Record<RecycleFailure, string> = {
   failed: '放入 Windows 回收站失败',
 }
 
-type Row = { id: string; storageKey: string; rawKey: string | null; addedAt: string; error: string | null }
-const SELECT = 'SELECT p.id, p.storageKey, p.rawKey, t.addedAt, t.error FROM trash t JOIN photos p ON p.id = t.photoId'
+type PhotoFiles = { storageKey: string; rawKey: string | null; fileSize: number | null; lastModified: string | null }
+type Row = PhotoFiles & { id: string; addedAt: string; error: string | null; filesAtAdd: string | null }
+const scannedFile = (p: PhotoFiles): FileStamp => ({ path: p.storageKey, fileSize: p.fileSize, lastModified: p.lastModified })
+const SELECT = 'SELECT p.id, p.storageKey, p.rawKey, p.fileSize, p.lastModified, t.addedAt, t.error, t.filesAtAdd FROM trash t JOIN photos p ON p.id = t.photoId'
 const kind = (path: string) => isRawPath(path) ? 'raw' : /\.jpe?g$/i.test(path) ? 'jpg' : 'other'
 const paths = (row: Row) => row.rawKey ? [row.storageKey, row.rawKey] : [row.storageKey]
 const readTrash = () => getDB().prepare(`${SELECT} ORDER BY t.addedAt, t.rowid`).all() as Row[]
@@ -47,7 +52,7 @@ type Plan = { row: Row; files: string[] }[]
 export function trashState() {
   const rows = readTrash()
   return {
-    items: rows.map((r) => ({ id: r.id, kinds: paths(r).map(kind), error: r.error ? FAILURE_TEXT[r.error as RecycleFailure] ?? r.error : null })),
+    items: rows.map((r) => ({ id: r.id, kinds: paths(r).map(kind), error: r.error ? FAILURE_TEXT[r.error as DeleteFailure] ?? r.error : null })),
     defaultFiles: getDefaultFiles(),
     rev: revOf(rows),
   }
@@ -55,7 +60,7 @@ export function trashState() {
 type TrashState = ReturnType<typeof trashState>
 
 function checkIds(v: unknown): string[] {
-  if (!Array.isArray(v) || !v.length || v.some((x) => typeof x !== 'string')) throw new ApiError(400, 'ids 必须是非空字符串数组')
+  if (!Array.isArray(v) || !v.length || v.some((x) => typeof x !== 'string' || !x.length)) throw new ApiError(400, 'ids 必须是非空字符串数组')
   return [...new Set(v as string[])]
 }
 
@@ -69,20 +74,49 @@ const changed = (): TrashState => {
   return trashState()
 }
 
-export function addToTrash(input: { ids?: unknown; addedAt?: unknown }): TrashState {
+// 同一毫秒批量放进来的照片也有稳定的先后顺序。撤销恢复时沿用原值。
+let lastTick = 0
+function addedTime(original: unknown): string {
+  if (typeof original === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3,9}Z$/.test(original) && Number.isFinite(Date.parse(original))) return original
+  lastTick = Math.max(Date.now() * 1000, lastTick + 1)
+  return new Date(Math.floor(lastTick / 1000)).toISOString().replace('Z', String(lastTick % 1000).padStart(3, '0') + 'Z')
+}
+
+// 主文件沿用扫描信息，配对 RAW 没有单独的扫描记录，放进垃圾桶时异步补读。
+const readRaw = createLimiter(4)
+export async function addToTrash(input: { ids?: unknown; addedAt?: unknown }): Promise<TrashState> {
   const ids = checkIds(input.ids)
-  // 撤销放回时带着原来的放入时间，照片回到原来的位置
   const times = (input.addedAt && typeof input.addedAt === 'object' ? input.addedAt : {}) as Record<string, unknown>
-  const timeOf = (id: string) => (typeof times[id] === 'string' && !Number.isNaN(Date.parse(times[id])) ? new Date(times[id]).toISOString() : now)
-  const add = getDB().prepare('INSERT OR IGNORE INTO trash (photoId, addedAt) SELECT id, ? FROM photos WHERE id = ?')
-  const now = new Date().toISOString()
-  const n = getDB().transaction(() => ids.reduce((sum, id) => sum + add.run(timeOf(id), id).changes, 0))()
-  if (!n && !ids.some((id) => getDB().prepare('SELECT 1 FROM trash WHERE photoId = ?').get(id))) throw new ApiError(404, '照片不存在')
+  const db = getDB()
+  const photo = db.prepare('SELECT storageKey, rawKey, fileSize, lastModified FROM photos WHERE id = ?')
+  const add = db.prepare('INSERT OR IGNORE INTO trash (photoId, addedAt, filesAtAdd) VALUES (?, ?, ?)')
+  const pending: { id: string; addedAt: string; primary: FileStamp; raw: string }[] = []
+  db.transaction(() => {
+    let found = false
+    for (const id of ids) {
+      const p = photo.get(id) as PhotoFiles | undefined
+      if (!p) continue
+      found = true
+      const addedAt = addedTime(times[id])
+      const primary = scannedFile(p)
+      if (add.run(id, addedAt, JSON.stringify([primary])).changes && p.rawKey) pending.push({ id, addedAt, primary, raw: p.rawKey })
+    }
+    if (!found) throw new ApiError(404, '照片不存在')
+  })()
+  if (pending.length) {
+    const stamps = await Promise.all(pending.map((p) => readRaw(() => stampOf(p.raw))))
+    const save = db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ? AND addedAt = ?')
+    db.transaction(() => pending.forEach((p, i) => save.run(JSON.stringify([p.primary, stamps[i]]), p.id, p.addedAt)))()
+  }
   return changed()
 }
 
+// Windows 已接手的这一张不能再向界面报告恢复成功。尚未轮到的照片仍可恢复。
+let recyclingId: string | null = null
+
 export function putBack(input: { ids?: unknown }): TrashState & { undo: { ids: string[]; addedAt: Record<string, string> } } {
   const ids = checkIds(input.ids)
+  if (recyclingId && ids.includes(recyclingId)) throw new ApiError(409, '正在删除这张照片，请等删除结束后再恢复')
   const get = getDB().prepare('SELECT addedAt FROM trash WHERE photoId = ?')
   const del = getDB().prepare('DELETE FROM trash WHERE photoId = ?')
   const undo = { ids: [] as string[], addedAt: {} as Record<string, string> }
@@ -103,10 +137,10 @@ export function setDefaultFiles(input: { files?: unknown }): TrashState {
   return changed()
 }
 
-export type DeleteResult = { deleted: number; failed: number; cancelled: boolean }
+type DeleteResult = { deleted: number; failed: number; cancelled: boolean }
 
 /** 按清单逐张删除。每个文件确认进了回收站才改数据库，没删成的照片留在垃圾桶里并记下原因 */
-export async function deletePlan(plan: Plan, bin: Recycler, ctx: { report(done: number, total: number): void; cancelled(): boolean }): Promise<DeleteResult> {
+async function deletePlan(plan: Plan, bin: Recycler, ctx: { report(done: number, total: number): void; cancelled(): boolean }): Promise<DeleteResult> {
   const db = getDB()
   const read = db.prepare(`${SELECT} WHERE p.id = ?`)
   const result: DeleteResult = { deleted: 0, failed: 0, cancelled: false }
@@ -123,7 +157,13 @@ export async function deletePlan(plan: Plan, bin: Recycler, ctx: { report(done: 
       const row = read.get(item.row.id) as Row | undefined
       // 排队期间被恢复、重新放入或换了文件，跳过这张。
       if (!row || revOf([row]) !== revOf([item.row])) continue
-      const error = await deleteOne(row, item.files, bin)
+      let error: DeleteFailure | null
+      recyclingId = row.id
+      try {
+        error = await deleteOne(row, item.files, bin)
+      } finally {
+        recyclingId = null
+      }
       if (error) {
         result.failed++
         db.prepare('UPDATE trash SET error = ? WHERE photoId = ?').run(error, row.id)
@@ -136,15 +176,22 @@ export async function deletePlan(plan: Plan, bin: Recycler, ctx: { report(done: 
   return result
 }
 
-async function deleteOne(row: Row, files: string[], bin: Recycler): Promise<RecycleFailure | null> {
+async function deleteOne(row: Row, files: string[], bin: Recycler): Promise<DeleteFailure | null> {
   const db = getDB()
   releaseTileSource(tileKey(row.id, false))
   releaseTileSource(tileKey(row.id, true))
   const gone = new Set<string>()
-  let error: RecycleFailure | null = null
+  let error: DeleteFailure | null = null
+  const saved: FileStamp[] = row.filesAtAdd ? JSON.parse(row.filesAtAdd) : [scannedFile(row)]
   for (const file of files) {
     const stamp = await stampOf(file)
-    const failure = await bin.recycle(file)
+    // 同一路径可能已被覆盖，或重扫后多配上了另一个文件。不能把新文件一并删掉。
+    const expected = saved.find((s) => s.path === file)
+    if (stamp.failure || !expected || expected.fileSize !== stamp.fileSize || expected.lastModified !== stamp.lastModified) {
+      error ??= stamp.failure ?? 'changed'
+      continue
+    }
+    const failure = await bin.recycle(file).catch(() => 'failed' as const)
     if (failure) {
       error ??= failure
       continue
@@ -183,7 +230,8 @@ export function startDelete(input: { rev?: unknown; ids?: unknown; kinds?: unkno
   const rows = readTrash()
   if (input.rev !== revOf(rows)) throw new ApiError(409, '垃圾桶里的照片有变化，请重新确认')
   const ids = new Set(checkIds(input.ids))
-  const kinds = new Set(checkIds(input.kinds))
+  if (!Array.isArray(input.kinds) || input.kinds.some((k) => !['jpg', 'raw', 'other'].includes(k))) throw new ApiError(400, '文件类型无效')
+  const kinds = new Set(input.kinds)
   const plan = rows.filter((r) => ids.has(r.id)).map((row) => ({
     row, files: paths(row).filter((path) => kinds.has(kind(path))),
   })).filter((entry) => entry.files.length)

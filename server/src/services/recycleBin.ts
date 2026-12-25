@@ -113,10 +113,11 @@ public static class PhotoMapBin {
       using (RegistryKey k = root.OpenSubKey(Policy))
         if (k != null && Convert.ToInt32(k.GetValue("NoRecycleFiles", 0)) != 0) return true;
     StringBuilder mount = new StringBuilder(1024), volume = new StringBuilder(64);
-    if (!GetVolumePathName(file, mount, mount.Capacity) || !GetVolumeNameForVolumeMountPoint(mount.ToString(), volume, volume.Capacity)) return false;
+    // 无法确认卷信息时也不能冒险要求系统删除。
+    if (!GetVolumePathName(file, mount, mount.Capacity) || !GetVolumeNameForVolumeMountPoint(mount.ToString(), volume, volume.Capacity)) return true;
     string name = volume.ToString();
     int at = name.IndexOf('{');
-    if (at < 0) return false;
+    if (at < 0) return true;
     using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + name.Substring(at).TrimEnd('\\'))) {
       if (k == null) return false;
       if (Convert.ToInt32(k.GetValue("NukeOnDelete", 0)) != 0) return true;

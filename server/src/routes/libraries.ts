@@ -210,6 +210,7 @@ librariesRouter.delete('/', (req, res) => {
   const p = parseRoot(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
   const { root } = p
+  if (hasActiveTask('delete')) return res.status(409).json({ error: '正在删除照片，请等结束后再移除图库' })
   if (hasActiveTask('scan')) {
     return res.status(409).json({ error: '正在扫描，请等扫描结束后再移除' })
   }
