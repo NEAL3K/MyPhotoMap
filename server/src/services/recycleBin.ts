@@ -10,12 +10,13 @@ import { lstat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 
 /** no-bin 进不了回收站；missing 文件不在；in-use 被别的软件占用；denied 没有权限；failed 其他 */
-const FAILURES = ['unconfirmed', 'not-file', 'no-bin', 'no-space', 'too-long', 'unsafe-path', 'changed', 'missing', 'in-use', 'denied', 'failed'] as const
+const FAILURES = ['unconfirmed', 'not-file', 'folder', 'symlink', 'junction', 'cloud-only', 'no-bin', 'no-space', 'too-long', 'unsafe-path', 'changed', 'missing', 'in-use', 'denied', 'failed'] as const
 export type RecycleFailure = typeof FAILURES[number]
 /** null 表示已经放进回收站 */
 export type RecycleOutcome = RecycleFailure | null
 
 export interface Recycler {
+  inspect?(file: string): Promise<RecycleOutcome>
   recycle(file: string, stamp: { fileSize: number; lastModified: string }): Promise<RecycleOutcome>
   close(): void
 }
@@ -40,11 +41,61 @@ public class BinSpace {
     return true;
   }
 
-  public static long Available(long limitMB, long volumeBytes, long used) {
+  public static long Available(long limitMB, long volumeBytes, long used, int policy = 100) {
     // 没有容量设置时只按卷大小的 1% 估算，最多 256 MiB。给其他进程留出 10%，最多 128 MiB。
     long limit = limitMB < 0 ? Math.Min(volumeBytes / 100, 256 * MB) : limitMB * MB;
+    if (policy < 100) limit = Math.Min(limit, volumeBytes / 100 * Math.Max(0, policy));
     if (used < 0 || used >= limit) return 0;
     return Math.Max(0, limit - used - Math.Min(limit / 10, 128 * MB));
+  }
+}
+`
+
+// FindFirstFile 只取目录项元数据，不打开占位文件。不能用 ReparsePoint 一概拒绝云盘。
+export const ENTRY_CHECK = String.raw`
+public static class Entry {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct FindData {
+    public uint Attributes;
+    public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+    public uint SizeHigh, SizeLow, Tag, Reserved;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string AltName;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr FindFirstFile(string path, out FindData data);
+  [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr handle);
+
+  public static string Problem(uint attributes, uint tag, bool leaf) {
+    if ((attributes & 0x400) != 0) {
+      if (tag == 0) return "not-file";
+      if ((tag & 0x20000000) != 0) return tag == 0xA0000003 ? "junction" : "symlink";
+    }
+    if (!leaf) return null;
+    if ((attributes & 0x10) != 0) return "folder";
+    if ((attributes & 0x441000) != 0) return "cloud-only";
+    return (attributes & 0x40) != 0 ? "not-file" : null;
+  }
+
+  public static string Check(string file) {
+    string root = Path.GetPathRoot(file);
+    if (String.IsNullOrEmpty(root) || root.Length != 3 || file.IndexOfAny(new char[] {'*','?'}) >= 0) return "no-bin";
+    if (file == root) return "folder";
+    string current = root;
+    foreach (string part in file.Substring(root.Length).Split('\\')) {
+      if (part.Length == 0 || part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return "unsafe-path";
+      current = Path.Combine(current, part);
+      FindData data;
+      IntPtr h = FindFirstFile(current, out data);
+      if (h == new IntPtr(-1)) {
+        int error = Marshal.GetLastWin32Error();
+        return error == 2 || error == 3 ? "missing" : error == 5 ? "denied" : "not-file";
+      }
+      FindClose(h);
+      string problem = Problem(data.Attributes, data.Tag, current == file);
+      if (problem != null) return problem;
+    }
+    return null;
   }
 }
 `
@@ -119,13 +170,6 @@ public class Sink : ISink {
     item.GetDisplayName(0x80058000, out file); // SIGDN_FILESYSPATH
     return file;
   }
-  public static bool Regular(string file) {
-    FileInfo info = new FileInfo(file);
-    if (!info.Exists || (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Device)) != 0) return false;
-    for (DirectoryInfo dir = info.Directory; dir != null; dir = dir.Parent)
-      if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
-    return true;
-  }
   public int StartOperations() { return 0; }
   public int FinishOperations(int hr) { return 0; }
   public int PreRenameItem(uint f, IShellItem i, IntPtr n) { return 0; }
@@ -137,7 +181,7 @@ public class Sink : ISink {
   public int PreDeleteItem(uint f, IShellItem i) {
     // 只允许本次指定的一个普通文件，并且 Windows 仍声明要放进回收站。
     try {
-      if ((f & 0x80) != 0 && String.Equals(FilePath(i), source, StringComparison.OrdinalIgnoreCase) && Regular(source)) return 0;
+      if ((f & 0x80) != 0 && String.Equals(FilePath(i), source, StringComparison.OrdinalIgnoreCase) && Entry.Check(source) == null) return 0;
     } catch { }
     NoBin = true;
     return unchecked((int)0x80004004);
@@ -157,6 +201,7 @@ public class Sink : ISink {
 }
 
 ${BIN_SPACE}
+${ENTRY_CHECK}
 public static class PhotoMapBin {
   [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
   static extern void SHCreateItemFromParsingName(string p, IntPtr b, [MarshalAs(UnmanagedType.LPStruct)] Guid r, out IShellItem i);
@@ -179,7 +224,10 @@ public static class PhotoMapBin {
       BinInfo info = new BinInfo();
       info.Size = (uint)Marshal.SizeOf(typeof(BinInfo));
       if (SHQueryRecycleBin(root, ref info) != 0 || info.Bytes < 0) throw new NotSupportedException();
-      return BinSpace.Available(limit, limit < 0 ? new DriveInfo(root).TotalSize : 0, info.Bytes);
+      int policy = 100;
+      using (RegistryKey rules = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"))
+        if (rules != null) policy = Convert.ToInt32(rules.GetValue("RecycleBinSize", 100));
+      return BinSpace.Available(limit, limit < 0 || policy < 100 ? new DriveInfo(root).TotalSize : 0, info.Bytes, policy);
     }
   }
 
@@ -214,8 +262,8 @@ public static class PhotoMapBin {
       if (part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return "unsafe-path";
     if (file.Length >= 260) return "too-long";
     if (file.StartsWith(@"\\") || !Path.IsPathRooted(file)) return "no-bin";
-    if (!File.Exists(file)) return "missing";
-    if (!Sink.Regular(file)) return "not-file";
+    string issue = Entry.Check(file);
+    if (issue != null) return issue;
     string refusal = CheckBin(file, size);
     if (refusal != null) return refusal;
     IFileOperation op = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09")));
@@ -249,7 +297,8 @@ public static class PhotoMapBin {
       string r;
       try {
         string[] fields = line.Split(' ');
-        r = Recycle(Encoding.UTF8.GetString(Convert.FromBase64String(fields[0])), long.Parse(fields[1]), long.Parse(fields[2]));
+        string file = Encoding.UTF8.GetString(Convert.FromBase64String(fields[0]));
+        r = fields.Length == 1 ? (Entry.Check(file) ?? "ready") : Recycle(file, long.Parse(fields[1]), long.Parse(fields[2]));
       }
       catch (Exception e) { r = Reason(Marshal.GetHRForException(e)); }
       output.WriteLine("result " + r);
@@ -268,23 +317,6 @@ export function pathProblem(file: string): RecycleFailure | null {
   if (file.split(/[\\/]/).some((part) => /[. ]$/.test(part))) return 'unsafe-path'
   if (file.length >= 260) return 'too-long'
   return null
-}
-
-/** 连同父目录逐段检查，避免经由符号链接、目录联接操作别处的文件。 */
-export async function fileProblem(file: string): Promise<RecycleFailure | null> {
-  const problem = pathProblem(file)
-  if (problem) return problem
-  if (file.startsWith('\\\\') || file.startsWith('//')) return 'no-bin'
-  if (!path.isAbsolute(file) || /[*?]/.test(file)) return 'not-file'
-  try {
-    if (!(await lstat(file)).isFile()) return 'not-file'
-    for (let dir = path.dirname(file); dir !== path.dirname(dir); dir = path.dirname(dir)) {
-      if (!(await lstat(dir)).isDirectory()) return 'not-file'
-    }
-    return null
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'failed'
-  }
 }
 
 /** 只信 PostDeleteItem 给出的新位置，不能用原文件消失推断回收成功。 */
@@ -326,34 +358,40 @@ function openWindowsRecycler(onVerified?: (destination: string) => void): Recycl
     }
     answer(line.slice(7))
   })
-  return {
-    async recycle(file, stamp) {
-      const problem = await fileProblem(file)
-      if (problem) return problem
-      if (dead) return 'failed'
-      const response = await new Promise<string>((resolve) => {
-        const timer = setTimeout(() => {
-          console.error('[RecycleBin] 等待超时')
-          child.kill()
-          die()
-        }, TIMEOUT_MS)
-        waiting = (r) => {
-          clearTimeout(timer)
-          resolve(r)
-        }
-        child.stdin.write(`${Buffer.from(path.win32.normalize(file)).toString('base64')} ${stamp.fileSize} ${Date.parse(stamp.lastModified)}\n`)
-      })
-      const [word, code] = response.split(' ')
-      if (word !== 'ok') {
-        if (code) console.error(`[RecycleBin] Windows 返回错误 0x${code}`)
-        return FAILURES.find((f) => f === word) ?? 'failed'
+  async function request(file: string, stamp?: { fileSize: number; lastModified: string }): Promise<RecycleOutcome> {
+    const problem = pathProblem(file)
+    if (problem) return problem
+    if (!file || /[*?]/.test(file)) return 'not-file'
+    if (dead) return 'failed'
+    const response = await new Promise<string>((resolve) => {
+      const timer = setTimeout(() => {
+        console.error('[RecycleBin] 等待超时')
+        child.kill()
+        die()
+      }, TIMEOUT_MS)
+      waiting = (r) => {
+        clearTimeout(timer)
+        resolve(r)
       }
-      if (!code) return 'unconfirmed'
-      const destination = Buffer.from(code, 'base64').toString('utf8')
-      if (!path.isAbsolute(destination) || await verifyDestination(destination, stamp.fileSize)) return 'unconfirmed'
-      onVerified?.(destination)
-      return null
-    },
+      const fields = [Buffer.from(path.win32.normalize(file)).toString('base64')]
+      if (stamp) fields.push(String(stamp.fileSize), String(Date.parse(stamp.lastModified)))
+      child.stdin.write(fields.join(' ') + '\n')
+    })
+    const [word, code] = response.split(' ')
+    if (!stamp && word === 'ready') return null
+    if (word !== 'ok') {
+      if (code) console.error(`[RecycleBin] Windows 返回错误 0x${code}`)
+      return FAILURES.find((f) => f === word) ?? 'failed'
+    }
+    if (!stamp || !code) return 'unconfirmed'
+    const destination = Buffer.from(code, 'base64').toString('utf8')
+    if (!path.isAbsolute(destination) || await verifyDestination(destination, stamp.fileSize)) return 'unconfirmed'
+    onVerified?.(destination)
+    return null
+  }
+  return {
+    inspect: (file) => request(file),
+    recycle: request,
     close() {
       child.stdin.end()
     },

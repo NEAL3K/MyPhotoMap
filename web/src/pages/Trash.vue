@@ -39,7 +39,7 @@
             <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
             <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
           </button>
-          <p v-if="item.error" class="why">{{ item.uncertain ? item.error : `未删除：${item.error}` }}</p>
+          <p v-if="item.error" class="why" :title="item.error">{{ item.uncertain ? shortWarning(item.error) : `未删除：${item.error}` }}</p>
         </li>
       </ul>
     </main>
@@ -52,6 +52,7 @@
 
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" review :review-busy="!!confirming">
       <template #review-actions>
+        <p v-if="viewerError" class="why viewer-error" role="alert" :title="viewerError">{{ shortWarning(viewerError) }}</p>
         <button class="pill review" :disabled="busy" @click="viewerId && putBack([viewerId])">恢复</button>
         <button class="pill review danger" :disabled="busy || !onePlan.ids.length" @click="askDelete(onePlan)">删除</button>
       </template>
@@ -59,7 +60,7 @@
 
     <div class="confirm-host">
       <ConfirmDialog v-if="confirming" :title="`删除 ${confirming.n} 张照片？`" :message="confirming.message" confirm-label="删除" busy-label="删除中…" danger
-        skip-id="trash.delete" :busy="starting" :error="deleteError" @confirm="submit(confirming)" @cancel="confirming = null" />
+        :skip-id="hasUncertain ? undefined : 'trash.delete'" :detail="hasUncertain ? '回收结果未确认的照片已跳过。' : undefined" :busy="starting" :error="deleteError" @confirm="submit(confirming)" @cancel="confirming = null" />
     </div>
     <AlbumToast :notice="notice" variant="album" />
   </div>
@@ -140,7 +141,11 @@ const choice = computed({
   get: () => override.value ?? trash.defaultFiles,
   set: (value: TrashFiles) => { override.value = value },
 })
-const available = computed(() => new Set(trash.items.flatMap((i) => i.kinds)))
+// 超长文件名保留开头和扩展名，悬停可看完整提示。
+const shortWarning = (text: string) => text.replace(/「(.{10}).{6,}(.{9})」/u, '「$1…$2」')
+const hasUncertain = computed(() => trash.items.some((i) => i.uncertain))
+const viewerError = computed(() => viewerId.value && trash.byId.get(viewerId.value)?.error)
+const available = computed(() => new Set(trash.items.flatMap((i) => i.uncertain ? [] : i.kinds)))
 const mixed = computed(() => available.value.has('raw') && (available.value.has('jpg') || available.value.has('other')))
 const jpgLabel = computed(() => available.value.has('other')
   ? available.value.has('jpg') ? 'JPG 和其他格式' : '其他格式'
@@ -195,7 +200,7 @@ const deleteError = ref('')
 
 function askDelete(input: Plan) {
   if (!input.ids.length || busy.value) return
-  if (isSkipped('trash.delete')) return void submit(input)
+  if (!hasUncertain.value && isSkipped('trash.delete')) return void submit(input)
   deleteError.value = ''
   confirming.value = { ...input, n: input.ids.length, message: filesText(input.counts) }
 }
@@ -434,16 +439,26 @@ main {
 
 .why {
   overflow-wrap: anywhere;
-  position: absolute;
-  inset: auto 5px 5px;
-  pointer-events: none;
-  margin: 0;
+  margin: 5px 0 0;
   padding: 5px 10px;
   border-radius: 8px;
   background: var(--t-danger);
   color: var(--t-danger-text);
   font-size: 13px;
   line-height: 1.5;
+}
+
+.viewer-error {
+  background: #361711f2;
+  color: #fff8f5;
+  border: 1px solid #ffb5a480;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: min(320px, 80vw);
+  max-height: 24vh;
+  box-sizing: border-box;
+  overflow: auto;
 }
 
 .empty {

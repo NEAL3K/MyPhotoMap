@@ -31,9 +31,14 @@ const getDefaultFiles = (): TrashFiles => {
   return isTrashFiles(v) ? v : 'both'
 }
 
-type DeleteFailure = RecycleFailure | 'keep-missing' | 'keep-changed' | 'keep-unreadable'
+type DeleteFailure = RecycleFailure | 'pair-changed' | 'keep-missing' | 'keep-changed' | 'keep-unreadable'
 const FAILURE_TEXT: Record<DeleteFailure, string> = {
-  'not-file': '只能删除普通文件，不能删除文件夹或链接',
+  'not-file': '无法确认是普通文件',
+  folder: '不能删除文件夹',
+  symlink: '不能删除符号链接',
+  junction: '图库在目录联接下，请重新指定到真实位置',
+  'cloud-only': '文件只在云端，请先下载到本机',
+  'pair-changed': '文件配对有变化，请先恢复照片，再放进垃圾桶',
   unconfirmed: '无法确认文件是否已放入 Windows 回收站',
   'no-space': 'Windows 回收站空间不足',
   'too-long': '文件路径太长',
@@ -59,14 +64,15 @@ const readTrash = () => getDB().prepare(`${SELECT} ORDER BY t.addedAt, t.rowid`)
 const revOf = (rows: Row[]) => crypto.createHash('sha1').update(JSON.stringify(rows)).digest('hex')
 type Plan = { row: Row; files: string[] }[]
 
-const stoppedMessage = (name: string) => `删除已停止。无法确认「${name}」是否已放入 Windows 回收站。后续文件未删除。`
+const uncertain = (row: Row) => row.error?.startsWith('unconfirmed:')
+const stoppedMessage = (name: string) => `无法确认「${name}」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。`
 
 export function trashState() {
   const rows = readTrash()
   return {
     items: rows.map((r) => {
       const item = { id: r.id, kinds: paths(r).map(kind) }
-      if (r.error?.startsWith('unconfirmed:')) return { ...item, uncertain: true, error: stoppedMessage(r.error.slice('unconfirmed:'.length)) }
+      if (r.error && uncertain(r)) return { ...item, uncertain: true, error: stoppedMessage(r.error.slice('unconfirmed:'.length)) }
       return { ...item, error: r.error ? FAILURE_TEXT[r.error as DeleteFailure] ?? r.error : null }
     }),
     defaultFiles: getDefaultFiles(),
@@ -202,12 +208,20 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<
   const saved: FileStamp[] = row.filesAtAdd ? JSON.parse(row.filesAtAdd) : [scannedFile(row)]
   // 重扫可能已解除配对，原来要保留的文件也要查。只有已确认进回收站的文件才从快照移除。
   const current = paths(row)
-  for (const file of new Set([...current, ...saved.map((s) => s.path)])) {
+  if (saved.some((s) => !current.includes(s.path))) return 'pair-changed'
+  // 先查目录项属性，再核对文件和试读保留项。不能为检查而下载云端占位文件。
+  for (const file of current) {
+    const problem = await bin.inspect?.(file)
+    if (!problem) continue
+    if (!files.includes(file) && problem === 'missing') return 'keep-missing'
+    if (problem !== 'missing') return problem
+  }
+  for (const file of current) {
     if (files.includes(file)) continue
     const stamp = await stampOf(file)
     if (stamp.failure) return stamp.failure === 'missing' ? 'keep-missing' : 'keep-unreadable'
     const expected = saved.find((s) => s.path === file)
-    if (!current.includes(file) || !expected || expected.fileSize !== stamp.fileSize || expected.lastModified !== stamp.lastModified) return 'keep-changed'
+    if (!expected || expected.fileSize !== stamp.fileSize || expected.lastModified !== stamp.lastModified) return 'keep-changed'
     try {
       const handle = await open(file, 'r')
       await handle.close()
@@ -224,6 +238,10 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<
       continue
     }
     const failure = await bin.recycle(file, { fileSize: stamp.fileSize, lastModified: stamp.lastModified }).catch(() => 'failed' as const)
+    if (failure === 'cloud-only') {
+      error = failure
+      break
+    }
     if (failure !== null) {
       // 超时、进程退出、协议错误也走这里。原文件去向不明时，连本张的下一份文件都不能再动。
       const after = await stampOf(file)
@@ -231,7 +249,8 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<
         const name = path.basename(file)
         db.prepare('UPDATE trash SET error = ?, filesAtAdd = ? WHERE photoId = ?')
           .run('unconfirmed:' + name, JSON.stringify(saved.filter((s) => !gone.has(s.path))), row.id)
-        throw new Error(stoppedMessage(name))
+        const completed = counts.jpg + counts.raw + counts.other
+        throw new Error(`删除已停止，已放入回收站 ${completed} 个文件。${stoppedMessage(name)}后续文件未删除。`)
       }
       error ??= failure
       continue
@@ -249,7 +268,7 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<
     return null
   }
   if (rawGone) db.prepare('UPDATE photos SET rawKey = NULL WHERE id = ?').run(row.id)
-  else if (!(await switchToRaw(row.id))) console.warn(`[Trash] 改用 RAW 失败，下次扫描再试：${row.id}`)
+  else await switchToRaw(row.id, error === 'cloud-only')
   if (!error) db.prepare('DELETE FROM trash WHERE photoId = ?').run(row.id)
   else db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ?').run(JSON.stringify(saved.filter((s) => !gone.has(s.path))), row.id)
   return error
@@ -274,7 +293,7 @@ export function startDelete(input: { rev?: unknown; ids?: unknown; kinds?: unkno
   const ids = new Set(checkIds(input.ids))
   if (!Array.isArray(input.kinds) || input.kinds.some((k) => !['jpg', 'raw', 'other'].includes(k))) throw new ApiError(400, '文件类型无效')
   const kinds = new Set(input.kinds)
-  const plan = rows.filter((r) => ids.has(r.id)).map((row) => ({
+  const plan = rows.filter((r) => ids.has(r.id) && !uncertain(r)).map((row) => ({
     row, files: paths(row).filter((path) => kinds.has(kind(path))),
   })).filter((entry) => entry.files.length)
   if (!plan.length) throw new ApiError(409, '没有可删除的文件')

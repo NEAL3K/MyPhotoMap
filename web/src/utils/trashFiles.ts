@@ -9,11 +9,12 @@ export function toggleFile(choice: TrashFiles, key: FileKey): TrashFiles {
   return choice === key ? 'none' : 'both'
 }
 
-export function deletion(items: { id: string; kinds: FileKind[] }[], choice: TrashFiles) {
+export function deletion(items: { id: string; kinds: FileKind[]; uncertain?: boolean }[], choice: TrashFiles) {
   const counts = { jpg: 0, raw: 0, other: 0 }
   const ids: string[] = []
   const kinds = new Set<FileKind>()
   for (const item of items) {
+    if (item.uncertain) continue
     const matched = item.kinds.filter((k) => choice === 'both' || k === choice || (k === 'other' && choice === 'jpg'))
     if (matched.length) ids.push(item.id)
     for (const k of matched) {

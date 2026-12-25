@@ -285,6 +285,65 @@ describe('删除', () => {
     })
   }
 
+  it('无论保留还是删除，先检查云端占位文件，不读取文件内容', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    await addToTrash({ ids: [id('a.jpg')] })
+    for (const kinds of [['jpg'], ['raw'], ['jpg', 'raw']]) {
+      const bin: Recycler = {
+        inspect: async file => file.endsWith('.arw') ? 'cloud-only' : null,
+        recycle: async () => assert.fail('不应调用回收站'),
+        close() {},
+      }
+      assert.equal((await deleteAll(bin, kinds)).failed, 1)
+      assert.equal(trashState().items[0].error, '文件只在云端，请先下载到本机')
+      assert.ok(exists('a.jpg') && exists('a.arw'))
+    }
+  })
+
+  it('软件外移走 JPG 后重扫改用 RAW，不把已消失的 JPG 误称为要保留的文件', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    await addToTrash({ ids: [id('a.jpg')] })
+    fs.renameSync(at('a.jpg'), path.join(binDir, 'outside.jpg'))
+    await scan()
+    assert.equal((await deleteAll()).failed, 1)
+    assert.equal(trashState().items[0].error, '文件配对有变化，请先恢复照片，再放进垃圾桶')
+    assert.ok(exists('a.arw'))
+  })
+
+  it('停止时按文件数报告已成功的部分，恢复后可以重新放入', async () => {
+    for (const name of ['a.jpg', 'a.arw', 'b.jpg']) await put(name)
+    await scan()
+    const ids = [id('a.jpg'), id('b.jpg')]
+    await addToTrash({ ids })
+    const { task } = startDelete({ rev: trashState().rev, ids, kinds: ['jpg', 'raw'] }, () => fakeBin({ 'b.jpg': 'unconfirmed' }))
+    while (['queued', 'running'].includes(getTask(task.id)!.status)) await new Promise((r) => setTimeout(r, 5))
+    assert.match(getTask(task.id)!.error!, /已放入回收站 2 个文件/)
+    putBack({ ids: [ids[1]] })
+    await addToTrash({ ids: [ids[1]] })
+    assert.equal(trashState().items[0].error, null)
+  })
+
+  it('JPG 已进回收站而 RAW 暂时读不了，重试只处理 RAW', async () => {
+    await put('a.jpg')
+    await put('a.arw')
+    await scan()
+    const a = id('a.jpg')
+    await addToTrash({ ids: [a] })
+    const bin = fakeBin({}, (name) => {
+      if (name === 'a.jpg') fs.renameSync(at('a.arw'), path.join(binDir, 'aside.arw'))
+    })
+    assert.equal((await deleteAll(bin)).failed, 1)
+    assert.deepEqual(trashState().items[0].kinds, ['raw'])
+    assert.equal(id('a.arw'), a)
+    fs.renameSync(path.join(binDir, 'aside.arw'), at('a.arw'))
+    assert.equal((await deleteAll()).raw, 1)
+    assert.deepEqual(inTrash(), [])
+  })
+
   it('空间不足、路径太长、路径末尾有点时分别说明原因，文件都留下', async () => {
     const names = ['a.jpg', 'b.jpg', 'c.jpg']
     for (const name of names) await put(name)
@@ -427,9 +486,26 @@ describe('删除', () => {
       assert.match(done.error!, /删除已停止.*a\.jpg.*回收站.*后续文件未删除/)
       assert.deepEqual(calls, ['a.jpg'])
       assert.deepEqual(inTrash(), ids)
-      assert.equal(trashState().items[0].error, done.error)
+      const warning = trashState().items[0]
+      assert.ok(warning.uncertain)
+      assert.match(warning.error!, /先查看回收站，再重新扫描图库/)
+      assert.match(done.error!, /已放入回收站 0 个文件/)
       assert.ok(exists('a.arw') && exists('b.jpg') && exists('c.jpg'))
       assert.equal(count('deleted_files'), 0)
+      const retry = { rev: trashState().rev, ids: [ids[0]], kinds: ['jpg', 'raw'] }
+      assert.throws(() => startDelete(retry, () => fakeBin()), /没有可删除/)
+      assert.equal((await deleteAll(fakeBin(), ['jpg', 'raw'], ids.slice(0, 2))).jpg, 1)
+      assert.equal((await deleteAll()).jpg, 1)
+      assert.deepEqual(trashState().items, [warning])
+      assert.ok(exists('a.arw'))
+      await scan()
+      assert.ok(trashState().items[0].uncertain)
+      assert.throws(() => startDelete({ ...retry, rev: trashState().rev }, () => fakeBin()), /没有可删除/)
+      assert.ok(exists('a.arw'))
+      fs.renameSync(path.join(binDir, 'unknown'), at('a.jpg'))
+      await scan()
+      assert.equal(trashState().items[0].error, null)
+      assert.ok(exists('a.arw'))
     })
   }
 
