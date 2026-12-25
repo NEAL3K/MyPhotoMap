@@ -21,6 +21,7 @@
 defineProps<{ selectMode: boolean; total: number; count: number; allSelected: boolean }>()
 const emit = defineEmits<{ all: []; exit: [] }>()
 </script>
+<style scoped src="./selectionWidth.css"></style>
 <style scoped>
 /* 选择模式底部的批量操作条：固定在视口底部居中，高于照片流与时间轴，低于查看器 */
 .sel-bar {
@@ -52,19 +53,6 @@ const emit = defineEmits<{ all: []; exit: [] }>()
   border-color: var(--g-float-border);
   background: var(--g-float-hover);
   white-space: nowrap;
-}
-
-.sel-fixed {
-  display: inline-grid;
-  justify-items: center;
-}
-
-.sel-fixed > * {
-  grid-area: 1 / 1;
-}
-
-.sel-ghost {
-  visibility: hidden;
 }
 
 .sel-count {
