@@ -31,6 +31,32 @@ export async function stampOf(file: string): Promise<FileStamp & { failure?: Rec
   }
 }
 
+/** 与照片搬家共用事务。只改路径，保留原文件的大小、修改时间和删除时间。 */
+export function moveTrashPaths(remap: (id: string, file: string, retained: boolean) => string | null): void {
+  const db = getDB()
+  const save = db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ?')
+  const rows = db.prepare('SELECT photoId, filesAtAdd FROM trash WHERE filesAtAdd IS NOT NULL').all() as { photoId: string; filesAtAdd: string }[]
+  for (const { photoId, filesAtAdd } of rows) {
+    const files: FileStamp[] = JSON.parse(filesAtAdd)
+    let changed = false
+    for (const file of files) {
+      const next = remap(photoId, file.path, false)
+      if (!next || next === file.path) continue
+      file.path = next
+      changed = true
+    }
+    if (changed) save.run(JSON.stringify(files), photoId)
+  }
+
+  // 目标已有还原记录时不能覆盖。
+  const move = db.prepare('UPDATE OR IGNORE deleted_files SET path = ? WHERE path = ? AND photoId = ?')
+  const retained = db.prepare('SELECT photoId, path FROM deleted_files').all() as { photoId: string; path: string }[]
+  for (const file of retained) {
+    const next = remap(file.photoId, file.path, true)
+    if (next && next !== file.path) move.run(next, file.path, file.photoId)
+  }
+}
+
 /** 记下一个已放进回收站的文件，还原时凭它认出是哪张照片 */
 export function keepDeletedFile(photoId: string, f: FileStamp): void {
   getDB()

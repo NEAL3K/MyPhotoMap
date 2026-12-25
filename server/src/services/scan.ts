@@ -22,7 +22,7 @@ import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
-import { applyDeletedMarks, deletedPhotoOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, purgeDeletedPhotos } from './deletedPhotos'
+import { applyDeletedMarks, deletedPhotoOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos } from './deletedPhotos'
 import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
 import sharp from 'sharp'
 import { performance } from 'node:perf_hooks';
@@ -278,6 +278,19 @@ async function detectAndApplyMoves(
         const nextScanRoot = pickOuterRoot(row.scanRoot, scanRoot)
         updateMoved.run({ id: row.id, storageKey, originalUrl, scanRoot: nextScanRoot, rawKey: rawPairs.get(storageKey) ?? null })
       }
+      const moves = new Map(pairs.map((p) => [p.row.id, p]))
+      moveTrashPaths((id, file, retained) => {
+        const match = moves.get(id)
+        if (!match) return null
+        const { row, storageKey } = match
+        if (file === row.storageKey) return storageKey
+        // 已删的另一份文件跟随同一张照片换目录。新配上的 RAW 不能继承旧文件的删除授权。
+        if (path.dirname(file) !== path.dirname(row.storageKey)) return null
+        const next = normalizeKey(path.join(path.dirname(storageKey), path.basename(file)))
+        if (retained) return next
+        if (file !== row.rawKey || next !== rawPairs.get(storageKey)) return null
+        return checkPhotoFileStatus(path.normalize(file)) === 'deleted' ? next : null
+      })
     })()
     const movedFiles = pairs.map((p) => path.basename(p.file))
     console.log(`[Scan] Move detection: ${pairs.length} photo(s) matched and updated`)
@@ -1005,6 +1018,7 @@ export async function scanOnce(
   console.log(`⚡ 平均速度: ${avgTime} 毫秒/张`)
   console.log(`🧵 线程数: ${threads}`)
 
+  let trashChanged = false
   // Cleanup for deleted files within the scanned folder only (no global cleanup)
   // 被取消时不清理：没扫完整个文件夹，也让取消尽快结束
   console.log('[Scan] Step 3: Cleanup - checking for deleted files...')
@@ -1019,7 +1033,10 @@ export async function scanOnce(
         const deletedRows = findDeletedPhotos(baseAbs, unreadableDirs, failedRaws)
         for (const r of deletedRows) {
           // 删到一半软件被关掉的：文件已进回收站、记录还没来得及删，照样保留手动数据
-          if (db.prepare('SELECT 1 FROM trash WHERE photoId = ?').get(r.id)) keepDeletedPhoto(r.id)
+          if (db.prepare('SELECT 1 FROM trash WHERE photoId = ?').get(r.id)) {
+            keepDeletedPhoto(r.id)
+            trashChanged = true
+          }
           if (removePhotoRecord(r)) {
             cleaned++
             cleanedFiles.push(path.basename(r.storageKey))
@@ -1032,6 +1049,9 @@ export async function scanOnce(
     console.error('[Scan] Cleanup error:', e)
     // ignore cleanup failures
   }
+
+  // 清理计数只算删掉的缩略图，不能用它判断垃圾桶是否变了。
+  if (trashChanged || moved || updated) broadcastEvent({ type: 'trash-changed' })
 
   // 重新判定哪些是修过的作品（纯 DB 计算）
   try {

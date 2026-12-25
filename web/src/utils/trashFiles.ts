@@ -24,8 +24,8 @@ export function deletion(items: { id: string; kinds: FileKind[] }[], choice: Tra
   return { ids, kinds: [...kinds], counts }
 }
 
-/** 确认删除时的一句：有几个 JPG、几个 RAW、几个其他格式 */
-export function filesText(counts: { jpg: number; raw: number; other: number }): string {
+/** 确认和完成删除时共用：有几个 JPG、几个 RAW、几个其他格式 */
+export function filesText(counts: { jpg: number; raw: number; other: number }, verb: '将' | '已' = '将'): string {
   const parts = [counts.jpg && `${counts.jpg} 个 JPG`, counts.raw && `${counts.raw} 个 RAW`, counts.other && `${counts.other} 个其他格式文件`].filter(Boolean)
-  return `${parts.join('、')}${counts.other ? '' : ' '}将放入 Windows 回收站`
+  return `${parts.join('、')}${counts.other ? '' : ' '}${verb}放入 Windows 回收站`
 }
