@@ -3,7 +3,10 @@
     <!-- 天数 -->
     <div class="f">
       <div class="f-main">
-        <span class="f-label" :id="`${uid}-days`">天数</span>
+        <span class="f-name">
+          <span class="f-label" :id="`${uid}-days`">天数</span>
+          <HelpTip text="首尾两天均计入" />
+        </span>
         <span class="f-inputs" role="group" :aria-labelledby="`${uid}-days`">
           <input class="num" type="number" inputmode="numeric" min="1" max="366" step="1" :value="numText(modelValue.minDays)"
             aria-label="最少几天" @input="setInt('minDays', $event)" />
@@ -13,33 +16,35 @@
           <span class="f-unit">天</span>
         </span>
       </div>
-      <p class="f-help">首尾两天均计入；结束天数留空表示不限</p>
     </div>
 
     <!-- 中间可空 -->
     <div class="f">
       <div class="f-main">
-        <label class="f-label" :for="`${uid}-gap`">中间可空</label>
+        <span class="f-name">
+          <label class="f-label" :for="`${uid}-gap`">中间可空</label>
+          <HelpTip text="允许间隔的无拍摄天数，不超过此值仍归为同一次" />
+        </span>
         <span class="f-inputs">
           <input :id="`${uid}-gap`" class="num" type="number" inputmode="numeric" min="0" max="30" step="1"
             :value="numText(modelValue.maxGapDays)" @input="setInt('maxGapDays', $event)" />
           <span class="f-unit">天</span>
         </span>
       </div>
-      <p class="f-help">允许间隔的无拍摄天数，不超过此值仍归为同一次</p>
     </div>
 
     <!-- 最少张数 -->
     <div class="f">
       <div class="f-main">
-        <label class="f-label" :for="`${uid}-min`">至少拍了</label>
+        <span class="f-name">
+          <label class="f-label" :for="`${uid}-min`">至少拍了</label>
+        </span>
         <span class="f-inputs">
           <input :id="`${uid}-min`" class="num" type="number" inputmode="numeric" min="1" step="1"
             :value="numText(modelValue.minPhotos)" @input="setInt('minPhotos', $event)" />
           <span class="f-unit">张</span>
         </span>
       </div>
-      <p class="f-help">少于此张数时不计为一次经历</p>
     </div>
 
     <!-- 只找外地 -->
@@ -48,32 +53,36 @@
         <input type="checkbox" :checked="modelValue.awayOnly" @change="set('awayOnly', ($event.target as HTMLInputElement).checked)" />
         <span class="f-label">只找外地</span>
       </label>
-      <p class="f-help">要求在常驻地以外拍摄</p>
     </div>
 
     <!-- 地点范围 -->
     <div class="f">
       <div class="f-main">
-        <label class="check">
-          <input type="checkbox" :checked="modelValue.maxSpreadMeters != null" @change="toggleSpread" />
-          <span class="f-label">集中在一处</span>
-        </label>
+        <span class="f-name">
+          <label class="check">
+            <input type="checkbox" :checked="modelValue.maxSpreadMeters != null" @change="toggleSpread" />
+            <span class="f-label">集中在一处</span>
+          </label>
+          <HelpTip text="未勾选时按天识别（如旅行）；勾选后按地点范围识别（如展会、演出）" />
+        </span>
         <span v-if="modelValue.maxSpreadMeters != null" class="f-inputs">
           <input class="num wide" type="number" inputmode="numeric" min="1" max="100000" step="50"
             :value="numText(modelValue.maxSpreadMeters)" aria-label="照片集中在多少米以内" @input="setSpread" />
           <span class="f-unit">米以内</span>
         </span>
       </div>
-      <p class="f-help">未勾选时按天识别（如旅行）；勾选后按地点范围识别（如展会、演出）</p>
     </div>
 
     <!-- 拍摄密度 -->
     <div class="f">
       <div class="f-main">
-        <label class="check">
-          <input type="checkbox" :checked="modelValue.denseWindowHours != null" @change="toggleDense" />
-          <span class="f-label">拍得很密</span>
-        </label>
+        <span class="f-name">
+          <label class="check">
+            <input type="checkbox" :checked="modelValue.denseWindowHours != null" @change="toggleDense" />
+            <span class="f-label">拍得很密</span>
+          </label>
+          <HelpTip text="筛选在指定时段内密集拍摄的活动" />
+        </span>
         <span v-if="modelValue.denseWindowHours != null" class="f-inputs">
           <input class="num" type="number" inputmode="decimal" min="0.5" max="72" step="0.5"
             :value="numText(modelValue.denseWindowHours)" aria-label="在几小时之内" @input="setDenseHours" />
@@ -83,22 +92,25 @@
           <span class="f-unit">张</span>
         </span>
       </div>
-      <p class="f-help">筛选在指定时段内密集拍摄的活动</p>
     </div>
 
     <!-- 只看成片 -->
     <div class="f">
-      <label class="f-main check">
-        <input type="checkbox" :checked="modelValue.editedOnly" @change="set('editedOnly', ($event.target as HTMLInputElement).checked)" />
-        <span class="f-label">只看成片</span>
-      </label>
-      <p class="f-help">仅按成片判定；收入相册时仍一并收入直出照片</p>
+      <div class="f-main">
+        <span class="f-name">
+          <label class="check">
+            <input type="checkbox" :checked="modelValue.editedOnly" @change="set('editedOnly', ($event.target as HTMLInputElement).checked)" />
+            <span class="f-label">只看成片</span>
+          </label>
+          <HelpTip text="仅按成片判定；收入相册时仍一并收入直出照片" />
+        </span>
+      </div>
     </div>
 
     <!-- 命名 -->
     <div v-if="showNaming" class="f">
       <div class="f-main">
-        <span class="f-label" :id="`${uid}-naming`">起名方式</span>
+        <span class="f-label f-name" :id="`${uid}-naming`">起名方式</span>
         <span class="seg" role="radiogroup" :aria-labelledby="`${uid}-naming`">
           <button v-for="n in namings" :key="n.v" type="button" class="seg-btn" role="radio"
             :aria-checked="modelValue.naming === n.v" :class="{ on: modelValue.naming === n.v }" @click="set('naming', n.v)">{{ n.label }}</button>
@@ -111,9 +123,10 @@
 
 <script setup lang="ts">
 /**
- * 预设参数表单：「调整条件」和「管理预设」共用。只编辑一组固定参数，每项配一句通俗说明。
+ * 预设参数表单：「调整条件」和「管理预设」共用。只编辑一组固定参数，需要解释的项在名称旁放「?」（写在 label 外面，点它不会改动勾选）。
  * 输入框清空时：必填项写成 NaN（由 checkParams 给出提示），可不限的项写成 null
  */
+import HelpTip from '../settings/HelpTip.vue'
 import type { PresetParams } from '../../utils/suggestionsApi'
 
 const props = defineProps<{ modelValue: PresetParams; showNaming?: boolean; compact?: boolean }>()
@@ -164,12 +177,12 @@ function setDensePhotos(e: Event) {
 <style scoped>
 .ppf {
   display: grid;
-  gap: 14px;
+  gap: 8px;
 }
 
 .ppf.compact {
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 12px 28px;
+  gap: 6px 28px;
 }
 
 .f-main {
@@ -180,8 +193,24 @@ function setDensePhotos(e: Event) {
   min-height: 32px;
 }
 
+.f-name {
+  min-width: 92px; /* 四个字加「?」的宽度：各行输入框左边对齐 */
+  display: inline-flex;
+  align-items: center;
+}
+
+.f-name :deep(.help-tip-btn) {
+  border-color: var(--p-line);
+  color: var(--p-muted);
+}
+
+.f-name :deep(.help-tip-btn:hover),
+.f-name :deep(.help-tip-btn:focus-visible) {
+  border-color: var(--p-muted);
+  color: var(--p-text);
+}
+
 .f-label {
-  min-width: 4.5em;
   font-size: 14px;
   color: var(--p-text);
 }
@@ -210,10 +239,6 @@ function setDensePhotos(e: Event) {
   align-items: center;
   gap: 8px;
   cursor: pointer;
-}
-
-.check .f-label {
-  min-width: 0;
 }
 
 .check input {

@@ -61,7 +61,7 @@
 
           <!-- 散页：自动判定的成片里不属于任何相册的 -->
           <section v-if="loose && loose.photoCount > 0" class="sec" data-fx="sec:loose">
-            <div class="label minor">散页</div>
+            <div class="label minor" aria-hidden="true"></div>
             <div class="row">
               <RouterLink to="/albums/loose" class="card stack-host" v-bind="enterAttrs('loose')">
                 <AlbumStack :urls="thumbs(loose.previewPhotoIds)" :enter="enterOf('loose')" />
@@ -577,7 +577,8 @@ const suggestTip = computed(() => {
 })
 
 const summary = computed(() => {
-  const parts = [shown.value.length ? `${shown.value.length} 本相册` : '还没有相册']
+  const parts: string[] = []
+  if (shown.value.length) parts.push(`${shown.value.length} 本相册`)
   if (loose.value && loose.value.photoCount > 0) parts.push(`散页 ${loose.value.photoCount} 张`)
   return parts.join(' · ')
 })
