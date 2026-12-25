@@ -1,9 +1,9 @@
 <template>
   <Transition name="album-toast">
-    <div v-if="notice" :key="notice.id" class="album-toast" :class="[`v-${variant}`, { error: notice.error, actionable: notice.action }]"
+    <div v-if="notice" :key="notice.id" class="album-toast" :class="[`v-${variant}`, { error: notice.error }]"
       role="status" aria-live="polite">
       {{ notice.text }}
-      <button v-if="notice.action" type="button" class="album-toast-btn" @click="notice.action.run()">{{ notice.action.label }}</button>
+      <button v-if="notice.action" type="button" class="toast-act" @click="notice.action.run">{{ notice.action.label }}</button>
     </div>
   </Transition>
 </template>
@@ -34,34 +34,23 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>(
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
 }
 
-.album-toast.actionable {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 8px 3px 18px;
-  pointer-events: auto;
-}
-
-.album-toast-btn {
-  min-height: 32px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
+.toast-act {
+  margin: -4px -8px -4px 8px;
+  padding: 4px 8px;
+  border: none;
+  background: none;
   color: inherit;
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+  pointer-events: auto;
 }
 
-.album-toast-btn:hover {
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-
-.album-toast-btn:focus-visible {
+.toast-act:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -2px;
+  border-radius: 6px;
 }
 
 .v-gallery {

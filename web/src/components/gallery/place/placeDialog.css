@@ -399,6 +399,7 @@ html.dark .pe-root {
 
 /* ---- 中间：看图部分（PhotoView.vue） ---- */
 .pe-mid {
+  container-type: inline-size;
   position: relative;
   background: var(--pe-panel);
   display: flex;
@@ -556,6 +557,14 @@ html.dark .pe-root {
   font-size: var(--sd-fs-body);
   font-variant-numeric: tabular-nums;
 
+}
+
+/* 窄栏把勾选操作分到两端，中间始终留给保存提示。 */
+@container (max-width: 520px) {
+  .pe-count-row {
+    justify-content: space-between;
+    padding-inline: 8px;
+  }
 }
 
 .pe-count-row .pe-link,
@@ -838,6 +847,31 @@ html.dark .pe-root {
 }
 
 /* 提示条挂在 body 下，取不到画廊的主题变量 */
+.pe-toast-host .album-toast.pe-toast {
+  left: var(--toast-x, 50%);
+  pointer-events: auto;
+}
+
+.pe-toast-host .pe-toast.v-gallery {
+  bottom: var(--toast-bottom, 88px);
+  padding-block: 6px;
+}
+
+@media (max-width: 360px), (min-width: 761px) and (max-width: 860px) {
+  .pe-toast-host .pe-toast.v-gallery {
+    font-size: 13px;
+    padding-inline: 10px;
+  }
+
+  .pe-count-row {
+    font-size: 13px;
+  }
+}
+
+.pe-toast-host .pe-toast.v-gallery:is(.album-toast-enter-from, .album-toast-leave-to) {
+  transform: translate(-50%, var(--toast-slide, 8px));
+}
+
 .pe-toast { --g-float-bg: #fffdf8; --g-text: #3a3225; }
 html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
 

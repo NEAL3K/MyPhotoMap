@@ -26,7 +26,7 @@ import {
   coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites,
   type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
-import { defaultPicked, photoLabels, planRestore, planSave, type NamePlan } from '../placeScope'
+import { defaultPicked, photoLabels, planRestore, planSave, resumeSelection, type PlaceSelection, type NamePlan } from '../placeScope'
 import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
@@ -34,6 +34,7 @@ import { usePlaceMap } from './placeMap'
 
 const props = defineProps<{
   groupId: number
+  resume: PlaceSelection | null
   handName: string | null
   rowName: string | null
   /** 变化时重新读取这一组 */
@@ -44,7 +45,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   (e: 'loaded', g: PlaceGroup): void
-  (e: 'saved', r: { group: PlaceGroup; previous: unknown; photoIds: string[]; restored: boolean }): void
+  (e: 'saved', r: { group: PlaceGroup; previous: unknown; selection: PlaceSelection; restored: boolean }): void
   (e: 'star', name: string, at: LatLng): void
   (e: 'open-favorite', id: number): void
   (e: 'notice', text: string, error: boolean): void
@@ -81,16 +82,23 @@ const state = () => JSON.stringify([draft.value, [...picked.value].sort()])
 
 const readHands = (id: number) => fetchHandNames(id).catch(() => [])
 
-function show(g: PlaceGroup) {
+function show(g: PlaceGroup, selection: PlaceSelection | null) {
   picker.value?.reset()
   group.value = g
   draft.value = null
-  picked.value = defaultPicked(photos.value, props.currentId)
+  const resumed = selection && resumeSelection(photos.value, selection)
+  picked.value = resumed?.picked ?? defaultPicked(photos.value, props.currentId)
+  stage.value?.view(resumed?.viewed ?? props.currentId)
   initial = state()
   emit('loaded', g)
 }
 
-watch(() => [props.groupId, props.rev, props.handName] as const, async ([id]) => {
+watch(() => [props.groupId, props.rev, props.handName] as const, async ([id, rev], old) => {
+  // 保存已经返回完整的新组，切到改名后的手写行无需再次请求。
+  if (props.resume && group.value?.id === id && old?.[1] === rev) {
+    show(group.value, props.resume)
+    return
+  }
   const mine = ++token
   loading.value = true
   saving.value = false
@@ -102,7 +110,7 @@ watch(() => [props.groupId, props.rev, props.handName] as const, async ([id]) =>
     const [g, list] = await Promise.all([store.fetchPlaceGroup(id), readHands(id)])
     if (mine !== token) return
     hands.value = list
-    show(g)
+    show(g, props.resume)
     loading.value = false
   } catch (e: any) {
     if (mine !== token) return
@@ -174,12 +182,13 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
   error.value = ''
   try {
     const { group: g, previous } = await store.setPlace(anchor, 'selection', to, photoIds)
+    const selection = { photoIds, viewed: stage.value?.current?.id ?? null }
     if (mine === token) {
-      show(g)
+      show(g, selection)
       // 写过的名字变了
       void readHands(g.id).then((list) => { if (mine === token) hands.value = list })
     }
-    emit('saved', { group: g, previous, photoIds, restored: !to })
+    emit('saved', { group: g, previous, selection, restored: !to })
   } catch (e: any) {
     if (mine === token) error.value = `保存失败：${e?.message || String(e)}`
   } finally {

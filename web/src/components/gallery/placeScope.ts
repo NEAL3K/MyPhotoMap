@@ -14,6 +14,19 @@ export function defaultPicked(photos: readonly { id: string }[], currentId: stri
   return new Set((current ? [current] : photos).map((p) => p.id))
 }
 
+export interface PlaceSelection {
+  photoIds: string[]
+  viewed: string | null
+}
+
+/** 改名后可能进入已有的同名行，不能把那里原有的照片也勾上。 */
+export function resumeSelection(photos: readonly { id: string }[], selection: PlaceSelection) {
+  const available = new Set(photos.map(p => p.id))
+  const ids = selection.photoIds.filter(id => available.has(id))
+  const viewed = selection.viewed && available.has(selection.viewed) ? selection.viewed : ids[0] ?? photos[0]?.id ?? null
+  return { picked: new Set(ids), viewed }
+}
+
 // 界面只提交勾选的 id，服务端在事务中与完整组核对，避免把筛选后全选误当作整组。
 export type NamePlan = { ids: string[] } | { blocked: string }
 

@@ -9,7 +9,7 @@
         </div>
       </template>
       <template #strip-top>
-        <div class="pe-count-row">
+        <div ref="countRow" class="pe-count-row">
           <span>已选 {{ picked.size }} 张</span>
           <button v-if="photos.length > 1" type="button" class="pe-link" @click="toggleAll">{{ allPicked ? '取消全选' : '全选' }}</button>
         </div>
@@ -54,6 +54,7 @@ const props = defineProps<{
 const picked = defineModel<Set<string>>('picked', { required: true })
 const emit = defineEmits<{ (e: 'notice', text: string, error: boolean): void }>()
 
+const countRow = ref<HTMLElement | null>(null)
 const viewRef = ref<InstanceType<typeof PhotoView> | null>(null)
 const byId = computed(() => new Map(props.photos.map((p) => [p.id, p])))
 const order = computed(() => new Map(props.photos.map((p, i) => [p.id, i])))
@@ -100,7 +101,9 @@ function toggle(id: string) {
 const current = computed(() => props.photos[index.value])
 
 defineExpose({
+  countRow,
   current,
+  view: (id: string | null) => { wanted.value = id },
   handleKey: (e: KeyboardEvent) => viewRef.value?.handleKey(e) ?? false,
   toggleCurrent: () => { if (photoId.value) toggle(photoId.value) },
   focus: () => (viewRef.value?.$el as HTMLElement | undefined)?.focus({ preventScroll: true }),

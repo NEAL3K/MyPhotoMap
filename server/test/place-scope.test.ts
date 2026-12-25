@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultPicked, findSegment, photoLabels, photoAfterSave, planRestore, planSave, visibleSegments } from '../../web/src/components/gallery/placeScope'
+import { defaultPicked, findSegment, photoLabels, photoAfterSave, planRestore, planSave, resumeSelection, visibleSegments } from '../../web/src/components/gallery/placeScope'
 
 const p = (id: string, locationName: string | null, own = false) => ({ id, locationName, placeOverride: own ? locationName : null })
 const ids = (...x: string[]) => new Set(x)
@@ -10,6 +10,22 @@ test('从查看器打开只勾那一张；从菜单打开、换到别的组时�
   assert.deepEqual(defaultPicked(photos, 'b'), ids('b'))
   assert.deepEqual(defaultPicked(photos, null), ids('a', 'b'))
   assert.deepEqual(defaultPicked(photos, 'z'), ids('a', 'b'))
+})
+
+test('43 张只勾一张，保存、恢复自动地名和撤销后继续改名仍只改它，查看位置独立', () => {
+  const photos = Array.from({ length: 43 }, (_, i) => p(String(i), '山谷'))
+  for (const list of [photos, [...photos].reverse()]) {
+    const { picked, viewed } = resumeSelection(list, { photoIds: ['31'], viewed: '17' })
+    assert.equal(viewed, '17')
+    assert.deepEqual(planRestore(list.map(photo => ({ ...photo, placeOverride: '山谷' })), picked, null), { ids: ['31'] })
+    assert.deepEqual(planSave(list, picked, '松林'), { ids: ['31'] })
+  }
+})
+
+test('手写名合并到已有行只勾移入的照片，原来看的照片离开时先看勾选的那张', () => {
+  const row = [{ id: 'a' }, { id: 'b' }]
+  assert.deepEqual(resumeSelection(row, { photoIds: ['b', 'c'], viewed: 'c' }), { picked: ids('b'), viewed: 'b' })
+  assert.deepEqual(resumeSelection(row, { photoIds: ['c'], viewed: 'a' }), { picked: ids(), viewed: 'a' })
 })
 
 test('勾选范围只由所选照片决定，混合手动名也能全部修改，浏览不会误保存', () => {

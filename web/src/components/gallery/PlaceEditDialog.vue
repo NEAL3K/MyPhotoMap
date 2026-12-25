@@ -78,7 +78,7 @@
             </template>
           </aside>
 
-          <GroupNamePane v-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :hand-name="selectedHand" :row-name="rowName" :rev="groupRev" :current-id="currentId" :favorites="favorites"
+          <GroupNamePane v-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :resume="resume" :hand-name="selectedHand" :row-name="rowName" :rev="groupRev" :current-id="currentId" :favorites="favorites"
             @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
           <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="groups" :current-id="currentId" @saved="onFilled"
             @star="star" @open-favorite="openFavorite" @notice="notify" />
@@ -105,20 +105,22 @@
       </div>
     </Transition>
     <!-- 放在外面：从查看器打开时保存即关闭，撤销仍要能点 -->
-    <AlbumToast class="pe-toast" :notice="notice" variant="gallery" />
+    <div ref="toastHost" class="pe-toast-host">
+      <AlbumToast class="pe-toast" :notice="notice" :variant="!show && currentId ? 'viewer' : 'gallery'" />
+    </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 /** 「地点」：左边选一组照片，中间看照片、勾选，右边选地名 */
-import { ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue'
+import { watchPostEffect, ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupSummary } from '../../stores/photos'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
-import { findSegment, photoAfterSave, visibleSegments } from './placeScope'
+import { type PlaceSelection, findSegment, photoAfterSave, visibleSegments } from './placeScope'
 import AlbumToast from '../album/AlbumToast.vue'
 import { useNotice } from '../../composables/useNotice'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
@@ -153,7 +155,7 @@ const TABS: Array<{ value: Tab; label: string }> = [
 const tab = ref<Tab>('all')
 /** 从查看器打开时的那张照片 */
 const currentId = ref<string | null>(null)
-type Pane = { currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
+type Pane = { currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
 const { notice, notify, clear: clearNotice } = useNotice()
 const fail = (what: string, e: any) => notify(`${what}失败：${e?.message || String(e)}`, true)
@@ -162,6 +164,59 @@ let openToken = 0
 
 // ---- 打开 / 关闭 ----
 const rootRef = ref<HTMLElement | null>(null)
+const toastHost = ref<HTMLElement | null>(null)
+
+// 提示和遮罩平级，点击不会关窗。窗口下方空间不够时，跟随勾选行或地图滚动。
+watchPostEffect((cleanup) => {
+  const host = toastHost.value
+  const root = rootRef.value
+  if (!host) return
+  if (!props.show || !root) {
+    host.removeAttribute('style')
+    return
+  }
+  if (!notice.value) return
+  const map = tab.value === 'favorites'
+  const main = root.querySelector<HTMLElement>('.pe-main')!
+  const toast = host.querySelector<HTMLElement>('.pe-toast:last-child')
+  if (!toast) return
+  const anchor = map ? main.querySelector('.pe-mid.is-map') : paneRef.value?.stage?.countRow
+  const position = () => {
+    const box = root.getBoundingClientRect()
+    const gap = window.innerHeight - box.bottom
+    const { offsetHeight: height } = toast
+    const rect = anchor?.getBoundingClientRect()
+    let x = box.left + box.width / 2
+    let y = box.bottom + gap / 2
+    if (gap < height + 16) {
+      y = box.top + box.height / 2
+      if (rect) {
+        x = rect.left + rect.width / 2
+        y = map ? rect.bottom - 48 - height / 2 : rect.top + rect.height / 2
+      }
+    }
+    host.style.visibility = y - height / 2 < main.getBoundingClientRect().top ? 'hidden' : ''
+    host.style.setProperty('--toast-slide', gap >= height + 16 ? gap + 'px' : '0px')
+    host.style.setProperty('--toast-x', x + 'px')
+    host.style.setProperty('--toast-bottom', window.innerHeight - y - height / 2 + 'px')
+  }
+  if (main.scrollTop && anchor && anchor.getBoundingClientRect().top < main.getBoundingClientRect().top) {
+    anchor.scrollIntoView({ block: 'center' })
+  }
+  position()
+  const observer = new ResizeObserver(position)
+  observer.observe(root)
+  observer.observe(toast)
+  observer.observe(main)
+  if (anchor) observer.observe(anchor)
+  main.addEventListener('scroll', position)
+  window.addEventListener('resize', position)
+  cleanup(() => {
+    observer.disconnect()
+    main.removeEventListener('scroll', position)
+    window.removeEventListener('resize', position)
+  })
+})
 let unlockScroll: (() => void) | null = null
 let lastFocus: HTMLElement | null = null
 
@@ -195,6 +250,7 @@ watch(() => props.photo?.id, () => {
 function start() {
   const p = props.photo ?? null
   const token = ++openToken
+  resume.value = null
   currentId.value = p?.id ?? null
   search.value = ''
   selectedHand.value = null
@@ -321,6 +377,7 @@ function requestTab(t: Tab) {
   if (t !== tab.value) guard(() => openTab(t))
 }
 function openTab(t: Tab) {
+  resume.value = null
   tab.value = t
   adding.value = false
   selectName.value = false
@@ -336,6 +393,7 @@ const groupsLoading = ref(false)
 const groupsError = ref('')
 const selectedId = ref<number | null>(null)
 const groupRev = ref(0)
+const resume = shallowRef<PlaceSelection | null>(null)
 const listRef = ref<HTMLElement | null>(null)
 const search = ref('')
 const onlyNamed = ref(false)
@@ -365,12 +423,13 @@ async function loadGroups(token: number) {
 }
 
 /** 重新读取列表并显示这一组；它已经不在了就显示第一组 */
-async function showGroup(id: number | null, preferred = selectedHand.value) {
+async function showGroup(id: number | null, preferred = selectedHand.value, selection: PlaceSelection | null = null) {
   const token = openToken
   await loadGroups(token)
   if (token !== openToken || tab.value !== 'all') return
   selectedId.value = groups.value.find((g) => g.id === id)?.id ?? sectionsAll.value[0]?.items[0]?.id ?? null
   if (onlyNamed.value) selectNamedRow(preferred)
+  resume.value = selectedId.value === id ? selection : null
   groupRev.value++
   revealRow(selectedKey.value)
 }
@@ -380,6 +439,7 @@ function revealRow(id: number | string | null) {
 }
 
 function selectGroup(g?: GroupRow) {
+  resume.value = null
   selectedId.value = g?.id ?? null
   selectedHand.value = g?.hand ?? null
 }
@@ -510,22 +570,29 @@ const groupsHint = computed(() => {
   return groups.value.length ? '没有符合条件的照片' : '没有带地点的照片'
 })
 
-function onNamed(r: { group: PlaceGroup; previous: unknown; photoIds: string[]; restored: boolean }) {
+function onNamed(r: { group: PlaceGroup; previous: unknown; selection: PlaceSelection; restored: boolean }) {
   const previousHand = selectedHand.value
   if (onlyNamed.value) {
-    const first = r.group.photos?.find(p => p.id === r.photoIds[0])
-    selectNamedRow(first?.handName)
+    // 跟到改名后的行。恢复自动地名后没有手写行，回到整组，仍只勾原来的照片。
+    const hand = r.group.photos?.find(p => p.id === r.selection.photoIds[0])?.handName
+    if (hand) selectedHand.value = hand
+    else {
+      onlyNamed.value = false
+      selectedHand.value = null
+    }
     revealRow(selectedKey.value)
   }
+  resume.value = r.selection
   const done = r.restored ? '已恢复' : '已保存'
   notify(done, false, {
     label: '撤销',
     run: () => void undo(() => restoreName(r.previous), () => {
       tab.value = 'all'
-      void showGroup(r.group.id, previousHand)
+      onlyNamed.value = previousHand !== null
+      void showGroup(r.group.id, previousHand, r.selection)
     }),
   })
-  if (currentId.value && r.photoIds.includes(currentId.value)) close()
+  if (currentId.value && r.selection.photoIds.includes(currentId.value)) close()
 }
 
 /** 撤销，再回到刚才那一组 */
