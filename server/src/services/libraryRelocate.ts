@@ -10,6 +10,7 @@ import { moveScanErrors } from './scanErrors'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
+import { moveTrashPaths } from './deletedPhotos'
 import { hasActiveTask } from './tasks'
 
 /**
@@ -17,7 +18,7 @@ import { hasActiveTask } from './tasks'
  *
  * 照片 id 不变，所以相册里的手动记录、封面、移动记录都不用动；缓存文件（缩略图、迷你缩略图、HEIC 转换图、
  * 高像素预览）也按照片 id 命名，无需重命名。这里只改照片的路径字段（storageKey、同名 RAW 的 rawKey、scanRoot、非 HEIC 的 originalUrl）、
- * 图库设置和相册筛选里的文件夹条件。
+ * 垃圾桶和还原记录里的路径、图库设置和相册筛选里的文件夹条件。
  */
 
 export type RelocateErrorCode = 'invalid' | 'no-library' | 'not-dir' | 'same' | 'overlap' | 'empty' | 'busy'
@@ -218,6 +219,8 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
       })
     }
 
+    // 整张已删除的照片没有 photos 行，也按原来的相对路径找回。
+    moveTrashPaths((_id, file) => newKeyOf(oldRoot, newRoot, file))
     moveLibrarySettings(oldRoot, newRoot)
     moveScanErrors(oldRoot, newRoot)
     remapFilterFolders(oldRoot, newRoot)

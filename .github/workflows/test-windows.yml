@@ -42,6 +42,8 @@ jobs:
 
       # 按内容挑文件：测试里出现对 win32 的判断就在这里跑
       - name: 按系统区分的测试
+        env:
+          PHOTOMAP_TEST_REAL_BIN: '1'
         working-directory: server
         run: |
           files=$(grep -lE "process\.platform [!=]== 'win32'" test/*.test.ts)

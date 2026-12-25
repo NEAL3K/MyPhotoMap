@@ -160,7 +160,8 @@ export function getToken(force = false): Promise<string> {
   return tokenPromise
 }
 
-async function mutate<T>(method: string, url: string, body: unknown): Promise<T> {
+/** 带令牌的修改请求 */
+export async function mutate<T>(method: string, url: string, body: unknown): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const token = await getToken(attempt > 0)
     const res = await fetch(url, {

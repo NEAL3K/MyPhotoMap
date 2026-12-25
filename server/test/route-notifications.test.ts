@@ -70,6 +70,7 @@ const SILENT: Record<string, string> = {
   'POST /api/libraries/scan-errors/reveal': '只在系统文件管理器里选中文件',
   'POST /api/libraries/open': '只打开文件夹',
   'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
+  'POST /api/trash/delete': '后台任务：任务事件推进度，删完由任务通知照片、相册、建议和垃圾桶（trash.test.ts）',
   'POST /api/scan': '后台任务：任务事件推进度，结束后界面自己重读',
   'POST /api/libraries/geocode': '后台任务：同上',
   'POST /api/thumbs/backfill': '后台任务：同上',
@@ -212,6 +213,10 @@ const CASES: Record<string, Case> = {
   'DELETE /api/thumbhash': cleanup('/api/thumbhash'),
   'DELETE /api/heic': cleanup('/api/heic'),
   'DELETE /api/previews': cleanup('/api/previews'),
+
+  'POST /api/trash': { sends: ['trash-changed'], ok: post('/api/trash', { ids: [PHOTO] }), bad: post('/api/trash', { ids: ['none'] }) },
+  'POST /api/trash/restore': { sends: ['trash-changed'], ok: post('/api/trash/restore', { ids: [PHOTO] }), bad: post('/api/trash/restore', {}) },
+  'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
   'POST /api/reset': {
     sends: LIBRARY,

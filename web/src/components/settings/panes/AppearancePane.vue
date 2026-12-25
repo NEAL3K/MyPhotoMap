@@ -42,11 +42,13 @@
       </div>
     </div>
   </div>
+  <ConfirmRestoreRow />
 </template>
 
 <script setup lang="ts">
 import HelpTip from '../HelpTip.vue'
 import SegmentedControl from '../SegmentedControl.vue'
+import ConfirmRestoreRow from '../ConfirmRestoreRow.vue'
 import { useMotion, type MotionLevel } from '../../../composables/motion'
 import { useColorMode } from '../../../composables/colorMode'
 import type { DayNightSetting } from '../../../utils/dayNight'

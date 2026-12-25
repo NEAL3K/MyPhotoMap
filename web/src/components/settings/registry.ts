@@ -25,6 +25,7 @@ export const categories: SettingsCategory[] = [
       { title: '夜空', keywords: ['星云', '银河', '背景', '画廊'] },
       { title: '导航', keywords: ['标尺', '胶片', '经典', '菜单'] },
       { title: '退出看图', keywords: ['查看器', '看图', '退出', '定位', '原位', '画廊', '相册', '位置'] },
+      { title: '确认弹窗', keywords: ['全部恢复', '以后不再显示', '提示', '弹窗'] },
     ],
   },
   {
@@ -33,7 +34,7 @@ export const categories: SettingsCategory[] = [
     group: '偏好',
     items: [
       { title: '快捷键', keywords: ['按键', '键盘', '改键', '热键', 'shortcut', 'hotkey'] },
-      { title: '照片查看器', keywords: ['上一张', '下一张', '对焦点', '成片', '照片信息', '放大', '看图'] },
+      { title: '照片查看器', keywords: ['上一张', '下一张', '对焦点', '成片', '照片信息', '放大', '看图', '垃圾桶', '删除'] },
       { title: '自动建议', keywords: ['忽略', '恢复', '相册', '建议'] },
       { title: '足迹入场调参', keywords: ['入场', '重播', '恢复默认', '复制参数', '地图', '调试'] },
     ],
@@ -45,6 +46,7 @@ export const categories: SettingsCategory[] = [
     items: [
       { title: '图库', keywords: ['重置', '清空', '数据库'] },
       { title: '成片文件夹', keywords: ['成片', '识别', '文件夹', '修图', '作品'] },
+      { title: '删除照片', keywords: ['垃圾桶', '回收站', 'JPG', 'RAW', '同名'] },
       { title: '缓存上限', keywords: ['缓存', '预览', '上限', '按需', '常驻', '空间'] },
       { title: '扫描线程', keywords: ['扫描', '线程', '并发', '速度', 'CPU'] },
       { title: 'HEIC 同时解码', keywords: ['HEIC', '解码', '内存', '扫描', '速度'] },

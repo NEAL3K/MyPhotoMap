@@ -5,9 +5,10 @@
 import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
 import { libraryName, toDisplayPath } from '../utils/libraryName'
+import { filesText } from '../utils/trashFiles'
 import { formatSize } from '../utils/fileSize'
 
-export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic'
+export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 
 export interface TaskInfo {
@@ -132,7 +133,7 @@ export function geocodeSummary(r: Record<string, any>): string {
   return text
 }
 
-/** 任务结束的提示文字；失败不弹提示（齿轮上留红点，菜单里看原因） */
+/** 任务结束的提示文字；除删除外，失败不弹提示（齿轮上留红点，菜单里看原因） */
 export function finishText(t: TaskInfo): { text: string; warn: boolean } | null {
   const r = t.result ?? {}
   const n = (k: string) => Number(r[k] ?? 0)
@@ -198,6 +199,17 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (n('failed') > 0) text += `，${n('failed')} 张失败`
     if (n('missing') > 0) text += `，${n('missing')} 张缺少缩略图文件`
     return { text, warn: n('failed') > 0 }
+  }
+  if (t.kind === 'delete') {
+    if (t.status === 'failed' && t.error) return { text: t.error, warn: true }
+    if (t.status !== 'done' && t.status !== 'cancelled') return null
+    const parts: string[] = []
+    const counts = { jpg: n('jpg'), raw: n('raw'), other: n('other') }
+    if (counts.jpg || counts.raw || counts.other) parts.push(filesText(counts, '已'))
+    if (n('failed') > 0) parts.push(`${n('failed')} 张删除失败`)
+    const text = parts.join('，')
+    if (t.status === 'cancelled') return { text: text ? `删除已停止：${text}` : '删除已停止', warn: n('failed') > 0 }
+    return text ? { text, warn: n('failed') > 0 } : null
   }
   const verb = r.mode === 'rebuild' ? '重新生成' : '生成'
   if (t.status === 'cancelled') return { text: `预览${verb}已停止：已生成 ${n('generated')} 张，可从中断处继续`, warn: false }
@@ -355,7 +367,9 @@ export const kindName = (k: TaskKind) =>
             ? '补算占位图'
             : k === 'mini-thumb'
               ? '生成迷你缩略图'
-              : '生成预览'
+              : k === 'delete'
+                ? '删除照片'
+                : '生成预览'
 
 /** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
 export function shortenPath(display: string, max = 26): string {
