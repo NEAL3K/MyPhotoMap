@@ -117,3 +117,37 @@ test('取消删除任务说明保留哪些照片', () => {
   assert.match(cancelCopy(task('del', { kind: 'delete', status: 'running' })).body, /留在垃圾桶.*Windows 回收站.*不会自动恢复/)
   assert.equal(cancelCopy(task('del', { kind: 'delete', status: 'queued' })).title, '取消排队的删除？')
 })
+
+test('删除异常停批、部分失败和空间不足都保留提示，不记住勾选', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const requests = t.mock.method(globalThis, 'fetch', async () => Response.json([], {
+    headers: { 'X-Confirm-Generation': 'deletion' },
+  }))
+  await loadConfirms()
+  const stopped = '删除已停止，已放入回收站 1 个文件。无法确认「b.jpg」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。后续文件未删除。'
+  const cases = [
+    task('abort', { kind: 'delete', target: null, status: 'failed', error: stopped, result: undefined }),
+    task('partial-delete', { kind: 'delete', target: null, result: { jpg: 1, deleted: 1, failed: 2 } }),
+    task('no-space', { kind: 'delete', target: null, result: { jpg: 0, deleted: 0, failed: 1 } }),
+  ]
+  results.value = []
+  for (const item of cases) {
+    const choice = submittedId('trash.delete', true, true)
+    if (item.id === 'no-space') {
+      // 小批次可能在启动请求返回前就已完成。
+      adoptTask(item)
+      trackConfirmedTasks([item.id], choice)
+    } else {
+      trackConfirmedTasks([item.id], choice)
+      adoptTask(item)
+    }
+  }
+  t.mock.timers.tick(60000)
+  assert.equal(requests.mock.callCount(), 1, '只读取，不保存')
+  assert.deepEqual(results.value.map((n) => n.text), [stopped, '1 个 JPG 已放入 Windows 回收站，2 张删除失败', '1 张删除失败'])
+  for (const notice of results.value) {
+    assert.ok(notice.error)
+    notice.action!.run()
+  }
+  assert.equal(results.value.length, 0)
+})

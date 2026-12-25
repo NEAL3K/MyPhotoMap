@@ -6,7 +6,7 @@ import { after, describe, it } from 'node:test'
 import { useTempHome } from './helpers'
 
 const home = useTempHome()
-const { openRecycler, BIN_SPACE, pathProblem } = await import('../src/services/recycleBin')
+const { openRecycler, BIN_SPACE, ENTRY_CHECK, pathProblem, verifyDestination } = await import('../src/services/recycleBin')
 const windows = process.platform === 'win32'
 const real = windows && process.env.PHOTOMAP_TEST_REAL_BIN === '1'
 const stamp = (file: string) => {
@@ -31,15 +31,24 @@ describe('回收站', () => {
     assert.equal(pathProblem('D:/' + 'x'.repeat(253) + '.jpg'), 'too-long')
   })
 
-  it('每盘只查一次，扣除已用空间、本批文件和余量，未设置上限时保守估算', { skip: !windows }, () => {
+  it('区分云端、已同步和链接，按盘扣减回收站空间并受组策略限制', { skip: !windows }, () => {
     // 只编译容量计算，不加载文件操作接口。
     const script = `$ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
 using System;
+using System.IO;
+using System.Runtime.InteropServices;
+${ENTRY_CHECK}
 ${BIN_SPACE}
 public static class TestSpace {
   public static void Run() {
     const long MB = 1048576;
+    if (Entry.Problem(0x400, 0x9000001A, true) != null || Entry.Problem(0x410, 0x9000101A, false) != null) throw new Exception("synced");
+    foreach (uint attr in new uint[]{0x1000,0x40000,0x400000})
+      if (Entry.Problem(0x400 | attr, 0x9000001A, true) != "cloud-only") throw new Exception("cloud");
+    if (Entry.Problem(0x400, 0, true) == null || Entry.Problem(0x400, 0xA000000C, true) != "symlink" ||
+        Entry.Problem(0x410, 0xA0000003, false) != "junction") throw new Exception("link");
+    if (BinSpace.Available(100, 1000 * MB, 0, 2) != 18 * MB || BinSpace.Available(10, 1000 * MB, 0, 2) != 9 * MB) throw new Exception("policy");
     int calls = 0;
     var bin = new BinSpace();
     Func<long> query = () => { calls++; return BinSpace.Available(100, 0, 80 * MB); };
@@ -57,7 +66,42 @@ public static class TestSpace {
     assert.equal(r.status, 0, r.stderr)
   })
 
+  it('入口只允许普通文件，不接受目录、盘根、通配符、空路径和目录联接下的文件', { skip: !windows }, async () => {
+    const folder = path.join(home.dir, 'folder')
+    fs.mkdirSync(folder)
+    const file = make('folder/keep.txt')
+    const junction = path.join(home.dir, 'junction')
+    fs.symlinkSync(folder, junction, windows ? 'junction' : 'dir')
+    for (const bad of [folder, path.parse(folder).root]) assert.equal(await fileProblem(bad), 'folder')
+    for (const bad of ['', path.join(folder, '*')]) assert.equal(await fileProblem(bad), 'not-file')
+    for (const bad of [junction, path.join(junction, 'keep.txt')]) assert.equal(await fileProblem(bad), 'junction')
+    assert.equal(await fileProblem(file), null)
+    assert.equal(fs.readFileSync(file, 'utf8'), 'PhotoMap test')
+  })
+
+  it('文件符号链接不能代替普通文件', { skip: !windows }, async (t) => {
+    const file = make('link-target.txt')
+    const link = path.join(home.dir, 'link.txt')
+    try {
+      fs.symlinkSync(file, link, 'file')
+    } catch (e) {
+      if (windows && (e as NodeJS.ErrnoException).code === 'EPERM') return t.skip('当前账户不能创建文件符号链接')
+      throw e
+    }
+    assert.equal(await fileProblem(link), 'symlink')
+    assert.equal(await verifyDestination(link, stamp(file).fileSize), 'unconfirmed')
+  })
+
+  it('回收位置必须是存在且大小吻合的普通文件', async () => {
+    const file = make('destination.txt')
+    assert.equal(await verifyDestination(file, stamp(file).fileSize), null)
+    assert.equal(await verifyDestination(file, 0), 'unconfirmed')
+    assert.equal(await verifyDestination(home.dir, 0), 'unconfirmed')
+    assert.equal(await verifyDestination(path.join(home.dir, 'absent'), 0), 'unconfirmed')
+  })
+
   const bin = openRecycler()
+  const fileProblem = bin.inspect!
   const recycle = (file: string) => bin.recycle(file, stamp(file))
   after(async () => {
     bin.close()
@@ -105,6 +149,35 @@ public static class TestSpace {
     }
     assert.equal(await bin.recycle(path.join(home.dir, 'none.txt'), stamp(file)), 'missing')
     assert.equal(await recycle(make('photomap-test-after.txt')), null)
+  })
+
+  it('批量放入真实回收站，逐一核对 300 个文件的内容，保留旁边的 RAW 和文件夹', { skip: !real || process.env.GITHUB_ACTIONS !== 'true' }, async () => {
+    const folder = path.join(home.dir, 'batch')
+    fs.mkdirSync(folder)
+    const keep = make('batch/keep.arw')
+    const nested = path.join(folder, 'nested')
+    fs.mkdirSync(nested)
+    const sentinel = make('batch/nested/keep.jpg')
+    const destinations: string[] = []
+    const batch = openRecycler((file) => destinations.push(file))
+    const contents = Array.from({ length: 300 }, (_, i) => Buffer.from('photo-' + i.toString().padStart(3, '0')))
+    try {
+      for (const [i, bytes] of contents.entries()) {
+        const file = path.join(folder, 'photomap-test-' + i + '.jpg')
+        fs.writeFileSync(file, bytes)
+        assert.equal(await batch.recycle(file, stamp(file)), null)
+        assert.ok(!fs.existsSync(file))
+      }
+    } finally {
+      batch.close()
+    }
+    assert.equal(new Set(destinations).size, contents.length)
+    for (const [i, file] of destinations.entries()) {
+      assert.match(file, /\\\$Recycle\.Bin\\[^\\]+\\\$R/i)
+      assert.deepEqual(fs.readFileSync(file), contents[i])
+    }
+    assert.deepEqual(fs.readdirSync(folder).sort(), ['keep.arw', 'nested'])
+    for (const file of [keep, sentinel]) assert.equal(fs.readFileSync(file, 'utf8'), 'PhotoMap test')
   })
 
   it('不是 Windows 时不删除任何文件', { skip: windows }, async () => {

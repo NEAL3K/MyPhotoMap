@@ -22,7 +22,7 @@ import { pickOuterRoot } from '../utils/scanRoot'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './places'
-import { applyDeletedMarks, deletedPhotoOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos } from './deletedPhotos'
+import { applyDeletedMarks, deletedPhotoOf, finishRestores, isDeletedPhotoId, keepDeletedPhoto, moveTrashPaths, purgeDeletedPhotos, stampOf, type FileStamp } from './deletedPhotos'
 import { classifyScanError, recordScanErrors, type ScanErrorReason } from './scanErrors'
 import sharp from 'sharp'
 import { performance } from 'node:perf_hooks';
@@ -777,14 +777,21 @@ async function writeProcessed(result: ProcessFileResult): Promise<void> {
 
 /**
  * JPG 已经不在、同名 RAW 还在的照片，立即改用 RAW：id 不变，重读照片信息，重做缩略图和预览。
- * 与扫描时遇到这种情况是同一套处理。RAW 读不了时返回 false，保留原来的一行，下次扫描再试
+ * 与扫描时遇到这种情况是同一套处理。RAW 暂时读不了时先更新路径，保留缩略图，下次扫描补读
  */
-export async function switchToRaw(id: string): Promise<boolean> {
+export async function switchToRaw(id: string, deferRead = false): Promise<boolean> {
   const row = getDB().prepare('SELECT rawKey, scanRoot FROM photos WHERE id = ?').get(id) as { rawKey: string | null; scanRoot: string | null } | undefined
   if (!row?.rawKey) return false
   const root = row.scanRoot ?? path.posix.dirname(row.rawKey)
-  const result = await processPhotoFile(path.normalize(row.rawKey), root, getPreviewMode(root), getDisabledFeatures(root), new Map(), new Set([row.rawKey]), scanGates(1), new Set())
-  if (result.status !== 'updated' || result.photoData?.id !== id) return false
+  const result = deferRead ? null : await processPhotoFile(path.normalize(row.rawKey), root, getPreviewMode(root), getDisabledFeatures(root), new Map(), new Set([row.rawKey]), scanGates(1), new Set())
+  if (result?.status !== 'updated' || result.photoData?.id !== id) {
+    // JPG 已确认回收，不能继续显示或再次尝试删除它。留空文件属性使下次扫描重新读取 RAW。
+    getDB().prepare(`UPDATE photos SET storageKey = rawKey, rawKey = NULL, fileSize = NULL, lastModified = NULL,
+      mimeType = ?, originalUrl = ?, rawNoPreview = 1 WHERE id = ? AND rawKey = ?
+      AND NOT EXISTS (SELECT 1 FROM photos WHERE storageKey = ?)`)
+      .run(RAW_MIME, '/local-image/' + encodeURIComponent(row.rawKey), id, row.rawKey, row.rawKey)
+    return false
+  }
   await writeProcessed(result)
   return true
 }
@@ -918,6 +925,8 @@ export async function scanOnce(
   let changedQuietly = false // 只补读了时间，或只有配对变化
 
   const gates = scanGates(threads)
+  const uncertain = new Set(getDB().prepare("SELECT photoId FROM trash WHERE error LIKE 'unconfirmed:%'").pluck().all() as string[])
+  const reviewed = new Set<string>()
   const claimed = new Set<string>()
   const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, gates, claimed)
   const processEntry = async (file: string): Promise<ProcessFileResult[]> => {
@@ -945,6 +954,7 @@ export async function scanOnce(
         skippedFiles++
         skippedFilesList.push(result.fileName)
       } else if (result.status === 'existing') {
+        if (result.id && uncertain.has(result.id)) reviewed.add(result.id)
         existingPhotos++
         if (result.timeRefreshed) changedQuietly = true
         if (result.id && result.rawKeyChange !== undefined) rawKeyChanges.push({ id: result.id, rawKey: result.rawKeyChange })
@@ -958,6 +968,7 @@ export async function scanOnce(
         console.error('Scan error for', result.file, result.error)
       } else if (result.status === 'added' || result.status === 'updated') {
         await writeProcessed(result)
+        if (result.photoData && uncertain.has(result.photoData.id)) reviewed.add(result.photoData.id)
         if (result.status === 'added') {
           added++
           addedFiles.push(result.fileName)
@@ -1031,6 +1042,18 @@ export async function scanOnce(
         cleanupSkipped = true
         console.warn(`[Scan] Cleanup skipped: scan root is inaccessible: ${baseAbs}`)
       } else {
+        // 只解除本轮确实读到且仍与放入时一致的照片。扫描失败、取消、文件配对改变时保留警告。
+        for (const id of reviewed) {
+          const row = db.prepare(`SELECT p.storageKey, p.rawKey, t.filesAtAdd, t.error FROM photos p JOIN trash t ON t.photoId = p.id
+            WHERE p.id = ? AND t.error LIKE 'unconfirmed:%'`).get(id) as { storageKey: string; rawKey: string | null; filesAtAdd: string; error: string } | undefined
+          if (!row?.filesAtAdd) continue
+          const saved: FileStamp[] = JSON.parse(row.filesAtAdd)
+          const paths = row.rawKey ? [row.storageKey, row.rawKey] : [row.storageKey]
+          if (paths.length !== saved.length || !paths.every((file) => listed.has(file))) continue
+          const current = await Promise.all(paths.map(stampOf))
+          if (!current.every((f) => !f.failure && saved.some((s) => s.path === f.path && s.fileSize === f.fileSize && s.lastModified === f.lastModified))) continue
+          if (db.prepare('UPDATE trash SET error = NULL WHERE photoId = ? AND error = ?').run(id, row.error).changes) trashChanged = true
+        }
         const deletedRows = findDeletedPhotos(baseAbs, unreadableDirs, failedRaws)
         for (const r of deletedRows) {
           // 删到一半软件被关掉的：文件已进回收站、记录还没来得及删，照样保留手动数据

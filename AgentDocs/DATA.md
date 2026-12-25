@@ -27,7 +27,7 @@
 | `album_presets` | 自动建议的预设（内置 + 自定义） | 4.2 |
 | `dismissed_suggestions` | 被忽略的建议草稿：只记范围（筛选条件 JSON） | 2.3、3、4.2 |
 | `place_groups` / `place_raw` | 地点组与地理编码原始响应 | 2.3、4 |
-| `trash` | 软件垃圾桶里的照片：`photoId` 主键、`addedAt`（放入时间，同一毫秒批量放入也有先后，撤销恢复时沿用原值）、`filesAtAdd`（放入时各文件的路径、大小、修改时间，JSON；早期预览库补的可空列）、`error`（上次没删成的原因，`RecycleFailure` 或 `changed`） | 2、3.2、4.2 |
+| `trash` | 软件垃圾桶里的照片：`photoId` 主键、`addedAt`（放入时间，同一毫秒批量放入也有先后，撤销恢复时沿用原值）、`filesAtAdd`（放入时各文件的路径、大小、修改时间，JSON；早期预览库补的可空列）、`error`（失败原因 `DeleteFailure`，或无法核实回收结果时的 `unconfirmed:文件名`） | 2、3.2、4.2 |
 | `deleted_photos` | 由软件删除的整张照片保留 30 天的手动数据：`portfolioPick`、`placeOverride`、当时的 `placeGroupId` 与它的整组手动地名 `groupName`、`deletedAt` | 1、2、4.2 |
 | `deleted_files` | 由软件放进回收站的文件：`path` 主键、`photoId`、`fileSize`、`lastModified`、`deletedAt`；还原时凭它认出原来的照片 | 1、3.2 |
 | `settings` | 键值设置 | 3、4.2 |

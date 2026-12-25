@@ -6,15 +6,17 @@
  */
 import { spawn } from 'node:child_process'
 import path from 'node:path'
+import { lstat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 
 /** no-bin 进不了回收站；missing 文件不在；in-use 被别的软件占用；denied 没有权限；failed 其他 */
-const FAILURES = ['no-bin', 'no-space', 'too-long', 'unsafe-path', 'changed', 'missing', 'in-use', 'denied', 'failed'] as const
+const FAILURES = ['unconfirmed', 'not-file', 'folder', 'symlink', 'junction', 'cloud-only', 'no-bin', 'no-space', 'too-long', 'unsafe-path', 'changed', 'missing', 'in-use', 'denied', 'failed'] as const
 export type RecycleFailure = typeof FAILURES[number]
 /** null 表示已经放进回收站 */
 export type RecycleOutcome = RecycleFailure | null
 
 export interface Recycler {
+  inspect?(file: string): Promise<RecycleOutcome>
   recycle(file: string, stamp: { fileSize: number; lastModified: string }): Promise<RecycleOutcome>
   close(): void
 }
@@ -39,11 +41,61 @@ public class BinSpace {
     return true;
   }
 
-  public static long Available(long limitMB, long volumeBytes, long used) {
+  public static long Available(long limitMB, long volumeBytes, long used, int policy = 100) {
     // 没有容量设置时只按卷大小的 1% 估算，最多 256 MiB。给其他进程留出 10%，最多 128 MiB。
     long limit = limitMB < 0 ? Math.Min(volumeBytes / 100, 256 * MB) : limitMB * MB;
+    if (policy < 100) limit = Math.Min(limit, volumeBytes / 100 * Math.Max(0, policy));
     if (used < 0 || used >= limit) return 0;
     return Math.Max(0, limit - used - Math.Min(limit / 10, 128 * MB));
+  }
+}
+`
+
+// FindFirstFile 只取目录项元数据，不打开占位文件。不能用 ReparsePoint 一概拒绝云盘。
+export const ENTRY_CHECK = String.raw`
+public static class Entry {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct FindData {
+    public uint Attributes;
+    public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+    public uint SizeHigh, SizeLow, Tag, Reserved;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string AltName;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr FindFirstFile(string path, out FindData data);
+  [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr handle);
+
+  public static string Problem(uint attributes, uint tag, bool leaf) {
+    if ((attributes & 0x400) != 0) {
+      if (tag == 0) return "not-file";
+      if ((tag & 0x20000000) != 0) return tag == 0xA0000003 ? "junction" : "symlink";
+    }
+    if (!leaf) return null;
+    if ((attributes & 0x10) != 0) return "folder";
+    if ((attributes & 0x441000) != 0) return "cloud-only";
+    return (attributes & 0x40) != 0 ? "not-file" : null;
+  }
+
+  public static string Check(string file) {
+    string root = Path.GetPathRoot(file);
+    if (String.IsNullOrEmpty(root) || root.Length != 3 || file.IndexOfAny(new char[] {'*','?'}) >= 0) return "no-bin";
+    if (file == root) return "folder";
+    string current = root;
+    foreach (string part in file.Substring(root.Length).Split('\\')) {
+      if (part.Length == 0 || part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return "unsafe-path";
+      current = Path.Combine(current, part);
+      FindData data;
+      IntPtr h = FindFirstFile(current, out data);
+      if (h == new IntPtr(-1)) {
+        int error = Marshal.GetLastWin32Error();
+        return error == 2 || error == 3 ? "missing" : error == 5 ? "denied" : "not-file";
+      }
+      FindClose(h);
+      string problem = Problem(data.Attributes, data.Tag, current == file);
+      if (problem != null) return problem;
+    }
+    return null;
   }
 }
 `
@@ -58,7 +110,11 @@ using System.Text;
 using Microsoft.Win32;
 
 [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-public interface IShellItem { }
+public interface IShellItem {
+  void BindToHandler(IntPtr context, ref Guid handler, ref Guid iid, out IntPtr result);
+  void GetParent(out IShellItem parent);
+  void GetDisplayName(uint format, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+}
 
 [ComImport, Guid("04b0f1a7-9490-44bc-96e1-4296a31252e2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface ISink {
@@ -106,7 +162,14 @@ public interface IFileOperation {
 
 [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
 public class Sink : ISink {
-  public bool NoBin; public bool InBin; public int Result;
+  public bool NoBin; public string Destination; public int Result;
+  readonly string source;
+  public Sink(string file) { source = file; }
+  static string FilePath(IShellItem item) {
+    string file;
+    item.GetDisplayName(0x80058000, out file); // SIGDN_FILESYSPATH
+    return file;
+  }
   public int StartOperations() { return 0; }
   public int FinishOperations(int hr) { return 0; }
   public int PreRenameItem(uint f, IShellItem i, IntPtr n) { return 0; }
@@ -116,11 +179,19 @@ public class Sink : ISink {
   public int PreCopyItem(uint f, IShellItem i, IShellItem d, IntPtr n) { return 0; }
   public int PostCopyItem(uint f, IShellItem i, IShellItem d, IntPtr n, int hr, IShellItem c) { return 0; }
   public int PreDeleteItem(uint f, IShellItem i) {
-    if ((f & 0x80) != 0) return 0;
+    // 只允许本次指定的一个普通文件，并且 Windows 仍声明要放进回收站。
+    try {
+      if ((f & 0x80) != 0 && String.Equals(FilePath(i), source, StringComparison.OrdinalIgnoreCase) && Entry.Check(source) == null) return 0;
+    } catch { }
     NoBin = true;
     return unchecked((int)0x80004004);
   }
-  public int PostDeleteItem(uint f, IShellItem i, int hr, IShellItem c) { Result = hr; InBin = c != null; return 0; }
+  public int PostDeleteItem(uint f, IShellItem i, int hr, IShellItem c) {
+    Result = hr;
+    try { Destination = hr >= 0 && c != null ? FilePath(c) : null; }
+    catch { Destination = null; }
+    return 0;
+  }
   public int PreNewItem(uint f, IShellItem d, IntPtr n) { return 0; }
   public int PostNewItem(uint f, IShellItem d, IntPtr n, IntPtr t, uint a, int hr, IShellItem c) { return 0; }
   public int UpdateProgress(uint t, uint s) { return 0; }
@@ -130,6 +201,7 @@ public class Sink : ISink {
 }
 
 ${BIN_SPACE}
+${ENTRY_CHECK}
 public static class PhotoMapBin {
   [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
   static extern void SHCreateItemFromParsingName(string p, IntPtr b, [MarshalAs(UnmanagedType.LPStruct)] Guid r, out IShellItem i);
@@ -152,7 +224,10 @@ public static class PhotoMapBin {
       BinInfo info = new BinInfo();
       info.Size = (uint)Marshal.SizeOf(typeof(BinInfo));
       if (SHQueryRecycleBin(root, ref info) != 0 || info.Bytes < 0) throw new NotSupportedException();
-      return BinSpace.Available(limit, limit < 0 ? new DriveInfo(root).TotalSize : 0, info.Bytes);
+      int policy = 100;
+      using (RegistryKey rules = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"))
+        if (rules != null) policy = Convert.ToInt32(rules.GetValue("RecycleBinSize", 100));
+      return BinSpace.Available(limit, limit < 0 || policy < 100 ? new DriveInfo(root).TotalSize : 0, info.Bytes, policy);
     }
   }
 
@@ -187,12 +262,13 @@ public static class PhotoMapBin {
       if (part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return "unsafe-path";
     if (file.Length >= 260) return "too-long";
     if (file.StartsWith(@"\\") || !Path.IsPathRooted(file)) return "no-bin";
-    if (!File.Exists(file)) return "missing";
+    string issue = Entry.Check(file);
+    if (issue != null) return issue;
     string refusal = CheckBin(file, size);
     if (refusal != null) return refusal;
     IFileOperation op = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09")));
     try {
-      Sink sink = new Sink();
+      Sink sink = new Sink(file);
       IShellItem item;
       SHCreateItemFromParsingName(file, IntPtr.Zero, typeof(IShellItem).GUID, out item);
       op.SetOperationFlags(0x0004 | 0x0010 | 0x0040 | 0x0400 | 0x00080000);
@@ -203,8 +279,11 @@ public static class PhotoMapBin {
       if (current.Length != size || (long)(ms + 0.5) != modified) return "changed";
       op.DeleteItem(item, sink);
       int hr = op.PerformOperations();
+      if (!File.Exists(file)) {
+        if (hr < 0 || sink.NoBin || sink.Result < 0 || String.IsNullOrEmpty(sink.Destination)) return "unconfirmed";
+        return "ok " + Convert.ToBase64String(Encoding.UTF8.GetBytes(sink.Destination));
+      }
       if (sink.NoBin) return "no-bin";
-      if (sink.InBin && sink.Result >= 0 && !File.Exists(file)) return "ok";
       return Reason(sink.Result < 0 ? sink.Result : hr);
     } finally { Marshal.FinalReleaseComObject(op); }
   }
@@ -218,7 +297,8 @@ public static class PhotoMapBin {
       string r;
       try {
         string[] fields = line.Split(' ');
-        r = Recycle(Encoding.UTF8.GetString(Convert.FromBase64String(fields[0])), long.Parse(fields[1]), long.Parse(fields[2]));
+        string file = Encoding.UTF8.GetString(Convert.FromBase64String(fields[0]));
+        r = fields.Length == 1 ? (Entry.Check(file) ?? "ready") : Recycle(file, long.Parse(fields[1]), long.Parse(fields[2]));
       }
       catch (Exception e) { r = Reason(Marshal.GetHRForException(e)); }
       output.WriteLine("result " + r);
@@ -239,12 +319,22 @@ export function pathProblem(file: string): RecycleFailure | null {
   return null
 }
 
-function openWindowsRecycler(): Recycler {
+/** 只信 PostDeleteItem 给出的新位置，不能用原文件消失推断回收成功。 */
+export async function verifyDestination(destination: string, size: number): Promise<RecycleOutcome> {
+  try {
+    const info = await lstat(destination)
+    return info.isFile() && info.size === size ? null : 'unconfirmed'
+  } catch {
+    return 'unconfirmed'
+  }
+}
+
+function openWindowsRecycler(onVerified?: (destination: string) => void): Recycler {
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const child = spawn(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', HELPER], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, cwd: process.env.SystemRoot || 'C:\\Windows' })
-  let waiting: ((r: RecycleOutcome) => void) | null = null
+  let waiting: ((r: string) => void) | null = null
   let dead = false
-  const answer = (r: RecycleOutcome) => {
+  const answer = (r: string) => {
     const w = waiting
     waiting = null
     w?.(r)
@@ -261,29 +351,47 @@ function openWindowsRecycler(): Recycler {
   child.stdin.on('error', die)
   child.stderr.on('data', (d) => console.error(`[RecycleBin] ${String(d).trim()}`))
   createInterface({ input: child.stdout }).on('line', (line) => {
-    if (!line.startsWith('result ')) return
-    const [word, code] = line.slice(7).trim().split(' ')
-    if (code) console.error(`[RecycleBin] Windows 返回错误 0x${code}`)
-    answer(word === 'ok' ? null : (FAILURES.find((f) => f === word) ?? 'failed'))
+    if (!/^result (?:ok [A-Za-z0-9+/]+=*|failed [0-9a-f]{8}|[a-z-]+)$/.test(line)) {
+      child.kill()
+      die()
+      return
+    }
+    answer(line.slice(7))
   })
+  async function request(file: string, stamp?: { fileSize: number; lastModified: string }): Promise<RecycleOutcome> {
+    const problem = pathProblem(file)
+    if (problem) return problem
+    if (!file || /[*?]/.test(file)) return 'not-file'
+    if (dead) return 'failed'
+    const response = await new Promise<string>((resolve) => {
+      const timer = setTimeout(() => {
+        console.error('[RecycleBin] 等待超时')
+        child.kill()
+        die()
+      }, TIMEOUT_MS)
+      waiting = (r) => {
+        clearTimeout(timer)
+        resolve(r)
+      }
+      const fields = [Buffer.from(path.win32.normalize(file)).toString('base64')]
+      if (stamp) fields.push(String(stamp.fileSize), String(Date.parse(stamp.lastModified)))
+      child.stdin.write(fields.join(' ') + '\n')
+    })
+    const [word, code] = response.split(' ')
+    if (!stamp && word === 'ready') return null
+    if (word !== 'ok') {
+      if (code) console.error(`[RecycleBin] Windows 返回错误 0x${code}`)
+      return FAILURES.find((f) => f === word) ?? 'failed'
+    }
+    if (!stamp || !code) return 'unconfirmed'
+    const destination = Buffer.from(code, 'base64').toString('utf8')
+    if (!path.isAbsolute(destination) || await verifyDestination(destination, stamp.fileSize)) return 'unconfirmed'
+    onVerified?.(destination)
+    return null
+  }
   return {
-    recycle(file, stamp) {
-      const problem = pathProblem(file)
-      if (problem) return Promise.resolve(problem)
-      if (dead) return Promise.resolve('failed')
-      return new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          console.error('[RecycleBin] 等待超时')
-          child.kill()
-          die()
-        }, TIMEOUT_MS)
-        waiting = (r) => {
-          clearTimeout(timer)
-          resolve(r)
-        }
-        child.stdin.write(`${Buffer.from(path.win32.normalize(file)).toString('base64')} ${stamp.fileSize} ${Date.parse(stamp.lastModified)}\n`)
-      })
-    },
+    inspect: (file) => request(file),
+    recycle: request,
     close() {
       child.stdin.end()
     },
@@ -291,5 +399,5 @@ function openWindowsRecycler(): Recycler {
 }
 
 /** 只有 Windows 有这套回收站；别的系统上一律按进不了回收站处理，不删文件 */
-export const openRecycler = (): Recycler =>
-  process.platform === 'win32' ? openWindowsRecycler() : { recycle: async () => 'no-bin', close: () => {} }
+export const openRecycler = (onVerified?: (destination: string) => void): Recycler =>
+  process.platform === 'win32' ? openWindowsRecycler(onVerified) : { recycle: async () => 'no-bin', close: () => {} }

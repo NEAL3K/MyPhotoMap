@@ -6,6 +6,7 @@ import type { TrashFiles, FileKind } from '../utils/trashFiles'
 export type TrashItem = {
   id: string
   kinds: FileKind[]
+  uncertain?: boolean
   error: string | null // 上次没有删成的原因
 }
 export type TrashState = {

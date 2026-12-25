@@ -113,6 +113,7 @@ function geocodeSummary(r: Record<string, any>): string {
 
 /** 任务失败或只完成一部分时，底部提示保留到手动关闭。 */
 export function finishText(t: TaskInfo): { text: string; warn: boolean } | null {
+  if (t.kind === 'delete' && t.status === 'failed' && t.error) return { text: t.error, warn: true }
   if (t.status === 'failed') return { text: kindName(t.kind) + '失败：' + (t.error || '未知错误'), warn: true }
   const r = t.result ?? {}
   const n = (k: string) => Number(r[k] ?? 0)
