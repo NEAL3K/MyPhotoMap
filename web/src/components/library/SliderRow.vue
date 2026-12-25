@@ -74,8 +74,7 @@ function read(e: Event): number {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  /* 上下排几条时由外层给同样的宽度，滑块左端对齐 */
-  min-width: var(--slider-label-width, 0);
+  min-width: 0;
 }
 
 .sr-range {

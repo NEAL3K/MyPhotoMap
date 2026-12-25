@@ -236,8 +236,36 @@ onMounted(() => {
 <style scoped>
 .settings-dialog .row.scan-sliders {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
-  --slider-label-width: 112px;
+  container-type: inline-size;
+}
+
+.scan-sliders :deep(.sr-row) {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 260px) auto;
+  justify-content: start;
+}
+
+.scan-sliders :deep(.sr-label) {
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.scan-sliders :deep(.sr-range) {
+  width: 100%;
+}
+
+@container (max-width: 360px) {
+  .scan-sliders :deep(.sr-row) {
+    grid-template-columns: minmax(0, 260px) auto;
+    row-gap: 6px;
+  }
+
+  .scan-sliders :deep(.sr-name) {
+    grid-column: 1 / -1;
+  }
 }
 
 .cache-limit-row {
