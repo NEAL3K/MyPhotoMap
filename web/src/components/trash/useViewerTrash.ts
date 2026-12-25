@@ -1,3 +1,4 @@
+import type { NoticeAction } from '../../composables/useNotice'
 import { computed, nextTick, onUnmounted, ref, watch, type Ref } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
@@ -11,7 +12,7 @@ const HIT_Y = 20
 
 /**
  * 大图里的垃圾桶：放进去（点图标、按键、拖到图标上）、放回、撤销，和对应的动画。
- * review：审核页打开的大图，列表里全是垃圾桶里的照片，只能放回
+ * review：审核页打开的大图，列表里全是垃圾桶里的照片，操作由页面提供
  */
 export function useViewerTrash(o: {
   photo: Ref<Photo | null>
@@ -23,7 +24,7 @@ export function useViewerTrash(o: {
   frameRef: Ref<HTMLElement | null>
   select: (id: string) => void
   close: () => void
-  notify: (text: string, error?: boolean) => void
+  notify: (text: string, error?: boolean, action?: NoticeAction) => void
 }) {
   const trash = useTrashStore()
   const canRef = ref<HTMLElement | null>(null)
@@ -72,14 +73,21 @@ export function useViewerTrash(o: {
   async function putBack() {
     const id = o.photo.value?.id
     if (!id) return
-    if (o.review()) {
-      // 放回的这张会从列表里消失：先换到旁边一张
-      const list = o.photos()
-      const next = list[o.index.value + 1] ?? list[o.index.value - 1]
-      if (next) o.select(next.id)
-      else o.close()
-    } else void comeBack(id)
-    await restore(id)
+    void comeBack(id)
+    done.value = done.value.filter((x) => x !== id)
+    try {
+      const input = await trash.putBack([id])
+      o.notify('已恢复', false, { label: '撤销', run: async () => {
+        try {
+          await trash.add(input)
+          o.notify('已撤销')
+        } catch (e) {
+          o.notify(`撤销失败：${(e as Error).message}`, true)
+        }
+      } })
+    } catch (e) {
+      o.notify(`恢复失败：${(e as Error).message}`, true)
+    }
   }
 
   async function undo() {
@@ -97,7 +105,7 @@ export function useViewerTrash(o: {
     try {
       await trash.putBack([id])
     } catch (e) {
-      o.notify(`放回失败：${(e as Error).message}`, true)
+      o.notify(`恢复失败：${(e as Error).message}`, true)
     }
   }
 

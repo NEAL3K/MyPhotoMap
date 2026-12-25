@@ -56,10 +56,7 @@
                                 <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashedIn(p, seq) }}</template>
                             </span>
                             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
-                            <span v-if="selectMode" class="select-mark" :class="{ on: isSelected(p) }" aria-hidden="true">
-                                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
-                                    stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 5" /></svg>
-                            </span>
+                            <SelectionMark v-if="selectMode" :selected="isSelected(p)" />
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
                                 <div class="title">{{ p.title }}</div>
@@ -103,6 +100,7 @@
 </template>
 
 <script setup lang="ts">
+import SelectionMark from './SelectionMark.vue'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
@@ -400,6 +398,7 @@ function formatDate(p: { dateTaken?: string }) {
 }
 </script>
 
+<style scoped src="./selectedCard.css"></style>
 <style scoped>
 .photo-group {
     min-height: 100px;
@@ -769,39 +768,6 @@ html.dark .day-mark.all {
 }
 
 /* 左上角的勾选圈：未选中是空心半透明圈，选中是实心强调色加对勾；选中的卡片再加一圈强调色描边 */
-.select-mark {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    box-sizing: border-box;
-    border: 2px solid rgba(255, 255, 255, 0.92);
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.28);
-    color: transparent;
-    pointer-events: none;
-    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
-}
-
-.select-mark.on {
-    border-color: var(--g-accent, #a8812a);
-    background: var(--g-accent, #a8812a);
-    color: #fff;
-}
-
-html.dark .select-mark.on {
-    color: #05070f;
-}
-
-.card.selected .card-inner {
-    box-shadow: 0 0 0 3px var(--g-accent, #a8812a), var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
-}
-
 /* 选中的卡片压暗一点，和没选中的区分得更清楚；悬浮时恢复 */
 .card.selected .img-container {
     filter: brightness(0.82);

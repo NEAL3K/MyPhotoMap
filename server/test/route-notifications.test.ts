@@ -216,7 +216,6 @@ const CASES: Record<string, Case> = {
 
   'POST /api/trash': { sends: ['trash-changed'], ok: post('/api/trash', { ids: [PHOTO] }), bad: post('/api/trash', { ids: ['none'] }) },
   'POST /api/trash/restore': { sends: ['trash-changed'], ok: post('/api/trash/restore', { ids: [PHOTO] }), bad: post('/api/trash/restore', {}) },
-  'PUT /api/trash/files': { sends: ['trash-changed'], ok: post('/api/trash/files', { ids: [PHOTO], files: 'raw' }), bad: post('/api/trash/files', { ids: [PHOTO], files: 'x' }) },
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
   'POST /api/reset': {

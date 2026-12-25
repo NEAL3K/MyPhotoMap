@@ -371,11 +371,9 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_dismissed_suggestions_presetId ON dismissed_suggestions(presetId);
 
-  -- 软件里的垃圾桶：放进来的照片，文件还没动。files 是要删除哪些文件（both / jpg / raw，只对同名 JPG 和 RAW 都有的照片有意义），
-  -- NULL = 跟着设置里的默认值；error 是上次没删成的原因（services/recycleBin.ts 的 RecycleFailure）
+  -- 软件里的垃圾桶：放进来的照片，文件还没动。error 是上次没删成的原因（services/recycleBin.ts 的 RecycleFailure）
   CREATE TABLE IF NOT EXISTS trash (
     photoId TEXT PRIMARY KEY,
-    files TEXT,
     addedAt TEXT NOT NULL,
     error TEXT
   );

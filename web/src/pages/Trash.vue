@@ -3,7 +3,7 @@
     <PageTopBar title="垃圾桶" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
 
     <main>
-      <header class="head">
+      <header ref="toolbar" class="head">
         <button type="button" class="icon-btn" v-tooltip.bottom="'返回画廊'" aria-label="返回画廊" @click="leave">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
@@ -11,57 +11,74 @@
         </button>
         <h1>垃圾桶</h1>
         <span v-if="cards.length" class="count">{{ cards.length }} 张</span>
-        <span class="spacer"></span>
         <template v-if="cards.length">
-          <button type="button" class="pill" :disabled="deleting" @click="putBack(cards.map((c) => c.photo.id))">全部放回</button>
-          <FileChips v-if="pairs.length" :choices="pairs.map((c) => c.item.files!)" @toggle="toggleAll" />
-          <button type="button" class="pill danger" :disabled="deleting" @click="askDelete">{{ deleting ? '删除中…' : '全部删除' }}</button>
+          <button class="pill mode" @click="selectMode ? exitSelection() : selectMode = true">{{ selectMode ? '退出选择' : '选择' }}</button>
+          <div class="actions">
+            <FileChecks v-if="mixed" :jpg-label="jpgLabel" :choice="choice" :disabled="busy" @toggle="choice = toggleFile(choice, $event)" />
+            <template v-if="!selectMode">
+              <button class="pill" :disabled="busy" @click="putBack(allIds)">全部恢复</button>
+              <button class="pill danger" :disabled="busy || !allPlan.ids.length" @click="askDelete(allPlan)">{{ deleting ? '删除中…' : '全部删除' }}</button>
+            </template>
+          </div>
         </template>
+        <div class="top-veil" :class="{ on: scrolled }" aria-hidden="true"></div>
       </header>
 
       <p v-if="error" class="empty" role="alert">{{ error }}</p>
       <p v-else-if="ready && !cards.length" class="empty">垃圾桶是空的</p>
       <ul v-else class="grid">
-        <li v-for="{ photo, item } in cards" :key="photo.id" class="card">
-          <button type="button" class="open" :aria-label="`查看 ${photo.title ?? ''}`" @click="viewerId = photo.id">
+        <li v-for="{ photo, item } in cards" :key="photo.id" class="card" :class="{ selected: selected.has(photo.id) }">
+          <button type="button" class="open card-inner" :aria-pressed="selectMode ? selected.has(photo.id) : undefined"
+            :aria-label="`${selectMode ? '选择' : '查看'} ${photo.title ?? ''}`" @click="openCard(photo.id, $event.shiftKey)">
             <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
+            <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
           </button>
-          <button type="button" class="back" v-tooltip.bottom="'放回'" :aria-label="`放回 ${photo.title ?? ''}`" :disabled="deleting" @click="putBack([photo.id])">
-            <UndoIcon width="18" height="18" />
-          </button>
-          <div v-if="item.files || item.error" class="foot">
-            <FileChips v-if="item.files" :choices="[item.files]" @toggle="toggleOne(item, $event)" />
-            <p v-if="item.error" class="why">未删除：{{ item.error }}</p>
-          </div>
+          <p v-if="item.error" class="why">未删除：{{ item.error }}</p>
         </li>
       </ul>
     </main>
 
-    <PhotoViewer v-model:photo-id="viewerId" :photos="cards.map((c) => c.photo)" review />
+    <SelectionBar :select-mode="selectMode" :count="picked.length" :total="cards.length"
+      :all-selected="isAllSelected(cardMap, selected)" @all="toggleAll" @exit="exitSelection">
+      <button class="pill" :disabled="busy || !picked.length" @click="putBack(picked)">恢复</button>
+      <button class="pill danger" :disabled="busy || !pickedPlan.ids.length" @click="askDelete(pickedPlan)">删除</button>
+    </SelectionBar>
 
-    <ConfirmDialog v-if="confirming" :title="`删除 ${confirming.n} 张照片？`" :message="confirming.message" confirm-label="删除" busy-label="删除中…" danger
-      skip-id="trash.delete" :busy="starting" :error="deleteError" @confirm="deleteAll(confirming.rev)" @cancel="confirming = null" />
+    <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" review :review-busy="!!confirming">
+      <template #review-actions>
+        <button class="pill review" :disabled="busy" @click="viewerId && putBack([viewerId])">恢复</button>
+        <button class="pill review danger" :disabled="busy || !onePlan.ids.length" @click="askDelete(onePlan)">删除</button>
+      </template>
+    </PhotoViewer>
+
+    <div class="confirm-host">
+      <ConfirmDialog v-if="confirming" :title="`删除 ${confirming.n} 张照片？`" :message="confirming.message" confirm-label="删除" busy-label="删除中…" danger
+        skip-id="trash.delete" :busy="starting" :error="deleteError" @confirm="submit(confirming)" @cancel="confirming = null" />
+    </div>
     <AlbumToast :notice="notice" variant="album" />
   </div>
 </template>
 
 <script setup lang="ts">
-/** 垃圾桶审核页：逐张或全部放回，选择同名 JPG 和 RAW 删除哪个，最后全部放进 Windows 回收站 */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+/** 垃圾桶审核页：单张、选中、全部共用当前的文件选择和确认清单 */
+import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PageTopBar from '../components/PageTopBar.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
-import FileChips from '../components/trash/FileChips.vue'
-import UndoIcon from '../components/trash/UndoIcon.vue'
+import FileChecks from '../components/trash/FileChecks.vue'
+import SelectionMark from '../components/gallery/SelectionMark.vue'
+import SelectionBar from '../components/gallery/SelectionBar.vue'
+import { useToolbarAway } from '../components/gallery/useToolbarAway'
+import { selectCard, isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
 import { useColorMode } from '../composables/colorMode'
 import { isSkipped } from '../composables/confirmSkip'
 import { useNotice } from '../composables/useNotice'
 import { isActive, useTasks } from '../composables/tasks'
 import { usePhotosStore } from '../stores/photos'
-import { useTrashStore, type TrashItem, type TrashUndo } from '../stores/trash'
-import { filesText, toggleFile, toggleFiles, type FileKey } from '../utils/trashFiles'
+import { useTrashStore, type TrashUndo } from '../stores/trash'
+import { deletion, filesText, toggleFile, type TrashFiles } from '../utils/trashFiles'
 
 const router = useRouter()
 const photos = usePhotosStore()
@@ -76,7 +93,59 @@ const cards = computed(() => trash.items.flatMap((item) => {
   const photo = photoById.value.get(item.id)
   return photo ? [{ photo, item }] : []
 }))
-const pairs = computed(() => cards.value.filter((c) => c.item.files))
+const viewerPhotos = computed(() => cards.value.map((c) => c.photo))
+const allIds = computed(() => cards.value.map((c) => c.item.id))
+const cardMap = computed(() => new Map(cards.value.map((c) => [c.item.id, c.item])))
+const toolbar = ref<HTMLElement | null>(null)
+const { scrolled } = useToolbarAway(toolbar)
+const selectMode = ref(false)
+const selected = ref(new Set<string>())
+const picked = computed(() => allIds.value.filter((id) => selected.value.has(id)))
+let anchor: string | null = null
+function toggleAll() {
+  selected.value = toggleAllSelected(cardMap.value, selected.value)
+  anchor = null
+}
+function exitSelection() {
+  selectMode.value = false
+  selected.value.clear()
+  anchor = null
+}
+function openCard(id: string, shift: boolean) {
+  if (!selectMode.value) {
+    viewerId.value = id
+    return
+  }
+  selected.value = selectCard(selected.value, allIds.value, id, anchor, shift)
+  anchor = id
+}
+
+// 列表变短时仍停在原位置，处理最后一张后回到前一张。
+watch(allIds, (ids, previous) => {
+  if (viewerId.value && !ids.includes(viewerId.value)) {
+    viewerId.value = ids[Math.min(previous.indexOf(viewerId.value), ids.length - 1)] ?? null
+  }
+  if (!ids.length) exitSelection()
+  for (const id of selected.value) if (!cardMap.value.has(id)) selected.value.delete(id)
+}, { flush: 'sync' })
+
+const override = ref<TrashFiles>()
+const choice = computed({
+  get: () => override.value ?? trash.defaultFiles,
+  set: (value: TrashFiles) => { override.value = value },
+})
+const available = computed(() => new Set(trash.items.flatMap((i) => i.kinds)))
+const mixed = computed(() => available.value.has('raw') && (available.value.has('jpg') || available.value.has('other')))
+const jpgLabel = computed(() => available.value.has('other')
+  ? available.value.has('jpg') ? 'JPG 和其他格式' : '其他格式'
+  : 'JPG')
+function plan(ids: string[]) {
+  const items = ids.flatMap((id) => cardMap.value.get(id) ?? [])
+  return { ...deletion(items, mixed.value ? choice.value : 'both'), rev: trash.rev }
+}
+const allPlan = computed(() => plan(allIds.value))
+const pickedPlan = computed(() => plan(picked.value))
+const onePlan = computed(() => plan(viewerId.value ? [viewerId.value] : []))
 
 // 直接打开这个网址时照片还没读进来
 const photosRead = ref(photos.items.length > 0)
@@ -95,9 +164,10 @@ onMounted(async () => {
 async function putBack(ids: string[]) {
   try {
     const undo = await trash.putBack(ids)
-    notify(`已放回 ${undo.ids.length} 张`, false, { label: '撤销', run: () => void putIn(undo) })
+    exitSelection()
+    notify(`已恢复 ${undo.ids.length} 张`, false, { label: '撤销', run: () => void putIn(undo) })
   } catch (e) {
-    notify(`放回失败：${(e as Error).message}`, true)
+    notify(`恢复失败：${(e as Error).message}`, true)
   }
 }
 async function putIn(undo: TrashUndo) {
@@ -109,40 +179,28 @@ async function putIn(undo: TrashUndo) {
   }
 }
 
-// ---- 删除哪个文件 ----
-async function choose(ids: string[], files: Parameters<typeof trash.choose>[1]) {
-  try {
-    await trash.choose(ids, files)
-  } catch (e) {
-    notify(`修改失败：${(e as Error).message}`, true)
-  }
-}
-const toggleOne = (item: TrashItem, key: FileKey) => choose([item.id], toggleFile(item.files!, key))
-function toggleAll(key: FileKey) {
-  const { files, at } = toggleFiles(pairs.value.map((c) => c.item.files!), key)
-  void choose(at.map((i) => pairs.value[i].photo.id), files)
-}
-
-// ---- 全部删除 ----
 const { tasks } = useTasks()
 const deleting = computed(() => tasks.value.some((t) => t.kind === 'delete' && isActive(t)))
-const confirming = ref<{ n: number; message: string; rev: string } | null>(null)
+type Plan = ReturnType<typeof plan>
+const confirming = ref<(Plan & { n: number; message: string }) | null>(null)
 const starting = ref(false)
+const busy = computed(() => starting.value || deleting.value)
 const deleteError = ref('')
 
-function askDelete() {
-  if (isSkipped('trash.delete')) return void deleteAll(trash.rev)
+function askDelete(input: Plan) {
+  if (!input.ids.length || busy.value) return
+  if (isSkipped('trash.delete')) return void submit(input)
   deleteError.value = ''
-  // 记下弹窗里写的是哪份清单：确认前垃圾桶又有变化时，服务端按编号认出来，不会删
-  confirming.value = { n: trash.count, message: filesText(trash.counts), rev: trash.rev }
+  confirming.value = { ...input, n: input.ids.length, message: filesText(input.counts) }
 }
 
-async function deleteAll(rev: string) {
-  if (starting.value) return
+async function submit({ rev, ids, kinds }: Plan) {
+  if (busy.value) return
   starting.value = true
   try {
-    await trash.deleteAll(rev)
+    await trash.deleteFiles({ rev, ids, kinds })
     confirming.value = null
+    exitSelection()
   } catch (e) {
     const text = `删除失败：${(e as Error).message}`
     if (confirming.value) deleteError.value = text
@@ -164,7 +222,9 @@ const noteEsc = (e: KeyboardEvent) => {
   if (e.key === 'Escape') busyAtEsc = !!viewerId.value || !!confirming.value || !!document.querySelector('[role="dialog"], [role="menu"]')
 }
 const onEsc = (e: KeyboardEvent) => {
-  if (e.key === 'Escape' && !busyAtEsc && !e.defaultPrevented) leave()
+  if (e.key !== 'Escape' || busyAtEsc || e.defaultPrevented) return
+  if (selectMode.value) exitSelection()
+  else leave()
 }
 onMounted(() => {
   window.addEventListener('keydown', noteEsc, true)
@@ -176,6 +236,8 @@ onUnmounted(() => {
 })
 </script>
 
+<style scoped src="../components/gallery/galleryVeil.css"></style>
+<style scoped src="../components/gallery/selectedCard.css"></style>
 <style scoped>
 .trash-page {
   --p-bg: #f3f0ea;
@@ -188,16 +250,20 @@ onUnmounted(() => {
   --g-bar-bg-solid: rgba(243, 240, 234, 0.97);
   --g-border: rgba(26, 24, 20, 0.1);
 
-  height: 100vh;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
+  --g-bg: var(--p-bg);
+  --g-text: var(--p-text);
+  --g-float-bg: var(--p-bg);
+  --g-float-border: var(--p-line);
+  --g-float-hover: var(--g-border);
+  --g-shadow-hover: 0 8px 30px #0003;
+  min-height: 100vh;
   background: var(--p-bg);
   color: var(--p-text);
   font-family: var(--font-kaiti);
 }
 
-html.dark .trash-page {
+:global(html.dark .trash-page) {
+  --g-accent: #f0e68c;
   --p-bg: #151513;
   --p-text: #ece8df;
   --p-muted: #9d968a;
@@ -213,12 +279,12 @@ main {
   box-sizing: border-box;
   max-width: 1400px;
   margin: 0 auto;
-  padding: 92px 24px 80px;
+  padding: 88px 24px 156px;
 }
 
 .head {
   position: sticky;
-  z-index: 3;
+  z-index: 19;
   top: 72px;
   display: flex;
   align-items: center;
@@ -240,8 +306,48 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
-.spacer {
-  flex: 1;
+.head::before {
+  content: '';
+  position: absolute;
+  inset: -100px -50vw 0;
+  background: var(--p-bg);
+  z-index: -1;
+}
+.head .top-veil {
+  position: absolute;
+  inset: 100% -50vw auto;
+  height: 22px;
+}
+.trash-page { overflow-x: clip; }
+.actions {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.actions > div { margin-right: 14px; }
+.confirm-host { position: relative; z-index: 1100; }
+.pill.review {
+  background: #181818cc;
+  color: white;
+  border-color: #fff6;
+  font-size: 17px;
+  min-height: 40px;
+}
+.pill.review.danger { background: #ad4029; color: white; }
+@media (max-width: 740px) {
+  main { padding-inline: 14px; }
+  .trash-page :deep(.sel-bar) { gap: 6px; padding: 8px; }
+  .trash-page :deep(.sel-bar .pill) { padding-inline: 9px; }
+  .mode { margin-left: auto; }
+  .actions { width: 100%; gap: 6px; }
+  .actions > div { margin-right: auto; gap: 8px; }
+  .actions .pill { padding-inline: 9px; }
+  .trash-page .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}
+@media (max-width: 370px) {
+  .actions { flex-wrap: wrap; }
 }
 
 .icon-btn {
@@ -289,16 +395,14 @@ main {
   color: var(--t-danger-text);
 }
 
-.pill:disabled,
-.back:disabled {
+.pill:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
 .icon-btn:focus-visible,
 .pill:focus-visible,
-.open:focus-visible,
-.back:focus-visible {
+.open:focus-visible {
   outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
@@ -308,7 +412,7 @@ main {
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 14px;
   margin: 0;
-  padding: 8px 0 0;
+  padding: 16px 0 0;
   list-style: none;
 }
 
@@ -335,43 +439,10 @@ main {
   object-fit: contain;
 }
 
-.back {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-  cursor: pointer;
-}
-
-.back:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.82);
-}
-
-.foot {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.foot > * {
-  pointer-events: auto;
-}
-
 .why {
+  position: absolute;
+  inset: auto 5px 5px;
+  pointer-events: none;
   margin: 0;
   padding: 5px 10px;
   border-radius: 8px;

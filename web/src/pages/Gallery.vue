@@ -233,19 +233,8 @@
     <TimelineNav :groups="groupedPhotos" />
 
     <!-- 选择模式的批量操作条 -->
-    <Transition name="sel-bar">
-      <div v-if="selectMode" class="sel-bar" role="toolbar" aria-label="批量操作">
-        <!-- 张数与全选按钮的文字叠放一份隐藏的最长写法占位，数字或文字变化时操作条不左右移动 -->
-        <span class="sel-count sel-fixed">
-          <span class="sel-ghost" aria-hidden="true">已选 {{ photos.length }} 张</span>
-          <span>已选 {{ selectedPhotoIds.length }} 张</span>
-        </span>
-        <button class="pill" :disabled="!cardPhotoIds.size" @click="toggleSelectAll">
-          <span class="sel-fixed">
-            <span class="sel-ghost" aria-hidden="true">取消全选</span>
-            <span>{{ allSelected ? '取消全选' : '全选' }}</span>
-          </span>
-        </button>
+    <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length"
+      :all-selected="allSelected" @all="toggleSelectAll" @exit="exitSelectMode">
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'add' }" :disabled="!selectedPhotoIds.length"
             @click="togglePicker('add')">加入相册…</button>
@@ -258,9 +247,12 @@
           <AlbumPicker v-if="picker === 'remove'" mode="remove" variant="gallery" placement="up" align="left"
             :photo-ids="selectedPhotoIds" @close="picker = null" @notice="notify" />
         </div>
-        <button class="pill" @click="exitSelectMode">取消</button>
-      </div>
-    </Transition>
+        <button class="pill" :disabled="!selectedPhotoIds.length || moving" @click="moveSelection">
+          {{ restoring ? '恢复' : '放进垃圾桶' }}
+        </button>
+    </SelectionBar>
+    <ConfirmDialog v-if="pendingIds" :title="`把 ${pendingIds.length} 张照片放进垃圾桶？`" confirm-label="放进垃圾桶"
+      danger focus-confirm skip-id="trash.put" @confirm="movePhotos(pendingIds, false)" @cancel="pendingIds = null" />
     <AlbumToast :notice="notice" variant="gallery" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
@@ -285,6 +277,9 @@ import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } fr
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
+import SelectionBar from '../components/gallery/SelectionBar.vue'
+import ConfirmDialog from '../components/album/ConfirmDialog.vue'
+import { isSkipped } from '../composables/confirmSkip'
 import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
@@ -315,7 +310,7 @@ import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { useNavStyle } from '../composables/navStyle'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { useNotice } from '../composables/useNotice'
-import { isAllSelected, reselect, toggleAllSelected } from '../utils/gallerySelection'
+import { selectCard, isAllSelected, reselect, toggleAllSelected } from '../utils/gallerySelection'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
@@ -736,7 +731,42 @@ const selectMode = ref(false)
 const selected = ref<ReadonlySet<string>>(new Set())
 const EMPTY_KEYS: ReadonlySet<string> = new Set()
 const picker = ref<'add' | 'remove' | null>(null)
-const { notice, notify } = useNotice()
+const { notice, notify, clear: clearNotice } = useNotice()
+const pendingIds = ref<string[] | null>(null)
+const moving = ref(false)
+const restoring = computed(() => selectedPhotoIds.value.length > 0 && selectedPhotoIds.value.every((id) => trash.has(id)))
+function moveSelection() {
+  picker.value = null
+  const ids = selectedPhotoIds.value.filter((id) => trash.has(id) === restoring.value)
+  if (restoring.value || isSkipped('trash.put')) void movePhotos(ids, restoring.value)
+  else pendingIds.value = ids
+}
+
+async function movePhotos(ids: string[], restore: boolean) {
+  pendingIds.value = null
+  moving.value = true
+  try {
+    const undo = restore ? await trash.putBack(ids) : null
+    if (!restore) await trash.add({ ids })
+    exitSelectMode()
+    notify(`${restore ? '已恢复' : '已放进垃圾桶'} ${ids.length} 张`, false, {
+      label: '撤销',
+      run: async () => {
+        clearNotice()
+        try {
+          if (undo) await trash.add(undo)
+          else await trash.putBack(ids)
+        } catch (e) {
+          notify(`撤销失败：${(e as Error).message}`, true)
+        }
+      },
+    })
+  } catch (e) {
+    notify(`操作失败：${(e as Error).message}`, true)
+  } finally {
+    moving.value = false
+  }
+}
 // Shift+点击的起点：上一次点击的卡片
 let anchorKey: string | null = null
 
@@ -802,20 +832,7 @@ function togglePicker(kind: 'add' | 'remove') {
 function onCardSelect(photo: Photo, shift: boolean) {
   selectMode.value = true // 右键菜单的「选择」在选择模式外调用：进入选择模式并选中这张
   const key = photo.id
-  const next = new Set(selected.value)
-  const order = visibleCardKeys.value
-  const from = shift && anchorKey ? order.indexOf(anchorKey) : -1
-  const to = order.indexOf(key)
-  if (from >= 0 && to >= 0) {
-    // Shift+点击：把起点与这张之间（含两端）全部选上
-    const [a, b] = from <= to ? [from, to] : [to, from]
-    for (let i = a; i <= b; i++) next.add(order[i])
-  } else if (next.has(key)) {
-    next.delete(key)
-  } else {
-    next.add(key)
-  }
-  selected.value = next
+  selected.value = selectCard(selected.value, visibleCardKeys.value, key, anchorKey, shift)
   anchorKey = key
 }
 
@@ -1047,6 +1064,8 @@ onMounted(() => {
 })
 </script>
 
+<style scoped src="../components/gallery/galleryPills.css"></style>
+<style scoped src="../components/gallery/galleryVeil.css"></style>
 <style scoped>
 /* 画廊主题变量（日间默认，夜间在下方覆盖），子组件通过继承使用 */
 .gallery-page {
@@ -1339,27 +1358,6 @@ main {
 }
 
 /* 滚下去后顶部导航下面的底色：让导航压在亮照片上也看得清。在照片之上、顶栏（20）之下 */
-.top-veil {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: var(--scroll-lock-w, 0px);
-  height: 112px;
-  z-index: 19;
-  pointer-events: none;
-  background: linear-gradient(
-    var(--g-bg) 30%,
-    color-mix(in srgb, var(--g-bg) 92%, transparent) 62%,
-    transparent
-  );
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.top-veil.on {
-  opacity: 1;
-}
-
 /* 页面背景的复制层：底色、暖光与页面同一套变量，星云和星点与页面层共用下面的规则。排在 .top-veil 之后、盖住它 */
 .top-cover {
   position: fixed;
@@ -1444,107 +1442,6 @@ main {
   line-height: 16px;
   text-align: center;
   font-variant-numeric: tabular-nums;
-}
-
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--g-border);
-  background: var(--g-surface);
-  color: var(--g-text);
-  /* button 默认不继承字体，需显式指定楷体 */
-  font-family: var(--font-kaiti);
-  font-size: 15px;
-  cursor: pointer;
-  transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.15s;
-}
-
-.pill:hover:not(:disabled),
-.pill.active {
-  border-color: var(--g-accent);
-  color: var(--g-accent);
-}
-
-.pill:active:not(:disabled) {
-  transform: scale(0.96);
-}
-
-.pill:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* 选择模式底部的批量操作条：固定在视口底部居中，高于照片流与时间轴，低于查看器 */
-.sel-bar {
-  position: fixed;
-  /* 居中于“去掉滚动条的视口”：查看器锁定滚动期间滚动条消失，向左补回一半宽度（见 useScrollLock） */
-  left: calc(50% - var(--scroll-lock-w, 0px) / 2);
-  bottom: 24px;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  /* left: 50% 定位下，收缩宽度默认只能用到视口右半边：按内容取宽，放不下时才换行 */
-  width: max-content;
-  flex-wrap: wrap;
-  justify-content: center;
-  max-width: calc(100vw - 32px);
-  padding: 8px 14px;
-  border: 1px solid var(--g-float-border);
-  /* 单行时是胶囊形，窄窗口换行后不会变成椭圆 */
-  border-radius: 28px;
-  background: var(--g-float-bg);
-  backdrop-filter: blur(16px) saturate(1.2);
-  box-shadow: var(--g-shadow-hover);
-  transform: translateX(-50%);
-}
-
-/* 操作条里的按钮跟随浮层配色，不用页面上带蓝调的底色 */
-.sel-bar .pill {
-  border-color: var(--g-float-border);
-  background: var(--g-float-hover);
-  white-space: nowrap;
-}
-
-.sel-fixed {
-  display: inline-grid;
-  justify-items: center;
-}
-
-.sel-fixed > * {
-  grid-area: 1 / 1;
-}
-
-.sel-ghost {
-  visibility: hidden;
-}
-
-.sel-count {
-  padding-right: 4px;
-  font-family: var(--font-kaiti);
-  font-size: 16px;
-  color: var(--g-text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* 选择器相对触发按钮定位，所以按钮与选择器共用一个相对定位的容器 */
-.sel-anchor {
-  position: relative;
-}
-
-.sel-bar-enter-active,
-.sel-bar-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-
-.sel-bar-enter-from,
-.sel-bar-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 12px);
 }
 
 .refresh-icon.spinning {

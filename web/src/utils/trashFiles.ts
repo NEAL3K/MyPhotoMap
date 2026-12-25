@@ -1,17 +1,27 @@
-/** 同名 JPG 和 RAW 都有的照片，删除哪个。与服务端 services/trash.ts 的 TrashFiles 一致 */
-export type TrashFiles = 'both' | 'jpg' | 'raw'
+export type TrashFiles = 'both' | 'jpg' | 'raw' | 'none'
 export type FileKey = 'jpg' | 'raw'
+export type FileKind = FileKey | 'other'
 
-const OTHER: Record<FileKey, FileKey> = { jpg: 'raw', raw: 'jpg' }
-export const isDeleted = (choice: TrashFiles, key: FileKey): boolean => choice === 'both' || choice === key
+export const isDeleted = (choice: TrashFiles, key: FileKey) => choice === 'both' || choice === key
+export function toggleFile(choice: TrashFiles, key: FileKey): TrashFiles {
+  if (choice === 'both') return key === 'jpg' ? 'raw' : 'jpg'
+  if (choice === 'none') return key
+  return choice === key ? 'none' : 'both'
+}
 
-/** 点了 JPG 或 RAW 之后的选择。至少要删除一个：取消唯一划掉的那个时，改为删除另一个 */
-export const toggleFile = (choice: TrashFiles, key: FileKey): TrashFiles => (isDeleted(choice, key) ? OTHER[key] : 'both')
-
-/** 整批：全部都删除它时改为都只删除另一个；否则没删除它的都加上。返回要改的下标 */
-export function toggleFiles(choices: TrashFiles[], key: FileKey): { files: TrashFiles; at: number[] } {
-  const all = choices.every((c) => isDeleted(c, key))
-  return all ? { files: OTHER[key], at: choices.map((_, i) => i) } : { files: 'both', at: choices.flatMap((c, i) => (isDeleted(c, key) ? [] : [i])) }
+export function deletion(items: { id: string; kinds: FileKind[] }[], choice: TrashFiles) {
+  const counts = { jpg: 0, raw: 0, other: 0 }
+  const ids: string[] = []
+  const kinds = new Set<FileKind>()
+  for (const item of items) {
+    const matched = item.kinds.filter((k) => choice === 'both' || k === choice || (k === 'other' && choice === 'jpg'))
+    if (matched.length) ids.push(item.id)
+    for (const k of matched) {
+      counts[k]++
+      kinds.add(k)
+    }
+  }
+  return { ids, kinds: [...kinds], counts }
 }
 
 /** 确认删除时的一句：有几个 JPG、几个 RAW、几个其他格式 */

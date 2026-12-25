@@ -1,30 +1,28 @@
 import { defineStore } from 'pinia'
 import { subscribeAppEvents, subscribeTrashEvents } from '../composables/appEvents'
 import { mutate } from '../utils/albumsApi'
-import type { TrashFiles } from '../utils/trashFiles'
+import type { TrashFiles, FileKind } from '../utils/trashFiles'
 
 export type TrashItem = {
   id: string
-  files: TrashFiles | null // 同名 JPG 和 RAW 都有时，删除哪个；其余为 null
+  kinds: FileKind[]
   error: string | null // 上次没有删成的原因
 }
 export type TrashState = {
   items: TrashItem[]
   defaultFiles: TrashFiles
-  counts: { jpg: number; raw: number; other: number }
   rev: string
 }
-export type TrashUndo = { ids: string[]; files?: Record<string, TrashFiles>; addedAt?: Record<string, string> }
+export type TrashUndo = { ids: string[]; addedAt?: Record<string, string> }
 
 let syncing = false
 let seq = 0 // 只采用最后一次请求的结果
 
-/** 垃圾桶的状态，全部由服务端算好（services/trash.ts），界面只显示 */
+/** 垃圾桶内的文件类型与版本由 services/trash.ts 提供 */
 export const useTrashStore = defineStore('trash', {
   state: () => ({
     items: [] as TrashItem[],
     defaultFiles: 'both' as TrashFiles,
-    counts: { jpg: 0, raw: 0, other: 0 },
     rev: '',
     loaded: false,
   }),
@@ -54,7 +52,6 @@ export const useTrashStore = defineStore('trash', {
       if (mine === seq) {
         this.items = s.items
         this.defaultFiles = s.defaultFiles
-        this.counts = s.counts
         this.rev = s.rev
         this.loaded = true
       }
@@ -79,7 +76,7 @@ export const useTrashStore = defineStore('trash', {
     },
     add(input: TrashUndo) {
       return this.optimistic(
-        () => (this.items = [...this.items, ...input.ids.filter((id) => !this.has(id)).map((id) => ({ id, files: input.files?.[id] ?? null, error: null }))]),
+        () => (this.items = [...this.items, ...input.ids.filter((id) => !this.has(id)).map((id) => ({ id, kinds: [], error: null }))]),
         () => mutate<TrashState>('POST', '/api/trash', input),
       )
     },
@@ -91,15 +88,12 @@ export const useTrashStore = defineStore('trash', {
       )
       return r.undo
     },
-    choose(ids: string[], files: TrashFiles) {
-      return this.run(() => mutate<TrashState>('PUT', '/api/trash/files', { ids, files }))
-    },
     setDefault(files: TrashFiles) {
       return this.run(() => mutate<TrashState>('PUT', '/api/trash/default-files', { files }))
     },
     /** 把 rev 对应的那份清单放进 Windows 回收站；后台任务，删完由通知刷新 */
-    deleteAll(rev: string) {
-      return mutate<{ task: { id: string } }>('POST', '/api/trash/delete', { rev })
+    deleteFiles(input: { rev: string; ids: string[]; kinds: FileKind[] }) {
+      return mutate<{ task: { id: string } }>('POST', '/api/trash/delete', input)
     },
   },
 })

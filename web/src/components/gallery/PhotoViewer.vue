@@ -63,16 +63,19 @@
                         </svg>
                     </button>
 
-                    <!-- 垃圾桶：点一下放进去；已经在里面的（白底）再点一下放回。照片也可以拖上来 -->
                     <div class="trash-bar">
-                        <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="'撤销'" aria-label="撤销放进垃圾桶" @click="undoTrash">
-                            <UndoIcon />
-                        </button>
-                        <button ref="canRef" type="button" class="can-btn can" :class="{ on: inTrash, 'drag-to': draggingPhoto, over: overCan }"
-                            v-tooltip.top.dark="inTrash ? '放回' : '放进垃圾桶'" :aria-label="inTrash ? '放回' : '放进垃圾桶'" :aria-pressed="inTrash" @click="toggleTrash">
-                            <TrashIcon />
-                            <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
-                        </button>
+                        <slot v-if="review" name="review-actions" />
+                        <template v-else>
+                            <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="'撤销'" aria-label="撤销放进垃圾桶" @click="undoTrash">
+                                <UndoIcon />
+                            </button>
+                            <button v-if="inTrash" type="button" class="restore-btn" @click="toggleTrash">恢复</button>
+                            <button v-else ref="canRef" type="button" class="can-btn can" :class="{ 'drag-to': draggingPhoto, over: overCan }"
+                                v-tooltip.top.dark="'放进垃圾桶'" aria-label="放进垃圾桶" @click="toggleTrash">
+                                <TrashIcon />
+                                <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
+                            </button>
+                        </template>
                     </div>
                     <div v-if="ghost" class="drag-ghost" :class="{ over: overCan, dropped: ghost.dropped }" aria-hidden="true"
                         :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
@@ -377,8 +380,9 @@ const props = defineProps<{
     groupSequences?: boolean
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
     openFrom?: { x: number; y: number; w: number; h: number } | null
-    // 垃圾桶审核页打开的：列表里全是垃圾桶里的照片，照片不变暗，只能放回
+    // 垃圾桶审核页打开的：列表里全是垃圾桶里的照片，照片不变暗
     review?: boolean
+    reviewBusy?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -1112,7 +1116,7 @@ const shortcutRows = computed(() => {
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
+    if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -1905,6 +1909,16 @@ const postProcess = computed(() => {
     transition: opacity 0.2s ease;
 }
 
+.restore-btn {
+    padding: 8px 20px;
+    border-radius: 99px;
+    border: 1px solid #fff6;
+    background: #181818cc;
+    font: inherit;
+    color: white;
+    cursor: pointer;
+}
+
 .stage.in-trash .zoom-layer {
     opacity: 0.35;
 }
@@ -1960,16 +1974,6 @@ const postProcess = computed(() => {
     outline-offset: 2px;
 }
 
-.can.on {
-    background: #f5f1eb;
-    color: #1f1d1a;
-    opacity: 1;
-}
-
-.can.on svg {
-    filter: none;
-}
-
 .can.drag-to {
     z-index: 1;
     background: #4a4744;
@@ -1996,11 +2000,6 @@ const postProcess = computed(() => {
     line-height: 16px;
     text-align: center;
     font-variant-numeric: tabular-nums;
-}
-
-.can.on .can-count {
-    background: #1f1d1a;
-    color: #f5f1eb;
 }
 
 .drag-ghost {

@@ -1,0 +1,20 @@
+.top-veil {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: var(--scroll-lock-w, 0px);
+  height: 112px;
+  z-index: 19;
+  pointer-events: none;
+  background: linear-gradient(
+    var(--g-bg) 30%,
+    color-mix(in srgb, var(--g-bg) 92%, transparent) 62%,
+    transparent
+  );
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.top-veil.on {
+  opacity: 1;
+}

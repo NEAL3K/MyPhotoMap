@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { filesText, toggleFile, toggleFiles } from '../../web/src/utils/trashFiles'
+import { filesText, toggleFile, deletion } from '../../web/src/utils/trashFiles'
 
 /** 垃圾桶界面用的纯函数，以及确认弹窗的「以后不再显示」 */
 const saved = new Map<string, string>([['skipped-confirms', '["trash.put","unknown"]']])
@@ -15,15 +15,12 @@ Object.defineProperty(globalThis, 'localStorage', {
 const { anySkipped, isSkipped, restoreConfirms, skipConfirm } = await import('../../web/src/composables/confirmSkip')
 
 describe('JPG 和 RAW 删除哪个', () => {
-  it('单张：至少删除一个', () => {
+  it('两项可以同时选中或同时取消，未命中的照片不计入确认范围', () => {
     assert.equal(toggleFile('both', 'jpg'), 'raw')
-    assert.equal(toggleFile('raw', 'raw'), 'jpg')
+    assert.equal(toggleFile('raw', 'raw'), 'none')
     assert.equal(toggleFile('raw', 'jpg'), 'both')
-  })
-
-  it('整批：都删除它时改为只删另一个，否则补上没删除它的', () => {
-    assert.deepEqual(toggleFiles(['both', 'jpg'], 'jpg'), { files: 'raw', at: [0, 1] })
-    assert.deepEqual(toggleFiles(['both', 'raw'], 'jpg'), { files: 'both', at: [1] })
+    assert.deepEqual(deletion([{ id: 'a', kinds: ['raw'] }, { id: 'b', kinds: ['jpg', 'raw'] }], 'jpg'),
+      { ids: ['b'], kinds: ['jpg'], counts: { jpg: 1, raw: 0, other: 0 } })
   })
 
   it('确认时的一句只列出有的种类', () => {
