@@ -35,17 +35,18 @@ export function lockPageScroll(mode: ScrollLockMode = 'gutter'): () => void {
       padding: root.style.paddingRight,
       lockW: root.style.getPropertyValue(LOCK_VAR),
     }
-    // 必须在 overflow: hidden 之前量，之后滚动条已经没了
-    const sbw = Math.max(0, window.innerWidth - root.clientWidth)
-    if (sbw > 0) {
-      if (mode === 'padding') {
+    const hasScrollbar = window.innerWidth > root.clientWidth
+    if (hasScrollbar && mode === 'gutter') root.style.scrollbarGutter = 'stable'
+    // innerWidth 和 clientWidth 都取整，缩放时会丢掉小数。用实际增加的宽度补偿。
+    const before = hasScrollbar && mode === 'padding' ? root.getBoundingClientRect().width : null
+    root.style.overflow = 'hidden'
+    if (before !== null) {
+      const sbw = root.getBoundingClientRect().width - before
+      if (sbw > 0) {
         root.style.paddingRight = `${sbw}px`
         root.style.setProperty(LOCK_VAR, `${sbw}px`)
-      } else {
-        root.style.scrollbarGutter = 'stable'
       }
     }
-    root.style.overflow = 'hidden'
   }
   count++
 

@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <Transition name="pe-fade">
+    <Transition name="pe-fade" @after-leave="releaseScrollLock">
       <div v-if="show" class="pe-backdrop" v-on="dismiss">
       <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1" @keydown.stop>
         <header class="pe-top" :inert="confirmOpen">
@@ -227,20 +227,27 @@ watch(() => props.show, (open) => {
     window.addEventListener('keydown', onWindowKeydown, true)
     void nextTick(() => rootRef.value?.focus({ preventScroll: true }))
     start()
-  } else release()
+  } else if (unlockScroll) stopEditing()
 }, { immediate: true })
 
-function release() {
-  if (!unlockScroll) return
+// 关闭时立即交还键盘和焦点，背景滚动条等遮罩完全消失后再恢复。
+function stopEditing() {
   window.removeEventListener('keydown', onWindowKeydown, true)
-  unlockScroll()
-  unlockScroll = null
   openToken++
   confirmOpen.value = false
   if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
   lastFocus = null
 }
-onBeforeUnmount(release)
+function releaseScrollLock() {
+  if (props.show) return // 淡出中重新打开，沿用原来的锁
+  unlockScroll?.()
+  unlockScroll = null
+}
+onBeforeUnmount(() => {
+  if (props.show) stopEditing()
+  unlockScroll?.()
+  unlockScroll = null
+})
 
 // 从查看器打开时，查看器换了照片就关闭
 watch(() => props.photo?.id, () => {
