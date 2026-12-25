@@ -24,10 +24,10 @@ export type PhotoPlacePatch = { id: string; locationName: string | null; placeOv
 export type AppEvent =
   | { type: 'albums-changed'; albumId?: number; photo?: PhotoMark }
   | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[] }
-  | { type: 'confirms-changed' }
   | { type: 'libraries-changed' }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
+  | { type: 'confirms-changed' }
   | { type: 'storage-changed' }
   | { type: 'trash-changed' }
   | { type: 'task'; task: TaskInfo }
