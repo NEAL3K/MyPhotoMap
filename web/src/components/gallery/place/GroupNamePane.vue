@@ -3,7 +3,7 @@
 
   <section class="pe-right">
     <template v-if="group">
-      <PlacePicker ref="picker" :sections="sections" :more="more" :selected="choice" :originals="originals" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c.name)"
+      <PlacePicker ref="picker" :scope="group.id" :sections="sections" :more="more" :selected="choice" :originals="originals" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c.name)"
         @star="(c) => emit('star', c.name!, group!)" @open-favorite="(id) => emit('open-favorite', id)">
         <button v-if="!group.farFetchedAt" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '查找远处的知名景点' }}</button>
         <button type="button" class="pe-link" :disabled="!!busy" @click="regeocode">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>

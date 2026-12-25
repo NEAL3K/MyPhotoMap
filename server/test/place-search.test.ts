@@ -7,9 +7,9 @@ process.env.AMAP_KEY = 'test-amap-key'
 process.env.GOOGLE_MAPS_KEYS = 'main:test-google-key'
 const home = useTempHome()
 const { prepareDB, getUsageDB } = await import('../src/db')
-const { searchPlaces } = await import('../src/services/placeSearch')
+const { searchPlaces, searchOptions } = await import('../src/services/placeSearch')
 const { RETRY } = await import('../src/services/geo')
-const { AMAP } = await import('../src/config')
+const { AMAP, GOOGLE } = await import('../src/config')
 const { getApiUsage, reserveApiCall } = await import('../src/services/apiUsage')
 const { wgs2gcj, gcj2wgs, distanceMeters } = await import('../src/utils/gcj02')
 
@@ -58,13 +58,19 @@ describe('按名字搜', () => {
       amap: { status: '1', pois: [amapPoi('天安门', GATE), amapPoi('直辖市', GATE, []), { name: '没有坐标', location: [] }, { ...amapPoi('台北', GATE), location: `${TAIPEI.lng},${TAIPEI.lat}` }] },
       google: { places: [googlePlace('东京塔', TOWER.lat, TOWER.lng, { locality: '东京', country: '日本' }), googlePlace('天安门', mLat, mLng), googlePlace('台北 101', TAIPEI.lat, TAIPEI.lng, { administrative_area_level_1: '台北市', country: '台湾' }), googlePlace('钟楼', 22.2937, 114.1695, { administrative_area_level_1: '九龍', country: '香港' }), {}] },
     }
-    const { results, warnings } = await searchPlaces(' 天安门 ')
+    const first = await searchPlaces(' 天安门 ', 'amap')
+    assert.equal(calls.length, 1)
+    assert.ok(!calls[0].url.includes('googleapis'))
+    assert.deepEqual(first.results.map(r => r.provider), ['amap', 'amap'])
+    const { results: hits, warnings } = await searchPlaces(' 天安门 ', 'google')
+    assert.ok(near(hits[1], GATE) < 1)
+    const results = [...first.results, ...hits]
     assert.deepEqual(warnings, [])
     assert.deepEqual(results.map((r) => [r.name, r.city, r.country, r.provider]), [
-      ['天安门', '北京市', '中国', 'amap'], ['直辖市', '北京市', '中国', 'amap'], ['东京塔', '东京', '日本', 'google'], ['台北 101', '台北市', '台湾', 'google'], ['钟楼', '香港', '香港', 'google'],
+      ['天安门', '北京市', '中国', 'amap'], ['直辖市', '北京市', '中国', 'amap'], ['东京塔', '东京', '日本', 'google'], ['天安门', null, null, 'google'], ['台北 101', '台北市', '台湾', 'google'], ['钟楼', '香港', '香港', 'google'],
     ])
     assert.ok(near(results[0], GATE) < 1)
-    assert.deepEqual([results[3].lat, results[3].lng], [TAIPEI.lat, TAIPEI.lng], '港澳台本来就是 WGS-84，不换算')
+    assert.deepEqual([results[4].lat, results[4].lng], [TAIPEI.lat, TAIPEI.lng], '港澳台本来就是 WGS-84，不换算')
     assert.equal(calls.length, 2)
     const g = calls.find((c) => c.url.includes('googleapis'))!
     assert.match(g.url, /places:searchText$/)
@@ -88,22 +94,49 @@ describe('按名字搜', () => {
     }
   })
 
-  it('一家出错照样给另一家的结果并说明原因；都出错才算失败', async () => {
+  it('只配置高德时直接用高德，两家都没有时保留配置提示，不发请求', async () => {
+    const google = GOOGLE as any
+    const amap = AMAP as any
+    const old = [google.KEYS, amap.KEY]
+    try {
+      google.KEYS = []
+      assert.deepEqual(searchOptions(TOWER.lat, TOWER.lng), { amap: true, google: false, provider: 'amap' })
+      await searchPlaces('湖心')
+      assert.equal(calls.length, 1)
+      assert.ok(!calls[0].url.includes('googleapis'))
+      amap.KEY = ''
+      await assert.rejects(searchPlaces('湖心'), /尚未配置高德地图或 Google Places/)
+      assert.equal(calls.length, 1)
+    } finally {
+      google.KEYS = old[0]
+      amap.KEY = old[1]
+    }
+  })
+
+  it('服务商出错不转用另一家，也不泄露密钥', async () => {
     reply = { amap: { status: '1', pois: [amapPoi('天安门', GATE)] }, google: { error: { status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }, status: 400 }
-    const r = await searchPlaces('天安门')
-    assert.equal(r.results.length, 1)
-    assert.equal(r.warnings.length, 1)
+    await assert.rejects(searchPlaces('天安门', 'google'), (e: any) => e.status === 502 && !/test-/.test(e.message))
+    assert.ok(calls.every(c => c.url.includes('googleapis')))
     reply.amap = { status: '0', infocode: '10001' }
-    await assert.rejects(searchPlaces('天安门'), (e: any) => e.status === 502 && !/test-/.test(e.message))
+    await assert.rejects(searchPlaces('天安门', 'amap'), (e: any) => e.status === 502 && !/test-/.test(e.message))
   })
 
   it('本月额度用完就不再请求；Google 的上限是 4800', async () => {
     reserveApiCall('google', 'text_search_pro')
     getUsageDB().exec('UPDATE api_usage SET count = 4800')
     reply.amap = { status: '1', pois: [amapPoi('天安门', GATE)] }
-    const r = await searchPlaces('天安门')
-    assert.equal(calls.length, 1)
-    assert.match(r.warnings[0], /Google Places 本月的额度已用完/)
+    await assert.rejects(searchPlaces('天安门', 'google'), /Google Places 本月的额度已用完/)
+    assert.equal(calls.length, 0)
+  })
+
+  it('默认按地图位置选一家，港澳台和无坐标用 Google', async () => {
+    assert.equal(searchOptions(GATE.lat, GATE.lng).provider, 'amap')
+    for (const p of [TAIPEI, TOWER, { lat: 22.2937, lng: 114.1695 }, { lat: 22.19, lng: 113.54 }]) {
+      assert.equal(searchOptions(p.lat, p.lng).provider, 'google')
+    }
+    assert.equal(searchOptions().provider, 'google')
+    await assert.rejects(searchPlaces('湖心', 'unknown'), (e: any) => e.status === 400)
+    assert.equal(calls.length, 0)
   })
 
   it('空的、太长的不请求', async () => {

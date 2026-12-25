@@ -28,6 +28,10 @@ const BASE_CHAIN = (p: string): [value: string, source: PlaceSource][] => [
 ]
 const BASE_NAME = (p: string) => `COALESCE(${BASE_CHAIN(p).map(([v]) => v).join(', ')})`
 
+/** 不看常用地点时的实际名字。空字符串代表没有地名，不会与显示用的占位文字混淆。 */
+export const ORIGINAL_SQL = (p: string) => `(SELECT COALESCE(${OVERRIDE(p)}, ${BASE_NAME(p)}, '')
+  FROM (SELECT 1) LEFT JOIN place_groups g ON g.id = ${p}.placeGroupId)`
+
 /** 照片的最终地名与原地名（子查询的两列）；p 是照片表别名。要先算好 favoritePlaceId */
 export const PHOTO_PLACE_NAMES_SQL = (p: string) => `SELECT
   COALESCE(${OVERRIDE(p)}, ${FAVORITE(p)}, ${BASE_NAME(p)}),

@@ -113,6 +113,7 @@ export function fillPlaces(items: FillItem[]): FillResult {
     const rows = load(ids)
     const previous = ids.map((id) => stateOf(rows.get(id)!))
     const cloneFrom = new Map<string, number>()
+    const favorites = new Map<string, string>()
     const next = items.flatMap(({ photoIds, place }) => {
       const located = place?.lat != null && place.lng != null
       const source =
@@ -125,6 +126,7 @@ export function fillPlaces(items: FillItem[]): FillResult {
         located &&
         !!db.prepare('SELECT 1 FROM favorite_places WHERE name = ? AND dist_m(lat, lng, ?, ?) <= radius').get(place.name, place.lat, place.lng)
       return photoIds.map((id): FillState => {
+        if (favorite && place?.name) favorites.set(id, place.name)
         const p = rows.get(id)!
         const t = takenMs(p.dateTaken, p.tzOffset)
         const joins = near && t != null && !!source!.startTime && !!source!.endTime && t >= Date.parse(source!.startTime) - SAME_VISIT && t <= Date.parse(source!.endTime) + SAME_VISIT
@@ -144,6 +146,12 @@ export function fillPlaces(items: FillItem[]): FillResult {
     })
     write(next)
     regroup(ids, cloneFrom)
+    // 确认的名字被移出或被更近的圆盖住时，保留这次明确选择。
+    if (favorites.size) {
+      const keep = db.prepare("UPDATE photos SET placeOverride = ? WHERE id = ? AND locationName IS NOT ?")
+      const changed = [...favorites].filter(([id, name]) => keep.run(name, id, name).changes).map(([id]) => id)
+      if (changed.length) resolvePhotos({ ids: changed })
+    }
     return { updated: placePatches(ids), previous }
   })()
 }

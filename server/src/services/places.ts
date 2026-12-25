@@ -6,7 +6,7 @@ import { GeoError } from './geoErrors'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
 import { usesAmap } from './region'
-import { GROUP_BASE_NAME_SQL, GROUP_FAVORITE_SQL, GROUP_NAME_SQL, HAND_NAME_SQL, PHOTO_PLACE_NAMES_SQL, PLACE_SOURCE_SQL, type PlaceSource } from './placeName'
+import { GROUP_BASE_NAME_SQL, GROUP_FAVORITE_SQL, GROUP_NAME_SQL, HAND_NAME_SQL, ORIGINAL_SQL, PHOTO_PLACE_NAMES_SQL, PLACE_SOURCE_SQL, type PlaceSource } from './placeName'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
@@ -143,8 +143,11 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
 // ---------- 解析写回 ----------
 
 /** 坐标落在哪个常用地点的范围里；重叠时取圆心最近的 */
-const FAVORITE_ID_SQL = `(SELECT id FROM (SELECT f.id, f.radius, dist_m(f.lat, f.lng, p.geoLat, p.geoLng) AS d FROM favorite_places f)
-  WHERE d <= radius ORDER BY d, id LIMIT 1)`
+export const favoriteIdSql = (skip = 'NULL') => `(SELECT id FROM (
+  SELECT f.id, f.radius, f.excludedNames, dist_m(f.lat, f.lng, p.geoLat, p.geoLng) AS d
+  FROM favorite_places f WHERE f.id IS NOT ${skip})
+  WHERE d <= radius AND NOT EXISTS (SELECT 1 FROM json_each(excludedNames) e WHERE e.value = ${ORIGINAL_SQL('p')})
+  ORDER BY d, id LIMIT 1)`
 
 // 地名的取法见 placeName.ts；city / country 取自组，组里还没有时用填地点时记下的。
 // 只写了名字的照片没有组，只有地名
@@ -155,7 +158,7 @@ export function resolvePhotos(scope?: number | { ids: string[] }) {
   const area = (column: string, manual: string) =>
     `CASE WHEN p.geoLat IS NOT NULL THEN COALESCE((SELECT g.${column} FROM place_groups g WHERE g.id = p.placeGroupId), CASE WHEN p.latitude IS NULL THEN p.${manual} END) END`
   db.transaction(() => {
-    db.prepare(`UPDATE photos AS p SET favoritePlaceId = ${FAVORITE_ID_SQL} ${where}`).run(...args)
+    db.prepare(`UPDATE photos AS p SET favoritePlaceId = ${favoriteIdSql()} ${where}`).run(...args)
     db.prepare(
       `UPDATE photos AS p SET
          (locationName, placeOriginalName) = (${PHOTO_PLACE_NAMES_SQL('p')}),
@@ -593,8 +596,10 @@ export function setPlaceName(photoId: string, scope: 'photo' | 'group' | 'photos
       if (all) {
         previous.overrideName = groupName
         db.prepare('UPDATE place_groups SET overrideName = ? WHERE id = ?').run(value, groupId)
-        db.prepare(`UPDATE photos SET placeOverride = NULL,
-          placeNameMode = CASE WHEN ? IS NOT NULL AND favoritePlaceId IS NOT NULL
+        // 改名会改变移出名单的匹配结果，按新原名判断是否需要保留这次手动选择。
+        db.prepare('UPDATE photos SET placeOverride = NULL, placeNameMode = NULL WHERE placeGroupId = ?').run(groupId)
+        db.prepare(`UPDATE photos AS p SET favoritePlaceId = ${favoriteIdSql()} WHERE p.placeGroupId = ?`).run(groupId)
+        db.prepare(`UPDATE photos SET placeNameMode = CASE WHEN ? IS NOT NULL AND favoritePlaceId IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM favorite_places f WHERE f.id = photos.favoritePlaceId AND f.name = ?) THEN 'group' END
           WHERE placeGroupId = ?`).run(value, value, groupId)
       } else {

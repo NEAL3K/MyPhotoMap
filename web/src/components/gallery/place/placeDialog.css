@@ -164,6 +164,20 @@ html.dark .pe-root {
   background: var(--ui-bg);
 }
 
+.pe-provider {
+  flex: none;
+  margin-left: 3px;
+  padding-inline: 4px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  color: var(--ui-text-highlighted);
+  background: var(--pe-on);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
 .pe-search:focus-within {
   border-color: var(--ui-text-muted);
 }
@@ -748,6 +762,96 @@ html.dark .pe-root {
   background: var(--ui-bg);
 }
 
+.pe-favorite {
+  container-type: inline-size;
+}
+
+.pe-originals {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  max-height: min(30%, 210px);
+}
+
+.pe-originals > span,
+.pe-center-title {
+  line-height: 32px;
+  color: var(--ui-text-muted);
+  white-space: nowrap;
+}
+
+.pe-original-list {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.pe-original {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+
+.pe-original button:first-child {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 2px 0 8px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pe-original button span {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pe-original small {
+  color: var(--ui-text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pe-original:hover { background: var(--pe-hover); }
+.pe-original.on { background: var(--pe-on); }
+.pe-original.excluded button:first-child { opacity: .5; cursor: default; }
+
+.pe-center {
+  position: relative;
+  margin-left: calc(3em + 8px);
+}
+
+.pe-center-title {
+  position: absolute;
+  right: calc(100% + 8px);
+  width: 3em;
+}
+
+.pe-center input {
+  padding-inline: 7px 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+
+.pe-center + .pe-cands ~ .pe-inside { display: none; }
+
+@container (max-width: 285px) {
+  .pe-center { margin-left: 0; margin-top: 24px; }
+  .pe-center-title { left: 0; bottom: 100%; }
+  .pe-center input { font-size: 13px; }
+}
+
 .pe-radius {
   display: flex;
   align-items: center;
@@ -963,6 +1067,9 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
   .pe-mid.is-map {
     height: 50vh;
   }
+
+  .pe-originals { max-height: none; }
+  .pe-original-list { overflow: visible; }
 
   .pe-inside {
     grid-template-columns: repeat(3, minmax(0, 1fr));

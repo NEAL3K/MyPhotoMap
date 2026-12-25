@@ -20,6 +20,7 @@ import type { PlaceMapView } from './placeMap'
 
 const props = defineProps<{ view: PlaceMapView | null }>()
 
+const emit = defineEmits<{ (e: 'pan', p: LatLng): void }>()
 const ZOOM = 14.5
 const ACCENT = '#007aff'
 const source = useMapboxToken()
@@ -31,6 +32,7 @@ let map: mapboxgl.Map | null = null
 /** 手动移动或缩放过地图 */
 let panned = false
 let pin: mapboxgl.Marker | null = null
+let ghost: mapboxgl.Marker | null = null
 let handle: mapboxgl.Marker | null = null
 let handleEl: HTMLDivElement | null = null
 let handleLabel: HTMLSpanElement | null = null
@@ -69,7 +71,8 @@ function create(tok: string) {
     m.addSource('pm-dots', { type: 'geojson', data: empty })
     m.addLayer({ id: 'pm-fill', type: 'fill', source: 'pm-circle', paint: { 'fill-color': ACCENT, 'fill-opacity': 0.16, 'fill-emissive-strength': 1 } })
     m.addLayer({ id: 'pm-line', type: 'line', source: 'pm-circle', paint: { 'line-color': ACCENT, 'line-width': 2, 'line-emissive-strength': 1 } })
-    m.addLayer({ id: 'pm-dots', type: 'circle', source: 'pm-dots', paint: { 'circle-radius': 4, 'circle-color': '#ff9f0a', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-emissive-strength': 1 } })
+    m.addLayer({ id: 'pm-dots', type: 'circle', source: 'pm-dots', paint: { 'circle-radius': 4, 'circle-color': ['case', ['get', 'excluded'], '#8e8e93', '#ff9f0a'],
+      'circle-opacity': ['case', ['get', 'dim'], 0.15, 1], 'circle-stroke-opacity': ['case', ['get', 'dim'], 0.15, 1], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-emissive-strength': 1 } })
     draw()
   })
   applyStyle(m)
@@ -80,8 +83,21 @@ function create(tok: string) {
   pin = new mapboxgl.Marker({ element: pinEl, anchor: 'bottom', draggable: v.draggable }).setLngLat([v.point.lng, v.point.lat]).addTo(m)
   // mapbox 会给标记加上固定的英文读屏名
   pinEl.setAttribute('aria-label', '图钉')
+  const restore = document.createElement('button')
+  restore.type = 'button'
+  restore.className = 'pm-ghost'
+  restore.setAttribute('aria-label', '放回原来的中心')
+  restore.innerHTML = '<svg viewBox="0 0 28 36" width="28" height="36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9.4 13 21 13 21s13-11.6 13-21C27 6.8 21.2 1 14 1z" fill="#0005" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/></svg>'
+  restore.onclick = () => {
+    const v = props.view
+    if (v?.original) v.onMove?.({ lat: v.original.lat, lng: v.original.lng })
+  }
+  ghost = new mapboxgl.Marker({ element: restore, anchor: 'bottom' })
+  pin.on('drag', () => {
+    if (props.view?.radius != null) props.view.onMove?.(pin!.getLngLat().wrap())
+  })
   pin.on('dragend', () => {
-    const { lng, lat } = pin!.getLngLat()
+    const { lng, lat } = pin!.getLngLat().wrap()
     props.view?.onMove?.({ lat, lng })
   })
 
@@ -105,6 +121,9 @@ function create(tok: string) {
   })
   handle.on('dragend', () => { draggingHandle = false; draw() })
   m.on('movestart', (e) => { if ((e as { originalEvent?: unknown }).originalEvent) panned = true })
+  m.on('moveend', () => {
+    if (panned) emit('pan', m.getCenter().wrap())
+  })
   // 换标签页时地图大小跟着变，正在进行的移动会停在半路；没手动移过就重新对准
   ro = new ResizeObserver(() => {
     try { m.resize() } catch { /* 忽略 */ }
@@ -131,6 +150,8 @@ function destroy() {
   ro = null
   try { map?.remove() } catch { /* 忽略 */ }
   map = null
+  ghost?.remove()
+  ghost = null
   pin = null
   handle = null
   handleEl = null
@@ -159,6 +180,10 @@ function draw() {
   const v = props.view
   if (!map || !v) return
   const at: [number, number] = [v.point.lng, v.point.lat]
+  if (v.original && ghost) {
+    ghost.setLngLat([v.original.lng, v.original.lat])
+    if (!ghost.getElement().isConnected) ghost.addTo(map)
+  } else ghost?.remove()
   pin?.setLngLat(at)
   pin?.setDraggable(v.draggable)
   if (pin) pin.getElement().style.visibility = v.pin === false ? 'hidden' : ''
@@ -172,7 +197,7 @@ function draw() {
   } else handle?.remove()
   const set = (id: string, features: GeoJSON.Feature[]) => (map?.getSource(id) as mapboxgl.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features })
   set('pm-circle', v.radius == null ? [] : [circle(v.point, v.radius)])
-  set('pm-dots', (v.dots ?? []).map((d) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [d.lng, d.lat] } })))
+  set('pm-dots', (v.dots ?? []).map((d) => ({ type: 'Feature', properties: { excluded: !!d.excluded, dim: !!d.dim }, geometry: { type: 'Point', coordinates: [d.lng, d.lat] } })))
 }
 
 watch(() => props.view, (v, old) => {
@@ -192,6 +217,14 @@ watch(() => props.view, (v, old) => {
 }
 
 /* 标记由 mapbox 挂在地图容器内，不在本组件作用域里 */
+.pm :deep(.pm-ghost) {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  filter: drop-shadow(0 1px 2px #0008);
+}
+
 .pm :deep(.pm-pin.is-draggable) {
   cursor: grab;
 }

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import { getPlaceGroup, listPlaceGroups, geocodeGroup, fetchFarCandidates, restorePlaceName } from '../services/places'
-import { createFavorite, deleteFavorite, listFavorites, updateFavorite, type FavoriteChange } from '../services/favoritePlaces'
+import { createFavorite, deleteFavorite, favoritePhotos, listFavorites, updateFavorite, type FavoriteChange } from '../services/favoritePlaces'
 import { fillPlaces, restoreFills, validateFill } from '../services/placeFill'
-import { searchPlaces } from '../services/placeSearch'
+import { searchOptions, searchPlaces } from '../services/placeSearch'
 import { handNames, readHandNameScope } from '../services/handNames'
 import { listUnplaced, suggestPlaces } from '../services/placeSuggest'
 import { broadcastEvent, type PhotoPlacePatch } from '../services/websocket'
@@ -93,8 +93,10 @@ placesRouter.post(
 // 主人在这一带手动写过的地名，只查数据库：?group=地点组 id，或 ?at=纬度,经度;纬度,经度
 placesRouter.get('/hand-names', route((req, res) => void res.json(handNames(readHandNameScope(req.query)))))
 
-// 按名字搜地点：{ query }，每次调用都会消耗地图服务的额度
-placesRouter.post('/search', route(async (req, res) => void res.json(await searchPlaces(req.body?.query))))
+placesRouter.get('/search-options', route((req, res) => void res.json(searchOptions(Number(req.query.lat), Number(req.query.lng)))))
+
+// 按名字搜地点：{ query, provider }，每次调用都会消耗地图服务的额度
+placesRouter.post('/search', route(async (req, res) => void res.json(await searchPlaces(req.body?.query, req.body?.provider))))
 
 // ---------- 常用地点 ----------
 
@@ -104,6 +106,7 @@ function announceFavorite(r: FavoriteChange): FavoriteChange & { rev: string } {
   return { ...r, rev }
 }
 
+placesRouter.get('/favorite-photos', route((req, res) => void res.json(favoritePhotos(Number(req.query.skip) || null))))
 placesRouter.get('/favorites', route((_req, res) => void res.json(listFavorites())))
 placesRouter.post('/favorites', route((req, res) => void res.json(announceFavorite(createFavorite(req.body ?? {})))))
 placesRouter.patch('/favorites/:id', route((req, res) => void res.json(announceFavorite(updateFavorite(Number(req.params.id), req.body ?? {})))))

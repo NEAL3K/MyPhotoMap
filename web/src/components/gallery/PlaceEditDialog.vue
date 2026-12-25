@@ -82,12 +82,12 @@
             @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
           <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="groups" :current-id="currentId" @saved="onFilled"
             @star="star" @open-favorite="openFavorite" @notice="notify" />
-          <FavoritePlacePane v-else-if="tab === 'favorites'" ref="paneRef" :favorite="favorite" :adding="adding" :groups="groups" :select-name="selectName"
+          <FavoritePlacePane v-else-if="tab === 'favorites'" ref="paneRef" :favorite="favorite" :favorites="favorites" :adding="adding" :groups="groups" :select-name="selectName"
             @saved="onFavoriteSaved" @count="(n) => (liveCount = n)" />
         </div>
 
         <div ref="mapHolder" hidden></div>
-        <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" /></Teleport>
+        <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
 
         <Transition name="pe-fade">
           <div v-if="confirmOpen" class="pe-confirm" v-on="confirmOverlay">
@@ -125,7 +125,7 @@ import AlbumToast from '../album/AlbumToast.vue'
 import { useNotice } from '../../composables/useNotice'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import {
-  createFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
+  createFavorite, updateFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
   type FavoriteChange, type FavoritePlace, type LatLng, type UnplacedGroup,
 } from '../../utils/placesApi'
 import FavoritePlacePane from './place/FavoritePlacePane.vue'
@@ -306,6 +306,7 @@ function onWindowKeydown(e: KeyboardEvent) {
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
+  if (e.key === 'Escape' && t.closest?.('.pe-center')) return
   if (!inside || e.key === 'Escape') e.stopPropagation()
   if (e.key === 'Escape') {
     e.preventDefault()
@@ -779,9 +780,21 @@ function requestFavorite(id: number) {
 }
 
 async function onFavoriteSaved(r: FavoriteChange) {
+  const old = favorite.value
+  const id = r.favorite!.id
   await loadFavorites()
-  showFavorite(r.favorite?.id ?? null)
-  notify('已保存')
+  showFavorite(id)
+  notify('已保存', false, {
+    label: '撤销',
+    run: () => void undo(async () => {
+      if (old) await updateFavorite(id, old)
+      else await deleteFavorite(id)
+      await loadFavorites()
+    }, () => {
+      tab.value = 'favorites'
+      showFavorite(old?.id ?? favorites.value[0]?.id ?? null)
+    }),
+  })
 }
 async function removeFavorite(f: FavoritePlace) {
   if (removing.value || paneRef.value?.isSaving()) return

@@ -9,7 +9,7 @@ const { assignPlaceGroups, resolvePhotos, setPlaceName, restorePlaceName, listPl
 const { suggestPlaces, listUnplaced } = await import('../src/services/placeSuggest')
 const { fillPlaces, restoreFills, validateFill } = await import('../src/services/placeFill')
 const { handNames, readHandNameScope } = await import('../src/services/handNames')
-const { createFavorite, updateFavorite, deleteFavorite, listFavorites } = await import('../src/services/favoritePlaces')
+const { createFavorite, updateFavorite, deleteFavorite, favoritePhotos, listFavorites } = await import('../src/services/favoritePlaces')
 const { queryPhotos, photoStats } = await import('../src/services/photoQuery')
 const { computeAlbumFacets } = await import('../src/services/albumFacets')
 const { createAlbum, getAlbum } = await import('../src/services/albums')
@@ -251,6 +251,62 @@ describe('填地点', () => {
 describe('常用地点', () => {
   const HOME = { name: '家', ...LAKE, radius: 200 }
 
+  it('移出按名字保留，重叠时顺延到另一圈，撤销修改和移除能恢复名单', () => {
+    add('a', { gps: LAKE })
+    settle()
+    const original = createFavorite(HOME).favorite!
+    const next = createFavorite({ ...HOME, name: '公园', ...north(LAKE, 50) }).favorite!
+    const excluded = updateFavorite(original.id, { excludedNames: ['湖边'] }).favorite!
+    assert.equal(name('a'), '公园')
+    assert.equal(excluded.photoCount, 0)
+    assert.deepEqual(ids({ placeNames: ['家'] }), [])
+    assert.deepEqual(ids({ placeNames: ['湖边'] }), ['a'])
+    assert.equal((favoritePhotos(original.id)[0] as any).otherId, next.id)
+    updateFavorite(original.id, original)
+    assert.equal(name('a'), '家')
+    updateFavorite(original.id, excluded)
+    deleteFavorite(original.id)
+    createFavorite(excluded)
+    deleteFavorite(next.id)
+    assert.equal(name('a'), '湖边')
+    updateFavorite(original.id, HILL)
+    assert.deepEqual(updateFavorite(original.id, LAKE).favorite!.excludedNames, ['湖边'])
+    add('b', { gps: LAKE, at: at('11:00:00', '2026-06-28') })
+    settle()
+    assert.deepEqual(['a', 'b'].map(name), ['湖边', '湖边'])
+    setPlaceName('a', 'photo', '家')
+    assert.equal(name('a'), '家')
+    assert.equal(name('b'), '湖边')
+    assert.throws(() => updateFavorite(original.id, { excludedNames: [42] }), status(400))
+  })
+
+  it('移出后整组重新命名和填地点仍尊重手动选择', () => {
+    add('a', { gps: LAKE })
+    add('b')
+    settle()
+    createFavorite({ ...HOME, excludedNames: ['湖边', ''] })
+    setPlaceName('a', 'selection', '新名字', ['a'])
+    assert.equal(name('a'), '新名字')
+    const { previous } = fillPlaces([{ photoIds: ['b'], place: place({ name: '家', ...LAKE }) }])
+    assert.equal(name('b'), '家')
+    restoreFills(previous)
+    assert.equal(name('b'), null)
+  })
+
+  it('无地名也能移出，重新打开数据库后继续生效', async () => {
+    add('a', { gps: LAKE })
+    assignPlaceGroups()
+    const f = createFavorite({ ...HOME, excludedNames: [''] }).favorite!
+    assert.equal(f.photoCount, 0)
+    const { closeDB } = await import('../src/db')
+    closeDB()
+    prepareDB()
+    resolvePhotos()
+    assert.equal(name('a'), null)
+    assert.deepEqual(listFavorites()[0].excludedNames, [''])
+    assert.equal(updateFavorite(f.id, { excludedNames: [] }).favorite!.photoCount, 1)
+  })
+
   it('范围内新旧照片都显示它的名字，原地名保留，两个名字都能筛；移除后恢复', () => {
     add('in', { gps: north(LAKE, 150) })
     add('out', { gps: north(LAKE, 260) })
@@ -491,6 +547,15 @@ describe('相册内页的临时筛选', () => {
 })
 
 describe('旧库升级', () => {
+  it('已有常用地点补上空名单，保留原中心', async () => {
+    const { closeDB } = await import('../src/db')
+    const f = createFavorite({ name: '旧家', ...LAKE, radius: 200 }).favorite!
+    getDB().exec('ALTER TABLE favorite_places DROP COLUMN excludedNames')
+    closeDB()
+    prepareDB()
+    assert.deepEqual(listFavorites(), [f])
+  })
+
   it('补上新列；时间取自文件的旧照片认得出来，存储卡复制来的不误判', async () => {
     const { closeDB } = await import('../src/db')
     const { wallFromDate } = await import('../src/services/days')

@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { formatCenter, parseCenter } from '../../web/src/components/gallery/place/coordinates'
 import { defaultPicked, findSegment, photoLabels, photoAfterSave, planRestore, planSave, resumeSelection, visibleSegments } from '../../web/src/components/gallery/placeScope'
 
 const p = (id: string, locationName: string | null, own = false) => ({ id, locationName, placeOverride: own ? locationName : null })
 const ids = (...x: string[]) => new Set(x)
+
+test('中心的显示保留五位，粘贴坐标保留精度、识别经纬顺序和非法范围', () => {
+  const point = { lat: -12.12345678, lng: 135.98765432 }
+  assert.equal(formatCenter(point), '-12.12346, 135.98765')
+  for (const value of ['-12.12345678，135.98765432', '135.98765432, -12.12345678', '  -12.12345678 135.98765432 ']) {
+    assert.deepEqual(parseCenter(value), point)
+  }
+  assert.deepEqual(parseCenter('0, 0'), { lat: 0, lng: 0 })
+  assert.deepEqual(parseCenter('90, -180'), { lat: 90, lng: -180 })
+  for (const value of ['91, 100', '1, -181', '-190,8', '30,', '1,2,3']) assert.equal(parseCenter(value), 'invalid')
+  assert.equal(parseCenter('湖心公园'), null)
+})
 
 test('从查看器打开只勾那一张；从菜单打开、换到别的组时全部勾上', () => {
   const photos = [{ id: 'a' }, { id: 'b' }]

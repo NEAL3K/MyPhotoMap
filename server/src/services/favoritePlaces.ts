@@ -1,6 +1,7 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
-import { placePatches, resolvePhotos } from './places'
+import { ORIGINAL_SQL } from './placeName'
+import { favoriteIdSql, placePatches, resolvePhotos } from './places'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
@@ -20,6 +21,7 @@ export type FavoritePlace = {
   photoCount: number
   /** 范围内的照片原来叫什么，张数多的在前 */
   originalNames: string[]
+  excludedNames: string[]
 }
 
 export type FavoriteChange = {
@@ -32,11 +34,11 @@ export type FavoriteChange = {
   albumsAffected: string[]
 }
 
-type FavoriteRow = { id: number; name: string; lat: number; lng: number; radius: number }
+type FavoriteRow = { id: number; name: string; lat: number; lng: number; radius: number; excludedNames: string }
 
 export function listFavorites(): FavoritePlace[] {
   const db = getDB()
-  const rows = db.prepare('SELECT id, name, lat, lng, radius FROM favorite_places ORDER BY id').all() as FavoriteRow[]
+  const rows = db.prepare('SELECT id, name, lat, lng, radius, excludedNames FROM favorite_places ORDER BY id').all() as FavoriteRow[]
   const names = db
     .prepare(
       `SELECT favoritePlaceId AS id, placeOriginalName AS name, COUNT(*) AS n FROM photos
@@ -45,13 +47,20 @@ export function listFavorites(): FavoritePlace[] {
     .all() as { id: number; name: string | null; n: number }[]
   return rows.map((f) => {
     const mine = names.filter((x) => x.id === f.id)
-    return { ...f, photoCount: mine.reduce((sum, x) => sum + x.n, 0), originalNames: mine.flatMap((x) => (x.name ? [x.name] : [])) }
+    return { ...f, excludedNames: JSON.parse(f.excludedNames), photoCount: mine.reduce((sum, x) => sum + x.n, 0), originalNames: mine.flatMap((x) => (x.name ? [x.name] : [])) }
   })
+}
+
+// 预览拖动范围：除当前正在编辑的圆以外，其他圆的归属与保存时共用同一个查询。
+export function favoritePhotos(skip: number | null) {
+  return getDB().prepare(`SELECT p.id, p.geoLat AS lat, p.geoLng AS lng, p.thumbnailUrl,
+    ${ORIGINAL_SQL('p')} AS original, ${favoriteIdSql('?')} AS otherId
+    FROM photos p WHERE p.geoLat IS NOT NULL AND p.geoLng IS NOT NULL ORDER BY p.dateTaken DESC`).all(skip)
 }
 
 const one = (id: number) => listFavorites().find((f) => f.id === id) ?? null
 
-export type FavoriteInput = { name?: unknown; lat?: unknown; lng?: unknown; radius?: unknown }
+export type FavoriteInput = { name?: unknown; lat?: unknown; lng?: unknown; radius?: unknown; excludedNames?: unknown }
 
 function readInput(input: FavoriteInput, old: FavoriteRow | null): Omit<FavoriteRow, 'id'> {
   const name = input.name === undefined && old ? old.name : typeof input.name === 'string' ? input.name.trim() : ''
@@ -69,7 +78,9 @@ function readInput(input: FavoriteInput, old: FavoriteRow | null): Omit<Favorite
     const mine = old && (old as FavoriteRow).id === same.id
     if (!mine) throw new ApiError(409, '已有同名的常用地点')
   }
-  return { name, lat: lat as number, lng: lng as number, radius: Math.round(radius) }
+  const excluded = input.excludedNames === undefined ? JSON.parse(old?.excludedNames ?? '[]') : input.excludedNames
+  if (!Array.isArray(excluded) || excluded.some(n => typeof n !== 'string')) throw new ApiError(400, '移出的原地名不正确')
+  return { name, excludedNames: JSON.stringify([...new Set(excluded)].sort()), lat: lat as number, lng: lng as number, radius: Math.round(radius) }
 }
 
 export function assertCoords(lat: unknown, lng: unknown): asserts lat is number {
@@ -103,14 +114,14 @@ export function createFavorite(input: FavoriteInput & { id?: unknown }): Favorit
   return change(() =>
     Number(
       db
-        .prepare('INSERT INTO favorite_places (id, name, lat, lng, radius, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(free ? input.id : null, v.name, v.lat, v.lng, v.radius, now, now).lastInsertRowid,
+        .prepare('INSERT INTO favorite_places (id, name, lat, lng, radius, excludedNames, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(free ? input.id : null, v.name, v.lat, v.lng, v.radius, v.excludedNames, now, now).lastInsertRowid,
     ),
   )
 }
 
 const rowOf = (id: number) => {
-  const row = getDB().prepare('SELECT id, name, lat, lng, radius FROM favorite_places WHERE id = ?').get(id) as FavoriteRow | undefined
+  const row = getDB().prepare('SELECT id, name, lat, lng, radius, excludedNames FROM favorite_places WHERE id = ?').get(id) as FavoriteRow | undefined
   if (!row) throw new ApiError(404, '常用地点不存在')
   return row
 }
@@ -120,7 +131,7 @@ export function updateFavorite(id: number, input: FavoriteInput): FavoriteChange
   const v = readInput(input, old)
   return change(
     () => {
-      getDB().prepare('UPDATE favorite_places SET name = ?, lat = ?, lng = ?, radius = ?, updatedAt = ? WHERE id = ?').run(v.name, v.lat, v.lng, v.radius, new Date().toISOString(), id)
+      getDB().prepare('UPDATE favorite_places SET name = ?, lat = ?, lng = ?, radius = ?, excludedNames = ?, updatedAt = ? WHERE id = ?').run(v.name, v.lat, v.lng, v.radius, v.excludedNames, new Date().toISOString(), id)
       return id
     },
     () => ({ albumsRenamed: v.name === old.name ? 0 : renameInAlbums(old.name, v.name) }),

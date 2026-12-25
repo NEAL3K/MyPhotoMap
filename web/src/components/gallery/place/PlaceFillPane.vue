@@ -2,7 +2,7 @@
   <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)" />
 
   <section class="pe-right">
-    <PlacePicker ref="picker" :sections="sections" :more="favorites.length > FIRST_FAVORITES || hands.length > FIRST_HANDS" :selected="choice" :originals="originals" :typed="{ meta: '不上地图' }" :favorites="favorites"
+    <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :more="favorites.length > FIRST_FAVORITES || hands.length > FIRST_HANDS" :selected="choice" :originals="originals" :typed="{ meta: '不上地图' }" :favorites="favorites"
       @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
       <button v-if="entry.current" type="button" class="pe-link" :disabled="saving" @click="save(null)">清除地点</button>
     </PlacePicker>

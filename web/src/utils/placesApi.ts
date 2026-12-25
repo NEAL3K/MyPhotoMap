@@ -39,6 +39,7 @@ export interface FavoritePlace extends LatLng {
   radius: number
   photoCount: number
   originalNames: string[]
+  excludedNames: string[]
 }
 
 export interface PlaceHit extends LatLng {
@@ -102,7 +103,10 @@ async function change<T extends Changed>(url: string, method: string, body?: unk
 
 export const fetchUnplaced = () => request<UnplacedGroup[]>('/unplaced')
 export const fetchSuggestions = (photoId: string) => request<PlaceSuggestion[]>(`/suggest?photoId=${encodeURIComponent(photoId)}`)
-export const searchPlaces = (query: string) => request<{ results: PlaceHit[]; warnings: string[] }>('/search', 'POST', { query })
+export type SearchProvider = PlaceHit['provider']
+export const searchOptions = (at?: LatLng) =>
+  request<{ amap: boolean; google: boolean; provider: SearchProvider }>(`/search-options${at ? `?lat=${at.lat}&lng=${at.lng}` : ''}`)
+export const searchPlaces = (query: string, provider?: SearchProvider) => request<{ results: PlaceHit[]; warnings: string[] }>('/search', 'POST', { query, provider })
 /** 这一组和周围的照片用过的手写地名：给地点组 id，或几个坐标 */
 export const fetchHandNames = (at: number | LatLng[]) =>
   request<HandName[]>(`/hand-names?${typeof at === 'number' ? `group=${at}` : `at=${at.map((p) => `${p.lat},${p.lng}`).join(';')}`}`)
@@ -115,7 +119,9 @@ export const restoreFill = (previous: unknown[]) => change('/fill/restore', 'POS
 /** 撤销改名：previous 来自改地名接口 */
 export const restoreName = (previous: unknown) => change('/rename/restore', 'POST', { previous })
 
-export type FavoriteInput = LatLng & { name: string; radius: number }
+export type FavoriteInput = LatLng & { name: string; radius: number; excludedNames?: string[] }
+export type FavoritePhoto = LatLng & { id: string; thumbnailUrl: string | null; original: string; otherId: number | null }
+export const favoritePhotos = (id?: number) => request<FavoritePhoto[]>(`/favorite-photos${id ? '?skip=' + id : ''}`)
 export type FavoriteChange = Changed & { favorite: FavoritePlace | null; albumsAffected: string[] }
 export const createFavorite = (f: FavoriteInput & { id?: number }) => change<FavoriteChange>('/favorites', 'POST', f)
 export const updateFavorite = (id: number, f: Partial<FavoriteInput>) => change<FavoriteChange>(`/favorites/${id}`, 'PATCH', f)

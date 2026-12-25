@@ -433,6 +433,8 @@ export function prepareDB() {
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
   if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')
+  const favoriteCols = d.prepare('PRAGMA table_info(favorite_places)').all() as { name: string }[]
+  if (!favoriteCols.some(c => c.name === 'excludedNames')) d.exec("ALTER TABLE favorite_places ADD COLUMN excludedNames TEXT NOT NULL DEFAULT '[]'")
   // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')

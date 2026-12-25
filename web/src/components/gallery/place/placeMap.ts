@@ -14,25 +14,33 @@ export interface PlaceMapView {
   pin?: boolean
   /** 米；有值时画出圆和调节半径的圆点 */
   radius?: number
-  dots?: LatLng[]
+  dots?: (LatLng & { excluded?: boolean; dim?: boolean })[]
+  original?: LatLng
   onMove?: (p: LatLng) => void
   onRadius?: (r: number) => void
 }
 
-type Slot = { host: ShallowRef<HTMLElement | null>; view: ShallowRef<PlaceMapView | null> }
+type Slot = { center: ShallowRef<LatLng | null>; host: ShallowRef<HTMLElement | null>; view: ShallowRef<PlaceMapView | null> }
 const KEY: InjectionKey<Slot> = Symbol('place-map')
 
 export function providePlaceMap(): Slot {
-  const slot: Slot = { host: shallowRef(null), view: shallowRef(null) }
+  const slot: Slot = { center: shallowRef(null), host: shallowRef(null), view: shallowRef(null) }
   provide(KEY, slot)
   return slot
+}
+
+export function useSearchPoint() {
+  const slot = inject(KEY)!
+  return () => slot.center.value ?? slot.view.value?.point
 }
 
 export function usePlaceMap(host: Ref<HTMLElement | null>, view: () => PlaceMapView | null, slot: Slot = inject(KEY)!) {
   watchEffect(() => {
     if (!host.value) return
     slot.host.value = host.value
-    slot.view.value = view()
+    const next = view()
+    if (next?.key !== slot.view.value?.key) slot.center.value = null
+    slot.view.value = next
   }, { flush: 'post' })
   onBeforeUnmount(() => {
     if (slot.host.value !== host.value) return
