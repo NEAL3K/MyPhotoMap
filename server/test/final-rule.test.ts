@@ -113,7 +113,7 @@ describe('别处不直接读自动识别结果和手动标记', () => {
     portfolioPick: {
       'server/src/services/scan.ts': 5, // 同名 JPG 和 RAW 的两条记录合成一条时搬运手动标记
       'server/src/db.ts': 4, // 另有已删除照片的保留记录
-      'server/src/services/deletedPhotos.ts': 8, // 删除照片时留一份手动标记，还原时写回
+      'server/src/services/deletedPhotos.ts': 4, // 删除照片时留一份手动标记，还原时写回
       'server/src/routes/photos.ts': 3,
       'server/src/services/websocket.ts': 1, // 广播里的结果类型
       'web/src/composables/appEvents.ts': 1, // 同上

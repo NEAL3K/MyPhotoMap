@@ -905,51 +905,6 @@ html.dark .pe-root {
   cursor: default;
 }
 
-/* ---- 未保存修改的确认 ---- */
-.pe-confirm {
-  position: absolute;
-  inset: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.4);
-}
-
-.pe-confirm-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  box-sizing: border-box;
-  width: 400px;
-  max-width: 100%;
-  padding: 22px 24px;
-  border: 1px solid var(--ui-border);
-  border-radius: 12px;
-  background: var(--pe-panel);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
-}
-
-.pe-confirm-title {
-  margin: 0;
-  color: var(--ui-text-highlighted);
-  font-size: var(--sd-fs-section);
-  font-weight: 400;
-}
-
-.pe-confirm-body {
-  margin: 0;
-  color: var(--ui-text-muted);
-  line-height: 1.6;
-}
-
-.pe-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 /* 提示条挂在 body 下，取不到画廊的主题变量 */
 .pe-toast-host .album-toast.pe-toast {
   left: var(--toast-x, 50%);

@@ -215,17 +215,21 @@ export const PORTFOLIO_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
 // 用虚拟计算列：不占存储、不用回填，手动标记或重算成片后立即一致，SELECT * 和接口自动带上
 export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE COALESCE(isEdited = 1, 0) END'
 
+// 手动填的地点和单张的组名例外：照片删除后也随 deleted_photos 保留 30 天。
+const RETAINED_PLACE_COLUMNS = {
+  placeNameMode: 'TEXT', // auto 忽略组名，group 显式整组改名优先于已有的常用地点
+  manualLat: 'REAL', // WGS-84；只写名字的没有坐标
+  manualLng: 'REAL',
+  manualName: 'TEXT',
+  manualCity: 'TEXT',
+  manualCountry: 'TEXT',
+} as const
+
 // 地点组（services/places.ts）：所属组与单张手动地名。扫描不会改写 placeOverride 和 manual* 列
 export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER' | 'REAL'> = {
   placeGroupId: 'INTEGER', // place_groups.id；没有坐标为 NULL
   placeOverride: 'TEXT', // 单张手动地名
-  placeNameMode: 'TEXT', // 当前组内的例外：auto 忽略组名，group 显式整组改名优先于已有的常用地点
-  // 给没有 GPS 的照片手动填的地点（services/placeFill.ts）：主人手动做的，扫描、重新获取地名都不改
-  manualLat: 'REAL', // WGS-84；只写名字的没有坐标
-  manualLng: 'REAL',
-  manualName: 'TEXT', // 填的时候选中的地点叫什么
-  manualCity: 'TEXT',
-  manualCountry: 'TEXT',
+  ...RETAINED_PLACE_COLUMNS,
   // 由 resolvePhotos 推导，可随时重算
   favoritePlaceId: 'INTEGER', // 坐标落在哪个常用地点的范围里
   placeOriginalName: 'TEXT', // 显示常用地点的名字时，原来的地名；没有替换为 NULL
@@ -461,6 +465,10 @@ export function prepareDB() {
   // 早期预览版的垃圾桶没有记录文件特征。保留原有条目，删除时核对可用的扫描信息。
   if (!(d.prepare('PRAGMA table_info(trash)').all() as { name: string }[]).some((c) => c.name === 'filesAtAdd')) {
     d.exec('ALTER TABLE trash ADD COLUMN filesAtAdd TEXT')
+  }
+  const deletedCols = new Set((d.prepare('PRAGMA table_info(deleted_photos)').all() as { name: string }[]).map(c => c.name))
+  for (const [name, type] of Object.entries(RETAINED_PLACE_COLUMNS)) {
+    if (!deletedCols.has(name)) d.exec(`ALTER TABLE deleted_photos ADD COLUMN ${name} ${type}`)
   }
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))

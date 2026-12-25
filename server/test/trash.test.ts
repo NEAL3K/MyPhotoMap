@@ -18,6 +18,9 @@ const { scanOnce, normalizeKey } = await import('../src/services/scan')
 const { applyRelocate } = await import('../src/services/libraryRelocate')
 const { KEEP_DAYS, moveTrashPaths, purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
 const { addToTrash, putBack, setDefaultFiles, startDelete, trashState } = await import('../src/services/trash')
+const { fillPlaces } = await import('../src/services/placeFill')
+const { setPlaceName } = await import('../src/services/places')
+const { createFavorite, deleteFavorite } = await import('../src/services/favoritePlaces')
 const { getTask } = await import('../src/services/tasks')
 const { openRecycler } = await import('../src/services/recycleBin')
 const { exiftool } = await import('exiftool-vendored')
@@ -95,7 +98,7 @@ before(async () => {
   raw = rawBytes({ embedded: await twoTone(300, 200) })
 })
 beforeEach(() => {
-  getDB().exec('DELETE FROM trash; DELETE FROM deleted_photos; DELETE FROM deleted_files; DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM settings')
+  getDB().exec('DELETE FROM trash; DELETE FROM deleted_photos; DELETE FROM deleted_files; DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM settings')
   for (const d of [lib, binDir]) {
     fs.rmSync(d, { recursive: true, force: true })
     fs.mkdirSync(d, { recursive: true })
@@ -585,6 +588,60 @@ describe('从回收站还原', () => {
     assertMarked('a.jpg', 'moved-id')
     assert.equal(row('a.jpg').rawKey, key('a.arw'))
     assert.deepEqual([count('deleted_photos'), count('deleted_files')], [0, 0])
+  })
+
+  const lake = { lat: 30.25123456, lng: 120.15, name: '湖边', city: '湖城', country: '中国', groupId: null }
+  async function deleteWithPlaces() {
+    await put('a.jpg')
+    await put('b.jpg', 170)
+    await scan()
+    const ids = [id('a.jpg'), id('b.jpg')]
+    fillPlaces([{ photoIds: ids, place: lake }])
+    const favorite = createFavorite({ lat: lake.lat, lng: lake.lng, name: '家', radius: 200 }).favorite!
+    setPlaceName(ids[0], 'selection', '整组名', ids)
+    setPlaceName(ids[0], 'selection', null, [ids[0]])
+    assert.equal(row('a.jpg').placeNameMode, 'auto')
+    assert.equal(row('b.jpg').placeNameMode, 'group')
+    await addToTrash({ ids })
+    await deleteAll()
+    assert.equal(count('deleted_photos'), 2)
+    deleteFavorite(favorite.id)
+  }
+
+  it('第 29 天还原后重新扫描，接回手填地点和组名例外，按当前常用地点重新算显示名', async () => {
+    await deleteWithPlaces()
+    age(KEEP_DAYS - 1)
+    fromBin('a.jpg')
+    fromBin('b.jpg')
+    await scan()
+    await scan()
+    const a = row('a.jpg'), b = row('b.jpg')
+    assert.ok(a.placeGroupId)
+    assert.equal(a.placeGroupId, b.placeGroupId)
+    for (const p of [a, b]) {
+      assert.deepEqual([p.manualLat, p.manualLng, p.manualName, p.manualCity, p.manualCountry],
+        [lake.lat, lake.lng, lake.name, lake.city, lake.country])
+      assert.equal(p.favoritePlaceId, null)
+    }
+    assert.deepEqual([a.placeNameMode, a.locationName], ['auto', lake.name])
+    assert.deepEqual([b.placeNameMode, b.locationName], ['group', '整组名'])
+    assert.equal(count('deleted_photos'), 0)
+  })
+
+  it('满 30 天清掉手填地点和组名例外，再扫到原文件不接回', async () => {
+    await deleteWithPlaces()
+    age(KEEP_DAYS)
+    purgeDeletedPhotos()
+    assert.equal(count('deleted_photos'), 0)
+    assert.equal(count('deleted_files'), 0)
+    fromBin('a.jpg')
+    fromBin('b.jpg')
+    await scan()
+    for (const p of [row('a.jpg'), row('b.jpg')]) {
+      for (const key of ['manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'placeNameMode', 'placeGroupId', 'locationName']) {
+        assert.equal(p[key], null, key)
+      }
+    }
   })
 
   it('两个文件分两次删，只还原先删的 JPG 也认得回来', async () => {

@@ -89,23 +89,13 @@
         <div ref="mapHolder" hidden></div>
         <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
 
-        <Transition name="pe-fade">
-          <div v-if="confirmOpen" class="pe-confirm" v-on="confirmOverlay">
-            <div class="pe-confirm-panel" role="alertdialog" aria-modal="true" aria-label="有未保存的修改">
-              <h3 class="pe-confirm-title">有未保存的修改</h3>
-              <p class="pe-confirm-body">放弃后，这些修改将丢失。</p>
-              <div class="pe-confirm-actions">
-                <button type="button" class="act-btn quiet" @click="discard">放弃修改</button>
-                <button ref="keepBtnRef" type="button" class="act-btn primary" @click="keepEditing">继续编辑</button>
-              </div>
-            </div>
-          </div>
-        </Transition>
+        <ConfirmDialog v-if="confirmOpen" title="有未保存的修改" message="放弃后，这些修改将丢失。"
+          cancel-label="继续编辑" confirm-label="放弃修改" danger @cancel="keepEditing" @confirm="discard" />
       </div>
       </div>
     </Transition>
     <!-- 放在外面：从查看器打开时保存即关闭，撤销仍要能点 -->
-    <div ref="toastHost" class="pe-toast-host">
+    <div ref="toastHost" class="pe-toast-host" :inert="confirmOpen">
       <AlbumToast class="pe-toast" :notice="notice" :variant="!show && currentId ? 'viewer' : 'gallery'" />
     </div>
   </Teleport>
@@ -121,6 +111,7 @@ import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { type PlaceSelection, findSegment, photoAfterSave, visibleSegments } from './placeScope'
+import ConfirmDialog from '../album/ConfirmDialog.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import { useNotice } from '../../composables/useNotice'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
@@ -302,7 +293,7 @@ const tryClose = () => guard(close)
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
 function onWindowKeydown(e: KeyboardEvent) {
-  if (!props.show) return
+  if (!props.show || confirmOpen.value) return
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
@@ -311,13 +302,12 @@ function onWindowKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault()
     // 一次只收起最上面的一层
-    if (confirmOpen.value) keepEditing()
-    else if (!paneRef.value?.stage?.unzoom()) tryClose()
+    if (!paneRef.value?.stage?.unzoom()) tryClose()
     return
   }
   if (e.key === 'Tab') return trapTab(e)
   const stage = paneRef.value?.stage
-  if (confirmOpen.value || !stage || e.isComposing) return
+  if (!stage || e.isComposing) return
   if (t.closest?.('input, select, textarea, [role="radiogroup"], .pe-map')) return
   // 焦点在按钮上时空格仍是按下那个按钮
   if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !t.closest?.('button')) {
@@ -328,7 +318,7 @@ function onWindowKeydown(e: KeyboardEvent) {
 
 function trapTab(e: KeyboardEvent) {
   // 撤销提示在外层，也要走得到
-  const boxes = confirmOpen.value ? [rootRef.value!.querySelector('.pe-confirm')!] : [rootRef.value!, ...document.querySelectorAll('.pe-toast')]
+  const boxes = [rootRef.value!, ...document.querySelectorAll('.pe-toast')]
   const list = boxes.flatMap((b) => [...b.querySelectorAll<HTMLElement>(FOCUSABLE)]).filter((el) => el.offsetParent)
   if (!list.length) return
   const active = document.activeElement
@@ -349,7 +339,6 @@ function onMainClick(e: MouseEvent) {
 
 // ---- 未保存的修改 ----
 const confirmOpen = ref(false)
-const keepBtnRef = ref<HTMLButtonElement | null>(null)
 let pendingAction: (() => void) | null = null
 
 /** 有未保存的修改时先问一声 */
@@ -358,7 +347,6 @@ function guard(action: () => void) {
   if (!paneRef.value?.isDirty()) return action()
   pendingAction = action
   confirmOpen.value = true
-  void nextTick(() => keepBtnRef.value?.focus())
 }
 function discard() {
   const action = pendingAction
@@ -370,8 +358,7 @@ function keepEditing() {
   pendingAction = null
   rootRef.value?.focus({ preventScroll: true })
 }
-const dismiss = useOverlayDismiss(() => confirmOpen.value ? keepEditing() : tryClose())
-const confirmOverlay = useOverlayDismiss(keepEditing)
+const dismiss = useOverlayDismiss(tryClose)
 /** 下拉框、勾选框：先还原显示，真的切换后再由数据驱动 */
 function revert(e: Event, value: string | number | null) {
   const el = e.target as HTMLSelectElement
