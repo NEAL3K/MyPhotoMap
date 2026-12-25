@@ -51,7 +51,20 @@ test('确认成功才保存，重新读取、全部恢复与断线保护', async
     await loadConfirms()
     assert.equal(isSkipped('trash.delete'), true)
     const old = submittedId('mode', true, true)!
+    // 一个窗口的请求尚未到达服务器，另一窗口先全部恢复。
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    request.mock.mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+      await gate
+      const body = JSON.parse(String(init?.body))
+      return Response.json(updateConfirms(body.id, body.generation), { headers: { 'X-Confirm-Generation': confirmGeneration() } })
+    })
+    const late = rememberConfirm(old)
     await restoreConfirms()
+    release()
+    await late
+    assert.deepEqual(skippedConfirms(), [])
+    assert.equal(anySkipped.value, false)
     await rememberConfirm(old)
     assert.deepEqual(updateConfirms(old.id, old.generation), [])
     const pending = submittedId('geocode', true, true)!

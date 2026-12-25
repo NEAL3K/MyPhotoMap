@@ -183,7 +183,7 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   gap: 8px;
   position: fixed;
   z-index: 3000;
-  bottom: 24px;
+  bottom: var(--viewer-toast-bottom, 24px);
   left: 0;
   right: 0;
   pointer-events: none;
@@ -193,13 +193,17 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   display: grid;
   justify-items: center;
   gap: 8px;
-  max-height: 35dvh;
-  max-width: 100%;
+  max-height: min(35dvh, calc(100dvh - var(--viewer-toast-bottom, 24px) - 60px));
+  max-width: calc(100vw - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
   pointer-events: auto;
   padding: 8px;
   margin: -8px;
+}
+
+.result-list:only-child:not(:has(.error)) {
+  pointer-events: none;
 }
 
 .dismiss-results {

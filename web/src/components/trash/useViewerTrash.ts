@@ -68,7 +68,7 @@ export function useViewerTrash(o: {
     if (next) o.select(next.id)
     try {
       await saving
-      o.notify('已放进垃圾桶')
+      showResult('已放进垃圾桶')
       await rememberConfirm(remember)
     } catch (e) {
       done.value = done.value.filter((x) => x !== id)
