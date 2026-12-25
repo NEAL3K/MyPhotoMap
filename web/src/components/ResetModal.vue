@@ -1,53 +1,21 @@
 <template>
   <!-- 遮罩层 -->
   <Teleport to="body">
+    <ConfirmDialog v-if="show && step === 'confirm'" title="重置数据库" danger confirm-label="确认重置"
+      :disabled="!confirmed" @cancel="handleCancel" @confirm="handleReset">
+      <p>将删除所有照片记录、相册、手动填写的地名、成片标记、设置和缓存，无法恢复。原图不受影响。</p>
+      <label class="checkbox-label">
+        <input type="checkbox" v-model="confirmed" class="checkbox-input" />
+        <span class="checkbox-text">我了解此操作不可恢复</span>
+      </label>
+    </ConfirmDialog>
     <Transition name="modal-fade">
-      <div v-if="show" class="modal-overlay" v-on="overlay">
+      <div v-if="show && step !== 'confirm'" class="modal-overlay" v-on="overlay">
         <!-- 磨砂玻璃容器 -->
         <div class="modal-container">
           <Transition name="step-fade" mode="out-in">
-            <!-- 确认阶段 -->
-            <div v-if="step === 'confirm'" key="confirm" class="modal-content">
-              <h2 class="modal-title warning">⚠️ 重置数据库</h2>
-              <p class="modal-description warning">
-                此操作将删除所有照片记录和缩略图，无法恢复！
-              </p>
-
-              <div class="warning-box">
-                <div class="warning-title">将执行以下操作：</div>
-                <div class="warning-item">❌ 删除数据库文件（所有照片记录）</div>
-                <div class="warning-item">❌ 删除所有缩略图</div>
-                <div class="warning-item">❌ 清除 EXIF 缓存</div>
-                <div class="warning-item safe">✓ 原始照片不受影响</div>
-              </div>
-
-              <div class="confirmation-check">
-                <label class="checkbox-label">
-                  <input
-                    type="checkbox"
-                    v-model="confirmed"
-                    class="checkbox-input"
-                  />
-                  <span class="checkbox-text">我了解此操作不可恢复</span>
-                </label>
-              </div>
-
-              <div class="modal-actions">
-                <button class="modal-btn modal-btn-secondary" @click="handleCancel">
-                  取消
-                </button>
-                <button
-                  class="modal-btn modal-btn-danger"
-                  @click="handleReset"
-                  :disabled="!confirmed"
-                >
-                  确认重置
-                </button>
-              </div>
-            </div>
-
             <!-- 重置中阶段 -->
-            <div v-else-if="step === 'resetting'" key="resetting" class="modal-content">
+            <div v-if="step === 'resetting'" key="resetting" class="modal-content">
               <h2 class="modal-title">重置中...</h2>
               <div class="loading-spinner"></div>
               <p class="resetting-text">正在清理数据库和缩略图，请稍候</p>
@@ -90,6 +58,7 @@
 </template>
 
 <script setup lang="ts">
+import ConfirmDialog from './album/ConfirmDialog.vue'
 import { ref, watch } from 'vue'
 import { useOverlayDismiss } from '../composables/overlayDismiss'
 
@@ -240,12 +209,6 @@ const handleClose = () => {
   -webkit-text-fill-color: transparent;
 }
 
-.modal-title.warning {
-  background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
 
 .modal-title.success {
   background: linear-gradient(135deg, #4ade80 0%, #22c55e 100%);
@@ -261,69 +224,18 @@ const handleClose = () => {
   -webkit-text-fill-color: transparent;
 }
 
-.modal-description {
-  text-align: center;
-  color: rgba(255, 255, 255, 0.8);
-  margin: 0 0 24px 0;
-  font-size: 18px;
-}
-
-.modal-description.warning {
-  color: #fbbf24;
-  font-weight: 600;
-}
-
-/* 警告框 */
-.warning-box {
-  background: rgba(239, 68, 68, 0.1);
-  border: 2px solid rgba(239, 68, 68, 0.3);
-  border-radius: 8px;
-  padding: 20px;
-  margin-bottom: 24px;
-}
-
-.warning-title {
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 16px;
-  margin-bottom: 12px;
-  font-weight: 600;
-}
-
-.warning-item {
-  color: #fb7185;
-  font-size: 14px;
-  margin: 8px 0;
-  padding-left: 8px;
-}
-
-.warning-item.safe {
-  color: #4ade80;
-}
-
-/* 确认复选框 */
-.confirmation-check {
-  margin-bottom: 24px;
-}
-
 .checkbox-label {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   cursor: pointer;
-  user-select: none;
-  justify-content: center;
+  color: var(--ui-text-highlighted);
 }
 
 .checkbox-input {
-  width: 20px;
-  height: 20px;
-  cursor: pointer;
-  accent-color: #ef4444;
-}
-
-.checkbox-text {
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--sg-accent);
 }
 
 /* 加载动画 */
@@ -438,16 +350,7 @@ const handleClose = () => {
   border-color: rgba(255, 255, 255, 0.3);
 }
 
-.modal-btn-danger {
-  background: rgba(239, 68, 68, 0.8);
-  color: white;
-  border: 1px solid rgba(239, 68, 68, 1);
-}
 
-.modal-btn-danger:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 1);
-  box-shadow: 0 6px 20px rgba(239, 68, 68, 0.5);
-}
 
 .modal-btn:active {
   transform: scale(0.95);

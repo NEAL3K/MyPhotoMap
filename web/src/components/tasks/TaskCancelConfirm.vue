@@ -1,75 +1,40 @@
 <template>
-  <!-- 取消任务前的确认：全局只挂一份（在设置中心里），齿轮菜单和图库管理都用它 -->
   <Teleport to="body">
-    <div class="settings-dialog tcc-host" :class="{ on: !!task }">
-      <LibraryConfirm :show="!!task" :title="copy.title" :confirm-text="copy.confirm" :busy="busy" :error="error"
-        @confirm="confirm" @cancel="close">
-        <p>{{ copy.body }}</p>
-      </LibraryConfirm>
-    </div>
+    <ConfirmDialog v-if="cancelAsk && copy && !direct" :title="copy.title" :message="copy.body"
+      :confirm-label="copy.confirm" skip-id="task.cancel" :busy="busy" @confirm="confirm" @cancel="cancelAsk = null" />
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import LibraryConfirm from '../library/LibraryConfirm.vue'
+import ConfirmDialog from '../album/ConfirmDialog.vue'
 import { cancelAsk, cancelCopy, cancelTask } from '../../composables/tasks'
-import '../settings/settings.css'
+import { isSkipped, repeatedClick, rememberConfirm, type ConfirmId } from '../../composables/confirmSkip'
+import { showResult } from '../../composables/useNotice'
 
 const busy = ref(false)
-const error = ref('')
+const direct = ref(false)
+const copy = computed(() => cancelAsk.value && cancelCopy(cancelAsk.value))
 
-// 关闭时文案保持，淡出期间不跳变
-const last = ref(cancelAsk.value)
-watch(cancelAsk, (t) => {
-  if (t) last.value = t
-  error.value = ''
+watch(cancelAsk, (task) => {
+  direct.value = !!task && isSkipped('task.cancel')
+  if (direct.value && repeatedClick('task.cancel')) cancelAsk.value = null
+  else if (direct.value) void confirm()
 })
-const task = computed(() => cancelAsk.value)
-const copy = computed(() => (last.value ? cancelCopy(last.value) : { title: '', body: '', confirm: '' }))
 
-function close() {
-  if (!busy.value) cancelAsk.value = null
-}
-
-async function confirm() {
-  const t = cancelAsk.value
-  if (!t) return
+async function confirm(id?: ConfirmId) {
+  const task = cancelAsk.value
+  if (!task || busy.value) return
   busy.value = true
-  error.value = ''
   try {
-    await cancelTask(t.id)
-    cancelAsk.value = null
-  } catch (e: any) {
-    error.value = e?.message || '取消失败'
+    await cancelTask(task.id)
+    showResult(task.status === 'queued' ? '已取消排队' : '已请求停止任务')
+    await rememberConfirm(id)
+  } catch (e) {
+    showResult((e as Error).message || '取消失败', true)
   } finally {
     busy.value = false
+    cancelAsk.value = null
   }
 }
 </script>
-
-<style scoped>
-/* 高于图库对话框（900）和扫描对话框（1000） */
-.tcc-host {
-  --sd-base: #f1eee6;
-  --sd-chrome-line: #e2ddd1;
-  --sd-chrome-strong: var(--ui-text-highlighted);
-  --sd-content: #faf8f3;
-
-  position: fixed;
-  inset: 0;
-  z-index: 1100;
-  pointer-events: none;
-}
-
-.tcc-host.on {
-  pointer-events: auto;
-}
-
-:global(html.dark .tcc-host) {
-  --sd-base: #18181a;
-  --sd-chrome-line: rgba(255, 255, 255, 0.08);
-  --sd-chrome-strong: #f4f4f5;
-  --sd-content: #1f1f22;
-}
-</style>

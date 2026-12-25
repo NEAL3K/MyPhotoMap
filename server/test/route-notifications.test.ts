@@ -185,6 +185,11 @@ const CASES: Record<string, Case> = {
   // 没有密钥，查询本身会失败，但区域名可能已经写入，照样通知
   'POST /api/places/groups/:id/regeocode': { okStatus: 502, sends: ['photos-changed'], ok: post('/api/places/groups/1/regeocode'), bad: post('/api/places/groups/999/regeocode') },
 
+  'PUT /api/config/skipped-confirms': {
+    sends: ['confirms-changed'],
+    ok: post('/api/config/skipped-confirms', { id: 'trash.put' }),
+    bad: post('/api/config/skipped-confirms', { id: 1 }),
+  },
   'PUT /api/config/edited-folders': { sends: ['photos-changed'], ok: post('/api/config/edited-folders', { folders: ['out'] }), bad: post('/api/config/edited-folders', { folders: 'out' }) },
   'PUT /api/config/residence': { sends: ['suggestions-changed'], ok: post('/api/config/residence', { cities: ['上海'] }), bad: post('/api/config/residence', { cities: 5 }) },
   'PUT /api/config/preview-cache-limit': {

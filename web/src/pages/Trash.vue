@@ -53,7 +53,7 @@
 
     <div class="confirm-host">
       <ConfirmDialog v-if="confirming" :title="`删除 ${confirming.n} 张照片？`" :message="confirming.message" confirm-label="删除" busy-label="删除中…" danger
-        skip-id="trash.delete" :busy="starting" :error="deleteError" @confirm="submit(confirming)" @cancel="confirming = null" />
+        skip-id="trash.delete" :busy="starting" :error="deleteError" @confirm="submit(confirming, $event)" @cancel="confirming = null" />
     </div>
     <AlbumToast :notice="notice" variant="album" />
   </div>
@@ -73,9 +73,10 @@ import SelectionBar from '../components/gallery/SelectionBar.vue'
 import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { selectCard, isAllSelected, toggleAllSelected } from '../utils/gallerySelection'
 import { useColorMode } from '../composables/colorMode'
-import { isSkipped } from '../composables/confirmSkip'
+import { showResult } from '../composables/useNotice'
+import { isSkipped, repeatedClick, type ConfirmId } from '../composables/confirmSkip'
 import { useNotice } from '../composables/useNotice'
-import { isActive, useTasks } from '../composables/tasks'
+import { isActive, trackConfirmedTasks, useTasks } from '../composables/tasks'
 import { usePhotosStore } from '../stores/photos'
 import { useTrashStore, type TrashUndo } from '../stores/trash'
 import { deletion, filesText, toggleFile, type TrashFiles } from '../utils/trashFiles'
@@ -189,22 +190,27 @@ const deleteError = ref('')
 
 function askDelete(input: Plan) {
   if (!input.ids.length || busy.value) return
-  if (isSkipped('trash.delete')) return void submit(input)
+  if (isSkipped('trash.delete')) {
+    if (!repeatedClick('trash.delete')) void submit(input)
+    return
+  }
   deleteError.value = ''
   confirming.value = { ...input, n: input.ids.length, message: filesText(input.counts) }
 }
 
-async function submit({ rev, ids, kinds }: Plan) {
+async function submit({ rev, ids, kinds }: Plan, remember?: ConfirmId) {
   if (busy.value) return
   starting.value = true
   try {
-    await trash.deleteFiles({ rev, ids, kinds })
+    const { task } = await trash.deleteFiles({ rev, ids, kinds })
+    showResult('已提交删除任务')
+    trackConfirmedTasks([task.id], remember)
     confirming.value = null
     exitSelection()
   } catch (e) {
     const text = `删除失败：${(e as Error).message}`
     if (confirming.value) deleteError.value = text
-    else notify(text, true)
+    else showResult(text, true)
   } finally {
     starting.value = false
   }

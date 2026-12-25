@@ -2,6 +2,8 @@
  * 后台任务（扫描、查询地名、预览补生成）的全局状态：齿轮按钮、图库管理共用同一份。
  * 任务列表由服务器维护，界面启动时读一次，之后靠 /ws/events 的 task 事件实时更新；断线重连后重新读一次。
  */
+import { rememberConfirm, type ConfirmId } from './confirmSkip'
+import { showResult } from './useNotice'
 import { computed, ref } from 'vue'
 import { subscribeTaskEvents } from './appEvents'
 import { libraryName, toDisplayPath } from '../utils/libraryName'
@@ -217,11 +219,34 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
   return { text, warn: n('failed') > 0 }
 }
 
+// 整批成功才记住。结束事件可能早于启动请求返回，需同时检查现有快照。
+const confirmedTasks = new Map<string, (task: TaskInfo) => void>()
+export function trackConfirmedTasks(ids: string[], remember?: ConfirmId) {
+  const pending = new Set(ids)
+  let success = true
+  function settle(task: TaskInfo) {
+    confirmedTasks.delete(task.id)
+    pending.delete(task.id)
+    const result = finishText(task)
+    if (task.status !== 'done' || result?.warn) success = false
+    if (task.status === 'failed') showResult(task.error || '任务失败', true)
+    else if (result) showResult(toastTextForTask(task, result.text), result.warn)
+    if (!pending.size && success) void rememberConfirm(remember)
+  }
+  for (const id of pending) {
+    const task = tasks.value.find((t) => t.id === id)
+    if (task && !isActive(task)) settle(task)
+    else confirmedTasks.set(id, settle)
+  }
+}
+
 function onFinished(t: TaskInfo) {
   if (notified.has(t.id)) return
   notified.add(t.id)
   const ft = finishText(t)
-  if (ft) {
+  const settle = confirmedTasks.get(t.id)
+  if (settle) settle(t)
+  else if (ft) {
     const handled = t.target ? (resultHandler?.(t, ft) ?? false) : false
     if (!handled) showToast(toastTextForTask(t, ft.text), ft.warn)
   }
@@ -296,7 +321,7 @@ export function adoptTask(t: TaskInfo) {
 /** 请求取消；失败时抛出错误 */
 export async function cancelTask(id: string): Promise<void> {
   const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
-  if (!res.ok && res.status !== 409) {
+  if (!res.ok) {
     let msg = ''
     try {
       msg = (await res.json()).error
@@ -434,7 +459,9 @@ export function progressText(t: TaskInfo, eta: number | null | undefined): strin
 
 /** 等待用户确认取消的任务；由全局的 TaskCancelConfirm 显示，齿轮菜单和图库管理共用 */
 export const cancelAsk = ref<TaskInfo | null>(null)
-export const askCancel = (t: TaskInfo) => (cancelAsk.value = t)
+export function askCancel(t: TaskInfo) {
+  if (!cancelAsk.value && !t.cancelling) cancelAsk.value = t
+}
 
 /** 确认框文案：按任务种类、是否已开始区分 */
 export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm: string } {

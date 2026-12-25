@@ -1,37 +1,57 @@
 import { computed, ref } from 'vue'
+import { showResult } from './useNotice'
 
-/**
- * 确认弹窗的「以后不再显示」：全软件共用这一份，每个弹窗一个 id，分别记住。
- * 用法：打开弹窗前先问 isSkipped(id)，是就直接执行；弹窗用 ConfirmDialog 并传 skip-id，勾选和记住由它处理。
- * 设置里的「全部恢复」（ConfirmRestoreRow.vue）一次重新打开所有关掉的弹窗。新增弹窗时在 IDS 里登记
- */
-const IDS = ['trash.put', 'trash.delete'] as const
+const IDS = [
+  'trash.put', 'trash.delete', 'task.cancel', 'geocode', 'delete-cache', 'rebuild-cache',
+  'batch-op', 'batch-del-cache', 'clean-other-cache', 'wire-branch', 'mode',
+] as const
 export type ConfirmId = (typeof IDS)[number]
 
-const STORAGE_KEY = 'skipped-confirms'
+const url = '/api/config/skipped-confirms'
+const skipped = ref<ConfirmId[]>([])
+export const anySkipped = computed(() => skipped.value.length > 0)
+export const isSkipped = (id: ConfirmId): boolean => skipped.value.includes(id)
 
-function read(): ConfirmId[] {
+// 后到的旧响应不能覆盖「全部恢复」或另一个浏览器刚保存的选择。
+let version = 0
+async function sync(id?: ConfirmId | null) {
+  const current = ++version
+  if (id == null) skipped.value = []
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
-    return Array.isArray(v) ? IDS.filter((id) => v.includes(id)) : []
+    const response = await fetch(url, id === undefined ? undefined : {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+    })
+    if (!response.ok) throw new Error()
+    const ids = await response.json()
+    if (!Array.isArray(ids)) throw new Error()
+    if (current === version) skipped.value = IDS.filter((key) => ids.includes(key))
   } catch {
-    return [] // 本地存储不可用或内容损坏：全部照常显示
+    if (current === version) skipped.value = []
+    if (id !== undefined) {
+      showResult(id === null ? '恢复确认弹窗失败' : '保存确认弹窗设置失败', true)
+      await loadConfirms()
+    }
   }
 }
 
-const skipped = ref<ConfirmId[]>(read())
+export const loadConfirms = (): Promise<void> => sync()
+export const restoreConfirms = (): Promise<void> => sync(null)
 
-function save(next: ConfirmId[]) {
-  skipped.value = next
-  try {
-    if (next.length) localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-    else localStorage.removeItem(STORAGE_KEY)
-  } catch { /* 忽略 */ }
+// 请求很快返回时也挡住双击的第二次点击，尤其是看图时第一张已自动切到下一张。
+const lastRun = new Map<ConfirmId, number>()
+export function repeatedClick(id: ConfirmId, now = Date.now()) {
+  const previous = lastRun.get(id)
+  if (previous !== undefined && now - previous < 400) return true
+  lastRun.set(id, now)
+  return false
 }
 
-export const isSkipped = (id: ConfirmId): boolean => skipped.value.includes(id)
-export function skipConfirm(id: ConfirmId): void {
-  if (!isSkipped(id)) save([...skipped.value, id])
+// 取消不提交选择，只有确认且勾选时才把 id 交给执行方。
+export function submittedId(id: ConfirmId | undefined, checked: boolean, confirmed: boolean) {
+  return checked && confirmed ? id : undefined
 }
-export const restoreConfirms = (): void => save([])
-export const anySkipped = computed(() => skipped.value.length > 0)
+
+// 确认框只传回勾选的操作，实际成功后才保存。
+export async function rememberConfirm(id?: ConfirmId) {
+  if (id && !isSkipped(id)) await sync(id)
+}

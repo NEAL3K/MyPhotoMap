@@ -63,6 +63,11 @@
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
     <TaskCancelConfirm />
+    <Teleport to="body">
+      <div v-if="results.length" class="operation-results">
+        <AlbumToast v-for="item in results" :key="item.id" :notice="item" variant="album" />
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -72,9 +77,11 @@ import { useRoute } from 'vue-router'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
+import { results } from '../composables/useNotice'
+import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, settingsOpen } from '../composables/settingsControl'
+import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openSettings, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -119,7 +126,7 @@ watch(menuOpen, (v) => {
 
 function pick(which: 'settings' | 'library' | 'places') {
   menuOpen.value = false
-  if (which === 'settings') settingsOpen.value = true
+  if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
   else openLibrary()
 }
@@ -170,6 +177,27 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
 </script>
 
 <style scoped>
+.operation-results {
+  --p-bg: var(--sg-panel);
+  --p-text: var(--ui-text);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  position: fixed;
+  z-index: 3000;
+  bottom: 24px;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+
+.operation-results :deep(.album-toast) {
+  position: static;
+  transform: none;
+  overflow-wrap: anywhere;
+  border-radius: 14px;
+}
+
 .settings {
   position: fixed;
   left: 16px;

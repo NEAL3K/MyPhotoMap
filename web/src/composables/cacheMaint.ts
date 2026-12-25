@@ -93,14 +93,18 @@ export function useCacheMaint(
     }
     try {
       const data = await authJson(`${opts.baseUrl}/backfill`, 'POST', { root, mode })
-      if (data?.task) follow(data.task as TaskInfo)
-      else opts.onFail?.(root)
+      if (data?.task) {
+        follow(data.task as TaskInfo)
+        return data.task as TaskInfo
+      }
+      opts.onFail?.(root)
     } catch (e: any) {
       // 409：该图库已经有一个在跑或排队，直接接上它
       if (e?.data?.task) follow(e.data.task as TaskInfo)
       else {
-        errorKeys.value = { ...errorKeys.value, [k]: `启动失败：${e?.message || e}` }
         opts.onFail?.(root)
+        if (mode === 'rebuild') throw e
+        errorKeys.value = { ...errorKeys.value, [k]: `启动失败：${e?.message || e}` }
       }
     } finally {
       busyKeys.value = { ...busyKeys.value, [k]: false }
@@ -119,7 +123,6 @@ export function useCacheMaint(
       return data
     } catch (e: any) {
       opts.onFail?.(root)
-      errorKeys.value = { ...errorKeys.value, [k]: `删除失败：${e?.message || e}` }
       throw e
     } finally {
       busyKeys.value = { ...busyKeys.value, [k]: false }
