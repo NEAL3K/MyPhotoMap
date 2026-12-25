@@ -38,7 +38,8 @@ let opener: HTMLElement | null = null
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
 function focusables(): HTMLElement[] {
-  return Array.from(panelEl.value?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter((el) => el.offsetParent !== null)
+  return Array.from(panelEl.value?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
+    .filter((el) => el.offsetParent !== null && el.tabIndex >= 0 && !el.closest('[inert]'))
 }
 
 function onBackdrop() {
