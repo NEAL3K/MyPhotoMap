@@ -1,5 +1,9 @@
 <template>
   <section class="pe-mid" aria-label="照片">
+    <div v-if="current" class="pe-caption">
+      <strong v-tooltip.bottom="current?.name || ''">{{ current?.name || UNNAMED_PLACE }}</strong>
+      <span v-if="current?.named">单独命名</span>
+    </div>
     <PhotoView v-if="photoId" :key="setKey" ref="viewRef" class="pe-view" tabindex="-1" role="group" :aria-label="`第 ${index + 1} 张，共 ${photos.length} 张`"
       :photos="views" :photo-id="photoId" :thumb-tip="(p) => byId.get(p.id)?.label ?? ''" @select="(id) => (wanted = id)" @notice="(text, error) => emit('notice', text, error)">
       <template #strip-top>
@@ -10,7 +14,7 @@
       </template>
       <template #thumb="{ photo, active }">
         <span class="pe-marks">
-          <span v-if="byId.get(photo.id)?.named" class="pe-dot" aria-hidden="true"></span>
+          <span v-if="byId.get(photo.id)?.named" class="pe-thumb-name" aria-hidden="true">{{ byId.get(photo.id)?.name }}</span>
           <button type="button" class="pe-tick" :tabindex="active ? 0 : -1" :aria-pressed="picked.has(photo.id)" :aria-label="`选择第 ${order.get(photo.id)! + 1} 张`" @click="toggle(photo.id)">
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
           </button>
@@ -25,12 +29,14 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { requestPhotos, type Photo } from '../../../stores/photos'
 import { isAllSelected, toggleAllSelected } from '../../../utils/gallerySelection'
+import { UNNAMED_PLACE } from '../../../utils/placesApi'
 import PhotoView from '../PhotoView.vue'
 
 export interface PlacePhoto {
   id: string
   thumbnailUrl: string | null
   /** 悬停缩略图时的说明 */
+  name: string | null
   label: string
   /** 单独命名过 */
   named?: boolean
@@ -89,7 +95,10 @@ function toggle(id: string) {
   picked.value = next
 }
 
+const current = computed(() => props.photos[index.value])
+
 defineExpose({
+  current,
   handleKey: (e: KeyboardEvent) => viewRef.value?.handleKey(e) ?? false,
   toggleCurrent: () => { if (photoId.value) toggle(photoId.value) },
   focus: () => (viewRef.value?.$el as HTMLElement | undefined)?.focus({ preventScroll: true }),

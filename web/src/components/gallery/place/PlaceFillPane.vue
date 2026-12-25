@@ -58,7 +58,7 @@ const saving = ref(false)
 const error = ref('')
 let initial = ''
 
-const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, label: wallClock(p.dateTaken) })))
+const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, name: props.entry.current ? props.entry.current.name : '未标地点', label: wallClock(p.dateTaken) })))
 const state = () => JSON.stringify([choice.value?.key ?? null, point.value, [...picked.value].sort()])
 
 // 换了一段照片：默认选中最近的推荐（保存才算确认）

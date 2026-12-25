@@ -10,7 +10,7 @@
     </button>
   </form>
 
-  <div class="pe-cands" role="group" aria-label="地名">
+  <div ref="listRef" class="pe-cands" role="group" aria-label="地名">
     <div v-for="s in rows" :key="s[0].c.key" class="pe-cand-group">
       <div v-for="{ c, fav } in s" :key="c.key" class="pe-cand-row" :class="{ on: isOn(c) }">
         <button type="button" class="pe-cand" :aria-pressed="isOn(c)" @click="emit('pick', c)">
@@ -62,6 +62,18 @@ const props = defineProps<{
   favorites?: FavoritePlace[]
 }>()
 const emit = defineEmits<{ (e: 'pick', c: PlaceChoice): void; (e: 'star', c: PlaceChoice): void; (e: 'open-favorite', id: number): void }>()
+
+// 翻页后让当前名字留在可见范围内。窄屏整页滚动时不移动页面。
+const listRef = ref<HTMLElement | null>(null)
+watch(() => props.selected?.key, () => {
+  const list = listRef.value
+  const row = list?.querySelector('.pe-cand-row.on')
+  if (!list || !row || list.scrollHeight <= list.clientHeight) return
+  const box = list.getBoundingClientRect()
+  const rect = row.getBoundingClientRect()
+  if (rect.top < box.top) list.scrollTop += rect.top - box.top
+  else if (rect.bottom > box.bottom) list.scrollTop += rect.bottom - box.bottom
+}, { flush: 'post' })
 
 const query = ref('')
 const q = computed(() => query.value.trim())

@@ -18,10 +18,14 @@ const sameName = (photos: readonly NamedPhoto[]) => photos.every((p) => p.locati
  * - 照片都单独命名过：改组名看不到变化。名字都一样时直接改这些照片，不一样时要分别勾选，免得把写过的名字一次盖掉
  * - 整组显示的是常用地点的名字（favoriteName）：它比组名优先，所以改写到没有单独命名的照片上
  */
-export function planSave(photos: readonly NamedPhoto[], picked: ReadonlySet<string>, name: string | null, favoriteName: string | null): NamePlan {
+export function planSave(photos: readonly NamedPhoto[], picked: ReadonlySet<string>, name: string | null, favoriteName: string | null, namedOnly = false): NamePlan {
   const chosen = photos.filter((p) => picked.has(p.id))
   if (!chosen.length) return { blocked: '先勾选照片' }
   if (!name) return { blocked: '先选择地点' }
+  // 筛选出的名字可能同时来自单张与组名。显式选择了这些照片时一起修改。
+  if (namedOnly && chosen.some(p => p.placeOverride)) {
+    return chosen.every(p => p.locationName === name) ? { blocked: '地名没有变化' } : { scope: 'photos', ids: chosen.map(p => p.id) }
+  }
   const free = photos.filter((p) => !p.placeOverride)
   const all = chosen.length === photos.length
   if (all && !free.length && !sameName(photos)) return { blocked: '照片都已单独命名，请分别勾选' }
@@ -44,7 +48,7 @@ type Segment = { photos: readonly { id: string }[]; suggestions: readonly unknow
 const holds = (g: Segment, id: string | null | undefined) => !!id && g.photos.some((p) => p.id === id)
 export const findSegment = <T extends Segment>(list: readonly T[], photoId: string | null | undefined) => list.find((g) => holds(g, photoId)) ?? null
 
-/** 「只看有推荐的」；keepId 所在的那一组始终列出来（从查看器打开的、刚撤销的） */
+/** 「仅看有推荐的照片」；keepId 所在的那一组始终列出来（从查看器打开的、刚撤销的） */
 export const visibleSegments = <T extends Segment>(list: readonly T[], onlySuggested: boolean, keepId: string | null): T[] =>
   list.filter((g) => !onlySuggested || g.suggestions.length > 0 || holds(g, keepId))
 

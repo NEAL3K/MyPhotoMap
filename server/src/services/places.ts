@@ -6,7 +6,7 @@ import { GeoError } from './geoErrors'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
 import { usesAmap } from './region'
-import { GROUP_BASE_NAME_SQL, GROUP_FAVORITE_SQL, GROUP_NAME_SQL, PHOTO_PLACE_NAMES_SQL } from './placeName'
+import { GROUP_BASE_NAME_SQL, GROUP_FAVORITE_SQL, GROUP_NAME_SQL, HAND_NAME_SQL, PHOTO_PLACE_NAMES_SQL } from './placeName'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
@@ -402,8 +402,9 @@ export function getPlaceGroup(id: number) {
     | undefined
   if (!g) return null
   const photos = db
-    .prepare(`SELECT id, thumbnailUrl, dateTaken, locationName, placeOriginalName, placeOverride, geoLat, geoLng FROM photos WHERE placeGroupId = ? ORDER BY dateTaken IS NULL, ${TAKEN_SQL('photos')} ASC, id ASC`)
-    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeOverride: string | null; geoLat: number; geoLng: number }[]
+    .prepare(`SELECT p.id, p.thumbnailUrl, p.dateTaken, p.locationName, p.placeOriginalName, p.placeOverride, p.geoLat, p.geoLng, ${HAND_NAME_SQL('p')} AS handName
+      FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE p.placeGroupId = ? ORDER BY p.dateTaken IS NULL, ${TAKEN_SQL('p')} ASC, p.id ASC`)
+    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; handName: string | null; placeOverride: string | null; geoLat: number; geoLng: number }[]
   return {
     id: g.id,
     lat: g.lat,
@@ -428,13 +429,43 @@ export function getPlaceGroup(id: number) {
     endTime: g.endTime,
     photoCount: photos.length,
     candidates: parseCandidates(g.candidates),
+    namedRows: namedRows(photos),
     photos,
   }
+}
+
+type HandPhoto = { handName: string | null; thumbnailUrl: string | null; dateTaken: string | null }
+
+// 输入与看图顺序一致，所以每个名字的第一张就是封面。
+function namedRows(photos: HandPhoto[]) {
+  type Row = { name: string; photoCount: number; coverThumbnailUrl: string | null; startWall: string | null; endWall: string | null }
+  const rows = new Map<string, Row>()
+  for (const p of photos) {
+    if (!p.handName) continue
+    let row = rows.get(p.handName)
+    if (!row) {
+      row = { name: p.handName, photoCount: 0, coverThumbnailUrl: p.thumbnailUrl, startWall: p.dateTaken, endWall: null }
+      rows.set(p.handName, row)
+    }
+    row.photoCount++
+    if (p.dateTaken) row.endWall = p.dateTaken
+  }
+  return [...rows.values()]
 }
 
 // 列出全部地点组的轻量信息（供「地点」对话框左栏）：不含候选和照片全量。
 // 两个子查询各扫一遍 photos：聚合张数 / 单张手动数，以及每组排序第一的照片（与 getPlaceGroup 的排序一致）作封面
 export function listPlaceGroups() {
+  const named = new Map<number, HandPhoto[]>()
+  const hand = HAND_NAME_SQL('p')
+  const items = getDB().prepare(`SELECT p.placeGroupId, p.thumbnailUrl, p.dateTaken, ${hand} AS handName
+    FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE ${hand} IS NOT NULL
+    ORDER BY p.dateTaken IS NULL, ${TAKEN_SQL('p')}, p.id`).iterate() as Iterable<HandPhoto & { placeGroupId: number }>
+  for (const p of items) {
+    const list = named.get(p.placeGroupId) ?? []
+    list.push(p)
+    named.set(p.placeGroupId, list)
+  }
   const rows = getDB()
     .prepare(
       `SELECT g.id, g.overrideName, g.autoName, ${GROUP_NAME_SQL('g')} AS name, ${GROUP_BASE_NAME_SQL('g')} AS baseName, ${GROUP_FAVORITE_SQL('g')} AS favoriteName, g.lat, g.lng, g.city, g.country, g.district, g.startTime, g.endTime,
@@ -495,6 +526,7 @@ export function listPlaceGroups() {
     endTime: r.endTime,
     photoCount: r.photoCount,
     overrideCount: r.overrideCount,
+    namedRows: namedRows(named.get(r.id) ?? []),
     coverThumbnailUrl: r.coverThumbnailUrl,
     firstPhotoId: r.firstPhotoId,
     incomplete: r.incomplete === 1,

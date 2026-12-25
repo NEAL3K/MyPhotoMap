@@ -12,6 +12,13 @@ test('从查看器打开只勾那一张；从菜单打开、换到别的组时�
   assert.deepEqual(defaultPicked(photos, 'z'), ids('a', 'b'))
 })
 
+test('手动命名筛选只改所选照片，浏览不会把显示名写给别的照片', () => {
+  const photos = [p('a', '湖心', true), p('b', '别名'), p('c', '湖边')]
+  assert.deepEqual(planSave(photos, ids('a', 'b'), null, null, true), { blocked: '先选择地点' })
+  assert.deepEqual(planSave(photos, ids('a', 'b'), '新名', null, true), { scope: 'photos', ids: ['a', 'b'] })
+  assert.deepEqual(planSave(photos.slice(0, 2), ids('a', 'b'), '新名', null, true), { scope: 'photos', ids: ['a', 'b'] })
+})
+
 test('全部勾选改整组，只勾一部分只改勾选的', () => {
   const photos = [p('a', '湖边'), p('b', '湖边')]
   assert.deepEqual(planSave(photos, ids('a', 'b'), '湖心', null), { scope: 'group' })

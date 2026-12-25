@@ -1,7 +1,8 @@
 <template>
   <Teleport to="body">
     <Transition name="pe-fade">
-      <div v-if="show" ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1" @keydown.stop>
+      <div v-if="show" class="pe-backdrop" v-on="dismiss">
+      <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1" @keydown.stop>
         <header class="pe-top" :inert="confirmOpen">
           <SegmentedControl :model-value="tab" aria-label="照片范围" :options="TABS" @change="(t) => requestTab(t)" />
           <button type="button" class="pe-icon pe-close" aria-label="关闭" @click="tryClose">
@@ -17,28 +18,28 @@
                 <input v-model="search" type="text" placeholder="地名或城市" spellcheck="false" aria-label="搜索照片组" />
               </div>
               <div class="pe-checks">
-                <label class="pe-only"><input v-model="onlyNamed" type="checkbox" />只看手动命名的</label>
-                <label v-if="incompleteCount" class="pe-only"><input v-model="onlyIncomplete" type="checkbox" />只看未完成的（{{ incompleteCount }}）</label>
+                <label class="pe-only"><input :checked="onlyNamed" type="checkbox" @change="toggleNamed" />仅看手动命名的地点</label>
+                <label v-if="incompleteCount" class="pe-only"><input v-model="onlyIncomplete" type="checkbox" />仅看未完成的地点（{{ incompleteCount }}）</label>
               </div>
-              <select class="pe-select pe-narrow" :value="selectedId ?? ''" aria-label="照片组" @change="onGroupChange">
-                <option v-if="!groupListed" :value="selectedId ?? ''" disabled>{{ groupsHint || '选择照片组' }}</option>
+              <select class="pe-select pe-narrow" :value="selectedKey" aria-label="照片组" @change="onGroupChange">
+                <option v-if="!groupListed" :value="selectedKey" disabled>{{ groupsHint || '选择照片组' }}</option>
                 <optgroup v-for="sec in sectionsFiltered" :key="sec.key" :label="sec.title">
-                  <option v-for="g in sec.items" :key="g.id" :value="g.id">{{ optionText(groupName(g), g.startWall, g.endWall, g.photoCount) }}</option>
+                  <option v-for="g in sec.items" :key="rowKey(g)" :value="rowKey(g)">{{ optionText(groupName(g), g.startWall, g.endWall, g.photoCount) }}</option>
                 </optgroup>
               </select>
               <nav ref="listRef" class="pe-list pe-wide" aria-label="照片组">
                 <p v-if="groupsHint" class="pe-hint" :class="{ 'pe-err': groupsError }">{{ groupsHint }}</p>
                 <div v-for="sec in sectionsFiltered" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
                   <div class="pe-gsec-title">{{ sec.title }}</div>
-                  <PlaceRow v-for="g in sec.items" :key="g.id" :data-gid="g.id" :thumb="g.coverThumbnailUrl" :name="groupName(g)" :tip="originalTip(g)" :start="g.startWall" :end="g.endWall"
-                    :count="g.photoCount" :active="g.id === selectedId" @click="requestGroup(g.id)" />
+                  <PlaceRow v-for="g in sec.items" :key="rowKey(g)" :data-gid="rowKey(g)" :thumb="g.coverThumbnailUrl" :name="groupName(g)" :tip="originalTip(g)" :start="g.startWall" :end="g.endWall"
+                    :count="g.photoCount" :active="rowKey(g) === selectedKey" @click="requestGroup(g)" />
                 </div>
               </nav>
             </template>
 
             <template v-else-if="tab === 'unplaced'">
               <div class="pe-checks">
-                <label class="pe-only"><input type="checkbox" :checked="onlySuggested" @change="onOnlyChange" />只看有推荐的</label>
+                <label class="pe-only"><input type="checkbox" :checked="onlySuggested" @change="onOnlyChange" />仅看有推荐的照片</label>
               </div>
               <select class="pe-select pe-narrow" :value="entry?.id ?? ''" aria-label="没有地点的照片" @change="onEntryChange">
                 <option v-if="!entry" value="" disabled>{{ unplacedHint }}</option>
@@ -77,7 +78,7 @@
             </template>
           </aside>
 
-          <GroupNamePane v-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :rev="groupRev" :current-id="currentId" :favorites="favorites"
+          <GroupNamePane v-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :hand-name="selectedHand" :rev="groupRev" :current-id="currentId" :favorites="favorites"
             @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
           <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="groups" :current-id="currentId" @saved="onFilled"
             @star="star" @open-favorite="openFavorite" @notice="notify" />
@@ -101,6 +102,7 @@
           </div>
         </Transition>
       </div>
+      </div>
     </Transition>
     <!-- 放在外面：从查看器打开时保存即关闭，撤销仍要能点 -->
     <AlbumToast class="pe-toast" :notice="notice" variant="gallery" />
@@ -108,7 +110,7 @@
 </template>
 
 <script setup lang="ts">
-/** 「地点」：盖住整个软件的全屏界面。左边选一组照片，中间看照片、勾选，右边选地名 */
+/** 「地点」：左边选一组照片，中间看照片、勾选，右边选地名 */
 import { ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupSummary } from '../../stores/photos'
@@ -151,7 +153,7 @@ const TABS: Array<{ value: Tab; label: string }> = [
 const tab = ref<Tab>('all')
 /** 从查看器打开时的那张照片 */
 const currentId = ref<string | null>(null)
-type Pane = { isDirty: () => boolean; isSaving: () => boolean; stage: { handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
+type Pane = { currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
 const { notice, notify, clear: clearNotice } = useNotice()
 const fail = (what: string, e: any) => notify(`${what}失败：${e?.message || String(e)}`, true)
@@ -195,6 +197,7 @@ function start() {
   const token = ++openToken
   currentId.value = p?.id ?? null
   search.value = ''
+  selectedHand.value = null
   onlyNamed.value = false
   onlyIncomplete.value = false
   groups.value = []
@@ -223,7 +226,7 @@ function start() {
   }
   selectedId.value = p?.placeGroupId ?? null
   void loadGroups(token).then(() => {
-    if (token === openToken && selectedId.value === null) selectedId.value = sectionsAll.value[0]?.items[0]?.id ?? null
+    if (token === openToken && selectedId.value === null) selectNamedRow()
   })
 }
 
@@ -303,6 +306,7 @@ function keepEditing() {
   pendingAction = null
   rootRef.value?.focus({ preventScroll: true })
 }
+const dismiss = useOverlayDismiss(() => confirmOpen.value ? keepEditing() : tryClose())
 const confirmOverlay = useOverlayDismiss(keepEditing)
 /** 下拉框、勾选框：先还原显示，真的切换后再由数据驱动 */
 function revert(e: Event, value: string | number | null) {
@@ -335,6 +339,11 @@ const groupRev = ref(0)
 const listRef = ref<HTMLElement | null>(null)
 const search = ref('')
 const onlyNamed = ref(false)
+type GroupRow = PlaceGroupSummary & { hand?: string }
+const selectedHand = ref<string | null>(null)
+const keyOf = (id: number | null, hand?: string | null) => JSON.stringify([id, hand])
+const rowKey = (g: GroupRow) => keyOf(g.id, g.hand)
+const selectedKey = computed(() => keyOf(selectedId.value, selectedHand.value))
 // 有没取到地名的组时才能筛
 const onlyIncomplete = ref(false)
 const incompleteCount = computed(() => groups.value.filter((g) => g.incomplete).length)
@@ -347,7 +356,7 @@ async function loadGroups(token: number) {
     const list = await store.fetchPlaceGroups()
     if (token !== openToken) return
     groups.value = list
-    revealRow(selectedId.value)
+    revealRow(selectedKey.value)
   } catch (e: any) {
     if (token === openToken) groupsError.value = `读取失败：${e?.message || String(e)}`
   } finally {
@@ -361,18 +370,44 @@ async function showGroup(id: number | null) {
   await loadGroups(token)
   if (token !== openToken || tab.value !== 'all') return
   selectedId.value = groups.value.find((g) => g.id === id)?.id ?? sectionsAll.value[0]?.items[0]?.id ?? null
+  if (onlyNamed.value) selectNamedRow()
   groupRev.value++
-  revealRow(selectedId.value)
+  revealRow(selectedKey.value)
 }
 
 function revealRow(id: number | string | null) {
-  void nextTick(() => listRef.value?.querySelector<HTMLElement>(`[data-gid="${id}"]`)?.scrollIntoView({ block: 'nearest' }))
+  void nextTick(() => listRef.value?.querySelector<HTMLElement>(`[data-gid="${CSS.escape(String(id))}"]`)?.scrollIntoView({ block: 'nearest' }))
 }
 
-function requestGroup(id: number) {
-  if (id !== selectedId.value) guard(() => { selectedId.value = id })
+function selectGroup(g?: GroupRow) {
+  selectedId.value = g?.id ?? null
+  selectedHand.value = g?.hand ?? null
 }
-const onGroupChange = (e: Event) => requestGroup(Number(revert(e, selectedId.value)))
+
+function selectNamedRow(preferred = selectedHand.value) {
+  const rows = sectionsFiltered.value.flatMap(s => s.items)
+  const same = rows.filter(g => g.id === selectedId.value)
+  selectGroup(same.find(g => g.hand === preferred) ?? same[0] ?? rows[0])
+}
+
+function toggleNamed(e: Event) {
+  const box = e.target as HTMLInputElement
+  box.checked = onlyNamed.value
+  guard(() => {
+    onlyNamed.value = !onlyNamed.value
+    selectNamedRow(paneRef.value?.currentHand?.())
+    revealRow(selectedKey.value)
+  })
+}
+
+function requestGroup(g: GroupRow) {
+  if (rowKey(g) !== selectedKey.value) guard(() => selectGroup(g))
+}
+function onGroupChange(e: Event) {
+  const key = revert(e, selectedKey.value)
+  const g = sectionsFiltered.value.flatMap(s => s.items).find(r => rowKey(r) === key)
+  if (g) requestGroup(g)
+}
 
 // ---- 列表的名称、分段、筛选 ----
 // 列表里的名称。组名本身由服务端给出（g.name）
@@ -385,12 +420,12 @@ function optionText(name: string, start: string | null, end: string | null, coun
   return `${[name, t.start + t.end].filter(Boolean).join(' ')}（${count}）`
 }
 // 显示常用地点名字的组，悬停能看到原地名
-const originalTip = (g: PlaceGroupSummary) => (g.favoriteName && g.baseName && g.baseName !== g.favoriteName ? `原地名：${g.baseName}` : '')
+const originalTip = (g: GroupRow) => g.hand ?? (g.favoriteName && g.baseName && g.baseName !== g.favoriteName ? `原地名：${g.baseName}` : '')
 
 interface GroupSection {
   key: string
   title: string
-  items: PlaceGroupSummary[]
+  items: GroupRow[]
 }
 
 function timeOf(g: PlaceGroupSummary) {
@@ -425,13 +460,14 @@ const sectionsFiltered = computed(() => {
   const q = search.value.trim().toLowerCase()
   if (!q && !onlyNamed.value && !onlyIncomplete.value) return sectionsAll.value
   const keep = (g: PlaceGroupSummary) => {
-    if (onlyNamed.value && !(g.overrideName || g.overrideCount > 0)) return false
     if (onlyIncomplete.value && !g.incomplete) return false
-    if (q && ![g.name, g.baseName, g.city].some((v) => v?.toLowerCase().includes(q))) return false
+    if (q && ![g.name, onlyNamed.value ? null : g.baseName, g.city].some((v) => v?.toLowerCase().includes(q))) return false
     return true
   }
   return sectionsAll.value
-    .map((s) => ({ ...s, items: s.items.filter(keep) }))
+    .map((s) => ({ ...s, items: s.items.flatMap<GroupRow>(g => onlyNamed.value
+      ? (g.namedRows ?? []).map(row => ({ ...g, ...row, hand: row.name }))
+      : [g]).filter(keep) }))
     .filter((s) => s.items.length)
 })
 
@@ -442,6 +478,7 @@ function applyGroupToList(g: PlaceGroup) {
   const old = groups.value[i]
   groups.value[i] = {
     ...old,
+    namedRows: g.namedRows,
     overrideName: g.overrideName,
     autoName: g.autoName,
     name: g.name,
@@ -459,7 +496,7 @@ function applyGroupToList(g: PlaceGroup) {
   }
 }
 
-const groupListed = computed(() => sectionsFiltered.value.some((s) => s.items.some((g) => g.id === selectedId.value)))
+const groupListed = computed(() => sectionsFiltered.value.some((s) => s.items.some((g) => rowKey(g) === selectedKey.value)))
 const groupsHint = computed(() => {
   if (groupsError.value) return groupsError.value
   if (sectionsFiltered.value.length) return ''
@@ -468,6 +505,11 @@ const groupsHint = computed(() => {
 })
 
 function onNamed(r: { group: PlaceGroup; previous: unknown; photoIds: string[]; kept: number; restored: boolean }) {
+  if (onlyNamed.value) {
+    const first = r.group.photos?.find(p => p.id === r.photoIds[0])
+    selectNamedRow(first?.handName)
+    revealRow(selectedKey.value)
+  }
   const done = r.restored ? '已恢复' : '已保存'
   notify(r.kept ? `${done}，${r.kept} 张保留原名` : done, false, {
     label: '撤销',
@@ -503,7 +545,7 @@ const asEntry = (g: UnplacedGroup): FillEntry => ({ id: g.id, photos: g.photos, 
 const ONLY_KEY = 'places-only-suggested'
 const readOnly = () => { try { return localStorage.getItem(ONLY_KEY) !== '0' } catch { return true } }
 const onlySuggested = ref(readOnly())
-/** 这张照片所在的那一段不受「只看有推荐的」影响：从查看器打开的、刚撤销的 */
+/** 这张照片所在的那一段不受「仅看有推荐的照片」影响：从查看器打开的、刚撤销的 */
 const keepId = ref<string | null>(null)
 const visible = computed(() => visibleSegments(unplaced.value, onlySuggested.value, keepId.value))
 const unplacedHint = computed(() => {

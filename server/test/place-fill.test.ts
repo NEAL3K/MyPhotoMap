@@ -278,6 +278,11 @@ describe('常用地点', () => {
     createFavorite(HOME)
     assert.deepEqual([name('a'), row('a').placeOriginalName, listPlaceGroups()[0].name, listPlaceGroups()[0].baseName], ['家', '整组名', '家', '整组名'])
     setPlaceName('a', 'photo', '厨房')
+    const summary = listPlaceGroups()[0]
+    const detail = getPlaceGroup(summary.id)!
+    assert.deepEqual(summary.namedRows, detail.namedRows)
+    assert.deepEqual(summary.namedRows.map(r => [r.name, r.photoCount]), [['厨房', 1], ['整组名', 1]])
+    assert.deepEqual(detail.photos.map(p => p.handName), ['厨房', '整组名'])
     assert.deepEqual([name('a'), row('a').placeOriginalName, name('b')], ['厨房', null, '家'])
     assert.deepEqual(queryPhotos({}, {}).photos.map((p) => p.placeSource).sort(), ['favorite', 'photo'])
   })
@@ -347,6 +352,7 @@ describe('手写过的地名', () => {
     setPlaceName('far', 'group', '对岸')
     fillPlaces([{ photoIds: ['filled'], place: place({ name: '长椅', ...north(LAKE, 100) }) }])
     assert.deepEqual(near(LAKE), ['台阶', '长椅', '小店'])
+    assert.deepEqual(listPlaceGroups().flatMap(g => g.namedRows.map(r => r.name)).sort(), ['台阶', '长椅', '小店', '对岸'].sort())
     assert.deepEqual(near(HILL), [])
     assert.deepEqual(handNames(readHandNameScope({ group: String(row('far').placeGroupId) })).map((n) => n.name), ['对岸', '小店', '长椅'])
   })
@@ -362,6 +368,7 @@ describe('手写过的地名', () => {
     setPlaceName('a', 'group', '湖心')
     setPlaceName('a', 'photo', '台阶')
     assert.deepEqual(near(LAKE), ['小店', '台阶'], '组里照片都单独命名后，组名没有照片在用')
+    assert.deepEqual(listPlaceGroups()[0].namedRows.map(r => [r.name, r.photoCount]), [['台阶', 1], ['小店', 2]])
   })
 
   it('跨 180 度经线也能找到；参数不对时拒绝', () => {

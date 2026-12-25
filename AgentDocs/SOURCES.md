@@ -70,7 +70,8 @@
 | 相机、镜头显示名 | `filterDefs.ts` 的 `cameraDisplayName`、`lensDisplayName`；界面读照片接口的 `cameraName`、`lensName`（`photoLabels`）。查看器的焦距读数显示的是 EXIF 原样字段 | 查看器、画廊月份侧栏、相册内页筛选与按镜头排布、器材浮层的镜头名 | 行为 + 防绕过：`photo-labels.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
 | 地点对话框「应用范围」的默认值与勾选、没勾照片时不能保存的原因 | `web/src/components/gallery/placeScope.ts`（`defaultScopeState`、`saveBlockedReason`） | 地点对话框：打开、换地点组、保存后、「保存」的提示 | 行为：`place-scope.test.ts` |
-| 地点显示哪个名字（单张手动 → 整组手动 → 自动 → 城市） | `server/src/services/placeName.ts`。照片的最终地名写进 `photos.locationName`（`places.ts` 的 `resolvePhotos`），地点组的名字随地点组接口的 `name` 给出，地名来源是 `PLACE_SOURCE_SQL`。界面和命令行直接读，没有定位的照片就是没有地名 | 画廊、查看器、相册内页、地点对话框、分面、查询结果、建议起名 | 行为：`photo-labels.test.ts` |
+| 地点显示哪个名字（单张手动 → 常用地点 → 整组手动 → 填地点时的名字 → 自动 → 城市） | `server/src/services/placeName.ts`。照片的最终地名写进 `photos.locationName`（`places.ts` 的 `resolvePhotos`），地点组的名字随地点组接口的 `name` 给出，地名来源是 `PLACE_SOURCE_SQL`。界面和命令行直接读，没有定位的照片就是没有地名 | 画廊、查看器、相册内页、地点对话框、分面、查询结果、建议起名 | 行为：`photo-labels.test.ts` |
+| 手动命名筛选和候选 | `placeName.ts` 的 `HAND_NAME_SQL`，`places.ts` 的 `namedRows` 按组内手写名汇总，详情给出每张的 `handName` | 地点对话框 | `place-fill.test.ts` |
 | 照片的城市、国家 | `photos.city` / `country`，由 `resolvePhotos` 从地点组写入 | 画廊、查看器、相册、查询结果 | 无 |
 | 拍摄时间（钟点）与时区怎么从照片取 | `server/src/services/captureTime.ts` 的 `readCaptureTime`，存进 `dateTaken`、`tzOffset`、`tzInferred` | 扫描、升级后的补读 | 行为：`capture-store.test.ts` |
 | 拍摄时间的显示 | 直接读钟点 `dateTaken`；界面经 `web/src/utils/localDay.ts` 的 `localWallTime`，各处只决定显示格式 | 画廊卡片、查看器、`/home`、星图的分组页、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |

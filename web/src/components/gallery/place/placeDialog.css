@@ -1,11 +1,23 @@
-/* 「地点」全屏界面共用的样式（类名都带 pe- 前缀） */
+/* 三个标签共用同一个窗口，尺寸只随视口改变。 */
+.pe-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: grid;
+  place-items: center;
+  background: rgb(12 10 8 / 56%);
+}
+
+
 .pe-root {
   /* 挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
   font-family: var(--font-kaiti);
-  position: fixed;
-  inset: 0;
-  /* 盖在照片查看器（1000）之上 */
-  z-index: 1100;
+  position: relative;
+  width: min(1560px, 94vw);
+  height: min(948px, 92dvh);
+  overflow: hidden;
+  border-radius: 18px;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 32%);
   display: flex;
   flex-direction: column;
   outline: none;
@@ -44,7 +56,7 @@ html.dark .pe-root {
   flex: none;
   align-items: center;
   justify-content: center;
-  height: 52px;
+  height: 56px;
   background: var(--pe-side);
 }
 
@@ -61,7 +73,7 @@ html.dark .pe-root {
   display: grid;
   flex: 1 1 auto;
   /* 三个标签页的左栏同宽 */
-  grid-template-columns: clamp(224px, 21vw, 330px) minmax(0, 1fr) 300px;
+  grid-template-columns: clamp(224px, 20%, 310px) minmax(0, 1fr) clamp(272px, 22%, 348px);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
 }
@@ -385,8 +397,10 @@ html.dark .pe-root {
   color: var(--ui-error, #c2383d);
 }
 
-/* ---- 中间：看图部分（PhotoView.vue），始终是深色 ---- */
+/* ---- 中间：看图部分（PhotoView.vue） ---- */
 .pe-mid {
+  position: relative;
+  background: var(--pe-panel);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -399,8 +413,100 @@ html.dark .pe-root {
   min-height: 0;
   outline: none;
 
+  background: var(--pe-panel);
+  --v-text: var(--ui-text-highlighted);
+  --v-text-muted: var(--ui-text-muted);
+  --v-btn: color-mix(in srgb, var(--pe-side) 90%, transparent);
+  --v-btn-hover: var(--pe-on);
+  --v-stage-pad-x: clamp(12px, 1.25vw, 24px);
+  --v-card-gap: var(--v-stage-pad-x);
+  --v-film-h: 82px;
+
   /* 胶片条上方那一格放「已选 N 张」 */
   --v-seq-h: 40px;
+}
+
+.pe-caption {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: clamp(12px, 1.25vw, 24px);
+  right: 112px;
+  height: 64px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  pointer-events: none;
+  color: var(--ui-text-muted);
+}
+
+.pe-caption strong {
+  pointer-events: auto;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  color: var(--ui-text-highlighted);
+  font-size: var(--sd-fs-section);
+}
+
+.pe-caption span {
+  flex: none;
+  font-size: var(--sd-fs-cap);
+  color: var(--pe-gold);
+}
+
+.pe-mid:has(.has-source) .pe-caption {
+  top: 40px;
+  height: 46px;
+}
+
+.pe-mid:has(.stage.zoomed) .pe-caption,
+.pe-mid:has(.stage.zoomed) .top-actions {
+  background: var(--pe-panel);
+  padding: 0 8px;
+  border-radius: 8px;
+}
+
+.pe-mid .pe-view.has-source {
+  --v-source-h: 40px;
+}
+
+.pe-mid .pe-view .source-bar {
+  top: var(--v-top-gap);
+}
+
+.pe-mid .viewer-bg-wrap {
+  display: none;
+}
+
+.pe-mid .pe-view .frame {
+  box-shadow: none;
+}
+
+.pe-mid .stage:not(.zoomed) .frame.has-ratio {
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: 0 3px 14px rgb(0 0 0 / 14%);
+}
+
+.pe-mid .pe-view .nav-btn {
+  box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
+}
+
+.pe-mid .pe-view .filmstrip {
+  background: var(--pe-panel);
+  scrollbar-color: var(--ui-border-accented) transparent;
+}
+
+.pe-mid .pe-view .film-thumb.active {
+  border-color: var(--ui-text-highlighted);
+}
+
+.pe-mid .pe-view .status {
+  color: #fff;
 }
 
 .pe-count-row {
@@ -409,13 +515,13 @@ html.dark .pe-root {
   display: flex;
   flex: none;
   align-items: center;
-  align-self: flex-start;
+  background: var(--pe-panel);
   gap: 10px;
   height: var(--v-seq-h);
   padding: 0 14px;
   font-size: var(--sd-fs-body);
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 4px rgba(0, 0, 0, 0.6);
+
 }
 
 .pe-count-row .pe-link,
@@ -434,15 +540,17 @@ html.dark .pe-root {
 }
 
 /* 单独命名过的照片 */
-.pe-dot {
+.pe-thumb-name {
   position: absolute;
-  left: 6px;
-  top: 6px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--sd-warn);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  inset: auto 2px 2px;
+  padding: 1px 3px;
+  overflow: hidden;
+  border-radius: 0 0 4px 4px;
+  background: rgb(0 0 0 / 72%);
+  color: #fff;
+  font-size: var(--sd-fs-cap);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .pe-tick {
@@ -576,7 +684,7 @@ html.dark .pe-root {
 .pe-map {
   position: relative;
   flex: none;
-  height: 180px;
+  height: clamp(138px, 34dvh, 360px);
   overflow: hidden;
   border-radius: 10px;
   background: var(--ui-bg-accented);
@@ -586,7 +694,7 @@ html.dark .pe-root {
 .pe-map.is-full {
   flex: 1 1 auto;
   height: auto;
-  border-radius: 0;
+  margin: 12px;
 }
 
 .pe-root .pe-input {
@@ -721,7 +829,21 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
 }
 
 /* 窄屏：上下排成一列，整页一起滚动；照片组换成下拉选择 */
-@media (max-width: 700px) {
+@media (max-width: 760px) {
+  .pe-root {
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+  }
+
+  .pe-caption {
+    right: 100px;
+  }
+
+  .pe-caption strong {
+    font-size: var(--sd-fs-name);
+  }
+
   .pe-top {
     justify-content: flex-start;
     padding-left: 10px;
@@ -734,6 +856,7 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
   .pe-main {
     display: block;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 
   .pe-side {
@@ -768,7 +891,7 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
   }
 
   .pe-mid {
-    height: 66vh;
+    height: clamp(380px, 52dvh, 560px);
   }
 
   .pe-mid.is-map {

@@ -3,7 +3,7 @@
 
   <section class="pe-right">
     <template v-if="group">
-      <PlacePicker ref="picker" :sections="sections" :more="more" :selected="choice" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (name = c.name)"
+      <PlacePicker ref="picker" :sections="sections" :more="more" :selected="choice" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c.name)"
         @star="(c) => emit('star', c.name!, group!)" @open-favorite="(id) => emit('open-favorite', id)">
         <button v-if="!group.farFetchedAt" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '查找远处的知名景点' }}</button>
         <button type="button" class="pe-link" :disabled="!!busy" @click="regeocode">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
@@ -34,6 +34,7 @@ import { usePlaceMap } from './placeMap'
 
 const props = defineProps<{
   groupId: number
+  handName: string | null
   /** 变化时重新读取这一组 */
   rev: number
   /** 从查看器打开时的那张照片 */
@@ -54,7 +55,9 @@ const stage = ref<InstanceType<typeof PlacePhotos> | null>(null)
 const picker = ref<InstanceType<typeof PlacePicker> | null>(null)
 const group = shallowRef<PlaceGroup | null>(null)
 const hands = shallowRef<HandName[]>([])
-const name = ref<string | null>(null)
+// 翻页只更新高亮。只有主动点过的候选才能用于保存。
+const draft = ref<string | null>(null)
+const name = computed(() => draft.value ?? stage.value?.current?.name ?? null)
 const picked = ref(new Set<string>())
 const loading = ref(false)
 const saving = ref(false)
@@ -65,25 +68,25 @@ let initial = ''
 // 换组后丢弃迟到的响应
 let token = 0
 
-const photos = computed(() => group.value?.photos ?? [])
+const allPhotos = computed(() => group.value?.photos ?? [])
+const photos = computed(() => props.handName === null ? allPhotos.value : allPhotos.value.filter(p => p.handName === props.handName))
 const stagePhotos = computed<PlacePhoto[]>(() => photos.value.map((p) => ({
-  id: p.id, thumbnailUrl: p.thumbnailUrl, named: !!p.placeOverride, label: p.placeOverride ? `${p.placeOverride}（单独命名）` : p.locationName ?? '',
+  id: p.id, thumbnailUrl: p.thumbnailUrl, name: p.locationName, named: !!p.placeOverride, label: p.placeOverride ? `${p.placeOverride}（单独命名）` : p.locationName ?? '',
 })))
-const state = () => JSON.stringify([name.value, [...picked.value].sort()])
+const state = () => JSON.stringify([draft.value, [...picked.value].sort()])
 
 const readHands = (id: number) => fetchHandNames(id).catch(() => [])
 
 function show(g: PlaceGroup) {
   picker.value?.reset()
   group.value = g
-  const own = photos.value.find((p) => p.id === props.currentId)
-  name.value = (own ? own.locationName : g.name) || null
-  picked.value = defaultPicked(g.photos ?? [], props.currentId)
+  draft.value = null
+  picked.value = defaultPicked(photos.value, props.currentId)
   initial = state()
   emit('loaded', g)
 }
 
-watch(() => [props.groupId, props.rev] as const, async ([id]) => {
+watch(() => [props.groupId, props.rev, props.handName] as const, async ([id]) => {
   const mine = ++token
   loading.value = true
   saving.value = false
@@ -151,10 +154,10 @@ usePlaceMap(mapHost, () => {
 })
 
 // ---- 保存 ----
-const plan = computed(() => planSave(photos.value, picked.value, name.value, group.value?.favoriteName ?? null))
+const plan = computed(() => planSave(allPhotos.value, picked.value, draft.value, group.value?.favoriteName ?? null, props.handName !== null))
 const blocked = computed(() => ('blocked' in plan.value ? plan.value.blocked : ''))
-const restore = computed(() => planRestore(photos.value, picked.value, group.value?.overrideName ?? null))
-const save = () => { if (!('blocked' in plan.value)) void apply(plan.value, name.value) }
+const restore = computed(() => planRestore(allPhotos.value, picked.value, group.value?.overrideName ?? null))
+const save = () => { if (!('blocked' in plan.value)) void apply(plan.value, draft.value) }
 
 async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | null) {
   if (saving.value || loading.value || !photos.value.length) return
@@ -183,7 +186,7 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
 
 // ---- 向地图服务要更多候选：只换候选，不动正在改的名字和勾选 ----
 async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>, label: string) {
-  if (busy.value) return
+  if (busy.value || loading.value) return
   const mine = token
   busy.value = what
   farEmpty.value = false
@@ -203,5 +206,6 @@ async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>,
 const fetchFar = () => request('far', () => store.fetchFarCandidates(props.groupId), '查找')
 const regeocode = () => request('regeo', () => store.regeocodePlaceGroup(props.groupId), '获取')
 
-defineExpose({ isDirty: () => !!group.value && state() !== initial, isSaving: () => saving.value, stage })
+const currentHand = () => photos.value.find(p => p.id === stage.value?.current?.id)?.handName
+defineExpose({ currentHand, isDirty: () => !!group.value && state() !== initial, isSaving: () => saving.value, stage })
 </script>

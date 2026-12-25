@@ -160,9 +160,19 @@ export interface PlaceGroupPhoto {
   geoLng: number
   locationName: string | null
   placeOverride: string | null
+  handName: string | null
+}
+
+export interface NamedRow {
+  name: string
+  photoCount: number
+  coverThumbnailUrl: string | null
+  startWall: string | null
+  endWall: string | null
 }
 
 export interface PlaceGroup {
+  namedRows: NamedRow[]
   id: number
   lat: number
   lng: number
@@ -193,6 +203,7 @@ export interface PlaceGroup {
 
 // 地点组列表项（「地点」对话框左栏）：不含候选和照片全量
 export interface PlaceGroupSummary {
+  namedRows: NamedRow[]
   id: number
   overrideName: string | null
   autoName: string | null
