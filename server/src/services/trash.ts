@@ -3,6 +3,7 @@
  * 界面按文件类型确认范围，路径始终由服务端从当前垃圾桶读取。
  */
 import crypto from 'node:crypto'
+import { open } from 'node:fs/promises'
 import sharp from 'sharp'
 import { getDB, getSetting, setSetting } from '../db'
 import { createLimiter } from '../utils/concurrency'
@@ -29,8 +30,14 @@ const getDefaultFiles = (): TrashFiles => {
   return isTrashFiles(v) ? v : 'both'
 }
 
-type DeleteFailure = RecycleFailure | 'changed'
+type DeleteFailure = RecycleFailure | 'keep-missing' | 'keep-changed' | 'keep-unreadable'
 const FAILURE_TEXT: Record<DeleteFailure, string> = {
+  'no-space': 'Windows 回收站空间不足',
+  'too-long': '文件路径太长',
+  'unsafe-path': '文件名或文件夹名以点或空格结尾',
+  'keep-missing': '找不到要保留的文件',
+  'keep-changed': '要保留的文件有变化',
+  'keep-unreadable': '无法读取要保留的文件',
   changed: '文件有变化，请恢复照片并重新扫描',
   'no-bin': '所在位置不支持 Windows 回收站',
   missing: '找不到文件',
@@ -184,15 +191,30 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<
   const gone = new Set<string>()
   let error: DeleteFailure | null = null
   const saved: FileStamp[] = row.filesAtAdd ? JSON.parse(row.filesAtAdd) : [scannedFile(row)]
+  // 重扫可能已解除配对，原来要保留的文件也要查。只有已确认进回收站的文件才从快照移除。
+  const current = paths(row)
+  for (const file of new Set([...current, ...saved.map((s) => s.path)])) {
+    if (files.includes(file)) continue
+    const stamp = await stampOf(file)
+    if (stamp.failure) return stamp.failure === 'missing' ? 'keep-missing' : 'keep-unreadable'
+    const expected = saved.find((s) => s.path === file)
+    if (!current.includes(file) || !expected || expected.fileSize !== stamp.fileSize || expected.lastModified !== stamp.lastModified) return 'keep-changed'
+    try {
+      const handle = await open(file, 'r')
+      await handle.close()
+    } catch {
+      return 'keep-unreadable'
+    }
+  }
   for (const file of files) {
     const stamp = await stampOf(file)
     // 同一路径可能已被覆盖，或重扫后多配上了另一个文件。不能把新文件一并删掉。
     const expected = saved.find((s) => s.path === file)
-    if (stamp.failure || !expected || expected.fileSize !== stamp.fileSize || expected.lastModified !== stamp.lastModified) {
+    if (stamp.failure || stamp.fileSize == null || !stamp.lastModified || !expected || expected.fileSize !== stamp.fileSize || expected.lastModified !== stamp.lastModified) {
       error ??= stamp.failure ?? 'changed'
       continue
     }
-    const failure = await bin.recycle(file).catch(() => 'failed' as const)
+    const failure = await bin.recycle(file, { fileSize: stamp.fileSize, lastModified: stamp.lastModified }).catch(() => 'failed' as const)
     if (failure) {
       error ??= failure
       continue
@@ -212,6 +234,7 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<
   if (rawGone) db.prepare('UPDATE photos SET rawKey = NULL WHERE id = ?').run(row.id)
   else if (!(await switchToRaw(row.id))) console.warn(`[Trash] 改用 RAW 失败，下次扫描再试：${row.id}`)
   if (!error) db.prepare('DELETE FROM trash WHERE photoId = ?').run(row.id)
+  else db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ?').run(JSON.stringify(saved.filter((s) => !gone.has(s.path))), row.id)
   return error
 }
 

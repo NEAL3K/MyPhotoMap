@@ -519,7 +519,7 @@ function scanGates(threads: number): ScanGates {
 }
 
 /** 处理单个照片文件 */
-async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, gates: ScanGates): Promise<ProcessFileResult> {
+async function processPhotoFile(file: string, base: string, previewMode: PreviewMode, disabled: DisabledFeaturesMap, pairs: Map<string, string>, listed: Set<string>, gates: ScanGates, claimed: Set<string>): Promise<ProcessFileResult> {
   // 储存时间记录字典，用于记录每个阶段处理时间
   const timers: Record<string, number> = {};
   const start = performance.now();
@@ -544,7 +544,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const rawKey = nextRawKey(pairedRaw, existing?.rawKey, listed)
     // 如数据库已存在且文件未变更，且缩略图仍存在 => 跳过
     // 从回收站还原的照片用回原来的 id，相册记录和手动标记才接得上
-    const id = existing?.id ?? (await deletedPhotoOf([storageKey, pairedRaw])) ?? newPhotoId(storageKey)
+    const id = existing?.id ?? (await deletedPhotoOf([storageKey, pairedRaw], claimed)) ?? newPhotoId(storageKey)
 
     // 预计缓存文件名与路径（统一由照片 id 推出）
     const expectedThumbName = thumbFileName(id)
@@ -783,7 +783,7 @@ export async function switchToRaw(id: string): Promise<boolean> {
   const row = getDB().prepare('SELECT rawKey, scanRoot FROM photos WHERE id = ?').get(id) as { rawKey: string | null; scanRoot: string | null } | undefined
   if (!row?.rawKey) return false
   const root = row.scanRoot ?? path.posix.dirname(row.rawKey)
-  const result = await processPhotoFile(path.normalize(row.rawKey), root, getPreviewMode(root), getDisabledFeatures(root), new Map(), new Set([row.rawKey]), scanGates(1))
+  const result = await processPhotoFile(path.normalize(row.rawKey), root, getPreviewMode(root), getDisabledFeatures(root), new Map(), new Set([row.rawKey]), scanGates(1), new Set())
   if (result.status !== 'updated' || result.photoData?.id !== id) return false
   await writeProcessed(result)
   return true
@@ -918,7 +918,8 @@ export async function scanOnce(
   let changedQuietly = false // 只补读了时间，或只有配对变化
 
   const gates = scanGates(threads)
-  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, gates)
+  const claimed = new Set<string>()
+  const processOne = (file: string) => processPhotoFile(file, base, previewMode, disabledFeatures, pairs, listed, gates, claimed)
   const processEntry = async (file: string): Promise<ProcessFileResult[]> => {
     const result = await processOne(file)
     const raw = pairs.get(normalizeKey(file))

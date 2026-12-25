@@ -1,7 +1,7 @@
 /**
  * 把文件放进 Windows 回收站，全软件删除原图只走这里。绝不彻底删除：
  * Windows 在真正动手前会告诉我们这个文件能不能进回收站（PreDeleteItem 的 TSF_DELETE_RECYCLE_IF_POSSIBLE），
- * 不能进就中止，文件留在原处。网络位置、没有回收站的磁盘都会走到这一步；回收站被关掉或文件比回收站还大的，另外按系统设置先查一遍。
+ * 不能进就中止，文件留在原处。网络位置、没有回收站的磁盘都会走到这一步；另按卷检查回收站开关、容量和已用空间。
  * Node 没有回收站接口，用系统自带的 PowerShell 调用 Windows 的 IFileOperation；一次删除只开一个进程，逐个文件问答。
  */
 import { spawn } from 'node:child_process'
@@ -9,14 +9,44 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 
 /** no-bin 进不了回收站；missing 文件不在；in-use 被别的软件占用；denied 没有权限；failed 其他 */
-export type RecycleFailure = 'no-bin' | 'missing' | 'in-use' | 'denied' | 'failed'
+const FAILURES = ['no-bin', 'no-space', 'too-long', 'unsafe-path', 'changed', 'missing', 'in-use', 'denied', 'failed'] as const
+export type RecycleFailure = typeof FAILURES[number]
 /** null 表示已经放进回收站 */
 export type RecycleOutcome = RecycleFailure | null
 
 export interface Recycler {
-  recycle(file: string): Promise<RecycleOutcome>
+  recycle(file: string, stamp: { fileSize: number; lastModified: string }): Promise<RecycleOutcome>
   close(): void
 }
+
+// 单独保留容量计算，测试用模拟的每卷用量，不接触系统回收站。
+export const BIN_SPACE = String.raw`
+public class BinSpace {
+  const long MB = 1048576L;
+  readonly System.Collections.Generic.Dictionary<string, long> left = new System.Collections.Generic.Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+
+  public bool Reserve(string volume, long size, Func<long> query) {
+    long free;
+    if (!left.TryGetValue(volume, out free)) {
+      try { free = query(); }
+      catch { free = -1; }
+      left[volume] = free;
+    }
+    if (free < 0) throw new NotSupportedException();
+    // 保守计入目录项和分配单元的开销。即使操作中途失败，也不把不确定的额度还回去。
+    if (size < 0 || size > free - 8192) return false;
+    left[volume] = free - size - 8192;
+    return true;
+  }
+
+  public static long Available(long limitMB, long volumeBytes, long used) {
+    // 没有容量设置时只按卷大小的 1% 估算，最多 256 MiB。给其他进程留出 10%，最多 128 MiB。
+    long limit = limitMB < 0 ? Math.Min(volumeBytes / 100, 256 * MB) : limitMB * MB;
+    if (used < 0 || used >= limit) return 0;
+    return Math.Max(0, limit - used - Math.Min(limit / 10, 128 * MB));
+  }
+}
+`
 
 const HELPER = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -99,6 +129,7 @@ public class Sink : ISink {
   public int ResumeTimer() { return 0; }
 }
 
+${BIN_SPACE}
 public static class PhotoMapBin {
   [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
   static extern void SHCreateItemFromParsingName(string p, IntPtr b, [MarshalAs(UnmanagedType.LPStruct)] Guid r, out IShellItem i);
@@ -107,42 +138,66 @@ public static class PhotoMapBin {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool GetVolumeNameForVolumeMountPoint(string p, StringBuilder v, int n);
 
-  static bool BinRefuses(string file) {
+  [StructLayout(LayoutKind.Sequential)]
+  struct BinInfo { public uint Size; public long Bytes; public long Items; }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  static extern int SHQueryRecycleBin(string root, ref BinInfo info);
+  static readonly BinSpace space = new BinSpace();
+
+  static long Query(string root, string id) {
+    using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + id)) {
+      if (k != null && Convert.ToInt32(k.GetValue("NukeOnDelete", 0)) != 0) throw new NotSupportedException();
+      object max = k == null ? null : k.GetValue("MaxCapacity");
+      long limit = max == null ? -1 : Convert.ToInt32(max);
+      BinInfo info = new BinInfo();
+      info.Size = (uint)Marshal.SizeOf(typeof(BinInfo));
+      if (SHQueryRecycleBin(root, ref info) != 0 || info.Bytes < 0) throw new NotSupportedException();
+      return BinSpace.Available(limit, limit < 0 ? new DriveInfo(root).TotalSize : 0, info.Bytes);
+    }
+  }
+
+  static string CheckBin(string file, long size) {
     const string Policy = @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
     foreach (RegistryKey root in new[] { Registry.CurrentUser, Registry.LocalMachine })
       using (RegistryKey k = root.OpenSubKey(Policy))
-        if (k != null && Convert.ToInt32(k.GetValue("NoRecycleFiles", 0)) != 0) return true;
+        if (k != null && Convert.ToInt32(k.GetValue("NoRecycleFiles", 0)) != 0) return "no-bin";
     StringBuilder mount = new StringBuilder(1024), volume = new StringBuilder(64);
-    // 无法确认卷信息时也不能冒险要求系统删除。
-    if (!GetVolumePathName(file, mount, mount.Capacity) || !GetVolumeNameForVolumeMountPoint(mount.ToString(), volume, volume.Capacity)) return true;
+    if (!GetVolumePathName(file, mount, mount.Capacity) || !GetVolumeNameForVolumeMountPoint(mount.ToString(), volume, volume.Capacity)) return "no-bin";
     string name = volume.ToString();
     int at = name.IndexOf('{');
-    if (at < 0) return true;
-    using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + name.Substring(at).TrimEnd('\\'))) {
-      if (k == null) return false;
-      if (Convert.ToInt32(k.GetValue("NukeOnDelete", 0)) != 0) return true;
-      object max = k.GetValue("MaxCapacity");
-      return max != null && new FileInfo(file).Length > (long)(uint)Convert.ToInt32(max) * 1048576L;
-    }
+    if (at < 0) return "no-bin";
+    string id = name.Substring(at).TrimEnd('\\');
+    try {
+      return space.Reserve(id, size, () => Query(mount.ToString(), id)) ? null : "no-space";
+    } catch { return "no-bin"; }
   }
 
   static string Reason(int hr) {
     uint c = unchecked((uint)hr);
+    if (c == 0x800700CE) return "too-long";
+    if (c == 0x80070070) return "no-space";
     if (c == 0x80070020 || c == 0x80070021 || c == 0x80270027 || c == 0x80270028) return "in-use";
     if (c == 0x80070005 || c == 0x80270002 || c == 0x80270021) return "denied";
     if (c == 0x80070002 || c == 0x80070003 || c == 0x80270023) return "missing";
     return "failed " + c.ToString("x8");
   }
 
-  static string Recycle(string file) {
+  static string Recycle(string file, long size, long modified) {
+    foreach (string part in file.Split('\\', '/'))
+      if (part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return "unsafe-path";
+    if (file.Length >= 260) return "too-long";
+    if (file.StartsWith(@"\\") || !Path.IsPathRooted(file)) return "no-bin";
     if (!File.Exists(file)) return "missing";
-    if (BinRefuses(file)) return "no-bin";
+    string refusal = CheckBin(file, size);
+    if (refusal != null) return refusal;
     IFileOperation op = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09")));
     try {
       Sink sink = new Sink();
       IShellItem item;
       SHCreateItemFromParsingName(file, IntPtr.Zero, typeof(IShellItem).GUID, out item);
       op.SetOperationFlags(0x0004 | 0x0010 | 0x0040 | 0x0400 | 0x00080000);
+      FileInfo current = new FileInfo(file);
+      if (current.Length != size || (current.LastWriteTimeUtc.Ticks - 621355968000000000L) / 10000L != modified) return "changed";
       op.DeleteItem(item, sink);
       int hr = op.PerformOperations();
       if (sink.NoBin) return "no-bin";
@@ -158,7 +213,10 @@ public static class PhotoMapBin {
     string line;
     while ((line = input.ReadLine()) != null) {
       string r;
-      try { r = Recycle(Encoding.UTF8.GetString(Convert.FromBase64String(line))); }
+      try {
+        string[] fields = line.Split(' ');
+        r = Recycle(Encoding.UTF8.GetString(Convert.FromBase64String(fields[0])), long.Parse(fields[1]), long.Parse(fields[2]));
+      }
       catch (Exception e) { r = Reason(Marshal.GetHRForException(e)); }
       output.WriteLine("result " + r);
     }
@@ -168,9 +226,15 @@ public static class PhotoMapBin {
 [PhotoMapBin]::Run()
 `
 
-const FAILURES: RecycleFailure[] = ['no-bin', 'missing', 'in-use', 'denied', 'failed']
 /** 单个文件最多等这么久（含首次启动） */
 const TIMEOUT_MS = 120_000
+
+/** 在 normalize 之前拒绝 Windows 会改写的路径，不让同名文件代替原文件。 */
+export function pathProblem(file: string): RecycleFailure | null {
+  if (file.split(/[\\/]/).some((part) => /[. ]$/.test(part))) return 'unsafe-path'
+  if (file.length >= 260) return 'too-long'
+  return null
+}
 
 function openWindowsRecycler(): Recycler {
   const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
@@ -200,7 +264,9 @@ function openWindowsRecycler(): Recycler {
     answer(word === 'ok' ? null : (FAILURES.find((f) => f === word) ?? 'failed'))
   })
   return {
-    recycle(file) {
+    recycle(file, stamp) {
+      const problem = pathProblem(file)
+      if (problem) return Promise.resolve(problem)
       if (dead) return Promise.resolve('failed')
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
@@ -212,7 +278,7 @@ function openWindowsRecycler(): Recycler {
           clearTimeout(timer)
           resolve(r)
         }
-        child.stdin.write(`${Buffer.from(path.win32.normalize(file)).toString('base64')}\n`)
+        child.stdin.write(`${Buffer.from(path.win32.normalize(file)).toString('base64')} ${stamp.fileSize} ${Date.parse(stamp.lastModified)}\n`)
       })
     },
     close() {
