@@ -12,10 +12,12 @@
       <div v-if="open" ref="popRef" class="settings-dialog rm-pop" role="menu" @click.stop>
         <template v-for="(it, idx) in items" :key="it.id ?? idx">
           <div v-if="it.divider" class="rm-sep" role="separator"></div>
+          <div v-else-if="it.heading" class="rm-heading" role="presentation">{{ it.heading }}</div>
           <div v-else-if="it.hint" class="rm-hint" role="presentation">{{ it.hint }}</div>
           <span v-else class="tip-host rm-item-host" v-tooltip.left="it.disabled ? it.disabledTip : ''">
             <button type="button" role="menuitem" class="rm-item"
               :class="{ danger: it.danger, checked: it.checked }" :disabled="it.disabled"
+              :aria-label="it.group ? `${it.group}：${it.label}${it.checked ? '，当前' : ''}` : undefined"
               @click="pick(it)">
               <span class="rm-label">{{ it.label }}</span>
               <svg v-if="it.checked" viewBox="0 0 16 16" width="13" height="13" fill="none"
@@ -38,6 +40,10 @@ export type RowMenuItem = {
   id?: string
   divider?: boolean
   hint?: string
+  /** 小标题：下面几项属于同一组 */
+  heading?: string
+  /** 所属小标题的文字，读屏时和名称一起念 */
+  group?: string
   label?: string
   action?: () => void
   danger?: boolean
@@ -246,6 +252,13 @@ html.dark .rm-item.danger:hover:not(:disabled) {
   height: 1px;
   margin: 4px 6px;
   background: rgba(127, 127, 127, 0.22);
+}
+
+.rm-heading {
+  padding: 6px 10px 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ui-text-muted);
 }
 
 .rm-hint {

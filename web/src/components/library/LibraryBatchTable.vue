@@ -7,10 +7,7 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
-        <div>
-          <h3 class="lbt-title">全部图库 · {{ libs.length }} 个</h3>
-          <p class="lbt-sub">{{ totalPhotos.toLocaleString() }} 张 · 原图 {{ formatSize(totalOriginals) }} · 缓存 {{ cacheText }}</p>
-        </div>
+        <h3 class="lbt-title">全部图库 · {{ libs.length }} 个</h3>
       </div>
     </div>
 
@@ -123,7 +120,7 @@ import { planRowMode } from './batchSelection'
 import OrphanCacheRow from './OrphanCacheRow.vue'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { batchPlan, batchScanPlan, cacheBytesOf, libKindStatus, PREVIEW_MODE_COPY, skipNotes, type CacheKind } from './libraryCachePlan'
-import { formatBytes, formatSize, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
+import { formatBytes, keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type PreviewMode } from './types'
 
 const props = defineProps<{
   libs: LibraryInfo[]
@@ -131,7 +128,6 @@ const props = defineProps<{
   storageByKey: Record<string, StorageParts>
   cacheBytesByKey: Record<string, number>
   cacheReady: boolean
-  totalCacheBytes: number
   otherCacheBytes: number
   otherCacheFiles: number
   hasActiveTask?: boolean
@@ -164,9 +160,6 @@ const emit = defineEmits<{
   (e: 'clean-other-cache'): void
 }>()
 
-const totalPhotos = computed(() => props.libs.reduce((n, l) => n + l.photoCount, 0))
-const totalOriginals = computed(() => props.libs.reduce((n, l) => n + l.totalSize, 0))
-const cacheText = computed(() => (props.cacheReady ? formatBytes(props.totalCacheBytes) : '统计中…'))
 
 const pickedLibs = computed(() => props.libs.filter((l) => props.picked.has(keyOf(l))))
 const allChecked = computed(() => props.libs.length > 0 && pickedLibs.value.length === props.libs.length)
@@ -309,13 +302,6 @@ const removeTip = computed(() => (props.blockingTask ? '有扫描或地名任务
   font-size: var(--sd-fs-section);
   font-weight: 400;
   color: var(--ui-text-highlighted);
-}
-
-.lbt-sub {
-  margin: 2px 0 0;
-  font-size: var(--sd-fs-cap);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-muted);
 }
 
 .lbt-scroll {

@@ -487,22 +487,22 @@ function finalize(preset: PresetLike, params: PresetParams, seg: Segment, ctx: C
   }
 
   const activeDays = new Set(counted.map((p) => p.dayN)).size
-  const unit = params.editedOnly ? '张成片' : '张'
-  const range = seg.dateFrom === seg.dateTo ? seg.dateFrom : `${seg.dateFrom} ~ ${seg.dateTo}`
+  // 日期和张数在草稿里各有字段，依据里不重复；只看成片时计入的是成片数，和草稿的总张数不同，要写出来
+  const countNote = params.editedOnly ? `，共 ${counted.length} 张成片` : ''
   let reason: string
   if (params.maxSpreadMeters != null) {
     reason =
-      `按「${preset.name}」识别：${range}，${days} 天内照片` +
+      `按「${preset.name}」识别：${days} 天内照片` +
       (seg.placeGroupCount > 1 ? `集中在约 ${Math.round(seg.spreadMeters ?? 0)} 米范围内的 ${seg.placeGroupCount} 个地点` : '集中在同一个地点') +
       (peak ? `，${peak.windowHours} 小时内最多拍了 ${peak.photos} 张` : '') +
-      `，共 ${counted.length} ${unit}`
+      countNote
   } else if (params.awayOnly) {
     reason =
-      `按「${preset.name}」识别：在常驻地以外 ${days} 天（${range}），其中 ${seg.awayDays} 天以外地照片为主` +
+      `按「${preset.name}」识别：在常驻地以外 ${days} 天，其中 ${seg.awayDays} 天以外地照片为主` +
       (seg.unknownDays ? `，${seg.unknownDays} 天没有 GPS、夹在中间一并归入` : '') +
-      `，共 ${counted.length} ${unit}`
+      countNote
   } else {
-    reason = `按「${preset.name}」识别：${range} 共 ${days} 天，其中 ${activeDays} 天有照片，共 ${counted.length} ${unit}`
+    reason = `按「${preset.name}」识别：${activeDays === days ? `${days} 天都有照片` : `${days} 天里有 ${activeDays} 天有照片`}${countNote}`
   }
 
   const ids = matched.map((p) => p.id)

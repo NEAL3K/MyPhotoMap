@@ -76,7 +76,6 @@
             </div>
           </div>
           <div v-else class="gf-empty-s">没有匹配的文件名、地点、器材或日期。</div>
-          <div v-if="suggestions.length" class="gf-foot">↑↓ 选择 · Enter 加入 · 输入框为空时 Backspace 删掉最后一项</div>
         </div>
       </Transition>
     </Teleport>
@@ -608,14 +607,6 @@ html.dark .gf-sg {
   flex: none;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--sg-p-muted);
-}
-
-.gf-foot {
-  margin-top: 6px;
-  padding: 6px 10px 2px;
-  border-top: 1px solid var(--sg-p-line);
-  font-size: 12px;
   color: var(--sg-p-muted);
 }
 

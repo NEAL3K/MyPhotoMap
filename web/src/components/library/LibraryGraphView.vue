@@ -10,7 +10,7 @@
         <h3 class="lgv-all-title">全部图库 · {{ libs.length }} 个</h3>
       </div>
       <p class="lgv-all-sub">
-        已选 {{ selectedLibs.length }} 个 · {{ agg.photos.toLocaleString() }} 张 · 原图 {{ formatSize(agg.origBytes) }}
+        {{ agg.photos.toLocaleString() }} 张 · 原图 {{ formatSize(agg.origBytes) }}
       </p>
       <div class="lgv-scope-bar">
         <button ref="scopeBtnRef" type="button" class="lgv-scope-btn" :class="{ open: scopeOpen }"
@@ -57,7 +57,6 @@
     </div>
     <div v-else ref="singleHeadRef" class="lgv-single-head">
       <h4 class="lgv-single-title">空间与维护</h4>
-      <span class="lgv-single-tot">原图 <b>{{ formatSize(agg.origBytes) }}</b></span>
     </div>
 
     <!-- 空间条：悬停或选中节点时对应色块提亮、其他压暗；点某一段等于点对应节点 -->
@@ -1335,17 +1334,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
   letter-spacing: 0.07em;
   color: var(--ui-text-muted);
-}
-
-.lgv-single-tot {
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.lgv-single-tot b {
-  font-weight: 600;
-  color: var(--ui-text-highlighted);
 }
 
 /* 全部图库头部 */
