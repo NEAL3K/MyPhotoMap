@@ -1,7 +1,7 @@
 <template>
   <div class="ds-root">
     <Transition name="ds-fade" appear>
-      <div class="ds-backdrop" aria-hidden="true" @click="onBackdrop"></div>
+      <div class="ds-backdrop" aria-hidden="true" v-on="overlay"></div>
     </Transition>
     <Transition name="ds-pop" appear>
       <div ref="panelEl" class="ds-panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" :style="{ width: `min(${width}px, calc(100vw - 32px))` }">
@@ -21,6 +21,9 @@
  */
 import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 
+import { useOverlayDismiss } from '../../composables/overlayDismiss'
+
+const overlay = useOverlayDismiss(onBackdrop)
 const props = withDefaults(defineProps<{
   title: string
   width?: number
@@ -38,7 +41,8 @@ let opener: HTMLElement | null = null
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
 function focusables(): HTMLElement[] {
-  return Array.from(panelEl.value?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? []).filter((el) => el.offsetParent !== null)
+  return Array.from(panelEl.value?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
+    .filter((el) => el.offsetParent !== null && el.tabIndex >= 0 && !el.closest('[inert]'))
 }
 
 function onBackdrop() {

@@ -25,12 +25,19 @@
           <path v-else d="M12 5v14M19 12l-7 7-7-7" />
         </svg>
       </button>
+      <RouterLink to="/gallery/trash" class="qa-btn" v-tooltip.bottom="'垃圾桶'" :aria-label="trashCount ? `垃圾桶，${trashCount} 张` : '垃圾桶'">
+        <TrashIcon />
+        <span v-if="trashCount" class="qa-count" aria-hidden="true">{{ trashCount }}</span>
+      </RouterLink>
     </div>
   </Transition>
 </template>
 
 <script setup lang="ts">
-/** 画廊工具栏滚出屏幕后固定在右上角的筛选、选择、排序。位置由画廊页的 --qa-top / --qa-right 决定 */
+import { RouterLink } from 'vue-router'
+import TrashIcon from '../trash/TrashIcon.vue'
+
+/** 画廊工具栏滚出屏幕后固定在右上角的筛选、选择、排序、垃圾桶。位置由画廊页的 --qa-top / --qa-right 决定 */
 defineProps<{
   show: boolean
   filterOpen: boolean
@@ -38,6 +45,7 @@ defineProps<{
   selectMode: boolean
   selectDisabled: boolean
   sortAscending: boolean
+  trashCount: number
 }>()
 
 const emit = defineEmits<{ (e: 'filter'): void; (e: 'select'): void; (e: 'sort'): void }>()

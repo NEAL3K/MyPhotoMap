@@ -79,6 +79,20 @@ beforeEach(() => {
   for (const id of ['a', 'b', 'c']) insert.run(id, `${oldRoot}/${id}.jpg`, oldRoot)
 })
 
+describe('扫描清理垃圾桶', () => {
+  it('即使没有缩略图也通知所有窗口重读垃圾桶，批量清理只发一次', async () => {
+    const { scanOnce } = await import('../src/services/scan')
+    fs.mkdirSync(oldRoot, { recursive: true })
+    const db = getDB()
+    db.prepare('INSERT INTO trash (photoId, addedAt) SELECT id, ? FROM photos').run(new Date().toISOString())
+    events = []
+    await scanOnce(oldRoot)
+    await new Promise((r) => setTimeout(r, 60))
+    assert.equal(db.prepare('SELECT COUNT(*) FROM trash').pluck().get(), 0)
+    assert.equal(events.filter((e) => e.type === 'trash-changed').length, 1)
+  })
+})
+
 describe('移除图库', () => {
   it('成功后只通知一次', async () => {
     assert.equal(await call('DELETE', '/api/libraries', { root: oldRoot }), 200)

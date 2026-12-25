@@ -404,6 +404,34 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_dismissed_suggestions_presetId ON dismissed_suggestions(presetId);
 
+  -- 软件里的垃圾桶：放进来的照片，文件还没动。error 是上次没删成的原因（services/recycleBin.ts 的 RecycleFailure）
+  CREATE TABLE IF NOT EXISTS trash (
+    photoId TEXT PRIMARY KEY,
+    addedAt TEXT NOT NULL,
+    filesAtAdd TEXT,
+    error TEXT
+  );
+
+  -- 由软件删除的照片，保留手动数据 30 天，从回收站还原并重新扫描时恢复，到期清除（services/deletedPhotos.ts）。
+  -- placeGroupId / groupName 是当时所在的地点组和它的整组手动地名
+  CREATE TABLE IF NOT EXISTS deleted_photos (
+    photoId TEXT PRIMARY KEY,
+    portfolioPick INTEGER,
+    placeOverride TEXT,
+    placeGroupId INTEGER,
+    groupName TEXT,
+    deletedAt TEXT NOT NULL
+  );
+  -- 上面这些照片的文件：路径、大小、修改时间都对得上才算是原来那张
+  CREATE TABLE IF NOT EXISTS deleted_files (
+    path TEXT PRIMARY KEY,
+    photoId TEXT NOT NULL,
+    fileSize INTEGER,
+    lastModified TEXT,
+    deletedAt TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_deleted_files_photoId ON deleted_files(photoId);
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
   -- 扫描按 storageKey 找已有记录（照片 id 不一定等于 sha1(路径)），没有索引会逐张全表扫
@@ -430,6 +458,10 @@ export function prepareDB() {
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
   // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_fileNames ON photos(storageKey, rawKey)')
+  // 早期预览版的垃圾桶没有记录文件特征。保留原有条目，删除时核对可用的扫描信息。
+  if (!(d.prepare('PRAGMA table_info(trash)').all() as { name: string }[]).some((c) => c.name === 'filesAtAdd')) {
+    d.exec('ALTER TABLE trash ADD COLUMN filesAtAdd TEXT')
+  }
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
   if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')

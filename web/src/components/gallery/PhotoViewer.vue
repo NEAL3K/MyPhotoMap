@@ -1,9 +1,9 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ 'info-open': infoOpen }" role="dialog" aria-modal="true"
+            <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
-                @select="select" @notice="notify" @click.capture="onViewerClickCapture">
+                @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #actions>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
@@ -49,6 +49,29 @@
                         </svg>
                     </button>
                 </template>
+                <template #stage-actions>
+                    <div class="trash-bar">
+                        <slot v-if="review" name="review-actions" />
+                        <template v-else>
+                            <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="'撤销'" aria-label="撤销放进垃圾桶" @click="undoTrash">
+                                <UndoIcon />
+                            </button>
+                            <button v-if="inTrash" type="button" class="restore-btn" @click="toggleTrash">恢复</button>
+                            <button v-else ref="canRef" type="button" class="can-btn can" :class="{ 'drag-to': draggingPhoto, over: overCan }"
+                                v-tooltip.top.dark="'放进垃圾桶'" aria-label="放进垃圾桶" @click="toggleTrash">
+                                <TrashIcon />
+                                <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
+                            </button>
+                        </template>
+                    </div>
+                    <div v-if="ghost" class="drag-ghost" :class="{ over: overCan, dropped: ghost.dropped }" aria-hidden="true"
+                        :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
+                </template>
+                <div class="confirm-host">
+                    <ConfirmDialog v-if="askingTrash" title="把这张照片放进垃圾桶？" confirm-label="放进垃圾桶" danger skip-id="trash.put"
+                        @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
+                </div>
+
                 <!-- 底部胶片条：使用方可换成自己的条（如相册的齿孔胶片） -->
                 <template v-if="$slots.filmstrip" #filmstrip="strip">
                     <slot name="filmstrip" v-bind="strip" />
@@ -244,7 +267,15 @@ import {
     formatWhiteBalance,
 } from '../../utils/shootingInfo'
 
+import ConfirmDialog from '../album/ConfirmDialog.vue'
+import TrashIcon from '../trash/TrashIcon.vue'
+import UndoIcon from '../trash/UndoIcon.vue'
+import { useViewerTrash } from '../trash/useViewerTrash'
+import { useMotion } from '../../composables/motion'
+
 const props = defineProps<{
+    review?: boolean
+    reviewBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
     // 当前查看的照片 id，为 null 时关闭
@@ -289,6 +320,14 @@ async function togglePortfolio() {
 // 选择器是弹出层；Esc 由它先处理（先收起新建输入，再关闭它），不会同时关闭查看器，输入框里敲字也不触发下面的快捷键
 const albumPickerOpen = ref(false)
 const { notice, notify } = useNotice()
+const { isLow } = useMotion()
+const frameRef = computed(() => viewRef.value?.frameRef ?? null)
+const isZoomed = computed(() => !!viewRef.value?.isZoomed)
+// ---- 垃圾桶 ----
+const {
+    trash, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
+    toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
+ } = useViewerTrash({ photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
 
 // 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
 const albumCount = ref(0)
@@ -456,7 +495,7 @@ const shortcutRows = computed(() => {
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (placeDialogOpen.value || settingsOpen.value) return
+    if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -484,6 +523,14 @@ function onKeydown(e: KeyboardEvent) {
         infoOpen.value = !infoOpen.value
     }
     else if (albumPickerOpen.value && matches(e, 'viewer.source')) return
+    else if (matches(e, 'viewer.trash')) {
+        if (albumPickerOpen.value || e.repeat) return
+        askTrash()
+    }
+    else if (matches(e, 'viewer.undoTrash')) {
+        if (albumPickerOpen.value || e.repeat || !canUndo.value) return
+        void undoTrash()
+    }
     else if (!viewRef.value?.handleKey(e)) return
     e.preventDefault()
 }
@@ -915,6 +962,147 @@ const postProcess = computed(() => {
 .pill-btn.active {
     background: var(--v-btn-hover);
     color: var(--v-text);
+}
+
+/* ---- 右下角：垃圾桶 ---- */
+/* 垃圾桶里的照片变暗；从图标里出来的动画放完之前先不显示 */
+.viewer :deep(.frame .zoom-layer) {
+    transition: opacity 0.2s ease;
+}
+
+.restore-btn {
+    padding: 8px 20px;
+    border-radius: 99px;
+    border: 1px solid #fff6;
+    background: #181818cc;
+    font: inherit;
+    color: white;
+    cursor: pointer;
+}
+
+.viewer.in-trash :deep(.zoom-layer) {
+    opacity: 0.35;
+}
+
+.viewer.returning :deep(.frame) {
+    visibility: hidden;
+}
+
+.trash-bar {
+    position: absolute;
+    z-index: 2;
+    right: var(--v-card-gap);
+    bottom: calc(var(--v-film-h) + var(--v-seq-h) + 4px);
+    display: flex;
+    gap: 6px;
+    transition: transform var(--v-sidebar-dur) var(--v-sidebar-ease);
+}
+
+/* 信息卡片展开时跟着「下一张」一起让开 */
+.viewer.info-open .trash-bar {
+    transform: translateX(calc(-1 * var(--v-stage-reserve)));
+}
+
+.can-btn {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--v-text);
+    opacity: 0.5;
+    cursor: pointer;
+    transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease, scale 0.2s ease;
+}
+
+.can-btn svg {
+    width: 22px;
+    height: 22px;
+    filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7));
+}
+
+.can-btn:hover,
+.can-btn:focus-visible {
+    opacity: 1;
+}
+
+.can-btn:focus-visible {
+    outline: 2px solid var(--v-text);
+    outline-offset: 2px;
+}
+
+.can.drag-to {
+    z-index: 1;
+    background: #4a4744;
+    opacity: 1;
+    scale: 1.5;
+}
+
+.can.drag-to.over {
+    background: #c4453a;
+    scale: 1.72;
+}
+
+.can-count {
+    position: absolute;
+    top: 1px;
+    right: 0;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #f5f1eb;
+    color: #1f1d1a;
+    font-family: var(--font-kaiti);
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.drag-ghost {
+    position: fixed;
+    z-index: 4;
+    width: 150px;
+    translate: -50% -50%;
+    pointer-events: none;
+    transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.drag-ghost img {
+    display: block;
+    width: 100%;
+    border-radius: 6px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.drag-ghost.over {
+    transform: scale(0.5);
+}
+
+.drag-ghost.dropped {
+    transform: scale(0.05);
+    opacity: 0;
+}
+
+/* 确认框跟随日夜模式，不用大图的深色 */
+.confirm-host {
+    --p-text: #1a1814;
+    --p-muted: #7a7366;
+    --p-line: rgba(26, 24, 20, 0.16);
+
+    position: relative;
+    z-index: 5;
+    font-family: var(--font-kaiti);
+}
+
+html.dark .confirm-host {
+    --p-text: #ece8df;
+    --p-muted: #9d968a;
+    --p-line: rgba(236, 232, 223, 0.18);
 }
 
 .pill-btn:focus-visible {
@@ -1371,7 +1559,11 @@ html.dark .copy-btn.done {
     cursor: default;
 }
 
-html[data-motion='low'] .copy-btn {
+html[data-motion='low'] .copy-btn,
+:global(html[data-motion='low'] .viewer .trash-bar),
+:global(html[data-motion='low'] .viewer .can-btn),
+:global(html[data-motion='low'] .viewer .drag-ghost),
+:global(html[data-motion='low'] .viewer .zoom-layer) {
     transition: none;
 }
 

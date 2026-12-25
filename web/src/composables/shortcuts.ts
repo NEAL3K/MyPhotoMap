@@ -20,6 +20,8 @@ export type ShortcutId =
   | 'viewer.info'
   | 'viewer.confirmPlace'
   | 'viewer.source'
+  | 'viewer.trash'
+  | 'viewer.undoTrash'
   | 'suggest.dismiss'
   | 'suggest.restore'
   | 'globe.replay'
@@ -44,6 +46,8 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
+  { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
+  { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
   { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', defaultKey: 'x' },
   { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '仅限已忽略列表里的条目', defaultKey: 'r' },
   { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },

@@ -157,7 +157,7 @@ const tab = ref<Tab>('all')
 const currentId = ref<string | null>(null)
 type Pane = { currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
-const { notice, notify, clear: clearNotice } = useNotice()
+const { notice, notify, clear: clearNotice } = useNotice(undefined, 10_000)
 const fail = (what: string, e: any) => notify(`${what}失败：${e?.message || String(e)}`, true)
 /** 关闭后丢弃迟到的响应 */
 let openToken = 0

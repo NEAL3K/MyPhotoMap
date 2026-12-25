@@ -73,6 +73,7 @@ function close() {
 function pick(it: RowMenuItem) {
   if (it.disabled || !it.action) return
   close()
+  btnRef.value?.focus({ preventScroll: true })
   it.action()
 }
 

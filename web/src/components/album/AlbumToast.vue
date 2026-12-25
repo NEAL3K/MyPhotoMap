@@ -77,13 +77,17 @@ html.dark .v-album.error {
   border-color: #ff9a9d;
 }
 
+/* 查看器内的通知和全局操作结果都要给胶片条留出位置。 */
+:global(body:has(.viewer)) {
+  --viewer-toast-bottom: 190px;
+}
+
 .v-viewer {
   background: rgba(24, 24, 30, 0.94);
   color: #f2f2f2;
   border: 1px solid rgba(255, 255, 255, 0.18);
   backdrop-filter: blur(12px);
-  /* 查看器里提示放在胶片条上方 */
-  bottom: 190px;
+  bottom: var(--viewer-toast-bottom, 88px);
 }
 
 .album-toast.error {

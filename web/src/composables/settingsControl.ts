@@ -5,7 +5,7 @@ import { ref } from 'vue'
 import type { CategoryId } from '../components/settings/registry'
 
 export const settingsOpen = ref(false)
-export const settingsCategory = ref<CategoryId>('appearance')
+export const settingsCategory = ref<CategoryId>('general')
 export const settingsFocus = ref<string | null>(null)
 export const settingsFocusNonce = ref(0)
 
@@ -14,7 +14,7 @@ export const libraryRoot = ref<string | undefined>(undefined)
 export const libraryStartAdd = ref(false)
 
 export function openSettings(category?: CategoryId, focus?: string) {
-  if (category) settingsCategory.value = category
+  settingsCategory.value = category ?? 'general'
   if (focus) {
     settingsFocus.value = focus
     settingsFocusNonce.value++

@@ -1,5 +1,5 @@
 <template>
-  <div class="gallery-page" :class="`nav-${navStyle}`">
+  <div class="gallery-page gallery-theme" :class="`nav-${navStyle}`">
     <PageTopBar title="时光画廊" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
 
     <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
@@ -16,7 +16,7 @@
 
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
     <GalleryQuickActions :show="toolbarAway" :filter-open="floating" :filter-count="activeDimCount"
-      :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending"
+      :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending" :trash-count="trash.count"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
 
     <!-- 当前月标题滚出去后固定在导航下面的一行 -->
@@ -84,6 +84,10 @@
                 </svg>
                 {{ loading ? '加载中…' : '刷新' }}
               </button>
+              <RouterLink to="/gallery/trash" class="pill trash-pill" v-tooltip.bottom="'垃圾桶'" :aria-label="trash.count ? `垃圾桶，${trash.count} 张` : '垃圾桶'">
+                <TrashIcon width="16" height="16" />
+                <span v-if="trash.count" class="filter-dot" aria-hidden="true">{{ trash.count }}</span>
+              </RouterLink>
             </div>
           </div>
 
@@ -229,19 +233,8 @@
     <TimelineNav :groups="groupedPhotos" />
 
     <!-- 选择模式的批量操作条 -->
-    <Transition name="sel-bar">
-      <div v-if="selectMode" class="sel-bar" role="toolbar" aria-label="批量操作">
-        <!-- 张数与全选按钮的文字叠放一份隐藏的最长写法占位，数字或文字变化时操作条不左右移动 -->
-        <span class="sel-count sel-fixed">
-          <span class="sel-ghost" aria-hidden="true">已选 {{ photos.length }} 张</span>
-          <span>已选 {{ selectedPhotoIds.length }} 张</span>
-        </span>
-        <button class="pill" :disabled="!cardPhotoIds.size" @click="toggleSelectAll">
-          <span class="sel-fixed">
-            <span class="sel-ghost" aria-hidden="true">取消全选</span>
-            <span>{{ allSelected ? '取消全选' : '全选' }}</span>
-          </span>
-        </button>
+    <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length"
+      :all-selected="allSelected" @all="toggleSelectAll" @exit="exitSelectMode">
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'add' }" :disabled="!selectedPhotoIds.length"
             @click="togglePicker('add')">加入相册…</button>
@@ -254,9 +247,12 @@
           <AlbumPicker v-if="picker === 'remove'" mode="remove" variant="gallery" placement="up" align="left"
             :photo-ids="selectedPhotoIds" @close="picker = null" @notice="notify" />
         </div>
-        <button class="pill" @click="exitSelectMode">取消</button>
-      </div>
-    </Transition>
+        <button class="pill" :disabled="!selectedPhotoIds.length || moving" @click="moveSelection">
+          {{ restoring ? '恢复' : '放进垃圾桶' }}
+        </button>
+    </SelectionBar>
+    <ConfirmDialog v-if="pendingIds" :title="`把 ${pendingIds.length} 张照片放进垃圾桶？`" confirm-label="放进垃圾桶"
+      danger skip-id="trash.put" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
     <AlbumToast :notice="notice" variant="gallery" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
@@ -278,8 +274,13 @@
 
 <script setup lang="ts">
 import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
+import { useTrashStore } from '../stores/trash'
+import SelectionBar from '../components/gallery/SelectionBar.vue'
+import ConfirmDialog from '../components/album/ConfirmDialog.vue'
+import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
+import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'
@@ -308,8 +309,8 @@ import GalleryQuickActions from '../components/gallery/GalleryQuickActions.vue'
 import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { useNavStyle } from '../composables/navStyle'
 import type { AlbumSummary } from '../utils/albumsApi'
-import { useNotice } from '../composables/useNotice'
-import { isAllSelected, reselect, toggleAllSelected } from '../utils/gallerySelection'
+import { showResult, useNotice } from '../composables/useNotice'
+import { selectCard, isAllSelected, reselect, toggleAllSelected } from '../utils/gallerySelection'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
@@ -332,6 +333,7 @@ markIrisPlayed()
 const route = useRoute()
 const router = useRouter()
 const store = usePhotosStore()
+const trash = useTrashStore()
 const photos = computed(() => store.items)
 const loading = computed(() => store.loading)
 const error = computed(() => store.error)
@@ -729,7 +731,47 @@ const selectMode = ref(false)
 const selected = ref<ReadonlySet<string>>(new Set())
 const EMPTY_KEYS: ReadonlySet<string> = new Set()
 const picker = ref<'add' | 'remove' | null>(null)
-const { notice, notify } = useNotice()
+const { notice, notify, clear: clearNotice } = useNotice()
+const pendingIds = ref<string[] | null>(null)
+const moving = ref(false)
+const restoring = computed(() => selectedPhotoIds.value.length > 0 && selectedPhotoIds.value.every((id) => trash.has(id)))
+function moveSelection() {
+  if (moving.value || pendingIds.value || !selectedPhotoIds.value.length) return
+  if (!restoring.value && isSkipped('trash.put') && repeatedClick('trash.put')) return
+  picker.value = null
+  const ids = selectedPhotoIds.value.filter((id) => trash.has(id) === restoring.value)
+  if (restoring.value || isSkipped('trash.put')) void movePhotos(ids, restoring.value)
+  else pendingIds.value = ids
+}
+
+async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmChoice) {
+  pendingIds.value = null
+  moving.value = true
+  try {
+    const undo = restore ? await trash.putBack(ids) : null
+    if (!restore) {
+      await trash.add({ ids })
+      void rememberConfirm(remember)
+    }
+    exitSelectMode()
+    notify(`${restore ? '已恢复' : '已放进垃圾桶'} ${ids.length} 张`, false, {
+      label: '撤销',
+      run: async () => {
+        clearNotice()
+        try {
+          if (undo) await trash.add(undo)
+          else await trash.putBack(ids)
+        } catch (e) {
+          notify(`撤销失败：${(e as Error).message}`, true)
+        }
+      },
+    })
+  } catch (e) {
+    showResult(`操作失败：${(e as Error).message}`, true)
+  } finally {
+    moving.value = false
+  }
+}
 // Shift+点击的起点：上一次点击的卡片
 let anchorKey: string | null = null
 
@@ -795,20 +837,7 @@ function togglePicker(kind: 'add' | 'remove') {
 function onCardSelect(photo: Photo, shift: boolean) {
   selectMode.value = true // 右键菜单的「选择」在选择模式外调用：进入选择模式并选中这张
   const key = photo.id
-  const next = new Set(selected.value)
-  const order = visibleCardKeys.value
-  const from = shift && anchorKey ? order.indexOf(anchorKey) : -1
-  const to = order.indexOf(key)
-  if (from >= 0 && to >= 0) {
-    // Shift+点击：把起点与这张之间（含两端）全部选上
-    const [a, b] = from <= to ? [from, to] : [to, from]
-    for (let i = a; i <= b; i++) next.add(order[i])
-  } else if (next.has(key)) {
-    next.delete(key)
-  } else {
-    next.add(key)
-  }
-  selected.value = next
+  selected.value = selectCard(selected.value, visibleCardKeys.value, key, anchorKey, shift)
   anchorKey = key
 }
 
@@ -1040,197 +1069,21 @@ onMounted(() => {
 })
 </script>
 
+<style scoped src="../components/gallery/galleryPills.css"></style>
+<style src="../components/gallery/galleryTheme.css"></style>
+<style scoped src="../components/gallery/galleryVeil.css"></style>
 <style scoped>
-/* 画廊主题变量（日间默认，夜间在下方覆盖），子组件通过继承使用 */
 .gallery-page {
-  /* 全局 body 是系统字体；整页默认楷体，子元素未写字体时继承这里，显式写了字体的（如数据字体）不受影响 */
-  font-family: var(--font-kaiti);
-  --g-bg: #faf7f0;
-  --g-bg-image: radial-gradient(ellipse at 15% 0%, rgba(168, 129, 42, 0.08), transparent 55%),
-    radial-gradient(ellipse at 90% 100%, rgba(168, 129, 42, 0.06), transparent 50%);
-  --g-surface: rgba(120, 95, 40, 0.07);
-  --g-panel: rgba(255, 252, 245, 0.78);
-  --g-panel-solid: #fffdf8;
-  /* 浮层（选择模式操作条、选相册弹层、操作提示）：半透明毛玻璃 */
-  --g-float-bg: rgba(255, 253, 248, 0.9);
-  --g-float-border: rgba(120, 95, 40, 0.16);
-  --g-float-hover: rgba(120, 95, 40, 0.07);
-  --g-bar-bg: rgba(250, 247, 240, 0.78);
-  --g-bar-bg-solid: rgba(250, 247, 240, 0.97);
-  --g-text: #3a3225;
-  --g-text-muted: #8a7d66;
-  --g-accent: #a8812a;
-  --g-month: #4f6680;
-  --g-border: rgba(120, 95, 40, 0.16);
-  --g-shadow: 0 2px 10px rgba(90, 70, 30, 0.14);
-  --g-shadow-hover: 0 12px 28px rgba(90, 70, 30, 0.28);
-  --g-dot-glow: none;
-  --g-stars-opacity: 0;
-  --g-nebula-opacity: 0;
-
-  /* 供复用的 FilterSentence 与新建相册对话框使用 */
-  --p-bg: var(--g-panel-solid);
-  --p-text: var(--g-text);
-  --p-muted: var(--g-text-muted);
-  --p-line: var(--g-border);
-
   position: relative;
   min-height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: var(--g-bg);
-  background-image: var(--g-bg-image);
-  color: var(--g-text);
-  transition: background-color 0.4s ease, color 0.4s ease;
 
   /* 固定行的位置与高度；标题跳转落点（--pin-scroll-margin）跟着它，让目标停在固定行下面 */
   --pin-top: 80px;
   --pin-h: 44px;
   --pin-right-space: 0px;
   --pin-scroll-margin: calc(var(--pin-top) + var(--pin-h) + 4px);
-}
-
-:global(.dark .gallery-page) {
-  /* 深空：近黑深蓝底；星云/暗角在固定层 ::after 上（背景图在超长页面上会被拉伸而不可见） */
-  --g-bg: #05070f;
-  --g-bg-image: none;
-  --g-surface: rgba(150, 170, 255, 0.05);
-  --g-panel: rgba(10, 15, 34, 0.74);
-  --g-panel-solid: #0c1226;
-  /* 浮层夜间用中性的深灰毛玻璃（与查看器里的弹层一致），不用深蓝 */
-  --g-float-bg: rgba(22, 22, 28, 0.88);
-  --g-float-border: rgba(255, 255, 255, 0.12);
-  --g-float-hover: rgba(255, 255, 255, 0.07);
-  --g-bar-bg: rgba(5, 7, 15, 0.62);
-  --g-bar-bg-solid: rgba(5, 7, 15, 0.97);
-  --g-text: #e6e9f5;
-  --g-text-muted: #8d97b8;
-  --g-accent: #f0e68c;
-  --g-month: #b4c3ea;
-  --g-border: rgba(150, 170, 255, 0.12);
-  --g-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
-  --g-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.8);
-  --g-dot-glow: 0 0 8px rgba(240, 230, 140, 0.8);
-  --g-stars-opacity: 1;
-  --g-nebula-opacity: 1;
-}
-
-/* 夜间星云与暗角：固定在视口，位于星点和内容之下，不拦截指针 */
-.gallery-page::after,
-.top-cover::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  right: var(--scroll-lock-w, 0px); /* 查看器锁定滚动期间让出滚动条的宽度，见 useScrollLock */
-  z-index: 0;
-  pointer-events: none;
-  opacity: var(--g-nebula-opacity);
-  transition: opacity 0.4s ease;
-  background:
-    radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.45) 100%),
-    radial-gradient(ellipse at 15% 10%, rgba(48, 62, 140, 0.22), transparent 60%),
-    radial-gradient(ellipse at 85% 90%, rgba(90, 50, 130, 0.14), transparent 55%),
-    radial-gradient(ellipse at 50% 50%, rgba(240, 230, 140, 0.03), transparent 60%);
-}
-
-/* ===== 夜空背景「银河」（html[data-night-sky='milkyway']）：仅夜间可见，替换星云 ===== */
-/* 可调参数：角度、带宽、亮度都在这里（变量继承给 ::after 与 .sky-band-stars） */
-:global(html[data-night-sky='milkyway'] .gallery-page) {
-  --mw-angle: 158deg;      /* 光带法线方向角：光带从左下(0,85%)斜向右上(100%,15%) */
-  --mw-spread: 18%;        /* 光带半宽（沿法线方向，占渐变线长度） */
-  --mw-core: 0.08;         /* 光带中心亮度（alpha） */
-  --mw-core2: 0.04;        /* 更窄内核额外亮度（alpha） */
-  --mw-inner: 5%;          /* 内核半宽 */
-}
-
-:global(html[data-night-sky='milkyway'] .gallery-page::after),
-:global(html[data-night-sky='milkyway'] .gallery-page .top-cover::after) {
-  background:
-    /* 抗色带噪点（约 4%，160px 平铺） */
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='.04'/></svg>") 0 0 / 160px 160px,
-    /* 暗角 */
-    radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.45) 100%),
-    /* 沿光带的椭圆光斑（≤ .06），银心处略带暖色 */
-    radial-gradient(ellipse 26% 11% at 20% 71%, rgba(170, 185, 235, 0.04), transparent),
-    radial-gradient(ellipse 22% 9% at 40% 57%, rgba(190, 200, 245, 0.05), transparent),
-    radial-gradient(ellipse 20% 10% at 56% 46%, rgba(255, 224, 170, 0.06), transparent),
-    radial-gradient(ellipse 24% 9% at 76% 31%, rgba(175, 190, 240, 0.045), transparent),
-    radial-gradient(ellipse 16% 7% at 92% 21%, rgba(170, 180, 230, 0.03), transparent),
-    /* 更窄更亮的内核 */
-    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-inner)), rgba(190, 200, 240, var(--mw-core2)) 50%, transparent calc(50% + var(--mw-inner))),
-    /* 光带主体 */
-    linear-gradient(var(--mw-angle),
-      transparent calc(50% - var(--mw-spread)),
-      rgba(170, 180, 230, calc(var(--mw-core) * 0.45)) calc(50% - var(--mw-spread) * 0.5),
-      rgba(170, 180, 230, var(--mw-core)) 50%,
-      rgba(170, 180, 230, calc(var(--mw-core) * 0.45)) calc(50% + var(--mw-spread) * 0.5),
-      transparent calc(50% + var(--mw-spread)));
-}
-
-/* 沿光带更密的星点 + 暗尘带：蒙版限定在光带内，位于内容之下、星点层之上 */
-.sky-band-stars {
-  display: none;
-}
-
-:global(html[data-night-sky='milkyway'] .gallery-page .sky-band-stars) {
-  display: block;
-  position: fixed;
-  inset: 0;
-  right: var(--scroll-lock-w, 0px);
-  z-index: 1;
-  pointer-events: none;
-  opacity: var(--g-stars-opacity);
-  background-image:
-    radial-gradient(1px 1px at 14% 22%, rgba(255, 255, 255, 0.55), transparent),
-    radial-gradient(1px 1px at 63% 41%, rgba(210, 220, 255, 0.5), transparent),
-    radial-gradient(1.2px 1.2px at 37% 77%, rgba(255, 255, 255, 0.45), transparent),
-    radial-gradient(1px 1px at 81% 63%, rgba(255, 235, 200, 0.45), transparent),
-    radial-gradient(1px 1px at 49% 9%, rgba(255, 255, 255, 0.4), transparent),
-    radial-gradient(1px 1px at 92% 90%, rgba(200, 215, 255, 0.45), transparent),
-    radial-gradient(1px 1px at 25% 52%, rgba(255, 255, 255, 0.35), transparent),
-    /* 暗尘带：偏离中心线的两条细长条 */
-    linear-gradient(var(--mw-angle), transparent 45%, rgba(0, 0, 0, 0.22) 46%, transparent 47.4%),
-    linear-gradient(var(--mw-angle), transparent 53.5%, rgba(0, 0, 0, 0.18) 54.5%, transparent 55.6%);
-  background-size: 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 131px 131px, 100% 100%, 100% 100%;
-  -webkit-mask-image:
-    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-spread) * 1.1), #000 calc(50% - var(--mw-spread) * 0.3), #000 calc(50% + var(--mw-spread) * 0.3), transparent calc(50% + var(--mw-spread) * 1.1)),
-    radial-gradient(ellipse at 50% 50%, #000 35%, transparent 80%);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(var(--mw-angle), transparent calc(50% - var(--mw-spread) * 1.1), #000 calc(50% - var(--mw-spread) * 0.3), #000 calc(50% + var(--mw-spread) * 0.3), transparent calc(50% + var(--mw-spread) * 1.1)),
-    radial-gradient(ellipse at 50% 50%, #000 35%, transparent 80%);
-  mask-composite: intersect;
-}
-
-/* 纯 CSS 星点（仅夜间可见），固定在视口中 */
-.gallery-page::before,
-.top-cover::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  right: var(--scroll-lock-w, 0px);
-  z-index: 1;
-  pointer-events: none;
-  opacity: var(--g-stars-opacity);
-  transition: opacity 0.4s ease;
-  background-image:
-    radial-gradient(1px 1px at 12% 18%, rgba(255, 255, 255, 0.8), transparent),
-    radial-gradient(1px 1px at 27% 64%, rgba(255, 255, 255, 0.6), transparent),
-    radial-gradient(1.5px 1.5px at 41% 32%, rgba(255, 255, 255, 0.85), transparent),
-    radial-gradient(1px 1px at 58% 78%, rgba(255, 255, 255, 0.55), transparent),
-    radial-gradient(1px 1px at 66% 14%, rgba(255, 255, 255, 0.7), transparent),
-    radial-gradient(1.5px 1.5px at 79% 52%, rgba(240, 230, 140, 0.8), transparent),
-    radial-gradient(1px 1px at 91% 83%, rgba(255, 255, 255, 0.6), transparent),
-    radial-gradient(1px 1px at 5% 88%, rgba(255, 255, 255, 0.5), transparent),
-    radial-gradient(1px 1px at 35% 92%, rgba(255, 255, 255, 0.55), transparent),
-    radial-gradient(1px 1px at 96% 30%, rgba(255, 255, 255, 0.65), transparent);
-  background-size: 360px 360px;
-}
-
-/* 低动效：隐藏星点层以减少合成开销 */
-:global(html[data-motion='low'] .gallery-page::before),
-:global(html[data-motion='low'] .gallery-page .top-cover::before) {
-  display: none;
 }
 
 main {
@@ -1332,40 +1185,6 @@ main {
 }
 
 /* 滚下去后顶部导航下面的底色：让导航压在亮照片上也看得清。在照片之上、顶栏（20）之下 */
-.top-veil {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: var(--scroll-lock-w, 0px);
-  height: 112px;
-  z-index: 19;
-  pointer-events: none;
-  background: linear-gradient(
-    var(--g-bg) 30%,
-    color-mix(in srgb, var(--g-bg) 92%, transparent) 62%,
-    transparent
-  );
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.top-veil.on {
-  opacity: 1;
-}
-
-/* 页面背景的复制层：底色、暖光与页面同一套变量，星云和星点与页面层共用下面的规则。排在 .top-veil 之后、盖住它 */
-.top-cover {
-  position: fixed;
-  inset: 0;
-  right: var(--scroll-lock-w, 0px);
-  z-index: 19;
-  visibility: hidden;
-  background-color: var(--g-bg);
-  background-image: var(--g-bg-image);
-  background-repeat: no-repeat;
-  transition: background-color 0.4s ease;
-}
-
 /* 固定图标与就地筛选条的位置：标尺 / 经典导航在宽屏时右上角是空的，图标放进顶栏那一行；
    胶片条占满整行、窄窗口放不下时，图标放到顶栏下面（右侧让开时间轴） */
 .gallery-page {
@@ -1437,107 +1256,6 @@ main {
   line-height: 16px;
   text-align: center;
   font-variant-numeric: tabular-nums;
-}
-
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--g-border);
-  background: var(--g-surface);
-  color: var(--g-text);
-  /* button 默认不继承字体，需显式指定楷体 */
-  font-family: var(--font-kaiti);
-  font-size: 15px;
-  cursor: pointer;
-  transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.15s;
-}
-
-.pill:hover:not(:disabled),
-.pill.active {
-  border-color: var(--g-accent);
-  color: var(--g-accent);
-}
-
-.pill:active:not(:disabled) {
-  transform: scale(0.96);
-}
-
-.pill:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* 选择模式底部的批量操作条：固定在视口底部居中，高于照片流与时间轴，低于查看器 */
-.sel-bar {
-  position: fixed;
-  /* 居中于“去掉滚动条的视口”：查看器锁定滚动期间滚动条消失，向左补回一半宽度（见 useScrollLock） */
-  left: calc(50% - var(--scroll-lock-w, 0px) / 2);
-  bottom: 24px;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  /* left: 50% 定位下，收缩宽度默认只能用到视口右半边：按内容取宽，放不下时才换行 */
-  width: max-content;
-  flex-wrap: wrap;
-  justify-content: center;
-  max-width: calc(100vw - 32px);
-  padding: 8px 14px;
-  border: 1px solid var(--g-float-border);
-  /* 单行时是胶囊形，窄窗口换行后不会变成椭圆 */
-  border-radius: 28px;
-  background: var(--g-float-bg);
-  backdrop-filter: blur(16px) saturate(1.2);
-  box-shadow: var(--g-shadow-hover);
-  transform: translateX(-50%);
-}
-
-/* 操作条里的按钮跟随浮层配色，不用页面上带蓝调的底色 */
-.sel-bar .pill {
-  border-color: var(--g-float-border);
-  background: var(--g-float-hover);
-  white-space: nowrap;
-}
-
-.sel-fixed {
-  display: inline-grid;
-  justify-items: center;
-}
-
-.sel-fixed > * {
-  grid-area: 1 / 1;
-}
-
-.sel-ghost {
-  visibility: hidden;
-}
-
-.sel-count {
-  padding-right: 4px;
-  font-family: var(--font-kaiti);
-  font-size: 16px;
-  color: var(--g-text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* 选择器相对触发按钮定位，所以按钮与选择器共用一个相对定位的容器 */
-.sel-anchor {
-  position: relative;
-}
-
-.sel-bar-enter-active,
-.sel-bar-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-
-.sel-bar-enter-from,
-.sel-bar-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 12px);
 }
 
 .refresh-icon.spinning {

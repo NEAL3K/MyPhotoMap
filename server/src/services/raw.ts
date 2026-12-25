@@ -89,6 +89,17 @@ export type RawImage = {
   preview: (Size & { jpeg: Buffer }) | null
 }
 
+/** 扫描用：先只查各张预览图的尺寸，要用哪张再读哪张 */
+export type RawPictures = {
+  tags: Record<string, any>
+  photo: Size | null
+  /** 像素最多的那张，和 RawImage.preview 是同一张 */
+  best: RawPicture | null
+  /** 其余的，从小到大 */
+  smaller: RawPicture[]
+}
+export type RawPicture = Size & { read: () => Promise<Buffer> }
+
 /** 佳能早期的 CRW 没有通用的方向标签，只写要顺时针转多少度 */
 export const orientationFromRotation = (degrees: unknown): number | undefined =>
   ({ 90: 6, 180: 3, 270: 8 } as Record<string, number>)[String(degrees)]
@@ -159,8 +170,43 @@ const isPictureLayer = (l: Layer): boolean =>
   l.color && l.offset > 0 && l.bytes > 0 &&
   (l.compression === 'JPEG' || (l.compression === 'Uncompressed' && l.bytes === l.width * l.height * 3 && Math.max(l.width, l.height) >= MIN_PLAIN_EDGE))
 
+// 尺寸写在 JPEG 开头，读这么多够了
+const JPEG_HEAD_BYTES = 128 * 1024
+
+/** 按 ExifTool 给出的位置只读 JPEG 开头，查出尺寸；位置不对、读不出返回 null */
+async function sizeAt(file: string, offset: number, bytes: number): Promise<Size | null> {
+  if (!(offset > 0)) return null
+  const handle = await fsp.open(file, 'r')
+  try {
+    if (offset + bytes > (await handle.stat()).size) return null // 文件不完整
+    const head = Buffer.alloc(Math.min(bytes, JPEG_HEAD_BYTES))
+    const { bytesRead } = await handle.read(head, 0, head.length, offset)
+    return jpegSize(head.subarray(0, bytesRead))
+  } finally {
+    await handle.close()
+  }
+}
+
+async function readAt(file: string, offset: number, bytes: number): Promise<Buffer> {
+  const handle = await fsp.open(file, 'r')
+  try {
+    const buffer = Buffer.alloc(bytes)
+    const { bytesRead } = await handle.read(buffer, 0, bytes, offset)
+    if (bytesRead < bytes) throw new Error('unexpected end of file')
+    return buffer
+  } finally {
+    await handle.close()
+  }
+}
+
 /** 读一个 RAW 文件。文件读不了或不是 RAW 时抛错；是 RAW 但没有自带预览图时 preview 为 null */
 export async function readRawImage(file: string): Promise<RawImage> {
+  const { tags, photo, best } = await listRawPictures(file)
+  return { tags, photo, preview: best && { width: best.width, height: best.height, jpeg: await best.read() } }
+}
+
+/** 列出 RAW 里能用的预览图。抛错的规则同 readRawImage */
+export async function listRawPictures(file: string): Promise<RawPictures> {
   await fsp.access(file, fs.constants.R_OK)
   const { tags, raw } = await readExifTags(file, true)
   // 个别格式（ARQ）ExifTool 认得出，但没有给它图片类的 MIME
@@ -175,23 +221,36 @@ export async function readRawImage(file: string): Promise<RawImage> {
     .map(([tag, v]) => ({ tag, bytes: Number((v as { bytes?: unknown } | null)?.bytes) }))
     .filter((c) => c.bytes > 0 && !/(Offsets|ByteCounts)$/.test(c.tag))
   const candidates = [
-    ...tagged.map((c) => ({ bytes: c.bytes, read: () => extractTag(file, c.tag) })),
+    ...tagged.map((c) => ({ bytes: c.bytes, offset: Number(raw[`${c.tag}Start`]), read: () => extractTag(file, c.tag) })),
     // 大小相同的就是上面已经列出的那一份
-    ...layers.filter((l) => isPictureLayer(l) && !tagged.some((c) => c.bytes === l.bytes)).map((l) => ({ bytes: l.bytes, read: () => readLayer(file, l) })),
+    ...layers.filter((l) => isPictureLayer(l) && !tagged.some((c) => c.bytes === l.bytes))
+      .map((l) => ({ bytes: l.bytes, offset: l.compression === 'JPEG' ? l.offset : 0, read: () => readLayer(file, l) })),
   ].sort((a, b) => b.bytes - a.bytes)
 
-  let best: (Size & { data: Buffer }) | null = null
+  const found: RawPicture[] = []
+  let best: RawPicture | null = null
   for (const c of candidates) {
-    // 已经和照片一样大，不会有更大的了
-    if (best && sensor && best.width * best.height >= sensor.width * sensor.height * 0.95) break
-    const data = await c.read()
-    const size = data && jpegSize(data)
-    if (size && (!best || size.width * size.height > best.width * best.height)) best = { ...size, data }
+    // 已经和照片一样大，不会有更大的了；再往后只为找小图
+    const enough = !!(best && sensor && best.width * best.height >= sensor.width * sensor.height * 0.95)
+    // 有位置的只读开头查尺寸；没有位置的只能整张取出来，够大了就不再取
+    let size = await sizeAt(file, c.offset, c.bytes)
+    let read = () => readAt(file, c.offset, c.bytes)
+    if (!size) {
+      if (enough) continue
+      const data = await c.read()
+      size = data && jpegSize(data)
+      if (!data || !size) continue
+      read = async () => data
+    }
+    const picture: RawPicture = { ...displaySize(size, orientation), read: async () => withOrientation(await read(), orientation) }
+    found.push(picture)
+    if (!best || (!enough && size.width * size.height > best.width * best.height)) best = picture
   }
   return {
     tags,
     photo: sensor ? displaySize(sensor, orientation) : null,
-    preview: best ? { ...displaySize(best, orientation), jpeg: withOrientation(best.data, orientation) } : null,
+    best,
+    smaller: found.filter((p) => p !== best).sort((a, b) => a.width * a.height - b.width * b.height),
   }
 }
 

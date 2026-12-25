@@ -13,7 +13,7 @@
                 <div class="stage-inner">
                     <!-- 缩略图 → 屏幕尺寸预览 → 原图：缩略图先占位，预览画出来后淡入覆盖；
                          原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
-                    <div ref="frameRef" class="frame" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
+                    <div ref="frameRef" class="frame" @pointerdown="emit('frame-pointer-down', $event)" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
                         <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
                             <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
                             <img v-if="baseSrc && !baseFailed" :key="photo.id" class="img base-img"
@@ -60,6 +60,7 @@
                 </svg>
             </button>
 
+            <slot name="stage-actions" />
             <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
             <div v-if="photo.fileKind" class="source-bar">
                 <div v-if="photo.fileKind === 'jpg+raw'" class="source-seg" role="group" aria-label="显示的文件">
@@ -159,6 +160,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+    (e: 'frame-pointer-down', event: PointerEvent): void
     (e: 'select', id: string): void
     (e: 'notice', text: string, error: boolean): void
 }>()
@@ -719,7 +721,7 @@ function handleKey(e: KeyboardEvent): boolean {
     return true
 }
 
-defineExpose({ files, isZoomed, resetZoom, handleKey, animateLayout })
+defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
 </script>
 
 <style scoped>

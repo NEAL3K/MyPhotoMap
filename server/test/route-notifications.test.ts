@@ -21,6 +21,7 @@ const { getDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
 const { createAlbum } = await import('../src/services/albums')
+const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
 const { fillPlaces } = await import('../src/services/placeFill')
@@ -72,6 +73,7 @@ const SILENT: Record<string, string> = {
   'POST /api/libraries/scan-errors/reveal': '只在系统文件管理器里选中文件',
   'POST /api/libraries/open': '只打开文件夹',
   'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
+  'POST /api/trash/delete': '后台任务：任务事件推进度，删完由任务通知照片、相册、建议和垃圾桶（trash.test.ts）',
   'POST /api/scan': '后台任务：任务事件推进度，结束后界面自己重读',
   'POST /api/libraries/geocode': '后台任务：同上',
   'POST /api/thumbs/backfill': '后台任务：同上',
@@ -215,6 +217,11 @@ const CASES: Record<string, Case> = {
 
   'PUT /api/config/edited-folders': { sends: ['photos-changed'], ok: post('/api/config/edited-folders', { folders: ['out'] }), bad: post('/api/config/edited-folders', { folders: 'out' }) },
   'PUT /api/config/residence': { sends: ['suggestions-changed'], ok: post('/api/config/residence', { cities: ['上海'] }), bad: post('/api/config/residence', { cities: 5 }) },
+  'PUT /api/config/skipped-confirms': {
+    sends: ['confirms-changed'],
+    ok: post('/api/config/skipped-confirms', { id: 'trash.put', generation: confirmGeneration() }),
+    bad: post('/api/config/skipped-confirms', { id: 1 }),
+  },
   'PUT /api/config/preview-cache-limit': {
     sends: ['libraries-changed', 'photos-changed'],
     ok: () => {
@@ -242,8 +249,12 @@ const CASES: Record<string, Case> = {
   'DELETE /api/heic': cleanup('/api/heic'),
   'DELETE /api/previews': cleanup('/api/previews'),
 
+  'POST /api/trash': { sends: ['trash-changed'], ok: post('/api/trash', { ids: [PHOTO] }), bad: post('/api/trash', { ids: ['none'] }) },
+  'POST /api/trash/restore': { sends: ['trash-changed'], ok: post('/api/trash/restore', { ids: [PHOTO] }), bad: post('/api/trash/restore', {}) },
+  'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
+
   'POST /api/reset': {
-    sends: LIBRARY,
+    sends: [...LIBRARY, 'confirms-changed'],
     ok: post('/api/reset'),
     bad: () => {
       const db = getDB()

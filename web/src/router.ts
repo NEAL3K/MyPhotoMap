@@ -5,6 +5,7 @@ import MapGlobe from './pages/MapGlobe.vue'
 import CelestialMap from './pages/CelestialMap.vue'
 import Group from './pages/Group.vue'
 import AlbumPreview from './pages/AlbumPreview.vue'
+import Trash from './pages/Trash.vue'
 import AlbumWall from './pages/AlbumWall.vue'
 import AlbumDetail from './pages/AlbumDetail.vue'
 
@@ -18,6 +19,8 @@ export const router = createRouter({
     { path: '/albums', component: AlbumWall },
     { path: '/albums/:id', component: AlbumDetail },
     { path: '/gallery', component: Gallery },
+    // 垃圾桶审核页，从画廊右上角进入
+    { path: '/gallery/trash', component: Trash },
     { path: '/map', component: MapGlobe },
     { path: '/celestial', component: CelestialMap },
     { path: '/group', component: Group },

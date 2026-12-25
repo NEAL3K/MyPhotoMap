@@ -27,11 +27,6 @@
       <span v-if="failedUnseen.length && ringState !== 'check'" class="fail-dot" aria-hidden="true"></span>
     </div>
 
-    <Transition name="toast-pop">
-      <div v-if="toast" :key="toast.id" class="task-toast" :class="{ warn: toast.warn }" role="status"
-        aria-live="polite">{{ toast.text }}</div>
-    </Transition>
-
     <Transition name="menu-pop">
       <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" aria-label="设置与图库">
         <div v-if="menuTasks.length" class="task-list">
@@ -63,6 +58,14 @@
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
     <TaskCancelConfirm />
+    <Teleport to="body">
+      <div v-if="results.length" class="operation-results">
+        <div class="result-list">
+          <AlbumToast v-for="item in results" :key="item.id" :notice="item" variant="album" />
+        </div>
+        <button v-if="results.length > 1" type="button" class="dismiss-results" @click="results.splice(0)">全部关闭</button>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -72,9 +75,11 @@ import { useRoute } from 'vue-router'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
+import { results } from '../composables/useNotice'
+import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, settingsOpen } from '../composables/settingsControl'
+import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openSettings, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -86,7 +91,7 @@ const placesOpen = ref(false)
 const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 
-const { activeTasks, overall, etaSec, toast, showCheck, failedUnseen, tasks } = useTasks()
+const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
 // 进度环：none 无任务；progress 有进度；wait 排队或总数未知；check 刚完成
 const RING_C = 2 * Math.PI * 21
@@ -119,7 +124,7 @@ watch(menuOpen, (v) => {
 
 function pick(which: 'settings' | 'library' | 'places') {
   menuOpen.value = false
-  if (which === 'settings') settingsOpen.value = true
+  if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
   else openLibrary()
 }
@@ -172,6 +177,55 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
 </script>
 
 <style scoped>
+.operation-results {
+  --p-bg: var(--sg-panel);
+  --p-text: var(--ui-text);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  position: fixed;
+  z-index: 3000;
+  bottom: var(--viewer-toast-bottom, 24px);
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+
+.result-list {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-height: min(35dvh, calc(100dvh - var(--viewer-toast-bottom, 24px) - 60px));
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  padding: 8px;
+  margin: -8px;
+}
+
+.result-list:only-child:not(:has(.error)) {
+  pointer-events: none;
+}
+
+.dismiss-results {
+  pointer-events: auto;
+  background: var(--p-bg);
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 14px;
+  color: var(--p-text);
+  padding: 5px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.operation-results :deep(.album-toast) {
+  position: static;
+  transform: none;
+  overflow-wrap: anywhere;
+  border-radius: 14px;
+}
+
 .settings {
   position: fixed;
   left: 16px;
@@ -388,54 +442,6 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   border: 2px solid var(--ui-bg);
   background: #e5484d;
   pointer-events: none;
-}
-
-/* 任务结束的提示：贴在齿轮右边，几秒后自动消失 */
-.task-toast {
-  position: absolute;
-  left: 52px;
-  bottom: 5px;
-  width: max-content;
-  max-width: min(420px, calc(100vw - 80px));
-  padding: 7px 14px;
-  /* 单行时仍是胶囊形，长提示换行后不会变成椭圆 */
-  border-radius: 17px;
-  border: 1px solid var(--ui-border-accented);
-  background: rgb(from var(--ui-bg) r g b / 0.94);
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
-  color: var(--ui-text-highlighted);
-  font-family: var(--font-kaiti);
-  font-size: 15px;
-  line-height: 1.4;
-  pointer-events: none;
-}
-
-.task-toast.warn {
-  border-color: #f5a524;
-}
-
-.toast-pop-enter-active,
-.toast-pop-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-
-.toast-pop-enter-from,
-.toast-pop-leave-to {
-  opacity: 0;
-  transform: translateX(-6px);
-}
-
-:global(html[data-motion='low'] .settings .toast-pop-enter-active),
-:global(html[data-motion='low'] .settings .toast-pop-leave-active) {
-  transition: none;
-}
-
-:global(html[data-motion='low'] .settings .task-toast) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  background: var(--ui-bg);
 }
 
 /* 菜单里的任务列表：靠留白和字体层级分组，不加分隔线 */

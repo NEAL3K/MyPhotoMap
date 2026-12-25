@@ -33,10 +33,14 @@
   | 预设的任何改动 | `presets-changed` + `suggestions-changed` | 建议抽屉、预设管理 |
   | 确认、批量收入、合并建议 | `albums-changed` + `suggestions-changed` | 相册各处、建议抽屉 |
   | 忽略、取消忽略建议 | `suggestions-changed` | 建议抽屉 |
+  | 放进垃圾桶、恢复、改默认删除的文件类型、扫描清理垃圾桶或移动、更新照片 | `trash-changed` | 垃圾桶 store：画廊垃圾桶按钮的张数、卡片标记、查看器、垃圾桶页 |
+  | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
+  | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
+  | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
-  - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store），不要定时去查。
+  - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store，垃圾桶用 `web/src/stores/trash.ts`），不要定时去查。垃圾桶 store 另在收到不带 `photos` 的 `photos-changed` 时重读，因为移除图库、重置会让垃圾桶里的照片消失而不发 `trash-changed`。
   - 断线重连后整体重读一次，断开期间的通知收不到。
   - 后端新增会改数据的接口，要在 `server/test/route-notifications.test.ts` 登记：发哪些通知，或为什么不用发。漏登记测试会失败。
 - **口径可以不同，但要写明**：名字或注释里说清楚各算的是什么（例如含不含残留缓存）。没写明的差异按算错处理。
@@ -61,7 +65,10 @@
 | 文件名是否匹配“文件名含”、搜索建议「文件名」一行的张数和例子（加上这一条后还剩几张；几个文件名条件要全部符合） | 匹配规则 `server/src/utils/fileName.ts` 的 `matchedFileName`（SQL 里是 `file_name_contains`），同名 JPG 和 RAW 的两个文件名都查；张数和例子 `server/src/services/photoQuery.ts` 的 `matchFileName`（走 `filterToSql`） | 筛选条件、分面计数、画廊搜索建议 | 行为：`filename-search.test.ts` |
 | 哪些文件是相机 RAW、一张照片有哪些文件（「JPG + RAW」「RAW」） | `server/src/utils/rawFile.ts` 的 `RAW_EXT`、`isRawPath`、`rawKindOf`（SQL 里是 `has_raw`）；界面读照片接口的 `fileKind`（`services/raw.ts` 的 `rawLabels`），不自己看后缀 | 扫描、配对、筛选、分面、命令行、画廊角标、查看器 | 行为：`raw.test.ts`、`raw-search.test.ts` |
 | 同名 JPG 和 RAW 怎么配对 | `server/src/services/raw.ts` 的 `pairRawFiles`；结果存进 `photos.rawKey` | 扫描 | 行为：`raw.test.ts` |
-| RAW 的画面从哪里来 | `server/src/services/raw.ts`：`readRawImage` 用随包 ExifTool **只读**列出内嵌数据和各层小图，取像素最多的一张，方向按 RAW 主信息；不按品牌分别写规则，不写任何文件。要解码原图的地方一律先经过 `imageSource`，sharp 不直接打开 RAW（DNG 会被当成很小的 TIFF 打开，不报错） | 扫描、缩略图补齐、高像素预览、放大瓦片、查看器 | 行为：`raw.test.ts` |
+| HEIC 实际同时解码张数 | `server/src/services/librarySettings.ts` 的 `getHeicDecodes`，取保存的选择（没设过用默认值）和扫描线程数中的较小值 | 扫描、HEIC 转换补齐与重新生成 | 行为：`heic-decode.test.ts` |
+| HEIC 解码内存估算 | `server/src/services/librarySettings.ts` 的 `heicMemoryGb`，按张数估算；`routes/config.ts` 返回各档估算值，设置页按实际张数取用 | 默认解码张数、设置 → 图库 | 行为：`heic-decode.test.ts` |
+| RAW 的画面从哪里来 | `server/src/services/raw.ts`：`listRawPictures` 用随包 ExifTool **只读**列出内嵌数据和各层小图，取像素最多的一张，方向按 RAW 主信息；不按品牌分别写规则，不写任何文件。扫描做缩略图时，`scan.ts` 优先用 `fitsThumbnail` 选出的合适小图，读取或解码失败就用最大画面；其他需要原图的地方通过 `readRawImage` 或 `imageSource` 取大图，sharp 不直接打开 RAW（DNG 会被当成很小的 TIFF 打开，不报错） | 扫描、缩略图补齐、高像素预览、放大瓦片、查看器 | 行为：`raw.test.ts`、`scan-embedded-preview.test.ts` |
+| JPG 能否用自带预览图做缩略图 | `embeddedPreview.ts` 的 `readEmbeddedPreview`，读取失败用原图，小图解码失败由 `scan.ts` 改用原图重试；修改和拍摄钟点由 `captureTime.ts` 的 `tagDate` 取得，相差超过一分钟用原图；修图软件名单共用 `editDetection.ts` 的 `EDITING_SOFTWARE_RE` | 扫描 | 行为：`scan-embedded-preview.test.ts` |
 | 自带预览图算不算「预览较小」 | `server/src/services/raw.ts` 的 `isSmallPreview`，随 `/files` 接口给出 `small` | 查看器 | 行为：`raw.test.ts` |
 | 相册里有哪些照片 | `server/src/services/albums.ts` 的 `membershipSql` | 相册张数、内页、封面、散页、设置与收入确认页的照片列表 | 行为：`album-*.test.ts` |
 | 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
@@ -105,6 +112,14 @@
 | 画廊侧栏按日 / 按月算哪几天、位置、张数、器材和说明文字 | `web/src/components/gallery/sidebarStats.ts`（读到哪天取自上一行的 `browsingDay`；选的是日还是月在 `web/src/composables/sidebarRange.ts`） | `MonthSidebar.vue`、`SidebarMiniMap.vue` | 行为：`sidebar-stats.test.ts` |
 | 画廊日期标签文字（日期 + 地点） | `web/src/utils/dayPlaceLabel.ts` 的 `dayPlaceLabel`、`withPlace` | 日标题、并排行标签、固定行 | 无 |
 | 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「跟随系统」的判断在 `web/src/utils/dayNight.ts`（系统深浅色取 `prefers-color-scheme`），首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图和星图底图、设置里的说明文字 | 行为：`day-night.test.ts` |
+| 垃圾桶里有哪些照片、先后顺序、各有哪些类型的文件、上次没删成的原因、清单版本 | `server/src/services/trash.ts` 的 `trashState`（顺序按 `addedAt`；文件类型由 `kind` 按 `isRawPath` 和 `.jpg` / `.jpeg` 后缀分 `jpg` / `raw` / `other`；版本 `rev` 是整份清单的哈希）。界面只读 `web/src/stores/trash.ts`，画廊卡片标记、按钮张数、查看器、垃圾桶页都从它取 | 画廊、查看器、垃圾桶页 | 行为：`trash.test.ts` |
+| 一次删除涉及哪些照片、各类文件几个（确认框的张数和文件数、删除按钮能不能点） | 界面：`web/src/utils/trashFiles.ts` 的 `deletion`、`filesText`，单张、选中、全部共用；`jpg` 选项同时包括 `other`。去向不明的照片不参加删除，桶内有此类照片时强制确认。服务端 `startDelete` 按传来的 `ids` 和 `kinds` 从当前垃圾桶重新取路径，`rev` 不一致就拒绝，所以路径和最终范围只以服务端为准。完成提示用 `deleteOne` 按实际成功的文件累加的 `jpg`、`raw`、`other`，与确认框共用 `filesText` | 垃圾桶页的三种删除、确认框 | 行为：`trash-web.test.ts`、`trash.test.ts` |
+| 垃圾桶默认删哪类文件 | `settings.trashFiles`，经 `services/trash.ts` 的 `getDefaultFiles` 读（无效值按 `both`），随垃圾桶状态给出 `defaultFiles`；勾选怎样切换在 `trashFiles.ts` 的 `toggleFile` | 垃圾桶页文件选择的初始值、设置 → 通用 → 删除照片 | 行为：`trash-web.test.ts` |
+| 文件能不能、有没有放进 Windows 回收站，失败原因 | `server/src/services/recycleBin.ts` 的 `openRecycler`（全软件删除原图只走这里）。每批每卷用 `SHQueryRecycleBin` 读取已用空间，`BinSpace` 按容量和本批文件逐个扣减，保留 10% 余量（最多 128 MiB），无容量设置时按卷大小 1% 估算（最多 256 MiB），与组策略 `RecycleBinSize` 指定的卷容量百分比取较小值；删除前的文件核对在 `trash.ts` 的 `deleteOne`（先经 `Entry.Check` 排除云端占位文件和链接，再对照 `filesAtAdd`），回收后按 `PostDeleteItem` 返回的位置核对普通文件和大小，不能确认去向时整批停止，原因文字在 `trash.ts` 的 `FAILURE_TEXT` 和 `stoppedMessage` | 垃圾桶页删除 | 行为：`recycle-bin.test.ts`、`trash.test.ts` |
+| 已删除照片的手动数据保留多久、哪个还原文件算原来那张 | `server/src/services/deletedPhotos.ts`：`KEEP_DAYS`、`purgeDeletedPhotos`（到期清除）、`deletedPhotoOf`（路径、大小、修改时间都相等，同次扫描同一编号只认领一次）、`isDeletedPhotoId`（新 id 避开） | 启动和每日清理、扫描 | 行为：`trash.test.ts` |
+| 确认框是否已关掉（「以后不再显示」） | 保存在 `server/src/services/confirmSkip.ts`（`settings.skippedConfirms`，用 `confirmGeneration` 挡住全部恢复或重置前的旧请求）；界面只读 `web/src/composables/confirmSkip.ts`（`isSkipped`、`anySkipped`、`rememberConfirm`、`restoreConfirms`；刚打开、断线、读取失败时一律按未关掉）。图库窗口的确认框给不给勾选框、记在哪个标识下，由 `web/src/components/library/confirmPolicy.ts`（`libraryConfirmId`、`canSkipGeocode`、`recheckLibraries`）统一判定 | 所有带「以后不再显示」的确认框（清单见 `docs/settings.md`「确认弹窗」）、设置 → 通用 → 确认弹窗 | 行为：`confirm-skip.test.ts` |
+| 一次确认发起的后台任务是否全部成功（决定记不记住「以后不再显示」） | `web/src/composables/tasks.ts` 的 `trackConfirmedTasks`（任务 `done` 且 `finishText` 不是警告才算成功，已结束的任务按记下的结果算） | 重新生成、批量操作、删除照片的确认框 | 行为：`task-result-state.test.ts` |
+| 操作和任务结果提示（文字、失败与警告是否手动关闭） | 文字：`tasks.ts` 的 `finishText`；显示：`web/src/composables/useNotice.ts` 的 `showResult`、`results`，由 `SettingsCenter.vue` 在窗口底部渲染 | 后台任务结束、图库窗口各项操作、取消任务、放进垃圾桶 | 行为：`task-result-state.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。

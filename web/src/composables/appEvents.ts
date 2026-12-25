@@ -1,4 +1,5 @@
 import { onUnmounted } from 'vue'
+import { invalidateConfirms, loadConfirms } from './confirmSkip'
 
 /**
  * 服务端全局事件通道（数据被改动后通知已打开的界面刷新）。
@@ -35,6 +36,9 @@ export type StorageEvent = { type: 'storage-changed' } | { type: 'reconnected' }
 /** 图库的设置变了（或重连后需要重新读取） */
 export type LibraryEvent = { type: 'libraries-changed' } | { type: 'reconnected' }
 
+/** 垃圾桶变了（或重连后需要重新读取） */
+export type TrashEvent = { type: 'trash-changed' } | { type: 'reconnected' }
+
 const handlers = new Set<Handler>()
 // 任务事件单独一路订阅：任务进度很密，不能让只关心相册的页面被它触发刷新
 const taskHandlers = new Set<(e: TaskEvent) => void>()
@@ -42,7 +46,9 @@ const taskHandlers = new Set<(e: TaskEvent) => void>()
 const storageHandlers = new Set<(e: StorageEvent) => void>()
 // 图库设置的变化只有图库窗口和缓存上限关心
 const libraryHandlers = new Set<(e: LibraryEvent) => void>()
-const hasSubscribers = () => handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
+// 垃圾桶的变化只有垃圾桶自己的状态关心
+const trashHandlers = new Set<(e: TrashEvent) => void>()
+const hasSubscribers = () => trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
@@ -72,6 +78,7 @@ function connect() {
       return
     }
     if (msg?.type === 'connected') {
+      void loadConfirms()
       if (everOpened) {
         if (shouldReloadOnReconnect(msg)) {
           window.location.reload()
@@ -81,6 +88,7 @@ function connect() {
         for (const h of [...taskHandlers]) h({ type: 'reconnected' })
         for (const h of [...storageHandlers]) h({ type: 'reconnected' })
         for (const h of [...libraryHandlers]) h({ type: 'reconnected' })
+        for (const h of [...trashHandlers]) h({ type: 'reconnected' })
       } else {
         if (typeof msg?.version === 'string' && msg.version) initialServerVersion = msg.version
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
@@ -88,16 +96,23 @@ function connect() {
       everOpened = true
     } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
+    } else if (msg?.type === 'confirms-changed') {
+      void loadConfirms()
     } else if (msg?.type === 'task') {
       for (const h of [...taskHandlers]) h(msg as TaskEvent)
     } else if (msg?.type === 'libraries-changed') {
       for (const h of [...libraryHandlers]) h(msg as LibraryEvent)
+    } else if (msg?.type === 'trash-changed') {
+      for (const h of [...trashHandlers]) h(msg as TrashEvent)
     } else if (msg?.type === 'storage-changed') {
       for (const h of [...storageHandlers]) h(msg as StorageEvent)
     }
   }
   sock.onclose = () => {
-    if (ws === sock) ws = null
+    if (ws === sock) {
+      ws = null
+      invalidateConfirms()
+    }
     if (hasSubscribers() && retry == null) {
       retry = window.setTimeout(() => {
         retry = null
@@ -153,6 +168,16 @@ export function subscribeStorageEvents(handler: (e: StorageEvent) => void): () =
   connect()
   return () => {
     storageHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+/** 订阅垃圾桶的变化（不绑组件生命周期）；返回取消函数 */
+export function subscribeTrashEvents(handler: (e: TrashEvent) => void): () => void {
+  trashHandlers.add(handler)
+  connect()
+  return () => {
+    trashHandlers.delete(handler)
     closeIfIdle()
   }
 }

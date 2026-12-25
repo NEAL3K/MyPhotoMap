@@ -1,0 +1,314 @@
+/**
+ * 软件里的垃圾桶。放进来只记一条，文件不动；删除时才把文件放进 Windows 回收站（recycleBin.ts）。
+ * 界面按文件类型确认范围，路径始终由服务端从当前垃圾桶读取。
+ */
+import crypto from 'node:crypto'
+import { open } from 'node:fs/promises'
+import path from 'node:path'
+import sharp from 'sharp'
+import { getDB, getSetting, setSetting } from '../db'
+import { createLimiter } from '../utils/concurrency'
+import { ApiError } from '../utils/apiError'
+import { isRawPath } from '../utils/rawFile'
+import { recomputeEditDetection } from './editDetection'
+import { recomputeSequenceGroups } from './sequenceGroups'
+import { assignPlaceGroups, resolvePhotos } from './places'
+import { keepDeletedFile, keepDeletedPhoto, stampOf, type FileStamp } from './deletedPhotos'
+import { invalidateLibraryStorage } from './libraryStorage'
+import { openRecycler, type Recycler, type RecycleFailure } from './recycleBin'
+import { removePhotoRecord, switchToRaw } from './scan'
+import { enqueueTask, hasActiveTask, type TaskInfo } from './tasks'
+import { releaseTileSource, tileKey } from './tiles'
+import { broadcastEvent } from './websocket'
+
+/** 垃圾桶中同时有普通照片和 RAW 时的默认勾选 */
+type TrashFiles = 'both' | 'jpg' | 'raw' | 'none'
+const isTrashFiles = (v: unknown): v is TrashFiles => v === 'both' || v === 'jpg' || v === 'raw' || v === 'none'
+
+const DEFAULT_KEY = 'trashFiles'
+const getDefaultFiles = (): TrashFiles => {
+  const v = getSetting(DEFAULT_KEY)
+  return isTrashFiles(v) ? v : 'both'
+}
+
+type DeleteFailure = RecycleFailure | 'pair-changed' | 'keep-missing' | 'keep-changed' | 'keep-unreadable'
+const FAILURE_TEXT: Record<DeleteFailure, string> = {
+  'not-file': '无法确认是普通文件',
+  folder: '不能删除文件夹',
+  symlink: '不能删除符号链接',
+  junction: '图库在目录联接下，请重新指定到真实位置',
+  'cloud-only': '文件只在云端，请先下载到本机',
+  'pair-changed': '文件配对有变化，请先恢复照片，再放进垃圾桶',
+  unconfirmed: '无法确认文件是否已放入 Windows 回收站',
+  'no-space': 'Windows 回收站空间不足',
+  'too-long': '文件路径太长',
+  'unsafe-path': '文件名或文件夹名以点或空格结尾',
+  'keep-missing': '找不到要保留的文件',
+  'keep-changed': '要保留的文件有变化',
+  'keep-unreadable': '无法读取要保留的文件',
+  changed: '文件有变化，请恢复照片并重新扫描',
+  'no-bin': '所在位置不支持 Windows 回收站',
+  missing: '找不到文件',
+  'in-use': '文件正在被其他软件使用',
+  denied: '没有删除权限',
+  failed: '放入 Windows 回收站失败',
+}
+
+type PhotoFiles = { storageKey: string; rawKey: string | null; fileSize: number | null; lastModified: string | null }
+type Row = PhotoFiles & { id: string; addedAt: string; error: string | null; filesAtAdd: string | null }
+const scannedFile = (p: PhotoFiles): FileStamp => ({ path: p.storageKey, fileSize: p.fileSize, lastModified: p.lastModified })
+const SELECT = 'SELECT p.id, p.storageKey, p.rawKey, p.fileSize, p.lastModified, t.addedAt, t.error, t.filesAtAdd FROM trash t JOIN photos p ON p.id = t.photoId'
+const kind = (path: string) => isRawPath(path) ? 'raw' : /\.jpe?g$/i.test(path) ? 'jpg' : 'other'
+const paths = (row: Row) => row.rawKey ? [row.storageKey, row.rawKey] : [row.storageKey]
+const readTrash = () => getDB().prepare(`${SELECT} ORDER BY t.addedAt, t.rowid`).all() as Row[]
+const revOf = (rows: Row[]) => crypto.createHash('sha1').update(JSON.stringify(rows)).digest('hex')
+type Plan = { row: Row; files: string[] }[]
+
+const uncertain = (row: Row) => row.error?.startsWith('unconfirmed:')
+const stoppedMessage = (name: string) => `无法确认「${name}」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。`
+
+export function trashState() {
+  const rows = readTrash()
+  return {
+    items: rows.map((r) => {
+      const item = { id: r.id, kinds: paths(r).map(kind) }
+      if (r.error && uncertain(r)) return { ...item, uncertain: true, error: stoppedMessage(r.error.slice('unconfirmed:'.length)) }
+      return { ...item, error: r.error ? FAILURE_TEXT[r.error as DeleteFailure] ?? r.error : null }
+    }),
+    defaultFiles: getDefaultFiles(),
+    rev: revOf(rows),
+  }
+}
+type TrashState = ReturnType<typeof trashState>
+
+function checkIds(v: unknown): string[] {
+  if (!Array.isArray(v) || !v.length || v.some((x) => typeof x !== 'string' || !x.length)) throw new ApiError(400, 'ids 必须是非空字符串数组')
+  return [...new Set(v as string[])]
+}
+
+function checkFiles(v: unknown): TrashFiles {
+  if (!isTrashFiles(v)) throw new ApiError(400, 'files 必须是 both / jpg / raw / none')
+  return v
+}
+
+const changed = (): TrashState => {
+  broadcastEvent({ type: 'trash-changed' })
+  return trashState()
+}
+
+// 同一毫秒批量放进来的照片也有稳定的先后顺序。撤销恢复时沿用原值。
+let lastTick = 0
+function addedTime(original: unknown): string {
+  if (typeof original === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3,9}Z$/.test(original) && Number.isFinite(Date.parse(original))) return original
+  lastTick = Math.max(Date.now() * 1000, lastTick + 1)
+  return new Date(Math.floor(lastTick / 1000)).toISOString().replace('Z', String(lastTick % 1000).padStart(3, '0') + 'Z')
+}
+
+// 主文件沿用扫描信息，配对 RAW 没有单独的扫描记录，放进垃圾桶时异步补读。
+const readRaw = createLimiter(4)
+export async function addToTrash(input: { ids?: unknown; addedAt?: unknown }): Promise<TrashState> {
+  const ids = checkIds(input.ids)
+  const times = (input.addedAt && typeof input.addedAt === 'object' ? input.addedAt : {}) as Record<string, unknown>
+  const db = getDB()
+  const photo = db.prepare('SELECT storageKey, rawKey, fileSize, lastModified FROM photos WHERE id = ?')
+  const add = db.prepare('INSERT OR IGNORE INTO trash (photoId, addedAt, filesAtAdd) VALUES (?, ?, ?)')
+  const pending: { id: string; addedAt: string; primary: FileStamp; raw: string }[] = []
+  db.transaction(() => {
+    let found = false
+    for (const id of ids) {
+      const p = photo.get(id) as PhotoFiles | undefined
+      if (!p) continue
+      found = true
+      const addedAt = addedTime(times[id])
+      const primary = scannedFile(p)
+      if (add.run(id, addedAt, JSON.stringify([primary])).changes && p.rawKey) pending.push({ id, addedAt, primary, raw: p.rawKey })
+    }
+    if (!found) throw new ApiError(404, '照片不存在')
+  })()
+  if (pending.length) {
+    const stamps = await Promise.all(pending.map((p) => readRaw(() => stampOf(p.raw))))
+    // 补读期间扫描可能已认出照片移动，不能把新路径写回旧路径。
+    const save = db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ? AND addedAt = ? AND filesAtAdd = ?')
+    db.transaction(() => pending.forEach((p, i) => save.run(JSON.stringify([p.primary, stamps[i]]), p.id, p.addedAt, JSON.stringify([p.primary]))))()
+  }
+  return changed()
+}
+
+// Windows 已接手的这一张不能再向界面报告恢复成功。尚未轮到的照片仍可恢复。
+let recyclingId: string | null = null
+
+export function putBack(input: { ids?: unknown }): TrashState & { undo: { ids: string[]; addedAt: Record<string, string> } } {
+  const ids = checkIds(input.ids)
+  if (recyclingId && ids.includes(recyclingId)) throw new ApiError(409, '正在删除这张照片，请等删除结束后再恢复')
+  const get = getDB().prepare('SELECT addedAt FROM trash WHERE photoId = ?')
+  const del = getDB().prepare('DELETE FROM trash WHERE photoId = ?')
+  const undo = { ids: [] as string[], addedAt: {} as Record<string, string> }
+  getDB().transaction(() => {
+    for (const id of ids) {
+      const row = get.get(id) as { addedAt: string } | undefined
+      if (!row) continue
+      undo.ids.push(id)
+      undo.addedAt[id] = row.addedAt
+      del.run(id)
+    }
+  })()
+  return { ...changed(), undo }
+}
+
+export function setDefaultFiles(input: { files?: unknown }): TrashState {
+  setSetting(DEFAULT_KEY, checkFiles(input.files))
+  return changed()
+}
+
+type DeleteResult = { jpg: number; raw: number; other: number; deleted: number; failed: number; cancelled: boolean }
+
+/** 按清单逐张删除。每个文件确认进了回收站才改数据库，没删成的照片留在垃圾桶里并记下原因 */
+async function deletePlan(plan: Plan, bin: Recycler, ctx: { report(done: number, total: number): void; cancelled(): boolean }): Promise<DeleteResult> {
+  const db = getDB()
+  const read = db.prepare(`${SELECT} WHERE p.id = ?`)
+  const result: DeleteResult = { jpg: 0, raw: 0, other: 0, deleted: 0, failed: 0, cancelled: false }
+  // sharp 会留着最近读过的文件不关，Windows 上被占用的文件删不掉
+  const cache = sharp.cache()
+  sharp.cache(false)
+  try {
+    for (const [i, item] of plan.entries()) {
+      ctx.report(i, plan.length)
+      if (ctx.cancelled()) {
+        result.cancelled = true
+        break
+      }
+      const row = read.get(item.row.id) as Row | undefined
+      // 排队期间被恢复、重新放入或换了文件，跳过这张。
+      if (!row || revOf([row]) !== revOf([item.row])) continue
+      let error: DeleteFailure | null
+      recyclingId = row.id
+      try {
+        error = await deleteOne(row, item.files, bin, result)
+      } finally {
+        recyclingId = null
+      }
+      if (error) {
+        result.failed++
+        db.prepare('UPDATE trash SET error = ? WHERE photoId = ?').run(error, row.id)
+      } else result.deleted++
+    }
+  } finally {
+    sharp.cache({ memory: cache.memory.max, files: cache.files.max, items: cache.items.max })
+  }
+  ctx.report(plan.length, plan.length)
+  return result
+}
+
+async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<DeleteResult, 'jpg' | 'raw' | 'other'>): Promise<DeleteFailure | null> {
+  const db = getDB()
+  releaseTileSource(tileKey(row.id, false))
+  releaseTileSource(tileKey(row.id, true))
+  const gone = new Set<string>()
+  let error: DeleteFailure | null = null
+  const saved: FileStamp[] = row.filesAtAdd ? JSON.parse(row.filesAtAdd) : [scannedFile(row)]
+  // 重扫可能已解除配对，原来要保留的文件也要查。只有已确认进回收站的文件才从快照移除。
+  const current = paths(row)
+  if (saved.some((s) => !current.includes(s.path))) return 'pair-changed'
+  // 先查目录项属性，再核对文件和试读保留项。不能为检查而下载云端占位文件。
+  for (const file of current) {
+    const problem = await bin.inspect?.(file)
+    if (!problem) continue
+    if (!files.includes(file) && problem === 'missing') return 'keep-missing'
+    if (problem !== 'missing') return problem
+  }
+  for (const file of current) {
+    if (files.includes(file)) continue
+    const stamp = await stampOf(file)
+    if (stamp.failure) return stamp.failure === 'missing' ? 'keep-missing' : 'keep-unreadable'
+    const expected = saved.find((s) => s.path === file)
+    if (!expected || expected.fileSize !== stamp.fileSize || expected.lastModified !== stamp.lastModified) return 'keep-changed'
+    try {
+      const handle = await open(file, 'r')
+      await handle.close()
+    } catch {
+      return 'keep-unreadable'
+    }
+  }
+  for (const file of files) {
+    const stamp = await stampOf(file)
+    // 同一路径可能已被覆盖，或重扫后多配上了另一个文件。不能把新文件一并删掉。
+    const expected = saved.find((s) => s.path === file)
+    if (stamp.failure || stamp.fileSize == null || !stamp.lastModified || !expected || expected.fileSize !== stamp.fileSize || expected.lastModified !== stamp.lastModified) {
+      error ??= stamp.failure ?? 'changed'
+      continue
+    }
+    const failure = await bin.recycle(file, { fileSize: stamp.fileSize, lastModified: stamp.lastModified }).catch(() => 'failed' as const)
+    if (failure === 'cloud-only') {
+      error = failure
+      break
+    }
+    if (failure !== null) {
+      // 超时、进程退出、协议错误也走这里。原文件去向不明时，连本张的下一份文件都不能再动。
+      const after = await stampOf(file)
+      if (failure === 'unconfirmed' || after.failure || after.fileSize !== stamp.fileSize || after.lastModified !== stamp.lastModified) {
+        const name = path.basename(file)
+        db.prepare('UPDATE trash SET error = ?, filesAtAdd = ? WHERE photoId = ?')
+          .run('unconfirmed:' + name, JSON.stringify(saved.filter((s) => !gone.has(s.path))), row.id)
+        const completed = counts.jpg + counts.raw + counts.other
+        throw new Error(`删除已停止，已放入回收站 ${completed} 个文件。${stoppedMessage(name)}后续文件未删除。`)
+      }
+      error ??= failure
+      continue
+    }
+    counts[kind(file)]++
+    gone.add(file)
+    keepDeletedFile(row.id, stamp)
+  }
+  if (!gone.size) return error
+  const jpgGone = gone.has(row.storageKey)
+  const rawGone = !!row.rawKey && gone.has(row.rawKey)
+  if (jpgGone && (!row.rawKey || rawGone)) {
+    keepDeletedPhoto(row.id)
+    removePhotoRecord(db.prepare('SELECT id, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE id = ?').get(row.id) as Parameters<typeof removePhotoRecord>[0])
+    return null
+  }
+  if (rawGone) db.prepare('UPDATE photos SET rawKey = NULL WHERE id = ?').run(row.id)
+  else await switchToRaw(row.id, error === 'cloud-only')
+  if (!error) db.prepare('DELETE FROM trash WHERE photoId = ?').run(row.id)
+  else db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ?').run(JSON.stringify(saved.filter((s) => !gone.has(s.path))), row.id)
+  return error
+}
+
+/** 照片少了：成片配对、连拍、地点组都要重算，再通知界面 */
+function settle(): void {
+  for (const step of [recomputeEditDetection, recomputeSequenceGroups, assignPlaceGroups, resolvePhotos, invalidateLibraryStorage]) {
+    try {
+      step()
+    } catch (e) {
+      console.error(`[Trash] ${step.name} 失败：`, e)
+    }
+  }
+  for (const type of ['trash-changed', 'photos-changed', 'albums-changed', 'suggestions-changed'] as const) broadcastEvent({ type })
+}
+
+/** 删除：登记成后台任务，与扫描等读硬盘的任务排队，不会同时进行 */
+export function startDelete(input: { rev?: unknown; ids?: unknown; kinds?: unknown }, open: () => Recycler = openRecycler): { task: TaskInfo; duplicate: boolean } {
+  const rows = readTrash()
+  if (input.rev !== revOf(rows)) throw new ApiError(409, '垃圾桶里的照片有变化，请重新确认')
+  const ids = new Set(checkIds(input.ids))
+  if (!Array.isArray(input.kinds) || input.kinds.some((k) => !['jpg', 'raw', 'other'].includes(k))) throw new ApiError(400, '文件类型无效')
+  const kinds = new Set(input.kinds)
+  const plan = rows.filter((r) => ids.has(r.id) && !uncertain(r)).map((row) => ({
+    row, files: paths(row).filter((path) => kinds.has(kind(path))),
+  })).filter((entry) => entry.files.length)
+  if (!plan.length) throw new ApiError(409, '没有可删除的文件')
+  if (hasActiveTask('delete')) throw new ApiError(409, '正在删除')
+  return enqueueTask({
+    kind: 'delete',
+    target: null,
+    run: async (ctx) => {
+      const bin = open()
+      try {
+        return await deletePlan(plan, bin, ctx)
+      } finally {
+        bin.close()
+        settle()
+      }
+    },
+  })
+}

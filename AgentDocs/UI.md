@@ -299,7 +299,20 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
 - **分级多选用两列浏览**：组件为 `album/filter/CheckBrowser.vue`（顶部搜索用 `FilterSearch.vue`，列标题用 `FilterHeading.vue`，每一列仍由 `CheckList.vue` 渲染）。左列放可折叠的上级树，右列放最末一级；点名字只展开 / 打开下级，勾选只通过行首的复选框。左列打开的那一项要有清楚的「已打开」标记（浅灰底、右侧 `›` 用正文色，右列标题写出「当前项名 · 列名」），与「已勾选」（复选框）区分开；右列在未打开任何项之前留空，只放一行浅色陈述句提示，两列宽高固定，打开与关闭不让浮层跳动。搜索覆盖所有层级，结果带完整路径并可直接勾选，清空搜索回到原展开 / 打开状态。窄窗口（≤ 640px）两列改为上下排。无层级的视图（如地点组）保留单列平铺多选。
 - **列表状态不用左侧色条**：列表的当前项、选中项、展开项统一用浅灰底表示，不用左侧色条；一行要同时表达两种状态时，一种由控件本身表达（如复选框），另一种用底色。
 - **「什么都不选」表示不限制，所以不提供「全选」**。界面上要看得出未选 = 不限，例如空位占位写「+ 地点」、底部说明写「不选表示不限」。
-- **遮罩包着面板的弹窗，点外面关闭用 `web/src/composables/overlayDismiss.ts` 的 `useOverlayDismiss`**，在遮罩上写 `v-on`，不用 `@click.self`。在面板里按下、拖到遮罩上松开时，浏览器把 click 派发给遮罩，`@click.self` 会误关；`useOverlayDismiss` 要求按下和松开都在遮罩上。遮罩和面板是并列元素的（如 `DialogShell.vue`）没有这个问题，直接用 `@click`。
+- **遮罩包着面板的弹窗，点外面关闭用 `web/src/composables/overlayDismiss.ts` 的 `useOverlayDismiss`**，在遮罩上写 `v-on`，不用 `@click.self`。在面板里按下、拖到遮罩上松开时，浏览器把 click 派发给遮罩，`@click.self` 会误关；`useOverlayDismiss` 要求按下和松开都在遮罩上。遮罩和面板是并列元素时（如 `DialogShell.vue`）不会误关，但也统一用它，行为一致。
+- **确认框只用 `web/src/components/album/ConfirmDialog.vue`**，不另写弹窗。它基于 `DialogShell.vue`：焦点默认在「取消」，按回车不会误触确认；Esc、「取消」、点遮罩都发 `cancel`。会删东西的确认传 `danger`（确认按钮红色描边）。执行中传 `busy`，失败把文字放进 `error`，框不关。
+- **新增确认框先判断给不给「以后不再显示」**（主人看到的完整清单在 `docs/settings.md`「确认弹窗」）：
+  - **不给，每次都确认**：删掉的东西在软件里撤销不了（相册、照片记录、整个图库、数据库），或会丢掉用户没保存的输入。重置数据库这一级再加强制勾选。
+  - **可以给**：操作能重做、能撤销，确认框只是复述刚点的操作和数量，例如重新生成、清理会再生成的缓存、取消任务、放进垃圾桶、删除到 Windows 回收站。
+  - **按操作记，不按界面记**：同一个操作的几个入口（如批量表和关系图卡片的清理）共用一个标识；范围不同的操作（单个图库和全部图库）分开。不要每个界面各存一份。
+  - **例外情形不给勾选框**：平时可以关掉，但某些情形后果和平时不同（原图文件夹离线、那一项缓存已关闭、地名额度不够），这些情形不传 `skipId`，已关掉的也照样弹出。图库窗口的判定统一写在 `web/src/components/library/confirmPolicy.ts`，不在各入口另写条件。
+- **接入「以后不再显示」的步骤**：
+  1. 在 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记一个标识。标识存进数据库，登记后不要改名；服务端只校验格式，不用改。
+  2. 打开前用 `isSkipped(id)` 判断，已关掉就直接执行，并用 `repeatedClick(id)` 挡住连点。图库窗口里的确认一律走 `LibraryDialog.vue` 的 `requestConfirm`，它负责例外判定、执行前按最新列表复核图库（移除时核对张数，其他操作只核对图库是否仍在、在线状态和相关设置），以及直接执行。
+  3. 给 `ConfirmDialog` 传 `skip-id`。`confirm` 事件只在勾选时带回包含标识和恢复版本的 ConfirmChoice，没勾选时是 `undefined`。
+  4. 操作真正成功后才调用 `rememberConfirm(choice)`；发起后台任务的改用 `tasks.ts` 的 `trackConfirmedTasks(任务 id 列表, choice)`，整批任务都成功结束才记住。取消、失败、部分失败都不记。
+  5. 结果用 `web/src/composables/useNotice.ts` 的 `showResult` 显示在窗口底部，失败传 `error`，提示保留到手动关闭。
+  6. 在 `docs/settings.md`「确认弹窗」的表里补一行，在 `server/test/confirm-skip.test.ts` 补用例。
 
 ---
 
@@ -313,6 +326,7 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
 
 - [ ] 一次点击完成 → 线条图标 + 快捷键；多步选择 → 文字按钮、无快捷键
 - [ ] 快捷键已在 `shortcuts.ts` 登记（范围、名称、默认按键），没有手写面板列表，组件里用 `matches`
+- [ ] 新确认框用 `ConfirmDialog.vue`；已按第 12 节判断给不给「以后不再显示」，给的话在 `IDS` 登记、成功后才记住
 - [ ] 按 2.1 的表格判断要不要加悬停提示；提示里不写键位；没有原生 `title`；disabled 按钮的提示挂在 `.tip-host` 上
 - [ ] `aria-label` 已加（每个按钮都要有）；开关有 `aria-pressed`，弹出有 `aria-expanded`
 - [ ] 激活态在日间和夜间都看得出来（背景点亮 + 图标变化）
