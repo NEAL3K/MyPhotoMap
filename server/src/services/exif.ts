@@ -570,6 +570,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
     } catch {
       // fallback with minimal info
       const exif: NeededExif = {
+        Orientation: metadata.orientation,
         ImageWidth: metadata.width,
         ImageHeight: metadata.height,
         ColorSpace: inferColorSpace(metadata),
@@ -592,6 +593,7 @@ export async function extractExifData(input: Buffer | string): Promise<{
   } catch {
     // fallback with minimal info
     const exif: NeededExif = {
+      Orientation: metadata.orientation,
       ImageWidth: metadata.width,
       ImageHeight: metadata.height,
       ColorSpace: inferColorSpace(metadata),

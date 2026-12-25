@@ -9,8 +9,11 @@ import { getEditedFolders, setEditedFolders, recomputeEditDetection } from '../s
 import { getResidence, setResidence } from '../services/residence'
 import {
   getCpuThreadInfo,
+  getHeicDecodeChoice,
   getPreviewCacheLimitBytes,
   getScanThreads,
+  heicMemoryGb,
+  setHeicDecodeChoice,
   setPreviewCacheLimitBytes,
   setScanThreads,
   DEFAULT_PREVIEW_CACHE_LIMIT_MB,
@@ -81,33 +84,36 @@ configRouter.put('/residence', route((req, res) => {
   broadcastEvent({ type: 'suggestions-changed' }) // 按常驻地判断外地的建议跟着变
 }))
 
-// 扫描线程数（默认物理核心数，持久化在 settings 表）
-configRouter.get('/scan-threads', route((_req, res) => {
+// 扫描线程数（默认物理核心数）与 HEIC 同时解码数，持久化在 settings 表
+function scanThreadSettings() {
   const cpu = getCpuThreadInfo()
-  res.json({
+  return {
     threadCount: getScanThreads(),
     defaultThreads: cpu.defaultThreads,
     physicalCores: cpu.physicalCores,
     logicalCores: cpu.logicalCores,
     maxThreads: cpu.maxThreads,
-  })
+    // 用户的选择；实际用几张不超过扫描线程数
+    heicDecodeChoice: getHeicDecodeChoice(),
+    // 同时解码 1、2、3……张时大约占的内存
+    heicMemoryGb: Array.from({ length: cpu.maxThreads }, (_, i) => heicMemoryGb(i + 1)),
+  }
+}
+
+configRouter.get('/scan-threads', route((_req, res) => {
+  res.json(scanThreadSettings())
 }))
 
 configRouter.put('/scan-threads', route((req, res) => {
-  const cpu = getCpuThreadInfo()
-  const raw = req.body?.threadCount
-  const num = Number(raw)
-  if (!Number.isFinite(num) || !Number.isInteger(num) || num < 1 || num > cpu.maxThreads) {
-    return res.status(400).json({ error: `扫描线程须为 1–${cpu.maxThreads} 之间的整数` })
-  }
-  const saved = setScanThreads(num)
-  res.json({
-    threadCount: saved,
-    defaultThreads: cpu.defaultThreads,
-    physicalCores: cpu.physicalCores,
-    logicalCores: cpu.logicalCores,
-    maxThreads: cpu.maxThreads,
-  })
+  const { maxThreads } = getCpuThreadInfo()
+  const { threadCount, heicDecodeChoice } = req.body ?? {}
+  const invalid = (v: unknown) => !Number.isInteger(Number(v)) || Number(v) < 1 || Number(v) > maxThreads
+  if (threadCount === undefined && heicDecodeChoice === undefined) return res.status(400).json({ error: '没有要保存的设置' })
+  if (threadCount !== undefined && invalid(threadCount)) return res.status(400).json({ error: `扫描线程须为 1–${maxThreads} 之间的整数` })
+  if (heicDecodeChoice !== undefined && invalid(heicDecodeChoice)) return res.status(400).json({ error: `HEIC 同时解码须为 1–${maxThreads} 之间的整数` })
+  if (threadCount !== undefined) setScanThreads(Number(threadCount))
+  if (heicDecodeChoice !== undefined) setHeicDecodeChoice(Number(heicDecodeChoice))
+  res.json(scanThreadSettings())
 }))
 
 // 「查看时生成」高像素预览的全局缓存上限（默认 1 GB）
