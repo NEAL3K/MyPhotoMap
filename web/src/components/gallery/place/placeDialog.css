@@ -426,17 +426,35 @@ html.dark .pe-root {
   --v-seq-h: 40px;
 }
 
-.pe-caption {
-  position: absolute;
-  z-index: 2;
-  top: 0;
-  left: clamp(12px, 1.25vw, 24px);
-  right: 112px;
+/* 标题只占张数和对焦按钮留出的空间，不用估算右侧宽度。 */
+.pe-mid .pe-view .top-actions {
+  inset: 0 0 auto;
   height: 64px;
+  padding: 0 var(--v-card-gap);
+  pointer-events: none;
+}
+
+.pe-mid .top-actions .icon-group {
+  margin-left: 0;
+  pointer-events: auto;
+}
+
+.pe-mid .top-actions .icon-group:empty {
+  display: none;
+}
+
+.pe-mid .top-actions .counter {
+  flex: none;
+  margin-right: 0;
+}
+
+.pe-caption {
+  order: -1;
+  flex: 1;
+  min-width: 0;
   display: flex;
   gap: 10px;
   align-items: center;
-  pointer-events: none;
   color: var(--ui-text-muted);
 }
 
@@ -458,24 +476,30 @@ html.dark .pe-root {
   color: var(--pe-gold);
 }
 
-.pe-mid:has(.has-source) .pe-caption {
-  top: 40px;
-  height: 46px;
-}
-
-.pe-mid:has(.stage.zoomed) .pe-caption,
-.pe-mid:has(.stage.zoomed) .top-actions {
+/* 放大时顶栏共用一块底色，空白处仍能拖动照片。 */
+.pe-mid .stage.zoomed ~ .top-actions {
   background: var(--pe-panel);
-  padding: 0 8px;
-  border-radius: 8px;
 }
 
 .pe-mid .pe-view.has-source {
   --v-source-h: 40px;
 }
 
+.pe-mid .has-source .top-actions {
+  justify-content: flex-end;
+}
+
+.pe-mid .has-source .pe-caption {
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--v-source-h);
+  padding: 0 var(--v-card-gap);
+  background: inherit;
+}
+
 .pe-mid .pe-view .source-bar {
   top: var(--v-top-gap);
+  z-index: 4;
 }
 
 .pe-mid .viewer-bg-wrap {
@@ -501,8 +525,18 @@ html.dark .pe-root {
   scrollbar-color: var(--ui-border-accented) transparent;
 }
 
+/* 只淡化未勾选的图片，当前照片的描边始终清晰。 */
+.pe-mid .pe-view .film-thumb {
+  opacity: 1;
+}
+
+.pe-mid .film-thumb:has(+ .pe-marks .pe-tick[aria-pressed='false']) img {
+  opacity: 0.55;
+}
+
 .pe-mid .pe-view .film-thumb.active {
   border-color: var(--ui-text-highlighted);
+  box-shadow: 0 0 0 1px var(--pe-panel), 0 0 0 3px var(--ui-text-highlighted);
 }
 
 .pe-mid .pe-view .status {
@@ -834,10 +868,6 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
     width: 100%;
     height: 100dvh;
     border-radius: 0;
-  }
-
-  .pe-caption {
-    right: 100px;
   }
 
   .pe-caption strong {

@@ -1,11 +1,13 @@
 <template>
   <section class="pe-mid" aria-label="照片">
-    <div v-if="current" class="pe-caption">
-      <strong v-tooltip.bottom="current?.name || ''">{{ current?.name || UNNAMED_PLACE }}</strong>
-      <span v-if="current?.named">单独命名</span>
-    </div>
     <PhotoView v-if="photoId" :key="setKey" ref="viewRef" class="pe-view" tabindex="-1" role="group" :aria-label="`第 ${index + 1} 张，共 ${photos.length} 张`"
       :photos="views" :photo-id="photoId" :thumb-tip="(p) => byId.get(p.id)?.label ?? ''" @select="(id) => (wanted = id)" @notice="(text, error) => emit('notice', text, error)">
+      <template #actions>
+        <div v-if="current" class="pe-caption">
+          <strong v-tooltip.bottom="current.name || ''">{{ current.name || UNNAMED_PLACE }}</strong>
+          <span v-if="current.named">单独命名</span>
+        </div>
+      </template>
       <template #strip-top>
         <div class="pe-count-row">
           <span>已选 {{ picked.size }} 张</span>
