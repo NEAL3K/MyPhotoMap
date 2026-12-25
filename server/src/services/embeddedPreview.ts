@@ -7,7 +7,9 @@ import { promises as fsp } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import sharp from 'sharp'
 import { displaySize, withOrientation, type Size } from './raw'
-import type { EditSignals } from './exif'
+import type { EditSignals, extractExifData } from './exif'
+import { tagDate } from './captureTime'
+import { EDITING_SOFTWARE_RE } from './editDetection'
 import { THUMB_WIDTH } from './thumbnail'
 
 // Exif 段最多 64 KB，MPF 段紧跟其后
@@ -64,20 +66,27 @@ function readMpf(head: Buffer, base: number, end: number) {
 }
 
 /** 留下过后期软件痕迹的照片：预览图可能还是修改前的画面 */
-const wasEdited = (s: EditSignals): boolean =>
-  !!(s.crsHasSettings || s.crsProcessVersion || s.xmpHistory || s.derivedFrom || s.creatorTool)
+function wasEdited(s: EditSignals, tags: Record<string, unknown>): boolean {
+  if (s.crsHasSettings || s.crsProcessVersion || s.xmpHistory || s.derivedFrom || s.creatorTool) return true
+  if (s.software && EDITING_SOFTWARE_RE.test(s.software)) return true
+  // 只比 EXIF 里的当地钟点。两边都按零时区算差值，不受单侧时区或本机夏令时影响。
+  const modified = tagDate(tags.ModifyDate)?.wall
+  const taken = tagDate(tags.DateTimeOriginal)?.wall
+  return !!modified && !!taken && Math.abs(Date.parse(modified + 'Z') - Date.parse(taken + 'Z')) > 60_000
+}
 
 const sameIcc = (a?: Buffer, b?: Buffer): boolean => (a && b ? a.equals(b) : !a && !b)
 
 /**
  * 读 JPEG 自带的小预览图，方向已按原图写进去；没有合适的返回 null。
- * photo：原图存储的宽高（未转正）、方向、颜色配置文件。颜色配置和预览图不一致时不用，否则缩略图会偏色
+ * 读不到照片信息时，无法核对修图记录和方向，交给原图解码。
  */
 export async function readEmbeddedPreview(
   file: string,
-  photo: Size & { orientation: number; icc?: Buffer; edit: EditSignals },
+  { metadata: photo, exif, editSignals, tags }: Awaited<ReturnType<typeof extractExifData>>,
 ): Promise<Buffer | null> {
-  if (wasEdited(photo.edit)) return null
+  if (photo.format !== 'jpeg' || !tags || wasEdited(editSignals, tags)) return null
+  const orientation = exif?.Orientation || photo.orientation || 1
   let handle: FileHandle | undefined
   try {
     handle = await fsp.open(file, 'r')
@@ -90,7 +99,7 @@ export async function readEmbeddedPreview(
       const meta = await sharp(jpeg).metadata()
       const size = { width: meta.width, height: meta.height }
       if (meta.channels !== 3 || !sameIcc(photo.icc, meta.icc)) continue
-      if (fitsThumbnail(displaySize(size, photo.orientation), displaySize(photo, photo.orientation))) return withOrientation(jpeg, photo.orientation)
+      if (fitsThumbnail(displaySize(size, orientation), displaySize(photo, orientation))) return withOrientation(jpeg, orientation)
     }
   } catch (e) {
     console.warn(`[Scan] 读不出自带预览图，改读原图：${(e as Error).message}`)

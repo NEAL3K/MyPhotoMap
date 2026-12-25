@@ -444,10 +444,7 @@ function nextRawKey(pairedRaw: string | null, old: string | null | undefined, li
 async function readPhotoSource(file: string, gates: ScanGates) {
   if (!isRawPath(file)) {
     const info = await extractExifData(file)
-    const { metadata, exif, editSignals } = info
-    const small = metadata.format === 'jpeg'
-      ? await readEmbeddedPreview(file, { width: metadata.width, height: metadata.height, orientation: exif?.Orientation || 1, icc: metadata.icc, edit: editSignals })
-      : null
+    const small = await readEmbeddedPreview(file, info)
     return { ...info, small, view: null, noPreview: false }
   }
   const { tags, photo, best, smaller } = await listRawPictures(file)

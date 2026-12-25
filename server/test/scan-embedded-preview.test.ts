@@ -119,6 +119,47 @@ describe('用自带预览图做缩略图', () => {
     assert.deepEqual([flipped.top, flipped.bottom], ['red', 'blue'])
   })
 
+  async function tagged(tags: Record<string, string>) {
+    const file = path.join(home.dir, 'tagged.jpg')
+    await solid(1500, 1000, RED).jpeg().toFile(file)
+    const exif = Object.fromEntries(Object.entries(tags).map(([key, value]) => [`EXIF:${key}`, value]))
+    await exiftool.write(file, exif, { writeArgs: ['-overwrite_original'] })
+    const main = fs.readFileSync(file)
+    return thumbOf(withMpf(main, await solid(900, 600, BLUE).jpeg().toBuffer()))
+  }
+
+  it('只在两项 EXIF 时间相差超过一分钟时读原图', async () => {
+    const DateTimeOriginal = '2024:01:01 00:00:00'
+    assert.equal((await tagged({ DateTimeOriginal, ModifyDate: '2024:01:01 00:01:00' })).top, 'blue')
+    assert.equal((await tagged({ DateTimeOriginal, ModifyDate: '2024:01:01 00:01:01' })).top, 'red')
+    assert.equal((await tagged({ DateTimeOriginal, ModifyDate: '2023:12:31 23:58:59' })).top, 'red')
+    assert.equal((await tagged({ DateTimeOriginal })).top, 'blue')
+    assert.equal((await tagged({ ModifyDate: DateTimeOriginal })).top, 'blue')
+  })
+
+  it('当地钟点相同，时区不同或只有一边带时区仍用小图', async () => {
+    const date = '2024:01:01 12:00:00'
+    for (const offsets of [{ OffsetTime: '+08:00' }, { OffsetTimeOriginal: '-05:00' }, { OffsetTime: '+08:00', OffsetTimeOriginal: '-05:00' }]) {
+      assert.equal((await tagged({ DateTimeOriginal: date, ModifyDate: date, ...offsets })).top, 'blue')
+    }
+  })
+
+  it('修图软件读原图，相机固件仍用小图', async () => {
+    assert.equal((await tagged({ Software: 'Adobe Photoshop' })).top, 'red')
+    for (const Software of ['ILCE-7CM2 v2.00', 'Ver.3.5', 'Digital Camera X-T50 Ver1.02']) {
+      assert.equal((await tagged({ Software })).top, 'blue')
+    }
+  })
+
+  it('读取照片信息失败时用原图，竖拍仍按原图方向转正', async (t) => {
+    t.mock.method(exiftool, 'read', async () => { throw new Error('EXIF unavailable') })
+    const main = withOrientation(await solid(1500, 1000, RED).jpeg().toBuffer(), 6)
+    const result = await thumbOf(withMpf(main, await solid(900, 600, BLUE).jpeg().toBuffer()))
+    assert.equal(result.top, 'red')
+    assert.ok(result.height! > result.width!)
+    assert.deepEqual([result.row.width, result.row.height], [1000, 1500])
+  })
+
   it('太小、比例不同、不是大缩略图类型、位置失效、后期改过：都读原图', async () => {
     const main = await solid(3000, 2000, RED).jpeg().toBuffer()
     const good = await solid(1616, 1080, BLUE).jpeg().toBuffer()
