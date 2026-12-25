@@ -4,7 +4,7 @@ export type NoticeAction = { label: string; run: () => void }
 export type Notice = { id: number; text: string; error: boolean; action?: NoticeAction }
 
 /** 一条会自动消失的短提示（加入 / 移出相册后的反馈）；配合 AlbumToast 显示 */
-export function useNotice(ms = 3200) {
+export function useNotice(ms = 3200, actionMs = ms * 2) {
   const notice = ref<Notice | null>(null)
   let seq = 0
   let timer: number | null = null
@@ -19,7 +19,7 @@ export function useNotice(ms = 3200) {
     if (timer != null) clearTimeout(timer)
     notice.value = { id: ++seq, text, error, action }
     // 错误、带按钮的多留一会儿，方便读完、来得及点
-    timer = window.setTimeout(clear, error || action ? ms * 2 : ms)
+    timer = window.setTimeout(clear, action ? actionMs : error ? ms * 2 : ms)
   }
 
   onUnmounted(() => {

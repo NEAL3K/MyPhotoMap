@@ -47,8 +47,8 @@ export const LIGHT_SLOTS: LightSlot[] = [
 
 /** 地点：照片的最终地名（服务端按 placeName.ts 写好）；没有返回 null */
 export const placeLabel = (p: Photo): string | null => p.locationName?.trim() || null
-/** 地点筛选的取值：和画廊一样按存的原样完全匹配 */
-const placeValue = (p: Photo): string | null => p.locationName || null
+/** 地点筛选的取值：和画廊一样按存的原样完全匹配；显示常用地点名字的照片，原地名也能匹配 */
+const placeValues = (p: Photo): string[] => [...new Set([p.locationName, p.placeOriginalName])].filter((v): v is string => !!v)
 
 const cameraOf = (p: Photo) => p.cameraName?.trim() || null
 const lensOf = (p: Photo) => p.lensName?.trim() || null
@@ -105,8 +105,7 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
     }
   }
   if (f.places.length) {
-    const v = placeValue(p)
-    if (!v || !f.places.includes(v)) return false
+    if (!placeValues(p).some((v) => f.places.includes(v))) return false
   }
   if (f.days.length && !f.days.includes(dayOf(p))) return false
   if (f.slots.length) {
@@ -121,11 +120,11 @@ export function applyFilter(photos: Photo[], f: AlbumFilter): Photo[] {
 
 // ---------- 候选项 ----------
 
-function countBy(photos: Photo[], pick: (p: Photo) => string | null): Map<string, number> {
+function countBy(photos: Photo[], pick: (p: Photo) => string | null | string[]): Map<string, number> {
   const m = new Map<string, number>()
   for (const p of photos) {
     const v = pick(p)
-    if (v) m.set(v, (m.get(v) ?? 0) + 1)
+    for (const x of Array.isArray(v) ? v : [v]) if (x) m.set(x, (m.get(x) ?? 0) + 1)
   }
   return m
 }
@@ -157,7 +156,7 @@ export function computeFacets(photos: Photo[]): AlbumFacets {
     lenses: byCount(countBy(photos, lensOf)),
     focalBands: FOCAL_BANDS.filter((b) => bandCount.has(b.key)).map((b) => ({ key: b.key, label: b.label, hint: b.range, count: bandCount.get(b.key)! })),
     focalRange: min <= max ? { min: Math.round(min), max: Math.round(max) } : null,
-    places: byCount(countBy(photos, placeValue)),
+    places: byCount(countBy(photos, placeValues)),
     // 日期按时间正序，未知日期排最后
     days: [...days.entries()]
       .sort((a, b) => (a[0] === UNKNOWN_DAY ? 1 : b[0] === UNKNOWN_DAY ? -1 : a[0].localeCompare(b[0])))

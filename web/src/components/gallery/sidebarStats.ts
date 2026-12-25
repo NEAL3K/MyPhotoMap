@@ -1,3 +1,4 @@
+import { photoPoint } from '../../utils/photoPoint'
 import type { DayGroup } from '../../utils/groupPhotosByDate'
 import type { SidebarRange } from '../../composables/sidebarRange'
 import type { MonthItem } from './groupMetrics'
@@ -22,13 +23,9 @@ export function pointsOf(days: DayGroup[]): Array<[number, number]> {
     const points = new Map<string, [number, number]>()
     for (const d of days) {
         for (const p of d.photos) {
-            // 与照片查看器的坐标取值一致：优先库里的坐标，缺失时用 EXIF
-            const rawLat = p.latitude ?? p.exif?.GPSLatitude
-            const rawLng = p.longitude ?? p.exif?.GPSLongitude
-            if (rawLat == null || rawLng == null) continue
-            const lat = Number(rawLat)
-            const lng = Number(rawLng)
-            if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) continue
+            const at = photoPoint(p)
+            if (!at || (at.lat === 0 && at.lng === 0)) continue
+            const { lat, lng } = at
             const key = `${lat.toFixed(5)},${lng.toFixed(5)}`
             if (!points.has(key)) points.set(key, [lng, lat])
         }

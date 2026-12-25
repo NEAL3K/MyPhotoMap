@@ -133,7 +133,7 @@ async function fetchPoints() {
 
 // 照片整体变了（图库被移除、数据库重置等）：换掉地图上的点
 useAppEvents((e) => {
-  if (!isFullChange(e)) return
+  if (!isFullChange(e) && !(e.type === 'photos-changed' && e.moved)) return
   void fetchPoints()
     .then((data) => (map?.getSource('photos') as mapboxgl.GeoJSONSource | undefined)?.setData(data))
     .catch(() => {})

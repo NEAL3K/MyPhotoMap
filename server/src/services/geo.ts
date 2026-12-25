@@ -294,13 +294,16 @@ const GOOGLE_FIELD_MASK = [
   .map((f) => `places.${f}`)
   .join(',')
 
-// 发一次 Google Nearby Search，返回原始响应文本
-async function googleOnce(key: string, request: unknown, fieldMask: string, timeoutMs: number): Promise<string> {
+// 按名字搜只要这几项（都是 Pro 档，多写不多收费，但用不上）
+const GOOGLE_TEXT_FIELD_MASK = ['displayName', 'location', 'addressComponents'].map((f) => `places.${f}`).join(',')
+
+// 发一次 Google 地点搜索（周边或按名字），返回原始响应文本
+async function googleOnce(key: string, request: unknown, fieldMask: string, timeoutMs: number, method: 'searchNearby' | 'searchText' = 'searchNearby'): Promise<string> {
   // 请求头放不进去的字符（中文等）：这个密钥肯定不对，不用发
   if (/[^\x21-\x7e]/.test(key)) throw invalidKeyError('google')
   const res = await send(
     'google',
-    'https://places.googleapis.com/v1/places:searchNearby',
+    `https://places.googleapis.com/v1/places:${method}`,
     { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': fieldMask }, body: JSON.stringify(request) },
     timeoutMs,
   )
@@ -312,14 +315,14 @@ async function googleOnce(key: string, request: unknown, fieldMask: string, time
  * 有多个账号时，一个账号的密钥无效或额度用完就换下一个，都用不了才抛出。
  * 被拒绝的密钥记在 ctx 里，本轮后面的地点不再试。
  */
-async function googleSearch(request: unknown, ctx: GeoContext): Promise<{ text: string; data: any }> {
+async function googleSearch(request: unknown, ctx: GeoContext, by: 'nearby' | 'text' = 'nearby'): Promise<{ text: string; data: any }> {
   for (;;) {
     let used: { account: string; fingerprint: string } | null = null
     try {
       return await withRetry(async () => {
-        const r = reserve('google', 'nearby_pro', new Set(ctx.rejected.keys()))
+        const r = reserve('google', by === 'text' ? 'text_search_pro' : 'nearby_pro', new Set(ctx.rejected.keys()))
         used = r
-        const text = await googleOnce(r.key, request, GOOGLE_FIELD_MASK, 15000)
+        const text = by === 'text' ? await googleOnce(r.key, request, GOOGLE_TEXT_FIELD_MASK, 15000, 'searchText') : await googleOnce(r.key, request, GOOGLE_FIELD_MASK, 15000)
         return { text, data: parseBody('google', text) }
       })
     } catch (e) {
@@ -454,6 +457,34 @@ export function pickAutoName(
   }
   const n = area.city ?? area.district
   return { name: n, source: n ? 'area' : null }
+}
+
+// ---------- 按名字搜 ----------
+
+/** 坐标是服务商给的原样，换算见 placeSearch.ts */
+export type TextHit = { name: string; lat: number; lng: number; city: string | null; country: string | null }
+
+export async function searchAmapText(query: string): Promise<TextHit[]> {
+  const { data } = await amapGet('/v3/place/text', 'search', { keywords: query, offset: '10', page: '1', extensions: 'base' })
+  const out: TextHit[] = []
+  for (const p of data.pois ?? []) {
+    const [lng, lat] = String(p?.location ?? '').split(',').map(Number)
+    if (!p?.name || !Number.isFinite(lat) || !Number.isFinite(lng)) continue
+    out.push({ name: p.name, lat, lng, city: str(p.cityname) ?? str(p.pname), country: null })
+  }
+  return out
+}
+
+export async function searchGoogleText(query: string): Promise<TextHit[]> {
+  const { data } = await googleSearch({ textQuery: query, languageCode: 'zh-CN', pageSize: 10 }, newGeoContext(), 'text')
+  const out: TextHit[] = []
+  for (const p of data?.places ?? []) {
+    const { latitude: lat, longitude: lng } = p?.location ?? {}
+    if (!p?.displayName?.text || !Number.isFinite(lat) || !Number.isFinite(lng)) continue
+    const part = (type: string): string | null => str(p.addressComponents?.find((c: any) => c?.types?.includes(type))?.longText)
+    out.push({ name: p.displayName.text, lat, lng, city: part('locality') ?? part('administrative_area_level_1'), country: part('country') })
+  }
+  return out
 }
 
 // ---------- 入口 ----------

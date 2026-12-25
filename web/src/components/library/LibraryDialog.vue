@@ -1363,15 +1363,15 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       '补全缺失：只查询还没有地名的地点',
       '全部重新查询：重新查询所有地点，手动填写的地名保留',
     ],
-    state: (l.gpsCount === 0 ? 'idle' : l.pendingGroups === 0 ? 'ok' : 'warn') as 'ok' | 'warn' | 'idle',
-    desc: l.gpsCount === 0
-      ? '没有带 GPS 的照片'
+    state: (l.placeGroups === 0 ? 'idle' : l.pendingGroups === 0 ? 'ok' : 'warn') as 'ok' | 'warn' | 'idle',
+    desc: l.placeGroups === 0
+      ? '没有带坐标的照片'
       : gTask
         ? gTask.status === 'queued' ? '排队等待查询' : gTask.total > 0 ? `正在查询 ${gTask.processed} / ${gTask.total}` : '正在统计需要查询的地点'
         : `已有 ${l.namedGroups.toLocaleString()} / ${l.placeGroups.toLocaleString()} 个地点`,
     sizeText: '—',
     task: gTask,
-    primary: !gTask && l.gpsCount > 0 && l.pendingGroups > 0
+    primary: !gTask && l.pendingGroups > 0
       ? {
           label: estimating.value === 'fill' ? '估算中…' : '查询地名',
           disabled: fillDisabled(l),
@@ -1551,11 +1551,11 @@ async function openFolder(l: LibraryInfo) {
 
 // 地理编码
 function geoBase(l: LibraryInfo) {
-  return !!geoTaskOf(l) || estimating.value !== null || (l.root !== null && !l.online) || l.gpsCount === 0
+  return !!geoTaskOf(l) || estimating.value !== null || (l.root !== null && !l.online) || l.placeGroups === 0
 }
 function geoBaseTitle(l: LibraryInfo) {
   if (l.root !== null && !l.online) return '文件夹当前无法访问'
-  if (l.gpsCount === 0) return '这个图库没有带 GPS 的照片'
+  if (l.placeGroups === 0) return '这个图库没有带坐标的照片'
   return ''
 }
 const fillDisabled = (l: LibraryInfo) => geoBase(l) || l.pendingGroups === 0

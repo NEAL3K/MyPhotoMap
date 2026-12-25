@@ -28,6 +28,8 @@ type SkuDef = { limit: number; period: PeriodType; tz: string; legacyDaily?: str
 
 const SKUS: Record<string, SkuDef> = {
   'google:nearby_pro': { limit: API_LIMITS.GOOGLE_NEARBY_PRO, period: 'month', tz: 'America/Los_Angeles' },
+  // 按名字搜地点，和周边搜索各有一份免费额度
+  'google:text_search_pro': { limit: API_LIMITS.GOOGLE_TEXT_SEARCH_PRO, period: 'month', tz: 'America/Los_Angeles' },
   'amap:regeo': { limit: API_LIMITS.AMAP_REGEO, period: 'day', tz: 'Asia/Shanghai' },
   // 高德「基础搜索服务」整类共用一份月额度：周边、关键字、多边形、ID 查询、输入提示都要记在这一项
   'amap:search': { limit: API_LIMITS.AMAP_SEARCH, period: 'month', tz: 'Asia/Shanghai', legacyDaily: 'place_around' },

@@ -20,17 +20,17 @@ test('正在看的几天：单独的一天只画它，并排行整行一起画�
   assert.deepEqual(readingDays([], null), [])
 })
 
-test('位置：几天合在一起去重；缺坐标、(0, 0) 不画；库里没有时用 EXIF', () => {
+test('位置：几天合在一起去重；缺坐标、(0, 0) 不画；手动填的坐标也画', () => {
   const a = day('2026-11-07', [
-    { latitude: 10, longitude: 20 },
-    { latitude: 10.000001, longitude: 20 },
-    { latitude: 0, longitude: 0 },
-    { latitude: 10, longitude: null },
-    { latitude: null, longitude: null },
+    { geoLat: 10, geoLng: 20 },
+    { geoLat: 10.000001, geoLng: 20 },
+    { geoLat: 0, geoLng: 0 },
+    { geoLat: 10, geoLng: null },
+    { geoLat: null, geoLng: null },
   ])
   const b = day('2026-11-06', [
-    { latitude: 10, longitude: 20 },
-    { exif: { GPSLatitude: 11, GPSLongitude: 21 } },
+    { geoLat: 10, geoLng: 20 },
+    { latitude: null, longitude: null, manualLat: 11, geoLat: 11, geoLng: 21 },
   ])
   assert.deepEqual(pointsOf([a, b]), [[20, 10], [21, 11]])
 })

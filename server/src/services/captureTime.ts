@@ -9,6 +9,7 @@ export type CaptureTime = {
   dateTaken: string // 钟点 YYYY-MM-DDTHH:mm:ss.sss，不带时区
   tzOffset: string | null // "+08:00"；不知道为 null
   tzInferred: 0 | 1 // 1 = tzOffset 是推断出来的，不是照片里记录的
+  timeFromFile: 0 | 1 // 1 = 照片和文件名里都没有时间，用的是文件修改时间
 }
 
 // 拍摄时间的回退顺序：照片里的日期标签 → 文件名 → 文件修改时间；不用文件创建时间（复制文件时会变）
@@ -68,12 +69,12 @@ export async function readCaptureTime(filePath: string, tags: Record<string, any
   const key = tags ? CAPTURE_DATE_TAGS.find((k) => tagDate(tags[k])) : undefined
   if (!key) {
     const named = parseDateFromFileName(filePath)
-    return { dateTaken: named ?? wallFromDate(Number.isNaN(mtime.getTime()) ? new Date() : mtime), tzOffset: null, tzInferred: 0 }
+    return { dateTaken: named ?? wallFromDate(Number.isNaN(mtime.getTime()) ? new Date() : mtime), tzOffset: null, tzInferred: 0, timeFromFile: named ? 0 : 1 }
   }
   const { wall, offsetMinutes } = tagDate(tags![key])!
   const recorded = exifOffset(tags as Record<string, unknown>) ?? (offsetMinutes == null ? null : formatOffset(offsetMinutes))
-  if (recorded) return { dateTaken: wall, tzOffset: recorded, tzInferred: 0 }
+  if (recorded) return { dateTaken: wall, tzOffset: recorded, tzInferred: 0, timeFromFile: 0 }
   const guess = ((await exiftool.read(filePath, { readArgs: ['-fast'] })) as unknown as Record<string, any>)[key]
   const min = typeof guess === 'object' && guess ? guess.tzoffsetMinutes : undefined
-  return typeof min === 'number' ? { dateTaken: wall, tzOffset: formatOffset(min), tzInferred: 1 } : { dateTaken: wall, tzOffset: null, tzInferred: 0 }
+  return typeof min === 'number' ? { dateTaken: wall, tzOffset: formatOffset(min), tzInferred: 1, timeFromFile: 0 } : { dateTaken: wall, tzOffset: null, tzInferred: 0, timeFromFile: 0 }
 }

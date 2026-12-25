@@ -110,7 +110,7 @@ export async function refreshCaptureTime(id: string, file: string): Promise<bool
     const db = getDB()
     const old = db.prepare('SELECT dateTaken, tzOffset FROM photos WHERE id = ? AND timePending = 1').get(id) as { dateTaken: string | null; tzOffset: string | null } | undefined
     if (!old) return false
-    db.prepare('UPDATE photos SET dateTaken = @dateTaken, tzOffset = @tzOffset, tzInferred = @tzInferred, timePending = 0 WHERE id = @id').run({ ...next, id })
+    db.prepare('UPDATE photos SET dateTaken = @dateTaken, tzOffset = @tzOffset, tzInferred = @tzInferred, timeFromFile = @timeFromFile, timePending = 0 WHERE id = @id').run({ ...next, id })
     return takenMs(old.dateTaken, old.tzOffset) !== takenMs(next.dateTaken, next.tzOffset) || old.dateTaken !== next.dateTaken
   } catch (e: any) {
     if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') console.warn(`[upgrade] 读取拍摄时间失败 ${file}：${e?.message ?? e}`)

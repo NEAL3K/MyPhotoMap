@@ -89,7 +89,22 @@ describe('改动后发出通知', () => {
     assert.equal(changed().length, 1)
     assert.ok(r.json.rev)
     assert.equal(changed()[0].rev, r.json.rev)
-    assert.deepEqual(changed()[0].photos, [{ id: 'a', locationName: '花园', placeOverride: null }])
+    assert.deepEqual(changed()[0].photos.map((p: any) => [p.id, p.locationName, p.placeOverride]), [['a', '花园', null]])
+  })
+
+  it('按勾选改名：只通知选中的照片，全选清掉单张名并返回更新后的地点组', async () => {
+    db.prepare("INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (1, 0, 0, 0, 0, '公园')").run()
+    seed('a', { placeGroupId: 1 })
+    seed('b', { placeGroupId: 1 })
+    const url = '/api/photos/a/place'
+    const some = await call('PUT', url, { scope: 'selection', name: '花园', photoIds: ['a'] })
+    assert.equal(some.status, 200)
+    assert.deepEqual(some.json.updated.map((p: any) => p.id), ['a'])
+    const all = await call('PUT', url, { scope: 'selection', name: '东门', photoIds: ['a', 'b'] })
+    assert.equal(all.status, 200)
+    assert.equal(all.json.group.name, '东门')
+    assert.deepEqual(all.json.group.namedRows.map((r: any) => [r.name, r.photoCount]), [['东门', 2]])
+    assert.deepEqual(changed().at(-1).photos.map((p: any) => [p.id, p.locationName, p.placeOverride]), [['a', '东门', null], ['b', '东门', null]])
   })
 
   it('改成片文件夹', async () => {

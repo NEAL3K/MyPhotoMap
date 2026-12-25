@@ -1,0 +1,275 @@
+<template>
+  <div v-show="view" class="pm">
+    <MiniMapNoKey v-if="loaded && !token" />
+    <div v-show="token" ref="mapEl" class="pm-canvas"></div>
+  </div>
+</template>
+
+<script setup lang="ts">
+// 「地点」界面里的地图：一枚图钉，可以拖动；常用地点另外画出范围圆和范围内外的照片
+import { ref, watch } from 'vue'
+import mapboxgl from 'mapbox-gl'
+import 'mapbox-gl/dist/mapbox-gl.css'
+import { useMapCommon } from '../../../composables/useMapCommon'
+import { useMapboxToken } from '../../../composables/mapboxToken'
+import { useMapWithToken } from '../../../composables/useMapWithToken'
+import MiniMapNoKey from '../../map/MiniMapNoKey.vue'
+import { distanceMeters } from '../../../utils/photoPoint'
+import { FAVORITE_RADIUS, type LatLng } from '../../../utils/placesApi'
+import type { PlaceMapView } from './placeMap'
+
+const props = defineProps<{ view: PlaceMapView | null }>()
+
+const emit = defineEmits<{ (e: 'pan', p: LatLng): void }>()
+const ZOOM = 14.5
+const ACCENT = '#007aff'
+const source = useMapboxToken()
+const { token, loaded } = source
+const mapEl = ref<HTMLDivElement | null>(null)
+const { applyStyle, applyFog, setupMapWatchers, createMapboxMap, lang } = useMapCommon()
+
+let map: mapboxgl.Map | null = null
+/** 手动移动或缩放过地图 */
+let panned = false
+let pin: mapboxgl.Marker | null = null
+let ghost: mapboxgl.Marker | null = null
+let handle: mapboxgl.Marker | null = null
+let handleEl: HTMLDivElement | null = null
+let handleLabel: HTMLSpanElement | null = null
+let draggingHandle = false
+let ro: ResizeObserver | null = null
+setupMapWatchers(() => map)
+
+const METERS_PER_DEGREE = 111195
+const eastOf = (p: LatLng, meters: number): [number, number] => [p.lng + meters / (METERS_PER_DEGREE * Math.cos((p.lat * Math.PI) / 180)), p.lat]
+const snap = (r: number) => Math.min(FAVORITE_RADIUS.max, Math.max(FAVORITE_RADIUS.min, Math.round(r / FAVORITE_RADIUS.step) * FAVORITE_RADIUS.step))
+
+function circle(p: LatLng, meters: number): GeoJSON.Feature {
+  const dLat = meters / METERS_PER_DEGREE
+  const dLng = dLat / Math.cos((p.lat * Math.PI) / 180)
+  const ring = Array.from({ length: 73 }, (_, i) => {
+    const a = (i / 72) * 2 * Math.PI
+    return [p.lng + dLng * Math.cos(a), p.lat + dLat * Math.sin(a)]
+  })
+  return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } }
+}
+
+function create(tok: string) {
+  const v = props.view
+  if (!mapEl.value || !v || map) return
+  mapboxgl.accessToken = tok
+  try { (mapboxgl as any).setTelemetryEnabled?.(false) } catch { /* 忽略 */ }
+  const m = createMapboxMap(mapboxgl, mapEl.value, lang.value, { center: [v.point.lng, v.point.lat], zoom: ZOOM, projection: 'mercator' })
+  map = m
+  m.dragRotate.disable()
+  m.touchZoomRotate.disableRotation()
+  m.on('style.load', () => {
+    if (map !== m) return
+    applyFog(m)
+    const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] }
+    m.addSource('pm-circle', { type: 'geojson', data: empty })
+    m.addSource('pm-dots', { type: 'geojson', data: empty })
+    m.addLayer({ id: 'pm-fill', type: 'fill', source: 'pm-circle', paint: { 'fill-color': ACCENT, 'fill-opacity': 0.16, 'fill-emissive-strength': 1 } })
+    m.addLayer({ id: 'pm-line', type: 'line', source: 'pm-circle', paint: { 'line-color': ACCENT, 'line-width': 2, 'line-emissive-strength': 1 } })
+    m.addLayer({ id: 'pm-dots', type: 'circle', source: 'pm-dots', paint: { 'circle-radius': 4, 'circle-color': ['case', ['get', 'excluded'], '#8e8e93', '#ff9f0a'],
+      'circle-opacity': ['case', ['get', 'dim'], 0.15, 1], 'circle-stroke-opacity': ['case', ['get', 'dim'], 0.15, 1], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5, 'circle-emissive-strength': 1 } })
+    draw()
+  })
+  applyStyle(m)
+
+  const pinEl = document.createElement('div')
+  pinEl.className = 'pm-pin'
+  pinEl.innerHTML = '<svg viewBox="0 0 28 36" width="28" height="36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9.4 13 21 13 21s13-11.6 13-21C27 6.8 21.2 1 14 1z" fill="#007aff" stroke="#fff" stroke-width="2"/><circle cx="14" cy="14" r="5" fill="#fff"/></svg>'
+  pin = new mapboxgl.Marker({ element: pinEl, anchor: 'bottom', draggable: v.draggable }).setLngLat([v.point.lng, v.point.lat]).addTo(m)
+  // mapbox 会给标记加上固定的英文读屏名
+  pinEl.setAttribute('aria-label', '图钉')
+  const restore = document.createElement('button')
+  restore.type = 'button'
+  restore.className = 'pm-ghost'
+  restore.setAttribute('aria-label', '放回原来的中心')
+  restore.innerHTML = '<svg viewBox="0 0 28 36" width="28" height="36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9.4 13 21 13 21s13-11.6 13-21C27 6.8 21.2 1 14 1z" fill="#0005" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/></svg>'
+  restore.onclick = () => {
+    const v = props.view
+    if (v?.original) v.onMove?.({ lat: v.original.lat, lng: v.original.lng })
+  }
+  ghost = new mapboxgl.Marker({ element: restore, anchor: 'bottom' })
+  pin.on('drag', () => {
+    if (props.view?.radius != null) props.view.onMove?.(pin!.getLngLat().wrap())
+  })
+  pin.on('dragend', () => {
+    const { lng, lat } = pin!.getLngLat().wrap()
+    props.view?.onMove?.({ lat, lng })
+  })
+
+  handleEl = document.createElement('div')
+  handleEl.className = 'pm-handle'
+  handleEl.tabIndex = 0
+  handleEl.addEventListener('keydown', onHandleKey)
+  handle = new mapboxgl.Marker({ element: handleEl, draggable: true }).setLngLat([v.point.lng, v.point.lat])
+  // 半径写在圆点下面，拖动时跟着变
+  handleLabel = document.createElement('span')
+  handleLabel.className = 'pm-handle-label'
+  handleEl.append(handleLabel)
+  handleEl.setAttribute('role', 'slider')
+  handleEl.setAttribute('aria-label', '范围半径')
+  handleEl.setAttribute('aria-valuemin', String(FAVORITE_RADIUS.min))
+  handleEl.setAttribute('aria-valuemax', String(FAVORITE_RADIUS.max))
+  handle.on('dragstart', () => { draggingHandle = true })
+  handle.on('drag', () => {
+    const v = props.view
+    if (v) v.onRadius?.(snap(distanceMeters(v.point, handle!.getLngLat())))
+  })
+  handle.on('dragend', () => { draggingHandle = false; draw() })
+  m.on('movestart', (e) => { if ((e as { originalEvent?: unknown }).originalEvent) panned = true })
+  m.on('moveend', () => {
+    if (panned) emit('pan', m.getCenter().wrap())
+  })
+  // 换标签页时地图大小跟着变，正在进行的移动会停在半路；没手动移过就重新对准
+  ro = new ResizeObserver(() => {
+    try { m.resize() } catch { /* 忽略 */ }
+    if (!panned) aim(false)
+  })
+  ro.observe(mapEl.value)
+  aim(false)
+  draw()
+}
+
+function onHandleKey(e: KeyboardEvent) {
+  const v = props.view
+  if (v?.radius == null) return
+  const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 5, PageDown: -5 }[e.key]
+  const next = e.key === 'Home' ? FAVORITE_RADIUS.min : e.key === 'End' ? FAVORITE_RADIUS.max : step ? snap(v.radius + step * FAVORITE_RADIUS.step) : null
+  if (next == null) return
+  e.preventDefault()
+  e.stopPropagation() // 不让地图跟着移动
+  v.onRadius?.(next)
+}
+
+function destroy() {
+  ro?.disconnect()
+  ro = null
+  try { map?.remove() } catch { /* 忽略 */ }
+  map = null
+  ghost?.remove()
+  ghost = null
+  pin = null
+  handle = null
+  handleEl = null
+  handleLabel = null
+}
+
+useMapWithToken(source, create, destroy)
+
+/** 视野对准：有范围圆时让圆占满大部分画面 */
+function aim(animate: boolean) {
+  const v = props.view
+  if (!map || !v) return
+  panned = false
+  const duration = animate && document.documentElement.dataset.motion !== 'low' ? 600 : 0
+  if (v.radius == null) {
+    map.easeTo({ center: [v.point.lng, v.point.lat], zoom: ZOOM, duration })
+    return
+  }
+  const r = v.radius * 1.35
+  const [east] = eastOf(v.point, r)
+  const dLat = r / METERS_PER_DEGREE
+  map.fitBounds([[2 * v.point.lng - east, v.point.lat - dLat], [east, v.point.lat + dLat]], { duration, padding: 16 })
+}
+
+function draw() {
+  const v = props.view
+  if (!map || !v) return
+  const at: [number, number] = [v.point.lng, v.point.lat]
+  if (v.original && ghost) {
+    ghost.setLngLat([v.original.lng, v.original.lat])
+    if (!ghost.getElement().isConnected) ghost.addTo(map)
+  } else ghost?.remove()
+  pin?.setLngLat(at)
+  pin?.setDraggable(v.draggable)
+  if (pin) pin.getElement().style.visibility = v.pin === false ? 'hidden' : ''
+  pin?.getElement().classList.toggle('is-draggable', v.draggable)
+  if (v.radius != null && handle && handleEl) {
+    if (!draggingHandle) handle.setLngLat(eastOf(v.point, v.radius))
+    handle.addTo(map)
+    handleEl.setAttribute('aria-valuenow', String(v.radius))
+    handleEl.setAttribute('aria-valuetext', `${v.radius} 米`)
+    handleLabel!.textContent = `${v.radius} 米`
+  } else handle?.remove()
+  const set = (id: string, features: GeoJSON.Feature[]) => (map?.getSource(id) as mapboxgl.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features })
+  set('pm-circle', v.radius == null ? [] : [circle(v.point, v.radius)])
+  set('pm-dots', (v.dots ?? []).map((d) => ({ type: 'Feature', properties: { excluded: !!d.excluded, dim: !!d.dim }, geometry: { type: 'Point', coordinates: [d.lng, d.lat] } })))
+}
+
+watch(() => props.view, (v, old) => {
+  if (!v) return
+  // 读到密钥时还没有要显示的地点：等有了再创建
+  if (!map && token.value) return create(token.value)
+  draw()
+  if (v.key !== old?.key) aim(!!old)
+}, { flush: 'post' })
+</script>
+
+<style scoped>
+.pm,
+.pm-canvas {
+  position: absolute;
+  inset: 0;
+}
+
+/* 标记由 mapbox 挂在地图容器内，不在本组件作用域里 */
+.pm :deep(.pm-ghost) {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  filter: drop-shadow(0 1px 2px #0008);
+}
+
+.pm :deep(.pm-pin.is-draggable) {
+  cursor: grab;
+}
+
+.pm :deep(.pm-pin.is-draggable:active) {
+  cursor: grabbing;
+}
+
+.pm :deep(.pm-handle) {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  cursor: ew-resize;
+}
+
+.pm :deep(.pm-handle::after) {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border: 3px solid #007aff;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.pm :deep(.pm-handle-label) {
+  position: absolute;
+  top: 27px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.78);
+  color: #fff;
+  font-family: var(--font-kaiti);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pm :deep(.pm-handle:focus-visible) {
+  outline: 2px solid #007aff;
+}
+</style>

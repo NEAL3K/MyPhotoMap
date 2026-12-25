@@ -1,36 +1,93 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultScopeState, PLACE_SCOPE_OPTIONS, saveBlockedReason } from '../../web/src/components/gallery/placeScope'
+import { formatCenter, parseCenter } from '../../web/src/components/gallery/place/coordinates'
+import { defaultPicked, findSegment, photoLabels, photoAfterSave, planRestore, planSave, resumeSelection, visibleSegments } from '../../web/src/components/gallery/placeScope'
 
-const current = { id: 'p1', groupId: 1, placeOverride: null }
+const p = (id: string, locationName: string | null, own = false) => ({ id, locationName, placeOverride: own ? locationName : null })
+const ids = (...x: string[]) => new Set(x)
 
-test('从查看器打开：默认「选择照片」，只勾当前这张', () => {
-  assert.deepEqual(defaultScopeState(current, 1), { scope: 'photos', picked: ['p1'] })
-  assert.deepEqual(defaultScopeState({ ...current, placeOverride: '单张名' }, 1), { scope: 'photos', picked: ['p1'] })
+test('中心的显示保留五位，粘贴坐标保留精度、识别经纬顺序和非法范围', () => {
+  const point = { lat: -12.12345678, lng: 135.98765432 }
+  assert.equal(formatCenter(point), '-12.12346, 135.98765')
+  for (const value of ['-12.12345678，135.98765432', '135.98765432, -12.12345678', '  -12.12345678 135.98765432 ']) {
+    assert.deepEqual(parseCenter(value), point)
+  }
+  assert.deepEqual(parseCenter('0, 0'), { lat: 0, lng: 0 })
+  assert.deepEqual(parseCenter('90, -180'), { lat: 90, lng: -180 })
+  for (const value of ['91, 100', '1, -181', '-190,8', '30,', '1,2,3']) assert.equal(parseCenter(value), 'invalid')
+  assert.equal(parseCenter('湖心公园'), null)
 })
 
-test('从菜单打开：默认「选择照片」，一张都不勾', () => {
-  assert.deepEqual(defaultScopeState(null, 1), { scope: 'photos', picked: [] })
+test('从查看器打开只勾那一张；从菜单打开、换到别的组时全部勾上', () => {
+  const photos = [{ id: 'a' }, { id: 'b' }]
+  assert.deepEqual(defaultPicked(photos, 'b'), ids('b'))
+  assert.deepEqual(defaultPicked(photos, null), ids('a', 'b'))
+  assert.deepEqual(defaultPicked(photos, 'z'), ids('a', 'b'))
 })
 
-test('换到别的地点组没有当前照片；换回来重新只勾当前这张', () => {
-  assert.deepEqual(defaultScopeState(current, 2), { scope: 'photos', picked: [] })
-  assert.deepEqual(defaultScopeState(current, 1), { scope: 'photos', picked: ['p1'] })
+test('43 张只勾一张，保存、恢复自动地名和撤销后继续改名仍只改它，查看位置独立', () => {
+  const photos = Array.from({ length: 43 }, (_, i) => p(String(i), '山谷'))
+  for (const list of [photos, [...photos].reverse()]) {
+    const { picked, viewed } = resumeSelection(list, { photoIds: ['31'], viewed: '17' })
+    assert.equal(viewed, '17')
+    assert.deepEqual(planRestore(list.map(photo => ({ ...photo, placeOverride: '山谷' })), picked, null), { ids: ['31'] })
+    assert.deepEqual(planSave(list, picked, '松林'), { ids: ['31'] })
+  }
 })
 
-test('每次取默认值都是新的勾选列表，上一次的改动不会带过来', () => {
-  const first = defaultScopeState(current, 1)
-  first.picked.push('p2')
-  first.scope = 'group'
-  assert.deepEqual(defaultScopeState(current, 1), { scope: 'photos', picked: ['p1'] })
+test('手写名合并到已有行只勾移入的照片，原来看的照片离开时先看勾选的那张', () => {
+  const row = [{ id: 'a' }, { id: 'b' }]
+  assert.deepEqual(resumeSelection(row, { photoIds: ['b', 'c'], viewed: 'c' }), { picked: ids('b'), viewed: 'b' })
+  assert.deepEqual(resumeSelection(row, { photoIds: ['c'], viewed: 'a' }), { picked: ids(), viewed: 'a' })
 })
 
-test('「选择照片」在左，「整组」在右', () => {
-  assert.deepEqual(PLACE_SCOPE_OPTIONS.map((o) => o.value), ['photos', 'group'])
+test('勾选范围只由所选照片决定，混合手动名也能全部修改，浏览不会误保存', () => {
+  const photos = [p('a', '湖心', true), p('b', '别名', true), p('c', '湖边')]
+  assert.deepEqual(planSave(photos, ids('a', 'b'), null), { blocked: '先选择地点' })
+  assert.deepEqual(planSave(photos, ids(), '湖心'), { blocked: '先勾选照片' })
+  assert.deepEqual(planSave(photos, ids('a'), '湖心'), { blocked: '地名没有变化' })
+  assert.deepEqual(planSave(photos, ids('a', 'b'), '新名'), { ids: ['a', 'b'] })
+  assert.deepEqual(planSave(photos, ids('a', 'b', 'c'), '湖边'), { ids: ['a', 'b', 'c'] })
+  assert.deepEqual(planSave(photos.slice(0, 2), ids('a', 'b'), '湖心'), { ids: ['a', 'b'] })
 })
 
-test('没勾照片时给出不能保存的原因；整组不受勾选影响', () => {
-  assert.equal(saveBlockedReason('photos', []), '先勾选照片')
-  assert.equal(saveBlockedReason('photos', ['p1']), '')
-  assert.equal(saveBlockedReason('group', []), '')
+test('同名照片标记相同，缩略图只显示和左栏不同的地名', () => {
+  const photos = [
+    { ...p('a', '台阶', true), handName: '台阶' },
+    { ...p('b', '台阶'), handName: '台阶' },
+    { ...p('c', '家'), placeSource: 'favorite' },
+    p('d', '湖边'),
+  ]
+  assert.deepEqual(photos.map(photoLabels(photos, '台阶')), [
+    { named: true, different: false }, { named: true, different: false },
+    { named: true, different: true }, { named: false, different: true },
+  ])
+  assert.equal(photoLabels(photos, '家')(photos[2]).different, false)
+})
+
+test('恢复自动地名同时支持单张和组名，范围不包括未勾选照片', () => {
+  const mixed = [p('a', '台阶', true), { ...p('b', '湖心'), handName: '湖心' }, p('c', '湖边')]
+  assert.deepEqual(planRestore(mixed, ids('a', 'b'), '湖心'), { ids: ['a', 'b'] })
+  assert.deepEqual(planRestore(mixed, ids('a', 'b', 'c'), null), { ids: ['a', 'b', 'c'] })
+  assert.deepEqual(planRestore(mixed, ids('b'), '湖心'), { ids: ['b'] })
+  assert.equal(planRestore(mixed, ids('c'), '湖心'), null)
+  assert.equal(planRestore([], ids(), null), null)
+})
+
+const seg = (suggested: boolean, ...photoIds: string[]) => ({ photos: photoIds.map((id) => ({ id })), suggestions: suggested ? [1] : [] })
+const list = [seg(true, 'a', 'b'), seg(false, 'c'), seg(true, 'd')]
+
+test('只看有推荐的：指定照片所在的组始终列出来', () => {
+  assert.deepEqual(visibleSegments(list, true, null), [list[0], list[2]])
+  assert.deepEqual(visibleSegments(list, true, 'c'), list)
+  assert.deepEqual(visibleSegments(list, false, null), list)
+  assert.equal(findSegment(list, 'b'), list[0])
+  assert.equal(findSegment(list, null), null)
+})
+
+test('保存后：没勾的还在就留在这一组，否则去下一组，最后一组去上一组', () => {
+  assert.equal(photoAfterSave(list, list[0], ids('a')), 'b')
+  assert.equal(photoAfterSave(list, list[0], ids('a', 'b')), 'c')
+  assert.equal(photoAfterSave(list, list[2], ids('d')), 'c')
+  assert.equal(photoAfterSave([list[0]], list[0], ids('a', 'b')), null)
 })

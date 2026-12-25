@@ -140,6 +140,7 @@ export function resolveApiLimits(env: NodeJS.ProcessEnv, warn: (message: string)
   }
   return {
     GOOGLE_NEARBY_PRO: num(env.GOOGLE_NEARBY_PRO_LIMIT, 4800), // 月（America/Los_Angeles）
+    GOOGLE_TEXT_SEARCH_PRO: num(env.GOOGLE_TEXT_SEARCH_PRO_LIMIT, 4800), // 月（America/Los_Angeles）
     AMAP_REGEO: num(env.AMAP_REGEO_DAILY_LIMIT, 4500), // 日（Asia/Shanghai）
     AMAP_SEARCH: num(env.AMAP_SEARCH_MONTHLY_LIMIT, 4500), // 月（Asia/Shanghai）；个人认证开发者整类搜索合计每月免费 5000 次
     MAPBOX_GEOCODE: num(env.MAPBOX_GEOCODE_LIMIT, 95000), // 月（UTC）

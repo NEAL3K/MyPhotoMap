@@ -47,7 +47,7 @@ photosRouter.get('/', (req, res) => {
 photosRouter.get('/locations', (_req, res) => {
   const db = getDB()
   const rows = db
-    .prepare(`SELECT id, latitude, longitude, thumbnailUrl, originalUrl, dateTaken, tzOffset, ${DAY_SQL('photos')} AS localDay FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL`)
+    .prepare(`SELECT id, geoLat AS latitude, geoLng AS longitude, thumbnailUrl, originalUrl, dateTaken, tzOffset, ${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`)
     .all()
   res.json(rows)
 })
@@ -106,16 +106,16 @@ photosRouter.put('/:id/portfolio', (req, res) => {
   if (r.status === 200) broadcastEvent({ type: 'albums-changed', photo: r.body as PhotoMark })
 })
 
-// 手动改地名：scope = photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动
+// 手动改地名：scope = selection 按勾选范围替换，photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动
 photosRouter.put('/:id/place', (req, res) => {
   const { scope, name, photoIds } = req.body ?? {}
-  if (scope !== 'photo' && scope !== 'group' && scope !== 'photos') return res.status(400).json({ error: 'scope 必须是 photo / group / photos' })
-  if (scope === 'photos' && (!Array.isArray(photoIds) || !photoIds.length || photoIds.some((x) => typeof x !== 'string'))) return res.status(400).json({ error: 'photoIds 必须是非空字符串数组' })
+  if (scope !== 'photo' && scope !== 'group' && scope !== 'photos' && scope !== 'selection') return res.status(400).json({ error: 'scope 必须是 photo / group / photos / selection' })
+  if ((scope === 'photos' || scope === 'selection') && (!Array.isArray(photoIds) || !photoIds.length || photoIds.some((x) => typeof x !== 'string'))) return res.status(400).json({ error: 'photoIds 必须是非空字符串数组' })
   if (name != null && typeof name !== 'string') return res.status(400).json({ error: 'name 必须是字符串或 null' })
   try {
     const r = setPlaceName(req.params.id, scope, name ?? null, photoIds)
     const rev = randomUUID()
-    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId), rev })
+    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId), previous: r.previous, rev })
     broadcastEvent({ type: 'photos-changed', rev, photos: r.updated })
   } catch (e) {
     if (e instanceof PlaceError) return res.status(e.status).json({ error: e.message })

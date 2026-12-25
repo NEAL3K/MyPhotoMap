@@ -7,7 +7,8 @@ import type { TaskInfo } from './tasks'
  * - albums-changed：相册被创建、修改、删除，或成员被手动调整（确认 / 合并建议也会新建相册），或某张照片改了成片标记（带 photo）；
  * - photos-changed：照片的地名、成片判定、高像素预览地址等变了（改地名、重新获取或清除地名、改成片文件夹、改预览方式），
  *   或照片本身变了（移除图库、更改图库位置、重置数据库）。
- *   改地名时带上改后的值（photos）和编号 rev，发起的窗口已经用接口返回值更新过，按编号认出来不再处理；不带 photos 的要整体重新读取；
+ *   改地名、填地点、改常用地点时带上改后的值（photos；改动的照片很多时不带）和编号 rev，发起的窗口已经用接口返回值更新过，按编号认出来不再处理；不带 photos 的要整体重新读取；
+ *   moved：其中有照片的坐标变了，地图要重画；
  * - libraries-changed：图库的设置变了（高像素预览方式、迷你缩略图等开关、缓存上限），打开着的图库窗口重新读取；
  * - presets-changed：预设被新建、修改、复制、恢复默认或删除；
  * - suggestions-changed：建议可能变了（预设变了，或有草稿被确认、合并、忽略、取消忽略）；
@@ -18,12 +19,24 @@ import type { TaskInfo } from './tasks'
 /** 一张照片改了成片标记后的结果 */
 export type PhotoMark = { id: string; portfolioPick: number | null; isFinal: number }
 
-/** 改地名后一张照片的结果 */
-export type PhotoPlacePatch = { id: string; locationName: string | null; placeOverride: string | null }
+/** 改地名、填地点后一张照片的结果 */
+export type PhotoPlacePatch = {
+  id: string
+  locationName: string | null
+  placeOriginalName: string | null
+  placeOverride: string | null
+  country: string | null
+  city: string | null
+  placeGroupId: number | null
+  geoLat: number | null
+  geoLng: number | null
+  manualLat: number | null
+  manualName: string | null
+}
 
 export type AppEvent =
   | { type: 'albums-changed'; albumId?: number; photo?: PhotoMark }
-  | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[] }
+  | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean }
   | { type: 'libraries-changed' }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }

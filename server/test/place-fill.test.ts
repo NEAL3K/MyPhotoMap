@@ -1,0 +1,579 @@
+import assert from 'node:assert/strict'
+import { after, before, beforeEach, describe, it } from 'node:test'
+import { useTempHome } from './helpers'
+
+/** 没有 GPS 的照片：推荐、填地点、撤销；常用地点：范围、名字优先级、增删改后的筛选与相册。坐标都是编的 */
+const home = useTempHome()
+const { getDB, prepareDB, setSetting } = await import('../src/db')
+const { assignPlaceGroups, resolvePhotos, setPlaceName, restorePlaceName, listPlaceGroups, getPlaceGroup } = await import('../src/services/places')
+const { suggestPlaces, listUnplaced } = await import('../src/services/placeSuggest')
+const { fillPlaces, restoreFills, validateFill } = await import('../src/services/placeFill')
+const { handNames, readHandNameScope } = await import('../src/services/handNames')
+const { createFavorite, updateFavorite, deleteFavorite, favoritePhotos, listFavorites } = await import('../src/services/favoritePlaces')
+const { queryPhotos, photoStats } = await import('../src/services/photoQuery')
+const { computeAlbumFacets } = await import('../src/services/albumFacets')
+const { createAlbum, getAlbum } = await import('../src/services/albums')
+const { querySuggestions } = await import('../src/services/suggestions')
+
+const LAKE = { lat: 30.25, lng: 120.15 }
+const HILL = { lat: 30.27, lng: 120.1 } // 离湖 5 公里左右
+const north = (p: { lat: number; lng: number }, meters: number) => ({ lat: p.lat + meters / 111195, lng: p.lng })
+
+type P = { at?: string | null; gps?: { lat: number; lng: number }; tz?: string | null; inferred?: number; make?: string; model?: string; serial?: string; fromFile?: number; root?: string }
+function add(id: string, p: P = {}) {
+  getDB()
+    .prepare(
+      `INSERT INTO photos (id, title, storageKey, scanRoot, dateTaken, tzOffset, tzInferred, latitude, longitude, exif, bodySerial, timeFromFile)
+       VALUES (@id, @id, @key, @root, @at, @tz, @inferred, @lat, @lng, @exif, @serial, @fromFile)`,
+    )
+    .run({
+      id, key: `/lib/${id}.jpg`, root: p.root ?? '/lib', at: p.at === undefined ? '2026-05-01T10:00:00.000' : p.at, tz: p.tz ?? null, inferred: p.inferred ?? 0,
+      lat: p.gps?.lat ?? null, lng: p.gps?.lng ?? null, exif: JSON.stringify({ Make: p.make, Model: p.model }), serial: p.serial ?? null, fromFile: p.fromFile ?? 0,
+    })
+}
+const at = (time: string, day = '2026-05-01') => `${day}T${time}.000`
+/** 分组并给每个组写上查到的地名，按坐标区分湖、山 */
+function settle() {
+  assignPlaceGroups()
+  getDB().exec(`UPDATE place_groups SET geocodedAt = '2026-01-01', provider = 'amap', country = '中国', city = '杭州市', candidates = '[]',
+    autoName = CASE WHEN lat < 30.26 THEN '湖边' ELSE '山顶' END WHERE geocodedAt IS NULL`)
+  resolvePhotos()
+}
+const row = (id: string) => getDB().prepare('SELECT * FROM photos WHERE id = ?').get(id) as any
+const name = (id: string) => row(id).locationName
+const ids = (filter: object) => queryPhotos(filter as any, {}).photos.map((p) => p.id).sort()
+const place = (p: Partial<{ name: string | null; lat: number; lng: number; groupId: number | null; city: string; country: string }>) => ({ name: null, lat: null, lng: null, city: null, country: null, groupId: null, ...p })
+const confirm = (id: string) => {
+  const s = suggestPlaces(id)[0]
+  return fillPlaces([{ photoIds: [id], place: place({ name: s.name, lat: s.lat, lng: s.lng, groupId: s.groupId }) }])
+}
+const status = (code: number) => (e: any) => e.status === code
+
+before(() => prepareDB())
+beforeEach(() => getDB().exec('DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM albums; DELETE FROM settings'))
+after(() => home.cleanup())
+
+describe('推荐', () => {
+  it('同一天带 GPS 的照片按时间远近，最多 3 个不同地点，写明前后', () => {
+    add('x', { at: at('12:00:00') })
+    add('lake1', { at: at('11:56:00'), gps: LAKE })
+    add('lake2', { at: at('11:30:00'), gps: LAKE })
+    add('hill', { at: at('12:20:00'), gps: HILL })
+    for (let i = 0; i < 3; i++) add(`far${i}`, { at: at(`13:${30 + i}:00`), gps: north(HILL, 5000 * (i + 1)) })
+    add('other-day', { at: at('12:00:00', '2026-05-02'), gps: north(LAKE, 9000) })
+    settle()
+    getDB().exec("UPDATE place_groups SET autoName = 'G' || id WHERE lat > 30.28")
+    resolvePhotos()
+    const s = suggestPlaces('x')
+    assert.deepEqual(s.map((v) => [v.photoId, v.offsetMs / 60000]), [['lake1', -4], ['hill', 20], ['far0', 90]])
+    assert.deepEqual([s[0].name, s[0].city, s[0].lat], ['湖边', '杭州市', LAKE.lat])
+    assert.deepEqual(suggestPlaces('lake1'), [], '自带 GPS 的没有推荐')
+  })
+
+  it('同一台相机比钟点，不受推断时区影响；不同相机按真实时刻', () => {
+    add('x', { at: at('12:00:00'), make: 'Sony', model: 'A7', serial: '1' })
+    add('same', { at: at('12:01:00'), tz: '+02:00', inferred: 1, make: 'Sony', model: 'A7', serial: '1', gps: LAKE })
+    settle()
+    assert.equal(suggestPlaces('x')[0].offsetMs, 60000)
+    getDB().exec("UPDATE photos SET tzOffset = '+03:00' WHERE id = 'x'")
+    assert.equal(suggestPlaces('x')[0].offsetMs, 60000, '两张时区不同也只比钟点')
+    getDB().exec("UPDATE photos SET bodySerial = '2' WHERE id = 'same'")
+    assert.equal(suggestPlaces('x')[0].offsetMs, 60000 + 3600000, '换了机身就按真实时刻')
+    getDB().exec("UPDATE photos SET tzOffset = '+08:00' WHERE id = 'x'")
+    assert.deepEqual(suggestPlaces('x'), [], '真实时刻差 6 小时，不推荐')
+  })
+
+  it('相差超过 2 小时不推荐，正好 2 小时仍推荐，前后一样；查看器和未标地点一致', () => {
+    add('ref', { at: at('12:00:00'), gps: LAKE })
+    const times: [string, string, boolean][] = [
+      ['a', '09:59:59', false], ['b', '10:00:00', true], ['c', '14:00:00', true], ['d', '14:00:01', false],
+    ]
+    for (const [id, time] of times) add(id, { at: at(time) })
+    settle()
+    assert.deepEqual(times.map(([id]) => suggestPlaces(id).length > 0), times.map((t) => t[2]))
+    assert.deepEqual(listUnplaced().map((g) => [g.photos.map((p) => p.id), g.suggestions.map((s) => s.name)]), [
+      [['a'], []], [['b', 'c'], ['湖边']], [['d'], []],
+    ])
+  })
+
+  it('一段只列每张照片都有的推荐', () => {
+    add('lake', { at: at('10:00:00'), gps: LAKE })
+    add('hill', { at: at('12:30:00'), gps: HILL })
+    add('x', { at: at('10:10:00') }) // 离山顶 2 小时 20 分
+    add('y', { at: at('11:00:00') })
+    settle()
+    assert.deepEqual(suggestPlaces('y').map((s) => s.name), ['湖边', '山顶'])
+    assert.deepEqual(listUnplaced().map((g) => [g.photos.map((p) => p.id), g.suggestions.map((s) => s.name)]), [[['x', 'y'], ['湖边']]])
+  })
+
+  it('拍摄时间来自文件修改时间的，两边都不参与', () => {
+    add('x')
+    add('ref', { gps: LAKE, fromFile: 1 })
+    settle()
+    assert.deepEqual(suggestPlaces('x'), [])
+    getDB().exec("UPDATE photos SET timeFromFile = 1 - timeFromFile")
+    assert.deepEqual(suggestPlaces('x'), [])
+  })
+
+  it('不参考手动填的坐标', () => {
+    add('x')
+    add('y', { at: at('10:01:00') })
+    fillPlaces([{ photoIds: ['y'], place: place({ name: '湖边', ...LAKE }) }])
+    assert.equal(row('y').geoLat, LAKE.lat)
+    assert.deepEqual(suggestPlaces('x'), [])
+  })
+
+  it('确认前哪里都不出现，只在未标地点里', () => {
+    add('x', { at: at('10:00:02') })
+    add('ref', { at: at('10:00:00'), gps: LAKE })
+    settle()
+    const album = createAlbum({ name: '湖', filter: { placeNames: ['湖边'] } } as any)
+    const seen = () => ({
+      geo: row('x').geoLat, name: name('x'), city: row('x').city, group: row('x').placeGroupId,
+      filter: ids({ placeNames: ['湖边'] }), byCity: ids({ cities: ['杭州市'] }), album: getAlbum(album.id)!.photoCount,
+      stats: photoStats('city', {}).find((g) => g.key === '杭州市')!.count,
+      facet: computeAlbumFacets({}).countries[0].count, groups: listPlaceGroups()[0].photoCount,
+    })
+    assert.equal(suggestPlaces('x').length, 1)
+    assert.deepEqual(listUnplaced().map((g) => [g.photos.map((p) => p.id), g.suggestions[0].name]), [[['x'], '湖边']])
+    assert.deepEqual(seen(), { geo: null, name: null, city: null, group: null, filter: ['ref'], byCity: ['ref'], album: 1, stats: 1, facet: 1, groups: 1 })
+    confirm('x')
+    const both = ['ref', 'x']
+    assert.deepEqual(seen(), { geo: LAKE.lat, name: '湖边', city: '杭州市', group: row('ref').placeGroupId, filter: both, byCity: both, album: 2, stats: 2, facet: 2, groups: 2 })
+    assert.deepEqual(listUnplaced(), [])
+  })
+
+  it('旅行识别在确认后才算上', () => {
+    setSetting('residenceCities', JSON.stringify(['北京市']))
+    const trip = () => (querySuggestions({ presetId: 'trip', overrides: { minPhotos: 1, minDays: 1 } }) as any).groups?.[0]?.drafts ?? []
+    for (let i = 0; i < 6; i++) add(`x${i}`, { at: at(`1${i}:00:00`) })
+    settle()
+    assert.equal(trip().length, 0)
+    fillPlaces([{ photoIds: ['x0', 'x1', 'x2', 'x3', 'x4', 'x5'], place: place({ name: '湖边', city: '杭州市', country: '中国', ...LAKE }) }])
+    assert.equal(trip().length, 1)
+  })
+
+  it('未标地点按天、推荐和间隔分段', () => {
+    add('a1', { at: at('08:00:00') })
+    add('a2', { at: at('08:30:00') })
+    add('a3', { at: at('13:00:00') })
+    add('b1', { at: at('09:00:00', '2026-05-02') })
+    add('b2', { at: at('18:00:00', '2026-05-02') })
+    add('lake', { at: at('09:01:00', '2026-05-02'), gps: LAKE })
+    add('hill', { at: at('18:01:00', '2026-05-02'), gps: HILL })
+    add('none', { at: null })
+    settle()
+    assert.deepEqual(listUnplaced().map((g) => [g.day, g.photos.map((p) => p.id), g.suggestions.map((s) => s.name)]), [
+      ['2026-05-02', ['b1'], ['湖边']], ['2026-05-02', ['b2'], ['山顶']],
+      ['2026-05-01', ['a1', 'a2'], []], ['2026-05-01', ['a3'], []], [null, ['none'], []],
+    ])
+  })
+})
+
+describe('填地点', () => {
+  it('撤销后和填之前一模一样', () => {
+    add('x')
+    add('ref', { gps: LAKE })
+    settle()
+    const old = row('x')
+    const r = confirm('x')
+    assert.equal(r.updated[0].locationName, '湖边')
+    restoreFills(r.previous)
+    assert.deepEqual(row('x'), old)
+  })
+
+  it('自带 GPS 的照片不能填；参数不对什么都不写', () => {
+    add('x')
+    add('own', { gps: LAKE })
+    assert.throws(() => fillPlaces([{ photoIds: ['x', 'own'], place: place({ name: 'a', ...HILL }) }]), status(409))
+    assert.equal(row('x').manualLat, null)
+    for (const items of [[], [{ photoIds: [] }], [{ photoIds: ['x'], place: {} }], [{ photoIds: ['x'], place: { name: 'a', lat: 95, lng: 0 } }], [{ photoIds: ['x'], place: { name: 'a', lat: 1 } }],
+      [{ photoIds: ['x'], place: null }, { photoIds: ['x'], place: null }]]) assert.throws(() => validateFill(items), status(400), JSON.stringify(items))
+  })
+
+  it('重新扫描覆盖照片信息、重新分组、清空自动地名后还在', () => {
+    add('x')
+    fillPlaces([{ photoIds: ['x'], place: place({ name: '小店', city: '杭州市', country: '中国', ...LAKE }) }])
+    getDB().exec("UPDATE photos SET latitude = NULL, longitude = NULL, dateTaken = '2026-05-01T11:00:00.000' WHERE id = 'x'")
+    assignPlaceGroups()
+    resolvePhotos()
+    assert.deepEqual([name('x'), row('x').city, row('x').geoLat], ['小店', '杭州市', LAKE.lat])
+    getDB().exec("UPDATE place_groups SET autoName = '自动名', city = '某市', geocodedAt = '2026-01-01'")
+    resolvePhotos()
+    assert.deepEqual([name('x'), row('x').city], ['小店', '某市'], '地名是主人选的，区域名听地图服务的')
+  })
+
+  it('照片后来有了 GPS：坐标用自带的，填的名字保留', () => {
+    add('x')
+    add('n')
+    fillPlaces([{ photoIds: ['x'], place: place({ name: '小店', ...LAKE }) }, { photoIds: ['n'], place: place({ name: '只有名字' }) }])
+    getDB().prepare('UPDATE photos SET latitude = ?, longitude = ?').run(HILL.lat, HILL.lng)
+    settle()
+    assert.deepEqual([row('x').geoLat, name('x')], [HILL.lat, '小店'])
+    assert.deepEqual([row('n').geoLat, name('n')], [HILL.lat, '只有名字'])
+  })
+
+  it('只写名字：能搜到、能筛选，没有坐标也不进地点组', () => {
+    add('x')
+    fillPlaces([{ photoIds: ['x'], place: place({ name: '外婆家' }) }])
+    assert.deepEqual([row('x').geoLat, row('x').placeGroupId, name('x')], [null, null, '外婆家'])
+    assert.deepEqual(ids({ placeNames: ['外婆家'] }), ['x'])
+    assert.deepEqual(computeAlbumFacets({}).countries, [{ name: '未知国家', count: 1, cities: [{ name: '未知城市', count: 1, places: [{ name: '外婆家', count: 1 }] }] }])
+    assert.equal(queryPhotos({}, {}).photos[0].placeSource, 'photo')
+    resolvePhotos()
+    assert.equal(name('x'), '外婆家')
+    fillPlaces([{ photoIds: ['x'], place: null }])
+    assert.equal(name('x'), null)
+  })
+
+  it('选相册里别的日子去过的地点：新建一组，沿用查过的地名，不拉长原来那组', () => {
+    add('old', { at: at('10:00:00', '2025-01-01'), gps: LAKE })
+    add('x')
+    settle()
+    const g = listPlaceGroups()[0]
+    fillPlaces([{ photoIds: ['x'], place: place({ name: g.name, lat: g.lat, lng: g.lng, groupId: g.id }) }])
+    const mine = getPlaceGroup(row('x').placeGroupId)!
+    assert.notEqual(mine.id, g.id)
+    assert.deepEqual([mine.autoName, mine.city, mine.incomplete], ['湖边', '杭州市', false])
+    assert.equal(getPlaceGroup(g.id)!.endTime, getPlaceGroup(g.id)!.startTime)
+  })
+
+  it('图钉拖远了就不算原来那个地点组', () => {
+    add('ref', { gps: LAKE })
+    add('x')
+    settle()
+    fillPlaces([{ photoIds: ['x'], place: place({ name: '湖边', groupId: row('ref').placeGroupId, ...north(LAKE, 900) }) }])
+    assert.notEqual(row('x').placeGroupId, row('ref').placeGroupId)
+    assert.equal(name('x'), '湖边')
+  })
+})
+
+describe('常用地点', () => {
+  const HOME = { name: '家', ...LAKE, radius: 200 }
+
+  it('移出按名字保留，重叠时顺延到另一圈，撤销修改和移除能恢复名单', () => {
+    add('a', { gps: LAKE })
+    settle()
+    const original = createFavorite(HOME).favorite!
+    const next = createFavorite({ ...HOME, name: '公园', ...north(LAKE, 50) }).favorite!
+    const excluded = updateFavorite(original.id, { excludedNames: ['湖边'] }).favorite!
+    assert.equal(name('a'), '公园')
+    assert.equal(excluded.photoCount, 0)
+    assert.deepEqual(ids({ placeNames: ['家'] }), [])
+    assert.deepEqual(ids({ placeNames: ['湖边'] }), ['a'])
+    assert.equal((favoritePhotos(original.id)[0] as any).otherId, next.id)
+    updateFavorite(original.id, original)
+    assert.equal(name('a'), '家')
+    updateFavorite(original.id, excluded)
+    deleteFavorite(original.id)
+    createFavorite(excluded)
+    deleteFavorite(next.id)
+    assert.equal(name('a'), '湖边')
+    updateFavorite(original.id, HILL)
+    assert.deepEqual(updateFavorite(original.id, LAKE).favorite!.excludedNames, ['湖边'])
+    add('b', { gps: LAKE, at: at('11:00:00', '2026-06-28') })
+    settle()
+    assert.deepEqual(['a', 'b'].map(name), ['湖边', '湖边'])
+    setPlaceName('a', 'photo', '家')
+    assert.equal(name('a'), '家')
+    assert.equal(name('b'), '湖边')
+    assert.throws(() => updateFavorite(original.id, { excludedNames: [42] }), status(400))
+  })
+
+  it('移出后整组重新命名和填地点仍尊重手动选择', () => {
+    add('a', { gps: LAKE })
+    add('b')
+    settle()
+    createFavorite({ ...HOME, excludedNames: ['湖边', ''] })
+    setPlaceName('a', 'selection', '新名字', ['a'])
+    assert.equal(name('a'), '新名字')
+    const { previous } = fillPlaces([{ photoIds: ['b'], place: place({ name: '家', ...LAKE }) }])
+    assert.equal(name('b'), '家')
+    restoreFills(previous)
+    assert.equal(name('b'), null)
+  })
+
+  it('无地名也能移出，重新打开数据库后继续生效', async () => {
+    add('a', { gps: LAKE })
+    assignPlaceGroups()
+    const f = createFavorite({ ...HOME, excludedNames: [''] }).favorite!
+    assert.equal(f.photoCount, 0)
+    const { closeDB } = await import('../src/db')
+    closeDB()
+    prepareDB()
+    resolvePhotos()
+    assert.equal(name('a'), null)
+    assert.deepEqual(listFavorites()[0].excludedNames, [''])
+    assert.equal(updateFavorite(f.id, { excludedNames: [] }).favorite!.photoCount, 1)
+  })
+
+  it('范围内新旧照片都显示它的名字，原地名保留，两个名字都能筛；移除后恢复', () => {
+    add('in', { gps: north(LAKE, 150) })
+    add('out', { gps: north(LAKE, 260) })
+    settle()
+    const r = createFavorite(HOME)
+    assert.deepEqual(r.updated.map((p) => [p.id, p.locationName, p.placeOriginalName]), [['in', '家', '湖边']])
+    assert.deepEqual([r.favorite!.photoCount, r.favorite!.originalNames], [1, ['湖边']])
+    add('new', { gps: LAKE, at: at('10:00:00', '2026-06-01') })
+    settle()
+    assert.equal(name('new'), '家')
+    assert.deepEqual(ids({ placeNames: ['家'] }), ['in', 'new'])
+    assert.deepEqual(ids({ placeNames: ['湖边'] }), ['in', 'new', 'out'])
+    const facets = computeAlbumFacets({})
+    assert.deepEqual(facets.countries[0].cities![0].places, [{ name: '湖边', count: 3 }, { name: '家', count: 2 }])
+    deleteFavorite(r.favorite!.id)
+    assert.deepEqual(['in', 'new', 'out'].map((id) => [name(id), row(id).placeOriginalName]), [['湖边', null], ['湖边', null], ['湖边', null]])
+  })
+
+  it('优先级：单张手动名 > 常用地点 > 整组改名 > 自动地名', () => {
+    add('a', { gps: LAKE })
+    add('b', { gps: LAKE })
+    settle()
+    setPlaceName('a', 'group', '整组名')
+    assert.equal(name('a'), '整组名')
+    createFavorite(HOME)
+    assert.deepEqual([name('a'), row('a').placeOriginalName, listPlaceGroups()[0].name, listPlaceGroups()[0].baseName], ['家', '整组名', '家', '整组名'])
+    setPlaceName('a', 'photo', '厨房')
+    const summary = listPlaceGroups()[0]
+    const detail = getPlaceGroup(summary.id)!
+    assert.deepEqual(summary.namedRows, detail.namedRows)
+    assert.deepEqual(summary.namedRows.map(r => [r.name, r.photoCount]), [['厨房', 1], ['整组名', 1]])
+    assert.deepEqual(detail.photos.map(p => p.handName), ['厨房', '整组名'])
+    assert.deepEqual(summary.namedRows.map(r => r.favoriteNames), [[], ['家']])
+    assert.deepEqual([name('a'), row('a').placeOriginalName, name('b')], ['厨房', null, '家'])
+    assert.deepEqual(queryPhotos({}, {}).photos.map((p) => p.placeSource).sort(), ['favorite', 'photo'])
+  })
+
+  it('手写名和自动名只有在常用地点实际覆盖时才保留对应关系，移除后恢复', () => {
+    add('a', { gps: LAKE })
+    settle()
+    const home = createFavorite(HOME).favorite!
+    const detail = () => getPlaceGroup(row('a').placeGroupId)!
+    assert.equal(detail().photos[0].placeOriginalName, '湖边')
+    setPlaceName('a', 'group', '小院')
+    assert.deepEqual(listPlaceGroups()[0].namedRows[0].favoriteNames, ['家'])
+    setPlaceName('a', 'group', '家')
+    assert.deepEqual(detail().namedRows[0].favoriteNames, [])
+    setPlaceName('a', 'group', '小院')
+    deleteFavorite(home.id)
+    assert.deepEqual(listPlaceGroups()[0].namedRows[0].favoriteNames, [])
+    assert.equal(detail().photos[0].locationName, '小院')
+    assert.equal(detail().photos[0].placeOriginalName, null)
+  })
+
+  it('重叠时取圆心最近的', () => {
+    add('x', { gps: north(LAKE, 120) })
+    settle()
+    createFavorite({ ...HOME, radius: 500 })
+    createFavorite({ name: '公司', ...north(LAKE, 150), radius: 100 })
+    assert.equal(name('x'), '公司')
+  })
+
+  it('调范围、改名后相册收录跟着变，不因为设名字或改名少照片', () => {
+    add('in', { gps: LAKE })
+    add('edge', { gps: north(LAKE, 300) })
+    settle()
+    const byOld = createAlbum({ name: '旧名', filter: { placeNames: ['湖边'] } } as any).id
+    const id = createFavorite(HOME).favorite!.id
+    const byNew = createAlbum({ name: '新名', filter: { placeNames: ['家'] } } as any).id
+    const n = () => [getAlbum(byOld)!.photoCount, getAlbum(byNew)!.photoCount]
+    assert.deepEqual(n(), [2, 1])
+    updateFavorite(id, { radius: 400 })
+    assert.deepEqual(n(), [2, 2])
+    assert.equal(updateFavorite(id, { name: '老家' }).albumsRenamed, 1)
+    assert.deepEqual(n(), [2, 2])
+    assert.deepEqual(getAlbum(byNew)!.filter!.placeNames, ['老家'])
+    const gone = deleteFavorite(id)
+    assert.deepEqual(gone.albumsAffected, ['新名'])
+    assert.deepEqual(n(), [2, 0])
+    createFavorite({ id, name: '老家', ...LAKE, radius: 400 })
+    assert.deepEqual([n(), listFavorites()[0].id], [[2, 2], id], '撤销移除')
+  })
+
+  it('选常用地点填的照片，以后改名、移除都跟着变', () => {
+    add('x')
+    const id = createFavorite(HOME).favorite!.id
+    fillPlaces([{ photoIds: ['x'], place: place({ name: '家', ...LAKE }) }])
+    assert.deepEqual([name('x'), row('x').manualName], ['家', null])
+    updateFavorite(id, { name: '老家' })
+    assert.equal(name('x'), '老家')
+    deleteFavorite(id)
+    settle()
+    assert.equal(name('x'), '湖边')
+  })
+
+  it('同名、空名、范围超出都拒绝', () => {
+    const id = createFavorite(HOME).favorite!.id
+    assert.throws(() => createFavorite({ ...HOME, name: ' 家 ' }), status(409))
+    for (const bad of [{ name: ' ' }, { name: 'x'.repeat(31) }, { radius: 49 }, { radius: 501 }, { lat: 91 }]) assert.throws(() => updateFavorite(id, bad), status(400), JSON.stringify(bad))
+    assert.equal(updateFavorite(id, { name: '家' }).favorite!.name, '家')
+    assert.throws(() => updateFavorite(999, {}), status(404))
+  })
+})
+
+describe('手写过的地名', () => {
+  const near = (p: { lat: number; lng: number }) => handNames({ groupId: null, at: [p] }).map((n) => n.name)
+
+  it('单张、整组、填地点时的名字都算；300 米外的不算，自动地名不算', () => {
+    add('single', { gps: LAKE })
+    add('auto', { gps: LAKE })
+    add('whole', { gps: north(LAKE, 250), at: at('10:00:00', '2026-05-03') })
+    add('filled', { at: at('10:00:00', '2026-05-05') })
+    add('far', { gps: north(LAKE, 320), at: at('10:00:00', '2026-05-07') })
+    settle()
+    setPlaceName('single', 'photo', '台阶')
+    setPlaceName('whole', 'group', '小店')
+    setPlaceName('far', 'group', '对岸')
+    fillPlaces([{ photoIds: ['filled'], place: place({ name: '长椅', ...north(LAKE, 100) }) }])
+    assert.deepEqual(near(LAKE), ['台阶', '长椅', '小店'])
+    assert.deepEqual(listPlaceGroups().flatMap(g => g.namedRows.map(r => r.name)).sort(), ['台阶', '长椅', '小店', '对岸'].sort())
+    assert.deepEqual(near(HILL), [])
+    assert.deepEqual(handNames(readHandNameScope({ group: String(row('far').placeGroupId) })).map((n) => n.name), ['对岸', '小店', '长椅'])
+  })
+
+  it('同名只列一次，用得多的在前；没有照片再用的不出现', () => {
+    for (const id of ['a', 'b', 'c']) add(id, { gps: LAKE })
+    settle()
+    setPlaceName('a', 'photo', '台阶')
+    setPlaceName('a', 'photos', '小店', ['b', 'c'])
+    assert.deepEqual(near(LAKE), ['小店', '台阶'])
+    setPlaceName('a', 'photo', null)
+    assert.deepEqual(near(LAKE), ['小店'])
+    setPlaceName('a', 'group', '湖心')
+    setPlaceName('a', 'photo', '台阶')
+    assert.deepEqual(near(LAKE), ['小店', '台阶'], '组里照片都单独命名后，组名没有照片在用')
+    assert.deepEqual(listPlaceGroups()[0].namedRows.map(r => [r.name, r.photoCount]), [['台阶', 1], ['小店', 2]])
+  })
+
+  it('跨 180 度经线也能找到；参数不对时拒绝', () => {
+    add('w', { gps: { lat: 0, lng: 179.9995 } })
+    settle()
+    setPlaceName('w', 'photo', '海上')
+    assert.deepEqual(near({ lat: 0, lng: -179.9995 }), ['海上'])
+    for (const q of [{}, { at: '' }, { at: '30' }, { at: '91,0' }, { at: '30,' }]) assert.throws(() => readHandNameScope(q), status(400), JSON.stringify(q))
+    assert.throws(() => readHandNameScope({ group: '999' }), status(404))
+  })
+})
+
+describe('按勾选范围改名', () => {
+  it('33 张里有 5 张单独改过名：保存和恢复自动均覆盖全组，撤销还原所有名字', () => {
+    const all = Array.from({ length: 33 }, (_, i) => String(i + 1))
+    for (const id of all) add(id, { gps: LAKE })
+    settle()
+    const group = () => getPlaceGroup(row('1').placeGroupId)!
+    const first = '花园游客中心'
+    setPlaceName('1', 'group', '旧组名')
+    setPlaceName('1', 'photos', first, ['1', '29'])
+    setPlaceName('1', 'photos', '花圃', ['31', '32'])
+    setPlaceName('33', 'photo', '树下')
+    const before = group()
+    for (const value of [first, null]) {
+      const result = setPlaceName('1', 'selection', value, all)
+      assert.equal(result.updated.length, 33)
+      const changed = group()
+      assert.equal(changed.overrideName, value)
+      assert.equal(changed.name, value ?? '湖边')
+      assert.ok(changed.photos.every(p => p.locationName === changed.name && p.placeOverride === null))
+      assert.ok(changed.photos.every(p => p.placeSource === (value ? 'group' : 'auto')))
+      assert.equal(restorePlaceName(result.previous).updated.length, 33)
+      assert.deepEqual(group(), before)
+    }
+    const subset = before.photos.filter(p => p.handName === '花圃').map(p => p.id)
+    const r = setPlaceName('31', 'selection', '小桥', subset)
+    assert.deepEqual(r.updated.map(p => p.id).sort(), ['31', '32'])
+    assert.deepEqual(all.map(name), all.map(id => subset.includes(id) ? '小桥' : before.photos.find(p => p.id === id)!.locationName))
+    restorePlaceName(r.previous)
+    assert.deepEqual(group(), before)
+    const partial = setPlaceName('1', 'selection', null, ['1', '2'])
+    assert.deepEqual(['1', '2', '3', '33'].map(name), ['湖边', '湖边', '旧组名', '树下'])
+    assert.deepEqual(group().photos.filter(p => ['1', '2'].includes(p.id)).map(p => p.handName), [null, null])
+    restorePlaceName(partial.previous)
+    assert.deepEqual(group(), before)
+  })
+
+  it('已有常用地点时新组名立即生效，重算和撤销都保留原状态', () => {
+    for (const id of ['a', 'b']) add(id, { gps: LAKE })
+    settle()
+    createFavorite({ name: '家', ...LAKE, radius: 200 })
+    setPlaceName('a', 'photo', '小店')
+    const group = () => getPlaceGroup(row('a').placeGroupId)!
+    const before = group()
+    const r = setPlaceName('a', 'selection', '新组名', ['a', 'b'])
+    resolvePhotos()
+    assert.equal(group().name, '新组名')
+    assert.ok(group().photos.every(p => p.placeOverride === null && p.locationName === '新组名' && !p.placeOriginalName))
+    const reset = setPlaceName('a', 'selection', null, ['a', 'b'])
+    assert.deepEqual(['a', 'b'].map(name), ['家', '家'])
+    restorePlaceName(reset.previous)
+    assert.deepEqual(['a', 'b'].map(name), ['新组名', '新组名'])
+    restorePlaceName(r.previous)
+    assert.deepEqual(group(), before)
+    assert.throws(() => setPlaceName('a', 'selection', '无效', ['a', 'missing']), status(400))
+    assert.deepEqual(group(), before)
+  })
+})
+
+describe('撤销改名', () => {
+  it('整组改名不动单独命名的照片，撤销后都回到原样', () => {
+    for (const id of ['a', 'b']) add(id, { gps: LAKE })
+    settle()
+    setPlaceName('a', 'photo', '台阶')
+    const whole = setPlaceName('a', 'group', '湖心')
+    assert.deepEqual([name('a'), name('b')], ['台阶', '湖心'])
+    const some = setPlaceName('a', 'photos', '小店', ['a', 'b'])
+    restorePlaceName(some.previous)
+    assert.deepEqual([name('a'), name('b')], ['台阶', '湖心'])
+    assert.deepEqual(restorePlaceName(whole.previous).updated.map((p) => [p.id, p.locationName]).sort(), [['a', '台阶'], ['b', '湖边']])
+  })
+
+  it('格式不对、组已不存在时拒绝', () => {
+    for (const bad of [null, {}, { groupId: 1, photos: [] }, { groupId: 1, photos: [{ id: 1, placeOverride: null }] }]) assert.throws(() => restorePlaceName(bad), status(400))
+    assert.throws(() => restorePlaceName({ groupId: 999, overrideName: null, photos: [] }), status(404))
+  })
+})
+
+describe('相册内页的临时筛选', () => {
+  it('显示名和原地名都能匹配，和服务端一致', async () => {
+    const { applyFilter, computeFacets, emptyFilter } = await import('../../web/src/utils/albumFilter')
+    add('in', { gps: LAKE })
+    add('out', { gps: north(LAKE, 300) })
+    settle()
+    createFavorite({ name: '家', ...LAKE, radius: 100 })
+    const photos = getDB().prepare('SELECT * FROM photos').all() as any[]
+    const facets = computeFacets(photos).places
+    assert.deepEqual(facets.map((f) => [f.key, f.count]), [['湖边', 2], ['家', 1]])
+    for (const f of facets) assert.deepEqual(applyFilter(photos, { ...emptyFilter(), places: [f.key] }).map((p) => p.id).sort(), ids({ placeNames: [f.key] }))
+  })
+})
+
+describe('旧库升级', () => {
+  it('已有常用地点补上空名单，保留原中心', async () => {
+    const { closeDB } = await import('../src/db')
+    const f = createFavorite({ name: '旧家', ...LAKE, radius: 200 }).favorite!
+    getDB().exec('ALTER TABLE favorite_places DROP COLUMN excludedNames')
+    closeDB()
+    prepareDB()
+    assert.deepEqual(listFavorites(), [f])
+  })
+
+  it('补上新列；时间取自文件的旧照片认得出来，存储卡复制来的不误判', async () => {
+    const { closeDB } = await import('../src/db')
+    const { wallFromDate } = await import('../src/services/days')
+    const mtime = new Date('2026-05-01T02:00:00.000Z')
+    add('copy', { at: wallFromDate(mtime), make: 'Sony', model: 'A7' })
+    add('file', { at: wallFromDate(mtime) })
+    add('named', { at: at('07:00:00') })
+    const d = getDB()
+    d.prepare('UPDATE photos SET lastModified = ?').run(mtime.toISOString())
+    d.exec('ALTER TABLE photos DROP COLUMN geoLat; ALTER TABLE photos DROP COLUMN geoLng')
+    for (const c of ['manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'favoritePlaceId', 'placeOriginalName', 'timeFromFile', 'placeNameMode']) d.exec(`ALTER TABLE photos DROP COLUMN ${c}`)
+    d.exec('DROP TABLE favorite_places')
+    closeDB()
+    prepareDB()
+    prepareDB()
+    assert.deepEqual(['copy', 'file', 'named'].map((id) => row(id).timeFromFile), [null, 1, null])
+    assert.equal(row('file').geoLat, null)
+    assert.equal(row('file').placeNameMode, null)
+    assert.deepEqual(listFavorites(), [])
+  })
+})

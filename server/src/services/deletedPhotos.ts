@@ -67,17 +67,15 @@ export function keepDeletedFile(photoId: string, f: FileStamp): void {
 /** 照片的记录要删了：先把写在那一行上的手动数据留一份。在删 photos 那一行之前调用 */
 export function keepDeletedPhoto(photoId: string): void {
   const db = getDB()
-  const row = db
-    .prepare(
-      `SELECT p.storageKey AS path, p.fileSize, p.lastModified, p.portfolioPick, p.placeOverride, p.placeGroupId, g.overrideName AS groupName
-       FROM photos p LEFT JOIN place_groups g ON g.id = p.placeGroupId WHERE p.id = ?`,
-    )
-    .get(photoId) as (FileStamp & { portfolioPick: number | null; placeOverride: string | null; placeGroupId: number | null; groupName: string | null }) | undefined
+  const row = db.prepare('SELECT storageKey AS path, fileSize, lastModified FROM photos WHERE id = ?').get(photoId) as FileStamp | undefined
   if (!row) return
   db.prepare(
-    `INSERT OR REPLACE INTO deleted_photos (photoId, portfolioPick, placeOverride, placeGroupId, groupName, deletedAt)
-     VALUES (@photoId, @portfolioPick, @placeOverride, @placeGroupId, @groupName, @deletedAt)`,
-  ).run({ photoId, portfolioPick: row.portfolioPick, placeOverride: row.placeOverride, placeGroupId: row.placeGroupId, groupName: row.groupName, deletedAt: new Date().toISOString() })
+    `INSERT OR REPLACE INTO deleted_photos (photoId, portfolioPick, placeOverride, placeGroupId, groupName, deletedAt,
+       manualLat, manualLng, manualName, manualCity, manualCountry, placeNameMode)
+     SELECT p.id, p.portfolioPick, p.placeOverride, p.placeGroupId, g.overrideName, ?,
+       p.manualLat, p.manualLng, p.manualName, p.manualCity, p.manualCountry, p.placeNameMode
+     FROM photos p LEFT JOIN place_groups g ON g.id = p.placeGroupId WHERE p.id = ?`,
+  ).run(new Date().toISOString(), photoId)
   if (!has('SELECT 1 FROM deleted_files WHERE path = ? AND photoId = ?', row.path, photoId)) keepDeletedFile(photoId, row)
 }
 
@@ -99,11 +97,14 @@ export async function deletedPhotoOf(files: (string | null)[], claimed: Set<stri
   return null
 }
 
-/** 还原的照片刚入库：写回手动成片标记和单张地名。整组地名要等分好地点组（finishRestores） */
+// 先接回手动坐标再分组。原组仍在时优先回到原组，扫描仍会检查距离。
 export function applyDeletedMarks(photoId: string): void {
-  getDB()
-    .prepare('UPDATE photos SET (portfolioPick, placeOverride) = (SELECT portfolioPick, placeOverride FROM deleted_photos WHERE photoId = photos.id) WHERE id = ? AND id IN (SELECT photoId FROM deleted_photos)')
-    .run(photoId)
+  getDB().prepare(
+    `UPDATE photos SET (portfolioPick, placeOverride, manualLat, manualLng, manualName, manualCity, manualCountry, placeGroupId) =
+       (SELECT d.portfolioPick, d.placeOverride, d.manualLat, d.manualLng, d.manualName, d.manualCity, d.manualCountry, g.id
+        FROM deleted_photos d LEFT JOIN place_groups g ON g.id = d.placeGroupId WHERE d.photoId = photos.id)
+     WHERE id = ? AND id IN (SELECT photoId FROM deleted_photos)`,
+  ).run(photoId)
 }
 
 /** 分好地点组之后：原来的组已经随照片删空的，把整组手动地名写到新组上；还原完的保留记录不再需要，删掉 */
@@ -115,6 +116,13 @@ export function finishRestores(): void {
        WHERE overrideName IS NULL AND id IN (
          SELECT p.placeGroupId FROM deleted_photos d JOIN photos p ON p.id = d.photoId
          WHERE d.groupName IS NOT NULL AND NOT EXISTS (SELECT 1 FROM place_groups g WHERE g.id = d.placeGroupId))`,
+    ).run()
+    // 分组会清空单张的组名例外。只在原组或重建的同名组里接回，不能套用到别的组。
+    db.prepare(
+      `UPDATE photos AS p SET placeNameMode = d.placeNameMode
+       FROM deleted_photos d, place_groups g
+       WHERE p.id = d.photoId AND p.placeGroupId = g.id AND d.placeNameMode IS NOT NULL
+         AND (g.id = d.placeGroupId OR (g.overrideName IS d.groupName AND NOT EXISTS (SELECT 1 FROM place_groups old WHERE old.id = d.placeGroupId)))`,
     ).run()
     db.prepare('DELETE FROM deleted_files WHERE photoId IN (SELECT d.photoId FROM deleted_photos d JOIN photos p ON p.id = d.photoId)').run()
     db.prepare('DELETE FROM deleted_photos WHERE photoId IN (SELECT id FROM photos)').run()
