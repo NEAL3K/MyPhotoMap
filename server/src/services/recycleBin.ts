@@ -197,7 +197,10 @@ public static class PhotoMapBin {
       SHCreateItemFromParsingName(file, IntPtr.Zero, typeof(IShellItem).GUID, out item);
       op.SetOperationFlags(0x0004 | 0x0010 | 0x0040 | 0x0400 | 0x00080000);
       FileInfo current = new FileInfo(file);
-      if (current.Length != size || (current.LastWriteTimeUtc.Ticks - 621355968000000000L) / 10000L != modified) return "changed";
+      // 和 Node 的 fs.Stats.mtime 一样，从秒和小数部分换算成毫秒，加半毫秒后取整。
+      long ticks = current.LastWriteTimeUtc.Ticks - 621355968000000000L;
+      double ms = ticks / 10000000L * 1000L + ticks % 10000000L / 10000.0;
+      if (current.Length != size || (long)(ms + 0.5) != modified) return "changed";
       op.DeleteItem(item, sink);
       int hr = op.PerformOperations();
       if (sink.NoBin) return "no-bin";

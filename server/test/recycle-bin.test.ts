@@ -67,6 +67,9 @@ public static class TestSpace {
   it('放进回收站后原处没有了，中文、空格、引号和正斜杠的路径都行', { skip: !real }, async () => {
     for (const name of ['photomap-test-a.txt', "photomap-test 中文 'b' [1].txt"]) {
       const file = make(name)
+      // 覆盖半毫秒以上的尾数，Windows 端直接截断会误报「文件有变化」。
+      fs.utimesSync(file, 1710000000, 1710000000.0008)
+      assert.equal(stamp(file).lastModified, '2024-03-09T16:00:00.001Z')
       assert.equal(await recycle(file.replace(/\\/g, '/')), null)
       assert.equal(fs.existsSync(file), false)
     }
