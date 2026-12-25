@@ -405,6 +405,34 @@ describe('删除', () => {
     assert.equal(count('photos'), 2)
   })
 
+  for (const issue of ['unconfirmed', 'failed', 'exception'] as const) {
+    it(`文件离开原处但无法确认回收（${issue}），停止本张及余下全部照片`, async () => {
+      for (const name of ['a.jpg', 'a.arw', 'b.jpg', 'c.jpg']) await put(name)
+      await scan()
+      const ids = ['a.jpg', 'b.jpg', 'c.jpg'].map(id)
+      await addToTrash({ ids })
+      const calls: string[] = []
+      const { task } = startDelete({ rev: trashState().rev, ids, kinds: ['jpg', 'raw'] }, () => ({
+        async recycle(file) {
+          calls.push(path.basename(file))
+          fs.renameSync(file, path.join(binDir, 'unknown'))
+          if (issue === 'exception') throw new Error('进程已退出')
+          return issue
+        },
+        close() {},
+      }))
+      while (['queued', 'running'].includes(getTask(task.id)!.status)) await new Promise((r) => setTimeout(r, 5))
+      const done = getTask(task.id)!
+      assert.equal(done.status, 'failed')
+      assert.match(done.error!, /删除已停止.*a\.jpg.*回收站.*后续文件未删除/)
+      assert.deepEqual(calls, ['a.jpg'])
+      assert.deepEqual(inTrash(), ids)
+      assert.equal(trashState().items[0].error, done.error)
+      assert.ok(exists('a.arw') && exists('b.jpg') && exists('c.jpg'))
+      assert.equal(count('deleted_files'), 0)
+    })
+  }
+
   it('第二个文件送入回收站时抛错，已成功的第一个文件照常结算', async () => {
     await put('a.jpg')
     await put('a.arw')

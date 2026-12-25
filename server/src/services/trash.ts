@@ -4,6 +4,7 @@
  */
 import crypto from 'node:crypto'
 import { open } from 'node:fs/promises'
+import path from 'node:path'
 import sharp from 'sharp'
 import { getDB, getSetting, setSetting } from '../db'
 import { createLimiter } from '../utils/concurrency'
@@ -32,6 +33,8 @@ const getDefaultFiles = (): TrashFiles => {
 
 type DeleteFailure = RecycleFailure | 'keep-missing' | 'keep-changed' | 'keep-unreadable'
 const FAILURE_TEXT: Record<DeleteFailure, string> = {
+  'not-file': '只能删除普通文件，不能删除文件夹或链接',
+  unconfirmed: '无法确认文件是否已放入 Windows 回收站',
   'no-space': 'Windows 回收站空间不足',
   'too-long': '文件路径太长',
   'unsafe-path': '文件名或文件夹名以点或空格结尾',
@@ -56,10 +59,16 @@ const readTrash = () => getDB().prepare(`${SELECT} ORDER BY t.addedAt, t.rowid`)
 const revOf = (rows: Row[]) => crypto.createHash('sha1').update(JSON.stringify(rows)).digest('hex')
 type Plan = { row: Row; files: string[] }[]
 
+const stoppedMessage = (name: string) => `删除已停止。无法确认「${name}」是否已放入 Windows 回收站。后续文件未删除。`
+
 export function trashState() {
   const rows = readTrash()
   return {
-    items: rows.map((r) => ({ id: r.id, kinds: paths(r).map(kind), error: r.error ? FAILURE_TEXT[r.error as DeleteFailure] ?? r.error : null })),
+    items: rows.map((r) => {
+      const item = { id: r.id, kinds: paths(r).map(kind) }
+      if (r.error?.startsWith('unconfirmed:')) return { ...item, uncertain: true, error: stoppedMessage(r.error.slice('unconfirmed:'.length)) }
+      return { ...item, error: r.error ? FAILURE_TEXT[r.error as DeleteFailure] ?? r.error : null }
+    }),
     defaultFiles: getDefaultFiles(),
     rev: revOf(rows),
   }
@@ -215,7 +224,15 @@ async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<
       continue
     }
     const failure = await bin.recycle(file, { fileSize: stamp.fileSize, lastModified: stamp.lastModified }).catch(() => 'failed' as const)
-    if (failure) {
+    if (failure !== null) {
+      // 超时、进程退出、协议错误也走这里。原文件去向不明时，连本张的下一份文件都不能再动。
+      const after = await stampOf(file)
+      if (failure === 'unconfirmed' || after.failure || after.fileSize !== stamp.fileSize || after.lastModified !== stamp.lastModified) {
+        const name = path.basename(file)
+        db.prepare('UPDATE trash SET error = ?, filesAtAdd = ? WHERE photoId = ?')
+          .run('unconfirmed:' + name, JSON.stringify(saved.filter((s) => !gone.has(s.path))), row.id)
+        throw new Error(stoppedMessage(name))
+      }
       error ??= failure
       continue
     }

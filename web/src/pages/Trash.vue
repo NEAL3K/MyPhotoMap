@@ -39,7 +39,7 @@
             <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
             <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
           </button>
-          <p v-if="item.error" class="why">未删除：{{ item.error }}</p>
+          <p v-if="item.error" class="why">{{ item.uncertain ? item.error : `未删除：${item.error}` }}</p>
         </li>
       </ul>
     </main>
@@ -433,6 +433,7 @@ main {
 }
 
 .why {
+  overflow-wrap: anywhere;
   position: absolute;
   inset: auto 5px 5px;
   pointer-events: none;

@@ -133,7 +133,7 @@ export function geocodeSummary(r: Record<string, any>): string {
   return text
 }
 
-/** 任务结束的提示文字；失败不弹提示（齿轮上留红点，菜单里看原因） */
+/** 任务结束的提示文字；除删除外，失败不弹提示（齿轮上留红点，菜单里看原因） */
 export function finishText(t: TaskInfo): { text: string; warn: boolean } | null {
   const r = t.result ?? {}
   const n = (k: string) => Number(r[k] ?? 0)
@@ -201,6 +201,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     return { text, warn: n('failed') > 0 }
   }
   if (t.kind === 'delete') {
+    if (t.status === 'failed' && t.error) return { text: t.error, warn: true }
     if (t.status !== 'done' && t.status !== 'cancelled') return null
     const parts: string[] = []
     const counts = { jpg: n('jpg'), raw: n('raw'), other: n('other') }
