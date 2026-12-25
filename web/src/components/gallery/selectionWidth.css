@@ -1,0 +1,12 @@
+.sel-fixed {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.sel-fixed > * {
+  grid-area: 1 / 1;
+}
+
+.sel-ghost {
+  visibility: hidden;
+}

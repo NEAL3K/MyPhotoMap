@@ -12,16 +12,19 @@
         </button>
         <h1>垃圾桶</h1>
         <span v-if="cards.length" class="count">{{ cards.length }} 张</span>
-        <template v-if="cards.length">
-          <button class="pill mode" @click="selectMode ? exitSelection() : selectMode = true">{{ selectMode ? '退出选择' : '选择' }}</button>
-          <div class="actions">
-            <FileChecks v-if="mixed" :jpg-label="jpgLabel" :choice="choice" :disabled="busy" @toggle="choice = toggleFile(choice, $event)" />
-            <template v-if="!selectMode">
-              <button class="pill" :disabled="busy" @click="putBack(allIds)">全部恢复</button>
-              <button class="pill danger" :disabled="busy || !allPlan.ids.length" @click="askDelete(allPlan)">{{ deleting ? '删除中…' : '全部删除' }}</button>
-            </template>
+        <div v-if="cards.length" class="actions">
+          <TrashFileMenu v-if="mixed" :jpg-label="jpgLabel" :choice="choice" :disabled="busy" @toggle="choice = toggleFile(choice, $event)" />
+          <button class="pill mode" :aria-pressed="selectMode" @click="selectMode ? exitSelection() : selectMode = true">
+            <span class="sel-fixed">
+              <span class="sel-ghost" aria-hidden="true">退出选择</span>
+              <span>{{ selectMode ? '退出选择' : '选择' }}</span>
+            </span>
+          </button>
+          <div class="all-actions" :class="{ reserved: selectMode }">
+            <button class="pill" :disabled="busy" @click="putBack(allIds)">全部恢复</button>
+            <button class="pill danger" :disabled="busy || !allPlan.ids.length" @click="askDelete(allPlan)">{{ deleting ? '删除中…' : '全部删除' }}</button>
           </div>
-        </template>
+        </div>
         <div v-show="scrolled" class="head-mask" aria-hidden="true">
           <div class="top-cover"><div class="sky-band-stars"></div></div>
         </div>
@@ -70,7 +73,7 @@ import PageTopBar from '../components/PageTopBar.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import AlbumToast from '../components/album/AlbumToast.vue'
-import FileChecks from '../components/trash/FileChecks.vue'
+import TrashFileMenu from '../components/trash/TrashFileMenu.vue'
 import SelectionMark from '../components/gallery/SelectionMark.vue'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import { useToolbarAway } from '../components/gallery/useToolbarAway'
@@ -241,6 +244,7 @@ onUnmounted(() => {
 
 <style src="../components/gallery/galleryTheme.css"></style>
 <style scoped src="../components/gallery/selectedCard.css"></style>
+<style scoped src="../components/gallery/selectionWidth.css"></style>
 <style scoped>
 .trash-page {
   min-height: 100vh;
@@ -303,10 +307,20 @@ main {
   margin-left: auto;
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 10px;
 }
-.actions > div { margin-right: 14px; }
+.all-actions {
+  display: flex;
+  gap: inherit;
+}
+.all-actions.reserved { visibility: hidden; }
+.actions .pill { white-space: nowrap; }
+.mode[aria-pressed="true"] {
+  color: var(--g-accent);
+  border-color: currentColor;
+}
 .confirm-host { position: relative; z-index: 1100; }
 .pill.review {
   background: #181818cc;
@@ -320,14 +334,13 @@ main {
   main { padding-inline: 14px; }
   .trash-page :deep(.sel-bar) { gap: 6px; padding: 8px; }
   .trash-page :deep(.sel-bar .pill) { padding-inline: 9px; }
-  .mode { margin-left: auto; }
-  .actions { width: 100%; gap: 6px; }
-  .actions > div { margin-right: auto; gap: 8px; }
-  .actions .pill { padding-inline: 9px; }
+  .actions { gap: 5px; }
+  .actions .pill { padding-inline: 5px; font-size: 14px; }
   .trash-page .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }
-@media (max-width: 370px) {
-  .actions { flex-wrap: wrap; }
+@media (max-width: 400px) {
+  main { padding-inline: 8px; }
+  .actions { gap: 4px; }
 }
 
 .icon-btn {
