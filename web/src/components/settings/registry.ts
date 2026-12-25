@@ -49,6 +49,7 @@ export const categories: SettingsCategory[] = [
       { title: '删除照片', keywords: ['垃圾桶', '回收站', 'JPG', 'RAW', '同名'] },
       { title: '缓存上限', keywords: ['缓存', '预览', '上限', '按需', '常驻', '空间'] },
       { title: '扫描线程', keywords: ['扫描', '线程', '并发', '速度', 'CPU'] },
+      { title: 'HEIC 同时解码', keywords: ['HEIC', '解码', '内存', '扫描', '速度'] },
       { title: '常驻地', keywords: ['常驻', '城市', '外地', '旅行', '相册', '家'] },
     ],
   },
