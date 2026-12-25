@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { useTempHome } from './helpers'
-import { anySkipped, isSkipped, loadConfirms, repeatedClick, rememberConfirm, restoreConfirms, submittedId } from '../../web/src/composables/confirmSkip'
+import { anySkipped, invalidateConfirms, isSkipped, loadConfirms, repeatedClick, rememberConfirm, restoreConfirms, submittedId } from '../../web/src/composables/confirmSkip'
 import { canSkipGeocode, libraryConfirmId } from '../../web/src/components/library/confirmPolicy'
 
 test('确认成功才保存，重新读取、全部恢复与断线保护', async (t) => {
@@ -24,6 +24,10 @@ test('确认成功才保存，重新读取、全部恢复与断线保护', async
     assert.deepEqual([isSkipped('trash.put'), isSkipped('trash.delete')], [true, false])
     await rememberConfirm('trash.delete')
     assert.equal(getSetting('skippedConfirms'), '["trash.put","trash.delete"]')
+    const pendingRead = loadConfirms()
+    invalidateConfirms()
+    await pendingRead
+    assert.equal(anySkipped.value, false)
     request.mock.mockImplementationOnce(async () => { throw new Error('offline') })
     await loadConfirms()
     assert.equal(anySkipped.value, false)

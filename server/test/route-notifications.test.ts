@@ -224,7 +224,7 @@ const CASES: Record<string, Case> = {
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
   'POST /api/reset': {
-    sends: LIBRARY,
+    sends: [...LIBRARY, 'confirms-changed'],
     ok: post('/api/reset'),
     bad: () => {
       const db = getDB()
