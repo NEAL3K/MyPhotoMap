@@ -26,7 +26,7 @@ import {
   coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites,
   type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
-import { defaultPicked, planRestore, planSave, type NamePlan } from '../placeScope'
+import { defaultPicked, photoLabels, planRestore, planSave, type NamePlan } from '../placeScope'
 import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
@@ -35,6 +35,7 @@ import { usePlaceMap } from './placeMap'
 const props = defineProps<{
   groupId: number
   handName: string | null
+  rowName: string | null
   /** 变化时重新读取这一组 */
   rev: number
   /** 从查看器打开时的那张照片 */
@@ -43,8 +44,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   (e: 'loaded', g: PlaceGroup): void
-  /** kept：勾选了、但保留原来名字的张数 */
-  (e: 'saved', r: { group: PlaceGroup; previous: unknown; photoIds: string[]; kept: number; restored: boolean }): void
+  (e: 'saved', r: { group: PlaceGroup; previous: unknown; photoIds: string[]; restored: boolean }): void
   (e: 'star', name: string, at: LatLng): void
   (e: 'open-favorite', id: number): void
   (e: 'notice', text: string, error: boolean): void
@@ -71,9 +71,12 @@ let token = 0
 const allPhotos = computed(() => group.value?.photos ?? [])
 const photos = computed(() => props.handName === null ? allPhotos.value : allPhotos.value.filter(p => p.handName === props.handName))
 const originals = computed(() => coveredNames(allPhotos.value))
-const stagePhotos = computed<PlacePhoto[]>(() => photos.value.map((p) => ({
-  id: p.id, thumbnailUrl: p.thumbnailUrl, name: p.locationName, named: !!p.placeOverride, label: p.placeOverride ? `${p.placeOverride}（单独命名）` : p.locationName ?? '',
-})))
+const stagePhotos = computed<PlacePhoto[]>(() => {
+  const labels = photoLabels(allPhotos.value, props.rowName)
+  return photos.value.map(p => ({
+    id: p.id, thumbnailUrl: p.thumbnailUrl, name: p.locationName, ...labels(p), label: p.locationName ?? '',
+  }))
+})
 const state = () => JSON.stringify([draft.value, [...picked.value].sort()])
 
 const readHands = (id: number) => fetchHandNames(id).catch(() => [])
@@ -156,7 +159,7 @@ usePlaceMap(mapHost, () => {
 })
 
 // ---- 保存 ----
-const plan = computed(() => planSave(allPhotos.value, picked.value, draft.value, group.value?.favoriteName ?? null, props.handName !== null))
+const plan = computed(() => planSave(allPhotos.value, picked.value, draft.value))
 const blocked = computed(() => ('blocked' in plan.value ? plan.value.blocked : ''))
 const restore = computed(() => planRestore(allPhotos.value, picked.value, group.value?.overrideName ?? null))
 const save = () => { if (!('blocked' in plan.value)) void apply(plan.value, draft.value) }
@@ -164,21 +167,19 @@ const save = () => { if (!('blocked' in plan.value)) void apply(plan.value, draf
 async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | null) {
   if (saving.value || loading.value || !photos.value.length) return
   const mine = token
-  const photoIds = [...picked.value]
+  const photoIds = p.ids
   // 接口要一张照片来定位组
   const anchor = photos.value[0].id
   saving.value = true
   error.value = ''
   try {
-    const { group: g, previous } = await store.setPlace(anchor, p.scope, to, p.scope === 'photos' ? p.ids : undefined)
-    const after = new Map((g.photos ?? []).map((x) => [x.id, x]))
-    const kept = photoIds.filter((id) => (to ? after.get(id)?.locationName !== to : !!after.get(id)?.placeOverride)).length
+    const { group: g, previous } = await store.setPlace(anchor, 'selection', to, photoIds)
     if (mine === token) {
       show(g)
       // 写过的名字变了
       void readHands(g.id).then((list) => { if (mine === token) hands.value = list })
     }
-    emit('saved', { group: g, previous, photoIds, kept, restored: !to })
+    emit('saved', { group: g, previous, photoIds, restored: !to })
   } catch (e: any) {
     if (mine === token) error.value = `保存失败：${e?.message || String(e)}`
   } finally {

@@ -160,6 +160,7 @@ export interface PlaceGroupPhoto {
   geoLng: number
   locationName: string | null
   placeOverride: string | null
+  placeSource: string | null
   handName: string | null
   placeOriginalName: string | null
 }
@@ -363,7 +364,7 @@ export const usePhotosStore = defineStore('photos', {
      * 修改地名：scope 为 photo 只改这张，group 改整组；name 为 null 表示恢复自动。
      * 成功后用返回的 updated 同步本地照片，并返回最新的地点组，以及撤销用的 previous
      */
-    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos', name: string | null, photoIds?: string[]): Promise<{ group: PlaceGroup; previous: unknown }> {
+    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos' | 'selection', name: string | null, photoIds?: string[]): Promise<{ group: PlaceGroup; previous: unknown }> {
       const res = await fetch(`/api/photos/${encodeURIComponent(photoId)}/place`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },

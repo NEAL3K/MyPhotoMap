@@ -174,14 +174,17 @@ function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>, failedR
  */
 function mergeRawRecord(jpegId: string, rawId: string): void {
   const db = getDB()
-  const raw = db.prepare('SELECT portfolioPick, placeOverride, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE id = ?').get(rawId) as
-    { portfolioPick: number | null; placeOverride: string | null; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }
+  const raw = db.prepare('SELECT portfolioPick, placeOverride, placeNameMode, placeGroupId, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE id = ?').get(rawId) as
+    { portfolioPick: number | null; placeOverride: string | null; placeNameMode: string | null; placeGroupId: number | null; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }
   db.transaction(() => {
     // 手动填的地点（坐标、名字、城市）是一起的，不逐列拼；JPEG 已经填过或写了名字就不动
     db.prepare(`UPDATE photos SET (manualLat, manualLng, manualName, manualCity, manualCountry) =
       (SELECT manualLat, manualLng, manualName, manualCity, manualCountry FROM photos WHERE id = ?)
       WHERE id = ? AND manualLat IS NULL AND manualName IS NULL AND placeOverride IS NULL`).run(rawId, jpegId)
-    db.prepare('UPDATE photos SET portfolioPick = COALESCE(portfolioPick, ?), placeOverride = COALESCE(placeOverride, ?) WHERE id = ?').run(raw.portfolioPick, raw.placeOverride, jpegId)
+    db.prepare(`UPDATE photos SET portfolioPick = COALESCE(portfolioPick, ?),
+      placeOverride = CASE WHEN placeNameMode IS NULL THEN COALESCE(placeOverride, ?) ELSE placeOverride END,
+      placeNameMode = CASE WHEN placeOverride IS NULL AND placeGroupId = ? THEN COALESCE(placeNameMode, ?) ELSE placeNameMode END
+      WHERE id = ?`).run(raw.portfolioPick, raw.placeOverride, raw.placeGroupId, raw.placeNameMode, jpegId)
     db.prepare('UPDATE OR IGNORE album_photos SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('DELETE FROM album_photos WHERE photoId = ?').run(rawId)
     db.prepare('UPDATE album_moves SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)

@@ -573,7 +573,7 @@ html.dark .pe-root {
   pointer-events: none;
 }
 
-/* 单独命名过的照片 */
+/* 和左栏地名不同的照片 */
 .pe-thumb-name {
   position: absolute;
   inset: auto 2px 2px;

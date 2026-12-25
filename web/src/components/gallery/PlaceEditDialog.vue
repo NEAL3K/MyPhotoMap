@@ -78,7 +78,7 @@
             </template>
           </aside>
 
-          <GroupNamePane v-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :hand-name="selectedHand" :rev="groupRev" :current-id="currentId" :favorites="favorites"
+          <GroupNamePane v-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :hand-name="selectedHand" :row-name="rowName" :rev="groupRev" :current-id="currentId" :favorites="favorites"
             @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
           <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="groups" :current-id="currentId" @saved="onFilled"
             @star="star" @open-favorite="openFavorite" @notice="notify" />
@@ -365,12 +365,12 @@ async function loadGroups(token: number) {
 }
 
 /** 重新读取列表并显示这一组；它已经不在了就显示第一组 */
-async function showGroup(id: number | null) {
+async function showGroup(id: number | null, preferred = selectedHand.value) {
   const token = openToken
   await loadGroups(token)
   if (token !== openToken || tab.value !== 'all') return
   selectedId.value = groups.value.find((g) => g.id === id)?.id ?? sectionsAll.value[0]?.items[0]?.id ?? null
-  if (onlyNamed.value) selectNamedRow()
+  if (onlyNamed.value) selectNamedRow(preferred)
   groupRev.value++
   revealRow(selectedKey.value)
 }
@@ -497,6 +497,11 @@ function applyGroupToList(g: PlaceGroup) {
   }
 }
 
+const rowName = computed(() => {
+  const group = groups.value.find(g => g.id === selectedId.value)
+  const row = group?.namedRows?.find(r => r.name === selectedHand.value)
+  return row ? row.favoriteNames?.[0] ?? row.name : group?.name ?? null
+})
 const groupListed = computed(() => sectionsFiltered.value.some((s) => s.items.some((g) => rowKey(g) === selectedKey.value)))
 const groupsHint = computed(() => {
   if (groupsError.value) return groupsError.value
@@ -505,18 +510,19 @@ const groupsHint = computed(() => {
   return groups.value.length ? '没有符合条件的照片' : '没有带地点的照片'
 })
 
-function onNamed(r: { group: PlaceGroup; previous: unknown; photoIds: string[]; kept: number; restored: boolean }) {
+function onNamed(r: { group: PlaceGroup; previous: unknown; photoIds: string[]; restored: boolean }) {
+  const previousHand = selectedHand.value
   if (onlyNamed.value) {
     const first = r.group.photos?.find(p => p.id === r.photoIds[0])
     selectNamedRow(first?.handName)
     revealRow(selectedKey.value)
   }
   const done = r.restored ? '已恢复' : '已保存'
-  notify(r.kept ? `${done}，${r.kept} 张保留原名` : done, false, {
+  notify(done, false, {
     label: '撤销',
     run: () => void undo(() => restoreName(r.previous), () => {
       tab.value = 'all'
-      void showGroup(r.group.id)
+      void showGroup(r.group.id, previousHand)
     }),
   })
   if (currentId.value && r.photoIds.includes(currentId.value)) close()

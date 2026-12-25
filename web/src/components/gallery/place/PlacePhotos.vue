@@ -5,7 +5,7 @@
       <template #actions>
         <div v-if="current" class="pe-caption">
           <strong v-tooltip.bottom="current.name || ''">{{ current.name || UNNAMED_PLACE }}</strong>
-          <span v-if="current.named">单独命名</span>
+          <span v-if="current.named">手动命名</span>
         </div>
       </template>
       <template #strip-top>
@@ -16,7 +16,7 @@
       </template>
       <template #thumb="{ photo, active }">
         <span class="pe-marks">
-          <span v-if="byId.get(photo.id)?.named" class="pe-thumb-name" aria-hidden="true">{{ byId.get(photo.id)?.name }}</span>
+          <span v-if="byId.get(photo.id)?.different" class="pe-thumb-name" aria-hidden="true">{{ byId.get(photo.id)?.name || UNNAMED_PLACE }}</span>
           <button type="button" class="pe-tick" :tabindex="active ? 0 : -1" :aria-pressed="picked.has(photo.id)" :aria-label="`选择第 ${order.get(photo.id)! + 1} 张`" @click="toggle(photo.id)">
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
           </button>
@@ -40,8 +40,8 @@ export interface PlacePhoto {
   /** 悬停缩略图时的说明 */
   name: string | null
   label: string
-  /** 单独命名过 */
   named?: boolean
+  different?: boolean
 }
 
 const props = defineProps<{

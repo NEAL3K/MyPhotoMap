@@ -218,7 +218,8 @@ export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE 
 // 地点组（services/places.ts）：所属组与单张手动地名。扫描不会改写 placeOverride 和 manual* 列
 export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER' | 'REAL'> = {
   placeGroupId: 'INTEGER', // place_groups.id；没有坐标为 NULL
-  placeOverride: 'TEXT', // 单张手动地名；NULL = 跟随组
+  placeOverride: 'TEXT', // 单张手动地名
+  placeNameMode: 'TEXT', // 当前组内的例外：auto 忽略组名，group 显式整组改名优先于已有的常用地点
   // 给没有 GPS 的照片手动填的地点（services/placeFill.ts）：主人手动做的，扫描、重新获取地名都不改
   manualLat: 'REAL', // WGS-84；只写名字的没有坐标
   manualLng: 'REAL',

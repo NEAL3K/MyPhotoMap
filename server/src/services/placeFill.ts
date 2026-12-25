@@ -28,6 +28,7 @@ export type FillItem = { photoIds: string[]; place: FillPlace | null }
 export type FillState = {
   id: string
   placeOverride: string | null
+  placeNameMode: string | null
   manualLat: number | null
   manualLng: number | null
   manualName: string | null
@@ -38,7 +39,7 @@ export type FillState = {
 
 export type FillResult = { updated: PhotoPlacePatch[]; previous: FillState[] }
 
-const STATE_COLUMNS = ['placeOverride', 'manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'placeGroupId'] as const
+const STATE_COLUMNS = ['placeOverride', 'placeNameMode', 'manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'placeGroupId'] as const
 const SAME_PLACE = 200 // 米：离原来的地点组不超过这个距离，才算还在那里
 const SAME_VISIT = 24 * 3600 * 1000 // 与地点组的时间相差不到一天才直接并进去，否则会把那个组的时间范围拉长
 
@@ -130,6 +131,7 @@ export function fillPlaces(items: FillItem[]): FillResult {
         if (near) cloneFrom.set(id, source!.id)
         return {
           id,
+          placeNameMode: null,
           placeOverride: place && !located ? place.name : null,
           manualLat: located ? place.lat : null,
           manualLng: located ? place.lng : null,
@@ -156,6 +158,7 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
     if (x.placeGroupId != null && !Number.isInteger(x.placeGroupId)) throw new ApiError(400, 'placeGroupId 必须是整数')
     return {
       id: x.id,
+      placeNameMode: x.placeNameMode === 'group' || x.placeNameMode === 'auto' ? x.placeNameMode : null,
       placeOverride: optionalText(x.placeOverride, 'placeOverride'),
       manualLat: located ? x.manualLat : null,
       manualLng: located ? x.manualLng : null,
