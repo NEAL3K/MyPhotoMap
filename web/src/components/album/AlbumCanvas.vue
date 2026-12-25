@@ -22,7 +22,7 @@
             </button>
             <span class="l1-text" v-tooltip.overflow="c.cluster.sub ? `${c.cluster.title} · ${c.cluster.sub}` : c.cluster.title">{{ c.cluster.title }}<template v-if="c.cluster.sub"> · {{ c.cluster.sub }}</template></span>
           </div>
-          <div class="l2">{{ onlyEdited ? `${c.n} 张成片` : `${c.n} 张 · 成片 ${c.cluster.editedCount}` }}</div>
+          <div class="l2">{{ countText(c.n, c.cluster.editedCount) }}</div>
         </div>
       </div>
       <!-- 照片：平铺在世界层，按照片 id 做 key，排布变化时同一张照片是同一个元素，位移才接得上 -->
@@ -55,7 +55,7 @@
       <button type="button" class="zbtn fit" @click="fit(true)">适应</button>
     </div>
 
-    <div class="hint">{{ selecting ? '点照片勾选 · Shift 点另一张连选 · 点分组标题选整团 · 拖动平移 · 滚轮缩放' : '拖动平移 · 滚轮缩放 · 点照片查看大图' }}</div>
+    <div v-if="selecting" class="hint">Shift 点另一张可连选</div>
   </div>
 </template>
 
@@ -208,6 +208,13 @@ const props = withDefaults(defineProps<{
   selecting?: boolean
   selected?: ReadonlySet<string>
 }>(), { mode: '', selecting: false, selected: () => new Set<string>() })
+
+/** 分组标题下的张数：没有成片不写，全是成片只写一个数 */
+function countText(n: number, edited: number) {
+  if (props.onlyEdited || (n > 0 && edited === n)) return `${n} 张成片`
+  return edited ? `${n} 张 · 成片 ${edited}` : `${n} 张`
+}
+
 // open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）
 // pick：选择状态下点了某张照片（range：按着 Shift，连选到上一次点的那张）；pick-group：点了某一团的标题区（含方框）
 const emit = defineEmits<{

@@ -44,10 +44,7 @@
         <!-- 右：表单 -->
         <section v-if="current || selectedId === NEW" class="pm-form" aria-labelledby="pm-form-title">
           <div class="pm-form-head">
-            <template v-if="current?.builtin">
-              <h3 id="pm-form-title">{{ current.name }} <span class="pm-badge">内置</span></h3>
-              <p class="pm-desc">{{ current.description }}</p>
-            </template>
+            <h3 v-if="current?.builtin" id="pm-form-title">{{ current.name }}</h3>
             <template v-else>
               <h3 id="pm-form-title" class="sr-only">{{ form.name || '新预设' }}</h3>
               <label class="pm-field">
@@ -351,6 +348,7 @@ const dialogRef = ref<HTMLElement>()
 /** Esc：先收起确认条，再关闭（有未保存的修改时先问） */
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape') return
+  if (document.querySelector('.help-tip-bubble')) return // 条件说明开着：这次 Esc 只收起它（HelpTip 自己处理）
   e.preventDefault()
   e.stopPropagation()
   if (pending.value) pending.value = null
@@ -603,24 +601,6 @@ html[data-motion='low'] .pm-knob {
   margin: 0;
   font-size: 18px;
   font-weight: 600;
-}
-
-.pm-badge {
-  margin-left: 6px;
-  padding: 1px 8px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--p-muted);
-  border: 1px solid var(--p-line);
-  border-radius: 999px;
-  vertical-align: 2px;
-}
-
-.pm-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--p-muted);
 }
 
 .pm-field {

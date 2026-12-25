@@ -1,7 +1,7 @@
 <template>
   <div class="lav">
     <div v-if="step === 'pick'" key="pick" class="lav-step">
-      <button type="button" class="lav-back" @click="emit('cancel')">← 返回图库</button>
+      <div class="lav-back-slot" aria-hidden="true"></div>
       <h3 class="lav-title">添加图库</h3>
       <div class="lav-steps" aria-label="添加步骤">
         <span class="lav-step-dot on" data-n="1">选择文件夹</span>

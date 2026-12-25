@@ -1,7 +1,10 @@
 <template>
   <div>
     <div class="sr-row">
-      <label class="sr-label" :for="inputId">{{ label }}</label>
+      <span class="sr-name">
+        <label class="sr-label" :for="inputId">{{ label }}</label>
+        <HelpTip :text="hint" />
+      </span>
       <input
         :id="inputId"
         class="sr-range"
@@ -16,14 +19,14 @@
       />
       <span class="sr-num">{{ modelValue }}</span>
     </div>
-    <p class="sr-hint">{{ hint }}</p>
     <p v-if="errorText" class="sr-err" role="alert">{{ errorText }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
-// 「名称 + 滑块 + 数字」一行，下面一行说明：扫描线程、HEIC 同时解码共用
+// 「名称 + 滑块 + 数字」一行：扫描线程、HEIC 同时解码共用
 import { useId } from 'vue'
+import HelpTip from '../settings/HelpTip.vue'
 
 const props = defineProps<{
   modelValue: number
@@ -65,6 +68,12 @@ function read(e: Event): number {
   font-size: var(--sd-fs-name);
   color: var(--ui-text-highlighted);
   white-space: nowrap;
+}
+
+.sr-name {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
   /* 上下排几条时由外层给同样的宽度，滑块左端对齐 */
   min-width: var(--slider-label-width, 0);
 }
@@ -96,13 +105,6 @@ function read(e: Event): number {
   font-size: var(--sd-fs-body);
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-highlighted);
-}
-
-.sr-hint {
-  margin: 6px 0 0;
-  font-size: var(--sd-fs-cap);
-  line-height: 1.4;
-  color: var(--ui-text-muted);
 }
 
 .sr-err {
