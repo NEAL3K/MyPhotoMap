@@ -1,7 +1,8 @@
 import { computed, ref, type Ref } from 'vue'
 import { getToken } from '../utils/albumsApi'
 import { pathCompareKey, samePath } from '../utils/folderPath'
-import { adoptTask, isActive, useTasks, type TaskInfo, type TaskKind } from './tasks'
+import { showResult } from './useNotice'
+import { adoptTask, useTasks, type TaskInfo, type TaskKind } from './tasks'
 
 export type MaintMode = 'fill' | 'rebuild'
 
@@ -48,17 +49,12 @@ export function useCacheMaint(
     onDeleted?: (root: string | null, finishedAt: string) => void
   },
 ) {
-  const { tasks, activeTasks } = useTasks()
+  const { activeTasks } = useTasks()
   const busyKeys = ref<Record<string, boolean>>({})
-  const errorKeys = ref<Record<string, string>>({})
 
   const busy = computed(() => {
     const r = currentRoot.value
     return r === undefined ? false : !!busyKeys.value[keyOf(r)]
-  })
-  const error = computed(() => {
-    const r = currentRoot.value
-    return r === undefined ? '' : (errorKeys.value[keyOf(r)] ?? '')
   })
 
   const task = computed<TaskInfo | null>(() => {
@@ -66,26 +62,12 @@ export function useCacheMaint(
     if (r === undefined) return null
     return activeTasks.value.find((t) => t.kind === opts.kind && samePath(t.target, r)) ?? null
   })
-  const failed = computed<TaskInfo | null>(() => {
-    const r = currentRoot.value
-    if (r === undefined || task.value) return null
-    const last = tasks.value.find((t) => t.kind === opts.kind && samePath(t.target, r) && !isActive(t))
-    return last && last.status === 'failed' ? last : null
-  })
-
-  function clearErr(k: string) {
-    if (!errorKeys.value[k]) return
-    const next = { ...errorKeys.value }
-    delete next[k]
-    errorKeys.value = next
-  }
 
   async function start(root: string | null | undefined = currentRoot.value, mode: MaintMode = 'fill') {
     if (root === undefined) return
     const k = keyOf(root)
     if (busyKeys.value[k]) return
     busyKeys.value = { ...busyKeys.value, [k]: true }
-    clearErr(k)
     opts.onBegin?.(root, 'build')
     const follow = (t: TaskInfo) => {
       adoptTask(t)
@@ -104,7 +86,7 @@ export function useCacheMaint(
       else {
         opts.onFail?.(root)
         if (mode === 'rebuild') throw e
-        errorKeys.value = { ...errorKeys.value, [k]: `启动失败：${e?.message || e}` }
+        showResult('启动失败：' + (e?.message || e), true)
       }
     } finally {
       busyKeys.value = { ...busyKeys.value, [k]: false }
@@ -115,7 +97,6 @@ export function useCacheMaint(
     if (!opts.canDelete || root === undefined) throw new Error('不支持删除')
     const k = keyOf(root)
     busyKeys.value = { ...busyKeys.value, [k]: true }
-    clearErr(k)
     opts.onBegin?.(root, 'delete')
     try {
       const data = await authJson(opts.baseUrl, 'DELETE', { root })
@@ -129,5 +110,5 @@ export function useCacheMaint(
     }
   }
 
-  return { busy, error, task, failed, start, remove }
+  return { busy, task, start, remove }
 }

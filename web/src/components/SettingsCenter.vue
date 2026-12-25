@@ -27,11 +27,6 @@
       <span v-if="failedUnseen.length && ringState !== 'check'" class="fail-dot" aria-hidden="true"></span>
     </div>
 
-    <Transition name="toast-pop">
-      <div v-if="toast" :key="toast.id" class="task-toast" :class="{ warn: toast.warn }" role="status"
-        aria-live="polite">{{ toast.text }}</div>
-    </Transition>
-
     <Transition name="menu-pop">
       <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" aria-label="设置与图库">
         <div v-if="menuTasks.length" class="task-list">
@@ -93,7 +88,7 @@ const placesOpen = ref(false)
 const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 
-const { activeTasks, overall, etaSec, toast, showCheck, failedUnseen, tasks } = useTasks()
+const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
 // 进度环：none 无任务；progress 有进度；wait 排队或总数未知；check 刚完成
 const RING_C = 2 * Math.PI * 21
@@ -414,54 +409,6 @@ const onMap = computed(() => route.path === '/map' || route.path === '/celestial
   border: 2px solid var(--ui-bg);
   background: #e5484d;
   pointer-events: none;
-}
-
-/* 任务结束的提示：贴在齿轮右边，几秒后自动消失 */
-.task-toast {
-  position: absolute;
-  left: 52px;
-  bottom: 5px;
-  width: max-content;
-  max-width: min(420px, calc(100vw - 80px));
-  padding: 7px 14px;
-  /* 单行时仍是胶囊形，长提示换行后不会变成椭圆 */
-  border-radius: 17px;
-  border: 1px solid var(--ui-border-accented);
-  background: rgb(from var(--ui-bg) r g b / 0.94);
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
-  color: var(--ui-text-highlighted);
-  font-family: var(--font-kaiti);
-  font-size: 15px;
-  line-height: 1.4;
-  pointer-events: none;
-}
-
-.task-toast.warn {
-  border-color: #f5a524;
-}
-
-.toast-pop-enter-active,
-.toast-pop-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
-}
-
-.toast-pop-enter-from,
-.toast-pop-leave-to {
-  opacity: 0;
-  transform: translateX(-6px);
-}
-
-:global(html[data-motion='low'] .settings .toast-pop-enter-active),
-:global(html[data-motion='low'] .settings .toast-pop-leave-active) {
-  transition: none;
-}
-
-:global(html[data-motion='low'] .settings .task-toast) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  background: var(--ui-bg);
 }
 
 /* 菜单里的任务列表：靠留白和字体层级分组，不加分隔线 */

@@ -48,8 +48,6 @@
         />
       </div>
 
-      <p class="lav-err-slot" :role="scanError ? 'alert' : undefined">{{ scanError }}</p>
-
       <div class="lav-foot">
         <span class="lav-sel"></span>
         <button type="button" class="act-btn quiet" :disabled="starting" @click="emit('cancel')">取消</button>
@@ -66,6 +64,7 @@ import { onMounted, ref, watch } from 'vue'
 import FolderPicker from './FolderPicker.vue'
 import ScanThreadSlider from './ScanThreadSlider.vue'
 import { useScanThreads } from '../../composables/scanThreads'
+import { showResult } from '../../composables/useNotice'
 import { adoptTask, type TaskInfo } from '../../composables/tasks'
 import './library-wizard.css'
 
@@ -94,20 +93,17 @@ const {
 
 const draftThreads = ref(threadCount.value)
 const starting = ref(false)
-const scanError = ref('')
 
 function goConfirm(path: string) {
   if (!path) return
   selectedPath.value = path
   emit('update:folder', path)
-  scanError.value = ''
   draftThreads.value = threadCount.value
   step.value = 'confirm'
   emit('update:step', 'confirm')
 }
 
 function goPick() {
-  scanError.value = ''
   step.value = 'pick'
   emit('update:step', 'pick')
 }
@@ -115,7 +111,6 @@ function goPick() {
 async function startScan() {
   if (starting.value || !selectedPath.value) return
   starting.value = true
-  scanError.value = ''
   try {
     // 保存用户选择的扫描线程数，之后扫描、重新扫描和批量重新扫描都会默认用它
     await saveScanThreads(draftThreads.value).catch(() => { /* 保存失败不阻断扫描 */ })
@@ -135,7 +130,7 @@ async function startScan() {
         emit('started', data.task as TaskInfo, selectedPath.value)
         return
       }
-      scanError.value = String(data?.message || data?.error || '扫描失败')
+      showResult(String(data?.message || data?.error || '扫描失败'), true)
       return
     }
     if (data?.task) {
@@ -143,7 +138,7 @@ async function startScan() {
       emit('started', data.task as TaskInfo, selectedPath.value)
     }
   } catch (e: any) {
-    scanError.value = `扫描失败：${e?.message || '无法连接到服务器'}`
+    showResult(`扫描失败：${e?.message || '无法连接到服务器'}`, true)
   } finally {
     starting.value = false
   }

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import { useTempHome } from './helpers'
 // 界面的纯函数：什么时候重读、哪些行播插入动画
-import { addScanNotice, finishedScanIds, insertedRows, listOutOfDate, rowScanStatus, unreadScans } from '../../web/src/components/library/libraryRows'
+import { finishedScanIds, insertedRows, listOutOfDate, rowScanStatus, unreadScans } from '../../web/src/components/library/libraryRows'
 
 const home = useTempHome()
 const { getDB, prepareDB } = await import('../src/db')
@@ -116,26 +116,5 @@ describe('扫描结束到读到新列表之间', () => {
     assert.equal(rowScanStatus(row, unread, 2), '正在扫描')
     assert.equal(rowScanStatus(row, unread, 3), null)
     assert.equal(rowScanStatus({ ...row, pending: true }, unread, 3), '读取失败')
-  })
-})
-
-describe('添加图库的扫描结束后、列表里没有它时的提示', () => {
-  const task = (status: string, error?: string) => ({ id: 't9', kind: 'scan', target: 'D:/空', status, error })
-  const other = [{ root: 'D:/a' }]
-
-  it('扫描中、结束后列表还没读到：先不提示', () => {
-    for (const s of ['queued', 'running']) assert.equal(addScanNotice(task(s), [], other, null).settled, false)
-    assert.equal(addScanNotice(task('done'), [task('done')], other, '扫描完成：没有新照片').settled, false)
-  })
-
-  it('没有照片：用扫描结果原文；取消时不说成没有新照片；失败时给原因', () => {
-    assert.deepEqual(addScanNotice(task('done'), [], other, '扫描完成：没有新照片'), { settled: true, text: '扫描完成：没有新照片' })
-    assert.equal(addScanNotice(task('cancelled'), [], other, '扫描已停止').text, '扫描已停止')
-    assert.equal(addScanNotice(task('failed', '文件夹读不了'), [], other, null).text, '扫描失败：文件夹读不了')
-    assert.equal(addScanNotice(task('failed'), [], other, null).text, '扫描失败：未知错误')
-  })
-
-  it('列表里有这个图库时不提示', () => {
-    assert.deepEqual(addScanNotice(task('done'), [], [{ root: 'd:\\空' }], '扫描完成：新增 3 张'), { settled: true, text: null })
   })
 })

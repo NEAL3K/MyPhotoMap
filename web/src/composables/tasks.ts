@@ -45,27 +45,10 @@ const etaSec = ref<Record<string, number | null>>({})
 const notified = new Set<string>()
 const finishedHandlers = new Set<(t: TaskInfo) => void>()
 
-export type TaskResultHandler = (t: TaskInfo, ft: { text: string; warn: boolean }) => boolean
-let resultHandler: TaskResultHandler | null = null
-
-/** 由图库窗口注册：返回 true 表示窗口已接管本次结果提示，不再在齿轮旁弹出 */
-export function setTaskResultHandler(fn: TaskResultHandler | null) {
-  resultHandler = fn
-}
-
-/** 齿轮旁或全部图库顶部提示文字：有 target 时在原文前加「<图库名> 」 */
-export function toastTextForTask(t: Pick<TaskInfo, 'target'>, text: string): string {
+/** 底部提示带上图库名，切换视图后也能认出是哪次任务。 */
+function toastTextForTask(t: Pick<TaskInfo, 'target'>, text: string): string {
   return t.target ? `${libraryName(t.target)} ${text}` : text
 }
-
-export interface TaskToast {
-  id: number
-  text: string
-  warn: boolean
-}
-const toast = ref<TaskToast | null>(null)
-let toastSeq = 0
-let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 // 完成的对勾：任务全部结束且至少有一个成功时，停留约 2 秒
 const showCheck = ref(false)
@@ -119,23 +102,16 @@ function updateEta(t: TaskInfo) {
   if (etaSec.value[t.id] !== eta) etaSec.value = { ...etaSec.value, [t.id]: eta }
 }
 
-function showToast(text: string, warn = false) {
-  if (toastTimer) clearTimeout(toastTimer)
-  toast.value = { id: ++toastSeq, text, warn }
-  // 长提示（比如查询失败的原因）多留一会儿
-  toastTimer = setTimeout(() => (toast.value = null), warn ? Math.max(6000, text.length * 150) : 4000)
-}
-
-/** 地名查询做完后的结果：查了几个、几个失败、为什么（原因由服务端写好）。齿轮提示和图库管理共用 */
-export function geocodeSummary(r: Record<string, any>): string {
+function geocodeSummary(r: Record<string, any>): string {
   let text = `已查询 ${Number(r.done ?? 0)} 个地点`
   if (Number(r.failed ?? 0) > 0) text += `，${Number(r.failed)} 个失败`
   if (r.reason) text += `。${r.reason}`
   return text
 }
 
-/** 任务结束的提示文字；失败不弹提示（齿轮上留红点，菜单里看原因） */
+/** 任务失败或只完成一部分时，底部提示保留到手动关闭。 */
 export function finishText(t: TaskInfo): { text: string; warn: boolean } | null {
+  if (t.status === 'failed') return { text: kindName(t.kind) + '失败：' + (t.error || '未知错误'), warn: true }
   const r = t.result ?? {}
   const n = (k: string) => Number(r[k] ?? 0)
   if (t.kind === 'scan') {
@@ -222,6 +198,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
 // 整批成功才记住。结束事件可能早于启动请求返回，需同时检查现有快照。
 const confirmedTasks = new Map<string, (task: TaskInfo) => void>()
 export function trackConfirmedTasks(ids: string[], remember?: ConfirmId) {
+  if (!remember) return
   const pending = new Set(ids)
   let success = true
   function settle(task: TaskInfo) {
@@ -229,8 +206,6 @@ export function trackConfirmedTasks(ids: string[], remember?: ConfirmId) {
     pending.delete(task.id)
     const result = finishText(task)
     if (task.status !== 'done' || result?.warn) success = false
-    if (task.status === 'failed') showResult(task.error || '任务失败', true)
-    else if (result) showResult(toastTextForTask(task, result.text), result.warn)
     if (!pending.size && success) void rememberConfirm(remember)
   }
   for (const id of pending) {
@@ -244,12 +219,8 @@ function onFinished(t: TaskInfo) {
   if (notified.has(t.id)) return
   notified.add(t.id)
   const ft = finishText(t)
-  const settle = confirmedTasks.get(t.id)
-  if (settle) settle(t)
-  else if (ft) {
-    const handled = t.target ? (resultHandler?.(t, ft) ?? false) : false
-    if (!handled) showToast(toastTextForTask(t, ft.text), ft.warn)
-  }
+  if (ft) showResult(toastTextForTask(t, ft.text), ft.warn)
+  confirmedTasks.get(t.id)?.(t)
   for (const h of [...finishedHandlers]) h(t)
 }
 
@@ -367,10 +338,8 @@ export function useTasks() {
     activeTasks,
     overall,
     etaSec,
-    toast,
     showCheck,
     failedUnseen,
-    dismissToast: () => (toast.value = null),
   }
 }
 
