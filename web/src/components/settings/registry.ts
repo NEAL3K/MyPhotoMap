@@ -20,8 +20,8 @@ export const categories: SettingsCategory[] = [
     label: '通用',
     group: '偏好',
     items: [
-      { title: '退出看图', keywords: ['查看器', '看图', '退出', '定位', '原位', '画廊', '相册', '位置'] },
-      { title: '删除照片', keywords: ['垃圾桶', '回收站', 'JPG', 'RAW', '同名'] },
+      { title: '退出看图', keywords: ['查看器', '看图', '退出', '定位当前', '保持原位', '画廊', '相册', '位置'] },
+      { title: '删除照片', keywords: ['垃圾桶', '回收站', '删 JPG', '删 RAW', '同名'] },
       { title: '确认弹窗', keywords: ['全部恢复', '以后不再显示', '提示', '弹窗'] },
     ],
   },
