@@ -105,8 +105,9 @@ export async function addToTrash(input: { ids?: unknown; addedAt?: unknown }): P
   })()
   if (pending.length) {
     const stamps = await Promise.all(pending.map((p) => readRaw(() => stampOf(p.raw))))
-    const save = db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ? AND addedAt = ?')
-    db.transaction(() => pending.forEach((p, i) => save.run(JSON.stringify([p.primary, stamps[i]]), p.id, p.addedAt)))()
+    // 补读期间扫描可能已认出照片移动，不能把新路径写回旧路径。
+    const save = db.prepare('UPDATE trash SET filesAtAdd = ? WHERE photoId = ? AND addedAt = ? AND filesAtAdd = ?')
+    db.transaction(() => pending.forEach((p, i) => save.run(JSON.stringify([p.primary, stamps[i]]), p.id, p.addedAt, JSON.stringify([p.primary]))))()
   }
   return changed()
 }
@@ -137,13 +138,13 @@ export function setDefaultFiles(input: { files?: unknown }): TrashState {
   return changed()
 }
 
-type DeleteResult = { deleted: number; failed: number; cancelled: boolean }
+type DeleteResult = { jpg: number; raw: number; other: number; deleted: number; failed: number; cancelled: boolean }
 
 /** 按清单逐张删除。每个文件确认进了回收站才改数据库，没删成的照片留在垃圾桶里并记下原因 */
 async function deletePlan(plan: Plan, bin: Recycler, ctx: { report(done: number, total: number): void; cancelled(): boolean }): Promise<DeleteResult> {
   const db = getDB()
   const read = db.prepare(`${SELECT} WHERE p.id = ?`)
-  const result: DeleteResult = { deleted: 0, failed: 0, cancelled: false }
+  const result: DeleteResult = { jpg: 0, raw: 0, other: 0, deleted: 0, failed: 0, cancelled: false }
   // sharp 会留着最近读过的文件不关，Windows 上被占用的文件删不掉
   const cache = sharp.cache()
   sharp.cache(false)
@@ -160,7 +161,7 @@ async function deletePlan(plan: Plan, bin: Recycler, ctx: { report(done: number,
       let error: DeleteFailure | null
       recyclingId = row.id
       try {
-        error = await deleteOne(row, item.files, bin)
+        error = await deleteOne(row, item.files, bin, result)
       } finally {
         recyclingId = null
       }
@@ -176,7 +177,7 @@ async function deletePlan(plan: Plan, bin: Recycler, ctx: { report(done: number,
   return result
 }
 
-async function deleteOne(row: Row, files: string[], bin: Recycler): Promise<DeleteFailure | null> {
+async function deleteOne(row: Row, files: string[], bin: Recycler, counts: Pick<DeleteResult, 'jpg' | 'raw' | 'other'>): Promise<DeleteFailure | null> {
   const db = getDB()
   releaseTileSource(tileKey(row.id, false))
   releaseTileSource(tileKey(row.id, true))
@@ -196,6 +197,7 @@ async function deleteOne(row: Row, files: string[], bin: Recycler): Promise<Dele
       error ??= failure
       continue
     }
+    counts[kind(file)]++
     gone.add(file)
     keepDeletedFile(row.id, stamp)
   }

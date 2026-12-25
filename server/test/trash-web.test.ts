@@ -15,6 +15,12 @@ Object.defineProperty(globalThis, 'localStorage', {
 const { anySkipped, isSkipped, restoreConfirms, skipConfirm } = await import('../../web/src/composables/confirmSkip')
 
 describe('JPG 和 RAW 删除哪个', () => {
+  it('完成提示只列实际进回收站的文件，格式与确认框相同', () => {
+    assert.equal(filesText({ jpg: 0, raw: 2, other: 0 }, '已'), '2 个 RAW 已放入 Windows 回收站')
+    assert.equal(filesText({ jpg: 1, raw: 0, other: 0 }, '已'), '1 个 JPG 已放入 Windows 回收站')
+    assert.equal(filesText({ jpg: 1, raw: 2, other: 3 }, '已'), '1 个 JPG、2 个 RAW、3 个其他格式文件已放入 Windows 回收站')
+  })
+
   it('两项可以同时选中或同时取消，未命中的照片不计入确认范围', () => {
     assert.equal(toggleFile('both', 'jpg'), 'raw')
     assert.equal(toggleFile('raw', 'raw'), 'none')
