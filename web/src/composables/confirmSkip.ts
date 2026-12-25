@@ -34,6 +34,11 @@ async function sync(id?: ConfirmId | null) {
   }
 }
 
+export function invalidateConfirms() {
+  version++
+  skipped.value = []
+}
+
 export const loadConfirms = (): Promise<void> => sync()
 export const restoreConfirms = (): Promise<void> => sync(null)
 

@@ -43,7 +43,7 @@ export function useViewerTrash(o: {
   /** 点图标：不在垃圾桶里的放进去，已在的放回 */
   let putting = false
   function toggle() {
-    if (putting || (isSkipped('trash.put') && repeatedClick('trash.put'))) return
+    if (putting || (inTrash.value && isSkipped('trash.put') && repeatedClick('trash.put'))) return
     if (inTrash.value) void putBack()
     else ask()
   }
@@ -55,7 +55,7 @@ export function useViewerTrash(o: {
   }
 
   async function put(animate = true, remember?: ConfirmId) {
-    if (putting) return
+    if (putting || (!asking.value && repeatedClick('trash.put'))) return
     asking.value = false
     const id = o.photo.value?.id
     if (!id || inTrash.value) return

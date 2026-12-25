@@ -42,7 +42,8 @@ const samples = new Map<string, { t: number; n: number }[]>()
 const etaSec = ref<Record<string, number | null>>({})
 
 // 已经提示过结果的任务，避免重复提示；界面启动时就已结束的任务算已提示
-const notified = new Set<string>()
+// 批量请求发完前，已结束的任务可能已从最近八条中移除。去重时同时记下是否成功。
+const notified = new Map<string, boolean>()
 const finishedHandlers = new Set<(t: TaskInfo) => void>()
 
 /** 底部提示带上图库名，切换视图后也能认出是哪次任务。 */
@@ -196,31 +197,36 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
 }
 
 // 整批成功才记住。结束事件可能早于启动请求返回，需同时检查现有快照。
-const confirmedTasks = new Map<string, (task: TaskInfo) => void>()
+function taskSucceeded(t: TaskInfo) {
+  return t.status === 'done' && !finishText(t)?.warn
+}
+const confirmedTasks = new Map<string, (ok: boolean) => void>()
 export function trackConfirmedTasks(ids: string[], remember?: ConfirmId) {
   if (!remember) return
   const pending = new Set(ids)
   let success = true
-  function settle(task: TaskInfo) {
-    confirmedTasks.delete(task.id)
-    pending.delete(task.id)
-    const result = finishText(task)
-    if (task.status !== 'done' || result?.warn) success = false
-    if (!pending.size && success) void rememberConfirm(remember)
-  }
   for (const id of pending) {
+    const settle = (ok: boolean) => {
+      confirmedTasks.delete(id)
+      pending.delete(id)
+      if (!ok) success = false
+      if (!pending.size && success) void rememberConfirm(remember)
+    }
     const task = tasks.value.find((t) => t.id === id)
-    if (task && !isActive(task)) settle(task)
+    const result = notified.get(id)
+    if (result !== undefined) settle(result)
+    else if (task && !isActive(task)) settle(taskSucceeded(task))
     else confirmedTasks.set(id, settle)
   }
 }
 
 function onFinished(t: TaskInfo) {
   if (notified.has(t.id)) return
-  notified.add(t.id)
   const ft = finishText(t)
+  const success = t.status === 'done' && !ft?.warn
+  notified.set(t.id, success)
   if (ft) showResult(toastTextForTask(t, ft.text), ft.warn)
-  confirmedTasks.get(t.id)?.(t)
+  confirmedTasks.get(t.id)?.(success)
   for (const h of [...finishedHandlers]) h(t)
 }
 
@@ -233,8 +239,7 @@ function apply(t: TaskInfo) {
   tasks.value = sortTasks(list)
   updateEta(t)
   if (!isActive(t)) {
-    if (loaded) onFinished(t)
-    else notified.add(t.id)
+    onFinished(t)
     if (t.status === 'done' && !tasks.value.some(isActive)) flashCheck()
   }
 }
@@ -253,14 +258,14 @@ async function reload() {
     const first = !loaded
     const incoming = data.tasks ?? []
     // 重连期间结束的任务也要提示；首次读取时已结束的任务不提示
-    if (first) for (const t of incoming) if (!isActive(t)) notified.add(t.id)
+    if (first) for (const t of incoming) if (!isActive(t) && !confirmedTasks.has(t.id)) notified.set(t.id, taskSucceeded(t))
     const known = new Set(incoming.map((t) => t.id))
     // 服务器已不再列出的旧任务（被挤出最近列表）本地也丢掉
     tasks.value = sortTasks(incoming)
     for (const id of [...samples.keys()]) if (!known.has(id)) samples.delete(id)
     for (const t of incoming) updateEta(t)
     loaded = true
-    if (!first) for (const t of incoming) if (!isActive(t)) onFinished(t)
+    for (const t of incoming) if (!isActive(t)) onFinished(t)
   } catch {
     /* 服务器暂时连不上：保持旧状态，重连后会再读 */
   }
@@ -285,7 +290,6 @@ export function onTaskFinished(fn: (t: TaskInfo) => void): () => void {
 
 /** 发起请求后立即把返回的任务并入本地列表，不等推送 */
 export function adoptTask(t: TaskInfo) {
-  if (!loaded) return
   apply(t)
 }
 

@@ -209,7 +209,7 @@ async function submit({ rev, ids, kinds }: Plan, remember?: ConfirmId) {
   starting.value = true
   try {
     const { task } = await trash.deleteFiles({ rev, ids, kinds })
-    showResult('已提交删除任务')
+    if (!tasks.value.some((t) => t.id === task.id && !isActive(t))) showResult('已提交删除任务')
     trackConfirmedTasks([task.id], remember)
     confirming.value = null
     exitSelection()

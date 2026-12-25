@@ -18,7 +18,7 @@ test('后台任务共用底部提示；成功显示六秒，失败和警告手�
     results.value = []
   })
   Object.assign(globalThis, { window: { location: { protocol: 'http:', host: 'localhost' } }, WebSocket: class {} })
-  t.mock.method(globalThis, 'fetch', async (url: string) => Response.json(
+  const requests = t.mock.method(globalThis, 'fetch', async (url: string) => Response.json(
     url === '/api/tasks' ? { tasks: [task('old')] } : ['rebuild-cache'],
   ))
   startTaskSync()
@@ -62,4 +62,12 @@ test('后台任务共用底部提示；成功显示六秒，失败和警告手�
   adoptTask(task('geo', { kind: 'geocode', result: { done: 2, failed: 1 } }))
   t.mock.timers.tick(6000)
   assert.deepEqual(texts(), ['旅行 扫描失败：文件夹读不了', '旅行 地名查询完成：已查询 2 个地点，1 个失败'])
+  // 一次提交的任务多于最近列表的容量，先完成的任务也要计入整批结果。
+  const ids = Array.from({ length: 12 }, (_, i) => 'fast-' + i)
+  ids.forEach((id, i) => adoptTask(task(id, { finishedAt: String(100 + i) })))
+  const before = requests.mock.callCount()
+  trackConfirmedTasks(['partial', ...ids], 'batch-op')
+  assert.equal(requests.mock.callCount(), before)
+  trackConfirmedTasks(ids, 'batch-op')
+  assert.equal(requests.mock.callCount(), before + 1)
 })

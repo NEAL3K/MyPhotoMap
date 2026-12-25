@@ -331,7 +331,7 @@
 
           <!-- 地名查询确认 -->
           <ConfirmDialog v-if="confirmKind === 'geocode'" :skip-id="skipId" :title="geoTitle" confirm-label="开始查询"
-            @confirm="startGeocode" @cancel="confirmKind = null">
+            @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="estimate">
               <p>{{ estimate.targetGroups }} 个地点{{ geoBody }}</p>
               <div v-if="estimate.calls.length" class="lc-usage">
@@ -353,7 +353,7 @@
           <!-- 单项缓存清理确认 -->
           <ConfirmDialog v-if="confirmKind === 'delete-cache'" :skip-id="skipId" :title="delCacheCtx?.title ?? '清理缓存'"
             confirm-label="清理缓存" danger :busy="delCacheBusy" :error="delCacheError"
-            @confirm="doDeleteCache" @cancel="confirmKind = null">
+            @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="delCacheCtx">
               <p>{{ delCacheCtx.body }}</p>
               <p v-if="delCacheCtx.note" class="lc-sub">{{ delCacheCtx.note }}</p>
@@ -363,7 +363,7 @@
 
           <!-- 单项重新生成确认 -->
           <ConfirmDialog v-if="confirmKind === 'rebuild-cache'" :skip-id="skipId" :title="rebuildCtx?.title ?? '重新生成'"
-            confirm-label="开始重新生成" @confirm="doRebuildCache" @cancel="confirmKind = null">
+            confirm-label="开始重新生成" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="rebuildCtx">
               <p>{{ rebuildCtx.body }}</p>
               <p v-if="rebuildCtx.note" class="lc-sub">{{ rebuildCtx.note }}</p>
@@ -375,7 +375,7 @@
             :title="`重新生成 ${batchOpLibs.length} 个图库的缓存`"
             confirm-label="开始重新生成"
             :busy="batchBusy" :error="batchOpError"
-            @confirm="doBatchOp" @cancel="confirmKind = null">
+            @confirm="executeConfirmed" @cancel="confirmKind = null">
             <p>将覆盖这些缓存的已有文件并重新生成，依次加入后台队列：</p>
             <div class="lc-checks">
               <div v-for="k in batchOpKindRows" :key="k.key" class="lc-check lc-row-static">
@@ -392,7 +392,7 @@
           <ConfirmDialog v-if="confirmKind === 'batch-del-cache'" :skip-id="skipId"
             :title="batchDelCacheCtx?.title ?? '清理缓存'"
             confirm-label="清理缓存" danger :busy="batchBusy" :error="batchOpError"
-            @confirm="doBatchDeleteCache" @cancel="confirmKind = null">
+            @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="batchDelCacheCtx">
               <p>{{ batchDelCacheCtx.body }}</p>
             </template>
@@ -404,7 +404,7 @@
             :title="wireBranchCtx?.title ?? '切换准备方式'"
             :confirm-label="wireBranchCtx?.confirmText ?? '确定'"
             :danger="!!wireBranchCtx?.eviction" :busy="graphOpBusy" :error="graphOpError"
-            @confirm="doConfirmWireBranch" @cancel="confirmKind = null">
+            @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="wireBranchCtx">
               <p v-if="wireBranchCtx.eviction">{{ wireBranchCtx.eviction.title }}。{{ wireBranchCtx.eviction.body }}</p>
               <p>{{ wireBranchCtx.body }}</p>
@@ -416,7 +416,7 @@
             :title="modeConfirmCtx?.title ?? '改高像素预览方式'"
             :confirm-label="modeConfirmCtx?.confirmText ?? '确定'"
             :danger="!!modeConfirmCtx?.danger" :busy="batchBusy || graphOpBusy"
-            @confirm="doConfirmMode" @cancel="confirmKind = null">
+            @confirm="executeConfirmed" @cancel="confirmKind = null">
             <p v-for="p in modeConfirmCtx?.paragraphs ?? []" :key="p">{{ p }}</p>
           </ConfirmDialog>
 
@@ -424,13 +424,13 @@
           <ConfirmDialog v-if="confirmKind === 'clean-other-cache'" :skip-id="skipId"
             title="清理残留缓存？" confirm-label="清理" danger
             :busy="cleanOtherBusy" :error="cleanOtherError"
-            @confirm="doCleanOtherCache" @cancel="confirmKind = null">
+            @confirm="executeConfirmed" @cancel="confirmKind = null">
             <p>删除 {{ otherCacheFiles.toLocaleString() }} 个已经没有对应照片的缓存文件，腾出 {{ formatBytes(otherCacheBytes) }}。不会动任何照片和图库。</p>
           </ConfirmDialog>
 
           <!-- 移除图库确认（单个） -->
           <ConfirmDialog v-if="confirmKind === 'remove'" title="移除图库" confirm-label="移除" danger :busy="removing"
-            :error="removeError" @confirm="doRemove" @cancel="confirmKind = null">
+            :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="removeTarget">
               <p>将移除「{{ nameOf(removeTarget) }}」的 {{ removeTarget.photoCount }} 张照片记录，以及它们的缩略图和预览图。</p>
               <p class="lc-sub">原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
@@ -440,7 +440,7 @@
           <!-- 批量移除图库确认 -->
           <ConfirmDialog v-if="confirmKind === 'batch-remove'"
             :title="`移除所选 ${batchRemoveLibs.length} 个图库`" confirm-label="移除" danger
-            :busy="removing" :error="removeError" @confirm="doBatchRemove" @cancel="confirmKind = null">
+            :busy="removing" :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <p>将移除{{ batchRemoveLibs.map((l) => '「' + nameOf(l) + '」').join('、') }}的照片记录与缓存。原图不受影响。</p>
             <p class="lc-sub">之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
           </ConfirmDialog>
@@ -448,7 +448,7 @@
           <!-- 全局关系图：单类批量清理缓存确认 -->
           <ConfirmDialog v-if="confirmKind === 'batch-kind-delete'" :skip-id="skipId"
             :title="batchKindDelCtx?.title ?? '清理缓存'" confirm-label="清理缓存" danger
-            :busy="batchBusy" :error="batchOpError" @confirm="doBatchKindDelete" @cancel="confirmKind = null">
+            :busy="batchBusy" :error="batchOpError" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="batchKindDelCtx">
               <p>{{ batchKindDelCtx.body }}</p>
               <p v-if="batchKindDelCtx.note" class="lc-sub">{{ batchKindDelCtx.note }}</p>
@@ -459,7 +459,7 @@
           <!-- 全局关系图：单类批量重新生成确认 -->
           <ConfirmDialog v-if="confirmKind === 'batch-kind-rebuild'" :skip-id="skipId"
             :title="batchKindRebuildCtx?.title ?? '全部重新生成'" confirm-label="开始重新生成"
-            :busy="batchBusy" :error="batchOpError" @confirm="doBatchKindRebuild" @cancel="confirmKind = null">
+            :busy="batchBusy" :error="batchOpError" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="batchKindRebuildCtx">
               <p>{{ batchKindRebuildCtx.body }}</p>
               <p v-if="batchKindRebuildCtx.note" class="lc-sub">{{ batchKindRebuildCtx.note }}</p>
@@ -517,7 +517,7 @@ import { useLibraryMaintView } from '../../composables/libraryMaintView'
 import { authJson, useCacheMaint, type MaintMode } from '../../composables/cacheMaint'
 import { useLibraryStorage, emptyParts, type StorageParts } from '../../composables/libraryStorage'
 import { useScanThreads } from '../../composables/scanThreads'
-import { trackConfirmedTasks, adoptTask, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
+import { isActive, trackConfirmedTasks, adoptTask, onTaskFinished, useTasks, type TaskInfo } from '../../composables/tasks'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { smoothScrollTo } from './graphLayout'
 import { libraryName } from '../../utils/libraryName'
@@ -668,31 +668,89 @@ const estimate = ref<Estimate | null>(null)
 const geoMode = ref<GeocodeMode>('fill')
 
 // 确认框状态
-type ConfirmKind =
-  | 'geocode'
-  | 'delete-cache'
-  | 'rebuild-cache'
-  | 'batch-op'
-  | 'batch-del-cache'
-  | 'batch-kind-delete'
-  | 'batch-kind-rebuild'
-  | 'clean-other-cache'
-  | 'wire-branch'
-  | 'mode'
-  | 'remove'
-  | 'batch-remove'
-  | null
+type ConfirmKind = LibraryAction | 'remove' | 'batch-remove' | null
 const confirmKind = ref<ConfirmKind>(null)
 const skipId = ref<ConfirmId>()
 const offline = ref(false)
 
-function requestConfirm(kind: LibraryAction, run: () => Promise<unknown>, libs: LibraryInfo[] = [], kinds: CacheKind[] = [], allowed = true) {
+// 弹窗打开后可能拔掉硬盘、切换图库，或从其他窗口改设置。执行前按原来的路径复核。
+let checkingDirect: typeof pendingConfirm
+let pendingConfirm: ((id?: ConfirmId, direct?: boolean) => Promise<void>) | undefined
+function executeConfirmed(id?: ConfirmId) {
+  return pendingConfirm?.(id)
+}
+
+function requestConfirm(kind: Exclude<ConfirmKind, null>, run: (id?: ConfirmId) => Promise<unknown>, libs: LibraryInfo[] = [], kinds: CacheKind[] = [], allowed = true) {
+  if (!props.show) return
   offline.value = libs.some((l) => l.root !== null && !l.online)
-  skipId.value = allowed ? libraryConfirmId(kind, libs, kinds) : undefined
-  if (skipId.value && isSkipped(skipId.value)) {
-    if (!repeatedClick(skipId.value)) return run()
-    return
+  const id = allowed && kind !== 'remove' && kind !== 'batch-remove' ? libraryConfirmId(kind, libs, kinds) : undefined
+  skipId.value = id
+  if (id && isSkipped(id) && repeatedClick(id)) return
+  let checking = false
+  async function execute(remember?: ConfirmId, direct = false) {
+    if (checking) return
+    checking = true
+    const current = () => pendingConfirm === execute && props.show && (direct || confirmKind.value === kind)
+    try {
+      if (libs.length) {
+        if (direct) checkingDirect = execute
+        const list = await readLibraries()
+        if (checkingDirect === execute) checkingDirect = undefined
+        if (!current()) return
+        const byRoot = new Map(list.libraries.map((l) => [keyOf(l), l]))
+        const changed = libs.some((l) => {
+          const fresh = byRoot.get(keyOf(l))
+          return !fresh || fresh.photoCount !== l.photoCount || fresh.online !== l.online ||
+            fresh.previewMode !== l.previewMode || kinds.some((k) => k !== 'thumb' && fresh.cacheSkip[k] !== l.cacheSkip[k])
+        })
+        if (changed || (kind === 'geocode' && (!cur.value || !sameRoot(cur.value.root, libs[0].root)))) {
+          setList(list)
+          // 硬盘掉线或缓存被关闭时，清理仍可执行，但必须按最新状态重新显示影响。
+          const targets = libs.map((l) => byRoot.get(keyOf(l))).filter((l): l is LibraryInfo => !!l)
+          if (id && kind !== 'remove' && kind !== 'batch-remove' && targets.length === libs.length && !libraryConfirmId(kind, targets, kinds)) {
+            if (kind === 'delete-cache' && delCacheCtx.value) {
+              const key = delCacheCtx.value.key
+              openDeleteCache(key, targets[0], bytesOfKindForTargets(key, targets), generatedCount(key, targets, maintSummaries.value))
+              return
+            }
+            if (kind === 'batch-del-cache' && batchDelCacheCtx.value) {
+              askBatchDeleteCache({ libs: targets, kinds: batchDelCacheCtx.value.kinds })
+              return
+            }
+            if (kind === 'batch-kind-delete' && batchKindDelCtx.value) {
+              askBatchKindDelete(batchKindDelCtx.value.kind, targets)
+              return
+            }
+          }
+          throw new Error('图库状态已变化，请重新操作')
+        }
+      }
+      if (kind === 'geocode' && !direct && skipId.value) {
+        const est = await postJson('/api/libraries/geocode/estimate', { root: libs[0].root, mode: geoMode.value }) as Estimate
+        if (!current()) return
+        if (!canSkipGeocode(geoMode.value, est.calls)) {
+          estimate.value = est
+          skipId.value = undefined
+          return
+        }
+      }
+      if (direct && id && !isSkipped(id)) {
+        confirmKind.value = kind
+        return
+      }
+      await run(remember)
+    } catch (e) {
+      if (current()) {
+        confirmKind.value = null
+        showResult((e as Error).message || '操作失败', true)
+      }
+    } finally {
+      if (checkingDirect === execute) checkingDirect = undefined
+      checking = false
+    }
   }
+  pendingConfirm = execute
+  if (id && isSkipped(id)) return execute(undefined, true)
   confirmKind.value = kind
 }
 
@@ -734,7 +792,7 @@ type WireToastState = {
 const wireToast = ref<WireToastState | null>(null)
 let wireToastTimer: ReturnType<typeof setTimeout> | null = null
 const removeTargetLib = ref<LibraryInfo | null>(null)
-const removeTarget = computed(() => removeTargetLib.value ?? cur.value)
+const removeTarget = computed(() => removeTargetLib.value)
 
 // 单项删除确认
 type DelCacheCtx = { key: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'; title: string; body: string; note?: string; root: string | null }
@@ -1518,7 +1576,7 @@ async function askGeocode(mode: GeocodeMode) {
     }
     if (!props.show || !cur.value || !sameRoot(cur.value.root, l.root)) return
     estimate.value = est
-    await requestConfirm('geocode', startGeocode, [l], [], canSkipGeocode(mode, est.calls))
+    await requestConfirm('geocode', (id) => startGeocode(l, mode, id), [l], [], canSkipGeocode(mode, est.calls))
   } catch (e: any) {
     showResult(e?.message || '估算失败', true)
   } finally {
@@ -1526,11 +1584,8 @@ async function askGeocode(mode: GeocodeMode) {
   }
 }
 
-async function startGeocode(remember?: ConfirmId) {
-  const l = cur.value
+async function startGeocode(l: LibraryInfo, mode: GeocodeMode, remember?: ConfirmId) {
   confirmKind.value = null
-  if (!l) return
-  const mode = geoMode.value
   try {
     const d = (await postJson('/api/libraries/geocode', { root: l.root, mode })) as { started: boolean; total: number; task?: TaskInfo }
     if (!d.started) {
@@ -1540,7 +1595,7 @@ async function startGeocode(remember?: ConfirmId) {
     }
     if (d.task) {
       adoptTask(d.task)
-      showResult('已提交地名查询任务')
+      if (tasks.value.some((t) => t.id === d.task?.id && isActive(t))) showResult('已提交地名查询任务')
       trackConfirmedTasks([d.task.id], remember)
     }
   } catch (e: any) {
@@ -1550,7 +1605,7 @@ async function startGeocode(remember?: ConfirmId) {
 
 // 单项清理缓存
 function openDeleteCache(key: DelCacheCtx['key'], l: LibraryInfo, bytes: number, count: number) {
-  if (delCacheBusy.value) return
+  if (checkingDirect || delCacheBusy.value) return
   delCacheError.value = ''
   const sizeDesc = bytes > 0 ? `，可腾出约 ${formatBytes(bytes)}` : ''
   const map: Record<DelCacheCtx['key'], Omit<DelCacheCtx, 'key' | 'root'>> = {
@@ -1606,6 +1661,7 @@ async function doDeleteCache(remember?: ConfirmId) {
 
 // 单项重新生成
 function openRebuild(key: RebuildCtx['key'], l: LibraryInfo) {
+  if (checkingDirect) return
   const s = maintSummaries.value[keyOf(l)]
   // 会重新生成的张数：补齐不了的（缺原图 / 缺缩略图）不算
   const rebuildable = (kind: CacheKind) => {
@@ -1657,7 +1713,7 @@ async function doRebuildCache(remember?: ConfirmId) {
   try {
     const task = await hook.start(ctx.root, 'rebuild')
     if (!task) return showResult('未能加入重新生成队列', true)
-    showResult('已将重新生成任务加入队列')
+    if (tasks.value.some((t) => t.id === task.id && isActive(t))) showResult('已将重新生成任务加入队列')
     trackConfirmedTasks([task.id], remember)
   } catch (e) {
     showResult('启动失败：' + (e as Error).message, true)
@@ -1706,7 +1762,7 @@ async function doConfirmMode(remember?: ConfirmId) {
 
 /** 批量表行内开关：只改一行走普通切换；连带改多个图库时确认一次，清理多少写在同一个框里 */
 async function onTableSetMode(targets: LibraryInfo[], mode: PreviewMode, confirm: boolean) {
-  if (batchBusy.value || graphOpBusy.value) return
+  if (checkingDirect || batchBusy.value || graphOpBusy.value) return
   const roots = targets.map((l) => l.root)
   if (!confirm) return setPreviewModes(roots, mode)
   batchBusy.value = true
@@ -1722,7 +1778,7 @@ async function onTableSetMode(targets: LibraryInfo[], mode: PreviewMode, confirm
 
 // 切换预览生成方式（单个或批量）
 async function setPreviewModes(roots: (string | null)[], mode: PreviewMode) {
-  if (batchBusy.value || graphOpBusy.value) return
+  if (checkingDirect || batchBusy.value || graphOpBusy.value) return
   if (!roots.length) return
   batchBusy.value = true
   try {
@@ -1768,7 +1824,7 @@ const batchOpNotes = computed(() => skipNotes(batchOpPlan.value.kinds.filter((k)
 
 /** 补齐：不覆盖已有文件，点菜单里的项就直接加入后台队列 */
 async function onBatchFill(payload: { libs: LibraryInfo[]; kinds: CacheKind[] }) {
-  if (batchBusy.value || graphOpBusy.value) return
+  if (checkingDirect || batchBusy.value || graphOpBusy.value) return
   batchOpMode.value = 'fill'
   batchOpLibs.value = payload.libs
   batchOpKinds.value = payload.kinds
@@ -1777,7 +1833,7 @@ async function onBatchFill(payload: { libs: LibraryInfo[]; kinds: CacheKind[] })
 
 /** 重新生成：会覆盖已有文件，先确认 */
 function askBatchRebuild(payload: { libs: LibraryInfo[]; kinds: CacheKind[] }) {
-  if (batchBusy.value || graphOpBusy.value) return
+  if (checkingDirect || batchBusy.value || graphOpBusy.value) return
   batchOpMode.value = 'rebuild'
   batchOpLibs.value = payload.libs
   batchOpKinds.value = payload.kinds
@@ -1816,7 +1872,7 @@ async function runBatchOp(remember?: ConfirmId) {
     const queued = ids.length
     if (failed) showResult(failed + ' 项任务未能加入队列', true)
     trackConfirmedTasks(ids, failed ? undefined : remember)
-    if (queued || !failed) showResult(queued > 0 ? `已将 ${queued} 项${mode === 'fill' ? '补齐' : '重新生成'}任务加入队列` : '没有需要处理的内容')
+    if ((!queued && !failed) || tasks.value.some((t) => isActive(t) && ids.includes(t.id))) showResult(queued > 0 ? `已将 ${queued} 项${mode === 'fill' ? '补齐' : '重新生成'}任务加入队列` : '没有需要处理的内容')
   } finally {
     batchBusy.value = false
   }
@@ -2034,7 +2090,7 @@ function wireSuccessMessage(plan: Extract<WirePlan, { type: 'apply' }>): string 
 }
 
 async function onWirePlan(plan: WirePlan) {
-  if (batchBusy.value || graphOpBusy.value || plan.type === 'noop') return
+  if (checkingDirect || batchBusy.value || graphOpBusy.value || plan.type === 'noop') return
   if (plan.type === 'blocked') {
     const msg =
       plan.reason === 'locked-thumb' ? '缩略图不能关闭'
@@ -2090,7 +2146,7 @@ async function doConfirmWireBranch(remember?: ConfirmId) {
 const withCache = (kind: CacheKind, libs: LibraryInfo[]) => libs.filter((l) => generatedCount(kind, [l], maintSummaries.value) > 0)
 
 function askBatchDeleteCache(payload: { libs: LibraryInfo[]; kinds: CleanableCacheKind[] }) {
-  if (batchBusy.value || graphOpBusy.value) return
+  if (checkingDirect || batchBusy.value || graphOpBusy.value) return
   const { libs: targets, kinds } = payload
   if (!targets.length || !kinds.length) return
   batchOpError.value = ''
@@ -2163,14 +2219,14 @@ async function doBatchDeleteCache(remember?: ConfirmId) {
 function askRemove() {
   removeTargetLib.value = cur.value
   removeError.value = ''
-  confirmKind.value = 'remove'
+  if (cur.value) requestConfirm('remove', doRemove, [cur.value])
 }
 
 function askBatchRemove(targets: LibraryInfo[]) {
   if (!targets.length || blockingTask.value || removing.value) return
   batchRemoveLibs.value = targets
   removeError.value = ''
-  confirmKind.value = 'batch-remove'
+  requestConfirm('batch-remove', doBatchRemove, targets)
 }
 
 // ===== 关系图操作（全局树单类批量操作） =====
@@ -2187,7 +2243,7 @@ function askBatchKindFill(kind: CacheKind, libs: LibraryInfo[]) {
 }
 
 function askBatchKindRebuild(kind: CacheKind, allTargets: LibraryInfo[]) {
-  if (batchBusy.value || graphOpBusy.value) return
+  if (checkingDirect || batchBusy.value || graphOpBusy.value) return
   const plan = kindPlanOf(kind, allTargets, maintSummaries.value)
   const targets = plan.rebuildLibs
   if (!targets.length || plan.rebuild === 0) return
@@ -2214,7 +2270,7 @@ async function doBatchKindRebuild(remember?: ConfirmId) {
 }
 
 function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', targets: LibraryInfo[], previewScope?: PreviewScope) {
-  if (batchBusy.value || graphOpBusy.value) return
+  if (checkingDirect || batchBusy.value || graphOpBusy.value) return
   if (!targets.length) return
   const meta = KIND_META[kind]
   const count = generatedCount(kind, targets, maintSummaries.value)
@@ -2661,6 +2717,8 @@ watch(
   () => props.show,
   (v) => {
     if (!v) {
+      checkingDirect = undefined
+      pendingConfirm = undefined
       storage.stop()
       unlockScrollNow()
       adding.value = false

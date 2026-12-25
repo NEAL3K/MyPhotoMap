@@ -1,5 +1,5 @@
 import { onUnmounted } from 'vue'
-import { loadConfirms } from './confirmSkip'
+import { invalidateConfirms, loadConfirms } from './confirmSkip'
 
 /**
  * 服务端全局事件通道（数据被改动后通知已打开的界面刷新）。
@@ -93,7 +93,10 @@ function connect() {
     }
   }
   sock.onclose = () => {
-    if (ws === sock) ws = null
+    if (ws === sock) {
+      ws = null
+      invalidateConfirms()
+    }
     if (hasSubscribers() && retry == null) {
       retry = window.setTimeout(() => {
         retry = null
