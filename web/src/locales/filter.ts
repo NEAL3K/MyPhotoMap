@@ -1,4 +1,7 @@
 export const filterText = {
+  '非成片': 'Not marked as edited',
+  '未知国家': 'Unknown country',
+  '未知城市': 'Unknown city',
   '已恢复 {0} 张': 'Restored {0} {0:photo|photos}',
   '已放进垃圾桶 {0} 张': 'Moved {0} {0:photo|photos} to trash',
   '仅显示前 {0} 项，请缩小关键词。': 'Showing the first {0} results. Refine your search.',

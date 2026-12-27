@@ -27,7 +27,7 @@
             <rect x="5" y="5" width="20" height="20" rx="3" />
           </svg>
         </span>
-        <span class="or-label">{{ o.label }}</span>
+        <span class="or-label">{{ uiLabel(o.label) }}</span>
         <span class="or-n">{{ o.count }}</span>
       </button>
     </div>
@@ -35,7 +35,7 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '../../../composables/uiText'
+import { ui, uiLabel } from '../../../composables/uiText'
 /**
  * 构图编辑浮层：横、竖、方三个比例线条图形按钮，可多选，0 张变灰不可选。
  */

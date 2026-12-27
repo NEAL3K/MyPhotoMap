@@ -85,8 +85,8 @@
           <!-- 零匹配诊断：告诉人是哪一个条件筛没了，并可一键去掉 -->
           <div v-if="showZero" class="pv-zero">
             <template v-if="preview?.zeroHint">
-              <span>{{ ui('去掉「{0}」后有', preview.zeroHint.label) }} <b>{{ preview.zeroHint.count.toLocaleString() }}</b> {{ photoUnit(preview.zeroHint.count) }}</span>
-              <button type="button" class="pv-zero-btn" @click="onRemoveDim(preview.zeroHint.dim, preview.zeroHint.value)">{{ ui('去掉「{0}」', preview.zeroHint.label) }}</button>
+              <span>{{ ui('去掉「{0}」后有', zeroLabel) }} <b>{{ preview.zeroHint.count.toLocaleString() }}</b> {{ photoUnit(preview.zeroHint.count) }}</span>
+              <button type="button" class="pv-zero-btn" @click="onRemoveDim(preview.zeroHint.dim, preview.zeroHint.value)">{{ ui('去掉「{0}」', zeroLabel) }}</button>
             </template>
             <span v-else>{{ ui('当前条件组合没有匹配的照片，请放宽或移除某个条件。') }}</span>
           </div>
@@ -118,7 +118,8 @@
 </template>
 
 <script setup lang="ts">
-import { ui, photoUnit } from '../../composables/uiText'
+import { dimValueLabel } from '../../utils/galleryZeroAdvice'
+import { ui, photoUnit, isEnglish } from '../../composables/uiText'
 /**
  * 相册名称、说明、封面与「一句话」收纳范围表单，带右侧实时预览（大数字滚动 + 均匀取样拼贴 + 零匹配诊断）。
  * 由 AlbumCreateDialog、AlbumSettingsDialog、SuggestionConfirm、AlbumSplitDialog（baseFilter=null）共用。
@@ -301,6 +302,13 @@ function ensureFacets(delay = 150) {
 
 // ---- 右侧实时预览（150ms 防抖 + 过期取消 + 数字滚动过渡） ----
 const preview = ref<FilterPreview | null>(null)
+const zeroLabel = computed(() => {
+  const hint = preview.value?.zeroHint
+  if (!hint) return ''
+  return isEnglish.value
+    ? dimValueLabel(hint.dim, currentObj.value, facets.value, hint.value)
+    : hint.label
+})
 const previewing = ref(false)
 const previewError = ref('')
 const displayCount = ref(0)

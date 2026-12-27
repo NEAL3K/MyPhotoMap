@@ -10,6 +10,8 @@ import { summaryText } from '../../web/src/components/gallery/sidebarStats'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
 import { DIM_LABELS, filterSignature, formatDateChip, formatNameChip, formatSlotChip } from '../../web/src/utils/filterSummary'
 import { UNKNOWN_DAY } from '../../web/src/utils/albumFilter'
+import { computeZeroAdvice, dimValueLabel } from '../../web/src/utils/galleryZeroAdvice'
+import type { AlbumFacetsResult } from '../../web/src/utils/suggestionsApi'
 import { formatCounts } from '../../web/src/utils/albumsApi'
 import { groupAlbumClusters } from '../../web/src/utils/albumDays'
 import { NO_RESIDENCE } from '../../web/src/utils/suggestionsApi'
@@ -60,6 +62,14 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(DIM_LABELS.folder, 'Folder')
     assert.equal(UNKNOWN_DAY, '未知日期')
     assert.equal(filterSignature(filter), signature)
+    assert.equal(dimValueLabel('edited', { edited: true }, null), 'Edited')
+    assert.equal(dimValueLabel('edited', { edited: false }, null), 'Not marked as edited')
+    assert.equal(dimValueLabel('edited', {}, null), '')
+    const stale = computeZeroAdvice({}, { staleValues: [
+      { dim: 'name', field: 'fileNames', value: '成片', label: '文件名含 成片' },
+      { dim: 'place', field: 'cities', value: '相册', label: '相册' },
+    ] } as AlbumFacetsResult)
+    assert.equal(stale.kind === 'stale' && stale.namesText, '“File name contains 成片”, “相册”')
     assert.equal(formatCounts({ topCities: [{ city: '地点', count: 1 }], photoCount: 1, editedCount: 1 }), '地点 · 1 photo · 1 edited')
     assert.equal(ui('已新建「{0}」并加入 {1} 张', '名称{1}', 2), 'Created “名称{1}” and added 2 photos')
     const cluster = groupAlbumClusters([{ id: 'demo', dateTaken: null }] as Photo[], 'day', false)[0]

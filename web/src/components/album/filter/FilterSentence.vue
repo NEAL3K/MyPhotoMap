@@ -631,6 +631,8 @@ html.dark .sf-sentence.is-dialog {
   box-shadow: 0 18px 48px rgba(30, 24, 12, 0.2);
 }
 
+.fp-panel:lang(en) > * { max-width: 100%; }
+
 html.dark .fp-panel {
   --p-bg: #0e0e0d;
   --p-text: #ece8df;
