@@ -226,6 +226,7 @@ export type SplitResult = {
   created: boolean
   changed: number // 实际放进目标相册的张数
   skipped: string[] // 没处理的照片 id：库里没有的，或已经不在原相册里的
+  undo?: { firstId: number; count: number; signature: string }
 }
 
 /**
@@ -239,6 +240,9 @@ export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy
     action,
     to: target.kind === 'new' ? { name: target.name, description: target.description ?? null } : target.album.id,
   }).then((r) => (r.created ? { ...r, album: created(r.album) } : r))
+
+export const undoAlbumMove = (source: number, undo: NonNullable<SplitResult['undo']>) =>
+  mutate<{ restored: number }>('POST', `/api/albums/${source}/split/undo`, undo)
 
 /** 相册墙的排序：最后一天新的在前，其次开始日新的在前；没有日期的最后 */
 export function newestFirst(a: AlbumSummary, b: AlbumSummary): number {

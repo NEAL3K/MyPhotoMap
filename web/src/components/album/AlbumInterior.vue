@@ -83,7 +83,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../../stores/photos'
-import type { AlbumSummary } from '../../utils/albumsApi'
+import { undoAlbumMove, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
@@ -125,7 +125,7 @@ function openMenu() {
 const splitting = ref(false)
 const picked = ref<ReadonlySet<string>>(new Set())
 const splitAction = ref<'move' | 'copy' | null>(null)
-const { notice, notify } = useNotice()
+const { notice, notify, clear } = useNotice()
 
 function startSplit() {
   anchorId = null
@@ -178,9 +178,27 @@ function openSplit(action: 'move' | 'copy') {
   if (pickedCount.value) splitAction.value = action
 }
 
-function onSplitDone(target: { name: string; isNew: boolean }, action: 'move' | 'copy', count: number) {
+function onSplitDone(source: number, action: 'move' | 'copy', result: SplitResult) {
+  if (source !== props.album?.id) return
   exitSplit()
-  notify(`已把 ${count} 张照片${action === 'move' ? '移到' : '复制到'}${target.isNew ? '新相册' : ''}「${target.name}」`)
+  const { album, changed, created, undo } = result
+  const text = `已把 ${changed} 张照片${action === 'move' ? '移到' : '复制到'}${created ? '新相册' : ''}「${album.name}」`
+  if (action !== 'move' || !undo) return notify(text)
+  notify(text, false, {
+    label: '撤销',
+    async run() {
+      // 提示淡出时仍可能收到点击。只响应当前这一条，晚到的结果也不盖掉下一次操作。
+      if (notice.value?.id !== id) return
+      clear()
+      try {
+        const { restored } = await undoAlbumMove(source, undo)
+        if (!notice.value && source === props.album?.id) notify(`已撤销移动 ${restored} 张照片`)
+      } catch (e) {
+        if (!notice.value && source === props.album?.id) notify(`撤销失败：${(e as Error).message}`, true)
+      }
+    },
+  })
+  const id = notice.value!.id
 }
 
 // ---- 已移出照片：放回后在照片墙上用琥珀色描边短暂提示重新收进来的照片 ----
@@ -230,6 +248,7 @@ watch(() => props.photos, () => {
 })
 
 watch(() => props.album?.id, () => {
+  clear()
   removedOpen.value = false
   clearPendingPulse()
 })

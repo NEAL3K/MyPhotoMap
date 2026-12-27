@@ -17,10 +17,11 @@ const home = useTempHome()
 
 const { PATHS } = await import('../src/config')
 const { wallFromDate } = await import('../src/services/days')
-const { getDB, prepareDB, setSetting } = await import('../src/db')
+const { closeDB, getDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
 const { createAlbum } = await import('../src/services/albums')
+const { splitPhotos } = await import('../src/services/albumMoves')
 const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
@@ -144,6 +145,15 @@ const CASES: Record<string, Case> = {
   'POST /api/albums/:id/photos/remove': onAlbum('/photos/remove', () => ({ ids: [PHOTO] })),
   'POST /api/albums/:id/photos/reset': onAlbum('/photos/reset', () => ({ ids: [PHOTO] })),
   'POST /api/albums/:id/split': onAlbum('/split', () => ({ ids: [PHOTO], action: 'copy', to: { name: 'c' } })),
+  'POST /api/albums/:id/split/undo': {
+    sends: ['albums-changed'],
+    ok: () => {
+      const id = album()
+      const { undo } = splitPhotos(id, { ids: [PHOTO], action: 'move', to: { name: 'c' } })
+      return { url: `/api/albums/${id}/split/undo`, body: undo }
+    },
+    bad: () => ({ url: `/api/albums/${album()}/split/undo`, body: { ids: [PHOTO] } }),
+  },
 
   'POST /api/presets': {
     sends: PRESETS,
@@ -316,6 +326,39 @@ async function send(method: string, request: () => Request | Promise<Request>) {
 }
 
 describe('改数据的接口都登记了通知', () => {
+  it('重新打开数据库后，即使照片和移动记录完全一致，旧凭据也不能使用', async () => {
+    seed()
+    const id = album()
+    const { undo } = splitPhotos(id, { ids: [PHOTO], action: 'move', to: { name: 'c' } })
+    closeDB()
+    const response = await fetch(`${base}/api/albums/${id}/split/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': getToken() },
+      body: JSON.stringify(undo),
+    })
+    assert.equal(response.status, 409)
+    assert.equal(getDB().prepare('SELECT COUNT(*) FROM album_moves').pluck().get(), 1)
+  })
+
+  it('撤销移动必须授权，未授权不消耗凭据，重复请求不会再改相册', async () => {
+    seed()
+    const id = album()
+    const { undo } = splitPhotos(id, { ids: [PHOTO], action: 'move', to: { name: 'c' } })
+    const request = (token: string) => fetch(`${base}/api/albums/${id}/split/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      body: JSON.stringify(undo),
+    })
+    events = []
+    assert.equal((await request('')).status, 401)
+    assert.equal((await request('invalid')).status, 401)
+    const responses = await Promise.all([request(getToken()), request(getToken())])
+    assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
+    assert.deepEqual(await responses.find((r) => r.ok)!.json(), { restored: 1 })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(events, [{ type: 'albums-changed' }])
+  })
+
   it('每个接口要么在 CASES 里实测，要么在 SILENT 里写明原因', () => {
     assert.ok(routes.length > 40, `只找到 ${routes.length} 个接口`)
     const listed = [...Object.keys(CASES), ...Object.keys(SILENT)]
@@ -331,6 +374,7 @@ describe('改数据的接口都登记了通知', () => {
       const ok = await send(method, c.ok)
       assert.ok(ok.status < 400 || ok.status === c.okStatus, `成功请求返回 ${ok.status} ${ok.text}`)
       assert.deepEqual(ok.types, [...c.sends].sort(), '成功后收到的通知不对')
+      if (route.includes('/:id/split')) assert.deepEqual(events, [{ type: 'albums-changed' }])
       const bad = await send(method, c.bad)
       assert.ok(bad.status >= 400, `失败请求返回 ${bad.status} ${bad.text}`)
       assert.deepEqual(bad.types, [], '失败了不该通知')

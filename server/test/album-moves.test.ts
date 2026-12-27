@@ -8,7 +8,7 @@ const home = useTempHome()
 const { getDB, prepareDB } = await import('../src/db')
 const { addPhotos, createAlbum, deleteAlbum, getAlbum, listAlbumPhotos, removePhotos, updateAlbum } = await import('../src/services/albums')
 const { wallFromDate } = await import('../src/services/days')
-const { activeMovesFrom, splitPhotos, undoMoves } = await import('../src/services/albumMoves')
+const { activeMovesFrom, splitPhotos, undoMoves, undoSplit } = await import('../src/services/albumMoves')
 
 prepareDB()
 const db = getDB()
@@ -297,5 +297,123 @@ describe('边界', () => {
     assert.equal(modeOf(a, 'p1'), 1)
     assert.equal(modeOf(b, 'p1'), null)
     db.prepare('INSERT INTO photos (id, dateTaken, isEdited) VALUES (?, ?, 0)').run('p1', wallFromDate(new Date(2025, 0, 1, 12, 0)))
+  })
+})
+
+describe('撤销一次「移到相册」', () => {
+  const snapshot = () => ['albums', 'album_photos', 'album_moves', 'photos'].map((table) =>
+    db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
+  const manualRows = () => db.prepare('SELECT * FROM album_photos ORDER BY albumId, photoId').all()
+  const unchanged = (fn: () => void, status: number) => {
+    const before = snapshot()
+    throwsApi(fn, status)
+    assert.deepEqual(snapshot(), before)
+  }
+
+  it('同批含手动和按条件收纳、目标已有和原先排除的照片，逐条恢复两侧手动记录和实际成员', () => {
+    const a = createAlbum({ name: 'A', filter: { dateTo: '2025-01-01' } }).id
+    const b = createAlbum({ name: 'B', filter: { dateFrom: '2025-01-02' } }).id
+    addPhotos(a, { ids: ['p6', 'p7'] })
+    addPhotos(b, { ids: ['p1'] })
+    removePhotos(b, { ids: ['p7'] })
+    const before = manualRows()
+    const move = splitPhotos(a, { ids: ['p1', 'p2', 'p6', 'p7', 'p2', 'unknown', 'p9'], action: 'move', to: b })
+    assert.deepEqual(move.skipped, ['unknown', 'p9'])
+    assert.equal(move.changed, 4)
+    assert.deepEqual(ids(a), ['p3', 'p4', 'p5'])
+    assert.deepEqual(ids(b), ['p1', 'p10', 'p2', 'p6', 'p7', 'p8', 'p9'])
+    assert.deepEqual(undoSplit(a, move.undo), { restored: 4 })
+    assert.deepEqual(ids(a), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'])
+    assert.deepEqual(ids(b), ['p1', 'p10', 'p6', 'p8', 'p9'])
+    assert.deepEqual(manualRows(), before)
+    assert.equal(moveCount(), 0)
+    unchanged(() => undoSplit(a, move.undo), 409)
+  })
+
+  it('只撤销本批。另一批、新相册本身、复制和无关照片都保留', () => {
+    const a = manual('A', ['p1', 'p2', 'p3'])
+    const first = splitPhotos(a, { ids: ['p1'], action: 'move', to: { name: 'B' } })
+    const b = first.album.id
+    const second = splitPhotos(a, { ids: ['p2'], action: 'move', to: b })
+    assert.equal(splitPhotos(a, { ids: ['p3'], action: 'copy', to: b }).undo, undefined)
+    undoSplit(a, first.undo)
+    assert.deepEqual([ids(a), ids(b)], [['p1', 'p3'], ['p2', 'p3']])
+    undoSplit(a, second.undo)
+    assert.deepEqual([ids(a), ids(b)], [['p1', 'p2', 'p3'], ['p3']])
+  })
+
+  it('同一毫秒目标移出再加入、原相册放回再移走，旧凭据都不改后来的选择', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    const move = () => splitPhotos(a, { ids: ['p1', 'p2'], action: 'move', to: b }).undo
+    const first = move()
+    removePhotos(b, { ids: ['p1'] })
+    addPhotos(b, { ids: ['p1'] })
+    unchanged(() => undoSplit(a, first), 409)
+    addPhotos(a, { ids: ['p1', 'p2'] })
+    const next = move()
+    unchanged(() => undoSplit(a, first), 409)
+    undoSplit(a, next)
+    assert.deepEqual([ids(a), ids(b)], [['p1', 'p2'], ['p1', 'p2']])
+  })
+
+  it('拒绝跨相册、缺少凭据、篡改数量或记录、缺失记录', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    const { undo } = splitPhotos(a, { ids: ['p1', 'p2'], action: 'move', to: b })
+    unchanged(() => undoSplit(b, undo), 409)
+    for (const data of [null, { ids: ['p1'] }, { ...undo, count: 0 }, { ...undo, firstId: 1.5 }, { ...undo, signature: '' }]) {
+      unchanged(() => undoSplit(a, data), 400)
+    }
+    unchanged(() => undoSplit(a, { ...undo, count: 1 }), 409)
+    unchanged(() => undoSplit(a, { ...undo, signature: '0'.repeat(64) }), 409)
+    db.exec("UPDATE album_moves SET toPrevMode = -1 WHERE photoId = 'p2'")
+    unchanged(() => undoSplit(a, undo), 409)
+    db.exec("DELETE FROM album_moves WHERE photoId = 'p2'")
+    unchanged(() => undoSplit(a, undo), 409)
+  })
+
+  const conflicts: [string, (a: number, b: number) => unknown, number?][] = [
+    ['原相册放回', (a) => addPhotos(a, { ids: ['p2'] })],
+    ['又复制到目标相册', (_, b) => splitPhotos(manual('C', ['p2']), { ids: ['p2'], action: 'copy', to: b })],
+    ['修改原相册条件', (a) => updateAlbum(a, { filter: null })],
+    ['修改目标相册条件', (_, b) => updateAlbum(b, { filter: { dateTo: '2025-01-01' } })],
+    ['照片不再符合条件', () => db.exec("UPDATE photos SET dateTaken = NULL WHERE id = 'p2'")],
+    ['更换图库', () => db.exec("UPDATE photos SET scanRoot = 'other' WHERE id = 'p2'")],
+    ['照片移出图库', () => db.exec("DELETE FROM photos WHERE id = 'p2'")],
+    ['删除目标相册', (_, b) => deleteAlbum(b), 404],
+    ['删除原相册', (a) => deleteAlbum(a), 404],
+  ]
+  for (const [name, change, status = 409] of conflicts) {
+    it(`${name}后整批停止，不改其余照片或孤立记录`, () => {
+      const a = createAlbum({ name: 'A', filter: { dateTo: '2025-01-01' } }).id
+      const b = manual('B', [])
+      const { undo } = splitPhotos(a, { ids: ['p1', 'p2'], action: 'move', to: b })
+      // 用外层事务复原测试照片
+      db.exec('BEGIN')
+      try {
+        change(a, b)
+        unchanged(() => undoSplit(a, undo), status)
+      } finally {
+        db.exec('ROLLBACK')
+      }
+    })
+  }
+
+  it('第二张写入失败时，第一张、移动记录和两本相册都回滚，凭据仍可重试', () => {
+    const a = manual('A', ['p1', 'p2'])
+    const b = manual('B', [])
+    const { undo } = splitPhotos(a, { ids: ['p1', 'p2'], action: 'move', to: b })
+    const before = snapshot()
+    db.exec("CREATE TEMP TRIGGER fail_second BEFORE DELETE ON album_moves WHEN OLD.photoId = 'p2' BEGIN SELECT RAISE(ABORT, 'fail_second'); END")
+    try {
+      assert.throws(() => undoSplit(a, undo), /fail_second/)
+      assert.deepEqual(snapshot(), before)
+    } finally {
+      db.exec('DROP TRIGGER fail_second')
+    }
+    undoSplit(a, undo)
+    assert.deepEqual([ids(a), ids(b)], [['p1', 'p2'], []])
   })
 })

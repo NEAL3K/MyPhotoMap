@@ -3,7 +3,7 @@ import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
 import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { computeAlbumFacets } from '../services/albumFacets'
-import { splitPhotos } from '../services/albumMoves'
+import { splitPhotos, undoSplit } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
 import { listRemovedPhotos } from '../services/albums'
@@ -29,8 +29,8 @@ albumsRouter.use((req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !req.path.endsWith('/preview') && req.path !== '/preview/page' && req.path !== '/membership' && req.path !== '/facets') {
     res.on('finish', () => {
       if (res.statusCode >= 400) return
-      // 拆分同时改了原相册和目标相册，不指定是哪一本，各处都刷新
-      const m = req.path.endsWith('/split') ? null : /^\/(\d+)(\/|$)/.exec(req.path)
+      // 拆分和撤销同时改了原相册和目标相册，不指定是哪一本，各处都刷新
+      const m = /\/split(\/undo)?\/?$/i.test(req.path) ? null : /^\/(\d+)(\/|$)/.exec(req.path)
       broadcastEvent({ type: 'albums-changed', albumId: m ? Number(m[1]) : undefined })
     })
   }
@@ -97,6 +97,9 @@ albumsRouter.post('/:id/photos/reset', requireToken, route((req, res) => res.jso
 // 拆分 { ids, action: 'move' | 'copy', to: 目标相册 id | { name, description? } }：放进另一本相册（新建的或已有的）。
 // move 时原相册记手动移出并留下移动记录，copy 时原相册不动；一个事务，失败什么都不留
 albumsRouter.post('/:id/split', requireToken, route((req, res) => res.json(splitPhotos(albumId(req.params.id), req.body))))
+
+// 请求体是上次移动返回的 undo。与「已移出」里的普通放回分开。
+albumsRouter.post('/:id/split/undo', requireToken, route((req, res) => res.json(undoSplit(albumId(req.params.id), req.body))))
 
 // 加入 / 移出前预览 { ids }（只读）
 albumsRouter.post('/:id/preview', route((req, res) => res.json(previewPhotos(albumId(req.params.id), req.body))))

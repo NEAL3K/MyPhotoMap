@@ -14,7 +14,7 @@ import { diagnoseZeroFilter, type ZeroHint } from './albumFacets'
 
 const MAX_NAME = 100
 const MAX_DESCRIPTION = 500
-const MAX_IDS = 20000
+export const MAX_IDS = 20000
 
 type AlbumRow = {
   id: number
@@ -327,11 +327,18 @@ export function splitKnown(ids: string[]): { known: string[]; unknown: string[] 
   return { known, unknown }
 }
 
+// 移动记录用 addedAt 识别后续改动。同一次启动内，连续写入即使落在同一毫秒也不能复用时间戳。
+let lastWrite = 0
+export function albumWriteTime(): string {
+  lastWrite = Math.max(Date.now(), lastWrite + 1)
+  return new Date(lastWrite).toISOString()
+}
+
 function setManual(albumId: number, input: unknown, mode: 1 | -1): { changed: number; unknown: string[] } {
   getRow(albumId)
   const { known, unknown } = splitKnown(checkIds(asBody(input).ids))
   const db = getDB()
-  const now = new Date().toISOString()
+  const now = albumWriteTime()
   const up = db.prepare(
     'INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, ?, ?) ON CONFLICT(albumId, photoId) DO UPDATE SET mode = excluded.mode, addedAt = excluded.addedAt',
   )
