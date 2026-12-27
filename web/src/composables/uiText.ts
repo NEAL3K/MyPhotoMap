@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
 
 // 网页已有的 lang 决定界面文字。足迹页的中 / En 单独控制地图标注。
@@ -15,6 +16,7 @@ export function observeLanguage(root: HTMLElement) {
 
 // 只接收明确的界面文案。照片标题、地名、相册名等原样插入，不能按内容替换。
 const translations = {
+  ...albumsText,
   ...filterText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',
@@ -341,4 +343,8 @@ export function monthName(month: string) {
 
 export function dayNumber(day: string) {
   return isEnglish.value ? day === '0' ? ui('未知') : day : `${day}日`
+}
+
+export function photoUnit(n: number | null | undefined) {
+  return isEnglish.value ? n === 1 ? 'photo' : 'photos' : '张'
 }

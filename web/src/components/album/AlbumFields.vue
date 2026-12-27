@@ -7,7 +7,7 @@
         <slot name="intro" />
         <div class="af-meta">
           <label class="af-field">
-            <span class="af-label">相册名称</span>
+            <span class="af-label">{{ ui('相册名称') }}</span>
             <input
               v-model="name"
               class="sc-input af-input"
@@ -18,7 +18,7 @@
             />
           </label>
           <label class="af-field">
-            <span class="af-label">一句话说明<span class="af-opt">选填</span></span>
+            <span class="af-label">{{ ui('一句话说明') }}<span class="af-opt">{{ ui('选填') }}</span></span>
             <input
               v-model="description"
               class="sc-input af-input"
@@ -33,8 +33,8 @@
         <!-- 一句话拼出的收纳范围 -->
         <section v-if="baseFilter" class="sf" aria-labelledby="sf-title">
           <div class="sf-head">
-            <h3 id="sf-title">收纳范围</h3>
-            <button type="button" class="sf-reset" :class="{ 'is-hidden': !changed }" :tabindex="changed ? 0 : -1" @click="resetRange">{{ resetLabel }}</button>
+            <h3 id="sf-title">{{ ui('收纳范围') }}</h3>
+            <button type="button" class="sf-reset" :class="{ 'is-hidden': !changed }" :tabindex="changed ? 0 : -1" @click="resetRange">{{ resetLabel ?? ui('回到原来的范围') }}</button>
           </div>
 
           <!-- 固定版式：每个条件有固定的位置，空位用占位块占着，填上值后值留在原位，其余成分不重新排序 -->
@@ -47,17 +47,17 @@
             :suggested-places-text="suggestedPlacesText"
             :place-default-tab="placeDefaultTab"
             variant="dialog"
-            aria-label="收纳条件"
+            :aria-label="ui('收纳条件')"
             @change="onSentenceChange"
             @request-facets="ensureFacets(0)"
           />
 
           <!-- 提示区预留两行高度，提示出现或消失不挤动下面的内容 -->
           <div class="sf-notes">
-            <p v-if="hasHiddenEditedFalse" class="sf-note">当前限定了「只收未识别为成片的」，此项保持不变。</p>
+            <p v-if="hasHiddenEditedFalse" class="sf-note">{{ ui('当前限定了「只收未识别为成片的」，此项保持不变。') }}</p>
             <p v-if="changed && rangeHint" class="sf-note">{{ rangeHint }}</p>
-            <p v-if="!dateOk" class="sf-note is-error">开始日期要早于结束日期。</p>
-            <p v-else-if="isEmpty" class="sf-note" :class="{ 'is-error': !emptySoft }">{{ emptyHint }}</p>
+            <p v-if="!dateOk" class="sf-note is-error">{{ ui('开始日期要早于结束日期。') }}</p>
+            <p v-else-if="isEmpty" class="sf-note" :class="{ 'is-error': !emptySoft }">{{ emptyHint ?? ui('至少要保留一项收纳条件，否则相册会失去按条件收进的照片。') }}</p>
           </div>
         </section>
       </div>
@@ -65,30 +65,30 @@
       <!-- 实时预览（宽版在右栏，紧凑版在最顶部）。摘要区与照片网格的高度固定，任何状态下下面的内容都不动 -->
       <aside v-else-if="hasPreview" class="pv" :class="{ dim: previewing, 'is-compact': compact }">
         <div class="pv-head" aria-live="polite">
-          <p v-if="!dateOk" class="pv-count is-muted">日期范围有误</p>
-          <p v-else-if="isEmpty" class="pv-count is-muted">{{ previewEmptyText }}</p>
+          <p v-if="!dateOk" class="pv-count is-muted">{{ ui('日期范围有误') }}</p>
+          <p v-else-if="isEmpty" class="pv-count is-muted">{{ previewEmptyText ?? ui('还没有设置范围') }}</p>
           <p v-else-if="previewError" class="pv-count is-err">{{ previewError }}</p>
           <p v-else class="pv-count">
-            <span class="pv-lead">{{ coverFor?.albumId ? '相册共' : '将收进' }}</span>
+            <span class="pv-lead">{{ coverFor?.albumId ? ui('相册共') : ui('将收进') }}</span>
             <b class="pv-num">{{ formattedCount }}</b>
-            <span class="pv-unit">张</span>
+            <span class="pv-unit">{{ photoUnit(displayCount) }}</span>
           </p>
           <p class="pv-sub">{{ previewMeta || '\u00a0' }}</p>
         </div>
 
         <AlbumCoverPick v-if="coverFor && compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" @reset="coverId = null" />
 
-        <p v-if="coverFor" class="pv-note">点一张照片，设为封面</p>
+        <p v-if="coverFor" class="pv-note">{{ ui('点一张照片，设为封面') }}</p>
 
         <!-- 照片网格：高度固定，在内部滚动看完全部命中的照片，到底再分批取 -->
         <div :ref="setGrid" class="pv-grid-wrap">
           <!-- 零匹配诊断：告诉人是哪一个条件筛没了，并可一键去掉 -->
           <div v-if="showZero" class="pv-zero">
             <template v-if="preview?.zeroHint">
-              <span>去掉「{{ preview.zeroHint.label }}」后有 <b>{{ preview.zeroHint.count.toLocaleString() }}</b> 张</span>
-              <button type="button" class="pv-zero-btn" @click="onRemoveDim(preview.zeroHint.dim, preview.zeroHint.value)">去掉「{{ preview.zeroHint.label }}」</button>
+              <span>{{ ui('去掉「{0}」后有', preview.zeroHint.label) }} <b>{{ preview.zeroHint.count.toLocaleString() }}</b> {{ photoUnit(preview.zeroHint.count) }}</span>
+              <button type="button" class="pv-zero-btn" @click="onRemoveDim(preview.zeroHint.dim, preview.zeroHint.value)">{{ ui('去掉「{0}」', preview.zeroHint.label) }}</button>
             </template>
-            <span v-else>当前条件组合没有匹配的照片，请放宽或移除某个条件。</span>
+            <span v-else>{{ ui('当前条件组合没有匹配的照片，请放宽或移除某个条件。') }}</span>
           </div>
           <div v-else-if="tiles.length && !isEmpty && dateOk" class="pv-grid">
             <component
@@ -98,12 +98,12 @@
               :type="coverFor ? 'button' : undefined"
               class="pv-tile"
               :class="{ 'is-pick': coverFor, 'is-cover': p.id === cover?.coverPhotoId, 'is-auto': p.id === cover?.coverPhotoId && p.id !== coverId }"
-              :aria-label="coverFor ? `设为封面${p.localDay ? `（${p.localDay}）` : ''}` : undefined"
+              :aria-label="coverFor ? ui('设为封面{0}', p.localDay ? `（${p.localDay}）` : '') : undefined"
               :aria-pressed="coverFor ? p.id === coverId : undefined"
               @click="coverFor && (coverId = p.id)"
             >
               <img :src="p.miniThumbnailUrl || p.thumbnailUrl || ''" alt="" loading="lazy" decoding="async" draggable="false" />
-              <span v-if="coverFor" class="pv-badge" aria-hidden="true">{{ p.id === cover?.coverPhotoId ? '封面' : '设为封面' }}</span>
+              <span v-if="coverFor" class="pv-badge" aria-hidden="true">{{ p.id === cover?.coverPhotoId ? ui('封面') : ui('设为封面') }}</span>
             </component>
             <div v-if="hasMore" :ref="setSentinel" class="pv-more" aria-hidden="true"></div>
           </div>
@@ -118,6 +118,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, photoUnit } from '../../composables/uiText'
 /**
  * 相册名称、说明、封面与「一句话」收纳范围表单，带右侧实时预览（大数字滚动 + 均匀取样拼贴 + 零匹配诊断）。
  * 由 AlbumCreateDialog、AlbumSettingsDialog、SuggestionConfirm、AlbumSplitDialog（baseFilter=null）共用。
@@ -175,10 +176,7 @@ const props = withDefaults(defineProps<{
   coverFor: null,
   compact: false,
   requireDates: false,
-  resetLabel: '回到原来的范围',
-  emptyHint: '至少要保留一项收纳条件，否则相册会失去按条件收进的照片。',
   emptySoft: false,
-  previewEmptyText: '还没有设置范围',
   namePlaceholder: '',
 })
 
@@ -295,7 +293,7 @@ function ensureFacets(delay = 150) {
       facetsLoading.value = false
     } catch (e: any) {
       if (mine !== facetsCtrl || e?.name === 'AbortError') return
-      facetsError.value = e?.message || '无法读取可选条件'
+      facetsError.value = e?.message || ui('无法读取可选条件')
       facetsLoading.value = false
     }
   }, delay)
@@ -335,7 +333,7 @@ const previewMeta = computed(() => {
   const p = preview.value
   if (!p || isEmpty.value || !dateOk.value || previewError.value || p.total === 0) return ''
   const parts: string[] = []
-  if (p.editedCount > 0) parts.push(`其中成片 ${p.editedCount.toLocaleString()} 张`)
+  if (p.editedCount > 0) parts.push(ui('其中成片 {0} 张', p.editedCount.toLocaleString()))
   const range = formatRange(p.dateFrom, p.dateTo)
   if (range) parts.push(range)
   return parts.join(' · ')
@@ -425,7 +423,7 @@ function schedulePreview(delay = 150) {
       animateCountTo(r.total)
     } catch (e: any) {
       if (mine !== previewCtrl || e?.name === 'AbortError') return
-      previewError.value = e?.message || '估算失败'
+      previewError.value = e?.message || ui('估算失败')
       previewing.value = false
     }
   }, delay)
@@ -466,7 +464,7 @@ function scheduleCover(delay = 150) {
     } catch (e: any) {
       if (mine !== coverCtrl || e?.name === 'AbortError') return
       cover.value = null
-      coverError.value = e?.message || '读取封面失败'
+      coverError.value = e?.message || ui('读取封面失败')
     }
   }, delay)
 }
@@ -476,15 +474,15 @@ watch(coverId, () => scheduleCover(0))
 scheduleCover(0)
 
 const coverUrls = computed(() => cover.value?.photos.map((p) => p.thumbnailUrl) ?? [])
-const coverState = computed(() => (cover.value && coverId.value === cover.value.coverPhotoId ? '已选封面' : '自动'))
+const coverState = computed(() => (cover.value && coverId.value === cover.value.coverPhotoId ? ui('已选封面') : ui('自动')))
 const coverHint = computed(() => {
   if (coverError.value) return coverError.value
   const c = cover.value
   if (!c) return ''
-  if (c.reason === 'removed') return '所选封面已移出相册，暂用最早拍摄的一张'
-  if (c.reason === 'outside') return '所选封面不在当前范围内，暂用最早拍摄的一张'
-  if (!c.coverPhotoId) return '相册里还没有照片'
-  return coverId.value ? '' : '使用最早拍摄的一张'
+  if (c.reason === 'removed') return ui('所选封面已移出相册，暂用最早拍摄的一张')
+  if (c.reason === 'outside') return ui('所选封面不在当前范围内，暂用最早拍摄的一张')
+  if (!c.coverPhotoId) return ui('相册里还没有照片')
+  return coverId.value ? '' : ui('使用最早拍摄的一张')
 })
 </script>
 

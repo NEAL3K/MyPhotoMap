@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootEl" class="album-canvas" :class="{ selecting, 'has-picks': selecting && !!selected.size }" aria-label="相册概览画布" @pointerdown="onDown" @pointermove="onMove"
+  <div ref="rootEl" class="album-canvas" :class="{ selecting, 'has-picks': selecting && !!selected.size }" :aria-label="ui('相册概览画布')" @pointerdown="onDown" @pointermove="onMove"
     @pointerup="onUp" @pointercancel="onUp">
     <!-- 世界层：相机只改它的 transform，缩略图列表不依赖相机，平移缩放时不会重渲染 -->
     <div ref="worldEl" class="world" :class="{ morph }">
@@ -13,7 +13,7 @@
             <!-- 标题前的方框：全选是对勾，部分选中是一横。鼠标点击走画布的指针处理（画布捕获了指针），键盘空格、回车走 click -->
             <button v-if="selecting" type="button" role="checkbox" class="gbox" :class="groupState(c.cluster)"
               :aria-checked="groupState(c.cluster) === 'some' ? 'mixed' : groupState(c.cluster) === 'all'"
-              :aria-label="`选择${c.cluster.title}的 ${c.n} 张照片`" @click="onGroupClick($event, c.key)">
+              :aria-label="ui('选择{0}的 {1} 张照片', c.cluster.title, c.n)" @click="onGroupClick($event, c.key)">
               <!-- 固定 viewBox 18×18 与方框外沿重合，勾和横线的外框中心都落在 (9, 9) -->
               <svg v-if="groupState(c.cluster) !== 'none'" class="gmark" viewBox="0 0 18 18" aria-hidden="true">
                 <path v-if="groupState(c.cluster) === 'all'" d="M4.6 9.1L7.7 12L13.4 5.6" />
@@ -49,13 +49,13 @@
     </div>
 
     <div class="zoom-ctl" @pointerdown.stop>
-      <button type="button" class="zbtn" aria-label="缩小" @click="zoomBy(1 / 1.35)">−</button>
+      <button type="button" class="zbtn" :aria-label="ui('缩小')" @click="zoomBy(1 / 1.35)">−</button>
       <span ref="zoomEl" class="zoom-pct">100%</span>
-      <button type="button" class="zbtn" aria-label="放大" @click="zoomBy(1.35)">+</button>
-      <button type="button" class="zbtn fit" @click="fit(true)">适应</button>
+      <button type="button" class="zbtn" :aria-label="ui('放大')" @click="zoomBy(1.35)">+</button>
+      <button type="button" class="zbtn fit" @click="fit(true)">{{ ui('适应') }}</button>
     </div>
 
-    <div v-if="selecting" class="hint">Shift 点另一张可连选</div>
+    <div v-if="selecting" class="hint">{{ ui('Shift 点另一张可连选') }}</div>
   </div>
 </template>
 
@@ -64,6 +64,7 @@ export type { AlbumCluster } from './types'
 </script>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { onMounted, onUnmounted, shallowRef, watch, nextTick, ref } from 'vue'
 import type { Photo } from '../../stores/photos'
 import type { AlbumCluster } from './types'
@@ -211,8 +212,8 @@ const props = withDefaults(defineProps<{
 
 /** 分组标题下的张数：没有成片不写，全是成片只写一个数 */
 function countText(n: number, edited: number) {
-  if (props.onlyEdited || (n > 0 && edited === n)) return `${n} 张成片`
-  return edited ? `${n} 张 · 成片 ${edited}` : `${n} 张`
+  if (props.onlyEdited || (n > 0 && edited === n)) return ui('{0} 张成片', n)
+  return edited ? ui('{0} 张 · 成片 {1}', n, edited) : ui('{0} 张', n)
 }
 
 // open：点了某张照片，rect 是这一格当时在屏幕上的位置（查看器从这里展开）

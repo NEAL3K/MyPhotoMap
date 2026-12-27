@@ -4,16 +4,17 @@
 
     <div v-else class="note">
       <p v-if="store.error" class="note-text is-error">{{ store.error }}</p>
-      <p v-else-if="store.loading || !store.items.length" class="note-text">读取中…</p>
+      <p v-else-if="store.loading || !store.items.length" class="note-text">{{ ui('读取中…') }}</p>
       <template v-else>
-        <p class="note-title">这段日期里没有照片</p>
-        <p class="note-text">在地址里给出起止日期，例如 <code>/album-preview?from=2025-08-20&amp;to=2025-09-01</code></p>
+        <p class="note-title">{{ ui('这段日期里没有照片') }}</p>
+        <p class="note-text">{{ ui('在地址里给出起止日期，例如') }} <code>/album-preview?from=2025-08-20&amp;to=2025-09-01</code></p>
       </template>
     </div>
   </AlbumPageShell>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../composables/uiText'
 /**
  * 相册内页的临时预览（不在导航里）：相册接口完成前，按地址里的起止日期从现有照片里取一段当作一本相册。
  * 日期按照片当地日期比较，两端都包含；缺一端表示不限。
@@ -49,8 +50,8 @@ const photos = computed(() => {
 const title = computed(() => {
   const f = from.value.replace(/-/g, '.')
   const t = to.value.replace(/-/g, '.')
-  if (f && t) return f === t ? `预览 · ${f}` : `预览 · ${f} – ${t}`
-  return `预览 · ${f || '…'} – ${t || '…'}`
+  if (f && t) return f === t ? ui('预览 · {0}', f) : ui('预览 · {0} – {1}', f, t)
+  return ui('预览 · {0} – {1}', f || '…', t || '…')
 })
 
 onMounted(() => {

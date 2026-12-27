@@ -10,6 +10,9 @@ import { summaryText } from '../../web/src/components/gallery/sidebarStats'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
 import { DIM_LABELS, filterSignature, formatDateChip, formatNameChip, formatSlotChip } from '../../web/src/utils/filterSummary'
 import { UNKNOWN_DAY } from '../../web/src/utils/albumFilter'
+import { formatCounts } from '../../web/src/utils/albumsApi'
+import { groupAlbumClusters } from '../../web/src/utils/albumDays'
+import { NO_RESIDENCE } from '../../web/src/utils/suggestionsApi'
 import type { Photo } from '../../web/src/stores/photos'
 
 test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
@@ -55,6 +58,12 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(DIM_LABELS.folder, 'Folder')
     assert.equal(UNKNOWN_DAY, '未知日期')
     assert.equal(filterSignature(filter), signature)
+    assert.equal(formatCounts({ topCities: [{ city: '地点', count: 1 }], photoCount: 1, editedCount: 1 }), '地点 · 1 photo · 1 edited')
+    assert.equal(ui('已新建「{0}」并加入 {1} 张', '名称{1}', 2), 'Created “名称{1}” and added 2 photos')
+    const cluster = groupAlbumClusters([{ id: 'demo', dateTaken: null }] as Photo[], 'day', false)[0]
+    assert.equal(cluster.key, UNKNOWN_DAY)
+    assert.equal(cluster.title, 'Unknown date')
+    assert.equal(NO_RESIDENCE('未设置常驻地'), true)
     assert.equal(groups.value[0].title, 'Taken around this time')
     assert.equal(groups.value[0].items[0].label, name)
     assert.equal(groups.value[0].items[0].c, choice)

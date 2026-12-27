@@ -4,55 +4,55 @@
     <div ref="dialogRef" class="pm" role="dialog" aria-modal="true" aria-labelledby="pm-title" tabindex="-1">
       <header class="pm-head">
         <div>
-          <h2 id="pm-title">管理预设</h2>
-          <p class="pm-sub">每个预设是一套识别规则，决定什么样的照片算「一次经历」</p>
+          <h2 id="pm-title">{{ ui('管理预设') }}</h2>
+          <p class="pm-sub">{{ ui('每个预设是一套识别规则，决定什么样的照片算「一次经历」') }}</p>
         </div>
-        <button type="button" class="sg-icon" aria-label="关闭管理预设" @click="request({ kind: 'close' })">
+        <button type="button" class="sg-icon" :aria-label="ui('关闭管理预设')" @click="request({ kind: 'close' })">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </header>
 
       <div class="pm-main">
         <!-- 左：全部预设 -->
-        <nav class="pm-list" aria-label="预设">
+        <nav class="pm-list" :aria-label="ui('预设')">
           <p v-if="listError" class="pm-err">{{ listError }}</p>
           <ul>
             <li v-for="p in presets" :key="p.id" class="pm-row" :class="{ on: selectedId === p.id, off: !p.enabled }">
               <button type="button" class="pm-row-main" :aria-current="selectedId === p.id ? 'true' : undefined" @click="request({ kind: 'select', id: p.id })">
-                <span class="pm-row-name">{{ p.name }}</span>
+                <span class="pm-row-name">{{ p.builtin ? uiLabel(p.name) : p.name }}</span>
                 <span class="pm-row-meta">
-                  {{ p.builtin ? '内置' : '自定义' }}
-                  <template v-if="!p.enabled"> · 已停用</template>
-                  <template v-else-if="p.draftCount != null"> · <span class="num">{{ p.draftCount }}</span> 次经历</template>
+                  {{ p.builtin ? ui('内置') : ui('自定义') }}
+                  <template v-if="!p.enabled"> {{ ui('· 已停用') }}</template>
+                  <template v-else-if="p.draftCount != null"> · <span class="num">{{ p.draftCount }}</span> {{ isEnglish && p.draftCount === 1 ? 'event' : ui('次经历') }}</template>
                 </span>
               </button>
-              <button type="button" class="pm-switch" role="switch" :aria-checked="p.enabled" :aria-label="`启用「${p.name}」`"
-                v-tooltip="p.enabled ? '停用：不再用它给出建议' : '启用'" :disabled="busy" @click="toggleEnabled(p)">
+              <button type="button" class="pm-switch" role="switch" :aria-checked="p.enabled" :aria-label="ui('启用「{0}」', p.builtin ? uiLabel(p.name) : p.name)"
+                v-tooltip="p.enabled ? ui('停用：不再用它给出建议') : ui('启用')" :disabled="busy" @click="toggleEnabled(p)">
                 <span class="pm-knob"></span>
               </button>
             </li>
             <li v-if="selectedId === NEW" class="pm-row on">
               <span class="pm-row-main static">
-                <span class="pm-row-name">{{ form.name.trim() || '新预设' }}</span>
-                <span class="pm-row-meta">尚未保存</span>
+                <span class="pm-row-name">{{ form.name.trim() || ui('新预设') }}</span>
+                <span class="pm-row-meta">{{ ui('尚未保存') }}</span>
               </span>
             </li>
           </ul>
-          <button type="button" class="sg-btn ghost small pm-new" @click="request({ kind: 'new' })">新建预设</button>
+          <button type="button" class="sg-btn ghost small pm-new" @click="request({ kind: 'new' })">{{ ui('新建预设') }}</button>
         </nav>
 
         <!-- 右：表单 -->
         <section v-if="current || selectedId === NEW" class="pm-form" aria-labelledby="pm-form-title">
           <div class="pm-form-head">
-            <h3 v-if="current?.builtin" id="pm-form-title">{{ current.name }}</h3>
+            <h3 v-if="current?.builtin" id="pm-form-title">{{ uiLabel(current.name) }}</h3>
             <template v-else>
-              <h3 id="pm-form-title" class="sr-only">{{ form.name || '新预设' }}</h3>
+              <h3 id="pm-form-title" class="sr-only">{{ form.name || ui('新预设') }}</h3>
               <label class="pm-field">
-                <span class="pm-label">名称</span>
-                <input v-model="form.name" class="sg-input" type="text" maxlength="50" placeholder="如：周末短途" />
+                <span class="pm-label">{{ ui('名称') }}</span>
+                <input v-model="form.name" class="sg-input" type="text" maxlength="50" :placeholder="ui('如：周末短途')" />
               </label>
               <label class="pm-field">
-                <span class="pm-label">说明<span class="field-optional">选填</span></span>
+                <span class="pm-label">{{ ui('说明') }}<span class="field-optional">{{ ui('选填') }}</span></span>
                 <input v-model="form.description" class="sg-input" type="text" maxlength="500" />
               </label>
             </template>
@@ -62,22 +62,22 @@
           <div class="pm-preview" :class="{ dim: previewing }" aria-live="polite">
             <p v-if="invalid" class="pm-preview-main warn">{{ invalid }}</p>
             <template v-else-if="preview">
-              <p class="pm-preview-main">按这套规则可找到 <b class="num">{{ preview.draftCount }}</b> 次经历</p>
+              <p class="pm-preview-main">{{ ui('按这套规则可找到') }} <b class="num">{{ preview.draftCount }}</b> {{ isEnglish && preview.draftCount === 1 ? 'event' : ui('次经历') }}</p>
               <p v-if="preview.hidden.coveredByAlbums || preview.hidden.dismissed" class="pm-preview-sub">
-                <template v-if="preview.hidden.coveredByAlbums">另有 {{ preview.hidden.coveredByAlbums }} 次已收进相册</template>
+                <template v-if="preview.hidden.coveredByAlbums">{{ ui('另有 {0} 次已收进相册', preview.hidden.coveredByAlbums) }}</template>
                 <template v-if="preview.hidden.coveredByAlbums && preview.hidden.dismissed">，</template>
-                <template v-if="preview.hidden.dismissed">{{ preview.hidden.dismissed }} 次已忽略</template>
+                <template v-if="preview.hidden.dismissed">{{ ui('{0} 次已忽略', preview.hidden.dismissed) }}</template>
               </p>
-              <p v-if="NO_RESIDENCE(preview.notice)" class="pm-preview-sub">未设置常驻地，「只找外地」暂无结果；可在 设置 → 图库 → 常驻地 添加。</p>
+              <p v-if="NO_RESIDENCE(preview.notice)" class="pm-preview-sub">{{ ui('未设置常驻地，「只找外地」暂无结果；可在 设置 → 图库 → 常驻地 添加。') }}</p>
               <ul v-if="preview.drafts.length" class="pm-preview-list">
                 <li v-for="d in preview.drafts.slice(0, 4)" :key="d.draftId">
                   <span class="pm-pv-title">{{ d.title }}</span>
-                  <span class="pm-pv-meta num">{{ formatRange(d.dateFrom, d.dateTo) }} · {{ d.photoCount }} 张</span>
+                  <span class="pm-pv-meta num">{{ ui('{0} · {1} 张', formatRange(d.dateFrom, d.dateTo), d.photoCount) }}</span>
                 </li>
-                <li v-if="preview.drafts.length > 4" class="pm-pv-more">还有 {{ preview.drafts.length - 4 }} 次…</li>
+                <li v-if="preview.drafts.length > 4" class="pm-pv-more">{{ ui('还有 {0} 次…', preview.drafts.length - 4) }}</li>
               </ul>
             </template>
-            <p v-else class="pm-preview-main">正在估算…</p>
+            <p v-else class="pm-preview-main">{{ ui('正在估算…') }}</p>
           </div>
 
           <PresetParamsFields v-model="form.params" show-naming />
@@ -86,38 +86,39 @@
 
           <!-- 未保存时切换 / 关闭的确认 -->
           <div v-if="pending" class="pm-confirm" role="alertdialog" aria-labelledby="pm-confirm-text">
-            <span id="pm-confirm-text">还没有保存，要放弃这些修改吗？</span>
+            <span id="pm-confirm-text">{{ ui('还没有保存，要放弃这些修改吗？') }}</span>
             <span class="sg-spacer"></span>
-            <button type="button" class="sg-btn ghost small" @click="pending = null">继续编辑</button>
-            <button type="button" class="sg-btn small" @click="discardAndGo">放弃修改</button>
+            <button type="button" class="sg-btn ghost small" @click="pending = null">{{ ui('继续编辑') }}</button>
+            <button type="button" class="sg-btn small" @click="discardAndGo">{{ ui('放弃修改') }}</button>
           </div>
           <div v-else-if="confirmDelete" class="pm-confirm" role="alertdialog" aria-labelledby="pm-del-text">
-            <span id="pm-del-text">确定删除「{{ current?.name }}」？它的已忽略记录会一起删除。</span>
+            <span id="pm-del-text">{{ ui('确定删除「{0}」？它的已忽略记录会一起删除。', current?.name) }}</span>
             <span class="sg-spacer"></span>
-            <button type="button" class="sg-btn ghost small" @click="confirmDelete = false">取消</button>
-            <button type="button" class="sg-btn small danger" :disabled="busy" @click="doDelete">删除</button>
+            <button type="button" class="sg-btn ghost small" @click="confirmDelete = false">{{ ui('取消') }}</button>
+            <button type="button" class="sg-btn small danger" :disabled="busy" @click="doDelete">{{ ui('删除') }}</button>
           </div>
 
           <footer class="pm-actions">
             <template v-if="current">
-              <span class="tip-host" v-tooltip="dirty ? '先保存或放弃修改再复制' : '复制成一个自定义预设，原来的不变'">
-                <button type="button" class="sg-btn ghost small" :disabled="busy || dirty" @click="doDuplicate">复制一份</button>
+              <span class="tip-host" v-tooltip="dirty ? ui('先保存或放弃修改再复制') : ui('复制成一个自定义预设，原来的不变')">
+                <button type="button" class="sg-btn ghost small" :disabled="busy || dirty" @click="doDuplicate">{{ ui('复制一份') }}</button>
               </span>
-              <button v-if="current.builtin" type="button" class="sg-btn ghost small" :disabled="busy || (!current.modified && !dirty)" @click="doReset">恢复默认</button>
-              <button v-else type="button" class="sg-btn ghost small danger" :disabled="busy" @click="confirmDelete = true">删除</button>
+              <button v-if="current.builtin" type="button" class="sg-btn ghost small" :disabled="busy || (!current.modified && !dirty)" @click="doReset">{{ ui('恢复默认') }}</button>
+              <button v-else type="button" class="sg-btn ghost small danger" :disabled="busy" @click="confirmDelete = true">{{ ui('删除') }}</button>
             </template>
             <span class="sg-spacer"></span>
-            <button v-if="dirty" type="button" class="sg-btn ghost small" @click="discard">放弃修改</button>
-            <button type="button" class="sg-btn small primary" :disabled="!canSave" @click="save">{{ selectedId === NEW ? '创建' : '保存' }}</button>
+            <button v-if="dirty" type="button" class="sg-btn ghost small" @click="discard">{{ ui('放弃修改') }}</button>
+            <button type="button" class="sg-btn small primary" :disabled="!canSave" @click="save">{{ selectedId === NEW ? ui('创建') : ui('保存') }}</button>
           </footer>
         </section>
-        <p v-else class="pm-empty">{{ loaded ? '从左边选一个预设' : '读取中…' }}</p>
+        <p v-else class="pm-empty">{{ loaded ? ui('从左边选一个预设') : ui('读取中…') }}</p>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish, uiLabel } from '../../composables/uiText'
 /**
  * 「管理预设」：列出全部预设（内置「多日旅行」「展会活动」与自定义），可启用 / 停用。
  * 表单只编辑固定的几项参数，任何改动都会（防抖后）实时预览「按这套规则可找到 N 次经历」。
@@ -223,7 +224,7 @@ function schedulePreview(delay = 350) {
     } catch (e: any) {
       if (mine !== ctrl || e?.name === 'AbortError') return
       preview.value = null
-      actionError.value = e?.message || '估算失败'
+      actionError.value = e?.message || ui('估算失败')
     } finally {
       if (mine === ctrl) previewing.value = false
     }
@@ -270,7 +271,7 @@ async function run(fn: () => Promise<void>) {
   try {
     await fn()
   } catch (e: any) {
-    actionError.value = e?.message || '操作没有成功'
+    actionError.value = e?.message || ui('操作没有成功')
   } finally {
     busy.value = false
   }
