@@ -43,7 +43,7 @@
                                 <span v-if="phStyle" class="thumb-ph" :style="phStyle" aria-hidden="true"></span>
                                 <img :src="thumb.url" :alt="p.title || ''" class="lazy-img thumb-img" :loading="thumb.seen ? 'eager' : 'lazy'"
                                     :decoding="thumb.seen ? 'sync' : 'async'" @load="onThumbLoad($event, thumb)"
-                                    @error="onThumbError($event, thumb)" />
+                                    @error="onThumbError($event, thumb)" @vue:before-unmount="retireThumb" />
                                 <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
                                 <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
                                     class="lazy-img gif-live" :class="{ ready: gifReady }"
@@ -115,7 +115,7 @@ import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import { monthOfDay } from './readingPosition'
-import { mountThumb, markThumbSeen, forgetThumb, type MountedThumb } from './seenThumbs'
+import { mountThumb, markThumbSeen, forgetThumb, retireThumb, decodeThumb, type MountedThumb } from './seenThumbs'
 import {
     nextRange, onViewportChange, registerLocator, MOUNT_SCREENS, KEEP_SCREENS, type CardRange,
 } from './cardWindow'
@@ -213,7 +213,7 @@ function markReady(img: HTMLImageElement, thumb: MountedThumb, failed: boolean) 
 function onThumbLoad(e: Event, thumb: MountedThumb) {
     const img = e.target as HTMLImageElement
     const { id, url } = thumb
-    img.decode().then(() => {
+    decodeThumb(img)?.then(() => {
         if (!img.isConnected) return
         markReady(img, thumb, false)
         if (url) markThumbSeen(id, url)
