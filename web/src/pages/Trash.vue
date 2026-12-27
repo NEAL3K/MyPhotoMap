@@ -1,16 +1,16 @@
 <template>
   <div class="trash-page gallery-theme">
-    <PageTopBar title="垃圾桶" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
+    <PageTopBar :title="ui('垃圾桶')" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
 
     <div class="sky-band-stars" aria-hidden="true"></div>
     <main>
       <header ref="toolbar" class="head">
-        <button type="button" class="icon-btn" v-tooltip.bottom="'返回画廊'" aria-label="返回画廊" @click="leave">
+        <button type="button" class="icon-btn" v-tooltip.bottom="ui('返回画廊')" :aria-label="ui('返回画廊')" @click="leave">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
           </svg>
         </button>
-        <h1>垃圾桶</h1>
+        <h1>{{ ui('垃圾桶') }}</h1>
         <span v-if="cards.length" class="count">{{ cards.length }} 张</span>
         <div v-if="cards.length" class="actions">
           <TrashFileMenu v-if="mixed" :jpg-label="jpgLabel" :choice="choice" :disabled="busy" @toggle="choice = toggleFile(choice, $event)" />
@@ -31,7 +31,7 @@
       </header>
 
       <p v-if="error" class="empty" role="alert">{{ error }}</p>
-      <p v-else-if="ready && !cards.length" class="empty">垃圾桶是空的</p>
+      <p v-else-if="ready && !cards.length" class="empty">{{ ui('垃圾桶是空的') }}</p>
       <ul v-else class="grid">
         <li v-for="{ photo, item } in cards" :key="photo.id" class="card" :class="{ selected: selected.has(photo.id) }">
           <button type="button" class="open card-inner" :aria-pressed="selectMode ? selected.has(photo.id) : undefined"
@@ -69,6 +69,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../composables/uiText'
 /** 垃圾桶审核页：单张、选中、全部共用当前的文件选择和确认清单 */
 import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'

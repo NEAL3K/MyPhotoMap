@@ -9,21 +9,22 @@
         <span class="nokey-q nokey-q3">?</span>
       </div>
       <div class="nokey-text">
-        <h2 class="nokey-title">前面的宇宙还没开放</h2>
-        <p class="nokey-desc">需要 Mapbox 密钥才能探索。</p>
-        <button type="button" class="nokey-btn" @click="openSettings('api', 'mapbox')">去填写密钥</button>
+        <h2 class="nokey-title">{{ ui('前面的宇宙还没开放') }}</h2>
+        <p class="nokey-desc">{{ ui('需要 Mapbox 密钥才能探索。') }}</p>
+        <button type="button" class="nokey-btn" @click="openSettings('api', 'mapbox')">{{ ui('去填写密钥') }}</button>
         <a
           class="nokey-link"
           href="https://account.mapbox.com/auth/signup/"
           target="_blank"
           rel="noopener noreferrer"
-        >还没有密钥？免费申请一个</a>
+        >{{ ui('还没有密钥？免费申请一个') }}</a>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { openSettings } from '../../composables/settingsControl'
 import { useMotion } from '../../composables/motion'

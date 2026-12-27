@@ -78,7 +78,7 @@
         </div>
         <!-- 折叠时显示占位符 -->
         <div v-else-if="collapsed" class="collapsed-placeholder">
-            已折叠 {{ collapsedPhotoCount }} 张照片
+            {{ isEnglish ? `${photoCountText(collapsedPhotoCount)} collapsed` : `已折叠 ${collapsedPhotoCount} 张照片` }}
         </div>
         <!-- 未进入视窗时的占位 -->
         <!-- 曾经挂载过、卸载后的占位：一整块实测高度，避免滚动跳动 -->
@@ -100,6 +100,7 @@
 </template>
 
 <script setup lang="ts">
+import { dayNumber, isEnglish, photoCountText } from '../../composables/uiText'
 import SelectionMark from './SelectionMark.vue'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
@@ -272,7 +273,7 @@ const dayStarts = computed<number[]>(() => {
 // 按并排行缓存，只依赖这几天照片的地名与城市，地名被修改时自动更新
 const dayPlaces = computed<string[]>(() => (props.packedDays ?? []).map(d => dayPlaceLabel(d.photos)))
 const dayLabels = computed<string[]>(() =>
-    (props.packedDays ?? []).map((d, i) => withPlace(`${d.date}日`, dayPlaces.value[i]))
+    (props.packedDays ?? []).map((d, i) => withPlace(dayNumber(d.date), dayPlaces.value[i]))
 )
 const dayTips = computed<string[]>(() => dayLabels.value.map((l, i) => (dayPlaces.value[i] ? l : '')))
 const labelsStyle = computed(() => {

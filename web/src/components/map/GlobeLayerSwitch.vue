@@ -55,7 +55,7 @@
     </svg>
 
     <button type="button" class="gls-trigger" :aria-expanded="open" aria-controls="globe-layer-panel"
-      :aria-label="`图层：${basemapLabel}底图${terrain3d ? '，3D 地形已开启' : ''}`" @click="onTrigger">
+      :aria-label="isEnglish ? `Layers: ${basemapLabel} map${terrain3d ? ', 3D terrain on' : ''}` : `图层：${basemapLabel}底图${terrain3d ? '，3D 地形已开启' : ''}`" @click="onTrigger">
       <svg class="gls-thumb" viewBox="0 0 56 42" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <use :href="`#gls-t-${basemap}`" width="56" height="42" />
       </svg>
@@ -65,12 +65,12 @@
 
     <!-- 面板外圈留一段透明内边距：鼠标从触发器移到面板的途中不会离开悬停区域而提前收起 -->
     <div v-show="open" class="gls-reach">
-      <div id="globe-layer-panel" class="gls-panel" role="group" aria-label="图层">
-        <div class="gls-sect" id="gls-basemap-label">底图</div>
+      <div id="globe-layer-panel" class="gls-panel" role="group" :aria-label="ui('图层')">
+        <div class="gls-sect" id="gls-basemap-label">{{ ui('底图') }}</div>
         <div class="gls-cards" role="radiogroup" aria-labelledby="gls-basemap-label" @keydown="onRadioKey">
           <button v-for="b in OPTIONS" :key="b.id" type="button" class="gls-card" :class="{ on: basemap === b.id }"
             role="radio" :aria-checked="basemap === b.id" :tabindex="basemap === b.id ? 0 : -1"
-            :aria-label="`${b.label}底图`" :data-basemap="b.id" @click="basemap = b.id">
+            :aria-label="isEnglish ? `${b.label} map` : `${b.label}底图`" :data-basemap="b.id" @click="basemap = b.id">
             <svg class="gls-thumb" viewBox="0 0 56 42" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
               <use :href="`#gls-t-${b.id}`" width="56" height="42" />
             </svg>
@@ -78,14 +78,14 @@
           </button>
         </div>
 
-        <div class="gls-sect">叠加层</div>
+        <div class="gls-sect">{{ ui('叠加层') }}</div>
         <div class="gls-cards">
           <button type="button" class="gls-card" :class="{ on: terrain3d }" :aria-pressed="terrain3d"
-            aria-label="3D 地形" @click="terrain3d = !terrain3d">
+            :aria-label="ui('3D 地形')" @click="terrain3d = !terrain3d">
             <svg class="gls-thumb" viewBox="0 0 56 42" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
               <use href="#gls-t-terrain" width="56" height="42" />
             </svg>
-            <span class="gls-name">3D 地形</span>
+            <span class="gls-name">{{ ui('3D 地形') }}</span>
           </button>
         </div>
       </div>
@@ -94,6 +94,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useColorMode } from '../../composables/colorMode'
 import type { Basemap } from '../../utils/globeLayers'
@@ -101,12 +102,12 @@ import type { Basemap } from '../../utils/globeLayers'
 const basemap = defineModel<Basemap>('basemap', { required: true })
 const terrain3d = defineModel<boolean>('terrain3d', { required: true })
 
-const OPTIONS: ReadonlyArray<{ id: Basemap; label: string }> = [
-  { id: 'standard', label: '标准' },
-  { id: 'satellite', label: '卫星' },
-  { id: 'night', label: '夜景' },
-]
-const basemapLabel = computed(() => OPTIONS.find((o) => o.id === basemap.value)?.label ?? '')
+const OPTIONS = computed<ReadonlyArray<{ id: Basemap; label: string }>>(() => [
+  { id: 'standard', label: ui('标准') },
+  { id: 'satellite', label: ui('卫星') },
+  { id: 'night', label: ui('夜景') },
+])
+const basemapLabel = computed(() => OPTIONS.value.find((o) => o.id === basemap.value)?.label ?? '')
 
 const colorMode = useColorMode()
 const night = computed(() => colorMode.value.value === 'dark')
@@ -160,8 +161,8 @@ const onRadioKey = (e: KeyboardEvent) => {
   const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
   if (!step) return
   e.preventDefault()
-  const i = OPTIONS.findIndex((o) => o.id === basemap.value)
-  const next = OPTIONS[(i + step + OPTIONS.length) % OPTIONS.length]
+  const i = OPTIONS.value.findIndex((o) => o.id === basemap.value)
+  const next = OPTIONS.value[(i + step + OPTIONS.value.length) % OPTIONS.value.length]
   basemap.value = next.id
   void Promise.resolve().then(() => root.value?.querySelector<HTMLElement>(`[data-basemap="${next.id}"]`)?.focus())
 }
@@ -205,6 +206,9 @@ onBeforeUnmount(() => {
   height: 46px;
   font-family: var(--font-kaiti);
 }
+
+.gls:lang(en),
+.gls:lang(en) .gls-trigger { width: 60px; }
 
 .gls.night {
   --g-bg: #0e1626;

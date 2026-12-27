@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { computed } from 'vue'
+import { dayNumber, filterLabel, isEnglish, monthName, observeLanguage, photoCountText, trashLabel, ui } from '../../web/src/composables/uiText'
+import { monthTitle, placeFailure, timeSpan } from '../../web/src/components/gallery/place/placeText'
+import { nameChoice, pickerGroups, suggestionChoice } from '../../web/src/utils/placesApi'
+import { lightLabel } from '../../web/src/utils/nightLights'
+import { formatExposureProgram, formatWhiteBalance } from '../../web/src/utils/shootingInfo'
+import { summaryText } from '../../web/src/components/gallery/sidebarStats'
+import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
+import type { Photo } from '../../web/src/stores/photos'
+
+test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
+  const root = { lang: 'zh-CN' } as HTMLElement
+  let changed!: () => void
+  let disconnected = false
+  const previous = globalThis.MutationObserver
+  globalThis.MutationObserver = class {
+    constructor(callback: () => void) { changed = callback }
+    observe(target: HTMLElement, options: MutationObserverInit) {
+      assert.equal(target, root)
+      assert.deepEqual(options.attributeFilter, ['lang'])
+    }
+    disconnect() { disconnected = true }
+  } as unknown as typeof MutationObserver
+  const stop = observeLanguage(root)
+  try {
+    const name = '下一张'
+    const choice = { ...nameChoice(name), kind: 'reference' as const }
+    const groups = computed(() => pickerGroups([[choice]], true, [], new Map()))
+    const button = computed(() => ui('保存方式'))
+    const suggestion = computed(() => suggestionChoice({
+      photoId: 'demo', name, groupId: null, lat: 0, lng: 0, city: null, country: null, offsetMs: -90000,
+    }))
+    assert.equal(groups.value[0].title, '同时段拍摄')
+    assert.equal(button.value, '保存方式')
+    assert.equal(suggestion.value.meta, '前 2 分钟')
+    assert.equal(isEnglish.value, false)
+    root.lang = 'EN-gb'
+    changed()
+    assert.equal(button.value, 'Save options')
+    assert.equal(groups.value[0].title, 'Taken around this time')
+    assert.equal(groups.value[0].items[0].label, name)
+    assert.equal(groups.value[0].items[0].c, choice)
+    assert.equal(suggestion.value.meta, '2 min earlier')
+    assert.equal(suggestion.value.name, name)
+    assert.equal(lightLabel({ name, count: 1 }), '下一张 · 1 photo')
+    assert.equal(photoCountText(0), '0 photos')
+    assert.equal(trashLabel(1234), 'Trash, 1,234 photos')
+    assert.equal(filterLabel(1), 'Filter, 1 active')
+    assert.equal(monthTitle(null), 'Unknown date')
+    assert.equal(monthTitle('2026-01-01'), 'January 2026')
+    assert.equal(monthName('12'), 'Dec')
+    assert.equal(dayNumber('31'), '31')
+    assert.deepEqual(timeSpan('2025-12-31T23:59:00', '2026-01-01T00:05:00'), { start: 'Dec 31 23:59', end: '–Jan 1 00:05' })
+    assert.deepEqual(timeSpan('2026-01-01T00:05:00', '2026-01-01T00:25:00'), { start: 'Jan 1 00:05', end: '–00:25' })
+    const photos = [{ id: 'demo', dateTaken: '2026-01-01T00:05:00' }] as Photo[]
+    const days = groupPhotosByDate(photos)[0].months[0].days
+    assert.equal(summaryText(days, 'month'), '1 day · 1 photo')
+    assert.equal(formatExposureProgram('Aperture-priority AE'), 'Aperture-priority AE')
+    assert.equal(formatWhiteBalance('Auto', 5200), 'Auto · 5200K')
+    assert.equal(placeFailure('保存失败', new Error('{"error":"已有同名的常用地点"}')), 'Save failed: A favorite with this name already exists')
+    assert.equal(placeFailure('搜索失败', '搜索内容不能超过 60 个字符'), 'Search failed: Search must be at most 60 characters')
+    assert.equal(placeFailure('读取失败', 'Demo 服务'), 'Could not load data: Demo 服务')
+    root.lang = 'zh-CN'
+    changed()
+    assert.equal(button.value, '保存方式')
+    assert.equal(groups.value[0].title, '同时段拍摄')
+    assert.equal(suggestion.value.meta, '前 2 分钟')
+    assert.equal(summaryText(days, 'month'), '拍摄 1 天 · 1 张')
+    assert.equal(formatExposureProgram('Aperture-priority AE'), '光圈优先')
+    assert.equal(formatWhiteBalance('Auto', 5200), '自动 · 5200K')
+  } finally {
+    root.lang = 'zh-CN'
+    changed()
+    stop()
+    if (previous) globalThis.MutationObserver = previous
+    else Reflect.deleteProperty(globalThis, 'MutationObserver')
+  }
+  assert.equal(disconnected, true)
+})

@@ -1,11 +1,11 @@
 <template>
   <form ref="form" class="pe-search" :class="{ 'pe-center': center }" role="search" @submit.prevent="search" @keydown.esc="finishCenter">
-    <span v-if="center" class="pe-center-title">中心</span>
+    <span v-if="center" class="pe-center-title">{{ ui('中心') }}</span>
     <RowMenu v-if="options?.amap && options.google && (!center || editing)" class="pe-provider"
-      choice-label="搜索服务" :items="providers" />
+      :choice-label="ui('搜索服务')" :items="providers" />
     <input ref="inputRef" @click="beginCenter" v-model="text" @focus="beginCenter" type="text" maxlength="60" spellcheck="false" enterkeyhint="search"
-      :placeholder="coordinates ? '地名或坐标' : typed ? '搜索或输入地名' : '搜索地名'" :aria-label="center ? '中心坐标或地名' : '搜索地名'" />
-    <button type="submit" class="pe-icon" aria-label="搜索" v-tooltip.bottom="'搜索'" :disabled="(!q && !center) || searching">
+      :placeholder="coordinates ? ui('地名或坐标') : typed ? ui('搜索或输入地名') : ui('搜索地名')" :aria-label="center ? ui('中心坐标或地名') : ui('搜索地名')" />
+    <button type="submit" class="pe-icon" :aria-label="ui('搜索')" v-tooltip.bottom="ui('搜索')" :disabled="(!q && !center) || searching">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="11" cy="11" r="7" />
         <path d="M20 20l-3.5-3.5" />
@@ -13,34 +13,34 @@
     </button>
   </form>
 
-  <div v-if="!center || searching || searchError || searched" ref="listRef" class="pe-cands" role="group" aria-label="地名">
+  <div v-if="!center || searching || searchError || searched" ref="listRef" class="pe-cands" role="group" :aria-label="ui('地名')">
     <div v-for="s in rows" :key="s.kind" class="pe-cand-group" :data-kind="s.kind" role="group" :aria-label="s.title">
       <div class="pe-gsec-title" aria-hidden="true">{{ s.title }}</div>
       <div v-for="{ c, fav, label } in s.items" :key="c.key" class="pe-cand-row" :class="{ on: isOn(c) }">
         <button type="button" class="pe-cand" :aria-pressed="isOn(c)" @click="choose(c)">
-          <span class="pe-cand-name">{{ label }}<span v-if="c.auto" class="pe-auto-tag">自动</span></span>
+          <span class="pe-cand-name">{{ label }}<span v-if="c.auto" class="pe-auto-tag">{{ ui('自动') }}</span></span>
           <span class="pe-cand-meta">{{ c.meta }}</span>
         </button>
         <!-- 实心：已经是常用地点，点开它的设置；空心：设为常用地点；没有坐标的空着，名字和说明仍对齐 -->
-        <button v-if="fav" type="button" class="pe-icon pe-star is-on" :aria-label="`打开常用地点「${fav.name}」`" v-tooltip="'打开常用地点'" @click="emit('open-favorite', fav.id)">
+        <button v-if="fav" type="button" class="pe-icon pe-star is-on" :aria-label="isEnglish ? `Open favorite “${fav.name}”` : `打开常用地点「${fav.name}」`" v-tooltip="ui('打开常用地点')" @click="emit('open-favorite', fav.id)">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path :d="STAR" /></svg>
         </button>
         <button v-else-if="favorites && c.lat != null && c.name" type="button" class="pe-icon pe-star"
-          :aria-label="`把「${c.name}」设为常用地点`" v-tooltip="'设为常用地点'" @click="emit('star', c)">
+          :aria-label="isEnglish ? `Add “${c.name}” to favorites` : `把「${c.name}」设为常用地点`" v-tooltip="ui('设为常用地点')" @click="emit('star', c)">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path :d="STAR" /></svg>
         </button>
         <span v-else-if="favorites" class="pe-star-gap"></span>
       </div>
       <button v-if="s.more" type="button" class="pe-link pe-fold" :aria-expanded="s.open"
-        :aria-label="(s.open ? '收起' : '更多') + s.title" @click="toggleGroup(s, $event)">{{ s.open ? '收起' : '更多' }}</button>
+        :aria-label="(s.open ? ui('收起') : ui('更多')) + (isEnglish ? ' ' : '') + s.title" @click="toggleGroup(s, $event)">{{ s.open ? ui('收起') : ui('更多') }}</button>
     </div>
     <slot v-if="!q" name="after-groups" />
 
-    <p v-if="searching" class="pe-hint" role="status">搜索中…</p>
-    <p v-else-if="searchError" class="pe-hint pe-err" role="alert">搜索失败：{{ searchError }}</p>
+    <p v-if="searching" class="pe-hint" role="status">{{ ui('搜索中…') }}</p>
+    <p v-else-if="searchError" class="pe-hint pe-err" role="alert">{{ placeFailure('搜索失败', searchError) }}</p>
     <template v-else-if="searched">
       <p v-for="w in searched.warnings" :key="w" class="pe-hint pe-err">{{ w }}</p>
-      <p v-if="!searched.results.length" class="pe-hint" role="status">没有找到</p>
+      <p v-if="!searched.results.length" class="pe-hint" role="status">{{ ui('没有找到') }}</p>
     </template>
     <div v-if="!q && !center" class="pe-links">
       <slot />
@@ -49,6 +49,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../../composables/uiText'
+import { placeFailure } from './placeText'
 /** 搜索框和地名列表。输入时先在已有的地名里找，按回车或点搜索才向高德、Google 请求。当前选中的始终可见 */
 import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue'
 import { foldChoices, pickerGroups, nameChoice, searchOptions, type SearchProvider, searchPlaces, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
@@ -110,7 +112,7 @@ watch([() => props.scope, () => point()?.lat, () => point()?.lng], (_, __, clean
   cleanup(() => clearTimeout(timer))
 }, { immediate: true, flush: 'post' })
 const providers = computed(() => (['amap', 'google'] as const).map(id => ({
-  id, label: id === 'amap' ? '高德' : 'Google', checked: provider.value === id, action: () => switchProvider(id),
+  id, label: id === 'amap' ? ui('高德') : 'Google', checked: provider.value === id, action: () => switchProvider(id),
 })))
 function switchProvider(id: SearchProvider) {
   inputRef.value?.focus()

@@ -1,21 +1,22 @@
 <template>
   <PlacePhotos class="pe-fill" ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)">
     <div ref="mapHost" class="pe-map"></div>
-    <button v-if="moved && !poi" type="button" class="pe-map-action pe-near" aria-label="查此处附近地点" :disabled="querying" @click="lookup">{{ querying ? '查找中…' : '查此处附近地点' }}</button>
+    <button v-if="moved && !poi" type="button" class="pe-map-action pe-near" :aria-label="ui('查此处附近地点')" :disabled="querying" @click="lookup">{{ querying ? ui('查找中…') : ui('查此处附近地点') }}</button>
   </PlacePhotos>
 
   <section class="pe-right">
-    <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :limits="{ favorite: 3, hand: 5 }" :selected="choice" :originals="originals" :typed="{ meta: moved ? '' : '不上地图' }" :favorites="favorites"
+    <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :limits="{ favorite: 3, hand: 5 }" :selected="choice" :originals="originals" :typed="{ meta: moved ? '' : ui('不上地图') }" :favorites="favorites"
       @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
-      <button v-if="entry.current && !nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">清除地点</button>
+      <button v-if="entry.current && !nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">{{ ui('清除地点') }}</button>
     </PlacePicker>
-    <button v-if="point" type="button" class="pe-link" aria-label="重新获取候选" :disabled="querying" @click="refresh">重新获取候选</button>
-    <button v-if="nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">恢复自动</button>
+    <button v-if="point" type="button" class="pe-link" :aria-label="ui('重新获取候选')" :disabled="querying" @click="refresh">{{ ui('重新获取候选') }}</button>
+    <button v-if="nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">{{ ui('恢复自动') }}</button>
     <SaveButton v-model:name-only="nameOnlyMode" :split="!!nameOnly && !!moved" :blocked="blocked" :saving="saving" :error="error || warning" @save="save(choice)" />
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 /** 「未标地点」：给没有 GPS 的照片选地点，在地图上拖图钉调整位置 */
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { PlaceGroupSummary } from '../../../stores/photos'
@@ -29,7 +30,7 @@ import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
-import { wallClock } from './placeText'
+import { placeFailure, wallClock } from './placeText'
 
 export interface FillEntry {
   id: string
@@ -74,7 +75,7 @@ const error = ref('')
 let initial = ''
 
 const originals = computed(() => coveredNames([{ locationName: props.entry.current?.name ?? null, placeOriginalName: props.entry.originalName }]))
-const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, name: props.entry.current ? props.entry.current.name : '未标地点', label: wallClock(p.dateTaken) })))
+const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, name: props.entry.current ? props.entry.current.name : ui('未标地点'), label: wallClock(p.dateTaken) })))
 const state = () => placeDraft(choice.value?.name, point.value, picker.value?.query)
 
 // 换了一段照片：默认选中最近的推荐（保存才算确认）
@@ -127,7 +128,7 @@ usePlaceMap(mapHost, () => {
 })
 
 const saveAt = computed(() => nameOnlyMode.value ? null : point.value)
-const blocked = computed(() => (!choice.value || (!saveAt.value && !choice.value.name) ? '先选择地点' : !picked.value.size ? '先勾选照片' : ''))
+const blocked = computed(() => (!choice.value || (!saveAt.value && !choice.value.name) ? ui('先选择地点') : !picked.value.size ? ui('先勾选照片') : ''))
 
 async function save(c: PlaceChoice | null) {
   if (saving.value) return
@@ -143,7 +144,7 @@ async function save(c: PlaceChoice | null) {
     if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restored: !c })
     else emit('saved', { previous: r.previous, photoIds, cleared: !c })
   } catch (e: any) {
-    if (entry === props.entry) error.value = `保存失败：${e?.message || String(e)}`
+    if (entry === props.entry) error.value = placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }

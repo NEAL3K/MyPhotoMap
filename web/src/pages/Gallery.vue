@@ -1,6 +1,6 @@
 <template>
   <div class="gallery-page gallery-theme" :class="`nav-${navStyle}`">
-    <PageTopBar title="时光画廊" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
+    <PageTopBar :title="ui('时光画廊')" :map-theme="mapTheme" :lang="lang" :show-lang="false" variant="page" />
 
     <!-- 银河模式下沿光带的密集星点与暗尘带（仅夜间 + 银河可见） -->
     <div class="sky-band-stars" aria-hidden="true"></div>
@@ -34,7 +34,10 @@
           <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
           <div ref="toolbarRef" class="toolbar">
             <div class="summary">
-              <template v-if="hasActiveFilter">
+              <template v-if="isEnglish">
+                <b v-if="hasActiveFilter" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
+              </template>
+              <template v-else-if="hasActiveFilter">
                 筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
               </template>
               <template v-else>共 {{ photos.length }} 张</template>
@@ -54,18 +57,18 @@
                   <circle cx="11" cy="11" r="7" />
                   <path d="M20 20l-3.5-3.5" />
                 </svg>
-                <span>筛选</span>
+                <span>{{ ui('筛选') }}</span>
                 <span v-if="activeDimCount && !barOpen" class="filter-dot">{{ activeDimCount }}</span>
               </button>
               <!-- 选择模式：点击照片勾选，底部出现批量加入 / 移出相册的操作条 -->
               <button class="pill" :class="{ active: selectMode }" :disabled="displayPhotos.length === 0"
-                v-tooltip="selectMode ? '' : '选择多张照片，批量加入或移出相册'" @click="toggleSelectMode">
+                v-tooltip="selectMode ? '' : ui('选择多张照片，批量加入或移出相册')" @click="toggleSelectMode">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="4" y="4" width="16" height="16" rx="3" />
                   <path v-if="selectMode" d="M8.5 12.3l2.5 2.5 4.5-5" />
                 </svg>
-                {{ selectMode ? '退出选择' : '选择' }}
+                {{ selectMode ? ui('退出选择') : ui('选择') }}
               </button>
               <button class="pill" @click="toggleSortOrder">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
@@ -73,7 +76,7 @@
                   <path v-if="sortAscending" d="M12 19V5M5 12l7-7 7 7" />
                   <path v-else d="M12 5v14M19 12l-7 7-7-7" />
                 </svg>
-                {{ sortAscending ? '时间正序' : '时间倒序' }}
+                {{ sortAscending ? ui('时间正序') : ui('时间倒序') }}
               </button>
               <button class="pill" @click="refresh" :disabled="loading">
                 <svg class="refresh-icon" :class="{ spinning: loading }" viewBox="0 0 24 24" width="14" height="14"
@@ -82,9 +85,9 @@
                   <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                   <polyline points="21 3 21 9 15 9" />
                 </svg>
-                {{ loading ? '加载中…' : '刷新' }}
+                {{ loading ? ui('加载中…') : ui('刷新') }}
               </button>
-              <RouterLink to="/gallery/trash" class="pill trash-pill" v-tooltip.bottom="'垃圾桶'" :aria-label="trash.count ? `垃圾桶，${trash.count} 张` : '垃圾桶'">
+              <RouterLink to="/gallery/trash" class="pill trash-pill" v-tooltip.bottom="ui('垃圾桶')" :aria-label="trashLabel(trash.count)">
                 <TrashIcon width="16" height="16" />
                 <span v-if="trash.count" class="filter-dot" aria-hidden="true">{{ trash.count }}</span>
               </RouterLink>
@@ -189,14 +192,14 @@
           <template v-if="gridReady">
             <template v-for="yearGroup in groupedPhotos" :key="yearGroup.year">
               <!-- 年份标题 -->
-              <DateGroupHeader :id="`year-${yearGroup.year}`" :label="yearGroup.label" :count="yearGroup.photoCount"
+              <DateGroupHeader :id="`year-${yearGroup.year}`" :label="isEnglish ? yearGroup.year === '未知日期' ? ui('未知日期') : yearGroup.year : yearGroup.label" :count="yearGroup.photoCount"
                 level="year" :collapsed="isCollapsed(`year-${yearGroup.year}`)"
                 @toggle="toggleCollapse(`year-${yearGroup.year}`)" />
 
               <template v-if="!isCollapsed(`year-${yearGroup.year}`)">
                 <template v-for="monthGroup in yearGroup.months" :key="monthGroup.fullMonth">
                   <!-- 月份标题 -->
-                  <DateGroupHeader :id="`month-${monthGroup.fullMonth}`" :label="monthGroup.label"
+                  <DateGroupHeader :id="`month-${monthGroup.fullMonth}`" :label="isEnglish ? yearGroup.year === '未知日期' ? ui('未知') : monthName(monthGroup.month) : monthGroup.label"
                     :count="monthGroup.photoCount" level="month" :collapsed="isCollapsed(`month-${monthGroup.fullMonth}`)"
                     @toggle="toggleCollapse(`month-${monthGroup.fullMonth}`)" />
 
@@ -204,7 +207,7 @@
                     <template v-for="item in monthLayouts.get(monthGroup.fullMonth) ?? []" :key="itemKey(item)">
                       <!-- 单独成组的一天：日期标题 + 瀑布流 -->
                       <template v-if="item.kind === 'day'">
-                        <DateGroupHeader :id="`day-${item.day.fullDate}`" :label="`${item.day.date}日`"
+                        <DateGroupHeader :id="`day-${item.day.fullDate}`" :label="dayNumber(item.day.date)"
                           :photos="item.day.photos" :count="item.day.photos.length" level="day" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
                           :select-mode="selectMode" :select-state="daySelectState(item.day)"
                           @toggle="toggleCollapse(`day-${item.day.fullDate}`)" @select-day="selectDay(item.day)" />
@@ -273,6 +276,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish, dayNumber, monthName, photoCountText, filterLabel, trashLabel } from '../composables/uiText'
 import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
@@ -362,10 +366,10 @@ const hasActiveFilter = computed(() => !isFilterEmpty(activeFilter.value))
 const activeDimCount = computed(() => DIM_ORDER.filter((d) => hasDim(activeFilter.value, d)).length)
 const filterBtnAria = computed(() =>
   activeDimCount.value && !barOpen.value
-    ? `筛选，已设 ${activeDimCount.value} 项条件`
+    ? filterLabel(activeDimCount.value)
     : barOpen.value
-      ? '收起筛选'
-      : '筛选',
+      ? ui('收起筛选')
+      : ui('筛选'),
 )
 
 // 服务端匹配的照片 id（条件判断严格交给服务端 PhotoFilter）
@@ -433,7 +437,7 @@ function scheduleQuery(delay = 120) {
       filterLoading.value = false
     } catch (e: any) {
       if (mine !== queryCtrl || e?.name === 'AbortError') return
-      filterError.value = e?.message || '筛选失败'
+      filterError.value = e?.message || ui('筛选失败')
       filterLoading.value = false
     }
   }, delay)
@@ -454,7 +458,7 @@ function ensureFacets(delay = 150) {
       facetsLoading.value = false
     } catch (e: any) {
       if (mine !== facetsCtrl || e?.name === 'AbortError') return
-      facetsError.value = e?.message || '读取可选条件失败'
+      facetsError.value = e?.message || ui('读取可选条件失败')
       facetsLoading.value = false
     }
   }, delay)
@@ -669,7 +673,7 @@ watch([viewerPhotoId, () => store.version], async ([id]) => {
     // 不再符合条件的照片从选中里去掉
     if (selected.value.size) selected.value = reselect(cardPhotoIds.value, picked)
   } catch (e: any) {
-    if (mine === queryCtrl && e?.name !== 'AbortError') filterError.value = e?.message || '筛选失败'
+    if (mine === queryCtrl && e?.name !== 'AbortError') filterError.value = e?.message || ui('筛选失败')
   }
 })
 

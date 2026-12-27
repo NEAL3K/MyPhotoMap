@@ -2,10 +2,10 @@
   <Teleport to="body">
     <Transition name="pe-fade" @after-leave="releaseScrollLock">
       <div v-if="show" class="pe-backdrop" v-on="dismiss">
-      <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" aria-label="地点" tabindex="-1" @keydown.stop>
+      <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" :aria-label="ui('地点')" tabindex="-1" @keydown.stop>
         <header class="pe-top" :inert="confirmOpen">
-          <SegmentedControl :model-value="tab" aria-label="照片范围" :options="TABS" @change="(t) => requestTab(t)" />
-          <button type="button" class="pe-icon pe-close" aria-label="关闭" @click="tryClose">
+          <SegmentedControl :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @change="(t) => requestTab(t)" />
+          <button type="button" class="pe-icon pe-close" :aria-label="ui('关闭')" @click="tryClose">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
@@ -15,19 +15,19 @@
           <aside class="pe-side">
             <template v-if="tab === 'all'">
               <div class="pe-search">
-                <input v-model="search" type="text" placeholder="地名或城市" spellcheck="false" aria-label="搜索照片组" />
+                <input v-model="search" type="text" :placeholder="ui('地名或城市')" spellcheck="false" :aria-label="ui('搜索照片组')" />
               </div>
               <div class="pe-checks">
-                <label class="pe-only"><input :checked="onlyNamed" type="checkbox" @change="toggleNamed" />仅看手动修改过的照片</label>
-                <label v-if="incompleteCount" class="pe-only"><input v-model="onlyIncomplete" type="checkbox" />仅看未完成的地点（{{ incompleteCount }}）</label>
+                <label class="pe-only"><input :checked="onlyNamed" type="checkbox" @change="toggleNamed" />{{ ui('仅看手动修改过的照片') }}</label>
+                <label v-if="incompleteCount" class="pe-only"><input v-model="onlyIncomplete" type="checkbox" />{{ isEnglish ? `Incomplete places only (${incompleteCount})` : `仅看未完成的地点（${incompleteCount}）` }}</label>
               </div>
-              <select class="pe-select pe-narrow" :value="selectedKey" aria-label="照片组" @change="onGroupChange">
-                <option v-if="!groupListed" :value="selectedKey" disabled>{{ groupsHint || '选择照片组' }}</option>
+              <select class="pe-select pe-narrow" :value="selectedKey" :aria-label="ui('照片组')" @change="onGroupChange">
+                <option v-if="!groupListed" :value="selectedKey" disabled>{{ groupsHint || ui('选择照片组') }}</option>
                 <optgroup v-for="sec in sectionsFiltered" :key="sec.key" :label="sec.title">
                   <option v-for="g in sec.items" :key="rowKey(g)" :value="rowKey(g)">{{ optionText([groupName(g), changeLabel(g)].filter(Boolean).join(' · '), g.startWall, g.endWall, g.photoCount) }}</option>
                 </optgroup>
               </select>
-              <nav ref="listRef" class="pe-list pe-wide" aria-label="照片组">
+              <nav ref="listRef" class="pe-list pe-wide" :aria-label="ui('照片组')">
                 <p v-if="groupsHint" class="pe-hint" :class="{ 'pe-err': groupsError }">{{ groupsHint }}</p>
                 <div v-for="sec in sectionsFiltered" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
                   <div class="pe-gsec-title">{{ sec.title }}</div>
@@ -39,15 +39,15 @@
 
             <template v-else-if="tab === 'unplaced'">
               <div class="pe-checks">
-                <label class="pe-only"><input type="checkbox" :checked="onlySuggested" @change="onOnlyChange" />仅看有推荐的照片</label>
+                <label class="pe-only"><input type="checkbox" :checked="onlySuggested" @change="onOnlyChange" />{{ ui('仅看有推荐的照片') }}</label>
               </div>
-              <select class="pe-select pe-narrow" :value="entry?.id ?? ''" aria-label="没有地点的照片" @change="onEntryChange">
+              <select class="pe-select pe-narrow" :value="entry?.id ?? ''" :aria-label="ui('没有地点的照片')" @change="onEntryChange">
                 <option v-if="!entry" value="" disabled>{{ unplacedHint }}</option>
                 <optgroup v-for="sec in unplacedSections" :key="sec.key" :label="sec.title">
                   <option v-for="r in sec.items" :key="r.id" :value="r.id">{{ optionText(r.name, r.start, r.end, r.photos.length) }}</option>
                 </optgroup>
               </select>
-              <nav ref="listRef" class="pe-list pe-wide" aria-label="没有地点的照片">
+              <nav ref="listRef" class="pe-list pe-wide" :aria-label="ui('没有地点的照片')">
                 <p v-if="unplacedHint" class="pe-hint" :class="{ 'pe-err': unplacedError }">{{ unplacedHint }}</p>
                 <div v-for="sec in unplacedSections" :key="sec.key" class="pe-gsec" :style="{ '--rows': sec.items.length }">
                   <div class="pe-gsec-title">{{ sec.title }}</div>
@@ -58,20 +58,20 @@
             </template>
 
             <template v-else>
-              <nav ref="listRef" class="pe-list pe-favorites" aria-label="常用地点">
+              <nav ref="listRef" class="pe-list pe-favorites" :aria-label="ui('常用地点')">
                 <p v-if="favoritesError" class="pe-hint pe-err">{{ favoritesError }}</p>
                 <div v-for="f in favoriteRows" :key="f.id" :data-gid="f.id" class="pe-fav" :class="{ active: f.id === favoriteId }">
                   <PlaceRow :thumb="f.coverThumbnailUrl" :name="f.name" :active="f.id === favoriteId" :count="f.photoCount"
-                    :tip="f.originalNames.length ? `${f.name}\n原地名：${f.originalNames.join('、')}` : f.name" @click="requestFavorite(f.id)" />
-                  <button type="button" class="pe-icon pe-trash" :aria-label="`移除「${f.name}」`" v-tooltip="'移除'" :disabled="removing" @click="removeFavorite(f)">
+                    :tip="f.originalNames.length ? isEnglish ? `${f.name}\nOriginal names: ${f.originalNames.join(', ')}` : `${f.name}\n原地名：${f.originalNames.join('、')}` : f.name" @click="requestFavorite(f.id)" />
+                  <button type="button" class="pe-icon pe-trash" :aria-label="isEnglish ? `Remove “${f.name}”` : `移除「${f.name}」`" v-tooltip="ui('移除')" :disabled="removing" @click="removeFavorite(f)">
                     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5" />
                     </svg>
                   </button>
                 </div>
-                <ListAdd :adding="adding" label="添加常用地点" thumb-class="pe-gthumb" data-gid="new"
+                <ListAdd :adding="adding" :label="ui('添加常用地点')" thumb-class="pe-gthumb" data-gid="new"
                   :class="{ 'pe-gitem active': adding }" @add="guard(startAdding)">
-                  <span class="pe-gname">新地点</span>
+                  <span class="pe-gname">{{ ui('新地点') }}</span>
                 </ListAdd>
               </nav>
             </template>
@@ -90,8 +90,8 @@
         <div ref="mapHolder" hidden></div>
         <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
 
-        <ConfirmDialog v-if="confirmOpen" title="有未保存的修改" message="放弃后，这些修改将丢失。"
-          cancel-label="继续编辑" confirm-label="放弃修改" danger @cancel="keepEditing" @confirm="discard" />
+        <ConfirmDialog v-if="confirmOpen" :title="ui('有未保存的修改')" message="放弃后，这些修改将丢失。"
+          :cancel-label="ui('继续编辑')" :confirm-label="ui('放弃修改')" danger @cancel="keepEditing" @confirm="discard" />
       </div>
       </div>
     </Transition>
@@ -103,6 +103,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish, photoCountText } from '../../composables/uiText'
 /** 「地点」：左边选一组照片，中间看照片、勾选，右边选地名 */
 import { watchPostEffect, ref, computed, shallowRef, watch, nextTick, onBeforeUnmount } from 'vue'
 import { usePhotosStore } from '../../stores/photos'
@@ -127,7 +128,7 @@ import PlaceMap from './place/PlaceMap.vue'
 import ListAdd from '../ListAdd.vue'
 import PlaceRow from './place/PlaceRow.vue'
 import { providePlaceMap } from './place/placeMap'
-import { monthTitle, timeSpan } from './place/placeText'
+import { monthTitle, timeSpan, placeFailure } from './place/placeText'
 import './place/placeDialog.css'
 
 const props = defineProps<{
@@ -140,18 +141,18 @@ const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 const store = usePhotosStore()
 
 type Tab = 'all' | 'unplaced' | 'favorites'
-const TABS: Array<{ value: Tab; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'unplaced', label: '未标地点' },
-  { value: 'favorites', label: '常用地点' },
-]
+const TABS = computed<Array<{ value: Tab; label: string }>>(() => [
+  { value: 'all', label: ui('全部') },
+  { value: 'unplaced', label: ui('未标地点') },
+  { value: 'favorites', label: ui('常用地点') },
+])
 const tab = ref<Tab>('all')
 /** 从查看器打开时的那张照片 */
 const currentId = ref<string | null>(null)
 type Pane = { currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
 const { notice, notify, clear: clearNotice } = useNotice(undefined, 10_000)
-const fail = (what: string, e: any) => notify(`${what}失败：${e?.message || String(e)}`, true)
+const fail = (what: '撤销失败' | '移除失败' | '设置失败', e: unknown) => notify(placeFailure(what, e), true)
 /** 关闭后丢弃迟到的响应 */
 let openToken = 0
 
@@ -425,7 +426,7 @@ async function loadGroups(token: number) {
     groups.value = list
     revealRow(selectedKey.value)
   } catch (e: any) {
-    if (token === openToken) groupsError.value = `读取失败：${e?.message || String(e)}`
+    if (token === openToken) groupsError.value = placeFailure('读取失败', e)
   } finally {
     if (token === openToken) groupsLoading.value = false
   }
@@ -484,19 +485,20 @@ function onGroupChange(e: Event) {
 function changeLabel(g: GroupRow) {
   const moved = g.hand !== undefined ? g.moved : g.namedRows?.some(r => r.moved)
   const named = g.hand !== undefined ? !!g.hand : g.namedRows?.some(r => r.name)
-  return changeText(!!moved, !!named, document.documentElement.lang.startsWith('en'))
+  return changeText(!!moved, !!named, isEnglish.value)
 }
 function groupName(g: GroupRow) {
   if (g.hand && g.favoriteNames?.length) return placeLabel(g.favoriteNames.join('、'), [g.hand])
-  return g.name || UNNAMED_PLACE
+  return g.name || ui(UNNAMED_PLACE)
 }
 /** 窄屏下拉框里的一项 */
 function optionText(name: string, start: string | null, end: string | null, count: number) {
   const t = timeSpan(start, end)
-  return `${[name, t.start + t.end].filter(Boolean).join(' ')}（${count}）`
+  const item = [name, t.start + t.end].filter(Boolean).join(' ')
+  return isEnglish.value ? `${item} (${photoCountText(count)})` : `${item}（${count}）`
 }
 // 显示常用地点名字的组，悬停能看到原地名
-const originalTip = (g: GroupRow) => g.hand ? groupName(g) : (g.favoriteName && g.baseName && g.baseName !== g.favoriteName ? `原地名：${g.baseName}` : '')
+const originalTip = (g: GroupRow) => g.hand ? groupName(g) : (g.favoriteName && g.baseName && g.baseName !== g.favoriteName ? isEnglish.value ? `Original name: ${g.baseName}` : `原地名：${g.baseName}` : '')
 
 interface GroupSection {
   key: string
@@ -581,15 +583,15 @@ const groupListed = computed(() => sectionsFiltered.value.some((s) => s.items.so
 const groupsHint = computed(() => {
   if (groupsError.value) return groupsError.value
   if (sectionsFiltered.value.length) return ''
-  if (groupsLoading.value) return '读取中…'
-  return groups.value.length ? '没有符合条件的照片' : '没有带地点的照片'
+  if (groupsLoading.value) return ui('读取中…')
+  return groups.value.length ? ui('没有符合条件的照片') : ui('没有带地点的照片')
 })
 
 function onMoved(r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restored: boolean }) {
   const previousHand = selectedHand.value
   const selection = { photoIds: r.photoIds, viewed: r.photoIds[0] }
-  notify(r.restored ? '已恢复' : '已保存', false, {
-    label: '撤销',
+  notify(r.restored ? ui('已恢复') : ui('已保存'), false, {
+    label: ui('撤销'),
     run: () => {
       let id: number | null = null
       void undo(async () => {
@@ -621,9 +623,9 @@ function onNamed(r: { group: PlaceGroup; previous: unknown; selection: PlaceSele
     revealRow(selectedKey.value)
   }
   resume.value = r.selection
-  const done = r.restored ? '已恢复' : '已保存'
+  const done = r.restored ? ui('已恢复') : ui('已保存')
   notify(done, false, {
-    label: '撤销',
+    label: ui('撤销'),
     run: () => void undo(() => restoreName(r.previous), () => {
       tab.value = 'all'
       onlyNamed.value = previousHand !== null
@@ -638,10 +640,10 @@ async function undo(restore: () => Promise<unknown>, back: () => void) {
   clearNotice()
   try {
     await restore()
-    notify('已撤销')
+    notify(ui('已撤销'))
     if (props.show) guard(back)
   } catch (e) {
-    fail('撤销', e)
+    fail('撤销失败', e)
   }
 }
 
@@ -663,8 +665,8 @@ const visible = computed(() => visibleSegments(unplaced.value, onlySuggested.val
 const unplacedHint = computed(() => {
   if (unplacedError.value) return unplacedError.value
   if (visible.value.length || extraEntry.value) return ''
-  if (unplacedLoading.value) return '读取中…'
-  return unplaced.value.length ? '没有符合条件的照片' : '没有未标地点的照片'
+  if (unplacedLoading.value) return ui('读取中…')
+  return unplaced.value.length ? ui('没有符合条件的照片') : ui('没有未标地点的照片')
 })
 type EntryRow = { id: string; name: string; start: string | null; end: string | null; photos: UnplacedGroup['photos'] }
 const unplacedSections = computed(() => {
@@ -672,13 +674,13 @@ const unplacedSections = computed(() => {
   const x = extraEntry.value
   if (x) {
     const at = x.photos[0].dateTaken
-    out.push({ key: 'extra', title: monthTitle(at && at.slice(0, 10)), items: [{ id: x.id, name: x.current?.name || UNNAMED_PLACE, start: at, end: null, photos: x.photos }] })
+    out.push({ key: 'extra', title: monthTitle(at && at.slice(0, 10)), items: [{ id: x.id, name: x.current?.name || ui(UNNAMED_PLACE), start: at, end: null, photos: x.photos }] })
   }
   for (const g of visible.value) {
     const key = g.day?.slice(0, 7) ?? 'none'
     if (out[out.length - 1]?.key !== key) out.push({ key, title: monthTitle(g.day), items: [] })
     const top = g.suggestions[0]
-    out[out.length - 1].items.push({ id: g.id, name: top ? top.name || UNNAMED_PLACE : '未标地点', start: g.startTime, end: g.endTime, photos: g.photos })
+    out[out.length - 1].items.push({ id: g.id, name: top ? top.name || ui(UNNAMED_PLACE) : ui('未标地点'), start: g.startTime, end: g.endTime, photos: g.photos })
   }
   return out
 })
@@ -710,7 +712,7 @@ async function loadUnplaced(token: number): Promise<boolean> {
     unplaced.value = [...list].sort((a, b) => at(b).localeCompare(at(a)))
     return true
   } catch (e: any) {
-    if (token === openToken) unplacedError.value = `读取失败：${e?.message || String(e)}`
+    if (token === openToken) unplacedError.value = placeFailure('读取失败', e)
     return false
   } finally {
     if (token === openToken) unplacedLoading.value = false
@@ -758,8 +760,8 @@ async function showUnplaced(photoId: string | null) {
 }
 
 function onFilled(r: { previous: unknown[]; photoIds: string[]; cleared: boolean }) {
-  notify(r.cleared ? '已清除' : '已保存', false, {
-    label: '撤销',
+  notify(r.cleared ? ui('已清除') : ui('已保存'), false, {
+    label: ui('撤销'),
     run: () => void undo(() => restoreFill(r.previous), () => {
       tab.value = 'unplaced'
       keepId.value = r.photoIds[0]
@@ -789,7 +791,7 @@ async function loadFavorites(token = openToken) {
     favorites.value = list
     if (tab.value === 'favorites' && !adding.value && favoriteId.value == null) favoriteId.value = list[0]?.id ?? null
   } catch (e: any) {
-    if (token === openToken) favoritesError.value = `读取失败：${e?.message || String(e)}`
+    if (token === openToken) favoritesError.value = placeFailure('读取失败', e)
   }
 }
 function startAdding() {
@@ -819,8 +821,8 @@ async function onFavoriteSaved(r: FavoriteChange) {
   const id = r.favorite!.id
   await loadFavorites()
   showFavorite(id)
-  notify('已保存', false, {
-    label: '撤销',
+  notify(ui('已保存'), false, {
+    label: ui('撤销'),
     run: () => void undo(async () => {
       if (old) await updateFavorite(id, old)
       else await deleteFavorite(id)
@@ -840,16 +842,19 @@ async function removeFavorite(f: FavoritePlace) {
     await loadFavorites()
     // 移除的不是正在看的那个：不打断正在改的
     if (favoriteId.value === f.id) showFavorite((favorites.value[i] ?? favorites.value[i - 1])?.id ?? null)
-    const albums = r.albumsAffected.map((n) => `「${n}」`).join('')
-    notify(albums ? `已移除「${f.name}」，相册${albums}的地点条件不再匹配照片` : `已移除「${f.name}」`, false, {
-      label: '撤销',
+    const albums = r.albumsAffected.map((n) => isEnglish.value ? `“${n}”` : `「${n}」`).join(isEnglish.value ? ', ' : '')
+    const removed = isEnglish.value
+      ? `Removed “${f.name}”${albums ? `. The location filter no longer matches photos in ${albums}.` : ''}`
+      : albums ? `已移除「${f.name}」，相册${albums}的地点条件不再匹配照片` : `已移除「${f.name}」`
+    notify(removed, false, {
+      label: ui('撤销'),
       run: () => void undo(() => createFavorite(f).then(() => loadFavorites()), () => {
         tab.value = 'favorites'
         showFavorite(f.id)
       }),
     })
   } catch (e) {
-    fail('移除', e)
+    fail('移除失败', e)
   } finally {
     removing.value = false
     // 按下的那个按钮没了
@@ -866,14 +871,14 @@ function star(name: string, at: LatLng) {
       tab.value = 'favorites'
       showFavorite(made!.id)
       selectName.value = true
-      notify('已设为常用地点', false, {
-        label: '撤销',
+      notify(ui('已设为常用地点'), false, {
+        label: ui('撤销'),
         run: () => void undo(() => deleteFavorite(made!.id).then(() => loadFavorites()), () => {
           if (favoriteId.value === made!.id) showFavorite(favorites.value[0]?.id ?? null)
         }),
       })
     } catch (e) {
-      fail('设置', e)
+      fail('设置失败', e)
     }
   })
 }
