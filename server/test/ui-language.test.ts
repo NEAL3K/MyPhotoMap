@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computed } from 'vue'
-import { dayNumber, filterLabel, isEnglish, monthName, observeLanguage, photoCountText, trashLabel, ui } from '../../web/src/composables/uiText'
+import { dayNumber, filterLabel, isEnglish, monthName, observeLanguage, photoCountText, trashLabel, ui, uiLabel } from '../../web/src/composables/uiText'
 import { monthTitle, placeFailure, timeSpan } from '../../web/src/components/gallery/place/placeText'
 import { nameChoice, pickerGroups, suggestionChoice } from '../../web/src/utils/placesApi'
 import { lightLabel } from '../../web/src/utils/nightLights'
@@ -19,7 +19,10 @@ import { categories } from '../../web/src/components/settings/registry'
 import { filesText, deletion } from '../../web/src/utils/trashFiles'
 import { displayError } from '../../web/src/locales/errors'
 import { cancelCopy, finishText, type TaskInfo } from '../../web/src/composables/tasks'
-import { uiLabel } from '../../web/src/composables/uiText'
+import { FEATURE_LABELS } from '../../web/src/components/library/graphWires'
+import { cleanupNote } from '../../web/src/components/library/cleanupNotes'
+import { PREVIEW_MODE_COPY } from '../../web/src/components/library/libraryCachePlan'
+import { formatLastScan, type LibrarySettingsState } from '../../web/src/components/library/types'
 import type { Photo } from '../../web/src/stores/photos'
 
 test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
@@ -54,9 +57,29 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     const slot = computed(() => formatSlotChip(filter))
     assert.equal(slot.value, '清晨')
     assert.equal(date.value, '2025 年 12 月 31 日–2026 年 1 月 1 日')
+    const mode = computed(() => PREVIEW_MODE_COPY.off.option)
+    const mini = computed(() => FEATURE_LABELS['mini-thumb'])
+    const library: LibrarySettingsState = {
+      previewMode: 'eager',
+      disabledFeatures: { 'mini-thumb': false, thumbhash: false, heic: false, geocode: false },
+      cacheSkip: { 'mini-thumb': null, thumbhash: null, heic: null, preview: null },
+    }
+    const mixed = computed(() => cleanupNote('preview', [library, {
+      ...library, previewMode: 'off', cacheSkip: { ...library.cacheSkip, preview: 'off' },
+    }]))
+    assert.equal(mixed.value, '高像素预览会在打开照片时重新生成；已关闭的图库不再生成，直接用原图。')
+    assert.equal(mode.value, '关闭')
     root.lang = 'EN-gb'
     changed()
     assert.equal(button.value, 'Save options')
+    assert.equal(mode.value, 'Off')
+    assert.equal(ui('关闭'), 'Close')
+    assert.equal(mini.value, 'Mini thumbnails')
+    assert.equal(mixed.value, 'Large previews will be regenerated when photos open. Libraries with previews off will use originals.')
+    assert.equal(formatLastScan('2001-11-25T13:00:00'), 'Last scan Nov 25, 2001')
+    assert.equal(uiLabel('文件正被其他程序占用'), 'File in use by another app')
+    assert.equal(displayError('和图库「照片{1}」重叠，请选别的文件夹'), 'Overlaps with library “照片{1}”. Choose another folder.')
+    assert.equal(displayError('找不到指定的文件夾：样片/相册'), 'Folder not found: 样片/相册')
     assert.equal(date.value, 'Dec 31, 2025–Jan 1, 2026')
     assert.equal(slot.value, 'Early morning')
     assert.equal(formatNameChip(filter.fileNames[0]), 'File name contains 相册{0}')
@@ -124,6 +147,8 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(summaryText(days, 'month'), '拍摄 1 天 · 1 张')
     assert.equal(formatExposureProgram('Aperture-priority AE'), '光圈优先')
     assert.equal(formatWhiteBalance('Auto', 5200), '自动 · 5200K')
+    assert.equal(mode.value, '关闭')
+    assert.equal(mini.value, '迷你缩略图')
     assert.equal(slot.value, '清晨')
     assert.equal(DIM_LABELS.folder, '文件夹')
     assert.equal(filesText(plan.counts), '1 个 JPG、1 个 RAW 将放入 Windows 回收站')

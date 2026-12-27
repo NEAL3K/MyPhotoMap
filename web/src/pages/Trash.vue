@@ -35,7 +35,7 @@
       <ul v-else class="grid">
         <li v-for="{ photo, item } in cards" :key="photo.id" class="card" :class="{ selected: selected.has(photo.id) }">
           <button type="button" class="open card-inner" :aria-pressed="selectMode ? selected.has(photo.id) : undefined"
-            :aria-label="`${selectMode ? '选择' : '查看'} ${photo.title ?? ''}`" @click="openCard(photo.id, $event.shiftKey)">
+            :aria-label="`${ui(selectMode ? '选择' : '查看')} ${photo.title ?? ''}`" @click="openCard(photo.id, $event.shiftKey)">
             <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
             <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
           </button>

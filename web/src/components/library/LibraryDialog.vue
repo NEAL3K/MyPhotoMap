@@ -2,25 +2,25 @@
   <Teleport to="body">
     <Transition name="lib-fade">
       <div v-if="show" class="settings-dialog lib-overlay" v-on="overlay">
-        <div ref="containerRef" class="lib-container" role="dialog" aria-modal="true" aria-label="图库" tabindex="-1">
+        <div ref="containerRef" class="lib-container" role="dialog" aria-modal="true" :aria-label="ui('图库')" tabindex="-1">
           <header class="lib-top">
-            <h2 class="lib-top-title">图库</h2>
+            <h2 class="lib-top-title">{{ ui('图库') }}</h2>
             <div class="lib-top-right">
               <!-- 视图切换：列表视图（A+B）/ 关系图视图，记住选择 -->
-              <div class="lib-seg" :class="{ graph: maintView === 'graph' }" role="radiogroup" aria-label="图库视图"
+              <div class="lib-seg" :class="{ graph: maintView === 'graph' }" role="radiogroup" :aria-label="ui('图库视图')"
                 @keydown="onSegKey">
                 <span class="lib-seg-thumb" aria-hidden="true"></span>
                 <button type="button" role="radio" class="lib-seg-btn" :class="{ on: maintView === 'list' }"
-                  :aria-checked="maintView === 'list'" :tabindex="maintView === 'list' ? 0 : -1" aria-label="列表视图"
-                  v-tooltip.bottom="'列表视图'" @click="onPickView('list')">
+                  :aria-checked="maintView === 'list'" :tabindex="maintView === 'list' ? 0 : -1" :aria-label="ui('列表视图')"
+                  v-tooltip.bottom="ui('列表视图')" @click="onPickView('list')">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
                   </svg>
                 </button>
                 <button type="button" role="radio" class="lib-seg-btn" :class="{ on: maintView === 'graph' }"
-                  :aria-checked="maintView === 'graph'" :tabindex="maintView === 'graph' ? 0 : -1" aria-label="关系图视图"
-                  v-tooltip.bottom="'关系图视图'" @click="onPickView('graph')">
+                  :aria-checked="maintView === 'graph'" :tabindex="maintView === 'graph' ? 0 : -1" :aria-label="ui('关系图视图')"
+                  v-tooltip.bottom="ui('关系图视图')" @click="onPickView('graph')">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M6 3v12" />
@@ -30,7 +30,7 @@
                   </svg>
                 </button>
               </div>
-              <button type="button" class="lib-close" aria-label="关闭图库" @click="close">
+              <button type="button" class="lib-close" :aria-label="ui('关闭图库')" @click="close">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                   stroke-linecap="round" aria-hidden="true">
                   <path d="M6 6l12 12M18 6L6 18" />
@@ -41,7 +41,7 @@
 
           <div class="lib-layout">
             <aside class="lib-side">
-              <nav ref="listRef" class="lib-list" aria-label="图库列表">
+              <nav ref="listRef" class="lib-list" :aria-label="ui('图库列表')">
                 <div v-for="l in displayLibs" :key="keyOf(l)" class="lib-slot" :data-key="keyOf(l)"
                   :class="{ fresh: freshKeys.has(keyOf(l)), inserted: insertedKeys.has(keyOf(l)) }">
                   <div class="lib-slot-clip">
@@ -62,18 +62,18 @@
                         <span class="lib-item-sub">
                           <template v-if="itemStatus(l)">{{ itemStatus(l) }}</template>
                           <template v-else>
-                            {{ l.photoCount }} 张 · {{ formatSize(l.totalSize) }}
-                            <span v-if="l.root !== null && !l.online" class="lib-warn"> 离线</span>
+                            {{ ui('{0} 张 · {1}', l.photoCount, formatSize(l.totalSize)) }}
+                            <span v-if="l.root !== null && !l.online" class="lib-warn"> {{ ui('离线') }}</span>
                           </template>
                         </span>
                       </span>
                     </button>
                   </div>
                 </div>
-                <ListAdd v-if="adding || displayLibs.length" :adding="adding" label="添加图库" thumb-class="lib-thumb"
+                <ListAdd v-if="adding || displayLibs.length" :adding="adding" :label="ui('添加图库')" thumb-class="lib-thumb"
                   :class="{ 'lib-item active': adding }" @add="openAdd">
                   <span class="lib-item-text">
-                    <span class="lib-item-name">新图库</span>
+                    <span class="lib-item-name">{{ ui('新图库') }}</span>
                     <span v-if="addSubText" class="lib-item-sub">{{ addSubText }}</span>
                   </span>
                 </ListAdd>
@@ -84,10 +84,10 @@
                 <button type="button" class="lib-side-sum" :class="{ active: batchOpen }"
                   :aria-pressed="batchOpen" :aria-label="sideLabel"
                   @click="toggleBatchView">
-                  <span class="lib-side-line">{{ libs.length }} 个图库 · {{ allPhotos }} 张</span>
+                  <span class="lib-side-line">{{ ui('{0} 个图库 · {1} 张', libs.length, allPhotos) }}</span>
                   <span class="lib-side-line lib-side-line2">
                     <span>{{ formatSize(allOriginals) }} ·
-                      <template v-if="allCacheReady">缓存 {{ formatBytes(allCacheBytes) }}</template>
+                      <template v-if="allCacheReady">{{ ui('缓存 {0}', formatBytes(allCacheBytes)) }}</template>
                       <template v-else>{{ waitText }}</template>
                     </span>
                     <svg class="lib-side-go" viewBox="0 0 24 24" width="12" height="12" fill="none"
@@ -173,14 +173,14 @@
 
               <!-- 单图库详情视图 -->
               <div v-else ref="detailScrollRef" class="lib-scroll">
-                <p v-if="loading" class="lib-hint">加载中…</p>
+                <p v-if="loading" class="lib-hint">{{ ui('加载中…') }}</p>
                 <div v-else-if="error" class="lib-state">
                   <p class="lib-hint">{{ error }}</p>
-                  <button type="button" class="act-btn" @click="load">重试</button>
+                  <button type="button" class="act-btn" @click="load">{{ ui('重试') }}</button>
                 </div>
                 <div v-else-if="!displayLibs.length" class="lib-state">
-                  <p class="lib-state-title">还没有图库</p>
-                  <button type="button" class="act-btn" @click="openAdd">添加图库</button>
+                  <p class="lib-state-title">{{ ui('还没有图库') }}</p>
+                  <button type="button" class="act-btn" @click="openAdd">{{ ui('添加图库') }}</button>
                 </div>
 
                 <template v-else-if="cur">
@@ -194,25 +194,25 @@
                     <div class="lib-info">
                       <h3 class="lib-name">{{ nameOf(cur) }}</h3>
                       <p v-if="cur.root !== null" class="lib-path">{{ cur.root }}</p>
-                      <p v-else class="lib-path">来源文件夹未记录<HelpTip
-                          :text="['这些是较早扫描的照片，当时还没有记录来源文件夹', '重新扫描它们所在的文件夹后，会自动归入对应图库']" /></p>
+                      <p v-else class="lib-path">{{ ui('来源文件夹未记录') }}<HelpTip
+                          :text="[ui('这些是较早扫描的照片，当时还没有记录来源文件夹'), ui('重新扫描它们所在的文件夹后，会自动归入对应图库')]" /></p>
                       <p class="lib-span">{{ spanText(cur) }}</p>
                       <!-- 离线：路径下面给出提示和「重新指定位置」；「未归属」没有入口 -->
                       <div v-if="cur.root !== null && !cur.online" class="lib-offline" role="status">
-                        <p class="lib-offline-text">找不到这个文件夹。如果是移动硬盘没插，插上就好；如果文件夹搬了家，可以重新指定位置，照片、相册和封面都会保留。</p>
+                        <p class="lib-offline-text">{{ ui('找不到这个文件夹。如果是移动硬盘没插，插上就好；如果文件夹搬了家，可以重新指定位置，照片、相册和封面都会保留。') }}</p>
                         <span class="tip-host" v-tooltip="relocateTitle">
                           <button type="button" class="act-btn" :disabled="relocateDisabled"
-                            @click="openRelocate(cur)">重新指定位置</button>
+                            @click="openRelocate(cur)">{{ ui('重新指定位置') }}</button>
                         </span>
                       </div>
                       <div class="lib-btns">
                         <span class="tip-host" v-tooltip="openTitle(cur)">
                           <button type="button" class="act-btn lib-update" :disabled="openDisabled(cur)"
-                            @click="openFolder(cur)">打开文件夹</button>
+                            @click="openFolder(cur)">{{ ui('打开文件夹') }}</button>
                         </span>
                         <span v-if="cur.root !== null && cur.online" class="tip-host lib-relocate-host" v-tooltip="relocateTitle">
-                          <button type="button" class="lib-link" :disabled="relocateDisabled" aria-label="更改图库位置"
-                            @click="openRelocate(cur)">更改位置…</button>
+                          <button type="button" class="lib-link" :disabled="relocateDisabled" :aria-label="ui('更改图库位置')"
+                            @click="openRelocate(cur)">{{ ui('更改位置…') }}</button>
                         </span>
                       </div>
                       <p v-if="openError" class="lib-err">{{ openError }}</p>
@@ -221,23 +221,23 @@
 
                   <div class="lib-stats">
                     <div class="lib-stat">
-                      <span class="lib-stat-label">照片</span>
+                      <span class="lib-stat-label">{{ ui('照片') }}</span>
                       <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.photoCount }}</span>
                     </div>
                     <div class="lib-stat">
-                      <span class="lib-stat-label">原图</span>
+                      <span class="lib-stat-label">{{ ui('原图') }}</span>
                       <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : formatSize(cur.totalSize) }}</span>
                     </div>
                     <div class="lib-stat">
                       <WaterStat tone="water" :ratio="cur.photoCount ? cur.gpsCount / cur.photoCount : 0"
                         :replay-key="selKey" />
-                      <span class="lib-stat-label">带 GPS</span>
+                      <span class="lib-stat-label">{{ ui('带 GPS') }}</span>
                       <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : `${gpsPercent(cur)}%` }}</span>
                     </div>
                     <div class="lib-stat">
                       <WaterStat tone="amber" :ratio="cur.photoCount ? cur.editedCount / cur.photoCount : 0"
                         :replay-key="selKey" />
-                      <span class="lib-stat-label">成片</span>
+                      <span class="lib-stat-label">{{ ui('成片') }}</span>
                       <span class="lib-stat-num">{{ isPendingLib(cur) ? '—' : cur.editedCount }}</span>
                     </div>
                   </div>
@@ -286,9 +286,9 @@
                               :disabled="rescanStarting"
                             />
                             <div class="lib-rescan-btns">
-                              <button type="button" class="act-btn quiet" :disabled="rescanStarting" @click="closeRescan">取消</button>
+                              <button type="button" class="act-btn quiet" :disabled="rescanStarting" @click="closeRescan">{{ ui('取消') }}</button>
                               <button type="button" class="act-btn primary" :disabled="rescanStarting" @click="startInlineRescan(cur)">
-                                {{ rescanStarting ? '启动中…' : '开始扫描' }}
+                                {{ rescanStarting ? ui('启动中…') : ui('开始扫描') }}
                               </button>
                             </div>
                           </div>
@@ -301,13 +301,13 @@
                   <div class="lib-group lib-group-last">
                     <div class="lib-row">
                       <div class="lib-row-text">
-                        <span class="lib-row-title">移除图库</span>
-                        <span class="lib-row-desc">只删除照片记录、缩略图和预览图，不会动原图文件。</span>
+                        <span class="lib-row-title">{{ ui('移除图库') }}</span>
+                        <span class="lib-row-desc">{{ ui('只删除照片记录、缩略图和预览图，不会动原图文件。') }}</span>
                       </div>
                       <div class="lib-row-btns">
                         <span class="tip-host" v-tooltip="removeTitle">
                           <button type="button" class="act-btn danger" :disabled="removeDisabled"
-                            @click="askRemove">移除</button>
+                            @click="askRemove">{{ ui('移除') }}</button>
                         </span>
                       </div>
                     </div>
@@ -318,40 +318,40 @@
           </div>
 
           <!-- 地名查询确认 -->
-          <ConfirmDialog v-if="confirmKind === 'geocode'" :skip-id="skipId" :title="geoTitle" confirm-label="开始查询"
+          <ConfirmDialog v-if="confirmKind === 'geocode'" :skip-id="skipId" :title="geoTitle" :confirm-label="ui('开始查询')"
             @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="estimate">
-              <p>{{ estimate.targetGroups }} 个地点{{ geoBody }}</p>
+              <p>{{ ui('{0} 个地点{1}', estimate.targetGroups, geoBody) }}</p>
               <div v-if="estimate.calls.length" class="lc-usage">
                 <div v-for="c in estimate.calls" :key="c.provider + c.sku" class="lc-usage-row">
                   <span>{{ providerName(c.provider) }} · {{ skuName(c.sku) }}</span>
-                  <span class="lc-r">{{ c.calls.toLocaleString() }} 次</span>
-                  <span v-if="c.calls > c.remaining" class="lc-r lc-warn">额度不足</span>
-                  <span v-else class="lc-r lc-muted">剩余 {{ c.remaining.toLocaleString() }}</span>
+                  <span class="lc-r">{{ ui(isEnglish ? '{0} 次请求' : '{0} 次', c.calls.toLocaleString()) }}</span>
+                  <span v-if="c.calls > c.remaining" class="lc-r lc-warn">{{ ui('额度不足') }}</span>
+                  <span v-else class="lc-r lc-muted">{{ ui('剩余 {0}', c.remaining.toLocaleString()) }}</span>
                 </div>
-                <p v-if="estimate.calls.some((c) => c.calls > c.remaining)" class="lc-warn-note">额度不足的服务用完后会中途停止，已查询的结果会保留。</p>
+                <p v-if="estimate.calls.some((c) => c.calls > c.remaining)" class="lc-warn-note">{{ ui('额度不足的服务用完后会中途停止，已查询的结果会保留。') }}</p>
               </div>
               <ul class="lc-notes">
-                <li>手动填写的地名不受影响</li>
-                <li v-if="estimate.sharedGroups > 0">其中 {{ estimate.sharedGroups }} 个地点与其他图库共用，会一起更新</li>
+                <li>{{ ui('手动填写的地名不受影响') }}</li>
+                <li v-if="estimate.sharedGroups > 0">{{ ui('其中 {0} 个地点与其他图库共用，会一起更新', estimate.sharedGroups) }}</li>
               </ul>
             </template>
           </ConfirmDialog>
 
           <!-- 单项缓存清理确认 -->
-          <ConfirmDialog v-if="confirmKind === 'delete-cache'" :skip-id="skipId" :title="delCacheCtx?.title ?? '清理缓存'"
-            confirm-label="清理缓存" danger :busy="delCacheBusy" :error="delCacheError"
+          <ConfirmDialog v-if="confirmKind === 'delete-cache'" :skip-id="skipId" :title="delCacheCtx?.title ?? ui('清理缓存')"
+            :confirm-label="ui('清理缓存')" danger :busy="delCacheBusy" :error="delCacheError"
             @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="delCacheCtx">
               <p>{{ delCacheCtx.body }}</p>
               <p v-if="delCacheCtx.note" class="lc-sub">{{ delCacheCtx.note }}</p>
             </template>
-            <p v-if="offline" class="lc-sub">原图文件夹离线，重新连接后才能从原图生成缓存。</p>
+            <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
           </ConfirmDialog>
 
           <!-- 单项重新生成确认 -->
-          <ConfirmDialog v-if="confirmKind === 'rebuild-cache'" :skip-id="skipId" :title="rebuildCtx?.title ?? '重新生成'"
-            confirm-label="开始重新生成" @confirm="executeConfirmed" @cancel="confirmKind = null">
+          <ConfirmDialog v-if="confirmKind === 'rebuild-cache'" :skip-id="skipId" :title="rebuildCtx?.title ?? ui('重新生成')"
+            :confirm-label="ui('开始重新生成')" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="rebuildCtx">
               <p>{{ rebuildCtx.body }}</p>
               <p v-if="rebuildCtx.note" class="lc-sub">{{ rebuildCtx.note }}</p>
@@ -360,37 +360,37 @@
 
           <!-- 批量重新生成确认（补齐是不覆盖已有文件的，直接执行不再确认） -->
           <ConfirmDialog v-if="confirmKind === 'batch-op'" :skip-id="skipId"
-            :title="`重新生成 ${batchOpLibs.length} 个图库的缓存`"
-            confirm-label="开始重新生成"
+            :title="ui('重新生成 {0} 个图库的缓存', batchOpLibs.length)"
+            :confirm-label="ui('开始重新生成')"
             :busy="batchBusy" :error="batchOpError"
             @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p>将覆盖这些缓存的已有文件并重新生成，依次加入后台队列：</p>
+            <p>{{ ui('将覆盖这些缓存的已有文件并重新生成，依次加入后台队列：') }}</p>
             <div class="lc-checks">
               <div v-for="k in batchOpKindRows" :key="k.key" class="lc-check lc-row-static">
                 <span>{{ k.label }}</span>
-                <span class="lc-muted">{{ k.count.toLocaleString() }} 张</span>
+                <span class="lc-muted">{{ ui('{0} 张', k.count.toLocaleString()) }}</span>
               </div>
             </div>
             <p v-for="k in batchOpKindRows" :key="`n-${k.key}`" class="lc-sub">{{ k.label }}：{{ k.note }}</p>
             <p v-for="n in batchOpNotes" :key="n" class="lc-sub">{{ n }}。</p>
-            <p class="lc-sub">不含地名查询，避免批量误耗 API 额度。</p>
+            <p class="lc-sub">{{ ui('不含地名查询，避免批量误耗 API 额度。') }}</p>
           </ConfirmDialog>
 
           <!-- 列表操作栏：批量清理缓存确认（单类或全部可清理缓存） -->
           <ConfirmDialog v-if="confirmKind === 'batch-del-cache'" :skip-id="skipId"
-            :title="batchDelCacheCtx?.title ?? '清理缓存'"
-            confirm-label="清理缓存" danger :busy="batchBusy" :error="batchOpError"
+            :title="batchDelCacheCtx?.title ?? ui('清理缓存')"
+            :confirm-label="ui('清理缓存')" danger :busy="batchBusy" :error="batchOpError"
             @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="batchDelCacheCtx">
               <p>{{ batchDelCacheCtx.body }}</p>
             </template>
-            <p v-if="offline" class="lc-sub">原图文件夹离线，重新连接后才能从原图生成缓存。</p>
+            <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
           </ConfirmDialog>
 
           <!-- 关系图：多图库切换常驻 / 按需确认 -->
           <ConfirmDialog v-if="confirmKind === 'wire-branch'" :skip-id="skipId"
-            :title="wireBranchCtx?.title ?? '切换准备方式'"
-            :confirm-label="wireBranchCtx?.confirmText ?? '确定'"
+            :title="wireBranchCtx?.title ?? ui('切换准备方式')"
+            :confirm-label="wireBranchCtx?.confirmText ?? ui('确定')"
             :danger="!!wireBranchCtx?.eviction" :busy="graphOpBusy" :error="graphOpError"
             @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="wireBranchCtx">
@@ -401,8 +401,8 @@
 
           <!-- 改高像素预览方式前的确认：批量表连带改多个图库，或改成按需会超出缓存上限 -->
           <ConfirmDialog v-if="confirmKind === 'mode'" :skip-id="skipId"
-            :title="modeConfirmCtx?.title ?? '改高像素预览方式'"
-            :confirm-label="modeConfirmCtx?.confirmText ?? '确定'"
+            :title="modeConfirmCtx?.title ?? ui('改高像素预览方式')"
+            :confirm-label="modeConfirmCtx?.confirmText ?? ui('确定')"
             :danger="!!modeConfirmCtx?.danger" :busy="batchBusy || graphOpBusy"
             @confirm="executeConfirmed" @cancel="confirmKind = null">
             <p v-for="p in modeConfirmCtx?.paragraphs ?? []" :key="p">{{ p }}</p>
@@ -410,50 +410,50 @@
 
           <!-- 残留缓存清理确认 -->
           <ConfirmDialog v-if="confirmKind === 'clean-other-cache'" :skip-id="skipId"
-            title="清理残留缓存？" confirm-label="清理" danger
+            :title="ui('清理残留缓存？')" :confirm-label="ui('清理')" danger
             :busy="cleanOtherBusy" :error="cleanOtherError"
             @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p>删除 {{ otherCacheFiles.toLocaleString() }} 个已经没有对应照片的缓存文件，腾出 {{ formatBytes(otherCacheBytes) }}。不会动任何照片和图库。</p>
+            <p>{{ ui('删除 {0} 个已经没有对应照片的缓存文件，腾出 {1}。不会动任何照片和图库。', otherCacheFiles.toLocaleString(), formatBytes(otherCacheBytes)) }}</p>
           </ConfirmDialog>
 
           <!-- 移除图库确认（单个） -->
-          <ConfirmDialog v-if="confirmKind === 'remove'" title="移除图库" confirm-label="移除" danger :busy="removing"
+          <ConfirmDialog v-if="confirmKind === 'remove'" :title="ui('移除图库')" :confirm-label="ui('移除')" danger :busy="removing"
             :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="removeTarget">
-              <p>将移除「{{ nameOf(removeTarget) }}」的 {{ removeTarget.photoCount }} 张照片记录，以及它们的缩略图和预览图。</p>
-              <p class="lc-sub">原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
+              <p>{{ ui('将移除「{0}」的 {1} 张照片记录，以及它们的缩略图和预览图。', nameOf(removeTarget), removeTarget.photoCount) }}</p>
+              <p class="lc-sub">{{ ui('原图文件不会被删除。之后重新添加这个文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。') }}</p>
             </template>
           </ConfirmDialog>
 
           <!-- 批量移除图库确认 -->
           <ConfirmDialog v-if="confirmKind === 'batch-remove'"
-            :title="`移除所选 ${batchRemoveLibs.length} 个图库`" confirm-label="移除" danger
+            :title="ui('移除所选 {0} 个图库', batchRemoveLibs.length)" :confirm-label="ui('移除')" danger
             :busy="removing" :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p>将移除以下图库的照片记录与缓存，<strong>原图不会动</strong>：</p>
+            <p>{{ ui('将移除以下图库的照片记录与缓存，') }}<strong>{{ ui('原图不会动') }}</strong>：</p>
             <div class="lc-rm-list">
               <div v-for="l in batchRemoveLibs" :key="keyOf(l)" class="lc-rm-row">
                 <span class="lc-rm-name">{{ nameOf(l) }}</span>
-                <span class="lc-rm-meta">{{ l.photoCount.toLocaleString() }} 张</span>
-                <span class="lc-rm-size">{{ allCacheReady ? formatBytes(cacheBytesByKey[keyOf(l)] ?? 0) : '统计中…' }}</span>
+                <span class="lc-rm-meta">{{ ui('{0} 张', l.photoCount.toLocaleString()) }}</span>
+                <span class="lc-rm-size">{{ allCacheReady ? formatBytes(cacheBytesByKey[keyOf(l)] ?? 0) : ui('统计中…') }}</span>
               </div>
             </div>
-            <p class="lc-sub">之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。</p>
+            <p class="lc-sub">{{ ui('之后重新添加这些文件夹可以恢复照片，但手动填写的地名和成片标记需要重做。') }}</p>
           </ConfirmDialog>
 
           <!-- 全局关系图：单类批量清理缓存确认 -->
           <ConfirmDialog v-if="confirmKind === 'batch-kind-delete'" :skip-id="skipId"
-            :title="batchKindDelCtx?.title ?? '清理缓存'" confirm-label="清理缓存" danger
+            :title="batchKindDelCtx?.title ?? ui('清理缓存')" :confirm-label="ui('清理缓存')" danger
             :busy="batchBusy" :error="batchOpError" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="batchKindDelCtx">
               <p>{{ batchKindDelCtx.body }}</p>
               <p v-if="batchKindDelCtx.note" class="lc-sub">{{ batchKindDelCtx.note }}</p>
             </template>
-            <p v-if="offline" class="lc-sub">原图文件夹离线，重新连接后才能从原图生成缓存。</p>
+            <p v-if="offline" class="lc-sub">{{ ui('原图文件夹离线，重新连接后才能从原图生成缓存。') }}</p>
           </ConfirmDialog>
 
           <!-- 全局关系图：单类批量重新生成确认 -->
           <ConfirmDialog v-if="confirmKind === 'batch-kind-rebuild'" :skip-id="skipId"
-            :title="batchKindRebuildCtx?.title ?? '全部重新生成'" confirm-label="开始重新生成"
+            :title="batchKindRebuildCtx?.title ?? ui('全部重新生成')" :confirm-label="ui('开始重新生成')"
             :busy="batchBusy" :error="batchOpError" @confirm="executeConfirmed" @cancel="confirmKind = null">
             <template v-if="batchKindRebuildCtx">
               <p>{{ batchKindRebuildCtx.body }}</p>
@@ -467,7 +467,7 @@
             <div v-if="wireToast" class="wire-toast" role="status" aria-live="polite">
               <span class="wire-toast-text">{{ wireToast.text }}</span>
               <button v-if="wireToast.canUndo" type="button" class="wire-toast-undo"
-                :disabled="graphOpBusy" @click="undoWireToast">撤销</button>
+                :disabled="graphOpBusy" @click="undoWireToast">{{ ui('撤销') }}</button>
             </div>
           </Transition>
         </div>
@@ -477,6 +477,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../composables/uiText'
+import { displayError } from '../../locales/errors'
 import ListAdd from '../ListAdd.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, reactive } from 'vue'
 import LibraryAddView, { type AddStep } from './LibraryAddView.vue'
@@ -712,7 +714,7 @@ function requestConfirm(kind: ConfirmKind, run: (id?: ConfirmChoice) => Promise<
               return
             }
           }
-          throw new Error('图库状态已变化，请重新操作')
+          throw new Error(ui('图库状态已变化，请重新操作'))
         }
       }
       if (kind === 'geocode' && !direct && skipId.value) {
@@ -732,7 +734,7 @@ function requestConfirm(kind: ConfirmKind, run: (id?: ConfirmChoice) => Promise<
     } catch (e) {
       if (current()) {
         confirmKind.value = null
-        showResult((e as Error).message || '操作失败', true)
+        showResult((e as Error).message || ui('操作失败'), true)
       }
     } finally {
       if (checkingDirect === execute) checkingDirect = undefined
@@ -797,11 +799,11 @@ const rebuildCtx = ref<RebuildCtx | null>(null)
 // 批量操作
 type CacheChoiceKey = CacheKind
 const CACHE_CHOICES: { key: CacheChoiceKey; label: string; note: string; url: string }[] = [
-  { key: 'thumb', label: '缩略图', note: '需要图库在线', url: '/api/thumbs/backfill' },
-  { key: 'mini-thumb', label: '迷你缩略图', note: '从已有缩略图生成', url: '/api/mini-thumbs/backfill' },
-  { key: 'thumbhash', label: '占位图', note: '从已有缩略图计算', url: '/api/thumbhash/backfill' },
-  { key: 'heic', label: 'HEIC 转换', note: '需要图库在线', url: '/api/heic/backfill' },
-  { key: 'preview', label: '高像素预览', note: '需要图库在线', url: '/api/previews/backfill' },
+  { key: 'thumb', get label() { return ui('缩略图') }, get note() { return ui('需要图库在线') }, url: '/api/thumbs/backfill' },
+  { key: 'mini-thumb', get label() { return ui('迷你缩略图') }, get note() { return ui('从已有缩略图生成') }, url: '/api/mini-thumbs/backfill' },
+  { key: 'thumbhash', get label() { return ui('占位图') }, get note() { return ui('从已有缩略图计算') }, url: '/api/thumbhash/backfill' },
+  { key: 'heic', get label() { return ui('HEIC 转换') }, get note() { return ui('需要图库在线') }, url: '/api/heic/backfill' },
+  { key: 'preview', get label() { return ui('高像素预览') }, get note() { return ui('需要图库在线') }, url: '/api/previews/backfill' },
 ]
 const batchBusy = ref(false)
 const batchOpMode = ref<MaintMode>('fill')
@@ -821,7 +823,7 @@ const removeError = ref('')
 const storage = useLibraryStorage(computed(() => props.show))
 const sumDiskBytes = (p: StorageParts) => p.thumbs.bytes + p.miniThumbs.bytes + p.previews.bytes + p.screenPreviews.bytes
 const sumDiskFiles = (p: StorageParts) => p.thumbs.files + p.miniThumbs.files + p.previews.files + p.screenPreviews.files
-const waitText = computed(() => (storage.failed.value ? '缓存读取失败' : '统计缓存中…'))
+const waitText = computed(() => (storage.failed.value ? ui('缓存读取失败') : ui('统计缓存中…')))
 // 服务器每次统计完成，张数和占用空间一起换成新的
 watch(() => storage.snapshot.value?.computedAt, () => {
   // 缩略图补回或丢失会改变封面，图库列表也一起重读（里面会读图库汇总）
@@ -893,7 +895,7 @@ async function readLibraries(): Promise<ListRead> {
   try {
     // 超时算读取失败，界面不能一直等着
     const res = await fetch('/api/libraries', { signal: AbortSignal.timeout(10000) })
-    if (!res.ok) throw new Error(`请求失败（${res.status}）`)
+    if (!res.ok) throw new Error(ui('请求失败（{0}）', res.status))
     const data = (await res.json()) as { libraries: LibraryInfo[] }
     listFailures.value = 0
     return { libraries: data.libraries ?? [], finished }
@@ -971,9 +973,9 @@ const cacheBytesByKey = computed<Record<string, number>>(() => {
 })
 
 const sideLabel = computed(() => {
-  const head = `${libs.value.length} 个图库，${allPhotos.value} 张，原图 ${formatSize(allOriginals.value)}`
+  const head = ui('{0} 个图库，{1} 张，原图 {2}', libs.value.length, allPhotos.value, formatSize(allOriginals.value))
   return allCacheReady.value
-    ? `${head}，缓存 ${formatBytes(allCacheBytes.value)}，打开全部图库批量管理`
+    ? ui('{0}，缓存 {1}，打开全部图库批量管理', head, formatBytes(allCacheBytes.value))
     : `${head}，${waitText.value}`
 })
 
@@ -1014,19 +1016,19 @@ function rowState(c: RowCounts | null, off = false): 'ok' | 'warn' | 'idle' {
 }
 
 function rowDesc(kind: CacheKind, c: RowCounts | null, emptyText: string): string {
-  if (!c) return '读取状态中…'
+  if (!c) return ui('读取状态中…')
   if (c.total === 0) return emptyText
   const s = kindState(c)
-  if (s === 'counting') return c.busy ?? '统计中…'
-  if (s === 'gap') return `已有 ${c.done.toLocaleString()} / ${c.total.toLocaleString()} 张${blockedNote(kind, c.blocked)}`
-  if (s === 'blocked') return `已有 ${c.done.toLocaleString()} 张，${c.blocked.toLocaleString()} 张${blockedLabel(kind)}`
-  return `已完成（${c.done.toLocaleString()} 张）`
+  if (s === 'counting') return c.busy ?? ui('统计中…')
+  if (s === 'gap') return ui('已有 {0} / {1} 张{2}', c.done.toLocaleString(), c.total.toLocaleString(), blockedNote(kind, c.blocked))
+  if (s === 'blocked') return ui('已有 {0} 张，{1} 张{2}', c.done.toLocaleString(), c.blocked.toLocaleString(), blockedLabel(kind))
+  return ui('已完成（{0} 张）', c.done.toLocaleString())
 }
 
 /** 正在清理或生成时不显示大小：手上的还是操作前的 */
 const rowBytes = (c: RowCounts | null, bytes: number) => (c?.busy ? 0 : bytes)
 
-const savedNote = (c: RowCounts | null) => (c && !c.counting ? `（已存 ${c.done.toLocaleString()} 张）` : '')
+const savedNote = (c: RowCounts | null) => (c && !c.counting ? ui('（已存 {0} 张）', c.done.toLocaleString()) : '')
 
 const PREVIEW_MODE_GROUP = '预览方式'
 
@@ -1045,27 +1047,27 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
     {
       label: '全部重新生成',
       disabled: offline || thumbMaint.busy.value || !!tTask || l.photoCount === 0,
-      disabledTip: offline ? '文件夹当前无法访问' : '',
+      disabledTip: offline ? ui('文件夹当前无法访问') : '',
       action: () => openRebuild('thumb', l),
     },
-    { hint: '会一并刷新占位图和迷你缩略图' },
+    { hint: ui('会一并刷新占位图和迷你缩略图') },
   ]
   const thumbRow = {
     key: 'thumb' as SpaceKey,
-    label: '缩略图',
+    label: ui('缩略图'),
     tone: 'sc-thumb',
     state: rowState(tc),
     desc: tTask
-      ? tTask.status === 'queued' ? '排队等待处理' : tTask.total > 0 ? `正在处理 ${tTask.processed} / ${tTask.total}` : '正在统计待处理照片'
-      : rowDesc('thumb', tc, '没有照片'),
+      ? tTask.status === 'queued' ? ui('排队等待处理') : tTask.total > 0 ? ui('正在处理 {0} / {1}', tTask.processed, tTask.total) : ui('正在统计待处理照片')
+      : rowDesc('thumb', tc, ui('没有照片')),
     sizeText: tBytes > 0 ? formatBytes(tBytes) : '—',
     bytes: tBytes,
     task: tTask,
     primary: !tTask && tc && tc.fill > 0
       ? {
-          label: '补齐',
+          label: ui('补齐'),
           disabled: offline || thumbMaint.busy.value,
-          tip: offline ? '文件夹当前无法访问' : '',
+          tip: offline ? ui('文件夹当前无法访问') : '',
           action: () => void thumbMaint.start(l.root, 'fill'),
         }
       : null,
@@ -1089,7 +1091,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
         ]
       : []),
     {
-      label: '清理缓存',
+      label: ui('清理缓存'),
       danger: true,
       disabled: miniMaint.busy.value || !!mTask || (!mc || (mc.done === 0 && mBytes === 0)),
       action: () => openDeleteCache('mini-thumb', l, mBytes, mc?.done ?? 0),
@@ -1097,20 +1099,20 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   ]
   const miniRow = {
     key: 'mini-thumb' as SpaceKey,
-    label: '迷你缩略图',
+    label: ui('迷你缩略图'),
     tone: 'sc-mini',
     state: rowState(mc, miniOff),
     desc: miniOff
-      ? `已关闭${savedNote(mc)}`
+      ? ui('已关闭{0}', savedNote(mc))
       : mTask
-        ? mTask.status === 'queued' ? '排队等待生成' : mTask.total > 0 ? `正在处理 ${mTask.processed} / ${mTask.total}` : '正在统计待生成照片'
-        : rowDesc('mini-thumb', mc, '没有照片'),
+        ? mTask.status === 'queued' ? ui('排队等待生成') : mTask.total > 0 ? ui('正在处理 {0} / {1}', mTask.processed, mTask.total) : ui('正在统计待生成照片')
+        : rowDesc('mini-thumb', mc, ui('没有照片')),
     sizeText: mBytes > 0 ? formatBytes(mBytes) : '—',
     bytes: mBytes,
     task: mTask,
     primary: !mTask && !miniOff && mc && mc.fill > 0
       ? {
-          label: '补齐',
+          label: ui('补齐'),
           disabled: miniMaint.busy.value,
           action: () => void miniMaint.start(l.root, 'fill'),
         }
@@ -1135,7 +1137,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
         ]
       : []),
     {
-      label: '清理缓存',
+      label: ui('清理缓存'),
       danger: true,
       disabled: hashMaint.busy.value || !!hTask || !hc || hc.done === 0,
       action: () => openDeleteCache('thumbhash', l, hBytes, hc?.done ?? 0),
@@ -1143,21 +1145,21 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   ]
   const hashRow = {
     key: 'thumbhash' as SpaceKey,
-    label: '占位图',
+    label: ui('占位图'),
     tone: 'sc-hash',
-    help: ['从已有缩略图计算的极小模糊占位编码（thumbhash），存在数据库里', '用于画廊、相册内页的加载过渡和查看器背景，不读原图'],
+    help: [ui('从已有缩略图计算的极小模糊占位编码（thumbhash），存在数据库里'), ui('用于画廊、相册内页的加载过渡和查看器背景，不读原图')],
     state: rowState(hc, hashOff),
     desc: hashOff
-      ? `已关闭${savedNote(hc)}`
+      ? ui('已关闭{0}', savedNote(hc))
       : hTask
-        ? hTask.status === 'queued' ? '排队等待补算' : hTask.total > 0 ? `正在处理 ${hTask.processed} / ${hTask.total}` : '正在统计待补算照片'
-        : rowDesc('thumbhash', hc, '没有照片'),
+        ? hTask.status === 'queued' ? ui('排队等待补算') : hTask.total > 0 ? ui('正在处理 {0} / {1}', hTask.processed, hTask.total) : ui('正在统计待补算照片')
+        : rowDesc('thumbhash', hc, ui('没有照片')),
     sizeText: hBytes > 0 ? formatBytes(hBytes) : '—',
     bytes: hBytes,
     task: hTask,
     primary: !hTask && !hashOff && hc && hc.fill > 0
       ? {
-          label: '补齐',
+          label: ui('补齐'),
           disabled: hashMaint.busy.value,
           action: () => void hashMaint.start(l.root, 'fill'),
         }
@@ -1176,14 +1178,14 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
           {
             label: '全部重新生成',
             disabled: offline || heicMaint.busy.value || !!eTask || !ec || ec.total === 0,
-            disabledTip: offline ? '文件夹当前无法访问' : '',
+            disabledTip: offline ? ui('文件夹当前无法访问') : '',
             action: () => openRebuild('heic', l),
           },
           { divider: true },
         ]
       : []),
     {
-      label: '清理缓存',
+      label: ui('清理缓存'),
       danger: true,
       disabled: heicMaint.busy.value || !!eTask || (!ec || (ec.done === 0 && eBytes === 0)),
       action: () => openDeleteCache('heic', l, eBytes, ec?.done ?? 0),
@@ -1191,22 +1193,22 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   ]
   const heicRow = {
     key: 'heic' as SpaceKey,
-    label: 'HEIC 转换',
+    label: ui('HEIC 转换'),
     tone: 'sc-heic',
     state: rowState(ec, heicOff),
     desc: heicOff
-      ? `已关闭${savedNote(ec)}`
+      ? ui('已关闭{0}', savedNote(ec))
       : eTask
-        ? eTask.status === 'queued' ? '排队等待转换' : eTask.total > 0 ? `正在转换 ${eTask.processed} / ${eTask.total}` : '正在统计 HEIC 照片'
-        : rowDesc('heic', ec, '没有 HEIC 照片'),
+        ? eTask.status === 'queued' ? ui('排队等待转换') : eTask.total > 0 ? ui('正在转换 {0} / {1}', eTask.processed, eTask.total) : ui('正在统计 HEIC 照片')
+        : rowDesc('heic', ec, ui('没有 HEIC 照片')),
     sizeText: eBytes > 0 ? formatBytes(eBytes) : '—',
     bytes: eBytes,
     task: eTask,
     primary: !eTask && !heicOff && ec && ec.fill > 0
       ? {
-          label: '补齐',
+          label: ui('补齐'),
           disabled: offline || heicMaint.busy.value,
-          tip: offline ? '文件夹当前无法访问' : '',
+          tip: offline ? ui('文件夹当前无法访问') : '',
           action: () => void heicMaint.start(l.root, 'fill'),
         }
       : null,
@@ -1250,7 +1252,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
           {
             label: '全部重新生成',
             disabled: offline || pvMaint.busy.value || !!pTask,
-            disabledTip: offline ? '文件夹当前无法访问' : '',
+            disabledTip: offline ? ui('文件夹当前无法访问') : '',
             action: () => openRebuild('preview', l),
           },
         ]
@@ -1259,7 +1261,7 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
       ? [
           ...(onDemand || !pc.total ? [{ divider: true }] : []),
           {
-            label: '清理缓存',
+            label: ui('清理缓存'),
             danger: true,
             disabled: pvMaint.busy.value || !!pTask,
             action: () => openDeleteCache('preview', l, pBytes, pc.done),
@@ -1269,39 +1271,39 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   ]
   const previewRow = {
     key: 'preview' as SpaceKey,
-    label: '高像素预览',
+    label: ui('高像素预览'),
     tone: 'sc-preview',
     tag: modeLabel,
     tagTip: PREVIEW_MODE_COPY[l.previewMode].tip,
     help: [
-      '给约 1250 万像素以上的照片另存一份屏幕大小的预览，打开查看器时先显示它',
-      `常驻：${PREVIEW_MODE_COPY.eager.tip}`,
-      `按需：${PREVIEW_MODE_COPY['on-demand'].tip}`,
+      ui('给约 1250 万像素以上的照片另存一份屏幕大小的预览，打开查看器时先显示它'),
+      ui('常驻：{0}', PREVIEW_MODE_COPY.eager.tip),
+      ui('按需：{0}', PREVIEW_MODE_COPY['on-demand'].tip),
     ],
     state: rowState(pc, onDemand),
     desc: pTask
-      ? pTask.status === 'queued' ? '排队等待处理' : pTask.total > 0 ? `正在处理 ${pTask.processed} / ${pTask.total}` : '正在统计高像素照片'
+      ? pTask.status === 'queued' ? ui('排队等待处理') : pTask.total > 0 ? ui('正在处理 {0} / {1}', pTask.processed, pTask.total) : ui('正在统计高像素照片')
       : !pc
-        ? '读取状态中…'
+        ? ui('读取状态中…')
         : pc.total === 0
-          ? '没有高像素照片'
+          ? ui('没有高像素照片')
           : pvSkip === 'off'
-            ? `已关闭${pc.done > 0 ? savedNote(pc) : ''}`
+            ? ui('已关闭{0}', pc.done > 0 ? savedNote(pc) : '')
             : pc.counting
-              ? pc.busy ?? '统计中…'
+              ? pc.busy ?? ui('统计中…')
               : pvSkip === 'on-demand'
-                ? `已存 ${pc.done.toLocaleString()} / ${pc.total.toLocaleString()} 张`
+                ? ui('已存 {0} / {1} 张', pc.done.toLocaleString(), pc.total.toLocaleString())
                 : pc.fill === 0 && pc.blocked === 0
-                  ? `已完成（${pc.done.toLocaleString()} / ${pc.total.toLocaleString()} 张）`
-                  : rowDesc('preview', pc, '没有高像素照片'),
+                  ? ui('已完成（{0} / {1} 张）', pc.done.toLocaleString(), pc.total.toLocaleString())
+                  : rowDesc('preview', pc, ui('没有高像素照片')),
     sizeText: pBytes > 0 ? formatBytes(pBytes) : '—',
     bytes: pBytes,
     task: pTask,
     primary: !pTask && !onDemand && pc && pc.fill > 0
       ? {
-          label: '补齐',
+          label: ui('补齐'),
           disabled: offline || pvMaint.busy.value,
-          tip: offline ? '文件夹当前无法访问' : '',
+          tip: offline ? ui('文件夹当前无法访问') : '',
           action: () => void pvMaint.start(l.root, 'fill'),
         }
       : null,
@@ -1312,18 +1314,18 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const sTask = scanTaskOf(l)
   const scanRow = {
     key: 'scan' as SpaceKey,
-    label: '扫描',
+    label: ui('扫描'),
     tone: 'sc-info',
     isDot: true,
     state: (l.lastScanAt ? 'ok' : 'idle') as 'ok' | 'idle',
     desc: sTask
-      ? sTask.status === 'queued' ? '排队等待扫描' : sTask.total > 0 ? `正在扫描 ${sTask.processed} / ${sTask.total}` : '正在统计文件'
+      ? sTask.status === 'queued' ? ui('排队等待扫描') : sTask.total > 0 ? ui('正在扫描 {0} / {1}', sTask.processed, sTask.total) : ui('正在统计文件')
       : formatLastScan(l.lastScanAt),
     sizeText: '—',
     task: sTask,
     primary: !sTask
       ? {
-          label: '重新扫描',
+          label: ui('重新扫描'),
           disabled: updateDisabled(l) || rescanOpen.value,
           tip: updateTitle(l),
           action: () => openRescan(),
@@ -1335,34 +1337,34 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   const gTask = geoTaskOf(l)
   const geoMenu: RowMenuItem[] = [
     {
-      label: estimating.value === 'refresh' ? '估算中…' : '全部重新查询…',
+      label: estimating.value === 'refresh' ? ui('估算中…') : ui('全部重新查询…'),
       disabled: refreshDisabled(l),
       disabledTip: refreshTitle(l),
       action: () => void askGeocode('refresh'),
     },
-    { hint: '会消耗地图服务 API 额度，手动改过的地名保留' },
+    { hint: ui('会消耗地图服务 API 额度，手动改过的地名保留') },
   ]
   const geoRow = {
     key: 'geocode' as SpaceKey,
-    label: '地名',
+    label: ui('地名'),
     tone: 'sc-info',
     isDot: true,
     help: [
-      '按照片的 GPS 坐标向地图服务查询地名',
-      '补全缺失：只查询还没有地名的地点',
-      '全部重新查询：重新查询所有地点，手动填写的地名保留',
+      ui('按照片的 GPS 坐标向地图服务查询地名'),
+      ui('补全缺失：只查询还没有地名的地点'),
+      ui('全部重新查询：重新查询所有地点，手动填写的地名保留'),
     ],
     state: (l.placeGroups === 0 ? 'idle' : l.pendingGroups === 0 ? 'ok' : 'warn') as 'ok' | 'warn' | 'idle',
     desc: l.placeGroups === 0
-      ? '没有带坐标的照片'
+      ? ui('没有带坐标的照片')
       : gTask
-        ? gTask.status === 'queued' ? '排队等待查询' : gTask.total > 0 ? `正在查询 ${gTask.processed} / ${gTask.total}` : '正在统计需要查询的地点'
-        : `已有 ${l.namedGroups.toLocaleString()} / ${l.placeGroups.toLocaleString()} 个地点`,
+        ? gTask.status === 'queued' ? ui('排队等待查询') : gTask.total > 0 ? ui('正在查询 {0} / {1}', gTask.processed, gTask.total) : ui('正在统计需要查询的地点')
+        : ui('已有 {0} / {1} 个地点', l.namedGroups.toLocaleString(), l.placeGroups.toLocaleString()),
     sizeText: '—',
     task: gTask,
     primary: !gTask && l.pendingGroups > 0
       ? {
-          label: estimating.value === 'fill' ? '估算中…' : '查询地名',
+          label: estimating.value === 'fill' ? ui('估算中…') : ui('查询地名'),
           disabled: fillDisabled(l),
           tip: fillTitle(l),
           action: () => void askGeocode('fill'),
@@ -1372,9 +1374,9 @@ const maintGroups = computed<MaintGroupSpec[]>(() => {
   }
 
   return [
-    { title: '照片信息', rows: [scanRow, geoRow] },
-    { title: '相册墙', rows: [thumbRow, miniRow, hashRow] },
-    { title: '查看器', rows: [heicRow, previewRow] },
+    { title: ui('照片信息'), rows: [scanRow, geoRow] },
+    { title: ui('相册墙'), rows: [thumbRow, miniRow, hashRow] },
+    { title: ui('查看器'), rows: [heicRow, previewRow] },
   ]
 })
 
@@ -1390,25 +1392,25 @@ const maintRowsByKey = computed<Partial<Record<string, MaintRowSpec>>>(() => {
 const removeDisabled = computed(() => blockingTask.value || removing.value)
 // 有任何后台任务（扫描、地名、缩略图、预览等）排队或运行时不能重新指定位置：任务正在按旧路径读写
 const relocateDisabled = computed(() => activeTasks.value.length > 0)
-const relocateTitle = computed(() => (activeTasks.value.length > 0 ? '有扫描等任务在进行，结束后才能重新指定位置' : ''))
-const removeTitle = computed(() => (blockingTask.value ? '有扫描或地名任务在进行，结束后才能移除' : ''))
-const geoTitle = computed(() => (geoMode.value === 'fill' ? '补全缺失的地名' : '全部重新查询地名'))
+const relocateTitle = computed(() => (activeTasks.value.length > 0 ? ui('有扫描等任务在进行，结束后才能重新指定位置') : ''))
+const removeTitle = computed(() => (blockingTask.value ? ui('有扫描或地名任务在进行，结束后才能移除') : ''))
+const geoTitle = computed(() => (geoMode.value === 'fill' ? ui('补全缺失的地名') : ui('全部重新查询地名')))
 const geoBody = computed(() =>
   geoMode.value === 'fill'
-    ? '还没有地名，将逐个向地图服务查询。'
-    : '将全部重新查询，已有的自动地名会被新结果替换。',
+    ? ui('还没有地名，将逐个向地图服务查询。')
+    : ui('将全部重新查询，已有的自动地名会被新结果替换。'),
 )
-const PROVIDERS: Record<string, string> = { amap: '高德', mapbox: 'Mapbox', google: 'Google' }
-const SKUS: Record<string, string> = { regeo: '逆地理', geocode: '地理编码', nearby_pro: '周边地点' }
+const PROVIDERS: Record<string, string> = { get amap() { return ui('高德') }, mapbox: 'Mapbox', google: 'Google' }
+const SKUS: Record<string, string> = { get regeo() { return ui('逆地理') }, get geocode() { return ui('地理编码') }, get nearby_pro() { return ui('周边地点') } }
 const providerName = (p: string) => PROVIDERS[p] ?? p
 const skuName = (s: string) => SKUS[s] ?? s
 
 async function errOf(res: Response): Promise<string> {
   try {
     const d = await res.json()
-    if (d?.error) return String(d.error)
+    if (d?.error) return displayError(String(d.error))
   } catch { /* 无 JSON */ }
-  return `请求失败（${res.status}）`
+  return ui('请求失败（{0}）', res.status)
 }
 
 async function postJson(url: string, body: unknown, method = 'POST') {
@@ -1471,7 +1473,7 @@ async function load() {
     }
     void loadMaintSummary()
   } catch (e: any) {
-    error.value = e?.message || '加载图库失败'
+    error.value = e?.message || ui('加载图库失败')
   } finally {
     loading.value = false
   }
@@ -1496,10 +1498,10 @@ onBeforeUnmount(subscribeLibraryEvents(() => {
 
 const ym = (iso: string) => iso.slice(0, 7)
 function spanText(l: LibraryInfo) {
-  if (!l.dateFrom && !l.dateTo) return '无拍摄时间'
+  if (!l.dateFrom && !l.dateTo) return ui('无拍摄时间')
   const a = ym((l.dateFrom || l.dateTo)!)
   const b = ym((l.dateTo || l.dateFrom)!)
-  return a === b ? a : `${a} 至 ${b}`
+  return a === b ? a : ui('{0} 至 {1}', a, b)
 }
 
 function gpsPercent(l: LibraryInfo) {
@@ -1512,17 +1514,17 @@ function updateDisabled(l: LibraryInfo) {
   return !updatable(l)
 }
 function updateTitle(l: LibraryInfo) {
-  if (l.root === null) return '未归属的照片没有可扫描的文件夹'
-  if (!l.online) return '文件夹当前无法访问'
-  if (scanTaskOf(l)) return '正在扫描'
+  if (l.root === null) return ui('未归属的照片没有可扫描的文件夹')
+  if (!l.online) return ui('文件夹当前无法访问')
+  if (scanTaskOf(l)) return ui('正在扫描')
   return ''
 }
 function openDisabled(l: LibraryInfo) {
   return l.root === null || !l.online
 }
 function openTitle(l: LibraryInfo) {
-  if (l.root === null) return '未归属的照片没有对应的文件夹'
-  if (!l.online) return '文件夹当前无法访问'
+  if (l.root === null) return ui('未归属的照片没有对应的文件夹')
+  if (!l.online) return ui('文件夹当前无法访问')
   return ''
 }
 
@@ -1533,7 +1535,7 @@ async function openFolder(l: LibraryInfo) {
   try {
     await postJson('/api/libraries/open', { root: l.root })
   } catch (e: any) {
-    openError.value = e?.message || '打开文件夹失败'
+    openError.value = e?.message || ui('打开文件夹失败')
     openErrTimer = setTimeout(() => (openError.value = ''), 5000)
   }
 }
@@ -1543,14 +1545,14 @@ function geoBase(l: LibraryInfo) {
   return !!geoTaskOf(l) || estimating.value !== null || (l.root !== null && !l.online) || l.placeGroups === 0
 }
 function geoBaseTitle(l: LibraryInfo) {
-  if (l.root !== null && !l.online) return '文件夹当前无法访问'
-  if (l.placeGroups === 0) return '这个图库没有带坐标的照片'
+  if (l.root !== null && !l.online) return ui('文件夹当前无法访问')
+  if (l.placeGroups === 0) return ui('这个图库没有带坐标的照片')
   return ''
 }
 const fillDisabled = (l: LibraryInfo) => geoBase(l) || l.pendingGroups === 0
-const fillTitle = (l: LibraryInfo) => geoBaseTitle(l) || (l.pendingGroups === 0 ? '没有缺失的地名' : '')
+const fillTitle = (l: LibraryInfo) => geoBaseTitle(l) || (l.pendingGroups === 0 ? ui('没有缺失的地名') : '')
 const refreshDisabled = (l: LibraryInfo) => geoBase(l) || l.placeGroups === 0
-const refreshTitle = (l: LibraryInfo) => geoBaseTitle(l) || (l.placeGroups === 0 ? '这个图库没有地点' : '')
+const refreshTitle = (l: LibraryInfo) => geoBaseTitle(l) || (l.placeGroups === 0 ? ui('这个图库没有地点') : '')
 
 async function askGeocode(mode: GeocodeMode) {
   const l = cur.value
@@ -1560,7 +1562,7 @@ async function askGeocode(mode: GeocodeMode) {
   try {
     const est = (await postJson('/api/libraries/geocode/estimate', { root: l.root, mode })) as Estimate
     if (est.targetGroups === 0) {
-      showResult('没有需要查询的地点')
+      showResult(ui('没有需要查询的地点'))
       await reloadList()
       return
     }
@@ -1568,7 +1570,7 @@ async function askGeocode(mode: GeocodeMode) {
     estimate.value = est
     await requestConfirm('geocode', (id) => startGeocode(l, mode, id), [l], [], canSkipGeocode(mode, est.calls))
   } catch (e: any) {
-    showResult(e?.message || '估算失败', true)
+    showResult(e?.message || ui('估算失败'), true)
   } finally {
     estimating.value = null
   }
@@ -1579,17 +1581,17 @@ async function startGeocode(l: LibraryInfo, mode: GeocodeMode, remember?: Confir
   try {
     const d = (await postJson('/api/libraries/geocode', { root: l.root, mode })) as { started: boolean; total: number; task?: TaskInfo }
     if (!d.started) {
-      showResult('没有需要查询的地点')
+      showResult(ui('没有需要查询的地点'))
       await reloadList()
       return
     }
     if (d.task) {
       adoptTask(d.task)
-      if (tasks.value.some((t) => t.id === d.task?.id && isActive(t))) showResult('已提交地名查询任务')
+      if (tasks.value.some((t) => t.id === d.task?.id && isActive(t))) showResult(ui('已提交地名查询任务'))
       trackConfirmedTasks([d.task.id], remember)
     }
   } catch (e: any) {
-    showResult(e?.message || '启动失败', true)
+    showResult(e?.message || ui('启动失败'), true)
   }
 }
 
@@ -1597,27 +1599,27 @@ async function startGeocode(l: LibraryInfo, mode: GeocodeMode, remember?: Confir
 function openDeleteCache(key: DelCacheCtx['key'], l: LibraryInfo, bytes: number, count: number) {
   if (checkingDirect || delCacheBusy.value) return
   delCacheError.value = ''
-  const sizeDesc = bytes > 0 ? `，可腾出约 ${formatBytes(bytes)}` : ''
+  const sizeDesc = bytes > 0 ? ui('，可腾出约 {0}', formatBytes(bytes)) : ''
   const map: Record<DelCacheCtx['key'], Omit<DelCacheCtx, 'key' | 'root'>> = {
     'mini-thumb': {
-      title: '清理迷你缩略图缓存',
-      body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 张迷你缩略图${sizeDesc}。`,
+      title: ui('清理迷你缩略图缓存'),
+      body: ui('将清理「{0}」已存的 {1} 张迷你缩略图{2}。', nameOf(l), count.toLocaleString(), sizeDesc),
       note: cleanupNote('mini-thumb', [l]),
     },
     thumbhash: {
-      title: '清理占位图缓存',
-      body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 条占位图数据${sizeDesc}。`,
+      title: ui('清理占位图缓存'),
+      body: ui('将清理「{0}」已存的 {1} 条占位图数据{2}。', nameOf(l), count.toLocaleString(), sizeDesc),
       note: cleanupNote('thumbhash', [l]),
     },
     heic: {
-      title: '清理 HEIC 转换缓存',
-      body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 个 HEIC 转换文件${sizeDesc}。`,
-      note: `原图不受影响。${cleanupNote('heic', [l])}`,
+      title: ui('清理 HEIC 转换缓存'),
+      body: ui('将清理「{0}」已存的 {1} 个 HEIC 转换文件{2}。', nameOf(l), count.toLocaleString(), sizeDesc),
+      note: ui('原图不受影响。{0}', cleanupNote('heic', [l])),
     },
     preview: {
-      title: '清理高像素预览缓存',
-      body: `将清理「${nameOf(l)}」已存的 ${count.toLocaleString()} 张高像素预览${sizeDesc}。`,
-      note: `原图不受影响。${cleanupNote('preview', [l])}`,
+      title: ui('清理高像素预览缓存'),
+      body: ui('将清理「{0}」已存的 {1} 张高像素预览{2}。', nameOf(l), count.toLocaleString(), sizeDesc),
+      note: ui('原图不受影响。{0}', cleanupNote('preview', [l])),
     },
   }
   delCacheCtx.value = { key, root: l.root, ...map[key] }
@@ -1636,13 +1638,13 @@ async function doDeleteCache(remember?: ConfirmChoice) {
       : ctx.key === 'heic' ? heicMaint
       : pvMaint
     await hook.remove(ctx.root)
-    showResult('已清理缓存')
+    showResult(ui('已清理缓存'))
     void rememberConfirm(remember)
     confirmKind.value = null
     void storage.load()
     void loadMaintSummary()
   } catch (e: any) {
-    delCacheError.value = e?.message || '删除失败'
+    delCacheError.value = e?.message || ui('删除失败')
     if (!confirmKind.value) showResult(delCacheError.value, true)
   } finally {
     delCacheBusy.value = false
@@ -1665,25 +1667,25 @@ function openRebuild(key: RebuildCtx['key'], l: LibraryInfo) {
   const totalPv = s?.previewEligible ?? 0
   const map: Record<RebuildCtx['key'], Omit<RebuildCtx, 'key' | 'root'>> = {
     thumb: {
-      title: '全部重新生成缩略图',
-      body: `将读取「${nameOf(l)}」的 ${totalThumb.toLocaleString()} 张原图，重新生成缩略图。`,
-      note: '本次会一并刷新占位图和迷你缩略图。',
+      title: ui('全部重新生成缩略图'),
+      body: ui('将读取「{0}」的 {1} 张原图，重新生成缩略图。', nameOf(l), totalThumb.toLocaleString()),
+      note: ui('本次会一并刷新占位图和迷你缩略图。'),
     },
     'mini-thumb': {
-      title: '全部重新生成迷你缩略图',
-      body: `将从「${nameOf(l)}」现有的缩略图重新生成 ${totalMini.toLocaleString()} 张迷你缩略图。`,
+      title: ui('全部重新生成迷你缩略图'),
+      body: ui('将从「{0}」现有的缩略图重新生成 {1} 张迷你缩略图。', nameOf(l), totalMini.toLocaleString()),
     },
     thumbhash: {
-      title: '全部重新生成占位图',
-      body: `将从「${nameOf(l)}」现有的缩略图重新计算 ${totalHash.toLocaleString()} 张占位图。`,
+      title: ui('全部重新生成占位图'),
+      body: ui('将从「{0}」现有的缩略图重新计算 {1} 张占位图。', nameOf(l), totalHash.toLocaleString()),
     },
     heic: {
-      title: '全部重新生成 HEIC 转换',
-      body: `将读取「${nameOf(l)}」的 ${totalHeic.toLocaleString()} 张 HEIC 原图并重新转换。`,
+      title: ui('全部重新生成 HEIC 转换'),
+      body: ui('将读取「{0}」的 {1} 张 HEIC 原图并重新转换。', nameOf(l), totalHeic.toLocaleString()),
     },
     preview: {
-      title: '全部重新生成高像素预览',
-      body: `将读取「${nameOf(l)}」的 ${totalPv.toLocaleString()} 张高像素原图并重新生成预览。`,
+      title: ui('全部重新生成高像素预览'),
+      body: ui('将读取「{0}」的 {1} 张高像素原图并重新生成预览。', nameOf(l), totalPv.toLocaleString()),
     },
   }
   rebuildCtx.value = { key, root: l.root, ...map[key] }
@@ -1702,11 +1704,11 @@ async function doRebuildCache(remember?: ConfirmChoice) {
     : pvMaint
   try {
     const task = await hook.start(ctx.root, 'rebuild')
-    if (!task) return showResult('未能加入重新生成队列', true)
-    if (tasks.value.some((t) => t.id === task.id && isActive(t))) showResult('已将重新生成任务加入队列')
+    if (!task) return showResult(ui('未能加入重新生成队列'), true)
+    if (tasks.value.some((t) => t.id === task.id && isActive(t))) showResult(ui('已将重新生成任务加入队列'))
     trackConfirmedTasks([task.id], remember)
   } catch (e) {
-    showResult('启动失败：' + (e as Error).message, true)
+    showResult(ui('启动失败：') + (e as Error).message, true)
   }
 }
 
@@ -1725,7 +1727,7 @@ async function evictionOf(changes: SettingChange[]): Promise<EvictionCopy | null
     })) as EvictionEstimate
     return evictionCopy(estimate)
   } catch (e: any) {
-    throw new Error(`读取缓存占用失败（${e?.message || e}），设置未改`)
+    throw new Error(ui('读取缓存占用失败（{0}），设置未改', e?.message || e))
   }
 }
 
@@ -1739,7 +1741,7 @@ function askMode(targets: LibraryInfo[], confirm: ModeConfirm, run: () => Promis
 }
 
 function askEvict(targets: LibraryInfo[], copy: EvictionCopy, run: () => Promise<boolean>) {
-  return askMode(targets, { title: copy.title, paragraphs: [copy.body], confirmText: '改成按需', danger: true }, run)
+  return askMode(targets, { title: copy.title, paragraphs: [copy.body], confirmText: ui('改成按需'), danger: true }, run)
 }
 
 async function doConfirmMode(remember?: ConfirmChoice) {
@@ -1760,7 +1762,7 @@ async function onTableSetMode(targets: LibraryInfo[], mode: PreviewMode, confirm
     const eviction = await evictionOf([{ kind: 'preview-mode', roots, mode }])
     await askMode(targets, rowModeConfirm(targets, mode, eviction), () => applyPreviewModes(roots, mode))
   } catch (e: any) {
-    showResult(`设置失败：${e?.message || e}`, true)
+    showResult(ui('设置失败：{0}', e?.message || e), true)
   } finally {
     batchBusy.value = false
   }
@@ -1776,7 +1778,7 @@ async function setPreviewModes(roots: (string | null)[], mode: PreviewMode) {
     if (copy) await askEvict(modeTargets([{ kind: 'preview-mode', roots, mode }]), copy, () => applyPreviewModes(roots, mode))
     else await applyPreviewModes(roots, mode)
   } catch (e: any) {
-    showResult(`设置失败：${e?.message || e}`, true)
+    showResult(ui('设置失败：{0}', e?.message || e), true)
   } finally {
     batchBusy.value = false
   }
@@ -1792,11 +1794,11 @@ async function applyPreviewModes(roots: (string | null)[], mode: PreviewMode) {
     })
     void storage.load()
     void loadMaintSummary()
-    if (res?.evicted > 0) showResult(`已清理 ${res.evicted} 张高像素预览，腾出 ${formatBytes(res.freedBytes)}`)
-    else showResult('已修改高像素预览方式')
+    if (res?.evicted > 0) showResult(ui('已清理 {0} 张高像素预览，腾出 {1}', res.evicted, formatBytes(res.freedBytes)))
+    else showResult(ui('已修改高像素预览方式'))
     return true
   } catch (e: any) {
-    showResult(`设置失败：${e?.message || e}`, true)
+    showResult(ui('设置失败：{0}', e?.message || e), true)
     return false
   } finally {
     batchBusy.value = false
@@ -1860,9 +1862,9 @@ async function runBatchOp(remember?: ConfirmChoice) {
     }
     confirmKind.value = null
     const queued = ids.length
-    if (failed) showResult(failed + ' 项任务未能加入队列', true)
+    if (failed) showResult(failed + ui(' 项任务未能加入队列'), true)
     trackConfirmedTasks(ids, failed ? undefined : remember)
-    if ((!queued && !failed) || tasks.value.some((t) => isActive(t) && ids.includes(t.id))) showResult(queued > 0 ? `已将 ${queued} 项${mode === 'fill' ? '补齐' : '重新生成'}任务加入队列` : '没有需要处理的内容')
+    if ((!queued && !failed) || tasks.value.some((t) => isActive(t) && ids.includes(t.id))) showResult(queued > 0 ? ui('已将 {0} 项{1}任务加入队列', queued, mode === 'fill' ? ui('补齐') : ui('重新生成')) : ui('没有需要处理的内容'))
   } finally {
     batchBusy.value = false
   }
@@ -1899,15 +1901,15 @@ async function doCleanOtherCache(remember?: ConfirmChoice) {
   cleanOtherError.value = ''
   try {
     const result = await authJson('/api/libraries/orphan-cache', 'DELETE')
-    if (result.failedFiles) showResult(result.failedFiles + ' 个文件清理失败', true)
+    if (result.failedFiles) showResult(result.failedFiles + ui(' 个文件清理失败'), true)
     else {
-      showResult('已清理残留缓存，腾出 ' + formatBytes(result.freedBytes))
+      showResult(ui('已清理残留缓存，腾出 ') + formatBytes(result.freedBytes))
       void rememberConfirm(remember)
     }
     confirmKind.value = null
     void storage.load()
   } catch (e: any) {
-    cleanOtherError.value = `清理失败：${e?.message || e}`
+    cleanOtherError.value = ui('清理失败：{0}', e?.message || e)
     if (!confirmKind.value) showResult(cleanOtherError.value, true)
   } finally {
     cleanOtherBusy.value = false
@@ -1980,13 +1982,13 @@ async function runWireChanges(
       updateRememberedModes({ ...prevMemory, ...memoryPatch })
     }
     void refreshAfterWireChange()
-    const text = evicted > 0 ? `${successText}，已清理 ${evicted} 张预览` : successText
+    const text = evicted > 0 ? ui('{0}，已清理 {1} 张预览', successText, evicted) : successText
     showWireToast({ text, canUndo: true, undoChanges, prevMemory, evicted }, 5000)
     return true
   } catch (e: any) {
     displayLibs.value = prevLibs
     updateRememberedModes(prevMemory)
-    showResult(`修改失败：${e?.message || e}`, true)
+    showResult(ui('修改失败：{0}', e?.message || e), true)
     return false
   } finally {
     graphOpBusy.value = false
@@ -2007,7 +2009,7 @@ async function undoWireToast() {
     copy = await evictionOf(undoChanges)
   } catch (e: any) {
     graphOpBusy.value = false
-    showResult(`撤销失败：${e?.message || e}`, true)
+    showResult(ui('撤销失败：{0}', e?.message || e), true)
     return
   }
   graphOpBusy.value = false
@@ -2034,15 +2036,15 @@ async function applyUndo(undoChanges: SettingChange[], restoreMemory: Remembered
     updateRememberedModes(restoreMemory)
     void refreshAfterWireChange()
     // 撤销只改回设置，清掉的预览文件不会回来
-    const text = evicted > 0 ? `已撤销设置，已清理 ${evicted} 张预览`
-      : clearedBefore > 0 ? '已撤销设置，清理掉的预览未恢复'
-      : '已撤销'
+    const text = evicted > 0 ? ui('已撤销设置，已清理 {0} 张预览', evicted)
+      : clearedBefore > 0 ? ui('已撤销设置，清理掉的预览未恢复')
+      : ui('已撤销')
     showWireToast({ text, canUndo: false }, clearedBefore > 0 || evicted > 0 ? 4000 : 2200)
     return true
   } catch (e: any) {
     displayLibs.value = prevLibs
     updateRememberedModes(prevMemory)
-    showResult(`撤销失败：${e?.message || e}`, true)
+    showResult(ui('撤销失败：{0}', e?.message || e), true)
     return false
   } finally {
     graphOpBusy.value = false
@@ -2052,40 +2054,40 @@ async function applyUndo(undoChanges: SettingChange[], restoreMemory: Remembered
 function wireSuccessMessage(plan: Extract<WirePlan, { type: 'apply' }>): string {
   const labelOfNode = (k?: string) => {
     if (!k) return ''
-    if (k === 'preview') return '高像素预览'
+    if (k === 'preview') return ui('高像素预览')
     if (k === 'heic' || k === 'mini-thumb' || k === 'thumbhash' || k === 'geocode') return FEATURE_LABELS[k]
     return k
   }
   const targetLabel =
     plan.featureOrPreview === 'preview'
-      ? '高像素预览'
+      ? ui('高像素预览')
       : plan.featureOrPreview === 'preview-branch'
         ? ''
         : FEATURE_LABELS[plan.featureOrPreview]
 
-  if (plan.action === 'connect') return `已开启 ${targetLabel}`
-  if (plan.action === 'connect-rest') return `已为其余 ${plan.affectedCount} 个图库开启 ${targetLabel}`
+  if (plan.action === 'connect') return ui('已开启 {0}', targetLabel)
+  if (plan.action === 'connect-rest') return ui('已为其余 {0} 个图库开启 {1}', plan.affectedCount, targetLabel)
   if (plan.action === 'disconnect') {
-    const scopePart = plan.affectedCount > 1 ? `${plan.affectedCount} 个图库的 ` : ''
+    const scopePart = plan.affectedCount > 1 ? ui('{0} 个图库的 ', plan.affectedCount) : ''
     return plan.featureOrPreview === 'geocode'
-      ? `已关闭 ${scopePart}${targetLabel}`
-      : `已关闭 ${scopePart}${targetLabel}，已有缓存保留`
+      ? ui('已关闭 {0}{1}', scopePart, targetLabel)
+      : ui('已关闭 {0}{1}，已有缓存保留', scopePart, targetLabel)
   }
   if (plan.action === 'switch-branch') {
-    const toLabel = plan.toBranch === 'eager' ? '常驻' : '按需'
-    return `「${nameOf(plan.targets[0])}」改成${toLabel}`
+    const toLabel = plan.toBranch === 'eager' ? ui('常驻') : ui('按需')
+    return ui('「{0}」改成{1}', nameOf(plan.targets[0]), toLabel)
   }
   // rewire
-  return `已开启 ${labelOfNode(plan.toNode)}，已关闭 ${labelOfNode(plan.fromNode)}`
+  return ui('已开启 {0}，已关闭 {1}', labelOfNode(plan.toNode), labelOfNode(plan.fromNode))
 }
 
 async function onWirePlan(plan: WirePlan) {
   if (checkingDirect || batchBusy.value || graphOpBusy.value || plan.type === 'noop') return
   if (plan.type === 'blocked') {
     const msg =
-      plan.reason === 'locked-thumb' ? '缩略图不能关闭'
-      : plan.reason === 'locked-gps' ? '位置 GPS 不能关闭'
-      : plan.reason === 'last-preview-branch' ? '高像素预览需保留常驻或按需之一；要关闭高像素预览，拖开原图到它的连线'
+      plan.reason === 'locked-thumb' ? ui('缩略图不能关闭')
+      : plan.reason === 'locked-gps' ? ui('位置 GPS 不能关闭')
+      : plan.reason === 'last-preview-branch' ? ui('高像素预览需保留常驻或按需之一；要关闭高像素预览，拖开原图到它的连线')
       : ''
     if (msg) showWireToast({ text: msg, canUndo: false }, 2600)
     return
@@ -2096,25 +2098,25 @@ async function onWirePlan(plan: WirePlan) {
   try {
     copy = await evictionOf(plan.changes)
   } catch (e: any) {
-    showResult(`修改失败：${e?.message || e}`, true)
+    showResult(ui('修改失败：{0}', e?.message || e), true)
     return
   } finally {
     batchBusy.value = false
   }
   if (plan.type === 'confirm-branch') {
-    const fromLabel = plan.fromBranch === 'eager' ? '常驻' : '按需'
-    const toLabel = plan.toBranch === 'eager' ? '常驻' : '按需'
+    const fromLabel = plan.fromBranch === 'eager' ? ui('常驻') : ui('按需')
+    const toLabel = plan.toBranch === 'eager' ? ui('常驻') : ui('按需')
     graphOpError.value = ''
     wireBranchCtx.value = {
-      title: `把 ${plan.targets.length} 个${fromLabel}图库都改成${toLabel}？`,
+      title: ui('把 {0} 个{1}图库都改成{2}？', plan.targets.length, fromLabel, toLabel),
       // 多图库本来就要确认：清理多少并进同一个框，不再弹第二次
-      body: '只改部分图库时，在下方「各图库明细」里逐个切换。',
+      body: ui('只改部分图库时，在下方「各图库明细」里逐个切换。'),
       eviction: copy,
-      confirmText: `改成${toLabel}`,
+      confirmText: ui('改成{0}', toLabel),
       changes: plan.changes,
       undoChanges: plan.undoChanges,
       memoryPatch: plan.memoryPatch,
-      doneText: `已把 ${plan.targets.length} 个${fromLabel}图库改成${toLabel}`,
+      doneText: ui('已把 {0} 个{1}图库改成{2}', plan.targets.length, fromLabel, toLabel),
     }
     return requestConfirm('wire-branch', doConfirmWireBranch, modeTargets(plan.changes))
   }
@@ -2152,23 +2154,23 @@ function askBatchDeleteCache(payload: { libs: LibraryInfo[]; kinds: CleanableCac
     if (only.key === 'preview') {
       const count = generatedCount('preview', targets, maintSummaries.value)
       title = previewCleanupTitle(targets, 'all')
-      body = `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张高像素预览，预计腾出 ${formatBytes(only.bytes)}。原图不受影响。${cleanupNote('preview', withCache('preview', targets))}`
+      body = ui('将清理所选 {0} 个图库已存的 {1} 张高像素预览，预计腾出 {2}。原图不受影响。{3}', targets.length, count.toLocaleString(), formatBytes(only.bytes), cleanupNote('preview', withCache('preview', targets)))
     } else if (only.key === 'heic') {
-      title = `清理 ${targets.length} 个图库的 HEIC 转换`
-      body = `预计腾出 ${formatBytes(only.bytes)}。${cleanupNote('heic', withCache('heic', targets))}原图不受影响。`
+      title = ui('清理 {0} 个图库的 HEIC 转换', targets.length)
+      body = ui('预计腾出 {0}。{1}原图不受影响。', formatBytes(only.bytes), cleanupNote('heic', withCache('heic', targets)))
     } else {
-      title = `清理 ${targets.length} 个图库的${only.label}`
-      body = `预计腾出 ${formatBytes(only.bytes)}。原图不受影响。`
+      title = ui('清理 {0} 个图库的{1}', targets.length, only.label)
+      body = ui('预计腾出 {0}。原图不受影响。', formatBytes(only.bytes))
     }
   } else {
-    const names = nonEmpty.map((x) => x.label).join('、')
+    const names = nonEmpty.map((x) => x.label).join(isEnglish.value ? ', ' : '、')
     // 会影响能不能看的两项单独说明
     const effects = (['heic', 'preview'] as const)
       .filter((k) => nonEmpty.some((x) => x.key === k))
       .map((k) => cleanupNote(k, withCache(k, targets)))
       .join('')
-    title = `清理 ${targets.length} 个图库的全部可清理缓存`
-    body = `预计腾出 ${formatBytes(totalBytes)}。包括${names}，缩略图不清理。${effects}原图不受影响。`
+    title = ui('清理 {0} 个图库的全部可清理缓存', targets.length)
+    body = ui('预计腾出 {0}。包括{1}，缩略图不清理。{2}原图不受影响。', formatBytes(totalBytes), names, effects)
   }
   batchDelCacheCtx.value = { libs: targets, kinds: nonEmpty.map((x) => x.key), title, body }
   return requestConfirm('batch-del-cache', doBatchDeleteCache, targets, batchDelCacheCtx.value.kinds)
@@ -2194,11 +2196,11 @@ async function doBatchDeleteCache(remember?: ConfirmChoice) {
     }
     confirmKind.value = null
     void rememberConfirm(remember)
-    showResult(`已清理所选图库的缓存，腾出 ${formatBytes(freed)}`)
+    showResult(ui('已清理所选图库的缓存，腾出 {0}', formatBytes(freed)))
   } catch (e: any) {
     // 已经清完的项各自记了结束时间，只撤掉还没轮到和失败的
     for (const k of ctx.kinds) dropOp(ctx.libs.filter((l) => pendingOps.value[`${keyOf(l)}|${k}`]?.after === null), k)
-    batchOpError.value = `清理失败：${e?.message || e}`
+    batchOpError.value = ui('清理失败：{0}', e?.message || e)
     if (!confirmKind.value) showResult(batchOpError.value, true)
   } finally {
     batchBusy.value = false
@@ -2221,11 +2223,11 @@ function askBatchRemove(targets: LibraryInfo[]) {
 
 // ===== 关系图操作（全局树单类批量操作） =====
 const KIND_META: Record<CacheKind, { label: string; url: string; delUrl?: string; note: string }> = {
-  thumb: { label: '缩略图', url: '/api/thumbs/backfill', note: '会一并刷新占位图和迷你缩略图。' },
-  'mini-thumb': { label: '迷你缩略图', url: '/api/mini-thumbs/backfill', delUrl: '/api/mini-thumbs', note: '相册内页全貌视图会回退到常规缩略图。' },
-  thumbhash: { label: '占位图', url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', note: '画廊、相册内页和查看器背景会回退到平均色。' },
-  heic: { label: 'HEIC 转换', url: '/api/heic/backfill', delUrl: '/api/heic', note: '查看器在重新转换前无法显示这些 HEIC 照片。' },
-  preview: { label: '高像素预览', url: '/api/previews/backfill', delUrl: '/api/previews', note: `原图不受影响。${cleanupNote('preview', [])}` },
+  thumb: { get label() { return ui('缩略图') }, url: '/api/thumbs/backfill', get note() { return ui('会一并刷新占位图和迷你缩略图。') } },
+  'mini-thumb': { get label() { return ui('迷你缩略图') }, url: '/api/mini-thumbs/backfill', delUrl: '/api/mini-thumbs', get note() { return ui('相册内页全貌视图会回退到常规缩略图。') } },
+  thumbhash: { get label() { return ui('占位图') }, url: '/api/thumbhash/backfill', delUrl: '/api/thumbhash', get note() { return ui('画廊、相册内页和查看器背景会回退到平均色。') } },
+  heic: { get label() { return ui('HEIC 转换') }, url: '/api/heic/backfill', delUrl: '/api/heic', get note() { return ui('查看器在重新转换前无法显示这些 HEIC 照片。') } },
+  preview: { get label() { return ui('高像素预览') }, url: '/api/previews/backfill', delUrl: '/api/previews', get note() { return ui('原图不受影响。{0}', cleanupNote('preview', [])) } },
 }
 
 function askBatchKindFill(kind: CacheKind, libs: LibraryInfo[]) {
@@ -2242,8 +2244,8 @@ function askBatchKindRebuild(kind: CacheKind, allTargets: LibraryInfo[]) {
   batchKindRebuildCtx.value = {
     kind,
     targets,
-    title: `全部重新生成 ${targets.length} 个图库的${meta.label}`,
-    body: `将为所选 ${targets.length} 个图库重新生成 ${plan.rebuild.toLocaleString()} 张${meta.label}，覆盖已有文件并依次加入后台队列。`,
+    title: ui('全部重新生成 {0} 个图库的{1}', targets.length, meta.label),
+    body: ui('将为所选 {0} 个图库重新生成 {1} 张{2}，覆盖已有文件并依次加入后台队列。', targets.length, plan.rebuild.toLocaleString(), meta.label),
     note: meta.note,
     notes: skipNotes([plan]),
   }
@@ -2273,22 +2275,22 @@ function askBatchKindDelete(kind: 'mini-thumb' | 'thumbhash' | 'heic' | 'preview
       kind,
       targets,
       title,
-      body: `将清理所选 ${targets.length} 个图库已存的 ${count.toLocaleString()} 张高像素预览${bytes > 0 ? `，预计腾出 ${sizeText}` : ''}。`,
-      note: `原图不受影响。${cleanupNote('preview', withCache('preview', targets))}`,
+      body: ui('将清理所选 {0} 个图库已存的 {1} 张高像素预览{2}。', targets.length, count.toLocaleString(), bytes > 0 ? ui('，预计腾出 {0}', sizeText) : ''),
+      note: ui('原图不受影响。{0}', cleanupNote('preview', withCache('preview', targets))),
     }
   } else if (kind === 'heic') {
     batchKindDelCtx.value = {
       kind,
       targets,
-      title: `清理 ${targets.length} 个图库的 HEIC 转换`,
-      body: `预计腾出 ${sizeText}。${cleanupNote('heic', withCache('heic', targets))}原图不受影响。`,
+      title: ui('清理 {0} 个图库的 HEIC 转换', targets.length),
+      body: ui('预计腾出 {0}。{1}原图不受影响。', sizeText, cleanupNote('heic', withCache('heic', targets))),
     }
   } else {
     batchKindDelCtx.value = {
       kind,
       targets,
-      title: `清理 ${targets.length} 个图库的${meta.label}`,
-      body: `预计腾出 ${sizeText}。原图不受影响。`,
+      title: ui('清理 {0} 个图库的{1}', targets.length, meta.label),
+      body: ui('预计腾出 {0}。原图不受影响。', sizeText),
     }
   }
   return requestConfirm('batch-kind-delete', doBatchKindDelete, targets, [kind])
@@ -2311,11 +2313,11 @@ async function doBatchKindDelete(remember?: ConfirmChoice) {
     }
     confirmKind.value = null
     void rememberConfirm(remember)
-    showResult(`已清理所选图库的${KIND_META[ctx.kind].label}缓存，腾出 ${formatBytes(freed)}`)
+    showResult(ui('已清理所选图库的{0}缓存，腾出 {1}', KIND_META[ctx.kind].label, formatBytes(freed)))
   } catch (e: any) {
     // 已经清完的项各自记了结束时间，只撤掉还没轮到和失败的
     dropOp(ctx.targets.filter((l) => pendingOps.value[`${keyOf(l)}|${ctx.kind}`]?.after === null), ctx.kind)
-    batchOpError.value = e?.message || '清理失败'
+    batchOpError.value = e?.message || ui('清理失败')
     if (!confirmKind.value) showResult(batchOpError.value, true)
   } finally {
     batchBusy.value = false
@@ -2346,9 +2348,9 @@ async function doRemove() {
     removeTargetLib.value = null
     selKey.value = null
     await load()
-    showResult(`已移除 ${d.removedPhotos} 张照片记录`)
+    showResult(ui('已移除 {0} 张照片记录', d.removedPhotos))
   } catch (e: any) {
-    removeError.value = e?.message || '移除失败'
+    removeError.value = e?.message || ui('移除失败')
   } finally {
     removing.value = false
   }
@@ -2369,7 +2371,7 @@ async function doBatchRemove() {
         okCount++
         totalPhotos += Number(d?.removedPhotos ?? 0)
       } catch (e: any) {
-        failed.push(`${nameOf(l)}（${e?.message || '失败'}）`)
+        failed.push(ui('{0}（{1}）', nameOf(l), e?.message || (isEnglish.value ? 'Failed' : '失败')))
       }
     }
     if (okCount > 0) {
@@ -2380,12 +2382,12 @@ async function doBatchRemove() {
     await load()
     void storage.load()
     if (failed.length) {
-      showResult(`已移除 ${okCount} 个图库（${totalPhotos} 张），失败：${failed.join('、')}`, true)
+      showResult(ui('已移除 {0} 个图库（{1} 张），失败：{2}', okCount, totalPhotos, failed.join(isEnglish.value ? ', ' : '、')), true)
     } else {
-      showResult(`已移除 ${okCount} 个图库（共 ${totalPhotos} 张照片记录，原图未动）`)
+      showResult(ui('已移除 {0} 个图库（共 {1} 张照片记录，原图未动）', okCount, totalPhotos))
     }
   } catch (e: any) {
-    removeError.value = e?.message || '移除失败'
+    removeError.value = e?.message || ui('移除失败')
   } finally {
     removing.value = false
   }
@@ -2407,19 +2409,19 @@ function itemStatus(l: LibraryInfo) {
     geoTaskOf(l)
   if (!t) return ''
   const name =
-    t.kind === 'scan' ? '扫描'
-    : t.kind === 'thumb' ? '缩略图'
+    t.kind === 'scan' ? ui('扫描')
+    : t.kind === 'thumb' ? ui('缩略图')
     : t.kind === 'heic' ? 'HEIC'
-    : t.kind === 'preview' ? '预览'
-    : t.kind === 'mini-thumb' ? '迷你缩略图'
-    : t.kind === 'thumbhash' ? '占位图'
-    : '查询地名'
-  if (t.status === 'queued') return `${name}排队中`
-  if (t.cancelling) return '正在停止…'
+    : t.kind === 'preview' ? ui('预览')
+    : t.kind === 'mini-thumb' ? ui('迷你缩略图')
+    : t.kind === 'thumbhash' ? ui('占位图')
+    : ui('查询地名')
+  if (t.status === 'queued') return ui('{0}排队中', name)
+  if (t.cancelling) return ui('正在停止…')
   if (t.kind === 'scan') {
-    return t.total > 0 ? `正在扫描 · ${Math.floor((Math.min(t.processed, t.total) / t.total) * 100)}%` : '正在扫描'
+    return t.total > 0 ? ui('正在扫描 · {0}%', Math.floor((Math.min(t.processed, t.total) / t.total) * 100)) : ui('正在扫描')
   }
-  return t.total > 0 ? `${name}中 ${Math.floor((Math.min(t.processed, t.total) / t.total) * 100)}%` : `${name}中…`
+  return t.total > 0 ? ui('{0}中 {1}%', name, Math.floor((Math.min(t.processed, t.total) / t.total) * 100)) : ui('{0}中…', name)
 }
 
 function openAdd() {
@@ -2464,7 +2466,7 @@ async function onRelocated(r: RelocateCheck) {
   await load()
   void storage.load()
   void loadMaintSummary()
-  showResult('已改到新位置，相册、封面都保留了')
+  showResult(ui('已改到新位置，相册、封面都保留了'))
 }
 
 // 开始扫描后，等列表里有了这个图库再收起向导，「新图库」行和插入的行在同一帧换掉
@@ -2573,14 +2575,14 @@ async function startInlineRescan(l: LibraryInfo) {
         closeRescan()
         return
       }
-      showResult(String(data?.message || data?.error || '扫描失败'), true)
+      showResult(displayError(String(data?.message || data?.error || ui('扫描失败'))), true)
       return
     }
     if (data?.task) adoptTask(data.task as TaskInfo)
     closeRescan()
     scheduleReload(1500)
   } catch (e: any) {
-    showResult(`扫描失败：${e?.message || '无法连接到服务器'}`, true)
+    showResult(ui('扫描失败：{0}', e?.message || ui('无法连接到服务器')), true)
   } finally {
     rescanStarting.value = false
   }
@@ -2600,7 +2602,7 @@ async function startBatchScan(selected: LibraryInfo[]) {
         const d = (await postJson('/api/scan', { folderPath: l.root, threadCount: threads })) as { task?: TaskInfo }
         if (d.task) adoptTask(d.task)
       } catch (e) {
-        showResult(nameOf(l) + ' 扫描失败：' + (e as Error).message, true)
+        showResult(nameOf(l) + ui(' 扫描失败：') + (e as Error).message, true)
       }
     }
   } finally {
@@ -3653,5 +3655,25 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   .wire-toast-fade-leave-active {
     transition: none;
   }
+}
+
+/* 英文维护操作较长，窄窗口把同一份图库列表放在详情上方。 */
+@media (max-width: 1000px) {
+  .lib-layout:lang(en) { flex-direction: column; }
+  .lib-side:lang(en) {
+    width: auto;
+    max-height: 32%;
+    padding: 6px 12px;
+    gap: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--sd-chrome-line);
+  }
+  .lib-list:lang(en) { flex: 1 1 auto; }
+  .lib-scroll:lang(en) { padding: 16px; }
+}
+@media (max-width: 600px) {
+  .lib-head:lang(en), .lib-row:lang(en) { flex-wrap: wrap; gap: 8px; }
+  .lib-collage:lang(en) { width: 72px; height: 72px; }
+  .lib-stats:lang(en) { grid-template-columns: repeat(2, 1fr); }
 }
 </style>

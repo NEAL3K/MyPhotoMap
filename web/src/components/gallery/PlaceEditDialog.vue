@@ -90,7 +90,7 @@
         <div ref="mapHolder" hidden></div>
         <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
 
-        <ConfirmDialog v-if="confirmOpen" :title="ui('有未保存的修改')" message="放弃后，这些修改将丢失。"
+        <ConfirmDialog v-if="confirmOpen" :title="ui('有未保存的修改')" :message="ui('放弃后，这些修改将丢失。')"
           :cancel-label="ui('继续编辑')" :confirm-label="ui('放弃修改')" danger @cancel="keepEditing" @confirm="discard" />
       </div>
       </div>

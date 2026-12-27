@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { libText } from '../locales/lib'
 import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
@@ -18,6 +19,7 @@ export function observeLanguage(root: HTMLElement) {
 
 // 只接收明确的界面文案。照片标题、地名、相册名等原样插入，不能按内容替换。
 const translations = {
+  ...libText,
   ...trashText,
   ...settingsText,
   ...albumsText,
@@ -193,6 +195,7 @@ const translations = {
   '相机自带预览图': 'Embedded preview',
   '预览较小': 'Small preview',
   'RAW 读取失败': 'Could not read RAW file',
+  '长图': 'Tall',
   '连拍': 'Burst',
   '曝光包围': 'Exposure bracket',
   '对焦包围': 'Focus bracket',

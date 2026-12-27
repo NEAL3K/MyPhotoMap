@@ -46,13 +46,13 @@
                                     class="lazy-img gif-live" :class="{ ready: gifReady }"
                                     @load="gifReady = true" />
                                 <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': long }">GIF</span>
-                                <span v-if="long" class="long-badge">长图</span>
+                                <span v-if="long" class="long-badge">{{ ui('长图') }}</span>
                                 <span v-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
                                 <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
                             <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
-                            <span v-if="trashedIn(p, seq)" class="trash-tag" role="img" :aria-label="seq ? `${trashedIn(p, seq)} 张在垃圾桶里` : '在垃圾桶里'">
+                            <span v-if="trashedIn(p, seq)" class="trash-tag" role="img" :aria-label="seq ? ui('{0} 张在垃圾桶里', trashedIn(p, seq)) : ui('在垃圾桶里')">
                                 <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashedIn(p, seq) }}</template>
                             </span>
                             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
@@ -100,7 +100,7 @@
 </template>
 
 <script setup lang="ts">
-import { dayNumber, isEnglish, photoCountText } from '../../composables/uiText'
+import { dayNumber, isEnglish, photoCountText, ui } from '../../composables/uiText'
 import SelectionMark from './SelectionMark.vue'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'

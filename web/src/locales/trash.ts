@@ -1,4 +1,6 @@
 export const trashText = {
+  '在垃圾桶里': 'In trash',
+  '{0} 张在垃圾桶里': '{0} {0:photo|photos} in trash',
   '没有新照片': 'no new photos',
   '删除已停止，已放入回收站 {0} 个文件。': 'Deletion stopped. Moved {0} {0:file|files} to the Recycle Bin. ',
   '无法确认「{0}」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。': 'Could not confirm whether “{0}” reached the Windows Recycle Bin. Check the Recycle Bin before scanning again.',

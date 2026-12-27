@@ -2,6 +2,23 @@ import { isEnglish, ui } from '../composables/uiText'
 
 // 与接口错误原文精确对应，只在呈现错误时调用。未知响应原样显示，不改服务端判断。
 const messages = new Map([
+  ['图库不存在', 'Library not found'],
+  ['找不到新位置的文件夹', 'Folder not found at the new location'],
+  ['这就是现在的位置，请选别的文件夹', 'This is the current location. Choose a different folder.'],
+  ['有扫描等任务在进行，结束后才能重新指定位置', 'Wait for background tasks to finish before changing location.'],
+  ['这个文件夹里没有这个图库的照片', 'This folder contains no photos from this library.'],
+  ['文件夹当前无法访问', 'Folder unavailable'],
+  ['列表里没有这个文件', 'File not listed'],
+  ['文件已不在原位置', 'File no longer in its original location'],
+  ['路径格式错误', 'Invalid path format'],
+  ['指定的路径不是一个文件夹，请提供有效的文件夹路径', 'The path is not a folder. Enter a valid folder path.'],
+  ['指定的路徑不是一個文件夾，請提供有效的文件夾路徑', 'The path is not a folder. Enter a valid folder path.'],
+  ['請在掃描時輸入要掃描的文件夾完整路徑', 'Enter the full path to the folder to scan.'],
+  ['这个文件夹已经在扫描了，可以在设置按钮里查看进度', 'This folder is already being scanned. Check progress in the settings menu.'],
+  ['这个图库的地名任务已在进行', 'Place lookup already in progress for this library'],
+  ['正在删除照片，请等结束后再移除图库', 'Wait for photo deletion to finish before removing the library.'],
+  ['正在扫描，请等扫描结束后再移除', 'Wait for the scan to finish before removing the library.'],
+  ['正在更新地名，请等结束后再移除', 'Wait for place names to update before removing the library.'],
   ['无法确认是普通文件', 'Could not verify this is a regular file'],
   ['不能删除文件夹', 'Folders cannot be deleted'],
   ['不能删除符号链接', 'Symbolic links cannot be deleted'],
@@ -45,7 +62,13 @@ export function displayError(text: string): string {
     const detail = ui('无法确认「{0}」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。', warning[2])
     return prefix + detail + (warning[3] ? ' Remaining files were not deleted.' : '')
   }
+  const path = /^(?:请提供完整的绝对路径（例如：|請提供完整的絕對路徑（例如：)(.+)）$/u.exec(text)
+  if (path) return 'Enter a full path, such as ' + path[1].replace(' 或 ', ' or ')
   return text.replace(/^相册名称不能超过 (\d+) 个字符$/, 'Album name cannot exceed $1 characters')
+    .replace(/^和图库「(.+)」重叠，请选别的文件夹$/u, 'Overlaps with library “$1”. Choose another folder.')
+    .replace(/^找不到指定的(?:文件夹|文件夾)：(.+)$/u, 'Folder not found: $1')
+    .replace(/^(?:无法访问文件夹|无法读取文件夹|無法訪問文件夾)：(.+)，(?:请检查文件夹权限|請檢查文件夾權限)$/u, 'Check access permissions for folder: $1')
+    .replace(/^读取文件夹列表失败：(.+)$/u, 'Could not list folders: $1')
     .replace(/^说明不能超过 (\d+) 个字符$/, 'Description cannot exceed $1 characters')
     .replace(/^一次最多 (\d+) 张$/, 'Select at most $1 photos')
     .replace(/^请求失败（(\d+)）$/, 'Request failed ($1)')
