@@ -492,7 +492,7 @@ html.dark .pe-root {
 }
 
 /* 放大时顶栏共用一块底色，空白处仍能拖动照片。 */
-.pe-mid .stage.zoomed ~ .top-actions {
+.pe-mid .stage.scaled ~ .top-actions {
   background: var(--pe-panel);
 }
 
@@ -525,10 +525,12 @@ html.dark .pe-root {
   box-shadow: none;
 }
 
-.pe-mid .stage:not(.zoomed) .frame.has-ratio {
-  overflow: hidden;
-  border-radius: 10px;
-  box-shadow: 0 3px 14px rgb(0 0 0 / 14%);
+/* 圆角跟着照片缩放，不在固定画框上裁切。在适应大小到 1.15 倍之间逐渐收起圆角和阴影。 */
+.pe-mid .frame.has-ratio .zoom-layer {
+  --edge: clamp(0, (1.15 - var(--photo-scale)) / 0.15, 1);
+  overflow: clip;
+  border-radius: calc(10px * var(--edge));
+  box-shadow: 0 3px 14px rgb(0 0 0 / calc(14% * var(--edge)));
 }
 
 .pe-mid .pe-view .nav-btn {

@@ -8,13 +8,13 @@
 
         <div v-if="photo" ref="mainViewRef" class="main-view">
             <!-- 点图片以外的空白不再关闭查看器：左右两侧的热区切换上一张 / 下一张，上下的空白点了什么都不做 -->
-            <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, dragging: isDragging }"
+            <div ref="stageRef" class="stage" :class="{ zoomed: isZoomed, scaled: scale > 1, dragging: isDragging }"
                 :style="{ '--frame-w': frameWidth ? `${frameWidth}px` : '100%' }">
                 <div class="stage-inner">
                     <!-- 缩略图 → 屏幕尺寸预览 → 原图：缩略图先占位，预览画出来后淡入覆盖；
                          原图只在放大到比预览更清晰时才加载，同样等画出来再淡入 -->
                     <div ref="frameRef" class="frame" @pointerdown="emit('frame-pointer-down', $event)" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
-                        <div class="zoom-layer" :style="transformStyle" @dblclick="onImageDblclick">
+                        <div class="zoom-layer" :style="[transformStyle, { '--photo-scale': scale }]" @dblclick="onImageDblclick">
                             <img v-if="photo.thumbnailUrl" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
                             <img v-if="baseSrc && !baseFailed" :key="photo.id" class="img base-img"
                                 :class="{ loaded: baseLoaded, instant: baseInstant }" :src="baseSrc" :alt="photo.title || ''" decoding="async" draggable="false"
@@ -806,7 +806,7 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     align-items: center;
     justify-content: center;
     /* 舞台始终保持全宽，信息卡片展开时仅通过右侧 padding 让出卡片区域（不改 margin-right）：
-       未放大时画框在左侧剩余区域居中适配；放大后（.stage.zoomed）照片能自然延展到整个视口右缘、
+       未放大时画框在左侧剩余区域居中适配；放大后照片能自然延展到整个视口右缘、
        从卡片下方无缝穿过，不会在卡片左缘切出一条黑底竖边。
        这里不加 padding 过渡：布局一次切到位，画框的平滑位移 / 缩放由 FLIP 合成层动画完成 */
     padding:
@@ -817,8 +817,12 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     margin-bottom: calc(-1 * var(--v-seq-h));
 }
 
-.stage.zoomed {
+/* 还原时目标倍数立即回到 1，交互跟随目标，但舞台要裁到实际画面缩回为止。 */
+.stage.scaled {
     overflow: hidden;
+}
+
+.stage.zoomed {
     cursor: grab;
     touch-action: none;
 }
