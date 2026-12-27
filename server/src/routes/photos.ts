@@ -47,7 +47,7 @@ photosRouter.get('/', (req, res) => {
 photosRouter.get('/locations', (_req, res) => {
   const db = getDB()
   const rows = db
-    .prepare(`SELECT id, geoLat AS latitude, geoLng AS longitude, thumbnailUrl, originalUrl, dateTaken, tzOffset, ${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`)
+    .prepare(`SELECT id, isFinal, geoLat AS latitude, geoLng AS longitude, thumbnailUrl, originalUrl, dateTaken, tzOffset, country, city, locationName, ${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`)
     .all()
   res.json(rows)
 })

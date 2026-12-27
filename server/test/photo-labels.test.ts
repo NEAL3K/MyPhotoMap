@@ -89,6 +89,14 @@ describe('接口里的分类和地点名', () => {
     await home.cleanup()
   })
 
+  it('位置接口有城市时一定有最终地名，其他名称都缺失时使用城市', async () => {
+    const rows = await (await fetch(base + '/api/photos/locations')).json() as { id: string; city: string | null; locationName: string | null }[]
+    const named = rows.filter(p => p.city)
+    assert.equal(named.length, 4)
+    assert.ok(named.every(p => p.locationName?.trim()))
+    assert.equal(named.find(p => p.id === 'city')?.locationName, '北京')
+  })
+
   it('照片列表、按 id 取、单张接口都带分类和名称', async () => {
     const get = async (url: string) => (await (await fetch(base + url)).json()) as any
     const rows = [(await get('/api/photos')).find((p: any) => p.id === 'single'), (await get('/api/photos?ids=single'))[0], await get('/api/photos/single')]
