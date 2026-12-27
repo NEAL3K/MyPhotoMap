@@ -36,7 +36,15 @@ export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
   if (f.countries?.length) out.countries = [...f.countries]
   if (f.cities?.length) out.cities = [...f.cities]
   if (f.placeNames?.length) out.placeNames = [...f.placeNames]
-  if (f.placeGroupIds?.length) out.placeGroupIds = [...f.placeGroupIds]
+  if (f.placeGroupIds?.length) {
+    out.placeGroupIds = [...f.placeGroupIds]
+    for (const id of f.placeGroupIds) {
+      const scope = f.placeGroupScopes?.[id]
+      if (!scope?.length) continue
+      out.placeGroupScopes ??= {}
+      out.placeGroupScopes[id] = [...scope]
+    }
+  }
   if (f.cameraBrands?.length) out.cameraBrands = [...f.cameraBrands]
   if (f.cameras?.length) out.cameras = [...f.cameras]
   if (f.cameraLenses?.length) {
@@ -131,6 +139,7 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.cities
     delete next.placeNames
     delete next.placeGroupIds
+    delete next.placeGroupScopes
   } else if (dim === 'gear') {
     delete next.cameraBrands
     delete next.cameras

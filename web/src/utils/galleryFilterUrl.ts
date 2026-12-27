@@ -19,6 +19,7 @@ export const FILTER_QUERY_KEYS = [
   'city',
   'place',
   'pg',
+  'pgs',
   'brand',
   'cam',
   'cl',
@@ -131,6 +132,7 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
   putList('city', f.cities)
   putList('place', f.placeNames)
   if (f.placeGroupIds?.length) putList('pg', f.placeGroupIds.map(String))
+  if (f.placeGroupScopes) q.pgs = JSON.stringify(f.placeGroupScopes)
   putList('brand', f.cameraBrands)
   putList('cam', f.cameras)
   if (f.cameraLenses?.length) {
@@ -191,6 +193,19 @@ export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
     if (Number.isInteger(n) && n > 0 && !pgIds.includes(n)) pgIds.push(n)
   }
   if (pgIds.length) f.placeGroupIds = pgIds
+  const scopes = toStrings(query.pgs)[0]
+  if (scopes && pgIds.length) {
+    try {
+      const parsed = JSON.parse(scopes)
+      for (const id of pgIds) {
+        const ids = parsed?.[id]
+        if (Array.isArray(ids) && ids.length && ids.every(v => typeof v === 'string' && v)) {
+          f.placeGroupScopes ??= {}
+          f.placeGroupScopes[id] = ids
+        }
+      }
+    } catch { /* 忽略损坏的查询参数 */ }
+  }
 
   const brands = uniqueStrings(toStrings(query.brand))
   if (brands) f.cameraBrands = brands

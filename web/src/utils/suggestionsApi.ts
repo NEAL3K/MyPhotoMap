@@ -62,6 +62,7 @@ export type PhotoFilter = {
   dateRanges?: DateRange[]
   countries?: string[]
   placeGroupIds?: number[]
+  placeGroupScopes?: Record<number, string[]>
   placeNames?: string[]
   cities?: string[]
   edited?: boolean

@@ -28,6 +28,7 @@ export type PhotoFilter = {
   dateRanges?: DateRange[] // 多段日期区间（每段含起止当天；单天写 from === to）
   countries?: string[] // 国家，完全匹配
   placeGroupIds?: number[] // 地点组 id
+  placeGroupScopes?: Record<number, string[]> // 纠偏并组时，仅匹配原条件在合并组内收录的照片
   placeNames?: string[] // 地名完全匹配：显示的名字，或被常用地点替换掉的原地名
   cities?: string[] // 城市
   edited?: boolean // true = 只要成片，false = 只要未识别为成片的
@@ -51,6 +52,7 @@ const KEYS = [
   'dateRanges',
   'countries',
   'placeGroupIds',
+  'placeGroupScopes',
   'placeNames',
   'cities',
   'edited',
@@ -247,6 +249,16 @@ export function validateFilter(input: unknown): PhotoFilter {
       if (!out.includes(x)) out.push(x)
     }
     f.placeGroupIds = out
+    const scopes = raw.placeGroupScopes
+    if (scopes != null) {
+      if (typeof scopes !== 'object' || Array.isArray(scopes)) return bad('地点组的收录范围无效')
+      for (const [key, values] of Object.entries(scopes)) {
+        if (!out.includes(Number(key))) continue
+        if (!Array.isArray(values) || !values.length || values.some(v => typeof v !== 'string' || !v)) return bad('地点组的照片编号无效')
+        f.placeGroupScopes ??= {}
+        f.placeGroupScopes[Number(key)] = [...new Set<string>(values)]
+      }
+    }
   }
   const placeNames = textList('placeNames', raw.placeNames)
   if (placeNames) f.placeNames = placeNames
@@ -386,7 +398,17 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
     inList(`${alias}.locationName`, f.placeNames, placeParts)
     inList(`${alias}.placeOriginalName`, f.placeNames, placeParts)
   }
-  if (f.placeGroupIds?.length) inList(`${alias}.placeGroupId`, f.placeGroupIds, placeParts)
+  if (f.placeGroupIds?.length) {
+    const whole = f.placeGroupIds.filter(id => !f.placeGroupScopes?.[id])
+    if (whole.length) inList(`${alias}.placeGroupId`, whole, placeParts)
+    // 限定范围只约束相应的地点组，不能挡住同一地点维度的国家、城市、地名。
+    for (const id of f.placeGroupIds) {
+      const scope = f.placeGroupScopes?.[id]
+      if (!scope) continue
+      placeParts.push(`(${alias}.placeGroupId = ? AND ${alias}.id IN (SELECT value FROM json_each(?)))`)
+      params.push(id, JSON.stringify(scope))
+    }
+  }
   if (placeParts.length === 1) conds.push(placeParts[0])
   else if (placeParts.length > 1) conds.push(`(${placeParts.join(' OR ')})`)
 

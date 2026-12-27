@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { takenMs } from './days'
 import { assertCoords } from './favoritePlaces'
 import { assignPlaceGroups, geocodeOf, MAX_NAME_LENGTH, placePatches, resolvePhotos, setGeocode } from './places'
+import { moveGroupFilters } from './placeGroupFilters'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
@@ -30,6 +32,9 @@ export type FillState = {
   placeOverride: string | null
   placeNameMode: string | null
   gpsArea: string | null
+  // 整批撤销的校验信息只随第一张返回。
+  filterSignatures?: string[]
+  manualRevision?: string
   area?: string | null
   groupName?: string | null
   manualLat: number | null
@@ -40,7 +45,7 @@ export type FillState = {
   placeGroupId: number | null
 }
 
-export type FillResult = { updated: PhotoPlacePatch[]; previous: FillState[] }
+export type FillResult = { updated: PhotoPlacePatch[]; previous: FillState[]; albumsChanged: boolean }
 
 const STATE_COLUMNS = ['placeOverride', 'placeNameMode', 'gpsArea', 'manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'placeGroupId'] as const
 const SAME_PLACE = 200 // 米：离原来的地点组不超过这个距离，才算还在那里
@@ -101,7 +106,13 @@ function load(ids: string[]): Map<string, PhotoRow> {
   return map
 }
 
-const stateOf = (r: PhotoRow): FillState => ({ id: r.id, area: r.area, groupName: r.groupName, ...(Object.fromEntries(STATE_COLUMNS.map((c) => [c, r[c]])) as Omit<FillState, 'id'>) })
+const stateOf = (r: PhotoRow): FillState => ({ id: r.id, area: r.area, groupName: r.groupName, ...(Object.fromEntries(STATE_COLUMNS.map((c) => [c, r[c]])) as Pick<FillState, typeof STATE_COLUMNS[number]>) })
+
+// 只核对手动内容。重扫、自动地名更新或重建组编号不会使撤销失效。
+function manualRevision(rows: Map<string, PhotoRow>) {
+  const data = [...rows.values()].map(p => [p.id, p.placeOverride, p.placeNameMode, p.groupName, p.manualLat, p.manualLng, p.manualName, p.manualCity, p.manualCountry])
+  return createHash('sha256').update(JSON.stringify(data)).digest('base64url')
+}
 
 function write(states: FillState[]) {
   const stmt = getDB().prepare(`UPDATE photos SET ${STATE_COLUMNS.map((c) => `${c} = @${c}`).join(', ')} WHERE id = @id`)
@@ -172,12 +183,16 @@ export function fillPlaces(items: FillItem[]): FillResult {
       const changed = [...favorites].filter(([id, name]) => keep.run(name, id, name).changes).map(([id]) => id)
       if (changed.length) resolvePhotos({ ids: changed })
     }
-    return { updated: placePatches(ids), previous }
+    const updated = placePatches(ids)
+    const { signatures, albumsChanged } = moveGroupFilters(rows, updated)
+    if (signatures.length) previous[0].filterSignatures = signatures
+    previous[0].manualRevision = manualRevision(load(ids))
+    return { updated, previous, albumsChanged }
   })()
 }
 
 /** 撤销：按 fillPlaces 返回的 previous 原样放回 */
-export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
+export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albumsChanged: boolean } {
   if (!Array.isArray(raw) || !raw.length) throw new ApiError(400, 'previous 必须是非空数组')
   const states = raw.map((x): FillState => {
     if (typeof x?.id !== 'string') throw new ApiError(400, 'previous 里缺少照片 id')
@@ -201,7 +216,10 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
   })
   return getDB().transaction(() => {
     const ids = states.map((s) => s.id)
-    load(ids)
+    const rows = load(ids)
+    if (raw[0].manualRevision != null && raw[0].manualRevision !== manualRevision(rows)) {
+      throw new ApiError(409, '照片的地点已修改，无法撤销')
+    }
     const fresh = lastGroupId()
     write(states)
     regroup(ids, new Map())
@@ -211,7 +229,10 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
       mode.run(s.placeNameMode, s.id)
     }
     resolvePhotos({ ids })
-    return { updated: placePatches(ids) }
+    const updated = placePatches(ids)
+    const signatures = new Set<string>(Array.isArray(raw[0].filterSignatures) ? raw[0].filterSignatures : [])
+    const { albumsChanged } = moveGroupFilters(rows, updated, { states, signatures })
+    return { updated, albumsChanged }
   })()
 }
 

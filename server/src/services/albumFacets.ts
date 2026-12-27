@@ -588,7 +588,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       for (const v of f[field] ?? []) if (gone({ [field]: [v] })) staleValues.push({ dim: 'place', field, value: v, label: v })
     }
     for (const id of f.placeGroupIds ?? []) {
-      if (gone({ placeGroupIds: [id] })) staleValues.push({ dim: 'place', field: 'placeGroupIds', value: id, label: groupMeta.get(id)?.label ?? `地点组 #${id}` })
+      if (gone({ placeGroupIds: [id], placeGroupScopes: f.placeGroupScopes })) staleValues.push({ dim: 'place', field: 'placeGroupIds', value: id, label: groupMeta.get(id)?.label ?? `地点组 #${id}` })
     }
     for (const field of ['cameraBrands', 'cameras'] as const) {
       for (const v of f[field] ?? []) if (gone({ [field]: [v] })) staleValues.push({ dim: 'gear', field, value: v, label: v })

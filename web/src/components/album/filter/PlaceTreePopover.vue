@@ -65,6 +65,7 @@
  */
 import { computed, ref } from 'vue'
 import type { PhotoFilter, PlaceGroupFacet, PlaceNode } from '../../../utils/suggestionsApi'
+import { cleanFilter } from '../../../utils/filterSummary'
 import { localWallTime } from '../../../utils/localDay'
 import { zeroLast, type CheckRow } from '../../../utils/checkList'
 import { applyPlaceSelection, buildPlaceTree, placeStates, togglePlaceNode } from '../../../utils/placeSelection'
@@ -156,7 +157,7 @@ function toggleGroup(key: string) {
   const next: PhotoFilter = { ...props.filter }
   if (nextArr.length) next.placeGroupIds = nextArr
   else delete next.placeGroupIds
-  emit('change', next)
+  emit('change', cleanFilter(next))
 }
 
 function clearPlace() {
@@ -165,6 +166,7 @@ function clearPlace() {
   delete next.cities
   delete next.placeNames
   delete next.placeGroupIds
+  delete next.placeGroupScopes
   emit('change', next)
 }
 </script>
