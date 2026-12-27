@@ -55,7 +55,7 @@
 
 手机和带定位相机拍下的照片，会按拍摄位置落在三维地球上。
 
-- **足迹**：在三维地球上重温走过的地方，支持切换标准地图、卫星影像与立体地形。
+- **足迹**：在三维地球上重温走过的地方，支持切换标准地图、卫星影像、夜景与立体地形。夜景把照片画成城市灯光，放大后用跟随鼠标的光圈选中附近的拍摄地点，点击即按时间翻看圈内照片。
 - **星图**：将所有拍摄地点化为星点，框选任意一片区域即可预览附近照片。
 
 ![足迹：卫星影像与立体地形上的照片](docs/images/footprint-3d.webp)
@@ -213,7 +213,7 @@ cd server && pnpm add -g link:.
 - [docs/photo-sequences.md](docs/photo-sequences.md) — 连拍与包围曝光：各相机品牌判定规则与查看器内切换
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
-- [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图与 3D 地形
+- [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图（含夜景灯光与光圈选片）与 3D 地形
 - [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、API 密钥与额度
 - [docs/install.md](docs/install.md) — Windows 安装版：控制面板、增量更新、升级备份与发布流程
 - [packaging/README.md](packaging/README.md) — 打包脚本参数与控制面板启动参数
