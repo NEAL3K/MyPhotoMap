@@ -1,17 +1,17 @@
 <template>
   <div class="row row-block">
     <div class="row-text">
-      <span class="row-label">退出看图</span>
+      <span class="row-label">{{ ui('退出看图') }}</span>
     </div>
     <div class="sub-rows">
       <div class="sub-row">
-        <span class="sub-label">画廊</span>
-        <SegmentedControl aria-label="画廊退出看图" :options="exitOptions" :model-value="galleryExitBehavior"
+        <span class="sub-label">{{ ui('画廊') }}</span>
+        <SegmentedControl :aria-label="ui('画廊退出看图')" :options="exitOptions" :model-value="galleryExitBehavior"
           @update:model-value="setGalleryExitBehavior" />
       </div>
       <div class="sub-row">
-        <span class="sub-label">相册</span>
-        <SegmentedControl aria-label="相册退出看图" :options="exitOptions" :model-value="albumExitBehavior"
+        <span class="sub-label">{{ ui('相册') }}</span>
+        <SegmentedControl :aria-label="ui('相册退出看图')" :options="exitOptions" :model-value="albumExitBehavior"
           @update:model-value="setAlbumExitBehavior" />
       </div>
     </div>
@@ -21,6 +21,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 import SegmentedControl from '../SegmentedControl.vue'
 import ConfirmRestoreRow from '../ConfirmRestoreRow.vue'
 import { useViewerExit, type ViewerExitBehavior } from '../../../composables/viewerExit'
@@ -29,8 +30,8 @@ import TrashDefaultRow from '../../trash/TrashDefaultRow.vue'
 const { galleryExitBehavior, setGalleryExitBehavior, albumExitBehavior, setAlbumExitBehavior } = useViewerExit()
 
 const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
-  { value: 'follow', label: '定位当前' },
-  { value: 'stay', label: '保持原位' },
+  { value: 'follow', get label() { return ui('定位当前') } },
+  { value: 'stay', get label() { return ui('保持原位') } },
 ]
 </script>
 
@@ -50,6 +51,8 @@ const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
   justify-content: space-between;
   gap: 16px;
 }
+
+.sub-row:lang(en) { flex-wrap: wrap; gap: 6px; }
 
 .sub-label {
   font-family: var(--sd-font);

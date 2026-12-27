@@ -13,6 +13,8 @@ import { UNKNOWN_DAY } from '../../web/src/utils/albumFilter'
 import { formatCounts } from '../../web/src/utils/albumsApi'
 import { groupAlbumClusters } from '../../web/src/utils/albumDays'
 import { NO_RESIDENCE } from '../../web/src/utils/suggestionsApi'
+import { categories } from '../../web/src/components/settings/registry'
+import { uiLabel } from '../../web/src/composables/uiText'
 import type { Photo } from '../../web/src/stores/photos'
 
 test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
@@ -64,6 +66,11 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(cluster.key, UNKNOWN_DAY)
     assert.equal(cluster.title, 'Unknown date')
     assert.equal(NO_RESIDENCE('未设置常驻地'), true)
+    for (const category of categories) {
+      for (const label of [category.label, category.group, ...category.items.flatMap(item => [item.title, ...item.keywords])]) {
+        assert.doesNotMatch(uiLabel(label), /\p{Script=Han}/u, label)
+      }
+    }
     assert.equal(groups.value[0].title, 'Taken around this time')
     assert.equal(groups.value[0].items[0].label, name)
     assert.equal(groups.value[0].items[0].c, choice)

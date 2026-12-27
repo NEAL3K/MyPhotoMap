@@ -1,71 +1,71 @@
 <template>
   <div class="row row-block">
-    <span class="row-label">常驻地</span><HelpTip :text="['仅用于判断照片是否为外地拍摄（如自动识别多日旅行时限定在常驻地以外），不在界面其他位置显示', '未手动设置时，自动取拍摄天数最多的城市；支持添加多个（如曾居住于多个城市）']" />
+    <span class="row-label">{{ ui('常驻地') }}</span><HelpTip :text="[ui('仅用于判断照片是否为外地拍摄（如自动识别多日旅行时限定在常驻地以外），不在界面其他位置显示'), ui('未手动设置时，自动取拍摄天数最多的城市；支持添加多个（如曾居住于多个城市）')]" />
     <p v-if="loadError" class="desc is-error">
-      读取失败：{{ loadError }}，<button type="button" class="res-link" @click="load">点击重试</button>
+      {{ ui('读取失败：{0}，', loadError) }}<button type="button" class="res-link" @click="load">{{ ui('点击重试') }}</button>
     </p>
     <template v-else-if="state">
       <!-- 已选常驻地 -->
-      <div class="res-chips" role="list" aria-label="已设置的常驻地">
-        <span v-if="state.mode === 'auto' && state.cities.length" v-tooltip.bottom="'由图库自动推断；添加或移除城市后会转为手动设置'"
-          class="res-auto">自动</span>
+      <div class="res-chips" role="list" :aria-label="ui('已设置的常驻地')">
+        <span v-if="state.mode === 'auto' && state.cities.length" v-tooltip.bottom="ui('由图库自动推断；添加或移除城市后会转为手动设置')"
+          class="res-auto">{{ ui('自动') }}</span>
         <span v-for="c in state.cities" :key="c" class="res-chip" :class="{ 'is-ghost': !daysByCity.has(c) }" role="listitem">
           <span class="res-name">{{ c }}</span><span class="res-days">{{ daysLabel(c) }}</span>
           <button v-if="state.mode === 'manual'" type="button" class="res-remove"
-            :aria-label="`移除 ${c}`" :disabled="busy" @click="save(state.cities.filter((x) => x !== c), `已移除 ${c}`)">
+            :aria-label="ui('移除 {0}', c)" :disabled="busy" @click="save(state.cities.filter((x) => x !== c), ui('已移除 {0}', c))">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2"
               stroke-linecap="round" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
         </span>
-        <span v-if="!state.cities.length" class="res-none">暂无常驻地</span>
+        <span v-if="!state.cities.length" class="res-none">{{ ui('暂无常驻地') }}</span>
       </div>
 
       <div class="res-status">
         <p class="desc">
           <template v-if="state.mode === 'auto'">
-            {{ state.inferred ? '自动推断：拍照天数最多的城市' : '图库中暂无同时包含城市和拍摄日期的照片，暂无法推断常驻地' }}
+            {{ state.inferred ? ui('自动推断：拍照天数最多的城市') : ui('图库中暂无同时包含城市和拍摄日期的照片，暂无法推断常驻地') }}
           </template>
           <template v-else>
-            手动设置<template v-if="state.inferred">，自动推断的是 {{ state.inferred.city }}</template>
+            {{ ui('手动设置') }}<template v-if="state.inferred">{{ ui('，自动推断的是 {0}', state.inferred.city) }}</template>
           </template>
         </p>
-        <button v-if="state.mode === 'manual'" v-tooltip="'放弃手动设置，改回自动推断'" type="button" class="act-btn quiet res-restore"
-          :disabled="busy" @click="save(null)">恢复自动</button>
+        <button v-if="state.mode === 'manual'" v-tooltip="ui('放弃手动设置，改回自动推断')" type="button" class="act-btn quiet res-restore"
+          :disabled="busy" @click="save(null)">{{ ui('恢复自动') }}</button>
       </div>
 
       <!-- 高频城市：点一下直接加入 -->
-      <div v-if="quickPicks.length" class="res-quick" role="group" aria-label="常去的城市">
-        <span class="res-quick-label">常去的城市</span>
-        <button v-for="c in quickPicks" :key="c.city" v-tooltip="`添加 ${c.city}（${c.days} 天 · ${c.photos} 张）`" type="button"
-          class="res-pick" :aria-label="`添加 ${c.city}，拍照 ${c.days} 天`" :disabled="busy" @click="addCity(c.city)">
-          <span class="res-plus" aria-hidden="true">+</span><span>{{ c.city }}</span><span class="res-days">{{ c.days }}天</span>
+      <div v-if="quickPicks.length" class="res-quick" role="group" :aria-label="ui('常去的城市')">
+        <span class="res-quick-label">{{ ui('常去的城市') }}</span>
+        <button v-for="c in quickPicks" :key="c.city" v-tooltip="ui('添加 {0}（{1} 天 · {2} 张）', c.city, c.days, c.photos)" type="button"
+          class="res-pick" :aria-label="ui('添加 {0}，拍照 {1} 天', c.city, c.days)" :disabled="busy" @click="addCity(c.city)">
+          <span class="res-plus" aria-hidden="true">+</span><span>{{ c.city }}</span><span class="res-days">{{ ui('{0}天', c.days) }}</span>
         </button>
       </div>
 
       <!-- 搜索添加：自定义下拉（combobox + listbox） -->
       <form class="res-add" autocomplete="off" @submit.prevent="add">
-        <input ref="inputRef" v-model="draft" class="text-input" type="text" role="combobox" placeholder="搜索图库城市，或输入新城市名"
-          spellcheck="false" autocomplete="off" aria-label="添加常驻城市" aria-autocomplete="list" aria-haspopup="listbox"
+        <input ref="inputRef" v-model="draft" class="text-input" type="text" role="combobox" :placeholder="ui('搜索图库城市，或输入新城市名')"
+          spellcheck="false" autocomplete="off" :aria-label="ui('添加常驻城市')" aria-autocomplete="list" aria-haspopup="listbox"
           :aria-expanded="open" :aria-controls="listId" :aria-activedescendant="active >= 0 ? optId(active) : undefined"
           :aria-busy="busy" :readonly="busy" @focus="openList" @click="openList" @input="onInput" @keydown="onKeydown"
           @blur="closeList" />
-        <button type="submit" class="act-btn res-submit" :disabled="busy || !draft.trim()">添加</button>
+        <button type="submit" class="act-btn res-submit" :disabled="busy || !draft.trim()">{{ ui('添加') }}</button>
       </form>
 
       <Teleport defer to=".sd-main">
         <div v-if="open" ref="popRef" class="res-pop" @mousedown.prevent>
-          <ul :id="listId" class="res-list" role="listbox" aria-label="候选城市">
+          <ul :id="listId" class="res-list" role="listbox" :aria-label="ui('候选城市')">
             <li v-for="(it, i) in items" :id="optId(i)" :key="it.kind + it.city" class="res-opt" :class="{ 'is-active': i === active, 'is-new': it.kind === 'new' }"
               role="option" :aria-selected="i === active" @pointermove="active = i" @click="choose(it)">
               <template v-if="it.kind === 'city'">
                 <span class="res-opt-city">{{ it.city }}</span>
-                <span class="res-opt-meta">{{ it.days }} 天 · {{ it.photos }} 张</span>
+                <span class="res-opt-meta">{{ ui('{0} 天 · {1} 张', it.days, it.photos) }}</span>
               </template>
               <template v-else>
-                <span class="res-opt-city">添加 “{{ it.city }}”</span>
-                <span class="res-opt-meta">图库里没有</span>
+                <span class="res-opt-city">{{ ui('添加 “{0}”', it.city) }}</span>
+                <span class="res-opt-meta">{{ ui('图库里没有') }}</span>
               </template>
             </li>
             <li v-if="hint" class="res-hint" role="presentation">{{ hint }}</li>
@@ -77,11 +77,12 @@
         {{ statusText }}
       </p>
     </template>
-    <p v-else class="desc">加载中…</p>
+    <p v-else class="desc">{{ ui('加载中…') }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, hide, offset, size } from '@floating-ui/dom'
 import HelpTip from '../HelpTip.vue'
@@ -107,11 +108,11 @@ const daysByCity = computed(() => new Map((state.value?.candidates ?? []).map((c
 const options = computed(() => (state.value?.candidates ?? []).filter((c) => !state.value!.cities.includes(c.city)))
 const quickPicks = computed(() => options.value.slice(0, QUICK_COUNT))
 
-const statusText = computed(() => (busy.value ? '保存中…' : msg.value))
+const statusText = computed(() => (busy.value ? ui('保存中…') : msg.value))
 
 function daysLabel(city: string): string {
   const d = daysByCity.value.get(city)
-  return d ? `${d} 天` : '图库里没有'
+  return d ? ui('{0} 天', d) : ui('图库里没有')
 }
 
 function setMsg(text: string, isError = false) {
@@ -134,7 +135,7 @@ async function load() {
   }
 }
 
-async function save(cities: string[] | null, okMsg = '已保存') {
+async function save(cities: string[] | null, okMsg = ui('已保存')) {
   busy.value = true
   setMsg('')
   try {
@@ -146,10 +147,10 @@ async function save(cities: string[] | null, okMsg = '已保存') {
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
     state.value = data
-    setMsg(data.mode === 'auto' ? '已恢复自动推断' : okMsg)
+    setMsg(data.mode === 'auto' ? ui('已恢复自动推断') : okMsg)
     return true
   } catch (e: any) {
-    setMsg(`保存失败：${e?.message || e}`, true)
+    setMsg(ui('保存失败：{0}', e?.message || e), true)
     return false
   } finally {
     busy.value = false
@@ -161,14 +162,14 @@ async function addCity(raw: string): Promise<boolean> {
   const city = raw.trim()
   if (!city || !state.value || busy.value) return false
   if (state.value.cities.includes(city)) {
-    setMsg(`${city} 已经是常驻地`)
+    setMsg(ui('{0} 已经是常驻地', city))
     return true
   }
   if (state.value.cities.length >= MAX_CITIES) {
-    setMsg(`常驻地最多 ${MAX_CITIES} 个`, true)
+    setMsg(ui('常驻地最多 {0} 个', MAX_CITIES), true)
     return false
   }
-  return save([...state.value.cities, city], `已添加 ${city}`)
+  return save([...state.value.cities, city], ui('已添加 {0}', city))
 }
 
 /* ---------- 搜索下拉 ---------- */
@@ -203,8 +204,8 @@ const items = computed<Item[]>(() => {
 
 const hint = computed(() => {
   if (!state.value) return ''
-  if (exact.value && state.value.cities.includes(exact.value)) return `${exact.value} 已经是常驻地`
-  if (!items.value.length) return '图库里没有更多城市了，可以直接输入添加'
+  if (exact.value && state.value.cities.includes(exact.value)) return ui('{0} 已经是常驻地', exact.value)
+  if (!items.value.length) return ui('图库里没有更多城市了，可以直接输入添加')
   return ''
 })
 
