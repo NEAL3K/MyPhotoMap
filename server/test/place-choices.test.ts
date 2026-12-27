@@ -3,12 +3,23 @@ import test from 'node:test'
 import { distanceMeters as serverDistance } from '../src/utils/gcj02'
 import { distanceMeters, hasOwnGps, isFilled, isUnplaced, photoPoint } from '../../web/src/utils/photoPoint'
 import {
-  choiceRows, coveredNames, favoriteChoice, nameChoice, placeLabel, matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
+  choiceRows, favoriteSummary, coveredNames, favoriteChoice, nameChoice, placeLabel, matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
   type FavoritePlace, type PlaceSuggestion,
 } from '../../web/src/utils/placesApi'
 
-const fav = (id: number, name: string, lat: number, lng: number, originalNames: string[] = []): FavoritePlace => ({ id, name, lat, lng, radius: 200, photoCount: 1, originalNames })
+const fav = (id: number, name: string, lat: number, lng: number, originalNames: string[] = []): FavoritePlace => ({ id, name, lat, lng, radius: 200, photoCount: 1, coverThumbnailUrl: null, excludedNames: [], originalNames })
 const group = (id: number, name: string | null, city: string | null, extra = {}) => ({ id, name, city, country: '中国', lat: 30, lng: 120, favoriteName: null, ...extra }) as any
+
+test('范围和移出名单变动时，封面、张数和重叠的其他圈一起更新', () => {
+  const favorites = [fav(1, '湖边', 30, 120), fav(2, '公园', 30, 120)]
+  const photos = ['a', 'b'].map(id => ({ id, thumbnailUrl: id, original: id, lat: 30, lng: 120, otherId: 2 }))
+  const rows = (...ids: string[]) => [...favoriteSummary(favorites, photos, 1, new Set(ids)).values()]
+    .map(r => [r.photoCount, r.coverThumbnailUrl])
+  assert.deepEqual(rows('a', 'b'), [[2, 'a'], [0, null]])
+  assert.deepEqual(rows('b'), [[1, 'b'], [1, 'a']])
+  assert.deepEqual(rows(), [[0, null], [2, 'a']])
+  assert.deepEqual(rows('a'), [[1, 'a'], [1, 'b']])
+})
 
 test('合并常用地点只显示本组原名，保留星标、保存值和附近其他候选', () => {
   const home = fav(1, '家', 30, 120, ['小院', '湖边', '东门'])

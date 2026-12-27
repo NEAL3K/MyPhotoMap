@@ -378,10 +378,20 @@ html.dark .pe-root {
   }
 }
 
-.pe-root .pe-add {
-  justify-content: center;
-  min-height: 34px;
-  margin: 0 10px 6px 0;
+.pe-favorites {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px 3px 12px;
+}
+
+.pe-favorites > * {
+  flex: none;
+}
+
+.pe-favorites .pe-gthumb {
+  display: grid;
+  place-items: center;
 }
 
 .pe-fav {
@@ -396,8 +406,18 @@ html.dark .pe-root {
   background: transparent;
 }
 
-.pe-trash {
-  opacity: 0;
+@media (hover: hover) and (pointer: fine) {
+  .pe-trash {
+    opacity: 0;
+  }
+}
+
+@media (any-pointer: coarse) {
+  .pe-fav .pe-trash {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+  }
 }
 
 .pe-fav:hover .pe-trash,
@@ -946,13 +966,6 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
   opacity: 0;
 }
 
-/* 触屏没有悬停 */
-@media (hover: none) {
-  .pe-trash {
-    opacity: 1;
-  }
-}
-
 @media (max-width: 1000px) {
   .pe-main {
     grid-template-columns: 224px minmax(0, 1fr) 240px;
@@ -1011,10 +1024,6 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
 
   .pe-list {
     padding-bottom: 0;
-  }
-
-  .pe-root .pe-add {
-    margin-right: 0;
   }
 
   .pe-mid {

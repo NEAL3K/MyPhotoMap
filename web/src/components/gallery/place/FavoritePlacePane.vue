@@ -45,7 +45,7 @@ import type { PlaceGroupSummary } from '../../../stores/photos'
 import { useMapboxToken } from '../../../composables/mapboxToken'
 import { distanceMeters } from '../../../utils/photoPoint'
 import {
-  createFavorite, favoritePhotos, FAVORITE_RADIUS, matchAlbumPlaces, UNNAMED_PLACE, updateFavorite, type FavoritePhoto,
+  createFavorite, favoritePhotos, favoriteSummary, type FavoriteSummary, FAVORITE_RADIUS, matchAlbumPlaces, UNNAMED_PLACE, updateFavorite, type FavoritePhoto,
   type FavoriteChange, type FavoriteInput, type FavoritePlace, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
 import { formatCenter } from './coordinates'
@@ -64,8 +64,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   (e: 'saved', r: FavoriteChange): void
-  /** 圈里现在有几张；拖动时随时变化 */
-  (e: 'count', n: number | null): void
+  (e: 'summary', value: FavoriteSummary | null): void
 }>()
 
 const { token, loaded: tokenLoaded } = useMapboxToken()
@@ -175,7 +174,10 @@ const points = computed(() => nearby.value.map(p => ({
 })))
 const inside = computed(() => points.value.filter(p => p.inside && !p.excluded))
 const displayed = computed(() => inside.value.filter(p => !p.dim))
-watch(() => (draft.value && props.favorite && located.value ? inside.value.length : null), n => emit('count', n), { immediate: true })
+// 按整个范围算封面，右栏临时只看某个原地名不改变归属。
+watch(() => props.favorite && located.value && draft.value
+  ? favoriteSummary(props.favorites, located.value, props.favorite.id, new Set(inside.value.map(p => p.id)))
+  : null, value => emit('summary', value), { immediate: true })
 
 // 照片多时先显示一部分，滚到底再接着显示
 const PAGE = 40
@@ -228,5 +230,5 @@ async function save() {
   }
 }
 
-defineExpose({ isDirty: () => dirty.value, isSaving: () => saving.value, stage: null })
+defineExpose({ isDirty: () => dirty.value || !!(props.adding && picker.value?.hasQuery()), isSaving: () => saving.value, stage: null })
 </script>

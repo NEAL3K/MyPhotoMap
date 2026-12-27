@@ -70,25 +70,13 @@
                     </button>
                   </div>
                 </div>
-                <button v-if="adding" type="button" class="lib-item lib-item-adding active" aria-current="true">
-                  <span class="lib-thumb lib-thumb-ph" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
-                      stroke-linecap="round">
-                      <path d="M12 5v14M5 12h14" />
-                    </svg>
-                  </span>
+                <ListAdd v-if="adding || displayLibs.length" :adding="adding" label="添加图库" thumb-class="lib-thumb"
+                  :class="{ 'lib-item active': adding }" @add="openAdd">
                   <span class="lib-item-text">
                     <span class="lib-item-name">新图库</span>
                     <span v-if="addSubText" class="lib-item-sub">{{ addSubText }}</span>
                   </span>
-                </button>
-                <button v-else-if="displayLibs.length" type="button" class="lib-add"
-                  aria-label="添加图库" @click="openAdd">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
-                    stroke-linecap="round" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                </button>
+                </ListAdd>
               </nav>
 
               <!-- 底部：「全部图库」汇总入口 -->
@@ -489,6 +477,7 @@
 </template>
 
 <script setup lang="ts">
+import ListAdd from '../ListAdd.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, reactive } from 'vue'
 import LibraryAddView, { type AddStep } from './LibraryAddView.vue'
 import LibraryRelocateView, { type RelocateCheck } from './LibraryRelocateView.vue'
@@ -3050,10 +3039,6 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   }
 }
 
-/* 和「+」同高同位置，两者互换时下面不跳 */
-.lib-item-adding {
-  margin-top: 4px;
-}
 
 .lib-item {
   display: flex;
@@ -3078,7 +3063,8 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   color: var(--sd-chrome-strong);
 }
 
-.lib-thumb {
+.lib-thumb,
+.lib-item :deep(.lib-thumb) {
   width: 40px;
   height: 40px;
   flex-shrink: 0;
@@ -3092,16 +3078,6 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-.lib-thumb-ph {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  border: 1.5px dashed color-mix(in srgb, var(--sd-chrome-text) 55%, transparent);
-  background: transparent;
-  color: var(--sd-chrome-text);
 }
 
 /* 已有图库「重新扫描」内联展开区 */
@@ -3167,30 +3143,6 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
 
 .lib-warn {
   color: var(--sd-warn);
-}
-
-.lib-add {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  height: 52px;
-  margin-top: 4px;
-  padding: 0;
-  border: 1px dashed color-mix(in srgb, var(--sd-chrome-text) 50%, transparent);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--sd-chrome-text);
-  cursor: pointer;
-}
-
-.lib-add:hover:not(:disabled) {
-  border-color: var(--sd-chrome-strong);
-  color: var(--sd-chrome-strong);
-}
-
-.lib-add:focus-visible {
-  outline: 2px solid var(--sd-chrome-text);
-  outline-offset: 1px;
 }
 
 /* 左下角全部图库汇总 */

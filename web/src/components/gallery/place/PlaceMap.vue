@@ -79,10 +79,13 @@ function create(tok: string) {
 
   const pinEl = document.createElement('div')
   pinEl.className = 'pm-pin'
-  pinEl.innerHTML = '<svg viewBox="0 0 28 36" width="28" height="36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9.4 13 21 13 21s13-11.6 13-21C27 6.8 21.2 1 14 1z" fill="#007aff" stroke="#fff" stroke-width="2"/><circle cx="14" cy="14" r="5" fill="#fff"/></svg>'
+  pinEl.innerHTML = `<svg viewBox="0 0 28 36" width="28" height="36" aria-hidden="true">
+    <path d="M14 1C6.8 1 1 6.8 1 14c0 9.4 13 21 13 21s13-11.6 13-21C27 6.8 21.2 1 14 1z" fill="#007aff" stroke="#fff" stroke-width="2"/>
+    <circle cx="14" cy="14" r="5" fill="#fff"/>
+    <path class="pm-arrows" d="M14 7v14M7 14h14M11.5 9.5 14 7l2.5 2.5M11.5 18.5 14 21l2.5-2.5M9.5 11.5 7 14l2.5 2.5M18.5 11.5 21 14l-2.5 2.5"
+      fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`
   pin = new mapboxgl.Marker({ element: pinEl, anchor: 'bottom', draggable: v.draggable }).setLngLat([v.point.lng, v.point.lat]).addTo(m)
-  // mapbox 会给标记加上固定的英文读屏名
-  pinEl.setAttribute('aria-label', '图钉')
   const restore = document.createElement('button')
   restore.type = 'button'
   restore.className = 'pm-ghost'
@@ -93,10 +96,12 @@ function create(tok: string) {
     if (v?.original) v.onMove?.({ lat: v.original.lat, lng: v.original.lng })
   }
   ghost = new mapboxgl.Marker({ element: restore, anchor: 'bottom' })
+  pin.on('dragstart', () => pinEl.classList.add('is-dragging'))
   pin.on('drag', () => {
     if (props.view?.radius != null) props.view.onMove?.(pin!.getLngLat().wrap())
   })
   pin.on('dragend', () => {
+    pinEl.classList.remove('is-dragging')
     const { lng, lat } = pin!.getLngLat().wrap()
     props.view?.onMove?.({ lat, lng })
   })
@@ -186,8 +191,14 @@ function draw() {
   } else ghost?.remove()
   pin?.setLngLat(at)
   pin?.setDraggable(v.draggable)
-  if (pin) pin.getElement().style.visibility = v.pin === false ? 'hidden' : ''
-  pin?.getElement().classList.toggle('is-draggable', v.draggable)
+  if (pin) {
+    const el = pin.getElement()
+    el.style.visibility = v.pin === false ? 'hidden' : ''
+    el.classList.toggle('is-draggable', v.draggable)
+    if (!v.draggable) el.classList.remove('is-dragging')
+    el.tabIndex = v.draggable ? 0 : -1
+    el.setAttribute('aria-label', v.draggable ? '图钉，可以拖动' : '图钉')
+  }
   if (v.radius != null && handle && handleEl) {
     if (!draggingHandle) handle.setLngLat(eastOf(v.point, v.radius))
     handle.addTo(map)
@@ -225,12 +236,57 @@ watch(() => props.view, (v, old) => {
   filter: drop-shadow(0 1px 2px #0008);
 }
 
+/* Mapbox 用外层的 transform 定位。只抬起图形，落点和鼠标命中区留在原处。 */
+.pm :deep(.pm-pin svg) {
+  display: block;
+  pointer-events: none;
+}
+
+.pm :deep(.pm-pin:not(.is-draggable) .pm-arrows),
+.pm :deep(.pm-pin.is-draggable circle) {
+  display: none;
+}
+
 .pm :deep(.pm-pin.is-draggable) {
   cursor: grab;
 }
 
-.pm :deep(.pm-pin.is-draggable:active) {
+.pm :deep(.pm-pin.is-draggable svg) {
+  width: 36px;
+  height: 46px;
+  filter: drop-shadow(0 2px 3px #0005);
+}
+
+html:not([data-motion='low']) .pm :deep(.pm-pin.is-draggable svg) {
+  transition: transform 0.16s ease;
+}
+
+.pm :deep(.pm-pin.is-draggable::before) {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -3px;
+  width: 14px;
+  height: 6px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: #0009;
+  filter: blur(1.5px);
+  pointer-events: none;
+}
+
+.pm :deep(.pm-pin.is-draggable:active),
+.pm :deep(.pm-pin.is-dragging),
+.pm :deep(.mapboxgl-canvas-container:has(.pm-pin.is-dragging) .mapboxgl-canvas) {
   cursor: grabbing;
+}
+
+html:not([data-motion='low']) .pm :deep(.pm-pin.is-draggable:is(:hover, :focus-visible) svg) {
+  transform: translateY(-5px);
+}
+
+html:not([data-motion='low']) .pm :deep(.pm-pin.is-draggable.is-dragging svg) {
+  transform: translateY(-11px);
 }
 
 .pm :deep(.pm-handle) {

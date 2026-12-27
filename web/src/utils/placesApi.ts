@@ -38,6 +38,7 @@ export interface FavoritePlace extends LatLng {
   name: string
   radius: number
   photoCount: number
+  coverThumbnailUrl: string | null
   originalNames: string[]
   excludedNames: string[]
 }
@@ -121,6 +122,21 @@ export const restoreName = (previous: unknown) => change('/rename/restore', 'POS
 
 export type FavoriteInput = LatLng & { name: string; radius: number; excludedNames?: string[] }
 export type FavoritePhoto = LatLng & { id: string; thumbnailUrl: string | null; original: string; otherId: number | null }
+export type FavoriteSummary = Map<number, Pick<FavoritePlace, 'photoCount' | 'coverThumbnailUrl'>>
+
+/** 照片按拍摄时刻从新到旧。当前圈外的照片仍可能属于其他圈，移出后也要更新那一行。 */
+export function favoriteSummary(favorites: FavoritePlace[], photos: FavoritePhoto[], editing: number, inside: Set<string>): FavoriteSummary {
+  const rows: FavoriteSummary = new Map(favorites.map(f => [f.id, { photoCount: 0, coverThumbnailUrl: null }]))
+  for (const p of photos) {
+    const id = inside.has(p.id) ? editing : p.otherId
+    const row = id == null ? null : rows.get(id)
+    if (!row) continue
+    if (!row.photoCount) row.coverThumbnailUrl = p.thumbnailUrl
+    row.photoCount++
+  }
+  return rows
+}
+
 export const favoritePhotos = (id?: number) => request<FavoritePhoto[]>(`/favorite-photos${id ? '?skip=' + id : ''}`)
 export type FavoriteChange = Changed & { favorite: FavoritePlace | null; albumsAffected: string[] }
 export const createFavorite = (f: FavoriteInput & { id?: number }) => change<FavoriteChange>('/favorites', 'POST', f)

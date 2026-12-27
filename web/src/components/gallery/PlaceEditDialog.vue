@@ -58,22 +58,21 @@
             </template>
 
             <template v-else>
-              <button type="button" class="act-btn pe-add" @click="guard(startAdding)">添加</button>
-              <nav class="pe-list" aria-label="常用地点">
+              <nav ref="listRef" class="pe-list pe-favorites" aria-label="常用地点">
                 <p v-if="favoritesError" class="pe-hint pe-err">{{ favoritesError }}</p>
-                <div v-for="f in favorites" :key="f.id" class="pe-fav" :class="{ active: f.id === favoriteId }">
-                  <button type="button" class="pe-gitem" :aria-current="f.id === favoriteId ? 'true' : undefined" @click="requestFavorite(f.id)">
-                    <span class="pe-gtext">
-                      <span class="pe-gname" v-tooltip="f.originalNames.length ? `原地名：${f.originalNames.join('、')}` : ''">{{ f.name }}</span>
-                      <span class="pe-gmeta">{{ (f.id === favoriteId ? liveCount : null) ?? f.photoCount }} 张</span>
-                    </span>
-                  </button>
+                <div v-for="f in favoriteRows" :key="f.id" :data-gid="f.id" class="pe-fav" :class="{ active: f.id === favoriteId }">
+                  <PlaceRow :thumb="f.coverThumbnailUrl" :name="f.name" :active="f.id === favoriteId" :count="f.photoCount"
+                    :tip="f.originalNames.length ? `${f.name}\n原地名：${f.originalNames.join('、')}` : f.name" @click="requestFavorite(f.id)" />
                   <button type="button" class="pe-icon pe-trash" :aria-label="`移除「${f.name}」`" v-tooltip="'移除'" :disabled="removing" @click="removeFavorite(f)">
                     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <path d="M4 7h16M9 7V4.5h6V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5" />
                     </svg>
                   </button>
                 </div>
+                <ListAdd :adding="adding" label="添加常用地点" thumb-class="pe-gthumb" data-gid="new"
+                  :class="{ 'pe-gitem active': adding }" @add="guard(startAdding)">
+                  <span class="pe-gname">新地点</span>
+                </ListAdd>
               </nav>
             </template>
           </aside>
@@ -83,7 +82,7 @@
           <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="groups" :current-id="currentId" @saved="onFilled"
             @star="star" @open-favorite="openFavorite" @notice="notify" />
           <FavoritePlacePane v-else-if="tab === 'favorites'" ref="paneRef" :favorite="favorite" :favorites="favorites" :adding="adding" :groups="groups" :select-name="selectName"
-            @saved="onFavoriteSaved" @count="(n) => (liveCount = n)" />
+            @saved="onFavoriteSaved" @summary="value => liveSummary = value" />
         </div>
 
         <div ref="mapHolder" hidden></div>
@@ -117,12 +116,13 @@ import { useNotice } from '../../composables/useNotice'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import {
   createFavorite, updateFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
-  type FavoriteChange, type FavoritePlace, type LatLng, type UnplacedGroup,
+  type FavoriteChange, type FavoritePlace, type FavoriteSummary, type LatLng, type UnplacedGroup,
 } from '../../utils/placesApi'
 import FavoritePlacePane from './place/FavoritePlacePane.vue'
 import GroupNamePane from './place/GroupNamePane.vue'
 import PlaceFillPane, { type FillEntry } from './place/PlaceFillPane.vue'
 import PlaceMap from './place/PlaceMap.vue'
+import ListAdd from '../ListAdd.vue'
 import PlaceRow from './place/PlaceRow.vue'
 import { providePlaceMap } from './place/placeMap'
 import { monthTitle, timeSpan } from './place/placeText'
@@ -735,13 +735,16 @@ const favorite = computed(() => (adding.value ? null : favorites.value.find((f) 
 const adding = ref(false)
 const selectName = ref(false)
 const removing = ref(false)
-const liveCount = ref<number | null>(null)
+const liveSummary = shallowRef<FavoriteSummary | null>(null)
+const favoriteRows = computed(() => favorites.value.map(f => ({ ...f, ...liveSummary.value?.get(f.id) })))
 
 async function loadFavorites(token = openToken) {
   favoritesError.value = ''
   try {
     const list = await fetchFavorites()
-    if (token === openToken) favorites.value = list
+    if (token !== openToken) return
+    favorites.value = list
+    if (tab.value === 'favorites' && !adding.value && favoriteId.value == null) favoriteId.value = list[0]?.id ?? null
   } catch (e: any) {
     if (token === openToken) favoritesError.value = `读取失败：${e?.message || String(e)}`
   }
@@ -749,11 +752,13 @@ async function loadFavorites(token = openToken) {
 function startAdding() {
   adding.value = true
   favoriteId.value = null
+  revealRow('new')
 }
 function showFavorite(id: number | null) {
   adding.value = false
   selectName.value = false
   favoriteId.value = id
+  if (id != null) revealRow(id)
 }
 /** 点地名旁的实心星 */
 function openFavorite(id: number) {

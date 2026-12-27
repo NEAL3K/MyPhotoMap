@@ -1,5 +1,6 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
+import { TAKEN_SQL } from './photoFilter'
 import { ORIGINAL_SQL } from './placeName'
 import { favoriteIdSql, placePatches, resolvePhotos } from './places'
 import type { PhotoPlacePatch } from './websocket'
@@ -19,6 +20,7 @@ export type FavoritePlace = {
   lng: number
   radius: number
   photoCount: number
+  coverThumbnailUrl: string | null
   /** 范围内的照片原来叫什么，张数多的在前 */
   originalNames: string[]
   excludedNames: string[]
@@ -36,18 +38,31 @@ export type FavoriteChange = {
 
 type FavoriteRow = { id: number; name: string; lat: number; lng: number; radius: number; excludedNames: string }
 
+// 列表封面和调整范围时的预览共用顺序，拍摄时刻相同时按 id 固定下来。
+const newestFirst = `${TAKEN_SQL('p')} DESC, p.id`
+
 export function listFavorites(): FavoritePlace[] {
   const db = getDB()
   const rows = db.prepare('SELECT id, name, lat, lng, radius, excludedNames FROM favorite_places ORDER BY id').all() as FavoriteRow[]
   const names = db
     .prepare(
-      `SELECT favoritePlaceId AS id, placeOriginalName AS name, COUNT(*) AS n FROM photos
-       WHERE favoritePlaceId IS NOT NULL GROUP BY favoritePlaceId, placeOriginalName ORDER BY n DESC, name`,
+      `WITH ranked AS (
+         SELECT favoritePlaceId AS id, placeOriginalName AS name, thumbnailUrl,
+           ROW_NUMBER() OVER (PARTITION BY favoritePlaceId ORDER BY ${newestFirst}) AS rn
+         FROM photos p WHERE favoritePlaceId IS NOT NULL
+       )
+       SELECT id, name, COUNT(*) AS n, MAX(CASE WHEN rn = 1 THEN thumbnailUrl END) AS cover
+       FROM ranked GROUP BY id, name ORDER BY n DESC, name`,
     )
-    .all() as { id: number; name: string | null; n: number }[]
+    .all() as { id: number; name: string | null; n: number; cover: string | null }[]
   return rows.map((f) => {
     const mine = names.filter((x) => x.id === f.id)
-    return { ...f, excludedNames: JSON.parse(f.excludedNames), photoCount: mine.reduce((sum, x) => sum + x.n, 0), originalNames: mine.flatMap((x) => (x.name ? [x.name] : [])) }
+    return {
+      ...f, excludedNames: JSON.parse(f.excludedNames),
+      photoCount: mine.reduce((sum, x) => sum + x.n, 0),
+      coverThumbnailUrl: mine.find(x => x.cover)?.cover ?? null,
+      originalNames: mine.flatMap((x) => (x.name ? [x.name] : [])),
+    }
   })
 }
 
@@ -55,7 +70,7 @@ export function listFavorites(): FavoritePlace[] {
 export function favoritePhotos(skip: number | null) {
   return getDB().prepare(`SELECT p.id, p.geoLat AS lat, p.geoLng AS lng, p.thumbnailUrl,
     ${ORIGINAL_SQL('p')} AS original, ${favoriteIdSql('?')} AS otherId
-    FROM photos p WHERE p.geoLat IS NOT NULL AND p.geoLng IS NOT NULL ORDER BY p.dateTaken DESC`).all(skip)
+    FROM photos p WHERE p.geoLat IS NOT NULL AND p.geoLng IS NOT NULL ORDER BY ${newestFirst}`).all(skip)
 }
 
 const one = (id: number) => listFavorites().find((f) => f.id === id) ?? null

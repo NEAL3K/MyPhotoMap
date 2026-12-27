@@ -251,6 +251,21 @@ describe('填地点', () => {
 describe('常用地点', () => {
   const HOME = { name: '家', ...LAKE, radius: 200 }
 
+  it('封面按实际拍摄时刻取最新一张，移出、改范围和撤销后按当前归属重选', () => {
+    add('late', { gps: north(LAKE, 120), at: at('10:00:00'), tz: '+08:00' })
+    add('early', { gps: LAKE, at: at('11:00:00'), tz: '+10:00' })
+    settle()
+    getDB().exec("UPDATE photos SET thumbnailUrl = id, placeOverride = id")
+    const home = createFavorite(HOME).favorite!
+    assert.equal(home.coverThumbnailUrl, 'late')
+    assert.deepEqual((favoritePhotos(home.id) as { id: string }[]).map(p => p.id), ['late', 'early'])
+    assert.equal(updateFavorite(home.id, { radius: 50 }).favorite!.coverThumbnailUrl, 'early')
+    assert.equal(updateFavorite(home.id, { excludedNames: ['early'] }).favorite!.coverThumbnailUrl, null)
+    assert.equal(updateFavorite(home.id, home).favorite!.coverThumbnailUrl, 'late')
+    assert.equal(updateFavorite(home.id, { excludedNames: ['late'] }).favorite!.coverThumbnailUrl, 'early')
+    assert.equal(updateFavorite(home.id, { excludedNames: [] }).favorite!.coverThumbnailUrl, 'late')
+  })
+
   it('移出按名字保留，重叠时顺延到另一圈，撤销修改和移除能恢复名单', () => {
     add('a', { gps: LAKE })
     settle()
