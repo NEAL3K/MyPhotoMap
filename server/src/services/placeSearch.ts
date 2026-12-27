@@ -1,9 +1,9 @@
 import { ApiError } from '../utils/apiError'
 import { gcj2wgs } from '../utils/gcj02'
 import { getAmapCreds, getGoogleKeys } from './apiKeys'
-import { searchAmapText, searchGoogleText } from './geo'
+import { googlePoint, searchAmapText, searchGoogleText } from './geo'
 import { GeoError } from './geoErrors'
-import { regionCode, usesAmap } from './region'
+import { usesAmap } from './region'
 
 // 搜索只请求选中的一家。地区判断和密钥可用性由服务端给出，浏览器不接触密钥。
 export function searchOptions(lat?: number, lng?: number) {
@@ -35,14 +35,11 @@ async function amap(query: string): Promise<PlaceHit[]> {
 }
 
 async function google(query: string): Promise<PlaceHit[]> {
-  return (await searchGoogleText(query)).flatMap((h) => {
-    const region = regionCode(h.lat, h.lng)
+  return (await searchGoogleText(query)).map((h) => {
+    const { lat, lng, region } = googlePoint(h.lat, h.lng)
     // 香港、澳门没有城市一级，Google 给的是「九龍」之类的分区。港澳台的坐标就是 WGS-84（用公开地标核对过），不用换算
     const city = region === 'HK' || region === 'MO' ? h.country : h.city
-    if (region !== 'CN') return [{ name: h.name, lat: h.lat, lng: h.lng, city, country: h.country, provider: 'google' as const }]
-    // Google 在中国大陆给的也是 GCJ-02
-    const [lng, lat] = gcj2wgs(h.lng, h.lat)
-    return [{ name: h.name, lat, lng, city: h.city, country: h.country, provider: 'google' as const }]
+    return { name: h.name, lat, lng, city, country: h.country, provider: 'google' as const }
   })
 }
 

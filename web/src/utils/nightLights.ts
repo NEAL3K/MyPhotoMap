@@ -5,6 +5,7 @@ import type {
   BackgroundLayerSpecification, CircleLayerSpecification, ExpressionSpecification, FillLayerSpecification,
   LineLayerSpecification, SymbolLayerSpecification,
 } from 'mapbox-gl'
+import { distanceMeters } from './photoPoint'
 import { takenMs } from './localDay'
 import type { PhotoMarker } from './clustering'
 
@@ -40,10 +41,7 @@ const EARTH_KM = 6371
 const CELL_DEG = 0.05 // 找照片最密处用的小格，约 5 公里
 
 function distanceKm(a: [number, number], b: [number, number]): number {
-  const dLat = (b[1] - a[1]) * DEG
-  const dLng = (b[0] - a[0]) * DEG
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * DEG) * Math.cos(b[1] * DEG) * Math.sin(dLng / 2) ** 2
-  return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)))
+  return distanceMeters({ lat: a[1], lng: a[0] }, { lat: b[1], lng: b[0] }) / 1000
 }
 
 /**

@@ -10,6 +10,7 @@ import type { PhotoPlacePatch } from './websocket'
  * 哪些照片在范围内由 resolvePhotos 按坐标算，这里只管增删改
  */
 
+// 前端 web/src/utils/placesApi.ts 的同名常量用于拖动范围时即时限制滑块。
 export const FAVORITE_RADIUS = { min: 50, max: 500, default: 200 }
 const MAX_NAME = 30
 

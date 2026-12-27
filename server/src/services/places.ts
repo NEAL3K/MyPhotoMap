@@ -449,7 +449,7 @@ export function getPlaceGroup(id: number) {
       FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE p.placeGroupId = ? ORDER BY p.dateTaken IS NULL, ${TAKEN_SQL('p')} ASC, p.id ASC`)
     .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeSource: PlaceSource | null; handName: string | null; placeOverride: string | null; geoLat: number; geoLng: number; latitude: number | null; longitude: number | null; manualLat: number | null }[]
   const candidates = parseCandidates(g.candidates)
-  if (candidates.some(c => c.source !== 'area' && c.lat == null)) {
+  if (candidates.some(c => c.source !== 'area' && (c.lat == null || c.lng == null || c.source === 'google' || c.source === 'google-far'))) {
     const records = db.prepare("SELECT provider, kind, response FROM place_raw WHERE groupId = ? AND provider IN ('google', 'amap')").all(id) as RawRecord[]
     for (const raw of records) restoreCandidatePoints(candidates, raw, g.lat, g.lng)
   }
@@ -512,7 +512,7 @@ function namedRows(photos: HandPhoto[]) {
 export function nameOnlyGroups() {
   type Row = { id: string; thumbnailUrl: string | null; dateTaken: string | null; day: string | null; name: string; ms: number | null }
   const photos = getDB().prepare(`SELECT p.id, p.thumbnailUrl, p.dateTaken, p.placeOverride AS name, ${DAY_SQL('p')} AS day, ${TAKEN_SQL('p')} AS ms
-    FROM photos p WHERE p.geoLat IS NULL AND p.placeOverride IS NOT NULL ORDER BY p.dateTaken IS NULL, ms, p.id`).iterate() as Iterable<Row>
+    FROM photos p WHERE p.geoLat IS NULL AND NULLIF(p.placeOverride, '') IS NOT NULL ORDER BY p.dateTaken IS NULL, ms, p.id`).iterate() as Iterable<Row>
   const byName = new Map<string, Row[]>()
   for (const photo of photos) {
     const key = JSON.stringify([photo.day?.slice(0, 7), photo.name])
