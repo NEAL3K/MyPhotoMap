@@ -1,4 +1,4 @@
-import { indexSpots, ringGroup, ringCardPosition, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
+import { indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
 import { mapPhotoList } from '../../web/src/utils/mapPhotoList'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -153,4 +153,25 @@ test('光圈卡片避开顶栏、窗口四边和光圈，可在矮窗中侧放�
         bottom <= y - RING_RADIUS || box.y >= y + RING_RADIUS)
     }
   }
+})
+
+test('按下不收卡片，平移、旋转和惯性滑动保留光圈，到 moveend 后恢复卡片', () => {
+  assert.deepEqual(ringPresentation('idle', true), { showRing: true, showCard: true, canClick: true })
+  const drag = ringMotion('idle', 'mousemove', false, false)
+  assert.equal(drag, 'drag')
+  assert.deepEqual(ringPresentation(drag, true), { showRing: true, showCard: false, canClick: false })
+  assert.deepEqual(ringPresentation(drag, false), { showRing: false, showCard: false, canClick: false })
+  assert.equal(ringMotion(drag, 'mouseup', false, false), 'drag')
+  assert.deepEqual(ringPresentation('idle', true, true), { showRing: true, showCard: true, canClick: false })
+  assert.equal(ringMotion('idle', 'wheel', false, true), 'idle')
+})
+
+test('自动飞行和触屏拖动仍隐藏光圈，地图平移后按新位置选点', () => {
+  for (const mode of [ringMotion('idle', undefined, false, false), ringMotion('idle', 'touchmove', true, false)]) {
+    assert.deepEqual(ringPresentation(mode, true), { showRing: false, showCard: false, canClick: false })
+  }
+  const p = photo(0, 0)
+  const at = { x: 90, y: 90 }
+  assert.equal(indexSpots([hit(90, 90, p)])(at).length, 1)
+  assert.equal(indexSpots([hit(150, 90, p)])(at).length, 0)
 })

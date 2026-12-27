@@ -102,3 +102,19 @@ export function ringCardPosition({ x, y }: Pixel, width: number, height: number,
     width: w, height: h, scale,
   }
 }
+
+// Mapbox 在拖动结束后可能继续用 mouseup 启动惯性动画，直到 moveend 才能恢复卡片。
+export type RingMotion = 'idle' | 'drag' | 'hidden'
+export function ringMotion(previous: RingMotion, event: string | undefined, touch: boolean, wheel: boolean): RingMotion {
+  if (!touch && (event === 'mousemove' || (event === 'mouseup' && previous === 'drag'))) return 'drag'
+  if (event === 'wheel' || wheel) return 'idle'
+  return 'hidden'
+}
+
+export function ringPresentation(motion: RingMotion, near: boolean, dragged = false) {
+  return {
+    showRing: near && motion !== 'hidden',
+    showCard: near && motion === 'idle',
+    canClick: motion === 'idle' && !dragged,
+  }
+}

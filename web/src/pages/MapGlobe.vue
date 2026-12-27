@@ -17,7 +17,7 @@
         <i v-for="h in ring.hits" :key="h.light.photos[0].id" class="lit-spot"
           :style="{ left: h.x + 'px', top: h.y + 'px' }" />
       </template>
-      <PhotoHoverPreview v-if="ring?.group.count" :marker="ring.group.thumbs[0]" :card="card"
+      <PhotoHoverPreview v-if="showCard && ring?.group.count" :marker="ring.group.thumbs[0]" :card="card"
         @dismiss="clearHover" @open="openRing" />
       <div v-else-if="hovered" class="app-tooltip tooltip-dark is-on light-tip" role="tooltip"
         :style="{ left: `${hovered.x}px`, top: `${hovered.y}px` }">{{ lightLabel(hovered.light) }}</div>
@@ -34,7 +34,10 @@ import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vu
 import PhotoHoverPreview from '../components/PhotoHoverPreview.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
-import { chronological, indexSpots, ringGroup, ringCardPosition, RING_RADIUS, type Hit, type Pixel } from '../utils/nightRing'
+import {
+  chronological, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation,
+  type RingMotion, RING_RADIUS, type Hit, type Pixel,
+} from '../utils/nightRing'
 import { mapPhotoList } from '../utils/mapPhotoList'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
@@ -292,7 +295,9 @@ const ring = shallowRef<Ring | null>(null)
 let pointer: Pixel | null = null
 let lookup: ReturnType<typeof indexSpots> | undefined
 let touch = false
-let moving = false
+const motion = ref<RingMotion>('idle')
+const showCard = computed(() => ringPresentation(motion.value, !!ring.value).showCard)
+let dragged = false
 const hovered = ref<Hit | null>(null)
 const keyboardHits = shallowRef<Hit[]>([])
 const viewerPhotos = ref<Photo[]>([])
@@ -345,13 +350,16 @@ function focusHit(hit: Hit) {
 function pointAt(point: Pixel) {
   if (!map || !onNight.value || !markersVisible.value || loading || viewerId.value) return
   pointer = { x: point.x, y: point.y }
-  if (moving) return
-  if (near(map)) {
+  const spot = near(map)
+  if (motion.value !== 'idle' && !ringPresentation(motion.value, spot).showRing) return hideLights()
+  if (spot) {
     hovered.value = null
     lookup ??= indexSpots(visibleHits(map))
     const hits = lookup(point)
     const old = ring.value
-    const same = old && old.hits.length === hits.length && hits.every((h, i) => h === old.hits[i])
+    // 拖动时投影坐标每帧都变。光点没换就沿用分组，停稳后仍按最新数据刷新。
+    const same = old && old.hits.length === hits.length && hits.every((h, i) =>
+      h === old.hits[i] || (motion.value === 'drag' && h.light === old.hits[i].light))
     const group = same ? old.group : ringGroup(hits, old?.group.thumbs)
     ring.value = { ...pointer, hits, group, touch }
   } else {
@@ -368,16 +376,13 @@ function pointAt(point: Pixel) {
 }
 function refreshRing() {
   lookup = undefined
-  if (pointer && !moving) pointAt(pointer)
+  if (pointer && motion.value !== 'hidden') pointAt(pointer)
 }
 function openRing() {
   if (ring.value?.group.count) void openPhotos(chronological(ring.value.group.photos))
 }
-function onLightHover(e: mapboxgl.MapMouseEvent) {
-  if (!touch) pointAt(e.point)
-}
 function onLightClick(e: mapboxgl.MapMouseEvent) {
-  if (!onNight.value || moving) return
+  if (!onNight.value || !ringPresentation(motion.value, near(e.target), dragged).canClick) return
   pointAt(e.point)
   if (hovered.value) activate(hovered.value)
   else if (!touch) openRing()
@@ -619,31 +624,34 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('dragstart', cancelIntro)
   m.on('zoom', syncOcclusion)
   m.on('pitch', syncOcclusion)
-  moving = false
+  motion.value = 'idle'
+  dragged = false
   lookup = undefined
   const canvas = m.getCanvas()
-  canvas.addEventListener('pointerdown', e => { touch = e.pointerType === 'touch' })
+  canvas.addEventListener('pointerdown', e => {
+    touch = e.pointerType === 'touch'
+    // 只有下一次按下才允许点击，避免拖回起点后松手打开查看器。
+    dragged = false
+  })
   canvas.addEventListener('pointermove', e => {
-    if (e.pointerType === 'mouse') touch = false
-    if (!touch && onNight.value && (moving || e.buttons)) pointer = { x: e.clientX, y: e.clientY }
+    if (e.pointerType !== 'mouse') return
+    touch = false
+    if (!onNight.value) return
+    if (e.buttons && document.elementFromPoint(e.clientX, e.clientY) !== canvas) return clearHover()
+    pointAt({ x: e.clientX, y: e.clientY })
   })
   canvas.addEventListener('pointerleave', () => { if (!touch) clearHover() })
+  canvas.addEventListener('pointercancel', () => { if (!touch) clearHover() })
   m.on('movestart', e => {
-    moving = e.originalEvent?.type !== 'wheel' && !m.scrollZoom.isActive()
-    if (moving) hideLights()
+    motion.value = ringMotion(motion.value, e.originalEvent?.type, touch, m.scrollZoom.isActive())
+    if (motion.value === 'drag') dragged = true
+    if (motion.value === 'hidden' || !near(m)) hideLights()
     keyboardHits.value = []
   })
-  m.on('dragstart', () => { moving = true; hideLights() })
-  m.on('drag', e => {
-    if (onNight.value && e.originalEvent instanceof MouseEvent) {
-      const { clientX: x, clientY: y } = e.originalEvent
-      pointer = document.elementFromPoint(x, y) === canvas ? { x, y } : null
-    }
-  })
+  // 惯性滑动仍触发 move。每次都按当前地图投影重新选取，圆心由指针事件独立更新。
   m.on('move', refreshRing)
-  m.on('moveend', () => { moving = false; refreshRing() })
+  m.on('moveend', () => { motion.value = 'idle'; refreshRing() })
   m.on('idle', refreshRing)
-  m.on('mousemove', onLightHover)
   m.on('click', onLightClick)
 }
 
