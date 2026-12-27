@@ -1,5 +1,5 @@
 import { indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
-import { mapPhotoList } from '../../web/src/utils/mapPhotoList'
+import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FADE_END, FADE_MID, FADE_START, LANDING_MIN_ZOOM, buildLights, buildSpots, lightDestination, lightCity, lightLabel, lightStrength, lightsShare } from '../../web/src/utils/nightLights'
@@ -8,7 +8,7 @@ import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../../web/src/u
 
 let seq = 0
 const photo = (longitude: number, latitude: number, city: string | null = '甲市', extra: Partial<PhotoMarker> = {}): PhotoMarker =>
-  ({ id: `p${++seq}`, longitude, latitude, city, country: '某国', ...extra })
+  ({ id: `p${++seq}`, longitude, latitude, city, locationName: city, country: '某国', ...extra })
 const times = (n: number, make: () => PhotoMarker) => Array.from({ length: n }, make)
 
 test('同城近处合成一盏，灯落在照片最密处，张数一张不少', () => {
@@ -163,7 +163,9 @@ test('按下不收卡片，平移、旋转和惯性滑动保留光圈，到 move
   assert.deepEqual(ringPresentation(drag, false), { showRing: false, showCard: false, canClick: false })
   assert.equal(ringMotion(drag, 'mouseup', false, false), 'drag')
   assert.deepEqual(ringPresentation('idle', true, true), { showRing: true, showCard: true, canClick: false })
-  assert.equal(ringMotion('idle', 'wheel', false, true), 'idle')
+  const wheel = ringMotion('idle', 'wheel', false, true)
+  assert.equal(wheel, 'idle')
+  assert.equal(ringMotion(wheel, 'mousemove', false, true), 'drag')
 })
 
 test('自动飞行和触屏拖动仍隐藏光圈，地图平移后按新位置选点', () => {
@@ -190,6 +192,8 @@ test('标准和卫星的气泡不展示夜景新增的城市，夜景仍按城�
   const [marker] = photosToMarkers([photo(10, 20, '甲市', { locationName: '甲地', thumbnailUrl: '/demo.jpg' })])
   const bubble = bubbleMarker(marker)
   assert.equal(bubble.city, undefined)
+  assert.equal(bubbleMarker({ ...marker, isFinal: 1, locationName: '新地点' }, bubble), bubble)
+  assert.notEqual(bubbleMarker({ ...marker, thumbnailUrl: '/changed.jpg' }, bubble), bubble)
   assert.equal(bubble.thumbnailUrl, marker.thumbnailUrl)
   assert.equal(buildLights([marker])[0].name, '甲市')
 })
@@ -204,4 +208,27 @@ test('城市为空时改地点名，光圈和灯名一起更新，已有城市�
   assert.equal(patchPhotos(markers, patch), false)
   markers[0].city = '甲市'
   assert.equal(buildLights(markers)[0].name, '甲市')
+})
+
+test('位置光点和光圈只认最终地名，城市灯仍按城市分组', () => {
+  const p = photo(1, 2, '甲市', { locationName: null })
+  assert.equal(buildSpots([p])[0].name, '')
+  assert.equal(ringGroup([hit(0, 0, p)]).name, '')
+  assert.equal(buildLights([p])[0].name, '甲市')
+})
+
+test('看图读取中按编号合并圈内最新改动，忽略圈外通知，不改原顺序和输入', () => {
+  const list = ['b', 'a'].map(id => ({ id, isFinal: 0, locationName: '旧名' }))
+  const result = reconcileSelection(list, [{ id: 'a' }, { id: 'b' }, { id: 'c' }], [
+    { id: 'c', isFinal: 1 }, { id: 'a', isFinal: 1 }, { id: 'b', locationName: '新名' },
+    { id: 'a', isFinal: 0 }, { id: 'b', isFinal: 1 },
+  ])
+  assert.deepEqual(result, [{ id: 'b', isFinal: 1, locationName: '新名' }, list[1]])
+  assert.equal(list[0].locationName, '旧名')
+})
+
+test('读取中圈内照片移出，即使有同样数量的新照片也不打开错位列表', () => {
+  const list = [{ id: 'a' }, { id: 'b' }]
+  assert.throws(() => reconcileSelection(list, [{ id: 'b' }, { id: 'c' }], []))
+  assert.throws(() => reconcileSelection(list, [], []))
 })

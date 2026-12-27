@@ -98,7 +98,8 @@ export function photosToMarkers(photos: any[]): PhotoMarker[] {
     }))
 }
 
-/** 位置接口为夜景增加的地名不进入标准、卫星气泡的单张预览。 */
-export function bubbleMarker({ city, country, locationName, ...marker }: PhotoMarker): PhotoMarker {
+/** 标准、卫星气泡只使用原有字段，重读位置时复用未变化的对象。 */
+export function bubbleMarker({ city, country, locationName, isFinal, ...marker }: PhotoMarker, previous?: PhotoMarker): PhotoMarker {
+  if (previous && (Object.keys(marker) as (keyof typeof marker)[]).every(k => previous[k] === marker[k])) return previous
   return marker
 }

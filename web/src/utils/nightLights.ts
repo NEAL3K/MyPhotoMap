@@ -143,8 +143,7 @@ export function buildSpots(markers: PhotoMarker[]): NightLight[] {
   }
   for (const spot of spots) {
     spot.photos.sort((a, b) => (takenMs(a) ?? Infinity) - (takenMs(b) ?? Infinity))
-    spot.name = spot.photos.find(p => p.locationName?.trim())?.locationName?.trim()
-      || spot.photos.find(p => p.city?.trim())?.city?.trim() || ''
+    spot.name = spot.photos.find(p => p.locationName?.trim())?.locationName?.trim() || ''
   }
   return spots
 }

@@ -5,10 +5,10 @@
       <!-- 与宇宙同色的铺底：加载密钥前及地图容器渐显过程中都不会露出页面底色 -->
       <div class="backdrop" aria-hidden="true"></div>
       <MapNoKeyState v-if="tokenLoaded && !token" />
-      <div v-show="token" ref="mapEl" @focusin="prepareKeyboard" @keydown.esc="clearHover" class="map" :class="{ 'markers-hidden': !markersVisible }"></div>
+      <div v-show="token" ref="mapEl" @focusin="prepareKeyboard" @keydown.tab="listKeyboardHits" @keydown.esc="clearHover" class="map" :class="{ 'markers-hidden': !markersVisible }"></div>
       <button v-for="hit in keyboardHits" :key="hit.light.photos[0].id" class="spot-key"
         :style="{ left: hit.x + 'px', top: hit.y + 'px' }" :aria-label="hit.spot && ring && ring.x === hit.x && ring.y === hit.y ? lightLabel(ring.group) : lightLabel(hit.light)"
-        @focus="focusHit(hit)" @blur="clearHover" @keydown.esc="clearHover" @click="activate(hit)" />
+        @focus="focusHit(hit)" @blur="clearHover" @keydown.esc="clearHover" @click="activate(hit, $event.detail === 0)" />
       <div v-if="ring" class="light-ring" aria-hidden="true" :class="{ filled: ring.group.count }"
         :style="{ width: RING_RADIUS * 2 + 'px', height: RING_RADIUS * 2 + 'px',
           transform: 'translate(' + (ring.x - RING_RADIUS) + 'px,' + (ring.y - RING_RADIUS) + 'px)' }">
@@ -21,7 +21,6 @@
         @dismiss="clearHover" @open="openRing" />
       <div v-else-if="hovered" class="app-tooltip tooltip-dark is-on light-tip" role="tooltip"
         :style="{ left: `${hovered.x}px`, top: `${hovered.y}px` }">{{ lightLabel(hovered.light) }}</div>
-      <div v-if="error" role="alert" class="light-error">{{ error }}</div>
     </main>
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" />
     <GlobeLayerSwitch v-if="token" v-model:basemap="layers.basemap" v-model:terrain3d="layers.terrain3d" />
@@ -30,7 +29,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, markRaw, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import PhotoHoverPreview from '../components/PhotoHoverPreview.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
@@ -38,7 +37,8 @@ import {
   chronological, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation,
   type RingMotion, RING_RADIUS, type Hit, type Pixel,
 } from '../utils/nightRing'
-import { mapPhotoList, remainingPhotos } from '../utils/mapPhotoList'
+import { showResult } from '../composables/useNotice'
+import { mapPhotoList, reconcileSelection, remainingPhotos } from '../utils/mapPhotoList'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
@@ -73,6 +73,7 @@ let map: mapboxgl.Map | null = null
 const tokenSource = useMapboxToken()
 const { token, loaded: tokenLoaded } = tokenSource
 let markersData: PhotoMarker[] = []
+let bubbles: PhotoMarker[] = []
 // 每张照片在单位球上的坐标，用于判断它是否在地球背面
 let markersEcef = new Float64Array(0)
 const { colorMode, mapTheme, lang, applyStyle, applyFog, applyTerrain, switchBasemap, setupMapWatchers, createMapboxMap } = useMapCommon()
@@ -109,16 +110,31 @@ const zoomToItem = (item: MarkerItem) => {
 }
 
 // 镜头动画期间锁住主题切换；先停掉可能进行中的旧动画，避免旧 moveend 提前解锁
-const moveWithThemeLocked = (move: (m: mapboxgl.Map) => void) => {
-  if (!map) return
-  if (map.isMoving()) map.stop()
+let cancelClickFlight: (() => void) | undefined
+const moveWithThemeLocked = (move: (m: mapboxgl.Map) => void, keyboard = false) => {
+  const m = map
+  if (!m) return
+  if (m.isMoving()) m.stop()
   const themeAtStart = mapTheme.value
   colorMode.setLocked(true)
-  map.once('moveend', () => {
-    colorMode.setLocked(false)
-    if (map && mapTheme.value !== themeAtStart) applyStyle(map)
-  })
-  move(map)
+  // 切语言会销毁原地图，不能只等它的 moveend。入场动画单独管理自己的锁。
+  const release = () => {
+    m.off('moveend', finish)
+    cancelClickFlight = undefined
+    if (!flying) colorMode.setLocked(false)
+  }
+  const finish = () => {
+    release()
+    if (map !== m) return
+    if (mapTheme.value !== themeAtStart) applyStyle(m)
+    if (keyboard && onNight.value && (document.activeElement === document.body || document.activeElement?.matches('.spot-key'))) {
+      m.getCanvas().focus({ preventScroll: true })
+      listKeyboardHits()
+    }
+  }
+  cancelClickFlight = release
+  m.on('moveend', finish)
+  move(m)
 }
 
 const pool = createMarkerPool(zoomToItem)
@@ -143,6 +159,8 @@ const syncOcclusion = () => {
 
 watch(() => layers.value.basemap, (basemap) => {
   if (!map) return
+  cancelOpening()
+  if (basemap === 'night') prepareLights()
   cancelIntro() // 入场飞行中换底图：停在当前位置，不重播
   clearHover()
   keyboardHits.value = []
@@ -200,12 +218,27 @@ const makeBehindTest = (m: mapboxgl.Map) => {
 
 const setMarkersData = (list: PhotoMarker[]) => {
   markersData = list
+  // 气泡池按对象引用判断变化，避免每次移动重新复制，或被池内的 reactive 转成代理。
+  const previous = new Map(bubbles.map(p => [p.id, p]))
+  bubbles = list.map(p => markRaw(bubbleMarker(p, previous.get(p.id))))
   markersEcef = new Float64Array(list.length * 3)
   list.forEach((m, i) => {
     markersEcef.set(toEcef(m.longitude, m.latitude), i * 3)
   })
-  lights = buildLights(list)
-  spots = buildSpots(list)
+  invalidateLights()
+}
+
+function prepareLights() {
+  if (!lightsDirty) return
+  lights = buildLights(markersData)
+  spots = buildSpots(markersData)
+  lightsDirty = false
+}
+
+function invalidateLights() {
+  lightsDirty = true
+  if (!onNight.value) return
+  prepareLights()
   lookup = undefined
   if (map) (map.getSource(SPOTS_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(lightsGeoJSON(spots))
   if (map) lightsSource(map)?.setData(lightsGeoJSON(lights))
@@ -224,7 +257,7 @@ const computeAndUpdate = () => {
   const nodes: ScreenNode<PhotoMarker>[] = []
   for (let i = 0; i < markersData.length; i++) {
     if (behind && behind(markersEcef[i * 3], markersEcef[i * 3 + 1], markersEcef[i * 3 + 2])) continue
-    const pm = markersData[i]
+    const pm = bubbles[i]
     const p = m.project([pm.longitude, pm.latitude])
     if (p.x < -VIEW_BUFFER || p.y < -VIEW_BUFFER || p.x > W + VIEW_BUFFER || p.y > H + VIEW_BUFFER) continue
     nodes.push({ x: p.x, y: p.y, lon: pm.longitude, lat: pm.latitude, children: [pm], level: 0 })
@@ -242,7 +275,7 @@ const computeAndUpdate = () => {
     return {
       key: `${minId}:${maxId}:${count}`,
       lngLat: [nd.lon, nd.lat],
-      marker: bubbleMarker(nd.children[0]),
+      marker: nd.children[0],
       photos: nd.children,
       isCluster: count > 1,
       count,
@@ -264,6 +297,7 @@ const scheduleMarkers = () => {
 //
 // 远看是每座城市一盏灯，放大时散成位置光点。图层随样式一起丢，每次 style.load 后重新挂上。
 
+let lightsDirty = true
 let spots: NightLight[] = []
 let lights: NightLight[] = []
 const lightsSource = (m: mapboxgl.Map) => m.getSource(LIGHTS_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined
@@ -280,6 +314,7 @@ const syncLightsOpacity = (m: mapboxgl.Map) => {
 
 const mountLights = (m: mapboxgl.Map) => {
   if (!onNight.value) return
+  prepareLights()
   if (!m.getSource(NIGHT_PLACES_SOURCE_ID)) m.addSource(NIGHT_PLACES_SOURCE_ID, { ...NIGHT_PLACES_SOURCE })
   if (!m.getSource(NIGHT_RELIEF_SOURCE_ID)) m.addSource(NIGHT_RELIEF_SOURCE_ID, { ...NIGHT_RELIEF_SOURCE })
   for (const l of NIGHT_GROUND_LAYERS) if (!m.getLayer(l.id)) m.addLayer(l)
@@ -302,8 +337,16 @@ const hovered = ref<Hit | null>(null)
 const keyboardHits = shallowRef<Hit[]>([])
 const viewerPhotos = ref<Photo[]>([])
 const viewerId = ref<string | null>(null)
-const error = ref('')
-let loading = false
+type Opening = {
+  refresh?: Promise<boolean>
+  controller: AbortController
+  changes: ({ id: string } & Partial<Photo>)[]
+}
+let opening: Opening | undefined
+function cancelOpening() {
+  opening?.controller.abort()
+  opening = undefined
+}
 function hideLights() {
   ring.value = null
   hovered.value = null
@@ -338,17 +381,18 @@ function visibleHits(m: mapboxgl.Map): Hit[] {
   }
   return hits
 }
+function listKeyboardHits() {
+  if (map && onNight.value && markersVisible.value) keyboardHits.value = visibleHits(map)
+}
 function prepareKeyboard() {
-  if (map && onNight.value && markersVisible.value && (keyboardHits.value.length || map.getCanvas().matches(':focus-visible'))) {
-    keyboardHits.value = visibleHits(map)
-  }
+  if (keyboardHits.value.length || map?.getCanvas().matches(':focus-visible')) listKeyboardHits()
 }
 function focusHit(hit: Hit) {
   touch = false
   pointAt(hit)
 }
 function pointAt(point: Pixel) {
-  if (!map || !onNight.value || !markersVisible.value || loading || viewerId.value) return
+  if (!map || !onNight.value || !markersVisible.value || opening || viewerId.value) return
   pointer = { x: point.x, y: point.y }
   const spot = near(map)
   if (motion.value !== 'idle' && !ringPresentation(motion.value, spot).showRing) return hideLights()
@@ -398,12 +442,13 @@ photoStore.$onAction(action => {
     // 地名接口响应和推送可能重复，沿用 store 的 rev 去重结果。
     if (places && version === photoStore.version) return
     revision++
+    if (opening) for (const change of changes) opening.changes.push(change)
     patchPhotos(viewerPhotos.value, changes)
     if (!patchPhotos(markersData, changes)) return
     locationsSig = ''
     if (places) {
       // 城市名缺失时灯名可能来自同一地点。只用现有照片重算，不请求地名。
-      setMarkersData(markersData)
+      invalidateLights()
       prepareKeyboard()
     }
     refreshRing()
@@ -411,30 +456,33 @@ photoStore.$onAction(action => {
 })
 
 async function openPhotos(photos: PhotoMarker[]) {
-  if (loading) return
-  loading = true
-  error.value = ''
+  if (opening) return
+  const request: Opening = { refresh: locationRefresh, controller: new AbortController(), changes: [] }
+  opening = request
   clearHover()
   try {
-    const started = revision
     const list = await mapPhotoList(photos.map(p => p.id), async query => {
-      const res = await fetch('/api/photos?ids=' + query)
+      const res = await fetch('/api/photos?ids=' + query, { signal: request.controller.signal })
       if (!res.ok) throw new Error()
       return parsePhotos(await res.json())
     })
-    if (!alive) return
-    if (started !== revision) throw new Error('照片列表已变化')
-    viewerPhotos.value = list
+    // 移出图库的通知不带编号，等位置列表更新后再核对圈内照片。
+    while (opening === request && request.refresh) {
+      const refresh = request.refresh
+      request.refresh = undefined
+      await refresh
+    }
+    if (opening !== request) return
+    viewerPhotos.value = reconcileSelection(list, markersData, request.changes)
     clearHover()
-    viewerId.value = list[0].id
+    viewerId.value = viewerPhotos.value[0].id
   } catch {
-    error.value = '照片加载失败，请重试'
-    window.setTimeout(() => { error.value = '' }, 3500)
+    if (opening === request) showResult('照片加载失败，请重试', true)
   } finally {
-    loading = false
+    if (opening === request) opening = undefined
   }
 }
-function activate(hit: Hit) {
+function activate(hit: Hit, keyboard = false) {
   if (hit.spot) { focusHit(hit); openRing(); return }
   hideLights()
   const bounds = new mapboxgl.LngLatBounds()
@@ -444,7 +492,7 @@ function activate(hit: Hit) {
     const dest = lightDestination(fit, hit.light.lngLat)
     if (motionLow.value) m.jumpTo(dest)
     else m.flyTo({ ...dest, duration: 1800 })
-  })
+  }, keyboard)
 }
 
 // —— 日间顶栏随地球边缘局部遮罩 ——
@@ -631,6 +679,14 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('resize', markClip)
   m.on('render', flushClip)
   m.on('dragstart', cancelIntro)
+  // 滚轮尚未停下就拖动时，Mapbox 不一定再发 movestart。
+  const startDrag = (e: { originalEvent?: Event }) => {
+    if (ringMotion(motion.value, e.originalEvent?.type, touch, m.scrollZoom.isActive()) !== 'drag') return
+    motion.value = 'drag'
+    dragged = true
+  }
+  m.on('dragstart', startDrag)
+  m.on('rotatestart', startDrag)
   m.on('zoom', syncOcclusion)
   m.on('pitch', syncOcclusion)
   motion.value = 'idle'
@@ -668,6 +724,7 @@ let alive = true
 let locationsPromise: Promise<void> | null = null
 let locationsSig = ''
 let locationRequest = 0
+let locationRefresh: Promise<boolean> | undefined
 /** 读照片位置；和手里的一样时返回 false（地图上的标记不用重画） */
 const fetchLocations = async (): Promise<boolean> => {
   const request = ++locationRequest
@@ -683,6 +740,9 @@ const fetchLocations = async (): Promise<boolean> => {
   locationsSig = sig
   revision++
   setMarkersData(photosToMarkers(list))
+  if (opening) {
+    for (const { id, isFinal, locationName } of markersData) opening.changes.push({ id, isFinal, locationName })
+  }
   if (viewerId.value) {
     viewerPhotos.value = remainingPhotos(viewerPhotos.value, markersData)
     patchPhotos(viewerPhotos.value, list)
@@ -699,7 +759,14 @@ const loadLocations = () => {
 // 照片整体变了（图库被移除、数据库重置等）：重新读位置
 useAppEvents((e) => {
   if (!isFullChange(e) || !locationsPromise) return
-  void fetchLocations().then((changed) => { if (changed && alive) computeAndUpdate() }).catch(() => {})
+  const refresh = fetchLocations()
+  locationRefresh = refresh
+  if (opening) opening.refresh = refresh
+  void refresh.then(changed => {
+    if (changed && alive) computeAndUpdate()
+  }).catch(() => {}).finally(() => {
+    if (locationRefresh === refresh) locationRefresh = undefined
+  })
 })
 
 // 主题监听（语言监听需要重建地图，单独处理）；只注册一次，随组件卸载释放
@@ -708,6 +775,8 @@ setupMapWatchers(() => map)
 watch(lang, (newLang, oldLang) => {
   if (!map || !mapEl.value || newLang === oldLang) return
 
+  cancelOpening()
+  cancelClickFlight?.()
   // 入场飞行中切语言：停在当前位置，不重播
   cancelIntro()
   const center = map.getCenter()
@@ -735,6 +804,8 @@ watch(lang, (newLang, oldLang) => {
 })
 
 const destroyMap = () => {
+  cancelOpening()
+  cancelClickFlight?.()
   abortIntro()
   introPhase = 'waiting'
   markersVisible.value = false
@@ -823,7 +894,6 @@ html[data-motion='low'] .light-ring { transition: none; }
 }
 .spot-key { position: fixed; transform: translate(-50%, -50%); width: 16px; height: 16px; border: none; border-radius: 50%; background: transparent; pointer-events: none; }
 .spot-key:focus-visible { outline: 2px solid white; }
-.light-error { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: #121e33; color: white; padding: 10px; }
 .light-tip { transform: translate(-50%, calc(-100% - 14px)); animation: none; white-space: nowrap; }
 .map.markers-hidden :deep(.map-marker > *) { opacity: 0; transition: none; }
 .map.markers-hidden :deep(.map-marker) { pointer-events: none !important; }

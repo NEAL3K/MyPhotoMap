@@ -40,7 +40,7 @@ export function ringGroup(hits: Hit[], previous: PhotoMarker[] = []) {
       if (unique.has(p.id)) continue
       unique.set(p.id, p)
       if (p.isFinal === 1 && finals < capacity) finals++
-      const place = p.locationName?.trim() || p.city?.trim()
+      const place = p.locationName?.trim()
       if (place) names.set(place, (names.get(place) ?? 0) + 1)
     }
     if (light.photos.length) covers.push(light.photos[0])
