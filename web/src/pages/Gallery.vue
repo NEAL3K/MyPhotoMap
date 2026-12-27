@@ -322,7 +322,7 @@ import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
 import { predecodeThumbHashes } from '../utils/thumbhash'
 import { DIM_ORDER, cleanFilter, filterSignature, hasDim, isFilterEmpty, removeCondition } from '../utils/filterSummary'
-import { decodeFilterQuery, InvalidPlaceScopeError, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
+import { readGalleryFilter, InvalidPlaceScopeError, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
 import { computeZeroAdvice, removeStaleValues } from '../utils/galleryZeroAdvice'
 import {
   fetchAlbumFacets,
@@ -359,14 +359,7 @@ onUnmounted(() => stopPredecode())
 
 // ---- 画廊筛选与搜索 ----
 // 错误状态与空筛选分开。网址无效时不展示上一次的结果，也不把旧条件带进新建相册。
-const routeFilter = computed(() => {
-  try {
-    return decodeFilterQuery(route.query)
-  } catch (e) {
-    if (e instanceof InvalidPlaceScopeError) return e
-    throw e
-  }
-})
+const routeFilter = computed(() => readGalleryFilter(route.query))
 const scopeError = computed(() => routeFilter.value instanceof InvalidPlaceScopeError ? routeFilter.value.message : '')
 const activeFilter = ref<PhotoFilter>(routeFilter.value instanceof InvalidPlaceScopeError ? {} : routeFilter.value)
 const barOpen = ref(!isFilterEmpty(activeFilter.value))

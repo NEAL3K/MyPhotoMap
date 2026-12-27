@@ -161,6 +161,16 @@ export class InvalidPlaceScopeError extends Error {
   }
 }
 
+/** 画廊与离开草稿前的判断共用同一份解析结果类型；不能把损坏的范围当成空条件。 */
+export function readGalleryFilter(query: QueryRecord): PhotoFilter | InvalidPlaceScopeError {
+  try {
+    return decodeFilterQuery(query)
+  } catch (e) {
+    if (e instanceof InvalidPlaceScopeError) return e
+    throw e
+  }
+}
+
 // pg 可以同时选整组和受限组，只有 pgs 中列出的组才受限。不能跳过损坏的条目，
 // 否则同一个 pg 就会从只选几张变成全选。旧网址没有 pgs，仍按原来的整组处理。
 function parsePlaceScopes(value: QueryRecord[string], groups: number[]): Record<number, string[]> {

@@ -50,6 +50,8 @@ function onBackdrop() {
 }
 
 function onKey(e: KeyboardEvent) {
+  // 上层确认框打开时，底下的窗口仍挂着全局监听，不能再拦截 Tab 或 Esc。
+  if (panelEl.value?.closest('[inert]')) return
   if (e.key === 'Escape') {
     // 对话框在最上层：Esc 只关它，不顺带关掉下面的东西
     e.stopPropagation()
