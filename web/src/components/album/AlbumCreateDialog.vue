@@ -34,7 +34,7 @@
  * 创建时 sourcePresetIds 为空（走 POST /api/albums），成功后由 createAlbumWithFilter 登记新建动画。
  */
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { onBeforeRouteUpdate } from 'vue-router'
+import { onBeforeRouteUpdate, useRouter } from 'vue-router'
 import AlbumFields from './AlbumFields.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import DialogShell from './DialogShell.vue'
@@ -61,9 +61,9 @@ const busy = ref(false)
 const error = ref('')
 
 const fields = ref<InstanceType<typeof AlbumFields> | null>(null)
-const { confirmOpen, beforeUpdate, decide } = useAlbumDraftGuard(initialClean, () => ({
+const { confirmOpen, beforeUpdate, decide, blocked } = useAlbumDraftGuard(initialClean, () => ({
   name: name.value, description: description.value, filter: filter.value, busy: busy.value,
-}))
+}), props.initialFilter ? useRouter() : undefined)
 // 只有从画廊带入条件时才注册。主动取消仍直接关闭，卸载后不留下路由守卫。
 if (props.initialFilter) {
   onBeforeRouteUpdate(to => {
@@ -71,11 +71,22 @@ if (props.initialFilter) {
     if (confirmOpen.value) fields.value?.closePopover()
     return result
   })
-  onBeforeUnmount(() => decide(true))
+  // 按住 Esc / 回车继续编辑时，焦点恢复后的自动连发不能关掉草稿或直接创建。
+  let confirmKey = ''
+  const guardRepeat = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' && event.key !== 'Enter') return
+    if (!event.repeat) confirmKey = confirmOpen.value ? event.key : ''
+    else if (confirmKey === event.key) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+  }
+  window.addEventListener('keydown', guardRepeat, true)
+  onBeforeUnmount(() => window.removeEventListener('keydown', guardRepeat, true))
 }
 
 const hasCondition = computed(() => !!filter.value && Object.keys(filter.value).length > 0)
-const canCreate = computed(() => !busy.value && !confirmOpen.value && !!name.value.trim() && valid.value && hasCondition.value)
+const canCreate = computed(() => !busy.value && !blocked.value && !confirmOpen.value && !!name.value.trim() && valid.value && hasCondition.value)
 
 const disabledReason = computed(() => {
   if (busy.value) return ''
