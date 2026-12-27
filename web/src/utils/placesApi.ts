@@ -61,7 +61,7 @@ export interface HandName extends LatLng {
 /** 选中的一个地点；lat 为 null 是只写名字 */
 export interface PlaceChoice {
   key: string
-  kind: 'suggestion' | 'favorite' | 'hand' | 'candidate' | 'album' | 'web' | 'name' | 'current'
+  kind: 'suggestion' | 'favorite' | 'hand' | 'candidate' | 'far' | 'album' | 'web' | 'name' | 'current'
   name: string | null
   lat: number | null
   lng: number | null
@@ -215,7 +215,7 @@ export function choiceRows(sections: PlaceChoice[][], favorites: FavoritePlace[]
     r.names.length ? [...r.names, r.label].map(n => n.toLowerCase()) : []
   )))
   return rows.map(section => section.filter(({ c, fav }) =>
-    fav || !c.name || !hidden.has(c.name.toLowerCase()) || !['hand', 'candidate', 'name'].includes(c.kind)
+    fav || !c.name || !hidden.has(c.name.toLowerCase()) || !['hand', 'candidate', 'far', 'name'].includes(c.kind)
   )).filter(section => section.length)
 }
 
@@ -255,6 +255,30 @@ export function uniqueChoices(sections: PlaceChoice[][], byName: boolean): Place
   return sections
     .map((s) => s.filter((c) => !kept.some((k) => samePlace(k, c, byName)) && kept.push(c)))
     .filter((s) => s.length)
+}
+
+export const choiceTitles: Record<PlaceChoice['kind'], string> = {
+  suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
+  far: '远处景点', album: '相册地点', web: '搜索结果', name: '输入的地名', current: '当前地点',
+}
+
+/** 远处景点单独展开。筛选时查全部，已选项即使不匹配也保留在原组。 */
+export function visibleFar(places: PlaceChoice[], query: string, open: boolean, selected: string | null) {
+  if (!query && open) return places
+  const q = query.toLowerCase()
+  return places.filter(c => c.name === selected || (!!q && has(c.name, q)))
+}
+
+/** 去重、合并原名之后再分组。筛选时补回的选中项与同来源的其他结果共用标题。 */
+export function pickerGroups(sections: PlaceChoice[][], byName: boolean, favorites: FavoritePlace[], originals: Map<string, string[]>) {
+  const rows = choiceRows(uniqueChoices(sections, byName), favorites, originals)
+  const groups = new Map<PlaceChoice['kind'], typeof rows[number]>()
+  for (const row of rows.flat()) {
+    const kind = row.c.kind
+    if (!groups.has(kind)) groups.set(kind, [])
+    groups.get(kind)!.push(row)
+  }
+  return Array.from(groups, ([kind, items]) => ({ kind, title: choiceTitles[kind], items }))
 }
 
 /** 常用地点离这里多远以内算「附近」：圆的边缘再往外这么多米 */

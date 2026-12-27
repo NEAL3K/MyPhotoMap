@@ -164,18 +164,21 @@ html.dark .pe-root {
   background: var(--ui-bg);
 }
 
-.pe-provider {
-  flex: none;
+.pe-provider .rm-btn {
+  display: flex;
+  gap: 6px;
+  width: auto;
   margin-left: 3px;
-  padding-inline: 4px;
+  padding-inline: 8px;
   height: 28px;
-  border: none;
   border-radius: 6px;
   color: var(--ui-text-highlighted);
   background: var(--pe-on);
   font: inherit;
-  font-size: 14px;
-  cursor: pointer;
+}
+
+.pe-provider .rm-btn.open svg {
+  transform: rotate(180deg);
 }
 
 .pe-search:focus-within {
@@ -697,10 +700,12 @@ html.dark .pe-root {
   background: var(--pe-panel);
 }
 
-.pe-cand-group + .pe-cand-group {
-  margin-top: 7px;
-  padding-top: 7px;
-  border-top: 1px solid var(--ui-border);
+.pe-cand-group .pe-gsec-title {
+  padding-block: 14px 4px;
+}
+
+.pe-cand-group:first-child .pe-gsec-title {
+  padding-top: 2px;
 }
 
 /* 底色盖住整行，包括星 */

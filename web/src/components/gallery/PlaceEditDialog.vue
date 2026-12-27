@@ -297,6 +297,9 @@ function onWindowKeydown(e: KeyboardEvent) {
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
+  // 服务商菜单自己接管方向键和 Esc；关掉菜单之后才轮到中心输入框或地点窗口。
+  const provider = t.closest?.('.pe-provider')
+  if (provider && (e.key !== 'Escape' || provider.querySelector('[aria-expanded="true"]'))) return
   if (e.key === 'Escape' && t.closest?.('.pe-center')) return
   if (!inside || e.key === 'Escape') e.stopPropagation()
   if (e.key === 'Escape') {

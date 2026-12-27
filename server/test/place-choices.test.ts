@@ -3,12 +3,37 @@ import test from 'node:test'
 import { distanceMeters as serverDistance } from '../src/utils/gcj02'
 import { distanceMeters, hasOwnGps, isFilled, isUnplaced, photoPoint } from '../../web/src/utils/photoPoint'
 import {
-  choiceRows, favoriteSummary, coveredNames, favoriteChoice, nameChoice, placeLabel, matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
+  choiceRows, pickerGroups, visibleFar, favoriteSummary, coveredNames, favoriteChoice, nameChoice, placeLabel, matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
   type FavoritePlace, type PlaceSuggestion,
 } from '../../web/src/utils/placesApi'
 
 const fav = (id: number, name: string, lat: number, lng: number, originalNames: string[] = []): FavoritePlace => ({ id, name, lat, lng, radius: 200, photoCount: 1, coverThumbnailUrl: null, excludedNames: [], originalNames })
 const group = (id: number, name: string | null, city: string | null, extra = {}) => ({ id, name, city, country: '中国', lat: 30, lng: 120, favoriteName: null, ...extra }) as any
+
+test('远处景点独立展开，筛选时只列匹配项和已选景点', () => {
+  const far = ['湖畔', 'North Garden', '山顶'].map(name => ({ ...nameChoice(name), kind: 'far' as const }))
+  assert.deepEqual(visibleFar(far, '', false, null), [])
+  assert.deepEqual(visibleFar(far, '', false, '湖畔'), [far[0]])
+  assert.deepEqual(visibleFar(far, '', true, null), far)
+  for (const open of [false, true]) {
+    assert.deepEqual(visibleFar(far, 'garden', open, '山顶'), [far[1], far[2]])
+    assert.deepEqual(visibleFar(far, 'Garden', open, 'North Garden'), [far[1]])
+  }
+})
+
+test('地名按来源显示标题，合并原名和去重后不留空标题，直接输入单列', () => {
+  const home = fav(1, '家', 30, 120)
+  const groups = pickerGroups([
+    [favoriteChoice(home)], [{ ...nameChoice('小院'), kind: 'hand' }], [],
+    [{ ...nameChoice('湖城'), kind: 'candidate' }], [{ ...nameChoice('古桥'), kind: 'far' }],
+    [{ ...nameChoice('湖城'), kind: 'web' }], [nameChoice('新名字')],
+  ], true, [home], new Map([['家', ['小院']]]))
+  assert.deepEqual(groups.map(g => [g.title, g.items.map(r => r.label)]), [
+    ['常用地点', ['家（小院）']], ['附近地点', ['湖城']], ['远处景点', ['古桥']], ['输入的地名', ['新名字']],
+  ])
+  const one = pickerGroups([[{ ...nameChoice('花园'), kind: 'suggestion' }]], false, [], new Map())
+  assert.deepEqual(one.map(g => g.title), ['推荐'])
+})
 
 test('范围和移出名单变动时，封面、张数和重叠的其他圈一起更新', () => {
   const favorites = [fav(1, '湖边', 30, 120), fav(2, '公园', 30, 120)]

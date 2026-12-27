@@ -1,10 +1,8 @@
 <template>
   <form ref="form" class="pe-search" :class="{ 'pe-center': center }" role="search" @submit.prevent="search" @keydown.esc="finishCenter">
     <span v-if="center" class="pe-center-title">中心</span>
-    <select v-if="options?.amap && options.google && (!center || editing)" class="pe-provider" aria-label="搜索服务" :value="provider" @change="switchProvider">
-      <option value="amap">高德</option>
-      <option value="google">Google</option>
-    </select>
+    <RowMenu v-if="options?.amap && options.google && (!center || editing)" class="pe-provider"
+      choice-label="搜索服务" :items="providers" />
     <input ref="inputRef" @click="beginCenter" v-model="text" @focus="beginCenter" type="text" maxlength="60" spellcheck="false" enterkeyhint="search"
       :placeholder="coordinates ? '地名或坐标' : typed ? '搜索或输入地名' : '搜索地名'" :aria-label="center ? '中心坐标或地名' : '搜索地名'" />
     <button type="submit" class="pe-icon" aria-label="搜索" v-tooltip.bottom="'搜索'" :disabled="(!q && !center) || searching">
@@ -16,8 +14,9 @@
   </form>
 
   <div v-if="!center || searching || searchError || searched" ref="listRef" class="pe-cands" role="group" aria-label="地名">
-    <div v-for="s in rows" :key="s[0].c.key" class="pe-cand-group">
-      <div v-for="{ c, fav, label } in s" :key="c.key" class="pe-cand-row" :class="{ on: isOn(c) }">
+    <div v-for="s in rows" :key="s.kind" class="pe-cand-group" :data-kind="s.kind" role="group" :aria-label="s.title">
+      <div class="pe-gsec-title" aria-hidden="true">{{ s.title }}</div>
+      <div v-for="{ c, fav, label } in s.items" :key="c.key" class="pe-cand-row" :class="{ on: isOn(c) }">
         <button type="button" class="pe-cand" :aria-pressed="isOn(c)" @click="choose(c)">
           <span class="pe-cand-name">{{ label }}<span v-if="c.auto" class="pe-auto-tag">自动</span></span>
           <span class="pe-cand-meta">{{ c.meta }}</span>
@@ -41,7 +40,7 @@
       <p v-if="!searched.results.length" class="pe-hint" role="status">没有找到</p>
     </template>
     <div v-if="!q && !center" class="pe-links">
-      <button v-if="more && !expanded" type="button" class="pe-link" @click="expanded = true">更多</button>
+      <button v-if="showMore" type="button" class="pe-link" @click="expanded = true">更多</button>
       <slot />
     </div>
   </div>
@@ -50,9 +49,10 @@
 <script setup lang="ts">
 /** 搜索框和地名列表。输入时先在已有的地名里找，按回车或点搜索才向高德、Google 请求。当前选中的始终可见 */
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import { choiceRows, nameChoice, searchOptions, type SearchProvider, searchPlaces, uniqueChoices, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
+import { pickerGroups, nameChoice, searchOptions, type SearchProvider, searchPlaces, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
 import { useSearchPoint } from './placeMap'
 import { parseCenter } from './coordinates'
+import RowMenu from '../../library/RowMenu.vue'
 import { STAR } from './star'
 
 const props = defineProps<{
@@ -109,9 +109,13 @@ watch([() => props.scope, () => point()?.lat, () => point()?.lng], (_, __, clean
   }, options.value ? 200 : 0)
   cleanup(() => clearTimeout(timer))
 }, { immediate: true, flush: 'post' })
-function switchProvider(e: Event) {
-  manual.value = (e.target as HTMLSelectElement).value as SearchProvider
+const providers = computed(() => (['amap', 'google'] as const).map(id => ({
+  id, label: id === 'amap' ? '高德' : 'Google', checked: provider.value === id, action: () => switchProvider(id),
+})))
+function switchProvider(id: SearchProvider) {
   inputRef.value?.focus()
+  if (provider.value === id) return
+  manual.value = id
   if (q.value) void search()
 }
 function choose(c: PlaceChoice) {
@@ -162,14 +166,27 @@ watch(q, () => {
 })
 
 const isOn = (c: PlaceChoice) => !!props.selected && (props.byName ? c.name === props.selected.name : c.key === props.selected.key)
-const rows = computed(() => {
-  const sections = [...props.sections(q.value, expanded.value), searched.value?.results ?? []]
+function groups(expand: boolean) {
+  const sections = [...props.sections(q.value, expand), searched.value?.results ?? []]
   const named = sections.some((s) => s.some((c) => c.name === q.value))
   if (props.typed && q.value && !named) sections.push([{ ...nameChoice(q.value), meta: props.typed.meta }])
   // 选中的不在里面时补在最前面；和别的选项算同一个地点时，留下选中的那个
   if (props.selected && !sections.some((s) => s.some(isOn))) sections.unshift([props.selected])
-  return choiceRows(uniqueChoices(sections, !!props.byName), props.favorites ?? [], props.originals ?? new Map())
+  return pickerGroups(sections, !!props.byName, props.favorites ?? [], props.originals ?? new Map())
+}
+const rows = computed(() => groups(expanded.value))
+const showMore = computed(() => {
+  if (!props.more || expanded.value || q.value) return false
+  const visible = new Set(rows.value.flatMap(s => s.items.map(r => r.c.key)))
+  return groups(true).some(s => s.items.some(r => !visible.has(r.c.key)))
 })
+
+function revealFar() {
+  const section = listRef.value?.querySelector<HTMLElement>('[data-kind="far"]')
+  if (!section) return
+  section.querySelector<HTMLButtonElement>('.pe-cand')?.focus({ preventScroll: true })
+  section.scrollIntoView({ block: 'nearest' })
+}
 
 async function search() {
   if (!q.value) {
@@ -206,5 +223,5 @@ function reset() {
   query.value = ''
   expanded.value = false
 }
-defineExpose({ reset, hasQuery: () => !!q.value, focus: () => inputRef.value?.focus() })
+defineExpose({ reset, revealFar, hasQuery: () => !!q.value, focus: () => inputRef.value?.focus() })
 </script>

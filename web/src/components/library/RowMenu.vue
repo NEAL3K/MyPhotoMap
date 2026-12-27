@@ -1,21 +1,28 @@
 <template>
-  <div class="rm-wrap">
+  <div class="rm-wrap" @keydown="onChoiceKey">
     <button ref="btnRef" type="button" class="rm-btn" :class="{ open }" :disabled="disabled"
-      aria-label="更多操作" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggle">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+      :aria-label="choiceLabel ? choiceLabel + '，' + current : '更多操作'" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggle">
+      <template v-if="choiceLabel">
+        {{ current }}
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m2 4 4 4 4-4" /></svg>
+      </template>
+      <svg v-else viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
         <circle cx="5.5" cy="12" r="1.6" />
         <circle cx="12" cy="12" r="1.6" />
         <circle cx="18.5" cy="12" r="1.6" />
       </svg>
     </button>
-    <Teleport to="body">
-      <div v-if="open" ref="popRef" class="settings-dialog rm-pop" role="menu" @click.stop>
+    <!-- 选择菜单在表单内保留焦点关系，用顶层浮窗避开滚动区域的裁切。 -->
+    <Teleport to="body" :disabled="!!choiceLabel">
+      <div v-if="open" ref="popRef" class="settings-dialog rm-pop" role="menu" :aria-label="choiceLabel"
+        :popover="choiceLabel ? 'manual' : undefined" @click.stop>
         <template v-for="(it, idx) in items" :key="it.id ?? idx">
           <div v-if="it.divider" class="rm-sep" role="separator"></div>
           <div v-else-if="it.heading" class="rm-heading" role="presentation">{{ it.heading }}</div>
           <div v-else-if="it.hint" class="rm-hint" role="presentation">{{ it.hint }}</div>
           <span v-else class="tip-host rm-item-host" v-tooltip.left="it.disabled ? it.disabledTip : ''">
-            <button type="button" role="menuitem" class="rm-item"
+            <button type="button" :role="choiceLabel ? 'menuitemradio' : 'menuitem'" :aria-checked="choiceLabel ? !!it.checked : undefined"
+              :tabindex="choiceLabel ? -1 : undefined" class="rm-item"
               :class="{ danger: it.danger, checked: it.checked }" :disabled="it.disabled"
               :aria-label="it.group ? `${it.group}：${it.label}${it.checked ? '，当前' : ''}` : undefined"
               @click="pick(it)">
@@ -33,7 +40,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 
 export type RowMenuItem = {
@@ -54,12 +61,37 @@ export type RowMenuItem = {
 
 const props = defineProps<{
   items: RowMenuItem[]
+  /** 单选时按钮显示当前项，菜单里用方向键移动，确认后再切换。 */
+  choiceLabel?: string
   disabled?: boolean
 }>()
 
 const btnRef = ref<HTMLButtonElement>()
 const popRef = ref<HTMLElement>()
 const open = ref(false)
+
+const current = computed(() => props.items.find(it => it.checked)?.label)
+
+function onChoiceKey(e: KeyboardEvent) {
+  if (!props.choiceLabel) return
+  if (e.key === 'Tab' && open.value) {
+    close()
+    btnRef.value?.focus({ preventScroll: true })
+    return
+  }
+  const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 }[e.key] ?? 0
+  if (!step && e.key !== 'Home' && e.key !== 'End') return
+  e.preventDefault()
+  if (!open.value) {
+    open.value = true
+    return
+  }
+  const buttons = [...(popRef.value?.querySelectorAll<HTMLButtonElement>('.rm-item:enabled') ?? [])]
+  if (!buttons.length) return
+  const i = buttons.findIndex(b => b === document.activeElement)
+  const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + step + buttons.length) % buttons.length
+  buttons[next]?.focus({ preventScroll: true })
+}
 
 function toggle() {
   if (props.disabled) return
@@ -83,7 +115,7 @@ async function place() {
   if (!anchor || !pop) return
   const { x, y } = await computePosition(anchor, pop, {
     strategy: 'fixed',
-    placement: 'bottom-end',
+    placement: props.choiceLabel ? 'bottom-start' : 'bottom-end',
     middleware: [offset(4), flip({ padding: 10 }), shift({ padding: 10 })],
   })
   Object.assign(pop.style, { left: `${x}px`, top: `${y}px` })
@@ -95,6 +127,10 @@ watch(open, async (v) => {
   stopFloat = undefined
   if (!v) return
   await nextTick()
+  if (props.choiceLabel && popRef.value) {
+    popRef.value.showPopover?.()
+    popRef.value.querySelector<HTMLButtonElement>('.checked')?.focus({ preventScroll: true })
+  }
   if (btnRef.value && popRef.value) stopFloat = autoUpdate(btnRef.value, popRef.value, place)
 })
 
@@ -189,6 +225,12 @@ html.dark .rm-pop {
   background: #28282c;
   color: #ececee;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.rm-pop[popover] {
+  inset: auto;
+  margin: 0;
+  min-width: 124px;
 }
 
 .rm-item-host {
