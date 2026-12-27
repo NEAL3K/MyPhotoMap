@@ -1,0 +1,48 @@
+import { ref, shallowRef } from 'vue'
+import { nameChoice, nearbyAt, type LatLng, type PlaceChoice } from '../../../utils/placesApi'
+
+export function useMapPick(select: (c: PlaceChoice) => void, resetSearch: () => void) {
+  const moved = shallowRef<LatLng | null>(null)
+  const poi = shallowRef<PlaceChoice | null>(null)
+  const results = shallowRef<PlaceChoice[]>([])
+  const querying = ref(false)
+  const warning = ref('')
+  let revision = 0
+
+  function move(point: LatLng | null) {
+    revision++
+    moved.value = point
+    poi.value = null
+    results.value = []
+    querying.value = false
+    warning.value = ''
+  }
+  function onPoi(point: LatLng, name: string) {
+    move(point)
+    resetSearch()
+    poi.value = { ...nameChoice(name), ...point, kind: 'map', key: `map:${name}` }
+    select(poi.value)
+  }
+  async function lookup() {
+    const point = moved.value
+    if (!point || querying.value) return
+    const mine = ++revision
+    querying.value = true
+    warning.value = ''
+    resetSearch()
+    try {
+      const r = await nearbyAt(point)
+      if (mine !== revision) return
+      results.value = r.candidates.map(c => ({
+        ...nameChoice(c.name), ...point, kind: 'candidate', key: `near:${c.name}`,
+        city: r.city, country: r.country, meta: c.label ?? '',
+      }))
+      warning.value = r.warning || (!results.value.length ? '附近没有找到地点' : '')
+    } catch (e) {
+      if (mine === revision) warning.value = e instanceof Error ? e.message : '查询失败'
+    } finally {
+      if (mine === revision) querying.value = false
+    }
+  }
+  return { moved, poi, results, querying, warning, move, onPoi, lookup }
+}

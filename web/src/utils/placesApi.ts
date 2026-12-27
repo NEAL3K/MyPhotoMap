@@ -61,7 +61,7 @@ export interface HandName extends LatLng {
 /** 选中的一个地点；lat 为 null 是只写名字 */
 export interface PlaceChoice {
   key: string
-  kind: 'suggestion' | 'favorite' | 'hand' | 'candidate' | 'far' | 'album' | 'web' | 'name' | 'current'
+  kind: 'map' | 'suggestion' | 'favorite' | 'hand' | 'candidate' | 'far' | 'album' | 'web' | 'name' | 'current'
   name: string | null
   lat: number | null
   lng: number | null
@@ -102,6 +102,9 @@ async function change<T extends Changed>(url: string, method: string, body?: unk
   return r
 }
 
+export const nearbyAt = (point: LatLng, far = false) => request<{
+  candidates: { name: string; label?: string }[]; city: string | null; country: string | null; warning?: string
+}>('/nearby', 'POST', { ...point, far })
 export const fetchUnplaced = () => request<UnplacedGroup[]>('/unplaced')
 export const fetchSuggestions = (photoId: string) => request<PlaceSuggestion[]>(`/suggest?photoId=${encodeURIComponent(photoId)}`)
 export type SearchProvider = PlaceHit['provider']
@@ -258,7 +261,7 @@ export function uniqueChoices(sections: PlaceChoice[][], byName: boolean): Place
 }
 
 const choiceTitles: Record<Exclude<PlaceChoice['kind'], 'name'>, string> = {
-  suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
+  map: '地图点选', suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
   far: '远处景点', album: '相册地点', web: '搜索结果', current: '当前地点',
 }
 

@@ -1084,3 +1084,94 @@ html[data-motion='low'] .pe-fade-leave-active,
 html[data-motion='low'] .pe-root .pe-icon {
   transition: none;
 }
+
+/* 地图和网格共用中栏，地图保留同一实例。 */
+.pe-map-frame {
+  position: relative;
+  flex: 0 0 43%;
+  margin: 12px 6px 0;
+}
+.pe-fill .pe-map-frame { flex-basis: 49%; }
+.pe-map-frame.expanded { flex: 1; margin-bottom: 12px; }
+.pe-map-frame .pe-map { height: 100%; }
+.pe-map-action {
+  position: absolute;
+  z-index: 2;
+  padding: 0 12px;
+  min-height: 34px;
+  border: none;
+  border-radius: 9px;
+  color: var(--ui-text-highlighted);
+  background: var(--pe-panel);
+  box-shadow: 0 1px 6px #0003;
+  cursor: pointer;
+}
+.pe-expand { right: 10px; top: 10px; }
+.pe-near { bottom: 28px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.pe-mid > .pe-count-row { height: 44px; }
+.pe-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 6px 12px;
+  align-content: start;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+@container (min-width: 540px) { .pe-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@container (min-width: 730px) { .pe-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.pe-tile { position: relative; aspect-ratio: 1; }
+.pe-select-photo, .pe-zoom {
+  position: absolute;
+  border: 0;
+  padding: 0;
+  background: #171719;
+  color: white;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow: hidden;
+}
+.pe-select-photo { inset: 0; width: 100%; height: 100%; }
+.pe-select-photo img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.pe-select-photo[aria-pressed=false] img { opacity: .62; }
+.pe-check, .pe-zoom { display: grid; place-items: center; border-radius: 50%; }
+.pe-check {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: 19px;
+  height: 19px;
+  border: 2px solid white;
+  background: #926916;
+  font-weight: bold; font-size: 14px;
+}
+.pe-select-photo span { pointer-events: none; }
+.pe-zoom { width: 32px; height: 32px; left: 4px; top: 4px; background: #000a; }
+@media (hover:hover) and (pointer:fine) {
+  .pe-tile:not(:hover, :focus-within) .pe-zoom { opacity: 0; pointer-events: none; }
+}
+.pe-lightbox {
+  padding: 0;
+  margin: auto;
+  width: min(96vw, 1660px);
+  height: 94dvh;
+  background: var(--pe-panel);
+  color: inherit;
+  border: 0;
+  border-radius: 14px;
+  overflow: hidden;
+}
+.pe-lightbox[open] { display: flex; }
+.pe-lightbox::backdrop { background: #000a; }
+.pe-position, .pe-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.pe-position { font-size: var(--sd-fs-cap); color: var(--pe-gold); }
+.pe-gname-line { display: flex; align-items: center; gap: 5px; }
+.pe-change { flex: none; font-size: var(--sd-fs-cap); color: var(--pe-gold); }

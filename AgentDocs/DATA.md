@@ -183,6 +183,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 成片判定：`isEdited`、`editReasons`、`originalPhotoId` | `photos` | 照片行里的线索列、路径（`storageKey`、`scanRoot`、`title`）、设置 `editedFolders`；**不读文件** | `editDetection.ts` 的 `recomputeEditDetection()`；`pnpm recompute-edit-detection`。自动触发：扫描结束、`removeLibrary`、`applyRelocate`、改成片文件夹。线索列本身要读文件重取：`pnpm backfill-edit-signals` |
 | 最终成片结果：`isFinal` | `photos` 的虚拟计算列（不占存储） | `portfolioPick`，为 NULL 时取 `isEdited`；定义只在 `db.ts` 的 `FINAL_EXPR` | 不用重算，读取时现算。改表达式要在迁移里删列重建 |
 | 连拍 / 包围分组：`seqGroupId`、`seqKind`、`seqIndex` | `photos` | 连拍线索列 + `isEdited`（挑重复文件时用，所以**先成片、后连拍**） | `sequenceGroups.ts` 的 `recomputeSequenceGroups()`；`pnpm recompute-sequence-groups`；触发时机同上。线索列：`pnpm backfill-sequence-signals` |
+| 手动位置和纠偏前的自动地名 | `photos.manualLat/manualLng`、`gpsArea` | 手动选择的 WGS-84 坐标优先，保留原始 GPS 和原组自动地名、城市、国家 | `placeFill.ts` 保存、撤销和恢复，随照片转入 `deleted_photos` 保留 30 天，合并同名 RAW 时优先保留 JPEG 的手动位置 |
 | 地点组：`placeGroupId`、`place_groups` 的坐标均值与时间范围 | `photos`、`place_groups` | 照片的 GPS 与拍摄时间 | `places.ts` 的 `assignPlaceGroups()`；扫描结束、`removeLibrary` 调用。`pnpm backfill-places` |
 | 地名解析结果：`photos.locationName`、`city`、`country` | `photos` | `placeOverride` → 组的 `overrideName` → `autoName` → 组的 `city` | `places.ts` 的 `resolvePhotos()`（可只算一个组；优先级在 `placeName.ts`） |
 | 组的自动地名：`autoName` 等、`place_raw` | `place_groups`、`place_raw` | 外部地图服务；已存候选可免费重新挑选 | `geocodePendingGroups`（**走外部 API，花额度**）；`recomputeAutoNames()`（只用已存候选，不花额度）；清掉：`libraries.ts` 的 `clearLibraryAutoPlaceNames`（保留手动名） |

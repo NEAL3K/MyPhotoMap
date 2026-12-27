@@ -179,10 +179,10 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
   const raw = db.prepare('SELECT portfolioPick, placeOverride, placeNameMode, placeGroupId, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE id = ?').get(rawId) as
     { portfolioPick: number | null; placeOverride: string | null; placeNameMode: string | null; placeGroupId: number | null; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }
   db.transaction(() => {
-    // 手动填的地点（坐标、名字、城市）是一起的，不逐列拼；JPEG 已经填过或写了名字就不动
-    db.prepare(`UPDATE photos SET (manualLat, manualLng, manualName, manualCity, manualCountry) =
-      (SELECT manualLat, manualLng, manualName, manualCity, manualCountry FROM photos WHERE id = ?)
-      WHERE id = ? AND manualLat IS NULL AND manualName IS NULL AND placeOverride IS NULL`).run(rawId, jpegId)
+    // 手动填的地点（坐标、名字、城市）是一起的，不逐列拼；JPEG 已有手动坐标时优先，单张改名独立保留
+    db.prepare(`UPDATE photos SET (manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea) =
+      (SELECT manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea FROM photos WHERE id = ?)
+      WHERE id = ? AND manualLat IS NULL AND manualName IS NULL`).run(rawId, jpegId)
     db.prepare(`UPDATE photos SET portfolioPick = COALESCE(portfolioPick, ?),
       placeOverride = CASE WHEN placeNameMode IS NULL THEN COALESCE(placeOverride, ?) ELSE placeOverride END,
       placeNameMode = CASE WHEN placeOverride IS NULL AND placeGroupId = ? THEN COALESCE(placeNameMode, ?) ELSE placeNameMode END

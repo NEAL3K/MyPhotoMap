@@ -16,6 +16,7 @@ import { useMapWithToken } from '../../../composables/useMapWithToken'
 import MiniMapNoKey from '../../map/MiniMapNoKey.vue'
 import { distanceMeters } from '../../../utils/photoPoint'
 import { FAVORITE_RADIUS, type LatLng } from '../../../utils/placesApi'
+import { renderedPoi } from './mapPick'
 import type { PlaceMapView } from './placeMap'
 
 const props = defineProps<{ view: PlaceMapView | null }>()
@@ -93,10 +94,30 @@ function create(tok: string) {
   restore.innerHTML = '<svg viewBox="0 0 28 36" width="28" height="36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9.4 13 21 13 21s13-11.6 13-21C27 6.8 21.2 1 14 1z" fill="#0005" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/></svg>'
   restore.onclick = () => {
     const v = props.view
+    if (v?.onReset) return v.onReset()
     if (v?.original) v.onMove?.({ lat: v.original.lat, lng: v.original.lng })
   }
   ghost = new mapboxgl.Marker({ element: restore, anchor: 'bottom' })
-  pin.on('dragstart', () => pinEl.classList.add('is-dragging'))
+  let dragging = false
+  m.on('mousedown', () => { dragging = false })
+  m.on('touchstart', () => { dragging = false })
+  m.on('dragstart', () => { dragging = true })
+  pin.on('dragstart', () => { dragging = true; pinEl.classList.add('is-dragging') })
+  m.on('click', e => {
+    const view = props.view
+    if (!view?.onPoi || dragging || e.defaultPrevented || (e.originalEvent.target as Element)?.closest('.mapboxgl-marker')) return
+    const { x, y } = e.point
+    const box: [[number, number], [number, number]] = [[x - 3, y - 3], [x + 3, y + 3]]
+    const target = { featuresetId: 'poi', importId: 'basemap' }
+    const poi = renderedPoi(m.queryRenderedFeatures(e.point, { target }), lang.value) ??
+      renderedPoi(m.queryRenderedFeatures(box, { target }), lang.value) ??
+      renderedPoi(m.queryRenderedFeatures(box).filter(f => f.layer?.type === 'symbol' && /poi|landmark/i.test(f.layer.id + f.sourceLayer)), lang.value)
+    if (poi) view.onPoi({ lat: poi.lat, lng: poi.lng }, poi.name)
+    else {
+      const { lat, lng } = e.lngLat.wrap()
+      view.onMove?.({ lat, lng })
+    }
+  })
   pin.on('drag', () => {
     if (props.view?.radius != null) props.view.onMove?.(pin!.getLngLat().wrap())
   })
@@ -186,6 +207,7 @@ function draw() {
   if (!map || !v) return
   const at: [number, number] = [v.point.lng, v.point.lat]
   if (v.original && ghost) {
+    ghost.getElement().setAttribute('aria-label', v.onPoi ? '仅改地名' : '放回原来的中心')
     ghost.setLngLat([v.original.lng, v.original.lat])
     if (!ghost.getElement().isConnected) ghost.addTo(map)
   } else ghost?.remove()

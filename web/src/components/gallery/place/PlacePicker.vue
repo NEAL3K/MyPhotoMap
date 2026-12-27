@@ -232,6 +232,7 @@ async function search() {
 }
 
 function reset() {
+  if (listRef.value) listRef.value.scrollTop = 0
   query.value = ''
   expanded.value.clear()
 }

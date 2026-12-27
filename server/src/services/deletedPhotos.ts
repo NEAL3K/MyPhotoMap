@@ -71,9 +71,9 @@ export function keepDeletedPhoto(photoId: string): void {
   if (!row) return
   db.prepare(
     `INSERT OR REPLACE INTO deleted_photos (photoId, portfolioPick, placeOverride, placeGroupId, groupName, deletedAt,
-       manualLat, manualLng, manualName, manualCity, manualCountry, placeNameMode)
+       manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea, placeNameMode)
      SELECT p.id, p.portfolioPick, p.placeOverride, p.placeGroupId, g.overrideName, ?,
-       p.manualLat, p.manualLng, p.manualName, p.manualCity, p.manualCountry, p.placeNameMode
+       p.manualLat, p.manualLng, p.manualName, p.manualCity, p.manualCountry, p.gpsArea, p.placeNameMode
      FROM photos p LEFT JOIN place_groups g ON g.id = p.placeGroupId WHERE p.id = ?`,
   ).run(new Date().toISOString(), photoId)
   if (!has('SELECT 1 FROM deleted_files WHERE path = ? AND photoId = ?', row.path, photoId)) keepDeletedFile(photoId, row)
@@ -100,8 +100,8 @@ export async function deletedPhotoOf(files: (string | null)[], claimed: Set<stri
 // 先接回手动坐标再分组。原组仍在时优先回到原组，扫描仍会检查距离。
 export function applyDeletedMarks(photoId: string): void {
   getDB().prepare(
-    `UPDATE photos SET (portfolioPick, placeOverride, manualLat, manualLng, manualName, manualCity, manualCountry, placeGroupId) =
-       (SELECT d.portfolioPick, d.placeOverride, d.manualLat, d.manualLng, d.manualName, d.manualCity, d.manualCountry, g.id
+    `UPDATE photos SET (portfolioPick, placeOverride, manualLat, manualLng, manualName, manualCity, manualCountry, gpsArea, placeGroupId) =
+       (SELECT d.portfolioPick, d.placeOverride, d.manualLat, d.manualLng, d.manualName, d.manualCity, d.manualCountry, d.gpsArea, g.id
         FROM deleted_photos d LEFT JOIN place_groups g ON g.id = d.placeGroupId WHERE d.photoId = photos.id)
      WHERE id = ? AND id IN (SELECT photoId FROM deleted_photos)`,
   ).run(photoId)

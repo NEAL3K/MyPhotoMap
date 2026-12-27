@@ -6,12 +6,15 @@ import { BASEMAP_STYLES, TERRAIN_SOURCE, TERRAIN_SOURCE_ID, type Basemap, type G
 export type MapTheme = 'day' | 'night'
 export type Language = 'zh' | 'en'
 
+// 地点窗口和照片小地图沿用本次打开应用后选过的地图语言。
+const mapLanguage = ref<Language>(typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? 'en' : 'zh')
+
 export function useMapCommon() {
   const colorMode = useColorMode()
   // 初始化时需要读取 colorMode 的实际值（ref 内部的值），
   // 否则在已处于暗色模式时，mapTheme 会错误地初始化为 day
   const mapTheme = ref<MapTheme>(colorMode.value.value === 'dark' ? 'night' : 'day')
-  const lang = ref<Language>('zh')
+  const lang = mapLanguage
 
   // 在创建时即监听日夜模式，保证 mapTheme 始终与 colorMode 同步
   watch(colorMode.value, (v) => { mapTheme.value = (v === 'dark') ? 'night' : 'day' })

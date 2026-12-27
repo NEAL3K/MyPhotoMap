@@ -52,8 +52,14 @@ const GROUP_FAVORITE = (g: string) => `(SELECT f.name FROM favorite_places f WHE
 const GROUP_FILLED = (g: string) => `(SELECT CASE WHEN COUNT(*) = COUNT(${text('x.manualName')}) AND MIN(x.manualName) = MAX(x.manualName) THEN MIN(x.manualName) END
   FROM photos x WHERE x.placeGroupId = ${g}.id AND ${OVERRIDE('x')} IS NULL)`
 
+// 纠偏可能把单独命名的照片移到一个新组。全组只有同一个单张名时用它做组名。
+const UNANIMOUS = (g: string) => `(SELECT CASE WHEN COUNT(*) = COUNT(x.placeOverride) AND MIN(x.placeOverride) = MAX(x.placeOverride)
+  THEN MIN(x.placeOverride) END FROM photos x WHERE x.placeGroupId = ${g}.id)`
+const ACTIVE_GROUP_NAME = (g: string) => `CASE WHEN EXISTS (SELECT 1 FROM photos x WHERE x.placeGroupId = ${g}.id AND x.placeNameMode IS NOT 'auto')
+  THEN ${text(`${g}.overrideName`)} END`
+
 /** 地点组不看常用地点时的名字，都空为 NULL */
-export const GROUP_BASE_NAME_SQL = (g: string) => `COALESCE(${text(`${g}.overrideName`)}, ${GROUP_FILLED(g)}, ${text(`${g}.autoName`)}, ${text(`${g}.city`)})`
+export const GROUP_BASE_NAME_SQL = (g: string) => `COALESCE(${UNANIMOUS(g)}, ${ACTIVE_GROUP_NAME(g)}, ${GROUP_FILLED(g)}, ${text(`${g}.autoName`)}, ${text(`${g}.city`)})`
 
 /** 整组都在同一个常用地点里时它的名字，否则 NULL */
 export const GROUP_FAVORITE_SQL = GROUP_FAVORITE

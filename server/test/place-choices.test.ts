@@ -97,6 +97,7 @@ test('推荐与照片的间隔：秒、分钟、小时', () => {
 
 test('照片的位置：自带 GPS、手动填的坐标、只写名字、没有地点', () => {
   const own = { latitude: 30, longitude: 120, geoLat: 30, geoLng: 120, locationName: '湖边' }
+  assert.deepEqual(photoPoint({ ...own, manualLat: 31, geoLat: 31, geoLng: 121 }), { lat: 31, lng: 121 })
   const filled = { latitude: null, longitude: null, manualLat: 31, geoLat: 31, geoLng: 121 }
   const nameOnly = { latitude: null, longitude: null, geoLat: null, geoLng: null, locationName: '湖边' }
   const none = { latitude: null, longitude: null, geoLat: null, geoLng: null, locationName: null }
@@ -137,4 +138,14 @@ test('选项带坐标；网上搜到的显示城市', () => {
   const s: PlaceSuggestion = { photoId: 'a', groupId: 3, name: '断桥', country: '中国', city: '杭州市', lat: 30, lng: 120, offsetMs: -240_000 }
   assert.deepEqual([suggestionChoice(s).meta, suggestionChoice(s).lat, suggestionChoice(s).groupId], ['前 4 分钟', 30, 3])
   assert.equal(webChoice({ name: '铁塔', lat: 48, lng: 2, city: '巴黎', country: '法国', provider: 'google' }).meta, '巴黎')
+})
+
+test('地图点选取已渲染的本地化名称和点坐标', async () => {
+  const { renderedPoi } = await import('../../web/src/components/gallery/place/mapPick')
+  const geometry = { type: 'Point', coordinates: [120, 30] }
+  const features = [{ geometry, properties: { name: 'Cafe', name_zh: '咖啡馆', name_en: 'Coffee' } }]
+  assert.deepEqual(renderedPoi(features, 'zh'), { name: '咖啡馆', lat: 30, lng: 120 })
+  assert.equal(renderedPoi(features, 'en')?.name, 'Coffee')
+  assert.equal(renderedPoi([{ geometry, properties: { name: 'Cafe' } }], 'zh')?.name, 'Cafe')
+  assert.equal(renderedPoi([{ ...features[0], geometry: { type: 'LineString' } }], 'zh'), null)
 })

@@ -1,10 +1,13 @@
 <template>
-  <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="group?.id ?? 0" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)" />
+  <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="group?.id ?? 0" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)">
+    <div ref="mapHost" class="pe-map"></div>
+    <button v-if="moved && !poi" type="button" class="pe-map-action pe-near" aria-label="查此处附近地点" :disabled="querying" @click="lookup">{{ querying ? '查找中…' : '查此处附近地点' }}</button>
+  </PlacePhotos>
 
   <section class="pe-right">
     <template v-if="group">
       <PlacePicker ref="picker" :scope="group.id" :sections="sections" :limits="{ hand: 5, candidate: 5 }" :selected="choice" :originals="originals" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c)"
-        @star="(c) => emit('star', c.name!, group!)" @open-favorite="(id) => emit('open-favorite', id)">
+        @star="(c) => emit('star', c.name!, moved ?? group!)" @open-favorite="(id) => emit('open-favorite', id)">
         <template #after-groups>
           <template v-if="farOpen">
             <p v-if="!far.length" class="pe-hint" role="status">附近 3 公里内没有找到知名景点</p>
@@ -12,13 +15,19 @@
           </template>
         </template>
         <button v-if="!farOpen" ref="farButton" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '远处景点' }}</button>
-        <button type="button" class="pe-link" :disabled="!!busy" @click="regeocode">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
-        <button v-if="restore" type="button" class="pe-link" :disabled="saving" v-tooltip="group.autoName ? `自动：${group.autoName}` : ''" @click="apply(restore, null)">恢复自动地名</button>
       </PlacePicker>
+      <div v-if="moved" class="pe-position" role="status">
+        <span>同时保存位置，不改原图</span>
+        <button type="button" class="pe-link" aria-label="仅改地名" @click="move(null)">仅改地名</button>
+      </div>
+      <div class="pe-foot">
+        <button type="button" class="pe-link" :disabled="!!busy || querying" @click="moved ? lookup() : regeocode()">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
+        <button v-if="restore" type="button" class="pe-link" :disabled="saving" v-tooltip="group.autoName ? `自动：${group.autoName}` : ''" @click="resetPicked">恢复自动</button>
+      </div>
     </template>
     <p v-else-if="error" class="pe-hint pe-err" role="alert">{{ error }}</p>
-    <div v-show="group" ref="mapHost" class="pe-map"></div>
-    <SaveButton v-if="group" :blocked="blocked" :saving="saving" :error="error" @save="save" />
+
+    <SaveButton v-if="group" :blocked="blocked" :saving="saving" :error="error || warning" @save="save" />
   </section>
 </template>
 
@@ -29,12 +38,13 @@ import { usePhotosStore, type PlaceCandidate, type PlaceGroup } from '../../../s
 import { distanceMeters } from '../../../utils/photoPoint'
 import {
   coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites, visibleFar,
-  type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
+  fillPlaces, nearbyAt, type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
 import { defaultPicked, photoLabels, planRestore, planSave, resumeSelection, type PlaceSelection, type NamePlan } from '../placeScope'
 import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
+import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
 
 const props = defineProps<{
@@ -49,6 +59,7 @@ const props = defineProps<{
   favorites: FavoritePlace[]
 }>()
 const emit = defineEmits<{
+  (e: 'moved', r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restored: boolean }): void
   (e: 'loaded', g: PlaceGroup): void
   (e: 'saved', r: { group: PlaceGroup; previous: unknown; selection: PlaceSelection; restored: boolean }): void
   (e: 'star', name: string, at: LatLng): void
@@ -63,6 +74,7 @@ const group = shallowRef<PlaceGroup | null>(null)
 const hands = shallowRef<HandName[]>([])
 // 翻页只更新高亮。只有主动点过的候选才能用于保存。
 const draft = shallowRef<PlaceChoice | null>(null)
+const { moved, poi, results, querying, warning, move, onPoi, lookup } = useMapPick(c => { draft.value = c }, () => picker.value?.reset())
 const name = computed(() => draft.value?.name ?? stage.value?.current?.name ?? null)
 const picked = ref(new Set<string>())
 const loading = ref(false)
@@ -75,7 +87,7 @@ let initial = ''
 let token = 0
 
 const allPhotos = computed(() => group.value?.photos ?? [])
-const photos = computed(() => props.handName === null ? allPhotos.value : allPhotos.value.filter(p => p.handName === props.handName))
+const photos = computed(() => props.handName === null ? allPhotos.value : allPhotos.value.filter(p => props.handName === '' ? !p.handName && p.manualLat != null : p.handName === props.handName))
 const originals = computed(() => coveredNames(allPhotos.value))
 const stagePhotos = computed<PlacePhoto[]>(() => {
   const labels = photoLabels(allPhotos.value, props.rowName)
@@ -83,7 +95,7 @@ const stagePhotos = computed<PlacePhoto[]>(() => {
     id: p.id, thumbnailUrl: p.thumbnailUrl, name: p.locationName, ...labels(p), label: p.locationName ?? '',
   }))
 })
-const state = () => JSON.stringify([draft.value?.name, [...picked.value].sort()])
+const state = () => JSON.stringify([moved.value, draft.value?.name, [...picked.value].sort()])
 
 const readHands = (id: number) => fetchHandNames(id).catch(() => [])
 
@@ -91,6 +103,7 @@ function show(g: PlaceGroup, selection: PlaceSelection | null) {
   if (group.value?.id !== g.id) farOpen.value = false
   picker.value?.reset()
   group.value = g
+  move(null)
   draft.value = null
   const resumed = selection && resumeSelection(photos.value, selection)
   picked.value = resumed?.picked ?? defaultPicked(photos.value, props.currentId)
@@ -147,7 +160,13 @@ const nearby = computed(() => {
     .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0) || (a.rank ?? Infinity) - (b.rank ?? Infinity))
   return [...near, ...g.candidates.filter(c => c.source === 'area')].map(c => candidate(c, g, 'candidate'))
 })
+const farDraft = shallowRef<PlaceChoice[] | null>(null)
+watch(moved, () => {
+  farOpen.value = false
+  farDraft.value = null
+})
 const far = computed(() => {
+  if (moved.value) return farDraft.value ?? []
   const g = group.value
   return g ? g.candidates.filter(isFar).map(c => candidate(c, g, 'far')) : []
 })
@@ -157,15 +176,16 @@ const choice = computed<PlaceChoice | null>(() => (name.value && group.value ? {
 function sections(q: string): PlaceChoice[][] {
   const g = group.value
   if (!g) return []
-  const favorites = nearbyFavorites(props.favorites, g).map(f => ({ ...f, originalNames: originals.value.get(f.name) ?? [] }))
+  const favorites = nearbyFavorites(props.favorites, moved.value ?? g).map(f => ({ ...f, originalNames: originals.value.get(f.name) ?? [] }))
   const distant = visibleFar(far.value, q, farOpen.value, name.value)
   // 保存过的景点也会出现在手写名单里。展开或搜索到它时只在远处景点里列一次。
   const distantNames = new Set(distant.map(c => c.name))
   return [
+    poi.value ? [poi.value] : [],
     matchFavorites(favorites, q).map(favoriteChoice),
     matchNames(hands.value, q).filter(h => !distantNames.has(h.name))
       .map(h => ({ ...handChoice(h), auto: h.name === g.autoName })),
-    matchNames(nearby.value, q),
+    matchNames(moved.value ? results.value : nearby.value, q),
     distant,
   ]
 }
@@ -174,18 +194,51 @@ const mapHost = ref<HTMLElement | null>(null)
 usePlaceMap(mapHost, () => {
   const g = group.value
   if (!g) return null
-  const own = photos.value.find((p) => p.id === props.currentId)
-  const point = own ? { lat: own.geoLat, lng: own.geoLng } : { lat: g.lat, lng: g.lng }
-  // 组里的照片都画成点；和图钉重合的不画
-  const dots = photos.value.map((p) => ({ lat: p.geoLat, lng: p.geoLng })).filter((p) => distanceMeters(p, point) > 1)
-  return { key: `group:${g.id}`, point, draggable: false, dots }
+  const chosen = photos.value.filter(p => picked.value.has(p.id))
+  const own = chosen.length === 1 ? chosen[0] : null
+  const base = own ? { lat: own.geoLat, lng: own.geoLng } : { lat: g.lat, lng: g.lng }
+  const point = moved.value ?? base
+  const gps = chosen.filter(p => p.latitude != null && p.longitude != null)
+  const original = gps.length ? {
+    lat: gps.reduce((sum, p) => sum + p.latitude!, 0) / gps.length,
+    lng: gps.reduce((sum, p) => sum + p.longitude!, 0) / gps.length,
+  } : base
+  const dots = photos.value.map(p => ({ lat: p.geoLat, lng: p.geoLng })).filter(p => distanceMeters(p, point) > 1)
+  if (!moved.value && chosen.some(p => p.manualLat != null) && distanceMeters(point, original) > 1) dots.push(original)
+  return { key: `group:${g.id}`, point, draggable: true, dots, onPoi, onMove: move, onReset: () => move(null),
+    original: distanceMeters(point, original) > 1 && moved.value ? original : undefined }
 })
 
 // ---- 保存 ----
 const plan = computed(() => planSave(allPhotos.value, picked.value, draft.value?.name ?? null))
-const blocked = computed(() => ('blocked' in plan.value ? plan.value.blocked : ''))
-const restore = computed(() => planRestore(allPhotos.value, picked.value, group.value?.overrideName ?? null))
-const save = () => { if (!('blocked' in plan.value)) void apply(plan.value, draft.value?.name ?? null) }
+const blocked = computed(() => !picked.value.size ? '先勾选照片' : moved.value ? '' : 'blocked' in plan.value ? plan.value.blocked : '')
+const hasPosition = computed(() => photos.value.some(p => picked.value.has(p.id) && p.manualLat != null))
+const restore = computed(() => hasPosition.value || planRestore(allPhotos.value, picked.value, group.value?.overrideName ?? null))
+function resetPicked() {
+  if (hasPosition.value) void savePoint(null)
+  else if (restore.value && typeof restore.value === 'object') void apply(restore.value, null)
+}
+function save() {
+  if (moved.value) void savePoint(moved.value)
+  else if (!('blocked' in plan.value)) void apply(plan.value, draft.value?.name ?? null)
+}
+async function savePoint(point: LatLng | null) {
+  if (!picked.value.size || saving.value || loading.value) return
+  const photoIds = [...picked.value]
+  const c = draft.value
+  const place = point && { ...point, name: c?.name ?? null, city: c?.city ?? null, country: c?.country ?? null, groupId: null }
+  saving.value = true
+  error.value = ''
+  try {
+    const { previous, updated } = await fillPlaces([{ photoIds, place }])
+    initial = state()
+    emit('moved', { previous, photoIds, groupId: updated.find(p => p.id === photoIds[0])?.placeGroupId ?? null, restored: !point })
+  } catch (e: any) {
+    error.value = `保存失败：${e?.message || String(e)}`
+  } finally {
+    saving.value = false
+  }
+}
 
 async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | null) {
   if (saving.value || loading.value || !photos.value.length) return
@@ -221,7 +274,7 @@ async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>,
     const g = await action()
     if (mine !== token) return
     group.value = g
-    if (what === 'far') openFar()
+    if (what === 'far' && !moved.value) openFar()
     emit('loaded', g)
   } catch (e: any) {
     if (mine === token) error.value = `${label}失败：${e?.message || String(e)}`
@@ -240,13 +293,33 @@ function openFar() {
   farOpen.value = true
   void nextTick(() => picker.value?.revealFar())
 }
-function fetchFar() {
+async function fetchFar() {
   if (loading.value || busy.value) return
+  if (moved.value) {
+    if (farDraft.value) return openFar()
+    const point = moved.value
+    busy.value = 'far'
+    error.value = ''
+    try {
+      const { candidates } = await nearbyAt(point, true)
+      if (moved.value !== point) return
+      farDraft.value = candidates.map(c => ({ ...nameChoice(c.name), ...point, kind: 'far', meta: c.label ?? '' }))
+      openFar()
+    } catch (e) {
+      if (moved.value === point) error.value = e instanceof Error ? e.message : '查找失败'
+    } finally {
+      if (busy.value === 'far') busy.value = ''
+    }
+    return
+  }
   if (group.value?.farFetchedAt) return openFar()
   void request('far', () => store.fetchFarCandidates(props.groupId), '查找')
 }
 const regeocode = () => request('regeo', () => store.regeocodePlaceGroup(props.groupId), '获取')
 
-const currentHand = () => photos.value.find(p => p.id === stage.value?.current?.id)?.handName
+function currentHand() {
+  const p = photos.value.find(p => p.id === stage.value?.current?.id)
+  return p?.handName ?? (p?.manualLat != null ? '' : null)
+}
 defineExpose({ currentHand, isDirty: () => !!group.value && state() !== initial, isSaving: () => saving.value, stage })
 </script>

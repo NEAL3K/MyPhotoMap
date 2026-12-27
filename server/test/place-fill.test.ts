@@ -5,7 +5,7 @@ import { useTempHome } from './helpers'
 /** 没有 GPS 的照片：推荐、填地点、撤销；常用地点：范围、名字优先级、增删改后的筛选与相册。坐标都是编的 */
 const home = useTempHome()
 const { getDB, prepareDB, setSetting } = await import('../src/db')
-const { assignPlaceGroups, resolvePhotos, setPlaceName, restorePlaceName, listPlaceGroups, getPlaceGroup } = await import('../src/services/places')
+const { assignPlaceGroups, resolvePhotos, setPlaceName, restorePlaceName, listPlaceGroups, nameOnlyGroups, getPlaceGroup } = await import('../src/services/places')
 const { suggestPlaces, listUnplaced } = await import('../src/services/placeSuggest')
 const { fillPlaces, restoreFills, validateFill } = await import('../src/services/placeFill')
 const { handNames, readHandNameScope } = await import('../src/services/handNames')
@@ -182,10 +182,12 @@ describe('填地点', () => {
     assert.deepEqual(row('x'), old)
   })
 
-  it('自带 GPS 的照片不能填；参数不对什么都不写', () => {
+  it('自带 GPS 也能纠偏；参数不对不写', () => {
     add('x')
     add('own', { gps: LAKE })
-    assert.throws(() => fillPlaces([{ photoIds: ['x', 'own'], place: place({ name: 'a', ...HILL }) }]), status(409))
+    const { previous } = fillPlaces([{ photoIds: ['x', 'own'], place: place({ name: 'a', ...HILL }) }])
+    assert.deepEqual([row('own').geoLat, row('own').latitude], [HILL.lat, LAKE.lat])
+    restoreFills(previous)
     assert.equal(row('x').manualLat, null)
     for (const items of [[], [{ photoIds: [] }], [{ photoIds: ['x'], place: {} }], [{ photoIds: ['x'], place: { name: 'a', lat: 95, lng: 0 } }], [{ photoIds: ['x'], place: { name: 'a', lat: 1 } }],
       [{ photoIds: ['x'], place: null }, { photoIds: ['x'], place: null }]]) assert.throws(() => validateFill(items), status(400), JSON.stringify(items))
@@ -203,13 +205,47 @@ describe('填地点', () => {
     assert.deepEqual([name('x'), row('x').city], ['小店', '某市'], '地名是主人选的，区域名听地图服务的')
   })
 
-  it('照片后来有了 GPS：坐标用自带的，填的名字保留', () => {
+  it('只纠偏勾选的照片，按新位置匹配常用地点，撤销和恢复自动都能重算', () => {
+    add('x', { gps: LAKE })
+    add('y', { gps: LAKE })
+    settle()
+    const f = createFavorite({ ...HILL, radius: 100, name: '山庄' }).favorite!
+    const first = fillPlaces([{ photoIds: ['x'], place: place(HILL) }])
+    assert.deepEqual([row('x').geoLat, row('x').longitude, row('x').favoritePlaceId, name('x')], [HILL.lat, LAKE.lng, f.id, '山庄'])
+    assert.deepEqual([row('y').manualLat, name('y')], [null, '湖边'])
+    assert.deepEqual(listPlaceGroups().flatMap(g => g.namedRows.map(r => [r.moved, r.name, r.photoCount])), [[true, '', 1]])
+    const reset = fillPlaces([{ photoIds: ['x'], place: null }])
+    assert.deepEqual([row('x').geoLng, row('x').favoritePlaceId, name('x')], [LAKE.lng, null, '湖边'])
+    restoreFills(reset.previous)
+    assert.equal(name('x'), '山庄')
+    restoreFills(first.previous)
+    assert.deepEqual([row('x').manualLng, name('x')], [null, '湖边'])
+  })
+
+  it('整组移走后撤销接回组名、组名例外和自动名', () => {
+    add('x', { gps: LAKE })
+    settle()
+    createFavorite({ ...LAKE, radius: 100, name: '庭院' })
+    setPlaceName('x', 'selection', '湖畔', ['x'])
+    const move = () => fillPlaces([{ photoIds: ['x'], place: place({ ...HILL, name: '山庄' }) }])
+    const { previous } = move()
+    assert.equal(name('x'), '山庄')
+    assert.equal(listPlaceGroups()[0].name, '山庄')
+    restoreFills(previous)
+    assert.deepEqual([row('x').manualLat, row('x').placeNameMode, name('x')], [null, 'group', '湖畔'])
+    move()
+    fillPlaces([{ photoIds: ['x'], place: null }])
+    assert.equal(row('x').geoLat, LAKE.lat)
+    assert.equal(getPlaceGroup(row('x').placeGroupId)?.autoName, '湖边')
+  })
+
+  it('照片后来有了 GPS：坐标用手动的，填的名字保留', () => {
     add('x')
     add('n')
     fillPlaces([{ photoIds: ['x'], place: place({ name: '小店', ...LAKE }) }, { photoIds: ['n'], place: place({ name: '只有名字' }) }])
     getDB().prepare('UPDATE photos SET latitude = ?, longitude = ?').run(HILL.lat, HILL.lng)
     settle()
-    assert.deepEqual([row('x').geoLat, name('x')], [HILL.lat, '小店'])
+    assert.deepEqual([row('x').geoLat, name('x')], [LAKE.lat, '小店'])
     assert.deepEqual([row('n').geoLat, name('n')], [HILL.lat, '只有名字'])
   })
 
@@ -218,6 +254,7 @@ describe('填地点', () => {
     fillPlaces([{ photoIds: ['x'], place: place({ name: '外婆家' }) }])
     assert.deepEqual([row('x').geoLat, row('x').placeGroupId, name('x')], [null, null, '外婆家'])
     assert.deepEqual(ids({ placeNames: ['外婆家'] }), ['x'])
+    assert.deepEqual(nameOnlyGroups().map(g => [g.name, g.nameOnly.map(p => p.id)]), [['外婆家', ['x']]])
     assert.deepEqual(computeAlbumFacets({}).countries, [{ name: '未知国家', count: 1, cities: [{ name: '未知城市', count: 1, places: [{ name: '外婆家', count: 1 }] }] }])
     assert.equal(queryPhotos({}, {}).photos[0].placeSource, 'photo')
     resolvePhotos()
@@ -562,6 +599,20 @@ describe('相册内页的临时筛选', () => {
 })
 
 describe('旧库升级', () => {
+  it('旧版 GPS 优先的计算列升级后立即显示手动坐标', () => {
+    add('old', { gps: LAKE })
+    const db = getDB()
+    db.exec(`ALTER TABLE photos DROP COLUMN geoLat;
+      ALTER TABLE photos DROP COLUMN geoLng;
+      ALTER TABLE photos ADD COLUMN geoLat REAL GENERATED ALWAYS AS (COALESCE(latitude, manualLat)) VIRTUAL;
+      ALTER TABLE photos ADD COLUMN geoLng REAL GENERATED ALWAYS AS (COALESCE(longitude, manualLng)) VIRTUAL`)
+    db.prepare('UPDATE photos SET manualLat = ?, manualLng = ?').run(HILL.lat, HILL.lng)
+    assert.equal(row('old').geoLat, LAKE.lat)
+    prepareDB()
+    prepareDB()
+    assert.deepEqual([row('old').latitude, row('old').longitude, row('old').geoLat, row('old').geoLng], [LAKE.lat, LAKE.lng, HILL.lat, HILL.lng])
+  })
+
   it('已有常用地点补上空名单，保留原中心', async () => {
     const { closeDB } = await import('../src/db')
     const f = createFavorite({ name: '旧家', ...LAKE, radius: 200 }).favorite!

@@ -608,6 +608,27 @@ describe('从回收站还原', () => {
     deleteFavorite(favorite.id)
   }
 
+  for (const days of [KEEP_DAYS - 1, KEEP_DAYS]) {
+    it(`自带 GPS 的照片纠偏后第 ${days} 天还原`, async () => {
+      await put('gps.jpg')
+      await exiftool.write(at('gps.jpg'), { GPSLatitude: 31, GPSLongitude: 121, GPSLatitudeRef: 'N', GPSLongitudeRef: 'E' }, ['-overwrite_original'])
+      await scan()
+      const ids = [id('gps.jpg')]
+      fillPlaces([{ photoIds: ids, place: lake }])
+      await addToTrash({ ids })
+      await deleteAll()
+      age(days)
+      purgeDeletedPhotos()
+      fromBin('gps.jpg')
+      await scan()
+      const p = row('gps.jpg')
+      assert.deepEqual([p.latitude, p.longitude], [31, 121])
+      assert.deepEqual([p.geoLat, p.geoLng, p.manualLat, p.manualLng], days < KEEP_DAYS
+        ? [lake.lat, lake.lng, lake.lat, lake.lng] : [31, 121, null, null])
+      if (days === KEEP_DAYS) assert.equal(p.gpsArea, null)
+    })
+  }
+
   it('第 29 天还原后重新扫描，接回手填地点和组名例外，按当前常用地点重新算显示名', async () => {
     await deleteWithPlaces()
     age(KEEP_DAYS - 1)

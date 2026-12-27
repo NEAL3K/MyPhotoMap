@@ -16,6 +16,8 @@ export interface PlaceMapView {
   radius?: number
   dots?: (LatLng & { excluded?: boolean; dim?: boolean })[]
   original?: LatLng
+  onReset?: () => void
+  onPoi?: (p: LatLng, name: string) => void
   onMove?: (p: LatLng) => void
   onRadius?: (r: number) => void
 }

@@ -153,6 +153,9 @@ export interface PlaceCandidate {
 
 // 地点组内的照片（供多选照片修改地名）
 export interface PlaceGroupPhoto {
+  manualLat: number | null
+  latitude: number | null
+  longitude: number | null
   id: string
   thumbnailUrl: string | null
   dateTaken: string | null
@@ -166,6 +169,7 @@ export interface PlaceGroupPhoto {
 }
 
 export interface NamedRow {
+  moved: boolean
   favoriteNames: string[]
   name: string
   photoCount: number
@@ -206,6 +210,7 @@ export interface PlaceGroup {
 
 // 地点组列表项（「地点」对话框左栏）：不含候选和照片全量
 export interface PlaceGroupSummary {
+  nameOnly?: { id: string; thumbnailUrl: string | null; dateTaken: string | null }[]
   namedRows: NamedRow[]
   id: number
   overrideName: string | null
@@ -348,7 +353,7 @@ export const usePhotosStore = defineStore('photos', {
      * 读取全部地点组的轻量信息（不含候选和照片）
      */
     async fetchPlaceGroups(): Promise<PlaceGroupSummary[]> {
-      const res = await fetch('/api/places/groups')
+      const res = await fetch('/api/places/groups?names=1')
       if (!res.ok) throw new Error(await res.text())
       return await res.json()
     },

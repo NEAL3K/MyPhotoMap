@@ -45,11 +45,11 @@ const ROW_SQL = `p.id, ${DAY_SQL()} AS day, p.dateTaken, p.tzOffset, p.thumbnail
   CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.Make') END AS make,
   CASE WHEN json_valid(p.exif) THEN json_extract(p.exif, '$.Model') END AS model`
 
-// 只看照片自带的 GPS（latitude / longitude），不看手动填的；时间取自文件修改时间的不可信，两边都不参与
+// 仅带原始 GPS 的照片提供推荐，坐标使用纠偏后的位置；时间取自文件修改时间的不可信，两边都不参与
 const refs = (day?: string) =>
   getDB()
     .prepare(
-      `SELECT ${ROW_SQL}, p.locationName AS name, p.country, p.city, p.latitude AS lat, p.longitude AS lng, p.placeGroupId AS groupId
+      `SELECT ${ROW_SQL}, p.locationName AS name, p.country, p.city, p.geoLat AS lat, p.geoLng AS lng, p.placeGroupId AS groupId
        FROM photos p WHERE p.latitude IS NOT NULL AND p.longitude IS NOT NULL AND p.dateTaken IS NOT NULL AND COALESCE(p.timeFromFile, 0) = 0
        ${day ? `AND ${DAY_SQL()} = ?` : ''}`,
     )

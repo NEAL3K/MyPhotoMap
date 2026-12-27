@@ -26,7 +26,7 @@ export type BriefPhoto = {
   originalUrl: string | null
   previewUrl: string | null // 屏幕尺寸预览；不需要预览的照片为 null
   storageKey: string | null
-  latitude: number | null // 有效坐标：照片自带的，没有时是手动填的
+  latitude: number | null // 有效坐标：手动优先，回退到自带 GPS
   longitude: number | null
   country: string | null
   city: string | null

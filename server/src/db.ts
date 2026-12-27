@@ -218,6 +218,7 @@ export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE 
 // 手动填的地点和单张的组名例外：照片删除后也随 deleted_photos 保留 30 天。
 const RETAINED_PLACE_COLUMNS = {
   placeNameMode: 'TEXT', // auto 忽略组名，group 显式整组改名优先于已有的常用地点
+  gpsArea: 'TEXT', // 纠偏前自带 GPS 所在组的自动地名与区域，供恢复自动使用
   manualLat: 'REAL', // WGS-84；只写名字的没有坐标
   manualLng: 'REAL',
   manualName: 'TEXT',
@@ -236,10 +237,10 @@ export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER' | 'REAL'> = {
 }
 
 /**
- * 照片坐标的唯一定义：照片自带的 GPS 优先，没有才用手动填的。地图、分组、统计都读 geoLat / geoLng，
+ * 照片坐标的唯一定义：手动坐标优先，没有才用照片自带的 GPS。地图、分组、统计都读 geoLat / geoLng，
  * 只有「推荐地点」要参考照片自带的 GPS，直接读 latitude / longitude。虚拟计算列，SELECT * 和接口自动带上
  */
-const geoExpr = (own: string, manual: string) => `CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN ${own} ELSE ${manual} END`
+const geoExpr = (own: string, manual: string) => `CASE WHEN manualLat IS NOT NULL AND manualLng IS NOT NULL THEN ${manual} WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN ${own} END`
 export const GEO_COLUMNS = { geoLat: geoExpr('latitude', 'manualLat'), geoLng: geoExpr('longitude', 'manualLng') }
 
 // 拍摄时间：dateTaken 是照片里记录的钟点（不带时区），时区单独存
@@ -452,9 +453,18 @@ export function prepareDB() {
   // 计算列依赖上面补的列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
   const allCols = new Set((d.prepare('PRAGMA table_xinfo(photos)').all() as { name: string }[]).map((c) => c.name))
   if (!allCols.has('isFinal')) d.exec(`ALTER TABLE photos ADD COLUMN isFinal INTEGER GENERATED ALWAYS AS (${FINAL_EXPR}) VIRTUAL`)
-  for (const [name, expr] of Object.entries(GEO_COLUMNS)) {
-    if (!allCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} REAL GENERATED ALWAYS AS (${expr}) VIRTUAL`)
-  }
+  // 旧库的虚拟列仍然按自带 GPS 优先计算。两个表达式在一个事务内一起升级。
+  const schema = d.prepare("SELECT sql FROM sqlite_master WHERE name = 'photos'").pluck().get() as string
+  d.transaction(() => {
+    for (const [name, expr] of Object.entries(GEO_COLUMNS)) {
+      if (allCols.has(name)) {
+        if (schema.includes(expr)) continue
+        d.exec(`ALTER TABLE photos DROP COLUMN ${name}`)
+        d.exec("INSERT OR IGNORE INTO settings (key, value) VALUES ('rebuildManualGps', '1')")
+      }
+      d.exec(`ALTER TABLE photos ADD COLUMN ${name} REAL GENERATED ALWAYS AS (${expr}) VIRTUAL`)
+    }
+  })()
   upgradeCaptureTimes(d)
   if (!existingCols.has('timeFromFile')) markFileTimes(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')

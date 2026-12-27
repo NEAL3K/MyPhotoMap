@@ -82,6 +82,7 @@ const SILENT: Record<string, string> = {
   'POST /api/heic/backfill': '后台任务：同上',
   'POST /api/previews/backfill': '后台任务：任务事件推进度；生成的预览地址下次读照片时带上，没带上时打开照片现场生成',
   'POST /api/tasks/:id/cancel': '任务状态变化走任务事件',
+  'POST /api/places/nearby': '只读：按未保存的图钉位置查询候选',
   'POST /api/places/search': '只读：按名字搜地点',
   'POST /api/places/groups/:id/far': '只给地点组添远处景点候选，照片地名不变；打开地点对话框时现读',
   'POST /api/config/photos-path': '只改本次运行的默认扫描目录，界面和命令行都不读来显示',

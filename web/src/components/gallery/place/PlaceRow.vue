@@ -7,7 +7,7 @@
       </svg>
     </span>
     <span class="pe-gtext">
-      <span class="pe-gname" v-tooltip="tip">{{ name }}</span>
+      <span class="pe-gname-line"><span class="pe-gname" v-tooltip="tip">{{ name }}</span><span v-if="change" class="pe-change">{{ change }}</span></span>
       <span class="pe-gmeta">
         <span v-if="time" class="pe-gtime">{{ time.start }}<span class="pe-gend">{{ time.end }}</span></span>
         <span class="pe-gcount">{{ count }} 张</span>
@@ -25,6 +25,7 @@ const props = defineProps<{
   thumb: string | null | undefined
   name: string
   tip?: string
+  change?: string
   /** 最早、最晚的拍摄时间（照片里记录的钟点） */
   start?: string | null
   end?: string | null

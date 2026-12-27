@@ -632,7 +632,7 @@ const basicRows = computed<InfoRow[]>(() => {
         ['国家', p.country],
         ['城市', p.city],
         ['地点', p.locationName || (suggestion.value ? suggestion.value.name || UNNAMED_PLACE : isUnplaced(p) ? '未标地点' : UNNAMED_PLACE)],
-        ['坐标', gps.value ? `${toDeg(gps.value.lat, 'N', 'S')}, ${toDeg(gps.value.lng, 'E', 'W')}` : ''],
+        [photo.value?.manualLat != null ? '手动坐标' : '坐标', gps.value ? `${toDeg(gps.value.lat, 'N', 'S')}, ${toDeg(gps.value.lng, 'E', 'W')}` : ''],
     ])
 })
 

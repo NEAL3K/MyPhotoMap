@@ -1,13 +1,21 @@
 <template>
-  <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)" />
+  <PlacePhotos class="pe-fill" ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)">
+    <div ref="mapHost" class="pe-map"></div>
+    <button v-if="moved && !poi" type="button" class="pe-map-action pe-near" aria-label="查此处附近地点" :disabled="querying" @click="lookup">{{ querying ? '查找中…' : '查此处附近地点' }}</button>
+  </PlacePhotos>
 
   <section class="pe-right">
-    <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :limits="{ favorite: 3, hand: 5 }" :selected="choice" :originals="originals" :typed="{ meta: '不上地图' }" :favorites="favorites"
+    <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :limits="{ favorite: 3, hand: 5 }" :selected="choice" :originals="originals" :typed="{ meta: moved ? '' : '不上地图' }" :favorites="favorites"
       @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
-      <button v-if="entry.current" type="button" class="pe-link" :disabled="saving" @click="save(null)">清除地点</button>
+      <button v-if="entry.current && !nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">清除地点</button>
     </PlacePicker>
-    <div v-show="point" ref="mapHost" class="pe-map"></div>
-    <SaveButton :blocked="blocked" :saving="saving" :error="error" @save="save(choice)" />
+    <div v-if="moved" class="pe-position" role="status">
+      <span>同时保存位置，不改原图</span>
+      <button type="button" class="pe-link" aria-label="仅改地名" @click="move(null); point = null">仅改地名</button>
+    </div>
+    <button v-if="point" type="button" class="pe-link" aria-label="重新获取候选" :disabled="querying" @click="refresh">重新获取候选</button>
+    <button v-if="nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">恢复自动</button>
+    <SaveButton :blocked="blocked" :saving="saving" :error="error || warning" @save="save(choice)" />
   </section>
 </template>
 
@@ -19,10 +27,11 @@ import {
   coveredNames, favoriteChoice, fetchHandNames, fillPlaces, handChoice, matchAlbumPlaces, matchFavorites, matchNames, suggestionChoice,
   type FavoritePlace, type HandName, type LatLng, type PlaceChoice, type PlaceSuggestion, type UnplacedPhoto,
 } from '../../../utils/placesApi'
-import { defaultPicked } from '../placeScope'
+import { defaultPicked, resumeSelection, type PlaceSelection } from '../placeScope'
 import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
+import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
 import { wallClock } from './placeText'
 
@@ -36,6 +45,8 @@ export interface FillEntry {
 }
 
 const props = defineProps<{
+  nameOnly?: boolean
+  resume?: PlaceSelection | null
   entry: FillEntry
   favorites: FavoritePlace[]
   groups: PlaceGroupSummary[]
@@ -43,6 +54,7 @@ const props = defineProps<{
   currentId: string | null
 }>()
 const emit = defineEmits<{
+  (e: 'moved', r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restored: boolean }): void
   (e: 'saved', r: { previous: unknown[]; photoIds: string[]; cleared: boolean }): void
   (e: 'star', name: string, at: LatLng): void
   (e: 'open-favorite', id: number): void
@@ -51,8 +63,14 @@ const emit = defineEmits<{
 
 const stage = ref<InstanceType<typeof PlacePhotos> | null>(null)
 const picker = ref<InstanceType<typeof PlacePicker> | null>(null)
+const mapFocus = ref(0)
 const choice = shallowRef<PlaceChoice | null>(null)
 const point = shallowRef<LatLng | null>(null)
+const { moved, poi, results, querying, warning, move, onPoi, lookup } = useMapPick(pick, () => picker.value?.reset())
+function refresh() {
+  if (!moved.value) move(point.value)
+  void lookup()
+}
 const picked = ref(new Set<string>())
 const hands = shallowRef<HandName[]>([])
 const saving = ref(false)
@@ -68,8 +86,9 @@ watch(() => props.entry, async (entry) => {
   picker.value?.reset()
   error.value = ''
   hands.value = []
+  move(null)
   pick(entry.current ?? (entry.suggestions[0] ? suggestionChoice(entry.suggestions[0]) : null))
-  picked.value = defaultPicked(entry.photos, props.currentId)
+  picked.value = props.resume ? resumeSelection(entry.photos, props.resume).picked : defaultPicked(entry.photos, props.currentId)
   initial = state()
   // 没有坐标的照片，周围指推荐地点（或已填的地点）的周围
   const at = entry.current?.lat != null ? [{ lat: entry.current.lat, lng: entry.current.lng! }] : entry.suggestions
@@ -80,12 +99,17 @@ watch(() => props.entry, async (entry) => {
 
 function pick(c: PlaceChoice | null) {
   choice.value = c
+  if (c && !['map', 'candidate', 'name'].includes(c.kind)) move(null)
+  if (moved.value) { point.value = moved.value; return }
+  mapFocus.value++
   point.value = c?.lat != null && c.lng != null ? { lat: c.lat, lng: c.lng } : null
 }
 
 function sections(q: string): PlaceChoice[][] {
   if (q) return [matchNames(props.entry.suggestions, q).map(suggestionChoice), matchFavorites(props.favorites, q).map(favoriteChoice), matchNames(hands.value, q).map(handChoice), matchAlbumPlaces(props.groups, q)]
   return [
+    poi.value ? [poi.value] : [],
+    results.value,
     props.entry.suggestions.map(suggestionChoice),
     props.favorites.map(favoriteChoice),
     hands.value.map(handChoice),
@@ -93,23 +117,34 @@ function sections(q: string): PlaceChoice[][] {
 }
 
 const mapHost = ref<HTMLElement | null>(null)
-usePlaceMap(mapHost, () => point.value && choice.value
-  ? { key: `${props.entry.id}|${choice.value.key}`, point: point.value, draggable: true, onMove: (p) => { point.value = p } }
-  : null)
+usePlaceMap(mapHost, () => {
+  const fallback = props.groups[0] ?? props.favorites[0] ?? { lat: 0, lng: 0 }
+  return {
+    key: `${props.entry.id}|${mapFocus.value}`,
+    point: point.value ?? fallback, pin: !!point.value, draggable: true,
+    onPoi, onMove: (p) => {
+      move(p)
+      point.value = p
+      if (!choice.value) choice.value = { ...p, kind: 'current', key: 'point', name: null, meta: '', groupId: null, city: null, country: null }
+    },
+  }
+})
 
-const blocked = computed(() => (!choice.value ? '先选择地点' : !picked.value.size ? '先勾选照片' : ''))
+const blocked = computed(() => (!choice.value || (!point.value && !choice.value.name) ? '先选择地点' : !picked.value.size ? '先勾选照片' : ''))
 
 async function save(c: PlaceChoice | null) {
   if (saving.value) return
   const entry = props.entry
-  const photoIds = c ? [...picked.value] : entry.photos.map((p) => p.id)
+  const photoIds = [...picked.value]
+  if (!photoIds.length) return
   saving.value = true
   error.value = ''
   try {
-    const place = c && { name: c.name, lat: point.value?.lat ?? null, lng: point.value?.lng ?? null, city: c.city, country: c.country, groupId: c.groupId }
+    const place = c && { name: c.name, lat: point.value?.lat ?? null, lng: point.value?.lng ?? null, city: c.city, country: c.country, groupId: moved.value ? null : c.groupId }
     const r = await fillPlaces([{ photoIds, place }])
     initial = state()
-    emit('saved', { previous: r.previous, photoIds, cleared: !c })
+    if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restored: !c })
+    else emit('saved', { previous: r.previous, photoIds, cleared: !c })
   } catch (e: any) {
     if (entry === props.entry) error.value = `保存失败：${e?.message || String(e)}`
   } finally {

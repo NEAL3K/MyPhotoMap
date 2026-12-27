@@ -1,5 +1,5 @@
 /**
- * 照片在地图上的位置，只从这里取：服务端算好的 geoLat / geoLng（照片自带的 GPS，没有时用手动填的），
+ * 照片在地图上的位置，只从这里取：服务端算好的 geoLat / geoLng（手动优先，回退到自带 GPS），
  * 不要直接读 latitude / longitude 或 EXIF 里的坐标
  */
 type Located = { geoLat?: number | null; geoLng?: number | null; latitude?: number | null; longitude?: number | null; manualLat?: number | null; locationName?: string | null }

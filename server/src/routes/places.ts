@@ -1,19 +1,22 @@
+import { geocodePlace } from '../services/geo'
+import { GeoError } from '../services/geoErrors'
 import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
-import { getPlaceGroup, listPlaceGroups, geocodeGroup, fetchFarCandidates, restorePlaceName } from '../services/places'
-import { createFavorite, deleteFavorite, favoritePhotos, listFavorites, updateFavorite, type FavoriteChange } from '../services/favoritePlaces'
+import { getPlaceGroup, listPlaceGroups, nameOnlyGroups, farAt, geocodeGroup, fetchFarCandidates, restorePlaceName } from '../services/places'
+import { assertCoords, createFavorite, deleteFavorite, favoritePhotos, listFavorites, updateFavorite, type FavoriteChange } from '../services/favoritePlaces'
 import { fillPlaces, restoreFills, validateFill } from '../services/placeFill'
 import { searchOptions, searchPlaces } from '../services/placeSearch'
 import { handNames, readHandNameScope } from '../services/handNames'
 import { listUnplaced, suggestPlaces } from '../services/placeSuggest'
 import { broadcastEvent, type PhotoPlacePatch } from '../services/websocket'
-import { route } from '../utils/apiError'
+import { ApiError, route } from '../utils/apiError'
 
 export const placesRouter = Router()
 
 // 全部地点组（轻量字段，不含候选和照片）
-placesRouter.get('/groups', (_req, res) => {
-  res.json(listPlaceGroups())
+placesRouter.get('/groups', (req, res) => {
+  const groups = listPlaceGroups()
+  res.json(req.query.names === '1' ? [...groups, ...nameOnlyGroups()] : groups)
 })
 
 placesRouter.get('/groups/:id', (req, res) => {
@@ -42,7 +45,23 @@ placesRouter.post('/groups/:id/far', async (req, res) => {
   res.json(getPlaceGroup(id))
 })
 
-// ---------- 没有 GPS 的照片 ----------
+// 图钉是未保存的草稿，按 WGS-84 查询，不覆盖原地点组的候选。
+placesRouter.post('/nearby', route(async (req, res) => {
+  const { lat, lng } = req.body ?? {}
+  assertCoords(lat, lng)
+  try {
+    if (req.body.far === true) {
+      const { candidates } = await farAt(lat, lng)
+      res.json({ candidates, city: null, country: null })
+      return
+    }
+    const { candidates, city, country, warning } = await geocodePlace(lat, lng)
+    res.json({ candidates, city, country, warning })
+  } catch (e) {
+    if (e instanceof GeoError) throw new ApiError(e.kind === 'quota' ? 429 : 502, e.message)
+    throw e
+  }
+}))
 
 // 改动的照片不多时把结果带在通知里，界面直接更新；很多时让界面整体重新读取
 const MAX_PATCH = 500

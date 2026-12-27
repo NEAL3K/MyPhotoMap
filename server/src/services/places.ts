@@ -12,7 +12,7 @@ import type { PhotoPlacePatch } from './websocket'
 /**
  * 地点组：把相邻拍摄的照片归成一组，每组只请求一次地理编码。
  * photos.country / city / locationName 是“最终解析结果”，由 resolvePhotos 写入。
- * 名字的优先级见 placeName.ts。坐标一律读 geoLat / geoLng（照片自带的 GPS，没有时用手动填的，见 db.ts）
+ * 名字的优先级见 placeName.ts。坐标一律读 geoLat / geoLng（手动优先，回退到自带 GPS，见 db.ts）
  */
 
 export type { PlaceCandidate }
@@ -156,7 +156,7 @@ export function resolvePhotos(scope?: number | { ids: string[] }) {
   const where = scope == null ? '' : typeof scope === 'number' ? 'WHERE p.placeGroupId = ?' : 'WHERE p.id IN (SELECT value FROM json_each(?))'
   const args = scope == null ? [] : [typeof scope === 'number' ? scope : JSON.stringify(scope.ids)]
   const area = (column: string, manual: string) =>
-    `CASE WHEN p.geoLat IS NOT NULL THEN COALESCE((SELECT g.${column} FROM place_groups g WHERE g.id = p.placeGroupId), CASE WHEN p.latitude IS NULL THEN p.${manual} END) END`
+    `CASE WHEN p.geoLat IS NOT NULL THEN COALESCE((SELECT g.${column} FROM place_groups g WHERE g.id = p.placeGroupId), p.${manual}) END`
   db.transaction(() => {
     db.prepare(`UPDATE photos AS p SET favoritePlaceId = ${favoriteIdSql()} ${where}`).run(...args)
     db.prepare(
@@ -405,9 +405,9 @@ export function getPlaceGroup(id: number) {
     | undefined
   if (!g) return null
   const photos = db
-    .prepare(`SELECT p.id, p.thumbnailUrl, p.dateTaken, p.locationName, p.placeOriginalName, p.placeOverride, p.geoLat, p.geoLng, ${PLACE_SOURCE_SQL} AS placeSource, ${HAND_NAME_SQL('p')} AS handName
+    .prepare(`SELECT p.id, p.thumbnailUrl, p.dateTaken, p.locationName, p.placeOriginalName, p.placeOverride, p.geoLat, p.geoLng, p.latitude, p.longitude, p.manualLat, ${PLACE_SOURCE_SQL} AS placeSource, ${HAND_NAME_SQL('p')} AS handName
       FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE p.placeGroupId = ? ORDER BY p.dateTaken IS NULL, ${TAKEN_SQL('p')} ASC, p.id ASC`)
-    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeSource: PlaceSource | null; handName: string | null; placeOverride: string | null; geoLat: number; geoLng: number }[]
+    .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeSource: PlaceSource | null; handName: string | null; placeOverride: string | null; geoLat: number; geoLng: number; latitude: number | null; longitude: number | null; manualLat: number | null }[]
   return {
     id: g.id,
     lat: g.lat,
@@ -437,21 +437,23 @@ export function getPlaceGroup(id: number) {
   }
 }
 
-type HandPhoto = { locationName: string | null; placeOriginalName: string | null; handName: string | null; thumbnailUrl: string | null; dateTaken: string | null }
+type HandPhoto = { manualLat: number | null; locationName: string | null; placeOriginalName: string | null; handName: string | null; thumbnailUrl: string | null; dateTaken: string | null }
 
 // 输入与看图顺序一致，所以每个名字的第一张就是封面。
 function namedRows(photos: HandPhoto[]) {
-  type Row = { name: string; favoriteNames: string[]; photoCount: number; coverThumbnailUrl: string | null; startWall: string | null; endWall: string | null }
+  type Row = { moved: boolean; name: string; favoriteNames: string[]; photoCount: number; coverThumbnailUrl: string | null; startWall: string | null; endWall: string | null }
   const rows = new Map<string, Row>()
   for (const p of photos) {
-    if (!p.handName) continue
-    let row = rows.get(p.handName)
+    if (!p.handName && p.manualLat == null) continue
+    const key = p.handName ?? '' // 无手动名的位置修改单独成行
+    let row = rows.get(key)
     if (!row) {
-      row = { name: p.handName, favoriteNames: [], photoCount: 0, coverThumbnailUrl: p.thumbnailUrl, startWall: p.dateTaken, endWall: null }
-      rows.set(p.handName, row)
+      row = { name: key, moved: false, favoriteNames: [], photoCount: 0, coverThumbnailUrl: p.thumbnailUrl, startWall: p.dateTaken, endWall: null }
+      rows.set(key, row)
     }
+    if (p.manualLat != null) row.moved = true
     // 只记录实际覆盖这个手写名的常用地点，不能从组中心或附近的同名候选推断。
-    if (p.placeOriginalName === p.handName && p.locationName && !row.favoriteNames.includes(p.locationName)) {
+    if (p.handName && p.placeOriginalName === p.handName && p.locationName && !row.favoriteNames.includes(p.locationName)) {
       row.favoriteNames.push(p.locationName)
     }
     row.photoCount++
@@ -460,13 +462,35 @@ function namedRows(photos: HandPhoto[]) {
   return [...rows.values()]
 }
 
+// 只写了名字的照片没有地理分组，按同月同名列出。负编号仅用于左栏，不写进照片。
+export function nameOnlyGroups() {
+  type Row = { id: string; thumbnailUrl: string | null; dateTaken: string | null; day: string | null; name: string; ms: number | null }
+  const photos = getDB().prepare(`SELECT p.id, p.thumbnailUrl, p.dateTaken, p.placeOverride AS name, ${DAY_SQL('p')} AS day, ${TAKEN_SQL('p')} AS ms
+    FROM photos p WHERE p.geoLat IS NULL AND p.placeOverride IS NOT NULL ORDER BY p.dateTaken IS NULL, ms, p.id`).iterate() as Iterable<Row>
+  const byName = new Map<string, Row[]>()
+  for (const photo of photos) {
+    const key = JSON.stringify([photo.day?.slice(0, 7), photo.name])
+    if (!byName.has(key)) byName.set(key, [])
+    byName.get(key)!.push(photo)
+  }
+  return [...byName.values()].map((list, index) => {
+    const first = list[0], last = list[list.length - 1]
+    const row = { name: first.name, photoCount: list.length, startWall: first.dateTaken, endWall: last.dateTaken, coverThumbnailUrl: first.thumbnailUrl }
+    return {
+      ...row, id: -1 - index, firstPhotoId: first.id, startDay: first.day, startTime: toIso(first.ms), endTime: toIso(last.ms),
+      namedRows: [{ ...row, favoriteNames: [], moved: false }], incomplete: false, overrideCount: list.length,
+      nameOnly: list.map(({ id, thumbnailUrl, dateTaken }) => ({ id, thumbnailUrl, dateTaken })),
+    }
+  })
+}
+
 // 列出全部地点组的轻量信息（供「地点」对话框左栏）：不含候选和照片全量。
 // 两个子查询各扫一遍 photos：聚合张数 / 单张手动数，以及每组排序第一的照片（与 getPlaceGroup 的排序一致）作封面
 export function listPlaceGroups() {
   const named = new Map<number, HandPhoto[]>()
   const hand = HAND_NAME_SQL('p')
-  const items = getDB().prepare(`SELECT p.placeGroupId, p.thumbnailUrl, p.dateTaken, p.locationName, p.placeOriginalName, ${hand} AS handName
-    FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE ${hand} IS NOT NULL
+  const items = getDB().prepare(`SELECT p.placeGroupId, p.manualLat, p.thumbnailUrl, p.dateTaken, p.locationName, p.placeOriginalName, ${hand} AS handName
+    FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE ${hand} IS NOT NULL OR p.manualLat IS NOT NULL
     ORDER BY p.dateTaken IS NULL, ${TAKEN_SQL('p')}, p.id`).iterate() as Iterable<HandPhoto & { placeGroupId: number }>
   for (const p of items) {
     const list = named.get(p.placeGroupId) ?? []
@@ -541,6 +565,8 @@ export function listPlaceGroups() {
 }
 
 // 按需获取远处知名景点（3 km）：结果追加进 candidates 并记 farFetchedAt，不参与自动挑选。已获取过则直接返回
+export const farAt = (lat: number, lng: number) => usesAmap(lat, lng) ? fetchAmapFar(lat, lng) : googleNearby(lat, lng, 3000, 'far')
+
 export async function fetchFarCandidates(id: number): Promise<{ ok: boolean; quota?: boolean; error?: string }> {
   const db = getDB()
   const g = db.prepare('SELECT id, lat, lng, provider, candidates, farFetchedAt FROM place_groups WHERE id = ?').get(id) as
@@ -551,7 +577,7 @@ export async function fetchFarCandidates(id: number): Promise<{ ok: boolean; quo
   if (g.provider !== 'amap' && g.provider !== 'google') return { ok: false, error: '这个地点组还没有完成地理编码' }
   try {
     // 按坐标选服务，和查询地名一致：旧版本用高德查过的港澳组，远处景点也走 Google
-    const r = usesAmap(g.lat, g.lng) ? await fetchAmapFar(g.lat, g.lng) : await googleNearby(g.lat, g.lng, 3000, 'far')
+    const r = await farAt(g.lat, g.lng)
     const near = parseCandidates(g.candidates).filter((c) => !isFar(c))
     // 与已有近处候选重复的去掉（按 placeId 或同名）；远处结果里同名的（如一串同名小湖）只留最近的
     const nearIds = new Set(near.map((c) => c.placeId).filter(Boolean))

@@ -7,7 +7,7 @@ import { assignPlaceGroups, geocodeOf, MAX_NAME_LENGTH, placePatches, resolvePho
 import type { PhotoPlacePatch } from './websocket'
 
 /**
- * 给没有 GPS 的照片填地点：确认推荐、选一个地点，或只写名字。
+ * 补填或修正照片地点：确认推荐、选一个地点，或只写名字。
  * 填的内容存在照片的 manual* 列（只写名字的存 placeOverride），不碰照片自带的 latitude / longitude，也不写原图。
  */
 
@@ -29,6 +29,9 @@ export type FillState = {
   id: string
   placeOverride: string | null
   placeNameMode: string | null
+  gpsArea: string | null
+  area?: string | null
+  groupName?: string | null
   manualLat: number | null
   manualLng: number | null
   manualName: string | null
@@ -39,7 +42,7 @@ export type FillState = {
 
 export type FillResult = { updated: PhotoPlacePatch[]; previous: FillState[] }
 
-const STATE_COLUMNS = ['placeOverride', 'placeNameMode', 'manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'placeGroupId'] as const
+const STATE_COLUMNS = ['placeOverride', 'placeNameMode', 'gpsArea', 'manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'placeGroupId'] as const
 const SAME_PLACE = 200 // 米：离原来的地点组不超过这个距离，才算还在那里
 const SAME_VISIT = 24 * 3600 * 1000 // 与地点组的时间相差不到一天才直接并进去，否则会把那个组的时间范围拉长
 
@@ -89,15 +92,16 @@ type PhotoRow = FillState & { latitude: number | null; longitude: number | null;
 
 function load(ids: string[]): Map<string, PhotoRow> {
   const rows = getDB()
-    .prepare(`SELECT p.id, p.latitude, p.longitude, p.dateTaken, p.tzOffset, ${STATE_COLUMNS.map((c) => `p.${c}`).join(', ')} FROM json_each(?) j JOIN photos p ON p.id = j.value`)
+    .prepare(`SELECT p.id, p.latitude, p.longitude, p.dateTaken, p.tzOffset,
+      json_object('autoName', g.autoName, 'city', g.city, 'country', g.country) AS area, g.overrideName AS groupName,
+      ${STATE_COLUMNS.map((c) => `p.${c}`).join(', ')} FROM json_each(?) j JOIN photos p ON p.id = j.value LEFT JOIN place_groups g ON g.id = p.placeGroupId`)
     .all(JSON.stringify(ids)) as PhotoRow[]
   const map = new Map(rows.map((r) => [r.id, r]))
   if (ids.some((id) => !map.has(id))) throw new ApiError(404, '照片不存在')
-  if (rows.some((r) => r.latitude != null && r.longitude != null)) throw new ApiError(409, '照片自带 GPS，不能手动填坐标')
   return map
 }
 
-const stateOf = (r: PhotoRow): FillState => ({ id: r.id, ...(Object.fromEntries(STATE_COLUMNS.map((c) => [c, r[c]])) as Omit<FillState, 'id'>) })
+const stateOf = (r: PhotoRow): FillState => ({ id: r.id, area: r.area, groupName: r.groupName, ...(Object.fromEntries(STATE_COLUMNS.map((c) => [c, r[c]])) as Omit<FillState, 'id'>) })
 
 function write(states: FillState[]) {
   const stmt = getDB().prepare(`UPDATE photos SET ${STATE_COLUMNS.map((c) => `${c} = @${c}`).join(', ')} WHERE id = @id`)
@@ -128,24 +132,40 @@ export function fillPlaces(items: FillItem[]): FillResult {
       return photoIds.map((id): FillState => {
         if (favorite && place?.name) favorites.set(id, place.name)
         const p = rows.get(id)!
+        // 只移动位置时保留已有的手动名，自动名和常用地点由新位置决定。
+        const keepName = located && !place.name
+          ? p.placeOverride ?? (p.placeNameMode !== 'auto' ? p.groupName : null) ?? p.manualName
+          : null
         const t = takenMs(p.dateTaken, p.tzOffset)
         const joins = near && t != null && !!source!.startTime && !!source!.endTime && t >= Date.parse(source!.startTime) - SAME_VISIT && t <= Date.parse(source!.endTime) + SAME_VISIT
         if (near) cloneFrom.set(id, source!.id)
         return {
           id,
+          gpsArea: located && p.latitude != null && p.longitude != null ? p.gpsArea ?? (p.manualLat == null ? p.area ?? null : null) : null,
           placeNameMode: null,
-          placeOverride: place && !located ? place.name : null,
+          placeOverride: keepName ?? (place && (!located || (p.latitude != null && !favorite)) ? place.name : null),
           manualLat: located ? place.lat : null,
           manualLng: located ? place.lng : null,
-          manualName: located && !favorite ? place.name : null,
+          manualName: located && !favorite && p.latitude == null ? place.name : null,
           manualCity: located ? (place.city ?? (near ? source!.city : null)) : null,
           manualCountry: located ? (place.country ?? (near ? source!.country : null)) : null,
           placeGroupId: joins ? source!.id : null,
         }
       })
     })
+    const fresh = lastGroupId()
     write(next)
     regroup(ids, cloneFrom)
+    // 即使离开原组后组已删除，也能还原自动名。只补新建组，避免覆盖目的地现有资料。
+    const auto = db.prepare("UPDATE photos SET placeNameMode = 'auto' WHERE id = ? AND placeGroupId IN (SELECT id FROM place_groups WHERE overrideName IS NOT NULL)")
+    for (const { photoIds, place } of items) {
+      if (place) continue
+      for (const id of photoIds) {
+        auto.run(id)
+        restoreArea(id, rows.get(id)!.gpsArea, null, fresh)
+      }
+    }
+    if (items.some(i => !i.place)) resolvePhotos({ ids })
     // 确认的名字被移出或被更近的圆盖住时，保留这次明确选择。
     if (favorites.size) {
       const keep = db.prepare("UPDATE photos SET placeOverride = ? WHERE id = ? AND locationName IS NOT ?")
@@ -166,6 +186,9 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
     if (x.placeGroupId != null && !Number.isInteger(x.placeGroupId)) throw new ApiError(400, 'placeGroupId 必须是整数')
     return {
       id: x.id,
+      gpsArea: readArea(x.gpsArea),
+      area: readArea(x.area),
+      groupName: optionalText(x.groupName, 'groupName'),
       placeNameMode: x.placeNameMode === 'group' || x.placeNameMode === 'auto' ? x.placeNameMode : null,
       placeOverride: optionalText(x.placeOverride, 'placeOverride'),
       manualLat: located ? x.manualLat : null,
@@ -179,10 +202,34 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
   return getDB().transaction(() => {
     const ids = states.map((s) => s.id)
     load(ids)
+    const fresh = lastGroupId()
     write(states)
     regroup(ids, new Map())
+    const mode = getDB().prepare('UPDATE photos SET placeNameMode = ? WHERE id = ?')
+    for (const s of states) {
+      restoreArea(s.id, s.area, s.groupName, fresh)
+      mode.run(s.placeNameMode, s.id)
+    }
+    resolvePhotos({ ids })
     return { updated: placePatches(ids) }
   })()
+}
+
+function readArea(raw: unknown): string | null {
+  if (raw == null) return null
+  if (typeof raw !== 'string' || raw.length > 4096) throw new ApiError(400, '区域格式错误')
+  let a
+  try { a = JSON.parse(raw) } catch { throw new ApiError(400, '区域格式错误') }
+  return JSON.stringify({ autoName: optionalText(a?.autoName, 'autoName'), city: optionalText(a?.city, 'city'), country: optionalText(a?.country, 'country') })
+}
+
+const lastGroupId = () => getDB().prepare('SELECT COALESCE(MAX(id), 0) FROM place_groups').pluck().get() as number
+
+function restoreArea(id: string, area: string | null | undefined, groupName: string | null | undefined, before: number) {
+  if (!area) return
+  getDB().prepare(`UPDATE place_groups SET autoName = json_extract(@area, '$.autoName'), city = json_extract(@area, '$.city'),
+    country = json_extract(@area, '$.country'), overrideName = @groupName
+    WHERE id > @before AND id = (SELECT placeGroupId FROM photos WHERE id = @id)`).run({ area, groupName: groupName ?? null, id, before })
 }
 
 // 坐标变了：重新分组。新建的组如果来自已有的地点，沿用那边查过的地名和候选
