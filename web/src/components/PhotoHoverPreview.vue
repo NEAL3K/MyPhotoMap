@@ -21,7 +21,9 @@
           v-if="isVisible || card"
           ref="floatingRef"
           class="hover-card-wrapper" :class="{ 'ring-preview': card && !card.touch }"
-          :style="card ? { position: 'fixed', left: card.x + 'px', top: card.y + 'px' } : floatingStyles"
+          :style="card ? { position: 'fixed', left: card.x + 'px', top: card.y + 'px',
+            width: card.width + 'px', height: card.height + 'px', transformOrigin: 'top left',
+            transform: 'scale(' + card.scale + ')' } : floatingStyles"
           @mouseenter="!card && handleCardMouseEnter()"
           @mouseleave="!card && handleCardMouseLeave()"
         >
@@ -51,7 +53,7 @@
         <component v-else-if="marker" :is="card?.touch ? 'button' : 'div'" class="single-preview"
           :class="{ 'spot-card': card }" :aria-label="card?.label" @click="card?.touch && emit('open')"
           @keydown.esc="card && emit('dismiss')">
-          <div v-if="card" class="spot-images" :class="{ grid: card.thumbs.length === 4 }">
+          <div v-if="card" class="spot-images" :data-count="card.thumbs.length">
             <img v-for="p in card.thumbs" :key="p.id" :src="p.thumbnailUrl" alt="" />
           </div>
           <div v-else class="preview-image-container">
@@ -62,7 +64,7 @@
               loading="lazy"
             />
           </div>
-          <div v-if="card" class="spot-label"><span v-if="card.name">{{ card.name }}</span>{{ card.count }}</div>
+          <div v-if="card" class="spot-label"><span>{{ card.name }}</span><b>{{ card.count }}</b></div>
           <div v-else class="preview-info">
             <h3 v-if="marker.title" class="preview-title">{{ marker.title }}</h3>
             <div class="preview-meta">
@@ -98,7 +100,7 @@ import type { PhotoMarker } from '../utils/clustering'
 
 const emit = defineEmits(['dismiss', 'open'])
 interface Props {
-  card?: { x: number; y: number; label: string; name: string; count: string; thumbs: PhotoMarker[]; touch: boolean }
+  card?: { x: number; y: number; width: number; height: number; scale: number; label: string; name: string; count: string; thumbs: PhotoMarker[]; touch: boolean }
   marker?: PhotoMarker
   isCluster?: boolean
   clusteredPhotos?: PhotoMarker[]
@@ -425,7 +427,7 @@ onUnmounted(() => {
 
 /* 深色模式 */
 html.dark .cluster-preview,
-html.dark .single-preview {
+html.dark .single-preview:not(.spot-card) {
   background: rgba(30, 30, 30, 0.98);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3),
               0 2px 8px rgba(0, 0, 0, 0.2),
@@ -466,21 +468,43 @@ html.dark .meta-item {
 
 .single-preview.spot-card {
   display: block;
-  width: 156px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
   min-width: 0;
-  padding: 0;
+  padding: 6px;
   border: 0;
-  background: #121e33;
+  background: #111a2c;
+  backdrop-filter: none;
   color: #fff4da;
   cursor: pointer;
-  box-shadow: 0 4px 18px #0008;
+  box-shadow: 0 14px 40px #000b, 0 0 0 1px #ffffff1a;
 }
 .spot-card:focus-visible { outline: 2px solid white; }
 .hover-card-wrapper.ring-preview { pointer-events: none; }
-.spot-images { display: grid; height: 112px; grid-template: 100% / 100%; }
-.spot-images.grid { grid-template: repeat(2, 1fr) / repeat(2, 1fr); gap: 2px; }
+.spot-images {
+  display: grid;
+  gap: 4px;
+  height: 168px;
+  grid-template-columns: 2.35fr 1fr;
+  grid-auto-rows: minmax(0, 1fr);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.spot-images[data-count="1"] { grid-template-columns: 1fr; }
+.spot-images[data-count="2"] { grid-template-columns: 1.5fr 1fr; }
+.spot-images[data-count="3"] img:first-child { grid-row: span 2; }
+.spot-images[data-count="4"] img:first-child { grid-row: span 3; }
 .spot-images img { width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: cover; }
-.spot-label { height: 34px; box-sizing: border-box; align-items: center; }
-.spot-label { display: flex; justify-content: center; gap: 8px; padding: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.spot-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 8px 8px;
+  font-size: 16px;
+  line-height: 20px;
+  white-space: nowrap;
+}
 .spot-label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.spot-label b { flex: none; color: #ffce85; font-variant-numeric: tabular-nums; font-weight: 500; }
 </style>

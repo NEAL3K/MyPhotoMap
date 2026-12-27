@@ -33,10 +33,13 @@ export function ringGroup(hits: Hit[], previous: PhotoMarker[] = []) {
   const unique = new Map<string, PhotoMarker>()
   const names = new Map<string, number>()
   const covers: PhotoMarker[] = []
+  const capacity = 4
+  let finals = 0
   for (const { light } of hits) {
     for (const p of light.photos) {
       if (unique.has(p.id)) continue
       unique.set(p.id, p)
+      if (p.isFinal === 1 && finals < capacity) finals++
       const place = p.locationName?.trim() || p.city?.trim()
       if (place) names.set(place, (names.get(place) ?? 0) + 1)
     }
@@ -47,18 +50,25 @@ export function ringGroup(hits: Hit[], previous: PhotoMarker[] = []) {
     if (n > most || (n === most && place < name)) { name = place; most = n }
   }
   const photos = [...unique.values()]
-  // 优先保留原来的格位，空位先从不同光点取图。
-  const size = photos.length >= 4 ? 4 : Math.min(1, photos.length)
-  const thumbs = Array.from({ length: size }, (_, i) => unique.get(previous[i]?.id))
-  const used = new Set(thumbs.map(p => p?.id))
+  // 成片占前面的格位。尽量保留原图和格位，其次从不同光点取图。
+  const size = Math.min(capacity, photos.length)
+  const thumbs = Array.from({ length: size }, (_, i) => {
+    const p = unique.get(previous[i]?.id)
+    return p && (p.isFinal === 1) === (i < finals) ? p : undefined
+  })
+  const used = new Set<string>()
+  for (const p of thumbs) if (p) used.add(p.id)
+  let remaining = size - used.size
   for (const list of [previous, covers, photos]) {
-    for (const p of list) {
-      const slot = thumbs.indexOf(undefined)
-      if (slot < 0) break
-      if (unique.has(p.id) && !used.has(p.id)) {
-        thumbs[slot] = unique.get(p.id)
-        used.add(p.id)
-      }
+    for (const candidate of list) {
+      if (!remaining) break
+      const p = unique.get(candidate.id)
+      if (!p || used.has(p.id)) continue
+      const slot = thumbs.indexOf(undefined, p.isFinal === 1 ? 0 : finals)
+      if (slot < 0) continue
+      thumbs[slot] = p
+      used.add(p.id)
+      remaining--
     }
   }
   return { name, photos, count: photos.length, thumbs: thumbs as PhotoMarker[] }
@@ -67,4 +77,28 @@ export function ringGroup(hits: Hit[], previous: PhotoMarker[] = []) {
 export function chronological(photos: PhotoMarker[]) {
   return photos.map(p => ({ p, t: takenMs(p) ?? Infinity }))
     .sort((a, b) => a.t - b.t || a.p.id.localeCompare(b.p.id)).map(entry => entry.p)
+}
+
+// 优先上下，再尝试左右。四边都不够时在空间最大的一侧等比缩小。
+export function ringCardPosition({ x, y }: Pixel, width: number, height: number, nav: number) {
+  const w = 292, h = 218
+  const margin = 6, gap = RING_RADIUS + 8
+  const top = nav + margin
+  const available = [
+    [width - 2 * margin, y - gap - top],
+    [width - 2 * margin, height - margin - y - gap],
+    [x - gap - margin, height - top - margin],
+    [width - margin - x - gap, height - top - margin],
+  ]
+  const scales = available.map(([a, b]) => Math.min(1, a / w, b / h))
+  const scale = Math.max(0, ...scales)
+  const side = scales.indexOf(scale)
+  const cw = w * scale, ch = h * scale
+  const left = side === 2 ? x - gap - cw : side === 3 ? x + gap : x - cw / 2
+  const above = side === 0 ? y - gap - ch : side === 1 ? y + gap : y - ch / 2
+  return {
+    x: Math.max(margin, Math.min(width - margin - cw, left)),
+    y: Math.max(top, Math.min(height - margin - ch, above)),
+    width: w, height: h, scale,
+  }
 }

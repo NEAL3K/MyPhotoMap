@@ -1,4 +1,4 @@
-import { indexSpots, ringGroup, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
+import { indexSpots, ringGroup, ringCardPosition, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
 import { mapPhotoList } from '../../web/src/utils/mapPhotoList'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -114,16 +114,43 @@ test('圈内按编号去重，以照片最多的地名为准，查看器按时�
   const g = ringGroup([hit(1, 1, b), hit(2, 2, a, c, { ...b })])
   assert.equal(g.name, '乙市')
   assert.equal(g.count, 3)
-  assert.equal(g.thumbs.length, 1)
+  assert.equal(g.thumbs.length, 3)
   assert.deepEqual(chronological(g.photos), [b, a, c])
 })
 
-test('四张以上保留仍在圈内的缩略图和格位，退到三张时只留一张', () => {
+test('四张以上保留仍在圈内的缩略图和格位，退到三张时填满三格', () => {
   const ps = times(5, () => photo(0, 0, null))
   const first = ringGroup([hit(1, 1, ...ps.slice(0, 4))])
   const next = ringGroup([hit(2, 2, ...ps.slice(1).reverse())], first.thumbs)
   assert.deepEqual(next.thumbs, [ps[4], ps[1], ps[2], ps[3]])
   const last = ringGroup([hit(2, 2, ...ps.slice(1, 4))], next.thumbs)
-  assert.deepEqual(last.thumbs, [ps[1]])
+  assert.deepEqual(last.thumbs, [ps[3], ps[1], ps[2]])
   assert.equal(last.name, '')
+})
+
+test('成片进入时占大图并替换普通照片，查看器照片和顺序不变', () => {
+  const ps = times(4, () => photo(0, 0, null, { isFinal: 0 }))
+  const finals = times(5, () => photo(0, 0, null, { isFinal: 1 }))
+  const a = ringGroup([hit(0, 0, ...ps)])
+  const b = ringGroup([hit(0, 0, ...ps, finals[0])], a.thumbs)
+  assert.deepEqual(b.thumbs, [finals[0], ...ps.slice(1)])
+  assert.deepEqual(b.photos, [...ps, finals[0]])
+  const c = ringGroup([hit(0, 0, ...ps, ...finals)], b.thumbs)
+  assert.deepEqual(c.thumbs, finals.slice(0, 4))
+  assert.equal(c.count, 9)
+  assert.deepEqual(chronological(c.photos), chronological([...ps, ...finals]))
+  const d = ringGroup([hit(0, 0, ps[0], finals[0])], c.thumbs)
+  assert.deepEqual(d.thumbs, [finals[0], ps[0]])
+})
+
+test('光圈卡片避开顶栏、窗口四边和光圈，可在矮窗中侧放或缩小', () => {
+  for (const [w, h] of [[1280, 760], [900, 460], [390, 700], [320, 360]]) {
+    for (const x of [0, w / 2, w]) for (const y of [76, (76 + h) / 2, h]) {
+      const box = ringCardPosition({ x, y }, w, h, 76)
+      const right = box.x + box.width * box.scale, bottom = box.y + box.height * box.scale
+      assert.ok(box.x >= 0 && box.y >= 76 && right <= w && bottom <= h)
+      assert.ok(right <= x - RING_RADIUS || box.x >= x + RING_RADIUS ||
+        bottom <= y - RING_RADIUS || box.y >= y + RING_RADIUS)
+    }
+  }
 })

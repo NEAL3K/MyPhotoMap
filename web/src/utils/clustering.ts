@@ -2,6 +2,7 @@ export interface PhotoMarker {
   id: string
   latitude: number
   longitude: number
+  isFinal?: number
   title?: string
   thumbnailUrl?: string
   thumbnailHash?: string
@@ -84,6 +85,7 @@ export function photosToMarkers(photos: any[]): PhotoMarker[] {
       id: p.id,
       latitude: p.latitude,
       longitude: p.longitude,
+      isFinal: p.isFinal,
       title: p.title,
       thumbnailUrl: p.thumbnailUrl,
       thumbnailHash: p.thumbnailHash,

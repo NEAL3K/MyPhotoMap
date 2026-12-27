@@ -34,7 +34,7 @@ import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vu
 import PhotoHoverPreview from '../components/PhotoHoverPreview.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
-import { chronological, indexSpots, ringGroup, RING_RADIUS, type Hit, type Pixel } from '../utils/nightRing'
+import { chronological, indexSpots, ringGroup, ringCardPosition, RING_RADIUS, type Hit, type Pixel } from '../utils/nightRing'
 import { mapPhotoList } from '../utils/mapPhotoList'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
@@ -310,11 +310,8 @@ function clearHover() {
 }
 const card = computed(() => {
   const { x, y, group, touch } = ring.value!
-  const gap = RING_RADIUS + 8
-  const above = y - gap - 146
   return {
-    x: Math.max(4, Math.min(innerWidth - 160, x - 78)),
-    y: above > 54 ? above : Math.min(innerHeight - 150, y + gap),
+    ...ringCardPosition({ x, y }, innerWidth, innerHeight, NAV_HEIGHT),
     label: lightLabel(group), name: group.name, touch, thumbs: group.thumbs,
     count: lightLabel({ name: '', count: group.count }),
   }
@@ -387,6 +384,11 @@ function onLightClick(e: mapboxgl.MapMouseEvent) {
 }
 usePhotosStore().$onAction(action => {
   if (action.name === 'applyMark' || action.name === 'applyPlaces') {
+    if (action.name === 'applyMark') {
+      const mark = action.args[0]
+      const marker = markersData.find(p => p.id === mark.id)
+      if (marker) { marker.isFinal = mark.isFinal; refreshRing() }
+    }
     const changes = action.name === 'applyMark' ? [action.args[0]] : action.args[1]
     for (const change of changes) {
       const p = viewerPhotos.value.find(p => p.id === change.id)
@@ -768,10 +770,21 @@ onBeforeUnmount(() => {
 .map :deep(.map-marker > *) { transition: opacity 0.8s ease; }
 .light-ring {
   position: fixed; top: 0; left: 0; pointer-events: none;
-  border-radius: 50%; outline: 1px solid #ffe2a342;
-  background: #ffe2a305;
+  border-radius: 50%;
+  /* 局部提高底图对比度并偏暖，沿用原有道路，不重绘瓦片。亮点另在上方绘制。 */
+  backdrop-filter: brightness(1.8) contrast(1.15) sepia(55%);
+  background: radial-gradient(#ffc87821, #ffb0541a);
+  box-shadow: 0 0 0 0.8px #ffecacc9, inset 0 0 0 0.8px #ffecacc9,
+    0 0 6px #ffad52b3, 0 0 22px 5px #ffab4a38, inset 0 0 12px #ffb04c30;
+  transition: box-shadow 120ms ease, background-color 120ms ease;
 }
-.light-ring.filled { outline-color: #ffe2a3be; background: #ffd58c0e; box-shadow: inset 0 0 18px #ffc87014; }
+.light-ring.filled {
+  background-color: #ffbd640d;
+  box-shadow: 0 0 0 0.8px #fff2d6, inset 0 0 0 0.8px #fff2d6,
+    0 0 10px 2px #ffae53d9, 0 0 24px 7px #ffa13d59, inset 0 0 16px #ffb04c55;
+}
+html[data-motion='low'] .light-ring { transition: none; }
+@media (prefers-reduced-motion: reduce) { .light-ring { transition: none; } }
 .lit-spot {
   pointer-events: none; position: fixed; width: 4px; height: 4px; transform: translate(-50%, -50%);
   border-radius: 50%; background: #fff8dc; box-shadow: 0 0 5px 2px #ffd482, 0 0 12px 4px #ffa23288;

@@ -313,7 +313,10 @@ export const NIGHT_PLACES_LAYER: SymbolLayerSpecification = {
 
 export const lightsOpacity = (visible: boolean, lowMotion: boolean, spots = false): number | ExpressionSpecification => {
   if (!visible) return 0
-  const from = spots ? 0 : 1, to = 1 - from
-  if (lowMotion) return ['step', ['zoom'], from, FADE_MID, to]
-  return ['interpolate', ['linear'], ['zoom'], FADE_START, from, FADE_END, to]
+  // 只随缩放压低位置光点的底亮度，指针进出不修改地图图层。
+  if (spots) return lowMotion
+    ? ['step', ['zoom'], 0, FADE_MID, 0.55]
+    : ['interpolate', ['linear'], ['zoom'], FADE_START, 0, FADE_END, 0.72, 11, 0.55]
+  if (lowMotion) return ['step', ['zoom'], 1, FADE_MID, 0]
+  return ['interpolate', ['linear'], ['zoom'], FADE_START, 1, FADE_END, 0]
 }
