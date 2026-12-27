@@ -57,12 +57,14 @@
 
 夜景用城市灯光显示照片分布。放大后，用跟随鼠标的光圈选中附近的拍摄地点，点击即可按时间翻看圈内照片。
 
+没有定位的照片可以参考同一天前后带定位的照片一键补上地点，也能按名字搜索或在地图上点选；定位不准的照片可在地图上纠正。常去的地方可以设为「家」这样的常用地点，范围内的新旧照片都用这个名字，原地名照样能搜到。手动补的位置只记在软件里，不改原图，见 [docs/place-names.md](docs/place-names.md)。
+
 ![足迹：卫星影像与立体地形上的照片](docs/images/footprint-3d.webp)
 
 ### 零侵入本地图库
 
 - **原图留在原地**：一个文件夹即一个图库，浏览、扫描和整理时只读原图，不修改、不搬动。只有在垃圾桶页主动执行删除，才会把文件放进 Windows 回收站，放不进回收站时不会改为彻底删除，见 [docs/trash.md](docs/trash.md)。
-- **离线可逛，搬家可重连**：外接硬盘断开后仍可浏览缩略图和相册；硬盘换盘符或文件夹移动后重新指定位置即可，相册、封面与手动改过的地名全部保留。
+- **离线可逛，搬家可重连**：外接硬盘断开后仍可浏览缩略图和相册；硬盘换盘符或文件夹移动后重新指定位置即可，相册、封面与手动改过的地名和地点全部保留。
 - **相机 RAW**：显示 RAW 里相机自带的预览图（不解码 RAW）；同名的 JPG 和 RAW 合成一张照片，看大图时可以切换。支持的后缀见 [docs/raw-photos.md](docs/raw-photos.md)。
 - **格式与外观**：支持 JPEG、PNG、WebP、GIF、BMP、HEIC / HEIF，以及佳能、尼康、索尼、富士等相机的 RAW；内置日间 / 夜间两套配色（默认跟随系统）、自定义快捷键与低动效模式。
 
@@ -127,7 +129,8 @@
 
 ### 近期计划
 
-- [ ] 无 GPS 照片手动补全地点（[#7](https://github.com/NEAL3K/MyPhotoMap/issues/7)），后续扩展 GPX 轨迹自动匹配
+- [x] 无 GPS 照片手动补全地点（[#7](https://github.com/NEAL3K/MyPhotoMap/issues/7)）
+- [ ] 按 GPX 轨迹自动匹配无 GPS 照片的地点
 - [ ] 适配更多相机品牌的连拍与包围曝光识别（尼康、富士、佳能更多机型等）
 - [ ] 重复与相似照片识别，辅助跨目录去重与连拍挑片
 - [ ] 选片标记（星级评分、自定义标签）
@@ -207,7 +210,7 @@ cd server && pnpm add -g link:.
 - [docs/trash.md](docs/trash.md) — 垃圾桶与删除照片：放进垃圾桶、恢复、删除到 Windows 回收站、删不了的情况与 30 天内找回
 - [docs/albums.md](docs/albums.md) — 相册：成员规则、筛选条件、相册墙、自动建议、常驻地与 `photomap` 命令行
 - [docs/library.md](docs/library.md) — 图库管理：扫描、移动配对、重新指定位置、缓存与高像素预览、放大瓦片、成片判定
-- [docs/place-names.md](docs/place-names.md) — 地点命名：地点组、高德 / Mapbox / Google 数据源、API 限额与回填命令
+- [docs/place-names.md](docs/place-names.md) — 地点命名：地点组、高德 / Mapbox / Google 数据源、API 限额、地点窗口、无 GPS 照片补地点、常用地点、地图纠偏与回填命令
 - [docs/photo-sequences.md](docs/photo-sequences.md) — 连拍与包围曝光：各相机品牌判定规则与查看器内切换
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则

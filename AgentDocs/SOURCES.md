@@ -22,7 +22,8 @@
   | 做了什么 | 发哪种通知 | 谁会重读 |
   |---|---|---|
   | 相册的任何改动、照片的成片标记 | `albums-changed`（成片标记带 `photo`） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改那张的标记 |
-  | 改地名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
+  | 改地名、撤销改名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
+  | 填地点、纠偏、清除或撤销填地点；常用地点的增删改 | `photos-changed`（带 `rev`、`photos`，填地点类另带 `moved`；改动超过 500 张时不带 `photos`，整体重读）+ `suggestions-changed`；常用地点改名改到相册条件时另发 `albums-changed`（`routes/places.ts` 的 `announce`） | 照片 store 只改这几张或整体重读；建议抽屉；相册各处 |
   | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
   | 移除图库、更改图库位置、重置数据库 | `photos-changed` + `suggestions-changed` | 同上，加建议抽屉与预设管理 |
   | 清理迷你缩略图 / 占位图 / HEIC 转换 / 高像素预览 | `photos-changed`（统计算完另发 `storage-changed`） | 整体重读照片；图库窗口重读占用统计 |
@@ -78,11 +79,16 @@
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
 | 候选坐标、同时段拍摄参考 | `server/src/services/geo.ts` 在线和原文共用解析，`places.ts` 的 `captureReferences` 按两组最近一对照片的拍摄时刻差选前后两小时内最近三组，组中心来自有效坐标 | 地点对话框右栏和地图 | 行为：`place-fill.test.ts` |
 | 地点对话框的默认勾选、未保存判断、保存方式和修改标记 | `web/src/components/gallery/placeScope.ts`（`defaultPicked`、`placeDraft`、`planGroupSave`、`changeText`） | 地点对话框：打开、换地点组、保存后、「保存」的提示 | 行为：`place-scope.test.ts` |
-| 地点显示哪个名字（单张手动 → 常用地点 → 整组手动 → 填地点时的名字 → 自动 → 城市） | `server/src/services/placeName.ts`。照片的最终地名写进 `photos.locationName`（`places.ts` 的 `resolvePhotos`），地点组的名字随地点组接口的 `name` 给出，地名来源是 `PLACE_SOURCE_SQL`。界面和命令行直接读，没有定位的照片就是没有地名 | 画廊、查看器、相册内页、地点对话框、分面、查询结果、建议起名 | 行为：`photo-labels.test.ts` |
+| 地点显示哪个名字（单张手动 → 常用地点 → 整组手动 → 填地点时的名字 → 自动 → 城市，例外看 `placeNameMode`） | `server/src/services/placeName.ts`。照片的最终地名写进 `photos.locationName`、被常用地点替换掉的原地名写进 `placeOriginalName`（`places.ts` 的 `resolvePhotos`），地点组的名字随地点组接口的 `name` 给出，地名来源是 `PLACE_SOURCE_SQL`。界面和命令行直接读；只写了名字、没有坐标的照片也有地名 | 画廊、查看器、相册内页、地点对话框、分面、查询结果、建议起名 | 行为：`photo-labels.test.ts` |
 | 地图语言和点选地名 | `useMapCommon.ts` 的 `mapLanguage`，`mapPick.ts` 的 `renderedPoi` 按地图语言取名称，缺少译名用原名 | 地图、地点窗口 | `place-choices.test.ts` |
-| 有效坐标 | `db.ts` 的 `GEO_COLUMNS` 先取完整手动坐标，再取原始 GPS；前端 `photoPoint.ts` 读计算列。推荐来源仍须有原始 GPS | 足迹、星图、照片信息、地点组、筛选、常用地点 | `place-fill.test.ts` |
+| 有效坐标 | `db.ts` 的 `GEO_COLUMNS` 先取完整手动坐标，再取原始 GPS；前端 `web/src/utils/photoPoint.ts` 的 `photoPoint` 读计算列。推荐来源仍须有原始 GPS | 足迹、照片信息与小地图、画廊侧栏小地图、地点组、筛选、常用地点 | `place-fill.test.ts` |
+| 是不是「未标地点」（没有坐标、也没有地名） | `server/src/services/placeSuggest.ts` 的 `UNPLACED_SQL`。界面要当场判断查看器里这张照片显示什么，所以 `web/src/utils/photoPoint.ts` 的 `isUnplaced` 留第二份，注释指向服务端那份（服务端那份还没有反向注明） | 地点窗口「未标地点」、查看器「地点」一行与打开哪一页 | 行为：服务端 `place-fill.test.ts`，前端 `place-choices.test.ts`（还没有两端比对） |
+| 推荐地点（同一天、前后 2 小时、最多 3 个、钟点或真实时刻） | `placeSuggest.ts` 的 `suggestPlaces`（单张）、`listUnplaced`（分段，共用 `suggestFor`）；只现算不落库 | 查看器的推荐与确认、地点窗口「未标地点」 | 行为：`place-fill.test.ts` |
+| 照片落在哪个常用地点 | `places.ts` 的 `favoriteIdSql`（重叠取圆心最近，跳过 `excludedNames`），`resolvePhotos` 写进 `favoritePlaceId`；常用地点页拖动范围时的预览也用它（`favoritePlaces.ts` 的 `favoritePhotos`） | 地名解析、常用地点列表的张数与原地名、范围预览 | 行为：`place-fill.test.ts` |
+| 地点窗口里的手写地名候选 | `server/src/services/handNames.ts` 的 `handNames`（这组和 300 米内照片的 `HAND_NAME_SQL`，直接查照片，不另存） | 地点窗口右栏「手动命名」 | 行为：`place-fill.test.ts` |
+| 按名字搜索用哪一家、坐标怎么换算 | `server/src/services/placeSearch.ts` 的 `searchOptions`（默认服务商）、`searchPlaces`（只请求选中的一家，GCJ-02 → WGS-84）；GCJ-02 反算只在 `server/src/utils/gcj02.ts` 的 `gcj2wgs` | 地点窗口的搜索框、常用地点的中心搜索 | 行为：`place-search.test.ts` |
 | 手动修改筛选和候选 | `placeName.ts` 的 `HAND_NAME_SQL`，`places.ts` 的 `namedRows` 按组内手写名汇总，只有手动坐标时单独成行，只有名字而无坐标的由 `nameOnlyGroups` 按月和名字汇总，详情给出每张的 `handName` | 地点对话框 | `place-fill.test.ts` |
-| 照片的城市、国家 | `photos.city` / `country`，由 `resolvePhotos` 从地点组写入 | 画廊、查看器、相册、查询结果 | 无 |
+| 照片的城市、国家 | `photos.city` / `country`，由 `resolvePhotos` 写入：先取地点组的，组里没有时取填地点时记下的 `manualCity` / `manualCountry`，没有坐标为 NULL | 画廊、查看器、相册、查询结果 | 行为：`place-fill.test.ts` |
 | 拍摄时间（钟点）与时区怎么从照片取 | `server/src/services/captureTime.ts` 的 `readCaptureTime`，存进 `dateTaken`、`tzOffset`、`tzInferred` | 扫描、升级后的补读 | 行为：`capture-store.test.ts` |
 | 拍摄时间的显示 | 直接读钟点 `dateTaken`；界面经 `web/src/utils/localDay.ts` 的 `localWallTime`，各处只决定显示格式 | 画廊卡片、查看器、`/home`、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
 | 拍摄时间比较先后的时刻 | `server/src/services/days.ts` 的 `takenMs`（SQL 里是 `taken_ms`、`photoFilter.ts` 的 `TAKEN_SQL`）；界面镜像 `localDay.ts` 的 `takenMs` | 排序、地点分组、连拍分组、成片判定、建议 | 两端比对 + 防绕过：`capture-time.test.ts`、`capture-store.test.ts` |
