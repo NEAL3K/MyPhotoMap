@@ -18,8 +18,8 @@
               <span v-if="row.tag" class="lmp-tag" v-tooltip="row.tagTip || ''">{{ row.tag }}</span>
               <HelpTip v-if="row.help" :text="row.help" />
             </span>
-            <span class="lmp-desc" :class="{ 'is-err': row.isError }">
-              <svg v-if="!row.isError && row.state === 'ok' && !row.task" class="lmp-ok-ico" viewBox="0 0 24 24"
+            <span class="lmp-desc">
+              <svg v-if="row.state === 'ok' && !row.task" class="lmp-ok-ico" viewBox="0 0 24 24"
                 width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
               <span>{{ row.desc }}</span>
@@ -36,13 +36,6 @@
           </div>
 
           <LibraryTaskBar v-if="row.task" :task="row.task" />
-          <div v-else-if="row.banner" class="lmp-banner" :class="{ 'is-err': row.banner.isError }">
-            <span class="lmp-banner-text">{{ row.banner.text }}</span>
-            <button type="button" class="lmp-banner-x" aria-label="关闭提示" @click="row.banner.dismiss()">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-            </button>
-          </div>
           <slot v-if="row.key === 'scan'" name="scan-extra" :row="row" />
         </div>
       </div>
@@ -69,14 +62,12 @@ export type MaintRowSpec = {
   tagTip?: string
   help?: string[]
   state?: 'ok' | 'warn' | 'idle'
-  isError?: boolean
   desc: string
   sizeText: string
   bytes?: number
   task?: TaskInfo | null
   primary?: { label: string; disabled?: boolean; tip?: string; action: () => void } | null
   menu?: RowMenuItem[]
-  banner?: { text: string; isError?: boolean; dismiss: () => void } | null
 }
 
 export type MaintGroupSpec = {
@@ -264,10 +255,6 @@ function rowClass(k: SpaceKey) {
   line-height: 1.4;
 }
 
-.lmp-desc.is-err {
-  color: var(--sd-warn);
-}
-
 .lmp-ok-ico {
   flex-shrink: 0;
   color: var(--sd-ok);
@@ -302,44 +289,6 @@ function rowClass(k: SpaceKey) {
   padding: 0 11px;
   font-size: var(--sd-fs-body);
   white-space: nowrap;
-}
-
-.lmp-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 6px 0 8px 18px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--ui-bg-accented);
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text);
-}
-
-.lmp-banner.is-err .lmp-banner-text {
-  color: var(--ui-error, #e5484d);
-}
-
-.lmp-banner-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.lmp-banner-x {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ui-text-muted);
-  cursor: pointer;
-}
-
-.lmp-banner-x:hover {
-  color: var(--ui-text-highlighted);
 }
 
 @media (max-width: 720px) {

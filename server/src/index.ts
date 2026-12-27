@@ -29,6 +29,8 @@ import { miniThumbsRouter } from './routes/miniThumbs'
 import { thumbsRouter } from './routes/thumbs'
 import { heicRouter } from './routes/heic'
 import { tasksRouter } from './routes/tasks'
+import { trashRouter } from './routes/trash'
+import { purgeDeletedPhotos } from './services/deletedPhotos'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
 import { onStorageChange, watchStorageTasks } from './services/libraryStorage'
@@ -110,6 +112,7 @@ app.use('/api/mini-thumbs', miniThumbsRouter)
 app.use('/api/thumbs', thumbsRouter)
 app.use('/api/heic', heicRouter)
 app.use('/api/tasks', tasksRouter)
+app.use('/api/trash', trashRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
 app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -167,6 +170,22 @@ async function catchUpCaptureTimes(): Promise<void> {
   assignPlaceGroups()
   broadcastEvent({ type: 'photos-changed' })
   broadcastEvent({ type: 'albums-changed' })
+}
+
+// 已删除照片的手动数据满 30 天清除：启动时一次，之后每天一次（软件可能一直开着）
+function purgeExpired(): void {
+  try {
+    const n = purgeDeletedPhotos()
+    if (!n) return
+    console.log(`[Trash] 清除了 ${n} 张已删除照片保留的信息`)
+    broadcastEvent({ type: 'albums-changed' })
+  } catch (e) {
+    console.error('[Trash] 清除已删除照片的信息失败：', e)
+  }
+}
+if (!upgradeBlocked) {
+  purgeExpired()
+  setInterval(purgeExpired, 86_400_000).unref()
 }
 
 // 启动服务器

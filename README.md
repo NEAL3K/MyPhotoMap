@@ -19,6 +19,7 @@
 按年、月、日排开全部照片，配合年度拍摄热力图与侧边时间轴快速跳转到任意一天。
 
 - **连拍与包围曝光叠放**：自动将连续拍下的一串照片合为一叠，点开再逐张挑选（目前已支持索尼、iPhone 及佳能部分模式，更多品牌持续适配中）。
+- **先标记、后删除**：挑片时把废片放进软件的垃圾桶，文件不动、随时可恢复；核对后再选择删 JPG、RAW 或两者，放进 Windows 回收站。
 - **摄影级条件筛选**：按日期、地点、文件夹、相机、镜头、焦段、早晚时段、横竖构图、成片状态、有没有 RAW 或文件名组合筛选，结果可直接存为相册。
 
 ![画廊：年度拍摄热力图，照片按年、月、日排开，连拍叠成一叠](docs/images/gallery.webp)
@@ -61,7 +62,7 @@
 
 ### 零侵入本地图库
 
-- **原图留在原地**：一个文件夹即一个图库，软件只读原图，不修改、不搬动、不删除。
+- **原图留在原地**：一个文件夹即一个图库，浏览、扫描和整理时只读原图，不修改、不搬动。只有在垃圾桶页主动执行删除，才会把文件放进 Windows 回收站，放不进回收站时不会改为彻底删除，见 [docs/trash.md](docs/trash.md)。
 - **离线可逛，搬家可重连**：外接硬盘断开后仍可浏览缩略图和相册；硬盘换盘符或文件夹移动后重新指定位置即可，相册、封面与手动改过的地名全部保留。
 - **相机 RAW**：显示 RAW 里相机自带的预览图（不解码 RAW）；同名的 JPG 和 RAW 合成一张照片，看大图时可以切换。支持的后缀见 [docs/raw-photos.md](docs/raw-photos.md)。
 - **格式与外观**：支持 JPEG、PNG、WebP、GIF、BMP、HEIC / HEIF，以及佳能、尼康、索尼、富士等相机的 RAW；内置日间 / 夜间两套配色（默认跟随系统）、自定义快捷键与低动效模式。
@@ -205,6 +206,7 @@ cd server && pnpm add -g link:.
 <summary>子系统文档与打包发布指南</summary>
 
 - [docs/gallery.md](docs/gallery.md) — 画廊：年月日分组、小日期并排、瀑布流、筛选与搜索
+- [docs/trash.md](docs/trash.md) — 垃圾桶与删除照片：放进垃圾桶、恢复、删除到 Windows 回收站、删不了的情况与 30 天内找回
 - [docs/albums.md](docs/albums.md) — 相册：成员规则、筛选条件、相册墙、自动建议、常驻地与 `photomap` 命令行
 - [docs/library.md](docs/library.md) — 图库管理：扫描、移动配对、重新指定位置、缓存与高像素预览、放大瓦片、成片判定
 - [docs/place-names.md](docs/place-names.md) — 地点命名：地点组、高德 / Mapbox / Google 数据源、API 限额与回填命令
@@ -212,7 +214,7 @@ cd server && pnpm add -g link:.
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
 - [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图与 3D 地形
-- [docs/settings.md](docs/settings.md) — 设置中心：外观、快捷键、图库配置、API 密钥与额度
+- [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、API 密钥与额度
 - [docs/install.md](docs/install.md) — Windows 安装版：控制面板、增量更新、升级备份与发布流程
 - [packaging/README.md](packaging/README.md) — 打包脚本参数与控制面板启动参数
 

@@ -3,6 +3,7 @@
     <div v-if="notice" :key="notice.id" class="album-toast" :class="[`v-${variant}`, { error: notice.error }]"
       role="status" aria-live="polite">
       {{ notice.text }}
+      <button v-if="notice.action" type="button" class="toast-act" @click="notice.action.run">{{ notice.action.label }}</button>
     </div>
   </Transition>
 </template>
@@ -33,6 +34,25 @@ defineProps<{ notice: Notice | null; variant: 'gallery' | 'viewer' | 'album' }>(
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
 }
 
+.toast-act {
+  margin: -4px -8px -4px 8px;
+  padding: 4px 8px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.toast-act:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
 .v-gallery {
   background: var(--g-float-bg, #fffdf8);
   backdrop-filter: blur(16px) saturate(1.2);
@@ -57,13 +77,17 @@ html.dark .v-album.error {
   border-color: #ff9a9d;
 }
 
+/* 查看器内的通知和全局操作结果都要给胶片条留出位置。 */
+:global(body:has(.viewer)) {
+  --viewer-toast-bottom: 190px;
+}
+
 .v-viewer {
   background: rgba(24, 24, 30, 0.94);
   color: #f2f2f2;
   border: 1px solid rgba(255, 255, 255, 0.18);
   backdrop-filter: blur(12px);
-  /* 查看器里提示放在胶片条上方 */
-  bottom: 190px;
+  bottom: var(--viewer-toast-bottom, 88px);
 }
 
 .album-toast.error {

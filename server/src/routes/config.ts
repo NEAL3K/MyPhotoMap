@@ -1,3 +1,4 @@
+import { confirmGeneration, skippedConfirms, updateConfirms } from '../services/confirmSkip'
 import { Router } from 'express'
 import path from 'node:path'
 import { promises as fsp } from 'node:fs'
@@ -24,6 +25,17 @@ import { broadcastEvent } from '../services/websocket'
 import { route } from '../utils/apiError'
 
 export const configRouter = Router()
+
+configRouter.get('/skipped-confirms', route((_req, res) => res.set('X-Confirm-Generation', confirmGeneration()).json(skippedConfirms())))
+configRouter.put('/skipped-confirms', route((req, res) => {
+  const id = req.body?.id
+  if (id !== null && (typeof id !== 'string' || !/^[a-z][a-z.-]{0,63}$/.test(id))) {
+    return res.status(400).json({ error: '无效的确认弹窗' })
+  }
+  const ids = updateConfirms(id, req.body.generation)
+  res.set('X-Confirm-Generation', confirmGeneration()).json(ids)
+  broadcastEvent({ type: 'confirms-changed' })
+}))
 
 // Get current photos base path
 configRouter.get('/photos-path', (_req, res) => {
