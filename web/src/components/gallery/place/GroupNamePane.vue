@@ -16,10 +16,6 @@
         </template>
         <button v-if="!farOpen" ref="farButton" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '远处景点' }}</button>
       </PlacePicker>
-      <div v-if="moved" class="pe-position" role="status">
-        <span>同时保存位置，不改原图</span>
-        <button type="button" class="pe-link" aria-label="仅改地名" @click="move(null)">仅改地名</button>
-      </div>
       <div class="pe-foot">
         <button type="button" class="pe-link" :disabled="!!busy || querying" @click="moved ? lookup() : regeocode()">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
         <button v-if="restore" type="button" class="pe-link" :disabled="saving" v-tooltip="group.autoName ? `自动：${group.autoName}` : ''" @click="resetPicked">恢复自动</button>
@@ -27,7 +23,7 @@
     </template>
     <p v-else-if="error" class="pe-hint pe-err" role="alert">{{ error }}</p>
 
-    <SaveButton v-if="group" :blocked="blocked" :saving="saving" :error="error || warning" @save="save" />
+    <SaveButton v-if="group" v-model:name-only="nameOnlyMode" :split="!!moved" :blocked="blocked" :saving="saving" :error="error || warning" @save="save" />
   </section>
 </template>
 
@@ -40,7 +36,7 @@ import {
   coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites, visibleFar,
   fillPlaces, nearbyAt, type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
-import { defaultPicked, photoLabels, planRestore, planSave, resumeSelection, type PlaceSelection, type NamePlan } from '../placeScope'
+import { placeDraft, defaultPicked, photoLabels, planRestore, planGroupSave, resumeSelection, type PlaceSelection, type NamePlan } from '../placeScope'
 import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
@@ -74,7 +70,7 @@ const group = shallowRef<PlaceGroup | null>(null)
 const hands = shallowRef<HandName[]>([])
 // 翻页只更新高亮。只有主动点过的候选才能用于保存。
 const draft = shallowRef<PlaceChoice | null>(null)
-const { moved, poi, results, querying, warning, move, onPoi, lookup } = useMapPick(c => { draft.value = c }, () => picker.value?.reset())
+const { moved, nameOnlyMode, poi, results, querying, warning, move, onPoi, lookup } = useMapPick(c => { draft.value = c }, () => picker.value?.reset())
 const name = computed(() => draft.value?.name ?? stage.value?.current?.name ?? null)
 const picked = ref(new Set<string>())
 const loading = ref(false)
@@ -95,7 +91,11 @@ const stagePhotos = computed<PlacePhoto[]>(() => {
     id: p.id, thumbnailUrl: p.thumbnailUrl, name: p.locationName, ...labels(p), label: p.locationName ?? '',
   }))
 })
-const state = () => JSON.stringify([moved.value, draft.value?.name, [...picked.value].sort()])
+const state = () => {
+  const name = draft.value?.name
+  const changed = name && photos.value.some(p => p.locationName !== name)
+  return placeDraft(changed ? name : null, moved.value, picker.value?.query)
+}
 
 const readHands = (id: number) => fetchHandNames(id).catch(() => [])
 
@@ -210,8 +210,8 @@ usePlaceMap(mapHost, () => {
 })
 
 // ---- 保存 ----
-const plan = computed(() => planSave(allPhotos.value, picked.value, draft.value?.name ?? null))
-const blocked = computed(() => !picked.value.size ? '先勾选照片' : moved.value ? '' : 'blocked' in plan.value ? plan.value.blocked : '')
+const plan = computed(() => planGroupSave(allPhotos.value, picked.value, draft.value?.name ?? null, moved.value, nameOnlyMode.value))
+const blocked = computed(() => 'blocked' in plan.value ? plan.value.blocked : '')
 const hasPosition = computed(() => photos.value.some(p => picked.value.has(p.id) && p.manualLat != null))
 const restore = computed(() => hasPosition.value || planRestore(allPhotos.value, picked.value, group.value?.overrideName ?? null))
 function resetPicked() {
@@ -219,7 +219,7 @@ function resetPicked() {
   else if (restore.value && typeof restore.value === 'object') void apply(restore.value, null)
 }
 function save() {
-  if (moved.value) void savePoint(moved.value)
+  if ('point' in plan.value) void savePoint(plan.value.point)
   else if (!('blocked' in plan.value)) void apply(plan.value, draft.value?.name ?? null)
 }
 async function savePoint(point: LatLng | null) {

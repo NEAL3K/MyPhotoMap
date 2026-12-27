@@ -68,3 +68,23 @@ export function photoAfterSave<T extends Segment>(list: readonly T[], current: S
   const i = list.findIndex((g) => holds(g, current.photos[0]?.id))
   return (list[i + 1] ?? list[i - 1])?.photos[0].id ?? null
 }
+
+type Point = { lat: number; lng: number }
+
+/** 勾选只决定应用范围，草稿只比较实际地名、位置和输入内容。 */
+export function placeDraft(name: string | null | undefined, point: Point | null, query = '') {
+  return JSON.stringify([name ?? null, point?.lat, point?.lng, query.trim()])
+}
+
+export function changeText(moved: boolean, named: boolean, en: boolean) {
+  if (moved && named) return en ? 'Coordinates and name' : '坐标与地名'
+  if (moved) return en ? 'Coordinates edited' : '改过坐标'
+  if (named) return en ? 'Name edited' : '改过地名'
+  return ''
+}
+
+/** 仅改地名走原改名接口，不能用空坐标调用填地点接口，否则会清掉上次的手动坐标。 */
+export function planGroupSave(photos: readonly NamedPhoto[], picked: ReadonlySet<string>, name: string | null, moved: Point | null, nameOnly: boolean) {
+  if (moved && !nameOnly && picked.size) return { point: moved }
+  return planSave(photos, picked, name)
+}

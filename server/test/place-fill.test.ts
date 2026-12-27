@@ -205,6 +205,28 @@ describe('填地点', () => {
     assert.deepEqual([name('x'), row('x').city], ['小店', '某市'], '地名是主人选的，区域名听地图服务的')
   })
 
+  it('拆分保存只改地名保留手动坐标，采用新坐标时只写入勾选照片', async () => {
+    const { planGroupSave } = await import('../../web/src/components/gallery/placeScope')
+    add('a', { gps: LAKE })
+    add('b', { gps: LAKE })
+    settle()
+    function save(name: string, point: typeof LAKE, nameOnly: boolean) {
+      const photos = getPlaceGroup(row('a').placeGroupId)!.photos
+      const picked = new Set(['a'])
+      const plan = planGroupSave(photos, picked, name, point, nameOnly)
+      if ('point' in plan) fillPlaces([{ photoIds: [...picked], place: place({ name, ...plan.point }) }])
+      else if ('ids' in plan) setPlaceName('a', 'selection', name, plan.ids)
+      else assert.fail(plan.blocked)
+    }
+    save('亭子', HILL, true)
+    assert.deepEqual([name('a'), row('a').manualLat, row('a').manualLng], ['亭子', null, null])
+    save('山庄', HILL, false)
+    assert.deepEqual([name('a'), row('a').manualLat, row('a').manualLng], ['山庄', HILL.lat, HILL.lng])
+    save('庭院', LAKE, true)
+    assert.deepEqual([name('a'), row('a').geoLat, row('a').geoLng], ['庭院', HILL.lat, HILL.lng])
+    assert.deepEqual([name('b'), row('b').manualLat], ['湖边', null])
+  })
+
   it('只纠偏勾选的照片，按新位置匹配常用地点，撤销和恢复自动都能重算', () => {
     add('x', { gps: LAKE })
     add('y', { gps: LAKE })

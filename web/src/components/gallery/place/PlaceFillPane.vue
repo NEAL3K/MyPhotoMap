@@ -9,13 +9,9 @@
       @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
       <button v-if="entry.current && !nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">清除地点</button>
     </PlacePicker>
-    <div v-if="moved" class="pe-position" role="status">
-      <span>同时保存位置，不改原图</span>
-      <button type="button" class="pe-link" aria-label="仅改地名" @click="move(null); point = null">仅改地名</button>
-    </div>
     <button v-if="point" type="button" class="pe-link" aria-label="重新获取候选" :disabled="querying" @click="refresh">重新获取候选</button>
     <button v-if="nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">恢复自动</button>
-    <SaveButton :blocked="blocked" :saving="saving" :error="error || warning" @save="save(choice)" />
+    <SaveButton v-model:name-only="nameOnlyMode" :split="!!nameOnly && !!moved" :blocked="blocked" :saving="saving" :error="error || warning" @save="save(choice)" />
   </section>
 </template>
 
@@ -27,7 +23,7 @@ import {
   coveredNames, favoriteChoice, fetchHandNames, fillPlaces, handChoice, matchAlbumPlaces, matchFavorites, matchNames, suggestionChoice,
   type FavoritePlace, type HandName, type LatLng, type PlaceChoice, type PlaceSuggestion, type UnplacedPhoto,
 } from '../../../utils/placesApi'
-import { defaultPicked, resumeSelection, type PlaceSelection } from '../placeScope'
+import { placeDraft, defaultPicked, resumeSelection, type PlaceSelection } from '../placeScope'
 import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
@@ -66,7 +62,7 @@ const picker = ref<InstanceType<typeof PlacePicker> | null>(null)
 const mapFocus = ref(0)
 const choice = shallowRef<PlaceChoice | null>(null)
 const point = shallowRef<LatLng | null>(null)
-const { moved, poi, results, querying, warning, move, onPoi, lookup } = useMapPick(pick, () => picker.value?.reset())
+const { moved, nameOnlyMode, poi, results, querying, warning, move, onPoi, lookup } = useMapPick(pick, () => picker.value?.reset())
 function refresh() {
   if (!moved.value) move(point.value)
   void lookup()
@@ -79,7 +75,7 @@ let initial = ''
 
 const originals = computed(() => coveredNames([{ locationName: props.entry.current?.name ?? null, placeOriginalName: props.entry.originalName }]))
 const stagePhotos = computed<PlacePhoto[]>(() => props.entry.photos.map((p) => ({ id: p.id, thumbnailUrl: p.thumbnailUrl, name: props.entry.current ? props.entry.current.name : '未标地点', label: wallClock(p.dateTaken) })))
-const state = () => JSON.stringify([choice.value?.key ?? null, point.value, [...picked.value].sort()])
+const state = () => placeDraft(choice.value?.name, point.value, picker.value?.query)
 
 // 换了一段照片：默认选中最近的推荐（保存才算确认）
 watch(() => props.entry, async (entry) => {
@@ -130,7 +126,8 @@ usePlaceMap(mapHost, () => {
   }
 })
 
-const blocked = computed(() => (!choice.value || (!point.value && !choice.value.name) ? '先选择地点' : !picked.value.size ? '先勾选照片' : ''))
+const saveAt = computed(() => nameOnlyMode.value ? null : point.value)
+const blocked = computed(() => (!choice.value || (!saveAt.value && !choice.value.name) ? '先选择地点' : !picked.value.size ? '先勾选照片' : ''))
 
 async function save(c: PlaceChoice | null) {
   if (saving.value) return
@@ -140,7 +137,7 @@ async function save(c: PlaceChoice | null) {
   saving.value = true
   error.value = ''
   try {
-    const place = c && { name: c.name, lat: point.value?.lat ?? null, lng: point.value?.lng ?? null, city: c.city, country: c.country, groupId: moved.value ? null : c.groupId }
+    const place = c && { name: c.name, lat: saveAt.value?.lat ?? null, lng: saveAt.value?.lng ?? null, city: c.city, country: c.country, groupId: moved.value ? null : c.groupId }
     const r = await fillPlaces([{ photoIds, place }])
     initial = state()
     if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restored: !c })

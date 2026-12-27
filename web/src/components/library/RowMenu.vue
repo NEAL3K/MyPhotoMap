@@ -2,7 +2,8 @@
   <div class="rm-wrap" @keydown="onChoiceKey">
     <button ref="btnRef" type="button" class="rm-btn" :class="{ open }" :disabled="disabled"
       :aria-label="choiceLabel ? choiceLabel + '，' + current : '更多操作'" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggle">
-      <template v-if="choiceLabel">
+      <slot v-if="$slots.trigger" name="trigger" />
+      <template v-else-if="choiceLabel">
         {{ current }}
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m2 4 4 4 4-4" /></svg>
       </template>
@@ -32,6 +33,7 @@
                 <path d="M3.5 8.5l3 3 6-6.5" />
               </svg>
             </button>
+            <HelpTip v-if="it.help" :text="it.help" inline />
           </span>
         </template>
       </div>
@@ -41,12 +43,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import HelpTip from '../settings/HelpTip.vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 
 export type RowMenuItem = {
   id?: string
   divider?: boolean
   hint?: string
+  help?: string
   /** 小标题：下面几项属于同一组 */
   heading?: string
   /** 所属小标题的文字，读屏时和名称一起念 */
@@ -63,6 +67,7 @@ const props = defineProps<{
   items: RowMenuItem[]
   /** 单选时按钮显示当前项，菜单里用方向键移动，确认后再切换。 */
   choiceLabel?: string
+  upward?: boolean
   disabled?: boolean
 }>()
 
@@ -73,7 +78,17 @@ const open = ref(false)
 const current = computed(() => props.items.find(it => it.checked)?.label)
 
 function onChoiceKey(e: KeyboardEvent) {
-  if (!props.choiceLabel) return
+  if (!props.choiceLabel || props.disabled) return
+  const active = document.activeElement
+  const row = active?.closest('.rm-item-host')
+  if (row && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    const target = row.querySelector<HTMLButtonElement>(e.key === 'ArrowRight' ? '.help-tip-btn' : '.rm-item')
+    if (target && target !== active) {
+      e.preventDefault()
+      target.focus()
+      return
+    }
+  }
   if (e.key === 'Tab' && open.value) {
     close()
     btnRef.value?.focus({ preventScroll: true })
@@ -88,7 +103,7 @@ function onChoiceKey(e: KeyboardEvent) {
   }
   const buttons = [...(popRef.value?.querySelectorAll<HTMLButtonElement>('.rm-item:enabled') ?? [])]
   if (!buttons.length) return
-  const i = buttons.findIndex(b => b === document.activeElement)
+  const i = buttons.findIndex(b => b === active || b.parentElement === row)
   const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + step + buttons.length) % buttons.length
   buttons[next]?.focus({ preventScroll: true })
 }
@@ -115,7 +130,7 @@ async function place() {
   if (!anchor || !pop) return
   const { x, y } = await computePosition(anchor, pop, {
     strategy: 'fixed',
-    placement: props.choiceLabel ? 'bottom-start' : 'bottom-end',
+    placement: props.upward ? 'top-end' : props.choiceLabel ? 'bottom-start' : 'bottom-end',
     middleware: [offset(4), flip({ padding: 10 }), shift({ padding: 10 })],
   })
   Object.assign(pop.style, { left: `${x}px`, top: `${y}px` })
@@ -127,6 +142,7 @@ watch(open, async (v) => {
   stopFloat = undefined
   if (!v) return
   await nextTick()
+  if (!open.value) return
   if (props.choiceLabel && popRef.value) {
     popRef.value.showPopover?.()
     popRef.value.querySelector<HTMLButtonElement>('.checked')?.focus({ preventScroll: true })
@@ -142,7 +158,7 @@ function onDocPointer(e: PointerEvent) {
 }
 
 function onDocKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !open.value) return
+  if (e.key !== 'Escape' || !open.value || popRef.value?.querySelector('.help-tip-bubble')) return
   e.stopImmediatePropagation()
   e.preventDefault()
   close()
@@ -235,7 +251,19 @@ html.dark .rm-pop {
 
 .rm-item-host {
   display: flex;
+  align-items: center;
   width: 100%;
+}
+
+.rm-item-host:has(.help-tip-btn) .rm-item {
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.rm-item-host .help-tip-btn {
+  flex: none;
+  margin: 0 8px 0 4px;
 }
 
 .rm-item {

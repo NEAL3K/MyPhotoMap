@@ -207,7 +207,7 @@ function draw() {
   if (!map || !v) return
   const at: [number, number] = [v.point.lng, v.point.lat]
   if (v.original && ghost) {
-    ghost.getElement().setAttribute('aria-label', v.onPoi ? '仅改地名' : '放回原来的中心')
+    ghost.getElement().setAttribute('aria-label', v.onPoi ? '取消移动图钉' : '放回原来的中心')
     ghost.setLngLat([v.original.lng, v.original.lat])
     if (!ghost.getElement().isConnected) ghost.addTo(map)
   } else ghost?.remove()

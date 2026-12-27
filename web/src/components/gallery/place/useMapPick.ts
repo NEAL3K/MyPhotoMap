@@ -3,6 +3,7 @@ import { nameChoice, nearbyAt, type LatLng, type PlaceChoice } from '../../../ut
 
 export function useMapPick(select: (c: PlaceChoice) => void, resetSearch: () => void) {
   const moved = shallowRef<LatLng | null>(null)
+  const nameOnlyMode = ref(false)
   const poi = shallowRef<PlaceChoice | null>(null)
   const results = shallowRef<PlaceChoice[]>([])
   const querying = ref(false)
@@ -11,6 +12,8 @@ export function useMapPick(select: (c: PlaceChoice) => void, resetSearch: () => 
 
   function move(point: LatLng | null) {
     revision++
+    // 继续微调图钉时保留保存方式，放弃坐标或换组后才回到默认。
+    if (!point) nameOnlyMode.value = false
     moved.value = point
     poi.value = null
     results.value = []
@@ -44,5 +47,5 @@ export function useMapPick(select: (c: PlaceChoice) => void, resetSearch: () => 
       if (mine === revision) querying.value = false
     }
   }
-  return { moved, poi, results, querying, warning, move, onPoi, lookup }
+  return { moved, nameOnlyMode, poi, results, querying, warning, move, onPoi, lookup }
 }

@@ -10,7 +10,7 @@
     </div>
     <div v-show="!expanded" ref="grid" class="pe-grid">
       <div v-for="(item, i) in photos" :key="item.id" class="pe-tile">
-        <button type="button" class="pe-select-photo" :aria-label="`选择第 ${i + 1} 张`" :aria-pressed="picked.has(item.id)" v-tooltip="item.label"
+        <button type="button" class="pe-select-photo" :aria-label="`选择第 ${i + 1} 张`" :aria-pressed="picked.has(item.id)"
           @click="wanted = item.id; toggle(item.id)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
           <span v-if="item.different" class="pe-thumb-name">{{ item.name || UNNAMED_PLACE }}</span>

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { formatCenter, parseCenter } from '../../web/src/components/gallery/place/coordinates'
-import { defaultPicked, findSegment, photoLabels, photoAfterSave, planRestore, planSave, resumeSelection, visibleSegments } from '../../web/src/components/gallery/placeScope'
+import { changeText, placeDraft, planGroupSave, defaultPicked, findSegment, photoLabels, photoAfterSave, planRestore, planSave, resumeSelection, visibleSegments } from '../../web/src/components/gallery/placeScope'
 
 const p = (id: string, locationName: string | null, own = false) => ({ id, locationName, placeOverride: own ? locationName : null })
 const ids = (...x: string[]) => new Set(x)
@@ -90,4 +91,39 @@ test('保存后：没勾的还在就留在这一组，否则去下一组，最�
   assert.equal(photoAfterSave(list, list[0], ids('a', 'b')), 'c')
   assert.equal(photoAfterSave(list, list[2], ids('d')), 'c')
   assert.equal(photoAfterSave([list[0]], list[0], ids('a', 'b')), null)
+})
+
+test('勾选只改变应用范围，输入地名、选择新名字或移动图钉才改变草稿', () => {
+  // 两个面板都只把地名、图钉、输入框交给草稿判断，防止把勾选或翻页写回比较条件。
+  for (const pane of ['GroupNamePane', 'PlaceFillPane']) {
+    const source = readFileSync(new URL(`../../web/src/components/gallery/place/${pane}.vue`, import.meta.url), 'utf8')
+    const state = source.split('const state =')[1].split(/\r?\n\r?\n/)[0]
+    assert.match(state, /placeDraft\(/)
+    assert.doesNotMatch(state, /picked|stage\.value/)
+    assert.match(source, /isDirty: [^,]*state\(\) !== initial/)
+  }
+  for (const point of [null, { lat: 30, lng: 120 }]) {
+    const initial = placeDraft('湖边', point)
+    assert.equal(placeDraft('湖边', point, '  '), initial)
+    assert.notEqual(placeDraft('湖边', point, '公园'), initial)
+    assert.notEqual(placeDraft('新名', point), initial)
+    assert.notEqual(placeDraft('湖边', { lat: 31, lng: 121 }), initial)
+  }
+})
+
+test('保存方式决定是否提交新坐标，只改地名时仍检查地名和勾选范围', () => {
+  const photos = [p('a', '湖边'), p('b', '湖边')]
+  const point = { lat: 30, lng: 120 }
+  assert.deepEqual(planGroupSave(photos, ids('b'), '桥', point, false), { point })
+  assert.deepEqual(planGroupSave(photos, ids('b'), '桥', point, true), { ids: ['b'] })
+  assert.deepEqual(planGroupSave(photos, ids('b'), null, point, true), { blocked: '先选择地点' })
+  assert.deepEqual(planGroupSave(photos, ids(), '桥', point, false), { blocked: '先勾选照片' })
+  assert.deepEqual(planGroupSave(photos, ids('a'), '桥', null, false), { ids: ['a'] })
+})
+
+test('照片组的地名、坐标修改标记', () => {
+  for (const en of [false, true]) {
+    assert.deepEqual([changeText(false, true, en), changeText(true, false, en), changeText(true, true, en), changeText(false, false, en)],
+      en ? ['Name edited', 'Coordinates edited', 'Coordinates and name', ''] : ['改过地名', '改过坐标', '坐标与地名', ''])
+  }
 })

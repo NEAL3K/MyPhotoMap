@@ -236,5 +236,5 @@ function reset() {
   query.value = ''
   expanded.value.clear()
 }
-defineExpose({ reset, revealFar, hasQuery: () => !!q.value, focus: () => inputRef.value?.focus() })
+defineExpose({ reset, revealFar, query: q, hasQuery: () => !!q.value, focus: () => inputRef.value?.focus() })
 </script>

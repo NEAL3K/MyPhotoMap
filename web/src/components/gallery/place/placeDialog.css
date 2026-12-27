@@ -940,6 +940,42 @@ html.dark .pe-root {
   opacity: 0.88;
 }
 
+.pe-save-row {
+  display: flex;
+  flex: none;
+  width: 100%;
+}
+
+.pe-save-row.split .pe-save {
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--sd-r-ctl) 0 0 var(--sd-r-ctl);
+  white-space: nowrap;
+}
+
+.pe-root .pe-save-mode .rm-btn {
+  position: relative;
+  width: 42px;
+  height: 38px;
+  border: 0;
+  border-radius: 0 var(--sd-r-ctl) var(--sd-r-ctl) 0;
+  background: var(--ui-text-highlighted);
+  color: var(--ui-bg);
+}
+
+.pe-save-mode .rm-btn::before {
+  content: '';
+  position: absolute;
+  inset: 9px auto 9px 0;
+  width: 1px;
+  background: currentColor;
+  opacity: .4;
+}
+
+.pe-save-mode .rm-btn:is(:hover, .open) { opacity: .85; }
+.pe-save-mode .rm-pop { width: min(252px, 100vw - 30px); }
+.pe-save-mode .rm-item.checked { background: var(--pe-on); }
+
 .pe-root .pe-save {
   flex: none;
   justify-content: center;
@@ -1067,7 +1103,7 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
   }
 
   /* 保存一直够得着 */
-  .pe-save {
+  .pe-save-row {
     position: sticky;
     bottom: 12px;
   }
@@ -1150,7 +1186,7 @@ html[data-motion='low'] .pe-root .pe-icon {
 .pe-select-photo span { pointer-events: none; }
 .pe-zoom { width: 32px; height: 32px; left: 4px; top: 4px; background: #000a; }
 @media (hover:hover) and (pointer:fine) {
-  .pe-tile:not(:hover, :focus-within) .pe-zoom { opacity: 0; pointer-events: none; }
+  .pe-tile:not(:hover) .pe-zoom:not(:focus-visible) { opacity: 0; pointer-events: none; }
 }
 .pe-lightbox {
   padding: 0;
@@ -1165,13 +1201,12 @@ html[data-motion='low'] .pe-root .pe-icon {
 }
 .pe-lightbox[open] { display: flex; }
 .pe-lightbox::backdrop { background: #000a; }
-.pe-position, .pe-foot {
+.pe-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
   flex-wrap: wrap;
 }
-.pe-position { font-size: var(--sd-fs-cap); color: var(--pe-gold); }
 .pe-gname-line { display: flex; align-items: center; gap: 5px; }
-.pe-change { flex: none; font-size: var(--sd-fs-cap); color: var(--pe-gold); }
+.pe-change { flex: none; max-width: 60%; line-height: 1.2; font-size: var(--sd-fs-cap); color: var(--pe-gold); }

@@ -111,7 +111,7 @@ import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
-import { type PlaceSelection, findSegment, photoAfterSave, visibleSegments } from './placeScope'
+import { changeText, type PlaceSelection, findSegment, photoAfterSave, visibleSegments } from './placeScope'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import { useNotice } from '../../composables/useNotice'
@@ -299,9 +299,9 @@ function onWindowKeydown(e: KeyboardEvent) {
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
-  // 服务商菜单自己接管方向键和 Esc；关掉菜单之后才轮到中心输入框或地点窗口。
-  const provider = t.closest?.('.pe-provider')
-  if (provider && (e.key !== 'Escape' || provider.querySelector('[aria-expanded="true"]'))) return
+  // 先让问号提示和单选菜单接管 Esc，再轮到中心输入框或地点窗口。
+  if (e.key === 'Escape' && rootRef.value?.querySelector('.rm-btn[aria-expanded="true"], .help-tip-bubble')) return
+  if (e.key !== 'Escape' && e.key !== 'Tab' && t.closest?.('.pe-provider, .pe-save-mode')) return
   if (e.key === 'Escape' && t.closest?.('.pe-center')) return
   if (!inside || e.key === 'Escape') e.stopPropagation()
   if (e.key === 'Escape') {
@@ -484,7 +484,7 @@ function onGroupChange(e: Event) {
 function changeLabel(g: GroupRow) {
   const moved = g.hand !== undefined ? g.moved : g.namedRows?.some(r => r.moved)
   const named = g.hand !== undefined ? !!g.hand : g.namedRows?.some(r => r.name)
-  return moved && named ? '位置和名称' : moved ? '改过位置' : named ? '改过名称' : ''
+  return changeText(!!moved, !!named, document.documentElement.lang.startsWith('en'))
 }
 function groupName(g: GroupRow) {
   if (g.hand && g.favoriteNames?.length) return placeLabel(g.favoriteNames.join('、'), [g.hand])
