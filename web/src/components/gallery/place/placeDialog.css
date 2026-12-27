@@ -406,6 +406,22 @@ html.dark .pe-root {
   background: transparent;
 }
 
+/* 名字占一到两行，张数始终落在同一位置。 */
+.pe-fav .pe-gtext {
+  display: grid;
+  grid-template-rows: 2lh auto;
+  align-items: center;
+  line-height: 1.3;
+}
+
+.pe-fav .pe-gname {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 @media (hover: hover) and (pointer: fine) {
   .pe-trash {
     opacity: 0;
