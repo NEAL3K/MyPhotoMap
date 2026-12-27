@@ -38,7 +38,7 @@ import {
   type RingMotion, RING_RADIUS, type Hit, type Pixel,
 } from '../utils/nightRing'
 import { showResult } from '../composables/useNotice'
-import { mapPhotoList, reconcileSelection, remainingPhotos } from '../utils/mapPhotoList'
+import { mapPhotoList, reconcileSelection, viewerAfterScan } from '../utils/mapPhotoList'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
@@ -56,8 +56,9 @@ import { computeNavDayClip } from '../utils/globeEdge'
 import { useMotion } from '../composables/motion'
 import { useMapboxToken } from '../composables/mapboxToken'
 import { useMapWithToken } from '../composables/useMapWithToken'
-import { useAppEvents } from '../composables/appEvents'
-import { isFullChange, patchPhotos } from '../utils/photoSync'
+import { subscribeTaskEvents, useAppEvents } from '../composables/appEvents'
+import { createMapRefresh, readLocationChanges } from '../utils/mapRefresh'
+import { patchPhotos } from '../utils/photoSync'
 import {
   DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
   startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
@@ -243,13 +244,20 @@ function prepareLights() {
   lightsDirty = false
 }
 
+// 地名、成片和缩略图只影响弹窗，位置和亮度未变时保留地图上的图层数据。
+function sameLights(old: NightLight[], next: NightLight[]) {
+  return old.length === next.length && next.every(({ count, lngLat }, i) =>
+    old[i].count === count && old[i].lngLat[0] === lngLat[0] && old[i].lngLat[1] === lngLat[1])
+}
+
 function invalidateLights() {
   lightsDirty = true
   if (!onNight.value) return
+  const oldSpots = spots, oldLights = lights
   prepareLights()
   lookup = undefined
-  if (map) (map.getSource(SPOTS_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(lightsGeoJSON(spots))
-  if (map) lightsSource(map)?.setData(lightsGeoJSON(lights))
+  if (map && !sameLights(oldSpots, spots)) (map.getSource(SPOTS_SOURCE_ID) as mapboxgl.GeoJSONSource | undefined)?.setData(lightsGeoJSON(spots))
+  if (map && !sameLights(oldLights, lights)) lightsSource(map)?.setData(lightsGeoJSON(lights))
 }
 
 const computeAndUpdate = () => {
@@ -689,6 +697,7 @@ const onMapReady = async (m: mapboxgl.Map) => {
 const bindMap = (m: mapboxgl.Map) => {
   m.on('zoomend', scheduleMarkers)
   m.on('moveend', scheduleMarkers)
+  m.on('moveend', refreshQueue.settled)
   m.on('moveend', prepareKeyboard)
   m.on('move', markClip)
   m.on('zoom', markClip)
@@ -739,54 +748,74 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('click', onLightClick)
 }
 
-let alive = true
+const lifetime = new AbortController()
 let locationsPromise: Promise<void> | null = null
 let locationsSig = ''
-let locationRequest = 0
 let locationRefresh: Promise<boolean> | undefined
 /** 读照片位置；和手里的一样时返回 false（地图上的标记不用重画） */
-const fetchLocations = async (): Promise<boolean> => {
-  const request = ++locationRequest
+const fetchLocations = async (initial = false): Promise<boolean> => {
+  const { signal } = lifetime
   const started = revision
-  const response = await fetch('/api/photos/locations')
+  const response = await fetch('/api/photos/locations', { signal })
   if (!response.ok) throw new Error('照片位置加载失败')
-  const list = await response.json()
-  if (!alive || request !== locationRequest) return false
+  const sig = await response.text()
+  if (signal.aborted) return false
+  if (!initial && map?.isMoving()) {
+    refreshQueue.defer()
+    return false
+  }
+  // 查看器中的照片可能只是失去 GPS，按编号确认还在不在图库。
+  const changes = readLocationChanges(sig, locationsSig)
+  const list = changes ?? markersData
+  const opened = viewerId.value ? viewerPhotos.value : null
+  if (opened) {
+    const kept = await viewerAfterScan(opened, list, async query => {
+      const res = await fetch('/api/photos?ids=' + query, { signal })
+      if (!res.ok) throw new Error()
+      return parsePhotos(await res.json())
+    })
+    if (signal.aborted) return false
+    if (started === revision && opened === viewerPhotos.value && viewerId.value) {
+      if (kept !== opened) viewerPhotos.value = kept
+      if (changes) patchPhotos(kept, changes)
+    }
+  }
   // 读取期间收到局部更新时，不用旧响应覆盖刚改过的标记或地名。
-  if (started !== revision) return fetchLocations()
-  const sig = JSON.stringify(list)
-  if (sig === locationsSig) return false
+  if (started !== revision) return fetchLocations(initial)
+  if (!changes) return false
   locationsSig = sig
   revision++
   setMarkersData(photosToMarkers(list))
   if (opening) {
     for (const { id, isFinal, locationName } of markersData) opening.changes.push({ id, isFinal, locationName })
   }
-  if (viewerId.value) {
-    viewerPhotos.value = remainingPhotos(viewerPhotos.value, markersData)
-    patchPhotos(viewerPhotos.value, list)
-  }
   prepareKeyboard()
   refreshRing()
   return true
 }
 const loadLocations = () => {
-  locationsPromise ??= fetchLocations().then(() => {})
+  locationsPromise ??= fetchLocations(true).then(() => {})
   return locationsPromise
 }
 
-// 照片整体变了（图库被移除、数据库重置等）：重新读位置
-useAppEvents((e) => {
-  if (!isFullChange(e) || !locationsPromise) return
+// 首次定位和后台刷新串行，避免旧响应覆盖新数据。沿用入场时创建的地图。
+const refreshQueue = createMapRefresh(async () => {
+  if (!locationsPromise) return
+  await locationsPromise.catch(() => {})
+  if (lifetime.signal.aborted) return
   const refresh = fetchLocations()
   locationRefresh = refresh
   if (opening) opening.refresh = refresh
-  void refresh.then(changed => {
-    if (changed && alive) computeAndUpdate()
-  }).catch(() => {}).finally(() => {
-    if (locationRefresh === refresh) locationRefresh = undefined
-  })
-})
+  try {
+    if (await refresh && !lifetime.signal.aborted && !onNight.value) scheduleMarkers()
+  } catch {
+    // 离开页面或临时断线时保留现状，重连后补读。
+  } finally {
+    locationRefresh = undefined
+  }
+}, () => !!map?.isMoving())
+useAppEvents(refreshQueue.notify)
+const offTasks = subscribeTaskEvents(refreshQueue.notify)
 
 // 主题监听（语言监听需要重建地图，单独处理）；只注册一次，随组件卸载释放
 setupMapWatchers(() => map)
@@ -875,7 +904,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  alive = false
+  offTasks()
+  refreshQueue.stop()
+  lifetime.abort()
   window.removeEventListener('keydown', reveal.cancel, true)
   systemLow.removeEventListener('change', reveal.cancel)
   if (mapEl.value) for (const ev of INTERRUPT_EVENTS) mapEl.value.removeEventListener(ev, interruptFlight, { capture: true })

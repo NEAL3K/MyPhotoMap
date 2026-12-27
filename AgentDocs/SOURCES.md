@@ -37,7 +37,7 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
-  | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处 |
+  | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处；足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
   - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store，垃圾桶用 `web/src/stores/trash.ts`），不要定时去查。垃圾桶 store 另在收到不带 `photos` 的 `photos-changed` 时重读，因为移除图库、重置会让垃圾桶里的照片消失而不发 `trash-changed`。
@@ -109,6 +109,7 @@
 | 后台任务的状态与排队 | `server/src/services/tasks.ts`（`listTasks`、`enqueueTask`、`findActiveTask`） | 任务接口、推送、任务菜单 | 行为：`tasks.test.ts` |
 | 画廊现在读到哪（固定行的月 / 日与换到下一个的进度、固定行背后的背景盖层与原标题淡出、宽屏侧栏的当前月份与日期） | `web/src/components/gallery/readingPosition.ts`（量页面元素与节流在 `useReadingPosition.ts`） | `GalleryPinnedHeader.vue`、`MonthSidebar.vue` | 行为：`reading-position.test.ts` |
 | 画廊侧栏按日 / 按月算哪几天、位置、张数、器材和说明文字 | `web/src/components/gallery/sidebarStats.ts`（读到哪天取自上一行的 `browsingDay`；选的是日还是月在 `web/src/composables/sidebarRange.ts`） | `MonthSidebar.vue`、`SidebarMiniMap.vue` | 行为：`sidebar-stats.test.ts` |
+| 足迹的照片位置与自动更新 | `/api/photos/locations`，`web/src/utils/mapRefresh.ts` 合并扫描、查地名的进度和结束通知、整体改动、重连，按响应去重；查看器用 `mapPhotoList.ts` 的 `viewerAfterScan` 按编号核对已无位置的照片 | `MapGlobe.vue` 的气泡、夜景、查看器 | 行为：`map-refresh.test.ts`、`night-viewer.test.ts` |
 | 足迹「夜景」的一盏灯含哪些照片、地名和张数 | `web/src/utils/nightLights.ts` 的 `buildLights`（城市）、`buildSpots`（距中心 5 米内，按拍摄时间排列）、`lightLabel`，光圈用 `nightRing.ts` 的 `indexSpots`（半径 48 屏幕像素）、`createRingReveal`（鼠标点灯自然落地后展开 280 毫秒）、`spotLit`（光圈触及光点才提亮，选片仍用完整半径）、`ringGroup`（照片编号去重，按张数选地名，缩略图优先选位置接口返回的 isFinal 成片）、`chronological`（按拍摄时间排列）（位置和城市取自 `/api/photos/locations`；日本的区在这里归到所在的市，只用于灯光，不改照片的城市） | `MapGlobe.vue` | 行为：`night-lights.test.ts` |
 | 画廊日期标签文字（日期 + 地点） | `web/src/utils/dayPlaceLabel.ts` 的 `dayPlaceLabel`、`withPlace` | 日标题、并排行标签、固定行 | 无 |
 | 标尺的刻度和指针位置 | `web/src/utils/rulerLayout.ts` 的 `rulerLayout` 按导航项数生成刻度，每栏 8 格，指针位置取各栏正中的长刻度 | `web/src/components/nav/RulerNav.vue` 的交互层、宇宙层和日间层 | 行为：`ruler-layout.test.ts` |

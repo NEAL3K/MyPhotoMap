@@ -5,7 +5,7 @@ import type { PhotoMarker } from './clustering'
 
 // 足迹页气泡标注的复用池。
 // 每个槽位是一个 Marker + 一个挂着 MapCluster 的小 Vue 应用，只在池子不够用时才新建；
-// 更新时按聚合的身份（成员里最小的照片 id + 成员数）做 diff：
+// 更新时按聚合的身份（成员里最小、最大的照片 id + 成员数）做 diff：
 //   身份不变的气泡原地保留，只改位置和缩放相关的尺寸；
 //   消失的气泡从地图上摘下放回池子；新出现的气泡从池子里取一个槽位换上数据。
 
@@ -85,10 +85,12 @@ export function createMarkerPool(onClick: (item: MarkerItem) => void) {
     for (const it of items) {
       let slot = active.get(it.key)
       if (slot) {
+        const old = slot.item!
+        // 张数和首尾编号相同，中间成员或缩略图也可能已变。
+        if (it.photos.some((p, i) => old.photos[i] !== p)) fill(slot, it, zoom)
+        else if (slot.props.zoom !== zoom) slot.props.zoom = zoom
+        if (old.lngLat[0] !== it.lngLat[0] || old.lngLat[1] !== it.lngLat[1]) slot.marker.setLngLat(it.lngLat)
         slot.item = it
-        if (slot.props.marker !== it.marker) slot.props.marker = it.marker
-        if (slot.props.zoom !== zoom) slot.props.zoom = zoom
-        slot.marker.setLngLat(it.lngLat)
         continue
       }
       slot = free.pop() ?? newSlot()
