@@ -137,6 +137,20 @@ const LIBRARY = ['photos-changed', 'suggestions-changed']
 const copy = () => duplicatePreset('trip', {}).id
 
 const CASES: Record<string, Case> = {
+  'POST /api/assistant': {
+    sends: ['albums-changed'],
+    ok: async () => {
+      const url = '/api/assistant'
+      const args = { name: '旅途', filter: { edited: false } }
+      const res = await fetch(base + url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': getToken() },
+        body: JSON.stringify({ name: 'album_create', args }),
+      })
+      const { previewId } = await res.json()
+      return { url, body: { name: 'album_create', args: { ...args, execute: true, previewId } } }
+    },
+    bad: post('/api/assistant', { name: 'album_create', args: { execute: true } }),
+  },
   'POST /api/albums': { sends: ['albums-changed'], ok: post('/api/albums', { name: 'a' }), bad: post('/api/albums', {}) },
   'PATCH /api/albums/:id': onAlbum('', () => ({ name: 'b' })),
   'DELETE /api/albums/:id': onAlbum('', () => undefined),

@@ -158,13 +158,30 @@ const KEY_SQL: Record<StatsBy, string> = {
   edited: 'p.isFinal',
 }
 
+function groupedStats(key: string, filter: PhotoFilter, extra = '') {
+  const { where, params } = filterToSql(filter)
+  return { sql: `SELECT ${key} AS k, COUNT(*) AS n${extra} FROM ${FROM_PHOTOS} WHERE ${where} GROUP BY k`, params }
+}
+
+/** 助手按拍摄日逐层查看。先在数据库分组、分页，避免把每个城市或镜头都传给调用方。 */
+export function overviewPage(by: 'year' | 'month' | 'day' | 'country' | 'city' | 'camera' | 'lens', filter: PhotoFilter, limit: number, offset: number) {
+  const key = by === 'year' || by === 'month' ? `substr(${KEY_SQL.day}, 1, ${by === 'year' ? 4 : 7})` : KEY_SQL[by]
+  const order = ['year', 'month', 'day'].includes(by) ? 'k' : 'n DESC, k'
+  const { sql: grouped, params } = groupedStats(key, filter)
+  const db = getDB()
+  const rows = db.prepare(`SELECT *, COUNT(*) OVER () AS groupsTotal FROM (${grouped})
+    ORDER BY k IS NULL, ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset) as { k: string | null; n: number; groupsTotal: number }[]
+  const total = rows[0]?.groupsTotal ?? (offset ? (db.prepare(`SELECT COUNT(*) AS n FROM (${grouped})`).get(...params) as { n: number }).n : 0)
+  return { total, rows }
+}
+
 /** 按某个维度分组计数（可先用筛选条件缩小范围）。日期升序，其余按张数降序；null 组排最后 */
 export function photoStats(by: StatsBy, filter: PhotoFilter): StatsItem[] {
   if (!STATS_BY.includes(by)) throw new ApiError(400, `by 必须是 ${STATS_BY.join(' / ')} 之一`)
-  const { where, params } = filterToSql(filter)
   const extra = by === 'place' ? ", group_concat(DISTINCT p.placeGroupId) AS groupIds" : ''
+  const { sql, params } = groupedStats(KEY_SQL[by], filter, extra)
   const rows = getDB()
-    .prepare(`SELECT ${KEY_SQL[by]} AS k, COUNT(*) AS n${extra} FROM ${FROM_PHOTOS} WHERE ${where} GROUP BY k`)
+    .prepare(sql)
     .all(...params) as { k: string | number | null; n: number; groupIds?: string | null }[]
   const items: StatsItem[] = rows.map((r) => {
     const item: StatsItem = { key: by === 'edited' ? r.k === 1 : (r.k as string | null), count: r.n }
