@@ -23,7 +23,6 @@
       <RouterLink to="/gallery">画廊</RouterLink>
       <RouterLink to="/albums">相册</RouterLink>
       <RouterLink to="/map">足迹</RouterLink>
-      <RouterLink to="/celestial">星图</RouterLink>
     </nav>
     <div class="tools">
       <button v-if="showLang" class="btn lang-btn" :class="{ 'btn--day': navDay }" @click="toggleLang">
@@ -49,7 +48,7 @@ type Lang = 'zh' | 'en'
 
 // showLang：是否显示语言切换按钮（画廊等页面不需要）
 // variant：overlay 为覆盖在地图上的默认样式；page 为普通页面使用的毛玻璃顶栏
-// cosmos：顶栏背后永远是深空宇宙（星图页），日间模式也用浅色文字
+// cosmos：足迹页的深色背景（卫星、夜景或未配置地图密钥），日间模式也用浅色文字
 // dayClipPath：足迹页日间模式下，地球在顶栏里覆盖的区域（clip-path）；曝光标尺只在这块区域显示日间深色，
 //   其余仍是宇宙上的浅色。不传则按 mapTheme 整条换色
 const props = withDefaults(
@@ -239,7 +238,6 @@ const toggleLang = () => {
 .nav :deep(a:nth-child(1)) { animation-delay: var(--animation-delay-start); }    /* 画廊 */
 .nav :deep(a:nth-child(2)) { animation-delay: calc(var(--animation-delay-start) + 0.1s); }    /* 相册 */
 .nav :deep(a:nth-child(3)) { animation-delay: calc(var(--animation-delay-start) + 0.15s); }  /* 足迹 */
-.nav :deep(a:nth-child(4)) { animation-delay: calc(var(--animation-delay-start) + 0.2s); }  /* 星图 */
 
 /* 悬停时的颜色 */
 .nav :deep(a:hover) { color: #f6f9cc; }
