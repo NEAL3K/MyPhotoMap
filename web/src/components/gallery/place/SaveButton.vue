@@ -1,5 +1,5 @@
 <template>
-  <p v-if="error" class="pe-hint pe-err" role="alert">{{ error }}</p>
+  <p v-if="error || reserveError" class="pe-hint" :class="{ 'pe-err': error, 'pe-reserved': reserveError }" :role="error ? 'alert' : undefined">{{ error }}</p>
   <div class="pe-save-row" :class="{ split }">
     <button v-tooltip="blocked" type="button" class="act-btn primary pe-save" :disabled="saving" :aria-disabled="blocked ? 'true' : undefined"
       :aria-label="label" :aria-description="blocked || undefined" @click="!blocked && emit('save')">{{ label }}</button>
@@ -15,7 +15,7 @@
 import { computed } from 'vue'
 import RowMenu from '../../library/RowMenu.vue'
 
-const props = defineProps<{ blocked: string; saving: boolean; error: string; split?: boolean }>()
+const props = defineProps<{ blocked: string; saving: boolean; error: string; split?: boolean; reserveError?: boolean }>()
 const emit = defineEmits<{ (e: 'save'): void }>()
 const nameOnly = defineModel<boolean>('nameOnly', { default: false })
 const en = document.documentElement.lang.startsWith('en')

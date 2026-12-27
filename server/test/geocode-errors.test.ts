@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { after, beforeEach, describe, it } from 'node:test'
 import type { AddressInfo } from 'node:net'
+import { createPinia } from 'pinia'
+import { usePhotosStore } from '../../web/src/stores/photos'
+import { lastLookupError } from '../../web/src/components/gallery/place/placeText'
 import { useTempHome } from './helpers'
 
 const home = useTempHome()
@@ -9,7 +12,8 @@ const home = useTempHome()
 const { getDB, getUsageDB, prepareDB } = await import('../src/db')
 const { RETRY } = await import('../src/services/geo')
 const { amapError, googleError, mapboxError, httpError } = await import('../src/services/geoErrors')
-const { geocodeGroup, geocodePendingGroups, fetchFarCandidates } = await import('../src/services/places')
+const { geocodeGroup, geocodePendingGroups, fetchFarCandidates, getPlaceGroup } = await import('../src/services/places')
+const { placesRouter } = await import('../src/routes/places')
 const { startLibraryGeocode } = await import('../src/services/libraries')
 const { getTask } = await import('../src/services/tasks')
 const { setApiKey } = await import('../src/services/apiKeys')
@@ -351,6 +355,82 @@ describe('高德算作境外的地点（10045）', () => {
     const r = await geocodePendingGroups()
     assert.equal(r.queues.amap.stop, null)
     assert.equal(count('amap'), 7)
+  })
+})
+
+describe('地点窗口里的上次查询失败原因', () => {
+  it('重新打开、重试、部分成功与成功：同一组只显示最新失败，候选跟着更新', async (t) => {
+    const [cn] = addGroups(CN, 1)
+    const [hk] = addGroups(HK, 1)
+    const app = express()
+    app.use('/api/places', placesRouter)
+    const server = app.listen(0, '127.0.0.1')
+    t.after(() => { server.close() })
+    await new Promise((resolve) => server.once('listening', resolve))
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const mockServices = globalThis.fetch
+    t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+      if (!url.startsWith('/api/')) return mockServices(url, init)
+      const res = await realFetch(origin + url, init)
+      noLeak(await res.clone().json())
+      return res
+    })
+    const store = usePhotosStore(createPinia())
+    const read = (id: number) => store.fetchPlaceGroup(id)
+    const retry = (id: number) => store.regeocodePlaceGroup(id)
+    assert.equal(lastLookupError(await read(cn), false), '')
+    assert.equal((await retry(cn)).incomplete, false)
+    reply = () => amapFail('10003')
+    const failed = await retry(cn)
+    assert.ok(failed.geocodedAt && failed.incomplete)
+    assert.equal(lastLookupError(failed, false), '上次获取失败：高德地图当天的额度已用完')
+    assert.equal(lastLookupError(await read(cn), true), 'Last lookup failed: Amap daily quota exhausted')
+    assert.equal(lastLookupError(await read(hk), false), '')
+    reply = c => c.service === 'google' ? googleFail(429, 'RESOURCE_QUOTA_EXCEEDED') : 'ok'
+    const partial = await retry(hk)
+    assert.equal(partial.city, '香港')
+    assert.ok(partial.candidates.some(c => c.source === 'area'))
+    assert.equal(lastLookupError(await read(hk), false), '上次获取失败：Google Places 当月的额度已用完')
+    reply = () => mapboxFail(503)
+    const next = await retry(hk)
+    assert.equal(next.provider, 'google')
+    assert.equal(lastLookupError(next, true), 'Last lookup failed: Mapbox service unavailable')
+    assert.equal((await read(cn)).geocodeFailure, 'amap.day')
+    reply = () => 'ok'
+    assert.equal(lastLookupError(await retry(hk), false), '')
+    const done = await read(hk)
+    assert.equal(done.incomplete, false)
+    assert.equal(done.geocodeError, null)
+    assert.equal(done.geocodeFailure, null)
+    assert.equal(lastLookupError({ ...failed, incomplete: false }, false), '')
+  })
+
+  it('空原因不误报，未知旧消息、账号和非本地文案不进入提示', () => {
+    const [id] = addGroups(HK, 1)
+    function detail(message: string) {
+      db.prepare('UPDATE place_groups SET geocodeError = ? WHERE id = ?').run(message, id)
+      const g = getPlaceGroup(id)!
+      noLeak(g)
+      return g
+    }
+    assert.equal(lastLookupError(detail('  '), false), '')
+    const key = googleError(401, '{}')
+    assert.equal(lastLookupError(detail(`${key.problem}（账号 SECRET），${key.action}`), false), '上次获取失败：Google Places 密钥无效')
+    const unknown = detail(`${key.message} https://example.invalid/SECRET?point=1,2`)
+    assert.equal(unknown.geocodeError, '获取失败')
+    assert.equal(lastLookupError(unknown, false), '上次获取失败')
+    assert.equal(lastLookupError({ ...unknown, geocodeFailure: 'SECRET.__proto__' }, true), 'Last lookup failed')
+    assert.equal(lastLookupError({ ...unknown, geocodeFailure: 'amap.day.SECRET' }, false), '上次获取失败')
+    assert.equal(lastLookupError(detail(amapError({ infocode: '20001' }).message), false), '上次获取失败：高德地图无法查询该地点')
+  })
+
+  it('代理报错或组不匹配时不把响应当成地点组或错误文案', async (t) => {
+    const store = usePhotosStore(createPinia())
+    for (const group of [null, { id: 2, incomplete: true, candidates: [] }]) {
+      t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'SECRET', group }, { status: 502 }))
+      await assert.rejects(store.regeocodePlaceGroup(1), { message: '获取失败' })
+      t.mock.restoreAll()
+    }
   })
 })
 

@@ -1243,5 +1243,10 @@ html[data-motion='low'] .pe-root .pe-icon {
   gap: 4px;
   flex-wrap: wrap;
 }
+/* 换组和重试时，给保存按钮上方的错误提示留两行，避免重新获取按钮上下移动。 */
+.pe-hint.pe-reserved {
+  min-height: 2lh;
+  padding: 0;
+}
 .pe-gname-line { display: flex; align-items: center; gap: 5px; }
 .pe-change { flex: none; max-width: 60%; line-height: 1.2; font-size: var(--sd-fs-cap); color: var(--pe-gold); }

@@ -23,13 +23,13 @@
     </template>
     <p v-else-if="error" class="pe-hint pe-err" role="alert">{{ error }}</p>
 
-    <SaveButton v-if="group" v-model:name-only="nameOnlyMode" :split="!!moved" :blocked="blocked" :saving="saving" :error="error || warning" @save="save" />
+    <SaveButton v-if="group" v-model:name-only="nameOnlyMode" :split="!!moved" :blocked="blocked" :saving="saving" reserve-error :error="error || warning || lastError" @save="save" />
   </section>
 </template>
 
 <script setup lang="ts">
 /** 「全部」：给一组有坐标的照片改地名 */
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { usePhotosStore, type PlaceCandidate, type PlaceGroup } from '../../../stores/photos'
 import { distanceMeters } from '../../../utils/photoPoint'
 import {
@@ -42,6 +42,7 @@ import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
+import { lastLookupError } from './placeText'
 
 const props = defineProps<{
   groupId: number
@@ -78,6 +79,13 @@ const saving = ref(false)
 const busy = ref<'' | 'far' | 'regeo'>('')
 const farOpen = ref(false)
 const error = ref('')
+const english = ref(document.documentElement.lang.startsWith('en'))
+const language = new MutationObserver(() => { english.value = document.documentElement.lang.startsWith('en') })
+language.observe(document.documentElement, { attributeFilter: ['lang'] })
+onBeforeUnmount(() => language.disconnect())
+// 换组读取时仍保留上一组画面；旧组或移动前的查询错误不属于当前地点。
+const lastError = computed(() => loading.value || moved.value || busy.value === 'regeo'
+  ? '' : lastLookupError(group.value, english.value))
 let initial = ''
 // 换组后丢弃迟到的响应
 let token = 0
@@ -130,12 +138,12 @@ watch(() => [props.groupId, props.rev, props.handName] as const, async ([id, rev
     hands.value = list
     show(g, props.resume)
     loading.value = false
-  } catch (e: any) {
+  } catch {
     if (mine !== token) return
     group.value = null
     picked.value = new Set()
     loading.value = false
-    error.value = `读取失败：${e?.message || String(e)}`
+    error.value = english.value ? 'Could not load place' : '读取失败'
   }
 }, { immediate: true })
 
@@ -170,8 +178,8 @@ const far = computed(() => {
   const g = group.value
   return g ? g.candidates.filter(isFar).map(c => candidate(c, g, 'far')) : []
 })
-const en = document.documentElement.lang.startsWith('en')
 const references = computed(() => (group.value?.references ?? []).map(r => {
+  const en = english.value
   const time = offsetText(r.offsetMs, en)
   const unit = en ? (r.photoCount === 1 ? 'photo' : 'photos') : '张'
   return {
@@ -282,7 +290,7 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
 }
 
 // ---- 向地图服务要更多候选：只换候选，不动正在改的名字和勾选 ----
-async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>, label: string) {
+async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>) {
   if (busy.value || loading.value) return
   const mine = token
   busy.value = what
@@ -294,7 +302,8 @@ async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>,
     if (what === 'far' && !moved.value) openFar()
     emit('loaded', g)
   } catch (e: any) {
-    if (mine === token) error.value = `${label}失败：${e?.message || String(e)}`
+    if (mine !== token) return
+    error.value = what === 'regeo' ? (english.value ? 'Lookup failed' : '获取失败') : `查找失败：${e?.message || String(e)}`
   } finally {
     if (mine === token) busy.value = ''
   }
@@ -330,9 +339,9 @@ async function fetchFar() {
     return
   }
   if (group.value?.farFetchedAt) return openFar()
-  void request('far', () => store.fetchFarCandidates(props.groupId), '查找')
+  void request('far', () => store.fetchFarCandidates(props.groupId))
 }
-const regeocode = () => request('regeo', () => store.regeocodePlaceGroup(props.groupId), '获取')
+const regeocode = () => request('regeo', () => store.regeocodePlaceGroup(props.groupId))
 
 function currentHand() {
   const p = photos.value.find(p => p.id === stage.value?.current?.id)

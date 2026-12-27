@@ -198,6 +198,8 @@ export interface PlaceGroup {
   favoriteName: string | null // 整组都在同一个常用地点里时它的名字
   geocodedAt: string | null
   geocodeError: string | null
+  /** 上次查询失败的类型，界面只按此标识显示本地文案 */
+  geocodeFailure: string | null
   /** 待取地名（服务端判断） */
   incomplete: boolean
   startTime: string | null
@@ -369,7 +371,7 @@ export const usePhotosStore = defineStore('photos', {
      */
     async fetchPlaceGroup(id: number): Promise<PlaceGroup> {
       const res = await fetch(`/api/places/groups/${id}`)
-      if (!res.ok) throw new Error(await res.text())
+      if (!res.ok) throw new Error('读取失败')
       return await res.json()
     },
     /**
@@ -404,12 +406,11 @@ export const usePhotosStore = defineStore('photos', {
      */
     async regeocodePlaceGroup(id: number): Promise<PlaceGroup> {
       const res = await fetch(`/api/places/groups/${id}/regeocode`, { method: 'POST' })
-      if (!res.ok) {
-        let msg = ''
-        try { msg = (await res.json()).error } catch { /* 非 JSON */ }
-        throw new Error(msg || `请求失败（${res.status}）`)
-      }
-      return await res.json()
+      // 查询失败也会返回最新组，可能已经取到区域名和部分候选。
+      const data = await res.json()
+      const group = res.ok ? data : res.status === 502 ? data?.group : null
+      if (group?.id !== id || !Array.isArray(group.candidates) || (!res.ok && !group.incomplete)) throw new Error('获取失败')
+      return res.ok ? group : { ...group, geocodeFailure: group.geocodeFailure || 'unknown' }
     },
     /**
      * 从后端加载全部照片信息（带加载状态，页面首次读取和手动刷新用）

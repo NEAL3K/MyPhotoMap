@@ -174,3 +174,35 @@ export function mapboxError(status: number): GeoError {
   if (status === 400 || status === 422) return itemError('mapbox', String(status))
   return httpError('mapbox', status)
 }
+
+// 旧库只存了文字，可能是任意异常。只认本模块生成的完整消息，组详情不透传原文。
+// 不用组的 provider 推测失败来源：Google 的地点组也可能在 Mapbox 这一步失败。
+const groupErrors = new Map<string, { geocodeError: string; geocodeFailure: string }>()
+function register(error: GeoError, reason: string) {
+  groupErrors.set(error.message, { geocodeError: error.message, geocodeFailure: `${error.service}.${reason}` })
+}
+for (const [problem, action] of Object.values(AMAP_KEY_CODES)) register(keyError('amap', problem, action), 'key')
+for (const [problem, action] of Object.values(GOOGLE_KEY_REASONS)) register(keyError('google', problem, action), 'key')
+for (const service of Object.keys(SERVICE_NAMES) as GeoService[]) {
+  register(quotaError(service, 'day'), 'day')
+  register(quotaError(service, 'month'), 'month')
+  register(networkError(service, true), 'timeout')
+  register(networkError(service, false), 'network')
+  register(rateError(service), 'rate')
+  register(serverError(service), 'server')
+  register(noKeyError(service), 'nokey')
+  register(itemError(service, '未知'), 'item')
+  register(otherError(service, '未知'), 'request')
+  register(invalidKeyError(service), 'invalid')
+}
+register(mapboxError(403), 'denied')
+register(amapError({ infocode: AMAP_ABROAD[0] }), 'abroad')
+register(amapError({ infocode: AMAP_BALANCE[0] }), 'balance')
+register(amapError({ infocode: AMAP_DAILY_QUOTA[0] }, 'month'), 'search')
+
+export function groupGeocodeError(message: string | null) {
+  if (!message?.trim()) return { geocodeError: null, geocodeFailure: null }
+  // 多账号标识和错误码都不带到界面。
+  const key = message.trim().replace(/（账号 [^）]*）(?=，)/, '').replace(/（错误码 \d{3,5}）/, '（错误码 未知）')
+  return groupErrors.get(key) ?? { geocodeError: '获取失败', geocodeFailure: 'unknown' }
+}
