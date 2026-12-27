@@ -38,7 +38,7 @@
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
                   <p class="meta">{{ formatRange(a.dateFrom, a.dateTo) }}</p>
-                  <p class="meta count">{{ formatCounts(a) }}</p>
+                  <p class="meta description" v-tooltip.overflow="a.description">{{ a.description }}</p>
                 </div>
               </RouterLink>
             </div>
@@ -53,7 +53,7 @@
                 <AlbumStack :urls="[]" empty :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
-                  <p class="meta count">0 张</p>
+                  <p class="meta description" v-tooltip.overflow="a.description">{{ a.description }}</p>
                 </div>
               </RouterLink>
             </div>
@@ -122,7 +122,7 @@ import { playFlip, scrollerOf, snapshotRects } from '../utils/flipMove'
 import { takePendingDelete } from '../utils/pendingAlbumDelete'
 import { markAlbumCreated, takeCreated, watchCreated } from '../utils/pendingAlbumCreate'
 import { watchAlbumUndo, type AlbumUndoEvent } from '../utils/pendingAlbumUndo'
-import { fetchAlbums, fetchLoose, formatCounts, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
+import { fetchAlbums, fetchLoose, formatRange, newestFirst, type AlbumSummary, type LooseSummary } from '../utils/albumsApi'
 
 const store = usePhotosStore()
 const router = useRouter()
@@ -898,6 +898,13 @@ html[data-motion='low'] .card.enter-born {
   font-size: 12px;
   line-height: 1.7;
   color: var(--p-muted);
+}
+
+.description {
+  min-height: 1lh; /* 清空说明后仍保留原来的一行高度 */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .count {
