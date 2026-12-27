@@ -25,7 +25,7 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[], u
     return alive.get(id)
   }
   const originals = new Map(undo?.states.map(s => [s.id, s.placeGroupId]))
-  const moves: Move[] = [], returning: Move[] = []
+  const moves: Move[] = [], partial: Move[] = []
   for (const { id, placeGroupId: to } of after) {
     if (to == null) continue
     // 清除手动坐标时可能暂时没有目标组。撤销时从原来的空组编号接回。
@@ -33,14 +33,14 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[], u
     const from = before.get(id)?.placeGroupId ?? original
     if (from == null || from === to) continue
     if (!groupExists(from)) moves.push({ id, from, to })
-    else if (original != null && !groupExists(original)) returning.push({ id, from, to })
+    else partial.push({ id, from, to })
   }
   const signatures: string[] = []
   let albumsChanged = false
-  if (!moves.length && !returning.length) return { signatures, albumsChanged }
+  if (!moves.length && !partial.length) return { signatures, albumsChanged }
 
-  const touched = new Set([...moves, ...returning].flatMap(m => [m.from, m.to]))
-  const returningGroups = new Set(returning.map(m => m.from))
+  const touched = new Set([...moves, ...partial].flatMap(m => [m.from, m.to]))
+  const leaving = new Map(partial.map(m => [m.id, m.from]))
   const members = new Map<number, string[]>()
   const rows = db.prepare('SELECT id, placeGroupId FROM photos WHERE placeGroupId IN (SELECT value FROM json_each(?)) ORDER BY id')
     .iterate(JSON.stringify([...touched])) as Iterable<{ id: string; placeGroupId: number }>
@@ -59,15 +59,29 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[], u
       if (!selected?.some(id => touched.has(id))) continue
       // 分组逐一比对，允许用户在纠偏后增删其他地点条件。撤销部分移动时，
       // 原组条件从未迁移，照片回到该组就会自然命中。
-      const restoring = new Set<number>()
-      if (undo) {
-        for (const gid of selected) {
-          if (returningGroups.has(gid) && undo.signatures.has(signature(table, row.id, gid, f))) restoring.add(gid)
+      const follow = new Set<number>()
+      const whole = new Set<number>()
+      const incoming = new Set<number>()
+      for (const gid of selected) {
+        if (undo) {
+          const key = signature(table, row.id, gid, f)
+          if (undo.signatures.has(key)) follow.add(gid)
+          if (undo.signatures.has('whole:' + key)) whole.add(gid)
+          if (undo.signatures.has('incoming:' + key)) incoming.add(gid)
+        } else {
+          // 上次并组后，条件可能只收录组里的一部分。这个范围整体移走，等同于原组变空。
+          const scope = f.placeGroupScopes?.[gid]
+          if (scope?.every(photo => leaving.get(photo) === gid)) follow.add(gid)
         }
-        if (!restoring.size && !moves.some(m => selected.includes(m.from))) continue
       }
-      const changes = restoring.size ? [...moves, ...returning.filter(m => restoring.has(m.from))] : moves
-      const next = remap(f, changes, members)
+      const changes = [...moves]
+      for (const move of partial) {
+        // 只选了目标组的条件也要保护，不能因其他组移来照片而扩大。
+        const targetOnly = !undo && !selected.includes(move.from) && selected.includes(move.to)
+        if (follow.has(move.from) || targetOnly) changes.push(move)
+      }
+      if (!changes.length || (undo && !changes.some(m => selected.includes(m.from)))) continue
+      const next = remap(f, changes, members, whole, incoming)
       const json = JSON.stringify(next)
       if (json === JSON.stringify(f)) continue
       if (table === 'albums') {
@@ -76,7 +90,12 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[], u
       } else save.run(json, row.id)
       if (!undo) {
         for (const gid of next.placeGroupIds ?? []) {
-          if (touched.has(gid)) signatures.push(signature(table, row.id, gid, next))
+          if (!touched.has(gid)) continue
+          const key = signature(table, row.id, gid, next)
+          signatures.push(key)
+          // 并组期间可能有新照片入库，撤销不能靠当前成员数猜测原来是否选了整个目标组。
+          if (!selected.includes(gid)) signatures.push('incoming:' + key)
+          else if (!f.placeGroupScopes?.[gid]) signatures.push('whole:' + key)
         }
       }
     }
@@ -84,7 +103,7 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[], u
   return { signatures, albumsChanged }
 }
 
-function remap(f: PhotoFilter, changes: Move[], members: Map<number, string[]>) {
+function remap(f: PhotoFilter, changes: Move[], members: Map<number, string[]>, whole: Set<number>, incoming: Set<number>) {
   const from = new Map(changes.map(m => [m.id, m.from]))
   const targets = new Map<number, Set<number>>()
   for (const m of changes) {
@@ -107,6 +126,9 @@ function remap(f: PhotoFilter, changes: Move[], members: Map<number, string[]>) 
       if (groups.has(gid)) continue
       const all = members.get(gid) ?? []
       const keep = all.filter(photo => {
+        // 撤销时，原本整组勾选的目标组继续自动收录；只因纠偏才出现的组不留下新成员。
+        if (whole.has(gid) && !from.has(photo)) return true
+        if (incoming.has(gid) && !from.has(photo)) return false
         const old = from.get(photo) ?? gid
         return selected.has(old) && (scopes.get(old)?.has(photo) ?? true)
       })

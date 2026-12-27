@@ -88,6 +88,68 @@ test('并组前只选原组、只选目标组、两组都选以及额外条件�
   assert.deepEqual(c.current().placeGroupIds, [group('c')])
 })
 
+function scanNew(id: string, lat: number) {
+  getDB().prepare(`INSERT INTO photos (id, title, storageKey, latitude, longitude, dateTaken)
+    VALUES (?, ?, ?, ?, 10, '2026-01-01T12:04:00.000')`).run(id, id, id, lat)
+  assignPlaceGroups()
+}
+
+test('并组期间新增照片，修改日期并保存不扩大范围，撤销恢复两侧按组自动收录', () => {
+  const source = pair(), target = pair([group('c')]), both = pair([group('a'), group('c')])
+  const { previous } = fillPlaces([move(11)])
+  scanNew('x', 11)
+  const merged = () => {
+    source.check(['a', 'b'])
+    target.check(['c'])
+    both.check(['a', 'b', 'c', 'x'])
+  }
+  merged()
+  for (const p of [source, target, both]) {
+    updateAlbum(p.id, { filter: cleanFilter({ ...p.current(), dateTo: '2026-02-01' }) })
+    assert.deepEqual(p.current(), { ...p.ignored(), dateTo: '2026-02-01' })
+  }
+  restoreFills(previous)
+  scanNew('y', 10)
+  scanNew('z', 11)
+  const check = (p: ReturnType<typeof pair>, expected: string[]) => {
+    assert.equal(p.current().dateTo, '2026-02-01')
+    assert.equal(p.current().placeGroupScopes, undefined)
+    assert.deepEqual(listAlbumPhotos(p.id).photos.map(r => r.id).sort(), expected)
+    assert.deepEqual(queryPhotoIds(p.ignored()).ids.sort(), expected)
+  }
+  check(source, ['a', 'b', 'y'])
+  check(target, ['c', 'x', 'z'])
+  check(both, ['a', 'b', 'c', 'x', 'y', 'z'])
+})
+
+test('移动后新建的组又有新照片加入，撤销不保留这个额外的组', () => {
+  const p = pair()
+  const { previous } = fillPlaces([move(13)])
+  scanNew('x', 13)
+  p.check(['a', 'b', 'x'])
+  restoreFills(previous)
+  p.check(['a', 'b'])
+  assert.deepEqual(p.current().placeGroupIds, [group('a')])
+})
+
+test('并组后再次移走原范围内的全部照片，条件可以继续迁移并逐次撤销', () => {
+  const p = pair(), target = pair([group('c')]), last = pair([group('d')])
+  const first = fillPlaces([move(11)])
+  const check = () => {
+    p.check(['a', 'b'])
+    target.check(['c'])
+    last.check(['d'])
+    assert.deepEqual(p.current().placeGroupIds, [group('a')])
+  }
+  check()
+  const second = fillPlaces([move(12)])
+  check()
+  restoreFills(second.previous)
+  check()
+  restoreFills(first.previous)
+  check()
+})
+
 test('两个原组同时并入同一个已有组，各自的相册与忽略条件跟随原照片', () => {
   const a = pair(), d = pair([group('d')]), together = pair([group('a'), group('d')])
   const check = () => {
@@ -105,10 +167,13 @@ test('两个原组同时并入同一个已有组，各自的相册与忽略条�
 test('拆到多个组（含已有组），撤销后去重；只移一部分则原组仍有效', () => {
   const p = pair()
   const original = p.current()
-  const partial = fillPlaces([move(13, ['a'])])
+  const target = pair([group('c')])
+  const partial = fillPlaces([move(11, ['a'])])
   assert.deepEqual(p.current(), original)
   p.check(['b'])
+  target.check(['c'])
   restoreFills(partial.previous)
+  target.check(['c'])
   p.check(['a', 'b'])
   const split = fillPlaces([move(11, ['a']), move(13, ['b'])])
   p.check(['a', 'b'])
