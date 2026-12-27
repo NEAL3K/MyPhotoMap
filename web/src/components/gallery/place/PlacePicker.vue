@@ -31,7 +31,10 @@
         </button>
         <span v-else-if="favorites" class="pe-star-gap"></span>
       </div>
+      <button v-if="s.more" type="button" class="pe-link pe-fold" :aria-expanded="s.open"
+        :aria-label="(s.open ? '收起' : '更多') + s.title" @click="toggleGroup(s, $event)">{{ s.open ? '收起' : '更多' }}</button>
     </div>
+    <slot v-if="!q" name="after-groups" />
 
     <p v-if="searching" class="pe-hint" role="status">搜索中…</p>
     <p v-else-if="searchError" class="pe-hint pe-err" role="alert">搜索失败：{{ searchError }}</p>
@@ -40,7 +43,6 @@
       <p v-if="!searched.results.length" class="pe-hint" role="status">没有找到</p>
     </template>
     <div v-if="!q && !center" class="pe-links">
-      <button v-if="showMore" type="button" class="pe-link" @click="expanded = true">更多</button>
       <slot />
     </div>
   </div>
@@ -48,8 +50,8 @@
 
 <script setup lang="ts">
 /** 搜索框和地名列表。输入时先在已有的地名里找，按回车或点搜索才向高德、Google 请求。当前选中的始终可见 */
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import { pickerGroups, nameChoice, searchOptions, type SearchProvider, searchPlaces, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
+import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue'
+import { foldChoices, pickerGroups, nameChoice, searchOptions, type SearchProvider, searchPlaces, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
 import { useSearchPoint } from './placeMap'
 import { parseCenter } from './coordinates'
 import RowMenu from '../../library/RowMenu.vue'
@@ -59,10 +61,8 @@ const props = defineProps<{
   scope: string | number
   coordinates?: boolean
   center?: string
-  /** 按输入的文字和是否展开，给出几段选项 */
-  sections: (q: string, expanded: boolean) => PlaceChoice[][]
-  /** 有收起来的选项 */
-  more?: boolean
+  sections: (q: string) => PlaceChoice[][]
+  limits?: Partial<Record<PlaceChoice['kind'], number>>
   selected: PlaceChoice | null
   /** 只用名字、不用坐标：同名的算同一个 */
   byName?: boolean
@@ -152,7 +152,7 @@ const text = computed({
 })
 const q = computed(() => query.value.trim())
 const inputRef = ref<HTMLInputElement | null>(null)
-const expanded = ref(false)
+const expanded = ref(new Set<PlaceChoice['kind']>())
 const searching = ref(false)
 const searchError = ref('')
 const searched = ref<{ results: PlaceChoice[]; warnings: string[] } | null>(null)
@@ -166,20 +166,32 @@ watch(q, () => {
 })
 
 const isOn = (c: PlaceChoice) => !!props.selected && (props.byName ? c.name === props.selected.name : c.key === props.selected.key)
-function groups(expand: boolean) {
-  const sections = [...props.sections(q.value, expand), searched.value?.results ?? []]
+const rows = computed(() => {
+  const sections = [...props.sections(q.value), searched.value?.results ?? []]
   const named = sections.some((s) => s.some((c) => c.name === q.value))
   if (props.typed && q.value && !named) sections.push([{ ...nameChoice(q.value), meta: props.typed.meta }])
   // 选中的不在里面时补在最前面；和别的选项算同一个地点时，留下选中的那个
   if (props.selected && !sections.some((s) => s.some(isOn))) sections.unshift([props.selected])
-  return pickerGroups(sections, !!props.byName, props.favorites ?? [], props.originals ?? new Map())
-}
-const rows = computed(() => groups(expanded.value))
-const showMore = computed(() => {
-  if (!props.more || expanded.value || q.value) return false
-  const visible = new Set(rows.value.flatMap(s => s.items.map(r => r.c.key)))
-  return groups(true).some(s => s.items.some(r => !visible.has(r.c.key)))
+  const groups = pickerGroups(sections, !!props.byName, props.favorites ?? [], props.originals ?? new Map())
+  return foldChoices(groups, q.value ? {} : props.limits ?? {}, expanded.value, isOn)
 })
+
+async function toggleGroup(group: typeof rows.value[number], event: MouseEvent) {
+  const button = event.currentTarget as HTMLButtonElement
+  const section = button.closest('.pe-cand-group')!
+  const before = new Set(section.querySelectorAll('.pe-cand'))
+  if (group.open) expanded.value.delete(group.kind)
+  else expanded.value.add(group.kind)
+  await nextTick()
+  // 展开后可以直接从第一条新增的地名开始用键盘选，收起后回到原按钮。
+  const first = [...section.querySelectorAll<HTMLButtonElement>('.pe-cand')].find(row => !before.has(row))
+  if (group.open) section.scrollIntoView({ block: 'nearest' })
+  // 唯一多出的地名已选中时，收起后不再需要「更多」。
+  const target = first ?? (button.isConnected ? button : section.querySelector<HTMLButtonElement>('.on .pe-cand'))
+  if (!target) return
+  target.focus({ preventScroll: true })
+  target.scrollIntoView({ block: 'nearest' })
+}
 
 function revealFar() {
   const section = listRef.value?.querySelector<HTMLElement>('[data-kind="far"]')
@@ -221,7 +233,7 @@ async function search() {
 
 function reset() {
   query.value = ''
-  expanded.value = false
+  expanded.value.clear()
 }
 defineExpose({ reset, revealFar, hasQuery: () => !!q.value, focus: () => inputRef.value?.focus() })
 </script>

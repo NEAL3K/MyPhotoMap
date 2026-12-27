@@ -257,9 +257,9 @@ export function uniqueChoices(sections: PlaceChoice[][], byName: boolean): Place
     .filter((s) => s.length)
 }
 
-export const choiceTitles: Record<PlaceChoice['kind'], string> = {
+const choiceTitles: Record<Exclude<PlaceChoice['kind'], 'name'>, string> = {
   suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
-  far: '远处景点', album: '相册地点', web: '搜索结果', name: '输入的地名', current: '当前地点',
+  far: '远处景点', album: '相册地点', web: '搜索结果', current: '当前地点',
 }
 
 /** 远处景点单独展开。筛选时查全部，已选项即使不匹配也保留在原组。 */
@@ -272,13 +272,25 @@ export function visibleFar(places: PlaceChoice[], query: string, open: boolean, 
 /** 去重、合并原名之后再分组。筛选时补回的选中项与同来源的其他结果共用标题。 */
 export function pickerGroups(sections: PlaceChoice[][], byName: boolean, favorites: FavoritePlace[], originals: Map<string, string[]>) {
   const rows = choiceRows(uniqueChoices(sections, byName), favorites, originals)
-  const groups = new Map<PlaceChoice['kind'], typeof rows[number]>()
+  const groups = new Map<keyof typeof choiceTitles, typeof rows[number]>()
   for (const row of rows.flat()) {
-    const kind = row.c.kind
+    const kind = row.c.kind === 'name' ? 'hand' : row.c.kind
     if (!groups.has(kind)) groups.set(kind, [])
     groups.get(kind)!.push(row)
   }
   return Array.from(groups, ([kind, items]) => ({ kind, title: choiceTitles[kind], items }))
+}
+
+/** 先合并和去重，再按组折叠。排在折叠范围内的已选项也要显示。 */
+export function foldChoices(groups: ReturnType<typeof pickerGroups>, limits: Partial<Record<PlaceChoice['kind'], number>>,
+  expanded: Set<PlaceChoice['kind']>, selected: (c: PlaceChoice) => boolean) {
+  return groups.map(group => {
+    const limit = limits[group.kind] ?? Infinity
+    const open = expanded.has(group.kind)
+    const more = group.items.some(({ c }, i) => i >= limit && (open || !selected(c)))
+    const items = open || !more ? group.items : group.items.filter(({ c }, i) => i < limit || selected(c))
+    return { ...group, items, more, open }
+  })
 }
 
 /** 常用地点离这里多远以内算「附近」：圆的边缘再往外这么多米 */

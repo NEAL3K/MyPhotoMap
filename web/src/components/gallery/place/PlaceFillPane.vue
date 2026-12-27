@@ -2,7 +2,7 @@
   <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="entry.id" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)" />
 
   <section class="pe-right">
-    <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :more="favorites.length > FIRST_FAVORITES || hands.length > FIRST_HANDS" :selected="choice" :originals="originals" :typed="{ meta: '不上地图' }" :favorites="favorites"
+    <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :limits="{ favorite: 3, hand: 5 }" :selected="choice" :originals="originals" :typed="{ meta: '不上地图' }" :favorites="favorites"
       @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
       <button v-if="entry.current" type="button" class="pe-link" :disabled="saving" @click="save(null)">清除地点</button>
     </PlacePicker>
@@ -83,14 +83,12 @@ function pick(c: PlaceChoice | null) {
   point.value = c?.lat != null && c.lng != null ? { lat: c.lat, lng: c.lng } : null
 }
 
-const FIRST_FAVORITES = 3
-const FIRST_HANDS = 5
-function sections(q: string, expanded: boolean): PlaceChoice[][] {
+function sections(q: string): PlaceChoice[][] {
   if (q) return [matchNames(props.entry.suggestions, q).map(suggestionChoice), matchFavorites(props.favorites, q).map(favoriteChoice), matchNames(hands.value, q).map(handChoice), matchAlbumPlaces(props.groups, q)]
   return [
     props.entry.suggestions.map(suggestionChoice),
-    (expanded ? props.favorites : props.favorites.slice(0, FIRST_FAVORITES)).map(favoriteChoice),
-    (expanded ? hands.value : hands.value.slice(0, FIRST_HANDS)).map(handChoice),
+    props.favorites.map(favoriteChoice),
+    hands.value.map(handChoice),
   ]
 }
 

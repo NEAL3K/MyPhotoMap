@@ -775,6 +775,10 @@ html.dark .pe-root {
   width: 34px;
 }
 
+.pe-fold {
+  margin-left: 6px;
+}
+
 .pe-links {
   display: flex;
   flex-wrap: wrap;

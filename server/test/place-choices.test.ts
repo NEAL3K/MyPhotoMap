@@ -3,12 +3,33 @@ import test from 'node:test'
 import { distanceMeters as serverDistance } from '../src/utils/gcj02'
 import { distanceMeters, hasOwnGps, isFilled, isUnplaced, photoPoint } from '../../web/src/utils/photoPoint'
 import {
-  choiceRows, pickerGroups, visibleFar, favoriteSummary, coveredNames, favoriteChoice, nameChoice, placeLabel, matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
+  type PlaceChoice, choiceRows, foldChoices, pickerGroups, visibleFar, favoriteSummary, coveredNames, favoriteChoice, nameChoice, placeLabel, matchAlbumPlaces, matchFavorites, nearbyFavorites, offsetText, suggestionChoice, webChoice,
   type FavoritePlace, type PlaceSuggestion,
 } from '../../web/src/utils/placesApi'
 
 const fav = (id: number, name: string, lat: number, lng: number, originalNames: string[] = []): FavoritePlace => ({ id, name, lat, lng, radius: 200, photoCount: 1, coverThumbnailUrl: null, excludedNames: [], originalNames })
 const group = (id: number, name: string | null, city: string | null, extra = {}) => ({ id, name, city, country: '中国', lat: 30, lng: 120, favoriteName: null, ...extra }) as any
+
+test('直接输入的地名和手写过的名字共用标题，保留各自的保存方式', () => {
+  const groups = pickerGroups([[{ ...nameChoice('小桥'), kind: 'hand' }], [nameChoice('小')]], true, [], new Map())
+  assert.deepEqual(groups.map(g => [g.title, g.items.map(r => r.c.kind)]), [['手动命名', ['hand', 'name']]])
+})
+
+test('各组独立展开，收起后保留末尾选中项，输入时不折叠', () => {
+  const groups = pickerGroups((['favorite', 'hand', 'candidate'] as const).map(kind =>
+    [1, 2, 3].map(i => ({ ...nameChoice(kind + i), kind }))), true, [], new Map())
+  const limits = { favorite: 1, hand: 1, candidate: 1 }
+  const selected = (c: PlaceChoice) => c.name === 'hand3'
+  const open = new Set<PlaceChoice['kind']>(['hand', 'candidate'])
+  const rows = () => foldChoices(groups, limits, open, selected)
+  assert.deepEqual(rows().map(g => g.items.length), [1, 3, 3])
+  open.delete('hand')
+  assert.deepEqual(rows().map(g => g.items.length), [1, 2, 3])
+  assert.equal(rows()[1].items[1].c.name, 'hand3')
+  assert.ok(foldChoices(groups, {}, open, selected).every(g => !g.more && g.items.length === 3))
+  open.clear()
+  assert.deepEqual(foldChoices(groups, { hand: 2 }, open, selected).map(g => g.more), [false, false, false])
+})
 
 test('远处景点独立展开，筛选时只列匹配项和已选景点', () => {
   const far = ['湖畔', 'North Garden', '山顶'].map(name => ({ ...nameChoice(name), kind: 'far' as const }))
@@ -29,7 +50,7 @@ test('地名按来源显示标题，合并原名和去重后不留空标题，�
     [{ ...nameChoice('湖城'), kind: 'web' }], [nameChoice('新名字')],
   ], true, [home], new Map([['家', ['小院']]]))
   assert.deepEqual(groups.map(g => [g.title, g.items.map(r => r.label)]), [
-    ['常用地点', ['家（小院）']], ['附近地点', ['湖城']], ['远处景点', ['古桥']], ['输入的地名', ['新名字']],
+    ['常用地点', ['家（小院）']], ['附近地点', ['湖城']], ['远处景点', ['古桥']], ['手动命名', ['新名字']],
   ])
   const one = pickerGroups([[{ ...nameChoice('花园'), kind: 'suggestion' }]], false, [], new Map())
   assert.deepEqual(one.map(g => g.title), ['推荐'])

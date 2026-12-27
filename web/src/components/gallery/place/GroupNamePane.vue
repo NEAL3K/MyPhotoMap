@@ -3,13 +3,18 @@
 
   <section class="pe-right">
     <template v-if="group">
-      <PlacePicker ref="picker" :scope="group.id" :sections="sections" :more="more" :selected="choice" :originals="originals" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c)"
+      <PlacePicker ref="picker" :scope="group.id" :sections="sections" :limits="{ hand: 5, candidate: 5 }" :selected="choice" :originals="originals" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c)"
         @star="(c) => emit('star', c.name!, group!)" @open-favorite="(id) => emit('open-favorite', id)">
-        <button v-if="!farOpen" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '远处景点' }}</button>
+        <template #after-groups>
+          <template v-if="farOpen">
+            <p v-if="!far.length" class="pe-hint" role="status">附近 3 公里内没有找到知名景点</p>
+            <button type="button" class="pe-link pe-fold" aria-label="收起远处景点" @click="closeFar">收起</button>
+          </template>
+        </template>
+        <button v-if="!farOpen" ref="farButton" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '远处景点' }}</button>
         <button type="button" class="pe-link" :disabled="!!busy" @click="regeocode">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
         <button v-if="restore" type="button" class="pe-link" :disabled="saving" v-tooltip="group.autoName ? `自动：${group.autoName}` : ''" @click="apply(restore, null)">恢复自动地名</button>
       </PlacePicker>
-      <p v-if="farOpen && !far.length" class="pe-hint" role="status">附近 3 公里内没有找到知名景点</p>
     </template>
     <p v-else-if="error" class="pe-hint pe-err" role="alert">{{ error }}</p>
     <div v-show="group" ref="mapHost" class="pe-map"></div>
@@ -122,7 +127,6 @@ watch(() => [props.groupId, props.rev, props.handName] as const, async ([id, rev
 }, { immediate: true })
 
 // ---- 地名列表：附近的常用地点、手写过的名字、地图服务查到的候选 ----
-const FIRST = 5
 const formatDistance = (d: number) => (d < 1000 ? `${Math.round(d)} 米` : `${(d / 1000).toFixed(1)} 公里`)
 const isFar = (c: PlaceCandidate) => c.source.endsWith('-far')
 function candidateMeta(c: PlaceCandidate) {
@@ -147,23 +151,21 @@ const far = computed(() => {
   const g = group.value
   return g ? g.candidates.filter(isFar).map(c => candidate(c, g, 'far')) : []
 })
-const more = computed(() => hands.value.length > FIRST || nearby.value.length > FIRST)
 const choice = computed<PlaceChoice | null>(() => (name.value && group.value ? {
   ...nameChoice(name.value), kind: draft.value?.kind ?? 'current', lat: group.value.lat, lng: group.value.lng, auto: name.value === group.value.autoName,
 } : null))
-function sections(q: string, expanded: boolean): PlaceChoice[][] {
+function sections(q: string): PlaceChoice[][] {
   const g = group.value
   if (!g) return []
-  const cut = <T extends { name: string | null }>(list: T[]) => (q || expanded ? list : list.filter((c, i) => i < FIRST || c.name === name.value))
   const favorites = nearbyFavorites(props.favorites, g).map(f => ({ ...f, originalNames: originals.value.get(f.name) ?? [] }))
   const distant = visibleFar(far.value, q, farOpen.value, name.value)
   // 保存过的景点也会出现在手写名单里。展开或搜索到它时只在远处景点里列一次。
   const distantNames = new Set(distant.map(c => c.name))
   return [
     matchFavorites(favorites, q).map(favoriteChoice),
-    cut(matchNames(hands.value, q)).filter(h => !distantNames.has(h.name))
+    matchNames(hands.value, q).filter(h => !distantNames.has(h.name))
       .map(h => ({ ...handChoice(h), auto: h.name === g.autoName })),
-    cut(matchNames(nearby.value, q)),
+    matchNames(nearby.value, q),
     distant,
   ]
 }
@@ -226,6 +228,13 @@ async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>,
   } finally {
     if (mine === token) busy.value = ''
   }
+}
+const farButton = ref<HTMLButtonElement | null>(null)
+async function closeFar() {
+  farOpen.value = false
+  await nextTick()
+  farButton.value?.focus({ preventScroll: true })
+  farButton.value?.scrollIntoView({ block: 'nearest' })
 }
 function openFar() {
   farOpen.value = true
