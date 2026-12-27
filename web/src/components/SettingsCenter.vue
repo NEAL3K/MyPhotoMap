@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
 })
 
 // 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
-const onMap = computed(() => route.path === '/map' || route.path === '/celestial')
+const onMap = computed(() => route.path === '/map')
 </script>
 
 <style scoped>

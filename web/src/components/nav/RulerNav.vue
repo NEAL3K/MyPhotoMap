@@ -90,13 +90,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { rulerLayout } from '../../utils/rulerLayout'
 
 // day：日间模式改用深色墨与深琥珀
 // dayClipPath：日间模式下顶栏背后一部分是宇宙、一部分是地球时传入（足迹页）。
 //   此时由 cosmos-layer（宇宙浅色）与 day-layer（地球深色）按互补裁剪贴合地球边缘渲染。
 //   'none' 表示整条都在地球上，'inset(100%)' 表示整条都在宇宙里
 //
-// 所有浅色字的部分（夜间标尺、星图、卫星底图，以及日间双层里宇宙区的 cosmos-layer）都带 legible 加强样式：
+// 所有浅色字的部分（夜间标尺、卫星和夜景底图，以及日间双层里宇宙区的 cosmos-layer）都带 legible 加强样式：
 //   未选中的文字与刻度提实，并配一圈极轻的暗色晕边（与 day-layer 的浅晕边对称），叠在影像、星空或亮色地图上都看得清。
 //   日间深墨色字的部分（单层日间标尺、双层里地球区的 day-layer）与日间双层下的语言按钮保持日间原样
 const props = defineProps<{ day?: boolean; dayClipPath?: string | null }>()
@@ -120,16 +121,9 @@ const items = [
   { to: '/gallery', label: '画廊' },
   { to: '/albums', label: '相册' },
   { to: '/map', label: '足迹' },
-  { to: '/celestial', label: '星图' },
 ]
 
-// 25 个刻度：k%6===3 为长刻度，k%6===0 为中刻度，其余短刻度
-const ticks = Array.from({ length: 25 }, (_, k) => ({
-  k,
-  left: `${(k / 24) * 100}%`,
-  // 长 / 中 / 短刻度高度；最长值要与 .ticks 的 height 一致
-  h: `${k % 6 === 3 ? 12 : k % 6 === 0 ? 8 : 4}px`,
-}))
+const { ticks, centers } = rulerLayout(items.length)
 
 const route = useRoute()
 // 按路径前缀匹配当前页；未匹配时停在第一格
@@ -143,7 +137,7 @@ const shownIndex = ref(lastIndex ?? activeIndex.value)
 watch(shownIndex, (i) => { lastIndex = i }, { immediate: true })
 watch(activeIndex, (i) => { if (ready.value) move(i) })
 
-const ptrLeft = computed(() => `${((shownIndex.value + 0.5) / items.length) * 100}%`)
+const ptrLeft = computed(() => centers[shownIndex.value])
 
 function move(i: number) {
   shownIndex.value = i
@@ -220,7 +214,7 @@ let lastIndex: number | null = null
   right: 0;
   top: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(v-bind("items.length"), 1fr);
 }
 
 .label {
@@ -258,6 +252,7 @@ let lastIndex: number | null = null
   position: absolute;
   top: 0;
   width: 1px;
+  transform: translateX(-50%);
   background: var(--rn-muted);
   opacity: 0.55;
 }
@@ -278,7 +273,7 @@ let lastIndex: number | null = null
   top: 52px; /* 约等于 .ticks 的 top + 最长刻度 + 2px */
   width: 0;
   height: 0;
-  margin-left: -7px; /* 等于三角半宽，保证居中 */
+  transform: translateX(-50%);
   border-left: 7px solid transparent; /* 三角半宽 */
   border-right: 7px solid transparent; /* 三角半宽 */
   border-bottom: 10px solid var(--rn-accent); /* 三角高度 */
