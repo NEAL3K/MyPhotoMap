@@ -1,3 +1,4 @@
+import { ui, isEnglish } from '../composables/uiText'
 /**
  * 0 张结果时的放宽建议计算（纯函数，无 Vue 依赖，便于直接单测）。
  * 按顺序只返回第一种成立的情况：
@@ -48,9 +49,9 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
     case 'focal': return formatFocalChip(filter)
     case 'slot': return formatSlotChip(filter)
     case 'orientation': return formatOrientationChip(filter)
-    case 'edited': return '成片'
+    case 'edited': return ui('成片')
     case 'raw': return DIM_LABELS.raw
-    case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join('、'))
+    case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join(isEnglish.value ? ', ' : '、'))
   }
 }
 
@@ -60,7 +61,7 @@ export function computeZeroAdvice(filter: PhotoFilter, facets: AlbumFacetsResult
 
   const stale = facets.staleValues ?? []
   if (stale.length > 0) {
-    const namesText = stale.map((s) => `「${s.label}」`).join('、')
+    const namesText = stale.map((s) => isEnglish.value ? `“${s.label}”` : `「${s.label}」`).join(isEnglish.value ? ', ' : '、')
     return { kind: 'stale', staleValues: stale, namesText }
   }
 

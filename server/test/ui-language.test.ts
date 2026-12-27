@@ -8,6 +8,8 @@ import { lightLabel } from '../../web/src/utils/nightLights'
 import { formatExposureProgram, formatWhiteBalance } from '../../web/src/utils/shootingInfo'
 import { summaryText } from '../../web/src/components/gallery/sidebarStats'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
+import { DIM_LABELS, filterSignature, formatDateChip, formatNameChip, formatSlotChip } from '../../web/src/utils/filterSummary'
+import { UNKNOWN_DAY } from '../../web/src/utils/albumFilter'
 import type { Photo } from '../../web/src/stores/photos'
 
 test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
@@ -36,9 +38,23 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(button.value, '保存方式')
     assert.equal(suggestion.value.meta, '前 2 分钟')
     assert.equal(isEnglish.value, false)
+    const filter = { dateRanges: [{ from: '2025-12-31', to: '2026-01-01' }], timeSlots: ['dawn'], fileNames: ['相册{0}'] }
+    const signature = filterSignature(filter)
+    const date = computed(() => formatDateChip(filter))
+    const slot = computed(() => formatSlotChip(filter))
+    assert.equal(slot.value, '清晨')
+    assert.equal(date.value, '2025 年 12 月 31 日–2026 年 1 月 1 日')
     root.lang = 'EN-gb'
     changed()
     assert.equal(button.value, 'Save options')
+    assert.equal(date.value, 'Dec 31, 2025–Jan 1, 2026')
+    assert.equal(slot.value, 'Early morning')
+    assert.equal(formatNameChip(filter.fileNames[0]), 'File name contains 相册{0}')
+    assert.equal(ui('{0} 张', 1), '1 photo')
+    assert.equal(ui('{0} 张', 0), '0 photos')
+    assert.equal(DIM_LABELS.folder, 'Folder')
+    assert.equal(UNKNOWN_DAY, '未知日期')
+    assert.equal(filterSignature(filter), signature)
     assert.equal(groups.value[0].title, 'Taken around this time')
     assert.equal(groups.value[0].items[0].label, name)
     assert.equal(groups.value[0].items[0].c, choice)
@@ -70,6 +86,9 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(summaryText(days, 'month'), '拍摄 1 天 · 1 张')
     assert.equal(formatExposureProgram('Aperture-priority AE'), '光圈优先')
     assert.equal(formatWhiteBalance('Auto', 5200), '自动 · 5200K')
+    assert.equal(slot.value, '清晨')
+    assert.equal(DIM_LABELS.folder, '文件夹')
+    assert.equal(date.value, '2025 年 12 月 31 日–2026 年 1 月 1 日')
   } finally {
     root.lang = 'zh-CN'
     changed()

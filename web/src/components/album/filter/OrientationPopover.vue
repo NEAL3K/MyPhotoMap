@@ -1,11 +1,11 @@
 <template>
   <div class="or">
     <div class="or-head">
-      <span class="or-title">构图</span>
-      <button type="button" class="or-clear" :style="hasOrient ? undefined : { visibility: 'hidden' }" :tabindex="hasOrient ? 0 : -1" @click="clearOrient">清空</button>
+      <span class="or-title">{{ ui('构图') }}</span>
+      <button type="button" class="or-clear" :style="hasOrient ? undefined : { visibility: 'hidden' }" :tabindex="hasOrient ? 0 : -1" @click="clearOrient">{{ ui('清空') }}</button>
     </div>
 
-    <div class="or-grid" role="group" aria-label="选择构图方向">
+    <div class="or-grid" role="group" :aria-label="ui('选择构图方向')">
       <button
         v-for="o in options"
         :key="o.key"
@@ -35,6 +35,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 /**
  * 构图编辑浮层：横、竖、方三个比例线条图形按钮，可多选，0 张变灰不可选。
  */

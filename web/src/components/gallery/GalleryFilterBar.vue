@@ -11,7 +11,7 @@
         disable-empty-edited
         :flip="false"
         variant="bar"
-        aria-label="画廊筛选条件"
+        :aria-label="ui('画廊筛选条件')"
         @change="onSentenceChange"
         @open-dim="onOpenDim"
         @request-facets="emit('request-facets')"
@@ -23,8 +23,8 @@
           v-model="query"
           type="text"
           class="gf-input"
-          placeholder="搜文件名、地点、器材、日期…"
-          aria-label="搜文件名、地点、器材、日期"
+          :placeholder="ui('搜文件名、地点、器材、日期…')"
+          :aria-label="ui('搜文件名、地点、器材、日期')"
           maxlength="255"
           role="combobox"
           aria-autocomplete="list"
@@ -42,10 +42,10 @@
 
     <div class="gf-side">
       <template v-if="hasCondition">
-        <button type="button" class="gf-btn primary" @click="emit('save-album')">存成相册</button>
-        <button type="button" class="gf-btn ghost" @click="onClear">清空</button>
+        <button type="button" class="gf-btn primary" @click="emit('save-album')">{{ ui('存成相册') }}</button>
+        <button type="button" class="gf-btn ghost" @click="onClear">{{ ui('清空') }}</button>
       </template>
-      <button v-else type="button" class="gf-btn ghost" @click="onClose">收起</button>
+      <button v-else type="button" class="gf-btn ghost" @click="onClose">{{ ui('收起筛选') }}</button>
     </div>
 
     <!-- 搜索建议浮层（Teleport 到 body，避免被父容器裁剪） -->
@@ -57,7 +57,7 @@
           class="gf-sg"
           :style="suggStyle"
         >
-          <div v-if="suggestions.length" :id="listboxId" class="gf-opts" role="listbox" aria-label="搜索建议">
+          <div v-if="suggestions.length" :id="listboxId" class="gf-opts" role="listbox" :aria-label="ui('搜索建议')">
             <div
               v-for="(s, i) in suggestions"
               :id="`${listboxId}-opt-${i}`"
@@ -69,13 +69,13 @@
               @mouseenter="activeIdx = i"
               @mousedown.prevent="pickSuggestion(s)"
             >
-              <span class="gf-k">{{ s.kind }}</span>
+              <span class="gf-k">{{ ui(s.kind) }}</span>
               <span class="gf-lbl" v-tooltip.overflow="s.label">{{ s.label }}</span>
               <span v-if="s.path" class="gf-path" v-tooltip.overflow="s.path">{{ s.path }}</span>
               <span class="gf-n">{{ s.count }}</span>
             </div>
           </div>
-          <div v-else class="gf-empty-s">没有匹配的文件名、地点、器材或日期。</div>
+          <div v-else class="gf-empty-s">{{ ui('没有匹配的文件名、地点、器材或日期。') }}</div>
         </div>
       </Transition>
     </Teleport>
@@ -83,6 +83,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /**
  * 画廊筛选栏：
  * - 固定两行：第一行只放一句话条件（复用 FilterSentence.vue），第二行单独放搜索输入框；

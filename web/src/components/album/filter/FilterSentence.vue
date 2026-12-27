@@ -1,19 +1,19 @@
 <template>
-  <div ref="sentenceEl" class="sf-sentence" :class="`is-${variant}`" role="group" :aria-label="ariaLabel">
+  <div ref="sentenceEl" class="sf-sentence" :class="`is-${variant}`" role="group" :aria-label="ariaLabel || ui('筛选条件')">
     <span v-for="slot in SENTENCE_SLOTS" :key="slot.dim" class="sf-seg" :data-fx="`slot:${slot.dim}`">
       <span v-if="connectorOf(slot.dim, slot.before)" class="sf-conn">{{ connectorOf(slot.dim, slot.before) }}</span>
 
       <span
         v-if="slot.dim === 'edited' && isEditedDisabled"
         class="tip-host sf-chip-wrap is-empty is-disabled"
-        v-tooltip="'当前条件下没有成片'"
+        v-tooltip="ui('当前条件下没有成片')"
       >
         <button
           :ref="(el) => setChipRef(slot.dim, el)"
           type="button"
           class="sf-chip is-empty is-toggle is-disabled"
           disabled
-          :aria-label="'当前条件下没有成片'"
+          :aria-label="ui('当前条件下没有成片')"
         >
           <span class="sf-plus" aria-hidden="true">+</span>
           <span class="sf-chip-txt">{{ DIM_LABELS.edited }}</span>
@@ -40,7 +40,7 @@
           v-if="filled(slot.dim)"
           type="button"
           class="sf-chip-x"
-          :aria-label="`移除${DIM_LABELS[slot.dim]}条件`"
+          :aria-label="ui('移除{0}条件', DIM_LABELS[slot.dim])"
           tabindex="-1"
           @click.stop="onRemoveDim(slot.dim)"
         >
@@ -56,7 +56,7 @@
           <button
             type="button"
             class="sf-chip is-name"
-            :aria-label="`${c.label}，按退格移除`"
+            :aria-label="ui('{0}，按退格移除', c.label)"
             @keydown="onExtraKey($event, c)"
           >
             <span class="sf-chip-txt" v-tooltip.overflow="c.label">{{ c.label }}</span>
@@ -64,7 +64,7 @@
           <button
             type="button"
             class="sf-chip-x"
-            :aria-label="`移除条件：${c.label}`"
+            :aria-label="ui('移除条件：{0}', c.label)"
             tabindex="-1"
             @click.stop="removeExtra(c)"
           >
@@ -75,7 +75,7 @@
         </span>
       </template>
 
-      <span v-if="slot.dim === 'edited'" class="sf-tail">{{ SENTENCE_TAIL }}</span>
+      <span v-if="slot.dim === 'edited'" class="sf-tail">{{ isEnglish ? 'photos' : SENTENCE_TAIL }}</span>
     </span>
 
     <slot name="tail" />
@@ -89,7 +89,7 @@
           class="fp-panel"
           :style="popoverStyle"
           role="dialog"
-          :aria-label="`编辑${DIM_LABELS[openDim]}`"
+          :aria-label="ui('编辑{0}', DIM_LABELS[openDim])"
         >
           <p v-if="facetsError" class="fp-err">{{ facetsError }}</p>
           <FolderTreePopover
@@ -139,7 +139,7 @@
             :options="facets?.orientations ?? []"
             @change="applyNextFilter"
           />
-          <span v-if="facetsLoading" class="fp-loading" aria-hidden="true">更新计数…</span>
+          <span v-if="facetsLoading" class="fp-loading" aria-hidden="true">{{ ui('更新计数…') }}</span>
         </div>
       </Transition>
     </Teleport>
@@ -147,6 +147,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../../composables/uiText'
 /**
  * 共用的「一句话」条件组件：新建相册、相册设置、建议确认（经 AlbumFields）与画廊筛选栏共用。
  * - 所有空位固定显示、留在原位，加条件不换版式。
@@ -209,7 +210,6 @@ const props = withDefaults(defineProps<{
   flip: true,
   variant: 'dialog',
   disableEmptyEdited: false,
-  ariaLabel: '筛选条件',
 })
 
 const emit = defineEmits<{
@@ -226,6 +226,7 @@ const setChipRef = (dim: SentenceDim, el: unknown) => {
 }
 
 function connectorOf(dim: SentenceDim, fallback: string): string {
+  if (isEnglish.value) return dim === 'folder' ? 'From' : dim === 'date' && props.dateConnector ? 'include' : dim === 'place' ? 'in' : dim === 'gear' ? 'with' : ''
   return dim === 'date' ? props.dateConnector : fallback
 }
 
@@ -236,10 +237,10 @@ const isEditedDisabled = computed(() =>
 )
 
 function chipAria(dim: SentenceDim): string {
-  if (dim === 'edited') return filled(dim) ? '只看成片，点击或按退格移除' : '添加成片条件'
+  if (dim === 'edited') return filled(dim) ? ui('只看成片，点击或按退格移除') : ui('添加成片条件')
   return filled(dim)
-    ? `${DIM_LABELS[dim]}：${chipText(dim)}，点击编辑，按退格移除`
-    : `添加${DIM_LABELS[dim]}条件`
+    ? ui('{0}：{1}，点击编辑，按退格移除', DIM_LABELS[dim], chipText(dim))
+    : ui('添加{0}条件', DIM_LABELS[dim])
 }
 
 function chipText(dim: SentenceDim): string {
@@ -252,7 +253,7 @@ function chipText(dim: SentenceDim): string {
     case 'focal': return formatFocalChip(f)
     case 'slot': return formatSlotChip(f)
     case 'orientation': return formatOrientationChip(f)
-    case 'edited': return '成片'
+    case 'edited': return ui('成片')
     case 'raw': return DIM_LABELS.raw
     case 'name': return (f.fileNames ?? []).map(formatNameChip).join('、')
   }

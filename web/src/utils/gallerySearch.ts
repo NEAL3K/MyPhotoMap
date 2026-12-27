@@ -1,3 +1,4 @@
+import { ui } from '../composables/uiText'
 /**
  * 画廊筛选搜索建议：从分面结果（AlbumFacetsResult）就地构建候选并匹配（纯函数，无 Vue 依赖）。
  * 匹配范围：国家、城市、地名、地点组、相机、镜头、文件夹、RAW、年、月、日期。
@@ -255,7 +256,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
       id: `date:${d.day}`,
       dim: 'date',
       kind: '日期',
-      label: `${yy} 年 ${mm} 月 ${dd} 日`,
+      label: ui('{0} 年 {1} 月 {2} 日', yy, mm, dd),
       path: d.topCity ?? undefined,
       count: d.count,
       matchKey: `${d.day} ${yy}年${mm}月${dd}日`,
@@ -267,7 +268,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
       id: `year:${y}`,
       dim: 'date',
       kind: '年',
-      label: `${y} 年`,
+      label: ui('{0} 年', y),
       count,
       matchKey: `${y} ${y}年`,
       payload: { type: 'date', range: { from: `${y}-01-01`, to: `${y}-12-31` } },
@@ -279,7 +280,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
       id: `month:${ym}`,
       dim: 'date',
       kind: '月',
-      label: `${yy} 年 ${mm} 月`,
+      label: ui('{0} 年 {1} 月', yy, mm),
       count,
       matchKey: `${ym} ${yy}年${mm}月 ${mm}月`,
       payload: { type: 'date', range: { from: `${ym}-01`, to: monthEndIso(yy, mm) } },
@@ -379,7 +380,7 @@ export function withFileNameSuggestion(
       id: 'filename',
       dim: 'name',
       kind: '文件名',
-      label: `含「${text}」`,
+      label: ui('含「{0}」', text),
       path: fresh ? examples : undefined,
       count: fresh ? match.count : undefined,
       matchKey: text,

@@ -125,15 +125,15 @@
           <GalleryEmptyState v-if="!loading && !error && photos.length === 0" />
           <div v-else-if="showZeroResult" class="zero">
             <template v-if="zeroAdvice.kind === 'stale'">
-              <p class="zero-line">没有符合条件的照片。</p>
-              <p class="zero-line">{{ zeroAdvice.namesText }} 在图库里已经没有照片，可能已删除或移出图库。</p>
+              <p class="zero-line">{{ ui('没有符合条件的照片。') }}</p>
+              <p class="zero-line">{{ ui('{0} 在图库里已经没有照片，可能已删除或移出图库。', zeroAdvice.namesText) }}</p>
               <div class="zero-row">
-                <button type="button" class="pill" @click="onDropStale">去掉{{ zeroAdvice.namesText }}</button>
-                <button type="button" class="pill ghost" @click="clearFilter">清空条件</button>
+                <button type="button" class="pill" @click="onDropStale">{{ ui('去掉{0}', zeroAdvice.namesText) }}</button>
+                <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
               </div>
             </template>
             <template v-else-if="zeroAdvice.kind === 'one'">
-              <p class="zero-line">没有符合条件的照片。去掉下面任意一项就有：</p>
+              <p class="zero-line">{{ ui('没有符合条件的照片。去掉下面任意一项就有：') }}</p>
               <div class="zero-row">
                 <button
                   v-for="item in zeroAdvice.items"
@@ -142,16 +142,16 @@
                   class="pill"
                   @click="onDropDim(item.dim, item.value)"
                 >
-                  去掉「{{ item.label }}」<span class="zero-n">{{ item.count }} 张</span>
+                  {{ ui('去掉「{0}」', item.label) }}<span class="zero-n">{{ ui('{0} 张', item.count) }}</span>
                 </button>
               </div>
               <div class="zero-row">
-                <button type="button" class="pill ghost" @click="clearFilter">清空条件</button>
+                <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
               </div>
             </template>
             <template v-else-if="zeroAdvice.kind === 'two'">
-              <p class="zero-line">没有符合条件的照片，去掉任何一项也还是 0 张。</p>
-              <p class="zero-line">同时去掉两项才有：</p>
+              <p class="zero-line">{{ ui('没有符合条件的照片，去掉任何一项也还是 0 张。') }}</p>
+              <p class="zero-line">{{ ui('同时去掉两项才有：') }}</p>
               <div class="zero-row">
                 <button
                   v-for="item in zeroAdvice.items"
@@ -160,17 +160,17 @@
                   class="pill"
                   @click="onDropDims(item.dims, item.values)"
                 >
-                  去掉「{{ item.labels[0] }}」和「{{ item.labels[1] }}」<span class="zero-n">{{ item.count }} 张</span>
+                  {{ ui('去掉「{0}」和「{1}」', item.labels[0], item.labels[1]) }}<span class="zero-n">{{ ui('{0} 张', item.count) }}</span>
                 </button>
               </div>
               <div class="zero-row">
-                <button type="button" class="pill ghost" @click="clearFilter">清空条件</button>
+                <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
               </div>
             </template>
             <template v-else>
-              <p class="zero-line">没有符合条件的照片，去掉其中两项也还是没有。</p>
+              <p class="zero-line">{{ ui('没有符合条件的照片，去掉其中两项也还是没有。') }}</p>
               <div class="zero-row">
-                <button type="button" class="pill ghost" @click="clearFilter">清空条件</button>
+                <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
               </div>
             </template>
           </div>
@@ -240,27 +240,27 @@
       :all-selected="allSelected" @all="toggleSelectAll" @exit="exitSelectMode">
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'add' }" :disabled="!selectedPhotoIds.length"
-            @click="togglePicker('add')">加入相册…</button>
+            @click="togglePicker('add')">{{ ui('加入相册…') }}</button>
           <AlbumPicker v-if="picker === 'add'" mode="add" variant="gallery" placement="up" align="left"
             :photo-ids="selectedPhotoIds" @close="picker = null" @notice="notify" />
         </div>
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'remove' }" :disabled="!selectedPhotoIds.length"
-            @click="togglePicker('remove')">移出相册…</button>
+            @click="togglePicker('remove')">{{ ui('移出相册…') }}</button>
           <AlbumPicker v-if="picker === 'remove'" mode="remove" variant="gallery" placement="up" align="left"
             :photo-ids="selectedPhotoIds" @close="picker = null" @notice="notify" />
         </div>
         <button class="pill" :disabled="!selectedPhotoIds.length || moving" @click="moveSelection">
-          {{ restoring ? '恢复' : '放进垃圾桶' }}
+          {{ restoring ? ui('恢复') : ui('放进垃圾桶') }}
         </button>
     </SelectionBar>
-    <ConfirmDialog v-if="pendingIds" :title="`把 ${pendingIds.length} 张照片放进垃圾桶？`" confirm-label="放进垃圾桶"
+    <ConfirmDialog v-if="pendingIds" :title="ui('把 {0} 张照片放进垃圾桶？', pendingIds.length)" :confirm-label="ui('放进垃圾桶')"
       danger skip-id="trash.put" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
     <AlbumToast :notice="notice" variant="gallery" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
     <AlbumMenu v-if="cardMenu" :key="cardMenu.id" :items="cardMenu.items" :x="cardMenu.x" :y="cardMenu.y"
-      label="照片菜单" @select="onCardMenuSelect" @close="cardMenu = null" />
+      :label="ui('照片菜单')" @select="onCardMenuSelect" @close="cardMenu = null" />
     <PointAlbumPicker v-if="pointPicker" :key="pointPicker.id" :x="pointPicker.x" :y="pointPicker.y"
       :photo-ids="pointPicker.ids" @close="pointPicker = null" @notice="notify" />
 
@@ -581,7 +581,7 @@ function onDropDims(dims: [FacetDimKey, FacetDimKey], values?: [string | undefin
 
 function onAlbumCreated(album: AlbumSummary) {
   createOpen.value = false
-  notify(`已创建相册「${album.name}」`)
+  notify(ui('已创建相册「{0}」', album.name))
 }
 
 // 浏览器前进 / 后退时同步网址里的条件
@@ -758,20 +758,20 @@ async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmCho
       void rememberConfirm(remember)
     }
     exitSelectMode()
-    notify(`${restore ? '已恢复' : '已放进垃圾桶'} ${ids.length} 张`, false, {
-      label: '撤销',
+    notify(ui(restore ? '已恢复 {0} 张' : '已放进垃圾桶 {0} 张', ids.length), false, {
+      label: ui('撤销'),
       run: async () => {
         clearNotice()
         try {
           if (undo) await trash.add(undo)
           else await trash.putBack(ids)
         } catch (e) {
-          notify(`撤销失败：${(e as Error).message}`, true)
+          notify(ui('撤销失败：{0}', (e as Error).message), true)
         }
       },
     })
   } catch (e) {
-    showResult(`操作失败：${(e as Error).message}`, true)
+    showResult(ui('操作失败：{0}', (e as Error).message), true)
   } finally {
     moving.value = false
   }
@@ -877,14 +877,14 @@ function openCardMenu(photo: Photo, e: MouseEvent) {
   // 在已选的多张上右键：针对全部已选
   const items: AlbumMenuItem[] = isSelected && selected.value.size > 1
     ? [
-        { key: 'add-selected', label: '加入相册…' },
-        { key: 'clear-selected', label: '取消选择' },
+        { key: 'add-selected', label: ui('加入相册…') },
+        { key: 'clear-selected', label: ui('取消选择') },
       ]
     : [
-        { key: 'open', label: '打开' },
-        { key: 'select', label: isSelected ? '取消选择' : '选择' },
-        { key: 'add', label: '加入相册…' },
-        { key: 'portfolio', label: photo.isFinal ? '取消成片' : '标为成片' },
+        { key: 'open', label: ui('打开') },
+        { key: 'select', label: isSelected ? ui('取消选择') : ui('选择') },
+        { key: 'add', label: ui('加入相册…') },
+        { key: 'portfolio', label: photo.isFinal ? ui('取消成片') : ui('标为成片') },
       ]
   picker.value = null
   pointPicker.value = null
@@ -911,9 +911,9 @@ async function togglePortfolio(photo: Photo) {
   const on = !!photo.isFinal
   try {
     await store.setPortfolioPick(photo.id, on ? 'exclude' : 'add')
-    notify(on ? '已取消成片' : '已标为成片')
+    notify(on ? ui('已取消成片') : ui('已标为成片'))
   } catch {
-    notify(on ? '取消成片失败' : '标为成片失败', true)
+    notify(on ? ui('取消成片失败') : ui('标为成片失败'), true)
   }
 }
 

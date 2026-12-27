@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { filterText } from '../locales/filter'
 
 // 网页已有的 lang 决定界面文字。足迹页的中 / En 单独控制地图标注。
 const english = ref(false)
@@ -14,6 +15,7 @@ export function observeLanguage(root: HTMLElement) {
 
 // 只接收明确的界面文案。照片标题、地名、相册名等原样插入，不能按内容替换。
 const translations = {
+  ...filterText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',
   '相册': 'Albums',
@@ -299,8 +301,17 @@ const translations = {
   '画廊工具': 'Gallery tools',
 }
 
-export function ui(key: keyof typeof translations) {
-  return isEnglish.value ? translations[key] : key
+// 只在固定文案里解析占位符，替换后的用户文字不再参与匹配。
+// {0} 为原值，{0:month} 为月份，{0:day|days} 只按数量选择单复数。
+export function ui(key: keyof typeof translations, ...values: (string | number)[]) {
+  const text = isEnglish.value ? translations[key] : key
+  if (!values.length) return text
+  return text.replace(/\{(\d+)(?::([^|}]+)(?:\|([^}]*))?)?\}/g, (_, index, format, plural) => {
+    const value = values[Number(index)]
+    if (format === 'month') return monthName(String(value))
+    if (plural !== undefined) return Number(value) === 1 ? format : plural
+    return String(value)
+  })
 }
 
 export function photoCountText(n: number, zhUnit = '张') {
