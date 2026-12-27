@@ -23,3 +23,9 @@ export async function mapPhotoList<T extends { id: string }>(
     return photo
   })
 }
+
+/** 保持打开时的顺序和对象。当前照片消失时让共享查看器按编号关闭，不能用原下标替换。 */
+export function remainingPhotos<T extends { id: string }>(opened: T[], locations: { id: string }[]): T[] {
+  const present = new Set(locations.map(p => p.id))
+  return opened.filter(p => present.has(p.id))
+}

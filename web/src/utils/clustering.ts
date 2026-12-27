@@ -98,3 +98,7 @@ export function photosToMarkers(photos: any[]): PhotoMarker[] {
     }))
 }
 
+/** 位置接口为夜景增加的地名不进入标准、卫星气泡的单张预览。 */
+export function bubbleMarker({ city, country, locationName, ...marker }: PhotoMarker): PhotoMarker {
+  return marker
+}

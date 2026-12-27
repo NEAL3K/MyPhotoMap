@@ -2,9 +2,9 @@ import { indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, 
 import { mapPhotoList } from '../../web/src/utils/mapPhotoList'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FADE_END, FADE_MID, FADE_START, LANDING_MIN_ZOOM, buildLights, buildSpots, lightCity, lightLabel, lightStrength, lightsShare } from '../../web/src/utils/nightLights'
+import { FADE_END, FADE_MID, FADE_START, LANDING_MIN_ZOOM, buildLights, buildSpots, lightDestination, lightCity, lightLabel, lightStrength, lightsShare } from '../../web/src/utils/nightLights'
 import { basemapConfig, sanitizeLayers } from '../../web/src/utils/globeLayers'
-import type { PhotoMarker } from '../../web/src/utils/clustering'
+import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../../web/src/utils/clustering'
 
 let seq = 0
 const photo = (longitude: number, latitude: number, city: string | null = '甲市', extra: Partial<PhotoMarker> = {}): PhotoMarker =>
@@ -174,4 +174,34 @@ test('自动飞行和触屏拖动仍隐藏光圈，地图平移后按新位置�
   const at = { x: 90, y: 90 }
   assert.equal(indexSpots([hit(90, 90, p)])(at).length, 1)
   assert.equal(indexSpots([hit(150, 90, p)])(at).length, 0)
+})
+
+test('点灯取景失败、缺中心或范围过大时回到灯心，正常取景保留中心和缩放', () => {
+  const center: [number, number] = [2, 3]
+  const fallback: [number, number] = [4, 5]
+  for (const fit of [undefined, null, { zoom: 12 }, { center }, { center, zoom: NaN }, { center, zoom: 6 }]) {
+    assert.deepEqual(lightDestination(fit, fallback), { center: fallback, zoom: LANDING_MIN_ZOOM })
+  }
+  const fit = { center, zoom: 12 }
+  assert.deepEqual(lightDestination(fit, fallback), fit)
+})
+
+test('标准和卫星的气泡不展示夜景新增的城市，夜景仍按城市分灯', () => {
+  const [marker] = photosToMarkers([photo(10, 20, '甲市', { locationName: '甲地', thumbnailUrl: '/demo.jpg' })])
+  const bubble = bubbleMarker(marker)
+  assert.equal(bubble.city, undefined)
+  assert.equal(bubble.thumbnailUrl, marker.thumbnailUrl)
+  assert.equal(buildLights([marker])[0].name, '甲市')
+})
+
+test('城市为空时改地点名，光圈和灯名一起更新，已有城市时保留城市灯名', async () => {
+  const { patchPhotos } = await import('../../web/src/utils/photoSync')
+  const markers = [photo(10, 20, null, { locationName: '原名' })]
+  const patch = [{ id: markers[0].id, locationName: '新名' }]
+  assert.equal(patchPhotos(markers, patch), true)
+  assert.equal(buildLights(markers)[0].name, '新名')
+  assert.equal(ringGroup([hit(0, 0, ...markers)]).name, '新名')
+  assert.equal(patchPhotos(markers, patch), false)
+  markers[0].city = '甲市'
+  assert.equal(buildLights(markers)[0].name, '甲市')
 })

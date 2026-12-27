@@ -38,16 +38,16 @@ import {
   chronological, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation,
   type RingMotion, RING_RADIUS, type Hit, type Pixel,
 } from '../utils/nightRing'
-import { mapPhotoList } from '../utils/mapPhotoList'
+import { mapPhotoList, remainingPhotos } from '../utils/mapPhotoList'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
 import { useNavStyle } from '../composables/navStyle'
-import { photosToMarkers, type PhotoMarker } from '../utils/clustering'
+import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../utils/clustering'
 import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import {
-  buildSpots, SPOT_LAYERS, SPOTS_SOURCE_ID, LANDING_MAX_ZOOM, LANDING_MIN_ZOOM, LIGHT_LAYERS, LIGHTS_SOURCE_ID,
+  buildSpots, SPOT_LAYERS, SPOTS_SOURCE_ID, LANDING_MAX_ZOOM, lightDestination, LIGHT_LAYERS, LIGHTS_SOURCE_ID,
   NIGHT_GROUND_LAYERS, NIGHT_PLACES_LAYER, NIGHT_PLACES_SOURCE, NIGHT_PLACES_SOURCE_ID,
   NIGHT_RELIEF_SOURCE, NIGHT_RELIEF_SOURCE_ID,
   buildLights, lightLabel, lightsGeoJSON, lightsOpacity, lightsShare, type NightLight,
@@ -57,7 +57,7 @@ import { useMotion } from '../composables/motion'
 import { useMapboxToken } from '../composables/mapboxToken'
 import { useMapWithToken } from '../composables/useMapWithToken'
 import { useAppEvents } from '../composables/appEvents'
-import { isFullChange } from '../utils/photoSync'
+import { isFullChange, patchPhotos } from '../utils/photoSync'
 import {
   DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
   startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
@@ -242,7 +242,7 @@ const computeAndUpdate = () => {
     return {
       key: `${minId}:${maxId}:${count}`,
       lngLat: [nd.lon, nd.lat],
-      marker: nd.children[0],
+      marker: bubbleMarker(nd.children[0]),
       photos: nd.children,
       isCluster: count > 1,
       count,
@@ -339,7 +339,7 @@ function visibleHits(m: mapboxgl.Map): Hit[] {
   return hits
 }
 function prepareKeyboard() {
-  if (map && onNight.value && markersVisible.value && map.getCanvas().matches(':focus-visible')) {
+  if (map && onNight.value && markersVisible.value && (keyboardHits.value.length || map.getCanvas().matches(':focus-visible'))) {
     keyboardHits.value = visibleHits(map)
   }
 }
@@ -387,33 +387,46 @@ function onLightClick(e: mapboxgl.MapMouseEvent) {
   if (hovered.value) activate(hovered.value)
   else if (!touch) openRing()
 }
-usePhotosStore().$onAction(action => {
-  if (action.name === 'applyMark' || action.name === 'applyPlaces') {
-    if (action.name === 'applyMark') {
-      const mark = action.args[0]
-      const marker = markersData.find(p => p.id === mark.id)
-      if (marker) { marker.isFinal = mark.isFinal; refreshRing() }
+const photoStore = usePhotosStore()
+let revision = 0
+photoStore.$onAction(action => {
+  if (action.name !== 'applyMark' && action.name !== 'applyPlaces') return
+  const places = action.name === 'applyPlaces'
+  const version = photoStore.version
+  const changes = action.name === 'applyMark' ? [action.args[0]] : action.args[1]
+  action.after(() => {
+    // 地名接口响应和推送可能重复，沿用 store 的 rev 去重结果。
+    if (places && version === photoStore.version) return
+    revision++
+    patchPhotos(viewerPhotos.value, changes)
+    if (!patchPhotos(markersData, changes)) return
+    locationsSig = ''
+    if (places) {
+      // 城市名缺失时灯名可能来自同一地点。只用现有照片重算，不请求地名。
+      setMarkersData(markersData)
+      prepareKeyboard()
     }
-    const changes = action.name === 'applyMark' ? [action.args[0]] : action.args[1]
-    for (const change of changes) {
-      const p = viewerPhotos.value.find(p => p.id === change.id)
-      if (p) Object.assign(p, change)
-    }
-  }
+    refreshRing()
+  })
 })
+
 async function openPhotos(photos: PhotoMarker[]) {
   if (loading) return
   loading = true
   error.value = ''
   clearHover()
   try {
-    viewerPhotos.value = await mapPhotoList(photos.map(p => p.id), async query => {
+    const started = revision
+    const list = await mapPhotoList(photos.map(p => p.id), async query => {
       const res = await fetch('/api/photos?ids=' + query)
       if (!res.ok) throw new Error()
       return parsePhotos(await res.json())
     })
+    if (!alive) return
+    if (started !== revision) throw new Error('照片列表已变化')
+    viewerPhotos.value = list
     clearHover()
-    viewerId.value = viewerPhotos.value[0].id
+    viewerId.value = list[0].id
   } catch {
     error.value = '照片加载失败，请重试'
     window.setTimeout(() => { error.value = '' }, 3500)
@@ -428,11 +441,7 @@ function activate(hit: Hit) {
   for (const p of hit.light.photos) bounds.extend([p.longitude, p.latitude])
   moveWithThemeLocked((m) => {
     const fit = m.cameraForBounds(bounds, { padding: 80, maxZoom: LANDING_MAX_ZOOM })
-    const zoom = fit?.zoom ?? LANDING_MIN_ZOOM
-    // 照片太分散、一屏放不下时，落在照片最密的灯心处，保证落点有光点
-    const dest = zoom >= LANDING_MIN_ZOOM
-      ? { center: fit!.center, zoom }
-      : { center: hit.light.lngLat, zoom: LANDING_MIN_ZOOM }
+    const dest = lightDestination(fit, hit.light.lngLat)
     if (motionLow.value) m.jumpTo(dest)
     else m.flyTo({ ...dest, duration: 1800 })
   })
@@ -658,13 +667,28 @@ const bindMap = (m: mapboxgl.Map) => {
 let alive = true
 let locationsPromise: Promise<void> | null = null
 let locationsSig = ''
+let locationRequest = 0
 /** 读照片位置；和手里的一样时返回 false（地图上的标记不用重画） */
-const fetchLocations = async () => {
-  const list = await (await fetch('/api/photos/locations')).json()
+const fetchLocations = async (): Promise<boolean> => {
+  const request = ++locationRequest
+  const started = revision
+  const response = await fetch('/api/photos/locations')
+  if (!response.ok) throw new Error('照片位置加载失败')
+  const list = await response.json()
+  if (!alive || request !== locationRequest) return false
+  // 读取期间收到局部更新时，不用旧响应覆盖刚改过的标记或地名。
+  if (started !== revision) return fetchLocations()
   const sig = JSON.stringify(list)
   if (sig === locationsSig) return false
   locationsSig = sig
+  revision++
   setMarkersData(photosToMarkers(list))
+  if (viewerId.value) {
+    viewerPhotos.value = remainingPhotos(viewerPhotos.value, markersData)
+    patchPhotos(viewerPhotos.value, list)
+  }
+  prepareKeyboard()
+  refreshRing()
   return true
 }
 const loadLocations = () => {

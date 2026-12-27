@@ -27,6 +27,14 @@ export const FADE_MID = (FADE_START + FADE_END) / 2
 export const LANDING_MIN_ZOOM = 9.3
 export const LANDING_MAX_ZOOM = 14
 
+// 视口太窄或范围太大时回到灯心。即使无法取景，落点也已是位置光点。
+export function lightDestination<T>(fit: { center?: T; zoom?: number } | undefined | null, fallback: NightLight['lngLat']) {
+  if (fit?.center != null && fit.zoom != null && Number.isFinite(fit.zoom) && fit.zoom >= LANDING_MIN_ZOOM) {
+    return { center: fit.center, zoom: fit.zoom }
+  }
+  return { center: fallback, zoom: LANDING_MIN_ZOOM }
+}
+
 const DEG = Math.PI / 180
 const EARTH_KM = 6371
 const CELL_DEG = 0.05 // 找照片最密处用的小格，约 5 公里
@@ -293,7 +301,8 @@ export const NIGHT_PLACES_LAYER: SymbolLayerSpecification = {
       'settlement', ['<=', ['get', 'symbolrank'], ['step', ['zoom'], 0, 3.5, 6, 4.5, 8, 6, 10, 7.5, 12, 9, 15]],
       false]],
   layout: {
-    'text-field': ['get', 'name'],
+    // Streets v8 的 name 已由地图语言本地化，缺失时用当地名称。
+    'text-field': ['coalesce', ['get', 'name'], ['get', 'name_local'], ''],
     'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
     'text-size': ['interpolate', ['linear'], ['zoom'], 2, 11, 6, 13, 10, 15],
     'text-anchor': 'top',
