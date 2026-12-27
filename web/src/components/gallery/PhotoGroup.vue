@@ -25,25 +25,25 @@
             <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry" :style="{ height: estimate.height - GRID_PADDING_Y + 'px' }">
                 <div v-for="(cells, ci) in nearColumns" :key="ci" class="masonry-col">
-                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p), trashed: allInTrash(p, seq) }" v-for="{ p, top, long, seq, imgStyle, phStyle } in cells" :key="p.id"
+                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p), trashed: allInTrash(p, seq) }" v-for="{ p, top, long, seq, imgStyle, phStyle, thumb } in cells" :key="p.id"
                         :style="{ top: top + 'px' }"
                         :data-pid="p.id"
                         :href="p.originalUrl" target="_blank"
                         rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)"
                         @mousedown="onCardMouseDown" @contextmenu.prevent="emit('menu', p, $event)">
-                        <div class="card-inner" :class="{
-                            ready: !p.thumbnailUrl || readyIds.has(p.id),
-                            seen: seenIds.has(p.id),
-                            failed: !p.thumbnailUrl || failedIds.has(p.id),
+                        <div :key="thumb.url" class="card-inner" :class="{
+                            ready: thumb.ready,
+                            seen: thumb.seen,
+                            failed: thumb.failed,
                             'has-ph': !!phStyle,
                         }">
                             <div class="img-container" :class="{ long }" :style="imgStyle">
                                 <!-- 占位（模糊图或平均色）：卡片一挂载就有，真图在它上面淡入 -->
                                 <span v-if="phStyle" class="thumb-ph" :style="phStyle" aria-hidden="true"></span>
-                                <img :src="p.thumbnailUrl" :alt="p.title || ''" class="lazy-img thumb-img" :loading="seenIds.has(p.id) ? 'eager' : 'lazy'"
-                                    :decoding="seenIds.has(p.id) ? 'sync' : 'async'" @load="onThumbLoad($event, p)"
-                                    @error="onThumbError($event, p.id)" />
+                                <img :src="thumb.url" :alt="p.title || ''" class="lazy-img thumb-img" :loading="thumb.seen ? 'eager' : 'lazy'"
+                                    :decoding="thumb.seen ? 'sync' : 'async'" @load="onThumbLoad($event, thumb)"
+                                    @error="onThumbError($event, thumb)" />
                                 <!-- GIF：悬浮时才挂载原图，加载完成前一直显示静态缩略图；离开即卸载，不在后台继续播放 -->
                                 <img v-if="isGif(p) && gifHover === p.id" :src="p.originalUrl" alt=""
                                     class="lazy-img gif-live" :class="{ ready: gifReady }"
@@ -69,10 +69,10 @@
                         <!-- 叠放效果：组里第 2、3 张压暗后向右下斜向错开，叠在封面后面；只有两张时只叠一层 -->
                         <template v-if="seq">
                             <span v-if="seq.members[2]" class="stack-layer stack-2" aria-hidden="true">
-                                <img :src="seq.members[2].thumbnailUrl" alt="" :loading="seenIds.has(p.id) ? 'eager' : 'lazy'" decoding="async" />
+                                <img :src="seq.members[2].thumbnailUrl" alt="" :loading="thumb.seen ? 'eager' : 'lazy'" decoding="async" />
                             </span>
                             <span class="stack-layer stack-1" aria-hidden="true">
-                                <img :src="seq.members[1].thumbnailUrl" alt="" :loading="seenIds.has(p.id) ? 'eager' : 'lazy'" decoding="async" />
+                                <img :src="seq.members[1].thumbnailUrl" alt="" :loading="thumb.seen ? 'eager' : 'lazy'" decoding="async" />
                             </span>
                         </template>
                     </a>
@@ -115,13 +115,13 @@ import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
 import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import { monthOfDay } from './readingPosition'
-import { isThumbSeen, markThumbSeen, forgetThumb } from './seenThumbs'
+import { mountThumb, markThumbSeen, forgetThumb, type MountedThumb } from './seenThumbs'
 import {
     nextRange, onViewportChange, registerLocator, MOUNT_SCREENS, KEEP_SCREENS, type CardRange,
 } from './cardWindow'
 import {
     gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
-    registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT, GRID_PADDING_TOP, GRID_PADDING_Y,
+    PACKED_LABEL_HEIGHT, GRID_PADDING_TOP, GRID_PADDING_Y,
     GAP, LAYOUT_CSS_VARS,
 } from './groupMetrics'
 
@@ -199,39 +199,31 @@ function onCardLeave(p: Photo) {
     if (gifHover.value === p.id) gifHover.value = null
 }
 
-// 缩略图解码完成的照片 id：真图在此之前保持透明，下面露出占位。
-// 刻意不用响应式：每张图就绪都会触发整组卡片重渲染（一天数百张时极卡），
-// 改为直接给对应 .card-inner 加类；集合仅用于之后因其他原因重渲染时算出一致的 class
-const readyIds = new Set<string>()
-// 缩略图加载失败的照片 id：占位一直留着
-const failedIds = new Set<string>()
-// 放进网页时就已经看过的照片 id：图片从一开始就可见，不等加载事件和解码，也不淡入；没准备好时下面仍垫着占位。
-// 在放进网页那一刻定下，之后重渲染不会打断第一次看的照片的淡入
-const seenIds = new Set<string>()
-function markReady(img: HTMLImageElement, id: string, failed: boolean) {
-    // 解码期间该组可能已卸载又重新挂载，此时 img 已不在文档中，不记录
+// 单张图就绪时只改自己的元素；状态随可见卡片保留，供选择、滚动等引起的重渲染使用。
+function markReady(img: HTMLImageElement, thumb: MountedThumb, failed: boolean) {
     if (!img.isConnected) return
     noteThumbReady()
-    readyIds.add(id)
-    if (failed) failedIds.add(id)
-    else failedIds.delete(id)
+    thumb.ready = true
+    thumb.failed = failed
     const inner = img.closest('.card-inner')
     inner?.classList.toggle('failed', failed)
     inner?.classList.add('ready')
 }
 // 加载完成后等位图解码好再显示：第一次看的此时开始淡入，看过的此时撤掉占位；解码失败也照常显示，但不算看过
-function onThumbLoad(e: Event, p: Photo) {
+function onThumbLoad(e: Event, thumb: MountedThumb) {
     const img = e.target as HTMLImageElement
-    const { id, thumbnailUrl: url } = p
+    const { id, url } = thumb
     img.decode().then(() => {
         if (!img.isConnected) return
-        markReady(img, id, false)
+        markReady(img, thumb, false)
         if (url) markThumbSeen(id, url)
-    }, () => markReady(img, id, false))
+    }, () => markReady(img, thumb, false))
 }
-function onThumbError(e: Event, id: string) {
-    forgetThumb(id)
-    markReady(e.target as HTMLImageElement, id, true)
+function onThumbError(e: Event, thumb: MountedThumb) {
+    const img = e.target as HTMLImageElement
+    if (!img.isConnected) return
+    forgetThumb(thumb.id)
+    markReady(img, thumb, true)
 }
 
 // 占位背景：thumbhash 模糊图 → 平均色 → 无（露出卡面的浅灰底）。
@@ -296,16 +288,18 @@ const labelsStyle = computed(() => {
     return n ? { gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` } : undefined
 })
 
-// 渲染用的列结构：每列为其中的卡片。top 是卡片在列里的位置（px），
-// long 表示被裁剪的长图
+// 整组只算位置。占位图和加载状态留给屏幕附近真正要放进网页的卡片。
 interface Cell {
     p: Photo
     top: number
     height: number
-    long: boolean
     seq: PhotoCard['seq']
-    imgStyle: Record<string, string | number>
+}
+interface NearCell extends Cell {
+    long: boolean
+    imgStyle: { aspectRatio: number }
     phStyle: Record<string, string> | undefined
+    thumb: MountedThumb
 }
 const columns = computed<Cell[][]>(() => {
     const m = estimate.value
@@ -317,11 +311,7 @@ const columns = computed<Cell[][]>(() => {
             const top = y
             const height = m.columns[ci][k]
             y += height + GAP
-            return {
-                p, top, height, long: isLongPhoto(p), seq: cardList.value[i].seq,
-                imgStyle: { aspectRatio: photoRatio(p) },
-                phStyle: thumbPlaceholder(p),
-            }
+            return { p, top, height, seq: cardList.value[i].seq }
         })
     })
 })
@@ -338,26 +328,23 @@ function updateRange() {
     range.value = nextRange(range.value, gridTop(el), window.innerHeight, m.height - GRID_PADDING_Y)
 }
 // 上下多留一个卡片间距，连拍叠层伸出卡片外的部分也算在内
-const nearColumns = computed<Cell[][]>(() => {
+const nearColumns = computed<NearCell[][]>((previous) => {
     const r = range.value
-    if (!r) return columns.value.map(() => [])
-    return columns.value.map(col => col.filter(c => c.top + c.height + GAP >= r[0] && c.top <= r[1]))
+    if (!r) return []
+    return columns.value.map((col, ci) => {
+        // Vue 只会在同一列内复用同一张卡片。换列、换地址时图片元素也会换。
+        const old = new Map(previous?.[ci]?.map(c => [c.p.id, c.thumb]))
+        return col.filter(c => c.top + c.height + GAP >= r[0] && c.top <= r[1]).map(c => ({
+            ...c,
+            long: isLongPhoto(c.p),
+            imgStyle: { aspectRatio: photoRatio(c.p) },
+            phStyle: thumbPlaceholder(c.p),
+            thumb: mountThumb(c.p.id, c.p.thumbnailUrl, old.get(c.p.id)),
+        }))
+    })
 })
-// 已经放进网页的照片 id
-const nearIds = new Set<string>()
-// 移除的卡片不再留就绪记录：再放回来是新的图片元素，要重新等它准备好。
-// 新放进来的先判断是否看过（在渲染之前执行）
 watch(nearColumns, (cols) => {
-    const kept = new Set(cols.flatMap(col => col.map(c => c.p.id)))
-    for (const ids of [readyIds, failedIds, seenIds, nearIds])
-        for (const id of ids) if (!kept.has(id)) ids.delete(id)
-    for (const col of cols)
-        for (const { p } of col) {
-            if (nearIds.has(p.id)) continue
-            nearIds.add(p.id)
-            if (p.thumbnailUrl && isThumbSeen(p.id, p.thumbnailUrl)) seenIds.add(p.id)
-        }
-    if (gifHover.value && !kept.has(gifHover.value)) resetGif()
+    if (gifHover.value && !cols.some(col => col.some(c => c.p.id === gifHover.value))) resetGif()
 })
 const groupStyle = computed(() => {
     if (props.collapsed) return undefined
@@ -371,16 +358,6 @@ watch([estimate, () => props.collapsed], () => {
     range.value = null
     updateRange()
 }, { flush: 'post' })
-// 折叠时 DOM 已被移除，同步清理 GIF 悬浮状态与淡入状态；并允许展开后重新按可见性挂载
-watch(() => props.collapsed, (c) => {
-    if (!c) return
-    resetGif()
-    readyIds.clear()
-    failedIds.clear()
-    seenIds.clear()
-    nearIds.clear()
-})
-
 // 滞后区间：进入近区才挂载，离开远区才卸载，避免在边界来回挂载/卸载；与卡片的保留范围一致
 const UNMOUNT_MARGIN = `${KEEP_SCREENS * 100}% 0px`
 
@@ -405,10 +382,6 @@ function unmountGroup() {
     if (!shouldRender.value) return
     shouldRender.value = false
     range.value = null
-    readyIds.clear()
-    failedIds.clear()
-    seenIds.clear()
-    nearIds.clear()
     resetGif()
 }
 
@@ -430,7 +403,6 @@ function locate(id: string) {
 
 onMounted(() => {
     if (!containerRef.value) return
-    registerGroupEl(containerRef.value)
     stopLocator = registerLocator(locate)
     stopViewport = onViewportChange(containerRef.value.parentElement ?? document.body, onViewport)
 
@@ -455,7 +427,6 @@ onUnmounted(() => {
     unmountObserver?.disconnect()
     stopViewport?.()
     stopLocator?.()
-    if (containerRef.value) unregisterGroupEl(containerRef.value)
 })
 
 // 复用格式化器：每次 toLocaleTimeString 都会新建一个，数百张卡片渲染时很慢

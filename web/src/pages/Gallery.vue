@@ -289,7 +289,7 @@ import GalleryFilterBar from '../components/gallery/GalleryFilterBar.vue'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
 import { locateCard, type CardBox } from '../components/gallery/cardWindow'
 import {
-  gridWidth, columnCount, packSmallDays, registerGroupEl, unregisterGroupEl,
+  columnCount, packSmallDays, useGridProbe,
   type MonthItem,
 } from '../components/gallery/groupMetrics'
 import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
@@ -624,16 +624,8 @@ function itemKey(item: MonthItem): string {
   return item.kind === 'day' ? `day-${item.day.fullDate}` : `row-${item.days[0].fullDate}`
 }
 
-// 宽度探针：宽度已测过（再次进入画廊）则直接渲染分组；否则等 onMounted 里测出宽度后再渲染
-const probeRef = ref<HTMLElement | null>(null)
-const gridReady = ref(gridWidth.value > 0)
-onMounted(() => {
-  if (probeRef.value) registerGroupEl(probeRef.value)
-  gridReady.value = true
-})
-onUnmounted(() => {
-  if (probeRef.value) unregisterGroupEl(probeRef.value)
-})
+// 首次进入先量宽度，返回时沿用上次列数，在挂载时按当前宽度校正。
+const { probeRef, gridReady } = useGridProbe()
 
 // 查看器按画廊当前的显示顺序前后切换：一组连拍 / 包围曝光展开成它的全部成员，紧跟在封面卡片的位置上，
 // 成员的先后与画廊的正序 / 倒序一致。这样在组内先逐张切换，走到组的两端再切到相邻的卡片

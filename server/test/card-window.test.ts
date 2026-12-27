@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
-import { KEEP_SCREENS, MOUNT_SCREENS, nextRange, type CardRange } from '../../web/src/components/gallery/cardWindow'
+import { KEEP_SCREENS, MOUNT_SCREENS, locateCard, nextRange, registerLocator, type CardRange } from '../../web/src/components/gallery/cardWindow'
 
 const VH = 1000
 const H = 100_000
@@ -33,4 +33,22 @@ it('整组都在附近时，范围就是整组，滚动也不变', () => {
   const r = nextRange(null, 200, VH, 600)
   assert.deepEqual(r, [0, 600])
   assert.equal(nextRange(r, -300, VH, 600), r)
+})
+
+it('退出看图时只使用当前分组的位置，离开页面和折叠后不返回旧坐标', () => {
+  let collapsed = false
+  const old = registerLocator(id => id === 'cover' ? { top: 100, height: 120 } : null)
+  const current = registerLocator(id => !collapsed && id === 'cover' ? { top: 60000, height: 320 } : null)
+  try {
+    old()
+    assert.deepEqual(locateCard('cover'), { top: 60000, height: 320 })
+    collapsed = true
+    assert.equal(locateCard('cover'), null)
+    collapsed = false
+    current()
+    assert.equal(locateCard('cover'), null)
+  } finally {
+    old()
+    current()
+  }
 })

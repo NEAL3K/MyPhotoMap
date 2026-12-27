@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import type { Photo } from '../../stores/photos'
 import type { DayGroup, PhotoCard } from '../../utils/groupPhotosByDate'
 
@@ -20,7 +20,7 @@ export const GAP = 18
 export const STACK_STEP = GAP / 4
 export const STACK_SPREAD = GAP / 3
 
-if (import.meta.env.DEV && 2 * STACK_STEP + STACK_SPREAD >= GAP) {
+if (import.meta.env?.DEV && 2 * STACK_STEP + STACK_SPREAD >= GAP) {
     console.warn(`[gallery] 叠层错开量过大：2 × STACK_STEP + STACK_SPREAD = ${2 * STACK_STEP + STACK_SPREAD}，应小于 GAP = ${GAP}`)
 }
 /** .photo-grid 的上边距（px） */
@@ -62,44 +62,31 @@ export function columnCountFor(width: number): number {
 /** 当前列数；computed 在数值不变时不会通知依赖方，所以宽度的细小变化不会触发并排布局重算 */
 export const columnCount = computed(() => columnCountFor(gridWidth.value))
 
-// 只用一个 ResizeObserver 观察其中一个分组容器，所有分组宽度相同
-const elements = new Set<HTMLElement>()
-let observed: HTMLElement | null = null
-let ro: ResizeObserver | null = null
+// 画廊始终有和分组等宽的探针。只观察它，不在模块里保留各个日期的 DOM。
+export function useGridProbe() {
+    const probeRef = ref<HTMLElement | null>(null)
+    const gridReady = ref(gridWidth.value > 0)
+    let observer: ResizeObserver | undefined
 
-function measure(el: HTMLElement) {
-    const cs = getComputedStyle(el)
-    const w = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
-    if (w > 0 && Math.abs(w - gridWidth.value) > 0.01) gridWidth.value = w
-}
-
-function observeFirst() {
-    if (observed && elements.has(observed)) return
-    if (observed) ro?.unobserve(observed)
-    observed = elements.values().next().value ?? null
-    if (observed) {
-        measure(observed)
-        ro?.observe(observed)
+    function measure() {
+        const el = probeRef.value
+        if (!el) return
+        const cs = getComputedStyle(el)
+        const w = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+        if (w > 0 && Math.abs(w - gridWidth.value) > 0.01) gridWidth.value = w
     }
-}
 
-export function registerGroupEl(el: HTMLElement) {
-    if (!ro && typeof ResizeObserver !== 'undefined') {
-        ro = new ResizeObserver(() => {
-            if (observed) measure(observed)
-        })
-    }
-    elements.add(el)
-    observeFirst()
-}
-
-export function unregisterGroupEl(el: HTMLElement) {
-    elements.delete(el)
-    if (observed === el) {
-        ro?.unobserve(el)
-        observed = null
-        observeFirst()
-    }
+    onMounted(() => {
+        measure()
+        gridReady.value = true
+        if (probeRef.value && typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(measure)
+            observer.observe(probeRef.value)
+        }
+    })
+    // 此时模板 ref 已清空，直接断开本次挂载的观察器。
+    onUnmounted(() => observer?.disconnect())
+    return { probeRef, gridReady }
 }
 
 export interface MasonryEstimate {
