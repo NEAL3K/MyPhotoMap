@@ -1,3 +1,4 @@
+import { displayError } from '../locales/errors'
 import { ui } from '../composables/uiText'
 /**
  * 自动建议与预设的接口封装（相册墙「建议」面板、「管理预设」用）。
@@ -269,7 +270,7 @@ function plain(msg: string): string {
   if (msg.includes('找不到草稿')) return ui('建议已更新，请重新操作')
   if (msg.includes('令牌')) return ui('服务已重启，请刷新页面')
   if (msg.includes('预设 id 已被占用')) return ui('已有同名预设')
-  return msg
+  return displayError(msg)
 }
 
 async function errorMessage(res: Response, fallback: string): Promise<string> {

@@ -35,13 +35,13 @@
             role="menuitem" tabindex="0" @click="openTask(t)" @keydown.enter.prevent="openTask(t)">
             <div class="task-text">
               <span class="task-title" v-tooltip.overflow="taskTitle(t)">{{ taskTitleShort(t) }}</span>
-              <span class="task-sub">{{ t.status === 'failed' ? (t.error || ui('任务失败')) : progressText(t, etaSec[t.id]) }}</span>
+              <span class="task-sub">{{ t.status === 'failed' ? displayError(t.error || ui('任务失败')) : progressText(t, etaSec[t.id]) }}</span>
               <span v-if="t.status !== 'failed'" class="task-bar" aria-hidden="true">
                 <span v-if="t.status === 'running'" class="task-bar-fill" :class="{ wait: percentOf(t) === null }"
                   :style="percentOf(t) !== null ? { width: percentOf(t) + '%' } : undefined"></span>
               </span>
             </div>
-            <button v-if="t.status !== 'failed'" type="button" class="task-x" :aria-label="`取消${taskTitle(t)}`"
+            <button v-if="t.status !== 'failed'" type="button" class="task-x" :aria-label="ui('取消{0}', taskTitle(t))"
               :disabled="t.cancelling" @click.stop="askCancel(t)">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                 stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -70,6 +70,7 @@
 </template>
 
 <script setup lang="ts">
+import { displayError } from '../locales/errors'
 import { ui, isEnglish } from '../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'

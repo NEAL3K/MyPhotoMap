@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
@@ -17,6 +18,7 @@ export function observeLanguage(root: HTMLElement) {
 
 // 只接收明确的界面文案。照片标题、地名、相册名等原样插入，不能按内容替换。
 const translations = {
+  ...trashText,
   ...settingsText,
   ...albumsText,
   ...filterText,

@@ -16,6 +16,9 @@ import { formatCounts } from '../../web/src/utils/albumsApi'
 import { groupAlbumClusters } from '../../web/src/utils/albumDays'
 import { NO_RESIDENCE } from '../../web/src/utils/suggestionsApi'
 import { categories } from '../../web/src/components/settings/registry'
+import { filesText, deletion } from '../../web/src/utils/trashFiles'
+import { displayError } from '../../web/src/locales/errors'
+import { cancelCopy, finishText, type TaskInfo } from '../../web/src/composables/tasks'
 import { uiLabel } from '../../web/src/composables/uiText'
 import type { Photo } from '../../web/src/stores/photos'
 
@@ -76,6 +79,15 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(cluster.key, UNKNOWN_DAY)
     assert.equal(cluster.title, 'Unknown date')
     assert.equal(NO_RESIDENCE('未设置常驻地'), true)
+    const plan = deletion([{ id: 'a', kinds: ['jpg', 'raw'] }, { id: 'b', kinds: ['jpg'], uncertain: true }], 'both')
+    assert.deepEqual(plan.ids, ['a'])
+    assert.equal(filesText(plan.counts), 'Move 1 JPG file, 1 RAW file to the Windows Recycle Bin')
+    assert.equal(filesText(plan.counts, '已'), 'Moved 1 JPG file, 1 RAW file to the Windows Recycle Bin')
+    assert.equal(displayError('无法确认「地点.jpg」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。'),
+      'Could not confirm whether “地点.jpg” reached the Windows Recycle Bin. Check the Recycle Bin before scanning again.')
+    assert.match(cancelCopy({ kind: 'delete', status: 'running' } as TaskInfo).body, /will not be restored automatically/)
+    assert.deepEqual(finishText({ kind: 'scan', status: 'done', result: { added: 1, errors: 2 } } as TaskInfo),
+      { text: 'Scan complete: added 1 photo, errors in 2 files', warn: true })
     for (const category of categories) {
       for (const label of [category.label, category.group, ...category.items.flatMap(item => [item.title, ...item.keywords])]) {
         assert.doesNotMatch(uiLabel(label), /\p{Script=Han}/u, label)
@@ -114,6 +126,7 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(formatWhiteBalance('Auto', 5200), '自动 · 5200K')
     assert.equal(slot.value, '清晨')
     assert.equal(DIM_LABELS.folder, '文件夹')
+    assert.equal(filesText(plan.counts), '1 个 JPG、1 个 RAW 将放入 Windows 回收站')
     assert.equal(date.value, '2025 年 12 月 31 日–2026 年 1 月 1 日')
   } finally {
     root.lang = 'zh-CN'

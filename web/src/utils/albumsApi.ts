@@ -1,3 +1,4 @@
+import { displayError } from '../locales/errors'
 import { ui } from '../composables/uiText'
 /** 相册接口的读取与修改封装，以及相册墙用到的文字格式化。修改类接口需要令牌（见下方 mutate） */
 import type { PhotoFilter } from './suggestionsApi'
@@ -43,7 +44,7 @@ async function getJson<T>(url: string): Promise<T> {
     try {
       msg = (await res.json())?.error ?? ''
     } catch { /* 响应不是 JSON */ }
-    throw new Error(msg || ui('读取失败（{0}）', res.status))
+    throw new Error(displayError(msg) || ui('读取失败（{0}）', res.status))
   }
   return res.json() as Promise<T>
 }
@@ -136,7 +137,7 @@ export async function fetchMembership(ids: string[]): Promise<AlbumMembership[]>
 async function errorMessage(res: Response, fallback: string): Promise<string> {
   try {
     const msg = (await res.json())?.error
-    if (typeof msg === 'string' && msg) return msg
+    if (typeof msg === 'string' && msg) return displayError(msg)
   } catch { /* 响应不是 JSON */ }
   return `${fallback}（${res.status}）`
 }
