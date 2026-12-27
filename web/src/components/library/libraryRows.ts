@@ -47,19 +47,3 @@ export function rowScanStatus(l: Row, unread: Task[], failures: number): string 
   // 占位行没有可退回的张数
   return l.pending ? '读取失败' : null
 }
-
-/**
- * 从「添加图库」发起的扫描结束后要不要在窗口顶部说一声。新文件夹里没有照片时列表里不会有它，没有别的地方能看到结果。
- * settled 为假：扫描还没结束，或结束后的列表还没读到，先不下结论。settled 为真时 text 为 null 表示不用提示
- * （列表里有这个图库，结果照常显示在它那里）。finishedText 是 finishText 给出的原文，失败时它没有内容
- */
-export function addScanNotice(
-  task: Task & { error?: string },
-  unread: Task[],
-  list: Row[],
-  finishedText: string | null,
-): { settled: boolean; text: string | null } {
-  if (task.status === 'queued' || task.status === 'running' || unread.some((t) => t.id === task.id)) return { settled: false, text: null }
-  if (list.some((l) => samePath(l.root, task.target))) return { settled: true, text: null }
-  return { settled: true, text: task.status === 'failed' ? `扫描失败：${task.error ?? '未知错误'}` : finishedText }
-}

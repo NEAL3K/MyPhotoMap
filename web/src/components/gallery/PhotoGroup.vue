@@ -25,7 +25,7 @@
             <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry" :style="{ height: estimate.height - GRID_PADDING_Y + 'px' }">
                 <div v-for="(cells, ci) in nearColumns" :key="ci" class="masonry-col">
-                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p) }" v-for="{ p, top, long, seq, imgStyle, phStyle } in cells" :key="p.id"
+                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p), trashed: allInTrash(p, seq) }" v-for="{ p, top, long, seq, imgStyle, phStyle } in cells" :key="p.id"
                         :style="{ top: top + 'px' }"
                         :data-pid="p.id"
                         :href="p.originalUrl" target="_blank"
@@ -50,14 +50,16 @@
                                     @load="gifReady = true" />
                                 <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': long }">GIF</span>
                                 <span v-if="long" class="long-badge">长图</span>
+                                <span v-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
                                 <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
-                            <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
-                            <span v-if="selectMode" class="select-mark" :class="{ on: isSelected(p) }" aria-hidden="true">
-                                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
-                                    stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 5" /></svg>
+                            <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
+                            <span v-if="trashedIn(p, seq)" class="trash-tag" role="img" :aria-label="seq ? `${trashedIn(p, seq)} 张在垃圾桶里` : '在垃圾桶里'">
+                                <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashedIn(p, seq) }}</template>
                             </span>
+                            <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
+                            <SelectionMark v-if="selectMode" :selected="isSelected(p)" />
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
                                 <div class="title">{{ p.title }}</div>
@@ -101,8 +103,11 @@
 </template>
 
 <script setup lang="ts">
+import SelectionMark from './SelectionMark.vue'
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
+import { useTrashStore } from '../../stores/trash'
+import TrashIcon from '../trash/TrashIcon.vue'
 import { localWallTime } from '../../utils/localDay'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
@@ -140,6 +145,11 @@ const emit = defineEmits<{
     // 右键（或键盘菜单键、触屏长按）打开卡片菜单
     (e: 'menu', photo: Photo, event: MouseEvent): void
 }>()
+
+// 卡片里有几张在垃圾桶里；全部都在时整张卡片变淡
+const trash = useTrashStore()
+const trashedIn = (p: Photo, seq: PhotoCard['seq']) => (!trash.count ? 0 : seq ? seq.members.filter((m) => trash.byId.has(m.id)).length : Number(trash.byId.has(p.id)))
+const allInTrash = (p: Photo, seq: PhotoCard['seq']) => trashedIn(p, seq) === (seq?.members.length ?? 1)
 
 const isSelected = (p: Photo) => !!props.selectedKeys?.has(p.id)
 
@@ -459,6 +469,7 @@ function formatDate(p: { dateTaken?: string }) {
 }
 </script>
 
+<style scoped src="./selectedCard.css"></style>
 <style scoped>
 .photo-group {
     min-height: 100px;
@@ -804,6 +815,35 @@ html.dark .day-mark.all {
     transform: translate(calc(var(--stack-spread) / 2), calc(var(--stack-spread) / 2));
 }
 
+/* ---- 在垃圾桶里：图片变淡，右下角标出（右上角是 RAW、长图角标） ---- */
+.card.trashed .lazy-img,
+.card.trashed .stack-layer img {
+    opacity: 0.32;
+    filter: grayscale(0.6);
+}
+
+.trash-tag {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 26px;
+    height: 26px;
+    box-sizing: border-box;
+    justify-content: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.62);
+    color: #fff;
+    font-family: var(--font-kaiti);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+
 /* ---- 选择模式 ---- */
 .select-mode .card {
     cursor: pointer;
@@ -811,39 +851,6 @@ html.dark .day-mark.all {
 }
 
 /* 左上角的勾选圈：未选中是空心半透明圈，选中是实心强调色加对勾；选中的卡片再加一圈强调色描边 */
-.select-mark {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    box-sizing: border-box;
-    border: 2px solid rgba(255, 255, 255, 0.92);
-    border-radius: 50%;
-    background: rgba(0, 0, 0, 0.28);
-    color: transparent;
-    pointer-events: none;
-    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
-}
-
-.select-mark.on {
-    border-color: var(--g-accent, #a8812a);
-    background: var(--g-accent, #a8812a);
-    color: #fff;
-}
-
-html.dark .select-mark.on {
-    color: #05070f;
-}
-
-.card.selected .card-inner {
-    box-shadow: 0 0 0 3px var(--g-accent, #a8812a), var(--g-shadow, 0 2px 10px rgba(0, 0, 0, 0.12));
-}
-
 /* 选中的卡片压暗一点，和没选中的区分得更清楚；悬浮时恢复 */
 .card.selected .img-container {
     filter: brightness(0.82);
@@ -897,6 +904,11 @@ html.dark .select-mark.on {
 
 .gif-live.ready {
     opacity: 1;
+}
+
+/* 与长图角标并排，放在它左边 */
+.raw-with-long {
+    right: 56px;
 }
 
 /* 角标放左上角，避免与右上角的长图角标重叠 */

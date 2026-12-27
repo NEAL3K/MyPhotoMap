@@ -3,9 +3,10 @@ import { Router, type Request, type Response } from 'express'
 import { getDB } from '../db'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
-import { withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
+import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
+import { imageSource, isRawPath, loadRawImage, photoFiles, rawLabels, RAW_MIME } from '../services/raw'
 import { photoLabels } from '../services/filterDefs'
-import { acquireTileSource, releaseTileSource, renderTile, TileError } from '../services/tiles'
+import { acquireTileSource, releaseTileSource, renderTile, TileError, tileKey } from '../services/tiles'
 import { matchFileName, photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
 import { broadcastEvent, type PhotoMark } from '../services/websocket'
@@ -28,7 +29,7 @@ function editedIdsByOriginal(): Map<string, string[]> {
 
 function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoIds: string[] })[] {
   const map = editedIdsByOriginal()
-  return rows.map((r) => ({ ...withPreviewUrl(r as any), ...photoLabels(r as any), editedPhotoIds: map.get(r.id) ?? [] })) as any
+  return rows.map((r) => ({ ...withPreviewUrl(r as any), ...photoLabels(r as any), ...rawLabels(r as any), editedPhotoIds: map.get(r.id) ?? [] })) as any
 }
 
 photosRouter.get('/', (req, res) => {
@@ -46,7 +47,7 @@ photosRouter.get('/', (req, res) => {
 photosRouter.get('/locations', (_req, res) => {
   const db = getDB()
   const rows = db
-    .prepare(`SELECT id, latitude, longitude, thumbnailUrl, originalUrl, dateTaken, tzOffset, ${DAY_SQL('photos')} AS localDay FROM photos WHERE latitude IS NOT NULL AND longitude IS NOT NULL`)
+    .prepare(`SELECT id, isFinal, geoLat AS latitude, geoLng AS longitude, thumbnailUrl, originalUrl, dateTaken, tzOffset, country, city, locationName, ${DAY_SQL('photos')} AS localDay FROM photos WHERE geoLat IS NOT NULL AND geoLng IS NOT NULL`)
     .all()
   res.json(rows)
 })
@@ -105,16 +106,16 @@ photosRouter.put('/:id/portfolio', (req, res) => {
   if (r.status === 200) broadcastEvent({ type: 'albums-changed', photo: r.body as PhotoMark })
 })
 
-// 手动改地名：scope = photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动
+// 手动改地名：scope = selection 按勾选范围替换，photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动
 photosRouter.put('/:id/place', (req, res) => {
   const { scope, name, photoIds } = req.body ?? {}
-  if (scope !== 'photo' && scope !== 'group' && scope !== 'photos') return res.status(400).json({ error: 'scope 必须是 photo / group / photos' })
-  if (scope === 'photos' && (!Array.isArray(photoIds) || !photoIds.length || photoIds.some((x) => typeof x !== 'string'))) return res.status(400).json({ error: 'photoIds 必须是非空字符串数组' })
+  if (scope !== 'photo' && scope !== 'group' && scope !== 'photos' && scope !== 'selection') return res.status(400).json({ error: 'scope 必须是 photo / group / photos / selection' })
+  if ((scope === 'photos' || scope === 'selection') && (!Array.isArray(photoIds) || !photoIds.length || photoIds.some((x) => typeof x !== 'string'))) return res.status(400).json({ error: 'photoIds 必须是非空字符串数组' })
   if (name != null && typeof name !== 'string') return res.status(400).json({ error: 'name 必须是字符串或 null' })
   try {
     const r = setPlaceName(req.params.id, scope, name ?? null, photoIds)
     const rev = randomUUID()
-    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId), rev })
+    res.json({ updated: r.updated, group: getPlaceGroup(r.groupId), previous: r.previous, rev })
     broadcastEvent({ type: 'photos-changed', rev, photos: r.updated })
   } catch (e) {
     if (e instanceof PlaceError) return res.status(e.status).json({ error: e.message })
@@ -142,7 +143,40 @@ photosRouter.get(
   }),
 )
 
-// 放大瓦片（services/tiles.ts）。
+// 照片的 JPG、RAW 两个文件各自的名称、大小，和 RAW 自带预览图的尺寸
+photosRouter.get(
+  '/:id/files',
+  route(async (req, res) => {
+    const row = getDB().prepare('SELECT storageKey, rawKey, fileSize FROM photos WHERE id = ?').get(req.params.id) as { storageKey: string; rawKey: string | null; fileSize: number } | undefined
+    if (!row) throw new ApiError(404, '照片不存在')
+    res.setHeader('Cache-Control', 'no-store')
+    res.json(await photoFiles(row))
+  }),
+)
+
+// RAW 的自带预览图，每次现取，不存硬盘；screen=1 缩到屏幕大小（像素不多的原样给出）
+photosRouter.get(
+  '/:id/raw',
+  route(async (req, res) => {
+    const row = getDB().prepare('SELECT storageKey, rawKey FROM photos WHERE id = ?').get(req.params.id) as { storageKey: string; rawKey: string | null } | undefined
+    const file = row?.rawKey ?? (isRawPath(row?.storageKey) ? row!.storageKey : null)
+    if (!file) throw new ApiError(404, '这张照片没有 RAW 文件')
+    let jpeg: Buffer
+    try {
+      jpeg = (await imageSource(file)) as Buffer
+      const { preview } = await loadRawImage(file)
+      const plan = req.query.screen === '1' && preview ? planScreenPreview({ ...preview, mimeType: RAW_MIME }) : null
+      if (plan) jpeg = (await generateScreenPreview(jpeg, plan.edge)).buffer
+    } catch (e) {
+      throw new ApiError((e as NodeJS.ErrnoException).code === 'ENOENT' ? 404 : 500, `RAW 读取失败：${(e as Error).message}`)
+    }
+    res.setHeader('Content-Type', 'image/jpeg')
+    res.setHeader('Cache-Control', 'no-store')
+    res.send(jpeg)
+  }),
+)
+
+// 放大瓦片（services/tiles.ts）。带 raw=1 时用同名 RAW 的自带预览图。
 // GET    /:id/tiles  把原图完整解码一次放进内存（已在内存里就直接返回），返回尺寸；查看器放大前或停留一会儿时调用，让第一次放大不用等
 // GET    /:id/tile   从内存整图裁一块 512×512（l 为缩小倍数的 2 的幂次，x、y 为该级别下的块序号）
 // DELETE /:id/tiles  释放内存里的整图（换张、关闭查看器时调用；没有也返回成功）
@@ -159,7 +193,7 @@ const tileRoute = (fn: (req: Request, res: Response) => unknown | Promise<unknow
 photosRouter.get(
   '/:id/tiles',
   tileRoute(async (req, res) => {
-    const src = await acquireTileSource(req.params.id)
+    const src = await acquireTileSource(tileKey(req.params.id, req.query.raw === '1'))
     res.setHeader('Cache-Control', 'no-store')
     res.json({ width: src.width, height: src.height, tileSize: src.tileSize, maxLevel: src.maxLevel })
   }),
@@ -174,7 +208,7 @@ photosRouter.get(
     // 请求断开（界面已经滚走）就放弃：还没开始裁的不再做
     let closed = false
     res.on('close', () => { if (!res.writableEnded) closed = true })
-    const buf = await renderTile(req.params.id, level, x, y, { isCancelled: () => closed })
+    const buf = await renderTile(tileKey(req.params.id, req.query.raw === '1'), level, x, y, { isCancelled: () => closed })
     if (closed) return
     if (!buf) throw new ApiError(404, '瓦片不存在')
     res.setHeader('Content-Type', 'image/jpeg')
@@ -186,7 +220,7 @@ photosRouter.get(
 photosRouter.delete(
   '/:id/tiles',
   route((req, res) => {
-    res.json({ released: releaseTileSource(req.params.id) })
+    res.json({ released: releaseTileSource(tileKey(req.params.id, req.query.raw === '1')) })
   }),
 )
 

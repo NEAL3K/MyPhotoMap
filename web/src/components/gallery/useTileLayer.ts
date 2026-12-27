@@ -60,6 +60,8 @@ interface Tile {
 
 interface Options {
     photoId: Ref<string | null | undefined>
+    // 用同名 RAW 的自带预览图，不用 JPG；改变前后由调用方 reset
+    raw: Ref<boolean>
     stageRef: Ref<HTMLElement | null>
     frameRef: Ref<HTMLElement | null>
     // 视图的目标值（手势或动画要到达的位置）：用它而不是逐帧的当前值，动画还没走完就能开始请求
@@ -89,6 +91,7 @@ export function useTileLayer(opts: Options) {
 
     let active = false
     let session = 0 // 换张 / 重置时加一，丢弃旧会话里还没回来的结果
+    let boundUrl: string | null = null // 同上，释放时用的地址
     let boundPhoto: string | null = null // 已经向服务器要过整图（需要在结束时释放）的照片
     let preparing: Promise<TileInfo | null> | null = null
     let errors = 0
@@ -99,7 +102,7 @@ export function useTileLayer(opts: Options) {
     let curLevel = 0
     let flushPending = false
 
-    const urlOf = (id: string) => `/api/photos/${encodeURIComponent(id)}/tiles`
+    const urlOf = (id: string) => `/api/photos/${encodeURIComponent(id)}/tiles${opts.raw.value ? '?raw=1' : ''}`
 
     // ---- 向服务器要整图尺寸（同时让它把整图解码好）----
     function prepare(): Promise<TileInfo | null> {
@@ -109,7 +112,8 @@ export function useTileLayer(opts: Options) {
         if (preparing && boundPhoto === id) return preparing
         const my = session
         boundPhoto = id
-        preparing = fetch(urlOf(id), { cache: 'no-store' })
+        boundUrl = urlOf(id)
+        preparing = fetch(boundUrl, { cache: 'no-store' })
             .then((r) => {
                 if (!r.ok) throw new Error(`HTTP ${r.status}`)
                 return r.json() as Promise<TileInfo>
@@ -238,7 +242,7 @@ export function useTileLayer(opts: Options) {
     async function fetchTile(id: string, t: { key: string; level: number; x: number; y: number }, ctrl: AbortController, my: number) {
         let url: string | null = null
         try {
-            const r = await fetch(`/api/photos/${encodeURIComponent(id)}/tile?l=${t.level}&x=${t.x}&y=${t.y}`, { signal: ctrl.signal, cache: 'no-store' })
+            const r = await fetch(`/api/photos/${encodeURIComponent(id)}/tile?l=${t.level}&x=${t.x}&y=${t.y}${opts.raw.value ? '&raw=1' : ''}`, { signal: ctrl.signal, cache: 'no-store' })
             if (r.status === 404) return // 块不在图内（计算边界差一格）：忽略
             if (!r.ok) throw new Error(`HTTP ${r.status}`)
             const blob = await r.blob()
@@ -415,9 +419,10 @@ export function useTileLayer(opts: Options) {
         info.value = null
         failed.value = false
         preparing = null
-        const id = boundPhoto
+        const url = boundUrl
         boundPhoto = null
-        if (id) fetch(urlOf(id), { method: 'DELETE', keepalive: true }).catch(() => {})
+        boundUrl = null
+        if (url) fetch(url, { method: 'DELETE', keepalive: true }).catch(() => {})
     }
 
     onUnmounted(reset)

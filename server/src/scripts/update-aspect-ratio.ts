@@ -1,5 +1,6 @@
 import { getDB } from '../db'
 import { extractExifData } from '../services/exif'
+import { imageSource } from '../services/raw'
 import { readFile } from 'fs/promises'
 import { existsSync } from 'fs'
 import os from 'os'
@@ -47,7 +48,7 @@ async function processPhoto(photo: { id: string; storageKey: string }): Promise<
     // 读取文件并重新提取 EXIF
     // const buf = await readFile(photo.storageKey)
     // const { exif, metadata } = await extractExifData(buf)
-    const metadata = await sharp(photo.storageKey).metadata()
+    const metadata = await sharp(await imageSource(photo.storageKey)).metadata()
 
     // let width = exif?.ImageWidth || metadata.width || undefined
     // let height = exif?.ImageHeight || metadata.height || undefined

@@ -130,7 +130,10 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
   const rows = db.prepare(`SELECT id, thumbnailKey, miniThumbnailKey, previewKey FROM photos WHERE ${where}`).all(...args) as any[]
   if (rows.length === 0) return null
 
-  const removedPhotos = db.transaction(() => db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes)()
+  const removedPhotos = db.transaction(() => {
+    db.prepare(`DELETE FROM trash WHERE photoId IN (SELECT id FROM photos WHERE ${where})`).run(...args)
+    return db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes
+  })()
 
   let thumbnailsDeleted = 0
   let previewsDeleted = 0

@@ -13,8 +13,7 @@
       <p v-if="truncated" class="fd-more">仅显示前 {{ RESULT_LIMIT }} 项，请缩小关键词。</p>
     </div>
 
-    <div v-else class="fd-list">
-      <FilterHeading>文件夹</FilterHeading>
+    <div v-else class="fd-list is-tree">
       <CheckList
         tree
         :rows="treeRows"
@@ -201,6 +200,11 @@ const resultRows = computed<CheckRow[]>(() => {
   display: grid;
   gap: 6px;
   align-content: start;
+}
+
+/* 没有「搜索结果」那行标题，列表相应高一些，搜索前后浮层总高不变（标题 18px + 间距 6px） */
+.fd-list.is-tree :deep(.cl-fixed) {
+  height: calc(var(--cl-h) + 24px);
 }
 
 .fd-more {

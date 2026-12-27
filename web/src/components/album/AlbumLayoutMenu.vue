@@ -59,84 +59,8 @@ function onMenuKey(e: KeyboardEvent) {
 }
 </script>
 
+<style scoped src="../toolbarMenu.css"></style>
 <style scoped>
-.layout-menu {
-  position: relative;
-  flex: none;
-}
-
-/* 抬头右侧的文字按钮（排布、筛选共用样式，各写一份以保持组件独立） */
-.tool-btn {
-  height: 32px;
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--p-line);
-  border-radius: 16px;
-  background: transparent;
-  color: var(--p-text);
-  font-size: 13px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: border-color 0.2s ease, background-color 0.2s ease;
-}
-
-.tool-btn:hover,
-.tool-btn[aria-expanded='true'] {
-  border-color: color-mix(in srgb, var(--p-text) 40%, transparent);
-  background: color-mix(in srgb, var(--p-text) 5%, transparent);
-}
-
-.tool-btn:focus-visible,
-.item:focus-visible {
-  outline: 2px solid var(--p-text);
-  outline-offset: 1px;
-}
-
-.chev {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  color: var(--p-muted);
-  transition: transform 0.2s ease;
-}
-
-.tool-btn[aria-expanded='true'] .chev {
-  transform: rotate(180deg);
-}
-
-.menu {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 8px);
-  right: 0;
-  min-width: 132px;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border: 1px solid var(--p-line);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--p-bg) 94%, transparent);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 12px 32px rgba(40, 30, 10, 0.16);
-  animation: menu-in 0.16s ease-out both;
-}
-
-html.dark .menu {
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
-}
-
-@keyframes menu-in {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: none; }
-}
-
 .item {
   height: 32px;
   padding: 0 10px;
@@ -166,15 +90,5 @@ html.dark .menu {
 
 .item[aria-checked='true'] .dot {
   background: #d49a2a;
-}
-
-html[data-motion='low'] .tool-btn,
-html[data-motion='low'] .chev {
-  transition: none;
-}
-
-html[data-motion='low'] .menu {
-  animation: none;
-  backdrop-filter: none;
 }
 </style>

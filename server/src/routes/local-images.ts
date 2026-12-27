@@ -2,6 +2,7 @@ import { Router } from 'express'
 import path from 'node:path'
 import fs, { promises as fsp } from 'node:fs'
 import { getDB } from '../db'
+import { imageSource, isRawPath } from '../services/raw'
 
 export const localImagesRouter = Router()
 
@@ -35,6 +36,14 @@ localImagesRouter.get('/:absPath(*)', async (req, res) => {
       stat = await fsp.stat(fullPath)
     } catch {
       return res.status(404).json({ error: 'File not found' })
+    }
+
+    // 浏览器显示不了 RAW：给出它自带的预览图
+    if (isRawPath(fullPath)) {
+      const jpeg = await imageSource(fullPath)
+      res.setHeader('Content-Type', 'image/jpeg')
+      res.setHeader('Cache-Control', 'no-store')
+      return res.send(jpeg)
     }
 
     const ext = path.extname(fullPath).toLowerCase()

@@ -1,15 +1,15 @@
 /**
  * 画廊筛选搜索建议：从分面结果（AlbumFacetsResult）就地构建候选并匹配（纯函数，无 Vue 依赖）。
- * 匹配范围：国家、城市、地名、地点组、相机、镜头、文件夹、年、月、日期。
+ * 匹配范围：国家、城市、地名、地点组、相机、镜头、文件夹、RAW、年、月、日期。
  * 每条带类型标签、完整路径和张数（排除自身维度后的分面计数），只列张数 > 0 且尚未选中的项。
  */
 import { cleanFilter, getFilterDateRanges, mergeDateRanges, type SentenceDim } from './filterSummary'
 import { buildFolderTree, toggleFolderNode } from './folderSelection'
 import { buildGearTree, toggleGearNode } from './gearSelection'
-import { applyPlaceSelection, buildPlaceTree, togglePlaceNode } from './placeSelection'
+import { applyPlaceSelection, buildPlaceTree, togglePlaceNode, UNKNOWN_CITY, UNKNOWN_COUNTRY } from './placeSelection'
 import type { AlbumFacetsResult, DateRange, FolderNode, PhotoFilter } from './suggestionsApi'
 
-export type SuggestionKind = '国家' | '城市' | '地名' | '地点组' | '相机' | '镜头' | '文件夹' | '年' | '月' | '日期' | '文件名'
+export type SuggestionKind = '国家' | '城市' | '地名' | '地点组' | '相机' | '镜头' | '文件夹' | '格式' | '年' | '月' | '日期' | '文件名'
 
 const KIND_ORDER: Record<SuggestionKind, number> = {
   国家: 0,
@@ -19,10 +19,11 @@ const KIND_ORDER: Record<SuggestionKind, number> = {
   相机: 4,
   镜头: 5,
   文件夹: 6,
-  年: 7,
-  月: 8,
-  日期: 9,
-  文件名: 10,
+  格式: 7,
+  年: 8,
+  月: 9,
+  日期: 10,
+  文件名: 11,
 }
 
 export type SearchSuggestion = {
@@ -44,11 +45,11 @@ export type SearchSuggestion = {
     | { type: 'camera'; value: string }
     | { type: 'lens'; camera: string; lens: string }
     | { type: 'folder'; path: string }
+    | { type: 'raw' }
     | { type: 'date'; range: DateRange }
     | { type: 'fileName'; text: string }
 }
 
-const UNKNOWN_COUNTRY = '未知国家'
 
 /** 归一化匹配字符串：转小写、去空格、「年07」→「年7」、去连字符 */
 export function normalizeSearchText(s: string): string {
@@ -134,7 +135,8 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
       })
     }
     for (const ci of co.cities ?? []) {
-      add({
+      const noCity = ci.name === UNKNOWN_CITY
+      if (!noCity) add({
         id: `city:${co.name}:${ci.name}`,
         dim: 'place',
         kind: '城市',
@@ -145,7 +147,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
         payload: { type: 'city', name: ci.name },
       })
       for (const pl of ci.places ?? []) {
-        const pPath = isUnknown ? ci.name : `${co.name} › ${ci.name}`
+        const pPath = noCity ? undefined : isUnknown ? ci.name : `${co.name} › ${ci.name}`
         add({
           id: `place:${co.name}:${ci.name}:${pl.name}`,
           dim: 'place',
@@ -153,7 +155,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
           label: pl.name,
           path: pPath,
           count: pl.count,
-          matchKey: `${pl.name} ${ci.name} ${isUnknown ? '' : co.name}`,
+          matchKey: `${pl.name} ${noCity ? '' : ci.name} ${isUnknown ? '' : co.name}`,
           payload: { type: 'placeName', name: pl.name },
         })
       }
@@ -236,6 +238,9 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
     for (const child of lib.children) walkFolder(child, [lib.name])
   }
 
+  // 有 RAW 文件的照片，不分后缀
+  add({ id: 'raw', dim: 'raw', kind: '格式', label: 'RAW', count: facets.raw, matchKey: 'raw', payload: { type: 'raw' } })
+
   // 日期：年 / 月 / 日（按排除日期条件后的 count 聚合）
   const yearCounts = new Map<string, number>()
   const monthCounts = new Map<string, number>()
@@ -301,6 +306,8 @@ function isAlreadySelected(filter: PhotoFilter, item: SearchSuggestion, facets: 
       return !!filter.folders?.includes(p.path)
     case 'date':
       return isRangeAlreadySelected(filter, p.range)
+    case 'raw':
+      return !!filter.hasRaw
     case 'fileName':
       return !!filter.fileNames?.includes(p.text)
   }
@@ -335,8 +342,11 @@ export function matchSearchSuggestions(
     })
   }
 
+  // 输入的正好是「raw」时，「RAW」排在最前，回车就选中它（名字里带 raw 的文件夹、地名排在后面）
+  const first = (it: SearchSuggestion) => Number(it.payload.type === 'raw' && qNorm === 'raw')
   matched.sort(
     (a, b) =>
+      first(b) - first(a) ||
       KIND_ORDER[a.kind] - KIND_ORDER[b.kind] ||
       (b.count ?? 0) - (a.count ?? 0) ||
       a.label.localeCompare(b.label, 'zh-CN'),
@@ -444,6 +454,10 @@ export function applySearchSuggestion(
         if (node) return cleanFilter(toggleFolderNode(tree, next, node.key))
       }
       next.folders = [...new Set([...(next.folders ?? []), p.path])]
+      return next
+    }
+    case 'raw': {
+      next.hasRaw = true
       return next
     }
     case 'fileName': {

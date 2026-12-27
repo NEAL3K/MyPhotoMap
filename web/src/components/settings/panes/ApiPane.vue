@@ -96,6 +96,7 @@ const PROVIDERS: Record<string, { name: string; hint: string }> = {
 const fmt = (n: number) => n.toLocaleString('en-US')
 const SKUS: Record<string, string> = {
   nearby_pro: '附近景点搜索',
+  text_search_pro: '按名字搜索',
   regeo: '逆地理编码',
   search: '地点搜索',
   geocode: '地理编码',

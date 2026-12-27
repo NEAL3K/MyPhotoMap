@@ -29,6 +29,18 @@ export function wgs2gcj(lng: number, lat: number): [number, number] {
   return [lng + dLng, lat + dLat]
 }
 
+// GCJ-02 → WGS-84：没有公开的反算公式，用正算结果逐步逼近，误差小于 1 厘米
+export function gcj2wgs(lng: number, lat: number): [number, number] {
+  let a = lng
+  let b = lat
+  for (let i = 0; i < 8; i++) {
+    const [x, y] = wgs2gcj(a, b)
+    a += lng - x
+    b += lat - y
+  }
+  return [a, b]
+}
+
 // 两点间球面距离（米）
 export function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371000

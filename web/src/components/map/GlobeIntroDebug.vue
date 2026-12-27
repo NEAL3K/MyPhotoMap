@@ -84,6 +84,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useColorMode } from '../../composables/colorMode'
 import { matches } from '../../composables/shortcuts'
+import { copyText } from '../../utils/copyText'
 import { INTRO_FIELDS, sanitizeIntroParams, type IntroField, type IntroParams } from '../../utils/globeIntro'
 import {
   DEFAULT_EXAGGERATION, EXAGGERATION_MAX, EXAGGERATION_MIN, EXAGGERATION_STEP, sanitizeExaggeration, serializeTerrain,
@@ -168,24 +169,7 @@ const reset = () => {
 
 const copy = async () => {
   const text = tab.value === 'terrain' ? serializeTerrain(props.layers) : JSON.stringify(props.modelValue, null, 2)
-  let ok = false
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      ok = true
-    }
-  } catch { /* 退回下面的方式 */ }
-  if (!ok) {
-    // 非安全上下文（如局域网 http）没有 clipboard API，用临时文本框兜底
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.setAttribute('readonly', '')
-    ta.style.cssText = 'position:fixed;top:-100px;opacity:0'
-    document.body.appendChild(ta)
-    ta.select()
-    try { ok = document.execCommand('copy') } catch { ok = false }
-    ta.remove()
-  }
+  const ok = await copyText(text)
   say(ok ? '已复制参数' : '复制失败，请手动选取')
 }
 

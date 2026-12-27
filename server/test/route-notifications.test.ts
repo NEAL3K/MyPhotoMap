@@ -21,8 +21,11 @@ const { getDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
 const { createAlbum } = await import('../src/services/albums')
+const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
+const { fillPlaces } = await import('../src/services/placeFill')
+const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
 
 prepareDB()
@@ -70,6 +73,7 @@ const SILENT: Record<string, string> = {
   'POST /api/libraries/scan-errors/reveal': '只在系统文件管理器里选中文件',
   'POST /api/libraries/open': '只打开文件夹',
   'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
+  'POST /api/trash/delete': '后台任务：任务事件推进度，删完由任务通知照片、相册、建议和垃圾桶（trash.test.ts）',
   'POST /api/scan': '后台任务：任务事件推进度，结束后界面自己重读',
   'POST /api/libraries/geocode': '后台任务：同上',
   'POST /api/thumbs/backfill': '后台任务：同上',
@@ -78,6 +82,8 @@ const SILENT: Record<string, string> = {
   'POST /api/heic/backfill': '后台任务：同上',
   'POST /api/previews/backfill': '后台任务：任务事件推进度；生成的预览地址下次读照片时带上，没带上时打开照片现场生成',
   'POST /api/tasks/:id/cancel': '任务状态变化走任务事件',
+  'POST /api/places/nearby': '只读：按未保存的图钉位置查询候选',
+  'POST /api/places/search': '只读：按名字搜地点',
   'POST /api/places/groups/:id/far': '只给地点组添远处景点候选，照片地名不变；打开地点对话框时现读',
   'POST /api/config/photos-path': '只改本次运行的默认扫描目录，界面和命令行都不读来显示',
   'PUT /api/config/scan-threads': '扫描线程数在打开扫描面板时现读',
@@ -98,7 +104,7 @@ const newRoot = slash(path.join(home.dir, 'moved'))
 /** 每个请求前把数据摆回原样：两趟旅行、一次展会，都在同一个图库里 */
 function seed() {
   const db = getDB()
-  db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM dismissed_suggestions; DELETE FROM settings')
+  db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM settings')
   const g = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (?, ?, ?, ?, ?, ?)')
   g.run(1, 31.23, 121.47, 31.23, 121.47, '外滩')
   g.run(2, 31.19, 121.3, 31.19, 121.3, '展馆')
@@ -123,6 +129,8 @@ const onAlbum = (suffix: string, body: () => unknown): Case => ({
   ok: () => ({ url: `/api/albums/${album()}${suffix}`, body: body() }),
   bad: () => ({ url: `/api/albums/999999${suffix}`, body: body() }),
 })
+const fill = { photoIds: [PHOTO], place: { name: '小店', lat: 31.23, lng: 121.47, city: null, country: null, groupId: null } }
+const home1 = { name: '家', lat: 31.23, lng: 121.47, radius: 200 }
 const PRESETS = ['presets-changed', 'suggestions-changed']
 const CONFIRMED = ['albums-changed', 'suggestions-changed']
 const LIBRARY = ['photos-changed', 'suggestions-changed']
@@ -184,8 +192,37 @@ const CASES: Record<string, Case> = {
   // 没有密钥，查询本身会失败，但区域名可能已经写入，照样通知
   'POST /api/places/groups/:id/regeocode': { okStatus: 502, sends: ['photos-changed'], ok: post('/api/places/groups/1/regeocode'), bad: post('/api/places/groups/999/regeocode') },
 
+  'POST /api/places/fill': { sends: ['photos-changed', 'suggestions-changed'], ok: post('/api/places/fill', { items: [fill] }), bad: post('/api/places/fill', { items: [] }) },
+  'POST /api/places/rename/restore': {
+    sends: ['photos-changed'],
+    ok: post('/api/places/rename/restore', { previous: { groupId: 1, overrideName: null, photos: [] } }),
+    bad: post('/api/places/rename/restore', { previous: {} }),
+  },
+  'POST /api/places/fill/restore': {
+    sends: ['photos-changed', 'suggestions-changed'],
+    ok: () => ({ url: '/api/places/fill/restore', body: { previous: fillPlaces([fill]).previous } }),
+    bad: post('/api/places/fill/restore', { previous: [] }),
+  },
+  'POST /api/places/favorites': { sends: ['photos-changed', 'suggestions-changed'], ok: post('/api/places/favorites', home1), bad: post('/api/places/favorites', { ...home1, name: '' }) },
+  // 改名时相册的地点条件跟着换
+  'PATCH /api/places/favorites/:id': {
+    sends: ['photos-changed', 'suggestions-changed', 'albums-changed'],
+    ok: () => {
+      const id = createFavorite(home1).favorite!.id
+      createAlbum({ name: 'a', filter: { placeNames: ['家'] } })
+      return { url: `/api/places/favorites/${id}`, body: { name: '老家' } }
+    },
+    bad: post('/api/places/favorites/999', { name: '老家' }),
+  },
+  'DELETE /api/places/favorites/:id': { sends: ['photos-changed', 'suggestions-changed'], ok: () => ({ url: `/api/places/favorites/${createFavorite(home1).favorite!.id}` }), bad: post('/api/places/favorites/999') },
+
   'PUT /api/config/edited-folders': { sends: ['photos-changed'], ok: post('/api/config/edited-folders', { folders: ['out'] }), bad: post('/api/config/edited-folders', { folders: 'out' }) },
   'PUT /api/config/residence': { sends: ['suggestions-changed'], ok: post('/api/config/residence', { cities: ['上海'] }), bad: post('/api/config/residence', { cities: 5 }) },
+  'PUT /api/config/skipped-confirms': {
+    sends: ['confirms-changed'],
+    ok: post('/api/config/skipped-confirms', { id: 'trash.put', generation: confirmGeneration() }),
+    bad: post('/api/config/skipped-confirms', { id: 1 }),
+  },
   'PUT /api/config/preview-cache-limit': {
     sends: ['libraries-changed', 'photos-changed'],
     ok: () => {
@@ -213,8 +250,12 @@ const CASES: Record<string, Case> = {
   'DELETE /api/heic': cleanup('/api/heic'),
   'DELETE /api/previews': cleanup('/api/previews'),
 
+  'POST /api/trash': { sends: ['trash-changed'], ok: post('/api/trash', { ids: [PHOTO] }), bad: post('/api/trash', { ids: ['none'] }) },
+  'POST /api/trash/restore': { sends: ['trash-changed'], ok: post('/api/trash/restore', { ids: [PHOTO] }), bad: post('/api/trash/restore', {}) },
+  'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
+
   'POST /api/reset': {
-    sends: LIBRARY,
+    sends: [...LIBRARY, 'confirms-changed'],
     ok: post('/api/reset'),
     bad: () => {
       const db = getDB()

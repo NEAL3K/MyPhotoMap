@@ -157,6 +157,7 @@ function draftsTable(drafts) {
 function draftDetail(d) {
   return keyValues([
     ['草稿', `${d.draftId}「${d.title}」`],
+    ['日期', dateRange(d.dateFrom, d.dateTo)],
     ['识别依据', d.reason],
     ['筛选条件', describeFilter(d.suggestedFilter)],
     ['张数', `${d.photoCount} 张（成片 ${d.editedCount} 张）`],

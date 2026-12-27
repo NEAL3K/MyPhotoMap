@@ -10,6 +10,7 @@ const sameRoot = samePath
 import { heicPreviewFileName } from '../utils/cacheNames'
 import { createHeicPreview } from './heic'
 import { invalidateLibraryStorage } from './libraryStorage'
+import { getHeicDecodes } from './librarySettings'
 import { makeCacheAllowed, scopeSkipReason, type SkipReason } from './cacheRules'
 import { TAKEN_SQL } from './photoFilter'
 
@@ -19,7 +20,6 @@ import { TAKEN_SQL } from './photoFilter'
  * - 删除仅移除转换后的 JPEG 文件，不改动原图和数据库照片记录；可随时补齐。
  */
 
-const CONCURRENCY = 2
 const PAUSE_MS = 20
 const LOG_EVERY = 25
 const IMG_HEIC = 'image/heic'
@@ -225,7 +225,7 @@ export function runHeicBackfill(opts: HeicBackfillOptions = {}): Promise<HeicBac
         if (PAUSE_MS > 0) await sleep(PAUSE_MS)
       }
     }
-    await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? CONCURRENCY) }, worker))
+    await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? getHeicDecodes()) }, worker))
     run.stopped = run.processed < run.total
     console.log(
       run.stopped

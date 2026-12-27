@@ -1,6 +1,6 @@
 <template>
   <!-- 足迹页左下角图层切换器（Google Maps 风格）：常态是一枚当前底图的微缩示意图，
-       悬停 / 点击 / 键盘聚焦后向右滑出面板，选底图（标准 / 卫星）与叠加层（3D 地形） -->
+       悬停 / 点击 / 键盘聚焦后向右滑出面板，选底图（标准 / 卫星 / 夜景）与叠加层（3D 地形） -->
   <div ref="root" class="gls" :class="{ open, night }" @mouseenter="onEnter" @mouseleave="onLeave"
     @focusin="onFocusIn" @focusout="onFocusOut">
     <!-- 示意图用 symbol 定义一次，触发器与面板里的卡片共用；颜色走 CSS 变量，日夜自动切换 -->
@@ -26,6 +26,20 @@
           <path d="M-2 37C11 29 21 40 34 31s17-5 26-12" fill="none" stroke="#20414a" stroke-width="4.5" stroke-linecap="round" />
           <path d="M-2 37C11 29 21 40 34 31s17-5 26-12" fill="none" stroke="#3b6d73" stroke-width="1.2" stroke-linecap="round" opacity="0.7" />
           <path d="M4 2L22 22L30 40" fill="none" stroke="#b9aa84" stroke-width="0.9" opacity="0.65" />
+        </symbol>
+        <symbol id="gls-t-night" viewBox="0 0 56 42" preserveAspectRatio="xMidYMid slice">
+          <rect width="56" height="42" fill="#080c16" />
+          <path d="M-2 -2H37C33 6 41 11 36 18S22 25 25 33s-7 7-9 11H-2z" fill="#1b2231" />
+          <path d="M46 9l6 3-2 9-6 5-3-6z" fill="#1b2231" />
+          <g fill="#ff9632" opacity="0.32">
+            <circle cx="28" cy="15" r="9" /><circle cx="14" cy="27" r="5.5" /><circle cx="47" cy="17" r="4.5" /><circle cx="8" cy="9" r="3.5" />
+          </g>
+          <g fill="#ffbe5a" opacity="0.75">
+            <circle cx="28" cy="15" r="4" /><circle cx="14" cy="27" r="2.4" /><circle cx="47" cy="17" r="2" /><circle cx="8" cy="9" r="1.6" />
+          </g>
+          <g fill="#fff4da">
+            <circle cx="28" cy="15" r="1.7" /><circle cx="14" cy="27" r="1.1" /><circle cx="47" cy="17" r="1" /><circle cx="8" cy="9" r="0.9" />
+          </g>
         </symbol>
         <symbol id="gls-t-terrain" viewBox="0 0 56 42" preserveAspectRatio="xMidYMid slice">
           <rect width="56" height="42" style="fill: var(--t-sky)" />
@@ -90,6 +104,7 @@ const terrain3d = defineModel<boolean>('terrain3d', { required: true })
 const OPTIONS: ReadonlyArray<{ id: Basemap; label: string }> = [
   { id: 'standard', label: '标准' },
   { id: 'satellite', label: '卫星' },
+  { id: 'night', label: '夜景' },
 ]
 const basemapLabel = computed(() => OPTIONS.find((o) => o.id === basemap.value)?.label ?? '')
 
@@ -140,7 +155,7 @@ const onPointerDown = (e: PointerEvent) => {
   pinned.value = false
 }
 
-// 底图二选一：左右 / 上下方向键在两张卡片间移动并选中
+// 底图三选一：左右 / 上下方向键在卡片间移动并选中
 const onRadioKey = (e: KeyboardEvent) => {
   const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
   if (!step) return
@@ -286,7 +301,7 @@ onBeforeUnmount(() => {
 }
 
 .gls-panel {
-  width: 176px;
+  width: 255px;
   padding: 10px 12px 12px;
   border: 1px solid var(--g-line);
   border-radius: 12px;
@@ -321,7 +336,7 @@ onBeforeUnmount(() => {
 }
 
 .gls-card {
-  flex: 0 0 calc((100% - 8px) / 2);
+  flex: 0 0 calc((100% - 16px) / 3);
   min-width: 0;
   padding: 0;
   border: 0;

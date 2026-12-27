@@ -13,7 +13,7 @@
           <div class="sg-titles">
             <h2 id="sg-title">{{ detail ? '收入相册' : '建议' }}</h2>
             <p v-if="!detail && loaded" class="sg-sub">{{ subtitle }}</p>
-            <p v-else-if="detail" class="sg-sub">{{ detail.draft.presetName }} · {{ formatRange(detail.draft.dateFrom, detail.draft.dateTo) }}</p>
+            <p v-else-if="detail" class="sg-sub">{{ detail.draft.presetName }}</p>
           </div>
           <button v-if="!detail" type="button" class="sg-btn ghost" aria-haspopup="dialog" :aria-expanded="managerOpen"
             v-tooltip.bottom="'整理识别规则：新建、修改、停用'" @click="managerOpen = true">管理预设</button>
@@ -767,6 +767,7 @@ function onDismissedKey(e: KeyboardEvent, r: DismissedSuggestion) {
 /** Esc：先退出单条确认，再关闭面板；「管理预设」打开时交给它自己处理 */
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape' || managerOpen.value || e.defaultPrevented) return
+  if (document.querySelector('.help-tip-bubble')) return // 条件说明开着：这次 Esc 只收起它（HelpTip 自己处理）
   e.preventDefault()
   if (detail.value) detail.value = null
   else close()

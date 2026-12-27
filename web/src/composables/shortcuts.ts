@@ -10,7 +10,7 @@ import { computed, ref } from 'vue'
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
 
-export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album'
+export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places'
 
 export type ShortcutId =
   | 'viewer.prev'
@@ -18,6 +18,10 @@ export type ShortcutId =
   | 'viewer.focusZoom'
   | 'viewer.portfolio'
   | 'viewer.info'
+  | 'viewer.confirmPlace'
+  | 'viewer.source'
+  | 'viewer.trash'
+  | 'viewer.undoTrash'
   | 'suggest.dismiss'
   | 'suggest.restore'
   | 'globe.replay'
@@ -40,8 +44,12 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.focusZoom', scope: 'viewer', label: '放大到对焦点 / 还原', hint: '仅限有对焦点的照片', defaultKey: 'f' },
   { id: 'viewer.portfolio', scope: 'viewer', label: '标为 / 取消成片', defaultKey: 'p' },
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
-  { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', hint: '焦点在建议卡片上时', defaultKey: 'x' },
-  { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '焦点在已忽略列表的条目上时', defaultKey: 'r' },
+  { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
+  { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
+  { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
+  { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
+  { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', defaultKey: 'x' },
+  { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '仅限已忽略列表里的条目', defaultKey: 'r' },
   { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },
   { id: 'globe.reset', scope: 'globe', label: '恢复默认参数', defaultKey: 'd' },
   { id: 'globe.copy', scope: 'globe', label: '复制参数', defaultKey: 'c' },
@@ -74,6 +82,8 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.focusZoom' },
       { type: 'action', id: 'viewer.portfolio' },
       { type: 'action', id: 'viewer.info' },
+      { type: 'action', id: 'viewer.confirmPlace' },
+      { type: 'action', id: 'viewer.source' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
@@ -82,12 +92,22 @@ export const SCOPES: ShortcutScopeDef[] = [
     ],
   },
   {
-    id: 'suggest',
-    label: '自动建议',
+    // 看图的按键（翻页、对焦点、JPG / RAW）和照片查看器是同一套，不另外登记
+    id: 'places',
+    label: '地点',
     rows: [
-      { type: 'fixed', keys: '回车', label: '直接收入相册', hint: '焦点在建议卡片上时，按建议的范围收入，收入后可撤销' },
-      { type: 'fixed', keys: 'Shift + 回车', label: '打开确认页', hint: '焦点在建议卡片上时，可改名称、调整收纳范围后再收入' },
-      { type: 'fixed', keys: '空格', label: '选中', hint: '焦点在建议卡片上时' },
+      { type: 'fixed', keys: '空格', label: '勾选 / 取消勾选当前照片' },
+      { type: 'fixed', keys: '回车', label: '搜索地名', hint: '焦点在搜索框里时' },
+      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '先还原缩放，再关闭' },
+    ],
+  },
+  {
+    id: 'suggest',
+    label: '自动建议（焦点在卡片上时）',
+    rows: [
+      { type: 'fixed', keys: '回车', label: '直接收入相册', hint: '收入后可撤销' },
+      { type: 'fixed', keys: 'Shift + 回车', label: '打开确认页', hint: '可改名称、调整收纳范围后再收入' },
+      { type: 'fixed', keys: '空格', label: '选中' },
       { type: 'action', id: 'suggest.dismiss' },
       { type: 'action', id: 'suggest.restore' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '先退出单条确认，再关闭抽屉' },

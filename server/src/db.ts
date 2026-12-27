@@ -2,11 +2,13 @@ import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
-import { dayKey, takenMs } from './services/days'
+import { dayKey, takenMs, wallFromDate } from './services/days'
 import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTimeUpgrade'
 import { cameraBrandOfExif, focalBandKeyOf, gearText, lightSlotOf, orientationOf, parseFocalMmFromValue } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
-import { fileNameContains, fileNameOf } from './utils/fileName'
+import { matchedFileName } from './utils/fileName'
+import { rawKindOf } from './utils/rawFile'
+import { distanceMeters } from './utils/gcj02'
 import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
@@ -47,12 +49,20 @@ export function getDB() {
         typeof aspectRatio === 'number' ? aspectRatio : null,
       ),
     )
-    // 文件名与“文件名含”匹配（规则在 utils/fileName.ts）
-    db.function('file_name', { deterministic: true }, (storageKey: unknown) =>
-      fileNameOf(typeof storageKey === 'string' ? storageKey : null),
+    // “文件名含”匹配，JPG 和同名 RAW 的文件名都查（规则在 utils/fileName.ts）
+    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, needle: unknown) =>
+      typeof needle === 'string' &&
+      matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
+        ? 1
+        : 0,
     )
-    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, needle: unknown) =>
-      typeof storageKey === 'string' && typeof needle === 'string' && fileNameContains(storageKey, needle) ? 1 : 0,
+    // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
+    db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
+      rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
+    )
+    // 两点距离（米）：常用地点的范围判断
+    db.function('dist_m', { deterministic: true }, (lat1: unknown, lng1: unknown, lat2: unknown, lng2: unknown) =>
+      [lat1, lng1, lat2, lng2].every((v) => typeof v === 'number') ? distanceMeters(lat1 as number, lng1 as number, lat2 as number, lng2 as number) : null,
     )
     // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
     db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
@@ -205,17 +215,46 @@ export const PORTFOLIO_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
 // 用虚拟计算列：不占存储、不用回填，手动标记或重算成片后立即一致，SELECT * 和接口自动带上
 export const FINAL_EXPR = 'CASE portfolioPick WHEN 1 THEN 1 WHEN -1 THEN 0 ELSE COALESCE(isEdited = 1, 0) END'
 
-// 地点组（services/places.ts）：所属组与单张手动地名。扫描不会改写 placeOverride
-export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
-  placeGroupId: 'INTEGER', // place_groups.id；无 GPS 为 NULL
-  placeOverride: 'TEXT', // 单张手动地名；NULL = 跟随组
+// 手动填的地点和单张的组名例外：照片删除后也随 deleted_photos 保留 30 天。
+const RETAINED_PLACE_COLUMNS = {
+  placeNameMode: 'TEXT', // auto 忽略组名，group 显式整组改名优先于已有的常用地点
+  gpsArea: 'TEXT', // 纠偏前自带 GPS 所在组的自动地名与区域，供恢复自动使用
+  manualLat: 'REAL', // WGS-84；只写名字的没有坐标
+  manualLng: 'REAL',
+  manualName: 'TEXT',
+  manualCity: 'TEXT',
+  manualCountry: 'TEXT',
+} as const
+
+// 地点组（services/places.ts）：所属组与单张手动地名。扫描不会改写 placeOverride 和 manual* 列
+export const PLACE_COLUMNS: Record<string, 'TEXT' | 'INTEGER' | 'REAL'> = {
+  placeGroupId: 'INTEGER', // place_groups.id；没有坐标为 NULL
+  placeOverride: 'TEXT', // 单张手动地名
+  ...RETAINED_PLACE_COLUMNS,
+  // 由 resolvePhotos 推导，可随时重算
+  favoritePlaceId: 'INTEGER', // 坐标落在哪个常用地点的范围里
+  placeOriginalName: 'TEXT', // 显示常用地点的名字时，原来的地名；没有替换为 NULL
 }
+
+/**
+ * 照片坐标的唯一定义：手动坐标优先，没有才用照片自带的 GPS。地图、分组、统计都读 geoLat / geoLng，
+ * 只有「推荐地点」要参考照片自带的 GPS，直接读 latitude / longitude。虚拟计算列，SELECT * 和接口自动带上
+ */
+const geoExpr = (own: string, manual: string) => `CASE WHEN manualLat IS NOT NULL AND manualLng IS NOT NULL THEN ${manual} WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN ${own} END`
+export const GEO_COLUMNS = { geoLat: geoExpr('latitude', 'manualLat'), geoLng: geoExpr('longitude', 'manualLng') }
 
 // 拍摄时间：dateTaken 是照片里记录的钟点（不带时区），时区单独存
 export const TIME_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
   tzOffset: 'TEXT', // "+08:00"；不知道为 NULL
   tzInferred: 'INTEGER', // 1 = 时区是按 GPS 等推断的
+  timeFromFile: 'INTEGER', // 1 = 照片和文件名里都没有拍摄时间，用的是文件修改时间
   timePending: 'INTEGER', // 1 = 升级时还没从原图补读（硬盘没连上等），之后启动或扫描时补
+}
+
+// 相机 RAW（services/raw.ts）
+export const RAW_COLUMNS: Record<string, 'TEXT' | 'INTEGER'> = {
+  rawKey: 'TEXT', // 同名 RAW 的绝对路径，此时 storageKey 是 JPEG；只有 RAW 文件的照片 storageKey 就是 RAW，此列为 NULL
+  rawNoPreview: 'INTEGER', // 1 = 只有 RAW 文件，且里面没有可用的自带预览图（画面是占位图）
 }
 
 // 简单的键值设置（值为字符串，JSON 由调用方序列化）
@@ -292,6 +331,16 @@ export function prepareDB() {
     PRIMARY KEY (groupId, provider, kind)
   );
 
+  -- 常用地点：范围（圆）内的照片显示 name，原地名保留在照片的 placeOriginalName
+  CREATE TABLE IF NOT EXISTS favorite_places (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    lat REAL NOT NULL, lng REAL NOT NULL, -- 圆心（WGS-84）
+    radius INTEGER NOT NULL, -- 米
+    createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL
+  );
+
   -- 相册：filter 是 PhotoFilter 的 JSON（NULL = 没有筛选条件，只含手动加入的照片）；position 为手动排序（NULL = 按日期）。
   -- sourcePresetIds（旧库由下面的迁移补列）：确认建议时记下它来自哪些预设（JSON 数组），NULL = 手动建的 / 拆分复制的 / 老相册
   CREATE TABLE IF NOT EXISTS albums (
@@ -360,6 +409,34 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_dismissed_suggestions_presetId ON dismissed_suggestions(presetId);
 
+  -- 软件里的垃圾桶：放进来的照片，文件还没动。error 是上次没删成的原因（services/recycleBin.ts 的 RecycleFailure）
+  CREATE TABLE IF NOT EXISTS trash (
+    photoId TEXT PRIMARY KEY,
+    addedAt TEXT NOT NULL,
+    filesAtAdd TEXT,
+    error TEXT
+  );
+
+  -- 由软件删除的照片，保留手动数据 30 天，从回收站还原并重新扫描时恢复，到期清除（services/deletedPhotos.ts）。
+  -- placeGroupId / groupName 是当时所在的地点组和它的整组手动地名
+  CREATE TABLE IF NOT EXISTS deleted_photos (
+    photoId TEXT PRIMARY KEY,
+    portfolioPick INTEGER,
+    placeOverride TEXT,
+    placeGroupId INTEGER,
+    groupName TEXT,
+    deletedAt TEXT NOT NULL
+  );
+  -- 上面这些照片的文件：路径、大小、修改时间都对得上才算是原来那张
+  CREATE TABLE IF NOT EXISTS deleted_files (
+    path TEXT PRIMARY KEY,
+    photoId TEXT NOT NULL,
+    fileSize INTEGER,
+    lastModified TEXT,
+    deletedAt TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_deleted_files_photoId ON deleted_files(photoId);
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
   -- 扫描按 storageKey 找已有记录（照片 id 不一定等于 sha1(路径)），没有索引会逐张全表扫
@@ -370,18 +447,44 @@ export function prepareDB() {
   const existingCols = new Set(
     (d.prepare('PRAGMA table_info(photos)').all() as { name: string }[]).map((c) => c.name),
   )
-  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS })) {
+  for (const [name, type] of Object.entries({ ...EDIT_SIGNAL_COLUMNS, ...EDIT_DERIVED_COLUMNS, ...SEQUENCE_SIGNAL_COLUMNS, ...SEQUENCE_DERIVED_COLUMNS, ...SCAN_COLUMNS, ...PREVIEW_COLUMNS, ...THUMBHASH_COLUMNS, ...MINI_THUMB_COLUMNS, ...PORTFOLIO_COLUMNS, ...PLACE_COLUMNS, ...TIME_COLUMNS, ...RAW_COLUMNS })) {
     if (!existingCols.has(name)) d.exec(`ALTER TABLE photos ADD COLUMN ${name} ${type}`)
   }
-  // 计算列依赖上面补的两列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
-  if (!(d.prepare('PRAGMA table_xinfo(photos)').all() as { name: string }[]).some((c) => c.name === 'isFinal')) {
-    d.exec(`ALTER TABLE photos ADD COLUMN isFinal INTEGER GENERATED ALWAYS AS (${FINAL_EXPR}) VIRTUAL`)
-  }
+  // 计算列依赖上面补的列；table_info 不列出计算列，要用 table_xinfo 判断是否已经有
+  const allCols = new Set((d.prepare('PRAGMA table_xinfo(photos)').all() as { name: string }[]).map((c) => c.name))
+  if (!allCols.has('isFinal')) d.exec(`ALTER TABLE photos ADD COLUMN isFinal INTEGER GENERATED ALWAYS AS (${FINAL_EXPR}) VIRTUAL`)
+  // 旧库的虚拟列仍然按自带 GPS 优先计算。两个表达式在一个事务内一起升级。
+  const schema = d.prepare("SELECT sql FROM sqlite_master WHERE name = 'photos'").pluck().get() as string
+  d.transaction(() => {
+    for (const [name, expr] of Object.entries(GEO_COLUMNS)) {
+      if (allCols.has(name)) {
+        if (schema.includes(expr)) continue
+        d.exec(`ALTER TABLE photos DROP COLUMN ${name}`)
+        d.exec("INSERT OR IGNORE INTO settings (key, value) VALUES ('rebuildManualGps', '1')")
+      }
+      d.exec(`ALTER TABLE photos ADD COLUMN ${name} REAL GENERATED ALWAYS AS (${expr}) VIRTUAL`)
+    }
+  })()
   upgradeCaptureTimes(d)
+  if (!existingCols.has('timeFromFile')) markFileTimes(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
+  // 扫描按 rawKey 找回只剩 RAW 的照片
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
+  // 只按文件名搜索时，两个文件名都能从索引里取到，不用读整行
+  d.exec('CREATE INDEX IF NOT EXISTS idx_photos_fileNames ON photos(storageKey, rawKey)')
+  // 早期预览版的垃圾桶没有记录文件特征。保留原有条目，删除时核对可用的扫描信息。
+  if (!(d.prepare('PRAGMA table_info(trash)').all() as { name: string }[]).some((c) => c.name === 'filesAtAdd')) {
+    d.exec('ALTER TABLE trash ADD COLUMN filesAtAdd TEXT')
+  }
+  const deletedCols = new Set((d.prepare('PRAGMA table_info(deleted_photos)').all() as { name: string }[]).map(c => c.name))
+  for (const [name, type] of Object.entries(RETAINED_PLACE_COLUMNS)) {
+    if (!deletedCols.has(name)) d.exec(`ALTER TABLE deleted_photos ADD COLUMN ${name} ${type}`)
+  }
   // 旧库的 place_groups 补列
   const groupCols = new Set((d.prepare('PRAGMA table_info(place_groups)').all() as { name: string }[]).map((c) => c.name))
   if (!groupCols.has('farFetchedAt')) d.exec('ALTER TABLE place_groups ADD COLUMN farFetchedAt TEXT')
+  const favoriteCols = d.prepare('PRAGMA table_info(favorite_places)').all() as { name: string }[]
+  if (!favoriteCols.some(c => c.name === 'excludedNames')) d.exec("ALTER TABLE favorite_places ADD COLUMN excludedNames TEXT NOT NULL DEFAULT '[]'")
   // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
@@ -395,6 +498,23 @@ export function prepareDB() {
   migrateLibrarySettingKeys(d)
   // 迁移：高像素预览默认值改为按需后，原有图库保持常驻（须在键规整之后）
   pinExistingLibrariesToEager(d)
+}
+
+/**
+ * 旧记录没存拍摄时间的来源：钟点和文件修改时间完全一致、又没有任何相机信息的，是用文件修改时间顶替的。
+ * 有相机信息的不算：从存储卡复制出来的照片，文件修改时间本来就等于拍摄时间
+ */
+function markFileTimes(d: Database.Database): void {
+  const rows = d
+    .prepare("SELECT id, dateTaken, lastModified FROM photos WHERE dateTaken IS NOT NULL AND lastModified IS NOT NULL AND (CASE WHEN json_valid(exif) THEN COALESCE(json_extract(exif, '$.Make'), json_extract(exif, '$.Model'), json_extract(exif, '$.ExposureTime')) END) IS NULL")
+    .all() as { id: string; dateTaken: string; lastModified: string }[]
+  const mark = d.prepare('UPDATE photos SET timeFromFile = 1 WHERE id = ?')
+  d.transaction(() => {
+    for (const r of rows) {
+      const t = new Date(r.lastModified)
+      if (!Number.isNaN(t.getTime()) && wallFromDate(t) === r.dateTaken) mark.run(r.id)
+    }
+  })()
 }
 
 /**
@@ -475,6 +595,7 @@ export type PhotoRow = {
   dateTaken?: string // 照片里记录的钟点，不带时区
   tzOffset?: string | null
   tzInferred?: number | null
+  timeFromFile?: number | null
   timePending?: number | null
   storageKey?: string
   thumbnailKey?: string
@@ -499,6 +620,8 @@ export type PhotoRow = {
   // 按真实内容识别的 MIME 类型（不依赖扩展名）
   mimeType?: string
   scanRoot?: string | null // 扫描根目录（正斜杠绝对路径）
+  rawKey?: string | null // 同名 RAW 的绝对路径
+  rawNoPreview?: number | null // 1 = 只有 RAW 且没有自带预览图
   previewKey?: string | null // 屏幕尺寸预览的文件名
   previewUrl?: string | null // 带内容版本的预览 URL
   previewSize?: number | null // 预览文件大小（字节）
@@ -525,4 +648,13 @@ export type PhotoRow = {
   isFinal?: number // 1 / 0，是不是成片（计算列，只读）
   placeGroupId?: number | null // 所属地点组
   placeOverride?: string | null // 单张手动地名
+  manualLat?: number | null // 手动填的地点
+  manualLng?: number | null
+  manualName?: string | null
+  manualCity?: string | null
+  manualCountry?: string | null
+  favoritePlaceId?: number | null
+  placeOriginalName?: string | null
+  geoLat?: number | null // 坐标（计算列，只读）
+  geoLng?: number | null
 }

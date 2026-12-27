@@ -18,7 +18,7 @@ const NATIVE_SIZE_MIN_PHOTOS = 5
 const MODIFY_LATE_MS = 60 * 60 * 1000
 
 // 修图软件白名单（不能用“Software 非空”：相机固件 / iOS 版本号都会有值）
-const EDITING_SOFTWARE_RE =
+export const EDITING_SOFTWARE_RE =
   /lightroom|photoshop|camera\s*raw|capture\s*one|\bdxo\b|photolab|luminar|affinity|\bgimp\b|darktable|rawtherapee|snapseed|vsco|pixelmator|醒图|hypic|美图|meitu|picsart|polarr|facetune|lensa|photoroom|topaz|skylum|nik\s*collection/i
 
 // 导出/后期常见的文件名后缀（不含 -2 之类的数字后缀，太容易误判）

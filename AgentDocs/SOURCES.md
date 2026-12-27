@@ -22,7 +22,8 @@
   | 做了什么 | 发哪种通知 | 谁会重读 |
   |---|---|---|
   | 相册的任何改动、照片的成片标记 | `albums-changed`（成片标记带 `photo`） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改那张的标记 |
-  | 改地名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
+  | 改地名、撤销改名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
+  | 填地点、纠偏、清除或撤销填地点；常用地点的增删改 | `photos-changed`（带 `rev`、`photos`，填地点类另带 `moved`；改动超过 500 张时不带 `photos`，整体重读）+ `suggestions-changed`；常用地点改名改到相册条件时另发 `albums-changed`（`routes/places.ts` 的 `announce`） | 照片 store 只改这几张或整体重读；建议抽屉；相册各处 |
   | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
   | 移除图库、更改图库位置、重置数据库 | `photos-changed` + `suggestions-changed` | 同上，加建议抽屉与预设管理 |
   | 清理迷你缩略图 / 占位图 / HEIC 转换 / 高像素预览 | `photos-changed`（统计算完另发 `storage-changed`） | 整体重读照片；图库窗口重读占用统计 |
@@ -33,10 +34,14 @@
   | 预设的任何改动 | `presets-changed` + `suggestions-changed` | 建议抽屉、预设管理 |
   | 确认、批量收入、合并建议 | `albums-changed` + `suggestions-changed` | 相册各处、建议抽屉 |
   | 忽略、取消忽略建议 | `suggestions-changed` | 建议抽屉 |
-  | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处 |
+  | 放进垃圾桶、恢复、改默认删除的文件类型、扫描清理垃圾桶或移动、更新照片 | `trash-changed` | 垃圾桶 store：画廊垃圾桶按钮的张数、卡片标记、查看器、垃圾桶页 |
+  | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
+  | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
+  | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
+  | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处；足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
-  - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store），不要定时去查。
+  - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store，垃圾桶用 `web/src/stores/trash.ts`），不要定时去查。垃圾桶 store 另在收到不带 `photos` 的 `photos-changed` 时重读，因为移除图库、重置会让垃圾桶里的照片消失而不发 `trash-changed`。
   - 断线重连后整体重读一次，断开期间的通知收不到。
   - 后端新增会改数据的接口，要在 `server/test/route-notifications.test.ts` 登记：发哪些通知，或为什么不用发。漏登记测试会失败。
 - **口径可以不同，但要写明**：名字或注释里说清楚各算的是什么（例如含不含残留缓存）。没写明的差异按算错处理。
@@ -58,18 +63,34 @@
 | 缓存文件名 | `server/src/utils/cacheNames.ts` | 扫描、补齐、移除图库、占用统计、预览 | 无 |
 | 一张照片按筛选条件是否匹配 | `server/src/services/photoFilter.ts` 的 `filterClauses`（按维度给出 SQL 条件；整个条件是 `filterToSql`）。第二份只有相册内页的临时筛选 `web/src/utils/albumFilter.ts` 的 `matchesFilter`：它只作用于已读进来的照片，每点一下要立刻反应，不能等请求；改匹配规则时两份一起改 | 相册、画廊、照片查询与统计、分面的选项张数、自动建议 | 行为与两端比对：`filter-single-source.test.ts`；另有 `folder-filter.test.ts`、`gallery-filter.test.ts`、`gear-filter.test.ts` |
 | 相机型号、镜头型号怎么从照片取（去首尾空格，纯空格算没有记录） | `server/src/services/filterDefs.ts` 的 `gearText`；SQL 里只经 `photoFilter.ts` 的 `CAMERA_SQL`、`LENS_SQL` 取，「未记录镜头」是 `NO_LENS_SQL`。数据库里的 EXIF 原值不改 | 筛选、分面、相册规则、相机与镜头显示名、统计、查询结果、命令行 | 行为：`filter-single-source.test.ts` |
-| 文件名是否匹配“文件名含”、搜索建议「文件名」一行的张数和例子（加上这一条后还剩几张；几个文件名条件要全部符合） | 匹配规则 `server/src/utils/fileName.ts`（SQL 里是 `file_name`、`file_name_contains`）；张数和例子 `server/src/services/photoQuery.ts` 的 `matchFileName`（走 `filterToSql`） | 筛选条件、分面计数、画廊搜索建议 | 行为：`filename-search.test.ts` |
+| 文件名是否匹配“文件名含”、搜索建议「文件名」一行的张数和例子（加上这一条后还剩几张；几个文件名条件要全部符合） | 匹配规则 `server/src/utils/fileName.ts` 的 `matchedFileName`（SQL 里是 `file_name_contains`），同名 JPG 和 RAW 的两个文件名都查；张数和例子 `server/src/services/photoQuery.ts` 的 `matchFileName`（走 `filterToSql`） | 筛选条件、分面计数、画廊搜索建议 | 行为：`filename-search.test.ts` |
+| 哪些文件是相机 RAW、一张照片有哪些文件（「JPG + RAW」「RAW」） | `server/src/utils/rawFile.ts` 的 `RAW_EXT`、`isRawPath`、`rawKindOf`（SQL 里是 `has_raw`）；界面读照片接口的 `fileKind`（`services/raw.ts` 的 `rawLabels`），不自己看后缀 | 扫描、配对、筛选、分面、命令行、画廊角标、查看器 | 行为：`raw.test.ts`、`raw-search.test.ts` |
+| 同名 JPG 和 RAW 怎么配对 | `server/src/services/raw.ts` 的 `pairRawFiles`；结果存进 `photos.rawKey` | 扫描 | 行为：`raw.test.ts` |
+| HEIC 实际同时解码张数 | `server/src/services/librarySettings.ts` 的 `getHeicDecodes`，取保存的选择（没设过用默认值）和扫描线程数中的较小值 | 扫描、HEIC 转换补齐与重新生成 | 行为：`heic-decode.test.ts` |
+| HEIC 解码内存估算 | `server/src/services/librarySettings.ts` 的 `heicMemoryGb`，按张数估算；`routes/config.ts` 返回各档估算值，设置页按实际张数取用 | 默认解码张数、设置 → 图库 | 行为：`heic-decode.test.ts` |
+| RAW 的画面从哪里来 | `server/src/services/raw.ts`：`listRawPictures` 用随包 ExifTool **只读**列出内嵌数据和各层小图，取像素最多的一张，方向按 RAW 主信息；不按品牌分别写规则，不写任何文件。扫描做缩略图时，`scan.ts` 优先用 `fitsThumbnail` 选出的合适小图，读取或解码失败就用最大画面；其他需要原图的地方通过 `readRawImage` 或 `imageSource` 取大图，sharp 不直接打开 RAW（DNG 会被当成很小的 TIFF 打开，不报错） | 扫描、缩略图补齐、高像素预览、放大瓦片、查看器 | 行为：`raw.test.ts`、`scan-embedded-preview.test.ts` |
+| JPG 能否用自带预览图做缩略图 | `embeddedPreview.ts` 的 `readEmbeddedPreview`，读取失败用原图，小图解码失败由 `scan.ts` 改用原图重试；修改和拍摄钟点由 `captureTime.ts` 的 `tagDate` 取得，相差超过一分钟用原图；修图软件名单共用 `editDetection.ts` 的 `EDITING_SOFTWARE_RE` | 扫描 | 行为：`scan-embedded-preview.test.ts` |
+| 自带预览图算不算「预览较小」 | `server/src/services/raw.ts` 的 `isSmallPreview`，随 `/files` 接口给出 `small` | 查看器 | 行为：`raw.test.ts` |
 | 相册里有哪些照片 | `server/src/services/albums.ts` 的 `membershipSql` | 相册张数、内页、封面、散页、设置与收入确认页的照片列表 | 行为：`album-*.test.ts` |
 | 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
 | 焦段、时段的分档 | `server/src/services/filterDefs.ts`（`focalBandKeyOf`、`lightSlotKeyOfHour`）；界面读照片接口随每张给出的 `focalMm`、`focalBand`、`lightSlot`（`photoLabels`），焦段浮层的柱子读分面结果里的 `band` | 筛选、分面、相册内页筛选与排布、焦段浮层 | 行为 + 防绕过：`photo-labels.test.ts` |
 | 焦段、时段区间的中文名称 | `filterDefs.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS`。界面和命令行只保留这份名称（不含分档判断）：`web/src/utils/albumFilter.ts` 的同名常量（条件块、排布标题要当场显示）、`server/cli/lib/format.mjs` 的 `FOCAL_LABEL`、`SLOT_LABEL`（命令行不引用 TS 源码） | 分面、条件块、相册内页、命令行 | 两端比对：`photo-labels.test.ts`（另有 `album-facets.test.ts` 比对界面那份的区间写法） |
 | 相机、镜头显示名 | `filterDefs.ts` 的 `cameraDisplayName`、`lensDisplayName`；界面读照片接口的 `cameraName`、`lensName`（`photoLabels`）。查看器的焦距读数显示的是 EXIF 原样字段 | 查看器、画廊月份侧栏、相册内页筛选与按镜头排布、器材浮层的镜头名 | 行为 + 防绕过：`photo-labels.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
-| 地点对话框「应用范围」的默认值与勾选、没勾照片时不能保存的原因 | `web/src/components/gallery/placeScope.ts`（`defaultScopeState`、`saveBlockedReason`） | 地点对话框：打开、换地点组、保存后、「保存」的提示 | 行为：`place-scope.test.ts` |
-| 地点显示哪个名字（单张手动 → 整组手动 → 自动 → 城市） | `server/src/services/placeName.ts`。照片的最终地名写进 `photos.locationName`（`places.ts` 的 `resolvePhotos`），地点组的名字随地点组接口的 `name` 给出，地名来源是 `PLACE_SOURCE_SQL`。界面和命令行直接读，没有定位的照片就是没有地名 | 画廊、查看器、相册内页、地点对话框、分面、查询结果、建议起名 | 行为：`photo-labels.test.ts` |
-| 照片的城市、国家 | `photos.city` / `country`，由 `resolvePhotos` 从地点组写入 | 画廊、查看器、相册、查询结果 | 无 |
+| 候选坐标、同时段拍摄参考 | `server/src/services/geo.ts` 在线和原文共用解析，`places.ts` 的 `captureReferences` 按两组最近一对照片的拍摄时刻差选前后两小时内最近三组，组中心来自有效坐标 | 地点对话框右栏和地图 | 行为：`place-fill.test.ts` |
+| 地点对话框的默认勾选、未保存判断、保存方式和修改标记 | `web/src/components/gallery/placeScope.ts`（`defaultPicked`、`placeDraft`、`planGroupSave`、`changeText`） | 地点对话框：打开、换地点组、保存后、「保存」的提示 | 行为：`place-scope.test.ts` |
+| 地点显示哪个名字（单张手动 → 常用地点 → 整组手动 → 填地点时的名字 → 自动 → 城市，例外看 `placeNameMode`） | `server/src/services/placeName.ts`。照片的最终地名写进 `photos.locationName`、被常用地点替换掉的原地名写进 `placeOriginalName`（`places.ts` 的 `resolvePhotos`），地点组的名字随地点组接口的 `name` 给出，地名来源是 `PLACE_SOURCE_SQL`。界面和命令行直接读；只写了名字、没有坐标的照片也有地名 | 画廊、查看器、相册内页、地点对话框、分面、查询结果、建议起名 | 行为：`photo-labels.test.ts` |
+| 地图语言和点选地名 | `useMapCommon.ts` 的 `mapLanguage`，`mapPick.ts` 的 `renderedPoi` 按地图语言取名称，缺少译名用原名 | 地图、地点窗口 | `place-choices.test.ts` |
+| 有效坐标 | `db.ts` 的 `GEO_COLUMNS` 先取完整手动坐标，再取原始 GPS；前端 `web/src/utils/photoPoint.ts` 的 `photoPoint` 读计算列。推荐来源仍须有原始 GPS | 足迹、照片信息与小地图、画廊侧栏小地图、地点组、筛选、常用地点 | `place-fill.test.ts` |
+| 是不是「未标地点」（没有坐标、也没有地名） | `server/src/services/placeSuggest.ts` 的 `UNPLACED_SQL`。界面要当场判断查看器里这张照片显示什么，所以 `web/src/utils/photoPoint.ts` 的 `isUnplaced` 留第二份，注释指向服务端那份（服务端那份还没有反向注明） | 地点窗口「未标地点」、查看器「地点」一行与打开哪一页 | 行为：服务端 `place-fill.test.ts`，前端 `place-choices.test.ts`（还没有两端比对） |
+| 推荐地点（同一天、前后 2 小时、最多 3 个、钟点或真实时刻） | `placeSuggest.ts` 的 `suggestPlaces`（单张）、`listUnplaced`（分段，共用 `suggestFor`）；只现算不落库 | 查看器的推荐与确认、地点窗口「未标地点」 | 行为：`place-fill.test.ts` |
+| 照片落在哪个常用地点 | `places.ts` 的 `favoriteIdSql`（重叠取圆心最近，跳过 `excludedNames`），`resolvePhotos` 写进 `favoritePlaceId`；常用地点页拖动范围时的预览也用它（`favoritePlaces.ts` 的 `favoritePhotos`） | 地名解析、常用地点列表的张数与原地名、范围预览 | 行为：`place-fill.test.ts` |
+| 地点窗口里的手写地名候选 | `server/src/services/handNames.ts` 的 `handNames`（这组和 300 米内照片的 `HAND_NAME_SQL`，直接查照片，不另存） | 地点窗口右栏「手动命名」 | 行为：`place-fill.test.ts` |
+| 按名字搜索用哪一家、坐标怎么换算 | `server/src/services/placeSearch.ts` 的 `searchOptions`（默认服务商）、`searchPlaces`（只请求选中的一家，GCJ-02 → WGS-84）；GCJ-02 反算只在 `server/src/utils/gcj02.ts` 的 `gcj2wgs` | 地点窗口的搜索框、常用地点的中心搜索 | 行为：`place-search.test.ts` |
+| 手动修改筛选和候选 | `placeName.ts` 的 `HAND_NAME_SQL`，`places.ts` 的 `namedRows` 按组内手写名汇总，只有手动坐标时单独成行，只有名字而无坐标的由 `nameOnlyGroups` 按月和名字汇总，详情给出每张的 `handName` | 地点对话框 | `place-fill.test.ts` |
+| 照片的城市、国家 | `photos.city` / `country`，由 `resolvePhotos` 写入：先取地点组的，组里没有时取填地点时记下的 `manualCity` / `manualCountry`，没有坐标为 NULL | 画廊、查看器、相册、查询结果 | 行为：`place-fill.test.ts` |
 | 拍摄时间（钟点）与时区怎么从照片取 | `server/src/services/captureTime.ts` 的 `readCaptureTime`，存进 `dateTaken`、`tzOffset`、`tzInferred` | 扫描、升级后的补读 | 行为：`capture-store.test.ts` |
-| 拍摄时间的显示 | 直接读钟点 `dateTaken`；界面经 `web/src/utils/localDay.ts` 的 `localWallTime`，各处只决定显示格式 | 画廊卡片、查看器、`/home`、星图的分组页、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
+| 拍摄时间的显示 | 直接读钟点 `dateTaken`；界面经 `web/src/utils/localDay.ts` 的 `localWallTime`，各处只决定显示格式 | 画廊卡片、查看器、`/home`、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
 | 拍摄时间比较先后的时刻 | `server/src/services/days.ts` 的 `takenMs`（SQL 里是 `taken_ms`、`photoFilter.ts` 的 `TAKEN_SQL`）；界面镜像 `localDay.ts` 的 `takenMs` | 排序、地点分组、连拍分组、成片判定、建议 | 两端比对 + 防绕过：`capture-time.test.ts`、`capture-store.test.ts` |
 | 拍摄时间的小时（时段用） | `days.ts` 的 `hourOf`（SQL 里是 `light_slot`）；界面不算小时，读 `lightSlot` | 时段筛选、分面、照片接口 | 行为：`capture-time.test.ts`、`photo-labels.test.ts` |
 | 照片属于哪一天（钟点里的日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组、地图悬停卡片 | 两端比对：`capture-time.test.ts` |
@@ -98,11 +119,24 @@
 | 后台任务的状态与排队 | `server/src/services/tasks.ts`（`listTasks`、`enqueueTask`、`findActiveTask`） | 任务接口、推送、任务菜单 | 行为：`tasks.test.ts` |
 | 画廊现在读到哪（固定行的月 / 日与换到下一个的进度、固定行背后的背景盖层与原标题淡出、宽屏侧栏的当前月份与日期） | `web/src/components/gallery/readingPosition.ts`（量页面元素与节流在 `useReadingPosition.ts`） | `GalleryPinnedHeader.vue`、`MonthSidebar.vue` | 行为：`reading-position.test.ts` |
 | 画廊侧栏按日 / 按月算哪几天、位置、张数、器材和说明文字 | `web/src/components/gallery/sidebarStats.ts`（读到哪天取自上一行的 `browsingDay`；选的是日还是月在 `web/src/composables/sidebarRange.ts`） | `MonthSidebar.vue`、`SidebarMiniMap.vue` | 行为：`sidebar-stats.test.ts` |
+| 足迹的照片位置与自动更新 | `/api/photos/locations`，`web/src/utils/mapRefresh.ts` 合并扫描、查地名的进度和结束通知、整体改动、重连，按响应去重；查看器用 `mapPhotoList.ts` 的 `viewerAfterScan` 按编号核对已无位置的照片 | `MapGlobe.vue` 的气泡、夜景、查看器 | 行为：`map-refresh.test.ts`、`night-viewer.test.ts` |
+| 足迹「夜景」的一盏灯含哪些照片、地名和张数 | `web/src/utils/nightLights.ts` 的 `buildLights`（城市）、`buildSpots`（距中心 5 米内，按拍摄时间排列）、`lightLabel`，光圈用 `nightRing.ts` 的 `indexSpots`（半径 48 屏幕像素）、`createRingReveal`（鼠标点灯自然落地后展开 280 毫秒）、`spotLit`（光圈触及光点才提亮，选片仍用完整半径）、`ringGroup`（照片编号去重，按张数选地名，缩略图优先选位置接口返回的 isFinal 成片）、`chronological`（按拍摄时间排列）（位置和城市取自 `/api/photos/locations`；日本的区在这里归到所在的市，只用于灯光，不改照片的城市） | `MapGlobe.vue` | 行为：`night-lights.test.ts` |
 | 画廊日期标签文字（日期 + 地点） | `web/src/utils/dayPlaceLabel.ts` 的 `dayPlaceLabel`、`withPlace` | 日标题、并排行标签、固定行 | 无 |
-| 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「跟随系统」的判断在 `web/src/utils/dayNight.ts`（系统深浅色取 `prefers-color-scheme`），首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图和星图底图、设置里的说明文字 | 行为：`day-night.test.ts` |
+| 标尺的刻度和指针位置 | `web/src/utils/rulerLayout.ts` 的 `rulerLayout` 按导航项数生成刻度，每栏 8 格，指针位置取各栏正中的长刻度 | `web/src/components/nav/RulerNav.vue` 的交互层、宇宙层和日间层 | 行为：`ruler-layout.test.ts` |
+| 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「跟随系统」的判断在 `web/src/utils/dayNight.ts`（系统深浅色取 `prefers-color-scheme`），首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图底图、设置里的说明文字。例外：足迹的「夜景」底图始终用夜间光照（`web/src/utils/globeLayers.ts` 的 `lightPresetFor`），顶栏按深色背景处理（`MapGlobe.vue` 的 `onDarkBasemap`），夜景卡片固定深色 | 行为：`day-night.test.ts` |
+| 垃圾桶里有哪些照片、先后顺序、各有哪些类型的文件、上次没删成的原因、清单版本 | `server/src/services/trash.ts` 的 `trashState`（顺序按 `addedAt`；文件类型由 `kind` 按 `isRawPath` 和 `.jpg` / `.jpeg` 后缀分 `jpg` / `raw` / `other`；版本 `rev` 是整份清单的哈希）。界面只读 `web/src/stores/trash.ts`，画廊卡片标记、按钮张数、查看器、垃圾桶页都从它取 | 画廊、查看器、垃圾桶页 | 行为：`trash.test.ts` |
+| 一次删除涉及哪些照片、各类文件几个（确认框的张数和文件数、删除按钮能不能点） | 界面：`web/src/utils/trashFiles.ts` 的 `deletion`、`filesText`，单张、选中、全部共用；`jpg` 选项同时包括 `other`。去向不明的照片不参加删除，桶内有此类照片时强制确认。服务端 `startDelete` 按传来的 `ids` 和 `kinds` 从当前垃圾桶重新取路径，`rev` 不一致就拒绝，所以路径和最终范围只以服务端为准。完成提示用 `deleteOne` 按实际成功的文件累加的 `jpg`、`raw`、`other`，与确认框共用 `filesText` | 垃圾桶页的三种删除、确认框 | 行为：`trash-web.test.ts`、`trash.test.ts` |
+| 垃圾桶默认删哪类文件 | `settings.trashFiles`，经 `services/trash.ts` 的 `getDefaultFiles` 读（无效值按 `both`），随垃圾桶状态给出 `defaultFiles`；勾选怎样切换在 `trashFiles.ts` 的 `toggleFile` | 垃圾桶页文件选择的初始值、设置 → 通用 → 删除照片 | 行为：`trash-web.test.ts` |
+| 文件能不能、有没有放进 Windows 回收站，失败原因 | `server/src/services/recycleBin.ts` 的 `openRecycler`（全软件删除原图只走这里）。每批每卷用 `SHQueryRecycleBin` 读取已用空间，`BinSpace` 按容量和本批文件逐个扣减，保留 10% 余量（最多 128 MiB），无容量设置时按卷大小 1% 估算（最多 256 MiB），与组策略 `RecycleBinSize` 指定的卷容量百分比取较小值；删除前的文件核对在 `trash.ts` 的 `deleteOne`（先经 `Entry.Check` 排除云端占位文件和链接，再对照 `filesAtAdd`），回收后按 `PostDeleteItem` 返回的位置核对普通文件和大小，不能确认去向时整批停止，原因文字在 `trash.ts` 的 `FAILURE_TEXT` 和 `stoppedMessage` | 垃圾桶页删除 | 行为：`recycle-bin.test.ts`、`trash.test.ts` |
+| 已删除照片的手动数据保留多久、哪个还原文件算原来那张 | `server/src/services/deletedPhotos.ts`：`KEEP_DAYS`、`purgeDeletedPhotos`（到期清除）、`deletedPhotoOf`（路径、大小、修改时间都相等，同次扫描同一编号只认领一次）、`isDeletedPhotoId`（新 id 避开） | 启动和每日清理、扫描 | 行为：`trash.test.ts` |
+| 确认框是否已关掉（「以后不再显示」） | 保存在 `server/src/services/confirmSkip.ts`（`settings.skippedConfirms`，用 `confirmGeneration` 挡住全部恢复或重置前的旧请求）；界面只读 `web/src/composables/confirmSkip.ts`（`isSkipped`、`anySkipped`、`rememberConfirm`、`restoreConfirms`；刚打开、断线、读取失败时一律按未关掉）。图库窗口的确认框给不给勾选框、记在哪个标识下，由 `web/src/components/library/confirmPolicy.ts`（`libraryConfirmId`、`canSkipGeocode`、`recheckLibraries`）统一判定 | 所有带「以后不再显示」的确认框（清单见 `docs/settings.md`「确认弹窗」）、设置 → 通用 → 确认弹窗 | 行为：`confirm-skip.test.ts` |
+| 一次确认发起的后台任务是否全部成功（决定记不记住「以后不再显示」） | `web/src/composables/tasks.ts` 的 `trackConfirmedTasks`（任务 `done` 且 `finishText` 不是警告才算成功，已结束的任务按记下的结果算） | 重新生成、批量操作、删除照片的确认框 | 行为：`task-result-state.test.ts` |
+| 操作和任务结果提示（文字、失败与警告是否手动关闭） | 文字：`tasks.ts` 的 `finishText`；显示：`web/src/composables/useNotice.ts` 的 `showResult`、`results`，由 `SettingsCenter.vue` 在窗口底部渲染 | 后台任务结束、图库窗口各项操作、取消任务、放进垃圾桶 | 行为：`task-result-state.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。
+
+**核对 RAW 格式用的样片**：自动测试里的 RAW 由代码生成，不放真实文件。要增加后缀、改读取规则时，从 [raw.pixls.us](https://raw.pixls.us/) 下载对应机型的公开样片，核对识别、预览图、方向、时间和机型；下载后只读使用，不提交进仓库，授权以该网站每个文件的标注为准。
 
 ### 还没统一（不要当成来源照抄；按第 1 节开 Issue 安排统一，收好后挪进上表）
 

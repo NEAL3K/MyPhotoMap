@@ -1,41 +1,41 @@
 <template>
-  <DialogShell :title="action === 'move' ? '移到相册' : '复制到相册'" :width="540" :busy="busy" initial-focus=".sd-opt[tabindex='0']" @close="emit('close')">
-    <div @keydown.enter="onEnter">
-      <p class="sd-intro">{{ intro }}</p>
-      <p v-if="emptiesSource" class="sd-warn">选中的是这本相册的全部照片，移走后原相册会变成空相册。</p>
+  <DialogShell class="sd-shell" :class="{ anchored: panelHeight }" :style="layout" :title="`${action === 'move' ? '移动' : '复制'} ${ids.length} 张到相册`" :width="540" :busy="busy" initial-focus=".sd-opt[tabindex='0']" @close="emit('close')">
+    <div ref="content" class="sd-content" @keydown.enter="onEnter">
+      <p v-if="emptiesSource" class="sd-intro">选中的是这本相册的全部照片，移走后原相册会变成空相册。</p>
+      <p v-else-if="action === 'move'" class="sd-intro">移走后，原相册里不再有它们。</p>
 
-      <div class="sd-list" role="radiogroup" aria-label="目标相册" @keydown="onListKey">
-        <button type="button" role="radio" class="sd-opt" :class="{ on: choice === 'new' }" :aria-checked="choice === 'new'"
-          :tabindex="choice === 'new' ? 0 : -1" data-choice="new" @click="choice = 'new'">
-          <span class="sd-dot" aria-hidden="true"></span>
-          <span class="sd-text">
-            <span class="sd-name">新相册</span>
-            <span class="sd-sub">只含这些照片</span>
-          </span>
-        </button>
+      <div class="sd-region">
+        <div ref="list" class="sd-list" role="radiogroup" aria-label="目标相册" @keydown="onListKey">
+          <button type="button" role="radio" class="sd-opt" :class="{ on: choice === 'new' }" :aria-checked="choice === 'new'"
+            :tabindex="choice === 'new' ? 0 : -1" data-choice="new" @click="choice = 'new'">
+            <span class="sd-dot" aria-hidden="true"></span>
+            <span class="sd-text">
+              <span class="sd-name">新相册</span>
+            </span>
+          </button>
 
-        <!-- 标题一直在；读取中、读取失败、没有别的相册都只是它下面的一行字，不改变列表区域的大小 -->
-        <p class="sd-group" id="sd-existing">已有的相册</p>
-        <button v-for="a in albums" :key="a.id" type="button" role="radio" class="sd-opt" :class="{ on: choice === a.id }"
-          :aria-checked="choice === a.id" :tabindex="choice === a.id ? 0 : -1" :data-choice="a.id" @click="choice = a.id">
-          <span class="sd-dot" aria-hidden="true"></span>
-          <span class="sd-text">
-            <span class="sd-name">{{ a.name }}</span>
-            <span class="sd-sub">{{ rowSub(a) }}</span>
-          </span>
-        </button>
-        <p v-if="loadingAlbums" class="sd-hint">正在读取相册…</p>
-        <p v-else-if="loadError" class="sd-hint">{{ loadError }}</p>
-        <p v-else-if="!albums.length" class="sd-hint">还没有别的相册。</p>
-      </div>
-
-      <!-- 列表下面的区域：新相册的名称说明、已有相册的提示叠在同一格里，按选择切换显示，整体高度取决于较高的那个，不随选择变化 -->
-      <div class="sd-detail">
-        <div class="sd-pane" :class="{ off: choice !== 'new' }" :aria-hidden="choice !== 'new'">
-          <AlbumFields v-model:name="name" v-model:description="description" :base-filter="null" />
+          <!-- 读取中、读取失败、没有别的相册都在标题下面提示 -->
+          <p class="sd-group" id="sd-existing">已有的相册</p>
+          <button v-for="a in albums" :key="a.id" type="button" role="radio" class="sd-opt" :class="{ on: choice === a.id }"
+            :aria-checked="choice === a.id" :tabindex="choice === a.id ? 0 : -1" :data-choice="a.id" @click="choice = a.id">
+            <span class="sd-dot" aria-hidden="true"></span>
+            <span class="sd-text">
+              <span class="sd-name">{{ a.name }}</span>
+              <span class="sd-sub">{{ rowSub(a) }}</span>
+            </span>
+          </button>
+          <p v-if="loadingAlbums" class="sd-hint">正在读取相册…</p>
+          <p v-else-if="loadError" class="sd-hint">{{ loadError }}</p>
+          <p v-else-if="!albums.length" class="sd-hint">还没有别的相册。</p>
         </div>
-        <div class="sd-pane" :class="{ off: choice === 'new' }" :aria-hidden="choice === 'new'">
-          <p class="sd-note">{{ targetAlbum?.filter ? '这本相册按条件收纳：照片以手动加入的方式放进去，收纳范围不变。' : '照片以手动加入的方式放进这本相册。' }}</p>
+
+        <div class="sd-detail" :style="{ height: detailHeight + 'px' }">
+          <div ref="fields" class="sd-pane" :inert="choice !== 'new'">
+            <AlbumFields v-model:name="name" v-model:description="description" :base-filter="null" />
+          </div>
+          <div ref="note" class="sd-pane" :inert="!targetAlbum?.filter">
+            <p class="sd-note">收纳范围不变。</p>
+          </div>
         </div>
       </div>
 
@@ -56,7 +56,7 @@
  * 新相册的名称和说明用相册设置、建议确认共用的表单（AlbumFields），以后表单里新增的设置项这里自然也有。
  * 键盘：目标列表上用上下键换选，回车确认，Esc 关闭（固定键，不进快捷键设置）。
  */
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AlbumFields from './AlbumFields.vue'
 import DialogShell from './DialogShell.vue'
 import { fetchAlbums, fetchMembership, formatRange, newestFirst, splitAlbum, type AlbumSummary } from '../../utils/albumsApi'
@@ -103,6 +103,48 @@ onMounted(async () => {
 
 const targetAlbum = computed(() => (typeof choice.value === 'number' ? albums.value.find((a) => a.id === choice.value) ?? null : null))
 
+// 表单始终挂载，按实际高度给列表和表单分配同一块空间。
+const content = ref<HTMLElement>()
+const list = ref<HTMLElement>()
+const fields = ref<HTMLElement>()
+const note = ref<HTMLElement>()
+const fieldsHeight = ref(0)
+const noteHeight = ref(0)
+const detailHeight = computed(() => choice.value === 'new' ? fieldsHeight.value : targetAlbum.value?.filter ? noteHeight.value : 0)
+const panelHeight = ref(0)
+const layout = computed(() => ({
+  '--fields-height': fieldsHeight.value + 'px',
+  '--panel-half': panelHeight.value ? panelHeight.value / 2 + 'px' : undefined,
+}))
+
+// 首次换选前记住新相册状态的高度，短列表收起时只移动下边缘。
+watch(choice, () => {
+  if (!panelHeight.value) panelHeight.value = content.value?.closest('.ds-panel')?.getBoundingClientRect().height ?? 0
+})
+
+function revealChoice() {
+  list.value?.querySelector<HTMLElement>('.sd-opt.on')?.scrollIntoView({ block: 'nearest' })
+}
+
+function measurePanes() {
+  fieldsHeight.value = fields.value!.offsetHeight
+  noteHeight.value = note.value!.offsetHeight
+}
+const sizes = new ResizeObserver(measurePanes)
+const visibility = new ResizeObserver(() => {
+  if (list.value?.contains(document.activeElement)) revealChoice()
+})
+onMounted(() => {
+  measurePanes()
+  sizes.observe(fields.value!)
+  sizes.observe(note.value!)
+  visibility.observe(list.value!)
+})
+onBeforeUnmount(() => {
+  sizes.disconnect()
+  visibility.disconnect()
+})
+
 function rowSub(a: AlbumSummary): string {
   const parts = [formatRange(a.dateFrom, a.dateTo), `${a.photoCount} 张`].filter(Boolean)
   const n = already.value.get(a.id) ?? 0
@@ -110,9 +152,6 @@ function rowSub(a: AlbumSummary): string {
   return parts.join(' · ')
 }
 
-const intro = computed(() => props.action === 'move'
-  ? `选中的 ${props.ids.length} 张照片会移到下面选的相册，原相册里不再有它们。`
-  : `选中的 ${props.ids.length} 张照片会复制到下面选的相册，原相册保持不变。`)
 const emptiesSource = computed(() => props.action === 'move' && props.ids.length >= props.total)
 const canSubmit = computed(() => !busy.value && (choice.value !== 'new' || !!name.value.trim()))
 
@@ -131,7 +170,10 @@ function onListKey(e: KeyboardEvent) {
   const next = e.key === 'Home' ? 0 : e.key === 'End' ? order.length - 1
     : e.key === 'ArrowDown' ? (i + 1) % order.length : (i - 1 + order.length) % order.length
   choice.value = order[next]
-  nextTick(() => (e.currentTarget as HTMLElement).querySelector<HTMLElement>('.sd-opt.on')?.focus({ preventScroll: false }))
+  nextTick(() => {
+    list.value?.querySelector<HTMLElement>('.sd-opt.on')?.focus({ preventScroll: true })
+    revealChoice()
+  })
 }
 
 async function submit() {
@@ -161,6 +203,34 @@ function onEnter(e: KeyboardEvent) {
 </script>
 
 <style scoped>
+.sd-shell.anchored :deep(.ds-panel) {
+  /* 窗口缩放或出现错误提示时，两端仍留出外壳原有的 24px。 */
+  translate: -50% clamp(24px - 50vh, 0px - var(--panel-half), 50vh - 24px - 100%);
+}
+
+@media (max-height: 480px) {
+  .sd-shell :deep(.ds-title) { padding-top: 10px; }
+  .sd-shell :deep(.ds-foot) { padding-block: 8px 10px; }
+  .sd-shell :deep(.ds-body) { padding-top: 8px; }
+}
+
+@media (max-height: 400px) and (min-width: 480px) {
+  .sd-pane :deep(.af-meta) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sd-pane :deep(.af-input) { min-width: 0; }
+}
+
+.sd-shell :deep(.ds-body),
+.sd-content,
+.sd-region {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sd-region {
+  max-height: calc(252px + var(--fields-height));
+}
+
 .sd-intro {
   margin: 0 0 14px;
   font-size: 14px;
@@ -168,16 +238,9 @@ function onEnter(e: KeyboardEvent) {
   color: var(--p-text);
 }
 
-.sd-warn {
-  margin: -6px 0 14px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--p-muted);
-}
-
 /* 目标列表：一行一个，靠留白分组、选中行淡淡压底，不画线 */
 .sd-list {
-  height: 252px; /* 固定高度：有没有别的相册、读取前后都一样，内容多了在里面滚动 */
+  min-height: 48px;
   box-sizing: border-box;
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -291,21 +354,41 @@ function onEnter(e: KeyboardEvent) {
 }
 
 .sd-detail {
-  display: grid;
-  margin-top: 18px;
+  position: relative;
+  flex: none;
+  overflow: clip;
+  overflow-clip-margin: 4px;
 }
 
-/* 两块内容叠在同一格；没选中的那块只是看不见、不可聚焦，仍然占着位置 */
+.anchored .sd-detail {
+  transition: height 240ms cubic-bezier(.2, .7, .2, 1);
+}
+
 .sd-pane {
-  grid-area: 1 / 1;
+  position: absolute;
+  inset: 0 0 auto;
+  padding-top: 18px;
+  transition: opacity 160ms;
 }
 
-.sd-pane.off {
-  visibility: hidden;
+.sd-pane[inert] {
+  opacity: 0;
+  transition-duration: 100ms;
 }
 
 .sd-pane .sd-note {
   margin-top: 0;
+}
+
+html[data-motion='low'] .anchored .sd-detail,
+html[data-motion='low'] .sd-pane {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anchored .sd-detail, .sd-pane {
+    transition: none;
+  }
 }
 
 .sd-error {

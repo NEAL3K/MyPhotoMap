@@ -100,9 +100,11 @@ $env:WEB_PORT=<前端端口>; $env:API_PORT=5175; pnpm dev:web
 在**主仓库的 `server` 目录**下，用新 checkout 的代码起后端：数据、`.env`、照片目录都来自主仓库，代码来自新 checkout。
 
 ```powershell
+$env:UV_THREADPOOL_SIZE = [string]([Environment]::ProcessorCount + 4)
 $env:PORT=<端口>; $env:PHOTOMAP_HOME="$env:TEMP\photomap-<端口>"; Set-Location <主仓库>\server; node <新 checkout>\node_modules\tsx\dist\cli.mjs watch <新 checkout>\server\src\index.ts
 ```
 
+- 直接用 `tsx` 启动后端，先把 `UV_THREADPOOL_SIZE` 设为逻辑线程数加 4，否则 Node 默认只有 4 个后台线程，影响扫描测速。线程池在进程启动时初始化，进入应用后再设就晚了。`pnpm dev:server`（未指定时）和安装版启动器已经设好。调整界面上的扫描线程数不用重启。
 - `PORT` 指定后端端口，默认 5175，要避开主仓库正在跑的那个。
 - `PHOTOMAP_HOME` 指向一个临时目录。后端启动时会把端口和令牌写进每用户运行目录里的 `runtime.json`，命令行 `photomap` 靠它找到正在运行的后端；不指定的话会覆盖主仓库后端写的那份，命令行就连到你的预览后端上了。
 - 新 checkout 要先 `pnpm install`，依赖（含 `tsx`）取自它自己的 `node_modules`。

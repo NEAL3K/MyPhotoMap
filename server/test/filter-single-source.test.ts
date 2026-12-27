@@ -43,6 +43,7 @@ const SAMPLES: Sample[] = [
   // 边角三：国家、城市、地名首尾带空格
   { id: 'e1', date: '2026-07-08T10:00:00.000', country: ' 日本', city: '东京', place: '涩谷', group: 1 },
   { id: 'e2', date: '2026-07-08T10:10:00.000', country: '日本', city: '东京 ', place: '涩谷', group: 1 },
+  { id: 'r1', date: '2026-07-04T09:00:00.000', country: '日本', city: '东京', edited: true, size: [4000, 3000], file: 'DSC_1.ARW', exif: sony() },
   { id: 'e3', date: '2026-07-08T10:20:00.000', country: '日本', city: '东京', place: ' 涩谷', group: 1 },
 ]
 
@@ -80,6 +81,7 @@ const BASES: PhotoFilter[] = [
   { edited: false },
   { folders: ['/lib/a1', '/lib/c1', '/lib/e1'] },
   { fileNames: ['dsc', '1'] },
+  { hasRaw: true },
 ]
 
 describe('分面的张数就是勾上之后筛出的张数', () => {
@@ -122,6 +124,7 @@ describe('分面的张数就是勾上之后筛出的张数', () => {
       for (const b of r.focalBands) check(['focalBands', 'focalMin', 'focalMax'], { focalBands: [b.key] }, b.count)
       for (const s of r.timeSlots) check(['timeSlots'], { timeSlots: [s.key] }, s.count)
       for (const o of r.orientations) check(['orientations'], { orientations: [o.key] }, o.count)
+      check([], { hasRaw: true }, r.raw)
       check(['edited'], { edited: true }, r.edited.yes)
       check(['edited'], { edited: false }, r.edited.no)
     }

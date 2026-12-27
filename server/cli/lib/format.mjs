@@ -82,11 +82,12 @@ export function describeFilter(f) {
   if (f.timeSlots?.length) parts.push(`时段 ${f.timeSlots.map((k) => SLOT_LABEL[k] ?? k).join('/')}`)
   if (f.orientations?.length) parts.push(`构图 ${f.orientations.map((k) => ORIENT_LABEL[k] ?? k).join('/')}`)
   if (f.folders?.length) parts.push(`文件夹 ${f.folders.join('、')}`)
+  if (f.hasRaw) parts.push('有 RAW')
   if (f.fileNames?.length) parts.push(...f.fileNames.map((n) => `文件名含 ${n}`))
   return parts.join('，')
 }
 
-const SOURCE_LABEL = { photo: '单张手动', group: '整组手动', auto: '自动挑选', city: '城市名' }
+const SOURCE_LABEL = { photo: '单张手动', favorite: '常用地点', group: '整组手动', filled: '手动填', auto: '自动挑选', city: '城市名' }
 export const placeSourceLabel = (s) => (s ? SOURCE_LABEL[s] ?? s : '无地名')
 
 export function photosTable(photos, extra = []) {

@@ -144,7 +144,7 @@ export function computeWireStates(libs: LibraryInfo[]): WireStateMap {
       return { spec, state: 'connected', visible: true, onCount, total, showHalfBall: false, tailDashed: false, showBranchCount: false }
     }
     if (onCount === 0) {
-      return { spec, state: 'disconnected', visible: true, onCount: 0, total, showHalfBall: false, tailDashed: false, showBranchCount: false }
+      return { spec, state: 'disconnected', visible: false, onCount: 0, total, showHalfBall: false, tailDashed: false, showBranchCount: false }
     }
     const half = total > 1
     return { spec, state: 'partial', visible: true, onCount, total, showHalfBall: half, tailDashed: half, showBranchCount: false }

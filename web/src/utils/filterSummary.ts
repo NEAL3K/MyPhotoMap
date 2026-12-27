@@ -4,9 +4,9 @@ import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
 /** 一句话条件块的维度（器材合成一个块，含相机与镜头两列） */
-export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'name'
+export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'raw' | 'name'
 
-export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'name']
+export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw', 'name']
 
 export const DIM_LABELS: Record<SentenceDim, string> = {
   folder: '文件夹',
@@ -17,6 +17,7 @@ export const DIM_LABELS: Record<SentenceDim, string> = {
   slot: '时段',
   orientation: '构图',
   edited: '成片',
+  raw: 'RAW',
   name: '文件名',
 }
 
@@ -55,6 +56,7 @@ export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
   if (f.orientations?.length) out.orientations = [...f.orientations]
   if (f.folders?.length) out.folders = [...f.folders]
   if (f.edited === true || f.edited === false) out.edited = f.edited
+  if (f.hasRaw) out.hasRaw = true
   if (f.fileNames?.length) out.fileNames = [...f.fileNames]
   return out
 }
@@ -109,6 +111,8 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
       return !!f.orientations?.length
     case 'edited':
       return f.edited === true
+    case 'raw':
+      return !!f.hasRaw
     case 'name':
       return !!f.fileNames?.length
   }
@@ -142,6 +146,8 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.orientations
   } else if (dim === 'edited') {
     delete next.edited
+  } else if (dim === 'raw') {
+    delete next.hasRaw
   } else if (dim === 'name') {
     delete next.fileNames
   }

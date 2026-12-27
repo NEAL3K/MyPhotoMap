@@ -88,13 +88,6 @@
           <p class="lgc-desc">{{ eagerProgress }}</p>
 
           <LibraryTaskBar v-if="mode === 'single' && singleTask" :task="singleTask" class="lgc-task" />
-          <div v-else-if="mode === 'single' && singleBanner" class="lgc-banner" :class="{ 'is-err': singleBanner.isError }">
-            <span class="lgc-banner-text">{{ singleBanner.text }}</span>
-            <button type="button" class="lgc-banner-x" aria-label="关闭提示" @click="singleBanner.dismiss()">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-            </button>
-          </div>
 
           <!-- 有「补齐 / 全部重新生成」时保持独立操作行；只有「清理缓存」时（全部图库）并入下方明细行右侧 -->
           <div v-if="!(mode === 'single' && singleTask) && showEagerActionRow" class="lgc-actions">
@@ -218,15 +211,6 @@
       <!-- 运行中任务进度与取消 -->
       <LibraryTaskBar v-if="singleTask" :task="singleTask" class="lgc-task" />
 
-      <!-- 提示 / 错误栏 -->
-      <div v-else-if="singleBanner" class="lgc-banner" :class="{ 'is-err': singleBanner.isError }">
-        <span class="lgc-banner-text">{{ singleBanner.text }}</span>
-        <button type="button" class="lgc-banner-x" aria-label="关闭提示" @click="singleBanner.dismiss()">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-        </button>
-      </div>
-
       <!-- 第三行：操作按钮，主按钮在左，「清理缓存」在右；用不了的操作直接隐藏，不放灰按钮 -->
       <div v-if="!singleTask && !cardBusy && hasSingleActions" class="lgc-actions">
         <div v-if="singlePrimary || singleSecondary.length" class="lgc-acts-left">
@@ -253,7 +237,6 @@
               :default-threads="defaultThreads"
               :max-threads="maxThreads"
               :disabled="rescanStarting"
-              :error-text="rescanError"
             />
             <div class="lgc-rescan-btns">
               <button type="button" class="act-btn quiet lgc-btn" :disabled="rescanStarting" @click="rescanOpen = false">取消</button>
@@ -353,6 +336,7 @@ import { useScanThreads } from '../../composables/scanThreads'
 import { scrollParentOf, smoothScrollTo } from './graphLayout'
 import { computeWireStates, isWireSpec } from './graphWires'
 import type { MaintRowSpec } from './LibraryMaintPanel.vue'
+import { showResult } from '../../composables/useNotice'
 import { adoptTask, askCancel, type TaskInfo } from '../../composables/tasks'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { samePath } from '../../utils/folderPath'
@@ -583,7 +567,6 @@ const singleRow = computed<MaintRowSpec | null>(() => {
 
 const singleSummary = computed(() => (props.singleLib ? props.summaries[keyOf(props.singleLib)] : undefined))
 const singleTask = computed(() => singleRow.value?.task ?? null)
-const singleBanner = computed(() => singleRow.value?.banner ?? null)
 
 const singleDesc = computed(() => {
   const l = props.singleLib
@@ -607,7 +590,7 @@ const singleDesc = computed(() => {
     if (l.gpsCount === 0) return '没有带 GPS 的照片'
     return `已有 ${l.namedGroups.toLocaleString()} / ${l.placeGroups.toLocaleString()} 个地点${offline ? ' · 文件夹当前离线' : ''}`
   }
-  if (singleRow.value?.isError || singleTask.value) return singleRow.value?.desc ?? ''
+  if (singleTask.value) return singleRow.value?.desc ?? ''
   // 5 类缓存的现状统一从 libraryCachePlan 取数，与节点、批量表、进度条同源
   if (isCacheKind(props.nodeKey)) {
     const s = singleSummary.value
@@ -750,19 +733,16 @@ const rescanWrapRef = ref<HTMLElement>()
 const rescanOpen = ref(false)
 const rescanThreads = ref(savedThreads.value)
 const rescanStarting = ref(false)
-const rescanError = ref('')
 
 watch(
   () => [props.nodeKey, props.singleLib?.root, !!singleTask.value],
   () => {
     rescanOpen.value = false
-    rescanError.value = ''
   },
 )
 
 function onSinglePrimary() {
   if (props.nodeKey === 'orig' && props.singleLib?.root) {
-    rescanError.value = ''
     rescanThreads.value = savedThreads.value
     rescanOpen.value = true
     void loadScanThreads().then(() => {
@@ -788,7 +768,6 @@ async function startRescan() {
   const root = props.singleLib?.root
   if (!root || rescanStarting.value) return
   rescanStarting.value = true
-  rescanError.value = ''
   try {
     await saveScanThreads(rescanThreads.value).catch(() => { /* 保存失败不阻断扫描 */ })
     const res = await fetch('/api/scan', {
@@ -803,13 +782,13 @@ async function startRescan() {
         rescanOpen.value = false
         return
       }
-      rescanError.value = String(data?.message || data?.error || '扫描失败')
+      showResult(String(data?.message || data?.error || '扫描失败'), true)
       return
     }
     if (data?.task) adoptTask(data.task as TaskInfo)
     rescanOpen.value = false
   } catch (e: any) {
-    rescanError.value = `扫描失败：${e?.message || '无法连接到服务器'}`
+    showResult(`扫描失败：${e?.message || '无法连接到服务器'}`, true)
   } finally {
     rescanStarting.value = false
   }
@@ -833,8 +812,8 @@ const singleSecondary = computed(() => {
   const menu = singleRow.value?.menu ?? []
   for (const it of menu) {
     if (it.divider || it.hint || it.danger || it.disabled) continue
-    // 高像素预览的方式切换改由连线圆点控制，不在操作行重复放按钮
-    if (props.nodeKey === 'preview' && it.label?.startsWith('预览方式：')) continue
+    // 归在小标题下的是高像素预览的方式切换，改由连线圆点控制，不在操作行重复放按钮
+    if (it.group) continue
     if (!it.label || !it.action) continue
     const tip =
       props.nodeKey === 'thumb' ? '会一并刷新占位图和迷你缩略图'
@@ -952,7 +931,7 @@ const batchDesc = computed(() => {
   }
   const totalPhotos = props.selectedLibs.reduce((sum, l) => sum + l.photoCount, 0)
   if (props.nodeKey === 'orig') {
-    return `共 ${totalPhotos.toLocaleString()} 张照片，原图合计 ${formatSize(props.selectedLibs.reduce((s, l) => s + l.totalSize, 0))}`
+    return `${totalPhotos.toLocaleString()} 张照片`
   }
   if (props.nodeKey === 'gps') {
     const gps = props.selectedLibs.reduce((sum, l) => sum + l.gpsCount, 0)
@@ -984,6 +963,7 @@ function taskPctText(t: TaskInfo) {
 }
 </script>
 
+<style scoped src="./spaceTones.css"></style>
 <style scoped>
 .lgc {
   --lib-danger-fs: var(--sd-fs-body);
@@ -1260,39 +1240,6 @@ html.dark .lgc {
   margin-top: 10px;
 }
 
-.lgc-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--ui-bg-accented);
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text);
-}
-
-.lgc-banner.is-err .lgc-banner-text {
-  color: var(--ui-error, #e5484d);
-}
-
-.lgc-banner-text {
-  flex: 1;
-}
-
-.lgc-banner-x {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ui-text-muted);
-  cursor: pointer;
-}
-
 .lgc-off-hint {
   display: inline-flex;
   align-items: center;
@@ -1554,16 +1501,6 @@ html[data-motion='low'] .lgc-detail-caret {
 html.dark .lgc-mini-pill button.on {
   background: #3e3e43;
 }
-
-/* 类别色（与 LibraryMaintPanel 保持一致） */
-.sc-orig { --sc: #71717a; }
-.sc-thumb { --sc: #4f8ef7; }
-.sc-mini { --sc: #8b76e8; }
-.sc-hash { --sc: #2fb3a3; }
-.sc-heic { --sc: #d96ea6; }
-.sc-preview { --sc: #e59a24; }
-.sc-gps { --sc: #4f8ef7; }
-.sc-info { --sc: #5ba972; }
 
 .lgc-rescan {
   display: grid;

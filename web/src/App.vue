@@ -8,9 +8,11 @@
 import { RouterView } from 'vue-router'
 import SettingsCenter from './components/SettingsCenter.vue'
 import { usePhotosStore } from './stores/photos'
+import { useTrashStore } from './stores/trash'
 
 // 照片数据的改动通知只在这里订阅一次
 usePhotosStore().startSync()
+useTrashStore().startSync()
 </script>
 
 <style>

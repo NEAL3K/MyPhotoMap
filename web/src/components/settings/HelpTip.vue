@@ -1,7 +1,7 @@
 <template>
   <button ref="btnRef" type="button" class="help-tip-btn" aria-label="说明" :aria-describedby="visible ? id : undefined"
     @mouseenter="onEnter" @mouseleave="hide" @focus="show" @blur="hide" @click.prevent="toggle">?</button>
-  <Teleport to="body">
+  <Teleport to="body" :disabled="inline">
     <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" role="tooltip" :style="styles">
       <p v-for="(line, i) in lines" :key="i">{{ line }}</p>
     </div>
@@ -12,7 +12,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { computePosition, flip, shift, offset, autoUpdate } from '@floating-ui/dom'
 
-const props = defineProps<{ text: string | string[] }>()
+const props = defineProps<{ text: string | string[]; inline?: boolean }>()
 const lines = computed(() => (Array.isArray(props.text) ? props.text : [props.text]))
 
 let uid = 0

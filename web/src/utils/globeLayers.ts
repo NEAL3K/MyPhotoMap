@@ -1,8 +1,8 @@
-// 足迹页的图层状态：底图（标准 / 卫星）、3D 地形开关、地形高程倍率。
+// 足迹页的图层状态：底图（标准 / 卫星 / 夜景）、3D 地形开关、地形高程倍率。
 // 只放不依赖地图实例的纯逻辑：默认值、范围校正、本地读写、气泡遮挡淡化的判定。
 // 切换底图、挂载地形都在 useMapCommon.ts / MapGlobe.vue 里完成。
 
-export type Basemap = 'standard' | 'satellite'
+export type Basemap = 'standard' | 'satellite' | 'night'
 
 export interface GlobeLayers {
   basemap: Basemap
@@ -10,12 +10,47 @@ export interface GlobeLayers {
   terrainExaggeration: number // 地形高程倍率
 }
 
-export const BASEMAPS: readonly Basemap[] = ['standard', 'satellite']
+export const BASEMAPS: readonly Basemap[] = ['standard', 'satellite', 'night']
 
 export const BASEMAP_STYLES: Readonly<Record<Basemap, string>> = Object.freeze({
   standard: 'mapbox://styles/mapbox/standard',
   satellite: 'mapbox://styles/mapbox/standard-satellite',
+  night: 'mapbox://styles/mapbox/standard',
 })
+
+const NIGHT_LAND = 'hsl(222, 24%, 40%)'
+const NIGHT_ROAD = 'hsla(222, 24%, 40%, 0)'
+
+// 「夜景」：标准样式的夜间光照，道路透明；陆地和水面由 nightLights.ts 的 NIGHT_GROUND_LAYERS 统一盖色，这里的配色只在它们加载前露出。
+// 不用自带的 monochrome 配色：它会把地球外的星空也变成灰色。
+// 自带的地点文字只能整体开关、不能减少，所以关掉，由 nightLights.ts 的 NIGHT_PLACES_LAYER 另画少量地名
+const NIGHT_CONFIG = Object.freeze({
+  lightPreset: 'night',
+  showPlaceLabels: false,
+  showAdminBoundaries: false,
+  showRoadLabels: false,
+  showTransitLabels: false,
+  showPointOfInterestLabels: false,
+  showPedestrianRoads: false,
+  show3dObjects: false,
+  colorMotorways: NIGHT_ROAD,
+  colorTrunks: NIGHT_ROAD,
+  colorRoads: NIGHT_ROAD,
+  colorLand: NIGHT_LAND,
+  colorGreenspace: NIGHT_LAND,
+  colorCommercial: NIGHT_LAND,
+  colorMedical: NIGHT_LAND,
+  colorEducation: NIGHT_LAND,
+  colorIndustrial: NIGHT_LAND,
+  colorWater: 'hsl(222, 45%, 12%)',
+})
+
+// 底图用夜间光照还是日间光照：夜景始终是夜间，其余跟随软件外观
+export const lightPresetFor = (basemap: Basemap, theme: 'day' | 'night'): 'day' | 'night' =>
+  basemap === 'night' ? 'night' : theme
+
+export const basemapConfig = (basemap: Basemap, theme: 'day' | 'night'): Record<string, unknown> =>
+  basemap === 'night' ? { ...NIGHT_CONFIG } : { lightPreset: lightPresetFor(basemap, theme) }
 
 export const EXAGGERATION_MIN = 0.5
 export const EXAGGERATION_MAX = 3.0

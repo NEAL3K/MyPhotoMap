@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="sd-fade">
-      <div v-if="show" class="settings-dialog sd-overlay" @click.self="close">
+      <div v-if="show" class="settings-dialog sd-overlay" v-on="overlay">
         <div ref="containerRef" class="sd-container" role="dialog" aria-modal="true" aria-label="设置" tabindex="-1">
           <header class="sd-top">
             <h2 class="sd-top-title">设置</h2>
@@ -31,7 +31,11 @@
                     @click="current = c.id">
                     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
                       stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <template v-if="c.id === 'appearance'">
+                      <template v-if="c.id === 'general'">
+                        <path d="M3 7h4m4 0h10M3 17h10m4 0h4" />
+                        <circle cx="9" cy="7" r="2" /><circle cx="15" cy="17" r="2" />
+                      </template>
+                      <template v-else-if="c.id === 'appearance'">
                         <circle cx="12" cy="12" r="9" />
                         <path d="M12 3v18" />
                         <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />
@@ -77,12 +81,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
 import { categories, type CategoryId, type SettingsCategory } from './registry'
+import GeneralPane from './panes/GeneralPane.vue'
 import AppearancePane from './panes/AppearancePane.vue'
 import ShortcutsPane from './panes/ShortcutsPane.vue'
 import LibraryPane from './panes/LibraryPane.vue'
 import ApiPane from './panes/ApiPane.vue'
 import { lockPageScroll } from './useScrollLock'
 import { clearSettingsFocus, settingsCategory } from '../../composables/settingsControl'
+import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import { fetchServerVersion } from '../../utils/serverVersion'
 import './settings.css'
 
@@ -90,6 +96,7 @@ const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 
 const panes: Record<CategoryId, Component> = {
+  general: GeneralPane,
   appearance: AppearancePane,
   shortcuts: ShortcutsPane,
   library: LibraryPane,
@@ -141,6 +148,7 @@ async function loadServerVersion() {
 function close() {
   emit('update:show', false)
 }
+const overlay = useOverlayDismiss(close)
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && props.show && !childModalOpen.value) close()

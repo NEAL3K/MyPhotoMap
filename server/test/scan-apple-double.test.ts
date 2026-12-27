@@ -49,4 +49,27 @@ describe('扫描跳过 AppleDouble 附属文件', () => {
     assert.equal(r.skippedFiles, 0)
     assert.deepEqual(titles(), ['._real', 'a'])
   })
+
+  it('旁边有同名原文件的不打开就跳过；同名的是文件夹、或原文件在别的文件夹时仍看文件头', async (t) => {
+    const lib = path.join(home.dir, 'siblings')
+    fs.mkdirSync(path.join(lib, 'c.jpg'), { recursive: true })
+    await image(64, 48).jpeg().toFile(path.join(lib, 'x.jpg'))
+    fs.writeFileSync(path.join(lib, '._x.jpg'), appleDouble())
+    fs.writeFileSync(path.join(lib, 'x.ARW.txt'), '')
+    fs.writeFileSync(path.join(lib, '._x.ARW.txt'), appleDouble())
+    await image(64, 48).jpeg().toFile(path.join(lib, '._c.jpg'))
+    await image(64, 48).jpeg().toFile(path.join(lib, 'c.jpg', '._x.jpg'))
+
+    const opened: string[] = []
+    const open = fs.promises.open
+    t.mock.method(fs.promises, 'open', (...args: Parameters<typeof open>) => {
+      opened.push(path.relative(lib, String(args[0])))
+      return open(...args)
+    })
+    const r = await scanOnce(lib, undefined, 2)
+    assert.equal(r.added, 3)
+    assert.equal(r.errors, 0)
+    assert.ok(!opened.includes('._x.jpg') && !opened.includes('._x.ARW.txt'), opened.join())
+    assert.ok(opened.includes('._c.jpg'))
+  })
 })

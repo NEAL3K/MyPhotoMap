@@ -5,7 +5,6 @@
     <div v-else class="note">
       <template v-if="state === 'missing'">
         <p class="note-title">这本相册不存在了</p>
-        <p class="note-text">它可能已经被删除。</p>
         <RouterLink to="/albums" class="back">← 回到相册墙</RouterLink>
       </template>
       <template v-else-if="state === 'ready' && store.error">

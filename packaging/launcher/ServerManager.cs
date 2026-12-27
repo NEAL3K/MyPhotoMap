@@ -198,6 +198,8 @@ namespace MyPhotoMapLauncher
                 psi.EnvironmentVariables["PHOTOMAP_APP_VERSION"] = version;
                 psi.EnvironmentVariables["PHOTOMAP_STOP_ON_STDIN_CLOSE"] = "1";
                 psi.EnvironmentVariables["PORT"] = chosenPort.ToString();
+                // Node 的后台线程数只能在启动时定，按本机线程数给足；同时处理几张由设置里的扫描线程决定。开发环境见 server/scripts/dev.mjs
+                psi.EnvironmentVariables["UV_THREADPOOL_SIZE"] = (Environment.ProcessorCount + 4).ToString();
 
                 Process p = new Process();
                 p.StartInfo = psi;

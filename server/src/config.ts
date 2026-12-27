@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { config as dotenv } from 'dotenv'
 import { runtimeDir } from './services/runtime'
+import { RAW_EXT } from './utils/rawFile'
 
 const isPackagedEnv = process.env.PHOTOMAP_PACKAGED === '1'
 // 开发模式从启动目录加载 .env；打包模式不加载 .env，避免读取无关目录里的环境变量或密钥
@@ -139,6 +140,7 @@ export function resolveApiLimits(env: NodeJS.ProcessEnv, warn: (message: string)
   }
   return {
     GOOGLE_NEARBY_PRO: num(env.GOOGLE_NEARBY_PRO_LIMIT, 4800), // 月（America/Los_Angeles）
+    GOOGLE_TEXT_SEARCH_PRO: num(env.GOOGLE_TEXT_SEARCH_PRO_LIMIT, 4800), // 月（America/Los_Angeles）
     AMAP_REGEO: num(env.AMAP_REGEO_DAILY_LIMIT, 4500), // 日（Asia/Shanghai）
     AMAP_SEARCH: num(env.AMAP_SEARCH_MONTHLY_LIMIT, 4500), // 月（Asia/Shanghai）；个人认证开发者整类搜索合计每月免费 5000 次
     MAPBOX_GEOCODE: num(env.MAPBOX_GEOCODE_LIMIT, 95000), // 月（UTC）
@@ -148,6 +150,7 @@ export const API_LIMITS = resolveApiLimits(process.env)
 
 export const IMAGE = {
   // Allowed extensions to scan
-  ALLOWED_EXT: /\.(jpe?g|png|webp|gif|heic|heif|bmp)$/i,
+  // 相机 RAW 的后缀在 utils/rawFile.ts
+  ALLOWED_EXT: new RegExp(`\\.(jpe?g|png|webp|gif|heic|heif|bmp)$|${RAW_EXT.source}`, 'i'),
 }
 

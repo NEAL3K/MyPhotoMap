@@ -30,7 +30,7 @@
     </div>
     <p v-if="cacheLimitStatus" class="desc" :class="{ 'is-error': cacheLimitError }">{{ cacheLimitStatus }}</p>
   </div>
-  <div class="row row-block">
+  <div class="row row-block scan-sliders">
     <ScanThreadSlider
       v-model="scanThreads"
       :physical-cores="physicalCores"
@@ -40,6 +40,17 @@
       :disabled="scanThreadsSaving"
       :error-text="scanThreadsError"
       @change="onScanThreadsChange"
+    />
+    <SliderRow
+      v-if="heicMemoryGb.length"
+      v-model="heicDecodes"
+      label="HEIC 同时解码"
+      :hint="`扫描时约占 ${heicMemoryGb[heicDecodes - 1]?.toFixed(1)} GB 内存`"
+      :max="maxThreads"
+      :limit="scanThreads"
+      :disabled="heicSaving"
+      :error-text="heicError"
+      @change="saveHeicDecodes"
     />
   </div>
   <ResidenceSetting />
@@ -55,6 +66,7 @@ import HelpTip from '../HelpTip.vue'
 import ResetModal from '../../ResetModal.vue'
 import ResidenceSetting from './ResidenceSetting.vue'
 import ScanThreadSlider from '../../library/ScanThreadSlider.vue'
+import SliderRow from '../../library/SliderRow.vue'
 import { useScanThreads } from '../../../composables/scanThreads'
 
 const showResetModal = ref(false)
@@ -203,6 +215,11 @@ const {
   error: scanThreadsError,
   loadScanThreads,
   saveScanThreads,
+  heicDecodes,
+  heicMemoryGb,
+  heicSaving,
+  heicError,
+  saveHeicDecodes,
 } = useScanThreads()
 
 async function onScanThreadsChange(val: number) {
@@ -217,6 +234,40 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.settings-dialog .row.scan-sliders {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  container-type: inline-size;
+}
+
+.scan-sliders :deep(.sr-row) {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 260px) auto;
+  justify-content: start;
+}
+
+.scan-sliders :deep(.sr-label) {
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.scan-sliders :deep(.sr-range) {
+  width: 100%;
+}
+
+@container (max-width: 360px) {
+  .scan-sliders :deep(.sr-row) {
+    grid-template-columns: minmax(0, 260px) auto;
+    row-gap: 6px;
+  }
+
+  .scan-sliders :deep(.sr-name) {
+    grid-column: 1 / -1;
+  }
+}
+
 .cache-limit-row {
   display: flex;
   flex-wrap: wrap;

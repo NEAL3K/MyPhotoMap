@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { after, beforeEach, describe, it } from 'node:test'
+import express from 'express'
 import Database from 'better-sqlite3'
 import { useTempHome } from './helpers'
 
@@ -24,7 +25,7 @@ const { PATHS } = await import('../src/config')
 }
 
 const { getDB, prepareDB } = await import('../src/db')
-const { setPortfolioPick } = await import('../src/routes/photos')
+const { setPortfolioPick, photosRouter } = await import('../src/routes/photos')
 const { createAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, previewFilter } = await import('../src/services/albums')
 const { queryPhotos, photoStats } = await import('../src/services/photoQuery')
 const { computeAlbumFacets } = await import('../src/services/albumFacets')
@@ -48,6 +49,26 @@ describe('成片判断', () => {
     ins.run('plain', '2025-01-01T13:00:00.000', '东京', null, null, '/t/4')
   })
   after(() => home.cleanup())
+
+  it('位置接口返回统一的成片结果，包括手动加入与排除', async () => {
+    db.exec('UPDATE photos SET latitude = 10, longitude = 20')
+    const app = express()
+    app.use('/api/photos', photosRouter)
+    const server = app.listen(0, '127.0.0.1')
+    try {
+      await new Promise<void>(resolve => server.once('listening', resolve))
+      const address = server.address()
+      assert.ok(address && typeof address !== 'string')
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/photos/locations`)
+      assert.equal(response.status, 200)
+      const rows = await response.json() as { id: string; isFinal: number }[]
+      assert.deepEqual(Object.fromEntries(rows.map(p => [p.id, p.isFinal])), {
+        auto: 1, added: 1, excluded: 0, plain: 0,
+      })
+    } finally {
+      server.close()
+    }
+  })
 
   it('旧库升级后带上计算列，手动标记原样保留', () => {
     assert.deepEqual(upgraded, { isFinal: 1, portfolioPick: 1 })
@@ -111,7 +132,9 @@ describe('别处不直接读自动识别结果和手动标记', () => {
       'web/src/components/gallery/PhotoViewer.vue': 1, // 修图信息与原片卡片
     },
     portfolioPick: {
-      'server/src/db.ts': 3,
+      'server/src/services/scan.ts': 5, // 同名 JPG 和 RAW 的两条记录合成一条时搬运手动标记
+      'server/src/db.ts': 4, // 另有已删除照片的保留记录
+      'server/src/services/deletedPhotos.ts': 4, // 删除照片时留一份手动标记，还原时写回
       'server/src/routes/photos.ts': 3,
       'server/src/services/websocket.ts': 1, // 广播里的结果类型
       'web/src/composables/appEvents.ts': 1, // 同上

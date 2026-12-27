@@ -25,7 +25,6 @@
           </button>
           <span class="rd-picked" aria-live="polite">
             <template v-if="selectedCount">已选 {{ selectedCount }} 张</template>
-            <template v-else-if="photos.length">点缩略图勾选要放回的照片</template>
           </span>
         </div>
 
