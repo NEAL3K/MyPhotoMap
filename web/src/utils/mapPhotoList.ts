@@ -4,6 +4,17 @@ import { patchPhotos } from './photoSync'
 export async function mapPhotoList<T extends { id: string }>(
   ids: string[], load: (query: string) => Promise<T[]>,
 ): Promise<T[]> {
+  const byId = await photosById(ids, load)
+  return ids.map(id => {
+    const photo = byId.get(id)
+    if (!photo) throw new Error('照片列表不完整')
+    return photo
+  })
+}
+
+async function photosById<T extends { id: string }>(
+  ids: string[], load: (query: string) => Promise<T[]>,
+): Promise<Map<string, T>> {
   const byId = new Map<string, T>()
   const batches: string[] = []
   let batch = ''
@@ -19,11 +30,7 @@ export async function mapPhotoList<T extends { id: string }>(
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, batches.length) }, worker))
-  return ids.map(id => {
-    const photo = byId.get(id)
-    if (!photo) throw new Error('照片列表不完整')
-    return photo
-  })
+  return byId
 }
 
 /** 保持打开时的顺序和对象。当前照片消失时让共享查看器按编号关闭，不能用原下标替换。 */
@@ -41,4 +48,16 @@ export function reconcileSelection<T extends { id: string }>(
   const result = present.map(p => ({ ...p }))
   patchPhotos(result, changes)
   return result
+}
+
+/** 位置列表只含有 GPS 的照片。仅对消失的编号查图库，保留失去 GPS 但仍在库里的照片。 */
+export async function viewerAfterScan<T extends { id: string }>(
+  opened: T[], locations: { id: string }[], load: (query: string) => Promise<T[]>,
+): Promise<T[]> {
+  const ids = new Set(locations.map(p => p.id))
+  const missing = opened.filter(p => !ids.has(p.id))
+  if (!missing.length) return opened
+  const present = await photosById(missing.map(p => p.id), load)
+  if (present.size === missing.length) return opened
+  return remainingPhotos(opened, [...locations, ...present.values()])
 }
