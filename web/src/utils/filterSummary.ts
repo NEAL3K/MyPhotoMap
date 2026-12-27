@@ -27,6 +27,15 @@ export const ORIENTATION_LABELS: Record<string, string> = {
   square: '方构图',
 }
 
+export function editedLabel(value: boolean | undefined): string {
+  return value === false ? '非成片' : DIM_LABELS.edited
+}
+
+/** 两个条件块共用一个维度。点另一项直接切换，再点已选项取消。 */
+export function toggleEdited(f: PhotoFilter, value: boolean): PhotoFilter {
+  return f.edited === value ? removeDim(f, 'edited') : { ...f, edited: value }
+}
+
 export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
   if (!f) return {}
   const out: PhotoFilter = {}
@@ -110,7 +119,7 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
     case 'orientation':
       return !!f.orientations?.length
     case 'edited':
-      return f.edited === true
+      return typeof f.edited === 'boolean'
     case 'raw':
       return !!f.hasRaw
     case 'name':

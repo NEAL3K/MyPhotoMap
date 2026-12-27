@@ -446,6 +446,9 @@ defineExpose({ focusSearch, handleGlobalEsc, closePopovers: () => { closeSugg();
   align-items: flex-end;
   padding-top: 1px;
   min-height: 70px;
+  /* 收起和存成相册共用一列，切换时不挤动条件块 */
+  min-width: calc(4em + 30px);
+  font-size: 14px;
   flex: none;
 }
 

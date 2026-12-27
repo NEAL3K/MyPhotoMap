@@ -9,6 +9,7 @@
 import {
   DIM_LABELS,
   cleanFilter,
+  editedLabel,
   formatDateChip,
   formatFocalChip,
   formatFolderChip,
@@ -48,7 +49,7 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
     case 'focal': return formatFocalChip(filter)
     case 'slot': return formatSlotChip(filter)
     case 'orientation': return formatOrientationChip(filter)
-    case 'edited': return '成片'
+    case 'edited': return editedLabel(filter.edited)
     case 'raw': return DIM_LABELS.raw
     case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join('、'))
   }

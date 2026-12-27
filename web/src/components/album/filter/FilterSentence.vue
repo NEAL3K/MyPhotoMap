@@ -1,46 +1,39 @@
 <template>
   <div ref="sentenceEl" class="sf-sentence" :class="`is-${variant}`" role="group" :aria-label="ariaLabel">
-    <span v-for="slot in SENTENCE_SLOTS" :key="slot.dim" class="sf-seg" :data-fx="`slot:${slot.dim}`">
+    <span v-for="slot in sentenceSlots" :key="slot.dim" class="sf-seg" :data-fx="`slot:${slot.dim}`">
       <span v-if="connectorOf(slot.dim, slot.before)" class="sf-conn">{{ connectorOf(slot.dim, slot.before) }}</span>
 
       <span
-        v-if="slot.dim === 'edited' && isEditedDisabled"
-        class="tip-host sf-chip-wrap is-empty is-disabled"
-        v-tooltip="'当前条件下没有成片'"
+        v-for="chip in slot.chips"
+        :key="chip.label"
+        class="sf-chip-wrap"
+        :class="{ open: openDim === slot.dim, 'is-empty': !chip.active, 'tip-host is-disabled': chip.disabled }"
+        v-tooltip="chip.disabled ? chip.aria : ''"
       >
         <button
-          :ref="(el) => setChipRef(slot.dim, el)"
-          type="button"
-          class="sf-chip is-empty is-toggle is-disabled"
-          disabled
-          :aria-label="'当前条件下没有成片'"
-        >
-          <span class="sf-plus" aria-hidden="true">+</span>
-          <span class="sf-chip-txt">{{ DIM_LABELS.edited }}</span>
-        </button>
-      </span>
-
-      <span v-else class="sf-chip-wrap" :class="{ open: openDim === slot.dim, 'is-empty': !filled(slot.dim) }">
-        <button
-          :ref="(el) => setChipRef(slot.dim, el)"
+          :ref="(el) => { if (slot.dim !== 'edited') setChipRef(slot.dim, el) }"
           type="button"
           class="sf-chip"
-          :class="{ 'is-empty': !filled(slot.dim), 'is-toggle': slot.dim === 'edited', 'is-open': openDim === slot.dim }"
+          :class="{
+            'is-empty': !chip.active, 'is-open': openDim === slot.dim, 'is-disabled': chip.disabled,
+            'is-toggle': slot.dim === 'edited', 'is-negative': chip.edited === false,
+          }"
+          :disabled="chip.disabled"
           :aria-haspopup="slot.dim === 'edited' ? undefined : 'dialog'"
           :aria-expanded="slot.dim === 'edited' ? undefined : openDim === slot.dim"
-          :aria-pressed="slot.dim === 'edited' ? filled(slot.dim) : undefined"
-          :aria-label="chipAria(slot.dim)"
-          @click="onChipClick(slot.dim)"
-          @keydown="onChipKey($event, slot.dim)"
+          :aria-pressed="slot.dim === 'edited' ? chip.active : undefined"
+          :aria-label="chip.aria"
+          @click="onChipClick(slot.dim, chip)"
+          @keydown="onChipKey($event, slot.dim, chip)"
         >
-          <span v-if="!filled(slot.dim)" class="sf-plus" aria-hidden="true">+</span>
-          <span class="sf-chip-txt">{{ filled(slot.dim) ? chipText(slot.dim) : DIM_LABELS[slot.dim] }}</span>
+          <span v-if="!chip.active" class="sf-plus" aria-hidden="true">+</span>
+          <span class="sf-chip-txt">{{ chip.text }}</span>
         </button>
         <button
-          v-if="filled(slot.dim)"
+          v-if="chip.active"
           type="button"
           class="sf-chip-x"
-          :aria-label="`移除${DIM_LABELS[slot.dim]}条件`"
+          :aria-label="`移除${chip.label}条件`"
           tabindex="-1"
           @click.stop="onRemoveDim(slot.dim)"
         >
@@ -162,6 +155,7 @@ import {
   SENTENCE_SLOTS,
   SENTENCE_TAIL,
   cleanFilter,
+  editedLabel,
   formatDateChip,
   formatFocalChip,
   formatFolderChip,
@@ -173,6 +167,7 @@ import {
   hasDim,
   removeCondition,
   removeDim,
+  toggleEdited,
   type SentenceDim,
 } from '../../../utils/filterSummary'
 import type { AlbumFacetsResult, PhotoFilter } from '../../../utils/suggestionsApi'
@@ -195,7 +190,7 @@ const props = withDefaults(defineProps<{
   suggestedPlacesText?: string
   /** 打开地点浮层时默认切到哪个标签页 */
   placeDefaultTab?: 'tree' | 'groups'
-  /** 画廊开启：当前条件下没有成片时，「成片」块灰掉不可点 */
+  /** 画廊开启：成片、非成片分别按排除本维度后的计数置灰 */
   disableEmptyEdited?: boolean
   /** 条件变更时是否播放 FLIP 位移（对话框保持 true；画廊固定版式传 false） */
   flip?: boolean
@@ -229,20 +224,30 @@ function connectorOf(dim: SentenceDim, fallback: string): string {
   return dim === 'date' ? props.dateConnector : fallback
 }
 
-const filled = (dim: SentenceDim) => hasDim(props.filter, dim)
+type Chip = { label: string; text: string; active: boolean; aria: string; disabled?: boolean; edited?: boolean }
 
-const isEditedDisabled = computed(() =>
-  props.disableEmptyEdited && !filled('edited') && !!props.facets && props.facets.edited.yes === 0,
-)
-
-function chipAria(dim: SentenceDim): string {
-  if (dim === 'edited') return filled(dim) ? '只看成片，点击或按退格移除' : '添加成片条件'
-  return filled(dim)
-    ? `${DIM_LABELS[dim]}：${chipText(dim)}，点击编辑，按退格移除`
-    : `添加${DIM_LABELS[dim]}条件`
+function chipsFor(dim: SentenceDim): Chip[] {
+  if (dim === 'edited') {
+    // 相册对话框保持原来的成片开关，已有的非成片条件仍由 AlbumFields 提示。
+    const values = props.variant === 'bar' ? [true, false] : [true]
+    return values.map((edited) => {
+      const label = editedLabel(edited)
+      const active = props.filter.edited === edited
+      const disabled = props.disableEmptyEdited && !active && props.facets?.edited[edited ? 'yes' : 'no'] === 0
+      const aria = disabled ? `当前条件下没有${label}` : active ? `只看${label}，点击或按退格移除` : `添加${label}条件`
+      return { label, text: label, active, aria, disabled, edited }
+    })
+  }
+  const active = hasDim(props.filter, dim)
+  const label = DIM_LABELS[dim]
+  const text = active ? chipText(dim) : label
+  const aria = active ? `${label}：${text}，点击编辑，按退格移除` : `添加${label}条件`
+  return [{ label, text, active, aria }]
 }
 
-function chipText(dim: SentenceDim): string {
+const sentenceSlots = computed(() => SENTENCE_SLOTS.map((slot) => ({ ...slot, chips: chipsFor(slot.dim) })))
+
+function chipText(dim: Exclude<SentenceDim, 'edited'>): string {
   const f = props.filter
   switch (dim) {
     case 'folder': return formatFolderChip(f)
@@ -252,7 +257,6 @@ function chipText(dim: SentenceDim): string {
     case 'focal': return formatFocalChip(f)
     case 'slot': return formatSlotChip(f)
     case 'orientation': return formatOrientationChip(f)
-    case 'edited': return '成片'
     case 'raw': return DIM_LABELS.raw
     case 'name': return (f.fileNames ?? []).map(formatNameChip).join('、')
   }
@@ -277,7 +281,7 @@ function onRemoveDim(dim: SentenceDim) {
 /** 没有固定空位的条件块：只能移除，不能点开编辑。value 仅文件名，是那一个文字 */
 type ExtraChip = { key: string; dim: 'raw' | 'name'; label: string; value?: string }
 const extraChips = computed<ExtraChip[]>(() => [
-  ...(filled('raw') ? [{ key: 'raw', dim: 'raw' as const, label: DIM_LABELS.raw }] : []),
+  ...(hasDim(props.filter, 'raw') ? [{ key: 'raw', dim: 'raw' as const, label: DIM_LABELS.raw }] : []),
   ...(props.filter.fileNames ?? []).map((x) => ({ key: `name:${x}`, dim: 'name' as const, label: formatNameChip(x), value: x })),
 ])
 
@@ -371,23 +375,22 @@ function closePopover(restoreFocus = false) {
   }
 }
 
-function onChipClick(dim: SentenceDim) {
-  if (dim === 'edited') {
-    if (isEditedDisabled.value) return
-    if (filled('edited')) onRemoveDim('edited')
-    else applyNextFilter({ ...props.filter, edited: true })
+function onChipClick(dim: SentenceDim, chip: Chip) {
+  if (chip.disabled) return
+  if (chip.edited !== undefined) {
+    applyNextFilter(toggleEdited(props.filter, chip.edited))
     return
   }
   openPopover(dim, chipRefs.get(dim))
 }
 
-function onChipKey(e: KeyboardEvent, dim: SentenceDim) {
-  if ((e.key === 'Backspace' || e.key === 'Delete') && filled(dim)) {
+function onChipKey(e: KeyboardEvent, dim: SentenceDim, chip: Chip) {
+  if ((e.key === 'Backspace' || e.key === 'Delete') && chip.active) {
     e.preventDefault()
     onRemoveDim(dim)
   } else if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault()
-    onChipClick(dim)
+    onChipClick(dim, chip)
   }
 }
 
@@ -518,6 +521,17 @@ html.dark .sf-sentence.is-dialog {
   min-height: 28px;
   padding: 0 11px;
   font-size: 14px;
+}
+
+/* 成片和非成片切换时，留住「+」的宽度，两个点击位置不动。 */
+.sf-sentence.is-bar .sf-chip.is-toggle {
+  min-width: calc(3em + 26px);
+  min-height: 32px;
+  justify-content: center;
+}
+
+.sf-sentence.is-bar .sf-chip.is-negative {
+  min-width: calc(4em + 26px);
 }
 
 /* 空位：虚线外框的占位块，填上值后在原位变成实心条件块 */

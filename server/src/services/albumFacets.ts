@@ -632,7 +632,11 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
 
     // 2. 去掉某一项后能恢复的照片数（按张数降序）
     const dims: { id: number; dim: FacetDimKey; label: string; value?: string }[] = [
-      ...DIM_META.filter((d) => d.bit !== BIT_NAME).map((d) => ({ id: d.bit, dim: d.key, label: d.label })),
+      ...DIM_META.filter((d) => d.bit !== BIT_NAME).map((d) => ({
+        id: d.bit, dim: d.key,
+        // 画廊「存成相册」的预览直接显示此标签，须指明实际要去掉的条件。
+        label: d.key === 'edited' && f.edited === false ? '非成片' : d.label,
+      })),
       ...(f.fileNames ?? []).map((v, j) => ({ id: -(j + 1), dim: 'name' as const, label: `文件名含 ${v}`, value: v })),
     ]
     for (const { id, ...item } of dims) {
