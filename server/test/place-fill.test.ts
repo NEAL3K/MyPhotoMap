@@ -689,6 +689,26 @@ describe('地图预览', () => {
       [point, point, point, [139, 35], [139, 35], [undefined, undefined]])
   })
 
+  it('交叉拍摄取最近两张照片的实际时差，每组只返回一次', () => {
+    add('a', { at: at('17:36:00'), gps: LAKE })
+    add('a2', { at: at('17:45:00'), gps: LAKE })
+    add('b', { at: at('16:41:00'), gps: HILL })
+    add('b2', { at: at('17:50:00'), gps: HILL })
+    add('c', { at: at('17:44:35'), gps: north(HILL, 2000) })
+    add('d', { at: at('17:36:00'), gps: north(HILL, 4000) })
+    settle()
+    const refs = getPlaceGroup(row('a').placeGroupId)!.references
+    assert.deepEqual(refs.map(r => [r.offsetMs, r.photoCount]), [[0, 1], [-25000, 1], [300000, 2]])
+  })
+
+  it('组内空档超过两小时，即使区间重叠也不推荐', () => {
+    add('a', { at: at('10:00:00'), gps: LAKE })
+    add('a2', { at: at('15:00:00'), gps: LAKE })
+    add('b', { at: at('12:30:00'), gps: HILL })
+    settle()
+    assert.deepEqual(getPlaceGroup(row('a').placeGroupId)!.references, [])
+  })
+
   it('前后两小时含边界，排除本组，取最近三组和有效坐标', () => {
     add('a', { gps: LAKE })
     add('b', { at: at('09:58:00'), gps: HILL })

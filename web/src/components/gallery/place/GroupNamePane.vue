@@ -170,10 +170,15 @@ const far = computed(() => {
   const g = group.value
   return g ? g.candidates.filter(isFar).map(c => candidate(c, g, 'far')) : []
 })
-const references = computed(() => (group.value?.references ?? []).map(r => ({
-  ...nameChoice(r.name), ...r, kind: 'reference' as const, key: `reference:${r.groupId}`,
-  meta: `${offsetText(r.offsetMs)} · ${r.photoCount} 张`,
-})))
+const en = document.documentElement.lang.startsWith('en')
+const references = computed(() => (group.value?.references ?? []).map(r => {
+  const time = offsetText(r.offsetMs, en)
+  const unit = en ? (r.photoCount === 1 ? 'photo' : 'photos') : '张'
+  return {
+    ...nameChoice(r.name), ...r, kind: 'reference' as const, key: `reference:${r.groupId}`,
+    time, meta: `${time} · ${r.photoCount} ${unit}`,
+  }
+}))
 const choice = computed<PlaceChoice | null>(() => draft.value ?? (name.value && group.value ? {
   ...nameChoice(name.value), kind: 'current', lat: group.value.lat, lng: group.value.lng, auto: name.value === group.value.autoName,
 } : null))
@@ -212,7 +217,7 @@ usePlaceMap(mapHost, () => {
   if (!moved.value && chosen.some(p => p.manualLat != null) && distanceMeters(point, original) > 1) dots.push(original)
   const active = preview.value
   const markers = references.value.map(r => ({
-    lat: r.lat, lng: r.lng, name: r.name, label: `${r.name} · ${offsetText(r.offsetMs)}`, active: r.key === active?.key,
+    lat: r.lat, lng: r.lng, name: r.name, label: `${r.name} · ${r.time}`, active: r.key === active?.key,
   }))
   if (active?.name && active.kind !== 'reference' && active.lat != null && active.lng != null) {
     markers.push({ lat: active.lat, lng: active.lng, name: active.name, label: active.name, active: true })

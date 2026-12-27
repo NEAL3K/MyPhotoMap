@@ -398,23 +398,44 @@ function groupStartDay(id: number): string | null {
   return row?.day ?? null
 }
 
-// 组中心由 assignPlaceGroups 用有效坐标计算。按两组拍摄区间最近边界计时，重叠记为零。
+// 组区间只用来缩小查询范围。往返拍摄时区间可能重叠，时间差要看最近的一对照片。
 function captureReferences(g: GroupRow) {
   const start = toMs(g.startTime), end = toMs(g.endTime)
   if (start == null || end == null) return []
   const span = 2 * 60 * 60 * 1000
-  const rows = getDB().prepare(`SELECT r.id AS groupId, r.lat, r.lng, r.startTime, r.endTime,
-      ${GROUP_NAME_SQL('r')} AS name, (SELECT COUNT(*) FROM photos WHERE placeGroupId = r.id) AS photoCount
-    FROM place_groups r WHERE r.id != ? AND r.endTime >= ? AND r.startTime <= ?
-      AND r.lat BETWEEN -90 AND 90 AND r.lng BETWEEN -180 AND 180`)
-    .all(g.id, toIso(start - span), toIso(end + span)) as {
-      groupId: number; lat: number; lng: number; startTime: string; endTime: string; name: string | null; photoCount: number
-    }[]
-  return rows.flatMap(({ startTime, endTime, name, ...row }) => {
-    const first = toMs(startTime), last = toMs(endTime)
-    if (!name || !row.photoCount || first == null || last == null) return []
-    return [{ ...row, name, offsetMs: last < start ? last - start : Math.max(0, first - end) }]
-  }).sort((a, b) => Math.abs(a.offsetMs) - Math.abs(b.offsetMs) || a.groupId - b.groupId).slice(0, 3)
+  const db = getDB()
+  // 先筛组，再通过 photos.placeGroupId 索引取照片；仅对入围照片换算时区。
+  const times = db.prepare(`SELECT r.id AS groupId, ${TAKEN_SQL('p')} AS ms
+    FROM place_groups r CROSS JOIN photos p ON p.placeGroupId = r.id
+    WHERE r.endTime >= ? AND r.startTime <= ?
+      AND r.lat BETWEEN -90 AND 90 AND r.lng BETWEEN -180 AND 180
+      AND p.geoLat IS NOT NULL AND p.geoLng IS NOT NULL
+    ORDER BY ms`).all(toIso(start - span), toIso(end + span)) as { groupId: number; ms: number | null }[]
+  const current = times.flatMap(t => t.groupId === g.id && t.ms != null ? [t.ms] : [])
+  if (!current.length) return []
+
+  // 两列时刻都已升序，最近的当前组照片只会向后移动。相同间隔优先取较早的当前组照片。
+  const offsets = new Map<number, number>()
+  let i = 0
+  for (const { groupId, ms } of times) {
+    if (groupId === g.id || ms == null) continue
+    while (i + 1 < current.length && current[i + 1] <= ms) i++
+    let offset = ms - current[i]
+    if (i + 1 < current.length && Math.abs(ms - current[i + 1]) < Math.abs(offset)) offset = ms - current[i + 1]
+    const previous = offsets.get(groupId)
+    if (Math.abs(offset) <= span && (previous == null || Math.abs(offset) < Math.abs(previous))) offsets.set(groupId, offset)
+  }
+
+  // 只为入选的组读取地名和整组张数。组中心由 assignPlaceGroups 用有效坐标计算。
+  const detail = db.prepare(`SELECT r.lat, r.lng, ${GROUP_NAME_SQL('r')} AS name,
+    (SELECT COUNT(*) FROM photos WHERE placeGroupId = r.id) AS photoCount FROM place_groups r WHERE r.id = ?`)
+  const references = []
+  for (const [groupId, offsetMs] of [...offsets].sort(([a, x], [b, y]) => Math.abs(x) - Math.abs(y) || a - b)) {
+    const row = detail.get(groupId) as { lat: number; lng: number; name: string | null; photoCount: number }
+    if (row.name) references.push({ ...row, name: row.name, groupId, offsetMs })
+    if (references.length === 3) break
+  }
+  return references
 }
 
 export function getPlaceGroup(id: number) {

@@ -149,14 +149,18 @@ export const deleteFavorite = (id: number) => change<FavoriteChange>(`/favorites
 // ---------- 显示 ----------
 
 /** 参考照片与这张的间隔：「前 4 分钟」「后 2 秒」 */
-export function offsetText(ms: number): string {
-  const s = Math.round(Math.abs(ms) / 1000)
-  if (!s) return '同一时刻'
+export function offsetText(ms: number, en = false): string {
+  const s = Math.floor(Math.abs(ms) / 1000)
+  if (!s) return en ? 'Within 1 min' : '1 分钟内'
+  const min = Math.round(s / 60)
+  const rest = min % 60
+  if (en) {
+    const duration = s < 60 ? `${s} sec` : min < 60 ? `${min} min` : `${Math.floor(min / 60)} hr${rest ? ` ${rest} min` : ''}`
+    return `${duration} ${ms < 0 ? 'earlier' : 'later'}`
+  }
   const side = ms < 0 ? '前' : '后'
   if (s < 60) return `${side} ${s} 秒`
-  const min = Math.round(s / 60)
   if (min < 60) return `${side} ${min} 分钟`
-  const rest = min % 60
   return `${side} ${Math.floor(min / 60)} 小时${rest ? ` ${rest} 分钟` : ''}`
 }
 
@@ -261,7 +265,8 @@ export function uniqueChoices(sections: PlaceChoice[][], byName: boolean): Place
 }
 
 const choiceTitles: Record<Exclude<PlaceChoice['kind'], 'name'>, string> = {
-  reference: '前后拍摄', map: '地图点选', suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
+  reference: typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? 'Taken around this time' : '同时段拍摄',
+  map: '地图点选', suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
   far: '远处景点', album: '相册地点', web: '搜索结果', current: '当前地点',
 }
 

@@ -86,7 +86,11 @@ test('合并常用地点只显示本组原名，保留星标、保存值和附�
 })
 
 test('推荐与照片的间隔：秒、分钟、小时', () => {
-  assert.equal(offsetText(0), '同一时刻')
+  assert.equal(offsetText(0), '1 分钟内')
+  assert.equal(offsetText(59999), '后 59 秒')
+  assert.equal(offsetText(25000), '后 25 秒')
+  assert.equal(offsetText(-25000, true), '25 sec earlier')
+  assert.equal(offsetText(0, true), 'Within 1 min')
   assert.equal(offsetText(-2000), '前 2 秒')
   assert.equal(offsetText(4 * 60_000), '后 4 分钟')
   assert.equal(offsetText(-60 * 60_000), '前 1 小时')
@@ -150,7 +154,7 @@ test('地图点选取已渲染的本地化名称和点坐标', async () => {
   assert.equal(renderedPoi([{ ...features[0], geometry: { type: 'LineString' } }], 'zh'), null)
 })
 
-test('点右栏只预览，点地图预览点或前后拍摄光点才移动并默认保存坐标', async () => {
+test('点右栏只预览，点地图预览点或同时段拍摄光点才移动并默认保存坐标', async () => {
   const { useMapPick } = await import('../../web/src/components/gallery/place/useMapPick')
   const names: (string | null)[] = []
   const state = useMapPick(c => names.push(c.name), () => {})
@@ -158,6 +162,7 @@ test('点右栏只预览，点地图预览点或前后拍摄光点才移动并�
     state.move(null)
     const point = { lat: 35, lng: 139 }
     const choice = { ...nameChoice('小桥'), kind, ...point }
+    if (kind === 'reference') assert.equal(pickerGroups([[choice]], true, [], new Map())[0].title, '同时段拍摄')
     state.previewChoice(choice)
     assert.equal(state.preview.value, choice)
     assert.equal(state.moved.value, null)
