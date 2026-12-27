@@ -1,6 +1,7 @@
 import { ui, uiLabel, isEnglish } from '../composables/uiText'
 import { FOCAL_BANDS, LIGHT_SLOTS } from './albumFilter'
 import { folderDisplayName } from './folderSelection'
+import { placeGroupLabel } from './placeSelection'
 import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
@@ -266,7 +267,7 @@ export function formatPlaceChip(f: PhotoFilter, facets: AlbumFacetsResult | null
   if (f.cities?.length) names.push(...f.cities)
   if (f.placeNames?.length) names.push(...f.placeNames)
   if (f.placeGroupIds?.length) {
-    const gMap = new Map((facets?.placeGroups ?? []).map((g) => [g.id, g.label]))
+    const gMap = new Map((facets?.placeGroups ?? []).map((g) => [g.id, placeGroupLabel(g)]))
     // 同名地点组（同一场馆分在不同时段）在句子里只说一次
     const gLabels = [...new Set(f.placeGroupIds.map((id) => gMap.get(id)).filter((x): x is string => !!x))]
     if (gLabels.length) names.push(...gLabels)

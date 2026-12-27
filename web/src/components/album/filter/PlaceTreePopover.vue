@@ -68,7 +68,7 @@ import { computed, ref } from 'vue'
 import type { PhotoFilter, PlaceGroupFacet, PlaceNode } from '../../../utils/suggestionsApi'
 import { localWallTime } from '../../../utils/localDay'
 import { zeroLast, type CheckRow } from '../../../utils/checkList'
-import { applyPlaceSelection, buildPlaceTree, placeStates, togglePlaceNode } from '../../../utils/placeSelection'
+import { applyPlaceSelection, buildPlaceTree, placeGroupLabel, placeStates, togglePlaceNode } from '../../../utils/placeSelection'
 import CheckBrowser from './CheckBrowser.vue'
 import CheckList from './CheckList.vue'
 import FilterHeading from './FilterHeading.vue'
@@ -101,10 +101,12 @@ function toggleTreeNode(key: string) {
 
 // ---------- 地点组（平铺多选） ----------
 
+const groups = computed(() => props.placeGroups.map((g) => g.unnamed ? { ...g, label: placeGroupLabel(g) } : g))
+
 const filteredGroups = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return props.placeGroups
-  return props.placeGroups.filter(
+  if (!q) return groups.value
+  return groups.value.filter(
     (g) => g.label.toLowerCase().includes(q) || (g.city ?? '').toLowerCase().includes(q) || (g.country ?? '').toLowerCase().includes(q),
   )
 })
@@ -112,7 +114,7 @@ const filteredGroups = computed(() => {
 // 同名地点组（同一场馆分在不同时段）靠拍摄时间区分：「城市 · 7 月 10 日 12:26–14:34」
 const dupLabels = computed(() => {
   const seen = new Map<string, number>()
-  for (const g of props.placeGroups) seen.set(g.label, (seen.get(g.label) ?? 0) + 1)
+  for (const g of groups.value) seen.set(g.label, (seen.get(g.label) ?? 0) + 1)
   return new Set([...seen].filter(([, n]) => n > 1).map(([l]) => l))
 })
 

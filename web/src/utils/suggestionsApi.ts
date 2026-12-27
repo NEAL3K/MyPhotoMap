@@ -207,6 +207,7 @@ export type StaleFilterValue = {
   value: string | number
   subValue?: string
   label: string
+  unnamed?: true
 }
 
 /** 预览网格里的一张：只有网格要用的字段 */
@@ -240,6 +241,7 @@ export type PlaceNode = {
 export type PlaceGroupFacet = {
   id: number
   label: string
+  unnamed?: true
   country: string | null
   city: string | null
   startTime: string | null

@@ -72,6 +72,7 @@ export const filterText = {
   '地点视图': 'Place view',
   '行政区划': 'Regions',
   '地点组': 'Place groups',
+  '地点组 #{0}': 'Place group #{0}',
   '搜索国家、城市或地名…': 'Search countries, cities or places…',
   '搜索地点组…': 'Search place groups…',
   '搜索地点': 'Search places',

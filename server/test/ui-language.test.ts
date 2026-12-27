@@ -8,7 +8,10 @@ import { lightLabel } from '../../web/src/utils/nightLights'
 import { formatExposureProgram, formatWhiteBalance } from '../../web/src/utils/shootingInfo'
 import { summaryText } from '../../web/src/components/gallery/sidebarStats'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
-import { DIM_LABELS, filterSignature, formatDateChip, formatNameChip, formatSlotChip } from '../../web/src/utils/filterSummary'
+import { DIM_LABELS, filterSignature, formatDateChip, formatNameChip, formatPlaceChip, formatSlotChip } from '../../web/src/utils/filterSummary'
+import { applySearchSuggestion, buildSearchCandidates, matchSearchSuggestions } from '../../web/src/utils/gallerySearch'
+import { placeGroupLabel } from '../../web/src/utils/placeSelection'
+import { useTempHome } from './helpers'
 import { UNKNOWN_DAY } from '../../web/src/utils/albumFilter'
 import { computeZeroAdvice, dimValueLabel } from '../../web/src/utils/galleryZeroAdvice'
 import type { AlbumFacetsResult } from '../../web/src/utils/suggestionsApi'
@@ -25,7 +28,7 @@ import { PREVIEW_MODE_COPY } from '../../web/src/components/library/libraryCache
 import { formatLastScan, type LibrarySettingsState } from '../../web/src/components/library/types'
 import type { Photo } from '../../web/src/stores/photos'
 
-test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
+function withLanguage(run: (root: HTMLElement, changed: () => void) => void) {
   const root = { lang: 'zh-CN' } as HTMLElement
   let changed!: () => void
   let disconnected = false
@@ -40,6 +43,19 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
   } as unknown as typeof MutationObserver
   const stop = observeLanguage(root)
   try {
+    run(root, changed)
+  } finally {
+    root.lang = 'zh-CN'
+    changed()
+    stop()
+    if (previous) globalThis.MutationObserver = previous
+    else Reflect.deleteProperty(globalThis, 'MutationObserver')
+  }
+  assert.equal(disconnected, true)
+}
+
+test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
+  withLanguage((root, changed) => {
     const name = '下一张'
     const choice = { ...nameChoice(name), kind: 'reference' as const }
     const groups = computed(() => pickerGroups([[choice]], true, [], new Map()))
@@ -112,6 +128,10 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
       { dim: 'place', field: 'cities', value: '相册', label: '相册' },
     ] } as AlbumFacetsResult)
     assert.equal(stale.kind === 'stale' && stale.namesText, '“File name contains 成片”, “相册”')
+    assert.equal(ui('{0} 本相册', 1), '1 album')
+    assert.equal(ui('{0} 本相册', 2), '2 albums')
+    assert.equal(ui('散页 {0} 张', 2), '2 loose photos')
+    assert.equal(ui('不属于任何相册的成片 · {0} 张', 1), 'Edited photos outside albums · 1 photo')
     assert.equal(formatCounts({ topCities: [{ city: '地点', count: 1 }], photoCount: 1, editedCount: 1 }), '地点 · 1 photo · 1 edited')
     assert.equal(ui('已新建「{0}」并加入 {1} 张', '名称{1}', 2), 'Created “名称{1}” and added 2 photos')
     const cluster = groupAlbumClusters([{ id: 'demo', dateTaken: null }] as Photo[], 'day', false)[0]
@@ -170,12 +190,62 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(DIM_LABELS.folder, '文件夹')
     assert.equal(filesText(plan.counts), '1 个 JPG、1 个 RAW 将放入 Windows 回收站')
     assert.equal(date.value, '2025 年 12 月 31 日–2026 年 1 月 1 日')
-  } finally {
+    assert.equal(ui('{0} 本相册', 1), '1 本相册')
+    assert.equal(ui('散页 {0} 张', 2), '散页 2 张')
+  })
+})
+
+test('地点组筛选与新建相册只翻译无名组，按编号保留同名地名和选中的照片', async (t) => {
+  const home = useTempHome()
+  t.after(home.cleanup)
+  const { prepareDB, getDB } = await import('../src/db')
+  const { computeAlbumFacets } = await import('../src/services/albumFacets')
+  const { createAlbum, listAlbumPhotos, previewFilter } = await import('../src/services/albums')
+  prepareDB()
+  const db = getDB()
+  const group = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, overrideName) VALUES (?, 0, 0, 0, 0, ?)')
+  const photo = db.prepare('INSERT INTO photos (id, storageKey, placeGroupId) VALUES (?, ?, ?)')
+  // 3 与无名组同名，4 的真实名称恰好等于自身编号的兜底文字。
+  for (const [id, name] of [[2, null], [3, '地点组 #2'], [4, '地点组 #4']] as const) {
+    group.run(id, name)
+    photo.run('sample' + id, 'sample' + id + '.jpg', id)
+  }
+  const facets = computeAlbumFacets({})
+  const stale = computeAlbumFacets({ placeGroupIds: [9] })
+  assert.equal(facets.placeGroups.find((g) => g.id === 2)?.label, '地点组 #2')
+  assert.equal(facets.placeGroups.find((g) => g.id === 2)?.unnamed, true)
+  assert.equal(facets.placeGroups.find((g) => g.id === 3)?.unnamed, undefined)
+  const filter = { placeGroupIds: [2, 3] }
+  const labels = computed(() => [...facets.placeGroups].sort((a, b) => a.id - b.id).map(placeGroupLabel))
+  const chip = computed(() => formatPlaceChip(filter, facets))
+  const candidates = computed(() => buildSearchCandidates(facets))
+  const advice = computed(() => computeZeroAdvice({ placeGroupIds: [9] }, stale))
+  const chinese = ['地点组 #2', '地点组 #2', '地点组 #4']
+  withLanguage((root, changed) => {
+    assert.deepEqual(labels.value, chinese)
+    assert.equal(chip.value, '地点组 #2')
+    root.lang = 'en'
+    changed()
+    assert.deepEqual(labels.value, ['Place group #2', '地点组 #2', '地点组 #4'])
+    assert.equal(chip.value, 'Place group #2, 地点组 #2')
+    assert.equal(placeGroupLabel({ id: 2, label: '地点组 #2' }), '地点组 #2') // 旧接口
+    assert.equal(advice.value.kind === 'stale' && advice.value.namesText, '“Place group #9”')
+    for (const [id, label] of [[2, 'Place group #2'], [3, '地点组 #2']] as const) {
+      const matches = matchSearchSuggestions(label, candidates.value, {}).filter((item) => item.kind === '地点组')
+      assert.deepEqual(matches.map((item) => item.label), [label])
+      const selected = applySearchSuggestion({}, matches[0], facets)
+      assert.deepEqual(selected, { placeGroupIds: [id] })
+      assert.equal(formatPlaceChip(selected, computeAlbumFacets(selected)), label)
+      assert.deepEqual(previewFilter({ filter: selected }).sample.map((p) => p.id), ['sample' + id])
+      const album = createAlbum({ name: '相册 ' + id, filter: selected })
+      assert.deepEqual(album.filter, selected)
+      assert.deepEqual(listAlbumPhotos(album.id).photos.map((p) => p.id), ['sample' + id])
+    }
     root.lang = 'zh-CN'
     changed()
-    stop()
-    if (previous) globalThis.MutationObserver = previous
-    else Reflect.deleteProperty(globalThis, 'MutationObserver')
-  }
-  assert.equal(disconnected, true)
+    assert.deepEqual(labels.value, chinese)
+    assert.equal(chip.value, '地点组 #2')
+    assert.equal(advice.value.kind === 'stale' && advice.value.namesText, '「地点组 #9」')
+    assert.deepEqual(filter.placeGroupIds, [2, 3])
+  })
 })

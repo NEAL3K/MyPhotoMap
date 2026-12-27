@@ -7,7 +7,7 @@ import { ui } from '../composables/uiText'
 import { cleanFilter, getFilterDateRanges, mergeDateRanges, type SentenceDim } from './filterSummary'
 import { buildFolderTree, toggleFolderNode } from './folderSelection'
 import { buildGearTree, toggleGearNode } from './gearSelection'
-import { applyPlaceSelection, buildPlaceTree, togglePlaceNode, UNKNOWN_CITY, UNKNOWN_COUNTRY } from './placeSelection'
+import { applyPlaceSelection, buildPlaceTree, placeGroupLabel, togglePlaceNode, UNKNOWN_CITY, UNKNOWN_COUNTRY } from './placeSelection'
 import type { AlbumFacetsResult, DateRange, FolderNode, PhotoFilter } from './suggestionsApi'
 
 export type SuggestionKind = '国家' | '城市' | '地名' | '地点组' | '相机' | '镜头' | '文件夹' | '格式' | '年' | '月' | '日期' | '文件名'
@@ -165,17 +165,18 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
 
   // 地点组
   for (const g of facets.placeGroups) {
+    const label = placeGroupLabel(g)
     const parts: string[] = []
     if (g.country) parts.push(g.country)
-    if (g.city && g.city !== g.label) parts.push(g.city)
+    if (g.city && g.city !== label) parts.push(g.city)
     add({
       id: `pg:${g.id}`,
       dim: 'place',
       kind: '地点组',
-      label: g.label,
+      label,
       path: parts.length ? parts.join(' › ') : undefined,
       count: g.count,
-      matchKey: `${g.label} ${parts.join(' ')}`,
+      matchKey: `${label} ${parts.join(' ')}`,
       payload: { type: 'placeGroup', id: g.id },
     })
   }

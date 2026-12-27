@@ -20,6 +20,7 @@ import {
   formatSlotChip,
 } from './filterSummary'
 import type { AlbumFacetsResult, FacetDimKey, PhotoFilter, StaleFilterValue } from './suggestionsApi'
+import { placeGroupLabel } from './placeSelection'
 
 export type ZeroAdvice =
   | {
@@ -59,6 +60,7 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
 function staleLabel(item: StaleFilterValue) {
   const value = String(item.value)
   switch (item.field) {
+    case 'placeGroupIds': return placeGroupLabel({ ...item, id: Number(item.value) })
     case 'dateRanges': {
       const [from, to = from] = value.split('..')
       return formatDateChip({ dateFrom: from, dateTo: to })
