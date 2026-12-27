@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import type { PhotoFilter } from '../src/services/photoFilter'
 import { useTempHome } from './helpers'
-import { decodeFilterQuery, encodeFilterQuery } from '../../web/src/utils/galleryFilterUrl'
+import { decodeFilterQuery, encodeFilterQuery, mergeFilterIntoQuery } from '../../web/src/utils/galleryFilterUrl'
 import { cleanFilter, removeDim } from '../../web/src/utils/filterSummary'
 
 const home = useTempHome()
@@ -93,6 +93,34 @@ function scanNew(id: string, lat: number) {
     VALUES (?, ?, ?, ?, 10, '2026-01-01T12:04:00.000')`).run(id, id, id, lat)
   assignPlaceGroups()
 }
+
+test('并组网址只允许两张，截断范围不能显示或存入整组；清空、恢复网址与原相册撤销各自生效', () => {
+  const original = pair()
+  const { previous } = fillPlaces([move(11)])
+  scanNew('x', 11)
+  const gid = group('c')
+  const query = encodeFilterQuery(original.current())
+  const decoded = decodeFilterQuery(query)
+  assert.deepEqual(decoded, original.current())
+  const facets = computeAlbumFacets(decoded)
+  assert.equal(facets.total, 2)
+  // 选项排除自身维度，显示整个地点组的 4 张。查询与相册保留成员限制。
+  assert.equal(facets.placeGroups.find(g => g.id === gid)?.count, 4)
+  assert.equal(queryPhotoIds(decodeFilterQuery({ pg: String(gid) })).total, 4)
+  const broken = { ...query, pgs: String(query.pgs).slice(0, -1) }
+  const save = (q: typeof query) => createAlbum({ name: '网址', filter: cleanFilter(decodeFilterQuery(q)) })
+  assert.throws(() => queryPhotoIds(decodeFilterQuery(broken)), /地点组/)
+  assert.throws(() => save(broken), /地点组/)
+  assert.equal(getDB().prepare('SELECT COUNT(*) FROM albums').pluck().get(), 1)
+  assert.deepEqual(decodeFilterQuery(mergeFilterIntoQuery(broken, {})), {})
+  const restored = mergeFilterIntoQuery(broken, original.current())
+  const saved = save(restored)
+  assert.deepEqual(listAlbumPhotos(saved.id).photos.map(p => p.id).sort(), ['a', 'b'])
+  original.check(['a', 'b'])
+  restoreFills(previous)
+  original.check(['a', 'b'])
+  assert.equal(original.current().placeGroupScopes, undefined)
+})
 
 test('并组期间新增照片，修改日期并保存不扩大范围，撤销恢复两侧按组自动收录', () => {
   const source = pair(), target = pair([group('c')]), both = pair([group('a'), group('c')])
