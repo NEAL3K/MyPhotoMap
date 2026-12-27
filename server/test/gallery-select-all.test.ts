@@ -53,3 +53,13 @@ describe('几千张一次加入 / 移出相册', () => {
     assert.equal(albums.getAlbum(id).photoCount, 0)
   })
 })
+
+describe('地点对话框的全选：选项是照片 id', () => {
+  it('部分选中时点了选上全部，全选后点了清空', () => {
+    const ids = new Set(['a', 'b'])
+    const all = toggleAllSelected(ids, new Set(['b']))
+    assert.deepEqual([...all], ['a', 'b'])
+    assert.equal(isAllSelected(ids, all), true)
+    assert.equal(toggleAllSelected(ids, all).size, 0)
+  })
+})

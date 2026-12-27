@@ -3,12 +3,12 @@ import express from 'express'
 import { createServer } from 'http'
 import { exiftool } from 'exiftool-vendored'
 import { APP, PATHS } from './config'
-import { closeDB, closeUsageDB, prepareDB } from './db'
+import { closeDB, closeUsageDB, prepareDB, getDB } from './db'
 import { refreshPendingCaptureTimes, UpgradeBlockedError } from './services/captureTimeUpgrade'
 import { upgradeBlockedHandler } from './middleware/upgradeBlocked'
 import { recomputeEditDetection } from './services/editDetection'
 import { recomputeSequenceGroups } from './services/sequenceGroups'
-import { assignPlaceGroups } from './services/places'
+import { assignPlaceGroups, resolvePhotos } from './services/places'
 import { migrateCacheNaming } from './services/cacheMigration'
 import { photosRouter } from './routes/photos'
 import { imagesRouter } from './routes/images'
@@ -44,6 +44,16 @@ const SERVER_BUILD_ID = crypto.randomBytes(8).toString('hex')
 let upgradeBlocked: string | null = null
 try {
   prepareDB()
+  const db = getDB()
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'rebuildManualGps'").get()) {
+    db.transaction(() => {
+      if (db.prepare('SELECT 1 FROM photos WHERE manualLat IS NOT NULL AND latitude IS NOT NULL LIMIT 1').get()) {
+        assignPlaceGroups()
+        resolvePhotos()
+      }
+      db.exec("DELETE FROM settings WHERE key = 'rebuildManualGps'")
+    })()
+  }
   migrateCacheNaming()
 } catch (e) {
   if (!(e instanceof UpgradeBlockedError)) throw e

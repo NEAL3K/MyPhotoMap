@@ -1,12 +1,22 @@
+import { geocodePlace } from '../services/geo'
+import { GeoError } from '../services/geoErrors'
+import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
-import { getPlaceGroup, listPlaceGroups, geocodeGroup, fetchFarCandidates } from '../services/places'
-import { broadcastEvent } from '../services/websocket'
+import { getPlaceGroup, listPlaceGroups, nameOnlyGroups, farAt, geocodeGroup, fetchFarCandidates, restorePlaceName } from '../services/places'
+import { assertCoords, createFavorite, deleteFavorite, favoritePhotos, listFavorites, updateFavorite, type FavoriteChange } from '../services/favoritePlaces'
+import { fillPlaces, restoreFills, validateFill } from '../services/placeFill'
+import { searchOptions, searchPlaces } from '../services/placeSearch'
+import { handNames, readHandNameScope } from '../services/handNames'
+import { listUnplaced, suggestPlaces } from '../services/placeSuggest'
+import { broadcastEvent, type PhotoPlacePatch } from '../services/websocket'
+import { ApiError, route } from '../utils/apiError'
 
 export const placesRouter = Router()
 
 // 全部地点组（轻量字段，不含候选和照片）
-placesRouter.get('/groups', (_req, res) => {
-  res.json(listPlaceGroups())
+placesRouter.get('/groups', (req, res) => {
+  const groups = listPlaceGroups()
+  res.json(req.query.names === '1' ? [...groups, ...nameOnlyGroups()] : groups)
 })
 
 placesRouter.get('/groups/:id', (req, res) => {
@@ -34,3 +44,89 @@ placesRouter.post('/groups/:id/far', async (req, res) => {
   if (!r.ok) return res.status(r.quota ? 429 : 502).json({ error: r.error || '获取失败', group: getPlaceGroup(id) })
   res.json(getPlaceGroup(id))
 })
+
+// 图钉是未保存的草稿，按 WGS-84 查询，不覆盖原地点组的候选。
+placesRouter.post('/nearby', route(async (req, res) => {
+  const { lat, lng } = req.body ?? {}
+  assertCoords(lat, lng)
+  try {
+    if (req.body.far === true) {
+      const { candidates } = await farAt(lat, lng)
+      res.json({ candidates, city: null, country: null })
+      return
+    }
+    const { candidates, city, country, warning } = await geocodePlace(lat, lng)
+    res.json({ candidates, city, country, warning })
+  } catch (e) {
+    if (e instanceof GeoError) throw new ApiError(e.kind === 'quota' ? 429 : 502, e.message)
+    throw e
+  }
+}))
+
+// 改动的照片不多时把结果带在通知里，界面直接更新；很多时让界面整体重新读取
+const MAX_PATCH = 500
+
+/** 通知已打开的界面，返回发起的窗口用来认出自己这次改动的编号 */
+function announce(updated: PhotoPlacePatch[], moved: boolean): string {
+  const rev = randomUUID()
+  if (updated.length > MAX_PATCH) broadcastEvent({ type: 'photos-changed' })
+  else broadcastEvent({ type: 'photos-changed', rev, photos: updated, ...(moved ? { moved } : {}) })
+  broadcastEvent({ type: 'suggestions-changed' }) // 旅行识别用到城市和地点
+  return rev
+}
+
+// 没有地点的照片：分段，每段带推荐（推荐只在这里算出来给界面看，不写进照片）
+placesRouter.get('/unplaced', route((_req, res) => void res.json(listUnplaced())))
+
+// 一张照片的推荐：?photoId=
+placesRouter.get('/suggest', route((req, res) => void res.json(suggestPlaces(String(req.query.photoId ?? '')))))
+
+// 填地点：{ items: [{ photoIds, place }] }，place 为 null = 清除。返回 { updated, previous, rev }，previous 交给 /fill/restore 即撤销
+placesRouter.post(
+  '/fill',
+  route((req, res) => {
+    const r = fillPlaces(validateFill(req.body?.items))
+    res.json({ ...r, rev: announce(r.updated, true) })
+  }),
+)
+
+placesRouter.post(
+  '/fill/restore',
+  route((req, res) => {
+    const r = restoreFills(req.body?.previous)
+    res.json({ ...r, rev: announce(r.updated, true) })
+  }),
+)
+
+// 撤销改名：{ previous }，来自改地名接口的返回
+placesRouter.post(
+  '/rename/restore',
+  route((req, res) => {
+    const r = restorePlaceName(req.body?.previous)
+    const rev = randomUUID()
+    broadcastEvent({ type: 'photos-changed', rev, photos: r.updated })
+    res.json({ ...r, rev })
+  }),
+)
+
+// 主人在这一带手动写过的地名，只查数据库：?group=地点组 id，或 ?at=纬度,经度;纬度,经度
+placesRouter.get('/hand-names', route((req, res) => void res.json(handNames(readHandNameScope(req.query)))))
+
+placesRouter.get('/search-options', route((req, res) => void res.json(searchOptions(Number(req.query.lat), Number(req.query.lng)))))
+
+// 按名字搜地点：{ query, provider }，每次调用都会消耗地图服务的额度
+placesRouter.post('/search', route(async (req, res) => void res.json(await searchPlaces(req.body?.query, req.body?.provider))))
+
+// ---------- 常用地点 ----------
+
+function announceFavorite(r: FavoriteChange): FavoriteChange & { rev: string } {
+  const rev = announce(r.updated, false)
+  if (r.albumsRenamed) broadcastEvent({ type: 'albums-changed' })
+  return { ...r, rev }
+}
+
+placesRouter.get('/favorite-photos', route((req, res) => void res.json(favoritePhotos(Number(req.query.skip) || null))))
+placesRouter.get('/favorites', route((_req, res) => void res.json(listFavorites())))
+placesRouter.post('/favorites', route((req, res) => void res.json(announceFavorite(createFavorite(req.body ?? {})))))
+placesRouter.patch('/favorites/:id', route((req, res) => void res.json(announceFavorite(updateFavorite(Number(req.params.id), req.body ?? {})))))
+placesRouter.delete('/favorites/:id', route((req, res) => void res.json(announceFavorite(deleteFavorite(Number(req.params.id))))))

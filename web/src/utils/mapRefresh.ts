@@ -28,7 +28,10 @@ export function createMapRefresh(refresh: () => Promise<void>, moving: () => boo
         if (!task.processed || now < nextProgress) return
         nextProgress = now + 3000
       }
-    } else if (!isFullChange(event)) return
+    } else if (!isFullChange(event) && !(event.type === 'photos-changed' && event.moved)) {
+      // 纯改名由 applyPlaces 就地更新。补点、纠偏、清除和撤销还会改变地图成员或位置。
+      return
+    }
     schedule()
   }
 
@@ -46,4 +49,9 @@ export function createMapRefresh(refresh: () => Promise<void>, moving: () => boo
 /** 用位置接口的原始响应去重，没变化时连解析、重建标记也省掉。 */
 export function readLocationChanges(response: string, previous: string): PhotoMarker[] | null {
   return response === previous ? null : JSON.parse(response)
+}
+
+/** 位置接口的经纬度是有效坐标，不能覆盖查看器照片的原始 GPS。 */
+export function viewerLocationPatch({ latitude, longitude, ...photo }: PhotoMarker) {
+  return { ...photo, geoLat: latitude, geoLng: longitude }
 }

@@ -57,7 +57,7 @@ import { useMotion } from '../composables/motion'
 import { useMapboxToken } from '../composables/mapboxToken'
 import { useMapWithToken } from '../composables/useMapWithToken'
 import { subscribeTaskEvents, useAppEvents } from '../composables/appEvents'
-import { createMapRefresh, readLocationChanges } from '../utils/mapRefresh'
+import { createMapRefresh, readLocationChanges, viewerLocationPatch } from '../utils/mapRefresh'
 import { patchPhotos } from '../utils/photoSync'
 import {
   DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
@@ -464,6 +464,11 @@ photoStore.$onAction(action => {
     revision++
     if (opening) for (const change of changes) opening.changes.push(change)
     patchPhotos(viewerPhotos.value, changes)
+    // 地图移动时只同步查看器。停稳后统一补读，避免拖动中途重建夜景灯光。
+    if (places && map?.isMoving()) {
+      refreshQueue.defer()
+      return
+    }
     if (!patchPhotos(markersData, changes)) return
     locationsSig = ''
     if (places) {
@@ -775,9 +780,17 @@ const fetchLocations = async (initial = false): Promise<boolean> => {
       return parsePhotos(await res.json())
     })
     if (signal.aborted) return false
+    // 核对失去坐标的照片期间，用户可能已经开始拖动。
+    if (!initial && map?.isMoving()) {
+      refreshQueue.defer()
+      return false
+    }
     if (started === revision && opened === viewerPhotos.value && viewerId.value) {
       if (kept !== opened) viewerPhotos.value = kept
-      if (changes) patchPhotos(kept, changes)
+      if (changes) {
+        const ids = new Set(kept.map(p => p.id))
+        patchPhotos(kept, changes.filter(p => ids.has(p.id)).map(viewerLocationPatch))
+      }
     }
   }
   // 读取期间收到局部更新时，不用旧响应覆盖刚改过的标记或地名。

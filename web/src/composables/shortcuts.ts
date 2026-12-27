@@ -10,7 +10,7 @@ import { computed, ref } from 'vue'
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
 
-export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album'
+export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places'
 
 export type ShortcutId =
   | 'viewer.prev'
@@ -18,6 +18,7 @@ export type ShortcutId =
   | 'viewer.focusZoom'
   | 'viewer.portfolio'
   | 'viewer.info'
+  | 'viewer.confirmPlace'
   | 'viewer.source'
   | 'viewer.trash'
   | 'viewer.undoTrash'
@@ -43,6 +44,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.focusZoom', scope: 'viewer', label: '放大到对焦点 / 还原', hint: '仅限有对焦点的照片', defaultKey: 'f' },
   { id: 'viewer.portfolio', scope: 'viewer', label: '标为 / 取消成片', defaultKey: 'p' },
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
+  { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
   { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
   { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
@@ -80,12 +82,23 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.focusZoom' },
       { type: 'action', id: 'viewer.portfolio' },
       { type: 'action', id: 'viewer.info' },
+      { type: 'action', id: 'viewer.confirmPlace' },
       { type: 'action', id: 'viewer.source' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
       { type: 'mouse', keys: '双击图片', label: '放大到 100%（原图像素）/ 还原' },
       { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换' },
+    ],
+  },
+  {
+    // 看图的按键（翻页、对焦点、JPG / RAW）和照片查看器是同一套，不另外登记
+    id: 'places',
+    label: '地点',
+    rows: [
+      { type: 'fixed', keys: '空格', label: '勾选 / 取消勾选当前照片' },
+      { type: 'fixed', keys: '回车', label: '搜索地名', hint: '焦点在搜索框里时' },
+      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '先还原缩放，再关闭' },
     ],
   },
   {

@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import type { PhotoPlacePatch } from '../composables/appEvents'
 import { subscribeAppEvents } from '../composables/appEvents'
 import { coalesce, isFullChange, mergePhotos, patchPhotos } from '../utils/photoSync'
 import type { FocalBandKey, LightSlotKey } from '../utils/suggestionsApi'
@@ -80,8 +81,15 @@ export interface Photo {
   shotHeight?: number | null
   // 按真实内容识别的 MIME 类型
   mimeType?: string
+  // 照片自带的 GPS；要在地图上用位置时读 utils/photoPoint.ts，它还包括手动填的坐标
   latitude?: number | null
   longitude?: number | null
+  geoLat?: number | null
+  geoLng?: number | null
+  manualLat?: number | null
+  // 填地点时选中的地名；显示常用地点的名字时，原来的地名
+  manualName?: string | null
+  placeOriginalName?: string | null
   country?: string | null
   city?: string | null
   locationName?: string | null
@@ -127,6 +135,8 @@ export type SequenceKind = 'burst' | 'exposure-bracket' | 'focus-bracket'
 
 // 地点候选（与服务端 PlaceCandidate 一致）
 export interface PlaceCandidate {
+  lat?: number
+  lng?: number
   name: string
   source: 'amap-aoi' | 'amap-poi' | 'amap-far' | 'google' | 'google-far' | 'osm' | 'osm-far' | 'area'
   kind?: string
@@ -145,14 +155,33 @@ export interface PlaceCandidate {
 
 // 地点组内的照片（供多选照片修改地名）
 export interface PlaceGroupPhoto {
+  manualLat: number | null
+  latitude: number | null
+  longitude: number | null
   id: string
   thumbnailUrl: string | null
   dateTaken: string | null
+  geoLat: number
+  geoLng: number
   locationName: string | null
   placeOverride: string | null
+  placeSource: string | null
+  handName: string | null
+  placeOriginalName: string | null
+}
+
+export interface NamedRow {
+  moved: boolean
+  favoriteNames: string[]
+  name: string
+  photoCount: number
+  coverThumbnailUrl: string | null
+  startWall: string | null
+  endWall: string | null
 }
 
 export interface PlaceGroup {
+  namedRows: NamedRow[]
   id: number
   lat: number
   lng: number
@@ -164,7 +193,9 @@ export interface PlaceGroup {
   autoName: string | null
   autoSource: string | null
   overrideName: string | null
-  name: string | null // 整组显示的名字（手动 → 自动 → 城市）
+  name: string | null // 整组显示的名字，优先级由服务端定
+  baseName: string | null // 不看常用地点时的名字
+  favoriteName: string | null // 整组都在同一个常用地点里时它的名字
   geocodedAt: string | null
   geocodeError: string | null
   /** 待取地名（服务端判断） */
@@ -173,6 +204,7 @@ export interface PlaceGroup {
   startDay: string | null // 最早那张照片的拍摄地当地日期
   endTime: string | null
   photoCount: number
+  references: { groupId: number; name: string; lat: number; lng: number; offsetMs: number; photoCount: number }[]
   candidates: PlaceCandidate[]
   // 远处知名景点的获取时间（空 = 尚未获取）
   farFetchedAt?: string | null
@@ -181,15 +213,23 @@ export interface PlaceGroup {
 
 // 地点组列表项（「地点」对话框左栏）：不含候选和照片全量
 export interface PlaceGroupSummary {
+  nameOnly?: { id: string; thumbnailUrl: string | null; dateTaken: string | null }[]
+  namedRows: NamedRow[]
   id: number
   overrideName: string | null
   autoName: string | null
-  name: string | null // 整组显示的名字（手动 → 自动 → 城市）
+  name: string | null // 整组显示的名字，优先级由服务端定
+  baseName: string | null // 不看常用地点时的名字
+  favoriteName: string | null // 整组都在同一个常用地点里时它的名字
+  lat: number
+  lng: number
   city: string | null
   country: string | null
   district: string | null
   startTime: string | null
   startDay: string | null // 最早那张照片的拍摄地当地日期
+  startWall: string | null // 最早、最晚那两张照片里记录的钟点
+  endWall: string | null
   endTime: string | null
   photoCount: number
   // 组内有单张手动地名的照片数
@@ -212,8 +252,9 @@ let syncing = false
 // 已经处理过的改地名编号：自己发起的改动，接口返回和推送通知只处理先到的那一次
 const seenRevs = new Set<string>()
 
-async function requestPhotos(): Promise<Photo[]> {
-  const res = await fetch('/api/photos')
+/** 读取照片；给了 ids 就只读这几张 */
+export async function requestPhotos(ids?: string[]): Promise<Photo[]> {
+  const res = await fetch(ids ? `/api/photos?ids=${ids.map(encodeURIComponent).join(',')}` : '/api/photos')
   if (!res.ok) throw new Error(await res.text())
   const data = await res.json()
 
@@ -295,7 +336,7 @@ export const usePhotosStore = defineStore('photos', {
       if (patchPhotos(this.items, [mark])) this.version++
     },
     /** 改地名的结果写到已读进来的照片上；rev 相同的只处理一次 */
-    applyPlaces(rev: string, photos: { id: string; locationName: string | null; placeOverride: string | null }[]) {
+    applyPlaces(rev: string, photos: PhotoPlacePatch[]) {
       if (seenRevs.has(rev)) return
       seenRevs.add(rev)
       if (inFlight) missed = true
@@ -319,7 +360,7 @@ export const usePhotosStore = defineStore('photos', {
      * 读取全部地点组的轻量信息（不含候选和照片）
      */
     async fetchPlaceGroups(): Promise<PlaceGroupSummary[]> {
-      const res = await fetch('/api/places/groups')
+      const res = await fetch('/api/places/groups?names=1')
       if (!res.ok) throw new Error(await res.text())
       return await res.json()
     },
@@ -333,9 +374,9 @@ export const usePhotosStore = defineStore('photos', {
     },
     /**
      * 修改地名：scope 为 photo 只改这张，group 改整组；name 为 null 表示恢复自动。
-     * 成功后用返回的 updated 同步本地照片，并返回最新的地点组
+     * 成功后用返回的 updated 同步本地照片，并返回最新的地点组，以及撤销用的 previous
      */
-    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos', name: string | null, photoIds?: string[]): Promise<PlaceGroup> {
+    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos' | 'selection', name: string | null, photoIds?: string[]): Promise<{ group: PlaceGroup; previous: unknown }> {
       const res = await fetch(`/api/photos/${encodeURIComponent(photoId)}/place`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -344,7 +385,7 @@ export const usePhotosStore = defineStore('photos', {
       if (!res.ok) throw new Error(await res.text())
       const data = await res.json()
       this.applyPlaces(data.rev, data.updated || [])
-      return data.group as PlaceGroup
+      return data
     },
     /**
      * 按需获取远处（3 公里内）的知名景点，结果存在组上

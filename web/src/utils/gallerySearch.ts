@@ -6,7 +6,7 @@
 import { cleanFilter, getFilterDateRanges, mergeDateRanges, type SentenceDim } from './filterSummary'
 import { buildFolderTree, toggleFolderNode } from './folderSelection'
 import { buildGearTree, toggleGearNode } from './gearSelection'
-import { applyPlaceSelection, buildPlaceTree, togglePlaceNode } from './placeSelection'
+import { applyPlaceSelection, buildPlaceTree, togglePlaceNode, UNKNOWN_CITY, UNKNOWN_COUNTRY } from './placeSelection'
 import type { AlbumFacetsResult, DateRange, FolderNode, PhotoFilter } from './suggestionsApi'
 
 export type SuggestionKind = '国家' | '城市' | '地名' | '地点组' | '相机' | '镜头' | '文件夹' | '格式' | '年' | '月' | '日期' | '文件名'
@@ -50,7 +50,6 @@ export type SearchSuggestion = {
     | { type: 'fileName'; text: string }
 }
 
-const UNKNOWN_COUNTRY = '未知国家'
 
 /** 归一化匹配字符串：转小写、去空格、「年07」→「年7」、去连字符 */
 export function normalizeSearchText(s: string): string {
@@ -136,7 +135,8 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
       })
     }
     for (const ci of co.cities ?? []) {
-      add({
+      const noCity = ci.name === UNKNOWN_CITY
+      if (!noCity) add({
         id: `city:${co.name}:${ci.name}`,
         dim: 'place',
         kind: '城市',
@@ -147,7 +147,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
         payload: { type: 'city', name: ci.name },
       })
       for (const pl of ci.places ?? []) {
-        const pPath = isUnknown ? ci.name : `${co.name} › ${ci.name}`
+        const pPath = noCity ? undefined : isUnknown ? ci.name : `${co.name} › ${ci.name}`
         add({
           id: `place:${co.name}:${ci.name}:${pl.name}`,
           dim: 'place',
@@ -155,7 +155,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
           label: pl.name,
           path: pPath,
           count: pl.count,
-          matchKey: `${pl.name} ${ci.name} ${isUnknown ? '' : co.name}`,
+          matchKey: `${pl.name} ${noCity ? '' : ci.name} ${isUnknown ? '' : co.name}`,
           payload: { type: 'placeName', name: pl.name },
         })
       }

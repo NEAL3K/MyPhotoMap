@@ -221,6 +221,25 @@ describe('文件变化后保留照片', () => {
     assert.equal(one().rawKey, key('j', 'a.arw'))
   })
 
+  it('合成一张时，RAW 上手动填的地点并过来；JPG 已经填过的不动', async () => {
+    const set = (id: string, name: string, lat: number) =>
+      getDB().prepare("UPDATE photos SET manualLat = ?, manualLng = 120.1, manualName = ?, manualCity = '杭州市', manualCountry = '中国' WHERE id = ?").run(lat, name, id)
+    for (const n of ['a', 'b']) {
+      put(at('j', `${n}.jpg`), await jpegOf(30))
+      put(at('r', `${n}.arw`), rawBytes({ embedded }))
+    }
+    await scan()
+    const id = (...p: string[]) => rows().find((r) => r.storageKey === key(...p)).id
+    set(id('r', 'a.arw'), '湖边', 30.2)
+    set(id('r', 'b.arw'), '湖边', 30.2)
+    set(id('j', 'b.jpg'), '山顶', 30.3)
+    for (const n of ['a', 'b']) fs.renameSync(at('r', `${n}.arw`), at('j', `${n}.arw`))
+    await scan()
+    assert.deepEqual(rows().map((r) => [r.storageKey, r.geoLat, r.manualLng, r.locationName, r.manualCity, r.placeGroupId != null]), [
+      [key('j', 'a.jpg'), 30.2, 120.1, '湖边', '杭州市', true], [key('j', 'b.jpg'), 30.3, 120.1, '山顶', '杭州市', true],
+    ])
+  })
+
   it('JPG 损坏读不了时 RAW 单独显示；修好后合成一张并保留 id', async () => {
     put(at('a.jpg'), Buffer.from('broken'))
     put(at('a.arw'), rawBytes({ embedded }))

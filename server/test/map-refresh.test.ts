@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { createMapRefresh, readLocationChanges } from '../../web/src/utils/mapRefresh'
+import { createMapRefresh, readLocationChanges, viewerLocationPatch } from '../../web/src/utils/mapRefresh'
 import { viewerAfterScan } from '../../web/src/utils/mapPhotoList'
 import { photosToMarkers } from '../../web/src/utils/clustering'
 import { buildSpots } from '../../web/src/utils/nightLights'
@@ -56,6 +56,43 @@ test('足迹接收扫描新增、移除、位置更改和后台地名，重连�
   queue.notify({ type: 'albums-changed' })
   await flush()
   assert.equal(reads, 6)
+})
+
+test('仅改名沿用局部更新，补点、纠偏、清除和撤销进入同一刷新队列，拖动时合并延后', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let moving = false, reads = 0
+  const queue = createMapRefresh(async () => { reads++ }, () => moving)
+  const patch = { type: 'photos-changed' as const, rev: 'name', photos: [] }
+  async function flush() {
+    t.mock.timers.tick(250)
+    await setImmediate()
+  }
+  queue.notify(patch)
+  await flush()
+  assert.equal(reads, 0)
+  queue.notify({ ...patch, rev: 'fill', moved: true })
+  await flush()
+  assert.equal(reads, 1)
+  moving = true
+  for (const rev of ['correct', 'clear', 'undo']) {
+    queue.notify({ ...patch, rev, moved: true })
+    await flush()
+  }
+  assert.equal(reads, 1)
+  moving = false
+  queue.settled()
+  await flush()
+  assert.equal(reads, 2)
+})
+
+test('刷新查看器的有效位置时，不把手动坐标写成原始 GPS', () => {
+  for (const latitude of [null, 35]) {
+    const photo = { latitude, longitude: latitude == null ? null : 139, ...viewerLocationPatch(a) }
+    assert.equal(photo.latitude, latitude)
+    assert.equal(photo.longitude, latitude == null ? null : 139)
+    assert.equal(photo.geoLat, a.latitude)
+    assert.equal(photo.geoLng, a.longitude)
+  }
 })
 
 test('连续扫描合并请求，读取期间收到结束通知会补读，移动时推迟，离开页面取消排队', async t => {
