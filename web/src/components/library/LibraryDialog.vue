@@ -371,7 +371,7 @@
                 <span class="lc-muted">{{ ui('{0} 张', k.count.toLocaleString()) }}</span>
               </div>
             </div>
-            <p v-for="k in batchOpKindRows" :key="`n-${k.key}`" class="lc-sub">{{ k.label }}：{{ k.note }}</p>
+            <p v-for="k in batchOpKindRows" :key="`n-${k.key}`" class="lc-sub">{{ k.label }}{{ isEnglish ? ': ' : '：' }}{{ k.note }}</p>
             <p v-for="n in batchOpNotes" :key="n" class="lc-sub">{{ n }}。</p>
             <p class="lc-sub">{{ ui('不含地名查询，避免批量误耗 API 额度。') }}</p>
           </ConfirmDialog>
@@ -429,7 +429,7 @@
           <ConfirmDialog v-if="confirmKind === 'batch-remove'"
             :title="ui('移除所选 {0} 个图库', batchRemoveLibs.length)" :confirm-label="ui('移除')" danger
             :busy="removing" :error="removeError" @confirm="executeConfirmed" @cancel="confirmKind = null">
-            <p>{{ ui('将移除以下图库的照片记录与缓存，') }}<strong>{{ ui('原图不会动') }}</strong>：</p>
+            <p>{{ ui('将移除以下图库的照片记录与缓存，') }}<strong>{{ ui('原图不会动') }}</strong>{{ isEnglish ? ':' : '：' }}</p>
             <div class="lc-rm-list">
               <div v-for="l in batchRemoveLibs" :key="keyOf(l)" class="lc-rm-row">
                 <span class="lc-rm-name">{{ nameOf(l) }}</span>
@@ -976,7 +976,7 @@ const sideLabel = computed(() => {
   const head = ui('{0} 个图库，{1} 张，原图 {2}', libs.value.length, allPhotos.value, formatSize(allOriginals.value))
   return allCacheReady.value
     ? ui('{0}，缓存 {1}，打开全部图库批量管理', head, formatBytes(allCacheBytes.value))
-    : `${head}，${waitText.value}`
+    : `${head}${isEnglish.value ? ', ' : '，'}${waitText.value}`
 })
 
 watch(tasks, () => syncOps(), { immediate: true })

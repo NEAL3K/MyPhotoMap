@@ -28,7 +28,7 @@
         <span class="f-inputs">
           <input :id="`${uid}-gap`" class="num" type="number" inputmode="numeric" min="0" max="30" step="1"
             :value="numText(modelValue.maxGapDays)" @input="setInt('maxGapDays', $event)" />
-          <span class="f-unit">{{ ui('天') }}</span>
+          <span class="f-unit">{{ isEnglish && modelValue.maxGapDays === 1 ? 'day' : ui('天') }}</span>
         </span>
       </div>
     </div>
@@ -86,7 +86,7 @@
         <span v-if="modelValue.denseWindowHours != null" class="f-inputs">
           <input class="num" type="number" inputmode="decimal" min="0.5" max="72" step="0.5"
             :value="numText(modelValue.denseWindowHours)" :aria-label="ui('在几小时之内')" @input="setDenseHours" />
-          <span class="f-unit">{{ ui('小时内至少') }}</span>
+          <span class="f-unit">{{ isEnglish && modelValue.denseWindowHours === 1 ? 'hour, at least' : ui('小时内至少') }}</span>
           <input class="num" type="number" inputmode="numeric" min="1" step="1" :value="numText(modelValue.denseMinPhotos)"
             :aria-label="ui('至少拍了几张')" @input="setDensePhotos" />
           <span class="f-unit">{{ photoUnit(modelValue.denseMinPhotos) }}</span>

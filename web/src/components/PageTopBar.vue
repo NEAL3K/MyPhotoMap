@@ -2,18 +2,18 @@
   <RulerNav v-if="navStyle === 'ruler'" :day="navDay" :day-clip-path="navDay ? dayClipPath : null">
     <template #tools>
       <button v-if="showLang" class="btn lang-btn lang-btn--film" :class="{ 'lang-btn--legible': !navDay }" :aria-label="languageLabel" @click="toggleLang">
-        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+        <span lang="zh" :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
-        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+        <span lang="en" :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
       </button>
     </template>
   </RulerNav>
   <FilmStripNav v-else-if="navStyle === 'film'" :day="navDay">
     <template #tools>
       <button v-if="showLang" class="btn lang-btn lang-btn--film" :aria-label="languageLabel" @click="toggleLang">
-        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+        <span lang="zh" :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
-        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+        <span lang="en" :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
       </button>
     </template>
   </FilmStripNav>
@@ -26,9 +26,9 @@
     </nav>
     <div class="tools">
       <button v-if="showLang" class="btn lang-btn" :class="{ 'btn--day': navDay }" :aria-label="languageLabel" @click="toggleLang">
-        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+        <span lang="zh" :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
-        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+        <span lang="en" :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
       </button>
     </div>
   </header>

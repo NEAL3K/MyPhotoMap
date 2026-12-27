@@ -79,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '../../composables/uiText'
+import { ui, isEnglish } from '../../composables/uiText'
 /**
  * 已移出照片侧栏：分页拉取当前相册里所有手动移出（mode = -1）的照片，支持勾选 / 全选并一键放回。
  * - 按筛选条件收纳的相册：放回调 POST /api/albums/:id/photos/reset 清除 mode = -1 记录，
@@ -209,10 +209,10 @@ function formatDate(p: RemovedPhoto): string {
 }
 
 function itemAria(p: RemovedPhoto): string {
-  const base = [p.title || p.localDay || ui('照片'), p.locationName].filter(Boolean).join('，')
+  const base = [p.title || p.localDay || ui('照片'), p.locationName].filter(Boolean).join(isEnglish.value ? ', ' : '，')
   const state = selected.value.has(p.id) ? ui('已选') : ui('未选')
   const tip = hasFilter.value && !p.matchesFilter ? ui('，不符合当前筛选条件') : ''
-  return `${base}（${state}${tip}）`
+  return isEnglish.value ? `${base} (${state}${tip})` : `${base}（${state}${tip}）`
 }
 
 // ---- 关闭与焦点管理 ----

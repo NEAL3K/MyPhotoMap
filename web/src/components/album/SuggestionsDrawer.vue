@@ -24,7 +24,7 @@
 
         <!-- 单条建议：确认与微调 -->
         <div v-if="detail" class="sg-body">
-          <SuggestionConfirm :key="detail.key" :draft="detail.draft" :scope="detail.scope" @back="detail = null" @done="onConfirmed" />
+          <SuggestionConfirm :key="detail.key" :draft="detail.draft" :params="detail.params" :scope="detail.scope" @back="detail = null" @done="onConfirmed" />
         </div>
 
         <div v-else ref="bodyRef" class="sg-body">
@@ -34,7 +34,7 @@
           <template v-else>
             <!-- 没有常驻地：要求在外地的预设给不出建议 -->
             <div v-if="residenceMissing.length" class="sg-residence">
-              <p>{{ ui('未设置常驻地，{0}无法筛选外地拍摄的照片。', residenceMissing.map((n) => `「${n}」`).join('')) }}</p>
+              <p>{{ ui('未设置常驻地，{0}无法筛选外地拍摄的照片。', residenceMissing.map((n) => isEnglish ? `“${n}”` : `「${n}」`).join(isEnglish ? ', ' : '')) }}</p>
               <p>{{ ui('可在左下角') }} <b>{{ ui('设置 → 图库 → 常驻地') }}</b> {{ ui('添加，完成后点击「重新查看」。') }}</p>
               <button type="button" class="sg-btn ghost small" @click="reload()">{{ ui('重新查看') }}</button>
             </div>
@@ -60,7 +60,7 @@
                   <button type="button" class="sg-btn ghost small" :disabled="!g.overridden && !gs(g.preset.id).dirty" @click="resetAdjust(g.preset.id)">{{ ui('重置条件') }}</button>
                   <template v-if="gs(g.preset.id).saveName == null">
                     <button type="button" class="sg-btn ghost small" :disabled="!g.overridden || !!gs(g.preset.id).invalid"
-                      v-tooltip="ui('把这套条件另存为一个新的预设，原来的预设不变')" @click="gs(g.preset.id).saveName = ui('{0}（调整）', g.preset.name)">{{ ui('保存为新预设') }}</button>
+                      v-tooltip="ui('把这套条件另存为一个新的预设，原来的预设不变')" @click="gs(g.preset.id).saveName = ui('{0}（调整）', presetName(g.preset.id))">{{ ui('保存为新预设') }}</button>
                   </template>
                   <span v-else class="sg-save-row">
                     <input v-model="gs(g.preset.id).saveName" class="sg-input small" type="text" maxlength="50" :aria-label="ui('新预设的名称')"
@@ -74,7 +74,7 @@
 
               <p v-if="g.notice && !NO_RESIDENCE(g.notice)" class="sg-note small">{{ g.notice }}</p>
               <p v-else-if="!g.drafts.length && !g.notice" class="sg-note small">
-                {{ ui('当前条件下无匹配结果') }}<template v-if="g.overridden">{{ ui('，可放宽条件重试') }}</template>。
+                {{ ui('当前条件下无匹配结果') }}<template v-if="g.overridden">{{ ui('，可放宽条件重试') }}</template>{{ isEnglish ? '.' : '。' }}
               </p>
 
               <ul class="sg-list" :class="{ dim: gs(g.preset.id).loading }">
@@ -107,7 +107,7 @@
                       <template v-if="d.cities.length"> · {{ d.cities.slice(0, 3).join(isEnglish ? ', ' : '、') }}</template>
                       · <span class="num">{{ d.photoCount }}</span> {{ photoUnit(d.photoCount) }}<template v-if="d.editedCount"> {{ ui('· 成片') }} <span class="num">{{ d.editedCount }}</span></template>
                     </p>
-                    <p class="sg-card-reason">{{ reasonOf(d) }}</p>
+                    <p class="sg-card-reason">{{ suggestionReason(d, g.params) }}</p>
                     <div class="sg-card-actions">
                       <button type="button" class="sg-btn small" :disabled="busy || leaving.has(keyOf(g.preset.id, d.draftId))" @click="quickConfirm(g, d)">{{ ui('收入相册') }}</button>
                       <button type="button" class="sg-icon small" :aria-label="ui('忽略「{0}」', d.title)"
@@ -123,7 +123,7 @@
 
               <p v-if="g.hidden.coveredByAlbums || g.hidden.dismissed" class="sg-hidden-note">
                 <template v-if="g.hidden.coveredByAlbums">{{ ui('另有 {0} 次已收进相册', g.hidden.coveredByAlbums) }}</template>
-                <template v-if="g.hidden.coveredByAlbums && g.hidden.dismissed">，</template>
+                <template v-if="g.hidden.coveredByAlbums && g.hidden.dismissed">{{ isEnglish ? ', ' : '，' }}</template>
                 <template v-if="g.hidden.dismissed">{{ ui('{0} 次已忽略', g.hidden.dismissed) }}</template>
               </p>
             </section>
@@ -135,7 +135,7 @@
                 {{ ui('已忽略的建议') }} <span class="num">{{ dismissed.length }}</span>
               </button>
               <ul v-if="showDismissed" id="sg-dismissed-list" class="sg-dis-list">
-                <li v-for="r in dismissed" :key="r.id" class="sg-dis" tabindex="0" :aria-label="`${r.title}，${formatRange(r.dateFrom, r.dateTo)}`"
+                <li v-for="r in dismissed" :key="r.id" class="sg-dis" tabindex="0" :aria-label="`${r.title}${isEnglish ? ', ' : '，'}${formatRange(r.dateFrom, r.dateTo)}`"
                   @keydown="onDismissedKey($event, r)">
                   <div class="sg-dis-txt">
                     <span class="sg-dis-title">{{ r.title }}</span>
@@ -216,6 +216,7 @@ import { deleteAlbum, formatRange, type AlbumSummary } from '../../utils/albumsA
 import { playFlip, snapshotRects, type FxRects } from '../../utils/flipMove'
 import { notifyAlbumUndo } from '../../utils/pendingAlbumUndo'
 import {
+  suggestionReason,
   batchConfirmSuggestions,
   checkParams,
   confirmSuggestion,
@@ -382,7 +383,6 @@ const thumbs = (ids: string[]) => {
   while (list.length < 3) list.push(null)
   return list
 }
-const reasonOf = (d: Draft) => d.reason.replace(/^按「[^」]*」识别[：:]\s*/, '')
 const keyOf = (presetId: string, draftId: string) => `${presetId}:${draftId}`
 function presetName(id: string) {
   const p = baseOf(id)?.preset
@@ -472,12 +472,12 @@ async function saveAsPreset(id: string) {
 }
 
 // ---------- 层 2：单条确认 ----------
-const detail = ref<{ key: string; draft: Draft; scope: DraftScope } | null>(null)
+const detail = ref<{ key: string; draft: Draft; params: PresetParams; scope: DraftScope } | null>(null)
 
 let listScroll = 0 // 点开单条确认前列表滚到哪了：收入后回到列表要看得见被抽走的那条
 function openDetail(g: SuggestionGroup, d: Draft) {
   listScroll = bodyRef.value?.scrollTop ?? 0
-  detail.value = { key: keyOf(g.preset.id, d.draftId), draft: d, scope: scopeOf(g.preset.id) }
+  detail.value = { key: keyOf(g.preset.id, d.draftId), draft: d, params: g.params, scope: scopeOf(g.preset.id) }
   nextTick(() => panelRef.value?.focus())
 }
 

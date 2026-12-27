@@ -46,6 +46,7 @@ const messages = new Map([
   ['正在删除', 'Deletion in progress'],
   ['相册不存在', 'Album not found'],
   ['相册名称不能为空', 'Enter an album name'],
+  ['预设名称不能为空', 'Enter a preset name'],
   ['已有同名预设', 'A preset with this name already exists'],
   ['预设不存在', 'Preset not found'],
   ['未找到相册', 'Album not found'],
@@ -69,6 +70,9 @@ export function displayError(text: string): string {
     .replace(/^找不到指定的(?:文件夹|文件夾)：(.+)$/u, 'Folder not found: $1')
     .replace(/^(?:无法访问文件夹|无法读取文件夹|無法訪問文件夾)：(.+)，(?:请检查文件夹权限|請檢查文件夾權限)$/u, 'Check access permissions for folder: $1')
     .replace(/^读取文件夹列表失败：(.+)$/u, 'Could not list folders: $1')
+    .replace(/^预设名称不能超过 (\d+) 个字符$/, 'Preset name cannot exceed $1 characters')
+    .replace(/^预设不存在：(.+)$/u, 'Preset not found: $1')
+    .replace(/^封面照片不存在：(.+)$/u, 'Cover photo not found: $1')
     .replace(/^说明不能超过 (\d+) 个字符$/, 'Description cannot exceed $1 characters')
     .replace(/^一次最多 (\d+) 张$/, 'Select at most $1 photos')
     .replace(/^请求失败（(\d+)）$/, 'Request failed ($1)')

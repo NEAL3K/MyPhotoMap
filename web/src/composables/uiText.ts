@@ -18,7 +18,12 @@ export function observeLanguage(root: HTMLElement) {
 }
 
 // 只接收明确的界面文案。照片标题、地名、相册名等原样插入，不能按内容替换。
-const translations = {
+export const translations = {
+  '恢复确认弹窗失败': 'Could not restore confirmation dialogs',
+  '保存确认弹窗设置失败': 'Could not save confirmation settings',
+  '作品胶片': 'Portfolio filmstrip',
+  '向下滚动查看画廊': 'Scroll down to view the gallery',
+  '加载照片中...': 'Loading photos...',
   ...libText,
   ...trashText,
   ...settingsText,

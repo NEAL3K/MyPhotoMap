@@ -65,7 +65,7 @@
               <p class="pm-preview-main">{{ ui('按这套规则可找到') }} <b class="num">{{ preview.draftCount }}</b> {{ isEnglish && preview.draftCount === 1 ? 'event' : ui('次经历') }}</p>
               <p v-if="preview.hidden.coveredByAlbums || preview.hidden.dismissed" class="pm-preview-sub">
                 <template v-if="preview.hidden.coveredByAlbums">{{ ui('另有 {0} 次已收进相册', preview.hidden.coveredByAlbums) }}</template>
-                <template v-if="preview.hidden.coveredByAlbums && preview.hidden.dismissed">，</template>
+                <template v-if="preview.hidden.coveredByAlbums && preview.hidden.dismissed">{{ isEnglish ? ', ' : '，' }}</template>
                 <template v-if="preview.hidden.dismissed">{{ ui('{0} 次已忽略', preview.hidden.dismissed) }}</template>
               </p>
               <p v-if="NO_RESIDENCE(preview.notice)" class="pm-preview-sub">{{ ui('未设置常驻地，「只找外地」暂无结果；可在 设置 → 图库 → 常驻地 添加。') }}</p>
@@ -767,6 +767,9 @@ html[data-motion='low'] .pm-knob {
   .pm-actions {
     margin: 0 -18px;
     padding: 12px 18px 16px;
+  }
+  .pm-actions:lang(en) {
+    padding-left: 64px;
   }
 }
 </style>

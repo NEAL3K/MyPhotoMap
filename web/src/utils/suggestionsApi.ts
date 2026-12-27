@@ -1,5 +1,5 @@
 import { displayError } from '../locales/errors'
-import { ui } from '../composables/uiText'
+import { ui, isEnglish } from '../composables/uiText'
 /**
  * 自动建议与预设的接口封装（相册墙「建议」面板、「管理预设」用）。
  * 修改类接口带本次启动的令牌；令牌的取法与相册接口相同（GET /api/session，被拒绝时重取一次）。
@@ -105,12 +105,41 @@ export type Draft = {
   metrics: {
     days: number
     activeDays: number
+    awayDays: number | null
+    unknownDays: number | null
+    densePeak: { windowHours: number; photos: number; from: string } | null
+    spreadMeters: number | null
     placeGroupCount: number
     topCities: { city: string; count: number }[]
     topPlaces: { name: string; count: number }[]
   }
   coveredBy: { albumId: number; name: string; overlap: number } | null
   dismissed: { id: number; dismissedAt: string; overlap: number } | null
+}
+
+// 卡片和确认页共用接口已经统计的结果。中文保留原说明，英文不解析预设名称或改写建议标题。
+export function suggestionReason(
+  draft: Pick<Draft, 'reason' | 'metrics' | 'countedPhotos'>,
+  params: Pick<PresetParams, 'maxSpreadMeters' | 'awayOnly' | 'editedOnly'>,
+) {
+  if (!isEnglish.value) return draft.reason.replace(/^按「[^」]*」识别[：:]\s*/, '')
+  const { days, activeDays, awayDays, unknownDays, densePeak, spreadMeters, placeGroupCount } = draft.metrics
+  const duration = days === 1 ? '1 day' : days + ' days'
+  const parts: string[] = []
+  if (params.maxSpreadMeters != null) {
+    parts.push(duration, placeGroupCount > 1 ? `${placeGroupCount} places within about ${spreadMeters ?? 0} m` : 'One place')
+    if (densePeak) {
+      const { photos, windowHours } = densePeak
+      parts.push(`Up to ${photos} ${photos === 1 ? 'photo' : 'photos'} in ${windowHours} ${windowHours === 1 ? 'hour' : 'hours'}`)
+    }
+  } else if (params.awayOnly) {
+    parts.push(duration + ' away from home', `Mostly away on ${awayDays} ${awayDays === 1 ? 'day' : 'days'}`)
+    if (unknownDays) parts.push(`Includes ${unknownDays} intervening ${unknownDays === 1 ? 'day' : 'days'} without GPS`)
+  } else {
+    parts.push(activeDays === days ? 'Photos on ' + duration : `Photos on ${activeDays} of ${duration}`)
+  }
+  if (params.editedOnly) parts.push(`${draft.countedPhotos} edited ${draft.countedPhotos === 1 ? 'photo' : 'photos'}`)
+  return parts.join(' · ')
 }
 
 export type SuggestionGroup = {

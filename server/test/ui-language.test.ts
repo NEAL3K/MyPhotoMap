@@ -14,7 +14,7 @@ import { computeZeroAdvice, dimValueLabel } from '../../web/src/utils/galleryZer
 import type { AlbumFacetsResult } from '../../web/src/utils/suggestionsApi'
 import { formatCounts } from '../../web/src/utils/albumsApi'
 import { groupAlbumClusters } from '../../web/src/utils/albumDays'
-import { NO_RESIDENCE } from '../../web/src/utils/suggestionsApi'
+import { NO_RESIDENCE, suggestionReason } from '../../web/src/utils/suggestionsApi'
 import { categories } from '../../web/src/components/settings/registry'
 import { filesText, deletion } from '../../web/src/utils/trashFiles'
 import { displayError } from '../../web/src/locales/errors'
@@ -69,9 +69,25 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     }]))
     assert.equal(mixed.value, '高像素预览会在打开照片时重新生成；已关闭的图库不再生成，直接用原图。')
     assert.equal(mode.value, '关闭')
+    const draft = {
+      countedPhotos: 1, reason: '按「相册」识别：3 天里有 2 天有照片，共 1 张成片',
+      metrics: {
+        days: 3, activeDays: 2, awayDays: 2, unknownDays: 1, placeGroupCount: 2,
+        spreadMeters: 240, topPlaces: [], topCities: [],
+        densePeak: { photos: 4, windowHours: 1, from: '2026-01-01T12:00:00' },
+      },
+    }
+    const params = { maxSpreadMeters: null, awayOnly: false, editedOnly: true }
+    const reason = computed(() => suggestionReason(draft, params))
+    assert.equal(reason.value, '3 天里有 2 天有照片，共 1 张成片')
     root.lang = 'EN-gb'
     changed()
     assert.equal(button.value, 'Save options')
+    assert.equal(reason.value, 'Photos on 2 of 3 days · 1 edited photo')
+    assert.equal(suggestionReason(draft, { ...params, editedOnly: false, awayOnly: true }),
+      '3 days away from home · Mostly away on 2 days · Includes 1 intervening day without GPS')
+    assert.equal(suggestionReason(draft, { ...params, maxSpreadMeters: 500 }),
+      '3 days · 2 places within about 240 m · Up to 4 photos in 1 hour · 1 edited photo')
     assert.equal(mode.value, 'Off')
     assert.equal(ui('关闭'), 'Close')
     assert.equal(mini.value, 'Mini thumbnails')
@@ -149,6 +165,7 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(formatWhiteBalance('Auto', 5200), '自动 · 5200K')
     assert.equal(mode.value, '关闭')
     assert.equal(mini.value, '迷你缩略图')
+    assert.equal(reason.value, '3 天里有 2 天有照片，共 1 张成片')
     assert.equal(slot.value, '清晨')
     assert.equal(DIM_LABELS.folder, '文件夹')
     assert.equal(filesText(plan.counts), '1 个 JPG、1 个 RAW 将放入 Windows 回收站')

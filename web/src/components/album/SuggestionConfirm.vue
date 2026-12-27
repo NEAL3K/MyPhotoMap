@@ -31,7 +31,7 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '../../composables/uiText'
+import { ui, isEnglish } from '../../composables/uiText'
 /**
  * 单条建议「收入相册」前的确认与微调：改名称、写一句说明、微调收纳范围（起止日期、地点范围、只收成片），
  * 实时预览会收进多少张（这一组表单见 AlbumFields，相册设置也用它）。
@@ -41,14 +41,16 @@ import { computed, ref } from 'vue'
 import AlbumFields from './AlbumFields.vue'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import {
+  suggestionReason,
   confirmSuggestion,
+  type PresetParams,
   createAlbumWithFilter,
   type Draft,
   type DraftScope,
   type PhotoFilter,
 } from '../../utils/suggestionsApi'
 
-const props = defineProps<{ draft: Draft; scope: DraftScope }>()
+const props = defineProps<{ draft: Draft; params: PresetParams; scope: DraftScope }>()
 const emit = defineEmits<{ (e: 'back'): void; (e: 'done', album: AlbumSummary): void }>()
 
 // 表单的起点：建议的日期范围，加上建议的地点
@@ -68,14 +70,14 @@ const busy = ref(false)
 const error = ref('')
 const coverId = ref<string | null>(null)
 
-const reasonText = computed(() => props.draft.reason.replace(/^按「[^」]*」识别[：:]\s*/, ''))
+const reasonText = computed(() => suggestionReason(props.draft, props.params))
 
 const suggestedPlacesShort = computed(() => {
   const f = props.draft.suggestedFilter
   const places = props.draft.metrics.topPlaces.map((p) => p.name)
   const count = f.placeGroupIds?.length ?? 0
   if (!count) return ''
-  const head = places.slice(0, 2).join('、')
+  const head = places.slice(0, 2).join(isEnglish.value ? ', ' : '、')
   if (count > 2 || places.length > 2) return ui('{0} 等 {1} 处', head, count)
   return head || ui('{0} 处建议地点', count)
 })

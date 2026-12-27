@@ -98,7 +98,7 @@
               :type="coverFor ? 'button' : undefined"
               class="pv-tile"
               :class="{ 'is-pick': coverFor, 'is-cover': p.id === cover?.coverPhotoId, 'is-auto': p.id === cover?.coverPhotoId && p.id !== coverId }"
-              :aria-label="coverFor ? ui('设为封面{0}', p.localDay ? `（${p.localDay}）` : '') : undefined"
+              :aria-label="coverFor ? ui('设为封面{0}', p.localDay ? isEnglish ? ` (${p.localDay})` : `（${p.localDay}）` : '') : undefined"
               :aria-pressed="coverFor ? p.id === coverId : undefined"
               @click="coverFor && (coverId = p.id)"
             >
