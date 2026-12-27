@@ -1,5 +1,5 @@
 <template>
-  <nav class="film-nav" :class="{ 'no-anim': !ready, 'is-day': day }" aria-label="主导航" :style="{ '--i': shownIndex }">
+  <nav class="film-nav" :class="{ 'no-anim': !ready, 'is-day': day }" aria-label="主导航" :style="{ '--i': shownIndex, '--frames': items.length }">
     <div class="strip">
       <RouterLink v-for="(it, i) in items" :key="it.to" :to="it.to" class="frame" :class="{ active: i === shownIndex }">
         <span class="name">{{ it.label }}</span>
@@ -26,7 +26,6 @@ const items = [
   { to: '/gallery', label: '画　廊' },
   { to: '/albums', label: '相　册' },
   { to: '/map', label: '足　迹' },
-  { to: '/celestial', label: '星　图' },
 ]
 
 const route = useRoute()
@@ -109,7 +108,7 @@ let lastIndex: number | null = null
   top: 0;
   left: 0;
   height: 100%;
-  width: calc(200vw + 4 * (var(--fw) + var(--fg)));
+  width: calc(200vw + var(--frames) * (var(--fw) + var(--fg)));
   padding: 14px 0 14px 100vw;
   box-sizing: border-box;
   display: flex;
