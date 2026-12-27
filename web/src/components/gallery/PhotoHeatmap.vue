@@ -168,6 +168,7 @@ const grid = computed(() => {
         const m = d.getMonth()
         const date = `${y}-${pad2(m + 1)}-${pad2(d.getDate())}`
         const count = dayCounts.value.get(date) ?? 0
+        const day = d.getDate()
         if (m !== lastMonth) {
             lastMonth = m
             monthLabels.push({ key: `m${m}`, x: LEFT + col * STEP, y: 10, text: isEnglish.value ? monthName(String(m + 1)) : `${m + 1}月` })
@@ -178,7 +179,7 @@ const grid = computed(() => {
             y: TOP + row * STEP,
             count,
             level: levelOf(count),
-            label: isEnglish.value ? `${monthName(String(m + 1))} ${d.getDate()}, ${y}` : `${y}年${m + 1}月${d.getDate()}日`,
+            label: isEnglish.value ? `${monthName(String(m + 1))} ${day}, ${y}` : `${y}年${m + 1}月${day}日`,
         })
         idx++
         d.setDate(d.getDate() + 1)
