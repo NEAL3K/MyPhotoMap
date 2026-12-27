@@ -6,6 +6,45 @@ export const RING_RADIUS = 48
 export type Pixel = { x: number; y: number }
 export type Hit = Pixel & { light: NightLight; spot: boolean }
 
+// 只有鼠标点灯的这一次飞行可以触发展开。中断或落地后，普通 moveend 不再触发。
+export function createRingReveal(
+  setScale: (scale: number) => void,
+  frames: Pick<Window, 'requestAnimationFrame' | 'cancelAnimationFrame' | 'performance'> = window,
+) {
+  const duration = 280
+  let pending = false
+  let deadline: ReturnType<typeof setTimeout>
+  let frame: number | undefined
+  function cancel() {
+    pending = false
+    if (frame === undefined) return
+    clearTimeout(deadline)
+    frames.cancelAnimationFrame(frame)
+    frame = undefined
+    setScale(1)
+  }
+  function land() {
+    if (!pending) return
+    pending = false
+    const start = frames.performance.now()
+    function tick(now: number) {
+      const t = Math.max(0, now - start) / duration
+      if (t >= 1) return cancel()
+      setScale(1 - (1 - t) ** 3)
+      frame = frames.requestAnimationFrame(tick)
+    }
+    // 内置浏览器空闲时可能一秒才给一帧，卡片不应跟着等下一帧。
+    deadline = setTimeout(cancel, duration)
+    tick(start)
+  }
+  return { get pending() { return pending }, arm() { pending = true }, cancel, land }
+}
+
+// 只改变亮点的可见性，完整选区始终按 RING_RADIUS 计算。
+export function spotLit(center: Pixel, hit: Pixel, scale: number) {
+  return scale === 1 || (hit.x - center.x) ** 2 + (hit.y - center.y) ** 2 <= (RING_RADIUS * scale) ** 2
+}
+
 // 地图不动时只要查询相邻九格。按光点中心判定，边界算在圈内。
 export function indexSpots(hits: Hit[]) {
   const bins = new Map<string, Hit[]>()

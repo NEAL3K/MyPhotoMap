@@ -11,11 +11,11 @@
         @focus="focusHit(hit)" @blur="clearHover" @keydown.esc="clearHover" @click="activate(hit, $event.detail === 0)" />
       <div v-if="ring" class="light-ring" aria-hidden="true" :class="{ filled: ring.group.count }"
         :style="{ width: RING_RADIUS * 2 + 'px', height: RING_RADIUS * 2 + 'px',
-          transform: 'translate(' + (ring.x - RING_RADIUS) + 'px,' + (ring.y - RING_RADIUS) + 'px)' }">
+          transform: 'translate(' + (ring.x - RING_RADIUS) + 'px,' + (ring.y - RING_RADIUS) + 'px) scale(' + ringScale + ')' }">
       </div>
       <template v-if="ring">
         <i v-for="h in ring.hits" :key="h.light.photos[0].id" class="lit-spot"
-          :style="{ left: h.x + 'px', top: h.y + 'px' }" />
+          :style="{ left: h.x + 'px', top: h.y + 'px', opacity: spotLit(ring, h, ringScale) ? 1 : 0 }" />
       </template>
       <PhotoHoverPreview v-if="showCard && ring?.group.count" :marker="ring.group.thumbs[0]" :card="card"
         @dismiss="clearHover" @open="openRing" />
@@ -34,7 +34,7 @@ import PhotoHoverPreview from '../components/PhotoHoverPreview.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
 import {
-  chronological, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation,
+  chronological, createRingReveal, indexSpots, spotLit, ringGroup, ringCardPosition, ringMotion, ringPresentation,
   type RingMotion, RING_RADIUS, type Hit, type Pixel,
 } from '../utils/nightRing'
 import { showResult } from '../composables/useNotice'
@@ -127,6 +127,13 @@ const moveWithThemeLocked = (move: (m: mapboxgl.Map) => void, keyboard = false) 
     release()
     if (map !== m) return
     if (mapTheme.value !== themeAtStart) applyStyle(m)
+    // moveend 的常规监听已按最新指针位置选好完整的光圈。
+    if (reveal.pending) {
+      if (!ring.value || document.elementFromPoint(ring.value.x, ring.value.y) !== m.getCanvas()) {
+        reveal.cancel()
+        clearHover()
+      } else reveal.land()
+    }
     if (keyboard && onNight.value && (document.activeElement === document.body || document.activeElement?.matches('.spot-key'))) {
       m.getCanvas().focus({ preventScroll: true })
       listKeyboardHits()
@@ -159,6 +166,7 @@ const syncOcclusion = () => {
 
 watch(() => layers.value.basemap, (basemap) => {
   if (!map) return
+  reveal.cancel()
   cancelOpening()
   if (basemap === 'night') prepareLights()
   cancelIntro() // 入场飞行中换底图：停在当前位置，不重播
@@ -331,7 +339,10 @@ let pointer: Pixel | null = null
 let lookup: ReturnType<typeof indexSpots> | undefined
 let touch = false
 const motion = ref<RingMotion>('idle')
-const showCard = computed(() => ringPresentation(motion.value, !!ring.value).showCard)
+const ringScale = ref(1)
+const reveal = createRingReveal(scale => { ringScale.value = scale })
+const systemLow = window.matchMedia('(prefers-reduced-motion: reduce)')
+const showCard = computed(() => ringScale.value === 1 && ringPresentation(motion.value, !!ring.value).showCard)
 let dragged = false
 const hovered = ref<Hit | null>(null)
 const keyboardHits = shallowRef<Hit[]>([])
@@ -353,6 +364,7 @@ function hideLights() {
   if (map) map.getCanvas().style.cursor = ''
 }
 function clearHover() {
+  if (ringScale.value !== 1) reveal.cancel()
   pointer = null
   hideLights()
 }
@@ -491,7 +503,10 @@ function activate(hit: Hit, keyboard = false) {
     const fit = m.cameraForBounds(bounds, { padding: 80, maxZoom: LANDING_MAX_ZOOM })
     const dest = lightDestination(fit, hit.light.lngLat)
     if (motionLow.value) m.jumpTo(dest)
-    else m.flyTo({ ...dest, duration: 1800 })
+    else {
+      if (!keyboard && !touch && !systemLow.matches) reveal.arm()
+      m.flyTo({ ...dest, duration: 1800 })
+    }
   }, keyboard)
 }
 
@@ -529,7 +544,10 @@ watch([token, mapTheme, navStyle, onDarkBasemap], () => {
 // 切换语言重建地图不会重播；低动效直接定位。
 
 const { isLow: motionLow } = useMotion()
-watch(motionLow, () => { if (map) { syncLightsOpacity(map); refreshRing() } })
+watch(motionLow, () => {
+  reveal.cancel()
+  if (map) { syncLightsOpacity(map); refreshRing() }
+})
 const introParams = ref<IntroParams>(loadIntroParams())
 watch(introParams, (p) => saveIntroParams(p), { deep: true })
 
@@ -708,6 +726,7 @@ const bindMap = (m: mapboxgl.Map) => {
   canvas.addEventListener('pointerleave', () => { if (!touch) clearHover() })
   canvas.addEventListener('pointercancel', () => { if (!touch) clearHover() })
   m.on('movestart', e => {
+    if (ringScale.value !== 1) reveal.cancel()
     motion.value = ringMotion(motion.value, e.originalEvent?.type, touch, m.scrollZoom.isActive())
     if (motion.value === 'drag') dragged = true
     if (motion.value === 'hidden' || !near(m)) hideLights()
@@ -775,6 +794,7 @@ setupMapWatchers(() => map)
 watch(lang, (newLang, oldLang) => {
   if (!map || !mapEl.value || newLang === oldLang) return
 
+  reveal.cancel()
   cancelOpening()
   cancelClickFlight?.()
   // 入场飞行中切语言：停在当前位置，不重播
@@ -804,6 +824,7 @@ watch(lang, (newLang, oldLang) => {
 })
 
 const destroyMap = () => {
+  reveal.cancel()
   cancelOpening()
   cancelClickFlight?.()
   abortIntro()
@@ -840,15 +861,24 @@ const initMap = (tok: string) => {
 
 useMapWithToken(tokenSource, initMap, destroyMap)
 
+function interruptFlight() {
+  reveal.cancel()
+  cancelIntro()
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', reveal.cancel, true)
+  systemLow.addEventListener('change', reveal.cancel)
   if (mapEl.value) {
-    for (const ev of INTERRUPT_EVENTS) mapEl.value.addEventListener(ev, cancelIntro, { capture: true, passive: true })
+    for (const ev of INTERRUPT_EVENTS) mapEl.value.addEventListener(ev, interruptFlight, { capture: true, passive: true })
   }
 })
 
 onBeforeUnmount(() => {
   alive = false
-  if (mapEl.value) for (const ev of INTERRUPT_EVENTS) mapEl.value.removeEventListener(ev, cancelIntro, { capture: true })
+  window.removeEventListener('keydown', reveal.cancel, true)
+  systemLow.removeEventListener('change', reveal.cancel)
+  if (mapEl.value) for (const ev of INTERRUPT_EVENTS) mapEl.value.removeEventListener(ev, interruptFlight, { capture: true })
   pool.destroy()
 })
 </script>

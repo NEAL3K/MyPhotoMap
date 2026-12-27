@@ -1,4 +1,4 @@
-import { indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
+import { createRingReveal, spotLit, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
 import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -231,4 +231,82 @@ test('读取中圈内照片移出，即使有同样数量的新照片也不打�
   const list = [{ id: 'a' }, { id: 'b' }]
   assert.throws(() => reconcileSelection(list, [{ id: 'b' }, { id: 'c' }], []))
   assert.throws(() => reconcileSelection(list, [], []))
+})
+
+function ringAnimation() {
+  const queue = new Map<number, FrameRequestCallback>()
+  let id = 0, scale = 1
+  const reveal = createRingReveal(value => { scale = value }, {
+    performance: { now: () => 0 } as Performance,
+    requestAnimationFrame(fn) { queue.set(++id, fn); return id },
+    cancelAnimationFrame(key) { queue.delete(key) },
+  })
+  function step(ms: number) {
+    const callbacks = [...queue.values()]
+    queue.clear()
+    for (const fn of callbacks) fn(ms)
+    return scale
+  }
+  return { reveal, step, queue }
+}
+
+test('普通移动停下不展开，鼠标点灯自然落地只展开一次，280 毫秒后不再请求帧', () => {
+  const { reveal, step, queue } = ringAnimation()
+  reveal.land()
+  assert.equal(queue.size, 0)
+  reveal.arm()
+  assert.equal(queue.size, 0)
+  reveal.land()
+  assert.equal(step(0), 0)
+  assert.equal(step(140), 0.875)
+  reveal.land()
+  assert.ok(step(200) > 0.875)
+  assert.equal(step(280), 1)
+  assert.equal(queue.size, 0)
+  reveal.land()
+  assert.equal(queue.size, 0)
+})
+
+test('打断飞行不展开，展开中取消立即恢复完整光圈且不残留动画帧', () => {
+  const { reveal, step, queue } = ringAnimation()
+  reveal.arm()
+  reveal.cancel()
+  reveal.land()
+  assert.equal(step(50), 1)
+  reveal.arm()
+  reveal.land()
+  assert.ok(step(50) < 1)
+  reveal.cancel()
+  assert.equal(queue.size, 0)
+  assert.equal(step(60), 1)
+  reveal.land()
+  assert.equal(queue.size, 0)
+})
+
+test('展开只改变亮点可见性，触及边缘才点亮，圆心移动和点击始终按完整半径选片', () => {
+  const center = { x: 0, y: 0 }
+  const a = hit(24, 0, photo(0, 0))
+  const b = hit(0, 48, photo(0, 0))
+  const selected = indexSpots([a, b])(center)
+  assert.equal(spotLit(center, a, 0.49), false)
+  assert.equal(spotLit(center, a, 0.5), true)
+  assert.equal(spotLit(center, b, 0.5), false)
+  assert.equal(spotLit({ x: 0, y: 24 }, b, 0.5), true)
+  assert.deepEqual(ringGroup(selected).photos, [...a.light.photos, ...b.light.photos])
+})
+
+test('浏览器暂停帧回调时仍按时显示完整光圈，取消旧动画不会提前结束下一次', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { reveal, step, queue } = ringAnimation()
+  reveal.arm()
+  reveal.land()
+  t.mock.timers.tick(100)
+  reveal.cancel()
+  reveal.arm()
+  reveal.land()
+  t.mock.timers.tick(180)
+  assert.ok(step(180) < 1)
+  t.mock.timers.tick(100)
+  assert.equal(queue.size, 0)
+  assert.equal(step(200), 1)
 })
