@@ -165,7 +165,13 @@ watch(q, () => {
   searched.value = null
 })
 
-const isOn = (c: PlaceChoice) => !!props.selected && (props.byName ? c.name === props.selected.name : c.key === props.selected.key)
+function isOn(c: PlaceChoice) {
+  const selected = props.selected
+  if (!selected) return false
+  // 不同时间的参考组可以同名，各自对应一个光点。
+  if (!props.byName || c.kind === 'reference' || selected.kind === 'reference') return c.key === selected.key
+  return c.name === selected.name
+}
 const rows = computed(() => {
   const sections = [...props.sections(q.value), searched.value?.results ?? []]
   const named = sections.some((s) => s.some((c) => c.name === q.value))

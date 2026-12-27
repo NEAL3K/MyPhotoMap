@@ -946,6 +946,27 @@ html.dark .pe-root {
   width: 100%;
 }
 
+.pe-root .pe-save-row.split {
+  gap: 0;
+  border-radius: var(--sd-r-ctl);
+  background: #fff;
+  box-shadow: 0 0 0 1px #0002;
+}
+
+.pe-root .pe-save-row.split .pe-save,
+.pe-root .pe-save-row.split .pe-save-mode .rm-btn {
+  margin: 0;
+  background: #fff;
+  color: #202124;
+  transition: none;
+}
+
+.pe-root .pe-save-row.split .pe-save-mode .rm-btn:is(:hover, .open),
+.pe-root .pe-save-row.split .pe-save:hover:not(:disabled, [aria-disabled='true']) {
+  background: #eee;
+  opacity: 1;
+}
+
 .pe-save-row.split .pe-save {
   flex: 1;
   min-width: 0;
@@ -969,12 +990,26 @@ html.dark .pe-root {
   inset: 9px auto 9px 0;
   width: 1px;
   background: currentColor;
-  opacity: .4;
+  opacity: .2;
 }
 
-.pe-save-mode .rm-btn:is(:hover, .open) { opacity: .85; }
 .pe-save-mode .rm-pop { width: min(252px, 100vw - 30px); }
-.pe-save-mode .rm-item.checked { background: var(--pe-on); }
+/* 帮助键与选项并列，整行共享高亮，勾号固定在右端。 */
+.pe-save-mode .rm-item-host {
+  position: relative;
+  padding-right: 26px;
+  box-sizing: border-box;
+  border-radius: 6px;
+}
+.pe-save-mode .rm-item-host:is(:hover, :focus-within, :has(.checked)) { background: var(--pe-on); }
+.pe-save-mode .rm-item-host .rm-item {
+  width: auto;
+  padding-right: 0;
+  background: transparent;
+}
+.pe-save-mode .rm-item-host .rm-item::after { content: ''; position: absolute; inset: 0; }
+.pe-save-mode .rm-item-host .help-tip-btn { position: relative; z-index: 1; }
+.pe-save-mode .rm-item svg { position: absolute; right: 10px; }
 
 .pe-root .pe-save {
   flex: none;
@@ -1108,7 +1143,7 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
     bottom: 12px;
   }
 
-  .pe-root .pe-save:is(:disabled, [aria-disabled='true']) {
+  .pe-root .pe-save-row:not(.split) .pe-save:is(:disabled, [aria-disabled='true']) {
     background: color-mix(in srgb, var(--ui-text-highlighted) 40%, var(--pe-panel));
     opacity: 1;
   }

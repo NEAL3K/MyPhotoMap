@@ -15,6 +15,7 @@ export interface PlaceMapView {
   /** 米；有值时画出圆和调节半径的圆点 */
   radius?: number
   dots?: (LatLng & { excluded?: boolean; dim?: boolean })[]
+  markers?: (LatLng & { name: string; label: string; active: boolean })[]
   original?: LatLng
   onReset?: () => void
   onPoi?: (p: LatLng, name: string) => void

@@ -61,7 +61,7 @@ export interface HandName extends LatLng {
 /** 选中的一个地点；lat 为 null 是只写名字 */
 export interface PlaceChoice {
   key: string
-  kind: 'map' | 'suggestion' | 'favorite' | 'hand' | 'candidate' | 'far' | 'album' | 'web' | 'name' | 'current'
+  kind: 'reference' | 'map' | 'suggestion' | 'favorite' | 'hand' | 'candidate' | 'far' | 'album' | 'web' | 'name' | 'current'
   name: string | null
   lat: number | null
   lng: number | null
@@ -103,7 +103,7 @@ async function change<T extends Changed>(url: string, method: string, body?: unk
 }
 
 export const nearbyAt = (point: LatLng, far = false) => request<{
-  candidates: { name: string; label?: string }[]; city: string | null; country: string | null; warning?: string
+  candidates: { name: string; label?: string; lat?: number; lng?: number }[]; city: string | null; country: string | null; warning?: string
 }>('/nearby', 'POST', { ...point, far })
 export const fetchUnplaced = () => request<UnplacedGroup[]>('/unplaced')
 export const fetchSuggestions = (photoId: string) => request<PlaceSuggestion[]>(`/suggest?photoId=${encodeURIComponent(photoId)}`)
@@ -250,7 +250,7 @@ export const matchNames = <T extends { name: string | null }>(list: T[], query: 
 /** 同名又在 1 公里内的算同一个地点。byName：只用名字、不用坐标时，同名就算 */
 const SAME_PLACE = 1000
 const samePlace = (a: PlaceChoice, b: PlaceChoice, byName: boolean) =>
-  a.key === b.key || (!!a.name && a.name === b.name && (byName || a.lat == null || b.lat == null || distanceMeters({ lat: a.lat, lng: a.lng! }, { lat: b.lat, lng: b.lng! }) <= SAME_PLACE))
+  a.key === b.key || (a.kind !== 'reference' && b.kind !== 'reference' && !!a.name && a.name === b.name && (byName || a.lat == null || b.lat == null || distanceMeters({ lat: a.lat, lng: a.lng! }, { lat: b.lat, lng: b.lng! }) <= SAME_PLACE))
 
 /** 几段选项合在一起：同一个地点只留最前面那个，空的段去掉 */
 export function uniqueChoices(sections: PlaceChoice[][], byName: boolean): PlaceChoice[][] {
@@ -261,7 +261,7 @@ export function uniqueChoices(sections: PlaceChoice[][], byName: boolean): Place
 }
 
 const choiceTitles: Record<Exclude<PlaceChoice['kind'], 'name'>, string> = {
-  map: '地图点选', suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
+  reference: '前后拍摄', map: '地图点选', suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
   far: '远处景点', album: '相册地点', web: '搜索结果', current: '当前地点',
 }
 

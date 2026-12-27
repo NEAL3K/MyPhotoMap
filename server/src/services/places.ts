@@ -1,7 +1,7 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
-import { geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, newGeoContext, RULES_VERSION, type GeoContext, type PlaceCandidate, type RawRecord } from './geo'
+import { restoreCandidatePoints, geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, newGeoContext, RULES_VERSION, type GeoContext, type PlaceCandidate, type RawRecord } from './geo'
 import { GeoError } from './geoErrors'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
@@ -398,6 +398,25 @@ function groupStartDay(id: number): string | null {
   return row?.day ?? null
 }
 
+// 组中心由 assignPlaceGroups 用有效坐标计算。按两组拍摄区间最近边界计时，重叠记为零。
+function captureReferences(g: GroupRow) {
+  const start = toMs(g.startTime), end = toMs(g.endTime)
+  if (start == null || end == null) return []
+  const span = 2 * 60 * 60 * 1000
+  const rows = getDB().prepare(`SELECT r.id AS groupId, r.lat, r.lng, r.startTime, r.endTime,
+      ${GROUP_NAME_SQL('r')} AS name, (SELECT COUNT(*) FROM photos WHERE placeGroupId = r.id) AS photoCount
+    FROM place_groups r WHERE r.id != ? AND r.endTime >= ? AND r.startTime <= ?
+      AND r.lat BETWEEN -90 AND 90 AND r.lng BETWEEN -180 AND 180`)
+    .all(g.id, toIso(start - span), toIso(end + span)) as {
+      groupId: number; lat: number; lng: number; startTime: string; endTime: string; name: string | null; photoCount: number
+    }[]
+  return rows.flatMap(({ startTime, endTime, name, ...row }) => {
+    const first = toMs(startTime), last = toMs(endTime)
+    if (!name || !row.photoCount || first == null || last == null) return []
+    return [{ ...row, name, offsetMs: last < start ? last - start : Math.max(0, first - end) }]
+  }).sort((a, b) => Math.abs(a.offsetMs) - Math.abs(b.offsetMs) || a.groupId - b.groupId).slice(0, 3)
+}
+
 export function getPlaceGroup(id: number) {
   const db = getDB()
   const g = db.prepare(`SELECT *, ${GROUP_NAME_SQL('place_groups')} AS name, ${GROUP_BASE_NAME_SQL('place_groups')} AS baseName, ${GROUP_FAVORITE_SQL('place_groups')} AS favoriteName, ${PENDING_SQL('place_groups')} AS incomplete FROM place_groups WHERE id = ?`).get(id) as
@@ -408,6 +427,11 @@ export function getPlaceGroup(id: number) {
     .prepare(`SELECT p.id, p.thumbnailUrl, p.dateTaken, p.locationName, p.placeOriginalName, p.placeOverride, p.geoLat, p.geoLng, p.latitude, p.longitude, p.manualLat, ${PLACE_SOURCE_SQL} AS placeSource, ${HAND_NAME_SQL('p')} AS handName
       FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE p.placeGroupId = ? ORDER BY p.dateTaken IS NULL, ${TAKEN_SQL('p')} ASC, p.id ASC`)
     .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeSource: PlaceSource | null; handName: string | null; placeOverride: string | null; geoLat: number; geoLng: number; latitude: number | null; longitude: number | null; manualLat: number | null }[]
+  const candidates = parseCandidates(g.candidates)
+  if (candidates.some(c => c.source !== 'area' && c.lat == null)) {
+    const records = db.prepare("SELECT provider, kind, response FROM place_raw WHERE groupId = ? AND provider IN ('google', 'amap')").all(id) as RawRecord[]
+    for (const raw of records) restoreCandidatePoints(candidates, raw, g.lat, g.lng)
+  }
   return {
     id: g.id,
     lat: g.lat,
@@ -431,7 +455,8 @@ export function getPlaceGroup(id: number) {
     startDay: groupStartDay(id),
     endTime: g.endTime,
     photoCount: photos.length,
-    candidates: parseCandidates(g.candidates),
+    candidates,
+    references: captureReferences(g),
     namedRows: namedRows(photos),
     photos,
   }

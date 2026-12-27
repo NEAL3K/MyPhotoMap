@@ -149,3 +149,23 @@ test('地图点选取已渲染的本地化名称和点坐标', async () => {
   assert.equal(renderedPoi([{ geometry, properties: { name: 'Cafe' } }], 'zh')?.name, 'Cafe')
   assert.equal(renderedPoi([{ ...features[0], geometry: { type: 'LineString' } }], 'zh'), null)
 })
+
+test('点右栏只预览，点地图预览点或前后拍摄光点才移动并默认保存坐标', async () => {
+  const { useMapPick } = await import('../../web/src/components/gallery/place/useMapPick')
+  const names: (string | null)[] = []
+  const state = useMapPick(c => names.push(c.name), () => {})
+  for (const kind of ['candidate', 'reference'] as const) {
+    state.move(null)
+    const point = { lat: 35, lng: 139 }
+    const choice = { ...nameChoice('小桥'), kind, ...point }
+    state.previewChoice(choice)
+    assert.equal(state.preview.value, choice)
+    assert.equal(state.moved.value, null)
+    state.nameOnlyMode.value = true
+    state.onPoi(point, '小桥')
+    assert.deepEqual(state.moved.value, point)
+    assert.equal(state.nameOnlyMode.value, false)
+    assert.equal(state.preview.value, null)
+    assert.equal(names.at(-1), '小桥')
+  }
+})

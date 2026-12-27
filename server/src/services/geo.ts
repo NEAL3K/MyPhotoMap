@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { getAmapCreds, getGoogleKeys } from './apiKeys'
-import { wgs2gcj, distanceMeters } from '../utils/gcj02'
+import { gcj2wgs, wgs2gcj, distanceMeters } from '../utils/gcj02'
 import { reserveApiCall, reserveForKey, accountCount, accountFingerprints, skuPeriod, fingerprint as keyFingerprint, QuotaExceededError, type Provider } from './apiUsage'
 import { GeoError, amapError, googleError, mapboxError, httpError, networkError, quotaError, noKeyError, invalidKeyError } from './geoErrors'
 import { regionCode } from './region'
@@ -18,6 +18,8 @@ export const RULES_VERSION = 2
 const UA = 'MyPhotoMap/0.1 (personal photo map)'
 
 export type PlaceCandidate = {
+  lat?: number
+  lng?: number
   name: string
   source: 'amap-aoi' | 'amap-poi' | 'amap-far' | 'google' | 'google-far' | 'area'
   kind?: string // 高德 type 码 / Google primaryType
@@ -31,6 +33,108 @@ export type PlaceCandidate = {
   wikidata?: string
   sitelinks?: number
   landmark?: boolean
+}
+
+function coordinates(lat: number, lng: number) {
+  if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat, lng }
+}
+
+function amapPoint(location: unknown) {
+  if (typeof location !== 'string') return
+  const pair = location.split(',')
+  if (pair.length !== 2 || pair.some(v => !v.trim())) return
+  const [x, y] = pair.map(Number)
+  if (!coordinates(y, x)) return
+  const [lng, lat] = gcj2wgs(x, y)
+  return coordinates(lat, lng)
+}
+
+function amapNearRows(reg: any) {
+  const list: PlaceCandidate[] = []
+  for (const a of reg?.aois ?? []) {
+    if (!a?.name) continue
+    const kind = normalizeAmapKind(a.type)
+    list.push({
+      ...amapPoint(a.location),
+      name: a.name,
+      source: 'amap-aoi',
+      kind,
+      label: amapLabel(kind),
+      distance: Number(a.distance) || 0,
+      area: Number(a.area) || undefined,
+    })
+  }
+  for (const p of (reg?.pois ?? []).slice(0, 15)) {
+    if (!p?.name) continue
+    const kind = normalizeAmapKind(p.typecode ?? p.type)
+    const segs = String(p.type ?? '').split(';')
+    list.push({
+      ...amapPoint(p.location),
+      name: p.name,
+      source: 'amap-poi',
+      kind,
+      label: segs[1] || segs[0] || amapLabel(kind),
+      distance: Number(p.distance) || 0,
+    })
+  }
+  return list
+}
+
+function amapFarRows(data: any) {
+  const candidates: PlaceCandidate[] = []
+  for (const p of data.pois ?? []) {
+    if (!p?.name) continue
+    // 高德会放宽 types，混进公司、培训机构等；只留风景名胜（11）和博物馆 / 展览馆 / 会展中心 / 美术馆（1401~1404）
+    const code = String(p.typecode ?? '')
+    if (!/^(11|140[1-4])/.test(code)) continue
+    const segs = String(p.type ?? '').split(';')
+    candidates.push({
+      ...amapPoint(p.location),
+      name: p.name,
+      source: 'amap-far',
+      kind: normalizeAmapKind(p.typecode ?? p.type),
+      label: segs[1] || segs[0] || undefined,
+      distance: Number(p.distance) || undefined,
+    })
+  }
+  return candidates
+}
+
+function googleRows(data: any, kind: 'near' | 'far', lat: number, lng: number) {
+  const places: any[] = data?.places ?? []
+  const candidates: PlaceCandidate[] = []
+  places.forEach((p, rank) => {
+    const name = p?.displayName?.text
+    if (!name) return
+    const loc = p.location
+    candidates.push({
+      ...coordinates(loc?.latitude, loc?.longitude),
+      name,
+      source: kind === 'near' ? 'google' : 'google-far',
+      kind: p.primaryType,
+      label: p.primaryTypeDisplayName?.text ?? p.googleMapsTypeLabel?.text,
+      distance: loc ? Math.round(distanceMeters(lat, lng, loc.latitude, loc.longitude)) : undefined,
+      placeId: p.id,
+      rank,
+      parentId: p.containingPlaces?.[0]?.id,
+    })
+  })
+  return candidates
+}
+
+// 历史候选只补坐标，不改变原有排序、名字或自动选择。重用在线解析，防止同名 POI 串点。
+export function restoreCandidatePoints(candidates: PlaceCandidate[], raw: Pick<RawRecord, 'provider' | 'kind' | 'response'>, lat: number, lng: number) {
+  try {
+    const data = JSON.parse(raw.response)
+    const rows = raw.provider === 'google' ? googleRows(data, raw.kind, lat, lng)
+      : raw.kind === 'far' ? amapFarRows(data) : amapNearRows(data.regeocode)
+    for (const c of candidates) {
+      if (c.lat != null && c.lng != null) continue
+      const matches = rows.filter(r => r.source === c.source && (c.placeId ? r.placeId === c.placeId : r.name === c.name))
+      const row = matches.length === 1 ? matches[0] : matches.find(r => r.distance === c.distance && r.rank === c.rank)
+      if (row?.lat != null && row.lng != null) Object.assign(c, { lat: row.lat, lng: row.lng })
+    }
+  } catch { /* 缺失或损坏的旧响应不影响地名显示 */ }
 }
 
 export type RawRecord = { provider: 'amap' | 'mapbox' | 'google'; kind: 'near' | 'far'; request: unknown; response: string }
@@ -192,31 +296,7 @@ async function geocodeAmap(lat: number, lng: number): Promise<GeocodeResult> {
   const city = str(comp.city) ?? str(comp.province) // 直辖市 city 为 []
   const district = str(comp.district)
 
-  const list: PlaceCandidate[] = []
-  for (const a of reg?.aois ?? []) {
-    if (!a?.name) continue
-    const kind = normalizeAmapKind(a.type)
-    list.push({
-      name: a.name,
-      source: 'amap-aoi',
-      kind,
-      label: amapLabel(kind),
-      distance: Number(a.distance) || 0,
-      area: Number(a.area) || undefined,
-    })
-  }
-  for (const p of (reg?.pois ?? []).slice(0, 15)) {
-    if (!p?.name) continue
-    const kind = normalizeAmapKind(p.typecode ?? p.type)
-    const segs = String(p.type ?? '').split(';')
-    list.push({
-      name: p.name,
-      source: 'amap-poi',
-      kind,
-      label: segs[1] || segs[0] || amapLabel(kind),
-      distance: Number(p.distance) || 0,
-    })
-  }
+  const list = amapNearRows(reg)
   const candidates = dedupe([...list, ...areaCandidates(district, city)])
   const pick = pickAutoName('amap', candidates, { city, district })
   return {
@@ -237,21 +317,7 @@ export async function fetchAmapFar(lat: number, lng: number): Promise<{ candidat
   const [gLng, gLat] = wgs2gcj(lng, lat)
   const request = { location: `${gLng.toFixed(6)},${gLat.toFixed(6)}`, radius: '3000', types: '110000|140000', sortrule: 'weight', offset: '20', page: '1', extensions: 'base' }
   const { data, text } = await amapGet('/v3/place/around', 'search', request)
-  const candidates: PlaceCandidate[] = []
-  for (const p of data.pois ?? []) {
-    if (!p?.name) continue
-    // 高德会放宽 types，混进公司、培训机构等；只留风景名胜（11）和博物馆 / 展览馆 / 会展中心 / 美术馆（1401~1404）
-    const code = String(p.typecode ?? '')
-    if (!/^(11|140[1-4])/.test(code)) continue
-    const segs = String(p.type ?? '').split(';')
-    candidates.push({
-      name: p.name,
-      source: 'amap-far',
-      kind: normalizeAmapKind(p.typecode ?? p.type),
-      label: segs[1] || segs[0] || undefined,
-      distance: Number(p.distance) || undefined,
-    })
-  }
+  const candidates = amapFarRows(data)
   return { candidates, raw: { provider: 'amap', kind: 'far', request, response: text } }
 }
 
@@ -350,23 +416,7 @@ export async function googleNearby(lat: number, lng: number, radius: number, kin
     locationRestriction: { circle: { center: { latitude: lat, longitude: lng }, radius } },
   }
   const { text, data } = await googleSearch(request, ctx)
-  const places: any[] = data?.places ?? []
-  const candidates: PlaceCandidate[] = []
-  places.forEach((p, rank) => {
-    const name = p?.displayName?.text
-    if (!name) return
-    const loc = p.location
-    candidates.push({
-      name,
-      source: kind === 'near' ? 'google' : 'google-far',
-      kind: p.primaryType,
-      label: p.primaryTypeDisplayName?.text ?? p.googleMapsTypeLabel?.text,
-      distance: loc ? Math.round(distanceMeters(lat, lng, loc.latitude, loc.longitude)) : undefined,
-      placeId: p.id,
-      rank,
-      parentId: p.containingPlaces?.[0]?.id,
-    })
-  })
+  const candidates = googleRows(data, kind, lat, lng)
   return { candidates, raw: { provider: 'google', kind, request, response: text } }
 }
 

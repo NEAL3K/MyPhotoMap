@@ -76,6 +76,7 @@
 | 焦段、时段区间的中文名称 | `filterDefs.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS`。界面和命令行只保留这份名称（不含分档判断）：`web/src/utils/albumFilter.ts` 的同名常量（条件块、排布标题要当场显示）、`server/cli/lib/format.mjs` 的 `FOCAL_LABEL`、`SLOT_LABEL`（命令行不引用 TS 源码） | 分面、条件块、相册内页、命令行 | 两端比对：`photo-labels.test.ts`（另有 `album-facets.test.ts` 比对界面那份的区间写法） |
 | 相机、镜头显示名 | `filterDefs.ts` 的 `cameraDisplayName`、`lensDisplayName`；界面读照片接口的 `cameraName`、`lensName`（`photoLabels`）。查看器的焦距读数显示的是 EXIF 原样字段 | 查看器、画廊月份侧栏、相册内页筛选与按镜头排布、器材浮层的镜头名 | 行为 + 防绕过：`photo-labels.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
+| 候选坐标、前后拍摄参考 | `server/src/services/geo.ts` 在线和原文共用解析，`places.ts` 的 `captureReferences` 按组间隔选前后两小时内最近三组，组中心来自有效坐标 | 地点对话框右栏和地图 | 行为：`place-fill.test.ts` |
 | 地点对话框的默认勾选、未保存判断、保存方式和修改标记 | `web/src/components/gallery/placeScope.ts`（`defaultPicked`、`placeDraft`、`planGroupSave`、`changeText`） | 地点对话框：打开、换地点组、保存后、「保存」的提示 | 行为：`place-scope.test.ts` |
 | 地点显示哪个名字（单张手动 → 常用地点 → 整组手动 → 填地点时的名字 → 自动 → 城市） | `server/src/services/placeName.ts`。照片的最终地名写进 `photos.locationName`（`places.ts` 的 `resolvePhotos`），地点组的名字随地点组接口的 `name` 给出，地名来源是 `PLACE_SOURCE_SQL`。界面和命令行直接读，没有定位的照片就是没有地名 | 画廊、查看器、相册内页、地点对话框、分面、查询结果、建议起名 | 行为：`photo-labels.test.ts` |
 | 地图语言和点选地名 | `useMapCommon.ts` 的 `mapLanguage`，`mapPick.ts` 的 `renderedPoi` 按地图语言取名称，缺少译名用原名 | 地图、地点窗口 | `place-choices.test.ts` |

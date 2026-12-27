@@ -6,7 +6,7 @@
 
   <section class="pe-right">
     <template v-if="group">
-      <PlacePicker ref="picker" :scope="group.id" :sections="sections" :limits="{ hand: 5, candidate: 5 }" :selected="choice" :originals="originals" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="(c) => (draft = c)"
+      <PlacePicker ref="picker" :scope="group.id" :sections="sections" :limits="{ hand: 5, candidate: 5 }" :selected="choice" :originals="originals" by-name :typed="{ meta: '' }" :favorites="favorites" @pick="previewChoice"
         @star="(c) => emit('star', c.name!, moved ?? group!)" @open-favorite="(id) => emit('open-favorite', id)">
         <template #after-groups>
           <template v-if="farOpen">
@@ -33,7 +33,7 @@ import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { usePhotosStore, type PlaceCandidate, type PlaceGroup } from '../../../stores/photos'
 import { distanceMeters } from '../../../utils/photoPoint'
 import {
-  coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites, visibleFar,
+  offsetText, coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites, visibleFar,
   fillPlaces, nearbyAt, type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
 import { placeDraft, defaultPicked, photoLabels, planRestore, planGroupSave, resumeSelection, type PlaceSelection, type NamePlan } from '../placeScope'
@@ -70,7 +70,7 @@ const group = shallowRef<PlaceGroup | null>(null)
 const hands = shallowRef<HandName[]>([])
 // 翻页只更新高亮。只有主动点过的候选才能用于保存。
 const draft = shallowRef<PlaceChoice | null>(null)
-const { moved, nameOnlyMode, poi, results, querying, warning, move, onPoi, lookup } = useMapPick(c => { draft.value = c }, () => picker.value?.reset())
+const { preview, previewChoice, moved, nameOnlyMode, poi, results, querying, warning, move, onPoi, lookup } = useMapPick(c => { draft.value = c }, () => picker.value?.reset())
 const name = computed(() => draft.value?.name ?? stage.value?.current?.name ?? null)
 const picked = ref(new Set<string>())
 const loading = ref(false)
@@ -151,7 +151,7 @@ function candidateMeta(c: PlaceCandidate) {
 }
 // 所在地和附近的在前，然后是区域名；一样近时按人气排名（Google 候选有 rank）。
 function candidate(c: PlaceCandidate, g: PlaceGroup, kind: 'candidate' | 'far'): PlaceChoice {
-  return { ...nameChoice(c.name), key: `${kind}:${c.name}`, kind, lat: g.lat, lng: g.lng, meta: candidateMeta(c), auto: c.name === g.autoName }
+  return { ...nameChoice(c.name), key: `${kind}:${c.name}`, kind, lat: c.lat ?? null, lng: c.lng ?? null, meta: candidateMeta(c), auto: c.name === g.autoName }
 }
 const nearby = computed(() => {
   const g = group.value
@@ -170,8 +170,12 @@ const far = computed(() => {
   const g = group.value
   return g ? g.candidates.filter(isFar).map(c => candidate(c, g, 'far')) : []
 })
-const choice = computed<PlaceChoice | null>(() => (name.value && group.value ? {
-  ...nameChoice(name.value), kind: draft.value?.kind ?? 'current', lat: group.value.lat, lng: group.value.lng, auto: name.value === group.value.autoName,
+const references = computed(() => (group.value?.references ?? []).map(r => ({
+  ...nameChoice(r.name), ...r, kind: 'reference' as const, key: `reference:${r.groupId}`,
+  meta: `${offsetText(r.offsetMs)} · ${r.photoCount} 张`,
+})))
+const choice = computed<PlaceChoice | null>(() => draft.value ?? (name.value && group.value ? {
+  ...nameChoice(name.value), kind: 'current', lat: group.value.lat, lng: group.value.lng, auto: name.value === group.value.autoName,
 } : null))
 function sections(q: string): PlaceChoice[][] {
   const g = group.value
@@ -185,6 +189,7 @@ function sections(q: string): PlaceChoice[][] {
     matchFavorites(favorites, q).map(favoriteChoice),
     matchNames(hands.value, q).filter(h => !distantNames.has(h.name))
       .map(h => ({ ...handChoice(h), auto: h.name === g.autoName })),
+    matchNames(references.value, q),
     matchNames(moved.value ? results.value : nearby.value, q),
     distant,
   ]
@@ -205,7 +210,14 @@ usePlaceMap(mapHost, () => {
   } : base
   const dots = photos.value.map(p => ({ lat: p.geoLat, lng: p.geoLng })).filter(p => distanceMeters(p, point) > 1)
   if (!moved.value && chosen.some(p => p.manualLat != null) && distanceMeters(point, original) > 1) dots.push(original)
-  return { key: `group:${g.id}`, point, draggable: true, dots, onPoi, onMove: move, onReset: () => move(null),
+  const active = preview.value
+  const markers = references.value.map(r => ({
+    lat: r.lat, lng: r.lng, name: r.name, label: `${r.name} · ${offsetText(r.offsetMs)}`, active: r.key === active?.key,
+  }))
+  if (active?.name && active.kind !== 'reference' && active.lat != null && active.lng != null) {
+    markers.push({ lat: active.lat, lng: active.lng, name: active.name, label: active.name, active: true })
+  }
+  return { markers, key: `group:${g.id}`, point, draggable: true, dots, onPoi, onMove: move, onReset: () => move(null),
     original: distanceMeters(point, original) > 1 && moved.value ? original : undefined }
 })
 
@@ -303,7 +315,7 @@ async function fetchFar() {
     try {
       const { candidates } = await nearbyAt(point, true)
       if (moved.value !== point) return
-      farDraft.value = candidates.map(c => ({ ...nameChoice(c.name), ...point, kind: 'far', meta: c.label ?? '' }))
+      farDraft.value = candidates.map(c => ({ ...nameChoice(c.name), lat: c.lat ?? null, lng: c.lng ?? null, kind: 'far', meta: c.label ?? '' }))
       openFar()
     } catch (e) {
       if (moved.value === point) error.value = e instanceof Error ? e.message : '查找失败'

@@ -135,6 +135,8 @@ export type SequenceKind = 'burst' | 'exposure-bracket' | 'focus-bracket'
 
 // 地点候选（与服务端 PlaceCandidate 一致）
 export interface PlaceCandidate {
+  lat?: number
+  lng?: number
   name: string
   source: 'amap-aoi' | 'amap-poi' | 'amap-far' | 'google' | 'google-far' | 'osm' | 'osm-far' | 'area'
   kind?: string
@@ -202,6 +204,7 @@ export interface PlaceGroup {
   startDay: string | null // 最早那张照片的拍摄地当地日期
   endTime: string | null
   photoCount: number
+  references: { groupId: number; name: string; lat: number; lng: number; offsetMs: number; photoCount: number }[]
   candidates: PlaceCandidate[]
   // 远处知名景点的获取时间（空 = 尚未获取）
   farFetchedAt?: string | null

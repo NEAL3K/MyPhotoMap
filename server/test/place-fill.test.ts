@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, it } from 'node:test'
+import { gcj2wgs } from '../src/utils/gcj02'
 import { useTempHome } from './helpers'
 
 /** 没有 GPS 的照片：推荐、填地点、撤销；常用地点：范围、名字优先级、增删改后的筛选与相册。坐标都是编的 */
@@ -663,5 +664,44 @@ describe('旧库升级', () => {
     assert.equal(row('file').geoLat, null)
     assert.equal(row('file').placeNameMode, null)
     assert.deepEqual(listFavorites(), [])
+  })
+})
+
+describe('地图预览', () => {
+  it('离线读取附近与远处的高德、Google 原文，保留候选顺序和无坐标区域', () => {
+    add('a', { gps: LAKE })
+    settle()
+    const id = row('a').placeGroupId
+    const db = getDB()
+    const raw = (provider: string, kind: string, data: unknown) =>
+      db.prepare("INSERT INTO place_raw VALUES (?, ?, ?, '2026', NULL, ?)").run(id, provider, kind, JSON.stringify(data))
+    const poi = { name: '桥', location: '120.15,30.25', typecode: '110000' }
+    raw('amap', 'near', { regeocode: { aois: [poi], pois: [poi] } })
+    raw('amap', 'far', { pois: [poi] })
+    for (const kind of ['near', 'far']) raw('google', kind, { places: [
+      { displayName: { text: '桥' }, id: 'b', location: { latitude: 35, longitude: 139 } },
+    ] })
+    const candidates = ['amap-aoi', 'amap-poi', 'amap-far', 'google', 'google-far', 'area']
+      .map(source => ({ name: '桥', source, placeId: source.startsWith('google') ? 'b' : undefined }))
+    db.prepare('UPDATE place_groups SET candidates = ? WHERE id = ?').run(JSON.stringify(candidates), id)
+    const point = gcj2wgs(120.15, 30.25)
+    assert.deepEqual(getPlaceGroup(id)!.candidates.map(c => [c.lng, c.lat]),
+      [point, point, point, [139, 35], [139, 35], [undefined, undefined]])
+  })
+
+  it('前后两小时含边界，排除本组，取最近三组和有效坐标', () => {
+    add('a', { gps: LAKE })
+    add('b', { at: at('09:58:00'), gps: HILL })
+    add('c', { at: at('10:01:00'), gps: north(HILL, 2000) })
+    add('d', { at: at('12:00:00'), gps: north(HILL, 4000) })
+    add('e', { at: at('07:59:59'), gps: north(HILL, 6000) })
+    getDB().exec("UPDATE photos SET manualLat = 31, manualLng = 121 WHERE id = 'b'")
+    settle()
+    const refs = () => getPlaceGroup(row('a').placeGroupId)!.references
+    assert.deepEqual(refs().map(r => r.offsetMs), [60000, -120000, 7200000])
+    assert.deepEqual([refs()[1].lat, refs()[1].lng, refs()[1].photoCount], [31, 121, 1])
+    add('f', { at: at('09:56:00'), gps: north(HILL, 8000) })
+    settle()
+    assert.deepEqual(refs().map(r => r.groupId), ['c', 'b', 'f'].map(id => row(id).placeGroupId))
   })
 })

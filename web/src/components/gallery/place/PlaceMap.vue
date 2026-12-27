@@ -171,7 +171,34 @@ function onHandleKey(e: KeyboardEvent) {
   v.onRadius?.(next)
 }
 
+const lights: mapboxgl.Marker[] = []
+function clearLights() {
+  for (const marker of lights.splice(0)) marker.remove()
+}
+
+function drawLights(m: mapboxgl.Map, v: PlaceMapView) {
+  clearLights()
+  for (const spot of v.markers ?? []) {
+    if (!spot.active && distanceMeters(spot, v.point) < 1) continue
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.className = spot.active ? 'pm-light active' : 'pm-light'
+    el.setAttribute('aria-label', spot.label)
+    const label = document.createElement('span')
+    label.textContent = spot.label
+    el.append(label)
+    // 标记是独立按钮，不向底图转发拖动、双击或落点。
+    for (const event of ['mousedown', 'touchstart', 'dblclick']) el.addEventListener(event, e => e.stopPropagation())
+    el.onclick = e => {
+      e.stopPropagation()
+      props.view?.onPoi?.({ lat: spot.lat, lng: spot.lng }, spot.name)
+    }
+    lights.push(new mapboxgl.Marker({ element: el }).setLngLat([spot.lng, spot.lat]).addTo(m))
+  }
+}
+
 function destroy() {
+  clearLights()
   ro?.disconnect()
   ro = null
   try { map?.remove() } catch { /* 忽略 */ }
@@ -211,6 +238,7 @@ function draw() {
     ghost.setLngLat([v.original.lng, v.original.lat])
     if (!ghost.getElement().isConnected) ghost.addTo(map)
   } else ghost?.remove()
+  drawLights(map, v)
   pin?.setLngLat(at)
   pin?.setDraggable(v.draggable)
   if (pin) {
@@ -238,7 +266,21 @@ watch(() => props.view, (v, old) => {
   // 读到密钥时还没有要显示的地点：等有了再创建
   if (!map && token.value) return create(token.value)
   draw()
-  if (v.key !== old?.key) aim(!!old)
+  if (v.key !== old?.key) return aim(!!old)
+  const target = v.markers?.find(s => s.active)
+  if (!map || !target) return
+  const previous = old.markers?.find(s => s.active)
+  if (previous?.lat === target.lat && previous.lng === target.lng) return
+  const { x, y } = map.project([target.lng, target.lat])
+  const canvas = map.getContainer()
+  if (x < 80 || x > canvas.clientWidth - 80 || y < 30 || y > canvas.clientHeight - 60) {
+    panned = false
+    const bounds = new mapboxgl.LngLatBounds().extend([v.point.lng, v.point.lat]).extend([target.lng, target.lat])
+    map.fitBounds(bounds, {
+      padding: { top: 52, bottom: 56, left: 76, right: 76 }, maxZoom: map.getZoom(),
+      duration: document.documentElement.dataset.motion === 'low' ? 0 : 450,
+    })
+  }
 }, { flush: 'post' })
 </script>
 
@@ -350,4 +392,51 @@ html:not([data-motion='low']) .pm :deep(.pm-pin.is-draggable.is-dragging svg) {
 .pm :deep(.pm-handle:focus-visible) {
   outline: 2px solid #007aff;
 }
+.pm :deep(.pm-light) {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pm :deep(.pm-light::before) {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #ef951b;
+  box-shadow: 0 0 0 5px #ffb32b44, 0 1px 5px #71330088;
+}
+
+.pm :deep(.pm-light.active::before) {
+  width: 15px;
+  height: 15px;
+  background: #a334c2;
+  box-shadow: 0 0 0 5px #ab35d444, 0 1px 5px #44025599;
+}
+
+.pm :deep(.pm-light span) {
+  position: absolute;
+  top: 28px;
+  display: none;
+  max-width: 170px;
+  overflow: hidden;
+  padding: 3px 8px;
+  border-radius: 7px;
+  color: white;
+  background: #202027eb;
+  font: 13px/1.4 system-ui;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pm :deep(.pm-light:is(.active, :hover, :focus-visible)) { z-index: 2; }
+.pm :deep(.pm-light:is(.active, :hover, :focus-visible) span) { display: block; }
+.pm :deep(.pm-pin) { z-index: 1; }
 </style>
