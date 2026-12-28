@@ -231,6 +231,7 @@ export const translations = {
   '保存失败': 'Save failed',
   '读取失败': 'Could not load data',
   '撤销失败': 'Undo failed',
+  '确认失败': 'Confirmation failed',
   '移除失败': 'Remove failed',
   '设置失败': 'Could not add favorite',
   '获取失败': 'Could not refresh places',

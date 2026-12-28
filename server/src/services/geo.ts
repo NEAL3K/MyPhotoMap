@@ -100,20 +100,28 @@ function amapFarRows(data: any) {
   return candidates
 }
 
+/** Google 只在中国大陆返回 GCJ-02。按每个候选所在地区判断，搜索与附近 / 远处共用。 */
+export function googlePoint(lat: number, lng: number) {
+  const region = regionCode(lat, lng)
+  if (region === 'CN') [lng, lat] = gcj2wgs(lng, lat)
+  return { lat, lng, region }
+}
+
 function googleRows(data: any, kind: 'near' | 'far', lat: number, lng: number) {
   const places: any[] = data?.places ?? []
   const candidates: PlaceCandidate[] = []
   places.forEach((p, rank) => {
     const name = p?.displayName?.text
     if (!name) return
-    const loc = p.location
+    const loc = coordinates(p.location?.latitude, p.location?.longitude)
+    const point = loc && googlePoint(loc.lat, loc.lng)
     candidates.push({
-      ...coordinates(loc?.latitude, loc?.longitude),
+      ...(point && { lat: point.lat, lng: point.lng }),
       name,
       source: kind === 'near' ? 'google' : 'google-far',
       kind: p.primaryType,
       label: p.primaryTypeDisplayName?.text ?? p.googleMapsTypeLabel?.text,
-      distance: loc ? Math.round(distanceMeters(lat, lng, loc.latitude, loc.longitude)) : undefined,
+      distance: point ? Math.round(distanceMeters(lat, lng, point.lat, point.lng)) : undefined,
       placeId: p.id,
       rank,
       parentId: p.containingPlaces?.[0]?.id,
@@ -122,17 +130,21 @@ function googleRows(data: any, kind: 'near' | 'far', lat: number, lng: number) {
   return candidates
 }
 
-// 历史候选只补坐标，不改变原有排序、名字或自动选择。重用在线解析，防止同名 POI 串点。
+// 从原文恢复历史候选的坐标和对应距离，不改变原有排序、名字或自动选择。重用在线解析，防止同名 POI 串点。
 export function restoreCandidatePoints(candidates: PlaceCandidate[], raw: Pick<RawRecord, 'provider' | 'kind' | 'response'>, lat: number, lng: number) {
   try {
     const data = JSON.parse(raw.response)
     const rows = raw.provider === 'google' ? googleRows(data, raw.kind, lat, lng)
       : raw.kind === 'far' ? amapFarRows(data) : amapNearRows(data.regeocode)
     for (const c of candidates) {
-      if (c.lat != null && c.lng != null) continue
+      // 旧版 Google 候选可能已存下未换算的坐标，从原文重算，避免对已换算的结果再算一次。
+      if (c.lat != null && c.lng != null && raw.provider !== 'google') continue
       const matches = rows.filter(r => r.source === c.source && (c.placeId ? r.placeId === c.placeId : r.name === c.name))
       const row = matches.length === 1 ? matches[0] : matches.find(r => r.distance === c.distance && r.rank === c.rank)
-      if (row?.lat != null && row.lng != null) Object.assign(c, { lat: row.lat, lng: row.lng })
+      if (row?.lat == null || row.lng == null) continue
+      c.lat = row.lat
+      c.lng = row.lng
+      if (raw.provider === 'google') c.distance = row.distance
     }
   } catch { /* 缺失或损坏的旧响应不影响地名显示 */ }
 }

@@ -1,5 +1,6 @@
 import { createRingReveal, spotLit, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
 import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
+import { distanceMeters } from '../../web/src/utils/photoPoint'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FADE_END, FADE_MID, FADE_START, LANDING_MIN_ZOOM, buildLights, buildSpots, lightDestination, lightCity, lightLabel, lightStrength, lightsShare } from '../../web/src/utils/nightLights'
@@ -16,6 +17,14 @@ test('同城近处合成一盏，灯落在照片最密处，张数一张不少',
   assert.equal(lights.length, 1)
   assert.equal(lights[0].count, 9)
   assert.deepEqual(lights[0].lngLat.map((v) => Number(v.toFixed(6))), [10, 20])
+})
+
+test('夜景按公里分灯，与地点纠偏的米数一致，对跖点也有有限距离', () => {
+  for (const lng of [0.35, 0.37, 180]) {
+    const meters = distanceMeters({ lat: 0, lng: 0 }, { lat: 0, lng })
+    assert.ok(Number.isFinite(meters))
+    assert.equal(buildLights([photo(0, 0), photo(lng, 0)]).length, meters <= 40000 ? 1 : 2)
+  }
 })
 
 test('同城相距很远的照片拆成几盏，沿路连成一串', () => {

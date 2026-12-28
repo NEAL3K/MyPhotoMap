@@ -1,9 +1,9 @@
 /**
  * 画廊筛选条件的网址查询参数编解码（纯函数，无 Vue 依赖，便于直接单测）。
  * - 全部使用重复参数键表达数组，路径、地名、镜头名含逗号、斜杠、冒号、空格也能无损往返。
- * - 解码时严格校验枚举、日期、数字与 JSON，忽略非法值，避免旧网址或拼错参数导致报错。
+ * - 通常忽略非法值。地点组的成员范围损坏时必须中止，不能退回整组或未筛选。
  */
-import { cleanFilter } from './filterSummary'
+import { checkPlaceScopes, cleanFilter, InvalidPlaceScopeError } from './filterSummary'
 import { pathCompareKey } from './folderPath'
 import type { CameraLens, DateRange, FocalBandKey, LightSlotKey, OrientationKey, PhotoFilter } from './suggestionsApi'
 
@@ -19,6 +19,7 @@ export const FILTER_QUERY_KEYS = [
   'city',
   'place',
   'pg',
+  'pgs',
   'brand',
   'cam',
   'cl',
@@ -131,6 +132,7 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
   putList('city', f.cities)
   putList('place', f.placeNames)
   if (f.placeGroupIds?.length) putList('pg', f.placeGroupIds.map(String))
+  if (f.placeGroupScopes) q.pgs = JSON.stringify(f.placeGroupScopes)
   putList('brand', f.cameraBrands)
   putList('cam', f.cameras)
   if (f.cameraLenses?.length) {
@@ -153,7 +155,32 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
   return q
 }
 
-/** 把查询参数对象解码为 PhotoFilter */
+export { InvalidPlaceScopeError }
+
+/** 画廊与离开草稿前的判断共用同一份解析结果类型；不能把损坏的范围当成空条件。 */
+export function readGalleryFilter(query: QueryRecord): PhotoFilter | InvalidPlaceScopeError {
+  try {
+    return decodeFilterQuery(query)
+  } catch (e) {
+    if (e instanceof InvalidPlaceScopeError) return e
+    throw e
+  }
+}
+
+// pg 可以同时选整组和受限组，只有 pgs 中列出的组才受限。不能跳过损坏的条目，
+// 否则同一个 pg 就会从只选几张变成全选。旧网址没有 pgs，仍按原来的整组处理。
+function parsePlaceScopes(value: QueryRecord[string], groups: number[]): PhotoFilter['placeGroupScopes'] {
+  if (typeof value !== 'string') throw new InvalidPlaceScopeError()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    throw new InvalidPlaceScopeError()
+  }
+  return checkPlaceScopes(parsed, groups)
+}
+
+/** 把查询参数对象解码为 PhotoFilter。损坏的地点组范围抛出 InvalidPlaceScopeError。 */
 export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
   const f: PhotoFilter = {}
   const folderRaw = toStrings(query.folder)
@@ -191,6 +218,7 @@ export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
     if (Number.isInteger(n) && n > 0 && !pgIds.includes(n)) pgIds.push(n)
   }
   if (pgIds.length) f.placeGroupIds = pgIds
+  if ('pgs' in query) f.placeGroupScopes = parsePlaceScopes(query.pgs, pgIds)
 
   const brands = uniqueStrings(toStrings(query.brand))
   if (brands) f.cameraBrands = brands

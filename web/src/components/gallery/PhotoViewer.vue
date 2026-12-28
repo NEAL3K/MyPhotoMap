@@ -242,6 +242,7 @@ import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
+import { placeFailure } from './place/placeText'
 import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
@@ -782,12 +783,12 @@ async function confirmPlace() {
                     await restoreFill(previous)
                     notify(ui('已撤销'))
                 } catch (e: any) {
-                    notify(isEnglish.value ? `Undo failed: ${e?.message || String(e)}` : `撤销失败：${e?.message || String(e)}`, true)
+                    notify(placeFailure('撤销失败', e), true)
                 }
             },
         })
     } catch (e: any) {
-        notify(isEnglish.value ? `Confirmation failed: ${e?.message || String(e)}` : `确认失败：${e?.message || String(e)}`, true)
+        notify(placeFailure('确认失败', e), true)
     } finally {
         confirming.value = false
     }
