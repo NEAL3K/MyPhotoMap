@@ -105,7 +105,8 @@
 | 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
 | 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片 | 行为：`live-refresh.test.ts` |
-| 画廊大图的翻看顺序与切回筛选结果的落点 | `web/src/utils/galleryViewer.ts` 的 `galleryViewerOrder`、`resultPhotoId`。两种范围都按 `groupPhotosByDate` 的卡片展开，整个画廊取画廊未筛选时的照片。选择和批量操作始终用原网格。整库读取是否失败看 `web/src/stores/photos.ts` 的 `loadFailed`（以最后发起的读取为准），与筛选请求的错误分开 | 画廊、查看器及胶片条 | 行为：`gallery-viewer.test.ts` |
+| 画廊大图的翻看顺序与切回筛选结果的落点 | `web/src/utils/galleryViewer.ts` 的 `galleryViewerOrder`、`resultPhotoId`。两种范围都按 `groupPhotosByDate` 的卡片展开，整个画廊取画廊未筛选时的照片。选择和批量操作始终用原网格。退出定位由 `galleryReturn` 将最后看的照片交给最新查询 | 画廊、查看器及胶片条 | `gallery-viewer.test.ts` |
+| 整库刷新失败与画廊旧结果的可用范围 | `web/src/stores/photos.ts` 的 `loadFailed` 记录最新一次整库读取是否失败。`web/src/utils/photoSync.ts` 的 `transientReadError` 判断是否为临时故障。`Gallery.vue` 单独核对筛选条件和请求版本。图库失效通知、权限失效或重连后无法确认原图库时撤下旧照片 | 画廊、查看器、建册与批量操作 | `gallery-viewer.test.ts`、`live-refresh.test.ts` |
 | 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
 | 改数据的接口各发哪些通知 | 各路由里的 `broadcastEvent`（`server/src/services/websocket.ts`）；登记表在 `server/test/route-notifications.test.ts` | 全部打开着的界面 | 行为 + 防绕过：`route-notifications.test.ts`、`library-events.test.ts` |
 | 清理缓存确认框里「清理之后会怎样」、高像素预览清理的标题 | `web/src/components/library/cleanupNotes.ts`（`cleanupNote`、`previewCleanupTitle`） | 单个图库、批量表、关系图卡片的清理确认框 | 行为：`cleanup-notes.test.ts` |
