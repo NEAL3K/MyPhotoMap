@@ -23,9 +23,9 @@
   |---|---|---|
   | 相册的任何改动、照片的成片标记 | `albums-changed`（成片标记带 `photo`） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改那张的标记 |
   | 改地名、撤销改名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
-  | 填地点、纠偏、清除或撤销填地点；常用地点的增删改 | `photos-changed`（带 `rev`、`photos`，填地点类另带 `moved`；改动超过 500 张时不带 `photos`，整体重读）+ `suggestions-changed`；常用地点改名改到相册条件时另发 `albums-changed`（`routes/places.ts` 的 `announce`） | 照片 store 只改这几张或整体重读；建议抽屉；相册各处 |
+  | 填地点、纠偏、清除或撤销填地点，增删改常用地点 | `routes/places.ts` 的 `announce` 发 `photos-changed` 和 `suggestions-changed`。前者始终带 `rev`，最多 500 张时带 `photos`，涉及重新分组时另带 `moved`。超过 500 张时只带 `rev`。常用地点改名影响相册条件时另发 `albums-changed` | 照片 store 按需更新或重读，建议抽屉和相册同步更新 |
   | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
-  | 移除图库、更改图库位置、重置数据库 | `photos-changed` + `suggestions-changed` | 同上，加建议抽屉与预设管理 |
+  | 移除图库、更改图库位置、重置数据库 | `photos-changed`（带 `invalidated: true`）+ `suggestions-changed` | 同上，加建议抽屉与预设管理 |
   | 清理迷你缩略图 / 占位图 / HEIC 转换 / 高像素预览 | `photos-changed`（统计算完另发 `storage-changed`） | 整体重读照片；图库窗口重读占用统计 |
   | 切换高像素预览方式 | `libraries-changed` + `photos-changed` | 图库窗口、缓存上限栏；整体重读照片 |
   | 开关迷你缩略图 / 占位图 / HEIC 转换 / 地名 | `libraries-changed` | 图库窗口、缓存上限栏 |
@@ -38,7 +38,7 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
-  | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处；足迹按扫描和查地名任务重读位置 |
+  | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
   - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store，垃圾桶用 `web/src/stores/trash.ts`），不要定时去查。垃圾桶 store 另在收到不带 `photos` 的 `photos-changed` 时重读，因为移除图库、重置会让垃圾桶里的照片消失而不发 `trash-changed`。
@@ -106,7 +106,8 @@
 | 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
 | 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片 | 行为：`live-refresh.test.ts` |
-| 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
+| 画廊重读时的地点保存、撤销与新建相册后加入照片 | `web/src/stores/photos.ts` 用 `refreshing` 表示正在重读，`writesInvalid` 表示读取失败或需要重新确认图库。`PhotoViewer.vue` 和 `place/placeWrites.ts` 还核对筛选读取状态与当前照片。`PlaceEditDialog.vue` 用 `useNotice` 暂停计时。`albumsApi.ts` 的 `albumPhotoGuard` 在建册后加入照片前检查写入状态与 `libraryRevision` | `PlaceEditDialog.vue`、`AlbumPicker.vue` | `gallery-results.test.ts`、`live-refresh.test.ts` |
+| 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。`pendingRevs` 暂存需要重读的地点改动编号，发起读取时移入 `seenRevs`，避免重复处理同一改动。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts`、`library-events.test.ts`、`raw.test.ts` |
 | 改数据的接口各发哪些通知 | 各路由里的 `broadcastEvent`（`server/src/services/websocket.ts`）；登记表在 `server/test/route-notifications.test.ts` | 全部打开着的界面 | 行为 + 防绕过：`route-notifications.test.ts`、`library-events.test.ts` |
 | 清理缓存确认框里「清理之后会怎样」、高像素预览清理的标题 | `web/src/components/library/cleanupNotes.ts`（`cleanupNote`、`previewCleanupTitle`） | 单个图库、批量表、关系图卡片的清理确认框 | 行为：`cleanup-notes.test.ts` |
 | 别处改了设置时图库窗口怎样重读（本窗口正在写时推迟，丢掉过时的返回） | `web/src/utils/reloadGate.ts` | 图库窗口的图库列表 | 行为：`reload-gate.test.ts` |
@@ -124,7 +125,9 @@
 | 画廊侧栏按日 / 按月算哪几天、位置、张数、器材和说明文字 | `web/src/components/gallery/sidebarStats.ts`（读到哪天取自上一行的 `browsingDay`；选的是日还是月在 `web/src/composables/sidebarRange.ts`） | `MonthSidebar.vue`、`SidebarMiniMap.vue` | 行为：`sidebar-stats.test.ts` |
 | 足迹的照片位置与自动更新 | `/api/photos/locations`，`web/src/utils/mapRefresh.ts` 合并扫描、查地名的进度和结束通知、整体改动、重连，按响应去重；查看器用 `mapPhotoList.ts` 的 `viewerAfterScan` 按编号核对已无位置的照片 | `MapGlobe.vue` 的气泡、夜景、查看器 | 行为：`map-refresh.test.ts`、`night-viewer.test.ts` |
 | 足迹「夜景」的一盏灯含哪些照片、地名和张数 | `web/src/utils/nightLights.ts` 的 `buildLights`（城市）、`buildSpots`（距中心 5 米内，按拍摄时间排列）、`lightLabel`，光圈用 `nightRing.ts` 的 `indexSpots`（半径 48 屏幕像素）、`createRingReveal`（鼠标点灯自然落地后展开 280 毫秒）、`spotLit`（光圈触及光点才提亮，选片仍用完整半径）、`ringGroup`（照片编号去重，按张数选地名，缩略图优先选位置接口返回的 isFinal 成片）、`chronological`（按拍摄时间排列）（位置和城市取自 `/api/photos/locations`；日本的区在这里归到所在的市，只用于灯光，不改照片的城市） | `MapGlobe.vue` | 行为：`night-lights.test.ts` |
-| 画廊显示哪些照片、是否允许操作 | `web/src/stores/photos.ts` 的 `listState` 记录整库读取状态。`web/src/components/gallery/useGalleryResults.ts` 的 `displayPhotos`、`locked`、`zero` 决定当前照片、操作限制和空结果，只接收最后一次筛选的返回 | `Gallery.vue`、`GalleryFilterBar.vue`、`AlbumCreateDialog.vue` | 行为测试见 `gallery-results.test.ts`、`gallery-album-preview.test.ts` |
+| 画廊显示哪些照片、是否允许操作 | `web/src/stores/photos.ts` 用 `refreshing` 和 `loadFailed` 暂停写入，`mustVerify` 要求重连后重新核实，`libraryRevision` 使旧照片失效。`web/src/components/gallery/useGalleryResults.ts` 的 `displayPhotos`、`locked`、`zero` 决定显示、只读和空结果，筛选只接收最后一次请求的结果。扫描中出现新编号时先取交集，最多主动补读一次 | `Gallery.vue`、`GalleryFilterBar.vue`、`PhotoViewer.vue`、`AlbumCreateDialog.vue`、`AlbumFields.vue` | `gallery-results.test.ts`、`gallery-album-preview.test.ts` |
+| 画廊建册时地点组编号属于哪份数据库 | `server/src/db.ts` 的 `currentDatabaseId()`。`routes/photos.ts` 返回 `X-PhotoMap-Database`，`routes/albums.ts` 在创建前核对传回的标识 | `stores/photos.ts`、`useGalleryResults.ts`、`Gallery.vue`、`AlbumCreateDialog.vue`、`suggestionsApi.ts` | `gallery-database.test.ts`、`gallery-results.test.ts`、`gallery-album-preview.test.ts` |
+| 筛选提示里的成片和非成片 | `web/src/utils/filterSummary.ts` 的 `editedLabel` 按 `edited` 的布尔值取名，`false` 表示非成片，未设置时不限 | 筛选摘要、画廊和新建相册的零张建议通过 `galleryZeroAdvice.ts` 的 `dimValueLabel` 读取 | 相册设置不增加非成片按钮 |
 | 画廊日期标签文字（日期 + 地点） | `web/src/utils/dayPlaceLabel.ts` 的 `dayPlaceLabel`、`withPlace` | 日标题、并排行标签、固定行 | 无 |
 | 标尺的刻度和指针位置 | `web/src/utils/rulerLayout.ts` 的 `rulerLayout` 按导航项数生成刻度，每栏 8 格，指针位置取各栏正中的长刻度 | `web/src/components/nav/RulerNav.vue` 的交互层、宇宙层和日间层 | 行为：`ruler-layout.test.ts` |
 | 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「跟随系统」的判断在 `web/src/utils/dayNight.ts`（系统深浅色取 `prefers-color-scheme`），首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图底图、设置里的说明文字。例外：足迹的「夜景」底图始终用夜间光照（`web/src/utils/globeLayers.ts` 的 `lightPresetFor`），顶栏按深色背景处理（`MapGlobe.vue` 的 `onDarkBasemap`），夜景卡片固定深色 | 行为：`day-night.test.ts` |
