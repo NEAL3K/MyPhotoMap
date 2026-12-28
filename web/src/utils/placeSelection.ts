@@ -1,3 +1,4 @@
+import { ui } from '../composables/uiText'
 /**
  * 地点的三态选择：树为 国家 → 城市 → 地名 三层，条件里仍分存 countries / cities / placeNames 三个数组。
  * 联动与收拢规则见 treeSelection.ts；这里只负责把筛选条件和树互相转换。
@@ -5,7 +6,7 @@
  * 不能作为条件保存，只做展示和联动。
  */
 import type { CheckState } from './checkList'
-import type { PhotoFilter, PlaceNode } from './suggestionsApi'
+import type { PhotoFilter, PlaceGroupFacet, PlaceNode } from './suggestionsApi'
 import { buildSelectionTree, collapseMarked, computeStates, markedFromStored, toggleStored, type SelectionTree, type TreeSpec } from './treeSelection'
 
 export type PlaceKind = 'countries' | 'cities' | 'placeNames'
@@ -14,6 +15,12 @@ export type PlaceSelection = Pick<PhotoFilter, PlaceKind>
 const KINDS: PlaceKind[] = ['countries', 'cities', 'placeNames']
 export const UNKNOWN_COUNTRY = '未知国家'
 export const UNKNOWN_CITY = '未知城市'
+
+// 旧接口没有标记时保留原文，真实地名也可能恰好叫「地点组 #2」。
+export function placeGroupLabel(group: Pick<PlaceGroupFacet, 'id' | 'label' | 'unnamed'>) {
+  return group.unnamed ? ui('地点组 #{0}', group.id) : group.label
+}
+
 const SEP = '\u0000'
 const identity = (kind: PlaceKind, value: string) => `${kind}${SEP}${value}`
 
@@ -21,12 +28,12 @@ export function buildPlaceTree(countries: PlaceNode[]): SelectionTree {
   const specs: TreeSpec[] = countries.map((co) => ({
     id: `c:${co.name}`,
     identity: co.name === UNKNOWN_COUNTRY ? null : identity('countries', co.name),
-    label: co.name,
+    label: co.name === UNKNOWN_COUNTRY ? ui('未知国家') : co.name,
     count: co.count,
     children: (co.cities ?? []).map((ci) => ({
       id: `ci:${ci.name}`,
       identity: ci.name === UNKNOWN_CITY ? null : identity('cities', ci.name),
-      label: ci.name,
+      label: ci.name === UNKNOWN_CITY ? ui('未知城市') : ci.name,
       count: ci.count,
       children: (ci.places ?? []).map((pl) => ({ id: `p:${pl.name}`, identity: identity('placeNames', pl.name), label: pl.name, count: pl.count })),
     })),

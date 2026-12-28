@@ -1,6 +1,6 @@
 <template>
   <!-- 胶片条本身可以横向滚动：滚轮 / 触控板只滚动胶片，不切换照片；点画格才切换 -->
-  <div ref="reelEl" class="reel" aria-label="作品胶片" @wheel="onWheel" @scroll.passive="onScroll"
+  <div ref="reelEl" class="reel" :aria-label="ui('作品胶片')" @wheel="onWheel" @scroll.passive="onScroll"
     @pointerdown.passive="cancel" @touchstart.passive="cancel">
     <div class="track" :style="{ width: `${trackW}px`, paddingLeft: `${pad}px` }">
       <template v-for="(it, i) in items" :key="it.id">
@@ -21,6 +21,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
 

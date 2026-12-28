@@ -129,24 +129,29 @@ test('照片组的地名、坐标修改标记', () => {
 })
 
 test('地点操作行紧邻保存，错误与撤掉修改的警告只在有内容时出现在上方', async () => {
+  const { ui, englishLabel } = await import('../../web/src/composables/uiText')
+  const { fillRestore, restoreButton } = await import('../../web/src/components/gallery/place/restoreText')
+  const { lastLookupError } = await import('../../web/src/components/gallery/place/placeText')
   const { createSSRApp } = await import('vue')
   const { renderToString } = await import('vue/server-renderer')
   const { parse } = await import('vue/compiler-sfc')
   const template = (name: string) => parse(readFileSync(new URL(`../../web/src/components/gallery/place/${name}.vue`, import.meta.url), 'utf8')).descriptor.template!.content
   // 只渲染地点窗口的按钮区，使用两个组件的实际模板，不加载地图。
   const footer = template('GroupNamePane').match(/<SaveButton\b[\s\S]*?<\/SaveButton>/)![0]
-  async function render(message: string, warning?: string) {
+  const before = fillRestore(['a'], { name: '保存', lat: null, lng: null })
+  async function render(message: string, dirty?: boolean, en = false) {
+    const translate = en ? englishLabel : ui
     const app = createSSRApp({
       template: footer,
       setup: () => ({
-        message, moved: null, saving: false, blocked: '', nameOnlyMode: false, busy: '', querying: false,
-        action: warning === undefined ? null : { label: '撤掉手填地名', warning }, save() {}, resetPicked() {},
+        ui: translate, message, moved: null, saving: false, blocked: '', nameOnlyMode: false, busy: '', querying: false,
+        action: dirty === undefined ? null : restoreButton(before, dirty, en), save() {}, resetPicked() {},
       }),
     })
     app.component('SaveButton', {
       template: template('SaveButton'),
       props: ['error', 'split', 'saving', 'blocked', 'nameOnly'],
-      setup: () => ({ label: '保存' }),
+      setup: () => ({ ui: translate, label: translate('保存') }),
     })
     app.component('RowMenu', { render: () => null })
     app.directive('tooltip', {})
@@ -155,9 +160,13 @@ test('地点操作行紧邻保存，错误与撤掉修改的警告只在有内�
   const empty = await render('')
   assert.doesNotMatch(empty, /pe-hint|pe-restore-warning|撤掉手填地名/)
   assert.match(empty, /重新获取候选<\/button>\s*<\/div>\s*<div class="pe-save-row/)
-  const normal = await render('', '')
+  const normal = await render('', false)
   assert.doesNotMatch(normal, /pe-hint|pe-restore-warning/)
   assert.match(normal, /撤掉手填地名<\/button>\s*<\/div>\s*<div class="pe-save-row/)
-  const full = await render('上次获取失败', '将放弃未保存的修改')
+  const full = await render('上次获取失败', true)
   assert.match(full, /role="alert"[^>]*>上次获取失败[\s\S]*将放弃未保存的修改[\s\S]*重新获取候选[\s\S]*撤掉手填地名[\s\S]*pe-save-row/)
+  const error = lastLookupError({ incomplete: true, geocodeFailure: 'google.month' }, true)
+  const english = await render(error, true, true)
+  assert.match(english, /Last lookup failed: Google Places monthly quota exhausted[\s\S]*Unsaved changes will be lost[\s\S]*Refresh places[\s\S]*Remove manual name[\s\S]*>Save<\/button>/)
+  assert.doesNotMatch(english, /\p{Script=Han}/u)
 })

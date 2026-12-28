@@ -1,19 +1,20 @@
 <template>
   <!-- 封面：相册墙上的样子和当前状态；在预览网格里点一张照片设定 -->
-  <section ref="sectionEl" class="cv" aria-label="封面" tabindex="-1">
-    <h3>封面</h3>
+  <section ref="sectionEl" class="cv" :aria-label="ui('封面')" tabindex="-1">
+    <h3>{{ ui('封面') }}</h3>
     <div class="cv-row">
       <AlbumStack class="cv-stack stack-host" :urls="urls" :empty="!urls.length" />
       <div class="cv-text" aria-live="polite">
         <span>{{ state }}</span>
         <span class="cv-hint">{{ hint }}</span>
-        <button type="button" class="cv-reset" :class="{ 'is-hidden': !canReset }" :tabindex="canReset ? 0 : -1" @click="reset">恢复自动</button>
+        <button type="button" class="cv-reset" :class="{ 'is-hidden': !canReset }" :tabindex="canReset ? 0 : -1" @click="reset">{{ ui('恢复自动') }}</button>
       </div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /** AlbumFields 里的封面一节：宽版放在表单栏，紧凑版放在顶部的预览里 */
 import { ref } from 'vue'
 import AlbumStack from './AlbumStack.vue'

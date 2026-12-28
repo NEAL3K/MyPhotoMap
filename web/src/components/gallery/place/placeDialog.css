@@ -749,6 +749,10 @@ html.dark .pe-root {
   overflow-wrap: anywhere;
 }
 
+.pe-cand:lang(en) { flex-wrap: wrap; row-gap: 2px; }
+.pe-cand-meta:lang(en) { max-width: 100%; overflow-wrap: anywhere; }
+.pe-save-mode:lang(en) .rm-item { white-space: normal; }
+
 .pe-cand-meta {
   flex: none;
   color: var(--ui-text-muted);

@@ -3,7 +3,7 @@
        点了哪一段、悬停哪一段只通知外层，由外层决定做什么、哪一段提亮。
        首次统计完成前各类大小不全，不画分段，只显示等待文字。 -->
   <div class="lsb" :class="{ slim }">
-    <div class="lsb-tot">缓存 <b>{{ cacheReady ? formatBytes(totalBytes) : '—' }}</b></div>
+    <div class="lsb-tot">{{ ui('缓存') }} <b>{{ cacheReady ? formatBytes(totalBytes) : '—' }}</b></div>
     <div class="lsb-bar">
       <template v-if="cacheReady && segments.length">
         <button v-for="s in segments" :key="s.key" type="button" class="lsb-seg"
@@ -16,12 +16,13 @@
           @click.stop="emit('select', s.key)">
         </button>
       </template>
-      <div v-else class="lsb-empty">{{ cacheReady ? '暂无缓存' : waitText }}</div>
+      <div v-else class="lsb-empty">{{ cacheReady ? ui('暂无缓存') : waitText }}</div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed } from 'vue'
 import { formatBytes, type CacheSpaceKey } from './types'
 
@@ -49,7 +50,7 @@ const segments = computed(() =>
       ...s,
       // 按字节比例；极小项（如占位图）靠最小权重和 6px 起始宽度保证可见
       weight: Math.max(s.bytes, s.running ? 64 * 1024 : 1),
-      text: `${s.label}：${formatBytes(s.bytes)}${s.running ? '（生成中）' : ''}`,
+      text: ui('{0}：{1}{2}', s.label, formatBytes(s.bytes), s.running ? ui('（生成中）') : ''),
     })),
 )
 

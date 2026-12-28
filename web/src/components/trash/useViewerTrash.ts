@@ -1,3 +1,4 @@
+import { ui } from '../../composables/uiText'
 import type { NoticeAction } from '../../composables/useNotice'
 import { computed, nextTick, onUnmounted, ref, watch, type Ref } from 'vue'
 import type { Photo } from '../../stores/photos'
@@ -68,11 +69,11 @@ export function useViewerTrash(o: {
     if (next) o.select(next.id)
     try {
       await saving
-      showResult('已放进垃圾桶')
+      showResult(ui('已放进垃圾桶'))
       await rememberConfirm(remember)
     } catch (e) {
       done.value = done.value.filter((x) => x !== id)
-      showResult(`放进垃圾桶失败：${(e as Error).message}`, true)
+      showResult(ui('放进垃圾桶失败：{0}', (e as Error).message), true)
     } finally {
       putting = false
     }
@@ -85,16 +86,16 @@ export function useViewerTrash(o: {
     done.value = done.value.filter((x) => x !== id)
     try {
       const input = await trash.putBack([id])
-      o.notify('已恢复', false, { label: '撤销', run: async () => {
+      o.notify(ui('已恢复'), false, { label: ui('撤销'), run: async () => {
         try {
           await trash.add(input)
-          o.notify('已撤销')
+          o.notify(ui('已撤销'))
         } catch (e) {
-          o.notify(`撤销失败：${(e as Error).message}`, true)
+          o.notify(ui('撤销失败：{0}', (e as Error).message), true)
         }
       } })
     } catch (e) {
-      o.notify(`恢复失败：${(e as Error).message}`, true)
+      o.notify(ui('恢复失败：{0}', (e as Error).message), true)
     }
   }
 
@@ -113,7 +114,7 @@ export function useViewerTrash(o: {
     try {
       await trash.putBack([id])
     } catch (e) {
-      o.notify(`恢复失败：${(e as Error).message}`, true)
+      o.notify(ui('恢复失败：{0}', (e as Error).message), true)
     }
   }
 

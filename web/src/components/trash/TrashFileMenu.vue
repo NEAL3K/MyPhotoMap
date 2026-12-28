@@ -8,7 +8,7 @@
       </span>
       <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
     </button>
-    <div v-if="open" class="menu" role="group" aria-label="删除的文件类型"
+    <div v-if="open" class="menu" role="group" :aria-label="ui('删除的文件类型')"
       @keydown.down.prevent="focusCheck(1)" @keydown.up.prevent="focusCheck(-1)">
       <FileChecks :choice="choice" :jpg-label="jpgLabel" :disabled="disabled" @toggle="emit('toggle', $event)" />
     </div>
@@ -16,6 +16,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, nextTick, ref } from 'vue'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
 import type { FileKey, TrashFiles } from '../../utils/trashFiles'
@@ -24,10 +25,10 @@ import FileChecks from './FileChecks.vue'
 const props = defineProps<{ choice: TrashFiles; jpgLabel: string; disabled: boolean }>()
 const emit = defineEmits<{ toggle: [key: FileKey] }>()
 const labels = computed<Record<TrashFiles, string>>(() => ({
-  both: `删 ${props.jpgLabel} + RAW`,
-  jpg: `只删 ${props.jpgLabel}`,
-  raw: '只删 RAW',
-  none: '都不删',
+  both: ui('删 {0} + RAW', props.jpgLabel),
+  jpg: ui('只删 {0}', props.jpgLabel),
+  raw: ui('只删 RAW'),
+  none: ui('都不删'),
 }))
 
 const root = ref<HTMLElement | null>(null)

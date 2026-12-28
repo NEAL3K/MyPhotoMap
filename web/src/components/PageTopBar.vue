@@ -1,40 +1,41 @@
 <template>
   <RulerNav v-if="navStyle === 'ruler'" :day="navDay" :day-clip-path="navDay ? dayClipPath : null">
     <template #tools>
-      <button v-if="showLang" class="btn lang-btn lang-btn--film" :class="{ 'lang-btn--legible': !navDay }" @click="toggleLang">
-        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+      <button v-if="showLang" class="btn lang-btn lang-btn--film" :class="{ 'lang-btn--legible': !navDay }" :aria-label="languageLabel" @click="toggleLang">
+        <span lang="zh" :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
-        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+        <span lang="en" :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
       </button>
     </template>
   </RulerNav>
   <FilmStripNav v-else-if="navStyle === 'film'" :day="navDay">
     <template #tools>
-      <button v-if="showLang" class="btn lang-btn lang-btn--film" @click="toggleLang">
-        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+      <button v-if="showLang" class="btn lang-btn lang-btn--film" :aria-label="languageLabel" @click="toggleLang">
+        <span lang="zh" :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
-        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+        <span lang="en" :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
       </button>
     </template>
   </FilmStripNav>
   <header v-else class="topbar dark" :class="{ 'topbar--page': variant === 'page', 'is-day': navDay }">
     <h1 class="title-art" :data-text="title">{{ title }}</h1>
-    <nav class="nav">
-      <RouterLink to="/gallery">画廊</RouterLink>
-      <RouterLink to="/albums">相册</RouterLink>
-      <RouterLink to="/map">足迹</RouterLink>
+    <nav class="nav" :aria-label="ui('主导航')">
+      <RouterLink to="/gallery">{{ ui('画廊') }}</RouterLink>
+      <RouterLink to="/albums">{{ ui('相册') }}</RouterLink>
+      <RouterLink to="/map">{{ ui('足迹') }}</RouterLink>
     </nav>
     <div class="tools">
-      <button v-if="showLang" class="btn lang-btn" :class="{ 'btn--day': navDay }" @click="toggleLang">
-        <span :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
+      <button v-if="showLang" class="btn lang-btn" :class="{ 'btn--day': navDay }" :aria-label="languageLabel" @click="toggleLang">
+        <span lang="zh" :class="{ 'lang-active': modelLang === 'zh', 'lang-inactive': modelLang !== 'zh' }">中</span>
         <span class="lang-separator">/</span>
-        <span :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
+        <span lang="en" :class="{ 'lang-active': modelLang === 'en', 'lang-inactive': modelLang !== 'en' }">En</span>
       </button>
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../composables/uiText'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import FilmStripNav from './nav/FilmStripNav.vue'
@@ -72,6 +73,10 @@ const modelMapTheme = computed({ get: () => props.mapTheme, set: v => emit('upda
 // 顶栏是否使用日间配色
 const navDay = computed(() => props.mapTheme === 'day' && !props.cosmos)
 const modelLang = computed({ get: () => props.lang, set: v => emit('update:lang', v) })
+
+const languageLabel = computed(() => isEnglish.value
+  ? modelLang.value === 'zh' ? 'Map labels in Chinese. Switch to English' : 'Map labels in English. Switch to Chinese'
+  : modelLang.value === 'zh' ? '地图标注为中文，切换为英文' : '地图标注为英文，切换为中文')
 
 const toggleLang = () => {
   modelLang.value = modelLang.value === 'zh' ? 'en' : 'zh'
@@ -232,6 +237,20 @@ const toggleLang = () => {
   transition: color 0.3s ease, text-shadow 0.3s ease;
   /* 初始弹出动画 */
   animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) backwards;
+}
+
+/* 经典顶栏的标题绝对居中。英文导航较长，窄屏让标题占用两侧控件之间的剩余空间。 */
+@media (max-width: 900px) {
+  .topbar:lang(en) .title-art { position: static; width: auto; order: 1; font-size: 24px; margin: 0; }
+  .topbar:lang(en) .title-art::before { display: none; }
+  .topbar:lang(en) .tools { order: 2; }
+  .topbar:lang(en) .nav { gap: 4px; }
+  .topbar:lang(en) .nav :deep(a) { padding-inline: 4px; font-size: 16px; }
+}
+@media (max-width: 540px) {
+  .topbar:lang(en) { gap: 4px; padding-inline: 8px; }
+  .topbar:lang(en) .title-art { font-size: 16px; }
+  .topbar:lang(en) .lang-btn { padding-inline: 6px; font-size: 16px; }
 }
 
 /* 为导航链接设置错列延迟 */

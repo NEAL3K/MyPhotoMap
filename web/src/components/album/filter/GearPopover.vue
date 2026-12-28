@@ -1,11 +1,11 @@
 <template>
   <div class="gr">
     <div class="gr-head">
-      <span class="gr-title">器材</span>
-      <button type="button" class="gr-clear" :style="hasGear ? undefined : { visibility: 'hidden' }" :tabindex="hasGear ? 0 : -1" @click="clearGear">清空</button>
+      <span class="gr-title">{{ ui('器材') }}</span>
+      <button type="button" class="gr-clear" :style="hasGear ? undefined : { visibility: 'hidden' }" :tabindex="hasGear ? 0 : -1" @click="clearGear">{{ ui('清空') }}</button>
     </div>
 
-    <FilterSearch v-model="query" placeholder="搜索品牌、相机或镜头…" label="搜索器材" />
+    <FilterSearch v-model="query" :placeholder="ui('搜索品牌、相机或镜头…')" :label="ui('搜索器材')" />
 
     <!-- 左列品牌 / 相机，右列所点相机用过的镜头；勾选三态联动 -->
     <CheckBrowser
@@ -13,21 +13,22 @@
       :states="states"
       :leaf-depth="2"
       :query="query"
-      browse-label="按品牌、相机、镜头选择"
-      left-title="品牌 / 相机"
-      right-title="镜头"
-      right-hint="在左侧点选相机后，这里显示它用过的镜头。"
-      right-empty-text="这台相机没有镜头信息。"
-      empty-text="没有相机信息。"
-      search-empty-text="没有匹配的器材。"
+      :browse-label="ui('按品牌、相机、镜头选择')"
+      :left-title="ui('品牌 / 相机')"
+      :right-title="ui('镜头')"
+      :right-hint="ui('在左侧点选相机后，这里显示它用过的镜头。')"
+      :right-empty-text="ui('这台相机没有镜头信息。')"
+      :empty-text="ui('没有相机信息。')"
+      :search-empty-text="ui('没有匹配的器材。')"
       @toggle="toggle"
     />
 
-    <FilterTip>勾选相机即包含它的全部照片，勾选镜头则只含这台相机配这支镜头的照片；多项满足任一即可；不选表示不限。</FilterTip>
+    <FilterTip>{{ ui('勾选相机即包含它的全部照片，勾选镜头则只含这台相机配这支镜头的照片；多项满足任一即可；不选表示不限。') }}</FilterTip>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 /**
  * 器材编辑浮层：顶部一个搜索框，下面是两列分级浏览（左列 品牌 → 相机，右列所点相机用过的镜头），
  * 勾选为三态：勾品牌 = 该品牌所有相机，勾相机 = 这台相机的全部照片，在相机下勾镜头 = 相机 + 镜头组合。

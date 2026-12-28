@@ -1,7 +1,7 @@
 <template>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">删除照片</span>
+      <span class="row-label">{{ ui('删除照片') }}</span>
       <p v-if="error" class="desc is-error" role="alert">{{ error }}</p>
     </div>
     <FileChecks :choice="trash.defaultFiles" :disabled="saving" @toggle="toggle" />
@@ -9,6 +9,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { ref } from 'vue'
 import FileChecks from './FileChecks.vue'
 import { useTrashStore } from '../../stores/trash'
@@ -23,7 +24,7 @@ async function toggle(key: FileKey) {
     await trash.setDefault(toggleFile(trash.defaultFiles, key))
     error.value = ''
   } catch (e) {
-    error.value = `保存失败：${(e as Error).message}`
+    error.value = ui('保存失败：{0}', (e as Error).message)
   } finally {
     saving.value = false
   }

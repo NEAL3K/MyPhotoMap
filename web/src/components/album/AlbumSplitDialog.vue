@@ -1,21 +1,21 @@
 <template>
-  <DialogShell class="sd-shell" :class="{ anchored: panelHeight }" :style="layout" :title="`${action === 'move' ? '移动' : '复制'} ${ids.length} 张到相册`" :width="540" :busy="busy" initial-focus=".sd-opt[tabindex='0']" @close="emit('close')">
+  <DialogShell class="sd-shell" :class="{ anchored: panelHeight }" :style="layout" :title="ui('{0} {1} 张到相册', action === 'move' ? ui('移动') : ui('复制'), ids.length)" :width="540" :busy="busy" initial-focus=".sd-opt[tabindex='0']" @close="emit('close')">
     <div ref="content" class="sd-content" @keydown.enter="onEnter">
-      <p v-if="emptiesSource" class="sd-intro">选中的是这本相册的全部照片，移走后原相册会变成空相册。</p>
-      <p v-else-if="action === 'move'" class="sd-intro">移走后，原相册里不再有它们。</p>
+      <p v-if="emptiesSource" class="sd-intro">{{ ui('选中的是这本相册的全部照片，移走后原相册会变成空相册。') }}</p>
+      <p v-else-if="action === 'move'" class="sd-intro">{{ ui('移走后，原相册里不再有它们。') }}</p>
 
       <div class="sd-region">
-        <div ref="list" class="sd-list" role="radiogroup" aria-label="目标相册" @keydown="onListKey">
+        <div ref="list" class="sd-list" role="radiogroup" :aria-label="ui('目标相册')" @keydown="onListKey">
           <button type="button" role="radio" class="sd-opt" :class="{ on: choice === 'new' }" :aria-checked="choice === 'new'"
             :tabindex="choice === 'new' ? 0 : -1" data-choice="new" @click="choice = 'new'">
             <span class="sd-dot" aria-hidden="true"></span>
             <span class="sd-text">
-              <span class="sd-name">新相册</span>
+              <span class="sd-name">{{ ui('新相册') }}</span>
             </span>
           </button>
 
           <!-- 读取中、读取失败、没有别的相册都在标题下面提示 -->
-          <p class="sd-group" id="sd-existing">已有的相册</p>
+          <p class="sd-group" id="sd-existing">{{ ui('已有的相册') }}</p>
           <button v-for="a in albums" :key="a.id" type="button" role="radio" class="sd-opt" :class="{ on: choice === a.id }"
             :aria-checked="choice === a.id" :tabindex="choice === a.id ? 0 : -1" :data-choice="a.id" @click="choice = a.id">
             <span class="sd-dot" aria-hidden="true"></span>
@@ -24,9 +24,9 @@
               <span class="sd-sub">{{ rowSub(a) }}</span>
             </span>
           </button>
-          <p v-if="loadingAlbums" class="sd-hint">正在读取相册…</p>
+          <p v-if="loadingAlbums" class="sd-hint">{{ ui('正在读取相册…') }}</p>
           <p v-else-if="loadError" class="sd-hint">{{ loadError }}</p>
-          <p v-else-if="!albums.length" class="sd-hint">还没有别的相册。</p>
+          <p v-else-if="!albums.length" class="sd-hint">{{ ui('还没有别的相册。') }}</p>
         </div>
 
         <div class="sd-detail" :style="{ height: detailHeight + 'px' }">
@@ -34,7 +34,7 @@
             <AlbumFields v-model:name="name" v-model:description="description" :base-filter="null" />
           </div>
           <div ref="note" class="sd-pane" :inert="!targetAlbum?.filter">
-            <p class="sd-note">收纳范围不变。</p>
+            <p class="sd-note">{{ ui('收纳范围不变。') }}</p>
           </div>
         </div>
       </div>
@@ -42,13 +42,14 @@
       <p v-if="error" class="sd-error" role="alert">{{ error }}</p>
     </div>
     <template #footer>
-      <button type="button" class="ds-btn" :disabled="busy" @click="emit('close')">取消</button>
-      <button type="button" class="ds-btn primary" :disabled="!canSubmit" @click="submit">{{ busy ? '正在处理…' : action === 'move' ? '移到' : '复制' }}</button>
+      <button type="button" class="ds-btn" :disabled="busy" @click="emit('close')">{{ ui('取消') }}</button>
+      <button type="button" class="ds-btn primary" :disabled="!canSubmit" @click="submit">{{ busy ? ui('正在处理…') : action === 'move' ? ui('移到') : ui('复制') }}</button>
     </template>
   </DialogShell>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /**
  * 拆分的确认框：选目标——新建一本相册（默认叫「原相册名 · 拆分」，可改名、写说明），或放进一本已有的相册（列表里不含当前这本）。
  * 「移到」时目标相册记手动加入、原相册记手动移出；「复制到」时只有目标相册记手动加入，原相册不动。
@@ -62,7 +63,7 @@ import DialogShell from './DialogShell.vue'
 import { fetchAlbums, fetchMembership, formatRange, newestFirst, splitAlbum, type AlbumSummary } from '../../utils/albumsApi'
 
 const MAX_NAME = 100
-const SUFFIX = ' · 拆分'
+const SUFFIX = ' · ' + ui('拆分')
 
 const props = defineProps<{
   album: AlbumSummary
@@ -95,7 +96,7 @@ onMounted(async () => {
     albums.value = list.filter((a) => a.id !== props.album.id).sort(newestFirst)
     already.value = new Map(membership.map((m) => [m.albumId, m.memberIds.length]))
   } catch (e: any) {
-    loadError.value = `读取相册列表失败：${e?.message || '未知错误'}。仍可新建相册。`
+    loadError.value = ui('读取相册列表失败：{0}。仍可新建相册。', e?.message || ui('未知错误'))
   } finally {
     loadingAlbums.value = false
   }
@@ -146,9 +147,9 @@ onBeforeUnmount(() => {
 })
 
 function rowSub(a: AlbumSummary): string {
-  const parts = [formatRange(a.dateFrom, a.dateTo), `${a.photoCount} 张`].filter(Boolean)
+  const parts = [formatRange(a.dateFrom, a.dateTo), ui('{0} 张', a.photoCount)].filter(Boolean)
   const n = already.value.get(a.id) ?? 0
-  if (n) parts.push(n >= props.ids.length ? '这些照片已全在里面' : `其中 ${n} 张已在里面`)
+  if (n) parts.push(n >= props.ids.length ? ui('这些照片已全在里面') : ui('其中 {0} 张已在里面', n))
   return parts.join(' · ')
 }
 
@@ -187,7 +188,7 @@ async function submit() {
       : { kind: 'new', name: name.value.trim(), description: description.value.trim() || null })
     emit('done', { id: r.album.id, name: r.album.name, isNew: r.created }, props.action, r.changed)
   } catch (e: any) {
-    error.value = `操作失败：${e?.message || '未知错误'}。内容未改动，可重试。`
+    error.value = ui('操作失败：{0}。内容未改动，可重试。', e?.message || ui('未知错误'))
     busy.value = false
   }
 }
