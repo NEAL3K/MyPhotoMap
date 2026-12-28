@@ -1,5 +1,5 @@
 <template>
-  <div ref="sentenceEl" class="sf-sentence" :class="`is-${variant}`" role="group" :aria-label="ariaLabel">
+  <div ref="sentenceEl" class="sf-sentence" :class="`is-${variant}`" role="group" :aria-label="ariaLabel || ui('筛选条件')">
     <span v-for="slot in sentenceSlots" :key="slot.dim" class="sf-seg" :data-fx="`slot:${slot.dim}`">
       <span v-if="connectorOf(slot.dim, slot.before)" class="sf-conn">{{ connectorOf(slot.dim, slot.before) }}</span>
 
@@ -33,7 +33,7 @@
           v-if="chip.active"
           type="button"
           class="sf-chip-x"
-          :aria-label="`移除${chip.label}条件`"
+          :aria-label="ui('移除{0}条件', chip.label)"
           tabindex="-1"
           @click.stop="onRemoveDim(slot.dim)"
         >
@@ -49,7 +49,7 @@
           <button
             type="button"
             class="sf-chip is-name"
-            :aria-label="`${c.label}，按退格移除`"
+            :aria-label="ui('{0}，按退格移除', c.label)"
             @keydown="onExtraKey($event, c)"
           >
             <span class="sf-chip-txt" v-tooltip.overflow="c.label">{{ c.label }}</span>
@@ -57,7 +57,7 @@
           <button
             type="button"
             class="sf-chip-x"
-            :aria-label="`移除条件：${c.label}`"
+            :aria-label="ui('移除条件：{0}', c.label)"
             tabindex="-1"
             @click.stop="removeExtra(c)"
           >
@@ -68,7 +68,7 @@
         </span>
       </template>
 
-      <span v-if="slot.dim === 'edited'" class="sf-tail">{{ SENTENCE_TAIL }}</span>
+      <span v-if="slot.dim === 'edited'" class="sf-tail">{{ isEnglish ? 'photos' : SENTENCE_TAIL }}</span>
     </span>
 
     <slot name="tail" />
@@ -82,7 +82,7 @@
           class="fp-panel"
           :style="popoverStyle"
           role="dialog"
-          :aria-label="`编辑${DIM_LABELS[openDim]}`"
+          :aria-label="ui('编辑{0}', DIM_LABELS[openDim])"
         >
           <p v-if="facetsError" class="fp-err">{{ facetsError }}</p>
           <FolderTreePopover
@@ -132,7 +132,7 @@
             :options="facets?.orientations ?? []"
             @change="applyNextFilter"
           />
-          <span v-if="facetsLoading" class="fp-loading" aria-hidden="true">更新计数…</span>
+          <span v-if="facetsLoading" class="fp-loading" aria-hidden="true">{{ ui('更新计数…') }}</span>
         </div>
       </Transition>
     </Teleport>
@@ -140,6 +140,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../../composables/uiText'
 /**
  * 共用的「一句话」条件组件：新建相册、相册设置、建议确认（经 AlbumFields）与画廊筛选栏共用。
  * - 所有空位固定显示、留在原位，加条件不换版式。
@@ -204,7 +205,6 @@ const props = withDefaults(defineProps<{
   flip: true,
   variant: 'dialog',
   disableEmptyEdited: false,
-  ariaLabel: '筛选条件',
 })
 
 const emit = defineEmits<{
@@ -221,6 +221,7 @@ const setChipRef = (dim: SentenceDim, el: unknown) => {
 }
 
 function connectorOf(dim: SentenceDim, fallback: string): string {
+  if (isEnglish.value) return dim === 'folder' ? 'From' : dim === 'date' && props.dateConnector ? 'include' : dim === 'place' ? 'in' : dim === 'gear' ? 'with' : ''
   return dim === 'date' ? props.dateConnector : fallback
 }
 
@@ -234,14 +235,18 @@ function chipsFor(dim: SentenceDim): Chip[] {
       const label = editedLabel(edited)
       const active = props.filter.edited === edited
       const disabled = props.disableEmptyEdited && !active && props.facets?.edited[edited ? 'yes' : 'no'] === 0
-      const aria = disabled ? `当前条件下没有${label}` : active ? `只看${label}，点击或按退格移除` : `添加${label}条件`
+      const aria = disabled
+        ? edited ? ui('当前条件下没有成片') : ui('当前条件下没有非成片')
+        : active
+          ? edited ? ui('只看成片，点击或按退格移除') : ui('只看非成片，点击或按退格移除')
+          : edited ? ui('添加成片条件') : ui('添加非成片条件')
       return { label, text: label, active, aria, disabled, edited }
     })
   }
   const active = hasDim(props.filter, dim)
   const label = DIM_LABELS[dim]
   const text = active ? chipText(dim) : label
-  const aria = active ? `${label}：${text}，点击编辑，按退格移除` : `添加${label}条件`
+  const aria = active ? ui('{0}：{1}，点击编辑，按退格移除', label, text) : ui('添加{0}条件', label)
   return [{ label, text, active, aria }]
 }
 
@@ -534,6 +539,15 @@ html.dark .sf-sentence.is-dialog {
   min-width: calc(4em + 26px);
 }
 
+/* 英文较长，选中时隐藏加号也要留住两个按钮的位置。 */
+.sf-sentence.is-bar .sf-chip.is-toggle:lang(en) {
+  min-width: 6.25em;
+}
+
+.sf-sentence.is-bar .sf-chip.is-negative:lang(en) {
+  min-width: 14em;
+}
+
 /* 空位：虚线外框的占位块，填上值后在原位变成实心条件块 */
 .sf-chip.is-empty {
   font-weight: 400;
@@ -643,6 +657,8 @@ html.dark .sf-sentence.is-dialog {
   border-radius: 14px;
   box-shadow: 0 18px 48px rgba(30, 24, 12, 0.2);
 }
+
+.fp-panel:lang(en) > * { max-width: 100%; }
 
 html.dark .fp-panel {
   --p-bg: #0e0e0d;

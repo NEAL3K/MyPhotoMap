@@ -6,7 +6,7 @@
       <span class="ltb-text">{{ label }}</span>
       <span v-if="countText" class="ltb-count">{{ countText }}</span>
       <span v-if="eta" class="ltb-eta">{{ eta }}</span>
-      <button type="button" class="ltb-x" :aria-label="`取消：${label}`" :disabled="task.cancelling"
+      <button type="button" class="ltb-x" :aria-label="ui('取消：{0}', label)" :disabled="task.cancelling"
         @click="askCancel(task)">
         <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed } from 'vue'
 import { askCancel, etaText, percentOf, useTasks, type TaskInfo } from '../../composables/tasks'
 
@@ -29,23 +30,23 @@ const queued = computed(() => props.task.status === 'queued')
 const pct = computed(() => percentOf(props.task))
 const label = computed(() => {
   const t = props.task
-  if (t.cancelling) return '正在停止…'
+  if (t.cancelling) return ui('正在停止…')
   if (t.status === 'queued') {
-    if (t.kind === 'scan') return '扫描排队中'
-    if (t.kind === 'geocode') return '地名查询排队中'
-    if (t.kind === 'thumb') return '缩略图排队中'
-    if (t.kind === 'heic') return 'HEIC 转换排队中'
-    if (t.kind === 'thumbhash') return '占位图补算排队中'
-    if (t.kind === 'mini-thumb') return '迷你缩略图排队中'
-    return '预览生成排队中'
+    if (t.kind === 'scan') return ui('扫描排队中')
+    if (t.kind === 'geocode') return ui('地名查询排队中')
+    if (t.kind === 'thumb') return ui('缩略图排队中')
+    if (t.kind === 'heic') return ui('HEIC 转换排队中')
+    if (t.kind === 'thumbhash') return ui('占位图补算排队中')
+    if (t.kind === 'mini-thumb') return ui('迷你缩略图排队中')
+    return ui('预览生成排队中')
   }
-  if (t.kind === 'scan') return t.total > 0 ? '正在扫描' : '正在统计文件'
-  if (t.kind === 'geocode') return '正在查询地名'
-  if (t.kind === 'thumb') return '正在处理缩略图'
-  if (t.kind === 'heic') return '正在转换 HEIC'
-  if (t.kind === 'thumbhash') return '正在补算占位图'
-  if (t.kind === 'mini-thumb') return '正在生成迷你缩略图'
-  return '正在生成预览'
+  if (t.kind === 'scan') return t.total > 0 ? ui('正在扫描') : ui('正在统计文件')
+  if (t.kind === 'geocode') return ui('正在查询地名')
+  if (t.kind === 'thumb') return ui('正在处理缩略图')
+  if (t.kind === 'heic') return ui('正在转换 HEIC')
+  if (t.kind === 'thumbhash') return ui('正在补算占位图')
+  if (t.kind === 'mini-thumb') return ui('正在生成迷你缩略图')
+  return ui('正在生成预览')
 })
 const countText = computed(() => {
   const t = props.task

@@ -1,29 +1,29 @@
 <template>
   <div class="sc-intro">
-    <p class="desc">点按键后按下新按键即可修改，按 Esc 取消。</p>
-    <button type="button" class="act-btn" :disabled="!anyModified" aria-label="全部恢复默认按键" @click="onResetAll">
-      全部恢复默认
+    <p class="desc">{{ ui('点按键后按下新按键即可修改，按 Esc 取消。') }}</p>
+    <button type="button" class="act-btn" :disabled="!anyModified" :aria-label="ui('全部恢复默认按键')" @click="onResetAll">
+      {{ ui('全部恢复默认') }}
     </button>
   </div>
 
   <section v-for="scope in SCOPES" :key="scope.id" class="sc-group" :aria-labelledby="`sc-scope-${scope.id}`">
-    <h3 :id="`sc-scope-${scope.id}`" class="sc-title">{{ scope.label }}</h3>
+    <h3 :id="`sc-scope-${scope.id}`" class="sc-title">{{ uiLabel(scope.label) }}</h3>
     <template v-for="(row, i) in scope.rows" :key="row.type === 'action' ? row.id : `${row.type}-${i}`">
       <!-- 可改的操作 -->
       <div v-if="row.type === 'action'" class="row sc-row">
         <div class="row-text">
-          <span class="row-label sc-label">{{ getAction(row.id).label }}</span>
-          <p v-if="getAction(row.id).hint" class="note sc-hint">{{ getAction(row.id).hint }}</p>
+          <span class="row-label sc-label">{{ uiLabel(getAction(row.id).label) }}</span>
+          <p v-if="getAction(row.id).hint" class="note sc-hint">{{ uiLabel(getAction(row.id).hint ?? '') }}</p>
           <p v-if="error?.id === row.id" class="desc is-error sc-error" role="alert">{{ error.text }}</p>
         </div>
         <div class="sc-ctl">
           <button v-if="isModified(row.id)" type="button" class="act-btn quiet sc-reset"
-            :aria-label="`恢复「${getAction(row.id).label}」的默认按键 ${keyLabel(getAction(row.id).defaultKey)}`"
-            @click="onReset(row.id)">恢复默认</button>
+            :aria-label="ui('恢复「{0}」的默认按键 {1}', uiLabel(getAction(row.id).label), keyLabel(getAction(row.id).defaultKey))"
+            @click="onReset(row.id)">{{ ui('恢复默认') }}</button>
           <button type="button" class="sc-key" :class="{ capturing: capturing === row.id }"
-            :aria-label="capturing === row.id ? `正在修改「${getAction(row.id).label}」的按键，请按下新按键，按 Esc 取消` : `修改「${getAction(row.id).label}」的按键，当前是 ${keyLabel(keyOf(row.id))}`"
+            :aria-label="capturing === row.id ? ui('正在修改「{0}」的按键，请按下新按键，按 Esc 取消', uiLabel(getAction(row.id).label)) : ui('修改「{0}」的按键，当前是 {1}', uiLabel(getAction(row.id).label), keyLabel(keyOf(row.id)))"
             @click="onKeyClick(row.id)" @blur="onKeyBlur(row.id)">
-            {{ capturing === row.id ? '请按下新按键…' : keyLabel(keyOf(row.id)) }}
+            {{ capturing === row.id ? ui('请按下新按键…') : keyLabel(keyOf(row.id)) }}
           </button>
         </div>
       </div>
@@ -31,12 +31,12 @@
       <!-- 固定按键与鼠标操作：只读 -->
       <div v-else class="row sc-row">
         <div class="row-text">
-          <span class="row-label sc-label">{{ row.label }}</span>
-          <p v-if="row.type === 'fixed' && row.hint" class="note sc-hint">{{ row.hint }}</p>
+          <span class="row-label sc-label">{{ uiLabel(row.label) }}</span>
+          <p v-if="row.type === 'fixed' && row.hint" class="note sc-hint">{{ uiLabel(row.hint ?? '') }}</p>
         </div>
         <div class="sc-ctl">
-          <span v-if="row.type === 'fixed'" class="sc-tag">固定</span>
-          <span class="sc-key readonly">{{ row.keys }}</span>
+          <span v-if="row.type === 'fixed'" class="sc-tag">{{ ui('固定') }}</span>
+          <span class="sc-key readonly">{{ uiLabel(row.keys) }}</span>
         </div>
       </div>
     </template>
@@ -44,6 +44,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, uiLabel } from '../../../composables/uiText'
 import { onBeforeUnmount, ref } from 'vue'
 import { SCOPES, getAction, keyLabel, useShortcuts, type ShortcutId } from '../../../composables/shortcuts'
 
@@ -85,7 +86,7 @@ function onCaptureKey(e: KeyboardEvent) {
     return
   }
   if (e.ctrlKey || e.metaKey || e.altKey) {
-    error.value = { id, text: '不支持组合键，请只按一个键' }
+    error.value = { id, text: ui('不支持组合键，请只按一个键') }
     stopCapture()
     return
   }
@@ -93,11 +94,11 @@ function onCaptureKey(e: KeyboardEvent) {
   if (res.ok) {
     error.value = null
   } else if (res.reason === 'conflict') {
-    error.value = { id, text: `已被『${res.by}』使用` }
+    error.value = { id, text: ui('已被『{0}』使用', uiLabel(res.by)) }
   } else if (res.reason === 'reserved') {
-    error.value = { id, text: `${keyLabel(e.key)}是固定按键，不能分配给其他操作` }
+    error.value = { id, text: ui('{0}是固定按键，不能分配给其他操作', keyLabel(e.key)) }
   } else {
-    error.value = { id, text: '这个按键不能用作快捷键' }
+    error.value = { id, text: ui('这个按键不能用作快捷键') }
   }
   stopCapture()
 }

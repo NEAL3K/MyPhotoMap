@@ -1,3 +1,4 @@
+import { ui, isEnglish, uiLabel } from '../composables/uiText'
 /**
  * 0 张结果时的放宽建议计算（纯函数，无 Vue 依赖，便于直接单测）。
  * 按顺序只返回第一种成立的情况：
@@ -20,6 +21,7 @@ import {
   formatSlotChip,
 } from './filterSummary'
 import type { AlbumFacetsResult, FacetDimKey, PhotoFilter, StaleFilterValue } from './suggestionsApi'
+import { placeGroupLabel } from './placeSelection'
 
 export type ZeroAdvice =
   | {
@@ -51,7 +53,27 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
     case 'orientation': return formatOrientationChip(filter)
     case 'edited': return editedLabel(filter.edited)
     case 'raw': return DIM_LABELS.raw
-    case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join('、'))
+    case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join(isEnglish.value ? ', ' : '、'))
+  }
+}
+
+// 只按接口字段翻译程序生成的值。城市、文件名和用户命名即使与界面术语相同也不查词表。
+function staleLabel(item: StaleFilterValue) {
+  const value = String(item.value)
+  switch (item.field) {
+    case 'placeGroupIds': return placeGroupLabel({ ...item, id: Number(item.value) })
+    case 'dateRanges': {
+      const [from, to = from] = value.split('..')
+      return formatDateChip({ dateFrom: from, dateTo: to })
+    }
+    case 'dateFrom': return formatDateChip({ dateFrom: value })
+    case 'dateTo': return formatDateChip({ dateTo: value })
+    case 'fileNames': return formatNameChip(value)
+    case 'cameraLenses': return item.subValue === '' ? value + ' · ' + ui('未记录镜头') : item.label
+    case 'orientations':
+    case 'timeSlots':
+    case 'focalBands': return uiLabel(item.label)
+    default: return item.label
   }
 }
 
@@ -61,7 +83,7 @@ export function computeZeroAdvice(filter: PhotoFilter, facets: AlbumFacetsResult
 
   const stale = facets.staleValues ?? []
   if (stale.length > 0) {
-    const namesText = stale.map((s) => `「${s.label}」`).join('、')
+    const namesText = stale.map((s) => isEnglish.value ? `“${staleLabel(s)}”` : `「${s.label}」`).join(isEnglish.value ? ', ' : '、')
     return { kind: 'stale', staleValues: stale, namesText }
   }
 

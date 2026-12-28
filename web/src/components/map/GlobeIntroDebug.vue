@@ -1,62 +1,62 @@
 <template>
   <!-- 足迹页调试：右下角收起的小胶囊，展开后分「入场」「地形」两栏。入场参数写入本地，刷新保留；地形的开关与倍率与左下角图层切换器共用同一份状态 -->
   <div class="gid" :class="{ open, night }">
-    <div v-if="open" id="globe-debug-panel" class="gid-panel" role="region" aria-label="地图调试">
+    <div v-if="open" id="globe-debug-panel" class="gid-panel" role="region" :aria-label="ui('地图调试')">
       <div class="gid-head">
-        <div class="gid-tabs" role="tablist" aria-label="调试栏目" @keydown="onTabKey">
+        <div class="gid-tabs" role="tablist" :aria-label="ui('调试栏目')" @keydown="onTabKey">
           <button v-for="t in TABS" :id="`gid-tab-${t.id}`" :key="t.id" type="button" class="gid-tab"
             :class="{ on: tab === t.id }" role="tab" :aria-selected="tab === t.id" :tabindex="tab === t.id ? 0 : -1"
             aria-controls="gid-tabpanel" @click="tab = t.id">{{ t.label }}</button>
         </div>
-        <button type="button" class="gid-close" aria-label="收起调试面板" @click="open = false">
+        <button type="button" class="gid-close" :aria-label="ui('收起调试面板')" @click="open = false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
       </div>
 
       <div id="gid-tabpanel" role="tabpanel" :aria-labelledby="`gid-tab-${tab}`">
         <div v-if="tab === 'intro'" class="gid-body">
-          <label v-for="f in INTRO_FIELDS" :key="f.key" class="gid-row">
+          <label v-for="f in fields" :key="f.key" class="gid-row">
             <span class="gid-label" v-tooltip.left="f.hint">{{ f.label }}</span>
             <input class="gid-range" type="range" :min="f.min" :max="f.max" :step="f.step"
-              :value="modelValue[f.key]" :aria-label="`${f.label}：${f.hint}`" @input="onInput(f, $event)" />
+              :value="modelValue[f.key]" :aria-label="`${f.label}${isEnglish ? ': ' : '：'}${f.hint}`" @input="onInput(f, $event)" />
             <span class="gid-val">{{ format(f, modelValue[f.key]) }}</span>
           </label>
         </div>
 
         <div v-else class="gid-body">
           <div class="gid-row gid-switch-row">
-            <span class="gid-label">3D 地形</span>
+            <span class="gid-label">{{ ui('3D 地形') }}</span>
             <button type="button" class="gid-switch" :class="{ on: layers.terrain3d }" role="switch"
-              :aria-checked="layers.terrain3d" aria-label="3D 地形" @click="toggleTerrain">
+              :aria-checked="layers.terrain3d" :aria-label="ui('3D 地形')" @click="toggleTerrain">
               <span class="gid-knob"></span>
             </button>
-            <span class="gid-val">{{ layers.terrain3d ? '开' : '关' }}</span>
+            <span class="gid-val">{{ layers.terrain3d ? ui('开') : ui('关') }}</span>
           </div>
           <label class="gid-row">
-            <span class="gid-label" v-tooltip.left="'山体起伏的放大倍数，开启 3D 地形后拖动实时生效'">高程倍率</span>
+            <span class="gid-label" v-tooltip.left="ui('山体起伏的放大倍数，开启 3D 地形后拖动实时生效')">{{ ui('高程倍率') }}</span>
             <input class="gid-range" type="range" :min="EXAGGERATION_MIN" :max="EXAGGERATION_MAX" :step="EXAGGERATION_STEP"
-              :value="layers.terrainExaggeration" aria-label="高程倍率：山体起伏的放大倍数" @input="onExaggeration" />
+              :value="layers.terrainExaggeration" :aria-label="ui('高程倍率：山体起伏的放大倍数')" @input="onExaggeration" />
             <span class="gid-val">{{ layers.terrainExaggeration.toFixed(1) }}×</span>
           </label>
-          <p v-if="!layers.terrain3d" class="gid-hint">3D 地形已关闭，开启后倍率才会生效</p>
+          <p v-if="!layers.terrain3d" class="gid-hint">{{ ui('3D 地形已关闭，开启后倍率才会生效') }}</p>
         </div>
       </div>
 
       <div class="gid-foot">
         <div class="gid-actions">
-          <button v-if="tab === 'intro'" type="button" class="gid-btn primary" aria-label="重播入场" v-tooltip="'重播入场'" @click="replay">
+          <button v-if="tab === 'intro'" type="button" class="gid-btn primary" :aria-label="ui('重播入场')" v-tooltip="ui('重播入场')" @click="replay">
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="7.2" />
               <path class="solid" d="M8.4 7.1v5.8l4.9-2.9z" />
             </svg>
           </button>
-          <button type="button" class="gid-btn" aria-label="恢复默认参数" v-tooltip="'恢复默认'" @click="reset">
+          <button type="button" class="gid-btn" :aria-label="ui('恢复默认参数')" v-tooltip="ui('恢复默认')" @click="reset">
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="M4.6 10a5.4 5.4 0 1 0 1.7-3.9" />
               <path d="M4.2 3.6v3.2h3.2" />
             </svg>
           </button>
-          <button type="button" class="gid-btn" aria-label="复制参数" v-tooltip="'复制参数'" @click="copy">
+          <button type="button" class="gid-btn" :aria-label="ui('复制参数')" v-tooltip="ui('复制参数')" @click="copy">
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <rect x="7.2" y="7.2" width="9" height="9" rx="1.8" />
               <path d="M12.8 7.2V5a1.8 1.8 0 0 0-1.8-1.8H5A1.8 1.8 0 0 0 3.2 5v6A1.8 1.8 0 0 0 5 12.8h2.2" />
@@ -68,19 +68,20 @@
     </div>
 
     <button type="button" class="gid-trigger" :aria-expanded="open" aria-controls="globe-debug-panel"
-      aria-label="调试" @click="open = !open">
+      :aria-label="ui('调试')" @click="open = !open">
       <svg viewBox="0 0 20 20" aria-hidden="true">
         <path d="M3 6h14M3 10h14M3 14h14" />
         <circle cx="7" cy="6" r="1.8" />
         <circle cx="13" cy="10" r="1.8" />
         <circle cx="9" cy="14" r="1.8" />
       </svg>
-      <span>调试</span>
+      <span>{{ ui('调试') }}</span>
     </button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useColorMode } from '../../composables/colorMode'
 import { matches } from '../../composables/shortcuts'
@@ -92,10 +93,10 @@ import {
 } from '../../utils/globeLayers'
 
 type TabId = 'intro' | 'terrain'
-const TABS: ReadonlyArray<{ id: TabId; label: string }> = [
-  { id: 'intro', label: '入场' },
-  { id: 'terrain', label: '地形' },
-]
+const TABS = computed<ReadonlyArray<{ id: TabId; label: string }>>(() => [
+  { id: 'intro', label: ui('入场') },
+  { id: 'terrain', label: ui('地形') },
+])
 
 const props = defineProps<{
   modelValue: IntroParams
@@ -108,6 +109,16 @@ const emit = defineEmits<{
   replay: []
   reset: []
 }>()
+
+const fields = computed(() => isEnglish.value ? INTRO_FIELDS.map(f => ({ ...f, ...englishFields[f.key] })) : INTRO_FIELDS)
+const englishFields: Record<IntroField['key'], Pick<IntroField, 'label' | 'hint'>> = {
+  targetGlobeRatio: { label: 'Globe size', hint: 'Final diameter as a percentage of the shorter screen edge' },
+  startZoom: { label: 'Start zoom', hint: 'Lower values start farther from the globe' },
+  startLngOffset: { label: 'Start angle', hint: 'Degrees west of the target at the start' },
+  fadeDurationMs: { label: 'Fade time', hint: 'Time for the globe to fade in' },
+  flyDurationMs: { label: 'Flight time', hint: 'Time to rotate and zoom in on the target' },
+  markerFadeDelayMs: { label: 'Pin delay', hint: 'Time before photo markers start to appear' },
+}
 
 const open = ref(false)
 const tab = ref<TabId>('intro')
@@ -146,31 +157,31 @@ const onTabKey = (e: KeyboardEvent) => {
   const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
   if (!step) return
   e.preventDefault()
-  const i = TABS.findIndex((t) => t.id === tab.value)
-  const next = TABS[(i + step + TABS.length) % TABS.length]
+  const i = TABS.value.findIndex((t) => t.id === tab.value)
+  const next = TABS.value[(i + step + TABS.value.length) % TABS.value.length]
   tab.value = next.id
   void nextTick(() => document.getElementById(`gid-tab-${next.id}`)?.focus())
 }
 
 const replay = () => {
   emit('replay')
-  say(props.lowMotion ? '低动效模式：已直接定位，不播放动画' : '已重播入场')
+  say(props.lowMotion ? ui('低动效模式：已直接定位，不播放动画') : ui('已重播入场'))
 }
 
 const reset = () => {
   if (tab.value === 'terrain') {
     emit('update:layers', { ...props.layers, terrainExaggeration: DEFAULT_EXAGGERATION }) // 只恢复倍率，不改动地形开关
-    say('已恢复默认倍率')
+    say(ui('已恢复默认倍率'))
     return
   }
   emit('reset')
-  say('已恢复默认')
+  say(ui('已恢复默认'))
 }
 
 const copy = async () => {
   const text = tab.value === 'terrain' ? serializeTerrain(props.layers) : JSON.stringify(props.modelValue, null, 2)
   const ok = await copyText(text)
-  say(ok ? '已复制参数' : '复制失败，请手动选取')
+  say(ok ? ui('已复制参数') : ui('复制失败，请手动选取'))
 }
 
 // 面板展开时的单键快捷键：输入框聚焦、对话框打开、带修饰键、按键重复时都不响应
@@ -322,7 +333,9 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.gid-switch-row .gid-label {
+.gid-switch-row .gid-row:lang(en) { grid-template-columns: 86px minmax(0, 1fr) 52px; }
+
+.gid-label {
   grid-column: 1;
 }
 
@@ -417,6 +430,7 @@ onBeforeUnmount(() => {
 }
 
 .gid-range {
+  min-width: 0;
   width: 100%;
   height: 18px;
   margin: 0;

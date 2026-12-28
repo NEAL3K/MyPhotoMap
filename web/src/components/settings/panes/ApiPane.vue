@@ -1,15 +1,15 @@
 <template>
   <section class="usage">
     <div class="usage-head">
-      <span class="row-label sec-title">额度<HelpTip :text="['额度由本地计数，按账号统计，每个计费项有自己的周期和时区。', '本地计数是软限制，不等于服务商控制台的实际用量。']" /></span>
-      <button type="button" class="act-btn" :disabled="loading" @click="load">刷新</button>
+      <span class="row-label sec-title">{{ ui('额度') }}<HelpTip :text="[ui('额度由本地计数，按账号统计，每个计费项有自己的周期和时区。'), ui('本地计数是软限制，不等于服务商控制台的实际用量。')]" /></span>
+      <button type="button" class="act-btn" :disabled="loading" @click="load">{{ ui('刷新') }}</button>
     </div>
 
     <p v-if="error" class="desc is-error">
-      加载失败，<a href="#" class="retry" @click.prevent="load">点击刷新重试</a>
+      {{ ui('加载失败，') }}<a href="#" class="retry" @click.prevent="load">{{ ui('点击刷新重试') }}</a>
     </p>
-    <p v-else-if="loading && !groups.length" class="desc">加载中…</p>
-    <p v-else-if="!groups.length" class="desc">还没有配置任何 API 密钥</p>
+    <p v-else-if="loading && !groups.length" class="desc">{{ ui('加载中…') }}</p>
+    <p v-else-if="!groups.length" class="desc">{{ ui('还没有配置任何 API 密钥') }}</p>
 
     <template v-else>
       <div v-for="g in groups" :key="g.provider" class="usage-group">
@@ -29,10 +29,10 @@
   </section>
   <section class="keys">
     <div class="usage-head">
-      <span class="row-label sec-title">API 密钥<HelpTip text="密钥只保存在本机，保存后不会再显示完整内容。界面保存的密钥优先于 .env；清除后回退到 .env。" /></span>
+      <span class="row-label sec-title">{{ ui('API 密钥') }}<HelpTip :text="ui('密钥只保存在本机，保存后不会再显示完整内容。界面保存的密钥优先于 .env；清除后回退到 .env。')" /></span>
     </div>
     <p v-if="keysError" class="desc is-error">
-      密钥状态加载失败，<a href="#" class="retry" @click.prevent="loadKeys">点击重试</a>
+      {{ ui('密钥状态加载失败，') }}<a href="#" class="retry" @click.prevent="loadKeys">{{ ui('点击重试') }}</a>
     </p>
     <div v-for="p in keyProviders" :key="p.provider" class="usage-group" :data-provider="p.provider">
       <div class="usage-provider key-head">
@@ -47,22 +47,22 @@
         <div v-for="a in p.accounts" :key="a.account" class="key-line">
           <span class="usage-name">{{ a.account }} · ••••{{ a.tail }}</span>
           <button v-if="p.source === 'ui'" type="button" class="act-btn" :class="confirming === `google/${a.account}` ? 'danger' : 'quiet'" @click="askDelete(`google/${a.account}`, () => del(`google/${encodeURIComponent(a.account)}`, 'google'))">
-            {{ confirming === `google/${a.account}` ? '确认删除' : '删除' }}
+            {{ confirming === `google/${a.account}` ? ui('确认删除') : ui('删除') }}
           </button>
         </div>
       </div>
 
       <form class="key-form" autocomplete="off" @submit.prevent="save(p.provider)">
-        <input v-if="p.provider === 'google'" v-model="forms[p.provider].account" class="text-input" type="text" placeholder="账号标签（如 main）" maxlength="32" autocomplete="off" spellcheck="false" />
-        <input :ref="(el) => setKeyInputRef(p.provider, el)" v-model="forms[p.provider].key" class="text-input" type="password" :placeholder="p.provider === 'mapbox' ? 'Token' : '密钥'" autocomplete="off" spellcheck="false" />
-        <input v-if="p.provider === 'amap'" v-model="forms[p.provider].secret" class="text-input" type="password" placeholder="签名密钥（选填）" autocomplete="off" spellcheck="false" />
-        <button type="submit" class="act-btn key-save" :disabled="busy[p.provider]">{{ busy[p.provider] ? '检查中…' : p.provider !== 'google' && p.source === 'ui' ? '更换' : '保存' }}</button>
+        <input v-if="p.provider === 'google'" v-model="forms[p.provider].account" class="text-input" type="text" :placeholder="ui('账号标签（如 main）')" maxlength="32" autocomplete="off" spellcheck="false" />
+        <input :ref="(el) => setKeyInputRef(p.provider, el)" v-model="forms[p.provider].key" class="text-input" type="password" :placeholder="p.provider === 'mapbox' ? 'Token' : ui('密钥')" autocomplete="off" spellcheck="false" />
+        <input v-if="p.provider === 'amap'" v-model="forms[p.provider].secret" class="text-input" type="password" :placeholder="ui('签名密钥（选填）')" autocomplete="off" spellcheck="false" />
+        <button type="submit" class="act-btn key-save" :disabled="busy[p.provider]">{{ busy[p.provider] ? ui('检查中…') : p.provider !== 'google' && p.source === 'ui' ? ui('更换') : ui('保存') }}</button>
       </form>
       <p v-if="msgs[p.provider]" class="desc" :class="{ 'is-error': msgs[p.provider].err }" role="status">{{ msgs[p.provider].text }}</p>
 
       <div v-if="p.source === 'ui'" class="key-clear">
         <button type="button" class="act-btn" :class="confirming === p.provider ? 'danger' : 'quiet'" @click="askDelete(p.provider, () => del(p.provider, p.provider))">
-          {{ confirming === p.provider ? '确认清除' : '清除界面设置' }}
+          {{ confirming === p.provider ? ui('确认清除') : ui('清除界面设置') }}
         </button>
       </div>
     </div>
@@ -70,6 +70,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 import { computed, nextTick, onMounted, reactive, ref, watch, type ComponentPublicInstance } from 'vue'
 import HelpTip from '../HelpTip.vue'
 import { refreshMapboxToken } from '../../../composables/mapboxToken'
@@ -88,18 +89,18 @@ interface UsageItem {
 }
 
 const PROVIDERS: Record<string, { name: string; hint: string }> = {
-  google: { name: 'Google Places', hint: '海外景点' },
-  amap: { name: '高德地图', hint: '国内地名与景点' },
-  mapbox: { name: 'Mapbox', hint: '海外区域名' },
+  google: { name: 'Google Places', get hint() { return ui('海外景点') } },
+  amap: { get name() { return ui('高德地图') }, get hint() { return ui('国内地名与景点') } },
+  mapbox: { name: 'Mapbox', get hint() { return ui('海外区域名') } },
 }
 
 const fmt = (n: number) => n.toLocaleString('en-US')
 const SKUS: Record<string, string> = {
-  nearby_pro: '附近景点搜索',
-  text_search_pro: '按名字搜索',
-  regeo: '逆地理编码',
-  search: '地点搜索',
-  geocode: '地理编码',
+  get nearby_pro() { return ui('附近景点搜索') },
+  get text_search_pro() { return ui('按名字搜索') },
+  get regeo() { return ui('逆地理编码') },
+  get search() { return ui('地点搜索') },
+  get geocode() { return ui('地理编码') },
 }
 
 const items = ref<UsageItem[]>([])
@@ -124,7 +125,7 @@ function resetText(iso?: string): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (isNaN(d.getTime())) return ''
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 重置`
+  return ui('{0}月{1}日 {2}:{3} 重置', d.getMonth() + 1, d.getDate(), String(d.getHours()).padStart(2, '0'), String(d.getMinutes()).padStart(2, '0'))
 }
 
 // 同一 provider+account+sku 的多个 key 合并：限额按账号计，用量求和
@@ -144,7 +145,7 @@ const groups = computed(() => {
       .map(([id, m]) => {
         const ratio = m.limit > 0 ? m.count / m.limit : 0
         const sku = SKUS[m.sku] ?? m.sku
-        const period = m.periodType === 'day' ? '今日' : m.periodType === 'month' ? '本月' : m.period
+        const period = m.periodType === 'day' ? ui('今日') : m.periodType === 'month' ? ui('本月') : m.period
         const reset = resetText(m.resetsAt)
         return {
           id,
@@ -205,10 +206,10 @@ const keyProviders = computed(() => keyStatus.value.map((k) => ({ ...k, ...PROVI
 
 // 密钥状态标签：未配置 / 账号数或尾号 / 签名密钥 / 来源
 function keyTags(p: KeyStatus): string[] {
-  if (p.source === 'none') return ['未配置']
-  const tags = [p.provider === 'google' ? `${p.accounts.length} 个账号` : `••••${p.accounts[0]?.tail ?? ''}`]
-  if (p.provider === 'amap' && p.hasSecret) tags.push('含签名密钥')
-  tags.push(p.source === 'env' ? '来自 .env' : '来自界面')
+  if (p.source === 'none') return [ui('未配置')]
+  const tags = [p.provider === 'google' ? ui('{0} 个账号', p.accounts.length) : `••••${p.accounts[0]?.tail ?? ''}`]
+  if (p.provider === 'amap' && p.hasSecret) tags.push(ui('含签名密钥'))
+  tags.push(p.source === 'env' ? ui('来自 .env') : ui('来自界面'))
   return tags
 }
 
@@ -230,9 +231,9 @@ const refreshAll = () => Promise.all([loadKeys(), load()])
 
 async function errText(res: Response): Promise<string> {
   try {
-    return (await res.json()).error || `请求失败（${res.status}）`
+    return (await res.json()).error || ui('请求失败（{0}）', res.status)
   } catch {
-    return `请求失败（${res.status}）`
+    return ui('请求失败（{0}）', res.status)
   }
 }
 
@@ -255,11 +256,11 @@ async function save(p: KeyProv) {
     f.secret = ''
     f.account = ''
     const { check } = (await res.json()) as { check?: { status: 'ok' | 'rejected' | 'unknown'; message: string } }
-    msgs[p] = { text: check?.message ?? '已保存', err: check?.status === 'rejected' }
+    msgs[p] = { text: check?.message ?? ui('已保存'), err: check?.status === 'rejected' }
     await refreshAll()
     if (p === 'mapbox') void refreshMapboxToken()
   } catch {
-    msgs[p] = { text: '网络错误，保存失败', err: true }
+    msgs[p] = { text: ui('网络错误，保存失败'), err: true }
   } finally {
     busy[p] = false
   }
@@ -282,13 +283,13 @@ function askDelete(id: string, run: () => Promise<void>) {
 async function del(path: string, p: KeyProv) {
   try {
     const res = await fetch(`/api/config/api-keys/${path}`, { method: 'DELETE' })
-    msgs[p] = res.ok ? { text: '已删除', err: false } : { text: await errText(res), err: true }
+    msgs[p] = res.ok ? { text: ui('已删除'), err: false } : { text: await errText(res), err: true }
     if (res.ok) {
       await refreshAll()
       if (p === 'mapbox') void refreshMapboxToken()
     }
   } catch {
-    msgs[p] = { text: '网络错误，删除失败', err: true }
+    msgs[p] = { text: ui('网络错误，删除失败'), err: true }
   }
 }
 

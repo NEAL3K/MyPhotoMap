@@ -2,10 +2,10 @@
   <Teleport to="body">
     <Transition name="sd-fade">
       <div v-if="show" class="settings-dialog sd-overlay" v-on="overlay">
-        <div ref="containerRef" class="sd-container" role="dialog" aria-modal="true" aria-label="设置" tabindex="-1">
+        <div ref="containerRef" class="sd-container" role="dialog" aria-modal="true" :aria-label="ui('设置')" tabindex="-1" @focusin="keys.remember">
           <header class="sd-top">
-            <h2 class="sd-top-title">设置</h2>
-            <button type="button" class="sd-close" aria-label="关闭设置" @click="close">
+            <h2 class="sd-top-title">{{ ui('设置') }}</h2>
+            <button type="button" class="sd-close" :aria-label="ui('关闭设置')" @click="close">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />
@@ -21,11 +21,11 @@
                   <circle cx="11" cy="11" r="7" />
                   <path d="M20 20l-3.5-3.5" />
                 </svg>
-                <input v-model="query" type="text" placeholder="搜索设置" spellcheck="false" aria-label="搜索设置" />
+                <input v-model="query" type="text" :placeholder="ui('搜索设置')" spellcheck="false" :aria-label="ui('搜索设置')" />
               </div>
-              <nav class="sd-nav" aria-label="设置分类">
+              <nav class="sd-nav" :aria-label="ui('设置分类')">
                 <template v-for="g in groups" :key="g.label">
-                  <p class="sd-group">{{ g.label }}</p>
+                  <p class="sd-group">{{ uiLabel(g.label) }}</p>
                   <button v-for="c in g.items" :key="c.id" type="button" class="sd-nav-btn"
                     :class="{ active: current === c.id }" :aria-current="current === c.id ? 'page' : undefined"
                     @click="current = c.id">
@@ -55,17 +55,17 @@
                         <path d="M16 7l3 3" />
                       </template>
                     </svg>
-                    <span>{{ c.label }}</span>
+                    <span>{{ uiLabel(c.label) }}</span>
                   </button>
                 </template>
-                <p v-if="!visibleCategories.length" class="sd-empty">没有匹配的设置</p>
+                <p v-if="!visibleCategories.length" class="sd-empty">{{ ui('没有匹配的设置') }}</p>
               </nav>
-              <p v-if="serverVersion" class="sd-version">版本 {{ serverVersion }}</p>
+              <p v-if="serverVersion" class="sd-version">{{ ui('版本 {0}', serverVersion) }}</p>
             </aside>
 
             <section class="sd-main">
               <div class="sd-scroll">
-                <h2 class="sd-title">{{ currentLabel }}</h2>
+                <h2 class="sd-title">{{ uiLabel(currentLabel) }}</h2>
                 <div class="sd-body">
                   <component :is="panes[current]" v-if="visibleCategories.length" />
                 </div>
@@ -79,6 +79,7 @@
 </template>
 
 <script setup lang="ts">
+import { englishLabel, ui, uiLabel } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
 import { categories, type CategoryId, type SettingsCategory } from './registry'
 import GeneralPane from './panes/GeneralPane.vue'
@@ -89,6 +90,7 @@ import ApiPane from './panes/ApiPane.vue'
 import { lockPageScroll } from './useScrollLock'
 import { clearSettingsFocus, settingsCategory } from '../../composables/settingsControl'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
+import { dialogKeys } from '../../composables/dialogKeys'
 import { fetchServerVersion } from '../../utils/serverVersion'
 import './settings.css'
 
@@ -109,10 +111,12 @@ const query = ref('')
 const visibleCategories = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return categories
+  // 切换界面语言时仍保留当前搜索结果和设置页。
+  const matches = (label: string) => label.toLowerCase().includes(q) || englishLabel(label).toLowerCase().includes(q)
   return categories.filter(
     (c) =>
-      c.label.toLowerCase().includes(q) ||
-      c.items.some((it) => it.title.toLowerCase().includes(q) || it.keywords.some((k) => k.toLowerCase().includes(q))),
+      matches(c.label) ||
+      c.items.some((it) => matches(it.title) || it.keywords.some(matches)),
   )
 })
 
@@ -132,7 +136,7 @@ watch(visibleCategories, (list) => {
   if (list.length && !list.some((c) => c.id === current.value)) current.value = list[0].id
 })
 
-const currentLabel = computed(() => categories.find((c) => c.id === current.value)?.label ?? '设置')
+const currentLabel = computed(() => categories.find((c) => c.id === current.value)?.label ?? ui('设置'))
 
 // 图库页里的扫描 / 重置模态框打开时，Esc 交给它们处理，不关闭下层的设置对话框
 const childModalOpen = ref(false)
@@ -151,13 +155,13 @@ function close() {
 const overlay = useOverlayDismiss(close)
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.show && !childModalOpen.value) close()
+  if (props.show && !childModalOpen.value) keys.onKey(e)
 }
 
 // 打开期间锁定背景页面：画廊页滚动的是视口，遮罩只挡得住鼠标，挡不住滚轮穿透和键盘滚动
 const containerRef = ref<HTMLElement>()
 let unlockScroll: (() => void) | null = null
-let lastFocus: HTMLElement | null = null
+const keys = dialogKeys(() => containerRef.value, close)
 
 // 空格 / 翻页 / 方向键默认滚动的是“焦点所在的滚动区域”；对话框外的目标一律不让它滚
 const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
@@ -176,7 +180,7 @@ function lock() {
   if (unlockScroll) return
   unlockScroll = lockPageScroll()
   document.addEventListener('keydown', guardScrollKeys, true)
-  lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  keys.open()
   // 把焦点移进对话框：键盘滚动的目标随之落在对话框内
   nextTick(() => containerRef.value?.focus({ preventScroll: true }))
 }
@@ -186,8 +190,7 @@ function unlock() {
   unlockScroll()
   unlockScroll = null
   document.removeEventListener('keydown', guardScrollKeys, true)
-  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
-  lastFocus = null
+  keys.close()
 }
 
 watch(

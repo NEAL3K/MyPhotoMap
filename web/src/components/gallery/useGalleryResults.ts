@@ -1,3 +1,4 @@
+import { ui } from '../../composables/uiText'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { usePhotosStore } from '../../stores/photos'
 import { cleanFilter, isFilterEmpty } from '../../utils/filterSummary'
@@ -68,7 +69,7 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
       } catch (e) {
         if (signal.aborted || denied(e)) return
         facets.value = null
-        facetsError.value = (e instanceof Error && e.message) || '读取可选条件失败'
+        facetsError.value = (e instanceof Error && e.message) || ui('读取可选条件失败')
       }
       facetsLoading.value = false
     })
@@ -92,7 +93,7 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
         try {
           const result = await queryPhotoIds(cleanFilter(activeFilter.value), signal)
           if (signal.aborted) return
-          if (!Array.isArray(result.ids) || result.ids.length !== result.total) throw new Error('筛选失败')
+          if (!Array.isArray(result.ids) || result.ids.length !== result.total) throw new Error(ui('筛选失败'))
           shown.value = new Set(result.ids)
           // 无分页查询的结果应全部存在于当前列表。整库通知可能晚于查询到达，不能把缺失当成零命中。
           if (displayPhotos.value.length !== result.total) {
@@ -102,7 +103,7 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
         } catch (e) {
           if (signal.aborted || denied(e)) return
           shown.value = null
-          filterError.value = (e instanceof Error && e.message) || '筛选失败'
+          filterError.value = (e instanceof Error && e.message) || ui('筛选失败')
         }
         filterLoading.value = false
       })

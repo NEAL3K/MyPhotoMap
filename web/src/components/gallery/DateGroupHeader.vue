@@ -19,11 +19,12 @@
         <span class="label" v-tooltip.overflow="tip">{{ fullLabel }}</span>
         <!-- 仅年份显示向右延伸的渐变细线 -->
         <span v-if="level === 'year'" class="rule"></span>
-        <span class="count">{{ count }} 张</span>
+        <span class="count">{{ isEnglish ? photoCountText(count) : `${count} 张` }}</span>
     </div>
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish, photoCountText } from '../../composables/uiText'
 import { computed } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
@@ -57,6 +58,7 @@ const daySelect = computed(() => !!props.selectMode && props.level === 'day')
 const LEVEL_NAMES = { year: '整年', month: '整个月', day: '这一天' } as const
 const ariaLabel = computed(() => {
     const action = daySelect.value ? '全选' : props.collapsed ? '展开' : '折叠'
+    if (isEnglish.value) return `${ui(action)} ${props.level}: ${fullLabel.value}, ${photoCountText(props.count)}`
     return `${action}${LEVEL_NAMES[props.level]}：${fullLabel.value}，${props.count} 张`
 })
 function onClick() {

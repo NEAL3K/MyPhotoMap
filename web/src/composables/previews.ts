@@ -1,3 +1,4 @@
+import { ui } from './uiText'
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { getToken } from '../utils/albumsApi'
 import { pathCompareKey, samePath } from '../utils/folderPath'
@@ -58,7 +59,7 @@ export function usePreviewBackfill(currentRoot: Ref<string | null | undefined>) 
         errorKeys.value = nextErr
       }
     } catch (e: any) {
-      errorKeys.value = { ...errorKeys.value, [k]: `读取失败：${e?.message || e}` }
+      errorKeys.value = { ...errorKeys.value, [k]: ui('读取失败：{0}', e?.message || e) }
     }
   }
 
@@ -92,7 +93,7 @@ export function usePreviewBackfill(currentRoot: Ref<string | null | undefined>) 
       else if (!res.ok) throw new Error(data?.message || data?.error || `HTTP ${res.status}`)
       await load(root)
     } catch (e: any) {
-      errorKeys.value = { ...errorKeys.value, [k]: `启动失败：${e?.message || e}` }
+      errorKeys.value = { ...errorKeys.value, [k]: ui('启动失败：{0}', e?.message || e) }
     } finally {
       busyKeys.value = { ...busyKeys.value, [k]: false }
     }

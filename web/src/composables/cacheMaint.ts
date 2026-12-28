@@ -1,3 +1,4 @@
+import { ui } from './uiText'
 import { computed, ref, type Ref } from 'vue'
 import { getToken } from '../utils/albumsApi'
 import { pathCompareKey, samePath } from '../utils/folderPath'
@@ -86,7 +87,7 @@ export function useCacheMaint(
       else {
         opts.onFail?.(root)
         if (mode === 'rebuild') throw e
-        showResult('启动失败：' + (e?.message || e), true)
+        showResult(ui('启动失败：') + (e?.message || e), true)
       }
     } finally {
       busyKeys.value = { ...busyKeys.value, [k]: false }
@@ -94,7 +95,7 @@ export function useCacheMaint(
   }
 
   async function remove(root: string | null | undefined = currentRoot.value): Promise<{ deletedFiles?: number; clearedPhotos?: number; freedBytes?: number }> {
-    if (!opts.canDelete || root === undefined) throw new Error('不支持删除')
+    if (!opts.canDelete || root === undefined) throw new Error(ui('不支持删除'))
     const k = keyOf(root)
     busyKeys.value = { ...busyKeys.value, [k]: true }
     opts.onBegin?.(root, 'delete')

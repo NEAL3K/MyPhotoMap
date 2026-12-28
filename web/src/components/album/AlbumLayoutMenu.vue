@@ -1,11 +1,11 @@
 <template>
   <div ref="rootEl" class="layout-menu">
     <button ref="btnEl" type="button" class="tool-btn" :aria-expanded="open" aria-haspopup="menu"
-      :aria-label="`画布排布：${currentLabel}，点击更换`" @click="toggle">
-      <span>排布 · {{ currentLabel }}</span>
+      :aria-label="ui('画布排布：{0}，点击更换', currentLabel)" @click="toggle">
+      <span>{{ ui('排布 · {0}', currentLabel) }}</span>
       <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
     </button>
-    <div v-if="open" class="menu" role="menu" aria-label="画布排布方式" @keydown="onMenuKey">
+    <div v-if="open" class="menu" role="menu" :aria-label="ui('画布排布方式')" @keydown="onMenuKey">
       <button v-for="m in LAYOUT_MODES" :key="m.key" type="button" class="item" role="menuitemradio"
         :aria-checked="m.key === modelValue" @click="pick(m.key)">
         <span class="dot" aria-hidden="true"></span>
@@ -16,6 +16,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /**
  * 相册内页抬头的「排布」切换：选一种画布分团方式（按天 / 按时段 / 按地点 / 按镜头 / 按焦段）。
  * 点开后还要再选一项，属于多步操作：用文字按钮，不配快捷键。
@@ -33,7 +34,7 @@ const rootEl = ref<HTMLElement | null>(null)
 const btnEl = ref<HTMLElement | null>(null)
 usePopoverDismiss(open, rootEl, btnEl)
 
-const currentLabel = computed(() => LAYOUT_MODES.find((m) => m.key === props.modelValue)?.label ?? '按天')
+const currentLabel = computed(() => LAYOUT_MODES.find((m) => m.key === props.modelValue)?.label ?? ui('按天'))
 
 async function toggle() {
   open.value = !open.value

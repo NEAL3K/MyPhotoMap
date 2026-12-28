@@ -1,24 +1,24 @@
 <template>
   <div ref="rootEl" class="filter">
     <button ref="btnEl" type="button" class="tool-btn" :class="{ on: activeN > 0 }" :aria-expanded="open"
-      aria-haspopup="dialog" :aria-label="activeN ? `筛选照片，已选 ${activeN} 项条件` : '筛选照片'"
+      aria-haspopup="dialog" :aria-label="activeN ? ui('筛选照片，已选 {0} 项条件', activeN) : ui('筛选照片')"
       @click="toggle">
-      <span>筛选<template v-if="activeN"> · {{ activeN }}</template></span>
+      <span>{{ ui('筛选') }}<template v-if="activeN"> · {{ activeN }}</template></span>
     </button>
 
-    <div v-if="open" ref="panelEl" class="panel" role="dialog" aria-label="筛选照片" tabindex="-1">
+    <div v-if="open" ref="panelEl" class="panel" role="dialog" :aria-label="ui('筛选照片')" tabindex="-1">
       <div class="panel-head">
-        <p class="count" aria-live="polite">符合 <b>{{ matched }}</b> / {{ total }} 张</p>
-        <button type="button" class="clear" :disabled="!activeN" @click="emit('clear')">清空</button>
+        <p class="count" aria-live="polite">{{ ui('符合') }} <b>{{ matched }}</b> {{ ui('/ {0} 张', total) }}</p>
+        <button type="button" class="clear" :disabled="!activeN" @click="emit('clear')">{{ ui('清空') }}</button>
       </div>
 
       <div class="panel-body">
         <section class="sec">
-          <h3 class="sec-title">范围</h3>
+          <h3 class="sec-title">{{ ui('范围') }}</h3>
           <div class="chips">
             <button type="button" class="chip" :aria-pressed="modelValue.onlyEdited"
               @click="emit('update:modelValue', { ...modelValue, onlyEdited: !modelValue.onlyEdited })">
-              <span>只看成片</span>
+              <span>{{ ui('只看成片') }}</span>
             </button>
           </div>
         </section>
@@ -36,8 +36,8 @@
 
         <section v-if="facets.focalBands.length || facets.focalRange" class="sec">
           <h3 class="sec-title">
-            焦段
-            <span v-if="facets.focalRange" class="sec-note">本相册 {{ facets.focalRange.min }}–{{ facets.focalRange.max }}mm</span>
+            {{ ui('焦段') }}
+            <span v-if="facets.focalRange" class="sec-note">{{ ui('本相册 {0}–{1}mm', facets.focalRange.min, facets.focalRange.max) }}</span>
           </h3>
           <div v-if="facets.focalBands.length" class="chips">
             <button v-for="o in facets.focalBands" :key="o.key" type="button" class="chip"
@@ -49,14 +49,14 @@
           </div>
           <div class="range">
             <label class="range-field">
-              <span class="sr-only">最小焦距（毫米）</span>
-              <input type="number" inputmode="decimal" min="0" step="1" placeholder="最小" :value="modelValue.focalMin ?? ''"
+              <span class="sr-only">{{ ui('最小焦距（毫米）') }}</span>
+              <input type="number" inputmode="decimal" min="0" step="1" :placeholder="ui('最小')" :value="modelValue.focalMin ?? ''"
                 @input="setRange('focalMin', $event)" />
             </label>
             <span class="range-dash" aria-hidden="true">–</span>
             <label class="range-field">
-              <span class="sr-only">最大焦距（毫米）</span>
-              <input type="number" inputmode="decimal" min="0" step="1" placeholder="最大" :value="modelValue.focalMax ?? ''"
+              <span class="sr-only">{{ ui('最大焦距（毫米）') }}</span>
+              <input type="number" inputmode="decimal" min="0" step="1" :placeholder="ui('最大')" :value="modelValue.focalMax ?? ''"
                 @input="setRange('focalMax', $event)" />
             </label>
             <span class="range-unit">mm</span>
@@ -64,7 +64,7 @@
         </section>
 
         <section v-if="facets.days.length > 1 || facets.slots.length" class="sec">
-          <h3 class="sec-title">时间</h3>
+          <h3 class="sec-title">{{ ui('时间') }}</h3>
           <div v-if="facets.days.length > 1" class="chips">
             <button v-for="o in facets.days" :key="o.key" type="button" class="chip"
               :aria-pressed="modelValue.days.includes(o.key)" @click="toggleKey('days', o.key)">
@@ -82,13 +82,14 @@
           </div>
         </section>
 
-        <p v-if="!hasAnyOption" class="none">这本相册的照片里没有可筛选的信息</p>
+        <p v-if="!hasAnyOption" class="none">{{ ui('这本相册的照片里没有可筛选的信息') }}</p>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /**
  * 相册内页的「筛选」：纯前端、只影响这次查看，不改相册成员。
  * 维度之间取交集，同一维度内多选取并集；候选项来自本相册实际出现的值，并标出张数。
@@ -129,9 +130,9 @@ type KeyDim = 'cameras' | 'lenses' | 'places' | 'days' | 'slots'
 const chipSections = computed(() => {
   const f = props.modelValue
   const list: { id: KeyDim; title: string; options: FacetOption[]; selected: string[] }[] = [
-    { id: 'cameras', title: '相机', options: props.facets.cameras, selected: f.cameras },
-    { id: 'lenses', title: '镜头', options: props.facets.lenses, selected: f.lenses },
-    { id: 'places', title: '地点', options: props.facets.places, selected: f.places },
+    { id: 'cameras', title: ui('相机'), options: props.facets.cameras, selected: f.cameras },
+    { id: 'lenses', title: ui('镜头'), options: props.facets.lenses, selected: f.lenses },
+    { id: 'places', title: ui('地点'), options: props.facets.places, selected: f.places },
   ]
   return list.filter((s) => s.options.length)
 })

@@ -1,8 +1,8 @@
 <template>
-  <DialogShell title="新建相册" :width="980" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
+  <DialogShell :title="ui('新建相册')" :width="980" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
     <div @keydown.enter="onEnter">
       <!-- 画廊整库重读时卸下旧预览。名称、说明和条件留在对话框内，重读完成后用当前条件重新预览。 -->
-      <p v-if="unavailable" role="status">{{ gallery?.listState === 'stale' ? '加载中…' : '读取照片失败' }}</p>
+      <p v-if="unavailable" role="status">{{ gallery?.listState === 'stale' ? ui('加载中…') : ui('读取照片失败') }}</p>
       <AlbumFields
         v-else
         :key="gallery?.version"
@@ -14,23 +14,24 @@
         v-model:valid="valid"
         :base-filter="EMPTY_BASE"
         :initial-filter="filter"
-        reset-label="清空条件"
+        :reset-label="ui('清空条件')"
         empty-soft
         preview-empty-text=""
-        empty-hint="至少设置一项条件。"
+        :empty-hint="ui('至少设置一项条件。')"
       />
       <p v-if="error" class="ac-error" role="alert">{{ error }}</p>
     </div>
     <template #footer>
-      <button type="button" class="ds-btn" :disabled="busy" @click="emit('close')">取消</button>
+      <button type="button" class="ds-btn" :disabled="busy" @click="emit('close')">{{ ui('取消') }}</button>
       <span class="tip-host" v-tooltip="disabledReason">
-        <button type="button" class="ds-btn primary" :disabled="!canCreate" @click="create">{{ busy ? '正在创建…' : '创建' }}</button>
+        <button type="button" class="ds-btn primary" :disabled="!canCreate" @click="create">{{ busy ? ui('正在创建…') : ui('创建') }}</button>
       </span>
     </template>
   </DialogShell>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /**
  * 相册墙「新建相册」对话框：从空范围开始按条件创建相册，表单复用 AlbumFields。
  * 起止日期可留空或只填一头，地点只有「不限地点 / 指定城市」两种；至少要设一项条件，避免建出「全部照片」的相册。
@@ -67,9 +68,9 @@ const canCreate = computed(() => !unavailable.value && !busy.value && !!name.val
 
 const disabledReason = computed(() => {
   if (busy.value) return ''
-  if (!valid.value && hasCondition.value) return '开始日期不能晚于结束日期'
-  if (!hasCondition.value) return '请先设置收纳范围'
-  if (!name.value.trim()) return '请填写相册名称'
+  if (!valid.value && hasCondition.value) return ui('开始日期不能晚于结束日期')
+  if (!hasCondition.value) return ui('请先设置收纳范围')
+  if (!name.value.trim()) return ui('请填写相册名称')
   return ''
 })
 
@@ -86,7 +87,7 @@ async function create() {
     })
     emit('done', album)
   } catch (e: any) {
-    error.value = e?.message || '创建失败'
+    error.value = e?.message || ui('创建失败')
     busy.value = false
   }
 }

@@ -46,13 +46,13 @@
                                     class="lazy-img gif-live" :class="{ ready: gifReady }"
                                     @load="gifReady = true" />
                                 <span v-if="isGif(p)" class="long-badge gif-badge" :class="{ 'with-long': long }">GIF</span>
-                                <span v-if="long" class="long-badge">长图</span>
+                                <span v-if="long" class="long-badge">{{ ui('长图') }}</span>
                                 <span v-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
                                 <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
                             <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
-                            <span v-if="trashedIn(p, seq)" class="trash-tag" role="img" :aria-label="seq ? `${trashedIn(p, seq)} 张在垃圾桶里` : '在垃圾桶里'">
+                            <span v-if="trashedIn(p, seq)" class="trash-tag" role="img" :aria-label="seq ? ui('{0} 张在垃圾桶里', trashedIn(p, seq)) : ui('在垃圾桶里')">
                                 <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashedIn(p, seq) }}</template>
                             </span>
                             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
@@ -78,7 +78,7 @@
         </div>
         <!-- 折叠时显示占位符 -->
         <div v-else-if="collapsed" class="collapsed-placeholder">
-            已折叠 {{ collapsedPhotoCount }} 张照片
+            {{ isEnglish ? `${photoCountText(collapsedPhotoCount)} collapsed` : `已折叠 ${collapsedPhotoCount} 张照片` }}
         </div>
         <!-- 未进入视窗时的占位 -->
         <!-- 曾经挂载过、卸载后的占位：一整块实测高度，避免滚动跳动 -->
@@ -100,6 +100,7 @@
 </template>
 
 <script setup lang="ts">
+import { dayNumber, isEnglish, photoCountText, ui } from '../../composables/uiText'
 import SelectionMark from './SelectionMark.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
@@ -272,7 +273,7 @@ const dayStarts = computed<number[]>(() => {
 // 按并排行缓存，只依赖这几天照片的地名与城市，地名被修改时自动更新
 const dayPlaces = computed<string[]>(() => (props.packedDays ?? []).map(d => dayPlaceLabel(d.photos)))
 const dayLabels = computed<string[]>(() =>
-    (props.packedDays ?? []).map((d, i) => withPlace(`${d.date}日`, dayPlaces.value[i]))
+    (props.packedDays ?? []).map((d, i) => withPlace(dayNumber(d.date), dayPlaces.value[i]))
 )
 const dayTips = computed<string[]>(() => dayLabels.value.map((l, i) => (dayPlaces.value[i] ? l : '')))
 const labelsStyle = computed(() => {
