@@ -73,7 +73,7 @@
 |---|---|---|---|---|
 | `album_photos.photoId` | 相册里的手动加入（1）/ 移出（-1） | 无 | 记录留着；成员查询都 `JOIN`/`EXISTS` 到 `photos`，所以不计入张数 | id 相同则立即继续生效；id 不同则成孤儿。自动清理只有两处：`albums.ts` 的 `resetPhotos` 按 id 清；`deletedPhotos.ts` 的 `purgeDeletedPhotos` 清掉由软件删除满 30 天、仍不在库里的照片的记录 |
 | `album_moves.photoId` | 移动记录（放回用） | 无（`fromAlbumId` 有） | 同上 | 同上（`purgeDeletedPhotos` 同样清） |
-| `albums.coverPhotoId` | 手动设定的封面 | 无；写入时 `checkCover` 校验照片存在 | 留着；读取时只有它仍是成员才用，否则退回最早拍的成员，不报错 | id 相同则自动恢复；由软件删除满 30 天时 `purgeDeletedPhotos` 置 NULL |
+| `albums.coverPhotoId` | 手动设定的封面 | 无；写入时 `checkCover` 校验照片存在 | 留着；读取时只有它仍是成员才用，否则退回自动封面（最早拍的成片，没有成片时取最早拍的成员），不报错 | id 相同则自动恢复；由软件删除满 30 天时 `purgeDeletedPhotos` 置 NULL |
 | `trash.photoId` | 软件垃圾桶里的照片 | 无 | `removePhotoRecord`、`removeLibrary` 同时删；`mergeRawRecord` 删 RAW 那行的 | 不恢复，还原的照片不在垃圾桶里 |
 | `deleted_photos.photoId`、`deleted_files.photoId` | 由软件删除的照片保留的手动数据和文件特征 | 无 | 软件删除时写入（`keepDeletedPhoto`、`keepDeletedFile`）；其他删除不写 | 认回原 id 后由 `finishRestores` 删；到期由 `purgeDeletedPhotos` 删 |
 | `photos.originalPhotoId` | 成片配对到的原片 | 无 | 派生，下次 `recomputeEditDetection` 整体重写 | 重算 |

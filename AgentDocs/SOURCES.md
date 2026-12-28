@@ -72,7 +72,7 @@
 | JPG 能否用自带预览图做缩略图 | `embeddedPreview.ts` 的 `readEmbeddedPreview`，读取失败用原图，小图解码失败由 `scan.ts` 改用原图重试；修改和拍摄钟点由 `captureTime.ts` 的 `tagDate` 取得，相差超过一分钟用原图；修图软件名单共用 `editDetection.ts` 的 `EDITING_SOFTWARE_RE` | 扫描 | 行为：`scan-embedded-preview.test.ts` |
 | 自带预览图算不算「预览较小」 | `server/src/services/raw.ts` 的 `isSmallPreview`，随 `/files` 接口给出 `small` | 查看器 | 行为：`raw.test.ts` |
 | 相册里有哪些照片 | `server/src/services/albums.ts` 的 `membershipSql` | 相册张数、内页、封面、散页、设置与收入确认页的照片列表 | 行为：`album-*.test.ts` |
-| 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
+| 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、说明扉页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
 | 焦段、时段的分档 | `server/src/services/filterDefs.ts`（`focalBandKeyOf`、`lightSlotKeyOfHour`）；界面读照片接口随每张给出的 `focalMm`、`focalBand`、`lightSlot`（`photoLabels`），焦段浮层的柱子读分面结果里的 `band` | 筛选、分面、相册内页筛选与排布、焦段浮层 | 行为 + 防绕过：`photo-labels.test.ts` |
 | 焦段、时段区间的中文名称 | `filterDefs.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS`。界面和命令行只保留这份名称（不含分档判断）：`web/src/utils/albumFilter.ts` 的同名常量（条件块、排布标题要当场显示）、`server/cli/lib/format.mjs` 的 `FOCAL_LABEL`、`SLOT_LABEL`（命令行不引用 TS 源码） | 分面、条件块、相册内页、命令行 | 两端比对：`photo-labels.test.ts`（另有 `album-facets.test.ts` 比对界面那份的区间写法） |
 | 相机、镜头显示名 | `filterDefs.ts` 的 `cameraDisplayName`、`lensDisplayName`；界面读照片接口的 `cameraName`、`lensName`（`photoLabels`）。查看器的焦距读数显示的是 EXIF 原样字段 | 查看器、画廊月份侧栏、相册内页筛选与按镜头排布、器材浮层的镜头名 | 行为 + 防绕过：`photo-labels.test.ts` |
@@ -104,7 +104,7 @@
 | 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
 | 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
-| 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片 | 行为：`live-refresh.test.ts` |
+| 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片；说明扉页的封面（`AlbumReader.vue`，没有或读取失败时退回缩略图，不读原图） | 行为：`live-refresh.test.ts` |
 | 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
 | 改数据的接口各发哪些通知 | 各路由里的 `broadcastEvent`（`server/src/services/websocket.ts`）；登记表在 `server/test/route-notifications.test.ts` | 全部打开着的界面 | 行为 + 防绕过：`route-notifications.test.ts`、`library-events.test.ts` |
 | 清理缓存确认框里「清理之后会怎样」、高像素预览清理的标题 | `web/src/components/library/cleanupNotes.ts`（`cleanupNote`、`previewCleanupTitle`） | 单个图库、批量表、关系图卡片的清理确认框 | 行为：`cleanup-notes.test.ts` |
