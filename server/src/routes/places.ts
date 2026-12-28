@@ -70,7 +70,7 @@ const MAX_PATCH = 500
 /** 通知已打开的界面，返回发起的窗口用来认出自己这次改动的编号 */
 function announce(updated: PhotoPlacePatch[], moved: boolean): string {
   const rev = randomUUID()
-  if (updated.length > MAX_PATCH) broadcastEvent({ type: 'photos-changed' })
+  if (updated.length > MAX_PATCH) broadcastEvent({ type: 'photos-changed', rev })
   else broadcastEvent({ type: 'photos-changed', rev, photos: updated, ...(moved ? { moved } : {}) })
   broadcastEvent({ type: 'suggestions-changed' }) // 旅行识别用到城市和地点
   return rev

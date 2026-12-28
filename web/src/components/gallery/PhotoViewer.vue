@@ -228,10 +228,10 @@
         </Transition>
     </Teleport>
 
-    <AlbumToast :notice="notice" variant="viewer" />
+    <AlbumToast :notice="readOnly && notice?.action ? null : notice" variant="viewer" />
 
     <!-- 修改地点对话框 -->
-    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" />
+    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
 </template>
 
 <script setup lang="ts">
@@ -246,7 +246,7 @@ import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace,
 import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
-import { useNotice } from '../../composables/useNotice'
+import { useNotice, type Notice } from '../../composables/useNotice'
 import { copyText } from '../../utils/copyText'
 import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
@@ -277,6 +277,7 @@ import { useMotion } from '../../composables/motion'
 
 const props = defineProps<{
     readOnly?: boolean
+    readNotice?: Notice | null
     review?: boolean
     reviewBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
@@ -322,12 +323,7 @@ async function togglePortfolio() {
 // ---- 相册：加入 / 移出当前这一张 ----
 // 选择器是弹出层；Esc 由它先处理（先收起新建输入，再关闭它），不会同时关闭查看器，输入框里敲字也不触发下面的快捷键
 const albumPickerOpen = ref(false)
-const { notice, notify, clear: clearNotice } = useNotice()
-watch(() => props.readOnly, blocked => {
-    if (!blocked) return
-    albumPickerOpen.value = false
-    clearNotice()
-})
+const { notice, notify, clear: clearNotice } = useNotice(undefined, undefined, () => !!props.readOnly)
 const { isLow } = useMotion()
 const frameRef = computed(() => viewRef.value?.frameRef ?? null)
 const isZoomed = computed(() => !!viewRef.value?.isZoomed)
@@ -458,13 +454,17 @@ watch(index, (i) => {
 
 // ---- 地点 ----
 // 修改地点对话框
-const placeDialogOpen = ref(false)
-const placeSignal = provideViewerPlaceWrites(() => !!props.readOnly)
-
-// 切换照片或关闭查看器时关掉对话框
-watch(() => photo.value?.id, () => {
-    placeDialogOpen.value = false
+const { open: placeDialogOpen, signal: placeSignal } = provideViewerPlaceWrites(
+    () => store.writesInvalid || !!props.readNotice, () => photo.value?.id, () => !!props.readOnly,
+)
+defineExpose({ notify, placeDialogOpen })
+watch(() => props.readOnly, (blocked) => {
+    if (!blocked) return
+    albumPickerOpen.value = false
 })
+watch(placeSignal, () => {
+    if (notice.value?.action) clearNotice()
+}, { flush: 'sync' })
 
 // ---- 快捷键面板 ----
 const shortcutsOpen = ref(false)
@@ -789,7 +789,8 @@ async function confirmPlace() {
             label: ui('撤销'),
             run: async () => {
                 try {
-                    if (signal.aborted) return
+                    if (props.readOnly || signal.aborted) return
+                    clearNotice()
                     await restoreFill(previous, signal)
                     if (signal.aborted) return
                     notify(ui('已撤销'))

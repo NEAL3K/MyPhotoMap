@@ -50,13 +50,17 @@ import { createAlbumWithFilter, type PhotoFilter } from '../../utils/suggestions
 const props = defineProps<{
   /** 从画廊「存成相册」打开时带入的初始筛选条件 */
   initialFilter?: PhotoFilter
-  gallery?: Pick<ReturnType<typeof usePhotosStore>, 'items' | 'loadFailed' | 'refreshing' | 'version' | 'databaseId' | 'fetchAll' | 'invalidateLibrary'>
+  gallery?: Pick<ReturnType<typeof usePhotosStore>, 'items' | 'writesInvalid' | 'loadFailed' | 'refreshing' | 'version' | 'databaseId' | 'fetchAll' | 'invalidateLibrary'>
 }>()
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', album: AlbumSummary): void }>()
 
 const EMPTY_BASE: PhotoFilter = {}
-const unavailable = computed(() => props.gallery?.refreshing ? 'loading' : props.gallery?.loadFailed ? 'failed' : undefined)
+const unavailable = computed(() => {
+  if (props.gallery?.refreshing) return 'loading'
+  if (props.gallery?.loadFailed) return 'failed'
+  if (props.gallery?.writesInvalid) return 'loading'
+})
 
 const name = ref('')
 const description = ref('')

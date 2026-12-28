@@ -87,6 +87,10 @@
             @saved="onFavoriteSaved" @summary="value => liveSummary = value" />
         </div>
 
+        <!-- 复用画廊的重试操作，放进当前对话框的 Tab 顺序，避免被遮罩挡住。 -->
+        <div v-if="readNotice && !confirmOpen" class="pe-toast-host">
+          <AlbumToast class="pe-toast" :notice="readNotice" variant="gallery" />
+        </div>
         <div ref="mapHolder" hidden></div>
         <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
 
@@ -116,8 +120,8 @@ import { lockPageScroll } from '../settings/useScrollLock'
 import { changeText, type PlaceSelection, findSegment, photoAfterSave, visibleSegments } from './placeScope'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import AlbumToast from '../album/AlbumToast.vue'
-import { useNotice, type NoticeAction } from '../../composables/useNotice'
-import { usePlaceWrites } from './place/placeWrites'
+import { useNotice, type Notice, type NoticeAction } from '../../composables/useNotice'
+import { usePlaceReceipts, usePlaceWrites } from './place/placeWrites'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import {
   createFavorite, updateFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
@@ -137,6 +141,7 @@ import './place/placeDialog.css'
 const props = defineProps<{
   show: boolean
   writesBlocked?: boolean
+  readNotice?: Notice | null
   // 从 PhotoViewer 打开时传入当前照片：默认选中它所在的组；从菜单打开时不传
   photo?: Photo | null
 }>()
@@ -156,16 +161,15 @@ const currentId = ref<string | null>(null)
 type Pane = { refreshGroup?: (g: PlaceGroup) => void; currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
 const writeSignal = usePlaceWrites()
-const { notice, notify: showNotice, clear: clearNotice } = useNotice(undefined, 10_000)
-watch(() => props.writesBlocked, (blocked) => {
-  if (blocked) clearNotice()
-}, { flush: 'sync' })
+const receipt = usePlaceReceipts()
+const { notice, notify: showNotice, clear: clearNotice } = useNotice(undefined, 10_000, () => !!props.writesBlocked)
+watch(receipt, clearNotice, { flush: 'sync' })
 function notify(text: string, error = false, action?: NoticeAction) {
-  const signal = writeSignal()
+  const signal = receipt()
   if (signal?.aborted) return
   // 提示在窗口外，淡出期间也不能执行已失效的撤销。
   showNotice(text, error, action && { label: action.label, run: () => {
-    if (!signal?.aborted) action.run()
+    if (!props.writesBlocked && !signal?.aborted) action.run()
   } })
 }
 const fail = (what: '撤销失败' | '移除失败' | '设置失败', e: unknown) => notify(placeFailure(what, e), true)
@@ -229,7 +233,7 @@ watchPostEffect((cleanup) => {
 })
 let unlockScroll: (() => void) | null = null
 const keys = dialogKeys(() => rootRef.value, () => {
-  if (!paneRef.value?.stage?.unzoom()) tryClose()
+  if (props.writesBlocked || !paneRef.value?.stage?.unzoom()) tryClose()
 })
 
 watch(() => props.show, (open) => {
@@ -242,10 +246,24 @@ watch(() => props.show, (open) => {
   } else if (unlockScroll) stopEditing()
 }, { immediate: true })
 
+// 暂停编辑前记住输入位置。重试成功后恢复，不能从上层确认框抢回焦点。
+let draftFocus: HTMLElement | null = null
+watch(() => props.writesBlocked, async (blocked) => {
+  const root = rootRef.value
+  if (!props.show || !root || confirmOpen.value) return
+  const active = document.activeElement
+  if (blocked) draftFocus = active instanceof HTMLElement && root.contains(active) ? active : null
+  await nextTick()
+  if (!props.show || root !== rootRef.value || confirmOpen.value || blocked !== props.writesBlocked) return
+  const target = !blocked && draftFocus && root.contains(draftFocus) ? draftFocus : root
+  target.focus({ preventScroll: true })
+})
+
 // 关闭时立即交还键盘和焦点，背景滚动条等遮罩完全消失后再恢复。
 function stopEditing() {
   window.removeEventListener('keydown', onWindowKeydown, true)
   openToken++
+  draftFocus = null
   confirmOpen.value = false
   keys.close()
 }
@@ -314,6 +332,8 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disa
 
 function onWindowKeydown(e: KeyboardEvent) {
   if (!props.show || confirmOpen.value) return
+  // 只读时仍由当前弹层处理 Esc 和 Tab，方向键、空格不再改变照片或勾选。
+  if (props.writesBlocked) return keys.onKey(e)
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
@@ -325,7 +345,7 @@ function onWindowKeydown(e: KeyboardEvent) {
   if (!inside) e.stopPropagation()
   if (e.key === 'Tab') return trapTab(e)
   const stage = paneRef.value?.stage
-  if (props.writesBlocked || !stage || e.isComposing) return
+  if (!stage || e.isComposing) return
   if (t.closest?.('input, select, textarea, [role="radiogroup"], .pe-map')) return
   // 焦点在按钮上时空格仍是按下那个按钮
   if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !t.closest?.('button')) {
@@ -362,7 +382,7 @@ let pendingAction: (() => void) | null = null
 
 /** 有未保存的修改时先问一声 */
 function guard(action: () => void) {
-  if (paneRef.value?.isSaving()) return
+  if (paneRef.value?.isSaving() && !receipt()?.aborted) return
   if (!paneRef.value?.isDirty()) return action()
   pendingAction = action
   confirmOpen.value = true
@@ -839,7 +859,7 @@ function requestFavorite(id: number) {
 }
 
 async function onFavoriteSaved(r: FavoriteChange) {
-  const signal = writeSignal()
+  const signal = receipt()
   const old = favorite.value
   const id = r.favorite!.id
   await loadFavorites()
@@ -863,6 +883,7 @@ async function removeFavorite(f: FavoritePlace) {
   removing.value = true
   try {
     const r = await deleteFavorite(f.id, signal)
+    if (signal?.aborted) return
     const i = favorites.value.findIndex((x) => x.id === f.id)
     await loadFavorites()
     if (signal?.aborted) return
@@ -892,8 +913,10 @@ async function removeFavorite(f: FavoritePlace) {
 function star(name: string, at: LatLng) {
   const signal = writeSignal()
   guard(async () => {
+    if (props.writesBlocked || signal?.aborted) return
     try {
       const { favorite: made } = await createFavorite({ name: name.slice(0, 30), lat: at.lat, lng: at.lng, radius: FAVORITE_RADIUS.default }, signal)
+      if (signal?.aborted) return
       await loadFavorites()
       if (signal?.aborted) return
       tab.value = 'favorites'

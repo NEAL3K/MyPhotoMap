@@ -5,7 +5,7 @@ import { transientReadError } from '../../utils/photoSync'
 import { cleanFilter, isFilterEmpty } from '../../utils/filterSummary'
 import { fetchAlbumFacets, isReadDenied, queryPhotoIds, type AlbumFacetsResult, type PhotoFilter } from '../../utils/suggestionsApi'
 
-type Source = Pick<ReturnType<typeof usePhotosStore>, 'items' | 'version' | 'loadFailed' | 'refreshing' | 'databaseId' | 'libraryRevision' | 'invalidateLibrary' | 'reload'>
+type Source = Pick<ReturnType<typeof usePhotosStore>, 'items' | 'version' | 'writesInvalid' | 'refreshing' | 'databaseId' | 'libraryRevision' | 'invalidateLibrary' | 'reload'>
 
 // 防抖从输入变化时就作废上一轮。即使请求已发出、服务端忽略取消，也不能提交过期的结果或错误。
 function latestRequest() {
@@ -31,7 +31,7 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
   const activeFilter = ref(initial)
   const hasActiveFilter = computed(() => !isFilterEmpty(activeFilter.value))
   const viewerPhotoId = ref<string | null>(null)
-  const available = computed(() => !store.loadFailed && !store.refreshing)
+  const available = computed(() => !store.writesInvalid && !store.refreshing)
   const photos = computed(() => store.items)
   const query = latestRequest()
   const counts = latestRequest()

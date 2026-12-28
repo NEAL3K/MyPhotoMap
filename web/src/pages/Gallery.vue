@@ -273,7 +273,7 @@
     </SelectionBar>
     <ConfirmDialog v-if="pendingIds" :title="ui('把 {0} 张照片放进垃圾桶？', pendingIds.length)" :confirm-label="ui('放进垃圾桶')"
       danger skip-id="trash.put" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
-    <AlbumToast :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" />
+    <AlbumToast v-if="!viewer?.placeDialogOpen" :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
     <AlbumMenu v-if="cardMenu" :key="cardMenu.id" :items="cardMenu.items" :x="cardMenu.x" :y="cardMenu.y"
@@ -282,7 +282,7 @@
       :photo-ids="pointPicker.ids" @close="pointPicker = null" @notice="notify" />
 
     <!-- 页内照片查看器 -->
-    <PhotoViewer :key="store.libraryRevision" :read-only="locked" v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences @exit="onViewerExit" />
+    <PhotoViewer ref="viewer" :key="store.libraryRevision" :read-only="locked" :read-notice="readNotice" v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences @exit="onViewerExit" />
 
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
     <AlbumCreateDialog v-if="createOpen" :gallery="store" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
@@ -360,6 +360,7 @@ const initialFilter = decodeFilterQuery(route.query)
 const floating = ref(false)
 const barOpen = ref(!isFilterEmpty(initialFilter))
 const filterBarRef = ref<InstanceType<typeof GalleryFilterBar> | null>(null)
+const viewer = ref<InstanceType<typeof PhotoViewer> | null>(null)
 const createOpen = ref(false)
 
 const {

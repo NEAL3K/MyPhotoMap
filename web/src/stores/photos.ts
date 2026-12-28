@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import type { PhotoPlacePatch } from '../composables/appEvents'
-import { subscribeAppEvents } from '../composables/appEvents'
+import { awaitingReconnect, subscribeAppEvents } from '../composables/appEvents'
 import { coalesce, isFullChange, mergePhotos, patchPhotos, transientReadError } from '../utils/photoSync'
 import type { FocalBandKey, LightSlotKey } from '../utils/suggestionsApi'
 
@@ -252,6 +252,8 @@ let reloadSoon: (() => void) | null = null
 let syncing = false
 // 已经处理过的改地名编号：自己发起的改动，接口返回和推送通知只处理先到的那一次
 const seenRevs = new Set<string>()
+// 整批通知先到时，在下一次读取发出前仍可直接应用接口返回的照片。
+const pendingRevs = new Set<string>()
 
 /** 读取照片；给了 ids 就只读这几张 */
 export async function requestPhotos(ids?: string[]): Promise<Photo[]> {
@@ -305,6 +307,9 @@ export const usePhotosStore = defineStore('photos', {
     libraryRevision: 0, // 清库、移除图库、访问失效时，连同在途的筛选请求一起作废
     version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
   }),
+  getters: {
+    writesInvalid: (s) => s.loadFailed || s.mustVerify || awaitingReconnect.value,
+  },
   actions: {
     /**
      * 订阅服务端的改动通知（本窗口、别的窗口、命令行的改动都经这里），已读进来的照片跟着更新。
@@ -320,7 +325,7 @@ export const usePhotosStore = defineStore('photos', {
           if (!this.items.length && !this.version && !this.refreshing && !this.loadFailed) return
           this.invalidateLibrary()
           void this.fetchAll()
-        } else if (e.type === 'photos-changed' && e.rev && e.photos) {
+        } else if (e.type === 'photos-changed' && e.rev) {
           this.applyPlaces(e.rev, e.photos)
         } else if (isFullChange(e)) {
           // 断线期间可能错过移库或重置，重连验证失败时不能沿用旧库。
@@ -346,6 +351,7 @@ export const usePhotosStore = defineStore('photos', {
       missed = false
       reloadSoon = null
       seenRevs.clear()
+      pendingRevs.clear()
       this.loading = false
       this.loadFailed = true
       this.refreshing = false
@@ -355,6 +361,10 @@ export const usePhotosStore = defineStore('photos', {
     // 断线重连、扫描清理期间又发起了普通刷新，也必须等一次完整读取成功才能确认图库有效。
     async load(discardOnFailure = false) {
       const mine = ++requested
+      // 这次快照已经涵盖先到的整批通知。迟到的回执只交还给编辑窗口，
+      // 不再覆盖快照、也不当成读取期间的新改动再读一次。
+      for (const rev of pendingRevs) seenRevs.add(rev)
+      pendingRevs.clear()
       this.refreshing = true
       if (discardOnFailure) this.mustVerify = true
       inFlight++
@@ -399,8 +409,13 @@ export const usePhotosStore = defineStore('photos', {
       if (patchPhotos(this.items, [mark])) this.version++
     },
     /** 改地名的结果写到已读进来的照片上；rev 相同的只处理一次 */
-    applyPlaces(rev: string, photos: PhotoPlacePatch[]) {
+    applyPlaces(rev: string, photos?: PhotoPlacePatch[]) {
       if (seenRevs.has(rev)) return
+      if (!photos) {
+        pendingRevs.add(rev)
+        this.reload()
+        return
+      }
       seenRevs.add(rev)
       if (inFlight) missed = true
       patchPhotos(this.items, photos)

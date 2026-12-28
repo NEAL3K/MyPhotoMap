@@ -205,7 +205,7 @@ test('清库后同号地点不能直接建册，保留名称说明和普通条�
     return Response.json({ id: 1 })
   })
   const gallery = reactive({
-    refreshing: false, loadFailed: false, items: [{ id: 'a' }], version: 1, databaseId: 'old', libraryRevision: 0,
+    refreshing: false, loadFailed: false, items: [{ id: 'a' }], version: 1, databaseId: 'old', libraryRevision: 0, writesInvalid: false,
   })
   const other = { edited: false, cities: ['示例甲'], hasRaw: true }
   const initialFilter = { ...other, placeGroupIds: [1, 2] }
@@ -225,6 +225,11 @@ test('清库后同号地点不能直接建册，保留名称说明和普通条�
   vm.name = '合成'
   vm.description = '说明'
   const enter = () => vm.onEnter({ target: new Input(), preventDefault() {} })
+  gallery.writesInvalid = true
+  enter()
+  await setImmediate()
+  assert.deepEqual(writes, [])
+  gallery.writesInvalid = false
   gallery.libraryRevision++
   gallery.version++
   gallery.loadFailed = true

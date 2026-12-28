@@ -195,10 +195,19 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     db.prepare('DELETE FROM trash WHERE photoId = ?').run(rawId)
     db.prepare('DELETE FROM photos WHERE id = ?').run(rawId)
   })()
-  for (const [dir, key] of [[PATHS.THUMBS_BASE_PATH, raw.thumbnailKey], [PATHS.MINI_THUMBS_BASE_PATH, raw.miniThumbnailKey]] as const) {
-    if (key) fs.rmSync(safeJoin(dir, key), { force: true })
+  for (const [dir, key] of [
+    [PATHS.THUMBS_BASE_PATH, raw.thumbnailKey],
+    [PATHS.MINI_THUMBS_BASE_PATH, raw.miniThumbnailKey],
+    [PATHS.SCREEN_PREVIEWS_BASE_PATH, raw.previewKey],
+  ] as const) {
+    if (!key) continue
+    // 事务已提交。单个缓存删不掉仍要处理其余缓存，并通知各窗口撤下旧编号。
+    try {
+      fs.rmSync(safeJoin(dir, key), { force: true })
+    } catch (e) {
+      console.warn('[Scan] RAW cache cleanup failed', rawId, key, (e as NodeJS.ErrnoException).code)
+    }
   }
-  removeScreenPreview(raw.previewKey)
 }
 
 function movePairKey(fileName: string, fileSize: number, lastModified: string): string {

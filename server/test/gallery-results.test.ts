@@ -3,7 +3,10 @@ import test, { describe, it, type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, nextTick, ref } from 'vue'
-import { placeWriteSignal } from '../../web/src/components/gallery/place/placeWrites'
+import { useNotice } from '../../web/src/composables/useNotice'
+import { awaitingReconnect } from '../../web/src/composables/appEvents'
+import { addToAlbum, albumPhotoGuard, createAlbum } from '../../web/src/utils/albumsApi'
+import { placeWriteSignal, viewerPlaceEditor } from '../../web/src/components/gallery/place/placeWrites'
 import { fillPlaces, restoreFill, restoreName } from '../../web/src/utils/placesApi'
 import { useGalleryResults } from '../../web/src/components/gallery/useGalleryResults'
 import { usePhotosStore } from '../../web/src/stores/photos'
@@ -406,6 +409,112 @@ test('换库后迟到的成片标记不能改到同编号的新照片', async t 
 })
 
 describe('大图地点写入与撤销', () => {
+  it('同库重试保留地点编辑，拒绝旧撤销，失去照片或换库才关闭', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    let reply: Response
+    t.mock.method(globalThis, 'fetch', async () => reply)
+    const filterFailed = ref(false)
+    const { open, signal } = scope.run(() => viewerPlaceEditor(
+      () => store.writesInvalid || filterFailed.value,
+      () => store.items.find(p => p.id === 'a')?.id,
+      () => store.refreshing || store.writesInvalid || filterFailed.value,
+    ))!
+
+    for (const reason of ['删除', '权限', '换库']) {
+      reply = Response.json([{ id: 'a' }])
+      await store.fetchAll()
+      open.value = true
+      const saved = signal()
+      reply = new Response('busy', { status: 503 })
+      await store.fetchAll()
+      assert.ok(open.value && saved.aborted && signal().aborted)
+      filterFailed.value = true
+      reply = Response.json([{ id: 'a' }])
+      await store.fetchAll()
+      assert.ok(open.value && signal().aborted)
+      filterFailed.value = false
+      assert.ok(open.value && !signal().aborted && saved.aborted)
+
+      if (reason === '换库') store.invalidateLibrary()
+      reply = reason === '权限' ? new Response(null, { status: 403 })
+        : Response.json([{ id: reason === '删除' ? 'b' : 'a' }])
+      await store.fetchAll()
+      assert.equal(open.value, false, reason)
+    }
+  })
+
+  it('重读仅暂停新写入，切图、退出、筛选失败和断线重验作废旧回执', async t => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    const photoId = ref<string | undefined>('a')
+    const filterFailed = ref(false)
+    const editor = scope.run(() => viewerPlaceEditor(
+      () => store.writesInvalid || filterFailed.value, () => photoId.value, () => store.refreshing,
+    ))!
+    const saved = editor.start()
+    store.refreshing = true
+    await assert.rejects(restoreFill([], editor.start()), { name: 'AbortError' })
+    store.refreshing = false
+    assert.equal(editor.start(), saved)
+    assert.equal(saved.aborted, false)
+    for (const id of ['b', undefined, 'a']) {
+      const previous = editor.start()
+      photoId.value = id
+      assert.ok(previous.aborted)
+    }
+    const previous = editor.start()
+    filterFailed.value = true
+    filterFailed.value = false
+    assert.ok(previous.aborted)
+    const current = editor.start()
+    t.mock.method(globalThis, 'fetch', async () => Response.json([{ id: 'a' }]))
+    const verifying = store.load(true)
+    assert.ok(current.aborted && editor.start().aborted)
+    await verifying
+    assert.ok(current.aborted && !editor.start().aborted)
+  })
+
+  it('隐藏撤销时暂停倒计时，恢复后只剩原来的时间，过期或被替换的按钮不能执行', t => {
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let now = 0
+    t.mock.method(performance, 'now', () => now)
+    const blocked = ref(false)
+    const { notice, notify } = scope.run(() => useNotice(100, 10000, () => blocked.value))!
+    let clicks = 0
+    const show = () => {
+      notify('已保存', false, { label: '撤销', run: () => { clicks++ } })
+      return notice.value!.action!.run
+    }
+    const first = show()
+    now = 8000
+    t.mock.timers.tick(8000)
+    blocked.value = true
+    t.mock.timers.tick(20000)
+    first()
+    assert.equal(clicks, 0)
+    blocked.value = false
+    t.mock.timers.tick(1999)
+    assert.ok(notice.value)
+    t.mock.timers.tick(1)
+    assert.equal(notice.value, null)
+    first()
+    blocked.value = true
+    const old = show()
+    t.mock.timers.tick(20000)
+    blocked.value = false
+    const latest = show()
+    old()
+    latest()
+    assert.equal(clicks, 1)
+  })
+
   it('只读时不发写请求，重试成功也不能重新使用旧撤销；独立地点窗口不受影响', async (t) => {
     setActivePinia(createPinia())
     const store = usePhotosStore()
@@ -456,6 +565,40 @@ describe('大图地点写入与撤销', () => {
   })
 })
 
+describe('新建相册后加入照片', () => {
+  it('普通刷新继续加入，换库、断线、重新获取令牌或分批时作废旧编号', async t => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    const sent: string[][] = []
+    let mode = ''
+    t.mock.method(globalThis, 'fetch', async (url: string, opts: RequestInit) => {
+      if (url === '/api/session') return Response.json({ token: 'test' })
+      if (url === '/api/albums') return Response.json({ id: 1, name: '相册' })
+      sent.push(JSON.parse(String(opts.body)).ids)
+      if (mode === '分批' || mode === '重取令牌') store.invalidateLibrary()
+      return mode === '重取令牌' ? new Response(null, { status: 401 }) : Response.json({ changed: 1 })
+    })
+    for (mode of ['刷新', '换库', '断线', '重取令牌', '分批']) {
+      store.loadFailed = false
+      const guard = albumPhotoGuard(store)
+      const creating = createAlbum('相册', guard.check)
+      const album = await creating
+      sent.length = 0
+      if (mode === '换库') store.invalidateLibrary()
+      if (mode === '断线') awaitingReconnect.value = true
+      awaitingReconnect.value = false
+      store.loadFailed = false
+      store.refreshing = true
+      const joining = addToAlbum(album.id, mode === '分批' ? Array(5001).fill('a') : ['a'], guard.check)
+      if (mode === '刷新') assert.equal(await joining, 1)
+      else await assert.rejects(joining, /无法确认照片仍在当前图库/)
+      assert.equal(sent.length, ['换库', '断线'].includes(mode) ? 0 : 1)
+      guard.stop()
+      store.refreshing = false
+    }
+  })
+})
+
 test('同库失效和断线重连保留地点组，重置后只撤下旧组号，迟到的读取、匹配和分面不能恢复', async t => {
   const url = { pg: ['1', '2'], city: '示例', edited: '0', extra: '保留' }
   const initial = decodeFilterQuery(url)
@@ -495,4 +638,22 @@ test('同库失效和断线重连保留地点组，重置后只撤下旧组号�
   assert.deepEqual(ids(), ['b'])
   assert.equal(page.facets.value?.total, 1)
   assert.deepEqual(page.activeFilter.value, other)
+})
+
+test('大批地点通知先到，等待重读时暂停操作，回执不触发第二次读取或覆盖新列表', async t => {
+  const { store, page, tick, list, requests, scope } = setup(t)
+  const editor = scope.run(() => viewerPlaceEditor(() => store.writesInvalid, () => 'a', () => page.locked.value))!
+  const saved = editor.start()
+  store.applyPlaces('batch')
+  assert.ok(page.locked.value && editor.start().aborted && !saved.aborted)
+  tick(250)
+  const pending = list()
+  store.applyPlaces('batch', [{ id: 'a', locationName: '回执' }])
+  await pending.respond([{ id: 'a', locationName: '最新' }])
+  assert.equal(editor.start(), saved)
+  assert.equal(store.items[0].locationName, '最新')
+  store.applyPlaces('batch')
+  tick(500)
+  assert.equal(requests.length, 0)
+  assert.equal(page.locked.value, false)
 })
