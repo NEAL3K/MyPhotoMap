@@ -79,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { ui, uiLabel } from '../../composables/uiText'
+import { englishLabel, ui, uiLabel } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
 import { categories, type CategoryId, type SettingsCategory } from './registry'
 import GeneralPane from './panes/GeneralPane.vue'
@@ -110,7 +110,8 @@ const query = ref('')
 const visibleCategories = computed(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return categories
-  const matches = (label: string) => label.toLowerCase().includes(q) || uiLabel(label).toLowerCase().includes(q)
+  // 切换界面语言时仍保留当前搜索结果和设置页。
+  const matches = (label: string) => label.toLowerCase().includes(q) || englishLabel(label).toLowerCase().includes(q)
   return categories.filter(
     (c) =>
       matches(c.label) ||
@@ -153,7 +154,10 @@ function close() {
 const overlay = useOverlayDismiss(close)
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && props.show && !childModalOpen.value) close()
+  if (e.key !== 'Escape' || !props.show || childModalOpen.value) return
+  // 关闭设置的这次 Esc 不再传给底下的画廊，否则会同时取消照片选择。
+  e.stopPropagation()
+  close()
 }
 
 // 打开期间锁定背景页面：画廊页滚动的是视口，遮罩只挡得住鼠标，挡不住滚轮穿透和键盘滚动

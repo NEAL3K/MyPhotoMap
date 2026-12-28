@@ -1,4 +1,16 @@
 <template>
+  <div class="row language-row">
+    <div class="row-text">
+      <span class="row-label">{{ ui('界面语言') }}</span>
+      <HelpTip :text="ui('地图标注可在「足迹」中单独切换。已保存的地名不变。')" />
+    </div>
+    <SegmentedControl :aria-label="ui('界面语言')" :options="languageOptions" :model-value="languageSetting"
+      @update:model-value="setLanguageSetting">
+      <template #default="{ option }">
+        <span :lang="option.value === 'system' ? undefined : option.value">{{ option.label }}</span>
+      </template>
+    </SegmentedControl>
+  </div>
   <div class="row row-block">
     <div class="row-text">
       <span class="row-label">{{ ui('退出看图') }}</span>
@@ -21,13 +33,20 @@
 </template>
 
 <script setup lang="ts">
-import { ui } from '../../../composables/uiText'
+import { languageSetting, setLanguageSetting, ui, type LanguageSetting } from '../../../composables/uiText'
+import HelpTip from '../HelpTip.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 import ConfirmRestoreRow from '../ConfirmRestoreRow.vue'
 import { useViewerExit, type ViewerExitBehavior } from '../../../composables/viewerExit'
 import TrashDefaultRow from '../../trash/TrashDefaultRow.vue'
 
 const { galleryExitBehavior, setGalleryExitBehavior, albumExitBehavior, setAlbumExitBehavior } = useViewerExit()
+
+const languageOptions: { value: LanguageSetting; label: string }[] = [
+  { value: 'system', get label() { return ui('跟随系统') } },
+  { value: 'zh', label: '中文' },
+  { value: 'en', label: 'English' },
+]
 
 const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
   { value: 'follow', get label() { return ui('定位当前') } },
@@ -36,6 +55,9 @@ const exitOptions: { value: ViewerExitBehavior; label: string }[] = [
 </script>
 
 <style scoped>
+.language-row { flex-wrap: wrap; row-gap: 8px; }
+.language-row .row-text { flex: 0 0 auto; }
+
 .sub-rows {
   margin-top: 10px;
   padding-left: 14px;

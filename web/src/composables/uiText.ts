@@ -1,20 +1,70 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { libText } from '../locales/lib'
 import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
 
-// 网页已有的 lang 决定界面文字。足迹页的中 / En 单独控制地图标注。
-const english = ref(false)
-export const isEnglish = computed(() => english.value)
+type UiLanguage = 'zh' | 'en'
+export type LanguageSetting = UiLanguage | 'system'
+const languageKey = 'ui-language'
+const choice = ref<LanguageSetting | null>(null)
+const current = ref<UiLanguage>('zh')
+export const isEnglish = computed(() => current.value === 'en')
+export const languageSetting = computed(() => choice.value ?? current.value)
 
+function isSetting(value: unknown): value is LanguageSetting {
+  return value === 'system' || value === 'zh' || value === 'en'
+}
+
+function supportedLanguage(tag: string) {
+  try {
+    const language = new Intl.Locale(tag).language
+    if (language === 'en' || language === 'zh') return language
+  } catch { /* 跳过无效的语言标签 */ }
+  return null
+}
+
+function systemLanguage() {
+  for (const tag of window.navigator.languages ?? []) {
+    const language = supportedLanguage(tag)
+    if (language) return language
+  }
+  return supportedLanguage(window.navigator.language) ?? 'zh'
+}
+
+export function setLanguageSetting(value: LanguageSetting) {
+  if (!isSetting(value)) return
+  choice.value = value
+  try { window.localStorage.setItem(languageKey, value) } catch { /* 本次打开仍生效 */ }
+}
+
+// 未选过时沿用页面原有语言。明确选择后同步根标签，供读屏和 :lang 样式使用。
+// 足迹页的中 / En 仍单独控制地图标注。
 export function observeLanguage(root: HTMLElement) {
-  const read = () => { english.value = /^en(?:-|$)/i.test(root.lang) }
-  read()
-  const observer = new MutationObserver(read)
+  const view = typeof window === 'undefined' ? undefined : window
+  let saved: string | null | undefined
+  try { saved = view?.localStorage.getItem(languageKey) } catch { /* 无法读取时沿用页面语言 */ }
+  choice.value = isSetting(saved) ? saved : null
+  const sync = () => {
+    if (!choice.value) {
+      current.value = supportedLanguage(root.lang) ?? 'zh'
+      return
+    }
+    current.value = choice.value === 'system' ? systemLanguage() : choice.value
+    const tag = isEnglish.value ? 'en' : 'zh-CN'
+    if (root.lang !== tag) root.lang = tag
+  }
+  const stop = watch(choice, sync, { immediate: true, flush: 'sync' })
+  const observer = new MutationObserver(sync)
   observer.observe(root, { attributeFilter: ['lang'] })
-  return () => observer.disconnect()
+  const onChange = () => { if (choice.value === 'system') sync() }
+  view?.addEventListener('languagechange', onChange)
+  return () => {
+    stop()
+    observer.disconnect()
+    view?.removeEventListener('languagechange', onChange)
+  }
 }
 
 // 只接收明确的界面文案。照片标题、地名、相册名等原样插入，不能按内容替换。
@@ -333,8 +383,12 @@ export function photoCountText(n: number, zhUnit = '张') {
 }
 
 // 只用于应用内定义的固定标签（如快捷键清单），未收录的标签保留原文。
+export function englishLabel(label: string) {
+  return Object.prototype.hasOwnProperty.call(translations, label) ? translations[label as keyof typeof translations] : label
+}
+
 export function uiLabel(label: string) {
-  return Object.prototype.hasOwnProperty.call(translations, label) ? ui(label as keyof typeof translations) : label
+  return isEnglish.value ? englishLabel(label) : label
 }
 
 export function filterLabel(n: number) {
