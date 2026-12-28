@@ -68,7 +68,7 @@ export function indexSpots(hits: Hit[]) {
   }
 }
 
-export function ringGroup(hits: Hit[], previous: PhotoMarker[] = []) {
+export function ringGroup(hits: Pick<Hit, 'light'>[], previous: PhotoMarker[] = []) {
   const unique = new Map<string, PhotoMarker>()
   const names = new Map<string, number>()
   const covers: PhotoMarker[] = []

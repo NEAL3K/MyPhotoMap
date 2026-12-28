@@ -18,10 +18,10 @@
           :style="{ left: h.x + 'px', top: h.y + 'px', opacity: spotLit(ring, h, ringScale) ? 1 : 0 }" />
       </template>
       <PhotoHoverPreview v-if="bubble" ref="preview" :key="bubble.item.key"
-        :anchor="bubble.button" :marker="bubble.item.marker" :is-cluster="bubble.item.isCluster"
-        :clustered-photos="bubble.item.photos" @hold="previewControl.hold" @leave="previewControl.leave"
+        :anchor="bubble.button" :marker="bubble.item.marker" :group="bubbleCard"
+        :photos="bubble.item.photos" @hold="previewControl.hold" @leave="previewControl.leave"
         @dismiss="dismissBubble" @open="openBubble" />
-      <PhotoHoverPreview v-if="showCard && ring?.group.count" :marker="ring.group.thumbs[0]" :card="card"
+      <PhotoHoverPreview v-if="showCard && ring?.group.count" :card="card"
         @dismiss="clearHover" @open="openRing" />
       <div v-else-if="hovered" class="app-tooltip tooltip-dark is-on light-tip" role="tooltip"
         :style="{ left: `${hovered.x}px`, top: `${hovered.y}px` }">{{ lightLabel(hovered.light) }}</div>
@@ -35,7 +35,7 @@
 <script setup lang="ts">
 import { ui } from '../composables/uiText'
 import { computed, markRaw, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import PhotoHoverPreview from '../components/PhotoHoverPreview.vue'
+import PhotoHoverPreview, { type SpotCard } from '../components/PhotoHoverPreview.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
 import {
@@ -50,7 +50,7 @@ import { useMapCommon } from '../composables/useMapCommon'
 import { useNavStyle } from '../composables/navStyle'
 import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../utils/clustering'
 import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
-import { createBubblePreview, type Bubble } from '../utils/mapBubblePreview'
+import { bubbleGroup, createBubblePreview, type Bubble } from '../utils/mapBubblePreview'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import {
   buildSpots, SPOT_LAYERS, SPOTS_SOURCE_ID, LANDING_MAX_ZOOM, lightDestination, LIGHT_LAYERS, LIGHTS_SOURCE_ID,
@@ -142,12 +142,23 @@ const moveWithThemeLocked = (move: (m: mapboxgl.Map) => void, keyboard = false) 
   move(m)
 }
 
+const spotCard = (group: { name: string; count: number; thumbs: PhotoMarker[] }): SpotCard => ({
+  label: lightLabel(group), name: group.name, count: lightLabel({ name: '', count: group.count }), thumbs: group.thumbs,
+})
 const bubble = shallowRef<Bubble | null>(null)
+const bubbleCard = shallowRef<SpotCard>()
+// 气泡里的照片不带地名和成片标记，按编号取最新的。预览开着时改了这两项也重算，已显示的缩略图尽量不换。
+function refreshBubbleCard() {
+  const item = bubble.value?.item
+  if (!item?.isCluster) { bubbleCard.value = undefined; return }
+  const latest = new Map(markersData.map(p => [p.id, p]))
+  bubbleCard.value = spotCard(bubbleGroup(item.photos.map(p => latest.get(p.id) ?? p), bubbleCard.value?.thumbs))
+}
 const preview = ref<InstanceType<typeof PhotoHoverPreview>>()
 let returnButton: HTMLButtonElement | undefined
 const previewControl = createBubblePreview({
   enabled: () => !!map && !map.isMoving() && markersVisible.value && !onNight.value && !viewerId.value && !opening,
-  display: value => { bubble.value = value },
+  display: value => { bubble.value = value; refreshBubbleCard() },
   focusCard: () => { void nextTick(() => preview.value?.focusFirst()) },
   zoom: zoomToItem,
 })
@@ -302,6 +313,7 @@ const setMarkersData = (list: PhotoMarker[]) => {
     markersEcef.set(toEcef(m.longitude, m.latitude), i * 3)
   })
   invalidateLights()
+  refreshBubbleCard()
 }
 
 function prepareLights() {
@@ -454,8 +466,7 @@ const card = computed(() => {
   const { x, y, group, touch } = ring.value!
   return {
     ...ringCardPosition({ x, y }, innerWidth, innerHeight, NAV_HEIGHT),
-    label: lightLabel(group), name: group.name, touch, thumbs: group.thumbs,
-    count: lightLabel({ name: '', count: group.count }),
+    ...spotCard(group), touch,
   }
 })
 const near = (m: mapboxgl.Map) => lightsShare(m.getZoom(), motionLow.value) < 0.5
@@ -551,6 +562,7 @@ photoStore.$onAction(action => {
       prepareKeyboard()
     }
     refreshRing()
+    refreshBubbleCard()
   })
 })
 

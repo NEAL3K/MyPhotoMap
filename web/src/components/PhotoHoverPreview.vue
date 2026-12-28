@@ -8,39 +8,28 @@
       @pointerenter="!card && emit('hold')" @pointerleave="!card && emit('leave')"
       @keydown.esc.stop="emit('dismiss')" @keydown.tab="onTab"
       @click.stop @dblclick.stop @wheel.stop.prevent>
-      <!-- 聚合点：显示缩略图网格 -->
-      <div v-if="isCluster && clusteredPhotos?.length" class="cluster-preview">
-        <div class="thumbnail-grid">
-          <button type="button"
-            v-for="(photo, index) in displayPhotos"
-            :key="photo.id"
-            class="thumbnail-item"
-            :aria-label="ui('查看第 {0} 张照片', index + 1)"
-            @click="emit('open', photo.id, $event)"
-            :style="{ animationDelay: `${index * 50}ms` }"
-          >
-            <img
-              :src="photo.thumbnailUrl"
-              :alt="photo.title || (isEnglish ? 'Photo' : '照片')"
-              class="thumbnail-image"
-              loading="lazy"
-            />
-          </button>
+      <!-- 夜景光圈和气泡群组共用：代表缩略图、地点和总数 -->
+      <component v-if="spot" :is="card?.touch ? 'button' : 'div'" class="single-preview spot-card"
+        :class="{ 'bubble-card': !card }" :aria-label="card?.label"
+        @click="(!card || card.touch) && emit('open', undefined, $event)">
+        <div class="spot-images" :data-count="spot.thumbs.length">
+          <template v-for="p in spot.thumbs" :key="p.id">
+            <img v-if="card" :src="p.thumbnailUrl" alt="" />
+            <button v-else type="button" :aria-label="ui('查看第 {0} 张照片', photos.findIndex(x => x.id === p.id) + 1)"
+              @click.stop="emit('open', p.id, $event)">
+              <img :src="p.thumbnailUrl" alt="" />
+            </button>
+          </template>
         </div>
-        <button type="button" class="view-group" :aria-label="ui('查看这 {0}', photoCountText(clusteredPhotos.length))" @click="emit('open', undefined, $event)">
-          <span v-if="remainingCount > 0" class="more-indicator">+{{ photoCountText(remainingCount, '张照片') }}</span>
-          <span>{{ ui('查看这 {0}', photoCountText(clusteredPhotos.length)) }}</span>
-        </button>
-      </div>
+        <component :is="card ? 'div' : 'button'" class="spot-label" :aria-label="card ? undefined : spot.label">
+          <span v-tooltip.overflow="card ? '' : spot.name">{{ spot.name }}</span><b>{{ spot.count }}</b>
+        </component>
+      </component>
 
       <!-- 单个照片：显示详细预览 -->
-      <component v-else-if="marker" :is="!card || card.touch ? 'button' : 'div'" class="single-preview"
-        :class="{ 'spot-card': card }" :aria-label="card?.label || marker.title || ui('照片查看')"
-        @click="(!card || card.touch) && emit('open', marker.id, $event)">
-        <div v-if="card" class="spot-images" :data-count="card.thumbs.length">
-          <img v-for="p in card.thumbs" :key="p.id" :src="p.thumbnailUrl" alt="" />
-        </div>
-        <div v-else class="preview-image-container">
+      <button v-else-if="marker" type="button" class="single-preview" :aria-label="marker.title || ui('照片查看')"
+        @click="emit('open', marker.id, $event)">
+        <div class="preview-image-container">
           <img
             :src="marker.thumbnailUrl"
             :alt="marker.title || (isEnglish ? 'Photo' : '照片')"
@@ -48,8 +37,7 @@
             loading="lazy"
           />
         </div>
-        <div v-if="card" class="spot-label"><span>{{ card.name }}</span><b>{{ card.count }}</b></div>
-        <div v-else class="preview-info">
+        <div class="preview-info">
           <h3 v-if="marker.title" class="preview-title">{{ marker.title }}</h3>
           <div class="preview-meta">
             <div v-if="marker.city" class="meta-item">
@@ -70,16 +58,19 @@
             </div>
           </div>
         </div>
-      </component>
+      </button>
     </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
-import { ui, isEnglish, photoCountText } from '../composables/uiText'
+import { ui, isEnglish } from '../composables/uiText'
 import { ref, computed, nextTick, watchPostEffect } from 'vue'
 import { computePosition, flip, shift, offset as floatingOffset, autoUpdate } from '@floating-ui/dom'
 import type { PhotoMarker } from '../utils/clustering'
+
+/** 拼图卡片的内容。夜景光圈和气泡群组共用 */
+export interface SpotCard { label: string; name: string; count: string; thumbs: PhotoMarker[] }
 
 const emit = defineEmits<{
   open: [id?: string, event?: MouseEvent]
@@ -88,18 +79,15 @@ const emit = defineEmits<{
   leave: []
 }>()
 interface Props {
-  card?: { x: number; y: number; width: number; height: number; scale: number; label: string; name: string; count: string; thumbs: PhotoMarker[]; touch: boolean }
-  marker?: PhotoMarker
-  isCluster?: boolean
-  clusteredPhotos?: PhotoMarker[]
+  card?: SpotCard & { x: number; y: number; width: number; height: number; scale: number; touch: boolean } // 夜景光圈
+  group?: SpotCard // 气泡群组，整卡可点，小图各自可点
+  photos?: PhotoMarker[] // 群组的全部照片，按查看器里的顺序
+  marker?: PhotoMarker // 单张
   anchor?: HTMLElement
-  maxThumbnails?: number
 }
 
-const props = withDefaults(defineProps<Props>(), {
-  maxThumbnails: 6,
-  isCluster: false,
-})
+const props = withDefaults(defineProps<Props>(), { photos: () => [] })
+const spot = computed(() => props.card ?? props.group)
 
 const floatingRef = ref<HTMLElement>()
 const floatingStyles = ref<Record<string, string>>({ visibility: 'hidden' })
@@ -118,18 +106,6 @@ function onTab(e: KeyboardEvent) {
   if (e.shiftKey) e.preventDefault()
   emit('dismiss')
 }
-
-// 显示的照片列表（最多 maxThumbnails 张）
-const displayPhotos = computed(() => {
-  if (!props.clusteredPhotos?.length) return []
-  return props.clusteredPhotos.slice(0, props.maxThumbnails)
-})
-
-// 剩余照片数量
-const remainingCount = computed(() => {
-  if (!props.clusteredPhotos?.length) return 0
-  return Math.max(0, props.clusteredPhotos.length - props.maxThumbnails)
-})
 
 // 格式化拍摄日（YYYY-MM-DD，已按拍摄地时间算好）
 const formatDate = (day?: string) => {
@@ -178,22 +154,6 @@ watchPostEffect(cleanup => {
 [data-side="right"]::before { inset: 0 100% 0 -12px; }
 .hover-card-wrapper button { cursor: pointer; border: none; text-align: left; }
 .hover-card-wrapper button:focus-visible { outline: 2px solid #007aff; outline-offset: 2px; }
-.view-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  width: 100%;
-  min-height: 32px;
-  background: transparent;
-  font-size: 14px;
-  color: #171717;
-  padding: 0;
-}
-.view-group span:last-child { margin-left: auto; }
-.view-group:hover span:last-child { text-decoration: underline; }
-.thumbnail-item { min-width: 0; padding: 0; }
 .single-preview:not(.spot-card) { display: block; padding: 0; }
 .preview-title, .meta-item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
@@ -206,66 +166,6 @@ watchPostEffect(cleanup => {
   /* 位置完全由 JS 动态计算 */
   top: 0;
   left: 0;
-}
-
-/* 聚合点预览 */
-.cluster-preview {
-  background: rgba(255, 255, 255, 0.98);
-  backdrop-filter: blur(20px);
-  border-radius: 16px;
-  padding: 12px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12),
-              0 2px 8px rgba(0, 0, 0, 0.08),
-              inset 0 0 0 1px rgba(255, 255, 255, 0.9);
-  width: min(264px, calc(100vw - 16px));
-  max-width: 280px;
-}
-
-.thumbnail-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.thumbnail-item {
-  position: relative;
-  aspect-ratio: 1;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #f5f5f5;
-  animation: thumbnailFadeIn 0.3s ease-out both;
-}
-
-@keyframes thumbnailFadeIn {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.thumbnail-image {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  transition: transform 0.2s ease;
-}
-
-.thumbnail-item:hover .thumbnail-image {
-  transform: scale(1.1);
-}
-
-.more-indicator {
-  text-align: center;
-  font-size: 12px;
-  color: #666;
-  font-weight: 500;
-  padding: 4px 0;
 }
 
 /* 单个照片预览 */
@@ -329,21 +229,12 @@ watchPostEffect(cleanup => {
 }
 
 /* 深色模式 */
-html.dark .cluster-preview,
-html.dark .single-preview:not(.spot-card) {
+html.dark .single-preview:not(.spot-card),
+html.dark .single-preview.bubble-card {
   background: rgba(30, 30, 30, 0.98);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3),
               0 2px 8px rgba(0, 0, 0, 0.2),
               inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-
-html.dark .thumbnail-item {
-  background: #2a2a2a;
-}
-
-html.dark .view-group { color: #f5f5f5; }
-html.dark .more-indicator {
-  color: #aaa;
 }
 
 html.dark .preview-image-container {
@@ -358,8 +249,6 @@ html.dark .meta-item {
   color: #aaa;
 }
 
-html[data-motion="low"] .thumbnail-item { animation: none; }
-html[data-motion="low"] .thumbnail-image { transition: none; }
 @media (max-height: 700px) and (max-width: 550px) {
   .preview-image-container { height: 134px; }
 }
@@ -368,9 +257,6 @@ html[data-motion="low"] .thumbnail-image { transition: none; }
   .single-preview:not(.spot-card) { display: flex; align-items: center; }
   .preview-info { min-width: 0; padding: 6px 10px; }
   .preview-image-container { flex: none; width: 112px; height: 84px; }
-  .cluster-preview { width: 300px; max-width: none; padding: 6px 8px 4px; }
-  .thumbnail-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; margin-bottom: 2px; }
-  .view-group { padding: 0 2px; }
 }
 
 .single-preview.spot-card {
@@ -400,8 +286,8 @@ html[data-motion="low"] .thumbnail-image { transition: none; }
 }
 .spot-images[data-count="1"] { grid-template-columns: 1fr; }
 .spot-images[data-count="2"] { grid-template-columns: 1.5fr 1fr; }
-.spot-images[data-count="3"] img:first-child { grid-row: span 2; }
-.spot-images[data-count="4"] img:first-child { grid-row: span 3; }
+.spot-images[data-count="3"] > :first-child { grid-row: span 2; }
+.spot-images[data-count="4"] > :first-child { grid-row: span 3; }
 .spot-images img { width: 100%; height: 100%; min-height: 0; min-width: 0; object-fit: cover; }
 .spot-label {
   display: flex;
@@ -414,4 +300,30 @@ html[data-motion="low"] .thumbnail-image { transition: none; }
 }
 .spot-label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .spot-label b { flex: none; color: #ffce85; font-variant-numeric: tabular-nums; font-weight: 500; }
+
+/* 标准和卫星的群组：排版与夜景相同，颜色跟随日夜，与单张预览一致。 */
+.single-preview.bubble-card {
+  width: min(292px, calc(100vw - 16px));
+  height: auto;
+  background: rgba(255, 255, 255, 0.98);
+  color: #1a1a1a;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+.bubble-card .spot-images button { min-width: 0; min-height: 0; padding: 0; overflow: hidden; background: #f5f5f5; }
+.bubble-card .spot-images button:focus-visible { outline-offset: -2px; }
+.bubble-card .spot-images img { transition: transform 0.2s ease; }
+.bubble-card .spot-images button:hover img { transform: scale(1.06); }
+.bubble-card .spot-label { width: 100%; background: none; border-radius: 10px; }
+.bubble-card .spot-label:focus-visible { outline-offset: -2px; }
+.bubble-card .spot-label b { color: #666; }
+html.dark .bubble-card { color: #f5f5f5; }
+html.dark .bubble-card .spot-images button { background: #2a2a2a; }
+html.dark .bubble-card .spot-label b { color: #aaa; }
+html[data-motion="low"] .bubble-card .spot-images img { transition: none; }
+/* 横屏高度不够叠放三张小图，改排成一行。 */
+@media (max-height: 500px) and (min-width: 550px) {
+  .bubble-card .spot-images { height: 84px; grid-template: minmax(0, 1fr) / 2.35fr; grid-auto-columns: 1fr; grid-auto-flow: column; }
+  .bubble-card .spot-images > :first-child { grid-row: auto; }
+  .bubble-card .spot-label { padding: 6px 8px; }
+}
 </style>

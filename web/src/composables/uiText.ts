@@ -102,7 +102,6 @@ export const translations = {
   '去设置': 'Open settings',
   '照片': 'Photos',
   '照片群组，{0}': 'Photo group, {0}',
-  '查看这 {0}': 'View all {0}',
   '查看第 {0} 张照片': 'View photo {0}',
   '照片群组': 'Photo group',
   '照片加载失败，请重试': 'Could not load photos. Try again.',

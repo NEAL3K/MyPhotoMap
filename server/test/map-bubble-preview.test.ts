@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createBubblePreview, type Bubble } from '../../web/src/utils/mapBubblePreview'
+import { bubbleGroup, createBubblePreview, type Bubble } from '../../web/src/utils/mapBubblePreview'
 import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
+import type { PhotoMarker } from '../../web/src/utils/clustering'
 import type { MarkerItem } from '../../web/src/utils/mapMarkerPool'
 
 // 只替换 Mapbox 的按钮边界，不需要 WebGL、密钥、定位或照片库。
@@ -123,4 +124,30 @@ test('预览与查看器按同一组编号逐张对应，响应乱序仍能定�
     assert.deepEqual(result, photos)
     assert.throws(() => reconcileSelection(list, photos.slice(1), []))
   }
+})
+
+test('群组卡片：成片占大图，其次取自不同光点，最多四张，总数为整组', () => {
+  const at = (id: string, longitude: number, isFinal = 0): PhotoMarker => ({ id, latitude: 0, longitude, isFinal })
+  const near = Array.from({ length: 6 }, (_, i) => at('a' + i, 0))
+  const photos = [...near, at('b', 1), at('c', 2, 1)]
+  const group = bubbleGroup(photos)
+  assert.equal(group.count, 8)
+  assert.deepEqual(group.thumbs.map(p => p.id), ['c', 'a0', 'b', 'a1'])
+  // 预览开着时多了照片，已显示的四格不换图
+  assert.deepEqual(bubbleGroup([...photos, at('d', 3)], group.thumbs).thumbs, group.thumbs)
+  assert.equal(bubbleGroup(near.slice(0, 2)).thumbs.length, 2)
+})
+
+test('群组地点取全组相同的最小一级，跨地时不写成其中一处', () => {
+  const place = (...rows: [string | null, string | null, string | null][]) => bubbleGroup(rows.map(
+    ([country, city, locationName], i) => ({ id: String(i), latitude: 0, longitude: i, country, city, locationName }),
+  )).name
+  assert.equal(place(['某国', '甲市', '甲地'], ['某国', '甲市', '甲地']), '甲地')
+  assert.equal(place(['某国', '甲市', '甲地'], ['某国', '甲市', '乙地'], ['某国', '甲市', null]), '甲市')
+  assert.equal(place(['某国', '甲市', '同名'], ['某国', '乙市', '同名']), '某国')
+  assert.equal(place(['日本', '新宿区', '甲地'], ['日本', '涩谷区', '乙地']), '东京')
+  assert.equal(place(['某国', '甲市', '甲地'], ['别国', '乙市', '乙地'], ['别国', '乙市', '乙地']), '别国 · 某国')
+  // 有一张查不到地点，不能把另一张的地点当成整组的
+  assert.equal(place(['某国', '甲市', '甲地'], [null, null, null]), '')
+  assert.equal(place([null, null, null], [null, null, null]), '')
 })
