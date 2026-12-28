@@ -203,10 +203,9 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     if (!key) continue
     // 事务已提交。单个缓存删不掉仍要处理其余缓存，并通知各窗口撤下旧编号。
     try {
-      fs.unlinkSync(safeJoin(dir, key))
+      fs.rmSync(safeJoin(dir, key), { force: true })
     } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code
-      if (code !== 'ENOENT') console.warn('[Scan] RAW cache cleanup failed', rawId, key, code)
+      console.warn('[Scan] RAW cache cleanup failed', rawId, key, (e as NodeJS.ErrnoException).code)
     }
   }
 }
