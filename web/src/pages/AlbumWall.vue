@@ -38,7 +38,7 @@
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
                   <p class="meta">{{ formatRange(a.dateFrom, a.dateTo) }}</p>
-                  <p class="meta description" v-tooltip.overflow="a.description">{{ a.description }}</p>
+                  <p class="meta description" v-tooltip.overflow.live="a.description">{{ a.description }}</p>
                 </div>
               </RouterLink>
             </div>
@@ -53,7 +53,7 @@
                 <AlbumStack :urls="[]" empty :enter="enterOf(`a${a.id}`)" />
                 <div class="txt">
                   <h2 class="name">{{ a.name }}</h2>
-                  <p class="meta description" v-tooltip.overflow="a.description">{{ a.description }}</p>
+                  <p class="meta description" v-tooltip.overflow.live="a.description">{{ a.description }}</p>
                 </div>
               </RouterLink>
             </div>
@@ -902,9 +902,12 @@ html[data-motion='low'] .card.enter-born {
 
 .description {
   min-height: 1lh; /* 清空说明后仍保留原来的一行高度 */
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .count {

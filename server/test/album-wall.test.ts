@@ -34,8 +34,16 @@ async function cardText(description: string | null, emptyDescription: string | n
       onDeleted: () => {}, onSplit: () => {},
     }),
   })
-  app.directive('tooltip', {})
+  // 两类卡片都要将未截断的原文交给溢出提示，文字或宽度变化后重新检查。
+  const tips: unknown[] = []
+  app.directive('tooltip', {
+    getSSRProps({ modifiers, value }) {
+      if (modifiers.overflow && modifiers.live) tips.push(value)
+      return {}
+    },
+  })
   const html = await renderToString(app)
+  assert.deepEqual(tips, [description, emptyDescription])
   return Array.from(html.matchAll(/<a\b[^>]*>(.*?)<\/a>/gs), ([, body]) =>
     body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
 }
