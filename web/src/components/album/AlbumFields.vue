@@ -63,10 +63,11 @@
       </div>
 
       <!-- 实时预览（宽版在右栏，紧凑版在最顶部）。摘要区与照片网格的高度固定，任何状态下下面的内容都不动 -->
-      <aside v-else-if="hasPreview" class="pv" :class="{ dim: previewing, 'is-compact': compact }">
+      <aside v-else-if="hasPreview" class="pv" :class="{ dim: previewing && !galleryPreview, 'is-compact': compact }">
         <div class="pv-head" aria-live="polite">
           <p v-if="!dateOk" class="pv-count is-muted">日期范围有误</p>
           <p v-else-if="isEmpty" class="pv-count is-muted">{{ previewEmptyText }}</p>
+          <p v-else-if="galleryPreview && previewing" class="pv-count is-muted">加载中…</p>
           <p v-else-if="previewError" class="pv-count is-err">{{ previewError }}</p>
           <p v-else class="pv-count">
             <span class="pv-lead">{{ coverFor?.albumId ? '相册共' : '将收进' }}</span>
@@ -155,6 +156,8 @@ import FilterSentence from './filter/FilterSentence.vue'
 const emit = defineEmits<{ denied: [] }>()
 const props = withDefaults(defineProps<{
   baseFilter: PhotoFilter | null
+  /** 画廊存成相册时可以直接按当前草稿创建，预览也只能显示这一版范围。 */
+  galleryPreview?: boolean
   /** 传了才能选封面；albumId 省略表示还没建的相册 */
   coverFor?: { albumId?: number } | null
   /** 初始填入的筛选条件（默认等于 baseFilter）；例如从画廊「存成相册」带入时，清空按钮仍能回到空范围 */
@@ -283,6 +286,10 @@ let facetsCtrl: AbortController | null = null
 function ensureFacets(delay = 150) {
   if (!props.baseFilter) return
   if (facetsTimer != null) clearTimeout(facetsTimer)
+  if (props.galleryPreview) {
+    facetsCtrl?.abort()
+    facetsCtrl = null
+  }
   if (!dateOk.value) return
   facetsLoading.value = true
   facetsError.value = ''
@@ -317,7 +324,8 @@ function animateCountTo(target: number) {
   if (countRaf != null) cancelAnimationFrame(countRaf)
   const low = document.documentElement.dataset.motion === 'low'
   const from = displayCount.value
-  if (low || from === target) {
+  // 可以立即按草稿创建时，直接显示准确张数，不从零或上次的张数滚动过渡。
+  if (props.galleryPreview || low || from === target) {
     displayCount.value = target
     return
   }
@@ -392,21 +400,22 @@ watch([sentinelEl, () => tiles.value.length], () => nextTick(observeSentinel), {
 function schedulePreview(delay = 150) {
   if (!hasPreview.value) return
   if (previewTimer != null) clearTimeout(previewTimer)
-  if (!dateOk.value || isEmpty.value) {
+  const canPreview = dateOk.value && !isEmpty.value
+  // 画廊在防抖开始时就撤下旧结果，否则旧请求在这 150ms 内返回还会显示旧张数。
+  if (props.galleryPreview || !canPreview) {
     previewCtrl?.abort()
+    previewCtrl = null
     pageCtrl?.abort()
     gridGen++
     loadingMore = false
     preview.value = null
     tiles.value = []
     hasMore.value = false
-    previewing.value = false
-    previewError.value = ''
     animateCountTo(0)
-    return
   }
   previewError.value = ''
-  previewing.value = true
+  previewing.value = canPreview
+  if (!canPreview) return
   previewTimer = window.setTimeout(async () => {
     previewTimer = null
     previewCtrl?.abort()

@@ -6,6 +6,7 @@
       <AlbumFields
         v-else
         :key="gallery?.version"
+        :gallery-preview="!!gallery"
         @denied="gallery?.invalidateList('failed')"
         v-model:name="name"
         v-model:description="description"
