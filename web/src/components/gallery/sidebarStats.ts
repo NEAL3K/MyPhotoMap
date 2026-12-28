@@ -1,3 +1,4 @@
+import { ui, isEnglish, monthName, photoCountText } from '../../composables/uiText'
 import { photoPoint } from '../../utils/photoPoint'
 import type { DayGroup } from '../../utils/groupPhotosByDate'
 import type { SidebarRange } from '../../composables/sidebarRange'
@@ -38,12 +39,14 @@ const isUnknown = (days: DayGroup[]) => days[0]?.fullDate.startsWith('未知日�
 /** 地图上的日期：「11月3日」，并排的几天「11月9日、7日、6日」（同一行不跨月） */
 export function dayLabel(days: DayGroup[]): string {
     if (!days.length) return ''
-    if (isUnknown(days)) return '未知日期'
+    if (isUnknown(days)) return ui('未知日期')
+    if (isEnglish.value) return `${monthName(days[0].fullDate.split('-')[1])} ${days.map(d => d.date).join(', ')}`
     return `${parseInt(days[0].fullDate.split('-')[1])}月${days.map((d) => `${d.date}日`).join('、')}`
 }
 
 /** 一个位置都没有时的说明 */
 export function noPointsText(days: DayGroup[], range: SidebarRange): string {
+    if (isEnglish.value) return 'No location data for these photos'
     if (isUnknown(days)) return '这些照片没有位置信息'
     if (range === 'month') return '这个月的照片没有位置信息'
     return days.length > 1 ? '这几天的照片没有位置信息' : '这一天的照片没有位置信息'
@@ -52,7 +55,8 @@ export function noPointsText(days: DayGroup[], range: SidebarRange): string {
 /** 天数与张数。按日只看一天、或没有拍摄时间时，不写天数 */
 export function summaryText(days: DayGroup[], range: SidebarRange): string {
     const count = days.reduce((n, d) => n + d.photos.length, 0)
-    if (isUnknown(days) || (range === 'day' && days.length === 1)) return `共 ${count} 张`
+    if (isUnknown(days) || (range === 'day' && days.length === 1)) return isEnglish.value ? photoCountText(count) : `共 ${count} 张`
+    if (isEnglish.value) return `${days.length} ${days.length === 1 ? 'day' : 'days'} · ${photoCountText(count)}`
     return `拍摄 ${days.length} 天 · ${count} 张`
 }
 

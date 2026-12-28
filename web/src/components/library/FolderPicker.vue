@@ -7,9 +7,9 @@
         class="lav-path"
         :class="{ 'is-error': !!browseError }"
         type="text"
-        placeholder="输入或粘贴路径，按回车跳转"
+        :placeholder="ui('输入或粘贴路径，按回车跳转')"
         spellcheck="false"
-        aria-label="文件夹路径"
+        :aria-label="ui('文件夹路径')"
         @keydown.enter.prevent="jumpToInput"
         @input="browseError = ''"
       />
@@ -17,8 +17,8 @@
     <p class="lav-err-slot" :role="browseError ? 'alert' : undefined">{{ browseError }}</p>
 
     <!-- 切换目录时保留旧列表并调暗，避免闪烁；仅首次加载时显示「加载中…」 -->
-    <div ref="listRef" class="lav-list" :class="{ busy: loading && listing }" role="region" aria-label="文件夹列表">
-      <div v-if="!listing" class="lav-empty">{{ loading ? '加载中…' : '' }}</div>
+    <div ref="listRef" class="lav-list" :class="{ busy: loading && listing }" role="region" :aria-label="ui('文件夹列表')">
+      <div v-if="!listing" class="lav-empty">{{ loading ? ui('加载中…') : '' }}</div>
 
       <template v-else>
         <!-- 第一行 ..：返回上一级；盘符根目录的 .. 回到「此电脑」，「此电脑」没有 .. -->
@@ -26,7 +26,7 @@
           v-if="canGoUp"
           type="button"
           class="lav-row lav-parent"
-          aria-label="返回上一级"
+          :aria-label="ui('返回上一级')"
           @click="goUp"
         >
           <svg class="lav-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
@@ -38,7 +38,7 @@
         </button>
 
         <template v-if="listing.shortcuts?.length">
-          <div class="lav-grp">快捷位置</div>
+          <div class="lav-grp">{{ ui('快捷位置') }}</div>
           <button
             v-for="s in listing.shortcuts"
             :key="'s:' + s.path"
@@ -61,7 +61,7 @@
         </template>
 
         <div v-if="listing.shortcuts?.length && listing.entries.length" class="lav-grp">
-          {{ listing.path === null ? '磁盘' : '文件夹' }}
+          {{ listing.path === null ? ui('磁盘') : ui('文件夹') }}
         </div>
 
         <button
@@ -81,7 +81,7 @@
             <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
           </svg>
           <span class="lav-name" v-tooltip.overflow="e.name">{{ e.name }}</span>
-          <span v-if="isCurrent(e.path)" class="lav-tag">当前位置</span>
+          <span v-if="isCurrent(e.path)" class="lav-tag">{{ ui('当前位置') }}</span>
           <svg class="lav-chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor"
             stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
             <path d="M9 6l6 6-6 6" />
@@ -89,7 +89,7 @@
         </button>
 
         <div v-if="!listing.entries.length && listing.path !== null" class="lav-empty">
-          这里没有子文件夹
+          {{ ui('这里没有子文件夹') }}
         </div>
       </template>
     </div>
@@ -100,7 +100,7 @@
         <template v-else-if="blockedHere">{{ blockedHint }}</template>
         <template v-else>{{ emptyHint }}</template>
       </span>
-      <button type="button" class="act-btn quiet" @click="emit('cancel')">取消</button>
+      <button type="button" class="act-btn quiet" @click="emit('cancel')">{{ ui('取消') }}</button>
       <button type="button" class="act-btn primary" :disabled="!canNext" @click="emit('next', selectedPath)">
         {{ nextText }}
       </button>
@@ -109,6 +109,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
+import { displayError } from '../../locales/errors'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { samePath } from '../../utils/folderPath'
 import type { FsDirsResponse } from './types'
@@ -160,7 +162,7 @@ type LoadResult = 'ok' | 'fail' | 'stale'
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
   try {
     const data = await res.json() as any
-    return String(data?.message || data?.error || fallback)
+    return displayError(String(data?.message || data?.error || fallback))
   } catch {
     return fallback
   }
@@ -188,12 +190,12 @@ async function loadDir(target: string | null, nearest = false): Promise<LoadResu
       emit('update:folder', nextPath)
       result = 'ok'
     } else {
-      message = await parseErrorMessage(res, '读取文件夹失败')
+      message = await parseErrorMessage(res, ui('读取文件夹失败'))
       if (seq !== requestSeq || unmounted) return 'stale'
     }
   } catch {
     if (seq !== requestSeq || unmounted) return 'stale'
-    message = '读取文件夹失败：无法连接到服务器'
+    message = ui('读取文件夹失败：无法连接到服务器')
   }
 
   loading.value = false

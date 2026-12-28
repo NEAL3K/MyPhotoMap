@@ -2,10 +2,10 @@
   <!-- 「按需」分支卡片里的「缓存上限」栏：进度条与说明常驻显示，点标题行展开/收起修改上限 -->
   <div class="ocl" :class="{ open }">
     <button type="button" class="ocl-toggle" :aria-expanded="open" @click="open = !open">
-      <span class="ocl-title">按需缓存上限</span>
+      <span class="ocl-title">{{ ui('按需缓存上限') }}</span>
       <span class="ocl-val">
-        <template v-if="limitLoaded">共占用 {{ formatBytes(totalDisplayBytes) }} / {{ formatLimitMb(limitSavedMb) }}</template>
-        <template v-else>读取中…</template>
+        <template v-if="limitLoaded">{{ ui('共占用 {0} / {1}', formatBytes(totalDisplayBytes), formatLimitMb(limitSavedMb)) }}</template>
+        <template v-else>{{ ui('读取中…') }}</template>
       </span>
       <svg class="ocl-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -29,33 +29,33 @@
             v-tooltip="`${seg.label} · ${formatBytes(seg.bytes)}`"></div>
         </template>
       </div>
-      <p class="ocl-hint">所有按需图库共用；超出后先清掉最久没看的</p>
+      <p class="ocl-hint">{{ ui('所有按需图库共用；超出后先清掉最久没看的') }}</p>
     </div>
 
     <div v-if="open" class="ocl-body">
       <!-- 图例 -->
       <div v-if="mode === 'single' && plan.focus" class="ocl-legend">
-        <span><i :style="{ background: plan.focus.color }"></i><b>本图库 {{ formatBytes(plan.focus.bytes) }}</b></span>
-        <span><i class="is-grey"></i>其他按需图库 {{ formatBytes(plan.focus.otherBytes) }}</span>
-        <span><i class="is-free"></i>剩余 {{ formatBytes(plan.freeBytes) }}</span>
+        <span><i :style="{ background: plan.focus.color }"></i><b>{{ ui('本图库 {0}', formatBytes(plan.focus.bytes)) }}</b></span>
+        <span><i class="is-grey"></i>{{ ui('其他按需图库 {0}', formatBytes(plan.focus.otherBytes)) }}</span>
+        <span><i class="is-free"></i>{{ ui('剩余 {0}', formatBytes(plan.freeBytes)) }}</span>
       </div>
       <div v-else class="ocl-legend">
         <span v-for="seg in plan.segments" :key="seg.key">
           <i :style="{ background: seg.color }"></i>{{ seg.label }} {{ formatBytes(seg.bytes) }}
         </span>
-        <span><i class="is-free"></i>剩余 {{ formatBytes(plan.freeBytes) }}</span>
+        <span><i class="is-free"></i>{{ ui('剩余 {0}', formatBytes(plan.freeBytes)) }}</span>
       </div>
 
       <!-- 快捷档位与自定义 MB 输入 -->
       <div class="ocl-ctls">
-        <div class="ocl-presets" role="group" aria-label="按需缓存上限快捷档位">
+        <div class="ocl-presets" role="group" :aria-label="ui('按需缓存上限快捷档位')">
           <button v-for="p in CACHE_PRESETS" :key="p.mb" type="button" class="ocl-chip"
             :class="{ on: limitInputMb === String(p.mb) }" :aria-pressed="limitInputMb === String(p.mb)"
             :disabled="limitBusy" @click="pickPreset(p.mb)">{{ p.label }}</button>
         </div>
         <div class="ocl-custom">
           <input v-model="limitInputMb" class="ocl-input" type="number" min="16" step="64"
-            aria-label="自定义按需缓存上限（MB）" :disabled="limitBusy"
+            :aria-label="ui('自定义按需缓存上限（MB）')" :disabled="limitBusy"
             @blur="saveLimit" @keydown.enter.prevent="saveLimit" />
           <span class="ocl-unit">MB</span>
         </div>
@@ -67,6 +67,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { onDemandCachePlan } from './libraryCachePlan'
@@ -123,7 +124,7 @@ const usedPct = computed(() => {
   return Math.min(100, Math.round((totalDisplayBytes.value / limitBytes.value) * 100))
 })
 
-const barAriaLabel = computed(() => `按需缓存共占用 ${formatBytes(totalDisplayBytes.value)}，上限 ${formatLimitMb(limitSavedMb.value)}`)
+const barAriaLabel = computed(() => ui('按需缓存共占用 {0}，上限 {1}', formatBytes(totalDisplayBytes.value), formatLimitMb(limitSavedMb.value)))
 
 async function loadLimit() {
   try {
@@ -135,7 +136,7 @@ async function loadLimit() {
     limitLoaded.value = true
   } catch (e: any) {
     limitErr.value = true
-    limitMsg.value = `读取上限失败：${e?.message || e}`
+    limitMsg.value = ui('读取上限失败：{0}', e?.message || e)
   }
 }
 
@@ -149,7 +150,7 @@ async function saveLimit() {
   const num = Math.round(Number(limitInputMb.value))
   if (!Number.isFinite(num) || num < 16) {
     limitErr.value = true
-    limitMsg.value = '缓存上限至少为 16 MB'
+    limitMsg.value = ui('缓存上限至少为 16 MB')
     return
   }
   if (num === limitSavedMb.value) {
@@ -158,7 +159,7 @@ async function saveLimit() {
   }
   limitBusy.value = true
   limitErr.value = false
-  limitMsg.value = '保存中…'
+  limitMsg.value = ui('保存中…')
   try {
     const res = await fetch('/api/config/preview-cache-limit', {
       method: 'PUT',
@@ -172,12 +173,12 @@ async function saveLimit() {
     const ev = Number(d.evicted ?? 0)
     const freed = Number(d.freedBytes ?? 0)
     limitMsg.value = ev > 0
-      ? `已保存（已清理 ${ev} 张，腾出 ${formatBytes(freed)}）`
-      : '已保存'
+      ? ui('已保存（已清理 {0} 张，腾出 {1}）', ev, formatBytes(freed))
+      : ui('已保存')
     emit('limit-saved', limitSavedMb.value)
   } catch (e: any) {
     limitErr.value = true
-    limitMsg.value = `保存失败：${e?.message || e}`
+    limitMsg.value = ui('保存失败：{0}', e?.message || e)
   } finally {
     limitBusy.value = false
   }

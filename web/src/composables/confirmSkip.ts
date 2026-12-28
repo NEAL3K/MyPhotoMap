@@ -1,3 +1,4 @@
+import { ui } from './uiText'
 import { computed, ref } from 'vue'
 import { showResult } from './useNotice'
 
@@ -35,7 +36,7 @@ async function sync(choice?: ConfirmChoice | null) {
   } catch {
     if (current === version) skipped.value = []
     if (choice !== undefined) {
-      showResult(choice === null ? '恢复确认弹窗失败' : '保存确认弹窗设置失败', true)
+      showResult(ui(choice === null ? '恢复确认弹窗失败' : '保存确认弹窗设置失败'), true)
       await loadConfirms()
     }
   }

@@ -1,3 +1,4 @@
+import { uiLabel } from './uiText'
 import { computed, ref } from 'vue'
 
 /**
@@ -180,7 +181,7 @@ const KEY_LABELS: Record<string, string> = {
 
 /** 按键的显示文字：字母大写，方向键用箭头 */
 export function keyLabel(key: string): string {
-  if (KEY_LABELS[key]) return KEY_LABELS[key]
+  if (KEY_LABELS[key]) return uiLabel(KEY_LABELS[key])
   return key.length === 1 ? key.toUpperCase() : key
 }
 

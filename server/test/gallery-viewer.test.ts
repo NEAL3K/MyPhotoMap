@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
+import { getAction, useShortcuts } from '../../web/src/composables/shortcuts'
+import { englishLabel } from '../../web/src/composables/uiText'
 import { usePhotosStore, type Photo } from '../../web/src/stores/photos'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
 import { galleryViewerOrder, resultPhotoId } from '../../web/src/utils/galleryViewer'
@@ -14,6 +16,17 @@ function photo(id: string, dateTaken?: string, seqIndex?: number) {
 }
 
 describe('画廊大图的翻看范围', () => {
+  it('范围快捷键的名称、适用条件和冲突提示都能在英文界面显示', () => {
+    const action = getAction('viewer.scope')
+    assert.equal(englishLabel(action.label), 'Switch between filtered results and the entire gallery')
+    assert.equal(englishLabel(action.hint!), 'Only when opened from filtered gallery results')
+    const keys = useShortcuts()
+    const clash = keys.rebind('viewer.scope', keys.keyOf('viewer.portfolio'))
+    assert.equal(clash.reason, 'conflict')
+    assert.equal(englishLabel(clash.by!), 'Toggle edited status')
+    assert.equal(keys.keyOf('viewer.scope'), 'g')
+  })
+
   const photos = [
     photo('unknown'), photo('end', '2025-05-01T00:00:01', 3),
     photo('middle', '2025-04-30T23:59:59', 2), photo('later', '2025-05-01T00:10:00'),

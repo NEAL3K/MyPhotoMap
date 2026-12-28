@@ -6,6 +6,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../../composables/uiText'
 // 「地点」界面里的地图：一枚图钉，可以拖动；常用地点另外画出范围圆和范围内外的照片
 import { ref, watch } from 'vue'
 import mapboxgl from 'mapbox-gl'
@@ -90,7 +91,7 @@ function create(tok: string) {
   const restore = document.createElement('button')
   restore.type = 'button'
   restore.className = 'pm-ghost'
-  restore.setAttribute('aria-label', '放回原来的中心')
+  restore.setAttribute('aria-label', ui('放回原来的中心'))
   restore.innerHTML = '<svg viewBox="0 0 28 36" width="28" height="36" aria-hidden="true"><path d="M14 1C6.8 1 1 6.8 1 14c0 9.4 13 21 13 21s13-11.6 13-21C27 6.8 21.2 1 14 1z" fill="#0005" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/></svg>'
   restore.onclick = () => {
     const v = props.view
@@ -137,7 +138,7 @@ function create(tok: string) {
   handleLabel.className = 'pm-handle-label'
   handleEl.append(handleLabel)
   handleEl.setAttribute('role', 'slider')
-  handleEl.setAttribute('aria-label', '范围半径')
+  handleEl.setAttribute('aria-label', ui('范围半径'))
   handleEl.setAttribute('aria-valuemin', String(FAVORITE_RADIUS.min))
   handleEl.setAttribute('aria-valuemax', String(FAVORITE_RADIUS.max))
   handle.on('dragstart', () => { draggingHandle = true })
@@ -234,7 +235,7 @@ function draw() {
   if (!map || !v) return
   const at: [number, number] = [v.point.lng, v.point.lat]
   if (v.original && ghost) {
-    ghost.getElement().setAttribute('aria-label', v.onPoi ? '取消移动图钉' : '放回原来的中心')
+    ghost.getElement().setAttribute('aria-label', v.onPoi ? ui('取消移动图钉') : ui('放回原来的中心'))
     ghost.setLngLat([v.original.lng, v.original.lat])
     if (!ghost.getElement().isConnected) ghost.addTo(map)
   } else ghost?.remove()
@@ -247,20 +248,22 @@ function draw() {
     el.classList.toggle('is-draggable', v.draggable)
     if (!v.draggable) el.classList.remove('is-dragging')
     el.tabIndex = v.draggable ? 0 : -1
-    el.setAttribute('aria-label', v.draggable ? '图钉，可以拖动' : '图钉')
+    el.setAttribute('aria-label', v.draggable ? ui('图钉，可以拖动') : ui('图钉'))
   }
   if (v.radius != null && handle && handleEl) {
     if (!draggingHandle) handle.setLngLat(eastOf(v.point, v.radius))
     handle.addTo(map)
+    handleEl.setAttribute('aria-label', ui('范围半径'))
     handleEl.setAttribute('aria-valuenow', String(v.radius))
-    handleEl.setAttribute('aria-valuetext', `${v.radius} 米`)
-    handleLabel!.textContent = `${v.radius} 米`
+    handleEl.setAttribute('aria-valuetext', `${v.radius} ${isEnglish.value ? 'm' : '米'}`)
+    handleLabel!.textContent = `${v.radius} ${isEnglish.value ? 'm' : '米'}`
   } else handle?.remove()
   const set = (id: string, features: GeoJSON.Feature[]) => (map?.getSource(id) as mapboxgl.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features })
   set('pm-circle', v.radius == null ? [] : [circle(v.point, v.radius)])
   set('pm-dots', (v.dots ?? []).map((d) => ({ type: 'Feature', properties: { excluded: !!d.excluded, dim: !!d.dim }, geometry: { type: 'Point', coordinates: [d.lng, d.lat] } })))
 }
 
+watch(isEnglish, () => draw())
 watch(() => props.view, (v, old) => {
   if (!v) return
   // 读到密钥时还没有要显示的地点：等有了再创建

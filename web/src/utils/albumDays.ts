@@ -1,3 +1,4 @@
+import { ui, uiLabel } from '../composables/uiText'
 import type { Photo } from '../stores/photos'
 import type { AlbumCluster, LayoutMode } from '../components/album/types'
 import { dayPlaceLabel } from './dayPlaceLabel'
@@ -18,11 +19,11 @@ export function sortByTime(photos: Photo[]): Photo[] {
 
 // 排布方式的名称，抬头的选择器和画布空状态共用
 export const LAYOUT_MODES: { key: LayoutMode; label: string }[] = [
-  { key: 'day', label: '按天' },
-  { key: 'slot', label: '按时段' },
-  { key: 'place', label: '按地点' },
-  { key: 'lens', label: '按镜头' },
-  { key: 'focal', label: '按焦段' },
+  { key: 'day', get label() { return ui('按天') } },
+  { key: 'slot', get label() { return ui('按时段') } },
+  { key: 'place', get label() { return ui('按地点') } },
+  { key: 'lens', get label() { return ui('按镜头') } },
+  { key: 'focal', get label() { return ui('按焦段') } },
 ]
 
 /**
@@ -80,32 +81,32 @@ export function groupAlbumClusters(photos: Photo[], mode: LayoutMode, onlyEdited
       case 'day': {
         // “一天”与画廊、服务端同一规则（拍摄地当地日期）
         const key = photoDayKey(p) ?? UNKNOWN_DAY
-        add(key, key.replace(/-/g, '.'), key === UNKNOWN_DAY ? '未知' : key.slice(5).replace('-', '.'), 0, p)
+        add(key, key === UNKNOWN_DAY ? ui('未知日期') : key.replace(/-/g, '.'), key === UNKNOWN_DAY ? ui('未知') : key.slice(5).replace('-', '.'), 0, p)
         break
       }
       case 'slot': {
         const s = LIGHT_SLOTS.find((x) => x.key === p.lightSlot)
-        if (s) add(s.key, `${s.label} ${s.range}`, s.label, LIGHT_SLOTS.indexOf(s), p)
-        else add('unknown', '未知时段', '未知', LAST, p)
+        if (s) add(s.key, `${uiLabel(s.label)} ${s.range}`, uiLabel(s.label), LIGHT_SLOTS.indexOf(s), p)
+        else add('unknown', ui('未知时段'), ui('未知'), LAST, p)
         break
       }
       case 'place': {
         const v = placeLabel(p)
         if (v) add('p:' + v, v, shortTag(v), 0, p)
-        else add('unknown', '未标地点', '未标地点', LAST, p)
+        else add('unknown', ui('未标地点'), ui('未标地点'), LAST, p)
         break
       }
       case 'lens': {
         const v = p.lensName?.trim()
         if (v) add('l:' + v, v, lensTag(v), 0, p)
-        else add('unknown', '未知镜头', '未知', LAST, p)
+        else add('unknown', ui('未知镜头'), ui('未知'), LAST, p)
         break
       }
       case 'focal': {
         const b = FOCAL_BANDS.find((x) => x.key === p.focalBand)
         if (b) {
-          add(b.key, `${b.label} ${b.range}`, b.label, FOCAL_BANDS.indexOf(b), p)
-        } else add('unknown', '未知焦段', '未知', LAST, p)
+          add(b.key, `${uiLabel(b.label)} ${b.range}`, uiLabel(b.label), FOCAL_BANDS.indexOf(b), p)
+        } else add('unknown', ui('未知焦段'), ui('未知'), LAST, p)
         break
       }
     }

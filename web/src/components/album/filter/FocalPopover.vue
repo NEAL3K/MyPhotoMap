@@ -1,18 +1,18 @@
 <template>
   <div class="fc">
     <div class="fc-head">
-      <span class="fc-title">焦段</span>
+      <span class="fc-title">{{ ui('焦段') }}</span>
       <span v-if="bounds" class="fc-bounds">{{ bounds.min }}–{{ bounds.max }}mm</span>
-      <button type="button" class="fc-clear" :style="hasFocal ? undefined : { visibility: 'hidden' }" :tabindex="hasFocal ? 0 : -1" @click="clearFocal">清空</button>
+      <button type="button" class="fc-clear" :style="hasFocal ? undefined : { visibility: 'hidden' }" :tabindex="hasFocal ? 0 : -1" @click="clearFocal">{{ ui('清空') }}</button>
     </div>
 
     <!-- 14 桶焦距分布小直方图 -->
-    <div v-if="hasHist" class="fc-hist" role="img" aria-label="焦距分布直方图">
+    <div v-if="hasHist" class="fc-hist" role="img" :aria-label="ui('焦距分布直方图')">
       <div
         v-for="(b, i) in histogram"
         :key="i"
         class="fc-bar-wrap"
-        v-tooltip="`${b.label}mm · ${b.count} 张`"
+        v-tooltip="ui('{0}mm · {1} 张', b.label, b.count)"
       >
         <div
           class="fc-bar"
@@ -24,7 +24,7 @@
     </div>
 
     <!-- 五个区间分段按钮 -->
-    <div class="fc-bands" role="group" aria-label="常用焦段区间">
+    <div class="fc-bands" role="group" :aria-label="ui('常用焦段区间')">
       <button
         v-for="b in bands"
         :key="b.key"
@@ -35,7 +35,7 @@
         :aria-pressed="isBandActive(b.key)"
         @click="toggleBand(b.key)"
       >
-        <span class="fc-band-label">{{ b.label }}</span>
+        <span class="fc-band-label">{{ uiLabel(b.label) }}</span>
         <span class="fc-band-range">{{ b.range }}</span>
         <span class="fc-band-n">{{ b.count }}</span>
       </button>
@@ -44,26 +44,26 @@
     <!-- 精确毫米范围（与区间二选一，后操作生效） -->
     <div class="fc-range">
       <label class="fc-field">
-        <span class="sr-only">最小焦距（mm）</span>
+        <span class="sr-only">{{ ui('最小焦距（mm）') }}</span>
         <input
           type="number"
           inputmode="decimal"
           min="0"
           step="1"
-          placeholder="最小"
+          :placeholder="ui('最小')"
           :value="filter.focalMin ?? ''"
           @input="setRange('focalMin', $event)"
         />
       </label>
       <span class="fc-dash" aria-hidden="true">–</span>
       <label class="fc-field">
-        <span class="sr-only">最大焦距（mm）</span>
+        <span class="sr-only">{{ ui('最大焦距（mm）') }}</span>
         <input
           type="number"
           inputmode="decimal"
           min="0"
           step="1"
-          placeholder="最大"
+          :placeholder="ui('最大')"
           :value="filter.focalMax ?? ''"
           @input="setRange('focalMax', $event)"
         />
@@ -74,6 +74,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, uiLabel } from '../../../composables/uiText'
 /**
  * 焦段编辑浮层：上方 14 桶焦距分布小直方图，中间五个区间分段按钮，下方精确 mm 范围。
  * 区间与精确范围二选一，后操作的生效（沿用 #42）。

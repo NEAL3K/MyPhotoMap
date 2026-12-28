@@ -3,23 +3,25 @@
     <!-- 表头在滚动区域之外，列表滚动时不跟着走。提示放在表头里，免得像又一个文件名 -->
     <div class="se-head">
       <span class="se-head-file">
-        文件
+        {{ isEnglish ? 'File' : '文件' }}
         <span role="status" class="se-note" :class="{ 'is-err': failure }">{{ note }}</span>
       </span>
-      <span>原因</span>
-      <button type="button" class="se-link" :disabled="!items.length" @click="copy">{{ copyLabel }}</button>
+      <span>{{ ui('原因') }}</span>
+      <button type="button" class="se-link" :disabled="!items.length" @click="copy">{{ copyLabel || ui('复制列表') }}</button>
     </div>
     <ul v-if="items.length" class="se-scroll">
       <li v-for="item in items" :key="item.rel" class="se-item">
         <span class="se-file" v-tooltip="display(item.path)">{{ display(item.rel) }}</span>
-        <span class="se-why">{{ item.reason }}</span>
-        <button type="button" class="se-link" :aria-label="`打开位置：${display(item.rel)}`" @click="reveal(item.rel)">打开位置</button>
+        <span class="se-why">{{ uiLabel(item.reason) }}</span>
+        <button type="button" class="se-link" :aria-label="ui('打开位置：{0}', display(item.rel))" @click="reveal(item.rel)">{{ ui('打开位置') }}</button>
       </li>
     </ul>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui, uiLabel, isEnglish } from '../../composables/uiText'
+import { displayError } from '../../locales/errors'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { LibraryInfo } from './types'
 
@@ -31,15 +33,15 @@ const items = ref<Item[]>([])
 const total = ref(0)
 const loading = ref(true)
 const failure = ref('')
-const copyLabel = ref('复制列表')
+const copyLabel = ref('')
 let failureTimer: ReturnType<typeof setTimeout> | undefined
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 let seq = 0
 
 const note = computed(() => {
   if (failure.value) return failure.value
-  if (loading.value) return '读取中…'
-  if (total.value > items.value.length) return `只列出前 ${items.value.length.toLocaleString()} 个`
+  if (loading.value) return ui('读取中…')
+  if (total.value > items.value.length) return ui('只列出前 {0} 个', items.value.length.toLocaleString())
   return ''
 })
 
@@ -55,7 +57,7 @@ function fail(text: string) {
 function flashCopy(text: string) {
   copyLabel.value = text
   clearTimeout(copyTimer)
-  copyTimer = setTimeout(() => (copyLabel.value = '复制列表'), 1500)
+  copyTimer = setTimeout(() => (copyLabel.value = ''), 1500)
 }
 
 async function load() {
@@ -63,13 +65,13 @@ async function load() {
   try {
     const res = await fetch(`/api/libraries/scan-errors?root=${encodeURIComponent(props.library.root ?? '')}`)
     const data = await res.json()
-    if (!res.ok) throw new Error(data?.error || String(res.status))
+    if (!res.ok) throw new Error(displayError(data?.error || String(res.status)))
     if (current !== seq) return
     items.value = data.items
     total.value = data.total
     failure.value = ''
   } catch (e) {
-    if (current === seq) failure.value = `读取失败：${(e as Error).message}`
+    if (current === seq) failure.value = ui('读取失败：{0}', (e as Error).message)
   } finally {
     if (current === seq) loading.value = false
   }
@@ -82,18 +84,18 @@ async function reveal(rel: string) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ root: props.library.root, path: rel }),
     })
-    if (!res.ok) fail(`打开失败：${(await res.json().catch(() => null))?.error || res.status}`)
+    if (!res.ok) fail(ui('打开失败：{0}', displayError((await res.json().catch(() => null))?.error || String(res.status))))
   } catch (e) {
-    fail(`打开失败：${(e as Error).message}`)
+    fail(ui('打开失败：{0}', (e as Error).message))
   }
 }
 
 async function copy() {
   try {
-    await navigator.clipboard.writeText(items.value.map((i) => `${display(i.path)}\t${i.reason}`).join('\n'))
-    flashCopy('已复制')
+    await navigator.clipboard.writeText(items.value.map((i) => `${display(i.path)}\t${uiLabel(i.reason)}`).join('\n'))
+    flashCopy(ui('已复制'))
   } catch {
-    flashCopy('复制失败')
+    flashCopy(ui('复制失败'))
   }
 }
 

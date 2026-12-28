@@ -1,33 +1,34 @@
 <template>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">日夜模式</span>
+      <span class="row-label">{{ ui('日夜模式') }}</span>
     </div>
-    <SegmentedControl aria-label="日夜模式" :options="modeOptions" :model-value="dayNight" :disabled="locked"
+    <SegmentedControl :aria-label="ui('日夜模式')" :options="modeOptions" :model-value="dayNight" :disabled="locked"
       @change="onModeClick" />
   </div>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">动效</span>
+      <span class="row-label">{{ ui('动效') }}</span>
     </div>
-    <SegmentedControl aria-label="动效等级" :options="options" :model-value="level" @update:model-value="setLevel" />
+    <SegmentedControl :aria-label="ui('动效等级')" :options="options" :model-value="level" @update:model-value="setLevel" />
   </div>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">夜空</span><HelpTip text="仅在画廊的夜间模式下生效" />
+      <span class="row-label">{{ ui('夜空') }}</span><HelpTip :text="ui('仅在画廊的夜间模式下生效')" />
     </div>
-    <SegmentedControl aria-label="夜空背景" :options="skyOptions" :model-value="sky" @update:model-value="setSky" />
+    <SegmentedControl :aria-label="ui('夜空背景')" :options="skyOptions" :model-value="sky" @update:model-value="setSky" />
   </div>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">导航</span>
+      <span class="row-label">{{ ui('导航') }}</span>
     </div>
-    <SegmentedControl aria-label="导航风格" :options="navOptions" :model-value="navStyle"
+    <SegmentedControl :aria-label="ui('导航风格')" :options="navOptions" :model-value="navStyle"
       @update:model-value="setNavStyle" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 import HelpTip from '../HelpTip.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 import { useMotion, type MotionLevel } from '../../../composables/motion'
@@ -41,20 +42,20 @@ const { sky, setSky } = useNightSky()
 const { navStyle, setNavStyle } = useNavStyle()
 const { setting: dayNight, locked, setDayNight } = useColorMode()
 const navOptions: { value: NavStyle; label: string }[] = [
-  { value: 'ruler', label: '标尺' },
-  { value: 'film', label: '胶片' },
-  { value: 'classic', label: '经典' },
+  { value: 'ruler', get label() { return ui('标尺') } },
+  { value: 'film', get label() { return ui('胶片') } },
+  { value: 'classic', get label() { return ui('经典') } },
 ]
 
 const options: { value: MotionLevel; label: string }[] = [
-  { value: 'high', label: '高' },
-  { value: 'low', label: '低' },
+  { value: 'high', get label() { return ui('高') } },
+  { value: 'low', get label() { return ui('低') } },
 ]
 
 const modeOptions: { value: DayNightSetting; label: string }[] = [
-  { value: 'system', label: '跟随系统' },
-  { value: 'light', label: '日间' },
-  { value: 'dark', label: '夜间' },
+  { value: 'system', get label() { return ui('跟随系统') } },
+  { value: 'light', get label() { return ui('日间') } },
+  { value: 'dark', get label() { return ui('夜间') } },
 ]
 
 // 以被点击按钮的中心作为圆形揭示动画的起点
@@ -64,7 +65,7 @@ function onModeClick(value: DayNightSetting, e: MouseEvent) {
 }
 
 const skyOptions: { value: NightSky; label: string }[] = [
-  { value: 'nebula', label: '星云' },
-  { value: 'milkyway', label: '银河' },
+  { value: 'nebula', get label() { return ui('星云') } },
+  { value: 'milkyway', get label() { return ui('银河') } },
 ]
 </script>

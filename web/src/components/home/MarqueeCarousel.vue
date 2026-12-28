@@ -14,9 +14,9 @@
         <div class="photo-frame" :style="{ '--bg-url': `url(${item.photo.thumbnailUrl})` }">
           <div class="photo-glow"></div>
           <div class="photo-content">
-            <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
+            <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || (isEnglish ? 'Photo' : '照片')" />
             <div class="photo-overlay">
-              <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
+              <div class="photo-title">{{ item.photo.title || ui('未命名') }}</div>
               <div class="photo-date">{{ formatDate(item.photo) }}</div>
             </div>
           </div>
@@ -28,9 +28,9 @@
         <div class="photo-frame" :style="{ '--bg-url': `url(${item.photo.thumbnailUrl})` }">
           <div class="photo-glow"></div>
           <div class="photo-content">
-            <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || '照片'" />
+            <GlitchImage :src="item.photo.thumbnailUrl" :alt="item.photo.title || (isEnglish ? 'Photo' : '照片')" />
             <div class="photo-overlay">
-              <div class="photo-title">{{ item.photo.title || '未命名' }}</div>
+              <div class="photo-title">{{ item.photo.title || ui('未命名') }}</div>
               <div class="photo-date">{{ formatDate(item.photo) }}</div>
             </div>
           </div>
@@ -42,6 +42,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../composables/uiText'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import type { Photo } from '@/stores/photos'
 import { localWallTime } from '@/utils/localDay'
