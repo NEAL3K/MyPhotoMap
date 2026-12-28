@@ -5,7 +5,6 @@
       :style="card ? { left: card.x + 'px', top: card.y + 'px',
         width: card.width + 'px', height: card.height + 'px', transformOrigin: 'top left',
         transform: 'scale(' + card.scale + ')' } : floatingStyles"
-      @pointerenter="!card && emit('hold')" @pointerleave="!card && emit('leave')"
       @keydown.esc.stop="emit('dismiss')" @keydown.tab="onTab"
       @click.stop @dblclick.stop @wheel.stop.prevent>
       <!-- 夜景光圈和气泡群组共用：代表缩略图、地点和总数 -->
@@ -50,8 +49,6 @@ export interface SpotCard { label: string; name: string; count: string; thumbs: 
 const emit = defineEmits<{
   open: [id?: string, event?: MouseEvent]
   dismiss: []
-  hold: []
-  leave: []
 }>()
 interface Props {
   card?: SpotCard & { x: number; y: number; width: number; height: number; scale: number; touch: boolean } // 夜景光圈
@@ -73,8 +70,8 @@ function focusFirst() {
   waitingForFocus = !!floatingStyles.value.visibility
   if (!waitingForFocus) floatingRef.value?.querySelector('button')?.focus({ preventScroll: true })
 }
-const box = () => floatingStyles.value.visibility ? undefined : floatingRef.value?.getBoundingClientRect()
-defineExpose({ focusFirst, box })
+const positioned = () => floatingStyles.value.visibility ? undefined : floatingRef.value
+defineExpose({ focusFirst, element: positioned })
 
 // Teleport 到 body，Tab 离开时先回到气泡，再按原地图顺序移动焦点。
 function onTab(e: KeyboardEvent) {
@@ -110,14 +107,8 @@ watchPostEffect(cleanup => {
 </script>
 
 <style scoped>
-/* 把 12px 间隙也纳入指针停留区，慢慢移入不依赖计时器。 */
-.hover-card-wrapper::before { content: ''; position: absolute; }
-[data-side="top"]::before { inset: 100% 0 -12px; }
-[data-side="bottom"]::before { inset: -12px 0 100%; }
-[data-side="left"]::before { inset: 0 -12px 0 100%; }
-[data-side="right"]::before { inset: 0 100% 0 -12px; }
 /* 定位完成才有 data-side，淡入从正确位置的第一帧开始。夜景没有方向，不参与。
-   只动里层卡片，外框和空隙的停留区不跟着移。 */
+   只动里层卡片，外框的位置不变，判断鼠标在不在里面时不受影响。 */
 [data-side="top"] { --from: 0 4px; }
 [data-side="bottom"] { --from: 0 -4px; }
 [data-side="left"] { --from: 4px 0; }

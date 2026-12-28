@@ -11,18 +11,22 @@ function fixture() {
   let visible: Bubble | null = null
   let focused = 0
   const zoomed: number[] = []
+  const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
+  // 浮框在 A 的正上方，中间空 12 像素。A 占 -28 到 28，右上角的徽章再伸出 8 像素。
+  const thumb = {}
+  const card = { contains: (t: unknown) => t === card || t === thumb, getBoundingClientRect: () => box(-146, -258, 146, -40) }
   const control = createBubblePreview({
     enabled: () => true,
     display: value => { visible = value },
     focusCard: () => { focused++ },
-    cardBox: () => ({ left: -146, right: 146, top: -258, bottom: -40 }),
+    card: () => visible ? card as unknown as HTMLElement : undefined,
     zoom: item => {
       if (!item.isCluster || item.photos.every(p => p.longitude === item.marker.longitude)) return false
       zoomed.push(item.count)
       return true
     },
   })
-  function marker(count: number, same = false) {
+  function marker(count: number, same = false, x = 0, y = 0) {
     const photos = Array.from({ length: count }, (_, i) => ({
       id: 'sample-' + i, latitude: 0, longitude: same ? 0 : i % 2,
     }))
@@ -30,7 +34,12 @@ function fixture() {
       key: String(count), lngLat: [0, 0], marker: photos[0], photos,
       count, isCluster: count > 1, level: 0,
     }
-    const button = Object.assign(new EventTarget(), { setAttribute() {}, matches: () => true })
+    const button = Object.assign(new EventTarget(), {
+      setAttribute() {}, matches: () => true,
+      contains: (t: unknown) => t === button,
+      getBoundingClientRect: () => box(x - 28, y - 28, x + 28, y + 28),
+      children: [{ getBoundingClientRect: () => box(x + 6, y - 36, x + 36, y - 12) }],
+    })
     const release = control.bind(button as unknown as HTMLButtonElement, () => item)
     function send(type: string, props = {}) {
       button.dispatchEvent(Object.assign(new Event(type), {
@@ -42,72 +51,108 @@ function fixture() {
       send('pointerup', { pointerType: 'touch' })
       send('click')
     }
-    return { item, send, release, tap }
+    return { item, send, release, tap, button }
   }
-  return { marker, control, zoomed, count: () => visible?.item.count, focused: () => focused }
+  // 按浏览器的顺序派发：离开旧元素，整页 pointerover，进入新元素，整页 pointermove
+  let under: unknown
+  function mouse(to: ReturnType<typeof marker> | object | null, x = 0, y = 0, buttons = 0) {
+    const at = to && 'button' in to ? to : undefined
+    const e = { pointerType: 'mouse', clientX: x, clientY: y, buttons, target: at?.button ?? to, relatedTarget: to } as unknown as PointerEvent
+    const old = under as ReturnType<typeof marker> | undefined
+    if (to !== under) {
+      control.exit(e)
+      old?.send?.('pointerleave')
+      under = to
+      if (!to) return // 离开窗口
+      control.track(e)
+      at?.send('pointerenter', { clientX: x, clientY: y, buttons })
+    }
+    control.track(e)
+    at?.send('pointermove', { clientX: x, clientY: y, buttons })
+  }
+  return { mouse, card, thumb, marker, control, zoomed, count: () => visible?.item.count, focused: () => focused }
 }
 
-test('鼠标进入立即显示，横移到相邻气泡立即换组，离开后收起', t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const { marker, count } = fixture()
-  const a = marker(128), b = marker(5), single = marker(1)
-  a.send('pointerenter')
+const blank = {}
+
+test('预览与鼠标同步：移入即显示，移到空白、另一个气泡或窗口外立即收起或换组', () => {
+  const { marker, mouse, count } = fixture()
+  const a = marker(128), b = marker(5, false, 60), single = marker(1, true, 200)
+  mouse(a)
   assert.equal(count(), 128)
-  a.send('pointermove', { clientX: 20 })
-  a.send('pointerleave', { clientX: 30 })
-  b.send('pointerenter', { clientX: 30 })
+  mouse(b, 40, 0)
   assert.equal(count(), 5)
-  b.send('pointerleave', { clientX: 60 })
-  single.send('pointerenter', { clientX: 60 })
+  mouse(blank, 100, 0)
+  assert.equal(count(), undefined)
+  mouse(single, 200, 0)
   assert.equal(count(), 1)
-  single.send('pointerleave', { clientX: 90 })
-  t.mock.timers.tick(319)
-  assert.equal(count(), 1)
-  t.mock.timers.tick(1)
+  mouse(null)
   assert.equal(count(), undefined)
 })
 
-test('朝浮框走时擦过相邻气泡保留原组，停下或转向才换，进过浮框后不再按旧方向判断', t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const { marker, control, count } = fixture()
-  const a = marker(128), b = marker(5)
-  function graze() {
-    control.close()
-    a.send('pointerenter')
-    a.send('pointermove', { clientX: 10, clientY: -10 })
-    a.send('pointerleave', { clientX: 20, clientY: -20 })
-    b.send('pointerenter', { clientX: 20, clientY: -20 })
-    assert.equal(count(), 128)
-  }
-  graze()
-  for (let i = 1; i <= 3; i++) {
-    t.mock.timers.tick(60)
-    b.send('pointermove', { clientX: 20 + i * 4, clientY: -20 - i * 4 })
-  }
-  b.send('pointerleave', { clientX: 34, clientY: -36 })
-  t.mock.timers.tick(200) // 停在空隙里
-  control.enterCard()
-  t.mock.timers.tick(500)
+test('气泡、空隙、浮框之间来回都保留，也能直接跳到浮框里的小图；空隙两侧不算', () => {
+  const { marker, mouse, card, thumb, count } = fixture()
+  const a = marker(128)
+  mouse(a)
+  mouse(blank, 0, -34)
+  mouse(blank, 10, -38)
+  mouse(card, 10, -41)
+  mouse(thumb, 20, -100)
+  mouse(blank, 0, -34)
+  mouse(a, 0, -20)
+  mouse(thumb, 90, -200)
   assert.equal(count(), 128)
-  control.leave()
-  b.send('pointerenter', { clientX: 34, clientY: -36 })
-  assert.equal(count(), 5)
-
-  graze()
-  t.mock.timers.tick(80)
-  assert.equal(count(), 5)
-
-  graze()
-  b.send('pointermove', { clientX: 21, clientY: -20 }) // 手抖
+  mouse(a, 34, -34) // 徽章
+  mouse(blank, 34, -38)
   assert.equal(count(), 128)
-  b.send('pointermove', { clientX: 26, clientY: -18, buttons: 1 }) // 按住拖动
-  assert.equal(count(), 128)
-  b.send('pointermove', { clientX: 26, clientY: -18 })
-  assert.equal(count(), 5)
+  mouse(blank, 60, -34) // 浮框下方，但不在气泡与浮框之间
+  assert.equal(count(), undefined)
+  mouse(a)
+  mouse(card, 0, -100)
+  mouse(blank, 0, -300)
+  assert.equal(count(), undefined)
+})
 
-  graze()
+test('空隙里压着另一个气泡：去浮框不换组，出了空隙立即换，回收后不弹出', () => {
+  const { marker, mouse, card, count, control } = fixture()
+  const a = marker(128), b = marker(5, false, 40, -50)
+  mouse(a)
+  mouse(b, 20, -34)
+  assert.equal(count(), 128)
+  mouse(card, 20, -41)
+  assert.equal(count(), 128)
+  mouse(b, 20, -34)
+  mouse(b, 50, -34, 1) // 按住拖动时只收起
+  assert.equal(count(), undefined)
+  control.close()
+  mouse(a)
+  mouse(b, 20, -34)
+  mouse(b, 50, -34)
+  assert.equal(count(), 5)
+  mouse(a)
+  mouse(b, 20, -34)
   b.release()
-  t.mock.timers.tick(500)
+  mouse(blank, 60, -34)
+  assert.equal(count(), undefined)
+})
+
+test('触屏和键盘打开的预览不随鼠标移动收起，鼠标点过的单张仍与悬停同步', () => {
+  const { marker, mouse, count } = fixture()
+  const a = marker(128), single = marker(1, true)
+  a.tap()
+  mouse(blank, 300, 300)
+  mouse(null)
+  assert.equal(count(), 128)
+  single.send('focus')
+  mouse(blank, 300, 300)
+  mouse(null)
+  assert.equal(count(), 1)
+  mouse(single)
+  single.send('pointerdown')
+  single.send('pointerup')
+  single.send('click')
+  assert.equal(count(), 1)
+  mouse(blank, 300, 300)
   assert.equal(count(), undefined)
 })
 

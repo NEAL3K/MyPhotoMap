@@ -19,8 +19,7 @@
       </template>
       <PhotoHoverPreview v-if="bubble" ref="preview" :key="bubble.item.key"
         :anchor="bubble.button" :marker="bubble.item.marker" :place="bubblePlace" :group="bubbleCard"
-        :photos="bubble.item.photos" @hold="previewControl.enterCard" @leave="previewControl.leave"
-        @dismiss="dismissBubble" @open="openBubble" />
+        :photos="bubble.item.photos" @dismiss="dismissBubble" @open="openBubble" />
       <PhotoHoverPreview v-if="showCard && ring?.group.count" :card="card"
         @dismiss="clearHover" @open="openRing" />
       <div v-else-if="hovered" class="app-tooltip tooltip-dark is-on light-tip" role="tooltip"
@@ -163,7 +162,7 @@ const previewControl = createBubblePreview({
   enabled: () => !!map && !map.isMoving() && markersVisible.value && !onNight.value && !viewerId.value && !opening,
   display: value => { bubble.value = value; refreshBubbleCard() },
   focusCard: () => { void nextTick(() => preview.value?.focusFirst()) },
-  cardBox: () => preview.value?.box(),
+  card: () => preview.value?.element(),
   zoom: zoomToItem,
 })
 const pool = createMarkerPool((button, read) => {
@@ -1027,6 +1026,9 @@ onMounted(() => {
   window.addEventListener('keydown', reveal.cancel, true)
   window.addEventListener('blur', resetBubble)
   window.addEventListener('keydown', dismissOnEscape)
+  document.addEventListener('pointerover', previewControl.track, true)
+  document.addEventListener('pointermove', previewControl.track, true)
+  document.addEventListener('pointerout', previewControl.exit, true)
   document.addEventListener('pointerdown', outsideBubble, true)
   document.addEventListener('focusin', outsideBubble, true)
   systemLow.addEventListener('change', reveal.cancel)
@@ -1043,6 +1045,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', reveal.cancel, true)
   window.removeEventListener('blur', resetBubble)
   window.removeEventListener('keydown', dismissOnEscape)
+  document.removeEventListener('pointerover', previewControl.track, true)
+  document.removeEventListener('pointermove', previewControl.track, true)
+  document.removeEventListener('pointerout', previewControl.exit, true)
   document.removeEventListener('pointerdown', outsideBubble, true)
   document.removeEventListener('focusin', outsideBubble, true)
   systemLow.removeEventListener('change', reveal.cancel)

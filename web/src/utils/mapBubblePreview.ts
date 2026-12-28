@@ -33,56 +33,57 @@ export function bubbleGroup(photos: PhotoMarker[], previous?: PhotoMarker[]) {
 type Point = Pick<PointerEvent, 'clientX' | 'clientY'>
 type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
 
-// 从 from 经过 to 一直走下去，会不会碰到浮框
-function leadsInto(from: Point, to: Point, box: Box) {
-  const dx = to.clientX - from.clientX, dy = to.clientY - from.clientY
-  if (!dx && !dy) return false
-  let near = 0, far = Infinity
-  for (const [start, d, low, high] of [[from.clientX, dx, box.left, box.right], [from.clientY, dy, box.top, box.bottom]]) {
-    if (!d) {
-      if (start < low || start > high) return false
-      continue
-    }
-    const a = (low - start) / d, b = (high - start) / d
-    near = Math.max(near, Math.min(a, b))
-    far = Math.min(far, Math.max(a, b))
-  }
-  return near <= far
+// 是否在两个框之间：一个方向取空隙，另一个方向取重叠的部分。留 1 像素容差，抵消取整。
+function between(p: Point, a: Box, b: Box) {
+  const within = (v: number, x: number, y: number) => v >= Math.min(x, y) - 1 && v <= Math.max(x, y) + 1
+  return within(p.clientX, Math.max(a.left, b.left), Math.min(a.right, b.right))
+    && within(p.clientY, Math.max(a.top, b.top), Math.min(a.bottom, b.bottom))
 }
 
-// 同一张地图只保留一个预览和一组计时器。鼠标进入气泡立即显示。
-// 唯一例外：正从当前气泡朝它的浮框走，途中擦过另一个气泡时先不换，停下或转向才换。
+// 同一张地图只保留一个预览。鼠标在气泡、浮框或两者之间的空隙里时显示，离开就收起，不用计时器。
 export function createBubblePreview(actions: {
   enabled: () => boolean
   display: (bubble: Bubble | null) => void
   focusCard: () => void
-  cardBox: () => Box | undefined
+  card: () => Pick<HTMLElement, 'contains' | 'getBoundingClientRect'> | undefined
   zoom: (item: MarkerItem) => boolean
 }) {
   const touchOnly = globalThis.matchMedia?.('(pointer: coarse) and (any-hover: none)')
   let current: Bubble | null = null
-  let pending: HTMLButtonElement | undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let from: Point | undefined // 离开当前气泡前后，鼠标在气泡上的上一个位置
+  let hovering = false // 由鼠标悬停打开。键盘和触屏打开的不随鼠标移动收起
+  let waiting: { button: HTMLButtonElement; show: () => void } | undefined // 空隙里压着的另一个气泡
   let tapped = false
   let restoring = false
 
-  function hold() {
-    clearTimeout(timer)
-    pending = undefined
-  }
   function close() {
-    hold()
+    waiting = undefined
     if (!current) return
     current.button.setAttribute('aria-expanded', 'false')
     current = null
-    from = undefined
+    hovering = false
     tapped = false
     actions.display(null)
   }
-  function leave() {
-    hold()
-    if (current && !tapped) timer = setTimeout(close, 320)
+  function inside(e: PointerEvent) {
+    if (!current) return false
+    const target = e.target as Node | null
+    const { button } = current, card = actions.card()
+    if (button.contains(target) || card?.contains(target)) return true
+    if (!card) return false
+    // 张数徽章伸出气泡，从徽章出去也算
+    const box = card.getBoundingClientRect()
+    return [button, ...button.children].some(el => between(e, el.getBoundingClientRect(), box))
+  }
+  // 整页的 pointerover 和 pointermove 都走这里，先于气泡自己的 pointerenter
+  function track(e: PointerEvent) {
+    if (!hovering || e.pointerType !== 'mouse' || inside(e)) return
+    const next = waiting
+    close()
+    if (!e.buttons) next?.show()
+  }
+  // 整页的 pointerout：没有下一个元素，说明鼠标离开了窗口
+  function exit(e: PointerEvent) {
+    if (hovering && e.pointerType === 'mouse' && !e.relatedTarget) close()
   }
   function focus(button: HTMLButtonElement) {
     restoring = true
@@ -94,8 +95,8 @@ export function createBubblePreview(actions: {
     let down: PointerEvent | undefined
     let ignoreClick = false
 
-    function show(tap = false) {
-      hold()
+    function show(hover = false, tap = false) {
+      waiting = undefined
       const item = read()
       if (!item || !actions.enabled()) return
       if (current?.button !== button) {
@@ -104,25 +105,17 @@ export function createBubblePreview(actions: {
         button.setAttribute('aria-expanded', 'true')
         actions.display(current)
       }
+      hovering = hover
       tapped = tap
-    }
-    function hover(e: PointerEvent) {
-      const box = current && current.button !== button && from && actions.cardBox()
-      if (box && leadsInto(from!, e, box)) {
-        hold()
-        pending = button
-        timer = setTimeout(show, 80) // 途中停在这个气泡上
-      } else show()
-      from = e
     }
 
     button.addEventListener('pointerenter', e => {
       if (e.pointerType !== 'mouse' || touchOnly?.matches || e.buttons || !actions.enabled()) return
-      hover(e)
+      // 空隙里压着另一个气泡时，去浮框的路上不换组
+      if (hovering && current?.button !== button && inside(e)) waiting = { button, show: () => show(true) }
+      else show(true)
     })
-    button.addEventListener('pointerleave', e => {
-      if (e.pointerType === 'mouse' && (pending === button || current?.button === button)) leave()
-    })
+    button.addEventListener('pointerleave', () => { if (waiting?.button === button) waiting = undefined })
     button.addEventListener('pointerdown', e => {
       pointer = e.pointerType
       down = e
@@ -130,10 +123,6 @@ export function createBubblePreview(actions: {
     })
     button.addEventListener('pointermove', e => {
       if (down && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 6) ignoreClick = true
-      if (e.pointerType !== 'mouse' || e.buttons || !from) return
-      if (current?.button === button) from = e
-      // 隔几个像素再判断方向，手抖不算转向
-      else if (pending === button && Math.hypot(e.clientX - from.clientX, e.clientY - from.clientY) >= 4) hover(e)
     })
     button.addEventListener('pointercancel', () => { ignoreClick = true; down = undefined })
     button.addEventListener('pointerup', () => { down = undefined })
@@ -144,10 +133,10 @@ export function createBubblePreview(actions: {
       // 触屏只消费最终的 click，pointerup 不再执行第二遍。
       const touch = !!e.detail && (pointer === 'touch' || pointer === 'pen' || touchOnly?.matches)
       if (touch) ignoreClick = true // 同一轮触摸产生的兼容点击只能消费一次
-      if (touch && (!tapped || current?.button !== button)) return show(true)
+      if (touch && (!tapped || current?.button !== button)) return show(false, true)
       if (!touch && e.detail > 1) return
       if (actions.zoom(item)) close()
-      else show(touch)
+      else show(!touch && !!e.detail, touch)
     })
     button.addEventListener('focus', () => {
       if (!restoring && !down && button.matches(':focus-visible')) show()
@@ -163,15 +152,9 @@ export function createBubblePreview(actions: {
       ignoreClick = true
       down = undefined
       if (current?.button === button) close()
-      else if (pending === button) leave()
+      else if (waiting?.button === button) waiting = undefined
     }
   }
 
-  // 进过浮框后，原来的行进方向不再有意义
-  function enterCard() {
-    hold()
-    from = undefined
-  }
-
-  return { bind, enterCard, leave, close, focus }
+  return { bind, track, exit, close, focus }
 }
