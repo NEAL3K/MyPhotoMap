@@ -1,7 +1,7 @@
 <template>
   <div class="album" :class="{ leaving }">
     <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
-    <header class="album-head">
+    <header class="album-head" :inert="reading">
       <RouterLink to="/albums" class="back-link" :aria-label="ui('返回相册墙')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
         <span>{{ ui('相册') }}</span>
@@ -9,7 +9,7 @@
       <div class="head-main">
         <h1 class="album-title">{{ title }}</h1>
         <AlbumDescription v-if="!splitting && album?.description?.trim()" :key="album.id"
-          ref="description" :text="album.description" />
+          ref="description" v-model:open="reading" :text="album.description" />
         <!-- 拆分的选择状态：已选张数、两个动作和退出。Esc 也能退出 -->
         <div v-if="splitting" class="split-bar" role="toolbar" :aria-label="ui('拆分相册')">
           <p class="split-count" aria-live="polite">{{ ui('拆分 · 已选') }} <b>{{ pickedCount }}</b> {{ photoUnit(pickedCount) }}</p>
@@ -49,14 +49,14 @@
     <AlbumToast :notice="notice" variant="album" />
 
     <!-- 全貌画布：看图时也不卸载，查看器盖在上面，退出后画布还在原处 -->
-    <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
+    <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :inert="reading" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
       :selecting="splitting" :selected="picked" @open="openPhoto" @pick="onPick" @pick-group="togglePickGroup" />
 
     <!-- 画布顶部渐隐：照片平移到抬头和导航下面时不和文字叠在一起 -->
     <div class="top-fade" aria-hidden="true"></div>
 
     <!-- 当前筛选下没有照片 -->
-    <div v-if="!clusters.length" class="empty">
+    <div v-if="!clusters.length" class="empty" :inert="reading">
       <template v-if="photos.length">
         <p class="empty-title">{{ activeN === 1 && onlyEdited ? ui('这本相册还没有成片') : ui('没有符合筛选的照片') }}</p>
         <div class="empty-actions">
@@ -65,6 +65,10 @@
       </template>
       <p v-else class="empty-title">{{ ui('这本相册还是空的') }}</p>
     </div>
+
+    <!-- 扉页：说明的全文盖住抬头和画布，下面的都停用，关上后原样露出来 -->
+    <AlbumReader v-if="reading && album?.description" :key="album.id" v-model:progress="readTo" :album="album" :title="title"
+      :text="album.description" :photo="coverPhoto" @close="closeReader" />
 
     <!-- 看大图：通用查看器，底部换成带齿孔和组间分隔的胶片条（按天排布时是换天日期，其余是分组简称） -->
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" :open-from="openFrom" @exit="onViewerExit">
@@ -91,6 +95,7 @@ import AlbumCanvas from './AlbumCanvas.vue'
 import AlbumDescription from './AlbumDescription.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
 import AlbumLayoutMenu from './AlbumLayoutMenu.vue'
+import AlbumReader from './AlbumReader.vue'
 import AlbumRemovedDrawer from './AlbumRemovedDrawer.vue'
 import AlbumSplitDialog from './AlbumSplitDialog.vue'
 import AlbumToast from './AlbumToast.vue'
@@ -239,9 +244,24 @@ watch(() => props.album?.id, () => {
   clearPendingPulse()
 })
 
-// Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
-// 再收起说明或退出拆分，最后才回相册墙。
+// ---- 扉页：读说明全文 ----
 const description = ref<InstanceType<typeof AlbumDescription> | null>(null)
+const reading = ref(false)
+const readTo = ref(0) // 读到哪里：看完照片再打开时接着读，换相册或改了说明从头读
+const coverPhoto = computed(() => props.photos.find((p) => p.id === props.album?.coverPhotoId))
+
+watch(() => [props.album?.id, props.album?.description], ([id], [oldId]) => {
+  readTo.value = 0
+  if (id !== oldId || !props.album?.description?.trim()) reading.value = false
+})
+
+function closeReader() {
+  reading.value = false
+  nextTick(() => description.value?.focus())
+}
+
+// Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
+// 再关上扉页或退出拆分，最后才回相册墙。
 const router = useRouter()
 
 function onEscape(e: KeyboardEvent) {
@@ -252,8 +272,8 @@ function onEscape(e: KeyboardEvent) {
     t.blur()
     return
   }
-  if (description.value?.close()) return
-  if (splitting.value) exitSplit()
+  if (reading.value) closeReader()
+  else if (splitting.value) exitSplit()
   else router.push('/albums')
 }
 
@@ -664,15 +684,6 @@ onBeforeRouteLeave(() => {
 @media (max-width: 640px) {
   .album {
     --album-head-bottom: 184px;
-    --reading-sheet: clamp(96px, 100dvh - var(--album-head-bottom) - 76px, 49dvh);
-  }
-
-  .album:has(.album-head .description-card) .canvas-layer :deep(.zoom-ctl) {
-    bottom: calc(var(--reading-sheet) + 8px);
-  }
-
-  .album:has(.album-head .description-card) .top-fade {
-    height: min(calc(var(--album-head-bottom) + 28px), 100dvh - var(--reading-sheet) - 42px);
   }
 
   .album-head {

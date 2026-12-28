@@ -6,146 +6,182 @@ import ts from 'typescript'
 import { createRenderer, h, nextTick, ref, type Component } from 'vue'
 import { compileScript, parse } from 'vue/compiler-sfc'
 
-// 直接挂载内页的说明组件。用可控宽度代替排版，检查按钮是否错误地把自己的宽度也扣了进去。
-const componentUrl = new URL('../../web/src/components/album/AlbumDescription.vue', import.meta.url)
-const source = readFileSync(componentUrl, 'utf8')
-const script = compileScript(parse(source).descriptor, { id: 'description', inlineTemplate: true })
-const js = ts.transpile(script.content, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 })
-const componentRequire = createRequire(componentUrl)
-const AlbumDescription: Component = new Function('require', 'exports', js + '\nreturn exports.default')(componentRequire, {})
+// 直接挂载内页的说明一行和扉页。用可控尺寸代替排版，不依赖浏览器。
+function load(name: string): Component {
+  const url = new URL(`../../web/src/components/album/${name}.vue`, import.meta.url)
+  const script = compileScript(parse(readFileSync(url, 'utf8')).descriptor, { id: name, inlineTemplate: true })
+  const js = ts.transpile(script.content, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 })
+  return new Function('require', 'exports', js + '\nreturn exports.default')(createRequire(url), {})
+}
+const AlbumDescription = load('AlbumDescription')
+const AlbumReader = load('AlbumReader')
 const { observeLanguage, setLanguageSetting }: typeof import('../../web/src/composables/uiText') =
-  componentRequire('../../composables/uiText')
+  createRequire(new URL('../../web/src/components/album/AlbumReader.vue', import.meta.url))('../../composables/uiText')
 
-test('相册内页按实际宽度和换行显示全文入口，文末取消渐隐，下拖收起回焦，编辑和字体变化后重新判断', async t => {
-  const text = ref('湖边')
-  let width = 100
-  let lineWidth = 100
-  let resize!: () => void
+type El = {
+  tag?: string, name?: string, text?: string, label?: string, src?: string, classes: string, children: El[], parent?: El,
+  events: Record<string, (e?: unknown) => void>, scrollTop: number, clientHeight: number, scrollHeight: number, offsetHeight: number,
+  box: { width: number, top: number, bottom: number },
+}
+
+function stage(t: test.TestContext, view: () => ReturnType<typeof h>) {
+  let resize = () => {}
   let disconnected = false
   const fonts = new EventTarget()
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: { fonts } })
-  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class {
-    constructor(callback: () => void) { resize = callback }
-    observe() {}
-    unobserve() {}
-    disconnect() { disconnected = true }
-  } })
-  Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: class {
-    observe() {}
-    disconnect() {}
-  } })
-  const stop = observeLanguage({ lang: 'zh-CN' } as HTMLElement)
-  type El = {
-    name?: string, text?: string, label?: string, click?: () => void, scrollTop?: number,
-    clientHeight?: number, scrollHeight?: number, classes?: string,
-    events?: Record<string, (e: Partial<PointerEvent>) => void>
+  const globals = {
+    document: { fonts },
+    getComputedStyle: () => ({ getPropertyValue: () => '20' }),
+    ResizeObserver: class {
+      constructor(callback: () => void) { resize = callback }
+      observe() {}
+      disconnect() { disconnected = true }
+    },
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+    },
   }
-  const nodes = new Map<string, El>()
-  let focus: string | undefined
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value })
+  const stop = observeLanguage({ lang: 'zh-CN' } as HTMLElement)
+  const state = { focus: undefined as string | undefined }
+  const make = (tag?: string) => {
+    const el: El & { focus(): void, getBoundingClientRect(): El['box'] } = {
+      tag, classes: '', children: [], events: {}, scrollTop: 0, clientHeight: 0, scrollHeight: 0, offsetHeight: 0,
+      box: { width: 100, top: 0, bottom: 0 },
+      focus() { state.focus = el.name },
+      getBoundingClientRect: () => el.box,
+    }
+    return el
+  }
+  const detach = (el: El) => { el.parent?.children.splice(el.parent.children.indexOf(el), 1) }
+  const root = make('root')
   const renderer = createRenderer<El, El>({
-    createElement: tag => ({
-      name: tag,
-      focus() { focus = this.name },
-      getBoundingClientRect: () => ({ width: tag === 'span' ? lineWidth : width }),
-    }),
-    createComment: () => ({}), createText: () => ({}), setText() {},
-    setElementText(el, value) { el.text = value },
+    createElement: make, createComment: () => make(),
+    createText: text => Object.assign(make(), { text }),
+    setText(el, text) { el.text = text },
+    setElementText(el, text) { el.text = text },
     patchProp(el, key, _, value) {
       if (key === 'class') {
         el.classes = value
         el.name = value.split(' ')[0]
-      }
-      if (key.startsWith('on')) (el.events ??= {})[key] = value
-      if (key === 'aria-label') el.label = value
-      if (key === 'onClick') el.click = value
+      } else if (key.startsWith('on')) el.events[key] = value
+      else if (key === 'aria-label') el.label = value
+      else if (key === 'src') el.src = value
     },
-    insert(el) { if (el.name) nodes.set(el.name, el) },
-    remove(el) { if (el.name) nodes.delete(el.name) },
-    parentNode: () => null, nextSibling: () => null,
+    insert(el, parent, anchor) {
+      detach(el)
+      el.parent = parent
+      parent.children.splice(anchor ? parent.children.indexOf(anchor) : parent.children.length, 0, el)
+    },
+    remove: detach,
+    parentNode: el => el.parent ?? null,
+    nextSibling: el => el.parent?.children[el.parent.children.indexOf(el) + 1] ?? null,
   })
-  const app = renderer.createApp(() => h(AlbumDescription, { text: text.value }))
+  const find = (name: string, from = root): El | undefined =>
+    from.name === name ? from : from.children.map(el => find(name, el)).find(Boolean)
+  const app = renderer.createApp(view)
   t.after(() => {
     app.unmount()
     stop()
-    Reflect.deleteProperty(globalThis, 'MutationObserver')
-    Reflect.deleteProperty(globalThis, 'document')
-    Reflect.deleteProperty(globalThis, 'ResizeObserver')
+    for (const key of Object.keys(globals)) Reflect.deleteProperty(globalThis, key)
     assert.ok(disconnected)
   })
-  app.mount({})
+  app.mount(root)
+  return { find, state, fonts, resize: async () => { resize(); await nextTick(); await nextTick() } }
+}
+
+test('相册内页按实际宽度和换行显示全文入口，说明改短后关上扉页，字体变化后重新判断', async t => {
+  const text = ref('湖边')
+  const open = ref(false)
+  const { find, state, fonts, resize } = stage(t, () =>
+    h(AlbumDescription, { text: text.value, open: open.value, 'onUpdate:open': (v: boolean) => { open.value = v } }))
   await nextTick()
-  assert.equal(nodes.has('read'), false)
-  width = 99.5
-  resize()
+  const row = find('album-sub')!
+  const line = find('excerpt')!.children[0]
+  assert.equal(find('read'), undefined)
+  row.box.width = 99.5
+  await resize()
+  find('read')!.events.onClick()
   await nextTick()
-  nodes.get('read')!.click!()
-  await nextTick()
-  assert.equal(focus, 'description-body')
-  const panel = nodes.get('description-body')!
-  Object.assign(panel, { clientHeight: 200, scrollHeight: 403, scrollTop: 199 })
-  resize()
-  await nextTick()
-  assert.match(nodes.get('reading')!.classes!, /\bmore\b/)
-  panel.scrollTop = 202.8
-  panel.events!.onScroll({})
-  await nextTick()
-  assert.doesNotMatch(nodes.get('reading')!.classes!, /\bmore\b/)
-  // 短拖、第二根手指、系统取消手势都不能关掉正在读的正文。
-  const grip = nodes.get('grip')!.events!
-  const finger = {
-    pointerId: 1, isPrimary: true, button: 0, clientY: 200,
-    currentTarget: { setPointerCapture() {}, parentElement: { offsetHeight: 300 } } as unknown as HTMLElement,
-  }
-  for (const [type, clientY] of [['pointerup', 220], ['pointercancel', 300]] as const) {
-    grip.onPointerdown(finger)
-    grip.onPointerup({ ...finger, pointerId: 2, type: 'pointerup', clientY: 320 })
-    grip.onPointermove({ ...finger, clientY })
-    grip[type === 'pointerup' ? 'onPointerup' : 'onPointercancel']({ ...finger, type, clientY })
-    await nextTick()
-    assert.equal(nodes.get('description-body'), panel)
-    assert.equal(panel.scrollTop, 202.8)
-  }
-  grip.onPointerdown(finger)
-  grip.onPointerup({ ...finger, type: 'pointerup', clientY: 285 })
-  await nextTick()
-  assert.equal(focus, 'read')
-  assert.equal(nodes.has('description-card'), false)
-  nodes.get('read')!.click!()
-  await nextTick()
-  nodes.get('close')!.click!()
-  await nextTick()
-  assert.equal(focus, 'read')
-  assert.equal(nodes.has('description-card'), false)
-  width = 100
-  resize()
-  await nextTick()
-  assert.equal(nodes.has('read'), false)
-  lineWidth = 120
+  assert.equal(open.value, true)
+  row.box.width = 100
+  await resize()
+  assert.equal(open.value, false)
+  assert.equal(find('read'), undefined)
+  line.box.width = 120
   fonts.dispatchEvent(new Event('loadingdone'))
   await nextTick()
-  assert.ok(nodes.has('read'))
-  lineWidth = 30
+  assert.ok(find('read'))
+  line.box.width = 30
   text.value = '相册设置\n<b>晚霞</b>'
   await nextTick()
-  nodes.get('read')!.click!()
   await nextTick()
-  assert.equal(nodes.get('description-body')!.text, text.value)
-  const body = nodes.get('description-body')!
-  body.scrollTop = 120
-  assert.equal(body.label, '相册说明')
-  setLanguageSetting('en')
-  await nextTick()
-  assert.equal(nodes.get('description-body'), body)
-  assert.equal(body.text, text.value)
-  assert.equal(body.scrollTop, 120)
-  assert.equal(body.label, 'Album description')
-  assert.equal(nodes.get('close')!.label, 'Hide description')
-  assert.equal(focus, 'description-body')
-  setLanguageSetting('zh')
-  await nextTick()
-  assert.equal(body.label, '相册说明')
+  assert.equal(find('read')!.label, '全文')
+  open.value = true
   text.value = '夜色'
   await nextTick()
-  assert.equal(nodes.has('description-card'), false)
-  assert.equal(nodes.has('read'), false)
+  await nextTick()
+  assert.equal(open.value, false)
+  assert.equal(state.focus, undefined)
+})
+
+test('扉页把封面、标题和日期排成一组，接着上次的位置读，坏图只留文字，文末取消渐隐', async t => {
+  const text = ref('\n　　湖边\n<b>风</b>\r\n\r\n \n第二段\n')
+  const progress = ref(0.5)
+  const photo = ref({ id: 'a', thumbnailUrl: '/thumb/a.webp', aspectRatio: 1.5 })
+  let closed = 0
+  const album = { id: 1, dateFrom: '2026-05-16', dateTo: '2026-05-18', photoCount: 24 }
+  const { find, state, resize } = stage(t, () => h(AlbumReader, {
+    album, title: '海风来信', text: text.value, photo: photo.value, progress: progress.value,
+    'onUpdate:progress': (v: number) => { progress.value = v }, onClose: () => { closed++ },
+  }))
+  const page = find('page')!
+  const words = find('words')!
+  Object.assign(page, { clientHeight: 300, scrollHeight: 700, box: { width: 100, top: 0, bottom: 300 } })
+  Object.assign(words, { offsetHeight: 600, box: { width: 100, top: 0, bottom: 420 } })
+  await nextTick()
+  await nextTick()
+  assert.equal(page.scrollTop, 200)
+  assert.equal(state.focus, 'page')
+  const texts = (el: El): string => (el.text ?? '') + el.children.map(texts).join('|')
+  const paragraphs = () => words.children.filter(el => el.tag === 'p').map(texts)
+  assert.deepEqual(paragraphs(), ['　　湖边\n<b>风</b>', '第二段'])
+  assert.equal(find('meta')!.text, '2026.05.16 – 05.18 · 24 张')
+  assert.equal(find('art')!.children.filter(el => el.tag).map(el => el.name).join(), 'cover,caption')
+
+  await resize()
+  const reader = find('album-reader')!
+  assert.match(reader.classes, /\bhas-cover\b.*\blong\b.*\bmore\b/)
+  page.scrollTop = 400
+  words.box.bottom = 220
+  page.events.onScroll()
+  await nextTick()
+  assert.equal(progress.value, 1)
+  assert.doesNotMatch(reader.classes, /\bmore\b/)
+
+  // 切换语言不打断阅读
+  setLanguageSetting('en')
+  await nextTick()
+  assert.equal(find('back')!.label, 'Back to photos')
+  assert.equal(find('meta')!.text, '2026.05.16 – 05.18 · 24 photos')
+  assert.equal(page.scrollTop, 400)
+  setLanguageSetting('zh')
+  await nextTick()
+
+  find('cover')!.events.onError()
+  await nextTick()
+  assert.equal(find('cover'), undefined)
+  assert.equal(find('meta'), undefined)
+  assert.doesNotMatch(reader.classes, /\bhas-cover\b/)
+  photo.value = { id: 'b', thumbnailUrl: '/thumb/b.webp', aspectRatio: 0.67 }
+  await nextTick()
+  assert.equal(find('cover')!.src, '/thumb/b.webp')
+
+  find('back')!.events.onClick()
+  find('end')!.events.onClick()
+  assert.equal(closed, 2)
+  text.value = '改过的说明'
+  await nextTick()
+  assert.equal(page.scrollTop, 0)
+  assert.deepEqual(paragraphs(), ['改过的说明'])
 })
