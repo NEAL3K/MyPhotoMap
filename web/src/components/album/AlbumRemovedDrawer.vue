@@ -47,8 +47,8 @@
                     <img v-if="thumb(row, id)" :src="thumb(row, id)" alt="" loading="lazy" decoding="async" />
                     <span v-else>{{ photo(row, id) ? ui('无缩略图') : ui('已变更') }}</span>
                     <span class="rd-caption" v-tooltip.overflow="photo(row, id)?.title || ''">{{ photo(row, id)?.title }}</span>
-                    <span v-if="row.move && !row.safe.has(id)" class="rd-muted">{{ ui('保持现状') }}</span>
-                    <span v-else-if="row.move && hasFilter" class="rd-muted">{{ row.byRule?.has(id) ? ui('按条件收录') : ui('手动加入') }}</span>
+                    <span v-if="row.move && !row.safe.has(id) && (row.result || !namedPair(row))" class="rd-muted">{{ row.result ? ui('已跳过') : ui('不撤销') }}</span>
+                    <span v-else-if="row.move && row.safe.has(id) && hasFilter" class="rd-muted">{{ row.byRule?.has(id) ? ui('按条件收录') : ui('手动加入') }}</span>
                   </div>
                 </div>
                 <button v-if="expanded.has(row.key) && (expanded.get(row.key) || 0) < row.ids.length" type="button" class="rd-link"
@@ -153,24 +153,32 @@ function action(row: Row) {
   if (!row.move?.undo) return ui('已变更')
   return row.safe.size < row.ids.length ? ui('撤销 {0} 张', row.safe.size) : ui('撤销')
 }
+function namedPair(row: Row) {
+  if (!row.move || row.ids.length !== 2 || row.safe.size !== 1) return
+  const first = photo(row, row.move.safeIds[0])?.title
+  const other = photo(row, row.ids.find(id => !row.safe.has(id))!)?.title
+  if (first && other && first !== other) return { first, other }
+}
 function note(row: Row) {
   const { result, early, move } = row
   if (result) {
     if (early) return result.restored ? ui('已加回「{0}」', props.album.name) : ui('已清除移出记录，照片不符合当前条件。')
-    return result.skipped ? ui('已撤销 {0} 张，{1} 张保持现状。', result.restored, result.skipped) : ui('已撤销 {0} 张。', result.restored)
+    return result.skipped ? ui('已撤销 {0} 张，跳过 {1} 张。', result.restored, result.skipped) : ui('已撤销 {0} 张。', result.restored)
   }
   if (early) {
-    if (!hasFilter.value) return ui('只能加回「{0}」，其他相册不变。', props.album.name)
+    if (!hasFilter.value) return ''
     return early.matchesFilter ? ui('恢复后仅按当前条件收回「{0}」。', props.album.name) : ui('不符合当前条件，仅清除本相册的移出记录。')
   }
   if (!move) return ''
   const skipped = row.ids.length - row.safe.size
-  if (skipped === 1 && row.safe.size === 1) {
-    const first = photo(row, move.safeIds[0])?.title
-    const other = photo(row, row.ids.find(id => !row.safe.has(id))!)?.title
-    if (first && other && first !== other) return ui('可撤销「{0}」，「{1}」保持现状。', first, other)
+  const pair = namedPair(row)
+  if (pair) {
+    if (move.reason === '部分照片的收录已更改') {
+      return ui('只撤回「{0}」。「{1}」后来又被加入或移出过相册。', pair.first, pair.other)
+    }
+    return [ui('只撤回「{0}」，跳过「{1}」。', pair.first, pair.other), move.reason && displayError(move.reason)].filter(Boolean).join(' ')
   }
-  if (skipped) return [move.reason && displayError(move.reason), ui('{0} 张保持现状', skipped)].filter(Boolean).join(' · ')
+  if (skipped) return [move.reason && displayError(move.reason), ui('跳过 {0} 张', skipped)].filter(Boolean).join(' · ')
   const original = move.kept === 1 && photo(row, move.keptIds[0])?.title
   if (original) return ui('「{0}」原本就在目标相册，撤销后仍保留。', original)
   return move.kept ? ui('目标相册原有的 {0} 张会保留。', move.kept) : ''

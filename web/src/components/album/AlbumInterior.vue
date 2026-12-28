@@ -195,7 +195,7 @@ function onSplitDone(source: number, action: 'move' | 'copy', result: SplitResul
       clear()
       try {
         const { restored, skipped } = await undoAlbumMove(source, undo)
-        if (!notice.value && source === props.album?.id) notify(skipped ? ui('已撤销 {0} 张，{1} 张保持现状。', restored, skipped) : ui('已撤销移动 {0} 张照片', restored))
+        if (!notice.value && source === props.album?.id) notify(skipped ? ui('已撤销 {0} 张，跳过 {1} 张。', restored, skipped) : ui('已撤销移动 {0} 张照片', restored))
       } catch (e) {
         if (!notice.value && source === props.album?.id) notify(ui('撤销失败：{0}', (e as Error).message), true)
       }
