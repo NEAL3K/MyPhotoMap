@@ -32,9 +32,13 @@ picksRouter.post('/', route(async (req, res) => {
   writing = true
   try {
     const result = await putPicks(req.body, controller.signal)
+    broadcastEvent({ type: 'picks-changed' })
     if (!res.destroyed) res.json(result)
+  } catch (error) {
+    // 中途停止时前几项可能已经登记。请求校验不通过则没有任何文件操作，不通知。
+    if (error instanceof ApiError && error.status === 503) broadcastEvent({ type: 'picks-changed' })
+    throw error
   } finally {
     writing = false
-    broadcastEvent({ type: 'picks-changed' })
   }
 }))

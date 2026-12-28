@@ -6,6 +6,7 @@ import { after, before, describe, it } from 'node:test'
 import express, { type Router } from 'express'
 import WebSocket from 'ws'
 import { useTempHome } from './helpers'
+import { twoTone } from './rawFixture'
 
 /**
  * 改了数据就要通知已打开的界面。src/routes/ 里每个 POST / PUT / PATCH / DELETE 接口都必须在下面的 CASES 里登记：
@@ -27,6 +28,8 @@ const { setPreviewMode } = await import('../src/services/librarySettings')
 const { fillPlaces } = await import('../src/services/placeFill')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
+const { pickColumns, pickVersion } = await import('../src/services/picks')
+const { pickStamp } = await import('../src/services/pickWindows')
 
 prepareDB()
 
@@ -55,6 +58,7 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
+  'POST /api/picks/preview': '只读：放入前按格式偏好列出文件',
   'POST /api/albums/preview': '只读：新建前预览',
   'POST /api/albums/preview/page': '只读：预览分批读取',
   'POST /api/albums/cover/preview': '只读：封面预览',
@@ -137,6 +141,22 @@ const LIBRARY = ['photos-changed', 'suggestions-changed']
 const copy = () => duplicatePreset('trip', {}).id
 
 const CASES: Record<string, Case> = {
+  'POST /api/picks': {
+    sends: ['picks-changed'],
+    ok: async () => {
+      // Windows 核实真实的临时文件，其他系统也要收到这一轮的核对结果（路径不支持）。
+      const id = 'a'.repeat(40)
+      const file = `${root}/sample.jpg`
+      fs.mkdirSync(root, { recursive: true })
+      fs.writeFileSync(file, await twoTone(24, 16), { flag: 'wx' })
+      const db = getDB()
+      db.prepare('INSERT INTO photos (id, storageKey, scanRoot) VALUES (?, ?, ?)').run(id, file, root)
+      db.prepare('INSERT INTO pick_sources (photoId, mainStamp) VALUES (?, ?)').run(id, pickStamp(fs.statSync(file, { bigint: true })))
+      const row = db.prepare(`SELECT ${pickColumns} WHERE p.id=?`).get(id) as Parameters<typeof pickVersion>[0]
+      return { url: '/api/picks', body: { mode: 'raw', photos: [{ id, version: pickVersion(row) }] } }
+    },
+    bad: post('/api/picks', { mode: 'raw', photos: [] }),
+  },
   'POST /api/albums': { sends: ['albums-changed'], ok: post('/api/albums', { name: 'a' }), bad: post('/api/albums', {}) },
   'PATCH /api/albums/:id': onAlbum('', () => ({ name: 'b' })),
   'DELETE /api/albums/:id': onAlbum('', () => undefined),
@@ -331,6 +351,9 @@ describe('改数据的接口都登记了通知', () => {
       const ok = await send(method, c.ok)
       assert.ok(ok.status < 400 || ok.status === c.okStatus, `成功请求返回 ${ok.status} ${ok.text}`)
       assert.deepEqual(ok.types, [...c.sends].sort(), '成功后收到的通知不对')
+      if (route === 'POST /api/picks' && process.platform === 'win32') {
+        assert.deepEqual(JSON.parse(ok.text), { added: 1, existing: 0, problems: [] })
+      }
       const bad = await send(method, c.bad)
       assert.ok(bad.status >= 400, `失败请求返回 ${bad.status} ${bad.text}`)
       assert.deepEqual(bad.types, [], '失败了不该通知')
