@@ -7,9 +7,9 @@
         <span>{{ ui('相册') }}</span>
       </RouterLink>
       <div class="head-main">
-        <h1 class="album-title">{{ title }}</h1>
+        <h1 ref="titleEl" class="album-title" tabindex="-1">{{ title }}</h1>
         <AlbumDescription v-if="!splitting && album?.description?.trim()" :key="album.id"
-          ref="description" v-model:open="reading" :text="album.description" />
+          ref="description" :open="reading" @update:open="$event ? (reading = true) : stopReading(false)" :text="album.description" />
         <!-- 拆分的选择状态：已选张数、两个动作和退出。Esc 也能退出 -->
         <div v-if="splitting" class="split-bar" role="toolbar" :aria-label="ui('拆分相册')">
           <p class="split-count" aria-live="polite">{{ ui('拆分 · 已选') }} <b>{{ pickedCount }}</b> {{ photoUnit(pickedCount) }}</p>
@@ -106,6 +106,7 @@ import { groupAlbumClusters } from '../../utils/albumDays'
 import { activeCount, applyFilter, computeFacets, emptyFilter, pruneFilter } from '../../utils/albumFilter'
 import { useViewerExit } from '../../composables/viewerExit'
 import { useMotion } from '../../composables/motion'
+import { returnReaderFocus } from '../../composables/readerFocus'
 import { useNotice } from '../../composables/useNotice'
 
 const props = defineProps<{
@@ -246,19 +247,23 @@ watch(() => props.album?.id, () => {
 
 // ---- 扉页：读说明全文 ----
 const description = ref<InstanceType<typeof AlbumDescription> | null>(null)
+const titleEl = ref<HTMLElement | null>(null)
 const reading = ref(false)
 const readTo = ref(0) // 读到哪里：看完照片再打开时接着读，换相册或改了说明从头读
 const coverPhoto = computed(() => props.photos.find((p) => p.id === props.album?.coverPhotoId))
 
 watch(() => [props.album?.id, props.album?.description], ([id], [oldId]) => {
   readTo.value = 0
-  if (id !== oldId || !props.album?.description?.trim()) reading.value = false
+  if (id !== oldId || !props.album?.description?.trim()) stopReading(false)
 })
 
-function closeReader() {
-  reading.value = false
-  nextTick(() => description.value?.focus())
+// 焦点回到「全文」；说明改短、清空或窗口变宽后它已经不在，就回到标题
+function stopReading(manual: boolean) {
+  if (!reading.value) return
+  returnReaderFocus(() => { reading.value = false }, () => description.value?.trigger ?? titleEl.value, manual)
 }
+
+const closeReader = () => stopReading(true)
 
 // Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
 // 再关上扉页或退出拆分，最后才回相册墙。
@@ -594,6 +599,17 @@ onBeforeRouteLeave(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 只在关上扉页、「全文」已不在时接住焦点 */
+.album-title:focus {
+  outline: none;
+}
+
+.album-title:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  border-radius: 3px;
 }
 
 /* 标题仍优先，极长时保留间距和「全文」的点击范围。 */

@@ -118,7 +118,7 @@ const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ?
   visibility: hidden;
 }
 
-/* 相册墙文字压在走马灯上：相册名 / 日期 / 张数加一层极轻的底色晕和文字阴影，年份大字同样处理 */
+/* 相册墙文字压在走马灯上：相册名 / 日期 / 说明加一层极轻的底色晕和文字阴影，年份大字同样处理 */
 .album-shell :deep(.wall .txt) {
   border-radius: 4px;
   background: color-mix(in srgb, var(--p-bg) 42%, transparent);

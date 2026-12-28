@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import ts from 'typescript'
-import { createRenderer, h, nextTick, ref, type Component } from 'vue'
+import { createRenderer, h, nextTick, ref, watch, type Component } from 'vue'
 import { compileScript, parse } from 'vue/compiler-sfc'
 
 // 直接挂载内页的说明一行和扉页。用可控尺寸代替排版，不依赖浏览器。
@@ -16,6 +16,8 @@ function load(name: string): Component {
   return new Function('require', 'exports', js + '\nreturn exports.default')(
     (id: string) => (id === 'vue-router' ? { RouterLink: Object.assign(link, { props: ['to'] }) } : real(id)), {})
 }
+const { returnReaderFocus }: typeof import('../../web/src/composables/readerFocus') =
+  createRequire(new URL('../../web/src/components/album/AlbumReader.vue', import.meta.url))('../../composables/readerFocus')
 const AlbumDescription = load('AlbumDescription')
 const AlbumReader = load('AlbumReader')
 const AlbumCardDescription = load('AlbumCardDescription')
@@ -94,7 +96,7 @@ function stage(t: test.TestContext, view: () => ReturnType<typeof h>) {
   return { find, state, fonts, resize: async () => { resize(); await nextTick(); await nextTick() } }
 }
 
-test('相册内页按实际宽度和换行显示全文入口，说明改短后关上扉页，字体变化后重新判断', async t => {
+test('相册内页按实际宽度和换行显示全文入口，变宽和字体变化不关扉页，说明改短后才关上', async t => {
   const text = ref('湖边')
   const open = ref(false)
   const { find, state, fonts, resize } = stage(t, () =>
@@ -108,10 +110,29 @@ test('相册内页按实际宽度和换行显示全文入口，说明改短后�
   find('read')!.events.onClick()
   await nextTick()
   assert.equal(open.value, true)
+  // 变宽、换字体后一行放得下：入口撤掉，正在读的扉页不关
   row.box.width = 100
   await resize()
-  assert.equal(open.value, false)
+  assert.equal(open.value, true)
   assert.equal(find('read'), undefined)
+  line.box.width = 120
+  fonts.dispatchEvent(new Event('loadingdone'))
+  await nextTick()
+  assert.ok(find('read'))
+  line.box.width = 90
+  fonts.dispatchEvent(new Event('loadingdone'))
+  await nextTick()
+  assert.equal(find('read'), undefined)
+  assert.equal(open.value, true)
+  // 入口已撤掉时改长不关，改短才关
+  text.value = '湖边晨雾'
+  await nextTick()
+  await nextTick()
+  assert.equal(open.value, true)
+  text.value = '湖'
+  await nextTick()
+  await nextTick()
+  assert.equal(open.value, false)
   line.box.width = 120
   fonts.dispatchEvent(new Event('loadingdone'))
   await nextTick()
@@ -233,6 +254,103 @@ test('扉页把封面、标题和日期排成一组，接着上次的位置读�
   await nextTick()
   assert.equal(page.scrollTop, 0)
   assert.deepEqual(paragraphs(), ['改过的说明'])
+})
+
+test('扉页在转屏、改宽和换字体后停在原来读到的那段，转回来不偏移', async t => {
+  const progress = ref(0)
+  const { find, resize } = stage(t, () => h(AlbumReader, {
+    album: { id: 1, photoCount: 2 }, title: '海风来信', text: '一\n\n二\n\n三', progress: progress.value,
+    'onUpdate:progress': (v: number) => { progress.value = v },
+  }))
+  await nextTick()
+  await nextTick()
+  const page = find('page')! as El & { clientWidth: number }
+  const words = find('words')!
+  // 正文从 start 开始，每段高 height、相隔 20；页面顶边在 0，位置随滚动变
+  let start = 100
+  let height = 200
+  const at = (el: El, top: () => number, tall: () => number) => Object.defineProperty(el, 'box', {
+    get: () => ({ width: 100, top: top() - page.scrollTop, bottom: top() + tall() - page.scrollTop }) })
+  const total = () => height * 3 + 40
+  at(words, () => start, total)
+  words.children.filter(el => el.tag === 'p').forEach((el, i) => at(el, () => start + i * (height + 20), () => height))
+  const layout = async (width: number, top: number, tall: number) => {
+    start = top
+    height = tall
+    Object.assign(page, { clientWidth: width, clientHeight: 300, scrollHeight: top + total() })
+    words.offsetHeight = total()
+    await resize()
+  }
+  const scrollTo = (top: number) => { page.scrollTop = top; page.events.onScroll() }
+
+  // 还没读到正文：不动
+  await layout(800, 100, 200)
+  scrollTo(60)
+  await layout(400, 100, 400)
+  assert.equal(page.scrollTop, 60)
+
+  // 第二段读到一半：窄了以后仍在第二段一半，放回去引起的滚动不改变记下的地方
+  await layout(800, 100, 200)
+  scrollTo(420)
+  await layout(400, 300, 401)
+  assert.equal(page.scrollTop, 300 + 421 + 200.5)
+  assert.equal(progress.value, page.scrollTop / (page.scrollHeight - 300))
+  page.events.onScroll()
+  await layout(800, 100, 200)
+  assert.equal(page.scrollTop, 420)
+
+  // 尺寸已变、还没放回去时由浏览器引起的滚动不算读到了那里
+  page.clientWidth = 400
+  scrollTo(150)
+  await layout(400, 300, 400)
+  assert.equal(page.scrollTop, 300 + 420 + 200)
+  // 停在两段之间的空白里
+  await layout(800, 100, 200)
+  scrollTo(310)
+  await layout(400, 300, 400)
+  assert.equal(page.scrollTop, 300 + 420 - 10)
+})
+
+test('关上扉页后焦点回到指定的控件，不滚动页面，不抢对话框和别处的焦点', async t => {
+  type Node = { closest: () => unknown }
+  const body: Node = { closest: () => null }
+  const inReader: Node = { closest: () => ({}) }
+  const other: Node = { closest: () => null }
+  const doc = { body, activeElement: inReader as Node, modal: null as unknown, querySelector: () => doc.modal }
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: doc })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'document') })
+  const calls: unknown[] = []
+  const shut = ref(false)
+  let after = body
+  // 和真实页面一样，扉页在 Vue 更新页面时才离开，焦点随之变化
+  const stop = watch(shut, () => { doc.activeElement = after })
+  t.after(stop)
+  const target = { focus: (options: unknown) => { calls.push(options) } } as unknown as HTMLElement
+  // before、then：扉页关上前后焦点所在
+  const close = async (manual: boolean, before: Node, then: Node, modal: unknown = null) => {
+    calls.length = 0
+    Object.assign(doc, { activeElement: before, modal })
+    after = then
+    returnReaderFocus(() => { shut.value = !shut.value }, () => {
+      assert.equal(doc.activeElement, then)
+      return target
+    }, manual)
+    assert.equal(calls.length, 0)
+    await nextTick()
+    await nextTick()
+    return calls.length
+  }
+  assert.equal(await close(false, inReader, body), 1)
+  assert.deepEqual(calls, [{ preventScroll: true }])
+  assert.equal(await close(false, body, body), 1)
+  assert.equal(await close(true, inReader, body), 1)
+  assert.equal(await close(true, other, other), 1) // 点导航关上
+  assert.equal(await close(false, other, other), 0)
+  assert.equal(await close(false, inReader, other), 0)
+  assert.equal(await close(false, inReader, body, {}), 0)
+  assert.equal(await close(true, inReader, body, {}), 0)
+  returnReaderFocus(() => {}, () => null, true)
+  await nextTick()
 })
 
 test('扉页封面先用高像素预览，失败依次退回缩略图和纯文字，宽高比大于 2 才横跨上方', async t => {

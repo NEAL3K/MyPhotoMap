@@ -65,13 +65,14 @@
           <section v-if="loose && loose.photoCount > 0" class="sec" data-fx="sec:loose">
             <div class="label minor" aria-hidden="true"></div>
             <div class="row">
-              <RouterLink to="/albums/loose" class="card stack-host" v-bind="enterAttrs('loose')">
+              <div class="card stack-host" v-bind="enterAttrs('loose')">
+                <RouterLink to="/albums/loose" class="go" :aria-label="ui('散页')" />
                 <AlbumStack :urls="thumbs(loose.previewPhotoIds)" :enter="enterOf('loose')" />
                 <div class="txt">
                   <h2 class="name">{{ ui('散页') }}</h2>
                   <p class="meta count">{{ ui('不属于任何相册的成片 · {0} 张', loose.photoCount) }}</p>
                 </div>
-              </RouterLink>
+              </div>
             </div>
           </section>
         </div>
@@ -125,6 +126,7 @@ import AlbumReader from '../components/album/AlbumReader.vue'
 import AlbumStack from '../components/album/AlbumStack.vue'
 import SuggestionsDrawer from '../components/album/SuggestionsDrawer.vue'
 import { useAppEvents } from '../composables/appEvents'
+import { returnReaderFocus } from '../composables/readerFocus'
 import { usePhotosStore } from '../stores/photos'
 import { dissolveStack, type DissolveHandle } from '../utils/albumDissolve'
 import { playFlip, scrollerOf, snapshotRects } from '../utils/flipMove'
@@ -316,22 +318,29 @@ function openReader(album: AlbumSummary) {
 }
 
 watch(() => readingAlbum.value && `${readingAlbum.value.id} ${readingAlbum.value.description}`, (key) => {
-  if (!key) readingId.value = null // 相册被删或说明被清空：扉页关上，之后恢复了也不自己打开
+  if (!key) stopReading(false) // 相册被删或说明被清空：扉页关上，之后恢复了也不自己打开
   else if (key !== lastRead) {
     lastRead = key
     readTo.value = 0
   }
 }, { flush: 'sync' })
 
-function closeReader() {
+// 焦点回到这本的「全文」，没有了就回到它的链接；整张卡片都不在了，给补到它位置上的那本，再没有就给「新建相册」
+function stopReading(manual: boolean) {
   const id = readingId.value
-  readingId.value = null
-  nextTick(() => {
-    const card = id == null ? null : cardEl(id)
-    const back = card?.querySelector<HTMLElement>('button.read') ?? card?.querySelector<HTMLElement>('.go')
-    back?.focus({ preventScroll: true })
-  })
+  if (id == null) return
+  const cards = Array.from(wallEl.value?.querySelectorAll<HTMLElement>('[data-fx^="card:"]') ?? [])
+  const at = Math.max(cards.findIndex((c) => c.dataset.fx === `card:${id}`), 0)
+  const nearest = [...cards.slice(at), ...cards.slice(0, at).reverse()]
+  returnReaderFocus(() => { readingId.value = null }, () => {
+    const own = cardEl(id)
+    return own?.querySelector<HTMLElement>('button.read')
+      ?? (own ?? nearest.find((c) => c.isConnected))?.querySelector<HTMLElement>('.go')
+      ?? wallEl.value?.querySelector<HTMLElement>('.head-btn')
+  }, manual)
 }
+
+const closeReader = () => stopReading(true)
 
 function onReaderKey(e: KeyboardEvent) {
   if (!readingAlbum.value || e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing) return
@@ -900,8 +909,7 @@ html[data-motion='low'] .wall-toast-fade-leave-active {
   pointer-events: none;
 }
 
-.go:focus-visible ~ .txt,
-.card:focus-visible .txt {
+.go:focus-visible ~ .txt {
   outline: 2px solid var(--p-muted);
   outline-offset: 2px;
   border-radius: 2px;

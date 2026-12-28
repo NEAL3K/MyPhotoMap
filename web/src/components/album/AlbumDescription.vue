@@ -17,7 +17,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ui } from '../../composables/uiText'
 
 const props = defineProps<{ text: string }>()
-/** 扉页是否打开；说明改短到一行放得下时自动关上 */
+/** 扉页是否打开；说明改短到一行放得下时自动关上。只是变宽后放得下不算，读到一半不打断 */
 const open = defineModel<boolean>('open', { default: false })
 const firstLine = computed(() => props.text.replace(/[\r\n][\s\S]*/, '…'))
 const row = ref<HTMLElement>()
@@ -25,12 +25,11 @@ const line = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 const truncated = ref(false)
 
-// 比较单行原宽和未扣除按钮的整行宽度，否则放宽窗口后按钮本身会让文字继续溢出。
+// 只决定「全文」出不出现。比较单行原宽和未扣除按钮的整行宽度，否则放宽窗口后按钮本身会让文字继续溢出。
 function measure() {
   if (!row.value || !line.value) return
   truncated.value = firstLine.value !== props.text ||
     line.value.getBoundingClientRect().width > row.value.getBoundingClientRect().width
-  if (!truncated.value) open.value = false
 }
 
 let observer: ResizeObserver
@@ -44,9 +43,13 @@ onBeforeUnmount(() => {
   observer.disconnect()
   document.fonts.removeEventListener('loadingdone', measure)
 })
-watch(() => props.text, measure, { flush: 'post' })
+watch(() => props.text, (text, old) => {
+  const fitted = !truncated.value
+  measure()
+  if (!truncated.value && (!fitted || text.length < old.length)) open.value = false
+}, { flush: 'post' })
 
-defineExpose({ focus: () => trigger.value?.focus({ preventScroll: true }) })
+defineExpose({ trigger })
 </script>
 
 <style scoped>

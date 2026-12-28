@@ -92,9 +92,48 @@ function updateEdges() {
   past.value = heading.value.getBoundingClientRect().bottom <= box.top + 3
 }
 
-function onScroll() {
+// 正被读到的地方：第几段、这一段过去了几成；gap 是停在段前空白里时离这一段多远。还没读到正文时为 null
+let place: { index: number; part: number; gap: number } | null = null
+let placed = -1 // 上次放回到的位置：由它引起的滚动不重新记，来回转屏不会越挪越远
+let sized = ''
+const sizeNow = () => `${page.value!.clientWidth} ${page.value!.clientHeight} ${words.value!.offsetHeight}`
+
+function markPlace() {
+  const list = Array.from(words.value!.children)
+  const top = page.value!.getBoundingClientRect().top
+  const found = list.findIndex((p) => p.getBoundingClientRect().bottom > top)
+  const index = found < 0 ? list.length - 1 : found
+  const box = list[index].getBoundingClientRect()
+  const passed = top - box.top
+  place = index === 0 && passed <= 0 ? null
+    : { index, part: Math.max(0, passed) / Math.max(1, box.bottom - box.top), gap: Math.max(0, -passed) }
+  placed = -1
+}
+
+// 转屏、改宽或换字体后重新折行，滚动距离对不上原来的文字，按记下的地方放回去
+function keepPlace() {
+  const el = page.value
+  if (!el || !words.value) return
+  const top = el.getBoundingClientRect().top
+  const box = (place ? words.value.children[place.index] : words.value).getBoundingClientRect()
+  if (place) el.scrollTop += box.top + (box.bottom - box.top) * place.part - place.gap - top
+  else if (box.top < top) el.scrollTop += box.top - top - px('--space')
+  placed = el.scrollTop
+  sized = sizeNow()
+  saveProgress()
+  updateEdges()
+}
+
+function saveProgress() {
   const el = page.value!
   progress.value = el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight)
+}
+
+function onScroll() {
+  const el = page.value!
+  saveProgress()
+  // 尺寸刚变、还没放回去时，浏览器也会因为内容变短而滚动，不能当成读到了那里
+  if (sized === sizeNow() && Math.abs(el.scrollTop - placed) >= 1) markPlace()
   updateEdges()
   scrolling.value = true
   clearTimeout(timer)
@@ -102,12 +141,11 @@ function onScroll() {
 }
 
 const COVER_MIN = 90 // 封面至少留这么高（含和标题的间距）
+const px = (name: string) => parseFloat(getComputedStyle(page.value!).getPropertyValue(name)) || 0
 const CAPTION_GAP = 26 // 没有封面时标题和正文的间距，与 .caption 的 margin-bottom 一致
 function measure() {
   const el = page.value
   if (!el || !words.value || !caption.value) return
-  const style = getComputedStyle(el)
-  const px = (name: string) => parseFloat(style.getPropertyValue(name)) || 0
   const room = el.clientHeight - px('--space')
   tall.value = caption.value.offsetHeight + (cover.value && !pano.value ? COVER_MIN : 0) > room - px('--foot')
   const height = words.value.offsetHeight + (cover.value ? 0 : caption.value.offsetHeight + CAPTION_GAP)
@@ -118,13 +156,18 @@ function measure() {
 let observer: ResizeObserver
 onMounted(async () => {
   const at = progress.value
-  observer = new ResizeObserver(measure)
+  observer = new ResizeObserver(() => {
+    measure()
+    nextTick(keepPlace)
+  })
   for (const el of [page.value!, caption.value!, words.value!]) observer.observe(el)
   measure()
   await nextTick()
   const el = page.value
   if (!el) return
   el.scrollTop = at * (el.scrollHeight - el.clientHeight)
+  sized = sizeNow()
+  markPlace()
   el.focus({ preventScroll: true })
 })
 onBeforeUnmount(() => {
@@ -134,6 +177,7 @@ onBeforeUnmount(() => {
 watch([cover, pano], measure, { flush: 'post' })
 watch(() => props.text, () => {
   if (page.value) page.value.scrollTop = 0
+  place = null
   measure()
 }, { flush: 'post' })
 </script>
@@ -315,6 +359,7 @@ html.dark .album-reader {
   height: 100%;
   overflow: hidden auto;
   overscroll-behavior: contain;
+  overflow-anchor: none; /* 重新折行后的位置由 keepPlace 放回，不让浏览器再挪一次 */
   touch-action: pan-y pinch-zoom;
 }
 
