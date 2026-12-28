@@ -1,0 +1,70 @@
+/* 年度画册各页共用的排版（颜色取画廊主题变量，日夜随之切换） */
+.yb {
+  --yb-soft: color-mix(in oklab, var(--g-text) 74%, var(--g-bg));
+  --yb-shadow: 0 1px 2px rgba(60, 45, 15, 0.16), 0 6px 18px rgba(60, 45, 15, 0.14);
+  --yb-shadow-hover: 0 2px 4px rgba(60, 45, 15, 0.2), 0 12px 32px rgba(60, 45, 15, 0.26);
+}
+
+html.dark .yb {
+  --yb-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.6);
+  --yb-shadow-hover: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 12px 32px rgba(0, 0, 0, 0.75);
+}
+
+.yb-page {
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(24px, 5vh, 56px) clamp(64px, 6.5vw, 128px) 72px;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.yb-title {
+  flex: none;
+  margin: 0 48px clamp(12px, 2.4vh, 28px) 0;
+  font-size: clamp(24px, 2.5vw, 42px);
+  font-weight: 500;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.yb-note {
+  flex: none;
+  margin: 0;
+  font-size: 17px;
+  line-height: 26px;
+  color: var(--yb-soft);
+}
+
+.yb-title + .yb-note {
+  margin-top: calc(clamp(12px, 2.4vh, 28px) * -0.6);
+  margin-bottom: clamp(12px, 2.4vh, 28px);
+}
+
+.yb-split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: clamp(32px, 5vw, 88px);
+}
+
+/* 窄屏：上下滚动，每页按内容高 */
+.yb-flow .yb-page {
+  height: auto;
+  padding: 36px 20px;
+}
+
+.yb-flow .yb-page:last-child {
+  padding-bottom: 64px;
+}
+
+.yb-flow .yb-split {
+  flex-direction: column;
+}
+
+.yb-flow .bw {
+  flex: none;
+}

@@ -1,0 +1,87 @@
+<template>
+  <h2 class="yb-title">{{ first ? ui('{0}mm 用得最多，{1} 张', first.mm, count(first.photos)) : ui('焦距') }}</h2>
+  <p v-if="topOnce && topOnce !== first" class="yb-note">{{ ui('每组连拍只算一张时，{0}mm 最多', topOnce.mm) }}</p>
+  <!-- 横向按焦距的倍数排（24 到 48 和 200 到 400 一样宽），高度是张数 -->
+  <div class="bf" aria-hidden="true">
+    <span v-for="c in bars" :key="c.mm" class="bf-bar" :class="{ on: c.mm === first?.mm }" :style="{ left: `${c.x}%`, height: `${c.share * 100}%` }"></span>
+    <span v-for="t in ticks" :key="t.mm" class="bf-tick" :class="{ on: t.mm === first?.mm }" :style="{ left: `${t.x}%` }">{{ t.mm }}</span>
+  </div>
+  <BookWall :items="prints" row />
+</template>
+
+<script setup lang="ts">
+import { computed, inject } from 'vue'
+import { ui } from '../../composables/uiText'
+import { count, leader, type YearBookData } from '../../utils/yearBook'
+import { VIEW } from './view'
+import BookWall from './BookWall.vue'
+
+const props = defineProps<{ book: YearBookData }>()
+const { flow } = inject(VIEW)!
+const focal = computed(() => props.book.focal)
+const first = computed(() => leader(focal.value.counts, (c) => c.photos))
+const topOnce = computed(() => leader(focal.value.counts, (c) => c.once))
+const top = computed(() => first.value ?? focal.value.counts.reduce((a, b) => (b.photos > a.photos ? b : a)))
+
+const min = computed(() => focal.value.counts[0].mm)
+const max = computed(() => focal.value.counts[focal.value.counts.length - 1].mm)
+const at = (mm: number) => 2 + 96 * (Math.log(mm / min.value) / Math.log(max.value / min.value))
+const bars = computed(() => focal.value.counts.map((c) => ({ mm: c.mm, x: at(c.mm), share: c.photos / top.value.photos })))
+// 先标最多、最短、最长，再把常见焦距补进空处
+const ticks = computed(() => {
+  const out: { mm: number; x: number }[] = []
+  for (const mm of [top.value.mm, min.value, max.value, 24, 35, 50, 85, 135, 200, 400, 14, 70, 100, 300, 600]) {
+    if (mm < min.value || mm > max.value) continue
+    if (out.every((t) => Math.abs(t.x - at(mm)) >= (flow.value ? 12 : 6))) out.push({ mm, x: at(mm) })
+  }
+  return out
+})
+const prints = computed(() => {
+  const { short, long, most: used } = focal.value
+  const list = [
+    { id: short, caption: [ui('最短 {0}mm', min.value)] },
+    { id: used, caption: [ui('最多 {0}mm', top.value.mm)] },
+    { id: long, caption: [ui('最长 {0}mm', max.value)] },
+  ]
+  // 最多的正好是最短或最长时不重复放
+  if (!first.value) return [list[0], list[2]]
+  return top.value.mm === min.value ? list.slice(1) : top.value.mm === max.value ? list.slice(0, 2) : list
+})
+</script>
+
+<style scoped>
+.bf {
+  position: relative;
+  flex: none;
+  height: clamp(90px, 22vh, 230px);
+  margin-bottom: 52px;
+  border-bottom: 1px solid var(--g-border);
+}
+
+.bf-bar {
+  position: absolute;
+  bottom: 0;
+  width: clamp(3px, 0.45vw, 8px);
+  min-height: 2px;
+  translate: -50% 0;
+  background: color-mix(in oklab, var(--g-month) 60%, transparent);
+}
+
+.bf-bar.on {
+  background: var(--g-accent);
+}
+
+.bf-tick {
+  position: absolute;
+  top: 100%;
+  translate: -50% 0;
+  font-size: 16px;
+  line-height: 32px;
+  font-variant-numeric: tabular-nums;
+  color: var(--yb-soft);
+}
+
+.bf-tick.on {
+  color: var(--g-accent);
+}
+</style>
