@@ -3,7 +3,7 @@ import { fetchStatus, undoOp, type OpResult, type PeopleStatus } from '../utils/
 import { subscribeAppEvents, subscribePeopleEvents } from './appEvents'
 import { ui } from './uiText'
 
-/** 人物识别的状态和变化通知：人物页、单个人物、大图和设置共用同一份 */
+/** 人物识别的状态和变化通知：人物窗口、大图和设置共用同一份 */
 export const peopleStatus = ref<PeopleStatus | null>(null)
 export const peopleError = ref('')
 /** 人物数据每变一次加一，各处据此重新读自己的清单 */
@@ -73,7 +73,7 @@ export function usePeopleList<T>(read: () => Promise<T> | null, onLoad?: (value:
 
 // ---- 一次只做一件 ----
 
-/** 人物页、待确认卡片、大图共用：有一处在提交，别处的确认和撤销都等它结束 */
+/** 人物窗口、待确认卡片、大图共用：有一处在提交，别处的确认和撤销都等它结束 */
 export const peopleBusy = ref(false)
 
 /** 连点停下这么久，才接下一次操作 */

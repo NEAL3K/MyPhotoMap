@@ -1,0 +1,127 @@
+/* 人物窗口右侧三种内容共用：标题行和操作条固定，中间滚动。尺寸、字号、配色沿用图库窗口（--sd-*、--ui-*） */
+.pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: var(--ui-text);
+}
+
+.pane-head {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  /* 有没有头像都一样高，换组时下面不跳 */
+  box-sizing: content-box;
+  min-height: 44px;
+  padding: 22px 36px 16px;
+}
+
+.pane-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-text-highlighted);
+  font-size: var(--sd-fs-title);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.pane-scroll {
+  flex: 1;
+  min-height: 0;
+  /* 顶上留出选中框的宽度；右边扣掉滚动条的位置，和标题行、操作条对齐 */
+  padding: 4px 26px 28px 36px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.pane-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 30px;
+  padding: 12px 36px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.pane-bar .muted {
+  margin-right: auto;
+}
+
+.muted {
+  color: var(--ui-text-muted);
+  font-size: var(--sd-fs-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+}
+
+.icon-btn svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--ui-bg-accented);
+  color: var(--ui-text-highlighted);
+}
+
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.icon-btn:focus-visible {
+  outline: 2px solid var(--ui-text-muted);
+  outline-offset: 1px;
+}
+
+.empty {
+  margin: 0;
+  padding: 80px 36px;
+  color: var(--ui-text-muted);
+  font-size: var(--sd-fs-name);
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .pane-head {
+    padding: 14px 16px 12px;
+  }
+  .pane-scroll {
+    padding: 4px 6px 20px 16px;
+  }
+  .pane-bar {
+    padding: 10px 16px;
+  }
+}

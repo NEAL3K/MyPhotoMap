@@ -183,7 +183,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     return { text, warn: problems.length > 0 }
   }
   if (t.kind === 'faces') {
-    // 暂停、继续都在人物页里操作，停下来时不另外提示；新照片里没有脸时也不提示
+    // 暂停、继续都在人物窗口里操作，停下来时不另外提示；新照片里没有脸时也不提示
     if (t.status !== 'done' || (!n('faces') && !n('failed'))) return null
     return { text: ui('人物识别完成：找到 {0} 张人脸', n('faces')) + problems.join(''), warn: problems.length > 0 }
   }

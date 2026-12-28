@@ -1,5 +1,6 @@
 export const peopleText = {
   '人物': 'People',
+  '关闭人物': 'Close people',
   '人物识别': 'People recognition',
   '识别人物': 'Find people',
   '人物识别完成：找到 {0} 张人脸': 'People recognition complete: found {0} {0:face|faces}',

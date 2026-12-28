@@ -20,7 +20,7 @@ export function useViewerPeople(photoId: Ref<string | null>, wanted: () => strin
   /** 正在给哪张脸选人物；face 为空是给整张照片添加 */
   const picking = ref<{ face: PhotoFace | null } | null>(null)
 
-  // 从人物页点某张脸打开的，直接标出那一张
+  // 从人物窗口点某张脸打开的，直接标出那一张
   watch(photoId, (id, old) => {
     active.value = null
     if (id && !old) {

@@ -1,34 +1,40 @@
 <template>
-  <section>
-    <!-- 原图变了以后对不上位置的：先看照片再决定 -->
-    <ul v-if="lost.length" class="lost">
-      <li v-for="f in lost" :key="f.ref">
-        <button type="button" class="lost-photo" :aria-label="ui('查看照片')" @click="emit('open', f, lost)">
-          <img :src="thumbOf(f.photoId)" alt="" loading="lazy" decoding="async" />
-        </button>
-        <p>{{ ui('照片有变化，还有「{0}」吗？', f.lost!) }}</p>
-        <button type="button" class="btn" :disabled="busy" @click="settle(f.ref, false)">{{ ui('没有') }}</button>
-        <button type="button" class="btn primary" :disabled="busy" @click="settle(f.ref, true)">{{ ui('有') }}</button>
-      </li>
-    </ul>
+  <section class="pane">
+    <template v-if="data?.total">
+      <!-- 宽屏左侧已经选着这一项，只有窄屏需要标题 -->
+      <header class="pane-head narrow-only">
+        <h3 class="pane-title">{{ ui('待核对') }}</h3>
+      </header>
+      <div ref="scrollRef" class="pane-scroll" @scroll.passive="keepScroll">
+        <!-- 原图变了以后对不上位置的：先看照片再决定 -->
+        <ul v-if="lost.length" class="lost">
+          <li v-for="f in lost" :key="f.ref">
+            <button type="button" class="lost-photo" :aria-label="ui('查看照片')" @click="emit('open', f, lost)">
+              <img :src="thumbOf(f.photoId)" alt="" loading="lazy" decoding="async" />
+            </button>
+            <p>{{ ui('照片有变化，还有「{0}」吗？', f.lost!) }}</p>
+            <button type="button" class="act-btn" :disabled="busy" @click="settle(f.ref, false)">{{ ui('没有') }}</button>
+            <button type="button" class="act-btn" :disabled="busy" @click="settle(f.ref, true)">{{ ui('有') }}</button>
+          </li>
+        </ul>
+        <FaceGrid v-if="loose.length" v-model:selected="selected" :faces="loose" @open="emit('open', $event, loose)" />
+        <div v-if="loose.length < data.total - lost.length" class="more">
+          <button type="button" class="act-btn" @click="more">{{ ui('显示更多') }}</button>
+        </div>
+      </div>
+      <footer v-if="loose.length" class="pane-bar">
+        <template v-if="picked.length">
+          <span class="muted">{{ ui('已选 {0} 张', picked.length) }}</span>
+          <button type="button" class="act-btn quiet" @click="selected = new Set()">{{ ui('取消选择') }}</button>
+        </template>
+        <button type="button" class="act-btn primary" :disabled="busy || !picked.length" @click="picking = true">{{ ui('确认人物') }}</button>
+      </footer>
+    </template>
+    <p v-else-if="data" class="empty">{{ ui('没有待核对的人脸') }}</p>
+    <p v-else-if="error" class="empty" role="alert">{{ error }}</p>
 
-    <FaceGrid v-if="loose.length" v-model:selected="selected" :faces="loose" @open="emit('open', $event, loose)" />
-    <div v-if="data && loose.length < data.total - lost.length" class="more">
-      <button type="button" class="btn" @click="more">{{ ui('显示更多') }}</button>
-    </div>
-    <div v-if="picked.length" class="act-bar">
-      <span class="hint">{{ ui('已选 {0} 张', picked.length) }}</span>
-      <button type="button" class="btn" @click="selected = new Set()">{{ ui('取消选择') }}</button>
-      <button type="button" class="btn primary" :disabled="busy" @click="picking = true">{{ ui('确认人物') }}</button>
-    </div>
-
-    <p v-if="data && !data.total" class="empty">{{ ui('没有待核对的人脸') }}</p>
-    <p v-else-if="error && !data" class="empty" role="alert">{{ error }}</p>
-
-    <div class="confirm-host">
-      <PersonPick v-if="picking" :title="people.length ? ui('确认人物') : ui('命名并确认')" :people="people" create :busy="busy" :error="pickError" @pick="onPick"
-        @close="picking = false; pickError = ''" />
-    </div>
+    <PersonPick v-if="picking" :title="people.length ? ui('确认人物') : ui('命名并确认')" :people="people" create :busy="busy" :error="pickError" @pick="onPick"
+      @close="picking = false; pickError = ''" />
   </section>
 </template>
 
@@ -40,6 +46,7 @@ import { usePhotosStore } from '../../stores/photos'
 import { assignFaces, fetchReview, settleMark, type FaceItem, type OpResult, type PersonSummary } from '../../utils/peopleApi'
 import FaceGrid from './FaceGrid.vue'
 import PersonPick from './PersonPick.vue'
+import { useKeptScroll } from './useKeptScroll'
 
 /** 待核对：没有归属的脸，和原图变了以后对不上位置的人物 */
 const props = defineProps<{ people: PersonSummary[] }>()
@@ -62,6 +69,9 @@ const loose = computed(() => data.value?.items.filter((f) => f.lost === null) ??
 const photos = usePhotosStore()
 const thumbs = computed(() => new Map(photos.items.map((p) => [p.id, p.thumbnailUrl])))
 const thumbOf = (id: string) => thumbs.value.get(id)
+
+const scrollRef = ref<HTMLElement | null>(null)
+const keepScroll = useKeptScroll(scrollRef, () => '')
 
 const selected = ref(new Set<string>())
 const picked = computed(() => loose.value.map((f) => f.ref).filter((r) => selected.value.has(r)))
@@ -92,12 +102,21 @@ function onPick(to: { personId: number } | { name: string }) {
 }
 </script>
 
-<style scoped src="./people.css"></style>
+<style scoped src="./people-pane.css"></style>
 <style scoped>
+@media (min-width: 761px) {
+  .narrow-only {
+    display: none;
+  }
+  .pane-scroll {
+    padding-top: 22px;
+  }
+}
+
 .lost {
   display: grid;
   gap: 10px;
-  margin: 0 0 32px;
+  margin: 0 0 24px;
   padding: 0;
   list-style: none;
 }
@@ -111,7 +130,7 @@ function onPick(to: { personId: number } | { name: string }) {
 .lost p {
   flex: 1;
   margin: 0;
-  font-size: 17px;
+  font-size: var(--sd-fs-name);
 }
 
 .lost-photo {
@@ -121,7 +140,7 @@ function onPick(to: { personId: number } | { name: string }) {
   overflow: hidden;
   border: none;
   border-radius: 8px;
-  background: var(--g-surface);
+  background: var(--ui-bg-accented);
   cursor: pointer;
 }
 
@@ -132,7 +151,7 @@ function onPick(to: { personId: number } | { name: string }) {
 }
 
 .lost-photo:focus-visible {
-  outline: 2px solid var(--sg-accent);
+  outline: 2px solid var(--ui-text-muted);
   outline-offset: 2px;
 }
 

@@ -1,22 +1,22 @@
 <template>
-  <section>
+  <section class="pane">
     <!-- 整组确认后停在结果上，下一步由用户决定 -->
     <div v-if="receipt" class="receipt" role="status">
       <PersonAvatar :cover="receipt.cover" :name="receipt.name" />
-      <h2>{{ ui('已确认「{0}」', receipt.name) }}</h2>
-      <p class="muted">{{ ui('{0} 张', receipt.n) }}</p>
+      <h3 class="pane-title">{{ ui('已确认「{0}」', receipt.name) }}</h3>
+      <span class="muted">{{ ui('{0} 张', receipt.n) }}</span>
       <div class="receipt-acts" :inert="busy">
-        <button v-if="list.length" ref="nextRef" type="button" class="btn primary" @click="receipt = null">{{ ui('下一组') }}</button>
-        <RouterLink :to="`/people/${receipt.id}`" class="btn">{{ ui('查看照片') }}</RouterLink>
-        <button v-if="(peopleStatus?.lastOp?.id ?? 0) <= receipt.opId" type="button" class="btn" @click="emit('undo', receipt.opId)">{{ ui('撤销') }}</button>
+        <button v-if="list.length" ref="nextRef" type="button" class="act-btn primary" @click="receipt = null">{{ ui('下一组') }}</button>
+        <button type="button" class="act-btn" @click="emit('person', receipt.id)">{{ ui('查看照片') }}</button>
+        <button v-if="(peopleStatus?.lastOp?.id ?? 0) <= receipt.opId" type="button" class="act-btn" @click="emit('undo', receipt.opId)">{{ ui('撤销') }}</button>
       </div>
     </div>
 
     <template v-else-if="group">
-      <header class="question">
+      <header class="pane-head">
         <PersonAvatar v-if="group.name" :cover="coverOf(group.personId)" :name="group.name" />
-        <h2>{{ group.name ? ui('是「{0}」吗？', group.name) : group.faces.length > 1 ? ui('这些是同一个人吗？') : ui('这是谁？') }}</h2>
-        <div class="pager">
+        <h3 class="pane-title">{{ group.name ? ui('是「{0}」吗？', group.name) : group.faces.length > 1 ? ui('这些是同一个人吗？') : ui('这是谁？') }}</h3>
+        <div class="pane-end">
           <span class="muted">{{ index + 1 }} / {{ list.length }}</span>
           <button type="button" class="icon-btn" :aria-label="ui('上一组')" :disabled="list.length < 2" @click="go(-1)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
@@ -27,45 +27,45 @@
         </div>
       </header>
 
-      <FaceGrid :key="group.key" v-model:selected="selected" :faces="group.faces" @open="emit('open', $event, group.faces)" />
+      <div ref="scrollRef" class="pane-scroll" @scroll.passive="keepScroll">
+        <FaceGrid :key="group.key" v-model:selected="selected" :faces="group.faces" @open="emit('open', $event, group.faces)" />
+      </div>
 
-      <div class="act-bar">
+      <footer class="pane-bar">
         <template v-if="picked.length">
-          <span class="hint">{{ ui('已选 {0} 张', picked.length) }}</span>
-          <button type="button" class="btn" @click="selected = new Set()">{{ ui('取消选择') }}</button>
-          <button type="button" class="btn" :disabled="busy" @click="reject">{{ group.name ? ui('不是「{0}」', group.name) : ui('移出这组') }}</button>
-          <button v-if="picked.length < group.faces.length" type="button" class="btn" :disabled="busy" @click="split">{{ ui('另分一组') }}</button>
-          <button type="button" class="btn primary" :disabled="busy" @click="picking = picked">{{ group.name ? ui('改为…') : ui('确认人物') }}</button>
+          <span class="muted">{{ ui('已选 {0} 张', picked.length) }}</span>
+          <button type="button" class="act-btn quiet" @click="selected = new Set()">{{ ui('取消选择') }}</button>
+          <button type="button" class="act-btn" :disabled="busy" @click="reject">{{ group.name ? ui('不是「{0}」', group.name) : ui('移出这组') }}</button>
+          <button v-if="picked.length < group.faces.length" type="button" class="act-btn" :disabled="busy" @click="split">{{ ui('另分一组') }}</button>
+          <button type="button" class="act-btn primary" :disabled="busy" @click="picking = picked">{{ group.name ? ui('改为…') : ui('确认人物') }}</button>
         </template>
         <template v-else>
-          <span v-if="group.faces.length > 1" class="hint">{{ ui('有认错的，先选中') }}</span>
-          <button v-if="group.name" type="button" class="btn" :disabled="busy" @click="reject">{{ ui('不是「{0}」', group.name) }}</button>
-          <button v-if="group.name" type="button" class="btn" :disabled="busy" @click="picking = allRefs">{{ ui('改为…') }}</button>
-          <button v-if="group.name" type="button" class="btn primary" :disabled="busy" @click="confirmAll({ personId: group.personId! })">{{ ui('确认整组') }}</button>
-          <button v-else type="button" class="btn primary" :disabled="busy" @click="picking = allRefs">{{ people.length ? ui('确认人物') : ui('命名并确认') }}</button>
+          <span v-if="group.faces.length > 1" class="muted">{{ ui('有认错的，先选中') }}</span>
+          <button v-if="group.name" type="button" class="act-btn" :disabled="busy" @click="reject">{{ ui('不是「{0}」', group.name) }}</button>
+          <button v-if="group.name" type="button" class="act-btn" :disabled="busy" @click="picking = allRefs">{{ ui('改为…') }}</button>
+          <button v-if="group.name" type="button" class="act-btn primary" :disabled="busy" @click="confirmAll({ personId: group.personId! })">{{ ui('确认整组') }}</button>
+          <button v-else type="button" class="act-btn primary" :disabled="busy" @click="picking = allRefs">{{ people.length ? ui('确认人物') : ui('命名并确认') }}</button>
         </template>
-      </div>
+      </footer>
     </template>
 
     <p v-else-if="groups" class="empty">{{ ui('没有待确认的人物') }}</p>
     <p v-else-if="error" class="empty" role="alert">{{ error }}</p>
 
-    <div class="confirm-host">
-      <PersonPick v-if="picking" :title="people.length ? ui('确认人物') : ui('命名并确认')" :people="people" :exclude="group?.personId ? [group.personId] : []" create
-        :busy="busy" :error="pickError" @pick="onPick" @close="closePick" />
-    </div>
+    <PersonPick v-if="picking" :title="people.length ? ui('确认人物') : ui('命名并确认')" :people="people" :exclude="group?.personId ? [group.personId] : []" create
+      :busy="busy" :error="pickError" @pick="onPick" @close="closePick" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
 import { peopleBusy as busy, peopleStatus, releasePeople, usePeopleList } from '../../composables/people'
 import { ui } from '../../composables/uiText'
 import { assignFaces, fetchPending, rejectFaces, type FaceItem, type PersonSummary } from '../../utils/peopleApi'
 import FaceGrid from './FaceGrid.vue'
 import PersonAvatar from './PersonAvatar.vue'
 import PersonPick from './PersonPick.vue'
+import { useKeptScroll } from './useKeptScroll'
 
 /** 待确认：一次看一组，确认整组，或选中认错的几张单独处理 */
 const props = defineProps<{ people: PersonSummary[] }>()
@@ -73,6 +73,8 @@ const emit = defineEmits<{
   (e: 'open', face: FaceItem, faces: FaceItem[]): void
   (e: 'notice', text: string, error?: boolean, opId?: number): void
   (e: 'undo', opId: number): void
+  /** 看这个人的照片 */
+  (e: 'person', id: number): void
 }>()
 
 const { data: groups, error, load } = usePeopleList(fetchPending)
@@ -100,6 +102,8 @@ function show(k: string) {
   const at = list.value.findIndex((g) => g.key === k)
   if (at >= 0) index.value = at
 }
+const scrollRef = ref<HTMLElement | null>(null)
+const keepScroll = useKeptScroll(scrollRef, () => key.value)
 function go(step: number) {
   index.value = (index.value + step + list.value.length) % list.value.length
 }
@@ -175,51 +179,27 @@ async function split() {
 }
 </script>
 
-<style scoped src="./people.css"></style>
+<style scoped src="./people-pane.css"></style>
 <style scoped>
-.question {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  margin-bottom: 18px;
-}
-
-h2 {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-}
-
-.pager {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.pager .muted {
-  margin-right: 6px;
-}
-
 .receipt {
   --avatar: 96px;
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  padding: 11vh 0;
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 110px 24px 0;
 }
 
-.receipt p {
-  margin: -6px 0 0;
+.receipt .pane-title {
+  max-width: 100%;
+  margin-top: 8px;
 }
 
 .receipt-acts {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 8px;
+  margin-top: 16px;
 }
 </style>

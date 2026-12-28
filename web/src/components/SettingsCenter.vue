@@ -51,13 +51,18 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">{{ ui('设置') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
-        <RouterLink to="/people" class="menu-item" role="menuitem" @click="menuOpen = false">{{ ui('人物') }}</RouterLink>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
       </div>
     </Transition>
 
     <SettingsDialog v-model:show="settingsOpen" />
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
+    <Teleport to="body">
+      <Transition name="people-fade">
+        <PeopleDialog v-if="peopleOpen" @close="peopleOpen = false" />
+      </Transition>
+    </Teleport>
     <TaskCancelConfirm />
     <Teleport to="body">
       <div v-if="results.length" class="operation-results">
@@ -74,23 +79,23 @@
 import { displayError } from '../locales/errors'
 import { ui, isEnglish } from '../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
+import PeopleDialog from './people/PeopleDialog.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openSettings, settingsOpen } from '../composables/settingsControl'
+import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
 } from '../composables/tasks'
 
 const route = useRoute()
-const router = useRouter()
 const photos = usePhotosStore()
 const placesOpen = ref(false)
 const menuOpen = ref(false)
@@ -133,17 +138,18 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places') {
+function pick(which: 'settings' | 'library' | 'places' | 'people') {
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
+  else if (which === 'people') openPeople()
   else openLibrary()
 }
 
-// 点任务这一行：打开图库管理，定位到任务对应的图库；识别人物的打开人物页
+// 点任务这一行：打开图库管理，定位到任务对应的图库；识别人物的打开人物
 function openTask(t: TaskInfo) {
   menuOpen.value = false
-  if (t.kind === 'faces') void router.push('/people')
+  if (t.kind === 'faces') openPeople()
   else openLibrary({ root: t.target ?? undefined })
 }
 
@@ -183,8 +189,8 @@ onBeforeUnmount(() => {
   offFinished?.()
 })
 
-// 浏览器后退、切到别的页面时，盖在上面的「地点」跟着关掉（和查看器一样）
-watch(() => route.path, () => { placesOpen.value = false })
+// 浏览器后退、切到别的页面时，盖在上面的「地点」「人物」跟着关掉（和查看器一样）
+watch(() => route.path, () => { placesOpen.value = peopleOpen.value = false })
 
 // 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
 const onMap = computed(() => route.path === '/map')
@@ -318,7 +324,6 @@ const onMap = computed(() => route.path === '/map')
   font-family: var(--font-kaiti);
   font-size: 16px;
   text-align: left;
-  text-decoration: none;
   cursor: pointer;
 }
 

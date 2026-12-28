@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
+            <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ nested, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
@@ -106,7 +106,7 @@
                 <aside class="sidebar"
                     :class="{ closed: !infoOpen, 'fade-top': scrollFadeTop, 'fade-bottom': scrollFadeBottom }"
                     :inert="!infoOpen" :aria-label="peopleOn ? ui('人物') : ui('照片信息')">
-                    <PhotoPeople v-if="peopleOn" :people="people" @leave="close" />
+                    <PhotoPeople v-if="peopleOn" :people="people" />
                     <div v-show="!peopleOn" ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
                         <h2 class="sidebar-title">{{ heading }}</h2>
 
@@ -259,7 +259,7 @@ import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
-import { settingsOpen } from '../../composables/settingsControl'
+import { peopleOpen, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
@@ -298,8 +298,10 @@ const props = defineProps<{
     groupSequences?: boolean
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
     openFrom?: { x: number; y: number; w: number; h: number } | null
-    // 打开时标出这张脸（从人物页打开）
+    // 打开时标出这张脸（从人物窗口打开）
     faceRef?: string | null
+    // 从人物窗口里打开的：盖在那个窗口上面，按键不传给下面的窗口和页面
+    nested?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -535,6 +537,9 @@ const shortcutRows = computed(() => {
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
+    if (props.nested) e.stopPropagation()
+    // 人物窗口盖在这张大图上面，按键归它
+    else if (peopleOpen.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
     if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
     // 输入框聚焦时不响应快捷键
@@ -596,12 +601,14 @@ function warmViewerFonts() {
     else setTimeout(run, 2000)
 }
 
+// 页面的 Esc 在 window 上听；从人物窗口里打开时早一步在 document 上处理，下面的页面收不到
+const keyTarget = props.nested ? document : window
 onMounted(() => {
-    window.addEventListener('keydown', onKeydown)
+    keyTarget.addEventListener('keydown', onKeydown as EventListener)
     warmViewerFonts()
 })
 onUnmounted(() => {
-    window.removeEventListener('keydown', onKeydown)
+    keyTarget.removeEventListener('keydown', onKeydown as EventListener)
     // 兜底：查看器开着时页面被切走（路由跳转等），不会再有 after-leave
     unlockScroll?.()
     unlockScroll = null
@@ -972,6 +979,11 @@ const postProcess = computed(() => {
     position: fixed;
     inset: 0;
     z-index: 1000;
+}
+
+/* 高于人物窗口（1010），低于设置和确认框 */
+.viewer.nested {
+    z-index: 1020;
 }
 
 .viewer.info-open {

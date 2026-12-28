@@ -18,7 +18,7 @@
             <template v-else-if="f.state === 'confirmed'">
               <button type="button" class="act" :disabled="busy" @click="p.openPick(f)">{{ ui('改为…') }}</button>
               <button type="button" class="act" :disabled="busy" @click="p.reject(f)">{{ ui('不是「{0}」', f.name!) }}</button>
-              <RouterLink :to="`/people/${f.personId}`" class="act" @click="emit('leave')">{{ ui('查看照片') }}</RouterLink>
+              <button type="button" class="act" @click="openPeople(f.personId!)">{{ ui('查看照片') }}</button>
             </template>
             <template v-else>
               <button type="button" class="act primary" :disabled="busy" @click="p.openPick(f)">{{ ui('确认人物') }}</button>
@@ -52,14 +52,13 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
+import { openPeople } from '../../composables/settingsControl'
 import { ui } from '../../composables/uiText'
 import PersonAvatar from './PersonAvatar.vue'
 import { faceLabel, type ViewerPeople } from './useViewerPeople'
 
 /** 大图右侧卡片的「人物」：从左到右列出每张脸，点开一张来确认或更正 */
 const props = defineProps<{ people: ViewerPeople }>()
-const emit = defineEmits<{ (e: 'leave'): void }>()
 const p = props.people
 const data = computed(() => p.data.value)
 const busy = computed(() => p.busy.value)
@@ -154,7 +153,6 @@ button.who {
   color: var(--c-value);
   font-family: inherit;
   font-size: 15px;
-  text-decoration: none;
   cursor: pointer;
 }
 

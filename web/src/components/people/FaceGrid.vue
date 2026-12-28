@@ -32,8 +32,9 @@ function toggle(ref: string, shift: boolean) {
 
 <style scoped>
 .faces {
+  --g-accent: var(--sg-accent);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   gap: 12px;
   margin: 0;
   padding: 0;
@@ -44,11 +45,10 @@ function toggle(ref: string, shift: boolean) {
   position: relative;
   aspect-ratio: 1;
   border-radius: 10px;
-  box-shadow: var(--g-shadow);
 }
 
 .face.selected {
-  box-shadow: 0 0 0 3px var(--g-accent);
+  box-shadow: 0 0 0 3px var(--sg-accent);
 }
 
 .pick {
@@ -59,7 +59,7 @@ function toggle(ref: string, shift: boolean) {
   overflow: hidden;
   border: none;
   border-radius: inherit;
-  background: var(--g-surface);
+  background: var(--ui-bg-accented);
   cursor: pointer;
 }
 
@@ -106,7 +106,7 @@ function toggle(ref: string, shift: boolean) {
   outline-offset: 2px;
 }
 
-@media (max-width: 740px) {
+@media (max-width: 760px) {
   .faces {
     grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
     gap: 8px;
