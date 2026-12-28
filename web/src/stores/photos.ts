@@ -60,6 +60,7 @@ export interface Photo {
   tzInferred?: number | null // 1 = 时区是推断的
   timeFromFile?: number | null // 1 = 用的是文件修改时间
   timePending?: number | null // 1 = 升级后还没从原图补读，时间未必准
+  timeMayBeFromName?: boolean // 没有时区，时间又和文件名里的相同：可能只是从文件名推的，服务端算好
   bodySerial?: string | null // 机身序列号
   originalUrl?: string
   // 屏幕尺寸预览：像素很多的照片才有，查看器平时显示它；没有则直接用原图

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GpxError, MAX_GPX_POINTS, matchTrack, parseGpx } from '../../web/src/utils/gpx'
 import { alignClock, cameraKey, hasReliableTime, matchPhoto, type CameraClock } from '../../web/src/utils/gpxPhotos'
+import { timeMayBeFromName } from '../src/services/captureTime'
 import type { Photo } from '../../web/src/stores/photos'
 
 /** GPX 读取、按时间匹配、照片对时。轨迹和坐标都是编的 */
@@ -76,7 +77,7 @@ describe('按时间匹配', () => {
 })
 
 describe('照片对时', () => {
-  const photo = (p: Partial<Photo> = {}): Photo => ({ id: 'a', dateTaken: '2032-03-15T09:01:00.000', tzOffset: '+08:00', exif: { Make: 'X', Model: 'M' }, ...p }) as Photo
+  const photo = (p: Partial<Photo> = {}): Photo => ({ id: 'a', dateTaken: '2032-03-15T09:01:00.000', tzOffset: '+08:00', cameraName: 'X M', ...p }) as Photo
   const clock = (c: Partial<CameraClock> = {}): CameraClock => ({ zone: '', fast: true, seconds: 0, ...c })
   const track = parseGpx(gpx(seg(pt(0), pt(60), pt(120))))
   const reason = (p: Photo, c = clock()) => { const m = matchPhoto(p, track, c, 2 * MIN); return m === null || m.ok ? 'ok' : m.why }
@@ -90,7 +91,7 @@ describe('照片对时', () => {
   it('已有坐标、只写了地名、时间不可靠的照片都不匹配', () => {
     assert.equal(reason(photo({ geoLat: 1, geoLng: 2 })), 'placed')
     assert.equal(reason(photo({ locationName: '湖边' })), 'placed')
-    for (const p of [{ dateTaken: undefined }, { timeFromFile: 1 }, { timePending: 1 }, { tzOffset: null, exif: null }]) assert.equal(reason(photo(p), clock({ zone: '+08:00' })), 'time')
+    for (const p of [{ dateTaken: undefined }, { timeFromFile: 1 }, { timePending: 1 }, { tzOffset: null, cameraName: null }, { tzOffset: null, timeMayBeFromName: true }]) assert.equal(reason(photo(p), clock({ zone: '+08:00' })), 'time')
     assert.equal(hasReliableTime(photo({ tzOffset: null })), true)
   })
   it('相机快了往前减，慢了往后加；对准能算出同样的结果，相差一天以上不对', () => {
@@ -104,7 +105,17 @@ describe('照片对时', () => {
     assert.equal(alignClock(p, clock(), T0 + 2 * 86400_000), null)
     assert.equal(p.dateTaken, '2032-03-15T09:03:00.000')
   })
-  it('同型号的两台机身分开校时', () => {
-    assert.notEqual(cameraKey(photo({ bodySerial: '1' })), cameraKey(photo({ bodySerial: '2' })))
+  it('没有时区、时间又和文件名相同的，标为可能来自文件名', () => {
+    const name = { dateTaken: '2024-03-15T09:01:00.000', tzOffset: null, storageKey: '/lib/IMG_20240315_090100.jpg' }
+    assert.equal(timeMayBeFromName(name), true)
+    assert.equal(timeMayBeFromName({ ...name, dateTaken: '2024-03-15T00:00:00.000', storageKey: '/lib/2024-03-15.jpg' }), true)
+    for (const p of [{ tzOffset: '+08:00' }, { dateTaken: '2024-03-15T09:01:00.120' }, { storageKey: '/20240315_090100/DSC1.jpg' }, { dateTaken: null }]) assert.equal(timeMayBeFromName({ ...name, ...p }), false)
+  })
+  it('同一台相机一起校时；不同机身、认不出相机的分开', () => {
+    const key = (id: string, p: Partial<Photo>) => cameraKey(photo({ id, ...p }))
+    assert.equal(key('a', { bodySerial: '1' }), key('b', { bodySerial: '1' }))
+    assert.equal(key('a', {}), key('b', {}))
+    assert.notEqual(key('a', { bodySerial: '1' }), key('b', { bodySerial: '2' }))
+    assert.notEqual(key('a', { cameraName: null }), key('b', { cameraName: null }))
   })
 })

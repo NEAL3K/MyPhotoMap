@@ -8,18 +8,18 @@ import { isUnplaced } from './photoPoint'
 /** 一台相机的校时：zone 只用于没有时区的照片；seconds 是相机时钟偏了多少，fast 为真是快了，否则是慢了 */
 export type CameraClock = { zone: string; fast: boolean; seconds: number }
 
-type GpxPhoto = Pick<Photo, 'dateTaken' | 'tzOffset' | 'timeFromFile' | 'timePending' | 'bodySerial' | 'exif'>
+type GpxPhoto = Pick<Photo, 'id' | 'dateTaken' | 'tzOffset' | 'timeFromFile' | 'timePending' | 'timeMayBeFromName' | 'cameraName' | 'bodySerial' | 'exif'>
 
-/** 同一台机身算一台相机；没有机身序列号时按品牌和型号 */
-export const cameraKey = (p: GpxPhoto) => JSON.stringify([p.bodySerial || null, p.exif?.Make || null, p.exif?.Model || null])
+/** 同一台机身算一台相机；没有机身序列号时按相机名。两样都没有的认不出是哪台，各算各的，不共用校时 */
+export const cameraKey = (p: GpxPhoto) => JSON.stringify(p.bodySerial || p.cameraName ? [p.bodySerial || null, p.cameraName || null] : [p.id])
 
 /**
- * 拍摄时间能不能用来对轨迹。文件修改时间、升级后还没从原图补读的时间不行；
- * 既没有时区也没有任何相机信息的，时间多半来自文件名（保存、导出的日期），同样不用
+ * 拍摄时间能不能用来对轨迹。文件修改时间、升级后还没从原图补读的、可能只是从文件名推的都不行；
+ * 既没有时区也没有任何相机信息的，时间来历不明，同样不用
  */
 export function hasReliableTime(p: GpxPhoto): boolean {
-  if (!p.dateTaken || p.timeFromFile || p.timePending) return false
-  return !!(p.tzOffset || p.exif?.Make || p.exif?.Model || p.exif?.ExposureTime)
+  if (!p.dateTaken || p.timeFromFile || p.timePending || p.timeMayBeFromName) return false
+  return !!(p.tzOffset || p.cameraName || p.exif?.ExposureTime)
 }
 
 /** 照片自己的有效时区优先，没有才用给这台相机选的 */

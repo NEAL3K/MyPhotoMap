@@ -204,10 +204,11 @@ const cameras = computed(() => {
   return [...groups].map(([key, list]) => {
     const own = [...new Set(list.filter((p) => zoneOf(p)).map((p) => `UTC${p.tzOffset}${p.tzInferred ? ui('（推断）') : ''}`))]
     const name = nameOf(list), serial = list[0].bodySerial
+    // 两台同型号的机身用序列号末四位区分；认不出相机的一张一项，用拍摄时间区分
+    const tail = serial ? serial.slice(-4) : list[0].cameraName ? '' : stamp(list[0].dateTaken)
     return {
       key, count: list.length, clock: clocks.get(key)!,
-      // 两台同型号的机身用序列号末四位区分
-      name: serial && names.filter((n) => n === name).length > 1 ? `${name} · ${serial.slice(-4)}` : name,
+      name: tail && names.filter((n) => n === name).length > 1 ? `${name} · ${tail}` : name,
       zones: own.join(isEnglish.value ? ', ' : '、'),
       missing: list.some((p) => !zoneOf(p)),
     }

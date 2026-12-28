@@ -6,6 +6,7 @@ import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { imageSource, isRawPath, loadRawImage, photoFiles, rawLabels, RAW_MIME } from '../services/raw'
 import { photoLabels } from '../services/filterDefs'
+import { timeMayBeFromName } from '../services/captureTime'
 import { acquireTileSource, releaseTileSource, renderTile, TileError, tileKey } from '../services/tiles'
 import { matchFileName, photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { ApiError, route } from '../utils/apiError'
@@ -29,7 +30,7 @@ function editedIdsByOriginal(): Map<string, string[]> {
 
 function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoIds: string[] })[] {
   const map = editedIdsByOriginal()
-  return rows.map((r) => ({ ...withPreviewUrl(r as any), ...photoLabels(r as any), ...rawLabels(r as any), editedPhotoIds: map.get(r.id) ?? [] })) as any
+  return rows.map((r) => ({ ...withPreviewUrl(r as any), ...photoLabels(r as any), ...rawLabels(r as any), timeMayBeFromName: timeMayBeFromName(r as any), editedPhotoIds: map.get(r.id) ?? [] })) as any
 }
 
 photosRouter.get('/', (req, res) => {
