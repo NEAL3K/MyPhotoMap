@@ -1139,6 +1139,11 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  /* Tab 进入操作行时，给吸底的保存按钮和间距留出空间。 */
+  .pe-foot .pe-link {
+    scroll-margin-block-end: 60px;
+  }
+
   /* 保存一直够得着 */
   .pe-save-row {
     position: sticky;
@@ -1241,14 +1246,9 @@ html[data-motion='low'] .pe-root .pe-icon {
 .pe-foot {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(3em, auto) auto;
-  align-items: center;
+  align-items: end;
   column-gap: 4px;
 }
-.pe-foot:lang(en) {
-  grid-template-rows: minmax(4.5em, auto) auto;
-}
-.pe-foot:lang(en) .pe-restore-warning { min-height: 2lh; }
 .pe-foot .pe-link + .pe-link {
   justify-self: end;
   text-wrap: balance;
@@ -1256,17 +1256,11 @@ html[data-motion='low'] .pe-root .pe-icon {
 .pe-restore-warning {
   display: block;
   grid-column: 1 / -1;
-  min-height: 1lh;
   text-align: end;
   font-size: var(--sd-fs-cap);
   line-height: 1.4;
   color: var(--ui-text);
   font-variant-numeric: tabular-nums;
-}
-/* 换组和重试时，给保存按钮上方的错误提示留两行，避免重新获取按钮上下移动。 */
-.pe-hint.pe-reserved {
-  min-height: 2lh;
-  padding: 0;
 }
 .pe-gname-line { display: flex; align-items: center; gap: 5px; }
 .pe-change { flex: none; max-width: 60%; line-height: 1.2; font-size: var(--sd-fs-cap); color: var(--pe-gold); }

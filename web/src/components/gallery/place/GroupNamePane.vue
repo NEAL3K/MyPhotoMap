@@ -16,16 +16,16 @@
         </template>
         <button v-if="!farOpen" ref="farButton" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '远处景点' }}</button>
       </PlacePicker>
-      <div class="pe-foot">
-        <button type="button" class="pe-link" :disabled="!!busy || querying" @click="moved ? lookup() : regeocode()">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
-        <button v-if="action" type="button" class="pe-link" :disabled="saving" v-tooltip="action.tip"
-          :aria-label="action.label" :aria-description="action.description || undefined" @click="resetPicked">{{ action.label }}</button>
-        <span class="pe-restore-warning">{{ action?.warning }}</span>
-      </div>
+      <SaveButton v-model:name-only="nameOnlyMode" :split="!!moved" :blocked="blocked" :saving="saving" :error="message" @save="save">
+        <div ref="foot" class="pe-foot">
+          <span v-if="action?.warning" class="pe-restore-warning">{{ action.warning }}</span>
+          <button type="button" class="pe-link" :disabled="!!busy || querying" @click="moved ? lookup() : regeocode()">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
+          <button v-if="action" type="button" class="pe-link" :disabled="saving" v-tooltip="action.tip"
+            :aria-label="action.label" :aria-description="action.description || undefined" @click="resetPicked">{{ action.label }}</button>
+        </div>
+      </SaveButton>
     </template>
     <p v-else-if="error" class="pe-hint pe-err" role="alert">{{ error }}</p>
-
-    <SaveButton v-if="group" v-model:name-only="nameOnlyMode" :split="!!moved" :blocked="blocked" :saving="saving" reserve-error :error="error || warning || lastError" @save="save" />
   </section>
 </template>
 
@@ -239,6 +239,17 @@ const plan = computed(() => planGroupSave(allPhotos.value, picked.value, draft.v
 const blocked = computed(() => 'blocked' in plan.value ? plan.value.blocked : '')
 const restore = computed(() => groupRestore(allPhotos.value, picked.value, group.value?.overrideName ?? null))
 const action = computed(() => restore.value && restoreButton(restore.value.before, state() !== initial, props.english))
+const message = computed(() => error.value || warning.value || lastError.value)
+const foot = ref<HTMLElement | null>(null)
+
+// 窄屏整页滚动。重试时提示先收起再出现，已滚到底时让操作行留在吸底的保存按钮上方。
+watch([message, () => action.value?.warning, () => action.value?.label], async () => {
+  const main = foot.value?.closest<HTMLElement>('.pe-main')
+  if (!main?.scrollTop || main.scrollHeight - main.clientHeight - main.scrollTop > 1) return
+  await nextTick()
+  main.scrollTop = main.scrollHeight
+})
+
 function resetPicked() {
   const plan = restore.value
   if (!plan) return

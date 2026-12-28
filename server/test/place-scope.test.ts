@@ -127,3 +127,37 @@ test('照片组的地名、坐标修改标记', () => {
       en ? ['Name edited', 'Coordinates edited', 'Coordinates and name', ''] : ['改过地名', '改过坐标', '坐标与地名', ''])
   }
 })
+
+test('地点操作行紧邻保存，错误与撤掉修改的警告只在有内容时出现在上方', async () => {
+  const { createSSRApp } = await import('vue')
+  const { renderToString } = await import('vue/server-renderer')
+  const { parse } = await import('vue/compiler-sfc')
+  const template = (name: string) => parse(readFileSync(new URL(`../../web/src/components/gallery/place/${name}.vue`, import.meta.url), 'utf8')).descriptor.template!.content
+  // 只渲染地点窗口的按钮区，使用两个组件的实际模板，不加载地图。
+  const footer = template('GroupNamePane').match(/<SaveButton\b[\s\S]*?<\/SaveButton>/)![0]
+  async function render(message: string, warning?: string) {
+    const app = createSSRApp({
+      template: footer,
+      setup: () => ({
+        message, moved: null, saving: false, blocked: '', nameOnlyMode: false, busy: '', querying: false,
+        action: warning === undefined ? null : { label: '撤掉手填地名', warning }, save() {}, resetPicked() {},
+      }),
+    })
+    app.component('SaveButton', {
+      template: template('SaveButton'),
+      props: ['error', 'split', 'saving', 'blocked', 'nameOnly'],
+      setup: () => ({ label: '保存' }),
+    })
+    app.component('RowMenu', { render: () => null })
+    app.directive('tooltip', {})
+    return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
+  }
+  const empty = await render('')
+  assert.doesNotMatch(empty, /pe-hint|pe-restore-warning|撤掉手填地名/)
+  assert.match(empty, /重新获取候选<\/button>\s*<\/div>\s*<div class="pe-save-row/)
+  const normal = await render('', '')
+  assert.doesNotMatch(normal, /pe-hint|pe-restore-warning/)
+  assert.match(normal, /撤掉手填地名<\/button>\s*<\/div>\s*<div class="pe-save-row/)
+  const full = await render('上次获取失败', '将放弃未保存的修改')
+  assert.match(full, /role="alert"[^>]*>上次获取失败[\s\S]*将放弃未保存的修改[\s\S]*重新获取候选[\s\S]*撤掉手填地名[\s\S]*pe-save-row/)
+})
