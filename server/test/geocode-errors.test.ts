@@ -11,7 +11,7 @@ const home = useTempHome()
 // 动态加载：等工作目录切到临时目录后，数据库路径才会指向临时目录
 const { getDB, getUsageDB, prepareDB } = await import('../src/db')
 const { RETRY } = await import('../src/services/geo')
-const { amapError, googleError, mapboxError, httpError } = await import('../src/services/geoErrors')
+const { amapError, googleError, mapboxError, httpError, noKeyError, groupGeocodeError } = await import('../src/services/geoErrors')
 const { geocodeGroup, geocodePendingGroups, fetchFarCandidates, getPlaceGroup } = await import('../src/services/places')
 const { placesRouter } = await import('../src/routes/places')
 const { startLibraryGeocode } = await import('../src/services/libraries')
@@ -359,6 +359,43 @@ describe('高德算作境外的地点（10045）', () => {
 })
 
 describe('地点窗口里的上次查询失败原因', () => {
+  it('现有库中的密钥、权限与项目问题分别提示，双语均不带账号、错误码和原始响应', () => {
+    const cases = [
+      ['10001', '密钥无效', 'invalid API key'],
+      ['10002', '无权使用', 'lacks permission'],
+      ['10005', 'IP 白名单', 'allowlist'],
+      ['10006', '域名无效', 'invalid domain'],
+      ['10007', '数字签名', 'signature'],
+      ['10008', '安全码', 'security code'],
+      ['10009', 'Web服务', 'Web Service'],
+      ['10010', '封停本机 IP', 'IP address blocked'],
+      ['10012', '无权使用', 'lacks permission'],
+      ['10013', '已被删除', 'deleted'],
+      ['10026', '账号已被封禁', 'account suspended'],
+      ['10041', '权限已过期', 'access expired'],
+      ['40002', '服务已到期', 'subscription expired'],
+      ['API_KEY_SERVICE_BLOCKED', '不允许调用', 'exclude Places API'],
+      ['API_KEY_IP_ADDRESS_BLOCKED', '应用限制', 'application restrictions'],
+      ['SERVICE_DISABLED', '未启用 Places API', 'not enabled for this project'],
+      ['BILLING_DISABLED', '未启用结算', 'billing not enabled'],
+      ['CONSUMER_SUSPENDED', '项目已被停用', 'project suspended'],
+      ['CONSUMER_INVALID', '项目不可用', 'project unavailable'],
+      ['USER_PROJECT_DENIED', '项目不可用', 'project unavailable'],
+    ]
+    for (const [code, zh, en] of cases) {
+      const e = /^\d/.test(code) ? amapError({ infocode: code }) :
+        googleError(403, JSON.stringify({ error: { message: 'SECRET', details: [{ reason: code }] } }))
+      const safe = groupGeocodeError(e.problem + '（账号 SECRET），' + e.action)
+      const group = { incomplete: true, ...safe }
+      const cn = lastLookupError(group, false)
+      const english = lastLookupError(group, true)
+      assert.ok(cn.includes(zh) && english.includes(en), code)
+      assert.doesNotMatch(english, /\p{Script=Han}/u)
+      assert.doesNotMatch(JSON.stringify([safe, cn, english]), /SECRET|https?:|\d{5}/)
+    }
+    assert.equal(lastLookupError({ incomplete: true, ...groupGeocodeError(noKeyError('amap').message) }, true), 'Last lookup failed: Amap API key missing')
+  })
+
   it('重新打开、重试、部分成功与成功：同一组只显示最新失败，候选跟着更新', async (t) => {
     const [cn] = addGroups(CN, 1)
     const [hk] = addGroups(HK, 1)
@@ -386,6 +423,16 @@ describe('地点窗口里的上次查询失败原因', () => {
     assert.equal(lastLookupError(failed, false), '上次获取失败：高德地图当天的额度已用完')
     assert.equal(lastLookupError(await read(cn), true), 'Last lookup failed: Amap daily quota exhausted')
     assert.equal(lastLookupError(await read(hk), false), '')
+    reply = c => c.service === 'google' ? googleFail(403, 'BILLING_DISABLED') : 'ok'
+    const response = await realFetch(origin + '/api/places/groups/' + hk + '/regeocode', { method: 'POST' })
+    assert.equal(response.status, 502)
+    const payload = await response.json()
+    noLeak(payload)
+    assert.equal(payload.error, payload.group.geocodeError)
+    assert.equal(payload.group.geocodeFailure, 'google.billing')
+    assert.equal(payload.group.incomplete, true)
+    assert.ok(payload.group.candidates.some((c: { source: string }) => c.source === 'area'))
+    assert.equal(lastLookupError(payload.group, false), '上次获取失败：Google Places 项目未启用结算')
     reply = c => c.service === 'google' ? googleFail(429, 'RESOURCE_QUOTA_EXCEEDED') : 'ok'
     const partial = await retry(hk)
     assert.equal(partial.city, '香港')
