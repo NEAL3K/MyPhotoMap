@@ -5,14 +5,15 @@
     <div v-if="$slots.default" class="cd-content"><slot /></div>
     <p v-if="error" class="cd-error" role="alert">{{ error }}</p>
     <template #footer>
-      <label v-if="skipId" class="cd-skip"><input v-model="skip" type="checkbox" :disabled="busy" />以后不再显示</label>
-      <button type="button" class="ds-btn cd-cancel" :disabled="busy" @click="emit('cancel')">{{ cancelLabel }}</button>
-      <button type="button" class="ds-btn cd-confirm" :class="danger ? 'danger' : 'primary'" :disabled="busy || disabled" @click="emit('confirm', submittedId(skipId, skip, true))">{{ busy ? busyLabel : confirmLabel }}</button>
+      <label v-if="skipId" class="cd-skip"><input v-model="skip" type="checkbox" :disabled="busy" />{{ ui('以后不再显示') }}</label>
+      <button type="button" class="ds-btn cd-cancel" :disabled="busy" @click="emit('cancel')">{{ cancelLabel ?? ui('取消') }}</button>
+      <button type="button" class="ds-btn cd-confirm" :class="danger ? 'danger' : 'primary'" :disabled="busy || disabled" @click="emit('confirm', submittedId(skipId, skip, true))">{{ busy ? busyLabel ?? ui('处理中…') : confirmLabel ?? ui('确定') }}</button>
     </template>
   </DialogShell>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /**
  * 通用确认框：一句标题、一段说明、「取消」和确认两个按钮。
  * 焦点默认落在「取消」上，回车不会误触破坏性的确认；Tab 在两个按钮间切换，Esc 取消。
@@ -35,7 +36,7 @@ withDefaults(defineProps<{
   error?: string
   skipId?: ConfirmId
   disabled?: boolean
-}>(), { confirmLabel: '确定', cancelLabel: '取消', busyLabel: '处理中…', danger: false, busy: false })
+}>(), { danger: false, busy: false })
 
 const emit = defineEmits<{ (e: 'confirm', id?: ConfirmChoice): void; (e: 'cancel'): void }>()
 

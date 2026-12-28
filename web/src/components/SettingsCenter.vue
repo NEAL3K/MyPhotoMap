@@ -4,7 +4,7 @@
     :style="gearBottom === null ? undefined : { '--gear-bottom': gearBottom + 'px' }">
     <div class="gear-wrap">
       <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
-        :aria-label="gearLabel" v-tooltip.bottom="'设置、图库与地点'" aria-haspopup="menu" :aria-expanded="menuOpen"
+        :aria-label="gearLabel" v-tooltip.bottom="ui('设置、图库与地点')" aria-haspopup="menu" :aria-expanded="menuOpen"
         @click="toggleMenu">
         <svg v-if="ringState === 'check'" class="gear-check" viewBox="0 0 24 24" width="20" height="20" fill="none"
           stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -30,29 +30,29 @@
     </div>
 
     <Transition name="menu-pop">
-      <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" aria-label="设置与图库">
+      <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" :aria-label="ui('设置与图库')">
         <div v-if="menuTasks.length" class="task-list">
-          <p class="task-head">后台任务</p>
+          <p class="task-head">{{ ui('后台任务') }}</p>
           <div v-for="t in menuTasks" :key="t.id" class="task-row" :class="{ failed: t.status === 'failed' }"
             role="menuitem" tabindex="0" @click="openTask(t)" @keydown.enter.prevent="openTask(t)">
             <div class="task-text">
               <span class="task-title" v-tooltip.overflow="taskTitle(t)">{{ taskTitleShort(t) }}</span>
-              <span class="task-sub">{{ t.status === 'failed' ? (t.error || '任务失败') : progressText(t, etaSec[t.id]) }}</span>
+              <span class="task-sub">{{ t.status === 'failed' ? displayError(t.error || ui('任务失败')) : progressText(t, etaSec[t.id]) }}</span>
               <span v-if="t.status !== 'failed'" class="task-bar" aria-hidden="true">
                 <span v-if="t.status === 'running'" class="task-bar-fill" :class="{ wait: percentOf(t) === null }"
                   :style="percentOf(t) !== null ? { width: percentOf(t) + '%' } : undefined"></span>
               </span>
             </div>
-            <button v-if="t.status !== 'failed'" type="button" class="task-x" :aria-label="`取消${taskTitle(t)}`"
+            <button v-if="t.status !== 'failed'" type="button" class="task-x" :aria-label="ui('取消{0}', taskTitle(t))"
               :disabled="t.cancelling" @click.stop="askCancel(t)">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                 stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>
         </div>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">设置</button>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('library')">图库</button>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('places')">地点</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">{{ ui('设置') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
       </div>
     </Transition>
 
@@ -65,15 +65,18 @@
         <div class="result-list">
           <AlbumToast v-for="item in results" :key="item.id" :notice="item" variant="album" />
         </div>
-        <button v-if="results.length > 1" type="button" class="dismiss-results" @click="results.splice(0)">全部关闭</button>
+        <button v-if="results.length > 1" type="button" class="dismiss-results" @click="results.splice(0)">{{ ui('全部关闭') }}</button>
       </div>
     </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
+import { displayError } from '../locales/errors'
+import { ui, isEnglish } from '../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
@@ -94,6 +97,7 @@ const placesOpen = ref(false)
 const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 const gearBottom = useGearBottom(rootRef)
+const menuKeys = dialogKeys(() => rootRef.value, () => { menuOpen.value = false })
 
 const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
@@ -106,7 +110,11 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
-  if (!n) return '设置、图库与地点'
+  if (!n) return ui('设置、图库与地点')
+  if (isEnglish.value) {
+    const pct = overall.value === null ? '' : `, ${Math.floor(overall.value * 100)}% overall`
+    return `${ui('设置、图库与地点')} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
+  }
   const pct = overall.value === null ? '' : `，整体 ${Math.floor(overall.value * 100)}%`
   return `设置、图库与地点（${n} 个后台任务进行中${pct}）`
 })
@@ -121,7 +129,8 @@ function toggleMenu() {
   menuOpen.value = !menuOpen.value
 }
 watch(menuOpen, (v) => {
-  if (!v) return
+  if (!v) return menuKeys.close()
+  menuKeys.open()
   failedShown.value = failedUnseen.value.map((t) => t.id)
   markFailedSeen()
 })
@@ -148,7 +157,7 @@ function onDocPointer(e: PointerEvent) {
   if (menuOpen.value && !rootRef.value?.contains(e.target as Node)) menuOpen.value = false
 }
 function onDocKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && menuOpen.value) menuOpen.value = false
+  if (menuOpen.value && e.key === 'Escape') menuKeys.onKey(e)
 }
 
 let offFinished: (() => void) | null = null
@@ -169,6 +178,7 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => {
+  menuKeys.close()
   document.removeEventListener('pointerdown', onDocPointer)
   document.removeEventListener('keydown', onDocKey)
   offFinished?.()

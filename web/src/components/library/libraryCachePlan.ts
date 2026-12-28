@@ -1,3 +1,4 @@
+import { ui, isEnglish } from '../../composables/uiText'
 import { keyOf, nameOf, type LibraryInfo, type LibraryMaintSummary, type SkipReason } from './types'
 
 /**
@@ -11,28 +12,28 @@ export type { SkipReason }
 /** 高像素预览方式的统一文案与悬停提示（列表视图、关系图、批量表、设置中心共用，见 AgentDocs/COPY.md） */
 export const PREVIEW_MODE_COPY = {
   eager: {
-    label: '常驻',
-    tip: '扫描时就生成，一直保留，打开最快',
+    get label() { return ui('常驻') },
+    get tip() { return ui('扫描时就生成，一直保留，打开最快') },
   },
   'on-demand': {
-    label: '按需',
-    tip: '打开照片时才生成；超出缓存上限后，先清掉最久没看的',
+    get label() { return ui('按需') },
+    get tip() { return ui('打开照片时才生成；超出缓存上限后，先清掉最久没看的') },
   },
   off: {
-    label: '已关闭',
-    option: '关闭',
-    tip: '已关闭，不再生成；已有预览继续使用',
+    get label() { return ui('已关闭') },
+    get option() { return isEnglish.value ? 'Off' : '关闭' },
+    get tip() { return ui('已关闭，不再生成；已有预览继续使用') },
   },
 } as const
 
 export const CACHE_LIMIT_TIP = '只管「按需」的预览；「常驻」的不受影响'
 
 export const CACHE_KINDS: { key: CacheKind; label: string; verb: string; rebuildNote: string }[] = [
-  { key: 'thumb', label: '缩略图', verb: '缩略图', rebuildNote: '会一并刷新占位图和迷你缩略图。' },
-  { key: 'mini-thumb', label: '迷你缩略图', verb: '迷你缩略图', rebuildNote: '从已有缩略图重新生成。' },
-  { key: 'thumbhash', label: '占位图', verb: '占位图', rebuildNote: '从已有缩略图重新计算。' },
-  { key: 'heic', label: 'HEIC 转换', verb: 'HEIC 转换', rebuildNote: '会重新读取 HEIC 原图。' },
-  { key: 'preview', label: '高像素预览', verb: '高像素预览', rebuildNote: '会重新读取高像素原图，覆盖已有预览。' },
+  { key: 'thumb', get label() { return ui('缩略图') }, get verb() { return ui('缩略图') }, get rebuildNote() { return ui('会一并刷新占位图和迷你缩略图。') } },
+  { key: 'mini-thumb', get label() { return ui('迷你缩略图') }, get verb() { return ui('迷你缩略图') }, get rebuildNote() { return ui('从已有缩略图重新生成。') } },
+  { key: 'thumbhash', get label() { return ui('占位图') }, get verb() { return ui('占位图') }, get rebuildNote() { return ui('从已有缩略图重新计算。') } },
+  { key: 'heic', get label() { return ui('HEIC 转换') }, get verb() { return ui('HEIC 转换') }, get rebuildNote() { return ui('会重新读取 HEIC 原图。') } },
+  { key: 'preview', get label() { return ui('高像素预览') }, get verb() { return ui('高像素预览') }, get rebuildNote() { return ui('会重新读取高像素原图，覆盖已有预览。') } },
 ]
 
 export const cacheKindLabel = (k: CacheKind) => CACHE_KINDS.find((c) => c.key === k)?.label ?? k
@@ -88,11 +89,11 @@ export function libKindPlan(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSu
 }
 
 /** 缺着但这一项补齐不了时的说法 */
-export const blockedLabel = (kind: CacheKind) => (kind === 'mini-thumb' || kind === 'thumbhash' ? '缺缩略图' : '缺原图')
+export const blockedLabel = (kind: CacheKind) => (kind === 'mini-thumb' || kind === 'thumbhash' ? ui('缺缩略图') : ui('缺原图'))
 
 /** 进度后面补一句「（N 张缺原图）」；没有就是空串 */
 export const blockedNote = (kind: CacheKind, blocked: number) =>
-  blocked > 0 ? `（${blocked.toLocaleString()} 张${blockedLabel(kind)}）` : ''
+  blocked > 0 ? ui('（{0} 张{1}）', blocked.toLocaleString(), blockedLabel(kind)) : ''
 
 /**
  * 一类缓存现在处在哪种状态：还没统计完 / 正在操作、差几张、剩下的补齐不了、没有缺口。
@@ -113,25 +114,25 @@ export type LibKindStatus = { text: string; warn: boolean; muted: boolean }
  */
 export function libKindStatus(kind: CacheKind, lib: LibraryInfo, s: LibraryMaintSummary | undefined): LibKindStatus {
   const p = libKindPlan(kind, lib, s)
-  const counting = { text: p.busy ?? '统计中…', warn: false, muted: true }
+  const counting = { text: p.busy ?? ui('统计中…'), warn: false, muted: true }
   if (p.busy) return counting
   if (kind === 'preview') {
-    if (lib.previewMode === 'off') return { text: '已关闭', warn: false, muted: true }
+    if (lib.previewMode === 'off') return { text: ui('已关闭'), warn: false, muted: true }
     if (!s) return { text: '—', warn: false, muted: false }
-    if (p.relevant === 0) return { text: '无大图', warn: false, muted: false }
+    if (p.relevant === 0) return { text: ui('无大图'), warn: false, muted: false }
     if (p.counting) return counting
     // 按需的图库没有「缺口」：只显示已有多少，不标黄
     const done = s.previewDone ?? 0
     return { text: `${done.toLocaleString()} / ${p.relevant.toLocaleString()}${blockedNote(kind, p.blocked)}`, warn: p.fill > 0, muted: false }
   }
-  if (p.skip) return { text: '已关闭', warn: false, muted: true }
+  if (p.skip) return { text: ui('已关闭'), warn: false, muted: true }
   if (!s) return { text: '—', warn: false, muted: false }
-  if (kind === 'heic' && p.total === 0) return { text: '无 HEIC', warn: false, muted: false }
+  if (kind === 'heic' && p.total === 0) return { text: ui('无 HEIC'), warn: false, muted: false }
   const state = kindState(p)
   if (state === 'counting') return counting
-  if (state === 'gap') return { text: `差 ${p.fill.toLocaleString()} 张${blockedNote(kind, p.blocked)}`, warn: true, muted: false }
-  if (state === 'blocked') return { text: `${p.blocked.toLocaleString()} 张${blockedLabel(kind)}`, warn: false, muted: false }
-  return { text: '已完成', warn: false, muted: false }
+  if (state === 'gap') return { text: ui('差 {0} 张{1}', p.fill.toLocaleString(), blockedNote(kind, p.blocked)), warn: true, muted: false }
+  if (state === 'blocked') return { text: ui('{0} 张{1}', p.blocked.toLocaleString(), blockedLabel(kind)), warn: false, muted: false }
+  return { text: ui('已完成'), warn: false, muted: false }
 }
 
 export type KindPlan = {
@@ -199,8 +200,8 @@ export function batchScanPlan(libs: LibraryInfo[], scanningKeys: Set<string>): B
   const skippedCount = libs.length - scannable.length
   if (scannable.length === 0) {
     const disabledTip = hasScanning
-      ? (hasOfflineOrNull ? '所选图库都不能扫描（离线、未归属或正在扫描）' : '所选图库正在扫描')
-      : '所选图库都不能扫描（离线或未归属）'
+      ? (hasOfflineOrNull ? ui('所选图库都不能扫描（离线、未归属或正在扫描）') : ui('所选图库正在扫描'))
+      : ui('所选图库都不能扫描（离线或未归属）')
     return { scannable, skippedCount, disabled: true, disabledTip, skipText: '' }
   }
   return {
@@ -208,7 +209,7 @@ export function batchScanPlan(libs: LibraryInfo[], scanningKeys: Set<string>): B
     skippedCount,
     disabled: false,
     disabledTip: '',
-    skipText: skippedCount > 0 ? `其中 ${skippedCount} 个不能扫描，将跳过` : '',
+    skipText: skippedCount > 0 ? ui('其中 {0} 个不能扫描，将跳过', skippedCount) : '',
   }
 }
 
@@ -297,8 +298,8 @@ export function generatedCount(kind: CacheKind, libs: LibraryInfo[], summaries: 
 
 /** 被跳过图库的一行说明，例如「1 个图库为按需，不计入」 */
 export function skipNote(reason: SkipReason, count: number): string {
-  if (reason === 'on-demand') return `${count} 个图库为按需，不计入`
-  return `${count} 个图库已关闭，不计入`
+  if (reason === 'on-demand') return ui('{0} 个图库为按需，不计入', count)
+  return ui('{0} 个图库已关闭，不计入', count)
 }
 
 /** 汇总所有类别里被跳过的说明（同一个图库、同一原因只说一次，按原因给出涉及的图库数） */
@@ -498,7 +499,7 @@ export function onDemandCachePlan(
     const tailBytes = tail.reduce((s, x) => s + x.bytes, 0)
     segments.push({
       key: '__other__',
-      label: `其他 ${tail.length} 个图库`,
+      label: ui('其他 {0} 个图库', tail.length),
       bytes: tailBytes,
       color: ON_DEMAND_OTHER_COLOR,
       widthPct: (tailBytes / denom) * 100,
@@ -536,7 +537,7 @@ export function onDemandCachePlan(
         if (restBytes > 0 && restCount > 0) {
           fSegments.push({
             key: '__other_rest__',
-            label: restCount === 1 ? '其他按需图库' : `其他 ${restCount} 个图库`,
+            label: restCount === 1 ? ui('其他按需图库') : ui('其他 {0} 个图库', restCount),
             bytes: restBytes,
             color: ON_DEMAND_OTHER_COLOR,
             widthPct: (restBytes / denom) * 100,

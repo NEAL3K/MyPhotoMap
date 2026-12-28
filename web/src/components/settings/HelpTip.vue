@@ -1,5 +1,5 @@
 <template>
-  <button ref="btnRef" type="button" class="help-tip-btn" aria-label="说明" :aria-describedby="visible ? id : undefined"
+  <button ref="btnRef" type="button" class="help-tip-btn" :aria-label="ui('说明')" :aria-describedby="visible ? id : undefined"
     @mouseenter="onEnter" @mouseleave="hide" @focus="show" @blur="hide" @click.prevent="toggle">?</button>
   <Teleport to="body" :disabled="inline">
     <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" role="tooltip" :style="styles">
@@ -9,6 +9,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { computePosition, flip, shift, offset, autoUpdate } from '@floating-ui/dom'
 

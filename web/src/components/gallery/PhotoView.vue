@@ -35,26 +35,26 @@
                      放大后隐藏，空白处的拖动 / 滚轮交给缩放；键盘与读屏仍用下面的翻页按钮，热区不进 Tab 顺序 -->
                 <template v-if="!isZoomed">
                     <button v-if="hasPrev" type="button" class="nav-zone nav-zone-prev" tabindex="-1"
-                        aria-label="上一张（←）" @mousedown.prevent @click="go(-1)"
+                        :aria-label="ui('上一张（←）')" @mousedown.prevent @click="go(-1)"
                         @mouseenter="zoneHover = -1" @mouseleave="zoneHover = 0"></button>
                     <button v-if="hasNext" type="button" class="nav-zone nav-zone-next" tabindex="-1"
-                        aria-label="下一张（→）" @mousedown.prevent @click="go(1)"
+                        :aria-label="ui('下一张（→）')" @mousedown.prevent @click="go(1)"
                         @mouseenter="zoneHover = 1" @mouseleave="zoneHover = 0"></button>
                 </template>
 
-                <div v-if="!baseLoaded && !baseFailed" class="status">图片加载中…</div>
-                <div v-else-if="baseFailed" class="status">原图无法显示，当前为缩略图</div>
+                <div v-if="!baseLoaded && !baseFailed" class="status">{{ ui('图片加载中…') }}</div>
+                <div v-else-if="baseFailed" class="status">{{ ui('原图无法显示，当前为缩略图') }}</div>
                 <button v-if="isZoomed" class="status zoom-indicator" @click="resetZoom()">
-                    {{ scalePercent }}% · 还原
+                    {{ scalePercent }}% · {{ ui('还原') }}
                 </button>
             </div>
 
-            <button v-if="hasPrev" class="nav-btn nav-prev" :class="{ hint: zoneHover === -1 && !isZoomed }" aria-label="上一张" @click="go(-1)">
+            <button v-if="hasPrev" class="nav-btn nav-prev" :class="{ hint: zoneHover === -1 && !isZoomed }" :aria-label="ui('上一张')" @click="go(-1)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M15 6l-6 6 6 6" />
                 </svg>
             </button>
-            <button v-if="hasNext" class="nav-btn nav-next" :class="{ hint: zoneHover === 1 && !isZoomed }" aria-label="下一张" @click="go(1)">
+            <button v-if="hasNext" class="nav-btn nav-next" :class="{ hint: zoneHover === 1 && !isZoomed }" :aria-label="ui('下一张')" @click="go(1)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M9 6l6 6-6 6" />
                 </svg>
@@ -63,7 +63,7 @@
             <slot name="stage-actions" />
             <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
             <div v-if="photo.fileKind" class="source-bar">
-                <div v-if="photo.fileKind === 'jpg+raw'" class="source-seg" role="group" aria-label="显示的文件">
+                <div v-if="photo.fileKind === 'jpg+raw'" class="source-seg" role="group" :aria-label="ui('显示的文件')">
                     <button :class="{ active: !rawOn }" :aria-pressed="!rawOn" @click="setRaw(false)">JPG</button>
                     <button :class="{ active: rawOn }" :aria-pressed="rawOn" @click="setRaw(true)">RAW</button>
                 </div>
@@ -77,8 +77,8 @@
                 <!-- 图标按钮组：对焦点前后由使用方补上自己的按钮，间距统一 -->
                 <div class="icon-group">
                     <slot name="icons-before" />
-                    <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="'放大到对焦点'"
-                        aria-label="放大到对焦点" :aria-pressed="focusView" @click="toggleFocusZoom">
+                    <button v-if="focusPoint" class="icon-btn" :class="{ active: focusView }" v-tooltip.bottom.dark="ui('放大到对焦点')"
+                        :aria-label="ui('放大到对焦点')" :aria-pressed="focusView" @click="toggleFocusZoom">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" />
                             <path d="M12 9v6M9 12h6" />
@@ -132,6 +132,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /**
  * 看图：背景、缩略图 → 预览 → 原图、缩放与瓦片、对焦点、翻页、JPG / RAW 切换、底部胶片条。
  * 照片查看器（PhotoViewer.vue）和「地点」界面共用；顶栏按钮、胶片条上的附加内容由使用方用插槽补上
@@ -322,9 +323,9 @@ const viewingRaw = computed(() => rawOn.value || photo.value?.fileKind === 'raw'
 const rawNote = computed(() => {
     const raw = files.value?.raw
     if (!viewingRaw.value || !raw) return ''
-    if (!raw.readable) return '读取失败'
-    if (!raw.preview) return '没有自带预览图'
-    return raw.small ? `预览较小 · ${raw.preview.width} × ${raw.preview.height}` : '相机自带预览图'
+    if (!raw.readable) return ui('读取失败')
+    if (!raw.preview) return ui('没有自带预览图')
+    return raw.small ? `${ui('预览较小')} · ${raw.preview.width} × ${raw.preview.height}` : ui('相机自带预览图')
 })
 // 正在显示的自带预览图的尺寸；显示的不是 RAW 时为 null
 const rawSize = computed(() => {
@@ -344,7 +345,7 @@ async function setRaw(on: boolean) {
     if (on && !src.startsWith('blob:')) {
         preload.drop(url)
         rawOn.value = false
-        emit('notice', 'RAW 读取失败', true)
+        emit('notice', ui('RAW 读取失败'), true)
         return
     }
     tileLayer.reset()

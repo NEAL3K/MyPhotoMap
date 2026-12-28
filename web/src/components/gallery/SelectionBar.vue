@@ -1,24 +1,25 @@
 <template>
   <Transition name="sel-bar" @after-leave="releaseBar">
-    <div v-if="selectMode" ref="bar" class="sel-bar" role="toolbar" aria-label="批量操作">
+    <div v-if="selectMode" ref="bar" class="sel-bar" role="toolbar" :aria-label="ui('批量操作')">
       <!-- 张数与全选按钮的文字叠放一份隐藏的最长写法占位，数字或文字变化时操作条不左右移动 -->
       <span class="sel-count sel-fixed">
-        <span class="sel-ghost" aria-hidden="true">已选 {{ total }} 张</span>
-        <span>已选 {{ count }} 张</span>
+        <span class="sel-ghost" aria-hidden="true">{{ ui('已选 {0} 张', total) }}</span>
+        <span>{{ ui('已选 {0} 张', count) }}</span>
       </span>
       <button class="pill" :disabled="!total" @click="emit('all')">
         <span class="sel-fixed">
-          <span class="sel-ghost" aria-hidden="true">取消全选</span>
-          <span>{{ allSelected ? '取消全选' : '全选' }}</span>
+          <span class="sel-ghost" aria-hidden="true">{{ ui('取消全选') }}</span>
+          <span>{{ allSelected ? ui('取消全选') : ui('全选') }}</span>
         </span>
       </button>
       <slot />
-      <button class="pill" @click="emit('exit')">取消</button>
+      <button class="pill" @click="emit('exit')">{{ ui('取消') }}</button>
     </div>
   </Transition>
 </template>
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { ui } from '../../composables/uiText'
 import { selectionBar } from './selectionBarLayout'
 
 defineProps<{ selectMode: boolean; total: number; count: number; allSelected: boolean }>()

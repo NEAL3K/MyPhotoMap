@@ -1,28 +1,28 @@
 <template>
   <div class="trash-page gallery-theme">
-    <PageTopBar title="垃圾桶" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
+    <PageTopBar :title="ui('垃圾桶')" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
 
     <div class="sky-band-stars" aria-hidden="true"></div>
     <main>
       <header ref="toolbar" class="head">
-        <button type="button" class="icon-btn" v-tooltip.bottom="'返回画廊'" aria-label="返回画廊" @click="leave">
+        <button type="button" class="icon-btn" v-tooltip.bottom="ui('返回画廊')" :aria-label="ui('返回画廊')" @click="leave">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M15 5l-7 7 7 7" />
           </svg>
         </button>
-        <h1>垃圾桶</h1>
-        <span v-if="cards.length" class="count">{{ cards.length }} 张</span>
+        <h1>{{ ui('垃圾桶') }}</h1>
+        <span v-if="cards.length" class="count">{{ ui('{0} 张', cards.length) }}</span>
         <div v-if="cards.length" class="actions">
           <TrashFileMenu v-if="mixed" :jpg-label="jpgLabel" :choice="choice" :disabled="busy" @toggle="choice = toggleFile(choice, $event)" />
           <button class="pill mode" :aria-pressed="selectMode" @click="selectMode ? exitSelection() : selectMode = true">
             <span class="sel-fixed">
-              <span class="sel-ghost" aria-hidden="true">退出选择</span>
-              <span>{{ selectMode ? '退出选择' : '选择' }}</span>
+              <span class="sel-ghost" aria-hidden="true">{{ ui('退出选择') }}</span>
+              <span>{{ selectMode ? ui('退出选择') : ui('选择') }}</span>
             </span>
           </button>
           <div class="all-actions" :class="{ reserved: selectMode }">
-            <button class="pill" :disabled="busy" @click="putBack(allIds)">全部恢复</button>
-            <button class="pill danger" :disabled="busy || !allPlan.ids.length" @click="askDelete(allPlan)">{{ deleting ? '删除中…' : '全部删除' }}</button>
+            <button class="pill" :disabled="busy" @click="putBack(allIds)">{{ ui('全部恢复') }}</button>
+            <button class="pill danger" :disabled="busy || !allPlan.ids.length" @click="askDelete(allPlan)">{{ deleting ? ui('删除中…') : ui('全部删除') }}</button>
           </div>
         </div>
         <div v-show="scrolled" class="head-mask" aria-hidden="true">
@@ -31,36 +31,36 @@
       </header>
 
       <p v-if="error" class="empty" role="alert">{{ error }}</p>
-      <p v-else-if="ready && !cards.length" class="empty">垃圾桶是空的</p>
+      <p v-else-if="ready && !cards.length" class="empty">{{ ui('垃圾桶是空的') }}</p>
       <ul v-else class="grid">
         <li v-for="{ photo, item } in cards" :key="photo.id" class="card" :class="{ selected: selected.has(photo.id) }">
           <button type="button" class="open card-inner" :aria-pressed="selectMode ? selected.has(photo.id) : undefined"
-            :aria-label="`${selectMode ? '选择' : '查看'} ${photo.title ?? ''}`" @click="openCard(photo.id, $event.shiftKey)">
+            :aria-label="`${ui(selectMode ? '选择' : '查看')} ${photo.title ?? ''}`" @click="openCard(photo.id, $event.shiftKey)">
             <img :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
             <SelectionMark v-if="selectMode" :selected="selected.has(photo.id)" />
           </button>
-          <p v-if="item.error" class="why" :title="item.error">{{ item.uncertain ? shortWarning(item.error) : `未删除：${item.error}` }}</p>
+          <p v-if="item.error" class="why" :title="displayError(item.error)">{{ item.uncertain ? displayError(shortWarning(item.error)) : ui('未删除：{0}', displayError(item.error)) }}</p>
         </li>
       </ul>
     </main>
 
     <SelectionBar :select-mode="selectMode" :count="picked.length" :total="cards.length"
       :all-selected="isAllSelected(cardMap, selected)" @all="toggleAll" @exit="exitSelection">
-      <button class="pill" :disabled="busy || !picked.length" @click="putBack(picked)">恢复</button>
-      <button class="pill danger" :disabled="busy || !pickedPlan.ids.length" @click="askDelete(pickedPlan)">删除</button>
+      <button class="pill" :disabled="busy || !picked.length" @click="putBack(picked)">{{ ui('恢复') }}</button>
+      <button class="pill danger" :disabled="busy || !pickedPlan.ids.length" @click="askDelete(pickedPlan)">{{ ui('删除') }}</button>
     </SelectionBar>
 
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" review :review-busy="!!confirming">
       <template #review-actions>
-        <p v-if="viewerError" class="why viewer-error" role="alert" :title="viewerError">{{ shortWarning(viewerError) }}</p>
-        <button class="pill review" :disabled="busy" @click="viewerId && putBack([viewerId])">恢复</button>
-        <button class="pill review danger" :disabled="busy || !onePlan.ids.length" @click="askDelete(onePlan)">删除</button>
+        <p v-if="viewerError" class="why viewer-error" role="alert" :title="displayError(viewerError)">{{ displayError(shortWarning(viewerError)) }}</p>
+        <button class="pill review" :disabled="busy" @click="viewerId && putBack([viewerId])">{{ ui('恢复') }}</button>
+        <button class="pill review danger" :disabled="busy || !onePlan.ids.length" @click="askDelete(onePlan)">{{ ui('删除') }}</button>
       </template>
     </PhotoViewer>
 
     <div class="confirm-host">
-      <ConfirmDialog v-if="confirming" :title="`删除 ${confirming.n} 张照片？`" :message="confirming.message" confirm-label="删除" busy-label="删除中…" danger
-        :skip-id="hasUncertain ? undefined : 'trash.delete'" :detail="hasUncertain ? '回收结果未确认的照片已跳过。' : undefined"
+      <ConfirmDialog v-if="confirming" :title="ui('删除 {0} 张照片？', confirming.n)" :message="filesText(confirming.counts)" :confirm-label="ui('删除')" :busy-label="ui('删除中…')" danger
+        :skip-id="hasUncertain ? undefined : 'trash.delete'" :detail="hasUncertain ? ui('回收结果未确认的照片已跳过。') : undefined"
         :busy="starting" :error="deleteError"
         @confirm="submit(confirming, $event)" @cancel="confirming = null" />
     </div>
@@ -69,6 +69,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../composables/uiText'
+import { displayError } from '../locales/errors'
 /** 垃圾桶审核页：单张、选中、全部共用当前的文件选择和确认清单 */
 import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -150,7 +152,7 @@ const viewerError = computed(() => viewerId.value && trash.byId.get(viewerId.val
 const available = computed(() => new Set(trash.items.flatMap((i) => i.uncertain ? [] : i.kinds)))
 const mixed = computed(() => available.value.has('raw') && (available.value.has('jpg') || available.value.has('other')))
 const jpgLabel = computed(() => available.value.has('other')
-  ? available.value.has('jpg') ? 'JPG 和其他格式' : '其他格式'
+  ? available.value.has('jpg') ? ui('JPG 和其他格式') : ui('其他格式')
   : 'JPG')
 function plan(ids: string[]) {
   const items = ids.flatMap((id) => cardMap.value.get(id) ?? [])
@@ -169,7 +171,7 @@ onMounted(async () => {
     await Promise.all([photosRead.value ? null : photos.load(), trash.load()])
     photosRead.value = true
   } catch (e) {
-    error.value = `读取失败：${(e as Error).message}`
+    error.value = ui('读取失败：{0}', (e as Error).message)
   }
 })
 
@@ -178,9 +180,9 @@ async function putBack(ids: string[]) {
   try {
     const undo = await trash.putBack(ids)
     exitSelection()
-    notify(`已恢复 ${undo.ids.length} 张`, false, { label: '撤销', run: () => void putIn(undo) })
+    notify(ui('已恢复 {0} 张', undo.ids.length), false, { label: ui('撤销'), run: () => void putIn(undo) })
   } catch (e) {
-    notify(`恢复失败：${(e as Error).message}`, true)
+    notify(ui('恢复失败：{0}', (e as Error).message), true)
   }
 }
 async function putIn(undo: TrashUndo) {
@@ -188,14 +190,14 @@ async function putIn(undo: TrashUndo) {
   try {
     await trash.add(undo)
   } catch (e) {
-    notify(`撤销失败：${(e as Error).message}`, true)
+    notify(ui('撤销失败：{0}', (e as Error).message), true)
   }
 }
 
 const { tasks } = useTasks()
 const deleting = computed(() => tasks.value.some((t) => t.kind === 'delete' && isActive(t)))
 type Plan = ReturnType<typeof plan>
-const confirming = ref<(Plan & { n: number; message: string }) | null>(null)
+const confirming = ref<(Plan & { n: number }) | null>(null)
 const starting = ref(false)
 const busy = computed(() => starting.value || deleting.value)
 const deleteError = ref('')
@@ -207,7 +209,7 @@ function askDelete(input: Plan) {
     return
   }
   deleteError.value = ''
-  confirming.value = { ...input, n: input.ids.length, message: filesText(input.counts) }
+  confirming.value = { ...input, n: input.ids.length }
 }
 
 async function submit({ rev, ids, kinds }: Plan, remember?: ConfirmChoice) {
@@ -215,12 +217,12 @@ async function submit({ rev, ids, kinds }: Plan, remember?: ConfirmChoice) {
   starting.value = true
   try {
     const { task } = await trash.deleteFiles({ rev, ids, kinds })
-    if (!tasks.value.some((t) => t.id === task.id && !isActive(t))) showResult('已提交删除任务')
+    if (!tasks.value.some((t) => t.id === task.id && !isActive(t))) showResult(ui('已提交删除任务'))
     trackConfirmedTasks([task.id], remember)
     confirming.value = null
     exitSelection()
   } catch (e) {
-    const text = `删除失败：${(e as Error).message}`
+    const text = ui('删除失败：{0}', (e as Error).message)
     if (confirming.value) deleteError.value = text
     else showResult(text, true)
   } finally {

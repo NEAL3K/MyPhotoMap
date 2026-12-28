@@ -2,12 +2,13 @@
   <div class="checks">
     <label v-for="key in keys" :key="key">
       <input type="checkbox" :checked="isDeleted(choice, key)" :disabled="disabled" @change="emit('toggle', key)" />
-      删 {{ key === 'jpg' ? jpgLabel ?? 'JPG' : 'RAW' }}
+      {{ ui('删 {0}', key === 'jpg' ? jpgLabel ?? 'JPG' : 'RAW') }}
     </label>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { isDeleted, type FileKey, type TrashFiles } from '../../utils/trashFiles'
 const keys = ['jpg', 'raw'] as const
 defineProps<{ choice: TrashFiles; disabled?: boolean; jpgLabel?: string }>()

@@ -1,3 +1,4 @@
+import { ui } from '../composables/uiText'
 /**
  * 器材的三态选择：树为 品牌 → 相机 → 镜头。条件里分存三处：
  *  - cameraBrands：品牌（该品牌的所有相机）
@@ -28,7 +29,7 @@ export function buildGearTree(gear: GearBrandFacet[]): SelectionTree {
       identity: cameraId(c.value),
       label: c.label,
       count: c.count,
-      children: c.lenses.map((l) => ({ id: `l:${l.value}`, identity: lensId(c.value, l.value), label: l.label, count: l.count })),
+      children: c.lenses.map((l) => ({ id: `l:${l.value}`, identity: lensId(c.value, l.value), label: l.none ? ui('未记录镜头') : l.label, count: l.count })),
     })),
   }))
   return buildSelectionTree(specs)

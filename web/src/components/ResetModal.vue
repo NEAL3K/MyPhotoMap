@@ -1,12 +1,12 @@
 <template>
   <!-- 遮罩层 -->
   <Teleport to="body">
-    <ConfirmDialog v-if="show && step === 'confirm'" title="重置数据库" danger confirm-label="确认重置"
+    <ConfirmDialog v-if="show && step === 'confirm'" :title="ui('重置数据库')" danger :confirm-label="ui('确认重置')"
       :disabled="!confirmed" @cancel="handleCancel" @confirm="handleReset">
-      <p>将删除所有照片记录、相册、手动填写的地名、成片标记、设置和缓存，无法恢复。原图不受影响。</p>
+      <p>{{ ui('将删除所有照片记录、相册、手动填写的地名、成片标记、设置和缓存，无法恢复。原图不受影响。') }}</p>
       <label class="checkbox-label">
         <input type="checkbox" v-model="confirmed" class="checkbox-input" />
-        <span class="checkbox-text">我了解此操作不可恢复</span>
+        <span class="checkbox-text">{{ ui('我了解此操作不可恢复') }}</span>
       </label>
     </ConfirmDialog>
     <Transition name="modal-fade">
@@ -16,24 +16,24 @@
           <Transition name="step-fade" mode="out-in">
             <!-- 重置中阶段 -->
             <div v-if="step === 'resetting'" key="resetting" class="modal-content">
-              <h2 class="modal-title">重置中...</h2>
+              <h2 class="modal-title">{{ ui('重置中...') }}</h2>
               <div class="loading-spinner"></div>
-              <p class="resetting-text">正在清理数据库和缩略图，请稍候</p>
+              <p class="resetting-text">{{ ui('正在清理数据库和缩略图，请稍候') }}</p>
             </div>
 
             <!-- 结果显示阶段 -->
             <div v-else-if="step === 'result'" key="result" class="modal-content">
               <h2 class="modal-title" :class="{ 'success': resetSuccess, 'error': !resetSuccess }">
-                {{ resetSuccess ? '✓ 重置完成！' : '❌ 重置失败' }}
+                {{ resetSuccess ? ui('✓ 重置完成！') : ui('❌ 重置失败') }}
               </h2>
 
               <div v-if="resetSuccess" class="result-stats">
                 <div class="stat-item">
-                  <div class="stat-label">删除数据库文件</div>
+                  <div class="stat-label">{{ ui('删除数据库文件') }}</div>
                   <div class="stat-value">{{ result.dbFilesDeleted }}</div>
                 </div>
                 <div class="stat-item">
-                  <div class="stat-label">清理缩略图</div>
+                  <div class="stat-label">{{ ui('清理缩略图') }}</div>
                   <div class="stat-value">{{ result.thumbnailsDeleted }}</div>
                 </div>
               </div>
@@ -42,11 +42,11 @@
                 {{ errorMessage }}
               </div>
 
-              <p v-if="resetSuccess" class="reload-hint">页面将自动刷新...</p>
+              <p v-if="resetSuccess" class="reload-hint">{{ ui('页面将自动刷新...') }}</p>
 
               <div class="modal-actions">
                 <button class="modal-btn modal-btn-secondary" @click="handleClose">
-                  {{ resetSuccess ? '确定' : '关闭' }}
+                  {{ resetSuccess ? ui('确定') : ui('关闭') }}
                 </button>
               </div>
             </div>
@@ -58,6 +58,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../composables/uiText'
 import ConfirmDialog from './album/ConfirmDialog.vue'
 import { ref, watch } from 'vue'
 import { useOverlayDismiss } from '../composables/overlayDismiss'
@@ -136,12 +137,12 @@ const handleReset = async () => {
       }, 1000)
     } else {
       resetSuccess.value = false
-      errorMessage.value = data.message || data.error || '重置失败'
+      errorMessage.value = data.message || data.error || ui('重置失败')
       step.value = 'result'
     }
   } catch (error: any) {
     resetSuccess.value = false
-    errorMessage.value = error.message || '无法连接到服务器'
+    errorMessage.value = error.message || ui('无法连接到服务器')
     step.value = 'result'
   }
 }

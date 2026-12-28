@@ -1,15 +1,16 @@
 <template>
   <p v-if="files > 0" class="ocr">
-    <span>另有无对应照片的残留缓存 {{ formatBytes(bytes) }}</span>
+    <span>{{ ui('另有无对应照片的残留缓存 {0}', formatBytes(bytes)) }}</span>
     <span class="ocr-sep" aria-hidden="true"> · </span>
-    <span class="tip-host" v-tooltip="hasActiveTask ? '有任务在进行，完成后再清理' : ''">
+    <span class="tip-host" v-tooltip="hasActiveTask ? ui('有任务在进行，完成后再清理') : ''">
       <button type="button" class="ocr-clean" :disabled="hasActiveTask || busy"
-        aria-label="清理残留缓存" @click="emit('clean')">清理</button>
+        :aria-label="ui('清理残留缓存')" @click="emit('clean')">{{ ui('清理') }}</button>
     </span>
   </p>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { formatBytes } from './types'
 
 defineProps<{
