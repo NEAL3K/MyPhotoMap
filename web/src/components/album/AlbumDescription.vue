@@ -4,21 +4,22 @@
     <button v-if="truncated" ref="trigger" type="button" class="read"
       :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="toggle">
       <span>
-        {{ open ? '收起' : '全文' }}
+        {{ open ? ui('收起') : ui('全文') }}
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
       </span>
     </button>
     <div v-if="open" :id="panelId" class="description-card">
-      <button type="button" class="close" aria-label="收起说明" @click="close">
+      <button type="button" class="close" :aria-label="ui('收起说明')" @click="close">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15" /></svg>
       </button>
-      <div ref="body" class="description-body" role="region" aria-label="相册说明" tabindex="0">{{ text }}</div>
+      <div ref="body" class="description-body" role="region" :aria-label="ui('相册说明')" tabindex="0">{{ text }}</div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { ui } from '../../composables/uiText'
 
 const props = defineProps<{ text: string }>()
 const firstLine = computed(() => props.text.replace(/[\r\n][\s\S]*/, '…'))

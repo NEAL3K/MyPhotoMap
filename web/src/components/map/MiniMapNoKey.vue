@@ -15,12 +15,13 @@
       <path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z" />
       <path d="M9 4v14M15 6v14" />
     </svg>
-    <p class="mini-nokey-text">没有 Mapbox 密钥，地图不显示</p>
-    <button type="button" class="mini-nokey-link" @click="openSettings('api', 'mapbox')">去设置</button>
+    <p class="mini-nokey-text">{{ ui('没有 Mapbox 密钥，地图不显示') }}</p>
+    <button type="button" class="mini-nokey-link" @click="openSettings('api', 'mapbox')">{{ ui('去设置') }}</button>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { openSettings } from '../../composables/settingsControl'
 </script>
 

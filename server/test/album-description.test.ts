@@ -7,10 +7,14 @@ import { createRenderer, h, nextTick, ref, type Component } from 'vue'
 import { compileScript, parse } from 'vue/compiler-sfc'
 
 // 直接挂载内页的说明组件。用可控宽度代替排版，检查按钮是否错误地把自己的宽度也扣了进去。
-const source = readFileSync(new URL('../../web/src/components/album/AlbumDescription.vue', import.meta.url), 'utf8')
+const componentUrl = new URL('../../web/src/components/album/AlbumDescription.vue', import.meta.url)
+const source = readFileSync(componentUrl, 'utf8')
 const script = compileScript(parse(source).descriptor, { id: 'description', inlineTemplate: true })
 const js = ts.transpile(script.content, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 })
-const AlbumDescription: Component = new Function('require', 'exports', js + '\nreturn exports.default')(createRequire(import.meta.url), {})
+const componentRequire = createRequire(componentUrl)
+const AlbumDescription: Component = new Function('require', 'exports', js + '\nreturn exports.default')(componentRequire, {})
+const { observeLanguage, setLanguageSetting }: typeof import('../../web/src/composables/uiText') =
+  componentRequire('../../composables/uiText')
 
 test('相册内页按实际宽度和换行显示全文入口，收起回焦，编辑和字体变化后重新判断', async t => {
   const text = ref('湖边')
@@ -25,7 +29,12 @@ test('相册内页按实际宽度和换行显示全文入口，收起回焦，�
     observe() {}
     disconnect() { disconnected = true }
   } })
-  type El = { name?: string, text?: string, click?: () => void, scrollTop?: number }
+  Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: class {
+    observe() {}
+    disconnect() {}
+  } })
+  const stop = observeLanguage({ lang: 'zh-CN' } as HTMLElement)
+  type El = { name?: string, text?: string, label?: string, click?: () => void, scrollTop?: number }
   const nodes = new Map<string, El>()
   let focus: string | undefined
   const renderer = createRenderer<El, El>({
@@ -38,6 +47,7 @@ test('相册内页按实际宽度和换行显示全文入口，收起回焦，�
     setElementText(el, value) { el.text = value },
     patchProp(el, key, _, value) {
       if (key === 'class') el.name = value
+      if (key === 'aria-label') el.label = value
       if (key === 'onClick') el.click = value
     },
     insert(el) { if (el.name) nodes.set(el.name, el) },
@@ -47,6 +57,8 @@ test('相册内页按实际宽度和换行显示全文入口，收起回焦，�
   const app = renderer.createApp(() => h(AlbumDescription, { text: text.value }))
   t.after(() => {
     app.unmount()
+    stop()
+    Reflect.deleteProperty(globalThis, 'MutationObserver')
     Reflect.deleteProperty(globalThis, 'document')
     Reflect.deleteProperty(globalThis, 'ResizeObserver')
     assert.ok(disconnected)
@@ -73,11 +85,25 @@ test('相册内页按实际宽度和换行显示全文入口，收起回焦，�
   await nextTick()
   assert.ok(nodes.has('read'))
   lineWidth = 30
-  text.value = '晨光\n<b>晚霞</b>'
+  text.value = '相册设置\n<b>晚霞</b>'
   await nextTick()
   nodes.get('read')!.click!()
   await nextTick()
   assert.equal(nodes.get('description-body')!.text, text.value)
+  const body = nodes.get('description-body')!
+  body.scrollTop = 120
+  assert.equal(body.label, '相册说明')
+  setLanguageSetting('en')
+  await nextTick()
+  assert.equal(nodes.get('description-body'), body)
+  assert.equal(body.text, text.value)
+  assert.equal(body.scrollTop, 120)
+  assert.equal(body.label, 'Album description')
+  assert.equal(nodes.get('close')!.label, 'Hide description')
+  assert.equal(focus, 'description-body')
+  setLanguageSetting('zh')
+  await nextTick()
+  assert.equal(body.label, '相册说明')
   text.value = '夜色'
   await nextTick()
   assert.equal(nodes.has('description-card'), false)

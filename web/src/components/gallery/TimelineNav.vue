@@ -41,6 +41,7 @@
 </template>
 
 <script setup lang="ts">
+import { isEnglish, ui, monthName, photoCountText } from '../../composables/uiText'
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
 
@@ -125,10 +126,10 @@ const days = computed<DayItem[]>(() => {
                     fullDate: dg.fullDate,
                     monthKey: mg.fullMonth,
                     yearKey: yg.year,
-                    yearText: yUnknown ? '未知' : yg.year,
-                    monthText: yUnknown ? '未知' : mg.label,
-                    dayShort: yUnknown ? '未知' : String(dg.date),
-                    fullLabel: yUnknown ? '未知日期' : `${yg.year}年${mg.month}月${dg.date}日`,
+                    yearText: yUnknown ? ui('未知') : yg.year,
+                    monthText: yUnknown ? ui('未知') : isEnglish.value ? monthName(mg.month) : mg.label,
+                    dayShort: yUnknown ? ui('未知') : String(dg.date),
+                    fullLabel: yUnknown ? ui('未知日期') : isEnglish.value ? `${monthName(mg.month)} ${dg.date}, ${yg.year}` : `${yg.year}年${mg.month}月${dg.date}日`,
                     count: dg.photos.length,
                     unknown: yUnknown,
                 })
@@ -182,9 +183,10 @@ const bubbleText = computed(() => {
     const d = days.value[hoverIdx.value]
     if (!d) return ''
     if (hoverArc.value === 'outer') {
+        if (isEnglish.value) return d.unknown ? ui('未知日期') : `${d.monthText} ${d.yearText}`
         return d.unknown ? '未知日期' : d.fullLabel.slice(0, d.fullLabel.lastIndexOf('月') + 1)
     }
-    return `${d.fullLabel} · ${d.count}张`
+    return `${d.fullLabel} · ${isEnglish.value ? photoCountText(d.count) : `${d.count}张`}`
 })
 
 function isLow() {

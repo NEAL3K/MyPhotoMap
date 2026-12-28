@@ -1,6 +1,6 @@
 ﻿<template>
   <div class="page">
-    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" title="世界足迹" :cosmos="onDarkBasemap || !token" :day-clip-path="dayClip" />
+    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" :title="ui('世界足迹')" :cosmos="onDarkBasemap || !token" :day-clip-path="dayClip" />
     <main class="main">
       <!-- 与宇宙同色的铺底：加载密钥前及地图容器渐显过程中都不会露出页面底色 -->
       <div class="backdrop" aria-hidden="true"></div>
@@ -29,6 +29,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../composables/uiText'
 import { computed, markRaw, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import PhotoHoverPreview from '../components/PhotoHoverPreview.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
@@ -502,7 +503,7 @@ async function openPhotos(photos: PhotoMarker[]) {
     clearHover()
     viewerId.value = viewerPhotos.value[0].id
   } catch {
-    if (opening === request) showResult('照片加载失败，请重试', true)
+    if (opening === request) showResult(ui('照片加载失败，请重试'), true)
   } finally {
     if (opening === request) opening = undefined
   }
@@ -762,7 +763,7 @@ const fetchLocations = async (initial = false): Promise<boolean> => {
   const { signal } = lifetime
   const started = revision
   const response = await fetch('/api/photos/locations', { signal })
-  if (!response.ok) throw new Error('照片位置加载失败')
+  if (!response.ok) throw new Error(ui('照片位置加载失败'))
   const sig = await response.text()
   if (signal.aborted) return false
   if (!initial && map?.isMoving()) {

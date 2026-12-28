@@ -3,11 +3,11 @@
   <div class="lbt">
     <div class="lbt-head">
       <div class="lbt-title-wrap">
-        <button type="button" class="lbt-back" aria-label="返回图库详情" @click="emit('close')">
+        <button type="button" class="lbt-back" :aria-label="ui('返回图库详情')" @click="emit('close')">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
-        <h3 class="lbt-title">全部图库 · {{ libs.length }} 个</h3>
+        <h3 class="lbt-title">{{ ui('全部图库 · {0} 个', libs.length) }}</h3>
       </div>
     </div>
 
@@ -18,7 +18,7 @@
             <th class="col-ck">
               <button type="button" class="lbt-ck" role="checkbox"
                 :aria-checked="allChecked ? 'true' : someChecked ? 'mixed' : 'false'"
-                aria-label="全选图库" @click="toggleAll">
+                :aria-label="ui('全选图库')" @click="toggleAll">
                 <span class="lib-box" :class="{ on: allChecked || someChecked }" aria-hidden="true">
                   <svg v-if="allChecked" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor"
                     stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
@@ -27,12 +27,12 @@
                 </span>
               </button>
             </th>
-            <th>图库</th>
-            <th>高像素预览方式</th>
-            <th class="col-stat">高像素预览</th>
-            <th class="col-stat">迷你缩略图</th>
-            <th class="col-stat">占位图</th>
-            <th class="col-num">缓存合计</th>
+            <th>{{ ui('图库') }}</th>
+            <th>{{ ui('高像素预览方式') }}</th>
+            <th class="col-stat">{{ ui('高像素预览') }}</th>
+            <th class="col-stat">{{ ui('迷你缩略图') }}</th>
+            <th class="col-stat">{{ ui('占位图') }}</th>
+            <th class="col-num">{{ ui('缓存合计') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -40,7 +40,7 @@
             <td class="col-ck">
               <button type="button" class="lbt-ck" role="checkbox"
                 :aria-checked="picked.has(keyOf(l)) ? 'true' : 'false'"
-                :aria-label="`选择 ${nameOf(l)}`" @click="toggle(keyOf(l))">
+                :aria-label="ui('选择 {0}', nameOf(l))" @click="toggle(keyOf(l))">
                 <span class="lib-box" :class="{ on: picked.has(keyOf(l)) }" aria-hidden="true">
                   <svg v-if="picked.has(keyOf(l))" viewBox="0 0 16 16" width="11" height="11" fill="none"
                     stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -53,13 +53,13 @@
               <button type="button" class="lbt-lib-link" @click="emit('select', l)">
                 <span class="lbt-lib-name">{{ nameOf(l) }}</span>
                 <span class="lbt-lib-meta">
-                  {{ l.photoCount.toLocaleString() }} 张
-                  <span v-if="l.root !== null && !l.online" class="lib-warn">· 离线</span>
+                  {{ ui('{0} 张', l.photoCount.toLocaleString()) }}
+                  <span v-if="l.root !== null && !l.online" class="lib-warn">{{ ui('· 离线') }}</span>
                 </span>
               </button>
             </td>
             <td>
-              <div class="lbt-pill" role="group" :aria-label="`${nameOf(l)} 高像素预览方式`">
+              <div class="lbt-pill" role="group" :aria-label="ui('{0} 高像素预览方式', nameOf(l))">
                 <button type="button" :class="{ on: l.previewMode === 'eager' }"
                   :aria-pressed="l.previewMode === 'eager'" :disabled="busy"
                   v-tooltip="modeOptionTip(l, 'eager')"
@@ -83,29 +83,29 @@
     </div>
 
     <!-- 底部批量操作栏：常驻显示；左边重新扫描 / 补齐 / 重新生成 / 清理缓存，最右边放移除图库 -->
-    <div class="lbt-bar" role="region" aria-label="批量操作">
-      <span v-if="!pickedLibs.length" class="lbt-bar-count">勾选图库后可批量操作</span>
+    <div class="lbt-bar" role="region" :aria-label="ui('批量操作')">
+      <span v-if="!pickedLibs.length" class="lbt-bar-count">{{ ui('勾选图库后可批量操作') }}</span>
       <template v-else>
-      <span class="lbt-bar-count">已选 {{ pickedLibs.length }} 个图库</span>
+      <span class="lbt-bar-count">{{ ui('已选 {0} 个图库', pickedLibs.length) }}</span>
       <span class="tip-host" v-tooltip="scanPlan.disabledTip">
-        <button type="button" class="act-btn" aria-label="重新扫描所选图库"
-          :disabled="busy || scanPlan.disabled" @click="emit('batch-scan', scanPlan.scannable)">重新扫描</button>
+        <button type="button" class="act-btn" :aria-label="ui('重新扫描所选图库')"
+          :disabled="busy || scanPlan.disabled" @click="emit('batch-scan', scanPlan.scannable)">{{ ui('重新扫描') }}</button>
       </span>
-      <LibraryActionMenu label="补齐" primary aria-label="补齐缺失的缓存" empty-label="已全部齐全"
-        :items="fillItems" :all-label="`全部补齐（${plan.fillTotal.toLocaleString()} 张）`" :notes="notes"
+      <LibraryActionMenu :label="ui('补齐')" primary :aria-label="ui('补齐缺失的缓存')" :empty-label="ui('已全部齐全')"
+        :items="fillItems" :all-label="ui('全部补齐（{0} 张）', plan.fillTotal.toLocaleString())" :notes="notes"
         :disabled="busy" @pick="onFillPick" />
-      <LibraryActionMenu label="重新生成" aria-label="重新生成已有缓存" empty-label="无可重新生成"
-        :items="rebuildItems" :all-label="`全部重新生成（${plan.rebuildTotal.toLocaleString()} 张）`" :notes="notes"
+      <LibraryActionMenu :label="ui('重新生成')" :aria-label="ui('重新生成已有缓存')" :empty-label="ui('无可重新生成')"
+        :items="rebuildItems" :all-label="ui('全部重新生成（{0} 张）', plan.rebuildTotal.toLocaleString())" :notes="notes"
         :disabled="busy" @pick="onRebuildPick" />
-      <LibraryActionMenu v-if="cleanItems.length" label="清理缓存" danger aria-label="清理所选图库的缓存"
-        empty-label="无可清理缓存" :items="cleanItems"
-        :all-label="`全部清理（${formatBytes(cleanTotalBytes)}）`"
+      <LibraryActionMenu v-if="cleanItems.length" :label="ui('清理缓存')" danger :aria-label="ui('清理所选图库的缓存')"
+        :empty-label="ui('无可清理缓存')" :items="cleanItems"
+        :all-label="ui('全部清理（{0}）', formatBytes(cleanTotalBytes))"
         :disabled="busy" @pick="onCleanPick" />
       <span v-if="scanPlan.skipText" class="lbt-bar-skip">{{ scanPlan.skipText }}</span>
       <div class="lbt-bar-right">
         <span class="tip-host" v-tooltip="removeTip">
-          <button type="button" class="act-btn danger" aria-label="移除所选图库"
-            :disabled="removeDisabled" @click="emit('batch-remove', pickedLibs)">移除图库</button>
+          <button type="button" class="act-btn danger" :aria-label="ui('移除所选图库')"
+            :disabled="removeDisabled" @click="emit('batch-remove', pickedLibs)">{{ ui('移除图库') }}</button>
         </span>
       </div>
       </template>
@@ -114,6 +114,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
 import { planRowMode } from './batchSelection'
@@ -172,7 +173,7 @@ function onModeClick(l: LibraryInfo, mode: PreviewMode) {
 
 function modeOptionTip(l: LibraryInfo, mode: 'eager' | 'on-demand') {
   if (props.picked.has(keyOf(l)) && pickedLibs.value.length > 1) {
-    return `同时修改 ${pickedLibs.value.length} 个图库`
+    return ui('同时修改 {0} 个图库', pickedLibs.value.length)
   }
   return PREVIEW_MODE_COPY[mode].tip
 }
@@ -222,10 +223,10 @@ function onRebuildPick(key: string) {
 
 type CleanableCacheKind = 'mini-thumb' | 'thumbhash' | 'heic' | 'preview'
 const CLEAN_KINDS: { key: CleanableCacheKind; label: string }[] = [
-  { key: 'mini-thumb', label: '迷你缩略图' },
-  { key: 'thumbhash', label: '占位图' },
-  { key: 'heic', label: 'HEIC 转换' },
-  { key: 'preview', label: '高像素预览' },
+  { key: 'mini-thumb', get label() { return ui('迷你缩略图') } },
+  { key: 'thumbhash', get label() { return ui('占位图') } },
+  { key: 'heic', get label() { return ui('HEIC 转换') } },
+  { key: 'preview', get label() { return ui('高像素预览') } },
 ]
 
 // 清理缓存下拉菜单：大小为 0 的项不显示，全部为 0 时整个按钮不显示；口径与关系图节点、卡片统一用 cacheBytesOf
@@ -247,7 +248,7 @@ function onCleanPick(key: string) {
 const scanningKeySet = computed(() => new Set(props.scanningKeys ?? []))
 const scanPlan = computed(() => batchScanPlan(pickedLibs.value, scanningKeySet.value))
 const removeDisabled = computed(() => pickedLibs.value.length === 0 || !!props.blockingTask || !!props.removing)
-const removeTip = computed(() => (props.blockingTask ? '有扫描或地名任务在进行，结束后才能移除' : ''))
+const removeTip = computed(() => (props.blockingTask ? ui('有扫描或地名任务在进行，结束后才能移除') : ''))
 </script>
 
 <style scoped>

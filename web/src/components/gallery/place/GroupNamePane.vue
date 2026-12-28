@@ -1,7 +1,7 @@
 <template>
   <PlacePhotos ref="stage" v-model:picked="picked" :photos="stagePhotos" :set-key="group?.id ?? 0" :start-id="currentId" @notice="(text, error) => emit('notice', text, error)">
     <div ref="mapHost" class="pe-map"></div>
-    <button v-if="moved && !poi" type="button" class="pe-map-action pe-near" aria-label="查此处附近地点" :disabled="querying" @click="lookup">{{ querying ? '查找中…' : '查此处附近地点' }}</button>
+    <button v-if="moved && !poi" type="button" class="pe-map-action pe-near" :aria-label="ui('查此处附近地点')" :disabled="querying" @click="lookup">{{ querying ? ui('查找中…') : ui('查此处附近地点') }}</button>
   </PlacePhotos>
 
   <section class="pe-right">
@@ -10,15 +10,15 @@
         @star="(c) => emit('star', c.name!, moved ?? group!)" @open-favorite="(id) => emit('open-favorite', id)">
         <template #after-groups>
           <template v-if="farOpen">
-            <p v-if="!far.length" class="pe-hint" role="status">附近 3 公里内没有找到知名景点</p>
-            <button type="button" class="pe-link pe-fold" aria-label="收起远处景点" @click="closeFar">收起</button>
+            <p v-if="!far.length" class="pe-hint" role="status">{{ ui('附近 3 公里内没有找到知名景点') }}</p>
+            <button type="button" class="pe-link pe-fold" :aria-label="ui('收起远处景点')" @click="closeFar">{{ ui('收起') }}</button>
           </template>
         </template>
-        <button v-if="!farOpen" ref="farButton" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? '查找中…' : '远处景点' }}</button>
+        <button v-if="!farOpen" ref="farButton" type="button" class="pe-link" :disabled="!!busy" @click="fetchFar">{{ busy === 'far' ? ui('查找中…') : ui('远处景点') }}</button>
       </PlacePicker>
       <div class="pe-foot">
-        <button type="button" class="pe-link" :disabled="!!busy || querying" @click="moved ? lookup() : regeocode()">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
-        <button v-if="restore" type="button" class="pe-link" :disabled="saving" v-tooltip="group.autoName ? `自动：${group.autoName}` : ''" @click="resetPicked">恢复自动</button>
+        <button type="button" class="pe-link" :disabled="!!busy || querying" @click="moved ? lookup() : regeocode()">{{ busy === 'regeo' ? ui('获取中…') : ui('重新获取候选') }}</button>
+        <button v-if="restore" type="button" class="pe-link" :disabled="saving" v-tooltip="group.autoName ? isEnglish ? `Auto: ${group.autoName}` : `自动：${group.autoName}` : ''" @click="resetPicked">{{ ui('恢复自动') }}</button>
       </div>
     </template>
     <p v-else-if="error" class="pe-hint pe-err" role="alert">{{ error }}</p>
@@ -31,6 +31,8 @@
 /** 「全部」：给一组有坐标的照片改地名 */
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { usePhotosStore, type PlaceCandidate, type PlaceGroup } from '../../../stores/photos'
+import { ui, isEnglish, photoCountText } from '../../../composables/uiText'
+import { placeFailure } from './placeText'
 import { distanceMeters } from '../../../utils/photoPoint'
 import {
   offsetText, coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites, visibleFar,
@@ -135,17 +137,17 @@ watch(() => [props.groupId, props.rev, props.handName] as const, async ([id, rev
     group.value = null
     picked.value = new Set()
     loading.value = false
-    error.value = `读取失败：${e?.message || String(e)}`
+    error.value = placeFailure('读取失败', e)
   }
 }, { immediate: true })
 
 // ---- 地名列表：附近的常用地点、手写过的名字、地图服务查到的候选 ----
-const formatDistance = (d: number) => (d < 1000 ? `${Math.round(d)} 米` : `${(d / 1000).toFixed(1)} 公里`)
+const formatDistance = (d: number) => (d < 1000 ? `${Math.round(d)} ${isEnglish.value ? 'm' : '米'}` : `${(d / 1000).toFixed(1)} ${isEnglish.value ? 'km' : '公里'}`)
 const isFar = (c: PlaceCandidate) => c.source.endsWith('-far')
 function candidateMeta(c: PlaceCandidate) {
   const parts: string[] = []
   if (c.label) parts.push(c.label)
-  if (c.source === 'osm-far' && c.sitelinks) parts.push(`${c.sitelinks} 种语言`)
+  if (c.source === 'osm-far' && c.sitelinks) parts.push(isEnglish.value ? `${c.sitelinks} ${c.sitelinks === 1 ? 'language' : 'languages'}` : `${c.sitelinks} 种语言`)
   if (c.distance) parts.push(formatDistance(c.distance))
   return parts.join(' · ')
 }
@@ -170,13 +172,11 @@ const far = computed(() => {
   const g = group.value
   return g ? g.candidates.filter(isFar).map(c => candidate(c, g, 'far')) : []
 })
-const en = document.documentElement.lang.startsWith('en')
 const references = computed(() => (group.value?.references ?? []).map(r => {
-  const time = offsetText(r.offsetMs, en)
-  const unit = en ? (r.photoCount === 1 ? 'photo' : 'photos') : '张'
+  const time = offsetText(r.offsetMs)
   return {
     ...nameChoice(r.name), ...r, kind: 'reference' as const, key: `reference:${r.groupId}`,
-    time, meta: `${time} · ${r.photoCount} ${unit}`,
+    time, meta: `${time} · ${isEnglish.value ? photoCountText(r.photoCount) : `${r.photoCount} 张`}`,
   }
 }))
 const choice = computed<PlaceChoice | null>(() => draft.value ?? (name.value && group.value ? {
@@ -251,7 +251,7 @@ async function savePoint(point: LatLng | null) {
     initial = state()
     emit('moved', { previous, photoIds, groupId: updated.find(p => p.id === photoIds[0])?.placeGroupId ?? null, restored: !point })
   } catch (e: any) {
-    error.value = `保存失败：${e?.message || String(e)}`
+    error.value = placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }
@@ -275,14 +275,14 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
     }
     emit('saved', { group: g, previous, selection, restored: !to })
   } catch (e: any) {
-    if (mine === token) error.value = `保存失败：${e?.message || String(e)}`
+    if (mine === token) error.value = placeFailure('保存失败', e)
   } finally {
     if (mine === token) saving.value = false
   }
 }
 
 // ---- 向地图服务要更多候选：只换候选，不动正在改的名字和勾选 ----
-async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>, label: string) {
+async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>) {
   if (busy.value || loading.value) return
   const mine = token
   busy.value = what
@@ -294,7 +294,7 @@ async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>,
     if (what === 'far' && !moved.value) openFar()
     emit('loaded', g)
   } catch (e: any) {
-    if (mine === token) error.value = `${label}失败：${e?.message || String(e)}`
+    if (mine === token) error.value = placeFailure(what === 'far' ? '查找失败' : '获取失败', e)
   } finally {
     if (mine === token) busy.value = ''
   }
@@ -323,16 +323,16 @@ async function fetchFar() {
       farDraft.value = candidates.map(c => ({ ...nameChoice(c.name), lat: c.lat ?? null, lng: c.lng ?? null, kind: 'far', meta: c.label ?? '' }))
       openFar()
     } catch (e) {
-      if (moved.value === point) error.value = e instanceof Error ? e.message : '查找失败'
+      if (moved.value === point) error.value = e instanceof Error ? e.message : ui('查找失败')
     } finally {
       if (busy.value === 'far') busy.value = ''
     }
     return
   }
   if (group.value?.farFetchedAt) return openFar()
-  void request('far', () => store.fetchFarCandidates(props.groupId), '查找')
+  void request('far', () => store.fetchFarCandidates(props.groupId))
 }
-const regeocode = () => request('regeo', () => store.regeocodePlaceGroup(props.groupId), '获取')
+const regeocode = () => request('regeo', () => store.regeocodePlaceGroup(props.groupId))
 
 function currentHand() {
   const p = photos.value.find(p => p.id === stage.value?.current?.id)

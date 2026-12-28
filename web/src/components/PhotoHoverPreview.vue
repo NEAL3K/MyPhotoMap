@@ -38,14 +38,14 @@
             >
               <img
                 :src="photo.thumbnailUrl"
-                :alt="photo.title || '照片'"
+                :alt="photo.title || (isEnglish ? 'Photo' : '照片')"
                 class="thumbnail-image"
                 loading="lazy"
               />
             </div>
           </div>
           <div v-if="remainingCount > 0" class="more-indicator">
-            +{{ remainingCount }} 张照片
+            +{{ photoCountText(remainingCount, '张照片') }}
           </div>
         </div>
 
@@ -59,7 +59,7 @@
           <div v-else class="preview-image-container">
             <img
               :src="marker.thumbnailUrl"
-              :alt="marker.title || '照片'"
+              :alt="marker.title || (isEnglish ? 'Photo' : '照片')"
               class="preview-image"
               loading="lazy"
             />
@@ -94,6 +94,7 @@
 </template>
 
 <script setup lang="ts">
+import { isEnglish, photoCountText } from '../composables/uiText'
 import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { computePosition, flip, shift, offset as floatingOffset, autoUpdate } from '@floating-ui/dom'
 import type { PhotoMarker } from '../utils/clustering'
@@ -142,7 +143,7 @@ const formatDate = (day?: string) => {
   if (!day) return ''
   const date = new Date(`${day}T00:00:00Z`)
   if (Number.isNaN(date.getTime())) return day
-  return date.toLocaleDateString('zh-CN', {
+  return date.toLocaleDateString(isEnglish.value ? 'en-US' : 'zh-CN', {
     timeZone: 'UTC',
     year: 'numeric',
     month: 'long',

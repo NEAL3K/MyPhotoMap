@@ -6,7 +6,7 @@
             :inert="layer.incoming" :aria-hidden="layer.incoming || undefined">
             <button type="button" class="pin-btn pin-month" :class="{ collapsed: layer.monthCollapsed }"
                 :style="layer.monthStyle" :aria-expanded="!layer.monthCollapsed"
-                :aria-label="`${layer.monthCollapsed ? '展开' : '折叠'}整个月：${layer.monthTitle}`"
+                :aria-label="isEnglish ? `${layer.monthCollapsed ? 'Expand' : 'Collapse'} month: ${layer.monthTitle}` : `${layer.monthCollapsed ? '展开' : '折叠'}整个月：${layer.monthTitle}`"
                 @click="emit('toggle', 'month', layer.month.fullMonth, $event.detail === 0)">
                 <svg class="chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
                     stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -20,7 +20,7 @@
                     <button type="button" class="pin-btn pin-day" :class="{ collapsed: !selectMode && layer.dayCollapsed }"
                         :aria-pressed="selectMode ? layer.pressed : undefined"
                         :aria-expanded="selectMode ? undefined : !layer.dayCollapsed"
-                        :aria-label="`${selectMode ? '全选' : layer.dayCollapsed ? '展开' : '折叠'}这一天：${layer.dayText}`"
+                        :aria-label="isEnglish ? `${selectMode ? 'Select all' : layer.dayCollapsed ? 'Expand' : 'Collapse'} day: ${layer.dayText}` : `${selectMode ? '全选' : layer.dayCollapsed ? '展开' : '折叠'}这一天：${layer.dayText}`"
                         @click="selectMode ? emit('select-day', layer.day) : emit('toggle', 'day', layer.day.fullDate, $event.detail === 0)">
                         <span v-if="selectMode" class="day-mark" :class="daySelectState(layer.day)" aria-hidden="true">
                             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
@@ -39,13 +39,14 @@
                         <span v-if="layer.dayRest" class="pin-place" v-tooltip.bottom.overflow="layer.dayText">{{ layer.dayRest }}</span>
                     </button>
                 </template>
-                <span class="pin-count">{{ layer.count }} 张</span>
+                <span class="pin-count">{{ isEnglish ? photoCountText(layer.count) : `${layer.count} 张` }}</span>
             </div>
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
+import { isEnglish, ui, dayNumber as formatDay, monthName, photoCountText } from '../../composables/uiText'
 /**
  * 当前月标题滚出去后固定在导航下面的一行：折叠整个月、折叠这一天。位置由画廊页的 --pin-* 变量决定
  */
@@ -90,11 +91,11 @@ function textsOf(content: PinContent) {
     // 没有拍摄时间的照片：只显示「未知日期」，不显示「0日」
     const unknown = year.year === '未知日期'
     const day = unknown ? null : (month.days.find((d) => d.fullDate === content.day) ?? null)
-    const dayNumber = day ? `${day.date}日` : ''
+    const dayNumber = day ? formatDay(day.date) : ''
     const dayText = day ? withPlace(dayNumber, dayPlaceLabel(day.photos)) : ''
     return {
         month,
-        monthTitle: unknown ? year.label : `${year.label}${month.label}`,
+        monthTitle: unknown ? ui('未知日期') : isEnglish.value ? `${monthName(month.month)} ${year.year}` : `${year.label}${month.label}`,
         day,
         dayNumber,
         dayText,

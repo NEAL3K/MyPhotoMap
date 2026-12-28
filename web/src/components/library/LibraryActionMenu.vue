@@ -14,7 +14,7 @@
         <button v-for="it in items" :key="it.key" type="button" role="menuitem" class="lam-item"
           @click="pick(it.key)">
           <span class="lam-name">{{ it.label }}</span>
-          <span class="lam-count">{{ it.sub !== undefined ? it.sub : `${(it.count ?? 0).toLocaleString()} 张` }}</span>
+          <span class="lam-count">{{ it.sub !== undefined ? it.sub : ui('{0} 张', (it.count ?? 0).toLocaleString()) }}</span>
         </button>
         <template v-if="allLabel && items.length > 1">
           <div class="lam-sep" role="separator"></div>
@@ -29,6 +29,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 

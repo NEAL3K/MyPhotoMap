@@ -5,16 +5,16 @@
 
   <section class="pe-right pe-favorite">
     <template v-if="draft">
-      <input ref="nameRef" v-model="draft.name" class="text-input pe-input" type="text" maxlength="30" spellcheck="false" aria-label="名字" @keydown.enter="!blocked && save()" />
+      <input ref="nameRef" v-model="draft.name" class="text-input pe-input" type="text" maxlength="30" spellcheck="false" :aria-label="ui('名字')" @keydown.enter="!blocked && save()" />
       <div v-if="rows.length" class="pe-originals">
-        <span>原地名</span>
+        <span>{{ ui('原地名') }}</span>
         <div class="pe-original-list">
           <div v-for="r in rows" :key="r.name" class="pe-original" :class="{ excluded: r.excluded, on: filter === r.name }">
             <button type="button" :disabled="r.excluded" :aria-pressed="filter === r.name" @click="filter = filter === r.name ? null : r.name">
-              <span v-tooltip="r.name">{{ r.name || UNNAMED_PLACE }}</span><small>{{ r.count }} 张</small>
+              <span v-tooltip="r.name">{{ r.name || ui(UNNAMED_PLACE) }}</span><small>{{ isEnglish ? photoCountText(r.count) : `${r.count} 张` }}</small>
             </button>
-            <button type="button" class="pe-icon" :aria-label="(r.excluded ? '加回' : '移出') + '「' + (r.name || UNNAMED_PLACE) + '」'"
-              v-tooltip="r.excluded ? '加回' : '移出'" @click="toggle(r.name)">
+            <button type="button" class="pe-icon" :aria-label="(r.excluded ? ui('加回') : ui('移出')) + (isEnglish ? ` “${r.name || ui(UNNAMED_PLACE)}”` : `「${r.name || ui(UNNAMED_PLACE)}」`)"
+              v-tooltip="r.excluded ? ui('加回') : ui('移出')" @click="toggle(r.name)">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
                 <path :d="r.excluded ? 'M3 8h10M8 3v10' : 'M4 4l8 8M4 12l8-8'" />
               </svg>
@@ -25,8 +25,8 @@
       <PlacePicker :key="favorite?.id ?? 'new'" :scope="favorite?.id ?? 'new'" coordinates :center="formatCenter(draft)" :sections="empty" :selected="null" @pick="move" />
       <!-- 没有地图时没有圆点可拖，改用滑杆 -->
       <label v-if="tokenLoaded && !token" class="pe-radius">
-        <input v-model.number="draft.radius" type="range" aria-label="范围半径" :min="FAVORITE_RADIUS.min" :max="FAVORITE_RADIUS.max" :step="FAVORITE_RADIUS.step" />
-        <span>{{ draft.radius }} 米</span>
+        <input v-model.number="draft.radius" type="range" :aria-label="ui('范围半径')" :min="FAVORITE_RADIUS.min" :max="FAVORITE_RADIUS.max" :step="FAVORITE_RADIUS.step" />
+        <span>{{ draft.radius }} {{ isEnglish ? 'm' : '米' }}</span>
       </label>
       <div ref="gridRef" class="pe-inside">
         <img v-for="p in displayed.slice(0, limit)" :key="p.id" :src="p.thumbnailUrl ?? ''" alt="" loading="lazy" draggable="false" />
@@ -39,6 +39,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish, photoCountText } from '../../../composables/uiText'
+import { placeFailure } from './placeText'
 /** 常用地点：起名字、在地图上拖出范围。范围内的照片显示这个名字，原地名保留 */
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import type { PlaceGroupSummary } from '../../../stores/photos'
@@ -114,7 +116,7 @@ const dirty = computed(() => {
   const f = props.favorite
   return !!d && (!f || d.name.trim() !== f.name || d.lat !== f.lat || d.lng !== f.lng || d.radius !== f.radius || JSON.stringify(d.excludedNames) !== JSON.stringify(f.excludedNames))
 })
-const blocked = computed(() => (!draft.value?.name.trim() ? '先填写名字' : !dirty.value ? '没有修改' : ''))
+const blocked = computed(() => (!draft.value?.name.trim() ? ui('先填写名字') : !dirty.value ? ui('没有修改') : ''))
 
 // ---- 照片：拖动范围时即时算出圈里有哪些，保存后的张数以服务端为准 ----
 const located = shallowRef<FavoritePhoto[] | null>(null)
@@ -126,7 +128,7 @@ watch(() => [props.favorite?.id, props.favorites] as const, async ([id], _, clea
     const photos = await favoritePhotos(id)
     if (!stale) located.value = photos
   } catch {
-    if (!stale) error.value = '读取照片失败'
+    if (!stale) error.value = ui('读取照片失败')
   }
 }, { immediate: true })
 
@@ -224,7 +226,7 @@ async function save() {
     const d = { ...draft.value!, name: draft.value!.name.trim() }
     emit('saved', props.favorite ? await updateFavorite(props.favorite.id, d) : await createFavorite(d))
   } catch (e: any) {
-    error.value = `保存失败：${e?.message || String(e)}`
+    error.value = placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }

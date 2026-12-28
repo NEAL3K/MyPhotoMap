@@ -1,29 +1,29 @@
 <template>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">图库</span>
+      <span class="row-label">{{ ui('图库') }}</span>
     </div>
     <div class="btn-group">
-      <button type="button" class="act-btn danger" @click="showResetModal = true">重置</button>
+      <button type="button" class="act-btn danger" @click="showResetModal = true">{{ ui('重置') }}</button>
     </div>
   </div>
   <div class="row row-block">
-    <span class="row-label">成片文件夹</span><HelpTip :text="['修图软件处理过的照片会自动识别为成片', '这里是补充规则：放在这些文件夹里的照片一律算成片，适合没留下修图痕迹的照片']" />
-    <input v-model="foldersText" class="text-input" type="text" placeholder="如 outputs、exports" spellcheck="false"
-      aria-label="成片文件夹" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
+    <span class="row-label">{{ ui('成片文件夹') }}</span><HelpTip :text="[ui('修图软件处理过的照片会自动识别为成片'), ui('这里是补充规则：放在这些文件夹里的照片一律算成片，适合没留下修图痕迹的照片')]" />
+    <input v-model="foldersText" class="text-input" type="text" :placeholder="ui('如 outputs、exports')" spellcheck="false"
+      :aria-label="ui('成片文件夹')" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
     <p v-if="foldersStatus" class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus }}</p>
   </div>
   <div class="row row-block">
-    <span class="row-label">缓存上限</span><HelpTip :text="['只管「按需」的预览；「常驻」的不受影响', '超出后先清掉最久没看的，默认 1 GB（1024 MB）']" />
+    <span class="row-label">{{ ui('缓存上限') }}</span><HelpTip :text="[ui('只管「按需」的预览；「常驻」的不受影响'), ui('超出后先清掉最久没看的，默认 1 GB（1024 MB）')]" />
     <div class="cache-limit-row">
-      <div class="cache-presets" role="group" aria-label="缓存上限快捷档位">
+      <div class="cache-presets" role="group" :aria-label="ui('缓存上限快捷档位')">
         <button v-for="p in CACHE_PRESETS" :key="p.mb" type="button" class="act-btn cache-chip"
           :class="{ active: cacheLimitMb === String(p.mb) }" :aria-pressed="cacheLimitMb === String(p.mb)"
           :disabled="cacheLimitBusy" @click="pickCachePreset(p.mb)">{{ p.label }}</button>
       </div>
       <div class="cache-custom">
         <input v-model="cacheLimitMb" class="text-input cache-input" type="number" min="16" step="64"
-          aria-label="自定义缓存上限（MB）" :disabled="cacheLimitBusy" @blur="saveCacheLimit"
+          :aria-label="ui('自定义缓存上限（MB）')" :disabled="cacheLimitBusy" @blur="saveCacheLimit"
           @keydown.enter.prevent="saveCacheLimit" />
         <span class="cache-unit">MB</span>
       </div>
@@ -44,8 +44,8 @@
     <SliderRow
       v-if="heicMemoryGb.length"
       v-model="heicDecodes"
-      label="HEIC 同时解码"
-      :hint="`扫描时约占 ${heicMemoryGb[heicDecodes - 1]?.toFixed(1)} GB 内存`"
+      :label="ui('HEIC 同时解码')"
+      :hint="ui('扫描时约占 {0} GB 内存', heicMemoryGb[heicDecodes - 1]?.toFixed(1))"
       :max="maxThreads"
       :limit="scanThreads"
       :disabled="heicSaving"
@@ -60,6 +60,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 import { formatLimitMb, formatSize } from '../../../utils/fileSize'
 import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
@@ -104,7 +105,7 @@ async function loadCacheLimit() {
     cacheLimitError.value = false
   } catch (e: any) {
     cacheLimitError.value = true
-    cacheLimitStatus.value = `读取失败：${e?.message || e}`
+    cacheLimitStatus.value = ui('读取失败：{0}', e?.message || e)
   }
 }
 
@@ -118,7 +119,7 @@ async function saveCacheLimit() {
   const num = Math.round(Number(cacheLimitMb.value))
   if (!Number.isFinite(num) || num < 16) {
     cacheLimitError.value = true
-    cacheLimitStatus.value = '缓存上限至少为 16 MB'
+    cacheLimitStatus.value = ui('缓存上限至少为 16 MB')
     return
   }
   const text = String(num)
@@ -128,7 +129,7 @@ async function saveCacheLimit() {
   }
   cacheLimitBusy.value = true
   cacheLimitError.value = false
-  cacheLimitStatus.value = '保存中…'
+  cacheLimitStatus.value = ui('保存中…')
   try {
     const res = await fetch('/api/config/preview-cache-limit', {
       method: 'PUT',
@@ -141,11 +142,11 @@ async function saveCacheLimit() {
     const ev = Number(data.evicted ?? 0)
     const freed = Number(data.freedBytes ?? 0)
     cacheLimitStatus.value = ev > 0
-      ? `已保存 · 上限 ${formatLimitMb(data.limitMb)}（已清理 ${ev} 张，腾出 ${formatSize(freed)}）`
-      : `已保存 · 上限 ${formatLimitMb(data.limitMb)}`
+      ? ui('已保存 · 上限 {0}（已清理 {1} 张，腾出 {2}）', formatLimitMb(data.limitMb), ev, formatSize(freed))
+      : ui('已保存 · 上限 {0}', formatLimitMb(data.limitMb))
   } catch (e: any) {
     cacheLimitError.value = true
-    cacheLimitStatus.value = `保存失败：${e?.message || e}`
+    cacheLimitStatus.value = ui('保存失败：{0}', e?.message || e)
   } finally {
     cacheLimitBusy.value = false
   }
@@ -172,7 +173,7 @@ async function loadFolders() {
     foldersError.value = false
   } catch (e: any) {
     foldersError.value = true
-    foldersStatus.value = `读取失败：${e?.message || e}`
+    foldersStatus.value = ui('读取失败：{0}', e?.message || e)
   }
 }
 
@@ -186,7 +187,7 @@ async function saveFolders() {
   }
   foldersBusy.value = true
   foldersError.value = false
-  foldersStatus.value = '保存中…'
+  foldersStatus.value = ui('保存中…')
   try {
     const res = await fetch('/api/config/edited-folders', {
       method: 'PUT',
@@ -196,10 +197,10 @@ async function saveFolders() {
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`)
     foldersText.value = foldersSaved.value = (data.folders as string[]).join('、')
-    foldersStatus.value = `已保存 · 识别出 ${data.summary?.edited ?? 0} 张`
+    foldersStatus.value = ui('已保存 · 识别出 {0} 张', data.summary?.edited ?? 0)
   } catch (e: any) {
     foldersError.value = true
-    foldersStatus.value = `保存失败：${e?.message || e}`
+    foldersStatus.value = ui('保存失败：{0}', e?.message || e)
   } finally {
     foldersBusy.value = false
   }

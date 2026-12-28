@@ -31,13 +31,13 @@
     <!-- 向下滚动指示器 -->
     <div class="scroll-indicator" :style="scrollIndicatorStyle">
       <div class="scroll-arrow"></div>
-      <span class="scroll-text">向下滚动查看画廊</span>
+      <span class="scroll-text">{{ ui('向下滚动查看画廊') }}</span>
     </div>
 
     <!-- 加载状态 -->
     <div v-if="loading" class="loading-overlay">
       <div class="loading-spinner"></div>
-      <p>加载照片中...</p>
+      <p>{{ ui('加载照片中...') }}</p>
     </div>
 
     <!-- 错误提示 -->
@@ -48,6 +48,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../composables/uiText'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePhotosStore } from '@/stores/photos'

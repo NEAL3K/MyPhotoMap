@@ -2,29 +2,29 @@
   <AlbumPageShell scroll>
     <main ref="wallEl" class="wall">
       <header class="head">
-        <h1>相册</h1>
+        <h1>{{ ui('相册') }}</h1>
         <p v-if="loaded">{{ summary }}</p>
         <span class="head-spacer"></span>
         <div class="head-actions">
-          <button type="button" class="head-btn" aria-haspopup="dialog" :aria-expanded="createOpen" @click="createOpen = true">新建相册</button>
+          <button type="button" class="head-btn" aria-haspopup="dialog" :aria-expanded="createOpen" @click="createOpen = true">{{ ui('新建相册') }}</button>
           <!-- 自动建议的入口：有没看过的新建议时数字显示为琥珀色 -->
           <button type="button" class="suggest" :class="{ 'has-new': sug.hasNew }" aria-haspopup="dialog" :aria-expanded="sugOpen"
             v-tooltip.bottom="suggestTip" @click="sugOpen = true">
-            <span>建议</span>
+            <span>{{ ui('建议') }}</span>
             <span v-if="sug.count" class="suggest-n">{{ sug.count }}</span>
           </button>
         </div>
       </header>
 
       <p v-if="error" class="note is-error">{{ error }}</p>
-      <p v-else-if="!loaded" class="note">读取中…</p>
+      <p v-else-if="!loaded" class="note">{{ ui('读取中…') }}</p>
 
       <template v-else>
         <!-- 还没有相册 -->
         <div v-if="!shown.length" class="intro">
-          <p class="intro-title">还没有相册</p>
-          <p class="intro-text">通过右上角「新建相册」按条件收纳照片，或在「建议」中把识别出的经历收为相册。</p>
-          <p class="intro-text">也可在画廊中点「选择」，通过「加入相册…」里的「新建相册」手动挑选照片创建。</p>
+          <p class="intro-title">{{ ui('还没有相册') }}</p>
+          <p class="intro-text">{{ ui('通过右上角「新建相册」按条件收纳照片，或在「建议」中把识别出的经历收为相册。') }}</p>
+          <p class="intro-text">{{ ui('也可在画廊中点「选择」，通过「加入相册…」里的「新建相册」手动挑选照片创建。') }}</p>
         </div>
 
         <div class="sections">
@@ -46,7 +46,7 @@
 
           <!-- 没有任何照片的相册 -->
           <section v-if="emptyAlbums.length" class="sec" data-fx="sec:empty">
-            <div class="label minor">未有照片</div>
+            <div class="label minor">{{ ui('未有照片') }}</div>
             <div class="row">
               <RouterLink v-for="a in emptyAlbums" :key="a.id" :to="`/albums/${a.id}`" class="card stack-host" :data-fx="`card:${a.id}`" v-bind="enterAttrs(`a${a.id}`)"
                 @contextmenu.prevent="openMenu($event, a)">
@@ -66,8 +66,8 @@
               <RouterLink to="/albums/loose" class="card stack-host" v-bind="enterAttrs('loose')">
                 <AlbumStack :urls="thumbs(loose.previewPhotoIds)" :enter="enterOf('loose')" />
                 <div class="txt">
-                  <h2 class="name">散页</h2>
-                  <p class="meta count">不属于任何相册的成片 · {{ loose.photoCount }} 张</p>
+                  <h2 class="name">{{ ui('散页') }}</h2>
+                  <p class="meta count">{{ ui('不属于任何相册的成片 · {0} 张', loose.photoCount) }}</p>
                 </div>
               </RouterLink>
             </div>
@@ -82,7 +82,7 @@
       <Transition name="wall-toast-fade">
         <div v-if="toast" :key="toast.id" class="wall-toast" role="status" aria-live="polite">
           <span class="wall-toast-text">{{ toast.text }}</span>
-          <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="wall-toast-link">查看</RouterLink>
+          <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="wall-toast-link">{{ ui('查看') }}</RouterLink>
         </div>
       </Transition>
     </main>
@@ -90,6 +90,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../composables/uiText'
 /**
  * 相册墙：导航里「相册」的入口。相册按最后一张照片所在的年份分段（新的年份在前，段内新的相册在前），
  * 每本相册画成叠在一起的三张相纸；没有照片的相册放在「未有照片」，不属于任何相册的成片放在最后的「散页」。
@@ -292,7 +293,7 @@ const yearGroups = computed(() => {
   }
   return [...by.entries()]
     .sort(([x], [y]) => (x === y ? 0 : x === '' ? 1 : y === '' ? -1 : x < y ? 1 : -1)) // 年份新的在前，没有日期的最后
-    .map(([key, list]) => ({ key, label: key || '未知日期', albums: [...list].sort(newestFirst) }))
+    .map(([key, list]) => ({ key, label: key || ui('未知日期'), albums: [...list].sort(newestFirst) }))
 })
 
 // ---- 相册菜单：右键卡片 ----
@@ -563,7 +564,7 @@ let toastId = 0
 function onCreated(album: AlbumSummary) {
   createOpen.value = false
   if (toastTimer != null) clearTimeout(toastTimer)
-  toast.value = { id: ++toastId, text: `已新建「${album.name}」`, albumId: album.id }
+  toast.value = { id: ++toastId, text: ui('已新建「{0}」', album.name), albumId: album.id }
   toastTimer = window.setTimeout(() => (toast.value = null), 6000)
 }
 
@@ -571,15 +572,15 @@ function onCreated(album: AlbumSummary) {
 const sugOpen = ref(false)
 const sug = ref({ count: 0, hasNew: false, loaded: false })
 const suggestTip = computed(() => {
-  if (!sug.value.loaded) return '自动找到的经历'
-  if (!sug.value.count) return '暂时没有新的经历'
-  return `发现 ${sug.value.count} 次经历${sug.value.hasNew ? '，有新的' : ''}`
+  if (!sug.value.loaded) return ui('自动找到的经历')
+  if (!sug.value.count) return ui('暂时没有新的经历')
+  return ui('发现 {0} 次经历{1}', sug.value.count, sug.value.hasNew ? ui('，有新的') : '')
 })
 
 const summary = computed(() => {
   const parts: string[] = []
-  if (shown.value.length) parts.push(`${shown.value.length} 本相册`)
-  if (loose.value && loose.value.photoCount > 0) parts.push(`散页 ${loose.value.photoCount} 张`)
+  if (shown.value.length) parts.push(ui('{0} 本相册', shown.value.length))
+  if (loose.value && loose.value.photoCount > 0) parts.push(ui('散页 {0} 张', loose.value.photoCount))
   return parts.join(' · ')
 })
 </script>

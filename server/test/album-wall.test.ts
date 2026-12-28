@@ -5,6 +5,7 @@ import { compile, createSSRApp, h } from 'vue'
 import { parse } from 'vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
 import { formatRange } from '../../web/src/utils/albumsApi'
+import { ui } from '../../web/src/composables/uiText'
 
 // 渲染墙上实际的模板。相纸、菜单等子组件只留外壳，避免依赖浏览器与网络。
 const wall = readFileSync(new URL('../../web/src/pages/AlbumWall.vue', import.meta.url), 'utf8')
@@ -27,7 +28,7 @@ async function cardText(description: string | null, emptyDescription: string | n
       SuggestionsDrawer: () => null,
     },
     setup: () => ({
-      formatRange, loaded: true, error: '', summary: '', sug: {}, sugOpen: false, suggestTip: '',
+      ui, formatRange, loaded: true, error: '', summary: '', sug: {}, sugOpen: false, suggestTip: '',
       createOpen: false, toast: null, loose: null, shown: [album, empty], emptyAlbums: [empty],
       yearGroups: [{ key: '2025', label: '2025', albums: [album] }],
       thumbs: () => [], enterAttrs: () => ({}), enterOf: () => undefined,
