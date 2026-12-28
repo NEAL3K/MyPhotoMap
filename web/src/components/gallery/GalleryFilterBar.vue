@@ -405,6 +405,13 @@ defineExpose({ focusSearch, handleGlobalEsc, closePopovers: () => { closeSugg();
   transition: border-color 0.4s, background-color 0.4s;
 }
 
+/* 夜间两种位置共用不透明底色，星点不会透进条件块。 */
+html.dark .gf-bar {
+  background: linear-gradient(100deg, #161a26, #12151e);
+  border-color: rgba(255, 255, 255, 0.05);
+  transition: border-color 0.15s;
+}
+
 .gf-sent {
   flex: 1;
   min-width: 0;

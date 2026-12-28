@@ -1207,6 +1207,16 @@ main {
   margin: 0;
 }
 
+/* 夜间底色由筛选栏自身绘制，悬浮时只加强边线和投影。 */
+html.dark .filter-float {
+  background: transparent;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+html.dark .filter-float :deep(.gf-bar) {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
 .filter-dot {
   display: inline-block;
   min-width: 16px;
