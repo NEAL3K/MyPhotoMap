@@ -1,4 +1,4 @@
-import { onUnmounted } from 'vue'
+import { onUnmounted, ref } from 'vue'
 import { invalidateConfirms, loadConfirms } from './confirmSkip'
 
 /**
@@ -52,6 +52,8 @@ const hasSubscribers = () => trashHandlers.size > 0 || handlers.size > 0 || task
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
+// 断线期间可能错过换库。重连后由照片 store 接手验证。
+export const awaitingReconnect = ref(false)
 let initialServerVersion: string | null = null
 let initialServerBuildId: string | null = null
 
@@ -94,6 +96,7 @@ function connect() {
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
       }
       everOpened = true
+      awaitingReconnect.value = false
     } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
     } else if (msg?.type === 'confirms-changed') {
@@ -111,6 +114,7 @@ function connect() {
   sock.onclose = () => {
     if (ws === sock) {
       ws = null
+      awaitingReconnect.value = everOpened
       invalidateConfirms()
     }
     if (hasSubscribers() && retry == null) {

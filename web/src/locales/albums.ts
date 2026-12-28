@@ -102,6 +102,7 @@ export const albumsText = {
   '已移出「{0}」· {1} 张': 'Removed {1} {1:photo|photos} from “{0}”',
   '已加入「{0}」· {1} 张': 'Added {1} {1:photo|photos} to “{0}”',
   '已新建「{0}」并加入 {1} 张': 'Created “{0}” and added {1} {1:photo|photos}',
+  '无法确认照片仍在当前图库': 'Could not verify that the photos are still in this library',
   '已新建「{0}」，但加入照片失败：{1}': 'Created “{0}” but could not add photos: {1}',
   '{0} 张照片': '{0} {0:photo|photos}',
   '＋ 新建相册…': '＋ New album…',

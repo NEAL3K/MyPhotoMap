@@ -5,6 +5,11 @@ import { createServer } from 'node:http'
 import { after, before, beforeEach, describe, it } from 'node:test'
 import express from 'express'
 import WebSocket from 'ws'
+import { createPinia, setActivePinia } from 'pinia'
+import { effectScope } from 'vue'
+import { usePhotosStore } from '../../web/src/stores/photos'
+import { viewerPlaceEditor } from '../../web/src/components/gallery/place/placeWrites'
+import { createFavorite, deleteFavorite, fillPlaces, restoreFill } from '../../web/src/utils/placesApi'
 import { useTempHome } from './helpers'
 
 /** 改地名、改成片文件夹等之后会发通知；高像素预览「关闭」后，已有的预览在各接口里照常给出 */
@@ -28,7 +33,7 @@ prepareDB()
 const db = getDB()
 
 const app = express()
-app.use(express.json())
+app.use(express.json({ limit: '5mb' }))
 app.use('/api/photos', photosRouter)
 app.use('/api/config', configRouter)
 app.use('/api/places', placesRouter)
@@ -112,6 +117,79 @@ describe('改动后发出通知', () => {
     assert.deepEqual(all.json.group.namedRows.map((r: any) => [r.name, r.photoCount]), [['东门', 2]])
     assert.deepEqual(changed().at(-1).photos.map((p: any) => [p.id, p.locationName, p.placeOverride]), [['a', '东门', null], ['b', '东门', null]])
   })
+
+  for (const count of [500, 501]) for (const first of ['广播', '回执']) {
+    it(`填地点、常用地点及撤销 ${count} 张，${first}先到时重读不丢回执`, { timeout: 15000 }, async t => {
+      const ids = Array.from({ length: count }, (_, i) => String(i))
+      db.transaction(() => ids.forEach(id => seed(id)))()
+      setActivePinia(createPinia())
+      const store = usePhotosStore()
+      store.items = (await call('GET', '/api/photos')).json
+      const scope = effectScope()
+      t.after(() => scope.stop())
+      const editor = scope.run(() => viewerPlaceEditor(
+        () => store.writesInvalid, () => ids[0], () => store.refreshing || store.writesInvalid,
+      ))!
+      const signal = editor.start()
+      const send = globalThis.fetch
+      let release: () => void
+      let reading: Promise<void> | undefined
+      const reload = t.mock.method(store, 'reload', () => { reading = store.load() })
+      // 真实 HTTP 写入和 WebSocket 通知。控制交给前端的次序，整库读取等回执到达才完成。
+      const deliver = () => {
+        assert.equal(changed().length, 1)
+        const event = changed()[0]
+        assert.ok(event.rev)
+        assert.equal(event.photos?.length, count === 500 ? 500 : undefined)
+        store.applyPlaces(event.rev, event.photos)
+      }
+      t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+        if (url === '/api/photos') {
+          await new Promise<void>(resolve => { release = resolve })
+          return send(base + url)
+        }
+        events = []
+        const received = new Promise<void>(resolve => {
+          const handler = (data: WebSocket.RawData) => {
+            if (JSON.parse(String(data)).type !== 'photos-changed') return
+            ws.off('message', handler)
+            resolve()
+          }
+          ws.on('message', handler)
+        })
+        const res = await send(base + url, init)
+        assert.equal(res.status, 200)
+        await received
+        assert.equal((await res.clone().json()).rev, changed()[0].rev)
+        if (first === '广播') deliver()
+        return res
+      })
+      async function check(name: string | null, step: number) {
+        if (first === '回执') deliver()
+        if (reading) {
+          assert.equal(editor.start().aborted, true)
+          assert.equal(signal.aborted, false)
+          release()
+          await reading
+        }
+        assert.equal(reload.mock.callCount(), count === 501 && first === '广播' ? step : 0)
+        assert.equal(editor.start(), signal)
+        assert.equal(store.items.length, count)
+        assert.ok(store.items.every(p => p.locationName === name))
+      }
+      const place = { name: '湖边', lat: 1, lng: 2, groupId: null, city: null, country: null }
+      const result = await fillPlaces([{ photoIds: ids, place }], signal)
+      assert.equal(result.previous.length, count)
+      await check('湖边', 1)
+      const favorite = { name: '花园', lat: 1, lng: 2, radius: 200 }
+      const added = await createFavorite(favorite, signal)
+      await check('花园', 2)
+      await deleteFavorite(added.favorite!.id, signal)
+      await check('湖边', 3)
+      await restoreFill(result.previous, signal)
+      await check(null, 4)
+    })
+  }
 
   it('改成片文件夹', async () => {
     seed('a')

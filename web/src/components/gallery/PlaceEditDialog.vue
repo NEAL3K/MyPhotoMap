@@ -121,7 +121,7 @@ import { changeText, type PlaceSelection, findSegment, photoAfterSave, visibleSe
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import { useNotice, type Notice, type NoticeAction } from '../../composables/useNotice'
-import { usePlaceWrites } from './place/placeWrites'
+import { usePlaceReceipts, usePlaceWrites } from './place/placeWrites'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import {
   createFavorite, updateFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
@@ -161,16 +161,15 @@ const currentId = ref<string | null>(null)
 type Pane = { refreshGroup?: (g: PlaceGroup) => void; currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
 const writeSignal = usePlaceWrites()
-const { notice, notify: showNotice, clear: clearNotice } = useNotice(undefined, 10_000)
-watch(() => props.writesBlocked, (blocked) => {
-  if (blocked) clearNotice()
-}, { flush: 'sync' })
+const receipt = usePlaceReceipts()
+const { notice, notify: showNotice, clear: clearNotice } = useNotice(undefined, 10_000, () => !!props.writesBlocked)
+watch(receipt, clearNotice, { flush: 'sync' })
 function notify(text: string, error = false, action?: NoticeAction) {
-  const signal = writeSignal()
+  const signal = receipt()
   if (signal?.aborted) return
   // 提示在窗口外，淡出期间也不能执行已失效的撤销。
   showNotice(text, error, action && { label: action.label, run: () => {
-    if (!signal?.aborted) action.run()
+    if (!props.writesBlocked && !signal?.aborted) action.run()
   } })
 }
 const fail = (what: '撤销失败' | '移除失败' | '设置失败', e: unknown) => notify(placeFailure(what, e), true)
@@ -383,7 +382,7 @@ let pendingAction: (() => void) | null = null
 
 /** 有未保存的修改时先问一声 */
 function guard(action: () => void) {
-  if (paneRef.value?.isSaving() && !props.writesBlocked) return
+  if (paneRef.value?.isSaving() && !receipt()?.aborted) return
   if (!paneRef.value?.isDirty()) return action()
   pendingAction = action
   confirmOpen.value = true
@@ -860,7 +859,7 @@ function requestFavorite(id: number) {
 }
 
 async function onFavoriteSaved(r: FavoriteChange) {
-  const signal = writeSignal()
+  const signal = receipt()
   const old = favorite.value
   const id = r.favorite!.id
   await loadFavorites()
@@ -884,6 +883,7 @@ async function removeFavorite(f: FavoritePlace) {
   removing.value = true
   try {
     const r = await deleteFavorite(f.id, signal)
+    if (signal?.aborted) return
     const i = favorites.value.findIndex((x) => x.id === f.id)
     await loadFavorites()
     if (signal?.aborted) return
@@ -913,8 +913,10 @@ async function removeFavorite(f: FavoritePlace) {
 function star(name: string, at: LatLng) {
   const signal = writeSignal()
   guard(async () => {
+    if (props.writesBlocked || signal?.aborted) return
     try {
       const { favorite: made } = await createFavorite({ name: name.slice(0, 30), lat: at.lat, lng: at.lng, radius: FAVORITE_RADIUS.default }, signal)
+      if (signal?.aborted) return
       await loadFavorites()
       if (signal?.aborted) return
       tab.value = 'favorites'

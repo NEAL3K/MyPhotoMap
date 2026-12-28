@@ -229,7 +229,7 @@
         </Transition>
     </Teleport>
 
-    <AlbumToast :notice="notice" variant="viewer" />
+    <AlbumToast :notice="readOnly && notice?.action ? null : notice" variant="viewer" />
 
     <!-- 修改地点对话框 -->
     <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
@@ -328,7 +328,7 @@ async function togglePortfolio() {
 // ---- 相册：加入 / 移出当前这一张 ----
 // 选择器是弹出层；Esc 由它先处理（先收起新建输入，再关闭它），不会同时关闭查看器，输入框里敲字也不触发下面的快捷键
 const albumPickerOpen = ref(false)
-const { notice, notify, clear: clearNotice } = useNotice()
+const { notice, notify, clear: clearNotice } = useNotice(undefined, undefined, () => !!props.readOnly)
 const { isLow } = useMotion()
 const frameRef = computed(() => viewRef.value?.frameRef ?? null)
 const isZoomed = computed(() => !!viewRef.value?.isZoomed)
@@ -459,13 +459,17 @@ watch(index, (i) => {
 
 // ---- 地点 ----
 // 修改地点对话框
-const { open: placeDialogOpen, signal: placeSignal } = provideViewerPlaceWrites(() => !!props.readOnly, () => photo.value?.id)
+const { open: placeDialogOpen, signal: placeSignal } = provideViewerPlaceWrites(
+    () => store.writesInvalid || !!props.readNotice, () => photo.value?.id, () => !!props.readOnly,
+)
 defineExpose({ notify, placeDialogOpen })
 watch(() => props.readOnly, (blocked) => {
     if (!blocked) return
     albumPickerOpen.value = false
-    clearNotice()
 })
+watch(placeSignal, () => {
+    if (notice.value?.action) clearNotice()
+}, { flush: 'sync' })
 
 // ---- 快捷键面板 ----
 const shortcutsOpen = ref(false)
@@ -792,7 +796,8 @@ async function confirmPlace() {
             label: ui('撤销'),
             run: async () => {
                 try {
-                    if (signal.aborted) return
+                    if (props.readOnly || signal.aborted) return
+                    clearNotice()
                     await restoreFill(previous, signal)
                     if (signal.aborted) return
                     notify(ui('已撤销'))

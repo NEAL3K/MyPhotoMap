@@ -379,7 +379,7 @@ const filterBtnAria = computed(() =>
 const matchedIds = shallowRef<Set<string> | null>(null)
 const filterError = ref('')
 const filterLoading = ref(false)
-const readOnly = computed(() => store.loadFailed || store.refreshing || filterLoading.value ||
+const readOnly = computed(() => store.writesInvalid || store.refreshing || filterLoading.value ||
   !!filterError.value || (hasActiveFilter.value && matchedIds.value === null))
 const readNotice = computed(() => {
   if (!(error.value || filterError.value) || (!displayPhotos.value.length && !viewerPhotoId.value)) return null
