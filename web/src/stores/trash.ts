@@ -1,3 +1,4 @@
+import { ui } from '../composables/uiText'
 import { defineStore } from 'pinia'
 import { subscribeAppEvents, subscribeTrashEvents } from '../composables/appEvents'
 import { mutate } from '../utils/albumsApi'
@@ -61,7 +62,7 @@ export const useTrashStore = defineStore('trash', {
     load() {
       return this.run(async () => {
         const res = await fetch('/api/trash')
-        if (!res.ok) throw new Error(`读取失败（${res.status}）`)
+        if (!res.ok) throw new Error(ui('读取失败（{0}）', res.status))
         return res.json()
       })
     },

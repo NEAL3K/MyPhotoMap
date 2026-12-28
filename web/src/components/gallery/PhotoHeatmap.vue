@@ -3,9 +3,9 @@
     <section v-if="years.length > 0" class="hm">
         <div class="hm-head">
             <div class="hm-year-nav">
-                <button class="hm-nav-btn" :disabled="yearIdx <= 0" aria-label="上一年" @click="shiftYear(-1)">‹</button>
+                <button class="hm-nav-btn" :disabled="yearIdx <= 0" :aria-label="isEnglish ? 'Previous year' : '上一年'" @click="shiftYear(-1)">‹</button>
                 <span class="hm-year">{{ year }}</span>
-                <button class="hm-nav-btn" :disabled="yearIdx >= years.length - 1" aria-label="下一年"
+                <button class="hm-nav-btn" :disabled="yearIdx >= years.length - 1" :aria-label="isEnglish ? 'Next year' : '下一年'"
                     @click="shiftYear(1)">›</button>
             </div>
         </div>
@@ -30,16 +30,22 @@
                 </div>
 
                 <div class="hm-legend">
-                    <span>少</span>
+                    <span>{{ isEnglish ? 'Less' : '少' }}</span>
                     <svg :width="LEGEND_W" :height="CELL" :viewBox="`0 0 ${LEGEND_W} ${CELL}`">
                         <rect v-for="lv in 5" :key="lv" :class="['hm-cell', 'lv' + (lv - 1)]" :x="(lv - 1) * STEP" y="0"
                             :width="CELL" :height="CELL" rx="2" ry="2" />
                     </svg>
-                    <span>多</span>
+                    <span>{{ isEnglish ? 'More' : '多' }}</span>
                 </div>
             </div>
 
-            <div class="hm-stats">
+            <div v-if="isEnglish" class="hm-stats">
+                <div><b>{{ stats.days }}</b> {{ stats.days === 1 ? 'day' : 'days' }} with photos</div>
+                <div><b>{{ stats.total.toLocaleString('en-US') }}</b> {{ stats.total === 1 ? 'photo' : 'photos' }}</div>
+                <div>Longest streak <b>{{ stats.streak }}</b> {{ stats.streak === 1 ? 'day' : 'days' }}</div>
+                <div>Daily high <b>{{ stats.maxCount.toLocaleString('en-US') }}</b><span v-if="stats.maxLabel" class="hm-stat-sub"> ({{ stats.maxLabel }})</span></div>
+            </div>
+            <div v-else class="hm-stats">
                 <div>拍摄 <b>{{ stats.days }}</b> 天</div>
                 <div>共 <b>{{ stats.total }}</b> 张</div>
                 <div>最长连续 <b>{{ stats.streak }}</b> 天</div>
@@ -51,6 +57,7 @@
 </template>
 
 <script setup lang="ts">
+import { isEnglish, monthName, photoCountText } from '../../composables/uiText'
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
 
@@ -161,9 +168,10 @@ const grid = computed(() => {
         const m = d.getMonth()
         const date = `${y}-${pad2(m + 1)}-${pad2(d.getDate())}`
         const count = dayCounts.value.get(date) ?? 0
+        const day = d.getDate()
         if (m !== lastMonth) {
             lastMonth = m
-            monthLabels.push({ key: `m${m}`, x: LEFT + col * STEP, y: 10, text: `${m + 1}月` })
+            monthLabels.push({ key: `m${m}`, x: LEFT + col * STEP, y: 10, text: isEnglish.value ? monthName(String(m + 1)) : `${m + 1}月` })
         }
         cells.push({
             date,
@@ -171,7 +179,7 @@ const grid = computed(() => {
             y: TOP + row * STEP,
             count,
             level: levelOf(count),
-            label: `${y}年${m + 1}月${d.getDate()}日`,
+            label: isEnglish.value ? `${monthName(String(m + 1))} ${day}, ${y}` : `${y}年${m + 1}月${day}日`,
         })
         idx++
         d.setDate(d.getDate() + 1)
@@ -181,12 +189,12 @@ const grid = computed(() => {
 
 const cells = computed(() => grid.value.cells)
 const monthLabels = computed(() => grid.value.monthLabels)
-const rowLabels = Object.entries(ROW_NAMES).map(([r, text]) => ({
+const rowLabels = computed(() => Object.entries(isEnglish.value ? { 0: 'M', 2: 'W', 4: 'F' } : ROW_NAMES).map(([r, text]) => ({
     key: `r${r}`,
     x: LEFT - 6,
     y: TOP + Number(r) * STEP + CELL / 2 + 0.5,
     text,
-}))
+})))
 
 const svgW = computed(() => LEFT + grid.value.cols * STEP - GAP)
 const svgH = TOP + 7 * STEP - GAP
@@ -209,12 +217,14 @@ const stats = computed(() => {
         prev = t
         if (run > streak) streak = run
     }
-    const maxLabel = maxDate ? `${Number(maxDate.slice(5, 7))}月${Number(maxDate.slice(8, 10))}日` : ''
+    const maxLabel = maxDate && isEnglish.value ? `${monthName(maxDate.slice(5, 7))} ${Number(maxDate.slice(8, 10))}` : maxDate ? `${Number(maxDate.slice(5, 7))}月${Number(maxDate.slice(8, 10))}日` : ''
     return { days: dates.length, total, streak, maxCount, maxLabel }
 })
 
 // ---------- 悬停气泡 ----------
 const hover = ref<{ x: number; y: number; text: string } | null>(null)
+
+watch(isEnglish, () => { hover.value = null })
 
 // SVG 按容器宽度缩放，气泡定位需换算为实际像素
 const svgRef = ref<SVGSVGElement | null>(null)
@@ -228,7 +238,7 @@ async function onHover(c: Cell) {
     hover.value = {
         x: (c.x + CELL / 2) * scale.value - (scrollRef.value?.scrollLeft ?? 0),
         y: c.y * scale.value,
-        text: `${c.label} · ${c.count > 0 ? c.count + '张' : '无照片'}`,
+        text: isEnglish.value ? `${c.label} · ${photoCountText(c.count)}` : `${c.label} · ${c.count > 0 ? c.count + '张' : '无照片'}`,
     }
     // 窄窗口里靠右的气泡不能伸出视口，否则页面会被撑出横向滚动条
     await nextTick()

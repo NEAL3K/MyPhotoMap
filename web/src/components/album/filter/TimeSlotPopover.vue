@@ -1,17 +1,17 @@
 <template>
   <div class="ts">
     <div class="ts-head">
-      <span class="ts-title">时段</span>
-      <button type="button" class="ts-clear" :style="hasSlots ? undefined : { visibility: 'hidden' }" :tabindex="hasSlots ? 0 : -1" @click="clearSlots">清空</button>
+      <span class="ts-title">{{ ui('时段') }}</span>
+      <button type="button" class="ts-clear" :style="hasSlots ? undefined : { visibility: 'hidden' }" :tabindex="hasSlots ? 0 : -1" @click="clearSlots">{{ ui('清空') }}</button>
     </div>
 
     <!-- 24 小时小直方图 -->
-    <div class="ts-hist" role="img" aria-label="24 小时拍摄分布直方图">
+    <div class="ts-hist" role="img" :aria-label="ui('24 小时拍摄分布直方图')">
       <div
         v-for="(count, h) in hourHistogram"
         :key="h"
         class="ts-bar-wrap"
-        v-tooltip="`${String(h).padStart(2, '0')}:00 · ${count} 张`"
+        v-tooltip="ui('{0}:00 · {1} 张', String(h).padStart(2, '0'), count)"
       >
         <div
           class="ts-bar"
@@ -23,7 +23,7 @@
     </div>
 
     <!-- 五个时段分段按钮 -->
-    <div class="ts-slots" role="group" aria-label="光线时段">
+    <div class="ts-slots" role="group" :aria-label="ui('光线时段')">
       <button
         v-for="s in slots"
         :key="s.key"
@@ -34,17 +34,18 @@
         :aria-pressed="isActive(s.key)"
         @click="toggleSlot(s.key)"
       >
-        <span class="ts-slot-label">{{ s.label }}</span>
+        <span class="ts-slot-label">{{ uiLabel(s.label) }}</span>
         <span class="ts-slot-range">{{ s.range }}</span>
         <span class="ts-slot-n">{{ s.count }}</span>
       </button>
     </div>
 
-    <p class="ts-tip">按拍摄地当地时间划分。</p>
+    <p class="ts-tip">{{ ui('按拍摄地当地时间划分。') }}</p>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui, uiLabel } from '../../../composables/uiText'
 /**
  * 时段编辑浮层：24 小时小直方图 + 5 个光线时段分段按钮（边界沿用 #42）。
  */

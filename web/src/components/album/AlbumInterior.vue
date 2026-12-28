@@ -2,35 +2,35 @@
   <div class="album" :class="{ leaving }">
     <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
     <header class="album-head">
-      <RouterLink to="/albums" class="back-link" aria-label="返回相册墙">
+      <RouterLink to="/albums" class="back-link" :aria-label="ui('返回相册墙')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
-        <span>相册</span>
+        <span>{{ ui('相册') }}</span>
       </RouterLink>
       <div class="head-main">
         <h1 class="album-title">{{ title }}</h1>
         <p v-if="!splitting" v-show="album?.description" v-tooltip.overflow="album?.description" class="album-sub">{{ album?.description }}</p>
         <!-- 拆分的选择状态：已选张数、两个动作和退出。Esc 也能退出 -->
-        <div v-else class="split-bar" role="toolbar" aria-label="拆分相册">
-          <p class="split-count" aria-live="polite">拆分 · 已选 <b>{{ pickedCount }}</b> 张</p>
-          <span class="tip-host" v-tooltip="pickedCount ? '' : '先在下面勾选要拆出去的照片'">
-            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('move')">移到相册…</button>
+        <div v-else class="split-bar" role="toolbar" :aria-label="ui('拆分相册')">
+          <p class="split-count" aria-live="polite">{{ ui('拆分 · 已选') }} <b>{{ pickedCount }}</b> {{ photoUnit(pickedCount) }}</p>
+          <span class="tip-host" v-tooltip="pickedCount ? '' : ui('先在下面勾选要拆出去的照片')">
+            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('move')">{{ ui('移到相册…') }}</button>
           </span>
-          <span class="tip-host" v-tooltip="pickedCount ? '' : '先在下面勾选要拆出去的照片'">
-            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('copy')">复制到相册…</button>
+          <span class="tip-host" v-tooltip="pickedCount ? '' : ui('先在下面勾选要拆出去的照片')">
+            <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('copy')">{{ ui('复制到相册…') }}</button>
           </span>
-          <button type="button" class="tool-btn" @click="exitSplit">取消</button>
+          <button type="button" class="tool-btn" @click="exitSplit">{{ ui('取消') }}</button>
         </div>
       </div>
       <div class="head-tools">
         <button v-if="album && album.manualRemovedCount > 0 && !splitting" ref="removedBtn" type="button"
-          class="tool-btn" :aria-expanded="removedOpen" aria-label="查看已移出的照片" @click="removedOpen = true">
-          已移出 {{ album.manualRemovedCount }} 张
+          class="tool-btn" :aria-expanded="removedOpen" :aria-label="ui('查看已移出的照片')" @click="removedOpen = true">
+          {{ ui('已移出 {0} 张', album.manualRemovedCount) }}
         </button>
         <AlbumLayoutMenu v-model="layoutMode" />
         <AlbumFilterPopover v-model="filter" :facets="facets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
         <!-- 相册菜单（相册设置、删除相册）：只有真正的相册才有，预览页和散页没有 -->
-        <button v-if="album" ref="moreBtn" type="button" class="more-btn" aria-haspopup="menu" aria-label="更多操作" @click="openMenu">
+        <button v-if="album" ref="moreBtn" type="button" class="more-btn" aria-haspopup="menu" :aria-label="ui('更多操作')" @click="openMenu">
           <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" cy="10" r="1.4" /><circle cx="10" cy="10" r="1.4" /><circle cx="15.5" cy="10" r="1.4" /></svg>
         </button>
       </div>
@@ -57,12 +57,12 @@
     <!-- 当前筛选下没有照片 -->
     <div v-if="!clusters.length" class="empty">
       <template v-if="photos.length">
-        <p class="empty-title">{{ activeN === 1 && onlyEdited ? '这本相册还没有成片' : '没有符合筛选的照片' }}</p>
+        <p class="empty-title">{{ activeN === 1 && onlyEdited ? ui('这本相册还没有成片') : ui('没有符合筛选的照片') }}</p>
         <div class="empty-actions">
-          <button type="button" class="text-btn" @click="clearFilter">清空筛选</button>
+          <button type="button" class="text-btn" @click="clearFilter">{{ ui('清空筛选') }}</button>
         </div>
       </template>
-      <p v-else class="empty-title">这本相册还是空的</p>
+      <p v-else class="empty-title">{{ ui('这本相册还是空的') }}</p>
     </div>
 
     <!-- 看大图：通用查看器，底部换成带齿孔和组间分隔的胶片条（按天排布时是换天日期，其余是分组简称） -->
@@ -75,6 +75,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, photoUnit, isEnglish } from '../../composables/uiText'
 /**
  * 相册内页：全貌画布把照片分团排开（默认按天，也可按时段 / 地点 / 镜头 / 焦段），
  * 可按相机、镜头、焦段、地点、时间做纯前端的精细筛选；点照片在通用查看器里看大图（胶片条换成相册的齿孔胶片）。
@@ -182,19 +183,21 @@ function onSplitDone(source: number, action: 'move' | 'copy', result: SplitResul
   if (source !== props.album?.id) return
   exitSplit()
   const { album, changed, created, undo } = result
-  const text = `已把 ${changed} 张照片${action === 'move' ? '移到' : '复制到'}${created ? '新相册' : ''}「${album.name}」`
+  const text = ui('已把 {0} 张照片{1}{2}「{3}」', changed,
+    isEnglish.value ? action === 'move' ? 'Moved' : 'Copied' : action === 'move' ? '移到' : '复制到',
+    created ? isEnglish.value ? 'new album ' : '新相册' : '', album.name)
   if (action !== 'move' || !undo) return notify(text)
   notify(text, false, {
-    label: '撤销',
+    label: ui('撤销'),
     async run() {
       // 提示淡出时仍可能收到点击。只响应当前这一条，晚到的结果也不盖掉下一次操作。
       if (notice.value?.id !== id) return
       clear()
       try {
         const { restored } = await undoAlbumMove(source, undo)
-        if (!notice.value && source === props.album?.id) notify(`已撤销移动 ${restored} 张照片`)
+        if (!notice.value && source === props.album?.id) notify(ui('已撤销移动 {0} 张照片', restored))
       } catch (e) {
-        if (!notice.value && source === props.album?.id) notify(`撤销失败：${(e as Error).message}`, true)
+        if (!notice.value && source === props.album?.id) notify(ui('撤销失败：{0}', (e as Error).message), true)
       }
     },
   })
@@ -214,17 +217,17 @@ function clearPendingPulse() {
 }
 
 function onUndone(restored: number) {
-  notify(`已撤销移动 ${restored} 张照片`)
+  notify(ui('已撤销移动 {0} 张照片', restored))
 }
 
 function onRestored(payload: { returnIds: string[]; clearedCount: number; hasFilter: boolean }) {
   const { returnIds, clearedCount, hasFilter } = payload
   if (!hasFilter || returnIds.length === clearedCount) {
-    notify(`已放回 ${clearedCount} 张照片`)
+    notify(ui('已放回 {0} 张照片', clearedCount))
   } else if (returnIds.length === 0) {
-    notify(`已清掉 ${clearedCount} 条移出记录（不符合当前条件，不会回到相册）`)
+    notify(ui('已清掉 {0} 条移出记录（不符合当前条件，不会回到相册）', clearedCount))
   } else {
-    notify(`已清掉 ${clearedCount} 条移出记录，${returnIds.length} 张已回到相册`)
+    notify(ui('已清掉 {0} 条移出记录，{1} 张已回到相册', clearedCount, returnIds.length))
   }
   clearPendingPulse()
   if (returnIds.length) {

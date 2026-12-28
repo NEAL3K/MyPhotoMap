@@ -8,84 +8,84 @@
       <aside ref="panelEl" class="rd-panel" role="dialog" aria-modal="true" aria-labelledby="rd-title" tabindex="-1">
         <header class="rd-head">
           <div class="rd-titles">
-            <h2 id="rd-title">已移出</h2>
+            <h2 id="rd-title">{{ ui('已移出') }}</h2>
             <p class="rd-sub">
-              <template v-if="loading">读取中…</template>
+              <template v-if="loading">{{ ui('读取中…') }}</template>
               <template v-else-if="history">
                 <template v-if="moves.length || !historyError">
-                  {{ more || historyError ? '已列出' : '共' }} {{ moves.length }} 次移动<template v-if="blocked"> · {{ blocked }} 次无法撤销</template>
+                  {{ ui(more || historyError ? '已列出 {0} 次移动' : '共 {0} 次移动', moves.length) }}<template v-if="blocked"> {{ ui('· {0} 次无法撤销', blocked) }}</template>
                 </template>
               </template>
               <template v-else>
-                共 {{ photos.length }} 张<template v-if="missingCount > 0"> · 另有 {{ missingCount }} 条记录对应的照片已不在图库</template>
+                {{ ui('共 {0} 张', photos.length) }}<template v-if="missingCount > 0"> {{ ui('· 另有 {0} 条记录对应的照片已不在图库', missingCount) }}</template>
               </template>
             </p>
           </div>
-          <button type="button" class="rd-close" aria-label="关闭" @click="close">
+          <button type="button" class="rd-close" :aria-label="ui('关闭')" @click="close">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
           </button>
         </header>
 
         <div v-if="moves.length || history || historyError" class="rd-switch">
-          <SegmentedControl v-model="view" :options="views" :disabled="busy" aria-label="已移出照片的处理方式" />
+          <SegmentedControl v-model="view" :options="views" :disabled="busy" :aria-label="ui('已移出照片的处理方式')" />
         </div>
 
         <div v-if="history" ref="historyBody" class="rd-body" key="history">
           <p v-if="historyError" class="rd-err" role="alert">{{ historyError }}</p>
-          <p v-else-if="!moves.length" class="rd-note">没有可查看的移动记录。</p>
+          <p v-else-if="!moves.length" class="rd-note">{{ ui('没有可查看的移动记录。') }}</p>
           <div v-for="m in moves" :key="m.firstId" class="rd-move">
             <button type="button" class="rd-choice" :aria-pressed="picked === m.firstId"
               :disabled="busy" :aria-label="moveLabel(m)" @click="pick(m)">
               <span class="rd-move-title">
-                <span class="rd-target" v-tooltip.overflow="m.target || ''">{{ m.target ? '移到「' + m.target + '」' : '目标相册已删除' }}</span>
-                <span>{{ m.count }} 张</span>
+                <span class="rd-target" v-tooltip.overflow="m.target || ''">{{ m.target ? ui('移到「{0}」', m.target) : ui('目标相册已删除') }}</span>
+                <span>{{ photoCountText(m.count) }}</span>
               </span>
               <time :datetime="m.movedAt">{{ moveTime(m) }}</time>
               <span v-if="m.photoIds.length" class="rd-strip">
                 <span v-for="id in visibleIds(m)" :key="id" class="rd-photo">
                   <img v-if="byId.get(id)?.thumbnailUrl" :src="byId.get(id)!.thumbnailUrl!" alt="" loading="lazy" decoding="async" />
-                  <span v-else>{{ byId.has(id) ? '无缩略图' : '已变更' }}</span>
+                  <span v-else>{{ byId.has(id) ? ui('无缩略图') : ui('已变更') }}</span>
                   <span v-if="picked === m.firstId && byId.has(id)" class="rd-caption" v-tooltip.overflow="byId.get(id)?.title || ''">{{ byId.get(id)?.title }}</span>
                 </span>
               </span>
-              <span v-if="m.reason" class="rd-reason">{{ m.reason }}，无法整次撤销</span>
+              <span v-if="m.reason" class="rd-reason">{{ displayError(m.reason) }} · {{ ui('无法整次撤销') }}</span>
             </button>
             <button v-if="picked === m.firstId && shown < m.photoIds.length" type="button" class="rd-link"
-              :disabled="busy" @click="shown += 48">查看更多照片</button>
+              :disabled="busy" @click="shown += 48">{{ ui('查看更多照片') }}</button>
           </div>
-          <button v-if="more" type="button" class="rd-link" :disabled="busy || paging" @click="loadMore">更早的移动</button>
+          <button v-if="more" type="button" class="rd-link" :disabled="busy || paging" @click="loadMore">{{ ui('更早的移动') }}</button>
         </div>
 
         <div v-if="!history" class="rd-bar">
           <button type="button" class="rd-link" :disabled="!photos.length || busy" @click="toggleAll">
-            {{ allSelected ? '取消全选' : '全选' }}
+            {{ allSelected ? ui('取消全选') : ui('全选') }}
           </button>
           <span class="rd-picked" aria-live="polite">
-            <template v-if="selectedCount">已选 {{ selectedCount }} 张</template>
+            <template v-if="selectedCount">{{ ui('已选 {0} 张', selectedCount) }}</template>
           </span>
         </div>
 
         <div v-if="!history" class="rd-body">
-          <p v-if="loading" class="rd-note">正在读取已移出的照片…</p>
+          <p v-if="loading" class="rd-note">{{ ui('正在读取已移出的照片…') }}</p>
           <p v-else-if="loadError" class="rd-note is-err">{{ loadError }}</p>
           <p v-else-if="!photos.length" class="rd-note">
-            {{ missingCount > 0 ? '移出记录对应的照片已不在图库中。' : '没有被手动移出的照片。' }}
+            {{ missingCount > 0 ? ui('移出记录对应的照片已不在图库中。') : ui('没有被手动移出的照片。') }}
           </p>
 
-          <div v-else class="rd-grid" role="list" aria-label="被手动移出的照片">
+          <div v-else class="rd-grid" role="list" :aria-label="ui('被手动移出的照片')">
             <button v-for="p in photos" :key="p.id" type="button" class="rd-item"
               :class="{ on: selected.has(p.id), 'no-match': hasFilter && !p.matchesFilter }"
               role="listitem" :aria-pressed="selected.has(p.id)" :aria-label="itemAria(p)"
               :disabled="busy" @click="toggle(p.id)">
               <div class="rd-thumb">
                 <img v-if="p.thumbnailUrl" :src="p.thumbnailUrl" :alt="p.title || ''" loading="lazy" decoding="async" />
-                <span v-else class="rd-no-thumb" aria-hidden="true">无缩略图</span>
+                <span v-else class="rd-no-thumb" aria-hidden="true">{{ ui('无缩略图') }}</span>
                 <span class="rd-check" aria-hidden="true">
                   <svg v-if="selected.has(p.id)" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                     stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 5" /></svg>
                 </span>
                 <span v-if="hasFilter && !p.matchesFilter" class="rd-tag"
-                  v-tooltip="'当前筛选条件不再包含这张，放回只会清掉移出记录'">不符条件</span>
+                  v-tooltip="ui('当前筛选条件不再包含这张，放回只会清掉移出记录')">{{ ui('不符条件') }}</span>
               </div>
               <div class="rd-meta">
                 <span class="rd-date">{{ formatDate(p) }}</span>
@@ -102,12 +102,12 @@
             <p v-else-if="previewText" class="rd-preview-text">{{ previewText }}</p>
           </div>
           <div class="rd-actions">
-            <button type="button" class="rd-btn" :disabled="busy" @click="close">关闭</button>
+            <button type="button" class="rd-btn" :disabled="busy" @click="close">{{ ui('关闭') }}</button>
             <button v-if="history" type="button" class="rd-btn primary" :disabled="busy || !chosen?.undo"
-              aria-label="撤销选中的移动" @click="undoMove">{{ busy ? '正在撤销…' : '撤销' }}</button>
-            <span v-else class="tip-host" v-tooltip="selectedCount || busy ? '' : '先勾选要放回的照片'">
+              :aria-label="ui('撤销选中的移动')" @click="undoMove">{{ busy ? ui('正在撤销…') : ui('撤销') }}</button>
+            <span v-else class="tip-host" v-tooltip="selectedCount || busy ? '' : ui('先勾选要放回的照片')">
               <button type="button" class="rd-btn primary" :disabled="!selectedCount || busy" @click="doRestore">
-                {{ busy ? '正在放回…' : selectedCount ? `放回（${selectedCount}）` : '放回' }}
+                {{ busy ? ui('正在放回…') : selectedCount ? ui('放回（{0}）', selectedCount) : ui('放回') }}
               </button>
             </span>
           </div>
@@ -119,6 +119,8 @@
 </template>
 
 <script setup lang="ts">
+import { displayError } from '../../locales/errors'
+import { ui, isEnglish, photoCountText } from '../../composables/uiText'
 /**
  * 已移出照片侧栏：分页拉取当前相册里所有手动移出（mode = -1）的照片，支持勾选 / 全选并一键放回。
  * - 按筛选条件收纳的相册：放回调 POST /api/albums/:id/photos/reset 清除 mode = -1 记录，
@@ -156,7 +158,7 @@ const actionError = ref('')
 // manualRemovedCount 可能包含已从 photos 表删除的孤立记录
 const missingCount = computed(() => Math.max(0, props.album.manualRemovedCount - photos.value.length))
 
-const views = [{ value: 'photos', label: '放回照片' }, { value: 'moves', label: '撤销移动' }] as const
+const views = computed(() => [{ value: 'photos', label: ui('放回照片') }, { value: 'moves', label: ui('撤销移动') }] as const)
 const view = ref<'photos' | 'moves'>('photos')
 const history = computed(() => view.value === 'moves')
 const moves = ref<AlbumMove[]>([])
@@ -171,11 +173,11 @@ const byId = computed(() => new Map(photos.value.map(p => [p.id, p])))
 const chosen = computed(() => moves.value.find(m => m.firstId === picked.value))
 const movePreview = computed(() => {
   const m = chosen.value
-  if (!m) return '选择一次移动，同时恢复两本相册的收录。'
-  if (m.reason) return '如需单独放回，请切换到「放回照片」。'
-  if (!m.kept) return `原相册恢复 ${m.count} 张，目标相册移出这 ${m.count} 张。`
-  if (m.kept === m.count) return `原相册恢复 ${m.count} 张，目标相册原有的照片全部保留。`
-  return `原相册恢复 ${m.count} 张，目标相册移出 ${m.count - m.kept} 张，保留原有的 ${m.kept} 张。`
+  if (!m) return ui('选择一次移动，同时恢复两本相册的收录。')
+  if (m.reason) return ui('如需单独放回，请切换到「放回照片」。')
+  if (!m.kept) return ui('原相册恢复 {0} 张，目标相册移出这 {0} 张。', m.count)
+  if (m.kept === m.count) return ui('原相册恢复 {0} 张，目标相册原有的照片全部保留。', m.count)
+  return ui('原相册恢复 {0} 张，目标相册移出 {1} 张，保留原有的 {2} 张。', m.count, m.count - m.kept, m.kept)
 })
 watch(view, () => {
   picked.value = null
@@ -200,7 +202,7 @@ function moveTime(m: AlbumMove) {
   return instantWallTime(m.movedAt)?.toISOString().slice(0, 19).replace('T', ' ').replace(/-/g, '.') || ''
 }
 function moveLabel(m: AlbumMove) {
-  return [moveTime(m), m.target && `移到「${m.target}」`, `${m.count} 张`, m.reason].filter(Boolean).join('，')
+  return [moveTime(m), m.target && ui('移到「{0}」', m.target), photoCountText(m.count), m.reason && displayError(m.reason)].filter(Boolean).join(isEnglish.value ? ', ' : '，')
 }
 async function loadMore() {
   if (paging.value || !more.value) return
@@ -213,7 +215,7 @@ async function loadMore() {
     more.value = page.hasMore
     historyError.value = ''
   } catch (e: any) {
-    if (mine === seq) historyError.value = e?.message || '读取移动记录失败'
+    if (mine === seq) historyError.value = e?.message || ui('读取移动记录失败')
   } finally {
     paging.value = false
   }
@@ -233,7 +235,7 @@ async function undoMove() {
     if (!moves.value.length && !photos.value.length && !historyError.value && !loadError.value) emit('close')
   } catch (e: any) {
     if (source !== props.album.id) return
-    actionError.value = e?.message || '撤销移动失败'
+    actionError.value = e?.message || ui('撤销移动失败')
     await load()
   } finally {
     busy.value = false
@@ -252,7 +254,7 @@ async function load() {
     ])
     if (mine !== seq) return
     const previous = chosen.value?.undo?.signature
-    historyError.value = page ? '' : '读取移动记录失败'
+    historyError.value = page ? '' : ui('读取移动记录失败')
     moves.value = page?.moves || []
     more.value = !!page?.hasMore
     if (!chosen.value || previous !== chosen.value.undo?.signature) picked.value = null
@@ -267,8 +269,8 @@ async function load() {
     if (mine !== seq) return
     moves.value = []
     more.value = false
-    historyError.value = '读取移动记录失败'
-    loadError.value = e?.message || '读取已移出照片失败'
+    historyError.value = ui('读取移动记录失败')
+    loadError.value = e?.message || ui('读取已移出照片失败')
   } finally {
     if (mine === seq) loading.value = false
   }
@@ -314,13 +316,12 @@ const matchCount = computed(() => selectedPhotos.value.filter((p) => p.matchesFi
 const nonMatchCount = computed(() => selectedCount.value - matchCount.value)
 
 const previewText = computed(() => {
-  if (!selectedCount.value) return moves.value.length ? '放回只影响本相册，其他相册不变。' : ''
-  if (!hasFilter.value) return moves.value.length
-    ? `这 ${selectedCount.value} 张将放回本相册，其他相册不变。`
-    : `放回后，这 ${selectedCount.value} 张会重新手动加入相册。`
-  if (nonMatchCount.value === 0) return `放回后，这 ${matchCount.value} 张都会重新收进相册。`
-  if (matchCount.value === 0) return `这 ${nonMatchCount.value} 张不符合当前条件，不会出现，但移出记录会清掉。`
-  return `放回后 ${matchCount.value} 张重新收进相册，${nonMatchCount.value} 张不符合当前条件（不会出现，但移出记录会清掉）。`
+  if (!selectedCount.value) return moves.value.length ? ui('放回只影响本相册，其他相册不变。') : ''
+  if (!hasFilter.value && moves.value.length) return ui('这 {0} 张将放回本相册，其他相册不变。', selectedCount.value)
+  if (!hasFilter.value) return ui('放回后，这 {0} 张会重新手动加入相册。', selectedCount.value)
+  if (nonMatchCount.value === 0) return ui('放回后，这 {0} 张都会重新收进相册。', matchCount.value)
+  if (matchCount.value === 0) return ui('这 {0} 张不符合当前条件，不会出现，但移出记录会清掉。', nonMatchCount.value)
+  return ui('放回后 {0} 张重新收进相册，{1} 张不符合当前条件（不会出现，但移出记录会清掉）。', matchCount.value, nonMatchCount.value)
 })
 
 async function doRestore() {
@@ -339,7 +340,7 @@ async function doRestore() {
     if (remaining <= 0) emit('close')
     else await load()
   } catch (e: any) {
-    actionError.value = e?.message || '放回失败'
+    actionError.value = e?.message || ui('放回失败')
   } finally {
     busy.value = false
   }
@@ -348,15 +349,15 @@ async function doRestore() {
 function formatDate(p: RemovedPhoto): string {
   // 移出时间是操作时间，按本机时区；没有移出时间时显示拍摄日
   const removed = instantWallTime(p.removedAt)
-  if (removed) return `移出于 ${removed.toISOString().slice(0, 10).replace(/-/g, '.')}`
-  return p.localDay ? p.localDay.replace(/-/g, '.') : '无日期'
+  if (removed) return ui('移出于 {0}', removed.toISOString().slice(0, 10).replace(/-/g, '.'))
+  return p.localDay ? p.localDay.replace(/-/g, '.') : ui('无日期')
 }
 
 function itemAria(p: RemovedPhoto): string {
-  const base = [p.title || p.localDay || '照片', p.locationName].filter(Boolean).join('，')
-  const state = selected.value.has(p.id) ? '已选' : '未选'
-  const tip = hasFilter.value && !p.matchesFilter ? '，不符合当前筛选条件' : ''
-  return `${base}（${state}${tip}）`
+  const base = [p.title || p.localDay || ui('照片'), p.locationName].filter(Boolean).join(isEnglish.value ? ', ' : '，')
+  const state = selected.value.has(p.id) ? ui('已选') : ui('未选')
+  const tip = hasFilter.value && !p.matchesFilter ? ui('，不符合当前筛选条件') : ''
+  return isEnglish.value ? `${base} (${state}${tip})` : `${base}（${state}${tip}）`
 }
 
 // ---- 关闭与焦点管理 ----

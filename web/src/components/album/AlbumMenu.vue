@@ -1,5 +1,5 @@
 <template>
-  <div ref="menuEl" class="am" role="menu" :aria-label="label" :style="pos" @keydown="onKey" @contextmenu.prevent>
+  <div ref="menuEl" class="am" role="menu" :aria-label="label ?? ui('相册菜单')" :style="pos" @keydown="onKey" @contextmenu.prevent>
     <button v-for="it in items" :key="it.key" type="button" class="am-item" :class="{ danger: it.danger }" role="menuitem"
       @mouseenter="focusItem($event)" @click="emit('select', it.key)">
       {{ it.label }}
@@ -8,6 +8,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 /**
  * 通用的弹出菜单：在一个坐标处（右键点的位置，或某个按钮的下沿）弹出一列选项。
  * 由上层用 v-if 控制出现；点外面、按 Esc、滚动、窗口失焦都会关闭（emit close），选了某项 emit select。
@@ -30,7 +31,7 @@ const props = withDefaults(defineProps<{
   /** right：菜单右边缘对齐 x（挂在按钮下方时用）；left：左边缘对齐 x（右键位置） */
   align?: 'left' | 'right'
   label?: string
-}>(), { align: 'left', label: '相册菜单' })
+}>(), { align: 'left' })
 
 const emit = defineEmits<{ (e: 'select', key: string): void; (e: 'close'): void }>()
 
