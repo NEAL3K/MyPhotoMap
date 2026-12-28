@@ -216,7 +216,9 @@ describe('文件变化后保留照片', () => {
     const [jpg, raw] = rows()
     mark(raw.id)
     fs.renameSync(at('r', 'a.arw'), at('j', 'a.arw'))
-    await scan()
+    const result = await scan()
+    assert.equal(result.removed, 1)
+    assert.equal(result.cleaned, 0)
     assertKept(one(), jpg.id)
     assert.equal(one().rawKey, key('j', 'a.arw'))
   })
@@ -234,7 +236,9 @@ describe('文件变化后保留照片', () => {
     set(id('r', 'b.arw'), '湖边', 30.2)
     set(id('j', 'b.jpg'), '山顶', 30.3)
     for (const n of ['a', 'b']) fs.renameSync(at('r', `${n}.arw`), at('j', `${n}.arw`))
-    await scan()
+    const result = await scan()
+    assert.equal(result.removed, 2)
+    assert.equal(result.cleaned, 0)
     assert.deepEqual(rows().map((r) => [r.storageKey, r.geoLat, r.manualLng, r.locationName, r.manualCity, r.placeGroupId != null]), [
       [key('j', 'a.jpg'), 30.2, 120.1, '湖边', '杭州市', true], [key('j', 'b.jpg'), 30.3, 120.1, '山顶', '杭州市', true],
     ])

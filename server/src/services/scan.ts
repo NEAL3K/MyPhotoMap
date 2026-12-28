@@ -1028,7 +1028,7 @@ export async function scanOnce(
       const jpegId = rawId && (idOf.get(jpeg) as string | undefined)
       if (!rawId || !jpegId) continue
       mergeRawRecord(jpegId, rawId)
-      changedQuietly = true
+      removed++
     }
   }
 
