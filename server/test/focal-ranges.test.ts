@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, it } from 'node:test'
 import { parseArgs } from 'node:util'
 import { useTempHome } from './helpers'
+import { isBinActive } from '../../web/src/components/album/filter/focalEditor'
 import { applyFilter, computeFocalOptions, emptyFilter, activeCount } from '../../web/src/utils/albumFilter'
 import { encodeFilterQuery, decodeFilterQuery } from '../../web/src/utils/galleryFilterUrl'
 import { formatFocalChip, removeDim, filterSignature } from '../../web/src/utils/filterSummary'
@@ -70,6 +71,26 @@ it('旧五档原样往返，混合编辑改用等价数值，长焦仍包括 136
   assert.equal(queryPhotoIds({ focalBands: ['tele'] }).total, 15)
   assert.deepEqual(parseFocalDraft([draftRange(BAND_RANGES.wide, 'wide'), draftRange(SUPER_TELE[3])]),
     { selection: { focalRanges: [{ min: 24, max: 35 }, { min: 600 }] } })
+})
+
+it('跨界的直方图柱按档位归属点亮，手填范围仍含两端', async () => {
+  const { computeAlbumFacets } = await import('../src/services/albumFacets')
+  const { focalBandKeyOf } = await import('../src/services/filterDefs')
+  const { focalHistogram, focalBounds } = computeAlbumFacets({})
+  assert.deepEqual(focalBounds, { min: 14, max: 800 })
+  assert.equal(computeAlbumFacets({ cameras: ['不存在'] }).focalBounds, null)
+  assert.deepEqual([70, 84, 85, 135, 136, 199].map(mm => focalBandKeyOf(mm)),
+    ['standard', 'mid-tele', 'mid-tele', 'mid-tele', 'tele', 'tele'])
+  const hits = (bands: (keyof typeof BAND_RANGES)[]) => focalHistogram
+    .filter(bin => isBinActive(bin, bands, bands.map(k => BAND_RANGES[k]))).map(bin => bin.min)
+  assert.deepEqual(hits(['standard']), [36, 50, 51])
+  assert.deepEqual(hits(['mid-tele']), [70, 85, 105])
+  assert.deepEqual(hits(['tele']), [135, 200])
+  assert.deepEqual(hits(['standard', 'tele']), [36, 50, 51, 135, 200])
+  const ranges = [{ min: 70, max: 84 }, { min: 135, max: 199 }]
+  assert.deepEqual(focalHistogram.filter(bin => isBinActive(bin, [], ranges)).map(bin => bin.min), [70, 135])
+  assert.deepEqual(focalHistogram.filter(bin => isBinActive(bin, undefined, [{ min: 85, max: 135 }]))
+    .map(bin => bin.min), [85, 105, 135])
 })
 
 it('空行无效，倒序在应用时交换，重复归一，单段仍存旧字段', async () => {

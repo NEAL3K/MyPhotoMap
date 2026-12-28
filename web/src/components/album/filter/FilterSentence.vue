@@ -326,9 +326,14 @@ async function placePopover() {
   const el = popoverEl.value
   if (!anchorRect || !el) return
   const rect = anchorRect
-  if (!lockedPlacement) {
-    const below = window.innerHeight - (rect.y + rect.height)
-    const above = rect.y
+  const below = window.innerHeight - (rect.y + rect.height)
+  const above = rect.y
+  const focal = openDim.value === 'focal'
+  // 焦段尽量留出原条件块。只有两侧都放不下基本编辑区时才允许跨过锚点。
+  const minEditorSpace = 260
+  const compact = focal && Math.max(above, below) < minEditorSpace
+  const room = lockedPlacement === 'bottom-start' ? below : above
+  if (!lockedPlacement || (focal && room < minEditorSpace)) {
     lockedPlacement = below >= 340 || below >= above ? 'bottom-start' : 'top-start'
   }
   const refObj = {
@@ -339,11 +344,11 @@ async function placePopover() {
     strategy: 'fixed',
     middleware: [
       offset(8),
-      shift({ padding: 12, crossAxis: openDim.value === 'focal' }),
+      shift({ padding: 12, crossAxis: compact }),
       size({
         padding: 12,
         apply({ availableHeight, elements }) {
-          const h = openDim.value === 'focal' ? window.innerHeight - 24 : Math.max(180, Math.floor(availableHeight))
+          const h = compact ? window.innerHeight - 24 : Math.max(180, Math.floor(availableHeight))
           elements.floating.style.maxHeight = `${h}px`
           elements.floating.style.setProperty('--fp-avail', `${h}px`)
         },

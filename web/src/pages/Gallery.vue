@@ -33,14 +33,16 @@
         <div class="gallery-head">
           <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
           <div ref="toolbarRef" class="toolbar">
-            <div v-if="!linkError" class="summary">
-              <template v-if="isEnglish">
-                <b v-if="hasActiveFilter" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
+            <div class="summary">
+              <template v-if="!linkError">
+                <template v-if="isEnglish">
+                  <b v-if="hasActiveFilter" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
+                </template>
+                <template v-else-if="hasActiveFilter">
+                  筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
+                </template>
+                <template v-else>共 {{ photos.length }} 张</template>
               </template>
-              <template v-else-if="hasActiveFilter">
-                筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
-              </template>
-              <template v-else>共 {{ photos.length }} 张</template>
             </div>
             <div class="actions">
               <!-- 筛选按钮：展开/收起筛选栏；收起时若有条件，显示条件个数 -->
@@ -1094,6 +1096,11 @@ onMounted(() => {
 <style src="../components/gallery/galleryTheme.css"></style>
 <style scoped src="../components/gallery/galleryVeil.css"></style>
 <style scoped>
+/* 空结果和照片流共用视口宽度。看大图时仍由滚动锁的内联 overflow 接管。 */
+:global(html:has(.gallery-page)) {
+  overflow-y: scroll;
+}
+
 .gallery-page {
   position: relative;
   min-height: 100%;

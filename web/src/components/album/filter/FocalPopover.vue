@@ -44,7 +44,7 @@
       >
         <div
           class="fc-bar"
-          :class="{ hit: isBinActive(b), empty: b.count === 0 }"
+          :class="{ hit: isBinActive(b, filter.focalBands, applied), empty: b.count === 0 }"
           :style="{ height: barHeight(b.count) }"
         ></div>
         <span class="fc-axis">{{ [0, 4, 7, 10, 13].includes(i) ? b.label : '' }}</span>
@@ -90,6 +90,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { isBinActive, rememberFocalFocus, repeatedRemoval } from './focalEditor'
 import { ui, uiLabel } from '../../../composables/uiText'
 import type { FocalBandKey, FocalHistBin, PhotoFilter } from '../../../utils/suggestionsApi'
 import { BAND_RANGES, SUPER_TELE, draftRange, parseFocalDraft, rangeLabel, rangesOf,
@@ -155,10 +156,10 @@ function addRow() {
   focusField(rows.value.length - 1)
 }
 
-let lastRemoval = -Infinity
+let lastRemoval: MouseEvent | undefined
 function removeRow(index: number, event: MouseEvent) {
-  if (event.detail && performance.now() - lastRemoval < 400) return
-  lastRemoval = performance.now()
+  if (repeatedRemoval(lastRemoval, event)) return
+  lastRemoval = event
   rows.value.splice(index, 1)
   if (!rows.value.length) rows.value.push(makeRow())
   error.value = null
@@ -201,17 +202,13 @@ function apply() {
   delete next.focalMin
   delete next.focalMax
   delete next.focalRanges
-  const focused = Array.from(editor.value?.querySelectorAll('input') ?? []).findIndex(el => el === document.activeElement)
+  const restoreFocus = editor.value && rememberFocalFocus(editor.value)
   emit('change', { ...next, ...parsed.selection })
   // 倒序、重复等也可能归一化成原条件，不会触发 watch。
   nextTick(() => {
     reset()
-    if (focused >= 0) focusField(Math.min(Math.floor(focused / 2), rows.value.length - 1), focused % 2 ? 'max' : 'min')
+    if (restoreFocus) nextTick(restoreFocus)
   })
-}
-
-function isBinActive(b: FocalHistBin) {
-  return applied.value.some(r => (r.max ?? Infinity) >= b.min && (r.min ?? 0) <= (b.max ?? Infinity))
 }
 </script>
 
