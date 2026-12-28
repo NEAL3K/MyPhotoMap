@@ -36,7 +36,7 @@
 
         <section v-if="facets.focalRange || modelValue.focalRanges?.length || modelValue.focalMin != null || modelValue.focalMax != null" class="sec">
           <FocalPopover :key="resetId" :filter="focalFilter" :bands="bands" :super-tele-counts="focalOptions.superTeleCounts"
-            :bounds="focalOptions.focalRange" @change="setFocal" />
+            @change="setFocal" />
         </section>
 
         <section v-if="facets.days.length > 1 || facets.slots.length" class="sec">

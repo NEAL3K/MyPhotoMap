@@ -2,7 +2,6 @@
   <div class="fc">
     <div class="fc-head">
       <span class="fc-title">{{ ui('焦段') }}</span>
-      <span v-if="bounds" class="fc-bounds">{{ bounds.min }}–{{ bounds.max }}mm</span>
       <button v-show="canRemove" type="button" class="fc-clear" :aria-label="ui('清空焦段')" @click="clearFocal">{{ ui('清空') }}</button>
     </div>
 
@@ -101,7 +100,6 @@ const props = defineProps<{
   bands: { key: FocalBandKey; label: string; range: string; count: number }[]
   superTeleCounts: number[]
   histogram?: FocalHistBin[]
-  bounds: { min: number; max: number } | null
 }>()
 const emit = defineEmits<{ (e: 'change', next: PhotoFilter): void }>()
 const fields = ['min', 'max'] as const
@@ -237,12 +235,6 @@ function isBinActive(b: FocalHistBin) {
   font-size: 14px;
   font-weight: 600;
   color: var(--p-text);
-}
-
-.fc-bounds {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--p-muted);
 }
 
 .fc-clear {

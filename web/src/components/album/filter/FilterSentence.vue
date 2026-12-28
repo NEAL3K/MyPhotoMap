@@ -126,7 +126,6 @@
             :bands="facets?.focalBands ?? []"
             :super-tele-counts="facets?.superTeleCounts ?? []"
             :histogram="facets?.focalHistogram ?? []"
-            :bounds="facets?.focalBounds ?? null"
             @change="applyNextFilter"
           />
           <TimeSlotPopover
