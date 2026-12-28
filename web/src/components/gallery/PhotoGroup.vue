@@ -49,7 +49,7 @@
                                 <span v-if="long" class="long-badge">{{ ui('长图') }}</span>
                                 <span v-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
-                                <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}<template v-if="selectMode && !isSelected(p) && selectedIn(seq)"> · {{ ui('已选 {0}', selectedIn(seq)) }}</template></span>
+                                <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
                             </div>
                             <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
                             <span v-if="trashedIn(p, seq)" class="trash-tag" role="img" :aria-label="seq ? ui('{0} 张在垃圾桶里', trashedIn(p, seq)) : ui('在垃圾桶里')">
@@ -57,7 +57,10 @@
                             </span>
                             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
                             <SelectionMark v-if="selectMode" :selected="isSelected(p)" />
-                            <span v-if="pickedLabel(p,seq)" class="trash-tag picked-tag">{{ pickedLabel(p,seq) }}</span>
+                            <!-- 已加入选片夹；一组连拍 / 包围写其中有几张 -->
+                            <span v-if="pickedIn(p, seq)" class="trash-tag picked-tag" role="img" :aria-label="seq ? ui('{0} 张已加入选片夹', pickedIn(p, seq)) : ui('已加入选片夹')">
+                                <PickIcon added width="14" height="14" /><template v-if="seq">{{ pickedIn(p, seq) }}</template>
+                            </span>
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
                                 <div class="title">{{ p.title }}</div>
@@ -107,6 +110,8 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
 import TrashIcon from '../trash/TrashIcon.vue'
+import PickIcon from './PickIcon.vue'
+import { picked } from '../../composables/picks'
 import { localWallTime } from '../../utils/localDay'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
@@ -128,8 +133,6 @@ const props = defineProps<{
     // 选择模式：点击卡片是勾选而不是打开；selectedKeys 是已选卡片（以封面照片 id 为键）
     selectMode?: boolean
     selectedKeys?: ReadonlySet<string>
-    memberIds?: ReadonlySet<string>
-    picked?: ReadonlyMap<string,string>
 }>()
 
 const emit = defineEmits<{
@@ -147,19 +150,13 @@ const trash = useTrashStore()
 const trashedIn = (p: Photo, seq: PhotoCard['seq']) => (!trash.count ? 0 : seq ? seq.members.filter((m) => trash.byId.has(m.id)).length : Number(trash.byId.has(p.id)))
 const allInTrash = (p: Photo, seq: PhotoCard['seq']) => trashedIn(p, seq) === (seq?.members.length ?? 1)
 
+const pickedIn = (p: Photo, seq: PhotoCard['seq']) => (!picked.value.size ? 0 : seq ? seq.members.filter((m) => picked.value.has(m.id)).length : Number(picked.value.has(p.id)))
+
 const isSelected = (p: Photo) => !!props.selectedKeys?.has(p.id)
-const selectedIn = (seq: NonNullable<PhotoCard['seq']>) => seq.members.filter(m => props.memberIds?.has(m.id)).length
-function pickedLabel(p: Photo, seq: PhotoCard['seq']) {
-    if (!props.picked?.size) return ''
-    if (!seq) return props.picked.has(p.id) ? ui('已放入 {0}', props.picked.get(p.id)!) : ''
-    const n = seq.members.filter(m => props.picked?.has(m.id)).length
-    return n ? ui('已放入 {0} 张', n) : ''
-}
 
 // 某一天的选择情况：卡片全部选中为 all，全部没选为 none，其余 some
 function daySelectState(d: DayGroup): 'none' | 'some' | 'all' {
     const n = d.cards.filter(c => isSelected(c.photo)).length
-    if (!n && d.cards.some(c => c.seq && selectedIn(c.seq))) return 'some'
     return n === 0 ? 'none' : n === d.cards.length ? 'all' : 'some'
 }
 
@@ -751,8 +748,6 @@ html.dark .day-mark.all {
     filter: grayscale(0.6);
 }
 
-.trash-tag.picked-tag { left: 8px; right: auto; color: #f9dfaa; }
-.photo-grid:not(.select-mode) .card:hover .picked-tag { visibility: hidden; }
 .trash-tag {
     position: absolute;
     right: 8px;
@@ -773,6 +768,16 @@ html.dark .day-mark.all {
     font-size: 13px;
     font-variant-numeric: tabular-nums;
     pointer-events: none;
+}
+
+.trash-tag.picked-tag {
+    left: 8px;
+    right: auto;
+}
+
+/* 悬浮时标题从左下角浮现，让出位置 */
+.photo-grid:not(.select-mode) .card:hover .picked-tag {
+    visibility: hidden;
 }
 
 /* ---- 选择模式 ---- */

@@ -29,6 +29,10 @@
                     </button>
                 </template>
                 <template #icons-after>
+                    <button v-if="!review" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? ui('已加入选片夹') : ui('加入选片夹')"
+                        :aria-label="inPicks ? ui('已加入选片夹') : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
+                        <PickIcon :added="inPicks" />
+                    </button>
                     <button class="icon-btn" :class="{ active: infoOpen }"
                         :aria-label="ui('照片信息')" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -50,15 +54,6 @@
                     </button>
                 </template>
                 <template #stage-actions>
-                    <div v-if="pickIds" class="viewer-picks">
-                        <button type="button" class="pill-btn" :class="{ active: pickIds.has(photo.id) }"
-                            :aria-pressed="pickIds.has(photo.id)" :aria-label="ui('勾选当前照片')"
-                            @click="emit('pick',photo.id)">{{ pickIds.has(photo.id) ? ui('✓ 已勾选') : ui('勾选') }}</button>
-                        <button v-if="pickIds.size" type="button" class="pill-btn" :aria-label="ui('放入 picked')"
-                            @click="emit('put')">{{ ui('放入 picked') }}</button>
-                        <span v-if="pickIds.size" class="placed">{{ ui('已选 {0}', pickIds.size) }}</span>
-                        <span v-if="placed" class="placed">{{ ui('已放入 {0}', placed) }}</span>
-                    </div>
                     <div class="trash-bar">
                         <slot v-if="review" name="review-actions" />
                         <template v-else>
@@ -255,6 +250,9 @@ import { placeFailure } from './place/placeText'
 import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
+import PickIcon from './PickIcon.vue'
+import { addPicks, picked, usePicked } from '../../composables/picks'
+import { displayError } from '../../locales/errors'
 import { useNotice } from '../../composables/useNotice'
 import { copyText } from '../../utils/copyText'
 import { useAppEvents } from '../../composables/appEvents'
@@ -285,9 +283,6 @@ import { useViewerTrash } from '../trash/useViewerTrash'
 import { useMotion } from '../../composables/motion'
 
 const props = defineProps<{
-    pickIds?: ReadonlySet<string>
-    placed?: string
-    pickOpen?: boolean
     review?: boolean
     reviewBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
@@ -302,8 +297,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    (e: 'pick', id: string): void
-    (e: 'put'): void
     (e: 'update:photoId', id: string | null): void
     // 退出查看器（Esc / 点空白 / 关闭按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
     (e: 'exit', lastId: string): void
@@ -344,6 +337,25 @@ const {
     trash, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
     toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
  } = useViewerTrash({ photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
+
+// ---- 选片夹：只加入当前这一张，和画廊里勾选的照片无关；再点一次不会移除 ----
+if (!props.review) usePicked()
+const inPicks = computed(() => !!photo.value && picked.value.has(photo.value.id))
+const addingPicks = ref(new Set<string>())
+async function addToPicks() {
+    const p = photo.value
+    if (!p || addingPicks.value.has(p.id)) return
+    addingPicks.value.add(p.id)
+    try {
+        const [bad] = (await addPicks([p])).problems
+        if (bad) throw new Error(`${bad.name} · ${displayError(bad.reason)}`)
+        notify(ui('已加入选片夹'))
+    } catch (e) {
+        notify(ui('加入失败：{0}', displayError((e as Error).message)), true)
+    } finally {
+        addingPicks.value.delete(p.id)
+    }
+}
 
 // 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
 const albumCount = ref(0)
@@ -499,7 +511,7 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
-            if (r.id === 'viewer.pick' && !props.pickIds) return []
+            if (r.id === 'viewer.pick' && props.review) return []
             const a = getAction(r.id)
             const desc = isEnglish.value
                 ? [uiLabel(a.label), a.hint && uiLabel(a.hint)].filter(Boolean).join(' · ')
@@ -513,9 +525,9 @@ const shortcutRows = computed(() => {
 
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
-    if (!photo.value || e.defaultPrevented || e.isComposing || (e.key === 'Escape' && e.repeat)) return
+    if (!photo.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (props.pickOpen || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
+    if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -528,9 +540,9 @@ function onKeydown(e: KeyboardEvent) {
         else close()
     }
     // matches 已排除带 Ctrl / Meta / Alt 的按键（如 Ctrl+P 打印不拦截）
-    else if (props.pickIds && matches(e, 'viewer.pick')) {
-        if (albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat || (e.target as HTMLElement)?.isContentEditable) return
-        emit('pick',photo.value.id)
+    else if (!props.review && matches(e, 'viewer.pick')) {
+        if (albumPickerOpen.value || e.repeat) return
+        void addToPicks()
     }
     else if (matches(e, 'viewer.portfolio')) {
         // 相册选择器打开时不响应；按住不放不重复切换
@@ -1019,36 +1031,6 @@ const postProcess = computed(() => {
     visibility: hidden;
 }
 
-.viewer :deep(.stage:has(~ .viewer-picks)) {
-    padding-bottom: calc(var(--v-seq-h) + 48px);
-}
-.viewer-picks {
-    position: absolute;
-    left: var(--v-card-gap);
-    z-index: 2;
-    bottom: calc(var(--v-film-h) + var(--v-seq-h) + 4px);
-    max-width: calc(100% - 110px - var(--v-stage-reserve, 0px));
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-}
-.viewer-picks .pill-btn, .placed {
-    background: #181818cc;
-    color: white;
-    font: 15px var(--font-kaiti);
-    border-radius: 22px;
-    padding: 6px 10px;
-    min-height: 36px;
-}
-.viewer-picks .active { color: #302005; background: #f3d38a; }
-.placed { font-size: 13px; min-height: 0; }
-@media (max-width: 590px) {
-    .viewer-picks .pill-btn { font-size: 14px; padding-inline: 7px; }
-    .viewer :deep(.stage:has(~ .viewer-picks)) {
-        padding-bottom: calc(var(--v-seq-h) + 82px);
-    }
-}
 .trash-bar {
     position: absolute;
     z-index: 2;
@@ -1737,6 +1719,32 @@ html[data-motion='low'] .copy-btn,
     .viewer.info-open {
         --v-stage-reserve: 0px;
         --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
+    }
+}
+
+/* 手机宽度放不下整排按钮：张数移到第二行右侧，与左侧的 JPG / RAW 同一行 */
+@media (max-width: 430px) {
+    .viewer:not(.has-source) {
+        --v-source-h: 26px;
+    }
+
+    .viewer :deep(.counter) {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        margin: 0;
+        white-space: nowrap;
+    }
+
+    .viewer.has-source :deep(.counter) {
+        line-height: var(--v-btn-size);
+    }
+}
+
+@media (max-width: 340px) {
+    .viewer :deep(.icon-group) {
+        gap: 2px;
+        margin-left: 0;
     }
 }
 

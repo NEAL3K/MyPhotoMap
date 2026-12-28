@@ -26,7 +26,7 @@
     <!-- 就地展开的筛选条挂在这里（main 自成层叠上下文，里面的元素盖不过顶栏） -->
     <div ref="floatHost"></div>
 
-    <main :style="selectionHeight ? { paddingBottom: (selectionHeight + 40) + 'px' } : undefined">
+    <main :style="selectionHeight ? { paddingBottom: `${selectionHeight + 40}px` } : undefined">
       <!-- 布局容器：窄屏下只是一层不影响布局的块；左侧空白足够宽时变成网格，侧栏放在照片列左边的空白里 -->
       <div class="gallery-layout" :class="{ wide: showSidebar }">
         <!-- 头部：工具栏、热力图、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列，位置与原来完全一致 -->
@@ -64,7 +64,7 @@
               </button>
               <!-- 选择模式：点击照片勾选，底部出现批量加入 / 移出相册的操作条 -->
               <button class="pill" :class="{ active: selectMode }" :disabled="displayPhotos.length === 0"
-                v-tooltip="selectMode ? '' : ui('选择多张照片，放入 picked 或管理相册')" @click="toggleSelectMode">
+                v-tooltip="selectMode ? '' : ui('选择多张照片，加入选片夹或管理相册')" @click="toggleSelectMode">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="4" y="4" width="16" height="16" rx="3" />
@@ -221,13 +221,13 @@
                           @toggle="toggleCollapse(`day-${item.day.fullDate}`)" @select-day="selectDay(item.day)" />
 
                         <PhotoGroup :cards="item.day.cards" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
-                          :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS" :picked="placed" :member-ids="members"
+                          :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
                           @open="viewerPhotoId = $event.id" @select="onCardSelect" @menu="openCardMenu" />
                       </template>
 
                       <!-- 并排行：若干小日期共用一行，不可单独折叠（忽略这些日期的折叠状态） -->
                       <PhotoGroup v-else :packed-days="item.days" :collapsed="false"
-                        :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS" :picked="placed" :member-ids="members"
+                        :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
                         @open="viewerPhotoId = $event.id" @select="onCardSelect" @select-day="selectDay"
                         @menu="openCardMenu" />
                     </template>
@@ -246,8 +246,7 @@
     <!-- 选择模式的批量操作条 -->
     <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length"
       :all-selected="allSelected" @all="toggleSelectAll" @exit="exitSelectMode">
-        <button ref="viewSelection" class="pill" :aria-label="ui('大图选片')" @click="viewerPhotoId = selectedPhotoIds[0] ?? orderedPhotos[0]?.id ?? null">{{ ui('看大图') }}</button>
-        <button class="pill" :aria-label="ui('放入 picked')" :disabled="!selectedPhotoIds.length" @click="openPicks">{{ ui('放入 picked') }}</button>
+        <button ref="pickButton" class="pill" :disabled="!selectedPhotoIds.length" @click="openPicks">{{ ui('加入选片夹') }}</button>
         <div class="sel-anchor">
           <button class="pill" :class="{ active: picker === 'add' }" :disabled="!selectedPhotoIds.length"
             @click="togglePicker('add')">{{ ui('加入相册…') }}</button>
@@ -275,11 +274,9 @@
       :photo-ids="pointPicker.ids" @close="pointPicker = null" @notice="notify" />
 
     <!-- 页内照片查看器 -->
-    <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences @exit="onViewerExit"
-      :pick-ids="members" :pick-open="pickOpen" :placed="placed.get(viewerPhotoId ?? '')"
-      @pick="toggleMember" @put="openPicks" />
+    <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences @exit="onViewerExit" />
     <Teleport to="body">
-      <PickDialog v-if="pickOpen" v-model:mode="pickMode" :photos="pickPhotos" @close="pickOpen = false" @refresh="refreshPlaced" />
+      <PickDialog v-if="pickOpen" :photos="pickPhotos" @close="pickOpen = false" @done="onPicksAdded" />
     </Teleport>
 
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
@@ -315,7 +312,6 @@ import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import PickDialog from '../components/gallery/PickDialog.vue'
-import { usePlaced, type PickMode } from '../composables/picks'
 import MonthSidebar from '../components/gallery/MonthSidebar.vue'
 import { useReadingPosition } from '../components/gallery/useReadingPosition'
 import GalleryPinnedHeader from '../components/gallery/GalleryPinnedHeader.vue'
@@ -331,7 +327,7 @@ import { useToolbarAway } from '../components/gallery/useToolbarAway'
 import { useNavStyle } from '../composables/navStyle'
 import type { AlbumSummary } from '../utils/albumsApi'
 import { showResult, useNotice } from '../composables/useNotice'
-import { isAllSelected, selectCard } from '../utils/gallerySelection'
+import { selectCard, isAllSelected, reselect, toggleAllSelected } from '../utils/gallerySelection'
 import type { DayGroup } from '../utils/groupPhotosByDate'
 import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
@@ -709,9 +705,12 @@ watch([viewerPhotoId, () => store.version], async ([id]) => {
   try {
     const r = await queryPhotoIds(cleanFilter(activeFilter.value), mine.signal)
     if (mine !== queryCtrl) return
+    const picked = selectedPhotoIds.value
     matchedIds.value = new Set(r.ids)
     filterError.value = ''
     filterLoading.value = false
+    // 不再符合条件的照片从选中里去掉
+    if (selected.value.size) selected.value = reselect(cardPhotoIds.value, picked)
   } catch (e: any) {
     if (mine === queryCtrl && e?.name !== 'AbortError') filterError.value = e?.message || ui('筛选失败')
   }
@@ -772,33 +771,7 @@ async function onViewerExit(lastId: string) {
 // ---- 选择模式：批量加入 / 移出相册 ----
 // 选择以「卡片」为单位，键是卡片封面照片的 id：一组连拍 / 包围曝光是一张卡片，选中它就选中全部成员
 const selectMode = ref(false)
-// 选择条会随窗口宽度和语言换行。底部要能滚到最后一张，不让按钮遮住照片。
-const viewSelection = ref<HTMLButtonElement>()
-const selectionHeight = ref(0)
-watch(viewSelection, (button, _, cleanup) => {
-  const bar = button?.closest<HTMLElement>('.sel-bar')
-  if (!bar) { selectionHeight.value = 0; return }
-  const observer = new ResizeObserver(() => { selectionHeight.value = bar.offsetHeight })
-  observer.observe(bar)
-  cleanup(() => observer.disconnect())
-})
-const members = shallowRef<ReadonlySet<string>>(new Set())
-const pickMode = ref<PickMode>('raw')
-const pickOpen = ref(false)
-const { placed, refreshPlaced } = usePlaced()
-const pickPhotos = computed(() => orderedPhotos.value.filter(p => members.value.has(p.id))
-  .map(p => ({ id: p.id, version: p.pickVersion })))
-function openPicks() {
-  picker.value = null
-  if (members.value.size) pickOpen.value = true
-}
-function toggleMember(id: string) {
-  const next = new Set(members.value)
-  if (!next.delete(id)) next.add(id)
-  members.value = next
-  selectMode.value = true
-  anchorKey = null
-}
+const selected = ref<ReadonlySet<string>>(new Set())
 const EMPTY_KEYS: ReadonlySet<string> = new Set()
 const picker = ref<'add' | 'remove' | null>(null)
 const { notice, notify, clear: clearNotice } = useNotice()
@@ -842,6 +815,31 @@ async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmCho
     moving.value = false
   }
 }
+// ---- 加入选片夹 ----
+const pickOpen = ref(false)
+const pickPhotos = computed(() => {
+  const ids = new Set(selectedPhotoIds.value)
+  return orderedPhotos.value.filter((p) => ids.has(p.id))
+})
+function openPicks() {
+  picker.value = null
+  pickOpen.value = true
+}
+function onPicksAdded() {
+  pickOpen.value = false
+  notify(ui('已加入选片夹'))
+}
+// 操作条随窗口宽度和语言换行，底部留出它的高度，不遮住最后一排照片
+const pickButton = ref<HTMLButtonElement>()
+const selectionHeight = ref(0)
+watch(pickButton, (button, _, cleanup) => {
+  const bar = button?.closest<HTMLElement>('.sel-bar')
+  if (!bar) { selectionHeight.value = 0; return }
+  const observer = new ResizeObserver(() => { selectionHeight.value = bar.offsetHeight })
+  observer.observe(bar)
+  cleanup(() => observer.disconnect())
+})
+
 // Shift+点击的起点：上一次点击的卡片
 let anchorKey: string | null = null
 
@@ -872,27 +870,25 @@ const visibleCardKeys = computed(() => {
   return keys
 })
 
-// 大图只勾当前成员。卡片按原规则整组选；筛选和重新分组不能把部分勾选扩展为整组。
-const selected = computed(() => {
-  const keys = new Set<string>()
-  if (members.value.size) for (const [key, ids] of cardPhotoIds.value)
-    if (ids.every(id => members.value.has(id))) keys.add(key)
-  return keys
+// 已选照片 id（一组连拍按全部成员计），张数 = 真实照片数
+const selectedPhotoIds = computed(() => {
+  const ids: string[] = []
+  for (const k of selected.value) for (const id of cardPhotoIds.value.get(k) ?? []) ids.push(id)
+  return ids
 })
-const selectedPhotoIds = computed(() => [...members.value])
 
 // 全选的范围是当前筛选结果里的全部卡片，折叠起来的也算
 const allSelected = computed(() => isAllSelected(cardPhotoIds.value, selected.value))
 
 function toggleSelectAll() {
-  members.value = allSelected.value ? new Set() : new Set(orderedPhotos.value.map(p => p.id))
+  selected.value = toggleAllSelected(cardPhotoIds.value, selected.value)
   anchorKey = null
   picker.value = null
 }
 
 function exitSelectMode() {
   selectMode.value = false
-  members.value = new Set()
+  selected.value = new Set()
   anchorKey = null
   picker.value = null
 }
@@ -909,28 +905,21 @@ function togglePicker(kind: 'add' | 'remove') {
 function onCardSelect(photo: Photo, shift: boolean) {
   selectMode.value = true // 右键菜单的「选择」在选择模式外调用：进入选择模式并选中这张
   const key = photo.id
-  const keys = selectCard(selected.value, visibleCardKeys.value, key, anchorKey, shift)
-  const next = new Set(members.value)
-  for (const k of keys) if (!selected.value.has(k)) for (const id of cardPhotoIds.value.get(k) ?? []) next.add(id)
-  if (!keys.has(key)) for (const id of cardPhotoIds.value.get(key) ?? []) next.delete(id)
-  members.value = next
+  selected.value = selectCard(selected.value, visibleCardKeys.value, key, anchorKey, shift)
   anchorKey = key
 }
 
 // 某一天卡片的选择情况；全选当天 / 取消当天
 function daySelectState(day: DayGroup): 'none' | 'some' | 'all' {
   const n = day.cards.filter((c) => selected.value.has(c.photo.id)).length
-  if (n === 0 && day.cards.some(c => c.seq?.members.some(p => members.value.has(p.id)))) return 'some'
   return n === 0 ? 'none' : n === day.cards.length ? 'all' : 'some'
 }
 
 function selectDay(day: DayGroup) {
-  const next = new Set(members.value)
-  const remove = daySelectState(day) === 'all'
-  for (const c of day.cards) for (const id of cardPhotoIds.value.get(c.photo.id) ?? [])
-    if (remove) next.delete(id)
-    else next.add(id)
-  members.value = next
+  const next = new Set(selected.value)
+  if (daySelectState(day) === 'all') for (const c of day.cards) next.delete(c.photo.id)
+  else for (const c of day.cards) next.add(c.photo.id)
+  selected.value = next
   anchorKey = null
 }
 
@@ -1002,10 +991,10 @@ watch(cardPhotoIds, (map) => {
     if (!ids.length) pointPicker.value = null
     else if (ids.length !== pointPicker.value.ids.length) pointPicker.value = { ...pointPicker.value, ids }
   }
-  if (!members.value.size) return
-  const kept = orderedPhotos.value.filter(p => members.value.has(p.id)).map(p => p.id)
-  if (kept.length === members.value.size) return
-  members.value = new Set(kept)
+  if (!selected.value.size) return
+  const kept = [...selected.value].filter((k) => map.has(k))
+  if (kept.length === selected.value.size) return
+  selected.value = new Set(kept)
   if (!kept.length) picker.value = null
 })
 
@@ -1016,8 +1005,7 @@ function noteViewerOpen(e: KeyboardEvent) {
   if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
 }
 function onSelectKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 ||
-      viewerWasOpen || createOpen.value || pickOpen.value) return
+  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value) return
   // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
   if (floating.value) {
     if (!filterBarRef.value?.handleGlobalEsc()) closeFloatingFilter()

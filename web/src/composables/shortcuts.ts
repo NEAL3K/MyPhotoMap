@@ -45,7 +45,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.next', scope: 'viewer', label: '下一张', defaultKey: 'ArrowRight' },
   { id: 'viewer.focusZoom', scope: 'viewer', label: '放大到对焦点 / 还原', hint: '仅限有对焦点的照片', defaultKey: 'f' },
   { id: 'viewer.portfolio', scope: 'viewer', label: '标为 / 取消成片', defaultKey: 'p' },
-  { id: 'viewer.pick', scope: 'viewer', label: '勾选 / 取消勾选', hint: '画廊大图中的当前照片', defaultKey: 't' },
+  { id: 'viewer.pick', scope: 'viewer', label: '加入选片夹', defaultKey: 't' },
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },

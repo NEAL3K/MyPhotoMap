@@ -13,6 +13,7 @@
       :aria-label="ui('成片文件夹')" :disabled="foldersBusy" @blur="saveFolders" @keydown.enter.prevent="saveFolders" />
     <p v-if="foldersStatus" class="desc" :class="{ 'is-error': foldersError }">{{ foldersStatus }}</p>
   </div>
+  <PickFolderRow />
   <div class="row row-block">
     <span class="row-label">{{ ui('缓存上限') }}</span><HelpTip :text="[ui('只管「按需」的预览；「常驻」的不受影响'), ui('超出后先清掉最久没看的，默认 1 GB（1024 MB）')]" />
     <div class="cache-limit-row">
@@ -64,6 +65,7 @@ import { ui } from '../../../composables/uiText'
 import { formatLimitMb, formatSize } from '../../../utils/fileSize'
 import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
+import PickFolderRow from '../PickFolderRow.vue'
 import ResetModal from '../../ResetModal.vue'
 import ResidenceSetting from './ResidenceSetting.vue'
 import ScanThreadSlider from '../../library/ScanThreadSlider.vue'

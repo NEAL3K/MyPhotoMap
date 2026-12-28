@@ -1,0 +1,30 @@
+/* 选片夹的两个弹窗（加入、选择文件夹）共用的外壳：盖在查看器和设置之上 */
+.pick-shell {
+  /* 底色与线条同设置、图库窗口，不用偏蓝的默认值 */
+  --ui-bg: #faf8f3;
+  --ui-bg-accented: #ebe7dd;
+  --ui-border: #e6e1d6;
+  --ui-border-accented: #d6d0c3;
+  --p-text: var(--ui-text-highlighted);
+  --p-line: var(--ui-border-accented);
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  font: 16px/1.5 var(--font-kaiti);
+  overflow-wrap: anywhere;
+}
+
+:global(html.dark .pick-shell) {
+  --ui-bg: #1f1f22;
+  --ui-bg-accented: #2c2c30;
+  --ui-border: #333337;
+  --ui-border-accented: #3d3d42;
+}
+
+.pick-shell :deep(.ds-body) { scrollbar-gutter: stable; }
+
+@media (max-width: 420px) {
+  .pick-shell :deep(.ds-title),
+  .pick-shell :deep(.ds-body),
+  .pick-shell :deep(.ds-foot) { padding-inline: 16px; }
+}

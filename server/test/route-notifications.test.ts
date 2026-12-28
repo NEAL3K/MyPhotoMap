@@ -58,7 +58,6 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
-  'POST /api/picks/preview': '只读：放入前按格式偏好列出文件',
   'POST /api/albums/preview': '只读：新建前预览',
   'POST /api/albums/preview/page': '只读：预览分批读取',
   'POST /api/albums/cover/preview': '只读：封面预览',
@@ -157,6 +156,7 @@ const CASES: Record<string, Case> = {
     },
     bad: post('/api/picks', { mode: 'raw', photos: [] }),
   },
+  'PUT /api/picks/folder': { sends: ['picks-changed'], ok: post('/api/picks/folder', { folder: null }), bad: post('/api/picks/folder', { folder: root }) },
   'POST /api/albums': { sends: ['albums-changed'], ok: post('/api/albums', { name: 'a' }), bad: post('/api/albums', {}) },
   'PATCH /api/albums/:id': onAlbum('', () => ({ name: 'b' })),
   'DELETE /api/albums/:id': onAlbum('', () => undefined),
