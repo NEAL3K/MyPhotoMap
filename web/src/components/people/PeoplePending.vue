@@ -5,10 +5,10 @@
       <PersonAvatar :cover="receipt.cover" :name="receipt.name" />
       <h2>{{ ui('已确认「{0}」', receipt.name) }}</h2>
       <p class="muted">{{ ui('{0} 张', receipt.n) }}</p>
-      <div class="receipt-acts">
+      <div class="receipt-acts" :inert="busy">
         <button v-if="list.length" ref="nextRef" type="button" class="btn primary" @click="receipt = null">{{ ui('下一组') }}</button>
         <RouterLink :to="`/gallery/people/${receipt.id}`" class="btn">{{ ui('查看照片') }}</RouterLink>
-        <button type="button" class="btn" :disabled="busy" @click="undoReceipt">{{ ui('撤销') }}</button>
+        <button v-if="(peopleStatus?.lastOp?.id ?? 0) <= receipt.opId" type="button" class="btn" @click="emit('undo', receipt.opId)">{{ ui('撤销') }}</button>
       </div>
     </div>
 
@@ -58,11 +58,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { usePeopleList } from '../../composables/people'
+import { peopleBusy as busy, peopleStatus, releasePeople, usePeopleList } from '../../composables/people'
 import { ui } from '../../composables/uiText'
-import { assignFaces, fetchPending, rejectFaces, undoOp, type FaceItem, type PersonSummary } from '../../utils/peopleApi'
+import { assignFaces, fetchPending, rejectFaces, type FaceItem, type PersonSummary } from '../../utils/peopleApi'
 import FaceGrid from './FaceGrid.vue'
 import PersonAvatar from './PersonAvatar.vue'
 import PersonPick from './PersonPick.vue'
@@ -72,6 +72,7 @@ const props = defineProps<{ people: PersonSummary[] }>()
 const emit = defineEmits<{
   (e: 'open', face: FaceItem, faces: FaceItem[]): void
   (e: 'notice', text: string, error?: boolean, opId?: number): void
+  (e: 'undo', opId: number): void
 }>()
 
 const { data: groups, error, load } = usePeopleList(fetchPending)
@@ -94,17 +95,30 @@ watch(() => group.value?.key, (now) => {
   key.value = now ?? ''
   selected.value = new Set()
 })
+function show(k: string) {
+  key.value = k
+  const at = list.value.findIndex((g) => g.key === k)
+  if (at >= 0) index.value = at
+}
 function go(step: number) {
   index.value = (index.value + step + list.value.length) % list.value.length
 }
 const coverOf = (id: number | null) => props.people.find((p) => p.id === id)?.cover ?? null
 
 // ---- 操作 ----
-const busy = ref(false)
 const picking = ref<string[] | null>(null)
 const pickError = ref('')
-const receipt = ref<{ id: number; name: string; n: number; cover: string; opId: number } | null>(null)
+const receipt = ref<{ id: number; name: string; n: number; cover: string; opId: number; group: string } | null>(null)
 const nextRef = ref<HTMLButtonElement | null>(null)
+// 这一笔在哪里撤销的都算（右上角、提示里、别的窗口）：编号只增不减，最近一笔比它早就是已经撤掉了
+watch(peopleStatus, (s) => {
+  if (!receipt.value || !s || (s.lastOp?.id ?? 0) >= receipt.value.opId) return
+  show(receipt.value.group)
+  receipt.value = null
+})
+watch(busy, (on) => {
+  if (!on && document.activeElement === document.body) nextRef.value?.focus({ preventScroll: true })
+}, { flush: 'post' })
 
 async function act<T>(work: () => Promise<T>): Promise<T | null> {
   if (busy.value) return null
@@ -120,7 +134,7 @@ async function act<T>(work: () => Promise<T>): Promise<T | null> {
     else emit('notice', (e as Error).message, true)
     return null
   } finally {
-    busy.value = false
+    void releasePeople()
   }
 }
 
@@ -135,11 +149,10 @@ async function confirmAll(to: { personId: number } | { name: string }) {
   const refs = allRefs.value
   const name = nameOf(to)
   const cover = group.value?.faces[0]
+  const from = key.value
   const r = await act(() => assignFaces(refs, to))
   if (!r?.personId || !cover) return
-  receipt.value = { id: r.personId, name, n: refs.length, cover: coverOf(r.personId) ?? cover.ref, opId: r.opId }
-  await nextTick()
-  nextRef.value?.focus({ preventScroll: true })
+  receipt.value = { id: r.personId, name, n: refs.length, cover: coverOf(r.personId) ?? cover.ref, opId: r.opId, group: from }
 }
 
 async function onPick(to: { personId: number } | { name: string }) {
@@ -159,11 +172,6 @@ async function reject() {
 async function split() {
   const r = await act(() => assignFaces(picked.value, { unnamed: true }))
   if (r) emit('notice', ui('已另分一组'), false, r.opId)
-}
-
-async function undoReceipt() {
-  const r = await act(() => undoOp(receipt.value!.opId))
-  if (r) receipt.value = null
 }
 </script>
 

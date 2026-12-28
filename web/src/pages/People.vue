@@ -46,7 +46,7 @@
           </button>
         </div>
         <div role="tabpanel" :aria-labelledby="`people-tab-${tab}`">
-          <PeoplePending v-if="tab === 'pending'" :people="known" @open="openPhoto" @notice="onNotice" />
+          <PeoplePending v-if="tab === 'pending'" :people="known" @open="openPhoto" @notice="onNotice" @undo="undo" />
           <PeopleReview v-else-if="tab === 'review'" :people="known" @open="openPhoto" @notice="onNotice" />
           <PeopleKnown v-else-if="people" :people="known" />
         </div>

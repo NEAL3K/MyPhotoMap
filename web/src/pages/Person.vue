@@ -104,7 +104,7 @@ import PersonAvatar from '../components/people/PersonAvatar.vue'
 import PersonPick from '../components/people/PersonPick.vue'
 import { usePeoplePage } from '../components/people/usePeoplePage'
 import UndoIcon from '../components/trash/UndoIcon.vue'
-import { usePeopleList } from '../composables/people'
+import { releasePeople, usePeopleList } from '../composables/people'
 import { ui } from '../composables/uiText'
 import {
   assignFaces, fetchCandidates, fetchPeople, fetchPerson, mergePeople, rejectFaces, renamePerson, unmergePerson,
@@ -181,7 +181,7 @@ async function act(work: () => Promise<OpResult>, done: string): Promise<boolean
     else notify((e as Error).message, true)
     return false
   } finally {
-    busy.value = false
+    void releasePeople()
   }
 }
 

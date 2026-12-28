@@ -34,7 +34,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { usePeopleList } from '../../composables/people'
+import { peopleBusy as busy, releasePeople, usePeopleList } from '../../composables/people'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore } from '../../stores/photos'
 import { assignFaces, fetchReview, settleMark, type FaceItem, type OpResult, type PersonSummary } from '../../utils/peopleApi'
@@ -67,7 +67,6 @@ const selected = ref(new Set<string>())
 const picked = computed(() => loose.value.map((f) => f.ref).filter((r) => selected.value.has(r)))
 const picking = ref(false)
 const pickError = ref('')
-const busy = ref(false)
 
 async function act(work: () => Promise<OpResult>, done: string) {
   if (busy.value) return
@@ -82,7 +81,7 @@ async function act(work: () => Promise<OpResult>, done: string) {
     if (picking.value) pickError.value = (e as Error).message
     else emit('notice', (e as Error).message, true)
   } finally {
-    busy.value = false
+    void releasePeople()
   }
 }
 

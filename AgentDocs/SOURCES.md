@@ -146,6 +146,7 @@
 | 人物识别开没开、范围、进度（已识别 / 总数）、有没有填过识别服务 | `server/src/services/faceTask.ts` 的 `peopleStatus` | 人物页、设置 → 人物识别 | — |
 | 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 人物识别、识别任务 | 行为：`face-client.test.ts` |
 | 大图里脸框和人物面板写什么名字 | `web/src/components/people/useViewerPeople.ts` 的 `faceLabel` | 脸框、人物面板 | — |
+| 人物操作是不是正在提交、撤销的是哪一笔 | `web/src/composables/people.ts`：`peopleBusy`（各处共用，`releasePeople` 读到新状态、连点停下后才放开）；最近一笔是 `peopleStatus.lastOp`，成功卡片据它判断自己是否已撤销 | 人物页、单个人物页、待确认、待核对、大图人物面板 | 行为：`people-undo.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。
