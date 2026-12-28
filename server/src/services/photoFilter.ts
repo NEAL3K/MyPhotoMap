@@ -29,6 +29,7 @@ export type PhotoFilter = {
   dateRanges?: DateRange[] // 多段日期区间（每段含起止当天；单天写 from === to）
   countries?: string[] // 国家，完全匹配
   placeGroupIds?: number[] // 地点组 id
+  placeGroupScopes?: Record<number, string[] | { exclude: string[] }> // 数组只收指定照片；目标组只排除迁入的旧照
   placeNames?: string[] // 地名完全匹配：显示的名字，或被常用地点替换掉的原地名
   cities?: string[] // 城市
   edited?: boolean // true = 只要成片，false = 只要未识别为成片的
@@ -53,6 +54,7 @@ const KEYS = [
   'dateRanges',
   'countries',
   'placeGroupIds',
+  'placeGroupScopes',
   'placeNames',
   'cities',
   'edited',
@@ -271,6 +273,21 @@ export function validateFilter(input: unknown): PhotoFilter {
     }
     f.placeGroupIds = out
   }
+  // 画廊必须在发请求前拦截损坏的网址，镜像校验见 web/src/utils/filterSummary.ts。
+  const scopes = raw.placeGroupScopes
+  if (scopes !== undefined) {
+    if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes) || !Object.keys(scopes).length) return bad('地点组的收录范围无效')
+    for (const [key, scope] of Object.entries(scopes)) {
+      const group = Number(key)
+      if (String(group) !== key || !f.placeGroupIds?.includes(group)) return bad('地点组的收录范围无效')
+      const include = Array.isArray(scope)
+      const ids = include ? scope : scope && typeof scope === 'object' && Object.keys(scope).length === 1 && scope.exclude
+      if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id.trim())) return bad('地点组的照片编号无效')
+      const unique = [...new Set<string>(ids)]
+      f.placeGroupScopes ??= {}
+      f.placeGroupScopes[group] = include ? unique : { exclude: unique }
+    }
+  }
   const placeNames = textList('placeNames', raw.placeNames)
   if (placeNames) f.placeNames = placeNames
   const cities = textList('cities', raw.cities)
@@ -417,7 +434,18 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
     inList(`${alias}.locationName`, f.placeNames, placeParts)
     inList(`${alias}.placeOriginalName`, f.placeNames, placeParts)
   }
-  if (f.placeGroupIds?.length) inList(`${alias}.placeGroupId`, f.placeGroupIds, placeParts)
+  if (f.placeGroupIds?.length) {
+    const whole = f.placeGroupIds.filter(id => !f.placeGroupScopes?.[id])
+    if (whole.length) inList(`${alias}.placeGroupId`, whole, placeParts)
+    // 限定范围只约束相应的地点组，不能挡住同一地点维度的国家、城市、地名。
+    for (const id of f.placeGroupIds) {
+      const scope = f.placeGroupScopes?.[id]
+      if (!scope) continue
+      const include = Array.isArray(scope)
+      placeParts.push(`(${alias}.placeGroupId = ? AND ${alias}.id ${include ? 'IN' : 'NOT IN'} (SELECT value FROM json_each(?)))`)
+      params.push(id, JSON.stringify(include ? scope : scope.exclude))
+    }
+  }
   if (placeParts.length === 1) conds.push(placeParts[0])
   else if (placeParts.length > 1) conds.push(`(${placeParts.join(' OR ')})`)
 

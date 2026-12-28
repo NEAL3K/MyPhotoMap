@@ -89,8 +89,14 @@ export function parseFocalDraft(rows: DraftRange[]): FocalDraftResult {
   return { selection: bands.length && bands.length === ranges.length ? { focalBands: bands } : selectionOf(ranges) }
 }
 
+export class InvalidFocalRangeError extends Error {
+  constructor(message = '网址中的焦距范围无效') {
+    super(message)
+  }
+}
+
 export function parseRangeQuery(values: unknown[]): FocalSelection {
-  const invalid = () => new Error('网址中的焦距范围无效')
+  const invalid = () => new InvalidFocalRangeError()
   if (!values.length || values.length > MAX_FOCAL_RANGES) throw invalid()
   const result = parseFocalDraft(values.map(value => {
     const parts = typeof value === 'string' && /^(\d*)\.\.(\d*)$/.exec(value)

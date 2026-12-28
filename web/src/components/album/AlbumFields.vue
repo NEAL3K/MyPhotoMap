@@ -212,6 +212,7 @@ watch([dateOk, isEmpty], () => { valid.value = dateOk.value && !isEmpty.value },
 
 // ---- 一句话条件组件 ----
 const sentenceComp = ref<InstanceType<typeof FilterSentence> | null>(null)
+defineExpose({ closePopover: () => sentenceComp.value?.closePopover() })
 // 模板里这几处在 v-for 之内，字符串 ref 会变成数组，所以用函数 ref
 const setSentence = (el: unknown) => { sentenceComp.value = el as InstanceType<typeof FilterSentence> | null }
 const setGrid = (el: unknown) => { gridEl.value = el as HTMLElement | null }

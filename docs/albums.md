@@ -53,7 +53,7 @@
 | 日期范围（起 / 止） | 照片所属的“一天”落在范围内，起止都含当天；可以只写一端。没有拍摄日期的照片在设了日期条件时不符合（兼容已有相册） |
 | 多段日期区间 | 一组不连续的日期段，每段含起止当天（单天视作起止同一天）；重叠或相邻的区间会自动合并 |
 | 国家 | 照片所属国家与指定名称之一完全相同 |
-| 地点组 | 照片属于指定的地点组之一（地点组的划分见 `place-names.md`） |
+| 地点组 | 照片属于指定的地点组之一（地点组的划分见 `place-names.md`）。纠偏并组后，条件可能只收某个组里的几张，或排除纠偏搬进来的照片，规则见 `place-names.md`「纠偏后按地点组收照片的相册」 |
 | 地名 | 照片最终的地名与指定名称之一完全相同（取值顺序见 `place-names.md` 第 2 节）；显示常用地点名字的照片，原来的地名也算匹配 |
 | 城市 | 照片的城市与指定城市之一相同：取自所属地点组，组里还没有城市时用填地点时记下的城市；只写了名字、没有坐标的照片没有城市 |
 | 是否成片 | 只要成片，或只要不是成片的；手动标记算在内（见 `library.md`） |
@@ -596,7 +596,7 @@
 | `photomap preset …` | 查看、新建、复制、修改、恢复默认、删除预设（见第 13 节） |
 | `photomap help [命令]` | 命令的说明、参数和例子 |
 
-筛选参数与第 4 节的条件一一对应：`--folder`（文件夹路径，含子文件夹、按目录边界匹配）、`--from` / `--to`（日期范围）、`--date-range`（多段日期区间，单天写 `YYYY-MM-DD`，区间写 `YYYY-MM-DD..YYYY-MM-DD`）、`--country`、`--city`、`--place-name`、`--place-group`、`--camera-brand`、`--camera`、`--camera-lens`（`相机型号::镜头型号`，镜头留空表示未记录镜头）、`--lens`（旧条件，不限相机，与前三项是“并且”）、`--focal-band`（`ultra` / `wide` / `standard` / `mid-tele` / `tele`）、`--focal-min` / `--focal-max`（一段范围，可用小数，按四舍五入后的整数比较）、`--focal-range`（每段用整数，含两端，可省略一端。写 `--focal-range 200..250 --focal-range 600..` 可选中 200–250mm 或至少 600mm。三种焦段参数只能用一种）、`--time-slot`（`dawn` / `morning` / `afternoon` / `dusk` / `night`）、`--orientation`（`landscape` / `portrait` / `square`）、`--edited` / `--not-edited`、`--file-name`（文件名包含的文字）、`--raw`（只要有 RAW 文件的照片）。可重复的参数重复写表示“或者”（如 `--city 东京 --city 京都`、`--folder D:\照片\2025京都 --folder E:\备份`），不同维度之间是“并且”；例外是 `--file-name`，重复写表示文件名要**全部包含**（如 `--file-name IMG --file-name .heic`）。路径、文件名、国家、城市、地名、相机、镜头不拆逗号，名字里有逗号也没问题；`--place-group` 可以用逗号分隔多个。也可以用 `--filter-json` 一次给出全部条件（字段：`folders`、`dateFrom`、`dateTo`、`dateRanges`、`countries`、`cities`、`placeNames`、`placeGroupIds`、`cameraBrands`、`cameras`、`cameraLenses`、`lenses`、`focalBands`、`focalMin`、`focalMax`、`focalRanges`（`[{"min":200,"max":250},{"min":600}]` 这样的一组）、`timeSlots`、`orientations`、`edited`、`fileNames`、`hasRaw`），但不能和单项参数混用。
+筛选参数与第 4 节的条件一一对应：`--folder`（文件夹路径，含子文件夹、按目录边界匹配）、`--from` / `--to`（日期范围）、`--date-range`（多段日期区间，单天写 `YYYY-MM-DD`，区间写 `YYYY-MM-DD..YYYY-MM-DD`）、`--country`、`--city`、`--place-name`、`--place-group`、`--camera-brand`、`--camera`、`--camera-lens`（`相机型号::镜头型号`，镜头留空表示未记录镜头）、`--lens`（旧条件，不限相机，与前三项是“并且”）、`--focal-band`（`ultra` / `wide` / `standard` / `mid-tele` / `tele`）、`--focal-min` / `--focal-max`（一段范围，可用小数，按四舍五入后的整数比较）、`--focal-range`（每段用整数，含两端，可省略一端。写 `--focal-range 200..250 --focal-range 600..` 可选中 200–250mm 或至少 600mm。三种焦段参数只能用一种）、`--time-slot`（`dawn` / `morning` / `afternoon` / `dusk` / `night`）、`--orientation`（`landscape` / `portrait` / `square`）、`--edited` / `--not-edited`、`--file-name`（文件名包含的文字）、`--raw`（只要有 RAW 文件的照片）。可重复的参数重复写表示“或者”（如 `--city 东京 --city 京都`、`--folder D:\照片\2025京都 --folder E:\备份`），不同维度之间是“并且”；例外是 `--file-name`，重复写表示文件名要**全部包含**（如 `--file-name IMG --file-name .heic`）。路径、文件名、国家、城市、地名、相机、镜头不拆逗号，名字里有逗号也没问题；`--place-group` 可以用逗号分隔多个。也可以用 `--filter-json` 一次给出全部条件（字段：`folders`、`dateFrom`、`dateTo`、`dateRanges`、`countries`、`cities`、`placeNames`、`placeGroupIds`、`placeGroupScopes`（某个地点组只收或排除哪些照片，纠偏并组时写入）、`cameraBrands`、`cameras`、`cameraLenses`、`lenses`、`focalBands`、`focalMin`、`focalMax`、`focalRanges`（`[{"min":200,"max":250},{"min":600}]` 这样的一组）、`timeSlots`、`orientations`、`edited`、`fileNames`、`hasRaw`），但不能和单项参数混用。
 
 `album add` / `remove` / `reset` 选择照片有四种方式，只能用一种：`--ids a,b,c`、可重复的 `--id`、`--stdin`（标准输入，每行一个 id 或一个 JSON 数组）、筛选参数（把符合条件的照片全部选上）。照片 id 从查询结果里取。
 

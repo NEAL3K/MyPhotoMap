@@ -30,7 +30,34 @@ export const ORIENTATION_LABELS: Record<string, string> = {
   get square() { return ui('方构图') },
 }
 
-export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
+export class InvalidPlaceScopeError extends Error {
+  constructor() {
+    super('网址中的地点组收录范围无效。请打开完整网址或清空条件。')
+  }
+}
+
+// 在请求前拦住损坏的网址和表单。对应 server/src/services/photoFilter.ts 的 validateFilter。
+// 表单取消勾选某个组时，才允许丢掉这个组原有的范围。
+export function checkPlaceScopes(raw: unknown, groups: number[], prune = false): PhotoFilter['placeGroupScopes'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Object.keys(raw).length) throw new InvalidPlaceScopeError()
+  const scopes: PhotoFilter['placeGroupScopes'] = {}
+  for (const [key, scope] of Object.entries(raw)) {
+    const group = Number(key)
+    const include = Array.isArray(scope)
+    const ids = include ? scope : scope && typeof scope === 'object' && Object.keys(scope).length === 1 && scope.exclude
+    if (String(group) !== key || !Number.isInteger(group) || group <= 0 ||
+        !Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id.trim())) throw new InvalidPlaceScopeError()
+    if (!groups.includes(group)) {
+      if (prune) continue
+      throw new InvalidPlaceScopeError()
+    }
+    const unique = [...new Set<string>(ids)]
+    scopes[group] = include ? unique : { exclude: unique }
+  }
+  return Object.keys(scopes).length ? scopes : undefined
+}
+
+export function cleanFilter(f: PhotoFilter | null | undefined, options?: { pruneRemovedGroups: boolean }): PhotoFilter {
   if (!f) return {}
   const out: PhotoFilter = {}
   if (f.dateFrom) out.dateFrom = f.dateFrom
@@ -40,6 +67,10 @@ export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
   if (f.cities?.length) out.cities = [...f.cities]
   if (f.placeNames?.length) out.placeNames = [...f.placeNames]
   if (f.placeGroupIds?.length) out.placeGroupIds = [...f.placeGroupIds]
+  if (f.placeGroupScopes !== undefined) {
+    const scopes = checkPlaceScopes(f.placeGroupScopes, out.placeGroupIds ?? [], options?.pruneRemovedGroups)
+    if (scopes) out.placeGroupScopes = scopes
+  }
   if (f.cameraBrands?.length) out.cameraBrands = [...f.cameraBrands]
   if (f.cameras?.length) out.cameras = [...f.cameras]
   if (f.cameraLenses?.length) {
@@ -136,6 +167,7 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.cities
     delete next.placeNames
     delete next.placeGroupIds
+    delete next.placeGroupScopes
   } else if (dim === 'gear') {
     delete next.cameraBrands
     delete next.cameras

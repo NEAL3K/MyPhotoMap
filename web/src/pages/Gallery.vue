@@ -15,7 +15,7 @@
     </div>
 
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
-    <GalleryQuickActions :show="toolbarAway" :filter-open="floating" :filter-count="activeDimCount"
+    <GalleryQuickActions :show="toolbarAway && !scopeError" :filter-open="floating" :filter-count="activeDimCount"
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending" :trash-count="trash.count"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
 
@@ -32,7 +32,7 @@
         <!-- 头部：工具栏、热力图、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列，位置与原来完全一致 -->
         <div class="gallery-head">
           <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
-          <div ref="toolbarRef" class="toolbar">
+          <div v-show="!scopeError" ref="toolbarRef" class="toolbar">
             <div class="summary">
               <template v-if="!linkError">
                 <template v-if="isEnglish">
@@ -98,7 +98,7 @@
 
           <!-- 筛选栏（复用一句话条件组件 + 搜索建议）。滚下去后从固定图标打开时，同一个实例浮到顶部，
                原位置按原高度占着，照片不移动 -->
-          <div class="filter-slot" :style="floating && reservedHeight ? { height: `${reservedHeight}px`, marginBottom: '14px' } : undefined">
+          <div v-if="!scopeError" class="filter-slot" :style="floating && reservedHeight ? { height: `${reservedHeight}px`, marginBottom: '14px' } : undefined">
             <Teleport :to="floatHost ?? 'body'" :disabled="!floating">
               <div v-if="barOpen || floating" ref="filterWrapRef" :class="{ 'filter-float': floating }">
                 <GalleryFilterBar
@@ -121,14 +121,16 @@
           <PhotoHeatmap :groups="groupedPhotos" />
 
           <div v-if="linkError" class="zero">
-            <p class="zero-line">{{ uiLabel(linkError) }}</p>
-            <button type="button" class="pill" @click="clearFilter">{{ ui('清空条件') }}</button>
+            <p class="zero-line" role="alert">{{ linkError }}</p>
+            <div class="zero-row">
+              <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
+            </div>
           </div>
           <div v-else-if="error" class="error">{{ error }}</div>
           <div v-else-if="filterError" class="error">{{ filterError }}</div>
 
           <!-- 空状态：图库空 vs 筛选后 0 张（含放宽建议） -->
-          <GalleryEmptyState v-if="!loading && !error && photos.length === 0" />
+          <GalleryEmptyState v-else-if="!loading && photos.length === 0" />
           <div v-else-if="showZeroResult" class="zero">
             <template v-if="zeroAdvice.kind === 'stale'">
               <p class="zero-line">{{ ui('没有符合条件的照片。') }}</p>
@@ -326,7 +328,8 @@ import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
 import { predecodeThumbHashes } from '../utils/thumbhash'
 import { DIM_ORDER, cleanFilter, filterSignature, hasDim, isFilterEmpty, removeCondition } from '../utils/filterSummary'
-import { decodeFilterQuery, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
+import { readGalleryFilter, InvalidPlaceScopeError, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
+import { displayError } from '../locales/errors'
 import { computeZeroAdvice, removeStaleValues } from '../utils/galleryZeroAdvice'
 import {
   fetchAlbumFacets,
@@ -362,20 +365,16 @@ watch(
 onUnmounted(() => stopPredecode())
 
 // ---- 画廊筛选与搜索 ----
-// 多段中任意一端损坏都不能悄悄放宽为全库，保留提示直到用户清空或重新选取。
-const linkError = ref('')
-function readLink() {
-  linkError.value = ''
-  try {
-    return decodeFilterQuery(route.query)
-  } catch (e) {
-    linkError.value = e instanceof Error ? e.message : '网址中的筛选条件无效'
-    return {}
-  }
-}
-const initialFilter = readLink()
-const activeFilter = ref<PhotoFilter>(initialFilter)
-const barOpen = ref(!isFilterEmpty(initialFilter))
+// 链接损坏时隐藏结果，地点组范围不明时还要暂停建册，避免误收整组。
+const routeFilter = computed(() => readGalleryFilter(route.query))
+const scopeError = computed(() => routeFilter.value instanceof InvalidPlaceScopeError)
+const linkError = computed(() => {
+  const filter = routeFilter.value
+  if (filter instanceof InvalidPlaceScopeError) return displayError(filter.message)
+  return filter instanceof Error ? uiLabel(filter.message) : ''
+})
+const activeFilter = ref<PhotoFilter>(routeFilter.value instanceof Error ? {} : routeFilter.value)
+const barOpen = ref(!isFilterEmpty(activeFilter.value))
 const filterBarRef = ref<InstanceType<typeof GalleryFilterBar> | null>(null)
 const createOpen = ref(false)
 
@@ -486,8 +485,9 @@ function syncUrl(immediate = false) {
   if (urlTimer != null) clearTimeout(urlTimer)
   const run = () => {
     urlTimer = null
-    const targetSig = filterSignature(activeFilter.value)
-    if (!linkError.value && targetSig === filterSignature(decodeFilterQuery(route.query))) return
+    const current = routeFilter.value
+    if (current instanceof InvalidPlaceScopeError) return
+    if (!(current instanceof Error) && filterSignature(activeFilter.value) === filterSignature(current)) return
     const nextQuery = mergeFilterIntoQuery(route.query, activeFilter.value)
     void router.push({ path: route.path, query: nextQuery })
   }
@@ -505,6 +505,10 @@ function onFilterChange(next: PhotoFilter) {
 }
 
 function clearFilter() {
+  if (scopeError.value) {
+    void router.push({ path: route.path, query: mergeFilterIntoQuery(route.query, {}) })
+    return
+  }
   onFilterChange({})
 }
 
@@ -603,10 +607,21 @@ function onAlbumCreated(album: AlbumSummary) {
 
 // 浏览器前进 / 后退时同步网址里的条件
 watch(
-  () => route.query,
-  () => {
+  routeFilter,
+  (decoded) => {
     if (route.path !== '/gallery') return
-    const decoded = readLink()
+    if (decoded instanceof Error) {
+      if (urlTimer != null) clearTimeout(urlTimer)
+      if (facetsTimer != null) clearTimeout(facetsTimer)
+      facetsCtrl?.abort()
+      facetsCtrl = null
+      facets.value = null
+      facetsLoading.value = false
+      createOpen.value = barOpen.value = floating.value = false
+      activeFilter.value = {}
+      scheduleQuery(0)
+      return
+    }
     if (filterSignature(decoded) === filterSignature(activeFilter.value)) return
     if (urlTimer != null) clearTimeout(urlTimer)
     filterBarRef.value?.closePopovers()
