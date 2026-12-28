@@ -7,7 +7,7 @@ import { placeWriteSignal } from '../../web/src/components/gallery/place/placeWr
 import { fillPlaces, restoreFill, restoreName } from '../../web/src/utils/placesApi'
 import { useGalleryResults } from '../../web/src/components/gallery/useGalleryResults'
 import { usePhotosStore } from '../../web/src/stores/photos'
-import { decodeFilterQuery } from '../../web/src/utils/galleryFilterUrl'
+import { decodeFilterQuery, mergeFilterIntoQuery } from '../../web/src/utils/galleryFilterUrl'
 import type { PhotoFilter } from '../../web/src/utils/suggestionsApi'
 
 // 不访问服务。故意让取消后的读取也能返回，覆盖防抖期间和新结果已显示后的旧响应。
@@ -20,14 +20,14 @@ function setup(t: TestContext, initial: PhotoFilter = {}, cold = false) {
     url: string
     signal?: AbortSignal | null
     filter?: PhotoFilter
-    respond: (data: unknown, status?: number) => Promise<void>
+    respond: (data: unknown, status?: number, database?: string) => Promise<void>
   }[] = []
   t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) =>
     new Promise<Response>(resolve => {
       requests.push({
         url, signal: init?.signal, filter: init?.body && JSON.parse(String(init.body)).filter,
-        async respond(data, status = 200) {
-          resolve(Response.json(data, { status }))
+        async respond(data, status = 200, database?: string) {
+          resolve(Response.json(data, { status, headers: database ? { 'X-PhotoMap-Database': database } : {} }))
           await setImmediate()
         },
       })
@@ -454,4 +454,45 @@ describe('大图地点写入与撤销', () => {
     assert.equal(store.items[0].locationName, '原名')
     assert.equal(store.version, 0)
   })
+})
+
+test('同库失效和断线重连保留地点组，重置后只撤下旧组号，迟到的读取、匹配和分面不能恢复', async t => {
+  const url = { pg: ['1', '2'], city: '示例', edited: '0', extra: '保留' }
+  const initial = decodeFilterQuery(url)
+  const { store, page, list, pair, ids } = setup(t, initial, true)
+  const load = async (database: string) => {
+    const done = store.fetchAll(true)
+    await list().respond([{ id: 'a' }, { id: 'b' }], 200, database)
+    await done
+  }
+  await load('old')
+  const first = pair()
+  assert.deepEqual(first.query.filter, initial)
+  store.invalidateLibrary()
+  const unverified = store.fetchAll(true)
+  await list().respond([{ id: 'b' }])
+  await unverified
+  assert.ok(page.locked.value && store.loadFailed)
+  assert.equal(store.databaseId, 'old')
+  await load('old')
+  assert.deepEqual(page.activeFilter.value, initial)
+  const old = pair()
+  const slow = store.fetchAll()
+  const stale = list()
+  await load('new')
+  const current = pair()
+  const other = { edited: false, cities: ['示例'] }
+  assert.deepEqual(current.query.filter, other)
+  assert.deepEqual(current.facets.filter, other)
+  assert.deepEqual(mergeFilterIntoQuery(url, page.activeFilter.value), { city: '示例', edited: '0', extra: '保留' })
+  await current.query.respond({ total: 1, ids: ['b'] })
+  await current.facets.respond({ total: 1 })
+  await stale.respond([{ id: 'a' }], 200, 'old')
+  await slow
+  await old.query.respond({ total: 1, ids: ['a'] })
+  await old.facets.respond({ total: 2 })
+  assert.equal(store.databaseId, 'new')
+  assert.deepEqual(ids(), ['b'])
+  assert.equal(page.facets.value?.total, 1)
+  assert.deepEqual(page.activeFilter.value, other)
 })

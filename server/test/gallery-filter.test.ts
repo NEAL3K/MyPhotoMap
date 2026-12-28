@@ -54,7 +54,7 @@ describe('画廊筛选网址编解码（galleryFilterUrl）', () => {
       fmax: '24',
       slot: ['dawn', 'midnight'],
       ori: ['diagonal', 'portrait'],
-      pg: ['0', '-1', 'abc', '5'],
+      pg: ['0', '-1', 'abc', '0x1', '1e0', '1.5', '9007199254740993', '5'],
       cl: ['{bad json', JSON.stringify({ camera: 'A7C', lenses: [] })],
       edited: '1',
     })

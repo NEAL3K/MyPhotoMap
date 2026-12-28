@@ -402,18 +402,24 @@ const filterBtnAria = computed(() =>
 const zeroAdvice = computed(() => computeZeroAdvice(activeFilter.value, facets.value))
 let urlTimer: number | null = null
 
-function syncUrl(immediate = false) {
+// 数据库更换后直接替换当前网址，也撤销尚在等待写入的旧组号。
+watch(() => store.databaseId, (id, previous) => {
+  if (previous && id && ('pg' in route.query || urlTimer != null)) syncUrl(true)
+}, { flush: 'sync' })
+
+function syncUrl(replace = false) {
   if (urlTimer != null) clearTimeout(urlTimer)
   const run = () => {
     urlTimer = null
     if (route.path !== '/gallery') return
     const targetSig = filterSignature(activeFilter.value)
     const curSig = filterSignature(decodeFilterQuery(route.query))
-    if (targetSig === curSig) return
+    if (!replace && targetSig === curSig) return
     const nextQuery = mergeFilterIntoQuery(route.query, activeFilter.value)
-    void router.push({ path: route.path, query: nextQuery })
+    if (replace) void router.replace({ path: route.path, query: nextQuery, hash: route.hash })
+    else void router.push({ path: route.path, query: nextQuery })
   }
-  if (immediate) run()
+  if (replace) run()
   else urlTimer = window.setTimeout(run, 150)
 }
 

@@ -192,3 +192,128 @@ test('建册按钮和回车共用保护，整库重读、失败或拒读都不�
   assert.equal(vm.description, '草稿')
   assert.deepEqual(vm.filter, { edited: false })
 })
+
+test('清库后同号地点不能直接建册，保留名称说明和普通条件，改过范围才恢复', async t => {
+  class Input { type = 'text' }
+  Object.assign(globalThis, { HTMLInputElement: Input, window: globalThis, document: { documentElement: { dataset: { motion: 'low' } } } })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const writes: { database: string | null; body: any }[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/session') return Response.json({ token: 'test' })
+    assert.equal(url, '/api/albums')
+    writes.push({ database: new Headers(init.headers).get('X-PhotoMap-Database'), body: JSON.parse(String(init.body)) })
+    return Response.json({ id: 1 })
+  })
+  const gallery = reactive({
+    refreshing: false, loadFailed: false, items: [{ id: 'a' }], version: 1, databaseId: 'old', libraryRevision: 0,
+  })
+  const other = { edited: false, cities: ['示例甲'], hasRaw: true }
+  const initialFilter = { ...other, placeGroupIds: [1, 2] }
+  let fields: any
+  const setup = Fields.setup
+  t.mock.method(Fields, 'setup', (props, ctx) => {
+    fields = setup(props, ctx)
+    return () => null
+  })
+  const app = renderer.createApp(Dialog, { gallery, initialFilter })
+  app.directive('tooltip', {})
+  const vm = app.mount({}).$.setupState
+  t.after(() => {
+    app.unmount()
+    for (const k of ['HTMLInputElement', 'window', 'document']) Reflect.deleteProperty(globalThis, k)
+  })
+  vm.name = '合成'
+  vm.description = '说明'
+  const enter = () => vm.onEnter({ target: new Input(), preventDefault() {} })
+  gallery.libraryRevision++
+  gallery.version++
+  gallery.loadFailed = true
+  await nextTick()
+  assert.equal(vm.canCreate, false)
+  gallery.loadFailed = false
+  await nextTick()
+  assert.deepEqual(vm.filter, initialFilter)
+  assert.equal(vm.canCreate, true)
+  // 这次先收到整库失效通知，重读期间表单已被卸下。
+  gallery.loadFailed = true
+  gallery.items = []
+  await nextTick()
+  gallery.databaseId = 'new'
+  gallery.items = [{ id: 'b' }]
+  gallery.loadFailed = false
+  gallery.version++
+  await nextTick()
+  await vm.create()
+  enter()
+  await setImmediate()
+  assert.deepEqual(writes, [])
+  assert.deepEqual(vm.filter, other)
+  assert.deepEqual(fields.currentObj.value, other)
+  assert.match(vm.disabledReason, /重新选择/)
+  assert.equal(fields.preview.value, null)
+  assert.equal(vm.name, '合成')
+  assert.equal(vm.description, '说明')
+  assert.equal(vm.canCreate, false)
+  vm.name = '改名'
+  gallery.version++
+  await nextTick()
+  fields.onSentenceChange(other)
+  await nextTick()
+  assert.equal(vm.canCreate, false)
+  // 断线重连直接读到新的库，表单没有先卸下。用户也可以主动改为按城市收纳。
+  fields.onSentenceChange({ ...other, placeGroupIds: [2] })
+  await nextTick()
+  gallery.databaseId = 'next'
+  await nextTick()
+  assert.equal(vm.canCreate, false)
+  assert.deepEqual(fields.currentObj.value, other)
+  fields.onSentenceChange({ ...other, cities: ['示例乙'] })
+  await nextTick()
+  assert.equal(vm.canCreate, true)
+  // 仅按地名、成片等条件收纳的草稿不依赖编号。
+  gallery.databaseId = 'last'
+  await nextTick()
+  assert.equal(vm.canCreate, true)
+  assert.deepEqual(vm.filter, { ...other, cities: ['示例乙'] })
+  fields.onSentenceChange({ ...other, placeGroupIds: [1] })
+  await nextTick()
+  assert.equal(vm.canCreate, true)
+  enter()
+  enter()
+  await setImmediate()
+  assert.deepEqual(writes, [{ database: 'last', body: {
+    name: '改名', description: '说明', filter: { ...other, placeGroupIds: [1] },
+  } }])
+})
+
+test('断线时先提交，令牌重取仍带旧库身份，收到拒绝后只重读不重发', async t => {
+  const gallery = reactive({
+    refreshing: false, loadFailed: false, items: [{ id: 'a' }], version: 1, databaseId: 'old',
+    fetchAll(verify: boolean) {
+      assert.equal(verify, true)
+      this.databaseId = 'new'
+      this.version++
+    },
+  })
+  const sent: (string | null)[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/session') return Response.json({ token: 'test' })
+    assert.equal(url, '/api/albums')
+    sent.push(new Headers(init.headers).get('X-PhotoMap-Database'))
+    return Response.json({}, { status: sent.length === 1 ? 401 : 412 })
+  })
+  t.mock.method(Fields, 'setup', () => () => null)
+  const app = renderer.createApp(Dialog, { gallery, initialFilter: { placeGroupIds: [1] } })
+  app.directive('tooltip', {})
+  const vm = app.mount({}).$.setupState
+  t.after(() => app.unmount())
+  vm.valid = true
+  vm.name = '合成'
+  await Promise.all([vm.create(), vm.create()])
+  assert.deepEqual(sent, ['old', 'old'])
+  assert.equal(gallery.databaseId, 'new')
+  assert.deepEqual(vm.filter, {})
+  assert.equal(vm.canCreate, false)
+  assert.equal(vm.busy, false)
+  assert.equal(vm.name, '合成')
+})

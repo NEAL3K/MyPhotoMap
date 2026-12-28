@@ -4,13 +4,15 @@
       <p v-if="gallery?.loadFailed && !gallery.items.length" role="status">{{ gallery.refreshing ? ui('加载中…') : ui('读取照片失败') }}</p>
       <AlbumFields
         v-else
+        :key="gallery?.databaseId ?? ''"
         :gallery-preview="!!gallery"
         :preview-version="gallery?.version"
-        :preview-paused="unavailable"
+        :preview-paused="unavailable ?? (needsReview ? 'review' : undefined)"
         @denied="gallery?.invalidateLibrary()"
         v-model:name="name"
         v-model:description="description"
-        v-model:filter="filter"
+        :filter="filter"
+        @update:filter="updateFilter"
         v-model:valid="valid"
         :base-filter="EMPTY_BASE"
         :initial-filter="filter"
@@ -37,18 +39,18 @@ import { ui } from '../../composables/uiText'
  * 起止日期可留空或只填一头，地点只有「不限地点 / 指定城市」两种；至少要设一项条件，避免建出「全部照片」的相册。
  * 创建时 sourcePresetIds 为空（走 POST /api/albums），成功后由 createAlbumWithFilter 登记新建动画。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { usePhotosStore } from '../../stores/photos'
 import AlbumFields from './AlbumFields.vue'
 import DialogShell from './DialogShell.vue'
-import { cleanFilter } from '../../utils/filterSummary'
+import { cleanFilter, filterSignature } from '../../utils/filterSummary'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import { createAlbumWithFilter, type PhotoFilter } from '../../utils/suggestionsApi'
 
 const props = defineProps<{
   /** 从画廊「存成相册」打开时带入的初始筛选条件 */
   initialFilter?: PhotoFilter
-  gallery?: Pick<ReturnType<typeof usePhotosStore>, 'items' | 'loadFailed' | 'refreshing' | 'version' | 'invalidateLibrary'>
+  gallery?: Pick<ReturnType<typeof usePhotosStore>, 'items' | 'loadFailed' | 'refreshing' | 'version' | 'databaseId' | 'fetchAll' | 'invalidateLibrary'>
 }>()
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', album: AlbumSummary): void }>()
@@ -63,12 +65,30 @@ const valid = ref(false)
 const busy = ref(false)
 const error = ref('')
 
+// 清库后同一个编号可能已经指向另一地点。只撤下组号，不替用户确认放宽后的范围。
+const needsReview = ref(false)
+watch(() => props.gallery?.databaseId, (id, previous) => {
+  if (!previous || !id || !filter.value?.placeGroupIds?.length) return
+  filter.value = cleanFilter({ ...filter.value, placeGroupIds: undefined })
+  needsReview.value = true
+  error.value = ''
+}, { flush: 'sync' })
+
+function updateFilter(next: PhotoFilter | null) {
+  // 表单重新挂载时也会回传初值；改名、重试或原样关闭弹层都不算改过条件。
+  if (needsReview.value && filterSignature(next) !== filterSignature(filter.value)) needsReview.value = false
+  filter.value = next
+}
+
 const hasCondition = computed(() => !!filter.value && Object.keys(filter.value).length > 0)
-const canCreate = computed(() => !unavailable.value && !busy.value && !!name.value.trim() && valid.value && hasCondition.value)
+const missingDatabase = computed(() => props.gallery && !props.gallery.databaseId && filter.value?.placeGroupIds?.length)
+const canCreate = computed(() => !needsReview.value && !missingDatabase.value && !unavailable.value && !busy.value && !!name.value.trim() && valid.value && hasCondition.value)
 
 const disabledReason = computed(() => {
   if (busy.value) return ''
   if (unavailable.value) return unavailable.value === 'failed' ? ui('读取照片失败') : ui('加载中…')
+  if (missingDatabase.value) return ui('读取照片失败')
+  if (needsReview.value) return ui('地点组已失效，请重新选择地点组或修改收纳条件。')
   if (!valid.value && hasCondition.value) return ui('开始日期不能晚于结束日期')
   if (!hasCondition.value) return ui('请先设置收纳范围')
   if (!name.value.trim()) return ui('请填写相册名称')
@@ -79,16 +99,25 @@ async function create() {
   if (!canCreate.value || !filter.value) return
   busy.value = true
   error.value = ''
+  const databaseId = filter.value.placeGroupIds?.length ? props.gallery?.databaseId ?? undefined : undefined
   try {
     const desc = description.value.trim()
     const album = await createAlbumWithFilter({
       name: name.value.trim(),
       description: desc || null,
       filter: filter.value,
-    })
+    }, databaseId)
+    if (databaseId && databaseId !== props.gallery?.databaseId) return
     emit('done', album)
   } catch (e: any) {
-    error.value = e?.message || ui('创建失败')
+    if (databaseId && databaseId !== props.gallery?.databaseId) return
+    if (databaseId && e?.status === 412) {
+      // 可能尚未收到清库通知。先重新核实数据库，不能自动重发建册。
+      void props.gallery?.fetchAll(true)
+    } else {
+      error.value = e?.message || ui('创建失败')
+    }
+  } finally {
     busy.value = false
   }
 }

@@ -355,16 +355,20 @@ function getToken(force = false): Promise<string> {
   return tokenPromise
 }
 
-async function mutate<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function mutate<T>(method: string, url: string, body?: unknown, signal?: AbortSignal, databaseId?: string): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const token = await getToken(attempt > 0)
     const res = await fetch(url, {
       method,
-      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      headers: {
+        'Content-Type': 'application/json', 'X-PhotoMap-Token': token,
+        ...(databaseId && { 'X-PhotoMap-Database': databaseId }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     })
     if (res.status === 401 && attempt === 0) continue
+    if (databaseId && res.status === 412) throw Object.assign(new Error('Database changed'), { status: res.status })
     if (!res.ok) throw new Error(await errorMessage(res, ui('操作失败')))
     return res.json() as Promise<T>
   }
@@ -496,8 +500,8 @@ export async function fetchCityStats(filter: PhotoFilter, signal?: AbortSignal):
 }
 
 /** 用自定义的筛选条件新建正式相册（单条草稿改过收纳范围时用；不改动预设） */
-export const createAlbumWithFilter = (body: { name: string; description?: string | null; filter: PhotoFilter; coverPhotoId?: string }) =>
-  mutate<AlbumSummary>('POST', '/api/albums', body).then(created)
+export const createAlbumWithFilter = (body: { name: string; description?: string | null; filter: PhotoFilter; coverPhotoId?: string }, databaseId?: string) =>
+  mutate<AlbumSummary>('POST', '/api/albums', body, undefined, databaseId).then(created)
 
 // ---------- 参数工具 ----------
 

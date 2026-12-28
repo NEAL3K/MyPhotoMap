@@ -25,6 +25,7 @@ export const albumsText = {
   'Shift 点另一张可连选': 'Shift-click another photo to select a range',
   '封面': 'Cover',
   '开始日期不能晚于结束日期': 'Start date cannot be after end date',
+  '地点组已失效，请重新选择地点组或修改收纳条件。': 'The previous place groups are no longer valid. Select place groups again or change the album criteria.',
   '请先设置收纳范围': 'Set album criteria first',
   '请填写相册名称': 'Enter an album name',
   '创建失败': 'Could not create album',

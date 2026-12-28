@@ -255,6 +255,10 @@ const seenRevs = new Set<string>()
 
 /** 读取照片；给了 ids 就只读这几张 */
 export async function requestPhotos(ids?: string[]): Promise<Photo[]> {
+  return (await readPhotos(ids)).items
+}
+
+async function readPhotos(ids?: string[]) {
   const res = await fetch(ids ? `/api/photos?ids=${ids.map(encodeURIComponent).join(',')}` : '/api/photos')
   if (!res.ok) throw Object.assign(new Error(await res.text().catch(() => res.statusText)), { status: res.status })
   const data = await res.json()
@@ -264,7 +268,7 @@ export async function requestPhotos(ids?: string[]): Promise<Photo[]> {
     if (typeof photo?.id !== 'string' || !photo.id || idsSeen.has(photo.id)) throw new Error('Invalid photo id')
     idsSeen.add(photo.id)
   }
-  return parsePhotos(data)
+  return { items: parsePhotos(data), databaseId: res.headers.get('X-PhotoMap-Database') }
 }
 
 export function parsePhotos(data: unknown[]): Photo[] {
@@ -297,6 +301,7 @@ export const usePhotosStore = defineStore('photos', {
     loadFailed: false,
     refreshing: false,
     mustVerify: false,
+    databaseId: null as string | null, // 整库重读成功后才更新，失效和暂时断线期间留作比较
     libraryRevision: 0, // 清库、移除图库、访问失效时，连同在途的筛选请求一起作废
     version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
   }),
@@ -319,7 +324,7 @@ export const usePhotosStore = defineStore('photos', {
           this.applyPlaces(e.rev, e.photos)
         } else if (isFullChange(e)) {
           // 断线期间可能错过移库或重置，重连验证失败时不能沿用旧库。
-          if (e.type === 'reconnected' && (this.items.length || this.loading || this.loadFailed)) void this.load(true).catch(() => {})
+          if (e.type === 'reconnected' && (this.databaseId || this.items.length || this.loading || this.loadFailed)) void this.load(true).catch(() => {})
           else this.reload()
         }
       })
@@ -354,13 +359,16 @@ export const usePhotosStore = defineStore('photos', {
       if (discardOnFailure) this.mustVerify = true
       inFlight++
       try {
-        const fresh = await requestPhotos()
+        const { items: fresh, databaseId } = await readPhotos()
         if (mine === requested) {
-          if (!fresh.length && this.items.length) {
+          if (this.databaseId && !databaseId) throw new Error('Missing database identity')
+          const replaced = this.databaseId && this.databaseId !== databaseId
+          if (databaseId) this.databaseId = databaseId
+          if (replaced || (!fresh.length && this.items.length)) {
             reloadSoon = null
             this.libraryRevision++
           }
-          this.items = mergePhotos(this.items, fresh)
+          this.items = replaced ? fresh : mergePhotos(this.items, fresh)
           this.mustVerify = false
           this.loadFailed = false
           this.error = null

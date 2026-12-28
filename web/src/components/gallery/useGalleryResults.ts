@@ -5,7 +5,7 @@ import { transientReadError } from '../../utils/photoSync'
 import { cleanFilter, isFilterEmpty } from '../../utils/filterSummary'
 import { fetchAlbumFacets, isReadDenied, queryPhotoIds, type AlbumFacetsResult, type PhotoFilter } from '../../utils/suggestionsApi'
 
-type Source = Pick<ReturnType<typeof usePhotosStore>, 'items' | 'version' | 'loadFailed' | 'refreshing' | 'libraryRevision' | 'invalidateLibrary' | 'reload'>
+type Source = Pick<ReturnType<typeof usePhotosStore>, 'items' | 'version' | 'loadFailed' | 'refreshing' | 'databaseId' | 'libraryRevision' | 'invalidateLibrary' | 'reload'>
 
 // 防抖从输入变化时就作废上一轮。即使请求已发出、服务端忽略取消，也不能提交过期的结果或错误。
 function latestRequest() {
@@ -138,6 +138,13 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
     activeFilter.value = cleanFilter(next)
     update(immediate ? 0 : 120)
   }
+
+  // 首次加载保留网址条件。清库后同号组不再代表原地点，先撤去组号再查新库。
+  watch(() => store.databaseId, (id, previous) => {
+    if (previous && id && activeFilter.value.placeGroupIds?.length) {
+      changeFilter({ ...activeFilter.value, placeGroupIds: undefined }, true)
+    }
+  }, { flush: 'sync' })
 
   // 整库失效才撤掉旧画面。普通重读保留同库卡片和查看器，等成功后再换结果。
   watch(() => store.libraryRevision, () => {

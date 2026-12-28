@@ -188,7 +188,7 @@ export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
   const pgIds: number[] = []
   for (const s of toStrings(query.pg)) {
     const n = Number(s)
-    if (Number.isInteger(n) && n > 0 && !pgIds.includes(n)) pgIds.push(n)
+    if (/^\d+$/.test(s) && Number.isSafeInteger(n) && n > 0 && !pgIds.includes(n)) pgIds.push(n)
   }
   if (pgIds.length) f.placeGroupIds = pgIds
 

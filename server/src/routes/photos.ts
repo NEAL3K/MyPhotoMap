@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
-import { getDB } from '../db'
+import { currentDatabaseId, getDB } from '../db'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
@@ -41,7 +41,7 @@ photosRouter.get('/', (req, res) => {
     return res.json(withEditedIds(rows as { id: string }[]))
   }
   const rows = db.prepare(`SELECT * FROM photos ORDER BY ${TAKEN_SQL('photos')} DESC, rowid DESC`).all()
-  res.json(withEditedIds(rows as { id: string }[]))
+  res.set('X-PhotoMap-Database', currentDatabaseId()!).json(withEditedIds(rows as { id: string }[]))
 })
 
 photosRouter.get('/locations', (_req, res) => {
