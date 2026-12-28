@@ -11,7 +11,7 @@ import { useTempHome } from './helpers'
 const home = useTempHome()
 
 const { getDB, prepareDB } = await import('../src/db')
-const { initWebSocketServer } = await import('../src/services/websocket')
+const { broadcastLibraryChanged, initWebSocketServer } = await import('../src/services/websocket')
 const { photosRouter } = await import('../src/routes/photos')
 const { configRouter } = await import('../src/routes/config')
 const { placesRouter } = await import('../src/routes/places')
@@ -81,6 +81,12 @@ beforeEach(() => {
 })
 
 describe('改动后发出通知', () => {
+  it('移除图库、换位置或重置时明确通知前端作废旧照片', { timeout: 3000 }, async () => {
+    const received = new Promise<string>((resolve) => ws.once('message', (data) => resolve(String(data))))
+    broadcastLibraryChanged()
+    assert.deepEqual(JSON.parse(await received), { type: 'photos-changed', invalidated: true })
+  })
+
   it('改地名：通知带上改后的地名，和接口返回是同一个编号', async () => {
     db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (1, 0, 0, 0, 0, \'公园\')').run()
     seed('a', { placeGroupId: 1 })

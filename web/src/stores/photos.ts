@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import type { PhotoPlacePatch } from '../composables/appEvents'
 import { subscribeAppEvents } from '../composables/appEvents'
-import { coalesce, isFullChange, mergePhotos, patchPhotos } from '../utils/photoSync'
+import { coalesce, isFullChange, mergePhotos, patchPhotos, transientReadError } from '../utils/photoSync'
 import type { FocalBandKey, LightSlotKey } from '../utils/suggestionsApi'
 
 /**
@@ -241,9 +241,8 @@ export interface PlaceGroupSummary {
   incomplete: boolean
 }
 
-// 读取的先后编号：后发的请求先回来时，先发的那份结果不再写入
+// 只有最后发起的读取可以写入，包括较新的请求失败、旧请求随后成功的情况。
 let requested = 0
-let applied = 0
 // 读取还没回来时又有改动写进了本地：回来的结果可能是改动前的，需要再读一次
 let inFlight = 0
 let missed = false
@@ -255,9 +254,9 @@ const seenRevs = new Set<string>()
 /** 读取照片；给了 ids 就只读这几张 */
 export async function requestPhotos(ids?: string[]): Promise<Photo[]> {
   const res = await fetch(ids ? `/api/photos?ids=${ids.map(encodeURIComponent).join(',')}` : '/api/photos')
-  if (!res.ok) throw new Error(await res.text())
+  if (!res.ok) throw Object.assign(new Error(await res.text().catch(() => res.statusText)), { status: res.status })
   const data = await res.json()
-
+  if (!Array.isArray(data)) throw new Error('Invalid photo list')
   return parsePhotos(data)
 }
 
@@ -286,8 +285,10 @@ export const usePhotosStore = defineStore('photos', {
     items: [] as Photo[],
     loading: false,
     error: '' as string | null,
-    // 画廊需要区分整库读取失败和单次筛选失败，包括后台静默重读。其他入口仍沿用原来的 items。
     loadFailed: false,
+    refreshing: false,
+    mustVerify: false,
+    libraryRevision: 0, // 清库、移除图库、访问失效时，连同在途的筛选请求一起作废
     version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
   }),
   actions: {
@@ -301,34 +302,70 @@ export const usePhotosStore = defineStore('photos', {
       subscribeAppEvents((e) => {
         if (e.type === 'albums-changed') {
           if (e.photo) this.applyMark(e.photo)
+        } else if (e.type === 'photos-changed' && e.invalidated) {
+          if (!this.items.length && !this.refreshing && !this.loadFailed) return
+          this.invalidateLibrary()
+          void this.fetchAll()
         } else if (e.type === 'photos-changed' && e.rev && e.photos) {
           this.applyPlaces(e.rev, e.photos)
         } else if (isFullChange(e)) {
-          this.reload() // 整体变化，或断线重连（期间的通知收不到）
+          // 断线期间可能错过移库或重置，重连验证失败时不能沿用旧库。
+          if (e.type === 'reconnected' && (this.items.length || this.loading)) void this.load(true).catch(() => {})
+          else this.reload()
         }
       })
     },
     /** 静默重新读取（不显示加载状态）；短时间内的多次通知合并成一次。还没读过照片时不用读 */
     reload() {
       if (!this.items.length && !this.loading) return
-      reloadSoon ??= coalesce(() => this.load().catch(() => {}), 250) // 静默读取失败保持现状
+      const revision = this.libraryRevision
+      reloadSoon ??= coalesce(async () => {
+        if (revision === this.libraryRevision) await this.load().catch(() => {})
+      }, 250)
       reloadSoon()
     },
-    async load() {
+    invalidateLibrary() {
+      requested++
+      missed = false
+      reloadSoon = null
+      seenRevs.clear()
+      this.loading = false
+      this.loadFailed = true
+      this.refreshing = false
+      this.items = []
+      this.libraryRevision++
+    },
+    // 断线重连、扫描清理期间又发起了普通刷新，也必须等一次完整读取成功才能确认图库有效。
+    async load(discardOnFailure = false) {
       const mine = ++requested
+      this.refreshing = true
+      if (discardOnFailure) this.mustVerify = true
       inFlight++
       try {
         const fresh = await requestPhotos()
-        if (mine > applied) {
-          applied = mine
+        if (mine === requested) {
+          if (!fresh.length && this.items.length) {
+            reloadSoon = null
+            this.libraryRevision++
+          }
           this.items = mergePhotos(this.items, fresh)
-          if (mine === requested) this.loadFailed = false
+          this.mustVerify = false
+          this.loadFailed = false
+          this.error = null
           this.version++
         }
       } catch (e) {
-        if (mine === requested) this.loadFailed = true
+        if (mine === requested) {
+          if (this.loading) this.error = e instanceof Error ? e.message : String(e)
+          if (this.mustVerify || !transientReadError(e)) this.invalidateLibrary()
+          else this.loadFailed = true
+        }
         throw e
       } finally {
+        if (mine === requested) {
+          this.refreshing = false
+          this.loading = false
+        }
         inFlight--
         if (!inFlight && missed) {
           missed = false
@@ -354,13 +391,15 @@ export const usePhotosStore = defineStore('photos', {
      * 设置照片的手动成片标记，接口成功后同步本地对象
      */
     async setPortfolioPick(id: string, pick: 'add' | 'exclude' | 'auto') {
+      const revision = this.libraryRevision
       const res = await fetch(`/api/photos/${encodeURIComponent(id)}/portfolio`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pick }),
       })
       if (!res.ok) throw new Error(await res.text())
-      this.applyMark(await res.json())
+      const mark = await res.json()
+      if (revision === this.libraryRevision) this.applyMark(mark)
     },
     /**
      * 读取全部地点组的轻量信息（不含候选和照片）
@@ -420,16 +459,12 @@ export const usePhotosStore = defineStore('photos', {
     /**
      * 从后端加载全部照片信息（带加载状态，页面首次读取和手动刷新用）
      */
-    async fetchAll() {
+    async fetchAll(discardOnFailure = false) {
       this.loading = true
       this.error = null
       try {
-        await this.load()
-      } catch (e: any) {
-        this.error = e?.message || String(e)
-      } finally {
-        this.loading = false
-      }
+        await this.load(discardOnFailure)
+      } catch { /* 只有最新请求能更新错误和加载状态 */ }
     },
   },
 })

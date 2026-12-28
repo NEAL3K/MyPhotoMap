@@ -242,7 +242,7 @@ const noteEsc = (e: KeyboardEvent) => {
   if (e.key === 'Escape') busyAtEsc = !!viewerId.value || !!confirming.value || !!document.querySelector('[role="dialog"], [role="menu"]')
 }
 const onEsc = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape' || busyAtEsc || e.defaultPrevented) return
+  if (e.key !== 'Escape' || busyAtEsc || e.defaultPrevented || e.repeat || e.isComposing) return
   if (selectMode.value) exitSelection()
   else leave()
 }

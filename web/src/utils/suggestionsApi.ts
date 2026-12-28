@@ -326,7 +326,7 @@ async function postRead<T>(url: string, body: unknown, signal?: AbortSignal): Pr
     body: JSON.stringify(body),
     signal,
   })
-  if (!res.ok) throw new Error(await errorMessage(res, ui('读取失败')))
+  if (!res.ok) throw Object.assign(new Error(await errorMessage(res, ui('读取失败'))), { status: res.status })
   return res.json() as Promise<T>
 }
 

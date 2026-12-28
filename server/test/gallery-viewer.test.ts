@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
-import { getAction, useShortcuts } from '../../web/src/composables/shortcuts'
+import { getAction, ignoreViewerKey, useShortcuts } from '../../web/src/composables/shortcuts'
 import { englishLabel } from '../../web/src/composables/uiText'
 import { usePhotosStore, type Photo } from '../../web/src/stores/photos'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
-import { galleryViewerOrder, resultPhotoId } from '../../web/src/utils/galleryViewer'
+import { galleryReturn, galleryViewerOrder, resultPhotoId } from '../../web/src/utils/galleryViewer'
+import { transientReadError } from '../../web/src/utils/photoSync'
+import { queryPhotoIds } from '../../web/src/utils/suggestionsApi'
 import { reselect } from '../../web/src/utils/gallerySelection'
 
 function photo(id: string, dateTaken?: string, seqIndex?: number) {
@@ -25,6 +27,30 @@ describe('画廊大图的翻看范围', () => {
     assert.equal(clash.reason, 'conflict')
     assert.equal(englishLabel(clash.by!), 'Toggle edited status')
     assert.equal(keys.keyOf('viewer.scope'), 'g')
+  })
+
+  it('旧改键占用 G 时保留它，范围键改用空闲键，另一操作可重新绑定', (t) => {
+    const keys = useShortcuts()
+    t.after(() => keys.resetAll())
+    assert.ok(keys.rebind('viewer.scope', 'x').ok)
+    assert.ok(keys.rebind('viewer.info', 'g').ok)
+    keys.reset('viewer.scope')
+    assert.equal(keys.keyOf('viewer.info'), 'g')
+    assert.equal(keys.keyOf('viewer.scope'), 'a')
+    assert.equal(keys.matches({ key: 'G' } as KeyboardEvent, 'viewer.scope'), false)
+    assert.ok(keys.rebind('viewer.scope', 'x').ok)
+    assert.ok(keys.matches({ key: 'X' } as KeyboardEvent, 'viewer.scope'))
+  })
+
+  it('所有入口共用 Esc 保护，输入、组合输入及上层已处理的按键不会落到大图，方向键可连按', () => {
+    const ignore = (extra: object) => ignoreViewerKey({ key: 'Escape', ...extra } as KeyboardEvent)
+    assert.equal(ignore({}), false)
+    assert.equal(ignore({ repeat: true }), true)
+    assert.equal(ignore({ isComposing: true }), true)
+    assert.equal(ignore({ defaultPrevented: true }), true)
+    assert.equal(ignore({ target: { tagName: 'INPUT' } }), true)
+    assert.equal(ignore({ target: { isContentEditable: true } }), true)
+    assert.equal(ignore({ key: 'ArrowRight', repeat: true }), false)
   })
 
   const photos = [
@@ -54,7 +80,83 @@ describe('画廊大图的翻看范围', () => {
   })
 })
 
-describe('画廊整库刷新', () => {
+describe('画廊筛选与整库刷新', () => {
+  it('筛选接口保留响应状态，只有临时读取失败才能继续浏览同条件结果', async (t) => {
+    let status = 500
+    t.mock.method(globalThis, 'fetch', async () => new Response('error', { status }))
+    for (status of [500, 503, 429, 408, 401, 403, 400, 404]) {
+      await assert.rejects(queryPhotoIds({ edited: true }), (err: any) => {
+        assert.equal(err.status, status)
+        assert.equal(transientReadError(err), [500, 503, 429, 408].includes(status))
+        return true
+      })
+    }
+  })
+
+  it('图库换过以后，旧的标记回执不能写到同编号的新照片', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    store.items = [photo('a')]
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ id: 'a', portfolioPick: 1, isFinal: 1 }))
+    const response = store.setPortfolioPick('a', 'add')
+    store.invalidateLibrary()
+    store.items = [{ ...photo('a'), isFinal: 0 }]
+    await response
+    assert.equal(store.items[0].isFinal, 0)
+  })
+
+  it('同库 503 保留卡片，迟到的旧成功不能解除失败状态，重试成功后才更新', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    store.items = [photo('seen')]
+    const cards = store.items
+    const replies: ((r: Response) => void)[] = []
+    t.mock.method(globalThis, 'fetch', () => new Promise<Response>((resolve) => replies.push(resolve)))
+    const older = store.fetchAll()
+    const latest = store.fetchAll()
+    replies[1](new Response('busy', { status: 503 }))
+    await latest
+    replies[0](Response.json([photo('stale')]))
+    await older
+    assert.equal(store.items, cards)
+    assert.ok(store.loadFailed)
+    assert.equal(store.refreshing, false)
+    const retry = store.fetchAll()
+    assert.ok(store.loadFailed && store.refreshing)
+    replies[2](Response.json([photo('current')]))
+    await retry
+    assert.deepEqual(store.items.map((p) => p.id), ['current'])
+    assert.equal(store.loadFailed, false)
+  })
+
+  it('换库后旧成功不能覆盖新失败，权限被撤回、断线重验失败和明确清库都不保留旧画面', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    let resolve!: (r: Response) => void
+    t.mock.method(globalThis, 'fetch', () => new Promise<Response>((next) => { resolve = next }))
+    store.items = [photo('old')]
+    const older = store.fetchAll()
+    const late = resolve
+    store.invalidateLibrary()
+    const fresh = store.fetchAll()
+    resolve(new Response('busy', { status: 503 }))
+    await fresh
+    late(Response.json([photo('old')]))
+    await older
+    assert.deepEqual(store.items, [])
+    assert.ok(store.loadFailed)
+    for (const status of [401, 403, 503, 200]) {
+      store.items = [photo('seen')]
+      const before = store.libraryRevision
+      const request = store.fetchAll(status === 503)
+      resolve(status === 200 ? Response.json([]) : new Response('error', { status }))
+      await request
+      assert.deepEqual(store.items, [])
+      assert.ok(store.libraryRevision > before)
+      assert.equal(store.loadFailed, status !== 200)
+    }
+  })
+
   it('最新请求失败后，旧请求迟到、标记变化或刚开始重试都不能让画廊重新使用旧库', async (t) => {
     setActivePinia(createPinia())
     const store = usePhotosStore()
@@ -89,6 +191,33 @@ describe('画廊整库刷新', () => {
     await assert.rejects(older)
     assert.equal(store.loadFailed, false)
     assert.deepEqual(store.items, [])
+  })
+})
+
+describe('退出大图等待最新筛选', () => {
+  it('旧请求先结束或后结束都由新请求定位一次，手动滚走、换图、失败后不补跳', async () => {
+    const pending = galleryReturn()
+    const seen: string[] = []
+    const locate = async (id: string) => { seen.push(id) }
+    for (const late of [false, true]) {
+      pending.remember('13')
+      let first!: (ok: boolean) => void
+      let second!: (ok: boolean) => void
+      const a = pending.settle(new Promise((r) => { first = r }), locate)
+      const b = pending.settle(new Promise((r) => { second = r }), locate)
+      if (late) { second(true); await b; first(true) }
+      else { first(false); await a; second(true) }
+      await Promise.all([a, b])
+      await pending.settle(Promise.resolve(true), locate)
+    }
+    pending.remember('cancelled')
+    const old = pending.settle(Promise.resolve(true), locate)
+    pending.cancel()
+    await old
+    pending.remember('failed')
+    await pending.settle(Promise.resolve(false), locate)
+    await pending.settle(Promise.resolve(true), locate)
+    assert.deepEqual(seen, ['13', '13'])
   })
 })
 

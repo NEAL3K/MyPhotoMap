@@ -204,7 +204,7 @@ async function doCreate() {
 // ---- 关闭：Esc 与点击外部 ----
 // Esc 在捕获阶段处理并拦下：先收起新建输入，再关闭选择器；不会传给查看器 / 画廊，它们不会同时响应 Esc
 function onKeydownCapture(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented) return
   e.stopPropagation()
   e.stopImmediatePropagation()
   e.preventDefault()

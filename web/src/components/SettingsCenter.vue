@@ -170,7 +170,9 @@ onMounted(() => {
       : t.kind === 'thumbhash' || t.kind === 'mini-thumb' || t.kind === 'thumb' || t.kind === 'heic'
         ? Number(r.generated ?? 0) > 0
         : Number(r.done ?? 0) > 0
-    if (changed && (photos.items.length || t.kind === 'scan')) void photos.fetchAll()
+    if (changed && (photos.items.length || t.kind === 'scan')) {
+      void photos.fetchAll(t.kind === 'scan' && Number(r.cleaned ?? 0) > 0)
+    }
   })
 })
 onBeforeUnmount(() => {

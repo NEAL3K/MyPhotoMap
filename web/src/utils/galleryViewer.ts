@@ -3,6 +3,25 @@ import type { YearGroup } from './groupPhotosByDate'
 
 export type GalleryScope = 'results' | 'all'
 
+// 退出时记下的是照片身份。中途又收到更新时，让接手的查询继续定位，不由旧查询提前消费。
+export function galleryReturn() {
+  let pending: string | null = null
+  let generation = 0
+  function remember(id: string | null) {
+    pending = id
+    generation++
+  }
+  async function settle(ready: Promise<boolean>, locate: (id: string, cancelled: () => boolean) => Promise<void>) {
+    const mine = ++generation
+    const cancelled = () => mine !== generation
+    const ok = await ready
+    if (cancelled() || !pending) return
+    if (ok) await locate(pending, cancelled)
+    if (!cancelled()) pending = null
+  }
+  return { remember, settle, cancel: () => remember(null) }
+}
+
 // 两个范围都沿用画廊的卡片顺序。连拍 / 包围曝光在封面位置展开，成员跟随当天的正序 / 倒序。
 export function galleryViewerOrder(groups: YearGroup[], ascending: boolean): Photo[] {
   return groups.flatMap((y) =>

@@ -8,7 +8,7 @@
                 <template #actions>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
-                        <button class="pill-btn" :class="{ active: albumPickerOpen || !!albumCount }"
+                        <button class="pill-btn" :disabled="readOnly" :class="{ active: albumPickerOpen || !!albumCount }"
                             :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
                             {{ ui('相册') }}{{ albumCount ? ` · ${albumCount}` : '' }}
                         </button>
@@ -20,7 +20,7 @@
                 <!-- 图标按钮组：成片旗标、对焦点（看图部分自带）、照片信息、快捷键、关闭 -->
                 <template #icons-before>
                     <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
-                    <button class="icon-btn pf-btn" :class="{ active: inPf }"
+                    <button class="icon-btn pf-btn" :disabled="readOnly" :class="{ active: inPf }"
                         v-tooltip.bottom.dark="inPf ? ui('取消成片') : ui('标为成片')"
                         :aria-label="inPf ? ui('取消成片') : ui('标为成片')" :aria-pressed="inPf" @click="togglePortfolio">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -51,7 +51,7 @@
                     </button>
                 </template>
                 <template #stage-actions>
-                    <div class="trash-bar">
+                    <div v-if="!readOnly" class="trash-bar">
                         <slot v-if="review" name="review-actions" />
                         <template v-else>
                             <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="ui('撤销')" :aria-label="ui('撤销放进垃圾桶')" @click="undoTrash">
@@ -111,14 +111,14 @@
                                 <div v-if="row.label === '地点'" class="info-row">
                                     <span class="info-label">{{ infoLabel(row.label) }}</span>
                                     <span class="info-value">
-                                        <button type="button" class="place-name-btn"
+                                        <button type="button" class="place-name-btn" :disabled="readOnly"
                                             :class="{ active: placeDialogOpen, suggested: !!suggestion }" v-tooltip.bottom.dark="placeTip"
                                             @click="placeDialogOpen = true">{{ row.value }}</button>
                                         <span v-if="suggestion" class="place-tag"
                                             v-tooltip.bottom.dark="isEnglish ? `Taken here ${offsetText(suggestion.offsetMs)}` : `${offsetText(suggestion.offsetMs)}在这里拍过`">{{ isEnglish ? 'Suggested' : '推荐' }}</span>
                                         <span v-else-if="isFilled(photo)" class="place-tag">{{ ui('手动填') }}</span>
                                         <button v-if="suggestion" type="button" class="place-confirm" :aria-label="ui('确认推荐的地点')"
-                                            v-tooltip.bottom.dark="isEnglish ? `Confirm (${keyLabel(keyOf('viewer.confirmPlace'))})` : `确认（${keyLabel(keyOf('viewer.confirmPlace'))}）`" :disabled="confirming" @click="confirmPlace">
+                                            v-tooltip.bottom.dark="isEnglish ? `Confirm (${keyLabel(keyOf('viewer.confirmPlace'))})` : `确认（${keyLabel(keyOf('viewer.confirmPlace'))}）`" :disabled="readOnly || confirming" @click="confirmPlace">
                                             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                                                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
                                         </button>
@@ -257,7 +257,7 @@ import { settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
-import { SCOPES, getAction, keyLabel, keyOf, matches } from '../../composables/shortcuts'
+import { SCOPES, getAction, ignoreViewerKey, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
     formatExposureComp,
@@ -288,6 +288,7 @@ const props = defineProps<{
     groupSequences?: boolean
     // 仅从带筛选条件的画廊打开时提供
     galleryScope?: GalleryScope
+    readOnly?: boolean
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
     openFrom?: { x: number; y: number; w: number; h: number } | null
 }>()
@@ -314,7 +315,7 @@ const inPf = computed(() => !!photo.value && photo.value.isFinal === 1)
 
 async function togglePortfolio() {
     const p = photo.value
-    if (!p) return
+    if (!p || props.readOnly) return
     try {
         await store.setPortfolioPick(p.id, inPf.value ? 'exclude' : 'add')
     } catch (e) {
@@ -325,7 +326,7 @@ async function togglePortfolio() {
 // ---- 相册：加入 / 移出当前这一张 ----
 // 选择器是弹出层；Esc 由它先处理（先收起新建输入，再关闭它），不会同时关闭查看器，输入框里敲字也不触发下面的快捷键
 const albumPickerOpen = ref(false)
-const { notice, notify } = useNotice()
+const { notice, notify, clear: clearNotice } = useNotice()
 defineExpose({ notify })
 const { isLow } = useMotion()
 const frameRef = computed(() => viewRef.value?.frameRef ?? null)
@@ -334,7 +335,7 @@ const isZoomed = computed(() => !!viewRef.value?.isZoomed)
 const {
     trash, canRef, inTrash, asking: askingTrash, returning, canUndo, dragging: draggingPhoto, over: overCan, ghost,
     toggle: toggleTrash, ask: askTrash, put: putInTrash, undo: undoTrash, onPointerDown: onPhotoPointerDown,
- } = useViewerTrash({ photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
+ } = useViewerTrash({ readOnly: () => !!props.readOnly, photo, photos: () => props.photos, index, review: () => !!props.review, isLow, isZoomed, frameRef, select, notify })
 
 // 当前照片所在的相册数，显示在按钮上；切换照片时稍等一下再读，连续翻页不会每张都请求
 const albumCount = ref(0)
@@ -458,6 +459,12 @@ watch(index, (i) => {
 // ---- 地点 ----
 // 修改地点对话框
 const placeDialogOpen = ref(false)
+watch(() => props.readOnly, (blocked) => {
+    if (!blocked) return
+    albumPickerOpen.value = false
+    placeDialogOpen.value = false
+    clearNotice()
+})
 
 // 切换照片或关闭查看器时关掉对话框
 watch(() => photo.value?.id, () => {
@@ -504,14 +511,9 @@ const shortcutRows = computed(() => {
 
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
-    if (!photo.value) return
-    // 设置或快捷键面板刚收起时，按住 Esc 产生的重复事件不能再关掉下层的筛选大图。
-    if (props.galleryScope && (e.defaultPrevented || e.isComposing || (e.key === 'Escape' && e.repeat))) return
+    if (!photo.value || ignoreViewerKey(e)) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
     if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
-    // 输入框聚焦时不响应快捷键
-    const tag = (e.target as HTMLElement | null)?.tagName
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape') {
         if (copyMenuOpen.value) closeCopyMenu()
         else if (shortcutsOpen.value) shortcutsOpen.value = false
@@ -784,7 +786,7 @@ const placeTip = computed(() => {
 async function confirmPlace() {
     const p = photo.value
     const s = suggestion.value
-    if (!p || !s || confirming.value) return
+    if (props.readOnly || !p || !s || confirming.value) return
     confirming.value = true
     try {
         const { previous } = await fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }])
@@ -792,6 +794,7 @@ async function confirmPlace() {
             label: ui('撤销'),
             run: async () => {
                 try {
+                    if (props.readOnly) return
                     await restoreFill(previous)
                     notify(ui('已撤销'))
                 } catch (e: any) {

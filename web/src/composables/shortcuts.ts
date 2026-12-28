@@ -263,6 +263,13 @@ export function keyOf(id: ShortcutId): string {
   return keys.value[id]
 }
 
+/** 所有大图入口共用。长按 Esc 不穿透刚收起的上层，输入和组合文字交给编辑控件。 */
+export function ignoreViewerKey(e: KeyboardEvent): boolean {
+  const target = e.target as HTMLElement | null
+  return e.defaultPrevented || e.isComposing || (e.key === 'Escape' && e.repeat)
+    || !!target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')
+}
+
 /** 这次按键是否触发该操作：字母不分大小写，带 Ctrl / Meta / Alt 时不匹配 */
 export function matches(e: KeyboardEvent, id: ShortcutId): boolean {
   if (e.ctrlKey || e.metaKey || e.altKey) return false

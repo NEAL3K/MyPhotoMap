@@ -39,6 +39,7 @@ import type { AlbumSummary } from '../../utils/albumsApi'
 import { createAlbumWithFilter, type PhotoFilter } from '../../utils/suggestionsApi'
 
 const props = defineProps<{
+  blocked?: boolean
   /** 从画廊「存成相册」打开时带入的初始筛选条件 */
   initialFilter?: PhotoFilter
 }>()
@@ -56,7 +57,7 @@ const busy = ref(false)
 const error = ref('')
 
 const hasCondition = computed(() => !!filter.value && Object.keys(filter.value).length > 0)
-const canCreate = computed(() => !busy.value && !!name.value.trim() && valid.value && hasCondition.value)
+const canCreate = computed(() => !props.blocked && !busy.value && !!name.value.trim() && valid.value && hasCondition.value)
 
 const disabledReason = computed(() => {
   if (busy.value) return ''
