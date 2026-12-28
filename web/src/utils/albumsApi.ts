@@ -161,11 +161,12 @@ export function getToken(force = false): Promise<string> {
 }
 
 /** 带令牌的修改请求 */
-export async function mutate<T>(method: string, url: string, body: unknown): Promise<T> {
+export async function mutate<T>(method: string, url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const token = await getToken(attempt > 0)
     const res = await fetch(url, {
       method,
+      signal,
       headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
       body: JSON.stringify(body),
     })

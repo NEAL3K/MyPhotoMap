@@ -49,7 +49,7 @@
                                 <span v-if="long" class="long-badge">长图</span>
                                 <span v-if="p.fileKind" class="long-badge" :class="{ 'raw-with-long': long }">{{ p.fileKind === 'raw' ? 'RAW' : 'JPG + RAW' }}</span>
                                 <!-- 连拍 / 包围曝光：一组只占一张卡片，角标写明类型与张数 -->
-                                <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}</span>
+                                <span v-if="seq" class="long-badge seq-badge">{{ SEQ_LABELS[seq.kind] }} · {{ seq.members.length }}<template v-if="selectMode && !isSelected(p) && selectedIn(seq)"> · 已选 {{ selectedIn(seq) }}</template></span>
                             </div>
                             <!-- 在垃圾桶里；一组连拍 / 包围写其中有几张 -->
                             <span v-if="trashedIn(p, seq)" class="trash-tag" role="img" :aria-label="seq ? `${trashedIn(p, seq)} 张在垃圾桶里` : '在垃圾桶里'">
@@ -57,6 +57,7 @@
                             </span>
                             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
                             <SelectionMark v-if="selectMode" :selected="isSelected(p)" />
+                            <span v-if="pickedLabel(p,seq)" class="trash-tag picked-tag">{{ pickedLabel(p,seq) }}</span>
                             <!-- 悬浮时从底部浮现的标题与时间 -->
                             <div class="overlay">
                                 <div class="title">{{ p.title }}</div>
@@ -126,6 +127,8 @@ const props = defineProps<{
     // 选择模式：点击卡片是勾选而不是打开；selectedKeys 是已选卡片（以封面照片 id 为键）
     selectMode?: boolean
     selectedKeys?: ReadonlySet<string>
+    memberIds?: ReadonlySet<string>
+    picked?: ReadonlyMap<string,string>
 }>()
 
 const emit = defineEmits<{
@@ -144,10 +147,18 @@ const trashedIn = (p: Photo, seq: PhotoCard['seq']) => (!trash.count ? 0 : seq ?
 const allInTrash = (p: Photo, seq: PhotoCard['seq']) => trashedIn(p, seq) === (seq?.members.length ?? 1)
 
 const isSelected = (p: Photo) => !!props.selectedKeys?.has(p.id)
+const selectedIn = (seq: NonNullable<PhotoCard['seq']>) => seq.members.filter(m => props.memberIds?.has(m.id)).length
+function pickedLabel(p: Photo, seq: PhotoCard['seq']) {
+    if (!props.picked?.size) return ''
+    if (!seq) return props.picked.has(p.id) ? '已放入 ' + props.picked.get(p.id) : ''
+    const n = seq.members.filter(m => props.picked?.has(m.id)).length
+    return n ? '已放入 ' + n + ' 张' : ''
+}
 
 // 某一天的选择情况：卡片全部选中为 all，全部没选为 none，其余 some
 function daySelectState(d: DayGroup): 'none' | 'some' | 'all' {
     const n = d.cards.filter(c => isSelected(c.photo)).length
+    if (!n && d.cards.some(c => c.seq && selectedIn(c.seq))) return 'some'
     return n === 0 ? 'none' : n === d.cards.length ? 'all' : 'some'
 }
 
@@ -739,6 +750,7 @@ html.dark .day-mark.all {
     filter: grayscale(0.6);
 }
 
+.trash-tag.picked-tag { left: 8px; right: auto; color: #f9dfaa; }
 .trash-tag {
     position: absolute;
     right: 8px;

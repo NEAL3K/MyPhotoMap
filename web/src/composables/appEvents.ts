@@ -23,7 +23,7 @@ export type PhotoPlacePatch = {
 
 // moved：有照片的坐标变了，地图要重画
 // photo：这次变化是改了某张照片的成片标记时带上
-export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean } | { type: 'reconnected' }
+export type AppEvent = { type: 'albums-changed'; albumId?: number; photo?: { id: string; portfolioPick: number | null; isFinal: number } } | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean } | { type: 'reconnected' } | { type: 'picks-changed' }
 
 /** 后台任务的事件：单个任务的最新快照，或重连后需要整体重新读取 */
 export type TaskEvent = { type: 'task'; task: unknown } | { type: 'reconnected' }
@@ -94,7 +94,7 @@ function connect() {
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
       }
       everOpened = true
-    } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed') {
+    } else if (msg?.type === 'albums-changed' || msg?.type === 'photos-changed' || msg?.type === 'picks-changed') {
       for (const h of [...handlers]) h(msg as AppEvent)
     } else if (msg?.type === 'confirms-changed') {
       void loadConfirms()

@@ -307,6 +307,15 @@ export function prepareDB() {
     value TEXT
   );
 
+  -- 选片只接受扫描时见过的文件身份。链接登记与勾选无关，不随取消勾选而清空。
+  CREATE TABLE IF NOT EXISTS pick_sources (
+    photoId TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    mainStamp TEXT NOT NULL, rawStamp TEXT
+  );
+  CREATE TABLE IF NOT EXISTS pick_links (
+    source TEXT PRIMARY KEY, identity TEXT NOT NULL, managed INTEGER NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS place_groups (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     lat REAL NOT NULL, lng REAL NOT NULL, -- 组内照片坐标均值（WGS-84）

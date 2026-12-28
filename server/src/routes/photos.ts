@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
 import { getDB } from '../db'
+import { pickColumns, pickVersion } from '../services/picks'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
@@ -29,7 +30,10 @@ function editedIdsByOriginal(): Map<string, string[]> {
 
 function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoIds: string[] })[] {
   const map = editedIdsByOriginal()
-  return rows.map((r) => ({ ...withPreviewUrl(r as any), ...photoLabels(r as any), ...rawLabels(r as any), editedPhotoIds: map.get(r.id) ?? [] })) as any
+  return rows.map((r) => {
+    const { mainStamp, rawStamp, ...photo } = r as any
+    return { ...withPreviewUrl(photo), ...photoLabels(photo), ...rawLabels(photo), pickVersion: pickVersion(r as any), editedPhotoIds: map.get(r.id) ?? [] }
+  }) as any
 }
 
 photosRouter.get('/', (req, res) => {
@@ -37,10 +41,10 @@ photosRouter.get('/', (req, res) => {
   const ids = (req.query.ids as string | undefined)?.split(',').map((s) => s.trim()).filter(Boolean)
   if (ids && ids.length) {
     const placeholders = ids.map(() => '?').join(',')
-    const rows = db.prepare(`SELECT * FROM photos WHERE id IN (${placeholders})`).all(...ids)
+    const rows = db.prepare(`SELECT ${pickColumns} WHERE p.id IN (${placeholders})`).all(...ids)
     return res.json(withEditedIds(rows as { id: string }[]))
   }
-  const rows = db.prepare(`SELECT * FROM photos ORDER BY ${TAKEN_SQL('photos')} DESC, rowid DESC`).all()
+  const rows = db.prepare(`SELECT ${pickColumns} ORDER BY ${TAKEN_SQL('p')} DESC, p.rowid DESC`).all()
   res.json(withEditedIds(rows as { id: string }[]))
 })
 
@@ -226,7 +230,7 @@ photosRouter.delete(
 
 photosRouter.get('/:id', (req, res) => {
   const db = getDB()
-  const row = db.prepare('SELECT * FROM photos WHERE id = ?').get(req.params.id)
+  const row = db.prepare(`SELECT ${pickColumns} WHERE p.id = ?`).get(req.params.id)
   if (!row) return res.status(404).json({ error: 'Not found' })
   res.json(withEditedIds([row as { id: string }])[0])
 })

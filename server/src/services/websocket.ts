@@ -35,6 +35,7 @@ export type PhotoPlacePatch = {
 }
 
 export type AppEvent =
+  | { type: 'picks-changed' }
   | { type: 'albums-changed'; albumId?: number; photo?: PhotoMark }
   | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean }
   | { type: 'libraries-changed' }

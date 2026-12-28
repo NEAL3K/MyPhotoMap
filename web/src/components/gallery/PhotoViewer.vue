@@ -50,6 +50,14 @@
                     </button>
                 </template>
                 <template #stage-actions>
+                    <div v-if="pickIds" class="viewer-picks">
+                        <button type="button" class="pill-btn" :class="{ active: pickIds.has(photo.id) }"
+                            :aria-pressed="pickIds.has(photo.id)" aria-label="勾选当前照片"
+                            @click="emit('pick',photo.id)">{{ pickIds.has(photo.id) ? '✓ 已勾选' : '勾选' }}</button>
+                        <button v-if="pickIds.size" type="button" class="pill-btn" aria-label="放入 picked"
+                            @click="emit('put')">放入 picked · {{ pickIds.size }}</button>
+                        <span v-if="placed" class="placed">已放入 {{ placed }}</span>
+                    </div>
                     <div class="trash-bar">
                         <slot v-if="review" name="review-actions" />
                         <template v-else>
@@ -274,6 +282,9 @@ import { useViewerTrash } from '../trash/useViewerTrash'
 import { useMotion } from '../../composables/motion'
 
 const props = defineProps<{
+    pickIds?: ReadonlySet<string>
+    placed?: string
+    pickOpen?: boolean
     review?: boolean
     reviewBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
@@ -288,6 +299,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+    (e: 'pick', id: string): void
+    (e: 'put'): void
     (e: 'update:photoId', id: string | null): void
     // 退出查看器（Esc / 点空白 / 关闭按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
     (e: 'exit', lastId: string): void
@@ -483,6 +496,7 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
+            if (r.id === 'viewer.pick' && !props.pickIds) return []
             const a = getAction(r.id)
             return [{ id: r.id, keys: keyLabel(keyOf(r.id)), desc: a.hint ? `${a.label}（${a.hint}）` : a.label, mouse: false }]
         }
@@ -495,7 +509,7 @@ const shortcutRows = computed(() => {
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
+    if (props.pickOpen || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -508,6 +522,10 @@ function onKeydown(e: KeyboardEvent) {
         else close()
     }
     // matches 已排除带 Ctrl / Meta / Alt 的按键（如 Ctrl+P 打印不拦截）
+    else if (props.pickIds && matches(e, 'viewer.pick')) {
+        if (albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat || (e.target as HTMLElement)?.isContentEditable) return
+        emit('pick',photo.value.id)
+    }
     else if (matches(e, 'viewer.portfolio')) {
         // 相册选择器打开时不响应；按住不放不重复切换
         if (albumPickerOpen.value || e.repeat) return
@@ -988,6 +1006,30 @@ const postProcess = computed(() => {
     visibility: hidden;
 }
 
+.viewer-picks {
+    position: absolute;
+    left: var(--v-card-gap);
+    z-index: 2;
+    bottom: calc(var(--v-film-h) + var(--v-seq-h) + 4px);
+    max-width: calc(100% - 110px - var(--v-stage-reserve, 0px));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+.viewer-picks .pill-btn, .placed {
+    background: #181818cc;
+    color: white;
+    font: 15px var(--font-kaiti);
+    border-radius: 22px;
+    padding: 6px 10px;
+    min-height: 36px;
+}
+.viewer-picks .active { color: #302005; background: #f3d38a; }
+.placed { font-size: 13px; min-height: 0; }
+@media (max-width: 420px) {
+    .viewer-picks .pill-btn { font-size: 14px; padding-inline: 7px; }
+}
 .trash-bar {
     position: absolute;
     z-index: 2;

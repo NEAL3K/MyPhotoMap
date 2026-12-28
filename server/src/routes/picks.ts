@@ -1,0 +1,32 @@
+import { Router, type RequestHandler } from 'express'
+import { requireToken } from '../middleware/auth'
+import { pickStatus, previewPicks, putPicks } from '../services/picks'
+import { broadcastEvent } from '../services/websocket'
+import { ApiError, route } from '../utils/apiError'
+
+export const picksRouter = Router()
+let writing = false
+let changing = 0
+
+// 重扫、换库、垃圾桶和重置不能在校验后、建立链接前改变照片归属。
+export const guardPickWrite: RequestHandler = (req, res, next) => {
+  if (['GET','HEAD','OPTIONS'].includes(req.method)) return next()
+  if (writing) return res.status(409).json({ error: '正在放入 picked，请稍后重试' })
+  changing++
+  res.once('close', () => { changing-- })
+  next()
+}
+picksRouter.use(requireToken)
+picksRouter.get('/', route(async (_req, res) => res.json(await pickStatus())))
+picksRouter.post('/preview', route((req, res) => res.json(previewPicks(req.body))))
+picksRouter.post('/', route(async (req, res) => {
+  if (changing || writing) throw new ApiError(409, '图库正在更新，请稍后重试')
+  writing = true
+  try {
+    const result = await putPicks(req.body)
+    res.json(result)
+  } finally {
+    writing = false
+    broadcastEvent({ type: 'picks-changed' })
+  }
+}))

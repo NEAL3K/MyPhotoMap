@@ -312,6 +312,7 @@ const DNG = /\.dng$/i
 const JPEG = /\.jpe?g$/i
 
 /** 同一文件夹、去掉扩展名后同名（不分大小写）的比较键。路径为正斜杠 */
+export const isJpegPath = (p: string) => JPEG.test(p)
 export const stemKey = (p: string): string => p.replace(/\.[^./]+$/, '').toLowerCase()
 
 /**
