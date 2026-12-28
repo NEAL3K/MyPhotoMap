@@ -30,6 +30,7 @@ import { thumbsRouter } from './routes/thumbs'
 import { heicRouter } from './routes/heic'
 import { tasksRouter } from './routes/tasks'
 import { trashRouter } from './routes/trash'
+import { compareRouter } from './routes/compare'
 import { purgeDeletedPhotos } from './services/deletedPhotos'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
@@ -123,6 +124,7 @@ app.use('/api/thumbs', thumbsRouter)
 app.use('/api/heic', heicRouter)
 app.use('/api/tasks', tasksRouter)
 app.use('/api/trash', trashRouter)
+app.use('/api/compare', compareRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
 app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {

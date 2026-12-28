@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createServer } from 'node:http'
@@ -25,6 +26,7 @@ const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
 const { setPreviewMode } = await import('../src/services/librarySettings')
 const { fillPlaces } = await import('../src/services/placeFill')
+const { ignorePair } = await import('../src/services/compare')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
 
@@ -74,6 +76,7 @@ const SILENT: Record<string, string> = {
   'POST /api/libraries/open': '只打开文件夹',
   'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
   'POST /api/trash/delete': '后台任务：任务事件推进度，删完由任务通知照片、相册、建议和垃圾桶（trash.test.ts）',
+  'POST /api/compare': '后台任务：任务事件推进度，结束后界面重读结果',
   'POST /api/scan': '后台任务：任务事件推进度，结束后界面自己重读',
   'POST /api/libraries/geocode': '后台任务：同上',
   'POST /api/thumbs/backfill': '后台任务：同上',
@@ -254,6 +257,17 @@ const CASES: Record<string, Case> = {
   'POST /api/trash/restore': { sends: ['trash-changed'], ok: post('/api/trash/restore', { ids: [PHOTO] }), bad: post('/api/trash/restore', {}) },
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
+  'POST /api/compare/ignored': { sends: ['compare-changed'], ok: comparePair, bad: post('/api/compare/ignored', { a: PHOTO, b: 'none' }) },
+  'DELETE /api/compare/ignored': {
+    sends: ['compare-changed'],
+    ok: async () => {
+      const { url, body } = comparePair()
+      await ignorePair(body)
+      return { url, body }
+    },
+    bad: post('/api/compare/ignored', { a: PHOTO, b: 'none' }),
+  },
+
   'POST /api/reset': {
     sends: [...LIBRARY, 'confirms-changed'],
     ok: post('/api/reset'),
@@ -267,6 +281,15 @@ const CASES: Record<string, Case> = {
       return { url: '/api/reset' }
     },
   },
+}
+
+/** 两张内容相同的照片，文件真的在硬盘上 */
+function comparePair() {
+  const [a, b] = [PHOTO, 'expo-1']
+  fs.mkdirSync(root, { recursive: true })
+  for (const id of [a, b]) fs.writeFileSync(`${root}/${id}.jpg`, 'x')
+  const digest = crypto.createHash('sha256').update('x').digest('hex')
+  return { url: '/api/compare/ignored', body: { a, b, digestA: digest, digestB: digest } }
 }
 
 /** 更改图库位置：在新位置放好同样相对路径的文件 */

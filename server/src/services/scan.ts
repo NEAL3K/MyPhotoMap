@@ -193,6 +193,8 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     db.prepare('UPDATE albums SET coverPhotoId = ? WHERE coverPhotoId = ?').run(jpegId, rawId)
     // 垃圾桶里的选择不并过来：放进去的是 RAW 那一条，不能让 JPG 跟着被删
     db.prepare('DELETE FROM trash WHERE photoId = ?').run(rawId)
+    // 忽略的照片对也不并：当时对照的是 RAW 文件，和 JPG 不是同一份内容
+    db.prepare('DELETE FROM compare_ignored WHERE ? IN (photoA, photoB)').run(rawId)
     db.prepare('DELETE FROM photos WHERE id = ?').run(rawId)
   })()
   for (const [dir, key] of [[PATHS.THUMBS_BASE_PATH, raw.thumbnailKey], [PATHS.MINI_THUMBS_BASE_PATH, raw.miniThumbnailKey]] as const) {

@@ -13,6 +13,7 @@ import type { TaskInfo } from './tasks'
  * - presets-changed：预设被新建、修改、复制、恢复默认或删除；
  * - suggestions-changed：建议可能变了（预设变了，或有草稿被确认、合并、忽略、取消忽略）；
  * - trash-changed：垃圾桶变了（放进、恢复、修改默认值、删除完成、扫描清理或更新照片）；
+ * - compare-changed：对照照片的结果变了（忽略了一对、移回待看）；
  * - storage-changed：图库缓存的统计（占用空间和张数）重新算完了（界面按需重新读取）；
  * - task：后台任务（扫描、查询地名、预览补生成）的状态或进度有变化，附带该任务的最新快照
  */
@@ -43,6 +44,7 @@ export type AppEvent =
   | { type: 'confirms-changed' }
   | { type: 'storage-changed' }
   | { type: 'trash-changed' }
+  | { type: 'compare-changed' }
   | { type: 'task'; task: TaskInfo }
 
 const eventClients = new Set<WebSocket>()
