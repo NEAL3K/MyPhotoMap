@@ -311,21 +311,36 @@ test('浏览器暂停帧回调时仍按时显示完整光圈，取消旧动画�
   assert.equal(step(200), 1)
 })
 
-test('键盘从位置光点打开大图，退出后焦点只还原一次；鼠标打开或光点已移除时不动焦点', () => {
+test('键盘从位置光点打开大图，退出后回到原光点，光点已移除时回到地图，鼠标打开时不动焦点', () => {
   const focused: string[] = []
-  const button = (name: string) => ({ isConnected: true, focus: () => { focused.push(name) } })
-  const a = button('a'), b = button('b')
-  const control = createSpotFocus()
-  const opened = (spot?: typeof a) => control.opened(spot as unknown as HTMLElement)
-  control.closed()
-  opened(a); control.closed(); control.closed()
-  assert.deepEqual(focused, ['a'])
+  const element = (name: string) => ({ isConnected: true, focus: () => { focused.push(name) } })
+  const a = element('a'), b = element('b')
+  let free = true
+  let canvas: ReturnType<typeof element> | undefined = element('map')
+  const control = createSpotFocus(() => free, () => canvas as unknown as HTMLElement | undefined)
+  const view = (spot?: typeof a, during = () => {}) => {
+    focused.length = 0
+    control.opened(spot as unknown as HTMLElement)
+    during()
+    control.closed()
+    control.closed() // 只还原一次
+    return [...focused]
+  }
+  assert.deepEqual(view(a), ['a'])
+  assert.deepEqual(view(), [])
   // 大图没有正常退出又从别处打开时，不回到上一次的光点
-  opened(a); opened(); control.closed()
-  opened(a); opened(b); control.closed()
-  assert.deepEqual(focused, ['a', 'b'])
-  // 看图期间照片移出图库或切换图层，按钮已不在页面上
-  opened(a); a.isConnected = false; control.closed()
-  a.isConnected = true; control.closed()
-  assert.deepEqual(focused, ['a', 'b'])
+  control.opened(a as unknown as HTMLElement)
+  assert.deepEqual(view(), [])
+  control.opened(a as unknown as HTMLElement)
+  assert.deepEqual(view(b), ['b'])
+  // 焦点已在别的控件或对话框里
+  free = false
+  assert.deepEqual(view(a), [])
+  a.isConnected = false
+  assert.deepEqual(view(a), [])
+  free = true
+  // 看图时光点被移除，回到地图。鼠标打开的不回地图，看图时已离开夜景或地图不可用也不动
+  assert.deepEqual(view(a), ['map'])
+  assert.deepEqual(view(), [])
+  assert.deepEqual(view(a, () => { canvas = undefined }), [])
 })

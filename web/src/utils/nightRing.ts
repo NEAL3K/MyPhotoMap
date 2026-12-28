@@ -118,16 +118,21 @@ export function chronological(photos: PhotoMarker[]) {
     .sort((a, b) => a.t - b.t || a.p.id.localeCompare(b.p.id)).map(entry => entry.p)
 }
 
-// 用键盘从位置光点打开大图时记下它的按钮，退出后还原焦点。
+// 用键盘从位置光点打开大图时记下它的按钮，退出后还原焦点。看图时改窗口大小等会移除按钮，改为回到地图。
 // 每次成功打开都重新记，鼠标和触屏传空，不会留下上一次的按钮。
-export function createSpotFocus() {
+export function createSpotFocus(
+  free: () => boolean, // 焦点没有被别的控件或对话框占用
+  canvas: () => HTMLElement | undefined, // 仍在夜景时的当前地图
+) {
   let spot: HTMLElement | undefined
   return {
     opened(button?: HTMLElement) { spot = button },
     closed() {
       const button = spot
       spot = undefined
-      if (button?.isConnected) button.focus({ preventScroll: true })
+      if (!button || !free()) return
+      const target = button.isConnected ? button : canvas()
+      target?.focus({ preventScroll: true })
     },
   }
 }

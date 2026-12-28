@@ -447,7 +447,11 @@ const hovered = ref<Hit | null>(null)
 const keyboardHits = shallowRef<Hit[]>([])
 const viewerPhotos = ref<Photo[]>([])
 const viewerId = ref<string | null>(null)
-const spotFocus = createSpotFocus()
+const spotFocus = createSpotFocus(() => {
+  // 查看器淡出时还在页面上，焦点可能仍在它的按钮里
+  const active = document.activeElement
+  return !active || active === document.body || !!active.closest('.viewer')
+}, () => map && onNight.value ? map.getCanvas() : undefined)
 watch(viewerId, (id, previous) => {
   if (id) return
   spotFocus.closed()
