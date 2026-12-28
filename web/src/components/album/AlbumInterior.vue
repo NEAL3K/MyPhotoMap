@@ -664,6 +664,15 @@ onBeforeRouteLeave(() => {
 @media (max-width: 640px) {
   .album {
     --album-head-bottom: 184px;
+    --reading-sheet: clamp(96px, 100dvh - var(--album-head-bottom) - 76px, 49dvh);
+  }
+
+  .album:has(.album-head .description-card) .canvas-layer :deep(.zoom-ctl) {
+    bottom: calc(var(--reading-sheet) + 8px);
+  }
+
+  .album:has(.album-head .description-card) .top-fade {
+    height: min(calc(var(--album-head-bottom) + 28px), 100dvh - var(--reading-sheet) - 42px);
   }
 
   .album-head {

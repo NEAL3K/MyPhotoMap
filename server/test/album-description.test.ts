@@ -16,7 +16,7 @@ const AlbumDescription: Component = new Function('require', 'exports', js + '\nr
 const { observeLanguage, setLanguageSetting }: typeof import('../../web/src/composables/uiText') =
   componentRequire('../../composables/uiText')
 
-test('相册内页按实际宽度和换行显示全文入口，收起回焦，编辑和字体变化后重新判断', async t => {
+test('相册内页按实际宽度和换行显示全文入口，文末取消渐隐，下拖收起回焦，编辑和字体变化后重新判断', async t => {
   const text = ref('湖边')
   let width = 100
   let lineWidth = 100
@@ -27,6 +27,7 @@ test('相册内页按实际宽度和换行显示全文入口，收起回焦，�
   Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class {
     constructor(callback: () => void) { resize = callback }
     observe() {}
+    unobserve() {}
     disconnect() { disconnected = true }
   } })
   Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: class {
@@ -34,7 +35,11 @@ test('相册内页按实际宽度和换行显示全文入口，收起回焦，�
     disconnect() {}
   } })
   const stop = observeLanguage({ lang: 'zh-CN' } as HTMLElement)
-  type El = { name?: string, text?: string, label?: string, click?: () => void, scrollTop?: number }
+  type El = {
+    name?: string, text?: string, label?: string, click?: () => void, scrollTop?: number,
+    clientHeight?: number, scrollHeight?: number, classes?: string,
+    events?: Record<string, (e: Partial<PointerEvent>) => void>
+  }
   const nodes = new Map<string, El>()
   let focus: string | undefined
   const renderer = createRenderer<El, El>({
@@ -46,7 +51,11 @@ test('相册内页按实际宽度和换行显示全文入口，收起回焦，�
     createComment: () => ({}), createText: () => ({}), setText() {},
     setElementText(el, value) { el.text = value },
     patchProp(el, key, _, value) {
-      if (key === 'class') el.name = value
+      if (key === 'class') {
+        el.classes = value
+        el.name = value.split(' ')[0]
+      }
+      if (key.startsWith('on')) (el.events ??= {})[key] = value
       if (key === 'aria-label') el.label = value
       if (key === 'onClick') el.click = value
     },
@@ -72,6 +81,37 @@ test('相册内页按实际宽度和换行显示全文入口，收起回焦，�
   nodes.get('read')!.click!()
   await nextTick()
   assert.equal(focus, 'description-body')
+  const panel = nodes.get('description-body')!
+  Object.assign(panel, { clientHeight: 200, scrollHeight: 403, scrollTop: 199 })
+  resize()
+  await nextTick()
+  assert.match(nodes.get('reading')!.classes!, /\bmore\b/)
+  panel.scrollTop = 202.8
+  panel.events!.onScroll({})
+  await nextTick()
+  assert.doesNotMatch(nodes.get('reading')!.classes!, /\bmore\b/)
+  // 短拖、第二根手指、系统取消手势都不能关掉正在读的正文。
+  const grip = nodes.get('grip')!.events!
+  const finger = {
+    pointerId: 1, isPrimary: true, button: 0, clientY: 200,
+    currentTarget: { setPointerCapture() {}, parentElement: { offsetHeight: 300 } } as unknown as HTMLElement,
+  }
+  for (const [type, clientY] of [['pointerup', 220], ['pointercancel', 300]] as const) {
+    grip.onPointerdown(finger)
+    grip.onPointerup({ ...finger, pointerId: 2, type: 'pointerup', clientY: 320 })
+    grip.onPointermove({ ...finger, clientY })
+    grip[type === 'pointerup' ? 'onPointerup' : 'onPointercancel']({ ...finger, type, clientY })
+    await nextTick()
+    assert.equal(nodes.get('description-body'), panel)
+    assert.equal(panel.scrollTop, 202.8)
+  }
+  grip.onPointerdown(finger)
+  grip.onPointerup({ ...finger, type: 'pointerup', clientY: 285 })
+  await nextTick()
+  assert.equal(focus, 'read')
+  assert.equal(nodes.has('description-card'), false)
+  nodes.get('read')!.click!()
+  await nextTick()
   nodes.get('close')!.click!()
   await nextTick()
   assert.equal(focus, 'read')
