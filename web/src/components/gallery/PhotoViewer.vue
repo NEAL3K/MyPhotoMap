@@ -29,7 +29,7 @@
                     </button>
                 </template>
                 <template #icons-after>
-                    <button class="icon-btn" :class="{ active: infoOpen }"
+                    <button class="icon-btn info-btn" :class="{ active: infoOpen }"
                         :aria-label="ui('照片信息')" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <circle cx="12" cy="12" r="9" />
@@ -931,9 +931,32 @@ const postProcess = computed(() => {
 <style scoped>
 /* 尺寸、配色变量（--v-*）在 PhotoView.vue */
 .viewer {
+    /* 两侧工具与信息卡共用不透明表面，避免受照片明暗影响。 */
+    --c-bg-top: #faf7f1;
+    --c-bg-bottom: #f2ede3;
+    --c-border: rgba(255, 252, 245, 0.65);
+    --c-surface: linear-gradient(180deg, var(--c-bg-top), var(--c-bg-bottom));
+    --c-radius: 16px;
+    --c-value: #221f1a;
+    --tool-ink: var(--c-value);
+    --tool-active: var(--tool-ink);
+    --tool-hover: rgba(34, 31, 26, 0.08);
+    --tool-inverse: #fff;
     position: fixed;
     inset: 0;
     z-index: 1000;
+}
+
+:global(html.dark .photo-view.viewer) {
+    --c-bg-top: #1f1d1a;
+    --c-bg-bottom: #181614;
+    --c-border: rgba(255, 245, 230, 0.11);
+    --c-value: rgba(248, 244, 238, 0.94);
+    --tool-ink: #f8f4ee;
+    --tool-active: #f6ce86;
+    --tool-selected: #f1ede6;
+    --tool-hover: rgba(255, 255, 255, 0.13);
+    --tool-inverse: #191919;
 }
 
 .viewer.info-open {
@@ -953,26 +976,35 @@ const postProcess = computed(() => {
     fill: currentColor;
 }
 
-/* 相册按钮：与图标按钮同高的小胶囊，低调文字 */
+.info-btn.active circle {
+    fill: currentColor;
+}
+
+.info-btn.active path {
+    stroke: var(--tool-inverse);
+}
+
 .pill-btn {
     height: var(--v-btn-size);
-    padding: 0 14px;
+    padding: 0 4px;
     border: none;
-    border-radius: 999px;
-    background: var(--v-btn);
-    color: var(--v-text-muted);
+    border-radius: 8px;
+    white-space: nowrap;
+    color: var(--tool-ink);
     /* button 默认不继承字体，需显式指定楷体 */
     font-family: var(--font-kaiti);
     font-size: 14px;
     cursor: pointer;
-    backdrop-filter: blur(8px);
-    transition: background 0.2s ease, color 0.2s ease;
+}
+
+.pill-btn.active {
+    color: var(--tool-active);
+    font-weight: 600;
 }
 
 .pill-btn:hover,
-.pill-btn.active {
-    background: var(--v-btn-hover);
-    color: var(--v-text);
+.pill-btn[aria-expanded=true] {
+    background: var(--tool-hover);
 }
 
 /* ---- 右下角：垃圾桶 ---- */
@@ -1117,8 +1149,8 @@ html.dark .confirm-host {
 }
 
 .pill-btn:focus-visible {
-    outline: 2px solid var(--v-text);
-    outline-offset: 2px;
+    outline: 2px solid var(--tool-ink);
+    outline-offset: -2px;
 }
 
 .pill-btn:focus:not(:focus-visible) {
@@ -1128,12 +1160,12 @@ html.dark .confirm-host {
 /* ---- 快捷键面板 ---- */
 .shortcuts-panel {
     position: absolute;
-    top: calc(var(--v-top-h) + 8px);
+    top: calc(var(--v-top-h) + var(--v-source-h) + 8px);
     right: var(--v-card-gap);
     z-index: 3;
     min-width: 240px;
     max-width: min(520px, 100% - 2 * var(--v-card-gap));
-    max-height: calc(100% - var(--v-top-h) - 24px);
+    max-height: calc(100% - var(--v-top-h) - var(--v-source-h) - 24px);
     overflow-y: auto;
     scrollbar-gutter: stable;
     padding: 12px 14px;
@@ -1195,12 +1227,9 @@ html.dark .confirm-host {
    细描边与柔和多层阴影。高度随内容，超出上限后在 .sidebar-scroll 内部滚动，上下边缘用渐隐遮罩避免文字被硬切 */
 .sidebar {
     /* 日间默认：暖纸展签质感 */
-    --c-bg-top: #faf7f1;
-    --c-bg-bottom: #f2ede3;
     --c-bg-bottom-fade: rgba(242, 237, 227, 0.86);
     --c-bg-top-zero: rgba(250, 247, 241, 0);
     --c-bg-bottom-zero: rgba(242, 237, 227, 0);
-    --c-border: rgba(255, 252, 245, 0.65);
     --c-shadow:
         0 1px 0 rgba(255, 255, 255, 0.88) inset,
         0 20px 48px rgba(0, 0, 0, 0.42),
@@ -1208,7 +1237,6 @@ html.dark .confirm-host {
     --c-divider: rgba(26, 24, 20, 0.1);
     --c-title: #1a1814;
     --c-group: rgba(26, 24, 20, 0.5);
-    --c-value: #221f1a;
     --c-link-bg: rgba(26, 24, 20, 0.05);
     --c-link-hover: rgba(26, 24, 20, 0.1);
     --c-link-thumb: rgba(26, 24, 20, 0.08);
@@ -1230,8 +1258,8 @@ html.dark .confirm-host {
     max-height: calc(100% - var(--v-top-h) - var(--v-source-h) - var(--v-film-h) - var(--v-seq-h) - 2 * var(--v-card-gap));
     overflow: hidden;
     border: 1px solid var(--c-border);
-    border-radius: 16px;
-    background: linear-gradient(180deg, var(--c-bg-top) 0%, var(--c-bg-bottom) 100%);
+    border-radius: var(--c-radius);
+    background: var(--c-surface);
     color: var(--v-text);
     box-shadow: var(--c-shadow);
     /* 关闭后等滑出结束再 visibility: hidden，收起后不留看不见却挡点击的残影 */
@@ -1243,12 +1271,9 @@ html.dark .confirm-host {
 
 /* 夜间：暖炭黑 */
 :global(html.dark .viewer .sidebar) {
-    --c-bg-top: #1f1d1a;
-    --c-bg-bottom: #181614;
     --c-bg-bottom-fade: rgba(24, 22, 20, 0.84);
     --c-bg-top-zero: rgba(31, 29, 26, 0);
     --c-bg-bottom-zero: rgba(24, 22, 20, 0);
-    --c-border: rgba(255, 245, 230, 0.11);
     --c-shadow:
         0 1px 0 rgba(255, 246, 232, 0.07) inset,
         0 20px 48px rgba(0, 0, 0, 0.52),
@@ -1256,7 +1281,6 @@ html.dark .confirm-host {
     --c-divider: rgba(255, 245, 230, 0.08);
     --c-title: #f8f4ee;
     --c-group: rgba(235, 224, 208, 0.52);
-    --c-value: rgba(248, 244, 238, 0.94);
     --c-link-bg: rgba(255, 245, 230, 0.06);
     --c-link-hover: rgba(255, 245, 230, 0.12);
     --c-link-thumb: rgba(255, 245, 230, 0.08);
@@ -1687,6 +1711,18 @@ html[data-motion='low'] .copy-btn,
     .viewer.info-open {
         --v-stage-reserve: 0px;
         --v-zone-right: calc(var(--v-card-w) + var(--v-card-gap));
+    }
+
+    /* 相册按钮在工具栏左侧，窄屏改以整条的右边缘定位，给第二行 RAW 留位。 */
+    .album-anchor {
+        position: static;
+    }
+    .album-anchor :deep(.album-picker) {
+        top: calc(100% + var(--v-source-h) + 8px);
+        right: -1px;
+        max-height: calc(100dvh - var(--v-top-h) - var(--v-source-h) - 24px);
+        overflow-y: auto;
+        scrollbar-gutter: stable;
     }
 }
 

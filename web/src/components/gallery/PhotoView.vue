@@ -72,7 +72,7 @@
             </div>
 
             <div class="top-actions">
-                <span class="counter">{{ index + 1 }} / {{ photos.length }}</span>
+                <span class="counter"><span>{{ index + 1 }} /</span> {{ photos.length }}</span>
                 <slot name="actions" />
                 <!-- 图标按钮组：对焦点前后由使用方补上自己的按钮，间距统一 -->
                 <div class="icon-group">
@@ -1066,22 +1066,69 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     gap: 8px;
 }
 
-/* 全屏查看器：衬底与工具组同显隐。把两侧留白算进定位，右外沿始终对齐信息卡。 */
-.viewer .top-actions {
-    --tools-inset: 8px;
-    --v-text-muted: var(--v-text);
-    --v-btn-hover: rgba(255, 255, 255, 0.16);
-    right: calc(var(--v-card-gap) + var(--tools-inset));
+/* 只改全屏查看器。两侧工具各用一层信息卡底色，按钮仍在原来的高度。 */
+.viewer .top-actions,
+.viewer .source-bar {
+    top: calc(var(--v-top-gap) - 6px);
+    height: calc(var(--v-btn-size) + 12px);
+    padding: 0 6px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--c-radius);
+    background: var(--c-surface);
+    color: var(--tool-ink);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
 }
 
-.viewer .top-actions::before {
-    content: '';
-    position: absolute;
-    inset: -6px calc(-1 * var(--tools-inset));
-    z-index: -1;
-    border-radius: 26px;
-    background: rgba(12, 15, 19, 0.8);
-    pointer-events: none;
+.viewer .top-actions {
+    min-width: var(--v-card-w);
+    max-width: calc(100% - 2 * var(--v-card-gap));
+    gap: 2px;
+}
+
+.viewer .top-actions .counter {
+    color: inherit;
+    margin: 0;
+    line-height: 1.2;
+    text-align: center;
+    text-wrap: balance;
+}
+
+/* 长计数只在斜线后换行，避免斜线独占第三行。 */
+.viewer .counter > span {
+    white-space: nowrap;
+}
+
+.viewer .top-actions .icon-group {
+    flex: 1 0 auto;
+    justify-content: space-between;
+    gap: 0;
+    margin: 0;
+}
+
+/* 小卡片上让五个图标仍能与常用的中文张数并排；额外的文字只向左扩展。 */
+@media (min-width: 641px) {
+    .viewer .icon-group :deep(.icon-btn) {
+        width: clamp(32px, 2vw, var(--v-btn-size));
+    }
+}
+
+.viewer .icon-group :deep(.icon-btn) {
+    background: transparent;
+    color: var(--tool-ink);
+    border-radius: 8px;
+    backdrop-filter: none;
+    outline-color: var(--tool-ink);
+    outline-offset: -2px;
+}
+
+.viewer .icon-group :deep(.icon-btn.active) {
+    color: var(--tool-active);
+}
+
+.viewer .icon-group :deep(.icon-btn.active:not(.info-btn)),
+.viewer .icon-group :deep(.icon-btn:hover),
+.viewer .icon-group :deep(.icon-btn:focus-visible) {
+    background: var(--tool-hover);
 }
 
 /* 图标按钮组：组内间距统一；与左侧文字按钮之间留出更宽的分组间隔 */
@@ -1106,40 +1153,23 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     height: var(--v-btn-size);
 }
 
-/* 给较长的相册文字、张数和可选的对焦按钮留空间，保持关闭按钮靠右。 */
 @media (max-width: 420px) {
-    .viewer .top-actions {
-        max-width: calc(100% - 2 * (var(--v-card-gap) + var(--tools-inset)));
-        justify-content: flex-end;
-    }
-    .viewer .top-actions,
-    .viewer .top-actions .icon-group {
-        gap: 4px;
-    }
-    .viewer .top-actions .icon-group,
     .viewer .top-actions .counter {
-        margin: 0;
-    }
-    .viewer .top-actions .counter {
-        line-height: 1.2;
-    }
-    .viewer .top-actions :deep(.pill-btn) {
-        padding-inline: 8px;
-        white-space: nowrap;
+        font-size: 14px;
+        word-spacing: -1px;
     }
 }
 
 @media (max-width: 380px) {
     .viewer .top-actions {
-        --tools-inset: 6px;
-        gap: 2px;
-    }
-    .viewer .top-actions .icon-group {
         --v-btn-size: 32px;
-        gap: 2px;
+        padding-inline: 4px;
     }
     .viewer .top-actions :deep(.pill-btn) {
-        padding-inline: 4px;
+        padding-inline: 2px;
+        white-space: normal;
+        text-wrap: balance;
+        line-height: 1.15;
     }
     .viewer .top-actions .counter,
     .viewer .top-actions :deep(.pill-btn) {
@@ -1206,6 +1236,67 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     color: var(--v-text-muted);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+}
+
+.viewer .source-bar {
+    gap: 6px;
+    padding-inline: 4px;
+}
+
+.viewer .source-seg {
+    background: transparent;
+    backdrop-filter: none;
+    padding: 0;
+}
+
+.viewer .source-seg > * {
+    color: inherit;
+    height: var(--v-btn-size);
+    border-radius: 12px;
+    /* 切换文件时文字与实底同时反色，避免过渡到中途两者同色。 */
+    transition: none;
+}
+
+.viewer .source-seg > button:hover {
+    background: var(--tool-hover);
+}
+
+.viewer .source-seg > button.active {
+    background: var(--tool-selected, var(--tool-ink));
+    color: var(--tool-inverse);
+}
+
+.viewer .source-seg > button:focus-visible {
+    outline-color: var(--tool-ink);
+    outline-offset: 1px;
+}
+
+.viewer .source-note {
+    color: inherit;
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.15;
+    padding-right: 5px;
+}
+
+.viewer .source-note:empty {
+    display: none;
+}
+
+/* 同行且空间有限时在两组之间留出间隔，长计数和 RAW 提示各自在组内换行。 */
+@media (min-width: 641px) and (max-width: 900px) {
+    .viewer.has-source {
+        --tools-limit: 376px;
+    }
+    .viewer.has-source .top-actions {
+        max-width: var(--tools-limit);
+    }
+    .viewer .source-bar {
+        max-width: calc(100% - 2 * var(--v-card-gap) - var(--tools-limit) - 10px);
+    }
+    .viewer .source-note {
+        font-size: 13px;
+    }
 }
 
 /* 使用方自带的胶片条（齿孔胶片）高 96px，翻页按钮按它居中 */
@@ -1389,6 +1480,17 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
 
     .source-bar {
         top: calc(var(--v-top-h) + 6px);
+    }
+
+    .viewer .top-actions,
+    .viewer .source-bar {
+        height: 40px;
+        top: calc(var(--v-top-gap) - 2px);
+    }
+
+    .viewer .source-bar {
+        top: calc(var(--v-top-h) + 4px);
+        max-width: calc(100% - 2 * var(--v-card-gap));
     }
 }
 
