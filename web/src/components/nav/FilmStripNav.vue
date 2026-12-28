@@ -1,8 +1,8 @@
 <template>
-  <nav class="film-nav" :class="{ 'no-anim': !ready, 'is-day': day }" aria-label="主导航" :style="{ '--i': shownIndex, '--frames': items.length }">
+  <nav class="film-nav" :class="{ 'no-anim': !ready, 'is-day': day }" :aria-label="ui('主导航')" :style="{ '--i': shownIndex, '--frames': items.length }">
     <div class="strip">
       <RouterLink v-for="(it, i) in items" :key="it.to" :to="it.to" class="frame" :class="{ active: i === shownIndex }">
-        <span class="name">{{ it.label }}</span>
+        <span class="name">{{ isEnglish ? ui(it.label) : it.label.split('').join('　') }}</span>
       </RouterLink>
     </div>
     <!-- 片门标记：固定在视口中央的上下缺口 -->
@@ -16,6 +16,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../composables/uiText'
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
@@ -23,10 +24,10 @@ import { RouterLink, useRoute } from 'vue-router'
 defineProps<{ day?: boolean }>()
 
 const items = [
-  { to: '/gallery', label: '画　廊' },
-  { to: '/albums', label: '相　册' },
-  { to: '/map', label: '足　迹' },
-]
+  { to: '/gallery', label: '画廊' },
+  { to: '/albums', label: '相册' },
+  { to: '/map', label: '足迹' },
+] as const
 
 const route = useRoute()
 // 按路径前缀匹配当前页；未匹配时停在第一格
@@ -186,6 +187,23 @@ let lastIndex: number | null = null
   pointer-events: none;
 }
 .right > :deep(*) { pointer-events: auto; }
+
+.name:lang(en) { letter-spacing: normal; }
+
+/* 选中首尾画格时，其余两格也要留在屏幕内。 */
+.film-nav:lang(en) {
+  --fw: clamp(60px, 17vw, 184px);
+  --fg: clamp(4px, 1.4vw, 12px);
+}
+@media (min-width: 881px) {
+  .film-nav:lang(en) { --fw: min(184px, calc(20vw - 68px)); }
+}
+@media (max-width: 880px) {
+  .film-nav:lang(en) .counter { display: none; }
+}
+@media (max-width: 450px) {
+  .film-nav:lang(en) .name { font-size: 15px; }
+}
 
 .counter {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;

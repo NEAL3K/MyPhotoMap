@@ -22,90 +22,90 @@
 
   <!-- 实时背景参数配置条：位于 .backdrop 外层，可正常点击交互，继承相册外壳配色 -->
   <div v-if="columns.length" class="tuner" :class="{ open: panelOpen }">
-    <div v-if="panelOpen" id="backdrop-tuner-panel" class="tuner-panel" role="region" aria-label="背景走马灯参数配置">
+    <div v-if="panelOpen" id="backdrop-tuner-panel" class="tuner-panel" role="region" :aria-label="ui('背景走马灯参数配置')">
       <div class="tuner-head">
-        <span class="tuner-title">背景走马灯 · {{ modeLabel }}</span>
-        <span v-if="dirty" class="tuner-dirty">未保存</span>
-        <button type="button" class="tuner-close" aria-label="收起背景参数面板" @click="panelOpen = false">
+        <span class="tuner-title">{{ ui('背景走马灯 · {0}', modeLabel) }}</span>
+        <span v-if="dirty" class="tuner-dirty">{{ ui('未保存') }}</span>
+        <button type="button" class="tuner-close" :aria-label="ui('收起背景参数面板')" @click="panelOpen = false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
         </button>
       </div>
 
       <div class="tuner-body">
         <label class="tuner-row">
-          <span class="tuner-label">水平位置</span>
+          <span class="tuner-label">{{ ui('水平位置') }}</span>
           <input v-model.number="tuning.offsetX" class="tuner-range" type="range"
-            :min="BOUNDS.offsetX.min" :max="BOUNDS.offsetX.max" :step="BOUNDS.offsetX.step" aria-label="水平位置" />
+            :min="BOUNDS.offsetX.min" :max="BOUNDS.offsetX.max" :step="BOUNDS.offsetX.step" :aria-label="ui('水平位置')" />
           <span class="tuner-val">{{ tuning.offsetX > 0 ? `+${tuning.offsetX}` : tuning.offsetX }}%</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">显示宽度</span>
+          <span class="tuner-label">{{ ui('显示宽度') }}</span>
           <input v-model.number="tuning.areaWidth" class="tuner-range" type="range"
-            :min="BOUNDS.areaWidth.min" :max="BOUNDS.areaWidth.max" :step="BOUNDS.areaWidth.step" aria-label="显示宽度" />
+            :min="BOUNDS.areaWidth.min" :max="BOUNDS.areaWidth.max" :step="BOUNDS.areaWidth.step" :aria-label="ui('显示宽度')" />
           <span class="tuner-val">{{ tuning.areaWidth }}%</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">列数</span>
+          <span class="tuner-label">{{ ui('列数') }}</span>
           <input v-model.number="tuning.cols" class="tuner-range" type="range"
-            :min="BOUNDS.cols.min" :max="BOUNDS.cols.max" :step="BOUNDS.cols.step" aria-label="列数" />
+            :min="BOUNDS.cols.min" :max="BOUNDS.cols.max" :step="BOUNDS.cols.step" :aria-label="ui('列数')" />
           <span class="tuner-val">{{ tuning.cols }}</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">每列宽度</span>
+          <span class="tuner-label">{{ ui('每列宽度') }}</span>
           <input v-model.number="tuning.colWidth" class="tuner-range" type="range"
-            :min="BOUNDS.colWidth.min" :max="BOUNDS.colWidth.max" :step="BOUNDS.colWidth.step" aria-label="每列宽度" />
+            :min="BOUNDS.colWidth.min" :max="BOUNDS.colWidth.max" :step="BOUNDS.colWidth.step" :aria-label="ui('每列宽度')" />
           <span class="tuner-val">{{ tuning.colWidth }}px</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">图片高度</span>
+          <span class="tuner-label">{{ ui('图片高度') }}</span>
           <input v-model.number="tuning.heightScale" class="tuner-range" type="range"
-            :min="BOUNDS.heightScale.min" :max="BOUNDS.heightScale.max" :step="BOUNDS.heightScale.step" aria-label="图片高度" />
+            :min="BOUNDS.heightScale.min" :max="BOUNDS.heightScale.max" :step="BOUNDS.heightScale.step" :aria-label="ui('图片高度')" />
           <span class="tuner-val">{{ tuning.heightScale.toFixed(2) }}x</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">背景模糊</span>
+          <span class="tuner-label">{{ ui('背景模糊') }}</span>
           <input v-model.number="tuning.blur" class="tuner-range" type="range"
-            :min="BOUNDS.blur.min" :max="BOUNDS.blur.max" :step="BOUNDS.blur.step" aria-label="背景模糊" />
+            :min="BOUNDS.blur.min" :max="BOUNDS.blur.max" :step="BOUNDS.blur.step" :aria-label="ui('背景模糊')" />
           <span class="tuner-val">{{ tuning.blur }}px</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">不透明度</span>
+          <span class="tuner-label">{{ ui('不透明度') }}</span>
           <input v-model.number="tuning.opacity" class="tuner-range" type="range"
-            :min="BOUNDS.opacity.min" :max="BOUNDS.opacity.max" :step="BOUNDS.opacity.step" aria-label="不透明度" />
+            :min="BOUNDS.opacity.min" :max="BOUNDS.opacity.max" :step="BOUNDS.opacity.step" :aria-label="ui('不透明度')" />
           <span class="tuner-val">{{ tuning.opacity.toFixed(2) }}</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">亮度</span>
+          <span class="tuner-label">{{ ui('亮度') }}</span>
           <input v-model.number="tuning.brightness" class="tuner-range" type="range"
-            :min="BOUNDS.brightness.min" :max="BOUNDS.brightness.max" :step="BOUNDS.brightness.step" aria-label="亮度" />
+            :min="BOUNDS.brightness.min" :max="BOUNDS.brightness.max" :step="BOUNDS.brightness.step" :aria-label="ui('亮度')" />
           <span class="tuner-val">{{ tuning.brightness.toFixed(2) }}x</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">中间浓度</span>
+          <span class="tuner-label">{{ ui('中间浓度') }}</span>
           <input v-model.number="tuning.midDensity" class="tuner-range" type="range"
-            :min="BOUNDS.midDensity.min" :max="BOUNDS.midDensity.max" :step="BOUNDS.midDensity.step" aria-label="中间浓度" />
+            :min="BOUNDS.midDensity.min" :max="BOUNDS.midDensity.max" :step="BOUNDS.midDensity.step" :aria-label="ui('中间浓度')" />
           <span class="tuner-val">{{ tuning.midDensity.toFixed(2) }}</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">顶部渐隐高度</span>
+          <span class="tuner-label">{{ ui('顶部渐隐高度') }}</span>
           <input v-model.number="tuning.topFade" class="tuner-range" type="range"
-            :min="BOUNDS.topFade.min" :max="BOUNDS.topFade.max" :step="BOUNDS.topFade.step" aria-label="顶部渐隐高度" />
+            :min="BOUNDS.topFade.min" :max="BOUNDS.topFade.max" :step="BOUNDS.topFade.step" :aria-label="ui('顶部渐隐高度')" />
           <span class="tuner-val">{{ tuning.topFade }}%</span>
         </label>
 
         <label class="tuner-row">
-          <span class="tuner-label">四周渐隐</span>
+          <span class="tuner-label">{{ ui('四周渐隐') }}</span>
           <input v-model.number="tuning.edgeFade" class="tuner-range" type="range"
-            :min="BOUNDS.edgeFade.min" :max="BOUNDS.edgeFade.max" :step="BOUNDS.edgeFade.step" aria-label="四周渐隐" />
+            :min="BOUNDS.edgeFade.min" :max="BOUNDS.edgeFade.max" :step="BOUNDS.edgeFade.step" :aria-label="ui('四周渐隐')" />
           <span class="tuner-val">{{ tuning.edgeFade.toFixed(2) }}</span>
         </label>
       </div>
@@ -114,25 +114,25 @@
 
       <div class="tuner-foot">
         <button type="button" class="tuner-btn" :class="{ primary: dirty }" :disabled="!dirty || saving"
-          :aria-label="`保存${modeLabel}背景参数`"
-          v-tooltip="dirty ? `保存${modeLabel}参数：所有浏览器和设备都会使用这套` : ''"
+          :aria-label="ui('保存{0}背景参数', modeLabel)"
+          v-tooltip="dirty ? ui('保存{0}参数：所有浏览器和设备都会使用这套', modeLabel) : ''"
           @click="saveParams">
-          {{ saving ? '保存中…' : dirty ? '保存' : '已保存' }}
+          {{ saving ? ui('保存中…') : dirty ? ui('保存') : ui('已保存') }}
         </button>
-        <button type="button" class="tuner-btn" :disabled="!dirty || saving" v-tooltip="dirty ? `撤销未保存的改动，回到${modeLabel}上次保存的值` : ''"
-          @click="resetTuning">重置</button>
+        <button type="button" class="tuner-btn" :disabled="!dirty || saving" v-tooltip="dirty ? ui('撤销未保存的改动，回到{0}上次保存的值', modeLabel) : ''"
+          @click="resetTuning">{{ ui('重置') }}</button>
       </div>
     </div>
 
     <button type="button" class="tuner-trigger" :aria-expanded="panelOpen" aria-controls="backdrop-tuner-panel"
-      aria-label="调整背景走马灯参数" @click="panelOpen = !panelOpen">
+      :aria-label="ui('调整背景走马灯参数')" @click="panelOpen = !panelOpen">
       <svg viewBox="0 0 20 20" aria-hidden="true">
         <path d="M3 6h14M3 10h14M3 14h14" />
         <circle cx="7" cy="6" r="1.8" />
         <circle cx="13" cy="10" r="1.8" />
         <circle cx="9" cy="14" r="1.8" />
       </svg>
-      <span>背景调参</span>
+      <span>{{ ui('背景调参') }}</span>
     </button>
   </div>
 </template>
@@ -144,6 +144,7 @@ let cache: { sig: string; baseCols: Tile[][] } | null = null
 </script>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { takenMs } from '../../utils/localDay'
 /**
  * 相册墙（L1）的背景。只用缩略图，绝不读原图；照片库没有照片时不渲染。
@@ -275,7 +276,7 @@ const tunings = reactive<TuningSet>({ dark: { ...DEFAULTS.dark }, light: { ...DE
 const saved = reactive<Record<Mode, Tuning | null>>({ dark: null, light: null })
 // 面板与背景只作用于当前日夜模式的那一套
 const tuning = computed(() => tunings[colorMode.value])
-const modeLabel = computed(() => (colorMode.value === 'dark' ? '夜间' : '日间'))
+const modeLabel = computed(() => (colorMode.value === 'dark' ? ui('夜间') : ui('日间')))
 // 重置与"是否有改动"的基准：上次保存的值，没保存过就是出厂默认值
 const baseline = computed(() => saved[colorMode.value] ?? DEFAULTS[colorMode.value])
 const dirty = computed(() => !sameTuning(tuning.value, baseline.value))
@@ -313,7 +314,7 @@ async function saveParams() {
     saved[mode] = all[mode] ? parseTuning(all[mode], mode) : sent
     clearLocalTuning()
   } catch (e) {
-    saveError.value = `保存失败：${e instanceof Error ? e.message : '未知错误'}。改动未丢失，可重新保存。`
+    saveError.value = ui('保存失败：{0}。改动未丢失，可重新保存。', e instanceof Error ? e.message : ui('未知错误'))
   } finally {
     saving.value = false
   }

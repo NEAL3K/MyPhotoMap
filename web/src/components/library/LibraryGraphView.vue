@@ -3,20 +3,20 @@
     <!-- 顶部栏 -->
     <div v-if="mode === 'all'" class="lgv-all-head">
       <div class="lgv-all-top">
-        <button type="button" class="lgv-back" aria-label="返回图库详情" @click="emit('close')">
+        <button type="button" class="lgv-back" :aria-label="ui('返回图库详情')" @click="emit('close')">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
-        <h3 class="lgv-all-title">全部图库 · {{ libs.length }} 个</h3>
+        <h3 class="lgv-all-title">{{ ui('全部图库 · {0} 个', libs.length) }}</h3>
       </div>
       <p class="lgv-all-sub">
-        {{ agg.photos.toLocaleString() }} 张 · 原图 {{ formatSize(agg.origBytes) }}
+        {{ ui('{0} 张 · 原图 {1}', agg.photos.toLocaleString(), formatSize(agg.origBytes)) }}
       </p>
       <div class="lgv-scope-bar">
         <button ref="scopeBtnRef" type="button" class="lgv-scope-btn" :class="{ open: scopeOpen }"
           aria-haspopup="dialog" :aria-expanded="scopeOpen" :aria-label="scopeLabelText"
           @click.stop="scopeOpen = !scopeOpen">
-          <span class="lgv-scope-k">范围：</span>
+          <span class="lgv-scope-k">{{ ui('范围：') }}</span>
           <span class="lgv-scope-v">{{ scopeValueText }}</span>
           <svg class="lgv-scope-caret" :class="{ open: scopeOpen }" viewBox="0 0 16 16" width="12" height="12"
             fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
@@ -27,18 +27,18 @@
       <!-- 范围选择浮层（样式沿用 RowMenu / 弹窗规范） -->
       <Teleport to="body">
         <div v-if="scopeOpen" ref="scopePopRef" class="settings-dialog lgv-pop lgv-scope-pop"
-          role="dialog" aria-label="选择统计和操作的图库范围" @click.stop>
+          role="dialog" :aria-label="ui('选择统计和操作的图库范围')" @click.stop>
           <div class="lgv-scope-top">
-            <span class="lgv-scope-count">已选 {{ selectedKeys.size }} / {{ libs.length }}</span>
+            <span class="lgv-scope-count">{{ ui('已选 {0} / {1}', selectedKeys.size, libs.length) }}</span>
             <div class="lgv-scope-acts">
               <button type="button" class="lgv-scope-act" :disabled="selectedKeys.size === libs.length"
-                @click="selectAllScope">全选</button>
+                @click="selectAllScope">{{ ui('全选') }}</button>
               <span class="lgv-scope-dot" aria-hidden="true">·</span>
               <button type="button" class="lgv-scope-act" :disabled="selectedKeys.size === 0"
-                @click="clearScope">清空</button>
+                @click="clearScope">{{ ui('清空') }}</button>
             </div>
           </div>
-          <div class="lgv-scope-list" role="group" aria-label="图库列表">
+          <div class="lgv-scope-list" role="group" :aria-label="ui('图库列表')">
             <button v-for="l in libs" :key="keyOf(l)" type="button" class="lgv-scope-item"
               role="checkbox" :aria-checked="selectedKeys.has(keyOf(l)) ? 'true' : 'false'"
               @click="toggleChip(keyOf(l))">
@@ -49,14 +49,14 @@
                 </svg>
               </span>
               <span class="lgv-scope-name" v-tooltip.overflow="nameOf(l)">{{ nameOf(l) }}</span>
-              <span class="lgv-scope-num">{{ l.photoCount.toLocaleString() }} 张</span>
+              <span class="lgv-scope-num">{{ ui('{0} 张', l.photoCount.toLocaleString()) }}</span>
             </button>
           </div>
         </div>
       </Teleport>
     </div>
     <div v-else ref="singleHeadRef" class="lgv-single-head">
-      <h4 class="lgv-single-title">空间与维护</h4>
+      <h4 class="lgv-single-title">{{ ui('空间与维护') }}</h4>
     </div>
 
     <!-- 空间条：悬停或选中节点时对应色块提亮、其他压暗；点某一段等于点对应节点 -->
@@ -69,7 +69,7 @@
     <!-- 派生关系树（从「原图」开始，节点固定，拖圆点连线或断开开关功能） -->
     <div ref="canvasRef" class="lgv-canvas" :class="{ 'has-card': !!selectedNode, 'is-dragging': !!dragState }">
       <svg ref="svgRef" class="lgv-svg" :viewBox="`0 0 ${VIEW_W} ${VIEW_H}`"
-        :aria-label="mode === 'all' ? '全部图库派生关系图' : '派生关系图'"
+        :aria-label="mode === 'all' ? ui('全部图库派生关系图') : ui('派生关系图')"
         @pointermove="onSvgPointerMove"
         @pointerup="onSvgPointerUp"
         @pointercancel="onSvgPointerCancel">
@@ -127,8 +127,8 @@
           class="lgv-half-ball" :class="{ dimmed: hlState(e.key) === 'dim' }"
           :transform="`translate(${e.split!.point.x}, ${e.split!.point.y})`"
           role="button" tabindex="0"
-          :aria-label="`${nodeTitleOf(e.key)}已开启 ${e.wire.onCount} / ${e.wire.total} 个图库，拖到节点可全部开启`"
-          v-tooltip="'部分图库已开启；从这里连线到节点可全部开启'"
+          :aria-label="ui('{0}已开启 {1} / {2} 个图库，拖到节点可全部开启', nodeTitleOf(e.key), e.wire.onCount, e.wire.total)"
+          v-tooltip="ui('部分图库已开启；从这里连线到节点可全部开启')"
           @pointerdown.stop.prevent="startPartialDrag($event, e)">
           <circle r="18" fill="transparent" />
           <text class="lgv-half-count" y="-14" text-anchor="middle">{{ e.wire.onCount }}/{{ e.wire.total }}</text>
@@ -142,7 +142,7 @@
           class="lgv-branch-pill" :class="{ dimmed: hlState(e.key) === 'dim' }"
           :transform="`translate(${e.split!.point.x}, ${e.split!.point.y})`">
           <rect x="-18" y="-9.5" width="36" height="19" rx="9.5" class="lgv-branch-pill-bg" />
-          <text class="lgv-branch-pill-txt" y="3.5" text-anchor="middle">{{ e.wire.onCount }} 个</text>
+          <text class="lgv-branch-pill-txt" y="3.5" text-anchor="middle">{{ ui('{0} 个', e.wire.onCount) }}</text>
         </g>
 
         <!-- ===== 输出圆点（节点右边缘中间） ===== -->
@@ -182,14 +182,14 @@
 
       <!-- 图例 -->
       <div class="lgv-legend" aria-hidden="true">
-        <span><i class="sw solid"></i>已开启</span>
+        <span><i class="sw solid"></i>{{ ui('已开启') }}</span>
         <span>
           <svg class="lgv-leg-ico" viewBox="0 0 14 14" width="12" height="12" aria-hidden="true">
             <circle cx="7" cy="7" r="6" class="lgv-lock-bg" />
             <rect x="4.5" y="6.8" width="5" height="3.8" rx="0.8" class="lgv-lock-ico" />
             <path d="M5.6 6.8V5.6a1.4 1.4 0 0 1 2.8 0v1.2" class="lgv-lock-ico" />
           </svg>
-          不可关闭
+          {{ ui('不可关闭') }}
         </span>
         <span>
           <svg class="lgv-leg-ico" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
@@ -197,10 +197,10 @@
             <circle cx="6" cy="6" r="5" class="lgv-hb-dark" clip-path="url(#lgv-leg-half-right)" />
             <circle cx="6" cy="6" r="5" class="lgv-hb-stroke" />
           </svg>
-          部分图库已开启
+          {{ ui('部分图库已开启') }}
         </span>
-        <span><i class="sw run"></i>运行中</span>
-        <span class="lgv-legend-hint">点节点看详情 · 拖圆点开启或关闭</span>
+        <span><i class="sw run"></i>{{ ui('运行中') }}</span>
+        <span class="lgv-legend-hint">{{ ui('点节点看详情 · 拖圆点开启或关闭') }}</span>
       </div>
     </div>
 
@@ -247,6 +247,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 import LibraryGraphCard, { type CacheKind, type GraphNodeKey } from './LibraryGraphCard.vue'
@@ -322,11 +323,11 @@ let stopScopeFloat: (() => void) | undefined
 const scopeValueText = computed(() => {
   const n = selectedKeys.value.size
   const total = props.libs.length
-  if (n === 0) return '未选择图库'
-  if (n === total) return `全部 ${total} 个图库`
-  return `${n} / ${total} 个图库`
+  if (n === 0) return ui('未选择图库')
+  if (n === total) return ui('全部 {0} 个图库', total)
+  return ui('{0} / {1} 个图库', n, total)
 })
-const scopeLabelText = computed(() => `范围：${scopeValueText.value}，点击切换选择的图库`)
+const scopeLabelText = computed(() => ui('范围：{0}，点击切换选择的图库', scopeValueText.value))
 
 async function placeScopePop() {
   const anchor = scopeBtnRef.value
@@ -671,11 +672,11 @@ const agg = computed(() => {
     const s = kindState(p)
     return s === 'gap' ? 'warn' : s === 'done' ? 'ok' : 'muted'
   }
-  const progress = (p: typeof thumb, gap = `差 ${p.fill.toLocaleString()}`) => {
+  const progress = (p: typeof thumb, gap = ui('差 {0}', p.fill.toLocaleString())) => {
     const s = kindState(p)
-    if (s === 'counting') return p.busy ?? '统计中…'
+    if (s === 'counting') return p.busy ?? ui('统计中…')
     if (s === 'gap') return gap
-    return s === 'blocked' ? `${blockedLabel(p.key)} ${p.blocked.toLocaleString()}` : '已完成'
+    return s === 'blocked' ? `${blockedLabel(p.key)} ${p.blocked.toLocaleString()}` : ui('已完成')
   }
 
   return {
@@ -687,7 +688,7 @@ const agg = computed(() => {
       bytes: thumbBytes,
       ...taskProgress('thumb', rootSet),
       dotTone: cacheDot('on', thumb),
-      desc: thumb.busy ?? `${formatBytes(thumbBytes)} · ${thumb.total === 0 ? '无照片' : progress(thumb)}`,
+      desc: thumb.busy ?? `${formatBytes(thumbBytes)} · ${thumb.total === 0 ? ui('无照片') : progress(thumb)}`,
     },
     mini: {
       state: miniState,
@@ -695,8 +696,8 @@ const agg = computed(() => {
       ...taskProgress('mini-thumb', rootSet),
       dotTone: cacheDot(miniState, mini),
       desc: miniState === 'off'
-        ? '已关闭'
-        : mini.busy ?? `${formatBytes(miniBytes)} · ${mini.total === 0 ? '无照片' : progress(mini)}`,
+        ? ui('已关闭')
+        : mini.busy ?? `${formatBytes(miniBytes)} · ${mini.total === 0 ? ui('无照片') : progress(mini)}`,
     },
     hash: {
       state: hashState,
@@ -704,8 +705,8 @@ const agg = computed(() => {
       ...taskProgress('thumbhash', rootSet),
       dotTone: cacheDot(hashState, hash),
       desc: hashState === 'off'
-        ? '已关闭'
-        : hash.busy ?? `${formatBytes(hashBytes)} · ${hash.total === 0 ? '无照片' : progress(hash)}`,
+        ? ui('已关闭')
+        : hash.busy ?? `${formatBytes(hashBytes)} · ${hash.total === 0 ? ui('无照片') : progress(hash)}`,
     },
     heic: {
       state: heicState,
@@ -713,9 +714,9 @@ const agg = computed(() => {
       ...taskProgress('heic', rootSet),
       dotTone: cacheDot(heicState, heic),
       desc: heicState === 'off'
-        ? '已关闭'
+        ? ui('已关闭')
         : heic.total === 0
-          ? '无 HEIC 照片'
+          ? ui('无 HEIC 照片')
           : heic.busy ?? `${formatBytes(heicBytes)} · ${progress(heic, `${heic.done}/${heic.total}`)}`,
     },
     preview: {
@@ -727,8 +728,8 @@ const agg = computed(() => {
       ...taskProgress('preview', rootSet),
       dotTone: null,
       desc: pvOff
-        ? '已关闭'
-        : `${formatBytes(pvSplit.totalBytes)} · ${pvSplit.activeCount} 个图库`,
+        ? ui('已关闭')
+        : ui('{0} · {1} 个图库', formatBytes(pvSplit.totalBytes), pvSplit.activeCount),
     },
     pvEager: {
       empty: pvSplit.eagerLibs.length === 0,
@@ -741,8 +742,8 @@ const agg = computed(() => {
       desc: pvOff
         ? '—'
         : pvSplit.eagerLibs.length === 0
-          ? '暂无图库'
-          : pvSplit.eagerBusy ?? `${formatBytes(pvSplit.eagerBytes)} · ${pvSplit.eagerCounting ? '统计中…' : `${pvSplit.eagerDone.toLocaleString()}/${pvSplit.eagerTotal.toLocaleString()}${blockedNote('preview', pvSplit.eagerBlocked)}`}`,
+          ? ui('暂无图库')
+          : pvSplit.eagerBusy ?? `${formatBytes(pvSplit.eagerBytes)} · ${pvSplit.eagerCounting ? ui('统计中…') : `${pvSplit.eagerDone.toLocaleString()}/${pvSplit.eagerTotal.toLocaleString()}${blockedNote('preview', pvSplit.eagerBlocked)}`}`,
     },
     pvOnDemand: {
       empty: pvSplit.onDemandLibs.length === 0,
@@ -753,18 +754,18 @@ const agg = computed(() => {
       desc: pvOff
         ? '—'
         : pvSplit.onDemandLibs.length === 0
-          ? '暂无图库'
-          : pvSplit.onDemandBusy ?? `${formatBytes(pvSplit.onDemandBytes)} · ${pvSplit.onDemandCounting ? '统计中…' : `${pvSplit.onDemandDone.toLocaleString()} 张`}`,
+          ? ui('暂无图库')
+          : pvSplit.onDemandBusy ?? `${formatBytes(pvSplit.onDemandBytes)} · ${pvSplit.onDemandCounting ? ui('统计中…') : ui('{0} 张', pvSplit.onDemandDone.toLocaleString())}`,
     },
     geo: {
       state: geoState,
       ...taskProgress('geocode', rootSet),
       dotTone: dotOf(geoState, namedGroups, placeGroups),
       desc: geoState === 'off'
-        ? '已关闭'
+        ? ui('已关闭')
         : placeGroups === 0
-          ? '无 GPS 地点'
-          : `已有 ${namedGroups}/${placeGroups}`,
+          ? ui('无 GPS 地点')
+          : ui('已有 {0}/{1}', namedGroups, placeGroups),
     },
   }
 })
@@ -851,44 +852,44 @@ const nodes = computed<NodeSpec[]>(() => {
   return [
     {
       key: 'orig', accent: 'sc-orig', x: ORIG_X, y: ORIG_Y, w: ORIG_W, h: ORIG_H, cy: ORIG_CY, r: ORIG_R, dotR: 4.5,
-      title: '原图', sub: `${formatSize(a.origBytes)} · ${a.photos.toLocaleString()} 张`,
-      aria: '原图：点击查看详情与扫描', off: false, ring: { on: a.scan.running, progress: a.scan.progress }, dot: null,
+      title: ui('原图'), sub: ui('{0} · {1} 张', formatSize(a.origBytes), a.photos.toLocaleString()),
+      aria: ui('原图：点击查看详情与扫描'), off: false, ring: { on: a.scan.running, progress: a.scan.progress }, dot: null,
     },
     {
-      key: 'thumb', accent: 'sc-thumb', ...c2, ...posThumb, title: '缩略图', sub: a.thumb.desc,
-      aria: '缩略图：点击管理文件', off: false, ring: { on: a.thumb.running, progress: a.thumb.progress }, dot: a.thumb.dotTone,
+      key: 'thumb', accent: 'sc-thumb', ...c2, ...posThumb, title: ui('缩略图'), sub: a.thumb.desc,
+      aria: ui('缩略图：点击管理文件'), off: false, ring: { on: a.thumb.running, progress: a.thumb.progress }, dot: a.thumb.dotTone,
     },
     {
-      key: 'heic', accent: 'sc-heic', ...c2, ...posHeic, title: 'HEIC 转换', sub: a.heic.desc,
-      aria: 'HEIC 转换：点击管理文件', off: isWireDisconnected('heic', ws), ring: { on: a.heic.running, progress: a.heic.progress }, dot: a.heic.dotTone,
+      key: 'heic', accent: 'sc-heic', ...c2, ...posHeic, title: ui('HEIC 转换'), sub: a.heic.desc,
+      aria: ui('HEIC 转换：点击管理文件'), off: isWireDisconnected('heic', ws), ring: { on: a.heic.running, progress: a.heic.progress }, dot: a.heic.dotTone,
     },
     {
-      key: 'preview', accent: 'sc-preview', ...c2, ...posPreview, title: '高像素预览', sub: a.preview.desc,
-      aria: '高像素预览：点击管理文件', off: isWireDisconnected('preview', ws), ring: { on: a.preview.running, progress: a.preview.progress }, dot: null,
+      key: 'preview', accent: 'sc-preview', ...c2, ...posPreview, title: ui('高像素预览'), sub: a.preview.desc,
+      aria: ui('高像素预览：点击管理文件'), off: isWireDisconnected('preview', ws), ring: { on: a.preview.running, progress: a.preview.progress }, dot: null,
     },
     {
-      key: 'preview-eager', accent: 'sc-preview', ...c3, ...posPvEager, title: '常驻', sub: a.pvEager.desc,
-      aria: '常驻高像素预览：点击管理常驻图库', off: isWireDisconnected('preview-eager', ws), ring: { on: a.preview.running && !a.pvEager.empty, progress: a.preview.progress }, dot: a.pvEager.dotTone,
+      key: 'preview-eager', accent: 'sc-preview', ...c3, ...posPvEager, title: ui('常驻'), sub: a.pvEager.desc,
+      aria: ui('常驻高像素预览：点击管理常驻图库'), off: isWireDisconnected('preview-eager', ws), ring: { on: a.preview.running && !a.pvEager.empty, progress: a.preview.progress }, dot: a.pvEager.dotTone,
     },
     {
-      key: 'preview-on-demand', accent: 'sc-preview', ...c3, ...posPvOnDemand, title: '按需', sub: a.pvOnDemand.desc,
-      aria: '按需高像素预览：点击管理按需图库与缓存上限', off: isWireDisconnected('preview-on-demand', ws), ring: { on: false, progress: 0 }, dot: a.pvOnDemand.dotTone,
+      key: 'preview-on-demand', accent: 'sc-preview', ...c3, ...posPvOnDemand, title: ui('按需'), sub: a.pvOnDemand.desc,
+      aria: ui('按需高像素预览：点击管理按需图库与缓存上限'), off: isWireDisconnected('preview-on-demand', ws), ring: { on: false, progress: 0 }, dot: a.pvOnDemand.dotTone,
     },
     {
-      key: 'gps', accent: 'sc-gps', ...c2, ...posGps, title: '位置 GPS', sub: `带 GPS ${a.gpsPct}%`,
-      aria: '位置 GPS：点击查看详情', off: false, ring: { on: false, progress: 0 }, dot: null,
+      key: 'gps', accent: 'sc-gps', ...c2, ...posGps, title: ui('位置 GPS'), sub: ui('带 GPS {0}%', a.gpsPct),
+      aria: ui('位置 GPS：点击查看详情'), off: false, ring: { on: false, progress: 0 }, dot: null,
     },
     {
-      key: 'mini-thumb', accent: 'sc-mini', ...c3, ...posMini, title: '迷你缩略图', sub: a.mini.desc,
-      aria: '迷你缩略图：点击管理文件', off: isWireDisconnected('mini-thumb', ws), ring: { on: a.mini.running, progress: a.mini.progress }, dot: a.mini.dotTone,
+      key: 'mini-thumb', accent: 'sc-mini', ...c3, ...posMini, title: ui('迷你缩略图'), sub: a.mini.desc,
+      aria: ui('迷你缩略图：点击管理文件'), off: isWireDisconnected('mini-thumb', ws), ring: { on: a.mini.running, progress: a.mini.progress }, dot: a.mini.dotTone,
     },
     {
-      key: 'thumbhash', accent: 'sc-hash', ...c3, ...posHash, title: '占位图', sub: a.hash.desc,
-      aria: '占位图：点击管理文件', off: isWireDisconnected('thumbhash', ws), ring: { on: a.hash.running, progress: a.hash.progress }, dot: a.hash.dotTone,
+      key: 'thumbhash', accent: 'sc-hash', ...c3, ...posHash, title: ui('占位图'), sub: a.hash.desc,
+      aria: ui('占位图：点击管理文件'), off: isWireDisconnected('thumbhash', ws), ring: { on: a.hash.running, progress: a.hash.progress }, dot: a.hash.dotTone,
     },
     {
-      key: 'geocode', accent: 'sc-info', ...c3, ...posGeo, title: '地名', sub: a.geo.desc,
-      aria: '地名：点击管理查询', off: isWireDisconnected('geocode', ws), ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
+      key: 'geocode', accent: 'sc-info', ...c3, ...posGeo, title: ui('地名'), sub: a.geo.desc,
+      aria: ui('地名：点击管理查询'), off: isWireDisconnected('geocode', ws), ring: { on: a.geo.running, progress: a.geo.progress }, dot: a.geo.dotTone,
     },
   ]
 })
@@ -943,11 +944,11 @@ const totalCacheBytes = computed(
 const barItems = computed<StorageBarItem[]>(() => {
   const { thumb, mini, hash, heic, preview } = agg.value
   return [
-    { key: 'thumb', label: '缩略图', tone: 'sc-thumb', bytes: thumb.bytes, running: thumb.running },
-    { key: 'mini-thumb', label: '迷你缩略图', tone: 'sc-mini', bytes: mini.bytes, running: mini.running },
-    { key: 'thumbhash', label: '占位图', tone: 'sc-hash', bytes: hash.bytes, running: hash.running },
-    { key: 'heic', label: 'HEIC 转换', tone: 'sc-heic', bytes: heic.bytes, running: heic.running },
-    { key: 'preview', label: '高像素预览', tone: 'sc-preview', bytes: preview.bytes, running: preview.running },
+    { key: 'thumb', label: ui('缩略图'), tone: 'sc-thumb', bytes: thumb.bytes, running: thumb.running },
+    { key: 'mini-thumb', label: ui('迷你缩略图'), tone: 'sc-mini', bytes: mini.bytes, running: mini.running },
+    { key: 'thumbhash', label: ui('占位图'), tone: 'sc-hash', bytes: hash.bytes, running: hash.running },
+    { key: 'heic', label: ui('HEIC 转换'), tone: 'sc-heic', bytes: heic.bytes, running: heic.running },
+    { key: 'preview', label: ui('高像素预览'), tone: 'sc-preview', bytes: preview.bytes, running: preview.running },
   ]
 })
 

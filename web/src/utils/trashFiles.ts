@@ -1,3 +1,4 @@
+import { ui, isEnglish } from '../composables/uiText'
 export type TrashFiles = 'both' | 'jpg' | 'raw' | 'none'
 export type FileKey = 'jpg' | 'raw'
 export type FileKind = FileKey | 'other'
@@ -27,6 +28,7 @@ export function deletion(items: { id: string; kinds: FileKind[]; uncertain?: boo
 
 /** 确认和完成删除时共用：有几个 JPG、几个 RAW、几个其他格式 */
 export function filesText(counts: { jpg: number; raw: number; other: number }, verb: '将' | '已' = '将'): string {
-  const parts = [counts.jpg && `${counts.jpg} 个 JPG`, counts.raw && `${counts.raw} 个 RAW`, counts.other && `${counts.other} 个其他格式文件`].filter(Boolean)
+  const parts = [counts.jpg && ui('{0} 个 JPG', counts.jpg), counts.raw && ui('{0} 个 RAW', counts.raw), counts.other && ui('{0} 个其他格式文件', counts.other)].filter(Boolean)
+  if (isEnglish.value) return `${verb === '将' ? 'Move' : 'Moved'} ${parts.join(', ')} to the Windows Recycle Bin`
   return `${parts.join('、')}${counts.other ? '' : ' '}${verb}放入 Windows 回收站`
 }

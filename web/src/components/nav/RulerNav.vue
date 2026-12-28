@@ -2,7 +2,7 @@
   <nav
     class="ruler-nav"
     :class="{ 'no-anim': !ready, 'is-day': day && !dual, 'is-dual': dual, legible: !day || dual }"
-    aria-label="主导航"
+    :aria-label="ui('主导航')"
   >
     <!-- 交互与无障碍层：承载全部点击、悬停、键盘焦点与读屏；
          单层模式下直接承担渲染，双层模式下仅负责交互（文字与刻度由下方两层精确互补裁剪渲染，避免半透明透底与跳变） -->
@@ -19,7 +19,7 @@
           @mouseenter="hoveredIndex = i"
           @mouseleave="hoveredIndex = null"
         >
-          {{ it.label }}
+          {{ ui(it.label) }}
         </RouterLink>
       </div>
       <div class="ticks" aria-hidden="true">
@@ -51,7 +51,7 @@
               :key="it.to"
               class="label"
               :class="{ active: i === activeIndex, hovered: i === hoveredIndex }"
-            >{{ it.label }}</span>
+            >{{ ui(it.label) }}</span>
           </div>
           <div class="ticks">
             <span v-for="t in ticks" :key="t.k" :style="{ left: t.left, height: t.h }"></span>
@@ -75,7 +75,7 @@
               :key="it.to"
               class="label"
               :class="{ active: i === activeIndex, hovered: i === hoveredIndex }"
-            >{{ it.label }}</span>
+            >{{ ui(it.label) }}</span>
           </div>
           <div class="ticks">
             <span v-for="t in ticks" :key="t.k" :style="{ left: t.left, height: t.h }"></span>
@@ -88,6 +88,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { rulerLayout } from '../../utils/rulerLayout'
@@ -121,7 +122,7 @@ const items = [
   { to: '/gallery', label: '画廊' },
   { to: '/albums', label: '相册' },
   { to: '/map', label: '足迹' },
-]
+] as const
 
 const { ticks, centers } = rulerLayout(items.length)
 
@@ -232,6 +233,18 @@ let lastIndex: number | null = null
   color: var(--rn-muted);
   transition: color 0.3s ease;
 }
+@media (max-width: 800px) {
+  .ruler-nav:lang(en):has(.right button) .scale {
+    left: calc(50% - 40px);
+    width: min(72%, calc(100% - 150px));
+  }
+}
+
+.label:lang(en) {
+  letter-spacing: normal;
+  padding-inline: 4px;
+}
+
 .label:hover,
 .label.hovered,
 .label.active { color: var(--rn-ink); }

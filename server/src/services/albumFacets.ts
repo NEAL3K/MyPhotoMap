@@ -89,6 +89,7 @@ export type PlaceNode = {
 export type PlaceGroupFacet = {
   id: number
   label: string
+  unnamed?: true // 仅在 label 是系统生成的地点组编号时标记，保留旧客户端使用的 label
   country: string | null
   city: string | null
   startTime: string | null // 这组最早、最晚那两张照片的钟点（供同名地点组区分）
@@ -161,6 +162,7 @@ export type StaleFilterValue = {
   value: string | number
   subValue?: string // 仅 cameraLenses：镜头名，空串表示 noLens
   label: string
+  unnamed?: true // 仅 placeGroupIds，含已不存在的地点组
 }
 
 export type AlbumFacetsResult = {
@@ -243,16 +245,21 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
   const groupRows = db
     .prepare(`SELECT id, ${GROUP_NAME_SQL('place_groups')} AS name, city, country, startTime, endTime FROM place_groups`)
     .all() as PlaceGroupRow[]
-  const groupMeta = new Map<number, { label: string; country: string | null; city: string | null; startTime: string | null; endTime: string | null }>()
+  const groupMeta = new Map<number, PlaceGroupRow>()
   for (const g of groupRows) {
-    const label = g.name?.trim() || `地点组 #${g.id}`
     groupMeta.set(g.id, {
-      label,
+      id: g.id,
+      name: g.name?.trim() || null,
       country: g.country?.trim() || null,
       city: g.city?.trim() || null,
       startTime: g.startTime || null,
       endTime: g.endTime || null,
     })
+  }
+
+  function groupLabel(id: number): Pick<PlaceGroupFacet, 'label' | 'unnamed'> {
+    const name = groupMeta.get(id)?.name
+    return name ? { label: name } : { label: `地点组 #${id}`, unnamed: true }
   }
 
   // 每项条件一列。放宽建议按「项」计数：一个维度是一项（值为它的位），每个文件名条件单独是一项（值为 -(序号+1)）
@@ -551,7 +558,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       const meta = groupMeta.get(id)
       return {
         id,
-        label: meta?.label ?? `地点组 #${id}`,
+        ...groupLabel(id),
         country: meta?.country ?? null,
         city: meta?.city ?? null,
         startTime: groupStartWall.get(id) ?? null,
@@ -597,7 +604,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       for (const v of f[field] ?? []) if (gone({ [field]: [v] })) staleValues.push({ dim: 'place', field, value: v, label: v })
     }
     for (const id of f.placeGroupIds ?? []) {
-      if (gone({ placeGroupIds: [id] })) staleValues.push({ dim: 'place', field: 'placeGroupIds', value: id, label: groupMeta.get(id)?.label ?? `地点组 #${id}` })
+      if (gone({ placeGroupIds: [id] })) staleValues.push({ dim: 'place', field: 'placeGroupIds', value: id, ...groupLabel(id) })
     }
     for (const field of ['cameraBrands', 'cameras'] as const) {
       for (const v of f[field] ?? []) if (gone({ [field]: [v] })) staleValues.push({ dim: 'gear', field, value: v, label: v })

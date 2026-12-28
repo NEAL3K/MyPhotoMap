@@ -8,7 +8,7 @@
           type="button"
           class="cl-caret"
           :aria-expanded="!!row.open"
-          :aria-label="`${row.open ? '收起' : '展开'} ${row.label}`"
+          :aria-label="`${ui(row.open ? '折叠' : '展开')} ${row.label}`"
           @click="emit('toggle-open', row.key)"
         >
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :class="{ open: row.open }"><path d="M9 6l6 6-6 6" /></svg>
@@ -69,6 +69,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 /**
  * 带数量的多选列表（全应用唯一实现）：地点、器材、地点组都用它，两列分级浏览（CheckBrowser）也由它渲染每一列。
  * 平铺与树形只差展开箭头和缩进；行样式、悬停、选中、0 张处理、键盘与读屏全部一致。

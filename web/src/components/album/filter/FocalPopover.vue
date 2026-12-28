@@ -1,9 +1,9 @@
 <template>
   <div class="fc">
     <div class="fc-head">
-      <span class="fc-title">焦段</span>
+      <span class="fc-title">{{ ui('焦段') }}</span>
       <span v-if="bounds" class="fc-bounds">{{ bounds.min }}–{{ bounds.max }}mm</span>
-      <button v-show="canRemove" type="button" class="fc-clear" aria-label="清空焦段" @click="clearFocal">清空</button>
+      <button v-show="canRemove" type="button" class="fc-clear" :aria-label="ui('清空焦段')" @click="clearFocal">{{ ui('清空') }}</button>
     </div>
 
     <div ref="editor" class="fc-editor">
@@ -12,36 +12,36 @@
           <template v-for="field in fields" :key="field">
             <span v-if="field === 'max'" aria-hidden="true">–</span>
             <input v-model="row[field]" inputmode="numeric" enterkeyhint="done" autocomplete="off"
-              :placeholder="field === 'min' ? '最小' : '最大'"
-              :aria-label="`第 ${i + 1} 段${field === 'min' ? '最小' : '最大'}焦距（毫米）`"
+              :placeholder="ui(field === 'min' ? '最小' : '最大')"
+              :aria-label="ui(field === 'min' ? '第 {0} 段最小焦距（毫米）' : '第 {0} 段最大焦距（毫米）', i + 1)"
               :aria-invalid="!!(error?.index === i && error.field === field)"
               @input="error = null" @compositionstart="composing = true" @compositionend="onCompositionEnd"
               @keydown.enter.stop="onEnter" />
           </template>
           <span>mm</span>
-          <button type="button" class="fc-remove" :style="{ visibility: canRemove ? 'visible' : 'hidden' }"
-            :aria-label="`移除第 ${i + 1} 段`" @click="removeRow(i, $event)">
+          <button type="button" class="fc-remove" :disabled="!canRemove" :style="{ visibility: canRemove ? 'visible' : 'hidden' }"
+            :aria-label="ui('移除第 {0} 段', i + 1)" @click="removeRow(i, $event)">
             <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M4 12l8-8"/></svg>
           </button>
         </div>
-        <p v-if="error?.index === i" role="alert" class="fc-error">{{ error.error }}</p>
+        <p v-if="error?.index === i" role="alert" class="fc-error">{{ ui(error.error, error.limit ?? '') }}</p>
       </div>
       <div class="fc-actions">
-        <button type="button" class="fc-add" aria-label="添加范围" @click="addRow">
-          <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>添加范围
+        <button type="button" class="fc-add" :aria-label="ui('添加范围')" @click="addRow">
+          <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>{{ ui('添加范围') }}
         </button>
-        <button v-if="dirty" type="button" aria-label="取消焦段修改" @click="cancel">取消</button>
-        <button type="button" class="fc-apply" aria-label="应用焦段" :disabled="!dirty" @click="apply">应用</button>
+        <button v-if="dirty" type="button" :aria-label="ui('取消焦段修改')" @click="cancel">{{ ui('取消') }}</button>
+        <button type="button" class="fc-apply" :aria-label="ui('应用焦段')" :disabled="!dirty" @click="apply">{{ ui('应用') }}</button>
       </div>
     </div>
 
     <!-- 14 桶焦距分布小直方图 -->
-    <div v-if="hasHist" class="fc-hist" role="img" aria-label="焦距分布直方图">
+    <div v-if="hasHist" class="fc-hist" role="img" :aria-label="ui('焦距分布直方图')">
       <div
         v-for="(b, i) in histogram"
         :key="i"
         class="fc-bar-wrap"
-        v-tooltip="`${b.label}mm · ${b.count} 张`"
+        v-tooltip="ui('{0}mm · {1} 张', b.label, b.count)"
       >
         <div
           class="fc-bar"
@@ -53,33 +53,33 @@
     </div>
 
     <!-- 五个区间分段按钮 -->
-    <div class="fc-bands" role="group" aria-label="常用焦段区间">
+    <div class="fc-bands" role="group" :aria-label="ui('常用焦段区间')">
       <button
         v-for="b in bands"
         :key="b.key"
         type="button"
         class="fc-band"
         :class="{ active: selected(BAND_RANGES[b.key]) }"
-        :aria-label="`${b.label} ${b.range}，${b.count} 张`"
+        :aria-label="`${uiLabel(b.label)} ${b.range} · ${ui('{0} 张', b.count)}`"
         :disabled="b.count === 0 && !selected(BAND_RANGES[b.key])"
         :aria-pressed="selected(BAND_RANGES[b.key])"
         @click="toggleRange(BAND_RANGES[b.key], b.key)"
       >
-        <span class="fc-band-label">{{ b.label }}</span>
+        <span class="fc-band-label">{{ uiLabel(b.label) }}</span>
         <span class="fc-band-range">{{ b.range }}</span>
         <span class="fc-band-n">{{ b.count }}</span>
       </button>
     </div>
 
     <div>
-      <button class="fc-fold" type="button" :aria-expanded="expanded" :aria-label="expanded ? '收起超长焦' : '展开超长焦'" @click="expanded = !expanded">
+      <button class="fc-fold" type="button" :aria-expanded="expanded" :aria-label="ui(expanded ? '收起超长焦' : '展开超长焦')" @click="expanded = !expanded">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
-        超长焦
+        {{ ui('超长焦') }}
       </button>
-      <div v-if="expanded" class="fc-bands fc-fine" role="group" aria-label="超长焦细分">
+      <div v-if="expanded" class="fc-bands fc-fine" role="group" :aria-label="ui('超长焦细分')">
         <button v-for="(range, i) in SUPER_TELE" :key="range.min" type="button" class="fc-band"
           :class="{ active: selected(range) }" :aria-pressed="selected(range)"
-          :aria-label="`${rangeLabel(range)}mm，${superTeleCounts[i] ?? 0} 张`"
+          :aria-label="ui('{0}mm · {1} 张', rangeLabel(range), superTeleCounts[i] ?? 0)"
           :disabled="!superTeleCounts[i] && !selected(range)" @click="toggleRange(range)">
           <span class="fc-band-label">{{ rangeLabel(range) }}mm</span>
           <span class="fc-band-n">{{ superTeleCounts[i] ?? 0 }}</span>
@@ -91,6 +91,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { ui, uiLabel } from '../../../composables/uiText'
 import type { FocalBandKey, FocalHistBin, PhotoFilter } from '../../../utils/suggestionsApi'
 import { BAND_RANGES, SUPER_TELE, draftRange, parseFocalDraft, rangeLabel, rangesOf,
   type DraftRange, type FocalRange, type FocalDraftResult } from '../../../utils/focalRanges'
@@ -331,7 +332,12 @@ function isBinActive(b: FocalHistBin) {
 .fc-band-label {
   font-size: 13px;
   font-weight: 600;
+  align-self: center;
 }
+
+.fc-bands:not(.fc-fine):lang(en) .fc-band { grid-template-rows: 1fr auto auto; }
+.fc-band:lang(en) { min-width: 0; }
+.fc-actions:lang(en) { white-space: nowrap; }
 
 .fc-band-range,
 .fc-band-n {
@@ -389,6 +395,7 @@ html.dark .fc-error { color: #ffa48e; }
 .fc-band.active:hover:not(:disabled) { background: var(--sg-accent-soft); }
 .fc button:focus-visible, .fc input:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: 1px; }
 @container (max-width: 394px) {
+  .fc-band-label:lang(en) { font-size: 11px; }
   .fc-fine .fc-band-label { font-size: 12px; }
   .fc-band-range { font-size: 10px; }
   .fc-band { padding-inline: 1px; }
@@ -401,6 +408,8 @@ html.dark .fc-error { color: #ffa48e; }
   .fc-editor .fc-apply { padding-inline: 10px; }
 }
 @container (max-width: 296px) {
+  .fc-hist { padding-inline: 6px; }
+  .fc-actions:lang(en) button { font-size: 13px; }
   .fc-bands { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .fc-fine { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fc-editor button { padding-inline: 6px; }

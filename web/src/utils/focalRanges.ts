@@ -53,7 +53,13 @@ function parseMm(s: string) {
   return /^\d+$/.test(digits) && +digits <= MAX_FOCAL_MM ? +digits : NaN
 }
 
-export type FocalDraftResult = { selection: FocalSelection } | { index: number; field: 'min' | 'max'; error: string }
+// 保存错误类型和参数，语言切换时由编辑器重新渲染，不改动输入内容。
+export type FocalDraftResult = { selection: FocalSelection } | {
+  index: number
+  field: 'min' | 'max'
+  error: '请输入 0 到 {0} 的整数' | '请填写焦距或移除这一段' | '最多添加 {0} 段'
+  limit?: number
+}
 
 /** 空行不计，精确重复只留一行，保留交叠区间以便分别修改。 */
 export function parseFocalDraft(rows: DraftRange[]): FocalDraftResult {
@@ -64,7 +70,7 @@ export function parseFocalDraft(rows: DraftRange[]): FocalDraftResult {
     let min = parseMm(row.min)
     let max = parseMm(row.max)
     if (Number.isNaN(min) || Number.isNaN(max)) {
-      return { index, field: Number.isNaN(min) ? 'min' : 'max', error: `请输入 0 到 ${MAX_FOCAL_MM} 的整数` }
+      return { index, field: Number.isNaN(min) ? 'min' : 'max', error: '请输入 0 到 {0} 的整数', limit: MAX_FOCAL_MM }
     }
     if (min == null && max == null) {
       // 新增的空行不生效。已应用的行需明确移除，避免编辑途中误清全部条件。
@@ -75,7 +81,7 @@ export function parseFocalDraft(rows: DraftRange[]): FocalDraftResult {
     const range = { ...(min != null && { min }), ...(max != null && { max }) }
     const key = rangeLabel(range)
     if (seen.has(key)) continue
-    if (ranges.length === MAX_FOCAL_RANGES) return { index, field: 'min', error: `最多添加 ${MAX_FOCAL_RANGES} 段` }
+    if (ranges.length === MAX_FOCAL_RANGES) return { index, field: 'min', error: '最多添加 {0} 段', limit: MAX_FOCAL_RANGES }
     seen.add(key)
     ranges.push(range)
     if (row.band && key === rangeLabel(BAND_RANGES[row.band])) bands.push(row.band)

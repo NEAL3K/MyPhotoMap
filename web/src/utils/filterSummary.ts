@@ -1,6 +1,8 @@
+import { ui, uiLabel, isEnglish } from '../composables/uiText'
 import { FOCAL_BANDS, LIGHT_SLOTS } from './albumFilter'
 import { rangeLabel } from './focalRanges'
 import { folderDisplayName } from './folderSelection'
+import { placeGroupLabel } from './placeSelection'
 import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
@@ -10,22 +12,22 @@ export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot
 export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw', 'name']
 
 export const DIM_LABELS: Record<SentenceDim, string> = {
-  folder: '文件夹',
-  date: '日期',
-  place: '地点',
-  gear: '器材',
-  focal: '焦段',
-  slot: '时段',
-  orientation: '构图',
-  edited: '成片',
+  get folder() { return ui('文件夹') },
+  get date() { return ui('日期') },
+  get place() { return ui('地点') },
+  get gear() { return ui('器材') },
+  get focal() { return ui('焦段') },
+  get slot() { return ui('时段') },
+  get orientation() { return ui('构图') },
+  get edited() { return ui('成片') },
   raw: 'RAW',
-  name: '文件名',
+  get name() { return ui('文件名') },
 }
 
 export const ORIENTATION_LABELS: Record<string, string> = {
-  landscape: '横构图',
-  portrait: '竖构图',
-  square: '方构图',
+  get landscape() { return ui('横构图') },
+  get portrait() { return ui('竖构图') },
+  get square() { return ui('方构图') },
 }
 
 export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
@@ -212,7 +214,7 @@ export function getFilterDateRanges(f: PhotoFilter): DateRange[] {
 
 function fmtDayShort(iso: string, showYear: boolean): string {
   const [y, m, d] = iso.split('-').map(Number)
-  return showYear ? `${y} 年 ${m} 月 ${d} 日` : `${m} 月 ${d} 日`
+  return showYear ? ui('{0} 年 {1} 月 {2} 日', y, m, d) : ui('{0} 月 {1} 日', m, d)
 }
 
 function daysInMonth(y: number, m: number): number {
@@ -224,9 +226,9 @@ function fmtWholePeriod(r: DateRange): string | null {
   const [y1, m1, d1] = r.from.split('-').map(Number)
   const [y2, m2, d2] = r.to.split('-').map(Number)
   if (d1 !== 1 || d2 !== daysInMonth(y2, m2)) return null
-  if (m1 === 1 && m2 === 12) return y1 === y2 ? `${y1} 年全年` : `${y1}–${y2} 年`
-  if (y1 === y2) return m1 === m2 ? `${y1} 年 ${m1} 月` : `${y1} 年 ${m1}–${m2} 月`
-  return `${y1} 年 ${m1} 月–${y2} 年 ${m2} 月`
+  if (m1 === 1 && m2 === 12) return y1 === y2 ? ui('{0} 年全年', y1) : ui('{0}–{1} 年', y1, y2)
+  if (y1 === y2) return m1 === m2 ? ui('{0} 年 {1} 月', y1, m1) : ui('{0} 年 {1}–{2} 月', y1, m1, m2)
+  return ui('{0} 年 {1} 月–{2} 年 {3} 月', y1, m1, y2, m2)
 }
 
 function fmtRangeHuman(r: DateRange, showYear: boolean): string {
@@ -236,12 +238,12 @@ function fmtRangeHuman(r: DateRange, showYear: boolean): string {
   const [y1, m1, d1] = r.from.split('-').map(Number)
   const [y2, m2, d2] = r.to.split('-').map(Number)
   if (y1 === y2 && m1 === m2) {
-    return showYear ? `${y1} 年 ${m1} 月 ${d1}–${d2} 日` : `${m1} 月 ${d1}–${d2} 日`
+    return showYear ? ui('{0} 年 {1} 月 {2}–{3} 日', y1, m1, d1, d2) : ui('{0} 月 {1}–{2} 日', m1, d1, d2)
   }
   if (y1 === y2) {
-    return showYear ? `${y1} 年 ${m1} 月 ${d1} 日–${m2} 月 ${d2} 日` : `${m1} 月 ${d1} 日–${m2} 月 ${d2} 日`
+    return showYear ? ui('{0} 年 {1} 月 {2} 日–{3} 月 {4} 日', y1, m1, d1, m2, d2) : ui('{0} 月 {1} 日–{2} 月 {3} 日', m1, d1, m2, d2)
   }
-  return `${y1} 年 ${m1} 月 ${d1} 日–${y2} 年 ${m2} 月 ${d2} 日`
+  return ui('{0} 年 {1} 月 {2} 日–{3} 年 {4} 月 {5} 日', y1, m1, d1, y2, m2, d2)
 }
 
 export function formatDateChip(f: PhotoFilter): string {
@@ -250,17 +252,17 @@ export function formatDateChip(f: PhotoFilter): string {
     const thisYear = String(new Date().getFullYear())
     const needYear = merged.some((r) => r.from.slice(0, 4) !== thisYear || r.to.slice(0, 4) !== thisYear)
     const totalDays = merged.reduce((s, r) => s + countRangeDays(r), 0)
-    if (merged.length <= 2) return merged.map((r) => fmtRangeHuman(r, needYear)).join('、')
-    return `${fmtRangeHuman(merged[0], needYear)} 等 ${totalDays} 天`
+    if (merged.length <= 2) return merged.map((r) => fmtRangeHuman(r, needYear)).join(isEnglish.value ? ', ' : '、')
+    return ui('{0} 等 {1} 天', fmtRangeHuman(merged[0], needYear), totalDays)
   }
   if (f.dateFrom && f.dateTo) {
     const thisYear = String(new Date().getFullYear())
     const needYear = f.dateFrom.slice(0, 4) !== thisYear || f.dateTo.slice(0, 4) !== thisYear
     return fmtRangeHuman({ from: f.dateFrom, to: f.dateTo }, needYear)
   }
-  if (f.dateFrom) return `${fmtDayShort(f.dateFrom, true)} 起`
-  if (f.dateTo) return `${fmtDayShort(f.dateTo, true)} 前`
-  return '选择日期'
+  if (f.dateFrom) return ui('{0} 起', fmtDayShort(f.dateFrom, true))
+  if (f.dateTo) return ui('{0} 前', fmtDayShort(f.dateTo, true))
+  return ui('选择日期')
 }
 
 export function formatPlaceChip(f: PhotoFilter, facets: AlbumFacetsResult | null, suggestedHint?: string): string {
@@ -269,16 +271,16 @@ export function formatPlaceChip(f: PhotoFilter, facets: AlbumFacetsResult | null
   if (f.cities?.length) names.push(...f.cities)
   if (f.placeNames?.length) names.push(...f.placeNames)
   if (f.placeGroupIds?.length) {
-    const gMap = new Map((facets?.placeGroups ?? []).map((g) => [g.id, g.label]))
+    const gMap = new Map((facets?.placeGroups ?? []).map((g) => [g.id, placeGroupLabel(g)]))
     // 同名地点组（同一场馆分在不同时段）在句子里只说一次
     const gLabels = [...new Set(f.placeGroupIds.map((id) => gMap.get(id)).filter((x): x is string => !!x))]
     if (gLabels.length) names.push(...gLabels)
     else if (suggestedHint) return suggestedHint
-    else names.push(`${f.placeGroupIds.length} 处地点`)
+    else names.push(ui('{0} 处地点', f.placeGroupIds.length))
   }
-  if (!names.length) return '选择地点'
-  if (names.length <= 2) return names.join('、')
-  return `${names.slice(0, 2).join('、')} 等 ${names.length} 处`
+  if (!names.length) return ui('选择地点')
+  if (names.length <= 2) return names.join(isEnglish.value ? ', ' : '、')
+  return ui('{0} 等 {1} 处', names.slice(0, 2).join(isEnglish.value ? ', ' : '、'), names.length)
 }
 
 export function formatGearChip(f: PhotoFilter, facets: AlbumFacetsResult | null): string {
@@ -296,51 +298,51 @@ export function formatGearChip(f: PhotoFilter, facets: AlbumFacetsResult | null)
     ...(g.cameraBrands ?? []),
     ...(g.cameras ?? []).map((v) => camName.get(v) ?? v),
     ...(g.cameraLenses ?? []).map((c) => {
-      const lenses = [...(c.lenses ?? []).map((v) => lensLabel.get(v) ?? v), ...(c.noLens ? ['未记录镜头'] : [])]
+      const lenses = [...(c.lenses ?? []).map((v) => lensLabel.get(v) ?? v), ...(c.noLens ? [ui('未记录镜头')] : [])]
       const cam = camName.get(c.camera) ?? c.camera
-      return lenses.length === 1 ? `${cam} · ${lenses[0]}` : `${cam} · ${lenses.length} 支镜头`
+      return lenses.length === 1 ? `${cam} · ${lenses[0]}` : ui('{0} · {1} 支镜头', cam, lenses.length)
     }),
     ...(g.lenses ?? []).map((v) => lensLabel.get(v) ?? v),
   ]
-  if (!names.length) return '选择器材'
-  if (names.length <= 2) return names.join('、')
-  return `${names[0]} 等 ${names.length} 项`
+  if (!names.length) return ui('选择器材')
+  if (names.length <= 2) return names.join(isEnglish.value ? ', ' : '、')
+  return ui('{0} 等 {1} 项', names[0], names.length)
 }
 
 export function formatFocalChip(f: PhotoFilter): string {
-  if (f.focalRanges?.length) return f.focalRanges.map(rangeLabel).join('、') + 'mm'
+  if (f.focalRanges?.length) return f.focalRanges.map(rangeLabel).join(isEnglish.value ? ', ' : '、') + 'mm'
   if (f.focalBands?.length) {
-    const map = new Map(FOCAL_BANDS.map((b) => [b.key, b.label]))
-    return f.focalBands.map((k) => map.get(k) ?? k).join('、')
+    const map = new Map(FOCAL_BANDS.map((b) => [b.key, uiLabel(b.label)]))
+    return f.focalBands.map((k) => map.get(k) ?? k).join(isEnglish.value ? ', ' : '、')
   }
   if (f.focalMin != null && f.focalMax != null) return rangeLabel({ min: f.focalMin, max: f.focalMax }) + 'mm'
   if (f.focalMin != null) return `≥${f.focalMin}mm`
   if (f.focalMax != null) return `≤${f.focalMax}mm`
-  return '选择焦段'
+  return ui('选择焦段')
 }
 
 export function formatSlotChip(f: PhotoFilter): string {
-  if (!f.timeSlots?.length) return '选择时段'
-  const map = new Map(LIGHT_SLOTS.map((s) => [s.key, s.label]))
-  return f.timeSlots.map((k) => map.get(k) ?? k).join('、')
+  if (!f.timeSlots?.length) return ui('选择时段')
+  const map = new Map(LIGHT_SLOTS.map((s) => [s.key, uiLabel(s.label)]))
+  return f.timeSlots.map((k) => map.get(k) ?? k).join(isEnglish.value ? ', ' : '、')
 }
 
 export function formatOrientationChip(f: PhotoFilter): string {
-  if (!f.orientations?.length) return '选择构图'
-  return f.orientations.map((k) => ORIENTATION_LABELS[k] ?? k).join('、')
+  if (!f.orientations?.length) return ui('选择构图')
+  return f.orientations.map((k) => ORIENTATION_LABELS[k] ?? k).join(isEnglish.value ? ', ' : '、')
 }
 
 /** 一个文件名条件的说法；条件块、0 张建议等共用 */
 export function formatNameChip(name: string): string {
-  return `文件名含 ${name}`
+  return ui('文件名含 {0}', name)
 }
 
 export function formatFolderChip(f: PhotoFilter): string {
   const list = f.folders ?? []
-  if (!list.length) return '选择文件夹'
+  if (!list.length) return ui('选择文件夹')
   const names = list.map(folderDisplayName)
-  if (names.length <= 2) return names.join('、')
-  return `${names.slice(0, 2).join('、')} 等 ${names.length} 个`
+  if (names.length <= 2) return names.join(isEnglish.value ? ', ' : '、')
+  return ui('{0} 等 {1} 个', names.slice(0, 2).join(isEnglish.value ? ', ' : '、'), names.length)
 }
 
 /**

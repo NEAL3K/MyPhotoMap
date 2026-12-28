@@ -2,9 +2,9 @@
   <div class="cb" role="group" :aria-label="browseLabel">
     <!-- 搜索：一张列表跨所有层级，显示完整路径，可直接勾选；清空搜索回到浏览状态 -->
     <div v-if="searching" class="cb-single">
-      <FilterHeading>搜索结果</FilterHeading>
-      <CheckList :rows="resultRows" fixed list-label="搜索结果" :empty-text="searchEmptyText" @toggle="emit('toggle', $event)" />
-      <p v-if="truncated" class="cb-more">仅显示前 {{ RESULT_LIMIT }} 项，请缩小关键词。</p>
+      <FilterHeading>{{ ui('搜索结果') }}</FilterHeading>
+      <CheckList :rows="resultRows" fixed :list-label="ui('搜索结果')" :empty-text="searchEmptyText" @toggle="emit('toggle', $event)" />
+      <p v-if="truncated" class="cb-more">{{ ui('仅显示前 {0} 项，请缩小关键词。', RESULT_LIMIT) }}</p>
     </div>
 
     <div v-else class="cb-cols">
@@ -38,6 +38,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 /**
  * 两列分级浏览（地点、器材共用）：左列是可折叠的分级树，右列显示点开的那一项的最末一级。
  * - 点名字 = 展开 / 打开，不是勾选；勾选只通过行首的复选框。点品牌只展开品牌，点相机只在右列打开它的镜头。

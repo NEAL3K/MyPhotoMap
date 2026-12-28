@@ -1,3 +1,4 @@
+import { ui, uiLabel } from '../composables/uiText'
 import type { Photo } from '../stores/photos'
 import type { AlbumFilter, AlbumFacets, FacetOption } from '../components/album/types'
 import { photoDayKey } from './localDay'
@@ -167,14 +168,14 @@ export function computeFacets(photos: Photo[]): AlbumFacets {
   return {
     cameras: byCount(countBy(photos, cameraOf)),
     lenses: byCount(countBy(photos, lensOf)),
-    focalBands: FOCAL_BANDS.filter((b) => bandCount.has(b.key)).map((b) => ({ key: b.key, label: b.label, hint: b.range, count: bandCount.get(b.key)! })),
+    focalBands: FOCAL_BANDS.filter((b) => bandCount.has(b.key)).map((b) => ({ key: b.key, label: uiLabel(b.label), hint: b.range, count: bandCount.get(b.key)! })),
     focalRange,
     places: byCount(countBy(photos, placeValues)),
     // 日期按时间正序，未知日期排最后
     days: [...days.entries()]
       .sort((a, b) => (a[0] === UNKNOWN_DAY ? 1 : b[0] === UNKNOWN_DAY ? -1 : a[0].localeCompare(b[0])))
-      .map(([key, count]) => ({ key, label: key === UNKNOWN_DAY ? key : key.slice(5).replace('-', '.'), hint: key === UNKNOWN_DAY ? undefined : key.slice(0, 4), count })),
-    slots: LIGHT_SLOTS.filter((s) => slotCount.has(s.key)).map((s) => ({ key: s.key, label: s.label, hint: s.range, count: slotCount.get(s.key)! })),
+      .map(([key, count]) => ({ key, label: key === UNKNOWN_DAY ? ui('未知日期') : key.slice(5).replace('-', '.'), hint: key === UNKNOWN_DAY ? undefined : key.slice(0, 4), count })),
+    slots: LIGHT_SLOTS.filter((s) => slotCount.has(s.key)).map((s) => ({ key: s.key, label: uiLabel(s.label), hint: s.range, count: slotCount.get(s.key)! })),
   }
 }
 

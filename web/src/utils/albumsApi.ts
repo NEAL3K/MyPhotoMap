@@ -1,3 +1,5 @@
+import { displayError } from '../locales/errors'
+import { ui } from '../composables/uiText'
 /** 相册接口的读取与修改封装，以及相册墙用到的文字格式化。修改类接口需要令牌（见下方 mutate） */
 import type { PhotoFilter } from './suggestionsApi'
 import { markAlbumCreated } from './pendingAlbumCreate'
@@ -30,7 +32,7 @@ export type LooseSummary = {
 /** 相册不存在（已被删除）时抛出，页面据此显示友好提示 */
 export class AlbumNotFoundError extends Error {
   constructor() {
-    super('相册不存在')
+    super(ui('相册不存在'))
   }
 }
 
@@ -42,7 +44,7 @@ async function getJson<T>(url: string): Promise<T> {
     try {
       msg = (await res.json())?.error ?? ''
     } catch { /* 响应不是 JSON */ }
-    throw new Error(msg || `读取失败（${res.status}）`)
+    throw new Error(displayError(msg) || ui('读取失败（{0}）', res.status))
   }
   return res.json() as Promise<T>
 }
@@ -120,7 +122,7 @@ export async function fetchMembership(ids: string[]): Promise<AlbumMembership[]>
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids: part }),
     })
-    if (!res.ok) throw new Error(await errorMessage(res, '读取相册归属失败'))
+    if (!res.ok) throw new Error(await errorMessage(res, ui('读取相册归属失败')))
     for (const m of (await res.json()) as AlbumMembership[]) {
       const list = merged.get(m.albumId) ?? []
       for (const id of m.memberIds) list.push(id)
@@ -135,7 +137,7 @@ export async function fetchMembership(ids: string[]): Promise<AlbumMembership[]>
 async function errorMessage(res: Response, fallback: string): Promise<string> {
   try {
     const msg = (await res.json())?.error
-    if (typeof msg === 'string' && msg) return msg
+    if (typeof msg === 'string' && msg) return displayError(msg)
   } catch { /* 响应不是 JSON */ }
   return `${fallback}（${res.status}）`
 }
@@ -147,9 +149,9 @@ export function getToken(force = false): Promise<string> {
   if (force || !tokenPromise) {
     tokenPromise = fetch('/api/session')
       .then(async (res) => {
-        if (!res.ok) throw new Error(await errorMessage(res, '获取令牌失败'))
+        if (!res.ok) throw new Error(await errorMessage(res, ui('获取令牌失败')))
         const t = (await res.json())?.token
-        if (typeof t !== 'string' || !t) throw new Error('获取令牌失败')
+        if (typeof t !== 'string' || !t) throw new Error(ui('获取令牌失败'))
         return t
       })
       .catch((e) => {
@@ -170,7 +172,7 @@ export async function mutate<T>(method: string, url: string, body: unknown): Pro
       body: JSON.stringify(body),
     })
     if (res.status === 401 && attempt === 0) continue
-    if (!res.ok) throw new Error(await errorMessage(res, '操作失败'))
+    if (!res.ok) throw new Error(await errorMessage(res, ui('操作失败')))
     return res.json() as Promise<T>
   }
 }
@@ -258,8 +260,8 @@ export function formatRange(from: string | null, to: string | null): string {
 /** 相册墙卡片的第二行：城市（最多 3 个）· 张数 · 成片数 */
 export function formatCounts(a: Pick<AlbumSummary, 'topCities' | 'photoCount' | 'editedCount'>): string {
   const parts = a.topCities.slice(0, 3).map((c) => c.city)
-  parts.push(`${a.photoCount} 张`)
-  if (a.editedCount > 0) parts.push(`成片 ${a.editedCount}`)
+  parts.push(ui('{0} 张', a.photoCount))
+  if (a.editedCount > 0) parts.push(ui('成片 {0}', a.editedCount))
   return parts.join(' · ')
 }
 

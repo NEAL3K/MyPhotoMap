@@ -1,3 +1,4 @@
+import { ui } from '../../composables/uiText'
 import type { CacheKind } from './libraryCachePlan'
 import type { LibraryMaintSummary } from './types'
 
@@ -96,7 +97,7 @@ export function releaseFresh(p: PendingOps, freshAt: string | null, now: number)
   return kept.length === entries.length ? p : Object.fromEntries(kept)
 }
 
-export const busyLabel = (op: PendingOp) => (op.queued ? '排队中' : op.action === 'delete' ? '清理中' : '生成中')
+export const busyLabel = (op: PendingOp) => (op.queued ? ui('排队中') : op.action === 'delete' ? ui('清理中') : ui('生成中'))
 
 /** 把进行中的项标到图库汇总上：libraryCachePlan 遇到 busy 不给张数、大小和可做的操作 */
 export function withBusy(summaries: Record<string, LibraryMaintSummary>, p: PendingOps): Record<string, LibraryMaintSummary> {
