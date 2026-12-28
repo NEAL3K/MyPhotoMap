@@ -2,7 +2,7 @@
   <Teleport to="body">
     <Transition name="lib-fade">
       <div v-if="show" class="settings-dialog lib-overlay" v-on="overlay">
-        <div ref="containerRef" class="lib-container" role="dialog" aria-modal="true" :aria-label="ui('图库')" tabindex="-1">
+        <div ref="containerRef" class="lib-container" role="dialog" aria-modal="true" :aria-label="ui('图库')" tabindex="-1" @focusin="keys.remember">
           <header class="lib-top">
             <h2 class="lib-top-title">{{ ui('图库') }}</h2>
             <div class="lib-top-right">
@@ -489,6 +489,7 @@ import { isSkipped, repeatedClick, rememberConfirm, type ConfirmChoice, type Con
 import { showResult } from '../../composables/useNotice'
 import { canSkipGeocode, libraryConfirmId, recheckLibraries, type ConfirmKind } from './confirmPolicy'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
+import { dialogKeys } from '../../composables/dialogKeys'
 import HelpTip from '../settings/HelpTip.vue'
 import WaterStat from './WaterStat.vue'
 import LibraryMaintPanel, { type MaintGroupSpec, type MaintRowSpec } from './LibraryMaintPanel.vue'
@@ -2619,7 +2620,9 @@ function close() {
 const overlay = useOverlayDismiss(close)
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !props.show || confirmKind.value) return
+  if (e.key === 'Escape' && props.show && !confirmKind.value) keys.onKey(e)
+}
+function dismissLayer() {
   if (adding.value) {
     if (addViewRef.value?.handleEscape()) return
     cancelAdd()
@@ -2634,7 +2637,7 @@ function onKeydown(e: KeyboardEvent) {
 // 打开期间锁定背景页面滚动（与 #91 一致，同 SettingsDialog）
 const containerRef = ref<HTMLElement>()
 let unlockScroll: (() => void) | null = null
-let lastFocus: HTMLElement | null = null
+const keys = dialogKeys(() => containerRef.value, dismissLayer)
 const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
 
 function guardScrollKeys(e: KeyboardEvent) {
@@ -2651,7 +2654,7 @@ function lockScroll() {
   if (unlockScroll) return
   unlockScroll = lockPageScroll()
   document.addEventListener('keydown', guardScrollKeys, true)
-  lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  keys.open()
   nextTick(() => containerRef.value?.focus({ preventScroll: true }))
 }
 
@@ -2660,8 +2663,7 @@ function unlockScrollNow() {
   unlockScroll()
   unlockScroll = null
   document.removeEventListener('keydown', guardScrollKeys, true)
-  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
-  lastFocus = null
+  keys.close()
 }
 
 let reloadTimer: ReturnType<typeof setTimeout> | null = null

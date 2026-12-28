@@ -74,6 +74,7 @@ import { displayError } from '../locales/errors'
 import { ui, isEnglish } from '../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
@@ -92,6 +93,7 @@ const photos = usePhotosStore()
 const placesOpen = ref(false)
 const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
+const menuKeys = dialogKeys(() => rootRef.value, () => { menuOpen.value = false })
 
 const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
@@ -123,7 +125,8 @@ function toggleMenu() {
   menuOpen.value = !menuOpen.value
 }
 watch(menuOpen, (v) => {
-  if (!v) return
+  if (!v) return menuKeys.close()
+  menuKeys.open()
   failedShown.value = failedUnseen.value.map((t) => t.id)
   markFailedSeen()
 })
@@ -150,7 +153,7 @@ function onDocPointer(e: PointerEvent) {
   if (menuOpen.value && !rootRef.value?.contains(e.target as Node)) menuOpen.value = false
 }
 function onDocKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && menuOpen.value) menuOpen.value = false
+  if (menuOpen.value && e.key === 'Escape') menuKeys.onKey(e)
 }
 
 let offFinished: (() => void) | null = null
@@ -171,6 +174,7 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => {
+  menuKeys.close()
   document.removeEventListener('pointerdown', onDocPointer)
   document.removeEventListener('keydown', onDocKey)
   offFinished?.()

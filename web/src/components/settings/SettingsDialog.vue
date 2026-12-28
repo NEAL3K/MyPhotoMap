@@ -2,7 +2,7 @@
   <Teleport to="body">
     <Transition name="sd-fade">
       <div v-if="show" class="settings-dialog sd-overlay" v-on="overlay">
-        <div ref="containerRef" class="sd-container" role="dialog" aria-modal="true" :aria-label="ui('设置')" tabindex="-1">
+        <div ref="containerRef" class="sd-container" role="dialog" aria-modal="true" :aria-label="ui('设置')" tabindex="-1" @focusin="keys.remember">
           <header class="sd-top">
             <h2 class="sd-top-title">{{ ui('设置') }}</h2>
             <button type="button" class="sd-close" :aria-label="ui('关闭设置')" @click="close">
@@ -90,6 +90,7 @@ import ApiPane from './panes/ApiPane.vue'
 import { lockPageScroll } from './useScrollLock'
 import { clearSettingsFocus, settingsCategory } from '../../composables/settingsControl'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
+import { dialogKeys } from '../../composables/dialogKeys'
 import { fetchServerVersion } from '../../utils/serverVersion'
 import './settings.css'
 
@@ -154,16 +155,13 @@ function close() {
 const overlay = useOverlayDismiss(close)
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !props.show || childModalOpen.value) return
-  // 关闭设置的这次 Esc 不再传给底下的画廊，否则会同时取消照片选择。
-  e.stopPropagation()
-  close()
+  if (props.show && !childModalOpen.value) keys.onKey(e)
 }
 
 // 打开期间锁定背景页面：画廊页滚动的是视口，遮罩只挡得住鼠标，挡不住滚轮穿透和键盘滚动
 const containerRef = ref<HTMLElement>()
 let unlockScroll: (() => void) | null = null
-let lastFocus: HTMLElement | null = null
+const keys = dialogKeys(() => containerRef.value, close)
 
 // 空格 / 翻页 / 方向键默认滚动的是“焦点所在的滚动区域”；对话框外的目标一律不让它滚
 const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
@@ -182,7 +180,7 @@ function lock() {
   if (unlockScroll) return
   unlockScroll = lockPageScroll()
   document.addEventListener('keydown', guardScrollKeys, true)
-  lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  keys.open()
   // 把焦点移进对话框：键盘滚动的目标随之落在对话框内
   nextTick(() => containerRef.value?.focus({ preventScroll: true }))
 }
@@ -192,8 +190,7 @@ function unlock() {
   unlockScroll()
   unlockScroll = null
   document.removeEventListener('keydown', guardScrollKeys, true)
-  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
-  lastFocus = null
+  keys.close()
 }
 
 watch(

@@ -2,7 +2,7 @@
   <Teleport to="body">
     <Transition name="pe-fade" @after-leave="releaseScrollLock">
       <div v-if="show" class="pe-backdrop" v-on="dismiss">
-      <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" :aria-label="ui('地点')" tabindex="-1" @keydown.stop>
+      <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" :aria-label="ui('地点')" tabindex="-1" @keydown.stop @focusin="keys.remember">
         <header class="pe-top" :inert="confirmOpen">
           <SegmentedControl :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @change="(t) => requestTab(t)" />
           <button type="button" class="pe-icon pe-close" :aria-label="ui('关闭')" @click="tryClose">
@@ -109,6 +109,7 @@ import { watchPostEffect, ref, computed, shallowRef, watch, nextTick, onBeforeUn
 import { usePhotosStore } from '../../stores/photos'
 import type { Photo, PlaceGroup, PlaceGroupSummary } from '../../stores/photos'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
+import { dialogKeys } from '../../composables/dialogKeys'
 import '../settings/settings.css'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
@@ -212,11 +213,13 @@ watchPostEffect((cleanup) => {
   })
 })
 let unlockScroll: (() => void) | null = null
-let lastFocus: HTMLElement | null = null
+const keys = dialogKeys(() => rootRef.value, () => {
+  if (!paneRef.value?.stage?.unzoom()) tryClose()
+})
 
 watch(() => props.show, (open) => {
   if (open) {
-    lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    keys.open()
     unlockScroll ??= lockPageScroll('padding')
     window.addEventListener('keydown', onWindowKeydown, true)
     void nextTick(() => rootRef.value?.focus({ preventScroll: true }))
@@ -229,8 +232,7 @@ function stopEditing() {
   window.removeEventListener('keydown', onWindowKeydown, true)
   openToken++
   confirmOpen.value = false
-  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
-  lastFocus = null
+  keys.close()
 }
 function releaseScrollLock() {
   if (props.show) return // 淡出中重新打开，沿用原来的锁
@@ -304,13 +306,8 @@ function onWindowKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && rootRef.value?.querySelector('.rm-btn[aria-expanded="true"], .help-tip-bubble')) return
   if (e.key !== 'Escape' && e.key !== 'Tab' && t.closest?.('.pe-provider, .pe-save-mode')) return
   if (e.key === 'Escape' && t.closest?.('.pe-center')) return
-  if (!inside || e.key === 'Escape') e.stopPropagation()
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    // 一次只收起最上面的一层
-    if (!paneRef.value?.stage?.unzoom()) tryClose()
-    return
-  }
+  if (e.key === 'Escape') return keys.onKey(e)
+  if (!inside) e.stopPropagation()
   if (e.key === 'Tab') return trapTab(e)
   const stage = paneRef.value?.stage
   if (!stage || e.isComposing) return

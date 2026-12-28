@@ -941,7 +941,7 @@ function noteViewerOpen(e: KeyboardEvent) {
   if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
 }
 function onSelectKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || viewerWasOpen || createOpen.value) return
+  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || viewerWasOpen || createOpen.value) return
   // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
   if (floating.value) {
     if (!filterBarRef.value?.handleGlobalEsc()) closeFloatingFilter()
