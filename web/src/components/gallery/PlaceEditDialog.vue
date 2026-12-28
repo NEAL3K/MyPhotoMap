@@ -2,15 +2,15 @@
   <Teleport to="body">
     <Transition name="pe-fade" @after-leave="releaseScrollLock">
       <div v-if="show" class="pe-backdrop" v-on="dismiss">
-      <div ref="rootRef" class="settings-dialog pe-root" :inert="writesBlocked" role="dialog" aria-modal="true" :aria-label="ui('地点')" tabindex="-1" @keydown.stop @focusin="keys.remember">
+      <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" :aria-label="ui('地点')" tabindex="-1" @keydown.stop @focusin="keys.remember">
         <header class="pe-top" :inert="confirmOpen">
-          <SegmentedControl :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @change="(t) => requestTab(t)" />
+          <SegmentedControl :inert="writesBlocked" :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @change="(t) => requestTab(t)" />
           <button type="button" class="pe-icon pe-close" :aria-label="ui('关闭')" @click="tryClose">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
 
-        <div class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen" @click="onMainClick">
+        <div class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen || writesBlocked" @click="onMainClick">
           <!-- 左侧列表；窄屏时「全部」「未标地点」换成下拉选择 -->
           <aside class="pe-side">
             <template v-if="tab === 'all'">
@@ -87,6 +87,10 @@
             @saved="onFavoriteSaved" @summary="value => liveSummary = value" />
         </div>
 
+        <!-- 复用画廊的重试操作，放进当前对话框的 Tab 顺序，避免被遮罩挡住。 -->
+        <div v-if="readNotice && !confirmOpen" class="pe-toast-host">
+          <AlbumToast class="pe-toast" :notice="readNotice" variant="gallery" />
+        </div>
         <div ref="mapHolder" hidden></div>
         <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
 
@@ -116,7 +120,7 @@ import { lockPageScroll } from '../settings/useScrollLock'
 import { changeText, type PlaceSelection, findSegment, photoAfterSave, visibleSegments } from './placeScope'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import AlbumToast from '../album/AlbumToast.vue'
-import { useNotice, type NoticeAction } from '../../composables/useNotice'
+import { useNotice, type Notice, type NoticeAction } from '../../composables/useNotice'
 import { usePlaceWrites } from './place/placeWrites'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import {
@@ -137,6 +141,7 @@ import './place/placeDialog.css'
 const props = defineProps<{
   show: boolean
   writesBlocked?: boolean
+  readNotice?: Notice | null
   // 从 PhotoViewer 打开时传入当前照片：默认选中它所在的组；从菜单打开时不传
   photo?: Photo | null
 }>()
@@ -229,7 +234,7 @@ watchPostEffect((cleanup) => {
 })
 let unlockScroll: (() => void) | null = null
 const keys = dialogKeys(() => rootRef.value, () => {
-  if (!paneRef.value?.stage?.unzoom()) tryClose()
+  if (props.writesBlocked || !paneRef.value?.stage?.unzoom()) tryClose()
 })
 
 watch(() => props.show, (open) => {
@@ -242,10 +247,24 @@ watch(() => props.show, (open) => {
   } else if (unlockScroll) stopEditing()
 }, { immediate: true })
 
+// 暂停编辑前记住输入位置。重试成功后恢复，不能从上层确认框抢回焦点。
+let draftFocus: HTMLElement | null = null
+watch(() => props.writesBlocked, async (blocked) => {
+  const root = rootRef.value
+  if (!props.show || !root || confirmOpen.value) return
+  const active = document.activeElement
+  if (blocked) draftFocus = active instanceof HTMLElement && root.contains(active) ? active : null
+  await nextTick()
+  if (!props.show || root !== rootRef.value || confirmOpen.value || blocked !== props.writesBlocked) return
+  const target = !blocked && draftFocus && root.contains(draftFocus) ? draftFocus : root
+  target.focus({ preventScroll: true })
+})
+
 // 关闭时立即交还键盘和焦点，背景滚动条等遮罩完全消失后再恢复。
 function stopEditing() {
   window.removeEventListener('keydown', onWindowKeydown, true)
   openToken++
+  draftFocus = null
   confirmOpen.value = false
   keys.close()
 }
@@ -313,7 +332,9 @@ const tryClose = () => guard(close)
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
 function onWindowKeydown(e: KeyboardEvent) {
-  if (!props.show || props.writesBlocked || confirmOpen.value) return
+  if (!props.show || confirmOpen.value) return
+  // 只读时仍由当前弹层处理 Esc 和 Tab，方向键、空格不再改变照片或勾选。
+  if (props.writesBlocked) return keys.onKey(e)
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
@@ -362,7 +383,7 @@ let pendingAction: (() => void) | null = null
 
 /** 有未保存的修改时先问一声 */
 function guard(action: () => void) {
-  if (paneRef.value?.isSaving()) return
+  if (paneRef.value?.isSaving() && !props.writesBlocked) return
   if (!paneRef.value?.isDirty()) return action()
   pendingAction = action
   confirmOpen.value = true

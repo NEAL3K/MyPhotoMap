@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, ref } from 'vue'
-import { placeWriteSignal } from '../../web/src/components/gallery/place/placeWrites'
+import { placeWriteSignal, viewerPlaceEditor } from '../../web/src/components/gallery/place/placeWrites'
 import { fillPlaces, restoreFill, restoreName } from '../../web/src/utils/placesApi'
 import { getAction, ignoreViewerKey, useShortcuts } from '../../web/src/composables/shortcuts'
 import { englishLabel } from '../../web/src/composables/uiText'
@@ -84,6 +84,42 @@ describe('画廊大图的翻看范围', () => {
 })
 
 describe('大图地点写入与撤销', () => {
+  it('同库重试保留地点编辑，拒绝旧撤销，失去照片或换库才关闭', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    let reply: Response
+    t.mock.method(globalThis, 'fetch', async () => reply)
+    const filterFailed = ref(false)
+    const { open, signal } = scope.run(() => viewerPlaceEditor(
+      () => store.refreshing || store.loadFailed || filterFailed.value,
+      () => store.items.find(p => p.id === 'a')?.id,
+    ))!
+
+    for (const reason of ['删除', '权限', '换库']) {
+      reply = Response.json([photo('a')])
+      await store.fetchAll()
+      open.value = true
+      const saved = signal()
+      reply = new Response('busy', { status: 503 })
+      await store.fetchAll()
+      assert.ok(open.value && saved.aborted && signal().aborted)
+      filterFailed.value = true
+      reply = Response.json([photo('a')])
+      await store.fetchAll()
+      assert.ok(open.value && signal().aborted)
+      filterFailed.value = false
+      assert.ok(open.value && !signal().aborted && saved.aborted)
+
+      if (reason === '换库') store.invalidateLibrary()
+      reply = reason === '权限' ? new Response(null, { status: 403 })
+        : Response.json([photo(reason === '删除' ? 'b' : 'a')])
+      await store.fetchAll()
+      assert.equal(open.value, false, reason)
+    }
+  })
+
   it('只读时不发写请求，重试成功也不能重新使用旧撤销；独立地点窗口不受影响', async (t) => {
     setActivePinia(createPinia())
     const store = usePhotosStore()
