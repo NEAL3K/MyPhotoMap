@@ -5,7 +5,8 @@ import { distanceMeters } from '../utils/gcj02'
 import { takenMs } from './days'
 import { assertCoords } from './favoritePlaces'
 import { assignPlaceGroups, geocodeOf, MAX_NAME_LENGTH, placePatches, resolvePhotos, setGeocode } from './places'
-import { moveGroupFilters } from './placeGroupFilters'
+import { moveGroupFilters, restoreGroupFilters } from './placeGroupFilters'
+import { rememberFill, takeFill } from './placeFillUndo'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
@@ -184,9 +185,9 @@ export function fillPlaces(items: FillItem[]): FillResult {
       if (changed.length) resolvePhotos({ ids: changed })
     }
     const updated = placePatches(ids)
-    const { signatures, albumsChanged } = moveGroupFilters(rows, updated)
-    if (signatures.length) previous[0].filterSignatures = signatures
+    const { undo, albumsChanged } = moveGroupFilters(rows, updated)
     previous[0].manualRevision = manualRevision(load(ids))
+    rememberFill(previous, undo)
     return { updated, previous, albumsChanged }
   })()
 }
@@ -215,9 +216,10 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albums
     }
   })
   return getDB().transaction(() => {
+    const undo = takeFill(raw)
     const ids = states.map((s) => s.id)
     const rows = load(ids)
-    if (raw[0].manualRevision != null && raw[0].manualRevision !== manualRevision(rows)) {
+    if (raw[0].manualRevision !== manualRevision(rows)) {
       throw new ApiError(409, '照片的地点已修改，无法撤销')
     }
     const fresh = lastGroupId()
@@ -230,8 +232,7 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albums
     }
     resolvePhotos({ ids })
     const updated = placePatches(ids)
-    const signatures = new Set<string>(Array.isArray(raw[0].filterSignatures) ? raw[0].filterSignatures : [])
-    const { albumsChanged } = moveGroupFilters(rows, updated, { states, signatures })
+    const albumsChanged = restoreGroupFilters(undo, rows, states, updated)
     return { updated, albumsChanged }
   })()
 }

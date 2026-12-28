@@ -405,10 +405,14 @@ test('写第二类引用时出错，保存和撤销都整体回滚', () => {
   const p = pair()
   const db = getDB()
   const fail = () => db.exec("CREATE TRIGGER fail BEFORE UPDATE ON dismissed_suggestions BEGIN SELECT RAISE(ABORT, 'rollback'); END")
-  const state = () => ['photos', 'place_groups', 'albums', 'dismissed_suggestions'].map(t => db.prepare(`SELECT * FROM ${t}`).all())
+  const state = () => ['photos', 'place_groups', 'albums', 'dismissed_suggestions', 'settings'].map(t => db.prepare(`SELECT * FROM ${t}`).all())
   const initial = state()
   fail()
   assert.throws(() => fillPlaces([move(11)]), /rollback/)
+  assert.deepEqual(state(), initial)
+  db.exec('DROP TRIGGER fail')
+  db.exec("CREATE TRIGGER fail BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'undo rollback'); END")
+  assert.throws(() => fillPlaces([move(11)]), /undo rollback/)
   assert.deepEqual(state(), initial)
   db.exec('DROP TRIGGER fail')
   const { previous } = fillPlaces([move(11)])
@@ -419,4 +423,180 @@ test('写第二类引用时出错，保存和撤销都整体回滚', () => {
   db.exec('DROP TRIGGER fail')
   restoreFills(previous)
   p.check(['a', 'b'])
+})
+
+test('连续部分纠偏再撤销恢复原排除项，不排除回到组里的照片', () => {
+  getDB().exec("UPDATE photos SET latitude = 11, placeGroupId = NULL WHERE id = 'b'")
+  scanNew('e', 12)
+  const p = pair([group('a'), group('d')])
+  fillPlaces([move(11, ['a'])])
+  fillPlaces([move(12, ['b', 'c'])])
+  p.check(['a', 'd', 'e'])
+  const original = p.current()
+  const { previous } = fillPlaces([move(11, ['b', 'c', 'e'])])
+  p.check(['a', 'd'])
+  restoreFills(previous)
+  assert.deepEqual(p.current(), original)
+  p.check(['a', 'd', 'e'])
+})
+
+test('两次整组并入后逐次撤销，重建编号时先还原名单再还原整组', () => {
+  getDB().exec("DELETE FROM photos WHERE id = 'd'; UPDATE photos SET latitude = 13, placeGroupId = NULL WHERE id = 'b'")
+  assignPlaceGroups()
+  const p = pair([group('b'), group('c')])
+  const first = fillPlaces([move(10, ['c'])])
+  const second = fillPlaces([move(13, ['a', 'c'])])
+  p.check(['b', 'c'])
+  restoreFills(second.previous)
+  assert.deepEqual(p.current().placeGroupScopes, { [group('a')]: ['c'] })
+  p.check(['b', 'c'])
+  restoreFills(first.previous)
+  assert.equal(p.current().placeGroupScopes, undefined)
+  p.check(['b', 'c'])
+})
+
+test('同批部分移出和整组移出到空处，撤销后保留部分移出的照片', () => {
+  getDB().exec("DELETE FROM photos WHERE id = 'c'")
+  assignPlaceGroups()
+  const p = pair([group('a'), group('d')])
+  const { previous } = fillPlaces([move(13, ['a', 'd'])])
+  p.check(['b', 'd'])
+  restoreFills(previous)
+  p.check(['a', 'b', 'd'])
+  assert.equal(p.current().placeGroupScopes, undefined)
+})
+
+for (const action of ['撤销', '恢复自动']) {
+  test(`并组期间原地也有同次补导，${action}后再补导`, () => {
+    const a = group('a'), c = group('c')
+    const source = pair(), target = pair([c]), both = pair([a, c])
+    const fixed = pair([a], { placeGroupScopes: { [a]: ['a'] } })
+    const except = pair([a], { placeGroupScopes: { [a]: { exclude: ['b'] } } })
+    const { previous } = fillPlaces([move(11)])
+    scanNew('x', 11)
+    scanNew('n', 10)
+    source.check(['a', 'b'])
+    target.check(['c', 'x'])
+    both.check(['a', 'b', 'c', 'x'])
+    if (action === '撤销') restoreFills(previous)
+    else fillPlaces([{ photoIds: ['a', 'b'], place: null }])
+    assert.equal(group('a'), group('n'))
+    const undo = action === '撤销'
+    source.check(undo ? ['a', 'b', 'n'] : ['a', 'b'])
+    scanNew('y', 10)
+    source.check(undo ? ['a', 'b', 'n', 'y'] : ['a', 'b'])
+    target.check(['c', 'x'])
+    both.check(undo ? ['a', 'b', 'c', 'n', 'x', 'y'] : ['c', 'x'])
+    fixed.check(['a'])
+    except.check(undo ? ['a', 'n', 'y'] : ['a'])
+    if (undo) {
+      assert.deepEqual(except.current().placeGroupScopes, { [group('n')]: { exclude: ['b'] } })
+      assert.deepEqual(fixed.current().placeGroupScopes, { [group('n')]: ['a'] })
+    }
+  })
+}
+
+test('撤销不覆盖同组后来改的成员范围和损坏的旧条件', () => {
+  const p = pair(), broken = pair()
+  const { previous } = fillPlaces([move(11)])
+  const edited = { ...p.current(), placeGroupScopes: { [group('c')]: ['c'] } }
+  updateAlbum(p.id, { filter: edited })
+  getDB().prepare('UPDATE albums SET filter = ? WHERE id = ?').run('{"placeGroupIds":[', broken.id)
+  restoreFills(previous)
+  assert.deepEqual(p.current(), edited)
+  assert.deepEqual(queryPhotoIds(p.ignored()).ids.sort(), ['a', 'b'])
+  assert.equal(getDB().prepare('SELECT filter FROM albums WHERE id = ?').pluck().get(broken.id), '{"placeGroupIds":[')
+})
+
+const conflict = (previous: unknown) => assert.throws(() => restoreFills(previous), { status: 409 })
+
+test('凭据绑定整批原值，不能伪造、拼接、删掉或重放，重开原库仍能撤销', async () => {
+  const p = pair()
+  const { previous } = fillPlaces([move(11)])
+  const [first, second] = previous
+  assert.equal(first.filterSignatures?.length, 1)
+  assert.doesNotMatch(JSON.stringify(previous), /dismissed_suggestions|albums|placeGroupScopes/)
+  for (const patch of [{ filterSignatures: [] }, { filterSignatures: undefined }, { filterSignatures: ['fake'] },
+    { manualRevision: undefined }, { placeGroupId: group('d') }, { table: 'albums', id: 'a', scope: ['b'] }]) {
+    conflict([{ ...first, ...patch }, second])
+  }
+  conflict([first])
+  conflict([first, { ...second, id: 'd' }])
+  assert.equal(group('a'), group('c'))
+  p.check(['a', 'b'])
+  const { closeDB } = await import('../src/db')
+  const { PATHS } = await import('../src/config')
+  const original = PATHS.DB_PATH
+  closeDB()
+  try {
+    PATHS.DB_PATH = original + '.other'
+    prepareDB()
+    conflict(previous)
+  } finally {
+    closeDB()
+    PATHS.DB_PATH = original
+    prepareDB()
+  }
+  restoreFills(JSON.parse(JSON.stringify(previous)))
+  p.check(['a', 'b'])
+  const same = fillPlaces([move(11)])
+  conflict(previous)
+  restoreFills(same.previous)
+  p.check(['a', 'b'])
+})
+
+test('过期和超过数量上限的撤销记录不能再用，操作内容相同也各自只能用一次', t => {
+  const fill = () => fillPlaces([move(11)]).previous
+  const first = fill()
+  const oldest = fill()
+  const now = Date.now()
+  const clock = t.mock.method(Date, 'now', () => now + 3600_001)
+  conflict(first)
+  clock.mock.restore()
+  const recent = Array.from({ length: 64 }, fill)
+  conflict(oldest)
+  const last = recent.at(-1)!
+  restoreFills(last)
+  conflict(last)
+  restoreFills(recent.at(-2)!)
+})
+
+test('固定种子多组连续移动、部分清除与逐次撤销，实际命中和原有成员限制一致', () => {
+  let seed = 0x53ab19
+  function random(n: number) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return Math.floor(n * seed / 2 ** 32)
+  }
+  scanNew('e', 11)
+  scanNew('f', 12)
+  const photos = [...'abcdef']
+  for (let i = 0; i < 32; i++) {
+    getDB().exec('DELETE FROM albums; DELETE FROM dismissed_suggestions')
+    const picked = ['a', 'c', 'd', 'ac', 'ad', 'cd', 'acd'][random(7)]
+    const scopes: NonNullable<PhotoFilter['placeGroupScopes']> = {}
+    for (const id of picked) {
+      const members = photos.filter(x => group(x) === group(id))
+      const scope = [undefined, [id], { exclude: [id] }, members, { exclude: members }][random(5)]
+      if (scope) scopes[group(id)] = scope
+    }
+    const p = pair([...picked].map(group), Object.keys(scopes).length ? { placeGroupScopes: scopes } : {})
+    const rules = () => {
+      const f = p.current()
+      return photos.map(id => f.placeGroupIds!.includes(group(id)) ? f.placeGroupScopes?.[group(id)] ?? true : false)
+    }
+    const stack = []
+    for (let step = 0; step < 5; step++) {
+      const ids = photos.filter(() => random(3) === 0)
+      if (!ids.length) ids.push(photos[random(photos.length)])
+      const items = ids.map(id => random(6) ? move(10 + random(4), [id]) : { photoIds: [id], place: null })
+      const expected = queryPhotoIds(p.current()).ids.sort()
+      const before = rules()
+      stack.push({ expected, before, previous: fillPlaces(items).previous })
+    }
+    for (const { expected, before, previous } of stack.reverse()) {
+      restoreFills(previous)
+      p.check(expected)
+      assert.deepEqual(rules(), before, `第 ${i + 1} 轮`)
+    }
+  }
 })
