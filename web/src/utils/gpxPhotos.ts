@@ -1,0 +1,57 @@
+import type { Photo } from '../stores/photos'
+import { matchTrack, type GpxTrack, type LinkProblem } from './gpx'
+import { parseOffsetMinutes, takenMs } from './localDay'
+import { isUnplaced } from './photoPoint'
+
+/** 照片和 GPX 轨迹对时：照片用什么时刻去找位置，为什么找不到。校时只用于匹配，不改拍摄时间 */
+
+/** 一台相机的校时：zone 只用于没有时区的照片；seconds 是相机时钟偏了多少，fast 为真是快了，否则是慢了 */
+export type CameraClock = { zone: string; fast: boolean; seconds: number }
+
+type GpxPhoto = Pick<Photo, 'dateTaken' | 'tzOffset' | 'timeFromFile' | 'timePending' | 'bodySerial' | 'exif'>
+
+/** 同一台机身算一台相机；没有机身序列号时按品牌和型号 */
+export const cameraKey = (p: GpxPhoto) => JSON.stringify([p.bodySerial || null, p.exif?.Make || null, p.exif?.Model || null])
+
+/**
+ * 拍摄时间能不能用来对轨迹。文件修改时间、升级后还没从原图补读的时间不行；
+ * 既没有时区也没有任何相机信息的，时间多半来自文件名（保存、导出的日期），同样不用
+ */
+export function hasReliableTime(p: GpxPhoto): boolean {
+  if (!p.dateTaken || p.timeFromFile || p.timePending) return false
+  return !!(p.tzOffset || p.exif?.Make || p.exif?.Model || p.exif?.ExposureTime)
+}
+
+/** 照片自己的有效时区优先，没有才用给这台相机选的 */
+export const zoneOf = (p: GpxPhoto, clock?: CameraClock) => (parseOffsetMinutes(p.tzOffset) != null ? p.tzOffset! : clock?.zone || null)
+
+export const drift = (c?: CameraClock) => (c ? (c.fast ? 1 : -1) * c.seconds * 1000 : 0)
+
+/** 校时后的拍摄时刻（毫秒）；时间不可靠或缺时区为 null */
+export function photoInstant(p: GpxPhoto, clock?: CameraClock): number | null {
+  const zone = zoneOf(p, clock)
+  const at = zone && hasReliableTime(p) ? takenMs({ dateTaken: p.dateTaken, tzOffset: zone }) : null
+  return at == null ? null : at - drift(clock)
+}
+
+export type SkipReason = 'placed' | 'time' | 'zone' | 'outside' | LinkProblem
+export type PhotoMatch = { ok: true; at: number; lat: number; lng: number; before: number; after: number } | { ok: false; why: SkipReason }
+
+/** 还没选轨迹时，能对时的照片返回 null */
+export function matchPhoto(p: Photo, track: GpxTrack | null, clock: CameraClock | undefined, limitMs: number): PhotoMatch | null {
+  if (!isUnplaced(p)) return { ok: false, why: 'placed' }
+  if (!hasReliableTime(p)) return { ok: false, why: 'time' }
+  const at = photoInstant(p, clock)
+  if (at == null) return { ok: false, why: 'zone' }
+  if (!track) return null
+  const m = matchTrack(track, at, limitMs)
+  return m.ok === false ? m : { ...m, at }
+}
+
+/** 让这张照片正好对上某个轨迹时刻，相机时钟要按多少算；相差超过一天返回 null */
+export function alignClock(p: GpxPhoto, clock: CameraClock, trackMs: number): CameraClock | null {
+  const at = photoInstant(p, { ...clock, seconds: 0 })
+  if (at == null) return null
+  const seconds = Math.round((at - trackMs) / 1000)
+  return Math.abs(seconds) < 86400 ? { ...clock, fast: seconds > 0, seconds: Math.abs(seconds) } : null
+}

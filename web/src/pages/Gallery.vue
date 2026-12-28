@@ -258,12 +258,14 @@
           <AlbumPicker v-if="picker === 'remove'" mode="remove" variant="gallery" placement="up" align="left"
             :photo-ids="selectedPhotoIds" @close="picker = null" @notice="notify" />
         </div>
+        <button class="pill" :disabled="!selectedPhotoIds.length" @click="openGpx">{{ ui('按 GPX 填位置…') }}</button>
         <button class="pill" :disabled="!selectedPhotoIds.length || moving" @click="moveSelection">
           {{ restoring ? ui('恢复') : ui('放进垃圾桶') }}
         </button>
     </SelectionBar>
     <ConfirmDialog v-if="pendingIds" :title="ui('把 {0} 张照片放进垃圾桶？', pendingIds.length)" :confirm-label="ui('放进垃圾桶')"
       danger skip-id="trash.put" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
+    <GpxDialog v-if="gpxIds" :photo-ids="gpxIds" @close="closeGpx" />
     <AlbumToast :notice="notice" variant="gallery" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
@@ -292,6 +294,9 @@ import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
+import GpxDialog from '../components/gallery/gpx/GpxDialog.vue'
+import { restoreFill } from '../utils/placesApi'
+import { placeFailure } from '../components/gallery/place/placeText'
 import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
@@ -810,6 +815,30 @@ async function movePhotos(ids: string[], restore: boolean, remember?: ConfirmCho
     moving.value = false
   }
 }
+// ---- 按 GPX 填位置：打开时记下选中的照片，之后画廊里的变化不影响这一批 ----
+const gpxIds = ref<string[] | null>(null)
+function openGpx() {
+  picker.value = null
+  gpxIds.value = [...selectedPhotoIds.value]
+}
+/** 填过位置再关闭：退出选择，提示里仍可撤销最后一次 */
+function closeGpx(last?: { previous: unknown[]; count: number }) {
+  gpxIds.value = null
+  if (!last) return
+  exitSelectMode()
+  notify(ui('已给 {0} 张照片填上位置', last.count), false, {
+    label: ui('撤销'),
+    run: async () => {
+      clearNotice()
+      try {
+        await restoreFill(last.previous)
+        notify(ui('已撤销 {0} 张', last.count))
+      } catch (e) {
+        notify(placeFailure('撤销失败', e), true)
+      }
+    },
+  })
+}
 // Shift+点击的起点：上一次点击的卡片
 let anchorKey: string | null = null
 
@@ -975,7 +1004,7 @@ function noteViewerOpen(e: KeyboardEvent) {
   if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
 }
 function onSelectKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value) return
+  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value || gpxIds.value) return
   // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
   if (floating.value) {
     if (!filterBarRef.value?.handleGlobalEsc()) closeFloatingFilter()

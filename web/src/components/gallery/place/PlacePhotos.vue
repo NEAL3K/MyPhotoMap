@@ -2,7 +2,7 @@
   <section class="pe-mid" :aria-label="ui('照片')">
     <div class="pe-map-frame" :class="{ expanded }">
       <slot />
-      <button type="button" class="pe-map-action pe-expand" :aria-expanded="expanded" :aria-label="expanded ? ui('收起地图') : ui('展开地图')" @click="expanded = !expanded">{{ expanded ? ui('收起地图') : ui('展开地图') }}</button>
+      <button type="button" class="pe-map-action pe-expand" :aria-expanded="expanded" :aria-label="expandLabel" @click="expanded = !expanded">{{ expandLabel }}</button>
     </div>
     <div v-show="!expanded" ref="countRow" class="pe-count-row">
       <span>{{ isEnglish ? `${picked.size} selected` : `已选 ${picked.size} 张` }}</span>
@@ -10,10 +10,10 @@
     </div>
     <div v-show="!expanded" ref="grid" class="pe-grid">
       <div v-for="(item, i) in photos" :key="item.id" class="pe-tile">
-        <button type="button" class="pe-select-photo" :aria-label="isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`" :aria-pressed="picked.has(item.id)"
+        <button type="button" class="pe-select-photo" :aria-label="isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`" :aria-description="item.note" :aria-pressed="picked.has(item.id)"
           @click="wanted = item.id; toggle(item.id)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
-          <span v-if="item.different" class="pe-thumb-name">{{ item.name || ui(UNNAMED_PLACE) }}</span>
+          <slot name="caption" :item="item"><span v-if="item.different" class="pe-thumb-name">{{ item.name || ui(UNNAMED_PLACE) }}</span></slot>
           <span v-if="picked.has(item.id)" class="pe-check" aria-hidden="true">✓</span>
         </button>
         <button type="button" class="pe-zoom" :aria-label="ui('看大图')" v-tooltip="ui('看大图')" @click="open(item.id)">
@@ -72,6 +72,8 @@ export interface PlacePhoto {
   label: string
   named?: boolean
   different?: boolean
+  /** 读屏补充说明，内容与 caption 插槽里显示的一致 */
+  note?: string
 }
 
 const props = defineProps<{
@@ -80,11 +82,14 @@ const props = defineProps<{
   setKey: string | number
   /** 先看哪一张；不在这一组里就看第一张 */
   startId: string | null
+  /** 上方放的是轨迹示意图，不是地图 */
+  trackView?: boolean
 }>()
 const picked = defineModel<Set<string>>('picked', { required: true })
 const emit = defineEmits<{ (e: 'notice', text: string, error: boolean): void }>()
 
 const expanded = ref(false)
+const expandLabel = computed(() => (props.trackView ? (expanded.value ? ui('收起轨迹') : ui('展开轨迹')) : expanded.value ? ui('收起地图') : ui('展开地图')))
 const viewing = ref(false)
 const dialog = ref<HTMLDialogElement>()
 const grid = ref<HTMLElement>()

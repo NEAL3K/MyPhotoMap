@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import { getPlaceGroup, listPlaceGroups, nameOnlyGroups, farAt, geocodeGroup, fetchFarCandidates, restorePlaceName } from '../services/places'
 import { assertCoords, createFavorite, deleteFavorite, favoritePhotos, listFavorites, updateFavorite, type FavoriteChange } from '../services/favoritePlaces'
-import { fillPlaces, restoreFills, validateFill } from '../services/placeFill'
+import { fillPlaces, restoreFills, validateExpect, validateFill } from '../services/placeFill'
 import { searchOptions, searchPlaces } from '../services/placeSearch'
 import { handNames, readHandNameScope } from '../services/handNames'
 import { listUnplaced, suggestPlaces } from '../services/placeSuggest'
@@ -83,11 +83,13 @@ placesRouter.get('/unplaced', route((_req, res) => void res.json(listUnplaced())
 // 一张照片的推荐：?photoId=
 placesRouter.get('/suggest', route((req, res) => void res.json(suggestPlaces(String(req.query.photoId ?? '')))))
 
-// 填地点：{ items: [{ photoIds, place }] }，place 为 null = 清除。返回 { updated, previous, rev }，previous 交给 /fill/restore 即撤销
+// 填地点：{ items: [{ photoIds, place }] }，place 为 null = 清除。返回 { updated, previous, rev }，previous 交给 /fill/restore 即撤销。
+// 另带 expected: [{ id, dateTaken, tzOffset }] 时，只要有一张已有地点或拍摄时间变了就返回 409，一张都不写
 placesRouter.post(
   '/fill',
   route((req, res) => {
-    const r = fillPlaces(validateFill(req.body?.items))
+    const items = validateFill(req.body?.items)
+    const r = fillPlaces(items, validateExpect(req.body?.expected, items))
     res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged) })
   }),
 )

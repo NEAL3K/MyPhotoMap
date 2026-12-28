@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { GpxError, MAX_GPX_POINTS, matchTrack, parseGpx } from '../../web/src/utils/gpx'
+import { alignClock, cameraKey, hasReliableTime, matchPhoto, type CameraClock } from '../../web/src/utils/gpxPhotos'
+import type { Photo } from '../../web/src/stores/photos'
+
+/** GPX 读取、按时间匹配、照片对时。轨迹和坐标都是编的 */
+const MIN = 60_000
+const T0 = Date.UTC(2032, 2, 15, 1, 0, 0)
+const iso = (s: number) => new Date(T0 + s * 1000).toISOString()
+const pt = (s: number, lat = 10 + s / 1e5, lng = 20 + s / 1e5) => `<trkpt lat="${lat}" lon="${lng}"><ele>3</ele><time>${iso(s)}</time></trkpt>`
+const seg = (...p: string[]) => `<trkseg>${p.join('')}</trkseg>`
+const gpx = (...s: string[]) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1"><trk><name>a &amp; b</name>${s.join('')}</trk></gpx>`
+const at = (xml: string, s: number, limit = 2) => matchTrack(parseGpx(xml), T0 + s * 1000, limit * MIN)
+const why = (xml: string, s: number, limit?: number) => { const m = at(xml, s, limit); return m.ok ? 'ok' : m.why }
+const code = (c: string) => (e: unknown) => e instanceof GpxError && e.code === c
+
+describe('读取 GPX', () => {
+  it('注释、CDATA、扩展数据、命名空间前缀、带偏移的时间都能读；扩展里的同名标签不当成轨迹点', () => {
+    const xml = `\uFEFF<!-- <trkpt> --><x:gpx xmlns:x="u"><x:trk><x:trkseg><x:trkpt lon='20' lat='10'><x:extensions><x:time>1999-01-01T00:00:00Z</x:time><x:trkpt lat="1" lon="1"/></x:extensions><x:time><![CDATA[2032-03-15T09:00:00.5+08:00]]></x:time></x:trkpt></x:trkseg></x:trk></x:gpx>`
+    const t = parseGpx(xml)
+    assert.deepEqual([...t.t], [T0 + 500])
+    assert.deepEqual([t.lat[0], t.lng[0]], [10, 20])
+  })
+  it('损坏或不支持的文件各有原因', () => {
+    for (const bad of ['', 'x', '<html/>x', '<gpx><trk></gpx>', gpx(seg(pt(0))).slice(0, -3), gpx(seg(pt(0))) + '<gpx/>', '<!DOCTYPE gpx [<!ENTITY a "b">]>' + gpx(seg(pt(0))), '<gpx>' + '<a>'.repeat(200) + '</a>'.repeat(200) + '</gpx>'])
+      assert.throws(() => parseGpx(bad), code('format'), bad.slice(0, 40))
+    assert.throws(() => parseGpx('<gpx/>'), code('track'))
+    assert.throws(() => parseGpx(gpx(seg('<trkpt lat="1" lon="1"/>'))), code('time'))
+    assert.throws(() => parseGpx(gpx(seg('<trkpt lat="1" lon="1"><time>2032-03-15T01:00:00</time></trkpt>'))), code('zone'))
+    assert.throws(() => parseGpx(gpx(seg('<trkpt lat="1" lon="1"/>'.repeat(MAX_GPX_POINTS + 1)))), code('points'))
+  })
+  it('上限大小的轨迹和刁难写法都能很快结束', () => {
+    const start = performance.now()
+    const t = parseGpx(gpx(seg(Array.from({ length: MAX_GPX_POINTS }, (_, i) => pt(i, 10 + (i % 900) / 1e5, 20)).join(''))))
+    assert.equal(t.t.length, MAX_GPX_POINTS)
+    for (const evil of ['<gpx' + ' '.repeat(4e6), '<gpx ' + 'a'.repeat(4e6), '<gpx ' + 'a="1" '.repeat(1e6), '<gpx>' + '<'.repeat(4e6), '<gpx a="' + 'x'.repeat(4e6)])
+      assert.throws(() => parseGpx(evil))
+    assert.ok(performance.now() - start < 15_000)
+  })
+})
+
+describe('按时间匹配', () => {
+  const line = gpx(seg(pt(0), pt(60), pt(120), pt(420)))
+  it('正好落在记录点上用记录点，之间按时间比例估算，并给出前后相隔', () => {
+    assert.deepEqual(at(line, 60), { ok: true, lat: 10.0006, lng: 20.0006, before: 0, after: 0 })
+    assert.deepEqual(at(line, 75), { ok: true, lat: 10.00075, lng: 20.00075, before: 15_000, after: 45_000 })
+  })
+  it('默认 2 分钟，放宽到 5 分钟才能跨过更长的间隔；轨迹时间之外不填', () => {
+    assert.equal(why(line, 200), 'gap')
+    assert.equal(why(line, 200, 5), 'ok')
+    assert.equal(why(line, -1), 'outside')
+    assert.equal(why(line, 421), 'outside')
+  })
+  it('不同轨迹段之间、缺时间、没写时区、坐标无效、占位坐标的点两侧都不连', () => {
+    assert.equal(why(gpx(seg(pt(0)), seg(pt(60))), 30), 'break')
+    for (const bad of ['<trkpt lat="10" lon="20"/>', '<trkpt lat="10" lon="20"><time>2032-03-15T01:00:30</time></trkpt>', '<trkpt lat="10" lon="20"><time>2032-02-30T01:00:30Z</time></trkpt>', pt(30, 91), pt(30, 10, 181), pt(30, 0, 0)])
+      assert.equal(why(gpx(seg(pt(0), bad, pt(60))), 20), 'break', bad)
+  })
+  it('时间倒退、几段重叠、同一时刻两处位置都算冲突，冲突之外照常匹配', () => {
+    const back = gpx(seg(pt(0), pt(60), pt(30), pt(90), pt(120)))
+    assert.deepEqual([10, 30, 45, 60, 75, 100].map((s) => why(back, s)), ['conflict', 'conflict', 'conflict', 'conflict', 'conflict', 'ok'])
+    const overlap = gpx(seg(pt(0), pt(60), pt(120)), seg(pt(90, 11), pt(150, 11), pt(200, 11)))
+    assert.deepEqual([30, 90, 100, 120, 170].map((s) => why(overlap, s)), ['ok', 'conflict', 'conflict', 'conflict', 'ok'])
+    const twice = gpx(seg(pt(0), pt(60), pt(60, 10.01), pt(100)))
+    assert.equal(why(twice, 60), 'conflict')
+    assert.equal(why(gpx(seg(pt(0), pt(60)), seg(pt(60), pt(100))), 60), 'ok') // 前一段的终点就是后一段的起点
+  })
+  it('平均速度超过每秒 60 米时不估算，跳点本身也不用；跨 180° 经线不估算，记录点仍可用', () => {
+    const jump = gpx(seg(pt(0), pt(60), pt(120, 10.5), pt(180), pt(240)))
+    assert.deepEqual([30, 60, 90, 120, 210].map((s) => why(jump, s)), ['ok', 'speed', 'speed', 'speed', 'ok'])
+    const date = gpx(seg(pt(0, 10, 179.9995), pt(60, 10, -179.9995)))
+    assert.equal(why(date, 30), 'meridian')
+    assert.equal(why(date, 0), 'ok')
+  })
+})
+
+describe('照片对时', () => {
+  const photo = (p: Partial<Photo> = {}): Photo => ({ id: 'a', dateTaken: '2032-03-15T09:01:00.000', tzOffset: '+08:00', exif: { Make: 'X', Model: 'M' }, ...p }) as Photo
+  const clock = (c: Partial<CameraClock> = {}): CameraClock => ({ zone: '', fast: true, seconds: 0, ...c })
+  const track = parseGpx(gpx(seg(pt(0), pt(60), pt(120))))
+  const reason = (p: Photo, c = clock()) => { const m = matchPhoto(p, track, c, 2 * MIN); return m === null || m.ok ? 'ok' : m.why }
+
+  it('照片自己的时区优先，没有才用给相机选的，没选不猜', () => {
+    const m = matchPhoto(photo(), track, clock({ zone: '+01:00' }), 2 * MIN)
+    assert.ok(m?.ok && m.at === T0 + 60_000)
+    assert.equal(reason(photo({ tzOffset: null })), 'zone')
+    assert.equal(reason(photo({ tzOffset: null }), clock({ zone: '+08:00' })), 'ok')
+  })
+  it('已有坐标、只写了地名、时间不可靠的照片都不匹配', () => {
+    assert.equal(reason(photo({ geoLat: 1, geoLng: 2 })), 'placed')
+    assert.equal(reason(photo({ locationName: '湖边' })), 'placed')
+    for (const p of [{ dateTaken: undefined }, { timeFromFile: 1 }, { timePending: 1 }, { tzOffset: null, exif: null }]) assert.equal(reason(photo(p), clock({ zone: '+08:00' })), 'time')
+    assert.equal(hasReliableTime(photo({ tzOffset: null })), true)
+  })
+  it('相机快了往前减，慢了往后加；对准能算出同样的结果，相差一天以上不对', () => {
+    const p = photo({ dateTaken: '2032-03-15T09:03:00.000' }) // 比轨迹终点晚 1 分钟
+    assert.equal(reason(p), 'outside')
+    const aligned = alignClock(p, clock(), T0 + 60_000)
+    assert.deepEqual(aligned, clock({ fast: true, seconds: 120 }))
+    const m = matchPhoto(p, track, aligned!, 2 * MIN)
+    assert.ok(m?.ok && m.at === T0 + 60_000)
+    assert.deepEqual(alignClock(photo(), clock(), T0 + 90_000), clock({ fast: false, seconds: 30 }))
+    assert.equal(alignClock(p, clock(), T0 + 2 * 86400_000), null)
+    assert.equal(p.dateTaken, '2032-03-15T09:03:00.000')
+  })
+  it('同型号的两台机身分开校时', () => {
+    assert.notEqual(cameraKey(photo({ bodySerial: '1' })), cameraKey(photo({ bodySerial: '2' })))
+  })
+})
