@@ -276,7 +276,7 @@ main {
   box-sizing: border-box;
   max-width: 1400px;
   margin: 0 auto;
-  padding: 88px 24px 156px;
+  padding: 88px 24px max(156px, var(--selection-clearance, 0px));
 }
 
 .head {

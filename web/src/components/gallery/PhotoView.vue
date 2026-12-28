@@ -1064,6 +1064,23 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     align-items: center;
     gap: 8px;
 }
+
+/* 只保护全屏查看器的右上角。跟随画面实际倍率，缩回的动画结束后再撤掉底色。 */
+.viewer .stage.scaled ~ .top-actions {
+    --v-text-muted: var(--v-text);
+    --v-btn-hover: rgba(255, 255, 255, 0.16);
+}
+
+.viewer .stage.scaled ~ .top-actions::before {
+    content: '';
+    position: absolute;
+    inset: -6px -8px;
+    z-index: -1;
+    border-radius: 26px;
+    background: rgba(12, 15, 19, 0.8);
+    pointer-events: none;
+}
+
 /* 图标按钮组：组内间距统一；与左侧文字按钮之间留出更宽的分组间隔 */
 .icon-group {
     display: flex;

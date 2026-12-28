@@ -1,5 +1,7 @@
 <template>
-  <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
+  <div ref="rootRef" class="settings"
+    :class="{ 'on-map': onMap, 'with-selection': !!selectionBar, 'above-selection': gearBottom !== null, 'menu-open': menuOpen }"
+    :style="gearBottom === null ? undefined : { '--gear-bottom': gearBottom + 'px' }">
     <div class="gear-wrap">
       <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
         :aria-label="gearLabel" v-tooltip.bottom="'设置、图库与地点'" aria-haspopup="menu" :aria-expanded="menuOpen"
@@ -75,6 +77,7 @@ import { useRoute } from 'vue-router'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
+import { selectionBar, useGearBottom } from './gallery/selectionBarLayout'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
@@ -90,6 +93,7 @@ const photos = usePhotosStore()
 const placesOpen = ref(false)
 const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
+const gearBottom = useGearBottom(rootRef)
 
 const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
@@ -233,6 +237,22 @@ const onMap = computed(() => route.path === '/map')
   bottom: 16px;
   /* 高于页面内容（时间轴 100），低于模态框（1000） */
   z-index: 500;
+}
+
+.settings.with-selection {
+  left: calc(16px + env(safe-area-inset-left, 0px));
+  bottom: var(--gear-bottom, calc(16px + env(safe-area-inset-bottom, 0px)));
+}
+
+/* 批量按钮弹出的相册选择器应盖在齿轮上，齿轮自己的菜单仍在时间轴上方。 */
+.settings.above-selection:not(.menu-open) {
+  z-index: 39;
+}
+
+.settings.above-selection .menu {
+  max-height: calc(100dvh - var(--gear-bottom) - 46px - env(safe-area-inset-top, 0px) - 8px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 /* 地图页：避开左下角 Mapbox 标志 */

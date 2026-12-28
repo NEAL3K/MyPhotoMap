@@ -1091,7 +1091,7 @@ main {
   z-index: 1;
   flex: 1;
   /* 顶部为固定顶栏留出空间；右侧为时间轴留出空间 */
-  padding: 92px 72px 48px 24px;
+  padding: 92px 72px var(--selection-clearance, 48px) 24px;
 }
 
 /* 布局容器：窄屏是普通块，头部透传，工具栏 / 热力图 / 照片流的 max-width + margin: auto 与此前完全一致 */

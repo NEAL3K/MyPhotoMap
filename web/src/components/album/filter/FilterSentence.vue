@@ -520,6 +520,11 @@ html.dark .sf-sentence.is-dialog {
   font-size: 14px;
 }
 
+/* 只加深日间已选条件的文字，浅金底、空位和夜间配色沿用原样。 */
+html:not(.dark) .sf-chip:not(.is-empty) {
+  color: #684709;
+}
+
 /* 空位：虚线外框的占位块，填上值后在原位变成实心条件块 */
 .sf-chip.is-empty {
   font-weight: 400;

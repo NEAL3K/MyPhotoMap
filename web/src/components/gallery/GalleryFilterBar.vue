@@ -92,7 +92,7 @@
  * - 「文件名」一行固定排在最后，有没有匹配、有几张由服务端按同一套筛选条件判断。
  * - 右侧有条件时显示「存成相册」「清空」，没条件时显示「收起」。
  */
-import { computePosition, offset, shift, type Placement } from '@floating-ui/dom'
+import { computePosition, offset, shift, size, type Placement } from '@floating-ui/dom'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { DIM_ORDER, hasDim, isFilterEmpty, removeDim, type SentenceDim } from '../../utils/filterSummary'
 import {
@@ -208,7 +208,17 @@ async function placeSugg() {
   const pos = await computePosition(anchor, el, {
     placement: lockedPlacement,
     strategy: 'fixed',
-    middleware: [offset(6), shift({ padding: 12 })],
+    middleware: [
+      offset(6),
+      shift({ padding: 12 }),
+      size({
+        padding: 12,
+        apply({ availableHeight, elements }) {
+          // 保留本次展开的方向，短窗口里让建议列表自己滚动。
+          elements.floating.style.setProperty('--gf-available', `${Math.floor(availableHeight)}px`)
+        },
+      }),
+    ],
   })
   suggStyle.value = { left: `${Math.round(pos.x)}px`, top: `${Math.round(pos.y)}px` }
 }
@@ -338,8 +348,11 @@ function onGlobalPointerDown(e: PointerEvent) {
   closeSugg()
 }
 
-function onScrollOrResize() {
-  if (suggOpen.value) void placeSugg()
+function onScrollOrResize(e: Event) {
+  if (!suggOpen.value) return
+  // 列表内部滚动不影响搜索框的位置。
+  if (e.target instanceof Node && suggEl.value?.contains(e.target)) return
+  void placeSugg()
 }
 
 function focusSearch() {
@@ -527,17 +540,18 @@ html.dark .gf-btn.primary:hover {
   --sg-p-hover: rgba(120, 95, 40, 0.09);
 
   position: fixed;
-  z-index: 85;
+  /* 盖过年份标尺（100）和左下齿轮（500），让重叠处的点击和滚轮交给建议。 */
+  z-index: 505;
   width: max-content;
-  min-width: 280px;
-  max-width: min(520px, calc(100vw - 24px));
+  /* 固定定位的百分比宽度已扣除页面滚动条，和定位时预留的两侧 12px 一致。 */
+  min-width: min(280px, calc(100% - 24px));
+  max-width: min(520px, calc(100% - 24px));
   box-sizing: border-box;
   background: var(--sg-p-bg);
   color: var(--sg-p-text);
   border: 1px solid var(--sg-p-line);
   border-radius: 12px;
   box-shadow: 0 12px 32px rgba(30, 24, 12, 0.2);
-  padding: 8px 6px 6px;
 }
 
 html.dark .gf-sg {
@@ -551,9 +565,12 @@ html.dark .gf-sg {
 }
 
 .gf-opts {
-  /* 8 条建议加固定在最后的「文件名」一行都不用滚动 */
-  max-height: 306px;
+  /* 上下、左右留白也在滚动区内。原有 306px 的九行内容加 14px 内边距。 */
+  max-height: min(320px, calc(var(--gf-available, 322px) - 2px));
+  padding: 8px 6px 6px;
+  border-radius: inherit;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
 }
@@ -611,7 +628,7 @@ html.dark .gf-sg {
 }
 
 .gf-empty-s {
-  padding: 10px 12px;
+  padding: 18px 18px 16px;
   font-size: 13px;
   color: var(--sg-p-muted);
 }
