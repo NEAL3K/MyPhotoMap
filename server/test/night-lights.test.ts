@@ -1,4 +1,4 @@
-import { createRingReveal, spotLit, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
+import { createRingReveal, createSpotFocus, spotLit, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
 import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -309,4 +309,23 @@ test('浏览器暂停帧回调时仍按时显示完整光圈，取消旧动画�
   t.mock.timers.tick(100)
   assert.equal(queue.size, 0)
   assert.equal(step(200), 1)
+})
+
+test('键盘从位置光点打开大图，退出后焦点只还原一次；鼠标打开或光点已移除时不动焦点', () => {
+  const focused: string[] = []
+  const button = (name: string) => ({ isConnected: true, focus: () => { focused.push(name) } })
+  const a = button('a'), b = button('b')
+  const control = createSpotFocus()
+  const opened = (spot?: typeof a) => control.opened(spot as unknown as HTMLElement)
+  control.closed()
+  opened(a); control.closed(); control.closed()
+  assert.deepEqual(focused, ['a'])
+  // 大图没有正常退出又从别处打开时，不回到上一次的光点
+  opened(a); opened(); control.closed()
+  opened(a); opened(b); control.closed()
+  assert.deepEqual(focused, ['a', 'b'])
+  // 看图期间照片移出图库或切换图层，按钮已不在页面上
+  opened(a); a.isConnected = false; control.closed()
+  a.isConnected = true; control.closed()
+  assert.deepEqual(focused, ['a', 'b'])
 })

@@ -8,7 +8,7 @@
       <div v-show="token" ref="mapEl" @focusin="prepareKeyboard" @keydown.tab="listKeyboardHits" @keydown.esc="clearHover" class="map" :class="{ 'markers-hidden': !markersVisible }"></div>
       <button v-for="hit in keyboardHits" :key="hit.light.photos[0].id" class="spot-key"
         :style="{ left: hit.x + 'px', top: hit.y + 'px' }" :aria-label="hit.spot && ring && ring.x === hit.x && ring.y === hit.y ? lightLabel(ring.group) : lightLabel(hit.light)"
-        @focus="focusHit(hit)" @blur="clearHover" @keydown.esc="clearHover" @click="activate(hit, $event.detail === 0)" />
+        @focus="focusHit(hit)" @blur="clearHover" @keydown.esc="clearHover" @click="activate(hit, $event)" />
       <div v-if="ring" class="light-ring" aria-hidden="true" :class="{ filled: ring.group.count }"
         :style="{ width: RING_RADIUS * 2 + 'px', height: RING_RADIUS * 2 + 'px',
           transform: 'translate(' + (ring.x - RING_RADIUS) + 'px,' + (ring.y - RING_RADIUS) + 'px) scale(' + ringScale + ')' }">
@@ -21,7 +21,7 @@
         :anchor="bubble.button" :marker="bubble.item.marker" :place="bubblePlace" :group="bubbleCard"
         :photos="bubble.item.photos" @dismiss="dismissBubble" @open="openBubble" />
       <PhotoHoverPreview v-if="showCard && ring?.group.count" :card="card"
-        @dismiss="clearHover" @open="openRing" />
+        @dismiss="clearHover" @open="openRing()" />
       <div v-else-if="hovered" class="app-tooltip tooltip-dark is-on light-tip" role="tooltip"
         :style="{ left: `${hovered.x}px`, top: `${hovered.y}px` }">{{ lightLabel(hovered.light) }}</div>
     </main>
@@ -38,7 +38,7 @@ import PhotoHoverPreview, { type SpotCard } from '../components/PhotoHoverPrevie
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
 import {
-  chronological, createRingReveal, indexSpots, spotLit, ringGroup, ringCardPosition, ringMotion, ringPresentation,
+  chronological, createRingReveal, createSpotFocus, indexSpots, spotLit, ringGroup, ringCardPosition, ringMotion, ringPresentation,
   type RingMotion, RING_RADIUS, type Hit, type Pixel,
 } from '../utils/nightRing'
 import { showResult } from '../composables/useNotice'
@@ -447,8 +447,11 @@ const hovered = ref<Hit | null>(null)
 const keyboardHits = shallowRef<Hit[]>([])
 const viewerPhotos = ref<Photo[]>([])
 const viewerId = ref<string | null>(null)
+const spotFocus = createSpotFocus()
 watch(viewerId, (id, previous) => {
-  if (id || !returnButton) return
+  if (id) return
+  spotFocus.closed()
+  if (!returnButton) return
   lastViewed = previous
   const button = returnButton
   returnButton = undefined
@@ -539,8 +542,8 @@ function refreshRing() {
   lookup = undefined
   if (pointer && motion.value !== 'hidden') pointAt(pointer)
 }
-function openRing() {
-  if (ring.value?.group.count) void openPhotos(chronological(ring.value.group.photos))
+function openRing(spot?: HTMLElement) {
+  if (ring.value?.group.count) void openPhotos(chronological(ring.value.group.photos), null, spot)
 }
 function onLightClick(e: mapboxgl.MapMouseEvent) {
   if (!onNight.value || !ringPresentation(motion.value, near(e.target), dragged).canClick) return
@@ -578,7 +581,7 @@ photoStore.$onAction(action => {
   })
 })
 
-async function openPhotos(photos: PhotoMarker[], first: string | null = null) {
+async function openPhotos(photos: PhotoMarker[], first: string | null = null, spot?: HTMLElement) {
   if (opening) return
   const request: Opening = { refresh: locationRefresh, controller: new AbortController(), changes: [] }
   opening = request
@@ -599,6 +602,7 @@ async function openPhotos(photos: PhotoMarker[], first: string | null = null) {
     viewerPhotos.value = reconcileSelection(list, markersData, request.changes)
     clearHover()
     previewControl.close()
+    spotFocus.opened(spot)
     viewerId.value = first ?? viewerPhotos.value[0].id
   } catch {
     if (opening === request) {
@@ -609,8 +613,9 @@ async function openPhotos(photos: PhotoMarker[], first: string | null = null) {
     if (opening === request) opening = undefined
   }
 }
-function activate(hit: Hit, keyboard = false) {
-  if (hit.spot) { focusHit(hit); openRing(); return }
+function activate(hit: Hit, event?: MouseEvent) {
+  const keyboard = event?.detail === 0
+  if (hit.spot) { focusHit(hit); openRing(keyboard ? event.currentTarget as HTMLElement : undefined); return }
   hideLights()
   const bounds = new mapboxgl.LngLatBounds()
   for (const p of hit.light.photos) bounds.extend([p.longitude, p.latitude])

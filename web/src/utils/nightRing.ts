@@ -118,6 +118,20 @@ export function chronological(photos: PhotoMarker[]) {
     .sort((a, b) => a.t - b.t || a.p.id.localeCompare(b.p.id)).map(entry => entry.p)
 }
 
+// 用键盘从位置光点打开大图时记下它的按钮，退出后还原焦点。
+// 每次成功打开都重新记，鼠标和触屏传空，不会留下上一次的按钮。
+export function createSpotFocus() {
+  let spot: HTMLElement | undefined
+  return {
+    opened(button?: HTMLElement) { spot = button },
+    closed() {
+      const button = spot
+      spot = undefined
+      if (button?.isConnected) button.focus({ preventScroll: true })
+    },
+  }
+}
+
 // 优先上下，再尝试左右。四边都不够时在空间最大的一侧等比缩小。
 export function ringCardPosition({ x, y }: Pixel, width: number, height: number, nav: number) {
   const w = 292, h = 218
