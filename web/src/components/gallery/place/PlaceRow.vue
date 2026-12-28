@@ -10,13 +10,14 @@
       <span class="pe-gname-line"><span class="pe-gname" v-tooltip="tip">{{ name }}</span><span v-if="change" class="pe-change">{{ change }}</span></span>
       <span class="pe-gmeta">
         <span v-if="time" class="pe-gtime">{{ time.start }}<span class="pe-gend">{{ time.end }}</span></span>
-        <span class="pe-gcount">{{ count }} 张</span>
+        <span class="pe-gcount">{{ isEnglish ? photoCountText(count) : `${count} 张` }}</span>
       </span>
     </span>
   </button>
 </template>
 
 <script setup lang="ts">
+import { isEnglish, photoCountText } from '../../../composables/uiText'
 /** 左侧列表里的一组照片 */
 import { computed } from 'vue'
 import { timeSpan } from './placeText'

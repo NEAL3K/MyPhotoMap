@@ -1,6 +1,6 @@
 <template>
-  <section class="lmp" aria-label="空间与维护">
-    <h4 class="lmp-title">空间与维护</h4>
+  <section class="lmp" :aria-label="ui('空间与维护')">
+    <h4 class="lmp-title">{{ ui('空间与维护') }}</h4>
 
     <!-- 点击选中某段时，该段与对应行提亮，其他缓存段与缓存行压暗；悬停只略微提亮该段本身 -->
     <LibraryStorageBar :items="barItems" :total-bytes="totalCacheBytes" :cache-ready="cacheReady" :wait-text="waitText"
@@ -44,6 +44,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import HelpTip from '../settings/HelpTip.vue'
 import LibraryStorageBar, { type StorageBarItem } from './LibraryStorageBar.vue'
@@ -289,6 +290,11 @@ function rowClass(k: SpaceKey) {
   padding: 0 11px;
   font-size: var(--sd-fs-body);
   white-space: nowrap;
+}
+
+.lmp-name:lang(en) {
+  white-space: normal;
+  flex-wrap: wrap;
 }
 
 @media (max-width: 720px) {

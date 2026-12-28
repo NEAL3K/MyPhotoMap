@@ -1,7 +1,7 @@
 <template>
   <div class="rm-wrap" @keydown="onChoiceKey">
     <button ref="btnRef" type="button" class="rm-btn" :class="{ open }" :disabled="disabled"
-      :aria-label="choiceLabel ? choiceLabel + '，' + current : '更多操作'" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggle">
+      :aria-label="choiceLabel ? choiceLabel + (isEnglish ? ', ' : '，') + current : ui('更多操作')" aria-haspopup="menu" :aria-expanded="open" @click.stop="toggle">
       <slot v-if="$slots.trigger" name="trigger" />
       <template v-else-if="choiceLabel">
         {{ current }}
@@ -19,15 +19,15 @@
         :popover="choiceLabel ? 'manual' : undefined" @click.stop>
         <template v-for="(it, idx) in items" :key="it.id ?? idx">
           <div v-if="it.divider" class="rm-sep" role="separator"></div>
-          <div v-else-if="it.heading" class="rm-heading" role="presentation">{{ it.heading }}</div>
+          <div v-else-if="it.heading" class="rm-heading" role="presentation">{{ uiLabel(it.heading) }}</div>
           <div v-else-if="it.hint" class="rm-hint" role="presentation">{{ it.hint }}</div>
           <span v-else class="tip-host rm-item-host" v-tooltip.left="it.disabled ? it.disabledTip : ''">
             <button type="button" :role="choiceLabel ? 'menuitemradio' : 'menuitem'" :aria-checked="choiceLabel ? !!it.checked : undefined"
               :tabindex="choiceLabel ? -1 : undefined" class="rm-item"
               :class="{ danger: it.danger, checked: it.checked }" :disabled="it.disabled"
-              :aria-label="it.group ? `${it.group}：${it.label}${it.checked ? '，当前' : ''}` : undefined"
+              :aria-label="it.group ? ui('{0}：{1}{2}', uiLabel(it.group), uiLabel(it.label ?? ''), it.checked ? ui('，当前') : '') : undefined"
               @click="pick(it)">
-              <span class="rm-label">{{ it.label }}</span>
+              <span class="rm-label">{{ uiLabel(it.label ?? '') }}</span>
               <svg v-if="it.checked" viewBox="0 0 16 16" width="13" height="13" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3.5 8.5l3 3 6-6.5" />
@@ -42,6 +42,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, uiLabel, isEnglish } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import HelpTip from '../settings/HelpTip.vue'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'

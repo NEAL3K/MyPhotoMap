@@ -2,63 +2,63 @@
   <div class="lav">
     <div v-if="step === 'pick'" key="pick" class="lav-step">
       <div class="lav-back-slot" aria-hidden="true"></div>
-      <h3 class="lav-title">重新指定「{{ nameOf(library) }}」的位置</h3>
-      <div class="lav-steps" aria-label="重新指定位置步骤">
-        <span class="lav-step-dot on" data-n="1">选择新位置</span>
-        <span class="lav-step-dot" data-n="2">确认</span>
+      <h3 class="lav-title">{{ ui('重新指定「{0}」的位置', nameOf(library)) }}</h3>
+      <div class="lav-steps" :aria-label="ui('重新指定位置步骤')">
+        <span class="lav-step-dot on" data-n="1">{{ ui('选择新位置') }}</span>
+        <span class="lav-step-dot" data-n="2">{{ ui('确认') }}</span>
       </div>
 
       <FolderPicker
         :start-path="pickedPath || startPath"
         :current-path="library.root"
-        selected-prefix="改到："
-        empty-hint="进入照片现在所在的文件夹"
-        blocked-hint="这就是现在的位置，请选别的文件夹"
-        next-text="下一步"
+        :selected-prefix="ui('改到：')"
+        :empty-hint="ui('进入照片现在所在的文件夹')"
+        :blocked-hint="ui('这就是现在的位置，请选别的文件夹')"
+        :next-text="ui('下一步')"
         @next="goConfirm"
         @cancel="emit('cancel')"
       />
     </div>
 
     <div v-else key="confirm" class="lav-step">
-      <button type="button" class="lav-back" :disabled="applying" @click="goPick">← 重新选择文件夹</button>
-      <h3 class="lav-title">重新指定「{{ nameOf(library) }}」的位置</h3>
-      <div class="lav-steps" aria-label="重新指定位置步骤">
-        <span class="lav-step-dot ok" data-n="1">选择新位置</span>
-        <span class="lav-step-dot on" data-n="2">确认</span>
+      <button type="button" class="lav-back" :disabled="applying" @click="goPick">{{ ui('← 重新选择文件夹') }}</button>
+      <h3 class="lav-title">{{ ui('重新指定「{0}」的位置', nameOf(library)) }}</h3>
+      <div class="lav-steps" :aria-label="ui('重新指定位置步骤')">
+        <span class="lav-step-dot ok" data-n="1">{{ ui('选择新位置') }}</span>
+        <span class="lav-step-dot on" data-n="2">{{ ui('确认') }}</span>
       </div>
 
       <div class="lav-card">
-        <div class="lav-kv">旧路径</div>
+        <div class="lav-kv">{{ ui('旧路径') }}</div>
         <div class="lav-kv-v">{{ library.root }}</div>
-        <div class="lav-kv lav-kv-next">新路径</div>
+        <div class="lav-kv lav-kv-next">{{ ui('新路径') }}</div>
         <div class="lav-kv-v">{{ result?.newRoot ?? pickedPath }}</div>
       </div>
 
       <!-- 核对结果：加载中、有结果、出错三种状态等高，切换时下面的按钮不跳动 -->
       <div class="lav-card lav-found">
         <template v-if="result">
-          <div class="lav-found-num">找到 {{ result.found }} / {{ result.total }} 张</div>
+          <div class="lav-found-num">{{ ui('找到 {0} / {1} 张', result.found, result.total) }}</div>
           <p v-if="result.found === 0" class="lav-found-note">
-            这个文件夹里没有这个图库的照片。请确认选的是搬家后的那个文件夹，而不是它的上一级或下一级。
+            {{ ui('这个文件夹里没有这个图库的照片。请确认选的是搬家后的那个文件夹，而不是它的上一级或下一级。') }}
           </p>
           <p v-else-if="result.found < result.total" class="lav-found-note">
-            另有 {{ result.total - result.found }} 张在新位置找不到，下次扫描时会把它们当作已删除。
+            {{ ui('另有 {0} 张在新位置找不到，下次扫描时会把它们当作已删除。', result.total - result.found) }}
           </p>
         </template>
-        <div v-else-if="checking" class="lav-found-note">加载中…</div>
+        <div v-else-if="checking" class="lav-found-note">{{ ui('加载中…') }}</div>
       </div>
 
       <p class="lav-err-slot" :role="error ? 'alert' : undefined">{{ error }}</p>
 
       <div class="lav-foot">
         <span class="lav-sel"></span>
-        <button type="button" class="act-btn quiet" :disabled="applying" @click="emit('cancel')">取消</button>
+        <button type="button" class="act-btn quiet" :disabled="applying" @click="emit('cancel')">{{ ui('取消') }}</button>
         <button v-if="result && result.found === 0" type="button" class="act-btn primary" @click="goPick">
-          重新选择
+          {{ ui('重新选择') }}
         </button>
         <button v-else type="button" class="act-btn primary" :disabled="!result || applying" @click="apply">
-          {{ applying ? '修改中…' : '改到这里' }}
+          {{ applying ? ui('修改中…') : ui('改到这里') }}
         </button>
       </div>
     </div>
@@ -66,6 +66,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
+import { displayError } from '../../locales/errors'
 import { computed, onUnmounted, ref } from 'vue'
 import FolderPicker from './FolderPicker.vue'
 import { parentFolder } from '../../utils/folderPath'
@@ -102,7 +104,7 @@ let unmounted = false
 async function postJson(url: string, body: unknown) {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(String(data?.error || `请求失败（${res.status}）`))
+  if (!res.ok) throw new Error(displayError(String(data?.error || ui('请求失败（{0}）', res.status))))
   return data
 }
 
@@ -120,7 +122,7 @@ async function goConfirm(path: string) {
     result.value = data
   } catch (e: any) {
     if (my !== seq || unmounted) return
-    error.value = `重新指定位置失败：${e?.message || '无法连接到服务器'}`
+    error.value = ui('重新指定位置失败：{0}', e?.message || ui('无法连接到服务器'))
   } finally {
     if (my === seq) checking.value = false
   }
@@ -145,7 +147,7 @@ async function apply() {
     emit('done', data)
   } catch (e: any) {
     if (unmounted) return
-    error.value = `重新指定位置失败：${e?.message || '无法连接到服务器'}`
+    error.value = ui('重新指定位置失败：{0}', e?.message || ui('无法连接到服务器'))
   } finally {
     applying.value = false
   }

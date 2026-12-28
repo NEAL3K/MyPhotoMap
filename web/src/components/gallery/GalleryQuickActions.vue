@@ -1,8 +1,8 @@
 <template>
   <Transition name="qa">
-    <div v-if="show" class="qa" role="toolbar" aria-label="画廊工具">
+    <div v-if="show" class="qa" role="toolbar" :aria-label="ui('画廊工具')">
       <button type="button" class="qa-btn" :class="{ active: filterOpen || filterCount > 0 }"
-        v-tooltip.bottom="'筛选'" :aria-label="filterCount ? `筛选，已设 ${filterCount} 项条件` : '筛选'"
+        v-tooltip.bottom="ui('筛选')" :aria-label="filterLabel(filterCount)"
         :aria-expanded="filterOpen" @click="emit('filter')">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
@@ -11,21 +11,21 @@
         <span v-if="filterCount" class="qa-count" aria-hidden="true">{{ filterCount }}</span>
       </button>
       <button type="button" class="qa-btn" :class="{ active: selectMode }" :disabled="selectDisabled"
-        v-tooltip.bottom="selectMode ? '退出选择' : '选择'" :aria-label="selectMode ? '退出选择' : '选择'"
+        v-tooltip.bottom="selectMode ? ui('退出选择') : ui('选择')" :aria-label="selectMode ? ui('退出选择') : ui('选择')"
         :aria-pressed="selectMode" @click="emit('select')">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <rect x="4" y="4" width="16" height="16" rx="3" />
           <path v-if="selectMode" d="M8.5 12.3l2.5 2.5 4.5-5" />
         </svg>
       </button>
-      <button type="button" class="qa-btn" v-tooltip.bottom="sortAscending ? '时间正序' : '时间倒序'"
-        :aria-label="sortAscending ? '时间正序' : '时间倒序'" @click="emit('sort')">
+      <button type="button" class="qa-btn" v-tooltip.bottom="sortAscending ? ui('时间正序') : ui('时间倒序')"
+        :aria-label="sortAscending ? ui('时间正序') : ui('时间倒序')" @click="emit('sort')">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path v-if="sortAscending" d="M12 19V5M5 12l7-7 7 7" />
           <path v-else d="M12 5v14M19 12l-7 7-7-7" />
         </svg>
       </button>
-      <RouterLink to="/gallery/trash" class="qa-btn" v-tooltip.bottom="'垃圾桶'" :aria-label="trashCount ? `垃圾桶，${trashCount} 张` : '垃圾桶'">
+      <RouterLink to="/gallery/trash" class="qa-btn" v-tooltip.bottom="ui('垃圾桶')" :aria-label="trashLabel(trashCount)">
         <TrashIcon />
         <span v-if="trashCount" class="qa-count" aria-hidden="true">{{ trashCount }}</span>
       </RouterLink>
@@ -34,6 +34,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, filterLabel, trashLabel } from '../../composables/uiText'
 import { RouterLink } from 'vue-router'
 import TrashIcon from '../trash/TrashIcon.vue'
 

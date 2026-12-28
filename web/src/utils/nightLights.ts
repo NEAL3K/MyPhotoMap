@@ -1,3 +1,4 @@
+import { photoCountText } from '../composables/uiText'
 // 足迹页「夜景」底图的灯光：把照片按城市合并成灯，并给出地图图层的样式。
 // 只放不依赖地图实例的纯逻辑；挂图层、悬停和点击在 MapGlobe.vue 里。
 
@@ -147,7 +148,7 @@ export function buildSpots(markers: PhotoMarker[]): NightLight[] {
 }
 
 export const lightLabel = (l: Pick<NightLight, 'name' | 'count'>): string => {
-  const count = `${l.count.toLocaleString()} 张`
+  const count = photoCountText(l.count)
   return l.name ? `${l.name} · ${count}` : count
 }
 

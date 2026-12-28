@@ -6,6 +6,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, ref, watch } from 'vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import { cancelAsk, cancelCopy, cancelTask } from '../../composables/tasks'
@@ -28,10 +29,10 @@ async function confirm(id?: ConfirmChoice) {
   busy.value = true
   try {
     await cancelTask(task.id)
-    showResult(task.status === 'queued' ? '已取消排队' : '已请求停止任务')
+    showResult(task.status === 'queued' ? ui('已取消排队') : ui('已请求停止任务'))
     await rememberConfirm(id)
   } catch (e) {
-    showResult((e as Error).message || '取消失败', true)
+    showResult((e as Error).message || ui('取消失败'), true)
   } finally {
     busy.value = false
     cancelAsk.value = null

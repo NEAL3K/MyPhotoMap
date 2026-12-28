@@ -1,3 +1,4 @@
+import { ui, isEnglish } from '../composables/uiText'
 import type { PhotoPlacePatch } from '../composables/appEvents'
 import type { PlaceGroupSummary } from '../stores/photos'
 import { usePhotosStore } from '../stores/photos'
@@ -89,7 +90,7 @@ async function request<T>(url: string, method = 'GET', body?: unknown): Promise<
   if (!res.ok) {
     let msg = ''
     try { msg = (await res.json()).error } catch { /* 非 JSON */ }
-    throw new Error(msg || `请求失败（${res.status}）`)
+    throw new Error(msg || (isEnglish.value ? `Request failed (${res.status})` : `请求失败（${res.status}）`))
   }
   return await res.json()
 }
@@ -149,7 +150,7 @@ export const deleteFavorite = (id: number) => change<FavoriteChange>(`/favorites
 // ---------- 显示 ----------
 
 /** 参考照片与这张的间隔：「前 4 分钟」「后 2 秒」 */
-export function offsetText(ms: number, en = false): string {
+export function offsetText(ms: number, en = isEnglish.value): string {
   const s = Math.floor(Math.abs(ms) / 1000)
   if (!s) return en ? 'Within 1 min' : '1 分钟内'
   const min = Math.round(s / 60)
@@ -215,7 +216,7 @@ export function choiceRows(sections: PlaceChoice[][], favorites: FavoritePlace[]
   const rows = sections.map(section => section.map(c => {
     const fav = favoriteOf(c, favorites)
     const names = fav ? originals.get(fav.name) ?? [] : []
-    return { c, fav, names, label: placeLabel(c.name || UNNAMED_PLACE, names) }
+    return { c, fav, names, label: placeLabel(c.name || ui(UNNAMED_PLACE), names) }
   }))
   // 粘贴完整标签时也不能再生成一个会把括号写入数据库的手写选项。
   const hidden = new Set(rows.flatMap(section => section.flatMap(r =>
@@ -264,11 +265,11 @@ export function uniqueChoices(sections: PlaceChoice[][], byName: boolean): Place
     .filter((s) => s.length)
 }
 
-const choiceTitles: Record<Exclude<PlaceChoice['kind'], 'name'>, string> = {
-  reference: typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? 'Taken around this time' : '同时段拍摄',
+const choiceTitles = {
+  reference: '同时段拍摄',
   map: '地图点选', suggestion: '推荐', favorite: '常用地点', hand: '手动命名', candidate: '附近地点',
   far: '远处景点', album: '相册地点', web: '搜索结果', current: '当前地点',
-}
+} as const
 
 /** 远处景点单独展开。筛选时查全部，已选项即使不匹配也保留在原组。 */
 export function visibleFar(places: PlaceChoice[], query: string, open: boolean, selected: string | null) {
@@ -286,7 +287,7 @@ export function pickerGroups(sections: PlaceChoice[][], byName: boolean, favorit
     if (!groups.has(kind)) groups.set(kind, [])
     groups.get(kind)!.push(row)
   }
-  return Array.from(groups, ([kind, items]) => ({ kind, title: choiceTitles[kind], items }))
+  return Array.from(groups, ([kind, items]) => ({ kind, title: ui(choiceTitles[kind]), items }))
 }
 
 /** 先合并和去重，再按组折叠。排在折叠范围内的已选项也要显示。 */

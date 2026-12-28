@@ -1,5 +1,5 @@
 <template>
-  <section class="first-empty" aria-label="还没有图库">
+  <section class="first-empty" :aria-label="ui('还没有图库')">
     <div class="rope-stage" aria-hidden="true">
       <svg class="rope" viewBox="0 0 1000 80" preserveAspectRatio="none">
         <path d="M-10 10 Q 500 70 1010 10" />
@@ -23,19 +23,20 @@
     </div>
 
     <div class="empty-copy">
-      <h2 class="empty-title">这面墙在等第一张照片</h2>
-      <p class="empty-desc">添加一个放照片的文件夹，就能开始。</p>
+      <h2 class="empty-title">{{ ui('这面墙在等第一张照片') }}</h2>
+      <p class="empty-desc">{{ ui('添加一个放照片的文件夹，就能开始。') }}</p>
       <button
         type="button"
         class="empty-btn"
-        aria-label="添加图库"
+        :aria-label="ui('添加图库')"
         @click="openLibrary({ startAdd: true })"
-      >添加图库</button>
+      >{{ ui('添加图库') }}</button>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { openLibrary } from '../../composables/settingsControl'
 
 // 沿二次贝塞尔绳子 M-10 10 Q 500 70 1010 10 放置 5 张空白相纸

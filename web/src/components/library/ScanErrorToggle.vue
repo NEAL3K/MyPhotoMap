@@ -1,12 +1,13 @@
 <template>
   <button type="button" class="se-toggle" :aria-expanded="open" @click="open = !open">
-    <span class="se-n">{{ count.toLocaleString() }}</span> 个文件出错
+    <span class="se-n">{{ count.toLocaleString() }}</span> {{ ui('个文件出错') }}
     <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" /></svg>
   </button>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 defineProps<{ count: number }>()
 const open = defineModel<boolean>({ required: true })
 </script>

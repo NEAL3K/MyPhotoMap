@@ -1,9 +1,9 @@
 <template>
-    <aside class="month-sidebar" aria-label="正在看的照片概览">
+    <aside class="month-sidebar" :aria-label="isEnglish ? 'Photo overview' : '正在看的照片概览'">
         <template v-if="view.month">
             <div class="head">
                 <h2 class="title">{{ title }}</h2>
-                <SegmentedControl class="range" aria-label="按日或按月统计" :options="RANGE_OPTIONS"
+                <SegmentedControl class="range" :aria-label="isEnglish ? 'Group by day or month' : '按日或按月统计'" :options="RANGE_OPTIONS"
                     :model-value="sidebarRange" @update:model-value="setSidebarRange" />
             </div>
 
@@ -12,31 +12,32 @@
             <div class="summary">{{ summaryText(days, sidebarRange) }}</div>
 
             <section class="gear">
-                <h3 class="gear-title">相机</h3>
+                <h3 class="gear-title">{{ ui('相机') }}</h3>
                 <ul v-if="gear.cameras.length" class="gear-list">
                     <li v-for="g in gear.cameras" :key="g.name" class="gear-row">
                         <span class="gear-name" v-tooltip.overflow="g.name">{{ g.name }}</span>
                         <span class="gear-count">· {{ g.count }}</span>
                     </li>
                 </ul>
-                <div v-else class="gear-none">无器材信息</div>
+                <div v-else class="gear-none">{{ isEnglish ? 'No equipment data' : '无器材信息' }}</div>
             </section>
 
             <section class="gear">
-                <h3 class="gear-title">镜头</h3>
+                <h3 class="gear-title">{{ ui('镜头') }}</h3>
                 <ul v-if="gear.lenses.length" class="gear-list">
                     <li v-for="g in gear.lenses" :key="g.name" class="gear-row">
                         <span class="gear-name" v-tooltip.overflow="g.name">{{ g.name }}</span>
                         <span class="gear-count">· {{ g.count }}</span>
                     </li>
                 </ul>
-                <div v-else class="gear-none">无器材信息</div>
+                <div v-else class="gear-none">{{ isEnglish ? 'No equipment data' : '无器材信息' }}</div>
             </section>
         </template>
     </aside>
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish, monthName } from '../../composables/uiText'
 // 画廊宽屏侧栏：位置小地图、张数、常用器材。标题是当前浏览的月份；
 // 其余内容按日时只算正在看的那一天（并排行是那几天），按月时算整个月。只算这一段，换天、换月、切换时才重新计算。
 import { computed } from 'vue'
@@ -60,8 +61,8 @@ const props = defineProps<{
 
 const { sidebarRange, setSidebarRange } = useSidebarRange()
 const RANGE_OPTIONS: { value: SidebarRange; label: string }[] = [
-    { value: 'day', label: '日' },
-    { value: 'month', label: '月' },
+    { value: 'day', get label() { return ui('日') } },
+    { value: 'month', get label() { return ui('月') } },
 ]
 
 interface View { month: MonthGroup | null; items: MonthItem[]; day: string | null }
@@ -74,8 +75,9 @@ const view = computed<View>((held) => props.pending && held ? held : {
 const title = computed(() => {
     const m = view.value.month
     if (!m) return ''
-    if (m.fullMonth.startsWith('未知日期')) return '未知日期'
+    if (m.fullMonth.startsWith('未知日期')) return ui('未知日期')
     const [y, mm] = m.fullMonth.split('-')
+    if (isEnglish.value) return `${monthName(mm)} ${y}`
     return `${y}年${parseInt(mm)}月`
 })
 

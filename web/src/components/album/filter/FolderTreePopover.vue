@@ -1,16 +1,16 @@
 <template>
   <div class="fd">
     <div class="fd-head">
-      <span class="fd-title">文件夹</span>
-      <button type="button" class="fd-clear" :style="hasFolders ? undefined : { visibility: 'hidden' }" :tabindex="hasFolders ? 0 : -1" @click="clearFolders">清空</button>
+      <span class="fd-title">{{ ui('文件夹') }}</span>
+      <button type="button" class="fd-clear" :style="hasFolders ? undefined : { visibility: 'hidden' }" :tabindex="hasFolders ? 0 : -1" @click="clearFolders">{{ ui('清空') }}</button>
     </div>
 
-    <FilterSearch v-model="query" placeholder="搜索文件夹…" label="搜索文件夹" />
+    <FilterSearch v-model="query" :placeholder="ui('搜索文件夹…')" :label="ui('搜索文件夹')" />
 
     <div v-if="searching" class="fd-list">
-      <FilterHeading>搜索结果</FilterHeading>
-      <CheckList :rows="resultRows" fixed list-label="搜索结果" empty-text="没有匹配的文件夹。" @toggle="toggle" />
-      <p v-if="truncated" class="fd-more">仅显示前 {{ RESULT_LIMIT }} 项，请缩小关键词。</p>
+      <FilterHeading>{{ ui('搜索结果') }}</FilterHeading>
+      <CheckList :rows="resultRows" fixed :list-label="ui('搜索结果')" :empty-text="ui('没有匹配的文件夹。')" @toggle="toggle" />
+      <p v-if="truncated" class="fd-more">{{ ui('仅显示前 {0} 项，请缩小关键词。', RESULT_LIMIT) }}</p>
     </div>
 
     <div v-else class="fd-list is-tree">
@@ -18,19 +18,20 @@
         tree
         :rows="treeRows"
         fixed
-        list-label="按文件夹选择"
-        empty-text="没有已扫描的文件夹。"
+        :list-label="ui('按文件夹选择')"
+        :empty-text="ui('没有已扫描的文件夹。')"
         @toggle="toggle"
         @toggle-open="toggleExpand"
         @activate="toggleExpand"
       />
     </div>
 
-    <FilterTip>勾选文件夹即包含其下子文件夹；多项满足任一即可；不选表示不限。</FilterTip>
+    <FilterTip>{{ ui('勾选文件夹即包含其下子文件夹；多项满足任一即可；不选表示不限。') }}</FilterTip>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 /**
  * 文件夹编辑浮层：单列三态树，按已扫描图库分组，支持任意层级子目录。
  * 复用 CheckList（tree 模式）、FilterSearch、FilterHeading、FilterTip 与 treeSelection 三态引擎。

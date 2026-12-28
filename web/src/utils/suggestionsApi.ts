@@ -1,3 +1,5 @@
+import { displayError } from '../locales/errors'
+import { ui, isEnglish } from '../composables/uiText'
 /**
  * 自动建议与预设的接口封装（相册墙「建议」面板、「管理预设」用）。
  * 修改类接口带本次启动的令牌；令牌的取法与相册接口相同（GET /api/session，被拒绝时重取一次）。
@@ -104,12 +106,41 @@ export type Draft = {
   metrics: {
     days: number
     activeDays: number
+    awayDays: number | null
+    unknownDays: number | null
+    densePeak: { windowHours: number; photos: number; from: string } | null
+    spreadMeters: number | null
     placeGroupCount: number
     topCities: { city: string; count: number }[]
     topPlaces: { name: string; count: number }[]
   }
   coveredBy: { albumId: number; name: string; overlap: number } | null
   dismissed: { id: number; dismissedAt: string; overlap: number } | null
+}
+
+// 卡片和确认页共用接口已经统计的结果。中文保留原说明，英文不解析预设名称或改写建议标题。
+export function suggestionReason(
+  draft: Pick<Draft, 'reason' | 'metrics' | 'countedPhotos'>,
+  params: Pick<PresetParams, 'maxSpreadMeters' | 'awayOnly' | 'editedOnly'>,
+) {
+  if (!isEnglish.value) return draft.reason.replace(/^按「[^」]*」识别[：:]\s*/, '')
+  const { days, activeDays, awayDays, unknownDays, densePeak, spreadMeters, placeGroupCount } = draft.metrics
+  const duration = days === 1 ? '1 day' : days + ' days'
+  const parts: string[] = []
+  if (params.maxSpreadMeters != null) {
+    parts.push(duration, placeGroupCount > 1 ? `${placeGroupCount} places within about ${spreadMeters ?? 0} m` : 'One place')
+    if (densePeak) {
+      const { photos, windowHours } = densePeak
+      parts.push(`Up to ${photos} ${photos === 1 ? 'photo' : 'photos'} in ${windowHours} ${windowHours === 1 ? 'hour' : 'hours'}`)
+    }
+  } else if (params.awayOnly) {
+    parts.push(duration + ' away from home', `Mostly away on ${awayDays} ${awayDays === 1 ? 'day' : 'days'}`)
+    if (unknownDays) parts.push(`Includes ${unknownDays} intervening ${unknownDays === 1 ? 'day' : 'days'} without GPS`)
+  } else {
+    parts.push(activeDays === days ? 'Photos on ' + duration : `Photos on ${activeDays} of ${duration}`)
+  }
+  if (params.editedOnly) parts.push(`${draft.countedPhotos} edited ${draft.countedPhotos === 1 ? 'photo' : 'photos'}`)
+  return parts.join(' · ')
 }
 
 export type SuggestionGroup = {
@@ -177,6 +208,7 @@ export type StaleFilterValue = {
   value: string | number
   subValue?: string
   label: string
+  unnamed?: true
 }
 
 /** 预览网格里的一张：只有网格要用的字段 */
@@ -210,6 +242,7 @@ export type PlaceNode = {
 export type PlaceGroupFacet = {
   id: number
   label: string
+  unnamed?: true
   country: string | null
   city: string | null
   startTime: string | null
@@ -266,10 +299,10 @@ export type AlbumFacetsResult = {
 
 /** 服务端的提示面向命令行，几种常见的换成界面上的说法 */
 function plain(msg: string): string {
-  if (msg.includes('找不到草稿')) return '建议已更新，请重新操作'
-  if (msg.includes('令牌')) return '服务已重启，请刷新页面'
-  if (msg.includes('预设 id 已被占用')) return '已有同名预设'
-  return msg
+  if (msg.includes('找不到草稿')) return ui('建议已更新，请重新操作')
+  if (msg.includes('令牌')) return ui('服务已重启，请刷新页面')
+  if (msg.includes('预设 id 已被占用')) return ui('已有同名预设')
+  return displayError(msg)
 }
 
 async function errorMessage(res: Response, fallback: string): Promise<string> {
@@ -277,12 +310,12 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
     const msg = (await res.json())?.error
     if (typeof msg === 'string' && msg) return plain(msg)
   } catch { /* 响应不是 JSON */ }
-  return res.status >= 500 ? `${fallback}，请稍后再试` : fallback
+  return res.status >= 500 ? ui('{0}，请稍后再试', fallback) : fallback
 }
 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url)
-  if (!res.ok) throw new Error(await errorMessage(res, '读取失败'))
+  if (!res.ok) throw new Error(await errorMessage(res, ui('读取失败')))
   return res.json() as Promise<T>
 }
 
@@ -294,7 +327,7 @@ async function postRead<T>(url: string, body: unknown, signal?: AbortSignal): Pr
     body: JSON.stringify(body),
     signal,
   })
-  if (!res.ok) throw new Error(await errorMessage(res, '读取失败'))
+  if (!res.ok) throw new Error(await errorMessage(res, ui('读取失败')))
   return res.json() as Promise<T>
 }
 
@@ -305,9 +338,9 @@ function getToken(force = false): Promise<string> {
   if (force || !tokenPromise) {
     tokenPromise = fetch('/api/session')
       .then(async (res) => {
-        if (!res.ok) throw new Error(await errorMessage(res, '获取令牌失败'))
+        if (!res.ok) throw new Error(await errorMessage(res, ui('获取令牌失败')))
         const t = (await res.json())?.token
-        if (typeof t !== 'string' || !t) throw new Error('获取令牌失败')
+        if (typeof t !== 'string' || !t) throw new Error(ui('获取令牌失败'))
         return t
       })
       .catch((e) => {
@@ -328,7 +361,7 @@ async function mutate<T>(method: string, url: string, body?: unknown, signal?: A
       signal,
     })
     if (res.status === 401 && attempt === 0) continue
-    if (!res.ok) throw new Error(await errorMessage(res, '操作失败'))
+    if (!res.ok) throw new Error(await errorMessage(res, ui('操作失败')))
     return res.json() as Promise<T>
   }
 }
@@ -474,15 +507,15 @@ export function diffParams(base: PresetParams, next: PresetParams): Partial<Pres
 /** 参数是否合理；不合理时返回一句给人看的提示 */
 export function checkParams(p: PresetParams): string | null {
   const isInt = (v: number | null) => v != null && Number.isInteger(v)
-  if (!isInt(p.minDays) || p.minDays < 1) return '天数至少为 1 天'
-  if (p.maxDays != null && (!isInt(p.maxDays) || p.maxDays < p.minDays)) return '最多天数不能少于最少天数'
-  if (p.minDays > 366 || (p.maxDays ?? 0) > 366) return '天数最多 366 天'
-  if (!isInt(p.maxGapDays) || p.maxGapDays < 0 || p.maxGapDays > 30) return '中间空着的天数在 0 到 30 天之间'
-  if (!isInt(p.minPhotos) || p.minPhotos < 1) return '最少张数至少为 1 张'
-  if (p.maxSpreadMeters != null && !(p.maxSpreadMeters > 0 && p.maxSpreadMeters <= 100000)) return '范围在 1 米到 100 公里之间'
-  if ((p.denseWindowHours == null) !== (p.denseMinPhotos == null)) return '拍摄密度的小时数和张数要一起填'
-  if (p.denseWindowHours != null && !(p.denseWindowHours > 0 && p.denseWindowHours <= 72)) return '拍摄密度的时间在 72 小时以内'
-  if (p.denseMinPhotos != null && (!isInt(p.denseMinPhotos) || p.denseMinPhotos < 1)) return '拍摄密度的张数至少为 1 张'
+  if (!isInt(p.minDays) || p.minDays < 1) return ui('天数至少为 1 天')
+  if (p.maxDays != null && (!isInt(p.maxDays) || p.maxDays < p.minDays)) return ui('最多天数不能少于最少天数')
+  if (p.minDays > 366 || (p.maxDays ?? 0) > 366) return ui('天数最多 366 天')
+  if (!isInt(p.maxGapDays) || p.maxGapDays < 0 || p.maxGapDays > 30) return ui('中间空着的天数在 0 到 30 天之间')
+  if (!isInt(p.minPhotos) || p.minPhotos < 1) return ui('最少张数至少为 1 张')
+  if (p.maxSpreadMeters != null && !(p.maxSpreadMeters > 0 && p.maxSpreadMeters <= 100000)) return ui('范围在 1 米到 100 公里之间')
+  if ((p.denseWindowHours == null) !== (p.denseMinPhotos == null)) return ui('拍摄密度的小时数和张数要一起填')
+  if (p.denseWindowHours != null && !(p.denseWindowHours > 0 && p.denseWindowHours <= 72)) return ui('拍摄密度的时间在 72 小时以内')
+  if (p.denseMinPhotos != null && (!isInt(p.denseMinPhotos) || p.denseMinPhotos < 1)) return ui('拍摄密度的张数至少为 1 张')
   return null
 }
 

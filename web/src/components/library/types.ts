@@ -1,3 +1,4 @@
+import { ui } from '../../composables/uiText'
 export type PreviewMode = 'eager' | 'on-demand' | 'off'
 export type FeatureKey = 'mini-thumb' | 'thumbhash' | 'heic' | 'geocode'
 export type DisabledFeaturesMap = Record<FeatureKey, boolean>
@@ -84,14 +85,14 @@ export type CacheSpaceKey = 'thumb' | 'mini-thumb' | 'thumbhash' | 'heic' | 'pre
 export type SpaceKey = CacheSpaceKey | 'scan' | 'geocode'
 
 export const keyOf = (l: { root: string | null }) => (l.root === null ? '' : pathCompareKey(l.root))
-export const nameOf = (l: { root: string | null; name: string | null }) => (l.root === null ? '未归属' : l.name || l.root)
+export const nameOf = (l: { root: string | null; name: string | null }) => (l.root === null ? ui('未归属') : l.name || l.root)
 
 export { formatBytes, formatSize } from '../../utils/fileSize'
 
 export function formatLastScan(iso: string | null): string {
-  if (!iso) return '未记录上次扫描时间'
+  if (!iso) return ui('未记录上次扫描时间')
   const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '未记录上次扫描时间'
+  if (Number.isNaN(d.getTime())) return ui('未记录上次扫描时间')
   const now = new Date()
   const sameDay =
     d.getFullYear() === now.getFullYear() &&
@@ -99,14 +100,14 @@ export function formatLastScan(iso: string | null): string {
     d.getDate() === now.getDate()
   const hh = String(d.getHours()).padStart(2, '0')
   const mm = String(d.getMinutes()).padStart(2, '0')
-  if (sameDay) return `上次 今天 ${hh}:${mm}`
+  if (sameDay) return ui('上次 今天 {0}:{1}', hh, mm)
   const y = new Date(now)
   y.setDate(now.getDate() - 1)
   if (d.getFullYear() === y.getFullYear() && d.getMonth() === y.getMonth() && d.getDate() === y.getDate()) {
-    return `上次 昨天 ${hh}:${mm}`
+    return ui('上次 昨天 {0}:{1}', hh, mm)
   }
   const mon = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
-  if (d.getFullYear() === now.getFullYear()) return `上次 ${mon}-${day} ${hh}:${mm}`
-  return `上次 ${d.getFullYear()}-${mon}-${day}`
+  if (d.getFullYear() === now.getFullYear()) return ui('上次 {0}-{1} {2}:{3}', mon, day, hh, mm)
+  return ui('上次 {0}-{1}-{2}', d.getFullYear(), mon, day)
 }

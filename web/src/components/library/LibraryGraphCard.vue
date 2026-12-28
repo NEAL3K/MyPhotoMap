@@ -1,21 +1,21 @@
 <template>
-  <section class="lgc" role="region" :aria-label="`${nodeTitle} 维护详情`">
+  <section class="lgc" role="region" :aria-label="ui('{0} 维护详情', nodeTitle)">
     <header class="lgc-head">
       <div class="lgc-head-main">
         <button v-if="nodeKey === 'preview-eager' || nodeKey === 'preview-on-demand'"
-          type="button" class="lgc-back" aria-label="返回高像素预览" @click="emit('select-node', 'preview')">
-          ‹ 高像素预览
+          type="button" class="lgc-back" :aria-label="ui('返回高像素预览')" @click="emit('select-node', 'preview')">
+          {{ ui('‹ 高像素预览') }}
         </button>
         <div class="lgc-title-wrap">
           <span class="lgc-sw" :class="toneClass" aria-hidden="true"></span>
           <h5 class="lgc-title">{{ nodeTitle }}</h5>
           <span v-if="badgeText" class="lgc-tag" :class="[badgeTone, { 'has-tip': !!badgeTip }]"
-            v-tooltip="badgeTip">{{ badgeText }}</span>
+            v-tooltip="badgeTip">{{ uiLabel(badgeText) }}</span>
         </div>
       </div>
       <div class="lgc-head-right">
         <span v-if="headerSize" class="lgc-size">{{ headerSize }}</span>
-        <button type="button" class="lgc-close" aria-label="收起详情卡片" @click="emit('close')">
+        <button type="button" class="lgc-close" :aria-label="ui('收起详情卡片')" @click="emit('close')">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
@@ -27,11 +27,11 @@
       <!-- 总卡片：高像素预览 -->
       <template v-if="nodeKey === 'preview'">
         <template v-if="previewAllOff">
-          <p v-if="pvAllOffBytes > 0" class="lgc-desc">已有缓存 {{ formatBytes(pvAllOffBytes) }}</p>
+          <p v-if="pvAllOffBytes > 0" class="lgc-desc">{{ ui('已有缓存 {0}', formatBytes(pvAllOffBytes)) }}</p>
           <div v-if="mode === 'single' && pvAllOffBytes > 0" class="lgc-actions">
             <div class="lgc-acts-right">
               <button type="button" class="lib-danger-link" :disabled="batchBusy"
-                @click="onPreviewOffClean">清理缓存</button>
+                @click="onPreviewOffClean">{{ ui('清理缓存') }}</button>
             </div>
           </div>
         </template>
@@ -41,11 +41,11 @@
               v-tooltip="PREVIEW_MODE_COPY.eager.tip"
               @click="emit('select-node', 'preview-eager')">
               <span class="lgc-pv-line solid" aria-hidden="true"></span>
-              <span class="lgc-pv-name">常驻</span>
+              <span class="lgc-pv-name">{{ ui('常驻') }}</span>
               <span v-if="pvSplit.eagerLibs.length > 0" class="lgc-pv-mid">
-                {{ pvSplit.eagerLibs.length }} 个图库 · {{ eagerProgress }}
+                {{ ui('{0} 个图库 · {1}', pvSplit.eagerLibs.length, eagerProgress) }}
               </span>
-              <span v-else class="lgc-pv-mid muted">暂无图库</span>
+              <span v-else class="lgc-pv-mid muted">{{ ui('暂无图库') }}</span>
               <span class="lgc-pv-size" :class="{ muted: pvSplit.eagerLibs.length === 0 }">{{ formatBytes(pvSplit.eagerLibs.length > 0 ? pvSplit.eagerBytes : 0) }}</span>
               <span class="lgc-pv-chev" aria-hidden="true">›</span>
             </button>
@@ -54,28 +54,28 @@
               v-tooltip="PREVIEW_MODE_COPY['on-demand'].tip"
               @click="emit('select-node', 'preview-on-demand')">
               <span class="lgc-pv-line dashed" aria-hidden="true"></span>
-              <span class="lgc-pv-name">按需</span>
+              <span class="lgc-pv-name">{{ ui('按需') }}</span>
               <span v-if="pvSplit.onDemandLibs.length > 0" class="lgc-pv-mid">
-                {{ pvSplit.onDemandLibs.length }} 个图库 · {{ onDemandProgress }} · 上限 {{ limitLabelText }}
+                {{ ui('{0} 个图库 · {1} · 上限 {2}', pvSplit.onDemandLibs.length, onDemandProgress, limitLabelText) }}
               </span>
-              <span v-else class="lgc-pv-mid muted">暂无图库</span>
+              <span v-else class="lgc-pv-mid muted">{{ ui('暂无图库') }}</span>
               <span class="lgc-pv-size" :class="{ muted: pvSplit.onDemandLibs.length === 0 }">{{ formatBytes(pvSplit.onDemandLibs.length > 0 ? pvSplit.onDemandBytes : 0) }}</span>
               <span class="lgc-pv-chev" aria-hidden="true">›</span>
             </button>
 
             <div v-if="pvSplit.offLibs.length > 0" class="lgc-pv-row is-static">
               <span class="lgc-pv-line dotted" aria-hidden="true"></span>
-              <span class="lgc-pv-name">关闭</span>
-              <span class="lgc-pv-mid muted">{{ pvSplit.offLibs.length }} 个图库 · 不生成</span>
+              <span class="lgc-pv-name">{{ PREVIEW_MODE_COPY.off.option }}</span>
+              <span class="lgc-pv-mid muted">{{ ui('{0} 个图库 · 不生成', pvSplit.offLibs.length) }}</span>
             </div>
           </div>
 
           <!-- 单图库没有明细行，清理按钮保留在这里；全部图库已并入下方「各图库明细」行右侧 -->
           <div v-if="mode === 'single' && pvCleanItems.length" class="lgc-actions">
             <div class="lgc-acts-right">
-              <LibraryActionMenu label="清理缓存" danger placement="bottom-end" aria-label="清理高像素预览缓存"
-                empty-label="无可清理缓存" :items="pvCleanItems"
-                :all-label="`全部清理（${formatBytes(pvCleanTotalBytes)}）`"
+              <LibraryActionMenu :label="ui('清理缓存')" danger placement="bottom-end" :aria-label="ui('清理高像素预览缓存')"
+                :empty-label="ui('无可清理缓存')" :items="pvCleanItems"
+                :all-label="ui('全部清理（{0}）', formatBytes(pvCleanTotalBytes))"
                 :disabled="batchBusy" @pick="onPreviewCleanPick" />
             </div>
           </div>
@@ -92,17 +92,17 @@
           <!-- 有「补齐 / 全部重新生成」时保持独立操作行；只有「清理缓存」时（全部图库）并入下方明细行右侧 -->
           <div v-if="!(mode === 'single' && singleTask) && showEagerActionRow" class="lgc-actions">
             <div v-if="hasEagerPrimaryActions" class="lgc-acts-left">
-              <span v-if="eagerPlan.fill > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
+              <span v-if="eagerPlan.fill > 0" class="tip-host" v-tooltip="batchBusy ? ui('处理中…') : ''">
                 <button type="button" class="act-btn primary lgc-btn" :disabled="batchBusy || !eagerPlan.fillLibs.length"
-                  @click="onEagerFill">补齐</button>
+                  @click="onEagerFill">{{ ui('补齐') }}</button>
               </span>
               <button v-if="eagerPlan.rebuild > 0" type="button" class="act-btn lgc-btn"
                 :disabled="batchBusy || !eagerPlan.rebuildLibs.length"
-                @click="onEagerRebuild">全部重新生成</button>
+                @click="onEagerRebuild">{{ ui('全部重新生成') }}</button>
             </div>
             <div v-if="eagerCanClean" class="lgc-acts-right">
               <button type="button" class="lib-danger-link" :disabled="batchBusy"
-                @click="emit('batch-kind-delete', 'preview', pvSplit.eagerLibs, 'eager')">清理缓存</button>
+                @click="emit('batch-kind-delete', 'preview', pvSplit.eagerLibs, 'eager')">{{ ui('清理缓存') }}</button>
             </div>
           </div>
         </template>
@@ -128,7 +128,7 @@
         <div v-if="mode === 'single' && pvSplit.onDemandLibs.length > 0 && onDemandCanClean" class="lgc-actions">
           <div class="lgc-acts-right">
             <button type="button" class="lib-danger-link" :disabled="batchBusy"
-              @click="emit('batch-kind-delete', 'preview', pvSplit.onDemandLibs, 'on-demand')">清理缓存</button>
+              @click="emit('batch-kind-delete', 'preview', pvSplit.onDemandLibs, 'on-demand')">{{ ui('清理缓存') }}</button>
           </div>
         </div>
       </template>
@@ -141,39 +141,39 @@
               <svg class="lgc-detail-caret" :class="{ open: detailOpen }" viewBox="0 0 16 16" width="12" height="12"
                 fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
                 aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
-              <span>各图库明细 · {{ pvDetailLibs.length }} 个</span>
+              <span>{{ ui('各图库明细 · {0} 个', pvDetailLibs.length) }}</span>
               <span v-if="!detailOpen && pvDetailBrief" class="lgc-detail-brief is-follow">{{ pvDetailBrief }}</span>
             </button>
             <div v-if="showPvDetailClean" class="lgc-detail-right">
               <LibraryActionMenu v-if="nodeKey === 'preview' && !previewAllOff"
-                label="清理缓存" danger placement="bottom-end" aria-label="清理高像素预览缓存"
-                empty-label="无可清理缓存" :items="pvCleanItems"
-                :all-label="`全部清理（${formatBytes(pvCleanTotalBytes)}）`"
+                :label="ui('清理缓存')" danger placement="bottom-end" :aria-label="ui('清理高像素预览缓存')"
+                :empty-label="ui('无可清理缓存')" :items="pvCleanItems"
+                :all-label="ui('全部清理（{0}）', formatBytes(pvCleanTotalBytes))"
                 :disabled="batchBusy" @pick="onPreviewCleanPick" />
               <button v-else-if="nodeKey === 'preview' && previewAllOff"
                 type="button" class="lib-danger-link" :disabled="batchBusy"
-                @click="onPreviewOffClean">清理缓存</button>
+                @click="onPreviewOffClean">{{ ui('清理缓存') }}</button>
               <button v-else-if="nodeKey === 'preview-eager'"
                 type="button" class="lib-danger-link" :disabled="batchBusy"
-                @click="emit('batch-kind-delete', 'preview', pvSplit.eagerLibs, 'eager')">清理缓存</button>
+                @click="emit('batch-kind-delete', 'preview', pvSplit.eagerLibs, 'eager')">{{ ui('清理缓存') }}</button>
               <button v-else-if="nodeKey === 'preview-on-demand'"
                 type="button" class="lib-danger-link" :disabled="batchBusy"
-                @click="emit('batch-kind-delete', 'preview', pvSplit.onDemandLibs, 'on-demand')">清理缓存</button>
+                @click="emit('batch-kind-delete', 'preview', pvSplit.onDemandLibs, 'on-demand')">{{ ui('清理缓存') }}</button>
             </div>
           </div>
           <div v-if="detailOpen" class="lgc-detail-body">
-            <div class="lgc-list" role="table" aria-label="各图库明细">
+            <div class="lgc-list" role="table" :aria-label="ui('各图库明细')">
               <div class="lgc-row lgc-row-head" role="row">
-                <span role="columnheader">图库</span>
-                <span role="columnheader" class="num">进度</span>
-                <span role="columnheader" class="num">大小</span>
-                <span role="columnheader" class="act">准备方式</span>
+                <span role="columnheader">{{ ui('图库') }}</span>
+                <span role="columnheader" class="num">{{ ui('进度') }}</span>
+                <span role="columnheader" class="num">{{ ui('大小') }}</span>
+                <span role="columnheader" class="act">{{ ui('准备方式') }}</span>
               </div>
               <div v-for="item in detailRows" :key="item.key" class="lgc-row" role="row">
                 <span role="cell" class="lgc-cell-name">
                   <button type="button" class="lgc-row-name" @click="emit('select-lib', item.lib)">
                     <span class="lgc-row-name-text">{{ nameOf(item.lib) }}</span>
-                    <span v-if="item.lib.root !== null && !item.lib.online" class="lgc-warn-tag">离线</span>
+                    <span v-if="item.lib.root !== null && !item.lib.online" class="lgc-warn-tag">{{ ui('离线') }}</span>
                   </button>
                 </span>
                 <span role="cell" class="lgc-row-stat num" :class="{ muted: item.off, warn: item.warn }">{{ item.statusText }}</span>
@@ -181,11 +181,11 @@
                 <div role="cell" class="lgc-cell-act">
                   <div v-if="item.task" class="lgc-row-task">
                     <span class="lgc-row-pct">{{ taskPctText(item.task) }}</span>
-                    <button type="button" class="lgc-row-cancel" :aria-label="`取消 ${nameOf(item.lib)} 的任务`"
-                      :disabled="item.task.cancelling" @click="askCancel(item.task)">取消</button>
+                    <button type="button" class="lgc-row-cancel" :aria-label="ui('取消 {0} 的任务', nameOf(item.lib))"
+                      :disabled="item.task.cancelling" @click="askCancel(item.task)">{{ ui('取消') }}</button>
                   </div>
                   <div v-else class="lgc-mini-pill" role="group"
-                    :aria-label="`${nameOf(item.lib)} 高像素预览方式`">
+                    :aria-label="ui('{0} 高像素预览方式', nameOf(item.lib))">
                     <button type="button" :class="{ on: item.lib.previewMode === 'eager' }"
                       :aria-pressed="item.lib.previewMode === 'eager'" :disabled="batchBusy"
                       v-tooltip="PREVIEW_MODE_COPY.eager.tip"
@@ -200,7 +200,7 @@
             </div>
           </div>
         </div>
-        <p v-else-if="nodeKey === 'preview'" class="lgc-note">请先在上方选择至少一个图库。</p>
+        <p v-else-if="nodeKey === 'preview'" class="lgc-note">{{ ui('请先在上方选择至少一个图库。') }}</p>
       </template>
     </template>
 
@@ -218,7 +218,7 @@
             :disabled="nodeKey === 'orig' && rescanOpen"
             @click="onSinglePrimary">{{ singlePrimary.label }}</button>
           <button v-for="(btn, i) in singleSecondary" :key="i" type="button" class="act-btn lgc-btn"
-            v-tooltip="btn.tip || ''" @click="btn.action()">{{ btn.label }}</button>
+            v-tooltip="btn.tip || ''" @click="btn.action()">{{ uiLabel(btn.label) }}</button>
         </div>
         <div v-if="singleDanger" class="lgc-acts-right">
           <button type="button" class="lib-danger-link"
@@ -239,9 +239,9 @@
               :disabled="rescanStarting"
             />
             <div class="lgc-rescan-btns">
-              <button type="button" class="act-btn quiet lgc-btn" :disabled="rescanStarting" @click="rescanOpen = false">取消</button>
+              <button type="button" class="act-btn quiet lgc-btn" :disabled="rescanStarting" @click="rescanOpen = false">{{ ui('取消') }}</button>
               <button type="button" class="act-btn primary lgc-btn" :disabled="rescanStarting" @click="startRescan">
-                {{ rescanStarting ? '启动中…' : '开始扫描' }}
+                {{ rescanStarting ? ui('启动中…') : ui('开始扫描') }}
               </button>
             </div>
           </div>
@@ -257,20 +257,20 @@
       <!-- 批量操作按钮：动词不带数字，具体张数与大小放确认框；不可用的操作直接隐藏 -->
       <div v-if="hasBatchActions" class="lgc-actions">
         <div v-if="!allOff && (batchFillCount > 0 || batchRebuildTotal > 0)" class="lgc-acts-left">
-          <span v-if="batchFillCount > 0" class="tip-host" v-tooltip="batchBusy ? '处理中…' : ''">
+          <span v-if="batchFillCount > 0" class="tip-host" v-tooltip="batchBusy ? ui('处理中…') : ''">
             <button type="button" class="act-btn primary lgc-btn" :disabled="batchBusy || !fillLibs.length"
-              @click="emit('batch-kind-fill', cacheKind!, fillLibs)">补齐</button>
+              @click="emit('batch-kind-fill', cacheKind!, fillLibs)">{{ ui('补齐') }}</button>
           </span>
           <button v-if="cacheKind && batchRebuildTotal > 0" type="button" class="act-btn lgc-btn"
             :disabled="batchBusy || !rebuildLibs.length"
-            @click="emit('batch-kind-rebuild', cacheKind, rebuildLibs)">全部重新生成</button>
+            @click="emit('batch-kind-rebuild', cacheKind, rebuildLibs)">{{ ui('全部重新生成') }}</button>
         </div>
         <div v-if="canBatchDelete && batchDelBytes > 0" class="lgc-acts-right">
           <button type="button" class="lib-danger-link" :disabled="batchBusy || !selectedLibs.length"
-            @click="emit('batch-kind-delete', cacheKind as 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', selectedLibs)">清理缓存</button>
+            @click="emit('batch-kind-delete', cacheKind as 'mini-thumb' | 'thumbhash' | 'heic' | 'preview', selectedLibs)">{{ ui('清理缓存') }}</button>
         </div>
       </div>
-      <p v-if="nodeKey === 'geocode'" class="lgc-note">请在下方点击具体图库进入查询地名。</p>
+      <p v-if="nodeKey === 'geocode'" class="lgc-note">{{ ui('请在下方点击具体图库进入查询地名。') }}</p>
 
       <!-- 按图库明细：默认收起，展开后由外层面板统一滚动（卡片里不再套一层自己的滚动条） -->
       <div v-if="selectedLibs.length" class="lgc-detail">
@@ -278,23 +278,23 @@
           <svg class="lgc-detail-caret" :class="{ open: detailOpen }" viewBox="0 0 16 16" width="12" height="12"
             fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
             aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
-          <span>各图库明细 · {{ selectedLibs.length }} 个</span>
+          <span>{{ ui('各图库明细 · {0} 个', selectedLibs.length) }}</span>
           <span v-if="!detailOpen && detailBrief" class="lgc-detail-brief">{{ detailBrief }}</span>
         </button>
         <div v-if="detailOpen" class="lgc-detail-body">
       <!-- 标准表格：每一列用同一套 grid 列宽，所有行（含表头）的同一列严格对齐 -->
-      <div class="lgc-list" role="table" aria-label="各图库明细">
+      <div class="lgc-list" role="table" :aria-label="ui('各图库明细')">
         <div class="lgc-row lgc-row-head" role="row">
-          <span role="columnheader">图库</span>
-          <span role="columnheader" class="num">进度</span>
-          <span role="columnheader" class="num">大小</span>
-          <span role="columnheader" class="act">{{ nodeKey === 'preview' ? '准备方式' : '' }}</span>
+          <span role="columnheader">{{ ui('图库') }}</span>
+          <span role="columnheader" class="num">{{ ui('进度') }}</span>
+          <span role="columnheader" class="num">{{ ui('大小') }}</span>
+          <span role="columnheader" class="act">{{ nodeKey === 'preview' ? ui('准备方式') : '' }}</span>
         </div>
         <div v-for="item in detailRows" :key="item.key" class="lgc-row" role="row">
           <span role="cell" class="lgc-cell-name">
             <button type="button" class="lgc-row-name" @click="emit('select-lib', item.lib)">
               <span class="lgc-row-name-text">{{ nameOf(item.lib) }}</span>
-              <span v-if="item.lib.root !== null && !item.lib.online" class="lgc-warn-tag">离线</span>
+              <span v-if="item.lib.root !== null && !item.lib.online" class="lgc-warn-tag">{{ ui('离线') }}</span>
             </button>
           </span>
           <span role="cell" class="lgc-row-stat num" :class="{ muted: item.off, warn: item.warn }">{{ item.statusText }}</span>
@@ -302,11 +302,11 @@
           <div role="cell" class="lgc-cell-act">
             <div v-if="item.task" class="lgc-row-task">
               <span class="lgc-row-pct">{{ taskPctText(item.task) }}</span>
-              <button type="button" class="lgc-row-cancel" :aria-label="`取消 ${nameOf(item.lib)} 的任务`"
-                :disabled="item.task.cancelling" @click="askCancel(item.task)">取消</button>
+              <button type="button" class="lgc-row-cancel" :aria-label="ui('取消 {0} 的任务', nameOf(item.lib))"
+                :disabled="item.task.cancelling" @click="askCancel(item.task)">{{ ui('取消') }}</button>
             </div>
             <div v-else-if="nodeKey === 'preview'" class="lgc-mini-pill" role="group"
-              :aria-label="`${nameOf(item.lib)} 高像素预览方式`">
+              :aria-label="ui('{0} 高像素预览方式', nameOf(item.lib))">
               <button type="button" :class="{ on: item.lib.previewMode === 'eager' }"
                 :aria-pressed="item.lib.previewMode === 'eager'" :disabled="batchBusy"
                 v-tooltip="PREVIEW_MODE_COPY.eager.tip"
@@ -321,12 +321,14 @@
       </div>
         </div>
       </div>
-      <p v-else class="lgc-note">请先在上方选择至少一个图库。</p>
+      <p v-else class="lgc-note">{{ ui('请先在上方选择至少一个图库。') }}</p>
     </template>
   </section>
 </template>
 
 <script setup lang="ts">
+import { ui, uiLabel } from '../../composables/uiText'
+import { displayError } from '../../locales/errors'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import LibraryActionMenu from './LibraryActionMenu.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
@@ -404,16 +406,16 @@ const emit = defineEmits<{
 }>()
 
 const META: Record<GraphNodeKey, { title: string; tone: string }> = {
-  orig: { title: '原图', tone: 'sc-orig' },
-  thumb: { title: '缩略图', tone: 'sc-thumb' },
-  'mini-thumb': { title: '迷你缩略图', tone: 'sc-mini' },
-  thumbhash: { title: '占位图', tone: 'sc-hash' },
-  heic: { title: 'HEIC 转换', tone: 'sc-heic' },
-  preview: { title: '高像素预览', tone: 'sc-preview' },
-  'preview-eager': { title: '常驻', tone: 'sc-preview' },
-  'preview-on-demand': { title: '按需', tone: 'sc-preview' },
-  gps: { title: '位置（GPS）', tone: 'sc-gps' },
-  geocode: { title: '地名', tone: 'sc-info' },
+  orig: { get title() { return ui('原图') }, tone: 'sc-orig' },
+  thumb: { get title() { return ui('缩略图') }, tone: 'sc-thumb' },
+  'mini-thumb': { get title() { return ui('迷你缩略图') }, tone: 'sc-mini' },
+  thumbhash: { get title() { return ui('占位图') }, tone: 'sc-hash' },
+  heic: { get title() { return ui('HEIC 转换') }, tone: 'sc-heic' },
+  preview: { get title() { return ui('高像素预览') }, tone: 'sc-preview' },
+  'preview-eager': { get title() { return ui('常驻') }, tone: 'sc-preview' },
+  'preview-on-demand': { get title() { return ui('按需') }, tone: 'sc-preview' },
+  gps: { get title() { return ui('位置（GPS）') }, tone: 'sc-gps' },
+  geocode: { get title() { return ui('地名') }, tone: 'sc-info' },
 }
 
 const nodeTitle = computed(() => META[props.nodeKey].title)
@@ -435,10 +437,10 @@ const eagerPlan = computed(() => kindPlanOf('preview', pvSplit.value.eagerLibs, 
 const eagerProgress = computed(() => {
   const s = pvSplit.value
   if (s.eagerBusy) return s.eagerBusy
-  return s.eagerCounting ? '统计中…' : `已有 ${s.eagerDone.toLocaleString()} / ${s.eagerTotal.toLocaleString()} 张${blockedNote('preview', s.eagerBlocked)}`
+  return s.eagerCounting ? ui('统计中…') : ui('已有 {0} / {1} 张{2}', s.eagerDone.toLocaleString(), s.eagerTotal.toLocaleString(), blockedNote('preview', s.eagerBlocked))
 })
 const onDemandProgress = computed(() =>
-  pvSplit.value.onDemandBusy ?? (pvSplit.value.onDemandCounting ? '统计中…' : `已有 ${pvSplit.value.onDemandDone.toLocaleString()} 张`),
+  pvSplit.value.onDemandBusy ?? (pvSplit.value.onDemandCounting ? ui('统计中…') : ui('已有 {0} 张', pvSplit.value.onDemandDone.toLocaleString())),
 )
 const eagerCanClean = computed(() => pvSplit.value.eagerBytes > 0)
 const onDemandCanClean = computed(() => pvSplit.value.onDemandBytes > 0)
@@ -505,8 +507,8 @@ const pvDetailLibs = computed(() => {
 const pvDetailBrief = computed(() => {
   const n = pvSplit.value.eagerGapLibs
   if (n <= 0) return ''
-  if (props.nodeKey === 'preview') return `${n} 个常驻图库有缺口`
-  if (props.nodeKey === 'preview-eager') return `${n} 个图库有缺口`
+  if (props.nodeKey === 'preview') return ui('{0} 个常驻图库有缺口', n)
+  if (props.nodeKey === 'preview-eager') return ui('{0} 个图库有缺口', n)
   return ''
 })
 
@@ -574,46 +576,46 @@ const singleDesc = computed(() => {
   const offline = l.root !== null && !l.online
   if (props.nodeKey === 'orig') {
     const scanText = singleRow.value?.desc ?? ''
-    const parts = [`${l.photoCount.toLocaleString()} 张照片`]
+    const parts = [ui('{0} 张照片', l.photoCount.toLocaleString())]
     if (scanText) parts.push(scanText)
-    if (offline) parts.push('文件夹当前离线')
+    if (offline) parts.push(ui('文件夹当前离线'))
     return parts.join(' · ')
   }
   if (props.nodeKey === 'gps') {
     const pct = l.photoCount ? (Math.floor((l.gpsCount * 1000) / l.photoCount) / 10) : 0
     const pctText = pct === 0 && l.gpsCount > 0 ? '<0.1' : String(pct)
-    return `${l.gpsCount.toLocaleString()} / ${l.photoCount.toLocaleString()} 张带 GPS（${pctText}%）· 共 ${l.placeGroups.toLocaleString()} 个地点`
+    return ui('{0} / {1} 张带 GPS（{2}%）· 共 {3} 个地点', l.gpsCount.toLocaleString(), l.photoCount.toLocaleString(), pctText, l.placeGroups.toLocaleString())
   }
   if (props.nodeKey === 'geocode') {
     if (l.disabledFeatures?.geocode) return ''
     // 沿用列表按有效坐标生成的地点组统计，自带 GPS 张数不含手动补填的照片。
     const desc = singleRow.value?.desc ?? ''
-    return offline && !singleTask.value && l.placeGroups > 0 ? `${desc} · 文件夹当前离线` : desc
+    return offline && !singleTask.value && l.placeGroups > 0 ? `${desc} · ${ui('文件夹当前离线')}` : desc
   }
   if (singleTask.value) return singleRow.value?.desc ?? ''
   // 5 类缓存的现状统一从 libraryCachePlan 取数，与节点、批量表、进度条同源
   if (isCacheKind(props.nodeKey)) {
     const s = singleSummary.value
-    if (!s) return singleRow.value?.desc || '读取状态中…'
+    if (!s) return singleRow.value?.desc || ui('读取状态中…')
     const kind = props.nodeKey
     const p = libKindPlan(kind, l, s)
     if (p.busy) return p.busy
     const saved = generatedCount(kind, [l], props.summaries)
     const myBytes = cacheBytesOf(kind, l, props.summaries, props.storageByKey)
-    if (p.skip) return myBytes > 0 ? `已有缓存 ${formatBytes(myBytes)}` : ''
+    if (p.skip) return myBytes > 0 ? ui('已有缓存 {0}', formatBytes(myBytes)) : ''
     if (kind === 'preview') {
-      if (p.relevant === 0) return '没有高像素照片'
-      if (p.counting) return '统计中…'
+      if (p.relevant === 0) return ui('没有高像素照片')
+      if (p.counting) return ui('统计中…')
       if (l.previewMode === 'on-demand') {
-        return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张 · 本图库占用 ${formatBytes(myBytes)}`
+        return ui('已存 {0} / {1} 张 · 本图库占用 {2}', saved.toLocaleString(), p.relevant.toLocaleString(), formatBytes(myBytes))
       }
-      return `已存 ${saved.toLocaleString()} / ${p.relevant.toLocaleString()} 张${blockedNote(kind, p.blocked)}${offline ? ' · 文件夹当前离线' : ''}`
+      return ui('已存 {0} / {1} 张{2}{3}', saved.toLocaleString(), p.relevant.toLocaleString(), blockedNote(kind, p.blocked), offline ? ' · ' + ui('文件夹当前离线') : '')
     }
-    if (kind === 'heic' && p.relevant === 0) return '没有 HEIC 照片'
-    if (p.relevant === 0) return '没有照片'
-    if (p.counting) return '统计中…'
+    if (kind === 'heic' && p.relevant === 0) return ui('没有 HEIC 照片')
+    if (p.relevant === 0) return ui('没有照片')
+    if (p.counting) return ui('统计中…')
     const needOnline = (kind === 'thumb' || kind === 'heic') && offline
-    return `已有 ${p.done.toLocaleString()} / ${p.total.toLocaleString()} 张${blockedNote(kind, p.blocked)}${needOnline ? ' · 文件夹当前离线' : ''}`
+    return ui('已有 {0} / {1} 张{2}{3}', p.done.toLocaleString(), p.total.toLocaleString(), blockedNote(kind, p.blocked), needOnline ? ' · ' + ui('文件夹当前离线') : '')
   }
   return singleRow.value?.desc ?? ''
 })
@@ -659,15 +661,15 @@ const badgeText = computed(() => {
   if (props.nodeKey === 'preview') {
     if (previewAllOff.value) return '已关闭'
     if (isNodePartial.value && curWireState.value) {
-      return `已开启 ${curWireState.value.onCount} / ${curWireState.value.total} 个图库`
+      return ui('已开启 {0} / {1} 个图库', curWireState.value.onCount, curWireState.value.total)
     }
-    return pvSplit.value.activeCount > 0 ? `${pvSplit.value.activeCount} 个图库合计` : '暂无图库'
+    return pvSplit.value.activeCount > 0 ? ui('{0} 个图库合计', pvSplit.value.activeCount) : ui('暂无图库')
   }
   if (props.nodeKey === 'preview-eager') {
-    return pvSplit.value.eagerLibs.length > 0 ? `${pvSplit.value.eagerLibs.length} 个图库` : '暂无图库'
+    return pvSplit.value.eagerLibs.length > 0 ? ui('{0} 个图库', pvSplit.value.eagerLibs.length) : ui('暂无图库')
   }
   if (props.nodeKey === 'preview-on-demand') {
-    return pvSplit.value.onDemandLibs.length > 0 ? `${pvSplit.value.onDemandLibs.length} 个图库` : '暂无图库'
+    return pvSplit.value.onDemandLibs.length > 0 ? ui('{0} 个图库', pvSplit.value.onDemandLibs.length) : ui('暂无图库')
   }
   if (props.mode === 'single' && props.singleLib) {
     const l = props.singleLib
@@ -685,29 +687,29 @@ const badgeText = computed(() => {
   if (props.nodeKey === 'thumb') return '必需 · 已锁定'
   if (isNodeAllOff.value) return '已关闭'
   if (isNodePartial.value && curWireState.value) {
-    return `已开启 ${curWireState.value.onCount} / ${curWireState.value.total} 个图库`
+    return ui('已开启 {0} / {1} 个图库', curWireState.value.onCount, curWireState.value.total)
   }
   const n = props.selectedLibs.length
-  return n > 0 ? `${n} 个图库合计` : ''
+  return n > 0 ? ui('{0} 个图库合计', n) : ''
 })
 
 const badgeTip = computed(() => {
-  if (props.nodeKey === 'thumb') return '相册墙离不开缩略图，无法关闭'
+  if (props.nodeKey === 'thumb') return ui('相册墙离不开缩略图，无法关闭')
   if (isNodeAllOff.value) {
     if (props.nodeKey === 'preview') {
-      return '已关闭，不再生成；已有预览继续使用；从左侧节点的圆点连线到这里可重新开启'
+      return ui('已关闭，不再生成；已有预览继续使用；从左侧节点的圆点连线到这里可重新开启')
     }
     if (props.nodeKey === 'geocode') {
-      return '已关闭，已有地名保留；从左侧节点的圆点连线到这里可重新开启'
+      return ui('已关闭，已有地名保留；从左侧节点的圆点连线到这里可重新开启')
     }
-    return '已关闭，已有缓存保留；从左侧节点的圆点连线到这里可重新开启'
+    return ui('已关闭，已有缓存保留；从左侧节点的圆点连线到这里可重新开启')
   }
   return ''
 })
 
 const badgeTone = computed(() => {
   const b = badgeText.value
-  if (b === '运行中' || b === '生成中' || b === '清理中' || b === '排队中' || b === '待补齐') return 'warn'
+  if (b === '运行中' || (b && b === cardBusy.value) || b === '排队中' || b === '待补齐') return 'warn'
   if (b === '已完成') return 'ok'
   if (b === '已关闭') return 'off'
   return ''
@@ -782,13 +784,13 @@ async function startRescan() {
         rescanOpen.value = false
         return
       }
-      showResult(String(data?.message || data?.error || '扫描失败'), true)
+      showResult(displayError(String(data?.message || data?.error || ui('扫描失败'))), true)
       return
     }
     if (data?.task) adoptTask(data.task as TaskInfo)
     rescanOpen.value = false
   } catch (e: any) {
-    showResult(`扫描失败：${e?.message || '无法连接到服务器'}`, true)
+    showResult(ui('扫描失败：{0}', e?.message || ui('无法连接到服务器')), true)
   } finally {
     rescanStarting.value = false
   }
@@ -799,7 +801,7 @@ const singleSecondary = computed(() => {
   if (props.nodeKey === 'orig' && props.singleLib) {
     if (!props.openDisabled) {
       out.push({
-        label: '打开文件夹',
+        label: ui('打开文件夹'),
         action: () => emit('open-folder', props.singleLib!),
       })
     }
@@ -816,8 +818,8 @@ const singleSecondary = computed(() => {
     if (it.group) continue
     if (!it.label || !it.action) continue
     const tip =
-      props.nodeKey === 'thumb' ? '会一并刷新占位图和迷你缩略图'
-        : props.nodeKey === 'geocode' ? '会消耗地图服务额度，手动改过的地名保留'
+      props.nodeKey === 'thumb' ? ui('会一并刷新占位图和迷你缩略图')
+        : props.nodeKey === 'geocode' ? ui('会消耗地图服务额度，手动改过的地名保留')
           : ''
     out.push({ label: it.label, tip, action: it.action })
   }
@@ -855,7 +857,7 @@ const detailRows = computed(() => {
     if (props.nodeKey === 'orig') {
       bytes = l.totalSize
       sizeText = formatSize(bytes)
-      statusText = `${l.photoCount.toLocaleString()} 张`
+      statusText = ui('{0} 张', l.photoCount.toLocaleString())
     } else if (isCacheKind(props.nodeKey) || isPreviewCard.value) {
       // 状态文字与批量表同一个函数；这里只补充大小
       const kind: CacheKind = isPreviewCard.value ? 'preview' : (props.nodeKey as CacheKind)
@@ -867,12 +869,12 @@ const detailRows = computed(() => {
       sizeText = bytes > 0 ? formatBytes(bytes) : '—'
     } else if (props.nodeKey === 'gps') {
       const pct = l.photoCount ? (Math.floor((l.gpsCount * 1000) / l.photoCount) / 10) : 0
-      statusText = l.gpsCount > 0 ? `带 GPS ${pct === 0 ? '<0.1' : pct}%` : '无 GPS'
-      sizeText = `${l.gpsCount.toLocaleString()} 张`
+      statusText = l.gpsCount > 0 ? ui('带 GPS {0}%', pct === 0 ? '<0.1' : pct) : ui('无 GPS')
+      sizeText = ui('{0} 张', l.gpsCount.toLocaleString())
     } else if (props.nodeKey === 'geocode') {
       off = !!l.disabledFeatures?.geocode
-      if (l.placeGroups === 0) statusText = '无地点'
-      else statusText = `${off ? '已关闭自动 · ' : ''}${l.namedGroups.toLocaleString()} / ${l.placeGroups.toLocaleString()}`
+      if (l.placeGroups === 0) statusText = ui('无地点')
+      else statusText = `${off ? ui('已关闭自动 · ') : ''}${l.namedGroups.toLocaleString()} / ${l.placeGroups.toLocaleString()}`
       warn = !off && l.pendingGroups > 0
     }
 
@@ -898,7 +900,7 @@ const skipNotes = computed(() => {
   if (allSelectedOnDemand.value || isNodeAllOff.value || isNodePartial.value) return []
   if (props.nodeKey === 'geocode') {
     const n = props.selectedLibs.filter((l) => l.disabledFeatures?.geocode).length
-    return n > 0 ? [`${n} 个图库已关闭自动查地名，不计入`] : []
+    return n > 0 ? [ui('{0} 个图库已关闭自动查地名，不计入', n)] : []
   }
   return (nodePlan.value?.skipped ?? []).map((g) => skipNote(g.reason, g.libs.length))
 })
@@ -919,47 +921,47 @@ const hasBatchActions = computed(() => {
 
 // 各图库明细加起来大于总数时，悬停总数说明原因
 const batchDescTip = computed(() =>
-  props.nodeKey === 'geocode' && placeTotals(props.selectedLibs).overlapped ? '跨图库的地点只算一次' : '',
+  props.nodeKey === 'geocode' && placeTotals(props.selectedLibs).overlapped ? ui('跨图库的地点只算一次') : '',
 )
 
 const batchDesc = computed(() => {
   const n = props.selectedLibs.length
-  if (!n) return '未选择图库'
+  if (!n) return ui('未选择图库')
   if (isNodeAllOff.value) {
     if (!cacheKind.value || cacheKind.value === 'thumb') return ''
-    return batchDelBytes.value > 0 ? `已有缓存 ${formatBytes(batchDelBytes.value)}` : ''
+    return batchDelBytes.value > 0 ? ui('已有缓存 {0}', formatBytes(batchDelBytes.value)) : ''
   }
   const totalPhotos = props.selectedLibs.reduce((sum, l) => sum + l.photoCount, 0)
   if (props.nodeKey === 'orig') {
-    return `${totalPhotos.toLocaleString()} 张照片`
+    return ui('{0} 张照片', totalPhotos.toLocaleString())
   }
   if (props.nodeKey === 'gps') {
     const gps = props.selectedLibs.reduce((sum, l) => sum + l.gpsCount, 0)
-    return `共 ${gps.toLocaleString()} / ${totalPhotos.toLocaleString()} 张带 GPS`
+    return ui('共 {0} / {1} 张带 GPS', gps.toLocaleString(), totalPhotos.toLocaleString())
   }
   if (props.nodeKey === 'geocode') {
     const { named, groups } = placeTotals(props.selectedLibs)
-    return `已有 ${named.toLocaleString()} / ${groups.toLocaleString()} 个地点`
+    return ui('已有 {0} / {1} 个地点', named.toLocaleString(), groups.toLocaleString())
   }
-  if (allSelectedOnDemand.value) return `${n} 个图库都是按需，不计入`
+  if (allSelectedOnDemand.value) return ui('{0} 个图库都是按需，不计入', n)
   // 跟节点、按钮同一个数据来源（libraryCachePlan），只算会生成的图库；只写已有 X / Y 张，去掉「还差多少张」
-  if (nodePlan.value?.counting) return nodePlan.value.busy ?? '统计中…'
+  if (nodePlan.value?.counting) return nodePlan.value.busy ?? ui('统计中…')
   const done = nodePlan.value?.done ?? 0
   const total = nodePlan.value?.total ?? 0
-  if (total === 0) return skipNotes.value.length ? '所选图库均不计入' : '所选图库没有符合条件的照片'
-  return `已有 ${done.toLocaleString()} / ${total.toLocaleString()} 张${blockedNote(cacheKind.value!, nodePlan.value?.blocked ?? 0)}`
+  if (total === 0) return skipNotes.value.length ? ui('所选图库均不计入') : ui('所选图库没有符合条件的照片')
+  return ui('已有 {0} / {1} 张{2}', done.toLocaleString(), total.toLocaleString(), blockedNote(cacheKind.value!, nodePlan.value?.blocked ?? 0))
 })
 
 // 明细收起时在标题行后面给一句简讯：哪几个图库还有缺口
 const detailBrief = computed(() => {
   const n = detailRows.value.filter((r) => r.warn).length
-  return n > 0 ? `${n} 个图库有缺口` : ''
+  return n > 0 ? ui('{0} 个图库有缺口', n) : ''
 })
 
 function taskPctText(t: TaskInfo) {
-  if (t.status === 'queued') return '排队中'
+  if (t.status === 'queued') return ui('排队中')
   if (t.total > 0) return `${Math.floor((Math.min(t.processed, t.total) / t.total) * 100)}%`
-  return '运行中'
+  return ui('运行中')
 }
 </script>
 

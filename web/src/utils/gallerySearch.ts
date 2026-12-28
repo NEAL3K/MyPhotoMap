@@ -1,3 +1,4 @@
+import { ui } from '../composables/uiText'
 /**
  * 画廊筛选搜索建议：从分面结果（AlbumFacetsResult）就地构建候选并匹配（纯函数，无 Vue 依赖）。
  * 匹配范围：国家、城市、地名、地点组、相机、镜头、文件夹、RAW、年、月、日期。
@@ -6,7 +7,7 @@
 import { cleanFilter, getFilterDateRanges, mergeDateRanges, type SentenceDim } from './filterSummary'
 import { buildFolderTree, toggleFolderNode } from './folderSelection'
 import { buildGearTree, toggleGearNode } from './gearSelection'
-import { applyPlaceSelection, buildPlaceTree, togglePlaceNode, UNKNOWN_CITY, UNKNOWN_COUNTRY } from './placeSelection'
+import { applyPlaceSelection, buildPlaceTree, placeGroupLabel, togglePlaceNode, UNKNOWN_CITY, UNKNOWN_COUNTRY } from './placeSelection'
 import type { AlbumFacetsResult, DateRange, FolderNode, PhotoFilter } from './suggestionsApi'
 
 export type SuggestionKind = '国家' | '城市' | '地名' | '地点组' | '相机' | '镜头' | '文件夹' | '格式' | '年' | '月' | '日期' | '文件名'
@@ -164,17 +165,18 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
 
   // 地点组
   for (const g of facets.placeGroups) {
+    const label = placeGroupLabel(g)
     const parts: string[] = []
     if (g.country) parts.push(g.country)
-    if (g.city && g.city !== g.label) parts.push(g.city)
+    if (g.city && g.city !== label) parts.push(g.city)
     add({
       id: `pg:${g.id}`,
       dim: 'place',
       kind: '地点组',
-      label: g.label,
+      label,
       path: parts.length ? parts.join(' › ') : undefined,
       count: g.count,
-      matchKey: `${g.label} ${parts.join(' ')}`,
+      matchKey: `${label} ${parts.join(' ')}`,
       payload: { type: 'placeGroup', id: g.id },
     })
   }
@@ -255,7 +257,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
       id: `date:${d.day}`,
       dim: 'date',
       kind: '日期',
-      label: `${yy} 年 ${mm} 月 ${dd} 日`,
+      label: ui('{0} 年 {1} 月 {2} 日', yy, mm, dd),
       path: d.topCity ?? undefined,
       count: d.count,
       matchKey: `${d.day} ${yy}年${mm}月${dd}日`,
@@ -267,7 +269,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
       id: `year:${y}`,
       dim: 'date',
       kind: '年',
-      label: `${y} 年`,
+      label: ui('{0} 年', y),
       count,
       matchKey: `${y} ${y}年`,
       payload: { type: 'date', range: { from: `${y}-01-01`, to: `${y}-12-31` } },
@@ -279,7 +281,7 @@ export function buildSearchCandidates(facets: AlbumFacetsResult): SearchSuggesti
       id: `month:${ym}`,
       dim: 'date',
       kind: '月',
-      label: `${yy} 年 ${mm} 月`,
+      label: ui('{0} 年 {1} 月', yy, mm),
       count,
       matchKey: `${ym} ${yy}年${mm}月 ${mm}月`,
       payload: { type: 'date', range: { from: `${ym}-01`, to: monthEndIso(yy, mm) } },
@@ -379,7 +381,7 @@ export function withFileNameSuggestion(
       id: 'filename',
       dim: 'name',
       kind: '文件名',
-      label: `含「${text}」`,
+      label: ui('含「{0}」', text),
       path: fresh ? examples : undefined,
       count: fresh ? match.count : undefined,
       matchKey: text,
