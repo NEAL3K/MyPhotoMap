@@ -9,7 +9,7 @@
     <div v-if="open" ref="panelEl" class="panel" role="dialog" :aria-label="ui('筛选照片')" tabindex="-1">
       <div class="panel-head">
         <p class="count" aria-live="polite">{{ ui('符合') }} <b>{{ matched }}</b> {{ ui('/ {0} 张', total) }}</p>
-        <button type="button" class="clear" :disabled="!activeN" @click="emit('clear')">{{ ui('清空') }}</button>
+        <button type="button" class="clear" :disabled="!activeN" @click="resetId++; emit('clear')">{{ ui('清空') }}</button>
       </div>
 
       <div class="panel-body">
@@ -34,33 +34,9 @@
           </div>
         </section>
 
-        <section v-if="facets.focalBands.length || facets.focalRange" class="sec">
-          <h3 class="sec-title">
-            {{ ui('焦段') }}
-            <span v-if="facets.focalRange" class="sec-note">{{ ui('本相册 {0}–{1}mm', facets.focalRange.min, facets.focalRange.max) }}</span>
-          </h3>
-          <div v-if="facets.focalBands.length" class="chips">
-            <button v-for="o in facets.focalBands" :key="o.key" type="button" class="chip"
-              :aria-pressed="modelValue.focalBands.includes(o.key)" @click="toggleBand(o.key)">
-              <span class="chip-label">{{ o.label }}</span>
-              <span class="chip-hint">{{ o.hint }}</span>
-              <span class="chip-n">{{ o.count }}</span>
-            </button>
-          </div>
-          <div class="range">
-            <label class="range-field">
-              <span class="sr-only">{{ ui('最小焦距（毫米）') }}</span>
-              <input type="number" inputmode="decimal" min="0" step="1" :placeholder="ui('最小')" :value="modelValue.focalMin ?? ''"
-                @input="setRange('focalMin', $event)" />
-            </label>
-            <span class="range-dash" aria-hidden="true">–</span>
-            <label class="range-field">
-              <span class="sr-only">{{ ui('最大焦距（毫米）') }}</span>
-              <input type="number" inputmode="decimal" min="0" step="1" :placeholder="ui('最大')" :value="modelValue.focalMax ?? ''"
-                @input="setRange('focalMax', $event)" />
-            </label>
-            <span class="range-unit">mm</span>
-          </div>
+        <section v-if="facets.focalRange || modelValue.focalRanges?.length || modelValue.focalMin != null || modelValue.focalMax != null" class="sec">
+          <FocalPopover :key="resetId" :filter="focalFilter" :bands="bands" :super-tele-counts="focalOptions.superTeleCounts"
+            @change="setFocal" />
         </section>
 
         <section v-if="facets.days.length > 1 || facets.slots.length" class="sec">
@@ -96,11 +72,16 @@ import { ui } from '../../composables/uiText'
  * 要点几下才能选完的操作：用文字按钮，不配快捷键。
  */
 import { computed, nextTick, ref } from 'vue'
+import FocalPopover from './filter/FocalPopover.vue'
+import type { Photo } from '../../stores/photos'
+import { computeFocalOptions } from '../../utils/albumFilter'
+import type { FocalBandKey, PhotoFilter } from '../../utils/suggestionsApi'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
 import type { AlbumFacets, AlbumFilter, FacetOption } from './types'
 
 const props = defineProps<{
   modelValue: AlbumFilter
+  photos: Photo[]
   facets: AlbumFacets
   activeN: number // 设了条件的维度数（含「只看成片」）
   matched: number
@@ -148,18 +129,24 @@ function toggleKey(dim: KeyDim, key: string) {
   emit('update:modelValue', { ...props.modelValue, [dim]: next })
 }
 
-// 焦段的区间胶囊与精确范围是同一个条件的两种写法：点区间就清掉精确范围，输入精确范围就取消区间
-function toggleBand(key: string) {
-  const cur = props.modelValue.focalBands
-  const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]
-  emit('update:modelValue', { ...props.modelValue, focalBands: next, focalMin: null, focalMax: null })
-}
+const resetId = ref(0)
+const focalOptions = computed(() => computeFocalOptions(props.photos, props.modelValue))
+const bands = computed(() => props.facets.focalBands.map(b => ({
+  ...b, key: b.key as FocalBandKey, range: b.hint ?? '', count: focalOptions.value.bandCount.get(b.key) ?? 0,
+})))
+const focalFilter = computed<PhotoFilter>(() => ({
+  focalBands: props.modelValue.focalBands,
+  focalRanges: props.modelValue.focalRanges,
+  focalMin: props.modelValue.focalMin ?? undefined,
+  focalMax: props.modelValue.focalMax ?? undefined,
+}))
 
-function setRange(which: 'focalMin' | 'focalMax', e: Event) {
-  const raw = (e.target as HTMLInputElement).value.trim()
-  const n = raw === '' ? null : Number(raw)
-  const v = n != null && Number.isFinite(n) && n >= 0 ? n : null
-  emit('update:modelValue', { ...props.modelValue, [which]: v, focalBands: [] })
+function setFocal(f: PhotoFilter) {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    focalBands: f.focalBands ?? [], focalMin: f.focalMin ?? null,
+    focalMax: f.focalMax ?? null, focalRanges: f.focalRanges,
+  })
 }
 </script>
 
@@ -214,8 +201,7 @@ html.dark .filter {
 
 .tool-btn:focus-visible,
 .chip:focus-visible,
-.clear:focus-visible,
-.range input:focus-visible {
+.clear:focus-visible {
   outline: 2px solid var(--p-text);
   outline-offset: 1px;
 }
@@ -297,6 +283,7 @@ html.dark .panel {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 4px 16px 14px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -383,54 +370,7 @@ html.dark .panel {
   color: var(--amber);
 }
 
-/* 焦段的精确范围 */
-.range {
-  margin-top: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-
-.range input {
-  width: 72px;
-  height: 32px;
-  box-sizing: border-box;
-  padding: 0 8px;
-  border: 1px solid var(--p-line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--p-text);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  text-align: center;
-  appearance: textfield;
-  -moz-appearance: textfield;
-}
-
-.range input::-webkit-outer-spin-button,
-.range input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.range input::placeholder {
-  color: var(--p-muted);
-  opacity: 0.7;
-  font-family: var(--font-kaiti);
-}
-
-.range input:not(:placeholder-shown) {
-  border-color: color-mix(in srgb, var(--amber) 70%, transparent);
-  background: color-mix(in srgb, var(--amber) 10%, transparent);
-}
-
-.range-dash,
-.range-unit {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--p-muted);
-}
+.sec :deep(.fc) { width: 100%; }
 
 .none {
   margin: 16px 0 4px;

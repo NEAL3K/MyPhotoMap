@@ -475,7 +475,16 @@ export function prepareDB() {
     }
   })()
   upgradeCaptureTimes(d)
-  if (!existingCols.has('timeFromFile')) markFileTimes(d)
+  // 列可能在上次中断前就已建好。补标与完成标记一起提交，保留扫描明确写入的 0 / 1。
+  if (!existingCols.has('timeFromFile') || !d.prepare("SELECT 1 FROM settings WHERE key = 'fileTimesMarked'").get()) {
+    d.transaction(() => {
+      markFileTimes(d)
+      // 旧库丢失 GPS 时可能只保留了单张手动名。补回显示名，查看器和「未标地点」无需等扫描。
+      d.exec(`UPDATE photos SET locationName = placeOverride
+        WHERE geoLat IS NULL AND NULLIF(placeOverride, '') IS NOT NULL AND locationName IS NOT placeOverride`)
+      d.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('fileTimesMarked', '1')")
+    })()
+  }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 扫描按 rawKey 找回只剩 RAW 的照片
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
@@ -515,15 +524,13 @@ export function prepareDB() {
  */
 function markFileTimes(d: Database.Database): void {
   const rows = d
-    .prepare("SELECT id, dateTaken, lastModified FROM photos WHERE dateTaken IS NOT NULL AND lastModified IS NOT NULL AND (CASE WHEN json_valid(exif) THEN COALESCE(json_extract(exif, '$.Make'), json_extract(exif, '$.Model'), json_extract(exif, '$.ExposureTime')) END) IS NULL")
+    .prepare("SELECT id, dateTaken, lastModified FROM photos WHERE timeFromFile IS NULL AND dateTaken IS NOT NULL AND lastModified IS NOT NULL AND (CASE WHEN json_valid(exif) THEN COALESCE(json_extract(exif, '$.Make'), json_extract(exif, '$.Model'), json_extract(exif, '$.ExposureTime')) END) IS NULL")
     .all() as { id: string; dateTaken: string; lastModified: string }[]
   const mark = d.prepare('UPDATE photos SET timeFromFile = 1 WHERE id = ?')
-  d.transaction(() => {
-    for (const r of rows) {
-      const t = new Date(r.lastModified)
-      if (!Number.isNaN(t.getTime()) && wallFromDate(t) === r.dateTaken) mark.run(r.id)
-    }
-  })()
+  for (const r of rows) {
+    const t = new Date(r.lastModified)
+    if (!Number.isNaN(t.getTime()) && wallFromDate(t) === r.dateTaken) mark.run(r.id)
+  }
 }
 
 /**

@@ -588,9 +588,9 @@ const singleDesc = computed(() => {
   }
   if (props.nodeKey === 'geocode') {
     if (l.disabledFeatures?.geocode) return ''
-    if (singleTask.value) return singleRow.value?.desc ?? ''
-    if (l.gpsCount === 0) return ui('没有带 GPS 的照片')
-    return ui('已有 {0} / {1} 个地点{2}', l.namedGroups.toLocaleString(), l.placeGroups.toLocaleString(), offline ? ' · ' + ui('文件夹当前离线') : '')
+    // 沿用列表按有效坐标生成的地点组统计，自带 GPS 张数不含手动补填的照片。
+    const desc = singleRow.value?.desc ?? ''
+    return offline && !singleTask.value && l.placeGroups > 0 ? `${desc} · ${ui('文件夹当前离线')}` : desc
   }
   if (singleTask.value) return singleRow.value?.desc ?? ''
   // 5 类缓存的现状统一从 libraryCachePlan 取数，与节点、批量表、进度条同源

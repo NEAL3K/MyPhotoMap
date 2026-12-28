@@ -2,7 +2,7 @@ import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { restoreCandidatePoints, geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, newGeoContext, RULES_VERSION, type GeoContext, type PlaceCandidate, type RawRecord } from './geo'
-import { GeoError } from './geoErrors'
+import { GeoError, groupGeocodeError } from './geoErrors'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
 import { usesAmap } from './region'
@@ -52,7 +52,7 @@ function canJoin(g: GroupState, p: PhotoPoint, t: number | null): number | null 
   return t >= g.start - TIME_MARGIN && t <= g.end + TIME_MARGIN ? d : null
 }
 
-export function assignPlaceGroups(): { created: number; assigned: number; removed: number } {
+export function assignPlaceGroups(createdBy?: Map<number, string>): { created: number; assigned: number; removed: number } {
   const db = getDB()
   let created = 0
   let assigned = 0
@@ -104,6 +104,7 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
         const r = insertGroup.run({ lat: p.latitude, lng: p.longitude, startTime: toIso(t), endTime: toIso(t) })
         best = { id: Number(r.lastInsertRowid), lat: p.latitude, lng: p.longitude, anchorLat: p.latitude, anchorLng: p.longitude, start: t, end: t }
         groups.set(best.id, best)
+        createdBy?.set(best.id, p.id)
         created++
       } else if (t != null) {
         best.start = best.start == null ? t : Math.min(best.start, t)
@@ -449,7 +450,7 @@ export function getPlaceGroup(id: number) {
       FROM photos p JOIN place_groups g ON g.id = p.placeGroupId WHERE p.placeGroupId = ? ORDER BY p.dateTaken IS NULL, ${TAKEN_SQL('p')} ASC, p.id ASC`)
     .all(id) as { id: string; thumbnailUrl: string | null; dateTaken: string | null; locationName: string | null; placeOriginalName: string | null; placeSource: PlaceSource | null; handName: string | null; placeOverride: string | null; geoLat: number; geoLng: number; latitude: number | null; longitude: number | null; manualLat: number | null }[]
   const candidates = parseCandidates(g.candidates)
-  if (candidates.some(c => c.source !== 'area' && c.lat == null)) {
+  if (candidates.some(c => c.source !== 'area' && (c.lat == null || c.lng == null || c.source === 'google' || c.source === 'google-far'))) {
     const records = db.prepare("SELECT provider, kind, response FROM place_raw WHERE groupId = ? AND provider IN ('google', 'amap')").all(id) as RawRecord[]
     for (const raw of records) restoreCandidatePoints(candidates, raw, g.lat, g.lng)
   }
@@ -469,7 +470,7 @@ export function getPlaceGroup(id: number) {
     baseName: g.baseName,
     favoriteName: g.favoriteName,
     geocodedAt: g.geocodedAt,
-    geocodeError: g.geocodeError,
+    ...groupGeocodeError(g.geocodeError),
     incomplete: g.incomplete === 1,
     farFetchedAt: g.farFetchedAt,
     startTime: g.startTime,
@@ -512,7 +513,7 @@ function namedRows(photos: HandPhoto[]) {
 export function nameOnlyGroups() {
   type Row = { id: string; thumbnailUrl: string | null; dateTaken: string | null; day: string | null; name: string; ms: number | null }
   const photos = getDB().prepare(`SELECT p.id, p.thumbnailUrl, p.dateTaken, p.placeOverride AS name, ${DAY_SQL('p')} AS day, ${TAKEN_SQL('p')} AS ms
-    FROM photos p WHERE p.geoLat IS NULL AND p.placeOverride IS NOT NULL ORDER BY p.dateTaken IS NULL, ms, p.id`).iterate() as Iterable<Row>
+    FROM photos p WHERE p.geoLat IS NULL AND NULLIF(p.placeOverride, '') IS NOT NULL ORDER BY p.dateTaken IS NULL, ms, p.id`).iterate() as Iterable<Row>
   const byName = new Map<string, Row[]>()
   for (const photo of photos) {
     const key = JSON.stringify([photo.day?.slice(0, 7), photo.name])

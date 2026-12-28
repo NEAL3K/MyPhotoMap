@@ -32,8 +32,9 @@ placesRouter.post('/groups/:id/regeocode', async (req, res) => {
   const r = await geocodeGroup(id)
   // 失败时也可能已写入一部分（区域名先生效）
   broadcastEvent({ type: 'photos-changed' })
-  if (!r.ok) return res.status(502).json({ error: r.error || '地理编码失败', group: getPlaceGroup(id) })
-  res.json(getPlaceGroup(id))
+  const group = getPlaceGroup(id)
+  if (!r.ok) return res.status(502).json({ error: group?.geocodeError || '获取失败', group })
+  res.json(group)
 })
 
 // 按需获取远处知名景点（3 km）；已获取过直接返回组详情
@@ -67,11 +68,12 @@ placesRouter.post('/nearby', route(async (req, res) => {
 const MAX_PATCH = 500
 
 /** 通知已打开的界面，返回发起的窗口用来认出自己这次改动的编号 */
-function announce(updated: PhotoPlacePatch[], moved: boolean): string {
+function announce(updated: PhotoPlacePatch[], moved: boolean, albumsChanged = false): string {
   const rev = randomUUID()
   if (updated.length > MAX_PATCH) broadcastEvent({ type: 'photos-changed' })
   else broadcastEvent({ type: 'photos-changed', rev, photos: updated, ...(moved ? { moved } : {}) })
   broadcastEvent({ type: 'suggestions-changed' }) // 旅行识别用到城市和地点
+  if (albumsChanged) broadcastEvent({ type: 'albums-changed' })
   return rev
 }
 
@@ -86,7 +88,7 @@ placesRouter.post(
   '/fill',
   route((req, res) => {
     const r = fillPlaces(validateFill(req.body?.items))
-    res.json({ ...r, rev: announce(r.updated, true) })
+    res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged) })
   }),
 )
 
@@ -94,7 +96,7 @@ placesRouter.post(
   '/fill/restore',
   route((req, res) => {
     const r = restoreFills(req.body?.previous)
-    res.json({ ...r, rev: announce(r.updated, true) })
+    res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged) })
   }),
 )
 
@@ -120,8 +122,7 @@ placesRouter.post('/search', route(async (req, res) => void res.json(await searc
 // ---------- 常用地点 ----------
 
 function announceFavorite(r: FavoriteChange): FavoriteChange & { rev: string } {
-  const rev = announce(r.updated, false)
-  if (r.albumsRenamed) broadcastEvent({ type: 'albums-changed' })
+  const rev = announce(r.updated, false, !!r.albumsRenamed)
   return { ...r, rev }
 }
 

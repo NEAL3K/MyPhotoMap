@@ -8,7 +8,7 @@ process.env.GOOGLE_MAPS_KEYS = 'main:test-google-key'
 const home = useTempHome()
 const { prepareDB, getUsageDB } = await import('../src/db')
 const { searchPlaces, searchOptions } = await import('../src/services/placeSearch')
-const { RETRY } = await import('../src/services/geo')
+const { RETRY, googleNearby, restoreCandidatePoints } = await import('../src/services/geo')
 const { AMAP, GOOGLE } = await import('../src/config')
 const { getApiUsage, reserveApiCall } = await import('../src/services/apiUsage')
 const { wgs2gcj, gcj2wgs, distanceMeters } = await import('../src/utils/gcj02')
@@ -49,6 +49,35 @@ describe('坐标换算', () => {
       assert.ok(near({ lat, lng }, p) < 0.01)
     }
   })
+})
+
+it('附近与远处逐个判断地区；深港两侧同时出现时只换算内地坐标，历史原文重复读取不二次偏移', async () => {
+  const hk = { lat: 22.51, lng: 114.07 }
+  const mainland = { lat: 22.53, lng: 114.07 }
+  const [lng, lat] = gcj(mainland)
+  const others = [hk, { lat: 22.19, lng: 113.54 }, TAIPEI, TOWER]
+  reply.google = { places: [
+    googlePlace('甲', lat, lng), ...others.map((p, i) => googlePlace(String(i), p.lat, p.lng)),
+    googlePlace('无坐标', 95, 200),
+  ] }
+  for (const kind of ['near', 'far'] as const) {
+    const { candidates, raw } = await googleNearby(hk.lat, hk.lng, kind === 'near' ? 300 : 3000, kind)
+    const expected = [mainland, ...others]
+    for (const [i, p] of expected.entries()) {
+      const c = candidates[i]
+      assert.ok(near(c as typeof p, p) < 0.01)
+      assert.equal(c.distance, Math.round(near(p, hk)))
+      assert.equal(c.rank, i)
+    }
+    assert.equal(candidates.at(-1)?.lat, undefined)
+    assert.equal(candidates.at(-1)?.distance, undefined)
+    const stored = candidates.map(c => ({ ...c }))
+    Object.assign(stored[0], { lat, lng, distance: 0 })
+    for (let n = 0; n < 2; n++) {
+      restoreCandidatePoints(stored, raw, hk.lat, hk.lng)
+      assert.deepEqual(stored, candidates)
+    }
+  }
 })
 
 describe('按名字搜', () => {

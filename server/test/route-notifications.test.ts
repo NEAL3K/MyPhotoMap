@@ -345,6 +345,21 @@ describe('改数据的接口都登记了通知', () => {
     assert.deepEqual(Object.entries(SILENT).filter(([, reason]) => !reason.trim()), [])
   })
 
+  for (const undo of [false, true]) {
+    it(`地点组收录条件迁移时${undo ? '撤销' : '保存'}也通知相册`, async () => {
+      const r = await send('POST', () => {
+        getDB().prepare('UPDATE photos SET latitude = 10, longitude = 10 WHERE id = ?').run(PHOTO)
+        fillPlaces([{ photoIds: [PHOTO], place: null }])
+        const gid = getDB().prepare('SELECT placeGroupId FROM photos WHERE id = ?').pluck().get(PHOTO)
+        createAlbum({ name: '展览', filter: { placeGroupIds: [gid] } })
+        return undo ? { url: '/api/places/fill/restore', body: { previous: fillPlaces([fill]).previous } }
+          : { url: '/api/places/fill', body: { items: [fill] } }
+      })
+      assert.equal(r.status, 200)
+      assert.deepEqual(r.types, ['albums-changed', 'photos-changed', 'suggestions-changed'])
+    })
+  }
+
   for (const [route, c] of Object.entries(CASES)) {
     it(route, async () => {
       const method = route.split(' ')[0]

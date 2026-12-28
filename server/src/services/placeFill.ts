@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { takenMs } from './days'
 import { assertCoords } from './favoritePlaces'
 import { assignPlaceGroups, geocodeOf, MAX_NAME_LENGTH, placePatches, resolvePhotos, setGeocode } from './places'
+import { moveGroupFilters, restoreGroupFilters } from './placeGroupFilters'
+import { rememberFill, takeFill } from './placeFillUndo'
 import type { PhotoPlacePatch } from './websocket'
 
 /**
@@ -30,6 +33,9 @@ export type FillState = {
   placeOverride: string | null
   placeNameMode: string | null
   gpsArea: string | null
+  // 整批撤销的校验信息只随第一张返回。
+  filterSignatures?: string[]
+  manualRevision?: string
   area?: string | null
   groupName?: string | null
   manualLat: number | null
@@ -40,7 +46,7 @@ export type FillState = {
   placeGroupId: number | null
 }
 
-export type FillResult = { updated: PhotoPlacePatch[]; previous: FillState[] }
+export type FillResult = { updated: PhotoPlacePatch[]; previous: FillState[]; albumsChanged: boolean }
 
 const STATE_COLUMNS = ['placeOverride', 'placeNameMode', 'gpsArea', 'manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'placeGroupId'] as const
 const SAME_PLACE = 200 // 米：离原来的地点组不超过这个距离，才算还在那里
@@ -101,7 +107,13 @@ function load(ids: string[]): Map<string, PhotoRow> {
   return map
 }
 
-const stateOf = (r: PhotoRow): FillState => ({ id: r.id, area: r.area, groupName: r.groupName, ...(Object.fromEntries(STATE_COLUMNS.map((c) => [c, r[c]])) as Omit<FillState, 'id'>) })
+const stateOf = (r: PhotoRow): FillState => ({ id: r.id, area: r.area, groupName: r.groupName, ...(Object.fromEntries(STATE_COLUMNS.map((c) => [c, r[c]])) as Pick<FillState, typeof STATE_COLUMNS[number]>) })
+
+// 只核对手动内容。重扫、自动地名更新或重建组编号不会使撤销失效。
+function manualRevision(rows: Map<string, PhotoRow>) {
+  const data = [...rows.values()].map(p => [p.id, p.placeOverride, p.placeNameMode, p.groupName, p.manualLat, p.manualLng, p.manualName, p.manualCity, p.manualCountry])
+  return createHash('sha256').update(JSON.stringify(data)).digest('base64url')
+}
 
 function write(states: FillState[]) {
   const stmt = getDB().prepare(`UPDATE photos SET ${STATE_COLUMNS.map((c) => `${c} = @${c}`).join(', ')} WHERE id = @id`)
@@ -172,12 +184,16 @@ export function fillPlaces(items: FillItem[]): FillResult {
       const changed = [...favorites].filter(([id, name]) => keep.run(name, id, name).changes).map(([id]) => id)
       if (changed.length) resolvePhotos({ ids: changed })
     }
-    return { updated: placePatches(ids), previous }
+    const updated = placePatches(ids)
+    const { undo, albumsChanged } = moveGroupFilters(rows, updated, fresh)
+    previous[0].manualRevision = manualRevision(load(ids))
+    rememberFill(previous, undo)
+    return { updated, previous, albumsChanged }
   })()
 }
 
 /** 撤销：按 fillPlaces 返回的 previous 原样放回 */
-export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
+export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albumsChanged: boolean } {
   if (!Array.isArray(raw) || !raw.length) throw new ApiError(400, 'previous 必须是非空数组')
   const states = raw.map((x): FillState => {
     if (typeof x?.id !== 'string') throw new ApiError(400, 'previous 里缺少照片 id')
@@ -200,18 +216,25 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[] } {
     }
   })
   return getDB().transaction(() => {
+    const { undo, pending } = takeFill(raw)
     const ids = states.map((s) => s.id)
-    load(ids)
+    const rows = load(ids)
+    if (raw[0].manualRevision !== manualRevision(rows)) {
+      throw new ApiError(409, '照片的地点已修改，无法撤销')
+    }
     const fresh = lastGroupId()
     write(states)
-    regroup(ids, new Map())
+    const createdBy = new Map<number, string>()
+    regroup(ids, new Map(), createdBy)
     const mode = getDB().prepare('UPDATE photos SET placeNameMode = ? WHERE id = ?')
     for (const s of states) {
       restoreArea(s.id, s.area, s.groupName, fresh)
       mode.run(s.placeNameMode, s.id)
     }
     resolvePhotos({ ids })
-    return { updated: placePatches(ids) }
+    const updated = placePatches(ids)
+    const albumsChanged = restoreGroupFilters(undo, rows, states, updated, createdBy, pending)
+    return { updated, albumsChanged }
   })()
 }
 
@@ -233,7 +256,7 @@ function restoreArea(id: string, area: string | null | undefined, groupName: str
 }
 
 // 坐标变了：重新分组。新建的组如果来自已有的地点，沿用那边查过的地名和候选
-function regroup(ids: string[], cloneFrom: Map<string, number>) {
+function regroup(ids: string[], cloneFrom: Map<string, number>, createdBy?: Map<number, string>) {
   const db = getDB()
   // 原来的组可能在分组时变空删掉，先把要沿用的内容取出来
   const sources = new Map<number, Record<string, unknown>>()
@@ -241,7 +264,7 @@ function regroup(ids: string[], cloneFrom: Map<string, number>) {
     const row = geocodeOf(gid)
     if (row) sources.set(gid, row)
   }
-  assignPlaceGroups()
+  assignPlaceGroups(createdBy)
   const groupOf = db.prepare('SELECT placeGroupId FROM photos WHERE id = ?').pluck()
   for (const [id, gid] of cloneFrom) {
     const row = sources.get(gid)

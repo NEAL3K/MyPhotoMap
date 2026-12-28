@@ -79,20 +79,22 @@ export function httpError(service: GeoService, status: number): GeoError {
 
 const AMAP_CONSOLE = '请到高德开放平台控制台检查'
 
-const AMAP_KEY_CODES: Record<string, [string, string?]> = {
-  '10001': ['高德地图密钥无效'],
-  '10002': ['高德地图密钥没有该服务的使用权限', AMAP_CONSOLE],
-  '10005': ['高德地图的 IP 白名单不包含本机', AMAP_CONSOLE],
-  '10006': ['高德地图密钥绑定的域名无效', AMAP_CONSOLE],
-  '10007': ['高德地图数字签名未通过验证', '请到「接口与额度」检查签名密钥'],
-  '10008': ['高德地图密钥的安全码未通过验证', AMAP_CONSOLE],
-  '10009': ['高德地图密钥类型不符（需要「Web服务」类型）', '请到「接口与额度」更换密钥'],
-  '10010': ['高德地图已封停本机 IP 的请求', '请向高德提交工单解除'],
-  '10012': ['高德地图密钥没有该服务的使用权限', AMAP_CONSOLE],
-  '10013': ['高德地图密钥已被删除', '请到「接口与额度」更换密钥'],
-  '10026': ['高德账号已被封禁', AMAP_CONSOLE],
-  '10041': ['高德地图接口权限已过期', AMAP_CONSOLE],
-  '40002': ['高德地图购买的服务已到期', AMAP_CONSOLE],
+// 同一张表用于处理实时响应和识别库中已有的固定消息。标识不影响重试或停队规则。
+type KeyProblem = [reason: string, problem: string, action?: string]
+const AMAP_KEY_CODES: Record<string, KeyProblem> = {
+  '10001': ['invalid', '高德地图密钥无效'],
+  '10002': ['permission', '高德地图密钥没有该服务的使用权限', AMAP_CONSOLE],
+  '10005': ['allowlist', '高德地图的 IP 白名单不包含本机', AMAP_CONSOLE],
+  '10006': ['domain', '高德地图密钥绑定的域名无效', AMAP_CONSOLE],
+  '10007': ['signature', '高德地图数字签名未通过验证', '请到「接口与额度」检查签名密钥'],
+  '10008': ['securityCode', '高德地图密钥的安全码未通过验证', AMAP_CONSOLE],
+  '10009': ['keyType', '高德地图密钥类型不符（需要「Web服务」类型）', '请到「接口与额度」更换密钥'],
+  '10010': ['ipBlocked', '高德地图已封停本机 IP 的请求', '请向高德提交工单解除'],
+  '10012': ['permission', '高德地图密钥没有该服务的使用权限', AMAP_CONSOLE],
+  '10013': ['deleted', '高德地图密钥已被删除', '请到「接口与额度」更换密钥'],
+  '10026': ['accountBlocked', '高德账号已被封禁', AMAP_CONSOLE],
+  '10041': ['expiredAccess', '高德地图接口权限已过期', AMAP_CONSOLE],
+  '40002': ['expiredService', '高德地图购买的服务已到期', AMAP_CONSOLE],
 }
 const AMAP_DAILY_QUOTA = ['10003', '10044']
 const AMAP_BALANCE = ['40000']
@@ -106,7 +108,7 @@ const AMAP_ITEM = ['20000', '20001', '20012', '20800', '20801']
 export function amapError(data: any, period: 'day' | 'month' = 'day'): GeoError {
   const code = /^\d{5}$/.test(String(data?.infocode)) ? String(data.infocode) : '未知'
   const k = AMAP_KEY_CODES[code]
-  if (k) return keyError('amap', k[0], k[1])
+  if (k) return keyError('amap', k[1], k[2])
   if (AMAP_DAILY_QUOTA.includes(code)) {
     // 高德只有「日访问量超限」的错误码，没有说明月额度用完返回什么；按月计的搜索不写何时恢复，请用户去控制台看
     return period === 'day' ? quotaError('amap', 'day') : new GeoError('amap', 'quota', `高德地图的${AMAP_SEARCH_QUOTA}已用完`, AMAP_CONSOLE)
@@ -123,20 +125,20 @@ export function amapError(data: any, period: 'day' | 'month' = 'day'): GeoError 
 
 const GOOGLE_CONSOLE = '请到 Google Cloud 控制台检查'
 
-const GOOGLE_KEY_REASONS: Record<string, [string, string?]> = {
-  API_KEY_INVALID: ['Google Places 密钥无效'],
-  CREDENTIALS_MISSING: ['Google Places 密钥无效'],
-  ACCESS_TOKEN_TYPE_UNSUPPORTED: ['Google Places 密钥无效'],
-  API_KEY_SERVICE_BLOCKED: ['Google 密钥的 API 限制不包含 Places API (New)', GOOGLE_CONSOLE],
-  API_KEY_HTTP_REFERRER_BLOCKED: ['Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
-  API_KEY_IP_ADDRESS_BLOCKED: ['Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
-  API_KEY_ANDROID_APP_BLOCKED: ['Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
-  API_KEY_IOS_APP_BLOCKED: ['Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
-  SERVICE_DISABLED: ['Google 项目未启用 Places API (New)', GOOGLE_CONSOLE],
-  BILLING_DISABLED: ['Google 项目未启用结算', GOOGLE_CONSOLE],
-  CONSUMER_SUSPENDED: ['Google 项目已被停用', GOOGLE_CONSOLE],
-  CONSUMER_INVALID: ['Google 项目无法使用', GOOGLE_CONSOLE],
-  USER_PROJECT_DENIED: ['Google 项目无法使用', GOOGLE_CONSOLE],
+const GOOGLE_KEY_REASONS: Record<string, KeyProblem> = {
+  API_KEY_INVALID: ['invalid', 'Google Places 密钥无效'],
+  CREDENTIALS_MISSING: ['invalid', 'Google Places 密钥无效'],
+  ACCESS_TOKEN_TYPE_UNSUPPORTED: ['invalid', 'Google Places 密钥无效'],
+  API_KEY_SERVICE_BLOCKED: ['apiRestriction', 'Google 密钥的 API 限制不包含 Places API (New)', GOOGLE_CONSOLE],
+  API_KEY_HTTP_REFERRER_BLOCKED: ['appRestriction', 'Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
+  API_KEY_IP_ADDRESS_BLOCKED: ['appRestriction', 'Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
+  API_KEY_ANDROID_APP_BLOCKED: ['appRestriction', 'Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
+  API_KEY_IOS_APP_BLOCKED: ['appRestriction', 'Google 密钥的应用限制不允许本机调用', GOOGLE_CONSOLE],
+  SERVICE_DISABLED: ['disabled', 'Google 项目未启用 Places API (New)', GOOGLE_CONSOLE],
+  BILLING_DISABLED: ['billing', 'Google 项目未启用结算', GOOGLE_CONSOLE],
+  CONSUMER_SUSPENDED: ['suspended', 'Google 项目已被停用', GOOGLE_CONSOLE],
+  CONSUMER_INVALID: ['project', 'Google 项目无法使用', GOOGLE_CONSOLE],
+  USER_PROJECT_DENIED: ['project', 'Google 项目无法使用', GOOGLE_CONSOLE],
 }
 
 export function googleError(status: number, body: string): GeoError {
@@ -149,8 +151,8 @@ export function googleError(status: number, body: string): GeoError {
   const details: any[] = Array.isArray(error?.details) ? error.details : []
   const info = details.find((d) => typeof d?.reason === 'string')
   const reason: string = info?.reason ?? ''
-  const k = GOOGLE_KEY_REASONS[reason]
-  if (k) return keyError('google', k[0], k[1])
+  const k = Object.hasOwn(GOOGLE_KEY_REASONS, reason) && GOOGLE_KEY_REASONS[reason]
+  if (k) return keyError('google', k[1], k[2])
   if (reason === 'RESOURCE_QUOTA_EXCEEDED') return quotaError('google', 'month')
   if (reason === 'RATE_LIMIT_EXCEEDED' || status === 429) {
     // 429 既可能是每分钟限速，也可能是按天 / 按月的配额用完；看超的是哪一条限制，分不清的按限速处理
@@ -173,4 +175,36 @@ export function mapboxError(status: number): GeoError {
   if (status === 403) return keyError('mapbox', 'Mapbox 拒绝访问（账号异常，或密钥设有网址限制）', '请到 Mapbox 控制台检查')
   if (status === 400 || status === 422) return itemError('mapbox', String(status))
   return httpError('mapbox', status)
+}
+
+// 旧库只存了文字，可能是任意异常。只认本模块生成的完整消息，组详情不透传原文。
+// 不用组的 provider 推测失败来源：Google 的地点组也可能在 Mapbox 这一步失败。
+const groupErrors = new Map<string, { geocodeError: string; geocodeFailure: string }>()
+function register(error: GeoError, reason: string) {
+  groupErrors.set(error.message, { geocodeError: error.message, geocodeFailure: `${error.service}.${reason}` })
+}
+for (const [reason, problem, action] of Object.values(AMAP_KEY_CODES)) register(keyError('amap', problem, action), reason)
+for (const [reason, problem, action] of Object.values(GOOGLE_KEY_REASONS)) register(keyError('google', problem, action), reason)
+for (const service of Object.keys(SERVICE_NAMES) as GeoService[]) {
+  register(quotaError(service, 'day'), 'day')
+  register(quotaError(service, 'month'), 'month')
+  register(networkError(service, true), 'timeout')
+  register(networkError(service, false), 'network')
+  register(rateError(service), 'rate')
+  register(serverError(service), 'server')
+  register(noKeyError(service), 'nokey')
+  register(itemError(service, '未知'), 'item')
+  register(otherError(service, '未知'), 'request')
+  register(invalidKeyError(service), 'invalid')
+}
+register(mapboxError(403), 'denied')
+register(amapError({ infocode: AMAP_ABROAD[0] }), 'abroad')
+register(amapError({ infocode: AMAP_BALANCE[0] }), 'balance')
+register(amapError({ infocode: AMAP_DAILY_QUOTA[0] }, 'month'), 'search')
+
+export function groupGeocodeError(message: string | null) {
+  if (!message?.trim()) return { geocodeError: null, geocodeFailure: null }
+  // 多账号标识和错误码都不带到界面。
+  const key = message.trim().replace(/（账号 [^）]*）(?=，)/, '').replace(/（错误码 \d{3,5}）/, '（错误码 未知）')
+  return groupErrors.get(key) ?? { geocodeError: '获取失败', geocodeFailure: 'unknown' }
 }

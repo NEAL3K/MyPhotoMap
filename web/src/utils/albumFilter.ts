@@ -2,6 +2,7 @@ import { ui, uiLabel } from '../composables/uiText'
 import type { Photo } from '../stores/photos'
 import type { AlbumFilter, AlbumFacets, FacetOption } from '../components/album/types'
 import { photoDayKey } from './localDay'
+import { inFocalRange, SUPER_TELE } from './focalRanges'
 
 /**
  * 相册内页的精细筛选：只在前端对已加载的照片做，不改相册成员。
@@ -61,7 +62,7 @@ export function emptyFilter(): AlbumFilter {
   return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [], onlyEdited: false }
 }
 
-const hasFocalRange = (f: AlbumFilter) => f.focalMin != null || f.focalMax != null
+const hasFocalRange = (f: AlbumFilter) => !!f.focalRanges?.length || f.focalMin != null || f.focalMax != null
 
 /** 有几个维度设了条件（焦段的区间与精确范围算一个维度；「只看成片」也算一个） */
 export function activeCount(f: AlbumFilter): number {
@@ -95,6 +96,8 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
     if (mm == null) return false
     if (f.focalBands.length) {
       if (!p.focalBand || !f.focalBands.includes(p.focalBand)) return false
+    } else if (f.focalRanges?.length) {
+      if (!f.focalRanges.some(r => inFocalRange(mm, r))) return false
     } else {
       // 起止填反时当作互换；按四舍五入后的整数 mm 比较，与区间一致
       const a = f.focalMin ?? 0
@@ -137,26 +140,36 @@ function byCount(m: Map<string, number>): FacetOption[] {
     .map(([key, count]) => ({ key, label: key, count }))
 }
 
-/** 汇总本相册各维度实际出现的选项与张数 */
-export function computeFacets(photos: Photo[]): AlbumFacets {
+/** 和画廊分面一致，按其余条件计数，忽略焦段本身。 */
+export function computeFocalOptions(photos: Photo[], f?: AlbumFilter) {
+  const other = f && { ...f, focalBands: [], focalMin: null, focalMax: null, focalRanges: undefined }
   const bandCount = new Map<string, number>()
-  const slotCount = new Map<string, number>()
+  const superTeleCounts = SUPER_TELE.map(() => 0)
   let min = Infinity
   let max = -Infinity
   for (const p of photos) {
+    if (other && ((other.onlyEdited && p.isFinal !== 1) || !matchesFilter(p, other))) continue
     if (p.focalMm != null && p.focalBand) {
       bandCount.set(p.focalBand, (bandCount.get(p.focalBand) ?? 0) + 1)
+      const i = SUPER_TELE.findIndex(range => inFocalRange(p.focalMm!, range))
+      if (i >= 0) superTeleCounts[i]++
       min = Math.min(min, p.focalMm)
       max = Math.max(max, p.focalMm)
     }
-    if (p.lightSlot) slotCount.set(p.lightSlot, (slotCount.get(p.lightSlot) ?? 0) + 1)
   }
+  return { bandCount, superTeleCounts, focalRange: min <= max ? { min: Math.round(min), max: Math.round(max) } : null }
+}
+
+/** 汇总本相册各维度实际出现的选项与张数 */
+export function computeFacets(photos: Photo[]): AlbumFacets {
+  const { bandCount, focalRange } = computeFocalOptions(photos)
+  const slotCount = countBy(photos, p => p.lightSlot ?? null)
   const days = countBy(photos, dayOf)
   return {
     cameras: byCount(countBy(photos, cameraOf)),
     lenses: byCount(countBy(photos, lensOf)),
     focalBands: FOCAL_BANDS.filter((b) => bandCount.has(b.key)).map((b) => ({ key: b.key, label: uiLabel(b.label), hint: b.range, count: bandCount.get(b.key)! })),
-    focalRange: min <= max ? { min: Math.round(min), max: Math.round(max) } : null,
+    focalRange,
     places: byCount(countBy(photos, placeValues)),
     // 日期按时间正序，未知日期排最后
     days: [...days.entries()]
@@ -168,7 +181,7 @@ export function computeFacets(photos: Photo[]): AlbumFacets {
 
 /** 相册内容变了（照片被移出、地点被改）之后，去掉已经不存在的已选项，免得留下一个看不见又筛掉照片的条件 */
 export function pruneFilter(f: AlbumFilter, facets: AlbumFacets): AlbumFilter {
-  const keep = (sel: string[], opts: FacetOption[]) => {
+  const keep = <T extends string>(sel: T[], opts: FacetOption[]) => {
     const set = new Set(opts.map((o) => o.key))
     return sel.every((k) => set.has(k)) ? sel : sel.filter((k) => set.has(k))
   }
