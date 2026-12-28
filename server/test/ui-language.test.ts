@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { computed } from 'vue'
-import { dayNumber, filterLabel, isEnglish, monthName, observeLanguage, photoCountText, trashLabel, ui, uiLabel } from '../../web/src/composables/uiText'
+import { coverResetLabel, dayNumber, filterLabel, isEnglish, monthName, observeLanguage, photoCountText, trashLabel, ui, uiLabel } from '../../web/src/composables/uiText'
 import { monthTitle, placeFailure, timeSpan } from '../../web/src/components/gallery/place/placeText'
 import { nameChoice, pickerGroups, suggestionChoice } from '../../web/src/utils/placesApi'
 import { lightLabel } from '../../web/src/utils/nightLights'
@@ -17,7 +17,6 @@ import { useTempHome } from './helpers'
 import { UNKNOWN_DAY } from '../../web/src/utils/albumFilter'
 import { computeZeroAdvice, dimValueLabel } from '../../web/src/utils/galleryZeroAdvice'
 import type { AlbumFacetsResult } from '../../web/src/utils/suggestionsApi'
-import { formatCounts } from '../../web/src/utils/albumsApi'
 import { groupAlbumClusters } from '../../web/src/utils/albumDays'
 import { NO_RESIDENCE, suggestionReason } from '../../web/src/utils/suggestionsApi'
 import { categories } from '../../web/src/components/settings/registry'
@@ -98,6 +97,7 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(button.value, '保存方式')
     assert.equal(suggestion.value.meta, '前 2 分钟')
     assert.equal(isEnglish.value, false)
+    assert.equal(coverResetLabel(), '恢复自动')
     const filter = { dateRanges: [{ from: '2025-12-31', to: '2026-01-01' }], timeSlots: ['dawn'], fileNames: ['相册{0}'] }
     const signature = filterSignature(filter)
     const date = computed(() => formatDateChip(filter))
@@ -163,7 +163,8 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(ui('{0} 本相册', 2), '2 albums')
     assert.equal(ui('散页 {0} 张', 2), '2 loose photos')
     assert.equal(ui('不属于任何相册的成片 · {0} 张', 1), 'Edited photos outside albums · 1 photo')
-    assert.equal(formatCounts({ topCities: [{ city: '地点', count: 1 }], photoCount: 1, editedCount: 1 }), '地点 · 1 photo · 1 edited')
+    assert.equal(coverResetLabel(), 'Restore automatic cover')
+    assert.equal(ui('恢复自动'), 'Restore automatic name')
     assert.equal(ui('已新建「{0}」并加入 {1} 张', '名称{1}', 2), 'Created “名称{1}” and added 2 photos')
     const cluster = groupAlbumClusters([{ id: 'demo', dateTaken: null }] as Photo[], 'day', false)[0]
     assert.equal(cluster.key, UNKNOWN_DAY)
