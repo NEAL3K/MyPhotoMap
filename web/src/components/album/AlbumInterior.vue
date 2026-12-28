@@ -8,9 +8,10 @@
       </RouterLink>
       <div class="head-main">
         <h1 class="album-title">{{ title }}</h1>
-        <p v-if="!splitting" v-show="album?.description" v-tooltip.overflow="album?.description" class="album-sub">{{ album?.description }}</p>
+        <AlbumDescription v-if="!splitting && album?.description?.trim()" :key="album.id"
+          ref="description" :text="album.description" />
         <!-- 拆分的选择状态：已选张数、两个动作和退出。Esc 也能退出 -->
-        <div v-else class="split-bar" role="toolbar" aria-label="拆分相册">
+        <div v-if="splitting" class="split-bar" role="toolbar" aria-label="拆分相册">
           <p class="split-count" aria-live="polite">拆分 · 已选 <b>{{ pickedCount }}</b> 张</p>
           <span class="tip-host" v-tooltip="pickedCount ? '' : '先在下面勾选要拆出去的照片'">
             <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('move')">移到相册…</button>
@@ -86,6 +87,7 @@ import { usePhotosStore, type Photo } from '../../stores/photos'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
+import AlbumDescription from './AlbumDescription.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
 import AlbumLayoutMenu from './AlbumLayoutMenu.vue'
 import AlbumRemovedDrawer from './AlbumRemovedDrawer.vue'
@@ -235,7 +237,8 @@ watch(() => props.album?.id, () => {
 })
 
 // Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
-// 走到这里的是没有别的东西盖着的 Esc：先退出拆分的选择状态，再没有了才回相册墙（和点「← 相册」一样，带离开的过渡）
+// 再收起说明或退出拆分，最后才回相册墙。
+const description = ref<InstanceType<typeof AlbumDescription> | null>(null)
 const router = useRouter()
 
 function onEscape(e: KeyboardEvent) {
@@ -246,6 +249,7 @@ function onEscape(e: KeyboardEvent) {
     t.blur()
     return
   }
+  if (description.value?.close()) return
   if (splitting.value) exitSplit()
   else router.push('/albums')
 }
@@ -543,6 +547,7 @@ onBeforeRouteLeave(() => {
 
 /* 中间：标题、摘要按基线排成一行；撑满剩余宽度，把操作区推到右侧 */
 .head-main {
+  --read-width: 56px;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -564,15 +569,9 @@ onBeforeRouteLeave(() => {
   text-overflow: ellipsis;
 }
 
-.album-sub {
-  margin: 0;
-  min-width: 0;
-  flex: 1 1 0; /* 占标题右边剩下的宽度，放不下就截断 */
-  font-size: 14px;
-  color: var(--p-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* 标题仍优先，极长时保留间距和「全文」的点击范围。 */
+.album-title:has(+ .album-sub) {
+  max-width: calc(100% - 20px - var(--read-width));
 }
 
 .text-btn {
@@ -644,7 +643,11 @@ onBeforeRouteLeave(() => {
     column-gap: 16px;
   }
 
-  .album-sub,
+  .album-title:has(+ .album-sub) {
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+
   .split-bar {
     flex-basis: 100%;
   }

@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import test from 'node:test'
+import ts from 'typescript'
+import { createRenderer, h, nextTick, ref, type Component } from 'vue'
+import { compileScript, parse } from 'vue/compiler-sfc'
+
+// 直接挂载内页的说明组件。用可控宽度代替排版，检查按钮是否错误地把自己的宽度也扣了进去。
+const source = readFileSync(new URL('../../web/src/components/album/AlbumDescription.vue', import.meta.url), 'utf8')
+const script = compileScript(parse(source).descriptor, { id: 'description', inlineTemplate: true })
+const js = ts.transpile(script.content, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 })
+const AlbumDescription: Component = new Function('require', 'exports', js + '\nreturn exports.default')(createRequire(import.meta.url), {})
+
+test('相册内页按实际宽度和换行显示全文入口，收起回焦，编辑和字体变化后重新判断', async t => {
+  const text = ref('湖边')
+  let width = 100
+  let lineWidth = 100
+  let resize!: () => void
+  let disconnected = false
+  const fonts = new EventTarget()
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { fonts } })
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: class {
+    constructor(callback: () => void) { resize = callback }
+    observe() {}
+    disconnect() { disconnected = true }
+  } })
+  type El = { name?: string, text?: string, click?: () => void, scrollTop?: number }
+  const nodes = new Map<string, El>()
+  let focus: string | undefined
+  const renderer = createRenderer<El, El>({
+    createElement: tag => ({
+      name: tag,
+      focus() { focus = this.name },
+      getBoundingClientRect: () => ({ width: tag === 'span' ? lineWidth : width }),
+    }),
+    createComment: () => ({}), createText: () => ({}), setText() {},
+    setElementText(el, value) { el.text = value },
+    patchProp(el, key, _, value) {
+      if (key === 'class') el.name = value
+      if (key === 'onClick') el.click = value
+    },
+    insert(el) { if (el.name) nodes.set(el.name, el) },
+    remove(el) { if (el.name) nodes.delete(el.name) },
+    parentNode: () => null, nextSibling: () => null,
+  })
+  const app = renderer.createApp(() => h(AlbumDescription, { text: text.value }))
+  t.after(() => {
+    app.unmount()
+    Reflect.deleteProperty(globalThis, 'document')
+    Reflect.deleteProperty(globalThis, 'ResizeObserver')
+    assert.ok(disconnected)
+  })
+  app.mount({})
+  await nextTick()
+  assert.equal(nodes.has('read'), false)
+  width = 99.5
+  resize()
+  await nextTick()
+  nodes.get('read')!.click!()
+  await nextTick()
+  assert.equal(focus, 'description-body')
+  nodes.get('close')!.click!()
+  await nextTick()
+  assert.equal(focus, 'read')
+  assert.equal(nodes.has('description-card'), false)
+  width = 100
+  resize()
+  await nextTick()
+  assert.equal(nodes.has('read'), false)
+  lineWidth = 120
+  fonts.dispatchEvent(new Event('loadingdone'))
+  await nextTick()
+  assert.ok(nodes.has('read'))
+  lineWidth = 30
+  text.value = '晨光\n<b>晚霞</b>'
+  await nextTick()
+  nodes.get('read')!.click!()
+  await nextTick()
+  assert.equal(nodes.get('description-body')!.text, text.value)
+  text.value = '夜色'
+  await nextTick()
+  assert.equal(nodes.has('description-card'), false)
+  assert.equal(nodes.has('read'), false)
+})
