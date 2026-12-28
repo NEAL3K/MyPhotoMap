@@ -606,7 +606,7 @@ function onMoved(r: { previous: unknown[]; photoIds: string[]; groupId: number |
         tab.value = 'all'
         onlyNamed.value = previousHand !== null
         void showGroup(id, previousHand, selection)
-      }, !!r.restoreMessage)
+      })
     },
   })
   if (currentId.value && r.photoIds.includes(currentId.value)) return close()
@@ -634,21 +634,20 @@ function onNamed(r: { group: PlaceGroup; previous: unknown; selection: PlaceSele
       tab.value = 'all'
       onlyNamed.value = previousHand !== null
       void showGroup(r.group.id, previousHand, r.selection)
-    }, !!r.restoreMessage),
+    }),
   })
   if (currentId.value && r.selection.photoIds.includes(currentId.value)) close()
 }
 
 /** 撤销，再回到刚才那一组 */
-async function undo(restore: () => Promise<unknown>, back: () => void, undoRemoval = false) {
+async function undo(restore: () => Promise<unknown>, back: () => void) {
   clearNotice()
   try {
     await restore()
     notify(ui('已撤销'))
     if (props.show) guard(back)
   } catch (e) {
-    if (undoRemoval) notify(ui('撤销失败'), true)
-    else fail('撤销失败', e)
+    fail('撤销失败', e)
   }
 }
 
@@ -771,7 +770,7 @@ function onFilled(r: { previous: unknown[]; photoIds: string[]; restoreMessage?:
       tab.value = 'unplaced'
       keepId.value = r.photoIds[0]
       void showUnplaced(r.photoIds[0])
-    }, !!r.restoreMessage),
+    }),
   })
   if (currentId.value && r.photoIds.includes(currentId.value)) return close()
   if (entry.value) void showUnplaced(photoAfterSave(visible.value, entry.value, new Set(r.photoIds)))

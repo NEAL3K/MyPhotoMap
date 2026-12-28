@@ -93,13 +93,15 @@ const errors = new Map([
   ['无法读取地图服务设置', 'Could not load map service settings'],
   ['常用地点不存在', 'Favorite not found'],
   ['地点组不存在', 'Place group not found'],
+  ['这张照片没有地点组（没有坐标）', 'This photo has no coordinates or place group'],
+  ['照片不属于同一地点组', 'The photos are not in the same place group'],
   ['照片已不在原地点组', 'The photo is no longer in this place group'],
   ['照片不存在', 'Photo not found'],
   ['地理编码失败', 'Could not look up the location'],
   ['获取失败', 'Could not load places'],
 ])
 
-export function placeFailure(action: '保存失败' | '读取失败' | '读取照片失败' | '查找失败' | '搜索失败' | '获取失败' | '撤销失败' | '移除失败' | '设置失败', error: unknown) {
+function errorMessage(error: unknown) {
   let message = error instanceof Error ? error.message : String(error)
   // 部分旧请求仍把整个 JSON 响应交给 Error。
   if (message.startsWith('{')) {
@@ -108,6 +110,20 @@ export function placeFailure(action: '保存失败' | '读取失败' | '读取�
       if (typeof detail === 'string') message = detail
     } catch { /* 普通文本 */ }
   }
+  return message
+}
+
+// 撤掉和撤销只展示已知的本地原因，不拼接原始异常、响应正文或请求地址。
+export function placeActionFailure(action: string, error: unknown, en: boolean) {
+  const message = errorMessage(error)
+  const zh = message === 'Not found' ? '照片不存在' : message
+  const detail = errors.get(zh)
+  return detail ? action + (en ? ': ' + detail : '：' + zh) : action
+}
+
+export function placeFailure(action: '保存失败' | '读取失败' | '读取照片失败' | '查找失败' | '搜索失败' | '获取失败' | '撤销失败' | '移除失败' | '设置失败', error: unknown) {
+  if (action === '撤销失败') return placeActionFailure(ui(action), error, isEnglish.value)
+  const message = errorMessage(error)
   if (!isEnglish.value) return `${ui(action)}：${message}`
   const detail = errors.get(message) ?? message.replace(/^请求失败（(\d+)）$/, 'Request failed ($1)')
     .replace(/^(?:地名|名字)不能超过 (\d+) 个字符$/, 'Name must be at most $1 characters')

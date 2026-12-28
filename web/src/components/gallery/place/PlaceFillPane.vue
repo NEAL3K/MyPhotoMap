@@ -158,7 +158,7 @@ async function save(c: PlaceChoice | null) {
     if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restoreMessage })
     else emit('saved', { previous: r.previous, photoIds, restoreMessage })
   } catch (e: any) {
-    if (entry === props.entry) failure.value = before ? () => restoreFailure(before, isEnglish.value) : () => placeFailure('保存失败', e)
+    if (entry === props.entry) failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }

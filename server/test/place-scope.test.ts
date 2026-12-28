@@ -128,6 +128,22 @@ test('照片组的地名、坐标修改标记', () => {
   }
 })
 
+test('撤掉与撤销保留具体操作和已知原因，未知异常只显示操作', async () => {
+  const { fillRestore, restoreFailure } = await import('../../web/src/components/gallery/place/restoreText')
+  const { placeActionFailure, placeFailure } = await import('../../web/src/components/gallery/place/placeText')
+  const before = fillRestore(['a'], { name: '小溪', lat: null, lng: null })
+  const moved = new Error(JSON.stringify({ error: '照片已不在原地点组', extra: 'SECRET' }))
+  assert.equal(restoreFailure(before, false, moved), '撤掉手填地名失败：照片已不在原地点组')
+  assert.equal(restoreFailure(before, true, moved), 'Could not remove manual name: The photo is no longer in this place group')
+  assert.equal(restoreFailure(before, true, '这张照片没有地点组（没有坐标）'), 'Could not remove manual name: This photo has no coordinates or place group')
+  assert.equal(placeFailure('撤销失败', moved), '撤销失败：照片已不在原地点组')
+  assert.equal(placeActionFailure('Undo failed', new Error('地点组不存在'), true), 'Undo failed: Place group not found')
+  for (const raw of ['照片不存在 SECRET', '{"error":"SECRET"}', 'https://example.invalid/SECRET', '__proto__']) {
+    assert.equal(restoreFailure(before, false, new Error(raw)), '撤掉手填地名失败')
+    assert.equal(placeFailure('撤销失败', raw), '撤销失败')
+  }
+})
+
 test('地点操作行紧邻保存，错误与撤掉修改的警告只在有内容时出现在上方', async () => {
   const { ui, englishLabel } = await import('../../web/src/composables/uiText')
   const { fillRestore, restoreButton } = await import('../../web/src/components/gallery/place/restoreText')

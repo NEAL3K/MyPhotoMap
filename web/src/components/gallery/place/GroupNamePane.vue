@@ -277,7 +277,7 @@ async function savePoint(point: LatLng | null) {
     const restoreMessage = before ? restoreResult(before, updated, isEnglish.value) : undefined
     emit('moved', { previous, photoIds, groupId: updated.find(p => p.id === photoIds[0])?.placeGroupId ?? null, restoreMessage })
   } catch (e: any) {
-    failure.value = before ? () => restoreFailure(before, isEnglish.value) : () => placeFailure('保存失败', e)
+    failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }
@@ -306,7 +306,7 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
     const restoreMessage = before ? restoreResult(before, g.photos ?? [], isEnglish.value) : undefined
     emit('saved', { group: g, previous, selection, restoreMessage })
   } catch (e: any) {
-    if (mine === token) failure.value = before ? () => restoreFailure(before, isEnglish.value) : () => placeFailure('保存失败', e)
+    if (mine === token) failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
   } finally {
     if (mine === token) saving.value = false
   }

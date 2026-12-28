@@ -2,6 +2,7 @@ import { UNNAMED_PLACE } from '../../../utils/placesApi'
 import { hasOwnGps, photoPoint } from '../../../utils/photoPoint'
 import type { PlaceGroupPhoto } from '../../../stores/photos'
 import { planRestore } from '../placeScope'
+import { placeActionFailure } from './placeText'
 
 type Before = { id: string; locationName: string | null; moved: boolean; named: boolean; loses: boolean }
 type After = { id: string; locationName: string | null; placeSource?: string | null; geoLat: number | null; geoLng: number | null }
@@ -44,8 +45,9 @@ function actionLabel(r: Restore, en: boolean) {
   return en ? 'Remove manual name' : '撤掉手填地名'
 }
 
-export function restoreFailure(r: Restore, en: boolean) {
-  return en ? (r.clear ? 'Could not clear location' : 'Could not remove edits') : actionLabel(r, en) + '失败'
+export function restoreFailure(r: Restore, en: boolean, error?: unknown) {
+  const action = actionLabel(r, en)
+  return placeActionFailure(en ? 'Could not ' + action.toLowerCase() : action + '失败', error, en)
 }
 
 export function restoreButton(r: Restore, dirty: boolean, en: boolean) {
