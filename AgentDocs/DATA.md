@@ -93,8 +93,8 @@
 | `photos.placeOverride` | 单张手动地名；只写名字、没有坐标的照片的名字也在这里 | 同上 | 同上 |
 | `photos.manualLat`、`manualLng` | 手动坐标（WGS-84），填地点或纠偏时写；有完整的一对时优先于自带 GPS（计算列 `geoLat` / `geoLng`，定义只在 `db.ts` 的 `GEO_COLUMNS`）。不写回原图 | 扫描的 `UPDATE` 不写它们，自带 GPS 照常刷新 | 丢；由软件删除时保留 30 天 |
 | `photos.manualName`、`manualCity`、`manualCountry` | 没有自带 GPS 的照片填地点时选的名字、城市、国家 | 同上 | 同上 |
-| `photos.gpsArea` | 纠偏前自带 GPS 所在组的 `autoName`、`city`、`country`（JSON），「恢复自动」或撤销时重建的组用它恢复，不重新请求 | 同上 | 同上 |
-| `photos.placeNameMode` | 单张的组名例外：`auto` 跳过组名（部分恢复自动），`group` 组名优先于已有的常用地点（全组显式改名） | 同上；换组时 `assignPlaceGroups` 清掉 | 同上 |
+| `photos.gpsArea` | 纠偏前自带 GPS 所在组的 `autoName`、`city`、`country`（JSON），撤掉手填位置或撤销时重建的组用它恢复，不重新请求 | 同上 | 同上 |
+| `photos.placeNameMode` | 单张的组名例外。`auto` 跳过组名（部分照片改用自动名），`group` 使组名优先于已有的常用地点（全组显式改名） | 同上。换组时 `assignPlaceGroups` 清掉 | 同上 |
 | `photos.placeGroupId` | 所属地点组 | 同上；由 `assignPlaceGroups` 维护 | 随行 |
 
 ### 2.3 同类：按地点组 id 引用

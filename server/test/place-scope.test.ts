@@ -127,3 +127,71 @@ test('照片组的地名、坐标修改标记', () => {
       en ? ['Name edited', 'Coordinates edited', 'Coordinates and name', ''] : ['改过地名', '改过坐标', '坐标与地名', ''])
   }
 })
+
+test('撤掉与撤销保留具体操作和已知原因，未知异常只显示操作', async () => {
+  const { fillRestore, restoreFailure } = await import('../../web/src/components/gallery/place/restoreText')
+  const { placeActionFailure, placeFailure } = await import('../../web/src/components/gallery/place/placeText')
+  const before = fillRestore(['a'], { name: '小溪', lat: null, lng: null })
+  const moved = new Error(JSON.stringify({ error: '照片已不在原地点组', extra: 'SECRET' }))
+  assert.equal(restoreFailure(before, false, moved), '撤掉手填地名失败：照片已不在原地点组')
+  assert.equal(restoreFailure(before, true, moved), 'Could not remove manual name: The photo is no longer in this place group')
+  assert.equal(restoreFailure(before, true, '这张照片没有地点组（没有坐标）'), 'Could not remove manual name: This photo has no coordinates or place group')
+  assert.equal(placeFailure('撤销失败', moved), '撤销失败：照片已不在原地点组')
+  assert.equal(placeActionFailure('Undo failed', new Error('地点组不存在'), true), 'Undo failed: Place group not found')
+  for (const raw of ['照片不存在 SECRET', '{"error":"SECRET"}', 'https://example.invalid/SECRET', '__proto__']) {
+    assert.equal(restoreFailure(before, false, new Error(raw)), '撤掉手填地名失败')
+    assert.equal(placeFailure('撤销失败', raw), '撤销失败')
+  }
+})
+
+test('地点操作行紧邻保存，错误与撤掉修改的警告只在有内容时出现在上方', async () => {
+  const { ui, englishLabel } = await import('../../web/src/composables/uiText')
+  const { fillRestore, restoreButton } = await import('../../web/src/components/gallery/place/restoreText')
+  const { lastLookupError } = await import('../../web/src/components/gallery/place/placeText')
+  const { createSSRApp } = await import('vue')
+  const { renderToString } = await import('vue/server-renderer')
+  const { parse } = await import('vue/compiler-sfc')
+  const template = (name: string) => parse(readFileSync(new URL(`../../web/src/components/gallery/place/${name}.vue`, import.meta.url), 'utf8')).descriptor.template!.content
+  // 只渲染地点窗口的按钮区，使用两个组件的实际模板，不加载地图。
+  const footer = (name: string) => template(name).match(/<SaveButton\b[\s\S]*?<\/SaveButton>/)![0]
+  async function render(message: string, dirty?: boolean, en = false, fill = false, point = false) {
+    const before = fillRestore(['a'], { name: '保存', lat: point ? 1 : null, lng: point ? 2 : null }, true)
+    const translate = en ? englishLabel : ui
+    const app = createSSRApp({
+      template: footer(fill ? 'PlaceFillPane' : 'GroupNamePane'),
+      setup: () => ({
+        ui: translate, message, point, error: message, warning: '', picked: new Set(['a']), nameOnly: !point, refresh() {},
+        moved: null, saving: false, blocked: '', nameOnlyMode: false, busy: '', querying: false,
+        action: dirty === undefined ? null : restoreButton(before, dirty, en), save() {}, resetPicked() {},
+      }),
+    })
+    app.component('SaveButton', {
+      template: template('SaveButton'),
+      props: ['error', 'split', 'saving', 'blocked', 'nameOnly', 'action', 'restoreBlocked'],
+      setup: () => ({ ui: translate, label: translate('保存') }),
+    })
+    app.component('RowMenu', { render: () => null })
+    app.directive('tooltip', {})
+    return (await renderToString(app)).replace(/<!--[\s\S]*?-->/g, '')
+  }
+  const empty = await render('')
+  assert.doesNotMatch(empty, /pe-hint|pe-restore-warning|撤掉手填地名/)
+  assert.match(empty, /重新获取候选<\/button>\s*<\/div>\s*<div class="pe-save-row/)
+  const normal = await render('', false)
+  assert.doesNotMatch(normal, /pe-hint|pe-restore-warning/)
+  assert.match(normal, /撤掉手填地名<\/button>\s*<\/div>\s*<div class="pe-save-row/)
+  const full = await render('上次获取失败', true)
+  assert.match(full, /role="alert"[^>]*>上次获取失败[\s\S]*将放弃未保存的修改[\s\S]*重新获取候选[\s\S]*撤掉手填地名[\s\S]*pe-save-row/)
+  const error = lastLookupError({ incomplete: true, geocodeFailure: 'google.month' }, true)
+  const english = await render(error, true, true)
+  assert.match(english, /Last lookup failed: Google Places monthly quota exhausted[\s\S]*Unsaved changes will be lost[\s\S]*Refresh places[\s\S]*Remove manual name[\s\S]*>Save<\/button>/)
+  assert.doesNotMatch(english, /\p{Script=Han}/u)
+  const unplaced = await render('', undefined, false, true)
+  assert.doesNotMatch(unplaced, /pe-foot|pe-restore-warning|pe-err/)
+  const nameOnly = await render('', false, false, true)
+  assert.doesNotMatch(nameOnly, /重新获取候选|pe-restore-warning/)
+  assert.match(nameOnly, /撤掉手填地名<\/button>\s*<\/div>\s*<div class="pe-save-row/)
+  const viewer = await render(error, true, true, true, true)
+  assert.match(viewer, /role="alert"[^>]*>Last lookup failed[^<]*<\/p>\s*<div class="pe-foot">\s*<span class="pe-restore-warning">No location will remain · Unsaved changes will be lost<\/span>[\s\S]*Refresh places[\s\S]*Remove manual name and location<\/button>\s*<\/div>\s*<div class="pe-save-row/)
+  assert.doesNotMatch(viewer, /\p{Script=Han}/u)
+})
