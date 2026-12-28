@@ -436,6 +436,82 @@ export function prepareDB() {
     deletedAt TEXT NOT NULL
   );
 
+  -- 人物识别（services/people.ts）。people、face_marks、face_exclusions 是主人确认的，重新分析和清掉自动分组都不改；
+  -- face_scans、faces 由分析得出，可以整个重算。
+  -- name 为 NULL 是「另分一组」后还没起名的一组。合并只写 mergedInto，不改脸的归属，撤销合并时各自回到原来的人；
+  -- rootId 是合并后实际显示的那个人，由 mergedInto 推导
+  CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT,
+    mergedInto INTEGER,
+    mergedAt TEXT,
+    rootId INTEGER,
+    createdAt TEXT NOT NULL
+  );
+
+  -- 主人动过的每一张脸：位置是转正后画面的比例（0–1），位置为 NULL 表示只记到照片、不知道是哪张脸。
+  -- 自带特征和头像，识别服务不在、分析结果清掉以后照样能看、能认。
+  -- fingerprint 是确认时原图的大小和修改时间；solo 1 = 移出后不再自动归组；lost 1 = 原图变了，重新分析后对不上位置，待核对。
+  -- 不设照片外键：与 album_photos 一样，照片被移出图库后记录仍在
+  CREATE TABLE IF NOT EXISTS face_marks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    personId INTEGER,
+    x REAL, y REAL, w REAL, h REAL,
+    fingerprint TEXT,
+    model TEXT,
+    solo INTEGER NOT NULL DEFAULT 0,
+    lost INTEGER NOT NULL DEFAULT 0,
+    confirmedAt TEXT,
+    embedding BLOB,
+    crop BLOB
+  );
+  CREATE INDEX IF NOT EXISTS idx_face_marks_photoId ON face_marks(photoId);
+  CREATE INDEX IF NOT EXISTS idx_face_marks_personId ON face_marks(personId);
+
+  -- 「不是这个人」
+  CREATE TABLE IF NOT EXISTS face_exclusions (
+    markId INTEGER NOT NULL REFERENCES face_marks(id) ON DELETE CASCADE,
+    personId INTEGER NOT NULL,
+    PRIMARY KEY (markId, personId)
+  );
+
+  -- 人物操作记录：before 是操作前的样子（JSON），撤销时据此还原。只留最近一些
+  CREATE TABLE IF NOT EXISTS people_ops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    before TEXT NOT NULL,
+    createdAt TEXT NOT NULL
+  );
+
+  -- 哪些照片用哪个模型分析过。fingerprint 对不上说明原图变了，要重新分析；error 不为空的下次再试
+  CREATE TABLE IF NOT EXISTS face_scans (
+    photoId TEXT NOT NULL,
+    model TEXT NOT NULL,
+    fingerprint TEXT,
+    source TEXT, -- 送去分析的画面：screen 高像素预览 / heic HEIC 转换 / original 原图现缩
+    width INTEGER, height INTEGER, -- 送去的画面（已转正）的像素
+    error TEXT,
+    scannedAt TEXT NOT NULL,
+    PRIMARY KEY (photoId, model)
+  );
+
+  -- 找到的脸。特征只和同一个 model 的比。groupId / suggestId 是自动分组的结果（最多一个有值），已确认的看 markId
+  CREATE TABLE IF NOT EXISTS faces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    model TEXT NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+    score REAL NOT NULL,
+    markId INTEGER,
+    groupId INTEGER,
+    suggestId INTEGER,
+    embedding BLOB NOT NULL,
+    crop BLOB
+  );
+  CREATE INDEX IF NOT EXISTS idx_faces_photo ON faces(photoId, model);
+  CREATE INDEX IF NOT EXISTS idx_faces_mark ON faces(markId);
+
   CREATE INDEX IF NOT EXISTS idx_deleted_files_photoId ON deleted_files(photoId);
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);

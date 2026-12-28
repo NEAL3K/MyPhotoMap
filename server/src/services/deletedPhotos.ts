@@ -1,5 +1,5 @@
 /**
- * 由软件删除的照片，手动数据保留 30 天：手动成片标记、手动地名（单张和整组），以及相册里的手动加入和移出（那些记录本来就按 id 单独存着）。
+ * 由软件删除的照片，手动数据保留 30 天：手动成片标记、手动地名（单张和整组），以及相册里的手动加入和移出、人物的确认和更正（那些记录本来就按 id 单独存着）。
  * 30 天内从回收站还原到原处并重新扫描，用回原来的 id，全部接上；到期后一起清除，再还原就是新照片。
  * 文件夹里自己删掉、移除图库的照片不归这里管。
  */
@@ -130,7 +130,7 @@ export function finishRestores(): void {
 }
 
 /**
- * 清除过了保留期的：保留的手动数据、相册里的手动加入和移出、移动记录、手动选的封面。启动时、每天一次、每次扫描开始时各清一次。
+ * 清除过了保留期的：保留的手动数据、相册里的手动加入和移出、人物的确认和更正、移动记录、手动选的封面。启动时、每天一次、每次扫描开始时各清一次。
  * 返回清除的照片数
  */
 export function purgeDeletedPhotos(): number {
@@ -143,6 +143,7 @@ export function purgeDeletedPhotos(): number {
       'DELETE FROM album_photos WHERE photoId = ?',
       'DELETE FROM album_moves WHERE photoId = ?',
       'UPDATE albums SET coverPhotoId = NULL WHERE coverPhotoId = ?',
+      'DELETE FROM face_marks WHERE photoId = ?',
       'DELETE FROM deleted_files WHERE photoId = ?',
       'DELETE FROM deleted_photos WHERE photoId = ?',
     ]) {

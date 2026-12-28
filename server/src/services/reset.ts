@@ -3,6 +3,8 @@ import path from 'node:path'
 import { closeDB, prepareDB } from '../db'
 import { PATHS } from '../config'
 import { invalidateLibraryStorage, pauseLibraryStorage } from './libraryStorage'
+import { forgetVectors } from './people'
+import { cancelTask, findActiveTask } from './tasks'
 
 export interface ResetResult {
   success: boolean
@@ -26,6 +28,9 @@ export async function resetDatabase(): Promise<ResetResult> {
 
     // 1. 关闭数据库连接（运行时重置的关键步骤）
     console.log('🔒 正在关闭数据库连接...')
+    const faces = findActiveTask('faces')
+    if (faces) cancelTask(faces.id)
+    forgetVectors()
     closeDB()
 
     // 2. 删除数据库文件

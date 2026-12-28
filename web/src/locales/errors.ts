@@ -54,6 +54,32 @@ const messages = new Map([
   ['预设不存在', 'Preset not found'],
   ['未找到相册', 'Album not found'],
   ['未知错误', 'Unknown error'],
+  ['人物不存在', 'Person not found'],
+  ['请填写名字', 'Enter a name'],
+  ['名字最多 40 个字', 'Names can have up to 40 characters'],
+  ['之后又有改动，无法撤销这一步', 'Later changes prevent undoing this step'],
+  ['请先选择人脸', 'Select faces first'],
+  ['人脸已更新，请重新选择', 'Faces were updated. Select them again.'],
+  ['同一张照片里的两张脸不能是同一个人', 'Two faces in the same photo cannot be the same person'],
+  ['请选择另一个人物', 'Select a different person'],
+  ['两人出现在同一张照片里，请先核对这张照片', 'Both people appear in the same photo. Review that photo first.'],
+  ['两人之间有排除记录，请先取消排除', 'These people were marked as different. Undo the exclusion first.'],
+  ['合并记录不存在', 'Merge record not found'],
+  ['记录不存在', 'Record not found'],
+  ['头像不存在', 'Face image not found'],
+  ['识别服务换了模型，请重新开始', 'The recognition service changed its model. Start again.'],
+  ['请先在设置里连接识别服务', 'Connect a recognition service in settings first'],
+  ['请选择要识别的文件夹', 'Choose folders to process'],
+  ['正在识别人物，请先暂停', 'Recognition in progress. Pause it first.'],
+  ['地址格式不正确', 'Invalid address'],
+  ['只能连接本机的识别服务，地址如 http://127.0.0.1:8060', 'Only a service on this device is allowed, such as http://127.0.0.1:8060'],
+  ['地址只写到端口，如 http://127.0.0.1:8060', 'End the address with the port, such as http://127.0.0.1:8060'],
+  ['密钥格式不正确', 'Invalid key'],
+  ['连接不上识别服务', 'Could not connect to the recognition service'],
+  ['识别服务要跳转到别的地址，已停止连接', 'The recognition service tried to redirect. Connection stopped.'],
+  ['识别服务返回的内容不对', 'Unexpected response from the recognition service'],
+  ['识别服务的密钥不正确', 'Incorrect recognition service key'],
+  ['这个地址不是人脸识别服务', 'No face recognition service at this address'],
 ])
 
 export function displayError(text: string): string {
@@ -78,5 +104,10 @@ export function displayError(text: string): string {
     .replace(/^封面照片不存在：(.+)$/u, 'Cover photo not found: $1')
     .replace(/^说明不能超过 (\d+) 个字符$/, 'Description cannot exceed $1 characters')
     .replace(/^一次最多 (\d+) 张$/, 'Select at most $1 photos')
+    .replace(/^已经有「(.+)」，请直接选择$/u, '“$1” already exists. Select it instead.')
+    .replace(/^已排除「(.+)」，请先取消排除$/u, 'Marked as not “$1”. Undo the exclusion first.')
+    .replace(/^同一张照片里的另一张脸已经是「(.+)」$/u, 'Another face in this photo is already “$1”')
+    .replace(/^这张照片里已经有「(.+)」$/u, '“$1” is already in this photo')
+    .replace(/^识别服务出错（(\d+)）$/u, 'Recognition service error ($1)')
     .replace(/^请求失败（(\d+)）$/, 'Request failed ($1)')
 }

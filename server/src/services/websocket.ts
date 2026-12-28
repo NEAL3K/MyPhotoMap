@@ -14,7 +14,8 @@ import type { TaskInfo } from './tasks'
  * - suggestions-changed：建议可能变了（预设变了，或有草稿被确认、合并、忽略、取消忽略）；
  * - trash-changed：垃圾桶变了（放进、恢复、修改默认值、删除完成、扫描清理或更新照片）；
  * - storage-changed：图库缓存的统计（占用空间和张数）重新算完了（界面按需重新读取）；
- * - task：后台任务（扫描、查询地名、预览补生成）的状态或进度有变化，附带该任务的最新快照
+ * - people-changed：人物变了（分析出新的脸、分组、确认、更正、合并、撤销，或人物识别的设置）；
+ * - task：后台任务（扫描、查询地名、预览补生成、人物分析）的状态或进度有变化，附带该任务的最新快照
  */
 /** 一张照片改了成片标记后的结果 */
 export type PhotoMark = { id: string; portfolioPick: number | null; isFinal: number }
@@ -43,6 +44,7 @@ export type AppEvent =
   | { type: 'confirms-changed' }
   | { type: 'storage-changed' }
   | { type: 'trash-changed' }
+  | { type: 'people-changed' }
   | { type: 'task'; task: TaskInfo }
 
 const eventClients = new Set<WebSocket>()

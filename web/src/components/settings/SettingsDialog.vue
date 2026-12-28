@@ -49,6 +49,10 @@
                         <circle cx="9" cy="10" r="1.6" />
                         <path d="M21 16l-5-5-8 8" />
                       </template>
+                      <template v-else-if="c.id === 'people'">
+                        <circle cx="12" cy="8.5" r="3.8" />
+                        <path d="M4.5 20c.6-4 3.6-6 7.5-6s6.9 2 7.5 6" />
+                      </template>
                       <template v-else>
                         <circle cx="8" cy="15" r="4" />
                         <path d="M11 12l9-9" />
@@ -86,6 +90,7 @@ import GeneralPane from './panes/GeneralPane.vue'
 import AppearancePane from './panes/AppearancePane.vue'
 import ShortcutsPane from './panes/ShortcutsPane.vue'
 import LibraryPane from './panes/LibraryPane.vue'
+import PeoplePane from './panes/PeoplePane.vue'
 import ApiPane from './panes/ApiPane.vue'
 import { lockPageScroll } from './useScrollLock'
 import { clearSettingsFocus, settingsCategory } from '../../composables/settingsControl'
@@ -102,6 +107,7 @@ const panes: Record<CategoryId, Component> = {
   appearance: AppearancePane,
   shortcuts: ShortcutsPane,
   library: LibraryPane,
+  people: PeoplePane,
   api: ApiPane,
 }
 

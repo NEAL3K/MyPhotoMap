@@ -4,6 +4,7 @@ import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
+import { peopleText } from '../locales/people'
 
 type UiLanguage = 'zh' | 'en'
 export type LanguageSetting = UiLanguage | 'system'
@@ -79,6 +80,7 @@ export const translations = {
   ...settingsText,
   ...albumsText,
   ...filterText,
+  ...peopleText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',
   '相册': 'Albums',

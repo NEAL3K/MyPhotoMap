@@ -12,7 +12,7 @@ import { libraryName, toDisplayPath } from '../utils/libraryName'
 import { filesText } from '../utils/trashFiles'
 import { formatSize } from '../utils/fileSize'
 
-export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete'
+export type TaskKind = 'scan' | 'geocode' | 'preview' | 'thumbhash' | 'mini-thumb' | 'thumb' | 'heic' | 'delete' | 'faces'
 export type TaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
 
 export interface TaskInfo {
@@ -181,6 +181,11 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     let text = ui('占位图{0}完成：已处理 {1} 张', verb, n('generated'))
     text += problems.join('')
     return { text, warn: problems.length > 0 }
+  }
+  if (t.kind === 'faces') {
+    // 暂停、继续都在人物页里操作，停下来时不另外提示；新照片里没有脸时也不提示
+    if (t.status !== 'done' || (!n('faces') && !n('failed'))) return null
+    return { text: ui('人物识别完成：找到 {0} 张人脸', n('faces')) + problems.join(''), warn: problems.length > 0 }
   }
   if (t.kind === 'delete') {
     if (t.status !== 'done' && t.status !== 'cancelled') return null
@@ -369,7 +374,9 @@ export const kindName = (k: TaskKind) =>
               ? ui('生成迷你缩略图')
               : k === 'delete'
                 ? ui('删除照片')
-                : ui('生成预览')
+                : k === 'faces'
+                  ? ui('识别人物')
+                  : ui('生成预览')
 
 /** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
 export function shortenPath(display: string, max = 26): string {
@@ -472,6 +479,8 @@ export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm:
     return queued
       ? { title: ui('取消排队的占位图补算？'), body: ui('尚未开始补算，移出后可随时重新发起。'), confirm: ui('移出队列') }
       : { title: ui('停止补算占位图？'), body: ui('已算出的占位图会保留，可从中断处继续。'), confirm: ui('停止补算') }
+  if (t.kind === 'faces')
+    return { title: ui('暂停识别人物？'), body: ui('已识别的照片会保留，可从中断处继续。'), confirm: ui('暂停') }
   return queued
     ? { title: ui('取消排队的预览生成？'), body: ui('尚未开始生成，移出后可随时重新发起。'), confirm: ui('移出队列') }
     : { title: ui('停止生成预览？'), body: ui('已生成的预览会保留，可从中断处继续。'), confirm: ui('停止生成') }
