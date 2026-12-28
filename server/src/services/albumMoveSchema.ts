@@ -94,8 +94,8 @@ export function watchRuleMatches(db: Database.Database, register: (db: Database.
   })
   const matches = (row: string) => `move_matches(a.filter, ${fields.map(c => row + '.' + c).join(', ')})`
   db.exec(`
-    CREATE TEMP TRIGGER move_match AFTER UPDATE OF
-      ${fields.join(', ')}, portfolioPick, isEdited ON photos WHEN ${changed(fields)} BEGIN
+    -- isFinal 是生成列，不会直接出现在 UPDATE OF 中。只检查筛选实际使用的列是否变化。
+    CREATE TEMP TRIGGER move_match AFTER UPDATE ON photos WHEN ${changed(fields)} BEGIN
       UPDATE album_move_batches SET invalid='match' WHERE invalid IS NULL AND firstId IN (
         SELECT m.batchId FROM album_moves m JOIN album_move_batches b ON b.firstId=m.batchId
         JOIN albums a ON a.id IN (m.fromAlbumId,m.toAlbumId)
