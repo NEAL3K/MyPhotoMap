@@ -18,7 +18,9 @@
       </PlacePicker>
       <div class="pe-foot">
         <button type="button" class="pe-link" :disabled="!!busy || querying" @click="moved ? lookup() : regeocode()">{{ busy === 'regeo' ? '获取中…' : '重新获取候选' }}</button>
-        <button v-if="restore" type="button" class="pe-link" :disabled="saving" v-tooltip="group.autoName ? `自动：${group.autoName}` : ''" @click="resetPicked">恢复自动</button>
+        <button v-if="action" type="button" class="pe-link" :disabled="saving" v-tooltip="action.tip"
+          :aria-label="action.label" :aria-description="action.description || undefined" @click="resetPicked">{{ action.label }}</button>
+        <span class="pe-restore-warning">{{ action?.warning }}</span>
       </div>
     </template>
     <p v-else-if="error" class="pe-hint pe-err" role="alert">{{ error }}</p>
@@ -29,22 +31,24 @@
 
 <script setup lang="ts">
 /** 「全部」：给一组有坐标的照片改地名 */
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { usePhotosStore, type PlaceCandidate, type PlaceGroup } from '../../../stores/photos'
 import { distanceMeters } from '../../../utils/photoPoint'
 import {
   offsetText, coveredNames, favoriteChoice, fetchHandNames, handChoice, matchFavorites, matchNames, nameChoice, nearbyFavorites, visibleFar,
   fillPlaces, nearbyAt, type FavoritePlace, type HandName, type LatLng, type PlaceChoice,
 } from '../../../utils/placesApi'
-import { placeDraft, defaultPicked, photoLabels, planRestore, planGroupSave, resumeSelection, type PlaceSelection, type NamePlan } from '../placeScope'
+import { placeDraft, defaultPicked, photoLabels, planGroupSave, resumeSelection, type PlaceSelection, type NamePlan } from '../placeScope'
 import PlacePhotos, { type PlacePhoto } from './PlacePhotos.vue'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
+import { groupRestore, restoreButton, restoreFailure, restoreResult } from './restoreText'
 import { lastLookupError } from './placeText'
 
 const props = defineProps<{
+  english: boolean
   groupId: number
   resume: PlaceSelection | null
   handName: string | null
@@ -56,9 +60,9 @@ const props = defineProps<{
   favorites: FavoritePlace[]
 }>()
 const emit = defineEmits<{
-  (e: 'moved', r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restored: boolean }): void
+  (e: 'moved', r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restoreMessage?: string }): void
   (e: 'loaded', g: PlaceGroup): void
-  (e: 'saved', r: { group: PlaceGroup; previous: unknown; selection: PlaceSelection; restored: boolean }): void
+  (e: 'saved', r: { group: PlaceGroup; previous: unknown; selection: PlaceSelection; restoreMessage?: string }): void
   (e: 'star', name: string, at: LatLng): void
   (e: 'open-favorite', id: number): void
   (e: 'notice', text: string, error: boolean): void
@@ -79,13 +83,9 @@ const saving = ref(false)
 const busy = ref<'' | 'far' | 'regeo'>('')
 const farOpen = ref(false)
 const error = ref('')
-const english = ref(document.documentElement.lang.startsWith('en'))
-const language = new MutationObserver(() => { english.value = document.documentElement.lang.startsWith('en') })
-language.observe(document.documentElement, { attributeFilter: ['lang'] })
-onBeforeUnmount(() => language.disconnect())
 // 换组读取时仍保留上一组画面；旧组或移动前的查询错误不属于当前地点。
 const lastError = computed(() => loading.value || moved.value || busy.value === 'regeo'
-  ? '' : lastLookupError(group.value, english.value))
+  ? '' : lastLookupError(group.value, props.english))
 let initial = ''
 // 换组后丢弃迟到的响应
 let token = 0
@@ -143,7 +143,7 @@ watch(() => [props.groupId, props.rev, props.handName] as const, async ([id, rev
     group.value = null
     picked.value = new Set()
     loading.value = false
-    error.value = english.value ? 'Could not load place' : '读取失败'
+    error.value = props.english ? 'Could not load place' : '读取失败'
   }
 }, { immediate: true })
 
@@ -179,7 +179,7 @@ const far = computed(() => {
   return g ? g.candidates.filter(isFar).map(c => candidate(c, g, 'far')) : []
 })
 const references = computed(() => (group.value?.references ?? []).map(r => {
-  const en = english.value
+  const en = props.english
   const time = offsetText(r.offsetMs, en)
   const unit = en ? (r.photoCount === 1 ? 'photo' : 'photos') : '张'
   return {
@@ -237,11 +237,13 @@ usePlaceMap(mapHost, () => {
 // ---- 保存 ----
 const plan = computed(() => planGroupSave(allPhotos.value, picked.value, draft.value?.name ?? null, moved.value, nameOnlyMode.value))
 const blocked = computed(() => 'blocked' in plan.value ? plan.value.blocked : '')
-const hasPosition = computed(() => photos.value.some(p => picked.value.has(p.id) && p.manualLat != null))
-const restore = computed(() => hasPosition.value || planRestore(allPhotos.value, picked.value, group.value?.overrideName ?? null))
+const restore = computed(() => groupRestore(allPhotos.value, picked.value, group.value?.overrideName ?? null))
+const action = computed(() => restore.value && restoreButton(restore.value.before, state() !== initial, props.english))
 function resetPicked() {
-  if (hasPosition.value) void savePoint(null)
-  else if (restore.value && typeof restore.value === 'object') void apply(restore.value, null)
+  const plan = restore.value
+  if (!plan) return
+  if (plan.before.positions) void savePoint(null)
+  else void apply(plan, null)
 }
 function save() {
   if ('point' in plan.value) void savePoint(plan.value.point)
@@ -249,6 +251,7 @@ function save() {
 }
 async function savePoint(point: LatLng | null) {
   if (!picked.value.size || saving.value || loading.value) return
+  const before = !point && restore.value?.before
   const photoIds = [...picked.value]
   const c = draft.value
   const place = point && { ...point, name: c?.name ?? null, city: c?.city ?? null, country: c?.country ?? null, groupId: null }
@@ -257,9 +260,10 @@ async function savePoint(point: LatLng | null) {
   try {
     const { previous, updated } = await fillPlaces([{ photoIds, place }])
     initial = state()
-    emit('moved', { previous, photoIds, groupId: updated.find(p => p.id === photoIds[0])?.placeGroupId ?? null, restored: !point })
+    const restoreMessage = before ? restoreResult(before, updated, props.english) : undefined
+    emit('moved', { previous, photoIds, groupId: updated.find(p => p.id === photoIds[0])?.placeGroupId ?? null, restoreMessage })
   } catch (e: any) {
-    error.value = `保存失败：${e?.message || String(e)}`
+    error.value = before ? restoreFailure(before, props.english) : `保存失败：${e?.message || String(e)}`
   } finally {
     saving.value = false
   }
@@ -268,6 +272,7 @@ async function savePoint(point: LatLng | null) {
 async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | null) {
   if (saving.value || loading.value || !photos.value.length) return
   const mine = token
+  const before = !to && restore.value?.before
   const photoIds = p.ids
   // 接口要一张照片来定位组
   const anchor = photos.value[0].id
@@ -281,9 +286,10 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
       // 写过的名字变了
       void readHands(g.id).then((list) => { if (mine === token) hands.value = list })
     }
-    emit('saved', { group: g, previous, selection, restored: !to })
+    const restoreMessage = before ? restoreResult(before, g.photos ?? [], props.english) : undefined
+    emit('saved', { group: g, previous, selection, restoreMessage })
   } catch (e: any) {
-    if (mine === token) error.value = `保存失败：${e?.message || String(e)}`
+    if (mine === token) error.value = before ? restoreFailure(before, props.english) : `保存失败：${e?.message || String(e)}`
   } finally {
     if (mine === token) saving.value = false
   }
@@ -303,7 +309,7 @@ async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>)
     emit('loaded', g)
   } catch (e: any) {
     if (mine !== token) return
-    error.value = what === 'regeo' ? (english.value ? 'Lookup failed' : '获取失败') : `查找失败：${e?.message || String(e)}`
+    error.value = what === 'regeo' ? (props.english ? 'Lookup failed' : '获取失败') : `查找失败：${e?.message || String(e)}`
   } finally {
     if (mine === token) busy.value = ''
   }

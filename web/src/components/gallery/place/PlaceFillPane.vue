@@ -7,10 +7,16 @@
   <section class="pe-right">
     <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :limits="{ favorite: 3, hand: 5 }" :selected="choice" :originals="originals" :typed="{ meta: moved ? '' : '不上地图' }" :favorites="favorites"
       @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
-      <button v-if="entry.current && !nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">清除地点</button>
+      <button v-if="action && !nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size"
+        :aria-label="action.label" :aria-description="action.description || undefined" @click="save(null)">{{ action.label }}
+        <span v-if="action.warning" class="pe-restore-warning">{{ action.warning }}</span>
+      </button>
     </PlacePicker>
     <button v-if="point" type="button" class="pe-link" aria-label="重新获取候选" :disabled="querying" @click="refresh">重新获取候选</button>
-    <button v-if="nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">恢复自动</button>
+    <button v-if="nameOnly && action" type="button" class="pe-link" :disabled="saving || !picked.size" v-tooltip="action.tip"
+      :aria-label="action.label" :aria-description="action.description || undefined" @click="save(null)">{{ action.label }}
+      <span v-if="action.warning" class="pe-restore-warning">{{ action.warning }}</span>
+    </button>
     <SaveButton v-model:name-only="nameOnlyMode" :split="!!nameOnly && !!moved" :blocked="blocked" :saving="saving" :error="error || warning" @save="save(choice)" />
   </section>
 </template>
@@ -29,6 +35,7 @@ import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
+import { fillRestore, restoreButton, restoreFailure, restoreResult } from './restoreText'
 import { wallClock } from './placeText'
 
 export interface FillEntry {
@@ -41,6 +48,7 @@ export interface FillEntry {
 }
 
 const props = defineProps<{
+  english: boolean
   nameOnly?: boolean
   resume?: PlaceSelection | null
   entry: FillEntry
@@ -50,8 +58,8 @@ const props = defineProps<{
   currentId: string | null
 }>()
 const emit = defineEmits<{
-  (e: 'moved', r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restored: boolean }): void
-  (e: 'saved', r: { previous: unknown[]; photoIds: string[]; cleared: boolean }): void
+  (e: 'moved', r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restoreMessage?: string }): void
+  (e: 'saved', r: { previous: unknown[]; photoIds: string[]; restoreMessage?: string }): void
   (e: 'star', name: string, at: LatLng): void
   (e: 'open-favorite', id: number): void
   (e: 'notice', text: string, error: boolean): void
@@ -129,8 +137,12 @@ usePlaceMap(mapHost, () => {
 const saveAt = computed(() => nameOnlyMode.value ? null : point.value)
 const blocked = computed(() => (!choice.value || (!saveAt.value && !choice.value.name) ? '先选择地点' : !picked.value.size ? '先勾选照片' : ''))
 
+const restore = computed(() => props.entry.current && fillRestore([...picked.value], props.entry.current))
+const action = computed(() => restore.value && restoreButton(restore.value, state() !== initial, props.english))
+
 async function save(c: PlaceChoice | null) {
   if (saving.value) return
+  const before = !c && restore.value
   const entry = props.entry
   const photoIds = [...picked.value]
   if (!photoIds.length) return
@@ -140,10 +152,11 @@ async function save(c: PlaceChoice | null) {
     const place = c && { name: c.name, lat: saveAt.value?.lat ?? null, lng: saveAt.value?.lng ?? null, city: c.city, country: c.country, groupId: moved.value ? null : c.groupId }
     const r = await fillPlaces([{ photoIds, place }])
     initial = state()
-    if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restored: !c })
-    else emit('saved', { previous: r.previous, photoIds, cleared: !c })
+    const restoreMessage = before ? restoreResult(before, r.updated, props.english) : undefined
+    if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restoreMessage })
+    else emit('saved', { previous: r.previous, photoIds, restoreMessage })
   } catch (e: any) {
-    if (entry === props.entry) error.value = `保存失败：${e?.message || String(e)}`
+    if (entry === props.entry) error.value = before ? restoreFailure(before, props.english) : `保存失败：${e?.message || String(e)}`
   } finally {
     saving.value = false
   }

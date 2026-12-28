@@ -1026,6 +1026,8 @@ html.dark .pe-root {
 /* 提示条挂在 body 下，取不到画廊的主题变量 */
 .pe-toast-host .album-toast.pe-toast {
   left: var(--toast-x, 50%);
+  width: max-content;
+  overflow-wrap: anywhere;
   pointer-events: auto;
 }
 
@@ -1237,11 +1239,29 @@ html[data-motion='low'] .pe-root .pe-icon {
 .pe-lightbox[open] { display: flex; }
 .pe-lightbox::backdrop { background: #000a; }
 .pe-foot {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(3em, auto) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  flex-wrap: wrap;
+  column-gap: 4px;
+}
+.pe-foot:lang(en) {
+  grid-template-rows: minmax(4.5em, auto) auto;
+}
+.pe-foot:lang(en) .pe-restore-warning { min-height: 2lh; }
+.pe-foot .pe-link + .pe-link {
+  justify-self: end;
+  text-wrap: balance;
+}
+.pe-restore-warning {
+  display: block;
+  grid-column: 1 / -1;
+  min-height: 1lh;
+  text-align: end;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.4;
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
 }
 /* 换组和重试时，给保存按钮上方的错误提示留两行，避免重新获取按钮上下移动。 */
 .pe-hint.pe-reserved {

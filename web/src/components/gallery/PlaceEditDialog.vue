@@ -77,11 +77,11 @@
             </template>
           </aside>
 
-          <PlaceFillPane v-if="tab === 'all' && nameEntry" ref="paneRef" :entry="nameEntry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" :resume="resume" name-only
+          <PlaceFillPane v-if="tab === 'all' && nameEntry" :english="english" ref="paneRef" :entry="nameEntry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" :resume="resume" name-only
             @moved="onMoved" @star="star" @open-favorite="openFavorite" @notice="notify" />
-          <GroupNamePane v-else-if="tab === 'all' && selectedId !== null" ref="paneRef" :group-id="selectedId" :resume="resume" :hand-name="selectedHand" :row-name="rowName" :rev="groupRev" :current-id="currentId" :favorites="favorites"
+          <GroupNamePane v-else-if="tab === 'all' && selectedId !== null" :english="english" ref="paneRef" :group-id="selectedId" :resume="resume" :hand-name="selectedHand" :row-name="rowName" :rev="groupRev" :current-id="currentId" :favorites="favorites"
             @moved="onMoved" @loaded="applyGroupToList" @saved="onNamed" @star="star" @open-favorite="openFavorite" @notice="notify" />
-          <PlaceFillPane v-else-if="tab === 'unplaced' && entry" ref="paneRef" :entry="entry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" @saved="onFilled"
+          <PlaceFillPane v-else-if="tab === 'unplaced' && entry" :english="english" ref="paneRef" :entry="entry" :favorites="favorites" :groups="locatedGroups" :current-id="currentId" @saved="onFilled"
             @star="star" @open-favorite="openFavorite" @notice="notify" />
           <FavoritePlacePane v-else-if="tab === 'favorites'" ref="paneRef" :favorite="favorite" :favorites="favorites" :adding="adding" :groups="locatedGroups" :select-name="selectName"
             @saved="onFavoriteSaved" @summary="value => liveSummary = value" />
@@ -213,8 +213,14 @@ watchPostEffect((cleanup) => {
 let unlockScroll: (() => void) | null = null
 let lastFocus: HTMLElement | null = null
 
-watch(() => props.show, (open) => {
+const english = ref(false)
+watch(() => props.show, (open, _, cleanup) => {
   if (open) {
+    const syncLanguage = () => { english.value = document.documentElement.lang.startsWith('en') }
+    syncLanguage()
+    const language = new MutationObserver(syncLanguage)
+    language.observe(document.documentElement, { attributeFilter: ['lang'] })
+    cleanup(() => language.disconnect())
     lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     unlockScroll ??= lockPageScroll('padding')
     window.addEventListener('keydown', onWindowKeydown, true)
@@ -585,10 +591,10 @@ const groupsHint = computed(() => {
   return groups.value.length ? '没有符合条件的照片' : '没有带地点的照片'
 })
 
-function onMoved(r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restored: boolean }) {
+function onMoved(r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restoreMessage?: string }) {
   const previousHand = selectedHand.value
   const selection = { photoIds: r.photoIds, viewed: r.photoIds[0] }
-  notify(r.restored ? '已恢复' : '已保存', false, {
+  notify(r.restoreMessage ?? '已保存', false, {
     label: '撤销',
     run: () => {
       let id: number | null = null
@@ -599,7 +605,7 @@ function onMoved(r: { previous: unknown[]; photoIds: string[]; groupId: number |
         tab.value = 'all'
         onlyNamed.value = previousHand !== null
         void showGroup(id, previousHand, selection)
-      })
+      }, !!r.restoreMessage)
     },
   })
   if (currentId.value && r.photoIds.includes(currentId.value)) return close()
@@ -608,7 +614,7 @@ function onMoved(r: { previous: unknown[]; photoIds: string[]; groupId: number |
   void showGroup(r.groupId, null, selection)
 }
 
-function onNamed(r: { group: PlaceGroup; previous: unknown; selection: PlaceSelection; restored: boolean }) {
+function onNamed(r: { group: PlaceGroup; previous: unknown; selection: PlaceSelection; restoreMessage?: string }) {
   const previousHand = selectedHand.value
   if (onlyNamed.value) {
     // 跟到改名后的行。恢复自动地名后没有手写行，回到整组，仍只勾原来的照片。
@@ -621,27 +627,27 @@ function onNamed(r: { group: PlaceGroup; previous: unknown; selection: PlaceSele
     revealRow(selectedKey.value)
   }
   resume.value = r.selection
-  const done = r.restored ? '已恢复' : '已保存'
-  notify(done, false, {
+  notify(r.restoreMessage ?? '已保存', false, {
     label: '撤销',
     run: () => void undo(() => restoreName(r.previous), () => {
       tab.value = 'all'
       onlyNamed.value = previousHand !== null
       void showGroup(r.group.id, previousHand, r.selection)
-    }),
+    }, !!r.restoreMessage),
   })
   if (currentId.value && r.selection.photoIds.includes(currentId.value)) close()
 }
 
 /** 撤销，再回到刚才那一组 */
-async function undo(restore: () => Promise<unknown>, back: () => void) {
+async function undo(restore: () => Promise<unknown>, back: () => void, undoRemoval = false) {
   clearNotice()
   try {
     await restore()
     notify('已撤销')
     if (props.show) guard(back)
   } catch (e) {
-    fail('撤销', e)
+    if (undoRemoval) notify(english.value ? 'Could not undo' : '撤销失败', true)
+    else fail('撤销', e)
   }
 }
 
@@ -757,14 +763,14 @@ async function showUnplaced(photoId: string | null) {
   if (await loadUnplaced(token)) selectEntry(findSegment(visible.value, photoId) ?? visible.value[0] ?? null)
 }
 
-function onFilled(r: { previous: unknown[]; photoIds: string[]; cleared: boolean }) {
-  notify(r.cleared ? '已清除' : '已保存', false, {
+function onFilled(r: { previous: unknown[]; photoIds: string[]; restoreMessage?: string }) {
+  notify(r.restoreMessage ?? '已保存', false, {
     label: '撤销',
     run: () => void undo(() => restoreFill(r.previous), () => {
       tab.value = 'unplaced'
       keepId.value = r.photoIds[0]
       void showUnplaced(r.photoIds[0])
-    }),
+    }, !!r.restoreMessage),
   })
   if (currentId.value && r.photoIds.includes(currentId.value)) return close()
   if (entry.value) void showUnplaced(photoAfterSave(visible.value, entry.value, new Set(r.photoIds)))
