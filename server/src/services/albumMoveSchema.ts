@@ -1,0 +1,107 @@
+import Database from 'better-sqlite3'
+import { filterToSql, validateFilter } from './photoFilter'
+
+// 把改动记在受影响的批次上。即使后来改回原值，也不把之前的操作当成现在的选择。
+export const movePhotoVersion = ['scanRoot', 'fileSize', 'lastModified', 'mimeType', 'width', 'height', 'thumbnailUrl']
+const version = ['id', ...movePhotoVersion]
+const changed = (columns: string[]) => columns.map(c => `OLD.${c} IS NOT NEW.${c}`).join(' OR ')
+
+export function prepareMoveHistory(db: Database.Database) {
+  db.transaction(() => {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('album_moves') WHERE name='batchId'").get()) {
+      // 旧记录只有每张的时间，没有整次操作的边界，保留 NULL。
+      db.exec('ALTER TABLE album_moves ADD COLUMN batchId INTEGER')
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS album_move_batches (
+        firstId INTEGER PRIMARY KEY,
+        fromAlbumId INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+        toAlbumId INTEGER NOT NULL,
+        movedAt TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        kept INTEGER NOT NULL,
+        digest TEXT NOT NULL,
+        invalid TEXT
+      );
+      CREATE INDEX IF NOT EXISTS move_batches_source ON album_move_batches(fromAlbumId, firstId);
+      CREATE INDEX IF NOT EXISTS move_batches_target ON album_move_batches(toAlbumId);
+      CREATE INDEX IF NOT EXISTS moves_batch ON album_moves(batchId) WHERE batchId IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS moves_photo ON album_moves(photoId);
+
+      CREATE TRIGGER IF NOT EXISTS move_filter AFTER UPDATE OF filter ON albums
+      WHEN OLD.filter IS NOT NEW.filter BEGIN
+        UPDATE album_move_batches SET invalid='filter'
+        WHERE invalid IS NULL AND (fromAlbumId=OLD.id OR toAlbumId=OLD.id);
+      END;
+      CREATE TRIGGER IF NOT EXISTS move_target AFTER DELETE ON albums BEGIN
+        UPDATE album_move_batches SET invalid='target' WHERE toAlbumId=OLD.id;
+      END;
+      ${['UPDATE', 'DELETE'].map(event => `
+        CREATE TRIGGER IF NOT EXISTS move_member_${event} AFTER ${event} ON album_photos BEGIN
+          UPDATE album_move_batches SET invalid='member' WHERE invalid IS NULL AND firstId IN (
+            SELECT batchId FROM album_moves WHERE photoId=OLD.photoId AND OLD.albumId IN (fromAlbumId,toAlbumId)
+          );
+        END;
+        CREATE TRIGGER IF NOT EXISTS move_photo_${event} AFTER ${event === 'UPDATE' ? 'UPDATE OF ' + version.join(', ') : event} ON photos
+        ${event === 'UPDATE' ? 'WHEN ' + changed(version) : ''} BEGIN
+          UPDATE album_move_batches SET invalid='photo' WHERE firstId IN (
+            SELECT batchId FROM album_moves WHERE photoId=OLD.id
+          );
+        END;
+        CREATE TRIGGER IF NOT EXISTS move_row_${event} AFTER ${event} ON album_moves
+        WHEN OLD.batchId IS NOT NULL BEGIN
+          UPDATE album_move_batches SET invalid='record' WHERE firstId=OLD.batchId;
+          DELETE FROM album_move_batches WHERE firstId=OLD.batchId
+            AND NOT EXISTS (SELECT 1 FROM album_moves WHERE batchId=OLD.batchId);
+        END;
+      `).join('')}
+    `)
+  })()
+}
+
+// 只比较实际匹配结果。相同规则下换目录、修改日期等不改变收录时，不影响撤销。
+// 连接内的临时触发器复用查询规则，不把应用注册的函数写成旧版本也必须加载的库结构。
+const fields = ['dateTaken', 'country', 'city', 'locationName', 'placeOriginalName', 'placeGroupId',
+  'isFinal', 'exif', 'width', 'height', 'aspectRatio', 'storageKey', 'rawKey']
+export function watchRuleMatches(db: Database.Database, register: (db: Database.Database) => void) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='album_move_batches'").get()) return
+  if (db.prepare("SELECT 1 FROM sqlite_temp_master WHERE name='move_match'").get()) return
+  const columns = db.pragma('table_xinfo(photos)') as { name: string }[]
+  if (!fields.every(field => columns.some(c => c.name === field))) return // 先完成旧库补列
+  // 原连接正在写入，不能重入。在惰性创建的内存连接上只计算两行参数，不读写图库。
+  let evaluator: Database.Database | undefined
+  const expressions = new Map<string, (row: unknown[]) => unknown>()
+  const row = fields.map(c => `? AS ${c}`).join(', ')
+  db.function('move_matches', { varargs: true }, (json, ...values) => {
+    try {
+      if (!evaluator) {
+        evaluator = new Database(':memory:')
+        register(evaluator)
+      }
+      const key = String(json)
+      let matches = expressions.get(key)
+      if (!matches) {
+        const rule = filterToSql(validateFilter(JSON.parse(key)))
+        const sql = evaluator.prepare(`SELECT CASE WHEN ${rule.where} THEN 1 ELSE 0 END FROM (SELECT ${row}) p`).pluck()
+        matches = args => sql.get(...rule.params, ...args)
+        if (expressions.size >= 32) expressions.clear()
+        expressions.set(key, matches)
+      }
+      return matches(values) as number
+    } catch {
+      return null // 条件损坏不能阻止普通扫描，也不能允许撤销
+    }
+  })
+  const matches = (row: string) => `move_matches(a.filter, ${fields.map(c => row + '.' + c).join(', ')})`
+  db.exec(`
+    CREATE TEMP TRIGGER move_match AFTER UPDATE OF
+      ${fields.join(', ')}, portfolioPick, isEdited ON photos WHEN ${changed(fields)} BEGIN
+      UPDATE album_move_batches SET invalid='match' WHERE invalid IS NULL AND firstId IN (
+        SELECT m.batchId FROM album_moves m JOIN album_move_batches b ON b.firstId=m.batchId
+        JOIN albums a ON a.id IN (m.fromAlbumId,m.toAlbumId)
+        WHERE m.photoId=OLD.id AND b.invalid IS NULL AND a.filter IS NOT NULL
+          AND coalesce(${matches('OLD')} <> ${matches('NEW')}, 1)
+      );
+    END;
+  `)
+}

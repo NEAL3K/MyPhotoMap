@@ -301,7 +301,7 @@ describe('边界', () => {
 })
 
 describe('撤销一次「移到相册」', () => {
-  const snapshot = () => ['albums', 'album_photos', 'album_moves', 'photos'].map((table) =>
+  const snapshot = () => ['albums', 'album_photos', 'album_moves', 'album_move_batches', 'photos'].map((table) =>
     db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
   const manualRows = () => db.prepare('SELECT * FROM album_photos ORDER BY albumId, photoId').all()
   const unchanged = (fn: () => void, status: number) => {

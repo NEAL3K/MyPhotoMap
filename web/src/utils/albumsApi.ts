@@ -241,6 +241,20 @@ export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy
     to: target.kind === 'new' ? { name: target.name, description: target.description ?? null } : target.album.id,
   }).then((r) => (r.created ? { ...r, album: created(r.album) } : r))
 
+export type AlbumMove = {
+  firstId: number
+  movedAt: string
+  target: string | null
+  count: number
+  kept: number
+  photoIds: string[]
+  reason: string | null
+  undo: SplitResult['undo'] | null
+}
+
+export const fetchAlbumMoves = (source: number, before?: number) =>
+  getJson<{ moves: AlbumMove[]; hasMore: boolean }>(`/api/albums/${source}/moves${before ? '?before=' + before : ''}`)
+
 export const undoAlbumMove = (source: number, undo: NonNullable<SplitResult['undo']>) =>
   mutate<{ restored: number }>('POST', `/api/albums/${source}/split/undo`, undo)
 

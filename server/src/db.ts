@@ -1,3 +1,4 @@
+import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,55 +22,60 @@ export function getDB() {
     db.pragma('journal_mode = WAL')
     // 相册手动记录靠外键随相册一起删除
     db.pragma('foreign_keys = ON')
-    // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
-    db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
-    // 比较先后用的时刻；不知道时区时按本机时区，所以不声明 deterministic
-    db.function('taken_ms', (dateTaken: unknown, tzOffset: unknown) =>
-      takenMs(typeof dateTaken === 'string' ? dateTaken : null, typeof tzOffset === 'string' ? tzOffset : null),
-    )
-    // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
-    // 焦段和品牌只传要用的那一两个字段（由 SQLite 取出），不搬整段 EXIF：分面要对每张照片都算一遍
-    db.function('focal_mm', { deterministic: true }, (focalLength: unknown) => {
-      const mm = parseFocalMmFromValue(focalLength)
-      return mm == null ? null : Math.round(mm)
-    })
-    db.function('focal_band', { deterministic: true }, (focalLength: unknown) => {
-      const mm = parseFocalMmFromValue(focalLength)
-      return mm == null ? null : focalBandKeyOf(mm)
-    })
-    db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
-    // 相机型号、镜头型号去首尾空格（规则在 filterDefs.ts）
-    db.function('gear_text', { deterministic: true }, (v: unknown) => gearText(v))
-    // 相机品牌（Make 归一化，规则在 filterDefs.ts）
-    db.function('camera_brand', { deterministic: true }, (make: unknown, model: unknown) => cameraBrandOfExif({ Make: make, Model: model }))
-    db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
-      orientationOf(
-        typeof width === 'number' ? width : null,
-        typeof height === 'number' ? height : null,
-        typeof aspectRatio === 'number' ? aspectRatio : null,
-      ),
-    )
-    // “文件名含”匹配，JPG 和同名 RAW 的文件名都查（规则在 utils/fileName.ts）
-    db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, needle: unknown) =>
-      typeof needle === 'string' &&
-      matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
-        ? 1
-        : 0,
-    )
-    // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
-    db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
-      rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
-    )
-    // 两点距离（米）：常用地点的范围判断
-    db.function('dist_m', { deterministic: true }, (lat1: unknown, lng1: unknown, lat2: unknown, lng2: unknown) =>
-      [lat1, lng1, lat2, lng2].every((v) => typeof v === 'number') ? distanceMeters(lat1 as number, lng1 as number, lat2 as number, lng2 as number) : null,
-    )
-    // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
-    db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
-      typeof storageKey === 'string' && typeof prefix === 'string' && matchesFolderPrefix(storageKey, prefix, ci === 1) ? 1 : 0,
-    )
+    registerPhotoFunctions(db)
+    watchRuleMatches(db, registerPhotoFunctions)
   }
   return db
+}
+
+function registerPhotoFunctions(db: Database.Database) {
+  // SQL 里的“一天”：与 services/days.ts 是同一个函数，筛选、分组统计和画廊的分天结果一致。无日期返回 NULL
+  db.function('local_day', { deterministic: true }, (dateTaken: unknown) => dayKey(typeof dateTaken === 'string' ? dateTaken : null))
+  // 比较先后用的时刻；不知道时区时按本机时区，所以不声明 deterministic
+  db.function('taken_ms', (dateTaken: unknown, tzOffset: unknown) =>
+    takenMs(typeof dateTaken === 'string' ? dateTaken : null, typeof tzOffset === 'string' ? tzOffset : null),
+  )
+  // 筛选共用函数：焦段（四舍五入整数 mm 与区间）、光线时段、构图（按已转正的宽高比）
+  // 焦段和品牌只传要用的那一两个字段（由 SQLite 取出），不搬整段 EXIF：分面要对每张照片都算一遍
+  db.function('focal_mm', { deterministic: true }, (focalLength: unknown) => {
+    const mm = parseFocalMmFromValue(focalLength)
+    return mm == null ? null : Math.round(mm)
+  })
+  db.function('focal_band', { deterministic: true }, (focalLength: unknown) => {
+    const mm = parseFocalMmFromValue(focalLength)
+    return mm == null ? null : focalBandKeyOf(mm)
+  })
+  db.function('light_slot', { deterministic: true }, (dateTaken: unknown) => lightSlotOf(typeof dateTaken === 'string' ? dateTaken : null))
+  // 相机型号、镜头型号去首尾空格（规则在 filterDefs.ts）
+  db.function('gear_text', { deterministic: true }, (v: unknown) => gearText(v))
+  // 相机品牌（Make 归一化，规则在 filterDefs.ts）
+  db.function('camera_brand', { deterministic: true }, (make: unknown, model: unknown) => cameraBrandOfExif({ Make: make, Model: model }))
+  db.function('photo_orientation', { deterministic: true }, (width: unknown, height: unknown, aspectRatio: unknown) =>
+    orientationOf(
+      typeof width === 'number' ? width : null,
+      typeof height === 'number' ? height : null,
+      typeof aspectRatio === 'number' ? aspectRatio : null,
+    ),
+  )
+  // “文件名含”匹配，JPG 和同名 RAW 的文件名都查（规则在 utils/fileName.ts）
+  db.function('file_name_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, needle: unknown) =>
+    typeof needle === 'string' &&
+    matchedFileName(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null, needle) != null
+      ? 1
+      : 0,
+  )
+  // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
+  db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
+    rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
+  )
+  // 两点距离（米）：常用地点的范围判断
+  db.function('dist_m', { deterministic: true }, (lat1: unknown, lng1: unknown, lat2: unknown, lng2: unknown) =>
+    [lat1, lng1, lat2, lng2].every((v) => typeof v === 'number') ? distanceMeters(lat1 as number, lng1 as number, lat2 as number, lng2 as number) : null,
+  )
+  // 文件夹前缀边界匹配（与 utils/folderPath.ts 同一份逻辑）
+  db.function('in_folder_prefix', { deterministic: true }, (storageKey: unknown, prefix: unknown, ci: unknown) =>
+    typeof storageKey === 'string' && typeof prefix === 'string' && matchesFolderPrefix(storageKey, prefix, ci === 1) ? 1 : 0,
+  )
 }
 
 export function closeDB() {
@@ -488,6 +494,9 @@ export function prepareDB() {
   // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
+
+  prepareMoveHistory(d)
+  watchRuleMatches(d, registerPhotoFunctions)
 
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）
   const now = new Date().toISOString()

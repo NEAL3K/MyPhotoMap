@@ -43,7 +43,7 @@
       @close="splitAction = null" @done="onSplitDone" />
 
     <!-- 已移出照片侧栏：支持查看和一键放回 -->
-    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @restored="onRestored" />
+    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @restored="onRestored" @undone="onUndone" />
 
     <AlbumToast :notice="notice" variant="album" />
 
@@ -211,6 +211,10 @@ function clearPendingPulse() {
   clearTimeout(pendingPulseTimer)
   pendingPulseTimer = 0
   pendingPulse = new Set()
+}
+
+function onUndone(restored: number) {
+  notify(`已撤销移动 ${restored} 张照片`)
 }
 
 function onRestored(payload: { returnIds: string[]; clearedCount: number; hasFilter: boolean }) {

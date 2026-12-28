@@ -11,7 +11,7 @@ const home = useTempHome()
 const { getDB, prepareDB } = await import('../src/db')
 const { scanOnce, normalizeKey } = await import('../src/services/scan')
 const { addPhotos, listAlbumPhotos } = await import('../src/services/albums')
-const { splitPhotos, undoSplit } = await import('../src/services/albumMoves')
+const { listMoveBatches, splitPhotos, undoSplit } = await import('../src/services/albumMoves')
 const { startScanTask } = await import('../src/services/scanTask')
 const { getTask } = await import('../src/services/tasks')
 const { heicPreviewFileName, miniThumbFileName } = await import('../src/utils/cacheNames')
@@ -226,6 +226,32 @@ describe('扫描移动检测', () => {
     assert.equal(fs.statSync(thumbPath).mtimeMs, oldMtime.getTime())
   })
 
+  it('普通重扫保留历史撤销，只有文件修改时间变化时也保护这次移动', async () => {
+    const lib = path.join(home.dir, 'move-mtime')
+    const file = path.join(lib, 'one.jpg')
+    await makeJpeg(file)
+    await scanOnce(lib, undefined, 1)
+    const original = rowByKey(file)
+    const a = makeAlbum('A')
+    const b = makeAlbum('B')
+    addPhotos(a, { ids: [original.id] })
+    splitPhotos(a, { ids: [original.id], action: 'move', to: b })
+    assert.equal((await scanOnce(lib, undefined, 1)).updated, 0)
+    const [{ undo }] = listMoveBatches(a).moves
+    assert.ok(undo)
+    const stamp = new Date('2025-03-01T12:00:00Z')
+    fs.utimesSync(file, stamp, stamp)
+    assert.equal((await scanOnce(lib, undefined, 1)).updated, 1)
+    const current = rowByKey(file)
+    assert.equal(current.id, original.id)
+    assert.equal(current.fileSize, original.fileSize)
+    assert.notEqual(current.lastModified, original.lastModified)
+    assert.equal(listMoveBatches(a).moves[0].undo, null)
+    assert.throws(() => undoSplit(a, undo), (e: any) => e.status === 409)
+    assert.equal(listAlbumPhotos(a, { limit: 10 }).photos.length, 0)
+    assert.deepEqual(listAlbumPhotos(b, { limit: 10 }).photos.map(p => p.id), [original.id])
+  })
+
   it('移到另一本相册后，原图换目录仍能撤销，同路径换图重扫后整批拒绝', async () => {
     const lib = path.join(home.dir, 'move-album')
     const original = path.join(lib, 'one.jpg')
@@ -246,6 +272,7 @@ describe('扫描移动检测', () => {
     const first = move()
     moveFileWithMtime(original, moved)
     assert.equal((await scanOnce(lib, undefined, 1)).moved, 1)
+    assert.deepEqual(listMoveBatches(a).moves[0].undo, first)
     assert.deepEqual(undoSplit(a, first), { restored: 2 })
     assert.deepEqual(members(a), [one, two].sort())
     assert.deepEqual(members(b), [two])
@@ -256,7 +283,8 @@ describe('扫描移动检测', () => {
     assert.equal((await scanOnce(lib, undefined, 1)).updated, 1)
     assert.equal(rowByKey(moved).id, one)
     assert.equal(rowByKey(moved).width, 128)
-    const snapshot = () => ['albums', 'album_photos', 'album_moves'].map((table) =>
+    assert.equal(listMoveBatches(a).moves[0].undo, null)
+    const snapshot = () => ['albums', 'album_photos', 'album_moves', 'album_move_batches'].map((table) =>
       db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
     const before = snapshot()
     assert.throws(() => undoSplit(a, second), (e: any) => e.status === 409)
@@ -288,6 +316,7 @@ describe('扫描移动检测', () => {
       assert.equal(replacement[key], original[key], key)
     }
     assert.notEqual(replacement.thumbnailUrl, original.thumbnailUrl)
+    assert.equal(listMoveBatches(a).moves[0].undo, null)
     assert.throws(() => undoSplit(a, undo), (e: any) => e.status === 409)
   })
 

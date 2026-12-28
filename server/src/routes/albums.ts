@@ -3,7 +3,7 @@ import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
 import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
 import { computeAlbumFacets } from '../services/albumFacets'
-import { splitPhotos, undoSplit } from '../services/albumMoves'
+import { listMoveBatches, splitPhotos, undoSplit } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
 import { listRemovedPhotos } from '../services/albums'
@@ -98,7 +98,9 @@ albumsRouter.post('/:id/photos/reset', requireToken, route((req, res) => res.jso
 // move 时原相册记手动移出并留下移动记录，copy 时原相册不动；一个事务，失败什么都不留
 albumsRouter.post('/:id/split', requireToken, route((req, res) => res.json(splitPhotos(albumId(req.params.id), req.body))))
 
-// 请求体是上次移动返回的 undo。与「已移出」里的普通放回分开。
+albumsRouter.get('/:id/moves', route((req, res) => res.json(listMoveBatches(albumId(req.params.id), queryInt(req.query.before, 'before')))))
+
+// 请求体是移动结果或移动记录返回的 undo。与「已移出」里的普通放回分开。
 albumsRouter.post('/:id/split/undo', requireToken, route((req, res) => res.json(undoSplit(albumId(req.params.id), req.body))))
 
 // 加入 / 移出前预览 { ids }（只读）

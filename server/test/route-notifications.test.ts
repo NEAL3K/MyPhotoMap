@@ -338,6 +338,23 @@ describe('改数据的接口都登记了通知', () => {
     })
     assert.equal(response.status, 409)
     assert.equal(getDB().prepare('SELECT COUNT(*) FROM album_moves').pluck().get(), 1)
+    const history = async () => (await (await fetch(`${base}/api/albums/${id}/moves`)).json()).moves
+    const [move] = await history()
+    assert.deepEqual(move.photoIds, [PHOTO])
+    assert.notDeepEqual(move.undo, undo)
+    const request = (body: unknown, token = getToken()) => fetch(`${base}/api/albums/${id}/split/undo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      body: JSON.stringify(body),
+    })
+    events = []
+    assert.equal((await request(move.undo, '')).status, 401)
+    assert.equal((await request({ ...move.undo, ids: [] })).status, 400)
+    const results = await Promise.all([request(move.undo), request(move.undo)])
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+    assert.deepEqual(await history(), [])
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(events, [{ type: 'albums-changed' }])
   })
 
   it('撤销移动必须授权，未授权不消耗凭据，重复请求不会再改相册', async () => {

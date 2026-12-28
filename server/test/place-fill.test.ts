@@ -652,12 +652,16 @@ describe('旧库升级', () => {
     add('copy', { at: wallFromDate(mtime), make: 'Sony', model: 'A7' })
     add('file', { at: wallFromDate(mtime) })
     add('named', { at: at('07:00:00') })
-    const d = getDB()
+    // 离线模拟旧版库，避免当前应用连接上的临时触发器引用待移除的列。
+    const { default: Database } = await import('better-sqlite3')
+    const file = getDB().name
+    closeDB()
+    const d = new Database(file)
     d.prepare('UPDATE photos SET lastModified = ?').run(mtime.toISOString())
     d.exec('ALTER TABLE photos DROP COLUMN geoLat; ALTER TABLE photos DROP COLUMN geoLng')
     for (const c of ['manualLat', 'manualLng', 'manualName', 'manualCity', 'manualCountry', 'favoritePlaceId', 'placeOriginalName', 'timeFromFile', 'placeNameMode']) d.exec(`ALTER TABLE photos DROP COLUMN ${c}`)
     d.exec('DROP TABLE favorite_places')
-    closeDB()
+    d.close()
     prepareDB()
     prepareDB()
     assert.deepEqual(['copy', 'file', 'named'].map((id) => row(id).timeFromFile), [null, 1, null])

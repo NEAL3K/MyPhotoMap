@@ -1,8 +1,9 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { albumWriteTime, asBody, checkIds, createAlbum, getAlbum, getRow, MAX_IDS, membershipSql, parseStoredFilter, splitKnown, type AlbumSummary } from './albums'
 import { filterToSql } from './photoFilter'
+import { movePhotoVersion } from './albumMoveSchema'
 
 /**
  * 拆分：把一本相册里的照片放进另一本相册（新建的，或已有的）。
@@ -100,56 +101,117 @@ function split(sourceId: number, input: unknown): SplitResult {
   const result: SplitResult = { album: getAlbum(targetId), created: !!target, changed: members.length, skipped }
   if (firstId) {
     const count = members.length
-    result.undo = { firstId, count, signature: moveBatch(sourceId, firstId, count).signature }
+    // 在同一个写事务内给本次实际写入的明细编号。旧记录不参与分批。
+    db.prepare('UPDATE album_moves SET batchId=? WHERE id BETWEEN ? AND ?').run(firstId, firstId, firstId + count - 1)
+    const batch = { firstId, count, fromAlbumId: sourceId, toAlbumId: targetId, movedAt: now }
+    const { digest, kept } = inspectBatch(batch)
+    db.prepare(`INSERT INTO album_move_batches(firstId, count, fromAlbumId, toAlbumId, movedAt, kept, digest)
+      VALUES (@firstId, @count, @fromAlbumId, @toAlbumId, @movedAt, @kept, @digest)`).run({ ...batch, kept, digest })
+    result.undo = receipt({ ...batch, digest })
   }
   return result
 }
 
 const ACTIVE_SOURCE = 'JOIN album_photos s ON s.albumId = m.fromAlbumId AND s.photoId = m.photoId AND s.mode = -1 AND s.addedAt = m.movedAt'
 
-// 只给当次移动签发凭据。密钥跟着数据库连接，重置、重启或换库后失效，无需保存一份撤销历史。
-const keys = new WeakMap<ReturnType<typeof getDB>, Buffer>()
-const conflict = () => new ApiError(409, '移动记录或相册内容已变化，无法撤销这次移动')
+type Batch = { firstId: number; count: number; fromAlbumId: number; toAlbumId: number; movedAt: string }
+type StoredBatch = Batch & { digest: string; kept: number; invalid: string | null }
+const reasons: Record<string, string> = {
+  target: '目标相册已删除',
+  filter: '相册收纳条件已更改',
+  match: '照片与收纳条件的匹配结果已变化',
+  photo: '照片已更改或移出图库',
+  member: '部分照片的收录已更改',
+  record: '移动记录不完整',
+}
+const conflict = (reason = 'record') => new ApiError(409, `${reasons[reason] || reasons.record}，无法撤销这次移动`)
 
-function moveBatch(sourceId: number, firstId: number, count: number) {
+// 持久化的是移动时的完整快照摘要。立即撤销和重新打开抽屉都只签发当前连接可用的凭据。
+const keys = new WeakMap<ReturnType<typeof getDB>, Buffer>()
+function receipt({ firstId, count, digest }: Batch & { digest: string }) {
   const db = getDB()
-  const source = getRow(sourceId)
-  const targetId = db.prepare('SELECT toAlbumId FROM album_moves WHERE id = ? AND fromAlbumId = ?').pluck().get(firstId, sourceId) as number | undefined
-  if (!targetId || targetId === sourceId) throw conflict()
-  const target = getRow(targetId)
-  const from = filterToSql(parseStoredFilter(source.filter))
-  const to = filterToSql(parseStoredFilter(target.filter))
-  // 同一写事务里连续插入的记录。两侧手动记录必须仍是当时写下的，且照片仍在库中。
-  // 同路径换图重扫可能沿用照片 id。签入扫描保存的文件信息和带内容版本的缩略图地址，
-  // 不签入原图路径，同一图库内只挪目录且收纳条件未受影响时仍能撤销。
-  const rows = db.prepare(`
-    SELECT m.*, p.scanRoot, p.fileSize, p.lastModified, p.mimeType, p.width, p.height, p.thumbnailUrl,
-           (${from.where}) AS fromMatch, (${to.where}) AS toMatch
-    FROM album_moves m JOIN photos p ON p.id = m.photoId
-    ${ACTIVE_SOURCE}
-    JOIN album_photos t ON t.albumId = m.toAlbumId AND t.photoId = m.photoId AND t.mode = 1 AND t.addedAt = m.movedAt
-    WHERE m.id BETWEEN ? AND ? AND m.fromAlbumId = ? AND m.toAlbumId = ? ORDER BY m.id
-  `).all(...from.params, ...to.params, firstId, firstId + count - 1, sourceId, targetId) as MoveRow[]
-  if (rows.length !== count) throw conflict()
   let key = keys.get(db)
   if (!key) {
     key = randomBytes(32)
     keys.set(db, key)
   }
-  // 兼顾按规则收纳的照片：规则或匹配结果变了，也不能按旧状态撤销。
-  const signature = createHmac('sha256', key).update(JSON.stringify([source.filter, target.filter, rows])).digest('hex')
-  return { rows, signature }
+  const signature = createHmac('sha256', key).update(JSON.stringify([firstId, count, digest])).digest('hex')
+  return { firstId, count, signature }
 }
 
-/** 只接受移动结果里的完整凭据，不接受客户端按照片 id 重新挑选移动记录。任一张冲突，整批不改。 */
+function inspectBatch({ firstId, count, fromAlbumId, toAlbumId, movedAt }: Batch) {
+  const db = getDB()
+  const source = getRow(fromAlbumId)
+  const target = getRow(toAlbumId)
+  const from = filterToSql(parseStoredFilter(source.filter))
+  const targetFilter = parseStoredFilter(target.filter)
+  const to = filterToSql(targetFilter)
+  // 不绑定目录。同路径重扫沿用 id 时，仍核对扫描保存的文件信息和带内容版本的缩略图地址。
+  const rows = db.prepare(`
+    SELECT m.id, m.photoId, m.fromAlbumId, m.toAlbumId, m.fromPrevMode, m.fromPrevAddedAt,
+           m.toPrevMode, m.toPrevAddedAt, m.movedAt, ${movePhotoVersion.map(c => 'p.' + c).join(', ')},
+           CASE WHEN ${from.where} THEN 1 ELSE 0 END AS fromMatch,
+           CASE WHEN ${to.where} THEN 1 ELSE 0 END AS toMatch
+    FROM album_moves m JOIN photos p ON p.id = m.photoId
+    ${ACTIVE_SOURCE}
+    JOIN album_photos t ON t.albumId = m.toAlbumId AND t.photoId = m.photoId AND t.mode = 1 AND t.addedAt = m.movedAt
+    WHERE m.batchId = ? ORDER BY m.id
+  `).all(...from.params, ...to.params, firstId) as (MoveRow & { toMatch: number })[]
+  if (rows.length !== count || rows.some((r, i) => r.id !== firstId + i || r.fromAlbumId !== fromAlbumId ||
+    r.toAlbumId !== toAlbumId || r.movedAt !== movedAt)) throw conflict()
+  const kept = rows.filter(r => r.toPrevMode === 1 || (r.toPrevMode === null && targetFilter && r.toMatch)).length
+  const digest = createHash('sha256').update(JSON.stringify([source.filter, target.filter, rows])).digest('hex')
+  return { rows, digest, kept }
+}
+
+// 仅列出仍有照片留在「已移出」中的操作。分页按首行倒序，时间相同也不合并。
+// 只返回成员 id，缩略图和标题沿用已移出列表。大批次独占一页，不截断批次。
+export function listMoveBatches(albumId: number, before = Number.MAX_SAFE_INTEGER) {
+  const db = getDB()
+  return db.transaction(() => {
+    getRow(albumId)
+    const batches = db.prepare(`
+      SELECT b.*, a.name AS target FROM album_move_batches b LEFT JOIN albums a ON a.id=b.toAlbumId
+      WHERE b.fromAlbumId=? AND b.firstId<? AND EXISTS (
+        SELECT 1 FROM album_moves m ${ACTIVE_SOURCE} WHERE m.batchId=b.firstId
+      ) ORDER BY b.firstId DESC LIMIT 21
+    `).all(albumId, before) as (StoredBatch & { target: string | null })[]
+    const ids = db.prepare('SELECT photoId FROM album_moves WHERE batchId=? ORDER BY id').pluck()
+    const moves = []
+    let size = 0
+    for (const b of batches) {
+      if (moves.length === 20 || (size && size + b.count > 1000)) break
+      const photoIds = ids.all(b.firstId) as string[]
+      const invalid = b.invalid || (b.target === null ? 'target' : photoIds.length !== b.count ? 'record' : null)
+      moves.push({
+        firstId: b.firstId, movedAt: b.movedAt, target: b.target, count: b.count, kept: b.kept,
+        photoIds: invalid === 'photo' || invalid === 'record' ? [] : photoIds,
+        reason: invalid ? reasons[invalid] || reasons.record : null,
+        undo: invalid ? null : receipt(b),
+      })
+      size += photoIds.length
+    }
+    return { moves, hasMore: batches.length > moves.length }
+  })()
+}
+
+/** 只接受服务端为这次移动签发的完整凭据。两处入口共用同一批记录，任一张冲突，整批不改。 */
 export function undoSplit(albumId: number, input: unknown) {
-  const { firstId, count, signature } = asBody(input)
-  if (typeof firstId !== 'number' || !Number.isSafeInteger(firstId) || firstId <= 0 ||
+  const body = asBody(input)
+  const { firstId, count, signature } = body
+  if (Object.keys(body).length !== 3 || typeof firstId !== 'number' || !Number.isSafeInteger(firstId) || firstId <= 0 ||
       typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > MAX_IDS ||
       typeof signature !== 'string' || !/^[a-f0-9]{64}$/.test(signature)) throw new ApiError(400, '无效的移动记录')
-  return getDB().transaction(() => {
-    const batch = moveBatch(albumId, firstId, count)
-    if (!timingSafeEqual(Buffer.from(batch.signature), Buffer.from(signature))) throw conflict()
+  const db = getDB()
+  return db.transaction(() => {
+    getRow(albumId)
+    const stored = db.prepare('SELECT * FROM album_move_batches WHERE firstId=? AND fromAlbumId=?').get(firstId, albumId) as StoredBatch | undefined
+    if (!stored || stored.count !== count || !timingSafeEqual(Buffer.from(receipt(stored).signature), Buffer.from(signature))) throw conflict()
+    getRow(stored.toAlbumId)
+    if (stored.invalid) throw conflict(stored.invalid)
+    const batch = inspectBatch(stored)
+    if (batch.digest !== stored.digest || batch.kept !== stored.kept) throw conflict()
+    db.prepare('DELETE FROM album_move_batches WHERE firstId=?').run(firstId)
     restoreMoves(albumId, batch.rows)
     return { restored: count }
   }).immediate()

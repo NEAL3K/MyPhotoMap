@@ -10,8 +10,15 @@
           <div class="rd-titles">
             <h2 id="rd-title">已移出</h2>
             <p class="rd-sub">
-              {{ loading ? '读取中…' : `共 ${photos.length} 张` }}
-              <template v-if="missingCount > 0 && !loading"> · 另有 {{ missingCount }} 条记录对应的照片已不在图库</template>
+              <template v-if="loading">读取中…</template>
+              <template v-else-if="history">
+                <template v-if="moves.length || !historyError">
+                  {{ more || historyError ? '已列出' : '共' }} {{ moves.length }} 次移动<template v-if="blocked"> · {{ blocked }} 次无法撤销</template>
+                </template>
+              </template>
+              <template v-else>
+                共 {{ photos.length }} 张<template v-if="missingCount > 0"> · 另有 {{ missingCount }} 条记录对应的照片已不在图库</template>
+              </template>
             </p>
           </div>
           <button type="button" class="rd-close" aria-label="关闭" @click="close">
@@ -19,7 +26,37 @@
           </button>
         </header>
 
-        <div class="rd-bar">
+        <div v-if="moves.length || history || historyError" class="rd-switch">
+          <SegmentedControl v-model="view" :options="views" :disabled="busy" aria-label="已移出照片的处理方式" />
+        </div>
+
+        <div v-if="history" ref="historyBody" class="rd-body" key="history">
+          <p v-if="historyError" class="rd-err" role="alert">{{ historyError }}</p>
+          <p v-else-if="!moves.length" class="rd-note">没有可查看的移动记录。</p>
+          <div v-for="m in moves" :key="m.firstId" class="rd-move">
+            <button type="button" class="rd-choice" :aria-pressed="picked === m.firstId"
+              :disabled="busy" :aria-label="moveLabel(m)" @click="pick(m)">
+              <span class="rd-move-title">
+                <span class="rd-target" v-tooltip.overflow="m.target || ''">{{ m.target ? '移到「' + m.target + '」' : '目标相册已删除' }}</span>
+                <span>{{ m.count }} 张</span>
+              </span>
+              <time :datetime="m.movedAt">{{ moveTime(m) }}</time>
+              <span v-if="m.photoIds.length" class="rd-strip">
+                <span v-for="id in visibleIds(m)" :key="id" class="rd-photo">
+                  <img v-if="byId.get(id)?.thumbnailUrl" :src="byId.get(id)!.thumbnailUrl!" alt="" loading="lazy" decoding="async" />
+                  <span v-else>{{ byId.has(id) ? '无缩略图' : '已变更' }}</span>
+                  <span v-if="picked === m.firstId && byId.has(id)" class="rd-caption" v-tooltip.overflow="byId.get(id)?.title || ''">{{ byId.get(id)?.title }}</span>
+                </span>
+              </span>
+              <span v-if="m.reason" class="rd-reason">{{ m.reason }}，无法整次撤销</span>
+            </button>
+            <button v-if="picked === m.firstId && shown < m.photoIds.length" type="button" class="rd-link"
+              :disabled="busy" @click="shown += 48">查看更多照片</button>
+          </div>
+          <button v-if="more" type="button" class="rd-link" :disabled="busy || paging" @click="loadMore">更早的移动</button>
+        </div>
+
+        <div v-if="!history" class="rd-bar">
           <button type="button" class="rd-link" :disabled="!photos.length || busy" @click="toggleAll">
             {{ allSelected ? '取消全选' : '全选' }}
           </button>
@@ -28,7 +65,7 @@
           </span>
         </div>
 
-        <div class="rd-body">
+        <div v-if="!history" class="rd-body">
           <p v-if="loading" class="rd-note">正在读取已移出的照片…</p>
           <p v-else-if="loadError" class="rd-note is-err">{{ loadError }}</p>
           <p v-else-if="!photos.length" class="rd-note">
@@ -61,11 +98,14 @@
         <footer class="rd-foot">
           <div class="rd-preview" aria-live="polite">
             <p v-if="actionError" class="rd-err" role="alert">{{ actionError }}</p>
+            <p v-else-if="history" class="rd-preview-text">{{ movePreview }}</p>
             <p v-else-if="previewText" class="rd-preview-text">{{ previewText }}</p>
           </div>
           <div class="rd-actions">
             <button type="button" class="rd-btn" :disabled="busy" @click="close">关闭</button>
-            <span class="tip-host" v-tooltip="selectedCount || busy ? '' : '先勾选要放回的照片'">
+            <button v-if="history" type="button" class="rd-btn primary" :disabled="busy || !chosen?.undo"
+              aria-label="撤销选中的移动" @click="undoMove">{{ busy ? '正在撤销…' : '撤销' }}</button>
+            <span v-else class="tip-host" v-tooltip="selectedCount || busy ? '' : '先勾选要放回的照片'">
               <button type="button" class="rd-btn primary" :disabled="!selectedCount || busy" @click="doRestore">
                 {{ busy ? '正在放回…' : selectedCount ? `放回（${selectedCount}）` : '放回' }}
               </button>
@@ -86,16 +126,18 @@
  * - 无筛选条件的固定成员相册：放回调 POST /api/albums/:id/photos 写回 mode = 1，让照片真正回到相册。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import SegmentedControl from '../settings/SegmentedControl.vue'
 import { useAppEvents } from '../../composables/appEvents'
 import { instantWallTime } from '../../utils/localDay'
 import {
-  addToAlbum, fetchAllRemovedPhotos, resetAlbumPhotos,
+  addToAlbum, fetchAllRemovedPhotos, resetAlbumPhotos, fetchAlbumMoves, undoAlbumMove, type AlbumMove,
   type AlbumSummary, type RemovedPhoto,
 } from '../../utils/albumsApi'
 
 const props = defineProps<{ album: AlbumSummary }>()
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'undone', restored: number): void
   (e: 'restored', payload: { returnIds: string[]; clearedCount: number; hasFilter: boolean }): void
 }>()
 
@@ -114,12 +156,106 @@ const actionError = ref('')
 // manualRemovedCount 可能包含已从 photos 表删除的孤立记录
 const missingCount = computed(() => Math.max(0, props.album.manualRemovedCount - photos.value.length))
 
+const views = [{ value: 'photos', label: '放回照片' }, { value: 'moves', label: '撤销移动' }] as const
+const view = ref<'photos' | 'moves'>('photos')
+const history = computed(() => view.value === 'moves')
+const moves = ref<AlbumMove[]>([])
+const blocked = computed(() => moves.value.filter(m => m.reason).length)
+const historyError = ref('')
+const more = ref(false)
+const paging = ref(false)
+const picked = ref<number | null>(null)
+const historyBody = ref<HTMLElement | null>(null)
+const shown = ref(48)
+const byId = computed(() => new Map(photos.value.map(p => [p.id, p])))
+const chosen = computed(() => moves.value.find(m => m.firstId === picked.value))
+const movePreview = computed(() => {
+  const m = chosen.value
+  if (!m) return '选择一次移动，同时恢复两本相册的收录。'
+  if (m.reason) return '如需单独放回，请切换到「放回照片」。'
+  if (!m.kept) return `原相册恢复 ${m.count} 张，目标相册移出这 ${m.count} 张。`
+  if (m.kept === m.count) return `原相册恢复 ${m.count} 张，目标相册原有的照片全部保留。`
+  return `原相册恢复 ${m.count} 张，目标相册移出 ${m.count - m.kept} 张，保留原有的 ${m.kept} 张。`
+})
+watch(view, () => {
+  picked.value = null
+  actionError.value = ''
+})
+function pick(m: AlbumMove) {
+  if (busy.value) return
+  picked.value = picked.value === m.firstId ? null : m.firstId
+  shown.value = 48
+  actionError.value = ''
+  nextTick(revealPicked)
+}
+function revealPicked() {
+  const body = historyBody.value
+  const button = body?.querySelector<HTMLElement>('.rd-choice[aria-pressed="true"]')
+  if (body && button) button.scrollIntoView({ block: button.offsetHeight > body.clientHeight ? 'start' : 'nearest' })
+}
+function visibleIds(m: AlbumMove) {
+  return m.photoIds.slice(0, picked.value === m.firstId ? shown.value : 4)
+}
+function moveTime(m: AlbumMove) {
+  return instantWallTime(m.movedAt)?.toISOString().slice(0, 19).replace('T', ' ').replace(/-/g, '.') || ''
+}
+function moveLabel(m: AlbumMove) {
+  return [moveTime(m), m.target && `移到「${m.target}」`, `${m.count} 张`, m.reason].filter(Boolean).join('，')
+}
+async function loadMore() {
+  if (paging.value || !more.value) return
+  const mine = seq
+  paging.value = true
+  try {
+    const page = await fetchAlbumMoves(props.album.id, moves.value.at(-1)?.firstId)
+    if (mine !== seq) return
+    moves.value.push(...page.moves)
+    more.value = page.hasMore
+    historyError.value = ''
+  } catch (e: any) {
+    if (mine === seq) historyError.value = e?.message || '读取移动记录失败'
+  } finally {
+    paging.value = false
+  }
+}
+async function undoMove() {
+  const move = chosen.value
+  if (busy.value || !move?.undo) return
+  const source = props.album.id
+  busy.value = true
+  actionError.value = ''
+  try {
+    const { restored } = await undoAlbumMove(source, move.undo)
+    if (source !== props.album.id) return
+    picked.value = null
+    emit('undone', restored)
+    await load()
+    if (!moves.value.length && !photos.value.length && !historyError.value && !loadError.value) emit('close')
+  } catch (e: any) {
+    if (source !== props.album.id) return
+    actionError.value = e?.message || '撤销移动失败'
+    await load()
+  } finally {
+    busy.value = false
+    await nextTick()
+    panelEl.value?.querySelector<HTMLElement>('.seg-btn.active')?.focus({ preventScroll: true })
+  }
+}
+
 let seq = 0
 async function load() {
   const mine = ++seq
   try {
-    const r = await fetchAllRemovedPhotos(props.album.id)
+    const [r, page] = await Promise.all([
+      fetchAllRemovedPhotos(props.album.id),
+      fetchAlbumMoves(props.album.id).catch(() => null),
+    ])
     if (mine !== seq) return
+    const previous = chosen.value?.undo?.signature
+    historyError.value = page ? '' : '读取移动记录失败'
+    moves.value = page?.moves || []
+    more.value = !!page?.hasMore
+    if (!chosen.value || previous !== chosen.value.undo?.signature) picked.value = null
     photos.value = r.photos
     loadError.value = ''
     // 剔除已不存在的勾选
@@ -129,6 +265,9 @@ async function load() {
     selected.value = next
   } catch (e: any) {
     if (mine !== seq) return
+    moves.value = []
+    more.value = false
+    historyError.value = '读取移动记录失败'
     loadError.value = e?.message || '读取已移出照片失败'
   } finally {
     if (mine === seq) loading.value = false
@@ -136,15 +275,19 @@ async function load() {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', revealPicked)
   load()
 })
 watch(() => props.album.id, () => {
+  view.value = 'photos'
+  moves.value = []
+  picked.value = null
   selected.value = new Set()
   loading.value = true
   load()
 })
 useAppEvents((e) => {
-  if (e.type === 'albums-changed' && e.albumId != null && e.albumId !== props.album.id) return
+  if (e.type === 'albums-changed' && e.albumId != null && e.albumId !== props.album.id && !moves.value.length) return
   load()
 })
 
@@ -171,8 +314,10 @@ const matchCount = computed(() => selectedPhotos.value.filter((p) => p.matchesFi
 const nonMatchCount = computed(() => selectedCount.value - matchCount.value)
 
 const previewText = computed(() => {
-  if (!selectedCount.value) return ''
-  if (!hasFilter.value) return `放回后，这 ${selectedCount.value} 张会重新手动加入相册。`
+  if (!selectedCount.value) return moves.value.length ? '放回只影响本相册，其他相册不变。' : ''
+  if (!hasFilter.value) return moves.value.length
+    ? `这 ${selectedCount.value} 张将放回本相册，其他相册不变。`
+    : `放回后，这 ${selectedCount.value} 张会重新手动加入相册。`
   if (nonMatchCount.value === 0) return `放回后，这 ${matchCount.value} 张都会重新收进相册。`
   if (matchCount.value === 0) return `这 ${nonMatchCount.value} 张不符合当前条件，不会出现，但移出记录会清掉。`
   return `放回后 ${matchCount.value} 张重新收进相册，${nonMatchCount.value} 张不符合当前条件（不会出现，但移出记录会清掉）。`
@@ -263,6 +408,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  seq++
+  window.removeEventListener('resize', revealPicked)
   window.removeEventListener('keydown', onKey, true)
   if (opener && opener.isConnected) opener.focus({ preventScroll: true })
 })
@@ -283,10 +430,54 @@ html.dark .rd-root {
   --p-line: rgba(236, 232, 223, 0.18);
 }
 
+.rd-switch { padding: 0 28px 14px; }
+.rd-switch :deep(.seg) {
+  display: inline-flex; position: relative; padding: 3px; border-radius: 9px;
+  background: color-mix(in srgb, var(--p-text) 7%, transparent);
+}
+.rd-switch :deep(.seg-thumb) {
+  position: absolute; left: 0; border-radius: 6px; background: var(--sg-panel);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%); pointer-events: none; opacity: 0;
+}
+.rd-switch :deep(.seg-thumb.is-on) { opacity: 1; }
+.rd-switch :deep(.seg-btn) {
+  position: relative; padding: 0 15px; min-height: 34px; border-radius: 6px;
+  background: none; color: inherit; border: none; font: inherit; font-size: 14px; cursor: pointer;
+}
+.rd-switch :deep(.active) { font-weight: 600; }
+.rd-switch :deep(.seg-btn:focus-visible), .rd-choice:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: 2px; }
+.rd-move { margin: 0 0 12px; }
+.rd-choice {
+  scroll-margin-block: 6px;
+  display: block; width: 100%; padding: 12px; border: none; text-align: left; color: inherit; font: inherit;
+  background: color-mix(in srgb, var(--p-text) 4%, transparent); border-radius: 10px; cursor: pointer;
+}
+.rd-choice:hover { background: color-mix(in srgb, var(--p-text) 8%, transparent); }
+.rd-choice[aria-pressed="true"] { background: var(--sg-accent-soft); box-shadow: inset 0 0 0 2px var(--sg-accent); }
+.rd-move-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 16px; white-space: nowrap; }
+.rd-target { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.rd-choice[aria-pressed="true"] .rd-target { white-space: normal; overflow-wrap: anywhere; }
+.rd-choice time { font: 12px/1.8 var(--font-mono); color: var(--p-muted); }
+.rd-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 7px; }
+.rd-photo { min-width: 0; font-size: 12px; }
+.rd-photo img, .rd-photo > span:first-child {
+  display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 3; border-radius: 5px; object-fit: cover;
+  background: color-mix(in srgb, var(--p-text) 6%, transparent);
+}
+.rd-caption { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
+.rd-reason { display: block; margin-top: 8px; font-size: 14px; }
+.rd-move .rd-link { margin: 4px 0 0; }
+@media (max-width: 440px), (max-height: 540px) {
+  .rd-panel .rd-head { padding: 12px 16px 8px; }
+  .rd-panel .rd-switch, .rd-panel .rd-bar { padding: 0 16px 8px; }
+  .rd-panel .rd-body { padding: 4px 16px 12px; }
+  .rd-panel .rd-foot { padding: 8px 16px 12px; gap: 6px; }
+}
+
 .rd-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: 510;
   background: rgba(20, 16, 10, 0.24);
 }
 
@@ -299,7 +490,7 @@ html.dark .rd-backdrop {
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 101;
+  z-index: 511;
   display: flex;
   flex-direction: column;
   width: min(540px, 100vw);
