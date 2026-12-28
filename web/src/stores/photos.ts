@@ -198,6 +198,8 @@ export interface PlaceGroup {
   favoriteName: string | null // 整组都在同一个常用地点里时它的名字
   geocodedAt: string | null
   geocodeError: string | null
+  /** 上次查询失败的类型，界面只按此标识显示本地文案 */
+  geocodeFailure: string | null
   /** 待取地名（服务端判断） */
   incomplete: boolean
   startTime: string | null
@@ -284,6 +286,8 @@ export function parsePhotos(data: unknown[]): Photo[] {
 export const usePhotosStore = defineStore('photos', {
   state: () => ({
     items: [] as Photo[],
+    // 只通知哪一组完成了查询。弹窗可能已换组或重开，不能直接把旧响应当作当前组。
+    placeLookup: null as { id: number; applied?: boolean } | null,
     loading: false,
     error: '' as string | null,
     // 画廊用它判断能否展示上次读到的内容。其他页面的静默读取、错误提示和缓存策略不变。
@@ -381,7 +385,7 @@ export const usePhotosStore = defineStore('photos', {
      */
     async fetchPlaceGroup(id: number): Promise<PlaceGroup> {
       const res = await fetch(`/api/places/groups/${id}`)
-      if (!res.ok) throw new Error(await res.text())
+      if (!res.ok) throw new Error('读取失败')
       return await res.json()
     },
     /**
@@ -414,14 +418,15 @@ export const usePhotosStore = defineStore('photos', {
     /**
      * 重新请求该组的地理编码候选
      */
-    async regeocodePlaceGroup(id: number): Promise<PlaceGroup> {
+    async regeocodePlaceGroup(id: number, accept?: (group: PlaceGroup) => boolean): Promise<PlaceGroup> {
       const res = await fetch(`/api/places/groups/${id}/regeocode`, { method: 'POST' })
-      if (!res.ok) {
-        let msg = ''
-        try { msg = (await res.json()).error } catch { /* 非 JSON */ }
-        throw new Error(msg || `请求失败（${res.status}）`)
-      }
-      return await res.json()
+      // 查询失败也会返回最新组，可能已经取到区域名和部分候选。
+      const data = await res.json()
+      const group = res.ok ? data : res.status === 502 ? data?.group : null
+      if (group?.id !== id || !Array.isArray(group.candidates) || (!res.ok && !group.incomplete)) throw new Error('获取失败')
+      const result = res.ok ? group : { ...group, geocodeFailure: group.geocodeFailure || 'unknown' }
+      this.placeLookup = { id, applied: accept?.(result) }
+      return result
     },
     /**
      * 从后端加载全部照片信息（带加载状态，页面首次读取和手动刷新用）
