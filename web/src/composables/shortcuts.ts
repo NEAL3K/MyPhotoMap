@@ -11,7 +11,7 @@ import { computed, ref } from 'vue'
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
 
-export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places'
+export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places' | 'compare'
 
 export type ShortcutId =
   | 'viewer.prev'
@@ -23,6 +23,13 @@ export type ShortcutId =
   | 'viewer.source'
   | 'viewer.trash'
   | 'viewer.undoTrash'
+  | 'viewer.compare'
+  | 'compare.prev'
+  | 'compare.next'
+  | 'compare.zoom'
+  | 'compare.swap'
+  | 'compare.info'
+  | 'compare.ignore'
   | 'suggest.dismiss'
   | 'suggest.restore'
   | 'globe.replay'
@@ -49,6 +56,13 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
   { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
   { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
+  { id: 'viewer.compare', scope: 'viewer', label: '查找相同和相似照片', defaultKey: 'c' },
+  { id: 'compare.prev', scope: 'compare', label: '上一对', hint: '单张时切换照片，放大后平移', defaultKey: 'ArrowLeft' },
+  { id: 'compare.next', scope: 'compare', label: '下一对', hint: '单张时切换照片，放大后平移', defaultKey: 'ArrowRight' },
+  { id: 'compare.zoom', scope: 'compare', label: '放大 / 还原', defaultKey: 'f' },
+  { id: 'compare.swap', scope: 'compare', label: '交换左右', defaultKey: 's' },
+  { id: 'compare.info', scope: 'compare', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
+  { id: 'compare.ignore', scope: 'compare', label: '忽略这一对 / 移回待看', defaultKey: 'x' },
   { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', defaultKey: 'x' },
   { id: 'suggest.restore', scope: 'suggest', label: '恢复已忽略的建议', hint: '仅限已忽略列表里的条目', defaultKey: 'r' },
   { id: 'globe.replay', scope: 'globe', label: '重播入场', hint: '仅「入场」栏', defaultKey: 'r' },
@@ -85,11 +99,32 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.info' },
       { type: 'action', id: 'viewer.confirmPlace' },
       { type: 'action', id: 'viewer.source' },
+      { type: 'action', id: 'viewer.compare' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
       { type: 'mouse', keys: '双击图片', label: '放大到 100%（原图像素）/ 还原' },
       { type: 'mouse', keys: '胶片条上滚轮', label: '横向滚动胶片，点缩略图切换' },
+    ],
+  },
+  {
+    id: 'compare',
+    label: '对照照片',
+    rows: [
+      { type: 'action', id: 'compare.prev' },
+      { type: 'action', id: 'compare.next' },
+      { type: 'action', id: 'compare.zoom' },
+      { type: 'action', id: 'compare.swap' },
+      { type: 'action', id: 'compare.info' },
+      { type: 'action', id: 'compare.ignore' },
+      { type: 'fixed', keys: '+ / − / 0', label: '放大 / 缩小 / 还原' },
+      { type: 'fixed', keys: '方向键', label: '平移，按住 Shift 微移', hint: '放大后' },
+      { type: 'fixed', keys: '方向键', label: '移动分割线，按住 Shift 加快', hint: '焦点在分割线上时' },
+      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次还原缩放、关闭对照、返回' },
+      { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
+      { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
+      { type: 'mouse', keys: '双击图片', label: '放大 / 还原' },
+      { type: 'mouse', keys: '双击分割线', label: '回到正中' },
     ],
   },
   {

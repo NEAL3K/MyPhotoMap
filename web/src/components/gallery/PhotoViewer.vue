@@ -29,6 +29,9 @@
                     </button>
                 </template>
                 <template #icons-after>
+                    <button v-if="!review && !inTrash" class="icon-btn" v-tooltip.bottom.dark="ui('查找相同和相似照片')" :aria-label="ui('查找相同和相似照片')" @click="findSame">
+                        <CompareIcon />
+                    </button>
                     <button class="icon-btn" :class="{ active: infoOpen }"
                         :aria-label="ui('照片信息')" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -237,6 +240,7 @@
 <script setup lang="ts">
 import { ui, isEnglish, uiLabel } from '../../composables/uiText'
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
@@ -255,7 +259,7 @@ import { usePhotosStore } from '../../stores/photos'
 import { settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
-import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
+import { instantWallTime, localWallTime, takenMs, formatDateTime } from '../../utils/localDay'
 import { SCOPES, getAction, keyLabel, keyOf, matches } from '../../composables/shortcuts'
 import {
     formatCreativeStyle,
@@ -271,6 +275,8 @@ import {
 
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
+import CompareIcon from '../compare/CompareIcon.vue'
+import { findFrom } from '../../utils/compareApi'
 import UndoIcon from '../trash/UndoIcon.vue'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import { useMotion } from '../../composables/motion'
@@ -378,6 +384,15 @@ function close() {
     const last = props.photoId
     if (last) emit('exit', last)
     emit('update:photoId', null)
+}
+
+// 从这张照片查找相同和相似的
+const router = useRouter()
+function findSame() {
+    const id = props.photoId
+    if (!id || props.review || inTrash.value) return
+    close()
+    findFrom(router, id)
 }
 
 // 宽度变化时照片平滑移到新位置；极窄屏卡片盖在图片上，照片不动
@@ -527,6 +542,10 @@ function onKeydown(e: KeyboardEvent) {
         if (albumPickerOpen.value || e.repeat) return
         infoOpen.value = !infoOpen.value
     }
+    else if (matches(e, 'viewer.compare')) {
+        if (albumPickerOpen.value || e.repeat) return
+        findSame()
+    }
     else if (albumPickerOpen.value && matches(e, 'viewer.source')) return
     else if (matches(e, 'viewer.trash')) {
         if (albumPickerOpen.value || e.repeat) return
@@ -593,13 +612,6 @@ const ownTitle = computed(() => {
     return t && t !== fileName.value && t !== fileStem.value ? t : ''
 })
 const heading = computed(() => ownTitle.value || (photo.value?.fileKind === 'jpg+raw' ? fileStem.value : fileName.value))
-
-// t 是 localDay.ts 给出的钟点；认不出时显示原文
-function formatDateTime(t: Date | null, raw?: string | null) {
-    if (!t) return raw ?? ''
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${t.getUTCFullYear()}/${pad(t.getUTCMonth() + 1)}/${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`
-}
 
 // 十进制度数加南北 / 东西半球，如 31.4740°N；保留 4 位小数，精度约 10 米
 function toDeg(value: number, pos: string, neg: string) {

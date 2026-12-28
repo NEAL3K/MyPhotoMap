@@ -89,6 +89,10 @@
                 </svg>
                 {{ loading ? ui('加载中…') : ui('刷新') }}
               </button>
+              <RouterLink to="/gallery/compare" class="pill">
+                <CompareIcon width="16" height="16" />
+                {{ ui('对照照片') }}
+              </RouterLink>
               <RouterLink to="/gallery/trash" class="pill trash-pill" v-tooltip.bottom="ui('垃圾桶')" :aria-label="trashLabel(trash.count)">
                 <TrashIcon width="16" height="16" />
                 <span v-if="trash.count" class="filter-dot" aria-hidden="true">{{ trash.count }}</span>
@@ -292,6 +296,7 @@ import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
+import CompareIcon from '../components/compare/CompareIcon.vue'
 import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'

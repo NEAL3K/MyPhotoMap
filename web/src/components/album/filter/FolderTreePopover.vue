@@ -26,7 +26,7 @@
       />
     </div>
 
-    <FilterTip>{{ ui('勾选文件夹即包含其下子文件夹；多项满足任一即可；不选表示不限。') }}</FilterTip>
+    <FilterTip>{{ tip ?? ui('勾选文件夹即包含其下子文件夹；多项满足任一即可；不选表示不限。') }}</FilterTip>
   </div>
 </template>
 
@@ -56,6 +56,8 @@ const SEP = ' › '
 const props = defineProps<{
   filter: PhotoFilter
   folders: LibraryFolderTree[]
+  /** 换掉底部的说明（不用来筛选照片时） */
+  tip?: string
 }>()
 
 const emit = defineEmits<{ (e: 'change', next: PhotoFilter): void }>()
