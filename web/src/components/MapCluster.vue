@@ -138,7 +138,6 @@ const badgeHeight = computed(() => {
 
 <style scoped>
 .map-cluster:focus-visible { outline: 2px solid #007aff; outline-offset: 3px; }
-.map-cluster[aria-expanded="true"] .content-preview-card { outline: 2px solid #007aff; }
 .map-cluster {
   display: block;
   border: 0;

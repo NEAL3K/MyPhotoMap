@@ -30,7 +30,7 @@
       <button v-else-if="marker" type="button" class="single-preview" :aria-label="place || ui('照片查看')"
         @click="emit('open', marker.id, $event)">
         <div class="preview-image-container">
-          <img :src="marker.thumbnailUrl" alt="" class="preview-image" loading="lazy" />
+          <img :src="marker.thumbnailUrl" alt="" class="preview-image" />
         </div>
         <div v-if="place" v-tooltip.overflow="place" class="preview-place">{{ place }}</div>
       </button>
@@ -73,7 +73,8 @@ function focusFirst() {
   waitingForFocus = !!floatingStyles.value.visibility
   if (!waitingForFocus) floatingRef.value?.querySelector('button')?.focus({ preventScroll: true })
 }
-defineExpose({ focusFirst })
+const box = () => floatingStyles.value.visibility ? undefined : floatingRef.value?.getBoundingClientRect()
+defineExpose({ focusFirst, box })
 
 // Teleport 到 body，Tab 离开时先回到气泡，再按原地图顺序移动焦点。
 function onTab(e: KeyboardEvent) {
@@ -115,6 +116,15 @@ watchPostEffect(cleanup => {
 [data-side="bottom"]::before { inset: -12px 0 100%; }
 [data-side="left"]::before { inset: 0 -12px 0 100%; }
 [data-side="right"]::before { inset: 0 100% 0 -12px; }
+/* 定位完成才有 data-side，淡入从正确位置的第一帧开始。夜景没有方向，不参与。
+   只动里层卡片，外框和空隙的停留区不跟着移。 */
+[data-side="top"] { --from: 0 4px; }
+[data-side="bottom"] { --from: 0 -4px; }
+[data-side="left"] { --from: 4px 0; }
+[data-side="right"] { --from: -4px 0; }
+.hover-card-wrapper:not([data-side=""]) > .single-preview { animation: preview-in 140ms ease-out; }
+@keyframes preview-in { from { opacity: 0; translate: var(--from); } }
+html[data-motion="low"] .hover-card-wrapper > .single-preview { animation: none; }
 .hover-card-wrapper button { cursor: pointer; border: none; text-align: left; }
 .hover-card-wrapper button:focus-visible { outline: 2px solid #007aff; outline-offset: 2px; }
 .single-preview:not(.spot-card) { display: block; padding: 0; }

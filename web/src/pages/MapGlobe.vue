@@ -19,7 +19,7 @@
       </template>
       <PhotoHoverPreview v-if="bubble" ref="preview" :key="bubble.item.key"
         :anchor="bubble.button" :marker="bubble.item.marker" :place="bubblePlace" :group="bubbleCard"
-        :photos="bubble.item.photos" @hold="previewControl.hold" @leave="previewControl.leave"
+        :photos="bubble.item.photos" @hold="previewControl.enterCard" @leave="previewControl.leave"
         @dismiss="dismissBubble" @open="openBubble" />
       <PhotoHoverPreview v-if="showCard && ring?.group.count" :card="card"
         @dismiss="clearHover" @open="openRing" />
@@ -163,6 +163,7 @@ const previewControl = createBubblePreview({
   enabled: () => !!map && !map.isMoving() && markersVisible.value && !onNight.value && !viewerId.value && !opening,
   display: value => { bubble.value = value; refreshBubbleCard() },
   focusCard: () => { void nextTick(() => preview.value?.focusFirst()) },
+  cardBox: () => preview.value?.box(),
   zoom: zoomToItem,
 })
 const pool = createMarkerPool((button, read) => {

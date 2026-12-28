@@ -15,6 +15,7 @@ function fixture() {
     enabled: () => true,
     display: value => { visible = value },
     focusCard: () => { focused++ },
+    cardBox: () => ({ left: -146, right: 146, top: -258, bottom: -40 }),
     zoom: item => {
       if (!item.isCluster || item.photos.every(p => p.longitude === item.marker.longitude)) return false
       zoomed.push(item.count)
@@ -46,25 +47,65 @@ function fixture() {
   return { marker, control, zoomed, count: () => visible?.item.count, focused: () => focused }
 }
 
-test('跨过间隙、擦过相邻气泡再进框时保留原组，回收后旧计时器不能弹框', t => {
+test('鼠标进入立即显示，横移到相邻气泡立即换组，离开后收起', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { marker, count } = fixture()
+  const a = marker(128), b = marker(5), single = marker(1)
+  a.send('pointerenter')
+  assert.equal(count(), 128)
+  a.send('pointermove', { clientX: 20 })
+  a.send('pointerleave', { clientX: 30 })
+  b.send('pointerenter', { clientX: 30 })
+  assert.equal(count(), 5)
+  b.send('pointerleave', { clientX: 60 })
+  single.send('pointerenter', { clientX: 60 })
+  assert.equal(count(), 1)
+  single.send('pointerleave', { clientX: 90 })
+  t.mock.timers.tick(319)
+  assert.equal(count(), 1)
+  t.mock.timers.tick(1)
+  assert.equal(count(), undefined)
+})
+
+test('朝浮框走时擦过相邻气泡保留原组，停下或转向才换，进过浮框后不再按旧方向判断', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { marker, control, count } = fixture()
   const a = marker(128), b = marker(5)
-  a.send('pointerenter')
-  t.mock.timers.tick(300)
-  assert.equal(count(), 128)
-  a.send('pointerleave')
-  t.mock.timers.tick(180)
-  b.send('pointerenter')
-  t.mock.timers.tick(135)
-  b.send('pointerleave')
-  control.hold()
+  function graze() {
+    control.close()
+    a.send('pointerenter')
+    a.send('pointermove', { clientX: 10, clientY: -10 })
+    a.send('pointerleave', { clientX: 20, clientY: -20 })
+    b.send('pointerenter', { clientX: 20, clientY: -20 })
+    assert.equal(count(), 128)
+  }
+  graze()
+  for (let i = 1; i <= 3; i++) {
+    t.mock.timers.tick(60)
+    b.send('pointermove', { clientX: 20 + i * 4, clientY: -20 - i * 4 })
+  }
+  b.send('pointerleave', { clientX: 34, clientY: -36 })
+  t.mock.timers.tick(200) // 停在空隙里
+  control.enterCard()
   t.mock.timers.tick(500)
   assert.equal(count(), 128)
   control.leave()
-  t.mock.timers.tick(350)
-  assert.equal(count(), undefined)
-  b.send('pointerenter')
+  b.send('pointerenter', { clientX: 34, clientY: -36 })
+  assert.equal(count(), 5)
+
+  graze()
+  t.mock.timers.tick(80)
+  assert.equal(count(), 5)
+
+  graze()
+  b.send('pointermove', { clientX: 21, clientY: -20 }) // 手抖
+  assert.equal(count(), 128)
+  b.send('pointermove', { clientX: 26, clientY: -18, buttons: 1 }) // 按住拖动
+  assert.equal(count(), 128)
+  b.send('pointermove', { clientX: 26, clientY: -18 })
+  assert.equal(count(), 5)
+
+  graze()
   b.release()
   t.mock.timers.tick(500)
   assert.equal(count(), undefined)
