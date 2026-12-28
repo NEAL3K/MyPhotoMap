@@ -119,6 +119,7 @@ public sealed class PickLink : IDisposable {
     return status==0 ? "new" : "same";
   }
   public static void Batch() {
+    Console.WriteLine("ready");
     string line;
     while ((line=Console.ReadLine())!=null) {
       try {
@@ -140,7 +141,10 @@ export function safePickPath(file: string) {
     path.posix.basename(path.posix.dirname(file)).toLowerCase() !== 'picked'
 }
 
-export async function windowsLinks(items: LinkCheck[], write: boolean, onResult: (index: number, state: LinkState) => void) {
+export async function windowsLinks(
+  items: LinkCheck[], write: boolean, onResult: (index: number, state: LinkState) => void, signal?: AbortSignal,
+) {
+  signal?.throwIfAborted()
   if (!items.length) return
   if (process.platform !== 'win32' || items.some(x => !safePickPath(x.source) || !/^[0-9:]+$/.test(x.stamp))) throw new Error('不能核实文件路径')
   const cwd = process.env.SystemRoot || 'C:\\Windows'
@@ -149,11 +153,13 @@ export async function windowsLinks(items: LinkCheck[], write: boolean, onResult:
     { cwd, windowsHide: true, stdio: ['pipe','pipe','ignore'] })
   await new Promise<void>((resolve,reject) => {
     let index = 0
+    let ready = false
     const timeout = setTimeout(() => child.kill(), 60000)
     // 每个结果登记好才发下一份，进程退出或登记失败时不会继续建立未登记的链接。
     const next = () => {
       const item = items[index]
-      if (!item) return child.stdin.end()
+      // 断开时只收齐已发出这一项的结果，绝不继续发送后续原片。
+      if (!item || signal?.aborted) return child.stdin.end()
       const action = !write ? 'check' : item.existingOnly ? 'verify' : 'write'
       child.stdin.write(action + ' ' + item.stamp + ' ' + Buffer.from(path.win32.normalize(item.source)).toString('base64') + '\n')
     }
@@ -161,7 +167,12 @@ export async function windowsLinks(items: LinkCheck[], write: boolean, onResult:
     child.stdin.on('error', () => child.kill())
     child.on('error', () => child.kill())
     output.on('line', s => {
-      if (!/^(new|same|conflict|changed|unsafe|failed)$/.test(s) || index >= items.length) return void child.kill()
+      if (!ready && s === 'ready') {
+        ready = true
+        next()
+        return
+      }
+      if (!ready || !/^(new|same|conflict|changed|unsafe|failed)$/.test(s) || index >= items.length) return void child.kill()
       try { onResult(index++, s as LinkState); next() } catch { index = items.length + 1; child.kill() }
     })
     child.on('close', code => {
@@ -169,6 +180,5 @@ export async function windowsLinks(items: LinkCheck[], write: boolean, onResult:
       if (code === 0 && index === items.length) resolve()
       else reject(new Error('未能确认全部结果，请重新核对'))
     })
-    next()
   })
 }

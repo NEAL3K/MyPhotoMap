@@ -2,14 +2,14 @@
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
-                :aria-label="photo.title || '照片查看'" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
+                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #actions>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
                         <button class="pill-btn" :class="{ active: albumPickerOpen || !!albumCount }"
                             :aria-expanded="albumPickerOpen" @click="albumPickerOpen = !albumPickerOpen">
-                            相册{{ albumCount ? ` · ${albumCount}` : '' }}
+                            {{ ui('相册') }}{{ albumCount ? ` · ${albumCount}` : '' }}
                         </button>
                         <AlbumPicker v-if="albumPickerOpen" mode="toggle" variant="viewer" placement="down"
                             align="right" :photo-ids="[photo.id]" @close="albumPickerOpen = false"
@@ -20,8 +20,8 @@
                 <template #icons-before>
                     <!-- 成片开关：旗标，标记后点亮并填充旗面 -->
                     <button class="icon-btn pf-btn" :class="{ active: inPf }"
-                        v-tooltip.bottom.dark="inPf ? '取消成片' : '标为成片'"
-                        :aria-label="inPf ? '取消成片' : '标为成片'" :aria-pressed="inPf" @click="togglePortfolio">
+                        v-tooltip.bottom.dark="inPf ? ui('取消成片') : ui('标为成片')"
+                        :aria-label="inPf ? ui('取消成片') : ui('标为成片')" :aria-pressed="inPf" @click="togglePortfolio">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path class="flag-face" d="M5 4.5h12.5l-2.5 4.25 2.5 4.25H5z" />
                             <path d="M5 21V4" />
@@ -30,20 +30,20 @@
                 </template>
                 <template #icons-after>
                     <button class="icon-btn" :class="{ active: infoOpen }"
-                        aria-label="照片信息" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
+                        :aria-label="ui('照片信息')" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <circle cx="12" cy="12" r="9" />
                             <path d="M12 11v6M12 7.5v.01" />
                         </svg>
                     </button>
                     <button class="icon-btn shortcuts-btn" :class="{ active: shortcutsOpen }"
-                        aria-label="快捷键" :aria-expanded="shortcutsOpen" @click="shortcutsOpen = !shortcutsOpen">
+                        :aria-label="ui('快捷键')" :aria-expanded="shortcutsOpen" @click="shortcutsOpen = !shortcutsOpen">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <rect x="2.5" y="6" width="19" height="12" rx="2" />
                             <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
                         </svg>
                     </button>
-                    <button class="icon-btn" aria-label="关闭" @click="close">
+                    <button class="icon-btn" :aria-label="ui('关闭')" @click="close">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <path d="M6 6l12 12M18 6L6 18" />
                         </svg>
@@ -52,21 +52,22 @@
                 <template #stage-actions>
                     <div v-if="pickIds" class="viewer-picks">
                         <button type="button" class="pill-btn" :class="{ active: pickIds.has(photo.id) }"
-                            :aria-pressed="pickIds.has(photo.id)" aria-label="勾选当前照片"
-                            @click="emit('pick',photo.id)">{{ pickIds.has(photo.id) ? '✓ 已勾选' : '勾选' }}</button>
-                        <button v-if="pickIds.size" type="button" class="pill-btn" aria-label="放入 picked"
-                            @click="emit('put')">放入 picked · {{ pickIds.size }}</button>
-                        <span v-if="placed" class="placed">已放入 {{ placed }}</span>
+                            :aria-pressed="pickIds.has(photo.id)" :aria-label="ui('勾选当前照片')"
+                            @click="emit('pick',photo.id)">{{ pickIds.has(photo.id) ? ui('✓ 已勾选') : ui('勾选') }}</button>
+                        <button v-if="pickIds.size" type="button" class="pill-btn" :aria-label="ui('放入 picked')"
+                            @click="emit('put')">{{ ui('放入 picked') }}</button>
+                        <span v-if="pickIds.size" class="placed">{{ ui('已选 {0}', pickIds.size) }}</span>
+                        <span v-if="placed" class="placed">{{ ui('已放入 {0}', placed) }}</span>
                     </div>
                     <div class="trash-bar">
                         <slot v-if="review" name="review-actions" />
                         <template v-else>
-                            <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="'撤销'" aria-label="撤销放进垃圾桶" @click="undoTrash">
+                            <button v-if="canUndo" type="button" class="can-btn" v-tooltip.top.dark="ui('撤销')" :aria-label="ui('撤销放进垃圾桶')" @click="undoTrash">
                                 <UndoIcon />
                             </button>
-                            <button v-if="inTrash" type="button" class="restore-btn" @click="toggleTrash">恢复</button>
+                            <button v-if="inTrash" type="button" class="restore-btn" @click="toggleTrash">{{ ui('恢复') }}</button>
                             <button v-else ref="canRef" type="button" class="can-btn can" :class="{ 'drag-to': draggingPhoto, over: overCan }"
-                                v-tooltip.top.dark="'放进垃圾桶'" aria-label="放进垃圾桶" @click="toggleTrash">
+                                v-tooltip.top.dark="ui('放进垃圾桶')" :aria-label="ui('放进垃圾桶')" @click="toggleTrash">
                                 <TrashIcon />
                                 <span v-if="trash.count" class="can-count" aria-hidden="true">{{ trash.count }}</span>
                             </button>
@@ -76,7 +77,7 @@
                         :style="{ left: `${ghost.x}px`, top: `${ghost.y}px` }"><img :src="ghost.src" alt="" draggable="false" /></div>
                 </template>
                 <div class="confirm-host">
-                    <ConfirmDialog v-if="askingTrash" title="把这张照片放进垃圾桶？" confirm-label="放进垃圾桶" danger skip-id="trash.put"
+                    <ConfirmDialog v-if="askingTrash" :title="ui('把这张照片放进垃圾桶？')" :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put"
                         @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
                 </div>
 
@@ -88,7 +89,7 @@
                 <!-- 快捷键面板 -->
                 <Transition name="fade">
                     <div v-if="shortcutsOpen" class="shortcuts-panel">
-                        <h3 class="group-title">快捷键</h3>
+                        <h3 class="group-title">{{ ui('快捷键') }}</h3>
                         <div class="shortcut-list">
                             <template v-for="s in shortcutRows" :key="s.id">
                                 <div class="shortcut-keys">
@@ -107,25 +108,25 @@
                      内容超出时内部滚动，上下边缘用渐隐遮罩避免文字被硬切 -->
                 <aside class="sidebar"
                     :class="{ closed: !infoOpen, 'fade-top': scrollFadeTop, 'fade-bottom': scrollFadeBottom }"
-                    :inert="!infoOpen" aria-label="照片信息">
+                    :inert="!infoOpen" :aria-label="ui('照片信息')">
                     <div ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
                         <h2 class="sidebar-title">{{ heading }}</h2>
 
                         <section class="info-group">
-                            <h3 class="group-title">基本信息</h3>
+                            <h3 class="group-title">{{ ui('基本信息') }}</h3>
                             <template v-for="row in basicRows" :key="row.label">
                                 <!-- 地点行：可修改时地名本身就是按钮（虚线下划线提示），点击打开修改地点对话框 -->
                                 <div v-if="row.label === '地点'" class="info-row">
-                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-label">{{ infoLabel(row.label) }}</span>
                                     <span class="info-value">
                                         <button type="button" class="place-name-btn"
                                             :class="{ active: placeDialogOpen, suggested: !!suggestion }" v-tooltip.bottom.dark="placeTip"
                                             @click="placeDialogOpen = true">{{ row.value }}</button>
                                         <span v-if="suggestion" class="place-tag"
-                                            v-tooltip.bottom.dark="`${offsetText(suggestion.offsetMs)}在这里拍过`">推荐</span>
-                                        <span v-else-if="isFilled(photo)" class="place-tag">手动填</span>
-                                        <button v-if="suggestion" type="button" class="place-confirm" aria-label="确认推荐的地点"
-                                            v-tooltip.bottom.dark="`确认（${keyLabel(keyOf('viewer.confirmPlace'))}）`" :disabled="confirming" @click="confirmPlace">
+                                            v-tooltip.bottom.dark="isEnglish ? `Taken here ${offsetText(suggestion.offsetMs)}` : `${offsetText(suggestion.offsetMs)}在这里拍过`">{{ isEnglish ? 'Suggested' : '推荐' }}</span>
+                                        <span v-else-if="isFilled(photo)" class="place-tag">{{ ui('手动填') }}</span>
+                                        <button v-if="suggestion" type="button" class="place-confirm" :aria-label="ui('确认推荐的地点')"
+                                            v-tooltip.bottom.dark="isEnglish ? `Confirm (${keyLabel(keyOf('viewer.confirmPlace'))})` : `确认（${keyLabel(keyOf('viewer.confirmPlace'))}）`" :disabled="confirming" @click="confirmPlace">
                                             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                                                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
                                         </button>
@@ -134,11 +135,11 @@
                                 <!-- 路径行：照片所在文件夹，放不下时省略前面、保留末尾，悬停看全。
                                      图标复制带文件名的完整路径；JPG、RAW 都有时先选哪一个 -->
                                 <div v-else-if="row.label === '路径'" class="info-row">
-                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-label">{{ infoLabel(row.label) }}</span>
                                     <span class="info-value path-value">
                                         <span class="path-text" v-tooltip.bottom.dark="row.value"><bdi>{{ row.value }}</bdi></span>
                                         <button ref="copyBtnRef" type="button" class="copy-btn" :class="{ done: copied }"
-                                            aria-label="复制路径" :aria-haspopup="copyTargets.length > 1 ? 'menu' : undefined"
+                                            :aria-label="ui('复制路径')" :aria-haspopup="copyTargets.length > 1 ? 'menu' : undefined"
                                             :aria-expanded="copyTargets.length > 1 ? copyMenuOpen : undefined"
                                             @click="onCopyClick">
                                             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -150,23 +151,23 @@
                                             </svg>
                                         </button>
                                         <span v-if="copyMenuOpen" ref="copyMenuRef" class="copy-menu" role="menu"
-                                            aria-label="复制哪个文件的路径" @keydown="onCopyMenuKey">
+                                            :aria-label="ui('复制哪个文件的路径')" @keydown="onCopyMenuKey">
                                             <button v-for="t in copyTargets" :key="t.label" type="button" role="menuitem"
                                                 :disabled="!t.path" @click="copyPath(t.path)">{{ t.label }}</button>
                                         </span>
-                                        <span class="sr-only" role="status">{{ copied ? '已复制' : '' }}</span>
+                                        <span class="sr-only" role="status">{{ copied ? ui('已复制') : '' }}</span>
                                     </span>
                                 </div>
                                 <!-- 只有 RAW 的照片：大小下面写明自带预览图的情况 -->
                                 <div v-else-if="row.label === '文件大小' && photo.fileKind === 'raw'" class="info-row">
-                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-label">{{ infoLabel(row.label) }}</span>
                                     <span class="info-value info-value-stack">
                                         {{ row.value }}
                                         <small>{{ rawFileNote || '\u00a0' }}</small>
                                     </span>
                                 </div>
                                 <div v-else class="info-row">
-                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-label">{{ infoLabel(row.label) }}</span>
                                     <span class="info-value">{{ row.value }}</span>
                                 </div>
                             </template>
@@ -174,7 +175,7 @@
 
                         <!-- JPG、RAW 都有的照片：两个文件各自的名称和大小 -->
                         <section v-if="fileRows.length" class="info-group">
-                            <h3 class="group-title">文件</h3>
+                            <h3 class="group-title">{{ ui('文件') }}</h3>
                             <div v-for="row in fileRows" :key="row.name" class="info-row">
                                 <span class="info-value file-name">
                                     {{ row.name }}
@@ -185,17 +186,17 @@
                         </section>
 
                         <section v-if="shootingRows.length" class="info-group">
-                            <h3 class="group-title">拍摄参数</h3>
+                            <h3 class="group-title">{{ ui('拍摄参数') }}</h3>
                             <template v-for="row in shootingRows" :key="row.label">
                                 <div class="info-row">
-                                    <span class="info-label">{{ row.label }}</span>
+                                    <span class="info-label">{{ infoLabel(row.label) }}</span>
                                     <span class="info-value">{{ row.value }}</span>
                                 </div>
                             </template>
                         </section>
 
                         <section v-if="gps" class="info-group">
-                            <h3 class="group-title">拍摄位置</h3>
+                            <h3 class="group-title">{{ ui('拍摄位置') }}</h3>
                             <PhotoMiniMap :latitude="gps.lat" :longitude="gps.lng" :thumbnail-url="photo.thumbnailUrl"
                                 :active="infoOpen" />
                         </section>
@@ -203,16 +204,16 @@
                         <!-- 后期：成片显示修图信息与原片入口；有成片指向的原片显示「未修图」与成片入口 -->
                         <section v-if="postProcess" class="info-group">
                             <h3 class="group-title">
-                                后期
+                                {{ ui('后期') }}
                                 <span v-if="postProcess.basis" class="basis-hint"
                                     v-tooltip.bottom.dark="postProcess.basis">ⓘ</span>
                             </h3>
                             <div v-if="postProcess.software" class="info-row">
-                                <span class="info-label">软件</span>
+                                <span class="info-label">{{ ui('软件') }}</span>
                                 <span class="info-value">{{ postProcess.software }}</span>
                             </div>
                             <div v-if="postProcess.exportTime" class="info-row">
-                                <span class="info-label">导出时间</span>
+                                <span class="info-label">{{ ui('导出时间') }}</span>
                                 <span class="info-value info-value-stack">
                                     {{ postProcess.exportTime }}
                                     <small v-if="postProcess.exportDelay">{{ postProcess.exportDelay }}</small>
@@ -243,6 +244,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish, uiLabel } from '../../composables/uiText'
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
@@ -498,16 +500,19 @@ const shortcutRows = computed(() => {
         if (r.type === 'action') {
             if (r.id === 'viewer.pick' && !props.pickIds) return []
             const a = getAction(r.id)
-            return [{ id: r.id, keys: keyLabel(keyOf(r.id)), desc: a.hint ? `${a.label}（${a.hint}）` : a.label, mouse: false }]
+            const desc = isEnglish.value
+                ? [uiLabel(a.label), a.hint && uiLabel(a.hint)].filter(Boolean).join(' · ')
+                : a.hint ? `${a.label}（${a.hint}）` : a.label
+            return [{ id: r.id, keys: keyLabel(keyOf(r.id)), desc, mouse: false }]
         }
-        const desc = r.type === 'fixed' && r.hint ? `${r.label}：${r.hint}` : r.label
-        return [{ id: `${r.type}-${i}`, keys: r.keys, desc, mouse: r.type === 'mouse' }]
+        const desc = r.type === 'fixed' && r.hint ? `${uiLabel(r.label)}${isEnglish.value ? ': ' : '：'}${uiLabel(r.hint)}` : uiLabel(r.label)
+        return [{ id: `${r.type}-${i}`, keys: uiLabel(r.keys), desc, mouse: r.type === 'mouse' }]
     })
 })
 
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
-    if (!photo.value) return
+    if (!photo.value || e.defaultPrevented || e.isComposing || (e.key === 'Escape' && e.repeat)) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
     if (props.pickOpen || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
     // 输入框聚焦时不响应快捷键
@@ -584,6 +589,13 @@ onUnmounted(() => {
 })
 
 // ---- 信息栏内容 ----
+// 分支判断和行键保留原字段，只有显示文字随语言切换。
+function infoLabel(label: string) {
+    if (isEnglish.value && label === '图库') return 'Library'
+    if (isEnglish.value && label === '地点') return 'Place'
+    return uiLabel(label)
+}
+
 type InfoRow = { label: string; value: string }
 
 const fileName = computed(() => {
@@ -645,11 +657,11 @@ const basicRows = computed<InfoRow[]>(() => {
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
         ['拍摄时间', formatDateTime(localWallTime(p.dateTaken), p.dateTaken)],
-        ['时区', p.tzOffset ? `UTC${p.tzOffset}${p.tzInferred ? '（推断）' : ''}` : ''],
+        ['时区', p.tzOffset ? `UTC${p.tzOffset}${p.tzInferred ? ui('（推断）') : ''}` : ''],
         ['色彩空间', exif.ColorSpace],
         ['国家', p.country],
         ['城市', p.city],
-        ['地点', p.locationName || (suggestion.value ? suggestion.value.name || UNNAMED_PLACE : isUnplaced(p) ? '未标地点' : UNNAMED_PLACE)],
+        ['地点', p.locationName || (suggestion.value ? suggestion.value.name || ui(UNNAMED_PLACE) : isUnplaced(p) ? ui('未标地点') : ui(UNNAMED_PLACE))],
         [photo.value?.manualLat != null ? '手动坐标' : '坐标', gps.value ? `${toDeg(gps.value.lat, 'N', 'S')}, ${toDeg(gps.value.lng, 'E', 'W')}` : ''],
     ])
 })
@@ -658,8 +670,8 @@ const files = computed(() => viewRef.value?.files)
 const rawFileNote = computed(() => {
     const raw = files.value?.raw
     if (!raw) return ''
-    if (!raw.readable) return '读取失败'
-    return raw.preview ? `自带预览图 ${raw.preview.width} × ${raw.preview.height}` : '没有自带预览图'
+    if (!raw.readable) return ui('读取失败')
+    return raw.preview ? `${ui('自带预览图')} ${raw.preview.width} × ${raw.preview.height}` : ui('没有自带预览图')
 })
 
 // JPG、RAW 都有的照片：每个文件一行，RAW 另写自带预览图的尺寸
@@ -740,7 +752,7 @@ async function copyPath(path?: string) {
     const id = photo.value?.id
     const ok = await copyText(path)
     if (!ok) {
-        notify('复制路径失败', true)
+        notify(ui('复制路径失败'), true)
         return
     }
     if (photo.value?.id !== id) return // 复制期间已经换了一张
@@ -772,7 +784,7 @@ watch(() => (photo.value && infoOpen.value && isUnplaced(photo.value) ? photo.va
 
 const placeTip = computed(() => {
     const original = photo.value?.placeOriginalName
-    return original ? `原地名：${original}` : '修改地点'
+    return original ? isEnglish.value ? `Original name: ${original}` : `原地名：${original}` : ui('修改地点')
 })
 
 async function confirmPlace() {
@@ -782,19 +794,19 @@ async function confirmPlace() {
     confirming.value = true
     try {
         const { previous } = await fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }])
-        notify('已确认', false, {
-            label: '撤销',
+        notify(ui('已确认'), false, {
+            label: ui('撤销'),
             run: async () => {
                 try {
                     await restoreFill(previous)
-                    notify('已撤销')
+                    notify(ui('已撤销'))
                 } catch (e: any) {
-                    notify(`撤销失败：${e?.message || String(e)}`, true)
+                    notify(isEnglish.value ? `Undo failed: ${e?.message || String(e)}` : `撤销失败：${e?.message || String(e)}`, true)
                 }
             },
         })
     } catch (e: any) {
-        notify(`确认失败：${e?.message || String(e)}`, true)
+        notify(isEnglish.value ? `Confirmation failed: ${e?.message || String(e)}` : `确认失败：${e?.message || String(e)}`, true)
     } finally {
         confirming.value = false
     }
@@ -833,8 +845,8 @@ const REASON_LABELS: Record<string, string> = {
 }
 
 function reasonLabel(code: string) {
-    if (code.startsWith('software:')) return '修图软件'
-    return REASON_LABELS[code] ?? code
+    if (code.startsWith('software:')) return ui('修图软件')
+    return REASON_LABELS[code] ? uiLabel(REASON_LABELS[code]) : code
 }
 
 // 与服务端修图软件白名单同思路（前端只用来挑出“哪个字符串是修图软件”）
@@ -882,9 +894,9 @@ function formatDelay(from: number | null, to?: string | null) {
     const ms = new Date(to).getTime() - from
     if (!Number.isFinite(ms) || ms <= 0) return ''
     const min = ms / 60_000
-    if (min < 60) return `拍摄后 ${Math.max(1, Math.round(min))} 分钟`
-    if (min < 24 * 60) return `拍摄后 ${Math.round(min / 60)} 小时`
-    return `拍摄后 ${Math.round(min / 1440)} 天`
+    const [n, zh, en] = min < 60 ? [Math.max(1, Math.round(min)), '分钟', 'minute']
+        : min < 24 * 60 ? [Math.round(min / 60), '小时', 'hour'] : [Math.round(min / 1440), '天', 'day']
+    return isEnglish.value ? `${n} ${en}${n === 1 ? '' : 's'} after capture` : `拍摄后 ${n} ${zh}`
 }
 
 // 跳转目标必须在查看器当前的照片列表里，否则切过去会失效，此时不显示卡片
@@ -908,7 +920,7 @@ const postProcess = computed(() => {
             if (!t) continue
             const sw = shortSoftware(t)
             const name = t.title || id
-            cards.push({ id, title: '查看成片', sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
+            cards.push({ id, title: ui('查看成片'), sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
         }
         // 成片都不在当前列表里时没有卡片，整个区块不显示，避免只剩一个空标题
         return cards.length ? { basis: '', software: '', exportTime: '', exportDelay: '', cards } : null
@@ -916,7 +928,7 @@ const postProcess = computed(() => {
 
     if (p.originalPhotoId) {
         const t = linkTarget(p.originalPhotoId)
-        if (t) cards.push({ id: t.id, title: '查看原片', sub: t.title || t.id, thumbnailUrl: t.thumbnailUrl })
+        if (t) cards.push({ id: t.id, title: ui('查看原片'), sub: t.title || t.id, thumbnailUrl: t.thumbnailUrl })
     }
     let reasons: string[] = []
     try {
@@ -924,9 +936,9 @@ const postProcess = computed(() => {
         if (Array.isArray(arr)) reasons = arr.map(String)
     } catch { /* 忽略解析失败 */ }
     const basisItems = [...new Set(reasons.map(reasonLabel))]
-    if (viaDxo(p)) basisItems.push('DxO 中间文件')
+    if (viaDxo(p)) basisItems.push(ui('DxO 中间文件'))
     return {
-        basis: basisItems.length ? `识别依据：${basisItems.join('、')}` : '',
+        basis: basisItems.length ? isEnglish.value ? `Detected by: ${basisItems.join(', ')}` : `识别依据：${basisItems.join('、')}` : '',
         software: softwareChain(p),
         exportTime: p.modifyDate ? formatDateTime(instantWallTime(p.modifyDate, p.tzOffset), p.modifyDate) : '',
         exportDelay: formatDelay(takenMs(p), p.modifyDate),
@@ -1006,6 +1018,9 @@ const postProcess = computed(() => {
     visibility: hidden;
 }
 
+.viewer :deep(.stage:has(~ .viewer-picks)) {
+    padding-bottom: calc(var(--v-seq-h) + 48px);
+}
 .viewer-picks {
     position: absolute;
     left: var(--v-card-gap);
@@ -1027,8 +1042,11 @@ const postProcess = computed(() => {
 }
 .viewer-picks .active { color: #302005; background: #f3d38a; }
 .placed { font-size: 13px; min-height: 0; }
-@media (max-width: 420px) {
+@media (max-width: 590px) {
     .viewer-picks .pill-btn { font-size: 14px; padding-inline: 7px; }
+    .viewer :deep(.stage:has(~ .viewer-picks)) {
+        padding-bottom: calc(var(--v-seq-h) + 82px);
+    }
 }
 .trash-bar {
     position: absolute;
@@ -1163,6 +1181,10 @@ html.dark .confirm-host {
     right: var(--v-card-gap);
     z-index: 3;
     min-width: 240px;
+    max-width: min(520px, 100% - 2 * var(--v-card-gap));
+    max-height: calc(100% - var(--v-top-h) - 24px);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
     padding: 12px 14px;
     border: 1px solid var(--v-border);
     border-radius: 10px;

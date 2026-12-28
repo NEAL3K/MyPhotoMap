@@ -1,0 +1,97 @@
+import { isEnglish, ui } from '../composables/uiText'
+
+// 与接口错误原文精确对应，只在呈现错误时调用。未知响应原样显示，不改服务端判断。
+const messages = new Map([
+  ['正在放入 picked，请稍后重试', 'Adding files to picked. Try again shortly.'],
+  ['图库正在更新，请稍后重试', 'Library update in progress. Try again shortly.'],
+  ['请选择 1 至 10000 张照片和文件格式', 'Select 1 to 10,000 photos and a format.'],
+  ['选片清单无效', 'Invalid photo selection'],
+  ['图库或照片已变化，请刷新后重新选择', 'Library or photos changed. Refresh and select again.'],
+  ['无法确认原片目录，或已在 picked 内', 'Original folder unavailable or already in picked'],
+  ['仅支持 RAW 和 JPEG', 'Only RAW and JPEG are supported'],
+  ['请重新扫描图库，核实原片', 'Rescan the library to verify the original.'],
+  ['已有另一份同名文件，未覆盖', 'A different file has the same name. Nothing overwritten.'],
+  ['原片已变化，请重新扫描', 'Original missing or changed. Scan again.'],
+  ['无法核实路径、文件权限或磁盘格式', 'Could not verify path, file permissions or disk format'],
+  ['无法建立硬链接', 'Could not create hard link'],
+  ['扫描或删除结束后才能放入', 'Wait for scanning or deletion to finish before adding files.'],
+  ['未能核实放入结果，请检查 picked 后重试', 'Could not verify the result. Check picked and try again.'],
+  ['选择或图库已变化，请重新选择', 'Selection or library changed. Select again.'],
+  ['无法核对照片，请重试', 'Could not check the photos. Try again.'],
+  ['未收到结果，请核对 picked 后重试', 'No result received. Check picked before retrying.'],
+  ['未收到响应，请核对 picked 后重试', 'No response. Check picked before retrying.'],
+  ['图库不存在', 'Library not found'],
+  ['找不到新位置的文件夹', 'Folder not found at the new location'],
+  ['这就是现在的位置，请选别的文件夹', 'This is the current location. Choose a different folder.'],
+  ['有扫描等任务在进行，结束后才能重新指定位置', 'Wait for background tasks to finish before changing location.'],
+  ['这个文件夹里没有这个图库的照片', 'This folder contains no photos from this library.'],
+  ['文件夹当前无法访问', 'Folder unavailable'],
+  ['列表里没有这个文件', 'File not listed'],
+  ['文件已不在原位置', 'File no longer in its original location'],
+  ['路径格式错误', 'Invalid path format'],
+  ['指定的路径不是一个文件夹，请提供有效的文件夹路径', 'The path is not a folder. Enter a valid folder path.'],
+  ['指定的路徑不是一個文件夾，請提供有效的文件夾路徑', 'The path is not a folder. Enter a valid folder path.'],
+  ['請在掃描時輸入要掃描的文件夾完整路徑', 'Enter the full path to the folder to scan.'],
+  ['这个文件夹已经在扫描了，可以在设置按钮里查看进度', 'This folder is already being scanned. Check progress in the settings menu.'],
+  ['这个图库的地名任务已在进行', 'Place lookup already in progress for this library'],
+  ['正在删除照片，请等结束后再移除图库', 'Wait for photo deletion to finish before removing the library.'],
+  ['正在扫描，请等扫描结束后再移除', 'Wait for the scan to finish before removing the library.'],
+  ['正在更新地名，请等结束后再移除', 'Wait for place names to update before removing the library.'],
+  ['无法确认是普通文件', 'Could not verify this is a regular file'],
+  ['不能删除文件夹', 'Folders cannot be deleted'],
+  ['不能删除符号链接', 'Symbolic links cannot be deleted'],
+  ['图库在目录联接下，请重新指定到真实位置', 'The library uses a directory junction. Select the actual folder.'],
+  ['文件只在云端，请先下载到本机', 'Cloud-only file. Download it to this device first.'],
+  ['文件配对有变化，请先恢复照片，再放进垃圾桶', 'File pairing changed. Restore the photo, then move it to trash again.'],
+  ['无法确认文件是否已放入 Windows 回收站', 'Could not confirm whether the file reached the Windows Recycle Bin'],
+  ['Windows 回收站空间不足', 'Not enough space in the Windows Recycle Bin'],
+  ['文件路径太长', 'File path too long'],
+  ['文件名或文件夹名以点或空格结尾', 'File or folder name ends with a dot or space'],
+  ['找不到要保留的文件', 'The file to keep was not found'],
+  ['要保留的文件有变化', 'The file to keep has changed'],
+  ['无法读取要保留的文件', 'Could not read the file to keep'],
+  ['文件有变化，请恢复照片并重新扫描', 'File changed. Restore the photo and scan again.'],
+  ['所在位置不支持 Windows 回收站', 'This location does not support the Windows Recycle Bin'],
+  ['找不到文件', 'File not found'],
+  ['文件正在被其他软件使用', 'File in use by another app'],
+  ['没有删除权限', 'No permission to delete'],
+  ['放入 Windows 回收站失败', 'Could not move file to the Windows Recycle Bin'],
+  ['照片不存在', 'Photo not found'],
+  ['正在删除这张照片，请等删除结束后再恢复', 'Deletion in progress. Wait until it finishes before restoring.'],
+  ['垃圾桶里的照片有变化，请重新确认', 'Trash contents changed. Confirm again.'],
+  ['文件类型无效', 'Invalid file type'],
+  ['没有可删除的文件', 'No files to delete'],
+  ['正在删除', 'Deletion in progress'],
+  ['相册不存在', 'Album not found'],
+  ['相册名称不能为空', 'Enter an album name'],
+  ['预设名称不能为空', 'Enter a preset name'],
+  ['已有同名预设', 'A preset with this name already exists'],
+  ['预设不存在', 'Preset not found'],
+  ['未找到相册', 'Album not found'],
+  ['未知错误', 'Unknown error'],
+])
+
+export function displayError(text: string): string {
+  if (!isEnglish.value || !text) return text
+  const known = messages.get(text)
+  if (known) return known
+  const warning = /^(?:删除已停止，已放入回收站 (\d+) 个文件。)?无法确认「(.+)」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。(后续文件未删除。)?$/u.exec(text)
+  if (warning) {
+    const prefix = warning[1] ? ui('删除已停止，已放入回收站 {0} 个文件。', warning[1]) : ''
+    const detail = ui('无法确认「{0}」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。', warning[2])
+    return prefix + detail + (warning[3] ? ' Remaining files were not deleted.' : '')
+  }
+  const path = /^(?:请提供完整的绝对路径（例如：|請提供完整的絕對路徑（例如：)(.+)）$/u.exec(text)
+  if (path) return 'Enter a full path, such as ' + path[1].replace(' 或 ', ' or ')
+  return text.replace(/^相册名称不能超过 (\d+) 个字符$/, 'Album name cannot exceed $1 characters')
+    .replace(/^和图库「(.+)」重叠，请选别的文件夹$/u, 'Overlaps with library “$1”. Choose another folder.')
+    .replace(/^找不到指定的(?:文件夹|文件夾)：(.+)$/u, 'Folder not found: $1')
+    .replace(/^(?:无法访问文件夹|无法读取文件夹|無法訪問文件夾)：(.+)，(?:请检查文件夹权限|請檢查文件夾權限)$/u, 'Check access permissions for folder: $1')
+    .replace(/^读取文件夹列表失败：(.+)$/u, 'Could not list folders: $1')
+    .replace(/^预设名称不能超过 (\d+) 个字符$/, 'Preset name cannot exceed $1 characters')
+    .replace(/^预设不存在：(.+)$/u, 'Preset not found: $1')
+    .replace(/^封面照片不存在：(.+)$/u, 'Cover photo not found: $1')
+    .replace(/^说明不能超过 (\d+) 个字符$/, 'Description cannot exceed $1 characters')
+    .replace(/^一次最多 (\d+) 张$/, 'Select at most $1 photos')
+    .replace(/^请求失败（(\d+)）$/, 'Request failed ($1)')
+}

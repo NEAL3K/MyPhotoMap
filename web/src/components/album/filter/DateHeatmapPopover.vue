@@ -2,51 +2,51 @@
   <div class="dh" @pointerup="endDrag" @pointercancel="endDrag">
     <div class="dh-top">
       <div class="dh-quick">
-        <button type="button" class="dh-pill" @click="pickRecent(30)">最近 30 天</button>
-        <button type="button" class="dh-pill" @click="pickThisYear">今年</button>
-        <button type="button" class="dh-pill" :class="{ active: customMode }" @click="toggleCustom">自定义起止</button>
+        <button type="button" class="dh-pill" @click="pickRecent(30)">{{ ui('最近 30 天') }}</button>
+        <button type="button" class="dh-pill" @click="pickThisYear">{{ ui('今年') }}</button>
+        <button type="button" class="dh-pill" :class="{ active: customMode }" @click="toggleCustom">{{ ui('自定义起止') }}</button>
       </div>
-      <button type="button" class="dh-clear" :style="hasAnyDate ? undefined : { visibility: 'hidden' }" :tabindex="hasAnyDate ? 0 : -1" @click="clearDate">清空</button>
+      <button type="button" class="dh-clear" :style="hasAnyDate ? undefined : { visibility: 'hidden' }" :tabindex="hasAnyDate ? 0 : -1" @click="clearDate">{{ ui('清空') }}</button>
     </div>
 
     <!-- 自定义起止：跨度长时直接填 -->
     <div v-if="customMode" class="dh-custom">
       <label class="dh-date-field">
-        <span class="dh-sub">从</span>
+        <span class="dh-sub">{{ ui('从') }}</span>
         <input
           type="date"
           class="dh-input"
           :value="customFrom"
           :max="customTo || undefined"
-          aria-label="开始日期"
+          :aria-label="ui('开始日期')"
           @input="onCustomChange('from', $event)"
         />
       </label>
       <label class="dh-date-field">
-        <span class="dh-sub">到</span>
+        <span class="dh-sub">{{ ui('到') }}</span>
         <input
           type="date"
           class="dh-input"
           :value="customTo"
           :min="customFrom || undefined"
-          aria-label="结束日期"
+          :aria-label="ui('结束日期')"
           @input="onCustomChange('to', $event)"
         />
       </label>
-      <p v-if="customFrom && customTo && customFrom > customTo" class="dh-err">开始日期要早于结束日期</p>
-      <p v-else class="dh-tip">只填一端表示不设下限或上限。</p>
+      <p v-if="customFrom && customTo && customFrom > customTo" class="dh-err">{{ ui('开始日期要早于结束日期') }}</p>
+      <p v-else class="dh-tip">{{ ui('只填一端表示不设下限或上限。') }}</p>
     </div>
 
     <!-- 日历热力图：按年分组，每月一个小格 -->
-    <div v-else class="dh-scroll" role="group" aria-label="按日历选择日期">
-      <p v-if="!years.length" class="dh-empty">照片库中没有带日期的照片。</p>
+    <div v-else class="dh-scroll" role="group" :aria-label="ui('按日历选择日期')">
+      <p v-if="!years.length" class="dh-empty">{{ ui('照片库中没有带日期的照片。') }}</p>
       <section v-for="y in years" :key="y.year" class="dh-year">
         <div class="dh-year-head">
           <button
             type="button"
             class="dh-fold"
             :aria-expanded="isYearOpen(y.year)"
-            :aria-label="`${isYearOpen(y.year) ? '收起' : '展开'} ${y.year} 年`"
+            :aria-label="ui('{0} {1} 年', ui(isYearOpen(y.year) ? '折叠' : '展开'), y.year)"
             @click="toggleYearOpen(y.year)"
           >
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" :class="{ open: isYearOpen(y.year) }">
@@ -61,9 +61,9 @@
             :disabled="!y.selectableDays.length"
             @click="toggleBatch(y.selectableDays)"
           >
-            {{ isAllSelected(y.selectableDays) ? '取消全年' : '选整年' }}
+            {{ isAllSelected(y.selectableDays) ? ui('取消全年') : ui('选整年') }}
           </button>
-          <span class="dh-year-count">{{ y.totalCount }} 张</span>
+          <span class="dh-year-count">{{ ui('{0} 张', y.totalCount) }}</span>
         </div>
 
         <div v-if="isYearOpen(y.year)" class="dh-months">
@@ -75,7 +75,7 @@
               :disabled="!m.selectableDays.length"
               @click="toggleBatch(m.selectableDays)"
             >
-              <span>{{ m.month }} 月</span>
+              <span>{{ ui('{0} 月', m.month) }}</span>
               <span class="dh-month-n">{{ m.totalCount }}</span>
             </button>
             <div class="dh-weekdays" aria-hidden="true">
@@ -105,17 +105,18 @@
     </div>
 
     <div v-if="!customMode" class="dh-foot">
-      <span class="dh-tip">单击选日 · Shift+单击选区间 · 拖动连选 · 点月份或年份整选</span>
+      <span class="dh-tip">{{ ui('单击选日 · Shift+单击选区间 · 拖动连选 · 点月份或年份整选') }}</span>
       <span class="dh-legend" aria-hidden="true">
-        <span>少</span>
+        <span>{{ ui('少') }}</span>
         <i class="lvl-1"></i><i class="lvl-2"></i><i class="lvl-3"></i><i class="lvl-4"></i>
-        <span>多</span>
+        <span>{{ ui('多') }}</span>
       </span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../../composables/uiText'
 /**
  * 日期编辑浮层：按年分组的日历热力图 + 顶部快捷项（最近 30 天、今年、自定义起止）。
  * 每天按照片数分 4 档深浅着色，当前条件下 0 张的日子变灰不可点。
@@ -132,7 +133,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ (e: 'change', next: PhotoFilter): void }>()
 
-const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
+const WEEKDAYS = computed(() => isEnglish.value ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] : ['一', '二', '三', '四', '五', '六', '日'])
 
 const customMode = ref(false)
 const customFrom = ref(props.filter.dateFrom ?? '')
@@ -262,8 +263,8 @@ function isAllSelected(days: string[]): boolean {
 
 function cellTooltip(cell: Cell): string {
   const [, m, d] = cell.day.split('-').map(Number)
-  if (cell.count === 0) return `${m} 月 ${d} 日 · 0 张`
-  return cell.topCity ? `${m} 月 ${d} 日 · ${cell.topCity} · ${cell.count} 张` : `${m} 月 ${d} 日 · ${cell.count} 张`
+  if (cell.count === 0) return ui('{0} 月 {1} 日 · 0 张', m, d)
+  return cell.topCity ? ui('{0} 月 {1} 日 · {2} · {3} 张', m, d, cell.topCity, cell.count) : ui('{0} 月 {1} 日 · {2} 张', m, d, cell.count)
 }
 
 function commitRanges(ranges: DateRange[]) {

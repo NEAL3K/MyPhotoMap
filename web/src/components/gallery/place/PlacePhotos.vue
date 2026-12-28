@@ -1,50 +1,50 @@
 <template>
-  <section class="pe-mid" aria-label="照片">
+  <section class="pe-mid" :aria-label="ui('照片')">
     <div class="pe-map-frame" :class="{ expanded }">
       <slot />
-      <button type="button" class="pe-map-action pe-expand" :aria-expanded="expanded" :aria-label="expanded ? '收起地图' : '展开地图'" @click="expanded = !expanded">{{ expanded ? '收起地图' : '展开地图' }}</button>
+      <button type="button" class="pe-map-action pe-expand" :aria-expanded="expanded" :aria-label="expanded ? ui('收起地图') : ui('展开地图')" @click="expanded = !expanded">{{ expanded ? ui('收起地图') : ui('展开地图') }}</button>
     </div>
     <div v-show="!expanded" ref="countRow" class="pe-count-row">
-      <span>已选 {{ picked.size }} 张</span>
-      <button type="button" class="pe-link" :aria-label="allPicked ? '取消全选' : '全选'" @click="toggleAll">{{ allPicked ? '取消全选' : '全选' }}</button>
+      <span>{{ isEnglish ? `${picked.size} selected` : `已选 ${picked.size} 张` }}</span>
+      <button type="button" class="pe-link" :aria-label="allPicked ? ui('取消全选') : ui('全选')" @click="toggleAll">{{ allPicked ? ui('取消全选') : ui('全选') }}</button>
     </div>
     <div v-show="!expanded" ref="grid" class="pe-grid">
       <div v-for="(item, i) in photos" :key="item.id" class="pe-tile">
-        <button type="button" class="pe-select-photo" :aria-label="`选择第 ${i + 1} 张`" :aria-pressed="picked.has(item.id)"
+        <button type="button" class="pe-select-photo" :aria-label="isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`" :aria-pressed="picked.has(item.id)"
           @click="wanted = item.id; toggle(item.id)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
-          <span v-if="item.different" class="pe-thumb-name">{{ item.name || UNNAMED_PLACE }}</span>
+          <span v-if="item.different" class="pe-thumb-name">{{ item.name || ui(UNNAMED_PLACE) }}</span>
           <span v-if="picked.has(item.id)" class="pe-check" aria-hidden="true">✓</span>
         </button>
-        <button type="button" class="pe-zoom" aria-label="看大图" v-tooltip="'看大图'" @click="open(item.id)">
+        <button type="button" class="pe-zoom" :aria-label="ui('看大图')" v-tooltip="ui('看大图')" @click="open(item.id)">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>
         </button>
       </div>
     </div>
-    <dialog ref="dialog" class="pe-lightbox" aria-label="看大图" @close="viewing = false">
-    <PhotoView v-if="viewing && photoId" :key="setKey" ref="viewRef" class="pe-view" tabindex="-1" role="group" :aria-label="`第 ${index + 1} 张，共 ${photos.length} 张`"
+    <dialog ref="dialog" class="pe-lightbox" :aria-label="ui('看大图')" @close="viewing = false">
+    <PhotoView v-if="viewing && photoId" :key="setKey" ref="viewRef" class="pe-view" tabindex="-1" role="group" :aria-label="isEnglish ? `Photo ${index + 1} of ${photos.length}` : `第 ${index + 1} 张，共 ${photos.length} 张`"
       :photos="views" :photo-id="photoId" :thumb-tip="(p) => byId.get(p.id)?.label ?? ''" @select="(id) => (wanted = id)" @notice="(text, error) => emit('notice', text, error)">
       <template #actions>
         <div v-if="current" class="pe-caption">
-          <strong v-tooltip.bottom="current.name || ''">{{ current.name || UNNAMED_PLACE }}</strong>
-          <span v-if="current.named">手动命名</span>
+          <strong v-tooltip.bottom="current.name || ''">{{ current.name || ui(UNNAMED_PLACE) }}</strong>
+          <span v-if="current.named">{{ isEnglish ? 'Custom name' : '手动命名' }}</span>
         </div>
       </template>
       <template #icons-after>
-        <button type="button" class="icon-btn" aria-label="关闭大图" v-tooltip.bottom="'关闭大图'" @click="dialog?.close()">
+        <button type="button" class="icon-btn" :aria-label="ui('关闭大图')" v-tooltip.bottom="ui('关闭大图')" @click="dialog?.close()">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
         </button>
       </template>
       <template #strip-top>
         <div class="pe-count-row">
-          <button type="button" class="pe-link" :aria-pressed="picked.has(photoId)" aria-label="选择当前照片" @click="toggle(photoId)">{{ picked.has(photoId) ? '取消选择' : '选择此照片' }}</button>
-          <span>已选 {{ picked.size }} 张</span>
+          <button type="button" class="pe-link" :aria-pressed="picked.has(photoId)" :aria-label="ui('选择当前照片')" @click="toggle(photoId)">{{ picked.has(photoId) ? ui('取消选择') : ui('选择此照片') }}</button>
+          <span>{{ isEnglish ? `${picked.size} selected` : `已选 ${picked.size} 张` }}</span>
         </div>
       </template>
       <template #thumb="{ photo, active }">
         <span class="pe-marks">
-          <span v-if="byId.get(photo.id)?.different" class="pe-thumb-name" aria-hidden="true">{{ byId.get(photo.id)?.name || UNNAMED_PLACE }}</span>
-          <button type="button" class="pe-tick" :tabindex="active ? 0 : -1" :aria-pressed="picked.has(photo.id)" :aria-label="`选择第 ${order.get(photo.id)! + 1} 张`" @click="toggle(photo.id)">
+          <span v-if="byId.get(photo.id)?.different" class="pe-thumb-name" aria-hidden="true">{{ byId.get(photo.id)?.name || ui(UNNAMED_PLACE) }}</span>
+          <button type="button" class="pe-tick" :tabindex="active ? 0 : -1" :aria-pressed="picked.has(photo.id)" :aria-label="isEnglish ? `Select photo ${order.get(photo.id)! + 1}` : `选择第 ${order.get(photo.id)! + 1} 张`" @click="toggle(photo.id)">
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
           </button>
         </span>
@@ -55,6 +55,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../../composables/uiText'
+import { placeFailure } from './placeText'
 /** 「地点」中间的看图部分：和照片查看器是同一个组件，缩略图上多一个勾选圆圈 */
 import { nextTick, computed, ref, shallowRef, watch } from 'vue'
 import { requestPhotos, type Photo } from '../../../stores/photos'
@@ -130,7 +132,7 @@ async function load(ids: string[]) {
     details.value = next
   } catch (e: any) {
     ids.forEach((id) => asked.delete(id))
-    emit('notice', `读取照片失败：${e?.message || String(e)}`, true)
+    emit('notice', placeFailure('读取照片失败', e), true)
   }
 }
 

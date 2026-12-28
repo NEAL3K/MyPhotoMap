@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 import { mutate } from '../utils/albumsApi'
+import { coalesce } from '../utils/photoSync'
 import { useAppEvents } from './appEvents'
 
 export type PickMode = 'raw' | 'jpeg' | 'both'
@@ -8,8 +9,7 @@ type Problem = { id: string; name: string; reason: string }
 export type Preview = { files: { id: string; name: string; kind: string; fallback: boolean }[]; problems: Problem[] }
 export type Result = { added: number; existing: number; problems: Problem[] }
 
-export async function pickRequest<T>(action: 'preview' | 'put' | 'status', body?: unknown): Promise<T> {
-  const controller = new AbortController()
+export async function pickRequest<T>(action: 'preview' | 'put' | 'status', body?: unknown, controller = new AbortController()): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -25,17 +25,18 @@ export async function pickRequest<T>(action: 'preview' | 'put' | 'status', body?
 
 export function usePlaced() {
   const placed = shallowRef(new Map<string, string>())
-  let seq = 0
-  async function refreshPlaced() {
-    const mine = ++seq
+  let disposed = false
+  // 服务端推送和当前窗口的操作结果可能同时到达，只核对一次文件身份。
+  const refreshPlaced = coalesce(async () => {
+    if (disposed) return
     try {
       const list = await pickRequest<{ id: string; kind: string }[]>('status')
-      if (seq !== mine) return
+      if (disposed) return
       const byPhoto = new Map<string,string>()
       for (const f of list) byPhoto.set(f.id, byPhoto.has(f.id) ? 'RAW + JPEG' : f.kind)
       placed.value = byPhoto
-    } catch { if (mine === seq) placed.value = new Map() }
-  }
+    } catch { placed.value = new Map() }
+  }, 80)
   useAppEvents(e => {
     if (e.type === 'picks-changed' || e.type === 'reconnected' || e.type === 'photos-changed' && !e.photos) void refreshPlaced()
   })
@@ -43,6 +44,6 @@ export function usePlaced() {
     void refreshPlaced()
     window.addEventListener('focus', refreshPlaced)
   })
-  onUnmounted(() => { seq++; window.removeEventListener('focus', refreshPlaced) })
+  onUnmounted(() => { disposed = true; window.removeEventListener('focus', refreshPlaced) })
   return { placed, refreshPlaced }
 }

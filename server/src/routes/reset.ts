@@ -1,6 +1,7 @@
 import { resetConfirmGeneration } from '../services/confirmSkip'
 import { Router } from 'express'
 import { hasActiveTask } from '../services/tasks'
+import { changingLibrary } from './picks'
 import { resetDatabase } from '../services/reset'
 import { broadcastEvent, broadcastLibraryChanged } from '../services/websocket'
 
@@ -10,7 +11,7 @@ resetRouter.post('/', async (req, res) => {
   if (hasActiveTask('delete')) return res.status(409).json({ error: '正在删除照片，请等结束后再重置数据库' })
   try {
     console.log('📢 收到数据库重置请求...')
-    const result = await resetDatabase()
+    const result = await changingLibrary(resetDatabase)
 
     if (result.success) {
       resetConfirmGeneration()

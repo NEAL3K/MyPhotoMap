@@ -1,3 +1,4 @@
+import { ui } from '../../composables/uiText'
 // 「地点」界面里不涉及显示的规则：默认勾选哪些照片、保存时改整组还是只改勾选的、保存后跳到哪一组
 
 type NamedPhoto = {
@@ -32,9 +33,9 @@ export type NamePlan = { ids: string[] } | { blocked: string }
 
 export function planSave(photos: readonly NamedPhoto[], picked: ReadonlySet<string>, name: string | null): NamePlan {
   const chosen = photos.filter(p => picked.has(p.id))
-  if (!chosen.length) return { blocked: '先勾选照片' }
-  if (!name) return { blocked: '先选择地点' }
-  if (chosen.every(p => p.locationName === name)) return { blocked: '地名没有变化' }
+  if (!chosen.length) return { blocked: ui('先勾选照片') }
+  if (!name) return { blocked: ui('先选择地点') }
+  if (chosen.every(p => p.locationName === name)) return { blocked: ui('地名没有变化') }
   return { ids: chosen.map(p => p.id) }
 }
 

@@ -12,19 +12,27 @@ let changing = 0
 export const guardPickWrite: RequestHandler = (req, res, next) => {
   if (['GET','HEAD','OPTIONS'].includes(req.method)) return next()
   if (writing) return res.status(409).json({ error: '正在放入 picked，请稍后重试' })
-  changing++
-  res.once('close', () => { changing-- })
   next()
+}
+
+// 必须等异步写入本身结束才释放，不能以浏览器断开时间为准。
+export async function changingLibrary<T>(change: () => Promise<T>) {
+  changing++
+  try { return await change() }
+  finally { changing-- }
 }
 picksRouter.use(requireToken)
 picksRouter.get('/', route(async (_req, res) => res.json(await pickStatus())))
 picksRouter.post('/preview', route((req, res) => res.json(previewPicks(req.body))))
 picksRouter.post('/', route(async (req, res) => {
   if (changing || writing) throw new ApiError(409, '图库正在更新，请稍后重试')
+  if (res.destroyed) return
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
   writing = true
   try {
-    const result = await putPicks(req.body)
-    res.json(result)
+    const result = await putPicks(req.body, controller.signal)
+    if (!res.destroyed) res.json(result)
   } finally {
     writing = false
     broadcastEvent({ type: 'picks-changed' })

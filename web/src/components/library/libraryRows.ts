@@ -1,3 +1,4 @@
+import { ui } from '../../composables/uiText'
 /** 图库侧栏的行什么时候该重读、哪些行是新插进来的。占位行本身和它的位置由后端给（listLibraries） */
 import { samePath } from '../../utils/folderPath'
 
@@ -43,7 +44,7 @@ const GIVE_UP_AFTER = 3
 /** 没有进行中扫描任务的一行，是否还要显示扫描状态；null 表示照常显示张数 */
 export function rowScanStatus(l: Row, unread: Task[], failures: number): string | null {
   if (!l.pending && !unread.some((t) => samePath(t.target, l.root))) return null
-  if (failures < GIVE_UP_AFTER) return '正在扫描'
+  if (failures < GIVE_UP_AFTER) return ui('正在扫描')
   // 占位行没有可退回的张数
-  return l.pending ? '读取失败' : null
+  return l.pending ? ui('读取失败') : null
 }

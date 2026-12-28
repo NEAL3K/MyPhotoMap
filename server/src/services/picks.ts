@@ -130,7 +130,7 @@ const reasons: Record<Exclude<LinkState,'new'|'same'>,string> = {
   unsafe: '无法核实路径、文件权限或磁盘格式', failed: '无法建立硬链接',
 }
 
-export async function putPicks(body: unknown) {
+export async function putPicks(body: unknown, signal?: AbortSignal) {
   if (hasActiveTask(['scan','delete'])) throw new ApiError(409, '扫描或删除结束后才能放入')
   const { files, problems } = plan(body)
   const save = getDB().prepare(`INSERT INTO pick_links(source,identity,managed) VALUES(?,?,?)
@@ -148,7 +148,7 @@ export async function putPicks(body: unknown) {
         if (state === 'new') added++
         else existing++
       } else problems.push({ id, name: nameOf(source), reason: reasons[state] })
-    })
+    }, signal)
   } catch { throw new ApiError(503, '未能核实放入结果，请检查 picked 后重试') }
   return { added, existing, problems }
 }

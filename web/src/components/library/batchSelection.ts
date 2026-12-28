@@ -1,3 +1,4 @@
+import { ui, isEnglish } from '../../composables/uiText'
 import { PREVIEW_MODE_COPY } from './libraryCachePlan'
 import type { EvictionCopy } from './previewEviction'
 import { keyOf, nameOf, type LibraryInfo, type PreviewMode } from './types'
@@ -29,12 +30,12 @@ const NAMES_SHOWN = 5
 /** 批量改方式的确认框；需要清理预览时写在同一个框里 */
 export function rowModeConfirm(targets: LibraryInfo[], mode: PreviewMode, eviction: EvictionCopy | null): ModeConfirm {
   const label = PREVIEW_MODE_COPY[mode].label
-  const names = targets.slice(0, NAMES_SHOWN).map(nameOf).join('、')
-  const rest = targets.length > NAMES_SHOWN ? ` 等 ${targets.length} 个` : ''
+  const names = targets.slice(0, NAMES_SHOWN).map(nameOf).join(isEnglish.value ? ', ' : '、')
+  const rest = targets.length > NAMES_SHOWN ? ui(' 等 {0} 个', targets.length) : ''
   return {
-    title: `把 ${targets.length} 个图库改成${label}？`,
-    paragraphs: [...(eviction ? [`${eviction.title}。${eviction.body}`] : []), `修改的图库：${names}${rest}。`],
-    confirmText: `改成${label}`,
+    title: ui('把 {0} 个图库改成{1}？', targets.length, label),
+    paragraphs: [...(eviction ? [`${eviction.title}。${eviction.body}`] : []), ui('修改的图库：{0}{1}。', names, rest)],
+    confirmText: ui('改成{0}', label),
     danger: !!eviction,
   }
 }

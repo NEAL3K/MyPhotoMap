@@ -544,6 +544,10 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
   try {
     // 读取文件状态
     const stat = await fsp.stat(file, { bigint: true })
+    // 普通 stat 的 Date 按秒和纳秒之和四舍五入，BigIntStats.mtime 却会截断。
+    // 与原扫描、搬移及回收站校验保持一致。选片另用未经舍入的文件时间。
+    const ns = stat.mtimeNs
+    const mtime = new Date(Math.round(Number(ns / 1000000000n) * 1000 + Number(ns % 1000000000n) / 1e6))
 
     // 存储键使用完整路径，确保跨磁盘唯一性
     const storageKey = absPath
@@ -565,7 +569,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     const expectedPreviewAbs = path.join(PATHS.PREVIEWS_BASE_PATH, expectedPreviewName)
     const expectedThumbAbs = path.join(PATHS.THUMBS_BASE_PATH, expectedThumbName)
 
-    const sameMeta = existing && !switched && existing.fileSize === Number(stat.size) && existing.lastModified === stat.mtime.toISOString()
+    const sameMeta = existing && !switched && existing.fileSize === Number(stat.size) && existing.lastModified === mtime.toISOString()
     const existingThumbName = existing?.thumbnailKey || expectedThumbName
     const hasThumb = fs.existsSync(path.join(PATHS.THUMBS_BASE_PATH, existingThumbName))
 
@@ -582,7 +586,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
     // 需要处理：直接传文件路径（性能优化）
     const { exif, metadata, editSignals, sequenceSignals, tags, small, view, noPreview } = await readPhotoSource(file, gates)
     timers.exifEnd = performance.now();
-    const captureTime = await readCaptureTime(file, tags, stat.mtime)
+    const captureTime = await readCaptureTime(file, tags, mtime)
     // 按真实内容判断类型（扩展名可能是错的）
     const mimeType = view ? RAW_MIME : detectMimeType(metadata) ?? null
     const isHeic = mimeType === IMG_HEIC
@@ -675,7 +679,7 @@ async function processPhotoFile(file: string, base: string, previewMode: Preview
       storageKey,
       thumbnailKey: thumbName,
       fileSize: Number(stat.size),
-      lastModified: stat.mtime.toISOString(),
+      lastModified: mtime.toISOString(),
       originalUrl,
       // ?v= 为缩略图内容版本，重新生成后 URL 变化，浏览器长期缓存随之失效
       thumbnailUrl: `/thumb/${thumbName}?v=${thumbnailVersion}`,

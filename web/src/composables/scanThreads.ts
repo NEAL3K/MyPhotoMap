@@ -1,3 +1,4 @@
+import { ui } from './uiText'
 /**
  * 扫描线程数的全局共享状态：设置页、添加图库确认页、重新扫描内联面板、批量重新扫描共用同一份。
  * HEIC 同时解码数一起放在这里：它不超过扫描线程数，只在设置页调。
@@ -101,7 +102,7 @@ export async function loadScanThreads(force = false): Promise<ScanThreadsState> 
         loaded.value = true
       }
     } catch (e: any) {
-      error.value = `读取失败：${e?.message || e}`
+      error.value = ui('读取失败：{0}', e?.message || e)
     } finally {
       inflight = null
     }
@@ -134,7 +135,7 @@ export async function saveScanThreads(value: number): Promise<number> {
     loaded.value = true
     return threadCount.value
   } catch (e: any) {
-    error.value = `保存失败：${e?.message || e}`
+    error.value = ui('保存失败：{0}', e?.message || e)
     throw e
   } finally {
     saving.value = false
@@ -157,7 +158,7 @@ export async function saveHeicDecodes(): Promise<void> {
     apply(data)
   } catch (e: any) {
     heicChoice.value = savedHeicChoice
-    heicError.value = `保存失败：${e?.message || e}`
+    heicError.value = ui('保存失败：{0}', e?.message || e)
   } finally {
     heicSaving.value = false
   }

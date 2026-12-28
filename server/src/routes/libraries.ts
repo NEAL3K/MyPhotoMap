@@ -9,6 +9,7 @@ import { requireToken } from '../middleware/auth'
 import { broadcastEvent, broadcastLibraryChanged } from '../services/websocket'
 import { listScanErrors, revealScanError } from '../services/scanErrors'
 import { getLibraryFolderTree } from '../services/folderTree'
+import { changingLibrary } from './picks'
 import { applyRelocate, checkRelocate, RelocateError } from '../services/libraryRelocate'
 
 export const librariesRouter = Router()
@@ -260,7 +261,7 @@ librariesRouter.post('/relocate', async (req, res) => {
   const p = parseRelocateBody(req.body)
   if ('error' in p) return res.status(400).json({ error: p.error })
   try {
-    res.json(await applyRelocate(p.root, p.newRoot))
+    res.json(await changingLibrary(() => applyRelocate(p.root, p.newRoot)))
     broadcastLibraryChanged()
   } catch (e: any) {
     sendRelocateError(res, e)

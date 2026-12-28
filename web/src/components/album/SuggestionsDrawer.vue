@@ -7,85 +7,85 @@
     <Transition name="sg-slide">
       <aside v-if="open" ref="panelRef" class="sg-panel" role="dialog" aria-modal="true" aria-labelledby="sg-title" tabindex="-1">
         <header class="sg-head">
-          <button v-if="detail" type="button" class="sg-icon" aria-label="返回建议" @click="detail = null">
+          <button v-if="detail" type="button" class="sg-icon" :aria-label="ui('返回建议')" @click="detail = null">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
           <div class="sg-titles">
-            <h2 id="sg-title">{{ detail ? '收入相册' : '建议' }}</h2>
+            <h2 id="sg-title">{{ detail ? ui('收入相册') : ui('建议') }}</h2>
             <p v-if="!detail && loaded" class="sg-sub">{{ subtitle }}</p>
-            <p v-else-if="detail" class="sg-sub">{{ detail.draft.presetName }}</p>
+            <p v-else-if="detail" class="sg-sub">{{ presetName(detail.draft.presetId) }}</p>
           </div>
           <button v-if="!detail" type="button" class="sg-btn ghost" aria-haspopup="dialog" :aria-expanded="managerOpen"
-            v-tooltip.bottom="'整理识别规则：新建、修改、停用'" @click="managerOpen = true">管理预设</button>
-          <button type="button" class="sg-icon" aria-label="关闭建议" @click="close">
+            v-tooltip.bottom="ui('整理识别规则：新建、修改、停用')" @click="managerOpen = true">{{ ui('管理预设') }}</button>
+          <button type="button" class="sg-icon" :aria-label="ui('关闭建议')" @click="close">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
 
         <!-- 单条建议：确认与微调 -->
         <div v-if="detail" class="sg-body">
-          <SuggestionConfirm :key="detail.key" :draft="detail.draft" :scope="detail.scope" @back="detail = null" @done="onConfirmed" />
+          <SuggestionConfirm :key="detail.key" :draft="detail.draft" :params="detail.params" :scope="detail.scope" @back="detail = null" @done="onConfirmed" />
         </div>
 
         <div v-else ref="bodyRef" class="sg-body">
           <p v-if="error" class="sg-note is-error">{{ error }}</p>
-          <p v-else-if="!loaded" class="sg-note">正在翻看照片…</p>
+          <p v-else-if="!loaded" class="sg-note">{{ ui('正在翻看照片…') }}</p>
 
           <template v-else>
             <!-- 没有常驻地：要求在外地的预设给不出建议 -->
             <div v-if="residenceMissing.length" class="sg-residence">
-              <p>未设置常驻地，{{ residenceMissing.map((n) => `「${n}」`).join('') }}无法筛选外地拍摄的照片。</p>
-              <p>可在左下角 <b>设置 → 图库 → 常驻地</b> 添加，完成后点击「重新查看」。</p>
-              <button type="button" class="sg-btn ghost small" @click="reload()">重新查看</button>
+              <p>{{ ui('未设置常驻地，{0}无法筛选外地拍摄的照片。', residenceMissing.map((n) => isEnglish ? `“${n}”` : `「${n}」`).join(isEnglish ? ', ' : '')) }}</p>
+              <p>{{ ui('可在左下角') }} <b>{{ ui('设置 → 图库 → 常驻地') }}</b> {{ ui('添加，完成后点击「重新查看」。') }}</p>
+              <button type="button" class="sg-btn ghost small" @click="reload()">{{ ui('重新查看') }}</button>
             </div>
 
-            <p v-if="!groups.length" class="sg-note">所有预设都停用了。打开「管理预设」启用一个，就会在这里给出建议。</p>
+            <p v-if="!groups.length" class="sg-note">{{ ui('所有预设都停用了。打开「管理预设」启用一个，就会在这里给出建议。') }}</p>
 
             <section v-for="g in groups" :key="g.preset.id" class="sg-group" :data-fx="`sec:g${g.preset.id}`" :aria-labelledby="`sg-g-${g.preset.id}`">
               <div class="sg-group-head">
-                <h3 :id="`sg-g-${g.preset.id}`">{{ g.preset.name }}</h3>
-                <span class="sg-group-count">{{ g.drafts.length }} 次</span>
-                <span v-if="g.overridden" class="sg-tag">已调整</span>
+                <h3 :id="`sg-g-${g.preset.id}`">{{ presetName(g.preset.id) }}</h3>
+                <span class="sg-group-count">{{ ui('{0} 次', g.drafts.length) }}</span>
+                <span v-if="g.overridden" class="sg-tag">{{ ui('已调整') }}</span>
                 <span class="sg-spacer"></span>
                 <button type="button" class="sg-btn ghost small" :aria-expanded="!!gs(g.preset.id).editing"
-                  :aria-controls="`sg-adj-${g.preset.id}`" @click="toggleAdjust(g)">调整条件</button>
+                  :aria-controls="`sg-adj-${g.preset.id}`" @click="toggleAdjust(g)">{{ ui('调整条件') }}</button>
               </div>
 
               <!-- 层 1：这一类建议的临时条件 -->
               <div v-if="gs(g.preset.id).editing" :id="`sg-adj-${g.preset.id}`" class="sg-adjust">
-                <p class="sg-adjust-hint">仅本次查看，不改动预设</p>
+                <p class="sg-adjust-hint">{{ ui('仅本次查看，不改动预设') }}</p>
                 <PresetParamsFields v-model="gs(g.preset.id).params" compact />
                 <p v-if="gs(g.preset.id).invalid" class="sg-inline-error">{{ gs(g.preset.id).invalid }}</p>
                 <div class="sg-adjust-actions">
-                  <button type="button" class="sg-btn ghost small" :disabled="!g.overridden && !gs(g.preset.id).dirty" @click="resetAdjust(g.preset.id)">重置条件</button>
+                  <button type="button" class="sg-btn ghost small" :disabled="!g.overridden && !gs(g.preset.id).dirty" @click="resetAdjust(g.preset.id)">{{ ui('重置条件') }}</button>
                   <template v-if="gs(g.preset.id).saveName == null">
                     <button type="button" class="sg-btn ghost small" :disabled="!g.overridden || !!gs(g.preset.id).invalid"
-                      v-tooltip="'把这套条件另存为一个新的预设，原来的预设不变'" @click="gs(g.preset.id).saveName = `${g.preset.name}（调整）`">保存为新预设</button>
+                      v-tooltip="ui('把这套条件另存为一个新的预设，原来的预设不变')" @click="gs(g.preset.id).saveName = ui('{0}（调整）', presetName(g.preset.id))">{{ ui('保存为新预设') }}</button>
                   </template>
                   <span v-else class="sg-save-row">
-                    <input v-model="gs(g.preset.id).saveName" class="sg-input small" type="text" maxlength="50" aria-label="新预设的名称"
+                    <input v-model="gs(g.preset.id).saveName" class="sg-input small" type="text" maxlength="50" :aria-label="ui('新预设的名称')"
                       @keydown.enter.prevent="saveAsPreset(g.preset.id)" @keydown.esc.stop.prevent="gs(g.preset.id).saveName = null" />
-                    <button type="button" class="sg-btn small primary" :disabled="!gs(g.preset.id).saveName?.trim() || busy" @click="saveAsPreset(g.preset.id)">保存</button>
-                    <button type="button" class="sg-btn ghost small" @click="gs(g.preset.id).saveName = null">取消</button>
+                    <button type="button" class="sg-btn small primary" :disabled="!gs(g.preset.id).saveName?.trim() || busy" @click="saveAsPreset(g.preset.id)">{{ ui('保存') }}</button>
+                    <button type="button" class="sg-btn ghost small" @click="gs(g.preset.id).saveName = null">{{ ui('取消') }}</button>
                   </span>
-                  <span v-if="gs(g.preset.id).loading" class="sg-loading">正在重新查找…</span>
+                  <span v-if="gs(g.preset.id).loading" class="sg-loading">{{ ui('正在重新查找…') }}</span>
                 </div>
               </div>
 
               <p v-if="g.notice && !NO_RESIDENCE(g.notice)" class="sg-note small">{{ g.notice }}</p>
               <p v-else-if="!g.drafts.length && !g.notice" class="sg-note small">
-                当前条件下无匹配结果<template v-if="g.overridden">，可放宽条件重试</template>。
+                {{ ui('当前条件下无匹配结果') }}<template v-if="g.overridden">{{ ui('，可放宽条件重试') }}</template>{{ isEnglish ? '.' : '。' }}
               </p>
 
               <ul class="sg-list" :class="{ dim: gs(g.preset.id).loading }">
                 <li v-for="d in g.drafts" :key="d.draftId" class="sg-card" :data-fx="`card:${keyOf(g.preset.id, d.draftId)}`"
                   :class="{ picked: picked.has(keyOf(g.preset.id, d.draftId)), leaving: leaving.has(keyOf(g.preset.id, d.draftId)), returning: returning.has(keyOf(g.preset.id, d.draftId)) }"
                   :style="leaving.has(keyOf(g.preset.id, d.draftId)) ? { '--pull-i': leaving.get(keyOf(g.preset.id, d.draftId)) } : undefined"
-                  :inert="leaving.has(keyOf(g.preset.id, d.draftId)) || returning.has(keyOf(g.preset.id, d.draftId))" tabindex="0" :aria-label="`${d.title}，${formatRange(d.dateFrom, d.dateTo)}，${d.photoCount} 张`"
+                  :inert="leaving.has(keyOf(g.preset.id, d.draftId)) || returning.has(keyOf(g.preset.id, d.draftId))" tabindex="0" :aria-label="ui('{0}，{1}，{2} 张', d.title, formatRange(d.dateFrom, d.dateTo), d.photoCount)"
                   @keydown="onCardKey($event, g, d)">
                   <button type="button" class="sg-pick" role="checkbox" :aria-checked="picked.has(keyOf(g.preset.id, d.draftId))"
-                    v-tooltip="picked.has(keyOf(g.preset.id, d.draftId)) ? '取消选中' : '选中，可批量收入或合并为一本'"
-                    :aria-label="`选中「${d.title}」`" @click="togglePick(g, d)">
+                    v-tooltip="picked.has(keyOf(g.preset.id, d.draftId)) ? ui('取消选中') : ui('选中，可批量收入或合并为一本')"
+                    :aria-label="ui('选中「{0}」', d.title)" @click="togglePick(g, d)">
                     <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
                       <rect x="2.5" y="2.5" width="15" height="15" rx="4" fill="none" stroke="currentColor" stroke-width="1.5" />
                       <path v-if="picked.has(keyOf(g.preset.id, d.draftId))" d="M6 10.2l2.6 2.6L14 7.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
@@ -104,13 +104,13 @@
                     </h4>
                     <p class="sg-card-meta">
                       <span class="num">{{ formatRange(d.dateFrom, d.dateTo) }}</span>
-                      <template v-if="d.cities.length"> · {{ d.cities.slice(0, 3).join('、') }}</template>
-                      · <span class="num">{{ d.photoCount }}</span> 张<template v-if="d.editedCount"> · 成片 <span class="num">{{ d.editedCount }}</span></template>
+                      <template v-if="d.cities.length"> · {{ d.cities.slice(0, 3).join(isEnglish ? ', ' : '、') }}</template>
+                      · <span class="num">{{ d.photoCount }}</span> {{ photoUnit(d.photoCount) }}<template v-if="d.editedCount"> {{ ui('· 成片') }} <span class="num">{{ d.editedCount }}</span></template>
                     </p>
-                    <p class="sg-card-reason">{{ reasonOf(d) }}</p>
+                    <p class="sg-card-reason">{{ suggestionReason(d, g.params) }}</p>
                     <div class="sg-card-actions">
-                      <button type="button" class="sg-btn small" :disabled="busy || leaving.has(keyOf(g.preset.id, d.draftId))" @click="quickConfirm(g, d)">收入相册</button>
-                      <button type="button" class="sg-icon small" :aria-label="`忽略「${d.title}」`"
+                      <button type="button" class="sg-btn small" :disabled="busy || leaving.has(keyOf(g.preset.id, d.draftId))" @click="quickConfirm(g, d)">{{ ui('收入相册') }}</button>
+                      <button type="button" class="sg-icon small" :aria-label="ui('忽略「{0}」', d.title)"
                         :disabled="busy" @click="dismiss(g, d)">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                           <path d="M3 3l18 18" /><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 8.5 4.5 9.5 7a13 13 0 0 1-2.6 3.6M6.4 6.4C4.4 7.8 3 9.8 2.5 12c1 2.5 4.5 7 9.5 7a9.6 9.6 0 0 0 5.5-1.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
@@ -122,9 +122,9 @@
               </ul>
 
               <p v-if="g.hidden.coveredByAlbums || g.hidden.dismissed" class="sg-hidden-note">
-                <template v-if="g.hidden.coveredByAlbums">另有 {{ g.hidden.coveredByAlbums }} 次已收进相册</template>
-                <template v-if="g.hidden.coveredByAlbums && g.hidden.dismissed">，</template>
-                <template v-if="g.hidden.dismissed">{{ g.hidden.dismissed }} 次已忽略</template>
+                <template v-if="g.hidden.coveredByAlbums">{{ ui('另有 {0} 次已收进相册', g.hidden.coveredByAlbums) }}</template>
+                <template v-if="g.hidden.coveredByAlbums && g.hidden.dismissed">{{ isEnglish ? ', ' : '，' }}</template>
+                <template v-if="g.hidden.dismissed">{{ ui('{0} 次已忽略', g.hidden.dismissed) }}</template>
               </p>
             </section>
 
@@ -132,16 +132,16 @@
             <section v-if="dismissed.length" class="sg-dismissed" data-fx="sec:dismissed">
               <button type="button" class="sg-fold" :aria-expanded="showDismissed" aria-controls="sg-dismissed-list" @click="showDismissed = !showDismissed">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" :class="{ turned: showDismissed }"><path d="M9 6l6 6-6 6" /></svg>
-                已忽略的建议 <span class="num">{{ dismissed.length }}</span>
+                {{ ui('已忽略的建议') }} <span class="num">{{ dismissed.length }}</span>
               </button>
               <ul v-if="showDismissed" id="sg-dismissed-list" class="sg-dis-list">
-                <li v-for="r in dismissed" :key="r.id" class="sg-dis" tabindex="0" :aria-label="`${r.title}，${formatRange(r.dateFrom, r.dateTo)}`"
+                <li v-for="r in dismissed" :key="r.id" class="sg-dis" tabindex="0" :aria-label="`${r.title}${isEnglish ? ', ' : '，'}${formatRange(r.dateFrom, r.dateTo)}`"
                   @keydown="onDismissedKey($event, r)">
                   <div class="sg-dis-txt">
                     <span class="sg-dis-title">{{ r.title }}</span>
                     <span class="sg-dis-meta"><span class="num">{{ formatRange(r.dateFrom, r.dateTo) }}</span> · {{ presetName(r.presetId) }}</span>
                   </div>
-                  <button type="button" class="sg-icon small" :aria-label="`恢复「${r.title}」`" :disabled="busy" @click="restore(r)">
+                  <button type="button" class="sg-icon small" :aria-label="ui('恢复「{0}」', r.title)" :disabled="busy" @click="restore(r)">
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
                   </button>
                 </li>
@@ -153,29 +153,30 @@
         <!-- 多选后批量收入或合并 -->
         <footer v-if="!detail && picked.size" class="sg-foot" :class="{ naming: mergeName != null }">
           <template v-if="mergeName == null">
-            <span class="sg-foot-txt">已选 <span class="num">{{ picked.size }}</span> 条</span>
+            <span class="sg-foot-txt">{{ ui('已选') }} <span class="num">{{ picked.size }}</span> {{ isEnglish && picked.size === 1 ? 'item' : ui('条') }}</span>
             <span class="sg-spacer"></span>
-            <button type="button" class="sg-btn ghost small" @click="picked.clear()">取消选择</button>
-            <span class="tip-host" v-tooltip="mergeBlock || (picked.size < 2 ? '至少选两条' : '')">
-              <button type="button" class="sg-btn small" :disabled="picked.size < 2 || !!mergeBlock" @click="startMerge">合并为一本</button>
+            <button type="button" class="sg-btn ghost small" @click="picked.clear()">{{ ui('取消选择') }}</button>
+            <span class="tip-host" v-tooltip="mergeBlock || (picked.size < 2 ? ui('至少选两条') : '')">
+              <button type="button" class="sg-btn small" :disabled="picked.size < 2 || !!mergeBlock" @click="startMerge">{{ ui('合并为一本') }}</button>
             </span>
             <button type="button" class="sg-btn small primary" :disabled="busy" @click="batchConfirm">
-              {{ picked.size > 1 ? `批量收入 ${picked.size} 本` : '收入相册' }}
+              {{ picked.size > 1 ? ui('批量收入 {0} 本', picked.size) : ui('收入相册') }}
             </button>
           </template>
           <template v-else>
             <p class="sg-foot-preview" aria-live="polite">
-              <template v-if="mergePreviewLoading">正在统计将收进的照片…</template>
+              <template v-if="mergePreviewLoading">{{ ui('正在统计将收进的照片…') }}</template>
               <template v-else-if="mergePreviewError">{{ mergePreviewError }}</template>
               <template v-else-if="mergePreview">
-                已选 <span class="num">{{ picked.size }}</span> 条 · 将收进 <b class="num">{{ mergePreview.total }}</b> 张（已去重<template v-if="mergePreview.editedCount">，含成片 <span class="num">{{ mergePreview.editedCount }}</span> 张</template>）
+                <template v-if="isEnglish">{{ picked.size }} selected · {{ mergePreview.total }} unique {{ photoUnit(mergePreview.total) }}<template v-if="mergePreview.editedCount">, {{ mergePreview.editedCount }} edited</template></template>
+                <template v-else>{{ ui('已选') }} <span class="num">{{ picked.size }}</span> {{ ui('条 · 将收进') }} <b class="num">{{ mergePreview.total }}</b> {{ ui('张（已去重') }}<template v-if="mergePreview.editedCount">{{ ui('，含成片') }} <span class="num">{{ mergePreview.editedCount }}</span> {{ ui('张') }}</template>）</template>
               </template>
             </p>
             <div class="sg-foot-row">
-              <input ref="mergeInputRef" v-model="mergeName" class="sg-input" type="text" maxlength="100" placeholder="合并后的相册名称"
-                aria-label="合并后的相册名称" @keydown.enter.prevent="doMerge" @keydown.esc.stop.prevent="cancelMerge" />
-              <button type="button" class="sg-btn ghost small" @click="cancelMerge">取消</button>
-              <button type="button" class="sg-btn small primary" :disabled="!mergeName.trim() || busy" @click="doMerge">合并</button>
+              <input ref="mergeInputRef" v-model="mergeName" class="sg-input" type="text" maxlength="100" :placeholder="ui('合并后的相册名称')"
+                :aria-label="ui('合并后的相册名称')" @keydown.enter.prevent="doMerge" @keydown.esc.stop.prevent="cancelMerge" />
+              <button type="button" class="sg-btn ghost small" @click="cancelMerge">{{ ui('取消') }}</button>
+              <button type="button" class="sg-btn small primary" :disabled="!mergeName.trim() || busy" @click="doMerge">{{ ui('合并') }}</button>
             </div>
           </template>
         </footer>
@@ -184,8 +185,8 @@
           <div v-if="toast" :key="toast.id" class="sg-toast" :class="{ error: toast.error }" role="status" aria-live="polite"
             @mouseenter="pauseToast" @mouseleave="resumeToast">
             <span class="sg-toast-text">{{ toast.text }}</span>
-            <button v-if="toast.undo" type="button" class="sg-toast-btn" :disabled="undoing" @click="undoToast(toast.undo)">撤销</button>
-            <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="sg-toast-link">查看</RouterLink>
+            <button v-if="toast.undo" type="button" class="sg-toast-btn" :disabled="undoing" @click="undoToast(toast.undo)">{{ ui('撤销') }}</button>
+            <RouterLink v-if="toast.albumId" :to="`/albums/${toast.albumId}`" class="sg-toast-link">{{ ui('查看') }}</RouterLink>
           </div>
         </Transition>
       </aside>
@@ -196,6 +197,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish, photoUnit, uiLabel } from '../../composables/uiText'
 /**
  * 相册墙的「建议」面板：按预设分组列出自动找到的经历（草稿），可以——
  * - 对一类建议临时「调整条件」，实时重新查找（仅本次查看，不改动预设）；
@@ -214,6 +216,7 @@ import { deleteAlbum, formatRange, type AlbumSummary } from '../../utils/albumsA
 import { playFlip, snapshotRects, type FxRects } from '../../utils/flipMove'
 import { notifyAlbumUndo } from '../../utils/pendingAlbumUndo'
 import {
+  suggestionReason,
   batchConfirmSuggestions,
   checkParams,
   confirmSuggestion,
@@ -364,10 +367,10 @@ watch(
 
 const subtitle = computed(() => {
   const n = groups.value.reduce((s, g) => s + g.drafts.length, 0)
-  return n ? `发现 ${n} 次经历，确认后才会成为相册` : '暂时没有新的经历'
+  return n ? ui('发现 {0} 次经历，确认后才会成为相册', n) : ui('暂时没有新的经历')
 })
 
-const residenceMissing = computed(() => groups.value.filter((g) => NO_RESIDENCE(g.notice)).map((g) => g.preset.name))
+const residenceMissing = computed(() => groups.value.filter((g) => NO_RESIDENCE(g.notice)).map((g) => presetName(g.preset.id)))
 
 // ---------- 缩略图与文字 ----------
 const thumbById = computed(() => {
@@ -380,9 +383,11 @@ const thumbs = (ids: string[]) => {
   while (list.length < 3) list.push(null)
   return list
 }
-const reasonOf = (d: Draft) => d.reason.replace(/^按「[^」]*」识别[：:]\s*/, '')
 const keyOf = (presetId: string, draftId: string) => `${presetId}:${draftId}`
-const presetName = (id: string) => baseOf(id)?.preset.name ?? '已删除的预设'
+function presetName(id: string) {
+  const p = baseOf(id)?.preset
+  return p ? p.builtin ? uiLabel(p.name) : p.name : ui('已删除的预设')
+}
 
 // ---------- 层 1：调整条件 ----------
 const timers = new Map<string, number>()
@@ -425,7 +430,7 @@ function runAdjust(id: string, delay = 400) {
       } catch (e: any) {
         if (ctrls.get(id) !== c || e?.name === 'AbortError') return
         st.loading = false
-        st.invalid = e?.message || '重新查找失败'
+        st.invalid = e?.message || ui('重新查找失败')
       }
     }, delay),
   )
@@ -457,22 +462,22 @@ async function saveAsPreset(id: string) {
     const p = await createPreset({ name, params: { ...st.params } })
     resetAdjust(id)
     st.editing = false
-    say(`已保存为新预设「${p.name}」`)
+    say(ui('已保存为新预设「{0}」', p.name))
     reload()
   } catch (e: any) {
-    say(e?.message || '保存失败', true)
+    say(e?.message || ui('保存失败'), true)
   } finally {
     busy.value = false
   }
 }
 
 // ---------- 层 2：单条确认 ----------
-const detail = ref<{ key: string; draft: Draft; scope: DraftScope } | null>(null)
+const detail = ref<{ key: string; draft: Draft; params: PresetParams; scope: DraftScope } | null>(null)
 
 let listScroll = 0 // 点开单条确认前列表滚到哪了：收入后回到列表要看得见被抽走的那条
 function openDetail(g: SuggestionGroup, d: Draft) {
   listScroll = bodyRef.value?.scrollTop ?? 0
-  detail.value = { key: keyOf(g.preset.id, d.draftId), draft: d, scope: scopeOf(g.preset.id) }
+  detail.value = { key: keyOf(g.preset.id, d.draftId), draft: d, params: g.params, scope: scopeOf(g.preset.id) }
   nextTick(() => panelRef.value?.focus())
 }
 
@@ -483,11 +488,11 @@ async function quickConfirm(g: SuggestionGroup, d: Draft) {
   try {
     const r = await confirmSuggestion({ ...scopeOf(g.preset.id), draftId: d.draftId })
     picked.delete(key)
-    say(`已收入相册「${r.album.name}」`, false, r.album.id, { ids: [r.album.id], text: `已撤销「${r.album.name}」` })
+    say(ui('已收入相册「{0}」', r.album.name), false, r.album.id, { ids: [r.album.id], text: ui('已撤销「{0}」', r.album.name) })
     pullOut([key])
     reload()
   } catch (e: any) {
-    say(e?.message || '收入相册失败', true)
+    say(e?.message || ui('收入相册失败'), true)
   } finally {
     busy.value = false
   }
@@ -499,7 +504,7 @@ function onConfirmed(album: AlbumSummary) {
   nextTick(() => {
     if (bodyRef.value) bodyRef.value.scrollTop = listScroll // 列表是重新挂载的，滚动位置要补回来
   })
-  say(`已收入相册「${album.name}」`, false, album.id, { ids: [album.id], text: `已撤销「${album.name}」` })
+  say(ui('已收入相册「{0}」', album.name), false, album.id, { ids: [album.id], text: ui('已撤销「{0}」', album.name) })
   if (key) pullOut([key]) // 这条建议被抽走，补位完成后才换新数据
   reload()
 }
@@ -601,7 +606,7 @@ const mergeScope = computed<DraftScope | null>(() => {
   if (ids.length === 1) return scopeOf(ids[0])
   return ids.some((id) => scopeOf(id).overrides) ? null : {}
 })
-const mergeBlock = computed(() => (picked.size >= 2 && !mergeScope.value ? '调整过条件的建议，只能和同一类的合并；先重置条件再试' : ''))
+const mergeBlock = computed(() => (picked.size >= 2 && !mergeScope.value ? ui('调整过条件的建议，只能和同一类的合并；先重置条件再试') : ''))
 
 async function refreshMergePreview() {
   const scope = mergeScope.value
@@ -618,7 +623,7 @@ async function refreshMergePreview() {
   mergePreviewError.value = ''
   try {
     const items = [...picked.values()]
-    const previewLabel = mergeName.value.trim() || items[0]?.draft.title || '合并相册'
+    const previewLabel = mergeName.value.trim() || items[0]?.draft.title || ui('合并相册')
     const r = await mergeSuggestions(
       { ...scope, draftIds: items.map((p) => p.draft.draftId), name: previewLabel, dryRun: true },
       mine.signal,
@@ -628,7 +633,7 @@ async function refreshMergePreview() {
     mergePreviewLoading.value = false
   } catch (e: any) {
     if (mine !== mergePreviewCtrl || e?.name === 'AbortError') return
-    mergePreviewError.value = e?.message || '统计张数失败'
+    mergePreviewError.value = e?.message || ui('统计张数失败')
     mergePreviewLoading.value = false
   }
 }
@@ -666,14 +671,14 @@ async function batchConfirm() {
     cancelMerge()
     const albums = r.items.map((x) => x.album)
     if (albums.length === 1) {
-      say(`已收入相册「${albums[0].name}」`, false, albums[0].id, { ids: [albums[0].id], text: `已撤销「${albums[0].name}」` })
+      say(ui('已收入相册「{0}」', albums[0].name), false, albums[0].id, { ids: [albums[0].id], text: ui('已撤销「{0}」', albums[0].name) })
     } else {
-      say(`已收入 ${albums.length} 本相册`, false, undefined, { ids: albums.map((a) => a.id), text: `已撤销 ${albums.length} 本相册` })
+      say(ui('已收入 {0} 本相册', albums.length), false, undefined, { ids: albums.map((a) => a.id), text: ui('已撤销 {0} 本相册', albums.length) })
     }
     pullOut(keys)
     reload()
   } catch (e: any) {
-    say(e?.message || '批量收入失败', true)
+    say(e?.message || ui('批量收入失败'), true)
   } finally {
     busy.value = false
   }
@@ -689,11 +694,11 @@ async function doMerge() {
     const r = await mergeSuggestions({ ...scope, draftIds: [...picked.values()].map((p) => p.draft.draftId), name })
     picked.clear()
     cancelMerge()
-    say(`已合并为一本「${r.album.name}」`, false, r.album.id, { ids: [r.album.id], text: `已撤销「${r.album.name}」` })
+    say(ui('已合并为一本「{0}」', r.album.name), false, r.album.id, { ids: [r.album.id], text: ui('已撤销「{0}」', r.album.name) })
     pullOut(keys)
     reload()
   } catch (e: any) {
-    say(e?.message || '合并失败', true)
+    say(e?.message || ui('合并失败'), true)
   } finally {
     busy.value = false
   }
@@ -708,10 +713,10 @@ async function dismiss(g: SuggestionGroup, d: Draft) {
   try {
     await dismissSuggestion({ ...scopeOf(g.preset.id), draftId: d.draftId })
     picked.delete(keyOf(g.preset.id, d.draftId))
-    say(`已忽略「${d.title}」，可在下方恢复`)
+    say(ui('已忽略「{0}」，可在下方恢复', d.title))
     reload()
   } catch (e: any) {
-    say(e?.message || '忽略失败', true)
+    say(e?.message || ui('忽略失败'), true)
   } finally {
     busy.value = false
   }
@@ -722,10 +727,10 @@ async function restore(r: DismissedSuggestion) {
   busy.value = true
   try {
     await restoreDismissed(r.id)
-    say(`已恢复「${r.title}」`)
+    say(ui('已恢复「{0}」', r.title))
     reload()
   } catch (e: any) {
-    say(e?.message || '恢复失败', true)
+    say(e?.message || ui('恢复失败'), true)
   } finally {
     busy.value = false
   }
@@ -857,7 +862,7 @@ async function undoToast(undo: ToastUndo) {
     await reload()
   } catch (e: any) {
     notifyAlbumUndo('fail', undo.ids)
-    say(e?.message || '撤销失败', true)
+    say(e?.message || ui('撤销失败'), true)
   } finally {
     // 服务端的变更通知常常紧跟着再触发一次重新读取并顶掉上面这次：多留一会儿，让换数据的那一次也能播动画
     window.setTimeout(() => (restoring = false), 2000)

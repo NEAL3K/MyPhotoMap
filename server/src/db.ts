@@ -309,7 +309,7 @@ export function prepareDB() {
 
   -- 选片只接受扫描时见过的文件身份。链接登记与勾选无关，不随取消勾选而清空。
   CREATE TABLE IF NOT EXISTS pick_sources (
-    photoId TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+    photoId TEXT PRIMARY KEY REFERENCES photos(id) ON UPDATE CASCADE ON DELETE CASCADE,
     mainStamp TEXT NOT NULL, rawStamp TEXT
   );
   CREATE TABLE IF NOT EXISTS pick_links (
