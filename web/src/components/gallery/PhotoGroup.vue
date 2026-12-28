@@ -101,7 +101,7 @@
 
 <script setup lang="ts">
 import SelectionMark from './SelectionMark.vue'
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import type { Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
 import TrashIcon from '../trash/TrashIcon.vue'
@@ -381,7 +381,7 @@ onMounted(() => {
     })
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
     mountObserver?.disconnect()
     unmountObserver?.disconnect()
     if (containerRef.value) unregisterGroupEl(containerRef.value)

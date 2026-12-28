@@ -285,6 +285,11 @@ async function getJson<T>(url: string): Promise<T> {
   return res.json() as Promise<T>
 }
 
+export function isReadDenied(e: unknown): boolean {
+  const status = (e as { status?: number } | null)?.status
+  return status === 401 || status === 403
+}
+
 /** 只读但要带参数的接口（POST 只是为了装下参数），不需要令牌 */
 async function postRead<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
@@ -293,7 +298,7 @@ async function postRead<T>(url: string, body: unknown, signal?: AbortSignal): Pr
     body: JSON.stringify(body),
     signal,
   })
-  if (!res.ok) throw new Error(await errorMessage(res, '读取失败'))
+  if (!res.ok) throw Object.assign(new Error(await errorMessage(res, '读取失败')), { status: res.status })
   return res.json() as Promise<T>
 }
 

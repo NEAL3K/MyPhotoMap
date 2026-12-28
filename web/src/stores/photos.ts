@@ -286,6 +286,8 @@ export const usePhotosStore = defineStore('photos', {
     items: [] as Photo[],
     loading: false,
     error: '' as string | null,
+    // 画廊用它判断能否展示上次读到的内容。其他页面的静默读取、错误提示和缓存策略不变。
+    listState: 'ready' as 'ready' | 'stale' | 'failed',
     version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
   }),
   actions: {
@@ -306,9 +308,15 @@ export const usePhotosStore = defineStore('photos', {
         }
       })
     },
+    // 从收到整库变化通知起失效，覆盖合并请求的等待时间。早于该通知的在途读取不能恢复有效性。
+    invalidateList(state: 'stale' | 'failed') {
+      requested++
+      this.listState = state
+    },
     /** 静默重新读取（不显示加载状态）；短时间内的多次通知合并成一次。还没读过照片时不用读 */
     reload() {
       if (!this.items.length && !this.loading) return
+      this.invalidateList('stale')
       reloadSoon ??= coalesce(() => this.load().catch(() => {}), 250) // 静默读取失败保持现状
       reloadSoon()
     },
@@ -321,7 +329,11 @@ export const usePhotosStore = defineStore('photos', {
           applied = mine
           this.items = mergePhotos(this.items, fresh)
           this.version++
+          if (mine === requested) this.listState = 'ready'
         }
+      } catch (e) {
+        if (mine === requested) this.listState = 'failed'
+        throw e
       } finally {
         inFlight--
         if (!inFlight && missed) {

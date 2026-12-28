@@ -1,13 +1,18 @@
 <template>
   <DialogShell title="新建相册" :width="980" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
     <div @keydown.enter="onEnter">
+      <!-- 画廊整库重读时卸下旧预览。名称、说明和条件留在对话框内，重读完成后用当前条件重新预览。 -->
+      <p v-if="unavailable" role="status">{{ gallery?.listState === 'stale' ? '加载中…' : '读取照片失败' }}</p>
       <AlbumFields
+        v-else
+        :key="gallery?.version"
+        @denied="gallery?.invalidateList('failed')"
         v-model:name="name"
         v-model:description="description"
         v-model:filter="filter"
         v-model:valid="valid"
         :base-filter="EMPTY_BASE"
-        :initial-filter="initialClean"
+        :initial-filter="filter"
         reset-label="清空条件"
         empty-soft
         preview-empty-text=""
@@ -31,6 +36,7 @@
  * 创建时 sourcePresetIds 为空（走 POST /api/albums），成功后由 createAlbumWithFilter 登记新建动画。
  */
 import { computed, ref } from 'vue'
+import type { usePhotosStore } from '../../stores/photos'
 import AlbumFields from './AlbumFields.vue'
 import DialogShell from './DialogShell.vue'
 import { cleanFilter } from '../../utils/filterSummary'
@@ -40,22 +46,23 @@ import { createAlbumWithFilter, type PhotoFilter } from '../../utils/suggestions
 const props = defineProps<{
   /** 从画廊「存成相册」打开时带入的初始筛选条件 */
   initialFilter?: PhotoFilter
+  gallery?: Pick<ReturnType<typeof usePhotosStore>, 'listState' | 'version' | 'invalidateList'>
 }>()
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', album: AlbumSummary): void }>()
 
 const EMPTY_BASE: PhotoFilter = {}
-const initialClean = cleanFilter(props.initialFilter)
+const unavailable = computed(() => !!props.gallery && props.gallery.listState !== 'ready')
 
 const name = ref('')
 const description = ref('')
-const filter = ref<PhotoFilter | null>(cleanFilter(initialClean))
+const filter = ref<PhotoFilter | null>(cleanFilter(props.initialFilter))
 const valid = ref(false)
 const busy = ref(false)
 const error = ref('')
 
 const hasCondition = computed(() => !!filter.value && Object.keys(filter.value).length > 0)
-const canCreate = computed(() => !busy.value && !!name.value.trim() && valid.value && hasCondition.value)
+const canCreate = computed(() => !unavailable.value && !busy.value && !!name.value.trim() && valid.value && hasCondition.value)
 
 const disabledReason = computed(() => {
   if (busy.value) return ''

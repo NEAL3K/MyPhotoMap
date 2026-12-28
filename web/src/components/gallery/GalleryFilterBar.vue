@@ -23,7 +23,7 @@
           v-model="query"
           type="text"
           class="gf-input"
-          placeholder="搜文件名、地点、器材、日期…"
+          :placeholder="filtering ? '筛选中…' : '搜文件名、地点、器材、日期…'"
           aria-label="搜文件名、地点、器材、日期"
           maxlength="255"
           role="combobox"
@@ -42,7 +42,7 @@
 
     <div class="gf-side">
       <template v-if="hasCondition">
-        <button type="button" class="gf-btn primary" @click="emit('save-album')">存成相册</button>
+        <button type="button" class="gf-btn primary" :disabled="unavailable" @click="emit('save-album')">存成相册</button>
         <button type="button" class="gf-btn ghost" @click="onClear">清空</button>
       </template>
       <button v-else type="button" class="gf-btn ghost" @click="onClose">收起</button>
@@ -102,7 +102,7 @@ import {
   withFileNameSuggestion,
   type SearchSuggestion,
 } from '../../utils/gallerySearch'
-import { matchFileName, type AlbumFacetsResult, type PhotoFilter } from '../../utils/suggestionsApi'
+import { isReadDenied, matchFileName, type AlbumFacetsResult, type PhotoFilter } from '../../utils/suggestionsApi'
 import FilterSentence from '../album/filter/FilterSentence.vue'
 
 const props = defineProps<{
@@ -110,6 +110,8 @@ const props = defineProps<{
   facets: AlbumFacetsResult | null
   facetsLoading: boolean
   facetsError: string
+  filtering: boolean
+  unavailable: boolean
 }>()
 
 const emit = defineEmits<{
@@ -118,6 +120,7 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'save-album'): void
   (e: 'request-facets'): void
+  (e: 'denied'): void
 }>()
 
 const sentenceRef = ref<InstanceType<typeof FilterSentence> | null>(null)
@@ -152,7 +155,7 @@ function cancelNameMatch() {
 function scheduleNameMatch() {
   cancelNameMatch()
   const text = query.value.trim()
-  if (!text) {
+  if (!text || props.unavailable) {
     nameMatch.value = null
     namePending.value = false
     return
@@ -165,8 +168,9 @@ function scheduleNameMatch() {
       const r = await matchFileName(props.filter, text, mine.signal)
       if (mine !== nameCtrl) return
       nameMatch.value = { text, ...r }
-    } catch {
+    } catch (e) {
       if (mine !== nameCtrl) return
+      if (isReadDenied(e)) emit('denied')
       nameMatch.value = null
     }
     namePending.value = false
@@ -175,7 +179,7 @@ function scheduleNameMatch() {
 }
 
 // facets 变化说明照片数据或条件变了，张数也要重读
-watch([() => query.value.trim(), () => props.filter, () => props.facets], scheduleNameMatch)
+watch([() => query.value.trim(), () => props.filter, () => props.facets, () => props.unavailable], scheduleNameMatch)
 
 const suggestions = computed(() => {
   const list = matchSearchSuggestions(query.value, candidates.value, props.filter, 8, 3, props.facets)
@@ -184,7 +188,7 @@ const suggestions = computed(() => {
 
 // 只有文件名可能匹配、结果还没回来时先不弹，免得闪一下「没有匹配」
 const popupVisible = computed(
-  () => suggOpen.value && !!query.value.trim() && (suggestions.value.length > 0 || !namePending.value),
+  () => !props.unavailable && suggOpen.value && !!query.value.trim() && (suggestions.value.length > 0 || !namePending.value),
 )
 
 

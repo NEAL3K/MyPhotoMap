@@ -137,6 +137,7 @@ import {
 } from '../../utils/filterSummary'
 import {
   fetchAlbumFacets,
+  isReadDenied,
   previewCover,
   previewFilter,
   previewFilterPage,
@@ -151,6 +152,7 @@ import { folderDisplayName } from '../../utils/folderSelection'
 import AlbumCoverPick from './AlbumCoverPick.vue'
 import FilterSentence from './filter/FilterSentence.vue'
 
+const emit = defineEmits<{ denied: [] }>()
 const props = withDefaults(defineProps<{
   baseFilter: PhotoFilter | null
   /** 传了才能选封面；albumId 省略表示还没建的相册 */
@@ -295,6 +297,7 @@ function ensureFacets(delay = 150) {
       facetsLoading.value = false
     } catch (e: any) {
       if (mine !== facetsCtrl || e?.name === 'AbortError') return
+      if (!mine.signal.aborted && isReadDenied(e)) emit('denied')
       facetsError.value = e?.message || '无法读取可选条件'
       facetsLoading.value = false
     }
@@ -364,7 +367,8 @@ async function loadMore() {
     if (gen !== gridGen) return
     tiles.value = tiles.value.concat(r.photos)
     hasMore.value = r.photos.length === PAGE_SIZE && tiles.value.length < (preview.value?.total ?? 0)
-  } catch {
+  } catch (e) {
+    if (gen === gridGen && !ctrl.signal.aborted && isReadDenied(e)) emit('denied')
     /* 取消或失败：保留已有的，滚动时还会再试 */
   } finally {
     if (gen === gridGen) loadingMore = false
@@ -425,6 +429,7 @@ function schedulePreview(delay = 150) {
       animateCountTo(r.total)
     } catch (e: any) {
       if (mine !== previewCtrl || e?.name === 'AbortError') return
+      if (!mine.signal.aborted && isReadDenied(e)) emit('denied')
       previewError.value = e?.message || '估算失败'
       previewing.value = false
     }

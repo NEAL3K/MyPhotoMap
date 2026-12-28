@@ -6,7 +6,7 @@
         <span class="sel-ghost" aria-hidden="true">已选 {{ total }} 张</span>
         <span>已选 {{ count }} 张</span>
       </span>
-      <button class="pill" :disabled="!total" @click="emit('all')">
+      <button class="pill" :disabled="allDisabled || !total" @click="emit('all')">
         <span class="sel-fixed">
           <span class="sel-ghost" aria-hidden="true">取消全选</span>
           <span>{{ allSelected ? '取消全选' : '全选' }}</span>
@@ -18,7 +18,7 @@
   </Transition>
 </template>
 <script setup lang="ts">
-defineProps<{ selectMode: boolean; total: number; count: number; allSelected: boolean }>()
+defineProps<{ selectMode: boolean; total: number; count: number; allSelected: boolean; allDisabled?: boolean }>()
 const emit = defineEmits<{ all: []; exit: [] }>()
 </script>
 <style scoped src="./selectionWidth.css"></style>
