@@ -1,65 +1,56 @@
-﻿<template>
-  <PhotoHoverPreview
-    :marker="marker"
-    :is-cluster="isCluster"
-    :clustered-photos="clusteredPhotos"
-    :open-delay="300"
-    :close-delay="100"
-    :max-thumbnails="6"
+<template>
+  <button type="button" class="map-cluster" aria-expanded="false"
+    :aria-label="isCluster ? ui('照片群组，{0}', photoCountText(count)) : title"
+    @dblclick.stop @keydown.enter.stop @keydown.space.stop
+    :class="{ 'is-cluster': isCluster, 'is-single': !isCluster }"
   >
-    <div
-      class="map-cluster"
-      :class="{ 'is-cluster': isCluster, 'is-single': !isCluster }"
+    <!-- 内容预览卡片 -->
+    <span
+      class="content-preview-card"
+      :style="{
+        width: cardSize + 'px',
+        height: cardSize + 'px',
+        borderRadius: (props.isCluster ? 16 : 12) + 'px'
+      }"
     >
-      <!-- 内容预览卡片 -->
-      <div
-        class="content-preview-card"
-        :style="{
-          width: cardSize + 'px',
-          height: cardSize + 'px',
-          borderRadius: (props.isCluster ? 16 : 12) + 'px'
-        }"
-      >
-        <img
-          v-if="previewImage"
-          :src="previewImage"
-          :alt="title"
-          class="preview-image"
-          @error="handleImageError"
-        />
-        <div v-else class="preview-placeholder">
-          <svg viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-          </svg>
-        </div>
-      </div>
+      <img
+        v-if="previewImage"
+        :src="previewImage"
+        :alt="title"
+        class="preview-image" draggable="false"
+        @error="handleImageError"
+      />
+      <span v-else class="preview-placeholder">
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+        </svg>
+      </span>
+    </span>
 
-      <!-- 计数徽章 -->
-      <div
-        v-if="showBadge"
-        class="counter-badge"
-        :style="{
-          fontSize: fontSize + 'px',
-          top: '-' + badgeOffset + 'px',
-          right: '-' + badgeOffset + 'px',
-          height: badgeHeight + 'px',
-          lineHeight: badgeHeight + 'px',
-          padding: '0 ' + Math.round(badgeHeight / 2) + 'px',
-          borderRadius: Math.round(badgeHeight / 2) + 'px',
-          minWidth: badgeHeight + 'px'
-        }"
-      >
-        {{ displayCount }}
-      </div>
-    </div>
-  </PhotoHoverPreview>
+    <!-- 计数徽章 -->
+    <span
+      v-if="showBadge"
+      class="counter-badge"
+      :style="{
+        fontSize: fontSize + 'px',
+        top: '-' + badgeOffset + 'px',
+        right: '-' + badgeOffset + 'px',
+        height: badgeHeight + 'px',
+        lineHeight: badgeHeight + 'px',
+        padding: '0 ' + Math.round(badgeHeight / 2) + 'px',
+        borderRadius: Math.round(badgeHeight / 2) + 'px',
+        minWidth: badgeHeight + 'px'
+      }"
+    >
+      {{ displayCount }}
+    </span>
+  </button>
 </template>
 
 <script setup lang="ts">
-import { ui, isEnglish } from '../composables/uiText'
+import { ui, isEnglish, photoCountText } from '../composables/uiText'
 import { computed, ref, watch } from 'vue'
 import type { PhotoMarker } from '../utils/clustering'
-import PhotoHoverPreview from './PhotoHoverPreview.vue'
 
 interface Props {
   marker?: PhotoMarker
@@ -146,7 +137,13 @@ const badgeHeight = computed(() => {
 </script>
 
 <style scoped>
+.map-cluster:focus-visible { outline: 2px solid #007aff; outline-offset: 3px; }
+.map-cluster[aria-expanded="true"] .content-preview-card { outline: 2px solid #007aff; }
 .map-cluster {
+  display: block;
+  border: 0;
+  padding: 0;
+  background: transparent;
   position: relative;
   cursor: pointer;
   transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1),
@@ -183,6 +180,7 @@ const badgeHeight = computed(() => {
 
 /* 内容预览卡片 */
 .content-preview-card {
+  display: block;
   /* 尺寸与圆角由内联样式控制 */
   /* 使用 inset 阴影实现 2px 纯白内边框 + 投影 */
   box-shadow: inset 0 0 0 2px #FFFFFF, 0 4px 8px rgba(0, 0, 0, 0.15);
@@ -271,4 +269,6 @@ html.dark .preview-placeholder {
   background: #2a2a2a;
   color: #666;
 }
+html[data-motion="low"] .map-cluster,
+html[data-motion="low"] .map-cluster * { animation: none; transition: none; }
 </style>

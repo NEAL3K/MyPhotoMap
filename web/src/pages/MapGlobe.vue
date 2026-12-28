@@ -1,5 +1,5 @@
-﻿<template>
-  <div class="page">
+<template>
+  <div class="page" :inert="!!viewerId">
     <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" :title="ui('世界足迹')" :cosmos="onDarkBasemap || !token" :day-clip-path="dayClip" />
     <main class="main">
       <!-- 与宇宙同色的铺底：加载密钥前及地图容器渐显过程中都不会露出页面底色 -->
@@ -17,6 +17,10 @@
         <i v-for="h in ring.hits" :key="h.light.photos[0].id" class="lit-spot"
           :style="{ left: h.x + 'px', top: h.y + 'px', opacity: spotLit(ring, h, ringScale) ? 1 : 0 }" />
       </template>
+      <PhotoHoverPreview v-if="bubble" ref="preview" :key="bubble.item.key"
+        :anchor="bubble.button" :marker="bubble.item.marker" :is-cluster="bubble.item.isCluster"
+        :clustered-photos="bubble.item.photos" @hold="previewControl.hold" @leave="previewControl.leave"
+        @dismiss="dismissBubble" @open="openBubble" />
       <PhotoHoverPreview v-if="showCard && ring?.group.count" :marker="ring.group.thumbs[0]" :card="card"
         @dismiss="clearHover" @open="openRing" />
       <div v-else-if="hovered" class="app-tooltip tooltip-dark is-on light-tip" role="tooltip"
@@ -30,7 +34,7 @@
 
 <script setup lang="ts">
 import { ui } from '../composables/uiText'
-import { computed, markRaw, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, markRaw, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import PhotoHoverPreview from '../components/PhotoHoverPreview.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import { parsePhotos, usePhotosStore, type Photo } from '../stores/photos'
@@ -46,6 +50,7 @@ import { useMapCommon } from '../composables/useMapCommon'
 import { useNavStyle } from '../composables/navStyle'
 import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../utils/clustering'
 import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
+import { createBubblePreview, type Bubble } from '../utils/mapBubblePreview'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import {
   buildSpots, SPOT_LAYERS, SPOTS_SOURCE_ID, LANDING_MAX_ZOOM, lightDestination, LIGHT_LAYERS, LIGHTS_SOURCE_ID,
@@ -59,7 +64,7 @@ import { useMapboxToken } from '../composables/mapboxToken'
 import { useMapWithToken } from '../composables/useMapWithToken'
 import { subscribeTaskEvents, useAppEvents } from '../composables/appEvents'
 import { createMapRefresh, readLocationChanges, viewerLocationPatch } from '../utils/mapRefresh'
-import { patchPhotos } from '../utils/photoSync'
+import { isFullChange, patchPhotos } from '../utils/photoSync'
 import {
   DEFAULT_INTRO_PARAMS, DEFAULT_TARGET, loadIntroParams, pickIntroTarget, saveIntroParams,
   startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
@@ -91,24 +96,15 @@ const INTERRUPT_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'wheel'] as 
 // —— 气泡 ——
 
 const zoomToItem = (item: MarkerItem) => {
-  if (!map) return
-  const lngs = item.photos.map((p) => p.longitude)
-  const lats = item.photos.map((p) => p.latitude)
-  let minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
-  let minLat = Math.min(...lats), maxLat = Math.max(...lats)
-
-  // 单张照片或极近的一组：给一个最小范围，避免放大到无穷
-  const MIN_SPAN = 0.001
-  if (maxLng - minLng < MIN_SPAN) {
-    const c = (minLng + maxLng) / 2
-    minLng = c - MIN_SPAN / 2; maxLng = c + MIN_SPAN / 2
-  }
-  if (maxLat - minLat < MIN_SPAN) {
-    const c = (minLat + maxLat) / 2
-    minLat = c - MIN_SPAN / 2; maxLat = c + MIN_SPAN / 2
-  }
-
-  moveWithThemeLocked((m) => m.fitBounds(new mapboxgl.LngLatBounds([minLng, minLat], [maxLng, maxLat]), { padding: 80, duration: 1000 }))
+  if (!map || !item.isCluster || map.getZoom() >= map.getMaxZoom()) return false
+  const bounds = new mapboxgl.LngLatBounds()
+  for (const p of item.photos) bounds.extend([p.longitude, p.latitude])
+  if (bounds.getWest() === bounds.getEast() && bounds.getNorth() === bounds.getSouth()) return false
+  const padding = 80
+  const target = map.cameraForBounds(bounds, { padding })
+  if (!target || target.zoom == null || target.zoom <= map.getZoom()) return false
+  moveWithThemeLocked(m => m.fitBounds(bounds, { padding, duration: motionLow.value ? 0 : 1000 }))
+  return true
 }
 
 // 镜头动画期间锁住主题切换；先停掉可能进行中的旧动画，避免旧 moveend 提前解锁
@@ -146,7 +142,76 @@ const moveWithThemeLocked = (move: (m: mapboxgl.Map) => void, keyboard = false) 
   move(m)
 }
 
-const pool = createMarkerPool(zoomToItem)
+const bubble = shallowRef<Bubble | null>(null)
+const preview = ref<InstanceType<typeof PhotoHoverPreview>>()
+let returnButton: HTMLButtonElement | undefined
+const previewControl = createBubblePreview({
+  enabled: () => !!map && !map.isMoving() && markersVisible.value && !onNight.value && !viewerId.value && !opening,
+  display: value => { bubble.value = value },
+  focusCard: () => { void nextTick(() => preview.value?.focusFirst()) },
+  zoom: zoomToItem,
+})
+const pool = createMarkerPool((button, read) => {
+  const reset = previewControl.bind(button, read)
+  return () => {
+    reset()
+    if (returnButton === button) {
+      returnButton = undefined
+      if (opening) cancelOpening()
+    }
+  }
+})
+
+function dismissBubble() {
+  const button = bubble.value?.button
+  previewControl.close()
+  if (button?.isConnected) previewControl.focus(button)
+}
+function resetBubble() {
+  previewControl.close()
+  if (viewerId.value) return
+  if (returnButton && opening) cancelOpening()
+  returnButton = undefined
+}
+function dismissOnEscape(e: KeyboardEvent) {
+  if (e.key === 'Escape' && (bubble.value || (returnButton && opening))) resetBubble()
+}
+function outsideBubble(event: Event) {
+  if (viewerId.value || !(event.target instanceof Element)) return
+  if (event.target.closest('.hover-card-wrapper') || bubble.value?.button.contains(event.target)) return
+  resetBubble()
+}
+// 浮框点击后立即消失。同一位置的第二击不能落到地图或刚出现的查看器上。
+let stopGuard: (() => void) | undefined
+function guardRepeat(first: MouseEvent) {
+  stopGuard?.()
+  const events = ['pointerdown', 'mousedown', 'click', 'dblclick'] as const
+  const guard = (e: MouseEvent) => {
+    if (e.type === 'click' && !e.detail) return
+    if (Math.hypot(e.clientX - first.clientX, e.clientY - first.clientY) > 12) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  const cleanup = () => {
+    clearTimeout(timer)
+    for (const type of events) window.removeEventListener(type, guard, true)
+    stopGuard = undefined
+  }
+  const timer = window.setTimeout(cleanup, 400)
+  stopGuard = cleanup
+  for (const type of events) window.addEventListener(type, guard, true)
+}
+function openBubble(id?: string, event?: MouseEvent) {
+  const from = bubble.value
+  if (!from || viewerId.value || opening) return
+  if (event?.detail) guardRepeat(event)
+  const photos = from.item.photos
+  const first = id ?? (photos.some(p => p.id === lastViewed) ? lastViewed : photos[0].id)
+  dismissBubble()
+  returnButton = from.button
+  void openPhotos(photos, first)
+}
+let lastViewed: string | null = null
 
 // —— 图层：底图（标准 / 卫星 / 夜景）与 3D 地形 ——
 //
@@ -169,6 +234,7 @@ const syncOcclusion = () => {
 watch(() => layers.value.basemap, (basemap) => {
   if (!map) return
   reveal.cancel()
+  resetBubble()
   cancelOpening()
   if (basemap === 'night') prepareLights()
   cancelIntro() // 入场飞行中换底图：停在当前位置，不重播
@@ -357,6 +423,13 @@ const hovered = ref<Hit | null>(null)
 const keyboardHits = shallowRef<Hit[]>([])
 const viewerPhotos = ref<Photo[]>([])
 const viewerId = ref<string | null>(null)
+watch(viewerId, (id, previous) => {
+  if (id || !returnButton) return
+  lastViewed = previous
+  const button = returnButton
+  returnButton = undefined
+  if (button.isConnected) previewControl.focus(button)
+}, { flush: 'post' })
 type Opening = {
   refresh?: Promise<boolean>
   controller: AbortController
@@ -481,7 +554,7 @@ photoStore.$onAction(action => {
   })
 })
 
-async function openPhotos(photos: PhotoMarker[]) {
+async function openPhotos(photos: PhotoMarker[], first: string | null = null) {
   if (opening) return
   const request: Opening = { refresh: locationRefresh, controller: new AbortController(), changes: [] }
   opening = request
@@ -501,9 +574,13 @@ async function openPhotos(photos: PhotoMarker[]) {
     if (opening !== request) return
     viewerPhotos.value = reconcileSelection(list, markersData, request.changes)
     clearHover()
-    viewerId.value = viewerPhotos.value[0].id
+    previewControl.close()
+    viewerId.value = first ?? viewerPhotos.value[0].id
   } catch {
-    if (opening === request) showResult(ui('照片加载失败，请重试'), true)
+    if (opening === request) {
+      returnButton = undefined
+      showResult(ui('照片加载失败，请重试'), true)
+    }
   } finally {
     if (opening === request) opening = undefined
   }
@@ -566,7 +643,10 @@ const introParams = ref<IntroParams>(loadIntroParams())
 watch(introParams, (p) => saveIntroParams(p), { deep: true })
 
 const markersVisible = ref(false)
-watch(markersVisible, () => { if (map) syncLightsOpacity(map) })
+watch(markersVisible, visible => {
+  if (!visible) resetBubble()
+  if (map) syncLightsOpacity(map)
+})
 type IntroPhase = 'waiting' | 'playing' | 'done'
 let introPhase: IntroPhase = 'waiting' // waiting：还没开播；playing：镜头在飞或气泡还没浮现；done：已结束
 let introRun = 0 // 每次开播 / 打断都递增，过期的回调据此丢弃
@@ -712,6 +792,15 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('resize', markClip)
   m.on('render', flushClip)
   m.on('dragstart', cancelIntro)
+  // Mapbox 在同一次 touchstart 分发中识别双击。气泡自己处理第二次点按，
+  // 仅跳过这次双击识别，不拦截地图拖动、双指缩放或浏览器生成的 click。
+  m.on('touchstart', e => {
+    const target = e.originalEvent.target
+    if (onNight.value || !(target instanceof Element) || !target.closest('.map-cluster')) return
+    if (!m.doubleClickZoom.isEnabled()) return
+    m.doubleClickZoom.disable()
+    queueMicrotask(() => { if (map === m) m.doubleClickZoom.enable() })
+  })
   // 滚轮尚未停下就拖动时，Mapbox 不一定再发 movestart。
   const startDrag = (e: { originalEvent?: Event }) => {
     if (ringMotion(motion.value, e.originalEvent?.type, touch, m.scrollZoom.isActive()) !== 'drag') return
@@ -741,6 +830,7 @@ const bindMap = (m: mapboxgl.Map) => {
   canvas.addEventListener('pointerleave', () => { if (!touch) clearHover() })
   canvas.addEventListener('pointercancel', () => { if (!touch) clearHover() })
   m.on('movestart', e => {
+    resetBubble()
     if (ringScale.value !== 1) reveal.cancel()
     motion.value = ringMotion(motion.value, e.originalEvent?.type, touch, m.scrollZoom.isActive())
     if (motion.value === 'drag') dragged = true
@@ -828,7 +918,13 @@ const refreshQueue = createMapRefresh(async () => {
     locationRefresh = undefined
   }
 }, () => !!map?.isMoving())
-useAppEvents(refreshQueue.notify)
+useAppEvents(event => {
+  if (isFullChange(event) || (event.type === 'photos-changed' && event.moved)) {
+    resetBubble()
+    lastViewed = null
+  }
+  refreshQueue.notify(event)
+})
 const offTasks = subscribeTaskEvents(refreshQueue.notify)
 
 // 主题监听（语言监听需要重建地图，单独处理）；只注册一次，随组件卸载释放
@@ -838,6 +934,7 @@ watch(lang, (newLang, oldLang) => {
   if (!map || !mapEl.value || newLang === oldLang) return
 
   reveal.cancel()
+  resetBubble()
   cancelOpening()
   cancelClickFlight?.()
   // 入场飞行中切语言：停在当前位置，不重播
@@ -868,6 +965,7 @@ watch(lang, (newLang, oldLang) => {
 
 const destroyMap = () => {
   reveal.cancel()
+  resetBubble()
   cancelOpening()
   cancelClickFlight?.()
   abortIntro()
@@ -911,6 +1009,10 @@ function interruptFlight() {
 
 onMounted(() => {
   window.addEventListener('keydown', reveal.cancel, true)
+  window.addEventListener('blur', resetBubble)
+  window.addEventListener('keydown', dismissOnEscape)
+  document.addEventListener('pointerdown', outsideBubble, true)
+  document.addEventListener('focusin', outsideBubble, true)
   systemLow.addEventListener('change', reveal.cancel)
   if (mapEl.value) {
     for (const ev of INTERRUPT_EVENTS) mapEl.value.addEventListener(ev, interruptFlight, { capture: true, passive: true })
@@ -918,10 +1020,15 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopGuard?.()
   offTasks()
   refreshQueue.stop()
   lifetime.abort()
   window.removeEventListener('keydown', reveal.cancel, true)
+  window.removeEventListener('blur', resetBubble)
+  window.removeEventListener('keydown', dismissOnEscape)
+  document.removeEventListener('pointerdown', outsideBubble, true)
+  document.removeEventListener('focusin', outsideBubble, true)
   systemLow.removeEventListener('change', reveal.cancel)
   if (mapEl.value) for (const ev of INTERRUPT_EVENTS) mapEl.value.removeEventListener(ev, interruptFlight, { capture: true })
   pool.destroy()
@@ -971,6 +1078,6 @@ html[data-motion='low'] .light-ring { transition: none; }
 .spot-key:focus-visible { outline: 2px solid white; }
 .light-tip { transform: translate(-50%, calc(-100% - 14px)); animation: none; white-space: nowrap; }
 .map.markers-hidden :deep(.map-marker > *) { opacity: 0; transition: none; }
-.map.markers-hidden :deep(.map-marker) { pointer-events: none !important; }
+.map.markers-hidden :deep(.map-marker) { pointer-events: none !important; visibility: hidden; }
 html[data-motion='low'] .map :deep(.map-marker > *) { transition: none; }
 </style>
