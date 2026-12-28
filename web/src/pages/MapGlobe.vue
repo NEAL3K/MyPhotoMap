@@ -163,6 +163,7 @@ const previewControl = createBubblePreview({
   display: value => { bubble.value = value; refreshBubbleCard() },
   focusCard: () => { void nextTick(() => preview.value?.focusFirst()) },
   card: () => preview.value?.element(),
+  elementAt: (x, y) => document.elementFromPoint(x, y),
   zoom: zoomToItem,
 })
 const pool = createMarkerPool((button, read) => {
@@ -388,8 +389,16 @@ let updateQueued = false
 const scheduleMarkers = () => {
   if (updateQueued) return
   updateQueued = true
-  queueMicrotask(() => { updateQueued = false; computeAndUpdate() })
+  queueMicrotask(() => {
+    updateQueued = false
+    computeAndUpdate()
+    if (!cameraStopped) return
+    cameraStopped = false
+    void nextTick(previewControl.settle) // 等气泡换好内容和尺寸
+  })
 }
+let cameraStopped = false
+const onCameraStop = () => { cameraStopped = true; scheduleMarkers() }
 
 // —— 夜景灯光 ——
 //
@@ -797,7 +806,7 @@ const onMapReady = async (m: mapboxgl.Map) => {
 // 每个地图实例只注册一次；语言切换重建地图时，旧实例连同监听器一起销毁
 const bindMap = (m: mapboxgl.Map) => {
   m.on('zoomend', scheduleMarkers)
-  m.on('moveend', scheduleMarkers)
+  m.on('moveend', onCameraStop)
   m.on('moveend', refreshQueue.settled)
   m.on('moveend', prepareKeyboard)
   m.on('move', markClip)
@@ -1025,10 +1034,15 @@ function interruptFlight() {
 onMounted(() => {
   window.addEventListener('keydown', reveal.cancel, true)
   window.addEventListener('blur', resetBubble)
+  window.addEventListener('blur', previewControl.forget)
+  window.addEventListener('keydown', previewControl.forget, true)
   window.addEventListener('keydown', dismissOnEscape)
   document.addEventListener('pointerover', previewControl.track, true)
   document.addEventListener('pointermove', previewControl.track, true)
   document.addEventListener('pointerout', previewControl.exit, true)
+  for (const type of ['pointerdown', 'pointerup', 'wheel'] as const) {
+    document.addEventListener(type, previewControl.remember, { capture: true, passive: true })
+  }
   document.addEventListener('pointerdown', outsideBubble, true)
   document.addEventListener('focusin', outsideBubble, true)
   systemLow.addEventListener('change', reveal.cancel)
@@ -1044,10 +1058,13 @@ onBeforeUnmount(() => {
   lifetime.abort()
   window.removeEventListener('keydown', reveal.cancel, true)
   window.removeEventListener('blur', resetBubble)
+  window.removeEventListener('blur', previewControl.forget)
+  window.removeEventListener('keydown', previewControl.forget, true)
   window.removeEventListener('keydown', dismissOnEscape)
   document.removeEventListener('pointerover', previewControl.track, true)
   document.removeEventListener('pointermove', previewControl.track, true)
   document.removeEventListener('pointerout', previewControl.exit, true)
+  for (const type of ['pointerdown', 'pointerup', 'wheel'] as const) document.removeEventListener(type, previewControl.remember, true)
   document.removeEventListener('pointerdown', outsideBubble, true)
   document.removeEventListener('focusin', outsideBubble, true)
   systemLow.removeEventListener('change', reveal.cancel)

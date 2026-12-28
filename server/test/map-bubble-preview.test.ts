@@ -15,8 +15,10 @@ function fixture() {
   // 浮框在 A 的正上方，中间空 12 像素。A 占 -28 到 28，右上角的徽章再伸出 8 像素。
   const thumb = {}
   const card = { contains: (t: unknown) => t === card || t === thumb, getBoundingClientRect: () => box(-146, -258, 146, -40) }
+  const page: { enabled: boolean; top: unknown } = { enabled: true, top: null } // top：停下时鼠标位置最上层的元素
   const control = createBubblePreview({
-    enabled: () => true,
+    enabled: () => page.enabled,
+    elementAt: () => page.top as Element | null,
     display: value => { visible = value },
     focusCard: () => { focused++ },
     card: () => visible ? card as unknown as HTMLElement : undefined,
@@ -37,6 +39,7 @@ function fixture() {
     const button = Object.assign(new EventTarget(), {
       setAttribute() {}, matches: () => true,
       contains: (t: unknown) => t === button,
+      closest: () => button,
       getBoundingClientRect: () => box(x - 28, y - 28, x + 28, y + 28),
       children: [{ getBoundingClientRect: () => box(x + 6, y - 36, x + 36, y - 12) }],
     })
@@ -57,20 +60,20 @@ function fixture() {
   let under: unknown
   function mouse(to: ReturnType<typeof marker> | object | null, x = 0, y = 0, buttons = 0) {
     const at = to && 'button' in to ? to : undefined
-    const e = { pointerType: 'mouse', clientX: x, clientY: y, buttons, target: at?.button ?? to, relatedTarget: to } as unknown as PointerEvent
+    const e = { type: 'pointermove', pointerType: 'mouse', clientX: x, clientY: y, buttons, target: at?.button ?? to, relatedTarget: to } as unknown as PointerEvent
     const old = under as ReturnType<typeof marker> | undefined
     if (to !== under) {
       control.exit(e)
       old?.send?.('pointerleave')
       under = to
       if (!to) return // 离开窗口
-      control.track(e)
+      control.track({ ...e, type: 'pointerover' })
       at?.send('pointerenter', { clientX: x, clientY: y, buttons })
     }
     control.track(e)
     at?.send('pointermove', { clientX: x, clientY: y, buttons })
   }
-  return { mouse, card, thumb, marker, control, zoomed, count: () => visible?.item.count, focused: () => focused }
+  return { page, mouse, card, thumb, marker, control, zoomed, count: () => visible?.item.count, focused: () => focused }
 }
 
 const blank = {}
@@ -154,6 +157,58 @@ test('触屏和键盘打开的预览不随鼠标移动收起，鼠标点过的�
   assert.equal(count(), 1)
   mouse(blank, 300, 300)
   assert.equal(count(), undefined)
+})
+
+test('镜头停下后按静止的鼠标补判一次：移动中不显示，停在哪个气泡上就显示哪个', () => {
+  const { page, marker, mouse, control, count } = fixture()
+  const a = marker(128), b = marker(5)
+  page.enabled = false // 镜头移动中
+  mouse(a)
+  page.top = b.button
+  control.settle()
+  assert.equal(count(), undefined)
+  page.enabled = true
+  control.settle()
+  assert.equal(count(), 5)
+  control.settle()
+  assert.equal(count(), 5)
+  control.close()
+  page.top = { closest: () => null } // 空白或被界面挡住
+  control.settle()
+  page.top = { closest: () => ({}) } // 其他按钮
+  control.settle()
+  page.top = null
+  control.settle()
+  assert.equal(count(), undefined)
+})
+
+test('拖动未松手、离开窗口、改用键盘或触屏后不补判；滚轮和松手重新给出位置', () => {
+  const { page, marker, mouse, control, count } = fixture()
+  const a = marker(128)
+  page.top = a.button
+  const settled = () => { control.settle(); const n = count(); control.close(); return n }
+  const event = (props: object) => ({ clientX: 0, clientY: 0, buttons: 0, ...props }) as PointerEvent
+  assert.equal(settled(), undefined) // 还没有鼠标位置
+  mouse(blank, 0, 0, 1)
+  assert.equal(settled(), undefined)
+  control.remember(event({ type: 'pointerup', pointerType: 'mouse' }))
+  assert.equal(settled(), 128)
+  mouse(null)
+  assert.equal(settled(), undefined)
+  mouse(blank)
+  control.forget() // 键盘
+  control.track(event({ type: 'pointerover', pointerType: 'mouse' })) // 页面变化补发的，不算鼠标动过
+  assert.equal(settled(), undefined)
+  control.remember(event({ type: 'wheel' }))
+  assert.equal(settled(), 128)
+  control.remember(event({ type: 'pointerdown', pointerType: 'touch' }))
+  assert.equal(settled(), undefined)
+  // 触屏或键盘打开的预览不被补判换掉
+  const b = marker(5)
+  mouse(blank)
+  b.tap()
+  control.settle()
+  assert.equal(count(), 5)
 })
 
 test('触屏先预览，换组重新计次，同组第二次才放大；单张与同点多张留在框内', () => {

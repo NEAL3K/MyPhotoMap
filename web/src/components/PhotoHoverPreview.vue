@@ -87,8 +87,16 @@ watchPostEffect(cleanup => {
   if (!anchor || !el) return
   const padding = { top: 76, bottom: 8, left: 8, right: 8 }
   let active = true
+  // 气泡出现和悬停时会缩放，按中心和原本尺寸定位，浮框不跟着挪
+  const reference = {
+    contextElement: anchor,
+    getBoundingClientRect() {
+      const r = anchor.getBoundingClientRect(), width = anchor.offsetWidth, height = anchor.offsetHeight
+      return new DOMRect(r.x + (r.width - width) / 2, r.y + (r.height - height) / 2, width, height)
+    },
+  }
   const stop = autoUpdate(anchor, el, async () => {
-    const { x, y, placement } = await computePosition(anchor, el, {
+    const { x, y, placement } = await computePosition(reference, el, {
       strategy: 'fixed',
       placement: 'top',
       middleware: [

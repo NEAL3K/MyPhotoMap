@@ -46,12 +46,15 @@ export function createBubblePreview(actions: {
   display: (bubble: Bubble | null) => void
   focusCard: () => void
   card: () => Pick<HTMLElement, 'contains' | 'getBoundingClientRect'> | undefined
+  elementAt: (x: number, y: number) => Element | null
   zoom: (item: MarkerItem) => boolean
 }) {
   const touchOnly = globalThis.matchMedia?.('(pointer: coarse) and (any-hover: none)')
   let current: Bubble | null = null
   let hovering = false // 由鼠标悬停打开。键盘和触屏打开的不随鼠标移动收起
   let waiting: { button: HTMLButtonElement; show: () => void } | undefined // 空隙里压着的另一个气泡
+  let mouse: Point & { buttons: number } | undefined // 鼠标最后的真实位置。离开窗口、改用键盘或触屏后清空
+  const hovers = new WeakMap<Element, () => void>()
   let tapped = false
   let restoring = false
 
@@ -74,8 +77,21 @@ export function createBubblePreview(actions: {
     const box = card.getBoundingClientRect()
     return [button, ...button.children].some(el => between(e, el.getBoundingClientRect(), box))
   }
+  function remember(e: PointerEvent | WheelEvent) {
+    mouse = 'pointerType' in e && e.pointerType !== 'mouse' ? undefined
+      : { clientX: e.clientX, clientY: e.clientY, buttons: e.buttons }
+  }
+  function forget() { mouse = undefined }
+  // 镜头移动时不显示预览，气泡移到静止的鼠标下面也收不到新的进入事件，所以停稳、排好标记后补判一次。
+  function settle() {
+    if (current || !mouse || mouse.buttons || touchOnly?.matches) return
+    const button = actions.elementAt(mouse.clientX, mouse.clientY)?.closest('button')
+    if (button) hovers.get(button)?.()
+  }
   // 整页的 pointerover 和 pointermove 都走这里，先于气泡自己的 pointerenter
   function track(e: PointerEvent) {
+    // 页面变化也会让浏览器补发 pointerover，不能当成鼠标动过
+    if (e.type !== 'pointerover') remember(e)
     if (!hovering || e.pointerType !== 'mouse' || inside(e)) return
     const next = waiting
     close()
@@ -83,7 +99,9 @@ export function createBubblePreview(actions: {
   }
   // 整页的 pointerout：没有下一个元素，说明鼠标离开了窗口
   function exit(e: PointerEvent) {
-    if (hovering && e.pointerType === 'mouse' && !e.relatedTarget) close()
+    if (e.pointerType !== 'mouse' || e.relatedTarget) return
+    forget()
+    if (hovering) close()
   }
   function focus(button: HTMLButtonElement) {
     restoring = true
@@ -109,6 +127,7 @@ export function createBubblePreview(actions: {
       tapped = tap
     }
 
+    hovers.set(button, () => show(true))
     button.addEventListener('pointerenter', e => {
       if (e.pointerType !== 'mouse' || touchOnly?.matches || e.buttons || !actions.enabled()) return
       // 空隙里压着另一个气泡时，去浮框的路上不换组
@@ -156,5 +175,5 @@ export function createBubblePreview(actions: {
     }
   }
 
-  return { bind, track, exit, close, focus }
+  return { bind, track, exit, remember, forget, settle, close, focus }
 }
