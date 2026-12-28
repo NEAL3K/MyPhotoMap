@@ -153,20 +153,21 @@ test('地点操作行紧邻保存，错误与撤掉修改的警告只在有内�
   const { parse } = await import('vue/compiler-sfc')
   const template = (name: string) => parse(readFileSync(new URL(`../../web/src/components/gallery/place/${name}.vue`, import.meta.url), 'utf8')).descriptor.template!.content
   // 只渲染地点窗口的按钮区，使用两个组件的实际模板，不加载地图。
-  const footer = template('GroupNamePane').match(/<SaveButton\b[\s\S]*?<\/SaveButton>/)![0]
-  const before = fillRestore(['a'], { name: '保存', lat: null, lng: null })
-  async function render(message: string, dirty?: boolean, en = false) {
+  const footer = (name: string) => template(name).match(/<SaveButton\b[\s\S]*?<\/SaveButton>/)![0]
+  async function render(message: string, dirty?: boolean, en = false, fill = false, point = false) {
+    const before = fillRestore(['a'], { name: '保存', lat: point ? 1 : null, lng: point ? 2 : null }, true)
     const translate = en ? englishLabel : ui
     const app = createSSRApp({
-      template: footer,
+      template: footer(fill ? 'PlaceFillPane' : 'GroupNamePane'),
       setup: () => ({
-        ui: translate, message, moved: null, saving: false, blocked: '', nameOnlyMode: false, busy: '', querying: false,
+        ui: translate, message, point, error: message, warning: '', picked: new Set(['a']), nameOnly: !point, refresh() {},
+        moved: null, saving: false, blocked: '', nameOnlyMode: false, busy: '', querying: false,
         action: dirty === undefined ? null : restoreButton(before, dirty, en), save() {}, resetPicked() {},
       }),
     })
     app.component('SaveButton', {
       template: template('SaveButton'),
-      props: ['error', 'split', 'saving', 'blocked', 'nameOnly'],
+      props: ['error', 'split', 'saving', 'blocked', 'nameOnly', 'action', 'restoreBlocked'],
       setup: () => ({ ui: translate, label: translate('保存') }),
     })
     app.component('RowMenu', { render: () => null })
@@ -185,4 +186,12 @@ test('地点操作行紧邻保存，错误与撤掉修改的警告只在有内�
   const english = await render(error, true, true)
   assert.match(english, /Last lookup failed: Google Places monthly quota exhausted[\s\S]*Unsaved changes will be lost[\s\S]*Refresh places[\s\S]*Remove manual name[\s\S]*>Save<\/button>/)
   assert.doesNotMatch(english, /\p{Script=Han}/u)
+  const unplaced = await render('', undefined, false, true)
+  assert.doesNotMatch(unplaced, /pe-foot|pe-restore-warning|pe-err/)
+  const nameOnly = await render('', false, false, true)
+  assert.doesNotMatch(nameOnly, /重新获取候选|pe-restore-warning/)
+  assert.match(nameOnly, /撤掉手填地名<\/button>\s*<\/div>\s*<div class="pe-save-row/)
+  const viewer = await render(error, true, true, true, true)
+  assert.match(viewer, /role="alert"[^>]*>Last lookup failed[^<]*<\/p>\s*<div class="pe-foot">\s*<span class="pe-restore-warning">No location will remain · Unsaved changes will be lost<\/span>[\s\S]*Refresh places[\s\S]*Remove manual name and location<\/button>\s*<\/div>\s*<div class="pe-save-row/)
+  assert.doesNotMatch(viewer, /\p{Script=Han}/u)
 })

@@ -30,16 +30,15 @@ export function groupRestore(photos: readonly PlaceGroupPhoto[], picked: Readonl
 }
 
 // 仅有地名的行，以及查看器里没有自带 GPS 的单张。后者显示的名字未必是手写的。
-export function fillRestore(ids: string[], current: { name: string | null; lat: number | null; lng: number | null }) {
+export function fillRestore(ids: string[], current: { name: string | null; lat: number | null; lng: number | null }, hasManualName = false) {
   const moved = current.lat != null && current.lng != null
-  return scope(ids.map(id => ({ id, locationName: current.name, moved, named: !!current.name, loses: moved })), moved)
+  // 位置是手填的，但当前显示的名字也可能来自自动查询或常用地点。
+  const clear = moved && !!current.name && !hasManualName
+  return scope(ids.map(id => ({ id, locationName: current.name, moved, named: !!current.name, loses: moved })), clear)
 }
 
 function actionLabel(r: Restore, en: boolean) {
-  if (r.clear) {
-    if (r.names) return en ? 'Clear name and location' : '清除地名和位置'
-    return en ? 'Clear location' : '清除位置'
-  }
+  if (r.clear) return en ? 'Clear name and location' : '清除地名和位置'
   if (r.positions && r.names) return en ? 'Remove manual name and location' : '撤掉手填地名和位置'
   if (r.positions) return en ? 'Remove manual location' : '撤掉手填位置'
   return en ? 'Remove manual name' : '撤掉手填地名'

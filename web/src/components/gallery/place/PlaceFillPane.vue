@@ -6,18 +6,13 @@
 
   <section class="pe-right">
     <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :limits="{ favorite: 3, hand: 5 }" :selected="choice" :originals="originals" :typed="{ meta: moved ? '' : ui('不上地图') }" :favorites="favorites"
-      @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
-      <button v-if="action && !nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size"
-        :aria-label="action.label" :aria-description="action.description || undefined" @click="save(null)">{{ action.label }}
-        <span v-if="action.warning" class="pe-restore-warning">{{ action.warning }}</span>
-      </button>
-    </PlacePicker>
-    <button v-if="point" type="button" class="pe-link" :aria-label="ui('重新获取候选')" :disabled="querying" @click="refresh">{{ ui('重新获取候选') }}</button>
-    <button v-if="nameOnly && action" type="button" class="pe-link" :disabled="saving || !picked.size" v-tooltip="action.tip"
-      :aria-label="action.label" :aria-description="action.description || undefined" @click="save(null)">{{ action.label }}
-      <span v-if="action.warning" class="pe-restore-warning">{{ action.warning }}</span>
-    </button>
-    <SaveButton v-model:name-only="nameOnlyMode" :split="!!nameOnly && !!moved" :blocked="blocked" :saving="saving" :error="error || warning" @save="save(choice)" />
+      @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)" />
+    <SaveButton v-model:name-only="nameOnlyMode" :split="!!nameOnly && !!moved" :blocked="blocked" :saving="saving" :error="error || warning"
+      :action="action" :restore-blocked="!picked.size" @restore="save(null)" @save="save(choice)">
+      <template v-if="point" #default>
+        <button type="button" class="pe-link" :aria-label="ui('重新获取候选')" :disabled="querying" @click="refresh">{{ ui('重新获取候选') }}</button>
+      </template>
+    </SaveButton>
   </section>
 </template>
 
@@ -46,6 +41,7 @@ export interface FillEntry {
   /** 已经填过的地点（从查看器打开时） */
   current: PlaceChoice | null
   originalName?: string | null
+  hasManualName?: boolean
 }
 
 const props = defineProps<{
@@ -139,8 +135,10 @@ usePlaceMap(mapHost, () => {
 const saveAt = computed(() => nameOnlyMode.value ? null : point.value)
 const blocked = computed(() => (!choice.value || (!saveAt.value && !choice.value.name) ? ui('先选择地点') : !picked.value.size ? ui('先勾选照片') : ''))
 
-const restore = computed(() => props.entry.current && fillRestore([...picked.value], props.entry.current))
-const action = computed(() => restore.value && restoreButton(restore.value, state() !== initial, isEnglish.value))
+const restore = computed(() => props.entry.current && fillRestore([...picked.value], props.entry.current, props.entry.hasManualName))
+// 沿用未标地点页搜索时收起清除操作的规则。
+const action = computed(() => restore.value && (props.nameOnly || !picker.value?.query)
+  ? restoreButton(restore.value, state() !== initial, isEnglish.value) : null)
 
 async function save(c: PlaceChoice | null) {
   if (saving.value) return

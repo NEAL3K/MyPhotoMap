@@ -804,6 +804,10 @@ describe('地点窗口撤掉已保存的修改', () => {
     assert.equal(restoreButton(both.before, false, false).label, '撤掉手填地名和位置')
     assert.equal(restoreButton(both.before, false, false).warning, '将失去位置')
     assert.match(restoreButton(both.before, true, true).warning, /No location.*Unsaved/)
+    const viewer = fillRestore(['b'], { ...HILL, name: name('b') }, !!(row('b').manualName || row('b').placeOverride))
+    for (const en of [false, true]) {
+      assert.deepEqual(restoreButton(viewer, true, en), restoreButton(both.before, true, en))
+    }
     const { ids, before } = plan('c', 'c', 'b', 'a')!
     assert.deepEqual(ids, ['c', 'b', 'a'])
     const action = restoreButton(before, true, false)
@@ -814,9 +818,29 @@ describe('地点窗口撤掉已保存的修改', () => {
       '勾选 3 张，2 张已撤掉手填地名，1 张已恢复原位置，1 张已无位置，地名不全相同')
     assert.equal(restoreResult(before, result.updated.slice(1), false), '未能确认全部恢复结果')
     assert.equal(restoreResult(both.before, result.updated, false), '已无位置和地名')
+    assert.equal(restoreResult(viewer, result.updated, true), 'No location or name left')
+    assert.equal(restoreResult(before, result.updated, true),
+      'Selected: 3 · Manual names removed: 2 · Original locations restored: 1 · No location left: 1 · Names differ')
     assert.equal(name('d'), '山顶')
     restoreFills(result.previous)
     assert.deepEqual([row('a').manualLat, name('b'), name('c')], [HILL.lat, '月灯桥', '看云台'])
+  })
+
+  it('查看器只在有手填依据时称为手填地名，操作、警告和失败都跟随语言', () => {
+    for (const [current, manual, zh, en] of [
+      [place({ name: 'Pier' }), true, '撤掉手填地名', 'Remove manual name'],
+      [place({ ...HILL }), false, '撤掉手填位置', 'Remove manual location'],
+      [place({ ...HILL, name: 'Pier' }), true, '撤掉手填地名和位置', 'Remove manual name and location'],
+      [place({ ...HILL, name: 'Pier' }), false, '清除地名和位置', 'Clear name and location'],
+    ] as const) {
+      const before = fillRestore(['a'], current, manual)
+      assert.equal(restoreButton(before, true, false).label, zh)
+      assert.equal(restoreButton(before, true, true).label, en)
+      assert.equal(restoreFailure(before, true), 'Could not ' + en.toLowerCase())
+      assert.equal(restoreFailure(before, false), zh + '失败')
+      assert.doesNotMatch(JSON.stringify(restoreButton(before, true, true)), /\p{Script=Han}/u)
+      assert.match(restoreButton(before, true, false).warning, /将放弃未保存的修改/)
+    }
   })
 
   it('同一张无自带位置照片，只有名字时回到未标地点，填过位置时先说明会失去位置', () => {

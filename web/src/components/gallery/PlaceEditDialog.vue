@@ -731,6 +731,7 @@ async function openUnplaced(token: number, photo: Photo | null) {
     extraEntry.value = {
       id: `photo:${photo.id}`,
       originalName: photo.placeOriginalName,
+      hasManualName: !!(photo.manualName || photo.placeOverride),
       photos: [{ id: photo.id, thumbnailUrl: photo.thumbnailUrl ?? null, dateTaken: photo.dateTaken ?? null }],
       suggestions,
       current: {
