@@ -1,21 +1,25 @@
 <template>
-  <section class="album-reader" :class="{ 'has-cover': cover, long, tall, above, more, past, scrolling }" :aria-label="ui('相册说明')">
+  <section class="album-reader" :class="{ 'has-cover': cover, 'over-wall': wall, pano, long, tall, above, more, past, scrolling }" :aria-label="ui('相册说明')">
     <!-- 按住这一行的空白处不夺走正文的焦点，方向键和翻页键继续滚动正文 -->
     <div class="bar" @mousedown.prevent>
       <div class="bar-in">
-        <button type="button" class="back" :aria-label="ui('返回照片')" @click="emit('close')">
+        <button type="button" class="back" :aria-label="wall ? ui('返回相册墙') : ui('返回照片')" @click="emit('close')">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
-          {{ ui('照片') }}
+          {{ wall ? ui('相册') : ui('照片') }}
         </button>
         <span class="running" aria-hidden="true">{{ title }}</span>
+        <RouterLink v-if="wall" :to="`/albums/${album.id}`" class="back to-photos">
+          {{ ui('照片') }}
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5" /></svg>
+        </RouterLink>
       </div>
     </div>
     <div class="view">
       <div ref="page" class="page" role="region" tabindex="0" :aria-label="title" @scroll="onScroll">
-        <article class="spread">
+        <article class="spread" :style="pano ? { '--ratio': ratio } : undefined">
           <div class="art">
-            <img v-if="cover" class="cover" :src="cover" :style="{ aspectRatio: photo?.aspectRatio || undefined }" alt=""
-              decoding="async" draggable="false" @error="broken = cover" />
+            <img v-if="cover" :key="photo?.id" class="cover" :src="cover" :style="coverStyle" alt="" decoding="async" draggable="false"
+              @load="shown = cover" @error="broken.add(cover)" />
             <header ref="caption" class="caption">
               <h1 ref="heading" class="name" :class="{ lengthy: title.length > 30 }">{{ title }}</h1>
               <p v-if="cover" class="meta">{{ meta }}</p>
@@ -23,7 +27,7 @@
           </div>
           <div class="copy">
             <div ref="words" class="words"><p v-for="(p, i) in paragraphs" :key="i">{{ p }}</p></div>
-            <button type="button" class="end" @click="emit('close')">{{ ui('回到照片') }}</button>
+            <button type="button" class="end" @click="emit('close')">{{ wall ? ui('返回相册墙') : ui('回到照片') }}</button>
           </div>
         </article>
       </div>
@@ -34,24 +38,33 @@
 <script setup lang="ts">
 /**
  * 相册扉页：说明的全文盖住整块画布来读。电脑上封面和标题、日期在左，正文在右，读长文时左边不动；窄屏从封面到正文排成一栏。
- * 画布留在下面，由 AlbumInterior 停用，开关扉页不改它的位置和倍率。
+ * 宽高比大于 2 的横向封面横跨正上方，下面标题、日期在左，正文在右。
+ * 画布留在下面，由 AlbumInterior 停用，开关扉页不改它的位置和倍率。在相册墙上打开时（wall）同样盖在墙上，关上就回到原处。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { ui } from '../../composables/uiText'
 import type { Photo } from '../../stores/photos'
 import { formatRange, type AlbumSummary } from '../../utils/albumsApi'
 
-const props = defineProps<{ album: AlbumSummary; title: string; text: string; photo?: Photo }>()
+const props = defineProps<{ album: AlbumSummary; title: string; text: string; photo?: Photo; wall?: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 /** 读到的位置（0 到 1），再次打开时回到这里 */
 const progress = defineModel<number>('progress', { default: 0 })
 
-// 封面用内页已经读进来的缩略图；没有封面或图片读不出来时只排文字
-const broken = ref('')
-const cover = computed(() => {
-  const url = props.photo?.thumbnailUrl
-  return url && url !== broken.value ? url : undefined
-})
+// 封面先用高像素预览，没有或读不出来退回缩略图，再不行只排文字；不读原图
+const broken = ref(new Set<string>())
+const shown = ref('') // 已经显示出来的地址
+const usable = (url?: string | null) => (url && !broken.value.has(url) ? url : undefined)
+const thumb = computed(() => usable(props.photo?.thumbnailUrl))
+const cover = computed(() => usable(props.photo?.previewUrl) ?? thumb.value)
+const ratio = computed(() => props.photo?.aspectRatio || 0)
+const pano = computed(() => !!cover.value && ratio.value > 2)
+// 按需的预览要现场生成，等它的时候先垫着缩略图
+const coverStyle = computed(() => ({
+  aspectRatio: ratio.value || undefined,
+  backgroundImage: thumb.value && shown.value !== cover.value ? `url("${thumb.value}")` : undefined,
+}))
 const meta = computed(() =>
   [formatRange(props.album.dateFrom, props.album.dateTo), ui('{0} 张', props.album.photoCount)].filter(Boolean).join(' · '))
 // 空行分段，段内的换行和行首缩进照原样
@@ -62,7 +75,7 @@ const page = ref<HTMLElement>()
 const caption = ref<HTMLElement>()
 const heading = ref<HTMLElement>()
 const words = ref<HTMLElement>()
-const long = ref(false) // 正文一屏放不下：两栏都从顶部排起，否则上下居中
+const long = ref(false) // 正文一屏放不下，或封面横跨上方：两栏都从顶部排起，否则上下居中
 const tall = ref(false) // 标题太长，连同封面一屏放不下：左栏跟着正文一起滚动
 const above = ref(false)
 const more = ref(false)
@@ -96,9 +109,9 @@ function measure() {
   const style = getComputedStyle(el)
   const px = (name: string) => parseFloat(style.getPropertyValue(name)) || 0
   const room = el.clientHeight - px('--space')
-  tall.value = caption.value.offsetHeight + (cover.value ? COVER_MIN : 0) > room - px('--foot')
+  tall.value = caption.value.offsetHeight + (cover.value && !pano.value ? COVER_MIN : 0) > room - px('--foot')
   const height = words.value.offsetHeight + (cover.value ? 0 : caption.value.offsetHeight + CAPTION_GAP)
-  long.value = tall.value || height > room - px('--foot')
+  long.value = pano.value || tall.value || height > room - px('--foot')
   nextTick(updateEdges)
 }
 
@@ -118,7 +131,7 @@ onBeforeUnmount(() => {
   observer.disconnect()
   clearTimeout(timer)
 })
-watch(cover, measure, { flush: 'post' })
+watch([cover, pano], measure, { flush: 'post' })
 watch(() => props.text, () => {
   if (page.value) page.value.scrollTop = 0
   measure()
@@ -141,9 +154,14 @@ watch(() => props.text, () => {
   z-index: 6;
   display: flex;
   flex-direction: column;
-  padding-top: var(--album-head-top);
+  padding-top: var(--album-head-top, 76px);
   background: var(--sheet);
   color: var(--copy);
+}
+
+/* 相册墙自己会滚动，扉页固定在窗口上 */
+.album-reader.over-wall {
+  position: fixed;
 }
 
 html.dark .album-reader {
@@ -238,7 +256,13 @@ html.dark .album-reader {
   outline-offset: -4px;
 }
 
+.to-photos {
+  margin: 0 -6px 0 0;
+  text-decoration: none;
+}
+
 .running {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -384,6 +408,7 @@ html.dark .album-reader {
   max-height: 70cqh;
   object-fit: contain;
   object-position: left top;
+  background: no-repeat left top / contain;
 }
 
 .copy {
@@ -517,6 +542,7 @@ html.dark .album-reader {
     max-height: min(240px, 50cqh);
     margin-bottom: 16px;
     object-position: center;
+    background-position: center;
   }
 
   .album-reader .caption {
@@ -581,6 +607,53 @@ html.dark .album-reader {
 .name.lengthy {
   font-size: 21px;
   letter-spacing: 0.03em;
+}
+
+/* ---- 横幅封面 ----
+   完整显示不裁切。没有那么扁的（2:1 上下）整组按高度收窄，第一屏总能看到标题和正文开头 */
+@media (min-width: 681px) {
+  .album-reader.pano .spread {
+    max-width: min(var(--width), max(570px, calc(63cqh * var(--ratio))));
+    grid-template-columns: minmax(0, 1fr) minmax(0, min(57%, 636px));
+    row-gap: 36px;
+  }
+
+  .album-reader.pano .art {
+    display: contents;
+  }
+
+  .album-reader.pano .cover {
+    grid-column: 1 / -1;
+    width: min(100%, calc(63cqh * var(--ratio))); /* 矮窗口里整组不再收窄，只收封面 */
+    max-height: none;
+  }
+
+  /* 标题停在正文旁边，太长时跟着正文滚动 */
+  .album-reader.pano .caption {
+    position: sticky;
+    top: var(--space);
+    align-self: start;
+  }
+
+  .album-reader.pano.tall .caption {
+    position: static;
+  }
+}
+
+@media (min-width: 681px) and (max-width: 960px) {
+  .album-reader.pano .spread {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    row-gap: 28px;
+  }
+}
+
+/* 窄屏横幅贴着屏幕两边 */
+@media (max-width: 680px) and (min-height: 481px) {
+  .album-reader.pano .cover {
+    width: calc(100% + 2 * var(--edge));
+    max-width: none;
+    margin-inline: calc(-1 * var(--edge));
+  }
 }
 
 /* 只淡入纸面上的内容；纸面本身一开始就不透明，不会透出下面的照片 */

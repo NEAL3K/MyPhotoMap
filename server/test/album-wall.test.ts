@@ -21,32 +21,33 @@ async function cardText(description: string | null, emptyDescription: string | n
     render,
     components: {
       AlbumPageShell: (_, { slots }) => slots.default?.(),
-      RouterLink: (_, { slots }) => h('a', slots.default?.()),
+      RouterLink: (props, { slots }) => h('a', { href: props.to, 'aria-label': props['aria-label'] }, slots.default?.()),
+      AlbumCardDescription: Object.assign(({ text }: { text: string | null }) => h('p', text), { props: ['text', 'name'] }),
+      AlbumReader: () => null,
       AlbumStack: () => null,
       AlbumActions: () => null,
       AlbumCreateDialog: () => null,
       SuggestionsDrawer: () => null,
     },
     setup: () => ({
-      ui, formatRange, loaded: true, error: '', summary: '', sug: {}, sugOpen: false, suggestTip: '',
+      ui, formatRange, loaded: true, error: '', summary: '', sug: {}, sugOpen: false, suggestTip: '建议',
       createOpen: false, toast: null, loose: null, shown: [album, empty], emptyAlbums: [empty],
       yearGroups: [{ key: '2025', label: '2025', albums: [album] }],
       thumbs: () => [], enterAttrs: () => ({}), enterOf: () => undefined,
-      onDeleted: () => {}, onSplit: () => {},
+      onDeleted: () => {}, onSplit: () => {}, readingAlbum: undefined,
     }),
   })
-  // 两类卡片都要将未截断的原文交给溢出提示，文字或宽度变化后重新检查。
+  // 说明不挂悬停提示，页面上只剩「建议」按钮那一个。
   const tips: unknown[] = []
-  app.directive('tooltip', {
-    getSSRProps({ modifiers, value }) {
-      if (modifiers.overflow && modifiers.live) tips.push(value)
-      return {}
-    },
-  })
+  app.directive('tooltip', { getSSRProps: ({ value }) => { tips.push(value); return {} } })
   const html = await renderToString(app)
-  assert.deepEqual(tips, [description, emptyDescription])
-  return Array.from(html.matchAll(/<a\b[^>]*>(.*?)<\/a>/gs), ([, body]) =>
-    body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
+  assert.deepEqual(tips, ['建议'])
+  // 每张卡片只有一条进相册的链接，说明和「全文」不放在链接里面。
+  const cards = html.split(/(?=<div class="card )/).slice(1)
+  const links = cards.map(card => Array.from(card.matchAll(/<a\b([^>]*)>(.*?)<\/a>/gs), ([, attrs, body]) =>
+    [attrs.match(/href="(.*?)"/)![1], attrs.match(/aria-label="(.*?)"/)![1], body]))
+  assert.deepEqual(links, [[['/albums/1', '春游', '']], [['/albums/2', '夏日', '']]])
+  return cards.map(card => card.match(/<div class="txt">(.*?)<\/div>/s)![1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim())
 }
 
 it('相册墙的普通相册与空相册显示纯文本说明，保留日期，不再拼接城市和张数', async () => {
