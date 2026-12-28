@@ -2,7 +2,7 @@
   <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
     <div class="gear-wrap">
       <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
-        :aria-label="gearLabel" v-tooltip.bottom="ui('设置、图库与地点')" aria-haspopup="menu" :aria-expanded="menuOpen"
+        :aria-label="gearLabel" v-tooltip.bottom="ui('设置、图库、地点与人物')" aria-haspopup="menu" :aria-expanded="menuOpen"
         @click="toggleMenu">
         <svg v-if="ringState === 'check'" class="gear-check" viewBox="0 0 24 24" width="20" height="20" fill="none"
           stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -51,6 +51,7 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">{{ ui('设置') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
+        <RouterLink to="/people" class="menu-item" role="menuitem" @click="menuOpen = false">{{ ui('人物') }}</RouterLink>
       </div>
     </Transition>
 
@@ -73,7 +74,7 @@
 import { displayError } from '../locales/errors'
 import { ui, isEnglish } from '../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
@@ -89,6 +90,7 @@ import {
 } from '../composables/tasks'
 
 const route = useRoute()
+const router = useRouter()
 const photos = usePhotosStore()
 const placesOpen = ref(false)
 const menuOpen = ref(false)
@@ -106,13 +108,13 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
-  if (!n) return ui('设置、图库与地点')
+  if (!n) return ui('设置、图库、地点与人物')
   if (isEnglish.value) {
     const pct = overall.value === null ? '' : `, ${Math.floor(overall.value * 100)}% overall`
-    return `${ui('设置、图库与地点')} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
+    return `${ui('设置、图库、地点与人物')} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
   }
   const pct = overall.value === null ? '' : `，整体 ${Math.floor(overall.value * 100)}%`
-  return `设置、图库与地点（${n} 个后台任务进行中${pct}）`
+  return `设置、图库、地点与人物（${n} 个后台任务进行中${pct}）`
 })
 
 // 菜单里的任务：进行中的 + 打开时还没看过的失败任务（打开后红点消失，下次打开不再列出）
@@ -138,10 +140,11 @@ function pick(which: 'settings' | 'library' | 'places') {
   else openLibrary()
 }
 
-// 点任务这一行：打开图库管理，定位到任务对应的图库
+// 点任务这一行：打开图库管理，定位到任务对应的图库；识别人物的打开人物页
 function openTask(t: TaskInfo) {
   menuOpen.value = false
-  openLibrary({ root: t.target ?? undefined })
+  if (t.kind === 'faces') void router.push('/people')
+  else openLibrary({ root: t.target ?? undefined })
 }
 
 watch(libraryOpen, (v) => {
@@ -315,6 +318,7 @@ const onMap = computed(() => route.path === '/map')
   font-family: var(--font-kaiti);
   font-size: 16px;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 

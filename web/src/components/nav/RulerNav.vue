@@ -26,7 +26,7 @@
         <span v-for="t in ticks" :key="t.k" :style="{ left: t.left, height: t.h }"></span>
       </div>
       <!-- 指针：刻度下方的琥珀三角，滑到当前页 -->
-      <span class="ptr" :style="{ left: ptrLeft }" aria-hidden="true"></span>
+      <span v-if="activeIndex >= 0" class="ptr" :style="{ left: ptrLeft }" aria-hidden="true"></span>
     </div>
     <div class="right">
       <slot name="tools" />
@@ -56,7 +56,7 @@
           <div class="ticks">
             <span v-for="t in ticks" :key="t.k" :style="{ left: t.left, height: t.h }"></span>
           </div>
-          <span class="ptr" :style="{ left: ptrLeft }"></span>
+          <span v-if="activeIndex >= 0" class="ptr" :style="{ left: ptrLeft }"></span>
         </div>
       </div>
       <div
@@ -80,7 +80,7 @@
           <div class="ticks">
             <span v-for="t in ticks" :key="t.k" :style="{ left: t.left, height: t.h }"></span>
           </div>
-          <span class="ptr" :style="{ left: ptrLeft }"></span>
+          <span v-if="activeIndex >= 0" class="ptr" :style="{ left: ptrLeft }"></span>
         </div>
       </div>
     </template>
@@ -127,21 +127,21 @@ const items = [
 const { ticks, centers } = rulerLayout(items.length)
 
 const route = useRoute()
-// 按路径前缀匹配当前页；未匹配时停在第一格
+// 按路径前缀匹配当前页；未匹配时停在第一格，不属于顶栏的页面（meta.nav 为 false）是 -1，哪一格都不标
 const activeIndex = computed(() => {
   const i = items.findIndex(it => route.path === it.to || route.path.startsWith(it.to + '/'))
-  return i < 0 ? 0 : i
+  return i < 0 && route.meta.nav !== false ? 0 : i
 })
 
 // 每个页面各自渲染顶栏，切页时本组件会重新挂载：先停在上一页的位置，再滑到当前页
-const shownIndex = ref(lastIndex ?? activeIndex.value)
+const shownIndex = ref(lastIndex ?? Math.max(0, activeIndex.value))
 watch(shownIndex, (i) => { lastIndex = i }, { immediate: true })
 watch(activeIndex, (i) => { if (ready.value) move(i) })
 
 const ptrLeft = computed(() => centers[shownIndex.value])
 
 function move(i: number) {
-  shownIndex.value = i
+  if (i >= 0) shownIndex.value = i
 }
 
 // 挂载那一帧直接就位，下一帧打开过渡，再下一帧滑动

@@ -21,9 +21,9 @@ export const router = createRouter({
     { path: '/gallery', component: Gallery },
     // 垃圾桶审核页，从画廊右上角进入
     { path: '/gallery/trash', component: Trash },
-    // 人物：逐组确认；单个人物的照片
-    { path: '/gallery/people', component: People },
-    { path: '/gallery/people/:id(\\d+)', component: Person },
+    // 人物：逐组确认；单个人物的照片。从左下角设置进入，不属于顶栏的任何一项
+    { path: '/people', component: People, meta: { nav: false } },
+    { path: '/people/:id(\\d+)', component: Person, meta: { nav: false } },
     { path: '/map', component: MapGlobe },
     // 相册内页的临时预览：相册接口完成前按 ?from=&to= 日期取一段照片，不在导航里
     { path: '/album-preview', component: AlbumPreview },

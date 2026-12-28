@@ -1,7 +1,7 @@
 <template>
   <nav class="film-nav" :class="{ 'no-anim': !ready, 'is-day': day }" :aria-label="ui('主导航')" :style="{ '--i': shownIndex, '--frames': items.length }">
     <div class="strip">
-      <RouterLink v-for="(it, i) in items" :key="it.to" :to="it.to" class="frame" :class="{ active: i === shownIndex }">
+      <RouterLink v-for="(it, i) in items" :key="it.to" :to="it.to" class="frame" :class="{ active: i === shownIndex && activeIndex >= 0 }">
         <span class="name">{{ isEnglish ? ui(it.label) : it.label.split('').join('　') }}</span>
       </RouterLink>
     </div>
@@ -9,7 +9,7 @@
     <span class="gate-tick top" aria-hidden="true"></span>
     <span class="gate-tick bottom" aria-hidden="true"></span>
     <div class="right">
-      <span class="counter" aria-hidden="true">FRAME {{ pad(shownIndex + 1) }} / {{ pad(items.length) }}</span>
+      <span v-if="activeIndex >= 0" class="counter" aria-hidden="true">FRAME {{ pad(shownIndex + 1) }} / {{ pad(items.length) }}</span>
       <slot name="tools" />
     </div>
   </nav>
@@ -30,24 +30,24 @@ const items = [
 ] as const
 
 const route = useRoute()
-// 按路径前缀匹配当前页；未匹配时停在第一格
+// 按路径前缀匹配当前页；未匹配时停在第一格，不属于顶栏的页面（meta.nav 为 false）是 -1，哪一格都不标
 const activeIndex = computed(() => {
   const i = items.findIndex(it => route.path === it.to || route.path.startsWith(it.to + '/'))
-  return i < 0 ? 0 : i
+  return i < 0 && route.meta.nav !== false ? 0 : i
 })
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
 // 每个页面各自渲染顶栏，切页时本组件会重新挂载：先停在上一页的格子，再推进到当前格
-const shownIndex = ref(lastIndex ?? activeIndex.value)
+const shownIndex = ref(lastIndex ?? Math.max(0, activeIndex.value))
 watch(shownIndex, (i) => { lastIndex = i }, { immediate: true })
-watch(activeIndex, (i) => { if (ready.value) shownIndex.value = i })
+watch(activeIndex, (i) => { if (ready.value && i >= 0) shownIndex.value = i })
 
 // 挂载那一帧直接就位，下一帧打开过渡，再下一帧推进
 const ready = ref(false)
 onMounted(() => requestAnimationFrame(() => {
   ready.value = true
-  requestAnimationFrame(() => { shownIndex.value = activeIndex.value })
+  requestAnimationFrame(() => { if (activeIndex.value >= 0) shownIndex.value = activeIndex.value })
 }))
 </script>
 

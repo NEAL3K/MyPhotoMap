@@ -1,4 +1,8 @@
 <template>
+  <div class="row">
+    <span class="row-label">{{ ui('人物') }}</span>
+    <RouterLink to="/people" class="act-btn" @click="settingsOpen = false">{{ ui('打开') }}</RouterLink>
+  </div>
   <form class="usage-group people-service" autocomplete="off" @submit.prevent="save">
     <div class="usage-provider key-head">
       <span class="key-dot" :class="{ on: service?.hasKey }" aria-hidden="true"></span>
@@ -24,8 +28,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { usePeople } from '../../../composables/people'
-import { clearSettingsFocus, settingsFocus } from '../../../composables/settingsControl'
+import { clearSettingsFocus, settingsFocus, settingsOpen } from '../../../composables/settingsControl'
 import { ui } from '../../../composables/uiText'
 import { fetchService, saveService, testService, type FaceServiceInfo } from '../../../utils/peopleApi'
 import HelpTip from '../HelpTip.vue'
@@ -84,6 +89,10 @@ const save = () =>
 </script>
 
 <style scoped>
+.row .act-btn {
+  text-decoration: none;
+}
+
 .field {
   display: grid;
   grid-template-columns: 4em 1fr;

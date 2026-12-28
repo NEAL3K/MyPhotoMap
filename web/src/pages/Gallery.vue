@@ -89,10 +89,6 @@
                 </svg>
                 {{ loading ? ui('加载中…') : ui('刷新') }}
               </button>
-              <RouterLink to="/gallery/people" class="pill">
-                <PeopleIcon width="16" height="16" />
-                {{ ui('人物') }}
-              </RouterLink>
               <RouterLink to="/gallery/trash" class="pill trash-pill" v-tooltip.bottom="ui('垃圾桶')" :aria-label="trashLabel(trash.count)">
                 <TrashIcon width="16" height="16" />
                 <span v-if="trash.count" class="filter-dot" aria-hidden="true">{{ trash.count }}</span>
@@ -297,7 +293,6 @@ import SelectionBar from '../components/gallery/SelectionBar.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
 import TrashIcon from '../components/trash/TrashIcon.vue'
-import PeopleIcon from '../components/people/PeopleIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
 import PageTopBar from '../components/PageTopBar.vue'

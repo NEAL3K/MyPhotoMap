@@ -18,7 +18,7 @@
             <template v-else-if="f.state === 'confirmed'">
               <button type="button" class="act" :disabled="busy" @click="p.openPick(f)">{{ ui('改为…') }}</button>
               <button type="button" class="act" :disabled="busy" @click="p.reject(f)">{{ ui('不是「{0}」', f.name!) }}</button>
-              <RouterLink :to="`/gallery/people/${f.personId}`" class="act" @click="emit('leave')">{{ ui('查看照片') }}</RouterLink>
+              <RouterLink :to="`/people/${f.personId}`" class="act" @click="emit('leave')">{{ ui('查看照片') }}</RouterLink>
             </template>
             <template v-else>
               <button type="button" class="act primary" :disabled="busy" @click="p.openPick(f)">{{ ui('确认人物') }}</button>

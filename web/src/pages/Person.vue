@@ -4,7 +4,7 @@
     <div class="sky-band-stars" aria-hidden="true"></div>
     <main>
       <header class="head">
-        <button type="button" class="icon-btn back" :aria-label="ui('返回人物')" @click="leave">
+        <button type="button" class="icon-btn back" :aria-label="ui('返回')" @click="leave">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
         <template v-if="person">
@@ -122,7 +122,7 @@ const { mapTheme, status, notice, notify, busy, undo, undoTip, photoById, viewer
 
 const detail = usePeopleList(() => (id.value ? fetchPerson(id.value) : null), (p) => {
   // 已经合进别人的，转到合并后的人物
-  if (p.id !== id.value) void router.replace({ path: `/gallery/people/${p.id}`, query: route.query })
+  if (p.id !== id.value) void router.replace({ path: `/people/${p.id}`, query: route.query })
 })
 const { data: person, error } = detail
 const people = usePeopleList(fetchPeople)
@@ -207,7 +207,7 @@ function onMergePick(to: Pick) {
 async function merge() {
   const target = into.value!
   const name = person.value!.name
-  if (await act(() => mergePeople(id.value, target.id), ui('「{0}」已合入「{1}」', name, target.name))) void router.replace(`/gallery/people/${target.id}`)
+  if (await act(() => mergePeople(id.value, target.id), ui('「{0}」已合入「{1}」', name, target.name))) void router.replace(`/people/${target.id}`)
 }
 
 function startUnmerge(m: MergedPerson) {
@@ -218,8 +218,9 @@ function startUnmerge(m: MergedPerson) {
 const unmerge = (m: MergedPerson, back: boolean) => act(() => unmergePerson(m.id, back), ui('已撤销合并'))
 
 function leave() {
-  if (String(router.options.history.state.back ?? '').startsWith('/gallery/people?tab=known')) router.back()
-  else void router.push('/gallery/people?tab=known')
+  // 从哪里来回哪里去（人物、大图所在的页面）；直接打开的网址回到人物
+  if (router.options.history.state.back) router.back()
+  else void router.replace('/people?tab=known')
 }
 </script>
 

@@ -66,7 +66,8 @@ export const categories: SettingsCategory[] = [
     label: '人物识别',
     group: '数据与服务',
     items: [
-      { title: '识别服务', keywords: ['人脸', '人物', '密钥', '地址', '测试连接', 'MT Photos', 'buffalo_l', 'face'] },
+      { title: '人物', keywords: ['人脸', '确认', '合并', '识别范围'] },
+      { title: '识别服务', keywords: ['人脸', '密钥', '地址', '测试连接', 'MT Photos', 'buffalo_l', 'face'] },
     ],
   },
   {

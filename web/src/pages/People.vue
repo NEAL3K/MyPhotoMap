@@ -4,7 +4,7 @@
     <div class="sky-band-stars" aria-hidden="true"></div>
     <main>
       <header class="head">
-        <button type="button" class="icon-btn back" :aria-label="ui('返回画廊')" @click="leave">
+        <button v-if="canLeave" type="button" class="icon-btn back" :aria-label="ui('返回')" @click="leave">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
         <h1>{{ ui('人物') }}</h1>
@@ -189,10 +189,10 @@ async function runAsk() {
   if (!askError.value) asking.value = null
 }
 
+// 从哪一页打开的就回哪一页；直接打开网址时没有上一页，不显示返回
+const canLeave = !!router.options.history.state.back
 function leave() {
-  // 从画廊来的就后退，筛选条件和位置都还在
-  if (router.options.history.state.back === '/gallery' || String(router.options.history.state.back ?? '').startsWith('/gallery?')) router.back()
-  else void router.push('/gallery')
+  if (canLeave) router.back()
 }
 </script>
 

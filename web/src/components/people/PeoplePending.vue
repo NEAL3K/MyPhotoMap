@@ -7,7 +7,7 @@
       <p class="muted">{{ ui('{0} 张', receipt.n) }}</p>
       <div class="receipt-acts" :inert="busy">
         <button v-if="list.length" ref="nextRef" type="button" class="btn primary" @click="receipt = null">{{ ui('下一组') }}</button>
-        <RouterLink :to="`/gallery/people/${receipt.id}`" class="btn">{{ ui('查看照片') }}</RouterLink>
+        <RouterLink :to="`/people/${receipt.id}`" class="btn">{{ ui('查看照片') }}</RouterLink>
         <button v-if="(peopleStatus?.lastOp?.id ?? 0) <= receipt.opId" type="button" class="btn" @click="emit('undo', receipt.opId)">{{ ui('撤销') }}</button>
       </div>
     </div>

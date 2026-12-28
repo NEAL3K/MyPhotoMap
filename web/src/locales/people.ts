@@ -27,7 +27,6 @@ export const peopleText = {
   '清除': 'Clear',
   '清除所有人物？': 'Clear all people?',
   '所有名字、确认和更正都会删除，无法恢复。照片不受影响。': 'All names, confirmations and corrections will be permanently deleted. Photos are unaffected.',
-  '返回人物': 'Back to people',
   '改名': 'Rename',
   '合并人物': 'Merge people',
   '「{0}」已合入': '“{0}” merged here',

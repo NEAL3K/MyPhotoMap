@@ -2,7 +2,7 @@
   <section>
     <ul v-if="people.length" class="known">
       <li v-for="p in people" :key="p.id">
-        <RouterLink :to="`/gallery/people/${p.id}`" class="card">
+        <RouterLink :to="`/people/${p.id}`" class="card">
           <PersonAvatar :cover="p.cover" :name="p.name" />
           <span class="name">{{ p.name }}</span>
           <span class="muted">{{ ui('{0} 张', p.photoCount) }}</span>
