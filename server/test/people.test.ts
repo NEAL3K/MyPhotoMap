@@ -268,6 +268,8 @@ describe('合并和撤销', () => {
     const { jia, yi } = await split()
     await people.mergePeople(yi, jia)
     assert.deepEqual(people.listPeople().map((p) => [p.name, p.photoCount]), [['甲', 6]])
+    // 「合并期间确认的」按时间先后认，两步不能落在同一毫秒
+    await new Promise((resolve) => setTimeout(resolve, 5))
     await shot('b4', [vec(1)])
     assert.equal(face('b4').name, '甲')
     await people.assignFaces([face('b4').ref], { personId: jia })
