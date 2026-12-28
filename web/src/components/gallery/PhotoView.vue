@@ -1066,16 +1066,18 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     gap: 8px;
 }
 
-/* 只保护全屏查看器的右上角。跟随画面实际倍率，缩回的动画结束后再撤掉底色。 */
-.viewer .stage.scaled ~ .top-actions {
+/* 全屏查看器：衬底与工具组同显隐。把两侧留白算进定位，右外沿始终对齐信息卡。 */
+.viewer .top-actions {
+    --tools-inset: 8px;
     --v-text-muted: var(--v-text);
     --v-btn-hover: rgba(255, 255, 255, 0.16);
+    right: calc(var(--v-card-gap) + var(--tools-inset));
 }
 
-.viewer .stage.scaled ~ .top-actions::before {
+.viewer .top-actions::before {
     content: '';
     position: absolute;
-    inset: -6px -8px;
+    inset: -6px calc(-1 * var(--tools-inset));
     z-index: -1;
     border-radius: 26px;
     background: rgba(12, 15, 19, 0.8);
@@ -1102,6 +1104,47 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
 :slotted(.icon-btn) {
     width: var(--v-btn-size);
     height: var(--v-btn-size);
+}
+
+/* 给较长的相册文字、张数和可选的对焦按钮留空间，保持关闭按钮靠右。 */
+@media (max-width: 420px) {
+    .viewer .top-actions {
+        max-width: calc(100% - 2 * (var(--v-card-gap) + var(--tools-inset)));
+        justify-content: flex-end;
+    }
+    .viewer .top-actions,
+    .viewer .top-actions .icon-group {
+        gap: 4px;
+    }
+    .viewer .top-actions .icon-group,
+    .viewer .top-actions .counter {
+        margin: 0;
+    }
+    .viewer .top-actions .counter {
+        line-height: 1.2;
+    }
+    .viewer .top-actions :deep(.pill-btn) {
+        padding-inline: 8px;
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 380px) {
+    .viewer .top-actions {
+        --tools-inset: 6px;
+        gap: 2px;
+    }
+    .viewer .top-actions .icon-group {
+        --v-btn-size: 32px;
+        gap: 2px;
+    }
+    .viewer .top-actions :deep(.pill-btn) {
+        padding-inline: 4px;
+    }
+    .viewer .top-actions .counter,
+    .viewer .top-actions :deep(.pill-btn) {
+        font-size: 13px;
+    }
 }
 
 /* ---- 左上角：显示的文件 ---- */
