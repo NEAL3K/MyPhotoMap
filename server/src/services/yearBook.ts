@@ -51,6 +51,8 @@ type Shot = Row & {
   once: boolean
   /** 选来展示时的优先程度 */
   score: number
+  /** 当天的第几个场景，见 markScenes */
+  scene: string
 }
 
 export type YearTally = { photos: number; finals: number; days: number; once: number }
@@ -110,7 +112,7 @@ function readYear(year: number): Shot[] {
     if (!head || (r.seqIndex ?? Infinity) < (head.seqIndex ?? Infinity)) heads.set(k, r)
   }
 
-  return rows.map((r) => {
+  const shots = rows.map((r) => {
     const labels = photoLabels(r)
     const k = burstKey(r)
     const once = !k || heads.get(k) === r
@@ -118,8 +120,98 @@ function readYear(year: number): Shot[] {
     // 成片最先，其次是有高像素预览的（大图才清楚）、相机拍的（截图没有机型）；过长过宽的图和连拍的后续帧靠后
     const score =
       (r.isFinal ? 8 : 0) + (photoPreviewUrl(r) ? 4 : 0) + (labels.cameraName ? 2 : 0) + (once ? 1 : 0) - (ratio < 0.4 || ratio > 2.6 ? 16 : 0)
-    return { ...r, minute: r.fileTime ? null : minuteOf(r.dateTaken), ms: takenMs(r.dateTaken, r.tzOffset) ?? 0, camera: labels.cameraName, lens: labels.lensName, mm: labels.focalMm, once, score }
+    return { ...r, minute: r.fileTime ? null : minuteOf(r.dateTaken), ms: takenMs(r.dateTaken, r.tzOffset) ?? 0, camera: labels.cameraName, lens: labels.lensName, mm: labels.focalMm, once, score, scene: '' }
   })
+  markScenes(shots)
+  return shots
+}
+
+const SCENE_GAP = 20 * 60_000
+const SCENE_LENGTH = 60 * 60_000
+
+/**
+ * 把每天的照片分成场景，只用来分散配图，不进统计。
+ * 地名不同、隔了 20 分钟以上，或同一场景已经拍了一小时，就算另一个场景；没有地名的跟着前一张走，同一组连拍或包围曝光不拆开
+ */
+function markScenes(shots: Shot[]) {
+  type Scene = { id: string; name: string | null; from: number; to: number }
+  let day = ''
+  let scenes: Scene[] = [] // 当天的，最近拍的在最后
+  let groups = new Map<string, Scene>()
+  for (const s of shots) {
+    if (s.day !== day) [day, scenes, groups] = [s.day, [], new Map()]
+    const name = s.locationName || null
+    let scene = s.seqGroupId ? groups.get(s.seqGroupId) : undefined
+    // 两台机器的地名交替出现时，各自接回自己的场景
+    scene ??= [...scenes].reverse().find((x) => (!name || !x.name || x.name === name) && s.ms - x.to < SCENE_GAP && s.ms - x.from < SCENE_LENGTH)
+    if (!scene) scene = { id: `${s.day} ${scenes.length}`, name, from: s.ms, to: s.ms }
+    else scenes.splice(scenes.indexOf(scene), 1)
+    scenes.push(scene)
+    scene.name ??= name
+    scene.to = s.ms
+    if (s.seqGroupId) groups.set(s.seqGroupId, scene)
+    s.scene = scene.id
+  }
+}
+
+/** 几乎一样的照片：同一组连拍或包围曝光，或同一时刻的（原片和它的成片）。只有文件时间的不比时刻 */
+const twins = (s: Shot) => [s.id, ...(s.seqGroupId ? [`g ${s.seqGroupId}`] : []), ...(s.minute === null ? [] : [`t ${s.dateTaken}`])]
+
+/** 给各页配图。记住整本已经放过的照片、场景和日期，后选的页尽量换别的；只在传入的照片里选，不会为了不重复放条件不符的 */
+function picker() {
+  const used = new Set<string>()
+  const scenes = new Map<string, number>()
+  const days = new Map<string, number>()
+  const isUsed = (s: Shot) => twins(s).some((k) => used.has(k))
+  const use = (...shots: Shot[]) => {
+    for (const s of shots) {
+      for (const k of twins(s)) used.add(k)
+      scenes.set(s.scene, (scenes.get(s.scene) ?? 0) + 1)
+      days.set(s.day, (days.get(s.day) ?? 0) + 1)
+    }
+  }
+  const value = (s: Shot) =>
+    s.score -
+    // 用过的排在没用过的同样清楚的照片后面，哪怕它是成片；只剩更模糊的可换时才重复
+    (isUsed(s) ? (s.isFinal ? 10.5 : 3) : 0) -
+    3 * Math.min(3, scenes.get(s.scene) ?? 0) -
+    Math.min(3, days.get(s.day) ?? 0)
+
+  /**
+   * 选 n 张放在一起的（接在 chosen 后面）：先每天一张，日期不够再每个场景一张，再不够才在同一场景里补；同样条件下选优先程度高、
+   * 和已选的隔得远的。张数再多的一天也不多占。同一组连拍只放一张，宁可少放；repeat 时不够才补同组的
+   */
+  const spread = (from: Shot[], n: number, chosen: Shot[] = [], repeat = false): Shot[] => {
+    const pool = from.filter((s) => !s.trashed)
+    const out = [...chosen]
+    if (!pool.length) return out
+    const reach = (pool[pool.length - 1].ms - pool[0].ms) / Math.max(1, n - 1) || 1
+    const values = new Map(pool.map((s) => [s, value(s)]))
+    while (out.length < n) {
+      let best: Shot | null = null
+      let top = -Infinity
+      for (const s of pool) {
+        if (out.includes(s)) continue
+        let rank = values.get(s)!
+        let near = 0
+        let grouped = false
+        for (const o of out) {
+          if (s.seqGroupId && s.seqGroupId === o.seqGroupId) grouped = true
+          if (s.day === o.day) rank -= 10_000
+          if (s.scene === o.scene) rank -= 500
+          if (s.dateTaken === o.dateTaken) rank -= 100
+          near = Math.max(near, 1 - Math.abs(s.ms - o.ms) / reach)
+        }
+        if (grouped && !repeat) continue
+        rank -= 10 * near + (grouped ? 1_000_000 : 0)
+        if (rank > top) [best, top] = [s, rank]
+      }
+      if (!best) break
+      out.push(best)
+    }
+    return out
+  }
+  return { use, isUsed, spread }
 }
 
 function tally(shots: Shot[]): YearTally {
@@ -163,39 +255,22 @@ export function yearBook(yearInput: unknown): YearBook {
   const shots = readYear(year)
   if (!shots.length) throw new ApiError(404, '这一年没有照片')
 
-  // 按时间分段各挑一张，免得全挤在同一天。各页的主图尽量不重复；月份和日历里的照片要点开才换到，不占用名额
-  const used = new Set<string>()
-  const pick = (from: Shot[], n: number, once = true): string[] => {
-    const pool = from.filter((s) => !s.trashed)
-    const out: Shot[] = []
-    const count = Math.min(n, pool.length)
-    for (let i = 0; i < count; i++) {
-      const part = pool.slice(Math.floor((i * pool.length) / count), Math.floor(((i + 1) * pool.length) / count))
-      const rank = (s: Shot) => s.score - (once && used.has(s.id) ? 6 : 0)
-      out.push(part.reduce((best, s) => (rank(s) > rank(best) ? s : best)))
-    }
-    if (once) for (const s of out) used.add(s.id)
-    return out.map((s) => s.id)
-  }
-  const pickOne = (from: Shot[]) => pick(from, 1)[0] ?? null
+  const { use, isUsed, spread } = picker()
+  const ids = (list: Shot[]) => list.map((s) => s.id)
 
   const total = tally(shots)
   const visible = shots.filter((s) => !s.trashed)
+  const few = shots.length <= FEW
+  const ends = visible.length > 1 && total.days > 1 ? [visible[0], visible[visible.length - 1]] : []
+
   // 封面不用全景和长图，撑不起一页
   const shapely = shots.filter((s) => s.width && s.height && s.width / s.height > 0.6 && s.width / s.height < 1.9)
-  const cover = pickOne(shapely.length ? shapely : shots)
-  const few = shots.length <= FEW
-
   const byMonth = groupBy(shots, (s) => Number(s.day.slice(5, 7)))
-  const months = Array.from({ length: 12 }, (_, i) => {
-    const list = byMonth.get(i + 1) ?? []
-    return { month: i + 1, ...tally(list), picks: pick(list, 4, false) }
-  })
-
-  const calendar = [...groupBy(shots, (s) => s.day)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, list]) => {
+  const byDay = [...groupBy(shots, (s) => s.day)].sort(([a], [b]) => (a < b ? -1 : 1))
+  const calendar = byDay.map(([day, list]) => {
     const places = [...groupBy(list, (s) => s.locationName || null)].sort((a, b) => b[1].length - a[1].length).map(([name]) => name)
     const clock = clocked(list).map((s) => s.minute).sort((a, b) => a - b)
-    return { day, ...tally(list), picks: pick(list, 3, false), places, from: clockText(clock[0]), to: clockText(clock[clock.length - 1]) }
+    return { day, ...tally(list), picks: [] as string[], places, from: clockText(clock[0]), to: clockText(clock[clock.length - 1]) }
   })
   const peak = busiest(calendar, 'photos')
   const once = busiest(calendar, 'once')
@@ -214,10 +289,14 @@ export function yearBook(yearInput: unknown): YearBook {
       .map(([label, list]) => ({ name: label as string, ...tally(list), pick: null }))
   const cameras = gear('camera')
   const lenses = gear('lens')
+  // 各页的主题配图先登记要从哪些照片里选，最后一起选
+  const wanted: { from: Shot[]; put: (id: string, s: Shot) => void }[] = []
+  const want: Want = (from, put) => { wanted.push({ from: from.filter((s) => !s.trashed), put }) }
+
   const showGear = (list: YearGear[], key: 'camera' | 'lens') => {
     // 用得最多的两种、成片最多的一种各配一张
     const best = [list[0], list[1], [...list].sort((a, b) => b.finals - a.finals)[0]]
-    for (const g of new Set(best)) if (g) g.pick = pickOne(shots.filter((s) => s[key] === g.name))
+    for (const g of new Set(best)) if (g) want(shots.filter((s) => s[key] === g.name), (id) => { g.pick = id })
   }
   showGear(lenses, 'lens')
   showGear(cameras, 'camera')
@@ -226,7 +305,21 @@ export function yearBook(yearInput: unknown): YearBook {
   const byMm = [...groupBy(focalShots, (s) => Math.round(s.mm!))].sort(([a], [b]) => a - b)
   const most = byMm.length ? byMm.reduce((best, x) => (x[1].length > best[1].length ? x : best)) : null
 
+  const focalPicks: Record<'short' | 'most' | 'long', string | null> = { short: null, most: null, long: null }
+  if (byMm.length > 1) {
+    want(byMm[0][1], (id) => { focalPicks.short = id })
+    want(byMm[byMm.length - 1][1], (id) => { focalPicks.long = id })
+  }
+  if (most) want(most[1], (id) => { focalPicks.most = id })
+
+  const topPlaces = byPlace.slice(0, 6).map(({ list, ...n }) => {
+    const place: YearPlace = { name: list[0].locationName!, city: list[0].city, ...n, pick: null }
+    want(list, (id) => { place.pick = id })
+    return place
+  })
+
   const timed = clocked(shots)
+  const again = revisits(timed, want)
   const byHour = groupBy(timed, (s) => hourOf(s.dateTaken))
   // 一天从凌晨 4 点算起：半夜拍的归到前一晚，才说得上「最晚」
   const lateness = (s: Timed) => (s.minute + 1440 - 240) % 1440
@@ -244,13 +337,40 @@ export function yearBook(yearInput: unknown): YearBook {
   const bursts = [...groupBy(shots, (s) => (s.seqKind === 'burst' ? s.seqGroupId : null)).values()].filter((g) => g.length > 1)
   const longest = bursts.length ? bursts.reduce((best, g) => (g.length > best.length ? g : best)) : null
 
+  // ---- 配图：条件定死的先占，再是封面，各主题和每月第一张（可选的少的先选），成片墙，每月其余的，最后是日历 ----
+  const [early, late] = [byLateness[0], byLateness[byLateness.length - 1]]
+  if (!few) use(...new Set([...ends, early, late, nearest?.s, longest?.find((s) => !s.trashed)].filter((s) => s !== undefined)))
+  const cover = spread(shapely.some((s) => !s.trashed) ? shapely : shots, 1)
+  use(...cover)
+  const monthShots = Array.from({ length: 12 }, (_, i) => byMonth.get(i + 1) ?? [])
+  const monthFirst = monthShots.map((list) => {
+    const first: Shot[] = []
+    want(list, (_, s) => { first.push(s) })
+    return first
+  })
+  for (const { from, put } of wanted.sort((a, b) => a.from.length - b.from.length)) {
+    const one = spread(from, 1)
+    use(...one)
+    if (one.length) put(one[0].id, one[0])
+  }
+  const finals = shots.filter((s) => s.isFinal === 1)
+  const wall = spread(finals, 12, spread(finals.filter((s) => !isUsed(s)), 12), true).sort((a, b) => shots.indexOf(a) - shots.indexOf(b))
+  use(...wall)
+  // 第一张最适合代表这个月（这一天），排在最前
+  const months = monthShots.map((list, i) => {
+    const picks = spread(list, 4, monthFirst[i])
+    use(...picks.slice(1))
+    return { month: i + 1, ...tally(list), picks: ids(picks) }
+  })
+  byDay.forEach(([, list], i) => { calendar[i].picks = ids(spread(list, 3)) })
+
   return {
     year,
     ...total,
     firstDay: calendar[0].day,
     lastDay: calendar[calendar.length - 1].day,
-    cover,
-    ends: visible.length > 1 && total.days > 1 ? [visible[0].id, visible[visible.length - 1].id] : [],
+    cover: cover[0]?.id ?? null,
+    ends: ids(ends),
     all: few ? visible.map((s) => s.id) : [],
     months,
     calendar,
@@ -260,24 +380,22 @@ export function yearBook(yearInput: unknown): YearBook {
     places: {
       count: byPlace.length,
       cities: new Set(shots.filter((s) => s.city).map((s) => `${s.country}|${s.city}`)).size,
-      top: byPlace.slice(0, 6).map(({ list, ...n }) => ({ name: list[0].locationName!, city: list[0].city, ...n, pick: pickOne(list) })),
+      top: topPlaces,
     },
-    revisits: revisits(timed, pickOne),
+    revisits: again,
     cameras,
     lenses,
     focal: {
       known: focalShots.length,
       counts: byMm.map(([mm, list]) => ({ mm, photos: list.length, once: tally(list).once })),
-      short: byMm.length > 1 ? pickOne(byMm[0][1]) : null,
-      most: most ? pickOne(most[1]) : null,
-      long: byMm.length > 1 ? pickOne(byMm[byMm.length - 1][1]) : null,
+      ...focalPicks,
     },
     hours: {
       known: timed.length,
       fileTime: shots.length - timed.length,
       days: Array.from({ length: 24 }, (_, h) => new Set((byHour.get(h) ?? []).map((s) => s.day)).size),
-      early: byLateness[0]?.id ?? null,
-      late: byLateness[byLateness.length - 1]?.id ?? null,
+      early: early?.id ?? null,
+      late: late?.id ?? null,
     },
     sunset: { known: lit.length, after: lit.filter((x) => x.minutes > 0).length, near: nearest ? { id: nearest.s.id, minutes: Math.round(nearest.minutes) } : null },
     bursts: {
@@ -288,15 +406,17 @@ export function yearBook(yearInput: unknown): YearBook {
         seconds: Math.round((longest[longest.length - 1].ms - longest[0].ms) / 100) / 10,
       },
     },
-    finalPicks: pick(shots.filter((s) => s.isFinal === 1), 12),
+    finalPicks: ids(wall),
   }
 }
+
+type Want = (from: Shot[], put: (id: string, s: Shot) => void) => void
 
 /**
  * 隔天又回到同一处：国家、城市、地名都相同，并且离这一处最早的一张不超过 200 米。
  * 不直接用地点组：地点组按时间和距离一起分，同一处隔天再拍会是另一组。同名但离得远的（连锁店、大公园的两头）不算一处
  */
-function revisits(shots: Shot[], pickOne: (from: Shot[]) => string | null): YearBook['revisits'] {
+function revisits(shots: Shot[], want: Want): YearBook['revisits'] {
   const spots = new Map<string, Shot[][]>()
   for (const s of shots) {
     if (s.trashed || s.geoLat === null || s.geoLng === null || !s.locationName || s.locationName === s.city || s.locationName === s.country) continue
@@ -321,6 +441,10 @@ function revisits(shots: Shot[], pickOne: (from: Shot[]) => string | null): Year
     .slice(0, 4)
     .map(({ list, days, span }) => {
       const chosen = [days[0], days[days.length - 1]] // 隔得最久的两天
-      return { name: list[0].locationName!, city: list[0].city, days: days.length, span, shots: chosen.map(([day, l]) => ({ id: pickOne(l)!, day })) }
+      return { name: list[0].locationName!, city: list[0].city, days: days.length, span, shots: chosen.map(([day, l]) => {
+        const shot = { id: l[0].id, day }
+        want(l, (id) => { shot.id = id })
+        return shot
+      }) }
     })
 }

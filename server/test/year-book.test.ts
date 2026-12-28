@@ -102,6 +102,67 @@ describe('年度画册的统计', () => {
     assert.ok(!JSON.stringify(b).includes('gone'))
   })
 
+  // ---- 配图 ----
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const dayOf = (id: string) => (db.prepare('SELECT substr(dateTaken, 1, 10) AS d FROM photos WHERE id = ?').get(id) as { d: string }).d
+
+  it('月份配图：一天占了九成也按不同日期各取一张，兼顾全月，成片优先；结果和写入顺序无关', () => {
+    const list: Input[] = []
+    for (let d = 1; d <= 18; d++) list.push({ id: `d${pad(d)}`, at: `2024-05-${pad(d + 5)}T12:00:00`, camera: 'X', big: true })
+    for (let i = 0; i < 220; i++) list.push({ id: `busy${i}`, at: `2024-05-14T${pad(8 + Math.floor(i / 60))}:${pad(i % 60)}:00`, camera: 'X', big: true })
+    for (const d of ['16', '20']) list.push({ id: `final${d}`, at: `2024-05-${d}T11:50:00`, camera: 'X', big: true, final: true })
+    for (let m = 1; m <= 12; m++) if (m !== 5) list.push({ id: `m${m}`, at: `2024-${pad(m)}-03T10:00:00`, camera: 'X' })
+    list.forEach(add)
+    const b = yearBook(2024)
+    const { picks, photos, days } = b.months[4]
+    assert.deepEqual([photos, days], [240, 18])
+    assert.deepEqual([b.cover, picks[0]].sort(), ['final16', 'final20']) // 封面用掉一张成片，月份换另一张
+    const dates = picks.map(dayOf).sort()
+    assert.equal(new Set(dates).size, 4)
+    assert.ok(dates[0] <= '2024-05-10' && dates[3] >= '2024-05-20', dates.join())
+    db.exec('DELETE FROM photos')
+    list.reverse().forEach(add)
+    assert.deepEqual(yearBook(2024), b)
+  })
+
+  it('同一天的配图分散到不同场景，没有地名时看时间间隔；日期不够的月份先用不同日期', () => {
+    for (let i = 0; i < 50; i++) add({ id: `a${i}`, at: `2024-05-01T09:00:${pad(i)}`, place: '湖边', city: '甲市', final: i < 9 })
+    add({ id: 'b', at: '2024-05-01T09:05:00', place: '山顶', city: '甲市' })
+    add({ id: 'c', at: '2024-05-01T18:00:00' })
+    for (let i = 0; i < 30; i++) add({ id: `n${i}`, at: `2024-05-02T09:${pad(i % 15)}:${pad(i)}` })
+    add({ id: 'noon', at: '2024-05-02T12:00:00' })
+    add({ id: 'night', at: '2024-05-02T21:00:00' })
+    const b = yearBook(2024)
+    const [first, second] = b.calendar.map((d) => d.picks)
+    assert.deepEqual([first.length, first.filter((id) => id.startsWith('a')).length, first.includes('b'), first.includes('c')], [3, 1, true, true])
+    assert.deepEqual([second.length, second.includes('noon'), second.includes('night')], [3, true, true])
+    const month = b.months[4].picks.map(dayOf)
+    assert.deepEqual([month.length, month.filter((d) => d === '2024-05-01').length], [4, 2])
+  })
+
+  it('一面墙里同一组连拍只放一张，宁可少放；成片墙的成片不够时才补同组的；连拍页仍是整组', () => {
+    for (let i = 1; i <= 20; i++) add({ id: `s${pad(i)}`, at: `2024-05-01T10:00:${pad(i)}`, burst: ['g', i], final: i <= 5 })
+    const b = yearBook(2024)
+    assert.deepEqual([b.calendar[0].picks.length, b.months[4].picks.length], [1, 1])
+    assert.deepEqual([b.finalPicks.length, b.bursts.longest!.ids.length], [5, 20])
+  })
+
+  it('各页有合适的照片可换时不重复；主题条件不放宽，只剩一张时仍用它', () => {
+    for (let i = 0; i < 60; i++) {
+      add({
+        id: `p${pad(i)}`, at: `2024-${pad(1 + (i % 12))}-${pad(1 + (i % 25))}T${pad(8 + (i % 9))}:00:00`, final: i % 2 === 0, big: true, camera: 'X',
+        lens: i === 30 ? '定焦' : '变焦', mm: i === 30 ? 200 : i % 2 ? 24 : 50, place: `地点${i % 5}`, city: '甲市',
+      })
+    }
+    const b = yearBook(2024)
+    const themes = [b.cover, ...b.places.top.map((p) => p.pick), b.lenses[0].pick, b.focal.short, b.focal.most, ...b.finalPicks, ...b.months.flatMap((m) => m.picks[0])]
+    assert.equal(new Set(themes).size, themes.length)
+    assert.deepEqual([b.lenses[1].name, b.lenses[1].pick, b.focal.long], ['定焦', 'p30', 'p30'])
+    for (const p of b.places.top) assert.equal(`地点${Number(p.pick!.slice(1)) % 5}`, p.name)
+    assert.ok(b.finalPicks.every((id) => Number(id.slice(1)) % 2 === 0))
+    assert.deepEqual(b.finalPicks.map(dayOf), b.finalPicks.map(dayOf).sort())
+  })
+
   it('接口：按年份读取，没有照片的年份返回 404', async () => {
     add({ id: 'a', at: '2024-01-01T10:00:00' })
     const server = express().use('/api/photos', photosRouter).listen(0, '127.0.0.1')
