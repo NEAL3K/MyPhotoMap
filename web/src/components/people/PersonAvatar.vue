@@ -9,7 +9,7 @@
 import { ref, watch } from 'vue'
 import { cropUrl } from '../../utils/peopleApi'
 
-/** 人物头像：一张已确认的脸；没有时用名字的第一个字。大小由 --avatar 决定 */
+/** 人物头像：这个人的一张脸；没有时用名字的第一个字。大小由 --avatar 决定 */
 const props = defineProps<{ cover: string | null; name: string | null }>()
 const failed = ref(false)
 watch(() => props.cover, () => { failed.value = false })

@@ -62,8 +62,9 @@ const messages = new Map([
   ['人脸已更新，请重新选择', 'Faces were updated. Select them again.'],
   ['同一张照片里的两张脸不能是同一个人', 'Two faces in the same photo cannot be the same person'],
   ['请选择另一个人物', 'Select a different person'],
-  ['两人出现在同一张照片里，请先核对这张照片', 'Both people appear in the same photo. Review that photo first.'],
-  ['两人之间有排除记录，请先取消排除', 'These people were marked as different. Undo the exclusion first.'],
+  ['请先选择人物', 'Select people first'],
+  ['有照片里同时出现了要合并的人物，请先核对这些照片', 'Some photos contain more than one of these people. Review those photos first.'],
+  ['同一张照片里已经有这个人的脸', 'This person already has a face in the same photo'],
   ['合并记录不存在', 'Merge record not found'],
   ['记录不存在', 'Record not found'],
   ['头像不存在', 'Face image not found'],
@@ -105,7 +106,6 @@ export function displayError(text: string): string {
     .replace(/^说明不能超过 (\d+) 个字符$/, 'Description cannot exceed $1 characters')
     .replace(/^一次最多 (\d+) 张$/, 'Select at most $1 photos')
     .replace(/^已经有「(.+)」，请直接选择$/u, '“$1” already exists. Select it instead.')
-    .replace(/^已排除「(.+)」，请先取消排除$/u, 'Marked as not “$1”. Undo the exclusion first.')
     .replace(/^同一张照片里的另一张脸已经是「(.+)」$/u, 'Another face in this photo is already “$1”')
     .replace(/^这张照片里已经有「(.+)」$/u, '“$1” is already in this photo')
     .replace(/^识别服务出错（(\d+)）$/u, 'Recognition service error ($1)')

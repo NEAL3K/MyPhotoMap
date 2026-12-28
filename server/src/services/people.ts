@@ -1,21 +1,21 @@
 /**
- * 人物：主人确认的名字、归属、排除、合并，以及待确认 / 待核对 / 已确认三份清单。张数和状态只在这里算。
+ * 人物：自动聚好的每一组脸就是一个人物，可以一直不起名。谁有哪些脸、几张照片只在这里算。
  *
- * - 主人的决定记在 people、face_marks、face_exclusions；faces 里的 groupId / suggestId 是自动分组的结果，随时可以重算。
- * - 自动分组只给建议，不写 face_marks。
+ * - faces.personId 是自动归入的，随时可以重算；主人整理过的人物（移动、拆分、合并、起名、隐藏）把当时的脸都记进
+ *   face_marks，自动分组和重新识别不再改动它们，拆开的两个人不会又并回去。
+ * - 新的脸自动归进最像的人物；从谁那里移走过，就不再归给谁（face_exclusions）。
  * - 每次改动记一条 people_ops（改之前的样子），可以从最近一次开始逐次撤销，重启后仍可撤销。
- * - 脸的编号（ref）：主人动过的是 m<face_marks.id>，没动过的是 f<faces.id>。重新分析会换掉 faces 的行，m 开头的不变
+ * - 脸的编号（ref）：记进 face_marks 的是 m<face_marks.id>，其余是 f<faces.id>。重新分析会换掉 faces 的行，m 开头的不变
  */
 import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { broadcastEvent } from './websocket'
-import { CANDIDATE_SIMILARITY, FaceIndex, FacePlacer, similarity, type Box, type FaceNode, type Owner } from './faceGroup'
+import { alikeOrder, CANDIDATE_SIMILARITY, FaceIndex, FacePlacer, pairKey, similarity, type Box, type FaceNode, type Owner } from './faceGroup'
 
 const KEY_MODEL = 'faceModel'
-const KEY_GROUP_SEQ = 'faceGroupSeq'
 const KEEP_OPS = 30
 
-/** 当前使用的模型（检测器/识别模型）；分组、建议、待核对只看这个模型的结果 */
+/** 当前使用的模型（检测器/识别模型）；分组和张数只看这个模型的结果 */
 export const getFaceModel = (): string => getSetting(KEY_MODEL) ?? ''
 export function setFaceModel(model: string): void {
   if (model === getFaceModel()) return
@@ -25,10 +25,21 @@ export function setFaceModel(model: string): void {
 
 // ---------- 人物 ----------
 
-type Person = { id: number; name: string | null; mergedInto: number | null; mergedAt: string | null; rootId: number }
+type Person = { id: number; name: string | null; mergedInto: number | null; mergedAt: string | null; rootId: number; hidden: number }
+const PERSON_COLUMNS = 'id, name, mergedInto, mergedAt, rootId, hidden'
 
 const loadPeople = (): Map<number, Person> =>
-  new Map((getDB().prepare('SELECT id, name, mergedInto, mergedAt, rootId FROM people').all() as Person[]).map((p) => [p.id, p]))
+  new Map((getDB().prepare(`SELECT ${PERSON_COLUMNS} FROM people`).all() as Person[]).map((p) => [p.id, p]))
+
+/** 合并后算到同一个人名下的所有编号 */
+const idsUnder = (people: Map<number, Person>, id: number): number[] => [...people.values()].filter((p) => p.rootId === id).map((p) => p.id)
+
+function insertPerson(name: string | null): number {
+  const db = getDB()
+  const id = Number(db.prepare('INSERT INTO people (name, createdAt) VALUES (?, ?)').run(name, new Date().toISOString()).lastInsertRowid)
+  db.prepare('UPDATE people SET rootId = id WHERE id = ?').run(id)
+  return id
+}
 
 function recomputeRoots(): void {
   const all = loadPeople()
@@ -61,17 +72,20 @@ function cleanName(raw: unknown, except?: number): string {
 
 type MarkRow = {
   id: number; photoId: string; personId: number | null; x: number | null; y: number | null; w: number | null; h: number | null
-  fingerprint: string | null; model: string | null; solo: number; lost: number; confirmedAt: string | null
+  fingerprint: string | null; model: string | null; lost: number; confirmedAt: string | null
 }
-const MARK_COLUMNS = 'id, photoId, personId, x, y, w, h, fingerprint, model, solo, lost, confirmedAt'
+const MARK_COLUMNS = 'id, photoId, personId, x, y, w, h, fingerprint, model, lost, confirmedAt'
 type MarkSnap = MarkRow & { not: number[]; embedding?: string | null; crop?: string | null }
-type FaceSnap = { id: number; markId: number | null; groupId: number | null; suggestId: number | null }
+type FaceSnap = { id: number; personId: number | null }
 type Snapshot = {
   /** null = 这次才新建的，撤销时删掉 */
   marks: [number, MarkSnap | null][]
   people: [number, Person | null][]
   faces: FaceSnap[]
 }
+
+const EMPTY_PERSON = `NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.personId = p.id) AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.personId = p.id)
+  AND NOT EXISTS (SELECT 1 FROM people c WHERE c.mergedInto = p.id)`
 
 /** 一次改动：改哪一行之前先在这里登记原样 */
 class Op {
@@ -98,41 +112,34 @@ class Op {
     this.marks.set(id, null)
   }
   person(id: number): void {
-    if (!this.people.has(id)) this.people.set(id, getDB().prepare('SELECT id, name, mergedInto, mergedAt, rootId FROM people WHERE id = ?').get(id) as Person)
+    if (!this.people.has(id)) this.people.set(id, getDB().prepare(`SELECT ${PERSON_COLUMNS} FROM people WHERE id = ?`).get(id) as Person)
   }
   newPerson(name: string | null): number {
-    const db = getDB()
-    const id = Number(db.prepare('INSERT INTO people (name, createdAt) VALUES (?, ?)').run(name, new Date().toISOString()).lastInsertRowid)
-    db.prepare('UPDATE people SET rootId = id WHERE id = ?').run(id)
+    const id = insertPerson(name)
     this.people.set(id, null)
     return id
   }
-  /** 清掉自动分组的结果，稍后重新找归属 */
+  /** 清掉自动归入的人物，稍后重新找归属 */
   release(faceIds: number[]): void {
-    const db = getDB()
-    const get = db.prepare('SELECT id, markId, groupId, suggestId FROM faces WHERE id = ?')
-    const clear = db.prepare('UPDATE faces SET groupId = NULL, suggestId = NULL WHERE id = ?')
     for (const id of faceIds) {
-      this.face(get.get(id) as FaceSnap | undefined)
-      clear.run(id)
+      this.place(id, null)
       this.replace.add(id)
     }
   }
-  face(row: FaceSnap | undefined): void {
-    if (row && !this.faces.has(row.id)) this.faces.set(row.id, row)
+  /** 改一张脸自动归入的人物 */
+  place(faceId: number, personId: number | null): void {
+    const db = getDB()
+    if (!this.faces.has(faceId)) this.faces.set(faceId, db.prepare('SELECT id, personId FROM faces WHERE id = ?').get(faceId) as FaceSnap)
+    db.prepare('UPDATE faces SET personId = ? WHERE id = ?').run(personId, faceId)
   }
 
-  /** 没有照片、也没有别人合进来的人物不留 */
+  /** 一张脸都没有、也没有别人合进来的人物不留 */
   tidyPeople(): void {
     const db = getDB()
-    const empty = db.prepare(
-      `SELECT id FROM people p WHERE NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.personId = p.id)
-         AND NOT EXISTS (SELECT 1 FROM people c WHERE c.mergedInto = p.id)`,
-    ).pluck()
+    const empty = db.prepare(`SELECT id FROM people p WHERE ${EMPTY_PERSON}`).pluck()
     for (let ids = empty.all() as number[]; ids.length; ids = empty.all() as number[]) {
       for (const id of ids) {
         this.person(id)
-        this.release(db.prepare('SELECT id FROM faces WHERE suggestId = ?').pluck().all(id) as number[])
         for (const markId of db.prepare('SELECT markId FROM face_exclusions WHERE personId = ?').pluck().all(id) as number[]) this.mark(markId)
         db.prepare('DELETE FROM face_exclusions WHERE personId = ?').run(id)
         db.prepare('DELETE FROM people WHERE id = ?').run(id)
@@ -149,15 +156,16 @@ class Op {
   }
 }
 
-export type OpResult = { opId: number; personId: number | null }
+/** personId：归到了谁那里，或改的是谁；skipped：因为同一张照片里已经有这个人，没有移动的张数 */
+export type OpResult = { opId: number; personId: number | null; skipped: number }
 
-async function change(kind: string, fn: (op: Op) => number | null | void): Promise<OpResult> {
+async function change(kind: string, fn: (op: Op) => { personId?: number; skipped?: number } | void): Promise<OpResult> {
   const op = new Op()
   const result = getDB().transaction(() => {
-    const personId = fn(op) ?? null
+    const { personId = null, skipped = 0 } = fn(op) ?? {}
     recomputeRoots()
     op.tidyPeople()
-    return { opId: op.save(kind), personId }
+    return { opId: op.save(kind), personId, skipped }
   })()
   bumpFaces()
   await placeFaces(op.replace)
@@ -170,43 +178,55 @@ export const lastOp = (): { id: number; kind: string } | null =>
   (getDB().prepare('SELECT id, kind FROM people_ops ORDER BY id DESC LIMIT 1').get() as { id: number; kind: string } | undefined) ?? null
 
 /** 只能撤销最近一次，免得盖掉之后的改动 */
-export function undoOp(opId: unknown): { kind: string } {
+export async function undoOp(opId: unknown): Promise<{ kind: string }> {
   const db = getDB()
   const row = db.prepare('SELECT id, kind, before FROM people_ops ORDER BY id DESC LIMIT 1').get() as { id: number; kind: string; before: string } | undefined
   if (!row || row.id !== Number(opId)) throw new ApiError(409, '之后又有改动，无法撤销这一步')
   const before = JSON.parse(row.before) as Snapshot
+  // 撤销后没有归属的脸重新找一次：期间重新分析过、或自动归进了这次才新建的人物
+  const orphans = new Set<number>()
   db.transaction(() => {
+    // 撤销合并：合并以后自动归进来的，也重新看更像谁
+    const now = loadPeople()
+    for (const [id, p] of before.people) {
+      const root = now.get(id)?.rootId
+      if (!p || p.mergedInto || root === undefined || root === id) continue
+      for (const faceId of db.prepare('UPDATE faces SET personId = NULL WHERE personId IN (SELECT id FROM people WHERE rootId = ?) RETURNING id').pluck().all(root) as number[]) orphans.add(faceId)
+    }
     for (const [id, p] of before.people) {
       if (p) {
         db.prepare(
-          `INSERT INTO people (id, name, mergedInto, mergedAt, rootId, createdAt) VALUES (@id, @name, @mergedInto, @mergedAt, @rootId, @now)
-           ON CONFLICT(id) DO UPDATE SET name = excluded.name, mergedInto = excluded.mergedInto, mergedAt = excluded.mergedAt`,
-        ).run({ ...p, now: new Date().toISOString() })
+          `INSERT INTO people (id, name, mergedInto, mergedAt, rootId, hidden, createdAt) VALUES (@id, @name, @mergedInto, @mergedAt, @rootId, @hidden, @now)
+           ON CONFLICT(id) DO UPDATE SET name = excluded.name, mergedInto = excluded.mergedInto, mergedAt = excluded.mergedAt, hidden = excluded.hidden`,
+        ).run({ ...p, hidden: p.hidden ?? 0, now: new Date().toISOString() })
       }
     }
     for (const [id, m] of before.marks) {
       if (!m) {
-        db.prepare('UPDATE faces SET markId = NULL WHERE markId = ?').run(id)
+        for (const faceId of db.prepare('UPDATE faces SET markId = NULL WHERE markId = ? RETURNING id').pluck().all(id) as number[]) orphans.add(faceId)
         db.prepare('DELETE FROM face_marks WHERE id = ?').run(id)
         continue
       }
       const blob = (s: string | null | undefined) => (s ? Buffer.from(s, 'base64') : null)
       if (m.embedding !== undefined) {
-        db.prepare(`INSERT OR IGNORE INTO face_marks (${MARK_COLUMNS}, embedding, crop) VALUES (@id, @photoId, @personId, @x, @y, @w, @h, @fingerprint, @model, @solo, @lost, @confirmedAt, @embedding, @crop)`)
+        db.prepare(`INSERT OR IGNORE INTO face_marks (${MARK_COLUMNS}, embedding, crop) VALUES (@id, @photoId, @personId, @x, @y, @w, @h, @fingerprint, @model, @lost, @confirmedAt, @embedding, @crop)`)
           .run({ ...m, not: undefined, embedding: blob(m.embedding), crop: blob(m.crop) })
       }
       // 期间可能重新分析过，位置以现在的为准；只有改成「只记到照片」的要把位置放回来
-      db.prepare('UPDATE face_marks SET personId = @personId, solo = @solo, confirmedAt = @confirmedAt WHERE id = @id').run({ id, personId: m.personId, solo: m.solo, confirmedAt: m.confirmedAt })
+      db.prepare('UPDATE face_marks SET personId = @personId, confirmedAt = @confirmedAt WHERE id = @id').run({ id, personId: m.personId, confirmedAt: m.confirmedAt })
       if (m.x !== null) db.prepare('UPDATE face_marks SET x = @x, y = @y, w = @w, h = @h, lost = @lost WHERE id = @id AND x IS NULL').run({ id, x: m.x, y: m.y, w: m.w, h: m.h, lost: m.lost })
       db.prepare('DELETE FROM face_exclusions WHERE markId = ?').run(id)
       for (const n of m.not) db.prepare('INSERT OR IGNORE INTO face_exclusions (markId, personId) SELECT id, ? FROM face_marks WHERE id = ?').run(n, id)
     }
-    for (const f of before.faces) db.prepare('UPDATE faces SET groupId = ?, suggestId = ? WHERE id = ?').run(f.groupId, f.suggestId, f.id)
+    for (const f of before.faces) db.prepare('UPDATE faces SET personId = ? WHERE id = ?').run(f.personId, f.id)
     for (const [id, p] of before.people) if (!p) db.prepare('DELETE FROM people WHERE id = ?').run(id)
+    for (const id of db.prepare('UPDATE faces SET personId = NULL WHERE personId NOT IN (SELECT id FROM people) RETURNING id').pluck().all() as number[]) orphans.add(id)
+    db.prepare('DELETE FROM face_exclusions WHERE personId NOT IN (SELECT id FROM people)').run()
     recomputeRoots()
     db.prepare('DELETE FROM people_ops WHERE id = ?').run(row.id)
   })()
   bumpFaces()
+  await placeFaces(orphans)
   broadcastEvent({ type: 'people-changed' })
   return { kind: row.kind }
 }
@@ -243,44 +263,39 @@ function vectorsOf(ids: number[], model: string): Map<number, Float32Array> {
   return next
 }
 
-function newGroupId(): number {
-  const id = Number(getSetting(KEY_GROUP_SEQ) ?? 0) + 1
-  setSetting(KEY_GROUP_SEQ, String(id))
-  return id
-}
-
 function loadIndex(): FaceIndex {
   const db = getDB()
   const model = getFaceModel()
   const people = loadPeople()
   const root = (id: number | null) => (id === null ? null : (people.get(id)?.rootId ?? null))
   const faces = db.prepare(
-    `SELECT f.id, f.photoId, f.groupId, f.suggestId, f.markId, m.personId, COALESCE(m.solo, 0) AS solo
-     FROM faces f LEFT JOIN face_marks m ON m.id = f.markId WHERE f.model = ?`,
-  ).all(model) as { id: number; photoId: string; groupId: number | null; suggestId: number | null; markId: number | null; personId: number | null; solo: number }[]
+    `SELECT f.id, f.photoId, f.personId AS auto, f.markId, m.personId FROM faces f LEFT JOIN face_marks m ON m.id = f.markId WHERE f.model = ?`,
+  ).all(model) as { id: number; photoId: string; auto: number | null; markId: number | null; personId: number | null }[]
   const vecs = vectorsOf(faces.map((f) => f.id), model)
 
   const not = new Map<number, Set<number>>()
-  // 排除过的脸现在对不上：这张照片里谁都不再建议成那个人
+  // 排除过的脸现在对不上：这张照片里谁都不再归给那个人
   const photoNot = new Map<string, Set<number>>()
   const add = <K>(map: Map<K, Set<number>>, key: K, id: number) => map.set(key, (map.get(key) ?? new Set()).add(id))
+  // 从一个人那里移到另一个人的：这两个人主人分开过
+  const apart = new Set<string>()
   for (const e of db.prepare(
-    `SELECT e.markId, e.personId, m.photoId, EXISTS (SELECT 1 FROM faces f WHERE f.markId = m.id AND f.model = ?) AS found
+    `SELECT e.markId, e.personId, m.photoId, m.personId AS mine, EXISTS (SELECT 1 FROM faces f WHERE f.markId = m.id AND f.model = ?) AS found
      FROM face_exclusions e JOIN face_marks m ON m.id = e.markId`,
-  ).all(model) as { markId: number; personId: number; photoId: string; found: number }[]) {
+  ).all(model) as { markId: number; personId: number; photoId: string; mine: number | null; found: number }[]) {
     const id = root(e.personId)
     if (id === null) continue
+    const mine = root(e.mine)
+    if (mine !== null && mine !== id) apart.add(pairKey(mine, id))
     if (e.found) add(not, e.markId, id)
     else add(photoNot, e.photoId, id)
   }
 
   const nodes: FaceNode[] = faces.map((f) => {
     const person = root(f.personId)
-    const suggest = root(f.suggestId)
-    const owner: Owner | null = person !== null ? `p${person}` : suggest !== null ? `p${suggest}` : f.groupId !== null ? `g${f.groupId}` : null
     const own = f.markId === null ? undefined : not.get(f.markId)
     const all = photoNot.get(f.photoId)
-    return { id: f.id, photoId: f.photoId, vec: vecs.get(f.id)!, owner, fixed: person !== null, solo: !!f.solo, not: own && all ? new Set([...own, ...all]) : (own ?? all ?? null) }
+    return { id: f.id, photoId: f.photoId, vec: vecs.get(f.id)!, owner: person ?? root(f.auto), fixed: person !== null, not: own && all ? new Set([...own, ...all]) : (own ?? all ?? null) }
   })
   // 确认过、但这个模型下还没有对应的脸（还没重新分析到、位置对不上、分析结果清掉了）：仍用它的特征认人
   const loose = db.prepare(
@@ -289,9 +304,9 @@ function loadIndex(): FaceIndex {
   ).all(model) as { id: number; photoId: string; personId: number; embedding: Buffer }[]
   for (const m of loose) {
     const id = root(m.personId)
-    if (id !== null) nodes.push({ id: -m.id, photoId: `m${m.id}`, vec: toVector(m.embedding), owner: `p${id}`, fixed: true, solo: false, not: null, anchor: true })
+    if (id !== null) nodes.push({ id: -m.id, photoId: `m${m.id}`, vec: toVector(m.embedding), owner: id, fixed: true, not: null, anchor: true })
   }
-  return new FaceIndex(nodes, newGroupId)
+  return new FaceIndex(nodes, () => insertPerson(null), apart)
 }
 
 /** 每处理这么久让出一次，别的请求不用等 */
@@ -300,7 +315,7 @@ const SLICE_MS = 40
 /** 给这些脸找归属（以及附近还没有归属的旧脸）。已有特征直接用，不重新分析照片 */
 export async function placeFaces(ids: Iterable<number>, cancelled: () => boolean = () => false): Promise<void> {
   const placer = new FacePlacer(ids)
-  const save = getDB().prepare('UPDATE faces SET groupId = ?, suggestId = ? WHERE id = ?')
+  const save = getDB().prepare('UPDATE faces SET personId = ? WHERE id = ?')
   let index: FaceIndex | null = null
   let rev = -1
   while (placer.left && !cancelled()) {
@@ -314,34 +329,48 @@ export async function placeFaces(ids: Iterable<number>, cancelled: () => boolean
     while (placer.left && performance.now() < until)
     if (current.touched.size) {
       getDB().transaction(() => {
-        for (const id of current.touched) {
-          const owner = current.nodes.get(id)?.owner
-          const n = owner ? Number(owner.slice(1)) : null
-          save.run(owner?.[0] === 'g' ? n : null, owner?.[0] === 'p' ? n : null, id)
-        }
+        for (const id of current.touched) save.run(current.nodes.get(id)?.owner ?? null, id)
       })()
       current.touched.clear()
       rev = ++facesRev
     }
     if (placer.left) await new Promise((r) => setImmediate(r))
   }
+  // 解散的组、照片都移走了的匿名人物不留
+  getDB().transaction(() => {
+    getDB().exec(`DELETE FROM people AS p WHERE name IS NULL AND ${EMPTY_PERSON};
+      DELETE FROM face_exclusions WHERE personId NOT IN (SELECT id FROM people)`)
+  })()
 }
 
-/** 全部重新分组：确认过的不动 */
+/** 全部重新分组：主人整理过的人物不动 */
 export async function regroupAll(): Promise<void> {
   const db = getDB()
-  db.prepare('UPDATE faces SET groupId = NULL, suggestId = NULL').run()
+  db.prepare('UPDATE faces SET personId = NULL').run()
   bumpFaces()
   await placeFaces(db.prepare('SELECT id FROM faces WHERE model = ? ORDER BY score DESC').pluck().all(getFaceModel()) as number[])
 }
 
 // ---------- 改动 ----------
 
-type Target = { id: number; photoId: string; personId: number | null; faceId: number | null; groupId: number | null; suggestId: number | null }
+type Target = { id: number; photoId: string; personId: number | null; faceId: number | null; auto: number | null }
 
 const refPattern = /^([fm])(\d{1,15})$/
 
-/** 把界面传来的编号换成 face_marks 的行，没动过的脸现在建一行 */
+/** 给一张还没有记录的脸建 face_marks 行 */
+function markFace(op: Op, faceId: number): number {
+  const db = getDB()
+  const id = Number(db.prepare(
+    `INSERT INTO face_marks (photoId, x, y, w, h, fingerprint, model, embedding, crop)
+     SELECT f.photoId, f.x, f.y, f.w, f.h, s.fingerprint, f.model, f.embedding, f.crop
+     FROM faces f LEFT JOIN face_scans s ON s.photoId = f.photoId AND s.model = f.model WHERE f.id = ?`,
+  ).run(faceId).lastInsertRowid)
+  op.newMark(id)
+  db.prepare('UPDATE faces SET markId = ? WHERE id = ?').run(id, faceId)
+  return id
+}
+
+/** 把界面传来的编号换成 face_marks 的行，还没有记录的现在建一行 */
 function targetsOf(op: Op, refs: unknown): Target[] {
   if (!Array.isArray(refs) || !refs.length || refs.length > 5000) throw new ApiError(400, '请先选择人脸')
   const db = getDB()
@@ -349,41 +378,50 @@ function targetsOf(op: Op, refs: unknown): Target[] {
   return [...new Set(refs)].map((ref) => {
     const m = typeof ref === 'string' ? refPattern.exec(ref) : null
     if (!m) throw new ApiError(400, '请先选择人脸')
-    const face = db.prepare(`SELECT id, photoId, markId, groupId, suggestId FROM faces WHERE ${m[1] === 'f' ? 'id = ?' : 'markId = ? AND model = ?'}`)
-      .get(...(m[1] === 'f' ? [Number(m[2])] : [Number(m[2]), model])) as { id: number; photoId: string; markId: number | null; groupId: number | null; suggestId: number | null } | undefined
-    op.face(face)
+    const face = db.prepare(`SELECT id, photoId, markId, personId FROM faces WHERE ${m[1] === 'f' ? 'id = ?' : 'markId = ? AND model = ?'}`)
+      .get(...(m[1] === 'f' ? [Number(m[2])] : [Number(m[2]), model])) as { id: number; photoId: string; markId: number | null; personId: number | null } | undefined
     const markId = m[1] === 'm' ? Number(m[2]) : face?.markId
     if (markId) {
       const mark = db.prepare('SELECT id, photoId, personId FROM face_marks WHERE id = ?').get(markId) as { id: number; photoId: string; personId: number | null } | undefined
       if (!mark) throw new ApiError(409, '人脸已更新，请重新选择')
       op.mark(markId)
-      return { ...mark, faceId: face?.id ?? null, groupId: face?.groupId ?? null, suggestId: face?.suggestId ?? null }
+      return { ...mark, faceId: face?.id ?? null, auto: face?.personId ?? null }
     }
     if (!face) throw new ApiError(409, '人脸已更新，请重新选择')
-    const id = Number(db.prepare(
-      `INSERT INTO face_marks (photoId, x, y, w, h, fingerprint, model, embedding, crop)
-       SELECT f.photoId, f.x, f.y, f.w, f.h, s.fingerprint, f.model, f.embedding, f.crop
-       FROM faces f LEFT JOIN face_scans s ON s.photoId = f.photoId AND s.model = f.model WHERE f.id = ?`,
-    ).run(face.id).lastInsertRowid)
-    op.newMark(id)
-    db.prepare('UPDATE faces SET markId = ? WHERE id = ?').run(id, face.id)
-    return { id, photoId: face.photoId, personId: null, faceId: face.id, groupId: face.groupId, suggestId: face.suggestId }
+    return { id: markFace(op, face.id), photoId: face.photoId, personId: null, faceId: face.id, auto: face.personId }
   })
+}
+
+/** 把自动归在这个人名下的脸都记下来：主人整理过以后，重新分组不再打散，拆走的也不会又并回来 */
+function pin(op: Op, id: number): void {
+  const db = getDB()
+  const rows = db.prepare('SELECT f.id, f.markId FROM faces f JOIN people p ON p.id = f.personId WHERE p.rootId = ? AND f.model = ?').all(id, getFaceModel()) as { id: number; markId: number | null }[]
+  const save = db.prepare('UPDATE face_marks SET personId = ?, lost = 0, confirmedAt = ? WHERE id = ?')
+  const now = new Date().toISOString()
+  for (const r of rows) {
+    if (r.markId) op.mark(r.markId)
+    save.run(id, now, r.markId ?? markFace(op, r.id))
+    op.place(r.id, null)
+  }
 }
 
 const exclude = (markId: number, personId: number) => getDB().prepare('INSERT OR IGNORE INTO face_exclusions (markId, personId) VALUES (?, ?)').run(markId, personId)
 
-/** 归到哪个人：已有的、起个新名字、或先单独成一组不起名 */
+/** 归到哪个人：已有的、起个新名字，或新的匿名人物 */
 export type Destination = { personId?: unknown; name?: unknown; unnamed?: unknown }
 
 function destinationOf(op: Op, to: Destination): Person {
   if (to.personId !== undefined) return personOf(to.personId)
   const name = to.unnamed === true ? null : cleanName(to.name)
   const id = op.newPerson(name)
-  return { id, name, mergedInto: null, mergedAt: null, rootId: id }
+  return { id, name, mergedInto: null, mergedAt: null, rootId: id, hidden: 0 }
 }
 
-/** 确认是某人（确认建议、命名、改为、另分一组、补回漏掉的都走这里）。改成别人时记住「不是原来那个人」 */
+/**
+ * 把选中的脸移到另一个人，或拆成一个新人物。只动选中的这几张脸，同一张照片里的其他脸不受影响。
+ * 原来那个人剩下的脸留在原处；移走的记住「不是原来那个人」。
+ * 目标人物在同一张照片里已经有一张定下来的脸时，这一张不移动，其余照常
+ */
 export function assignFaces(refs: unknown, to: Destination): Promise<OpResult> {
   return change(to.unnamed === true ? 'split' : 'assign', (op) => {
     const db = getDB()
@@ -391,64 +429,74 @@ export function assignFaces(refs: unknown, to: Destination): Promise<OpResult> {
     if (new Set(targets.map((t) => t.photoId)).size !== targets.length) throw new ApiError(409, '同一张照片里的两张脸不能是同一个人')
     const people = loadPeople()
     const person = destinationOf(op, to)
-    const ids = [person.id, ...[...people.values()].filter((p) => p.rootId === person.id && p.id !== person.id).map((p) => p.id)]
+    const ids = [...new Set([person.id, ...idsUnder(people, person.id)])]
     const marks = ids.map(() => '?').join(',')
-    const label = person.name ?? ''
     const others = db.prepare(`SELECT id, x, lost FROM face_marks WHERE photoId = ? AND id <> ? AND personId IN (${marks})`)
-    const denied = db.prepare(`SELECT 1 FROM face_exclusions WHERE markId = ? AND personId IN (${marks})`)
-    const rivals = db.prepare(`SELECT id FROM faces WHERE photoId = ? AND markId IS NOT ? AND suggestId IN (${marks})`).pluck()
+    const allow = db.prepare(`DELETE FROM face_exclusions WHERE markId = ? AND personId IN (${marks})`)
+    const rivals = db.prepare(`SELECT id FROM faces WHERE photoId = ? AND markId IS NOT ? AND personId IN (${marks})`).pluck()
     const now = new Date().toISOString()
+    const sources = new Set<number>()
+    let skipped = 0
 
     for (const t of targets) {
-      if (denied.get(t.id, ...ids)) throw new ApiError(409, `已排除「${label}」，请先取消排除`)
-      for (const o of others.all(t.photoId, t.id, ...ids) as { id: number; x: number | null; lost: number }[]) {
-        if (o.x !== null && !o.lost) throw new ApiError(409, `同一张照片里的另一张脸已经是「${label}」`)
+      const same = others.all(t.photoId, t.id, ...ids) as { id: number; x: number | null; lost: number }[]
+      // 照片里已经有这个人：自动归入的也算，不把它挤走
+      if (same.some((o) => o.x !== null && !o.lost) || rivals.get(t.photoId, t.id, ...ids) !== undefined) {
+        skipped++
+        continue
+      }
+      for (const o of same) {
         // 原来只知道照片里有这个人，现在知道是哪张脸了
         op.mark(o.id, true)
         db.prepare('DELETE FROM face_marks WHERE id = ?').run(o.id)
       }
-      const from = people.get(people.get(t.personId ?? t.suggestId ?? -1)?.rootId ?? -1)
-      if (from?.name && from.id !== person.id) exclude(t.id, from.id)
-      // 换了模型或原图后确认的：特征、位置记成现在这张脸的
+      allow.run(t.id, ...ids)
+      const from = people.get(people.get(t.personId ?? t.auto ?? -1)?.rootId ?? -1)
+      if (from && from.id !== person.id) {
+        exclude(t.id, from.id)
+        sources.add(from.id)
+      }
+      // 换了模型或原图后再移的：特征、位置记成现在这张脸的
       if (t.faceId !== null) {
         db.prepare(
           `UPDATE face_marks SET (x, y, w, h, fingerprint, model, embedding, crop) =
              (SELECT f.x, f.y, f.w, f.h, s.fingerprint, f.model, f.embedding, f.crop FROM faces f LEFT JOIN face_scans s ON s.photoId = f.photoId AND s.model = f.model WHERE f.id = ?)
            WHERE id = ?`,
         ).run(t.faceId, t.id)
-        db.prepare('UPDATE faces SET groupId = NULL, suggestId = NULL WHERE id = ?').run(t.faceId)
+        op.place(t.faceId, null)
       }
       // 合并过的人物里，原来就归这个人的不改写，撤销合并时才能各回各处
       const keep = t.personId !== null && ids.includes(t.personId)
-      db.prepare('UPDATE face_marks SET personId = ?, solo = 0, lost = 0, confirmedAt = COALESCE(CASE WHEN ? THEN confirmedAt END, ?) WHERE id = ?').run(keep ? t.personId : person.id, keep ? 1 : 0, now, t.id)
-      op.release(rivals.all(t.photoId, t.id, ...ids) as number[])
+      db.prepare('UPDATE face_marks SET personId = ?, lost = 0, confirmedAt = COALESCE(CASE WHEN ? THEN confirmedAt END, ?) WHERE id = ?').run(keep ? t.personId : person.id, keep ? 1 : 0, now, t.id)
     }
-    // 同组剩下的重新找归属：和刚确认的人相近的，会变成对这个人的建议
-    const mine = new Set(targets.map((t) => t.faceId))
-    for (const g of new Set(targets.map((t) => t.groupId))) {
-      if (g !== null) op.release((db.prepare('SELECT id FROM faces WHERE groupId = ?').pluck().all(g) as number[]).filter((id) => !mine.has(id)))
-    }
-    return person.id
+    if (skipped === targets.length) throw new ApiError(409, person.name ? `同一张照片里的另一张脸已经是「${person.name}」` : '同一张照片里已经有这个人的脸')
+    for (const id of [...sources, person.id]) pin(op, id)
+    return { personId: person.id, skipped }
   })
 }
 
-/** 「不是这个人」：记住排除，重新分析也不会再建议。还没有名字的组里移出来的，不再自动归组。
- *  personId：指明不是谁（从「可能漏掉的」里排除）；这张脸本来就没归给这个人时，只记排除，归属不动 */
+/** 移出：不是这个人，也不知道是谁。记住排除，重新识别也不会再归给他。
+ *  personId：指明不是谁（从「可能遗漏」里排除）；这张脸本来就没归给这个人时，只记排除，归属不动 */
 export function rejectFaces(refs: unknown, personId?: unknown): Promise<OpResult> {
   return change('reject', (op) => {
     const db = getDB()
     const people = loadPeople()
     const not = personId === undefined ? null : personOf(personId)
+    const sources = new Set<number>()
     for (const t of targetsOf(op, refs)) {
-      const from = people.get(people.get(t.personId ?? t.suggestId ?? -1)?.rootId ?? -1)
+      const from = people.get(people.get(t.personId ?? t.auto ?? -1)?.rootId ?? -1)
       if (not && from?.id !== not.id) {
         exclude(t.id, not.id)
         continue
       }
-      if (from?.name) exclude(t.id, from.id)
-      db.prepare('UPDATE face_marks SET personId = NULL, confirmedAt = NULL, solo = ? WHERE id = ?').run(from?.name ? 0 : 1, t.id)
+      if (from) {
+        exclude(t.id, from.id)
+        sources.add(from.id)
+      }
+      db.prepare('UPDATE face_marks SET personId = NULL, confirmedAt = NULL WHERE id = ?').run(t.id)
       if (t.faceId !== null) op.release([t.faceId])
     }
+    for (const id of sources) pin(op, id)
   })
 }
 
@@ -464,41 +512,76 @@ export function allowPerson(ref: unknown, personId: unknown): Promise<OpResult> 
   })
 }
 
+/** 起名、改名；空的是去掉名字 */
 export function renamePerson(id: unknown, rawName: unknown): Promise<OpResult> {
   return change('rename', (op) => {
     const person = personOf(id)
-    const name = cleanName(rawName, person.id)
+    const name = rawName === '' ? null : cleanName(rawName, person.id)
     op.person(person.id)
     getDB().prepare('UPDATE people SET name = ? WHERE id = ?').run(name, person.id)
-    return person.id
+    pin(op, person.id)
+    return { personId: person.id }
   })
 }
 
-/** 把 from 合进 into。两人在同一张照片里出现过，或者互相排除过，说明不是同一个人，不能合并 */
-export function mergePeople(fromId: unknown, intoId: unknown): Promise<OpResult> {
+/** 隐藏或重新显示。隐藏的人物照样自动归入新照片，只是不列出来 */
+export function hidePeople(ids: unknown, hidden: boolean): Promise<OpResult> {
+  return change(hidden ? 'hide' : 'show', (op) => {
+    for (const person of peopleOf(ids)) {
+      op.person(person.id)
+      getDB().prepare('UPDATE people SET hidden = ? WHERE id = ?').run(hidden ? 1 : 0, person.id)
+      pin(op, person.id)
+    }
+  })
+}
+
+function peopleOf(ids: unknown): Person[] {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 5000) throw new ApiError(400, '请先选择人物')
+  return [...new Map(ids.map(personOf).map((p) => [p.id, p])).values()]
+}
+
+/** 这些人物里有两个以上同时出现的照片：说明不是同一个人，或有认错的脸，不能直接合并 */
+export function sharedPhotos(ids: unknown): string[] {
+  const list = peopleOf(ids).map((p) => p.id)
+  return getDB().prepare(
+    `SELECT m.photoId FROM ${MEMBERS} m JOIN people p ON p.id = m.personId WHERE p.rootId IN (${list.map(() => '?').join(',')})
+     GROUP BY m.photoId HAVING COUNT(DISTINCT p.rootId) > 1`,
+  ).pluck().all({ model: getFaceModel() }, ...list) as string[]
+}
+
+/** 把几个人物合成一个。合进有名字的那个；原来互相移走过的不再算数，主人已经说明是同一个人 */
+export function mergePeople(ids: unknown, intoId: unknown): Promise<OpResult> {
   return change('merge', (op) => {
     const db = getDB()
-    const from = personOf(fromId)
-    const into = personOf(intoId)
-    if (from.id === into.id) throw new ApiError(400, '请选择另一个人物')
-    const inRoot = 'personId IN (SELECT id FROM people WHERE rootId = ?)'
-    if (db.prepare(`SELECT 1 FROM face_marks WHERE ${inRoot} AND photoId IN (SELECT photoId FROM face_marks WHERE ${inRoot})`).get(from.id, into.id)) {
-      throw new ApiError(409, '两人出现在同一张照片里，请先核对这张照片')
+    const picked = peopleOf(ids)
+    let into = personOf(intoId)
+    // 目标没有名字而别的有：合进有名字的，名字不会丢
+    if (!into.name) into = picked.find((p) => p.name) ?? into
+    const from = picked.filter((p) => p.id !== into.id)
+    if (!from.length) throw new ApiError(400, '请选择另一个人物')
+    const all = [into, ...from].map((p) => p.id)
+    if (sharedPhotos(all).length) throw new ApiError(409, '有照片里同时出现了要合并的人物，请先核对这些照片')
+    for (const id of all) pin(op, id)
+    const roots = all.map(() => '?').join(',')
+    const cross = db.prepare(
+      `SELECT e.markId, e.personId FROM face_exclusions e JOIN face_marks m ON m.id = e.markId JOIN people a ON a.id = m.personId JOIN people b ON b.id = e.personId
+       WHERE a.rootId IN (${roots}) AND b.rootId IN (${roots})`,
+    ).all(...all, ...all) as { markId: number; personId: number }[]
+    for (const e of cross) {
+      op.mark(e.markId)
+      db.prepare('DELETE FROM face_exclusions WHERE markId = ? AND personId = ?').run(e.markId, e.personId)
     }
-    const denied = db.prepare(`SELECT 1 FROM face_exclusions e JOIN face_marks m ON m.id = e.markId WHERE m.${inRoot} AND e.${inRoot}`)
-    if (denied.get(from.id, into.id) || denied.get(into.id, from.id)) throw new ApiError(409, '两人之间有排除记录，请先取消排除')
-    op.person(from.id)
-    db.prepare('UPDATE people SET mergedInto = ?, mergedAt = ? WHERE id = ?').run(into.id, new Date().toISOString(), from.id)
-    // 对这个人的建议按合并后的人重新核一遍（同一张照片里可能已经有了）
-    op.release(db.prepare('SELECT id FROM faces WHERE suggestId IN (SELECT id FROM people WHERE rootId = ?)').pluck().all(from.id) as number[])
-    return into.id
+    const now = new Date().toISOString()
+    for (const p of from) {
+      op.person(p.id)
+      db.prepare('UPDATE people SET mergedInto = ?, mergedAt = ?, hidden = 0 WHERE id = ?').run(into.id, now, p.id)
+    }
+    return { personId: into.id }
   })
 }
 
-type Merged = { id: number; name: string; unsure: number }
-
-/** 合并期间确认的脸里，更像被合并那个人的：撤销合并时要问归谁 */
-function unsureMarks(person: Person): number[] {
+/** 合并以后才归进来的脸里，更像被合并那个人的 */
+function closerMarks(person: Person): number[] {
   const db = getDB()
   const rows = db.prepare(
     `SELECT m.id, m.personId, m.confirmedAt, m.model, m.embedding FROM face_marks m JOIN people p ON p.id = m.personId
@@ -510,29 +593,26 @@ function unsureMarks(person: Person): number[] {
     return false
   }
   const items = rows.map((r) => ({ ...r, theirs: under(r.personId), vec: toVector(r.embedding) }))
-  const during = items.filter((i) => !i.theirs && (i.confirmedAt ?? '') > (person.mergedAt ?? ''))
+  const during = new Set(items.filter((i) => !i.theirs && (i.confirmedAt ?? '') > (person.mergedAt ?? '')))
   const best = (i: (typeof items)[number], theirs: boolean) =>
-    Math.max(-1, ...items.filter((o) => o.theirs === theirs && o.model === i.model && !during.includes(o)).map((o) => similarity(i.vec, o.vec)))
-  return during.filter((i) => best(i, true) > best(i, false)).map((i) => i.id)
+    Math.max(-1, ...items.filter((o) => o.theirs === theirs && o.model === i.model && !during.has(o)).map((o) => similarity(i.vec, o.vec)))
+  return [...during].filter((i) => best(i, true) > best(i, false)).map((i) => i.id)
 }
 
-/** 撤销合并：各自回到原来的名字和照片。back：合并期间确认、更像原来那个人的，退回待确认；否则留在合并后的人里 */
-export function unmergePerson(id: unknown, back: boolean): Promise<OpResult> {
+/** 撤销合并：各自回到原来的名字和照片，合并以后归进来的脸更像谁就跟谁 */
+export function unmergePerson(id: unknown): Promise<OpResult> {
   return change('unmerge', (op) => {
     const db = getDB()
     const person = loadPeople().get(Number(id))
     if (!person?.mergedInto) throw new ApiError(404, '合并记录不存在')
-    if (back) {
-      for (const markId of unsureMarks(person)) {
-        op.mark(markId)
-        db.prepare('UPDATE face_marks SET personId = NULL, confirmedAt = NULL WHERE id = ?').run(markId)
-        op.release(db.prepare('SELECT id FROM faces WHERE markId = ?').pluck().all(markId) as number[])
-      }
+    for (const markId of closerMarks(person)) {
+      op.mark(markId)
+      db.prepare('UPDATE face_marks SET personId = ? WHERE id = ?').run(person.id, markId)
     }
     op.person(person.id)
-    op.release(db.prepare('SELECT id FROM faces WHERE suggestId IN (SELECT id FROM people WHERE rootId = ?)').pluck().all(person.rootId) as number[])
+    op.release(db.prepare('SELECT id FROM faces WHERE personId IN (SELECT id FROM people WHERE rootId = ?)').pluck().all(person.rootId) as number[])
     db.prepare('UPDATE people SET mergedInto = NULL, mergedAt = NULL WHERE id = ?').run(person.id)
-    return person.id
+    return { personId: person.id }
   })
 }
 
@@ -542,11 +622,12 @@ export function addPhotoPerson(photoId: string, to: Destination): Promise<OpResu
     const db = getDB()
     if (!db.prepare('SELECT 1 FROM photos WHERE id = ?').get(photoId)) throw new ApiError(404, '照片不存在')
     const person = destinationOf(op, to)
-    if (db.prepare('SELECT 1 FROM face_marks m JOIN people p ON p.id = m.personId WHERE m.photoId = ? AND p.rootId = ?').get(photoId, person.id)) {
-      throw new ApiError(409, `这张照片里已经有「${person.name}」`)
+    if (db.prepare(`SELECT 1 FROM ${MEMBERS} m JOIN people p ON p.id = m.personId WHERE m.photoId = ? AND p.rootId = ?`).get({ model: getFaceModel() }, photoId, person.id)) {
+      throw new ApiError(409, person.name ? `这张照片里已经有「${person.name}」` : '同一张照片里已经有这个人的脸')
     }
     op.newMark(Number(db.prepare('INSERT INTO face_marks (photoId, personId, confirmedAt) VALUES (?, ?, ?)').run(photoId, person.id, new Date().toISOString()).lastInsertRowid))
-    return person.id
+    pin(op, person.id)
+    return { personId: person.id }
   })
 }
 
@@ -565,83 +646,100 @@ export function settleMark(ref: unknown, keep: boolean): Promise<OpResult> {
 
 // ---------- 清单 ----------
 
+/**
+ * 每张脸现在归谁：定下来的看 face_marks，其余看自动归入的。没有对应脸的记录（只记到照片、对不上位置、结果清掉了）也在内。
+ * 用的时候绑定 @model
+ */
+const MEMBERS = `(
+  SELECT f.id AS faceId, f.markId, f.photoId, COALESCE(k.personId, f.personId) AS personId, f.w * f.h AS area, 1 AS located, f.crop IS NOT NULL AS hasCrop
+  FROM faces f LEFT JOIN face_marks k ON k.id = f.markId WHERE f.model = @model
+  UNION ALL
+  SELECT NULL, k.id, k.photoId, k.personId, k.w * k.h, k.x IS NOT NULL, k.crop IS NOT NULL
+  FROM face_marks k WHERE k.personId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.markId = k.id AND f.model = @model)
+)`
+
 // 只算图库里现有、没放进垃圾桶的照片
 const VISIBLE = 'EXISTS (SELECT 1 FROM photos ph WHERE ph.id = {t}.photoId) AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.photoId = {t}.photoId)'
 const visible = (table: string) => VISIBLE.replaceAll('{t}', table)
 
 export type FaceItem = { ref: string; photoId: string }
-const itemOf = (r: { id: number; markId: number | null; photoId: string }): FaceItem => ({ ref: r.markId ? `m${r.markId}` : `f${r.id}`, photoId: r.photoId })
+const itemOf = (r: { faceId: number | null; markId: number | null; photoId: string }): FaceItem => ({ ref: r.markId ? `m${r.markId}` : `f${r.faceId}`, photoId: r.photoId })
 
-export type PersonSummary = { id: number; name: string; photoCount: number; cover: string | null }
+/** name 为空是还没起名；cover 是画面里最大的一张脸 */
+export type PersonSummary = { id: number; name: string | null; photoCount: number; cover: string | null; hidden: boolean }
 
-/** 起过名字的人，照片多的在前 */
+/** 起过名字的在前，照片多的在前。没起名、照片又都不在图库里的不列 */
 export function listPeople(): PersonSummary[] {
-  return getDB().prepare(
-    `SELECT r.id, r.name, COUNT(DISTINCT CASE WHEN ${visible('m')} THEN m.photoId END) AS photoCount,
-       (SELECT 'm' || c.id FROM face_marks c JOIN people cp ON cp.id = c.personId WHERE cp.rootId = r.id AND c.crop IS NOT NULL ORDER BY c.w * c.h DESC, c.id LIMIT 1) AS cover
-     FROM people r JOIN people p ON p.rootId = r.id LEFT JOIN face_marks m ON m.personId = p.id
-     WHERE r.id = r.rootId AND r.name IS NOT NULL GROUP BY r.id ORDER BY photoCount DESC, r.id`,
-  ).all() as PersonSummary[]
+  // SQLite：只有一个 MAX 时，同一行的其他列取自最大的那一行
+  const rows = getDB().prepare(
+    `SELECT r.id, r.name, r.hidden, COUNT(DISTINCT CASE WHEN v.ok THEN v.photoId END) AS photoCount, MAX(CASE WHEN v.hasCrop THEN v.area + v.ok * 10 END) AS best, v.faceId, v.markId
+     FROM people r JOIN people p ON p.rootId = r.id LEFT JOIN (SELECT m.*, ${visible('m')} AS ok FROM ${MEMBERS} m WHERE m.personId IS NOT NULL) v ON v.personId = p.id
+     WHERE r.id = r.rootId GROUP BY r.id ORDER BY r.name IS NULL, photoCount DESC, r.id`,
+  ).all({ model: getFaceModel() }) as { id: number; name: string | null; hidden: number; photoCount: number; best: number | null; faceId: number | null; markId: number | null }[]
+  return rows
+    .filter((r) => r.name || r.photoCount)
+    .map((r) => ({ id: r.id, name: r.name, photoCount: r.photoCount, cover: r.best === null ? null : r.markId ? `m${r.markId}` : `f${r.faceId}`, hidden: !!r.hidden }))
 }
 
+/** 合进来的人物，撤销合并用 */
+export type Merged = { id: number; name: string | null; photoCount: number; cover: string | null }
+/** photoIds 新的在前；faces 按像不像排，混进来的另一个人会排在一起 */
 export type PersonDetail = PersonSummary & { merged: Merged[]; photoIds: string[]; faces: FaceItem[] }
 
 export function personDetail(id: unknown): PersonDetail {
   const person = personOf(id)
   const summary = listPeople().find((p) => p.id === person.id)
   if (!summary) throw new ApiError(404, '人物不存在')
-  const rows = getDB().prepare(
-    `SELECT m.id, m.photoId, m.x FROM face_marks m JOIN people p ON p.id = m.personId JOIN photos ph ON ph.id = m.photoId
-     WHERE p.rootId = ? AND ${visible('m')} ORDER BY ph.dateTaken DESC, m.id`,
-  ).all(person.id) as { id: number; photoId: string; x: number | null }[]
+  const db = getDB()
+  const model = getFaceModel()
+  const rows = db.prepare(
+    `SELECT m.faceId, m.markId, m.photoId, m.located, m.personId, m.area, m.hasCrop FROM ${MEMBERS} m JOIN people p ON p.id = m.personId JOIN photos ph ON ph.id = m.photoId
+     WHERE p.rootId = ? AND ${visible('m')} ORDER BY ph.dateTaken DESC, m.markId, m.faceId`,
+  ).all({ model }, person.id) as { faceId: number | null; markId: number | null; photoId: string; located: number; personId: number; area: number; hasCrop: number }[]
+  const vectorOf = {
+    face: db.prepare('SELECT embedding FROM faces WHERE id = ?').pluck(),
+    mark: db.prepare('SELECT embedding FROM face_marks WHERE id = ? AND model = ?').pluck(),
+  }
+  const located = rows.filter((r) => r.located).map((r) => ({ r, blob: (r.faceId ? vectorOf.face.get(r.faceId) : vectorOf.mark.get(r.markId, model)) as Buffer | null | undefined }))
+  const known = located.filter((l): l is typeof l & { blob: Buffer } => !!l.blob)
+  const order = alikeOrder(known.map((l) => toVector(l.blob)))
+
+  const people = loadPeople()
+  // 直接合进来的各算各的（包括再往下合进它的）
+  const merged = [...people.values()].filter((p) => p.mergedInto === person.id).map((p) => {
+    const own = new Set([p.id])
+    for (let size = 0; size !== own.size;) {
+      size = own.size
+      for (const c of people.values()) if (own.has(c.mergedInto ?? -1)) own.add(c.id)
+    }
+    const mine = rows.filter((r) => own.has(r.personId))
+    const cover = mine.filter((r) => r.hasCrop).sort((a, b) => b.area - a.area)[0]
+    return { id: p.id, name: p.name, photoCount: new Set(mine.map((r) => r.photoId)).size, cover: cover ? itemOf(cover).ref : null }
+  })
   return {
     ...summary,
     photoIds: [...new Set(rows.map((r) => r.photoId))],
-    faces: rows.filter((r) => r.x !== null).map((r) => ({ ref: `m${r.id}`, photoId: r.photoId })),
-    merged: [...loadPeople().values()].filter((p) => p.mergedInto && p.rootId === person.id).map((p) => ({ id: p.id, name: p.name ?? '', unsure: unsureMarks(p).length })),
+    faces: [...order.map((i) => known[i].r), ...located.filter((l) => !l.blob).map((l) => l.r)].map(itemOf),
+    merged,
   }
 }
 
-export type PendingGroup = { key: Owner; personId: number | null; name: string | null; faces: FaceItem[] }
+/** lost：原图变了，对不上位置的是谁（没起名的为空串）；null = 没有归属的脸 */
+export type LooseFace = FaceItem & { lost: string | null }
 
-/** 待确认：对已有人物的建议在前，其次是没起名的组；同类里脸多的在前 */
-export function listPending(): PendingGroup[] {
-  const people = loadPeople()
-  const rows = getDB().prepare(
-    `SELECT f.id, f.markId, f.photoId, f.groupId, f.suggestId, NULL AS personId, f.score FROM faces f
-     WHERE f.model = ? AND (f.groupId IS NOT NULL OR f.suggestId IS NOT NULL) AND ${visible('f')}
-     UNION ALL
-     SELECT 0, m.id, m.photoId, NULL, NULL, m.personId, 1 FROM face_marks m JOIN people p ON p.id = m.personId
-     WHERE p.name IS NULL AND ${visible('m')}
-     ORDER BY score DESC`,
-  ).all(getFaceModel()) as { id: number; markId: number | null; photoId: string; groupId: number | null; suggestId: number | null; personId: number | null }[]
-  const groups = new Map<Owner, PendingGroup>()
-  for (const r of rows) {
-    const person = people.get(people.get(r.personId ?? r.suggestId ?? -1)?.rootId ?? -1)
-    const key: Owner = person ? `p${person.id}` : `g${r.groupId!}`
-    let g = groups.get(key)
-    if (!g) groups.set(key, (g = { key, personId: person?.name ? person.id : null, name: person?.name ?? null, faces: [] }))
-    g.faces.push(itemOf(r))
-  }
-  return [...groups.values()].sort((a, b) => Number(!!b.name) - Number(!!a.name) || b.faces.length - a.faces.length || a.key.localeCompare(b.key, 'en', { numeric: true }))
-}
-
-/** lost：原图变了，对不上位置的人物名字；null = 没有归属的脸 */
-export type ReviewItem = FaceItem & { lost: string | null }
-
-const UNPLACED = `f.model = ? AND f.groupId IS NULL AND f.suggestId IS NULL AND (m.id IS NULL OR m.personId IS NULL) AND ${visible('f')}`
+const LOOSE = `m.personId IS NULL AND ${visible('m')}`
 const LOST = `m.lost = 1 AND m.personId IS NOT NULL AND ${visible('m')}`
 
-/** 待核对：位置对不上的在前，然后是主人排除、移出过的，最后是没有相近的脸的 */
-export function listReview(limit: number): { total: number; items: ReviewItem[] } {
+/** 没归到任何人的零散脸：位置对不上的在前，其余按清晰程度 */
+export function listLoose(limit: number): { total: number; items: LooseFace[] } {
   const db = getDB()
   const model = getFaceModel()
   const people = loadPeople()
   const lost = db.prepare(`SELECT m.id, m.photoId, m.personId FROM face_marks m WHERE ${LOST} ORDER BY m.id`).all() as { id: number; photoId: string; personId: number }[]
-  const faces = db.prepare(`SELECT f.id, f.markId, f.photoId FROM faces f LEFT JOIN face_marks m ON m.id = f.markId WHERE ${UNPLACED} ORDER BY f.markId IS NULL, f.score DESC LIMIT ?`)
-    .all(model, limit) as { id: number; markId: number | null; photoId: string }[]
+  const faces = db.prepare(`SELECT m.faceId, m.markId, m.photoId FROM ${MEMBERS} m JOIN faces f ON f.id = m.faceId WHERE ${LOOSE} ORDER BY f.score DESC, f.id LIMIT ?`)
+    .all({ model }, limit) as { faceId: number; markId: number | null; photoId: string }[]
   return {
-    total: countReview(),
+    total: countLoose(),
     items: [
       ...lost.map((m) => ({ ref: `m${m.id}`, photoId: m.photoId, lost: people.get(people.get(m.personId)?.rootId ?? -1)?.name ?? '' })),
       ...faces.map((f) => ({ ...itemOf(f), lost: null })),
@@ -649,26 +747,29 @@ export function listReview(limit: number): { total: number; items: ReviewItem[] 
   }
 }
 
-function countReview(): number {
+function countLoose(): number {
   const db = getDB()
   return (
     (db.prepare(`SELECT COUNT(*) FROM face_marks m WHERE ${LOST}`).pluck().get() as number) +
-    (db.prepare(`SELECT COUNT(*) FROM faces f LEFT JOIN face_marks m ON m.id = f.markId WHERE ${UNPLACED}`).pluck().get(getFaceModel()) as number)
+    (db.prepare(`SELECT COUNT(*) FROM ${MEMBERS} m WHERE ${LOOSE}`).pluck().get({ model: getFaceModel() }) as number)
   )
 }
 
-export const peopleCounts = () => ({ pending: listPending().length, review: countReview(), people: listPeople().length })
+export function peopleCounts(): { people: number; hidden: number; loose: number } {
+  const all = listPeople()
+  const hidden = all.filter((p) => p.hidden).length
+  return { people: all.length - hidden, hidden, loose: countLoose() }
+}
 
 export type PhotoFace = FaceItem & {
   box: Box
+  /** 归给了谁；null = 零散的脸 */
   personId: number | null
   name: string | null
-  /** confirmed 已确认 / suggested 建议是某人 / grouped 在待确认的组里 / none 待核对 */
-  state: 'confirmed' | 'suggested' | 'grouped' | 'none'
   not: { id: number; name: string }[]
 }
 /** 只知道照片里有这个人，不知道是哪张脸；lost = 原来知道，原图变了以后对不上 */
-export type PhotoMarkItem = { ref: string; personId: number; name: string; lost: boolean }
+export type PhotoMarkItem = { ref: string; personId: number; name: string | null; lost: boolean }
 
 /** 一张照片里的脸，从左到右 */
 export function photoFaces(photoId: string): { analysed: boolean; faces: PhotoFace[]; loose: PhotoMarkItem[] } {
@@ -677,58 +778,84 @@ export function photoFaces(photoId: string): { analysed: boolean; faces: PhotoFa
   const people = loadPeople()
   const rootOf = (id: number | null) => people.get(people.get(id ?? -1)?.rootId ?? -1)
   const marks = db.prepare(`SELECT ${MARK_COLUMNS} FROM face_marks WHERE photoId = ?`).all(photoId) as MarkRow[]
-  const rows = db.prepare('SELECT id, photoId, x, y, w, h, markId, groupId, suggestId FROM faces WHERE photoId = ? AND model = ?').all(photoId, model) as
-    { id: number; photoId: string; x: number; y: number; w: number; h: number; markId: number | null; groupId: number | null; suggestId: number | null }[]
+  const rows = db.prepare('SELECT id AS faceId, photoId, x, y, w, h, markId, personId FROM faces WHERE photoId = ? AND model = ?').all(photoId, model) as
+    { faceId: number; photoId: string; x: number; y: number; w: number; h: number; markId: number | null; personId: number | null }[]
   const notOf = (markId: number | null) => {
     if (!markId) return []
     const ids = db.prepare('SELECT personId FROM face_exclusions WHERE markId = ?').pluck().all(markId) as number[]
     return [...new Map(ids.map(rootOf).filter((p): p is Person => !!p?.name).map((p) => [p.id, { id: p.id, name: p.name! }])).values()]
   }
   const faces: PhotoFace[] = rows.map((r) => {
-    const own = rootOf(marks.find((m) => m.id === r.markId)?.personId ?? null)
-    const person = own ?? rootOf(r.suggestId)
-    const state = own?.name ? 'confirmed' : person?.name ? 'suggested' : person || r.groupId !== null ? 'grouped' : 'none'
-    return { ...itemOf(r), box: { x: r.x, y: r.y, w: r.w, h: r.h }, personId: person?.name ? person.id : null, name: person?.name ?? null, state, not: notOf(r.markId) }
+    const person = rootOf(marks.find((m) => m.id === r.markId)?.personId ?? r.personId)
+    return { ...itemOf(r), box: { x: r.x, y: r.y, w: r.w, h: r.h }, personId: person?.id ?? null, name: person?.name ?? null, not: notOf(r.markId) }
   })
   const linked = new Set(rows.map((r) => r.markId))
   const loose: PhotoMarkItem[] = []
   for (const m of marks) {
     const person = rootOf(m.personId)
-    if (linked.has(m.id) || !person?.name) continue
-    // 分析结果清掉了：位置是确认时记下的，照样标出来
-    if (m.x !== null && !m.lost) faces.push({ ref: `m${m.id}`, photoId, box: { x: m.x, y: m.y!, w: m.w!, h: m.h! }, personId: person.id, name: person.name, state: 'confirmed', not: notOf(m.id) })
+    if (linked.has(m.id) || !person) continue
+    // 分析结果清掉了：位置是当时记下的，照样标出来
+    if (m.x !== null && !m.lost) faces.push({ ref: `m${m.id}`, photoId, box: { x: m.x, y: m.y!, w: m.w!, h: m.h! }, personId: person.id, name: person.name, not: notOf(m.id) })
     else loose.push({ ref: `m${m.id}`, personId: person.id, name: person.name, lost: !!m.lost })
   }
   return { analysed: !!db.prepare('SELECT 1 FROM face_scans WHERE photoId = ? AND model = ? AND error IS NULL').get(photoId, model), faces: faces.sort((a, b) => a.box.x - b.box.x), loose }
 }
 
 const CANDIDATE_LIMIT = 60
-const CANDIDATE_SAMPLES = 24
+/** 和别的脸比较时，一个人物最多取这么多张做代表 */
+const SAMPLES = 16
 
-/** 可能漏掉的：还没归给这个人、但和已确认的脸有几分像的，最像的在前 */
+function samplesOf(nodes: FaceNode[]): FaceNode[] {
+  const step = Math.max(1, nodes.length / SAMPLES)
+  return Array.from({ length: Math.min(nodes.length, SAMPLES) }, (_, i) => nodes[Math.floor(i * step)])
+}
+
+/** 可能遗漏：没归到任何人、但和这个人有几分像的，最像的在前 */
 export function listCandidates(id: unknown): FaceItem[] {
   const person = personOf(id)
-  const index = loadIndex()
-  const owner: Owner = `p${person.id}`
-  const known: FaceNode[] = []
-  const taken = new Set<string>()
-  for (const n of index.nodes.values()) {
-    if (n.owner !== owner) continue
-    taken.add(n.photoId)
-    if (n.fixed) known.push(n)
-  }
-  const step = Math.max(1, known.length / CANDIDATE_SAMPLES)
-  const samples = Array.from({ length: Math.min(known.length, CANDIDATE_SAMPLES) }, (_, i) => known[Math.floor(i * step)])
-  const inPhoto = new Set(getDB().prepare('SELECT m.photoId FROM face_marks m JOIN people p ON p.id = m.personId WHERE p.rootId = ? AND m.x IS NOT NULL AND m.lost = 0').pluck().all(person.id) as string[])
+  const nodes = [...loadIndex().nodes.values()]
+  const own = nodes.filter((n) => n.owner === person.id)
+  const taken = new Set(own.map((n) => n.photoId))
+  const samples = samplesOf(own)
   const scored: { id: number; sim: number }[] = []
-  for (const n of index.nodes.values()) {
-    if (n.fixed || n.owner === owner || n.not?.has(person.id) || taken.has(n.photoId) || inPhoto.has(n.photoId)) continue
+  for (const n of nodes) {
+    if (n.owner || n.not?.has(person.id) || taken.has(n.photoId)) continue
     const sim = Math.max(...samples.map((s) => similarity(s.vec, n.vec)))
     if (sim >= CANDIDATE_SIMILARITY) scored.push({ id: n.id, sim })
   }
   scored.sort((a, b) => b.sim - a.sim)
-  const get = getDB().prepare(`SELECT f.id, f.markId, f.photoId FROM faces f WHERE f.id = ? AND ${visible('f')}`)
-  return scored.slice(0, CANDIDATE_LIMIT).flatMap((s) => (get.get(s.id) as { id: number; markId: number | null; photoId: string } | undefined) ?? []).map(itemOf)
+  const get = getDB().prepare(`SELECT f.id AS faceId, f.markId, f.photoId FROM faces f WHERE f.id = ? AND ${visible('f')}`)
+  return scored.slice(0, CANDIDATE_LIMIT).flatMap((s) => (get.get(s.id) as { faceId: number; markId: number | null; photoId: string } | undefined) ?? []).map(itemOf)
+}
+
+/** 其他人物的编号，和这个人（或这几张脸）最像的在前：合并、移动时要找的人通常就在最前面 */
+export function similarPeople(from: { personId?: unknown; refs?: unknown }): number[] {
+  const nodes = [...loadIndex().nodes.values()]
+  let own: FaceNode[]
+  let self: number | null = null
+  if (from.personId !== undefined) {
+    self = personOf(from.personId).id
+    own = nodes.filter((n) => n.owner === self)
+  } else {
+    if (!Array.isArray(from.refs) || from.refs.length > 5000) throw new ApiError(400, '请先选择人脸')
+    const byMark = getDB().prepare('SELECT id FROM faces WHERE markId = ? AND model = ?').pluck()
+    const ids = new Set(from.refs.map((ref) => {
+      const m = refPattern.exec(String(ref))
+      return m?.[1] === 'm' ? ((byMark.get(Number(m[2]), getFaceModel()) as number | undefined) ?? -Number(m[2])) : Number(m?.[2])
+    }))
+    own = nodes.filter((n) => ids.has(n.id))
+  }
+  // 每张代表脸和对方最像的一张，取平均：混进一两张别人的脸不会排到最前
+  const samples = samplesOf(own)
+  const best = new Map<number, number[]>()
+  for (const n of nodes) {
+    if (!n.owner || n.owner === self) continue
+    let row = best.get(n.owner)
+    if (!row) best.set(n.owner, (row = samples.map(() => -1)))
+    for (let i = 0; i < samples.length; i++) row[i] = Math.max(row[i], similarity(samples[i].vec, n.vec))
+  }
+  const total = (row: number[]) => row.reduce((sum, x) => sum + x, 0)
+  return [...best].sort((a, b) => total(b[1]) - total(a[1])).map(([id]) => id)
 }
 
 /** 头像 */
@@ -741,7 +868,7 @@ export function cropOf(ref: string): Buffer {
 
 // ---------- 照片记录变动时跟着处理 ----------
 
-/** 照片从图库里去掉：分析结果删掉，主人确认的留着（照片回来后继续有效） */
+/** 照片从图库里去掉：分析结果删掉，主人整理过的留着（照片回来后继续有效） */
 export function dropPhotoFaces(where: string, ...args: unknown[]): void {
   const db = getDB()
   db.prepare(`DELETE FROM faces WHERE photoId IN (SELECT id FROM photos WHERE ${where})`).run(...args)
@@ -749,7 +876,7 @@ export function dropPhotoFaces(where: string, ...args: unknown[]): void {
   bumpFaces()
 }
 
-/** 同一张照片的 RAW 和 JPG 两条记录合成一条：JPG 上没有确认过的，用 RAW 那条的 */
+/** 同一张照片的 RAW 和 JPG 两条记录合成一条：JPG 上没有记录的，用 RAW 那条的 */
 export function mergePhotoMarks(keepId: string, dropId: string): void {
   const db = getDB()
   dropPhotoFaces('id = ?', dropId)
@@ -763,14 +890,14 @@ export function forgetVectors(): void {
   bumpFaces()
 }
 
-/** 清掉自动分析、分组的结果；名字、确认、排除都留着 */
+/** 清掉自动分析、分组的结果；主人整理过的人物都留着 */
 export function clearAnalysis(): void {
   getDB().exec('DELETE FROM faces; DELETE FROM face_scans')
   forgetVectors()
   broadcastEvent({ type: 'people-changed' })
 }
 
-/** 删掉主人起的名字、确认和排除，按现有特征重新分组 */
+/** 删掉主人起的名字和所有整理，按现有特征重新分组 */
 export async function clearPeople(): Promise<void> {
   getDB().transaction(() => {
     getDB().exec('UPDATE faces SET markId = NULL; DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people; DELETE FROM people_ops')

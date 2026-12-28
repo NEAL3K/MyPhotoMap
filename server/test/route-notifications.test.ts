@@ -93,6 +93,8 @@ const SILENT: Record<string, string> = {
   'DELETE /api/config/api-keys/:provider/:account': '同上',
   'DELETE /api/config/api-keys/:provider': '同上',
   'POST /api/people/service/test': '只试连识别服务，不保存',
+  'POST /api/people/similar': '只查最像的人物，不改数据',
+  'POST /api/people/shared': '只查同时出现的照片，不改数据',
   'PUT /api/album-backdrop-tuning': '相册墙背景参数在页面打开时读；已打开的其他窗口不跟着变（已知，暂未处理）',
 }
 
@@ -300,16 +302,25 @@ const CASES: Record<string, Case> = {
     bad: post('/api/people/undo', { opId: 999 }),
   },
   'PATCH /api/people/:id': { sends: ['people-changed'], ok: async () => ({ url: `/api/people/${await person('甲', 'f1')}`, body: { name: '乙' } }), bad: post('/api/people/999', { name: '乙' }) },
-  'POST /api/people/:id/merge': {
+  'POST /api/people/merge': {
     sends: ['people-changed'],
-    ok: async () => ({ url: `/api/people/${await person('甲', 'f1')}/merge`, body: { into: await person('乙', 'f2') } }),
-    bad: post('/api/people/999/merge', { into: 1 }),
+    ok: async () => {
+      const [from, into] = [await person('甲', 'f1'), await person('乙', 'f2')]
+      return { url: '/api/people/merge', body: { ids: [from, into], into } }
+    },
+    bad: post('/api/people/merge', { ids: [], into: 1 }),
+  },
+  'POST /api/people/hide': {
+    sends: ['people-changed'],
+    ok: async () => ({ url: '/api/people/hide', body: { ids: [await person('甲', 'f1')], hidden: true } }),
+    bad: post('/api/people/hide', { ids: [], hidden: true }),
   },
   'POST /api/people/:id/unmerge': {
     sends: ['people-changed'],
     ok: async () => {
       const from = await person('甲', 'f1')
-      await mergePeople(from, await person('乙', 'f2'))
+      const into = await person('乙', 'f2')
+      await mergePeople([from, into], into)
       return { url: `/api/people/${from}/unmerge` }
     },
     bad: post('/api/people/999/unmerge'),

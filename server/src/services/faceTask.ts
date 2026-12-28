@@ -89,7 +89,7 @@ export type PeopleStatus = {
   failed: number
   /** 有没有分析结果（可以清掉） */
   hasFaces: boolean
-  counts: { pending: number; review: number; people: number }
+  counts: { people: number; hidden: number; loose: number }
 }
 
 export function peopleStatus(): PeopleStatus {
@@ -154,7 +154,7 @@ function relativeBox(f: DetectedFace, pic: { width: number; height: number }): B
   return { x, y, w: Math.min((f.x + f.w) / pic.width, 1) - x, h: Math.min((f.y + f.h) / pic.height, 1) - y }
 }
 
-/** 一张照片的分析结果入库，换掉原来的；主人确认、排除过的脸按位置或特征接到新结果上。返回新脸的编号 */
+/** 一张照片的分析结果入库，换掉原来的；主人整理过的脸按位置或特征接到新结果上。返回新脸的编号 */
 export function saveFaces(photoId: string, model: string, fingerprint: string, pic: Pick<Picture, 'width' | 'height' | 'source'>, found: FoundFace[]): number[] {
   const db = getDB()
   return db.transaction(() => {
@@ -305,7 +305,7 @@ const assertIdle = () => {
   if (findActiveTask('faces')) throw new ApiError(409, '正在识别人物，请先暂停')
 }
 
-/** 选定范围内的照片全部重新分析、重新分组；名字、确认、排除不变 */
+/** 选定范围内的照片全部重新分析、重新分组；主人整理过的人物不变 */
 export async function analyseAgain(): Promise<void> {
   assertIdle()
   const service = getFaceService()
@@ -316,7 +316,7 @@ export async function analyseAgain(): Promise<void> {
   db.transaction(() => {
     const s = scopeSql()
     db.prepare(`DELETE FROM face_scans WHERE model = ? AND photoId IN (SELECT p.id FROM photos p WHERE ${s.where})`).run(model, ...s.params)
-    db.prepare('UPDATE faces SET groupId = NULL, suggestId = NULL WHERE model = ?').run(model)
+    db.prepare('UPDATE faces SET personId = NULL WHERE model = ?').run(model)
   })()
   bumpFaces()
   setEnabled(true)
@@ -324,7 +324,7 @@ export async function analyseAgain(): Promise<void> {
   broadcastEvent({ type: 'people-changed' })
 }
 
-/** 清掉自动分析和分组的结果并停下；名字和更正留着 */
+/** 清掉自动分析和分组的结果并停下；主人整理过的人物留着 */
 export function clearFaces(): void {
   assertIdle()
   setEnabled(false)

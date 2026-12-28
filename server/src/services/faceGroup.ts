@@ -10,7 +10,9 @@
 export const MIN_SIMILARITY = 0.6
 /** 连自己在内至少这么多张相近的脸，才新开一组 */
 export const MIN_FACES = 3
-/** 「可能漏掉的」列到多不像为止 */
+/** 主人分开过的两个人，和一张新脸的相似度只差这么点时不猜是谁，留着不归 */
+export const AMBIGUOUS_MARGIN = 0.05
+/** 「可能遗漏」列到多不像为止 */
 export const CANDIDATE_SIMILARITY = 0.35
 /** 原图改过之后，靠特征认出还是原来那张脸 */
 const SAME_FACE_SIMILARITY = 0.6
@@ -24,18 +26,18 @@ export function similarity(a: Float32Array, b: Float32Array): number {
   return s
 }
 
-/** p12 = 人物（按合并后的人），g5 = 自动分出来的组 */
-export type Owner = `p${number}` | `g${number}`
+/** 人物编号（按合并后的人），包括自动聚好、还没起名的 */
+export type Owner = number
+/** 两个人物连在一起的键，不分先后 */
+export const pairKey = (a: Owner, b: Owner): string => (a < b ? `${a}-${b}` : `${b}-${a}`)
 
 export type FaceNode = {
   id: number
   photoId: string
   vec: Float32Array
   owner: Owner | null
-  /** 主人确认过的，自动分组不改 */
+  /** 归属已经定下来的，自动分组不改 */
   fixed: boolean
-  /** 移出来不再自动归组的：不参与 */
-  solo: boolean
   /** 排除过的人物 */
   not: Set<number> | null
   /** 只提供特征，不占照片里的位置（确认过、但还没对上位置的脸） */
@@ -48,7 +50,8 @@ export class FaceIndex {
   /** 归属被自动分组改过的脸 */
   readonly touched = new Set<number>()
 
-  constructor(nodes: Iterable<FaceNode>, private readonly newGroup: () => number) {
+  /** newPerson：新开一个匿名人物，返回编号；apart：主人分开过的每两个人（pairKey） */
+  constructor(nodes: Iterable<FaceNode>, private readonly newPerson: () => Owner, private readonly apart: ReadonlySet<string> = new Set()) {
     for (const n of nodes) {
       this.nodes.set(n.id, n)
       if (n.anchor) continue
@@ -62,7 +65,7 @@ export class FaceIndex {
   private neighbours(f: FaceNode): { node: FaceNode; sim: number }[] {
     const out: { node: FaceNode; sim: number }[] = []
     for (const node of this.nodes.values()) {
-      if (node.solo || node.photoId === f.photoId) continue
+      if (node.photoId === f.photoId) continue
       const sim = similarity(f.vec, node.vec)
       if (sim >= MIN_SIMILARITY) out.push({ node, sim })
     }
@@ -96,23 +99,22 @@ export class FaceIndex {
   place(id: number, last: boolean, open = true): { defer: boolean; retry: number[]; opened?: Owner } {
     const none = { defer: false, retry: [] as number[] }
     const f = this.nodes.get(id)
-    if (!f || f.fixed || f.solo || f.anchor || f.owner) return none
+    if (!f || f.fixed || f.anchor || f.owner) return none
     const near = this.neighbours(f)
     if (!near.length) return none
     const free = near.filter((n) => !n.node.owner && !n.node.fixed)
     const retry = free.map((n) => n.node.id)
     if (!last && near.length + 1 < MIN_FACES) return { defer: true, retry }
 
-    const tried = new Set<Owner>()
-    for (const { node } of near) {
-      const owner = node.owner
-      if (!owner || tried.has(owner)) continue
-      tried.add(owner)
-      if (owner[0] === 'p' && f.not?.has(Number(owner.slice(1)))) continue
+    // 每个人物里最像的一张，最像的人物在前
+    const owners = new Map<Owner, number>()
+    for (const { node, sim } of near) if (node.owner && !owners.has(node.owner) && !f.not?.has(node.owner)) owners.set(node.owner, sim)
+    for (const [owner, sim] of owners) {
       // 一张照片里同一个人只有一张脸：位置已经有人占了，更像的那张留下
       const rival = this.rival(f, owner)
+      if (rival && (rival.fixed || this.likeness(rival, owner) >= this.likeness(f, owner))) continue
+      if (this.unsure(f, owner, sim, owners)) return { defer: false, retry }
       if (rival) {
-        if (rival.fixed || this.likeness(rival, owner) >= this.likeness(f, owner)) continue
         this.set(rival, null)
         retry.push(rival.id)
       }
@@ -121,12 +123,20 @@ export class FaceIndex {
     }
     // 附近都是别人的脸时不新开：新组里只会有它自己
     if (!open || new Set(free.map((n) => n.node.photoId)).size + 1 < MIN_FACES) return { defer: false, retry }
-    const opened: Owner = `g${this.newGroup()}`
+    const opened = this.newPerson()
     this.set(f, opened)
     return { defer: false, retry, opened }
   }
 
-  /** 新开的组最后没凑够张数（附近的脸各自跟了更像的）：解散，里面的脸跟着附近的归属走，没有就留着待核对 */
+  /** 和主人分开过的另一个人也差不多像，分不清是谁。那个人在这张照片里已经有脸的不算 */
+  private unsure(f: FaceNode, owner: Owner, sim: number, owners: ReadonlyMap<Owner, number>): boolean {
+    for (const [other, s] of owners) {
+      if (other !== owner && sim - s < AMBIGUOUS_MARGIN && this.apart.has(pairKey(owner, other)) && !this.rival(f, other)) return true
+    }
+    return false
+  }
+
+  /** 新开的组最后没凑够张数（附近的脸各自跟了更像的）：解散，里面的脸跟着附近的归属走，没有就留着不归 */
   settle(group: Owner): void {
     const members = [...this.nodes.values()].filter((n) => n.owner === group && !n.fixed)
     if (!members.length || members.length >= MIN_FACES) return
@@ -216,4 +226,33 @@ export function matchMarks(marks: MarkLike[], faces: FaceLike[], fingerprint: st
     used.add(p.face)
   }
   return out
+}
+
+/**
+ * 把一个人物里的脸按像不像排：最不同的两头分在两端，人多的一头在前。
+ * 混进了另一个人时，那个人的脸会排在一起，可以连着选中
+ */
+export function alikeOrder(vecs: Float32Array[]): number[] {
+  const order = vecs.map((_, i) => i)
+  if (vecs.length < 3) return order
+  const size = vecs[0].length
+  const mean = new Float32Array(size)
+  for (const v of vecs) for (let i = 0; i < size; i++) mean[i] += v[i] / vecs.length
+  const rows = vecs.map((v) => v.map((x, i) => x - mean[i]))
+  // 差别最大的方向（第一主成分），从离平均最远的那张开始迭代
+  let axis = rows.reduce((far, r) => (similarity(r, r) > similarity(far, far) ? r : far))
+  for (let round = 0; round < 30; round++) {
+    const next = new Float32Array(size)
+    for (const r of rows) {
+      const p = similarity(r, axis)
+      for (let i = 0; i < size; i++) next[i] += p * r[i]
+    }
+    const length = Math.sqrt(similarity(next, next))
+    if (!length) return order
+    axis = next.map((x) => x / length)
+  }
+  const at = rows.map((r) => similarity(r, axis))
+  order.sort((a, b) => at[a] - at[b] || a - b)
+  const middle = at[order[order.length >> 1]]
+  return middle - at[order[0]] > at[order[order.length - 1]] - middle ? order.reverse() : order
 }

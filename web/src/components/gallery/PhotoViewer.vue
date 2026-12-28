@@ -74,7 +74,7 @@
                 <div class="confirm-host">
                     <ConfirmDialog v-if="askingTrash" :title="ui('把这张照片放进垃圾桶？')" :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put"
                         @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
-                    <PersonPick v-if="picking" :title="ui('确认人物')" :people="people.people.value ?? []" :exclude="people.pickExclude.value" create
+                    <PersonPick v-if="picking" :title="picking.face ? ui('移到') : ui('添加人物')" :people="people.people.value ?? []" :exclude="people.pickExclude.value" :like="picking.face ? { refs: [picking.face.ref] } : undefined" create
                         :busy="people.busy.value" :error="people.pickError.value" @pick="people.pick" @close="people.picking.value = null" />
                 </div>
 

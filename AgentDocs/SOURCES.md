@@ -38,7 +38,7 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
-  | 人物的任何改动（确认、更正、排除、合并、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
+  | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处；足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
@@ -139,14 +139,16 @@
 | 确认框是否已关掉（「以后不再显示」） | 保存在 `server/src/services/confirmSkip.ts`（`settings.skippedConfirms`，用 `confirmGeneration` 挡住全部恢复或重置前的旧请求）；界面只读 `web/src/composables/confirmSkip.ts`（`isSkipped`、`anySkipped`、`rememberConfirm`、`restoreConfirms`；刚打开、断线、读取失败时一律按未关掉）。图库窗口的确认框给不给勾选框、记在哪个标识下，由 `web/src/components/library/confirmPolicy.ts`（`libraryConfirmId`、`canSkipGeocode`、`recheckLibraries`）统一判定 | 所有带「以后不再显示」的确认框（清单见 `docs/settings.md`「确认弹窗」）、设置 → 通用 → 确认弹窗 | 行为：`confirm-skip.test.ts` |
 | 一次确认发起的后台任务是否全部成功（决定记不记住「以后不再显示」） | `web/src/composables/tasks.ts` 的 `trackConfirmedTasks`（任务 `done` 且 `finishText` 不是警告才算成功，已结束的任务按记下的结果算） | 重新生成、批量操作、删除照片的确认框 | 行为：`task-result-state.test.ts` |
 | 操作和任务结果提示（文字、失败与警告是否手动关闭） | 文字：`tasks.ts` 的 `finishText`；显示：`web/src/composables/useNotice.ts` 的 `showResult`、`results`，由 `SettingsCenter.vue` 在窗口底部渲染 | 后台任务结束、图库窗口各项操作、取消任务、放进垃圾桶 | 行为：`task-result-state.test.ts` |
-| 两张脸算不算相近、几张才成一组、新的脸归到哪组 | `server/src/services/faceGroup.ts`：`MIN_SIMILARITY`、`MIN_FACES`、`CANDIDATE_SIMILARITY`、`FacePlacer`（同一张照片里的两张脸不会归到同一人） | 识别任务、重新分组、「可能遗漏」 | 行为：`people.test.ts` |
-| 原图改过或重新识别后，哪张脸是原来确认的那张 | `faceGroup.ts` 的 `matchMarks`（原图没变看位置，变了看特征） | 识别任务 | 行为：`people.test.ts` |
-| 一张脸是谁、人物有几张照片、封面 | 确认的归属 `face_marks.personId` → `people.rootId`（合并后的人），由 `server/src/services/people.ts` 的 `listPeople`、`personDetail`、`photoFaces` 给出；张数按照片算，只算图库里还在的 | 人物窗口、查看器 | 行为：`people.test.ts` |
-| 待确认几组、待核对几张 | `people.ts` 的 `peopleCounts`（与 `listPending`、`listReview` 同一条件） | 人物窗口左侧 | 行为：`people.test.ts` |
+| 两张脸算不算相近、几张才成一个人物、新的脸归给谁 | `server/src/services/faceGroup.ts`：`MIN_SIMILARITY`、`MIN_FACES`、`CANDIDATE_SIMILARITY`、`AMBIGUOUS_MARGIN`（和主人分开过的两个人差不多像时不归）、`FacePlacer`（同一张照片里的两张脸不会归到同一人） | 识别任务、重新分组、「可能遗漏」 | 行为：`people.test.ts` |
+| 一个人物里的脸按什么顺序排、哪个人物最像 | `faceGroup.ts` 的 `alikeOrder`（长相相近的连在一起，占多数的在前）、`people.ts` 的 `similarPeople` | 人物窗口的「人脸」、「移到…」和「合并人物」的选择框 | 行为：`people.test.ts` |
+| 原图改过或重新识别后，哪张脸是原来整理过的那张 | `faceGroup.ts` 的 `matchMarks`（原图没变看位置，变了看特征） | 识别任务 | 行为：`people.test.ts` |
+| 一张脸是谁、人物有几张照片、封面 | 整理过的归属 `face_marks.personId`，没有时用自动的 `faces.personId`，再经 `people.rootId`（合并后的人），由 `server/src/services/people.ts` 的 `listPeople`、`personDetail`、`photoFaces` 给出；张数按照片算，只算图库里还在的 | 人物窗口、查看器 | 行为：`people.test.ts` |
+| 有几位人物、隐藏了几位、有没有零散人脸 | `people.ts` 的 `peopleCounts`（与 `listPeople`、`listLoose` 同一条件） | 人物窗口的菜单、查看器要不要显示「人物」 | 行为：`people.test.ts` |
+| 要合并的人物有没有同时出现在一张照片里 | `people.ts` 的 `sharedPhotos`，合并时后端用同一结果拦下 | 人物窗口合并前 | 行为：`people.test.ts` |
 | 人物识别开没开、范围、进度（已识别 / 总数）、有没有填过识别服务 | `server/src/services/faceTask.ts` 的 `peopleStatus` | 人物窗口、设置 → 人物识别 | — |
 | 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 人物识别、识别任务 | 行为：`face-client.test.ts` |
 | 大图里脸框和人物面板写什么名字 | `web/src/components/people/useViewerPeople.ts` 的 `faceLabel` | 脸框、人物面板 | — |
-| 人物操作是不是正在提交、撤销的是哪一笔 | `web/src/composables/people.ts`：`peopleBusy`（各处共用，`releasePeople` 读到新状态、连点停下后才放开）；最近一笔是 `peopleStatus.lastOp`，成功卡片据它判断自己是否已撤销 | 人物窗口、待确认、待核对、大图人物面板 | 行为：`people-undo.test.ts` |
+| 人物操作是不是正在提交、撤销的是哪一笔 | `web/src/composables/people.ts`：`peopleBusy`（各处共用，`releasePeople` 读到新状态、连点停下后才放开）；最近一笔是 `peopleStatus.lastOp` | 人物窗口、大图人物面板 | 行为：`people-undo.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。

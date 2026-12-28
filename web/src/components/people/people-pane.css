@@ -1,5 +1,6 @@
-/* 人物窗口右侧三种内容共用：标题行和操作条固定，中间滚动。尺寸、字号、配色沿用图库窗口（--sd-*、--ui-*） */
+/* 人物窗口的几种内容共用：标题行固定，下面滚动；选中以后操作条浮在底部，内容不跳。尺寸、字号、配色沿用图库窗口（--sd-*、--ui-*） */
 .pane {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -40,70 +41,42 @@
   flex: 1;
   min-height: 0;
   /* 顶上留出选中框的宽度；右边扣掉滚动条的位置，和标题行、操作条对齐 */
-  padding: 4px 26px 28px 36px;
+  padding: 4px 26px 84px 36px;
   overflow-y: auto;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
 }
 
 .pane-bar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 3;
   display: flex;
-  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 8px;
-  min-height: 30px;
-  padding: 12px 36px;
-  border-top: 1px solid var(--ui-border);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 9px 10px 9px 18px;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 14px;
+  background: var(--ui-bg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+  transform: translateX(-50%);
 }
 
 .pane-bar .muted {
-  margin-right: auto;
+  margin-right: 6px;
+  white-space: nowrap;
 }
 
 .muted {
   color: var(--ui-text-muted);
   font-size: var(--sd-fs-body);
   font-variant-numeric: tabular-nums;
-}
-
-.icon-btn {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ui-text-muted);
-  cursor: pointer;
-}
-
-.icon-btn svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.icon-btn:hover:not(:disabled) {
-  background: var(--ui-bg-accented);
-  color: var(--ui-text-highlighted);
-}
-
-.icon-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.icon-btn:focus-visible {
-  outline: 2px solid var(--ui-text-muted);
-  outline-offset: 1px;
 }
 
 .empty {
@@ -119,9 +92,6 @@
     padding: 14px 16px 12px;
   }
   .pane-scroll {
-    padding: 4px 6px 20px 16px;
-  }
-  .pane-bar {
-    padding: 10px 16px;
+    padding: 4px 6px 120px 16px;
   }
 }

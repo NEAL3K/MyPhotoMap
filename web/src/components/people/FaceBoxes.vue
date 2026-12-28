@@ -1,6 +1,6 @@
 <template>
   <div class="boxes">
-    <button v-for="f in faces" :key="f.ref" type="button" class="box" :class="[f.state, { active: f.ref === active }]" :style="styleOf(f)"
+    <button v-for="f in faces" :key="f.ref" type="button" class="box" :class="{ none: !f.personId, active: f.ref === active }" :style="styleOf(f)"
       :aria-label="faceLabel(f)" :aria-pressed="f.ref === active" @pointerdown.stop @dblclick.stop @click.stop="emit('pick', f.ref === active ? null : f.ref)">
       <span class="label">{{ faceLabel(f) }}</span>
     </button>
@@ -39,8 +39,6 @@ const styleOf = (f: PhotoFace) => ({ left: pct(f.box.x), top: pct(f.box.y), widt
   pointer-events: auto;
 }
 
-.box.suggested,
-.box.grouped,
 .box.none {
   border-style: dashed;
 }

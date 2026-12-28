@@ -2,26 +2,25 @@ import { ui } from '../composables/uiText'
 import { displayError } from '../locales/errors'
 import { mutate } from './albumsApi'
 
-/** 人物接口。ref 是一张脸的编号：确认过的以 m 开头，只是识别出来的以 f 开头 */
+/** 人物接口。ref 是一张脸的编号：主人整理过的以 m 开头，自动归入的以 f 开头 */
 
 export type FaceItem = { ref: string; photoId: string }
-export type PersonSummary = { id: number; name: string; photoCount: number; cover: string | null }
-export type MergedPerson = { id: number; name: string; unsure: number }
+/** 自动聚好的每一组脸就是一个人物；没起名的 name 为空 */
+export type PersonSummary = { id: number; name: string | null; photoCount: number; cover: string | null; hidden: boolean }
+export type MergedPerson = Omit<PersonSummary, 'hidden'>
+/** faces 按长相排：混进来的另一个人会连在一起 */
 export type PersonDetail = PersonSummary & { merged: MergedPerson[]; photoIds: string[]; faces: FaceItem[] }
-/** name 为空是还没起名的组 */
-export type PendingGroup = { key: string; personId: number | null; name: string | null; faces: FaceItem[] }
-/** lost：原图变了以后对不上位置的人物名字；null 是没有归属的脸 */
-export type ReviewItem = FaceItem & { lost: string | null }
+/** lost：原图变了以后对不上位置的人物名字，没起名的是空字；null 是没归到任何人的脸 */
+export type LooseFace = FaceItem & { lost: string | null }
 
 export type PhotoFace = FaceItem & {
   /** 占画面的比例，左上角为原点 */
   box: { x: number; y: number; w: number; h: number }
   personId: number | null
   name: string | null
-  state: 'confirmed' | 'suggested' | 'grouped' | 'none'
   not: { id: number; name: string }[]
 }
-export type PhotoMark = { ref: string; personId: number; name: string; lost: boolean }
+export type PhotoMark = { ref: string; personId: number; name: string | null; lost: boolean }
 export type PhotoFaces = { analysed: boolean; faces: PhotoFace[]; loose: PhotoMark[] }
 
 export type PeopleStatus = {
@@ -33,12 +32,13 @@ export type PeopleStatus = {
   analysed: number
   failed: number
   hasFaces: boolean
-  counts: { pending: number; review: number; people: number }
+  counts: { people: number; hidden: number; loose: number }
   lastOp: { id: number; kind: string } | null
 }
 
 export type Destination = { personId: number } | { name: string } | { unnamed: true }
-export type OpResult = { opId: number; personId: number | null }
+/** skipped：同一张照片里已经有这个人，没有移过去的脸 */
+export type OpResult = { opId: number; personId: number | null; skipped: number }
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`/api/people${path}`)
@@ -65,9 +65,12 @@ export const clearPeople = (what: 'faces' | 'names') => send<PeopleStatus>('POST
 
 export const fetchPeople = () => get<PersonSummary[]>('/')
 export const fetchPerson = (id: number) => get<PersonDetail>(`/${id}`)
-export const fetchPending = () => get<PendingGroup[]>('/pending')
-export const fetchReview = (limit: number) => get<{ total: number; items: ReviewItem[] }>(`/review?limit=${limit}`)
+export const fetchLoose = (limit: number) => get<{ total: number; items: LooseFace[] }>(`/loose?limit=${limit}`)
 export const fetchCandidates = (id: number) => get<FaceItem[]>(`/${id}/candidates`)
+/** 最像的人物排在前面 */
+export const fetchSimilar = (from: { personId: number } | { refs: string[] }) => send<number[]>('POST', '/similar', from)
+/** 这些人物里有两位以上同时出现的照片 */
+export const fetchShared = (ids: number[]) => send<string[]>('POST', '/shared', { ids })
 export const fetchPhotoFaces = (photoId: string) => get<PhotoFaces>(`/photos/${encodeURIComponent(photoId)}`)
 
 export const assignFaces = (refs: string[], to: Destination) => send('POST', '/assign', { refs, to })
@@ -77,6 +80,7 @@ export const allowPerson = (ref: string, personId: number) => send('POST', '/all
 export const addPhotoPerson = (photoId: string, to: Destination) => send('POST', `/photos/${encodeURIComponent(photoId)}`, { to })
 export const settleMark = (ref: string, keep: boolean) => send('POST', '/settle', { ref, keep })
 export const renamePerson = (id: number, name: string) => send('PATCH', `/${id}`, { name })
-export const mergePeople = (id: number, into: number) => send('POST', `/${id}/merge`, { into })
-export const unmergePerson = (id: number, back: boolean) => send('POST', `/${id}/unmerge`, { back })
+export const mergePeople = (ids: number[], into: number) => send('POST', '/merge', { ids, into })
+export const unmergePerson = (id: number) => send('POST', `/${id}/unmerge`)
+export const hidePeople = (ids: number[], hidden: boolean) => send('POST', '/hide', { ids, hidden })
 export const undoOp = (opId: number) => send('POST', '/undo', { opId })

@@ -269,6 +269,37 @@ export function setSetting(key: string, value: string) {
     .run(key, value)
 }
 
+/**
+ * 早期预览版把自动分组记成 faces.groupId，要逐组确认才成为人物。现在每一组直接是一个还没起名的人物：
+ * 分组、特征、名字、确认和排除原样转过来，不重新分析，可撤销的操作也照样能撤
+ */
+function upgradeFaceGroups(d: Database.Database): void {
+  const columns = (table: string) => new Set((d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name))
+  if (!columns('faces').has('groupId')) return
+  d.transaction(() => {
+    if (!columns('people').has('hidden')) d.exec('ALTER TABLE people ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
+    // 从没起名的组里移出过的脸，不再归进现有的任何匿名组
+    d.exec('INSERT OR IGNORE INTO face_exclusions (markId, personId) SELECT m.id, p.id FROM face_marks m JOIN people p ON p.name IS NULL WHERE m.solo = 1')
+    d.exec('ALTER TABLE faces RENAME COLUMN suggestId TO personId')
+    const now = new Date().toISOString()
+    const people = new Map<number, number>()
+    for (const group of d.prepare('SELECT DISTINCT groupId FROM faces WHERE groupId IS NOT NULL ORDER BY groupId').pluck().all() as number[]) {
+      const id = Number(d.prepare('INSERT INTO people (name, createdAt) VALUES (NULL, ?)').run(now).lastInsertRowid)
+      d.prepare('UPDATE people SET rootId = id WHERE id = ?').run(id)
+      d.prepare('UPDATE faces SET personId = ? WHERE groupId = ?').run(id, group)
+      d.prepare(`INSERT OR IGNORE INTO face_exclusions (markId, personId)
+        SELECT m.id, ? FROM face_marks m WHERE m.solo = 1`).run(id)
+      people.set(group, id)
+    }
+    for (const op of d.prepare('SELECT id, before FROM people_ops').all() as { id: number; before: string }[]) {
+      const before = JSON.parse(op.before) as { faces: { id: number; markId: number | null; groupId: number | null; suggestId: number | null }[] }
+      const faces = before.faces.map((f) => ({ id: f.id, personId: f.suggestId ?? people.get(f.groupId ?? -1) ?? null }))
+      d.prepare('UPDATE people_ops SET before = ? WHERE id = ?').run(JSON.stringify({ ...before, faces }), op.id)
+    }
+    d.exec("ALTER TABLE faces DROP COLUMN groupId; ALTER TABLE face_marks DROP COLUMN solo; DELETE FROM settings WHERE key = 'faceGroupSeq'")
+  })()
+}
+
 export function prepareDB() {
   const d = getDB()
   // 旧库改存拍摄钟点之前先备份；备份不成就抛错，不做任何改动
@@ -438,20 +469,22 @@ export function prepareDB() {
 
   -- 人物识别（services/people.ts）。people、face_marks、face_exclusions 是主人确认的，重新分析和清掉自动分组都不改；
   -- face_scans、faces 由分析得出，可以整个重算。
-  -- name 为 NULL 是「另分一组」后还没起名的一组。合并只写 mergedInto，不改脸的归属，撤销合并时各自回到原来的人；
-  -- rootId 是合并后实际显示的那个人，由 mergedInto 推导
+  -- 自动聚好的每一组脸就是一个人物，name 为 NULL 是还没起名。hidden 1 = 不在人物清单里显示。
+  -- 合并只写 mergedInto，不改脸的归属，撤销合并时各自回到原来的人；rootId 是合并后实际显示的那个人，由 mergedInto 推导
   CREATE TABLE IF NOT EXISTS people (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT,
     mergedInto INTEGER,
     mergedAt TEXT,
     rootId INTEGER,
+    hidden INTEGER NOT NULL DEFAULT 0,
     createdAt TEXT NOT NULL
   );
 
-  -- 主人动过的每一张脸：位置是转正后画面的比例（0–1），位置为 NULL 表示只记到照片、不知道是哪张脸。
+  -- 归属已经定下来的每一张脸：位置是转正后画面的比例（0–1），位置为 NULL 表示只记到照片、不知道是哪张脸。
+  -- 主人移动、拆分、合并、起名、隐藏时，相关人物当时的脸都记在这里，自动分组不再改动它们。
   -- 自带特征和头像，识别服务不在、分析结果清掉以后照样能看、能认。
-  -- fingerprint 是确认时原图的大小和修改时间；solo 1 = 移出后不再自动归组；lost 1 = 原图变了，重新分析后对不上位置，待核对。
+  -- fingerprint 是记下时原图的大小和修改时间；lost 1 = 原图变了，重新分析后对不上位置。
   -- 不设照片外键：与 album_photos 一样，照片被移出图库后记录仍在
   CREATE TABLE IF NOT EXISTS face_marks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -460,7 +493,6 @@ export function prepareDB() {
     x REAL, y REAL, w REAL, h REAL,
     fingerprint TEXT,
     model TEXT,
-    solo INTEGER NOT NULL DEFAULT 0,
     lost INTEGER NOT NULL DEFAULT 0,
     confirmedAt TEXT,
     embedding BLOB,
@@ -496,7 +528,7 @@ export function prepareDB() {
     PRIMARY KEY (photoId, model)
   );
 
-  -- 找到的脸。特征只和同一个 model 的比。groupId / suggestId 是自动分组的结果（最多一个有值），已确认的看 markId
+  -- 找到的脸。特征只和同一个 model 的比。personId 是自动归入的人物，归属定下来的看 markId
   CREATE TABLE IF NOT EXISTS faces (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     photoId TEXT NOT NULL,
@@ -504,8 +536,7 @@ export function prepareDB() {
     x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
     score REAL NOT NULL,
     markId INTEGER,
-    groupId INTEGER,
-    suggestId INTEGER,
+    personId INTEGER,
     embedding BLOB NOT NULL,
     crop BLOB
   );
@@ -573,6 +604,8 @@ export function prepareDB() {
   // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
+  upgradeFaceGroups(d)
+  d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
 
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）
   const now = new Date().toISOString()

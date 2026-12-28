@@ -1,61 +1,86 @@
 <template>
-  <DialogShell :title="title" :width="440" :busy="busy" class="pick-shell" :initial-focus="choices.length ? '.person' : '.name'" @close="emit('close')">
+  <DialogShell :title="title" :width="640" :busy="busy" class="pick-shell" initial-focus=".name" @close="emit('close')">
+    <form v-if="create || named" class="find" @submit.prevent="submit">
+      <input v-model="name" class="name" type="text" maxlength="40" :placeholder="create ? ui('查找或输入新名字') : ui('查找人物')"
+        :aria-label="create ? ui('查找或输入新名字') : ui('查找人物')" autocomplete="off" spellcheck="false" :disabled="busy" />
+    </form>
+    <!-- 高度固定：边输入边收窄时窗口不跳 -->
     <ul v-if="choices.length" class="list">
       <li v-for="p in shown" :key="p.id">
-        <button type="button" class="person" :disabled="busy" @click="emit('pick', { personId: p.id })">
-          <PersonAvatar :cover="p.cover" :name="p.name" />
-          <span class="person-name">{{ p.name }}</span>
+        <button type="button" class="person" :class="{ selected: multi && picked.has(p.id) }" :aria-pressed="multi ? picked.has(p.id) : undefined" :disabled="busy"
+          :aria-label="`${p.name ?? ui('未命名')} ${ui('{0} 张', p.photoCount)}`" @click="choose(p.id)">
+          <span class="face">
+            <PersonAvatar :cover="p.cover" :name="p.name" />
+            <SelectionMark v-if="multi && picked.has(p.id)" :selected="true" />
+          </span>
+          <span v-if="p.name" class="person-name">{{ p.name }}</span>
           <span class="person-n">{{ ui('{0} 张', p.photoCount) }}</span>
         </button>
       </li>
     </ul>
-    <form v-if="create" class="new" @submit.prevent="submit">
-      <input v-model="name" class="name" type="text" maxlength="40" :placeholder="choices.length ? ui('新名字') : ui('名字')" :aria-label="ui('名字')"
-        autocomplete="off" spellcheck="false" :disabled="busy" />
-    </form>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template #footer>
       <button type="button" class="ds-btn" :disabled="busy" @click="emit('close')">{{ ui('取消') }}</button>
-      <button v-if="create" type="button" class="ds-btn primary" :disabled="busy || !name.trim()" @click="submit">{{ confirmLabel ?? ui('确认') }}</button>
+      <button v-if="multi" type="button" class="ds-btn primary" :disabled="busy || !picked.size" @click="emit('picks', [...picked])">{{ ui('合并') }}</button>
+      <button v-else-if="create" type="button" class="ds-btn primary" :disabled="busy || !name.trim()" @click="submit">{{ same ? ui('移到「{0}」', same.name!) : ui('新建人物') }}</button>
     </template>
   </DialogShell>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ui } from '../../composables/uiText'
-import type { PersonSummary } from '../../utils/peopleApi'
+import { fetchSimilar, type PersonSummary } from '../../utils/peopleApi'
+import SelectionMark from '../gallery/SelectionMark.vue'
 import DialogShell from '../album/DialogShell.vue'
 import PersonAvatar from './PersonAvatar.vue'
 
-/** 选一个已有人物，或另取名字。输入名字时，已有人物按输入的内容收窄 */
+/** 选人物：最像的排在前面。移动时点一位就是选定，也可以另取名字；合并时可以勾几位 */
 const props = defineProps<{
   title: string
   people: PersonSummary[]
-  /** 不列出的人物：已排除的、同一张照片里已经有的 */
+  /** 不列出的人物：自己、同一张照片里已经有的 */
   exclude?: number[]
+  /** 按和谁、和哪几张脸相像来排 */
+  like?: { personId: number } | { refs: string[] }
   create?: boolean
-  initial?: string
-  confirmLabel?: string
+  multi?: boolean
   busy?: boolean
   error?: string
 }>()
-const emit = defineEmits<{ (e: 'pick', to: { personId: number } | { name: string }): void; (e: 'close'): void }>()
+const emit = defineEmits<{ (e: 'pick', to: { personId: number } | { name: string }): void; (e: 'picks', ids: number[]): void; (e: 'close'): void }>()
 
-const name = ref(props.initial ?? '')
+const name = ref('')
+const picked = ref(new Set<number>())
+// 排好序再显示，免得正要点时换了位置；算不出相似就按原来的顺序
+const rank = ref<Map<number, number> | null>(props.like ? null : new Map())
+onMounted(async () => {
+  if (props.like) rank.value = new Map((await fetchSimilar(props.like).catch((): number[] => [])).map((id, i) => [id, i] as const))
+})
 const choices = computed(() => props.people.filter((p) => !props.exclude?.includes(p.id)))
+const named = computed(() => choices.value.some((p) => p.name))
+const sorted = computed(() => {
+  const at = rank.value
+  return at ? [...choices.value].sort((a, b) => (at.get(a.id) ?? Infinity) - (at.get(b.id) ?? Infinity) || 0) : []
+})
 const shown = computed(() => {
   const q = name.value.trim().toLowerCase()
-  const hits = q ? choices.value.filter((p) => p.name.toLowerCase().includes(q)) : []
-  return hits.length ? hits : choices.value
+  // 隐藏的人物只有按名字找时才列出
+  return sorted.value.filter((p) => (q ? p.name?.toLowerCase().includes(q) : !p.hidden))
 })
+// 写的就是已有人物的名字，直接选这个人
+const same = computed(() => choices.value.find((p) => p.name && p.name.toLowerCase() === name.value.trim().toLowerCase()))
 
+function choose(id: number) {
+  if (!props.multi) return emit('pick', { personId: id })
+  const next = new Set(picked.value)
+  if (!next.delete(id)) next.add(id)
+  picked.value = next
+}
 function submit() {
   const text = name.value.trim()
-  if (!text || props.busy) return
-  // 写的就是已有人物的名字，直接选这个人
-  const same = choices.value.find((p) => p.name.toLowerCase() === text.toLowerCase())
-  emit('pick', same ? { personId: same.id } : { name: text })
+  if (!text || props.busy || !props.create) return
+  emit('pick', same.value ? { personId: same.value.id } : { name: text })
 }
 </script>
 
@@ -75,46 +100,8 @@ function submit() {
   font-family: inherit;
 }
 
-.list {
-  max-height: min(380px, 48vh);
-  margin: 0 -10px 12px;
-  padding: 0;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  list-style: none;
-}
-
-.person {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 10px;
-  background: none;
-  color: var(--p-text);
-  font-size: 17px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.person:hover {
-  background: color-mix(in srgb, var(--p-text) 7%, transparent);
-}
-
-.person-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.person-n {
-  color: var(--p-muted);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
+.find {
+  margin-bottom: 12px;
 }
 
 .name {
@@ -132,6 +119,71 @@ function submit() {
 .name:focus {
   outline: none;
   border-color: var(--sg-accent);
+}
+
+.list {
+  --avatar: 84px;
+  --g-accent: var(--sg-accent);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  align-content: start;
+  gap: 6px 4px;
+  height: min(420px, 50vh);
+  margin: 0 -10px;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  list-style: none;
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 4px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: var(--p-text);
+  cursor: pointer;
+}
+
+.person:hover,
+.person.selected {
+  background: color-mix(in srgb, var(--p-text) 7%, transparent);
+}
+
+.face {
+  position: relative;
+  border-radius: 50%;
+}
+
+.person.selected .face {
+  box-shadow: 0 0 0 3px var(--sg-accent);
+}
+
+.face :deep(.select-mark) {
+  top: -2px;
+  left: -2px;
+}
+
+.person-name {
+  max-width: 100%;
+  margin-top: 6px;
+  overflow: hidden;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.person-n {
+  margin-top: 3px;
+  color: var(--p-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 
 .person:focus-visible {

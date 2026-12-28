@@ -3,8 +3,8 @@ import { requireToken } from '../middleware/auth'
 import { checkFaceService, cleanFaceKey, FaceServiceError, getFaceAddress, getFaceService, normalizeFaceAddress, saveFaceService, type FaceService } from '../services/faceClient'
 import { analyseAgain, clearFaces, pausePeople, peopleStatus, resumeFaceTask, startPeople } from '../services/faceTask'
 import {
-  addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, lastOp, listCandidates, listPending, listPeople, listReview, mergePeople, personDetail,
-  photoFaces, rejectFaces, renamePerson, settleMark, undoOp, unmergePerson, type Destination,
+  addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, hidePeople, lastOp, listCandidates, listLoose, listPeople, mergePeople, personDetail,
+  photoFaces, rejectFaces, renamePerson, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
 } from '../services/people'
 import { broadcastEvent } from '../services/websocket'
 import { ApiError, route } from '../utils/apiError'
@@ -61,7 +61,7 @@ peopleRouter.post('/again', requireToken, guard(async (_req, res) => {
   await analyseAgain()
   res.json(peopleStatus())
 }))
-// faces：自动分析和分组的结果；names：名字、确认和排除
+// faces：自动分析和分组的结果；names：主人起的名字和所有整理
 peopleRouter.post('/clear', requireToken, route(async (req, res) => {
   if (req.body?.what === 'faces') clearFaces()
   else if (req.body?.what === 'names') await clearPeople()
@@ -72,25 +72,28 @@ peopleRouter.post('/clear', requireToken, route(async (req, res) => {
 // ---- 清单 ----
 
 peopleRouter.get('/', route((_req, res) => res.json(listPeople())))
-peopleRouter.get('/pending', route((_req, res) => res.json(listPending())))
-peopleRouter.get('/review', route((req, res) => res.json(listReview(Math.min(Math.max(Number(req.query.limit) || 60, 1), 1000)))))
+peopleRouter.get('/loose', route((req, res) => res.json(listLoose(Math.min(Math.max(Number(req.query.limit) || 60, 1), 5000)))))
+// 只查不改；脸的编号可能很多，放在请求体里
+peopleRouter.post('/similar', requireToken, route((req, res) => res.json(similarPeople(req.body ?? {}))))
+peopleRouter.post('/shared', requireToken, route((req, res) => res.json(sharedPhotos(req.body?.ids))))
 peopleRouter.get('/photos/:id', route((req, res) => res.json(photoFaces(req.params.id))))
 peopleRouter.get('/crop/:ref', route((req, res) => {
   // 编号在重置数据库后会重新从头用，每次都核对一下内容有没有变
   res.set('Cache-Control', 'private, no-cache').type('image/webp').send(cropOf(req.params.ref))
 }))
 
-// ---- 确认和更正 ----
+// ---- 整理 ----
 
 peopleRouter.post('/assign', requireToken, route(async (req, res) => res.json(await assignFaces(req.body?.refs, (req.body?.to ?? {}) as Destination))))
 peopleRouter.post('/reject', requireToken, route(async (req, res) => res.json(await rejectFaces(req.body?.refs, req.body?.personId))))
 peopleRouter.post('/allow', requireToken, route(async (req, res) => res.json(await allowPerson(req.body?.ref, req.body?.personId))))
 peopleRouter.post('/photos/:id', requireToken, route(async (req, res) => res.json(await addPhotoPerson(req.params.id, (req.body?.to ?? {}) as Destination))))
 peopleRouter.post('/settle', requireToken, route(async (req, res) => res.json(await settleMark(req.body?.ref, req.body?.keep === true))))
-peopleRouter.post('/undo', requireToken, route((req, res) => res.json(undoOp(req.body?.opId))))
+peopleRouter.post('/merge', requireToken, route(async (req, res) => res.json(await mergePeople(req.body?.ids, req.body?.into))))
+peopleRouter.post('/hide', requireToken, route(async (req, res) => res.json(await hidePeople(req.body?.ids, req.body?.hidden === true))))
+peopleRouter.post('/undo', requireToken, route(async (req, res) => res.json(await undoOp(req.body?.opId))))
 
 peopleRouter.get('/:id', route((req, res) => res.json(personDetail(req.params.id))))
 peopleRouter.get('/:id/candidates', route((req, res) => res.json(listCandidates(req.params.id))))
 peopleRouter.patch('/:id', requireToken, route(async (req, res) => res.json(await renamePerson(req.params.id, req.body?.name))))
-peopleRouter.post('/:id/merge', requireToken, route(async (req, res) => res.json(await mergePeople(req.params.id, req.body?.into))))
-peopleRouter.post('/:id/unmerge', requireToken, route(async (req, res) => res.json(await unmergePerson(req.params.id, req.body?.back === true))))
+peopleRouter.post('/:id/unmerge', requireToken, route(async (req, res) => res.json(await unmergePerson(req.params.id))))

@@ -4,25 +4,30 @@
     <template v-else-if="person">
       <header class="pane-head">
         <PersonAvatar :cover="person.cover" :name="person.name" />
-        <h3 class="pane-title">{{ person.name }}</h3>
-        <span class="muted">{{ ui('{0} 张', person.photoCount) }}</span>
-        <div class="pane-end">
-          <button type="button" class="act-btn" @click="openPick('rename')">{{ ui('改名') }}</button>
-          <button v-if="others.length" type="button" class="act-btn" @click="openPick('merge')">{{ ui('合并人物') }}</button>
-        </div>
+        <form v-if="naming" class="rename" @submit.prevent="saveName">
+          <input ref="nameRef" v-model="draft" class="name-input" type="text" maxlength="40" :aria-label="ui('名字')" autocomplete="off" spellcheck="false"
+            :disabled="busy" @keydown.esc="cancelName" />
+          <button type="button" class="act-btn quiet" :disabled="busy" @click="naming = false">{{ ui('取消') }}</button>
+          <button type="submit" class="act-btn primary" :disabled="busy || (!draft.trim() && !person.name)">{{ ui('保存') }}</button>
+        </form>
+        <template v-else>
+          <h3 class="pane-title">
+            <button type="button" class="name-btn" :class="{ blank: !person.name }" :aria-label="person.name ? `${person.name} ${ui('改名')}` : undefined" @click="startName">
+              {{ person.name ?? ui('添加名字') }}
+            </button>
+          </h3>
+          <span class="muted">{{ ui('{0} 张', person.photoCount) }}</span>
+          <div class="pane-end">
+            <button v-if="others.length" type="button" class="act-btn" @click="openPick('merge')">{{ ui('合并人物') }}</button>
+            <button type="button" class="act-btn" :disabled="busy" @click="hide">{{ person.hidden ? ui('取消隐藏') : ui('隐藏') }}</button>
+          </div>
+        </template>
         <div class="views">
-          <SegmentedControl v-model="view" :aria-label="person.name" :options="views" />
+          <SegmentedControl v-model="view" :aria-label="person.name ?? ui('未命名')" :options="views" />
         </div>
       </header>
 
       <div ref="scrollRef" class="pane-scroll" @scroll.passive="keepScroll">
-        <ul v-if="person.merged.length" class="merged">
-          <li v-for="m in person.merged" :key="m.id">
-            <span>{{ ui('「{0}」已合入', m.name) }}</span>
-            <button type="button" class="act-btn" :disabled="busy" @click="startUnmerge(m)">{{ ui('撤销合并') }}</button>
-          </li>
-        </ul>
-
         <ul v-if="view === 'photos'" class="photos">
           <li v-for="p in photos" :key="p.id">
             <button type="button" class="photo" :aria-label="`${ui('查看')} ${p.title ?? ''}`" @click="emit('view', p.id, person.photoIds)">
@@ -30,102 +35,97 @@
             </button>
           </li>
         </ul>
+        <ul v-else-if="view === 'merged'" class="merged">
+          <li v-for="m in person.merged" :key="m.id">
+            <PersonAvatar :cover="m.cover" :name="m.name" />
+            <span v-if="m.name">{{ m.name }}</span>
+            <span class="muted">{{ ui('{0} 张', m.photoCount) }}</span>
+            <button type="button" class="act-btn" :disabled="busy" @click="unmerge(m.id)">{{ ui('撤销合并') }}</button>
+          </li>
+        </ul>
         <FaceGrid v-else :key="view" v-model:selected="selected" :faces="faces" @open="emit('open', $event, faces)" />
         <p v-if="view === 'missed' && candidates.data.value && !faces.length" class="empty">{{ ui('没有相似的人脸') }}</p>
+        <p v-else-if="view === 'missed' && candidates.error.value" class="empty" role="alert">{{ candidates.error.value }}</p>
       </div>
 
-      <footer v-if="view !== 'photos' && faces.length" class="pane-bar">
-        <template v-if="picked.length">
-          <span class="muted">{{ ui('已选 {0} 张', picked.length) }}</span>
-          <button type="button" class="act-btn quiet" @click="selected = new Set()">{{ ui('取消选择') }}</button>
-          <button type="button" class="act-btn" :disabled="busy" @click="reject">{{ ui('不是「{0}」', person.name) }}</button>
-          <button v-if="view === 'missed'" type="button" class="act-btn primary" :disabled="busy" @click="confirm">{{ ui('是「{0}」', person.name) }}</button>
-          <template v-else>
-            <button type="button" class="act-btn" :disabled="busy" @click="split">{{ ui('另分一组') }}</button>
-            <button type="button" class="act-btn primary" :disabled="busy" @click="openPick('move')">{{ ui('改为…') }}</button>
-          </template>
+      <div v-if="picked.length" class="pane-bar">
+        <span class="muted">{{ ui('已选 {0} 张', picked.length) }}</span>
+        <button type="button" class="act-btn quiet" @click="clear">{{ ui('取消选择') }}</button>
+        <template v-if="view === 'missed'">
+          <button type="button" class="act-btn" :disabled="busy" @click="reject">{{ ui('不是同一人') }}</button>
+          <button type="button" class="act-btn primary" :disabled="busy" @click="accept">{{ ui('是同一人') }}</button>
         </template>
-        <!-- 高度和有按钮时一样，选中第一张时内容不跳 -->
-        <span v-else class="muted idle">{{ view === 'missed' ? ui('选中是「{0}」的', person.name) : ui('有认错的，先选中') }}</span>
-      </footer>
+        <template v-else>
+          <button type="button" class="act-btn" :disabled="busy" @click="remove">{{ ui('移出') }}</button>
+          <button type="button" class="act-btn" :disabled="busy" @click="openPick('move')">{{ ui('移到…') }}</button>
+          <!-- 全选了就是原来这一组，没有可拆的 -->
+          <button v-if="picked.length < faces.length" type="button" class="act-btn primary" :disabled="busy" @click="split">{{ ui('拆成新人物') }}</button>
+        </template>
+      </div>
     </template>
 
-    <PersonPick v-if="picking === 'rename'" :title="ui('改名')" :people="[]" create :initial="person!.name" :confirm-label="ui('保存')" :busy="busy" :error="pickError" @pick="onRename" @close="picking = null" />
-    <PersonPick v-else-if="picking === 'move'" :title="ui('改为')" :people="others" create :busy="busy" :error="pickError" @pick="onMove" @close="picking = null" />
-    <PersonPick v-else-if="picking === 'merge'" :title="ui('「{0}」合入谁？', person!.name)" :people="others" @pick="onMergePick" @close="picking = null" />
-    <ConfirmDialog v-if="into" :title="ui('把「{0}」合入「{1}」？', person!.name, into.name)" :confirm-label="ui('合并')" :busy="busy" :error="pickError" @confirm="merge" @cancel="into = null">
+    <PersonPick v-if="picking === 'move'" :title="ui('移到')" :people="others" :like="{ refs: picked }" create :busy="busy" :error="pickError" @pick="move" @close="picking = null" />
+    <PersonPick v-else-if="picking === 'merge'" :title="ui('合并人物')" :people="others" :like="{ personId: id }" multi :busy="busy" @picks="merge" @close="picking = null" />
+    <ConfirmDialog v-if="same" :title="ui('和已有的「{0}」是同一人？', same.name!)" :confirm-label="ui('合并')" :busy="busy" @confirm="mergeSame" @cancel="same = null">
       <div class="pair">
         <PersonAvatar :cover="person!.cover" :name="person!.name" />
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-        <PersonAvatar :cover="into.cover" :name="into.name" />
+        <PersonAvatar :cover="same.cover" :name="same.name" />
       </div>
     </ConfirmDialog>
-    <!-- 合并之后才确认的脸，不知道原本是哪个人的 -->
-    <DialogShell v-if="splitting" :title="ui('撤销合并')" :width="460" :busy="busy" class="unmerge" @close="splitting = null">
-      <p>{{ ui('合并后确认的 {0} 张还不确定属于谁。', splitting.unsure) }}</p>
-      <p v-if="pickError" class="error" role="alert">{{ pickError }}</p>
-      <template #footer>
-        <button type="button" class="ds-btn" :disabled="busy" @click="splitting = null">{{ ui('取消') }}</button>
-        <button type="button" class="ds-btn" :disabled="busy" @click="unmerge(splitting, false)">{{ ui('留给「{0}」', person!.name) }}</button>
-        <button type="button" class="ds-btn primary" :disabled="busy" @click="unmerge(splitting, true)">{{ ui('退回待确认') }}</button>
-      </template>
-    </DialogShell>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
-import { peopleBusy as busy, releasePeople, usePeopleList } from '../../composables/people'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { usePeopleActions, usePeopleList, withSkipped, type Notify } from '../../composables/people'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore } from '../../stores/photos'
 import {
-  assignFaces, fetchCandidates, fetchPerson, mergePeople, rejectFaces, renamePerson, unmergePerson,
-  type FaceItem, type MergedPerson, type OpResult, type PersonSummary,
+  assignFaces, fetchCandidates, fetchPerson, hidePeople, rejectFaces, renamePerson, unmergePerson,
+  type Destination, type FaceItem, type PersonSummary,
 } from '../../utils/peopleApi'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
-import DialogShell from '../album/DialogShell.vue'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import FaceGrid from './FaceGrid.vue'
 import PersonAvatar from './PersonAvatar.vue'
 import PersonPick from './PersonPick.vue'
 import { useKeptScroll } from './useKeptScroll'
 
-/** 单个人物：看照片、改正认错的脸、补回漏掉的、合并 */
-const props = defineProps<{ id: number; people: PersonSummary[] }>()
+/** 单个人物：把混进来的脸拆成新人物、移给别人，补回漏掉的，合并，看照片 */
+const props = defineProps<{ id: number; people: PersonSummary[]; notify: Notify }>()
 const emit = defineEmits<{
   /** 打开一张照片，在这些照片里翻页 */
   (e: 'view', photoId: string, ids: string[]): void
   (e: 'open', face: FaceItem, faces: FaceItem[]): void
-  (e: 'notice', text: string, error?: boolean, opId?: number): void
+  /** into 指明用谁的名字；不写由人物窗口决定 */
+  (e: 'merge', ids: number[], into?: number): void
   /** 换成看另一个人 */
   (e: 'person', id: number): void
-  /** 这个人已经没有了（撤销了命名、清除了人物） */
+  /** 这个人已经没有了（脸都移走了、撤销了拆分、清除了人物） */
   (e: 'gone'): void
 }>()
+const { busy, run } = usePeopleActions(props.notify)
 
 const detail = usePeopleList(() => fetchPerson(props.id))
 const { data: person, error } = detail
-// 切去看别的以后这一份还留着，也会跟着更新；只有正看着它时才换到别处
-const active = ref(true)
-onActivated(() => { active.value = true })
-onDeactivated(() => { active.value = false })
-watch([active, person, error, () => props.people], () => {
-  if (!active.value) return
+watch([person, error, () => props.people], () => {
   // 已经合进别人的，转到合并后的人物
   if (person.value && person.value.id !== props.id) emit('person', person.value.id)
   else if (error.value && !props.people.some((p) => p.id === props.id)) emit('gone')
 })
-const others = computed(() => props.people.filter((p) => p.id !== person.value?.id))
+const others = computed(() => props.people.filter((p) => p.id !== props.id))
 const store = usePhotosStore()
 const photoById = computed(() => new Map(store.items.map((p) => [p.id, p])))
 
-// ---- 照片、人脸、可能漏掉的 ----
+// ---- 人脸、照片、可能漏掉的、合并进来的 ----
+type View = 'faces' | 'photos' | 'missed' | 'merged'
 const views = computed(() => [
-  { value: 'photos' as const, label: ui('照片') },
   { value: 'faces' as const, label: ui('人脸') },
+  { value: 'photos' as const, label: ui('照片') },
   { value: 'missed' as const, label: ui('可能遗漏') },
+  ...(person.value?.merged.length ? [{ value: 'merged' as const, label: ui('已合并') }] : []),
 ])
-const view = ref<'photos' | 'faces' | 'missed'>('photos')
+const view = ref<View>('faces')
 const scrollRef = ref<HTMLElement | null>(null)
 const keepScroll = useKeptScroll(scrollRef, () => view.value)
 // 第一次切到「可能遗漏」才找
@@ -133,11 +133,20 @@ const wantMissed = ref(false)
 const candidates = usePeopleList(() => (wantMissed.value ? fetchCandidates(props.id) : null))
 
 const photos = computed(() => person.value?.photoIds.flatMap((p) => photoById.value.get(p) ?? []) ?? [])
-const faces = computed(() => (view.value === 'missed' ? candidates.data.value ?? [] : person.value?.faces ?? []))
+const faces = computed(() => (view.value === 'missed' ? candidates.data.value ?? [] : view.value === 'faces' ? person.value?.faces ?? [] : []))
 const selected = ref(new Set<string>())
 const picked = computed(() => faces.value.map((f) => f.ref).filter((r) => selected.value.has(r)))
+function clear(): boolean {
+  const any = picked.value.length > 0
+  selected.value = new Set()
+  return any
+}
+defineExpose({ clear })
 
 onMounted(detail.load)
+watch(person, (p) => {
+  if (view.value === 'merged' && !p?.merged.length) view.value = 'faces'
+})
 watch(view, (v) => {
   selected.value = new Set()
   if (v !== 'missed' || wantMissed.value) return
@@ -145,73 +154,128 @@ watch(view, (v) => {
   void candidates.load()
 })
 
-// ---- 操作 ----
-const picking = ref<'rename' | 'move' | 'merge' | null>(null)
+// ---- 整理选中的脸 ----
+const picking = ref<'move' | 'merge' | null>(null)
 const pickError = ref('')
-const into = ref<PersonSummary | null>(null)
-const splitting = ref<MergedPerson | null>(null)
-
-function openPick(what: 'rename' | 'move' | 'merge') {
+function openPick(what: 'move' | 'merge') {
   pickError.value = ''
   picking.value = what
 }
-
-async function act(work: () => Promise<OpResult>, done: string): Promise<boolean> {
-  if (busy.value) return false
-  busy.value = true
-  pickError.value = ''
-  try {
-    const r = await work()
-    selected.value = new Set()
-    picking.value = into.value = splitting.value = null
-    emit('notice', done, false, r.opId)
-    return true
-  } catch (e) {
-    if (picking.value || into.value || splitting.value) pickError.value = (e as Error).message
-    else emit('notice', (e as Error).message, true)
-    return false
-  } finally {
-    void releasePeople()
-  }
-}
-
-const reject = () => act(() => rejectFaces(picked.value, props.id), ui('已记住「不是{0}」', person.value!.name))
-const confirm = () => act(() => assignFaces(picked.value, { personId: props.id }), ui('已确认「{0}」', person.value!.name))
-const split = () => act(() => assignFaces(picked.value, { unnamed: true }), ui('已另分一组'))
-
-type Pick = { personId: number } | { name: string }
-function onMove(to: Pick) {
-  const name = 'name' in to ? to.name : others.value.find((p) => p.id === to.personId)?.name ?? ''
-  void act(() => assignFaces(picked.value, to), ui('已改为「{0}」', name))
-}
-function onRename(to: Pick) {
-  if (!('name' in to)) return
-  if (to.name === person.value!.name) picking.value = null
-  else void act(() => renamePerson(props.id, to.name), ui('已改名'))
-}
-function onMergePick(to: Pick) {
+const reject = async () => { if (await run(() => rejectFaces(picked.value, props.id), ui('已排除 {0} 张', picked.value.length))) clear() }
+const accept = async () => { if (await run(() => assignFaces(picked.value, { personId: props.id }), withSkipped(ui('已归入 {0} 张', picked.value.length)))) clear() }
+const remove = async () => { if (await run(() => rejectFaces(picked.value, props.id), ui('已移出 {0} 张', picked.value.length))) clear() }
+const split = async () => { if (await run(() => assignFaces(picked.value, { unnamed: true }), withSkipped(ui('已拆成新人物')))) clear() }
+async function move(to: Destination) {
+  const name = 'name' in to ? to.name : 'personId' in to ? others.value.find((p) => p.id === to.personId)?.name : null
+  const done = withSkipped(name ? ui('已移到「{0}」', name) : ui('已移动'))
+  if (!(await run(() => assignFaces(picked.value, to), done, (text) => { pickError.value = text }))) return
   picking.value = null
-  pickError.value = ''
-  into.value = 'personId' in to ? others.value.find((p) => p.id === to.personId) ?? null : null
-}
-async function merge() {
-  const target = into.value!
-  const name = person.value!.name
-  if (await act(() => mergePeople(props.id, target.id), ui('「{0}」已合入「{1}」', name, target.name))) emit('person', target.id)
+  clear()
 }
 
-function startUnmerge(m: MergedPerson) {
-  pickError.value = ''
-  if (m.unsure) splitting.value = m
-  else void unmerge(m, false)
+// ---- 整个人物 ----
+const naming = ref(false)
+const draft = ref('')
+const nameRef = ref<HTMLInputElement | null>(null)
+/** 写的名字已经有人用：问是不是同一人 */
+const same = ref<PersonSummary | null>(null)
+async function startName() {
+  draft.value = person.value?.name ?? ''
+  naming.value = true
+  await nextTick()
+  nameRef.value?.select()
+  nameRef.value?.focus()
 }
-const unmerge = (m: MergedPerson, back: boolean) => act(() => unmergePerson(m.id, back), ui('已撤销合并'))
+function cancelName(e: KeyboardEvent) {
+  // 输入法收起候选框的 Esc 不算取消
+  e.stopPropagation()
+  if (!e.isComposing) naming.value = false
+}
+async function saveName() {
+  const text = draft.value.trim()
+  if (text === (person.value?.name ?? '')) {
+    naming.value = false
+    return
+  }
+  same.value = others.value.find((p) => p.name && p.name.toLowerCase() === text.toLowerCase()) ?? null
+  if (same.value) return
+  if (await run(() => renamePerson(props.id, text), text ? ui('已改名') : ui('已去掉名字'))) naming.value = false
+}
+function mergeSame() {
+  const into = same.value!.id
+  same.value = null
+  naming.value = false
+  emit('merge', [props.id, into], into)
+}
+function merge(ids: number[]) {
+  picking.value = null
+  emit('merge', [props.id, ...ids])
+}
+const hide = () => run(() => hidePeople([props.id], !person.value!.hidden), person.value!.hidden ? ui('已取消隐藏') : ui('已隐藏'))
+const unmerge = (id: number) => run(() => unmergePerson(id), ui('已撤销合并'))
 </script>
 
 <style scoped src="./people-pane.css"></style>
 <style scoped>
 .pane-head {
-  --avatar: 48px;
+  --avatar: 56px;
+  min-height: 56px;
+}
+
+.pane-title {
+  margin-left: -8px;
+}
+
+.name-btn {
+  display: block;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 2px 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.name-btn.blank {
+  color: var(--ui-text-muted);
+}
+
+.name-btn:hover {
+  background: var(--ui-bg-accented);
+}
+
+.rename {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.name-input {
+  box-sizing: border-box;
+  width: min(320px, 100%);
+  min-width: 0;
+  height: 40px;
+  margin-left: -11px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ui-text-highlighted);
+  font-family: var(--sd-font);
+  font-size: var(--sd-fs-title);
+}
+
+.name-input:focus {
+  outline: none;
+  border-color: var(--sg-accent);
 }
 
 .views {
@@ -219,12 +283,11 @@ const unmerge = (m: MergedPerson, back: boolean) => act(() => unmergePerson(m.id
   margin-top: 4px;
 }
 
-.idle {
-  line-height: 30px;
-}
-
 .merged {
-  margin: 0 0 14px;
+  --avatar: 56px;
+  display: grid;
+  gap: 4px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -232,10 +295,14 @@ const unmerge = (m: MergedPerson, back: boolean) => act(() => unmergePerson(m.id
 .merged li {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  color: var(--ui-text-muted);
-  font-size: var(--sd-fs-body);
+  gap: 14px;
+  min-height: 68px;
+  color: var(--ui-text-highlighted);
+  font-size: var(--sd-fs-name);
+}
+
+.merged .act-btn {
+  margin-left: auto;
 }
 
 .photos {
@@ -271,46 +338,17 @@ const unmerge = (m: MergedPerson, back: boolean) => act(() => unmergePerson(m.id
   outline-offset: 2px;
 }
 
+.name-btn:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: -2px;
+}
+
 .pair {
-  --avatar: 72px;
+  --avatar: 84px;
   display: flex;
-  align-items: center;
   justify-content: center;
   gap: 18px;
   padding: 8px 0;
-}
-
-.pair svg {
-  width: 24px;
-  height: 24px;
-  fill: none;
-  stroke: var(--ui-text-muted);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.unmerge {
-  --p-text: var(--ui-text-highlighted);
-  --p-muted: var(--ui-text-muted);
-  --p-line: var(--ui-border-accented);
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-}
-
-.unmerge p {
-  margin: 0;
-  font-size: 16px;
-}
-
-.unmerge .ds-btn {
-  font-family: var(--font-kaiti);
-}
-
-.unmerge .error {
-  margin-top: 10px;
-  color: #b4472c;
 }
 
 @media (max-width: 760px) {

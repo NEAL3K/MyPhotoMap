@@ -7,22 +7,18 @@
         <li v-for="f in data.faces" :key="f.ref" class="row" :class="{ active: f.ref === p.active.value }">
           <button type="button" class="who" :aria-expanded="f.ref === p.active.value" @click="p.active.value = f.ref === p.active.value ? null : f.ref">
             <PersonAvatar :cover="f.ref" :name="f.name" />
-            <span :class="{ muted: f.state !== 'confirmed' }">{{ faceLabel(f) }}</span>
+            <span :class="{ muted: !f.name }">{{ faceLabel(f) }}</span>
           </button>
           <div v-if="f.ref === p.active.value" class="acts">
-            <template v-if="f.state === 'suggested'">
-              <button type="button" class="act primary" :disabled="busy" @click="p.confirm(f)">{{ ui('是「{0}」', f.name!) }}</button>
-              <button type="button" class="act" :disabled="busy" @click="p.reject(f)">{{ ui('不是「{0}」', f.name!) }}</button>
-              <button type="button" class="act" :disabled="busy" @click="p.openPick(f)">{{ ui('改为…') }}</button>
-            </template>
-            <template v-else-if="f.state === 'confirmed'">
-              <button type="button" class="act" :disabled="busy" @click="p.openPick(f)">{{ ui('改为…') }}</button>
-              <button type="button" class="act" :disabled="busy" @click="p.reject(f)">{{ ui('不是「{0}」', f.name!) }}</button>
-              <button type="button" class="act" @click="openPeople(f.personId!)">{{ ui('查看照片') }}</button>
+            <template v-if="f.personId">
+              <button type="button" class="act" @click="openPeople(f.personId)">{{ ui('查看人物') }}</button>
+              <button type="button" class="act" :disabled="busy" @click="p.openPick(f)">{{ ui('移到…') }}</button>
+              <button type="button" class="act" :disabled="busy" @click="p.split(f)">{{ ui('拆成新人物') }}</button>
+              <button type="button" class="act" :disabled="busy" @click="p.reject(f)">{{ ui('移出') }}</button>
             </template>
             <template v-else>
-              <button type="button" class="act primary" :disabled="busy" @click="p.openPick(f)">{{ ui('确认人物') }}</button>
-              <button v-if="f.state === 'grouped'" type="button" class="act" :disabled="busy" @click="p.split(f)">{{ ui('另分一组') }}</button>
+              <button type="button" class="act primary" :disabled="busy" @click="p.openPick(f)">{{ ui('移到…') }}</button>
+              <button type="button" class="act" :disabled="busy" @click="p.split(f)">{{ ui('设为新人物') }}</button>
             </template>
             <p v-for="n in f.not" :key="n.id" class="not">
               <span>{{ ui('已排除「{0}」', n.name) }}</span>
@@ -34,11 +30,11 @@
         <li v-for="m in data.loose" :key="m.ref" class="row">
           <div class="who still">
             <PersonAvatar :cover="null" :name="m.name" />
-            <span>{{ m.name }}</span>
+            <span :class="{ muted: !m.name }">{{ m.name ?? ui('未命名') }}</span>
             <button v-if="!m.lost" type="button" class="act end" :disabled="busy" @click="p.settle(m, false)">{{ ui('去掉') }}</button>
           </div>
           <div v-if="m.lost" class="acts">
-            <p class="not">{{ ui('照片有变化，还有「{0}」吗？', m.name) }}</p>
+            <p class="not">{{ m.name ? ui('照片有变化，还有「{0}」吗？', m.name) : ui('照片有变化，还有这个人吗？') }}</p>
             <button type="button" class="act primary" :disabled="busy" @click="p.settle(m, true)">{{ ui('有') }}</button>
             <button type="button" class="act" :disabled="busy" @click="p.settle(m, false)">{{ ui('没有') }}</button>
           </div>
@@ -57,7 +53,7 @@ import { ui } from '../../composables/uiText'
 import PersonAvatar from './PersonAvatar.vue'
 import { faceLabel, type ViewerPeople } from './useViewerPeople'
 
-/** 大图右侧卡片的「人物」：从左到右列出每张脸，点开一张来确认或更正 */
+/** 大图右侧卡片的「人物」：从左到右列出每张脸，点开一张来移动、拆分 */
 const props = defineProps<{ people: ViewerPeople }>()
 const p = props.people
 const data = computed(() => p.data.value)

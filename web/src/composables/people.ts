@@ -73,7 +73,7 @@ export function usePeopleList<T>(read: () => Promise<T> | null, onLoad?: (value:
 
 // ---- 一次只做一件 ----
 
-/** 人物窗口、待确认卡片、大图共用：有一处在提交，别处的确认和撤销都等它结束 */
+/** 人物窗口和大图共用：有一处在提交，别处的整理和撤销都等它结束 */
 export const peopleBusy = ref(false)
 
 /** 连点停下这么久，才接下一次操作 */
@@ -100,7 +100,7 @@ function watchPresses() {
 
 /**
  * 提交结束：读到新状态、连点停下后才放开。
- * 撤销之后同一个按钮马上变成「撤销上一笔」，确认之后同一位置换成别的按钮，连点的第二下不能落到它们上面
+ * 撤销之后同一个按钮马上变成「撤销上一笔」，整理之后同一位置换成别的按钮，连点的第二下不能落到它们上面
  */
 export async function releasePeople(): Promise<void> {
   const done = performance.now()
@@ -111,19 +111,19 @@ export async function releasePeople(): Promise<void> {
   peopleBusy.value = false
 }
 
-type Notify = (text: string, error?: boolean, action?: { label: string; run: () => void }) => void
+export type Notify = (text: string, error?: boolean, action?: { label: string; run: () => void }) => void
 
-/** 确认、更正这类操作：同一时间只做一件；成功后给「撤销」，失败写明原因 */
+/** 移动、拆分、合并这类操作：同一时间只做一件；成功后给「撤销」，失败写明原因 */
 export function usePeopleActions(notify: Notify) {
   const busy = peopleBusy
 
   /** onError：失败时自己显示原因（如写在打开的窗口里），不写就用提示 */
-  async function run(work: () => Promise<OpResult>, done: string, onError?: (text: string) => void): Promise<OpResult | null> {
+  async function run(work: () => Promise<OpResult>, done: string | ((result: OpResult) => string), onError?: (text: string) => void): Promise<OpResult | null> {
     if (busy.value) return null
     busy.value = true
     try {
       const result = await work()
-      notify(done, false, { label: ui('撤销'), run: () => void undo(result.opId) })
+      notify(typeof done === 'string' ? done : done(result), false, { label: ui('撤销'), run: () => void undo(result.opId) })
       return result
     } catch (e) {
       const text = (e as Error).message
@@ -152,3 +152,6 @@ export function usePeopleActions(notify: Notify) {
 
   return { busy, run, undo }
 }
+
+/** 移动的结果：同一张照片里已经有这个人的那几张没有动，写明张数 */
+export const withSkipped = (done: string) => (r: OpResult) => (r.skipped ? ui('{0}；{1} 张未移动，照片里已有此人', done, r.skipped) : done)

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, describe, it } from 'node:test'
 import { useTempHome } from './helpers'
 
-/** 人物分组和主人的确认、更正。特征用算好相似度的短向量，不需要识别服务 */
+/** 人物的自动归入和主人的整理。特征用算好相似度的短向量，不需要识别服务 */
 const home = useTempHome()
 const { closeDB, getDB, prepareDB } = await import('../src/db')
 const { saveFaces } = await import('../src/services/faceTask')
 const people = await import('../src/services/people')
 const { removePhotoRecord } = await import('../src/services/scan')
-const { MIN_SIMILARITY } = await import('../src/services/faceGroup')
+const { alikeOrder, MIN_SIMILARITY } = await import('../src/services/faceGroup')
 prepareDB()
 after(() => home.cleanup())
 
@@ -40,7 +40,16 @@ async function shot(id: string, vecs: Float32Array[], opts: { fp?: string; model
   return ids
 }
 const refs = (...ids: number[]) => ids.map((i) => `f${i}`)
-const pending = () => people.listPending().map((g) => ({ name: g.name, photos: g.faces.map((f) => f.photoId).sort() }))
+/** 每个人物的名字和照片，起过名字的在前、照片多的在前 */
+const list = () => people.listPeople().map((p) => ({ name: p.name, photos: people.personDetail(p.id).photoIds.sort() }))
+const refsOf = (id: number, ...photos: string[]) => people.personDetail(id).faces.filter((f) => !photos.length || photos.includes(f.photoId)).map((f) => f.ref)
+/** 全部重新分组，再像重启一样重新读库 */
+async function regroup() {
+  await people.regroupAll()
+  closeDB()
+  people.forgetVectors()
+  prepareDB()
+}
 const face = (photo: string, i = 0) => people.photoFaces(photo).faces[i]
 
 beforeEach(() => {
@@ -49,19 +58,21 @@ beforeEach(() => {
   people.forgetVectors()
 })
 
-describe('增量分组', () => {
-  it('够三张相近的才成组，后来的加进原来的组，附近没归属的旧脸一起补上', async () => {
+describe('自动归入', () => {
+  it('够三张相近的就是一个人物，不用确认；后来的直接归进去，附近没归属的旧脸一起补上', async () => {
     await shot('a1', [vec(0)])
     await shot('a2', [vec(0)])
-    assert.deepEqual(pending(), [])
-    assert.equal(people.listReview(10).total, 2)
+    assert.deepEqual(list(), [])
+    assert.equal(people.listLoose(10).total, 2)
     await shot('a3', [vec(0)])
-    assert.deepEqual(pending(), [{ name: null, photos: ['a1', 'a2', 'a3'] }])
-    const key = people.listPending()[0].key
+    assert.deepEqual(list(), [{ name: null, photos: ['a1', 'a2', 'a3'] }])
+    const { id } = people.listPeople()[0]
     await shot('b1', [vec(1)])
     await shot('a4', [vec(0)])
-    assert.deepEqual(pending(), [{ name: null, photos: ['a1', 'a2', 'a3', 'a4'] }])
-    assert.equal(people.listPending()[0].key, key)
+    assert.deepEqual(list(), [{ name: null, photos: ['a1', 'a2', 'a3', 'a4'] }])
+    assert.equal(people.listPeople()[0].id, id)
+    assert.deepEqual(people.peopleCounts(), { people: 1, hidden: 0, loose: 1 })
+    assert.equal(people.lastOp(), null, '自动归入不算主人的操作')
   })
 
   it('刚好到门槛的算相近，差一点的不算', async () => {
@@ -69,133 +80,273 @@ describe('增量分组', () => {
     await shot('a2', [vec(0, 1)])
     await shot('in', [mix(0, 1, MIN_SIMILARITY + 0.001, 0)])
     await shot('out', [mix(0, 1, MIN_SIMILARITY - 0.001, 0)])
-    assert.deepEqual(pending(), [{ name: null, photos: ['a1', 'a2', 'in'] }])
+    assert.deepEqual(list(), [{ name: null, photos: ['a1', 'a2', 'in'] }])
   })
 
   it('同一张照片里的两张脸不进同一个人，更像的那张留下', async () => {
     for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
     const like = await shot('both', [mix(0, 1, 0.7, 0), vec(0)])
-    const group = people.listPending()[0]
-    assert.deepEqual(group.faces.filter((f) => f.photoId === 'both').map((f) => f.ref), refs(like[1]))
-    assert.equal(face('both', 0).state, 'none')
+    assert.deepEqual(refsOf(people.listPeople()[0].id, 'both'), refs(like[1]))
+    assert.equal(face('both', 0).personId, null)
   })
 
-  it('附近的脸各自跟了更像的，不留下只有一张的组', async () => {
+  it('附近的脸各自跟了更像的，不留下只有一张的人物', async () => {
     for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0, 0.99)])
-    // x 只和 y1、y2 相近，先开了组；y1、y2 更像 a 组，各自跟了过去
+    // x 只和 y1、y2 相近，先开了一个；y1、y2 更像 a，各自跟了过去
     const batch: number[] = []
     for (const [id, v] of [['x', vec(1, 0.99)], ['y1', mix(0, 1, 0.7, 0.65)], ['y2', mix(0, 1, 0.7, 0.65)]] as const) {
       getDB().prepare('INSERT INTO photos (id, storageKey, dateTaken) VALUES (?, ?, ?)').run(id, `C:/lib/${id}.jpg`, '2026-05-01T10:00:00')
       batch.push(...saveFaces(id, MODEL, '1', PIC, [{ box: BOXES[0], score: 0.9, vec: v, crop: Buffer.from('crop') }]))
     }
     await people.placeFaces(batch)
-    assert.deepEqual(pending(), [{ name: null, photos: ['a1', 'a2', 'a3', 'x', 'y1', 'y2'] }])
+    assert.deepEqual(list(), [{ name: null, photos: ['a1', 'a2', 'a3', 'x', 'y1', 'y2'] }])
+    assert.equal(getDB().prepare('SELECT COUNT(*) FROM people').pluck().get(), 1)
   })
 
   it('不同模型的特征不混', async () => {
     await shot('a1', [vec(0)])
     await shot('a2', [vec(0)])
     await shot('a3', [vec(0)], { model: 'insightface/other' })
-    assert.deepEqual(pending(), [])
+    assert.deepEqual(list(), [])
   })
 })
 
-describe('确认和更正', () => {
-  /** 甲 4 张、乙 3 张，甲已确认 */
+/** 甲 a1–a4 和乙 b1–b3 被中间的一张脸连成了一个人物 */
+async function mixed() {
+  for (const id of ['a1', 'a2', 'a3', 'a4']) await shot(id, [vec(0, 0.95)])
+  await shot('mid', [mix(0, 1, 0.7, 0.7)])
+  for (const id of ['b1', 'b2', 'b3']) await shot(id, [vec(1, 0.95)])
+  const all = people.listPeople()
+  assert.equal(all.length, 1, '先确认确实混在一起')
+  assert.equal(all[0].photoCount, 8)
+  return all[0].id
+}
+
+describe('把误混的两个人拆开', () => {
+  it('一次选中几张拆成新人物，不用起名；其余留在原处', async () => {
+    const a = await mixed()
+    const r = await people.assignFaces(refsOf(a, 'b1', 'b2', 'b3'), { unnamed: true })
+    assert.deepEqual(list(), [{ name: null, photos: ['a1', 'a2', 'a3', 'a4', 'mid'] }, { name: null, photos: ['b1', 'b2', 'b3'] }])
+    assert.notEqual(r.personId, a)
+    assert.equal(people.listPeople()[0].id, a)
+  })
+
+  it('重新分组、重启、来了新照片、原照片重新识别，都不会并回去；新照片各归各的', async () => {
+    const a = await mixed()
+    const b = (await people.assignFaces(refsOf(a, 'b1', 'b2', 'b3'), { unnamed: true })).personId!
+    const apart = () => {
+      assert.deepEqual(people.personDetail(a).photoIds.filter((p) => p[0] === 'b'), [])
+      assert.deepEqual(people.personDetail(b).photoIds.filter((p) => p[0] !== 'b'), [])
+    }
+    await regroup()
+    apart()
+    await shot('b4', [vec(1, 0.95)])
+    await shot('a5', [vec(0, 0.95)])
+    assert.equal(face('b4').personId, b)
+    assert.equal(face('a5').personId, a)
+    for (const id of ['a1', 'mid', 'b1']) await shot(id, [id === 'mid' ? mix(0, 1, 0.7, 0.7) : vec(id === 'a1' ? 0 : 1, 0.95)])
+    await regroup()
+    apart()
+    assert.equal(people.personDetail(a).photoCount, 6)
+    assert.equal(people.personDetail(b).photoCount, 4)
+  })
+
+  it('两个分开过的人都很像时不猜，留给主人', async () => {
+    const a = await mixed()
+    // 去掉中间那张，免得它替其中一边说话
+    removePhotoRecord({ id: 'mid', thumbnailKey: null, miniThumbnailKey: null, previewKey: null })
+    const b = (await people.assignFaces(refsOf(a, 'b1', 'b2', 'b3'), { unnamed: true })).personId!
+    await shot('twin', [mix(0, 1, 0.7, 0.7)])
+    assert.equal(face('twin').personId, null)
+    // 甲已经在这张照片里，另一张就不会是甲
+    const both = await shot('pair', [vec(0, 0.95), mix(0, 1, 0.7, 0.7)])
+    assert.equal(both.length, 2)
+    assert.deepEqual(people.photoFaces('pair').faces.map((f) => f.personId), [a, b])
+  })
+
+  it('批量移到已有的人物：合照里只动选中的脸，已经有这个人的那张不移', async () => {
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    for (const id of ['b1', 'b2', 'b3']) await shot(id, [vec(1)])
+    await shot('ab', [vec(0), vec(1)])
+    const [a, b] = [face('a1').personId!, face('b1').personId!]
+    // 目标人物的脸还都是自动归入的，也不会被挤成零散
+    const first = await people.assignFaces(refsOf(a, 'a1', 'ab'), { personId: b })
+    assert.equal(first.skipped, 1)
+    assert.deepEqual(people.photoFaces('ab').faces.map((f) => f.personId), [a, b])
+    await people.undoOp(first.opId)
+    await people.renamePerson(b, '乙')
+    const r = await people.assignFaces(refsOf(a, 'a1', 'ab'), { personId: b })
+    assert.equal(r.skipped, 1)
+    assert.deepEqual(people.photoFaces('ab').faces.map((f) => f.personId), [a, b], '合照里的两张脸都没动')
+    assert.deepEqual(list(), [{ name: '乙', photos: ['a1', 'ab', 'b1', 'b2', 'b3'] }, { name: null, photos: ['a2', 'a3', 'ab'] }])
+    await assert.rejects(people.assignFaces([face('ab', 0).ref], { personId: b }), /已经是「乙」/)
+    await regroup()
+    assert.equal(face('a1').personId, b)
+    // 移错了可以直接移回去，不用先取消排除
+    await people.assignFaces([face('a1').ref], { personId: a })
+    assert.equal(face('a1').personId, a)
+  })
+
+  it('移出：不再归给这个人，重新识别也不会；取消排除后恢复', async () => {
+    for (const id of ['a1', 'a2', 'a3', 'a4']) await shot(id, [vec(0)])
+    const a = people.listPeople()[0].id
+    await people.renamePerson(a, '甲')
+    await people.rejectFaces([face('a4').ref])
+    assert.equal(face('a4').personId, null)
+    assert.deepEqual(face('a4').not, [{ id: a, name: '甲' }])
+    await shot('a4', [vec(0)])
+    await regroup()
+    assert.equal(face('a4').personId, null)
+    // 原图改过、特征也对不上：排除记在照片上，仍不归给甲
+    await shot('a4', [mix(0, 2, 0.75, 0.6)], { fp: '2' })
+    assert.equal(face('a4').personId, null)
+    await shot('a4', [vec(0)])
+    await people.allowPerson(face('a4').ref, a)
+    assert.equal(face('a4').personId, a)
+  })
+
+  it('人脸按像不像排：混进来的人排在一起，人多的在前', async () => {
+    const vecs = Array.from({ length: 20 }, (_, i) => vec(i % 4 === 1 ? 1 : 0, 0.8))
+    const who = alikeOrder(vecs).map((i) => (i % 4 === 1 ? 'b' : 'a')).join('')
+    assert.equal(who, 'a'.repeat(15) + 'b'.repeat(5))
+    assert.deepEqual(alikeOrder([]), [])
+    const same = vec(0)
+    assert.deepEqual(alikeOrder([same, same, same]), [0, 1, 2])
+  })
+})
+
+describe('整理人物', () => {
+  /** 甲 a1–a3（起了名），乙 b1–b3 */
   async function two() {
-    const a = []
-    for (const id of ['a1', 'a2', 'a3', 'a4']) a.push(...(await shot(id, [vec(0)])))
-    const b = []
-    for (const id of ['b1', 'b2', 'b3']) b.push(...(await shot(id, [vec(1)])))
-    const r = await people.assignFaces(refs(...a), { name: '甲' })
-    return { a, b, jia: r.personId!, op: r.opId }
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    for (const id of ['b1', 'b2', 'b3']) await shot(id, [vec(1)])
+    const [jia, yi] = [face('a1').personId!, face('b1').personId!]
+    await people.renamePerson(jia, '甲')
+    return { jia, yi }
   }
 
-  it('自动只给建议：新照片里像甲的要确认后才算甲的', async () => {
-    const { jia } = await two()
-    await shot('a5', [vec(0)])
-    assert.deepEqual(pending(), [{ name: '甲', photos: ['a5'] }, { name: null, photos: ['b1', 'b2', 'b3'] }])
+  it('名字可以起、改、去掉；重名不行；新照片自动算进来', async () => {
+    const { jia, yi } = await two()
+    await shot('a4', [vec(0)])
     assert.equal(people.personDetail(jia).photoCount, 4)
-    await people.assignFaces([face('a5').ref], { personId: jia })
-    assert.equal(people.personDetail(jia).photoCount, 5)
+    await assert.rejects(people.renamePerson(yi, '甲'), /已经有/)
+    await people.renamePerson(jia, '')
+    assert.equal(people.personDetail(jia).name, null)
   })
 
-  it('只确认组里的一部分，剩下的变成对这个人的建议', async () => {
-    const ids = []
-    for (const id of ['a1', 'a2', 'a3', 'a4']) ids.push(...(await shot(id, [vec(0)])))
-    await people.assignFaces(refs(ids[0], ids[1]), { name: '甲' })
-    assert.deepEqual(pending(), [{ name: '甲', photos: ['a3', 'a4'] }])
+  it('一次合并几个，合进有名字的；重新分组后仍是一个人；一步撤销', async () => {
+    const { jia, yi } = await two()
+    for (const id of ['c1', 'c2', 'c3']) await shot(id, [vec(2)])
+    const bing = face('c1').personId!
+    const before = list()
+    const r = await people.mergePeople([yi, bing, jia], bing)
+    assert.equal(r.personId, jia, '名字不会丢')
+    assert.deepEqual(list(), [{ name: '甲', photos: ['a1', 'a2', 'a3', 'b1', 'b2', 'b3', 'c1', 'c2', 'c3'] }])
+    assert.deepEqual(people.personDetail(jia).merged.map((m) => [m.id, m.photoCount]), [[yi, 3], [bing, 3]])
+    await regroup()
+    assert.equal(people.listPeople().length, 1)
+    await shot('b4', [vec(1)])
+    assert.equal(face('b4').personId, jia)
+    await people.undoOp(r.opId)
+    assert.equal(face('b4').personId, yi, '合并后归进来的跟着更像的走')
+    getDB().prepare("DELETE FROM photos WHERE id = 'b4'").run()
+    assert.deepEqual(list(), before)
   })
 
-  it('不是甲：记住排除，重新分析也不再建议；取消排除后恢复', async () => {
+  it('撤销其中一个合并，合并以后归进来的更像谁就跟谁', async () => {
+    const { jia, yi } = await two()
+    await people.mergePeople([jia, yi], jia)
+    // 「合并以后」按时间先后认，两步不能落在同一毫秒
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await shot('b4', [vec(1)])
+    await people.renamePerson(jia, '甲甲')
+    await people.unmergePerson(yi)
+    assert.deepEqual(list(), [{ name: '甲甲', photos: ['a1', 'a2', 'a3'] }, { name: null, photos: ['b1', 'b2', 'b3', 'b4'] }])
+  })
+
+  it('同时出现在一张照片里的不能合并；拆错了的可以直接合回去', async () => {
+    const { jia, yi } = await two()
+    await shot('ab', [vec(0), vec(1)])
+    assert.deepEqual(people.sharedPhotos([jia, yi]), ['ab'])
+    await assert.rejects(people.mergePeople([yi, jia], jia), /同时出现/)
+    const half = (await people.assignFaces(refsOf(yi, 'b1', 'b2'), { unnamed: true })).personId!
+    await people.mergePeople([half, yi], yi)
+    assert.equal(people.personDetail(yi).photoCount, 4)
+    assert.equal(getDB().prepare('SELECT COUNT(*) FROM face_exclusions').pluck().get(), 0)
+  })
+
+  it('隐藏的不列出来，重新分组后仍然隐藏，新照片照样归进去', async () => {
+    const { yi } = await two()
+    await people.hidePeople([yi], true)
+    assert.deepEqual(people.peopleCounts(), { people: 1, hidden: 1, loose: 0 })
+    await regroup()
+    await shot('b4', [vec(1)])
+    assert.equal(people.personDetail(yi).photoCount, 4)
+    assert.equal(people.personDetail(yi).hidden, true)
+    await people.hidePeople([yi], false)
+    assert.equal(people.peopleCounts().hidden, 0)
+  })
+
+  it('找最像的人物：同一个人的另一组排在前面', async () => {
     const { jia } = await two()
-    await shot('a5', [vec(0)])
-    await people.rejectFaces([face('a5').ref])
-    assert.deepEqual(face('a5').not, [{ id: jia, name: '甲' }])
-    assert.equal(face('a5').state, 'none')
-    await shot('a5', [vec(0)])
-    assert.equal(face('a5').state, 'none')
-    await assert.rejects(people.assignFaces([face('a5').ref], { personId: jia }), /已排除/)
-    // 原图改过、特征也对不上：排除记在照片上，仍不建议
-    await shot('a5', [mix(0, 2, 0.75, 0.6)], { fp: '2' })
-    assert.equal(face('a5').state, 'none')
-    await shot('a5', [vec(0)])
-    await people.allowPerson(face('a5').ref, jia)
-    assert.equal(face('a5').state, 'suggested')
+    for (const id of ['x1', 'x2', 'x3']) await shot(id, [mix(0, 3, 0.55, 0.83)])
+    const near = face('x1').personId!
+    assert.notEqual(near, jia)
+    assert.equal(people.similarPeople({ personId: jia })[0], near)
+    assert.equal(people.similarPeople({ refs: [face('x1').ref] })[0], near)
   })
 
-  it('改为别人时排除原来的人；没起名的组里移出后不再自动归组', async () => {
-    const { a, b, jia } = await two()
-    const yi = (await people.assignFaces(refs(...b), { name: '乙' })).personId!
-    await people.assignFaces(refs(a[0]), { personId: yi })
-    assert.deepEqual(face('a1'), { ...face('a1'), name: '乙', state: 'confirmed', not: [{ id: jia, name: '甲' }] })
-    for (const id of ['c1', 'c2', 'c3', 'c4']) await shot(id, [vec(2)])
-    await people.rejectFaces([face('c1').ref])
-    await shot('c5', [vec(2)])
-    assert.deepEqual(pending(), [{ name: null, photos: ['c2', 'c3', 'c4', 'c5'] }])
-  })
-
-  it('另分一组：先不起名，仍在待确认，起名后变成人物', async () => {
-    const { a } = await two()
-    await people.assignFaces(refs(a[0], a[1]), { unnamed: true })
-    const group = people.listPending().find((g) => g.faces.some((f) => f.photoId === 'a1'))!
-    assert.deepEqual(group.faces.map((f) => f.photoId).sort(), ['a1', 'a2'])
-    await people.assignFaces(group.faces.map((f) => f.ref), { name: '丙' })
-    assert.deepEqual(people.listPeople().map((p) => [p.name, p.photoCount]), [['甲', 2], ['丙', 2]])
-    assert.equal(getDB().prepare('SELECT COUNT(*) FROM people').pluck().get(), 2, '空掉的组不留')
-  })
-
-  it('合照：两张脸分别确认，不能是同一个人', async () => {
-    const { jia } = await two()
-    const both = await shot('ab', [vec(0), vec(1)])
-    assert.deepEqual(people.photoFaces('ab').faces.map((f) => f.state), ['suggested', 'grouped'])
-    await people.assignFaces(refs(both[0]), { personId: jia })
-    await assert.rejects(people.assignFaces(refs(both[1]), { personId: jia }), /同一张照片/)
-    await assert.rejects(people.assignFaces(refs(...both), { name: '丁' }), /已有变更|同一张照片/)
-    await people.assignFaces(refs(both[1]), { name: '乙' })
-    assert.deepEqual(people.photoFaces('ab').faces.map((f) => f.name), ['甲', '乙'])
-  })
-
-  it('补回漏掉的：列出有几分像的，排除过的不列；没找到脸的照片可以只记到照片', async () => {
+  it('可能遗漏只列没归属的，排除过的不列；没找到脸的照片可以只记到照片', async () => {
     const { jia } = await two()
     const [side] = await shot('side', [mix(0, 3, 0.5, 0.5)])
     assert.deepEqual(people.listCandidates(jia).map((f) => f.photoId), ['side'])
-    await people.assignFaces(refs(side), { personId: jia })
+    await people.rejectFaces(refs(side), jia)
     assert.deepEqual(people.listCandidates(jia), [])
+    await people.assignFaces([face('side').ref], { personId: jia })
     await shot('back', [])
     await people.addPhotoPerson('back', { personId: jia })
-    assert.equal(people.personDetail(jia).photoCount, 6)
+    assert.equal(people.personDetail(jia).photoCount, 5)
     assert.equal(people.photoFaces('back').loose[0].name, '甲')
-    // 之后找到了脸：确认时换成具体位置，不重复
+    // 之后找到了脸：指出来以后换成具体位置，不重复
     const [found] = await shot('back', [vec(0)])
     await people.assignFaces(refs(found), { personId: jia })
     assert.equal(people.photoFaces('back').loose.length, 0)
-    assert.equal(people.personDetail(jia).photoCount, 6)
+    assert.equal(people.personDetail(jia).photoCount, 5)
+  })
+
+  it('撤销只能从最近一步开始，连续撤销回到最初', async () => {
+    const id = await mixed()
+    const start = list()
+    const first = await people.assignFaces(refsOf(id, 'b1', 'b2', 'b3'), { unnamed: true })
+    const second = await people.renamePerson(first.personId, '乙')
+    const third = await people.rejectFaces([face('a1').ref])
+    await assert.rejects(people.undoOp(first.opId), /无法撤销/)
+    await people.undoOp(third.opId)
+    assert.equal(face('a1').personId, id)
+    await people.undoOp(second.opId)
+    assert.equal(face('b1').name, null)
+    await people.undoOp(first.opId)
+    assert.deepEqual(list(), start)
+    for (const table of ['face_marks', 'face_exclusions', 'people_ops']) assert.equal(getDB().prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get(), 0)
+  })
+
+  it('撤销前照片重新识别过：脸不会丢，回到原来的人物', async () => {
+    const id = await mixed()
+    const op = await people.assignFaces(refsOf(id, 'b1', 'b2', 'b3'), { unnamed: true })
+    await shot('b1', [vec(1, 0.95)])
+    await people.undoOp(op.opId)
+    assert.equal(face('b1').personId, id)
+  })
+
+  it('清除人物后按原特征重新分组', async () => {
+    await two()
+    await people.clearPeople()
+    assert.deepEqual(people.listPeople().map((p) => p.name), [null, null])
   })
 })
 
-describe('重新分析和重启', () => {
-  it('原图没变按位置接回，换了模型也一样；原图变了按特征接回，对不上的待核对', async () => {
+describe('重新识别和重启', () => {
+  it('原图没变按位置接回，换了模型也一样；原图变了按特征接回，对不上的另外列出', async () => {
     const [f] = await shot('p', [vec(0), vec(1)])
     const jia = (await people.assignFaces(refs(f), { name: '甲' })).personId!
     const moved = BOXES.map((b) => ({ ...b, x: b.x + 0.02 }))
@@ -210,126 +361,104 @@ describe('重新分析和重启', () => {
     // 认不出来：不猜位置，照片仍算甲的
     await shot('p', [vec(7), vec(8)], { model: 'insightface/new', fp: '3' })
     assert.deepEqual(people.photoFaces('p').faces.map((x) => x.name), [null, null])
-    const lost = people.listReview(10).items[0]
+    const lost = people.listLoose(10).items[0]
     assert.equal(lost.lost, '甲')
     assert.equal(people.personDetail(jia).photoCount, 1)
     const op = await people.settleMark(lost.ref, true)
     assert.equal(people.photoFaces('p').loose[0].lost, false)
-    people.undoOp(op.opId)
+    await people.undoOp(op.opId)
     assert.equal(people.photoFaces('p').loose[0].lost, true)
-    // 指出是哪张脸后，原来那条不再待核对
+    // 指出是哪张脸后，原来那条不再列出
     await people.assignFaces([face('p', 1).ref], { personId: jia })
     assert.deepEqual(people.photoFaces('p').loose, [])
   })
 
-  it('重启、清掉分析结果后名字和更正都在，仍能认人；可以接着撤销', async () => {
-    const ids = []
-    for (const id of ['a1', 'a2', 'a3']) ids.push(...(await shot(id, [vec(0)])))
-    const { personId, opId } = await people.assignFaces(refs(...ids), { name: '甲' })
+  it('重启、清掉分析结果后整理过的都在，仍能认人；可以接着撤销', async () => {
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    const { personId, opId } = await people.renamePerson(people.listPeople()[0].id, '甲')
     closeDB()
     people.forgetVectors()
     prepareDB()
     assert.equal(people.personDetail(personId).photoCount, 3)
     people.clearAnalysis()
-    assert.equal(face('a1').state, 'confirmed')
+    assert.equal(face('a1').name, '甲')
+    assert.equal(people.personDetail(personId).faces.length, 3)
     assert.equal(people.cropOf(people.listPeople()[0].cover!).toString(), 'crop')
     await shot('a4', [vec(0)])
     assert.equal(face('a4').name, '甲')
     assert.equal(people.lastOp()!.id, opId)
-    people.undoOp(opId)
-    assert.deepEqual(people.listPeople(), [])
+    await people.undoOp(opId)
+    assert.deepEqual(list(), [{ name: null, photos: ['a4'] }])
   })
 
-  it('照片移出图库后确认还在，回来后接上', async () => {
+  it('照片移出图库后整理过的还在，回来后接上', async () => {
     const [f] = await shot('p', [vec(0)])
     await people.assignFaces(refs(f), { name: '甲' })
     removePhotoRecord({ id: 'p', thumbnailKey: null, miniThumbnailKey: null, previewKey: null })
     assert.equal(people.listPeople()[0].photoCount, 0)
     assert.equal(getDB().prepare('SELECT COUNT(*) FROM faces').pluck().get(), 0)
     await shot('p', [vec(0)])
-    assert.equal(face('p').state, 'confirmed')
+    assert.equal(face('p').name, '甲')
     assert.equal(people.listPeople()[0].photoCount, 1)
   })
 })
 
-describe('合并和撤销', () => {
-  async function split() {
-    const make = async (ids: string[], who: number) => {
-      const out = []
-      for (const id of ids) out.push(...(await shot(id, [vec(who)])))
-      return out
+describe('旧库升级', () => {
+  it('没有人物的旧库：补上表，原有照片不变，默认关闭', async () => {
+    const { peopleStatus } = await import('../src/services/faceTask')
+    const db = getDB()
+    db.prepare("INSERT INTO photos (id, storageKey) VALUES ('old', 'C:/lib/old.jpg')").run()
+    db.exec('DROP TABLE people; DROP TABLE face_exclusions; DROP TABLE face_marks; DROP TABLE people_ops; DROP TABLE face_scans; DROP TABLE faces')
+    closeDB()
+    prepareDB()
+    prepareDB()
+    assert.equal(getDB().prepare('SELECT COUNT(*) FROM photos').pluck().get(), 1)
+    const s = peopleStatus()
+    assert.equal(s.enabled, false)
+    assert.deepEqual([s.total, s.counts], [0, { people: 0, hidden: 0, loose: 0 }])
+  })
+
+  it('早期预览版：待确认的组原样变成匿名人物，名字、建议、排除和撤销都接得上，不重新识别', async () => {
+    const ids: Record<string, number> = {}
+    for (const [who, names] of [['a', ['a1', 'a2', 'a3', 'a4']], ['b', ['b1', 'b2', 'b3']], ['c', ['c1', 'c2', 'c3', 'c4']]] as const) {
+      for (const id of names) [ids[id]] = await shot(id, [vec(who.charCodeAt(0) - 97)])
     }
-    const jia = (await people.assignFaces(refs(...(await make(['a1', 'a2', 'a3'], 0))), { name: '甲' })).personId!
-    const yi = (await people.assignFaces(refs(...(await make(['b1', 'b2', 'b3'], 1))), { name: '乙' })).personId!
-    return { jia, yi }
-  }
+    // 退回旧结构：a1–a3 已确认是甲、a4 是对甲的建议；b 是第 7 组；c1–c3 是第 8 组，c4 被移出后不再归组
+    const db = getDB()
+    db.exec(`DROP INDEX idx_faces_person; ALTER TABLE faces RENAME COLUMN personId TO suggestId; ALTER TABLE faces ADD COLUMN groupId INTEGER;
+      ALTER TABLE people DROP COLUMN hidden; ALTER TABLE face_marks ADD COLUMN solo INTEGER NOT NULL DEFAULT 0;
+      DELETE FROM people; UPDATE faces SET suggestId = NULL; INSERT INTO people (id, name, rootId, createdAt) VALUES (100, '甲', 100, '');
+      INSERT INTO settings (key, value) VALUES ('faceGroupSeq', '8')`)
+    const mark = (photo: string, person: number | null, solo: number) => {
+      const id = db.prepare(`INSERT INTO face_marks (photoId, personId, x, y, w, h, fingerprint, model, embedding, crop, solo)
+        SELECT photoId, ?, x, y, w, h, '1', model, embedding, crop, ? FROM faces WHERE photoId = ?`).run(person, solo, photo).lastInsertRowid
+      db.prepare('UPDATE faces SET markId = ? WHERE photoId = ?').run(id, photo)
+      return Number(id)
+    }
+    const marks = ['a1', 'a2', 'a3'].map((p) => mark(p, 100, 0))
+    mark('c4', null, 1)
+    db.prepare("UPDATE faces SET suggestId = 100 WHERE photoId = 'a4'").run()
+    db.exec("UPDATE faces SET groupId = 7 WHERE photoId LIKE 'b%'; UPDATE faces SET groupId = 8 WHERE photoId IN ('c1', 'c2', 'c3')")
+    const before = { marks: marks.map((m) => [m, null]), people: [[100, null]], faces: ['a1', 'a2', 'a3'].map((p, i) => ({ id: ids[p], markId: marks[i], groupId: 5, suggestId: null })) }
+    db.prepare("INSERT INTO people_ops (kind, before, createdAt) VALUES ('assign', ?, '')").run(JSON.stringify(before))
+    const vectors = () => getDB().prepare('SELECT id, embedding, crop FROM faces ORDER BY id').all()
+    const kept = vectors()
+    closeDB()
+    people.forgetVectors()
+    prepareDB()
+    prepareDB()
 
-  it('合并后按一个人算；撤销合并时各回各处，期间确认的可以退回', async () => {
-    const { jia, yi } = await split()
-    await people.mergePeople(yi, jia)
-    assert.deepEqual(people.listPeople().map((p) => [p.name, p.photoCount]), [['甲', 6]])
-    // 「合并期间确认的」按时间先后认，两步不能落在同一毫秒
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(list(), [{ name: '甲', photos: ['a1', 'a2', 'a3', 'a4'] }, { name: null, photos: ['b1', 'b2', 'b3'] }, { name: null, photos: ['c1', 'c2', 'c3'] }])
+    assert.deepEqual(vectors(), kept, '脸的编号和特征都没变')
+    const c4 = face('c4').ref
+    await people.placeFaces([ids.c4])
+    assert.equal(face('c4').personId, null, '移出过的不会归回那一组')
+    assert.equal(face('c4').ref, c4)
+    // 新的照片接着归入；旧版的操作还能撤销
     await shot('b4', [vec(1)])
-    assert.equal(face('b4').name, '甲')
-    await people.assignFaces([face('b4').ref], { personId: jia })
-    assert.deepEqual(people.personDetail(jia).merged, [{ id: yi, name: '乙', unsure: 1 }])
-    const { opId } = await people.unmergePerson(yi, true)
-    assert.deepEqual(people.listPeople().map((p) => [p.name, p.photoCount]), [['甲', 3], ['乙', 3]])
-    assert.equal(face('b4').state, 'suggested')
-    assert.equal(face('b4').name, '乙')
-    people.undoOp(opId)
-    await people.unmergePerson(yi, false)
-    assert.deepEqual(people.listPeople().map((p) => [p.name, p.photoCount]), [['甲', 4], ['乙', 3]])
+    assert.equal(face('b4').personId, face('b1').personId)
+    await people.undoOp(people.lastOp()!.id)
+    assert.deepEqual(list().map((p) => p.name), [null, null, null])
+    assert.equal(people.peopleCounts().loose, 1)
   })
-
-  it('同框或互相排除过的不能合并', async () => {
-    const { jia, yi } = await split()
-    const op = await people.assignFaces([face('b1').ref], { personId: jia })
-    await assert.rejects(people.mergePeople(yi, jia), /排除记录/)
-    people.undoOp(op.opId)
-    const both = await shot('ab', [vec(0), vec(1)])
-    await people.assignFaces(refs(both[0]), { personId: jia })
-    await people.assignFaces(refs(both[1]), { personId: yi })
-    await assert.rejects(people.mergePeople(yi, jia), /同一张照片/)
-  })
-
-  it('撤销只能从最近一步开始，连续撤销回到最初', async () => {
-    const ids = []
-    for (const id of ['a1', 'a2', 'a3']) ids.push(...(await shot(id, [vec(0)])))
-    const start = pending()
-    const first = await people.assignFaces(refs(...ids), { name: '甲' })
-    const second = await people.renamePerson(first.personId, '甲甲')
-    const third = await people.rejectFaces([face('a1').ref])
-    assert.throws(() => people.undoOp(first.opId), /无法撤销/)
-    people.undoOp(third.opId)
-    assert.equal(face('a1').name, '甲甲')
-    people.undoOp(second.opId)
-    assert.equal(face('a1').name, '甲')
-    people.undoOp(first.opId)
-    assert.deepEqual(pending(), start)
-    assert.equal(getDB().prepare('SELECT COUNT(*) FROM face_marks').pluck().get(), 0)
-  })
-
-  it('重名要选已有的；清掉名字后按原特征重新分组', async () => {
-    await split()
-    await assert.rejects(people.renamePerson(people.listPeople()[0].id, '乙'), /已经有/)
-    await people.clearPeople()
-    assert.deepEqual(people.listPeople(), [])
-    assert.equal(people.listPending().length, 2)
-  })
-})
-
-it('旧库升级：补上人物的表，原有照片不变，默认关闭', async () => {
-  const { peopleStatus } = await import('../src/services/faceTask')
-  const db = getDB()
-  db.prepare("INSERT INTO photos (id, storageKey) VALUES ('old', 'C:/lib/old.jpg')").run()
-  db.exec('DROP TABLE people; DROP TABLE face_exclusions; DROP TABLE face_marks; DROP TABLE people_ops; DROP TABLE face_scans; DROP TABLE faces')
-  closeDB()
-  prepareDB()
-  prepareDB()
-  assert.equal(getDB().prepare('SELECT COUNT(*) FROM photos').pluck().get(), 1)
-  const s = peopleStatus()
-  assert.equal(s.enabled, false)
-  assert.deepEqual([s.total, s.counts], [0, { pending: 0, review: 0, people: 0 }])
 })

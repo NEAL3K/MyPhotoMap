@@ -3,10 +3,11 @@
   <div class="settings-dialog lib-overlay people-overlay" v-on="overlay">
     <div ref="panelRef" class="panel" role="dialog" aria-modal="true" :aria-label="ui('人物')" tabindex="-1" @focusin="keys.remember">
       <header class="top">
-        <button v-if="narrow && inDetail && !fresh" type="button" class="top-btn back" :aria-label="ui('返回')" @click="toList">
+        <button v-if="inner" type="button" class="top-btn back" :aria-label="ui('返回')" @click="back">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
-        <h2 class="top-title">{{ ui('人物') }}</h2>
+        <h2 class="top-title">{{ titles[personId === null ? place : 'all']() }}</h2>
+        <input v-if="!inner && someNamed" v-model="query" class="find" type="search" :placeholder="ui('查找人物')" :aria-label="ui('查找人物')" autocomplete="off" spellcheck="false" @keydown.esc="clearQuery" />
         <div class="top-end">
           <template v-if="status && !fresh">
             <span v-if="running" class="state" role="status">{{ progress }}</span>
@@ -38,40 +39,21 @@
         <button v-else type="button" class="act-btn primary" @click="openSettings('people', 'address')">{{ ui('连接识别服务') }}</button>
       </div>
 
-      <div v-else-if="status" class="layout" :class="{ detail: inDetail }">
-        <nav ref="sideRef" class="side" :aria-label="ui('人物')">
-          <button v-for="t in todo" :key="t.id" type="button" class="item todo" :class="{ active: section === t.id }" :aria-current="section === t.id ? 'true' : undefined"
-            @click="show(t.id)">
-            <span class="item-name">{{ t.label }}</span>
-            <span class="todo-n">{{ t.n }}</span>
-          </button>
-          <div v-if="known.length" class="line" aria-hidden="true"></div>
-          <div class="people">
-            <button v-for="p in known" :key="p.id" type="button" class="item" :class="{ active: section === p.id }" :aria-current="section === p.id ? 'true' : undefined"
-              @click="show(p.id)">
-              <PersonAvatar :cover="p.cover" :name="p.name" />
-              <span class="item-text">
-                <span class="item-name">{{ p.name }}</span>
-                <span class="item-sub">{{ ui('{0} 张', p.photoCount) }}</span>
-              </span>
-            </button>
-          </div>
-        </nav>
-
-        <section class="main">
-          <KeepAlive :max="6">
-            <PeoplePending v-if="section === 'pending'" :people="known" @open="openPhoto" @notice="onNotice" @undo="undo" @person="show" />
-            <PeopleReview v-else-if="section === 'review'" :people="known" @open="openPhoto" @notice="onNotice" />
-            <PersonPane v-else-if="section" :id="section" :key="section" :people="known" @view="openIn" @open="openPhoto" @notice="onNotice" @person="show" @gone="section = firstSection()" />
-          </KeepAlive>
-        </section>
-      </div>
+      <main v-else-if="status" class="main">
+        <!-- 总览一直留着：看完一个人回来，停在原来的位置 -->
+        <PeopleGrid v-if="people" v-show="!inner" ref="allRef" :people="visible" :query="query" :empty="ui('没有人物')" :notify="notify" @person="show" @merge="startMerge" />
+        <p v-else-if="peopleError" class="landing" role="alert">{{ peopleError }}</p>
+        <PeopleGrid v-if="place === 'hidden'" v-show="personId === null" ref="hiddenRef" :people="hidden" query="" hidden :empty="ui('没有已隐藏的人物')" :notify="notify" @person="show" @merge="startMerge" />
+        <LoosePane v-else-if="place === 'loose' && personId === null" ref="looseRef" :people="known" :notify="notify" @open="openPhoto" />
+        <PersonPane v-if="personId !== null" :id="personId" :key="personId" ref="personRef" :people="known" :notify="notify" @view="openIn" @open="openPhoto" @person="show" @merge="startMerge" @gone="toList" />
+      </main>
 
       <AlbumToast :notice="notice" variant="album" />
     </div>
 
     <PhotoViewer v-model:photo-id="viewer.id" :photos="viewerPhotos" :face-ref="viewer.ref" nested />
 
+    <MergeDialog v-if="merging" :people="merging.people" :shared="merging.shared" :initial="merging.into" :busy="busy" :error="mergeError" @merge="merge(merging.people, $event)" @view="viewShared" @close="merging = null" />
     <PeopleScope v-if="scoping" :selected="status?.folders ?? []" @close="scoping = false" />
     <ConfirmDialog v-if="asking" :title="ask.title" :message="ask.message" :confirm-label="ask.confirm" :danger="asking === 'names'" :busy="busy" :error="askError"
       @confirm="runAsk" @cancel="asking = null" />
@@ -89,73 +71,131 @@ import { ui } from '../../composables/uiText'
 import { useNotice } from '../../composables/useNotice'
 import { displayError } from '../../locales/errors'
 import { usePhotosStore } from '../../stores/photos'
-import { analyseAgain, clearPeople, fetchPeople, pausePeople, startPeople, type FaceItem } from '../../utils/peopleApi'
+import { analyseAgain, clearPeople, fetchPeople, fetchShared, mergePeople, pausePeople, startPeople, type FaceItem, type PersonSummary } from '../../utils/peopleApi'
 import AlbumToast from '../album/AlbumToast.vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import PhotoViewer from '../gallery/PhotoViewer.vue'
 import RowMenu, { type RowMenuItem } from '../library/RowMenu.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
 import UndoIcon from '../trash/UndoIcon.vue'
-import PeoplePending from './PeoplePending.vue'
-import PeopleReview from './PeopleReview.vue'
+import LoosePane from './LoosePane.vue'
+import MergeDialog from './MergeDialog.vue'
+import PeopleGrid from './PeopleGrid.vue'
 import PeopleScope from './PeopleScope.vue'
-import PersonAvatar from './PersonAvatar.vue'
 import PersonPane from './PersonPane.vue'
 import '../settings/settings.css'
 import '../library/library-buttons.css'
 
-/** 人物窗口：左侧是待办和人物，右侧逐组确认、核对，或看一个人的照片。盖在当前页面上，关闭后页面原样还在 */
+/** 人物窗口：打开就是自动聚好的人物，点一位看他的脸和照片。盖在当前页面上，关闭后页面原样还在 */
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const { status, error } = usePeople()
 const { notice, notify } = useNotice()
-const { busy, undo } = usePeopleActions(notify)
-const { data: people, load } = usePeopleList(fetchPeople)
+const { busy, run, undo } = usePeopleActions(notify)
+const { data: people, error: peopleError, load } = usePeopleList(fetchPeople)
 const known = computed(() => people.value ?? [])
+const visible = computed(() => known.value.filter((p) => !p.hidden))
+const hidden = computed(() => known.value.filter((p) => p.hidden))
 
 const UNDO_TIPS: Record<string, () => string> = {
-  assign: () => ui('撤销：确认人物'),
-  split: () => ui('撤销：另分一组'),
-  reject: () => ui('撤销：排除'),
+  assign: () => ui('撤销：移动人脸'),
+  split: () => ui('撤销：拆成新人物'),
+  reject: () => ui('撤销：移出'),
   allow: () => ui('撤销：取消排除'),
   rename: () => ui('撤销：改名'),
+  hide: () => ui('撤销：隐藏'),
+  show: () => ui('撤销：取消隐藏'),
   merge: () => ui('撤销：合并人物'),
   unmerge: () => ui('撤销：拆开人物'),
 }
 const undoTip = computed(() => (UNDO_TIPS[status.value?.lastOp?.kind ?? ''] ?? (() => ui('撤销')))())
-function onNotice(text: string, failed = false, opId?: number) {
-  notify(text, failed, opId === undefined ? undefined : { label: ui('撤销'), run: () => void undo(opId) })
-}
 
-// 还没识别过，也没有确认过的人物
+// 还没识别过，也没有人物
 const fresh = computed(() => !!status.value && !status.value.enabled && !status.value.hasFaces && !status.value.counts.people)
 
-// ---- 左侧选了哪一项 ----
-type Section = 'pending' | 'review' | number
-const todo = computed(() => [
-  { id: 'pending' as const, label: ui('待确认'), n: status.value!.counts.pending },
-  { id: 'review' as const, label: ui('待核对'), n: status.value!.counts.review },
-])
-const section = ref<Section | null>(null)
-function firstSection(): Section {
-  const n = status.value?.counts
-  return n?.pending ? 'pending' : known.value[0]?.id ?? (n?.review ? 'review' : 'pending')
+// ---- 正在看哪里：总览、一个人，或从菜单打开的零散人脸和已隐藏的人物 ----
+type Place = 'all' | 'loose' | 'hidden'
+const titles: Record<Place, () => string> = { all: () => ui('人物'), loose: () => ui('零散人脸'), hidden: () => ui('已隐藏的人物') }
+const place = ref<Place>('all')
+const personId = ref<number | null>(null)
+const inner = computed(() => !fresh.value && (personId.value !== null || place.value !== 'all'))
+
+const query = ref('')
+const someNamed = computed(() => visible.value.some((p) => p.name))
+function clearQuery(e: KeyboardEvent) {
+  if (!query.value || e.isComposing) return
+  e.stopPropagation()
+  e.preventDefault()
+  query.value = ''
 }
 
-// 窄屏放不下两栏：先列表，点进去才是内容
-const narrowQuery = window.matchMedia('(max-width: 760px)')
-const narrow = ref(narrowQuery.matches)
-const onNarrow = () => { narrow.value = narrowQuery.matches }
-const inDetail = ref(false)
-const sideRef = ref<HTMLElement | null>(null)
+type Grid = InstanceType<typeof PeopleGrid>
+const allRef = ref<Grid | null>(null)
+const hiddenRef = ref<Grid | null>(null)
+const looseRef = ref<InstanceType<typeof LoosePane> | null>(null)
+const personRef = ref<InstanceType<typeof PersonPane> | null>(null)
 
-function show(id: Section) {
-  section.value = id
-  inDetail.value = true
+function show(id: number) {
+  personId.value = id
 }
+function open(where: Place) {
+  personId.value = null
+  place.value = where
+}
+/** 从一个人回到打开他的地方 */
 function toList() {
-  inDetail.value = false
-  void nextTick(() => sideRef.value?.querySelector<HTMLElement>('[aria-current]')?.focus({ preventScroll: true }))
+  const id = personId.value
+  personId.value = null
+  void nextTick(() => id !== null && (place.value === 'hidden' ? hiddenRef.value : allRef.value)?.focus(id))
+}
+function back() {
+  if (personId.value !== null) toList()
+  else open('all')
+}
+/** Esc：先取消选择，再返回，最后关闭 */
+function onEsc() {
+  const view = personId.value !== null ? personRef.value : place.value === 'loose' ? looseRef.value : place.value === 'hidden' ? hiddenRef.value : allRef.value
+  if (view?.clear()) return
+  if (inner.value) back()
+  else emit('close')
+}
+
+// ---- 合并 ----
+/** 要主人决定的合并：几位都有名字，或有照片里同时有他们 */
+const merging = ref<{ people: PersonSummary[]; shared: string[]; into: number } | null>(null)
+const mergeError = ref('')
+let checking = false
+async function startMerge(ids: number[], into?: number) {
+  if (checking || busy.value) return
+  checking = true
+  try {
+    const who = known.value.filter((p) => ids.includes(p.id))
+    const named = who.filter((p) => p.name)
+    // 名字留下来；都没起名的并到正在看的，或张数最多的
+    const target = into ?? named[0]?.id ?? (personId.value !== null && ids.includes(personId.value) ? personId.value : [...who].sort((a, b) => b.photoCount - a.photoCount)[0].id)
+    const shared = await fetchShared(ids)
+    mergeError.value = ''
+    if (shared.length || (into === undefined && named.length > 1)) merging.value = { people: who, shared, into: target }
+    else await merge(who, target)
+  } catch (e) {
+    notify((e as Error).message, true)
+  } finally {
+    checking = false
+  }
+}
+async function merge(who: PersonSummary[], into: number) {
+  const onError = (text: string) => {
+    if (merging.value) mergeError.value = text
+    else notify(text, true)
+  }
+  if (!(await run(() => mergePeople(who.map((p) => p.id), into), ui('已合并 {0} 位人物', who.length), onError))) return
+  merging.value = null
+  allRef.value?.clear()
+  hiddenRef.value?.clear()
+}
+function viewShared(photoId: string, ids: string[]) {
+  merging.value = null
+  openIn(photoId, ids)
 }
 
 // 指定了人物（大图里点「查看照片」）：从这里打开的大图先退掉，再切到这个人
@@ -164,10 +204,6 @@ watch(peopleTarget, (to) => {
   viewer.id = null
   show(to.id)
 })
-watch([status, people], () => {
-  if (section.value === null && status.value && people.value) section.value = firstSection()
-})
-
 // ---- 大图 ----
 const photos = usePhotosStore()
 const photoById = computed(() => new Map(photos.items.map((p) => [p.id, p])))
@@ -221,11 +257,14 @@ const scoping = ref(false)
 const menuItems = computed<RowMenuItem[]>(() => {
   const s = status.value!
   const items: RowMenuItem[] = []
+  if (s.counts.loose && place.value !== 'loose') items.push({ label: ui('零散人脸'), action: () => open('loose') })
+  if (s.counts.hidden && place.value !== 'hidden') items.push({ label: ui('已隐藏的人物'), action: () => open('hidden') })
+  if (items.length) items.push({ divider: true })
   if (s.connected) items.push({ label: ui('识别范围'), action: () => { scoping.value = true } })
   if (running.value) items.push({ label: ui('暂停识别'), action: pause })
   if (s.connected && s.hasFaces && !running.value) items.push({ label: ui('重新识别'), action: () => openAsk('again') })
   items.push({ label: ui('识别服务'), action: () => openSettings('people') })
-  const names = !!s.counts.people || !!s.lastOp
+  const names = !!s.lastOp || known.value.some((p) => p.name)
   if (s.hasFaces || names) items.push({ divider: true })
   if (s.hasFaces) items.push({ label: ui('清除识别结果'), action: () => openAsk('faces') })
   if (names) items.push({ label: ui('清除人物'), danger: true, action: () => openAsk('names') })
@@ -241,10 +280,10 @@ function openAsk(what: Ask) {
 }
 const ask = computed(() =>
   asking.value === 'again'
-    ? { title: ui('重新识别所选范围？'), message: ui('已确认的人物和更正会保留。'), confirm: ui('重新识别'), run: analyseAgain }
+    ? { title: ui('重新识别所选范围？'), message: ui('名字和整理过的人物会保留。'), confirm: ui('重新识别'), run: analyseAgain }
     : asking.value === 'faces'
-      ? { title: ui('清除识别结果？'), message: ui('识别会暂停。已确认的人物和更正会保留。'), confirm: ui('清除'), run: () => clearPeople('faces') }
-      : { title: ui('清除所有人物？'), message: ui('所有名字、确认和更正都会删除，无法恢复。照片不受影响。'), confirm: ui('清除'), run: () => clearPeople('names') })
+      ? { title: ui('清除识别结果？'), message: ui('识别会暂停。名字和整理过的人物会保留。'), confirm: ui('清除'), run: () => clearPeople('faces') }
+      : { title: ui('清除所有人物？'), message: ui('名字和所有整理都会删除，人物重新自动分组，无法恢复。照片不受影响。'), confirm: ui('清除'), run: () => clearPeople('names') })
 async function runAsk() {
   askError.value = await act(ask.value.run)
   if (!askError.value) asking.value = null
@@ -253,7 +292,7 @@ async function runAsk() {
 // ---- 窗口：焦点、Esc、锁住下面的页面 ----
 const panelRef = ref<HTMLElement | null>(null)
 const overlay = useOverlayDismiss(() => emit('close'))
-const keys = dialogKeys(() => panelRef.value, () => (narrow.value && inDetail.value && !fresh.value ? toList() : emit('close')))
+const keys = dialogKeys(() => panelRef.value, onEsc)
 function onKeydown(e: KeyboardEvent) {
   // 大图盖在上面时按键归大图
   if (!viewer.id) keys.onKey(e)
@@ -273,12 +312,10 @@ onMounted(() => {
   if (!photos.items.length) void photos.load().catch((e) => notify(ui('读取失败：{0}', (e as Error).message), true))
   keys.open()
   document.addEventListener('keydown', onKeydown)
-  narrowQuery.addEventListener('change', onNarrow)
   panelRef.value?.focus({ preventScroll: true })
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
-  narrowQuery.removeEventListener('change', onNarrow)
   unlockScroll()
   keys.close()
 })
@@ -420,14 +457,9 @@ html.dark .panel {
   cursor: default;
 }
 
-.top-btn:focus-visible,
-.item:focus-visible {
+.top-btn:focus-visible {
   outline: 2px solid var(--sd-chrome-text);
   outline-offset: 1px;
-}
-
-.item:focus-visible {
-  outline-offset: -2px;
 }
 
 .landing {
@@ -448,96 +480,24 @@ html.dark .panel {
   font-size: var(--sd-fs-section);
 }
 
-.layout {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
-.side {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: 2px;
+.find {
   box-sizing: border-box;
-  width: 272px;
-  padding: 12px;
-  border-right: 1px solid var(--sd-chrome-line);
-}
-
-.people {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  /* 滚动条放在边距里，选中的底色和上面两行一样宽 */
-  margin-right: -10px;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-}
-
-.line {
-  flex-shrink: 0;
-  height: 1px;
-  margin: 8px 0;
-  background: var(--sd-chrome-line);
-}
-
-.item {
-  --avatar: 40px;
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border: 0;
+  width: 220px;
+  min-width: 0;
+  height: 34px;
+  margin-left: 12px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-accented);
   border-radius: 8px;
   background: transparent;
-  color: var(--sd-chrome-text);
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-.item:hover {
   color: var(--sd-chrome-strong);
-}
-
-.item.active {
-  background: var(--sd-chrome-hover);
-  color: var(--sd-chrome-strong);
-}
-
-.item.todo {
-  min-height: 38px;
-  padding-inline: 12px;
-}
-
-.todo-n {
-  margin-left: auto;
-  font-size: var(--sd-fs-body);
-  font-variant-numeric: tabular-nums;
-}
-
-.item-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.item-name {
-  overflow: hidden;
+  font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.item-sub {
-  font-size: var(--sd-fs-cap);
-  font-variant-numeric: tabular-nums;
+.find:focus {
+  outline: none;
+  border-color: var(--sg-accent);
 }
 
 .main {
@@ -550,25 +510,25 @@ html.dark .panel {
 /* 让开底部的操作条 */
 .panel > :deep(.album-toast) {
   position: absolute;
-  bottom: 72px;
+  bottom: 84px;
 }
 
 @media (max-width: 760px) {
   .top {
     padding: 8px 10px 8px 16px;
   }
-  .side {
-    width: 100%;
-    border-right: 0;
+  .find {
+    flex: 1;
+    width: 0;
+    margin-left: 4px;
   }
-  .layout.detail .side,
-  .layout:not(.detail) .main {
-    display: none;
+  .top-end {
+    flex: 0 1 auto;
+    margin-left: auto;
   }
 }
 
-html[data-motion='low'] .top-btn,
-html[data-motion='low'] .item {
+html[data-motion='low'] .top-btn {
   transition: none;
 }
 </style>
