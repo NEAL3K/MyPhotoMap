@@ -166,7 +166,6 @@ export const translations = {
   '查此处附近地点': 'Search nearby',
   '查找中…': 'Searching…',
   '不上地图': 'Name only',
-  '清除地点': 'Clear location',
   '重新获取候选': 'Refresh places',
   '恢复自动': 'Restore automatic name',
   '先选择地点': 'Select a place first',

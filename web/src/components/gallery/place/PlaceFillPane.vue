@@ -6,17 +6,18 @@
 
   <section class="pe-right">
     <PlacePicker ref="picker" :scope="entry.id" :sections="sections" :limits="{ favorite: 3, hand: 5 }" :selected="choice" :originals="originals" :typed="{ meta: moved ? '' : ui('不上地图') }" :favorites="favorites"
-      @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)">
-      <button v-if="entry.current && !nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">{{ ui('清除地点') }}</button>
-    </PlacePicker>
-    <button v-if="point" type="button" class="pe-link" :aria-label="ui('重新获取候选')" :disabled="querying" @click="refresh">{{ ui('重新获取候选') }}</button>
-    <button v-if="nameOnly" type="button" class="pe-link" :disabled="saving || !picked.size" @click="save(null)">{{ ui('恢复自动') }}</button>
-    <SaveButton v-model:name-only="nameOnlyMode" :split="!!nameOnly && !!moved" :blocked="blocked" :saving="saving" :error="error || warning" @save="save(choice)" />
+      @pick="pick" @star="(c) => emit('star', c.name!, { lat: c.lat!, lng: c.lng! })" @open-favorite="(id) => emit('open-favorite', id)" />
+    <SaveButton v-model:name-only="nameOnlyMode" :split="!!nameOnly && !!moved" :blocked="blocked" :saving="saving" :error="error || warning"
+      :action="action" :restore-blocked="!picked.size" @restore="save(null)" @save="save(choice)">
+      <template v-if="point" #default>
+        <button type="button" class="pe-link" :aria-label="ui('重新获取候选')" :disabled="querying" @click="refresh">{{ ui('重新获取候选') }}</button>
+      </template>
+    </SaveButton>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ui } from '../../../composables/uiText'
+import { ui, isEnglish } from '../../../composables/uiText'
 /** 「未标地点」：给没有 GPS 的照片选地点，在地图上拖图钉调整位置 */
 import { computed, ref, shallowRef, watch } from 'vue'
 import type { PlaceGroupSummary } from '../../../stores/photos'
@@ -30,6 +31,7 @@ import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
+import { fillRestore, restoreButton, restoreFailure, restoreResult } from './restoreText'
 import { placeFailure, wallClock } from './placeText'
 
 export interface FillEntry {
@@ -39,6 +41,7 @@ export interface FillEntry {
   /** 已经填过的地点（从查看器打开时） */
   current: PlaceChoice | null
   originalName?: string | null
+  hasManualName?: boolean
 }
 
 const props = defineProps<{
@@ -51,8 +54,8 @@ const props = defineProps<{
   currentId: string | null
 }>()
 const emit = defineEmits<{
-  (e: 'moved', r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restored: boolean }): void
-  (e: 'saved', r: { previous: unknown[]; photoIds: string[]; cleared: boolean }): void
+  (e: 'moved', r: { previous: unknown[]; photoIds: string[]; groupId: number | null; restoreMessage?: string }): void
+  (e: 'saved', r: { previous: unknown[]; photoIds: string[]; restoreMessage?: string }): void
   (e: 'star', name: string, at: LatLng): void
   (e: 'open-favorite', id: number): void
   (e: 'notice', text: string, error: boolean): void
@@ -71,7 +74,9 @@ function refresh() {
 const picked = ref(new Set<string>())
 const hands = shallowRef<HandName[]>([])
 const saving = ref(false)
-const error = ref('')
+// 保留错误类型，切换界面语言时重新生成提示。
+const failure = shallowRef<() => string>()
+const error = computed(() => failure.value?.() ?? '')
 let initial = ''
 
 const originals = computed(() => coveredNames([{ locationName: props.entry.current?.name ?? null, placeOriginalName: props.entry.originalName }]))
@@ -81,7 +86,7 @@ const state = () => placeDraft(choice.value?.name, point.value, picker.value?.qu
 // 换了一段照片：默认选中最近的推荐（保存才算确认）
 watch(() => props.entry, async (entry) => {
   picker.value?.reset()
-  error.value = ''
+  failure.value = undefined
   hands.value = []
   move(null)
   pick(entry.current ?? (entry.suggestions[0] ? suggestionChoice(entry.suggestions[0]) : null))
@@ -130,21 +135,28 @@ usePlaceMap(mapHost, () => {
 const saveAt = computed(() => nameOnlyMode.value ? null : point.value)
 const blocked = computed(() => (!choice.value || (!saveAt.value && !choice.value.name) ? ui('先选择地点') : !picked.value.size ? ui('先勾选照片') : ''))
 
+const restore = computed(() => props.entry.current && fillRestore([...picked.value], props.entry.current, props.entry.hasManualName))
+// 沿用未标地点页搜索时收起清除操作的规则。
+const action = computed(() => restore.value && (props.nameOnly || !picker.value?.query)
+  ? restoreButton(restore.value, state() !== initial, isEnglish.value) : null)
+
 async function save(c: PlaceChoice | null) {
   if (saving.value) return
+  const before = !c && restore.value
   const entry = props.entry
   const photoIds = [...picked.value]
   if (!photoIds.length) return
   saving.value = true
-  error.value = ''
+  failure.value = undefined
   try {
     const place = c && { name: c.name, lat: saveAt.value?.lat ?? null, lng: saveAt.value?.lng ?? null, city: c.city, country: c.country, groupId: moved.value ? null : c.groupId }
     const r = await fillPlaces([{ photoIds, place }])
     initial = state()
-    if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restored: !c })
-    else emit('saved', { previous: r.previous, photoIds, cleared: !c })
+    const restoreMessage = before ? restoreResult(before, r.updated, isEnglish.value) : undefined
+    if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restoreMessage })
+    else emit('saved', { previous: r.previous, photoIds, restoreMessage })
   } catch (e: any) {
-    if (entry === props.entry) error.value = placeFailure('保存失败', e)
+    if (entry === props.entry) failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }
