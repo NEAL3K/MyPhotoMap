@@ -1030,6 +1030,8 @@ html.dark .pe-root {
 /* 提示条挂在 body 下，取不到画廊的主题变量 */
 .pe-toast-host .album-toast.pe-toast {
   left: var(--toast-x, 50%);
+  width: max-content;
+  overflow-wrap: anywhere;
   pointer-events: auto;
 }
 
@@ -1141,6 +1143,11 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  /* Tab 进入操作行时，给吸底的保存按钮和间距留出空间。 */
+  .pe-foot .pe-link {
+    scroll-margin-block-end: 60px;
+  }
+
   /* 保存一直够得着 */
   .pe-save-row {
     position: sticky;
@@ -1241,11 +1248,23 @@ html[data-motion='low'] .pe-root .pe-icon {
 .pe-lightbox[open] { display: flex; }
 .pe-lightbox::backdrop { background: #000a; }
 .pe-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: end;
+  column-gap: 4px;
+}
+.pe-foot .pe-link + .pe-link {
+  justify-self: end;
+  text-wrap: balance;
+}
+.pe-restore-warning {
+  display: block;
+  grid-column: 1 / -1;
+  text-align: end;
+  font-size: var(--sd-fs-cap);
+  line-height: 1.4;
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
 }
 .pe-gname-line { display: flex; align-items: center; gap: 5px; }
 .pe-change { flex: none; max-width: 60%; line-height: 1.2; font-size: var(--sd-fs-cap); color: var(--pe-gold); }
