@@ -1,4 +1,5 @@
 import { FOCAL_BANDS, LIGHT_SLOTS } from './albumFilter'
+import { rangeLabel } from './focalRanges'
 import { folderDisplayName } from './folderSelection'
 import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
@@ -48,6 +49,7 @@ export function cleanFilter(f: PhotoFilter | null | undefined): PhotoFilter {
   }
   if (f.lenses?.length) out.lenses = [...f.lenses]
   if (f.focalBands?.length) out.focalBands = [...f.focalBands]
+  else if (f.focalRanges?.length) out.focalRanges = f.focalRanges.map(r => ({ ...r }))
   else {
     if (f.focalMin != null) out.focalMin = f.focalMin
     if (f.focalMax != null) out.focalMax = f.focalMax
@@ -72,6 +74,7 @@ export function filterSignature(f: PhotoFilter | null | undefined): string {
   const norm = Object.entries(c)
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([k, v]) => {
+      if (k === 'focalRanges') return [k, c.focalRanges!.map(rangeLabel).sort()]
       if (k === 'dateRanges' && Array.isArray(v)) {
         return [k, [...(v as DateRange[])].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))]
       }
@@ -104,7 +107,7 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
     case 'gear':
       return !!(f.cameraBrands?.length || f.cameras?.length || f.cameraLenses?.length || f.lenses?.length)
     case 'focal':
-      return !!(f.focalBands?.length || f.focalMin != null || f.focalMax != null)
+      return !!(f.focalBands?.length || f.focalRanges?.length || f.focalMin != null || f.focalMax != null)
     case 'slot':
       return !!f.timeSlots?.length
     case 'orientation':
@@ -138,6 +141,7 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.lenses
   } else if (dim === 'focal') {
     delete next.focalBands
+    delete next.focalRanges
     delete next.focalMin
     delete next.focalMax
   } else if (dim === 'slot') {
@@ -304,11 +308,12 @@ export function formatGearChip(f: PhotoFilter, facets: AlbumFacetsResult | null)
 }
 
 export function formatFocalChip(f: PhotoFilter): string {
+  if (f.focalRanges?.length) return f.focalRanges.map(rangeLabel).join('、') + 'mm'
   if (f.focalBands?.length) {
     const map = new Map(FOCAL_BANDS.map((b) => [b.key, b.label]))
     return f.focalBands.map((k) => map.get(k) ?? k).join('、')
   }
-  if (f.focalMin != null && f.focalMax != null) return `${f.focalMin}–${f.focalMax}mm`
+  if (f.focalMin != null && f.focalMax != null) return rangeLabel({ min: f.focalMin, max: f.focalMax }) + 'mm'
   if (f.focalMin != null) return `≥${f.focalMin}mm`
   if (f.focalMax != null) return `≤${f.focalMax}mm`
   return '选择焦段'

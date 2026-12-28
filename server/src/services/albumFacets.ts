@@ -5,6 +5,7 @@ import { FolderCountAccumulator, type LibraryFolderTree } from './folderTree'
 import {
   FOCAL_BANDS,
   FOCAL_HIST_BINS,
+  SUPER_TELE_STARTS,
   LIGHT_SLOTS,
   ORIENTATIONS,
   OTHER_BRAND,
@@ -33,7 +34,7 @@ import { CAMERA_SQL, HAS_RAW_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterTo
  * - DATE (dateFrom / dateTo / dateRanges)
  * - PLACE (countries / cities / placeNames / placeGroupIds 互为 OR)
  * - GEAR (cameraBrands / cameras / cameraLenses 互为 OR，再与旧条件 lenses 取 AND)
- * - FOCAL (focalBands 或 focalMin/focalMax)
+ * - FOCAL (focalBands、focalMin/focalMax 或 focalRanges)
  * - SLOT (timeSlots)
  * - ORIENT (orientations)
  * - EDITED (edited)
@@ -170,6 +171,7 @@ export type AlbumFacetsResult = {
   placeGroups: PlaceGroupFacet[]
   gear: GearBrandFacet[]
   focalBands: { key: FocalBandKey; label: string; range: string; count: number }[]
+  superTeleCounts: number[]
   focalHistogram: FocalHistBin[]
   focalBounds: { min: number; max: number } | null
   timeSlots: { key: LightSlotKey; label: string; range: string; count: number }[]
@@ -331,6 +333,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
 
   // 焦段
   const focalBandCount = new Map<FocalBandKey, number>()
+  const superTeleCounts = SUPER_TELE_STARTS.map(() => 0)
   const focalHist = new Array<number>(FOCAL_HIST_BINS.length).fill(0)
   let focalMinSeen = Infinity
   let focalMaxSeen = -Infinity
@@ -483,6 +486,12 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     if (focalMm != null && (fail === 0 || fail === BIT_FOCAL)) {
       if (focalBand) focalBandCount.set(focalBand, (focalBandCount.get(focalBand) ?? 0) + 1)
       focalHist[focalHistBinIndex(focalMm)]++
+      const rounded = Math.round(focalMm)
+      for (let j = SUPER_TELE_STARTS.length - 1; j >= 0; j--) {
+        if (rounded < SUPER_TELE_STARTS[j]) continue
+        superTeleCounts[j]++
+        break
+      }
       // 范围与直方图同一份候选（排除焦段自身条件后）
       hasAnyFocal = true
       if (focalMm < focalMinSeen) focalMinSeen = focalMm
@@ -670,6 +679,7 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     countries,
     placeGroups,
     gear,
+    superTeleCounts,
     focalBands: FOCAL_BANDS.map((b) => ({
       key: b.key,
       label: b.label,

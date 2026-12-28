@@ -73,7 +73,8 @@
 | 自带预览图算不算「预览较小」 | `server/src/services/raw.ts` 的 `isSmallPreview`，随 `/files` 接口给出 `small` | 查看器 | 行为：`raw.test.ts` |
 | 相册里有哪些照片 | `server/src/services/albums.ts` 的 `membershipSql` | 相册张数、内页、封面、散页、设置与收入确认页的照片列表 | 行为：`album-*.test.ts` |
 | 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
-| 焦段、时段的分档 | `server/src/services/filterDefs.ts`（`focalBandKeyOf`、`lightSlotKeyOfHour`）；界面读照片接口随每张给出的 `focalMm`、`focalBand`、`lightSlot`（`photoLabels`），焦段浮层的柱子读分面结果里的 `band` | 筛选、分面、相册内页筛选与排布、焦段浮层 | 行为 + 防绕过：`photo-labels.test.ts` |
+| 焦段、时段的分档 | `server/src/services/filterDefs.ts`（`focalBandKeyOf`、`lightSlotKeyOfHour`）。界面读照片接口随每张给出的 `focalMm`、`focalBand`、`lightSlot`（`photoLabels`） | 筛选、分面、相册内页筛选与排布 | 行为 + 防绕过：`photo-labels.test.ts` |
+| 超长焦快捷范围、多段焦距 | `filterDefs.ts` 的 `SUPER_TELE_STARTS`、`photoFilter.ts` 的 `filterClauses`（`focal_mm` 取整后比较，含端点）。`web/src/utils/focalRanges.ts` 为编辑草稿和本地筛选保留等价的区间边界，直方图用已应用的范围标亮 | 画廊、分面、相册规则与临时筛选、网址、命令行 | 前后端比对：`focal-ranges.test.ts` |
 | 焦段、时段区间的中文名称 | `filterDefs.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS`。界面和命令行只保留这份名称（不含分档判断）：`web/src/utils/albumFilter.ts` 的同名常量（条件块、排布标题要当场显示）、`server/cli/lib/format.mjs` 的 `FOCAL_LABEL`、`SLOT_LABEL`（命令行不引用 TS 源码） | 分面、条件块、相册内页、命令行 | 两端比对：`photo-labels.test.ts`（另有 `album-facets.test.ts` 比对界面那份的区间写法） |
 | 相机、镜头显示名 | `filterDefs.ts` 的 `cameraDisplayName`、`lensDisplayName`；界面读照片接口的 `cameraName`、`lensName`（`photoLabels`）。查看器的焦距读数显示的是 EXIF 原样字段 | 查看器、画廊月份侧栏、相册内页筛选与按镜头排布、器材浮层的镜头名 | 行为 + 防绕过：`photo-labels.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |

@@ -20,7 +20,7 @@
         </button>
       </span>
 
-      <span v-else class="sf-chip-wrap" :class="{ open: openDim === slot.dim, 'is-empty': !filled(slot.dim) }">
+      <span v-else class="sf-chip-wrap" :class="{ open: openDim === slot.dim, 'is-empty': !filled(slot.dim), 'is-focal': slot.dim === 'focal' }">
         <button
           :ref="(el) => setChipRef(slot.dim, el)"
           type="button"
@@ -34,7 +34,7 @@
           @keydown="onChipKey($event, slot.dim)"
         >
           <span v-if="!filled(slot.dim)" class="sf-plus" aria-hidden="true">+</span>
-          <span class="sf-chip-txt">{{ filled(slot.dim) ? chipText(slot.dim) : DIM_LABELS[slot.dim] }}</span>
+          <span class="sf-chip-txt" v-tooltip.overflow="filled(slot.dim) && slot.dim === 'focal' ? chipText(slot.dim) : ''">{{ filled(slot.dim) ? chipText(slot.dim) : DIM_LABELS[slot.dim] }}</span>
         </button>
         <button
           v-if="filled(slot.dim)"
@@ -87,6 +87,7 @@
           v-if="openDim && openDim !== 'edited'"
           ref="popoverEl"
           class="fp-panel"
+          :class="{ 'fp-focal': openDim === 'focal' }"
           :style="popoverStyle"
           role="dialog"
           :aria-label="`编辑${DIM_LABELS[openDim]}`"
@@ -122,6 +123,7 @@
             v-else-if="openDim === 'focal'"
             :filter="filter"
             :bands="facets?.focalBands ?? []"
+            :super-tele-counts="facets?.superTeleCounts ?? []"
             :histogram="facets?.focalHistogram ?? []"
             :bounds="facets?.focalBounds ?? null"
             @change="applyNextFilter"
@@ -326,11 +328,11 @@ async function placePopover() {
     strategy: 'fixed',
     middleware: [
       offset(8),
-      shift({ padding: 12 }),
+      shift({ padding: 12, crossAxis: openDim.value === 'focal' }),
       size({
         padding: 12,
         apply({ availableHeight, elements }) {
-          const h = Math.max(180, Math.floor(availableHeight))
+          const h = openDim.value === 'focal' ? window.innerHeight - 24 : Math.max(180, Math.floor(availableHeight))
           elements.floating.style.maxHeight = `${h}px`
           elements.floating.style.setProperty('--fp-avail', `${h}px`)
         },
@@ -388,11 +390,12 @@ function onChipKey(e: KeyboardEvent, dim: SentenceDim) {
   } else if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault()
     onChipClick(dim)
+    if (dim === 'focal') nextTick(() => popoverEl.value?.querySelector('input')?.focus({ preventScroll: true }))
   }
 }
 
 function onGlobalKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && openDim.value) {
+  if (e.key === 'Escape' && openDim.value && !e.isComposing && e.keyCode !== 229) {
     e.stopImmediatePropagation()
     e.stopPropagation()
     e.preventDefault()
@@ -550,6 +553,9 @@ html.dark .sf-sentence.is-dialog {
   background: color-mix(in srgb, var(--sg-accent) 24%, transparent);
 }
 
+.sf-chip-wrap.is-focal,
+.sf-chip-wrap.is-focal .sf-chip { max-width: 100%; }
+
 .sf-chip-txt {
   max-width: 240px;
   overflow: hidden;
@@ -629,6 +635,9 @@ html.dark .sf-sentence.is-dialog {
   border-radius: 14px;
   box-shadow: 0 18px 48px rgba(30, 24, 12, 0.2);
 }
+
+/* 窄屏多行编辑会和画廊时间轴及设置入口重合。 */
+.fp-panel.fp-focal { z-index: 501; }
 
 html.dark .fp-panel {
   --p-bg: #0e0e0d;

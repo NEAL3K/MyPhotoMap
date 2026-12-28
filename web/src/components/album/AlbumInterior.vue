@@ -27,7 +27,7 @@
           已移出 {{ album.manualRemovedCount }} 张
         </button>
         <AlbumLayoutMenu v-model="layoutMode" />
-        <AlbumFilterPopover v-model="filter" :facets="facets" :active-n="activeN" :matched="matchedCount"
+        <AlbumFilterPopover v-model="filter" :photos="photos" :facets="facets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
         <!-- 相册菜单（相册设置、删除相册）：只有真正的相册才有，预览页和散页没有 -->
         <button v-if="album" ref="moreBtn" type="button" class="more-btn" aria-haspopup="menu" aria-label="更多操作" @click="openMenu">

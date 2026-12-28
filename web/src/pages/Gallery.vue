@@ -34,10 +34,10 @@
           <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
           <div ref="toolbarRef" class="toolbar">
             <div class="summary">
-              <template v-if="hasActiveFilter">
+              <template v-if="!linkError && hasActiveFilter">
                 筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
               </template>
-              <template v-else>共 {{ photos.length }} 张</template>
+              <template v-else-if="!linkError">共 {{ photos.length }} 张</template>
             </div>
             <div class="actions">
               <!-- 筛选按钮：展开/收起筛选栏；收起时若有条件，显示条件个数 -->
@@ -115,7 +115,11 @@
           <!-- 拍摄热力图 -->
           <PhotoHeatmap :groups="groupedPhotos" />
 
-          <div v-if="error" class="error">{{ error }}</div>
+          <div v-if="linkError" class="zero">
+            <p class="zero-line">{{ linkError }}</p>
+            <button type="button" class="pill" @click="clearFilter">清空条件</button>
+          </div>
+          <div v-else-if="error" class="error">{{ error }}</div>
           <div v-else-if="filterError" class="error">{{ filterError }}</div>
 
           <!-- 空状态：图库空 vs 筛选后 0 张（含放宽建议） -->
@@ -352,7 +356,18 @@ watch(
 onUnmounted(() => stopPredecode())
 
 // ---- 画廊筛选与搜索 ----
-const initialFilter = decodeFilterQuery(route.query)
+// 多段中任意一端损坏都不能悄悄放宽为全库，保留提示直到用户清空或重新选取。
+const linkError = ref('')
+function readLink() {
+  linkError.value = ''
+  try {
+    return decodeFilterQuery(route.query)
+  } catch (e) {
+    linkError.value = e instanceof Error ? e.message : '网址中的筛选条件无效'
+    return {}
+  }
+}
+const initialFilter = readLink()
 const activeFilter = ref<PhotoFilter>(initialFilter)
 const barOpen = ref(!isFilterEmpty(initialFilter))
 const filterBarRef = ref<InstanceType<typeof GalleryFilterBar> | null>(null)
@@ -384,6 +399,7 @@ let urlTimer: number | null = null
 
 // 无条件时直接透传 store.items（零开销，与原画廊性能完全一致）
 const displayPhotos = computed(() => {
+  if (linkError.value) return []
   if (!hasActiveFilter.value) return photos.value
   const ids = matchedIds.value
   if (!ids) return []
@@ -465,8 +481,7 @@ function syncUrl(immediate = false) {
   const run = () => {
     urlTimer = null
     const targetSig = filterSignature(activeFilter.value)
-    const curSig = filterSignature(decodeFilterQuery(route.query))
-    if (targetSig === curSig) return
+    if (!linkError.value && targetSig === filterSignature(decodeFilterQuery(route.query))) return
     const nextQuery = mergeFilterIntoQuery(route.query, activeFilter.value)
     void router.push({ path: route.path, query: nextQuery })
   }
@@ -480,7 +495,7 @@ function onFilterChange(next: PhotoFilter) {
   if (!isFilterEmpty(cleaned)) barOpen.value = true
   scheduleQuery(120)
   ensureFacets(150)
-  syncUrl(false)
+  syncUrl(!!linkError.value)
 }
 
 function clearFilter() {
@@ -583,10 +598,12 @@ function onAlbumCreated(album: AlbumSummary) {
 // 浏览器前进 / 后退时同步网址里的条件
 watch(
   () => route.query,
-  (q) => {
+  () => {
     if (route.path !== '/gallery') return
-    const decoded = decodeFilterQuery(q)
+    const decoded = readLink()
     if (filterSignature(decoded) === filterSignature(activeFilter.value)) return
+    if (urlTimer != null) clearTimeout(urlTimer)
+    filterBarRef.value?.closePopovers()
     activeFilter.value = decoded
     if (!isFilterEmpty(decoded)) barOpen.value = true
     scheduleQuery(0)
@@ -937,7 +954,7 @@ function noteViewerOpen(e: KeyboardEvent) {
   if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
 }
 function onSelectKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || viewerWasOpen || createOpen.value) return
+  if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value) return
   // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
   if (floating.value) {
     if (!filterBarRef.value?.handleGlobalEsc()) closeFloatingFilter()
