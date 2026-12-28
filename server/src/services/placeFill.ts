@@ -216,7 +216,7 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albums
     }
   })
   return getDB().transaction(() => {
-    const undo = takeFill(raw)
+    const { undo, pending } = takeFill(raw)
     const ids = states.map((s) => s.id)
     const rows = load(ids)
     if (raw[0].manualRevision !== manualRevision(rows)) {
@@ -224,7 +224,8 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albums
     }
     const fresh = lastGroupId()
     write(states)
-    regroup(ids, new Map())
+    const createdBy = new Map<number, string>()
+    regroup(ids, new Map(), createdBy)
     const mode = getDB().prepare('UPDATE photos SET placeNameMode = ? WHERE id = ?')
     for (const s of states) {
       restoreArea(s.id, s.area, s.groupName, fresh)
@@ -232,7 +233,7 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albums
     }
     resolvePhotos({ ids })
     const updated = placePatches(ids)
-    const albumsChanged = restoreGroupFilters(undo, rows, states, updated)
+    const albumsChanged = restoreGroupFilters(undo, rows, states, updated, createdBy, pending)
     return { updated, albumsChanged }
   })()
 }
@@ -255,7 +256,7 @@ function restoreArea(id: string, area: string | null | undefined, groupName: str
 }
 
 // 坐标变了：重新分组。新建的组如果来自已有的地点，沿用那边查过的地名和候选
-function regroup(ids: string[], cloneFrom: Map<string, number>) {
+function regroup(ids: string[], cloneFrom: Map<string, number>, createdBy?: Map<number, string>) {
   const db = getDB()
   // 原来的组可能在分组时变空删掉，先把要沿用的内容取出来
   const sources = new Map<number, Record<string, unknown>>()
@@ -263,7 +264,7 @@ function regroup(ids: string[], cloneFrom: Map<string, number>) {
     const row = geocodeOf(gid)
     if (row) sources.set(gid, row)
   }
-  assignPlaceGroups()
+  assignPlaceGroups(createdBy)
   const groupOf = db.prepare('SELECT placeGroupId FROM photos WHERE id = ?').pluck()
   for (const [id, gid] of cloneFrom) {
     const row = sources.get(gid)

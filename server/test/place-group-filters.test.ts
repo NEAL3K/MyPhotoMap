@@ -805,3 +805,184 @@ test('同库升级前有效的撤销仍能使用，旧记录里的非法范围�
   p.check(['b'])
   conflict(previous)
 })
+
+function staggeredGroups() {
+  const db = getDB()
+  db.exec(`DELETE FROM photos; DELETE FROM place_groups;
+    INSERT INTO photos (id, title, storageKey, latitude, longitude, dateTaken) VALUES
+    ('a','a','a',10,10,'2026-01-01T12:02:00.000'), ('c','c','c',10.0028,10,'2026-01-01T12:03:00.000')`)
+  assignPlaceGroups()
+  // b 拍得最早，却最后导入，先加入距离更近的 c 组。撤销一次批量改位时由 b 先建组。
+  db.exec("INSERT INTO photos (id, title, storageKey, latitude, longitude, dateTaken) VALUES ('b','b','b',10.0015,10,'2026-01-01T12:01:00.000')")
+  assignPlaceGroups()
+  assert.notEqual(group('a'), group('b'))
+  assert.equal(group('b'), group('c'))
+}
+
+test('不同来源重建为同一个组，按实际建组照片的来源继续自动收录，名单和排除分别合并', () => {
+  staggeredGroups()
+  const a = group('a'), c = group('c')
+  const first = pair(), second = pair([c]), both = pair([a, c])
+  const fixed = pair([c, a], { placeGroupScopes: { [c]: ['c'] } })
+  const limited = pair([a, c], { placeGroupScopes: { [a]: { exclude: ['a'] }, [c]: { exclude: ['b'] } } })
+  const { previous } = fillPlaces([move(13, ['c', 'a', 'b'])])
+  first.check(['a'])
+  second.check(['b', 'c'])
+  restoreFills(previous)
+  assert.equal(group('b'), group('a'))
+  assert.equal(group('c'), group('a'))
+  assert.deepEqual(first.current().placeGroupScopes, { [group('b')]: ['a'] })
+  assert.deepEqual(second.current().placeGroupScopes, { [group('b')]: { exclude: ['a'] } })
+  first.check(['a'])
+  second.check(['b', 'c'])
+  both.check(['a', 'b', 'c'])
+  scanNew('f', 10.0028)
+  first.check(['a'])
+  second.check(['b', 'c', 'f'])
+  both.check(['a', 'b', 'c', 'f'])
+  fixed.check(['a', 'c'])
+  limited.check(['c', 'f'])
+})
+
+test('补导的照片建组后两个来源都回到这里，只有原本都自动收录才开放整组', () => {
+  staggeredGroups()
+  const a = group('a'), c = group('c')
+  const first = pair(), second = pair([c]), both = pair([a, c])
+  const fixed = pair([a, c], { placeGroupScopes: { [a]: ['a'] } })
+  const { previous } = fillPlaces([move(13, ['a', 'b', 'c'])])
+  scanNew('n', 10.0015)
+  restoreFills(previous)
+  scanNew('f', 10.0028)
+  first.check(['a'])
+  second.check(['b', 'c'])
+  both.check(['a', 'b', 'c', 'f', 'n'])
+  fixed.check(['a', 'b', 'c'])
+})
+
+function twoWindows() {
+  getDB().exec("UPDATE photos SET latitude = 10.0028, placeGroupId = NULL WHERE id = 'c'")
+  assignPlaceGroups()
+  const first = pair(), second = pair([group('c')]), both = pair([group('a'), group('c')])
+  const one = fillPlaces([move(10.0016, ['b'])])
+  assert.equal(group('b'), group('c'))
+  first.check(['a'])
+  return { first, second, both, one }
+}
+
+test('第二次撤销提前把 b 分回原组，第一次撤销去掉临时排除，两本仍可自动收录', async () => {
+  const { first, second, both, one } = twoWindows()
+  const two = fillPlaces([move(10, ['b', 'c'])])
+  first.check(['a'])
+  second.check(['c'])
+  restoreFills(two.previous)
+  assert.equal(group('a'), group('b'))
+  assert.notEqual(group('a'), group('c'))
+  first.check(['a'])
+  second.check(['c'])
+  both.check(['a', 'b', 'c'])
+  const { closeDB } = await import('../src/db')
+  closeDB()
+  prepareDB()
+  restoreFills(one.previous)
+  first.check(['a', 'b'])
+  second.check(['c'])
+  both.check(['a', 'b', 'c'])
+  assert.equal(first.current().placeGroupScopes, undefined)
+  assert.equal(second.current().placeGroupScopes, undefined)
+  scanNew('x', 10)
+  scanNew('y', 10.0028)
+  first.check(['a', 'b', 'x'])
+  second.check(['c', 'y'])
+  both.check(['a', 'b', 'c', 'x', 'y'])
+})
+
+test('两次撤销之间另一次独立的改位和撤销，不覆盖已经重建的组', () => {
+  const other = pair([group('d')])
+  const { first, second, both, one } = twoWindows()
+  const two = fillPlaces([move(10, ['b', 'c'])])
+  restoreFills(two.previous)
+  const independent = fillPlaces([move(13, ['d'])])
+  restoreFills(independent.previous)
+  restoreFills(one.previous)
+  first.check(['a', 'b'])
+  second.check(['c'])
+  both.check(['a', 'b', 'c'])
+  other.check(['d'])
+})
+
+test('连续操作前后手改的范围均保留，撤销衔接失败时两次凭据都随事务回滚', () => {
+  const { first, second, both, one } = twoWindows()
+  const restrict = (p: ReturnType<typeof pair>) => updateAlbum(p.id, { filter: {
+    placeGroupIds: [group('a')], placeGroupScopes: { [group('a')]: ['a'] },
+  } })
+  restrict(first)
+  const two = fillPlaces([move(10, ['b', 'c'])])
+  restrict(second)
+  const db = getDB()
+  db.exec("CREATE TRIGGER fail_link BEFORE UPDATE ON settings WHEN OLD.key GLOB 'placeFillUndo:v1:*' BEGIN SELECT RAISE(ABORT, 'link failed'); END")
+  assert.throws(() => restoreFills(two.previous), /link failed/)
+  assert.equal(group('a'), group('c'))
+  db.exec('DROP TRIGGER fail_link')
+  restoreFills(two.previous)
+  restrict(both)
+  restoreFills(one.previous)
+  for (const p of [first, second, both]) assert.deepEqual(listAlbumPhotos(p.id).photos.map(x => x.id), ['a'])
+  assert.deepEqual(queryPhotoIds(first.ignored()).ids.sort(), ['a', 'b'])
+  assert.deepEqual(queryPhotoIds(second.ignored()).ids, ['c'])
+  assert.deepEqual(queryPhotoIds(both.ignored()).ids.sort(), ['a', 'b', 'c'])
+})
+
+test('后一次修改还在使用临时目标，乱序不误用手改保护，按逆序仍可恢复', () => {
+  staggeredGroups()
+  const p = pair()
+  const first = fillPlaces([move(11, ['a'])])
+  const second = fillPlaces([move(11, ['c'])])
+  const current = p.current()
+  conflict(first.previous)
+  assert.deepEqual(p.current(), current)
+  assert.equal(group('a'), group('c'))
+  scanNew('n', 11)
+  restoreFills(second.previous)
+  restoreFills(first.previous)
+  p.check(['a'])
+})
+
+test('近 200 米的分批导入，连续两次改位并补导，逆序逐步对照旧照片', () => {
+  let seed = 0x53ab88
+  const rand = (n: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return Math.floor(n * seed / 2 ** 32)
+  }
+  const photos = [...'abcd']
+  const latitudes = [10, 10.0015, 10.0016, 10.0018, 10.0028, 10.0035, 10.004, 11, 12]
+  const imports = [10, 10.0015, 10.0028, 10.0045, 11]
+  for (let round = 0; round < 90; round++) {
+    getDB().exec('DELETE FROM albums; DELETE FROM dismissed_suggestions')
+    staggeredGroups()
+    if (!rand(2)) {
+      getDB().exec("UPDATE photos SET latitude = 10, placeGroupId = NULL WHERE id = 'b'")
+      assignPlaceGroups()
+    }
+    getDB().prepare(`INSERT INTO photos (id, title, storageKey, latitude, longitude, dateTaken)
+      VALUES ('d','d','d',?,10,'2026-01-01T12:00:00.000')`).run([10.003, 10.0045, 10.005][rand(3)])
+    assignPlaceGroups()
+    const groups = [...new Set(photos.map(group))]
+    const books = [...groups.map(gid => pair([gid])), pair(groups)]
+    const snapshot = () => books.map(p => {
+      const ids = listAlbumPhotos(p.id).photos.map(x => x.id).sort()
+      assert.deepEqual(queryPhotoIds(p.ignored()).ids.sort(), ids)
+      return ids.filter(id => photos.includes(id))
+    })
+    const stack = []
+    for (let step = 0; step < 2; step++) {
+      const ids = photos.filter(() => rand(3) === 0)
+      if (!ids.length) ids.push(photos[rand(photos.length)])
+      stack.push({ expected: snapshot(), previous: fillPlaces([move(latitudes[rand(latitudes.length)], ids)]).previous })
+    }
+    for (const [i, { previous, expected }] of stack.reverse().entries()) {
+      scanNew(i ? 'x' : 'n', imports[rand(imports.length)])
+      restoreFills(previous)
+      assert.deepEqual(snapshot(), expected, `第 ${round + 1} 轮，第 ${i + 1} 次撤销`)
+    }
+  }
+})

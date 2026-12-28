@@ -52,7 +52,7 @@ function canJoin(g: GroupState, p: PhotoPoint, t: number | null): number | null 
   return t >= g.start - TIME_MARGIN && t <= g.end + TIME_MARGIN ? d : null
 }
 
-export function assignPlaceGroups(): { created: number; assigned: number; removed: number } {
+export function assignPlaceGroups(createdBy?: Map<number, string>): { created: number; assigned: number; removed: number } {
   const db = getDB()
   let created = 0
   let assigned = 0
@@ -104,6 +104,7 @@ export function assignPlaceGroups(): { created: number; assigned: number; remove
         const r = insertGroup.run({ lat: p.latitude, lng: p.longitude, startTime: toIso(t), endTime: toIso(t) })
         best = { id: Number(r.lastInsertRowid), lat: p.latitude, lng: p.longitude, anchorLat: p.latitude, anchorLng: p.longitude, start: t, end: t }
         groups.set(best.id, best)
+        createdBy?.set(best.id, p.id)
         created++
       } else if (t != null) {
         best.start = best.start == null ? t : Math.min(best.start, t)
