@@ -26,6 +26,9 @@ export const FOCAL_BANDS: FocalBandDef[] = [
 
 export const FOCAL_BAND_KEYS: FocalBandKey[] = FOCAL_BANDS.map((b) => b.key)
 
+// 仅用于筛选快捷范围，长焦分组仍包含全部 >135mm。相册内页本地计数镜像见 focalRanges.ts。
+export const SUPER_TELE_STARTS = [200, 300, 400, 600]
+
 /** 解析焦距（mm）：EXIF 里可能是数字，也可能是 "31.0 mm" 这样的字符串；小于 0.5mm（四舍五入为 0，如异常值 "0.1 mm" / "0.0 mm"）视作无效返回 null */
 export function parseFocalMmFromValue(v: unknown): number | null {
   if (v == null) return null

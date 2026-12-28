@@ -1,4 +1,6 @@
 import type { Photo } from '../../stores/photos'
+import type { FocalRange } from '../../utils/focalRanges'
+import type { FocalBandKey } from '../../utils/suggestionsApi'
 
 // 画布排布方式：按天（默认）/ 按光线时段 / 按地点 / 按镜头 / 按焦段
 export type LayoutMode = 'day' | 'slot' | 'place' | 'lens' | 'focal'
@@ -17,7 +19,8 @@ export interface AlbumCluster {
 export interface AlbumFilter {
   cameras: string[]
   lenses: string[]
-  focalBands: string[] // 焦段区间的 key，见 albumFilter.ts
+  focalBands: FocalBandKey[]
+  focalRanges?: FocalRange[]
   focalMin: number | null // 精确焦段范围（mm），与 focalBands 二选一
   focalMax: number | null
   places: string[]

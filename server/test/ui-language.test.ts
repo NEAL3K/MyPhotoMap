@@ -8,7 +8,9 @@ import { lightLabel } from '../../web/src/utils/nightLights'
 import { formatExposureProgram, formatWhiteBalance } from '../../web/src/utils/shootingInfo'
 import { summaryText } from '../../web/src/components/gallery/sidebarStats'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
-import { DIM_LABELS, filterSignature, formatDateChip, formatNameChip, formatPlaceChip, formatSlotChip } from '../../web/src/utils/filterSummary'
+import { DIM_LABELS, filterSignature, formatDateChip, formatFocalChip, formatNameChip, formatPlaceChip, formatSlotChip } from '../../web/src/utils/filterSummary'
+import { parseFocalDraft } from '../../web/src/utils/focalRanges'
+import { decodeFilterQuery, encodeFilterQuery } from '../../web/src/utils/galleryFilterUrl'
 import { applySearchSuggestion, buildSearchCandidates, matchSearchSuggestions } from '../../web/src/utils/gallerySearch'
 import { placeGroupLabel } from '../../web/src/utils/placeSelection'
 import { useTempHome } from './helpers'
@@ -21,6 +23,7 @@ import { NO_RESIDENCE, suggestionReason } from '../../web/src/utils/suggestionsA
 import { categories } from '../../web/src/components/settings/registry'
 import { filesText, deletion } from '../../web/src/utils/trashFiles'
 import { displayError } from '../../web/src/locales/errors'
+import { decodeFilterQuery, encodeFilterQuery, InvalidPlaceScopeError, readGalleryFilter } from '../../web/src/utils/galleryFilterUrl'
 import { cancelCopy, finishText, type TaskInfo } from '../../web/src/composables/tasks'
 import { FEATURE_LABELS } from '../../web/src/components/library/graphWires'
 import { cleanupNote } from '../../web/src/components/library/cleanupNotes'
@@ -53,6 +56,34 @@ function withLanguage(run: (root: HTMLElement, changed: () => void) => void) {
   }
   assert.equal(disconnected, true)
 }
+
+test('焦段切换语言只改摘要和错误文案，已选范围、草稿与链接不变', () => {
+  withLanguage((root, changed) => {
+    const query = { frange: ['200..250', '400..600'] }
+    const filter = decodeFilterQuery(query)
+    const signature = filterSignature(filter)
+    const chip = computed(() => formatFocalChip(filter))
+    const band = computed(() => formatFocalChip({ focalBands: ['wide', 'tele'] }))
+    const draft = [{ min: '２５０', max: '3.' }]
+    const result = parseFocalDraft(draft)
+    assert.ok('error' in result)
+    const error = computed(() => ui(result.error, result.limit ?? ''))
+    assert.equal(chip.value, '200–250、400–600mm')
+    assert.equal(error.value, '请输入 0 到 10000 的整数')
+    root.lang = 'en'
+    changed()
+    assert.equal(chip.value, '200–250, 400–600mm')
+    assert.equal(band.value, 'Wide, Telephoto')
+    assert.equal(error.value, 'Enter a whole number from 0 to 10000')
+    assert.deepEqual(draft, [{ min: '２５０', max: '3.' }])
+    assert.equal(filterSignature(filter), signature)
+    assert.deepEqual(encodeFilterQuery(filter), query)
+    root.lang = 'zh-CN'
+    changed()
+    assert.equal(chip.value, '200–250、400–600mm')
+    assert.equal(band.value, '广角、长焦')
+  })
+})
 
 test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
   withLanguage((root, changed) => {
@@ -175,6 +206,9 @@ test('切换网页语言时已打开的界面更新，地名和选择不改写',
     assert.equal(placeFailure('保存失败', new Error('{"error":"已有同名的常用地点"}')), 'Save failed: A favorite with this name already exists')
     assert.equal(placeFailure('搜索失败', '搜索内容不能超过 60 个字符'), 'Search failed: Search must be at most 60 characters')
     assert.equal(placeFailure('读取失败', 'Demo 服务'), 'Could not load data: Demo 服务')
+    assert.equal(placeFailure('确认失败', new Error('照片不存在')), 'Confirmation failed: Photo not found')
+    assert.equal(placeFailure('撤销失败', '照片的地点已修改，无法撤销'), 'Undo failed: The photo’s location changed and this edit can no longer be undone.')
+    assert.equal(displayError('地点组的照片编号无效'), 'Invalid photo IDs in the place group filter')
     root.lang = 'zh-CN'
     changed()
     assert.equal(button.value, '保存方式')
@@ -220,12 +254,31 @@ test('地点组筛选与新建相册只翻译无名组，按编号保留同名�
   const chip = computed(() => formatPlaceChip(filter, facets))
   const candidates = computed(() => buildSearchCandidates(facets))
   const advice = computed(() => computeZeroAdvice({ placeGroupIds: [9] }, stale))
+  const scoped = { ...filter, placeGroupScopes: { 2: { exclude: ['sample2'] }, 3: ['sample3'] } }
+  const url = encodeFilterQuery(scoped)
+  const invalid = readGalleryFilter({ ...url, pgs: String(url.pgs).slice(0, -1) })
+  assert.ok(invalid instanceof InvalidPlaceScopeError)
+  const warning = computed(() => displayError(invalid.message))
+  const counts = computed(() => photoCountText(computeAlbumFacets(decodeFilterQuery(url)).total))
+  const none = { ...filter, placeGroupScopes: { ...scoped.placeGroupScopes, 3: ['other'] } }
+  const empty = computeAlbumFacets(none)
+  assert.equal(empty.total, 0)
+  const staleNames = computed(() => computeZeroAdvice(none, empty))
   const chinese = ['地点组 #2', '地点组 #2', '地点组 #4']
   withLanguage((root, changed) => {
     assert.deepEqual(labels.value, chinese)
+    assert.equal(counts.value, '1 张')
+    assert.equal(warning.value, '网址中的地点组收录范围无效。请打开完整网址或清空条件。')
     assert.equal(chip.value, '地点组 #2')
     root.lang = 'en'
     changed()
+    assert.equal(counts.value, '1 photo')
+    assert.equal(warning.value, 'This URL has an invalid place group filter. Open the full URL or clear the filters.')
+    assert.equal(staleNames.value.kind === 'stale' && staleNames.value.namesText, '“Place group #2”, “地点组 #2”')
+    const saved = createAlbum({ name: '地点组 #2', filter: decodeFilterQuery(url) })
+    assert.deepEqual(saved.filter, scoped)
+    assert.equal(saved.name, '地点组 #2')
+    assert.deepEqual(listAlbumPhotos(saved.id).photos.map(p => p.id), ['sample3'])
     assert.deepEqual(labels.value, ['Place group #2', '地点组 #2', '地点组 #4'])
     assert.equal(chip.value, 'Place group #2, 地点组 #2')
     assert.equal(placeGroupLabel({ id: 2, label: '地点组 #2' }), '地点组 #2') // 旧接口
@@ -246,6 +299,9 @@ test('地点组筛选与新建相册只翻译无名组，按编号保留同名�
     assert.deepEqual(labels.value, chinese)
     assert.equal(chip.value, '地点组 #2')
     assert.equal(advice.value.kind === 'stale' && advice.value.namesText, '「地点组 #9」')
+    assert.equal(counts.value, '1 张')
+    assert.equal(warning.value, invalid.message)
+    assert.deepEqual(decodeFilterQuery(url), scoped)
     assert.deepEqual(filter.placeGroupIds, [2, 3])
   })
 })

@@ -13,9 +13,10 @@ export const FILTER_OPTIONS = {
   camera: { type: 'string', valueName: '型号', multiple: true, description: 'EXIF 相机型号（Model），完全匹配，这台相机的所有照片；可重复（器材各项之间是“或者”）' },
   'camera-lens': { type: 'string', valueName: '型号::镜头', multiple: true, description: '相机配镜头的组合：“相机型号::镜头型号”（EXIF Model 与 LensModel）；镜头部分留空表示这台相机没有镜头信息的照片；同一台相机可重复多次；可重复' },
   lens: { type: 'string', valueName: '型号', multiple: true, description: 'EXIF 镜头型号（LensModel），完全匹配，不限相机；与上面的器材条件是“并且”' },
-  'focal-band': { type: 'string', valueName: '区间', multiple: true, description: '焦段区间（ultra/wide/standard/mid-tele/tele）；可重复，与 --focal-min/max 二选一' },
+  'focal-band': { type: 'string', valueName: '区间', multiple: true, description: '焦段区间（ultra/wide/standard/mid-tele/tele），可重复，不能与焦距范围混用' },
   'focal-min': { type: 'string', valueName: 'mm', description: '最小焦距（mm，四舍五入整数比较，含）' },
   'focal-max': { type: 'string', valueName: 'mm', description: '最大焦距（mm，四舍五入整数比较，含）' },
+  'focal-range': { type: 'string', valueName: '最小..最大', multiple: true, description: '焦距范围（整数 mm），可重复，含两端，可省略一端，如 200..250、600..。与 --focal-band、--focal-min/max 互斥' },
   'time-slot': { type: 'string', valueName: '时段', multiple: true, description: '光线时段（dawn/morning/afternoon/dusk/night）；可重复' },
   orientation: { type: 'string', valueName: '构图', multiple: true, description: '构图（landscape/portrait/square，按转正后宽高比）；可重复' },
   edited: { type: 'boolean', description: '只要成片' },
@@ -23,7 +24,7 @@ export const FILTER_OPTIONS = {
   folder: { type: 'string', valueName: '路径', multiple: true, description: '文件夹路径（包含子文件夹，按目录边界匹配）；可重复（多个文件夹之间是“或者”）' },
   raw: { type: 'boolean', description: '只要有 RAW 文件的照片（同时有 JPG 的也算，不分哪种 RAW 格式）' },
   'file-name': { type: 'string', valueName: '文字', multiple: true, description: '文件名里包含这段文字（含扩展名，不分大小写，按普通字符匹配）；可重复（几段要同时包含，先后顺序不限）' },
-  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeNames cities edited cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax timeSlots orientations folders hasRaw fileNames）；不能与上面的单项参数混用' },
+  'filter-json': { type: 'string', valueName: 'JSON', description: '用 JSON 对象一次给出全部筛选条件（字段：dateFrom dateTo dateRanges countries placeGroupIds placeGroupScopes placeNames cities edited cameraBrands cameras cameraLenses lenses focalBands focalMin focalMax focalRanges timeSlots orientations folders hasRaw fileNames）；不能与上面的单项参数混用' },
 }
 
 const FLAG_KEYS = Object.keys(FILTER_OPTIONS)
@@ -88,6 +89,16 @@ export function buildFilter(values) {
   }
   if (values.lens) f.lenses = values.lens
   if (values['focal-band']) f.focalBands = values['focal-band']
+  if (values['focal-range']) {
+    if (f.focalBands || values['focal-min'] !== undefined || values['focal-max'] !== undefined) throw usageError('--focal-range 不能与其他焦段参数混用')
+    f.focalRanges = values['focal-range'].map(raw => {
+      const match = /^(\d*)\.\.(\d*)$/.exec(raw.trim())
+      if (!match || (!match[1] && !match[2]) || match.slice(1).some(n => Number(n) > 10000)) {
+        throw usageError('--focal-range 请用 0 到 10000 的整数，例如 200..250 或 600..')
+      }
+      return { ...(match[1] && { min: Number(match[1]) }), ...(match[2] && { max: Number(match[2]) }) }
+    })
+  }
   if (values['focal-min'] !== undefined) {
     const n = Number(values['focal-min'])
     if (!Number.isFinite(n) || n < 0) throw usageError(`--focal-min 必须是非负数字：${values['focal-min']}`)
