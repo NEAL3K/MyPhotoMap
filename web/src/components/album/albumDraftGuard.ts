@@ -1,13 +1,13 @@
 import { onScopeDispose, ref } from 'vue'
 import type { Router } from 'vue-router'
 import { filterSignature } from '../../utils/filterSummary'
-import { InvalidPlaceScopeError, readGalleryFilter, type QueryRecord } from '../../utils/galleryFilterUrl'
+import { readGalleryFilter, type QueryRecord } from '../../utils/galleryFilterUrl'
 import type { PhotoFilter } from '../../utils/suggestionsApi'
 
 type Draft = { name: string; description: string; filter: PhotoFilter | null; busy: boolean }
 
 function invalid(query: QueryRecord) {
-  return 'pgs' in query && readGalleryFilter(query) instanceof InvalidPlaceScopeError
+  return readGalleryFilter(query) instanceof Error
 }
 
 // popstate 到达时地址栏已经移动，路由守卫还在等待。取消导航只能撤回最后一次移动，
@@ -26,9 +26,9 @@ function trackSource(router: Router, signature: string) {
   const unregister = router.afterEach((to, _, failure) => {
     if (failure) return
     const filter = readGalleryFilter(to.query)
-    blocked.value = filter instanceof InvalidPlaceScopeError
+    blocked.value = filter instanceof Error
     // 画廊可能在开窗后才把防抖中的条件写进网址。
-    if (!(filter instanceof InvalidPlaceScopeError) && filterSignature(filter) === signature) {
+    if (!(filter instanceof Error) && filterSignature(filter) === signature) {
       source = to
       entry = navigation?.currentEntry
       offset = 0
@@ -48,7 +48,7 @@ function trackSource(router: Router, signature: string) {
   return { blocked, restore }
 }
 
-/** 只拦截会因地点范围损坏而关闭建册窗的导航。开窗时带入的条件不算编辑。 */
+/** 只拦截会因筛选网址损坏而关闭建册窗的导航。开窗时带入的条件不算编辑。 */
 export function useAlbumDraftGuard(initial: PhotoFilter, draft: () => Draft, router?: Router) {
   const initialSignature = filterSignature(initial)
   const source = router && trackSource(router, initialSignature)

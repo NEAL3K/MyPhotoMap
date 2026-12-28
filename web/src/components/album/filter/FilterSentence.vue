@@ -20,7 +20,7 @@
         </button>
       </span>
 
-      <span v-else class="sf-chip-wrap" :class="{ open: openDim === slot.dim, 'is-empty': !filled(slot.dim) }">
+      <span v-else class="sf-chip-wrap" :class="{ open: openDim === slot.dim, 'is-empty': !filled(slot.dim), 'is-focal': slot.dim === 'focal' }">
         <button
           :ref="(el) => setChipRef(slot.dim, el)"
           type="button"
@@ -34,7 +34,7 @@
           @keydown="onChipKey($event, slot.dim)"
         >
           <span v-if="!filled(slot.dim)" class="sf-plus" aria-hidden="true">+</span>
-          <span class="sf-chip-txt">{{ filled(slot.dim) ? chipText(slot.dim) : DIM_LABELS[slot.dim] }}</span>
+          <span class="sf-chip-txt" v-tooltip.overflow="filled(slot.dim) && slot.dim === 'focal' ? chipText(slot.dim) : ''">{{ filled(slot.dim) ? chipText(slot.dim) : DIM_LABELS[slot.dim] }}</span>
         </button>
         <button
           v-if="filled(slot.dim)"
@@ -87,6 +87,8 @@
           v-if="openDim && openDim !== 'edited'"
           ref="popoverEl"
           class="fp-panel"
+          :class="{ 'fp-focal': openDim === 'focal' }"
+          @focusin="focalDialog && focalKeys.remember($event)"
           :style="popoverStyle"
           role="dialog"
           :aria-label="ui('编辑{0}', DIM_LABELS[openDim])"
@@ -122,8 +124,8 @@
             v-else-if="openDim === 'focal'"
             :filter="filter"
             :bands="facets?.focalBands ?? []"
+            :super-tele-counts="facets?.superTeleCounts ?? []"
             :histogram="facets?.focalHistogram ?? []"
-            :bounds="facets?.focalBounds ?? null"
             @change="applyNextFilter"
           />
           <TimeSlotPopover
@@ -157,6 +159,7 @@ import { ui, isEnglish } from '../../../composables/uiText'
  */
 import { computePosition, offset, shift, size, type Placement } from '@floating-ui/dom'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { dialogKeys } from '../../../composables/dialogKeys'
 import { playFlip, snapshotRects } from '../../../utils/flipMove'
 import {
   DIM_LABELS,
@@ -304,6 +307,15 @@ let popoverRo: ResizeObserver | null = null
 
 watch(openDim, (v) => emit('open-dim', v))
 
+// 焦距输入框通过 Teleport 挂在相册对话框外，需作为上层接收 Tab 和 Esc。
+const focalDialog = computed(() => props.variant === 'dialog' && openDim.value === 'focal')
+const focalKeys = dialogKeys(() => popoverEl.value, () => closePopover(true))
+watch(focalDialog, (open, _, onCleanup) => {
+  if (!open) return
+  focalKeys.open()
+  onCleanup(focalKeys.close)
+}, { flush: 'sync' })
+
 function readAnchorRect() {
   if (!anchorEl) return
   const r = anchorEl.getBoundingClientRect()
@@ -314,9 +326,14 @@ async function placePopover() {
   const el = popoverEl.value
   if (!anchorRect || !el) return
   const rect = anchorRect
-  if (!lockedPlacement) {
-    const below = window.innerHeight - (rect.y + rect.height)
-    const above = rect.y
+  const below = window.innerHeight - (rect.y + rect.height)
+  const above = rect.y
+  const focal = openDim.value === 'focal'
+  // 焦段尽量留出原条件块。只有两侧都放不下基本编辑区时才允许跨过锚点。
+  const minEditorSpace = 260
+  const compact = focal && Math.max(above, below) < minEditorSpace
+  const room = lockedPlacement === 'bottom-start' ? below : above
+  if (!lockedPlacement || (focal && room < minEditorSpace)) {
     lockedPlacement = below >= 340 || below >= above ? 'bottom-start' : 'top-start'
   }
   const refObj = {
@@ -327,11 +344,11 @@ async function placePopover() {
     strategy: 'fixed',
     middleware: [
       offset(8),
-      shift({ padding: 12 }),
+      shift({ padding: 12, crossAxis: compact }),
       size({
         padding: 12,
         apply({ availableHeight, elements }) {
-          const h = Math.max(180, Math.floor(availableHeight))
+          const h = compact ? window.innerHeight - 24 : Math.max(180, Math.floor(availableHeight))
           elements.floating.style.maxHeight = `${h}px`
           elements.floating.style.setProperty('--fp-avail', `${h}px`)
         },
@@ -389,11 +406,16 @@ function onChipKey(e: KeyboardEvent, dim: SentenceDim) {
   } else if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault()
     onChipClick(dim)
+    if (dim === 'focal') nextTick(() => popoverEl.value?.querySelector('input')?.focus({ preventScroll: true }))
   }
 }
 
 function onGlobalKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && openDim.value) {
+  if (focalDialog.value) {
+    if (e.keyCode !== 229) focalKeys.onKey(e)
+    return
+  }
+  if (e.key === 'Escape' && openDim.value && !e.isComposing && e.keyCode !== 229) {
     e.stopImmediatePropagation()
     e.stopPropagation()
     e.preventDefault()
@@ -551,6 +573,9 @@ html.dark .sf-sentence.is-dialog {
   background: color-mix(in srgb, var(--sg-accent) 24%, transparent);
 }
 
+.sf-chip-wrap.is-focal,
+.sf-chip-wrap.is-focal .sf-chip { max-width: 100%; }
+
 .sf-chip-txt {
   max-width: 240px;
   overflow: hidden;
@@ -631,6 +656,8 @@ html.dark .sf-sentence.is-dialog {
   box-shadow: 0 18px 48px rgba(30, 24, 12, 0.2);
 }
 
+/* 窄屏多行编辑会和画廊时间轴及设置入口重合。 */
+.fp-panel.fp-focal { z-index: 501; }
 .fp-panel:lang(en) > * { max-width: 100%; }
 
 html.dark .fp-panel {

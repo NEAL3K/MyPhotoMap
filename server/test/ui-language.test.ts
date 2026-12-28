@@ -8,7 +8,9 @@ import { lightLabel } from '../../web/src/utils/nightLights'
 import { formatExposureProgram, formatWhiteBalance } from '../../web/src/utils/shootingInfo'
 import { summaryText } from '../../web/src/components/gallery/sidebarStats'
 import { groupPhotosByDate } from '../../web/src/utils/groupPhotosByDate'
-import { DIM_LABELS, filterSignature, formatDateChip, formatNameChip, formatPlaceChip, formatSlotChip } from '../../web/src/utils/filterSummary'
+import { DIM_LABELS, filterSignature, formatDateChip, formatFocalChip, formatNameChip, formatPlaceChip, formatSlotChip } from '../../web/src/utils/filterSummary'
+import { parseFocalDraft } from '../../web/src/utils/focalRanges'
+import { decodeFilterQuery, encodeFilterQuery } from '../../web/src/utils/galleryFilterUrl'
 import { applySearchSuggestion, buildSearchCandidates, matchSearchSuggestions } from '../../web/src/utils/gallerySearch'
 import { placeGroupLabel } from '../../web/src/utils/placeSelection'
 import { useTempHome } from './helpers'
@@ -54,6 +56,34 @@ function withLanguage(run: (root: HTMLElement, changed: () => void) => void) {
   }
   assert.equal(disconnected, true)
 }
+
+test('焦段切换语言只改摘要和错误文案，已选范围、草稿与链接不变', () => {
+  withLanguage((root, changed) => {
+    const query = { frange: ['200..250', '400..600'] }
+    const filter = decodeFilterQuery(query)
+    const signature = filterSignature(filter)
+    const chip = computed(() => formatFocalChip(filter))
+    const band = computed(() => formatFocalChip({ focalBands: ['wide', 'tele'] }))
+    const draft = [{ min: '２５０', max: '3.' }]
+    const result = parseFocalDraft(draft)
+    assert.ok('error' in result)
+    const error = computed(() => ui(result.error, result.limit ?? ''))
+    assert.equal(chip.value, '200–250、400–600mm')
+    assert.equal(error.value, '请输入 0 到 10000 的整数')
+    root.lang = 'en'
+    changed()
+    assert.equal(chip.value, '200–250, 400–600mm')
+    assert.equal(band.value, 'Wide, Telephoto')
+    assert.equal(error.value, 'Enter a whole number from 0 to 10000')
+    assert.deepEqual(draft, [{ min: '２５０', max: '3.' }])
+    assert.equal(filterSignature(filter), signature)
+    assert.deepEqual(encodeFilterQuery(filter), query)
+    root.lang = 'zh-CN'
+    changed()
+    assert.equal(chip.value, '200–250、400–600mm')
+    assert.equal(band.value, '广角、长焦')
+  })
+})
 
 test('切换网页语言时已打开的界面更新，地名和选择不改写', () => {
   withLanguage((root, changed) => {

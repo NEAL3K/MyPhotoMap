@@ -6,6 +6,7 @@ import { ui, isEnglish } from '../composables/uiText'
  * 另外提供 useSuggestionEvents：预设、建议、相册变化时通知界面刷新。
  */
 import { onUnmounted } from 'vue'
+import type { FocalRange } from './focalRanges'
 import { created, type AlbumSummary } from './albumsApi'
 import { markAlbumCreated } from './pendingAlbumCreate'
 
@@ -77,6 +78,7 @@ export type PhotoFilter = {
   /** 旧条件：镜头型号，不限相机，与上面三项是「并且」；界面不再写入，读出时换算成组合 */
   lenses?: string[]
   focalBands?: FocalBandKey[]
+  focalRanges?: FocalRange[]
   focalMin?: number
   focalMax?: number
   timeSlots?: LightSlotKey[]
@@ -281,6 +283,7 @@ export type AlbumFacetsResult = {
   gear: GearBrandFacet[]
   focalBands: { key: FocalBandKey; label: string; range: string; count: number }[]
   focalHistogram: FocalHistBin[]
+  superTeleCounts: number[]
   focalBounds: { min: number; max: number } | null
   timeSlots: { key: LightSlotKey; label: string; range: string; count: number }[]
   hourHistogram: number[]

@@ -10,7 +10,7 @@ export function usePopoverDismiss(open: Ref<boolean>, root: Ref<HTMLElement | nu
     if (root.value && !root.value.contains(e.target as Node)) open.value = false
   }
   function onKeyDown(e: KeyboardEvent) {
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
     e.stopPropagation()
     open.value = false
     trigger.value?.focus()

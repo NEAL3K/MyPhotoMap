@@ -51,6 +51,18 @@ test('名称、说明、清空范围或只改组内成员都需确认，正常�
   }
 })
 
+test('后退到损坏的焦距链接前也能选择继续编辑，保留相册名和地点组名单', async () => {
+  const { draft, beforeUpdate, confirmOpen, decide } = openDraft()
+  draft.name = '保留'
+  assert.equal(beforeUpdate({ ...valid, frange: ['200..250', '600..'] }), true)
+  const pending = beforeUpdate({ frange: '200..x' })
+  assert.equal(confirmOpen.value, true)
+  decide(false)
+  assert.equal(await pending, false)
+  assert.equal(draft.name, '保留')
+  assert.deepEqual(draft.filter, initial)
+})
+
 test('浏览器后退至损坏网址：继续编辑保留来源与草稿，放弃才进入；主动取消后不再拦截', async () => {
   const history = createMemoryHistory()
   const router = createRouter({ history, routes: [{ path: '/gallery', component: {} }] })

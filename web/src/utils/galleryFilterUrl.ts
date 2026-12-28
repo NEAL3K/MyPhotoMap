@@ -1,9 +1,10 @@
 /**
  * 画廊筛选条件的网址查询参数编解码（纯函数，无 Vue 依赖，便于直接单测）。
  * - 全部使用重复参数键表达数组，路径、地名、镜头名含逗号、斜杠、冒号、空格也能无损往返。
- * - 通常忽略非法值。地点组的成员范围损坏时必须中止，不能退回整组或未筛选。
+ * - 一般忽略非法值。地点组收录范围或焦距条件损坏时中止解析，避免扩大筛选范围。
  */
 import { checkPlaceScopes, cleanFilter, InvalidPlaceScopeError } from './filterSummary'
+import { InvalidFocalRangeError, parseRangeQuery } from './focalRanges'
 import { pathCompareKey } from './folderPath'
 import type { CameraLens, DateRange, FocalBandKey, LightSlotKey, OrientationKey, PhotoFilter } from './suggestionsApi'
 
@@ -27,6 +28,7 @@ export const FILTER_QUERY_KEYS = [
   'focal',
   'fmin',
   'fmax',
+  'frange',
   'slot',
   'ori',
   'edited',
@@ -140,9 +142,9 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
   }
   putList('lens', f.lenses)
   putList('focal', f.focalBands)
-  if (f.focalBands?.length) {
-    /* 与 focalMin / focalMax 二选一 */
-  } else {
+  if (f.focalRanges?.length) {
+    putList('frange', f.focalRanges.map(r => `${r.min ?? ''}..${r.max ?? ''}`))
+  } else if (!f.focalBands?.length) {
     if (f.focalMin != null) q.fmin = String(f.focalMin)
     if (f.focalMax != null) q.fmax = String(f.focalMax)
   }
@@ -158,11 +160,11 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
 export { InvalidPlaceScopeError }
 
 /** 画廊与离开草稿前的判断共用同一份解析结果类型；不能把损坏的范围当成空条件。 */
-export function readGalleryFilter(query: QueryRecord): PhotoFilter | InvalidPlaceScopeError {
+export function readGalleryFilter(query: QueryRecord): PhotoFilter | InvalidPlaceScopeError | InvalidFocalRangeError {
   try {
     return decodeFilterQuery(query)
   } catch (e) {
-    if (e instanceof InvalidPlaceScopeError) return e
+    if (e instanceof InvalidPlaceScopeError || e instanceof InvalidFocalRangeError) return e
     throw e
   }
 }
@@ -180,7 +182,7 @@ function parsePlaceScopes(value: QueryRecord[string], groups: number[]): PhotoFi
   return checkPlaceScopes(parsed, groups)
 }
 
-/** 把查询参数对象解码为 PhotoFilter。损坏的地点组范围抛出 InvalidPlaceScopeError。 */
+/** 把查询参数对象解码为 PhotoFilter。地点组范围或焦距条件损坏时抛出相应错误。 */
 export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
   const f: PhotoFilter = {}
   const folderRaw = toStrings(query.folder)
@@ -230,11 +232,16 @@ export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
   if (lenses) f.lenses = lenses
 
   const focalBands = uniqueStrings(toStrings(query.focal).filter((x): x is FocalBandKey => FOCAL_BAND_SET.has(x as FocalBandKey))) as FocalBandKey[] | undefined
-  if (focalBands) {
+  if (query.frange !== undefined) {
+    if (query.focal !== undefined || query.fmin !== undefined || query.fmax !== undefined) throw new InvalidFocalRangeError('网址中的焦段条件冲突')
+    Object.assign(f, parseRangeQuery(Array.isArray(query.frange) ? query.frange : [query.frange]))
+  } else if (focalBands) {
     f.focalBands = focalBands
   } else {
     let fmin = parseFocalNum(query.fmin)
     let fmax = parseFocalNum(query.fmax)
+    if ((query.fmin !== undefined && fmin == null) || (query.fmax !== undefined && fmax == null) ||
+        (query.focal !== undefined && fmin == null && fmax == null)) throw new InvalidFocalRangeError()
     if (fmin != null && fmax != null && fmin > fmax) {
       ;[fmin, fmax] = [fmax, fmin]
     }

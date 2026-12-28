@@ -18,6 +18,7 @@ import {
  * 没有任何条件（空对象 / 未提供）= 不限制。
  */
 export type DateRange = { from: string; to: string }
+export type FocalRange = { min?: number; max?: number }
 
 /** 相机 + 镜头组合：lenses 与 noLens 至少有一项；noLens = 这台相机没有镜头信息的照片 */
 export type CameraLens = { camera: string; lenses?: string[]; noLens?: boolean }
@@ -36,7 +37,8 @@ export type PhotoFilter = {
   cameras?: string[] // EXIF 相机型号（Model）完全匹配：这台相机的所有照片
   cameraLenses?: CameraLens[] // 相机 + 镜头组合：这台相机配这些镜头拍的照片
   lenses?: string[] // EXIF 镜头型号（LensModel）完全匹配；不限相机，与上面三项是“并且”（旧条件，界面不再写入）
-  focalBands?: FocalBandKey[] // 焦段区间（与 focalMin/focalMax 二选一）
+  focalBands?: FocalBandKey[] // 旧五档、单段、多段三种写法互斥
+  focalRanges?: FocalRange[]
   focalMin?: number // 最小焦距（mm，四舍五入整数比较，含）
   focalMax?: number // 最大焦距（mm，四舍五入整数比较，含）
   timeSlots?: LightSlotKey[] // 光线时段（拍摄地当地时间）
@@ -61,6 +63,7 @@ const KEYS = [
   'cameraLenses',
   'lenses',
   'focalBands',
+  'focalRanges',
   'focalMin',
   'focalMax',
   'timeSlots',
@@ -181,6 +184,26 @@ function checkFocalNumber(field: string, v: unknown): number | undefined {
   return Math.round(v)
 }
 
+// 与 web/src/utils/focalRanges.ts 的本地编辑和网址校验保持一致。
+function checkFocalRanges(v: unknown): FocalRange[] {
+  if (!Array.isArray(v) || !v.length || v.length > MAX_VALUES) return bad(`焦距范围应为 1 到 ${MAX_VALUES} 段`)
+  const ranges: FocalRange[] = []
+  for (const r of v) {
+    if (!r || typeof r !== 'object' || Array.isArray(r) || Object.keys(r).some(k => k !== 'min' && k !== 'max')) {
+      return bad('焦距范围只能填写 min 和 max')
+    }
+    if (('min' in r && !Number.isInteger(r.min)) || ('max' in r && !Number.isInteger(r.max))) return bad('焦距范围请填写整数')
+    let min = checkFocalNumber('min', r.min)
+    let max = checkFocalNumber('max', r.max)
+    if (min == null && max == null) return bad('每段焦距至少填写一端')
+    if (min != null && max != null && min > max) [min, max] = [max, min]
+    if (!ranges.some(x => x.min === min && x.max === max)) {
+      ranges.push({ ...(min != null && { min }), ...(max != null && { max }) })
+    }
+  }
+  return ranges
+}
+
 function checkDateRanges(v: unknown): DateRange[] | undefined {
   if (v == null) return undefined
   if (!Array.isArray(v)) return bad('dateRanges 必须是 { from, to } 对象数组')
@@ -287,6 +310,14 @@ export function validateFilter(input: unknown): PhotoFilter {
   const focalBands = enumList('focalBands', raw.focalBands, FOCAL_BAND_KEYS)
   let focalMin = checkFocalNumber('focalMin', raw.focalMin)
   let focalMax = checkFocalNumber('focalMax', raw.focalMax)
+  if (raw.focalRanges !== undefined) {
+    if (focalBands || focalMin != null || focalMax != null) bad('多段焦距不能与焦段区间或单段范围混用')
+    const ranges = checkFocalRanges(raw.focalRanges)
+    if (ranges.length === 1) {
+      focalMin = ranges[0].min
+      focalMax = ranges[0].max
+    } else f.focalRanges = ranges
+  }
   if (focalMin != null && focalMax != null && focalMin > focalMax) {
     ;[focalMin, focalMax] = [focalMax, focalMin]
   }
@@ -442,18 +473,18 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
   end('gear')
 
   if (f.focalBands?.length) inList(FOCAL_BAND_SQL(alias), f.focalBands)
-  else if (f.focalMin != null || f.focalMax != null) {
+  else if (f.focalRanges?.length || f.focalMin != null || f.focalMax != null) {
     const fm = FOCAL_MM_SQL(alias)
-    if (f.focalMin != null && f.focalMax != null) {
-      conds.push(`${fm} BETWEEN ? AND ?`)
-      params.push(f.focalMin, f.focalMax)
-    } else if (f.focalMin != null) {
-      conds.push(`${fm} >= ?`)
-      params.push(f.focalMin)
-    } else {
-      conds.push(`${fm} <= ?`)
-      params.push(f.focalMax)
-    }
+    const ranges = f.focalRanges ?? [{ min: f.focalMin, max: f.focalMax }]
+    const parts = ranges.map(({ min, max }) => {
+      if (min != null && max != null) {
+        params.push(min, max)
+        return `${fm} BETWEEN ? AND ?`
+      }
+      params.push(min ?? max)
+      return `${fm} ${min != null ? '>=' : '<='} ?`
+    })
+    conds.push(`(${parts.join(' OR ')})`)
   }
 
   end('focal')
