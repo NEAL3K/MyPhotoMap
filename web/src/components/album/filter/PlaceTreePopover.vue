@@ -157,7 +157,7 @@ function toggleGroup(key: string) {
   const next: PhotoFilter = { ...props.filter }
   if (nextArr.length) next.placeGroupIds = nextArr
   else delete next.placeGroupIds
-  emit('change', cleanFilter(next))
+  emit('change', cleanFilter(next, { pruneRemovedGroups: true }))
 }
 
 function clearPlace() {

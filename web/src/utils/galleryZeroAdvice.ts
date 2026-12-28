@@ -193,5 +193,5 @@ export function removeStaleValues(filter: PhotoFilter, staleValues: StaleFilterV
         break
     }
   }
-  return cleanFilter(next)
+  return cleanFilter(next, { pruneRemovedGroups: true })
 }

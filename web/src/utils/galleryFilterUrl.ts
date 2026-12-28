@@ -3,7 +3,7 @@
  * - 全部使用重复参数键表达数组，路径、地名、镜头名含逗号、斜杠、冒号、空格也能无损往返。
  * - 通常忽略非法值。地点组的成员范围损坏时必须中止，不能退回整组或未筛选。
  */
-import { cleanFilter } from './filterSummary'
+import { checkPlaceScopes, cleanFilter, InvalidPlaceScopeError } from './filterSummary'
 import { pathCompareKey } from './folderPath'
 import type { CameraLens, DateRange, FocalBandKey, LightSlotKey, OrientationKey, PhotoFilter } from './suggestionsApi'
 
@@ -155,11 +155,7 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
   return q
 }
 
-export class InvalidPlaceScopeError extends Error {
-  constructor() {
-    super('网址中的地点组收录范围无效。请打开完整网址或清空条件。')
-  }
-}
+export { InvalidPlaceScopeError }
 
 /** 画廊与离开草稿前的判断共用同一份解析结果类型；不能把损坏的范围当成空条件。 */
 export function readGalleryFilter(query: QueryRecord): PhotoFilter | InvalidPlaceScopeError {
@@ -173,7 +169,7 @@ export function readGalleryFilter(query: QueryRecord): PhotoFilter | InvalidPlac
 
 // pg 可以同时选整组和受限组，只有 pgs 中列出的组才受限。不能跳过损坏的条目，
 // 否则同一个 pg 就会从只选几张变成全选。旧网址没有 pgs，仍按原来的整组处理。
-function parsePlaceScopes(value: QueryRecord[string], groups: number[]): Record<number, string[]> {
+function parsePlaceScopes(value: QueryRecord[string], groups: number[]): PhotoFilter['placeGroupScopes'] {
   if (typeof value !== 'string') throw new InvalidPlaceScopeError()
   let parsed: unknown
   try {
@@ -181,19 +177,7 @@ function parsePlaceScopes(value: QueryRecord[string], groups: number[]): Record<
   } catch {
     throw new InvalidPlaceScopeError()
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new InvalidPlaceScopeError()
-  const entries = Object.entries(parsed)
-  if (!entries.length) throw new InvalidPlaceScopeError()
-  const scopes: Record<number, string[]> = {}
-  for (const [key, ids] of entries) {
-    const group = Number(key)
-    if (String(group) !== key || !groups.includes(group) ||
-        !Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id.trim())) {
-      throw new InvalidPlaceScopeError()
-    }
-    scopes[group] = ids
-  }
-  return scopes
+  return checkPlaceScopes(parsed, groups)
 }
 
 /** 把查询参数对象解码为 PhotoFilter。损坏的地点组范围抛出 InvalidPlaceScopeError。 */

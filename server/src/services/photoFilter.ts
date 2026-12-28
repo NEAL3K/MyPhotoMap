@@ -28,7 +28,7 @@ export type PhotoFilter = {
   dateRanges?: DateRange[] // 多段日期区间（每段含起止当天；单天写 from === to）
   countries?: string[] // 国家，完全匹配
   placeGroupIds?: number[] // 地点组 id
-  placeGroupScopes?: Record<number, string[]> // 纠偏并组时，仅匹配原条件在合并组内收录的照片
+  placeGroupScopes?: Record<number, string[] | { exclude: string[] }> // 数组只收指定照片；目标组只排除迁入的旧照
   placeNames?: string[] // 地名完全匹配：显示的名字，或被常用地点替换掉的原地名
   cities?: string[] // 城市
   edited?: boolean // true = 只要成片，false = 只要未识别为成片的
@@ -249,15 +249,20 @@ export function validateFilter(input: unknown): PhotoFilter {
       if (!out.includes(x)) out.push(x)
     }
     f.placeGroupIds = out
-    const scopes = raw.placeGroupScopes
-    if (scopes != null) {
-      if (typeof scopes !== 'object' || Array.isArray(scopes)) return bad('地点组的收录范围无效')
-      for (const [key, values] of Object.entries(scopes)) {
-        if (!out.includes(Number(key))) continue
-        if (!Array.isArray(values) || !values.length || values.some(v => typeof v !== 'string' || !v)) return bad('地点组的照片编号无效')
-        f.placeGroupScopes ??= {}
-        f.placeGroupScopes[Number(key)] = [...new Set<string>(values)]
-      }
+  }
+  // 画廊必须在发请求前拦截损坏的网址，镜像校验见 web/src/utils/filterSummary.ts。
+  const scopes = raw.placeGroupScopes
+  if (scopes !== undefined) {
+    if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes) || !Object.keys(scopes).length) return bad('地点组的收录范围无效')
+    for (const [key, scope] of Object.entries(scopes)) {
+      const group = Number(key)
+      if (String(group) !== key || !f.placeGroupIds?.includes(group)) return bad('地点组的收录范围无效')
+      const include = Array.isArray(scope)
+      const ids = include ? scope : scope && typeof scope === 'object' && Object.keys(scope).length === 1 && scope.exclude
+      if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id.trim())) return bad('地点组的照片编号无效')
+      const unique = [...new Set<string>(ids)]
+      f.placeGroupScopes ??= {}
+      f.placeGroupScopes[group] = include ? unique : { exclude: unique }
     }
   }
   const placeNames = textList('placeNames', raw.placeNames)
@@ -405,8 +410,9 @@ export function filterClauses(filter: PhotoFilter | null | undefined, alias = 'p
     for (const id of f.placeGroupIds) {
       const scope = f.placeGroupScopes?.[id]
       if (!scope) continue
-      placeParts.push(`(${alias}.placeGroupId = ? AND ${alias}.id IN (SELECT value FROM json_each(?)))`)
-      params.push(id, JSON.stringify(scope))
+      const include = Array.isArray(scope)
+      placeParts.push(`(${alias}.placeGroupId = ? AND ${alias}.id ${include ? 'IN' : 'NOT IN'} (SELECT value FROM json_each(?)))`)
+      params.push(id, JSON.stringify(include ? scope : scope.exclude))
     }
   }
   if (placeParts.length === 1) conds.push(placeParts[0])
