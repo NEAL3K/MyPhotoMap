@@ -26,7 +26,7 @@
               <h2 v-if="p.title" class="yb-title">{{ p.title }}</h2>
               <p v-if="p.note" class="yb-note">{{ p.note }}</p>
               <div v-if="p.key === 'revisits' && book.revisits.length > 1" class="yb-tabs" role="group" :aria-label="ui('地点')">
-                <button v-for="(r, n) in book.revisits" :key="n" type="button" :aria-pressed="n === spot" @click="spot = n">{{ r.name }}</button>
+                <button v-for="(r, n) in book.revisits" :key="n" type="button" class="yb-chip" :aria-pressed="n === spot" @click="spot = n">{{ r.name }}</button>
               </div>
               <BookWall :key="p.key === 'revisits' ? spot : p.key" :items="p.items ?? []" :list="p.list" :row="p.row" />
             </template>
@@ -34,24 +34,22 @@
         </div>
 
         <template v-if="book && !flow">
-          <button v-if="current > 0" type="button" class="yb-turn prev" :aria-label="ui('上一页')" @click="go(current - 1)">
+          <button v-if="current > 0" type="button" class="yb-turn prev" :aria-label="ui('上一页')" @click="turn(-1)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
           </button>
-          <button v-if="current < pages.length - 1" type="button" class="yb-turn next" :aria-label="ui('下一页')" @click="go(current + 1)">
+          <button v-if="current < pages.length - 1" type="button" class="yb-turn next" :aria-label="ui('下一页')" @click="turn(1)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
           </button>
-          <nav v-if="pages.length > 1" class="yb-nav" :aria-label="ui('画册目录')">
-            <button v-for="(p, i) in pages" :key="p.key" type="button" :aria-current="i === current ? 'page' : undefined" @click="go(i)">{{ p.label }}</button>
-          </nav>
         </template>
+        <!-- 宽屏在底部，窄屏在顶上自成一栏，都不压照片 -->
+        <nav v-if="book && pages.length > 1" ref="nav" class="yb-nav" :aria-label="ui('画册目录')">
+          <button v-for="(p, i) in pages" :key="p.key" type="button" class="yb-chip" :aria-current="i === current ? 'page' : undefined" @click="go(i)">{{ p.label }}</button>
+        </nav>
 
         <button type="button" class="yb-close" :aria-label="ui('关闭画册')" @click="close">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </div>
-      <!-- 展卷：两根轴从中间向两边推开 -->
-      <span class="yb-rod left" aria-hidden="true"></span>
-      <span class="yb-rod right" aria-hidden="true"></span>
     </div>
     <PhotoViewer v-model:photo-id="viewing" :photos="viewList" :open-from="viewFrom" group-sequences />
   </Teleport>
@@ -185,6 +183,7 @@ const flow = ref(!wide.matches)
 const onWide = () => { flow.value = !wide.matches }
 const panel = ref<HTMLElement | null>(null)
 const strip = ref<HTMLElement | null>(null)
+const nav = ref<HTMLElement | null>(null)
 const current = ref(0)
 let target = 0
 
@@ -192,6 +191,11 @@ function go(i: number, smooth = !isLow.value) {
   const el = strip.value
   if (!el) return
   target = Math.min(pages.value.length - 1, Math.max(0, i))
+  if (flow.value) {
+    // 中间隔着很多照片，直接到
+    el.scrollTo({ top: (el.children[target] as HTMLElement).offsetTop - el.offsetTop, behavior: 'instant' as ScrollBehavior })
+    return
+  }
   // 差得远的直接到隔壁页再滑过去，中间的页不用一张张读图
   if (smooth && Math.abs(target - current.value) > 1) {
     el.scrollTo({ left: (target - Math.sign(target - current.value)) * el.clientWidth, behavior: 'instant' as ScrollBehavior })
@@ -199,10 +203,20 @@ function go(i: number, smooth = !isLow.value) {
   el.scrollTo({ left: target * el.clientWidth, behavior: smooth ? 'smooth' : ('instant' as ScrollBehavior) })
 }
 
+// 按要去的那页算，连点几下不会丢
+const turn = (step: number) => go(target + step)
+
 let settle: ReturnType<typeof setTimeout> | undefined
 function onScroll() {
   const el = strip.value
-  if (!el || flow.value) return
+  if (!el) return
+  if (flow.value) {
+    // 翻到哪页看屏幕上三分之一处；到底时算最后一页
+    const line = el.scrollTop + el.offsetTop + el.clientHeight / 3
+    const end = el.scrollTop + el.clientHeight >= el.scrollHeight - 2
+    current.value = end ? pages.value.length - 1 : Math.max(0, [...el.children].filter((c) => (c as HTMLElement).offsetTop <= line).length - 1)
+    return
+  }
   current.value = Math.round(el.scrollLeft / el.clientWidth)
   clearTimeout(settle)
   settle = setTimeout(() => { target = current.value }, 160)
@@ -222,12 +236,18 @@ function onWheel(e: WheelEvent) {
   wheelSize = size
   if (!fresh || size < 4 || e.timeStamp - turnedAt < 450) return
   turnedAt = e.timeStamp
-  go(target + Math.sign(d))
+  turn(Math.sign(d))
 }
 
 // 窗口大小或排法变了，留在原来那页；按页名找，数据重读后页数可能不同
 let pageKey = 'cover'
-watch(current, (i) => { pageKey = pages.value[i]?.key ?? pageKey })
+watch(current, (i) => {
+  pageKey = pages.value[i]?.key ?? pageKey
+  // 窄屏的目录放不下，跟着滚到当前这一项
+  const el = nav.value
+  const item = el?.children[i] as HTMLElement | undefined
+  if (el && item) el.scrollTo({ left: item.offsetLeft - (el.clientWidth - item.offsetWidth) / 2, behavior: isLow.value ? 'instant' as ScrollBehavior : 'smooth' })
+})
 let ro: ResizeObserver | null = null
 async function restore() {
   await nextTick()
@@ -311,7 +331,8 @@ onBeforeUnmount(() => {
 .yb-root {
   position: fixed;
   inset: 0;
-  z-index: 400;
+  /* 盖住设置按钮（500），低于照片查看器（1000） */
+  z-index: 900;
   overflow: hidden;
   transition: opacity 0.2s ease;
 }
@@ -325,7 +346,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   outline: none;
-  animation: yb-unroll 0.75s cubic-bezier(0.3, 0.75, 0.2, 1);
+  animation: yb-in 0.3s ease-out;
 }
 
 /* 画廊页的夜间星点和星云层会盖在照片上，画册里不用 */
@@ -334,37 +355,8 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.yb-rod {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 26px;
-  margin-left: -13px;
-  opacity: 0;
-  pointer-events: none;
-  background: linear-gradient(90deg, #2a3a4c, #6d86a0 35%, #33465c 70%, #1d2936);
-  box-shadow: 0 0 24px rgba(0, 0, 0, 0.35);
-  animation: yb-rod-left 0.75s cubic-bezier(0.3, 0.75, 0.2, 1);
-}
-
-.yb-rod.right {
-  animation-name: yb-rod-right;
-}
-
-@keyframes yb-unroll {
-  from { clip-path: inset(0 50%); }
-  to { clip-path: inset(0); }
-}
-
-@keyframes yb-rod-left {
-  from { opacity: 1; transform: none; }
-  to { opacity: 1; transform: translateX(calc(-50vw - 26px)); }
-}
-
-@keyframes yb-rod-right {
-  from { opacity: 1; transform: none; }
-  to { opacity: 1; transform: translateX(calc(50vw + 26px)); }
+@keyframes yb-in {
+  from { opacity: 0; transform: translateY(12px); }
 }
 
 .yb-strip {
@@ -376,7 +368,15 @@ onBeforeUnmount(() => {
   scrollbar-width: none;
 }
 
+.yb-flow {
+  display: flex;
+  flex-direction: column;
+}
+
 .yb-flow .yb-strip {
+  flex: 1;
+  min-height: 0;
+  order: 1;
   display: block;
   overflow: hidden auto;
   scroll-snap-type: none;
@@ -417,7 +417,6 @@ onBeforeUnmount(() => {
 .yb-sum dd {
   margin: 0;
   font-size: clamp(26px, 2.6vw, 44px);
-  font-variant-numeric: tabular-nums;
 }
 
 .yb-sum dt {
@@ -427,7 +426,6 @@ onBeforeUnmount(() => {
 
 .yb-flow .yb-cover {
   display: block;
-  padding-top: 64px;
 }
 
 .yb-flow .yb-sum {
@@ -445,27 +443,7 @@ onBeforeUnmount(() => {
 
 .yb-tabs button {
   max-width: 16em;
-  height: 36px;
-  padding: 0 12px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--yb-soft);
-  font: inherit;
   font-size: 17px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.yb-tabs button:hover {
-  background: var(--g-surface);
-}
-
-.yb-tabs button[aria-pressed='true'] {
-  background: color-mix(in oklab, var(--g-month) 20%, transparent);
-  color: var(--g-text);
 }
 
 /* ---- 翻页、目录、关闭 ---- */
@@ -504,10 +482,8 @@ onBeforeUnmount(() => {
 }
 
 .yb-flow .yb-close {
-  position: fixed;
-  right: 24px;
-  background: var(--g-panel-solid);
-  box-shadow: var(--g-shadow);
+  top: 4px;
+  right: 8px;
 }
 
 .yb-turn:hover,
@@ -537,29 +513,25 @@ onBeforeUnmount(() => {
   gap: clamp(0px, 0.6vw, 12px);
 }
 
-.yb-nav button {
-  height: 36px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--yb-soft);
-  font: inherit;
-  font-size: 16px;
-  white-space: nowrap;
-  cursor: pointer;
+/* 关闭按钮在这一栏的右端 */
+.yb-flow .yb-nav {
+  position: relative;
+  bottom: 0;
+  flex: none;
+  justify-content: flex-start;
+  height: 52px;
+  margin-right: 56px;
+  padding: 8px 0 8px 8px;
+  box-sizing: border-box;
+  overflow: auto hidden;
+  scrollbar-width: none;
 }
 
-.yb-nav button:hover {
-  background: var(--g-surface);
+/* 只有封面时没有目录，仍给关闭按钮留出位置 */
+.yb-flow .yb-strip:not(:has(+ .yb-nav)) {
+  margin-top: 52px;
 }
 
-.yb-nav button[aria-current] {
-  color: var(--g-accent);
-}
-
-.yb-nav button:focus-visible,
-.yb-tabs button:focus-visible,
 .yb-turn:focus-visible,
 .yb-close:focus-visible,
 .yb-retry:focus-visible {
@@ -590,8 +562,7 @@ onBeforeUnmount(() => {
 }
 
 html[data-motion='low'] .yb-root,
-html[data-motion='low'] .yb,
-html[data-motion='low'] .yb-rod {
+html[data-motion='low'] .yb {
   animation: none;
   transition: none;
 }

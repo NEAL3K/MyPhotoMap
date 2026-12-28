@@ -76,14 +76,15 @@ const prints = computed(() => {
   font-size: 14px;
   line-height: 22px;
   text-align: center;
-  font-variant-numeric: tabular-nums;
   color: var(--yb-soft);
   margin-top: -22px;
 }
 
 .bt-bar {
   flex: none;
-  background: color-mix(in oklab, var(--g-month) 60%, transparent);
+  width: clamp(4px, 0.7vw, 12px);
+  margin: 0 auto;
+  background: color-mix(in oklab, var(--g-accent) 45%, transparent);
 }
 
 .on .bt-bar {
@@ -98,7 +99,6 @@ const prints = computed(() => {
   font-size: 16px;
   line-height: 32px;
   text-align: center;
-  font-variant-numeric: tabular-nums;
   color: var(--yb-soft);
 }
 

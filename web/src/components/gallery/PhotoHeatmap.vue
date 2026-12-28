@@ -8,7 +8,7 @@
                 <button class="hm-nav-btn" :disabled="yearIdx >= years.length - 1" :aria-label="isEnglish ? 'Next year' : '下一年'"
                     @click="shiftYear(1)">›</button>
             </div>
-            <YearScroll :year="year" @open="emit('open-book', year)" />
+            <YearEntry :year="year" @open="emit('open-book', year)" />
         </div>
 
         <div class="hm-body">
@@ -61,7 +61,7 @@
 import { isEnglish, monthName, photoCountText } from '../../composables/uiText'
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
-import YearScroll from '../yearbook/YearScroll.vue'
+import YearEntry from '../yearbook/YearEntry.vue'
 
 const props = defineProps<{
     groups: YearGroup[]

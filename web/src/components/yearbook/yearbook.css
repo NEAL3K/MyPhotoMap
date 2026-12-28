@@ -5,6 +5,11 @@
   --yb-shadow-hover: 0 2px 4px rgba(60, 45, 15, 0.2), 0 12px 32px rgba(60, 45, 15, 0.26);
 }
 
+/* 数字等宽，各页的数对得齐 */
+.yb {
+  font-variant-numeric: tabular-nums;
+}
+
 html.dark .yb {
   --yb-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.6);
   --yb-shadow-hover: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 12px 32px rgba(0, 0, 0, 0.75);
@@ -44,6 +49,45 @@ html.dark .yb {
   margin-bottom: clamp(12px, 2.4vh, 28px);
 }
 
+/* 目录、月份、再访地点共用的切换按钮 */
+.yb-chip {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--yb-soft);
+  font: inherit;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.yb-chip:hover:not(:disabled) {
+  background: var(--g-surface);
+  color: var(--g-text);
+}
+
+.yb-chip[aria-pressed='true'],
+.yb-chip[aria-current] {
+  background: color-mix(in oklab, var(--g-accent) 18%, transparent);
+  color: var(--g-accent);
+}
+
+.yb-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.yb-chip:focus-visible {
+  outline: 2px solid var(--g-accent);
+  outline-offset: -2px;
+}
+
 .yb-split {
   flex: 1;
   min-height: 0;
@@ -54,7 +98,7 @@ html.dark .yb {
 /* 窄屏：上下滚动，每页按内容高 */
 .yb-flow .yb-page {
   height: auto;
-  padding: 36px 20px;
+  padding: 28px 20px;
 }
 
 .yb-flow .yb-page:last-child {

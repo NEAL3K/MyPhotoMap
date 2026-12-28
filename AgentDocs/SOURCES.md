@@ -99,7 +99,11 @@
 | 拍摄时间的显示 | 直接读钟点 `dateTaken`；界面经 `web/src/utils/localDay.ts` 的 `localWallTime`，各处只决定显示格式 | 画廊卡片、查看器、`/home`、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
 | 拍摄时间比较先后的时刻 | `server/src/services/days.ts` 的 `takenMs`（SQL 里是 `taken_ms`、`photoFilter.ts` 的 `TAKEN_SQL`）；界面镜像 `localDay.ts` 的 `takenMs` | 排序、地点分组、连拍分组、成片判定、建议 | 两端比对 + 防绕过：`capture-time.test.ts`、`capture-store.test.ts` |
 | 拍摄时间的小时（时段用） | `days.ts` 的 `hourOf`（SQL 里是 `light_slot`）；界面不算小时，读 `lightSlot` | 时段筛选、分面、照片接口 | 行为：`capture-time.test.ts`、`photo-labels.test.ts` |
+| 拍摄时间是当天第几分钟 | `days.ts` 的 `minuteOf` | 年度画册的最早、最晚和日落比较 | 行为：`year-book.test.ts` |
 | 照片属于哪一天（钟点里的日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组、地图悬停卡片 | 两端比对：`capture-time.test.ts` |
+| 年度画册的各项统计和选图（张数、成片、拍摄天数、月份、最多的一天、地点、再访、器材、焦距、钟点、连拍、首尾） | `server/src/services/yearBook.ts` 的 `yearBook`，整年计算，不受画廊筛选影响，垃圾桶里的照片计入张数但不选作图片；成片、日期、器材名、连拍组沿用本表各自的来源。界面 `web/src/components/yearbook/` 只读接口结果，是否唯一第一名由 `web/src/utils/yearBook.ts` 的 `leader` 判断，并列时不写「最多」 | 年度画册、画廊入口 | 行为：`year-book.test.ts` |
+| 年度画册里合并连拍后的张数（每组连拍在同一天内只算首张，包围曝光照常计数） | `yearBook.ts` 各项统计的 `once`；连拍组取 `photos.seqGroupId` | 年度画册的日历、器材、焦距、连拍 | 行为：`year-book.test.ts` |
+| 某地某天几点日落 | `server/src/utils/sunset.ts` 的 `sunsetMinute`，按 NOAA 公式在本机计算；只用于有坐标、时区不是推测的照片 | 年度画册的钟点 | 行为：`year-book.test.ts` |
 | 操作时间（移出、忽略、启动） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、命令行 | 行为：`capture-time.test.ts` |
 | 地点组是否待取地名（没查过，或上次请求出错） | `server/src/services/places.ts` 的 `PENDING_SQL`；地点组接口给出 `incomplete`，图库接口给出 `pendingGroups`，界面不自己判断 | 查询地名的目标与估算、地点对话框「未完成」、图库窗口的待取数 | 行为与防绕过：`filter-single-source.test.ts` |
 | 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |

@@ -8,12 +8,11 @@
         </thead>
         <tbody>
           <tr v-for="g in t.rows" :key="g.name">
-            <th scope="row">
+            <th scope="row" :style="{ '--share': `${(g.photos / t.rows[0].photos) * 100}%` }">
               <span v-tooltip.overflow="g.name" class="bg-name">{{ g.name }}</span>
-              <span class="bg-bar" :style="{ width: `${(g.photos / t.rows[0].photos) * 100}%` }"></span>
             </th>
-            <td>{{ count(g.photos) }}</td>
-            <td v-if="book.finals">{{ count(g.finals) }}</td>
+            <td :class="{ top: g === t.most }">{{ count(g.photos) }}</td>
+            <td v-if="book.finals" :class="{ top: g === t.best }">{{ count(g.finals) }}</td>
           </tr>
           <tr v-if="t.rest.kinds" class="bg-rest">
             <th scope="row">{{ ui('另有 {0} 种', t.rest.kinds) }}</th>
@@ -30,7 +29,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ui } from '../../composables/uiText'
+import { photoCountText, ui } from '../../composables/uiText'
 import { count, leader, type YearBookData, type YearGear } from '../../utils/yearBook'
 import BookWall from './BookWall.vue'
 
@@ -42,10 +41,9 @@ const top = (by: 'photos' | 'finals' | 'once') => leader(main.value, (g) => g[by
 const main = computed(() => (props.book.lenses.length > 1 || !props.book.cameras.length ? props.book.lenses : props.book.cameras))
 
 const title = computed(() => {
-  const most = top('photos')
-  const best = top('finals')
-  if (!most) return ui('器材')
-  return best && best !== most ? ui('{0}拍得最多，{1}成片最多', spaced(most.name), spaced(best.name)) : ui('{0}用得最多', spaced(most.name))
+  const { cameras, lenses } = props.book
+  if (!lenses.length) return ui('用过 {0} 台机身', cameras.length)
+  return cameras.length ? ui('用过 {0} 台机身和 {1} 支镜头', cameras.length, lenses.length) : ui('用过 {0} 支镜头', lenses.length)
 })
 const onceNote = computed(() => {
   const once = top('once')
@@ -62,13 +60,21 @@ const tables = computed(() =>
       return {
         head,
         rows: list.slice(0, ROWS),
+        most: leader(list, (g) => g.photos),
+        best: leader(list, (g) => g.finals),
         rest: { kinds: rest.length, photos: rest.reduce((n, g) => n + g.photos, 0), finals: rest.reduce((n, g) => n + g.finals, 0) },
       }
     }),
 )
 const prints = computed(() => {
-  const best = main.value.filter((g) => g.pick)
-  return best.map((g) => ({ id: g.pick, caption: [g.name] }))
+  const [most, best] = [top('photos'), top('finals')]
+  return main.value.filter((g) => g.pick).map((g) => {
+    const tags = [
+      g === most ? ui('拍得最多：{0} 张', count(g.photos)) : '',
+      g === best ? ui('成片最多：{0} 张', count(g.finals)) : '',
+    ].filter(Boolean)
+    return { id: g.pick, caption: [g.name, tags.join(' · ') || photoCountText(g.photos)] }
+  })
 })
 </script>
 
@@ -106,32 +112,36 @@ const prints = computed(() => {
   width: 5em;
   padding: 0 0 0 12px;
   text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 
-.bg-table td {
-  vertical-align: top;
-  line-height: 28px;
+/* 第一名的数字标出来；并列时都不标 */
+.bg-table .top {
+  color: var(--g-accent);
+  font-weight: 600;
+}
+
+/* 名字后面垫一条浅色，长度按张数的比例 */
+.bg-table tbody th {
+  background: linear-gradient(color-mix(in oklab, var(--g-accent) 15%, transparent) 0 0) left / var(--share, 0%) calc(100% - 6px) no-repeat;
 }
 
 .bg-name {
   display: block;
+  padding: 0 8px;
   overflow: hidden;
-  line-height: 28px;
+  line-height: clamp(34px, 4.8vh, 46px);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.bg-bar {
-  display: block;
-  min-width: 2px;
-  height: 5px;
-  margin-bottom: clamp(4px, 1.2vh, 12px);
-  background: var(--g-month);
-}
-
 .bg-rest {
   color: var(--yb-soft);
+}
+
+.bg-table .bg-rest th,
+.bg-table thead th:first-child {
+  padding-left: 8px;
+  line-height: 40px;
 }
 
 .bg-tables .yb-note {
@@ -140,5 +150,18 @@ const prints = computed(() => {
 
 .yb-flow .bg-tables {
   width: 100%;
+}
+
+/* 窄屏型号换行显示，截断后分不清是哪支 */
+.yb-flow .bg-name {
+  padding: 7px 8px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.yb-flow .bg-table thead th:not(:first-child),
+.yb-flow .bg-table td {
+  width: 3.6em;
 }
 </style>

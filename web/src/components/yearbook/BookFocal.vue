@@ -64,7 +64,7 @@ const prints = computed(() => {
   width: clamp(3px, 0.45vw, 8px);
   min-height: 2px;
   translate: -50% 0;
-  background: color-mix(in oklab, var(--g-month) 60%, transparent);
+  background: color-mix(in oklab, var(--g-accent) 45%, transparent);
 }
 
 .bf-bar.on {
@@ -77,7 +77,6 @@ const prints = computed(() => {
   translate: -50% 0;
   font-size: 16px;
   line-height: 32px;
-  font-variant-numeric: tabular-nums;
   color: var(--yb-soft);
 }
 

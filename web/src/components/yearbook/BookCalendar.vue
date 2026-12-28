@@ -3,7 +3,7 @@
   <div class="bc">
     <div class="bc-left">
       <div class="bc-months" role="group" :aria-label="ui('月份')">
-        <button v-for="m in book.months" :key="m.month" type="button" :disabled="!m.photos" :aria-pressed="m.month === month"
+        <button v-for="m in book.months" :key="m.month" type="button" class="yb-chip" :disabled="!m.photos" :aria-pressed="m.month === month"
           @click="goMonth(m.month)">{{ monthText(m.month) }}</button>
       </div>
       <div class="bc-week" aria-hidden="true"><span v-for="(w, i) in weekdays" :key="i">{{ w }}</span></div>
@@ -20,12 +20,14 @@
         </template>
       </div>
       <button v-if="book.peakOnce" type="button" class="yb-note bc-once" @click="day = book.peakOnce.days[0]">
-        {{ ui('每组连拍只算一张时，最多的是{0}（{1} 张）', dayText(book.peakOnce.days[0]), count(book.peakOnce.photos)) }}
+        {{ book.peakOnce.days.length > 1
+          ? ui('每组连拍只算一张时，{0}等 {1} 天并列最多（{2} 张）', dayText(book.peakOnce.days[0]), book.peakOnce.days.length, count(book.peakOnce.photos))
+          : ui('每组连拍只算一张时，最多的是{0}（{1} 张）', dayText(book.peakOnce.days[0]), count(book.peakOnce.photos)) }}
       </button>
     </div>
 
     <div class="bc-right" aria-live="polite">
-      <h3 class="bc-date">{{ dayText(picked.day) }}<span v-if="book.peak.days.length < 4 && book.peak.days.includes(picked.day)" class="bc-peak">{{ ui('全年最多') }}</span></h3>
+      <h3 class="bc-date">{{ dayText(picked.day) }}<span v-if="book.peak.days.includes(picked.day)" class="bc-peak">{{ ui(book.peak.days.length > 1 ? '并列最多' : '全年最多') }}</span></h3>
       <p class="yb-note">{{ detail }}</p>
       <p v-tooltip.overflow="picked.places.join(' · ')" class="yb-note bc-places">{{ picked.places.join(' · ') }}</p>
       <BookWall :key="picked.day" :items="picked.picks.map((id) => ({ id }))" :list="dayPhotos" />
@@ -54,6 +56,7 @@ const detail = computed(() => {
   const d = picked.value
   return [
     photoCountText(d.photos),
+    d.once < d.photos ? ui('合并连拍后 {0} 张', count(d.once)) : '',
     d.finals ? ui('成片 {0}', count(d.finals)) : '',
     d.from && d.to && d.from !== d.to ? `${d.from}–${d.to}` : (d.from ?? ''),
   ].filter(Boolean).join(' · ')
@@ -120,36 +123,16 @@ function onKey(e: KeyboardEvent) {
 }
 
 .bc-months button {
-  height: 36px;
   padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--g-text);
-  font: inherit;
-  font-size: 16px;
-  cursor: pointer;
-}
-
-.bc-months button:hover:not(:disabled) {
-  background: var(--g-surface);
-}
-
-.bc-months button[aria-pressed='true'] {
-  background: color-mix(in oklab, var(--g-month) 20%, transparent);
-}
-
-.bc-months button:disabled {
-  color: color-mix(in oklab, var(--g-text) 35%, transparent);
-  cursor: default;
 }
 
 .bc-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
+  margin-top: 14px;
   font-size: 15px;
-  line-height: 32px;
+  line-height: 30px;
   text-align: center;
   color: var(--yb-soft);
 }
@@ -178,19 +161,27 @@ function onKey(e: KeyboardEvent) {
   cursor: default;
 }
 
+.bc-day.empty:has(.bc-num) {
+  box-shadow: inset 0 0 0 1px var(--g-border);
+}
+
+/* 日期垫在左下角的暗角上，亮底的照片也看得清 */
 .bc-num {
   position: absolute;
-  left: 7px;
-  bottom: 4px;
+  left: 0;
+  bottom: 0;
+  padding: 14px 18px 3px 7px;
+  background: radial-gradient(ellipse at 0 100%, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.4) 45%, transparent 71%);
   font-size: 16px;
-  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 22px;
   color: #fff;
-  text-shadow: 0 0 3px rgba(0, 0, 0, 0.85), 0 1px 6px rgba(0, 0, 0, 0.7);
 }
 
 .empty .bc-num {
+  background: none;
+  font-weight: 400;
   color: var(--yb-soft);
-  text-shadow: none;
 }
 
 .bc-day.on {
@@ -199,7 +190,6 @@ function onKey(e: KeyboardEvent) {
 }
 
 .bc-day:focus-visible,
-.bc-months button:focus-visible,
 .bc-once:focus-visible {
   outline: 2px solid var(--g-text);
   outline-offset: 2px;

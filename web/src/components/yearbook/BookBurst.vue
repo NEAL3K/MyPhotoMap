@@ -101,6 +101,5 @@ function preload() {
   min-width: 5em;
   text-align: right;
   font-size: 17px;
-  font-variant-numeric: tabular-nums;
 }
 </style>
