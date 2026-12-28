@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, beforeEach, describe, it } from 'node:test'
 import { gcj2wgs } from '../src/utils/gcj02'
 import { useTempHome } from './helpers'
+import { fillRestore, groupRestore, restoreButton, restoreFailure, restoreResult } from '../../web/src/components/gallery/place/restoreText'
 
 /** 没有 GPS 的照片：推荐、填地点、撤销；常用地点：范围、名字优先级、增删改后的筛选与相册。坐标都是编的 */
 const home = useTempHome()
@@ -831,5 +832,137 @@ describe('地图预览', () => {
     add('f', { at: at('09:56:00'), gps: north(HILL, 8000) })
     settle()
     assert.deepEqual(refs().map(r => r.groupId), ['c', 'b', 'f'].map(id => row(id).placeGroupId))
+  })
+})
+
+describe('地点窗口撤掉已保存的修改', () => {
+  function plan(anchor: string, ...picked: string[]) {
+    const g = getPlaceGroup(row(anchor).placeGroupId)!
+    return groupRestore(g.photos, new Set(picked), g.overrideName)
+  }
+
+  it('只撤掉勾选照片的手填地名，恢复后同名仍说明自动来源，撤销恢复手填名', () => {
+    add('a', { gps: LAKE })
+    add('b', { gps: LAKE })
+    settle()
+    setPlaceName('a', 'group', '纸鸢湾')
+    assert.equal(plan('a'), null)
+    for (const label of ['纸鸢湾', '湖边']) {
+      setPlaceName('a', 'photo', label)
+      const { ids, before } = plan('a', 'a')!
+      assert.deepEqual(ids, ['a'])
+      assert.equal(restoreButton(before, false, false).label, '撤掉手填地名')
+      assert.match(restoreButton(before, true, false).warning, /未保存/)
+      const result = setPlaceName('a', 'selection', null, ids)
+      const group = getPlaceGroup(result.groupId)!
+      assert.equal(name('b'), '纸鸢湾')
+      assert.equal(plan('a', 'a'), null)
+      assert.equal(restoreResult(before, group.photos, false),
+        label === '湖边' ? '已改用自动地名，仍是「湖边」' : '已改用自动地名「湖边」')
+      assert.match(restoreResult(before, group.photos, true), /automatic name/)
+      restorePlaceName(result.previous)
+      assert.equal(row('a').placeOverride, label)
+    }
+  })
+
+  it('无自动名、城市名和常用地点各自显示实际结果，不受上次获取失败影响', () => {
+    add('a', { gps: LAKE })
+    settle()
+    getDB().exec("UPDATE place_groups SET autoName = NULL, city = NULL, geocodeError = 'private-error'")
+    function remove() {
+      setPlaceName('a', 'selection', '纸鸢湾', ['a'])
+      const { ids, before } = plan('a', 'a')!
+      const result = setPlaceName('a', 'selection', null, ids)
+      const group = getPlaceGroup(result.groupId)!
+      assert.equal(group.incomplete, true)
+      assert.equal(restoreResult(before, [], false), '未能确认全部恢复结果')
+      assert.equal(restoreFailure(before, false), '撤掉手填地名失败')
+      return restoreResult(before, group.photos, false)
+    }
+    assert.equal(remove(), '已撤掉手填地名，现为「未命名」')
+    getDB().prepare('UPDATE place_groups SET autoName = ?').run('风'.repeat(80))
+    assert.equal(remove(), '已改用自动地名「' + '风'.repeat(19) + '…」')
+    getDB().exec('UPDATE place_groups SET autoName = NULL')
+    getDB().exec("UPDATE place_groups SET city = '纸鸢城'")
+    assert.equal(remove(), '已使用城市名「纸鸢城」')
+    createFavorite({ ...LAKE, radius: 100, name: '看云台' })
+    assert.equal(remove(), '已使用常用地点名「看云台」')
+  })
+
+  it('勾选变化区分仅位置、仅地名、两者及无自带位置，结果按编号核对，撤销保留原勾选范围', () => {
+    add('a', { gps: LAKE })
+    add('b')
+    add('c', { gps: HILL })
+    add('d', { gps: HILL })
+    settle()
+    const groupId = row('c').placeGroupId
+    fillPlaces([
+      { photoIds: ['a'], place: place({ ...HILL, groupId }) },
+      { photoIds: ['b'], place: place({ ...HILL, groupId, name: '月灯桥' }) },
+    ])
+    setPlaceName('c', 'photo', '看云台')
+    assert.equal(plan('c', 'd'), null)
+    const single = plan('c', 'a')!
+    assert.equal(restoreButton(single.before, false, false).label, '撤掉手填位置')
+    assert.equal(restoreButton(single.before, false, false).warning, '')
+    const point = fillPlaces([{ photoIds: single.ids, place: null }])
+    assert.equal(restoreResult(single.before, point.updated, false), '已恢复原位置，现为「湖边」')
+    restoreFills(point.previous)
+    const both = plan('c', 'b')!
+    assert.equal(restoreButton(both.before, false, false).label, '撤掉手填地名和位置')
+    assert.equal(restoreButton(both.before, false, false).warning, '将失去位置')
+    assert.match(restoreButton(both.before, true, true).warning, /No location.*Unsaved/)
+    const viewer = fillRestore(['b'], { ...HILL, name: name('b') }, !!(row('b').manualName || row('b').placeOverride))
+    for (const en of [false, true]) {
+      assert.deepEqual(restoreButton(viewer, true, en), restoreButton(both.before, true, en))
+    }
+    const { ids, before } = plan('c', 'c', 'b', 'a')!
+    assert.deepEqual(ids, ['c', 'b', 'a'])
+    const action = restoreButton(before, true, false)
+    assert.match(action.tip, /手填地名 2 张，手填位置 2 张/)
+    assert.match(action.warning, /1 张将失去位置.*未保存/)
+    const result = fillPlaces([{ photoIds: ids, place: null }])
+    assert.equal(restoreResult(before, [...result.updated].reverse(), false),
+      '勾选 3 张，2 张已撤掉手填地名，1 张已恢复原位置，1 张已无位置，地名不全相同')
+    assert.equal(restoreResult(before, result.updated.slice(1), false), '未能确认全部恢复结果')
+    assert.equal(restoreResult(both.before, result.updated, false), '已无位置和地名')
+    assert.equal(restoreResult(viewer, result.updated, true), 'No location or name left')
+    assert.equal(restoreResult(before, result.updated, true),
+      'Selected: 3 · Manual names removed: 2 · Original locations restored: 1 · No location left: 1 · Names differ')
+    assert.equal(name('d'), '山顶')
+    restoreFills(result.previous)
+    assert.deepEqual([row('a').manualLat, name('b'), name('c')], [HILL.lat, '月灯桥', '看云台'])
+  })
+
+  it('查看器只在有手填依据时称为手填地名，操作、警告和失败都跟随语言', () => {
+    for (const [current, manual, zh, en] of [
+      [place({ name: 'Pier' }), true, '撤掉手填地名', 'Remove manual name'],
+      [place({ ...HILL }), false, '撤掉手填位置', 'Remove manual location'],
+      [place({ ...HILL, name: 'Pier' }), true, '撤掉手填地名和位置', 'Remove manual name and location'],
+      [place({ ...HILL, name: 'Pier' }), false, '清除地名和位置', 'Clear name and location'],
+    ] as const) {
+      const before = fillRestore(['a'], current, manual)
+      assert.equal(restoreButton(before, true, false).label, zh)
+      assert.equal(restoreButton(before, true, true).label, en)
+      assert.equal(restoreFailure(before, true), 'Could not ' + en.toLowerCase())
+      assert.equal(restoreFailure(before, false), zh + '失败')
+      assert.doesNotMatch(JSON.stringify(restoreButton(before, true, true)), /\p{Script=Han}/u)
+      assert.match(restoreButton(before, true, false).warning, /将放弃未保存的修改/)
+    }
+  })
+
+  it('同一张无自带位置照片，只有名字时回到未标地点，填过位置时先说明会失去位置', () => {
+    add('a')
+    for (const current of [place({ name: '月灯桥' }), place({ ...HILL, name: '月灯桥' })]) {
+      fillPlaces([{ photoIds: ['a'], place: current }])
+      const before = fillRestore(['a'], current)
+      const action = restoreButton(before, false, false)
+      assert.equal(action.label, current.lat == null ? '撤掉手填地名' : '清除地名和位置')
+      assert.equal(action.warning, current.lat == null ? '' : '将失去位置')
+      const reset = fillPlaces([{ photoIds: ['a'], place: null }])
+      assert.equal(restoreResult(before, reset.updated, false), current.lat == null ? '已撤掉手填地名，照片未标地点' : '已无位置和地名')
+      restoreFills(reset.previous)
+      assert.equal(name('a'), '月灯桥')
+    }
   })
 })

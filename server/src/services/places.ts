@@ -2,7 +2,7 @@ import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { restoreCandidatePoints, geocodePlace, googleNearby, fetchAmapFar, dedupe, pickAutoName, newGeoContext, RULES_VERSION, type GeoContext, type PlaceCandidate, type RawRecord } from './geo'
-import { GeoError } from './geoErrors'
+import { GeoError, groupGeocodeError } from './geoErrors'
 import { DAY_SQL, TAKEN_SQL } from './photoFilter'
 import { takenMs } from './days'
 import { usesAmap } from './region'
@@ -469,7 +469,7 @@ export function getPlaceGroup(id: number) {
     baseName: g.baseName,
     favoriteName: g.favoriteName,
     geocodedAt: g.geocodedAt,
-    geocodeError: g.geocodeError,
+    ...groupGeocodeError(g.geocodeError),
     incomplete: g.incomplete === 1,
     farFetchedAt: g.farFetchedAt,
     startTime: g.startTime,

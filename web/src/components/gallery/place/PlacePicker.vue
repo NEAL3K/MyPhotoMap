@@ -42,7 +42,7 @@
       <p v-for="w in searched.warnings" :key="w" class="pe-hint pe-err">{{ w }}</p>
       <p v-if="!searched.results.length" class="pe-hint" role="status">{{ ui('没有找到') }}</p>
     </template>
-    <div v-if="!q && !center" class="pe-links">
+    <div v-if="$slots.default && !q && !center" class="pe-links">
       <slot />
     </div>
   </div>

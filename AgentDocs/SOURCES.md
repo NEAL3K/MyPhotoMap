@@ -81,6 +81,7 @@
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
 | 候选坐标、同时段拍摄参考 | `server/src/services/geo.ts` 在线和原文共用解析，`places.ts` 的 `captureReferences` 按两组最近一对照片的拍摄时刻差选前后两小时内最近三组，组中心来自有效坐标 | 地点对话框右栏和地图 | 行为：`place-fill.test.ts` |
 | 地点对话框的默认勾选、未保存判断、保存方式和修改标记 | `web/src/components/gallery/placeScope.ts`（`defaultPicked`、`placeDraft`、`planGroupSave`、`changeText`） | 地点对话框：打开、换地点组、保存后、「保存」的提示 | 行为：`place-scope.test.ts` |
+| 地点对话框撤掉手填内容的范围、按钮、警告与结果 | 仅有地名时由 `placeScope.ts` 的 `planRestore` 决定范围。有手动坐标时清除勾选照片手填的位置和名字。`web/src/components/gallery/place/restoreText.ts` 中的 `groupRestore`、`fillRestore`、`restoreButton`、`restoreResult`、`restoreFailure` 统一生成提示，只按本次提交的照片核对结果。撤掉和撤销失败通过 `placeText.ts` 的 `placeActionFailure` 附上已知原因 | 地点对话框「全部」与「未标地点」、只写名字的行、从查看器打开的已填地点照片 | `place-fill.test.ts`、`place-scope.test.ts` |
 | 地点显示哪个名字（单张手动 → 常用地点 → 整组手动 → 填地点时的名字 → 自动 → 城市，例外看 `placeNameMode`） | `server/src/services/placeName.ts`。照片的最终地名写进 `photos.locationName`、被常用地点替换掉的原地名写进 `placeOriginalName`（`places.ts` 的 `resolvePhotos`），地点组的名字随地点组接口的 `name` 给出，地名来源是 `PLACE_SOURCE_SQL`。界面和命令行直接读；只写了名字、没有坐标的照片也有地名 | 画廊、查看器、相册内页、地点对话框、分面、查询结果、建议起名 | 行为：`photo-labels.test.ts` |
 | 地图语言和点选地名 | `useMapCommon.ts` 的 `mapLanguage`，`mapPick.ts` 的 `renderedPoi` 按地图语言取名称，缺少译名用原名 | 地图、地点窗口 | `place-choices.test.ts` |
 | 界面语言（没选过、跟随系统、中文、English） | `web/src/composables/uiText.ts` 的 `observeLanguage` 定出 `isEnglish`；界面文字经同文件的 `ui`、`uiLabel`、`photoCountText` 等取，英文词条在 `translations` 和 `web/src/locales/`。地图标注不读它，另由 `mapLanguage` 决定 | 全部界面文字、设置「通用 → 界面语言」 | 行为：`ui-language-setting.test.ts`、`ui-language.test.ts`；防漏接：`ui-copy.test.ts` 检查模板静态文字和词条占位符 |
@@ -101,7 +102,7 @@
 | 操作时间（移出、忽略、启动） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、命令行 | 行为：`capture-time.test.ts` |
 | 地点组是否待取地名（没查过，或上次请求出错） | `server/src/services/places.ts` 的 `PENDING_SQL`；地点组接口给出 `incomplete`，图库接口给出 `pendingGroups`，界面不自己判断 | 查询地名的目标与估算、地点对话框「未完成」、图库窗口的待取数 | 行为与防绕过：`filter-single-source.test.ts` |
 | 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |
-| 地图服务的失败算哪一类、给人看的原因 | `server/src/services/geoErrors.ts`（保存密钥的检查结果在 `geo.ts` 的 `checkApiKey`） | 查询任务停队、任务结果、地点对话框、保存密钥 | 行为：`geocode-errors.test.ts` |
+| 地图服务失败的分类和提示 | `server/src/services/geoErrors.ts` 负责错误分类，保存密钥时用 `geo.ts` 的 `checkApiKey`。`groupGeocodeError` 按服务端的错误表区分密钥类型、IP 限制、账号、结算与服务状态，将已知原因转换为 `geocodeFailure` 标识，移除账号和错误码，无法识别时返回 `unknown`。`web/src/components/gallery/place/placeText.ts` 的 `lastLookupError` 按标识和界面语言生成提示，不显示原文。`lookupRefresh.ts` 在查询完成后重读当前库的列表和详情，不重复请求地图服务 | 查询任务停队、任务结果、地点对话框和保存密钥 | `geocode-errors.test.ts`、`place-lookup.test.ts` |
 | 外部接口的用量、限额、周期（按天还是按月）和重置时间 | `server/src/services/apiUsage.ts`（`SKUS`、`usedCount`、`nextResetAt`）；默认限额在 `config.ts` 的 `resolveApiLimits` | 发请求前的检查、额度用完的提示、设置页、用量估算、命令行 | 行为：`api-usage.test.ts` |
 | 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
 | 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
