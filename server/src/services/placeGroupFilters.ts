@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { getDB } from '../db'
+import { ApiError } from '../utils/apiError'
 import { validateFilter, type PhotoFilter } from './photoFilter'
 
 type Member = { id: string; placeGroupId: number | null }
@@ -32,7 +33,41 @@ type Change = {
   check: number[]
   expected: string
 }
-export type FilterUndo = { changes: Change[]; anchors: [number, string][] }
+export type FilterUndo = {
+  changes: Change[]
+  anchors: [number, string][]
+  // place_groups.id 自增。只需一个边界就能区分原有邻组和纠偏后才重建的组。
+  lastGroupId?: number
+  residents?: [number, string, string][]
+}
+
+// 原组拆到已有邻组时，按原条件把本批移入的成员并入邻组规则。
+// 邻组没选过就只收名单；原本整组或带排除项时仍自动收录。
+function mergeNeighbours(neighbours: Move[], ranges: Change['before'], ids: number[], scopes: Record<number, Scope>) {
+  const sources = new Map(ranges.map(r => [r.gid, r]))
+  const targets = new Map<number, { open: boolean; photos: Set<string> }>()
+  for (const { id, from, to } of neighbours) {
+    const source = sources.get(from)
+    const include = source && source.index >= 0 && (!source.scope ||
+      (Array.isArray(source.scope) ? source.scope.includes(id) : !source.scope.exclude.includes(id)))
+    let target = targets.get(to)
+    if (!target) {
+      const scope = scopes[to]
+      target = { open: ids.includes(to) && !Array.isArray(scope), photos: new Set(Array.isArray(scope) ? scope : scope?.exclude) }
+      targets.set(to, target)
+    }
+    if (target.open) {
+      if (include) target.photos.delete(id)
+      else target.photos.add(id)
+    } else if (include) target.photos.add(id)
+  }
+  for (const [gid, { open, photos }] of targets) {
+    if (photos.size) {
+      if (!ids.includes(gid)) ids.push(gid)
+      scopes[gid] = open ? { exclude: [...photos] } : [...photos]
+    } else delete scopes[gid]
+  }
+}
 
 // 未选、整组、指定成员、排除成员是四种不同条件，与当前有几张照片无关。
 function range(f: PhotoFilter, gid: number) {
@@ -56,12 +91,27 @@ function saveFilter(table: Change['table'], id: number, filter: PhotoFilter) {
   else db.prepare('UPDATE dismissed_suggestions SET filter = ? WHERE id = ?').run(json, id)
 }
 
+function groupMembers(touched: Set<number>) {
+  const members = new Map<number, string[]>()
+  const rows = getDB().prepare('SELECT id, placeGroupId FROM photos WHERE placeGroupId IN (SELECT value FROM json_each(?)) ORDER BY id')
+    .iterate(JSON.stringify([...touched])) as Iterable<{ id: string; placeGroupId: number }>
+  for (const { id, placeGroupId: gid } of rows) {
+    if (!members.has(gid)) members.set(gid, [])
+    members.get(gid)!.push(id)
+  }
+  return members
+}
+
+function membersDigest(ids: string[]) {
+  return createHash('sha256').update(JSON.stringify(ids)).digest('base64url')
+}
+
 /**
  * 照片重新分组后，在填地点的事务里接回相册和忽略范围。
  * 原组还有照片时，普通的部分纠偏不改条件。整组拆开时按实际去向展开；
  * 并入已有组时按照片区分双方，不能直接把两组的筛选范围合成一个。
  */
-export function moveGroupFilters(before: Map<string, Member>, after: Member[]) {
+export function moveGroupFilters(before: Map<string, Member>, after: Member[], lastGroupId: number) {
   const db = getDB()
   const exists = db.prepare('SELECT 1 FROM place_groups WHERE id = ?')
   const alive = new Map<number, boolean>()
@@ -69,7 +119,7 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[]) {
     if (!alive.has(id)) alive.set(id, !!exists.get(id))
     return alive.get(id)
   }
-  const undo: FilterUndo = { changes: [], anchors: [] }
+  const undo: FilterUndo = { changes: [], anchors: [], lastGroupId, residents: [] }
   const moves: Move[] = [], partial: Move[] = []
   const touched = new Set<number>()
   for (const { id, placeGroupId: to } of after) {
@@ -89,13 +139,8 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[]) {
   if (!touched.size) return { undo, albumsChanged }
 
   const leaving = new Map(partial.map(m => [m.id, m.from]))
-  const members = new Map<number, string[]>()
-  const rows = db.prepare('SELECT id, placeGroupId FROM photos WHERE placeGroupId IN (SELECT value FROM json_each(?)) ORDER BY id')
-    .iterate(JSON.stringify([...touched])) as Iterable<{ id: string; placeGroupId: number }>
-  for (const { id, placeGroupId: gid } of rows) {
-    if (!members.has(gid)) members.set(gid, [])
-    members.get(gid)!.push(id)
-  }
+  const members = groupMembers(touched)
+  const entering = new Set([...partial, ...moves].map(m => m.id))
 
   for (const table of ['albums', 'dismissed_suggestions'] as const) {
     const filters = db.prepare(`SELECT id, filter FROM ${table} WHERE filter LIKE '%"placeGroupIds"%'`).all() as Stored[]
@@ -109,13 +154,18 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[]) {
         // 上次并组后，条件可能只收录组里的一部分。这个范围整体移走，等同于原组变空。
         const scope = f.placeGroupScopes?.[gid]
         if (Array.isArray(scope) && scope.every(photo => leaving.get(photo) === gid)) follow.add(gid)
+        // 排除名单之外的原成员全都移走，只留下被排除的照片时也跟随。
+        if (scope && !Array.isArray(scope) && partial.some(m => m.from === gid && membership.includes(gid, m.id))) {
+          const remaining = members.get(gid)?.filter(id => !entering.has(id))
+          if (remaining?.length && remaining.every(id => !membership.includes(gid, id))) follow.add(gid)
+        }
       }
       const changes = [...moves]
       for (const move of partial) {
         const targetOnly = selected.has(move.to) && !membership.includes(move.from, move.id)
         if (follow.has(move.from) || targetOnly) changes.push(move)
       }
-      const next = changes.length ? remap(f, changes, members, membership) : f
+      const next = changes.length ? remap(f, changes, members, membership, follow) : f
       const ids = f.placeGroupIds
       const check = [...new Set([...ids, ...(next.placeGroupIds ?? [])])].filter(id => touched.has(id))
       const old = check.filter(gid => !groupExists(gid) || JSON.stringify(range(f, gid)) !== JSON.stringify(range(next, gid)))
@@ -135,12 +185,16 @@ export function moveGroupFilters(before: Map<string, Member>, after: Member[]) {
   for (const gid of new Set(undo.changes.flatMap(c => c.check))) {
     const anchor = moved.get(gid) ?? members.get(gid)?.[0]
     if (anchor) undo.anchors.push([gid, anchor])
+    // 另一个窗口可能把目标组原有成员整批移走。只留一个定位点及摘要，不能凭一张照片认领新组。
+    if (moved.has(gid) && gid <= lastGroupId) {
+      const residents = members.get(gid)?.filter(id => !entering.has(id))
+      if (residents?.length) undo.residents!.push([gid, residents[0], membersDigest(residents)])
+    }
   }
   return { undo, albumsChanged }
 }
 
 export function restoreGroupFilters(undo: FilterUndo, before: Map<string, Member>, states: Member[], after: Member[]) {
-  if (!undo.changes.length) return false
   const db = getDB()
   const groupOf = db.prepare('SELECT placeGroupId FROM photos WHERE id = ?').pluck()
   const exists = db.prepare('SELECT 1 FROM place_groups WHERE id = ?')
@@ -155,41 +209,87 @@ export function restoreGroupFilters(undo: FilterUndo, before: Map<string, Member
   const resolve = (gid: number) => current.get(gid) ?? gid
   const original = new Map(states.map(s => [s.id, s.placeGroupId]))
   const restored = new Map<number, Set<number>>()
-  for (const { id, placeGroupId } of after) {
+  const neighbours: Move[] = [], deleted: Move[] = []
+  const gone = new Set([...leaving].filter((id): id is number => id != null && !exists.get(id)))
+  for (const { id, placeGroupId: to } of after) {
+    if (to == null) continue
+    const from = before.get(id)?.placeGroupId
+    if (from != null && gone.has(from)) deleted.push({ id, from, to })
     const old = original.get(id)
-    if (old == null || placeGroupId == null) continue
+    if (old == null) continue
     if (!restored.has(old)) restored.set(old, new Set())
-    restored.get(old)!.add(placeGroupId)
+    if (to !== resolve(old) && to <= (undo.lastGroupId ?? 0)) neighbours.push({ id, from: old, to })
+    else restored.get(old)!.add(to)
+  }
+  if (!undo.changes.length && !deleted.length && !neighbours.length) return false
+
+  // 乱序撤销时，原目标组可能刚被删空，原有成员已被另一次操作整体移到别处。
+  const relocated = new Map<number, number | null>()
+  for (const [gid, anchor, digest] of undo.residents ?? []) {
+    if (!gone.has(resolve(gid))) continue
+    relocated.set(resolve(gid), null)
+    const actual = groupOf.get(anchor) as number | null
+    if (actual == null) continue
+    const all = groupMembers(new Set([actual])).get(actual)
+    if (all && membersDigest(all) === digest) relocated.set(resolve(gid), actual)
   }
 
+  const members = groupMembers(new Set(deleted.map(m => m.to)))
+  const affected = new Set([...gone, ...neighbours.map(m => m.to)])
   let albumsChanged = false
-  for (const { table, id, before: ranges, check, expected } of undo.changes) {
-    const row = db.prepare(table === 'albums' ? 'SELECT id, filter FROM albums WHERE id = ?'
-      : 'SELECT id, filter FROM dismissed_suggestions WHERE id = ?').get(id) as Stored | undefined
-    const f = readFilter(row)
-    if (!f?.placeGroupIds || fingerprint(f, check.map(resolve)) !== expected) continue
-    // 只替换本次改动的范围，后加的地点和日期等其他筛选沿用当前值。
-    const remove = new Set(ranges.map(r => resolve(r.gid)))
-    const ids = f.placeGroupIds.filter(gid => !remove.has(gid))
-    const scopes = { ...f.placeGroupScopes }
-    for (const gid of remove) delete scopes[gid]
-    for (const { gid, index, scope } of ranges) {
-      if (index < 0) continue
-      const targets = restored.get(gid) ?? [resolve(gid)]
-      for (const actual of targets) {
-        if (ids.includes(actual)) continue
-        ids.splice(index, 0, actual)
-        if (scope) scopes[actual] = scope
+  for (const table of ['albums', 'dismissed_suggestions'] as const) {
+    const changes = new Map(undo.changes.filter(c => c.table === table).map(c => [c.id, c]))
+    if (!changes.size && !affected.size) continue
+    const rows = db.prepare(`SELECT id, filter FROM ${table} WHERE filter LIKE '%"placeGroupIds"%'`).all() as Stored[]
+    for (const row of rows) {
+      const f = readFilter(row)
+      if (!f?.placeGroupIds) continue
+      const change = changes.get(row.id)
+      const match = change && fingerprint(f, change.check.map(resolve)) === change.expected
+      if (!match && !f.placeGroupIds.some(gid => affected.has(gid))) continue
+      // 先恢复没有另改的范围，再处理后来新建、加选或改选的条件。只有本次删空的组才需要跟随。
+      const ranges = match ? change.before : []
+      const remove = new Set(ranges.map(r => resolve(r.gid)))
+      const ids = f.placeGroupIds.filter(gid => !remove.has(gid))
+      const scopes = { ...f.placeGroupScopes }
+      for (const gid of remove) delete scopes[gid]
+      for (const { gid, index, scope } of ranges) {
+        if (index < 0) continue
+        for (const actual of restored.get(gid) ?? [resolve(gid)]) {
+          if (ids.includes(actual)) continue
+          ids.splice(index, 0, actual)
+          if (scope) scopes[actual] = scope
+        }
       }
+      if (match) {
+        for (const [old, actual] of relocated) {
+          const i = ids.indexOf(old)
+          if (i < 0) continue
+          // 两个窗口乱序撤销，原目标组又有别的成员时无法确认对应关系。
+          // 不猜收录范围，整批回滚，仍可先撤销后一次操作。
+          if (actual == null || ids.includes(actual)) throw new ApiError(409, '照片的地点已修改，无法撤销')
+          ids[i] = actual
+          if (scopes[old]) scopes[actual] = scopes[old]
+          delete scopes[old]
+        }
+      }
+      const migrate = deleted.filter(m => ids.includes(m.from))
+      const migrating = new Set(migrate.map(m => m.id))
+      // 后加的条件若本来就选中这张仍在邻组的照片，不能额外排除它。
+      const incoming = neighbours.filter(m => !migrating.has(m.id) && (match || before.get(m.id)?.placeGroupId !== m.to))
+      if (incoming.length) mergeNeighbours(incoming, ranges, ids, scopes)
+      if (!ids.length) continue
+      let next = validateFilter({ ...f, placeGroupIds: ids, placeGroupScopes: Object.keys(scopes).length ? scopes : undefined })
+      if (migrate.length) next = remap(next, migrate, members, groupMembership(next))
+      if (JSON.stringify(f) === JSON.stringify(next)) continue
+      saveFilter(table, row.id, next)
+      if (table === 'albums') albumsChanged = true
     }
-    if (!ids.length) continue
-    saveFilter(table, id, validateFilter({ ...f, placeGroupIds: ids, placeGroupScopes: Object.keys(scopes).length ? scopes : undefined }))
-    if (table === 'albums') albumsChanged = true
   }
   return albumsChanged
 }
 
-function remap(f: PhotoFilter, changes: Move[], members: Map<number, string[]>, membership: ReturnType<typeof groupMembership>) {
+function remap(f: PhotoFilter, changes: Move[], members: Map<number, string[]>, membership: ReturnType<typeof groupMembership>, follow?: Set<number>) {
   const from = new Map(changes.map(m => [m.id, m.from]))
   const targets = new Map<number, Set<number>>()
   for (const m of changes) {
@@ -216,7 +316,7 @@ function remap(f: PhotoFilter, changes: Move[], members: Map<number, string[]>, 
         const old = from.get(photo)
         return old != null && membership.open(old)
       }))
-      if (!keep.length && !(open && selected.has(gid) && all.length)) continue
+      if (!keep.length && (follow?.has(gid) || !(open && all.length))) continue
       groups.add(gid)
       if (!open) nextScopes[gid] = keep
       else if (keep.length !== all.length) {

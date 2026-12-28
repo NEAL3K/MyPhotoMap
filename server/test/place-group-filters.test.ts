@@ -600,3 +600,208 @@ test('固定种子多组连续移动、部分清除与逐次撤销，实际命�
     }
   }
 })
+
+// 按拍摄顺序一次分组，b 离两个锚点都不到 200 米，但 c 离 a 已超过 200 米。
+function adjacent() {
+  getDB().exec(`DELETE FROM place_groups;
+    UPDATE photos SET placeGroupId = NULL,
+    latitude = CASE id WHEN 'b' THEN 10.0016 WHEN 'c' THEN 10.0028 ELSE latitude END`)
+  assignPlaceGroups()
+  assert.equal(group('a'), group('b'))
+  assert.notEqual(group('a'), group('c'))
+}
+
+test('原组重建时一张回到邻组，只接回该张，邻组原有的条件仍独立', () => {
+  adjacent()
+  const a = group('a'), c = group('c')
+  const source = pair(), neighbour = pair([c]), both = pair([a, c]), other = pair([group('d')])
+  const fixed = pair([a, c], { placeGroupScopes: { [a]: ['b'], [c]: ['c'] } })
+  const limited = pair([a, c], { placeGroupScopes: { [a]: { exclude: ['b'] }, [c]: { exclude: ['c'] } } })
+  const { previous } = fillPlaces([move(13)])
+  restoreFills(previous)
+  assert.equal(group('b'), c)
+  assert.notEqual(group('a'), c)
+  source.check(['a', 'b'])
+  neighbour.check(['c'])
+  both.check(['a', 'b', 'c'])
+  fixed.check(['b', 'c'])
+  limited.check(['a'])
+  assert.deepEqual(source.current().placeGroupScopes, { [c]: ['b'] })
+  scanNew('f', 10.0028)
+  scanNew('g', 10)
+  source.check(['a', 'b', 'g'])
+  neighbour.check(['c', 'f'])
+  both.check(['a', 'b', 'c', 'f', 'g'])
+  fixed.check(['b', 'c'])
+  limited.check(['a', 'f', 'g'])
+  other.check(['d'])
+})
+
+test('纠偏期间原处重建的组继续自动收，原有邻组仍只接回原成员', () => {
+  adjacent()
+  const p = pair()
+  const { previous } = fillPlaces([move(13)])
+  scanNew('n', 10)
+  restoreFills(previous)
+  assert.equal(group('a'), group('n'))
+  assert.equal(group('b'), group('c'))
+  scanNew('f', 10.0028)
+  scanNew('g', 10)
+  p.check(['a', 'b', 'g', 'n'])
+})
+
+test('撤销删空临时组后，新选、加选、改选名单及新忽略建议都接到实际去向', () => {
+  const extra = pair([group('c')]), changed = pair()
+  const { previous } = fillPlaces([move(13)])
+  const temp = group('a')
+  const fresh = pair([temp])
+  updateAlbum(extra.id, { filter: { ...extra.current(), dateTo: '2026-02-02', placeGroupIds: [group('c'), temp] } })
+  updateAlbum(changed.id, { filter: { ...changed.current(), placeGroupScopes: { [temp]: ['a'] } } })
+  const manual = pair([temp])
+  addPhotos(manual.id, { ids: ['d'] })
+  removePhotos(manual.id, { ids: ['a'] })
+  assert.equal(restoreFills(previous).albumsChanged, true)
+  fresh.check(['a', 'b'])
+  const ids = (id: number) => listAlbumPhotos(id).photos.map(p => p.id).sort()
+  assert.deepEqual(ids(extra.id), ['a', 'b', 'c'])
+  assert.equal(extra.current().dateTo, '2026-02-02')
+  assert.deepEqual(ids(changed.id), ['a'])
+  assert.deepEqual(ids(manual.id), ['b', 'd'])
+  assert.deepEqual(queryPhotoIds(changed.ignored()).ids.sort(), ['a', 'b'])
+  for (const p of [fresh, changed, extra, manual]) {
+    for (const filter of [p.current(), p.ignored()]) {
+      assert.ok(!filter.placeGroupIds!.includes(temp))
+      assert.equal(filter.placeGroupScopes?.[temp], undefined)
+    }
+  }
+})
+
+test('保存时没有任何相册或忽略项，撤销仍接回后来新选的组，未删空的组保持原选择', () => {
+  const one = fillPlaces([move(13)])
+  const fresh = pair()
+  restoreFills(one.previous)
+  fresh.check(['a', 'b'])
+  const two = fillPlaces([move(14)])
+  const later = pair()
+  scanNew('n', 14)
+  restoreFills(two.previous)
+  later.check(['n'])
+  fresh.check(['a', 'b'])
+})
+
+test('坏撤销记录拒绝恢复，下一次正常保存只清理本前缀坏记录，其他操作照常撤销', () => {
+  const db = getDB()
+  const p = pair()
+  const { previous } = fillPlaces([move(13)])
+  const key = db.prepare("SELECT key FROM settings WHERE key GLOB 'placeFillUndo:v1:*' ORDER BY rowid DESC LIMIT 1").pluck().get()
+  const stored = db.prepare('SELECT value FROM settings WHERE key = ?').pluck()
+  const record = JSON.parse(stored.get(key) as string)
+  const invalid = [null, '{', 'null', '{}', JSON.stringify({ ...record, created: 'never' }),
+    JSON.stringify({ ...record, undo: { ...record.undo, changes: [] } }),
+    JSON.stringify({ created: Date.now(), undo: { changes: [{ table: 'photos' }], anchors: [] } })]
+  for (const value of invalid) {
+    db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(value, key)
+    conflict(previous)
+    assert.equal(getDB().prepare("SELECT geoLat FROM photos WHERE id = 'a'").pluck().get(), 13)
+    p.check(['a', 'b'])
+  }
+  const insert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
+  const foreign = 'placeFillUndo:v2:untouched'
+  insert.run(foreign, '{')
+  invalid.forEach((v, i) => insert.run('placeFillUndo:v1:bad' + i, v))
+  const next = fillPlaces([move(14, ['c'])])
+  assert.equal(stored.get(key), undefined)
+  assert.equal(stored.get(foreign), '{')
+  assert.equal(db.prepare("SELECT count(*) FROM settings WHERE key GLOB 'placeFillUndo:v1:bad*'").pluck().get(), 0)
+  restoreFills(next.previous)
+  assert.equal(db.prepare("SELECT geoLat FROM photos WHERE id = 'c'").pluck().get(), 11)
+})
+
+for (const reverse of [true, false]) {
+  test(`排除迁入照片后，原成员全部移走并随行，${reverse ? '逆序' : '乱序'}撤销仍收原照片`, () => {
+    const a = pair(), b = pair([group('c')]), both = pair([group('a'), group('c')])
+    const first = fillPlaces([move(11)])
+    const second = fillPlaces([move(13, ['c'])])
+    b.check(['c'])
+    a.check(['a', 'b'])
+    both.check(['a', 'b'])
+    restoreFills((reverse ? second : first).previous)
+    b.check(['c'])
+    restoreFills((reverse ? first : second).previous)
+    scanNew('x', 11)
+    scanNew('y', 10)
+    b.check(['c', 'x'])
+    a.check(['a', 'b', 'y'])
+    both.check(['a', 'b', 'c', 'x', 'y'])
+  })
+}
+
+test('排除之外还有原成员时部分移动不跟随，全部移走后新组收同次补导', () => {
+  const b = pair([group('c')])
+  fillPlaces([move(11)])
+  scanNew('x', 11)
+  const partial = fillPlaces([move(13, ['c'])])
+  b.check(['x'])
+  restoreFills(partial.previous)
+  fillPlaces([move(13, ['c', 'x'])])
+  scanNew('y', 13)
+  scanNew('z', 11)
+  b.check(['c', 'x', 'y'])
+})
+
+test('乱序撤销无法定位两地都选的原成员时整批回滚，仍可正常逆序撤销', () => {
+  const b = pair([group('c')]), both = pair([group('a'), group('c')])
+  const first = fillPlaces([move(11)])
+  const second = fillPlaces([move(13, ['c'])])
+  scanNew('x', 13)
+  const original = both.current()
+  conflict(first.previous)
+  assert.deepEqual(both.current(), original)
+  both.check(['a', 'b'])
+  b.check(['c', 'x'])
+  assert.equal(getDB().prepare("SELECT geoLat FROM photos WHERE id = 'a'").pluck().get(), 11)
+  restoreFills(second.previous)
+  restoreFills(first.previous)
+  both.check(['a', 'b', 'c'])
+  b.check(['c'])
+})
+
+test('改到相邻组后新建的相册，撤销时没有离开该组的照片仍在', () => {
+  adjacent()
+  const original = pair([group('c')])
+  const { previous } = fillPlaces([move(10.0028)])
+  const fresh = pair([group('c')])
+  restoreFills(previous)
+  original.check(['c'])
+  fresh.check(['b', 'c'])
+})
+
+test('临时组全部排除的条件仍不匹配原照片，撤销删组后继续收录同次补导', () => {
+  const { previous } = fillPlaces([move(13)])
+  const temp = group('a')
+  const empty = pair([temp], { placeGroupScopes: { [temp]: { exclude: ['a', 'b'] } } })
+  restoreFills(previous)
+  empty.check([])
+  assert.deepEqual(empty.current().placeGroupIds, [group('a')])
+  scanNew('x', 10)
+  empty.check(['x'])
+})
+
+test('同库升级前有效的撤销仍能使用，旧记录里的非法范围拒绝恢复', () => {
+  const db = getDB()
+  const p = pair([group('a')], { placeGroupScopes: { [group('a')]: ['b'] } })
+  const { previous } = fillPlaces([move(13)])
+  const { key, value } = db.prepare("SELECT key, value FROM settings WHERE key GLOB 'placeFillUndo:v1:*' ORDER BY rowid DESC LIMIT 1").get() as { key: string; value: string }
+  const { created, undo: { changes, anchors } } = JSON.parse(value)
+  const save = (v: unknown) => db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(JSON.stringify(v), key)
+  const legacy = { created, undo: { changes, anchors } }
+  const invalid = structuredClone(legacy)
+  invalid.undo.changes[0].before[0].scope = []
+  save(invalid)
+  conflict(previous)
+  save(legacy)
+  fillPlaces([move(14, ['c'])])
+  restoreFills(previous)
+  p.check(['b'])
+  conflict(previous)
+})

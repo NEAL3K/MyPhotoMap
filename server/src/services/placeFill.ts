@@ -185,7 +185,7 @@ export function fillPlaces(items: FillItem[]): FillResult {
       if (changed.length) resolvePhotos({ ids: changed })
     }
     const updated = placePatches(ids)
-    const { undo, albumsChanged } = moveGroupFilters(rows, updated)
+    const { undo, albumsChanged } = moveGroupFilters(rows, updated, fresh)
     previous[0].manualRevision = manualRevision(load(ids))
     rememberFill(previous, undo)
     return { updated, previous, albumsChanged }
