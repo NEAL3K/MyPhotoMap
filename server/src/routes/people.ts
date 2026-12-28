@@ -3,7 +3,7 @@ import { requireToken } from '../middleware/auth'
 import { checkFaceService, cleanFaceKey, FaceServiceError, getFaceAddress, getFaceService, normalizeFaceAddress, saveFaceService, type FaceService } from '../services/faceClient'
 import { analyseAgain, clearFaces, pausePeople, peopleStatus, resumeFaceTask, startPeople } from '../services/faceTask'
 import {
-  addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, hidePeople, lastOp, listCandidates, listLoose, listPeople, mergePeople, personDetail,
+  addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, hidePeople, historyFaces, lastOp, listCandidates, listHistory, listLoose, listPeople, mergePeople, personDetail,
   photoFaces, rejectFaces, renamePerson, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
 } from '../services/people'
 import { broadcastEvent } from '../services/websocket'
@@ -73,6 +73,8 @@ peopleRouter.post('/clear', requireToken, route(async (req, res) => {
 
 peopleRouter.get('/', route((_req, res) => res.json(listPeople())))
 peopleRouter.get('/loose', route((req, res) => res.json(listLoose(Math.min(Math.max(Number(req.query.limit) || 60, 1), 5000)))))
+peopleRouter.get('/history', route((_req, res) => res.json(listHistory())))
+peopleRouter.get('/history/:id/faces', route((req, res) => res.json(historyFaces(req.params.id))))
 // 只查不改；脸的编号可能很多，放在请求体里
 peopleRouter.post('/similar', requireToken, route((req, res) => res.json(similarPeople(req.body ?? {}))))
 peopleRouter.post('/shared', requireToken, route((req, res) => res.json(sharedPhotos(req.body?.ids))))

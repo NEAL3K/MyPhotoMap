@@ -83,4 +83,14 @@ export const renamePerson = (id: number, name: string) => send('PATCH', `/${id}`
 export const mergePeople = (ids: number[], into: number) => send('POST', '/merge', { ids, into })
 export const unmergePerson = (id: number) => send('POST', `/${id}/unmerge`)
 export const hidePeople = (ids: number[], hidden: boolean) => send('POST', '/hide', { ids, hidden })
+/** 撤销历史：当时的名字和代表脸，之后改名、合并都不变。旧记录里推不出来的数量为空 */
+type HistoryPerson = { id: number; name: string | null; cover: string | null }
+export type HistoryItem = {
+  id: number
+  kind: string
+  at: string
+  detail: { from: HistoryPerson[]; to: HistoryPerson | null; made: boolean; names: [string | null, string | null] | null; faces: number | null; photos: number | null } | null
+}
+export const fetchHistory = () => get<{ limit: number; items: HistoryItem[] }>('/history')
+export const fetchHistoryFaces = (opId: number) => get<FaceItem[]>(`/history/${opId}/faces`)
 export const undoOp = (opId: number) => send('POST', '/undo', { opId })

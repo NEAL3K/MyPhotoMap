@@ -58,6 +58,7 @@ const messages = new Map([
   ['请填写名字', 'Enter a name'],
   ['名字最多 40 个字', 'Names can have up to 40 characters'],
   ['之后又有改动，无法撤销这一步', 'Later changes prevent undoing this step'],
+  ['这一步已不在撤销历史里', 'This step is no longer in the undo history'],
   ['请先选择人脸', 'Select faces first'],
   ['人脸已更新，请重新选择', 'Faces were updated. Select them again.'],
   ['同一张照片里的两张脸不能是同一个人', 'Two faces in the same photo cannot be the same person'],

@@ -403,6 +403,138 @@ describe('重新识别和重启', () => {
   })
 })
 
+describe('撤销历史', () => {
+  const who = (w: { name: string | null } | null) => w && (w.name ?? '匿名')
+  /** 去掉时间和编号，只看做了什么 */
+  const told = () => people.listHistory().items.map(({ kind, detail: d }) => d && [kind, d.from.map(who), who(d.to), d.faces, d.photos])
+  const photosAt = (i: number) => people.historyFaces(people.listHistory().items[i].id).map((f) => f.photoId).sort()
+  /** 甲（a1–a4）混进了乙（b1–b3），另有一张零散的 x */
+  async function mixed(): Promise<number> {
+    for (const id of ['a1', 'a2', 'a3', 'a4']) await shot(id, [vec(0)])
+    for (const id of ['b1', 'b2', 'b3']) await shot(id, [vec(1)])
+    await shot('x', [vec(5)])
+    const [a, b] = [face('a1').personId!, face('b1').personId!]
+    await people.mergePeople([a, b], a)
+    return a
+  }
+
+  it('每一步写明是谁、动了几张脸；之后改名、合并不影响以前的记录', async () => {
+    const a = await mixed()
+    const { personId: b } = await people.assignFaces(refsOf(a, 'b1', 'b2', 'b3'), { unnamed: true })
+    await people.renamePerson(b, '乙')
+    await people.assignFaces(refsOf(a, 'a4'), { personId: b })
+    await people.renamePerson(b, '丙')
+    await people.assignFaces([face('x').ref], { name: '丁' })
+    await people.addPhotoPerson('a1', { personId: b })
+    await people.hidePeople([a, b], true)
+    await people.rejectFaces(refsOf(a, 'a3'))
+    const expected = [
+      ['reject', ['匿名'], null, 1, 1],
+      ['hide', ['匿名', '丙'], null, null, 7],
+      ['assign', [], '丙', 0, 1],
+      ['assign', [], '丁', 1, 1],
+      ['rename', [], '丙', null, 4],
+      ['assign', ['匿名'], '乙', 1, 1],
+      ['rename', [], '乙', null, 3],
+      ['split', ['匿名'], '匿名', 3, 3],
+      ['merge', ['匿名'], '匿名', null, 7],
+    ]
+    assert.deepEqual(told(), expected)
+    const items = people.listHistory().items
+    assert.deepEqual([items[4].detail!.names, items[6].detail!.names], [['乙', '丙'], [null, '乙']])
+    assert.deepEqual(items.map((i) => i.detail!.made), [false, false, false, true, false, false, false, true, false])
+    // 代表脸：移走以后的甲用留下的脸，新人物用移过去的脸
+    const cover = (w: { cover: string | null } | null) => getDB().prepare('SELECT photoId FROM face_marks WHERE id = ?').pluck().get(Number(w!.cover!.slice(1))) as string
+    assert.match(cover(items[7].detail!.from[0]), /^a/)
+    assert.match(cover(items[7].detail!.to), /^b/)
+    assert.deepEqual([photosAt(7), photosAt(5), photosAt(1)], [['b1', 'b2', 'b3'], ['a4'], []])
+
+    await people.mergePeople([b, a], b).catch(() => {}) // 同图时会被拦下，不影响历史
+    await people.renamePerson(face('x').personId, '戊')
+    await regroup()
+    assert.deepEqual(told().slice(-9), expected, '改名、重新分组、重启以后仍是当时的内容')
+  })
+
+  it('从「可能遗漏」排除、取消排除、撤销合并、去掉照片里的人，也都写明是谁', async () => {
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    for (const id of ['b1', 'b2', 'b3']) await shot(id, [vec(1)])
+    await shot('side', [mix(0, 3, 0.5, 0.5)])
+    const [a, b] = [face('a1').personId!, face('b1').personId!]
+    await people.renamePerson(a, '甲')
+    await people.rejectFaces([face('side').ref, face('b1').ref], a)
+    await people.allowPerson(face('side').ref, a)
+    await people.mergePeople([a, b], a)
+    await people.unmergePerson(b)
+    await shot('back', [])
+    await people.addPhotoPerson('back', { personId: a })
+    await people.settleMark(people.photoFaces('back').loose[0].ref, false)
+    assert.deepEqual(told(), [
+      ['remove', [], '甲', 0, 1],
+      ['assign', [], '甲', 0, 1],
+      ['unmerge', ['甲'], '匿名', null, 3],
+      ['merge', ['匿名'], '甲', null, 6],
+      ['allow', [], '甲', 1, 1],
+      ['reject', [], '甲', 2, 2],
+      ['rename', [], '甲', null, 3],
+    ])
+  })
+
+  it('旧记录补上能确定的内容，不确定的数量留空；库里的归属不变，照样能逐步撤销', async () => {
+    const a = await mixed()
+    const { personId: b } = await people.assignFaces(refsOf(a, 'b1', 'b2', 'b3'), { unnamed: true })
+    await people.renamePerson(b, '乙')
+    await people.assignFaces(refsOf(a, 'a4'), { personId: b })
+    await people.renamePerson(b, '丙')
+    await people.hidePeople([a], true)
+    const live = told()
+    const db = getDB()
+    const dump = () => ['people', 'face_marks', 'face_exclusions', 'faces'].map((t) => db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all())
+    const kept = dump()
+    db.exec('UPDATE people_ops SET detail = NULL')
+    assert.deepEqual(told(), live.map(() => null))
+    people.describeOldOps()
+    assert.deepEqual(dump(), kept)
+    const personal = new Set(['merge', 'rename', 'hide'])
+    assert.deepEqual(told(), live.map((d) => (personal.has(d![0] as string) ? [...d!.slice(0, 4), null] : d)))
+
+    for (let left = people.listHistory().items.length; left; left--) await people.undoOp(people.lastOp()!.id)
+    assert.deepEqual(people.listHistory().items, [])
+  })
+
+  it('旧记录对不上原来的脸时，不猜是谁、动了几张', async () => {
+    for (const id of ['a1', 'a2', 'a3', 'a4']) await shot(id, [vec(0)])
+    for (const id of ['b1', 'b2', 'b3']) await shot(id, [vec(1)])
+    const [a, b] = [face('a1').personId!, face('b1').personId!]
+    await people.assignFaces(refsOf(a, 'a4'), { personId: b })
+    const db = getDB()
+    db.exec("UPDATE people_ops SET detail = NULL, before = json_set(before, '$.faces', json('[]'))")
+    people.describeOldOps()
+    assert.deepEqual(told(), [['assign', [], null, null, null]])
+    assert.deepEqual(photosAt(0), [])
+  })
+
+  it('只留最近 30 步；撤销过再操作也不会少留；已经撤掉、已经过期的不能再撤', async () => {
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    const { id } = people.listPeople()[0]
+    const first = await people.renamePerson(id, '甲0')
+    for (let i = 1; i < 31; i++) await people.renamePerson(id, `甲${i}`)
+    const { limit, items } = people.listHistory()
+    assert.deepEqual([limit, items.length], [30, 30])
+    await assert.rejects(people.undoOp(first.opId), /已不在撤销历史里/)
+    await assert.rejects(people.undoOp(items[1].id), /之后又有改动/)
+    for (let i = 0; i < 5; i++) await people.undoOp(people.lastOp()!.id)
+    await assert.rejects(people.undoOp(items[0].id), /已不在撤销历史里/)
+    assert.equal(people.listPeople()[0].name, '甲25')
+    await people.renamePerson(id, '乙')
+    assert.equal(people.listHistory().items.length, 26)
+    // 同时点两次同一步，只撤一步
+    const last = people.lastOp()!.id
+    const both = await Promise.allSettled([people.undoOp(last), people.undoOp(last)])
+    assert.deepEqual(both.map((r) => r.status), ['fulfilled', 'rejected'])
+    assert.equal(people.listPeople()[0].name, '甲25')
+  })
+})
+
 describe('旧库升级', () => {
   it('没有人物的旧库：补上表，原有照片不变，默认关闭', async () => {
     const { peopleStatus } = await import('../src/services/faceTask')

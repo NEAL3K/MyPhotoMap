@@ -32,6 +32,7 @@ import { tasksRouter } from './routes/tasks'
 import { trashRouter } from './routes/trash'
 import { peopleRouter } from './routes/people'
 import { resumeFaceTask } from './services/faceTask'
+import { describeOldOps } from './services/people'
 import { purgeDeletedPhotos } from './services/deletedPhotos'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
@@ -57,6 +58,7 @@ try {
     })()
   }
   migrateCacheNaming()
+  describeOldOps()
 } catch (e) {
   if (!(e instanceof UpgradeBlockedError)) throw e
   upgradeBlocked = e.message

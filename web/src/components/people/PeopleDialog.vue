@@ -20,9 +20,7 @@
               <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('继续识别') }}</button>
             </template>
           </template>
-          <button v-if="status?.lastOp" type="button" class="top-btn" v-tooltip.bottom="undoTip" :aria-label="undoTip" :disabled="busy" @click="undo(status.lastOp.id)">
-            <UndoIcon />
-          </button>
+          <button v-if="status && !fresh" type="button" class="act-btn" @click="historyOpen = true">{{ ui('撤销历史') }}</button>
           <RowMenu v-if="status && !fresh" :items="menuItems" />
           <button type="button" class="top-btn" :aria-label="ui('关闭人物')" @click="emit('close')">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -53,6 +51,7 @@
 
     <PhotoViewer v-model:photo-id="viewer.id" :photos="viewerPhotos" :face-ref="viewer.ref" nested />
 
+    <UndoHistory v-if="historyOpen" :notify="notify" @close="historyOpen = false" />
     <MergeDialog v-if="merging" :people="merging.people" :shared="merging.shared" :initial="merging.into" :busy="busy" :error="mergeError" @merge="merge(merging.people, $event)" @view="viewShared" @close="merging = null" />
     <PeopleScope v-if="scoping" :selected="status?.folders ?? []" @close="scoping = false" />
     <ConfirmDialog v-if="asking" :title="ask.title" :message="ask.message" :confirm-label="ask.confirm" :danger="asking === 'names'" :busy="busy" :error="askError"
@@ -77,12 +76,12 @@ import ConfirmDialog from '../album/ConfirmDialog.vue'
 import PhotoViewer from '../gallery/PhotoViewer.vue'
 import RowMenu, { type RowMenuItem } from '../library/RowMenu.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
-import UndoIcon from '../trash/UndoIcon.vue'
 import LoosePane from './LoosePane.vue'
 import MergeDialog from './MergeDialog.vue'
 import PeopleGrid from './PeopleGrid.vue'
 import PeopleScope from './PeopleScope.vue'
 import PersonPane from './PersonPane.vue'
+import UndoHistory from './UndoHistory.vue'
 import '../settings/settings.css'
 import '../library/library-buttons.css'
 
@@ -91,24 +90,13 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const { status, error } = usePeople()
 const { notice, notify } = useNotice()
-const { busy, run, undo } = usePeopleActions(notify)
+const { busy, run } = usePeopleActions(notify)
 const { data: people, error: peopleError, load } = usePeopleList(fetchPeople)
 const known = computed(() => people.value ?? [])
 const visible = computed(() => known.value.filter((p) => !p.hidden))
 const hidden = computed(() => known.value.filter((p) => p.hidden))
 
-const UNDO_TIPS: Record<string, () => string> = {
-  assign: () => ui('撤销：移动人脸'),
-  split: () => ui('撤销：拆成新人物'),
-  reject: () => ui('撤销：移出'),
-  allow: () => ui('撤销：取消排除'),
-  rename: () => ui('撤销：改名'),
-  hide: () => ui('撤销：隐藏'),
-  show: () => ui('撤销：取消隐藏'),
-  merge: () => ui('撤销：合并人物'),
-  unmerge: () => ui('撤销：拆开人物'),
-}
-const undoTip = computed(() => (UNDO_TIPS[status.value?.lastOp?.kind ?? ''] ?? (() => ui('撤销')))())
+const historyOpen = ref(false)
 
 // 还没识别过，也没有人物
 const fresh = computed(() => !!status.value && !status.value.enabled && !status.value.hasFaces && !status.value.counts.people)
@@ -514,13 +502,15 @@ html.dark .panel {
 }
 
 @media (max-width: 760px) {
+  /* 放不下时查找框单独一行 */
   .top {
+    flex-wrap: wrap;
     padding: 8px 10px 8px 16px;
   }
   .find {
-    flex: 1;
-    width: 0;
-    margin-left: 4px;
+    order: 1;
+    width: calc(100% - 6px);
+    margin-left: 0;
   }
   .top-end {
     flex: 0 1 auto;

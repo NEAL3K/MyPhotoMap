@@ -508,12 +508,14 @@ export function prepareDB() {
     PRIMARY KEY (markId, personId)
   );
 
-  -- 人物操作记录：before 是操作前的样子（JSON），撤销时据此还原。只留最近一些
+  -- 人物操作记录：before 是操作前的样子（JSON），撤销时据此还原；detail 是当时涉及谁、动了几张脸（JSON），撤销历史里显示，
+  -- 之后改名、合并都不改它。只留最近 30 条
   CREATE TABLE IF NOT EXISTS people_ops (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
     before TEXT NOT NULL,
-    createdAt TEXT NOT NULL
+    createdAt TEXT NOT NULL,
+    detail TEXT
   );
 
   -- 哪些照片用哪个模型分析过。fingerprint 对不上说明原图变了，要重新分析；error 不为空的下次再试
@@ -604,6 +606,7 @@ export function prepareDB() {
   // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
+  if (!(d.prepare('PRAGMA table_info(people_ops)').all() as { name: string }[]).some((c) => c.name === 'detail')) d.exec('ALTER TABLE people_ops ADD COLUMN detail TEXT')
   upgradeFaceGroups(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
 
