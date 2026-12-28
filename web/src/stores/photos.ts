@@ -307,7 +307,7 @@ export const usePhotosStore = defineStore('photos', {
         if (e.type === 'albums-changed') {
           if (e.photo) this.applyMark(e.photo)
         } else if (e.type === 'photos-changed' && e.invalidated) {
-          if (!this.items.length && !this.refreshing && !this.loadFailed) return
+          if (!this.items.length && !this.version && !this.refreshing && !this.loadFailed) return
           this.invalidateLibrary()
           void this.fetchAll()
         } else if (e.type === 'photos-changed' && e.rev && e.photos) {
@@ -425,7 +425,9 @@ export const usePhotosStore = defineStore('photos', {
      * 修改地名：scope 为 photo 只改这张，group 改整组；name 为 null 表示恢复自动。
      * 成功后用返回的 updated 同步本地照片，并返回最新的地点组，以及撤销用的 previous
      */
-    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos' | 'selection', name: string | null, photoIds?: string[]): Promise<{ group: PlaceGroup; previous: unknown }> {
+    async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos' | 'selection', name: string | null, photoIds?: string[], signal?: AbortSignal): Promise<{ group: PlaceGroup; previous: unknown }> {
+      signal?.throwIfAborted()
+      const revision = this.libraryRevision
       const res = await fetch(`/api/photos/${encodeURIComponent(photoId)}/place`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -433,7 +435,8 @@ export const usePhotosStore = defineStore('photos', {
       })
       if (!res.ok) throw new Error(await res.text())
       const data = await res.json()
-      this.applyPlaces(data.rev, data.updated || [])
+      signal?.throwIfAborted()
+      if (revision === this.libraryRevision) this.applyPlaces(data.rev, data.updated || [])
       return data
     },
     /**

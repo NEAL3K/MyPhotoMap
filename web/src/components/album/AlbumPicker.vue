@@ -47,6 +47,7 @@ import {
   addToAlbum, createAlbum, fetchAlbums, fetchMembership, removeFromAlbum,
   type AlbumMembership, type AlbumSummary,
 } from '../../utils/albumsApi'
+import { showResult } from '../../composables/useNotice'
 import { useAppEvents } from '../../composables/appEvents'
 
 /**
@@ -174,26 +175,34 @@ function onInputKey(e: KeyboardEvent) {
   }
 }
 
+let disposed = false
 async function doCreate() {
   const name = newName.value.trim()
   if (!name || busy.value) return
   busy.value = true
+  // 新建和加入是一项操作，等待新建时即使翻页或浮层关闭也只加入发起时的照片。
+  const ids = [...props.photoIds]
   let created: AlbumSummary | null = null
   try {
     created = await createAlbum(name)
-    const n = await addToAlbum(created.id, props.photoIds)
+    const n = await addToAlbum(created.id, ids)
+    const message = ui('已新建「{0}」并加入 {1} 张', created.name, n)
+    if (disposed) return showResult(message)
     creating.value = false
     newName.value = ''
-    finish(ui('已新建「{0}」并加入 {1} 张', created.name, n))
+    finish(message)
     await reload()
   } catch (e) {
     if (created) {
       // 相册建好了但加入失败：说明情况，相册留在列表里，可以再点它重试
       creating.value = false
       newName.value = ''
-      emit('notice', ui('已新建「{0}」，但加入照片失败：{1}', created.name, (e as Error).message), true)
+      const message = ui('已新建「{0}」，但加入照片失败：{1}', created.name, (e as Error).message)
+      if (disposed) return showResult(message, true)
+      emit('notice', message, true)
       await reload()
     } else {
+      if (disposed) return showResult((e as Error).message || ui('操作失败'), true)
       fail(e)
     }
   } finally {
@@ -241,6 +250,7 @@ onMounted(() => {
   window.addEventListener('pointerdown', onPointerDownCapture, true)
 })
 onUnmounted(() => {
+  disposed = true
   window.removeEventListener('keydown', onKeydownCapture, true)
   window.removeEventListener('pointerdown', onPointerDownCapture, true)
 })

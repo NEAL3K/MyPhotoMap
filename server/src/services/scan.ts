@@ -370,7 +370,8 @@ export type ScanResult = {
   skippedFiles: number
   existingPhotos: number
   errors: number
-  cleaned: number
+  cleaned: number // 清掉的缩略图文件数
+  removed: number // 删除的照片记录数，缩略图已缺失时也计入
   // 扫描时读不到的文件夹（去重、正斜杠）
   unreadableDirs: string[]
   // 清理前扫描根目录不可访问而整次跳过清理
@@ -803,11 +804,11 @@ export async function switchToRaw(id: string, deferRead = false): Promise<boolea
   return true
 }
 
-/** 删掉一张照片的记录和它的缓存文件，不碰原图，也不动相册记录。返回是否删掉了缩略图 */
-export function removePhotoRecord(r: { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }): boolean {
-  getDB().transaction(() => {
+/** 删掉一张照片的记录和它的缓存文件，不碰原图，也不动相册记录。照片记录和缩略图分别统计 */
+export function removePhotoRecord(r: { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }) {
+  const removed = getDB().transaction(() => {
     getDB().prepare('DELETE FROM trash WHERE photoId = ?').run(r.id)
-    getDB().prepare('DELETE FROM photos WHERE id = ?').run(r.id)
+    return getDB().prepare('DELETE FROM photos WHERE id = ?').run(r.id).changes > 0
   })()
   const unlink = (dir: string, key: string): boolean => {
     try {
@@ -823,7 +824,7 @@ export function removePhotoRecord(r: { id: string; thumbnailKey: string | null; 
   unlink(PATHS.MINI_THUMBS_BASE_PATH, r.miniThumbnailKey || miniThumbFileName(r.id))
   removeScreenPreview(r.previewKey) // 屏幕尺寸预览
   unlink(PATHS.PREVIEWS_BASE_PATH, heicPreviewFileName(r.id)) // HEIC 的预览图
-  return thumb
+  return { removed, thumb }
 }
 
 // shouldCancel：每处理完一张照片检查一次，返回 true 就在当前这张写完后停下
@@ -833,7 +834,7 @@ export async function scanOnce(
   threadCount?: number,
   shouldCancel?: () => boolean
 ): Promise<ScanResult> {
-  let added = 0, updated = 0, moved = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0
+  let added = 0, updated = 0, moved = 0, skippedFiles = 0, existingPhotos = 0, errors = 0, cleaned = 0, removed = 0
   const rawBase = folderPath ? folderPath : PATHS.PHOTOS_BASE_PATH
   // 入口统一改写成硬盘真实大小写；库里已有同一图库时沿用库里的写法，保证 storageKey / scanRoot 精确命中且不重复入库
   const scanRoot = resolveScanRoot(rawBase)
@@ -1068,7 +1069,9 @@ export async function scanOnce(
             keepDeletedPhoto(r.id)
             trashChanged = true
           }
-          if (removePhotoRecord(r)) {
+          const result = removePhotoRecord(r)
+          if (result.removed) removed++
+          if (result.thumb) {
             cleaned++
             cleanedFiles.push(path.basename(r.storageKey))
           }
@@ -1110,8 +1113,9 @@ export async function scanOnce(
     console.error('[Scan] Place groups error:', e)
   }
 
-  // 扫描任务只在有新增、更新时通知界面，这里补上只补读了时间、只有同名 RAW 变化的情况
-  if (changedQuietly) broadcastEvent({ type: 'photos-changed' })
+  // 删除记录时立即作废各窗口的旧照片。普通增改由任务完成通知刷新，避免同一次扫描重复读取。
+  if (removed) broadcastEvent({ type: 'photos-changed', invalidated: true })
+  else if (changedQuietly && !added && !updated && !moved) broadcastEvent({ type: 'photos-changed' })
 
   // 出错文件明细：停止的扫描也记，没处理到的文件保留原记录
   try {
@@ -1141,6 +1145,7 @@ export async function scanOnce(
     existingPhotos,
     errors,
     cleaned,
+    removed,
     unreadableDirs: [...unreadableDirs],
     cleanupSkipped,
     cancelled,

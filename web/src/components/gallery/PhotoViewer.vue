@@ -232,7 +232,7 @@
     <AlbumToast :notice="notice" variant="viewer" />
 
     <!-- 修改地点对话框 -->
-    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" />
+    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" />
 </template>
 
 <script setup lang="ts">
@@ -242,6 +242,7 @@ import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
 import PlaceEditDialog from './PlaceEditDialog.vue'
+import { provideViewerPlaceWrites } from './place/placeWrites'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
 import PhotoMiniMap from './PhotoMiniMap.vue'
@@ -289,6 +290,7 @@ const props = defineProps<{
     // 仅从带筛选条件的画廊打开时提供
     galleryScope?: GalleryScope
     readOnly?: boolean
+    readFailed?: boolean
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
     openFrom?: { x: number; y: number; w: number; h: number } | null
 }>()
@@ -459,11 +461,15 @@ watch(index, (i) => {
 // ---- 地点 ----
 // 修改地点对话框
 const placeDialogOpen = ref(false)
+const placeSignal = provideViewerPlaceWrites(() => !!props.readOnly)
 watch(() => props.readOnly, (blocked) => {
     if (!blocked) return
     albumPickerOpen.value = false
-    placeDialogOpen.value = false
     clearNotice()
+})
+// 重查时先暂停编辑，成功后沿用现有草稿。确认读取失败才退回只读大图。
+watch(() => props.readFailed, (failed) => {
+    if (failed) placeDialogOpen.value = false
 })
 
 // 切换照片或关闭查看器时关掉对话框
@@ -787,22 +793,27 @@ async function confirmPlace() {
     const p = photo.value
     const s = suggestion.value
     if (props.readOnly || !p || !s || confirming.value) return
+    const signal = placeSignal()
     confirming.value = true
     try {
-        const { previous } = await fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }])
+        const { previous } = await fillPlaces([{ photoIds: [p.id], place: suggestionPlace(s) }], signal)
+        if (signal.aborted) return
         notify(ui('已确认'), false, {
             label: ui('撤销'),
             run: async () => {
                 try {
-                    if (props.readOnly) return
-                    await restoreFill(previous)
+                    if (signal.aborted) return
+                    await restoreFill(previous, signal)
+                    if (signal.aborted) return
                     notify(ui('已撤销'))
                 } catch (e: any) {
+                    if (signal.aborted) return
                     notify(isEnglish.value ? `Undo failed: ${e?.message || String(e)}` : `撤销失败：${e?.message || String(e)}`, true)
                 }
             },
         })
     } catch (e: any) {
+        if (signal.aborted) return
         notify(isEnglish.value ? `Confirmation failed: ${e?.message || String(e)}` : `确认失败：${e?.message || String(e)}`, true)
     } finally {
         confirming.value = false

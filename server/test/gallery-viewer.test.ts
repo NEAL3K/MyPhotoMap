@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
+import { effectScope, ref } from 'vue'
+import { placeWriteSignal } from '../../web/src/components/gallery/place/placeWrites'
+import { fillPlaces, restoreFill, restoreName } from '../../web/src/utils/placesApi'
 import { getAction, ignoreViewerKey, useShortcuts } from '../../web/src/composables/shortcuts'
 import { englishLabel } from '../../web/src/composables/uiText'
 import { usePhotosStore, type Photo } from '../../web/src/stores/photos'
@@ -77,6 +80,57 @@ describe('画廊大图的翻看范围', () => {
     const cards = new Map([['middle', ['middle', 'end']], ['single', ['single']]])
     assert.deepEqual([...reselect(cards, ['end'])], ['middle'])
     assert.deepEqual([...reselect(cards, ['cover'])], [])
+  })
+})
+
+describe('大图地点写入与撤销', () => {
+  it('只读时不发写请求，重试成功也不能重新使用旧撤销；独立地点窗口不受影响', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    const blocked = ref(false)
+    const signal = scope.run(() => placeWriteSignal(() => blocked.value))!
+    const saved = signal()
+    const requests: string[] = []
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      requests.push(url)
+      return Response.json({ rev: String(requests.length), updated: [] })
+    })
+    blocked.value = true
+    await assert.rejects(restoreName({}, saved), { name: 'AbortError' })
+    await assert.rejects(restoreFill([], signal()), { name: 'AbortError' })
+    await assert.rejects(fillPlaces([{ photoIds: ['a'], place: null }], signal()), { name: 'AbortError' })
+    await assert.rejects(store.setPlace('a', 'photo', null, ['a'], signal()), { name: 'AbortError' })
+    assert.deepEqual(requests, [])
+    await restoreName({})
+    blocked.value = false
+    await assert.rejects(restoreName({}, saved), { name: 'AbortError' })
+    await restoreFill([], signal())
+    assert.deepEqual(requests, ['/api/places/rename/restore', '/api/places/fill/restore'])
+  })
+
+  it('进入只读前已发出的保存、填位置和撤销，迟到后不写回照片', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    store.items = [{ ...photo('a'), locationName: '原名' }]
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    const blocked = ref(false)
+    const signal = scope.run(() => placeWriteSignal(() => blocked.value))!
+    t.mock.method(globalThis, 'fetch', async (url: string) => Response.json({
+      rev: url, updated: [{ id: 'a', locationName: '迟到的地点' }],
+    }))
+    const pending = [
+      store.setPlace('a', 'photo', '新名', ['a'], signal()),
+      fillPlaces([{ photoIds: ['a'], place: null }], signal()),
+      restoreFill([], signal()), restoreName({}, signal()),
+    ]
+    blocked.value = true
+    blocked.value = false
+    for (const request of pending) await assert.rejects(request, { name: 'AbortError' })
+    assert.equal(store.items[0].locationName, '原名')
+    assert.equal(store.version, 0)
   })
 })
 

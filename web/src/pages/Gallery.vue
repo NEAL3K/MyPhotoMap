@@ -265,7 +265,7 @@
 
     <!-- 页内照片查看器 -->
     <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" group-sequences
-      :gallery-scope="galleryScope" :read-only="readOnly" @gallery-scope="setGalleryScope" @exit="rememberExit" />
+      :gallery-scope="galleryScope" :read-only="readOnly" :read-failed="!!(error || filterError)" @gallery-scope="setGalleryScope" @exit="rememberExit" />
 
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
     <AlbumCreateDialog v-if="createOpen" :blocked="readOnly" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
