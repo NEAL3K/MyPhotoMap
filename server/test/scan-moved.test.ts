@@ -252,7 +252,7 @@ describe('扫描移动检测', () => {
     assert.deepEqual(listAlbumPhotos(b, { limit: 10 }).photos.map(p => p.id), [original.id])
   })
 
-  it('移到另一本相册后，原图换目录仍能撤销，同路径换图重扫后整批拒绝', async () => {
+  it('移到另一本相册后，原图换目录仍能撤销，同路径换图重扫后只跳过被换的照片', async () => {
     const lib = path.join(home.dir, 'move-album')
     const original = path.join(lib, 'one.jpg')
     const moved = path.join(lib, 'other', 'one.jpg')
@@ -283,7 +283,10 @@ describe('扫描移动检测', () => {
     assert.equal((await scanOnce(lib, undefined, 1)).updated, 1)
     assert.equal(rowByKey(moved).id, one)
     assert.equal(rowByKey(moved).width, 128)
-    assert.equal(listMoveBatches(a).moves[0].undo, null)
+    assert.deepEqual(listMoveBatches(a).moves[0].safeIds, [two])
+    assert.deepEqual(undoSplit(a, second), { restored: 1, skipped: 1 })
+    assert.deepEqual(members(a), [two])
+    assert.deepEqual(members(b), [one, two].sort())
     const snapshot = () => ['albums', 'album_photos', 'album_moves', 'album_move_batches'].map((table) =>
       db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
     const before = snapshot()

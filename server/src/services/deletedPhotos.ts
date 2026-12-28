@@ -141,6 +141,7 @@ export function purgeDeletedPhotos(): number {
     const ids = db.prepare('SELECT photoId FROM deleted_photos WHERE deletedAt <= ? AND photoId NOT IN (SELECT id FROM photos)').pluck().all(before) as string[]
     for (const sql of [
       'DELETE FROM album_photos WHERE photoId = ?',
+      'DELETE FROM album_move_items WHERE moveId IN (SELECT id FROM album_moves WHERE photoId = ?)',
       'DELETE FROM album_moves WHERE photoId = ?',
       'UPDATE albums SET coverPhotoId = NULL WHERE coverPhotoId = ?',
       'DELETE FROM deleted_files WHERE photoId = ?',

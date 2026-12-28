@@ -301,7 +301,7 @@ describe('边界', () => {
 })
 
 describe('撤销一次「移到相册」', () => {
-  const snapshot = () => ['albums', 'album_photos', 'album_moves', 'album_move_batches', 'photos'].map((table) =>
+  const snapshot = () => ['albums', 'album_photos', 'album_moves', 'album_move_batches', 'album_move_items', 'photos'].map((table) =>
     db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
   const manualRows = () => db.prepare('SELECT * FROM album_photos ORDER BY albumId, photoId').all()
   const unchanged = (fn: () => void, status: number) => {
@@ -326,7 +326,7 @@ describe('撤销一次「移到相册」', () => {
     assert.deepEqual(ids(a), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'])
     assert.deepEqual(ids(b), ['p1', 'p10', 'p6', 'p8', 'p9'])
     assert.deepEqual(manualRows(), before)
-    assert.equal(moveCount(), 0)
+    assert.deepEqual(db.prepare('SELECT photoId,toAlbumId FROM album_moves').all(), [{ photoId: 'p7', toAlbumId: 0 }])
     unchanged(() => undoSplit(a, move.undo), 409)
   })
 
@@ -350,12 +350,14 @@ describe('撤销一次「移到相册」', () => {
     const first = move()
     removePhotos(b, { ids: ['p1'] })
     addPhotos(b, { ids: ['p1'] })
+    assert.deepEqual(undoSplit(a, first), { restored: 1, skipped: 1 })
+    assert.deepEqual([ids(a), ids(b)], [['p2'], ['p1']])
     unchanged(() => undoSplit(a, first), 409)
     addPhotos(a, { ids: ['p1', 'p2'] })
     const next = move()
     unchanged(() => undoSplit(a, first), 409)
     undoSplit(a, next)
-    assert.deepEqual([ids(a), ids(b)], [['p1', 'p2'], ['p1', 'p2']])
+    assert.deepEqual([ids(a), ids(b)], [['p1', 'p2'], ['p1']])
   })
 
   it('拒绝跨相册、缺少凭据、篡改数量或记录、缺失记录', () => {
@@ -369,6 +371,8 @@ describe('撤销一次「移到相册」', () => {
     unchanged(() => undoSplit(a, { ...undo, count: 1 }), 409)
     unchanged(() => undoSplit(a, { ...undo, signature: '0'.repeat(64) }), 409)
     db.exec("UPDATE album_moves SET toPrevMode = -1 WHERE photoId = 'p2'")
+    assert.deepEqual(undoSplit(a, undo), { restored: 1, skipped: 1 })
+    assert.deepEqual([ids(a), ids(b)], [['p1'], ['p2']])
     unchanged(() => undoSplit(a, undo), 409)
     db.exec("DELETE FROM album_moves WHERE photoId = 'p2'")
     unchanged(() => undoSplit(a, undo), 409)
@@ -390,7 +394,7 @@ describe('撤销一次「移到相册」', () => {
     ['删除原相册', (a) => deleteAlbum(a), 404],
   ]
   for (const [name, change, status = 409] of conflicts) {
-    it(`${name}后整批停止，不改其余照片或孤立记录`, () => {
+    it(`${name}后保留冲突项，只恢复能核实的照片`, () => {
       const a = createAlbum({ name: 'A', filter: { dateTo: '2025-01-01' } }).id
       const b = manual('B', [])
       const { undo } = splitPhotos(a, { ids: ['p1', 'p2'], action: 'move', to: b })
@@ -398,7 +402,17 @@ describe('撤销一次「移到相册」', () => {
       db.exec('BEGIN')
       try {
         change(a, b)
-        unchanged(() => undoSplit(a, undo), status)
+        if (status === 404 || name.startsWith('修改')) {
+          unchanged(() => undoSplit(a, undo), status)
+        } else {
+          const affected = () => db.prepare("SELECT * FROM album_photos WHERE photoId='p2' ORDER BY albumId").all()
+          const before = affected()
+          assert.deepEqual(undoSplit(a, undo), { restored: 1, skipped: 1 })
+          assert.deepEqual(affected(), before)
+          assert.ok(ids(a).includes('p1'))
+          assert.ok(!ids(b).includes('p1'))
+          unchanged(() => undoSplit(a, undo), 409)
+        }
       } finally {
         db.exec('ROLLBACK')
       }

@@ -1,3 +1,5 @@
+import { beginRemoval, signAlbumChange } from './albumMoves'
+import { movePhotoVersion } from './albumMoveSchema'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { BRIEF_COLUMNS, FROM_PHOTOS, briefRows, orderLimitSql, type BriefPhoto, type PageOptions } from './photoQuery'
@@ -335,18 +337,20 @@ export function albumWriteTime(): string {
 }
 
 function setManual(albumId: number, input: unknown, mode: 1 | -1): { changed: number; unknown: string[] } {
-  getRow(albumId)
-  const { known, unknown } = splitKnown(checkIds(asBody(input).ids))
   const db = getDB()
-  const now = albumWriteTime()
   const up = db.prepare(
-    'INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, ?, ?) ON CONFLICT(albumId, photoId) DO UPDATE SET mode = excluded.mode, addedAt = excluded.addedAt',
+    'INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, ?, ?) ON CONFLICT(albumId, photoId) DO UPDATE SET mode = excluded.mode, addedAt = excluded.addedAt WHERE excluded.mode=1 OR album_photos.mode<>-1',
   )
-  db.transaction(() => {
+  return db.transaction(() => {
+    getRow(albumId)
+    const { known, unknown } = splitKnown(checkIds(asBody(input).ids))
+    const now = albumWriteTime()
+    const finish = mode === -1 ? beginRemoval(albumId, known, now) : null
     for (const id of known) up.run(albumId, id, mode, now)
+    finish?.()
     db.prepare('UPDATE albums SET updatedAt = ? WHERE id = ?').run(now, albumId)
-  })()
-  return { changed: known.length, unknown }
+    return { changed: known.length, unknown }
+  }).immediate()
 }
 
 /** 手动加入：一定在相册里（即使不符合筛选条件，或筛选条件之后改了）。库里不存在的 id 忽略并报告 */
@@ -604,7 +608,43 @@ export function membershipOf(input: unknown): { albumId: number; memberIds: stri
 
 // ---------- 手动移出的照片 ----------
 
+// 即使明细损坏，也不能把新版移动当成早期记录单独加回。
+const RECORDED = `(EXISTS (SELECT 1 FROM album_moves m WHERE m.fromAlbumId=ap.albumId
+  AND m.photoId=ap.photoId AND m.movedAt=ap.addedAt AND m.batchId IS NOT NULL)
+  OR EXISTS (SELECT 1 FROM album_move_items i JOIN album_move_batches b ON b.firstId=i.batchId
+  WHERE i.photoId=ap.photoId AND b.fromAlbumId=ap.albumId AND b.movedAt=ap.addedAt))`
+
+// 早期记录只能恢复当前原册。避免换库、换图或改条件后，旧页面仍能用原来的按钮加回。
+const VERSION = `json_array(${movePhotoVersion.map(c => 'p.' + c).join(',')})`
+function earlyReceipt(albumId: number, filter: string | null, id: string, at: string | null, version: string, match: number) {
+  return signAlbumChange(['early', albumId, filter, id, at, version, match])
+}
+
+export function restoreEarlyRemoval(albumId: number, input: unknown) {
+  const { id, removedAt, restoreKey } = asBody(input)
+  if (typeof id !== 'string' || typeof removedAt !== 'string') throw new ApiError(400, '无效的移出记录')
+  const db = getDB()
+  return db.transaction(() => {
+    const source = getRow(albumId)
+    const filter = parseStoredFilter(source.filter)
+    const f = isEmptyFilter(filter) ? null : filterToSql(filter)
+    const old = db.prepare(`SELECT ${VERSION} AS version, CASE WHEN ${f?.where || '0'} THEN 1 ELSE 0 END AS matched
+      FROM album_photos ap JOIN photos p ON p.id=ap.photoId
+      WHERE ap.albumId=? AND ap.photoId=? AND ap.mode=-1 AND ap.addedAt=? AND NOT ${RECORDED}`)
+      .get(...(f?.params ?? []), albumId, id, removedAt) as { version: string; matched: number } | undefined
+    if (!old || restoreKey !== earlyReceipt(albumId, source.filter, id, removedAt, old.version, old.matched)) {
+      throw new ApiError(409, '移出记录已更改')
+    }
+    if (filter) resetPhotos(albumId, { ids: [id] })
+    else addPhotos(albumId, { ids: [id] })
+    const m = membershipSql(albumId, filter)
+    return { returned: !!db.prepare(`SELECT 1 FROM photos p WHERE p.id=? AND ${m.where}`).get(id, ...m.params) }
+  }).immediate()
+}
+
 export type RemovedPhoto = BriefPhoto & {
+  recorded: boolean
+  restoreKey?: string
   removedAt: string | null // album_photos.addedAt（移出时间）
   matchesFilter: boolean // 当前筛选条件下是否会被自动收进（无筛选条件的相册恒为 false）
 }
@@ -629,15 +669,18 @@ export function listRemovedPhotos(albumId: number, opts: PageOptions = {}): { to
   const tail = orderLimitSql(opts)
   const raw = db
     .prepare(
-      `SELECT ${BRIEF_COLUMNS}, ap.addedAt AS removedAt, ${matchExpr} AS matchesFilter
+      `SELECT ${BRIEF_COLUMNS}, ap.addedAt AS removedAt, ${RECORDED} AS recorded, ${VERSION} AS version, ${matchExpr} AS matchesFilter
        FROM album_photos ap
        JOIN photos p ON p.id = ap.photoId
        LEFT JOIN place_groups g ON g.id = p.placeGroupId
        WHERE ap.albumId = ? AND ap.mode = -1${tail.sql}`,
     )
-    .all(...matchParams, albumId, ...tail.params) as (BriefPhoto & { removedAt: string | null; matchesFilter: number })[]
+    .all(...matchParams, albumId, ...tail.params) as (BriefPhoto & { removedAt: string | null; recorded: number; version: string; matchesFilter: number })[]
   return {
     total,
-    photos: briefRows(raw).map((r) => ({ ...r, matchesFilter: r.matchesFilter === 1 })),
+    photos: briefRows(raw).map(({ version, ...r }) => ({
+      ...r, recorded: !!r.recorded, matchesFilter: r.matchesFilter === 1,
+      ...(!r.recorded && { restoreKey: earlyReceipt(albumId, row.filter, r.id, r.removedAt, version, r.matchesFilter) }),
+    })),
   }
 }

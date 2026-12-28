@@ -20,7 +20,7 @@ const { wallFromDate } = await import('../src/services/days')
 const { closeDB, getDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
-const { createAlbum } = await import('../src/services/albums')
+const { createAlbum, removePhotos, listRemovedPhotos } = await import('../src/services/albums')
 const { splitPhotos } = await import('../src/services/albumMoves')
 const { confirmGeneration } = await import('../src/services/confirmSkip')
 const { duplicatePreset } = await import('../src/services/presets')
@@ -144,6 +144,15 @@ const CASES: Record<string, Case> = {
   'POST /api/albums/:id/photos': onAlbum('/photos', () => ({ ids: ['expo-1'] })),
   'POST /api/albums/:id/photos/remove': onAlbum('/photos/remove', () => ({ ids: [PHOTO] })),
   'POST /api/albums/:id/photos/reset': onAlbum('/photos/reset', () => ({ ids: [PHOTO] })),
+  'POST /api/albums/:id/removed/restore': {
+    sends: ['albums-changed'],
+    ok: () => {
+      const id = album()
+      getDB().prepare("INSERT INTO album_photos(albumId,photoId,mode,addedAt) VALUES (?,?,-1,'old')").run(id, PHOTO)
+      return { url: `/api/albums/${id}/removed/restore`, body: listRemovedPhotos(id).photos[0] }
+    },
+    bad: () => ({ url: `/api/albums/${album()}/removed/restore`, body: { id: PHOTO, removedAt: 'stale' } }),
+  },
   'POST /api/albums/:id/split': onAlbum('/split', () => ({ ids: [PHOTO], action: 'copy', to: { name: 'c' } })),
   'POST /api/albums/:id/split/undo': {
     sends: ['albums-changed'],
@@ -354,6 +363,28 @@ describe('改数据的接口都登记了通知', () => {
     assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
     assert.deepEqual(await history(), [])
     await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(events, [{ type: 'albums-changed' }])
+  })
+
+  it('并发撤销只恢复未改动的那一张，旧版加回入口也不能绕过，成功一次只通知一次', async () => {
+    seed()
+    const id = album()
+    const other = 'trip1-1-1'
+    const moved = splitPhotos(id, { ids: [PHOTO, other], action: 'move', to: { name: 'b' } })
+    removePhotos(moved.album.id, { ids: [other] })
+    const send = (path: string, body: unknown, token = getToken()) => fetch(`${base}/api/albums/${id}/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
+      body: JSON.stringify(body),
+    })
+    events = []
+    const changed = listRemovedPhotos(id).photos.find(p => p.id === other)
+    assert.equal((await send('removed/restore', changed, '')).status, 401)
+    assert.equal((await send('removed/restore', changed)).status, 409)
+    const results = await Promise.all([send('split/undo', moved.undo), send('split/undo', moved.undo)])
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+    assert.deepEqual(await results.find(r => r.ok)!.json(), { restored: 1, skipped: 1 })
+    assert.deepEqual(listRemovedPhotos(id).photos.map(p => p.id), [other])
+    await new Promise(r => setTimeout(r, 40))
     assert.deepEqual(events, [{ type: 'albums-changed' }])
   })
 

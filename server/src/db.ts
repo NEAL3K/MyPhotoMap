@@ -1,3 +1,4 @@
+import { upgradeMoveItems } from './services/albumMoves'
 import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
@@ -371,7 +372,7 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_album_photos_photoId ON album_photos(photoId);
 
-  -- 移动记录：「移到相册」时每张照片记一条，说明它从哪本移到了哪本，供以后把它放回（撤销这次移动）用。「复制到相册」不记。
+  -- 移到相册和单纯移出（toAlbumId=0）每张一条，复制不记。批次和逐张校验在 prepareMoveHistory 里建表。
   -- fromPrev* / toPrev* 是移动之前两本相册里这张照片的手动记录原样（Mode：NULL = 没有记录，1 = 手动加入，-1 = 手动移出；AddedAt 是那条记录的时间），撤销时据此原样还原。
   -- movedAt 同时写在这次移动留下的两条手动记录的 addedAt 上，据此判断那两条记录之后有没有被别的操作改过。
   -- 来源相册被删除时记录一起删（外键）；目标相册可能被删，所以 toAlbumId 不设外键，相册 id 自增、不会被复用。
@@ -495,7 +496,7 @@ export function prepareDB() {
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
 
-  prepareMoveHistory(d)
+  prepareMoveHistory(d, upgradeMoveItems)
   watchRuleMatches(d, registerPhotoFunctions)
 
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）

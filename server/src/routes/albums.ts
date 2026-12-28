@@ -6,7 +6,7 @@ import { computeAlbumFacets } from '../services/albumFacets'
 import { listMoveBatches, splitPhotos, undoSplit } from '../services/albumMoves'
 import { validatePage } from '../services/photoQuery'
 import { broadcastEvent } from '../services/websocket'
-import { listRemovedPhotos } from '../services/albums'
+import { listRemovedPhotos, restoreEarlyRemoval } from '../services/albums'
 
 export const albumsRouter = Router()
 
@@ -100,7 +100,9 @@ albumsRouter.post('/:id/split', requireToken, route((req, res) => res.json(split
 
 albumsRouter.get('/:id/moves', route((req, res) => res.json(listMoveBatches(albumId(req.params.id), queryInt(req.query.before, 'before')))))
 
-// 请求体是移动结果或移动记录返回的 undo。与「已移出」里的普通放回分开。
+albumsRouter.post('/:id/removed/restore', requireToken, route((req, res) => res.json(restoreEarlyRemoval(albumId(req.params.id), req.body))))
+
+// 移动提示和「已移出」都用服务端返回的 undo，不能由客户端挑选其中的照片。
 albumsRouter.post('/:id/split/undo', requireToken, route((req, res) => res.json(undoSplit(albumId(req.params.id), req.body))))
 
 // 加入 / 移出前预览 { ids }（只读）

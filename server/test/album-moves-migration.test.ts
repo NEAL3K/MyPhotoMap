@@ -57,6 +57,7 @@ describe('album_moves 表迁移', () => {
     prepareDB()
     const db = getDB()
     db.exec(`
+      DROP TABLE album_move_items;
       DROP TABLE album_moves;
       DROP TABLE album_move_batches;
       CREATE TABLE album_moves (
@@ -69,6 +70,7 @@ describe('album_moves 表迁移', () => {
     `)
     assert.throws(() => prepareDB(), /moves_batch/)
     assert.equal(db.prepare("SELECT 1 FROM pragma_table_info('album_moves') WHERE name='batchId'").get(), undefined)
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name='album_move_items'").get(), undefined)
     db.exec('DROP TABLE moves_batch')
     prepareDB()
     prepareDB()

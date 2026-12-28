@@ -43,7 +43,7 @@
       @close="splitAction = null" @done="onSplitDone" />
 
     <!-- 已移出照片侧栏：支持查看和一键放回 -->
-    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @restored="onRestored" @undone="onUndone" />
+    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @undone="onUndone" />
 
     <AlbumToast :notice="notice" variant="album" />
 
@@ -194,8 +194,8 @@ function onSplitDone(source: number, action: 'move' | 'copy', result: SplitResul
       if (notice.value?.id !== id) return
       clear()
       try {
-        const { restored } = await undoAlbumMove(source, undo)
-        if (!notice.value && source === props.album?.id) notify(ui('已撤销移动 {0} 张照片', restored))
+        const { restored, skipped } = await undoAlbumMove(source, undo)
+        if (!notice.value && source === props.album?.id) notify(skipped ? ui('已撤销 {0} 张，{1} 张保持现状。', restored, skipped) : ui('已撤销移动 {0} 张照片', restored))
       } catch (e) {
         if (!notice.value && source === props.album?.id) notify(ui('撤销失败：{0}', (e as Error).message), true)
       }
@@ -216,19 +216,8 @@ function clearPendingPulse() {
   pendingPulse = new Set()
 }
 
-function onUndone(restored: number) {
-  notify(ui('已撤销移动 {0} 张照片', restored))
-}
-
-function onRestored(payload: { returnIds: string[]; clearedCount: number; hasFilter: boolean }) {
-  const { returnIds, clearedCount, hasFilter } = payload
-  if (!hasFilter || returnIds.length === clearedCount) {
-    notify(ui('已放回 {0} 张照片', clearedCount))
-  } else if (returnIds.length === 0) {
-    notify(ui('已清掉 {0} 条移出记录（不符合当前条件，不会回到相册）', clearedCount))
-  } else {
-    notify(ui('已清掉 {0} 条移出记录，{1} 张已回到相册', clearedCount, returnIds.length))
-  }
+function onUndone(text: string, returnIds: string[]) {
+  notify(text)
   clearPendingPulse()
   if (returnIds.length) {
     pendingPulse = new Set(returnIds)

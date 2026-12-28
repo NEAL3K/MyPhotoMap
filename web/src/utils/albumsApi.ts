@@ -55,6 +55,8 @@ export const fetchAlbum = (id: number) => getJson<AlbumSummary>(`/api/albums/${i
 
 /** 被手动移出的照片（含移出时间与清除记录后是否符合当前筛选条件） */
 export type RemovedPhoto = {
+  recorded: boolean
+  restoreKey?: string
   id: string
   title: string | null
   dateTaken: string | null
@@ -249,16 +251,24 @@ export type AlbumMove = {
   target: string | null
   count: number
   kept: number
+  keptIds: string[]
   photoIds: string[]
+  safeIds: string[]
+  byRuleIds: string[]
+  hiddenIds: string[]
+  removal: boolean
   reason: string | null
   undo: SplitResult['undo'] | null
 }
+
+export const restoreEarlyRemoval = (source: number, { id, removedAt, restoreKey }: RemovedPhoto) =>
+  mutate<{ returned: boolean }>('POST', `/api/albums/${source}/removed/restore`, { id, removedAt, restoreKey })
 
 export const fetchAlbumMoves = (source: number, before?: number) =>
   getJson<{ moves: AlbumMove[]; hasMore: boolean }>(`/api/albums/${source}/moves${before ? '?before=' + before : ''}`)
 
 export const undoAlbumMove = (source: number, undo: NonNullable<SplitResult['undo']>) =>
-  mutate<{ restored: number }>('POST', `/api/albums/${source}/split/undo`, undo)
+  mutate<{ restored: number; skipped?: number }>('POST', `/api/albums/${source}/split/undo`, undo)
 
 /** 相册墙的排序：最后一天新的在前，其次开始日新的在前；没有日期的最后 */
 export function newestFirst(a: AlbumSummary, b: AlbumSummary): number {

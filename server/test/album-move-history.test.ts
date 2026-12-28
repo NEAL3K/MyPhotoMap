@@ -4,7 +4,7 @@ import { useTempHome } from './helpers'
 
 const home = useTempHome()
 const { getDB, prepareDB, closeDB } = await import('../src/db')
-const { createAlbum, updateAlbum, deleteAlbum, addPhotos, removePhotos, listAlbumPhotos, listRemovedPhotos } = await import('../src/services/albums')
+const { createAlbum, updateAlbum, deleteAlbum, addPhotos, removePhotos, listAlbumPhotos, listRemovedPhotos, restoreEarlyRemoval } = await import('../src/services/albums')
 const { splitPhotos, listMoveBatches, undoSplit } = await import('../src/services/albumMoves')
 const ids = ['a', 'b', 'c', 'd', 'e', 'f']
 let source: number
@@ -12,7 +12,7 @@ let target: number
 const move = (photos: string[], to = target) => splitPhotos(source, { ids: photos, action: 'move', to }).undo!
 const list = () => listMoveBatches(source).moves
 const members = (id: number) => listAlbumPhotos(id, { limit: 100 }).photos.map(p => p.id).sort()
-const snapshot = () => ['albums', 'album_photos', 'album_moves', 'album_move_batches'].map(table =>
+const snapshot = () => ['albums', 'album_photos', 'album_moves', 'album_move_batches', 'album_move_items'].map(table =>
   getDB().prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
 function refused(receipt: unknown, code = 409) {
   const before = snapshot()
@@ -37,7 +37,7 @@ beforeEach(() => {
 })
 after(() => home.cleanup())
 
-describe('已移出里的整次撤销', () => {
+describe('已移出里的按次撤销', () => {
   it('固定同一毫秒移 1 + 2 和另一次 3；重开两次、乱序撤销、保留原有收录和无关操作', (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
     addPhotos(target, { ids: ['b'] })
@@ -78,24 +78,27 @@ describe('已移出里的整次撤销', () => {
     getDB().exec("UPDATE photos SET dateTaken='2025-05-03T00:00:00' WHERE id='a'")
     const [m] = list()
     assert.equal(m.kept, 2)
+    assert.deepEqual(m.keptIds, ['a', 'b'])
+    assert.deepEqual(m.byRuleIds, ['a'])
     assert.equal(m.reason, null)
     undoSplit(source, m.undo)
     assert.deepEqual(manual(), before)
     assert.deepEqual(members(target), ['a', 'b', 'd', 'e', 'f'])
   })
 
-  it('单独放回又移到第三册，只能撤销后一次，先前一批不能复活', () => {
+  it('单独放回又移到第三册，只保护该张，先前操作不能复活', () => {
     const old = move(['a', 'b'])
     addPhotos(source, { ids: ['a'] })
     const third = createAlbum({ name: 'C' }).id
     const last = move(['a'], third)
-    refused(old)
+    assert.deepEqual(list()[1].safeIds, ['b'])
+    assert.deepEqual(undoSplit(source, old), { restored: 1, skipped: 1 })
     assert.deepEqual(members(third), ['a'])
-    assert.equal(list()[1].undo, null)
+    assert.equal(list().length, 1)
     undoSplit(source, last)
     refused(old)
-    assert.equal(listRemovedPhotos(source).total, 1)
-    assert.deepEqual(members(target), ['a', 'b'])
+    assert.equal(listRemovedPhotos(source).total, 0)
+    assert.deepEqual(members(target), ['a'])
   })
 
   it('即时和历史互斥，两次相反的移动也不重新启用旧记录', () => {
@@ -109,6 +112,8 @@ describe('已移出里的整次撤销', () => {
     const old = move(['a', 'b'])
     const other = splitPhotos(target, { ids: ['b'], to: source, action: 'move' })
     undoSplit(target, other.undo)
+    assert.deepEqual(undoSplit(source, old), { restored: 1, skipped: 1 })
+    assert.deepEqual(members(target), ['b'])
     refused(old)
   })
 
@@ -121,6 +126,7 @@ describe('已移出里的整次撤销', () => {
       getDB().exec(`CREATE TEMP TABLE saved AS SELECT id,dateTaken,scanRoot,fileSize,storageKey,isEdited,seqGroupId FROM photos WHERE id='b';
         DELETE FROM photos WHERE id='b'; INSERT INTO photos(id,dateTaken,scanRoot,fileSize,storageKey,isEdited,seqGroupId) SELECT * FROM saved; DROP TABLE saved`)
     }],
+    ['丢失逐张摘要', () => { getDB().exec("DELETE FROM album_move_items WHERE photoId='b'") }],
     ['遗漏成员', () => { getDB().exec("DELETE FROM album_moves WHERE photoId='b'") }],
     ['删除目标', () => { deleteAlbum(target) }],
   ]
@@ -129,7 +135,13 @@ describe('已移出里的整次撤销', () => {
       updateAlbum(source, { filter: { edited: true } })
       const old = move(['a', 'b'])
       change()
-      refused(old, name === '删除目标' ? 404 : 409)
+      if (name === '删除目标' || name === '条件') refused(old, name === '删除目标' ? 404 : 409)
+      else {
+        assert.deepEqual(list()[0].safeIds, ['a'])
+        assert.deepEqual(undoSplit(source, old), { restored: 1, skipped: 1 })
+        assert.deepEqual(members(target), ['b'])
+        refused(old)
+      }
       reopen()
       assert.equal(list()[0].undo, null)
       assert.ok(list()[0].reason)
@@ -173,22 +185,108 @@ describe('已移出里的整次撤销', () => {
     move(['a', 'c'])
     db.exec("UPDATE photos SET seqIndex = rowid; UPDATE photos SET fileSize = 2048 WHERE id='b'")
     removePhotos(source, { ids: ['b'] })
-    assert.deepEqual(list()[0].photoIds, ['a', 'c'])
-    undoSplit(source, list()[0].undo)
+    assert.deepEqual(list().map(m => m.photoIds), [['b'], ['a', 'c']])
+    undoSplit(source, list()[1].undo)
     assert.deepEqual(members(source), ['a', 'c', 'd', 'e', 'f'])
     assert.deepEqual(members(target), [])
   })
 
-  it('旧记录不分批、单独移出和复制不记批次，仍可逐张放回', () => {
+  it('04 和 05 移到海边，后来单独移出 05。两次重开只撤回 04，不可再从早期记录加回 05', () => {
+    move(['d', 'e'])
+    removePhotos(target, { ids: ['e'] })
+    reopen()
+    const [batch] = list()
+    assert.deepEqual(batch.safeIds, ['d'])
+    assert.deepEqual(batch.photoIds, ['d', 'e'])
+    const changed = listRemovedPhotos(source).photos.find(p => p.id === 'e')!
+    assert.equal(changed.recorded, true)
+    assert.throws(() => restoreEarlyRemoval(source, changed), (e: any) => e.status === 409)
+    assert.deepEqual(undoSplit(source, batch.undo), { restored: 1, skipped: 1 })
+    reopen()
+    assert.deepEqual(members(source), ['a', 'b', 'c', 'd', 'f'])
+    assert.deepEqual(members(target), [])
+    assert.deepEqual(list()[0].photoIds, ['e'])
+    assert.equal(list()[0].undo, null)
+    refused(batch.undo)
+    const [removal] = listMoveBatches(target).moves
+    assert.ok(removal.removal)
+    undoSplit(target, removal.undo)
+    assert.deepEqual(members(target), ['e'])
+    assert.equal(list()[0].undo, null)
+  })
+
+  it('移出前有手动加入和按条件收录两种来源，重复移出不覆盖证据，撤销后原样恢复', () => {
+    updateAlbum(source, { filter: { dateFrom: '2025-01-01' } })
+    getDB().prepare("DELETE FROM album_photos WHERE albumId=? AND photoId='b'").run(source)
+    const before = snapshot()[1]
+    removePhotos(source, { ids: ['a', 'b', 'missing'] })
+    removePhotos(source, { ids: ['a'] })
+    reopen()
+    assert.equal(list().length, 1)
+    assert.deepEqual(list()[0].safeIds, ['a', 'b'])
+    assert.deepEqual(list()[0].byRuleIds, ['b'])
+    assert.deepEqual(undoSplit(source, list()[0].undo), { restored: 2 })
+    assert.deepEqual(snapshot()[1], before)
+    assert.deepEqual(list(), [])
+  })
+
+  it('上一版整次摘要升级，只为核实成功的批次补证，已失效的保留保护', () => {
+    move(['a', 'b'])
+    move(['c'])
     const db = getDB()
-    removePhotos(source, { ids: ['a', 'b'] })
+    db.exec("UPDATE album_move_batches SET invalid='member' WHERE count=1; DROP TABLE album_move_items")
+    reopen()
+    assert.equal(list()[0].undo, null)
+    removePhotos(target, { ids: ['b'] })
+    assert.deepEqual(list()[1].safeIds, ['a'])
+    assert.deepEqual(undoSplit(source, list()[1].undo), { restored: 1, skipped: 1 })
+    assert.deepEqual(members(target), ['c'])
+  })
+
+  it('已删除照片的保留期届满时只清对应明细，同次其他照片仍可撤销', async () => {
+    const { purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
+    move(['a', 'b'])
+    const db = getDB()
+    db.exec("DELETE FROM photos WHERE id='b'; INSERT INTO deleted_photos(photoId,deletedAt) VALUES ('b','2000-01-01')")
+    assert.equal(purgeDeletedPhotos(), 1)
+    assert.deepEqual(list()[0].photoIds, ['a'])
+    assert.deepEqual(undoSplit(source, list()[0].undo), { restored: 1 })
+    assert.equal(db.prepare('SELECT count(*) FROM album_move_items').pluck().get(), 0)
+    assert.equal(db.prepare('SELECT count(*) FROM album_move_batches').pluck().get(), 0)
+  })
+
+  it('部分能撤时，第二张写入中断，包含明细和保护标记的整个事务回滚', () => {
+    const undo = move(['a', 'b', 'c'])
+    removePhotos(target, { ids: ['c'] })
+    const db = getDB()
+    const before = snapshot()
+    db.exec(`CREATE TEMP TRIGGER interrupt_batch BEFORE DELETE ON album_moves WHEN OLD.photoId='b'
+      BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+    assert.throws(() => undoSplit(source, undo), /interrupted/)
+    db.exec('DROP TRIGGER interrupt_batch')
+    assert.deepEqual(snapshot(), before)
+    assert.deepEqual(undoSplit(source, undo), { restored: 2, skipped: 1 })
+    refused(undo)
+  })
+
+  it('旧记录不分批，复制不记批次，仍可逐张加回', () => {
+    const db = getDB()
+    db.prepare("UPDATE album_photos SET mode=-1,addedAt='old' WHERE albumId=? AND photoId IN ('a','b')").run(source)
     db.prepare(`INSERT INTO album_moves(photoId,fromAlbumId,toAlbumId,movedAt)
       SELECT photoId, albumId, ?, addedAt FROM album_photos WHERE albumId=? AND photoId='a'`).run(target, source)
     splitPhotos(source, { ids: ['c'], action: 'copy', to: target })
     reopen()
     assert.deepEqual(list(), [])
     assert.equal(listRemovedPhotos(source).total, 2)
-    addPhotos(source, { ids: ['a'] })
+    const early = () => listRemovedPhotos(source).photos.find(p => p.id === 'a')!
+    const stale = early()
+    reopen()
+    assert.throws(() => restoreEarlyRemoval(source, stale), (e: any) => e.status === 409)
+    const oldPhoto = early()
+    getDB().exec("UPDATE photos SET fileSize=513 WHERE id='a'")
+    assert.throws(() => restoreEarlyRemoval(source, oldPhoto), (e: any) => e.status === 409)
+    assert.deepEqual(restoreEarlyRemoval(source, early()), { returned: true })
+    assert.throws(() => restoreEarlyRemoval(source, { id: 'a', removedAt: 'old' }), (e: any) => e.status === 409)
     assert.equal(listRemovedPhotos(source).total, 1)
     assert.deepEqual(members(target), ['c'])
   })
