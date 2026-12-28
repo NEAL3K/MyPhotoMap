@@ -23,7 +23,7 @@
   |---|---|---|
   | 相册的任何改动、照片的成片标记 | `albums-changed`（成片标记带 `photo`） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改那张的标记 |
   | 改地名、撤销改名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
-  | 填地点、纠偏、清除或撤销填地点；常用地点的增删改 | `photos-changed`（带 `rev`、`photos`，填地点类另带 `moved`；改动超过 500 张时不带 `photos`，整体重读）+ `suggestions-changed`；常用地点改名改到相册条件时另发 `albums-changed`（`routes/places.ts` 的 `announce`） | 照片 store 只改这几张或整体重读；建议抽屉；相册各处 |
+  | 填地点、纠偏、清除或撤销填地点，以及常用地点的增删改 | `photos-changed`（带 `rev`、`photos`，填地点类另带 `moved`，改动超过 500 张时不带 `photos`，整体重读）+ `suggestions-changed`。改到相册条件时另发 `albums-changed`（填地点类看 `albumsChanged`，常用地点看 `albumsRenamed`，都在 `routes/places.ts` 的 `announce`） | 照片 store 只改这几张或整体重读，建议抽屉和相册随之更新 |
   | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
   | 移除图库、更改图库位置、重置数据库 | `photos-changed` + `suggestions-changed` | 同上，加建议抽屉与预设管理 |
   | 清理迷你缩略图 / 占位图 / HEIC 转换 / 高像素预览 | `photos-changed`（统计算完另发 `storage-changed`） | 整体重读照片；图库窗口重读占用统计 |
@@ -62,6 +62,8 @@
 | 传入的路径对应哪个图库根 | `server/src/services/libraryRoot.ts`（`resolveScanRoot`、`resolveExistingLibraryRoot`、`libraryRootClause`） | 扫描、查询、维护、移除、重新指定位置 | 行为：`path-compare.test.ts` |
 | 缓存文件名 | `server/src/utils/cacheNames.ts` | 扫描、补齐、移除图库、占用统计、预览 | 无 |
 | 一张照片按筛选条件是否匹配 | `server/src/services/photoFilter.ts` 的 `filterClauses`（按维度给出 SQL 条件；整个条件是 `filterToSql`）。第二份只有相册内页的临时筛选 `web/src/utils/albumFilter.ts` 的 `matchesFilter`：它只作用于已读进来的照片，每点一下要立刻反应，不能等请求；改匹配规则时两份一起改 | 相册、画廊、照片查询与统计、分面的选项张数、自动建议 | 行为与两端比对：`filter-single-source.test.ts`；另有 `folder-filter.test.ts`、`gallery-filter.test.ts`、`gear-filter.test.ts` |
+| 地点组收录范围（`placeGroupScopes`）是否有效、怎么匹配 | `server/src/services/photoFilter.ts`：`validateFilter` 校验，`filterClauses` 只给有范围的组加「在名单里」或「不在排除名单里」，同一地点维度的国家、城市、地名不受它限制。网址和表单要在发请求前拦住损坏的范围，否则会退回收整个组，所以 `web/src/utils/filterSummary.ts` 的 `checkPlaceScopes` 留第二份校验，两边注释互指。`galleryFilterUrl.ts` 解析 `pgs` 时只调它 | 相册、已忽略的建议、画廊与网址、新建相册、分面的失效值、命令行 `--filter-json` | 行为与两端比对：`place-group-filters.test.ts`（同一组损坏范围两边都要拒绝） |
+| 纠偏后相册和已忽略建议的地点组条件怎么改 | `server/src/services/placeGroupFilters.ts` 的 `moveGroupFilters`，只由 `placeFill.ts` 的 `fillPlaces`、`restoreFills` 在同一事务里调用。规则见 [DATA.md](DATA.md) 2.3 | 地点窗口保存、清除和撤销 | 行为：`place-group-filters.test.ts` |
 | 相机型号、镜头型号怎么从照片取（去首尾空格，纯空格算没有记录） | `server/src/services/filterDefs.ts` 的 `gearText`；SQL 里只经 `photoFilter.ts` 的 `CAMERA_SQL`、`LENS_SQL` 取，「未记录镜头」是 `NO_LENS_SQL`。数据库里的 EXIF 原值不改 | 筛选、分面、相册规则、相机与镜头显示名、统计、查询结果、命令行 | 行为：`filter-single-source.test.ts` |
 | 文件名是否匹配“文件名含”、搜索建议「文件名」一行的张数和例子（加上这一条后还剩几张；几个文件名条件要全部符合） | 匹配规则 `server/src/utils/fileName.ts` 的 `matchedFileName`（SQL 里是 `file_name_contains`），同名 JPG 和 RAW 的两个文件名都查；张数和例子 `server/src/services/photoQuery.ts` 的 `matchFileName`（走 `filterToSql`） | 筛选条件、分面计数、画廊搜索建议 | 行为：`filename-search.test.ts` |
 | 哪些文件是相机 RAW、一张照片有哪些文件（「JPG + RAW」「RAW」） | `server/src/utils/rawFile.ts` 的 `RAW_EXT`、`isRawPath`、`rawKindOf`（SQL 里是 `has_raw`）；界面读照片接口的 `fileKind`（`services/raw.ts` 的 `rawLabels`），不自己看后缀 | 扫描、配对、筛选、分面、命令行、画廊角标、查看器 | 行为：`raw.test.ts`、`raw-search.test.ts` |
