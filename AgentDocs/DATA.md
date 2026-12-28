@@ -77,6 +77,7 @@
 | `trash.photoId` | 软件垃圾桶里的照片 | 无 | `removePhotoRecord`、`removeLibrary` 同时删；`mergeRawRecord` 删 RAW 那行的 | 不恢复，还原的照片不在垃圾桶里 |
 | `deleted_photos.photoId`、`deleted_files.photoId` | 由软件删除的照片保留的手动数据和文件特征 | 无 | 软件删除时写入（`keepDeletedPhoto`、`keepDeletedFile`）；其他删除不写 | 认回原 id 后由 `finishRestores` 删；到期由 `purgeDeletedPhotos` 删 |
 | `albums.filter.placeGroupScopes`、`dismissed_suggestions.filter.placeGroupScopes` | 某个地点组只收哪些照片（数组）或排除哪些照片（`{ exclude: [...] }`），由纠偏并组写入，见 2.3 | 无 | 留着。名单里不在库的照片不命中，一个组的范围全部落空时分面把它列为已失效的值 | id 相同且仍在这个组里则继续生效，回来后进了别的组则不命中 |
+| `settings` 中以 `placeFillUndo:v1:` 开头的记录 | 保存填地点时改动的相册、已忽略建议的旧范围及匹配依据，范围可能引用照片 id | 无 | 不随照片删除逐条改写。撤销缺照时失败，记录到期后在下次保存时清理 | 同库重启仍校验整批旧值和手动版本，不给重扫回来的照片补做撤销 |
 | `photos.originalPhotoId` | 成片配对到的原片 | 无 | 派生，下次 `recomputeEditDetection` 整体重写 | 重算 |
 | 连拍组 id（`photos.seqGroupId`） | 部分组 id 由成员的拍摄时间和首张 id 哈希而来（`sequenceGroups.ts`） | 无 | 派生，整体重写 | 重算 |
 | HTTP / 命令行的参数 | `/api/photos/:id`、`/:id/screen`、`/:id/tiles`、`/:id/tile`、`/:id/portfolio`、`/:id/place`、`/api/photos?ids=`、`photomap album add --ids` 等 | — | id 不存在：相册加入 / 移出忽略并报告（`splitKnown`），其余 404 | — |
@@ -107,7 +108,11 @@
 | `photos.placeGroupId` | 所属组 | `assignPlaceGroups` 末尾把指向不存在的组的照片置 NULL |
 | `deleted_photos.placeGroupId` | 由软件删除时照片所在的组 | 不处理；`applyDeletedMarks` 在原组还在时把照片先放回原组；`finishRestores` 用它判断原来的组还在不在：不在了才把 `groupName` 写到还原照片新分进、且没有 `overrideName` 的组上 |
 | `place_raw.groupId` | 地理编码原始响应 | 随组一起删（同函数） |
-| `albums.filter.placeGroupIds`、`dismissed_suggestions.filter.placeGroupIds`，以及同一条件里按组 id 作键的 `placeGroupScopes` | 「某几个地点组」的筛选条件，自动建议生成的相册就是这种。`placeGroupScopes` 让某个组只收名单里的照片，或排除名单里的照片 | **填地点、纠偏和它们的撤销**由 `placeFill.ts` 在同一事务里调 `placeGroupFilters.ts` 的 `moveGroupFilters`，按照片的实际去向改写两类条件。组被删时换成照片的新组。并入已有组时，原来只选目标组的条件排除迁入的照片，只选被合并组的条件按名单收原来的照片。原来两组都整组选中的，合并后仍整组收录。部分纠偏、原组还在时不改原组条件，只给只选目标组的条件补上排除。撤销凭保存时返回的签名只改回本次动过、之后没再改的条件，组 id 重建时按同批移动的照片定位。这批照片的手动地点在保存后又改过（`manualRevision` 对不上）时整个撤销返回 409。验证失败的旧条件跳过不改。**其余删组的路径仍不处理**（扫描时坐标跑出 400 米、删照片、移除图库），条件里的旧组 id 匹配不到任何照片，只选这个组的相册可能变空。照片之后重扫回来会建**新**组、新 id，旧条件也接不上 |
+| `albums.filter.placeGroupIds`、`dismissed_suggestions.filter.placeGroupIds` 及同一条件的 `placeGroupScopes` | 按地点组收录。组号对应的范围可以是名单或排除名单 | `placeFill.ts` 保存时调用 `moveGroupFilters`。整组并入已有组时，只选来源组的条件保留原成员，只选目标组的条件排除迁入的旧照片。两组都整组选中的仍整组收录。部分纠偏且原组还在时保留原组条件。撤销用 `restoreGroupFilters` 恢复本次改过且之后未另选的范围，并按实际重建的组号换算。无效旧条件跳过。重扫时偏离组中心超过 400 米、删除照片或移除图库造成的删组仍不会改写条件，重新加回后可能要改选新组 |
+
+填地点时，服务端把一次性凭据放在 `previous[0].filterSignatures`。撤销请求原样带回整批 `previous`。服务端用整批内容的摘要查找旧范围，并在同一事务内取走记录、核对 `manualRevision`、恢复照片和条件。凭据不匹配、已用过、已过期或照片被再次手动修改时返回 409。事务失败时，照片、条件和凭据一起回滚。
+
+界面提示约 10 秒。服务端记录从保存起最多有效 1 小时，最多保留 64 条，内容合计不超过 16 MiB。再次保存时，从新到旧保留限额内的记录并清掉过期项。单条超过 16 MiB 时返回 413，整次保存回滚。
 
 ---
 
