@@ -1,7 +1,7 @@
 <template>
   <SliderRow
-    label="扫描线程"
-    :hint="`CPU ${physicalCores} 核 ${logicalCores} 线程，默认用 ${defaultThreads} 个；线程越多越快，扫描时电脑会更忙`"
+    :label="ui('扫描线程')"
+    :hint="ui('CPU {0} 核 {1} 线程，默认用 {2} 个；线程越多越快，扫描时电脑会更忙', physicalCores, logicalCores, defaultThreads)"
     :model-value="modelValue"
     :max="Math.max(1, maxThreads)"
     :disabled="disabled"
@@ -12,6 +12,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import SliderRow from './SliderRow.vue'
 
 defineProps<{

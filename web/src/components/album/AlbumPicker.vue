@@ -3,21 +3,21 @@
     :aria-label="title" @click.stop>
     <header class="ap-head">
       <span class="ap-title">{{ title }}</span>
-      <span class="ap-sub">{{ photoIds.length }} 张照片</span>
+      <span class="ap-sub">{{ ui('{0} 张照片', photoIds.length) }}</span>
     </header>
 
     <!-- 新建相册：只含手动加入的照片（没有筛选条件）；移出模式不提供 -->
     <div v-if="mode !== 'remove'" class="ap-new">
-      <button v-if="!creating" type="button" class="ap-new-btn" :disabled="busy" @click="startCreate">＋ 新建相册…</button>
+      <button v-if="!creating" type="button" class="ap-new-btn" :disabled="busy" @click="startCreate">{{ ui('＋ 新建相册…') }}</button>
       <div v-else class="ap-new-row">
         <input ref="inputRef" v-model="newName" class="ap-input" type="text" maxlength="100" spellcheck="false"
-          placeholder="相册名称，回车创建" aria-label="新相册名称" :disabled="busy" @keydown.stop="onInputKey" />
-        <button type="button" class="ap-create" :disabled="busy || !newName.trim()" @click="doCreate">创建</button>
+          :placeholder="ui('相册名称，回车创建')" :aria-label="ui('新相册名称')" :disabled="busy" @keydown.stop="onInputKey" />
+        <button type="button" class="ap-create" :disabled="busy || !newName.trim()" @click="doCreate">{{ ui('创建') }}</button>
       </div>
     </div>
 
     <div class="ap-list" role="list">
-      <p v-if="loading" class="ap-hint">读取中…</p>
+      <p v-if="loading" class="ap-hint">{{ ui('读取中…') }}</p>
       <p v-else-if="loadError" class="ap-hint ap-err">{{ loadError }}</p>
       <p v-else-if="!rows.length" class="ap-hint">{{ emptyHint }}</p>
       <template v-else>
@@ -33,7 +33,7 @@
           </span>
           <span class="ap-name">{{ r.album.name }}</span>
           <span v-if="r.state === 'some'" class="ap-part-count">{{ r.members }}/{{ photoIds.length }}</span>
-          <span class="ap-total">{{ r.album.photoCount }} 张</span>
+          <span class="ap-total">{{ ui('{0} 张', r.album.photoCount) }}</span>
         </button>
       </template>
     </div>
@@ -41,6 +41,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../composables/uiText'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   addToAlbum, createAlbum, fetchAlbums, fetchMembership, removeFromAlbum,
@@ -69,7 +70,7 @@ const emit = defineEmits<{
   (e: 'notice', text: string, error: boolean): void
 }>()
 
-const title = computed(() => (props.mode === 'add' ? '加入相册' : props.mode === 'remove' ? '移出相册' : '加入或移出相册'))
+const title = computed(() => (props.mode === 'add' ? ui('加入相册') : props.mode === 'remove' ? ui('移出相册') : ui('加入或移出相册')))
 
 const rootRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLInputElement | null>(null)
@@ -92,7 +93,7 @@ async function reload() {
     loadError.value = ''
   } catch (e) {
     if (seq !== loadSeq) return
-    loadError.value = (e as Error).message || '读取相册失败'
+    loadError.value = (e as Error).message || ui('读取相册失败')
   } finally {
     if (seq === loadSeq) loading.value = false
   }
@@ -118,7 +119,7 @@ const rows = computed<Row[]>(() => {
   return out
 })
 const emptyHint = computed(() =>
-  props.mode === 'remove' ? '所选照片不在任何相册里' : '还没有相册，点上面的「新建相册」'
+  props.mode === 'remove' ? ui('所选照片不在任何相册里') : ui('还没有相册，点上面的「新建相册」')
 )
 
 // ---- 操作 ----
@@ -129,7 +130,7 @@ function finish(text: string) {
   if (props.mode !== 'toggle') emit('close')
 }
 function fail(e: unknown) {
-  emit('notice', (e as Error).message || '操作失败', true)
+  emit('notice', (e as Error).message || ui('操作失败'), true)
 }
 
 async function onRow(r: Row) {
@@ -141,11 +142,11 @@ async function onRow(r: Row) {
     if (props.mode === 'remove' || (props.mode === 'toggle' && r.state === 'all')) {
       const ids = props.photoIds.filter((id) => members.has(id))
       const n = await removeFromAlbum(r.album.id, ids)
-      finish(`已移出「${name}」· ${n} 张`)
+      finish(ui('已移出「{0}」· {1} 张', name, n))
     } else {
       const ids = props.photoIds.filter((id) => !members.has(id))
       const n = await addToAlbum(r.album.id, ids)
-      finish(`已加入「${name}」· ${n} 张`)
+      finish(ui('已加入「{0}」· {1} 张', name, n))
     }
     await reload()
   } catch (e) {
@@ -183,14 +184,14 @@ async function doCreate() {
     const n = await addToAlbum(created.id, props.photoIds)
     creating.value = false
     newName.value = ''
-    finish(`已新建「${created.name}」并加入 ${n} 张`)
+    finish(ui('已新建「{0}」并加入 {1} 张', created.name, n))
     await reload()
   } catch (e) {
     if (created) {
       // 相册建好了但加入失败：说明情况，相册留在列表里，可以再点它重试
       creating.value = false
       newName.value = ''
-      emit('notice', `已新建「${created.name}」，但加入照片失败：${(e as Error).message}`, true)
+      emit('notice', ui('已新建「{0}」，但加入照片失败：{1}', created.name, (e as Error).message), true)
       await reload()
     } else {
       fail(e)

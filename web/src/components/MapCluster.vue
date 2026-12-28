@@ -56,6 +56,7 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../composables/uiText'
 import { computed, ref, watch } from 'vue'
 import type { PhotoMarker } from '../utils/clustering'
 import PhotoHoverPreview from './PhotoHoverPreview.vue'
@@ -93,10 +94,10 @@ const previewImage = computed(() => {
 // 显示的标题
 const title = computed(() => {
   if (props.isCluster && props.clusteredPhotos?.length) {
-    return props.clusteredPhotos[0]?.title || '照片群组'
+    return props.clusteredPhotos[0]?.title || ui('照片群组')
   }
 
-  return props.marker?.title || '照片'
+  return props.marker?.title || (isEnglish.value ? 'Photo' : '照片')
 })
 
 // 显示的数量

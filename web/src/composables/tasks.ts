@@ -1,3 +1,5 @@
+import { displayError } from '../locales/errors'
+import { ui, isEnglish } from './uiText'
 /**
  * 后台任务（扫描、查询地名、预览补生成）的全局状态：齿轮按钮、图库管理共用同一份。
  * 任务列表由服务器维护，界面启动时读一次，之后靠 /ws/events 的 task 事件实时更新；断线重连后重新读一次。
@@ -105,78 +107,78 @@ function updateEta(t: TaskInfo) {
 }
 
 function geocodeSummary(r: Record<string, any>): string {
-  let text = `已查询 ${Number(r.done ?? 0)} 个地点`
-  if (Number(r.failed ?? 0) > 0) text += `，${Number(r.failed)} 个失败`
-  if (r.reason) text += `。${r.reason}`
+  let text = ui('已查询 {0} 个地点', Number(r.done ?? 0))
+  if (Number(r.failed ?? 0) > 0) text += ui('，{0} 个失败', Number(r.failed))
+  if (r.reason) text += (isEnglish.value ? '. ' : '。') + displayError(r.reason)
   return text
 }
 
 /** 任务失败或只完成一部分时，底部提示保留到手动关闭。 */
 export function finishText(t: TaskInfo): { text: string; warn: boolean } | null {
-  if (t.kind === 'delete' && t.status === 'failed' && t.error) return { text: t.error, warn: true }
-  if (t.status === 'failed') return { text: kindName(t.kind) + '失败：' + (t.error || '未知错误'), warn: true }
+  if (t.kind === 'delete' && t.status === 'failed' && t.error) return { text: displayError(t.error), warn: true }
+  if (t.status === 'failed') return { text: kindName(t.kind) + ui('失败：') + displayError(t.error || ui('未知错误')), warn: true }
   const r = t.result ?? {}
   const n = (k: string) => Number(r[k] ?? 0)
   if (t.kind === 'scan') {
-    if (t.status === 'cancelled') return { text: n('added') > 0 ? `扫描已停止：已新增 ${n('added')} 张` : '扫描已停止', warn: false }
+    if (t.status === 'cancelled') return { text: n('added') > 0 ? ui('扫描已停止：已新增 {0} 张', n('added')) : ui('扫描已停止'), warn: false }
     if (t.status !== 'done') return null
     const parts: string[] = []
-    if (n('added') > 0) parts.push(`新增 ${n('added')} 张`)
-    if (n('moved') > 0) parts.push(`移动 ${n('moved')} 张`)
-    if (n('updated') > 0) parts.push(`更新 ${n('updated')} 张`)
-    if (n('cleaned') > 0) parts.push(`清理 ${n('cleaned')} 张`)
-    let text = `扫描完成：${parts.length ? parts.join('，') : '没有新照片'}`
-    if (n('errors') > 0) text += `，${n('errors')} 个文件出错`
+    if (n('added') > 0) parts.push(ui('新增 {0} 张', n('added')))
+    if (n('moved') > 0) parts.push(ui('移动 {0} 张', n('moved')))
+    if (n('updated') > 0) parts.push(ui('更新 {0} 张', n('updated')))
+    if (n('cleaned') > 0) parts.push(ui('清理 {0} 张', n('cleaned')))
+    let text = ui('扫描完成：{0}', parts.length ? parts.join(isEnglish.value ? ', ' : '，') : ui('没有新照片'))
+    if (n('errors') > 0) text += ui('，{0} 个文件出错', n('errors'))
     const unreadableDirs: string[] = Array.isArray(r.unreadableDirs) ? r.unreadableDirs : []
     const cleanupSkipped = !!r.cleanupSkipped
     if (cleanupSkipped) {
-      text += '。图库文件夹在扫描中途断开，这次没有清理已删除的照片'
+      text += ui('。图库文件夹在扫描中途断开，这次没有清理已删除的照片')
     } else if (unreadableDirs.length === 1) {
-      text += `，文件夹「${libraryName(unreadableDirs[0])}」读不到，里面的照片这次没有清理`
+      text += ui('，文件夹「{0}」读不到，里面的照片这次没有清理', libraryName(unreadableDirs[0]))
     } else if (unreadableDirs.length > 1) {
-      text += `，有 ${unreadableDirs.length} 个文件夹读不到，里面的照片这次没有清理`
+      text += ui('，有 {0} 个文件夹读不到，里面的照片这次没有清理', unreadableDirs.length)
     }
     return { text, warn: n('errors') > 0 || cleanupSkipped || unreadableDirs.length > 0 }
   }
   if (t.kind === 'geocode') {
-    if (t.status === 'cancelled') return { text: `地名查询已停止：已查询 ${n('done')} 个地点`, warn: false }
+    if (t.status === 'cancelled') return { text: ui('地名查询已停止：已查询 {0} 个地点', n('done')), warn: false }
     if (t.status !== 'done') return null
-    return { text: `地名查询完成：${geocodeSummary(r)}`, warn: n('failed') > 0 || !!r.reason }
+    return { text: ui('地名查询完成：{0}', geocodeSummary(r)), warn: n('failed') > 0 || !!r.reason }
   }
   const problems: string[] = []
-  if (n('failed') > 0) problems.push(`，${n('failed')} 张失败`)
-  if (n('missingSource') > 0) problems.push(`，${n('missingSource')} 张缺少原图`)
-  if (n('missing') > 0) problems.push(`，${n('missing')} 张缺少缩略图文件`)
+  if (n('failed') > 0) problems.push(ui('，{0} 张失败', n('failed')))
+  if (n('missingSource') > 0) problems.push(ui('，{0} 张缺少原图', n('missingSource')))
+  if (n('missing') > 0) problems.push(ui('，{0} 张缺少缩略图文件', n('missing')))
   if (t.kind === 'thumb') {
-    const verb = r.mode === 'rebuild' ? '重新生成' : '补齐'
-    if (t.status === 'cancelled') return { text: `缩略图${verb}已停止：已处理 ${n('generated')} 张，可从中断处继续`, warn: false }
+    const verb = r.mode === 'rebuild' ? isEnglish.value ? 'rebuild' : '重新生成' : isEnglish.value ? 'generation' : '补齐'
+    if (t.status === 'cancelled') return { text: ui('缩略图{0}已停止：已处理 {1} 张，可从中断处继续', verb, n('generated')), warn: false }
     if (t.status !== 'done') return null
-    let text = `缩略图${verb}完成：已处理 ${n('generated')} 张`
+    let text = ui('缩略图{0}完成：已处理 {1} 张', verb, n('generated'))
     text += problems.join('')
     return { text, warn: problems.length > 0 }
   }
   if (t.kind === 'heic') {
-    const verb = r.mode === 'rebuild' ? '重新转换' : '补齐'
-    if (t.status === 'cancelled') return { text: `HEIC ${verb}已停止：已转换 ${n('generated')} 张，可从中断处继续`, warn: false }
+    const verb = r.mode === 'rebuild' ? isEnglish.value ? 'reconversion' : '重新转换' : isEnglish.value ? 'conversion' : '补齐'
+    if (t.status === 'cancelled') return { text: ui('HEIC {0}已停止：已转换 {1} 张，可从中断处继续', verb, n('generated')), warn: false }
     if (t.status !== 'done') return null
-    let text = `HEIC ${verb}完成：已转换 ${n('generated')} 张`
+    let text = ui('HEIC {0}完成：已转换 {1} 张', verb, n('generated'))
     text += problems.join('')
     return { text, warn: problems.length > 0 }
   }
   if (t.kind === 'mini-thumb') {
-    const verb = r.mode === 'rebuild' ? '重新生成' : '生成'
-    if (t.status === 'cancelled') return { text: `迷你缩略图${verb}已停止：已生成 ${n('generated')} 张，可从中断处继续`, warn: false }
+    const verb = r.mode === 'rebuild' ? isEnglish.value ? 'rebuild' : '重新生成' : isEnglish.value ? 'generation' : '生成'
+    if (t.status === 'cancelled') return { text: ui('迷你缩略图{0}已停止：已生成 {1} 张，可从中断处继续', verb, n('generated')), warn: false }
     if (t.status !== 'done') return null
-    let text = `迷你缩略图${verb}完成：已生成 ${n('generated')} 张`
+    let text = ui('迷你缩略图{0}完成：已生成 {1} 张', verb, n('generated'))
     text += problems.join('')
-    if (n('bytes') > 0) text += `，共占用 ${formatSize(n('bytes'))}`
+    if (n('bytes') > 0) text += ui('，共占用 {0}', formatSize(n('bytes')))
     return { text, warn: problems.length > 0 }
   }
   if (t.kind === 'thumbhash') {
-    const verb = r.mode === 'rebuild' ? '重新生成' : '补算'
-    if (t.status === 'cancelled') return { text: `占位图${verb}已停止：已处理 ${n('generated')} 张，可从中断处继续`, warn: false }
+    const verb = r.mode === 'rebuild' ? isEnglish.value ? 'rebuild' : '重新生成' : isEnglish.value ? 'generation' : '补算'
+    if (t.status === 'cancelled') return { text: ui('占位图{0}已停止：已处理 {1} 张，可从中断处继续', verb, n('generated')), warn: false }
     if (t.status !== 'done') return null
-    let text = `占位图${verb}完成：已处理 ${n('generated')} 张`
+    let text = ui('占位图{0}完成：已处理 {1} 张', verb, n('generated'))
     text += problems.join('')
     return { text, warn: problems.length > 0 }
   }
@@ -185,17 +187,17 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     const parts: string[] = []
     const counts = { jpg: n('jpg'), raw: n('raw'), other: n('other') }
     if (counts.jpg || counts.raw || counts.other) parts.push(filesText(counts, '已'))
-    if (n('failed') > 0) parts.push(`${n('failed')} 张删除失败`)
-    const text = parts.join('，')
-    if (t.status === 'cancelled') return { text: text ? `删除已停止：${text}` : '删除已停止', warn: n('failed') > 0 }
+    if (n('failed') > 0) parts.push(ui('{0} 张删除失败', n('failed')))
+    const text = parts.join(isEnglish.value ? ', ' : '，')
+    if (t.status === 'cancelled') return { text: text ? ui('删除已停止：{0}', text) : ui('删除已停止'), warn: n('failed') > 0 }
     return text ? { text, warn: n('failed') > 0 } : null
   }
-  const verb = r.mode === 'rebuild' ? '重新生成' : '生成'
-  if (t.status === 'cancelled') return { text: `预览${verb}已停止：已生成 ${n('generated')} 张，可从中断处继续`, warn: false }
+  const verb = r.mode === 'rebuild' ? isEnglish.value ? 'rebuild' : '重新生成' : isEnglish.value ? 'generation' : '生成'
+  if (t.status === 'cancelled') return { text: ui('预览{0}已停止：已生成 {1} 张，可从中断处继续', verb, n('generated')), warn: false }
   if (t.status !== 'done') return null
-  let text = `预览${verb}完成：新生成 ${n('generated')} 张`
+  let text = ui('预览{0}完成：新生成 {1} 张', verb, n('generated'))
   text += problems.join('')
-  if (n('bytes') > 0) text += `，预览共占用 ${formatSize(n('bytes'))}`
+  if (n('bytes') > 0) text += ui('，预览共占用 {0}', formatSize(n('bytes')))
   return { text, warn: problems.length > 0 }
 }
 
@@ -304,7 +306,7 @@ export async function cancelTask(id: string): Promise<void> {
     try {
       msg = (await res.json()).error
     } catch { /* 非 JSON */ }
-    throw new Error(msg || `取消失败（${res.status}）`)
+    throw new Error(msg || ui('取消失败（{0}）', res.status))
   }
 }
 
@@ -354,20 +356,20 @@ export function useTasks() {
 
 export const kindName = (k: TaskKind) =>
   k === 'scan'
-    ? '扫描'
+    ? ui('扫描')
     : k === 'geocode'
-      ? '查询地名'
+      ? ui('查询地名')
       : k === 'thumb'
-        ? '生成缩略图'
+        ? ui('生成缩略图')
         : k === 'heic'
-          ? '转换 HEIC'
+          ? ui('转换 HEIC')
           : k === 'thumbhash'
-            ? '补算占位图'
+            ? ui('补算占位图')
             : k === 'mini-thumb'
-              ? '生成迷你缩略图'
+              ? ui('生成迷你缩略图')
               : k === 'delete'
-                ? '删除照片'
-                : '生成预览'
+                ? ui('删除照片')
+                : ui('生成预览')
 
 /** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
 export function shortenPath(display: string, max = 26): string {
@@ -394,14 +396,14 @@ export function targetPath(t: TaskInfo): string {
 /** 完整标题：「扫描 F:\Photos」，用于悬浮提示和读屏 */
 export function taskTitle(t: TaskInfo): string {
   const p = targetPath(t)
-  const kind = kindName(t.kind) + (t.status === 'failed' ? '失败' : '')
+  const kind = kindName(t.kind) + (t.status === 'failed' ? ui('失败') : '')
   return p ? `${kind} ${p}` : kind
 }
 
 /** 菜单里的一行标题：路径太长时中间省略 */
 export function taskTitleShort(t: TaskInfo): string {
   const p = targetPath(t)
-  const kind = kindName(t.kind) + (t.status === 'failed' ? '失败' : '')
+  const kind = kindName(t.kind) + (t.status === 'failed' ? ui('失败') : '')
   return p ? `${kind} ${shortenPath(p)}` : kind
 }
 
@@ -412,21 +414,21 @@ export function percentOf(t: TaskInfo): number | null {
 /** 剩余时间的文字；估不准时为空 */
 export function etaText(sec: number | null | undefined): string {
   if (sec == null) return ''
-  if (sec < 15) return '马上完成'
-  if (sec < 60) return '不到 1 分钟'
+  if (sec < 15) return ui('马上完成')
+  if (sec < 60) return ui('不到 1 分钟')
   const min = Math.round(sec / 60)
-  if (min < 60) return `约 ${min} 分钟`
+  if (min < 60) return ui('约 {0} 分钟', min)
   const h = Math.floor(min / 60)
   const m = min % 60
-  return m ? `约 ${h} 小时 ${m} 分钟` : `约 ${h} 小时`
+  return m ? ui('约 {0} 小时 {1} 分钟', h, m) : ui('约 {0} 小时', h)
 }
 
 /** 进度文字：排队 / 统计中 / 42% · 约 3 分钟 */
 export function progressText(t: TaskInfo, eta: number | null | undefined): string {
-  if (t.status === 'queued') return '排队中'
-  if (t.cancelling) return '正在停止…'
+  if (t.status === 'queued') return ui('排队中')
+  if (t.cancelling) return ui('正在停止…')
   const pct = percentOf(t)
-  if (pct === null) return t.kind === 'scan' ? '正在统计文件…' : '准备中…'
+  if (pct === null) return t.kind === 'scan' ? ui('正在统计文件…') : ui('准备中…')
   const e = etaText(eta)
   return e ? `${pct}% · ${e}` : `${pct}%`
 }
@@ -444,33 +446,33 @@ export function cancelCopy(t: TaskInfo): { title: string; body: string; confirm:
   const queued = t.status === 'queued'
   if (t.kind === 'delete')
     return queued
-      ? { title: '取消排队的删除？', body: '照片会留在垃圾桶里。', confirm: '移出队列' }
-      : { title: '停止删除照片？', body: '处理完当前照片后停止。未处理的照片会留在垃圾桶里，已放进 Windows 回收站的文件不会自动恢复。', confirm: '停止删除' }
+      ? { title: ui('取消排队的删除？'), body: ui('照片会留在垃圾桶里。'), confirm: ui('移出队列') }
+      : { title: ui('停止删除照片？'), body: ui('处理完当前照片后停止。未处理的照片会留在垃圾桶里，已放进 Windows 回收站的文件不会自动恢复。'), confirm: ui('停止删除') }
   if (t.kind === 'scan')
     return queued
-      ? { title: '取消排队的扫描？', body: '尚未开始扫描，不会产生任何改动。', confirm: '移出队列' }
-      : { title: '停止扫描？', body: '已扫入的照片会保留。', confirm: '停止扫描' }
+      ? { title: ui('取消排队的扫描？'), body: ui('尚未开始扫描，不会产生任何改动。'), confirm: ui('移出队列') }
+      : { title: ui('停止扫描？'), body: ui('已扫入的照片会保留。'), confirm: ui('停止扫描') }
   if (t.kind === 'geocode')
     return queued
-      ? { title: '取消排队的地名查询？', body: '尚未开始查询，不会消耗额度。', confirm: '移出队列' }
-      : { title: '停止查询地名？', body: '已查到的地名会保留。', confirm: '停止查询' }
+      ? { title: ui('取消排队的地名查询？'), body: ui('尚未开始查询，不会消耗额度。'), confirm: ui('移出队列') }
+      : { title: ui('停止查询地名？'), body: ui('已查到的地名会保留。'), confirm: ui('停止查询') }
   if (t.kind === 'thumb')
     return queued
-      ? { title: '取消排队的缩略图生成？', body: '尚未开始处理，移出后可随时重新发起。', confirm: '移出队列' }
-      : { title: '停止生成缩略图？', body: '已生成的缩略图会保留，可从中断处继续。', confirm: '停止生成' }
+      ? { title: ui('取消排队的缩略图生成？'), body: ui('尚未开始处理，移出后可随时重新发起。'), confirm: ui('移出队列') }
+      : { title: ui('停止生成缩略图？'), body: ui('已生成的缩略图会保留，可从中断处继续。'), confirm: ui('停止生成') }
   if (t.kind === 'heic')
     return queued
-      ? { title: '取消排队的 HEIC 转换？', body: '尚未开始转换，移出后可随时重新发起。', confirm: '移出队列' }
-      : { title: '停止转换 HEIC？', body: '已转换的文件会保留，可从中断处继续。', confirm: '停止转换' }
+      ? { title: ui('取消排队的 HEIC 转换？'), body: ui('尚未开始转换，移出后可随时重新发起。'), confirm: ui('移出队列') }
+      : { title: ui('停止转换 HEIC？'), body: ui('已转换的文件会保留，可从中断处继续。'), confirm: ui('停止转换') }
   if (t.kind === 'mini-thumb')
     return queued
-      ? { title: '取消排队的迷你缩略图生成？', body: '尚未开始生成，移出后可随时重新发起。', confirm: '移出队列' }
-      : { title: '停止生成迷你缩略图？', body: '已生成的迷你缩略图会保留，可从中断处继续。', confirm: '停止生成' }
+      ? { title: ui('取消排队的迷你缩略图生成？'), body: ui('尚未开始生成，移出后可随时重新发起。'), confirm: ui('移出队列') }
+      : { title: ui('停止生成迷你缩略图？'), body: ui('已生成的迷你缩略图会保留，可从中断处继续。'), confirm: ui('停止生成') }
   if (t.kind === 'thumbhash')
     return queued
-      ? { title: '取消排队的占位图补算？', body: '尚未开始补算，移出后可随时重新发起。', confirm: '移出队列' }
-      : { title: '停止补算占位图？', body: '已算出的占位图会保留，可从中断处继续。', confirm: '停止补算' }
+      ? { title: ui('取消排队的占位图补算？'), body: ui('尚未开始补算，移出后可随时重新发起。'), confirm: ui('移出队列') }
+      : { title: ui('停止补算占位图？'), body: ui('已算出的占位图会保留，可从中断处继续。'), confirm: ui('停止补算') }
   return queued
-    ? { title: '取消排队的预览生成？', body: '尚未开始生成，移出后可随时重新发起。', confirm: '移出队列' }
-    : { title: '停止生成预览？', body: '已生成的预览会保留，可从中断处继续。', confirm: '停止生成' }
+    ? { title: ui('取消排队的预览生成？'), body: ui('尚未开始生成，移出后可随时重新发起。'), confirm: ui('移出队列') }
+    : { title: ui('停止生成预览？'), body: ui('已生成的预览会保留，可从中断处继续。'), confirm: ui('停止生成') }
 }

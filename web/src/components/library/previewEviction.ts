@@ -1,3 +1,4 @@
+import { ui } from '../../composables/uiText'
 import type { SettingChange } from './graphWires'
 import { formatBytes, formatSize } from './types'
 
@@ -31,7 +32,7 @@ export type EvictionCopy = { title: string; body: string }
 export function evictionCopy(e: EvictionEstimate): EvictionCopy | null {
   if (e.evicted <= 0) return null
   return {
-    title: `改成按需后将清理约 ${formatBytes(e.freedBytes)} 高像素预览`,
-    body: `按需缓存上限是 ${formatSize(e.limitBytes)}，所有按需图库共用；会先清掉最久没看的 ${e.evicted.toLocaleString()} 张。原图不受影响。`,
+    title: ui('改成按需后将清理约 {0} 高像素预览', formatBytes(e.freedBytes)),
+    body: ui('按需缓存上限是 {0}，所有按需图库共用；会先清掉最久没看的 {1} 张。原图不受影响。', formatSize(e.limitBytes), e.evicted.toLocaleString()),
   }
 }

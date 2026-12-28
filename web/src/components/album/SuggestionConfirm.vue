@@ -13,8 +13,8 @@
       require-dates
       :suggested-places-text="suggestedPlacesShort"
       :place-default-tab="baseFilter.placeGroupIds?.length ? 'groups' : 'tree'"
-      reset-label="回到建议的范围"
-      range-hint="修改范围后将按新范围单独创建相册，不影响该建议所属的预设。"
+      :reset-label="ui('回到建议的范围')"
+      :range-hint="ui('修改范围后将按新范围单独创建相册，不影响该建议所属的预设。')"
     >
       <template #intro>
         <p class="sc-reason">{{ reasonText }}</p>
@@ -24,13 +24,14 @@
     <p v-if="error" class="sc-error" role="alert">{{ error }}</p>
 
     <div class="sc-actions">
-      <button type="button" class="sg-btn" @click="emit('back')">返回</button>
-      <button type="button" class="sg-btn primary" :disabled="!canSubmit" @click="submit">{{ busy ? '正在收入…' : '收入相册' }}</button>
+      <button type="button" class="sg-btn" @click="emit('back')">{{ ui('返回') }}</button>
+      <button type="button" class="sg-btn primary" :disabled="!canSubmit" @click="submit">{{ busy ? ui('正在收入…') : ui('收入相册') }}</button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../composables/uiText'
 /**
  * 单条建议「收入相册」前的确认与微调：改名称、写一句说明、微调收纳范围（起止日期、地点范围、只收成片），
  * 实时预览会收进多少张（这一组表单见 AlbumFields，相册设置也用它）。
@@ -40,14 +41,16 @@ import { computed, ref } from 'vue'
 import AlbumFields from './AlbumFields.vue'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import {
+  suggestionReason,
   confirmSuggestion,
+  type PresetParams,
   createAlbumWithFilter,
   type Draft,
   type DraftScope,
   type PhotoFilter,
 } from '../../utils/suggestionsApi'
 
-const props = defineProps<{ draft: Draft; scope: DraftScope }>()
+const props = defineProps<{ draft: Draft; params: PresetParams; scope: DraftScope }>()
 const emit = defineEmits<{ (e: 'back'): void; (e: 'done', album: AlbumSummary): void }>()
 
 // 表单的起点：建议的日期范围，加上建议的地点
@@ -67,16 +70,16 @@ const busy = ref(false)
 const error = ref('')
 const coverId = ref<string | null>(null)
 
-const reasonText = computed(() => props.draft.reason.replace(/^按「[^」]*」识别[：:]\s*/, ''))
+const reasonText = computed(() => suggestionReason(props.draft, props.params))
 
 const suggestedPlacesShort = computed(() => {
   const f = props.draft.suggestedFilter
   const places = props.draft.metrics.topPlaces.map((p) => p.name)
   const count = f.placeGroupIds?.length ?? 0
   if (!count) return ''
-  const head = places.slice(0, 2).join('、')
-  if (count > 2 || places.length > 2) return `${head} 等 ${count} 处`
-  return head || `${count} 处建议地点`
+  const head = places.slice(0, 2).join(isEnglish.value ? ', ' : '、')
+  if (count > 2 || places.length > 2) return ui('{0} 等 {1} 处', head, count)
+  return head || ui('{0} 处建议地点', count)
 })
 
 const canSubmit = computed(() => !busy.value && !!name.value.trim() && valid.value)
@@ -97,7 +100,7 @@ async function submit() {
     }
     emit('done', album)
   } catch (e: any) {
-    error.value = e?.message || '收入相册失败'
+    error.value = e?.message || ui('收入相册失败')
   } finally {
     busy.value = false
   }

@@ -1,3 +1,4 @@
+import { ui } from '../../../composables/uiText'
 import { ref, shallowRef } from 'vue'
 import { nameChoice, nearbyAt, type LatLng, type PlaceChoice } from '../../../utils/placesApi'
 
@@ -48,9 +49,9 @@ export function useMapPick(select: (c: PlaceChoice) => void, resetSearch: () => 
         ...nameChoice(c.name), lat: c.lat ?? null, lng: c.lng ?? null, kind: 'candidate', key: `near:${c.name}`,
         city: r.city, country: r.country, meta: c.label ?? '',
       }))
-      warning.value = r.warning || (!results.value.length ? '附近没有找到地点' : '')
+      warning.value = r.warning || (!results.value.length ? ui('附近没有找到地点') : '')
     } catch (e) {
-      if (mine === revision) warning.value = e instanceof Error ? e.message : '查询失败'
+      if (mine === revision) warning.value = e instanceof Error ? e.message : ui('查询失败')
     } finally {
       if (mine === revision) querying.value = false
     }

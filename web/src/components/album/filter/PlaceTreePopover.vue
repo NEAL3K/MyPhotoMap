@@ -1,7 +1,7 @@
 <template>
   <div class="pl">
     <div class="pl-head">
-      <div class="pl-tabs" role="tablist" aria-label="地点视图">
+      <div class="pl-tabs" role="tablist" :aria-label="ui('地点视图')">
         <button
           type="button"
           role="tab"
@@ -10,7 +10,7 @@
           :aria-selected="tab === 'tree'"
           @click="tab = 'tree'"
         >
-          行政区划
+          {{ ui('行政区划') }}
         </button>
         <button
           type="button"
@@ -20,14 +20,14 @@
           :aria-selected="tab === 'groups'"
           @click="tab = 'groups'"
         >
-          地点组
+          {{ ui('地点组') }}
           <span v-if="filter.placeGroupIds?.length" class="pl-badge">{{ filter.placeGroupIds.length }}</span>
         </button>
       </div>
-      <button type="button" class="pl-clear" :style="hasPlace ? undefined : { visibility: 'hidden' }" :tabindex="hasPlace ? 0 : -1" @click="clearPlace">清空</button>
+      <button type="button" class="pl-clear" :style="hasPlace ? undefined : { visibility: 'hidden' }" :tabindex="hasPlace ? 0 : -1" @click="clearPlace">{{ ui('清空') }}</button>
     </div>
 
-    <FilterSearch v-model="query" :placeholder="tab === 'tree' ? '搜索国家、城市或地名…' : '搜索地点组…'" label="搜索地点" />
+    <FilterSearch v-model="query" :placeholder="tab === 'tree' ? ui('搜索国家、城市或地名…') : ui('搜索地点组…')" :label="ui('搜索地点')" />
 
     <!-- 行政区划：左列国家 / 城市，右列城市下的地名；勾选三态联动 -->
     <CheckBrowser
@@ -36,27 +36,28 @@
       :states="states"
       :leaf-depth="2"
       :query="query"
-      browse-label="按国家、城市、地名选择"
-      left-title="国家 / 城市"
-      right-title="地名"
-      right-hint="在左侧点选城市后，这里显示其下的地名。"
-      right-empty-text="这个城市没有地名。"
-      empty-text="没有地点信息。"
-      search-empty-text="没有匹配的地点。"
+      :browse-label="ui('按国家、城市、地名选择')"
+      :left-title="ui('国家 / 城市')"
+      :right-title="ui('地名')"
+      :right-hint="ui('在左侧点选城市后，这里显示其下的地名。')"
+      :right-empty-text="ui('这个城市没有地名。')"
+      :empty-text="ui('没有地点信息。')"
+      :search-empty-text="ui('没有匹配的地点。')"
       @toggle="toggleTreeNode"
     />
 
     <!-- 地点组：无层级，平铺多选 -->
     <div v-show="tab === 'groups'" class="pl-groups">
-      <FilterHeading>地点组</FilterHeading>
-      <CheckList fixed :rows="groupRows" list-label="按地点组选择" empty-text="没有匹配的地点组。" @toggle="toggleGroup" />
+      <FilterHeading>{{ ui('地点组') }}</FilterHeading>
+      <CheckList fixed :rows="groupRows" :list-label="ui('按地点组选择')" :empty-text="ui('没有匹配的地点组。')" @toggle="toggleGroup" />
     </div>
 
-    <FilterTip>勾选上级即包含其下全部；多项满足任一即可；不选表示不限。</FilterTip>
+    <FilterTip>{{ ui('勾选上级即包含其下全部；多项满足任一即可；不选表示不限。') }}</FilterTip>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../../../composables/uiText'
 /**
  * 地点编辑浮层：顶部一个搜索框；「行政区划」（国家 → 城市 → 地名）为两列分级浏览，与「地点组」双标签页。
  * 行政区划为三态多选：勾上级即其下全选，部分子项勾选时上级半选，勾满自动收拢成上级，
@@ -67,7 +68,7 @@ import { computed, ref } from 'vue'
 import type { PhotoFilter, PlaceGroupFacet, PlaceNode } from '../../../utils/suggestionsApi'
 import { localWallTime } from '../../../utils/localDay'
 import { zeroLast, type CheckRow } from '../../../utils/checkList'
-import { applyPlaceSelection, buildPlaceTree, placeStates, togglePlaceNode } from '../../../utils/placeSelection'
+import { applyPlaceSelection, buildPlaceTree, placeGroupLabel, placeStates, togglePlaceNode } from '../../../utils/placeSelection'
 import CheckBrowser from './CheckBrowser.vue'
 import CheckList from './CheckList.vue'
 import FilterHeading from './FilterHeading.vue'
@@ -100,10 +101,12 @@ function toggleTreeNode(key: string) {
 
 // ---------- 地点组（平铺多选） ----------
 
+const groups = computed(() => props.placeGroups.map((g) => g.unnamed ? { ...g, label: placeGroupLabel(g) } : g))
+
 const filteredGroups = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return props.placeGroups
-  return props.placeGroups.filter(
+  if (!q) return groups.value
+  return groups.value.filter(
     (g) => g.label.toLowerCase().includes(q) || (g.city ?? '').toLowerCase().includes(q) || (g.country ?? '').toLowerCase().includes(q),
   )
 })
@@ -111,7 +114,7 @@ const filteredGroups = computed(() => {
 // 同名地点组（同一场馆分在不同时段）靠拍摄时间区分：「城市 · 7 月 10 日 12:26–14:34」
 const dupLabels = computed(() => {
   const seen = new Map<string, number>()
-  for (const g of props.placeGroups) seen.set(g.label, (seen.get(g.label) ?? 0) + 1)
+  for (const g of groups.value) seen.set(g.label, (seen.get(g.label) ?? 0) + 1)
   return new Set([...seen].filter(([, n]) => n > 1).map(([l]) => l))
 })
 
@@ -130,8 +133,8 @@ function groupSub(g: PlaceGroupFacet): string {
     const a = localParts(g.startTime)
     const b = g.endTime ? localParts(g.endTime) : null
     if (a) {
-      let t = `${a.m} 月 ${a.day} 日 ${clock(a)}`
-      if (b) t += b.m === a.m && b.day === a.day ? `–${clock(b)}` : `–${b.m} 月 ${b.day} 日 ${clock(b)}`
+      let t = ui('{0} 月 {1} 日 {2}', a.m, a.day, clock(a))
+      if (b) t += b.m === a.m && b.day === a.day ? `–${clock(b)}` : ui('–{0} 月 {1} 日 {2}', b.m, b.day, clock(b))
       parts.push(t)
     }
   }

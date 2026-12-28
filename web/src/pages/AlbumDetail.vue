@@ -4,25 +4,26 @@
 
     <div v-else class="note">
       <template v-if="state === 'missing'">
-        <p class="note-title">这本相册不存在了</p>
-        <RouterLink to="/albums" class="back">← 回到相册墙</RouterLink>
+        <p class="note-title">{{ ui('这本相册不存在了') }}</p>
+        <RouterLink to="/albums" class="back">{{ ui('← 回到相册墙') }}</RouterLink>
       </template>
       <template v-else-if="state === 'ready' && store.error">
-        <p class="note-title">读取失败</p>
+        <p class="note-title">{{ ui('读取失败') }}</p>
         <p class="note-text is-error">{{ store.error }}</p>
-        <RouterLink to="/albums" class="back">← 回到相册墙</RouterLink>
+        <RouterLink to="/albums" class="back">{{ ui('← 回到相册墙') }}</RouterLink>
       </template>
       <template v-else-if="state === 'error'">
-        <p class="note-title">读取失败</p>
+        <p class="note-title">{{ ui('读取失败') }}</p>
         <p class="note-text is-error">{{ error }}</p>
-        <RouterLink to="/albums" class="back">← 回到相册墙</RouterLink>
+        <RouterLink to="/albums" class="back">{{ ui('← 回到相册墙') }}</RouterLink>
       </template>
-      <p v-else class="note-text">读取中…</p>
+      <p v-else class="note-text">{{ ui('读取中…') }}</p>
     </div>
   </AlbumPageShell>
 </template>
 
 <script setup lang="ts">
+import { ui } from '../composables/uiText'
 /**
  * 相册内页：/albums/:id 是一本相册，/albums/loose 是散页。
  * 成员 id 从相册接口读，照片本身（缩略图、EXIF 等）取自照片库，再交给 AlbumInterior 渲染。
@@ -75,7 +76,7 @@ async function load(initial = false) {
     const ids = await fetchMemberIds(id)
     if (mine !== seq || gone) return
     album.value = fetched
-    title.value = fetched ? fetched.name : '散页'
+    title.value = fetched ? fetched.name : ui('散页')
     coverId.value = fetched?.previewPhotoIds[0] ?? null
     memberIds.value = ids
     state.value = 'ready'

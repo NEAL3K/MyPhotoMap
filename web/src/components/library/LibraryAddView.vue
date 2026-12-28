@@ -2,17 +2,17 @@
   <div class="lav">
     <div v-if="step === 'pick'" key="pick" class="lav-step">
       <div class="lav-back-slot" aria-hidden="true"></div>
-      <h3 class="lav-title">添加图库</h3>
-      <div class="lav-steps" aria-label="添加步骤">
-        <span class="lav-step-dot on" data-n="1">选择文件夹</span>
-        <span class="lav-step-dot" data-n="2">确认</span>
+      <h3 class="lav-title">{{ ui('添加图库') }}</h3>
+      <div class="lav-steps" :aria-label="ui('添加步骤')">
+        <span class="lav-step-dot on" data-n="1">{{ isEnglish ? 'Choose folder' : '选择文件夹' }}</span>
+        <span class="lav-step-dot" data-n="2">{{ ui('确认') }}</span>
       </div>
 
       <FolderPicker
         :start-path="selectedPath || null"
-        selected-prefix="将扫描："
-        empty-hint="进入一个文件夹，扫描的就是它和里面所有子文件夹"
-        next-text="下一步"
+        :selected-prefix="ui('将扫描：')"
+        :empty-hint="ui('进入一个文件夹，扫描的就是它和里面所有子文件夹')"
+        :next-text="ui('下一步')"
         @next="goConfirm"
         @cancel="emit('cancel')"
         @update:folder="emit('update:folder', $event)"
@@ -20,20 +20,20 @@
     </div>
 
     <div v-else key="confirm" class="lav-step">
-      <button type="button" class="lav-back" @click="goPick">← 重新选择文件夹</button>
-      <h3 class="lav-title">添加图库</h3>
-      <div class="lav-steps" aria-label="添加步骤">
-        <span class="lav-step-dot ok" data-n="1">选择文件夹</span>
-        <span class="lav-step-dot on" data-n="2">确认</span>
+      <button type="button" class="lav-back" @click="goPick">{{ ui('← 重新选择文件夹') }}</button>
+      <h3 class="lav-title">{{ ui('添加图库') }}</h3>
+      <div class="lav-steps" :aria-label="ui('添加步骤')">
+        <span class="lav-step-dot ok" data-n="1">{{ isEnglish ? 'Choose folder' : '选择文件夹' }}</span>
+        <span class="lav-step-dot on" data-n="2">{{ ui('确认') }}</span>
       </div>
 
       <div class="lav-card">
-        <div class="lav-kv">文件夹</div>
+        <div class="lav-kv">{{ ui('文件夹') }}</div>
         <div class="lav-kv-v">{{ selectedPath }}</div>
         <div class="lav-does">
-          <span>读取照片和拍摄信息</span>
-          <span>生成缩略图</span>
-          <span>不复制、不改动原图</span>
+          <span>{{ ui('读取照片和拍摄信息') }}</span>
+          <span>{{ ui('生成缩略图') }}</span>
+          <span>{{ ui('不复制、不改动原图') }}</span>
         </div>
       </div>
 
@@ -50,9 +50,9 @@
 
       <div class="lav-foot">
         <span class="lav-sel"></span>
-        <button type="button" class="act-btn quiet" :disabled="starting" @click="emit('cancel')">取消</button>
+        <button type="button" class="act-btn quiet" :disabled="starting" @click="emit('cancel')">{{ ui('取消') }}</button>
         <button type="button" class="act-btn primary" :disabled="starting" @click="startScan">
-          {{ starting ? '启动中…' : '开始扫描' }}
+          {{ starting ? ui('启动中…') : ui('开始扫描') }}
         </button>
       </div>
     </div>
@@ -60,6 +60,8 @@
 </template>
 
 <script setup lang="ts">
+import { ui, isEnglish } from '../../composables/uiText'
+import { displayError } from '../../locales/errors'
 import { onMounted, ref, watch } from 'vue'
 import FolderPicker from './FolderPicker.vue'
 import ScanThreadSlider from './ScanThreadSlider.vue'
@@ -130,7 +132,7 @@ async function startScan() {
         emit('started', data.task as TaskInfo, selectedPath.value)
         return
       }
-      showResult(String(data?.message || data?.error || '扫描失败'), true)
+      showResult(displayError(String(data?.message || data?.error || ui('扫描失败'))), true)
       return
     }
     if (data?.task) {
@@ -138,7 +140,7 @@ async function startScan() {
       emit('started', data.task as TaskInfo, selectedPath.value)
     }
   } catch (e: any) {
-    showResult(`扫描失败：${e?.message || '无法连接到服务器'}`, true)
+    showResult(ui('扫描失败：{0}', e?.message || ui('无法连接到服务器')), true)
   } finally {
     starting.value = false
   }

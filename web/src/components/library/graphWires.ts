@@ -1,3 +1,4 @@
+import { ui } from '../../composables/uiText'
 import type { FeatureKey, LibraryInfo, LibrarySettingsState, PreviewMode } from './types'
 import { keyOf } from './types'
 import { pathCompareKey } from '../../utils/folderPath'
@@ -54,10 +55,10 @@ export const WIRE_BY_TARGET: Record<Exclude<GraphNodeKey, 'orig'>, WireSpec> = O
 export const OUTPUT_NODES: readonly GraphNodeKey[] = ['orig', 'thumb', 'preview', 'gps'] as const
 
 export const FEATURE_LABELS: Record<FeatureKey, string> = {
-  'mini-thumb': '迷你缩略图',
-  thumbhash: '占位图',
-  heic: 'HEIC 转换',
-  geocode: '地名',
+  get 'mini-thumb'() { return ui('迷你缩略图') },
+  get thumbhash() { return ui('占位图') },
+  get heic() { return ui('HEIC 转换') },
+  get geocode() { return ui('地名') },
 }
 
 export type RememberedPreviewModes = Record<string, 'eager' | 'on-demand'>

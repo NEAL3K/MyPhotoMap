@@ -1,11 +1,13 @@
+import { ui, isEnglish } from '../composables/uiText'
 /**
- * 拍摄参数的中文显示（查看器「拍摄参数」用）
+ * 拍摄参数的显示（查看器「拍摄参数」用）
  * 服务端存的是语言无关的值：文字类保留 exiftool 的英文原文，数值类统一单位；这里负责翻译与格式化。
  * 认不出的文字保留原文，不丢信息；返回空串表示这一项不显示。
  */
 
 const lookup = (map: Record<string, string>, raw?: string | null): string => {
     if (!raw) return ''
+    if (isEnglish.value) return raw.trim()
     return map[raw.trim().toLowerCase()] ?? raw.trim()
 }
 
@@ -78,7 +80,7 @@ const WHITE_BALANCE: Record<string, string> = {
 export function formatWhiteBalance(raw?: string | null, kelvin?: number | null): string {
     let name = lookup(WHITE_BALANCE, raw)
     // Custom / Custom 1 / Custom Setup 等统一成「自定义」
-    if (raw && /^custom/i.test(raw.trim()) && !WHITE_BALANCE[raw.trim().toLowerCase()]) {
+    if (!isEnglish.value && raw && /^custom/i.test(raw.trim()) && !WHITE_BALANCE[raw.trim().toLowerCase()]) {
         name = '自定义' + raw.trim().slice(6)
     }
     const k = kelvin != null && Number.isFinite(kelvin) ? `${Math.round(kelvin)}K` : ''
@@ -97,6 +99,7 @@ export function formatFlash(raw?: string | null): string {
     const auto = /^auto/.test(s)
     const forced = /^on\b/.test(s)
     const off = /^off/.test(s)
+    if (isEnglish.value) return fired || notFired ? raw.trim() : ''
     if (fired) return auto ? '自动 · 已闪光' : forced ? '强制 · 已闪光' : '已闪光'
     if (notFired) {
         if (off) return '关闭'
@@ -114,7 +117,7 @@ export function formatFocusDistance(v?: number | 'inf' | null): string {
 }
 
 export function formatStabilization(v?: boolean | null): string {
-    return v == null ? '' : v ? '开' : '关'
+    return v == null ? '' : ui(v ? '开' : '关')
 }
 
 /** 创意外观：照相机写的风格名原样显示，不翻译（ST、VV2、Standard、Classic Chrome 等）；

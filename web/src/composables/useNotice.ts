@@ -1,3 +1,4 @@
+import { ui } from './uiText'
 import { onUnmounted, ref } from 'vue'
 
 export type NoticeAction = { label: string; run: () => void }
@@ -36,6 +37,6 @@ export function showResult(text: string, error = false) {
   const id = ++resultId
   const run = () => { results.value = results.value.filter((item) => item.id !== id) }
   results.value = results.value.filter((item) => item.error && item.text !== text)
-  results.value.push({ id, text, error, action: error ? { label: '关闭', run } : undefined })
+  results.value.push({ id, text, error, action: error ? { get label() { return ui('关闭') }, run } : undefined })
   if (!error) setTimeout(run, 6000)
 }

@@ -4,7 +4,7 @@
       <div class="ds-backdrop" aria-hidden="true" v-on="overlay"></div>
     </Transition>
     <Transition name="ds-pop" appear>
-      <div ref="panelEl" class="ds-panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" :style="{ width: `min(${width}px, calc(100vw - 32px))` }">
+      <div ref="panelEl" @focusin="keys.remember" class="ds-panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" :style="{ width: `min(${width}px, calc(100vw - 32px))` }">
         <h2 :id="titleId" class="ds-title">{{ title }}</h2>
         <div class="ds-body"><slot /></div>
         <div class="ds-foot"><slot name="footer" /></div>
@@ -21,6 +21,7 @@
  */
 import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
 
+import { dialogKeys, focusables } from '../../composables/dialogKeys'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
 
 const overlay = useOverlayDismiss(onBackdrop)
@@ -36,60 +37,25 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const titleId = `ds-title-${useId()}`
 const panelEl = ref<HTMLElement | null>(null)
-let opener: HTMLElement | null = null
-
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
-
-function focusables(): HTMLElement[] {
-  return Array.from(panelEl.value?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
-    .filter((el) => el.offsetParent !== null && el.tabIndex >= 0 && !el.closest('[inert]'))
-}
+const keys = dialogKeys(() => panelEl.value, onBackdrop)
 
 function onBackdrop() {
   if (!props.busy) emit('close')
 }
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    // 对话框在最上层：Esc 只关它，不顺带关掉下面的东西
-    e.stopPropagation()
-    e.preventDefault()
-    if (!props.busy) emit('close')
-    return
-  }
-  if (e.key !== 'Tab') return
-  const list = focusables()
-  if (!list.length) {
-    e.preventDefault()
-    return
-  }
-  const first = list[0]
-  const last = list[list.length - 1]
-  const active = document.activeElement as HTMLElement | null
-  if (!panelEl.value?.contains(active)) {
-    e.preventDefault()
-    first.focus()
-  } else if (e.shiftKey && (active === first || active === panelEl.value)) {
-    e.preventDefault()
-    last.focus()
-  } else if (!e.shiftKey && active === last) {
-    e.preventDefault()
-    first.focus()
-  }
-}
-
 onMounted(async () => {
-  const a = document.activeElement as HTMLElement | null
-  opener = a && a !== document.body ? a : null
-  window.addEventListener('keydown', onKey, true)
+  keys.open()
+  window.addEventListener('keydown', keys.onKey, true)
   await nextTick()
-  const target = (props.initialFocus && panelEl.value?.querySelector<HTMLElement>(props.initialFocus)) || focusables()[0] || panelEl.value
-  target?.focus({ preventScroll: true })
+  const panel = panelEl.value
+  if (!panel) return
+  const target = (props.initialFocus && panel.querySelector<HTMLElement>(props.initialFocus)) || focusables(panel)[0] || panel
+  target.focus({ preventScroll: true })
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKey, true)
-  if (opener && opener.isConnected) opener.focus({ preventScroll: true })
+  window.removeEventListener('keydown', keys.onKey, true)
+  keys.close()
 })
 </script>
 
