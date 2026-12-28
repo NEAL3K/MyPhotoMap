@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bubbleGroup, createBubblePreview, type Bubble } from '../../web/src/utils/mapBubblePreview'
+import { bubbleGroup, createBubblePreview, sharedPlace, type Bubble } from '../../web/src/utils/mapBubblePreview'
 import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
+import { patchPhotos } from '../../web/src/utils/photoSync'
 import type { PhotoMarker } from '../../web/src/utils/clustering'
 import type { MarkerItem } from '../../web/src/utils/mapMarkerPool'
 
@@ -150,4 +151,17 @@ test('群组地点取全组相同的最小一级，跨地时不写成其中一�
   // 有一张查不到地点，不能把另一张的地点当成整组的
   assert.equal(place(['某国', '甲市', '甲地'], [null, null, null]), '')
   assert.equal(place([null, null, null], [null, null, null]), '')
+})
+
+test('单张只取一个地名：地点名、城市、国家依次往上，改名后取新值，都没有时为空', () => {
+  const photo: PhotoMarker = {
+    id: 'a', latitude: 0, longitude: 0, title: 'SAMPLE_1', localDay: '2020-01-01',
+    country: '某国', city: null, locationName: '甲地',
+  }
+  assert.equal(sharedPlace([photo]), '甲地')
+  assert.equal(patchPhotos([photo], [{ id: 'a', locationName: '新名' }]), true)
+  assert.equal(sharedPlace([photo]), '新名')
+  assert.equal(sharedPlace([{ ...photo, city: '甲市', locationName: ' ' }]), '甲市')
+  assert.equal(sharedPlace([{ ...photo, locationName: null }]), '某国')
+  assert.equal(sharedPlace([{ ...photo, country: null, locationName: null }]), '')
 })

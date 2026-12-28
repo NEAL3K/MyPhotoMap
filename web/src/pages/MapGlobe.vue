@@ -18,7 +18,7 @@
           :style="{ left: h.x + 'px', top: h.y + 'px', opacity: spotLit(ring, h, ringScale) ? 1 : 0 }" />
       </template>
       <PhotoHoverPreview v-if="bubble" ref="preview" :key="bubble.item.key"
-        :anchor="bubble.button" :marker="bubble.item.marker" :group="bubbleCard"
+        :anchor="bubble.button" :marker="bubble.item.marker" :place="bubblePlace" :group="bubbleCard"
         :photos="bubble.item.photos" @hold="previewControl.hold" @leave="previewControl.leave"
         @dismiss="dismissBubble" @open="openBubble" />
       <PhotoHoverPreview v-if="showCard && ring?.group.count" :card="card"
@@ -50,7 +50,7 @@ import { useMapCommon } from '../composables/useMapCommon'
 import { useNavStyle } from '../composables/navStyle'
 import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../utils/clustering'
 import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
-import { bubbleGroup, createBubblePreview, type Bubble } from '../utils/mapBubblePreview'
+import { bubbleGroup, createBubblePreview, sharedPlace, type Bubble } from '../utils/mapBubblePreview'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import {
   buildSpots, SPOT_LAYERS, SPOTS_SOURCE_ID, LANDING_MAX_ZOOM, lightDestination, LIGHT_LAYERS, LIGHTS_SOURCE_ID,
@@ -147,12 +147,15 @@ const spotCard = (group: { name: string; count: number; thumbs: PhotoMarker[] })
 })
 const bubble = shallowRef<Bubble | null>(null)
 const bubbleCard = shallowRef<SpotCard>()
+const bubblePlace = ref('') // 单张的地名
 // 气泡里的照片不带地名和成片标记，按编号取最新的。预览开着时改了这两项也重算，已显示的缩略图尽量不换。
 function refreshBubbleCard() {
   const item = bubble.value?.item
-  if (!item?.isCluster) { bubbleCard.value = undefined; return }
+  if (!item) { bubbleCard.value = undefined; bubblePlace.value = ''; return }
   const latest = new Map(markersData.map(p => [p.id, p]))
-  bubbleCard.value = spotCard(bubbleGroup(item.photos.map(p => latest.get(p.id) ?? p), bubbleCard.value?.thumbs))
+  const photos = item.photos.map(p => latest.get(p.id) ?? p)
+  if (item.isCluster) bubbleCard.value = spotCard(bubbleGroup(photos, bubbleCard.value?.thumbs))
+  else bubblePlace.value = sharedPlace(photos)
 }
 const preview = ref<InstanceType<typeof PhotoHoverPreview>>()
 let returnButton: HTMLButtonElement | undefined

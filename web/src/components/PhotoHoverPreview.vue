@@ -26,45 +26,20 @@
         </component>
       </component>
 
-      <!-- 单个照片：显示详细预览 -->
-      <button v-else-if="marker" type="button" class="single-preview" :aria-label="marker.title || ui('照片查看')"
+      <!-- 单张：大图和地名，查不到地名时只有大图 -->
+      <button v-else-if="marker" type="button" class="single-preview" :aria-label="place || ui('照片查看')"
         @click="emit('open', marker.id, $event)">
         <div class="preview-image-container">
-          <img
-            :src="marker.thumbnailUrl"
-            :alt="marker.title || (isEnglish ? 'Photo' : '照片')"
-            class="preview-image"
-            loading="lazy"
-          />
+          <img :src="marker.thumbnailUrl" alt="" class="preview-image" loading="lazy" />
         </div>
-        <div class="preview-info">
-          <h3 v-if="marker.title" class="preview-title">{{ marker.title }}</h3>
-          <div class="preview-meta">
-            <div v-if="marker.city" class="meta-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
-                <circle cx="12" cy="10" r="3"/>
-              </svg>
-              <span>{{ marker.city }}</span>
-            </div>
-            <div v-if="marker.localDay" class="meta-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-                <line x1="16" y1="2" x2="16" y2="6"/>
-                <line x1="8" y1="2" x2="8" y2="6"/>
-                <line x1="3" y1="10" x2="21" y2="10"/>
-              </svg>
-              <span>{{ formatDate(marker.localDay) }}</span>
-            </div>
-          </div>
-        </div>
+        <div v-if="place" v-tooltip.overflow="place" class="preview-place">{{ place }}</div>
       </button>
     </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
-import { ui, isEnglish } from '../composables/uiText'
+import { ui } from '../composables/uiText'
 import { ref, computed, nextTick, watchPostEffect } from 'vue'
 import { computePosition, flip, shift, offset as floatingOffset, autoUpdate } from '@floating-ui/dom'
 import type { PhotoMarker } from '../utils/clustering'
@@ -83,6 +58,7 @@ interface Props {
   group?: SpotCard // 气泡群组，整卡可点，小图各自可点
   photos?: PhotoMarker[] // 群组的全部照片，按查看器里的顺序
   marker?: PhotoMarker // 单张
+  place?: string // 单张的地名
   anchor?: HTMLElement
 }
 
@@ -105,19 +81,6 @@ function onTab(e: KeyboardEvent) {
   if (!props.anchor || !buttons || e.target !== buttons[e.shiftKey ? 0 : buttons.length - 1]) return
   if (e.shiftKey) e.preventDefault()
   emit('dismiss')
-}
-
-// 格式化拍摄日（YYYY-MM-DD，已按拍摄地时间算好）
-const formatDate = (day?: string) => {
-  if (!day) return ''
-  const date = new Date(`${day}T00:00:00Z`)
-  if (Number.isNaN(date.getTime())) return day
-  return date.toLocaleDateString(isEnglish.value ? 'en-US' : 'zh-CN', {
-    timeZone: 'UTC',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  })
 }
 
 // 只有标准和卫星需要跟随气泡。夜景仍由光圈给出位置和比例。
@@ -155,7 +118,6 @@ watchPostEffect(cleanup => {
 .hover-card-wrapper button { cursor: pointer; border: none; text-align: left; }
 .hover-card-wrapper button:focus-visible { outline: 2px solid #007aff; outline-offset: 2px; }
 .single-preview:not(.spot-card) { display: block; padding: 0; }
-.preview-title, .meta-item span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* 悬浮框使用 fixed 定位（Teleport 到 body），由 JS 动态计算位置 */
 .hover-card-wrapper {
@@ -195,37 +157,14 @@ watchPostEffect(cleanup => {
   object-position: center;
 }
 
-.preview-info {
-  padding: 12px 16px;
-}
-
-.preview-title {
+.preview-place {
+  padding: 10px 14px;
   font-size: 16px;
-  font-weight: 600;
+  line-height: 20px;
   color: #1a1a1a;
-  margin: 0 0 8px 0;
-  line-height: 1.4;
-}
-
-.preview-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.meta-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: #666;
-}
-
-.meta-item svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  opacity: 0.7;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 深色模式 */
@@ -241,13 +180,7 @@ html.dark .preview-image-container {
   background: #2a2a2a;
 }
 
-html.dark .preview-title {
-  color: #f5f5f5;
-}
-
-html.dark .meta-item {
-  color: #aaa;
-}
+html.dark .preview-place { color: #f5f5f5; }
 
 @media (max-height: 700px) and (max-width: 550px) {
   .preview-image-container { height: 134px; }
@@ -255,8 +188,9 @@ html.dark .meta-item {
 /* 横屏时给标记上下留出能放下整张预览的空间，避免翻到侧边挡住同排气泡。 */
 @media (max-height: 500px) and (min-width: 550px) {
   .single-preview:not(.spot-card) { display: flex; align-items: center; }
-  .preview-info { min-width: 0; padding: 6px 10px; }
+  .preview-place { min-width: 0; padding: 6px 10px; }
   .preview-image-container { flex: none; width: 112px; height: 84px; }
+  .preview-image-container:only-child { width: 100%; }
 }
 
 .single-preview.spot-card {
