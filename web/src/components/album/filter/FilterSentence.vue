@@ -234,7 +234,7 @@ function chipsFor(dim: SentenceDim): Chip[] {
     return values.map((edited) => {
       const label = editedLabel(edited)
       const active = props.filter.edited === edited
-      const disabled = props.disableEmptyEdited && !active && props.facets?.edited[edited ? 'yes' : 'no'] === 0
+      const disabled = props.disableEmptyEdited && !active && !props.facetsLoading && props.facets?.edited[edited ? 'yes' : 'no'] === 0
       const aria = disabled
         ? edited ? ui('当前条件下没有成片') : ui('当前条件下没有非成片')
         : active

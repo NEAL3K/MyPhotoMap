@@ -77,7 +77,7 @@ it('零结果建议写明实际要移除的成片条件，移除后张数与建�
     const hint = advice.items.find(i => i.dim === 'edited')
     assert.ok(hint)
     assert.equal(hint.label, f.edited ? '成片' : '非成片')
-    assert.equal(facets.zeroHints.find(i => i.dim === 'edited')?.label, hint.label)
+    assert.equal(facets.zeroHints.find(i => i.dim === 'edited')?.count, hint.count)
     assert.equal(hint.count, ids(removeCondition(f, hint.dim)).length)
   }
 })

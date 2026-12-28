@@ -1,13 +1,13 @@
 <template>
   <DialogShell :title="ui('新建相册')" :width="980" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
     <div @keydown.enter="onEnter">
-      <!-- 画廊整库重读时卸下旧预览。名称、说明和条件留在对话框内，重读完成后用当前条件重新预览。 -->
-      <p v-if="unavailable" role="status">{{ gallery?.listState === 'stale' ? ui('加载中…') : ui('读取照片失败') }}</p>
+      <p v-if="gallery?.loadFailed && !gallery.items.length" role="status">{{ gallery.refreshing ? ui('加载中…') : ui('读取照片失败') }}</p>
       <AlbumFields
         v-else
-        :key="gallery?.version"
         :gallery-preview="!!gallery"
-        @denied="gallery?.invalidateList('failed')"
+        :preview-version="gallery?.version"
+        :preview-paused="unavailable"
+        @denied="gallery?.invalidateLibrary()"
         v-model:name="name"
         v-model:description="description"
         v-model:filter="filter"
@@ -48,13 +48,13 @@ import { createAlbumWithFilter, type PhotoFilter } from '../../utils/suggestions
 const props = defineProps<{
   /** 从画廊「存成相册」打开时带入的初始筛选条件 */
   initialFilter?: PhotoFilter
-  gallery?: Pick<ReturnType<typeof usePhotosStore>, 'listState' | 'version' | 'invalidateList'>
+  gallery?: Pick<ReturnType<typeof usePhotosStore>, 'items' | 'loadFailed' | 'refreshing' | 'version' | 'invalidateLibrary'>
 }>()
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', album: AlbumSummary): void }>()
 
 const EMPTY_BASE: PhotoFilter = {}
-const unavailable = computed(() => !!props.gallery && props.gallery.listState !== 'ready')
+const unavailable = computed(() => props.gallery?.refreshing ? 'loading' : props.gallery?.loadFailed ? 'failed' : undefined)
 
 const name = ref('')
 const description = ref('')
@@ -68,6 +68,7 @@ const canCreate = computed(() => !unavailable.value && !busy.value && !!name.val
 
 const disabledReason = computed(() => {
   if (busy.value) return ''
+  if (unavailable.value) return unavailable.value === 'failed' ? ui('读取照片失败') : ui('加载中…')
   if (!valid.value && hasCondition.value) return ui('开始日期不能晚于结束日期')
   if (!hasCondition.value) return ui('请先设置收纳范围')
   if (!name.value.trim()) return ui('请填写相册名称')

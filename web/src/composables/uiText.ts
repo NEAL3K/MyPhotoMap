@@ -186,6 +186,8 @@ export const translations = {
   '范围半径': 'Radius',
   '先填写名字': 'Enter a name first',
   '没有修改': 'No changes',
+  '未能更新照片，暂时只能浏览': 'Could not refresh photos. Browsing only.',
+  '未能更新筛选结果，暂时只能浏览': 'Could not refresh results. Browsing only.',
   '读取照片失败': 'Could not load photos',
   '收起地图': 'Collapse map',
   '展开地图': 'Expand map',

@@ -23,6 +23,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   })
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const photos = shallowRef(['a', 'b', 'c'].map(id => ({ id, thumbnailUrl: '/' + id + '.jpg' } as Photo)))
+  const readOnly = ref(false)
   const current = ref('b')
   const index = computed(() => photos.value.findIndex(p => p.id === current.value))
   const photo = computed(() => photos.value[index.value] ?? null)
@@ -36,7 +37,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
     setup() {
       viewer = useViewerTrash({
         photo, index, photos: () => photos.value, select: id => { current.value = id },
-        review: () => false, isLow: ref(true), isZoomed: ref(false), frameRef: ref(null), notify() {},
+        readOnly: () => readOnly.value, review: () => false, isLow: ref(true), isZoomed: ref(false), frameRef: ref(null), notify() {},
       })
       return () => null
     },
@@ -49,6 +50,17 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   })
   viewer.ask()
   assert.equal(viewer.asking.value, true)
+  readOnly.value = true
+  await nextTick()
+  assert.equal(viewer.asking.value, false)
+  viewer.toggle()
+  viewer.ask()
+  await viewer.put(false)
+  assert.equal(viewer.asking.value, false)
+  assert.deepEqual(added, [])
+  readOnly.value = false
+  await nextTick()
+  viewer.ask()
   photos.value = remainingPhotos(photos.value, [{ id: 'c' }, { id: 'b' }])
   await nextTick()
   assert.equal(photo.value?.thumbnailUrl, '/b.jpg')
@@ -56,6 +68,10 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   assert.deepEqual(added, ['b'])
   assert.equal(current.value, 'c')
   assert.equal(photos.value.length, 2)
+  readOnly.value = true
+  await viewer.undo()
+  assert.deepEqual(restored, [])
+  readOnly.value = false
   await viewer.undo()
   assert.deepEqual(restored, ['b'])
   assert.equal(current.value, 'b')

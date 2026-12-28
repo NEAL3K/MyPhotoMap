@@ -67,6 +67,7 @@
         <div class="pv-head" aria-live="polite">
           <p v-if="!dateOk" class="pv-count is-muted">{{ ui('日期范围有误') }}</p>
           <p v-else-if="isEmpty" class="pv-count is-muted">{{ previewEmptyText ?? ui('还没有设置范围') }}</p>
+          <p v-else-if="previewPaused === 'failed'" class="pv-count is-err">{{ ui('读取照片失败') }}</p>
           <p v-else-if="galleryPreview && previewing" class="pv-count is-muted">{{ ui('加载中…') }}</p>
           <p v-else-if="previewError" class="pv-count is-err">{{ previewError }}</p>
           <p v-else class="pv-count">
@@ -160,6 +161,8 @@ const props = withDefaults(defineProps<{
   baseFilter: PhotoFilter | null
   /** 画廊存成相册时可以直接按当前草稿创建，预览也只能显示这一版范围。 */
   galleryPreview?: boolean
+  previewVersion?: number
+  previewPaused?: 'loading' | 'failed'
   /** 传了才能选封面；albumId 省略表示还没建的相册 */
   coverFor?: { albumId?: number } | null
   /** 初始填入的筛选条件（默认等于 baseFilter）；例如从画廊「存成相册」带入时，清空按钮仍能回到空范围 */
@@ -289,7 +292,10 @@ function ensureFacets(delay = 150) {
     facetsCtrl?.abort()
     facetsCtrl = null
   }
-  if (!dateOk.value) return
+  if (props.previewPaused || !dateOk.value) {
+    facetsLoading.value = false
+    return
+  }
   facetsLoading.value = true
   facetsError.value = ''
   facetsTimer = window.setTimeout(async () => {
@@ -315,7 +321,7 @@ const preview = ref<FilterPreview | null>(null)
 const zeroLabel = computed(() => {
   const hint = preview.value?.zeroHint
   if (!hint) return ''
-  return isEnglish.value
+  return isEnglish.value || hint.dim === 'edited'
     ? dimValueLabel(hint.dim, currentObj.value, facets.value, hint.value)
     : hint.label
 })
@@ -421,7 +427,7 @@ function schedulePreview(delay = 150) {
   }
   previewError.value = ''
   previewing.value = canPreview
-  if (!canPreview) return
+  if (!canPreview || props.previewPaused) return
   previewTimer = window.setTimeout(async () => {
     previewTimer = null
     previewCtrl?.abort()
@@ -452,7 +458,8 @@ function schedulePreview(delay = 150) {
 }
 
 watch(
-  () => filterSignature(currentObj.value),
+  // 同库版本变化只重新计算预览和计数，输入焦点、条件面板及未提交的草稿留在原组件。
+  [() => filterSignature(currentObj.value), () => props.previewVersion, () => props.previewPaused],
   () => {
     schedulePreview(150)
     ensureFacets(150)

@@ -1,6 +1,6 @@
 export const filterText = {
   '筛选中…': 'Filtering…',
-  '当前条件下没有非成片': 'No photos without the edited flag match these filters',
+  '当前条件下没有非成片': 'No matches for “Not marked as edited”',
   '只看非成片，点击或按退格移除': 'Only photos not marked as edited. Click or press Backspace to remove.',
   '添加非成片条件': 'Add filter: Not marked as edited',
   '非成片': 'Not marked as edited',

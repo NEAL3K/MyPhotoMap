@@ -31,6 +31,7 @@ import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
+import { usePlaceWrites } from './placeWrites'
 import { fillRestore, restoreButton, restoreFailure, restoreResult } from './restoreText'
 import { placeFailure, wallClock } from './placeText'
 
@@ -44,6 +45,7 @@ export interface FillEntry {
   hasManualName?: boolean
 }
 
+const writeSignal = usePlaceWrites()
 const props = defineProps<{
   nameOnly?: boolean
   resume?: PlaceSelection | null
@@ -146,17 +148,19 @@ async function save(c: PlaceChoice | null) {
   const entry = props.entry
   const photoIds = [...picked.value]
   if (!photoIds.length) return
+  const signal = writeSignal()
   saving.value = true
   failure.value = undefined
   try {
     const place = c && { name: c.name, lat: saveAt.value?.lat ?? null, lng: saveAt.value?.lng ?? null, city: c.city, country: c.country, groupId: moved.value ? null : c.groupId }
-    const r = await fillPlaces([{ photoIds, place }])
+    const r = await fillPlaces([{ photoIds, place }], signal)
+    if (signal?.aborted) return
     initial = state()
     const restoreMessage = before ? restoreResult(before, r.updated, isEnglish.value) : undefined
     if (props.nameOnly) emit('moved', { previous: r.previous, photoIds, groupId: r.updated[0]?.placeGroupId ?? null, restoreMessage })
     else emit('saved', { previous: r.previous, photoIds, restoreMessage })
   } catch (e: any) {
-    if (entry === props.entry) failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
+    if (!signal?.aborted && entry === props.entry) failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }

@@ -1,10 +1,11 @@
 import { ui } from '../../composables/uiText'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { usePhotosStore } from '../../stores/photos'
+import { transientReadError } from '../../utils/photoSync'
 import { cleanFilter, isFilterEmpty } from '../../utils/filterSummary'
 import { fetchAlbumFacets, isReadDenied, queryPhotoIds, type AlbumFacetsResult, type PhotoFilter } from '../../utils/suggestionsApi'
 
-type Source = Pick<ReturnType<typeof usePhotosStore>, 'items' | 'version' | 'listState' | 'invalidateList'>
+type Source = Pick<ReturnType<typeof usePhotosStore>, 'items' | 'version' | 'loadFailed' | 'refreshing' | 'libraryRevision' | 'invalidateLibrary' | 'reload'>
 
 // 防抖从输入变化时就作废上一轮。即使请求已发出、服务端忽略取消，也不能提交过期的结果或错误。
 function latestRequest() {
@@ -30,8 +31,8 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
   const activeFilter = ref(initial)
   const hasActiveFilter = computed(() => !isFilterEmpty(activeFilter.value))
   const viewerPhotoId = ref<string | null>(null)
-  const available = computed(() => store.listState === 'ready')
-  const photos = computed(() => available.value ? store.items : [])
+  const available = computed(() => !store.loadFailed && !store.refreshing)
+  const photos = computed(() => store.items)
   const query = latestRequest()
   const counts = latestRequest()
   const filterLoading = ref(false)
@@ -41,24 +42,25 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
   const facetsError = ref('')
 
   // 'all' 只由无条件状态进入。网址带条件的首屏、失效和失败时都不允许回退到全库。
+  // 只有同一次条件的暂时性错误能保留匹配，换条件时旧结果只用于等候画面。
   const shown = shallowRef<'all' | Set<string> | null>(null)
   const displayPhotos = computed(() => {
     const ids = shown.value
     if (!ids) return []
     return ids === 'all' ? photos.value : photos.value.filter(p => ids.has(p.id))
   })
-  const locked = computed(() => !available.value || filterLoading.value || shown.value === null)
+  const locked = computed(() => !available.value || filterLoading.value || !!filterError.value || shown.value === null)
   const zero = computed(() => !locked.value && hasActiveFilter.value && photos.value.length > 0 &&
     displayPhotos.value.length === 0 && !facetsLoading.value)
 
   function denied(e: unknown) {
     if (!isReadDenied(e)) return false
-    store.invalidateList('failed')
+    store.invalidateLibrary()
     return true
   }
 
   function ensureFacets(delay = 150) {
-    if (!photos.value.length) return
+    if (!available.value || !photos.value.length) return
     facetsLoading.value = true
     facetsError.value = ''
     counts.schedule(delay, async (signal) => {
@@ -75,17 +77,21 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
     })
   }
 
+  let matchedFilter: PhotoFilter | null = null
+  let catchingUp = false
   function update(delay: number) {
     query.cancel()
     counts.cancel()
     filterError.value = facetsError.value = ''
     filterLoading.value = facetsLoading.value = false
+    if (!available.value) return
     if (!photos.value.length) {
       shown.value = null
       facets.value = null
       return
     }
     if (!hasActiveFilter.value) {
+      matchedFilter = null
       shown.value = 'all'
     } else {
       filterLoading.value = true
@@ -93,16 +99,27 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
         try {
           const result = await queryPhotoIds(cleanFilter(activeFilter.value), signal)
           if (signal.aborted) return
-          if (!Array.isArray(result.ids) || result.ids.length !== result.total) throw new Error(ui('筛选失败'))
-          shown.value = new Set(result.ids)
-          // 无分页查询的结果应全部存在于当前列表。整库通知可能晚于查询到达，不能把缺失当成零命中。
-          if (displayPhotos.value.length !== result.total) {
-            store.invalidateList('failed')
+          if (!Array.isArray(result?.ids) || result.ids.length !== result.total ||
+            result.ids.some(id => typeof id !== 'string' || !id)) {
+            throw new Error(ui('筛选失败'))
+          }
+          const ids = new Set(result.ids)
+          if (ids.size !== result.total) throw new Error(ui('筛选失败'))
+          matchedFilter = activeFilter.value
+          shown.value = ids
+          // 扫描写入可能早于任务结束通知。先显示已读到的交集，只主动补读一次，
+          // 仍有差额则等后续任务通知，避免查询和整库读取相互触发。
+          if (displayPhotos.value.length === result.total) catchingUp = false
+          else if (!catchingUp) {
+            catchingUp = true
+            store.reload()
             return
+          } else if (!displayPhotos.value.length) {
+            filterError.value = ui('未能更新筛选结果，暂时只能浏览')
           }
         } catch (e) {
           if (signal.aborted || denied(e)) return
-          shown.value = null
+          if (matchedFilter !== activeFilter.value || !transientReadError(e)) shown.value = null
           filterError.value = (e instanceof Error && e.message) || ui('筛选失败')
         }
         filterLoading.value = false
@@ -116,35 +133,41 @@ export function useGalleryResults(store: Source, initial: PhotoFilter, barVisibl
   let deferred = false
   function changeFilter(next: PhotoFilter, immediate = false) {
     deferred = false
+    catchingUp = false
     viewerPhotoId.value = null
     activeFilter.value = cleanFilter(next)
     update(immediate ? 0 : 120)
   }
 
-  // 原地改标记、地名时沿用查看器的现有顺序，退出再刷新。整体读取或失效则不能沿用旧列表。
-  watch([() => store.items, () => store.version, () => store.listState], ([items, , state], [previous]) => {
-    if (viewerPhotoId.value && !locked.value && state === 'ready' && items === previous) {
+  // 整库失效才撤掉旧画面。普通重读保留同库卡片和查看器，等成功后再换结果。
+  watch(() => store.libraryRevision, () => {
+    deferred = catchingUp = false
+    matchedFilter = null
+    shown.value = null
+    facets.value = null
+    viewerPhotoId.value = null
+    update(0)
+  }, { flush: 'sync' })
+  watch([() => store.version, available], () => {
+    if (available.value && viewerPhotoId.value && photos.value.some(p => p.id === viewerPhotoId.value)) {
       deferred = true
       counts.cancel()
       facetsLoading.value = false
       return
     }
+    if (available.value) viewerPhotoId.value = null
     deferred = false
-    if (state !== 'ready') viewerPhotoId.value = null
-    shown.value = null
-    facets.value = null
     update(0)
   }, { flush: 'sync' })
   watch(viewerPhotoId, id => {
     if (id || !deferred) return
     deferred = false
-    shown.value = null
-    facets.value = null
     update(0)
   }, { flush: 'sync' })
   update(0)
 
   return {
+    retry: () => catchingUp ? store.reload() : update(0),
     available, photos, activeFilter, hasActiveFilter, viewerPhotoId, displayPhotos, locked, zero,
     filterLoading, filterError, facets, facetsLoading, facetsError, ensureFacets, changeFilter,
   }

@@ -3,21 +3,39 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { createRenderer, nextTick } from 'vue'
-import { compileScript, parse } from 'vue/compiler-sfc'
+import { createRenderer, nextTick, reactive } from 'vue'
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
-// 只挂载表单的 setup，不需要浏览器或图片。子组件在这里不渲染。
+// 实际编译建册模板，检查表单的生命周期和拒读事件。表单内的计算单独挂载，无需浏览器或图片。
 const hooks = registerHooks({
   load(url, context, next) {
     if (!url.endsWith('.vue')) return next(url, context)
-    const source = url.endsWith('/AlbumFields.vue')
-      ? compileScript(parse(readFileSync(new URL(url), 'utf8')).descriptor, { id: 'fields' }).content
-      : 'export default {}'
+    let source = 'export default {}'
+    if (url.endsWith('/AlbumFields.vue')) {
+      source = compileScript(parse(readFileSync(new URL(url), 'utf8')).descriptor, { id: 'fields' }).content
+    } else if (url.endsWith('/DialogShell.vue')) {
+      source = 'export default { inheritAttrs: false, setup(_, { slots }) { return () => slots.default()[0] } }'
+    } else if (url.endsWith('/AlbumCreateDialog.vue')) {
+      const { descriptor } = parse(readFileSync(new URL(url), 'utf8'))
+      const script = compileScript(descriptor, { id: 'dialog', genDefaultAs: 'dialog' })
+      const template = compileTemplate({
+        source: descriptor.template!.content, filename: url, id: 'dialog',
+        compilerOptions: { bindingMetadata: script.bindings },
+      })
+      source = [script.content, template.code, 'dialog.render = render; export default dialog'].join('\n')
+    }
     return { format: 'module-typescript', source, shortCircuit: true }
   },
 })
 const { default: Fields } = await import('../../web/src/components/album/AlbumFields.vue')
+const { default: Dialog } = await import('../../web/src/components/album/AlbumCreateDialog.vue')
 hooks.deregister()
+
+const renderer = createRenderer({
+  createComment: () => ({}), createText: () => ({}), createElement: () => ({}),
+  insert() {}, remove() {}, setText() {}, setElementText() {}, patchProp() {},
+  parentNode: () => null, nextSibling: () => null,
+})
 
 test('画廊存成相册按当前草稿预览，改条件即撤下旧图和旧张数', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -30,18 +48,14 @@ test('画廊存成相册按当前草稿预览，改条件即撤下旧图和旧�
       respond: (data, status = 200) => resolve(Response.json(data, { status })),
     }))
   })
-  const renderer = createRenderer({
-    createComment: () => ({}), createText: () => ({}), createElement: () => ({}),
-    insert() {}, remove() {}, setText() {}, setElementText() {}, patchProp() {},
-    parentNode: () => null, nextSibling: () => null,
-  })
   const small = { edited: false, placeGroupIds: [2] }
   const large = { edited: false }
   let denied = 0
   const app = renderer.createApp({ ...Fields, render: () => null }, {
     galleryPreview: true, onDenied: () => denied++, baseFilter: {}, initialFilter: small, name: '合成', description: '说明',
   })
-  const vm = app.mount({}).$.setupState
+  const instance = app.mount({}).$
+  const vm = instance.setupState
   t.after(() => {
     app.unmount()
     Reflect.deleteProperty(globalThis, 'window')
@@ -71,6 +85,20 @@ test('画廊存成相册按当前草稿预览，改条件即撤下旧图和旧�
   }
   await take(0)(2)
   assert.equal(vm.displayCount, 2)
+  instance.props.previewVersion = 1
+  await nextTick()
+  assert.equal(vm.preview, null)
+  const pending = take()
+  instance.props.previewPaused = 'loading'
+  await nextTick()
+  await pending(240)
+  assert.equal(vm.preview, null)
+  instance.props.previewPaused = undefined
+  await nextTick()
+  await take()(0)
+  vm.preview.zeroHint = { dim: 'edited', label: '成片', count: 2 }
+  assert.equal(vm.zeroLabel, '非成片')
+  assert.deepEqual(vm.currentObj, small)
   await change(large)
   assert.equal(vm.previewing, true)
   await take()(240)
@@ -107,4 +135,60 @@ test('画廊存成相册按当前草稿预览，改条件即撤下旧图和旧�
   await change(small)
   await take()(0, 403)
   assert.equal(denied, 1)
+})
+
+test('建册按钮和回车共用保护，整库重读、失败或拒读都不能提交，恢复时保留草稿', async t => {
+  class Input { type = 'text' }
+  Object.assign(globalThis, { HTMLInputElement: Input })
+  let writes = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    writes++
+    return Response.json({})
+  })
+  const gallery = reactive({
+    refreshing: false, loadFailed: false, items: [{ id: 'a' }], version: 1,
+    invalidateLibrary() { this.items = []; this.loadFailed = true },
+  })
+  let mounts = 0
+  let deny!: () => void
+  t.mock.method(Fields, 'setup', (_props, { emit }) => {
+    mounts++
+    deny = () => emit('denied')
+    return () => null
+  })
+  const app = renderer.createApp(Dialog, { gallery, initialFilter: { edited: false } })
+  app.directive('tooltip', {})
+  const vm = app.mount({}).$.setupState
+  t.after(() => {
+    app.unmount()
+    Reflect.deleteProperty(globalThis, 'HTMLInputElement')
+  })
+  vm.name = '合成'
+  vm.description = '草稿'
+  vm.valid = true
+  assert.equal(vm.canCreate, true)
+  gallery.version++
+  await nextTick()
+  assert.equal(mounts, 1)
+  for (const state of [{ refreshing: true }, { refreshing: false, loadFailed: true }, null]) {
+    if (state) Object.assign(gallery, state)
+    else {
+      gallery.loadFailed = false
+      await nextTick()
+      assert.equal(vm.canCreate, true)
+      assert.equal(mounts, 1)
+      deny()
+      assert.equal(gallery.items.length, 0)
+    }
+    assert.equal(vm.canCreate, false)
+    await vm.create()
+    vm.onEnter({ target: new Input(), preventDefault() {} })
+    await setImmediate()
+    assert.equal(writes, 0)
+  }
+  Object.assign(gallery, { loadFailed: false, version: 3, items: [{ id: 'b' }] })
+  assert.equal(vm.canCreate, true)
+  assert.equal(vm.name, '合成')
+  assert.equal(vm.description, '草稿')
+  assert.deepEqual(vm.filter, { edited: false })
 })

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import test, { type TestContext } from 'node:test'
+import test, { describe, it, type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { createPinia, setActivePinia } from 'pinia'
-import { effectScope, nextTick } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
+import { placeWriteSignal } from '../../web/src/components/gallery/place/placeWrites'
+import { fillPlaces, restoreFill, restoreName } from '../../web/src/utils/placesApi'
 import { useGalleryResults } from '../../web/src/components/gallery/useGalleryResults'
 import { usePhotosStore } from '../../web/src/stores/photos'
 import { decodeFilterQuery } from '../../web/src/utils/galleryFilterUrl'
@@ -32,7 +34,10 @@ function setup(t: TestContext, initial: PhotoFilter = {}, cold = false) {
     }))
   const scope = effectScope()
   const page = scope.run(() => useGalleryResults(store, initial, () => false))!
-  t.after(() => scope.stop())
+  t.after(() => {
+    scope.stop()
+    store.invalidateLibrary() // 释放这次模拟的整库合并计时器
+  })
   const take = (url: string) => {
     const i = requests.findIndex(r => r.url === url)
     assert.ok(i >= 0, url)
@@ -144,7 +149,7 @@ test('首次带条件不显示全库，前进后退切换，确认真实零结�
   assert.equal(page.zero.value, false)
 })
 
-test('数据版本变化作废旧图、匹配和计数，局部修改在退出查看器后重新筛选', async t => {
+test('同库在退出查看器后重新筛选，等待时留住卡片，作废迟到的匹配和计数', async t => {
   const { page, store, ids, pair } = setup(t, { edited: true })
   const first = pair()
   await first.query.respond({ total: 1, ids: ['a'] })
@@ -153,7 +158,8 @@ test('数据版本变化作废旧图、匹配和计数，局部修改在退出�
   assert.deepEqual(ids(), ['a'])
   page.viewerPhotoId.value = null
   await nextTick()
-  assert.deepEqual(ids(), [])
+  assert.deepEqual(ids(), ['a'])
+  assert.ok(page.locked.value)
   const old = pair()
   store.items = [{ id: 'c' }]
   store.version++
@@ -183,7 +189,7 @@ test('已有命中再查询失败不沿用旧图，也不报零张；再次修�
   assert.equal(page.filterError.value, '')
 })
 
-for (const status of [403, 503]) {
+for (const status of [401, 403]) {
   test('全量刷新失败后清空条件也不重新露出旧图，重新读取成功可恢复（' + status + '）', async t => {
     const { page, store, ids, pair, list } = setup(t, { edited: true })
     await pair().query.respond({ total: 1, ids: ['a'] })
@@ -193,7 +199,7 @@ for (const status of [403, 503]) {
     const later = store.fetchAll()
     await list().respond({}, status)
     await later
-    assert.equal(store.listState, 'failed')
+    assert.equal(store.loadFailed, true)
     assert.equal(page.viewerPhotoId.value, null)
     assert.deepEqual(ids(), [])
     page.changeFilter({})
@@ -210,15 +216,63 @@ for (const status of [403, 503]) {
   })
 }
 
-test('整库刷新通知一到就失效，静默读取失败也不能继续展示', async t => {
-  const { page, store, ids, tick, list } = setup(t)
+for (const initial of [{}, { edited: false }]) {
+  test('同库通知、暂时失败和重试保留查看器和节点，等待时不能写入 ' + JSON.stringify(initial), async t => {
+    const { page, store, ids, tick, pair, list } = setup(t, initial)
+    if ('edited' in initial) await pair().query.respond({ total: 2, ids: ['a', 'b'] })
+    const photo = store.items[0]
+    page.viewerPhotoId.value = 'a'
+    store.reload()
+    store.reload()
+    assert.ok(page.locked.value)
+    assert.deepEqual(ids(), ['a', 'b'])
+    tick(250)
+    await list().respond({}, 503)
+    assert.ok(store.loadFailed && page.locked.value)
+    assert.equal(page.viewerPhotoId.value, 'a')
+    assert.deepEqual(ids(), ['a', 'b'])
+    const retry = store.fetchAll()
+    await list().respond([{ id: 'a' }, { id: 'c' }])
+    await retry
+    assert.equal(page.viewerPhotoId.value, 'a')
+    assert.equal(store.items[0], photo)
+    assert.equal(page.locked.value, false)
+    page.viewerPhotoId.value = null
+    if ('edited' in initial) {
+      assert.deepEqual(ids(), ['a'])
+      await pair().query.respond({ total: 1, ids: ['c'] })
+      assert.deepEqual(ids(), ['c'])
+    } else assert.deepEqual(ids(), ['a', 'c'])
+  })
+}
+
+test('断线重连必须验证，后续普通请求不能取消验证，旧成功不能恢复失效的图库', async t => {
+  const { page, store, ids, list } = setup(t)
   page.viewerPhotoId.value = 'a'
-  store.reload()
-  assert.equal(page.viewerPhotoId.value, null)
-  assert.deepEqual(ids(), [])
-  tick(250)
+  void store.fetchAll(true)
+  const old = list()
+  void store.fetchAll()
   await list().respond({}, 503)
-  assert.equal(store.listState, 'failed')
+  await old.respond([{ id: 'a' }])
+  assert.deepEqual(ids(), [])
+  assert.ok(page.locked.value)
+  assert.equal(page.viewerPhotoId.value, null)
+})
+
+test('同库改标记和暂时失败都保留原来的匹配，图库失效立即撤下并废弃在途查询', async t => {
+  const { page, store, ids, pair } = setup(t, { edited: false })
+  await pair().query.respond({ total: 1, ids: ['a'] })
+  store.applyMark({ id: 'a', portfolioPick: 1, isFinal: 1 })
+  assert.ok(page.locked.value)
+  assert.deepEqual(ids(), ['a'])
+  await pair().query.respond({}, 503)
+  assert.ok(page.locked.value && page.filterError.value)
+  assert.deepEqual(ids(), ['a'])
+  page.retry()
+  const stale = pair()
+  store.invalidateLibrary()
+  assert.ok(stale.query.signal?.aborted && stale.facets.signal?.aborted)
+  await stale.query.respond({ total: 1, ids: ['b'] })
   assert.deepEqual(ids(), [])
 })
 
@@ -237,15 +291,67 @@ test('分面被拒绝后中止在途匹配，不能靠取消筛选绕过失效',
 test('当前列表没有服务端返回的编号时不报零张，刷新列表后按原条件恢复', async t => {
   const { page, store, ids, pair, list } = setup(t, { edited: false })
   await pair().query.respond({ total: 1, ids: ['c'] })
-  assert.equal(store.listState, 'failed')
+  assert.equal(store.loadFailed, false)
   assert.equal(page.zero.value, false)
-  const retry = store.fetchAll()
+  t.mock.timers.tick(250)
   await list().respond([{ id: 'c' }])
-  await retry
   const next = pair()
   assert.equal(next.query.filter?.edited, false)
   await next.query.respond({ total: 1, ids: ['c'] })
   assert.deepEqual(ids(), ['c'])
+})
+
+test('加扫 900 张期间先展示已读到的交集，同一轮最多补读一次，任务通知再收齐', async t => {
+  const { page, store, ids, pair, tick, list, requests } = setup(t)
+  const all = Array.from({ length: 1060 }, (_, i) => ({ id: String(i) }))
+  store.items = all.slice(0, 160)
+  const match = { total: 530, ids: all.filter((_, i) => i % 2).map(p => p.id) }
+  page.changeFilter({ edited: false })
+  await pair(150).query.respond(match)
+  assert.deepEqual(ids(), match.ids.slice(0, 80))
+  assert.equal(store.loadFailed, false)
+  tick(250)
+  await list().respond(all.slice(0, 200))
+  await pair().query.respond(match)
+  assert.deepEqual(ids(), match.ids.slice(0, 100))
+  tick(2000)
+  assert.equal(requests.length, 0)
+  void store.fetchAll()
+  await list().respond(all)
+  await pair().query.respond(match)
+  assert.deepEqual(ids(), match.ids)
+  assert.equal(page.locked.value, false)
+})
+
+test('坏编号和重复编号不能当作扫描进度，全库格式错误也不保留旧画面', async t => {
+  const { page, store, pair, list, ids } = setup(t, { edited: true })
+  for (const data of [{ total: 2, ids: ['a', 'a'] }, { total: 1, ids: [null] }, { total: 2, ids: ['a'] }]) {
+    await pair().query.respond(data)
+    assert.ok(page.locked.value && page.filterError.value && !store.refreshing)
+    page.retry()
+  }
+  void store.fetchAll()
+  await list().respond([{}])
+  assert.ok(store.loadFailed)
+  assert.deepEqual(ids(), [])
+})
+
+test('只有新编号且补读还没收齐时不冒充零张，手动重试能再次读到最新列表', async t => {
+  const { page, ids, pair, tick, list, requests } = setup(t, { edited: false })
+  const match = { total: 1, ids: ['new'] }
+  await pair().query.respond(match)
+  tick(250)
+  await list().respond([{ id: 'a' }])
+  await pair().query.respond(match)
+  assert.ok(page.filterError.value && !page.zero.value)
+  tick(2000)
+  assert.equal(requests.length, 0)
+  page.retry()
+  tick(250)
+  await list().respond([{ id: 'new' }])
+  await pair().query.respond(match)
+  assert.deepEqual(ids(), ['new'])
+  assert.equal(page.locked.value, false)
 })
 
 test('分面失败不借用上轮放宽建议，匹配失败不借用上轮照片', async t => {
@@ -264,4 +370,88 @@ test('分面失败不借用上轮放宽建议，匹配失败不借用上轮照�
   page.changeFilter({})
   assert.deepEqual(ids(), [])
   assert.equal(page.available.value, false)
+})
+
+test('同库 503 后更早的成功不能解锁，重试返回空库才清空卡片和查看器', async t => {
+  const { page, store, ids, list } = setup(t)
+  page.viewerPhotoId.value = 'b'
+  const revision = store.libraryRevision
+  void store.fetchAll()
+  const old = list()
+  void store.fetchAll()
+  await list().respond({}, 503)
+  await old.respond([{ id: 'stale' }])
+  assert.ok(store.loadFailed && page.locked.value)
+  assert.deepEqual(ids(), ['a', 'b'])
+  void store.fetchAll()
+  assert.equal(page.viewerPhotoId.value, 'b')
+  assert.ok(page.locked.value)
+  await list().respond([])
+  assert.deepEqual(ids(), [])
+  assert.equal(page.viewerPhotoId.value, null)
+  assert.equal(store.loadFailed, false)
+  assert.ok(store.libraryRevision > revision)
+})
+
+test('换库后迟到的成片标记不能改到同编号的新照片', async t => {
+  const { store, requests, list } = setup(t)
+  const response = store.setPortfolioPick('a', 'add')
+  const mark = requests.shift()!
+  store.invalidateLibrary()
+  void store.fetchAll()
+  await list().respond([{ id: 'a', isFinal: 0 }])
+  await mark.respond({ id: 'a', portfolioPick: 1, isFinal: 1 })
+  await response
+  assert.equal(store.items[0].isFinal, 0)
+})
+
+describe('大图地点写入与撤销', () => {
+  it('只读时不发写请求，重试成功也不能重新使用旧撤销；独立地点窗口不受影响', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    const blocked = ref(false)
+    const signal = scope.run(() => placeWriteSignal(() => blocked.value))!
+    const saved = signal()
+    const requests: string[] = []
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      requests.push(url)
+      return Response.json({ rev: String(requests.length), updated: [] })
+    })
+    blocked.value = true
+    await assert.rejects(restoreName({}, saved), { name: 'AbortError' })
+    await assert.rejects(restoreFill([], signal()), { name: 'AbortError' })
+    await assert.rejects(fillPlaces([{ photoIds: ['a'], place: null }], signal()), { name: 'AbortError' })
+    await assert.rejects(store.setPlace('a', 'photo', null, ['a'], signal()), { name: 'AbortError' })
+    assert.deepEqual(requests, [])
+    await restoreName({})
+    blocked.value = false
+    await assert.rejects(restoreName({}, saved), { name: 'AbortError' })
+    await restoreFill([], signal())
+    assert.deepEqual(requests, ['/api/places/rename/restore', '/api/places/fill/restore'])
+  })
+
+  it('进入只读前已发出的保存、填位置和撤销，迟到后不写回照片', async (t) => {
+    setActivePinia(createPinia())
+    const store = usePhotosStore()
+    store.items = [{ id: 'a', locationName: '原名' }]
+    const scope = effectScope()
+    t.after(() => scope.stop())
+    const blocked = ref(false)
+    const signal = scope.run(() => placeWriteSignal(() => blocked.value))!
+    t.mock.method(globalThis, 'fetch', async (url: string) => Response.json({
+      rev: url, updated: [{ id: 'a', locationName: '迟到的地点' }],
+    }))
+    const pending = [
+      store.setPlace('a', 'photo', '新名', ['a'], signal()),
+      fillPlaces([{ photoIds: ['a'], place: null }], signal()),
+      restoreFill([], signal()), restoreName({}, signal()),
+    ]
+    blocked.value = true
+    blocked.value = false
+    for (const request of pending) await assert.rejects(request, { name: 'AbortError' })
+    assert.equal(store.items[0].locationName, '原名')
+    assert.equal(store.version, 0)
+  })
 })
