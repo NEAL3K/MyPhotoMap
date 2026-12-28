@@ -130,6 +130,7 @@ import ListAdd from '../ListAdd.vue'
 import PlaceRow from './place/PlaceRow.vue'
 import { providePlaceMap } from './place/placeMap'
 import { monthTitle, timeSpan, placeFailure } from './place/placeText'
+import { readAfterLookup, watchPlaceLookups } from './place/lookupRefresh'
 import './place/placeDialog.css'
 
 const props = defineProps<{
@@ -150,7 +151,7 @@ const TABS = computed<Array<{ value: Tab; label: string }>>(() => [
 const tab = ref<Tab>('all')
 /** 从查看器打开时的那张照片 */
 const currentId = ref<string | null>(null)
-type Pane = { currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
+type Pane = { refreshGroup?: (g: PlaceGroup) => void; currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
 const { notice, notify, clear: clearNotice } = useNotice(undefined, 10_000)
 const fail = (what: '撤销失败' | '移除失败' | '设置失败', e: unknown) => notify(placeFailure(what, e), true)
@@ -389,8 +390,10 @@ function openTab(t: Tab) {
 // ---- 「全部」：有坐标的照片组 ----
 const groups = ref<PlaceGroupSummary[]>([])
 const locatedGroups = computed(() => groups.value.filter(g => !g.nameOnly))
+// 刷新其他行时不重建只写地名的条目，以免重置其草稿。
+const selectedGroup = computed(() => groups.value.find(g => g.id === selectedId.value))
 const nameEntry = computed<FillEntry | null>(() => {
-  const g = groups.value.find(g => g.id === selectedId.value)
+  const g = selectedGroup.value
   if (!g?.nameOnly) return null
   return { id: `name:${g.firstPhotoId}`, photos: g.nameOnly, suggestions: [], current: {
     key: 'current', kind: 'current', name: g.name, lat: null, lng: null, city: null, country: null, groupId: null, meta: '',
@@ -418,7 +421,7 @@ async function loadGroups(token: number) {
   groupsLoading.value = true
   groupsError.value = ''
   try {
-    const list = await store.fetchPlaceGroups()
+    const list = await readAfterLookup(store, () => store.fetchPlaceGroups(), () => token === openToken)
     if (token !== openToken) return
     groups.value = list
     revealRow(selectedKey.value)
@@ -546,6 +549,11 @@ const sectionsFiltered = computed(() => {
     .filter((s) => s.items.length)
 })
 
+watchPlaceLookups(store, id => props.show ? groups.value.find(g => g.id === id) : undefined, g => {
+  applyGroupToList(g)
+  if (tab.value === 'all' && selectedId.value === g.id) paneRef.value?.refreshGroup?.(g)
+})
+
 // 把服务端返回的最新组数据同步到左栏对应项（封面和第一张照片不变）
 function applyGroupToList(g: PlaceGroup) {
   const i = groups.value.findIndex((x) => x.id === g.id)
@@ -572,7 +580,7 @@ function applyGroupToList(g: PlaceGroup) {
 }
 
 const rowName = computed(() => {
-  const group = groups.value.find(g => g.id === selectedId.value)
+  const group = selectedGroup.value
   const row = group?.namedRows?.find(r => r.name === selectedHand.value)
   return row ? row.favoriteNames?.[0] ?? row.name : group?.name ?? null
 })

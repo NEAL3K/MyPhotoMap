@@ -286,6 +286,8 @@ export function parsePhotos(data: unknown[]): Photo[] {
 export const usePhotosStore = defineStore('photos', {
   state: () => ({
     items: [] as Photo[],
+    // 只通知哪一组完成了查询。弹窗可能已换组或重开，不能直接把旧响应当作当前组。
+    placeLookup: null as { id: number; applied?: boolean } | null,
     loading: false,
     error: '' as string | null,
     version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
@@ -404,13 +406,15 @@ export const usePhotosStore = defineStore('photos', {
     /**
      * 重新请求该组的地理编码候选
      */
-    async regeocodePlaceGroup(id: number): Promise<PlaceGroup> {
+    async regeocodePlaceGroup(id: number, accept?: (group: PlaceGroup) => boolean): Promise<PlaceGroup> {
       const res = await fetch(`/api/places/groups/${id}/regeocode`, { method: 'POST' })
       // 查询失败也会返回最新组，可能已经取到区域名和部分候选。
       const data = await res.json()
       const group = res.ok ? data : res.status === 502 ? data?.group : null
       if (group?.id !== id || !Array.isArray(group.candidates) || (!res.ok && !group.incomplete)) throw new Error('获取失败')
-      return res.ok ? group : { ...group, geocodeFailure: group.geocodeFailure || 'unknown' }
+      const result = res.ok ? group : { ...group, geocodeFailure: group.geocodeFailure || 'unknown' }
+      this.placeLookup = { id, applied: accept?.(result) }
+      return result
     },
     /**
      * 从后端加载全部照片信息（带加载状态，页面首次读取和手动刷新用）

@@ -31,7 +31,7 @@
 
 <script setup lang="ts">
 /** 「全部」：给一组有坐标的照片改地名 */
-import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { usePhotosStore, type PlaceCandidate, type PlaceGroup } from '../../../stores/photos'
 import { ui, isEnglish, photoCountText } from '../../../composables/uiText'
 import { distanceMeters } from '../../../utils/photoPoint'
@@ -47,6 +47,7 @@ import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
 import { groupRestore, restoreButton, restoreFailure, restoreResult } from './restoreText'
 import { lastLookupError, placeFailure } from './placeText'
+import { readAfterLookup } from './lookupRefresh'
 
 const props = defineProps<{
   groupId: number
@@ -91,6 +92,7 @@ const lastError = computed(() => loading.value || moved.value || busy.value === 
 let initial = ''
 // 换组后丢弃迟到的响应
 let token = 0
+onBeforeUnmount(() => { token++ })
 
 const allPhotos = computed(() => group.value?.photos ?? [])
 const photos = computed(() => props.handName === null ? allPhotos.value : allPhotos.value.filter(p => props.handName === '' ? !p.handName && p.manualLat != null : p.handName === props.handName))
@@ -135,7 +137,8 @@ watch(() => [props.groupId, props.rev, props.handName] as const, async ([id, rev
   failure.value = undefined
   // 读到之前先留着上一组，画面不闪
   try {
-    const [g, list] = await Promise.all([store.fetchPlaceGroup(id), readHands(id)])
+    const [g, list] = await readAfterLookup(store,
+      () => Promise.all([store.fetchPlaceGroup(id), readHands(id)]), () => mine === token)
     if (mine !== token) return
     hands.value = list
     show(g, props.resume)
@@ -290,10 +293,13 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
   saving.value = true
   failure.value = undefined
   try {
+    const lookup = store.placeLookup
     const { group: g, previous } = await store.setPlace(anchor, 'selection', to, photoIds)
     const selection = { photoIds, viewed: stage.value?.current?.id ?? null }
     if (mine === token) {
       show(g, selection)
+      // 保存结果可能早于查询结果，不能把旧候选和失败状态留在页面上。
+      if (lookup !== store.placeLookup) store.placeLookup = { id: g.id }
       // 写过的名字变了
       void readHands(g.id).then((list) => { if (mine === token) hands.value = list })
     }
@@ -306,18 +312,38 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
   }
 }
 
+// 只更新服务端的组，不调用 show，不动图钉、候选草稿、输入和勾选。
+function refreshGroup(g: PlaceGroup) {
+  if (!loading.value && group.value?.id === g.id && props.groupId === g.id) group.value = g
+}
+
 // ---- 向地图服务要更多候选：只换候选，不动正在改的名字和勾选 ----
-async function request(what: 'far' | 'regeo', action: () => Promise<PlaceGroup>) {
-  if (busy.value || loading.value) return
+async function request(what: 'far' | 'regeo') {
+  const original = group.value
+  if (!original || busy.value || loading.value || props.groupId !== original.id) return
   const mine = token
+  const lookup = store.placeLookup
+  const version = store.version
   busy.value = what
   failure.value = undefined
   try {
-    const g = await action()
+    if (what === 'regeo') {
+      await store.regeocodePlaceGroup(original.id, g => {
+        // 上下文未变时直接使用查询结果（包括部分成功）。否则通知仍打开的窗口读当前库。
+        if (mine !== token || group.value !== original || saving.value || lookup !== store.placeLookup ||
+            store.version !== version || !g.photos?.some(p => p.id === original.photos?.[0]?.id)) return false
+        group.value = g
+        emit('loaded', g)
+        return true
+      })
+      return
+    }
+    const g = await store.fetchFarCandidates(original.id)
     if (mine !== token) return
     group.value = g
-    if (what === 'far' && !moved.value) openFar()
+    if (!moved.value) openFar()
     emit('loaded', g)
+    if (lookup !== store.placeLookup) store.placeLookup = { id: g.id }
   } catch (e: any) {
     if (mine === token) failure.value = what === 'regeo' ? () => ui('获取失败') : () => placeFailure('查找失败', e)
   } finally {
@@ -355,13 +381,13 @@ async function fetchFar() {
     return
   }
   if (group.value?.farFetchedAt) return openFar()
-  void request('far', () => store.fetchFarCandidates(props.groupId))
+  void request('far')
 }
-const regeocode = () => request('regeo', () => store.regeocodePlaceGroup(props.groupId))
+const regeocode = () => request('regeo')
 
 function currentHand() {
   const p = photos.value.find(p => p.id === stage.value?.current?.id)
   return p?.handName ?? (p?.manualLat != null ? '' : null)
 }
-defineExpose({ currentHand, isDirty: () => !!group.value && state() !== initial, isSaving: () => saving.value, stage })
+defineExpose({ refreshGroup, currentHand, isDirty: () => !!group.value && state() !== initial, isSaving: () => saving.value, stage })
 </script>
