@@ -10,6 +10,8 @@ const home = useTempHome()
 // 动态加载：等工作目录切到临时目录后，数据库和缓存路径才会指向临时目录
 const { getDB, prepareDB } = await import('../src/db')
 const { scanOnce, normalizeKey } = await import('../src/services/scan')
+const { addPhotos, listAlbumPhotos } = await import('../src/services/albums')
+const { splitPhotos, undoSplit } = await import('../src/services/albumMoves')
 const { startScanTask } = await import('../src/services/scanTask')
 const { getTask } = await import('../src/services/tasks')
 const { heicPreviewFileName, miniThumbFileName } = await import('../src/utils/cacheNames')
@@ -56,6 +58,7 @@ function copyFileWithMtime(from: string, to: string) {
 }
 
 function resetState() {
+  db.exec('DELETE FROM album_moves')
   db.exec('DELETE FROM album_photos')
   db.exec('DELETE FROM albums')
   db.exec('DELETE FROM photos')
@@ -221,6 +224,71 @@ describe('扫描移动检测', () => {
     assert.equal(r.existingPhotos, 2)
     assert.equal(rowById(oldRow.id).storageKey, normalizeKey(path.resolve(newPath)))
     assert.equal(fs.statSync(thumbPath).mtimeMs, oldMtime.getTime())
+  })
+
+  it('移到另一本相册后，原图换目录仍能撤销，同路径换图重扫后整批拒绝', async () => {
+    const lib = path.join(home.dir, 'move-album')
+    const original = path.join(lib, 'one.jpg')
+    const moved = path.join(lib, 'other', 'one.jpg')
+    const shared = path.join(lib, 'two.jpg')
+    await makeJpeg(original)
+    await makeJpeg(shared)
+    await scanOnce(lib, undefined, 1)
+    const one = rowByKey(original).id
+    const two = rowByKey(shared).id
+    const a = makeAlbum('A')
+    const b = makeAlbum('B')
+    addPhotos(a, { ids: [two, one] })
+    addPhotos(b, { ids: [two] })
+    const move = () => splitPhotos(a, { ids: [two, one], action: 'move', to: b }).undo
+    const members = (id: number) => listAlbumPhotos(id, { limit: 10 }).photos.map((p) => p.id).sort()
+
+    const first = move()
+    moveFileWithMtime(original, moved)
+    assert.equal((await scanOnce(lib, undefined, 1)).moved, 1)
+    assert.deepEqual(undoSplit(a, first), { restored: 2 })
+    assert.deepEqual(members(a), [one, two].sort())
+    assert.deepEqual(members(b), [two])
+
+    const second = move()
+    fs.renameSync(moved, path.join(home.dir, 'saved.jpg'))
+    await makeJpeg(moved, 200, 128)
+    assert.equal((await scanOnce(lib, undefined, 1)).updated, 1)
+    assert.equal(rowByKey(moved).id, one)
+    assert.equal(rowByKey(moved).width, 128)
+    const snapshot = () => ['albums', 'album_photos', 'album_moves'].map((table) =>
+      db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all())
+    const before = snapshot()
+    assert.throws(() => undoSplit(a, second), (e: any) => e.status === 409)
+    assert.deepEqual(snapshot(), before)
+  })
+
+  it('移出图库后同路径换图重新入库，大小和修改时间相同也核对缩略图版本', async () => {
+    const lib = path.join(home.dir, 'reimport')
+    fs.mkdirSync(lib)
+    const file = path.join(lib, 'one.png')
+    const write = async (r: number) => {
+      // 使用无压缩 PNG，让两张不同颜色的图有同样的字节数。
+      await sharp({ create: { width: 64, height: 48, channels: 3, background: { r, g: 120, b: 160 } } })
+        .png({ compressionLevel: 0 }).toFile(file)
+      const stamp = new Date('2025-01-01T12:00:00Z')
+      fs.utimesSync(file, stamp, stamp)
+      assert.equal((await scanOnce(lib, undefined, 1)).added, 1)
+      return rowByKey(file)
+    }
+    const original = await write(50)
+    const a = makeAlbum('A')
+    const b = makeAlbum('B')
+    addPhotos(a, { ids: [original.id] })
+    const { undo } = splitPhotos(a, { ids: [original.id], action: 'move', to: b })
+    fs.renameSync(file, path.join(home.dir, 'saved.png'))
+    assert.equal((await scanOnce(lib, undefined, 1)).cleaned, 1)
+    const replacement = await write(200)
+    for (const key of ['id', 'scanRoot', 'fileSize', 'lastModified', 'mimeType', 'width', 'height']) {
+      assert.equal(replacement[key], original[key], key)
+    }
+    assert.notEqual(replacement.thumbnailUrl, original.thumbnailUrl)
+    assert.throws(() => undoSplit(a, undo), (e: any) => e.status === 409)
   })
 
   it('挪动时改了文件名的不配对：旧的被清理、新的当新照片', async () => {

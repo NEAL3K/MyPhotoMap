@@ -120,8 +120,11 @@ function moveBatch(sourceId: number, firstId: number, count: number) {
   const from = filterToSql(parseStoredFilter(source.filter))
   const to = filterToSql(parseStoredFilter(target.filter))
   // 同一写事务里连续插入的记录。两侧手动记录必须仍是当时写下的，且照片仍在库中。
+  // 同路径换图重扫可能沿用照片 id。签入扫描保存的文件信息和带内容版本的缩略图地址，
+  // 不签入原图路径，同一图库内只挪目录且收纳条件未受影响时仍能撤销。
   const rows = db.prepare(`
-    SELECT m.*, p.scanRoot, (${from.where}) AS fromMatch, (${to.where}) AS toMatch
+    SELECT m.*, p.scanRoot, p.fileSize, p.lastModified, p.mimeType, p.width, p.height, p.thumbnailUrl,
+           (${from.where}) AS fromMatch, (${to.where}) AS toMatch
     FROM album_moves m JOIN photos p ON p.id = m.photoId
     ${ACTIVE_SOURCE}
     JOIN album_photos t ON t.albumId = m.toAlbumId AND t.photoId = m.photoId AND t.mode = 1 AND t.addedAt = m.movedAt
