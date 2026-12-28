@@ -3,6 +3,7 @@
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || '照片查看'" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
+                :gallery-scope="galleryScope" @gallery-scope="emit('gallery-scope', $event)"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #actions>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
@@ -238,6 +239,7 @@
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
+import type { GalleryScope } from '../../utils/galleryViewer'
 import PlaceEditDialog from './PlaceEditDialog.vue'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
@@ -283,12 +285,15 @@ const props = defineProps<{
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格。
     // 只有画廊这样传（它的列表把每组成员排在一起，且与画廊的正序 / 倒序一致）
     groupSequences?: boolean
+    // 仅从带筛选条件的画廊打开时提供
+    galleryScope?: GalleryScope
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
     openFrom?: { x: number; y: number; w: number; h: number } | null
 }>()
 
 const emit = defineEmits<{
     (e: 'update:photoId', id: string | null): void
+    (e: 'gallery-scope', scope: GalleryScope): void
     // 退出查看器（Esc / 点空白 / 关闭按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
     (e: 'exit', lastId: string): void
 }>()
@@ -320,6 +325,7 @@ async function togglePortfolio() {
 // 选择器是弹出层；Esc 由它先处理（先收起新建输入，再关闭它），不会同时关闭查看器，输入框里敲字也不触发下面的快捷键
 const albumPickerOpen = ref(false)
 const { notice, notify } = useNotice()
+defineExpose({ notify })
 const { isLow } = useMotion()
 const frameRef = computed(() => viewRef.value?.frameRef ?? null)
 const isZoomed = computed(() => !!viewRef.value?.isZoomed)
@@ -483,6 +489,7 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
+            if (r.id === 'viewer.scope' && !props.galleryScope) return []
             const a = getAction(r.id)
             return [{ id: r.id, keys: keyLabel(keyOf(r.id)), desc: a.hint ? `${a.label}（${a.hint}）` : a.label, mouse: false }]
         }
@@ -523,6 +530,10 @@ function onKeydown(e: KeyboardEvent) {
         infoOpen.value = !infoOpen.value
     }
     else if (albumPickerOpen.value && matches(e, 'viewer.source')) return
+    else if (matches(e, 'viewer.scope')) {
+        if (!props.galleryScope || albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
+        emit('gallery-scope', props.galleryScope === 'all' ? 'results' : 'all')
+    }
     else if (matches(e, 'viewer.trash')) {
         if (albumPickerOpen.value || e.repeat) return
         askTrash()

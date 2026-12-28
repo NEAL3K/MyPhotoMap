@@ -211,13 +211,13 @@
 
                         <PhotoGroup :cards="item.day.cards" :collapsed="isCollapsed(`day-${item.day.fullDate}`)"
                           :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
-                          @open="viewerPhotoId = $event.id" @select="onCardSelect" @menu="openCardMenu" />
+                          @open="openViewer($event.id)" @select="onCardSelect" @menu="openCardMenu" />
                       </template>
 
                       <!-- 并排行：若干小日期共用一行，不可单独折叠（忽略这些日期的折叠状态） -->
                       <PhotoGroup v-else :packed-days="item.days" :collapsed="false"
                         :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
-                        @open="viewerPhotoId = $event.id" @select="onCardSelect" @select-day="selectDay"
+                        @open="openViewer($event.id)" @select="onCardSelect" @select-day="selectDay"
                         @menu="openCardMenu" />
                     </template>
                   </template>
@@ -262,7 +262,8 @@
       :photo-ids="pointPicker.ids" @close="pointPicker = null" @notice="notify" />
 
     <!-- 页内照片查看器 -->
-    <PhotoViewer v-model:photo-id="viewerPhotoId" :photos="orderedPhotos" group-sequences @exit="onViewerExit" />
+    <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" group-sequences
+      :gallery-scope="galleryScope" @gallery-scope="setGalleryScope" @exit="lastViewed = $event" />
 
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
     <AlbumCreateDialog v-if="createOpen" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
@@ -283,6 +284,7 @@ import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '.
 import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
+import { galleryViewerOrder, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
 import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import GalleryFilterBar from '../components/gallery/GalleryFilterBar.vue'
@@ -334,9 +336,10 @@ const route = useRoute()
 const router = useRouter()
 const store = usePhotosStore()
 const trash = useTrashStore()
-const photos = computed(() => store.items)
+// 整库重读失败时上次的列表可能已经失效。重试成功前，画廊和两个翻看范围都不再使用它。
+const photos = computed(() => store.loadFailed ? [] : store.items)
 const loading = computed(() => store.loading)
-const error = computed(() => store.error)
+const error = computed(() => store.loadFailed ? '读取照片失败，请刷新画廊' : '')
 const { value: currentMode } = useColorMode()
 
 // 空闲时提前解好占位模糊图，滚动或跳转到照片很多的一天时不用当场解码
@@ -412,9 +415,9 @@ const zeroAdvice = computed(() => computeZeroAdvice(activeFilter.value, facets.v
 
 function scheduleQuery(delay = 120) {
   if (queryTimer != null) clearTimeout(queryTimer)
+  queryCtrl?.abort()
+  queryCtrl = null
   if (!hasActiveFilter.value) {
-    queryCtrl?.abort()
-    queryCtrl = null
     matchedIds.value = null
     filterError.value = ''
     filterLoading.value = false
@@ -422,21 +425,36 @@ function scheduleQuery(delay = 120) {
   }
   filterError.value = ''
   filterLoading.value = true
-  queryTimer = window.setTimeout(async () => {
-    queryTimer = null
-    queryCtrl?.abort()
-    const mine = (queryCtrl = new AbortController())
-    try {
-      const r = await queryPhotoIds(cleanFilter(activeFilter.value), mine.signal)
-      if (mine !== queryCtrl) return
-      matchedIds.value = new Set(r.ids)
-      filterLoading.value = false
-    } catch (e: any) {
-      if (mine !== queryCtrl || e?.name === 'AbortError') return
+  queryTimer = window.setTimeout(() => void queryMatches(), delay)
+}
+
+let matchedVersion = -1
+async function queryMatches(reselectPicked = false) {
+  if (queryTimer != null) clearTimeout(queryTimer)
+  queryTimer = null
+  queryCtrl?.abort()
+  const mine = (queryCtrl = new AbortController())
+  const version = store.version
+  filterLoading.value = true
+  try {
+    const r = await queryPhotoIds(cleanFilter(activeFilter.value), mine.signal)
+    if (mine.signal.aborted || store.loadFailed || version !== store.version) return false
+    const picked = reselectPicked && selected.value.size && matchedIds.value ? selectedPhotoIds.value : null
+    matchedIds.value = new Set(r.ids)
+    matchedVersion = version
+    filterError.value = ''
+    if (picked) selected.value = reselect(cardPhotoIds.value, picked)
+    return true
+  } catch (e: any) {
+    // 整个画廊仍然可用时留在原图，等下次切回或退出时重试，不动底下网格的滚动位置。
+    if (!mine.signal.aborted && version === store.version && !viewerPhotoId.value) {
       filterError.value = e?.message || '筛选失败'
-      filterLoading.value = false
+      matchedIds.value = null
     }
-  }, delay)
+    return false
+  } finally {
+    if (mine === queryCtrl) filterLoading.value = false
+  }
 }
 
 function ensureFacets(delay = 150) {
@@ -634,43 +652,88 @@ onUnmounted(() => {
   if (probeRef.value) unregisterGroupEl(probeRef.value)
 })
 
-// 查看器按画廊当前的显示顺序前后切换：一组连拍 / 包围曝光展开成它的全部成员，紧跟在封面卡片的位置上，
-// 成员的先后与画廊的正序 / 倒序一致。这样在组内先逐张切换，走到组的两端再切到相邻的卡片
-const orderedPhotos = computed(() =>
-  groupedPhotos.value.flatMap((y) =>
-    y.months.flatMap((m) =>
-      m.days.flatMap((d) =>
-        d.cards.flatMap((c) =>
-          c.seq ? (sortAscending.value ? c.seq.members : [...c.seq.members].reverse()) : [c.photo]
-        )
-      )
-    )
-  )
-)
+// 只有查看器切换范围。网格、选择、批量操作始终用 groupedPhotos。
+const viewer = ref<InstanceType<typeof PhotoViewer> | null>(null)
 const viewerPhotoId = ref<string | null>(null)
+const origin = ref<string | null>(null)
+const visited = new Set<string>()
+const galleryScope = computed<GalleryScope | undefined>(() =>
+  hasActiveFilter.value ? (origin.value ? 'all' : 'results') : undefined)
+const gridOrder = computed(() => galleryViewerOrder(groupedPhotos.value, sortAscending.value))
+// 只有第一次切到整个画廊才需要额外分组，反复切换时复用，照片或排序变动后自动失效。
+const wholeOrder = computed(() => galleryViewerOrder(groupPhotosByDate(photos.value, sortAscending.value), sortAscending.value))
+const viewerPhotos = computed(() => galleryScope.value === 'all' ? wholeOrder.value : gridOrder.value)
 
-// 照片数据变了（成片标记、地名、成片文件夹等，本窗口或别处改的）：按最新结果刷新筛选和可选项计数。
-// 看图期间不刷，免得当前这张从列表里消失，关掉查看器时再刷
-let seenVersion = store.version
-watch([viewerPhotoId, () => store.version], async ([id]) => {
-  if (id !== null || seenVersion === store.version) return
-  seenVersion = store.version
-  if (facets.value) ensureFacets(0)
-  if (!hasActiveFilter.value) return
-  queryCtrl?.abort()
-  const mine = (queryCtrl = new AbortController())
-  try {
-    const r = await queryPhotoIds(cleanFilter(activeFilter.value), mine.signal)
-    if (mine !== queryCtrl) return
-    const picked = selectedPhotoIds.value
-    matchedIds.value = new Set(r.ids)
-    filterError.value = ''
-    filterLoading.value = false
-    // 不再符合条件的照片从选中里去掉
-    if (selected.value.size) selected.value = reselect(cardPhotoIds.value, picked)
-  } catch (e: any) {
-    if (mine === queryCtrl && e?.name !== 'AbortError') filterError.value = e?.message || '筛选失败'
+let openedCard: string | null = null
+function openViewer(id: string) {
+  // 切换条件的间隙或刷新失败时，网格上还可能留着上次的结果。
+  if (!cardPhotoIds.value.has(id)) return
+  if (hasActiveFilter.value && filterLoading.value) {
+    notify('正在筛选')
+    return
   }
+  openedCard = id
+  viewerPhotoId.value = id
+}
+
+// 查询期间翻页、退出或再次选择范围，旧请求不得替用户换图。
+let scopeRequest = 0
+watch(activeFilter, () => { viewerPhotoId.value = null })
+watch(viewerPhotoId, (id) => {
+  scopeRequest++
+  if (!id) {
+    origin.value = null
+    visited.clear()
+  } else if (hasActiveFilter.value) {
+    visited.delete(id)
+    visited.add(id)
+  }
+}, { flush: 'sync' })
+
+async function setGalleryScope(scope: GalleryScope) {
+  const request = ++scopeRequest
+  const id = viewerPhotoId.value
+  if (!id || !galleryScope.value || scope === galleryScope.value) return
+  if (scope === 'all') {
+    origin.value = id
+    return
+  }
+  // 保留原来延迟刷新筛选的行为，直到明确切回或退出，避免标记时突然切图。
+  if (matchedVersion !== store.version || filterError.value || filterLoading.value) {
+    const ok = await queryMatches(true)
+    if (request !== scopeRequest) return
+    if (!ok || matchedVersion !== store.version) {
+      viewer.value?.notify('更新筛选结果失败，请重试', true)
+      return
+    }
+  }
+  if (!origin.value) return
+  const target = resultPhotoId(viewerPhotos.value, photoPlace.value, id, origin.value, visited)
+  if (target && target !== id) {
+    viewer.value?.notify(target === origin.value ? '当前照片不符合条件，已回到切换前的照片'
+      : visited.has(target) ? '已回到上次查看的筛选结果' : '已回到相邻的筛选结果')
+  }
+  origin.value = null
+  viewerPhotoId.value = target
+}
+
+let lastViewed: string | null = null
+let seenVersion = store.version
+watch([viewerPhotoId, () => store.version], async ([id], _, onCleanup) => {
+  const last = lastViewed
+  lastViewed = null
+  if (id !== null) return
+  if (store.loadFailed) return
+  if (seenVersion !== store.version) {
+    seenVersion = store.version
+    if (facets.value) ensureFacets(0)
+  }
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  if (hasActiveFilter.value && (matchedVersion !== store.version || filterLoading.value || filterError.value)) {
+    if (!await queryMatches(true)) return
+  }
+  if (last && !cancelled) void onViewerExit(last, () => cancelled)
 })
 
 // ---- 退出看图：按设置把最后看的那张（连拍组则是它所在的卡片）滚到视口中央，或停在原处 ----
@@ -703,11 +766,15 @@ function centerOn(el: HTMLElement) {
   window.scrollTo({ top: Math.max(0, top), behavior: isLow.value ? ('instant' as ScrollBehavior) : 'smooth' })
 }
 
-async function onViewerExit(lastId: string) {
-  if (galleryExitBehavior.value !== 'follow') return
-  const place = photoPlace.value.get(lastId)
-  if (!place) return
+async function onViewerExit(lastId: string, cancelled: () => boolean) {
+  const place = galleryExitBehavior.value === 'follow' ? photoPlace.value.get(lastId) : null
   await nextTick() // 等查看器开始淡出（页面滚动此时仍锁着，视口被冻结时程序里的 scrollTo 照常生效）
+  if (cancelled()) return
+  if (!place) {
+    if (openedCard) findCard(openedCard)?.focus({ preventScroll: true })
+    return
+  }
+  if (photoPlace.value.get(lastId) !== place) return
   let card = findCard(place.card)
   if (!card) {
     // 卡片所在的分组离视口太远还没挂载：先跳到那一天（查看器正在淡出，盖住这一跳），等分组挂载
@@ -717,12 +784,14 @@ async function onViewerExit(lastId: string) {
     window.scrollTo({ top: Math.max(0, top), behavior: 'instant' as ScrollBehavior })
     for (let i = 0; i < 12 && !card; i++) {
       await nextFrame()
+      if (cancelled() || photoPlace.value.get(lastId) !== place) return
       card = findCard(place.card)
     }
     // 那一天被折叠了：停在日期标题处
     if (!card) return
   }
   centerOn(card)
+  card.focus({ preventScroll: true })
 }
 
 // ---- 选择模式：批量加入 / 移出相册 ----
@@ -892,7 +961,7 @@ function onCardMenuSelect(key: string) {
   if (!menu) return
   cardMenu.value = null
   const { photo, x, y } = menu
-  if (key === 'open') viewerPhotoId.value = photo.id
+  if (key === 'open') openViewer(photo.id)
   else if (key === 'select') onCardSelect(photo, false)
   else if (key === 'clear-selected') exitSelectMode()
   else if (key === 'portfolio') void togglePortfolio(photo)
@@ -922,6 +991,13 @@ watch(cardPhotoIds, (map) => {
     const ids = pointPicker.value.ids.filter((id) => inLibrary.has(id))
     if (!ids.length) pointPicker.value = null
     else if (ids.length !== pointPicker.value.ids.length) pointPicker.value = { ...pointPicker.value, ids }
+  }
+  // 读取失败不是空结果，先停用批量操作；读取成功后再按有效卡片核对勾选。
+  if (store.loadFailed || (hasActiveFilter.value && !matchedIds.value)) {
+    picker.value = null
+    pendingIds.value = null
+    pointPicker.value = null
+    return
   }
   if (!selected.value.size) return
   const kept = [...selected.value].filter((k) => map.has(k))
@@ -1055,8 +1131,9 @@ const browsingMonthGroup = computed<MonthGroup | null>(() =>
 
 async function refresh() {
   await store.fetchAll()
-  if (hasActiveFilter.value) scheduleQuery(0)
-  if (barOpen.value || floating.value || hasActiveFilter.value) ensureFacets(0)
+  if (store.loadFailed) return
+  // 成功读取会更新 store.version，由同一处刷新筛选和已有的分面，避免重复发请求。
+  if (!facets.value && (barOpen.value || floating.value || hasActiveFilter.value)) ensureFacets(0)
 }
 
 // 其他页面已加载过照片（或正在加载）时直接复用，避免重新拉取导致照片布局重排

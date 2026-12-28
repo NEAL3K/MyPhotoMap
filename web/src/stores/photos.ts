@@ -286,6 +286,8 @@ export const usePhotosStore = defineStore('photos', {
     items: [] as Photo[],
     loading: false,
     error: '' as string | null,
+    // 画廊需要区分整库读取失败和单次筛选失败，包括后台静默重读。其他入口仍沿用原来的 items。
+    loadFailed: false,
     version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
   }),
   actions: {
@@ -320,8 +322,12 @@ export const usePhotosStore = defineStore('photos', {
         if (mine > applied) {
           applied = mine
           this.items = mergePhotos(this.items, fresh)
+          if (mine === requested) this.loadFailed = false
           this.version++
         }
+      } catch (e) {
+        if (mine === requested) this.loadFailed = true
+        throw e
       } finally {
         inFlight--
         if (!inFlight && missed) {
