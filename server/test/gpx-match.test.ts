@@ -18,6 +18,28 @@ const why = (xml: string, s: number, limit?: number) => { const m = at(xml, s, l
 const code = (c: string) => (e: unknown) => e instanceof GpxError && e.code === c
 
 describe('地图轨迹', () => {
+  it('转弯两侧逐渐回到直线，稀疏段中间不弯曲，急折返保留原形', () => {
+    const line = (end: string) => {
+      const t = parseGpx(gpx(seg(pt(0, 10, 20), pt(45, 10.001, 20.001), end)))
+      const [dots, lines] = trackGeometry(t, 2 * MIN).features.map(f => f.geometry)
+      assert.ok(dots.type === 'MultiPoint' && lines.type === 'MultiLineString')
+      return { dots: dots.coordinates, points: lines.coordinates[0] }
+    }
+    const { points, dots } = line(pt(110, 10.002, 20))
+    const corner = points.findIndex(p => p[0] === dots[1][0] && p[1] === dots[1][1])
+    assert.ok(corner > 1 && corner < points.length - 2)
+    const x = (p: number[]) => (p[0] - dots[1][0]) * 111320 * Math.cos(dots[1][1] * Math.PI / 180)
+    const y = (p: number[]) => (p[1] - dots[1][1]) * 111320
+    for (const [edge, samples] of [[dots[0], points.slice(1, corner)], [dots[2], points.slice(corner + 1, -1)]] as const) {
+      const length = Math.hypot(x(edge), y(edge))
+      const offsets = samples.map(p => Math.abs(x(edge) * y(p) - y(edge) * x(p)) / length)
+      assert.ok(samples.every(p => Math.hypot(x(p), y(p)) <= 30.01))
+      assert.ok(Math.max(...offsets) > 2 && Math.max(...offsets) <= 4.01)
+      assert.ok(Math.min(...offsets) < 0.01)
+    }
+    const reverse = line(pt(110, 10.00108, 20))
+    assert.deepEqual(reverse.points, reverse.dots)
+  })
   it('转弯只改变线形，逐点通过原坐标，不越出相邻点范围，不跨断段，也不改变估算', () => {
     const track = parseGpx(gpx(
       seg(pt(0, 10, 20), pt(30, 10.001, 20.0002), pt(60, 10.0011, 20.001), pt(90, 10.0008, 20.002)),

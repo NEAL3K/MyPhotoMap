@@ -1,17 +1,10 @@
 <template>
   <!-- 「按需」分支卡片里的「缓存上限」栏：进度条与说明常驻显示，点标题行展开/收起修改上限 -->
   <div class="ocl" :class="{ open }">
-    <button type="button" class="ocl-toggle" :aria-expanded="open" @click="open = !open">
-      <span class="ocl-title">{{ ui('按需缓存上限') }}</span>
-      <span class="ocl-val">
-        <template v-if="limitLoaded">{{ ui('共占用 {0} / {1}', formatBytes(totalDisplayBytes), formatLimitMb(limitSavedMb)) }}</template>
-        <template v-else>{{ ui('读取中…') }}</template>
-      </span>
-      <svg class="ocl-chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor"
-        stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M6 4l4 4-4 4" />
-      </svg>
-    </button>
+    <DisclosureButton v-model="open" :label="ui('按需缓存上限')">
+      <template v-if="limitLoaded">{{ ui('共占用 {0} / {1}', formatBytes(totalDisplayBytes), formatLimitMb(limitSavedMb)) }}</template>
+      <template v-else>{{ ui('读取中…') }}</template>
+    </DisclosureButton>
 
     <!-- 占用进度条（收起与展开都可见；高像素预览橙色色阶） -->
     <div class="ocl-bar-wrap">
@@ -68,6 +61,7 @@
 
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
+import DisclosureButton from '../settings/DisclosureButton.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { StorageParts } from '../../composables/libraryStorage'
 import { onDemandCachePlan } from './libraryCachePlan'
@@ -213,53 +207,6 @@ html.dark .ocl {
   --ocl-grey: #4d4a44;
   --ocl-free: #38383f;
   --ocl-sep: #252529;
-}
-
-.ocl-toggle {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  min-height: 32px;
-  padding: 6px 12px 4px;
-  border: 0;
-  border-radius: 10px 10px 0 0;
-  background: transparent;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-cap);
-  text-align: left;
-  cursor: pointer;
-}
-
-.ocl-toggle:focus-visible {
-  outline: 2px solid var(--ui-text-muted);
-  outline-offset: 2px;
-}
-
-.ocl-title {
-  font-size: var(--sd-fs-body);
-  font-weight: 500;
-  color: var(--ui-text-highlighted);
-  white-space: nowrap;
-}
-
-.ocl-val {
-  margin-left: auto;
-  font-size: var(--sd-fs-cap);
-  font-variant-numeric: tabular-nums;
-  color: var(--ui-text-muted);
-  white-space: nowrap;
-}
-
-.ocl-chev {
-  flex-shrink: 0;
-  color: var(--ui-text-muted);
-  transition: transform 0.15s ease;
-}
-
-.ocl.open .ocl-chev {
-  transform: rotate(90deg);
 }
 
 .ocl-bar-wrap {
@@ -431,7 +378,6 @@ html.dark .ocl-input {
   color: #dc3b42;
 }
 
-html[data-motion='low'] .ocl-chev,
 html[data-motion='low'] .ocl-seg {
   transition: none;
 }

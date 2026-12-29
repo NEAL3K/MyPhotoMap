@@ -74,7 +74,7 @@
             </div>
             <span v-if="timeline.original" class="gx-sub">{{ ui('原拍摄时间 {0}', timeline.original) }}</span>
           </div>
-          <button v-if="canAdjust" type="button" class="act-btn gx-adjust" :aria-label="adjustLabel" :aria-expanded="adjusting" @click="toggleClock">{{ adjustLabel }}</button>
+          <DisclosureButton v-if="canAdjust" v-model="adjusting" class="gx-adjust" :label="adjustLabel" :disabled="busy" @update:model-value="resetReview" />
           <div v-if="camera && canAdjust && adjusting" :key="camera.key" ref="controls" class="gx-block" role="group" :aria-label="camera.name">
             <h3>{{ ui('校时仅用于本次匹配') }}</h3>
             <strong class="gx-ellipsis" v-tooltip.overflow="camera.name">{{ camera.name }}</strong>
@@ -161,6 +161,7 @@ import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from 
 import { isUnplaced, photoPoint } from '../../../utils/photoPoint'
 import { fillPlaces, restoreFill, type FillExpect, type FillItem } from '../../../utils/placesApi'
 import SegmentedControl from '../../settings/SegmentedControl.vue'
+import DisclosureButton from '../../settings/DisclosureButton.vue'
 import HelpTip from '../../settings/HelpTip.vue'
 import RowMenu from '../../library/RowMenu.vue'
 import ConfirmDialog from '../../album/ConfirmDialog.vue'
@@ -487,10 +488,6 @@ function locate(id: string) {
 }
 
 // 进入校时后仍需主动选原始记录、核对差值，并明确应用才能改整台相机的匹配时间。
-function toggleClock() {
-  adjusting.value = !adjusting.value
-  resetReview()
-}
 watch(controls, el => el?.scrollIntoView({ block: 'nearest' }), { flush: 'post' })
 // 只含已有地点的相机不可校时，查看它的照片时不展示上一台相机的设置。
 const canAdjust = computed(() => !!camera.value && (!viewed.value || camera.value.key === cameraKey(viewed.value)))
@@ -680,7 +677,7 @@ button.gx-record:hover { background: var(--pe-hover); }
 .gx-record img, .gx-record i { grid-row: 1 / 3; justify-self: center; width: 40px; height: 40px; border-radius: 6px; object-fit: cover; }
 .gx-record i { width: 11px; height: 11px; background: #00857b; border: 2px solid var(--pe-panel); border-radius: 50%; }
 div.gx-record i { background: var(--ui-text-muted); }
-.gx-adjust, .gx-sync .act-btn { flex: none; min-height: 34px; height: auto; white-space: normal; }
+.gx-sync .act-btn { flex: none; min-height: 34px; height: auto; white-space: normal; }
 .gx-block > :deep(.seg) { width: 100%; }
 .gx-block > :deep(.seg .seg-btn) { flex: 1; padding-inline: 4px; white-space: nowrap; }
 .gx-main h3 { margin: 0; font-size: var(--sd-fs-body); font-weight: 600; color: var(--ui-text-muted); }
