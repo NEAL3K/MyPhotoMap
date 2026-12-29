@@ -30,6 +30,11 @@ export function bubbleGroup(photos: PhotoMarker[], previous?: PhotoMarker[]) {
   return { name: sharedPlace(photos), count, thumbs }
 }
 
+/** 从哪一张开始翻看：点了某张就从它开始，否则接着上次看的那张，不在组里时从第一张开始 */
+export function startPhoto(photos: PhotoMarker[], picked?: string, lastViewed?: string | null): string {
+  return picked ?? photos.find(p => p.id === lastViewed)?.id ?? photos[0].id
+}
+
 type Point = Pick<PointerEvent, 'clientX' | 'clientY'>
 type Box = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
 

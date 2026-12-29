@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bubbleGroup, createBubblePreview, sharedPlace, type Bubble } from '../../web/src/utils/mapBubblePreview'
+import { bubbleGroup, createBubblePreview, sharedPlace, startPhoto, type Bubble } from '../../web/src/utils/mapBubblePreview'
 import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
+import { chronological } from '../../web/src/utils/nightRing'
 import { patchPhotos } from '../../web/src/utils/photoSync'
 import type { PhotoMarker } from '../../web/src/utils/clustering'
 import type { MarkerItem } from '../../web/src/utils/mapMarkerPool'
@@ -266,6 +267,32 @@ test('预览与查看器按同一组编号逐张对应，响应乱序仍能定�
     assert.deepEqual(result, photos)
     assert.throws(() => reconcileSelection(list, photos.slice(1), []))
   }
+})
+
+test('翻看按拍摄时间排列，预览序号与查看器一致；点图、续看和首张都落在排序后的位置，气泡成员不变', async () => {
+  const at = (id: string, dateTaken?: string, tzOffset?: string): PhotoMarker => ({ id, latitude: 0, longitude: 0, dateTaken, tzOffset })
+  const members = Object.freeze([
+    at('none'),
+    at('late', '2024-05-01T12:00:00.000', '+00:00'),
+    at('same-b', '2024-05-01T10:00:00.000', '+00:00'),
+    at('same-a', '2024-05-01T19:00:00.000', '+09:00'), // 与 same-b 是同一时刻
+    at('early', '2024-05-01T13:00:00.000', '+09:00'), // 钟点更晚，换算后最早
+  ]) as PhotoMarker[]
+  const photos = chronological(members)
+  assert.deepEqual(photos.map(p => p.id), ['early', 'same-a', 'same-b', 'late', 'none'])
+  assert.deepEqual(members.map(p => p.id), ['none', 'late', 'same-b', 'same-a', 'early'])
+
+  // 查看器收到的列表与预览编号用的是同一个顺序
+  const loaded = await mapPhotoList(photos.map(p => p.id), async () => [...members])
+  const viewer = reconcileSelection(loaded, members, [])
+  for (const p of bubbleGroup(members).thumbs) {
+    const start = startPhoto(photos, p.id, 'late')
+    assert.equal(start, p.id)
+    assert.equal(viewer.findIndex(x => x.id === start), photos.findIndex(x => x.id === p.id))
+  }
+  assert.equal(startPhoto(photos, undefined, 'late'), 'late')
+  assert.equal(startPhoto(photos, undefined, 'gone'), 'early')
+  assert.equal(startPhoto(photos), 'early')
 })
 
 test('群组卡片：成片占大图，其次取自不同光点，最多四张，总数为整组', () => {

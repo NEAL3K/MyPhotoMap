@@ -19,7 +19,7 @@
       </template>
       <PhotoHoverPreview v-if="bubble" ref="preview" :key="bubble.item.key"
         :anchor="bubble.button" :marker="bubble.item.marker" :place="bubblePlace" :group="bubbleCard"
-        :photos="bubble.item.photos" @dismiss="dismissBubble" @open="openBubble" />
+        :photos="bubblePhotos" @dismiss="dismissBubble" @open="openBubble" />
       <PhotoHoverPreview v-if="showCard && ring?.group.count" :card="card"
         @dismiss="clearHover" @open="openRing()" />
       <div v-else-if="hovered" class="app-tooltip tooltip-dark is-on light-tip" role="tooltip"
@@ -49,7 +49,7 @@ import { useMapCommon } from '../composables/useMapCommon'
 import { useNavStyle } from '../composables/navStyle'
 import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../utils/clustering'
 import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
-import { bubbleGroup, createBubblePreview, sharedPlace, type Bubble } from '../utils/mapBubblePreview'
+import { bubbleGroup, createBubblePreview, sharedPlace, startPhoto, type Bubble } from '../utils/mapBubblePreview'
 import { createMarkerPool, type MarkerItem } from '../utils/mapMarkerPool'
 import {
   buildSpots, SPOT_LAYERS, SPOTS_SOURCE_ID, LANDING_MAX_ZOOM, lightDestination, LIGHT_LAYERS, LIGHTS_SOURCE_ID,
@@ -145,6 +145,8 @@ const spotCard = (group: { name: string; count: number; thumbs: PhotoMarker[] })
   label: lightLabel(group), name: group.name, count: lightLabel({ name: '', count: group.count }), thumbs: group.thumbs,
 })
 const bubble = shallowRef<Bubble | null>(null)
+// 翻看顺序，预览里的序号和查看器共用。气泡自己的成员顺序不变
+const bubblePhotos = computed(() => chronological(bubble.value?.item.photos ?? []))
 const bubbleCard = shallowRef<SpotCard>()
 const bubblePlace = ref('') // 单张的地名
 // 气泡里的照片不带地名和成片标记，按编号取最新的。预览开着时改了这两项也重算，已显示的缩略图尽量不换。
@@ -220,8 +222,8 @@ function openBubble(id?: string, event?: MouseEvent) {
   const from = bubble.value
   if (!from || viewerId.value || opening) return
   if (event?.detail) guardRepeat(event)
-  const photos = from.item.photos
-  const first = id ?? (photos.some(p => p.id === lastViewed) ? lastViewed : photos[0].id)
+  const photos = bubblePhotos.value
+  const first = startPhoto(photos, id, lastViewed)
   dismissBubble()
   returnButton = from.button
   void openPhotos(photos, first)
