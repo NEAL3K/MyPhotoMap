@@ -1,3 +1,4 @@
+import { checkPlaceDatabase } from '../middleware/placeDatabase'
 import { geocodePlace } from '../services/geo'
 import { GeoError } from '../services/geoErrors'
 import { randomUUID } from 'node:crypto'
@@ -70,7 +71,7 @@ const MAX_PATCH = 500
 /** 通知已打开的界面，返回发起的窗口用来认出自己这次改动的编号 */
 function announce(updated: PhotoPlacePatch[], moved: boolean, albumsChanged = false): string {
   const rev = randomUUID()
-  if (updated.length > MAX_PATCH) broadcastEvent({ type: 'photos-changed' })
+  if (updated.length > MAX_PATCH) broadcastEvent({ type: 'photos-changed', rev })
   else broadcastEvent({ type: 'photos-changed', rev, photos: updated, ...(moved ? { moved } : {}) })
   broadcastEvent({ type: 'suggestions-changed' }) // 旅行识别用到城市和地点
   if (albumsChanged) broadcastEvent({ type: 'albums-changed' })
@@ -86,7 +87,7 @@ placesRouter.get('/suggest', route((req, res) => void res.json(suggestPlaces(Str
 // 填地点：{ items: [{ photoIds, place }] }，place 为 null = 清除。返回 { updated, previous, rev }，previous 交给 /fill/restore 即撤销。
 // 另带 expected: [{ id, dateTaken, tzOffset }] 时，只要有一张已有地点或拍摄时间变了就返回 409，一张都不写
 placesRouter.post(
-  '/fill',
+  '/fill', checkPlaceDatabase,
   route((req, res) => {
     const items = validateFill(req.body?.items)
     const r = fillPlaces(items, validateExpect(req.body?.expected, items))
@@ -95,7 +96,7 @@ placesRouter.post(
 )
 
 placesRouter.post(
-  '/fill/restore',
+  '/fill/restore', checkPlaceDatabase,
   route((req, res) => {
     const r = restoreFills(req.body?.previous)
     res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged) })
@@ -104,7 +105,7 @@ placesRouter.post(
 
 // 撤销改名：{ previous }，来自改地名接口的返回
 placesRouter.post(
-  '/rename/restore',
+  '/rename/restore', checkPlaceDatabase,
   route((req, res) => {
     const r = restorePlaceName(req.body?.previous)
     const rev = randomUUID()
@@ -130,6 +131,6 @@ function announceFavorite(r: FavoriteChange): FavoriteChange & { rev: string } {
 
 placesRouter.get('/favorite-photos', route((req, res) => void res.json(favoritePhotos(Number(req.query.skip) || null))))
 placesRouter.get('/favorites', route((_req, res) => void res.json(listFavorites())))
-placesRouter.post('/favorites', route((req, res) => void res.json(announceFavorite(createFavorite(req.body ?? {})))))
-placesRouter.patch('/favorites/:id', route((req, res) => void res.json(announceFavorite(updateFavorite(Number(req.params.id), req.body ?? {})))))
-placesRouter.delete('/favorites/:id', route((req, res) => void res.json(announceFavorite(deleteFavorite(Number(req.params.id))))))
+placesRouter.post('/favorites', checkPlaceDatabase, route((req, res) => void res.json(announceFavorite(createFavorite(req.body ?? {})))))
+placesRouter.patch('/favorites/:id', checkPlaceDatabase, route((req, res) => void res.json(announceFavorite(updateFavorite(Number(req.params.id), req.body ?? {})))))
+placesRouter.delete('/favorites/:id', checkPlaceDatabase, route((req, res) => void res.json(announceFavorite(deleteFavorite(Number(req.params.id))))))

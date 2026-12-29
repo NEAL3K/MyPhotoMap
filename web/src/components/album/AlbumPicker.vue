@@ -44,9 +44,11 @@
 import { ui } from '../../composables/uiText'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  addToAlbum, createAlbum, fetchAlbums, fetchMembership, removeFromAlbum,
+  addToAlbum, albumPhotoGuard, createAlbum, fetchAlbums, fetchMembership, removeFromAlbum,
   type AlbumMembership, type AlbumSummary,
 } from '../../utils/albumsApi'
+import { usePhotosStore } from '../../stores/photos'
+import { showResult } from '../../composables/useNotice'
 import { useAppEvents } from '../../composables/appEvents'
 
 /**
@@ -174,29 +176,39 @@ function onInputKey(e: KeyboardEvent) {
   }
 }
 
+let disposed = false
 async function doCreate() {
   const name = newName.value.trim()
   if (!name || busy.value) return
   busy.value = true
+  // 新建和加入是一项操作，等待新建时即使翻页或浮层关闭也只加入发起时的照片。
+  const ids = [...props.photoIds]
+  const { check, invalid, stop } = albumPhotoGuard(usePhotosStore())
   let created: AlbumSummary | null = null
   try {
-    created = await createAlbum(name)
-    const n = await addToAlbum(created.id, props.photoIds)
+    created = await createAlbum(name, check)
+    const n = await addToAlbum(created.id, ids, check)
+    const message = ui('已新建「{0}」并加入 {1} 张', created.name, n)
+    if (disposed) return showResult(message)
     creating.value = false
     newName.value = ''
-    finish(ui('已新建「{0}」并加入 {1} 张', created.name, n))
+    finish(message)
     await reload()
   } catch (e) {
     if (created) {
       // 相册建好了但加入失败：说明情况，相册留在列表里，可以再点它重试
       creating.value = false
       newName.value = ''
-      emit('notice', ui('已新建「{0}」，但加入照片失败：{1}', created.name, (e as Error).message), true)
+      const message = ui('已新建「{0}」，但加入照片失败：{1}', created.name, (e as Error).message)
+      if (disposed || invalid()) return showResult(message, true)
+      emit('notice', message, true)
       await reload()
     } else {
+      if (disposed) return showResult((e as Error).message || ui('操作失败'), true)
       fail(e)
     }
   } finally {
+    stop()
     busy.value = false
   }
 }
@@ -204,7 +216,7 @@ async function doCreate() {
 // ---- 关闭：Esc 与点击外部 ----
 // Esc 在捕获阶段处理并拦下：先收起新建输入，再关闭选择器；不会传给查看器 / 画廊，它们不会同时响应 Esc
 function onKeydownCapture(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || e.repeat || e.isComposing || e.defaultPrevented) return
   e.stopPropagation()
   e.stopImmediatePropagation()
   e.preventDefault()
@@ -241,6 +253,7 @@ onMounted(() => {
   window.addEventListener('pointerdown', onPointerDownCapture, true)
 })
 onUnmounted(() => {
+  disposed = true
   window.removeEventListener('keydown', onKeydownCapture, true)
   window.removeEventListener('pointerdown', onPointerDownCapture, true)
 })

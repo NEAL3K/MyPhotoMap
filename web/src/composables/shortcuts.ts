@@ -21,6 +21,7 @@ export type ShortcutId =
   | 'viewer.info'
   | 'viewer.confirmPlace'
   | 'viewer.source'
+  | 'viewer.scope'
   | 'viewer.trash'
   | 'viewer.undoTrash'
   | 'suggest.dismiss'
@@ -47,6 +48,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.info', scope: 'viewer', label: '显示 / 隐藏照片信息', defaultKey: 'i' },
   { id: 'viewer.confirmPlace', scope: 'viewer', label: '确认推荐的地点', hint: '仅限有推荐地点的照片', defaultKey: 'l' },
   { id: 'viewer.source', scope: 'viewer', label: '切换 JPG / RAW', hint: '仅限两个文件都有的照片', defaultKey: 'r' },
+  { id: 'viewer.scope', scope: 'viewer', label: '切换筛选结果 / 整个画廊', hint: '仅限从画廊筛选结果打开时', defaultKey: 'g' },
   { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
   { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
   { id: 'suggest.dismiss', scope: 'suggest', label: '忽略建议', defaultKey: 'x' },
@@ -85,6 +87,7 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'action', id: 'viewer.info' },
       { type: 'action', id: 'viewer.confirmPlace' },
       { type: 'action', id: 'viewer.source' },
+      { type: 'action', id: 'viewer.scope' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '依次关闭快捷键面板、照片信息（仅窄屏）、还原缩放、关闭查看器' },
       { type: 'mouse', keys: '滚轮', label: '以指针为中心放大 / 缩小' },
       { type: 'mouse', keys: '拖动', label: '放大后平移查看' },
@@ -190,6 +193,14 @@ type Overrides = Partial<Record<ShortcutId, string>>
 function effective(overrides: Overrides): Record<ShortcutId, string> {
   const out = {} as Record<ShortcutId, string>
   for (const a of ACTIONS) out[a.id] = overrides[a.id] ?? a.defaultKey
+  // 旧版可能已把 G 分配给其他看图操作。保留原改键，范围切换临时用一个空闲键。
+  if (!overrides['viewer.scope']) {
+    const used = new Set(ACTIONS.filter((a) => a.scope === 'viewer' && a.id !== 'viewer.scope').map((a) => out[a.id]))
+    if (used.has(out['viewer.scope'])) {
+      const available = [...'abcdefghijklmnopqrstuvwxyz'].find((key) => !used.has(key))
+      if (available) out['viewer.scope'] = available
+    }
+  }
   return out
 }
 
@@ -250,6 +261,13 @@ function persist() {
 /** 某个操作当前生效的按键 */
 export function keyOf(id: ShortcutId): string {
   return keys.value[id]
+}
+
+/** 所有大图入口共用。长按 Esc 不穿透刚收起的上层，输入和组合文字交给编辑控件。 */
+export function ignoreViewerKey(e: KeyboardEvent): boolean {
+  const target = e.target as HTMLElement | null
+  return e.defaultPrevented || e.isComposing || (e.key === 'Escape' && e.repeat)
+    || !!target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')
 }
 
 /** 这次按键是否触发该操作：字母不分大小写，带 Ctrl / Meta / Alt 时不匹配 */

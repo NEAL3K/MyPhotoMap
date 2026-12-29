@@ -82,11 +82,13 @@ export const FAVORITE_RADIUS = { min: 50, max: 500, step: 10, default: 200 }
 /** 未命名的地点在界面上的叫法 */
 export const UNNAMED_PLACE = '未命名'
 
-async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
-  const res = await fetch(`/api/places${url}`, {
+async function request<T>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const path = `/api/places${url}`
+  const init = {
     method,
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  })
+  }
+  const res = signal ? await usePhotosStore().requestPlaceWrite(path, init, signal) : await fetch(path, init)
   if (!res.ok) {
     let msg = ''
     try { msg = (await res.json()).error } catch { /* 非 JSON */ }
@@ -97,9 +99,13 @@ async function request<T>(url: string, method = 'GET', body?: unknown): Promise<
 
 type Changed = { updated: PhotoPlacePatch[]; rev: string }
 /** 改动写到已读进来的照片上（同一编号的推送不再处理） */
-async function change<T extends Changed>(url: string, method: string, body?: unknown): Promise<T> {
-  const r = await request<T>(url, method, body)
-  usePhotosStore().applyPlaces(r.rev, r.updated)
+async function change<T extends Changed>(url: string, method: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  signal?.throwIfAborted()
+  const store = usePhotosStore()
+  const revision = store.libraryRevision
+  const r = await request<T>(url, method, body, signal)
+  signal?.throwIfAborted()
+  if (revision === store.libraryRevision) store.applyPlaces(r.rev, r.updated)
   return r
 }
 
@@ -121,11 +127,11 @@ export const fetchFavorites = () => request<FavoritePlace[]>('/favorites')
 export type FillExpect = { id: string; dateTaken: string; tzOffset: string | null }
 
 /** previous 交给 restoreFill 就是撤销 */
-export const fillPlaces = (items: FillItem[], expected?: FillExpect[]) => change<Changed & { previous: unknown[] }>('/fill', 'POST', { items, expected })
-export const restoreFill = (previous: unknown[]) => change('/fill/restore', 'POST', { previous })
+export const fillPlaces = (items: FillItem[], signal?: AbortSignal, expected?: FillExpect[]) => change<Changed & { previous: unknown[] }>('/fill', 'POST', { items, expected }, signal)
+export const restoreFill = (previous: unknown[], signal?: AbortSignal) => change('/fill/restore', 'POST', { previous }, signal)
 
 /** 撤销改名：previous 来自改地名接口 */
-export const restoreName = (previous: unknown) => change('/rename/restore', 'POST', { previous })
+export const restoreName = (previous: unknown, signal?: AbortSignal) => change('/rename/restore', 'POST', { previous }, signal)
 
 export type FavoriteInput = LatLng & { name: string; radius: number; excludedNames?: string[] }
 export type FavoritePhoto = LatLng & { id: string; thumbnailUrl: string | null; original: string; otherId: number | null }
@@ -146,9 +152,9 @@ export function favoriteSummary(favorites: FavoritePlace[], photos: FavoritePhot
 
 export const favoritePhotos = (id?: number) => request<FavoritePhoto[]>(`/favorite-photos${id ? '?skip=' + id : ''}`)
 export type FavoriteChange = Changed & { favorite: FavoritePlace | null; albumsAffected: string[] }
-export const createFavorite = (f: FavoriteInput & { id?: number }) => change<FavoriteChange>('/favorites', 'POST', f)
-export const updateFavorite = (id: number, f: Partial<FavoriteInput>) => change<FavoriteChange>(`/favorites/${id}`, 'PATCH', f)
-export const deleteFavorite = (id: number) => change<FavoriteChange>(`/favorites/${id}`, 'DELETE')
+export const createFavorite = (f: FavoriteInput & { id?: number }, signal?: AbortSignal) => change<FavoriteChange>('/favorites', 'POST', f, signal)
+export const updateFavorite = (id: number, f: Partial<FavoriteInput>, signal?: AbortSignal) => change<FavoriteChange>(`/favorites/${id}`, 'PATCH', f, signal)
+export const deleteFavorite = (id: number, signal?: AbortSignal) => change<FavoriteChange>(`/favorites/${id}`, 'DELETE', undefined, signal)
 
 // ---------- 显示 ----------
 

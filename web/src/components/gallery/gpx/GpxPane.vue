@@ -145,11 +145,14 @@ import RowMenu from '../../library/RowMenu.vue'
 import ConfirmDialog from '../../album/ConfirmDialog.vue'
 import PlacePhotos, { type PlacePhoto } from '../place/PlacePhotos.vue'
 import SaveButton from '../place/SaveButton.vue'
+import { usePlaceReceipts, usePlaceWrites } from '../place/placeWrites'
 import { placeFailure } from '../place/placeText'
 import TrackMap, { type Spot } from './TrackMap.vue'
 import CameraMark from './CameraMark.vue'
 
-defineProps<{ active: boolean }>()
+const props = defineProps<{ active: boolean; writesBlocked?: boolean }>()
+const writeSignal = usePlaceWrites()
+const receipt = usePlaceReceipts()
 const emit = defineEmits<{ (e: 'changed'): void }>()
 const trackMap = ref<InstanceType<typeof TrackMap> | null>(null)
 const MAX_SAVE = 5000 // 一次请求的大小有上限，撤销也要能一次放回
@@ -420,6 +423,16 @@ const blocked = computed(() => !ready.value.length ? ui('没有可填的照片')
   : !chosen.value.length ? ui('请先选择可填的照片') : chosen.value.length > MAX_SAVE ? ui('一次最多填 {0} 张', MAX_SAVE) : '')
 
 const signature = (list: { p: Photo; m: { lat: number; lng: number } }[]) => JSON.stringify(list.map(({ p, m }) => [p.id, m.lat, m.lng, p.dateTaken, p.tzOffset]))
+// 查看器重读期间先收起确认框。换库或查看器切换照片后，旧的回执和撤销不能沿用。
+watch(() => props.writesBlocked, blocked => {
+  if (!blocked) return
+  stage.value?.unzoom()
+  plan.value = null
+})
+watch(receipt, () => {
+  plan.value = null
+  saves.value = []
+}, { flush: 'sync' })
 let planned = ''
 /** 按此刻的预览定下要保存的内容，保存的就是确认框里这一份 */
 function confirm() {
@@ -452,14 +465,18 @@ watch(chosen, (list) => {
 async function save() {
   const now = plan.value
   if (!now || busy.value || signature(chosen.value) !== planned) return
+  const signal = writeSignal()
+  if (signal?.aborted) return
   busy.value = true
   try {
-    const r = await fillPlaces(now.rows.map(row => row.item), now.rows.map(row => row.expected))
+    const r = await fillPlaces(now.rows.map(row => row.item), signal, now.rows.map(row => row.expected))
+    if (signal?.aborted) return
     const ids = now.rows.map(row => row.expected.id)
     saves.value = [...saves.value, { ids, previous: r.previous, trackId: readToken }]
     select(new Set())
     emit('changed')
   } catch (e) {
+    if (signal?.aborted) return
     message.value = placeFailure('保存失败', e)
     store.reload() // 多半是照片已在别处改过，读回来重新预览
   } finally {
@@ -471,14 +488,18 @@ async function save() {
 async function undo() {
   const last = lastSave.value
   if (!last || busy.value) return
+  const signal = writeSignal()
+  if (signal?.aborted) return
   busy.value = true
   message.value = ''
   try {
-    await restoreFill(last.previous)
+    await restoreFill(last.previous, signal)
+    if (signal?.aborted) return
     saves.value = saves.value.slice(0, -1)
     if (last.trackId === readToken) select(keepReady(new Set([...picked.value, ...last.ids]), readyIds.value))
     emit('changed')
   } catch (e) {
+    if (signal?.aborted) return
     message.value = placeFailure('撤销失败', e)
     store.reload()
   } finally {

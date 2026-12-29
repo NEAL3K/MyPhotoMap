@@ -54,7 +54,9 @@ import { formatCenter } from './coordinates'
 import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { usePlaceMap } from './placeMap'
+import { usePlaceWrites } from './placeWrites'
 
+const writeSignal = usePlaceWrites()
 const props = defineProps<{
   favorite: FavoritePlace | null
   favorites: FavoritePlace[]
@@ -220,13 +222,15 @@ usePlaceMap(mapHost, () => {
 
 async function save() {
   if (saving.value) return
+  const signal = writeSignal()
   saving.value = true
   error.value = ''
   try {
     const d = { ...draft.value!, name: draft.value!.name.trim() }
-    emit('saved', props.favorite ? await updateFavorite(props.favorite.id, d) : await createFavorite(d))
+    const result = props.favorite ? await updateFavorite(props.favorite.id, d, signal) : await createFavorite(d, signal)
+    if (!signal?.aborted) emit('saved', result)
   } catch (e: any) {
-    error.value = placeFailure('保存失败', e)
+    if (!signal?.aborted) error.value = placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }
