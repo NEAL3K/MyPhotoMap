@@ -34,7 +34,11 @@
 | `people` | 人物，自动聚好的每一组也是一行：`name`（NULL = 没起名）、`hidden`（不在总览里显示）、`mergedInto` / `mergedAt`（合并只记这里，不改脸的归属）、`rootId`（合并后实际显示的人，由 `mergedInto` 推导）。没起名、没有脸也没有记录的行会自动清掉 | 4.2 |
 | `face_marks` | 主人整理过的脸：`photoId`、`personId`（NULL = 移出后没归到别人）、脸框（转正后画面的比例，NULL = 只记到照片）、整理时原图的 `fingerprint`、`lost`（原图变了、对不上位置），自带特征和头像。移动、拆分、合并、改名、隐藏时，涉及的人物当时所有的脸都会记进来，之后自动分组不再改动 | 2.1、4.2 |
 | `face_exclusions` | 「不是这个人」：`markId` + `personId`，随 `face_marks` 级联删除。移走、拆出、移出时自动记下，自动分组据此不把两个人并回去 | 4.2 |
-| `people_ops` | 最近 30 次人物操作：`before` 是操作之前的样子（JSON），供撤销；`detail` 是撤销历史里显示的内容（JSON：当时的名字、代表脸、张数、动了哪些脸），操作时就写定，之后改名、合并不会改它。早期记录没有 `detail`，启动时按 `before` 逐步倒推补上，推不出的留空 | 4.2 |
+| `people_ops` | 人物操作历史，一直留着：`detail` 是当时的名字、头像和张数（JSON），操作时就写定，之后改名、合并不会改它。撤销、重做也各是一条（`kind` 为 `undo`、`redo`），不改也不删原来那条。早期记录启动时按当时的数据倒推补上，推不出的留空 | 4.2 |
+| `people_op_links` | 一条撤销、重做或撤销合并（`actId`）针对的是哪几条操作（`opId`）。一条操作现在有没有被撤销，看最后一次针对它的是 `undo` 还是 `redo`。旧记录里定不下来的不写 | 4.2 |
+| `people_op_faces`、`people_op_crops` | 一条操作动了哪些脸，和历史里用的头像。头像另存一份，同一张照片的同一张脸只存一次，撤销、重新识别以后仍能看 | 4.2 |
+| `people_steps` | 撤销和重做用的数据：最近 30 步有效操作的 `before`（操作前的样子）；撤销过的另有 `after`（撤销前的样子）和 `undoneBy`（撤销它的那条 `people_ops`），有新的操作后删掉 | 4.2 |
+| `people_undone_marks` | 撤销时删掉的 `face_marks` 行，重做时放回；有新的操作后清空 | 4.2 |
 | `face_scans` / `faces` | 哪些照片用哪个模型分析过；找到的脸、特征、头像，`faces.personId` 是自动归入的人物（可重算；有 `markId` 时以 `face_marks` 为准）。按 `model` 隔离，不同模型的特征不互相比较 | 2.1、4.1 |
 | `settings` | 键值设置 | 3、4.2 |
 | `api-usage.sqlite3`（另一个文件） | `api_usage` 用量、`api_keys` 密钥；重置数据库不会清它 | 4.2 |
@@ -82,6 +86,7 @@
 | `trash.photoId` | 软件垃圾桶里的照片 | 无 | `removePhotoRecord`、`removeLibrary` 同时删；`mergeRawRecord` 删 RAW 那行的 | 不恢复，还原的照片不在垃圾桶里 |
 | `deleted_photos.photoId`、`deleted_files.photoId` | 由软件删除的照片保留的手动数据和文件特征 | 无 | 软件删除时写入（`keepDeletedPhoto`、`keepDeletedFile`）；其他删除不写 | 认回原 id 后由 `finishRestores` 删；到期由 `purgeDeletedPhotos` 删 |
 | `face_marks.photoId` | 主人整理过的脸 | 无 | 记录留着，人物窗口和张数都 `JOIN photos`，所以不计入；由软件删除的满 30 天随 `purgeDeletedPhotos` 清掉 | id 相同则继续生效；id 不同则成孤儿。RAW 和 JPG 两行合并时由 `mergePhotoMarks` 改到保留的那行（保留的那行已有记录时用它自己的） |
+| `people_op_crops.photoId`、`people_undone_marks.photoId`，`people_steps` 的 `before`、`after`、`photos` 里的照片 id | 操作历史的头像、撤销和重做用的数据 | 无 | 记录留着，展开时不列不在图库里的照片。由软件删除的满 30 天，头像和待重做的脸随 `purgeDeletedPhotos` 清掉，文字和数量留着。RAW 与 JPG 合成一条时由 `mergePhotoMarks` 改成留下的 id | 同上 |
 | `faces.photoId`、`face_scans.photoId` | 分析结果 | 无 | 移除图库、扫描清理、删除照片都经 `dropPhotoFaces` 删掉 | 派生，开着人物识别且在识别范围内时重新分析 |
 | `albums.filter.placeGroupScopes`、`dismissed_suggestions.filter.placeGroupScopes` | 某个地点组只收哪些照片（数组）或排除哪些照片（`{ exclude: [...] }`），由纠偏并组写入，见 2.3 | 无 | 留着。名单里不在库的照片不命中，一个组的范围全部落空时分面把它列为已失效的值 | id 相同且仍在这个组里则继续生效，回来后进了别的组则不命中 |
 | `settings` 中以 `placeFillUndo:v1:` 开头的记录 | 保存填地点时改动的相册、已忽略建议的旧范围及匹配依据，范围可能引用照片 id | 无 | 不随照片删除逐条改写。撤销缺照时失败，记录到期后在下次保存时清理 | 同库重启仍校验整批旧值和手动版本，不给重扫回来的照片补做撤销 |
@@ -240,7 +245,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 被忽略的建议 | `dismissed_suggestions` | 在界面里取消忽略；重置数据库 |
 | 成片文件夹、常驻地、相册墙背景参数、扫描线程数、HEIC 同时解码张数、高像素预览缓存上限、垃圾桶默认删哪类文件 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`heicDecodeCount`、`previewCacheLimitBytes`、`trashFiles`（`both` / `jpg` / `raw` / `none`，没有或无效时按 `both`） | 重置数据库 |
 | 软件垃圾桶里的照片 | `trash` | 恢复、删除完成；照片行被删（扫描清理、移除图库）；重置数据库 |
-| 人物的名字、合并、隐藏，移动、拆分和移出过的脸 | `people`、`face_marks`、`face_exclusions`、`people_ops` | 设置里「清除人物」；重置数据库。「重新识别」「清除识别结果」、换模型、移除图库都不会删。没整理过的自动人物不算在内，可以重算 |
+| 人物的名字、合并、隐藏，移动、拆分和移出过的脸 | `people`、`face_marks`、`face_exclusions`、`people_ops`、`people_op_links`、`people_op_faces`、`people_op_crops`、`people_steps`、`people_undone_marks` | 设置里「清除人物」；重置数据库。「重新识别」「清除识别结果」、换模型、移除图库都不会删。没整理过的自动人物不算在内，可以重算 |
 | 人物识别的开关、范围和识别服务地址 | `settings`：`peopleEnabled`、`peopleFolders`、`faceServiceAddress` | 重置数据库（识别服务的密钥在 `api_keys`，不受影响） |
 | 由软件删除的照片保留的手动数据 | `deleted_photos`、`deleted_files`，以及仍留在 `album_photos`、`album_moves`、`albums.coverPhotoId` 里的记录 | 到期：`deletedAt` 早于等于 `KEEP_DAYS`（30）天前，由 `purgeDeletedPhotos` 清，照片已在库里的不清；每个 `deleted_files` 行按自己的 `deletedAt` 到期。启动时一次（升级受阻时不跑）、之后每 24 小时、每次扫描处理前各调一次。重置数据库 |
 | 关掉了哪些确认框（「以后不再显示」） | `settings`：`skippedConfirms`（JSON 字符串数组，元素是 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记的标识；读写只走 `server/src/services/confirmSkip.ts`，一次只追加一个或整体清空，坏值按空数组） | 设置 → 通用 → 确认弹窗 →「全部恢复」；重置数据库 |

@@ -1,5 +1,5 @@
 import { onUnmounted, ref, watch } from 'vue'
-import { fetchStatus, undoOp, type OpResult, type PeopleStatus } from '../utils/peopleApi'
+import { fetchStatus, redoOp, returnToOp, undoOp, type OpResult, type PeopleStatus, type TravelResult } from '../utils/peopleApi'
 import { subscribeAppEvents, subscribePeopleEvents } from './appEvents'
 import { ui } from './uiText'
 
@@ -100,7 +100,7 @@ function watchPresses() {
 
 /**
  * 提交结束：读到新状态、连点停下后才放开。
- * 撤销之后同一个按钮马上变成「撤销上一笔」，整理之后同一位置换成别的按钮，连点的第二下不能落到它们上面
+ * 撤销之后同一个按钮马上变成撤销上一步，整理之后同一位置换成别的按钮，连点的第二下不能落到它们上面
  */
 export async function releasePeople(): Promise<void> {
   const done = performance.now()
@@ -135,22 +135,30 @@ export function usePeopleActions(notify: Notify) {
     }
   }
 
-  async function undo(opId: number): Promise<boolean> {
+  async function travel(work: () => Promise<TravelResult>, done: (r: TravelResult) => void, onError: (text: string) => void): Promise<boolean> {
     if (busy.value) return false
     busy.value = true
     try {
-      await undoOp(opId)
-      notify(ui('已撤销'))
+      done(await work())
       return true
     } catch (e) {
-      notify(ui('撤销失败：{0}', (e as Error).message), true)
+      onError((e as Error).message)
       return false
     } finally {
       void releasePeople()
     }
   }
+  const undone = ({ opId, ops }: TravelResult) =>
+    notify(ops.length > 1 ? ui('已撤销 {0} 步', ops.length) : ui('已撤销'), false, { label: ui('重做'), run: () => void redo(opId) })
 
-  return { busy, run, undo }
+  /** head：点的时候看到的最新一条记录；刚做完就撤销、重做的，最新的就是它自己 */
+  const undo = (opId: number, head = opId) => travel(() => undoOp(opId, head), undone, (text) => notify(ui('撤销失败：{0}', text), true))
+  const redo = (actId: number, head = actId): Promise<boolean> =>
+    travel(() => redoOp(actId, head), ({ ops }) => notify(ops.length > 1 ? ui('已重做 {0} 步', ops.length) : ui('已重做')), (text) => notify(ui('重做失败：{0}', text), true))
+  /** 撤销这一条之后的全部操作 */
+  const returnTo = (opId: number, head: number, onError: (text: string) => void) => travel(() => returnToOp(opId, head), undone, onError)
+
+  return { busy, run, undo, redo, returnTo }
 }
 
 /** 移动的结果：同一张照片里已经有这个人的那几张没有动，写明张数 */

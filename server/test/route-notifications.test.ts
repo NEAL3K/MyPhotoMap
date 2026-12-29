@@ -28,7 +28,7 @@ const { fillPlaces } = await import('../src/services/placeFill')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
 const { saveFaceService } = await import('../src/services/faceClient')
-const { addPhotoPerson, assignFaces, mergePeople } = await import('../src/services/people')
+const { addPhotoPerson, assignFaces, mergePeople, renamePerson, undoOp } = await import('../src/services/people')
 
 prepareDB()
 
@@ -109,7 +109,7 @@ const newRoot = slash(path.join(home.dir, 'moved'))
 /** 每个请求前把数据摆回原样：两趟旅行、一次展会，都在同一个图库里 */
 function seed() {
   const db = getDB()
-  db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM face_marks; DELETE FROM faces; DELETE FROM people; DELETE FROM people_ops; DELETE FROM settings')
+  db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM face_marks; DELETE FROM faces; DELETE FROM people; DELETE FROM people_ops; DELETE FROM people_steps; DELETE FROM settings')
   const g = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (?, ?, ?, ?, ?, ?)')
   g.run(1, 31.23, 121.47, 31.23, 121.47, '外滩')
   g.run(2, 31.19, 121.3, 31.19, 121.3, '展馆')
@@ -298,8 +298,27 @@ const CASES: Record<string, Case> = {
   },
   'POST /api/people/undo': {
     sends: ['people-changed'],
-    ok: async () => ({ url: '/api/people/undo', body: { opId: (await assignFaces(['f1'], { name: '甲' })).opId } }),
-    bad: post('/api/people/undo', { opId: 999 }),
+    ok: async () => {
+      const { opId } = await assignFaces(['f1'], { name: '甲' })
+      return { url: '/api/people/undo', body: { opId, head: opId } }
+    },
+    bad: post('/api/people/undo', { opId: 999, head: 999 }),
+  },
+  'POST /api/people/redo': {
+    sends: ['people-changed'],
+    ok: async () => {
+      const { opId } = await undoOp((await assignFaces(['f1'], { name: '甲' })).opId)
+      return { url: '/api/people/redo', body: { opId, head: opId } }
+    },
+    bad: post('/api/people/redo', { opId: 999, head: 999 }),
+  },
+  'POST /api/people/history/:id/return': {
+    sends: ['people-changed'],
+    ok: async () => {
+      const { opId, personId } = await assignFaces(['f1'], { name: '甲' })
+      return { url: `/api/people/history/${opId}/return`, body: { head: (await renamePerson(personId, '乙')).opId } }
+    },
+    bad: post('/api/people/history/999/return', { head: 999 }),
   },
   'PATCH /api/people/:id': { sends: ['people-changed'], ok: async () => ({ url: `/api/people/${await person('甲', 'f1')}`, body: { name: '乙' } }), bad: post('/api/people/999', { name: '乙' }) },
   'POST /api/people/merge': {

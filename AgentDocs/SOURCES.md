@@ -101,7 +101,7 @@
 | 拍摄时间比较先后的时刻 | `server/src/services/days.ts` 的 `takenMs`（SQL 里是 `taken_ms`、`photoFilter.ts` 的 `TAKEN_SQL`）；界面镜像 `localDay.ts` 的 `takenMs` | 排序、地点分组、连拍分组、成片判定、建议 | 两端比对 + 防绕过：`capture-time.test.ts`、`capture-store.test.ts` |
 | 拍摄时间的小时（时段用） | `days.ts` 的 `hourOf`（SQL 里是 `light_slot`）；界面不算小时，读 `lightSlot` | 时段筛选、分面、照片接口 | 行为：`capture-time.test.ts`、`photo-labels.test.ts` |
 | 照片属于哪一天（钟点里的日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组、地图悬停卡片 | 两端比对：`capture-time.test.ts` |
-| 操作时间（移出、忽略、启动、人物操作） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、人物「撤销历史」、命令行 | 行为：`capture-time.test.ts` |
+| 操作时间（移出、忽略、启动、人物操作） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、人物「操作历史」、命令行 | 行为：`capture-time.test.ts` |
 | 地点组是否待取地名（没查过，或上次请求出错） | `server/src/services/places.ts` 的 `PENDING_SQL`；地点组接口给出 `incomplete`，图库接口给出 `pendingGroups`，界面不自己判断 | 查询地名的目标与估算、地点对话框「未完成」、图库窗口的待取数 | 行为与防绕过：`filter-single-source.test.ts` |
 | 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |
 | 地图服务失败的分类和提示 | `server/src/services/geoErrors.ts` 负责错误分类，保存密钥时用 `geo.ts` 的 `checkApiKey`。`groupGeocodeError` 按服务端的错误表区分密钥类型、IP 限制、账号、结算与服务状态，将已知原因转换为 `geocodeFailure` 标识，移除账号和错误码，无法识别时返回 `unknown`。`web/src/components/gallery/place/placeText.ts` 的 `lastLookupError` 按标识和界面语言生成提示，不显示原文。`lookupRefresh.ts` 在查询完成后重读当前库的列表和详情，不重复请求地图服务 | 查询任务停队、任务结果、地点对话框和保存密钥 | `geocode-errors.test.ts`、`place-lookup.test.ts` |
@@ -148,8 +148,10 @@
 | 人物识别开没开、范围、进度（已识别 / 总数）、有没有填过识别服务 | `server/src/services/faceTask.ts` 的 `peopleStatus` | 人物窗口、设置 → 人物识别 | — |
 | 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 人物识别、识别任务 | 行为：`face-client.test.ts` |
 | 大图里脸框和人物面板写什么名字 | `web/src/components/people/useViewerPeople.ts` 的 `faceLabel` | 脸框、人物面板 | — |
-| 人物操作是不是正在提交、撤销的是哪一笔 | `web/src/composables/people.ts`：`peopleBusy`（各处共用，`releasePeople` 读到新状态、连点停下后才放开）；最近一笔是 `peopleStatus.lastOp` | 人物窗口、大图人物面板 | 行为：`people-undo.test.ts` |
-| 撤销历史里有哪几步、每一步写什么、最多留几步、展开看哪些脸 | `people.ts` 的 `listHistory`、`historyFaces`；内容由 `describe` 在操作时写定，步数上限是 `KEEP_OPS`。能撤销的只有最近一步，`undoOp` 按操作 ID 核对，不是最近一步或已不在记录里就拒绝 | 人物窗口的「撤销历史」 | 行为：`people.test.ts` |
+| 人物操作是不是正在提交 | `web/src/composables/people.ts`：`peopleBusy`（各处共用，`releasePeople` 读到新状态、连点停下后才放开） | 人物窗口、大图人物面板 | 行为：`people-undo.test.ts` |
+| 操作历史里每一条写什么、现在有没有撤销、和哪条撤销或重做对应 | `people.ts` 的 `listHistory`、`historyFaces`；内容由 `describe` 在操作时写定，是否已撤销由 `undoneSql` 按 `people_op_links` 判断 | 人物窗口的「操作历史」 | 行为：`people.test.ts` |
+| 能撤几步、下一次撤销和重做的是哪几条、能不能回到某一条之后 | `people.ts`：上限 `KEEP_OPS`，`lastOp`、`nextRedo`、`laterSteps` 只看 `people_steps`。提交时带上看到的最新编号 `historyHead`，期间有变化就拒绝（`assertHead`） | 「操作历史」的按钮、操作后提示里的「撤销」「重做」 | 行为：`people.test.ts`、`people-undo.test.ts` |
+| 回到某一条之后会撤掉哪些、涉及几位人物几张照片 | `people.ts` 的 `previewReturn`：照片按每一步操作时记下的合在一起去重，旧记录不确定时不给数字 | 回退前的确认框 | 行为：`people.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。

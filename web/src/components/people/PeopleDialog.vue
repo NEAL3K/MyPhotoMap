@@ -20,7 +20,7 @@
               <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('继续识别') }}</button>
             </template>
           </template>
-          <button v-if="status && !fresh" type="button" class="act-btn" @click="historyOpen = true">{{ ui('撤销历史') }}</button>
+          <button v-if="status && !fresh" type="button" class="act-btn" @click="historyOpen = true">{{ ui('操作历史') }}</button>
           <RowMenu v-if="status && !fresh" :items="menuItems" />
           <button type="button" class="top-btn" :aria-label="ui('关闭人物')" @click="emit('close')">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -51,7 +51,7 @@
 
     <PhotoViewer v-model:photo-id="viewer.id" :photos="viewerPhotos" :face-ref="viewer.ref" nested />
 
-    <UndoHistory v-if="historyOpen" :notify="notify" @close="historyOpen = false" />
+    <PeopleHistory v-if="historyOpen" :notify="notify" @close="historyOpen = false" />
     <MergeDialog v-if="merging" :people="merging.people" :shared="merging.shared" :initial="merging.into" :busy="busy" :error="mergeError" @merge="merge(merging.people, $event)" @view="viewShared" @close="merging = null" />
     <PeopleScope v-if="scoping" :selected="status?.folders ?? []" @close="scoping = false" />
     <ConfirmDialog v-if="asking" :title="ask.title" :message="ask.message" :confirm-label="ask.confirm" :danger="asking === 'names'" :busy="busy" :error="askError"
@@ -80,8 +80,8 @@ import LoosePane from './LoosePane.vue'
 import MergeDialog from './MergeDialog.vue'
 import PeopleGrid from './PeopleGrid.vue'
 import PeopleScope from './PeopleScope.vue'
+import PeopleHistory from './PeopleHistory.vue'
 import PersonPane from './PersonPane.vue'
-import UndoHistory from './UndoHistory.vue'
 import '../settings/settings.css'
 import '../library/library-buttons.css'
 
@@ -252,7 +252,7 @@ const menuItems = computed<RowMenuItem[]>(() => {
   if (running.value) items.push({ label: ui('暂停识别'), action: pause })
   if (s.connected && s.hasFaces && !running.value) items.push({ label: ui('重新识别'), action: () => openAsk('again') })
   items.push({ label: ui('识别服务'), action: () => openSettings('people') })
-  const names = !!s.lastOp || known.value.some((p) => p.name)
+  const names = !!s.head || known.value.some((p) => p.name)
   if (s.hasFaces || names) items.push({ divider: true })
   if (s.hasFaces) items.push({ label: ui('清除识别结果'), action: () => openAsk('faces') })
   if (names) items.push({ label: ui('清除人物'), danger: true, action: () => openAsk('names') })
@@ -271,7 +271,7 @@ const ask = computed(() =>
     ? { title: ui('重新识别所选范围？'), message: ui('名字和整理过的人物会保留。'), confirm: ui('重新识别'), run: analyseAgain }
     : asking.value === 'faces'
       ? { title: ui('清除识别结果？'), message: ui('识别会暂停。名字和整理过的人物会保留。'), confirm: ui('清除'), run: () => clearPeople('faces') }
-      : { title: ui('清除所有人物？'), message: ui('名字和所有整理都会删除，人物重新自动分组，无法恢复。照片不受影响。'), confirm: ui('清除'), run: () => clearPeople('names') })
+      : { title: ui('清除所有人物？'), message: ui('名字、所有整理和操作历史都会删除，人物重新自动分组，无法恢复。照片不受影响。'), confirm: ui('清除'), run: () => clearPeople('names') })
 async function runAsk() {
   askError.value = await act(ask.value.run)
   if (!askError.value) asking.value = null

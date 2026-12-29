@@ -3,8 +3,8 @@ import { requireToken } from '../middleware/auth'
 import { checkFaceService, cleanFaceKey, FaceServiceError, getFaceAddress, getFaceService, normalizeFaceAddress, saveFaceService, type FaceService } from '../services/faceClient'
 import { analyseAgain, clearFaces, pausePeople, peopleStatus, resumeFaceTask, startPeople } from '../services/faceTask'
 import {
-  addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, hidePeople, historyFaces, lastOp, listCandidates, listHistory, listLoose, listPeople, mergePeople, personDetail,
-  photoFaces, rejectFaces, renamePerson, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
+  addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, hidePeople, historyFaces, historyHead, listCandidates, listHistory, listLoose, listPeople, mergePeople, personDetail,
+  photoFaces, previewReturn, redoOp, rejectFaces, renamePerson, returnTo, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
 } from '../services/people'
 import { broadcastEvent } from '../services/websocket'
 import { ApiError, route } from '../utils/apiError'
@@ -48,7 +48,7 @@ peopleRouter.put('/service', requireToken, guard(async (req, res) => {
 
 // ---- 开始、暂停、重新分析、清理 ----
 
-peopleRouter.get('/status', route((_req, res) => res.json({ ...peopleStatus(), lastOp: lastOp() })))
+peopleRouter.get('/status', route((_req, res) => res.json({ ...peopleStatus(), head: historyHead() })))
 peopleRouter.post('/start', requireToken, guard(async (req, res) => {
   await startPeople(req.body?.folders)
   res.json(peopleStatus())
@@ -72,8 +72,10 @@ peopleRouter.post('/clear', requireToken, route(async (req, res) => {
 // ---- 清单 ----
 
 peopleRouter.get('/', route((_req, res) => res.json(listPeople())))
-peopleRouter.get('/loose', route((req, res) => res.json(listLoose(Math.min(Math.max(Number(req.query.limit) || 60, 1), 5000)))))
-peopleRouter.get('/history', route((_req, res) => res.json(listHistory())))
+peopleRouter.get('/loose', route((req, res) => res.json(listLoose(pageSize(req.query.limit, 60)))))
+const pageSize = (raw: unknown, fallback: number) => Math.min(Math.max(Math.floor(Number(raw)) || fallback, 1), 5000)
+peopleRouter.get('/history', route((req, res) => res.json(listHistory(pageSize(req.query.limit, 100), Math.max(Math.floor(Number(req.query.reach)) || 0, 0)))))
+peopleRouter.get('/history/:id/return', route((req, res) => res.json(previewReturn(req.params.id))))
 peopleRouter.get('/history/:id/faces', route((req, res) => res.json(historyFaces(req.params.id))))
 // 只查不改；脸的编号可能很多，放在请求体里
 peopleRouter.post('/similar', requireToken, route((req, res) => res.json(similarPeople(req.body ?? {}))))
@@ -93,7 +95,10 @@ peopleRouter.post('/photos/:id', requireToken, route(async (req, res) => res.jso
 peopleRouter.post('/settle', requireToken, route(async (req, res) => res.json(await settleMark(req.body?.ref, req.body?.keep === true))))
 peopleRouter.post('/merge', requireToken, route(async (req, res) => res.json(await mergePeople(req.body?.ids, req.body?.into))))
 peopleRouter.post('/hide', requireToken, route(async (req, res) => res.json(await hidePeople(req.body?.ids, req.body?.hidden === true))))
-peopleRouter.post('/undo', requireToken, route(async (req, res) => res.json(await undoOp(req.body?.opId))))
+// head 是界面上看到的最新一条记录，期间有变化就不执行
+peopleRouter.post('/undo', requireToken, route(async (req, res) => res.json(await undoOp(req.body?.opId, req.body?.head ?? null))))
+peopleRouter.post('/redo', requireToken, route(async (req, res) => res.json(await redoOp(req.body?.opId, req.body?.head ?? null))))
+peopleRouter.post('/history/:id/return', requireToken, route(async (req, res) => res.json(await returnTo(req.params.id, req.body?.head ?? null))))
 
 peopleRouter.get('/:id', route((req, res) => res.json(personDetail(req.params.id))))
 peopleRouter.get('/:id/candidates', route((req, res) => res.json(listCandidates(req.params.id))))

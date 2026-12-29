@@ -4,13 +4,15 @@
  * - faces.personId 是自动归入的，随时可以重算；主人整理过的人物（移动、拆分、合并、起名、隐藏）把当时的脸都记进
  *   face_marks，自动分组和重新识别不再改动它们，拆开的两个人不会又并回去。
  * - 新的脸自动归进最像的人物；从谁那里移走过，就不再归给谁（face_exclusions）。
- * - 每次改动记一条 people_ops（改之前的样子，和当时涉及谁、动了几张脸），可以从最近一次开始逐次撤销，重启后仍可撤销。
+ * - 每次改动记一条 people_ops（当时涉及谁、动了几张脸），一直留着；撤销和重做也各记一条，用 people_op_links 指明针对哪几条。
+ *   恢复用的数据另存在 people_steps，只留最近 30 步，从最近一步开始往回撤，撤销后没有新的改动就能重做，重启后都有效。
  * - 脸的编号（ref）：记进 face_marks 的是 m<face_marks.id>，其余是 f<faces.id>。重新分析会换掉 faces 的行，m 开头的不变
  */
+import { createHash } from 'node:crypto'
 import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { broadcastEvent } from './websocket'
-import { alikeOrder, CANDIDATE_SIMILARITY, FaceIndex, FacePlacer, pairKey, similarity, type Box, type FaceNode, type Owner } from './faceGroup'
+import { alikeOrder, CANDIDATE_SIMILARITY, FaceIndex, FacePlacer, matchMarks, pairKey, similarity, type Box, type FaceNode, type Owner } from './faceGroup'
 
 const KEY_MODEL = 'faceModel'
 /** 最多能往回撤多少步 */
@@ -79,11 +81,13 @@ const MARK_COLUMNS = 'id, photoId, personId, x, y, w, h, fingerprint, model, los
 type MarkSnap = MarkRow & { not: number[]; embedding?: string | null; crop?: string | null }
 type FaceSnap = { id: number; personId: number | null }
 type Snapshot = {
-  /** null = 这次才新建的，撤销时删掉 */
+  /** null = 那时还没有，恢复时删掉 */
   marks: [number, MarkSnap | null][]
   people: [number, Person | null][]
   faces: FaceSnap[]
 }
+/** 撤销前的样子，重做时用。links：哪张脸接着哪条 face_marks；keep：里面提到的人物，期间没有了就补回来 */
+type AfterSnapshot = Snapshot & { links: [faceId: number, markId: number][]; keep: Person[] }
 
 const EMPTY_PERSON = `NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.personId = p.id) AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.personId = p.id)
   AND NOT EXISTS (SELECT 1 FROM people c WHERE c.mergedInto = p.id)`
@@ -151,13 +155,20 @@ class Op {
   save(kind: string): number {
     const db = getDB()
     const before: Snapshot = { marks: [...this.marks], people: [...this.people], faces: [...this.faces.values()] }
-    const id = Number(db.prepare('INSERT INTO people_ops (kind, before, createdAt, detail) VALUES (?, ?, ?, ?)')
-      .run(kind, JSON.stringify(before), new Date().toISOString(), JSON.stringify(describe(kind, before, true))).lastInsertRowid)
-    // 撤销过的编号不再用，按条数留，不按编号
-    db.prepare('DELETE FROM people_ops WHERE id NOT IN (SELECT id FROM people_ops ORDER BY id DESC LIMIT ?)').run(KEEP_OPS)
+    const id = addRecord(kind)
+    const told = describe(kind, before, true)
+    saveDetail(id, told)
+    if (kind === 'unmerge') linkUnmerge(id, told.detail)
+    // 有了新的改动，撤销过的就不能再重做，只留在历史里
+    db.exec('DELETE FROM people_steps WHERE undoneBy IS NOT NULL; DELETE FROM people_undone_marks')
+    db.prepare('INSERT INTO people_steps (opId, before, photos) VALUES (?, ?, ?)').run(id, JSON.stringify(before), told.photoIds && JSON.stringify(told.photoIds))
+    db.prepare('DELETE FROM people_steps WHERE opId NOT IN (SELECT opId FROM people_steps ORDER BY opId DESC LIMIT ?)').run(KEEP_OPS)
     return id
   }
 }
+
+const addRecord = (kind: string): number =>
+  Number(getDB().prepare('INSERT INTO people_ops (kind, createdAt) VALUES (?, ?)').run(kind, new Date().toISOString()).lastInsertRowid)
 
 /** personId：归到了谁那里，或改的是谁；skipped：因为同一张照片里已经有这个人，没有移动的张数 */
 export type OpResult = { opId: number; personId: number | null; skipped: number }
@@ -176,32 +187,109 @@ async function change(kind: string, fn: (op: Op) => { personId?: number; skipped
   return result
 }
 
-/** 最近一次可以撤销的改动 */
-export const lastOp = (): { id: number; kind: string } | null =>
-  (getDB().prepare('SELECT id, kind FROM people_ops ORDER BY id DESC LIMIT 1').get() as { id: number; kind: string } | undefined) ?? null
+// ---------- 撤销、重做 ----------
 
-/** 放回改之前的样子（在事务里调用）。返回没有归属的脸，要重新找一次：期间重新分析过、或自动归进了这次才新建的人物 */
-function restore(before: Snapshot): Set<number> {
+/** 最近一步有效的改动，撤销从它开始 */
+export const lastOp = (): { id: number; kind: string } | null =>
+  (getDB().prepare('SELECT o.id, o.kind FROM people_steps s JOIN people_ops o ON o.id = s.opId WHERE s.undoneBy IS NULL ORDER BY s.opId DESC LIMIT 1').get() as { id: number; kind: string } | undefined) ?? null
+
+/** 下一次重做的是哪一次撤销：后撤销的先重做，一次撤了几步就一起重做 */
+const nextRedo = (): number | null => getDB().prepare('SELECT MAX(undoneBy) FROM people_steps').pluck().get() as number | null
+
+/** 历史里最新一条的编号；撤销和重做也会加一条，变了就说明界面上看到的已经过时 */
+export const historyHead = (): number => (getDB().prepare('SELECT MAX(id) FROM people_ops').pluck().get() as number | null) ?? 0
+
+function assertHead(seen: unknown): void {
+  if (Number(seen) !== historyHead()) throw new ApiError(409, '操作历史已有变化，请重新查看')
+}
+
+const jsonIds = (ids: Iterable<number>) => JSON.stringify([...ids])
+
+/** 恢复之前先记下这些行现在的样子，供重做（在事务里调用） */
+function capture(before: Snapshot): AfterSnapshot {
   const db = getDB()
-  const orphans = new Set<number>()
-  // 撤销合并：合并以后自动归进来的，也重新看更像谁
+  const markOf = db.prepare(`SELECT ${MARK_COLUMNS} FROM face_marks WHERE id = ?`)
+  const notOf = db.prepare('SELECT personId FROM face_exclusions WHERE markId = ?').pluck()
+  const marks = before.marks.map(([id]): [number, MarkSnap | null] => {
+    const row = markOf.get(id) as MarkRow | undefined
+    return [id, row ? { ...row, not: notOf.all(id) as number[] } : null]
+  })
+  // 恢复时会删掉的行整行另存，特征和头像都在
+  const dropped = jsonIds(before.marks.flatMap(([id, m]) => (m ? [] : [id])))
+  db.prepare(`INSERT OR REPLACE INTO people_undone_marks (${MARK_COLUMNS}, embedding, crop) SELECT ${MARK_COLUMNS}, embedding, crop FROM face_marks WHERE id IN (SELECT value FROM json_each(?))`).run(dropped)
+  const links = db.prepare('SELECT id, markId FROM faces WHERE markId IN (SELECT value FROM json_each(?))').raw().all(dropped) as [number, number][]
+
   const now = loadPeople()
-  for (const [id, p] of before.people) {
+  const people = before.people.map(([id]): [number, Person | null] => [id, now.get(id) ?? null])
+  const faces = db.prepare(
+    `SELECT id, personId FROM faces WHERE id IN (SELECT value FROM json_each(@faces)) OR personId IN (SELECT value FROM json_each(@made))`,
+  ).all({ faces: jsonIds([...before.faces.map((f) => f.id), ...links.map(([id]) => id)]), made: jsonIds(before.people.flatMap(([id, p]) => (p ? [] : [id]))) }) as FaceSnap[]
+  const named = new Set([...marks.flatMap(([, m]) => (m ? [m.personId, ...m.not] : [])), ...faces.map((f) => f.personId), ...people.map(([, p]) => p?.mergedInto ?? null)])
+  return { marks, people, faces, links, keep: [...named].flatMap((id) => now.get(id ?? -1) ?? []) }
+}
+
+/** 重做时脸已经重新识别过，编号对不上：按位置或特征接回新的脸 */
+function relink(markIds: number[]): void {
+  const db = getDB()
+  const model = getFaceModel()
+  const vecOf = (b: Buffer | null) => (b ? toVector(b) : null)
+  const rows = db.prepare(
+    `SELECT id, photoId, x, y, w, h, fingerprint, model, embedding FROM face_marks k
+     WHERE id IN (SELECT value FROM json_each(?)) AND x IS NOT NULL AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.markId = k.id AND f.model = ?)`,
+  ).all(jsonIds(markIds), model) as (Box & { id: number; photoId: string; fingerprint: string | null; model: string | null; embedding: Buffer | null })[]
+  const facesIn = db.prepare('SELECT id, x, y, w, h, embedding FROM faces WHERE photoId = ? AND model = ? AND markId IS NULL')
+  const scanned = db.prepare('SELECT fingerprint FROM face_scans WHERE photoId = ? AND model = ?').pluck()
+  const link = db.prepare('UPDATE faces SET markId = ? WHERE id = ?')
+  for (const photoId of new Set(rows.map((r) => r.photoId))) {
+    const faces = facesIn.all(photoId, model) as (Box & { id: number; embedding: Buffer })[]
+    const own = rows.filter((r) => r.photoId === photoId).map((r) => ({ id: r.id, box: r, fingerprint: r.fingerprint, model: r.model, vec: vecOf(r.embedding) }))
+    for (const [markId, i] of matchMarks(own, faces.map((f) => ({ box: f, vec: toVector(f.embedding) })), scanned.get(photoId, model) as string ?? '', model)) link.run(markId, faces[i].id)
+  }
+}
+
+/** 换成快照里的样子（在事务里调用）。返回没有归属的脸，要重新找一次：期间重新分析过、自动归进了会消失的人物，或归属要重新看 */
+function restore(snap: Snapshot | AfterSnapshot): Set<number> {
+  const db = getDB()
+  const redo = 'links' in snap ? snap : null
+  const orphans = new Set<number>()
+  const free = (rows: unknown[]) => (rows as number[]).forEach((id) => orphans.add(id))
+  // 拆开合并：合并以后自动归进来的，也重新看更像谁
+  const now = loadPeople()
+  for (const [id, p] of snap.people) {
     const root = now.get(id)?.rootId
     if (!p || p.mergedInto || root === undefined || root === id) continue
-    for (const faceId of db.prepare('UPDATE faces SET personId = NULL WHERE personId IN (SELECT id FROM people WHERE rootId = ?) RETURNING id').pluck().all(root) as number[]) orphans.add(faceId)
+    free(db.prepare('UPDATE faces SET personId = NULL WHERE personId IN (SELECT id FROM people WHERE rootId = ?) RETURNING id').pluck().all(root))
   }
-  for (const [id, p] of before.people) {
-    if (p) {
-      db.prepare(
-        `INSERT INTO people (id, name, mergedInto, mergedAt, rootId, hidden, createdAt) VALUES (@id, @name, @mergedInto, @mergedAt, @rootId, @hidden, @now)
-         ON CONFLICT(id) DO UPDATE SET name = excluded.name, mergedInto = excluded.mergedInto, mergedAt = excluded.mergedAt, hidden = excluded.hidden`,
-      ).run({ ...p, hidden: p.hidden ?? 0, now: new Date().toISOString() })
-    }
+  const savePerson = (p: Person, conflict: string) =>
+    db.prepare(`INSERT INTO people (id, name, mergedInto, mergedAt, rootId, hidden, createdAt) VALUES (@id, @name, @mergedInto, @mergedAt, @rootId, @hidden, @now) ON CONFLICT(id) DO ${conflict}`)
+      .run({ ...p, hidden: p.hidden ?? 0, now: new Date().toISOString() })
+  for (const [, p] of snap.people) if (p) savePerson(p, 'UPDATE SET name = excluded.name, mergedInto = excluded.mergedInto, mergedAt = excluded.mergedAt, hidden = excluded.hidden')
+  // 期间重新识别过，没起名的人物可能已经换了编号
+  for (const p of redo?.keep ?? []) savePerson(p, 'NOTHING')
+
+  const kept = snap.marks.flatMap(([id, m]) => (m ? [id] : []))
+  // 又有一个人物回来了：现在归着这些脸的人那里，期间自动归进去的也重新看更像谁
+  const back = snap.people.some(([id, p]) => p && !now.has(id))
+  const holders = new Set<number>()
+  const holdersOf = db.prepare(
+    `SELECT DISTINCT COALESCE(k.personId, f.personId) FROM faces f LEFT JOIN face_marks k ON k.id = f.markId
+     WHERE f.id IN (SELECT value FROM json_each(@faces)) OR f.markId IN (SELECT value FROM json_each(@marks))`,
+  ).pluck()
+  const hold = () => (holdersOf.all({ faces: jsonIds(snap.faces.map((f) => f.id)), marks: jsonIds(kept) }) as (number | null)[]).forEach((id) => id !== null && holders.add(id))
+  hold()
+  if (redo) {
+    const ids = jsonIds(kept)
+    db.prepare(`INSERT OR IGNORE INTO face_marks (${MARK_COLUMNS}, embedding, crop) SELECT ${MARK_COLUMNS}, embedding, crop FROM people_undone_marks WHERE id IN (SELECT value FROM json_each(?))`).run(ids)
+    db.prepare('DELETE FROM people_undone_marks WHERE id IN (SELECT value FROM json_each(?))').run(ids)
+    const link = db.prepare('UPDATE faces SET markId = ? WHERE id = ? AND markId IS NULL AND EXISTS (SELECT 1 FROM face_marks WHERE id = ?)')
+    for (const [faceId, markId] of redo.links) link.run(markId, faceId, markId)
+    relink(kept)
+    hold()
   }
-  for (const [id, m] of before.marks) {
+
+  for (const [id, m] of snap.marks) {
     if (!m) {
-      for (const faceId of db.prepare('UPDATE faces SET markId = NULL WHERE markId = ? RETURNING id').pluck().all(id) as number[]) orphans.add(faceId)
+      free(db.prepare('UPDATE faces SET markId = NULL WHERE markId = ? RETURNING id').pluck().all(id))
       db.prepare('DELETE FROM face_marks WHERE id = ?').run(id)
       continue
     }
@@ -210,39 +298,98 @@ function restore(before: Snapshot): Set<number> {
       db.prepare(`INSERT OR IGNORE INTO face_marks (${MARK_COLUMNS}, embedding, crop) VALUES (@id, @photoId, @personId, @x, @y, @w, @h, @fingerprint, @model, @lost, @confirmedAt, @embedding, @crop)`)
         .run({ ...m, not: undefined, embedding: blob(m.embedding), crop: blob(m.crop) })
     }
-    // 期间可能重新分析过，位置以现在的为准；只有改成「只记到照片」的要把位置放回来
+    // 期间可能重新分析过，位置以现在的为准；只有「只记到照片」的来回要改位置
     db.prepare('UPDATE face_marks SET personId = @personId, confirmedAt = @confirmedAt WHERE id = @id').run({ id, personId: m.personId, confirmedAt: m.confirmedAt })
     if (m.x !== null) db.prepare('UPDATE face_marks SET x = @x, y = @y, w = @w, h = @h, lost = @lost WHERE id = @id AND x IS NULL').run({ id, x: m.x, y: m.y, w: m.w, h: m.h, lost: m.lost })
+    else if (redo) db.prepare('UPDATE face_marks SET x = NULL, y = NULL, w = NULL, h = NULL, lost = 0 WHERE id = ?').run(id)
     db.prepare('DELETE FROM face_exclusions WHERE markId = ?').run(id)
     for (const n of m.not) db.prepare('INSERT OR IGNORE INTO face_exclusions (markId, personId) SELECT id, ? FROM face_marks WHERE id = ?').run(n, id)
   }
-  for (const f of before.faces) db.prepare('UPDATE faces SET personId = ? WHERE id = ?').run(f.personId, f.id)
-  for (const [id, p] of before.people) if (!p) db.prepare('DELETE FROM people WHERE id = ?').run(id)
-  for (const id of db.prepare('UPDATE faces SET personId = NULL WHERE personId NOT IN (SELECT id FROM people) RETURNING id').pluck().all() as number[]) orphans.add(id)
+  for (const f of snap.faces) db.prepare('UPDATE faces SET personId = ? WHERE id = ?').run(f.personId, f.id)
+  // 归属已经定下来的脸不再留自动归入的人物
+  if (redo) db.prepare('UPDATE faces SET personId = NULL WHERE markId IN (SELECT id FROM face_marks WHERE personId IS NOT NULL AND id IN (SELECT value FROM json_each(?)))').run(jsonIds(kept))
+  for (const [id, p] of snap.people) if (!p) db.prepare('DELETE FROM people WHERE id = ?').run(id)
+  free(db.prepare('UPDATE faces SET personId = NULL WHERE personId NOT IN (SELECT id FROM people) RETURNING id').pluck().all())
   db.prepare('DELETE FROM face_exclusions WHERE personId NOT IN (SELECT id FROM people)').run()
   recomputeRoots()
+
+  const loosen = `UPDATE faces SET personId = NULL WHERE NOT EXISTS (SELECT 1 FROM face_marks k WHERE k.id = faces.markId AND k.personId IS NOT NULL)`
+  if (back) {
+    free(db.prepare(
+      `${loosen} AND personId IN (SELECT id FROM people WHERE rootId IN (SELECT rootId FROM people WHERE id IN (SELECT value FROM json_each(?)))) AND id NOT IN (SELECT value FROM json_each(?)) RETURNING id`,
+    ).pluck().all(jsonIds(holders), jsonIds(snap.faces.map((f) => f.id))))
+  }
+  // 期间来了新照片，里面两张脸各归了一个人，现在又是同一个人了：定下来的留着，自动归入的重新找
+  for (const { photoId, rootId } of db.prepare(
+    `SELECT m.photoId, p.rootId FROM ${MEMBERS} m JOIN people p ON p.id = m.personId WHERE m.located GROUP BY m.photoId, p.rootId HAVING COUNT(*) > 1`,
+  ).all({ model: getFaceModel() }) as { photoId: string; rootId: number }[]) {
+    free(db.prepare(`${loosen} AND photoId = ? AND personId IN (SELECT id FROM people WHERE rootId = ?) RETURNING id`).pluck().all(photoId, rootId))
+  }
   return orphans
 }
 
-/** 只能撤销最近一次，免得盖掉之后的改动 */
-export async function undoOp(opId: unknown): Promise<{ kind: string }> {
+/** opId 是新加的这条撤销或重做，ops 是它针对的那几条，最近的在前 */
+export type TravelResult = { opId: number; ops: number[] }
+
+/** 撤销或重做几步：要么全部完成，要么一步不动 */
+async function travel(kind: 'undo' | 'redo', pick: () => number[]): Promise<TravelResult> {
   const db = getDB()
-  const last = lastOp()
-  if (!last || last.id !== Number(opId)) {
-    throw new ApiError(409, db.prepare('SELECT 1 FROM people_ops WHERE id = ?').get(Number(opId)) ? '之后又有改动，无法撤销这一步' : '这一步已不在撤销历史里')
-  }
-  const orphans = db.transaction(() => {
-    const before = JSON.parse(db.prepare('SELECT before FROM people_ops WHERE id = ?').pluck().get(last.id) as string) as Snapshot
-    db.prepare('DELETE FROM people_ops WHERE id = ?').run(last.id)
-    return restore(before)
+  const orphans = new Set<number>()
+  const result = db.transaction(() => {
+    const ops = pick()
+    const act = addRecord(kind)
+    for (const id of ops) {
+      const row = db.prepare('SELECT before, after FROM people_steps WHERE opId = ?').get(id) as { before: string; after: string | null }
+      const target = JSON.parse(kind === 'undo' ? row.before : row.after!) as Snapshot | AfterSnapshot
+      const after = kind === 'undo' ? JSON.stringify(capture(target)) : null
+      for (const face of restore(target)) orphans.add(face)
+      db.prepare('UPDATE people_steps SET after = ?, undoneBy = ? WHERE opId = ?').run(after, kind === 'undo' ? act : null, id)
+      db.prepare('INSERT INTO people_op_links (actId, opId) VALUES (?, ?)').run(act, id)
+    }
+    return { opId: act, ops: [...ops].sort((a, b) => b - a) }
   })()
   bumpFaces()
   await placeFaces(orphans)
   broadcastEvent({ type: 'people-changed' })
-  return { kind: last.kind }
+  return result
 }
 
-// ---------- 撤销历史 ----------
+const isActiveStep = (id: number): boolean => !!getDB().prepare('SELECT 1 FROM people_steps WHERE opId = ? AND undoneBy IS NULL').get(id)
+/** 这一条之后还有效的操作，最近的在前 */
+const stepsAfter = (id: number) => getDB().prepare('SELECT opId FROM people_steps WHERE undoneBy IS NULL AND opId > ? ORDER BY opId DESC').pluck().all(id) as number[]
+
+/** 撤销最近一步。之后又改过的不能跳过去单独撤 */
+export const undoOp = (opId: unknown, seen: unknown = historyHead()): Promise<TravelResult> =>
+  travel('undo', () => {
+    const id = Number(opId)
+    if (lastOp()?.id !== id) throw new ApiError(409, isActiveStep(id) ? '之后又有改动，无法撤销这一步' : '这一步已不能撤销')
+    assertHead(seen)
+    return [id]
+  })
+
+/** 回到这一条刚做完的时候：它自己留着，之后的一起撤销 */
+export const returnTo = (opId: unknown, seen: unknown): Promise<TravelResult> =>
+  travel('undo', () => {
+    assertHead(seen)
+    return laterSteps(Number(opId))
+  })
+
+function laterSteps(id: number): number[] {
+  if (!isActiveStep(id)) throw new ApiError(409, '无法回到这一步，只能查看')
+  const ops = stepsAfter(id)
+  if (!ops.length) throw new ApiError(409, '之后没有可撤销的操作')
+  return ops
+}
+
+/** 重做最近撤销的那一次；actId 是那条撤销记录 */
+export const redoOp = (actId: unknown, seen: unknown = historyHead()): Promise<TravelResult> =>
+  travel('redo', () => {
+    if (!nextRedo() || nextRedo() !== Number(actId)) throw new ApiError(409, '这一步已不能重做')
+    assertHead(seen)
+    return getDB().prepare('SELECT opId FROM people_steps WHERE undoneBy = ? ORDER BY opId').pluck().all(Number(actId)) as number[]
+  })
+
+// ---------- 操作历史 ----------
 
 /** 当时的名字和代表脸；之后改名、合并都不影响 */
 type Who = { id: number; name: string | null; cover: string | null }
@@ -258,8 +405,10 @@ type OpDetail = {
   /** 动了几张脸、涉及几张照片；旧记录里推不出来的为 null */
   faces: number | null
   photos: number | null
-  refs: string[]
 }
+type CropRow = { photoId: string; crop: Buffer }
+/** faces：动了哪些脸，按这个顺序展开；photoIds：涉及哪些照片，旧记录里不确定的为 null；crops：用到的头像 */
+type Told = { detail: OpDetail; faces: string[]; photoIds: string[] | null; crops: Map<string, CropRow> }
 
 /** 沿着合并关系找到最后算谁 */
 function rootIn(people: Map<number, Person>, id: number | null | undefined): number | null {
@@ -282,7 +431,7 @@ function treeOf(people: Map<number, Person>, id: number, except: number[] = []):
  * 一次改动做了什么：拿改之前的记录和现在的库对比，刚改完时调用。
  * live = false 是补旧记录：人物有几张照片可能已经和当时不同，不写；分不清是不是这次动的脸，张数也不写
  */
-function describe(kind: string, before: Snapshot, live: boolean): OpDetail {
+function describe(kind: string, before: Snapshot, live: boolean): Told {
   const db = getDB()
   const model = getFaceModel()
   const now = loadPeople()
@@ -291,7 +440,10 @@ function describe(kind: string, before: Snapshot, live: boolean): OpDetail {
     if (p) then.set(id, p)
     else then.delete(id)
   }
-  const detail: OpDetail = { from: [], to: null, made: false, names: null, faces: 0, photos: 0, refs: [] }
+  const detail: OpDetail = { from: [], to: null, made: false, names: null, faces: 0, photos: 0 }
+  const told = (faces: string[], photoIds: string[] | null): Told => ({
+    detail: { ...detail, photos: photoIds && photoIds.length }, faces, photoIds, crops: cropsOf([...faces, ...[...detail.from, detail.to].flatMap((w) => w?.cover ?? [])]),
+  })
 
   // ---- 动了哪些脸 ----
   const markOf = db.prepare('SELECT photoId, personId, x, w * h AS area, crop IS NOT NULL AS hasCrop FROM face_marks WHERE id = ?')
@@ -300,6 +452,7 @@ function describe(kind: string, before: Snapshot, live: boolean): OpDetail {
   const autoWas = new Map(before.faces.map((f) => [f.id, f.personId]))
   type Moved = { id: number; photoId: string; located: boolean; area: number; hasCrop: number; from: number | null }
   const moved: Moved[] = []
+  const removed: string[] = []
   let to: number | null = null
   let unsure = false
   for (const [id, snap] of before.marks) {
@@ -339,7 +492,7 @@ function describe(kind: string, before: Snapshot, live: boolean): OpDetail {
   if (kind === 'remove') {
     const snap = before.marks[0]?.[1]
     to = rootIn(now, snap?.personId) ?? rootIn(then, snap?.personId)
-    if (snap) detail.photos = 1
+    if (snap) removed.push(snap.photoId)
   }
 
   // ---- 涉及谁 ----
@@ -356,7 +509,7 @@ function describe(kind: string, before: Snapshot, live: boolean): OpDetail {
     return { id, name: person.name, cover: kept ? itemOf(kept).ref : own ? `m${own.id}` : null }
   }
   const photosOf = (ids: number[]) =>
-    db.prepare(`SELECT COUNT(DISTINCT m.photoId) FROM ${MEMBERS} m WHERE m.personId IN (SELECT value FROM json_each(@ids)) AND ${visible('m')}`).pluck().get({ model, ids: JSON.stringify(ids) }) as number
+    db.prepare(`SELECT DISTINCT m.photoId FROM ${MEMBERS} m WHERE m.personId IN (SELECT value FROM json_each(@ids)) AND ${visible('m')}`).pluck().all({ model, ids: JSON.stringify(ids) }) as string[]
 
   if (kind === 'rename' || kind === 'hide' || kind === 'show' || kind === 'merge' || kind === 'unmerge') {
     const changed = before.people.flatMap(([id, p]) => (p && now.has(id) ? [p] : []))
@@ -378,8 +531,7 @@ function describe(kind: string, before: Snapshot, live: boolean): OpDetail {
       if (from !== null && from !== ids[0]) detail.from = [who(from)]
     } else detail.from = ids.map((id) => who(id))
     detail.faces = null
-    detail.photos = live ? photosOf(trees) : null
-    return detail
+    return told([], live ? photosOf(trees) : null)
   }
 
   detail.from = [...new Set(moved.flatMap((m) => m.from ?? []))].map((id) => who(id))
@@ -387,67 +539,185 @@ function describe(kind: string, before: Snapshot, live: boolean): OpDetail {
     detail.to = who(to)
     detail.made = !then.has(to)
   }
-  if (unsure) return { ...detail, faces: null, photos: null }
+  if (unsure) {
+    detail.faces = null
+    return told([], null)
+  }
   const faces = moved.filter((m) => m.located)
   detail.faces = faces.length
-  detail.photos ||= new Set(moved.map((m) => m.photoId)).size
-  detail.refs = faces.map((m) => `m${m.id}`)
-  return detail
+  return told(faces.map((m) => `m${m.id}`), [...new Set([...removed, ...moved.map((m) => m.photoId)])])
+}
+
+/** 这些脸现在的头像和所在照片 */
+function cropsOf(refs: string[]): Map<string, CropRow> {
+  const out = new Map<string, CropRow>()
+  for (const ref of refs) {
+    const row = out.has(ref) ? undefined : cropRow(ref)
+    if (row) out.set(ref, row)
+  }
+  return out
+}
+
+/** 写定这一条的内容；头像另存一份，同一张只存一次 */
+function saveDetail(opId: number, told: Pick<Told, 'detail' | 'faces' | 'crops'>): void {
+  const db = getDB()
+  const add = db.prepare('INSERT INTO people_op_crops (photoId, hash, crop) VALUES (@photoId, @hash, @crop) ON CONFLICT DO UPDATE SET hash = excluded.hash RETURNING id').pluck()
+  const ids = new Map([...told.crops].map(([ref, c]) => [ref, add.get({ ...c, hash: createHash('sha1').update(c.crop).digest('hex') }) as number]))
+  const link = db.prepare('INSERT INTO people_op_faces (opId, seq, cropId) VALUES (?, ?, ?)')
+  told.faces.forEach((ref, seq) => ids.has(ref) && link.run(opId, seq, ids.get(ref)))
+  const own = (w: Who): Who => ({ ...w, cover: w.cover && ids.has(w.cover) ? `h${ids.get(w.cover)}` : null })
+  const detail = { ...told.detail, from: told.detail.from.map(own), to: told.detail.to && own(told.detail.to) }
+  db.prepare('UPDATE people_ops SET detail = ? WHERE id = ?').run(JSON.stringify(detail), opId)
+}
+
+/** 最后一次撤销或重做是撤销的，现在就是已撤销 */
+const undoneSql = (id: string) =>
+  `COALESCE((SELECT last.kind = 'undo' FROM people_op_links t JOIN people_ops last ON last.id = t.actId WHERE t.opId = ${id} AND last.kind IN ('undo', 'redo') ORDER BY last.id DESC LIMIT 1), 0)`
+
+/** 撤销合并时指明是哪一次合并的。中间有内容不明的合并时不猜 */
+function linkUnmerge(opId: number, detail: OpDetail): void {
+  const db = getDB()
+  const id = detail.to?.id
+  if (id === undefined) return
+  for (const m of db.prepare(`SELECT o.id, o.detail FROM people_ops o WHERE o.kind = 'merge' AND o.id < ? AND NOT ${undoneSql('o.id')} ORDER BY o.id DESC`).all(opId) as { id: number; detail: string | null }[]) {
+    const from = m.detail ? (JSON.parse(m.detail) as OpDetail).from : []
+    if (!from.length) return
+    if (!from.some((w) => w.id === id)) continue
+    db.prepare('INSERT OR IGNORE INTO people_op_links (actId, opId) VALUES (?, ?)').run(opId, m.id)
+    return
+  }
 }
 
 /**
- * 早先的记录没有写明做了什么：从最近一次开始一步步倒回去，每一步都和当时的样子对比，看完全部作废，库里的归属不变。
- * 推不出来的留空，界面照实不显示
+ * 升级早先的记录，启动时调用一次。
+ * - 没有写明做了什么的：从最近一次开始一步步倒回去，每一步都和当时的样子对比，看完全部作废，库里的归属不变；推不出来的留空，界面照实不显示
+ * - 头像原来指向 face_marks，换成另存的一份；撤销合并接上对应的合并
  */
-export function describeOldOps(): void {
+export function upgradeHistory(): void {
   const db = getDB()
-  const ops = db.prepare('SELECT id, kind, before, detail FROM people_ops ORDER BY id DESC').all() as { id: number; kind: string; before: string; detail: string | null }[]
-  if (ops.every((op) => op.detail)) return
-  const found = new Map<number, string>()
-  const discard = new Error('只看不改')
-  try {
-    db.transaction(() => {
-      for (const op of ops) {
-        const before = JSON.parse(op.before) as Snapshot
-        if (!op.detail) found.set(op.id, JSON.stringify(describe(op.kind, before, false)))
-        restore(before)
-      }
-      throw discard
-    })()
-  } catch (e) {
-    if (e !== discard) console.warn('[People] 有旧的操作记录读不出内容:', (e as Error).message)
+  const ops = db.prepare('SELECT o.id, o.kind, o.detail, s.before FROM people_ops o JOIN people_steps s ON s.opId = o.id WHERE s.undoneBy IS NULL ORDER BY o.id DESC').all() as
+    { id: number; kind: string; detail: string | null; before: string }[]
+  const found = new Map<number, Pick<Told, 'detail' | 'faces' | 'photoIds' | 'crops'>>()
+  if (ops.some((op) => !op.detail)) {
+    const discard = new Error('只看不改')
+    try {
+      db.transaction(() => {
+        for (const op of ops) {
+          const before = JSON.parse(op.before) as Snapshot
+          if (!op.detail) found.set(op.id, describe(op.kind, before, false))
+          restore(before)
+        }
+        throw discard
+      })()
+    } catch (e) {
+      if (e !== discard) console.warn('[People] 有旧的操作记录读不出内容:', (e as Error).message)
+    }
   }
-  const save = db.prepare('UPDATE people_ops SET detail = ? WHERE id = ?')
+  for (const op of ops) {
+    if (!op.detail) continue
+    const { refs, ...detail } = JSON.parse(op.detail) as OpDetail & { refs?: string[] }
+    if (!refs) continue
+    const crops = cropsOf([...refs, ...[...detail.from, detail.to].flatMap((w) => w?.cover ?? [])])
+    const photoIds = [...new Set(refs.flatMap((ref) => crops.get(ref)?.photoId ?? []))]
+    found.set(op.id, { detail, faces: refs, photoIds: refs.length && photoIds.length === detail.photos ? photoIds : null, crops })
+  }
+  if (!found.size) return
   db.transaction(() => {
-    for (const [id, detail] of found) save.run(detail, id)
+    for (const [id, told] of found) {
+      saveDetail(id, told)
+      db.prepare('UPDATE people_steps SET photos = ? WHERE opId = ?').run(told.photoIds && JSON.stringify(told.photoIds), id)
+    }
+    for (const op of ops) if (op.kind === 'unmerge' && found.has(op.id)) linkUnmerge(op.id, found.get(op.id)!.detail)
   })()
 }
 
-export type HistoryItem = { id: number; kind: string; at: string; detail: Omit<OpDetail, 'refs'> | null }
+type HistoryOp = { id: number; kind: string; at: string; detail: OpDetail | null }
+export type HistoryItem = HistoryOp & {
+  /** 撤销、重做、撤销合并针对的那几条，最近的在前 */
+  ops: HistoryOp[]
+  /** 针对这一条的撤销、重做和撤销合并，最近的在前 */
+  acts: { id: number; kind: string; at: string; undone: boolean }[]
+  undone: boolean
+  /** 可以回到这一条之后 */
+  back: boolean
+}
+export type History = {
+  /** 提交撤销、重做时带上，期间有变化就不执行 */
+  head: number
+  limit: number
+  /** 现在能往回撤几步 */
+  steps: number
+  undo: HistoryOp | null
+  redo: { id: number; ops: HistoryOp[] } | null
+  total: number
+  items: HistoryItem[]
+}
 
-/** 可以撤销的记录，最近的在前；只有第一条能直接撤 */
-export function listHistory(): { limit: number; items: HistoryItem[] } {
-  const rows = getDB().prepare('SELECT id, kind, createdAt AS at, detail FROM people_ops ORDER BY id DESC').all() as { id: number; kind: string; at: string; detail: string | null }[]
+type OpRow = { id: number; kind: string; at: string; detail: string | null }
+const OP_COLUMNS = 'o.id, o.kind, o.createdAt AS at, o.detail'
+
+/** 照片已经从软件里彻底删掉的，头像也没有了 */
+function opOf({ id, kind, at, detail }: OpRow): HistoryOp {
+  if (!detail) return { id, kind, at, detail: null }
+  const told = JSON.parse(detail) as OpDetail
   const shown = (w: Who): Who => ({ ...w, cover: w.cover && hasCrop(w.cover) ? w.cover : null })
+  return { id, kind, at, detail: { ...told, from: told.from.map(shown), to: told.to && shown(told.to) } }
+}
+
+const opsWhere = (where: string, ...args: unknown[]): HistoryOp[] =>
+  (getDB().prepare(`SELECT ${OP_COLUMNS} FROM people_ops o WHERE ${where} ORDER BY o.id DESC`).all(...args) as OpRow[]).map(opOf)
+
+/** 全部操作，最近的在前，先给 limit 条；要看更早的某一条时 reach 是它的编号，一直列到它 */
+export function listHistory(limit = 100, reach = 0): History {
+  const db = getDB()
+  const rows = db.prepare(
+    `SELECT ${OP_COLUMNS}, ${undoneSql('o.id')} AS undone FROM people_ops o WHERE o.id >= MIN(@reach, COALESCE((SELECT id FROM people_ops ORDER BY id DESC LIMIT 1 OFFSET @skip), 0)) ORDER BY o.id DESC`,
+  ).all({ reach: reach || Number.MAX_SAFE_INTEGER, skip: limit - 1 }) as (OpRow & { undone: number })[]
+  const steps = db.prepare('SELECT opId FROM people_steps WHERE undoneBy IS NULL ORDER BY opId DESC').pluck().all() as number[]
+  const active = new Set(steps.slice(1))
+  const acts = db.prepare(`SELECT a.id, a.kind, a.createdAt AS at, ${undoneSql('a.id')} AS undone FROM people_op_links l JOIN people_ops a ON a.id = l.actId WHERE l.opId = ? ORDER BY a.id DESC`)
+  const targets = 'o.id IN (SELECT opId FROM people_op_links WHERE actId = ?)'
+  const redo = nextRedo()
   return {
+    head: historyHead(),
     limit: KEEP_OPS,
-    items: rows.map((r) => {
-      if (!r.detail) return { ...r, detail: null }
-      const { refs: _refs, ...detail } = JSON.parse(r.detail) as OpDetail
-      return { ...r, detail: { ...detail, from: detail.from.map(shown), to: detail.to && shown(detail.to) } }
-    }),
+    steps: steps.length,
+    undo: steps.length ? opsWhere('o.id = ?', steps[0])[0] : null,
+    redo: redo ? { id: redo, ops: opsWhere(targets, redo) } : null,
+    total: db.prepare('SELECT COUNT(*) FROM people_ops').pluck().get() as number,
+    items: rows.map((r) => ({
+      ...opOf(r),
+      ops: r.kind === 'undo' || r.kind === 'redo' || r.kind === 'unmerge' ? opsWhere(targets, r.id) : [],
+      acts: (acts.all(r.id) as { id: number; kind: string; at: string; undone: number }[]).map((a) => ({ ...a, undone: !!a.undone })),
+      undone: !!r.undone,
+      back: active.has(r.id),
+    })),
+  }
+}
+
+/** 回到这一条之后会撤掉哪几步、涉及几位人物和几张照片；有旧记录不确定时数量为 null。只看不改 */
+export type ReturnPreview = { head: number; keep: HistoryOp; ops: HistoryOp[]; people: number | null; photos: number | null }
+
+export function previewReturn(opId: unknown): ReturnPreview {
+  const id = Number(opId)
+  laterSteps(id)
+  const ops = opsWhere('o.id IN (SELECT opId FROM people_steps WHERE undoneBy IS NULL AND opId > ?)', id)
+  const who = ops.map((o) => [...(o.detail?.from ?? []), ...(o.detail?.to ? [o.detail.to] : [])].map((w) => w.id))
+  const photos = getDB().prepare('SELECT photos FROM people_steps WHERE undoneBy IS NULL AND opId > ?').pluck().all(id) as (string | null)[]
+  return {
+    head: historyHead(),
+    keep: opsWhere('o.id = ?', id)[0],
+    ops,
+    people: who.every((w) => w.length) ? new Set(who.flat()).size : null,
+    photos: photos.every((p) => p !== null) ? new Set(photos.flatMap((p) => JSON.parse(p!) as string[])).size : null,
   }
 }
 
 /** 这一步动了哪些脸；照片已经不在图库里的不列 */
 export function historyFaces(id: unknown): FaceItem[] {
   const db = getDB()
-  const raw = db.prepare('SELECT detail FROM people_ops WHERE id = ?').pluck().get(Number(id)) as string | null | undefined
-  if (raw === undefined) throw new ApiError(404, '这一步已不在撤销历史里')
-  const refs = raw ? (JSON.parse(raw) as OpDetail).refs : []
-  return db.prepare(
-    `SELECT 'm' || k.id AS ref, k.photoId FROM json_each(?) j JOIN face_marks k ON k.id = j.value WHERE k.crop IS NOT NULL AND ${visible('k')} ORDER BY j.key`,
-  ).all(JSON.stringify(refs.map((r) => Number(r.slice(1))))) as FaceItem[]
+  if (!db.prepare('SELECT 1 FROM people_ops WHERE id = ?').get(Number(id))) throw new ApiError(404, '记录不存在')
+  return db.prepare(`SELECT 'h' || c.id AS ref, c.photoId FROM people_op_faces l JOIN people_op_crops c ON c.id = l.cropId WHERE l.opId = ? AND ${visible('c')} ORDER BY l.seq`).all(Number(id)) as FaceItem[]
 }
 
 // ---------- 自动分组 ----------
@@ -1073,16 +1343,26 @@ export function similarPeople(from: { personId?: unknown; refs?: unknown }): num
   return [...best].sort((a, b) => total(b[1]) - total(a[1])).map(([id]) => id)
 }
 
-/** 头像 */
+// ---------- 头像 ----------
+
+const CROP_TABLES: Record<string, string> = { f: 'faces', m: 'face_marks', h: 'people_op_crops' }
+/** h 开头的是操作历史里另存的那份 */
+const cropSource = (ref: string): [table: string, id: number] | null => {
+  const m = /^([fmh])(\d{1,15})$/.exec(ref)
+  return m && [CROP_TABLES[m[1]], Number(m[2])]
+}
+const cropRow = (ref: string): CropRow | undefined => {
+  const from = cropSource(ref)
+  return from ? (getDB().prepare(`SELECT photoId, crop FROM ${from[0]} WHERE id = ? AND crop IS NOT NULL`).get(from[1]) as CropRow | undefined) : undefined
+}
 const hasCrop = (ref: string): boolean => {
-  const m = refPattern.exec(ref)
-  return !!m && !!getDB().prepare(`SELECT crop IS NOT NULL FROM ${m[1] === 'f' ? 'faces' : 'face_marks'} WHERE id = ?`).pluck().get(Number(m[2]))
+  const from = cropSource(ref)
+  return !!from && !!getDB().prepare(`SELECT 1 FROM ${from[0]} WHERE id = ? AND crop IS NOT NULL`).get(from[1])
 }
 export function cropOf(ref: string): Buffer {
-  const m = refPattern.exec(ref)
-  const row = m && (getDB().prepare(`SELECT crop FROM ${m[1] === 'f' ? 'faces' : 'face_marks'} WHERE id = ?`).pluck().get(Number(m[2])) as Buffer | null | undefined)
+  const row = cropRow(ref)
   if (!row) throw new ApiError(404, '头像不存在')
-  return row
+  return row.crop
 }
 
 // ---------- 照片记录变动时跟着处理 ----------
@@ -1101,6 +1381,10 @@ export function mergePhotoMarks(keepId: string, dropId: string): void {
   dropPhotoFaces('id = ?', dropId)
   if (db.prepare('SELECT 1 FROM face_marks WHERE photoId = ?').get(keepId)) db.prepare('DELETE FROM face_marks WHERE photoId = ?').run(dropId)
   else db.prepare('UPDATE face_marks SET photoId = ? WHERE photoId = ?').run(keepId, dropId)
+  // 操作历史和撤销用的数据也跟着换
+  db.prepare('UPDATE OR IGNORE people_op_crops SET photoId = ? WHERE photoId = ?').run(keepId, dropId)
+  db.prepare('UPDATE people_undone_marks SET photoId = ? WHERE photoId = ?').run(keepId, dropId)
+  db.prepare('UPDATE people_steps SET before = replace(before, @from, @to), after = replace(after, @from, @to), photos = replace(photos, @from, @to)').run({ from: JSON.stringify(dropId), to: JSON.stringify(keepId) })
 }
 
 /** 数据库重置后编号从头开始，内存里的特征对不上了 */
@@ -1116,10 +1400,11 @@ export function clearAnalysis(): void {
   broadcastEvent({ type: 'people-changed' })
 }
 
-/** 删掉主人起的名字和所有整理，按现有特征重新分组 */
+/** 删掉主人起的名字、所有整理和操作历史，按现有特征重新分组 */
 export async function clearPeople(): Promise<void> {
   getDB().transaction(() => {
-    getDB().exec('UPDATE faces SET markId = NULL; DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people; DELETE FROM people_ops')
+    getDB().exec(`UPDATE faces SET markId = NULL; DELETE FROM face_exclusions; DELETE FROM face_marks; DELETE FROM people;
+      DELETE FROM people_ops; DELETE FROM people_op_links; DELETE FROM people_op_faces; DELETE FROM people_op_crops; DELETE FROM people_steps; DELETE FROM people_undone_marks`)
   })()
   bumpFaces()
   await regroupAll()

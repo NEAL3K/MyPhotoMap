@@ -33,7 +33,8 @@ export type PeopleStatus = {
   failed: number
   hasFaces: boolean
   counts: { people: number; hidden: number; loose: number }
-  lastOp: { id: number; kind: string } | null
+  /** 操作历史里最新一条的编号，没有是 0 */
+  head: number
 }
 
 export type Destination = { personId: number } | { name: string } | { unnamed: true }
@@ -83,14 +84,34 @@ export const renamePerson = (id: number, name: string) => send('PATCH', `/${id}`
 export const mergePeople = (ids: number[], into: number) => send('POST', '/merge', { ids, into })
 export const unmergePerson = (id: number) => send('POST', `/${id}/unmerge`)
 export const hidePeople = (ids: number[], hidden: boolean) => send('POST', '/hide', { ids, hidden })
-/** 撤销历史：当时的名字和代表脸，之后改名、合并都不变。旧记录里推不出来的数量为空 */
+
+/** 当时的名字和代表脸，之后改名、合并都不变。旧记录里推不出来的数量为空 */
 type HistoryPerson = { id: number; name: string | null; cover: string | null }
-export type HistoryItem = {
+export type HistoryOp = {
   id: number
   kind: string
   at: string
   detail: { from: HistoryPerson[]; to: HistoryPerson | null; made: boolean; names: [string | null, string | null] | null; faces: number | null; photos: number | null } | null
 }
-export const fetchHistory = () => get<{ limit: number; items: HistoryItem[] }>('/history')
+/** ops：撤销、重做、撤销合并针对的那几条；acts：反过来，针对这一条的。都是最近的在前 */
+export type HistoryItem = HistoryOp & { ops: HistoryOp[]; acts: { id: number; kind: string; at: string; undone: boolean }[]; undone: boolean; back: boolean }
+export type History = {
+  head: number
+  limit: number
+  steps: number
+  undo: HistoryOp | null
+  redo: { id: number; ops: HistoryOp[] } | null
+  total: number
+  items: HistoryItem[]
+}
+export type ReturnPreview = { head: number; keep: HistoryOp; ops: HistoryOp[]; people: number | null; photos: number | null }
+/** reach：一直列到这一条 */
+export const fetchHistory = (limit: number, reach?: number) => get<History>(`/history?limit=${limit}${reach ? `&reach=${reach}` : ''}`)
 export const fetchHistoryFaces = (opId: number) => get<FaceItem[]>(`/history/${opId}/faces`)
-export const undoOp = (opId: number) => send('POST', '/undo', { opId })
+export const fetchReturn = (opId: number) => get<ReturnPreview>(`/history/${opId}/return`)
+
+/** head 是看到的最新一条记录：期间有变化，后端不执行。返回的 opId 是新加的这条撤销或重做，ops 是它针对的几条 */
+export type TravelResult = { opId: number; ops: number[] }
+export const undoOp = (opId: number, head: number) => send<TravelResult>('POST', '/undo', { opId, head })
+export const redoOp = (opId: number, head: number) => send<TravelResult>('POST', '/redo', { opId, head })
+export const returnToOp = (opId: number, head: number) => send<TravelResult>('POST', `/history/${opId}/return`, { head })

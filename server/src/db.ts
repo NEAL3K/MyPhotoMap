@@ -300,6 +300,14 @@ function upgradeFaceGroups(d: Database.Database): void {
   })()
 }
 
+/** 早先撤销用的数据和操作记录在同一行，只留 30 条。分开存，编号不变，原来能撤销的照样能撤 */
+function splitPeopleOps(d: Database.Database): void {
+  if (!(d.prepare('PRAGMA table_info(people_ops)').all() as { name: string }[]).some((c) => c.name === 'before')) return
+  d.transaction(() => {
+    d.exec('INSERT OR IGNORE INTO people_steps (opId, before) SELECT id, before FROM people_ops; ALTER TABLE people_ops DROP COLUMN before')
+  })()
+}
+
 export function prepareDB() {
   const d = getDB()
   // 旧库改存拍摄钟点之前先备份；备份不成就抛错，不做任何改动
@@ -508,14 +516,59 @@ export function prepareDB() {
     PRIMARY KEY (markId, personId)
   );
 
-  -- 人物操作记录：before 是操作前的样子（JSON），撤销时据此还原；detail 是当时涉及谁、动了几张脸（JSON），撤销历史里显示，
-  -- 之后改名、合并都不改它。只留最近 30 条
+  -- 人物操作历史，一直留着，只有「清除人物」会清空。kind 为 undo / redo 的是撤销、重做本身，不改原来那条。
+  -- detail 是当时涉及谁、动了几张脸（JSON），操作时写定，之后改名、合并都不改它
   CREATE TABLE IF NOT EXISTS people_ops (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
-    before TEXT NOT NULL,
     createdAt TEXT NOT NULL,
     detail TEXT
+  );
+  -- actId 这条撤销、重做或撤销合并，针对的是 opId 这一条
+  CREATE TABLE IF NOT EXISTS people_op_links (
+    actId INTEGER NOT NULL,
+    opId INTEGER NOT NULL,
+    PRIMARY KEY (actId, opId)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS idx_people_op_links_op ON people_op_links(opId);
+  -- 历史里的头像单独存一份：撤销后 face_marks 的行会删掉，重新识别会换掉 faces 的行
+  CREATE TABLE IF NOT EXISTS people_op_crops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    crop BLOB NOT NULL,
+    UNIQUE (photoId, hash)
+  );
+  -- 一次操作动了哪些脸
+  CREATE TABLE IF NOT EXISTS people_op_faces (
+    opId INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    cropId INTEGER NOT NULL,
+    PRIMARY KEY (opId, seq)
+  ) WITHOUT ROWID;
+
+  -- 撤销和重做用的数据，和历史分开：最近 30 步有效操作，加上撤销后还能重做的。
+  -- before 是操作前的样子，after 是撤销前的样子（JSON）；undoneBy 是撤销它的那条 people_ops，NULL 表示现在有效。
+  -- photos 是涉及的照片 id（JSON），旧记录里不确定的为 NULL
+  CREATE TABLE IF NOT EXISTS people_steps (
+    opId INTEGER PRIMARY KEY,
+    before TEXT NOT NULL,
+    after TEXT,
+    undoneBy INTEGER,
+    photos TEXT
+  );
+  -- 撤销时删掉的 face_marks 行，重做时放回去；有新的操作后清空
+  CREATE TABLE IF NOT EXISTS people_undone_marks (
+    id INTEGER PRIMARY KEY,
+    photoId TEXT NOT NULL,
+    personId INTEGER,
+    x REAL, y REAL, w REAL, h REAL,
+    fingerprint TEXT,
+    model TEXT,
+    lost INTEGER NOT NULL DEFAULT 0,
+    confirmedAt TEXT,
+    embedding BLOB,
+    crop BLOB
   );
 
   -- 哪些照片用哪个模型分析过。fingerprint 对不上说明原图变了，要重新分析；error 不为空的下次再试
@@ -608,6 +661,7 @@ export function prepareDB() {
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
   if (!(d.prepare('PRAGMA table_info(people_ops)').all() as { name: string }[]).some((c) => c.name === 'detail')) d.exec('ALTER TABLE people_ops ADD COLUMN detail TEXT')
   upgradeFaceGroups(d)
+  splitPeopleOps(d)
   d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
 
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）

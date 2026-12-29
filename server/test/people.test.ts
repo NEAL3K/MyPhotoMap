@@ -52,8 +52,25 @@ async function regroup() {
 }
 const face = (photo: string, i = 0) => people.photoFaces(photo).faces[i]
 
+const HISTORY = ['people_ops', 'people_op_links', 'people_op_faces', 'people_op_crops', 'people_steps', 'people_undone_marks']
+const count = (table: string) => getDB().prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get() as number
+/** 换回早先的结构：恢复用的数据和记录在同一行，头像指向 face_marks */
+function oldOps() {
+  const db = getDB()
+  const rows = db.prepare('SELECT o.id, o.kind, o.createdAt, s.before FROM people_ops o JOIN people_steps s ON s.opId = o.id').all()
+  db.exec(`${HISTORY.map((t) => `DROP TABLE ${t}`).join('; ')};
+    CREATE TABLE people_ops (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, before TEXT NOT NULL, createdAt TEXT NOT NULL, detail TEXT)`)
+  for (const row of rows) db.prepare('INSERT INTO people_ops (id, kind, before, createdAt) VALUES (@id, @kind, @before, @createdAt)').run(row)
+}
+function restart() {
+  closeDB()
+  people.forgetVectors()
+  prepareDB()
+  people.upgradeHistory()
+}
+
 beforeEach(() => {
-  getDB().exec('DELETE FROM faces; DELETE FROM face_scans; DELETE FROM face_marks; DELETE FROM face_exclusions; DELETE FROM people; DELETE FROM people_ops; DELETE FROM photos; DELETE FROM settings')
+  getDB().exec(['faces', 'face_scans', 'face_marks', 'face_exclusions', 'people', 'photos', 'settings', ...HISTORY].map((t) => `DELETE FROM ${t}`).join(';'))
   people.setFaceModel(MODEL)
   people.forgetVectors()
 })
@@ -327,7 +344,8 @@ describe('整理人物', () => {
     assert.equal(face('b1').name, null)
     await people.undoOp(first.opId)
     assert.deepEqual(list(), start)
-    for (const table of ['face_marks', 'face_exclusions', 'people_ops']) assert.equal(getDB().prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get(), 0)
+    for (const table of ['face_marks', 'face_exclusions']) assert.equal(count(table), 0)
+    assert.equal(people.lastOp(), null)
   })
 
   it('撤销前照片重新识别过：脸不会丢，回到原来的人物', async () => {
@@ -403,7 +421,7 @@ describe('重新识别和重启', () => {
   })
 })
 
-describe('撤销历史', () => {
+describe('操作历史', () => {
   const who = (w: { name: string | null } | null) => w && (w.name ?? '匿名')
   /** 去掉时间和编号，只看做了什么 */
   const told = () => people.listHistory().items.map(({ kind, detail: d }) => d && [kind, d.from.map(who), who(d.to), d.faces, d.photos])
@@ -444,7 +462,7 @@ describe('撤销历史', () => {
     assert.deepEqual([items[4].detail!.names, items[6].detail!.names], [['乙', '丙'], [null, '乙']])
     assert.deepEqual(items.map((i) => i.detail!.made), [false, false, false, true, false, false, false, true, false])
     // 代表脸：移走以后的甲用留下的脸，新人物用移过去的脸
-    const cover = (w: { cover: string | null } | null) => getDB().prepare('SELECT photoId FROM face_marks WHERE id = ?').pluck().get(Number(w!.cover!.slice(1))) as string
+    const cover = (w: { cover: string | null } | null) => getDB().prepare('SELECT photoId FROM people_op_crops WHERE id = ?').pluck().get(Number(w!.cover!.slice(1))) as string
     assert.match(cover(items[7].detail!.from[0]), /^a/)
     assert.match(cover(items[7].detail!.to), /^b/)
     assert.deepEqual([photosAt(7), photosAt(5), photosAt(1)], [['b1', 'b2', 'b3'], ['a4'], []])
@@ -487,18 +505,18 @@ describe('撤销历史', () => {
     await people.renamePerson(b, '丙')
     await people.hidePeople([a], true)
     const live = told()
-    const db = getDB()
-    const dump = () => ['people', 'face_marks', 'face_exclusions', 'faces'].map((t) => db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all())
+    const dump = () => ['people', 'face_marks', 'face_exclusions', 'faces'].map((t) => getDB().prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all())
     const kept = dump()
-    db.exec('UPDATE people_ops SET detail = NULL')
-    assert.deepEqual(told(), live.map(() => null))
-    people.describeOldOps()
+    oldOps()
+    restart()
     assert.deepEqual(dump(), kept)
     const personal = new Set(['merge', 'rename', 'hide'])
     assert.deepEqual(told(), live.map((d) => (personal.has(d![0] as string) ? [...d!.slice(0, 4), null] : d)))
+    assert.deepEqual([photosAt(2), photosAt(4)], [['a4'], ['b1', 'b2', 'b3']])
 
-    for (let left = people.listHistory().items.length; left; left--) await people.undoOp(people.lastOp()!.id)
-    assert.deepEqual(people.listHistory().items, [])
+    for (let left = people.listHistory().steps; left; left--) await people.undoOp(people.lastOp()!.id)
+    assert.equal(people.lastOp(), null)
+    assert.deepEqual([photosAt(8), photosAt(10)], [['a4'], ['b1', 'b2', 'b3']], '撤销以后仍能展开看')
   })
 
   it('旧记录对不上原来的脸时，不猜是谁、动了几张', async () => {
@@ -506,32 +524,219 @@ describe('撤销历史', () => {
     for (const id of ['b1', 'b2', 'b3']) await shot(id, [vec(1)])
     const [a, b] = [face('a1').personId!, face('b1').personId!]
     await people.assignFaces(refsOf(a, 'a4'), { personId: b })
-    const db = getDB()
-    db.exec("UPDATE people_ops SET detail = NULL, before = json_set(before, '$.faces', json('[]'))")
-    people.describeOldOps()
+    getDB().exec("UPDATE people_steps SET before = json_set(before, '$.faces', json('[]'))")
+    oldOps()
+    restart()
     assert.deepEqual(told(), [['assign', [], null, null, null]])
     assert.deepEqual(photosAt(0), [])
   })
 
-  it('只留最近 30 步；撤销过再操作也不会少留；已经撤掉、已经过期的不能再撤', async () => {
+  it('最近 30 步能撤，更早的只能看；撤销过再操作也不会少留；过期、过时的请求不执行', async () => {
     for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
     const { id } = people.listPeople()[0]
     const first = await people.renamePerson(id, '甲0')
     for (let i = 1; i < 31; i++) await people.renamePerson(id, `甲${i}`)
-    const { limit, items } = people.listHistory()
-    assert.deepEqual([limit, items.length], [30, 30])
-    await assert.rejects(people.undoOp(first.opId), /已不在撤销历史里/)
+    const { limit, steps, items } = people.listHistory()
+    assert.deepEqual([limit, steps, items.length, count('people_steps')], [30, 30, 31, 30])
+    assert.deepEqual(items.map((i) => i.back), [false, ...Array(29).fill(true), false], '最近一步之后没有可撤的，过期的回不去')
+    await assert.rejects(people.undoOp(first.opId), /已不能撤销/)
+    await assert.rejects(people.returnTo(first.opId, people.historyHead()), /只能查看/)
+    assert.throws(() => people.previewReturn(first.opId), /只能查看/)
     await assert.rejects(people.undoOp(items[1].id), /之后又有改动/)
     for (let i = 0; i < 5; i++) await people.undoOp(people.lastOp()!.id)
-    await assert.rejects(people.undoOp(items[0].id), /已不在撤销历史里/)
+    await assert.rejects(people.undoOp(items[0].id), /已不能撤销/)
     assert.equal(people.listPeople()[0].name, '甲25')
     await people.renamePerson(id, '乙')
-    assert.equal(people.listHistory().items.length, 26)
+    assert.deepEqual([people.listHistory().steps, people.listHistory().total], [26, 37])
     // 同时点两次同一步，只撤一步
     const last = people.lastOp()!.id
     const both = await Promise.allSettled([people.undoOp(last), people.undoOp(last)])
     assert.deepEqual(both.map((r) => r.status), ['fulfilled', 'rejected'])
     assert.equal(people.listPeople()[0].name, '甲25')
+    // 按钮还对着同一步，但中间撤销又重做过
+    const seen = people.historyHead()
+    await people.redoOp(seen)
+    await assert.rejects(people.undoOp(last, seen), /已有变化/)
+    await assert.rejects(people.undoOp(last, null), /已有变化/)
+    assert.equal(people.listPeople()[0].name, '乙')
+  })
+
+  it('只列最近的一部分，要看更早的某一条时一直列到它', async () => {
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    const { id } = people.listPeople()[0]
+    const ids: number[] = []
+    for (let i = 0; i < 8; i++) ids.unshift((await people.renamePerson(id, `甲${i}`)).opId)
+    assert.deepEqual(people.listHistory(3).items.map((i) => i.id), ids.slice(0, 3))
+    assert.deepEqual(people.listHistory(3, ids[5]).items.map((i) => i.id), ids.slice(0, 6))
+    assert.deepEqual(people.listHistory(3, ids[1]).items.length, 3)
+    assert.equal(people.listHistory(50).items.length, 8)
+  })
+})
+
+describe('回退和重做', () => {
+  /** 归属的全部内容：谁有哪些脸、名字、合并、隐藏、排除 */
+  const state = () => ({
+    people: getDB().prepare('SELECT id, name, mergedInto, mergedAt, rootId, hidden FROM people ORDER BY id').all(),
+    marks: getDB().prepare('SELECT * FROM face_marks ORDER BY id').all(),
+    not: getDB().prepare('SELECT * FROM face_exclusions ORDER BY markId, personId').all(),
+    faces: getDB().prepare('SELECT id, markId, personId FROM faces ORDER BY id').all(),
+  })
+  const record = (id: number) => people.listHistory(5000).items.find((i) => i.id === id)!
+  /** 甲 a1–a4、乙 b1–b4、丙 c1–c3；依次改名、拆分、移动、合并、移出、隐藏，每一步之后的样子都记下来 */
+  async function busy() {
+    for (const [who, n] of [['a', 4], ['b', 4], ['c', 3]] as const) for (let i = 1; i <= n; i++) await shot(`${who}${i}`, [vec(who.charCodeAt(0) - 97)])
+    const [a, b, c] = ['a1', 'b1', 'c1'].map((p) => face(p).personId!)
+    const steps: { id: number; after: ReturnType<typeof state> }[] = []
+    const start = state()
+    const step = async (r: Promise<{ opId: number; personId: number | null }>) => {
+      const { opId, personId } = await r
+      steps.push({ id: opId, after: state() })
+      return personId!
+    }
+    await step(people.renamePerson(a, '甲'))
+    const d = await step(people.assignFaces(refsOf(b, 'b3', 'b4'), { unnamed: true }))
+    await step(people.assignFaces(refsOf(a, 'a4'), { personId: d }))
+    await step(people.mergePeople([b, c], b))
+    await step(people.rejectFaces(refsOf(a, 'a3')))
+    await step(people.hidePeople([d, a], true))
+    return { a, b, c, d, steps, start }
+  }
+
+  it('回到某一条之后：先看会撤掉什么，看完不变；一次撤掉后面几步，这一条留着；一次重做回来', async () => {
+    const { a, steps } = await busy()
+    const [, split, , , , last] = steps
+    const p = people.previewReturn(split.id)
+    assert.deepEqual([p.keep.id, p.ops.map((o) => o.id), p.people, p.photos], [split.id, steps.slice(2).map((s) => s.id).reverse(), 4, 11])
+    assert.deepEqual(state(), last.after)
+    assert.equal(people.historyHead(), last.id)
+
+    const undo = await people.returnTo(split.id, p.head)
+    assert.deepEqual(undo.ops, p.ops.map((o) => o.id))
+    const marks = (s: ReturnType<typeof state>) => ({ ...s, faces: 0 })
+    assert.deepEqual(marks(state()), marks(split.after))
+    assert.deepEqual([face('a4').personId, face('a3').personId], [a, a])
+    assert.deepEqual([people.lastOp()!.id, people.listHistory().steps, people.listHistory().redo!.id], [split.id, 2, undo.opId])
+    // 双向关联：撤销记录指明是哪几条，每一条也能找到撤销它的记录
+    assert.deepEqual(record(undo.opId).ops.map((o) => o.id), undo.ops)
+    for (const id of undo.ops) assert.deepEqual([record(id).undone, record(id).acts.map((x) => x.id)], [true, [undo.opId]])
+    assert.deepEqual([record(split.id).undone, record(split.id).acts], [false, []])
+    await assert.rejects(people.returnTo(steps[3].id, people.historyHead()), /只能查看/, '已经撤掉的回不去')
+
+    restart()
+    const redo = await people.redoOp(undo.opId)
+    assert.deepEqual(state(), last.after)
+    assert.deepEqual([redo.ops, count('people_undone_marks'), people.listHistory().steps, people.listHistory().redo], [undo.ops, 0, 6, null])
+    for (const id of redo.ops) assert.deepEqual([record(id).undone, record(id).acts.map((x) => x.kind)], [false, ['redo', 'undo']])
+    await assert.rejects(people.redoOp(undo.opId), /已不能重做/)
+    // 重做回来的还能接着撤
+    await people.undoOp(last.id)
+    assert.deepEqual(marks(state()), marks(steps[4].after))
+  })
+
+  it('逐步撤到最初，再逐步重做回来，每一步都和当时一样', async () => {
+    const { steps, start } = await busy()
+    const undos: number[] = []
+    for (const s of [...steps].reverse()) undos.push((await people.undoOp(s.id)).opId)
+    assert.deepEqual([state().marks, state().not, state().people], [[], [], start.people])
+    assert.deepEqual(state().faces, start.faces)
+    await assert.rejects(people.redoOp(undos[0]), /已不能重做/, '后撤销的先重做')
+    for (const [i, act] of [...undos].reverse().entries()) {
+      await people.redoOp(act)
+      assert.deepEqual(state(), steps[i].after, `第 ${i + 1} 步`)
+    }
+  })
+
+  it('撤销后有了新的操作：原来的不能再重做，历史都还在', async () => {
+    const { a, steps } = await busy()
+    const undo = await people.returnTo(steps[2].id, people.historyHead())
+    assert.ok(count('people_undone_marks') > 0)
+    const next = await people.renamePerson(a, '戊')
+    assert.equal(count('people_undone_marks'), 0)
+    await assert.rejects(people.redoOp(undo.opId), /已不能重做/)
+    const h = people.listHistory()
+    assert.deepEqual([h.redo, h.steps, h.undo!.id], [null, 4, next.opId])
+    assert.deepEqual(h.items.map((i) => i.id), [next.opId, undo.opId, ...steps.map((s) => s.id).reverse()])
+    assert.deepEqual(h.items.map((i) => i.undone), [false, false, true, true, true, false, false, false])
+    assert.deepEqual(people.historyFaces(steps[4].id).map((f) => f.photoId), ['a3'])
+    assert.ok(record(steps[3].id).detail!.from[0].cover)
+  })
+
+  it('单独撤销合并也指明是哪一次合并；它自己被撤销、重做后，关联跟着变', async () => {
+    const { b, c, steps } = await busy()
+    const merge = steps[3].id
+    const un = await people.unmergePerson(c)
+    const acts = () => record(merge).acts.map((x) => [x.id, x.kind, x.undone])
+    assert.deepEqual(record(un.opId).ops.map((o) => o.id), [merge])
+    assert.deepEqual([acts(), record(merge).undone, record(merge).back], [[[un.opId, 'unmerge', false]], false, true])
+    const undo = await people.undoOp(un.opId)
+    assert.deepEqual([acts(), face('c1').personId], [[[un.opId, 'unmerge', true]], b])
+    await people.redoOp(undo.opId)
+    assert.deepEqual([acts(), face('c1').personId], [[[un.opId, 'unmerge', false]], c])
+    // 再合并一次：之后的撤销合并对应新的这次
+    const again = await people.mergePeople([b, c], b)
+    assert.deepEqual(record((await people.unmergePerson(c)).opId).ops.map((o) => o.id), [again.opId])
+  })
+
+  it('撤销以后重新识别过、来了新照片：重做照样回来，新照片各归各的', async () => {
+    const { a, b, steps } = await busy()
+    const a3 = face('a3').personId
+    const undo = await people.returnTo(steps[0].id, people.historyHead())
+    for (const [id, who] of [['a1', 0], ['a4', 0], ['b3', 1], ['b4', 1], ['c1', 2]] as const) await shot(id, [vec(who)])
+    await shot('b5', [vec(1)])
+    await shot('c4', [vec(2)])
+    await regroup()
+    await people.redoOp(undo.opId)
+    const d = record(steps[1].id).detail!.to!.id
+    assert.deepEqual(['a1', 'a4', 'b1', 'b3', 'b4', 'c1', 'c4'].map((p) => face(p).personId), [a, d, b, d, d, b, b])
+    assert.equal(face('a3').personId, a3)
+    assert.deepEqual(people.listPeople().map((p) => p.id).sort(), [a, b, d].sort(), '没有多出人物')
+    for (const p of people.listPeople()) assert.equal(new Set(people.personDetail(p.id).faces.map((f) => f.photoId)).size, people.personDetail(p.id).faces.length)
+  })
+
+  it('撤销合并期间来了两人的合照：重做后一张照片里不会有两张脸是同一个人', async () => {
+    const { b, steps } = await busy()
+    const undo = await people.returnTo(steps[2].id, people.historyHead())
+    await shot('both', [vec(1), vec(2)])
+    assert.equal(new Set(people.photoFaces('both').faces.map((f) => f.personId)).size, 2)
+    await people.redoOp(undo.opId)
+    assert.equal(people.photoFaces('both').faces.filter((f) => f.personId === b).length, 1)
+  })
+
+  it('中途出错时一步都不撤', async () => {
+    const { steps } = await busy()
+    const before = state()
+    getDB().prepare("UPDATE people_steps SET before = '{' WHERE opId = ?").run(steps[2].id)
+    await assert.rejects(people.returnTo(steps[0].id, people.historyHead()))
+    assert.deepEqual(state(), before)
+    assert.deepEqual([people.historyHead(), people.listHistory().steps, count('people_undone_marks')], [steps[5].id, 6, 0])
+  })
+
+  it('只记到照片、去掉照片里的人，撤销再重做也对得上', async () => {
+    const { a } = await busy()
+    await shot('back', [])
+    const add = await people.addPhotoPerson('back', { personId: a })
+    const removed = await people.settleMark(people.photoFaces('back').loose[0].ref, false)
+    const end = state()
+    const undo = await people.returnTo(add.opId, removed.opId)
+    assert.equal(people.photoFaces('back').loose.length, 1)
+    await people.redoOp(undo.opId)
+    assert.deepEqual(state(), end)
+    const u2 = await people.undoOp(removed.opId)
+    assert.equal(people.photoFaces('back').loose.length, 1)
+    await people.redoOp(u2.opId)
+    assert.deepEqual(state(), end)
+  })
+
+  it('清除人物连同历史一起清掉；彻底删掉的照片，历史里也不留头像', async () => {
+    const { purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
+    const { steps } = await busy()
+    removePhotoRecord({ id: 'a4', thumbnailKey: null, miniThumbnailKey: null, previewKey: null })
+    assert.deepEqual(people.historyFaces(steps[2].id), [], '不在图库里的不列')
+    getDB().prepare("INSERT INTO deleted_photos (photoId, deletedAt) VALUES ('a4', '2020-01-01')").run()
+    purgeDeletedPhotos()
+    assert.equal(getDB().prepare("SELECT COUNT(*) FROM people_op_crops WHERE photoId = 'a4'").pluck().get(), 0)
+    await people.clearPeople()
+    for (const table of HISTORY) assert.equal(count(table), 0, table)
   })
 })
 
@@ -540,7 +745,7 @@ describe('旧库升级', () => {
     const { peopleStatus } = await import('../src/services/faceTask')
     const db = getDB()
     db.prepare("INSERT INTO photos (id, storageKey) VALUES ('old', 'C:/lib/old.jpg')").run()
-    db.exec('DROP TABLE people; DROP TABLE face_exclusions; DROP TABLE face_marks; DROP TABLE people_ops; DROP TABLE face_scans; DROP TABLE faces')
+    db.exec(['people', 'face_exclusions', 'face_marks', 'face_scans', 'faces', ...HISTORY].map((t) => `DROP TABLE ${t}`).join(';'))
     closeDB()
     prepareDB()
     prepareDB()
@@ -555,6 +760,7 @@ describe('旧库升级', () => {
     for (const [who, names] of [['a', ['a1', 'a2', 'a3', 'a4']], ['b', ['b1', 'b2', 'b3']], ['c', ['c1', 'c2', 'c3', 'c4']]] as const) {
       for (const id of names) [ids[id]] = await shot(id, [vec(who.charCodeAt(0) - 97)])
     }
+    oldOps()
     // 退回旧结构：a1–a3 已确认是甲、a4 是对甲的建议；b 是第 7 组；c1–c3 是第 8 组，c4 被移出后不再归组
     const db = getDB()
     db.exec(`DROP INDEX idx_faces_person; ALTER TABLE faces RENAME COLUMN personId TO suggestId; ALTER TABLE faces ADD COLUMN groupId INTEGER;
