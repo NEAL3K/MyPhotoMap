@@ -5,6 +5,7 @@ import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
 import { peopleText } from '../locales/people'
+import { yearbookText } from '../locales/yearbook'
 
 type UiLanguage = 'zh' | 'en'
 export type LanguageSetting = UiLanguage | 'system'
@@ -77,6 +78,7 @@ export const translations = {
   '加载照片中...': 'Loading photos...',
   ...libText,
   ...trashText,
+  ...yearbookText,
   ...settingsText,
   ...albumsText,
   ...filterText,
