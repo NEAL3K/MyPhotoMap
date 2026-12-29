@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createServer } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, it } from 'node:test'
 import express, { type Router } from 'express'
 import WebSocket from 'ws'
@@ -58,6 +59,9 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
+  'POST /api/ai/check': '只验证连接，不保存地址和凭据',
+  'POST /api/ai/preview': '只预览识别范围和已有结果',
+  'POST /api/ai/coverage': '只读取当前范围的识别进度',
   'POST /api/albums/preview': '只读：新建前预览',
   'POST /api/albums/preview/page': '只读：预览分批读取',
   'POST /api/albums/cover/preview': '只读：封面预览',
@@ -110,6 +114,7 @@ const newRoot = slash(path.join(home.dir, 'moved'))
 /** 每个请求前把数据摆回原样：两趟旅行、一次展会，都在同一个图库里 */
 function seed() {
   const db = getDB()
+  db.exec('DELETE FROM ai_jobs; DELETE FROM ai_scopes')
   db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM face_marks; DELETE FROM faces; DELETE FROM people; DELETE FROM people_ops; DELETE FROM people_steps; DELETE FROM settings')
   const g = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (?, ?, ?, ?, ?, ?)')
   g.run(1, 31.23, 121.47, 31.23, 121.47, '外滩')
@@ -148,7 +153,22 @@ const copy = () => duplicatePreset('trip', {}).id
 const PEOPLE = (ok: Case['ok'], bad: Case['bad']): Case => ({ sends: ['people-changed'], ok, bad })
 const person = async (name: string, ref: string) => (await assignFaces([ref], { name })).personId
 
+const aiKey = randomUUID()
+const aiModel = { task: 'clip', modelName: 'sample', revision: '1', dimension: 2, preprocessing: 'rgb', normalization: 'l2', device: 'cpu', ready: true }
+const aiChange = (action: string, body: unknown): Case => ({
+  sends: ['ai-changed'], ok: post('/api/ai/' + action, body), bad: post('/api/ai/' + action, {}),
+})
 const CASES: Record<string, Case> = {
+  'PUT /api/ai/connection': {
+    sends: ['ai-changed'],
+    ok: () => ({ url: '/api/ai/connection', body: { address: faceUrl, key: aiKey } }),
+    bad: () => ({ url: '/api/ai/connection', body: { address: faceUrl, key: randomUUID() } }),
+  },
+  'POST /api/ai/models/download': aiChange('models/download', aiModel),
+  'POST /api/ai/models/cancel': aiChange('models/cancel', aiModel),
+  'PUT /api/ai/plan': aiChange('plan', { task: 'clip', mode: 'on-demand', model: aiModel, scopes: [] }),
+  'POST /api/ai/action': aiChange('action', { task: 'clip', action: 'cancel' }),
+  'POST /api/ai/clear': aiChange('clear', { task: 'clip', scopes: [{ kind: 'library', root }], confirm: true }),
   'POST /api/albums': { sends: ['albums-changed'], ok: post('/api/albums', { name: 'a' }), bad: post('/api/albums', {}) },
   'PATCH /api/albums/:id': onAlbum('', () => ({ name: 'b' })),
   'DELETE /api/albums/:id': onAlbum('', () => undefined),
@@ -391,11 +411,21 @@ const server = createServer(app)
 initWebSocketServer(server)
 let base = ''
 let faceUrl = ''
-const faceServer = createServer((_req, res) => res.end(JSON.stringify({ result: 'pass', detector_backend: 'test', recognition_model: 'm' })))
+const faceServer = createServer((req, res) => {
+  if (req.url === '/ping') return res.end('pong')
+  if (req.url?.startsWith('/v1/')) {
+    if (req.headers.authorization !== 'Bearer ' + aiKey) return res.writeHead(401).end()
+    if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1', features: ['clip'], models: [aiModel] }))
+    return res.writeHead(202).end(JSON.stringify(aiModel))
+  }
+  res.end(JSON.stringify({ result: 'pass', detector_backend: 'test', recognition_model: 'm' }))
+})
 let ws: WebSocket
 let events: { type: string }[] = []
 
 before(async () => {
+  delete process.env.PHOTOMAP_AI_TOKEN
+  process.env.PHOTOMAP_AI_HOME = home.dir
   // 重置会删整个数据目录，先确认指向临时目录
   for (const dir of [PATHS.DATA_DIR, PATHS.THUMBS_BASE_PATH]) assert.match(dir, /photomap-test-/)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -403,6 +433,8 @@ before(async () => {
   base = `http://127.0.0.1:${port}`
   await new Promise<void>((resolve) => faceServer.listen(0, '127.0.0.1', resolve))
   faceUrl = `http://127.0.0.1:${(faceServer.address() as { port: number }).port}`
+  const { saveConnection } = await import('../src/services/ai/connection')
+  saveConnection({ address: faceUrl, key: aiKey }, false)
   ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`)
   ws.on('message', (data) => events.push(JSON.parse(String(data))))
   await new Promise((resolve) => ws.once('message', resolve))

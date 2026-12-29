@@ -246,3 +246,68 @@ test('人物模块独立注册，准备、落库、激活顺序与同模型重�
     assert.equal(events.at(-1), 'activate')
   } finally { unregister() }
 })
+
+test('服务中断保留已完成进度，恢复只补缺失，用户暂停优先于自动续跑', async () => {
+  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes: [scope], model: clip }
+  ai.configure(plan)
+  await until(() => status().status === 'idle')
+  insert('c')
+  const url = process.env.PHOTOMAP_AI_URL
+  process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:1'
+  try {
+    resumeAi()
+    await until(() => status().status === 'failed')
+    assert.equal(status().error, 'offline')
+    assert.deepEqual(status().coverage, { total: 2, analysed: 1, pending: 1, failed: 0 })
+    assert(ai.vector('a'))
+    ai.action('clip', 'pause')
+  } finally { process.env.PHOTOMAP_AI_URL = url }
+  resumeAi(true)
+  assert.equal(status().status, 'paused')
+  ai.action('clip', 'resume')
+  await until(() => status().status === 'idle')
+  assert.equal(calls.length, 2)
+  assert(ai.vector('c'))
+  insert('d')
+  fs.unlinkSync(root + '/d.jpg')
+  resumeAi()
+  await until(() => status().status === 'failed')
+  assert.equal(status().coverage.failed, 1)
+  assert.equal(status().coverage.analysed, 2)
+  assert.equal(status().error, null)
+})
+
+test('切换范围与移除照片不让在途结果回写，重新连接数据库不恢复旧请求', async () => {
+  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes: [scope], model: clip }
+  let release!: () => void
+  try {
+    hold = new Promise<void>(resolve => { release = resolve })
+    ai.configure(plan)
+    await until(() => calls.length === 1)
+    ai.configure({ ...plan, scopes: [{ kind: 'library', root: other }] })
+    release()
+    hold = undefined
+    await until(() => status().status === 'idle')
+    assert.equal(ai.vector('a'), null)
+    assert(ai.vector('b'))
+    hold = new Promise<void>(resolve => { release = resolve })
+    ai.configure(plan)
+    await until(() => calls.length === 3)
+    getDB().exec("DELETE FROM photos WHERE id='a'")
+    release()
+    hold = undefined
+    await until(() => status().status === 'idle')
+    assert.equal(getDB().prepare("SELECT count(*) FROM ai_results WHERE photoId='a'").pluck().get(), 0)
+    insert('c')
+    hold = new Promise<void>(resolve => { release = resolve })
+    resumeAi()
+    await until(() => calls.length === 4)
+    const reset = suspendAi()
+    closeDB()
+    prepareDB()
+    reset()
+    release()
+    await delay(20)
+    assert.equal(ai.vector('c'), null)
+  } finally { release?.(); hold = undefined }
+})

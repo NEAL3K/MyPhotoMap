@@ -3,7 +3,8 @@ import { requireToken } from '../middleware/auth'
 import { AiError, capabilities, listModels, manageModel } from '../services/ai/client'
 import { candidate, connection, saveConnection } from '../services/ai/connection'
 import { ApiError } from '../utils/apiError'
-import { aiLibrary, connectionChanged } from '../services/ai'
+import { aiLibrary, assertAiAvailable, connectionChanged } from '../services/ai'
+import { broadcastEvent } from '../services/websocket'
 
 export const aiRouter = Router()
 aiRouter.use(requireToken)
@@ -12,6 +13,7 @@ aiRouter.use(requireToken)
 function handle(run: (req: Request) => unknown): RequestHandler {
   return async (req, res) => {
     try {
+      assertAiAvailable()
       res.set('Cache-Control', 'no-store').json(await run(req))
     } catch (e) {
       if (e instanceof ApiError) return res.status(e.status).json({ error: e.message })
@@ -24,6 +26,7 @@ aiRouter.post('/check', handle(async req => capabilities(await candidate(req.bod
 aiRouter.put('/connection', handle(async req => {
   const service = await candidate(req.body ?? {}, true)
   const result = await capabilities(service)
+  assertAiAvailable()
   saveConnection(service, req.body?.auto === true)
   connectionChanged()
   return result
@@ -41,6 +44,7 @@ aiRouter.post('/clear', handle(req => {
 for (const action of ['download', 'cancel'] as const) {
   aiRouter.post('/models/' + action, handle(async req => {
     await manageModel(await connection(), action, req.body)
+    broadcastEvent({ type: 'ai-changed' })
     return { ok: true }
   }))
 }

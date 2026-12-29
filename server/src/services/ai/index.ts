@@ -3,7 +3,7 @@ import { ApiError } from '../../utils/apiError'
 import { broadcastEvent, onAppEvent } from '../websocket'
 import { connectionStatus } from './connection'
 import { AiError, modelKey } from './client'
-import { aiTasks, type AiTask, type AiLibrary, type AiStatus, type AiFailure, type AiScope } from './contracts'
+import { aiTasks, type AiTask, type AiLibrary, type AiStatus, type AiFailure } from './contracts'
 import { check, encode, hooks, inferPhoto, serial, signalFor, stop } from './inference'
 import { completed, count, invalidate, loadJob, ocrRows, pending, photo, planJob, readableScopes,
   removeResults, saveJob, scopesOf, selection, taskOf, vectors, writeResult, type Job } from './store'
@@ -27,14 +27,14 @@ function changed(progress = false) {
   progressTimer = undefined
   broadcastEvent({ type: 'ai-changed' })
 }
-function available() {
+export function assertAiAvailable() {
   if (suspended) throw new AiError('cancelled')
 }
 function status(j: Job): AiStatus {
   const { paused, ...plan } = j
   const coverage = count(j.task, j.model, j.scopes)
   const activeCoverage = switching(j) ? count(j.task, j.activeModel, j.scopes) : coverage
-  const state = paused ? 'paused' : j.error ? 'failed' : running === j.task ? 'running' : queued.has(j.task) ? 'queued'
+  const state = j.mode === 'off' ? 'idle' : paused ? 'paused' : j.error ? 'failed' : running === j.task ? 'running' : queued.has(j.task) ? 'queued'
     : coverage.failed ? 'failed' : 'idle'
   return { ...plan, status: state, coverage, activeCoverage }
 }
@@ -47,14 +47,20 @@ function schedule(job: Job) {
   queued.add(job.task)
   if (!running) setImmediate(() => void drain())
 }
-function update(j: Job): AiStatus {
-  available()
+function update(j: Job, beforeSave?: () => void): AiStatus {
+  assertAiAvailable()
+  const next = getDB().transaction(() => {
+    beforeSave?.()
+    saveJob(j)
+    // 也在事务内检查范围可读，避免损坏的相册条件导致接口失败后仍启动任务。
+    return status(j)
+  })()
   stop(j.task)
   queued.delete(j.task)
-  getDB().transaction(() => saveJob(j))()
   schedule(j)
   changed()
-  return status(j)
+  if (queued.has(j.task)) next.status = 'queued'
+  return next
 }
 function failure(error: unknown): AiFailure {
   return error instanceof AiError ? error.code : 'storage'
@@ -86,7 +92,10 @@ async function batch(task: AiTask, signal: AbortSignal) {
           check(signal)
           const code = failure(e)
           if (code === 'cancelled') return
-          if (photo(id, job.scopes)?.fingerprint === p.fingerprint) writeResult(model, p, null, code)
+          // 连接中断不是照片损坏。整批停止，保留该张为待处理，继续时无需把成功项重跑一遍。
+          if ((code === 'image' || code === 'protocol') && photo(id, job.scopes)?.fingerprint === p.fingerprint) {
+            writeResult(model, p, null, code)
+          }
           if (code !== 'image') throw e
         }
         changed(true)
@@ -132,13 +141,18 @@ async function drain() {
   }
 }
 
-export function resumeAi() {
+export function resumeAi(reconnected = false) {
   if (suspended) return
+  if (reconnected) getDB().exec("UPDATE ai_jobs SET error=NULL WHERE mode='eager' AND paused=0 AND error IN ('offline','key','model','timeout')")
   for (const task of aiTasks) schedule(loadJob(task))
 }
 export function watchAi() {
   return onAppEvent(event => {
     if (suspended || !['albums-changed', 'photos-changed', 'trash-changed', 'libraries-changed'].includes(event.type)) return
+    if (event.type === 'photos-changed' && event.invalidated) {
+      queued.clear()
+      for (const task of aiTasks) stop(task)
+    }
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => {
       if (!suspended) { resumeAi(); changed() }
@@ -157,20 +171,24 @@ export function suspendAi() {
 }
 export function connectionChanged() {
   for (const task of aiTasks) stop(task)
-  resumeAi()
+  resumeAi(true)
   changed()
 }
 
 function localVector(id: string) {
+  assertAiAvailable()
+  if (!id || typeof id !== 'string') throw new ApiError(400, '照片编号无效')
   for (const row of vectors(undefined, id)) return row.vector
   return null
 }
 function localText(id: string) {
+  assertAiAvailable()
+  if (!id || typeof id !== 'string') throw new ApiError(400, '照片编号无效')
   for (const row of ocrRows(undefined, id)) return row.result
   return null
 }
 function one(task: AiTask, id: string, temporary = false) {
-  available()
+  assertAiAvailable()
   if (!id || typeof id !== 'string') throw new ApiError(400, '照片编号无效')
   const signal = signalFor(task)
   return serial(signal, async () => {
@@ -211,16 +229,15 @@ function dropUnselected(j: Job) {
 
 export const aiLibrary: AiLibrary = {
   status() {
-    available()
+    assertAiAvailable()
     return { ...connectionStatus(), tasks: aiTasks.map(t => status(loadJob(t))) }
   },
   preview(plan) { return status(planJob(plan)) },
   configure(plan) {
-    available()
+    assertAiAvailable()
     const j = planJob(plan)
     if (j.mode !== 'off') hooks(j.task)?.validate?.(j)
-    dropUnselected(j)
-    return update(j)
+    return update(j, () => dropUnselected(j))
   },
   action(task, action) {
     const j = loadJob(taskOf(task))
@@ -229,15 +246,14 @@ export const aiLibrary: AiLibrary = {
       j.model = j.activeModel
       j.paused = false
       j.error = null
-      dropUnselected(j)
-    } else if (action === 'pause') j.paused = true
+      return update(j, () => dropUnselected(j))
+    } else if (action === 'pause' && j.mode !== 'off') j.paused = true
     else if (action === 'resume' || action === 'retry') {
       if (!j.model || j.mode === 'off') throw new ApiError(409, '请先选择识别方式')
-      if (action === 'retry') invalidate(j, true)
       j.paused = false
       j.error = null
     } else throw new ApiError(400, '识别操作无效')
-    return update(j)
+    return update(j, action === 'retry' ? () => invalidate(j, true) : undefined)
   },
   clear(task, scopes) {
     const j = loadJob(taskOf(task))
@@ -245,11 +261,10 @@ export const aiLibrary: AiLibrary = {
     const selected = new Set(targets.map(s => JSON.stringify(s)))
     if (task === 'ocr') j.scopes = j.scopes.filter(s => !selected.has(JSON.stringify(s)))
     else if (j.mode === 'eager') j.paused = true
-    return getDB().transaction(() => {
+    return update(j, () => {
       const ids = removeResults(j, targets)
       hooks(task)?.clear?.(ids)
-      return update(j)
-    })()
+    })
   },
   coverage(task, scopes) {
     const j = loadJob(taskOf(task))
@@ -299,11 +314,10 @@ export const aiLibrary: AiLibrary = {
     const j = loadJob('ocr')
     if (!photo(id)) throw new ApiError(404, '照片不存在')
     if (j.mode === 'eager' && photo(id, j.scopes)) j.paused = true
-    getDB().transaction(() => {
+    update(j, () => {
       getDB().prepare("DELETE FROM ai_results WHERE task='ocr' AND photoId=?").run(id)
       hooks('ocr')?.clear?.([id])
-      update(j)
-    })()
+    })
   },
   ocrRows: ids => ocrRows(ids),
   async ensureFaces(id) { await one('facial-recognition', id) },
@@ -311,7 +325,6 @@ export const aiLibrary: AiLibrary = {
     const j = loadJob('facial-recognition')
     if (!j.model || j.mode !== 'eager' || !j.scopes.length) throw new ApiError(409, '请选择人物识别范围')
     hooks(j.task)?.validate?.(j)
-    invalidate(j, false)
-    return update({ ...j, paused: false, error: null })
+    return update({ ...j, paused: false, error: null }, () => invalidate(j, false))
   },
 }
