@@ -207,6 +207,7 @@ cd server && pnpm add -g link:.
 <summary>子系统文档与打包发布指南</summary>
 
 - [docs/gallery.md](docs/gallery.md) — 画廊：年月日分组、小日期并排、瀑布流、筛选与搜索
+- [docs/year-book.md](docs/year-book.md) — 年度画册：整年统计的口径、各章出现的条件、配图怎么选、翻页与看大图
 - [docs/trash.md](docs/trash.md) — 垃圾桶与删除照片：放进垃圾桶、恢复、删除到 Windows 回收站、删不了的情况与 30 天内找回
 - [docs/albums.md](docs/albums.md) — 相册：成员规则、筛选条件、相册墙、自动建议、常驻地与 `photomap` 命令行
 - [docs/library.md](docs/library.md) — 图库管理：扫描、移动配对、重新指定位置、缓存与高像素预览、放大瓦片、成片判定
