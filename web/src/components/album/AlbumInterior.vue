@@ -27,6 +27,7 @@
           class="tool-btn" :aria-expanded="removedOpen" :aria-label="ui('查看已移出的照片')" @click="removedOpen = true">
           {{ ui('已移出 {0} 张', album.manualRemovedCount) }}
         </button>
+        <AlbumText v-if="album" v-show="!splitting" :key="album.id" ref="textSearch" :album-id="album.id" :title="title" @result="showText" />
         <AlbumLayoutMenu v-model="layoutMode" />
         <AlbumFilterPopover v-model="filter" :photos="photos" :facets="facets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
@@ -58,7 +59,8 @@
     <!-- 当前筛选下没有照片 -->
     <div v-if="!clusters.length" class="empty" :inert="reading">
       <template v-if="photos.length">
-        <p class="empty-title">{{ activeN === 1 && onlyEdited ? ui('这本相册还没有成片') : ui('没有符合筛选的照片') }}</p>
+        <p v-if="textIds && !textIds.size" class="empty-title">{{ incomplete === null ? ui('这本相册未加入文字搜索') : incomplete ? ui('已识别的文字中没有匹配项，部分照片尚未识别') : ui('没有匹配的照片文字') }}</p>
+        <p v-else class="empty-title">{{ activeN === 1 && onlyEdited ? ui('这本相册还没有成片') : ui('没有符合筛选的照片') }}</p>
         <div class="empty-actions">
           <button type="button" class="text-btn" @click="clearFilter">{{ ui('清空筛选') }}</button>
         </div>
@@ -71,7 +73,7 @@
       :text="album.description" :photo="coverPhoto" @close="closeReader" />
 
     <!-- 看大图：通用查看器，底部换成带齿孔和组间分隔的胶片条（按天排布时是换天日期，其余是分组简称） -->
-    <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" :open-from="openFrom" @exit="onViewerExit">
+    <PhotoViewer v-model:photo-id="viewerId" :text-query="textQuery" :photos="viewerPhotos" :open-from="openFrom" @exit="onViewerExit">
       <template #filmstrip="{ index, select }">
         <FilmReel :items="reelItems" :index="index" @select="select" />
       </template>
@@ -90,6 +92,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { undoAlbumMove, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
+import AlbumText from '../ocr/AlbumText.vue'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
 import AlbumDescription from './AlbumDescription.vue'
@@ -256,6 +259,7 @@ watch(() => props.photos, () => {
 })
 
 watch(() => props.album?.id, () => {
+  showText('', null, false)
   clear()
   removedOpen.value = false
   clearPendingPulse()
@@ -317,11 +321,26 @@ const activeN = computed(() => activeCount(filter.value))
 // 相册内容变了（照片被移出、地点被改）后，去掉已经不存在的已选项
 watch(facets, (f) => { filter.value = pruneFilter(filter.value, f) })
 
+const textSearch = ref<InstanceType<typeof AlbumText> | null>(null)
+const textQuery = ref('')
+const textIds = ref<Set<string> | null>(null)
+const incomplete = ref<boolean | null>(false)
+function showText(query: string, ids: Set<string> | null, partial: boolean | null) {
+  textQuery.value = query
+  textIds.value = ids
+  incomplete.value = partial
+}
+
 function clearFilter() {
+  textSearch.value?.reset()
+  showText('', null, false)
   filter.value = emptyFilter()
 }
 
-const filtered = computed(() => applyFilter(props.photos, filter.value))
+const filtered = computed(() => {
+  const ids = textIds.value
+  return applyFilter(ids ? props.photos.filter(p => ids.has(p.id)) : props.photos, filter.value)
+})
 const clusters = computed(() => groupAlbumClusters(filtered.value, layoutMode.value, onlyEdited.value))
 const matchedCount = computed(() => clusters.value.reduce((n, c) => n + c.photos.length, 0))
 // ---- 看大图 ----
@@ -387,7 +406,7 @@ const { isLow } = useMotion()
 const leaving = ref(false)
 const LEAVE_MS = 220
 onBeforeRouteLeave(() => {
-  if (isLow.value || leaving.value) return true
+  if (viewerId.value || isLow.value || leaving.value) return true
   leaving.value = true
   return new Promise<boolean>((resolve) => setTimeout(() => resolve(true), LEAVE_MS))
 })

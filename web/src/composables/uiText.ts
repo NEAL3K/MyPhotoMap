@@ -5,6 +5,7 @@ import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
 import { peopleText } from '../locales/people'
+import { ocrText } from '../locales/ocr'
 import { yearbookText } from '../locales/yearbook'
 
 type UiLanguage = 'zh' | 'en'
@@ -78,6 +79,7 @@ export const translations = {
   '加载照片中...': 'Loading photos...',
   ...libText,
   ...trashText,
+  ...ocrText,
   ...yearbookText,
   ...settingsText,
   ...albumsText,
