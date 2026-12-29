@@ -84,6 +84,24 @@ export function planKey(plan: AiPlan) {
 }
 
 export const fileId = (m: ModelId) => JSON.stringify([m.task, m.modelName, m.revision])
+const sourceRoles = { detection: '文字检测', recognition: '文字识别', orientation: '方向识别', model: '模型' } as const
+
+// 多来源只用于展示。遇到旧版或无法完整显示的清单，仍用原来的 source。
+export function modelSources(file?: ModelFile) {
+  const list = file?.sources
+  if (!Array.isArray(list) || list.length < 2) return []
+  for (const item of list) {
+    if (!item || typeof item.role !== 'string' || !Object.prototype.hasOwnProperty.call(sourceRoles, item.role) ||
+      typeof item.source !== 'string') return []
+    try {
+      const url = new URL(item.source)
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return []
+    } catch { return [] }
+  }
+  if (list.every(item => item.source === list[0].source)) return []
+  return list.map(item => ({ role: ui(sourceRoles[item.role]), source: item.source }))
+}
+
 export type ModelOption = { id: string; title: string; model?: AiModel; file?: ModelFile }
 const presets = new Map<string, '高性能' | '轻量'>([
   ['embeddinggemma-2-70-fp16', '高性能'], ['embeddinggemma-2-70-q8', '高性能'],

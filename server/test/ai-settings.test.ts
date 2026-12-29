@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { modelKey } from '../src/services/ai/client'
 import { aiApi, immichProtocol, type AiModel, type AiState, type AiStatus, type ModelFile } from '../../web/src/utils/aiApi'
-import { deviceText, identity, immichSupport, modelOptions, peoplePlan, planKey, scopeNames, scopeRows, taskActions, taskText, type Choice } from '../../web/src/components/ai/analysis'
+import { deviceText, identity, immichSupport, modelOptions, modelSources, peoplePlan, planKey, scopeNames, scopeRows, taskActions, taskText, type Choice } from '../../web/src/components/ai/analysis'
 
 const model: AiModel = { task: 'clip', modelName: 'sample', revision: 'one', preprocessing: 'rgb',
   dimension: 2, normalization: 'l2', device: 'cpu', ready: true }
@@ -28,6 +28,26 @@ test('显示模型切换的规则与图库一致，文件清单不能单独推�
   assert.equal(deviceText('dml'), 'DirectML')
   assert.equal(deviceText('cpu'), 'CPU')
   assert.equal(deviceText('cuda'), 'CUDA')
+})
+
+test('许可清单逐项展示用途与来源，旧服务、单一来源或不支持的清单沿用原来源', () => {
+  const first = 'https://example.org/a/model'
+  const second = 'https://example.org/b/model'
+  const sources: ModelFile['sources'] = [
+    { role: 'detection', source: first }, { role: 'recognition', source: second },
+    { role: 'orientation', source: first }, { role: 'model', source: second },
+  ]
+  assert.deepEqual(modelSources({ ...file, sources }), [
+    { role: '文字检测', source: first }, { role: '文字识别', source: second },
+    { role: '方向识别', source: first }, { role: '模型', source: second },
+  ])
+  assert.deepEqual(modelSources(file), [])
+  assert.deepEqual(modelSources({ ...file, sources: [sources[0]] }), [])
+  assert.deepEqual(modelSources({ ...file, sources: [sources[0], sources[2]] }), [])
+  for (const other of [{ role: 'unsupported', source: second }, { role: 'model', source: 'invalid' },
+    { role: 'model', source: second + '?test=1' }, { role: 'model', source: 'http://example.org' }]) {
+    assert.deepEqual(modelSources({ ...file, sources: [sources[0], other] as ModelFile['sources'] }), [])
+  }
 })
 
 test('同名相册和图库按稳定标识勾选。清除从空选择开始，调整顺序不重复启动', () => {
@@ -100,7 +120,10 @@ test('请求只走应用会话。下载默认未授权，预览不启动，兼�
   assert.deepEqual(calls.map(c => c.path), ['/api/ai/status', '/api/ai/preview'])
   assert.equal(calls[0].body, undefined)
   await aiApi.transfer('download', file)
-  await aiApi.transfer('download', file, true)
+  const listed: ModelFile = { ...file, sources: [
+    { role: 'model', source: 'https://example.org/a' }, { role: 'orientation', source: 'https://example.org/b' },
+  ] }
+  await aiApi.transfer('download', listed, true)
   const identity = { task: file.task, modelName: file.modelName, revision: file.revision }
   assert.deepEqual(calls[2].body, { ...identity, accepted: false })
   assert.deepEqual(calls[3].body, { ...identity, accepted: true })

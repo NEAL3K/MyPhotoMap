@@ -22,10 +22,16 @@
   <ConfirmDialog v-if="showLicense && file" :title="ui('来源与许可')" :confirm-label="needsAcceptance ? ui('同意许可') : ui('确定')"
     @cancel="showLicense = false" @confirm="accept">
     <p>{{ file.modelName }} · {{ file.revision }}</p>
-    <p v-for="value in [file.source, file.license]" :key="value">
-      <a v-if="isLink(value)" :href="value" target="_blank" rel="noreferrer">{{ value }}</a>
-      <template v-else>{{ value }}</template>
-    </p>
+    <table v-if="sources.length" class="sources">
+      <tbody>
+        <tr v-for="(item, index) in sources" :key="index">
+          <th scope="row">{{ item.role }}</th>
+          <td>{{ item.source }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-else>{{ file.source }}</p>
+    <p>{{ file.license }}</p>
     <p v-if="needsAcceptance">{{ ui('同意许可后，需另行选择下载。') }}</p>
   </ConfirmDialog>
 </template>
@@ -37,7 +43,7 @@ import { aiApi } from '../../utils/aiApi'
 import { formatBytes } from '../../utils/fileSize'
 import HelpTip from '../settings/HelpTip.vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
-import { deviceText, type ModelOption } from './analysis'
+import { deviceText, modelSources, type ModelOption } from './analysis'
 
 const field = useId()
 const props = defineProps<{ options: ModelOption[]; option?: ModelOption }>()
@@ -47,6 +53,7 @@ const deviceDetails = computed(() => {
   return m ? [ui('配置 {0}', deviceText(m.device)), m.actualDevice ? ui('运行 {0}', deviceText(m.actualDevice)) : ui('运行设备尚未确认')] : []
 })
 const file = computed(() => props.option?.file)
+const sources = computed(() => modelSources(file.value))
 const busy = ref(false)
 const error = ref('')
 const showLicense = ref(false)
@@ -62,9 +69,6 @@ const size = computed(() => {
   return m.ready || !m.downloadedBytes ? total : [formatBytes(m.downloadedBytes), total].filter(Boolean).join(' / ')
 })
 watch(license, () => { showLicense.value = false; error.value = '' })
-function isLink(text: string) {
-  try { return new URL(text).protocol === 'https:' } catch { return false }
-}
 function accept() {
   if (needsAcceptance.value) accepted.value = license.value
   showLicense.value = false
@@ -99,5 +103,7 @@ select {
 }
 .transfer { justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .transfer button:first-child { margin-right: auto; }
-a { color: var(--sg-accent); text-decoration: underline; }
+.sources { border-collapse: collapse; font-size: var(--sd-fs-body); }
+.sources th { width: 1%; padding-right: 12px; white-space: nowrap; text-align: left; vertical-align: top; font-weight: 500; }
+.sources td { user-select: text; }
 </style>

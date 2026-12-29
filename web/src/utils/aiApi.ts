@@ -18,6 +18,7 @@ export type AiModel = ModelId & {
 }
 export type ModelFile = ModelId & {
   source: string
+  sources?: { role: 'detection' | 'recognition' | 'orientation' | 'model'; source: string }[]
   license: string
   requiresAcceptance: boolean
   ready: boolean
