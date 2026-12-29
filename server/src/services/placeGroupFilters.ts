@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { getDB } from '../db'
+import { rewriteAlbumFilter } from './albumMoves'
 import { ApiError } from '../utils/apiError'
 import { validateFilter, type PhotoFilter } from './photoFilter'
 import { updatePriorFill } from './placeFillUndo'
@@ -101,7 +102,7 @@ function readFilter(row: Stored | undefined) {
 function saveFilter(table: Change['table'], id: number, filter: PhotoFilter) {
   const db = getDB()
   const json = JSON.stringify(filter)
-  if (table === 'albums') db.prepare('UPDATE albums SET filter = ?, updatedAt = ? WHERE id = ?').run(json, new Date().toISOString(), id)
+  if (table === 'albums') rewriteAlbumFilter(id, json, true)
   else db.prepare('UPDATE dismissed_suggestions SET filter = ? WHERE id = ?').run(json, id)
 }
 
