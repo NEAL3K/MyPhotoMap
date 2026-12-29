@@ -3,7 +3,7 @@ import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { albumWriteTime, asBody, checkIds, createAlbum, getAlbum, getRow, MAX_IDS, membershipSql, parseStoredFilter, splitKnown, type AlbumSummary } from './albums'
 import { filterToSql } from './photoFilter'
-import { movePhotoVersion } from './albumMoveSchema'
+import { collectMatchChanges, movePhotoVersion } from './albumMoveSchema'
 
 /**
  * 拆分：把一本相册里的照片放进另一本相册（新建的，或已有的）。
@@ -103,20 +103,20 @@ function split(sourceId: number, input: unknown): SplitResult {
   return result
 }
 
-// 相册 id 均为正数。0 只表示单纯移出，无目标相册，也不参与按照片查找移动的旧接口。
+// 相册 id 均为正数。0 只表示单纯移出，无目标相册。
 export function beginRemoval(albumId: number, known: string[], movedAt: string) {
   const db = getDB()
-  const m = membershipSql(albumId, parseStoredFilter(getRow(albumId).filter))
+  // CLI 也可排除当前未收录的照片。这类操作撤销时只清除移出记录，不能当成早期记录手动加入。
   const insert = db.prepare(`
     INSERT INTO album_moves(photoId,fromAlbumId,toAlbumId,fromPrevMode,fromPrevAddedAt,movedAt)
     SELECT p.id, ?, 0, s.mode, s.addedAt, ? FROM photos p
     LEFT JOIN album_photos s ON s.albumId=? AND s.photoId=p.id
-    WHERE p.id=? AND ${m.where}
+    WHERE p.id=? AND (s.mode IS NULL OR s.mode=1)
   `)
   let firstId = 0
   let count = 0
   for (const id of known) {
-    const result = insert.run(albumId, movedAt, albumId, id, ...m.params)
+    const result = insert.run(albumId, movedAt, albumId, id)
     if (!result.changes) continue
     if (!count) firstId = Number(result.lastInsertRowid)
     count++
@@ -130,7 +130,9 @@ function saveBatch(batch: Batch) {
   const db = getDB()
   const { firstId, count } = batch
   db.prepare('UPDATE album_moves SET batchId=? WHERE id BETWEEN ? AND ?').run(firstId, firstId, firstId + count - 1)
-  const { rows, digest, kept, proof } = inspectBatch(batch)
+  const current = inspectBatch(batch)
+  if (!current) throw conflict()
+  const { rows, digest, kept, proof } = current
   if (rows.length !== count || rows.some((r, i) => r.id !== firstId + i)) throw conflict()
   db.prepare(`INSERT INTO album_move_batches(firstId, count, fromAlbumId, toAlbumId, movedAt, kept, digest)
     VALUES (@firstId, @count, @fromAlbumId, @toAlbumId, @movedAt, @kept, @digest)`).run({ ...batch, kept, digest })
@@ -154,9 +156,9 @@ export function upgradeMoveItems() {
     if (!batches.length) break
     for (const b of batches) {
       cursor = b.firstId
-      if (db.prepare('SELECT 1 FROM albums WHERE id=?').get(b.toAlbumId)) {
+      if (db.prepare('SELECT 1 FROM albums a JOIN albums t ON t.id=? WHERE a.id=?').get(b.toAlbumId, b.fromAlbumId)) {
         const old = inspectBatch(b)
-        if (old.digest === b.digest && old.kept === b.kept && old.rows.length === b.count) {
+        if (old && old.digest === b.digest && old.kept === b.kept && old.rows.length === b.count) {
           saveItems(b.firstId, old.rows, old.proof)
           continue
         }
@@ -175,8 +177,9 @@ const reasons: Record<string, string> = {
   filter: '相册收纳条件已更改',
   match: '照片与收纳条件的匹配结果已变化',
   photo: '照片已更改或移出图库',
-  member: '部分照片的收录已更改',
+  member: '相册收录已更改',
   record: '移动记录不完整',
+  mixed: '照片有不同的变更',
 }
 const conflict = (reason = 'record') => new ApiError(409, `${reasons[reason] || reasons.record}，无法撤销这次移动`)
 
@@ -197,12 +200,22 @@ function receipt({ firstId, count, digest }: Batch & { digest: string }) {
   return { firstId, count, signature }
 }
 
+function moveHash(from: string | null, to: string | null | undefined, value: unknown) {
+  return createHash('sha256').update(JSON.stringify([from, to, value])).digest('hex')
+}
+
 function inspectBatch({ firstId, count, fromAlbumId, toAlbumId, movedAt }: Batch) {
   const db = getDB()
   const source = getRow(fromAlbumId)
   const target = toAlbumId ? getRow(toAlbumId) : null
-  const from = filterToSql(parseStoredFilter(source.filter))
-  const targetFilter = parseStoredFilter(target?.filter ?? null)
+  let sourceFilter, targetFilter
+  try {
+    sourceFilter = parseStoredFilter(source.filter)
+    targetFilter = parseStoredFilter(target?.filter ?? null)
+  } catch {
+    return null // 中间版本升级时保留损坏记录，不补签；数据库读写异常仍向外抛出
+  }
+  const from = filterToSql(sourceFilter)
   const to = filterToSql(targetFilter)
   // 不绑定目录。同路径重扫沿用 id 时，仍核对扫描保存的文件信息和带内容版本的缩略图地址。
   const rows = db.prepare(`
@@ -214,14 +227,79 @@ function inspectBatch({ firstId, count, fromAlbumId, toAlbumId, movedAt }: Batch
     ${ACTIVE_SOURCE}
     LEFT JOIN album_photos t ON t.albumId = m.toAlbumId AND t.photoId = m.photoId AND t.mode = 1 AND t.addedAt = m.movedAt
     WHERE m.batchId = ? AND (m.toAlbumId=0 OR t.photoId IS NOT NULL) ORDER BY m.id
-  `).all(...from.params, ...to.params, firstId) as (MoveRow & { toMatch: number })[]
+  `).all(...from.params, ...to.params, firstId) as (MoveRow & { fromMatch: number; toMatch: number })[]
   const matching = rows.filter(r => r.id >= firstId && r.id < firstId + count &&
     r.fromAlbumId === fromAlbumId && r.toAlbumId === toAlbumId && r.movedAt === movedAt)
   const existing = (r: typeof rows[number]) => r.toPrevMode === 1 || (r.toPrevMode === null && targetFilter && r.toMatch)
   const kept = matching.filter(existing).length
   // 保留旧摘要的序列化顺序，供升级时核对。每张的摘要也绑定原来的两本相册和收录方式。
-  const hash = (value: unknown) => createHash('sha256').update(JSON.stringify([source.filter, target?.filter, value])).digest('hex')
-  return { rows: matching, get digest() { return hash(matching) }, kept, proof: hash, existing }
+  const hash = (value: unknown) => moveHash(source.filter, target?.filter, value)
+  const returns = (r: typeof rows[number]) => r.fromPrevMode === 1 || !!(sourceFilter && r.fromMatch)
+  return { sourceFilter: source.filter, targetFilter: target?.filter ?? null, returns, rows: matching, get digest() { return hash(matching) }, kept, proof: hash, existing }
+}
+
+// 仅限地点同步改名、地点组迁移和图库换根。保存第一次改写前仍有效的两册原文，
+// 常规改条件仍由 move_filter 永久标记，不能通过改回旧值重新获得撤销权限。
+type Rewrite = StoredBatch & { sourceFilter: string | null; targetFilter: string | null }
+type RewriteScope = { batches: Map<number, Rewrite>; filters: Map<number, string> }
+const rewrites = new WeakMap<ReturnType<typeof getDB>, RewriteScope>()
+
+export function rewriteAlbumFilter(id: number, filter: string, touch: boolean) {
+  const db = getDB()
+  const scope = rewrites.get(db)
+  if (scope) {
+    const affected = db.prepare(`
+      SELECT b.*, a.filter AS sourceFilter, t.filter AS targetFilter
+      FROM album_move_batches b JOIN albums a ON a.id=b.fromAlbumId LEFT JOIN albums t ON t.id=b.toAlbumId
+      WHERE b.invalid IS NULL AND (b.fromAlbumId=? OR b.toAlbumId=?)
+    `).all(id, id) as Rewrite[]
+    for (const b of affected) if (!scope.batches.has(b.firstId)) scope.batches.set(b.firstId, b)
+    scope.filters.set(id, filter)
+  }
+  if (touch) db.prepare('UPDATE albums SET filter=?, updatedAt=? WHERE id=?').run(filter, new Date().toISOString(), id)
+  else db.prepare('UPDATE albums SET filter=? WHERE id=?').run(filter, id)
+}
+
+export function withAlbumFilterRewrites<T>(run: () => T) {
+  const db = getDB()
+  return db.transaction(() => {
+    const batches = new Map<number, Rewrite>()
+    const changed = new Set<number>()
+    const filters = new Map<number, string>()
+    rewrites.set(db, { batches, filters })
+    try {
+      const result = collectMatchChanges(db, changed, run)
+      if (!batches.size && !changed.size) return result
+      const renew = db.prepare('UPDATE album_move_items SET digest=? WHERE moveId=? AND batchId=? AND photoId=? AND invalid IS NULL AND digest=?')
+      const mismatch = db.prepare(`UPDATE album_move_items SET invalid=CASE WHEN digest IN (?,?,?) THEN 'match' ELSE 'record' END
+        WHERE moveId=? AND batchId=? AND invalid IS NULL`)
+      const restore = db.prepare("UPDATE album_move_batches SET invalid=NULL WHERE firstId=? AND invalid='filter'")
+      for (const b of batches.values()) {
+        const current = inspectBatch(b)
+        if (!current || current.sourceFilter !== (filters.get(b.fromAlbumId) ?? b.sourceFilter) ||
+            current.targetFilter !== (filters.get(b.toAlbumId) ?? b.targetFilter)) continue
+        for (const row of current.rows) {
+          // 用原条件原文和现在的两侧匹配结果、照片版本、手动记录重算旧摘要。
+          // 只换经核实的逐张摘要。整次凭据不变，不能为先前失效或缺失的明细补签。
+          const prior = moveHash(b.sourceFilter, b.targetFilter, row)
+          if (renew.run(current.proof(row), row.id, b.firstId, row.photoId, prior).changes) changed.delete(row.id)
+          else {
+            // 条件本身的改写也可能改变命中结果，即使照片行从未更新。仅用于区分提示，不据此补签。
+            const alternative = (fromMatch: number, toMatch: number) =>
+              moveHash(b.sourceFilter, b.targetFilter, { ...row, fromMatch, toMatch })
+            mismatch.run(alternative(1 - row.fromMatch, row.toMatch), alternative(row.fromMatch, 1 - row.toMatch),
+              alternative(1 - row.fromMatch, 1 - row.toMatch), row.id, b.firstId)
+          }
+        }
+        restore.run(b.firstId)
+      }
+      const invalidate = db.prepare("UPDATE album_move_items SET invalid='match' WHERE moveId=? AND invalid IS NULL")
+      for (const id of changed) invalidate.run(id)
+      return result
+    } finally {
+      rewrites.delete(db)
+    }
+  }).immediate()
 }
 
 type Item = { moveId: number; photoId: string; digest: string; invalid: string | null }
@@ -236,22 +314,24 @@ function evaluate(b: StoredBatch) {
     ORDER BY moveId
   `).all(b.firstId, b.firstId) as Item[]
   const eligible: MoveRow[] = []
-  let reason = b.invalid
+  const skips: { id: string; code: string; reason: string }[] = []
+  const returnedIds: string[] = []
   const keptIds: string[] = []
-  if (!reason) {
-    const current = inspectBatch(b)
-    const byId = new Map(current.rows.map(row => [row.id, row]))
-    for (const item of items) {
-      const row = byId.get(item.moveId)
-      if (item.invalid || !row || row.photoId !== item.photoId || current.proof(row) !== item.digest) {
-        reason ??= item.invalid || 'record'
-        continue
-      }
-      eligible.push(row)
-      if (current.existing(row)) keptIds.push(row.photoId)
+  const current = b.invalid ? null : inspectBatch(b)
+  const byId = new Map(current?.rows.map(row => [row.id, row]))
+  for (const item of items) {
+    const row = byId.get(item.moveId)
+    if (!current || item.invalid || !row || row.photoId !== item.photoId || current.proof(row) !== item.digest) {
+      const code = b.invalid || item.invalid || 'record'
+      skips.push({ id: item.photoId, code, reason: reasons[code] || reasons.record })
+      continue
     }
+    eligible.push(row)
+    if (current.returns(row)) returnedIds.push(row.photoId)
+    if (current.existing(row)) keptIds.push(row.photoId)
   }
-  return { items, eligible, keptIds, reason }
+  const reason = new Set(skips.map(s => s.code)).size > 1 ? 'mixed' : skips[0]?.code ?? null
+  return { items, eligible, returnedIds, keptIds, reason, skips }
 }
 
 // 仅列出仍有照片留在「已移出」中的操作。分页按首行倒序，时间相同也不合并。
@@ -272,13 +352,15 @@ export function listMoveBatches(albumId: number, before = Number.MAX_SAFE_INTEGE
     let size = 0
     for (const b of batches) {
       if (moves.length === 20 || (size && size + b.count > 1000)) break
-      const { items, eligible, keptIds, reason } = evaluate(b)
+      const { items, eligible, keptIds, reason, skips, returnedIds } = evaluate(b)
+      const returned = new Set(returnedIds)
       const photoIds = items.map(i => i.photoId)
       const safeIds = eligible.map(r => r.photoId)
       moves.push({
-        firstId: b.firstId, movedAt: b.movedAt, target: b.target, removal: b.toAlbumId === 0,
+        firstId: b.firstId, movedAt: b.movedAt, target: b.target, targetId: b.toAlbumId, skips, removal: b.toAlbumId === 0,
         count: photoIds.length, kept: keptIds.length, keptIds, photoIds, safeIds,
-        byRuleIds: eligible.filter(r => r.fromPrevMode === null).map(r => r.photoId),
+        excludedIds: safeIds.filter(id => !returned.has(id)),
+        byRuleIds: eligible.filter(r => r.fromPrevMode === null && returned.has(r.photoId)).map(r => r.photoId),
         hiddenIds: items.filter(i => i.invalid === 'photo' || i.invalid === 'record').map(i => i.photoId),
         reason: reason ? reasons[reason] || reasons.record : null,
         undo: eligible.length ? receipt(b) : null,
@@ -301,103 +383,38 @@ export function undoSplit(albumId: number, input: unknown) {
     getRow(albumId)
     const stored = db.prepare('SELECT * FROM album_move_batches WHERE firstId=? AND fromAlbumId=?').get(firstId, albumId) as StoredBatch | undefined
     if (!stored || stored.count !== count || !timingSafeEqual(Buffer.from(receipt(stored).signature), Buffer.from(signature))) throw conflict()
-    if (stored.toAlbumId) getRow(stored.toAlbumId)
-    const { eligible, reason, items } = evaluate(stored)
+    if (stored.toAlbumId && !db.prepare('SELECT 1 FROM albums WHERE id=?').get(stored.toAlbumId)) {
+      throw new ApiError(404, reasons.target)
+    }
+    const { eligible, reason, returnedIds, skips } = evaluate(stored)
     if (!eligible.length) throw conflict(reason ?? 'record')
     // 每张的两边都验证通过才执行。跳过的明细及失效标记仍在，写入错误则整个事务回滚。
     restoreMoves(albumId, eligible)
-    const skipped = items.length - eligible.length
-    return { restored: eligible.length, ...(skipped ? { skipped } : {}) }
-  }).immediate()
-}
-
-export type ActiveMove = {
-  photoId: string
-  toAlbumId: number
-  toAlbumName: string | null // 目标相册已被删除时为 null
-  movedAt: string
-}
-
-/**
- * 一本相册里「被移走」的照片：有移动记录、并且原相册里那条手动移出记录还是这次移动留下的（没有被后来的操作改写）。
- * 单纯移出不涉及目标相册，不出现在旧的移动查询里。
- */
-export function activeMovesFrom(albumId: number): ActiveMove[] {
-  getRow(albumId)
-  return getDB()
-    .prepare(
-      `SELECT m.photoId AS photoId, m.toAlbumId AS toAlbumId, a.name AS toAlbumName, m.movedAt AS movedAt
-       FROM album_moves m
-       ${ACTIVE_SOURCE}
-       LEFT JOIN albums a ON a.id = m.toAlbumId
-       WHERE m.toAlbumId > 0 AND m.fromAlbumId = ?
-       ORDER BY m.movedAt DESC, m.id DESC`,
-    )
-    .all(albumId) as ActiveMove[]
-}
-
-/**
- * 旧的按照片放回逻辑，仅供内部使用。界面两处按次撤销都走 undoSplit，目标相册已删除时整次不改。
- * - 原相册：还原成移动之前的手动记录（没有记录 = 删掉记录，由筛选条件决定；若筛选条件现在也不收这张，就改记手动加入，保证放回后一定在）；
- * - 目标相册：只在那条手动加入记录还是这次移动留下的时候才动它——还原成移动之前的状态（没有记录就删掉，原来是手动移出就恢复手动移出，
- *   原来已经是手动加入就保持）；用户后来在目标里移出了这张、或又把它改过，就不去碰；目标相册已被删除则只恢复原相册；
- * - 用掉的移动记录删除。不是「被移走」状态的照片（没有有效记录）原样跳过，列在 skipped 里。
- */
-export function undoMoves(albumId: number, input: unknown): { restored: number; skipped: string[] } {
-  const ids = checkIds(asBody(input).ids)
-  const db = getDB()
-  return db.transaction(() => {
-    getRow(albumId)
-    const find = db.prepare(`
-      SELECT m.* FROM album_moves m
-      ${ACTIVE_SOURCE}
-      WHERE m.toAlbumId > 0 AND m.fromAlbumId = ? AND m.photoId = ? ORDER BY m.id DESC
-    `)
-    const rows: MoveRow[] = []
-    const skipped: string[] = []
-    for (const id of ids) {
-      const row = find.get(albumId, id) as MoveRow | undefined
-      if (row) rows.push(row)
-      else skipped.push(id)
-    }
-    if (rows.length) restoreMoves(albumId, rows)
-    return { restored: rows.length, skipped }
+    return { restored: eligible.length, returnedIds, ...(skips.length ? { skipped: skips.length, skips } : {}) }
   }).immediate()
 }
 
 // 调用方在同一写事务中选好记录。恢复原来的时间戳，让更早的移动也能正确识别自己的手动记录。
 function restoreMoves(albumId: number, rows: MoveRow[]) {
-  const row = getRow(albumId)
   const db = getDB()
   const forget = db.prepare('DELETE FROM album_move_items WHERE moveId = ?')
   const consume = db.prepare('DELETE FROM album_moves WHERE id = ?')
-  const get = db.prepare('SELECT mode, addedAt FROM album_photos WHERE albumId = ? AND photoId = ?')
   const del = db.prepare('DELETE FROM album_photos WHERE albumId = ? AND photoId = ?')
   const upsert = db.prepare(
     'INSERT INTO album_photos (albumId, photoId, mode, addedAt) VALUES (?, ?, ?, ?) ON CONFLICT(albumId, photoId) DO UPDATE SET mode = excluded.mode, addedAt = excluded.addedAt',
   )
-  const m = membershipSql(albumId, parseStoredFilter(row.filter))
-  const isMember = db.prepare(`SELECT 1 FROM photos p WHERE ${m.where} AND p.id = ?`)
-  const hasAlbum = db.prepare('SELECT 1 FROM albums WHERE id = ?')
-
   const now = albumWriteTime()
   const touched = new Set<number>([albumId])
   for (const rec of rows) {
     const { photoId } = rec
     // 原相册
     if (rec.fromPrevMode === 1) upsert.run(albumId, photoId, 1, rec.fromPrevAddedAt ?? now)
-    else {
-      del.run(albumId, photoId)
-      if (!isMember.get(...m.params, photoId)) upsert.run(albumId, photoId, 1, now)
-    }
-    // 目标相册
-    if (hasAlbum.get(rec.toAlbumId)) {
-      const t = get.get(rec.toAlbumId, photoId) as ModeRow | undefined
-      if (t && t.mode === 1 && t.addedAt === rec.movedAt) {
-        if (rec.toPrevMode != null) upsert.run(rec.toAlbumId, photoId, rec.toPrevMode, rec.toPrevAddedAt ?? now)
-        else del.run(rec.toAlbumId, photoId)
-        touched.add(rec.toAlbumId)
-      }
+    else del.run(albumId, photoId)
+    // 两侧手动记录都已在当前写事务中核实。
+    if (rec.toAlbumId) {
+      if (rec.toPrevMode != null) upsert.run(rec.toAlbumId, photoId, rec.toPrevMode, rec.toPrevAddedAt ?? now)
+      else del.run(rec.toAlbumId, photoId)
+      touched.add(rec.toAlbumId)
     }
     forget.run(rec.id)
     consume.run(rec.id)

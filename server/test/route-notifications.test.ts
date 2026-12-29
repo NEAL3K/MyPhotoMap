@@ -479,7 +479,9 @@ describe('改数据的接口都登记了通知', () => {
     assert.equal((await send('removed/restore', changed)).status, 409)
     const results = await Promise.all([send('split/undo', moved.undo), send('split/undo', moved.undo)])
     assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
-    assert.deepEqual(await results.find(r => r.ok)!.json(), { restored: 1, skipped: 1 })
+    assert.deepEqual(await results.find(r => r.ok)!.json(), {
+      restored: 1, skipped: 1, returnedIds: [PHOTO], skips: [{ id: other, code: 'member', reason: '相册收录已更改' }],
+    })
     assert.deepEqual(listRemovedPhotos(id).photos.map(p => p.id), [other])
     await new Promise(r => setTimeout(r, 40))
     assert.deepEqual(events, [{ type: 'albums-changed' }])
@@ -499,7 +501,7 @@ describe('改数据的接口都登记了通知', () => {
     assert.equal((await request('invalid')).status, 401)
     const responses = await Promise.all([request(getToken()), request(getToken())])
     assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
-    assert.deepEqual(await responses.find((r) => r.ok)!.json(), { restored: 1 })
+    assert.deepEqual(await responses.find((r) => r.ok)!.json(), { restored: 1, returnedIds: [PHOTO] })
     await new Promise((r) => setTimeout(r, 40))
     assert.deepEqual(events, [{ type: 'albums-changed' }])
   })

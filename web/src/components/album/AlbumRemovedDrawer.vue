@@ -47,7 +47,9 @@
                     <img v-if="thumb(row, id)" :src="thumb(row, id)" alt="" loading="lazy" decoding="async" />
                     <span v-else>{{ photo(row, id) ? ui('无缩略图') : ui('已变更') }}</span>
                     <span class="rd-caption" v-tooltip.overflow="photo(row, id)?.title || ''">{{ photo(row, id)?.title }}</span>
-                    <span v-if="row.move && !row.safe.has(id) && (row.result || !namedPair(row))" class="rd-muted">{{ row.result ? ui('已跳过') : ui('不撤销') }}</span>
+                    <span v-if="row.skipReasons?.has(id)" class="rd-muted">{{ displayError(row.skipReasons.get(id)!) }}</span>
+                    <span v-else-if="row.excluded?.has(id) && row.safe.has(id)" class="rd-muted">{{ ui('仅清除移出记录') }}</span>
+                    <span v-else-if="row.move && !row.safe.has(id) && (row.result || !namedPair(row))" class="rd-muted">{{ row.result ? ui('已跳过') : ui('不撤销') }}</span>
                     <span v-else-if="row.move && row.safe.has(id) && hasFilter" class="rd-muted">{{ row.byRule?.has(id) ? ui('按条件收录') : ui('手动加入') }}</span>
                   </div>
                 </div>
@@ -74,7 +76,7 @@ import { useAppEvents } from '../../composables/appEvents'
 import { instantWallTime } from '../../utils/localDay'
 import {
   fetchAllRemovedPhotos, fetchAlbumMoves, restoreEarlyRemoval, undoAlbumMove,
-  type AlbumSummary, type AlbumMove, type RemovedPhoto,
+  type AlbumSummary, type AlbumMove, type RemovedPhoto, type UndoResult,
 } from '../../utils/albumsApi'
 
 const props = defineProps<{ album: AlbumSummary }>()
@@ -85,7 +87,6 @@ const emit = defineEmits<{
 const panelEl = ref<HTMLElement | null>(null)
 let opener: HTMLElement | null = null
 
-type Result = { restored: number; skipped?: number }
 type Row = {
   key: string
   when: string
@@ -95,7 +96,9 @@ type Row = {
   hidden: Set<string>
   early?: RemovedPhoto
   move?: AlbumMove
-  result?: Result
+  excluded?: Set<string>
+  skipReasons?: Map<string, string>
+  result?: UndoResult
 }
 const loading = ref(true)
 const paging = ref(false)
@@ -159,10 +162,15 @@ function namedPair(row: Row) {
   const other = photo(row, row.ids.find(id => !row.safe.has(id))!)?.title
   if (first && other && first !== other) return { first, other }
 }
+function mixedReasons(skips: AlbumMove['skips']) {
+  if (new Set(skips.map(s => s.code)).size < 2) return
+  return new Map(skips.map(s => [s.id, s.reason]))
+}
 function note(row: Row) {
   const { result, early, move } = row
   if (result) {
     if (early) return result.restored ? ui('已加回「{0}」', props.album.name) : ui('已清除移出记录，照片不符合当前条件。')
+    if (!result.returnedIds.length && !result.skipped) return ui('已清除移出记录')
     return result.skipped ? ui('已撤销 {0} 张，跳过 {1} 张。', result.restored, result.skipped) : ui('已撤销 {0} 张。', result.restored)
   }
   if (early) {
@@ -171,9 +179,14 @@ function note(row: Row) {
   }
   if (!move) return ''
   const skipped = row.ids.length - row.safe.size
+  if (row.excluded?.size) {
+    const cleared = ui('{0} 张原本不在相册中，仅清除移出记录。', row.excluded.size)
+    return skipped ? [cleared, move.reason && displayError(move.reason), ui('跳过 {0} 张', skipped)].filter(Boolean).join(' ') : cleared
+  }
+  if (move.skips[0]?.code === 'target') return ''
   const pair = namedPair(row)
   if (pair) {
-    if (move.reason === '部分照片的收录已更改') {
+    if (move.skips[0]?.code === 'member') {
       return ui('只撤回「{0}」。「{1}」后来又被加入或移出过相册。', pair.first, pair.other)
     }
     return [ui('只撤回「{0}」，跳过「{1}」。', pair.first, pair.other), move.reason && displayError(move.reason)].filter(Boolean).join(' ')
@@ -207,14 +220,10 @@ async function load(append = false) {
       if (mine !== seq) return
       for (const move of page.moves) {
         const key = 'm' + move.firstId
-        if (known.has(key)) {
-          // 从展开到点击之间也可能有别的操作。完成行按服务器实际跳过的照片标记。
-          const done = retained.find(row => row.key === key && row.result?.skipped)
-          if (done) for (const id of move.photoIds) done.safe.delete(id)
-          continue
-        }
+        if (known.has(key)) continue
         next.push({
           key, move, ids: move.photoIds, when: move.movedAt,
+          excluded: new Set(move.excludedIds), skipReasons: mixedReasons(move.skips),
           safe: new Set(move.safeIds), hidden: new Set(move.hiddenIds), byRule: new Set(move.byRuleIds),
         })
       }
@@ -261,12 +270,22 @@ async function undo(row: Row, event: MouseEvent) {
   error.value = ''
   seq++
   try {
-    const result = row.early
-      ? { restored: Number((await restoreEarlyRemoval(source, row.early)).returned) }
-      : await undoAlbumMove(source, row.move!.undo!)
+    let result: UndoResult
+    if (row.early) {
+      const { returned } = await restoreEarlyRemoval(source, row.early)
+      result = { restored: Number(returned), returnedIds: returned ? row.ids : [] }
+    } else {
+      result = await undoAlbumMove(source, row.move!.undo!)
+    }
     if (source !== props.album.id) return
     row.result = result
-    emit('undone', note(row), row.early && result.restored ? row.ids : [])
+    // 提交前可能又有改动，以写事务返回的结果为准。
+    for (const skip of result.skips ?? []) {
+      row.safe.delete(skip.id)
+      if (skip.code === 'photo' || skip.code === 'record') row.hidden.add(skip.id)
+    }
+    row.skipReasons = mixedReasons(result.skips ?? [])
+    emit('undone', note(row), result.returnedIds)
   } catch (e: any) {
     if (source === props.album.id) error.value = e?.message || ui('撤销失败')
   } finally {
@@ -290,7 +309,10 @@ watch(() => props.album.id, () => {
   loading.value = true
   load()
 })
-useAppEvents(() => {
+useAppEvents(event => {
+  // 拆分、撤销、重连和照片变化仍全量刷新。只有已看全列表才能排除无关相册。
+  if (event.type === 'albums-changed' && event.albumId && !event.photo && event.albumId !== props.album.id &&
+      !paging.value && !more.value && !loadError.value && !rows.value.some(row => row.move?.targetId === event.albumId)) return
   if (busy.value) refreshPending = true
   else load()
 })

@@ -504,6 +504,76 @@ describe('常用地点', () => {
     assert.equal(name('x'), '公司')
   })
 
+  it('常用地点同步改写两册条件，保留匹配未变的移动与移出，真实变化和既有失效均不复活', async () => {
+    const { splitPhotos, undoSplit, listMoveBatches } = await import('../src/services/albumMoves')
+    const { removePhotos, addPhotos, updateAlbum } = await import('../src/services/albums')
+    const { closeDB } = await import('../src/db')
+    for (const id of ['a', 'b', 'c', 'd']) add(id, { gps: id === 'c' ? north(LAKE, 150) : LAKE })
+    settle()
+    const favorite = createFavorite({ ...HOME, radius: 200 }).favorite!
+    const filter = { placeNames: ['家'] }
+    const a = createAlbum({ name: 'A', filter }).id
+    const b = createAlbum({ name: 'B', filter }).id
+    const receipt = splitPhotos(a, { ids: ['a', 'b', 'c'], action: 'move', to: b }).undo!
+    removePhotos(a, { ids: ['d'] })
+    addPhotos(b, { ids: ['b'] })
+    const list = () => listMoveBatches(a).moves
+    updateFavorite(favorite.id, { name: '新家' })
+    assert.deepEqual(list().map(m => m.safeIds), [['d'], ['a', 'c']])
+    updateFavorite(favorite.id, { name: '小院', radius: 50 })
+    updateFavorite(favorite.id, { name: '家', radius: 200 })
+    assert.deepEqual(list()[1].keptIds, ['a'])
+    assert.equal(undoSplit(a, receipt).restored, 1)
+    closeDB()
+    prepareDB()
+    assert.deepEqual(list().map(m => m.safeIds), [['d'], []])
+    updateAlbum(a, { filter: { placeNames: ['小院'] } })
+    updateAlbum(a, { filter })
+    updateFavorite(favorite.id, { name: '大院' })
+    assert.equal(list()[0].undo, null)
+  })
+
+  it('同步条件写入中断全部回滚，额外的未核实改写不能使旧凭据生效', async () => {
+    const { splitPhotos, undoSplit, listMoveBatches } = await import('../src/services/albumMoves')
+    add('a', { gps: LAKE })
+    settle()
+    const favorite = createFavorite(HOME).favorite!
+    const a = createAlbum({ name: 'A', filter: { placeNames: ['家'] } }).id
+    const b = createAlbum({ name: 'B' }).id
+    const { undo } = splitPhotos(a, { ids: ['a'], action: 'move', to: b })
+    const db = getDB()
+    db.exec(`CREATE TEMP TRIGGER fail_renew BEFORE UPDATE OF digest ON album_move_items
+      BEGIN SELECT RAISE(ABORT,'fail_renew'); END`)
+    assert.throws(() => updateFavorite(favorite.id, { name: '新家' }), /fail_renew/)
+    db.exec('DROP TRIGGER fail_renew')
+    assert.deepEqual(listMoveBatches(a).moves[0].undo, undo)
+    assert.equal(name('a'), '家')
+    db.exec(`CREATE TEMP TRIGGER unrelated AFTER UPDATE OF filter ON albums WHEN NEW.id=${a}
+      BEGIN UPDATE albums SET filter='{"cities":["A"]}' WHERE id=${b}; END`)
+    updateFavorite(favorite.id, { name: '新家' })
+    db.exec('DROP TRIGGER unrelated')
+    assert.equal(listMoveBatches(a).moves[0].undo, null)
+    assert.throws(() => undoSplit(a, undo), status(409))
+  })
+
+  it('常用地点改名命中同名照片，照片本身未更新也只跳过新增命中的那张', async () => {
+    const { splitPhotos, listMoveBatches } = await import('../src/services/albumMoves')
+    const { addPhotos } = await import('../src/services/albums')
+    add('a', { gps: LAKE })
+    add('b', { gps: HILL })
+    settle()
+    const favorite = createFavorite(HOME).favorite!
+    const a = createAlbum({ name: 'A' }).id
+    const b = createAlbum({ name: 'B', filter: { placeNames: ['家'] } }).id
+    addPhotos(a, { ids: ['a', 'b'] })
+    splitPhotos(a, { ids: ['a', 'b'], action: 'move', to: b })
+    const other = name('b')!
+    updateFavorite(favorite.id, { name: other })
+    const [batch] = listMoveBatches(a).moves
+    assert.deepEqual(batch.safeIds, ['a'])
+    assert.deepEqual(batch.skips.map(s => [s.id, s.code]), [['b', 'match']])
+  })
+
   it('调范围、改名后相册收录跟着变，不因为设名字或改名少照片', () => {
     add('in', { gps: LAKE })
     add('edge', { gps: north(LAKE, 300) })

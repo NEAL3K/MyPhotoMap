@@ -43,7 +43,7 @@
     <AlbumSplitDialog v-if="splitAction && album" :album="album" :ids="pickedIds" :action="splitAction" :total="photos.length"
       @close="splitAction = null" @done="onSplitDone" />
 
-    <!-- 已移出照片侧栏：支持查看和一键放回 -->
+    <!-- 按次查看并撤销移出或移动 -->
     <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @undone="onUndone" />
 
     <AlbumToast :notice="notice" variant="album" />
@@ -202,8 +202,10 @@ function onSplitDone(source: number, action: 'move' | 'copy', result: SplitResul
       if (notice.value?.id !== id) return
       clear()
       try {
-        const { restored, skipped } = await undoAlbumMove(source, undo)
-        if (!notice.value && source === props.album?.id) notify(skipped ? ui('已撤销 {0} 张，跳过 {1} 张。', restored, skipped) : ui('已撤销移动 {0} 张照片', restored))
+        const { restored, skipped, returnedIds } = await undoAlbumMove(source, undo)
+        if (!notice.value && source === props.album?.id) {
+          onUndone(skipped ? ui('已撤销 {0} 张，跳过 {1} 张。', restored, skipped) : ui('已撤销移动 {0} 张照片', restored), returnedIds)
+        }
       } catch (e) {
         if (!notice.value && source === props.album?.id) notify(ui('撤销失败：{0}', (e as Error).message), true)
       }
@@ -212,7 +214,7 @@ function onSplitDone(source: number, action: 'move' | 'copy', result: SplitResul
   const id = notice.value!.id
 }
 
-// ---- 已移出照片：放回后在照片墙上用琥珀色描边短暂提示重新收进来的照片 ----
+// ---- 仅给实际回到当前相册的照片短暂描边 ----
 const removedOpen = ref(false)
 const removedBtn = ref<HTMLElement | null>(null)
 let pendingPulse = new Set<string>()
@@ -236,10 +238,12 @@ function onUndone(text: string, returnIds: string[]) {
 
 function tryPulseRestored() {
   if (!pendingPulse.size) return
-  const present = props.photos.filter((p) => pendingPulse.has(p.id)).map((p) => p.id)
+  const pending = pendingPulse
+  const present = props.photos.filter((p) => pending.has(p.id)).map((p) => p.id)
   if (!present.length) return
   nextTick(() => {
     requestAnimationFrame(() => {
+      if (pending !== pendingPulse) return
       canvasRef.value?.pulsePhotos(present)
       for (const id of present) pendingPulse.delete(id)
       if (!pendingPulse.size) clearPendingPulse()

@@ -210,16 +210,6 @@ export const addToAlbum = (albumId: number, ids: string[]) => setMembers(albumId
 /** 手动移出：一定不在相册里（筛选条件也拉不回来） */
 export const removeFromAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos/remove', ids)
 
-/** 恢复自动：删掉这些照片的手动记录，是否在相册里重新由筛选条件决定；返回实际清除的条数 */
-export async function resetAlbumPhotos(albumId: number, ids: string[]): Promise<number> {
-  let reset = 0
-  for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const r = await mutate<{ reset: number }>('POST', `/api/albums/${albumId}/photos/reset`, { ids: ids.slice(i, i + ID_CHUNK) })
-    reset += r.reset
-  }
-  return reset
-}
-
 /** 拆到哪里：新建一本（只含这些照片），或一本已有的相册 */
 export type SplitTarget =
   | { kind: 'new'; name: string; description?: string | null }
@@ -235,7 +225,7 @@ export type SplitResult = {
 
 /**
  * 拆分：把一本相册里选中的照片放进另一本相册（新建的，或已有的）。
- * 目标相册对这些照片记「手动加入」，不改它的收纳范围；move 时原相册再记「手动移出」并留下移动记录（以后放回要用），copy 时原相册不动。
+ * 目标相册对这些照片记「手动加入」，不改它的收纳范围；move 时原相册再记「手动移出」并留下移动记录（用于撤销），copy 时原相册不动。
  * 服务端在一个事务里完成（新建目标也在里面），失败时什么都不会留下，可以直接再试。
  */
 export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy', target: SplitTarget) =>
@@ -245,7 +235,13 @@ export const splitAlbum = (source: number, ids: string[], action: 'move' | 'copy
     to: target.kind === 'new' ? { name: target.name, description: target.description ?? null } : target.album.id,
   }).then((r) => (r.created ? { ...r, album: created(r.album) } : r))
 
+type SkippedPhoto = { id: string; code: string; reason: string }
+export type UndoResult = { restored: number; returnedIds: string[]; skipped?: number; skips?: SkippedPhoto[] }
+
 export type AlbumMove = {
+  targetId: number
+  skips: SkippedPhoto[]
+  excludedIds: string[]
   firstId: number
   movedAt: string
   target: string | null
@@ -268,7 +264,7 @@ export const fetchAlbumMoves = (source: number, before?: number) =>
   getJson<{ moves: AlbumMove[]; hasMore: boolean }>(`/api/albums/${source}/moves${before ? '?before=' + before : ''}`)
 
 export const undoAlbumMove = (source: number, undo: NonNullable<SplitResult['undo']>) =>
-  mutate<{ restored: number; skipped?: number }>('POST', `/api/albums/${source}/split/undo`, undo)
+  mutate<UndoResult>('POST', `/api/albums/${source}/split/undo`, undo)
 
 /** 相册墙的排序：最后一天新的在前，其次开始日新的在前；没有日期的最后 */
 export function newestFirst(a: AlbumSummary, b: AlbumSummary): number {

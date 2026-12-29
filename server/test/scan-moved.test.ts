@@ -273,7 +273,7 @@ describe('扫描移动检测', () => {
     moveFileWithMtime(original, moved)
     assert.equal((await scanOnce(lib, undefined, 1)).moved, 1)
     assert.deepEqual(listMoveBatches(a).moves[0].undo, first)
-    assert.deepEqual(undoSplit(a, first), { restored: 2 })
+    assert.deepEqual(undoSplit(a, first), { restored: 2, returnedIds: [two, one] })
     assert.deepEqual(members(a), [one, two].sort())
     assert.deepEqual(members(b), [two])
 
@@ -284,7 +284,8 @@ describe('扫描移动检测', () => {
     assert.equal(rowByKey(moved).id, one)
     assert.equal(rowByKey(moved).width, 128)
     assert.deepEqual(listMoveBatches(a).moves[0].safeIds, [two])
-    assert.deepEqual(undoSplit(a, second), { restored: 1, skipped: 1 })
+    const skips = listMoveBatches(a).moves[0].skips
+    assert.deepEqual(undoSplit(a, second), { restored: 1, skipped: 1, returnedIds: [two], skips })
     assert.deepEqual(members(a), [two])
     assert.deepEqual(members(b), [one, two].sort())
     const snapshot = () => ['albums', 'album_photos', 'album_moves', 'album_move_batches'].map((table) =>

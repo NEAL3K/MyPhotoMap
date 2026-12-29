@@ -79,6 +79,16 @@ export function prepareMoveHistory(db: Database.Database, upgrade: () => void) {
 // 连接内的临时触发器复用查询规则，不把应用注册的函数写成旧版本也必须加载的库结构。
 const fields = ['id', 'dateTaken', 'country', 'city', 'locationName', 'placeOriginalName', 'placeGroupId',
   'isFinal', 'exif', 'width', 'height', 'aspectRatio', 'storageKey', 'rawKey']
+
+// 同一事务内，地点与引用它的条件可能先后更新。仅在指定的系统改写中暂存中间差异，
+// 由调用方按最终结果核实；无法计算的匹配仍由触发器立即保护。
+const pending = new WeakMap<Database.Database, Set<number>>()
+export function collectMatchChanges<T>(db: Database.Database, changes: Set<number>, run: () => T) {
+  if (pending.has(db)) throw new Error('不能嵌套改写相册条件')
+  pending.set(db, changes)
+  try { return run() } finally { pending.delete(db) }
+}
+
 export function watchRuleMatches(db: Database.Database, register: (db: Database.Database) => void) {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='album_move_items'").get()) return
   if (db.prepare("SELECT 1 FROM sqlite_temp_master WHERE name='move_match'").get()) return
@@ -108,6 +118,14 @@ export function watchRuleMatches(db: Database.Database, register: (db: Database.
       return null // 条件损坏不能阻止普通扫描，也不能允许撤销
     }
   })
+  db.function('move_changed', (id, before, after) => {
+    if (before == null || after == null) return 1
+    if (before === after) return 0
+    const changes = pending.get(db)
+    if (!changes) return 1
+    changes.add(Number(id))
+    return 0
+  })
   const matches = (row: string) => `move_matches(a.filter, ${fields.map(c => row + '.' + c).join(', ')})`
   db.exec(`
     -- isFinal 是生成列，不会直接出现在 UPDATE OF 中。只检查筛选实际使用的列是否变化。
@@ -116,7 +134,7 @@ export function watchRuleMatches(db: Database.Database, register: (db: Database.
         SELECT m.id FROM album_moves m JOIN album_move_batches b ON b.firstId=m.batchId
         JOIN albums a ON a.id IN (m.fromAlbumId,m.toAlbumId)
         WHERE m.photoId=OLD.id AND b.invalid IS NULL AND a.filter IS NOT NULL
-          AND coalesce(${matches('OLD')} <> ${matches('NEW')}, 1)
+          AND move_changed(m.id, ${matches('OLD')}, ${matches('NEW')})
       );
     END;
   `)
