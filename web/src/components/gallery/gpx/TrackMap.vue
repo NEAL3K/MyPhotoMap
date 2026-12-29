@@ -2,7 +2,7 @@
   <div class="ts">
     <div ref="host" class="ts-host"></div>
     <template v-if="map">
-      <canvas ref="canvas" class="ts-canvas" role="slider" tabindex="0" :aria-label="ui('轨迹点')" :aria-valuenow="anchor ?? 0" :aria-valuemin="0"
+      <canvas ref="canvas" class="ts-canvas" role="slider" :tabindex="canAlign ? 0 : -1" :aria-disabled="!canAlign" :aria-label="ui('用轨迹校时')" :aria-valuenow="anchor ?? 0" :aria-valuemin="0"
         :aria-valuemax="track.t.length - 1" :aria-valuetext="anchorLabel || ui('在轨迹上点选')" @keydown="onKey"></canvas>
       <div v-if="active" v-show="pin" class="ts-preview" :class="{ below }" :style="pin">
         <button v-if="nearby.length > 1" type="button" class="pe-icon" :aria-label="ui('上一张')" :disabled="index <= 0" @click="locate(nearby[index - 1])">
@@ -20,7 +20,7 @@
           <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
         </button>
       </div>
-      <span v-if="bubble && anchorLabel" class="ts-time" :style="bubble" aria-hidden="true">{{ anchorLabel }}</span>
+      <span v-if="bubble && anchorLabel" class="ts-time" :style="bubble" aria-hidden="true">{{ ui('校时 {0}', anchorLabel) }}</span>
       <div class="ts-legend">
         <span v-for="k in legend" :key="k.key"><i :class="`is-${k.key}`"></i>{{ k.label }}</span>
       </div>
@@ -50,13 +50,14 @@ const props = defineProps<{
   picked: Set<string>
   cameraIds: Set<string>
   limitMs: number
+  canAlign: boolean
   /** 点选的轨迹点显示什么时间 */
   anchorLabel: string
 }>()
 const emit = defineEmits<{ (e: 'locate', id: string): void }>()
 type Hit = { id: string; x: number; y: number; radius: number }
 let hits: Hit[] = []
-const pin = shallowRef<{ left: string; top: string } | null>(null)
+const pin = shallowRef<{ left: string; top: string; '--tip-offset': string } | null>(null)
 const below = ref(false)
 const bubble = shallowRef<{ left: string; top: string } | null>(null)
 const anchor = defineModel<number | null>('anchor', { required: true })
@@ -111,6 +112,7 @@ function fit() {
 }
 
 function locate(id: string) {
+  anchor.value = null
   focused.value = id
   // 放大后原来重叠的点可能已经分开。只有主动翻到画面外的照片才把它移回来。
   const s = active.value
@@ -122,6 +124,7 @@ function locate(id: string) {
 }
 
 function focusPhoto(id: string) {
+  anchor.value = null
   overlap.value = []
   below.value = false
   const spot = props.spots.find(s => s.id === id)
@@ -157,7 +160,7 @@ function draw() {
   // 对准点的时间保留在地图内部。
   const pos = anchor.value === null ? null : project(track.lng[anchor.value], track.lat[anchor.value])
   const point = pos && pos.x >= 0 && pos.y >= 0 && pos.x <= w && pos.y <= h ? { cx: pos.x, cy: pos.y } : null
-  const edge = props.anchorLabel.includes(' ') ? 70 : 46
+  const edge = props.anchorLabel.includes(' ') ? 108 : 82
   const left = point ? Math.max(edge, Math.min(w - edge, point.cx)) : 0
   const top = point ? Math.max(46, Math.min(h - 88, point.cy > 90 ? point.cy - 44 : point.cy + 18)) : 0
   bubble.value = point ? { left: left + 'px', top: top + 'px' } : null
@@ -180,15 +183,16 @@ function draw() {
   }
   if (active.value) {
     const { x, y } = project(active.value.lng, active.value.lat)
-    c.beginPath(); c.arc(x, y, 13, 0, Math.PI * 2); c.lineWidth = 3; c.strokeStyle = '#222'; c.stroke()
     if (x >= 0 && x <= w && y >= 0 && y <= h) {
       const pad = nearby.value.length > 1 ? 68 : 34
-      pin.value = { left: Math.max(pad, Math.min(w - pad, x)) + 'px', top: y + 'px' }
+      const left = Math.max(pad, Math.min(w - pad, x))
+      pin.value = { left: left + 'px', top: y + 'px', '--tip-offset': x - left + 'px' }
     }
   }
   if (point) {
     const { cx, cy } = point
-    c.beginPath(); c.arc(cx, cy, 12, 0, Math.PI * 2); c.strokeStyle = ink('--ui-text-highlighted'); c.lineWidth = 2.5; c.stroke()
+    c.beginPath(); c.moveTo(cx, cy - 5); c.lineTo(cx + 5, cy); c.lineTo(cx, cy + 5); c.lineTo(cx - 5, cy); c.closePath()
+    c.fillStyle = '#006c64'; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke()
   }
 }
 
@@ -200,27 +204,38 @@ function hover(e: MapMouseEvent) {
   e.target.getCanvas().style.cursor = hits.some(h => underPointer(h, e.point)) ? 'pointer' : ''
 }
 
+function selectAnchor(i: number) {
+  focused.value = ''
+  overlap.value = []
+  anchor.value = i
+}
+
 function pickPoint(e: MapMouseEvent) {
   const m = map.value
   if (!m) return
-  const group = hits.filter(h => underPointer(h, e.point)).reverse()
+  // 点得很近时按中心距离判断。照片中心留出取整余量，同处的照片优先核对画在最上面的一张。
+  const distance = (h: Hit) => Math.hypot(h.x - e.point.x, h.y - e.point.y)
+  const group = hits.filter(h => underPointer(h, e.point)).reverse().sort((a, b) => distance(a) - distance(b))
+  const { track } = props
+  let best = -1, near = group.length ? distance(group[0]) : 16
+  if (props.canAlign && near > 3) {
+    for (let i = 0; i < track.t.length; i++) {
+      const d = m.project([track.lng[i], track.lat[i]]).dist(e.point)
+      if (d < near) { near = d; best = i }
+    }
+  }
+  if (best >= 0) return selectAnchor(best)
   overlap.value = group.map(h => h.id)
   if (group.length) {
     below.value = group[0].y < 86
     locate(group[0].id)
-    return
+  } else {
+    focused.value = ''
   }
-  focused.value = ''
-  const { track } = props
-  let best = -1, near = 16
-  for (let i = 0; i < track.t.length; i++) {
-    const d = m.project([track.lng[i], track.lat[i]]).dist(e.point)
-    if (d < near) { near = d; best = i }
-  }
-  if (best >= 0) anchor.value = best
 }
 
 function onKey(e: KeyboardEvent) {
+  if (!props.canAlign) return
   const { track } = props
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 60, PageDown: -60 }[e.key]
   if (!track || (!step && e.key !== 'Home' && e.key !== 'End')) return
@@ -229,7 +244,7 @@ function onKey(e: KeyboardEvent) {
   let at = anchor.value === null ? 0 : track.order.indexOf(anchor.value) + (step ?? 0)
   if (e.key === 'Home') at = 0
   if (e.key === 'End') at = last
-  anchor.value = track.order[Math.min(last, Math.max(0, at))]
+  selectAnchor(track.order[Math.min(last, Math.max(0, at))])
 }
 
 function updateRoute() {
@@ -278,6 +293,8 @@ onBeforeUnmount(() => bind(null))
 .ts-canvas:focus-visible { outline: 2px solid var(--ui-text-muted); outline-offset: -2px; border-radius: 10px; }
 .ts-preview { position: absolute; transform: translate(-50%, calc(-100% - 18px)); display: flex; align-items: center; border-radius: 10px; background: var(--pe-panel); box-shadow: 0 2px 6px #0004; }
 .ts-preview.below { transform: translate(-50%, 18px); }
+.ts-preview::after { content: ''; position: absolute; left: calc(50% + var(--tip-offset)); top: 100%; transform: translateX(-50%); border: 6px solid transparent; border-top-color: var(--pe-panel); pointer-events: none; }
+.ts-preview.below::after { top: auto; bottom: 100%; border-color: transparent transparent var(--pe-panel); }
 .ts-index { position: absolute; inset: auto 0 0; background: #000a; color: white; font-size: 11px; border-radius: 0 0 6px 6px; }
 .ts-pin { position: relative; width: 56px; height: 56px; border: 2px solid var(--ts-match); padding: 0; overflow: hidden; border-radius: 8px; box-shadow: 0 2px 6px #0004; cursor: pointer; }
 .ts-pin.is-saved { border-color: var(--ts-saved); }
@@ -287,7 +304,7 @@ onBeforeUnmount(() => bind(null))
 .ts-camera { position: absolute; top: 0; left: 0; color: white; background: #000b; border-radius: 4px; }
 .ts-check, .ts-legend .is-picked { display: grid; place-items: center; background: var(--ts-picked); color: white; border-radius: 50%; font: bold 12px/1 sans-serif; }
 .ts-check { position: absolute; right: -5px; top: -5px; width: 17px; height: 17px; border: 1px solid white; }
-.ts-time { position: absolute; z-index: 3; transform: translateX(-50%); pointer-events: none; padding: 0 7px; border-radius: 6px; color: var(--ui-bg); background: var(--ui-text-highlighted); white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 24px; font-variant-numeric: tabular-nums; }
+.ts-time { position: absolute; z-index: 3; transform: translateX(-50%); pointer-events: none; padding: 0 7px; border-radius: 6px; color: white; background: #006c64; white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 24px; font-variant-numeric: tabular-nums; }
 .ts-pin img { width: 100%; height: 100%; object-fit: cover; }
 .ts-legend { position: absolute; left: 10px; bottom: 32px; padding: 4px 8px; background: var(--pe-panel); border-radius: 7px; display: flex; flex-wrap: wrap; gap: 2px 12px; max-width: 65%; font-size: var(--sd-fs-cap); color: var(--ui-text); pointer-events: none; }
 .ts-legend span { display: flex; align-items: center; gap: 5px; }

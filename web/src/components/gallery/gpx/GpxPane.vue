@@ -37,10 +37,13 @@
 
       <PlacePhotos ref="stage" :picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @update:picked="select" @locate="id => trackMap?.focusPhoto(id)" @notice="text => message = text">
         <div class="pe-map">
-          <TrackMap v-if="active" ref="trackMap" v-model:anchor="anchor" :track="track" :spots="spots" :picked="picked" :camera-ids="cameraIds" :limit-ms="limitMs" :anchor-label="anchorLabel" @locate="locate" />
+          <TrackMap v-if="active" ref="trackMap" v-model:anchor="anchor" :track="track" :spots="spots" :picked="picked" :camera-ids="cameraIds" :limit-ms="limitMs" :anchor-label="anchorLabel" :can-align="!!references.length" @locate="locate" />
         </div>
         <template #selection>
-          <span class="gx-scope" v-tooltip.overflow="timeRange">{{ scope }}<span v-if="timeRange"> · {{ timeRange }}</span></span>
+          <div class="gx-summary">
+            <span class="gx-scope" v-tooltip.overflow="timeRange">{{ scope }}<span v-if="timeRange"> · {{ timeRange }}</span></span>
+            <HelpTip click-only :text="timingHelp" />
+          </div>
           <button class="pe-link" type="button" :aria-label="ui('全选可填')" :aria-description="ui('选中所有相机的可填照片')" v-tooltip="ui('选中所有相机的可填照片')"
             :disabled="!ready.length" @click="select(new Set(readyIds))">{{ ui('全选可填') }}</button>
           <button class="pe-link" type="button" :aria-label="ui('清空')" :disabled="!picked.size && !removed" @click="select(new Set())">{{ ui('清空') }}</button>
@@ -79,8 +82,9 @@
             </div>
           </div>
 
-          <div v-if="references.length" class="gx-block">
-            <h3 class="gx-row"><span>{{ ui('对准轨迹点') }}</span><span class="gx-num">{{ anchorLabel || ui('在轨迹上点选') }}</span></h3>
+          <div v-if="references.length" ref="alignment" class="gx-block gx-sync" :class="{ pending: anchor !== null }">
+            <h3 class="gx-row"><span>{{ ui('用轨迹校时') }}</span><span class="gx-num" aria-live="polite">{{ anchorLabel || ui('在轨迹上点选') }}</span></h3>
+            <span v-if="anchor !== null" class="gx-hint">{{ ui('选择在此处拍摄的照片，点「对准」计算相机快慢。') }}</span>
             <div v-if="anchor !== null" class="gx-align">
               <img v-if="reference?.thumbnailUrl" :src="reference.thumbnailUrl" alt="" />
               <RowMenu class="gx-select" :choice-label="ui('参照照片')" :disabled="busy"
@@ -136,6 +140,7 @@ import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from 
 import { isUnplaced, photoPoint } from '../../../utils/photoPoint'
 import { fillPlaces, restoreFill, type FillExpect, type FillItem } from '../../../utils/placesApi'
 import SegmentedControl from '../../settings/SegmentedControl.vue'
+import HelpTip from '../../settings/HelpTip.vue'
 import RowMenu from '../../library/RowMenu.vue'
 import ConfirmDialog from '../../album/ConfirmDialog.vue'
 import PlacePhotos, { type PlacePhoto } from '../place/PlacePhotos.vue'
@@ -263,6 +268,10 @@ function setPart(c: CameraClock, i: number, e: Event) {
 
 // ---- 匹配 ----
 const limit = ref(2)
+const timingHelp = computed(() => [
+  ui('例如「前 20 秒 · 后 40 秒」表示 GPS 在拍照前 20 秒和拍照后 40 秒各记录了一次位置。这两个间隔与相机快慢无关。'),
+  ui('按拍摄时刻在两次记录之间推算位置。两次记录相隔超过 {0} 分钟时，无法可靠推算，跳过这张照片。', limit.value),
+])
 const LIMITS = computed(() => [2, 5, 10].map((n) => ({ value: n, label: ui('{0} 分钟', n) })))
 const REASONS = {
   placed: '已有地点', time: '没有可靠的拍摄时间', zone: '缺少时区', outside: '超出轨迹时间', break: '轨迹中断', gap: '前后记录点相隔过久',
@@ -359,8 +368,13 @@ const trackRange = computed(() => {
 
 // ---- 对准：让参照照片正好落在点选的轨迹点上，算出这台相机快慢多少 ----
 const anchor = ref<number | null>(null)
+const alignment = ref<HTMLElement | null>(null)
+watch(anchor, value => {
+  if (value !== null) alignment.value?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 const anchorLabel = computed(() => (track.value && anchor.value !== null ? clockText(trackWall(track.value.t[anchor.value]), manyDays.value) : ''))
 const references = computed(() => photos.value.filter(p => cameraKey(p) === camera.value?.key && photoInstant(p, clockOf(p)) != null))
+watch(references, list => { if (!list.length) anchor.value = null })
 const referenceIds = reactive(new Map<string, string>())
 const referenceId = computed({
   get: () => referenceIds.get(cameraId.value),
@@ -494,7 +508,9 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-camera:hover:enabled { background: var(--pe-hover); }
 .gx-camera[aria-pressed=true] { background: var(--pe-on); }
 .gx-camera small { grid-column: 1 / -1; color: var(--pe-gold); font-size: var(--sd-fs-cap); }
-.gx-scope { margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gx-summary { display: flex; align-items: center; min-width: 0; margin-right: auto; }
+.gx-summary :deep(.help-tip-btn) { flex: none; }
+.gx-scope { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .gx-main :deep(.pe-map-frame) { min-height: 0; }
 .gx-main :deep(.pe-count-row .pe-link) { flex: none; }
 .gx-main :deep(.pe-link:disabled) { opacity: .55; cursor: default; }
@@ -504,7 +520,10 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-main :deep(.pe-select-photo[aria-pressed=false] img) { opacity: .9; }
 .gx-main :deep(.pe-select-photo:not([aria-pressed]) img) { opacity: .62; }
 .gx-main :deep(.pe-select-photo[aria-pressed=true]) { box-shadow: 0 0 0 2px var(--pe-gold); }
-.gx-main :deep(.pe-select-photo.located:focus) { outline: 2px solid white; outline-offset: -3px; }
+.gx-main :deep(.pe-select-photo.located::after) {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  border: 3px solid #007aff; box-shadow: inset 0 0 0 2px white, inset 0 0 0 3px #0007;
+}
 .gx-camera svg, .gx-cap svg { display: inline-block; vertical-align: -.18em; margin-right: 4px; }
 .gx-main :deep(button:focus-visible) { outline: 2px solid var(--ui-text-highlighted); outline-offset: -2px; }
 .gx-right { padding: 12px 6px 12px 12px; }
@@ -535,6 +554,11 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-clock input::-webkit-inner-spin-button { display: none; }
 .gx-clock input:focus-visible { outline: 2px solid var(--ui-text-muted); outline-offset: -1px; }
 .gx-align { display: flex; align-items: center; gap: 8px; }
+.gx-sync .gx-row { flex-wrap: wrap; gap: 4px; }
+.gx-sync.pending { background: var(--pe-on); border-radius: 9px; padding: 10px; }
+.gx-sync.pending h3 { color: var(--ui-text-highlighted); }
+.gx-sync.pending .gx-num { padding: 2px 6px; border-radius: 6px; background: #006c64; color: white; }
+.gx-hint { color: var(--ui-text); line-height: 1.4; font-size: var(--sd-fs-cap); }
 .gx-align img { width: 48px; height: 36px; border-radius: 6px; object-fit: cover; }
 .gx-align .gx-select { flex: 1; min-width: 0; }
 .gx-align .gx-select :deep(.rm-btn) { padding-inline: 6px; gap: 2px; white-space: normal; }

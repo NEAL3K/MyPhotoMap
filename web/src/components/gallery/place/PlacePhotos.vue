@@ -14,7 +14,7 @@
       <div v-for="(item, i) in photos" :key="item.id" class="pe-tile">
         <button type="button" class="pe-select-photo" :aria-label="item.disabled ? item.tip : isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`"
           :aria-description="trackView && !item.disabled ? item.tip : item.note" :aria-disabled="(item.disabled && !item.locatable) || undefined" :aria-pressed="item.disabled ? undefined : picked.has(item.id)"
-          :class="{ located: trackView && wanted === item.id }" v-tooltip.bottom="item.tip"
+          :class="{ located: trackView && located === item.id }" :aria-current="trackView && located === item.id ? 'true' : undefined" v-tooltip.bottom="item.tip"
           @click="selectTile(item, $event)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
           <slot name="caption" :item="item"><span v-if="item.different" class="pe-thumb-name">{{ item.name || ui(UNNAMED_PLACE) }}</span></slot>
@@ -119,6 +119,8 @@ const order = computed(() => new Map(props.photos.map((p, i) => [p.id, i])))
 
 // 点过的那张。同一组重新读取（保存之后）时留在原来那张
 const wanted = ref<string | null>(null)
+// 勾选框和大图也会改变 wanted。地图定位框只跟随明确查看的照片。
+const located = ref<string | null>(null)
 const photoId = computed(() => [wanted.value, props.startId].find((id) => id && order.value.has(id)) ?? props.photos[0]?.id ?? null)
 const index = computed(() => order.value.get(photoId.value ?? '') ?? 0)
 
@@ -153,7 +155,7 @@ const allPicked = computed(() => isAllSelected(new Set(order.value.keys()), pick
 const toggleAll = () => { picked.value = toggleAllSelected(new Set(order.value.keys()), picked.value) }
 function selectTile(item: PlacePhoto, event: MouseEvent) {
   if (item.locatable && !(event.target as Element).closest('.pe-check')) {
-    wanted.value = item.id
+    located.value = wanted.value = item.id
     emit('locate', item.id)
   }
   toggle(item.id, true)
@@ -172,17 +174,24 @@ const current = computed(() => props.photos[index.value])
 function reveal(id: string, focus = false) {
   const i = order.value.get(id)
   const el = grid.value
-  if (i == null || !el || (!focus && el.scrollHeight <= el.clientHeight)) return
+  if (i == null || !el || (!focus && el.scrollHeight <= el.clientHeight && id !== located.value)) return
   const button = el.children[i]?.querySelector<HTMLElement>('.pe-select-photo')
   if (focus) button?.focus({ preventScroll: true })
-  button?.scrollIntoView({ block: 'nearest' })
+  button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
+
+watch(expanded, async open => {
+  if (open || !props.trackView || !located.value) return
+  // v-show 恢复照片栏之前，高度仍为 0，滚动不会生效。
+  await nextTick()
+  reveal(located.value)
+})
 
 // 从地图定位照片，只移动焦点，不改勾选。
 async function locate(id: string) {
   if (!order.value.has(id)) return
   expanded.value = false
-  wanted.value = id
+  located.value = wanted.value = id
   await nextTick()
   reveal(id, true)
 }
