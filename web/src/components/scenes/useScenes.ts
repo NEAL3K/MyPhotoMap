@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, reactive, ref, shallowRef, watch, type Ref } from 'vue'
+import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch, type Ref } from 'vue'
 import { subscribeTrashEvents, useAppEvents } from '../../composables/appEvents'
 import { ui, uiLabel } from '../../composables/uiText'
 import type { NoticeAction } from '../../composables/useNotice'
@@ -12,6 +12,7 @@ type Question = { title: string; label: string; message?: string; ids: string[];
 export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: Notice) {
   const store = usePhotosStore()
   const open = ref(false)
+  const restoreId = ref(0)
   const state = shallowRef<Awaited<ReturnType<typeof queryScenes>>>()
   const selected = ref('')
   const excluded = ref(false)
@@ -48,12 +49,37 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
     excluded.value = false
   }
   function clear() {
+    restoreId.value++
     selected.value = ''
     excluded.value = false
     open.value = false
     state.value = undefined
     asking.value = null
     epoch++
+  }
+  // 只记住选择和图库版本。返回时先还原普通筛选，再按当前范围重读分类。
+  function capture() {
+    return { libraryRevision: store.libraryRevision, open: open.value, selected: selected.value, excluded: excluded.value }
+  }
+  async function restore(frame: ReturnType<typeof capture>) {
+    if (frame.libraryRevision !== store.libraryRevision) return false
+    if (!frame.open) { clear(); return true }
+    const id = ++restoreId.value
+    epoch++
+    state.value = undefined
+    open.value = true
+    selected.value = frame.selected
+    excluded.value = frame.excluded
+    // 等范围、展开和恢复合并成一次重读。旧请求或写入尚未结束时，重读会排在它们后面。
+    await nextTick()
+    const waiting = () => id === restoreId.value && (loading.value || busy.value)
+    if (waiting()) await new Promise<void>(resolve => {
+      const stop = watch(waiting, pending => {
+        if (!pending) { stop(); resolve() }
+      })
+    })
+    return id === restoreId.value && !error.value && selected.value === frame.selected
+      && excluded.value === frame.excluded && (!frame.selected || ids.value.size > 0)
   }
   function settings() {
     if (window.dispatchEvent(new CustomEvent('mpm-open-ai-settings', { cancelable: true, detail: { task: 'clip' } }))) {
@@ -152,9 +178,8 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
     if (!open.value || timer) return
     timer = window.setTimeout(() => { timer = undefined; void load() }, 350)
   }
-  watch(scope, () => { epoch++; void load() })
-  watch(() => store.libraryRevision, clear)
-  watch(open, value => { if (value) void load() })
+  watch([scope, open, restoreId], () => { epoch++; void load() })
+  watch(() => store.libraryRevision, clear, { flush: 'sync' })
   useAppEvents(e => { if (e.type !== 'albums-changed') refresh() })
   const offTrash = subscribeTrashEvents(refresh)
   window.addEventListener('mpm-ai-changed', refresh)
@@ -167,6 +192,6 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
     window.removeEventListener('focus', refresh)
   })
   return reactive({ open, state, selected, excluded, loading, busy, blocked, error, saveError, progress, asking, groups,
-    current, label, action, ids, photos, empty, select, clear, load, askUpdate, askChange, save, settings, search })
+    current, label, action, ids, photos, empty, select, clear, capture, restore, load, askUpdate, askChange, save, settings, search })
 }
 export type Scenes = ReturnType<typeof useScenes>
