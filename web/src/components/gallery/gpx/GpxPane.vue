@@ -343,7 +343,7 @@ const timeRange = computed(() => {
 const tiles = computed<PlacePhoto[]>(() => review.value.ordered.map((p) => {
   const note = resultText(p, results.value.get(p.id))
   return { id: p.id, thumbnailUrl: p.thumbnailUrl ?? null, label: hasReliableTime(p) ? stamp(p.dateTaken) : '', name: note || stamp(p.dateTaken), note,
-    disabled: !readyIds.value.has(p.id), locatable: readyIds.value.has(p.id) || !!photoPoint(p), tip: photoLabel(p) }
+    disabled: !readyIds.value.has(p.id), tip: photoLabel(p) }
 }))
 
 // 轨迹的时间按照片的时区显示，方便和相机上的钟点对照
@@ -514,12 +514,12 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-main :deep(.pe-map-frame) { min-height: 0; }
 .gx-main :deep(.pe-count-row .pe-link) { flex: none; }
 .gx-main :deep(.pe-link:disabled) { opacity: .55; cursor: default; }
-.gx-main :deep(.pe-select-photo[aria-disabled]) { cursor: default; }
-.gx-main :deep(.pe-select-photo .pe-check) { pointer-events: auto; }
-.gx-main :deep(.pe-select-photo[aria-pressed=false] .pe-check) { background: #0005; }
-.gx-main :deep(.pe-select-photo[aria-pressed=false] img) { opacity: .9; }
-.gx-main :deep(.pe-select-photo:not([aria-pressed]) img) { opacity: .62; }
-.gx-main :deep(.pe-select-photo[aria-pressed=true]) { box-shadow: 0 0 0 2px var(--pe-gold); }
+.gx-main :deep(.pe-select-photo:not(.picked) img) { opacity: .9; }
+.gx-main :deep(.pe-select-photo.skipped img) { opacity: .62; }
+.gx-main :deep(.pe-select-photo.picked) { box-shadow: 0 0 0 2px var(--pe-gold); }
+@media (pointer: coarse) {
+  .gx-main :deep(.pe-tile .pe-tick) { width: 40px; height: 40px; }
+}
 .gx-main :deep(.pe-select-photo.located::after) {
   content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
   border: 3px solid #007aff; box-shadow: inset 0 0 0 2px white, inset 0 0 0 3px #0007;

@@ -12,13 +12,18 @@
     </div>
     <div v-show="!expanded" ref="grid" class="pe-grid">
       <div v-for="(item, i) in photos" :key="item.id" class="pe-tile">
-        <button type="button" class="pe-select-photo" :aria-label="item.disabled ? item.tip : isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`"
-          :aria-description="trackView && !item.disabled ? item.tip : item.note" :aria-disabled="(item.disabled && !item.locatable) || undefined" :aria-pressed="item.disabled ? undefined : picked.has(item.id)"
-          :class="{ located: trackView && located === item.id }" :aria-current="trackView && located === item.id ? 'true' : undefined" v-tooltip.bottom="item.tip"
-          @click="selectTile(item, $event)" @dblclick="open(item.id)">
+        <button type="button" class="pe-select-photo" :aria-label="trackView ? ui('查看第 {0} 张照片', i + 1) : item.disabled ? item.tip : selectLabel(i)"
+          :aria-description="trackView ? item.tip : item.note" :aria-disabled="(!trackView && item.disabled) || undefined" :aria-pressed="trackView || item.disabled ? undefined : picked.has(item.id)"
+          :class="{ located: trackView && located === item.id, picked: trackView && picked.has(item.id), skipped: trackView && item.disabled }"
+          :aria-current="trackView && located === item.id ? 'true' : undefined" v-tooltip.bottom="item.tip"
+          @click="activateTile(item.id)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
           <slot name="caption" :item="item"><span v-if="item.different" class="pe-thumb-name">{{ item.name || ui(UNNAMED_PLACE) }}</span></slot>
-          <span v-if="picked.has(item.id) || (trackView && !item.disabled)" class="pe-check" aria-hidden="true">{{ picked.has(item.id) ? '✓' : '' }}</span>
+          <span v-if="!trackView && picked.has(item.id)" class="pe-check" aria-hidden="true">✓</span>
+        </button>
+        <button v-if="trackView && !item.disabled" type="button" class="pe-tick" :aria-label="selectLabel(i)"
+          :aria-description="item.tip" :aria-pressed="picked.has(item.id)" @click.stop="toggle(item.id)" @dblclick.stop>
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
         </button>
         <button type="button" class="pe-zoom" :aria-label="ui('看大图')" v-tooltip="ui('看大图')" @click="open(item.id)">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>
@@ -41,14 +46,14 @@
       </template>
       <template #strip-top>
         <div class="pe-count-row">
-          <button v-if="!current?.disabled" type="button" class="pe-link" :aria-pressed="picked.has(photoId)" :aria-label="ui('选择当前照片')" @click="toggle(photoId)">{{ picked.has(photoId) ? ui('取消选择') : ui('选择此照片') }}</button>
+          <button v-if="!trackView && !current?.disabled" type="button" class="pe-link" :aria-pressed="picked.has(photoId)" :aria-label="ui('选择当前照片')" @click="toggle(photoId)">{{ picked.has(photoId) ? ui('取消选择') : ui('选择此照片') }}</button>
           <span>{{ isEnglish ? `${picked.size} selected` : `已选 ${picked.size} 张` }}</span>
         </div>
       </template>
       <template #thumb="{ photo, active }">
         <span class="pe-marks">
           <span v-if="byId.get(photo.id)?.different" class="pe-thumb-name" aria-hidden="true">{{ byId.get(photo.id)?.name || ui(UNNAMED_PLACE) }}</span>
-          <button v-if="!byId.get(photo.id)?.disabled" type="button" class="pe-tick" :tabindex="active ? 0 : -1" :aria-pressed="picked.has(photo.id)" :aria-label="isEnglish ? `Select photo ${order.get(photo.id)! + 1}` : `选择第 ${order.get(photo.id)! + 1} 张`" @click="toggle(photo.id)">
+          <button v-if="!byId.get(photo.id)?.disabled" type="button" class="pe-tick" :tabindex="active ? 0 : -1" :aria-pressed="picked.has(photo.id)" :aria-label="selectLabel(order.get(photo.id)!)" @click.stop="toggle(photo.id)" @dblclick.stop>
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
           </button>
         </span>
@@ -80,7 +85,6 @@ export interface PlacePhoto {
   note?: string
   tip?: string
   disabled?: boolean
-  locatable?: boolean
 }
 
 const props = defineProps<{
@@ -153,12 +157,11 @@ async function load(ids: string[]) {
 // ---- 勾选 ----
 const allPicked = computed(() => isAllSelected(new Set(order.value.keys()), picked.value))
 const toggleAll = () => { picked.value = toggleAllSelected(new Set(order.value.keys()), picked.value) }
-function selectTile(item: PlacePhoto, event: MouseEvent) {
-  if (item.locatable && !(event.target as Element).closest('.pe-check')) {
-    located.value = wanted.value = item.id
-    emit('locate', item.id)
-  }
-  toggle(item.id, true)
+const selectLabel = (i: number) => isEnglish.value ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`
+function activateTile(id: string) {
+  if (!props.trackView) return toggle(id, true)
+  located.value = wanted.value = id
+  emit('locate', id)
 }
 function toggle(id: string, focusPhoto = false) {
   if (byId.value.get(id)?.disabled) return

@@ -336,7 +336,7 @@ function onWindowKeydown(e: KeyboardEvent) {
   if (!stage || e.isComposing || (tab.value === 'gpx' && !t.closest?.('dialog[open]'))) return
   if (t.closest?.('input, select, textarea, [role="radiogroup"], .pe-map')) return
   // 焦点在按钮上时空格仍是按下那个按钮
-  if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !t.closest?.('button')) {
+  if (tab.value !== 'gpx' && e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !t.closest?.('button')) {
     if (!e.repeat) stage.toggleCurrent()
   } else if (!stage.handleKey(e)) return
   e.preventDefault()
