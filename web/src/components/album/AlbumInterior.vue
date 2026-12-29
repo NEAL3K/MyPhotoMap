@@ -2,7 +2,11 @@
   <div class="album" :class="{ leaving }">
     <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
     <header class="album-head" :inert="reading">
-      <RouterLink to="/albums" class="back-link" :aria-label="ui('返回相册墙')">
+      <button v-if="fromGallery" type="button" class="back-link" :aria-label="ui('返回画廊')" @click="router.back()">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
+        <span>{{ ui('画廊') }}</span>
+      </button>
+      <RouterLink v-else to="/albums" class="back-link" :aria-label="ui('返回相册墙')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
         <span>{{ ui('相册') }}</span>
       </RouterLink>
@@ -50,14 +54,15 @@
     <AlbumToast :notice="notice" variant="album" />
 
     <!-- 全貌画布：看图时也不卸载，查看器盖在上面，退出后画布还在原处 -->
-    <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :inert="reading" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
+    <AlbumCanvas v-if="!finding && clusters.length" ref="canvasRef" class="canvas-layer" :inert="reading" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
       :selecting="splitting" :selected="picked" @open="openPhoto" @pick="onPick" @pick-group="togglePickGroup" />
 
     <!-- 画布顶部渐隐：照片平移到抬头和导航下面时不和文字叠在一起 -->
     <div class="top-fade" aria-hidden="true"></div>
 
     <!-- 当前筛选下没有照片 -->
-    <div v-if="!clusters.length" class="empty" :inert="reading">
+    <div v-if="finding" class="empty" role="status">{{ ui('读取中…') }}</div>
+    <div v-else-if="!clusters.length" class="empty" :inert="reading">
       <template v-if="photos.length">
         <p v-if="textIds && !textIds.size" class="empty-title">{{ incomplete === null ? ui('这本相册未加入文字搜索') : incomplete ? ui('已识别的文字中没有匹配项，部分照片尚未识别') : ui('没有匹配的照片文字') }}</p>
         <p v-else class="empty-title">{{ activeN === 1 && onlyEdited ? ui('这本相册还没有成片') : ui('没有符合筛选的照片') }}</p>
@@ -93,6 +98,7 @@ import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { undoAlbumMove, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
 import AlbumText from '../ocr/AlbumText.vue'
+import { takeAlbumSearch } from '../ocr/gallerySearch'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
 import AlbumDescription from './AlbumDescription.vue'
@@ -286,8 +292,12 @@ function stopReading(manual: boolean) {
 const closeReader = () => stopReading(true)
 
 // Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
-// 再关上扉页或退出拆分，最后才回相册墙。
+// 再关上扉页或退出拆分，最后才回到来处。
 const router = useRouter()
+const store = usePhotosStore()
+let initialQuery = takeAlbumSearch(router.currentRoute.value, store)
+const fromGallery = initialQuery !== undefined
+const finding = ref(!!initialQuery?.trim())
 
 function onEscape(e: KeyboardEvent) {
   if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || viewerId.value) return
@@ -299,11 +309,16 @@ function onEscape(e: KeyboardEvent) {
   }
   if (reading.value) closeReader()
   else if (splitting.value) exitSplit()
+  else if (fromGallery) router.back()
   else router.push('/albums')
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onEscape)
+  if (initialQuery !== undefined) {
+    textSearch.value?.openWith(initialQuery)
+    initialQuery = undefined
+  }
   if (props.startSplit) startSplit()
 })
 onBeforeUnmount(() => {
@@ -326,6 +341,7 @@ const textQuery = ref('')
 const textIds = ref<Set<string> | null>(null)
 const incomplete = ref<boolean | null>(false)
 function showText(query: string, ids: Set<string> | null, partial: boolean | null) {
+  finding.value = false
   textQuery.value = query
   textIds.value = ids
   incomplete.value = partial
@@ -360,7 +376,6 @@ function snapshot(): ReelEntry[] {
 }
 
 // 照片对象以最新数据为准（如修改了地点），已不在本相册的沿用打开时的那份；照片库里已经没有的（图库被移除）去掉
-const store = usePhotosStore()
 const byId = computed(() => new Map(props.photos.map((p) => [p.id, p])))
 const liveEntries = computed(() => {
   const inLibrary = new Set(store.items.map((p) => p.id))
@@ -526,6 +541,7 @@ onBeforeRouteLeave(() => {
 }
 
 /* 最左的「← 相册」：箭头 + 文字的返回链接，可点区域高 32px；左移 6px 让箭头和下面的分隔线左端对齐 */
+button.back-link { background: transparent; border: 0; font-family: inherit; }
 .back-link {
   flex: none;
   height: 32px;

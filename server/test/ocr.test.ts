@@ -8,12 +8,14 @@ import path from 'node:path'
 import os from 'node:os'
 import sharp from 'sharp'
 import express from 'express'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { openAlbumSearch, takeAlbumSearch } from '../../web/src/components/ocr/gallerySearch'
 import type { AiModel, OcrResult } from '../src/services/ai/contracts'
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocr-albums-'))
 process.env.PHOTOMAP_HOME = process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_AI_HOME = dir
 process.env.PHOTOMAP_AI_TOKEN = randomUUID()
-const { getDB, prepareDB, closeDB, closeUsageDB } = await import('../src/db')
+const { getDB, prepareDB, closeDB, closeUsageDB, currentDatabaseId } = await import('../src/db')
 const { aiLibrary, suspendAi } = await import('../src/services/ai')
 const { loadJob, saveJob, writeResult } = await import('../src/services/ai/store')
 const { requirePhoto } = await import('../src/services/ocr/lines')
@@ -34,6 +36,36 @@ async function listen(server: Server) {
   assert(addr && typeof addr === 'object')
   return 'http://127.0.0.1:' + addr.port
 }
+
+test('画廊的词只交给这次打开的相册，取消、换库、再次访问都不沿用', async () => {
+  const history = createMemoryHistory()
+  const router = createRouter({ history, routes: ['/gallery', '/albums/:id'].map(path => ({ path, component: {} })) })
+  const store = { databaseId: 'first', libraryRevision: 1, writesInvalid: false }
+  const enter = async (query: string, current = true) => {
+    await router.push('/gallery')
+    await openAlbumSearch(router, store, 1, query, () => current)
+    assert.equal(router.currentRoute.value.fullPath, '/albums/1')
+    assert.ok(!JSON.stringify(history.state).includes('浮岚'))
+  }
+  const read = () => takeAlbumSearch(router.currentRoute.value, store)
+  await enter('浮岚')
+  assert.equal(read(), '浮岚')
+  assert.equal(read(), undefined)
+  await enter('浮岚')
+  await router.push('/gallery')
+  await router.push('/albums/1')
+  assert.equal(read(), undefined)
+  await enter('')
+  assert.equal(read(), '')
+  await enter('浮岚', false)
+  assert.equal(read(), undefined)
+  await enter('浮岚')
+  store.libraryRevision++
+  assert.equal(read(), undefined)
+  await enter('浮岚')
+  store.databaseId = 'second'
+  assert.equal(read(), undefined)
+})
 
 test('临时提取、按需保存、两本浮岚相册、离线订正、换模型与清除', async t => {
   prepareDB()
@@ -83,6 +115,7 @@ test('临时提取、按需保存、两本浮岚相册、离线订正、换模�
   addPhotos(b, { ids: ['b', 'shared'] })
   const scope = (albumId: number) => ({ kind: 'album' as const, albumId })
   const search = async (albumId: number, query = '浮岚') => (await send('search', { albumId, query })).ids.sort()
+  const albums = () => send('albums', { databaseId: currentDatabaseId() })
   const read = (photoId = 'a') => send('photo', { photoId, query: '浮岚' })
   const plan = { task: 'ocr' as const, mode: 'on-demand' as const, model }
   aiLibrary.configure({ ...plan, scopes: [] })
@@ -98,6 +131,9 @@ test('临时提取、按需保存、两本浮岚相册、离线订正、换模�
   await send('save', { photoId: 'a', confirm: true })
   assert.deepEqual(events, ['ai-changed'])
   assert.equal((await read()).inScope, false)
+  await send('albums', { databaseId: currentDatabaseId() }, 401, randomUUID())
+  await send('albums', { databaseId: 'another' }, 409)
+  assert.deepEqual(await albums(), [])
   assert.deepEqual(await search(a), [])
   assert.equal(calls, 2)
   fake.closeAllConnections()
@@ -109,6 +145,8 @@ test('临时提取、按需保存、两本浮岚相册、离线订正、换模�
   put('empty', [])
   writeResult(model, requirePhoto('bad'), null, 'image')
   aiLibrary.configure({ ...plan, scopes: [scope(a)] })
+  assert.deepEqual(await albums(), [{ id: a, name: '第一册' }])
+  await send('search', { albumId: a, query: '浮岚', databaseId: 'another' }, 409)
   const first = await send('search', { albumId: a, query: '浮 岚' })
   assert.deepEqual(first.ids.sort(), ['a','shared'])
   assert.deepEqual(first.coverage, { total: 5, analysed: 3, failed: 1, pending: 1 })
@@ -125,6 +163,7 @@ test('临时提取、按需保存、两本浮岚相册、离线订正、换模�
   assert.deepEqual(await search(b), ['b'])
   addPhotos(b, { ids: ['shared'] })
   aiLibrary.action('ocr', 'cancel')
+  assert.deepEqual(await albums(), [{ id: a, name: '第一册' }, { id: b, name: '第二册' }])
   const before = await read()
   assert.equal(before.enabled, false)
   assert.equal(before.lines[0].hit, true)

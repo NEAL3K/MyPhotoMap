@@ -1,4 +1,5 @@
 import { Router, type RequestHandler } from 'express'
+import { currentDatabaseId } from '../db'
 import { requireToken } from '../middleware/auth'
 import { aiLibrary, assertAiAvailable, switching } from '../services/ai'
 import { AiError } from '../services/ai/client'
@@ -65,12 +66,27 @@ ocrRouter.put('/line', handle(body => {
   return inspect(body)
 }))
 
+function selectedAlbums(job: ReturnType<typeof loadJob>) {
+  return job.scopes.flatMap(s => s.kind === 'album' ? [{ id: s.albumId, name: getRow(s.albumId).name }] : [])
+}
+
+function checkLibrary(id: unknown) {
+  if (!id || id !== currentDatabaseId()) throw new ApiError(409, '无法确认照片仍在当前图库')
+}
+
+// 画廊先只取已选相册的名称。选定目标之前不传搜索词，也不读取照片文字。
+ocrRouter.post('/albums', handle(({ databaseId }) => {
+  checkLibrary(databaseId)
+  return selectedAlbums(loadJob('ocr'))
+}))
+
 // 相册成员、覆盖率与可查版本都沿用核心。只返回匹配的编号，结果沿用相册的排布和大图。
-ocrRouter.post('/search', handle(({ albumId, query }) => {
+ocrRouter.post('/search', handle(({ albumId, query, databaseId }) => {
+  if (databaseId !== undefined) checkLibrary(databaseId)
   const scopes = scopesOf('ocr', [{ kind: 'album', albumId }])
   const key = keyword(query)
   const job = loadJob('ocr')
-  const albums = job.scopes.flatMap(s => s.kind === 'album' ? [{ id: s.albumId, name: getRow(s.albumId).name }] : [])
+  const albums = selectedAlbums(job)
   const selected = albums.some(a => a.id === albumId)
   const coverage = selected ? aiLibrary.coverage('ocr', scopes) : null
   const ids = key ? selected ? findText(aiLibrary, Number(albumId), key) : [] : null

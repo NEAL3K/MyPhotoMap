@@ -60,6 +60,7 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
   'POST /api/ocr/photo': '只查本机识别结果和订正',
+  'POST /api/ocr/albums': '只列出文字搜索范围内的相册',
   'POST /api/ocr/search': '只查询所选相册',
   'POST /api/ocr/extract': '临时提取，不保存',
   'POST /api/ocr/save': '按需识别由核心写入时通知，复用结果不通知；实际推理及通知见 ocr.test.ts',

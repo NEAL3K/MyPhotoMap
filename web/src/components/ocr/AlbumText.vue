@@ -88,7 +88,9 @@ async function refresh() {
   const q = query.value.trim()
   try {
     const [results, state] = await Promise.all([
-      ocr<Search>('search', { query: q, albumId: props.albumId }), open.value ? task() : undefined,
+      ocr<Search>('search', { query: q, albumId: props.albumId, databaseId: store.databaseId }, () => {
+        if (seq !== request || store.writesInvalid) throw new Error(ui('无法确认照片仍在当前图库'))
+      }), open.value ? task() : undefined,
     ])
     if (seq !== request) return
     if (state) status.value = state
@@ -108,13 +110,22 @@ watch(query, v => {
   clearTimeout(timer)
   if (!v.trim()) emit('result', '', null, false)
   timer = window.setTimeout(refresh, 220)
-})
+}, { flush: 'sync' })
 useTextEvents(refresh)
+function openWith(value: string) {
+  query.value = value
+  void toggle()
+}
 function reset() {
+  ++request
   query.value = ''
   open.value = false
+  clearTimeout(timer)
+  search.value = status.value = undefined
+  error.value = ''
 }
-defineExpose({ reset })
+watch(() => [store.libraryRevision, store.databaseId, store.writesInvalid], reset, { flush: 'sync' })
+defineExpose({ reset, openWith })
 onUnmounted(() => { ++request; clearTimeout(timer) })
 
 type Action = 'start' | 'resume' | 'retry' | 'cancel' | 'clear'
