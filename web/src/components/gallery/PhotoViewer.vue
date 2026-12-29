@@ -10,7 +10,7 @@
                 </template>
                 <template #actions>
                     <button v-if="findSimilar" class="pill-btn similar-btn" :aria-label="ui('找相似')"
-                        v-tooltip.bottom.dark="narrowQuery.matches ? ui('找相似') : ''" @click="emit('similar', photo.id)">
+                        v-tooltip.bottom.dark="narrowQuery.matches ? ui('找相似') : ''" @click="photo && emit('similar', photo.id)">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <circle cx="10" cy="10" r="8" /><path d="m16 16 6 6M4 14l5-5 3 3 2-2 3 3" />

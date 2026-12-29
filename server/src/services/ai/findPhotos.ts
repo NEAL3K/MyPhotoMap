@@ -1,22 +1,24 @@
 import { randomUUID } from 'node:crypto'
 import { currentDatabaseId, getDB } from '../../db'
 import { filterToSql, type PhotoFilter } from '../photoFilter'
-import { loadJob, scopeSql, selection } from './store'
+import { loadJob, photo, scopeSql, selection } from './store'
+import { inferPhoto, serial, signalFor } from './inference'
 import { AiError, modelKey } from './client'
 import { assertAiAvailable } from './index'
 import type { AiLibrary } from './contracts'
 
 type Library = Pick<AiLibrary, 'vector' | 'vectors' | 'ensureVector' | 'encodeImage' | 'encodeText'>
 type Query = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string; saved?: boolean }
+  | { kind: 'temporary'; photoId: string }
   | { kind: 'image'; bytes: Buffer } | { kind: 'saved'; key: string }
 type Match = { photoId: string; score: number }
-type Reference = { model: string; vector: Float32Array; expires: number }
+type Reference = { model: string; vector: Float32Array; expires: number; source?: { id: string; fingerprint: string } }
 const limit = 200
 const progressBatch = 8
 export const maxPage = 1024
 
 export class FindError extends Error {
-  constructor(public code: 'expired' | 'library' | 'invalid' | 'unavailable' | 'reference' | 'disabled' | 'scope') { super(code) }
+  constructor(public code: 'expired' | 'library' | 'invalid' | 'unavailable' | 'reference' | 'disabled' | 'paused' | 'scope') { super(code) }
 }
 
 function magnitude(vector: Float32Array, dimension: number) {
@@ -83,7 +85,12 @@ function scope(database: string, filter: PhotoFilter) {
   }
   const missing = (ids: string[]) => db.prepare(`SELECT p.id ${sql} AND p.id IN (SELECT value FROM json_each(?))
     AND r.payload IS NULL AND (${allowed.where})`).pluck().all(...params, JSON.stringify(ids), ...allowed.params) as string[]
-  return { model, identity, enabled, coverage, candidates, missing, mode }
+  function requireAnalysis() {
+    if (mode === 'off') throw new FindError('disabled')
+    if (paused) throw new FindError('paused')
+    if (!enabled) throw new AiError('model')
+  }
+  return { model, identity, enabled, coverage, candidates, missing, requireAnalysis }
 }
 
 export function previewFind(database: string, filter: PhotoFilter) {
@@ -121,39 +128,61 @@ export async function fillPhotos(library: Library, database: string, filter: Pho
 export function createFinder(library: Library) {
   // 改筛选时只重排。临时向量既不写库也不发给前端，不留描述、原图或文件名。
   const references = new Map<string, Reference>()
-  function remember(model: string, vector: Float32Array) {
+  function remember(model: string, vector: Float32Array, source?: Reference['source']) {
     const key = randomUUID()
     if (references.size >= 32) references.delete(references.keys().next().value!)
-    references.set(key, { model, vector, expires: Date.now() + 30 * 60_000 })
+    references.set(key, { model, vector, source, expires: Date.now() + 30 * 60_000 })
     return key
   }
 
   return async function find(database: string, filter: PhotoFilter, query: Query) {
-    const { model, identity, mode } = scope(database, filter)
+    const { model, identity, requireAnalysis } = scope(database, filter)
     if (!model || !identity || !model.dimension) throw new FindError('unavailable')
     const version = database + identity
     let target: Float32Array
     let key: string | null = null
+    let source: Reference['source']
     switch (query.kind) {
       case 'text':
-        if (mode === 'off') throw new FindError('disabled')
+        requireAnalysis()
         target = await library.encodeText(query.text)
         break
       case 'image':
-        if (mode === 'off') throw new FindError('disabled')
+        requireAnalysis()
         target = await library.encodeImage(query.bytes)
         break
-      case 'photo': {
+      case 'photo':
+      case 'temporary': {
         const vector = library.vector(query.photoId)
-        if (!vector && query.saved) throw new FindError('reference')
-        if (!vector && mode === 'off') throw new FindError('disabled')
-        if (!vector && !scope(database, {}).missing([query.photoId]).length) throw new FindError('scope')
-        target = vector ?? await library.ensureVector(query.photoId)
+        if (vector) {
+          target = vector
+          break
+        }
+        requireAnalysis()
+        const p = photo(query.photoId)
+        if (!p) throw new AiError('image')
+        if (query.kind === 'photo') {
+          if (!scope(database, {}).missing([query.photoId]).length) throw new FindError('scope')
+          if (query.saved) throw new FindError('reference')
+          target = await library.ensureVector(query.photoId)
+          break
+        }
+        // 仅用户确认的这张参考图可越过计划范围。沿用单张派生 JPEG 与版本检查，不写成功或失败记录。
+        const signal = signalFor('clip')
+        target = await serial(signal, () => {
+          const current = scope(database, {})
+          current.requireAnalysis()
+          if (current.identity !== identity) throw new AiError('model')
+          return inferPhoto('clip', model, p, undefined, signal, false)
+        })
+        source = { id: p.id, fingerprint: p.fingerprint }
         break
       }
       case 'saved': {
         const ref = references.get(query.key)
         if (!ref || ref.model !== version || ref.expires <= Date.now()) throw new FindError('expired')
+        source = ref.source
+        if (source && photo(source.id)?.fingerprint !== source.fingerprint) throw new FindError('expired')
         key = query.key
         target = ref.vector
         break
@@ -165,8 +194,9 @@ export function createFinder(library: Library) {
       magnitude(target, model.dimension)
       return { key: remember(version, target) }
     }
-    const result = rankPhotos(current.candidates(), target, model.dimension, query.kind === 'photo' ? query.photoId : undefined)
-    if (query.kind === 'text') key = remember(version, target)
+    const exclude = query.kind === 'photo' || query.kind === 'temporary' ? query.photoId : source?.id
+    const result = rankPhotos(current.candidates(), target, model.dimension, exclude)
+    if (query.kind === 'text' || query.kind === 'temporary' && source) key = remember(version, target, source)
     return { ...current.coverage(), identity, enabled: current.enabled, ...result, key }
   }
 }

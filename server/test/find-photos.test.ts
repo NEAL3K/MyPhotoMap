@@ -1,11 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
+import sharp from 'sharp'
 import express from 'express'
 import type { AiModel } from '../src/services/ai/contracts'
 import { useTempHome } from './helpers'
 
 const home = useTempHome()
+process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_HOME = process.env.PHOTOMAP_AI_HOME = home.dir
 const { prepareDB, currentDatabaseId, getDB } = await import('../src/db')
 const { aiLibrary, modelKey, AiError } = await import('../src/services/ai')
 const { saveJob, loadJob, photo, writeResult } = await import('../src/services/ai/store')
@@ -122,6 +128,61 @@ test('按描述和参考图查找共用真实画廊筛选、版本与范围，�
   assert.equal((await query({ kind: 'photo', photoId: 'd' })).code, 'scope')
   assert.equal((await send('fill', { ids: ['d'], filter, identity: modelKey(model), confirm: true, remaining: 1 })).added, 0)
   assert.deepEqual(ensured, [])
+  await t.test('计划外参考图须明确确认，只发送一张派生 JPEG，筛选复用临时结果，关闭或暂停不推理', async t => {
+    const file = join(home.dir, 'reference.jpg')
+    await sharp({ create: { width: 36, height: 24, channels: 3, background: 'green' } }).jpeg().withMetadata().toFile(file)
+    const { size, mtime } = statSync(file)
+    db.prepare("UPDATE photos SET storageKey=?, fileSize=?, lastModified=? WHERE id='d'").run(file, size, mtime.toISOString())
+    let calls = 0
+    let received
+    const mock = createServer(async (req, res) => {
+      if (req.url === '/ping') return res.end('pong')
+      if (req.url === '/v1/capabilities') return res.end(JSON.stringify({
+        protocolVersion: 1, serviceVersion: '1', features: ['clip'], models: [model],
+      }))
+      calls++
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': req.headers['content-type']! } }).formData()
+      const image = form.get('image') as File
+      const meta = await sharp(Buffer.from(await image.arrayBuffer())).metadata()
+      received = [image.name, meta.format, !!meta.exif, form.has('text')]
+      res.end(JSON.stringify({ imageWidth: 36, imageHeight: 24, clip: '[0,1]' }))
+    }).listen(0, '127.0.0.1')
+    t.after(() => { mock.closeAllConnections(); mock.close() })
+    await once(mock, 'listening')
+    const address = mock.address()
+    assert(address && typeof address === 'object')
+    process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:' + address.port
+    process.env.PHOTOMAP_AI_TOKEN = randomUUID()
+    const plan = loadJob('clip')
+    const previous = count()
+    const onceOnly = { kind: 'temporary', photoId: 'd', confirm: true }
+    assert.equal((await query({ ...onceOnly, confirm: 'true' })).status, 400)
+    assert.equal((await query({ ...onceOnly, photoId: file })).code, 'image')
+    assert.equal((await query({ kind: 'photo', photoId: 'd' })).code, 'scope')
+    saveJob({ ...plan, paused: true })
+    assert.equal((await query(onceOnly)).code, 'paused')
+    saveJob({ ...plan, mode: 'off' })
+    assert.equal((await query(onceOnly)).code, 'disabled')
+    assert.equal(calls, 0)
+    saveJob(plan)
+    const result = await query(onceOnly)
+    assert.deepEqual(result.ids, en.ids)
+    assert.deepEqual(received, ['image.jpg', 'jpeg', false, false])
+    assert.deepEqual(loadJob('clip'), plan)
+    assert.equal(count(), previous)
+    assert.equal(aiLibrary.vector('d'), null)
+    assert.deepEqual(ensured, [])
+    saveJob({ ...plan, paused: true })
+    const reuse = { kind: 'saved', key: result.key }
+    assert.deepEqual((await query(reuse, filter)).ids, filtered.ids)
+    put('d', vector(0, 1))
+    assert.deepEqual((await query(reuse)).ids, en.ids)
+    db.prepare("UPDATE photos SET fileSize=fileSize+1 WHERE id='d'").run()
+    assert.equal((await query(reuse)).code, 'expired')
+    assert.equal(calls, 1)
+  })
   saveJob(job)
   assert.equal((await query({ kind: 'photo', photoId: 'd', saved: true })).code, 'reference')
   assert.deepEqual((await query({ kind: 'photo', photoId: 'd' })).ids, ['c', 'a', 'b'])

@@ -4,7 +4,7 @@ import type { PhotoFilter } from '../../../utils/suggestionsApi'
 import { filterSignature } from '../../../utils/filterSummary'
 import { request, problem, type Coverage, type Problem, type Results } from './api'
 
-type Source = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string } | { kind: 'image'; file: File }
+type Source = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string; temporary?: boolean } | { kind: 'image'; file: File }
 type Layer = { source: Source; result: Results | null; scope: string }
 type Context<T> = {
   database: () => string | null
@@ -45,7 +45,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
   let dirty = false
   let failedSource: Source | undefined
 
-  function cancel() {
+  function cancel(keepOffline = false) {
     clearTimeout(timer)
     search?.abort()
     filling?.abort()
@@ -53,8 +53,10 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     confirm.value = null
     preview.value = null
     progress.value = null
-    error.value = null
-    failedSource = undefined
+    if (!keepOffline || error.value !== 'offline' || failedSource?.kind !== 'text') {
+      error.value = null
+      failedSource = undefined
+    }
   }
 
   function reset() {
@@ -71,7 +73,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     const old = layer.value
     const filter = gallery.filter()
     const scope = signature.value
-    cancel()
+    cancel(refresh)
     const { signal } = search = new AbortController()
     busy.value = true
     dirty = false
@@ -79,9 +81,11 @@ export function useFindPhotos<T>(gallery: Context<T>) {
       // 刷新和筛选只读现成向量，不因事件、返回或改变筛选自动推理。
       const cached = refresh && old?.result?.key
       let query
-      if (source.kind === 'photo') query = { ...source, saved: refresh }
-      else if (cached) query = { kind: 'saved', key: cached }
-      else if (refresh) throw 'expired'
+      if (cached) query = { kind: 'saved', key: cached }
+      else if (source.kind === 'photo') query = source.temporary && !refresh
+        ? { kind: 'temporary', photoId: source.photoId, confirm: true }
+        : { kind: 'photo', photoId: source.photoId, saved: refresh }
+      else if (refresh) throw error.value ?? 'expired'
       else if (source.kind === 'image') {
         const { key } = await request<{ key: string }>('image', database, source.file, signal)
         query = { kind: 'saved', key }
@@ -94,8 +98,8 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     } catch (e) {
       if (signal.aborted) return
       error.value = problem(e)
-      failedSource = source
-      if (refresh && ['expired', 'reference', 'unavailable', 'model', 'library'].includes(error.value)) {
+      failedSource ??= source
+      if (refresh && ['expired', 'reference', 'scope', 'unavailable', 'model', 'library', 'image'].includes(error.value)) {
         layer.value = { source, result: null, scope }
       }
     } finally {
@@ -106,6 +110,13 @@ export function useFindPhotos<T>(gallery: Context<T>) {
           if (!signal.aborted) preview.value = c
         } catch { /* 保留实际查询的错误 */ }
       }
+    }
+  }
+
+  function temporary() {
+    const source = layer.value?.source
+    if (source?.kind === 'photo' && error.value === 'scope' && !busy.value) {
+      void run({ ...source, temporary: true })
     }
   }
 
@@ -145,7 +156,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
   }
   watch(signature, () => {
     if (!layer.value || restoring) return
-    cancel()
+    cancel(true)
     changed()
   })
   watch(gallery.version, changed)
@@ -189,6 +200,6 @@ export function useFindPhotos<T>(gallery: Context<T>) {
       }
     }
   }
-  return { active, layer, ranked, coverage, busy, error, draft, progress, confirm, start, back, reset, fill,
+  return { active, layer, ranked, coverage, busy, error, draft, progress, confirm, start, back, reset, fill, temporary,
     stop: () => filling?.abort(), retry: () => layer.value && run(failedSource ?? layer.value.source) }
 }

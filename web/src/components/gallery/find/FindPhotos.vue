@@ -44,8 +44,9 @@
     </div>
     <div v-if="error || noSettings" class="find-row problem" role="alert">
       <span v-if="error">{{ problemText(error) }}</span>
-      <span v-if="error && layer?.result?.ids.length">{{ ui('仍显示上次结果') }}</span>
-      <button v-if="error && !busy" class="pill" :disabled="blocked" @click="finder.retry">{{ ui('重试') }}</button>
+      <span v-if="error && ranked.length">{{ ui('仍显示上次结果') }}</span>
+      <button v-if="error === 'scope' && !busy" class="pill" :disabled="blocked" @click="finder.temporary">{{ ui('仅本次查找') }}</button>
+      <button v-else-if="error && !busy" class="pill" :disabled="blocked" @click="finder.retry">{{ ui('重试') }}</button>
       <span v-if="noSettings">{{ ui('此版本暂未提供搜图设置') }}</span>
     </div>
     <p v-else-if="!busy && coverage && !ranked.length && !blocked && (coverage.total || hasPhotosInScope)" class="zero">
