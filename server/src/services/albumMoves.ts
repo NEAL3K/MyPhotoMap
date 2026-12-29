@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
-import { albumWriteTime, asBody, checkIds, createAlbum, getAlbum, getRow, MAX_IDS, membershipSql, parseStoredFilter, splitKnown, type AlbumSummary } from './albums'
+import { albumWriteTime, asBody, checkIds, createAlbum, DAMAGED_ALBUM_FILTER, getAlbum, getRow, MAX_IDS, membershipSql, parseStoredFilter, splitKnown, type AlbumSummary } from './albums'
 import { filterToSql } from './photoFilter'
 import { collectMatchChanges, movePhotoVersion } from './albumMoveSchema'
 
@@ -131,9 +131,9 @@ function saveBatch(batch: Batch) {
   const { firstId, count } = batch
   db.prepare('UPDATE album_moves SET batchId=? WHERE id BETWEEN ? AND ?').run(firstId, firstId, firstId + count - 1)
   const current = inspectBatch(batch)
-  if (!current) throw conflict()
+  if (!current) throw new ApiError(409, DAMAGED_ALBUM_FILTER)
   const { rows, digest, kept, proof } = current
-  if (rows.length !== count || rows.some((r, i) => r.id !== firstId + i)) throw conflict()
+  if (rows.length !== count || rows.some((r, i) => r.id !== firstId + i)) throw new ApiError(409, reasons.record)
   db.prepare(`INSERT INTO album_move_batches(firstId, count, fromAlbumId, toAlbumId, movedAt, kept, digest)
     VALUES (@firstId, @count, @fromAlbumId, @toAlbumId, @movedAt, @kept, @digest)`).run({ ...batch, kept, digest })
   saveItems(firstId, rows, proof)

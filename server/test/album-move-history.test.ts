@@ -171,6 +171,33 @@ describe('已移出里的按次撤销', () => {
     })
   }
 
+  it('手动移出遇到损坏的筛选条件，提示条件损坏并回滚，保留已有记录', () => {
+    move(['a'])
+    getDB().prepare("UPDATE albums SET filter='{' WHERE id=?").run(source)
+    const before = snapshot()
+    assert.throws(() => removePhotos(source, { ids: ['b', 'c'] }), {
+      status: 409, message: '相册里保存的筛选条件已损坏',
+    })
+    assert.deepEqual(snapshot(), before)
+  })
+
+  it('新移动记录不完整与撤销时缺失记录分别提示，均不改动两本相册', () => {
+    const receipt = move(['a'])
+    const db = getDB()
+    db.exec("CREATE TEMP TRIGGER omit_batch BEFORE UPDATE OF batchId ON album_moves WHEN NEW.photoId='c' BEGIN SELECT RAISE(IGNORE); END")
+    try {
+      const before = snapshot()
+      assert.throws(() => move(['b', 'c']), { status: 409, message: '移动记录不完整' })
+      assert.deepEqual(snapshot(), before)
+    } finally {
+      db.exec('DROP TRIGGER omit_batch')
+    }
+    db.exec("DELETE FROM album_move_items WHERE photoId='a'")
+    const before = snapshot()
+    assert.throws(() => undoSplit(source, receipt), { status: 409, message: '移动记录不完整，无法撤销这次移动' })
+    assert.deepEqual(snapshot(), before)
+  })
+
   it('整次记录写入失败时撤回明细、手动选择和新建相册', () => {
     const before = snapshot()
     getDB().exec("CREATE TEMP TRIGGER stop_batch BEFORE INSERT ON album_move_batches BEGIN SELECT RAISE(ABORT, 'stop_batch'); END")

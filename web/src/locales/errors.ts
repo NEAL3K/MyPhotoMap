@@ -6,6 +6,7 @@ const messages = new Map([
   ['移出记录已更改', 'Removal record changed'],
   ['目标相册已删除', 'Destination album deleted'],
   ['相册收纳条件已更改', 'Album criteria changed'],
+  ['相册里保存的筛选条件已损坏', 'The saved album criteria are corrupted.'],
   ['照片与收纳条件的匹配结果已变化', 'Match with album criteria changed'],
   ['照片已更改或移出图库', 'Photo changed or removed from the library'],
   ['相册收录已更改', 'Album membership changed'],

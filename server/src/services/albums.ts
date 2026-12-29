@@ -54,6 +54,8 @@ export type AlbumSummary = {
 
 // ---------- 成员 SQL ----------
 
+export const DAMAGED_ALBUM_FILTER = '相册里保存的筛选条件已损坏'
+
 /** 解析库里存的筛选条件；空对象视为没有条件 */
 export function parseStoredFilter(json: string | null): PhotoFilter | null {
   if (!json) return null
@@ -61,7 +63,7 @@ export function parseStoredFilter(json: string | null): PhotoFilter | null {
     const f = validateFilter(JSON.parse(json))
     return isEmptyFilter(f) ? null : f
   } catch (e) {
-    throw new Error(`相册里保存的筛选条件已损坏：${(e as Error).message}`)
+    throw new Error(`${DAMAGED_ALBUM_FILTER}：${(e as Error).message}`)
   }
 }
 
