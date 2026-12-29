@@ -82,11 +82,13 @@ export const FAVORITE_RADIUS = { min: 50, max: 500, step: 10, default: 200 }
 /** 未命名的地点在界面上的叫法 */
 export const UNNAMED_PLACE = '未命名'
 
-async function request<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
-  const res = await fetch(`/api/places${url}`, {
+async function request<T>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const path = `/api/places${url}`
+  const init = {
     method,
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  })
+  }
+  const res = signal ? await usePhotosStore().requestPlaceWrite(path, init, signal) : await fetch(path, init)
   if (!res.ok) {
     let msg = ''
     try { msg = (await res.json()).error } catch { /* 非 JSON */ }
@@ -101,7 +103,7 @@ async function change<T extends Changed>(url: string, method: string, body: unkn
   signal?.throwIfAborted()
   const store = usePhotosStore()
   const revision = store.libraryRevision
-  const r = await request<T>(url, method, body)
+  const r = await request<T>(url, method, body, signal)
   signal?.throwIfAborted()
   if (revision === store.libraryRevision) store.applyPlaces(r.rev, r.updated)
   return r

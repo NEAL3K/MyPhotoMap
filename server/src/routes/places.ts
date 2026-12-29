@@ -1,3 +1,4 @@
+import { checkPlaceDatabase } from '../middleware/placeDatabase'
 import { geocodePlace } from '../services/geo'
 import { GeoError } from '../services/geoErrors'
 import { randomUUID } from 'node:crypto'
@@ -85,7 +86,7 @@ placesRouter.get('/suggest', route((req, res) => void res.json(suggestPlaces(Str
 
 // 填地点：{ items: [{ photoIds, place }] }，place 为 null = 清除。返回 { updated, previous, rev }，previous 交给 /fill/restore 即撤销
 placesRouter.post(
-  '/fill',
+  '/fill', checkPlaceDatabase,
   route((req, res) => {
     const r = fillPlaces(validateFill(req.body?.items))
     res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged) })
@@ -93,7 +94,7 @@ placesRouter.post(
 )
 
 placesRouter.post(
-  '/fill/restore',
+  '/fill/restore', checkPlaceDatabase,
   route((req, res) => {
     const r = restoreFills(req.body?.previous)
     res.json({ ...r, rev: announce(r.updated, true, r.albumsChanged) })
@@ -102,7 +103,7 @@ placesRouter.post(
 
 // 撤销改名：{ previous }，来自改地名接口的返回
 placesRouter.post(
-  '/rename/restore',
+  '/rename/restore', checkPlaceDatabase,
   route((req, res) => {
     const r = restorePlaceName(req.body?.previous)
     const rev = randomUUID()
@@ -128,6 +129,6 @@ function announceFavorite(r: FavoriteChange): FavoriteChange & { rev: string } {
 
 placesRouter.get('/favorite-photos', route((req, res) => void res.json(favoritePhotos(Number(req.query.skip) || null))))
 placesRouter.get('/favorites', route((_req, res) => void res.json(listFavorites())))
-placesRouter.post('/favorites', route((req, res) => void res.json(announceFavorite(createFavorite(req.body ?? {})))))
-placesRouter.patch('/favorites/:id', route((req, res) => void res.json(announceFavorite(updateFavorite(Number(req.params.id), req.body ?? {})))))
-placesRouter.delete('/favorites/:id', route((req, res) => void res.json(announceFavorite(deleteFavorite(Number(req.params.id))))))
+placesRouter.post('/favorites', checkPlaceDatabase, route((req, res) => void res.json(announceFavorite(createFavorite(req.body ?? {})))))
+placesRouter.patch('/favorites/:id', checkPlaceDatabase, route((req, res) => void res.json(announceFavorite(updateFavorite(Number(req.params.id), req.body ?? {})))))
+placesRouter.delete('/favorites/:id', checkPlaceDatabase, route((req, res) => void res.json(announceFavorite(deleteFavorite(Number(req.params.id))))))

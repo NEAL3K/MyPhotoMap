@@ -254,14 +254,25 @@ let syncing = false
 const seenRevs = new Set<string>()
 // 整批通知先到时，在下一次读取发出前仍可直接应用接口返回的照片。
 const pendingRevs = new Set<string>()
+// 同一轮查看器操作（含撤销）共用信号。重试时不能给旧操作换上新库的身份。
+const placeDatabases = new WeakMap<AbortSignal, string>()
 
 /** 读取照片；给了 ids 就只读这几张 */
 export async function requestPhotos(ids?: string[]): Promise<Photo[]> {
+  return (await readPhotos(ids)).items
+}
+
+async function readPhotos(ids?: string[]) {
   const res = await fetch(ids ? `/api/photos?ids=${ids.map(encodeURIComponent).join(',')}` : '/api/photos')
   if (!res.ok) throw Object.assign(new Error(await res.text().catch(() => res.statusText)), { status: res.status })
   const data = await res.json()
   if (!Array.isArray(data)) throw new Error('Invalid photo list')
-  return parsePhotos(data)
+  const idsSeen = new Set<string>()
+  for (const photo of data) {
+    if (typeof photo?.id !== 'string' || !photo.id || idsSeen.has(photo.id)) throw new Error('Invalid photo id')
+    idsSeen.add(photo.id)
+  }
+  return { items: parsePhotos(data), databaseId: res.headers.get('X-PhotoMap-Database') }
 }
 
 export function parsePhotos(data: unknown[]): Photo[] {
@@ -294,6 +305,7 @@ export const usePhotosStore = defineStore('photos', {
     loadFailed: false,
     refreshing: false,
     mustVerify: false,
+    databaseId: null as string | null, // 整库重读成功后才更新，失效和暂时断线期间留作比较
     libraryRevision: 0, // 清库、移除图库、访问失效时，连同在途的筛选请求一起作废
     version: 0, // 照片数据变过几次（重新读取、成片标记、地名）；按条件筛选的结果据此重新查询
   }),
@@ -319,7 +331,7 @@ export const usePhotosStore = defineStore('photos', {
           this.applyPlaces(e.rev, e.photos)
         } else if (isFullChange(e)) {
           // 断线期间可能错过移库或重置，重连验证失败时不能沿用旧库。
-          if (e.type === 'reconnected' && (this.items.length || this.loading)) void this.load(true).catch(() => {})
+          if (e.type === 'reconnected' && (this.databaseId || this.items.length || this.loading || this.loadFailed)) void this.load(true).catch(() => {})
           else this.reload()
         }
       })
@@ -327,9 +339,12 @@ export const usePhotosStore = defineStore('photos', {
     /** 静默重新读取（不显示加载状态）；短时间内的多次通知合并成一次。还没读过照片时不用读 */
     reload() {
       if (!this.items.length && !this.loading) return
+      // 通知到达就暂停写入，合并等待期间旧请求返回也不能解锁。
+      requested++
+      this.refreshing = true
       const revision = this.libraryRevision
       reloadSoon ??= coalesce(async () => {
-        if (revision === this.libraryRevision) await this.load().catch(() => {})
+        if (revision === this.libraryRevision && this.refreshing) await this.load().catch(() => {})
       }, 250)
       reloadSoon()
     },
@@ -356,13 +371,16 @@ export const usePhotosStore = defineStore('photos', {
       if (discardOnFailure) this.mustVerify = true
       inFlight++
       try {
-        const fresh = await requestPhotos()
+        const { items: fresh, databaseId } = await readPhotos()
         if (mine === requested) {
-          if (!fresh.length && this.items.length) {
+          if (this.databaseId && !databaseId) throw new Error('Missing database identity')
+          const replaced = this.databaseId && this.databaseId !== databaseId
+          if (databaseId) this.databaseId = databaseId
+          if (replaced || (!fresh.length && this.items.length)) {
             reloadSoon = null
             this.libraryRevision++
           }
-          this.items = mergePhotos(this.items, fresh)
+          this.items = replaced ? fresh : mergePhotos(this.items, fresh)
           this.mustVerify = false
           this.loadFailed = false
           this.error = null
@@ -436,18 +454,33 @@ export const usePhotosStore = defineStore('photos', {
       if (!res.ok) throw new Error('读取失败')
       return await res.json()
     },
+    // 查看器的保存和撤销带发起时的库标识。独立地点窗口不依赖画廊是否加载过照片。
+    async requestPlaceWrite(url: string, init: RequestInit, signal?: AbortSignal) {
+      if (!signal) return fetch(url, init)
+      signal.throwIfAborted()
+      const databaseId = placeDatabases.get(signal) ?? this.databaseId
+      if (this.writesInvalid || databaseId !== this.databaseId) throw new DOMException('Aborted', 'AbortError')
+      if (!databaseId) return fetch(url, init)
+      placeDatabases.set(signal, databaseId)
+      const res = await fetch(url, {
+        ...init,
+        headers: { ...init.headers, 'X-PhotoMap-Database': databaseId },
+      })
+      // 可能错过了重置通知。只重读核实，不向新库重发写入。
+      if (res.status === 412 && databaseId === this.databaseId && !this.mustVerify) void this.fetchAll(true)
+      return res
+    },
     /**
      * 修改地名：scope 为 photo 只改这张，group 改整组；name 为 null 表示恢复自动。
      * 成功后用返回的 updated 同步本地照片，并返回最新的地点组，以及撤销用的 previous
      */
     async setPlace(photoId: string, scope: 'photo' | 'group' | 'photos' | 'selection', name: string | null, photoIds?: string[], signal?: AbortSignal): Promise<{ group: PlaceGroup; previous: unknown }> {
-      signal?.throwIfAborted()
       const revision = this.libraryRevision
-      const res = await fetch(`/api/photos/${encodeURIComponent(photoId)}/place`, {
+      const res = await this.requestPlaceWrite(`/api/photos/${encodeURIComponent(photoId)}/place`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope, name, photoIds }),
-      })
+      }, signal)
       if (!res.ok) throw new Error(await res.text())
       const data = await res.json()
       signal?.throwIfAborted()

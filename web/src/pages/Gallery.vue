@@ -279,7 +279,7 @@
     <YearBook v-if="bookYear" :year="bookYear" @close="bookYear = null" />
 
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
-    <AlbumCreateDialog v-if="createOpen" :blocked="readOnly" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
+    <AlbumCreateDialog v-if="createOpen" :blocked="readOnly" :gallery="store" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
 
     <!-- 入场光圈转场 -->
     <ApertureIntro v-if="playIris" />
@@ -333,7 +333,7 @@ import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
 import { predecodeThumbHashes } from '../utils/thumbhash'
 import { DIM_ORDER, cleanFilter, filterSignature, hasDim, isFilterEmpty, removeCondition } from '../utils/filterSummary'
-import { readGalleryFilter, InvalidPlaceScopeError, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
+import { withoutPlaceGroups, readGalleryFilter, InvalidPlaceScopeError, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
 import { displayError } from '../locales/errors'
 import { computeZeroAdvice, removeStaleValues } from '../utils/galleryZeroAdvice'
 import {
@@ -372,7 +372,10 @@ onUnmounted(() => stopPredecode())
 
 // ---- 画廊筛选与搜索 ----
 // 链接损坏时隐藏结果，地点组范围不明时还要暂停建册，避免误收整组。
-const routeFilter = computed(() => readGalleryFilter(route.query))
+const nav = router.options.history
+const routeFilter = computed(() => 'pg' in route.query
+  ? readGalleryFilter(route.query, store.databaseId, nav.state.galleryDatabase)
+  : readGalleryFilter(route.query))
 const scopeError = computed(() => routeFilter.value instanceof InvalidPlaceScopeError)
 const linkError = computed(() => {
   const filter = routeFilter.value
@@ -523,6 +526,32 @@ function ensureFacets(delay = 150) {
   }, delay)
 }
 
+// 只在本条浏览历史记下组号所属的库，不把库标识写进可分享的网址。
+// 换库时连同尚未写入网址的旧组号一起撤下。浏览器后退同样先校验，再查询。
+watch([() => route.fullPath, () => store.databaseId], ([, id], [, previous]) => {
+  if (!id || route.path !== '/gallery') return
+  const changed = previous && previous !== id
+  if (changed) {
+    filterBarRef.value?.closePopovers()
+    activeFilter.value = withoutPlaceGroups(activeFilter.value)
+  }
+  if (nav.location !== route.fullPath) return
+  if (changed && urlTimer != null) {
+    clearTimeout(urlTimer)
+    urlTimer = null
+  } else {
+    if (!('pg' in route.query) || routeFilter.value instanceof Error) return
+    if (!nav.state.galleryDatabase) {
+      nav.replace(route.fullPath, { galleryDatabase: id })
+      return
+    }
+    if (nav.state.galleryDatabase === id) return
+  }
+  const filter = changed ? activeFilter.value : routeFilter.value
+  if (filter instanceof Error) return
+  void router.replace({ path: route.path, query: mergeFilterIntoQuery(route.query, filter), hash: route.hash })
+}, { immediate: true })
+
 function syncUrl(immediate = false) {
   if (urlTimer != null) clearTimeout(urlTimer)
   const run = () => {
@@ -531,7 +560,7 @@ function syncUrl(immediate = false) {
     if (current instanceof InvalidPlaceScopeError) return
     if (!(current instanceof Error) && filterSignature(activeFilter.value) === filterSignature(current)) return
     const nextQuery = mergeFilterIntoQuery(route.query, activeFilter.value)
-    void router.push({ path: route.path, query: nextQuery })
+    void router.push({ path: route.path, query: nextQuery, state: nextQuery.pg ? { galleryDatabase: store.databaseId } : undefined })
   }
   if (immediate) run()
   else urlTimer = window.setTimeout(run, 150)
