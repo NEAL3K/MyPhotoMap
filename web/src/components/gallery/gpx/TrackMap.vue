@@ -4,13 +4,22 @@
     <template v-if="map">
       <canvas ref="canvas" class="ts-canvas" role="slider" tabindex="0" :aria-label="ui('轨迹点')" :aria-valuenow="anchor ?? 0" :aria-valuemin="0"
         :aria-valuemax="track.t.length - 1" :aria-valuetext="anchorLabel || ui('在轨迹上点选')" @keydown="onKey"></canvas>
-      <button v-for="pin in pins" :key="pin.spot.id" type="button" class="ts-pin" :class="['is-' + pin.spot.kind, { 'is-picked': picked.has(pin.spot.id) }]"
-        :style="{ left: pin.x + 'px', top: pin.y + 'px' }" :aria-label="ui('定位照片 {0}', pin.spot.label)"
-        :aria-description="picked.has(pin.spot.id) ? ui('已选') : undefined" v-tooltip="pin.spot.label" @click="locate(pin.spot.id)">
-        <img v-if="pin.spot.thumbnail" :src="pin.spot.thumbnail" alt="" draggable="false" />
-        <CameraMark v-if="cameraIds.has(pin.spot.id)" class="ts-camera" />
-        <span v-if="picked.has(pin.spot.id)" class="ts-check" aria-hidden="true">✓</span>
-      </button>
+      <div v-if="active" v-show="pin" class="ts-preview" :class="{ below }" :style="pin">
+        <button v-if="nearby.length > 1" type="button" class="pe-icon" :aria-label="ui('上一张')" :disabled="index <= 0" @click="locate(nearby[index - 1])">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+        </button>
+        <button type="button" class="ts-pin" :class="['is-' + active.kind, { 'is-picked': picked.has(active.id) }]"
+          :aria-label="ui('定位照片 {0}', active.label)" :aria-description="picked.has(active.id) ? ui('已选') : undefined"
+          v-tooltip="active.label" @click="locate(active.id)">
+          <img v-if="active.thumbnail" :key="active.id" :src="active.thumbnail" alt="" draggable="false" />
+          <CameraMark v-if="cameraIds.has(active.id)" class="ts-camera" />
+          <span v-if="picked.has(active.id)" class="ts-check" aria-hidden="true">✓</span>
+          <span v-if="nearby.length > 1" class="ts-index">{{ index + 1 }} / {{ nearby.length }}</span>
+        </button>
+        <button v-if="nearby.length > 1" type="button" class="pe-icon" :aria-label="ui('下一张')" :disabled="index >= nearby.length - 1" @click="locate(nearby[index + 1])">
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+        </button>
+      </div>
       <span v-if="bubble && anchorLabel" class="ts-time" :style="bubble" aria-hidden="true">{{ anchorLabel }}</span>
       <div class="ts-legend">
         <span v-for="k in legend" :key="k.key"><i :class="`is-${k.key}`"></i>{{ k.label }}</span>
@@ -45,8 +54,10 @@ const props = defineProps<{
   anchorLabel: string
 }>()
 const emit = defineEmits<{ (e: 'locate', id: string): void }>()
-type Pin = { spot: Spot; x: number; y: number }
-const pins = shallowRef<Pin[]>([])
+type Hit = { id: string; x: number; y: number; radius: number }
+let hits: Hit[] = []
+const pin = shallowRef<{ left: string; top: string } | null>(null)
+const below = ref(false)
 const bubble = shallowRef<{ left: string; top: string } | null>(null)
 const anchor = defineModel<number | null>('anchor', { required: true })
 
@@ -56,7 +67,15 @@ const host = ref<HTMLElement | null>(null)
 const map = shallowRef<MapboxMap | null>(null)
 const geometry = computed(() => trackGeometry(props.track, props.limitMs))
 const focused = ref('')
-let frame = 0
+const active = computed(() => props.spots.find(s => s.id === focused.value))
+// 只在点照片时记下重叠的照片，地图移动不重新挑图。校时后没有位置的退出这组。
+const overlap = shallowRef<string[]>([])
+const nearby = computed(() => {
+  if (!overlap.value.length) return []
+  const ids = new Set(props.spots.map(s => s.id))
+  return overlap.value.filter(id => ids.has(id))
+})
+const index = computed(() => nearby.value.indexOf(focused.value))
 
 usePlaceMap(host, () => ({
   key: 'gpx', point: { lng: props.track.lng[0], lat: props.track.lat[0] },
@@ -70,7 +89,7 @@ const legend = computed(() => [
   { key: 'placed', label: ui('已有地点'), on: props.spots.some((s) => s.kind === 'placed') },
 ].filter((k) => k.on))
 
-// 缩略图先占位，圆点最后画，重叠时优先看到勾选的照片。只重画，不重置视野。
+// 可推算和已勾选的点画在上面，点中同一位置时也按这个顺序核对。
 const groups = computed(() => {
   const out: Record<Spot['kind'] | 'picked', Spot[]> = { picked: [], match: [], saved: [], placed: [] }
   for (const s of props.spots) out[props.picked.has(s.id) ? 'picked' : s.kind].push(s)
@@ -86,7 +105,6 @@ function fit() {
     west = Math.min(west, lng[i]); east = Math.max(east, lng[i])
     south = Math.min(south, lat[i]); north = Math.max(north, lat[i])
   }
-  focused.value = ''
   m.stop()
   m.resize()
   m.fitBounds([[west, south], [east, north]], { duration: 0, maxZoom: 17, padding: Math.min(64, m.getContainer().clientHeight / 4) })
@@ -94,37 +112,39 @@ function fit() {
 
 function locate(id: string) {
   focused.value = id
-  redraw()
+  // 放大后原来重叠的点可能已经分开。只有主动翻到画面外的照片才把它移回来。
+  const s = active.value
+  const m = map.value
+  if (m && s && !hits.some(h => h.id === id)) {
+    m.panTo([s.lng, s.lat], { duration: document.documentElement.dataset.motion === 'low' ? 0 : 350 })
+  }
   emit('locate', id)
 }
 
 function focusPhoto(id: string) {
+  overlap.value = []
+  below.value = false
   const spot = props.spots.find(s => s.id === id)
   focused.value = spot?.id ?? ''
   const m = map.value
   if (spot && m) {
     m.easeTo({ center: [spot.lng, spot.lat], zoom: Math.max(15, m.getZoom()), duration: document.documentElement.dataset.motion === 'low' ? 0 : 350 })
   }
-  redraw()
 }
 defineExpose({ focusPhoto })
-
-function redraw() {
-  cancelAnimationFrame(frame)
-  frame = requestAnimationFrame(draw)
-}
 
 function draw() {
   const el = canvas.value
   if (!el) return
   const ratio = Math.min(devicePixelRatio || 1, 2), w = el.clientWidth, h = el.clientHeight
   if (!w || !h) return
-  el.width = Math.round(w * ratio)
-  el.height = Math.round(h * ratio)
+  const width = Math.round(w * ratio), height = Math.round(h * ratio)
+  if (el.width !== width) el.width = width
+  if (el.height !== height) el.height = height
   const c = el.getContext('2d')!
-  c.scale(ratio, ratio)
-  const { track, spots } = props
-  if (!track) return
+  c.setTransform(ratio, 0, 0, ratio, 0, 0)
+  c.clearRect(0, 0, w, h)
+  const { track } = props
   const style = getComputedStyle(el)
   const ink = (name: string) => style.getPropertyValue(name).trim()
   const m = map.value
@@ -134,70 +154,37 @@ function draw() {
     c.beginPath(); c.arc(cx, cy, r + 2, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill()
     c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = color; c.fill()
   }
-  // 密集处只画放得下的缩略图，其余保留圆点；平移、放大后按新的可见区域重排。
-  const labels: Pin[] = []
-  const occupied = new Set<number>()
-  const cell = 46
-  const cols = Math.floor(w / cell), rows = Math.floor((h - 114) / cell)
-  // 先给圆点和对准点留位，避免缩略图截住对准轨迹的点击。
-  const reserve = (cx: number, cy: number) => {
-    const i = Math.floor(cx / cell), j = Math.floor((cy - 44) / cell)
-    if (i >= 0 && i < cols && j >= 0 && j < rows) occupied.add(j * cols + i)
-  }
-  for (const s of spots) {
-    const p = project(s.lng, s.lat)
-    reserve(p.x, p.y)
-  }
-  // 气泡在缩略图上层，夹在工具栏与图例之间。排缩略图时也给它留位。
+  // 对准点的时间保留在地图内部。
   const pos = anchor.value === null ? null : project(track.lng[anchor.value], track.lat[anchor.value])
   const point = pos && pos.x >= 0 && pos.y >= 0 && pos.x <= w && pos.y <= h ? { cx: pos.x, cy: pos.y } : null
-  if (point) reserve(point.cx, point.cy)
   const edge = props.anchorLabel.includes(' ') ? 70 : 46
   const left = point ? Math.max(edge, Math.min(w - edge, point.cx)) : 0
   const top = point ? Math.max(46, Math.min(h - 88, point.cy > 90 ? point.cy - 44 : point.cy + 18)) : 0
   bubble.value = point ? { left: left + 'px', top: top + 'px' } : null
-  const { picked, match, saved, placed } = groups.value
-  const gold = ink('--ts-picked'), muted = ink('--ui-text-muted')
-  const active = spots.find(s => s.id === focused.value)
-  const sequence = [...picked, ...match, ...saved, ...placed]
-  if (active) sequence.unshift(...sequence.splice(sequence.indexOf(active), 1))
-  for (const spot of sequence) {
-    const { x: cx, y: cy } = project(spot.lng, spot.lat)
-    if (labels.length >= 40) break
-    if (cx < 0 || cy < 0 || cx > w || cy > h || !spot.thumbnail) continue
-    const col = Math.floor(cx / cell), row = Math.floor((cy - 44) / cell)
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1], [2, 0], [-2, 0], [2, -1], [-2, -1], [2, 1], [-2, 1]]) {
-      const i = col + dx, j = row + dy, key = j * cols + i
-      if (i < 0 || i >= cols || j < 0 || j >= rows || occupied.has(key)) continue
-      const px = (i + .5) * cell, py = (j + .5) * cell + 44
-      if (Math.hypot(px - cx, py - cy) < 32) continue
-      if (point && Math.abs(px - left) < edge + 22 && Math.abs(py - top - 12) < 35) continue
-      labels.push({ spot, x: px, y: py })
-      occupied.add(key)
-      const selected = props.picked.has(spot.id)
-      c.lineWidth = selected ? 2 : 1
-      c.strokeStyle = selected ? gold : muted
-      c.beginPath(); c.moveTo(cx, cy); c.lineTo(px, py); c.stroke()
-      break
-    }
-  }
-  pins.value = labels
-  for (const kind of ['placed', 'saved', 'match'] as const) {
+  hits = []
+  pin.value = null
+  for (const kind of ['placed', 'saved', 'match', 'picked'] as const) {
+    const selected = kind === 'picked'
     const color = ink(`--ts-${kind}`)
+    const radius = selected ? 8 : 5
     for (const s of groups.value[kind]) {
-      const p = project(s.lng, s.lat)
-      dot(p.x, p.y, 5, color)
+      const { x, y } = project(s.lng, s.lat)
+      if (x < -10 || x > w + 10 || y < -10 || y > h + 10) continue
+      hits.push({ id: s.id, x, y, radius: radius + 2 })
+      dot(x, y, radius, color)
+      if (selected) {
+        c.beginPath(); c.moveTo(x - 4, y); c.lineTo(x - 1, y + 3); c.lineTo(x + 4, y - 3)
+        c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke()
+      }
     }
   }
-  for (const s of picked) {
-    const { x: cx, y: cy } = project(s.lng, s.lat)
-    dot(cx, cy, 8, gold)
-    c.beginPath(); c.moveTo(cx - 4, cy); c.lineTo(cx - 1, cy + 3); c.lineTo(cx + 4, cy - 3)
-    c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke()
-  }
-  if (active) {
-    const p = project(active.lng, active.lat)
-    c.beginPath(); c.arc(p.x, p.y, 13, 0, Math.PI * 2); c.lineWidth = 3; c.strokeStyle = '#222'; c.stroke()
+  if (active.value) {
+    const { x, y } = project(active.value.lng, active.value.lat)
+    c.beginPath(); c.arc(x, y, 13, 0, Math.PI * 2); c.lineWidth = 3; c.strokeStyle = '#222'; c.stroke()
+    if (x >= 0 && x <= w && y >= 0 && y <= h) {
+      const pad = nearby.value.length > 1 ? 68 : 34
+      pin.value = { left: Math.max(pad, Math.min(w - pad, x)) + 'px', top: y + 'px' }
+    }
   }
   if (point) {
     const { cx, cy } = point
@@ -205,9 +192,25 @@ function draw() {
   }
 }
 
+function underPointer(hit: Hit, p: MapMouseEvent['point']) {
+  return (hit.x - p.x) ** 2 + (hit.y - p.y) ** 2 <= hit.radius ** 2
+}
+
+function hover(e: MapMouseEvent) {
+  e.target.getCanvas().style.cursor = hits.some(h => underPointer(h, e.point)) ? 'pointer' : ''
+}
+
 function pickPoint(e: MapMouseEvent) {
   const m = map.value
   if (!m) return
+  const group = hits.filter(h => underPointer(h, e.point)).reverse()
+  overlap.value = group.map(h => h.id)
+  if (group.length) {
+    below.value = group[0].y < 86
+    locate(group[0].id)
+    return
+  }
+  focused.value = ''
   const { track } = props
   let best = -1, near = 16
   for (let i = 0; i < track.t.length; i++) {
@@ -239,21 +242,24 @@ function bind(next: MapboxMap | null) {
   if (m) {
     m.off('idle', ensureRoute)
     m.off('style.load', updateRoute)
-    m.off('move', redraw)
-    m.off('resize', redraw)
+    m.off('move', draw)
+    m.off('resize', draw)
     m.off('click', pickPoint)
+    m.off('mousemove', hover)
+    m.getCanvas().style.cursor = ''
     hideTrack(m)
   }
   map.value = next
   if (!next) return
   next.on('style.load', updateRoute)
-  next.on('move', redraw)
-  next.on('resize', redraw)
+  // Mapbox 在移动这一帧已经更新投影，再等一帧会让照片点落后于路线。
+  next.on('move', draw)
+  next.on('resize', draw)
   next.on('click', pickPoint)
+  next.on('mousemove', hover)
   fit()
   if (next.isStyleLoaded()) updateRoute()
   else next.once('idle', ensureRoute)
-  redraw()
 }
 
 function ensureRoute() {
@@ -261,11 +267,8 @@ function ensureRoute() {
   if (m && !m.getSource('pm-gpx') && m.isStyleLoaded()) updateRoute()
 }
 watch(geometry, () => { if (map.value?.getSource('pm-gpx')) updateRoute() })
-watch([anchor, () => props.spots, () => props.picked, () => props.anchorLabel, () => mode.value], redraw, { flush: 'post' })
-onBeforeUnmount(() => {
-  bind(null)
-  cancelAnimationFrame(frame)
-})
+watch([canvas, focused, overlap, anchor, () => props.spots, () => props.picked, () => props.anchorLabel, () => mode.value], draw, { flush: 'post' })
+onBeforeUnmount(() => bind(null))
 </script>
 
 <style scoped>
@@ -273,12 +276,15 @@ onBeforeUnmount(() => {
 .ts-host, .ts-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ts-canvas { pointer-events: none; }
 .ts-canvas:focus-visible { outline: 2px solid var(--ui-text-muted); outline-offset: -2px; border-radius: 10px; }
-.ts-pin { position: absolute; transform: translate(-50%, -50%); width: 38px; height: 38px; border: 2px solid var(--ts-match); padding: 0; overflow: hidden; border-radius: 8px; box-shadow: 0 2px 6px #0004; cursor: pointer; }
+.ts-preview { position: absolute; transform: translate(-50%, calc(-100% - 18px)); display: flex; align-items: center; border-radius: 10px; background: var(--pe-panel); box-shadow: 0 2px 6px #0004; }
+.ts-preview.below { transform: translate(-50%, 18px); }
+.ts-index { position: absolute; inset: auto 0 0; background: #000a; color: white; font-size: 11px; border-radius: 0 0 6px 6px; }
+.ts-pin { position: relative; width: 56px; height: 56px; border: 2px solid var(--ts-match); padding: 0; overflow: hidden; border-radius: 8px; box-shadow: 0 2px 6px #0004; cursor: pointer; }
 .ts-pin.is-saved { border-color: var(--ts-saved); }
 .ts-pin.is-placed { border-color: var(--ts-placed); }
 .ts-pin.is-picked { border-color: var(--ts-picked); box-shadow: 0 0 0 2px white, 0 2px 6px #0007; overflow: visible; }
 .ts-pin.is-picked img { border-radius: 6px; }
-.ts-camera { position: absolute; bottom: 0; left: 0; color: white; background: #000b; border-radius: 4px; }
+.ts-camera { position: absolute; top: 0; left: 0; color: white; background: #000b; border-radius: 4px; }
 .ts-check, .ts-legend .is-picked { display: grid; place-items: center; background: var(--ts-picked); color: white; border-radius: 50%; font: bold 12px/1 sans-serif; }
 .ts-check { position: absolute; right: -5px; top: -5px; width: 17px; height: 17px; border: 1px solid white; }
 .ts-time { position: absolute; z-index: 3; transform: translateX(-50%); pointer-events: none; padding: 0 7px; border-radius: 6px; color: var(--ui-bg); background: var(--ui-text-highlighted); white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 24px; font-variant-numeric: tabular-nums; }
@@ -292,5 +298,5 @@ onBeforeUnmount(() => {
 .ts-legend .is-saved { background: var(--ts-saved); }
 .ts-legend .is-placed { background: var(--ts-placed); }
 .ts-tools { position: absolute; left: 8px; top: 8px; display: flex; gap: 2px; border-radius: 9px; background: var(--pe-panel); box-shadow: 0 1px 6px #0003; }
-.ts-tools svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ts-preview svg, .ts-tools svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 </style>
