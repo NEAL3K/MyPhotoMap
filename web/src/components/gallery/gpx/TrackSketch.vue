@@ -5,6 +5,11 @@
       @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="drag = null" @keydown="onKey"></canvas>
     <p v-if="!track" class="ts-empty">{{ ui('尚未选择轨迹') }}</p>
     <template v-else>
+      <button v-for="pin in pins" :key="pin.spot.id" type="button" class="ts-pin" :class="'is-' + pin.spot.kind"
+        :style="{ left: pin.x + 'px', top: pin.y + 'px' }" :aria-label="ui('定位照片 {0}', pin.spot.label)"
+        v-tooltip="pin.spot.label" @click="emit('locate', pin.spot.id)">
+        <img v-if="pin.spot.thumbnail" :src="pin.spot.thumbnail" alt="" draggable="false" />
+      </button>
       <div class="ts-legend">
         <span v-for="k in legend" :key="k.key"><i :class="`is-${k.key}`"></i>{{ k.label }}</span>
       </div>
@@ -19,21 +24,22 @@
 
 <script setup lang="ts">
 /** GPX 轨迹的示意图：只用画布画线和点，不加载地图，路线所在的区域不会发给地图服务 */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ui } from '../../../composables/uiText'
 import { useColorMode } from '../../../composables/colorMode'
-import { firstAt, linkProblem, type GpxTrack } from '../../../utils/gpx'
+import { linkProblem, type GpxTrack } from '../../../utils/gpx'
 
-export type Spot = { id: string; lat: number; lng: number; kind: 'match' | 'saved' | 'placed' }
+export type Spot = { id: string; label: string; thumbnail?: string; lat: number; lng: number; kind: 'match' | 'saved' | 'placed' }
 const props = defineProps<{
   track: GpxTrack | null
   spots: Spot[]
-  /** 照片所在的时间范围（毫秒），默认只看这一段 */
-  span: [number, number] | null
   limitMs: number
   /** 点选的轨迹点显示什么时间 */
   anchorLabel: string
 }>()
+const emit = defineEmits<{ (e: 'locate', id: string): void }>()
+type Pin = { spot: Spot; x: number; y: number }
+const pins = shallowRef<Pin[]>([])
 const anchor = defineModel<number | null>('anchor', { required: true })
 
 const canvas = ref<HTMLCanvasElement | null>(null)
@@ -64,27 +70,22 @@ const legend = computed(() => [
 ].filter((k) => k.on))
 
 function fit(all = false) {
-  const { track, span, spots } = props
+  const { track, spots } = props
   const el = canvas.value
   if (!track || !el?.clientWidth) return
   touched = all
   const { order, lat, lng } = track
-  let from = 0, to = order.length
-  if (!all && span) {
-    const a = firstAt(track, span[0] - 300_000), b = firstAt(track, span[1] + 300_000)
-    if (b > a) [from, to] = [a, b]
-  }
-  const base = lng[order[from]]
+  const base = lng[order[0]]
   let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity
   const extend = (y: number, x: number) => {
     west = Math.min(west, wrap(x - base)); east = Math.max(east, wrap(x - base))
     south = Math.min(south, y); north = Math.max(north, y)
   }
-  for (let i = from; i < to; i++) extend(lat[order[i]], lng[order[i]])
-  for (const s of spots) if (s.kind === 'match') extend(s.lat, s.lng)
+  for (let i = 0; i < order.length; i++) extend(lat[order[i]], lng[order[i]])
+  for (const s of spots) if (s.kind !== 'placed') extend(s.lat, s.lng)
   const midLat = (south + north) / 2
   const width = Math.max(60, (east - west) * METERS * Math.cos((midLat * Math.PI) / 180)), height = Math.max(60, (north - south) * METERS)
-  view = { lat: midLat, lng: wrap(base + (west + east) / 2), scale: Math.min((el.clientWidth - 56) / width, (el.clientHeight - 76) / height) }
+  view = { lat: midLat, lng: wrap(base + (west + east) / 2), scale: Math.max(0.00001, Math.min((el.clientWidth - 72) / width, (el.clientHeight - 120) / height)) }
   redraw()
 }
 
@@ -140,6 +141,37 @@ function draw() {
     c.beginPath(); c.arc(cx, cy, r + 2, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill()
     c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = color; c.fill()
   }
+  // 密集处只画放得下的缩略图，其余保留圆点；平移、放大后按新的可见区域重排。
+  const labels: Pin[] = []
+  const occupied = new Set<number>()
+  const cell = 46
+  const cols = Math.floor(w / cell), rows = Math.floor((h - 84) / cell)
+  // 先给圆点和轨迹点留位，避免缩略图截住对准轨迹的点击。
+  const reserve = (cx: number, cy: number) => {
+    const i = Math.floor(cx / cell), j = Math.floor((cy - 44) / cell)
+    if (i >= 0 && i < cols && j >= 0 && j < rows) occupied.add(j * cols + i)
+  }
+  for (const s of spots) reserve(x(s.lng), y(s.lat))
+  for (let i = 0; i < track.t.length; i++) reserve(x(track.lng[i]), y(track.lat[i]))
+  c.lineWidth = 1
+  c.strokeStyle = ink('--ui-text-muted')
+  for (const spot of spots) {
+    const cx = x(spot.lng), cy = y(spot.lat)
+    if (labels.length >= 40) break
+    if (cx < 0 || cy < 0 || cx > w || cy > h || !spot.thumbnail) continue
+    const col = Math.floor(cx / cell), row = Math.floor((cy - 44) / cell)
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1], [2, 0], [-2, 0], [2, -1], [-2, -1], [2, 1], [-2, 1]]) {
+      const i = col + dx, j = row + dy, key = j * cols + i
+      if (i < 0 || i >= cols || j < 0 || j >= rows || occupied.has(key)) continue
+      const px = (i + .5) * cell, py = (j + .5) * cell + 44
+      if (Math.hypot(px - cx, py - cy) < 32) continue
+      labels.push({ spot, x: px, y: py })
+      occupied.add(key)
+      c.beginPath(); c.moveTo(cx, cy); c.lineTo(px, py); c.stroke()
+      break
+    }
+  }
+  pins.value = labels
   for (const kind of ['placed', 'saved', 'match'] as const) for (const s of spots) if (s.kind === kind) dot(x(s.lng), y(s.lat), 5, ink(`--ts-${kind}`))
   if (anchor.value !== null) {
     const cx = x(track.lng[anchor.value]), cy = y(track.lat[anchor.value])
@@ -210,14 +242,14 @@ function onKey(e: KeyboardEvent) {
   if (!track || (!step && e.key !== 'Home' && e.key !== 'End')) return
   e.preventDefault()
   const last = track.order.length - 1
-  let at = anchor.value === null ? (props.span ? firstAt(track, props.span[0]) : 0) : track.order.indexOf(anchor.value) + (step ?? 0)
+  let at = anchor.value === null ? 0 : track.order.indexOf(anchor.value) + (step ?? 0)
   if (e.key === 'Home') at = 0
   if (e.key === 'End') at = last
   anchor.value = track.order[Math.min(last, Math.max(0, at))]
 }
 
 watch(() => props.track, () => fit(), { flush: 'post' })
-watch(() => [props.spots, props.span], () => (touched ? redraw() : fit()), { flush: 'post' })
+watch(() => props.spots, () => (touched ? redraw() : fit()), { flush: 'post' })
 watch([links, anchor, () => props.anchorLabel, () => mode.value], redraw, { flush: 'post' })
 
 let observer: ResizeObserver | null = null
@@ -240,6 +272,10 @@ html.dark .ts { --ts-path: #6fcfc7; --ts-conflict: #ff8a80; }
 .ts-canvas[aria-disabled='true'] { cursor: default; }
 .ts-canvas:focus-visible { outline: 2px solid var(--ui-text-muted); outline-offset: -2px; border-radius: 10px; }
 .ts-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; pointer-events: none; }
+.ts-pin { position: absolute; transform: translate(-50%, -50%); width: 38px; height: 38px; border: 2px solid var(--ts-match); padding: 0; overflow: hidden; border-radius: 8px; box-shadow: 0 2px 6px #0004; cursor: pointer; }
+.ts-pin.is-saved { border-color: var(--ts-saved); }
+.ts-pin.is-placed { border-color: var(--ts-placed); }
+.ts-pin img { width: 100%; height: 100%; object-fit: cover; }
 .ts-legend { position: absolute; left: 10px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 2px 12px; max-width: 65%; font-size: var(--sd-fs-cap); color: var(--ui-text); pointer-events: none; }
 .ts-legend span { display: flex; align-items: center; gap: 5px; }
 .ts-legend i { width: 9px; height: 9px; border-radius: 50%; }

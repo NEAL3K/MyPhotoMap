@@ -1,0 +1,532 @@
+<template>
+  <div class="pe-main gx-main">
+    <input ref="fileRef" type="file" accept=".gpx,application/gpx+xml" hidden @change="onFile" />
+    <div v-if="!track" class="gx-empty">
+      <svg width="80" height="56" viewBox="0 0 80 56" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+        <circle cx="12" cy="43" r="6" /><path d="M18 43H43C61 43 60 26 46 26H34C21 26 21 10 36 10H59" />
+        <circle cx="65" cy="10" r="6" stroke="var(--pe-gold)" />
+      </svg>
+      <button type="button" class="act-btn primary" :aria-label="ui('选择 GPX 文件')" @click="fileRef?.click()">{{ ui('选择 GPX 文件') }}</button>
+      <span v-if="reading" role="status">{{ fileName }} · {{ ui('读取中…') }}</span>
+      <span v-if="error" class="pe-err" role="alert">{{ error }}</span>
+    </div>
+
+    <template v-else>
+      <aside class="pe-side" :inert="!!plan || busy">
+        <div class="gx-file">
+          <h3 class="pe-wide">{{ ui('轨迹') }}</h3>
+          <div class="gx-row">
+            <span class="gx-ellipsis" v-tooltip.overflow="fileName">{{ fileName }}</span>
+            <button type="button" class="pe-link" :aria-label="ui('更换')" @click="fileRef?.click()">{{ ui('更换') }}</button>
+          </div>
+          <span class="gx-sub">{{ trackRange }}</span>
+        </div>
+        <select v-if="camera" class="pe-select pe-narrow" :value="camera.key" :aria-label="ui('相机')" @change="cameraId = ($event.target as HTMLSelectElement).value">
+          <option v-for="cam in cameras" :key="cam.key" :value="cam.key" :disabled="!cam.enabled">{{ cam.name }} · {{ photoCountText(cam.count) }}{{ cam.needsZone ? ' · ' + ui('缺少时区') : '' }}</option>
+        </select>
+        <nav class="pe-wide gx-list" :aria-label="ui('相机')">
+          <h3 v-if="cameras.length">{{ ui('相机') }}</h3>
+          <button v-for="cam in cameras" :key="cam.key" type="button" class="gx-camera" :aria-label="cam.name" :aria-pressed="camera?.key === cam.key"
+            :disabled="!cam.enabled" @click="cameraId = cam.key">
+            <span class="gx-ellipsis" v-tooltip.overflow="cam.name">{{ cam.name }}</span>
+            <span class="gx-num">{{ photoCountText(cam.count) }}</span>
+            <small v-if="cam.needsZone">{{ ui('缺少时区') }}</small>
+          </button>
+        </nav>
+      </aside>
+
+      <PlacePhotos ref="stage" v-model:picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @notice="text => message = text">
+        <div class="pe-map">
+          <TrackSketch v-model:anchor="anchor" :track="track" :spots="spots" :limit-ms="limitMs" :anchor-label="anchorLabel" @locate="locate" />
+        </div>
+        <template #selection>
+          <span class="gx-scope" v-tooltip.overflow="timeRange">{{ scope }}<span v-if="timeRange"> · {{ timeRange }}</span></span>
+          <button class="pe-link" type="button" :aria-label="ui('全选可填')" :aria-description="ui('选中所有相机的可填照片')" v-tooltip="ui('选中所有相机的可填照片')"
+            :disabled="!ready.length" @click="picked = new Set(readyIds)">{{ ui('全选可填') }}</button>
+          <button class="pe-link" type="button" :aria-label="ui('清空')" :disabled="!picked.size" @click="picked = new Set()">{{ ui('清空') }}</button>
+        </template>
+        <template #caption="{ item }">
+          <span class="pe-thumb-name gx-cap" :class="{ ok: !item.disabled || savedIds.has(item.id) }"><b>{{ item.label }}</b><span>{{ item.note }}</span></span>
+        </template>
+      </PlacePhotos>
+
+      <section class="pe-right gx-right" :inert="!!plan">
+        <div class="gx-scroll">
+          <div v-if="camera" :key="camera.key" class="gx-block" role="group" :aria-label="camera.name">
+            <h3>{{ ui('相机时间') }}</h3>
+            <strong class="gx-ellipsis" v-tooltip.overflow="camera.name">{{ camera.name }}</strong>
+            <div class="gx-field">
+              <span>{{ ui('时区') }}</span>
+              <span class="gx-zones">
+                <span v-if="camera.zones">{{ camera.zones }}</span>
+                <RowMenu v-if="camera.missing" class="gx-select" :choice-label="`${camera.name} ${ui('时区')}`" :placeholder="ui('选择时区')" :disabled="busy"
+                  :items="ZONES.map((z) => ({ id: z, label: `UTC${z}`, checked: z === camera.clock.zone, action: () => (camera.clock.zone = z) }))" />
+              </span>
+            </div>
+            <div class="gx-field">
+              <span>{{ ui('时钟') }}</span>
+              <span class="gx-clock">
+                <SegmentedControl :model-value="camera.clock.fast ? 'fast' : 'slow'" :options="SIDES" :aria-label="`${camera.name} ${ui('时钟')}`" :disabled="busy" @change="(v) => (camera.clock.fast = v === 'fast')" />
+                <span class="gx-parts">
+                  <label v-for="(u, i) in UNITS" :key="u.size">
+                    <input type="number" min="0" :max="u.max" step="1" :value="part(camera.clock, i)" :disabled="busy"
+                      :aria-label="`${camera.name} ${ui('时钟')} ${ui(u.label)}`" @input="setPart(camera.clock, i, $event)" @change="setPart(camera.clock, i, $event)" />{{ ui(u.label) }}
+                  </label>
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div v-if="references.length" class="gx-block">
+            <h3 class="gx-row"><span>{{ ui('对准轨迹点') }}</span><span class="gx-num">{{ anchorLabel || ui('在轨迹上点选') }}</span></h3>
+            <div class="gx-align">
+              <img v-if="reference?.thumbnailUrl" :src="reference.thumbnailUrl" alt="" />
+              <RowMenu class="gx-select" :choice-label="ui('参照照片')" :disabled="busy"
+                :items="references.map((p) => ({ id: p.id, label: stamp(p.dateTaken), checked: p.id === reference?.id, action: () => (referenceId = p.id) }))" />
+              <button type="button" class="act-btn" :aria-label="ui('对准')" :disabled="busy || anchor === null" @click="align">{{ ui('对准') }}</button>
+            </div>
+          </div>
+
+          <div class="gx-block">
+            <h3>{{ ui('前后记录点最多相隔') }}</h3>
+            <SegmentedControl v-model="limit" :options="LIMITS" :aria-label="ui('前后记录点最多相隔')" :disabled="busy" />
+          </div>
+        </div>
+        <div ref="footer" class="gx-footer">
+          <div class="gx-result" aria-live="polite">
+            <div v-if="lastSave" class="gx-row gx-saved">
+              <span>{{ ui('已给 {0} 张照片填上位置', lastSave.ids.length) }}</span>
+              <button type="button" class="pe-link" :aria-label="ui('撤销')" :disabled="busy" @click="undo">{{ ui('撤销') }}</button>
+            </div>
+            <strong>{{ ui('可填 {0} 张 · 已选 {1} 张', ready.length, chosen.length) }}</strong>
+          </div>
+          <SaveButton :blocked="blocked" :saving="busy" :error="error" @save="confirm" />
+        </div>
+      </section>
+    </template>
+
+    <ConfirmDialog v-if="plan" :title="ui('给 {0} 张照片填上位置？', plan.items.length)" :confirm-label="ui('填上位置')" :busy-label="ui('保存中…')" :busy="busy" @cancel="plan = null" @confirm="save">
+      <p v-for="(line, i) in plan.clocks" :key="i">{{ line }}</p>
+      <p>{{ ui('拍摄时间和原图不变。') }}</p>
+    </ConfirmDialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 按 GPX 轨迹给选中的照片填位置：选文件 → 按相机核对时区和时钟 → 预览 → 确认后保存。
+ * 轨迹只在本机读取和计算，不上传轨迹；保存时只提交这些照片各自的坐标
+ */
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { isEnglish, photoCountText, ui } from '../../../composables/uiText'
+import { usePhotosStore, type Photo } from '../../../stores/photos'
+import { GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
+import { readGpx } from '../../../utils/gpxFile'
+import { alignClock, cameraKey, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, zoneOf, type CameraClock, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
+import { instantWallTime, localWallTime, photoDayKey } from '../../../utils/localDay'
+import { isUnplaced, photoPoint } from '../../../utils/photoPoint'
+import { fillPlaces, restoreFill, type FillExpect, type FillItem } from '../../../utils/placesApi'
+import SegmentedControl from '../../settings/SegmentedControl.vue'
+import RowMenu from '../../library/RowMenu.vue'
+import ConfirmDialog from '../../album/ConfirmDialog.vue'
+import PlacePhotos, { type PlacePhoto } from '../place/PlacePhotos.vue'
+import SaveButton from '../place/SaveButton.vue'
+import { placeFailure } from '../place/placeText'
+import TrackSketch, { type Spot } from './TrackSketch.vue'
+
+const emit = defineEmits<{ (e: 'changed'): void }>()
+const MAX_SAVE = 5000 // 一次请求的大小有上限，撤销也要能一次放回
+const store = usePhotosStore()
+const stage = ref<InstanceType<typeof PlacePhotos> | null>(null)
+const fileRef = ref<HTMLInputElement | null>(null)
+const footer = ref<HTMLElement | null>(null)
+
+const picked = ref(new Set<string>())
+const photos = computed(() => track.value ? trackPhotos(store.items, track.value) : [])
+
+// ---- 轨迹文件：换文件时停掉上一次读取，迟到的结果不会覆盖新文件 ----
+const track = shallowRef<GpxTrack | null>(null)
+const fileName = ref('')
+const reading = ref(false)
+const fileError = ref<GpxErrorCode | null>(null)
+const FILE_ERRORS = {
+  type: '读取失败：请选择 .gpx 文件', size: '读取失败：文件超过 24 MB', encoding: '读取失败：文件不是 UTF-8 编码',
+  format: '读取失败：不是完整的 GPX 文件', points: '读取失败：轨迹点超过 16 万个', track: '读取失败：文件里没有轨迹',
+  time: '读取失败：轨迹点没有有效的时间和坐标', zone: '读取失败：轨迹时间没有标明时区', timeout: '读取失败：文件过于复杂', read: '读取失败：无法打开文件',
+} as const satisfies Record<GpxErrorCode, string>
+let cancelRead = () => {}
+let readToken = 0
+
+async function onFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = '' // 再选同一个文件也要重新读
+  if (!file || busy.value || plan.value) return
+  cancelRead()
+  const token = ++readToken
+  track.value = null
+  anchor.value = null
+  picked.value = new Set()
+  clocks.clear()
+  cameraId.value = ''
+  referenceIds.clear()
+  limit.value = 2
+  message.value = ''
+  fileError.value = null
+  fileName.value = file.name
+  reading.value = true
+  const { done, cancel } = readGpx(file)
+  cancelRead = cancel
+  try {
+    const result = await done
+    if (token !== readToken) return
+    track.value = result
+    // 从足迹等尚未读取全部照片的页面打开时，按需初始化图库。
+    if (!store.items.length && !store.loading) void store.fetchAll()
+  } catch (err) {
+    if (token !== readToken) return
+    fileError.value = err instanceof GpxError ? err.code : 'read'
+    fileName.value = ''
+  } finally {
+    if (token === readToken) reading.value = false
+  }
+}
+
+// ---- 按相机校时：只用于这次匹配 ----
+const ZONES = [-12, -11, -10, -9.5, -9, -8, -7, -6, -5, -4, -3.5, -3, -2, -1, 0, 1, 2, 3, 3.5, 4, 4.5, 5, 5.5, 5.75, 6, 6.5, 7, 8, 8.75, 9, 9.5, 10, 10.5, 11, 12, 12.75, 13, 13.75, 14]
+  .map((h) => `${h < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(h)))}:${pad((Math.abs(h) % 1) * 60)}`)
+const SIDES = computed(() => [{ value: 'fast', label: ui('快') }, { value: 'slow', label: ui('慢') }])
+const UNITS = [{ size: 3600, max: 23, label: '时' }, { size: 60, max: 59, label: '分' }, { size: 1, max: 59, label: '秒' }] as const
+const clocks = reactive(new Map<string, CameraClock>())
+const clockOf = (p: Photo) => clocks.get(cameraKey(p))
+watch(photos, (list) => {
+  for (const p of list) if (!clocks.has(cameraKey(p))) clocks.set(cameraKey(p), { zone: '', fast: true, seconds: 0 })
+}, { immediate: true })
+
+const cameras = computed(() => {
+  const groups = new Map<string, Photo[]>()
+  for (const p of photos.value) {
+    const key = cameraKey(p)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(p)
+  }
+  const nameOf = (list: Photo[]) => list[0].cameraName || ui('未记录相机')
+  const names = new Map<string, number>()
+  for (const list of groups.values()) names.set(nameOf(list), (names.get(nameOf(list)) ?? 0) + 1)
+  return [...groups].map(([key, list]) => {
+    const usable = list.filter(p => hasReliableTime(p) && isUnplaced(p))
+    const missing = usable.some(p => !zoneOf(p))
+    const clock = clocks.get(key)!
+    const own = [...new Set(usable.filter((p) => zoneOf(p)).map((p) => `UTC${p.tzOffset}${p.tzInferred ? ui('（推断）') : ''}`))]
+    const name = nameOf(list), serial = list[0].bodySerial
+    // 两台同型号的机身用序列号末四位区分；认不出相机的一张一项，用拍摄时间区分
+    const tail = serial ? serial.slice(-4) : list[0].cameraName ? '' : stamp(list[0].dateTaken)
+    return {
+      key, count: list.length, clock, enabled: !!usable.length, missing, needsZone: missing && !clock.zone,
+      name: tail && names.get(name)! > 1 ? `${name} · ${tail}` : name,
+      zones: own.join(isEnglish.value ? ', ' : '、'),
+    }
+  })
+})
+const cameraId = ref('')
+const camera = computed(() => cameras.value.find(c => c.key === cameraId.value && c.enabled))
+watch(cameras, list => {
+  if (!camera.value) cameraId.value = (list.find(c => c.needsZone) ?? list.find(c => c.enabled))?.key ?? ''
+})
+
+const part = (c: CameraClock, i: number) => Math.floor(c.seconds / UNITS[i].size) % (UNITS[i].max + 1)
+function setPart(c: CameraClock, i: number, e: Event) {
+  const input = e.target as HTMLInputElement
+  if (e.type === 'input' && !input.value) return
+  const n = Math.min(UNITS[i].max, Math.max(0, Math.floor(Number(input.value)) || 0))
+  c.seconds += (n - part(c, i)) * UNITS[i].size
+  input.value = String(n)
+}
+
+// ---- 匹配 ----
+const limit = ref(2)
+const LIMITS = computed(() => [2, 5, 10].map((n) => ({ value: n, label: ui('{0} 分钟', n) })))
+const REASONS = {
+  placed: '已有地点', time: '没有可靠的拍摄时间', zone: '缺少时区', outside: '超出轨迹时间', break: '轨迹中断', gap: '前后记录点相隔过久',
+  conflict: '同一时间有多处位置', meridian: '轨迹跨 180° 经线', speed: '轨迹速度异常',
+} as const satisfies Record<SkipReason, string>
+const limitMs = computed(() => limit.value * 60_000)
+const results = computed(() => new Map(photos.value.map((p) => [p.id, matchPhoto(p, track.value, clockOf(p), limitMs.value)])))
+const ready = computed(() => photos.value.flatMap((p) => {
+  const m = results.value.get(p.id)
+  return m?.ok ? [{ p, m }] : []
+}))
+const readyIds = computed(() => new Set(ready.value.map(({ p }) => p.id)))
+watch(readyIds, ids => {
+  const next = keepReady(picked.value, ids)
+  if (next.size !== picked.value.size) picked.value = next
+})
+const chosen = computed(() => ready.value.filter(({ p }) => picked.value.has(p.id)))
+
+const savedIds = computed(() => new Set(saves.value.flatMap((s) => s.ids)))
+const spots = computed<Spot[]>(() => photos.value.flatMap((p): Spot[] => {
+  const m = results.value.get(p.id)
+  const at = m?.ok ? m : photoPoint(p)
+  if (!at) return []
+  return [{
+    id: p.id, lat: at.lat, lng: at.lng, thumbnail: p.thumbnailUrl, label: photoLabel(p),
+    kind: m?.ok ? 'match' : savedIds.value.has(p.id) ? 'saved' : 'placed',
+  }]
+}))
+
+// ---- 显示 ----
+function pad(n: number) { return String(n).padStart(2, '0') }
+const manyDays = computed(() => new Set(photos.value.filter(hasReliableTime).map(photoDayKey)).size > 1)
+const clockText = (d: Date, day: boolean) => `${day ? `${d.getUTCMonth() + 1}/${d.getUTCDate()} ` : ''}${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
+function stamp(wall?: string | null) {
+  const d = localWallTime(wall)
+  return d ? clockText(d, manyDays.value) : ''
+}
+function resultText(id: string, m: PhotoMatch | null | undefined) {
+  if (m?.ok === false && m.why === 'placed' && savedIds.value.has(id)) return ui('已填')
+  if (!m) return ''
+  if (m.ok === false) return ui(REASONS[m.why])
+  return m.before || m.after ? ui('前 {0} 秒 · 后 {1} 秒', Math.round(m.before / 1000), Math.round(m.after / 1000)) : ui('记录点')
+}
+function photoLabel(p: Photo) {
+  return [p.title || p.id, p.cameraName, hasReliableTime(p) && stamp(p.dateTaken), resultText(p.id, results.value.get(p.id))].filter(Boolean).join(' · ')
+}
+const scope = computed(() => {
+  if (store.loading) return ui('读取中…')
+  if (store.error) return ui('读取照片失败')
+  if (!photos.value.length) return ui('没有符合条件的照片')
+  return ui('图库 {0} 张', photos.value.length)
+})
+const timeRange = computed(() => {
+  const times = photos.value.filter(hasReliableTime).map(p => p.dateTaken!).sort()
+  if (!times.length) return ''
+  const range = [stamp(times[0]), stamp(times[times.length - 1])].join(' – ')
+  return ui('拍摄时间 {0}（{1} 张）', range, times.length)
+})
+const tiles = computed<PlacePhoto[]>(() => photos.value.map((p) => {
+  const note = resultText(p.id, results.value.get(p.id))
+  return { id: p.id, thumbnailUrl: p.thumbnailUrl ?? null, label: hasReliableTime(p) ? stamp(p.dateTaken) : '', name: note || stamp(p.dateTaken), note,
+    disabled: !readyIds.value.has(p.id), tip: photoLabel(p) }
+}))
+
+// 轨迹的时间按照片的时区显示，方便和相机上的钟点对照
+const shownZone = computed(() => {
+  const p = reference.value ?? photos.value.find((x) => hasReliableTime(x) && zoneOf(x, clockOf(x)))
+  return (p && zoneOf(p, clockOf(p))) || '+00:00'
+})
+const trackWall = (ms: number) => instantWallTime(new Date(ms).toISOString(), shownZone.value)!
+const trackRange = computed(() => {
+  const x = track.value
+  if (!x) return ''
+  const first = trackWall(x.t[x.order[0]]), last = trackWall(x.t[x.order[x.order.length - 1]])
+  const day = (d: Date) => `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())}`
+  const end = day(first) === day(last) ? '' : day(last) + ' '
+  return `${day(first)}  ${clockText(first, false)} – ${end}${clockText(last, false)} UTC${shownZone.value}`
+})
+
+// ---- 对准：让参照照片正好落在点选的轨迹点上，算出这台相机快慢多少 ----
+const anchor = ref<number | null>(null)
+const anchorLabel = computed(() => (track.value && anchor.value !== null ? clockText(trackWall(track.value.t[anchor.value]), manyDays.value) : ''))
+const references = computed(() => photos.value.filter(p => cameraKey(p) === camera.value?.key && photoInstant(p, clockOf(p)) != null))
+const referenceIds = reactive(new Map<string, string>())
+const referenceId = computed({
+  get: () => referenceIds.get(cameraId.value),
+  set: (id: string) => referenceIds.set(cameraId.value, id),
+})
+const reference = computed(() => references.value.find(p => p.id === referenceId.value) ?? references.value[0])
+watch(() => stage.value?.current?.id, id => {
+  if (id && references.value.some(p => p.id === id)) referenceId.value = id
+})
+function locate(id: string) {
+  const p = photos.value.find(p => p.id === id)
+  if (!p) return
+  const key = cameraKey(p)
+  if (cameras.value.some(c => c.key === key && c.enabled)) {
+    cameraId.value = key
+    referenceId.value = id
+  }
+  void stage.value?.locate(id)
+}
+function align() {
+  const p = reference.value
+  if (!p || !track.value || anchor.value === null) return
+  const clock = clocks.get(cameraKey(p))!
+  const next = alignClock(p, clock, track.value.t[anchor.value])
+  message.value = next ? '' : ui('相差超过 24 小时，无法对准')
+  if (next) Object.assign(clock, next)
+}
+
+// ---- 保存与撤销 ----
+type Plan = { items: FillItem[]; expected: FillExpect[]; clocks: string[] }
+const plan = shallowRef<Plan | null>(null)
+// 确认框在地点窗口内，移除后把焦点还给保存按钮，避免下一次 Tab 跳回页首。
+watch(plan, value => {
+  if (!value) footer.value?.querySelector<HTMLElement>('.pe-save')?.focus({ preventScroll: true })
+}, { flush: 'post' })
+const busy = ref(false)
+const message = ref('')
+const error = computed(() => fileError.value ? ui(FILE_ERRORS[fileError.value]) : message.value)
+const saves = shallowRef<{ ids: string[]; previous: unknown[]; trackId: number }[]>([])
+const lastSave = computed(() => saves.value[saves.value.length - 1])
+const blocked = computed(() => !ready.value.length ? ui('没有可填的照片')
+  : !chosen.value.length ? ui('请先选择可填的照片') : chosen.value.length > MAX_SAVE ? ui('一次最多填 {0} 张', MAX_SAVE) : '')
+
+const signature = (list: { p: Photo; m: { lat: number; lng: number } }[]) => JSON.stringify(list.map(({ p, m }) => [p.id, m.lat, m.lng, p.dateTaken, p.tzOffset]))
+let planned = ''
+/** 按此刻的预览定下要保存的内容，保存的就是确认框里这一份 */
+function confirm() {
+  if (busy.value || blocked.value) return
+  message.value = ''
+  planned = signature(chosen.value)
+  const selectedCameras = new Set(chosen.value.map(({ p }) => cameraKey(p)))
+  const selectedZones = new Set(chosen.value.filter(({ p }) => !zoneOf(p)).map(({ p }) => cameraKey(p)))
+  plan.value = {
+    items: chosen.value.map(({ p, m }) => ({ photoIds: [p.id], place: { name: null, lat: m.lat, lng: m.lng, city: null, country: null, groupId: null } })),
+    expected: chosen.value.map(({ p }) => ({ id: p.id, dateTaken: p.dateTaken!, tzOffset: p.tzOffset || null })),
+    clocks: cameras.value.filter(c => selectedCameras.has(c.key)).flatMap((c) => {
+      const bits = [selectedZones.has(c.key) && c.clock.zone ? `UTC${c.clock.zone}` : '', c.clock.seconds
+        ? ui(c.clock.fast ? '快' : '慢') + ' ' + UNITS.map((u, i) => [part(c.clock, i), ui(u.label)] as const).filter(([n]) => n).map(([n, u]) => `${n} ${u}`).join(' ') : ''].filter(Boolean)
+      return bits.length ? [`${c.name}${isEnglish.value ? ': ' : '：'}${bits.join(isEnglish.value ? ', ' : '，')}`] : []
+    }),
+  }
+}
+// 确认框开着时别处改了这些照片（填了地点、重新扫描、清库）：收起确认框，按新的预览重新核对
+watch(chosen, (list) => {
+  if (!plan.value || busy.value || signature(list) === planned) return
+  plan.value = null
+  message.value = ui('照片有变化，请重新核对')
+})
+
+async function save() {
+  const now = plan.value
+  if (!now || busy.value || signature(chosen.value) !== planned) return
+  busy.value = true
+  try {
+    const r = await fillPlaces(now.items, now.expected)
+    const ids = now.items.flatMap((i) => i.photoIds)
+    saves.value = [...saves.value, { ids, previous: r.previous, trackId: readToken }]
+    picked.value = new Set()
+    emit('changed')
+  } catch (e) {
+    message.value = placeFailure('保存失败', e)
+    store.reload() // 多半是照片已在别处改过，读回来重新预览
+  } finally {
+    busy.value = false
+    plan.value = null
+  }
+}
+
+async function undo() {
+  const last = lastSave.value
+  if (!last || busy.value) return
+  busy.value = true
+  message.value = ''
+  try {
+    await restoreFill(last.previous)
+    saves.value = saves.value.slice(0, -1)
+    if (last.trackId === readToken) picked.value = keepReady(new Set([...picked.value, ...last.ids]), readyIds.value)
+    emit('changed')
+  } catch (e) {
+    message.value = placeFailure('撤销失败', e)
+    store.reload()
+  } finally {
+    busy.value = false
+  }
+}
+
+defineExpose({ stage, busy, lastSave, confirming: computed(() => !!plan.value), dirty: computed(() => !!chosen.value.length) })
+onBeforeUnmount(() => {
+  readToken++
+  cancelRead()
+})
+</script>
+
+<style scoped>
+.gx-empty { grid-column: 1 / -1; display: grid; place-content: center; justify-items: center; gap: 20px; text-align: center; overflow-wrap: anywhere; padding: 24px; height: 100%; }
+.gx-empty svg { color: #007e79; }
+html.dark .gx-empty svg { color: #6fcfc7; }
+.gx-file, .gx-list { padding: 6px; }
+.gx-file { margin-bottom: 10px; }
+.gx-file .gx-row { margin-top: 6px; }
+.gx-file .gx-sub { display: block; }
+.gx-list { overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; }
+.gx-list h3 { margin-bottom: 8px; }
+.gx-camera { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; text-align: left; width: 100%; padding: 9px; border: none; border-radius: 9px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.gx-camera:disabled { cursor: default; color: var(--ui-text-muted); }
+.gx-camera:hover:enabled { background: var(--pe-hover); }
+.gx-camera[aria-pressed=true] { background: var(--pe-on); }
+.gx-camera small { grid-column: 1 / -1; color: var(--pe-gold); font-size: var(--sd-fs-cap); }
+.gx-scope { margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gx-main :deep(.pe-map-frame) { min-height: 0; }
+.gx-main :deep(.pe-count-row .pe-link) { flex: none; }
+.gx-main :deep(.pe-link:disabled) { opacity: .55; cursor: default; }
+.gx-main :deep(.pe-select-photo[aria-disabled]) { cursor: default; }
+.gx-main :deep(.pe-select-photo[aria-pressed=false] .pe-check) { background: #0005; }
+.gx-main :deep(.pe-select-photo[aria-pressed=false] img) { opacity: .9; }
+.gx-main :deep(.pe-select-photo.located) { outline: 2px solid var(--pe-gold); outline-offset: 1px; }
+.gx-main :deep(button:focus-visible) { outline: 2px solid var(--ui-text-highlighted); outline-offset: -2px; }
+.gx-right { padding: 12px 6px 12px 12px; }
+.gx-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; display: flex; flex-direction: column; gap: 26px; padding-right: 2px; }
+.gx-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.gx-block > :deep(.seg) { width: 100%; }
+.gx-block > :deep(.seg .seg-btn) { flex: 1; padding-inline: 4px; white-space: nowrap; }
+.gx-main h3 { margin: 0; font-size: var(--sd-fs-body); font-weight: 600; color: var(--ui-text-muted); }
+.gx-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.gx-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gx-num, .gx-sub { flex: none; font-variant-numeric: tabular-nums; font-weight: 400; }
+.gx-sub { min-height: 1.5em; font-size: var(--sd-fs-cap); color: var(--ui-text-muted); }
+.gx-saved { margin-bottom: 6px; color: var(--ui-text-highlighted); }
+.gx-field { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); align-items: center; gap: 8px; min-height: 36px; }
+.gx-zones { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-variant-numeric: tabular-nums; }
+.gx-select :deep(.rm-btn) { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 36px; padding: 0 10px; border-color: var(--ui-border-accented); background: var(--ui-bg); color: var(--ui-text-highlighted); font: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gx-zones .gx-select { min-width: min(136px, 100%); }
+.gx-zones .gx-select :deep(.rm-btn) { padding-inline: 6px; gap: 4px; }
+.gx-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gx-parts { display: flex; gap: 4px; }
+.gx-clock label { display: flex; align-items: center; gap: 2px; }
+.gx-clock :deep(.seg-btn) { min-width: 0; padding-inline: 11px; }
+.gx-field:lang(en) { grid-template-columns: auto minmax(0, 1fr); gap: 6px; }
+.gx-field:lang(en) > :first-child { min-width: 4.5em; white-space: nowrap; }
+.gx-clock:lang(en) :deep(.seg-btn) { padding-inline: 7px; }
+.gx-clock input { box-sizing: border-box; width: 34px; height: 32px; padding: 0 2px; border: 1px solid var(--ui-border-accented); border-radius: var(--sd-r-ctl); background: var(--ui-bg); color: var(--ui-text-highlighted); font: inherit; text-align: center; font-variant-numeric: tabular-nums; appearance: textfield; }
+.gx-clock input::-webkit-inner-spin-button { display: none; }
+.gx-clock input:focus-visible { outline: 2px solid var(--ui-text-muted); outline-offset: -1px; }
+.gx-align { display: flex; align-items: center; gap: 8px; }
+.gx-align img { width: 48px; height: 36px; border-radius: 6px; object-fit: cover; }
+.gx-align .gx-select { flex: 1; min-width: 0; }
+.gx-align .gx-select :deep(.rm-btn) { padding-inline: 6px; gap: 2px; white-space: normal; }
+.gx-result { display: grid; gap: 4px; flex: none; padding-right: 8px; font-variant-numeric: tabular-nums; color: var(--ui-text-muted); }
+.gx-result strong { font-size: var(--sd-fs-section); font-weight: 600; color: var(--ui-text-highlighted); }
+.gx-cap { display: grid; grid-template-columns: minmax(0, 1fr); border-radius: 0 0 6px 6px; inset-inline: 0; bottom: 0; padding: 3px 6px 4px; text-align: left; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.gx-cap b { font-weight: 500; }
+.gx-cap span { overflow: hidden; white-space: normal; color: #ffd9b0; }
+.gx-cap.ok span { color: #b5f2df; }
+.gx-footer { display: grid; gap: 10px; }
+@container (max-width: 570px) {
+  .gx-scope span { display: none; }
+}
+@container (max-width: 460px) {
+  .gx-main :deep(.pe-grid) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (max-width: 340px) {
+  .gx-main :deep(.pe-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .gx-main { grid-template-columns: 178px minmax(0, 1fr) 268px; }
+}
+@media (max-width: 760px) {
+  .gx-main { scroll-padding-bottom: 64px; }
+  .gx-main :deep(.pe-mid) { height: auto; }
+  .gx-main :deep(.pe-map-frame) { flex: none; height: 240px; }
+  .gx-main :deep(.pe-map-frame.expanded) { height: min(440px, 62dvh); }
+  .gx-main :deep(.pe-grid) { flex: none; overflow: visible; }
+  .gx-scroll { overflow: visible; gap: 16px; padding: 12px; }
+  .gx-file { margin: 0; padding: 0; }
+  .gx-file .gx-row { margin-top: 0; }
+  .gx-right, .gx-result { display: contents; }
+  .gx-footer { position: sticky; z-index: 3; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 8px 12px; background: var(--pe-panel); box-shadow: 0 -2px 6px #0001; }
+  .gx-footer :deep(.pe-save-row) { position: static; width: 90px; }
+  .gx-footer :deep(.pe-err), .gx-saved { width: 100%; }
+  .gx-result strong { font-size: var(--sd-fs-name); }
+}
+</style>

@@ -1,6 +1,6 @@
 import type { Photo } from '../stores/photos'
 import { matchTrack, type GpxTrack, type LinkProblem } from './gpx'
-import { parseOffsetMinutes, takenMs } from './localDay'
+import { parseOffsetMinutes, photoDayKey, takenMs } from './localDay'
 import { isUnplaced } from './photoPoint'
 
 /** 照片和 GPX 轨迹对时：照片用什么时刻去找位置，为什么找不到。校时只用于匹配，不改拍摄时间 */
@@ -20,6 +20,27 @@ export const cameraKey = (p: GpxPhoto) => JSON.stringify(p.bodySerial || p.camer
 export function hasReliableTime(p: GpxPhoto): boolean {
   if (!p.dateTaken || p.timeFromFile || p.timePending || p.timeMayBeFromName) return false
   return !!(p.tzOffset || p.cameraName || p.exif?.ExposureTime)
+}
+
+/** 只在本机按轨迹首尾 UTC 日期各放宽一天，容纳跨日时区和相机误差。
+ * 文件日期只用于把待跳过的照片列出来，能否填写仍由 matchPhoto 判断。 */
+export function trackPhotos(items: Photo[], track: GpxTrack): Photo[] {
+  const { t, order } = track
+  const day = (i: number, delta: number) => new Date(t[order[i]] + delta * 86_400_000).toISOString().slice(0, 10)
+  const first = day(0, -1), last = day(order.length - 1, 1)
+  const rows: { photo: Photo; at: number }[] = []
+  for (const photo of items) {
+    const date = photoDayKey(photo)
+    if (!date || date < first || date > last) continue
+    const at = hasReliableTime(photo) ? takenMs(photo) : null
+    rows.push({ photo, at: at ?? Infinity })
+  }
+  return rows.sort((a, b) => a.at - b.at || a.photo.id.localeCompare(b.photo.id)).map(r => r.photo)
+}
+
+/** 校时、调间隔和图库变化只能缩小勾选；重新可填时也要用户重新选。 */
+export function keepReady(picked: Set<string>, ready: Set<string>) {
+  return new Set([...picked].filter(id => ready.has(id)))
 }
 
 /** 照片自己的有效时区优先，没有才用给这台相机选的 */

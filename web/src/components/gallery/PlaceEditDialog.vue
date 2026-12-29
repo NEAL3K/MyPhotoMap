@@ -3,14 +3,16 @@
     <Transition name="pe-fade" @after-leave="releaseScrollLock">
       <div v-if="show" class="pe-backdrop" v-on="dismiss">
       <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" :aria-label="ui('地点')" tabindex="-1" @keydown.stop @focusin="keys.remember">
-        <header class="pe-top" :inert="confirmOpen">
+        <header class="pe-top" :inert="confirmOpen || gpx?.confirming || gpx?.busy">
           <SegmentedControl :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @change="(t) => requestTab(t)" />
           <button type="button" class="pe-icon pe-close" :aria-label="ui('关闭')" @click="tryClose">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
 
-        <div class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen" @click="onMainClick">
+        <!-- 轨迹、校时和勾选随窗口保留，切到其他页签时不销毁。 -->
+        <GpxPane v-show="tab === 'gpx'" ref="gpx" :inert="confirmOpen" @changed="onTrackChanged" />
+        <div v-if="tab !== 'gpx'" class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen" @click="onMainClick">
           <!-- 左侧列表；窄屏时「全部」「未标地点」换成下拉选择 -->
           <aside class="pe-side">
             <template v-if="tab === 'all'">
@@ -96,7 +98,7 @@
       </div>
     </Transition>
     <!-- 放在外面：从查看器打开时保存即关闭，撤销仍要能点 -->
-    <div ref="toastHost" class="pe-toast-host" :inert="confirmOpen">
+    <div ref="toastHost" class="pe-toast-host" :inert="confirmOpen || gpx?.confirming || gpx?.busy">
       <AlbumToast class="pe-toast" :notice="notice" :variant="!show && currentId ? 'viewer' : 'gallery'" />
     </div>
   </Teleport>
@@ -123,6 +125,7 @@ import {
   type FavoriteChange, type FavoritePlace, type FavoriteSummary, type LatLng, type UnplacedGroup,
 } from '../../utils/placesApi'
 import FavoritePlacePane from './place/FavoritePlacePane.vue'
+import GpxPane from './gpx/GpxPane.vue'
 import GroupNamePane from './place/GroupNamePane.vue'
 import PlaceFillPane, { type FillEntry } from './place/PlaceFillPane.vue'
 import PlaceMap from './place/PlaceMap.vue'
@@ -142,17 +145,20 @@ const emit = defineEmits<{ (e: 'update:show', value: boolean): void }>()
 
 const store = usePhotosStore()
 
-type Tab = 'all' | 'unplaced' | 'favorites'
+type Tab = 'all' | 'unplaced' | 'favorites' | 'gpx'
 const TABS = computed<Array<{ value: Tab; label: string }>>(() => [
   { value: 'all', label: ui('全部') },
   { value: 'unplaced', label: ui('未标地点') },
   { value: 'favorites', label: ui('常用地点') },
+  { value: 'gpx', label: ui('GPX 轨迹') },
 ])
 const tab = ref<Tab>('all')
 /** 从查看器打开时的那张照片 */
 const currentId = ref<string | null>(null)
 type Pane = { refreshGroup?: (g: PlaceGroup) => void; currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
+const gpx = ref<InstanceType<typeof GpxPane> | null>(null)
+const activeStage = computed(() => tab.value === 'gpx' ? gpx.value?.stage : paneRef.value?.stage)
 const { notice, notify, clear: clearNotice } = useNotice(undefined, 10_000)
 const fail = (what: '撤销失败' | '移除失败' | '设置失败', e: unknown) => notify(placeFailure(what, e), true)
 /** 关闭后丢弃迟到的响应 */
@@ -173,10 +179,10 @@ watchPostEffect((cleanup) => {
   }
   if (!notice.value) return
   const map = tab.value === 'favorites'
-  const main = root.querySelector<HTMLElement>('.pe-main')!
+  const main = root.querySelector<HTMLElement>(tab.value === 'gpx' ? '.gx-main' : '.pe-main:not(.gx-main)')!
   const toast = host.querySelector<HTMLElement>('.pe-toast:last-child')
   if (!toast) return
-  const anchor = map ? main.querySelector('.pe-mid.is-map') : paneRef.value?.stage?.countRow
+  const anchor = map ? main.querySelector('.pe-mid.is-map') : activeStage.value?.countRow
   const position = () => {
     const box = root.getBoundingClientRect()
     const gap = window.innerHeight - box.bottom
@@ -215,7 +221,7 @@ watchPostEffect((cleanup) => {
 })
 let unlockScroll: (() => void) | null = null
 const keys = dialogKeys(() => rootRef.value, () => {
-  if (!paneRef.value?.stage?.unzoom()) tryClose()
+  if (!activeStage.value?.unzoom()) tryClose()
 })
 
 watch(() => props.show, (open) => {
@@ -291,15 +297,31 @@ function start() {
 }
 
 function close() {
+  const last = gpx.value?.lastSave
+  if (last && !notice.value) {
+    notify(ui('已给 {0} 张照片填上位置', last.ids.length), false, {
+      label: ui('撤销'),
+      run: () => void undo(() => restoreFill(last.previous), onTrackChanged),
+    })
+  }
   emit('update:show', false)
 }
-const tryClose = () => guard(close)
+const tryClose = () => guard(close, true)
+
+// 保存或撤销会改变照片分组，下次进入「未标地点」时重读。
+function onTrackChanged() {
+  entry.value = null
+  extraEntry.value = null
+  unplaced.value = []
+  void loadFavorites()
+  void loadGroups(openToken)
+}
 
 // ---- 键盘 ----
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
 function onWindowKeydown(e: KeyboardEvent) {
-  if (!props.show || confirmOpen.value) return
+  if (!props.show || confirmOpen.value || gpx.value?.confirming) return
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
@@ -310,8 +332,8 @@ function onWindowKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') return keys.onKey(e)
   if (!inside) e.stopPropagation()
   if (e.key === 'Tab') return trapTab(e)
-  const stage = paneRef.value?.stage
-  if (!stage || e.isComposing) return
+  const stage = activeStage.value
+  if (!stage || e.isComposing || (tab.value === 'gpx' && !t.closest?.('dialog[open]'))) return
   if (t.closest?.('input, select, textarea, [role="radiogroup"], .pe-map')) return
   // 焦点在按钮上时空格仍是按下那个按钮
   if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !t.closest?.('button')) {
@@ -347,9 +369,9 @@ const confirmOpen = ref(false)
 let pendingAction: (() => void) | null = null
 
 /** 有未保存的修改时先问一声 */
-function guard(action: () => void) {
-  if (paneRef.value?.isSaving()) return
-  if (!paneRef.value?.isDirty()) return action()
+function guard(action: () => void, closing = false) {
+  if (paneRef.value?.isSaving() || gpx.value?.busy || gpx.value?.confirming) return
+  if (!paneRef.value?.isDirty() && !(closing && gpx.value?.dirty)) return action()
   pendingAction = action
   confirmOpen.value = true
 }
@@ -381,6 +403,7 @@ function openTab(t: Tab) {
   tab.value = t
   adding.value = false
   selectName.value = false
+  if (t === 'gpx') return
   if (t === 'unplaced') {
     if (!entry.value) void openUnplaced(openToken, null)
   } else if (t === 'favorites') favoriteId.value = favorites.value[0]?.id ?? null

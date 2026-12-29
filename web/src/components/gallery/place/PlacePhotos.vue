@@ -5,16 +5,20 @@
       <button type="button" class="pe-map-action pe-expand" :aria-expanded="expanded" :aria-label="expandLabel" @click="expanded = !expanded">{{ expandLabel }}</button>
     </div>
     <div v-show="!expanded" ref="countRow" class="pe-count-row">
-      <span>{{ isEnglish ? `${picked.size} selected` : `已选 ${picked.size} 张` }}</span>
-      <button type="button" class="pe-link" :aria-label="allPicked ? ui('取消全选') : ui('全选')" @click="toggleAll">{{ allPicked ? ui('取消全选') : ui('全选') }}</button>
+      <slot name="selection">
+        <span>{{ isEnglish ? `${picked.size} selected` : `已选 ${picked.size} 张` }}</span>
+        <button type="button" class="pe-link" :aria-label="allPicked ? ui('取消全选') : ui('全选')" @click="toggleAll">{{ allPicked ? ui('取消全选') : ui('全选') }}</button>
+      </slot>
     </div>
     <div v-show="!expanded" ref="grid" class="pe-grid">
       <div v-for="(item, i) in photos" :key="item.id" class="pe-tile">
-        <button type="button" class="pe-select-photo" :aria-label="isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`" :aria-description="item.note" :aria-pressed="picked.has(item.id)"
-          @click="wanted = item.id; toggle(item.id)" @dblclick="open(item.id)">
+        <button type="button" class="pe-select-photo" :aria-label="item.disabled ? item.tip : isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`"
+          :aria-description="item.note" :aria-disabled="item.disabled || undefined" :aria-pressed="item.disabled ? undefined : picked.has(item.id)"
+          :class="{ located: trackView && wanted === item.id }" v-tooltip.bottom="item.tip"
+          @click="toggle(item.id, true)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
           <slot name="caption" :item="item"><span v-if="item.different" class="pe-thumb-name">{{ item.name || ui(UNNAMED_PLACE) }}</span></slot>
-          <span v-if="picked.has(item.id)" class="pe-check" aria-hidden="true">✓</span>
+          <span v-if="picked.has(item.id) || (trackView && !item.disabled)" class="pe-check" aria-hidden="true">{{ picked.has(item.id) ? '✓' : '' }}</span>
         </button>
         <button type="button" class="pe-zoom" :aria-label="ui('看大图')" v-tooltip="ui('看大图')" @click="open(item.id)">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg>
@@ -37,14 +41,14 @@
       </template>
       <template #strip-top>
         <div class="pe-count-row">
-          <button type="button" class="pe-link" :aria-pressed="picked.has(photoId)" :aria-label="ui('选择当前照片')" @click="toggle(photoId)">{{ picked.has(photoId) ? ui('取消选择') : ui('选择此照片') }}</button>
+          <button v-if="!current?.disabled" type="button" class="pe-link" :aria-pressed="picked.has(photoId)" :aria-label="ui('选择当前照片')" @click="toggle(photoId)">{{ picked.has(photoId) ? ui('取消选择') : ui('选择此照片') }}</button>
           <span>{{ isEnglish ? `${picked.size} selected` : `已选 ${picked.size} 张` }}</span>
         </div>
       </template>
       <template #thumb="{ photo, active }">
         <span class="pe-marks">
           <span v-if="byId.get(photo.id)?.different" class="pe-thumb-name" aria-hidden="true">{{ byId.get(photo.id)?.name || ui(UNNAMED_PLACE) }}</span>
-          <button type="button" class="pe-tick" :tabindex="active ? 0 : -1" :aria-pressed="picked.has(photo.id)" :aria-label="isEnglish ? `Select photo ${order.get(photo.id)! + 1}` : `选择第 ${order.get(photo.id)! + 1} 张`" @click="toggle(photo.id)">
+          <button v-if="!byId.get(photo.id)?.disabled" type="button" class="pe-tick" :tabindex="active ? 0 : -1" :aria-pressed="picked.has(photo.id)" :aria-label="isEnglish ? `Select photo ${order.get(photo.id)! + 1}` : `选择第 ${order.get(photo.id)! + 1} 张`" @click="toggle(photo.id)">
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
           </button>
         </span>
@@ -74,6 +78,8 @@ export interface PlacePhoto {
   different?: boolean
   /** 读屏补充说明，内容与 caption 插槽里显示的一致 */
   note?: string
+  tip?: string
+  disabled?: boolean
 }
 
 const props = defineProps<{
@@ -144,7 +150,9 @@ async function load(ids: string[]) {
 // ---- 勾选 ----
 const allPicked = computed(() => isAllSelected(new Set(order.value.keys()), picked.value))
 const toggleAll = () => { picked.value = toggleAllSelected(new Set(order.value.keys()), picked.value) }
-function toggle(id: string) {
+function toggle(id: string, focusPhoto = false) {
+  if (byId.value.get(id)?.disabled) return
+  if (focusPhoto) wanted.value = id
   const next = new Set(picked.value)
   if (!next.delete(id)) next.add(id)
   picked.value = next
@@ -152,7 +160,20 @@ function toggle(id: string) {
 
 const current = computed(() => props.photos[index.value])
 
+// 从示意图定位照片，只移动焦点，不改勾选。
+async function locate(id: string) {
+  const i = order.value.get(id)
+  if (i == null) return
+  expanded.value = false
+  wanted.value = id
+  await nextTick()
+  const button = grid.value?.children[i]?.querySelector<HTMLElement>('.pe-select-photo')
+  button?.focus({ preventScroll: true })
+  button?.scrollIntoView({ block: 'nearest' })
+}
+
 defineExpose({
+  locate,
   countRow,
   current,
   view: (id: string | null) => { wanted.value = id },

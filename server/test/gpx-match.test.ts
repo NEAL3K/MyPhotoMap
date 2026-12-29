@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GpxError, MAX_GPX_POINTS, matchTrack, parseGpx } from '../../web/src/utils/gpx'
-import { alignClock, cameraKey, hasReliableTime, matchPhoto, type CameraClock } from '../../web/src/utils/gpxPhotos'
+import { alignClock, cameraKey, hasReliableTime, keepReady, matchPhoto, trackPhotos, type CameraClock } from '../../web/src/utils/gpxPhotos'
 import { timeMayBeFromName } from '../src/services/captureTime'
 import type { Photo } from '../../web/src/stores/photos'
 
@@ -82,6 +82,28 @@ describe('照片对时', () => {
   const track = parseGpx(gpx(seg(pt(0), pt(60), pt(120))))
   const reason = (p: Photo, c = clock()) => { const m = matchPhoto(p, track, c, 2 * MIN); return m === null || m.ok ? 'ok' : m.why }
 
+  it('按轨迹首尾日期各留一天，文件日期可列出但不能填；更远的日期不进列表', () => {
+    const rows = [13, 14, 15, 16, 17, 18].map(day => photo({ id: String(day), dateTaken: `2032-03-${day}T09:00:00.000` }))
+    const file = photo({ id: 'file', timeFromFile: 1 })
+    const items = [...rows, file, photo({ dateTaken: undefined })]
+    assert.deepEqual(trackPhotos(items, track).map(p => p.id), ['14', '15', '16', 'file'])
+    const reversed = parseGpx(gpx(seg(pt(86400)), seg(pt(0))))
+    assert.deepEqual(trackPhotos(items, reversed).map(p => p.id), ['14', '15', '16', '17', 'file'])
+    assert.equal(reason(file), 'time')
+    assert.equal(reason(rows[1]), 'outside')
+  })
+  it('校时不扩大勾选，失效后再恢复也要重新选', () => {
+    const photos = [...'abcd'].map(id => photo({ id })).concat(photo({ id: 'e', tzOffset: null }), photo({ id: 'f', locationName: '湖边' }))
+    const ready = (c: CameraClock) => new Set(photos.filter(p => reason(p, c) === 'ok').map(p => p.id))
+    const first = ready(clock()), more = ready(clock({ zone: '+08:00' }))
+    assert.equal(first.size, 4)
+    assert.equal(more.size, 5)
+    assert.equal(keepReady(new Set(), first).size, 0)
+    const three = new Set(['a', 'b', 'c'])
+    assert.deepEqual(keepReady(three, more), three)
+    assert.deepEqual(keepReady(keepReady(more, first), more), first)
+    assert.equal(keepReady(three, ready(clock({ seconds: 61 }))).size, 0)
+  })
   it('照片自己的时区优先，没有才用给相机选的，没选不猜', () => {
     const m = matchPhoto(photo(), track, clock({ zone: '+01:00' }), 2 * MIN)
     assert.ok(m?.ok && m.at === T0 + 60_000)
