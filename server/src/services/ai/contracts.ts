@@ -39,8 +39,12 @@ export type AiAction = 'pause' | 'resume' | 'retry' | 'cancel'
 export type AiState = { address: string; configured: boolean; source: 'auto' | 'env' | 'manual' | 'none'
   immich: ReturnType<typeof immichStatus>; tasks: AiStatus[] }
 export type ModelDownload = Pick<AiModel, 'task' | 'modelName' | 'revision'> & { accepted?: boolean }
+export const modelSourceRoles = ['detection', 'recognition', 'orientation', 'model'] as const
+export type ModelSource = { role: typeof modelSourceRoles[number]; source: string }
 export type ModelInfo = Omit<ModelDownload, 'accepted'> & {
   source: string; license: string; requiresAcceptance: boolean; ready: boolean; downloadable: boolean
+  /** 多个来源的仓库主页，仅供展示。缺省时使用 source，不参与下载参数、缓存键或模型身份。 */
+  sources?: ModelSource[]
   bytes: number; downloadedBytes: number; status: 'missing' | 'downloading' | 'ready' | 'paused' | 'failed'; error: string | null
 }
 /**
