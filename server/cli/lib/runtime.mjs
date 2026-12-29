@@ -26,7 +26,10 @@ function pidAlive(pid) {
  * 返回 { running: true, port, token, pid, startedAt } 或 { running: false, reason }。
  * 文件不存在、进程已不在、/health 不通或不是 MyPhotoMap，都算没有运行（运行信息文件是遗留的）
  */
-export async function discover() {
+export async function discover(checkHealth = async (port) => {
+  const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(3000), redirect: 'error' })
+  return { ok: res.ok, body: await res.json() }
+}) {
   const file = runtimeFile()
   let info
   try {
@@ -34,14 +37,13 @@ export async function discover() {
   } catch (e) {
     return { running: false, reason: e && e.code === 'ENOENT' ? '没有找到运行信息文件' : '运行信息文件无法读取', file }
   }
-  if (!info || !Number.isInteger(info.port) || typeof info.token !== 'string' || !Number.isInteger(info.pid)) {
+  if (!info || !Number.isInteger(info.port) || info.port < 1 || info.port > 65535 || typeof info.token !== 'string' || !Number.isInteger(info.pid) || info.pid <= 0) {
     return { running: false, reason: '运行信息文件格式不对', file }
   }
   if (!pidAlive(info.pid)) return { running: false, reason: `运行信息文件是遗留的，进程 ${info.pid} 已不存在`, file }
   try {
-    const res = await fetch(`http://127.0.0.1:${info.port}/health`, { signal: AbortSignal.timeout(3000) })
-    const body = await res.json()
-    if (!res.ok || body?.status !== 'ok' || !('photosPath' in body)) return { running: false, reason: `端口 ${info.port} 上的服务不是 MyPhotoMap`, file }
+    const { ok, body } = await checkHealth(info.port)
+    if (!ok || body?.status !== 'ok' || !('photosPath' in body)) return { running: false, reason: `端口 ${info.port} 上的服务不是 MyPhotoMap`, file }
     return { running: true, port: info.port, token: info.token, pid: info.pid, startedAt: info.startedAt ?? null, health: body, file }
   } catch {
     return { running: false, reason: `连不上端口 ${info.port}（软件可能刚退出）`, file }

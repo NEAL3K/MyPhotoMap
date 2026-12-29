@@ -20,6 +20,7 @@ import { placesRouter } from './routes/places'
 import { librariesRouter } from './routes/libraries'
 import { fsRouter } from './routes/fs'
 import { albumsRouter } from './routes/albums'
+import { assistantRouter } from './routes/assistant'
 import { albumBackdropRouter } from './routes/albumBackdrop'
 import { presetsRouter } from './routes/presets'
 import { suggestionsRouter } from './routes/suggestions'
@@ -113,6 +114,7 @@ app.use('/api/places', placesRouter)
 app.use('/api/libraries', librariesRouter)
 app.use('/api/fs', fsRouter)
 app.use('/api/albums', albumsRouter)
+app.use('/api/assistant', assistantRouter)
 app.use('/api/album-backdrop-tuning', albumBackdropRouter)
 app.use('/api/presets', presetsRouter)
 app.use('/api/suggestions', suggestionsRouter)

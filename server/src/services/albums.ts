@@ -140,16 +140,20 @@ function pickPreviewIds(where: string, params: unknown[], cover: string | null):
   return [cover, ...spread(pool, 2)]
 }
 
-function summarize(row: AlbumRow): AlbumSummary {
-  const db = getDB()
-  const filter = parseStoredFilter(row.filter)
-  const m = membershipSql(row.id, filter)
-  const stat = db
+export function scopeStats(m: ReturnType<typeof membershipSql>) {
+  return getDB()
     .prepare(
       `SELECT COUNT(*) AS n, COALESCE(SUM(p.isFinal), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo
        FROM photos p WHERE ${m.where}`,
     )
     .get(...m.params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
+}
+
+function summarize(row: AlbumRow): AlbumSummary {
+  const db = getDB()
+  const filter = parseStoredFilter(row.filter)
+  const m = membershipSql(row.id, filter)
+  const stat = scopeStats(m)
   const topCities = db
     .prepare(
       `SELECT p.city AS city, COUNT(*) AS count FROM photos p WHERE ${m.where} AND NULLIF(p.city, '') IS NOT NULL
@@ -498,9 +502,7 @@ export function previewFilter(input: unknown): {
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0 || limit > 1000) throw new ApiError(400, 'limit 必须是 0 到 1000 之间的整数')
   const { where, params } = scope
   const db = getDB()
-  const stat = db
-    .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(p.isFinal), 0) AS edited, MIN(${DAY_SQL()}) AS dFrom, MAX(${DAY_SQL()}) AS dTo FROM photos p WHERE ${where}`)
-    .get(...params) as { n: number; edited: number; dFrom: string | null; dTo: string | null }
+  const stat = scopeStats(scope)
 
   let sample: BriefPhoto[] = []
   if (limit > 0 && stat.n > 0) {

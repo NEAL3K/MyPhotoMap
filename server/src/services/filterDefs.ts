@@ -1,4 +1,4 @@
-import { hourOf } from './days'
+import { hourOf } from './days.ts'
 
 /**
  * 照片分类与名称的唯一规则：焦段区间、光线时段、构图、相机/镜头显示名。
