@@ -74,6 +74,7 @@ const SILENT: Record<string, string> = {
   'POST /api/libraries/preview-mode/eviction-estimate': '只读：预估清理量',
   'POST /api/libraries/geocode/estimate': '只读：预估额度',
   'POST /api/libraries/scan-errors/reveal': '只在系统文件管理器里选中文件',
+  'POST /api/picks/reveal': '只在系统文件管理器里选中已核实的选片文件',
   'POST /api/libraries/open': '只打开文件夹',
   'DELETE /api/libraries/orphan-cache': '只删没有照片对应的缓存文件，照片和设置不变；占用统计重算后自己通知（storage-changed）',
   'POST /api/trash/delete': '后台任务：任务事件推进度，删完由任务通知照片、相册、建议和垃圾桶（trash.test.ts）',

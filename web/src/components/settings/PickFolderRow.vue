@@ -1,15 +1,26 @@
 <template>
   <div class="row pf-row">
     <div class="row-text">
-      <span class="row-label">{{ ui('选片夹') }}</span><HelpTip :text="help" />
+      <span class="row-label">{{ ui('存放位置') }}</span><HelpTip :text="help" />
       <p v-if="error" class="desc is-error" role="alert">{{ error }}</p>
       <p v-else-if="pickFolder" class="desc pf-path">
         <span v-tooltip.overflow="toDisplayPath(pickFolder)">{{ toDisplayPath(pickFolder) }}</span>
         <button type="button" class="pf-change" :disabled="busy" @click="openPicker">{{ ui('更改') }}</button>
       </p>
     </div>
-    <SegmentedControl :aria-label="ui('选片夹')" :options="options" :model-value="current" :disabled="busy || current === null"
+    <SegmentedControl :aria-label="ui('存放位置')" :options="options" :model-value="current" :disabled="busy || current === null"
       @update:model-value="choose" />
+  </div>
+  <div class="row pf-row">
+    <div class="row-text">
+      <span class="row-label">{{ ui('格式偏好') }}</span><HelpTip :text="[ui('仅有一种格式时，加入现有格式。')]" />
+    </div>
+    <PickModeControl :model-value="pickMode" @update:model-value="rememberMode" />
+  </div>
+  <div v-if="pickExample" class="example">
+    <span class="desc">{{ ui('示例') }}</span>
+    <div>{{ toDisplayPath(pickExample.source) }}</div>
+    <div>→ {{ toDisplayPath(pickExample.target) }}</div>
   </div>
   <Teleport to="body">
     <DialogShell v-if="picking" class="pick-shell" :title="ui('选择选片夹')" :width="620" :busy="busy" @close="picking = false">
@@ -26,7 +37,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { ui } from '../../composables/uiText'
 import { displayError } from '../../locales/errors'
-import { loadPickFolder, pickFolder, savePickFolder } from '../../composables/picks'
+import PickModeControl from '../gallery/PickModeControl.vue'
+import { linkWarning, loadPickFolder, pickExample, pickFolder, pickMode, rememberMode, savePickFolder } from '../../composables/picks'
 import { toDisplayPath } from '../../utils/libraryName'
 import DialogShell from '../album/DialogShell.vue'
 import FolderPicker from '../library/FolderPicker.vue'
@@ -40,6 +52,7 @@ const help = computed(() => [
   ui('原图旁：放入每张原图所在文件夹下的 picked'),
   ui('指定文件夹：须和原图在同一个磁盘，按原文件夹的层级分开存放'),
   ui('只影响以后加入的照片，已加入的留在原处'),
+  linkWarning(),
 ])
 const current = computed(() => (pickFolder.value === undefined ? null : pickFolder.value ? 'folder' : 'beside'))
 
@@ -76,6 +89,7 @@ async function save(folder: string | null) {
 }
 
 onMounted(async () => {
+  if (pickFolder.value !== undefined) return
   try {
     await loadPickFolder()
   } catch (e) {
@@ -89,6 +103,8 @@ onMounted(async () => {
 /* 路径只在指定文件夹时有，行高按两行预留，切换时下面的设置不移动 */
 .settings-dialog .pf-row { min-height: 74px; box-sizing: border-box; }
 
+.example { font-size: var(--sd-fs-body); line-height: 1.6; overflow-wrap: anywhere; padding-top: 12px; }
+.pf-row :deep(.seg-btn) { min-height: 32px; }
 .pf-path { display: flex; gap: 8px; min-width: 0; }
 .pf-path span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -132,7 +148,7 @@ onMounted(async () => {
   .pf-row .row-text { flex: 1 0 100%; }
 }
 
-@media (max-width: 360px) {
-  .pf-row :deep(.seg-btn) { padding-inline: 8px; font-size: 14px; }
+@media (max-width: 450px) {
+  .pf-row :deep(.seg-btn) { padding-inline: 5px; font-size: var(--sd-fs-body); }
 }
 </style>

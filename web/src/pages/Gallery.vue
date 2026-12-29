@@ -14,7 +14,7 @@
       <div class="sky-band-stars"></div>
     </div>
 
-    <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
+    <!-- 工具栏滚出屏幕后固定在右上角的图标 -->
     <GalleryQuickActions :show="toolbarAway && !scopeError" :filter-open="floating" :filter-count="activeDimCount"
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending" :trash-count="trash.count"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
@@ -89,6 +89,9 @@
                 </svg>
                 {{ loading ? ui('加载中…') : ui('刷新') }}
               </button>
+              <RouterLink to="/gallery/picks" class="pill picks-link" :aria-label="ui('选片夹')">
+                <PickIcon added width="16" height="16" />{{ ui('选片夹') }}
+              </RouterLink>
               <RouterLink to="/gallery/trash" class="pill trash-pill" v-tooltip.bottom="ui('垃圾桶')" :aria-label="trashLabel(trash.count)">
                 <TrashIcon width="16" height="16" />
                 <span v-if="trash.count" class="filter-dot" aria-hidden="true">{{ trash.count }}</span>
@@ -265,7 +268,7 @@
     </SelectionBar>
     <ConfirmDialog v-if="pendingIds" :title="ui('把 {0} 张照片放进垃圾桶？', pendingIds.length)" :confirm-label="ui('放进垃圾桶')"
       danger skip-id="trash.put" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
-    <AlbumToast :notice="notice" variant="gallery" />
+    <AlbumToast :notice="notice" variant="gallery" :style="selectionHeight ? { bottom: selectionHeight + 36 + 'px' } : undefined" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
     <AlbumMenu v-if="cardMenu" :key="cardMenu.id" :items="cardMenu.items" :x="cardMenu.x" :y="cardMenu.y"
@@ -287,10 +290,18 @@
   </div>
 </template>
 
+<script lang="ts">
+// 临时保留从画廊进入选片夹前的阅读位置和勾选，不向网址或本地存储写入照片编号。
+let beforePicks: {
+  position: unknown; url: string; y: number; ascending: boolean; bar: boolean
+  selecting: boolean; selection: ReadonlySet<string>; focus: 'batch' | 'link'
+} | undefined
+</script>
+
 <script setup lang="ts">
 import { ui, uiLabel, isEnglish, dayNumber, monthName, photoCountText, filterLabel, trashLabel } from '../composables/uiText'
-import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { onMounted, onBeforeUnmount, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
+import { RouterLink, useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
@@ -311,6 +322,7 @@ import PhotoHeatmap from '../components/gallery/PhotoHeatmap.vue'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
+import PickIcon from '../components/gallery/PickIcon.vue'
 import PickDialog from '../components/gallery/PickDialog.vue'
 import MonthSidebar from '../components/gallery/MonthSidebar.vue'
 import { useReadingPosition } from '../components/gallery/useReadingPosition'
@@ -350,6 +362,8 @@ markIrisPlayed()
 
 const route = useRoute()
 const router = useRouter()
+const back = beforePicks?.position === history.state.position && beforePicks?.url === route.fullPath ? beforePicks : undefined
+beforePicks = undefined
 const store = usePhotosStore()
 const trash = useTrashStore()
 const photos = computed(() => store.items)
@@ -379,7 +393,7 @@ const linkError = computed(() => {
   return filter instanceof Error ? uiLabel(filter.message) : ''
 })
 const activeFilter = ref<PhotoFilter>(routeFilter.value instanceof Error ? {} : routeFilter.value)
-const barOpen = ref(!isFilterEmpty(activeFilter.value))
+const barOpen = ref(back?.bar ?? !isFilterEmpty(activeFilter.value))
 const filterBarRef = ref<InstanceType<typeof GalleryFilterBar> | null>(null)
 const createOpen = ref(false)
 
@@ -642,7 +656,7 @@ const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ?
 const lang = ref<'zh' | 'en'>('zh')
 
 // 排序方向状态（false = 倒序，true = 正序）
-const sortAscending = ref(false)
+const sortAscending = ref(back?.ascending ?? false)
 
 function toggleSortOrder() {
   sortAscending.value = !sortAscending.value
@@ -673,7 +687,7 @@ onMounted(() => {
   if (probeRef.value) registerGroupEl(probeRef.value)
   gridReady.value = true
 })
-onUnmounted(() => {
+onBeforeUnmount(() => {
   if (probeRef.value) unregisterGroupEl(probeRef.value)
 })
 
@@ -770,8 +784,8 @@ async function onViewerExit(lastId: string) {
 
 // ---- 选择模式：批量加入 / 移出相册 ----
 // 选择以「卡片」为单位，键是卡片封面照片的 id：一组连拍 / 包围曝光是一张卡片，选中它就选中全部成员
-const selectMode = ref(false)
-const selected = ref<ReadonlySet<string>>(new Set())
+const selectMode = ref(back?.selecting ?? false)
+const selected = ref<ReadonlySet<string>>(back?.selection ?? new Set())
 const EMPTY_KEYS: ReadonlySet<string> = new Set()
 const picker = ref<'add' | 'remove' | null>(null)
 const { notice, notify, clear: clearNotice } = useNotice()
@@ -827,7 +841,38 @@ function openPicks() {
 }
 function onPicksAdded() {
   pickOpen.value = false
-  notify(ui('已加入选片夹'))
+  notify(ui('已加入选片夹'), false, { label: ui('查看'), run: () => {
+    pickButton.value?.focus({ preventScroll: true })
+    void router.push('/gallery/picks')
+  } })
+}
+onBeforeRouteLeave((to, from) => {
+  if (to.path !== '/gallery/picks') return
+  beforePicks = {
+    position: history.state.position, url: from.fullPath, y: window.scrollY, ascending: sortAscending.value,
+    bar: barOpen.value, selecting: selectMode.value, selection: selected.value,
+    focus: document.activeElement === pickButton.value ? 'batch' : 'link',
+  }
+})
+if (back) {
+  const restore = async () => {
+    await nextTick()
+    window.scrollTo({ top: back.y, behavior: 'instant' })
+    if (back.focus === 'batch' && pickButton.value && !pickButton.value.disabled) {
+      pickButton.value.focus({ preventScroll: true })
+      return
+    }
+    const link = document.querySelector<HTMLElement>('.toolbar .picks-link')
+    link?.focus({ preventScroll: true })
+  }
+  // 固定入口在 IntersectionObserver 回报工具栏已滚走后才挂载。
+  watch(toolbarAway, away => {
+    if (away && document.activeElement?.matches('.toolbar .picks-link')) {
+      document.querySelector<HTMLElement>('.qa .picks-link')?.focus({ preventScroll: true })
+    }
+  }, { flush: 'post' })
+  if (hasActiveFilter.value) watch(matchedIds, restore, { once: true, flush: 'post' })
+  else onMounted(restore)
 }
 // 操作条随窗口宽度和语言换行，底部留出它的高度，不遮住最后一排照片
 const pickButton = ref<HTMLButtonElement>()
@@ -1250,6 +1295,9 @@ main {
   color: var(--g-text-muted);
 }
 
+.toolbar a { text-decoration: none; min-height: 34px; }
+.toolbar a:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
+
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -1270,14 +1318,14 @@ main {
 .gallery-page.nav-film {
   --qa-top: 84px;
   --qa-right: 72px;
-  --pin-right-space: 132px;
+  --pin-right-space: 220px;
 }
 
 @media (max-width: 1100px) {
   .gallery-page.nav-ruler {
     --qa-top: 84px;
     --qa-right: 72px;
-    --pin-right-space: 132px;
+    --pin-right-space: 220px;
   }
 }
 
@@ -1285,11 +1333,11 @@ main {
   .gallery-page.nav-classic {
     --qa-top: 84px;
     --qa-right: 72px;
-    --pin-right-space: 132px;
+    --pin-right-space: 220px;
   }
 }
 
-/* 很窄时固定行和三个图标并排放不下：固定行移到图标下面 */
+/* 很窄时固定行和图标并排放不下：固定行移到图标下面 */
 @media (max-width: 640px) {
   .gallery-page :deep(.sel-bar) { gap: 6px; padding-inline: 8px; }
   .gallery-page :deep(.sel-bar .pill) { padding-inline: 8px; font-size: 14px; }

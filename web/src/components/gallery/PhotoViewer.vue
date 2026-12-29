@@ -2,7 +2,7 @@
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
-                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
+                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :pick-files="pickGroup?.files" :group-sequences="groupSequences" :open-from="openFrom"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #actions>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
@@ -29,8 +29,8 @@
                     </button>
                 </template>
                 <template #icons-after>
-                    <button v-if="!review" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? ui('已加入选片夹') : ui('加入选片夹')"
-                        :aria-label="inPicks ? ui('已加入选片夹') : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
+                    <button v-if="!review" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')"
+                        :aria-label="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
                         <PickIcon :added="inPicks" />
                     </button>
                     <button class="icon-btn" :class="{ active: infoOpen }"
@@ -251,7 +251,7 @@ import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import PickIcon from './PickIcon.vue'
-import { addPicks, picked, usePicked } from '../../composables/picks'
+import { addPicks, picked, pickedLabel, usePicked, pickName, type PickItem } from '../../composables/picks'
 import { displayError } from '../../locales/errors'
 import { useNotice } from '../../composables/useNotice'
 import { copyText } from '../../utils/copyText'
@@ -284,6 +284,7 @@ import { useMotion } from '../../composables/motion'
 
 const props = defineProps<{
     review?: boolean
+    pickGroup?: { folder: string; files: ReadonlyMap<string, PickItem> }
     reviewBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
@@ -511,7 +512,8 @@ const shortcutRows = computed(() => {
     const scope = SCOPES.find((x) => x.id === 'viewer')!
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
-            if (r.id === 'viewer.pick' && props.review) return []
+            if (props.review && ['viewer.pick', 'viewer.trash', 'viewer.undoTrash'].includes(r.id)) return []
+            if (r.id === 'viewer.source' && pick.value && !(pick.value.jpg && pick.value.raw)) return []
             const a = getAction(r.id)
             const desc = isEnglish.value
                 ? [uiLabel(a.label), a.hint && uiLabel(a.hint)].filter(Boolean).join(' · ')
@@ -559,11 +561,11 @@ function onKeydown(e: KeyboardEvent) {
         infoOpen.value = !infoOpen.value
     }
     else if (albumPickerOpen.value && matches(e, 'viewer.source')) return
-    else if (matches(e, 'viewer.trash')) {
+    else if (!props.review && matches(e, 'viewer.trash')) {
         if (albumPickerOpen.value || e.repeat) return
         askTrash()
     }
-    else if (matches(e, 'viewer.undoTrash')) {
+    else if (!props.review && matches(e, 'viewer.undoTrash')) {
         if (albumPickerOpen.value || e.repeat || !canUndo.value) return
         void undoTrash()
     }
@@ -611,6 +613,7 @@ function infoLabel(label: string) {
 
 type InfoRow = { label: string; value: string }
 
+const pick = computed(() => props.photoId ? props.pickGroup?.files.get(props.photoId) : undefined)
 const fileName = computed(() => {
     const key = photo.value?.storageKey
     return key ? key.split('/').pop() || key : photo.value?.title || ''
@@ -623,7 +626,7 @@ const ownTitle = computed(() => {
     const t = photo.value?.title
     return t && t !== fileName.value && t !== fileStem.value ? t : ''
 })
-const heading = computed(() => ownTitle.value || (photo.value?.fileKind === 'jpg+raw' ? fileStem.value : fileName.value))
+const heading = computed(() => pick.value ? pickName(pick.value) : ownTitle.value || (photo.value?.fileKind === 'jpg+raw' ? fileStem.value : fileName.value))
 
 // t 是 localDay.ts 给出的钟点；认不出时显示原文
 function formatDateTime(t: Date | null, raw?: string | null) {
@@ -662,10 +665,10 @@ const basicRows = computed<InfoRow[]>(() => {
     const h = p.shotHeight || p.height || exif.ImageHeight
     return compactRows([
         // 旧记录没有扫描根目录，不显示这一行
-        ['图库', p.scanRoot ? libraryName(p.scanRoot) : ''],
+        ['图库', !pick.value && p.scanRoot ? libraryName(p.scanRoot) : ''],
         ['路径', folderPath.value],
         // JPG、RAW 都有的照片在「文件」一组里分别列出
-        ['文件名', ownTitle.value && p.fileKind !== 'jpg+raw' ? fileName.value : ''],
+        ['文件名', !pick.value && ownTitle.value && p.fileKind !== 'jpg+raw' ? fileName.value : ''],
         ['文件大小', p.fileKind === 'jpg+raw' ? '' : formatPhotoFileSize(p.fileSize)],
         ['分辨率', w && h ? `${w} × ${h}` : ''],
         ['像素', w && h ? `${((w * h) / 1e6).toFixed(2)} MP` : ''],
@@ -692,14 +695,15 @@ const fileRows = computed(() => {
     const f = files.value
     if (photo.value?.fileKind !== 'jpg+raw' || !f) return []
     const rows: { name: string; size: string; note: string }[] = []
-    if (f.jpg) rows.push({ name: f.jpg.name, size: formatPhotoFileSize(f.jpg.size ?? undefined), note: '' })
-    if (f.raw) rows.push({ name: f.raw.name, size: formatPhotoFileSize(f.raw.size ?? undefined), note: rawFileNote.value })
+    if (f.jpg && (!pick.value || pick.value.jpg)) rows.push({ name: f.jpg.name, size: formatPhotoFileSize(f.jpg.size ?? undefined), note: '' })
+    if (f.raw && (!pick.value || pick.value.raw)) rows.push({ name: f.raw.name, size: formatPhotoFileSize(f.raw.size ?? undefined), note: rawFileNote.value })
     return rows
 })
 
 // ---- 路径与复制 ----
 // storageKey 本身就是绝对路径；JPG 和同名 RAW 一定在同一个文件夹（见后端的配对规则）
 const folderKey = computed(() => {
+    if (props.pickGroup) return props.pickGroup.folder + '/'
     const key = photo.value?.storageKey ?? ''
     return key.slice(0, key.lastIndexOf('/') + 1)
 })
@@ -712,6 +716,13 @@ const folderPath = computed(() => {
 const copyTargets = computed<{ label: string; path: string }[]>(() => {
     const p = photo.value
     if (!p?.storageKey) return []
+    if (pick.value) {
+        const { jpg, raw } = pick.value
+        return [
+            ...(jpg ? [{ label: 'JPG', path: toDisplayPath(folderKey.value + jpg) }] : []),
+            ...(raw ? [{ label: 'RAW', path: toDisplayPath(folderKey.value + raw) }] : []),
+        ]
+    }
     const own = toDisplayPath(p.storageKey)
     if (p.fileKind !== 'jpg+raw') return [{ label: '', path: own }]
     const raw = files.value?.raw?.name

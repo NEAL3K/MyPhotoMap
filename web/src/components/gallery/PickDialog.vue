@@ -3,7 +3,7 @@
     <template #title><HelpTip :text="pickHelp()" /></template>
     <p class="count">{{ photoCountText(photos.length) }}</p>
     <div class="settings-dialog">
-      <SegmentedControl :aria-label="ui('格式偏好')" :options="options" v-model="mode" :disabled="busy" @keydown="move" />
+      <PickModeControl v-model="mode" :busy="busy" />
     </div>
     <div v-if="failed || error" class="problems" role="alert">
       <p v-if="error">{{ ui('加入失败：{0}', displayError(error)) }}</p>
@@ -25,18 +25,15 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { photoCountText, ui } from '../../composables/uiText'
 import { displayError } from '../../locales/errors'
-import { addPicks, pickHelp, pickMode, type PickMode, type PickProblem } from '../../composables/picks'
+import { addPicks, rememberMode, pickHelp, pickMode, type PickMode, type PickProblem } from '../../composables/picks'
 import type { Photo } from '../../stores/photos'
-import SegmentedControl from '../settings/SegmentedControl.vue'
+import PickModeControl from './PickModeControl.vue'
 import HelpTip from '../settings/HelpTip.vue'
 import DialogShell from '../album/DialogShell.vue'
 
 const props = defineProps<{ photos: Photo[] }>()
 const emit = defineEmits<{ close: []; done: [] }>()
 
-const options = computed(() => [
-  { value: 'raw', label: ui('优先 RAW') }, { value: 'jpeg', label: ui('优先 JPEG') }, { value: 'both', label: ui('两种都要') },
-] as const)
 const mode = ref<PickMode>(pickMode.value)
 const busy = ref(false)
 const error = ref('')
@@ -51,15 +48,6 @@ function reset() {
 }
 watch(mode, reset)
 
-function move(e: KeyboardEvent) {
-  if (busy.value || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return
-  e.preventDefault()
-  const i = options.value.findIndex((o) => o.value === mode.value)
-  const btn = (e.currentTarget as HTMLElement).querySelectorAll('button')[(i + (e.key === 'ArrowRight' ? 1 : 2)) % 3]
-  btn.focus()
-  btn.click()
-}
-
 // 离开页面时停止发送后面的文件
 let write: AbortController | undefined
 onBeforeUnmount(() => write?.abort())
@@ -71,6 +59,7 @@ async function add() {
   write = new AbortController()
   try {
     problems.value = (await addPicks(props.photos, mode.value, write)).problems
+    rememberMode(mode.value)
     if (!problems.value.length) emit('done')
   } catch (e) {
     error.value = (e as Error).message

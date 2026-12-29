@@ -25,6 +25,9 @@
           <path v-else d="M12 5v14M19 12l-7 7-7-7" />
         </svg>
       </button>
+      <RouterLink to="/gallery/picks" class="qa-btn picks-link" v-tooltip.bottom="ui('选片夹')" :aria-label="ui('选片夹')">
+        <PickIcon added />
+      </RouterLink>
       <RouterLink to="/gallery/trash" class="qa-btn" v-tooltip.bottom="ui('垃圾桶')" :aria-label="trashLabel(trashCount)">
         <TrashIcon />
         <span v-if="trashCount" class="qa-count" aria-hidden="true">{{ trashCount }}</span>
@@ -36,9 +39,10 @@
 <script setup lang="ts">
 import { ui, filterLabel, trashLabel } from '../../composables/uiText'
 import { RouterLink } from 'vue-router'
+import PickIcon from './PickIcon.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
 
-/** 画廊工具栏滚出屏幕后固定在右上角的筛选、选择、排序、垃圾桶。位置由画廊页的 --qa-top / --qa-right 决定 */
+/** 画廊工具栏滚出屏幕后固定在右上角的筛选、选择、排序、选片夹、垃圾桶。位置由画廊页的 --qa-top / --qa-right 决定 */
 defineProps<{
   show: boolean
   filterOpen: boolean

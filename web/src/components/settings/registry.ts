@@ -55,7 +55,7 @@ export const categories: SettingsCategory[] = [
     items: [
       { title: '图库', keywords: ['重置', '清空', '数据库'] },
       { title: '成片文件夹', keywords: ['成片', '识别', '文件夹', '修图', '作品'] },
-      { title: '选片夹', keywords: ['选片', '硬链接', 'picked', '文件夹'] },
+      { title: '选片夹', keywords: ['选片', '硬链接', 'picked', '文件夹', '格式偏好', 'RAW', 'JPEG'] },
       { title: '缓存上限', keywords: ['缓存', '预览', '上限', '按需', '常驻', '空间'] },
       { title: '扫描线程', keywords: ['扫描', '线程', '并发', '速度', 'CPU'] },
       { title: 'HEIC 同时解码', keywords: ['HEIC', '解码', '内存', '扫描', '速度'] },

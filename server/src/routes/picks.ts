@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from 'express'
 import { requireToken } from '../middleware/auth'
-import { pickFolder, pickStatus, putPicks, setPickFolder } from '../services/picks'
+import { pickFolderInfo, pickDetails, pickStatus, putPicks, setPickFolder, verifiedPickTarget } from '../services/picks'
+import { revealFile } from '../utils/revealFile'
 import { broadcastEvent } from '../services/websocket'
 import { ApiError, route } from '../utils/apiError'
 
@@ -22,10 +23,17 @@ export async function changingLibrary<T>(change: () => Promise<T>) {
   finally { changing-- }
 }
 picksRouter.use(requireToken)
-picksRouter.get('/', route(async (_req, res) => res.json(await pickStatus())))
-picksRouter.get('/folder', route((_req, res) => res.json({ folder: pickFolder() })))
+picksRouter.get('/', route(async (req, res) => res.json(req.query.details === '1' ? await pickDetails() : await pickStatus())))
+picksRouter.post('/reveal', route(async (req, res) => {
+  const target = await verifiedPickTarget(req.body)
+  if (res.destroyed) return
+  await revealFile(target)
+  res.json({ ok: true })
+}))
+picksRouter.get('/folder', route((_req, res) => res.json(pickFolderInfo())))
 picksRouter.put('/folder', route(async (req, res) => {
-  res.json({ folder: await setPickFolder(req.body?.folder) })
+  await setPickFolder(req.body?.folder)
+  res.json(pickFolderInfo())
   broadcastEvent({ type: 'picks-changed' })
 }))
 picksRouter.post('/', route(async (req, res) => {

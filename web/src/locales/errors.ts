@@ -12,6 +12,7 @@ const messages = new Map([
   ['照片本来就在选片夹里', 'Photo is already inside the picks folder'],
   ['照片和选片夹不在同一个磁盘', 'Photo and picks folder are on different drives'],
   ['选片夹里的路径过长', 'Path in the picks folder is too long'],
+  ['无法核实选片文件', 'Could not verify the picked file'],
   ['找不到选片夹', 'Picks folder not found'],
   ['仅支持 RAW 和 JPEG', 'Only RAW and JPEG are supported'],
   ['请重新扫描图库，核实原片', 'Rescan the library to verify the original.'],

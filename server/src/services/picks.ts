@@ -114,12 +114,61 @@ async function verified<T extends Registered>(rows: T[]) {
   return valid
 }
 
-/** 已加入选片夹的照片 id。改过选片夹位置后，以前加入的仍算 */
+type PickLink = Registered & { id: string; scanRoot: string | null }
+type PickItem = { id: string; key: string; jpg?: string; raw?: string }
+
+// 用照片编号限定候选登记，去向只从库里读。旧位置不受当前设置影响。
+function registeredLinks(id?: string) {
+  const db = getDB()
+  const rows = db.prepare(`SELECT p.id,p.scanRoot,l.* FROM photos p
+    JOIN pick_links l ON l.source IN (p.storageKey,p.rawKey)
+    ${id ? 'WHERE p.id=?' : ''} ORDER BY l.target`).all(...(id ? [id] : [])) as PickLink[]
+  return rows.filter(r => r.scanRoot && safePickPath(r.source) && isPhotoInFolder(r.source, r.scanRoot) &&
+    (isJpegPath(r.source) || isRawPath(r.source)) && safePickPath(r.target))
+}
+
+function linkKey({ id, source, target, identity }: PickLink) {
+  return createHash('sha256').update(JSON.stringify([id, source, target, identity])).digest('hex')
+}
+
+/** 一次核对，同时供画廊标记和选片夹使用。每个实际目录内同一张照片只占一格。 */
+export async function pickDetails() {
+  const hasRecords = !!getDB().prepare('SELECT 1 FROM pick_links LIMIT 1').get()
+  const groups = new Map<string, { folder: string; items: Map<string, PickItem> }>()
+  for (const row of await verified(hasRecords ? registeredLinks() : [])) {
+    const folder = path.posix.dirname(row.target)
+    const key = pathCompareKey(folder)
+    let group = groups.get(key)
+    if (!group) groups.set(key, group = { folder, items: new Map() })
+    const item = group.items.get(row.id) ?? { id: row.id, key: linkKey(row) }
+    item[isRawPath(row.source) ? 'raw' : 'jpg'] = path.posix.basename(row.target)
+    group.items.set(row.id, item)
+  }
+  return {
+    hasRecords,
+    groups: Array.from(groups.values(), ({ folder, items }) => ({ folder, items: [...items.values()] })),
+  }
+}
+
 export async function pickStatus() {
-  const rows = getDB().prepare('SELECT 1 FROM pick_links LIMIT 1').get() ? getDB().prepare(`SELECT p.id,p.scanRoot,l.*
-    FROM photos p JOIN pick_links l ON l.source IN (p.storageKey,p.rawKey)`).all() as (Registered & { id: string; scanRoot: string })[] : []
-  const valid = await verified(rows.filter(r => r.scanRoot && safePickPath(r.source) && isPhotoInFolder(r.source, r.scanRoot)))
-  return [...new Set(valid.map(r => r.id))]
+  return [...new Set((await pickDetails()).groups.flatMap(g => g.items.map(item => item.id)))]
+}
+
+/** 打开位置前单独核对这条登记（含文件身份），等待期间若换库或登记改变也拒绝。 */
+export async function verifiedPickTarget(body: { id?: unknown; key?: unknown }) {
+  const { id, key } = body ?? {}
+  if (typeof id !== 'string' || !/^[a-f0-9]{40}$/.test(id) || typeof key !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(key) || Object.keys(body).length !== 2) throw new ApiError(400, '选片清单无效')
+  const find = () => registeredLinks(id).find(r => linkKey(r) === key)
+  const row = find()
+  if (!row || !(await verified([row])).length || !find()) throw new ApiError(409, '无法核实选片文件')
+  return row.target
+}
+
+export function pickFolderInfo() {
+  const folder = pickFolder()
+  const source = `${folder?.[0] ?? 'D'}:/Photos/Trip/001.JPG`
+  return { folder, example: { source, target: placeOf(source, folder).target } }
 }
 
 // 这些路径里哪些已经是库里的照片（含垃圾桶里的）

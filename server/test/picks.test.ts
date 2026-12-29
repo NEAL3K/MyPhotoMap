@@ -13,7 +13,7 @@ process.env.PHOTOMAP_DATA_DIR = path.join(home.dir, 'data')
 process.env.PHOTOS_BASE_PATH = lib
 for (const k of ['THUMBS_BASE_PATH','MINI_THUMBS_BASE_PATH','PREVIEWS_BASE_PATH','SCREEN_PREVIEWS_BASE_PATH']) delete process.env[k]
 const { prepareDB, getDB, closeDB } = await import('../src/db')
-const { pickColumns, pickVersion, pickFolder, pickStatus, planPicks, putPicks, pickScanFilter, setPickFolder } = await import('../src/services/picks')
+const { pickColumns, pickVersion, pickFolder, pickFolderInfo, pickDetails, verifiedPickTarget, pickStatus, planPicks, putPicks, pickScanFilter, setPickFolder } = await import('../src/services/picks')
 const { pickStamp, safePickPath, windowsLinks } = await import('../src/services/pickWindows')
 const { scanOnce } = await import('../src/services/scan')
 const { applyRelocate } = await import('../src/services/libraryRelocate')
@@ -39,6 +39,23 @@ function choose(...names: string[]) {
 }
 // 原图旁的去向
 const beside = (p: string) => file(p).replace(/[^/]+$/, 'picked/$&')
+test('选片夹的格式看已核实的文件，不受当前偏好影响；画廊按照片去重', async () => {
+  const { pickDetails, pickMode, pickFormat, picked, pickedLabel } = await import('../../web/src/composables/picks')
+  const item = { id: 'one', key: 'a', raw: '001.ARW' }
+  const other = { id: 'one', key: 'b', jpg: '001.JPG' }
+  pickMode.value = 'jpeg'
+  pickDetails.value = { hasRecords: true, groups: [{ folder: 'A', items: [item] }] }
+  assert.equal(pickFormat(item), 'RAW')
+  assert.match(pickedLabel('one'), /· RAW$/)
+  pickMode.value = 'raw'
+  pickDetails.value = { hasRecords: true, groups: [...pickDetails.value.groups, { folder: 'B', items: [other] }] }
+  assert.equal(pickFormat(other), 'JPG')
+  assert.equal(picked.value.size, 1)
+  assert.match(pickedLabel('one'), /· JPG \+ RAW$/)
+  pickDetails.value = { hasRecords: true, groups: [] }
+  assert.equal(picked.value.size, 0)
+})
+
 test('拒绝不安全路径', () => {
   for (const p of ['//host/photos/x.jpg','C:/x/../a.jpg','C:/','c:/a.jpg','C:/aux.jpg',
     'C:/x./a.jpg','C:/x /a.jpg','C:/a.jpg:extra','C:/a?.jpg']) assert(!safePickPath(p),p)
@@ -199,6 +216,7 @@ test('指定同盘文件夹：按原层级分开存放，不覆盖、不越界�
   const inFolder = (p: string) => `${folder}/${file(p).slice(3)}`
   await scanOnce(lib, undefined, 2)
 
+  assert.deepEqual(await pickDetails(), { groups: [], hasRecords: false })
   // 只接受本机普通文件夹，不能是图库本身、上级、数据文件夹、经目录联接的路径
   fs.symlinkSync(folder, file('A/junction'), 'junction')
   for (const bad of [undefined, 3, '', 'selects', '//host/share/x', lib, home.dir, path.parse(lib).root, path.join(home.dir,'data'),
@@ -218,6 +236,31 @@ test('指定同盘文件夹：按原层级分开存放，不覆盖、不越界�
   for (const p of ['A/Trip/1.JPG','B/Trip/1.JPG','B/Trip/1.ARW'])
     assert.equal(fs.statSync(file(p)).ino, fs.statSync(inFolder(p)).ino, p)
   assert.equal((await pickStatus()).length, 2)
+
+  // 两个来源同名，同一张分别在原图旁和指定位置，两种格式只占一格。
+  const { groups } = await pickDetails()
+  assert.equal(groups.length, 3)
+  const entries = groups.flatMap(g => g.items)
+  assert.equal(entries.length, 3)
+  const pair = groups.find(g => g.folder === path.posix.dirname(inFolder('B/Trip/1.JPG')))!.items[0]
+  assert.equal(pair.id, both.photos[1].id)
+  assert.deepEqual([pair.jpg, pair.raw], ['1.JPG', '1.ARW'])
+  assert.equal(entries.filter(e => e.id === both.photos[0].id && e.jpg && !e.raw).length, 2)
+  const { id, key } = pair
+  const selected = await verifiedPickTarget({ id, key })
+  assert.equal(selected, inFolder('B/Trip/1.ARW'))
+  await assert.rejects(verifiedPickTarget({ id: both.photos[0].id, key }), { status: 409 })
+  await assert.rejects(verifiedPickTarget({ id, key, ...{ path: selected } }), { status: 400 })
+  await assert.rejects(verifiedPickTarget({ id, key: selected }), { status: 400 })
+  fs.renameSync(selected, selected + '.saved')
+  fs.writeFileSync(selected, raw)
+  await assert.rejects(verifiedPickTarget({ id, key }), { status: 409 })
+  const now = (await pickDetails()).groups.flatMap(g => g.items).find(e => e.id === id)!
+  assert(now.jpg && !now.raw)
+  fs.rmSync(selected)
+  fs.renameSync(selected + '.saved', selected)
+  const { example } = pickFolderInfo()
+  assert.equal(example.target, folder + '/' + example.source.slice(3))
 
   // 同名文件、同名文件夹、挡在路上的文件都不覆盖；去向里有目录联接时不跟过去
   fs.writeFileSync(inFolder('A/Trip/2.JPG'), 'mine')
@@ -257,6 +300,7 @@ test('指定同盘文件夹：按原层级分开存放，不覆盖、不越界�
   // 移除图库后重新添加，也不把链接当成新照片
   const count = rows().length
   getDB().exec('DELETE FROM photos')
+  assert.deepEqual(await pickDetails(), { groups: [], hasRecords: true })
   await scanOnce(lib, undefined, 2)
   assert.equal(rows().length, count)
   assert.equal((await pickStatus()).length, 2)
