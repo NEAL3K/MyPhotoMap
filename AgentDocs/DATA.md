@@ -31,12 +31,21 @@
 | `trash` | 软件垃圾桶里的照片：`photoId` 主键、`addedAt`（放入时间，同一毫秒批量放入也有先后，撤销恢复时沿用原值）、`filesAtAdd`（放入时各文件的路径、大小、修改时间，JSON；早期预览库补的可空列）、`error`（失败原因 `DeleteFailure`，或无法核实回收结果时的 `unconfirmed:文件名`） | 2、3.2、4.2 |
 | `deleted_photos` | 由软件删除的整张照片保留 30 天的手动数据：`portfolioPick`、`placeOverride`、当时的 `placeGroupId` 与它的整组手动地名 `groupName`、手动地点各列（`placeNameMode`、`gpsArea`、`manualLat`、`manualLng`、`manualName`、`manualCity`、`manualCountry`，与 `photos` 同名同义，列定义只在 `db.ts` 的 `RETAINED_PLACE_COLUMNS`）、`deletedAt` | 1、2、4.2 |
 | `deleted_files` | 由软件放进回收站的文件：`path` 主键、`photoId`、`fileSize`、`lastModified`、`deletedAt`；还原时凭它认出原来的照片 | 1、3.2 |
+| `people` | 人物，自动聚好的每一组也是一行：`name`（NULL = 没起名）、`hidden`（不在总览里显示）、`mergedInto` / `mergedAt`（合并只记这里，不改脸的归属）、`rootId`（合并后实际显示的人，由 `mergedInto` 推导）。没起名、没有脸也没有记录的行会自动清掉 | 4.2 |
+| `face_marks` | 主人整理过的脸：`photoId`、`personId`（NULL = 移出后没归到别人）、脸框（转正后画面的比例，NULL = 只记到照片）、整理时原图的 `fingerprint`、`lost`（原图变了、对不上位置），自带特征和头像。移动、拆分、合并、改名、隐藏时，涉及的人物当时所有的脸都会记进来，之后自动分组不再改动 | 2.1、4.2 |
+| `face_exclusions` | 「不是这个人」：`markId` + `personId`，随 `face_marks` 级联删除。移走、拆出、移出时自动记下，自动分组据此不把两个人并回去 | 4.2 |
+| `people_ops` | 人物操作历史，一直留着：`detail` 是当时的名字、头像和张数（JSON），操作时就写定，之后改名、合并不会改它。撤销、重做也各是一条（`kind` 为 `undo`、`redo`），不改也不删原来那条。早期记录启动时按当时的数据倒推补上，推不出的留空 | 4.2 |
+| `people_op_links` | 一条撤销、重做或撤销合并（`actId`）针对的是哪几条操作（`opId`）。一条操作现在有没有被撤销，看最后一次针对它的是 `undo` 还是 `redo`。旧记录里定不下来的不写 | 4.2 |
+| `people_op_faces`、`people_op_crops` | 一条操作动了哪些脸，和历史里用的头像。头像另存一份，同一张照片的同一张脸只存一次，撤销、重新识别以后仍能看 | 4.2 |
+| `people_steps` | 撤销和重做用的数据：最近 30 步有效操作的 `before`（操作前的样子）；撤销过的另有 `after`（撤销前的样子）和 `undoneBy`（撤销它的那条 `people_ops`），有新的操作后删掉 | 4.2 |
+| `people_undone_marks` | 撤销时删掉的 `face_marks` 行，重做时放回；有新的操作后清空 | 4.2 |
+| `face_scans` / `faces` | 哪些照片用哪个模型分析过；找到的脸、特征、头像，`faces.personId` 是自动归入的人物（可重算；有 `markId` 时以 `face_marks` 为准）。按 `model` 隔离，不同模型的特征不互相比较 | 2.1、4.1 |
 | `settings` | 键值设置 | 3、4.2 |
 | `api-usage.sqlite3`（另一个文件） | `api_usage` 用量、`api_keys` 密钥；重置数据库不会清它 | 4.2 |
 
 `photos` 上与 RAW 有关的索引：`idx_photos_rawKey`（扫描按 RAW 路径找回照片）、`idx_photos_fileNames`（按文件名筛选时只读索引）。`deleted_files` 按 `photoId` 建了 `idx_deleted_files_photoId`。
 
-数据库只有两处外键，都指向 `albums`（`album_photos.albumId`、`album_moves.fromAlbumId`，`ON DELETE CASCADE`；`getDB()` 里 `foreign_keys = ON`）。**其余所有跨表引用（照片 id、地点组 id、相册 id）都没有外键、没有级联**，靠代码自己维护。
+数据库只有三处外键，都是 `ON DELETE CASCADE`：`album_photos.albumId`、`album_moves.fromAlbumId` 指向 `albums`，`face_exclusions.markId` 指向 `face_marks`（`getDB()` 里 `foreign_keys = ON`）。**其余所有跨表引用（照片 id、地点组 id、相册 id、人物 id）都没有外键、没有级联**，靠代码自己维护。
 
 ---
 
@@ -76,6 +85,9 @@
 | `albums.coverPhotoId` | 手动设定的封面 | 无；写入时 `checkCover` 校验照片存在 | 留着；读取时只有它仍是成员才用，否则退回自动封面（最早拍的成片，没有成片时取最早拍的成员），不报错 | id 相同则自动恢复；由软件删除满 30 天时 `purgeDeletedPhotos` 置 NULL |
 | `trash.photoId` | 软件垃圾桶里的照片 | 无 | `removePhotoRecord`、`removeLibrary` 同时删；`mergeRawRecord` 删 RAW 那行的 | 不恢复，还原的照片不在垃圾桶里 |
 | `deleted_photos.photoId`、`deleted_files.photoId` | 由软件删除的照片保留的手动数据和文件特征 | 无 | 软件删除时写入（`keepDeletedPhoto`、`keepDeletedFile`）；其他删除不写 | 认回原 id 后由 `finishRestores` 删；到期由 `purgeDeletedPhotos` 删 |
+| `face_marks.photoId` | 主人整理过的脸 | 无 | 记录留着，人物窗口和张数都 `JOIN photos`，所以不计入；由软件删除的满 30 天随 `purgeDeletedPhotos` 清掉 | id 相同则继续生效；id 不同则成孤儿。RAW 和 JPG 两行合并时由 `mergePhotoMarks` 改到保留的那行（保留的那行已有记录时用它自己的） |
+| `people_op_crops.photoId`、`people_undone_marks.photoId`，`people_steps` 的 `before`、`after`、`photos` 里的照片 id | 操作历史的头像、撤销和重做用的数据 | 无 | 记录留着，展开时不列不在图库里的照片。由软件删除的满 30 天，头像和待重做的脸随 `purgeDeletedPhotos` 清掉，文字和数量留着。RAW 与 JPG 合成一条时由 `mergePhotoMarks` 改成留下的 id | 同上 |
+| `faces.photoId`、`face_scans.photoId` | 分析结果 | 无 | 移除图库、扫描清理、删除照片都经 `dropPhotoFaces` 删掉 | 派生，开着人物识别且在识别范围内时重新分析 |
 | `albums.filter.placeGroupScopes`、`dismissed_suggestions.filter.placeGroupScopes` | 某个地点组只收哪些照片（数组）或排除哪些照片（`{ exclude: [...] }`），由纠偏并组写入，见 2.3 | 无 | 留着。名单里不在库的照片不命中，一个组的范围全部落空时分面把它列为已失效的值 | id 相同且仍在这个组里则继续生效，回来后进了别的组则不命中 |
 | `settings` 中以 `placeFillUndo:v1:` 开头的记录 | 保存填地点时改动的相册、已忽略建议的旧范围及匹配依据，范围可能引用照片 id | 无 | 不随照片删除逐条改写。撤销缺照时失败，记录到期后在下次保存时清理 | 同库重启仍校验整批旧值和手动版本，不给重扫回来的照片补做撤销 |
 | `photos.originalPhotoId` | 成片配对到的原片 | 无 | 派生，下次 `recomputeEditDetection` 整体重写 | 重算 |
@@ -146,6 +158,7 @@
 | `trash.filesAtAdd` | 放入时各文件的绝对路径（写法同 `storageKey`）、大小、修改时间 | `applyRelocate` 按相对路径换根，`detectAndApplyMoves` 只改一对一配对的主文件和随它移动的原配 RAW，均由 `moveTrashPaths` 在同一事务内更新。大小和修改时间不变，核对不上仍拒绝删除。缺这一列的早期条目只核对主文件，配对 RAW 无法核实时同样拒绝 |
 | `deleted_files.path` | 已放进回收站的文件的绝对路径 | 整库搬家按相对路径换根；图库内识别出照片移动时，同一 id 在原目录里已删除的文件跟着换目录。目标已有记录时不覆盖，保留期不重新计算 |
 | `settings`：`editedFolders` | 成片**文件夹名**（不含分隔符，不分大小写），不是路径；判定时只看 `scanRoot` 以下的目录段，所以 `scanRoot` 或相对路径变了，判定结果会变 | 路径变后重算成片判定 |
+| `settings`：`peopleFolders` | 人物识别的范围：文件夹绝对路径的 JSON 数组，含子文件夹 | 旧根之内的路径换到新根（`applyRelocate`），否则搬家后新照片不再识别 |
 | 后台任务的 `target`（内存，不落库） | 图库根，同写法 | 不用管，但搬家时要拒绝有任务在跑 |
 | 画廊网址的 `folder=` 参数（`web/src/utils/galleryFilterUrl.ts`） | 文件夹路径，存在网址里 | 书签里的旧网址不会被改 |
 | 环境变量 `PHOTOS_BASE_PATH`、`THUMBS_BASE_PATH`、`MINI_THUMBS_BASE_PATH`、`PREVIEWS_BASE_PATH`、`SCREEN_PREVIEWS_BASE_PATH` | 默认扫描目录和四个缓存目录；开发模式下相对启动时的工作目录解析，打包模式（`PHOTOMAP_PACKAGED=1`）下默认改放 `PHOTOMAP_DATA_DIR`（未传则取 `runtimeDir()`）且 `PHOTOS_BASE_PATH` 不再默认 `../test_photos` | — |
@@ -207,6 +220,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 缩略图、迷你缩略图、占位图、HEIC 转换图、高像素预览 | 文件 + 对应列 | 原图 | 各补齐任务（`*Backfill.ts`，`fill` 补缺 / `rebuild` 重做；是否允许按图库设置，见 `cacheRules.ts`）；图库对话框「空间与维护」的「补齐 / 全部重新生成」；`pnpm backfill-previews` |
 | EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
 | 缓存占用统计 | 内存快照 | 四个缓存目录第一层普通文件与 `photos` 引用关系（`scanStorage()`，HEIC 转换图仅认领 `mimeType = 'image/heic'`） | `libraryStorage.ts` 的 `invalidateLibraryStorage()`、`scheduleLibraryStorageRefresh()`（5 秒节流合并 + 800ms 防抖，供 `screenPreview.ts` 的 `doEnsure()` 在按需生成预览后调用）；`getOnDemandPreviewDisplayBytes()` 优先按快照汇总按需图库占用（快照为 null 回退查库），淘汰逻辑仍查库；清理残留缓存见 `cleanOrphanCache()` |
+| 找到的脸、特征、自动分组：`faces`、`face_scans` | 同名表 | 高像素预览（没有时用 HEIC 转换图或原图现缩）+ 本机识别服务 | `faceTask.ts` 的 `startFaceTask()`（只分析新增和原图已变的）、`analyseAgain()`（全部重来）；只重新分组用 `people.ts` 的 `regroupAll()`，不连识别服务。都不改 `people`、`face_marks` 的归属和 `face_exclusions`，只更新 `face_marks` 对上的位置和 `lost` |
 | 相册成员、实际封面、散页、相纸预览、建议草稿、图库列表的统计 | **不落库**，每次查询实时算 | — | — |
 
 **判断「是不是成片」一律读 `isFinal`**（SQL、接口返回、前端、命令行相同）。`isEdited` 只表示自动识别结果，仅识别过程、原片配对、修图信息、连拍挑重复文件使用；`server/test/final-rule.test.ts` 限定了能读 `isEdited` / `portfolioPick` 的文件和次数。`PRAGMA table_info` 不列出计算列，判断它是否存在要用 `table_xinfo`。
@@ -231,6 +245,8 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 被忽略的建议 | `dismissed_suggestions` | 在界面里取消忽略；重置数据库 |
 | 成片文件夹、常驻地、相册墙背景参数、扫描线程数、HEIC 同时解码张数、高像素预览缓存上限、垃圾桶默认删哪类文件 | `settings`：`editedFolders`、`residenceCities`、`albumBackdropTuning`、`scanThreadCount`、`heicDecodeCount`、`previewCacheLimitBytes`、`trashFiles`（`both` / `jpg` / `raw` / `none`，没有或无效时按 `both`） | 重置数据库 |
 | 软件垃圾桶里的照片 | `trash` | 恢复、删除完成；照片行被删（扫描清理、移除图库）；重置数据库 |
+| 人物的名字、合并、隐藏，移动、拆分和移出过的脸 | `people`、`face_marks`、`face_exclusions`、`people_ops`、`people_op_links`、`people_op_faces`、`people_op_crops`、`people_steps`、`people_undone_marks` | 设置里「清除人物」；重置数据库。「重新识别」「清除识别结果」、换模型、移除图库都不会删。没整理过的自动人物不算在内，可以重算 |
+| 人物识别的开关、范围和识别服务地址 | `settings`：`peopleEnabled`、`peopleFolders`、`faceServiceAddress` | 重置数据库（识别服务的密钥在 `api_keys`，不受影响） |
 | 由软件删除的照片保留的手动数据 | `deleted_photos`、`deleted_files`，以及仍留在 `album_photos`、`album_moves`、`albums.coverPhotoId` 里的记录 | 到期：`deletedAt` 早于等于 `KEEP_DAYS`（30）天前，由 `purgeDeletedPhotos` 清，照片已在库里的不清；每个 `deleted_files` 行按自己的 `deletedAt` 到期。启动时一次（升级受阻时不跑）、之后每 24 小时、每次扫描处理前各调一次。重置数据库 |
 | 关掉了哪些确认框（「以后不再显示」） | `settings`：`skippedConfirms`（JSON 字符串数组，元素是 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记的标识；读写只走 `server/src/services/confirmSkip.ts`，一次只追加一个或整体清空，坏值按空数组） | 设置 → 通用 → 确认弹窗 →「全部恢复」；重置数据库 |
 | 图库级设置（预览方式、已关闭的项、上次扫描时间） | `settings`：`libraryPreviewModes`、`libraryDisabledFeatures`、`libraryLastScanAt` | 移除图库；重置数据库 |

@@ -38,6 +38,7 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
+  | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处；足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
@@ -104,7 +105,7 @@
 | 年度画册的各项统计和选图（张数、成片、拍摄天数、月份、最多的一天、地点、再访、器材、焦距、钟点、连拍、首尾） | `server/src/services/yearBook.ts` 的 `yearBook` 给整年统计和配图，不受画廊筛选影响。垃圾桶照片计入张数和最长连拍用时，不作配图。`picker` 先分日期再分场景（`markScenes`），同组连拍只放一张（成片墙不够时可补同组），各页尽量不重复。地点按国家、城市、地名组合，器材按 `photoLabels` 的机身、镜头显示名分组；`photoQuery.ts` 的 `photoStats` 按单个地名或型号（`Model`、`LensModel`）分组，缺失值另计。`web/src/components/yearbook/` 用已加载的照片按年、月、日、地点（国家、城市、地名）或成片状态筛选各章大图列表，改归属规则时同步修改前后端。`web/src/utils/yearBook.ts` 按年份、照片版本和垃圾桶 `rev` 缓存，`leader` 仅在非零且独占第一时标「最多」 | 年度画册、画廊入口 | 行为：`year-book.test.ts` |
 | 年度画册里合并连拍后的张数（每组连拍在同一天内只算首张，包围曝光照常计数） | `yearBook.ts` 各项统计的 `once`；连拍组取 `photos.seqGroupId` | 年度画册的日历、器材、焦距、连拍 | 行为：`year-book.test.ts` |
 | 某地某天几点日落 | `server/src/utils/sunset.ts` 的 `sunsetMinute`，按 NOAA 公式在本机计算；只用于有坐标、时区不是推测的照片 | 年度画册的钟点 | 行为：`year-book.test.ts` |
-| 操作时间（移出、忽略、启动） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、命令行 | 行为：`capture-time.test.ts` |
+| 操作时间（移出、忽略、启动、人物操作） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、人物「操作历史」、命令行 | 行为：`capture-time.test.ts` |
 | 地点组是否待取地名（没查过，或上次请求出错） | `server/src/services/places.ts` 的 `PENDING_SQL`；地点组接口给出 `incomplete`，图库接口给出 `pendingGroups`，界面不自己判断 | 查询地名的目标与估算、地点对话框「未完成」、图库窗口的待取数 | 行为与防绕过：`filter-single-source.test.ts` |
 | 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |
 | 地图服务失败的分类和提示 | `server/src/services/geoErrors.ts` 负责错误分类，保存密钥时用 `geo.ts` 的 `checkApiKey`。`groupGeocodeError` 按服务端的错误表区分密钥类型、IP 限制、账号、结算与服务状态，将已知原因转换为 `geocodeFailure` 标识，移除账号和错误码，无法识别时返回 `unknown`。`web/src/components/gallery/place/placeText.ts` 的 `lastLookupError` 按标识和界面语言生成提示，不显示原文。`lookupRefresh.ts` 在查询完成后重读当前库的列表和详情，不重复请求地图服务 | 查询任务停队、任务结果、地点对话框和保存密钥 | `geocode-errors.test.ts`、`place-lookup.test.ts` |
@@ -143,6 +144,19 @@
 | 确认框是否已关掉（「以后不再显示」） | 保存在 `server/src/services/confirmSkip.ts`（`settings.skippedConfirms`，用 `confirmGeneration` 挡住全部恢复或重置前的旧请求）；界面只读 `web/src/composables/confirmSkip.ts`（`isSkipped`、`anySkipped`、`rememberConfirm`、`restoreConfirms`；刚打开、断线、读取失败时一律按未关掉）。图库窗口的确认框给不给勾选框、记在哪个标识下，由 `web/src/components/library/confirmPolicy.ts`（`libraryConfirmId`、`canSkipGeocode`、`recheckLibraries`）统一判定 | 所有带「以后不再显示」的确认框（清单见 `docs/settings.md`「确认弹窗」）、设置 → 通用 → 确认弹窗 | 行为：`confirm-skip.test.ts` |
 | 一次确认发起的后台任务是否全部成功（决定记不记住「以后不再显示」） | `web/src/composables/tasks.ts` 的 `trackConfirmedTasks`（任务 `done` 且 `finishText` 不是警告才算成功，已结束的任务按记下的结果算） | 重新生成、批量操作、删除照片的确认框 | 行为：`task-result-state.test.ts` |
 | 操作和任务结果提示（文字、失败与警告是否手动关闭） | 文字：`tasks.ts` 的 `finishText`；显示：`web/src/composables/useNotice.ts` 的 `showResult`、`results`，由 `SettingsCenter.vue` 在窗口底部渲染 | 后台任务结束、图库窗口各项操作、取消任务、放进垃圾桶 | 行为：`task-result-state.test.ts` |
+| 两张脸算不算相近、几张才成一个人物、放开的脸归给谁 | `server/src/services/faceGroup.ts`：`MIN_SIMILARITY`、`MIN_FACES`、`CANDIDATE_SIMILARITY`、`AMBIGUOUS_MARGIN`（和主人分开过的两个人差不多像时不归）。`FacePlacer` 和 `people.ts` 的 `matchReleased` 共用 `FaceIndex.place`，后者只匹配合照里没有冲突的已有人物 | 识别任务、重新分组、「可能遗漏」、移出与取消排除、撤销与重做 | 行为：`people.test.ts` |
+| 一个人物里的脸按什么顺序排、哪个人物最像 | `faceGroup.ts` 的 `alikeOrder`（长相相近的连在一起，占多数的在前）、`people.ts` 的 `similarPeople` | 人物窗口的「人脸」、「移到…」和「合并人物」的选择框 | 行为：`people.test.ts` |
+| 原图改过或重新识别后，哪张脸是原来整理过的那张 | `faceGroup.ts` 的 `matchMarks`（原图没变看位置，变了看特征） | 识别任务 | 行为：`people.test.ts` |
+| 一张脸是谁、人物有几张照片、封面 | 整理过的归属 `face_marks.personId`，没有时用自动的 `faces.personId`，再经 `people.rootId`（合并后的人），由 `server/src/services/people.ts` 的 `listPeople`、`personDetail`、`photoFaces` 给出；张数按照片算，只算图库里还在的 | 人物窗口、查看器 | 行为：`people.test.ts` |
+| 有几位人物、隐藏了几位、有没有零散人脸 | `people.ts` 的 `peopleCounts`（与 `listPeople`、`listLoose` 同一条件） | 人物窗口的菜单、查看器要不要显示「人物」 | 行为：`people.test.ts` |
+| 要合并的人物有没有同时出现在一张照片里 | `people.ts` 的 `sharedPhotos`，合并时后端用同一结果拦下 | 人物窗口合并前 | 行为：`people.test.ts` |
+| 人物识别开没开、范围、进度（已识别 / 总数）、有没有填过识别服务 | `server/src/services/faceTask.ts` 的 `peopleStatus`，与识别任务、重新识别及分组共用 `scopeSql` 的照片范围 | 人物窗口、设置 → 人物识别、识别任务 | 行为：`people.test.ts` |
+| 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 人物识别、识别任务 | 行为：`face-client.test.ts` |
+| 大图里脸框和人物面板写什么名字 | `web/src/components/people/useViewerPeople.ts` 的 `faceLabel` | 脸框、人物面板 | — |
+| 人物操作是不是正在提交 | `web/src/composables/people.ts`：`peopleBusy`（各处共用，`releasePeople` 读到新状态、连点停下后才放开） | 人物窗口、大图人物面板 | 行为：`people-undo.test.ts` |
+| 操作历史里每一条写什么、现在有没有撤销、和哪条撤销或重做对应 | `people.ts` 的 `listHistory`、`historyFaces`；内容由 `describe` 在操作时写定，是否已撤销由 `undoneSql` 按 `people_op_links` 判断 | 人物窗口的「操作历史」 | 行为：`people.test.ts` |
+| 能撤几步、下一次撤销和重做的是哪几条、能不能回到某一条之后 | `people.ts`：上限 `KEEP_OPS`，`lastOp`、`nextRedo`、`laterSteps` 只看 `people_steps`。提交时带上看到的最新编号 `historyHead`，期间有变化就拒绝（`assertHead`） | 「操作历史」的按钮、操作后提示里的「撤销」「重做」 | 行为：`people.test.ts`、`people-undo.test.ts` |
+| 回到某一条之后会撤掉哪些、涉及几位人物几张照片 | `people.ts` 的 `previewReturn`：照片按每一步操作时记下的合在一起去重，旧记录不确定时不给数字 | 回退前的确认框 | 行为：`people.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。
