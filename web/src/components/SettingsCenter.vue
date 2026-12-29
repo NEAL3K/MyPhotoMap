@@ -51,6 +51,7 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">{{ ui('设置') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('picks')">{{ ui('选片夹') }}</button>
       </div>
     </Transition>
@@ -59,6 +60,11 @@
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
     <PicksWindow v-if="picksWindow" :start-settings="picksWindow === 'settings'" @close="picksWindow = null" />
+    <Teleport to="body">
+      <Transition name="people-fade">
+        <PeopleDialog v-if="peopleOpen" @close="peopleOpen = false" />
+      </Transition>
+    </Teleport>
     <TaskCancelConfirm />
     <Teleport to="body">
       <div v-if="results.length" class="operation-results">
@@ -81,11 +87,12 @@ import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PicksWindow from './gallery/PicksWindow.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
+import PeopleDialog from './people/PeopleDialog.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openSettings, picksWindow, settingsOpen } from '../composables/settingsControl'
+import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, picksWindow, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -107,7 +114,7 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
   return showCheck.value ? 'check' : 'none'
 })
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
-const menuLabel = computed(() => ui('设置、图库、地点与选片夹'))
+const menuLabel = computed(() => ui('设置、图库、地点、人物与选片夹'))
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
   if (!n) return menuLabel.value
@@ -135,18 +142,20 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places' | 'picks') {
+function pick(which: 'settings' | 'library' | 'places' | 'people' | 'picks') {
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
+  else if (which === 'people') openPeople()
   else if (which === 'picks') picksWindow.value = 'photos'
   else openLibrary()
 }
 
-// 点任务这一行：打开图库管理，定位到任务对应的图库
+// 点任务这一行：打开图库管理，定位到任务对应的图库；识别人物的打开人物
 function openTask(t: TaskInfo) {
   menuOpen.value = false
-  openLibrary({ root: t.target ?? undefined })
+  if (t.kind === 'faces') openPeople()
+  else openLibrary({ root: t.target ?? undefined })
 }
 
 watch(libraryOpen, (v) => {
@@ -187,7 +196,7 @@ onBeforeUnmount(() => {
 
 // 保留旧书签；从菜单打开时不改地址，切换页面则关闭覆盖在上面的窗口。
 watch(() => route.path, () => {
-  placesOpen.value = false
+  placesOpen.value = peopleOpen.value = false
   const from = route.redirectedFrom
   picksWindow.value = from?.path === '/gallery/picks' ? (from.query.settings === '1' ? 'settings' : 'photos') : null
 }, { immediate: true })

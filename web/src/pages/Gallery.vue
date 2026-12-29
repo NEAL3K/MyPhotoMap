@@ -118,7 +118,7 @@
           </div>
 
           <!-- 拍摄热力图 -->
-          <PhotoHeatmap :groups="groupedPhotos" />
+          <PhotoHeatmap :groups="groupedPhotos" @open-book="bookYear = $event" />
 
           <div v-if="linkError" class="zero">
             <p class="zero-line" role="alert">{{ linkError }}</p>
@@ -279,6 +279,9 @@
       <PickDialog v-if="pickOpen" :photos="pickPhotos" @close="pickOpen = false" @done="onPicksAdded" />
     </Teleport>
 
+    <!-- 年度画册：盖在画廊上，按整年统计，不受筛选影响 -->
+    <YearBook v-if="bookYear" :year="bookYear" @close="bookYear = null" />
+
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
     <AlbumCreateDialog v-if="createOpen" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
 
@@ -289,7 +292,7 @@
 
 <script setup lang="ts">
 import { ui, uiLabel, isEnglish, dayNumber, monthName, photoCountText, filterLabel, trashLabel } from '../composables/uiText'
-import { onMounted, onBeforeUnmount, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
+import { onMounted, onBeforeUnmount, onUnmounted, computed, defineAsyncComponent, ref, shallowRef, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
@@ -693,6 +696,9 @@ const orderedPhotos = computed(() =>
 )
 const viewerPhotoId = ref<string | null>(null)
 
+const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearBook.vue'))
+const bookYear = ref<string | null>(null)
+
 // 照片数据变了（成片标记、地名、成片文件夹等，本窗口或别处改的）：按最新结果刷新筛选和可选项计数。
 // 看图期间不刷，免得当前这张从列表里消失，关掉查看器时再刷
 let seenVersion = store.version
@@ -1011,7 +1017,7 @@ function noteViewerOpen(e: KeyboardEvent) {
 }
 function onSelectKeydown(e: KeyboardEvent) {
   if (picksWindow.value) return
-  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value) return
+  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value || bookYear.value) return
   // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
   if (floating.value) {
     if (!filterBarRef.value?.handleGlobalEsc()) closeFloatingFilter()

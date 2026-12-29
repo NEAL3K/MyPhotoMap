@@ -258,14 +258,6 @@ export function formatRange(from: string | null, to: string | null): string {
   return from.slice(0, 4) === to.slice(0, 4) ? `${dot(from)} – ${dot(to).slice(5)}` : `${dot(from)} – ${dot(to)}`
 }
 
-/** 相册墙卡片的第二行：城市（最多 3 个）· 张数 · 成片数 */
-export function formatCounts(a: Pick<AlbumSummary, 'topCities' | 'photoCount' | 'editedCount'>): string {
-  const parts = a.topCities.slice(0, 3).map((c) => c.city)
-  parts.push(ui('{0} 张', a.photoCount))
-  if (a.editedCount > 0) parts.push(ui('成片 {0}', a.editedCount))
-  return parts.join(' · ')
-}
-
 // ---------- 相册墙背景走马灯参数（日间 / 夜间各一套，存在照片库数据库里） ----------
 
 export type BackdropTuning = {

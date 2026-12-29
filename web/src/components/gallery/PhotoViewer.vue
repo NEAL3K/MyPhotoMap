@@ -1,10 +1,14 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
+            <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ nested, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :pick-files="pickGroup?.files" :group-sequences="groupSequences" :open-from="openFrom"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
+                <template #frame-overlay="{ raw }">
+                    <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
+                </template>
                 <template #actions>
+                    <button v-if="people.available.value" class="pill-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn" @click="togglePeople">{{ ui('人物') }}</button>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
                         <button class="pill-btn" :class="{ active: albumPickerOpen || !!albumCount }"
@@ -33,8 +37,8 @@
                         :aria-label="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')" :aria-busy="addingPicks.has(photo.id)" @click="addToPicks">
                         <PickIcon :added="inPicks" />
                     </button>
-                    <button class="icon-btn" :class="{ active: infoOpen }"
-                        :aria-label="ui('照片信息')" :aria-pressed="infoOpen" @click="infoOpen = !infoOpen">
+                    <button class="icon-btn" :class="{ active: infoOpen && !peopleOn }"
+                        :aria-label="ui('照片信息')" :aria-pressed="infoOpen && !peopleOn" @click="toggleInfo">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <circle cx="12" cy="12" r="9" />
                             <path d="M12 11v6M12 7.5v.01" />
@@ -74,6 +78,8 @@
                 <div class="confirm-host">
                     <ConfirmDialog v-if="askingTrash" :title="ui('把这张照片放进垃圾桶？')" :confirm-label="ui('放进垃圾桶')" danger skip-id="trash.put"
                         @confirm="putInTrash(true, $event)" @cancel="askingTrash = false" />
+                    <PersonPick v-if="picking" :title="picking.face ? ui('移到') : ui('添加人物')" :people="people.people.value ?? []" :exclude="people.pickExclude.value" :like="picking.face ? { refs: [picking.face.ref] } : undefined" create
+                        :busy="people.busy.value" :error="people.pickError.value" @pick="people.pick" @close="people.picking.value = null" />
                 </div>
 
                 <!-- 底部胶片条：使用方可换成自己的条（如相册的齿孔胶片） -->
@@ -103,8 +109,9 @@
                      内容超出时内部滚动，上下边缘用渐隐遮罩避免文字被硬切 -->
                 <aside class="sidebar"
                     :class="{ closed: !infoOpen, 'fade-top': scrollFadeTop, 'fade-bottom': scrollFadeBottom }"
-                    :inert="!infoOpen" :aria-label="ui('照片信息')">
-                    <div ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
+                    :inert="!infoOpen" :aria-label="peopleOn ? ui('人物') : ui('照片信息')">
+                    <PhotoPeople v-if="peopleOn" :people="people" />
+                    <div v-show="!peopleOn" ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
                         <h2 class="sidebar-title">{{ heading }}</h2>
 
                         <section class="info-group">
@@ -259,7 +266,7 @@ import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
-import { settingsOpen } from '../../composables/settingsControl'
+import { peopleOpen, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
@@ -281,6 +288,10 @@ import TrashIcon from '../trash/TrashIcon.vue'
 import UndoIcon from '../trash/UndoIcon.vue'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import { useMotion } from '../../composables/motion'
+import FaceBoxes from '../people/FaceBoxes.vue'
+import PersonPick from '../people/PersonPick.vue'
+import PhotoPeople from '../people/PhotoPeople.vue'
+import { useViewerPeople } from '../people/useViewerPeople'
 
 const props = defineProps<{
     review?: boolean
@@ -295,6 +306,10 @@ const props = defineProps<{
     groupSequences?: boolean
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
     openFrom?: { x: number; y: number; w: number; h: number } | null
+    // 打开时标出这张脸（从人物窗口打开）
+    faceRef?: string | null
+    // 从人物窗口里打开的：盖在那个窗口上面，按键不传给下面的窗口和页面
+    nested?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -396,6 +411,29 @@ onUnmounted(() => {
 const narrowQuery = window.matchMedia('(max-width: 900px)')
 const overlayQuery = window.matchMedia('(max-width: 640px)')
 const infoOpen = ref(!narrowQuery.matches)
+
+// ---- 人物：打开后标出每张脸，右侧卡片换成人物 ----
+const people = useViewerPeople(computed(() => photo.value?.id ?? null), () => props.faceRef, notify)
+const peopleOn = people.on
+const picking = people.picking
+// 卡片原来是收起的，关掉人物后照旧收起
+let infoBefore = infoOpen.value
+watch(peopleOn, (on) => {
+    if (on) {
+        infoBefore = infoOpen.value
+        infoOpen.value = true
+    } else infoOpen.value = infoBefore
+}, { immediate: true })
+function togglePeople() {
+    peopleOn.value = !peopleOn.value
+}
+function toggleInfo() {
+    if (!peopleOn.value) infoOpen.value = !infoOpen.value
+    else {
+        infoBefore = true
+        peopleOn.value = false
+    }
+}
 
 function select(id: string) {
     emit('update:photoId', id)
@@ -528,8 +566,11 @@ const shortcutRows = computed(() => {
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
+    if (props.nested) e.stopPropagation()
+    // 人物窗口盖在这张大图上面，按键归它
+    else if (peopleOpen.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
+    if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -537,6 +578,7 @@ function onKeydown(e: KeyboardEvent) {
         if (copyMenuOpen.value) closeCopyMenu()
         else if (shortcutsOpen.value) shortcutsOpen.value = false
         // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
+        else if (peopleOn.value && narrowQuery.matches) peopleOn.value = false
         else if (infoOpen.value && narrowQuery.matches) infoOpen.value = false
         else if (viewRef.value?.isZoomed) viewRef.value.resetZoom()
         else close()
@@ -558,7 +600,7 @@ function onKeydown(e: KeyboardEvent) {
     else if (matches(e, 'viewer.info')) {
         // 忽略规则与成片键一致
         if (albumPickerOpen.value || e.repeat) return
-        infoOpen.value = !infoOpen.value
+        toggleInfo()
     }
     else if (albumPickerOpen.value && matches(e, 'viewer.source')) return
     else if (!props.review && matches(e, 'viewer.trash')) {
@@ -592,12 +634,14 @@ function warmViewerFonts() {
     else setTimeout(run, 2000)
 }
 
+// 页面的 Esc 在 window 上听；从人物窗口里打开时早一步在 document 上处理，下面的页面收不到
+const keyTarget = props.nested ? document : window
 onMounted(() => {
-    window.addEventListener('keydown', onKeydown)
+    keyTarget.addEventListener('keydown', onKeydown as EventListener)
     warmViewerFonts()
 })
 onUnmounted(() => {
-    window.removeEventListener('keydown', onKeydown)
+    keyTarget.removeEventListener('keydown', onKeydown as EventListener)
     // 兜底：查看器开着时页面被切走（路由跳转等），不会再有 after-leave
     unlockScroll?.()
     unlockScroll = null
@@ -977,6 +1021,11 @@ const postProcess = computed(() => {
     position: fixed;
     inset: 0;
     z-index: 1000;
+}
+
+/* 高于人物窗口（1010），低于设置和确认框 */
+.viewer.nested {
+    z-index: 1020;
 }
 
 .viewer.info-open {

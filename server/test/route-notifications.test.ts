@@ -18,7 +18,7 @@ const home = useTempHome()
 
 const { PATHS } = await import('../src/config')
 const { wallFromDate } = await import('../src/services/days')
-const { getDB, prepareDB, setSetting } = await import('../src/db')
+const { getDB, getUsageDB, prepareDB, setSetting } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
 const { querySuggestions, dismissDraft, listDismissed } = await import('../src/services/suggestions')
 const { createAlbum } = await import('../src/services/albums')
@@ -30,6 +30,8 @@ const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
 const { pickColumns, pickVersion } = await import('../src/services/picks')
 const { pickStamp } = await import('../src/services/pickWindows')
+const { saveFaceService } = await import('../src/services/faceClient')
+const { addPhotoPerson, assignFaces, mergePeople, renamePerson, undoOp } = await import('../src/services/people')
 
 prepareDB()
 
@@ -94,6 +96,9 @@ const SILENT: Record<string, string> = {
   'PUT /api/config/api-keys/:provider': '密钥只在设置页打开时现读；已打开的地图页换密钥后要刷新（已知，暂未处理）',
   'DELETE /api/config/api-keys/:provider/:account': '同上',
   'DELETE /api/config/api-keys/:provider': '同上',
+  'POST /api/people/service/test': '只试连识别服务，不保存',
+  'POST /api/people/similar': '只查最像的人物，不改数据',
+  'POST /api/people/shared': '只查同时出现的照片，不改数据',
   'PUT /api/album-backdrop-tuning': '相册墙背景参数在页面打开时读；已打开的其他窗口不跟着变（已知，暂未处理）',
 }
 
@@ -108,7 +113,7 @@ const newRoot = slash(path.join(home.dir, 'moved'))
 /** 每个请求前把数据摆回原样：两趟旅行、一次展会，都在同一个图库里 */
 function seed() {
   const db = getDB()
-  db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM settings')
+  db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM face_marks; DELETE FROM faces; DELETE FROM people; DELETE FROM people_ops; DELETE FROM people_steps; DELETE FROM settings')
   const g = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (?, ?, ?, ?, ?, ?)')
   g.run(1, 31.23, 121.47, 31.23, 121.47, '外滩')
   g.run(2, 31.19, 121.3, 31.19, 121.3, '展馆')
@@ -120,6 +125,9 @@ function seed() {
   for (let i = 0; i < 40; i++) add(`expo-${i}`, 4, 3, 10, i, '上海', 2)
   for (let d = 10; d <= 12; d++) for (let i = 0; i < 10; i++) add(`trip2-${d}-${i}`, 5, d, 9 + i, 0, '成都', 3)
   setSetting('residenceCities', JSON.stringify(['北京']))
+  setSetting('faceModel', 'test/m')
+  const face = db.prepare("INSERT INTO faces (id, photoId, model, x, y, w, h, score, embedding) VALUES (?, ?, 'test/m', 0.1, 0.1, 0.2, 0.2, 0.9, ?)")
+  ;['trip1-1-0', 'trip1-1-1', 'trip1-1-2'].forEach((id, i) => face.run(i + 1, id, Buffer.from(new Float32Array([i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0, 0]).buffer)))
 }
 
 const PHOTO = 'trip1-1-0'
@@ -139,6 +147,9 @@ const PRESETS = ['presets-changed', 'suggestions-changed']
 const CONFIRMED = ['albums-changed', 'suggestions-changed']
 const LIBRARY = ['photos-changed', 'suggestions-changed']
 const copy = () => duplicatePreset('trip', {}).id
+
+const PEOPLE = (ok: Case['ok'], bad: Case['bad']): Case => ({ sends: ['people-changed'], ok, bad })
+const person = async (name: string, ref: string) => (await assignFaces([ref], { name })).personId
 
 const CASES: Record<string, Case> = {
   'POST /api/picks': {
@@ -275,8 +286,88 @@ const CASES: Record<string, Case> = {
   'POST /api/trash/restore': { sends: ['trash-changed'], ok: post('/api/trash/restore', { ids: [PHOTO] }), bad: post('/api/trash/restore', {}) },
   'PUT /api/trash/default-files': { sends: ['trash-changed'], ok: post('/api/trash/default-files', { files: 'raw' }), bad: post('/api/trash/default-files', { files: 'x' }) },
 
+  // 识别服务用一个只会回答 pass 的本机假服务
+  'PUT /api/people/service': PEOPLE(() => ({ url: '/api/people/service', body: { address: faceUrl, key: 'k' } }), post('/api/people/service', { address: 'http://example.com', key: 'k' })),
+  'POST /api/people/start': PEOPLE(() => {
+    saveFaceService({ address: faceUrl, key: 'k' })
+    return { url: '/api/people/start', body: { folders: [`${root}/none`] } }
+  }, post('/api/people/start', { folders: [] })),
+  'POST /api/people/pause': { sends: ['people-changed'], ok: post('/api/people/pause'), bad: post('/api/people/none/pause') },
+  'POST /api/people/again': PEOPLE(() => {
+    saveFaceService({ address: faceUrl, key: 'k' })
+    return { url: '/api/people/again' }
+  }, () => {
+    getUsageDB().exec('DELETE FROM api_keys')
+    return { url: '/api/people/again' }
+  }),
+  'POST /api/people/clear': { sends: ['people-changed'], ok: post('/api/people/clear', { what: 'faces' }), bad: post('/api/people/clear', { what: 'x' }) },
+  'POST /api/people/assign': { sends: ['people-changed'], ok: post('/api/people/assign', { refs: ['f1'], to: { name: '甲' } }), bad: post('/api/people/assign', { refs: ['f99'], to: { name: '甲' } }) },
+  'POST /api/people/reject': { sends: ['people-changed'], ok: post('/api/people/reject', { refs: ['f1'] }), bad: post('/api/people/reject', { refs: [] }) },
+  'POST /api/people/allow': {
+    sends: ['people-changed'],
+    ok: async () => ({ url: '/api/people/allow', body: { ref: 'f2', personId: await person('甲', 'f1') } }),
+    bad: post('/api/people/allow', { ref: 'f2', personId: 999 }),
+  },
+  'POST /api/people/photos/:id': { sends: ['people-changed'], ok: post(`/api/people/photos/${PHOTO}`, { to: { name: '甲' } }), bad: post('/api/people/photos/none', { to: { name: '甲' } }) },
+  'POST /api/people/settle': {
+    sends: ['people-changed'],
+    ok: async () => {
+      await addPhotoPerson(PHOTO, { name: '甲' })
+      return { url: '/api/people/settle', body: { ref: `m${getDB().prepare('SELECT id FROM face_marks').pluck().get()}` } }
+    },
+    bad: post('/api/people/settle', { ref: 'm999' }),
+  },
+  'POST /api/people/undo': {
+    sends: ['people-changed'],
+    ok: async () => {
+      const { opId } = await assignFaces(['f1'], { name: '甲' })
+      return { url: '/api/people/undo', body: { opId, head: opId } }
+    },
+    bad: post('/api/people/undo', { opId: 999, head: 999 }),
+  },
+  'POST /api/people/redo': {
+    sends: ['people-changed'],
+    ok: async () => {
+      const { opId } = await undoOp((await assignFaces(['f1'], { name: '甲' })).opId)
+      return { url: '/api/people/redo', body: { opId, head: opId } }
+    },
+    bad: post('/api/people/redo', { opId: 999, head: 999 }),
+  },
+  'POST /api/people/history/:id/return': {
+    sends: ['people-changed'],
+    ok: async () => {
+      const { opId, personId } = await assignFaces(['f1'], { name: '甲' })
+      return { url: `/api/people/history/${opId}/return`, body: { head: (await renamePerson(personId, '乙')).opId } }
+    },
+    bad: post('/api/people/history/999/return', { head: 999 }),
+  },
+  'PATCH /api/people/:id': { sends: ['people-changed'], ok: async () => ({ url: `/api/people/${await person('甲', 'f1')}`, body: { name: '乙' } }), bad: post('/api/people/999', { name: '乙' }) },
+  'POST /api/people/merge': {
+    sends: ['people-changed'],
+    ok: async () => {
+      const [from, into] = [await person('甲', 'f1'), await person('乙', 'f2')]
+      return { url: '/api/people/merge', body: { ids: [from, into], into } }
+    },
+    bad: post('/api/people/merge', { ids: [], into: 1 }),
+  },
+  'POST /api/people/hide': {
+    sends: ['people-changed'],
+    ok: async () => ({ url: '/api/people/hide', body: { ids: [await person('甲', 'f1')], hidden: true } }),
+    bad: post('/api/people/hide', { ids: [], hidden: true }),
+  },
+  'POST /api/people/:id/unmerge': {
+    sends: ['people-changed'],
+    ok: async () => {
+      const from = await person('甲', 'f1')
+      const into = await person('乙', 'f2')
+      await mergePeople([from, into], into)
+      return { url: `/api/people/${from}/unmerge` }
+    },
+    bad: post('/api/people/999/unmerge'),
+  },
+
   'POST /api/reset': {
-    sends: [...LIBRARY, 'confirms-changed'],
+    sends: [...LIBRARY, 'confirms-changed', 'people-changed'],
     ok: post('/api/reset'),
     bad: () => {
       const db = getDB()
@@ -301,6 +392,8 @@ function relocate(suffix: string): Request {
 const server = createServer(app)
 initWebSocketServer(server)
 let base = ''
+let faceUrl = ''
+const faceServer = createServer((_req, res) => res.end(JSON.stringify({ result: 'pass', detector_backend: 'test', recognition_model: 'm' })))
 let ws: WebSocket
 let events: { type: string }[] = []
 
@@ -310,6 +403,8 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as { port: number }).port
   base = `http://127.0.0.1:${port}`
+  await new Promise<void>((resolve) => faceServer.listen(0, '127.0.0.1', resolve))
+  faceUrl = `http://127.0.0.1:${(faceServer.address() as { port: number }).port}`
   ws = new WebSocket(`ws://127.0.0.1:${port}/ws/events`)
   ws.on('message', (data) => events.push(JSON.parse(String(data))))
   await new Promise((resolve) => ws.once('message', resolve))
@@ -318,6 +413,8 @@ before(async () => {
 after(async () => {
   ws.close()
   server.closeAllConnections()
+  faceServer.closeAllConnections()
+  faceServer.close()
   server.close()
   await home.cleanup()
 })

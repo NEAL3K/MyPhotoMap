@@ -107,17 +107,17 @@ const imgClass = (url: string) => (ready[url] ? ['is-ready', `is-${ready[url]}`]
 }
 
 /* 悬停 / 键盘聚焦：下面两张相纸微微张开，封面轻轻抬起（克制的幅度）。
-   由使用页面在悬停目标（叠放本身或它的外层）上加 .stack-host */
+   由使用页面在悬停目标（叠放本身或它的外层）上加 .stack-host，键盘聚焦看直接放在它里面的链接 */
 .stack-host:hover .depth-2,
-.stack-host:focus-visible .depth-2 {
+.stack-host:has(> :focus-visible) .depth-2 {
   transform: rotate(-6.5deg) translate(calc(-16px * var(--stack-scale, 1)), calc(5px * var(--stack-scale, 1)));
 }
 .stack-host:hover .depth-1,
-.stack-host:focus-visible .depth-1 {
+.stack-host:has(> :focus-visible) .depth-1 {
   transform: rotate(5.5deg) translate(calc(18px * var(--stack-scale, 1)), calc(-4px * var(--stack-scale, 1)));
 }
 .stack-host:hover .depth-0,
-.stack-host:focus-visible .depth-0 {
+.stack-host:has(> :focus-visible) .depth-0 {
   transform: translateY(calc(-3px * var(--stack-scale, 1)));
 }
 

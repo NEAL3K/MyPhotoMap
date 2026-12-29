@@ -1,5 +1,5 @@
 // 设置分类注册表：侧栏分类 + 可搜索的设置项
-export type CategoryId = 'general' | 'appearance' | 'shortcuts' | 'library' | 'api'
+export type CategoryId = 'general' | 'appearance' | 'shortcuts' | 'library' | 'people' | 'api'
 
 export interface SettingsItem {
   title: string
@@ -60,6 +60,15 @@ export const categories: SettingsCategory[] = [
       { title: '扫描线程', keywords: ['扫描', '线程', '并发', '速度', 'CPU'] },
       { title: 'HEIC 同时解码', keywords: ['HEIC', '解码', '内存', '扫描', '速度'] },
       { title: '常驻地', keywords: ['常驻', '城市', '外地', '旅行', '相册', '家'] },
+    ],
+  },
+  {
+    id: 'people',
+    label: '人物识别',
+    group: '数据与服务',
+    items: [
+      { title: '人物', keywords: ['人脸', '确认', '合并', '识别范围'] },
+      { title: '识别服务', keywords: ['人脸', '密钥', '地址', '测试连接', 'MT Photos', 'buffalo_l', 'face'] },
     ],
   },
   {

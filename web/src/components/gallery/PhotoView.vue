@@ -27,6 +27,8 @@
                             <img v-if="hiResSrc && !originalFailed" :key="`${photo.id}:hi`" class="img original-img"
                                 :class="{ loaded: originalLoaded }" :src="hiResSrc" alt="" decoding="async" draggable="false"
                                 @load="onOriginalLoad" @error="originalFailed = true" />
+                            <!-- 使用方叠在画面上的内容（如人脸框）：按画面的比例定位，随照片缩放 -->
+                            <slot name="frame-overlay" :raw="rawShown" />
                         </div>
                     </div>
                 </div>

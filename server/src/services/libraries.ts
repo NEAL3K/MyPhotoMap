@@ -5,6 +5,7 @@ import { PATHS } from '../config'
 import { safeJoin } from './scan'
 import { heicPreviewFileName, miniThumbFileName } from '../utils/cacheNames'
 import { removeScreenPreview } from './screenPreview'
+import { dropPhotoFaces } from './people'
 import { recomputeEditDetection } from './editDetection'
 import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
@@ -132,6 +133,7 @@ export function removeLibrary(rootIn: string | null): RemoveLibraryResult | null
 
   const removedPhotos = db.transaction(() => {
     db.prepare(`DELETE FROM trash WHERE photoId IN (SELECT id FROM photos WHERE ${where})`).run(...args)
+    dropPhotoFaces(where, ...args)
     return db.prepare(`DELETE FROM photos WHERE ${where}`).run(...args).changes
   })()
 

@@ -6,6 +6,7 @@ import { folderCompareKey, normalizeFolderPath, resolveCanonicalPath, samePath, 
 import { isAncestorPath } from '../utils/scanRoot'
 import { resolveExistingLibraryRoot } from './libraryRoot'
 import { moveLibrarySettings } from './librarySettings'
+import { getPeopleFolders, setPeopleFolders } from './faceTask'
 import { moveScanErrors } from './scanErrors'
 import { invalidateLibraryStorage } from './libraryStorage'
 import { recomputeEditDetection } from './editDetection'
@@ -226,6 +227,8 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
     moveLibrarySettings(oldRoot, newRoot)
     moveScanErrors(oldRoot, newRoot)
     remapFilterFolders(oldRoot, newRoot)
+    const people = remapFolderList(getPeopleFolders(), oldRoot, newRoot)
+    if (people?.changed) setPeopleFolders(people.next)
     return rows.length
   })
   const relocated = run()

@@ -1,5 +1,5 @@
 /**
- * 全局设置对话框与图库对话框的打开/定位状态，供任意页面跳转到指定分类、字段或「添加图库」向导。
+ * 全局设置、图库、人物对话框的打开/定位状态，供任意页面跳转到指定分类、字段或「添加图库」向导。
  */
 import { ref } from 'vue'
 import type { CategoryId } from '../components/settings/registry'
@@ -14,6 +14,16 @@ export const picksWindow = ref<'photos' | 'settings' | null>(null)
 export const libraryOpen = ref(false)
 export const libraryRoot = ref<string | undefined>(undefined)
 export const libraryStartAdd = ref(false)
+
+export const peopleOpen = ref(false)
+/** 要看的人物；每次都是新对象，窗口已经开着时再指定同一个人也会切过去 */
+export const peopleTarget = ref<{ id: number } | null>(null)
+
+/** 打开人物窗口；带上 personId 直接看这个人 */
+export function openPeople(personId?: number) {
+  peopleTarget.value = personId === undefined ? null : { id: personId }
+  peopleOpen.value = true
+}
 
 export function openSettings(category?: CategoryId, focus?: string) {
   settingsCategory.value = category ?? 'general'
