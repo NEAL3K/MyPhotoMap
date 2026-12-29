@@ -67,8 +67,7 @@ const FINGERPRINT = "(COALESCE(p.fileSize, '') || ':' || COALESCE(p.lastModified
 
 type PhotoRow = { id: string; storageKey: string; previewKey: string | null; fingerprint: string }
 
-function pendingPhotos(model: string): PhotoRow[] {
-  const s = scopeSql()
+function pendingPhotos(model: string, s = scopeSql()): PhotoRow[] {
   return getDB().prepare(
     `SELECT p.id, p.storageKey, p.previewKey, ${FINGERPRINT} AS fingerprint FROM photos p
      LEFT JOIN face_scans s ON s.photoId = p.id AND s.model = ?
@@ -222,14 +221,17 @@ export function startFaceTask(): TaskInfo | null {
     run: async (ctx) => {
       const { model } = await checkFaceService(service)
       setFaceModel(model)
-      const photos = pendingPhotos(model)
+      const s = scopeSql()
+      const photos = pendingPhotos(model, s)
+      // 分组会重试附近的旧脸。范围外的脸只供比对，不能跟着重分。
+      const scope = new Set(getDB().prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[])
       const result = { total: photos.length, processed: 0, faces: 0, failed: 0, cancelled: false }
       ctx.report(0, photos.length)
       let fresh: number[] = []
       const group = async () => {
         const ids = fresh
         fresh = []
-        await placeFaces(ids)
+        await placeFaces(ids, { scope })
         broadcastEvent({ type: 'people-changed' })
       }
       let fatal: unknown = null
@@ -315,8 +317,9 @@ export async function analyseAgain(): Promise<void> {
   const db = getDB()
   db.transaction(() => {
     const s = scopeSql()
-    db.prepare(`DELETE FROM face_scans WHERE model = ? AND photoId IN (SELECT p.id FROM photos p WHERE ${s.where})`).run(model, ...s.params)
-    db.prepare('UPDATE faces SET personId = NULL WHERE model = ?').run(model)
+    const selected = `model = ? AND photoId IN (SELECT p.id FROM photos p WHERE ${s.where})`
+    db.prepare(`DELETE FROM face_scans WHERE ${selected}`).run(model, ...s.params)
+    db.prepare(`UPDATE faces SET personId = NULL WHERE ${selected}`).run(model, ...s.params)
   })()
   bumpFaces()
   setEnabled(true)

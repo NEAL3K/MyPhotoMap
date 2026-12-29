@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { after, beforeEach, describe, it } from 'node:test'
+import sharp from 'sharp'
 import { useTempHome } from './helpers'
 
 /** 人物的自动归入和主人的整理。特征用算好相似度的短向量，不需要识别服务 */
 const home = useTempHome()
 const { closeDB, getDB, prepareDB } = await import('../src/db')
-const { saveFaces } = await import('../src/services/faceTask')
+const { analyseAgain, peopleStatus, saveFaces, setPeopleFolders } = await import('../src/services/faceTask')
+const { saveFaceService } = await import('../src/services/faceClient')
+const { onTaskChange } = await import('../src/services/tasks')
 const people = await import('../src/services/people')
 const { removePhotoRecord } = await import('../src/services/scan')
 const { alikeOrder, MIN_SIMILARITY } = await import('../src/services/faceGroup')
@@ -70,7 +75,7 @@ function restart() {
 }
 
 beforeEach(() => {
-  getDB().exec(['faces', 'face_scans', 'face_marks', 'face_exclusions', 'people', 'photos', 'settings', ...HISTORY].map((t) => `DELETE FROM ${t}`).join(';'))
+  getDB().exec(['faces', 'face_scans', 'face_marks', 'face_exclusions', 'people', 'photos', 'trash', 'settings', ...HISTORY].map((t) => `DELETE FROM ${t}`).join(';'))
   people.setFaceModel(MODEL)
   people.forgetVectors()
 })
@@ -364,6 +369,71 @@ describe('整理人物', () => {
 })
 
 describe('重新识别和重启', () => {
+  it('缩小范围后重新识别，只重算所选且不在垃圾桶里的照片，恢复后原来的归属仍在', async (t) => {
+    const db = getDB()
+    const root = home.dir.replaceAll('\\', '/')
+    const folder = `${root}/selected`
+    await mkdir(folder)
+    setPeopleFolders([root])
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    const a = face('a1').personId!
+    await people.renamePerson(a, '甲')
+    for (const id of ['later', 'trashed']) await shot(id, [vec(0)])
+    for (const id of ['b1', 'b2', 'b3']) await shot(id, [vec(1)])
+    const b = face('b1').personId!
+    for (const id of ['loose', 'hidden']) await shot(id, [vec(2)])
+    const [old] = await shot('inside', [vec(1)], { fp: ':' })
+    assert.equal(face('inside').personId, b)
+    people.setFaceModel('other')
+    for (const id of ['inside', 'other1', 'other2']) await shot(id, [vec(3)], { model: 'other' })
+    people.setFaceModel(MODEL)
+    db.prepare(`UPDATE photos SET storageKey = CASE WHEN id IN ('inside', 'trashed', 'hidden') THEN ? ELSE ? END || '/' || id || '.jpg'`).run(folder, root)
+    await sharp({ create: { width: 100, height: 80, channels: 3, background: 'white' } }).jpeg().toFile(`${folder}/inside.jpg`)
+    const outside = () => ({
+      faces: db.prepare("SELECT id, photoId, markId, personId FROM faces WHERE photoId <> 'inside' OR model <> ? ORDER BY id").all(MODEL),
+      scans: db.prepare("SELECT * FROM face_scans WHERE photoId <> 'inside' OR model <> ? ORDER BY photoId, model").all(MODEL),
+      marks: db.prepare('SELECT * FROM face_marks ORDER BY id').all(),
+    })
+    const before = outside()
+    db.exec("INSERT INTO trash (photoId, addedAt) VALUES ('trashed', 'now'), ('hidden', 'now')")
+    setPeopleFolders([folder])
+    assert.equal(peopleStatus().total, 1)
+    assert.equal(peopleStatus().analysed, 1, '范围内原本已识别，重新识别仍会再次检测')
+
+    // 这次检测到的脸和范围外、垃圾桶里各一张零散脸相似，不能把三张拉成新人物。
+    let calls = 0
+    const server = createServer((req, res) => {
+      req.resume()
+      const found = { embedding: [...vec(2)], face_confidence: 0.9, facial_area: { x: 10, y: 10, w: 32, h: 32 } }
+      if (req.url === '/represent') calls++
+      res.end(JSON.stringify({ detector_backend: 'insightface', recognition_model: 'buffalo_l', result: req.url === '/check' ? 'pass' : [found] }))
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    saveFaceService({ address: `http://127.0.0.1:${(server.address() as { port: number }).port}`, key: 'test' })
+    const done = new Promise<void>((resolve, reject) => {
+      const off = onTaskChange((task) => {
+        if (task.kind !== 'faces' || !task.finishedAt) return
+        off()
+        if (task.status === 'done') resolve()
+        else reject(new Error(task.error ?? task.status))
+      })
+      t.after(off)
+    })
+    await analyseAgain()
+    await done
+    assert.equal(calls, 1)
+    assert.equal(peopleStatus().analysed, 1)
+    assert.notEqual(face('inside').ref, `f${old}`)
+    db.exec('DELETE FROM trash')
+    setPeopleFolders([root])
+    assert.deepEqual(['a1', 'later', 'trashed', 'b1', 'inside', 'loose', 'hidden'].map((id) => face(id).personId), [a, a, a, b, null, null, null])
+    assert.deepEqual(outside(), before)
+  })
+
   it('原图没变按位置接回，换了模型也一样；原图变了按特征接回，对不上的另外列出', async () => {
     const [f] = await shot('p', [vec(0), vec(1)])
     const jia = (await people.assignFaces(refs(f), { name: '甲' })).personId!

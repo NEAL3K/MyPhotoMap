@@ -752,7 +752,7 @@ function vectorsOf(ids: number[], model: string): Map<number, Float32Array> {
   return next
 }
 
-function loadIndex(): FaceIndex {
+function loadIndex(scope?: ReadonlySet<string>): FaceIndex {
   const db = getDB()
   const model = getFaceModel()
   const people = loadPeople()
@@ -784,7 +784,8 @@ function loadIndex(): FaceIndex {
     const person = root(f.personId)
     const own = f.markId === null ? undefined : not.get(f.markId)
     const all = photoNot.get(f.photoId)
-    return { id: f.id, photoId: f.photoId, vec: vecs.get(f.id)!, owner: person ?? root(f.auto), fixed: person !== null, not: own && all ? new Set([...own, ...all]) : (own ?? all ?? null) }
+    const fixed = person !== null || (scope !== undefined && !scope.has(f.photoId))
+    return { id: f.id, photoId: f.photoId, vec: vecs.get(f.id)!, owner: person ?? root(f.auto), fixed, not: own && all ? new Set([...own, ...all]) : (own ?? all ?? null) }
   })
   // 确认过、但这个模型下还没有对应的脸（还没重新分析到、位置对不上、分析结果清掉了）：仍用它的特征认人
   const loose = db.prepare(
@@ -802,14 +803,14 @@ function loadIndex(): FaceIndex {
 const SLICE_MS = 40
 
 /** 给这些脸找归属（以及附近还没有归属的旧脸）。已有特征直接用，不重新分析照片 */
-export async function placeFaces(ids: Iterable<number>, cancelled: () => boolean = () => false): Promise<void> {
+export async function placeFaces(ids: Iterable<number>, { scope, cancelled }: { scope?: ReadonlySet<string>; cancelled?: () => boolean } = {}): Promise<void> {
   const placer = new FacePlacer(ids)
   const save = getDB().prepare('UPDATE faces SET personId = ? WHERE id = ?')
   let index: FaceIndex | null = null
   let rev = -1
-  while (placer.left && !cancelled()) {
+  while (placer.left && !cancelled?.()) {
     if (!index || rev !== facesRev) {
-      index = loadIndex()
+      index = loadIndex(scope)
       rev = facesRev
     }
     const current = index
