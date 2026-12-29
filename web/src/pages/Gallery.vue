@@ -36,9 +36,9 @@
             <div class="summary">
               <template v-if="!linkError">
                 <template v-if="isEnglish">
-                  <b v-if="hasActiveFilter" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
+                  <b v-if="filtered" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
                 </template>
-                <template v-else-if="hasActiveFilter">
+                <template v-else-if="filtered">
                   筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
                 </template>
                 <template v-else>共 {{ photos.length }} 张</template>
@@ -103,6 +103,7 @@
               <div v-if="barOpen || floating" ref="filterWrapRef" :class="{ 'filter-float': floating }">
                 <GalleryFilterBar
                   ref="filterBarRef"
+                  :scene-active="!!scenes.selected"
                   :filter="activeFilter"
                   :facets="facets"
                   :facets-loading="facetsLoading"
@@ -112,7 +113,9 @@
                   @close="closeFilterBar"
                   @save-album="createOpen = true"
                   @request-facets="ensureFacets(0)"
-                />
+                >
+                  <template #scenes><SceneFilter :s="scenes" :total="scopePhotos.length" /></template>
+                </GalleryFilterBar>
               </div>
             </Teleport>
           </div>
@@ -130,6 +133,9 @@
 
           <!-- 空状态：图库空 vs 筛选后 0 张（含放宽建议） -->
           <GalleryEmptyState v-else-if="!loading && photos.length === 0" />
+          <div v-else-if="scenes.selected && !displayPhotos.length && scopePhotos.length && !scenes.loading" class="zero">
+            <p class="zero-line">{{ ui('没有匹配的照片') }}</p>
+          </div>
           <div v-else-if="showZeroResult" class="zero">
             <template v-if="zeroAdvice.kind === 'stale'">
               <p class="zero-line">{{ ui('没有符合条件的照片。') }}</p>
@@ -257,6 +263,8 @@
           <AlbumPicker v-if="picker === 'remove'" mode="remove" variant="gallery" placement="up" align="left"
             :photo-ids="selectedPhotoIds" @close="picker = null" @notice="notify" />
         </div>
+        <button v-if="scenes.current" class="pill" :aria-label="scenes.action" :disabled="scenes.blocked || !selectedPhotoIds.length"
+          @click="scenes.askChange(selectedPhotoIds)">{{ scenes.action }}</button>
         <button class="pill" :disabled="readOnly || !selectedPhotoIds.length || moving" @click="moveSelection">
           {{ restoring ? ui('恢复') : ui('放进垃圾桶') }}
         </button>
@@ -273,12 +281,15 @@
 
     <!-- 页内照片查看器 -->
     <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" group-sequences
+      :scene-label="viewerPhotoId && scenes.ids.has(viewerPhotoId) ? scenes.label : undefined"
+      :scene-busy="!!scenes.asking" @scene="scenes.askChange([$event])"
       :gallery-scope="galleryScope" :read-only="readOnly" :read-notice="readNotice" @gallery-scope="setGalleryScope" @exit="rememberExit" />
 
     <!-- 年度画册：盖在画廊上，按整年统计，不受筛选影响 -->
     <YearBook v-if="bookYear" :year="bookYear" @close="bookYear = null" />
 
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
+    <SceneDialog :scenes="scenes" />
     <AlbumCreateDialog v-if="createOpen" :blocked="readOnly" :gallery="store" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
 
     <!-- 入场光圈转场 -->
@@ -303,6 +314,9 @@ import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } f
 import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import GalleryFilterBar from '../components/gallery/GalleryFilterBar.vue'
+import SceneDialog from '../components/scenes/SceneDialog.vue'
+import SceneFilter from '../components/scenes/SceneFilter.vue'
+import { useScenes } from '../components/scenes/useScenes'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
 import {
   gridWidth, columnCount, packSmallDays, registerGroupEl, unregisterGroupEl,
@@ -388,7 +402,7 @@ const filterBarRef = ref<InstanceType<typeof GalleryFilterBar> | null>(null)
 const createOpen = ref(false)
 
 const hasActiveFilter = computed(() => !isFilterEmpty(activeFilter.value))
-const activeDimCount = computed(() => DIM_ORDER.filter((d) => hasDim(activeFilter.value, d)).length)
+const activeDimCount = computed(() => DIM_ORDER.filter((d) => hasDim(activeFilter.value, d)).length + Number(!!scenes.selected))
 const filterBtnAria = computed(() =>
   activeDimCount.value && !barOpen.value
     ? filterLabel(activeDimCount.value)
@@ -424,13 +438,19 @@ let facetsCtrl: AbortController | null = null
 let urlTimer: number | null = null
 
 // 无条件时直接透传 store.items（零开销，与原画廊性能完全一致）
-const displayPhotos = computed(() => {
+const scopePhotos = computed(() => {
   if (linkError.value) return []
   if (!hasActiveFilter.value) return photos.value
   const ids = matchedIds.value
   if (!ids) return []
   return photos.value.filter((p) => ids.has(p.id))
 })
+
+const { notice, notify, clear: clearNotice } = useNotice()
+const scenes = useScenes(scopePhotos, readOnly, notify)
+const displayPhotos = computed(() => scenes.photos)
+const filtered = computed(() => hasActiveFilter.value || !!scenes.selected)
+watch(() => scenes.selected, id => { if (id) barOpen.value = true })
 
 // 第一次加条件、结果还没回来：这时没有可显示的照片，但不等于 0 张
 const awaitingFirstMatch = computed(
@@ -447,7 +467,7 @@ const showZeroResult = computed(
     !facetsLoading.value &&
     facets.value !== null &&
     matchedIds.value !== null &&
-    displayPhotos.value.length === 0,
+    scopePhotos.value.length === 0,
 )
 
 const zeroAdvice = computed(() => computeZeroAdvice(activeFilter.value, facets.value))
@@ -576,6 +596,7 @@ function onFilterChange(next: PhotoFilter) {
 }
 
 function clearFilter() {
+  scenes.clear()
   if (scopeError.value) {
     void router.push({ path: route.path, query: mergeFilterIntoQuery(route.query, {}) })
     return
@@ -635,7 +656,7 @@ function toggleFloatingFilter() {
 function closeFloatingFilter() {
   filterBarRef.value?.closePopovers()
   void keepViewport(() => {
-    if (!hasActiveFilter.value && !reservedHeight.value) barOpen.value = false
+    if (!filtered.value && !reservedHeight.value) barOpen.value = false
     floating.value = false
   })
 }
@@ -643,12 +664,12 @@ function closeFloatingFilter() {
 // 工具栏回到屏幕里：浮着的筛选条归位
 watch(toolbarAway, (away) => {
   if (away || !floating.value) return
-  if (!hasActiveFilter.value && !reservedHeight.value) barOpen.value = false
+  if (!filtered.value && !reservedHeight.value) barOpen.value = false
   floating.value = false
 })
 
 function onFilterBtnClick() {
-  if (barOpen.value && !hasActiveFilter.value) {
+  if (barOpen.value && !filtered.value) {
     filterBarRef.value?.closePopovers()
     barOpen.value = false
     return
@@ -749,11 +770,19 @@ const viewerPhotoId = ref<string | null>(null)
 const origin = ref<string | null>(null)
 const visited = new Set<string>()
 const galleryScope = computed<GalleryScope | undefined>(() =>
-  hasActiveFilter.value ? (origin.value ? 'all' : 'results') : undefined)
+  filtered.value ? (origin.value ? 'all' : 'results') : undefined)
 const gridOrder = computed(() => galleryViewerOrder(groupedPhotos.value, sortAscending.value))
 // 只有第一次切到整个画廊才需要额外分组，反复切换时复用，照片或排序变动后自动失效。
 const wholeOrder = computed(() => galleryViewerOrder(groupPhotosByDate(photos.value, sortAscending.value), sortAscending.value))
 const viewerPhotos = computed(() => galleryScope.value === 'all' ? wholeOrder.value : gridOrder.value)
+
+// 在大图纠正当前照片后接着看相邻结果。最后一张退出，取消排除最后一张则回到该类别。
+watch(viewerPhotos, (next, previous) => {
+  const id = viewerPhotoId.value
+  if (!scenes.selected || !id || origin.value || next.some(p => p.id === id)) return
+  const index = previous.findIndex(p => p.id === id)
+  if (index >= 0) viewerPhotoId.value = next[Math.min(index, next.length - 1)]?.id ?? null
+})
 
 const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearBook.vue'))
 const bookYear = ref<string | null>(null)
@@ -806,7 +835,7 @@ watch(viewerPhotoId, (id) => {
   if (!id) {
     origin.value = null
     visited.clear()
-  } else if (hasActiveFilter.value) {
+  } else if (filtered.value) {
     visited.delete(id)
     visited.add(id)
   }
@@ -821,7 +850,7 @@ async function setGalleryScope(scope: GalleryScope) {
     return
   }
   // 保留原来延迟刷新筛选的行为，直到明确切回或退出，避免标记时突然切图。
-  if (!store.loadFailed && (matchedVersion !== store.version || filterError.value || filterLoading.value)) {
+  if (hasActiveFilter.value && !store.loadFailed && (matchedVersion !== store.version || filterError.value || filterLoading.value)) {
     const ok = await queryMatches(true)
     if (request !== scopeRequest) return
     if (!ok || matchedVersion !== store.version) return
@@ -919,7 +948,6 @@ const selectMode = ref(false)
 const selected = ref<ReadonlySet<string>>(new Set())
 const EMPTY_KEYS: ReadonlySet<string> = new Set()
 const picker = ref<'add' | 'remove' | null>(null)
-const { notice, notify, clear: clearNotice } = useNotice()
 const pendingIds = ref<string[] | null>(null)
 const moving = ref(false)
 const restoring = computed(() => selectedPhotoIds.value.length > 0 && selectedPhotoIds.value.every((id) => trash.has(id)))
@@ -1137,6 +1165,7 @@ function noteViewerOpen(e: KeyboardEvent) {
   if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
 }
 function onSelectKeydown(e: KeyboardEvent) {
+  if (scenes.asking) return
   if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value || bookYear.value) return
   // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
   if (floating.value) {

@@ -2,6 +2,10 @@ import { isEnglish, ui } from '../composables/uiText'
 
 // 与接口错误原文精确对应，只在呈现错误时调用。未知响应原样显示，不改服务端判断。
 const messages = new Map([
+  ['当前设备尚未验证场景分类', 'Scene tagging has not been verified on this device.'],
+  ['当前搜图模型尚未验证场景分类', 'Scene tagging has not been verified for this search model.'],
+  ['场景标签已变更', 'Scene tags have changed.'],
+  ['场景标签无效', 'Invalid scene tag.'],
   ['无效的移出记录', 'Invalid removal record'],
   ['移出记录已更改', 'Removal record changed'],
   ['目标相册已删除', 'Destination album deleted'],

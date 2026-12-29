@@ -9,6 +9,8 @@
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
                 </template>
                 <template #actions>
+                    <button v-if="sceneLabel" class="pill-btn" :aria-label="sceneLabel" :aria-expanded="sceneBusy"
+                        :disabled="readOnly" @click="photo && emit('scene', photo.id)">{{ sceneLabel }}</button>
                     <button v-if="people.available.value" class="pill-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn" @click="togglePeople">{{ ui('人物') }}</button>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
@@ -292,6 +294,8 @@ import { useViewerPeople } from '../people/useViewerPeople'
 const props = defineProps<{
     review?: boolean
     reviewBusy?: boolean
+    sceneLabel?: string
+    sceneBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
     // 当前查看的照片 id，为 null 时关闭
@@ -312,6 +316,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+    (e: 'scene', id: string): void
     (e: 'update:photoId', id: string | null): void
     (e: 'gallery-scope', scope: GalleryScope): void
     // 退出查看器（Esc / 点空白 / 关闭按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
@@ -555,7 +560,7 @@ function onKeydown(e: KeyboardEvent) {
     // 人物窗口盖在这张大图上面，按键归它
     else if (peopleOpen.value) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
+    if (props.reviewBusy || props.sceneBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
     if (ignoreViewerKey(e)) return
     if (e.key === 'Escape') {
         if (copyMenuOpen.value) closeCopyMenu()

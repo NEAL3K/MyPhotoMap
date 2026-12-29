@@ -59,6 +59,7 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
+  'POST /api/scenes/query': '只读取画廊范围内的场景分类与排除',
   'POST /api/ai/check': '只验证连接，不保存地址和凭据',
   'POST /api/ai/preview': '只预览识别范围和已有结果',
   'POST /api/ai/coverage': '只读取当前范围的识别进度',
@@ -159,6 +160,28 @@ const aiChange = (action: string, body: unknown): Case => ({
   sends: ['ai-changed'], ok: post('/api/ai/' + action, body), bad: post('/api/ai/' + action, {}),
 })
 const CASES: Record<string, Case> = {
+  'POST /api/scenes/update': {
+    sends: ['ai-changed'],
+    ok: async () => {
+      const { previewModel: model, textKey, rules } = await import('../src/services/scenes/rules')
+      const { saveJob, photo, writeResult } = await import('../src/services/ai/store')
+      saveJob({ task: 'clip', model, activeModel: model, scopes: [], mode: 'on-demand', paused: false, error: null })
+      const bytes = Buffer.from(new Float32Array(model.dimension!).fill(1).buffer)
+      writeResult(model, photo(PHOTO)!, bytes, null, 'cuda')
+      const save = getDB().prepare('INSERT OR REPLACE INTO scene_prompts VALUES (?,?,?)')
+      for (const r of rules) for (const text of r.prompts) save.run(textKey, text, bytes)
+      return { url: '/api/scenes/update', body: { ids: [PHOTO], confirm: true } }
+    },
+    bad: post('/api/scenes/update', { ids: [PHOTO] }),
+  },
+  'PUT /api/scenes/exclusion': {
+    sends: ['ai-changed'],
+    ok: () => {
+      getDB().prepare('INSERT INTO scene_exclusions VALUES (?,?)').run(PHOTO, 'food')
+      return { url: '/api/scenes/exclusion', body: { ids: [PHOTO], category: 'food', excluded: false } }
+    },
+    bad: post('/api/scenes/exclusion', { ids: [PHOTO], category: 'food', excluded: true }),
+  },
   'PUT /api/ai/connection': {
     sends: ['ai-changed'],
     ok: () => ({ url: '/api/ai/connection', body: { address: faceUrl, key: aiKey } }),

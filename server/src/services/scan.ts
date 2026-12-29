@@ -195,6 +195,8 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     // 垃圾桶里的选择不并过来：放进去的是 RAW 那一条，不能让 JPG 跟着被删
     db.prepare('DELETE FROM trash WHERE photoId = ?').run(rawId)
     mergePhotoMarks(jpegId, rawId)
+    db.prepare('UPDATE OR IGNORE scene_exclusions SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
+    db.prepare('DELETE FROM scene_exclusions WHERE photoId = ?').run(rawId)
     db.prepare('DELETE FROM photos WHERE id = ?').run(rawId)
   })()
   for (const [dir, key] of [

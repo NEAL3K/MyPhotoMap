@@ -11,6 +11,7 @@ import { recomputeSequenceGroups } from './services/sequenceGroups'
 import { assignPlaceGroups, resolvePhotos } from './services/places'
 import { migrateCacheNaming } from './services/cacheMigration'
 import { photosRouter } from './routes/photos'
+import { scenesRouter } from './routes/scenes'
 import { imagesRouter } from './routes/images'
 import { scanRouter } from './routes/scan'
 import { localImagesRouter } from './routes/local-images'
@@ -113,6 +114,7 @@ if (upgradeBlocked) app.use(upgradeBlockedHandler(upgradeBlocked, { version: APP
 
 // API routes
 app.use('/api/photos', photosRouter)
+app.use('/api/scenes', scenesRouter)
 app.use('/api/scan', scanRouter)
 app.use('/api/reset', resetRouter)
 app.use('/api/config', configRouter)
