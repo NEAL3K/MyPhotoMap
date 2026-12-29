@@ -45,7 +45,7 @@
 
 `photos` 上与 RAW 有关的索引：`idx_photos_rawKey`（扫描按 RAW 路径找回照片）、`idx_photos_fileNames`（按文件名筛选时只读索引）。`deleted_files` 按 `photoId` 建了 `idx_deleted_files_photoId`。
 
-数据库只有两处外键，都指向 `albums`（`album_photos.albumId`、`album_moves.fromAlbumId`，`ON DELETE CASCADE`；`getDB()` 里 `foreign_keys = ON`）。**其余所有跨表引用（照片 id、地点组 id、相册 id）都没有外键、没有级联**，靠代码自己维护。
+数据库只有三处外键，都是 `ON DELETE CASCADE`：`album_photos.albumId`、`album_moves.fromAlbumId` 指向 `albums`，`face_exclusions.markId` 指向 `face_marks`（`getDB()` 里 `foreign_keys = ON`）。**其余所有跨表引用（照片 id、地点组 id、相册 id、人物 id）都没有外键、没有级联**，靠代码自己维护。
 
 ---
 
