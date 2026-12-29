@@ -31,12 +31,19 @@ export type AiStatus = AiPlan & {
   activeCoverage: AiCoverage
 }
 export type AiAction = 'pause' | 'resume' | 'retry' | 'cancel'
-export type AiState = { address: string; configured: boolean; tasks: AiStatus[] }
+export type AiState = { address: string; configured: boolean; source: 'auto' | 'env' | 'manual' | 'none'; tasks: AiStatus[] }
+export type ModelDownload = Pick<AiModel, 'task' | 'modelName' | 'revision'> & { accepted?: boolean }
+export type ModelInfo = Omit<ModelDownload, 'accepted'> & {
+  source: string; license: string; requiresAcceptance: boolean; ready: boolean; downloadable: boolean
+  bytes: number; downloadedBytes: number; status: 'missing' | 'downloading' | 'ready' | 'paused' | 'failed'; error: string | null
+}
 /**
  * /api/ai 使用应用会话令牌，修改后广播 ai-changed。服务凭据只在服务端使用。
  * GET /status -> AiState
  * POST /check {} 或 {address,key} -> AiCapabilities（不保存）
- * PUT /connection {address,key} -> AiCapabilities（验证后保存）
+ * PUT /connection {address,key} 或 {auto:true} -> AiCapabilities（验证后保存）
+ * GET /models -> {models:ModelInfo[]}
+ * POST /models/download 或 /models/cancel ModelDownload -> {ok:true}
  * POST /preview AiPlan -> AiStatus（不启动任务）
  * PUT /plan AiPlan -> AiStatus（显式确认范围和目标模型）
  * POST /action {task,action:AiAction} -> AiStatus

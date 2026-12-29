@@ -45,6 +45,7 @@ export type AppEvent =
   | { type: 'storage-changed' }
   | { type: 'trash-changed' }
   | { type: 'people-changed' }
+  | { type: 'ai-changed' }
   | { type: 'task'; task: TaskInfo }
 
 const eventClients = new Set<WebSocket>()

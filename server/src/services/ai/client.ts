@@ -1,4 +1,6 @@
 import http from 'node:http'
+import type { ModelDownload, ModelInfo } from './contracts'
+import { ApiError } from '../../utils/apiError'
 import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
 import { aiTasks, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults, type AiTask, type OcrResult } from './contracts'
 
@@ -14,16 +16,21 @@ export type AiConnection = { address: string; key: string }
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 })
 
 /** 直接使用本机套接字，不使用系统代理、不跟随重定向，从不转发服务原文。 */
-async function request(service: AiConnection, path: '/ping' | '/v1/capabilities' | '/predict', signal?: AbortSignal, form?: FormData): Promise<unknown> {
+type Endpoint = '/ping' | '/v1/capabilities' | '/predict' | '/v1/models' | '/v1/models/download' | '/v1/models/cancel'
+async function request(service: AiConnection, path: Endpoint, signal?: AbortSignal, form?: FormData | ModelDownload): Promise<unknown> {
   const url = new URL(path, normalizeFaceAddress(service.address))
   const headers: Record<string, string> = {}
   if (path !== '/ping') headers.Authorization = 'Bearer ' + cleanFaceKey(service.key)
   let data: Buffer | undefined
-  if (form) {
+  if (form instanceof FormData) {
     const body = new Response(form)
     data = Buffer.from(await body.arrayBuffer())
     headers['Content-Length'] = String(data.length)
     headers['Content-Type'] = body.headers.get('Content-Type')!
+  } else if (form) {
+    data = Buffer.from(JSON.stringify(form))
+    headers['Content-Type'] = 'application/json'
+    headers['Content-Length'] = String(data.length)
   }
   const timeout = AbortSignal.timeout(form ? 120_000 : 5000)
   return new Promise((resolve, reject) => {
@@ -33,7 +40,9 @@ async function request(service: AiConnection, path: '/ping' | '/v1/capabilities'
       agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     }, (res) => {
       const status = res.statusCode
-      if (status !== 200) {
+      const management = path === '/v1/models/download' || path === '/v1/models/cancel'
+      const managedError = management && (status === 409 || status === 422 || status === 429)
+      if (status !== 200 && !(management && status === 202) && !managedError) {
         res.destroy()
         return fail(status === 401 || status === 403 ? 'key' : form && [404, 409, 503].includes(status ?? 0) ? 'model' : 'protocol')
       }
@@ -50,7 +59,17 @@ async function request(service: AiConnection, path: '/ping' | '/v1/capabilities'
       res.on('end', () => {
         const body = Buffer.concat(chunks).toString('utf8')
         if (path === '/ping') return body.trim() === 'pong' ? resolve(null) : fail('protocol')
-        try { resolve(JSON.parse(body)) } catch { fail('protocol') }
+        try {
+          const json = JSON.parse(body)
+          if (managedError) {
+            const errors = new Map([
+              ['unknown_model', '模型不存在'], ['license_required', '请先接受模型许可协议'],
+              ['offline_only', '离线模式下无法下载模型'], ['busy', '模型正在使用，请稍后重试'],
+            ])
+            return reject(new ApiError(status, errors.get(json.detail) ?? '模型操作失败'))
+          }
+          resolve(json)
+        } catch { fail('protocol') }
       })
     })
     req.on('error', disconnected)
@@ -64,7 +83,7 @@ function valid(value: unknown): asserts value {
 function record(value: unknown): Record<string, unknown> {
   valid(value && typeof value === 'object' && !Array.isArray(value))
   const obj = value as Record<string, unknown>
-  valid(!obj.error && !obj.message && !obj.detail && !obj.errors)
+  valid(!obj.error && !obj.message && !obj.msg && !obj.detail && !obj.errors)
   return obj
 }
 function label(value: unknown): string {
@@ -144,4 +163,26 @@ export async function predict<T extends AiTask>(service: AiConnection, task: T, 
     valid([x1, y1, x2, y2].every(Number.isFinite) && Number(x2) > Number(x1) && Number(y2) > Number(y1) && score(face.score))
     return { boundingBox: { x1, y1, x2, y2 }, score: face.score, embedding: vector(face.embedding, model.dimension) }
   }) as AiResults[T]
+}
+
+function modelIdentity(v: ModelDownload) {
+  valid(isAiTask(v?.task))
+  return { task: v.task, modelName: label(v.modelName), revision: label(v.revision) }
+}
+export async function listModels(service: AiConnection): Promise<ModelInfo[]> {
+  const { models } = record(await request(service, '/v1/models'))
+  valid(Array.isArray(models))
+  return models.map(item => {
+    const { source, license, requiresAcceptance, ready, downloadable, bytes, downloadedBytes, status, error } = item
+    valid([requiresAcceptance, ready, downloadable].every(v => typeof v === 'boolean'))
+    valid([bytes, downloadedBytes].every(n => Number.isSafeInteger(n) && n >= 0))
+    valid(['missing', 'downloading', 'ready', 'paused', 'failed'].includes(status))
+    valid(error === null || (typeof error === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(error)))
+    return { ...modelIdentity(item), source: label(source), license: label(license), requiresAcceptance, ready, downloadable,
+      bytes, downloadedBytes, status, error }
+  })
+}
+export async function manageModel(service: AiConnection, action: 'download' | 'cancel', body: ModelDownload) {
+  const item = { ...modelIdentity(body), accepted: body.accepted === true }
+  await request(service, action === 'download' ? '/v1/models/download' : '/v1/models/cancel', undefined, item)
 }
