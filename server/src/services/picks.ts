@@ -277,8 +277,9 @@ export async function pickScanFilter(paths: string[]) {
   return { skip, noMove }
 }
 
-type Move = Registered & { old: Registered; photoId: string; raw: boolean }
-type PickMoves = { links: Move[]; sources: Map<string, string | null> }
+type SourceMove = { old: Registered; photoId: string; raw: boolean; source: string; current: string }
+type Move = Registered & SourceMove
+type PickMoves = { links: Move[]; waiting: SourceMove[]; sources: Map<string, string | null> }
 
 function missing(file: string) {
   try { statSync(file); return false } catch (e: any) { return e.code === 'ENOENT' }
@@ -287,12 +288,14 @@ function missing(file: string) {
 // 只在第一遍列出的文件里找移动的目录。重选指定根时只检查登记的相对路径。
 // 目录身份区分同一份内容的两个文件名，文件身份再和加入时及上次扫描的记录交叉核对。
 export async function planPickMoves(files: string[], root?: string, chosen?: string): Promise<PickMoves> {
-  const plan: PickMoves = { links: [], sources: new Map() }
+  const plan: PickMoves = { links: [], waiting: [], sources: new Map() }
   if (process.platform !== 'win32') return plan
   const db = getDB()
-  const rows = db.prepare(`SELECT l.*, p.id, p.storageKey, p.rawKey, s.mainStamp, s.rawStamp
-    FROM pick_links l JOIN photos p ON l.source IN (p.storageKey,p.rawKey)
-    JOIN pick_sources s ON s.photoId=p.id WHERE l.managed=1`).all() as (Registered & Row)[]
+  const selected = chosen ?? pickFolder()
+  const rows = db.prepare(`SELECT l.*, p.id, p.storageKey, p.rawKey, s.mainStamp, s.rawStamp, s.pendingMain, s.pendingRaw
+    FROM photos p JOIN pick_sources s ON s.photoId=p.id
+    JOIN pick_links l ON l.source IN (p.storageKey,p.rawKey,s.pendingMain,s.pendingRaw)
+    WHERE l.managed=1`).all() as (Registered & Row & { pendingMain: string | null; pendingRaw: string | null })[]
   if (!rows.length) return plan
   const listing = new Map<string, string[]>()
   const names = new Set(rows.map(r => path.posix.basename(r.source)))
@@ -319,15 +322,23 @@ export async function planPickMoves(files: string[], root?: string, chosen?: str
   const collision = db.prepare('SELECT 1 FROM pick_links WHERE source=? AND target=?')
   for (const old of rows) {
     if (!safePickPath(old.source) || !safePickPath(old.target)) continue
-    const raw = old.source === old.rawKey
+    const raw = old.source === old.rawKey || old.source === old.pendingRaw
+    const current = raw ? old.rawKey : old.storageKey
+    // 等待中的旧路径只能沿用同一照片、同一格式、同一目录的扫描结果。
+    if (!current || !safePickPath(current)) continue
+    if (current !== old.source && ((root && !isPhotoInFolder(current, root)) || !old.sourceDir ||
+        path.posix.basename(current) !== path.posix.basename(old.source))) continue
     const stamp = raw ? old.rawStamp : old.mainStamp
     let folder = savedFolder(old)
     if (folder == null || (chosen && (!folder || !old.folderId || old.folderId !== dirId(chosen)))) continue
-    const source = locate(old.source, old.sourceDir)
-    const target = chosen && folder && isPhotoInFolder(old.target, folder)
-      ? chosen + old.target.slice(folder.length) : locate(old.target, old.targetDir)
+    const source = locate(current, old.sourceDir)
+    // 先重选再扫描时，设置中已经存有新根。只核实原登记的相对路径，绝不列库外目录。
+    const reselected = source && (chosen || source !== old.source) && selected && folder && selected !== folder &&
+      old.folderId && safePickPath(selected) &&
+      isPhotoInFolder(old.target, folder) && dirId(selected) === old.folderId
+    const target = reselected ? selected + old.target.slice(folder.length) : locate(old.target, old.targetDir)
     if (source === old.source && target === old.target && old.sourceDir && old.targetDir) continue
-    const sourceGone = !!root && isPhotoInFolder(old.source, root) && missing(old.source)
+    const sourceGone = !!root && isPhotoInFolder(current, root) && missing(current)
     // 仅剩目标文件时也不能把选片认作原图。已经核实过原目录的记录只接受这个目录。
     if (sourceGone && old.sourceDir) {
       const next = source && fileInfo(source)
@@ -336,11 +347,27 @@ export async function planPickMoves(files: string[], root?: string, chosen?: str
       const prior = plan.sources.get(old.storageKey)
       plan.sources.set(old.storageKey, prior === undefined || prior === main ? main : null)
     }
-    if (!source || !target || !safePickPath(source) || !safePickPath(target) || source === target) continue
+    if (!source || !safePickPath(source) || source === target || (source !== current && !sourceGone)) continue
+    if (current !== old.source && !missing(path.posix.dirname(old.source))) continue
     const changed = source !== old.source || target !== old.target
     if (!stamp || identity(stamp) !== old.identity) continue
-    if (changed && (!old.sourceDir || !old.targetDir || collision.get(source, target))) continue
-    if (source !== old.source && !sourceGone) continue
+    if (changed && (!old.sourceDir || !old.targetDir)) continue
+    const info = fileInfo(source)
+    if (!info || pickStamp(info) !== stamp || (changed && info.nlink !== 2n)) continue
+    if (raw && changed) {
+      const main = fileInfo(path.posix.dirname(source) + '/' + path.posix.basename(old.storageKey))
+      if (!main || pickStamp(main) !== old.mainStamp) { plan.sources.set(old.storageKey, null); continue }
+    }
+    const move = { old, photoId: old.id, raw, source, current }
+    if (!target) {
+      // 先扫描时，图库外的根已不在原处。只在原图的移动事务里暂存线索，不改选片登记。
+      if (root && sourceGone && folder && old.folderId && safePickPath(folder) && !isAncestorPath(root, folder) &&
+          isPhotoInFolder(old.target, folder) && missing(folder)) {
+        plan.waiting.push(move)
+      }
+      continue
+    }
+    if (!safePickPath(target) || (changed && collision.get(source, target))) continue
     if (target !== old.target) {
       if (!missing(path.posix.dirname(old.target)) || dirId(path.posix.dirname(target)) !== old.targetDir) continue
       if (folder) {
@@ -357,13 +384,7 @@ export async function planPickMoves(files: string[], root?: string, chosen?: str
         folder = next
       }
     }
-    const info = fileInfo(source)
-    if (!info || pickStamp(info) !== stamp || (changed && info.nlink !== 2n)) continue
-    if (raw && changed) {
-      const main = fileInfo(path.posix.dirname(source) + '/' + path.posix.basename(old.storageKey))
-      if (!main || pickStamp(main) !== old.mainStamp) { plan.sources.set(old.storageKey, null); continue }
-    }
-    checks.push({ old, photoId: old.id, raw, source, target, folder, identity: old.identity, managed: 1 })
+    checks.push({ ...move, target, folder, identity: old.identity, managed: 1 })
   }
   const indexed = indexedAmong(new Set(checks.map(r => pathCompareKey(r.target))))
   try { plan.links = await verified(checks.filter(r => !indexed.has(pathCompareKey(r.target)))) }
@@ -374,17 +395,28 @@ export async function planPickMoves(files: string[], root?: string, chosen?: str
 // 调用者在照片路径更新的同一事务内执行。未配对的照片不改登记，第二遍仍正常收录。
 export function applyPickMoves(plan: PickMoves, moves: Map<string, { main: string; raw?: string }>) {
   const skip = new Set<string>()
-  if (!plan.links.length) return skip
+  if (!plan.links.length && !plan.waiting.length) return skip
+  function paired({ current, source, photoId, raw }: SourceMove) {
+    const pair = moves.get(photoId)
+    return source === current || (raw ? pair?.raw : pair?.main) === source
+  }
+  const pending = getDB().prepare(`UPDATE pick_sources SET
+    pendingMain=CASE WHEN @raw=0 THEN @previous ELSE pendingMain END,
+    pendingRaw=CASE WHEN @raw=1 THEN @previous ELSE pendingRaw END WHERE photoId=@id`)
+  for (const move of plan.waiting) {
+    if (paired(move)) pending.run({ raw: Number(move.raw), previous: move.old.source, id: move.photoId })
+  }
   const update = getDB().prepare(`UPDATE pick_links SET source=?,target=?,sourceDir=?,targetDir=?,folder=?,folderId=?
     WHERE source=? AND target=? AND identity=? AND managed=1`)
-  for (const { old, photoId, raw, source, target, folder, identity } of plan.links) {
-    const pair = moves.get(photoId)
-    if (source !== old.source && (raw ? pair?.raw : pair?.main) !== source) continue
+  for (const move of plan.links) {
+    if (!paired(move)) continue
+    const { old, photoId, raw, source, current, target, folder, identity } = move
     const from = directoryId(path.posix.dirname(source)), to = directoryId(path.posix.dirname(target))
     if (!from || !to || (old.sourceDir && old.sourceDir !== from) || (old.targetDir && old.targetDir !== to)) continue
     const result = update.run(source, target, from, to, folder, folder ? directoryId(folder) : null,
       old.source, old.target, identity)
     if (!result.changes) continue
+    if (old.source !== current) pending.run({ raw: Number(raw), previous: null, id: photoId })
     if (old.folder && folder && folder !== old.folder && pickFolder() === old.folder)
       setSetting(FOLDER_KEY, folder)
     skip.add(target)

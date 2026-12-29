@@ -328,10 +328,10 @@ test('指定同盘文件夹：按原层级分开存放，不覆盖、不越界�
   assert.equal(await setPickFolder(null), null)
 })
 
-for (const scenario of ['原图旁', '原图旁移选片', '库外移原图', '库外移选片', '库内移原图', '库内移选片', '共同移动']) {
+for (const scenario of ['原图旁', '原图旁移选片', '库外移原图', '库外移选片', '库外双移先扫描', '库外双移先重选', '库内移原图', '库内移选片', '共同移动']) {
   test('保留原图与选片登记：' + scenario, { skip: process.platform !== 'win32' }, async () => {
     prepareDB()
-    const db = getDB()
+    let db = getDB()
     db.exec('DELETE FROM pick_links; DELETE FROM photos')
     const root = file(scenario), original = root + '/trip'
     const outside = scenario.startsWith('库外')
@@ -353,6 +353,23 @@ for (const scenario of ['原图旁', '原图旁移选片', '库外移原图', '�
     const old = scenario === '共同移动' ? original : moveTarget ? (beside ? original + '/album/MyPhotoMap_picked' : folder) : original + '/album'
     fs.renameSync(old, old + '2')
     const next = (value: string) => value.startsWith(old + '/') || value === old ? old + '2' + value.slice(old.length) : value
+    const dual = scenario.startsWith('库外双移')
+    const registrations = () => db.prepare('SELECT * FROM pick_links ORDER BY source').all()
+    const before = registrations()
+    async function waiting() {
+      assert.deepEqual(await pickDetails(), { groups: [], hasRecords: true })
+      assert.deepEqual(registrations(), before)
+      closeDB()
+      prepareDB()
+      db = getDB()
+    }
+    if (dual) {
+      fs.renameSync(folder, folder + '2')
+      if (scenario.endsWith('先重选')) {
+        await setPickFolder(folder + '2')
+        await waiting()
+      }
+    }
     const first = await scanOnce(root, undefined, 1)
     assert.deepEqual([first.moved,first.added,first.removed,first.errors], [Number(moveSource),0,0,0])
     if (outside && moveTarget) {
@@ -360,7 +377,12 @@ for (const scenario of ['原图旁', '原图旁移选片', '库外移原图', '�
       assert.equal((await add()).problems.length, 2)
       await setPickFolder(next(folder))
     }
-    assert.equal(pickFolder(), beside ? null : next(folder))
+    if (dual && scenario.endsWith('先扫描')) {
+      await waiting()
+      await setPickFolder(folder + '2')
+    }
+    assert.equal(pickFolder(), beside ? null : dual ? folder + '2' : next(folder))
+    if (dual) assert.equal((await pickDetails()).groups.length, 1)
     const again = await scanOnce(root, undefined, 1)
     assert.deepEqual([again.moved,again.added,again.removed,again.errors], [0,0,0,0])
     const src = next(original + '/album/a.JPG')
@@ -382,3 +404,32 @@ for (const scenario of ['原图旁', '原图旁移选片', '库外移原图', '�
     assert.equal(db.prepare('SELECT COUNT(*) FROM pick_links').pluck().get(),2)
   })
 }
+
+test('库外双移后等待重选时，额外硬链接或替换的目录都不能接回', { skip: process.platform !== 'win32' }, async () => {
+  prepareDB()
+  const db = getDB()
+  db.exec('DELETE FROM pick_links; DELETE FROM photos')
+  const root = file('waiting'), folder = home.dir.replaceAll('\\\\','/') + '/outside'
+  make('waiting/a/extra.JPG')
+  make('waiting/b/replaced.JPG')
+  fs.mkdirSync(folder)
+  await scanOnce(root, undefined, 1)
+  await setPickFolder(folder)
+  assert.equal((await putPicks(choose('waiting/a/extra.JPG','waiting/b/replaced.JPG'))).added, 2)
+  const registrations = () => db.prepare('SELECT * FROM pick_links ORDER BY source').all() as { target: string }[]
+  const before = registrations()
+  fs.renameSync(root + '/a', root + '/a2')
+  fs.renameSync(root + '/b', root + '/b2')
+  fs.renameSync(folder, folder + '2')
+  assert.equal((await scanOnce(root, undefined, 1)).moved, 2)
+  fs.linkSync(root + '/a2/extra.JPG', folder + '2/another.JPG')
+  const target = folder + '2' + before[1].target.slice(folder.length)
+  const parent = path.dirname(target)
+  fs.renameSync(parent, parent + '-old')
+  fs.mkdirSync(parent)
+  fs.renameSync(parent + '-old/replaced.JPG', target)
+  await setPickFolder(folder + '2')
+  await scanOnce(root, undefined, 1)
+  assert.deepEqual(await pickDetails(), { groups: [], hasRecords: true })
+  assert.deepEqual(registrations(), before)
+})

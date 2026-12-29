@@ -1066,7 +1066,8 @@ export async function scanOnce(
     const db = getDB()
     const setRawKey = db.prepare('UPDATE photos SET rawKey = ? WHERE id = ?')
     const saveStamp = db.prepare(`INSERT INTO pick_sources(photoId,mainStamp,rawStamp) VALUES(?,?,?)
-      ON CONFLICT(photoId) DO UPDATE SET mainStamp=excluded.mainStamp, rawStamp=excluded.rawStamp
+      ON CONFLICT(photoId) DO UPDATE SET mainStamp=excluded.mainStamp, rawStamp=excluded.rawStamp,
+        pendingMain=NULL, pendingRaw=NULL
       WHERE mainStamp<>excluded.mainStamp OR rawStamp IS NOT excluded.rawStamp`)
     db.transaction(() => {
       for (const c of rawKeyChanges) setRawKey.run(c.rawKey, c.id)

@@ -660,6 +660,10 @@ export function prepareDB() {
   })()
   upgradeCaptureTimes(d)
   upgradePickLinks(d)
+  // 只留扫描已唯一配对的旧路径，等待用户重选图库外的指定根。
+  const sourceCols = new Set((d.prepare("PRAGMA table_info(pick_sources)").all() as { name: string }[]).map(c => c.name))
+  for (const col of ['pendingMain', 'pendingRaw'])
+    if (!sourceCols.has(col)) d.exec(`ALTER TABLE pick_sources ADD COLUMN ` + col + ' TEXT')
   // 旧登记下次核实后再补目录身份，不从同名目录推断归属。
   const pickCols = new Set((d.prepare("PRAGMA table_info(pick_links)").all() as { name: string }[]).map(c => c.name))
   for (const col of ['sourceDir', 'targetDir', 'folder', 'folderId'])
