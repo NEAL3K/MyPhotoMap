@@ -10,6 +10,16 @@ export function immichSupport(state?: AiState) {
   return state?.source !== 'env' && support?.protocol === immichProtocol ? support : undefined
 }
 
+// 人物模块可独立部署。旧接口、兼容连接和未知服务均保留原人物入口。
+type PeopleService = { aiAvailable?: boolean; provider?: 'mt' | 'ai'; switching?: boolean; hasFaces: boolean }
+export function peoplePlan(people: PeopleService | null, state?: AiState) {
+  if (!state || state.immich?.installedModels?.length || people?.aiAvailable !== true) return
+  if (people.provider !== 'mt' && people.provider !== 'ai') return
+  const mt = people.provider === 'mt'
+  return { mt, switching: mt && !!people.switching, requireCoverage: mt && people.hasFaces }
+}
+export type PeoplePlan = NonNullable<ReturnType<typeof peoplePlan>>
+
 export const taskNames = { clip: '搜图', ocr: '照片文字', 'facial-recognition': '人物' } as const
 const failures = {
   offline: '无法连接识别服务', key: '识别服务密钥无效', protocol: '识别服务返回的数据无效',
@@ -88,7 +98,7 @@ export function modelOptions(task: AiTask, caps: AiCapabilities | null, files: M
   const options = new Map<string, ModelOption>()
   // 文件清单只负责下载。可运行的模型、设备与完整版本必须来自服务声明的能力。
   for (const m of [...(caps?.models ?? []), ...files]) {
-    if (m.task !== task) continue
+    if (m.task !== task || (task === 'facial-recognition' && m.modelName !== 'buffalo_l')) continue
     const id = fileId(m)
     const preset = presets.get(m.modelName)
     const item: ModelOption = options.get(id) ?? { id, title: preset ? ui(preset) + ' · ' + m.modelName : m.modelName }

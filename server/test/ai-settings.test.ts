@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { modelKey } from '../src/services/ai/client'
 import { aiApi, immichProtocol, type AiModel, type AiState, type AiStatus, type ModelFile } from '../../web/src/utils/aiApi'
-import { deviceText, identity, immichSupport, modelOptions, planKey, scopeNames, scopeRows, taskActions, taskText, type Choice } from '../../web/src/components/ai/analysis'
+import { deviceText, identity, immichSupport, modelOptions, peoplePlan, planKey, scopeNames, scopeRows, taskActions, taskText, type Choice } from '../../web/src/components/ai/analysis'
 
 const model: AiModel = { task: 'clip', modelName: 'sample', revision: 'one', preprocessing: 'rgb',
   dimension: 2, normalization: 'l2', device: 'cpu', ready: true }
@@ -59,6 +59,22 @@ test('任务状态分开处理停服、暂停、重试、完成和关闭', () =>
   const complete: AiStatus = { ...active, status: 'idle', coverage: { ...coverage, analysed: 7, pending: 0 } }
   assert.equal(taskText(complete), '已完成')
   assert.deepEqual(taskActions(complete, caps), [])
+})
+
+test('人物计划只在人物模块明确支持时开放，已有识别结果的 MT 用户须预建覆盖原范围', () => {
+  const state: AiState = { source: 'auto', configured: true, address: '', tasks: [] }
+  const mt = { provider: 'mt', aiAvailable: true, hasFaces: true } as const
+  assert.equal(peoplePlan({ hasFaces: true }, state), undefined)
+  assert.equal(peoplePlan({ ...mt, aiAvailable: false }, state), undefined)
+  assert.equal(peoplePlan(mt, { ...state, immich: { protocol: immichProtocol, supportedModels: ['test'], installedModels: ['test'] } }), undefined)
+  assert.deepEqual(peoplePlan(mt, state), { mt: true, switching: false, requireCoverage: true })
+  assert.equal(peoplePlan({ ...mt, switching: true }, state)?.switching, true)
+  assert.equal(peoplePlan({ ...mt, hasFaces: false }, state)?.requireCoverage, false)
+  assert.equal(peoplePlan({ ...mt, provider: 'ai' }, state)?.requireCoverage, false)
+  const face: AiModel = { ...model, task: 'facial-recognition', modelName: 'buffalo_l' }
+  const options = modelOptions(face.task, { protocolVersion: 1, serviceVersion: 'test', features: [face.task],
+    models: [{ ...face, modelName: 'other' }, face] }, [])
+  assert.deepEqual(options.map(o => o.model), [face])
 })
 
 test('兼容入口必须由后端明确提供，环境变量连接不提供切换', () => {

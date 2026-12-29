@@ -1,7 +1,7 @@
 <template>
   <div class="ai-line">
-    <h3>{{ ui(taskNames[status.task]) }}</h3>
-    <span class="ai-muted">{{ modeText(status.mode) }}</span>
+    <h3>{{ faces?.mt ? ui('改用 MyPhotoMap AI') : ui(taskNames[status.task]) }}</h3>
+    <span v-if="!faces?.mt || faces.switching" class="ai-muted">{{ modeText(status.mode) }}</span>
     <span v-if="status.model && !switching" class="ai-muted">{{ status.model.modelName }}</span>
   </div>
   <div v-if="saved" class="ai-line">
@@ -39,7 +39,8 @@
     <SegmentedControl v-model="mode" :options="modeOptions" :disabled="busy" :aria-label="ui('分析方式')" />
   </div>
   <template v-if="mode !== 'off'">
-    <p v-if="mode === 'on-demand' && !coverage.analysed" class="ai-muted">
+    <p v-if="faces?.requireCoverage" class="ai-muted">{{ ui('范围须包含 MT Photos AI 已识别的全部照片。') }}</p>
+    <p v-if="!faces && mode === 'on-demand' && !coverage.analysed" class="ai-muted">
       {{ status.task === 'ocr' ? ui('在大图中可按需识别文字。') : ui('按描述搜图需先选「预先」，指定范围并开始分析。') }}
     </p>
     <ModelControl v-if="options.length" :options="options" :option="option" @select="chosen = $event" @refresh="emit('probe')" />
@@ -52,7 +53,7 @@
     <p v-if="mode === 'on-demand' && changing" class="ai-muted">{{ ui('更换模型时，先选「预先」并指定范围。') }}</p>
   </template>
   <div class="ai-line commands">
-    <button v-if="status.activeModel" type="button" class="act-btn danger" :disabled="busy" :aria-label="ui('清除结果')" @click="picker = 'clear'">{{ ui('清除结果') }}</button>
+    <button v-if="status.activeModel && !faces?.mt" type="button" class="act-btn danger" :disabled="busy" :aria-label="ui('清除结果')" @click="picker = 'clear'">{{ ui('清除结果') }}</button>
     <button v-if="canSave" type="button" class="act-btn primary" :disabled="busy" :aria-label="submit" @click="review">{{ submit }}</button>
   </div>
   <p v-if="error && !ask" class="ai-error" role="alert">{{ error }}</p>
@@ -73,9 +74,9 @@ import HelpTip from '../settings/HelpTip.vue'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import ModelControl from './ModelControl.vue'
 import ScopeDialog from './ScopeDialog.vue'
-import { failureText, fileId, identity, modelOptions, modeText, modes, planKey, scopeNames, taskActions, taskNames, taskText, type Choice } from './analysis'
+import { failureText, fileId, identity, modelOptions, modeText, modes, planKey, scopeNames, taskActions, taskNames, taskText, type Choice, type PeoplePlan } from './analysis'
 
-const props = defineProps<{ status: AiStatus; caps: AiCapabilities | null; files: ModelFile[]; choices: Choice[]; check: () => void }>()
+const props = defineProps<{ faces?: PeoplePlan; status: AiStatus; caps: AiCapabilities | null; files: ModelFile[]; choices: Choice[]; check: () => void }>()
 const emit = defineEmits<{ changed: []; probe: [] }>()
 const coverage = computed(() => props.status.coverage)
 const countText = (c: AiCoverage) => ui('已分析 {0} / {1} 张', c.analysed.toLocaleString(), c.total.toLocaleString())
@@ -83,10 +84,20 @@ const actions = computed(() => taskActions(props.status, props.caps))
 const actionNames = { pause: '暂停', resume: '继续分析', retry: '重试', cancel: '停止' } as const
 const saved = computed(() => scopeNames(props.status.scopes, props.choices))
 const switching = computed(() => props.status.activeModel && identity(props.status.activeModel) !== identity(props.status.model))
-const help = computed(() => [ui('关闭后保留已有结果。'), ui('按需只处理当前照片。'), ui('预先分析所选范围，之后补齐新增或变化的照片。')])
-const modeOptions = computed(() => (Object.keys(modes) as AiMode[]).map(value => ({ value, label: isEnglish.value && value === 'off' ? modeText(value) : ui(modes[value]) })))
-const mode = ref<AiMode>(props.status.mode)
-const scopes = ref<AiScope[]>(props.status.scopes)
+const help = computed(() => [
+  ui('关闭后保留已有结果。'),
+  ...(props.faces?.requireCoverage ? [] : [ui('按需只处理当前照片。')]),
+  ui('预先分析所选范围，之后补齐新增或变化的照片。'),
+])
+const modeOptions = computed(() => (Object.keys(modes) as AiMode[]).map(value => ({
+  value, label: isEnglish.value && value === 'off' ? modeText(value) : ui(modes[value]),
+  disabled: value === 'on-demand' && props.faces?.requireCoverage,
+})))
+// 从人物窗口进入时直接显示预建表单。必须另选范围并确认后才提交。
+const initialMode = () => props.faces?.mt && props.status.mode === 'off' ? 'eager' : props.status.mode
+const mode = ref<AiMode>(initialMode())
+const initialScopes = () => props.faces?.mt && props.status.mode === 'off' ? [] : props.status.scopes
+const scopes = ref<AiScope[]>(initialScopes())
 const chosen = ref('')
 const draftNames = computed(() => scopeNames(scopes.value, props.choices))
 const options = computed(() => modelOptions(props.status.task, props.caps, props.files))
@@ -103,7 +114,7 @@ const draft = computed<AiPlan>(() => ({
 const canSave = computed(() => {
   if (mode.value === 'off') return props.status.mode !== 'off'
   if (!draft.value.model?.ready || option.value?.file?.ready === false) return false
-  if (mode.value === 'on-demand') return !changing.value && planKey(draft.value) !== planKey(props.status)
+  if (mode.value === 'on-demand') return !props.faces?.requireCoverage && !changing.value && planKey(draft.value) !== planKey(props.status)
   return !!scopes.value.length && (planKey(draft.value) !== planKey(props.status) ||
     (props.status.status === 'idle' && coverage.value.pending > 0))
 })
@@ -118,9 +129,9 @@ function dismiss() {
   ask.value = undefined
   error.value = ''
 }
-watch(() => planKey(props.status), () => {
-  mode.value = props.status.mode
-  scopes.value = props.status.scopes
+watch([() => planKey(props.status), () => props.faces?.mt, () => props.faces?.requireCoverage], () => {
+  mode.value = initialMode()
+  scopes.value = initialScopes()
   chosen.value = ''
   picker.value = null
   dismiss()
@@ -191,6 +202,7 @@ function review() {
     ask.value = {
       title: plan.mode === 'off' ? ui('关闭{0}分析？', ui(taskNames[plan.task])) : ui('改为按需分析？'),
       message: plan.mode === 'off' ? ui('关闭后保留已有结果。') : ui('按需只处理当前照片。'),
+      detail: plan.mode === 'on-demand' && props.faces?.mt ? ui('首次识别后切换到 MyPhotoMap AI。') : undefined,
       confirm: ui('保存方式'), run,
     }
     return
@@ -200,11 +212,15 @@ function review() {
     const c = preview.coverage
     if (!c.total) throw new Error(ui('所选范围内没有可分析的照片'))
     const change = identity(preview.activeModel) !== identity(plan.model)
+    const switchInfo = props.faces?.mt ? [
+      props.faces.requireCoverage ? ui('范围须包含 MT Photos AI 已识别的全部照片。') : '',
+      ui('分析完成后切换到 MyPhotoMap AI。自动分组可能变化，未匹配的人工标记可在「零散人脸」中复核。'),
+    ].filter(Boolean).join(isEnglish.value ? ' ' : '') : ''
     ask.value = {
       title: ui('开始{0}分析？', ui(taskNames[plan.task])),
       message: ui('本次范围：{0}。共 {1} 张，待分析 {2} 张，失败 {3} 张。', scopeNames(plan.scopes, props.choices), c.total, c.pending, c.failed),
-      detail: change ? ui('改用 {0} 重新分析所选范围，完成后切换。范围外的旧结果不再显示，人工订正保留。', plan.model!.modelName)
-        : ui('使用 {0}。之后只补齐新增或变化的照片。', plan.model!.modelName),
+      detail: switchInfo || (change ? ui('改用 {0} 重新分析所选范围，完成后切换。范围外的旧结果不再显示，人工订正保留。', plan.model!.modelName)
+        : ui('使用 {0}。之后只补齐新增或变化的照片。', plan.model!.modelName)),
       confirm: ui('开始分析'), run,
     }
   })

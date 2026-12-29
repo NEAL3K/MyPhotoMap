@@ -22,14 +22,15 @@
           </button>
         </nav>
         <section>
-          <template v-if="task === 'facial-recognition'">
-            <div class="ai-line"><h2>{{ ui('人物识别') }}</h2><span v-if="people?.total" class="ai-muted">{{ ui('已分析 {0} / {1} 张', people.analysed, people.total) }}</span></div>
-            <div class="ai-line">
-              <button type="button" class="act-btn" :aria-label="ui('识别服务')" @click="close(); openSettings('people', 'address')">{{ ui('识别服务') }}</button>
-              <button type="button" class="act-btn primary" :aria-label="ui('打开人物')" @click="close(); openPeople()">{{ ui('打开人物') }}</button>
-            </div>
-          </template>
-          <template v-else>
+          <div v-if="task === 'facial-recognition'" class="ai-line">
+            <h2 v-if="!faces">{{ ui('人物识别') }}</h2>
+            <span v-else>{{ faces.mt ? 'MT Photos AI' : 'MyPhotoMap AI' }}</span>
+            <span v-if="faces?.switching" class="ai-muted">{{ ui('分析完成后切换') }}</span>
+            <span v-else-if="(!faces || faces.mt) && people?.total" class="ai-muted">{{ ui('已分析 {0} / {1} 张', people.analysed, people.total) }}</span>
+            <button type="button" class="act-btn" :aria-label="ui('识别服务')" @click="close(); openSettings('people', 'address')">{{ ui('识别服务') }}</button>
+            <button type="button" class="act-btn" :aria-label="ui('打开人物')" @click="close(); openPeople()">{{ ui('打开人物') }}</button>
+          </div>
+          <template v-if="task !== 'facial-recognition' || faces">
             <p v-if="statusError" class="ai-error" role="alert">{{ statusError }}</p>
             <p v-else-if="!state" class="ai-muted" role="status">{{ ui('读取中…') }}</p>
             <template v-else>
@@ -40,7 +41,7 @@
               </p>
               <p v-if="choiceError" class="ai-error" role="alert">{{ choiceError }}</p>
               <div v-for="item in managed" v-show="item.task === task" :key="item.task">
-                <AnalysisTask ref="editors"
+                <AnalysisTask ref="editors" :faces="item.task === 'facial-recognition' ? faces : undefined"
                   :status="item" :caps="capabilities" :files="files" :choices="choices" :check="check"
                   @changed="refresh" @probe="connect()" />
               </div>
@@ -61,7 +62,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { dialogKeys } from '../../composables/dialogKeys'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import { ignoreViewerKey, matches } from '../../composables/shortcuts'
-import { usePeople } from '../../composables/people'
+import { refreshStatus, usePeople } from '../../composables/people'
 import { openPeople, openSettings } from '../../composables/settingsControl'
 import { ui } from '../../composables/uiText'
 import { usePhotosStore } from '../../stores/photos'
@@ -72,16 +73,26 @@ import HelpTip from '../settings/HelpTip.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
 import AnalysisTask from './AnalysisTask.vue'
 import ImmichDialog from './ImmichDialog.vue'
-import { immichSupport, taskNames, taskText } from './analysis'
+import { immichSupport, peoplePlan, taskNames, taskText } from './analysis'
 import { useAnalysis } from './useAnalysis'
 
 const props = defineProps<{ task: AiTask }>()
 const emit = defineEmits<{ close: []; 'update:task': [task: AiTask] }>()
 const { state, choices, files, capabilities, checking, serviceError, statusError, choiceError, connect, reloadAll, refresh } = useAnalysis()
-const managed = computed(() => state.value?.tasks.filter(s => s.task !== 'facial-recognition') ?? [])
-const { status: people } = usePeople()
+const { status: people, error: peopleError } = usePeople()
+watch(() => props.task, task => {
+  if (task === 'facial-recognition' && (people.value || peopleError.value)) void refreshStatus()
+}, { immediate: true })
+const faces = computed(() => peopleError.value || capabilities.value?.protocolVersion === immichProtocol
+  ? undefined : peoplePlan(people.value, state.value))
+const managed = computed(() => state.value?.tasks.filter(s => s.task !== 'facial-recognition' || faces.value) ?? [])
+watch(() => state.value?.tasks.find(s => s.task === 'facial-recognition')?.status, (status, before) => {
+  if (before && status !== before) void refreshStatus()
+})
 function summary(task: AiTask) {
-  if (task === 'facial-recognition') return people.value ? (people.value.enabled ? ui('已开启') : ui('已关闭')) : ''
+  if (task === 'facial-recognition' && (!faces.value || (faces.value.mt && !faces.value.switching))) {
+    return people.value ? (people.value.enabled ? ui('已开启') : ui('已关闭')) : ''
+  }
   const item = managed.value.find(s => s.task === task)
   return item ? taskText(item) : ''
 }
@@ -192,8 +203,7 @@ section {
   scrollbar-gutter: stable;
 }
 .ai-panel :deep(.ai-line) { min-height: 44px; flex-wrap: wrap; }
-.ai-panel :deep(.ai-muted), .ai-panel :deep(.ai-error + .ai-muted) { margin-left: 6px; }
-.ai-panel :deep(.ai-error) { color: var(--ui-text-muted); font-size: var(--sd-fs-body); font-weight: 400; }
+.ai-panel :deep(.ai-muted), .ai-panel :deep(.ai-error) { color: var(--ui-text-muted); font-size: var(--sd-fs-body); font-weight: 400; }
 .ai-panel :deep(.ai-error + .ai-muted) { margin-left: 6px; }
 .ai-panel :deep(.ai-error) { color: var(--lib-danger); }
 .ai-panel :deep(.ai-truncate) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
