@@ -61,6 +61,7 @@
 | 识别范围、照片版本与已识别张数 | `server/src/services/ai/store.ts` 的 `scopeSql`、`selection` 和 `count`，相册沿用 `membershipSql`，画面版本见 `schema.ts` 的 `fingerprint` | 队列、预览、进度、向量与文字查询 | 行为：`server/test/ai-library.test.ts` |
 | 本机识别服务的连接来源、地址与认证 | `server/src/services/ai/connection.ts` 的 `connectionStatus` 和 `connection` | 连接、模型管理、推理 | 行为：`server/test/ai-connection.test.ts` |
 | 本机识别服务的能力、模型兼容性和推理格式 | `server/src/services/ai/client.ts` 的 `capabilities`、`modelKey`、`predict`，地址和密钥沿用 `faceClient.ts` 的校验 | 搜图、文字和人脸模块 | 行为：`server/test/ai-client.test.ts` |
+| 照片上能复制和搜索的文字 | `server/src/services/ocr/lines.ts` 的 `linesOf`、`readText` 和 `findText`。原文按行保留，订正以画面版本和原文、文字框核对；只用 `searchKey` 转简体、统一大小写和空白。范围与覆盖率取 `aiLibrary.ocrRows`、`coverage` | `/api/ocr`、大图文字面板和相册内页。保存、订正或清除后发 `ai-changed`，临时提取不写库 | 行为：`server/test/ocr.test.ts`、`route-notifications.test.ts` |
 | 是不是成片 | `photos.isFinal` 计算列；定义只在 `server/src/db.ts` 的 `FINAL_EXPR` | 相册、筛选、分面、建议、照片查询与统计、图库成片数、命令行、前端 | 防绕过：`server/test/final-rule.test.ts` |
 | 路径规范化与比较 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `normalizeFolderPath`、`pathCompareKey`、`samePath`；细则见 [DATA.md](DATA.md) 3.4 | 扫描、维护、图库设置、任务、文件夹筛选、图库窗口 | 两端比对：`path-compare.test.ts` |
 | 图库 / 文件夹显示名 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `folderDisplayName`（`libraryName`、`folderSelection.ts` 只是转出它）。添加图库时刚选中的文件夹、任务和照片信息里的根路径要当场显示，所以界面留一份 | 图库列表与提示、任务、文件夹筛选、相册条件、查看器 | 两端比对：`library-rules.test.ts` |

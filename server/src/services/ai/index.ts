@@ -38,7 +38,7 @@ function status(j: Job): AiStatus {
     : coverage.failed ? 'failed' : 'idle'
   return { ...plan, status: state, coverage, activeCoverage }
 }
-function switching(j: Job) {
+export function switching(j: Job) {
   return !!(j.model && j.activeModel && modelKey(j.model) !== modelKey(j.activeModel))
 }
 

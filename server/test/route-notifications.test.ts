@@ -59,6 +59,10 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
+  'POST /api/ocr/photo': '只查本机识别结果和订正',
+  'POST /api/ocr/search': '只查询所选相册',
+  'POST /api/ocr/extract': '临时提取，不保存',
+  'POST /api/ocr/save': '按需识别由核心写入时通知，复用结果不通知；实际推理及通知见 ocr.test.ts',
   'POST /api/ai/check': '只验证连接，不保存地址和凭据',
   'POST /api/ai/preview': '只预览识别范围和已有结果',
   'POST /api/ai/coverage': '只读取当前范围的识别进度',
@@ -158,7 +162,27 @@ const aiModel = { task: 'clip', modelName: 'sample', revision: '1', dimension: 2
 const aiChange = (action: string, body: unknown): Case => ({
   sends: ['ai-changed'], ok: post('/api/ai/' + action, body), bad: post('/api/ai/' + action, {}),
 })
+async function savedText() {
+  const { saveJob, writeResult } = await import('../src/services/ai/store')
+  const { aiLibrary } = await import('../src/services/ai')
+  const { readText, requirePhoto } = await import('../src/services/ocr/lines')
+  const model = { ...aiModel, task: 'ocr' as const, dimension: null, normalization: 'none' }
+  saveJob({ task: 'ocr', model, mode: 'on-demand', scopes: [], paused: false, error: null, activeModel: model })
+  const p = requirePhoto(PHOTO)
+  writeResult(model, p, Buffer.from(JSON.stringify({ text: ['车站'], box: [0,0,1,0,1,1,0,1], boxScore: [1], textScore: [1] })), null)
+  return { photoId: PHOTO, version: readText(aiLibrary, p).version }
+}
 const CASES: Record<string, Case> = {
+  'PUT /api/ocr/line': {
+    sends: ['ai-changed'],
+    ok: async () => ({ url: '/api/ocr/line', body: { ...await savedText(), index: 0, value: '车票' } }),
+    bad: post('/api/ocr/line', {}),
+  },
+  'POST /api/ocr/clear': {
+    sends: ['ai-changed'],
+    ok: async () => ({ url: '/api/ocr/clear', body: { ...await savedText(), confirm: true } }),
+    bad: post('/api/ocr/clear', {}),
+  },
   'PUT /api/ai/connection': {
     sends: ['ai-changed'],
     ok: () => ({ url: '/api/ai/connection', body: { address: faceUrl, key: aiKey } }),
