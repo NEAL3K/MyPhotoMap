@@ -2,10 +2,12 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import type { Photo } from '../../../stores/photos'
 import type { PhotoFilter } from '../../../utils/suggestionsApi'
 import { filterSignature } from '../../../utils/filterSummary'
-import { request, problem, type Coverage, type Problem, type Results } from './api'
+import { request, problem, type Coverage, type MissingGroup, type MissingPage, type Problem, type Results } from './api'
 
+const batch = 24
 type Source = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string; temporary?: boolean } | { kind: 'image'; file: File }
-type Layer = { source: Source; result: Results | null; scope: string }
+  | { kind: 'missing'; group: MissingGroup; page: number }
+type Layer = { source: Source; result: Results | MissingPage | null; scope: string; shown: number }
 type Context<T> = {
   database: () => string | null
   filter: () => PhotoFilter
@@ -19,7 +21,7 @@ type Context<T> = {
 
 export function useFindPhotos<T>(gallery: Context<T>) {
   const layer = shallowRef<Layer | null>(null)
-  const stack: { layer: Layer | null; state: T; draft: string }[] = []
+  const stack: { layer: Layer | null; state: T; draft: string; error: Problem | null; failedSource?: Source; preview: Coverage | null }[] = []
   const draft = ref('')
   const busy = ref(false)
   const error = ref<Problem | null>(null)
@@ -30,6 +32,9 @@ export function useFindPhotos<T>(gallery: Context<T>) {
   const signature = computed(() => filterSignature(gallery.filter()))
   const result = computed(() => layer.value?.scope === signature.value ? layer.value.result : null)
   const coverage = computed(() => preview.value ?? result.value)
+  const missing = computed(() => layer.value?.source.kind === 'missing' ? layer.value.source.group : null)
+  const page = computed(() => result.value && 'page' in result.value ? result.value : null)
+  const capped = computed(() => result.value && 'capped' in result.value && result.value.capped)
   const ranked = computed(() => {
     const ids = result.value?.ids
     if (!ids?.length) return []
@@ -38,6 +43,19 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     for (const p of gallery.photos()) if (wanted.has(p.id)) byId.set(p.id, p)
     return ids.flatMap(id => byId.get(id) ?? [])
   })
+  const visible = computed(() => missing.value ? ranked.value : ranked.value.slice(0, layer.value?.shown))
+  const more = computed(() => visible.value.length < ranked.value.length)
+  function showMore() {
+    const current = layer.value
+    if (current && more.value) layer.value = { ...current, shown: current.shown + batch }
+  }
+  // 大图仍能连续翻完已取到的排序结果，退出时为正在看的照片展开相应批次。
+  function reveal(id: string) {
+    const current = layer.value
+    if (!current || !more.value) return
+    const at = ranked.value.findIndex(p => p.id === id)
+    if (at >= current.shown) layer.value = { ...current, shown: Math.ceil((at + 1) / batch) * batch }
+  }
   let search: AbortController | undefined
   let filling: AbortController | undefined
   let timer: number | undefined
@@ -78,8 +96,23 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     busy.value = true
     dirty = false
     try {
+      if (source.kind === 'missing') {
+        const read = (group: MissingGroup, page: number) => request<MissingPage>('missing', database, { filter, group, page }, signal)
+        let group = source.group
+        let data = await read(group, source.page)
+        // 补齐或改变筛选后，原分组可能已经没有照片。切换到仍有照片的分组并同步选中标记。
+        if (!signal.aborted && refresh && !data.groups[group]) {
+          const next = (Object.keys(data.groups) as MissingGroup[]).find(g => data.groups[g])
+          if (next) {
+            group = next
+            data = await read(group, 1)
+          }
+        }
+        if (!signal.aborted) layer.value = { source: { kind: 'missing', group, page: data.page }, result: data, scope, shown: batch }
+        return
+      }
       // 刷新和筛选只读现成向量，不因事件、返回或改变筛选自动推理。
-      const cached = refresh && old?.result?.key
+      const cached = refresh && old?.result && 'key' in old.result && old.result.key
       let query
       if (cached) query = { kind: 'saved', key: cached }
       else if (source.kind === 'photo') query = source.temporary && !refresh
@@ -92,7 +125,8 @@ export function useFindPhotos<T>(gallery: Context<T>) {
       } else query = source
       const data = await request<Results>('query', database, { filter, query }, signal)
       if (!signal.aborted) {
-        layer.value = { source, result: data, scope }
+        const shown = refresh && old?.scope === scope ? old.shown : batch
+        layer.value = { source, result: data, scope, shown }
         if (!refresh && source.kind === 'image') draft.value = ''
       }
     } catch (e) {
@@ -100,7 +134,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
       error.value = problem(e)
       failedSource ??= source
       if (refresh && ['expired', 'reference', 'scope', 'unavailable', 'model', 'library', 'image'].includes(error.value)) {
-        layer.value = { source, result: null, scope }
+        layer.value = { source, result: null, scope, shown: batch }
       }
     } finally {
       if (!signal.aborted) busy.value = false
@@ -123,11 +157,12 @@ export function useFindPhotos<T>(gallery: Context<T>) {
   function start(source: Source) {
     if (progress.value || restoring) return
     const old = layer.value
-    if (!old || source.kind === 'photo') {
-      stack.push({ layer: old, state: gallery.save(), draft: old ? draft.value : '' })
+    const push = !old || source.kind === 'photo' || (source.kind === 'missing' && !missing.value)
+    if (push) {
+      stack.push({ layer: old, state: gallery.save(), draft: old ? draft.value : '', error: error.value, failedSource, preview: preview.value })
     }
     gallery.leave()
-    if (!old || source.kind === 'photo') layer.value = { source, result: null, scope: signature.value }
+    if (push || source.kind === 'missing' || missing.value) layer.value = { source, result: null, scope: signature.value, shown: batch }
     void run(source)
     void nextTick(() => window.scrollTo({ top: 0, behavior: 'instant' }))
   }
@@ -140,9 +175,12 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     restoring = true
     layer.value = frame.layer
     draft.value = frame.draft
+    error.value = frame.error
+    failedSource = frame.failedSource
+    preview.value = frame.preview
     try { await gallery.restore(frame.state) }
     finally { restoring = false }
-    if (layer.value) changed()
+    if (layer.value && (!error.value || layer.value.result)) changed()
   }
 
   function changed() {
@@ -151,7 +189,9 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     clearTimeout(timer)
     if (gallery.viewing() || busy.value) return
     timer = window.setTimeout(() => {
-      if (layer.value && !gallery.viewing()) void run(layer.value.source, true)
+      if (!layer.value || gallery.viewing()) return
+      const { source, scope } = layer.value
+      void run(source.kind === 'missing' && scope !== signature.value ? { ...source, page: 1 } : source, true)
     }, 250)
   }
   watch(signature, () => {
@@ -201,5 +241,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
     }
   }
   return { active, layer, ranked, coverage, busy, error, draft, progress, confirm, start, back, reset, fill, temporary,
+    missing, page, capped, visible, more, showMore, reveal,
+    inspect: (group: MissingGroup, page = 1) => start({ kind: 'missing', group, page }),
     stop: () => filling?.abort(), retry: () => layer.value && run(failedSource ?? layer.value.source) }
 }

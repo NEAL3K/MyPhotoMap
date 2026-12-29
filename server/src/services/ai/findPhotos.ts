@@ -14,6 +14,9 @@ type Query = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string; 
 type Match = { photoId: string; score: number }
 type Reference = { model: string; vector: Float32Array; expires: number; source?: { id: string; fingerprint: string } }
 const limit = 200
+const missingPageSize = 48
+export const missingGroups = ['pending', 'outside', 'failedInside', 'failedOutside'] as const
+type MissingGroup = typeof missingGroups[number]
 const progressBatch = 8
 export const maxPage = 1024
 
@@ -63,18 +66,35 @@ function scope(database: string, filter: PhotoFilter) {
   if (model && (model.task !== 'clip' || !model.dimension || model.normalization !== 'l2')) throw new AiError('model')
   const identity = model && modelKey(model)
   const enabled = mode !== 'off' && !paused && !!next && modelKey(next) === identity
-  const allowed = scopeSql(scopes.length ? scopes : undefined)
+  const allowed = scopeSql(scopes.length || !model ? scopes : undefined)
   const q = selection('clip', model)
   const f = filterToSql(filter)
   const sql = `${q.sql} AND (${f.where})`
   const params = [...q.params, ...f.params]
   const db = getDB()
+  // 计划暂停时仍按原范围分组。缺失和失败互斥，计划外的两类都不能补齐。
+  const inPlan = `COALESCE((${allowed.where}), 0)`
   function coverage() {
-    const counts = db.prepare(`SELECT COUNT(*) total, COUNT(r.photoId)-COUNT(r.error) analysed, COUNT(r.error) failed,
-      COUNT(*) FILTER (WHERE ? AND (r.photoId IS NULL OR r.error IS NOT NULL) AND (${allowed.where})) fillable ${sql}`)
-      .get(Number(enabled), ...allowed.params, ...params) as { total: number; analysed: number; failed: number; fillable: number }
-    const pageSize = Math.min(maxPage, Math.ceil(progressBatch * counts.total / Math.max(1, counts.fillable)))
-    return { ...counts, pageSize }
+    const { total, analysed, failed, pending, failedInside } = db.prepare(`SELECT COUNT(*) total,
+      COUNT(r.photoId)-COUNT(r.error) analysed, COUNT(r.error) failed,
+      COUNT(*) FILTER (WHERE r.photoId IS NULL AND ${inPlan}) pending,
+      COUNT(*) FILTER (WHERE r.error IS NOT NULL AND ${inPlan}) failedInside ${sql}`)
+      .get(...allowed.params, ...allowed.params, ...params) as Record<string, number>
+    const unanalysed = total - analysed - failed
+    const groups = { pending, outside: unanalysed - pending, failedInside, failedOutside: failed - failedInside }
+    const fillable = enabled ? pending + failedInside : 0
+    const pageSize = Math.min(maxPage, Math.ceil(progressBatch * total / Math.max(1, fillable)))
+    return { total, analysed, unanalysed, failed, groups, fillable, pageSize }
+  }
+  function missingPage(group: MissingGroup, requested: number) {
+    const counts = coverage()
+    const pages = Math.ceil(counts.groups[group] / missingPageSize)
+    const page = Math.max(1, Math.min(requested, pages))
+    const state = group === 'pending' || group === 'outside' ? 'r.photoId IS NULL' : 'r.error IS NOT NULL'
+    const inside = group === 'pending' || group === 'failedInside'
+    const ids = pages ? db.prepare(`SELECT p.id ${sql} AND ${state} AND ${inside ? '' : 'NOT'} ${inPlan}
+      ORDER BY p.id LIMIT ? OFFSET ?`).pluck().all(...params, ...allowed.params, missingPageSize, (page - 1) * missingPageSize) as string[] : []
+    return { ...counts, identity, enabled, ids, page, pages }
   }
   function* candidates() {
     const rows = db.prepare(`SELECT r.photoId,r.payload ${sql} AND r.payload IS NOT NULL`).iterate(...params)
@@ -90,7 +110,11 @@ function scope(database: string, filter: PhotoFilter) {
     if (paused) throw new FindError('paused')
     if (!enabled) throw new AiError('model')
   }
-  return { model, identity, enabled, coverage, candidates, missing, requireAnalysis }
+  return { model, identity, enabled, coverage, candidates, missing, missingPage, requireAnalysis }
+}
+
+export function listMissing(database: string, filter: PhotoFilter, group: MissingGroup, page: number) {
+  return scope(database, filter).missingPage(group, page)
 }
 
 export function previewFind(database: string, filter: PhotoFilter) {

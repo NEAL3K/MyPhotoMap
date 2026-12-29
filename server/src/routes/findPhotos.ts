@@ -2,7 +2,7 @@ import { Router, raw, type Request, type RequestHandler, type Response } from 'e
 import { requireToken } from '../middleware/auth'
 import { aiLibrary } from '../services/ai'
 import { AiError } from '../services/ai/client'
-import { createFinder, fillPhotos, FindError, maxPage, previewFind } from '../services/ai/findPhotos'
+import { createFinder, fillPhotos, FindError, listMissing, maxPage, missingGroups, previewFind } from '../services/ai/findPhotos'
 import { validateFilter, type PhotoFilter } from '../services/photoFilter'
 import { ApiError } from '../utils/apiError'
 
@@ -50,6 +50,13 @@ findPhotosRouter.post('/query', handle((db, filter, { body }) => {
   throw new FindError('invalid')
 }))
 findPhotosRouter.post('/preview', handle((db, filter) => previewFind(db, filter)))
+// /missing 按筛选和分析状态分页，只返回当前页编号和覆盖，不读取照片或执行推理。
+findPhotosRouter.post('/missing', handle((db, filter, { body }) => {
+  if (!body?.filter || !missingGroups.includes(body.group) || !Number.isSafeInteger(body.page) || body.page < 1) {
+    throw new FindError('invalid')
+  }
+  return listMissing(db, filter, body.group, body.page)
+}))
 findPhotosRouter.post('/fill', handle((db, filter, { body }, res) => {
   if (body?.confirm !== true || !body.filter || !Number.isSafeInteger(body.remaining) || body.remaining < 1 || typeof body.identity !== 'string' ||
       !Array.isArray(body.ids) || !body.ids.length || body.ids.length > maxPage || !body.ids.every(validId)) throw new FindError('invalid')

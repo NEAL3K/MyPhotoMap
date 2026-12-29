@@ -73,6 +73,7 @@ const SILENT: Record<string, string> = {
   'POST /api/suggestions/query': '只读：读取建议',
   'POST /api/photos/query': '只读：按条件查询',
   'POST /api/ai/find/preview': '只读：画廊筛选范围的搜图覆盖',
+  'POST /api/ai/find/missing': '只读：分页查看缺少搜图分析的照片',
   'POST /api/ai/find/query': '本地排序；仅缺少参考图时由 ensureVector 保存并通知 ai-changed',
   'POST /api/ai/find/image': '只返回临时查询编号，不入库',
   'POST /api/ai/find/fill': '确认后逐张调用 ensureVector，由图库分析模块通知 ai-changed',

@@ -36,8 +36,8 @@
             <div class="summary">
               <template v-if="finding && !linkError">
                 <b class="summary-n">{{ hasActiveFilter ? ui('筛选结果') : ui('整个画廊') }}</b> ·
-                {{ finder.layer.value?.result?.capped && displayPhotos.length
-                  ? ui('相关性最高的 {0} 张', displayPhotos.length) : ui('按相关性排序') }}
+                {{ finder.missing.value ? ui('分析状态') : finder.capped.value
+                  ? ui('相关性最高的 {0} 张', finder.ranked.value.length) : ui('按相关性排序') }}
               </template>
               <template v-else-if="!linkError">
                 <template v-if="isEnglish">
@@ -208,6 +208,16 @@
             <PhotoGroup v-if="finding && displayPhotos.length" :cards="rankedCards" :collapsed="false"
               :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
               @open="openViewer($event.id)" @select="onCardSelect" @menu="openCardMenu" />
+            <div v-if="finder.more.value" class="find-pages">
+              <button class="pill" @click="finder.showMore">{{ ui('查看更多') }}</button>
+            </div>
+            <div v-else-if="finder.missing.value && missingPage && missingPage.pages > 1" class="find-pages">
+              <button class="pill" :disabled="missingPage.page <= 1 || finder.busy.value || !!finder.progress.value"
+                @click="finder.inspect(finder.missing.value, missingPage.page - 1)">{{ ui('上一页') }}</button>
+              <span>{{ missingPage.page }} / {{ missingPage.pages }}</span>
+              <button class="pill" :disabled="missingPage.page >= missingPage.pages || finder.busy.value || !!finder.progress.value"
+                @click="finder.inspect(finder.missing.value, missingPage.page + 1)">{{ ui('下一页') }}</button>
+            </div>
             <template v-for="yearGroup in groupedPhotos" :key="yearGroup.year">
               <!-- 年份标题 -->
               <DateGroupHeader :id="`year-${yearGroup.year}`" :label="isEnglish ? yearGroup.year === '未知日期' ? ui('未知日期') : yearGroup.year : yearGroup.label" :count="yearGroup.photoCount"
@@ -445,7 +455,7 @@ const scopePhotos = computed(() => {
   if (!ids) return []
   return photos.value.filter((p) => ids.has(p.id))
 })
-const displayPhotos = computed(() => finding.value ? finder.ranked.value : scopePhotos.value)
+const displayPhotos = computed(() => finding.value ? finder.visible.value : scopePhotos.value)
 const rankedCards = computed(() => displayPhotos.value.map(photo => ({ photo, seq: null })))
 
 // 第一次加条件、结果还没回来：这时没有可显示的照片，但不等于 0 张
@@ -812,9 +822,10 @@ const finder = useFindPhotos({
   },
 })
 const finding = finder.active
+const missingPage = finder.page
 const galleryScope = computed<GalleryScope | undefined>(() =>
   !finding.value && hasActiveFilter.value ? (origin.value ? 'all' : 'results') : undefined)
-const gridOrder = computed(() => finding.value ? displayPhotos.value : galleryViewerOrder(groupedPhotos.value, sortAscending.value))
+const gridOrder = computed(() => finding.value ? finder.ranked.value : galleryViewerOrder(groupedPhotos.value, sortAscending.value))
 // 只有第一次切到整个画廊才需要额外分组，反复切换时复用，照片或排序变动后自动失效。
 const wholeOrder = computed(() => galleryViewerOrder(groupPhotosByDate(photos.value, sortAscending.value), sortAscending.value))
 const viewerPhotos = computed(() => galleryScope.value === 'all' ? wholeOrder.value : gridOrder.value)
@@ -876,6 +887,7 @@ watch(() => store.libraryRevision, () => {
 }, { flush: 'sync' })
 watch(viewerPhotoId, (id) => {
   scopeRequest++
+  if (id && finding.value) finder.reveal(id)
   if (!id) {
     origin.value = null
     visited.clear()
@@ -1548,6 +1560,15 @@ main {
   to {
     transform: rotate(360deg);
   }
+}
+
+.find-pages {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .gallery-content {
