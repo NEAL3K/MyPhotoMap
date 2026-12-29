@@ -93,16 +93,16 @@ export class FaceIndex {
   /**
    * 给一张脸找归属。
    * - last 为 false 时，附近的脸不够多就先不定，返回 defer，等其他脸都分完再试
-   * - open 为 false 时只跟着附近已有的归属，不新开组
+   * - settle 是解散小组后重新找归属，不新开组；match 是人工纠错，只给目标找空位
    * - retry 是要跟着重新试的：附近还没有归属的旧脸，或被更像的脸挤掉位置的脸
    */
-  place(id: number, last: boolean, open = true): { defer: boolean; retry: number[]; opened?: Owner } {
+  place(id: number, last: boolean, mode: 'group' | 'settle' | 'match' = 'group'): { defer: boolean; retry: number[]; opened?: Owner } {
     const none = { defer: false, retry: [] as number[] }
     const f = this.nodes.get(id)
     if (!f || f.fixed || f.anchor || f.owner) return none
     const near = this.neighbours(f)
     if (!near.length) return none
-    const free = near.filter((n) => !n.node.owner && !n.node.fixed)
+    const free = mode === 'match' ? [] : near.filter((n) => !n.node.owner && !n.node.fixed)
     const retry = free.map((n) => n.node.id)
     if (!last && near.length + 1 < MIN_FACES) return { defer: true, retry }
 
@@ -112,7 +112,7 @@ export class FaceIndex {
     for (const [owner, sim] of owners) {
       // 一张照片里同一个人只有一张脸：位置已经有人占了，更像的那张留下
       const rival = this.rival(f, owner)
-      if (rival && (rival.fixed || this.likeness(rival, owner) >= this.likeness(f, owner))) continue
+      if (rival && (mode === 'match' || rival.fixed || this.likeness(rival, owner) >= this.likeness(f, owner))) continue
       if (this.unsure(f, owner, sim, owners)) return { defer: false, retry }
       if (rival) {
         this.set(rival, null)
@@ -122,7 +122,7 @@ export class FaceIndex {
       return { defer: false, retry }
     }
     // 附近都是别人的脸时不新开：新组里只会有它自己
-    if (!open || new Set(free.map((n) => n.node.photoId)).size + 1 < MIN_FACES) return { defer: false, retry }
+    if (mode !== 'group' || new Set(free.map((n) => n.node.photoId)).size + 1 < MIN_FACES) return { defer: false, retry }
     const opened = this.newPerson()
     this.set(f, opened)
     return { defer: false, retry, opened }
@@ -144,7 +144,7 @@ export class FaceIndex {
     const queue = members.map((n) => n.id)
     // 挤掉别人位置的，被挤掉的那张也再找一次
     for (let i = 0; i < queue.length && i < 20; i++) {
-      for (const id of this.place(queue[i], true, false).retry) {
+      for (const id of this.place(queue[i], true, 'settle').retry) {
         if (this.touched.has(id) && !this.nodes.get(id)?.owner && !queue.includes(id)) queue.push(id)
       }
     }

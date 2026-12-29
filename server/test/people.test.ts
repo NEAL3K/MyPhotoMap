@@ -38,9 +38,12 @@ const mix = (a: number, b: number, wa: number, wb: number): Float32Array => {
 const BOXES = [{ x: 0.1, y: 0.1, w: 0.2, h: 0.25 }, { x: 0.5, y: 0.1, w: 0.2, h: 0.25 }, { x: 0.75, y: 0.5, w: 0.2, h: 0.25 }]
 
 /** 一张照片分析完：每个特征一张脸，从左到右 */
-async function shot(id: string, vecs: Float32Array[], opts: { fp?: string; model?: string; boxes?: typeof BOXES } = {}): Promise<number[]> {
+function detect(id: string, vecs: Float32Array[], opts: { fp?: string; model?: string; boxes?: typeof BOXES } = {}) {
   getDB().prepare('INSERT OR IGNORE INTO photos (id, storageKey, dateTaken) VALUES (?, ?, ?)').run(id, `C:/lib/${id}.jpg`, '2026-05-01T10:00:00')
-  const ids = saveFaces(id, opts.model ?? MODEL, opts.fp ?? '1', PIC, vecs.map((v, i) => ({ box: (opts.boxes ?? BOXES)[i], score: 0.9, vec: v, crop: Buffer.from('crop') })))
+  return saveFaces(id, opts.model ?? MODEL, opts.fp ?? '1', PIC, vecs.map((v, i) => ({ box: (opts.boxes ?? BOXES)[i], score: 0.9, vec: v, crop: Buffer.from('crop') })))
+}
+async function shot(...args: Parameters<typeof detect>): Promise<number[]> {
+  const ids = detect(...args)
   await people.placeFaces(ids)
   return ids
 }
@@ -652,6 +655,87 @@ describe('回退和重做', () => {
     faces: getDB().prepare('SELECT id, markId, personId FROM faces ORDER BY id').all(),
   })
   const record = (id: number) => people.listHistory(5000).items.find((i) => i.id === id)!
+
+  for (const action of ['移出', '取消排除']) {
+    it(`${action}只重判选中的脸，不挤走合照里相似度较低的自动归属，撤销和重做与预览一致`, async () => {
+      for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0, 1)])
+      const a = face('a1').personId!
+      await people.renamePerson(a, '甲')
+      const [weak, strong] = detect('both', [mix(0, 1, 0.7, 0), vec(0, 1)])
+      const keep = action === '移出'
+        ? await people.assignFaces(refs(strong), { name: '乙' })
+        : await people.rejectFaces(refs(strong), a)
+      await people.placeFaces([weak])
+      assert.equal(face('both').personId, a)
+      assert.equal(face('both').ref, `f${weak}`)
+      const before = state()
+      const target = face('both', 1).ref
+      const op = action === '移出' ? await people.rejectFaces([target]) : await people.allowPerson(target, a)
+      assert.deepEqual(people.photoFaces('both').faces.map((f) => f.personId), [a, null])
+      assert.deepEqual(people.historyFaces(op.opId).map((f) => f.photoId), ['both'])
+      const after = state()
+      const preview = people.previewReturn(keep.opId)
+      assert.deepEqual([preview.photos, preview.ops[0].detail!.faces], [1, 1])
+      assert.deepEqual(state(), after)
+      const undo = await people.undoOp(op.opId, preview.head)
+      assert.deepEqual(state(), before)
+      restart()
+      await people.redoOp(undo.opId)
+      assert.deepEqual(state(), after)
+    })
+  }
+
+  it('移出后重新识别，撤销时原来一起固定的其他脸仍归原人物', async () => {
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    const a = face('a1').personId!
+    const op = await people.rejectFaces([face('a3').ref])
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    const owners = () => ['a1', 'a2', 'a3'].map((id) => face(id).personId)
+    assert.deepEqual(owners(), [a, a, null])
+    const undo = await people.undoOp(op.opId)
+    assert.deepEqual(owners(), [a, a, a])
+    await people.redoOp(undo.opId)
+    assert.deepEqual(owners(), [a, a, null])
+  })
+
+  it('移出和取消排除后重新识别，撤销、重做按接回的脸恢复排除和归属', async () => {
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    const a = face('a1').personId!
+    await people.renamePerson(a, '甲')
+    const reject = await people.rejectFaces([face('a3').ref])
+    const undo = await people.undoOp(reject.opId)
+    await shot('a3', [vec(0)])
+    await people.redoOp(undo.opId)
+    assert.equal(face('a3').personId, null)
+    const allow = await people.allowPerson(face('a3').ref, a)
+    await shot('a3', [vec(0)])
+    assert.equal(face('a3').personId, a)
+    const back = await people.undoOp(allow.opId)
+    assert.deepEqual(face('a3').not.map((p) => p.id), [a])
+    assert.equal(face('a3').personId, null)
+    await people.redoOp(back.opId)
+    assert.equal(face('a3').personId, a)
+  })
+
+  it('批量移出只匹配无冲突的已有人物，不拉零散脸开新组，整批回退重做不改变其他脸', async () => {
+    for (const id of ['a1', 'a2', 'a3']) await shot(id, [vec(0)])
+    const a = face('a1').personId!
+    for (const id of ['near1', 'near2']) await shot(id, [vec(1)])
+    const targets = [...detect('match', [vec(0)]), ...detect('alone', [vec(1)])]
+    const keep = await people.assignFaces(refs(...targets), { name: '乙' })
+    const before = state()
+    const op = await people.rejectFaces([face('match').ref, face('alone').ref])
+    assert.deepEqual(['match', 'alone', 'near1', 'near2'].map((id) => face(id).personId), [a, null, null, null])
+    assert.equal(count('people'), 1)
+    const after = state()
+    const preview = people.previewReturn(keep.opId)
+    assert.deepEqual([preview.photos, record(op.opId).detail!.faces], [2, 2])
+    const undo = await people.returnTo(keep.opId, preview.head)
+    assert.deepEqual(state(), before)
+    await people.redoOp(undo.opId)
+    assert.deepEqual(state(), after)
+  })
+
   /** 甲 a1–a4、乙 b1–b4、丙 c1–c3；依次改名、拆分、移动、合并、移出、隐藏，每一步之后的样子都记下来 */
   async function busy() {
     for (const [who, n] of [['a', 4], ['b', 4], ['c', 3]] as const) for (let i = 1; i <= n; i++) await shot(`${who}${i}`, [vec(who.charCodeAt(0) - 97)])

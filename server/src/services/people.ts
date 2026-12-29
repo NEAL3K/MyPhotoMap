@@ -85,6 +85,8 @@ type Snapshot = {
   marks: [number, MarkSnap | null][]
   people: [number, Person | null][]
   faces: FaceSnap[]
+  /** 纠错时放开的脸对应的标记。重新识别会换脸的编号，不能把一起固定、清理的标记也拿来重判。 */
+  releasedMarks?: number[]
 }
 /** 撤销前的样子，重做时用。links：哪张脸接着哪条 face_marks；keep：里面提到的人物，期间没有了就补回来 */
 type AfterSnapshot = Snapshot & { links: [faceId: number, markId: number][]; keep: Person[] }
@@ -155,6 +157,9 @@ class Op {
   save(kind: string): number {
     const db = getDB()
     const before: Snapshot = { marks: [...this.marks], people: [...this.people], faces: [...this.faces.values()] }
+    if (isCorrection(kind)) {
+      before.releasedMarks = db.prepare('SELECT markId FROM faces WHERE id IN (SELECT value FROM json_each(?)) AND markId IS NOT NULL').pluck().all(jsonIds(this.replace)) as number[]
+    }
     const id = addRecord(kind)
     const told = describe(kind, before, true)
     saveDetail(id, told)
@@ -173,16 +178,30 @@ const addRecord = (kind: string): number =>
 /** personId：归到了谁那里，或改的是谁；skipped：因为同一张照片里已经有这个人，没有移动的张数 */
 export type OpResult = { opId: number; personId: number | null; skipped: number }
 
+const isCorrection = (kind: string) => kind === 'reject' || kind === 'allow'
+
+/** 移出、取消排除只给放开的脸找已有的空位。和操作记录一起提交，不启动整批分组。 */
+function matchReleased(ids: ReadonlySet<number>): void {
+  if (!ids.size) return
+  const index = loadIndex()
+  const save = getDB().prepare('UPDATE faces SET personId = ? WHERE id = ?')
+  for (const id of ids) {
+    index.place(id, true, 'match')
+    if (index.touched.has(id)) save.run(index.nodes.get(id)!.owner, id)
+  }
+}
+
 async function change(kind: string, fn: (op: Op) => { personId?: number; skipped?: number } | void): Promise<OpResult> {
   const op = new Op()
   const result = getDB().transaction(() => {
     const { personId = null, skipped = 0 } = fn(op) ?? {}
     recomputeRoots()
     op.tidyPeople()
+    if (isCorrection(kind)) matchReleased(op.replace)
     return { opId: op.save(kind), personId, skipped }
   })()
   bumpFaces()
-  await placeFaces(op.replace)
+  if (!isCorrection(kind)) await placeFaces(op.replace)
   broadcastEvent({ type: 'people-changed' })
   return result
 }
@@ -225,7 +244,7 @@ function capture(before: Snapshot): AfterSnapshot {
     `SELECT id, personId FROM faces WHERE id IN (SELECT value FROM json_each(@faces)) OR personId IN (SELECT value FROM json_each(@made))`,
   ).all({ faces: jsonIds([...before.faces.map((f) => f.id), ...links.map(([id]) => id)]), made: jsonIds(before.people.flatMap(([id, p]) => (p ? [] : [id]))) }) as FaceSnap[]
   const named = new Set([...marks.flatMap(([, m]) => (m ? [m.personId, ...m.not] : [])), ...faces.map((f) => f.personId), ...people.map(([, p]) => p?.mergedInto ?? null)])
-  return { marks, people, faces, links, keep: [...named].flatMap((id) => now.get(id ?? -1) ?? []) }
+  return { marks, people, faces, links, releasedMarks: before.releasedMarks, keep: [...named].flatMap((id) => now.get(id ?? -1) ?? []) }
 }
 
 /** 重做时脸已经重新识别过，编号对不上：按位置或特征接回新的脸 */
@@ -248,9 +267,10 @@ function relink(markIds: number[]): void {
 }
 
 /** 换成快照里的样子（在事务里调用）。返回没有归属的脸，要重新找一次：期间重新分析过、自动归进了会消失的人物，或归属要重新看 */
-function restore(snap: Snapshot | AfterSnapshot): Set<number> {
+function restore(snap: Snapshot | AfterSnapshot, correction: boolean): Set<number> {
   const db = getDB()
   const redo = 'links' in snap ? snap : null
+  const releasedMarks = snap.releasedMarks && new Set(snap.releasedMarks)
   const orphans = new Set<number>()
   const free = (rows: unknown[]) => (rows as number[]).forEach((id) => orphans.add(id))
   // 拆开合并：合并以后自动归进来的，也重新看更像谁
@@ -269,7 +289,8 @@ function restore(snap: Snapshot | AfterSnapshot): Set<number> {
 
   const kept = snap.marks.flatMap(([id, m]) => (m ? [id] : []))
   // 又有一个人物回来了：现在归着这些脸的人那里，期间自动归进去的也重新看更像谁
-  const back = snap.people.some(([id, p]) => p && !now.has(id))
+  // 撤销移出最后一张脸也会恢复人物，但不能因此重分接收方的其他脸。
+  const back = !correction && snap.people.some(([id, p]) => p && !now.has(id))
   const holders = new Set<number>()
   const holdersOf = db.prepare(
     `SELECT DISTINCT COALESCE(k.personId, f.personId) FROM faces f LEFT JOIN face_marks k ON k.id = f.markId
@@ -287,9 +308,25 @@ function restore(snap: Snapshot | AfterSnapshot): Set<number> {
     hold()
   }
 
+  if (releasedMarks?.size) {
+    // 重新识别后只接得上标记。新脸可能还自动归在刚恢复的排除对象名下，解除标记前先找到它。
+    free(db.prepare(
+      `UPDATE faces SET personId = NULL WHERE model = ? AND markId IN (SELECT value FROM json_each(?))
+       AND id NOT IN (SELECT value FROM json_each(?)) RETURNING id`,
+    ).pluck().all(getFaceModel(), jsonIds(releasedMarks), jsonIds(snap.faces.map((f) => f.id))))
+  }
+  if (!redo && releasedMarks) {
+    // 移出时 pin 把同一人物的其他自动归属转成了人工标记。即使脸换过编号，撤销时也原样转回。
+    const pinned = snap.marks.flatMap(([id, m]) => !m?.personId && !releasedMarks.has(id) ? [id] : [])
+    db.prepare(
+      `UPDATE faces AS f SET personId = m.personId FROM face_marks m
+       WHERE f.markId = m.id AND f.model = ? AND m.personId IS NOT NULL AND m.id IN (SELECT value FROM json_each(?))`,
+    ).run(getFaceModel(), jsonIds(pinned))
+  }
   for (const [id, m] of snap.marks) {
     if (!m) {
-      free(db.prepare('UPDATE faces SET markId = NULL WHERE markId = ? RETURNING id').pluck().all(id))
+      const unlinked = db.prepare('UPDATE faces SET markId = NULL WHERE markId = ? RETURNING id').pluck().all(id)
+      if (!releasedMarks || releasedMarks.has(id)) free(unlinked)
       db.prepare('DELETE FROM face_marks WHERE id = ?').run(id)
       continue
     }
@@ -305,7 +342,11 @@ function restore(snap: Snapshot | AfterSnapshot): Set<number> {
     db.prepare('DELETE FROM face_exclusions WHERE markId = ?').run(id)
     for (const n of m.not) db.prepare('INSERT OR IGNORE INTO face_exclusions (markId, personId) SELECT id, ? FROM face_marks WHERE id = ?').run(n, id)
   }
-  for (const f of snap.faces) db.prepare('UPDATE faces SET personId = ? WHERE id = ?').run(f.personId, f.id)
+  for (const f of snap.faces) {
+    db.prepare('UPDATE faces SET personId = ? WHERE id = ?').run(f.personId, f.id)
+    // 纠错前本来就零散的脸也按快照恢复，只有换过编号等情况才需要再匹配。
+    if (correction) orphans.delete(f.id)
+  }
   // 归属已经定下来的脸不再留自动归入的人物
   if (redo) db.prepare('UPDATE faces SET personId = NULL WHERE markId IN (SELECT id FROM face_marks WHERE personId IS NOT NULL AND id IN (SELECT value FROM json_each(?)))').run(jsonIds(kept))
   for (const [id, p] of snap.people) if (!p) db.prepare('DELETE FROM people WHERE id = ?').run(id)
@@ -339,10 +380,13 @@ async function travel(kind: 'undo' | 'redo', pick: () => number[]): Promise<Trav
     const ops = pick()
     const act = addRecord(kind)
     for (const id of ops) {
-      const row = db.prepare('SELECT before, after FROM people_steps WHERE opId = ?').get(id) as { before: string; after: string | null }
+      const row = db.prepare('SELECT s.before, s.after, o.kind FROM people_steps s JOIN people_ops o ON o.id = s.opId WHERE s.opId = ?').get(id) as { before: string; after: string | null; kind: string }
       const target = JSON.parse(kind === 'undo' ? row.before : row.after!) as Snapshot | AfterSnapshot
       const after = kind === 'undo' ? JSON.stringify(capture(target)) : null
-      for (const face of restore(target)) orphans.add(face)
+      const correction = isCorrection(row.kind)
+      const released = restore(target, correction)
+      if (correction) matchReleased(released)
+      else for (const face of released) orphans.add(face)
       db.prepare('UPDATE people_steps SET after = ?, undoneBy = ? WHERE opId = ?').run(after, kind === 'undo' ? act : null, id)
       db.prepare('INSERT INTO people_op_links (actId, opId) VALUES (?, ?)').run(act, id)
     }
@@ -605,7 +649,7 @@ export function upgradeHistory(): void {
         for (const op of ops) {
           const before = JSON.parse(op.before) as Snapshot
           if (!op.detail) found.set(op.id, describe(op.kind, before, false))
-          restore(before)
+          restore(before, isCorrection(op.kind))
         }
         throw discard
       })()
