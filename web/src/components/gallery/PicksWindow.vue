@@ -11,6 +11,7 @@
               @click="onlyRepeated = !onlyRepeated">{{ ui('{0}存于多处', photoCountText(repeated.size)) }}</button>
           </div>
           <div class="lib-top-right">
+            <FilterSearch v-if="searchable" v-model="query" class="folder-search" :placeholder="ui('搜索文件夹…')" :label="ui('搜索文件夹')" />
             <button ref="settingsButton" type="button" class="act-btn" :aria-label="ui('选片夹设置')" :aria-expanded="settings"
               @click="settings = true">{{ ui('设置') }}</button>
             <button type="button" class="lib-close" :aria-label="ui('关闭')" @click="close">
@@ -21,7 +22,7 @@
         </header>
 
         <div class="lib-main gallery-theme picks-content">
-          <PickDirectory v-model:query="query" v-if="multiple" class="sidebar" :root="tree" :selected="current.key" @choose="choose" />
+          <PickDirectory v-if="multiple" :query="query" class="sidebar" :root="tree" :selected="current.key" @choose="choose" />
           <div class="pane">
             <div v-if="pickError || store.error" class="empty" role="alert">
               <p>{{ pickError ? ui('核实选片失败') : ui('照片加载失败，请重试') }}</p>
@@ -39,10 +40,14 @@
               </template>
             </div>
             <div v-else class="folder-head" :class="{ overview: !current.key }">
-              <button v-if="multiple" class="pill browse" aria-haspopup="dialog" @click="directories = true">{{ ui('目录') }}</button>
+              <button v-if="multiple" class="pill browse" aria-haspopup="dialog" @click="directories = true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65"
+                  stroke-linejoin="round" aria-hidden="true"><path d="M4 4v13a2 2 0 0 0 2 2h4M4 6h6M14 3h7v6h-7zM14 16h7v6h-7z" /></svg>
+                {{ ui('目录') }}
+              </button>
               <nav class="trail" :aria-label="ui('存放目录')">
                 <template v-for="node in trail" :key="node.key">
-                  <button v-if="node !== current" @click="choose(node.key)">{{ node.label || ui('全部') }}</button>
+                  <button v-if="node !== current" v-tooltip.overflow="node.label" @click="choose(node.key)">{{ node.label || ui('全部') }}</button>
                   <h2 v-else v-tooltip.overflow="node.label">{{ node.label || ui('全部') }}</h2>
                 </template>
               </nav>
@@ -71,7 +76,9 @@
     </div>
     <PhotoViewer v-model:photo-id="viewerId" review :photos="current.photos" />
     <DialogShell v-if="directories" class="pick-shell" :title="ui('存放目录')" :width="420" @close="directories = false">
-      <PickDirectory v-model:query="query" :root="tree" :selected="current.key" @choose="choose" />
+      <PickDirectory :query="query" :root="tree" :selected="current.key" @choose="choose">
+        <FilterSearch v-if="searchable" v-model="query" class="folder-search" :placeholder="ui('搜索文件夹…')" :label="ui('搜索文件夹')" />
+      </PickDirectory>
       <template #footer><button class="ds-btn" @click="directories = false">{{ ui('关闭') }}</button></template>
     </DialogShell>
     <DialogShell v-if="location" class="pick-shell location-shell" :title="location.label" :width="520" @close="locationKey = ''">
@@ -108,8 +115,9 @@ import { photoCountText, ui } from '../../composables/uiText'
 import { pickDetails, pickError, refreshPicked, revealPick, usePicked, type PickItem } from '../../composables/picks'
 import { usePhotosStore } from '../../stores/photos'
 import { toDisplayPath } from '../../utils/libraryName'
+import FilterSearch from '../album/filter/FilterSearch.vue'
 import PickDirectory from './PickDirectory.vue'
-import { pickTree, filterPickTree, multipleLocations, pickTrail, viewKey, type ViewPhoto } from '../../utils/pickFolders'
+import { pickTree, showFolderSearch, filterPickTree, multipleLocations, pickTrail, viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import { columnCountFor } from './groupMetrics'
 import { copyText } from '../../utils/copyText'
 
@@ -141,6 +149,7 @@ const repeated = computed(() => multipleLocations(all.value))
 const tree = computed(() => filterPickTree(all.value, query.value, onlyRepeated.value && repeated.value.size ? repeated.value : undefined))
 const ready = computed(() => !!pickDetails.value && !pickError.value && !store.loading && !store.error)
 const multiple = computed(() => ready.value && (all.value.children.length > 1 || !!all.value.children[0]?.children.length))
+const searchable = computed(() => multiple.value && (!!query.value || showFolderSearch(all.value)))
 const trail = computed(() => multiple.value ? pickTrail(tree.value, selected.value) : tree.value.children)
 const current = computed(() => trail.value.at(-1) ?? tree.value)
 const cards = computed(() => current.value.photos.map(photo => ({ photo, seq: null })))
@@ -271,13 +280,22 @@ onBeforeUnmount(() => {
 .picks-content { display: flex; }
 .picks-content::before, .picks-content::after { display: none; }
 .sidebar {
-  flex: 0 0 clamp(176px, 22%, 252px);
+  flex: 0 0 clamp(164px, 19vw, 246px);
   min-width: 0;
   padding: 16px 12px;
   box-sizing: border-box;
-  border-right: 1px solid var(--sd-chrome-line);
   background: var(--sd-base);
 }
+.folder-search {
+  --sg-field: var(--sd-chrome-field, var(--ui-bg));
+  --p-text: var(--ui-text-highlighted);
+  --p-line: var(--ui-border-accented);
+  --sg-accent: var(--ui-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.lib-top-right .folder-search { width: clamp(150px, 19vw, 240px); }
+.pick-shell .folder-search { margin-bottom: 8px; flex: none; }
 .pane { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 .grid-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0 18px 12px; }
 .grid-scroll :deep(.photo-group) { padding-left: 0; }
@@ -309,7 +327,7 @@ onBeforeUnmount(() => {
   .overview + .grid-scroll { padding-top: 8px; }
 }
 @media (max-width: 640px) {
-  .sidebar { display: none; }
+  .sidebar, .lib-top-right .folder-search { display: none; }
   .pill.browse { display: inline-flex; }
   .pill.clear-query { display: flex; max-width: 26%; }
   .pill.clear-query span { overflow: hidden; text-overflow: ellipsis; }

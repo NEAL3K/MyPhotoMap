@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Photo } from '../../web/src/stores/photos'
-import { filterPickTree, folderRows, multipleLocations, pickTrail, pickTree, viewKey } from '../../web/src/utils/pickFolders'
+import { filterPickTree, folderRows, multipleLocations, pickTrail, pickTree, showFolderSearch, viewKey } from '../../web/src/utils/pickFolders'
 
 const photos = new Map(['a', 'b', 'c'].map(id => [id, { id } as Photo]))
 const group = (folder: string, ...ids: string[]) => ({
@@ -25,7 +25,8 @@ test('跳过共同前缀，保留第一个分叉。折叠不丢选中项，搜�
   const year = tree.children[1]
   assert.deepEqual(tree.children.map(n => n.count), [1, 2])
   assert.deepEqual(tree.photos.map(p => p.pick.label), ['2025 › 湖畔', '2026 › 湖畔', '山里'])
-  assert.equal(folderRows(tree, new Set([year.key])).length, 2)
+  assert.deepEqual(folderRows(tree, new Set([year.key])).map(r => [r.depth, r.node.label]),
+    [[0, '2025'], [1, '湖畔'], [0, '2026']])
   assert.deepEqual(pickTrail(tree, year.children[0].key).map(n => n.label), ['', '2026', '湖畔'])
   assert.deepEqual(pickTrail(tree, 'missing'), [tree])
   assert.equal(filterPickTree(tree, '湖畔').count, 2)
@@ -63,4 +64,42 @@ test('目录自身和下级都存有照片时保留父节点，目录名前缀�
   assert.equal(pickTrail(tree, 'd:/精选/湖畔').at(-1)?.photos[0].id, 'b')
   assert.equal(filterPickTree(tree, '湖畔').count, 1)
   assert.equal(pickTree([], photos).count, 0)
+})
+
+test('原图旁和指定位置各占一个父行，指定位置隐藏镜像单链，打开和搜索仍用真实路径', () => {
+  const base = 'D:/归档/长途旅行/照片'
+  const dest = 'D:/归档/长途旅行/精选'
+  const mirror = dest + base.slice(2)
+  const source = new Map(['峡谷', '海岛', '森林'].map(id => [id, { id, storageKey: base + '/' + id + '/0724.JPG' } as Photo]))
+  const tree = pickTree([
+    group(base + '/峡谷/picked', '峡谷'), group(mirror + '/海岛', '海岛'), group(mirror + '/森林', '森林'),
+  ], source)
+  assert.deepEqual(folderRows(tree, new Set()).map(r => [r.depth, r.node.label, r.node.count]), [
+    [0, '照片', 1], [1, '峡谷', 1], [0, '精选', 2], [1, '海岛', 1], [1, '森林', 1],
+  ])
+  assert.equal(showFolderSearch(tree), false)
+  const folder = mirror + '/海岛'
+  assert.equal(filterPickTree(tree, folder).photos[0].pick.folder, folder)
+  assert.deepEqual(pickTrail(tree, tree.children[1].children[0].key).map(n => n.label), ['', '精选', '海岛'])
+  const one = pickTree([group(mirror + '/森林', '森林')], source)
+  assert.deepEqual(one.children.map(n => n.label), ['森林'])
+})
+
+test('多盘同名、旧位置和分支都能定位，搜索不改变简称', () => {
+  const roots = ['D:/旧稿', 'D:/新稿', 'E:/新稿']
+  const groups = roots.flatMap(root => ['北岸', '南岸'].map(place => group(root + '/作品/2026/' + place, 'a')))
+  const tree = pickTree(groups, photos)
+  assert.equal(showFolderSearch(tree), true)
+  assert.equal(showFolderSearch(pickTree(groups.slice(0, 5), photos)), false)
+  assert.deepEqual(tree.children.map(n => n.label), ['D:', 'E:'])
+  assert.deepEqual(tree.children[1].children.map(n => n.label), ['新稿'])
+  assert.equal(tree.count, 1)
+  assert.equal(new Set(tree.photos.map(p => p.pick.label)).size, 6)
+  for (const row of folderRows(tree, new Set())) {
+    assert.ok(!row.node.label.includes('›'))
+    assert.equal(pickTrail(tree, row.node.key).at(-1), row.node)
+  }
+  const matches = filterPickTree(tree, 'D: 新稿 南岸')
+  assert.equal(matches.photos.length, 1)
+  assert.equal(matches.photos[0].pick.folder, 'D:/新稿/作品/2026/南岸')
 })

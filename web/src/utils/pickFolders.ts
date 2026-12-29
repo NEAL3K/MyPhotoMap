@@ -37,6 +37,7 @@ function photoCount(photos: PickNode['photos']) {
 export function pickTree(groups: PickGroup[], byId: ReadonlyMap<string, Photo>): PickNode {
   const root: PickNode = { key: '', label: '', children: [], photos: [], count: 0 }
   const nodes = new Map<string, PickNode>()
+  const anchors = new Set<string>()
   const destinations = groups.flatMap(({ folder, items }) => {
     const photos = items.flatMap(item => {
       const photo = byId.get(item.id)
@@ -67,6 +68,19 @@ export function pickTree(groups: PickGroup[], byId: ReadonlyMap<string, Photo>):
     const label = compact(names.slice(Math.max(0, first), beside ? -1 : undefined)) + (showPicked ? ' › picked' : '')
     for (const p of photos) p.pick.label = label
 
+    // 仅在完整的来源目录后缀吻合时识别当时的指定根，不能用当前偏好代替旧位置。
+    const source = parentFolder(photos[0].storageKey ?? '')
+    const target = pathCompareKey(paths.at(-1))
+    if (source && destinations.length > 1) {
+      const original = pathCompareKey(source)
+      if (beside && pathCompareKey(paths.at(-2)) === original) {
+        anchors.add(pathCompareKey(parentFolder(original)))
+      } else if (/^[a-z]:\//.test(original) && target.startsWith(original.slice(0, 3))) {
+        const relative = original.slice(2)
+        if (relative !== '/' && target.endsWith(relative)) anchors.add(target.slice(0, -relative.length))
+      }
+    }
+
     let node = root
     for (const path of paths) {
       const key = pathCompareKey(path)
@@ -80,22 +94,28 @@ export function pickTree(groups: PickGroup[], byId: ReadonlyMap<string, Photo>):
     }
     node.photos = photos
   }
-  // 只压缩不直接存片的单支；有照片的父目录不能被下级覆盖。
+  // 先跳过全树共用的前缀。每条分支保留入口和最后一个有照片的目录，
+  // 中间没有照片也没有分叉的镜像路径不占行。浏览键和打开位置仍用实际目录。
   const unary = (n: PickNode) => !n.photos.length && n.children.length === 1
-  while (root.children.length === 1 && !root.children[0].photos.length) root.children = root.children[0].children
+  const besideLeaf = (n: PickNode) => unary(n) && n.children[0].label.toLowerCase() === 'picked' && !!n.children[0].photos.length
+  while (unary(root)) {
+    const next = root.children[0]
+    if (next.photos.length || anchors.has(next.key)) break
+    root.children = next.children
+  }
   function collect(node: PickNode) {
     node.children = node.children.map(child => {
-      const labels = [child.label]
-      while (unary(child)) {
-        const next = child.children[0]
-        // 长路径保留最后一层供选择，如「旅行 › 2026」下的「山里」。
-        const endsInPicked = unary(next) && next.children[0].label.toLowerCase() === 'picked'
-        if (labels.length > 1 && next.label.toLowerCase() !== 'picked' && (next.photos.length || endsInPicked)) break
-        child = next
-        labels.push(child.label)
+      if (besideLeaf(child)) {
+        const picked = child.children[0]
+        picked.label = child.label
+        child = picked
+      } else if (!/^[a-z]:\/$/.test(child.key)) {
+        while (unary(child)) {
+          const next = child.children[0]
+          if (next.photos.length || besideLeaf(next) || anchors.has(next.key)) break
+          child.children = next.children
+        }
       }
-      if (labels.length > 1 && labels.at(-1)?.toLowerCase() === 'picked') labels.pop()
-      child.label = compact(labels)
       collect(child)
       for (const photo of child.photos) node.photos.push(photo)
       return child
@@ -105,6 +125,16 @@ export function pickTree(groups: PickGroup[], byId: ReadonlyMap<string, Photo>):
   collect(root)
   if (root.children.length === 1 && !root.children[0].children.length) root.children[0].label = root.photos[0].pick.label
   return root
+}
+
+// 看筛选前的实际存放处数，不把中间目录和同一目录中的多张照片算进去。
+export function showFolderSearch(root: PickNode) {
+  const folders = new Set<string>()
+  for (const { pick } of root.photos) {
+    folders.add(pick.folder)
+    if (folders.size > 5) return true
+  }
+  return false
 }
 
 export function multipleLocations(root: PickNode) {
