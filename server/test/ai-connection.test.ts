@@ -12,6 +12,7 @@ import express from 'express'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-connect-'))
 process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_AI_HOME = process.env.PHOTOMAP_HOME = dir
 const { aiRouter } = await import('../src/routes/ai')
+const { listModels, modelKey, parseModel } = await import('../src/services/ai/client')
 const { getToken } = await import('../src/services/runtime')
 const { connection } = await import('../src/services/ai/connection')
 const { closeUsageDB, closeDB, prepareDB } = await import('../src/db')
@@ -41,12 +42,13 @@ test('会话鉴权、只转发允许字段，拒绝把已存密钥发到其他�
   let body, calls = 0
   const model = { task: 'clip', modelName: 'sample', revision: 'r1', source: 'public', license: 'test',
     requiresAcceptance: true, ready: false, downloadable: true, bytes: 10, downloadedBytes: 3, status: 'paused', error: null }
+  let catalog: unknown[] = [{ ...model, path: key }]
   const service = createServer(async (req, res) => {
     calls++
     if (req.url === '/ping') return res.end('pong')
     if (req.headers.authorization !== 'Bearer ' + key) return res.writeHead(401).end()
     if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1', features: [], models: [], key }))
-    if (req.url === '/v1/models') return res.end(JSON.stringify({ models: [{ ...model, path: key }] }))
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ models: catalog }))
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
     body = JSON.parse(Buffer.concat(chunks).toString())
@@ -66,14 +68,61 @@ test('会话鉴权、只转发允许字段，拒绝把已存密钥发到其他�
   assert.equal(checked.status, 200)
   assert(!(await checked.text()).includes(key))
   assert.deepEqual(await (await call('/models')).json(), { models: [model] })
+  const ocr = { ...model, task: 'ocr', source: 'https://huggingface.co/sample/recognizer' }
+  const sources = [
+    { role: 'detection', source: 'https://huggingface.co/sample/detector' },
+    { role: 'recognition', source: ocr.source },
+    { role: 'orientation', source: 'https://huggingface.co/SWHL/RapidOCR' },
+  ]
+  catalog = [{ ...ocr, sources: sources.map(s => ({ ...s, key, path: key })) }, model]
+  const beforeList = calls
+  const listed = await call('/models')
+  const text = await listed.text()
+  assert(!text.includes(key))
+  assert.deepEqual(JSON.parse(text), { models: [{ ...ocr, sources }, model] })
+  assert.equal(calls, beforeList + 1)
   const before = calls
   assert.equal((await call('/check', { address: url })).status, 400)
   assert.equal(calls, before)
   assert.equal((await call('/models/download', model)).status, 409)
-  assert.deepEqual(await (await call('/models/download', { ...model, accepted: true, address: url })).json(), { ok: true })
+  assert.deepEqual(await (await call('/models/download', { ...model, sources, accepted: true, address: url })).json(), { ok: true })
   assert.deepEqual(body, { task: 'clip', modelName: 'sample', revision: 'r1', accepted: true })
   process.env.PHOTOMAP_AI_TOKEN = randomBytes(32).toString('base64url')
   process.env.PHOTOMAP_AI_URL = address
   assert.equal((await call('/models')).status, 503)
   assert.equal((await call('/connection', { address, key }, 'PUT')).status, 409)
+})
+
+test('多来源仅用于展示，过滤危险地址与未知角色，按组件和仓库去重，旧清单仍可用', async t => {
+  const model = { task: 'ocr', modelName: 'sample', revision: 'r1', source: 'https://huggingface.co/sample/text',
+    license: 'sample', requiresAcceptance: true, ready: false, downloadable: true, bytes: 5, downloadedBytes: 0, status: 'missing', error: null }
+  const detection = { role: 'detection', source: 'https://huggingface.co/sample/boxes' }
+  const recognition = { role: 'recognition', source: model.source }
+  const orientation = { ...detection, role: 'orientation' }
+  const main = { role: 'model', source: 'https://github.com/sample/model' }
+  const unsafe = [
+    'http://example.org/a/b', 'javascript:alert(1)', 'file:///a/b', 'https://127.0.0.1/a/b', 'https://localhost/a/b',
+    'https://example.org:123/a/b', 'https://example.org/a/../b', 'https://example.org/a/%2Fb', 'https://example.org/a/b#part',
+    'https://example.org/a/b?', 'https://example.org/a/\nb', 'https://example.org/a/' + 'b'.repeat(257),
+    'https://user:' + key + '@example.org/a/b', 'https://example.org/a/b?token=' + key, 'https://example.org/a/' + key,
+  ]
+  const fallback = [null, 'unsupported', {}, [], [recognition], [orientation, detection],
+    Array.from({ length: 100 }, (_, i) => i % 2 ? recognition : detection)]
+  let catalog = [
+    ...fallback.map(sources => ({ ...model, sources })),
+    ...unsafe.map(source => ({ ...model, sources: [recognition, { role: 'model', source }] })),
+    { ...model, sources: [null, {}, detection, recognition, { role: 'unknown', source: main.source },
+      { role: 'detection', source: 'https://HUGGINGFACE.CO/sample/boxes/' }, orientation, main] },
+  ]
+  const server = createServer((_req, res) => res.end(JSON.stringify({ models: catalog })))
+  const service = { address: await listen(server), key }
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const models = await listModels(service)
+  assert(!JSON.stringify(models).includes(key))
+  assert.deepEqual(models.slice(0, -1), Array(fallback.length + unsafe.length).fill(model))
+  assert.deepEqual(models.at(-1), { ...model, sources: [detection, recognition, orientation, main] })
+  const identity = { ...model, preprocessing: 'v1', device: 'cpu', dimension: null, normalization: 'none' }
+  assert.equal(modelKey(parseModel(identity)), modelKey(parseModel({ ...identity, sources: models.at(-1)?.sources })))
+  catalog = [{ ...model, source: model.source + '?token=' + key, sources: [] }]
+  await assert.rejects(listModels(service), { code: 'protocol' })
 })
