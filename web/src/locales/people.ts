@@ -110,7 +110,7 @@ export const peopleText = {
   '已添加「{0}」': 'Added “{0}”',
   '查看人物': 'View person',
   '名字和整理过的人物会保留。': 'Names and people you have organized will be kept.',
-  '识别会暂停。名字和整理过的人物会保留。': 'Recognition will pause. Names and people you have organized will be kept.',
+  '将暂停 MT Photos AI，清除所选文件夹内 {0} 张照片的识别结果。名字和整理会保留。': 'Pause MT Photos AI and clear results for {0} {0:photo|photos} in the selected folders. Names and edits will be kept.',
   '名字、所有整理和操作历史都会删除，人物重新自动分组，无法恢复。照片不受影响。': 'All names, changes, and activity history will be permanently deleted, and people will be grouped again automatically. Photos are unaffected.',
   '操作历史': 'Activity history',
   '可撤销 {0} 步，最多 {1} 步': '{0} of up to {1} steps can be undone',

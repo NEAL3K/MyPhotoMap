@@ -1449,11 +1449,15 @@ export function forgetVectors(): void {
   bumpFaces()
 }
 
-/** 清掉自动分析、分组的结果；主人整理过的人物都留着 */
-export function clearAnalysis(provider?: 'mt'): void {
-  const where = provider === 'mt' ? " WHERE model NOT LIKE 'ai:%' AND model NOT LIKE 'pending:ai:%'" : ''
-  getDB().transaction(() => {
-    getDB().exec(`DELETE FROM faces${where}; DELETE FROM face_scans${where}`)
+/** 清掉选中照片的 MT 分析与分组。人工整理和另一服务的缓存都留着。 */
+export function clearAnalysis(scope?: { where: string; params: unknown[] }): void {
+  const db = getDB()
+  const selected = scope ? ` AND photoId IN (SELECT p.id FROM photos p WHERE ${scope.where})` : ''
+  db.transaction(() => {
+    for (const table of ['faces', 'face_scans']) {
+      db.prepare(`DELETE FROM ${table} WHERE model NOT LIKE 'ai:%' AND model NOT LIKE 'pending:ai:%'${selected}`)
+        .run(...(scope?.params ?? []))
+    }
   })()
   forgetVectors()
   broadcastEvent({ type: 'people-changed' })

@@ -263,8 +263,9 @@ const menuItems = computed<RowMenuItem[]>(() => {
   if (s.connected && s.hasFaces && !running.value && (!s.ai || (s.ai.mode === 'eager' && !s.switching))) items.push({ label: ui('重新识别'), action: () => openAsk('again') })
   items.push({ label: ui('识别服务'), action: () => openSettings('people') })
   const names = !!s.head || known.value.some((p) => p.name)
-  if ((s.hasFaces && !s.ai) || names) items.push({ divider: true })
-  if (s.hasFaces && !s.ai) items.push({ label: ui('清除识别结果'), action: () => openAsk('faces') })
+  const canClear = !s.ai && !!(s.analysed || s.failed)
+  if (canClear || names) items.push({ divider: true })
+  if (canClear) items.push({ label: ui('清除识别结果'), action: () => openAsk('faces') })
   if (names) items.push({ label: ui('清除人物'), danger: true, action: () => openAsk('names') })
   return items
 })
@@ -280,7 +281,7 @@ const ask = computed(() =>
   asking.value === 'again'
     ? { title: ui('重新识别所选范围？'), message: status.value?.ai ? ui('将重新识别所选范围内的 {0} 张照片。名字和整理过的人物会保留。', status.value.total) : ui('名字和整理过的人物会保留。'), confirm: ui('重新识别'), run: analyseAgain }
     : asking.value === 'faces'
-      ? { title: ui('清除识别结果？'), message: ui('识别会暂停。名字和整理过的人物会保留。'), confirm: ui('清除'), run: () => clearPeople('faces') }
+      ? { title: ui('清除识别结果？'), message: ui('将暂停 MT Photos AI，清除所选文件夹内 {0} 张照片的识别结果。名字和整理会保留。', status.value!.analysed + status.value!.failed), confirm: ui('清除'), run: () => clearPeople('faces') }
       : { title: ui('清除所有人物？'), message: ui('名字、所有整理和操作历史都会删除，人物重新自动分组，无法恢复。照片不受影响。'), confirm: ui('清除'), run: () => clearPeople('names') })
 async function runAsk() {
   askError.value = await act(ask.value.run)

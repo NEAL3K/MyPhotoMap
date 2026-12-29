@@ -333,5 +333,5 @@ export function clearFaces(): void {
   assertIdle()
   setEnabled(false)
   setSetting(KEY_REBUILD, '')
-  clearAnalysis('mt')
+  clearAnalysis(scopeSql())
 }

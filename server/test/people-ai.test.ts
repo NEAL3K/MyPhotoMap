@@ -13,7 +13,7 @@ const root = dir.replaceAll('\\', '/') + '/pictures'
 const { getDB, prepareDB, closeDB, closeUsageDB } = await import('../src/db')
 const { aiLibrary: ai, resumeAi, suspendAi } = await import('../src/services/ai')
 const { saveFaceService } = await import('../src/services/faceClient')
-const { startPeople } = await import('../src/services/faceTask')
+const { clearFaces, setPeopleFolders, startPeople } = await import('../src/services/faceTask')
 const { registerPeopleAi, recognitionStatus, photoRecognition, useMtFaces } = await import('../src/services/peopleAi')
 const { findActiveTask } = await import('../src/services/tasks')
 const p = await import('../src/services/people')
@@ -172,12 +172,27 @@ test('MT 与本机服务切换、重启与重检保留人工整理，失败或�
   assert.equal(p.listPeople().length, 3)
   check()
 
+  // MT 清理限定在原服务和选中的文件夹，另一服务同一张照片的缓存继续可用。
+  const move = getDB().prepare("UPDATE photos SET storageKey=? WHERE id='6'")
+  move.run(root + '/small/6.jpg')
+  setPeopleFolders([root + '/small'])
+  clearFaces()
+  assert.equal(photo(6).analysed, false)
+  assert.equal(face(6).name, '乙')
+  assert.equal(photo(5).analysed, true)
+  setPeopleFolders([root])
+  move.run(root + '/6.jpg')
+
   // 两边均离线。切回已有 AI 缓存无需推理，局部清除后只在按需操作时补单张。
   ai.configure(plan)
   await finished()
   assert.equal(recognitionStatus().provider, 'ai')
   assert.equal(photo(0).loose[0].lost, true)
-  ai.clear(model.task, plan.scopes)
+  assert.equal(photo(6).analysed, true)
+  getDB().exec("UPDATE photos SET scanRoot=NULL WHERE id='0'")
+  ai.clear(model.task, [{ kind: 'library', root: null }])
+  assert.equal(photo(6).analysed, true)
+  getDB().prepare("UPDATE photos SET scanRoot=? WHERE id='0'").run(root)
   assert.equal(photo(0).analysed, false)
   assert.equal(p.personDetail(a).name, '甲')
   mock.state.offline = mock.state.ambiguous = false
