@@ -3,6 +3,7 @@ import { resolveScanRoot } from './libraryRoot'
 import { enqueueTask, type TaskInfo } from './tasks'
 import { startAutoGeocode } from './libraries'
 import { getDisabledFeatures, getScanThreads } from './librarySettings'
+import { resumeFaceTask } from './faceTask'
 
 /** 图库键：先改写成硬盘真实大小写，若库里已有同一图库则沿用库里写法 */
 export const libraryKeyOf = (folderPath: string) => resolveScanRoot(folderPath)
@@ -36,6 +37,8 @@ export function startScanTask(folderPath: string, threadCount?: number): { task:
           console.error('[Scan] 登记地名查询任务失败:', e)
         }
       }
+      // 开着人物识别时，接着分析选定范围里新增和变过的照片
+      if (!r.cancelled) resumeFaceTask().catch((e) => console.error('[Scan] 登记人物分析任务失败:', e))
       // 结果摘要只留数量；文件名清单可能很大，不放进任务
       return {
         added: r.added,

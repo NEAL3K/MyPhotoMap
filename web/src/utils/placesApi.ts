@@ -77,7 +77,7 @@ export interface PlaceChoice {
 export type FillPlace = Pick<PlaceChoice, 'name' | 'lat' | 'lng' | 'city' | 'country' | 'groupId'>
 export type FillItem = { photoIds: string[]; place: FillPlace | null }
 
-/** 常用地点的半径范围（米），与服务端 favoritePlaces.ts 的 FAVORITE_RADIUS 一致 */
+/** 拖动时即时限制常用地点的半径范围（米），与服务端 favoritePlaces.ts 的 FAVORITE_RADIUS 一致 */
 export const FAVORITE_RADIUS = { min: 50, max: 500, step: 10, default: 200 }
 /** 未命名的地点在界面上的叫法 */
 export const UNNAMED_PLACE = '未命名'

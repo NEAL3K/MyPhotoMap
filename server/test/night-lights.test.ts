@@ -1,5 +1,6 @@
-import { createRingReveal, spotLit, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
+import { createRingReveal, createSpotFocus, spotLit, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
 import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
+import { distanceMeters } from '../../web/src/utils/photoPoint'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FADE_END, FADE_MID, FADE_START, LANDING_MIN_ZOOM, buildLights, buildSpots, lightDestination, lightCity, lightLabel, lightStrength, lightsShare } from '../../web/src/utils/nightLights'
@@ -16,6 +17,14 @@ test('同城近处合成一盏，灯落在照片最密处，张数一张不少',
   assert.equal(lights.length, 1)
   assert.equal(lights[0].count, 9)
   assert.deepEqual(lights[0].lngLat.map((v) => Number(v.toFixed(6))), [10, 20])
+})
+
+test('夜景按公里分灯，与地点纠偏的米数一致，对跖点也有有限距离', () => {
+  for (const lng of [0.35, 0.37, 180]) {
+    const meters = distanceMeters({ lat: 0, lng: 0 }, { lat: 0, lng })
+    assert.ok(Number.isFinite(meters))
+    assert.equal(buildLights([photo(0, 0), photo(lng, 0)]).length, meters <= 40000 ? 1 : 2)
+  }
 })
 
 test('同城相距很远的照片拆成几盏，沿路连成一串', () => {
@@ -309,4 +318,38 @@ test('浏览器暂停帧回调时仍按时显示完整光圈，取消旧动画�
   t.mock.timers.tick(100)
   assert.equal(queue.size, 0)
   assert.equal(step(200), 1)
+})
+
+test('键盘从位置光点打开大图，退出后回到原光点，光点已移除时回到地图，鼠标打开时不动焦点', () => {
+  const focused: string[] = []
+  const element = (name: string) => ({ isConnected: true, focus: () => { focused.push(name) } })
+  const a = element('a'), b = element('b')
+  let free = true
+  let canvas: ReturnType<typeof element> | undefined = element('map')
+  const control = createSpotFocus(() => free, () => canvas as unknown as HTMLElement | undefined)
+  const view = (spot?: typeof a, during = () => {}) => {
+    focused.length = 0
+    control.opened(spot as unknown as HTMLElement)
+    during()
+    control.closed()
+    control.closed() // 只还原一次
+    return [...focused]
+  }
+  assert.deepEqual(view(a), ['a'])
+  assert.deepEqual(view(), [])
+  // 大图没有正常退出又从别处打开时，不回到上一次的光点
+  control.opened(a as unknown as HTMLElement)
+  assert.deepEqual(view(), [])
+  control.opened(a as unknown as HTMLElement)
+  assert.deepEqual(view(b), ['b'])
+  // 焦点已在别的控件或对话框里
+  free = false
+  assert.deepEqual(view(a), [])
+  a.isConnected = false
+  assert.deepEqual(view(a), [])
+  free = true
+  // 看图时光点被移除，回到地图。鼠标打开的不回地图，看图时已离开夜景或地图不可用也不动
+  assert.deepEqual(view(a), ['map'])
+  assert.deepEqual(view(), [])
+  assert.deepEqual(view(a, () => { canvas = undefined }), [])
 })

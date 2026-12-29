@@ -56,6 +56,42 @@ beforeEach(() => getDB().exec('DELETE FROM photos; DELETE FROM place_groups; DEL
 after(() => home.cleanup())
 
 describe('推荐', () => {
+  it('同日 5000 张参考与 3000 张未标，混合机身和时区，分段、交集、每一项排序与逐张遍历结果相同', async () => {
+    const { createHash } = await import('node:crypto')
+    const db = getDB()
+    const insert = db.prepare(`INSERT INTO photos (id, title, storageKey, latitude, longitude, dateTaken, locationName, bodySerial, tzOffset)
+      VALUES (@id, @id, @id, @coord, @coord, @date, @label, @serial, @tz)`)
+    db.transaction(() => {
+      for (let i = 0; i < 8000; i++) {
+        const ref = i < 5000
+        insert.run({
+          id: 'p' + i, coord: ref ? 10 : null, label: ref ? 'group' + (i % 25) : null,
+          date: new Date(Date.UTC(2026, 1, 3, 0, 0, 0, (i * 79823) % 86400000)).toISOString().slice(0, -1),
+          serial: 's' + (i % 3), tz: [null, '+03:00', '+01:00', '-02:00'][i % 4],
+        })
+      }
+    })()
+    const groups = listUnplaced()
+    assert.equal(groups.length, 2382)
+    assert.equal(groups.reduce((n, g) => n + g.photoCount, 0), 3000)
+    // 用优化前逐张遍历的全部输出做基准，避免在 CI 再跑一遍 1500 万次日期解析。
+    assert.equal(createHash('sha256').update(JSON.stringify(groups)).digest('hex'), '2f9eae9d0140850bd7b01b54dea30e1058f2dfe773ca825b1afd1407d70f61dc')
+  })
+
+  it('同一时刻按编号、前后等距取较早一张，整段交集在截前三之前求', () => {
+    for (const [id, time, name] of [
+      ['z', '12:00:00', '甲'], ['a', '12:00:00', '甲'], ['b', '12:20:00', '甲'],
+      ['c', '10:16:00', '乙'], ['d', '10:17:00', '丙'], ['e', '14:09:00', '丁'],
+    ]) {
+      add(id, { at: at(time), gps: LAKE })
+      getDB().prepare('UPDATE photos SET locationName = ? WHERE id = ?').run(name, id)
+    }
+    add('x', { at: at('12:10:00') })
+    add('y', { at: at('12:20:00') })
+    assert.deepEqual(suggestPlaces('x').map(s => s.photoId), ['a', 'd', 'c'])
+    assert.deepEqual(listUnplaced()[0].suggestions.map(s => s.photoId), ['b', 'e'])
+  })
+
   it('同一天带 GPS 的照片按时间远近，最多 3 个不同地点，写明前后', () => {
     add('x', { at: at('12:00:00') })
     add('lake1', { at: at('11:56:00'), gps: LAKE })
@@ -173,6 +209,29 @@ describe('推荐', () => {
 })
 
 describe('填地点', () => {
+  it('无 GPS 照片填入整组改过名的地点，组名优先，仍保留填入的名字', () => {
+    add('ref', { gps: LAKE })
+    add('x')
+    settle()
+    setPlaceName('ref', 'group', '展馆')
+    const groupId = row('ref').placeGroupId
+    const r = fillPlaces([{ photoIds: ['x'], place: place({ name: '入口', ...LAKE, groupId }) }])
+    assert.deepEqual([row('x').placeGroupId, name('x'), row('x').manualName], [groupId, '展馆', '入口'])
+    restoreFills(r.previous)
+    assert.equal(name('ref'), '展馆')
+    assert.equal(name('x'), null)
+  })
+
+  it('只有手动坐标的图库有地点组，自带 GPS 张数独立统计', async () => {
+    const { listLibraries } = await import('../src/services/libraries')
+    add('a')
+    add('b')
+    fillPlaces([{ photoIds: ['a', 'b'], place: place({ ...LAKE, name: '展馆' }) }])
+    settle()
+    const lib = (await listLibraries()).find(l => l.root === '/lib')!
+    assert.deepEqual([lib.gpsCount, lib.placeGroups, lib.namedGroups], [0, 1, 1])
+  })
+
   it('撤销后和填之前一模一样', () => {
     add('x')
     add('ref', { gps: LAKE })
@@ -623,6 +682,55 @@ describe('相册内页的临时筛选', () => {
 })
 
 describe('旧库升级', () => {
+  it('列已加但补标中断：与完成标记一起回滚，重启后排除文件时间，手动名只在全部出现', async () => {
+    const { wallFromDate } = await import('../src/services/days')
+    const { closeDB } = await import('../src/db')
+    const t = new Date('2026-03-02T06:00:00Z')
+    for (const id of ['file', 'named', 'known']) add(id, { at: wallFromDate(t) })
+    add('ref', { at: wallFromDate(t), gps: LAKE })
+    const db = getDB()
+    db.prepare("UPDATE photos SET lastModified = ?, timeFromFile = NULL WHERE id <> 'known'").run(t.toISOString())
+    db.exec(`UPDATE photos SET placeOverride = '入口' WHERE id = 'named';
+      CREATE TRIGGER interrupt BEFORE INSERT ON settings WHEN NEW.key = 'fileTimesMarked'
+        BEGIN SELECT RAISE(ABORT, 'interrupt'); END`)
+    assert.throws(() => prepareDB(), /interrupt/)
+    assert.equal(row('file').timeFromFile, null)
+    assert.equal(name('named'), null)
+    db.exec('DROP TRIGGER interrupt')
+    closeDB()
+    prepareDB()
+    prepareDB()
+    assert.deepEqual(['file', 'known', 'ref'].map(id => row(id).timeFromFile), [1, 0, 1])
+    assert.deepEqual(suggestPlaces('known'), [])
+    getDB().exec("UPDATE photos SET timeFromFile = 0 WHERE id = 'ref'")
+    assert.deepEqual(suggestPlaces('file'), [])
+    assert.equal(suggestPlaces('known').length, 1)
+    assert.equal(name('named'), '入口')
+    assert.equal(nameOnlyGroups()[0].firstPhotoId, 'named')
+    assert.ok(!listUnplaced().flatMap(g => g.photos).some(p => p.id === 'named'))
+  })
+
+  it('查看器与服务端对未标地点、半径上下限与默认值的判断一致', async () => {
+    const { isUnplaced } = await import('../../web/src/utils/photoPoint')
+    const { FAVORITE_RADIUS: ui } = await import('../../web/src/utils/placesApi')
+    const { FAVORITE_RADIUS } = await import('../src/services/favoritePlaces')
+    const { UNPLACED_SQL } = await import('../src/services/placeSuggest')
+    assert.deepEqual({ min: ui.min, max: ui.max, default: ui.default }, FAVORITE_RADIUS)
+    const q = getDB().prepare(`SELECT *, ${UNPLACED_SQL()} AS unplaced FROM photos p`)
+    add('x')
+    for (const lat of [null, 0]) for (const lng of [null, 0]) {
+      for (const manualLat of [null, 1]) for (const manualLng of [null, 1]) {
+        for (const label of [null, '', '展馆']) {
+          getDB().prepare('UPDATE photos SET latitude = ?, longitude = ?, manualLat = ?, manualLng = ?, locationName = ?')
+            .run(lat, lng, manualLat, manualLng, label)
+          const r = q.get() as any
+          assert.equal(isUnplaced(r), !!r.unplaced)
+          assert.equal(isUnplaced(r), !label && (lat == null || lng == null) && (manualLat == null || manualLng == null))
+        }
+      }
+    }
+  })
+
   it('旧版 GPS 优先的计算列升级后立即显示手动坐标', () => {
     add('old', { gps: LAKE })
     const db = getDB()

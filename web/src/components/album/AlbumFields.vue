@@ -2,9 +2,10 @@
   <div class="af" :class="{ 'is-split': hasPreview && !compact, 'is-compact': compact, 'is-meta-only': !hasPreview }">
     <!-- 紧凑版把预览排在最前面（文档顺序即 Tab 顺序） -->
     <template v-for="part in compact ? ['preview', 'fields'] : ['fields', 'preview']" :key="part">
-      <!-- 名称、说明、一句话条件 -->
+      <!-- 封面、名称、说明、一句话条件 -->
       <div v-if="part === 'fields'" class="af-left">
         <slot name="intro" />
+        <AlbumCoverPick v-if="coverFor && !compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" @reset="coverId = null" />
         <div class="af-meta">
           <label class="af-field">
             <span class="af-label">{{ ui('相册名称') }}</span>
@@ -27,8 +28,6 @@
             />
           </label>
         </div>
-
-        <AlbumCoverPick v-if="coverFor && !compact" :urls="coverUrls" :state="coverState" :hint="coverHint" :can-reset="!!coverId" @reset="coverId = null" />
 
         <!-- 一句话拼出的收纳范围 -->
         <section v-if="baseFilter" class="sf" aria-labelledby="sf-title">
@@ -212,6 +211,7 @@ watch([dateOk, isEmpty], () => { valid.value = dateOk.value && !isEmpty.value },
 
 // ---- 一句话条件组件 ----
 const sentenceComp = ref<InstanceType<typeof FilterSentence> | null>(null)
+defineExpose({ closePopover: () => sentenceComp.value?.closePopover() })
 // 模板里这几处在 v-for 之内，字符串 ref 会变成数组，所以用函数 ref
 const setSentence = (el: unknown) => { sentenceComp.value = el as InstanceType<typeof FilterSentence> | null }
 const setGrid = (el: unknown) => { gridEl.value = el as HTMLElement | null }
@@ -482,15 +482,14 @@ watch(coverId, () => scheduleCover(0))
 scheduleCover(0)
 
 const coverUrls = computed(() => cover.value?.photos.map((p) => p.thumbnailUrl) ?? [])
-const coverState = computed(() => (cover.value && coverId.value === cover.value.coverPhotoId ? ui('已选封面') : ui('自动')))
+const coverState = computed(() => (coverId.value && coverId.value === cover.value?.coverPhotoId ? ui('已选封面') : ui('自动')))
 const coverHint = computed(() => {
   if (coverError.value) return coverError.value
   const c = cover.value
   if (!c) return ''
-  if (c.reason === 'removed') return ui('所选封面已移出相册，暂用最早拍摄的一张')
-  if (c.reason === 'outside') return ui('所选封面不在当前范围内，暂用最早拍摄的一张')
-  if (!c.coverPhotoId) return ui('相册里还没有照片')
-  return coverId.value ? '' : ui('使用最早拍摄的一张')
+  if (c.reason === 'removed') return ui('所选封面已移出相册，暂用自动封面')
+  if (c.reason === 'outside') return ui('所选封面不在当前范围内，暂用自动封面')
+  return c.coverPhotoId ? '' : ui('相册里还没有照片')
 })
 </script>
 

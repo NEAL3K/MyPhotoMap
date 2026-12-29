@@ -1,7 +1,8 @@
 <template>
-  <DialogShell :title="ui('新建相册')" :width="980" :busy="busy" initial-focus=".sc-input" @close="emit('close')">
+  <DialogShell :title="ui('新建相册')" :width="980" :busy="busy || confirmOpen" :inert="confirmOpen" initial-focus=".sc-input" @close="emit('close')">
     <div @keydown.enter="onEnter">
       <AlbumFields
+        ref="fields"
         v-model:name="name"
         v-model:description="description"
         v-model:filter="filter"
@@ -22,6 +23,8 @@
       </span>
     </template>
   </DialogShell>
+  <ConfirmDialog v-if="confirmOpen" :title="ui('有未保存的修改')" :message="ui('放弃后，这些修改将丢失。')"
+    :cancel-label="ui('继续编辑')" :confirm-label="ui('放弃修改')" danger @cancel="decide(false)" @confirm="decide(true)" />
 </template>
 
 <script setup lang="ts">
@@ -31,9 +34,12 @@ import { ui } from '../../composables/uiText'
  * 起止日期可留空或只填一头，地点只有「不限地点 / 指定城市」两种；至少要设一项条件，避免建出「全部照片」的相册。
  * 创建时 sourcePresetIds 为空（走 POST /api/albums），成功后由 createAlbumWithFilter 登记新建动画。
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { onBeforeRouteUpdate, useRouter } from 'vue-router'
 import AlbumFields from './AlbumFields.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
 import DialogShell from './DialogShell.vue'
+import { useAlbumDraftGuard } from './albumDraftGuard'
 import { cleanFilter } from '../../utils/filterSummary'
 import type { AlbumSummary } from '../../utils/albumsApi'
 import { createAlbumWithFilter, type PhotoFilter } from '../../utils/suggestionsApi'
@@ -56,8 +62,33 @@ const valid = ref(false)
 const busy = ref(false)
 const error = ref('')
 
+const fields = ref<InstanceType<typeof AlbumFields> | null>(null)
+const { confirmOpen, beforeUpdate, decide, blocked } = useAlbumDraftGuard(initialClean, () => ({
+  name: name.value, description: description.value, filter: filter.value, busy: busy.value,
+}), props.initialFilter ? useRouter() : undefined)
+// 只有从画廊带入条件时才注册。主动取消仍直接关闭，卸载后不留下路由守卫。
+if (props.initialFilter) {
+  onBeforeRouteUpdate(to => {
+    const result = beforeUpdate(to.query)
+    if (confirmOpen.value) fields.value?.closePopover()
+    return result
+  })
+  // 按住 Esc / 回车继续编辑时，焦点恢复后的自动连发不能关掉草稿或直接创建。
+  let confirmKey = ''
+  const guardRepeat = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' && event.key !== 'Enter') return
+    if (!event.repeat) confirmKey = confirmOpen.value ? event.key : ''
+    else if (confirmKey === event.key) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+  }
+  window.addEventListener('keydown', guardRepeat, true)
+  onBeforeUnmount(() => window.removeEventListener('keydown', guardRepeat, true))
+}
+
 const hasCondition = computed(() => !!filter.value && Object.keys(filter.value).length > 0)
-const canCreate = computed(() => !props.blocked && !busy.value && !!name.value.trim() && valid.value && hasCondition.value)
+const canCreate = computed(() => !props.blocked && !busy.value && !blocked.value && !confirmOpen.value && !!name.value.trim() && valid.value && hasCondition.value)
 
 const disabledReason = computed(() => {
   if (busy.value) return ''

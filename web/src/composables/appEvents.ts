@@ -39,6 +39,9 @@ export type LibraryEvent = { type: 'libraries-changed' } | { type: 'reconnected'
 /** 垃圾桶变了（或重连后需要重新读取） */
 export type TrashEvent = { type: 'trash-changed' } | { type: 'reconnected' }
 
+/** 人物的识别结果、名字或归属变了（或重连后需要重新读取） */
+export type PeopleEvent = { type: 'people-changed' } | { type: 'reconnected' }
+
 const handlers = new Set<Handler>()
 // 任务事件单独一路订阅：任务进度很密，不能让只关心相册的页面被它触发刷新
 const taskHandlers = new Set<(e: TaskEvent) => void>()
@@ -48,7 +51,9 @@ const storageHandlers = new Set<(e: StorageEvent) => void>()
 const libraryHandlers = new Set<(e: LibraryEvent) => void>()
 // 垃圾桶的变化只有垃圾桶自己的状态关心
 const trashHandlers = new Set<(e: TrashEvent) => void>()
-const hasSubscribers = () => trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
+// 人物的变化只有人物窗口、大图和设置关心
+const peopleHandlers = new Set<(e: PeopleEvent) => void>()
+const hasSubscribers = () => peopleHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
@@ -91,6 +96,7 @@ function connect() {
         for (const h of [...storageHandlers]) h({ type: 'reconnected' })
         for (const h of [...libraryHandlers]) h({ type: 'reconnected' })
         for (const h of [...trashHandlers]) h({ type: 'reconnected' })
+        for (const h of [...peopleHandlers]) h({ type: 'reconnected' })
       } else {
         if (typeof msg?.version === 'string' && msg.version) initialServerVersion = msg.version
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
@@ -107,6 +113,8 @@ function connect() {
       for (const h of [...libraryHandlers]) h(msg as LibraryEvent)
     } else if (msg?.type === 'trash-changed') {
       for (const h of [...trashHandlers]) h(msg as TrashEvent)
+    } else if (msg?.type === 'people-changed') {
+      for (const h of [...peopleHandlers]) h(msg as PeopleEvent)
     } else if (msg?.type === 'storage-changed') {
       for (const h of [...storageHandlers]) h(msg as StorageEvent)
     }
@@ -182,6 +190,16 @@ export function subscribeTrashEvents(handler: (e: TrashEvent) => void): () => vo
   connect()
   return () => {
     trashHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+/** 订阅人物的变化（不绑组件生命周期）；返回取消函数 */
+export function subscribePeopleEvents(handler: (e: PeopleEvent) => void): () => void {
+  peopleHandlers.add(handler)
+  connect()
+  return () => {
+    peopleHandlers.delete(handler)
     closeIfIdle()
   }
 }

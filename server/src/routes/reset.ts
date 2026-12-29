@@ -25,6 +25,7 @@ resetRouter.post('/', async (req, res) => {
       })
       broadcastLibraryChanged()
       broadcastEvent({ type: 'confirms-changed' })
+      broadcastEvent({ type: 'people-changed' })
     } else {
       res.status(500).json({
         ok: false,

@@ -12,6 +12,7 @@ import { createHeicPreview } from './heic'
 import { fitsThumbnail, readEmbeddedPreview } from './embeddedPreview'
 import { generateThumbnail } from './thumbnail'
 import { generateScreenPreview, planScreenPreview, removeScreenPreview, screenPreviewUrl, writeScreenPreview } from './screenPreview'
+import { dropPhotoFaces, mergePhotoMarks } from './people'
 import { heicPreviewFileName, miniThumbFileName, screenPreviewFileName, thumbFileName } from '../utils/cacheNames'
 import { getDisabledFeatures, getHeicDecodes, getPreviewMode, setLastScanAt, type DisabledFeaturesMap, type PreviewMode } from './librarySettings'
 import { resolveScanRoot } from './libraryRoot'
@@ -172,7 +173,7 @@ function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>, failedR
 
 /**
  * 同名 JPEG 和 RAW 原来各有一条记录（如分别放在两个文件夹，后来挪到一起）时合成一条：
- * 留 JPEG 的 id，RAW 那条的相册、封面、移动记录、成片标记、手动地名和手动填的地点并过来；两条都有时以 JPEG 的为准
+ * 留 JPEG 的 id，RAW 那条的相册、封面、移动记录、成片标记、手动地名、手动填的地点和确认过的人物并过来；两条都有时以 JPEG 的为准
  */
 function mergeRawRecord(jpegId: string, rawId: string): void {
   const db = getDB()
@@ -193,6 +194,7 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     db.prepare('UPDATE albums SET coverPhotoId = ? WHERE coverPhotoId = ?').run(jpegId, rawId)
     // 垃圾桶里的选择不并过来：放进去的是 RAW 那一条，不能让 JPG 跟着被删
     db.prepare('DELETE FROM trash WHERE photoId = ?').run(rawId)
+    mergePhotoMarks(jpegId, rawId)
     db.prepare('DELETE FROM photos WHERE id = ?').run(rawId)
   })()
   for (const [dir, key] of [
@@ -817,6 +819,7 @@ export async function switchToRaw(id: string, deferRead = false): Promise<boolea
 export function removePhotoRecord(r: { id: string; thumbnailKey: string | null; miniThumbnailKey: string | null; previewKey: string | null }) {
   const removed = getDB().transaction(() => {
     getDB().prepare('DELETE FROM trash WHERE photoId = ?').run(r.id)
+    dropPhotoFaces('id = ?', r.id)
     return getDB().prepare('DELETE FROM photos WHERE id = ?').run(r.id).changes > 0
   })()
   const unlink = (dir: string, key: string): boolean => {

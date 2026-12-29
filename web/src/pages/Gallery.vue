@@ -15,7 +15,7 @@
     </div>
 
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
-    <GalleryQuickActions :show="toolbarAway" :filter-open="floating" :filter-count="activeDimCount"
+    <GalleryQuickActions :show="toolbarAway && !scopeError" :filter-open="floating" :filter-count="activeDimCount"
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending" :trash-count="trash.count"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
 
@@ -32,15 +32,17 @@
         <!-- 头部：工具栏、热力图、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列，位置与原来完全一致 -->
         <div class="gallery-head">
           <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
-          <div ref="toolbarRef" class="toolbar">
+          <div v-show="!scopeError" ref="toolbarRef" class="toolbar">
             <div class="summary">
-              <template v-if="isEnglish">
-                <b v-if="hasActiveFilter" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
+              <template v-if="!linkError">
+                <template v-if="isEnglish">
+                  <b v-if="hasActiveFilter" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
+                </template>
+                <template v-else-if="hasActiveFilter">
+                  筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
+                </template>
+                <template v-else>共 {{ photos.length }} 张</template>
               </template>
-              <template v-else-if="hasActiveFilter">
-                筛出 <b class="summary-n">{{ displayPhotos.length }}</b> 张<span class="summary-of">共 {{ photos.length }} 张</span>
-              </template>
-              <template v-else>共 {{ photos.length }} 张</template>
             </div>
             <div class="actions">
               <!-- 筛选按钮：展开/收起筛选栏；收起时若有条件，显示条件个数 -->
@@ -96,7 +98,7 @@
 
           <!-- 筛选栏（复用一句话条件组件 + 搜索建议）。滚下去后从固定图标打开时，同一个实例浮到顶部，
                原位置按原高度占着，照片不移动 -->
-          <div class="filter-slot" :style="floating && reservedHeight ? { height: `${reservedHeight}px`, marginBottom: '14px' } : undefined">
+          <div v-if="!scopeError" class="filter-slot" :style="floating && reservedHeight ? { height: `${reservedHeight}px`, marginBottom: '14px' } : undefined">
             <Teleport :to="floatHost ?? 'body'" :disabled="!floating">
               <div v-if="barOpen || floating" ref="filterWrapRef" :class="{ 'filter-float': floating }">
                 <GalleryFilterBar
@@ -116,12 +118,18 @@
           </div>
 
           <!-- 拍摄热力图 -->
-          <PhotoHeatmap :groups="groupedPhotos" />
+          <PhotoHeatmap :groups="groupedPhotos" @open-book="bookYear = $event" />
 
-          <div v-if="!readNotice && (error || filterError)" class="error">{{ error || filterError }}</div>
+          <div v-if="linkError" class="zero">
+            <p class="zero-line" role="alert">{{ linkError }}</p>
+            <div class="zero-row">
+              <button type="button" class="pill ghost" @click="clearFilter">{{ ui('清空条件') }}</button>
+            </div>
+          </div>
+          <div v-else-if="!readNotice && (error || filterError)" class="error">{{ error || filterError }}</div>
 
           <!-- 空状态：图库空 vs 筛选后 0 张（含放宽建议） -->
-          <GalleryEmptyState v-if="!loading && !error && photos.length === 0" />
+          <GalleryEmptyState v-else-if="!loading && photos.length === 0" />
           <div v-else-if="showZeroResult" class="zero">
             <template v-if="zeroAdvice.kind === 'stale'">
               <p class="zero-line">{{ ui('没有符合条件的照片。') }}</p>
@@ -267,6 +275,9 @@
     <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" group-sequences
       :gallery-scope="galleryScope" :read-only="readOnly" :read-notice="readNotice" @gallery-scope="setGalleryScope" @exit="rememberExit" />
 
+    <!-- 年度画册：盖在画廊上，按整年统计，不受筛选影响 -->
+    <YearBook v-if="bookYear" :year="bookYear" @close="bookYear = null" />
+
     <!-- 存成相册对话框（复用新建相册弹窗，带入当前条件） -->
     <AlbumCreateDialog v-if="createOpen" :blocked="readOnly" :initial-filter="activeFilter" @close="createOpen = false" @done="onAlbumCreated" />
 
@@ -276,8 +287,8 @@
 </template>
 
 <script setup lang="ts">
-import { ui, isEnglish, dayNumber, monthName, photoCountText, filterLabel, trashLabel } from '../composables/uiText'
-import { onMounted, onUnmounted, computed, ref, shallowRef, watch, nextTick } from 'vue'
+import { ui, uiLabel, isEnglish, dayNumber, monthName, photoCountText, filterLabel, trashLabel } from '../composables/uiText'
+import { onMounted, onUnmounted, computed, defineAsyncComponent, ref, shallowRef, watch, nextTick } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { useTrashStore } from '../stores/trash'
@@ -322,7 +333,8 @@ import { useViewerExit } from '../composables/viewerExit'
 import { useMotion } from '../composables/motion'
 import { predecodeThumbHashes } from '../utils/thumbhash'
 import { DIM_ORDER, cleanFilter, filterSignature, hasDim, isFilterEmpty, removeCondition } from '../utils/filterSummary'
-import { decodeFilterQuery, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
+import { readGalleryFilter, InvalidPlaceScopeError, mergeFilterIntoQuery } from '../utils/galleryFilterUrl'
+import { displayError } from '../locales/errors'
 import { computeZeroAdvice, removeStaleValues } from '../utils/galleryZeroAdvice'
 import {
   fetchAlbumFacets,
@@ -359,9 +371,16 @@ watch(
 onUnmounted(() => stopPredecode())
 
 // ---- 画廊筛选与搜索 ----
-const initialFilter = decodeFilterQuery(route.query)
-const activeFilter = ref<PhotoFilter>(initialFilter)
-const barOpen = ref(!isFilterEmpty(initialFilter))
+// 链接损坏时隐藏结果，地点组范围不明时还要暂停建册，避免误收整组。
+const routeFilter = computed(() => readGalleryFilter(route.query))
+const scopeError = computed(() => routeFilter.value instanceof InvalidPlaceScopeError)
+const linkError = computed(() => {
+  const filter = routeFilter.value
+  if (filter instanceof InvalidPlaceScopeError) return displayError(filter.message)
+  return filter instanceof Error ? uiLabel(filter.message) : ''
+})
+const activeFilter = ref<PhotoFilter>(routeFilter.value instanceof Error ? {} : routeFilter.value)
+const barOpen = ref(!isFilterEmpty(activeFilter.value))
 const filterBarRef = ref<InstanceType<typeof GalleryFilterBar> | null>(null)
 const createOpen = ref(false)
 
@@ -403,6 +422,7 @@ let urlTimer: number | null = null
 
 // 无条件时直接透传 store.items（零开销，与原画廊性能完全一致）
 const displayPhotos = computed(() => {
+  if (linkError.value) return []
   if (!hasActiveFilter.value) return photos.value
   const ids = matchedIds.value
   if (!ids) return []
@@ -507,9 +527,9 @@ function syncUrl(immediate = false) {
   if (urlTimer != null) clearTimeout(urlTimer)
   const run = () => {
     urlTimer = null
-    const targetSig = filterSignature(activeFilter.value)
-    const curSig = filterSignature(decodeFilterQuery(route.query))
-    if (targetSig === curSig) return
+    const current = routeFilter.value
+    if (current instanceof InvalidPlaceScopeError) return
+    if (!(current instanceof Error) && filterSignature(activeFilter.value) === filterSignature(current)) return
     const nextQuery = mergeFilterIntoQuery(route.query, activeFilter.value)
     void router.push({ path: route.path, query: nextQuery })
   }
@@ -523,10 +543,14 @@ function onFilterChange(next: PhotoFilter) {
   if (!isFilterEmpty(cleaned)) barOpen.value = true
   scheduleQuery(120)
   ensureFacets(150)
-  syncUrl(false)
+  syncUrl(!!linkError.value)
 }
 
 function clearFilter() {
+  if (scopeError.value) {
+    void router.push({ path: route.path, query: mergeFilterIntoQuery(route.query, {}) })
+    return
+  }
   onFilterChange({})
 }
 
@@ -625,11 +649,24 @@ function onAlbumCreated(album: AlbumSummary) {
 
 // 浏览器前进 / 后退时同步网址里的条件
 watch(
-  () => route.query,
-  (q) => {
+  routeFilter,
+  (decoded) => {
     if (route.path !== '/gallery') return
-    const decoded = decodeFilterQuery(q)
+    if (decoded instanceof Error) {
+      if (urlTimer != null) clearTimeout(urlTimer)
+      if (facetsTimer != null) clearTimeout(facetsTimer)
+      facetsCtrl?.abort()
+      facetsCtrl = null
+      facets.value = null
+      facetsLoading.value = false
+      createOpen.value = barOpen.value = floating.value = false
+      activeFilter.value = {}
+      scheduleQuery(0)
+      return
+    }
     if (filterSignature(decoded) === filterSignature(activeFilter.value)) return
+    if (urlTimer != null) clearTimeout(urlTimer)
+    filterBarRef.value?.closePopovers()
     activeFilter.value = decoded
     if (!isFilterEmpty(decoded)) barOpen.value = true
     scheduleQuery(0)
@@ -688,6 +725,9 @@ const gridOrder = computed(() => galleryViewerOrder(groupedPhotos.value, sortAsc
 // 只有第一次切到整个画廊才需要额外分组，反复切换时复用，照片或排序变动后自动失效。
 const wholeOrder = computed(() => galleryViewerOrder(groupPhotosByDate(photos.value, sortAscending.value), sortAscending.value))
 const viewerPhotos = computed(() => galleryScope.value === 'all' ? wholeOrder.value : gridOrder.value)
+
+const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearBook.vue'))
+const bookYear = ref<string | null>(null)
 
 let openedCard: string | null = null
 function openViewer(id: string) {
@@ -1068,7 +1108,7 @@ function noteViewerOpen(e: KeyboardEvent) {
   if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
 }
 function onSelectKeydown(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || viewerWasOpen || createOpen.value) return
+  if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value || bookYear.value) return
   // 就地展开的筛选条盖在页面上，先收它（里面的浮层由它自己先收）；右键菜单和选相册浮层更早在捕获阶段拦下
   if (floating.value) {
     if (!filterBarRef.value?.handleGlobalEsc()) closeFloatingFilter()
@@ -1206,6 +1246,11 @@ onMounted(() => {
 <style src="../components/gallery/galleryTheme.css"></style>
 <style scoped src="../components/gallery/galleryVeil.css"></style>
 <style scoped>
+/* 空结果和照片流共用视口宽度。看大图时仍由滚动锁的内联 overflow 接管。 */
+:global(html:has(.gallery-page)) {
+  overflow-y: scroll;
+}
+
 .gallery-page {
   position: relative;
   min-height: 100%;

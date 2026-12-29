@@ -341,7 +341,7 @@ export const COMMANDS = [
     options: {
       name: { type: 'string', valueName: '名称', description: '相册名称（必填，最长 100 字符）' },
       description: { type: 'string', valueName: '说明', description: '一句说明（可选，最长 500 字符）' },
-      cover: { type: 'string', valueName: '照片id', description: '封面照片 id（可选；不设则自动取最早拍摄的一张）' },
+      cover: { type: 'string', valueName: '照片id', description: '封面照片 id（可选；不设则自动取最早拍摄的成片，没有成片时取最早拍摄的一张）' },
       ...FILTER_OPTIONS,
       'dry-run': { type: 'boolean', description: '只预览：这组筛选条件会收进多少张、其中多少张成片、日期跨度和样例，不保存任何东西' },
       sample: { type: 'string', valueName: 'N', description: '--dry-run 时返回多少张样例（默认 20，最多 1000）' },

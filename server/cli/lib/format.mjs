@@ -78,6 +78,9 @@ export function describeFilter(f) {
   }
   if (f.lenses?.length) parts.push(`镜头 ${f.lenses.join('/')}`)
   if (f.focalBands?.length) parts.push(`焦段 ${f.focalBands.map((k) => FOCAL_LABEL[k] ?? k).join('/')}`)
+  else if (f.focalRanges?.length) parts.push('焦段 ' + f.focalRanges.map(({ min, max }) =>
+    min == null ? `≤${max}` : max == null ? `≥${min}` : min === max ? min : `${min}–${max}`
+  ).join(' 或 ') + 'mm')
   else if (f.focalMin != null || f.focalMax != null) parts.push(`焦段 ${f.focalMin ?? 0}–${f.focalMax ?? '∞'}mm`)
   if (f.timeSlots?.length) parts.push(`时段 ${f.timeSlots.map((k) => SLOT_LABEL[k] ?? k).join('/')}`)
   if (f.orientations?.length) parts.push(`构图 ${f.orientations.map((k) => ORIENT_LABEL[k] ?? k).join('/')}`)
