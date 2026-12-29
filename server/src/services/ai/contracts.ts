@@ -1,0 +1,72 @@
+/** 服务协议 v1。示例及 Immich ML v4.0.1 的 multipart 约定见 test/ai-client.test.ts。 */
+export const aiTasks = ['clip', 'ocr', 'facial-recognition'] as const
+export type AiTask = typeof aiTasks[number]
+export type AiModel = {
+  task: AiTask
+  modelName: string
+  revision: string
+  preprocessing: string
+  dimension: number | null
+  normalization: string
+  device: string
+  ready: boolean
+}
+export type AiCapabilities = { protocolVersion: 1; serviceVersion: string; features: AiTask[]; models: AiModel[] }
+export type AiPicture = { jpeg: Buffer; width: number; height: number; source: 'original' | 'screen' | 'heic' }
+export type OcrResult = { text: string[]; box: number[]; boxScore: number[]; textScore: number[] }
+export type FaceResult = { boundingBox: { x1: number; y1: number; x2: number; y2: number }; embedding: Float32Array; score: number }
+export type AiResults = { clip: Float32Array; ocr: OcrResult; 'facial-recognition': FaceResult[] }
+export type AiFailure = 'offline' | 'key' | 'protocol' | 'model' | 'timeout' | 'image' | 'cancelled' | 'storage'
+
+/** 一个任务共用一套模型，多个范围取并集。OCR 只接受相册，按需临时提取不需要范围。 */
+export type AiScope = { kind: 'library'; root: string | null } | { kind: 'album'; albumId: number }
+export type AiMode = 'off' | 'on-demand' | 'eager'
+export type AiCoverage = { total: number; analysed: number; failed: number; pending: number }
+export type AiPlan = { task: AiTask; mode: AiMode; scopes: AiScope[]; model: AiModel | null }
+export type AiStatus = AiPlan & {
+  activeModel: AiModel | null
+  status: 'idle' | 'running' | 'queued' | 'paused' | 'failed'
+  error: AiFailure | null
+  coverage: AiCoverage
+  activeCoverage: AiCoverage
+}
+export type AiAction = 'pause' | 'resume' | 'retry' | 'cancel'
+export type AiState = { address: string; configured: boolean; tasks: AiStatus[] }
+/**
+ * /api/ai 使用应用会话令牌，修改后广播 ai-changed。服务凭据只在服务端使用。
+ * GET /status -> AiState
+ * POST /check {} 或 {address,key} -> AiCapabilities（不保存）
+ * PUT /connection {address,key} -> AiCapabilities（验证后保存）
+ * POST /preview AiPlan -> AiStatus（不启动任务）
+ * PUT /plan AiPlan -> AiStatus（显式确认范围和目标模型）
+ * POST /action {task,action:AiAction} -> AiStatus
+ * POST /clear {task,scopes,confirm:true} -> AiStatus
+ * POST /coverage {task,scopes} -> AiCoverage（当前可查的版本）
+ * 失败 -> {error:string, code?:AiFailure}。不提供读写任意文件或透传推理的路由。
+ */
+export interface AiLibrary {
+  status(): AiState
+  preview(plan: AiPlan): AiStatus
+  configure(plan: AiPlan): AiStatus
+  action(task: AiTask, action: AiAction): AiStatus
+  clear(task: AiTask, scopes: AiScope[]): AiStatus
+  coverage(task: AiTask, scopes: AiScope[]): AiCoverage
+  activeModel(task: AiTask): AiModel | null
+  /** 不传范围则读所有有效向量。只迭代当下版本，不跨 await 持有数据库游标。 */
+  vectors(scopes?: AiScope[]): Iterable<{ photoId: string; vector: Float32Array }>
+  vector(photoId: string): Float32Array | null
+  /** 先读本地，缺失时只处理指定照片。 */
+  ensureVector(photoId: string): Promise<Float32Array>
+  encodeText(text: string): Promise<Float32Array>
+  encodeImage(bytes: Buffer): Promise<Float32Array>
+  ocr(photoId: string): OcrResult | null
+  /** 临时提取只返回结果，不入库。 */
+  extractText(photoId: string): Promise<OcrResult>
+  ocrRows(albumIds: number[]): Iterable<{ photoId: string; result: OcrResult }>
+}
+/** 由模块在服务启动前注册。事务内只写本地派生表，人工数据由模块单独管理。 */
+export interface AiModule<T extends AiTask> {
+  save?(photoId: string, model: AiModel, result: AiResults[T], picture: AiPicture, fingerprint: string): void
+  activate?(model: AiModel): void
+  clear?(photoIds: readonly string[]): void
+}

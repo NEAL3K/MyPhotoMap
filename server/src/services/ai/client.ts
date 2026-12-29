@@ -1,0 +1,147 @@
+import http from 'node:http'
+import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
+import { aiTasks, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults, type AiTask, type OcrResult } from './contracts'
+
+const messages: Record<AiFailure, string> = {
+  offline: '无法连接识别服务', key: '识别服务密钥无效', protocol: '识别服务返回的数据无效',
+  model: '所选模型不可用或已变更', timeout: '识别服务响应超时', image: '无法读取照片',
+  cancelled: '识别已停止', storage: '无法保存识别结果',
+}
+export class AiError extends Error {
+  constructor(public code: AiFailure) { super(messages[code]) }
+}
+export type AiConnection = { address: string; key: string }
+const agent = new http.Agent({ keepAlive: true, maxSockets: 2 })
+
+/** 直接使用本机套接字，不使用系统代理、不跟随重定向，从不转发服务原文。 */
+async function request(service: AiConnection, path: '/ping' | '/v1/capabilities' | '/predict', signal?: AbortSignal, form?: FormData): Promise<unknown> {
+  const url = new URL(path, normalizeFaceAddress(service.address))
+  const headers: Record<string, string> = {}
+  if (path !== '/ping') headers.Authorization = 'Bearer ' + cleanFaceKey(service.key)
+  let data: Buffer | undefined
+  if (form) {
+    const body = new Response(form)
+    data = Buffer.from(await body.arrayBuffer())
+    headers['Content-Length'] = String(data.length)
+    headers['Content-Type'] = body.headers.get('Content-Type')!
+  }
+  const timeout = AbortSignal.timeout(form ? 120_000 : 5000)
+  return new Promise((resolve, reject) => {
+    const fail = (code: AiFailure) => reject(new AiError(code))
+    const disconnected = () => fail(signal?.aborted ? 'cancelled' : timeout.aborted ? 'timeout' : 'offline')
+    const req = http.request(url, {
+      agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    }, (res) => {
+      const status = res.statusCode
+      if (status !== 200) {
+        res.destroy()
+        return fail(status === 401 || status === 403 ? 'key' : form && [404, 409, 503].includes(status ?? 0) ? 'model' : 'protocol')
+      }
+      let size = 0
+      const chunks: Buffer[] = []
+      res.on('error', disconnected)
+      res.on('data', (chunk: Buffer) => {
+        size += chunk.length
+        if (size > 16 * 1024 * 1024) {
+          fail('protocol')
+          res.destroy()
+        } else chunks.push(chunk)
+      })
+      res.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8')
+        if (path === '/ping') return body.trim() === 'pong' ? resolve(null) : fail('protocol')
+        try { resolve(JSON.parse(body)) } catch { fail('protocol') }
+      })
+    })
+    req.on('error', disconnected)
+    req.end(data)
+  })
+}
+
+function valid(value: unknown): asserts value {
+  if (!value) throw new AiError('protocol')
+}
+function record(value: unknown): Record<string, unknown> {
+  valid(value && typeof value === 'object' && !Array.isArray(value))
+  const obj = value as Record<string, unknown>
+  valid(!obj.error && !obj.message && !obj.detail && !obj.errors)
+  return obj
+}
+function label(value: unknown): string {
+  valid(typeof value === 'string' && value.trim() && value.length <= 256)
+  return value
+}
+export function isAiTask(v: unknown): v is AiTask { return aiTasks.some(t => t === v) }
+export function parseModel(value: unknown): AiModel {
+  const { task, modelName, revision, preprocessing, dimension, normalization, device, ready } = record(value)
+  valid(isAiTask(task) && typeof ready === 'boolean')
+  valid(task === 'ocr' ? dimension === null : Number.isSafeInteger(dimension) && Number(dimension) > 0 && Number(dimension) <= 65536)
+  return { task, modelName: label(modelName), revision: label(revision), preprocessing: label(preprocessing),
+    dimension: dimension as number | null, normalization: label(normalization), device: label(device), ready }
+}
+
+/** 设备和驻留状态不改变模型身份。修改派生图或 entries 参数时同步更新本地版本。 */
+export function modelKey(m: AiModel): string {
+  return JSON.stringify(['jpeg-v1', m.task, m.modelName, m.revision, m.preprocessing, m.dimension, m.normalization])
+}
+
+export async function capabilities(service: AiConnection, signal?: AbortSignal): Promise<AiCapabilities> {
+  await request(service, '/ping', signal)
+  const { protocolVersion, serviceVersion, features, models } = record(await request(service, '/v1/capabilities', signal))
+  valid(protocolVersion === 1 && Array.isArray(features) && Array.isArray(models))
+  const parsed = models.map(parseModel)
+  const seen = new Set<string>()
+  for (const m of parsed) {
+    const key = JSON.stringify([m.task, m.modelName])
+    valid(features.includes(m.task) && !seen.has(key))
+    seen.add(key)
+  }
+  return { protocolVersion, serviceVersion: label(serviceVersion), features: features.filter(isAiTask), models: parsed }
+}
+
+function vector(value: unknown, dimension: number | null): Float32Array {
+  valid(typeof value === 'string')
+  let a: unknown
+  try { a = JSON.parse(value) } catch { throw new AiError('protocol') }
+  valid(Array.isArray(a) && a.length === dimension && a.every(Number.isFinite))
+  const v = Float32Array.from(a)
+  valid(v.every(Number.isFinite) && v.some(n => n !== 0))
+  return v
+}
+const score = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 1
+function ocr(value: unknown): OcrResult {
+  const { text, box, boxScore, textScore } = record(value)
+  valid(Array.isArray(text) && text.every(t => typeof t === 'string'))
+  valid(Array.isArray(box) && box.length === text.length * 8 && box.every(score))
+  valid(Array.isArray(boxScore) && boxScore.length === text.length && boxScore.every(score))
+  valid(Array.isArray(textScore) && textScore.length === text.length && textScore.every(score))
+  return { text, box, boxScore, textScore }
+}
+
+/** 按 Immich ML v4.0.1 machine-learning/immich_ml/main.py 的 entries 编码，图像仅用派生 JPEG。 */
+export async function predict<T extends AiTask>(service: AiConnection, task: T, model: AiModel, input: AiPicture | string, signal?: AbortSignal): Promise<AiResults[T]> {
+  const { modelName } = model
+  const text = typeof input === 'string'
+  valid(task === model.task && (!text || task === 'clip'))
+  const entries = task === 'clip' ? { [text ? 'textual' : 'visual']: { modelName } }
+    : task === 'ocr' ? {
+      detection: { modelName, options: { minScore: 0.5, maxResolution: 960 } },
+      recognition: { modelName, options: { minScore: 0.5 } },
+    } : { detection: { modelName, options: { minScore: 0.5 } }, recognition: { modelName } }
+  const form = new FormData()
+  form.append('entries', JSON.stringify({ [task]: entries }))
+  if (text) form.append('text', input)
+  else form.append('image', new Blob([new Uint8Array(input.jpeg)], { type: 'image/jpeg' }), 'image.jpg')
+  const response = record(await request(service, '/predict', signal, form))
+  if (!text) valid(response.imageWidth === input.width && response.imageHeight === input.height)
+  const result = response[task]
+  if (task === 'clip') return vector(result, model.dimension) as AiResults[T]
+  if (task === 'ocr') return ocr(result) as AiResults[T]
+  valid(Array.isArray(result))
+  return result.map(v => {
+    const face = record(v)
+    const { x1, y1, x2, y2 } = record(face.boundingBox)
+    valid([x1, y1, x2, y2].every(Number.isFinite) && Number(x2) > Number(x1) && Number(y2) > Number(y1) && score(face.score))
+    return { boundingBox: { x1, y1, x2, y2 }, score: face.score, embedding: vector(face.embedding, model.dimension) }
+  }) as AiResults[T]
+}
