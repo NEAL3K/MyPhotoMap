@@ -38,6 +38,7 @@
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
+  | AI 分析设置、任务进度、清除结果 | `ai-changed`（`appEvents.ts` 的 `subscribeAiEvents`，重连也通知） | AI 分析窗口重读 `/api/ai/status` |
   | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
 

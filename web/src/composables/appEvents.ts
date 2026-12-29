@@ -53,7 +53,10 @@ const libraryHandlers = new Set<(e: LibraryEvent) => void>()
 const trashHandlers = new Set<(e: TrashEvent) => void>()
 // 人物的变化只有人物窗口、大图和设置关心
 const peopleHandlers = new Set<(e: PeopleEvent) => void>()
-const hasSubscribers = () => peopleHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
+/** AI 任务进度与设置独立刷新，避免每张照片都引起相册刷新。 */
+export type AiEvent = { type: 'ai-changed' } | { type: 'reconnected' }
+const aiHandlers = new Set<(e: AiEvent) => void>()
+const hasSubscribers = () => aiHandlers.size > 0 || peopleHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
 let ws: WebSocket | null = null
 let retry: number | null = null
 let everOpened = false
@@ -97,6 +100,7 @@ function connect() {
         for (const h of [...libraryHandlers]) h({ type: 'reconnected' })
         for (const h of [...trashHandlers]) h({ type: 'reconnected' })
         for (const h of [...peopleHandlers]) h({ type: 'reconnected' })
+        for (const h of [...aiHandlers]) h({ type: 'reconnected' })
       } else {
         if (typeof msg?.version === 'string' && msg.version) initialServerVersion = msg.version
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
@@ -113,6 +117,8 @@ function connect() {
       for (const h of [...libraryHandlers]) h(msg as LibraryEvent)
     } else if (msg?.type === 'trash-changed') {
       for (const h of [...trashHandlers]) h(msg as TrashEvent)
+    } else if (msg?.type === 'ai-changed') {
+      for (const h of [...aiHandlers]) h(msg as AiEvent)
     } else if (msg?.type === 'people-changed') {
       for (const h of [...peopleHandlers]) h(msg as PeopleEvent)
     } else if (msg?.type === 'storage-changed') {
@@ -190,6 +196,15 @@ export function subscribeTrashEvents(handler: (e: TrashEvent) => void): () => vo
   connect()
   return () => {
     trashHandlers.delete(handler)
+    closeIfIdle()
+  }
+}
+
+export function subscribeAiEvents(handler: (e: AiEvent) => void): () => void {
+  aiHandlers.add(handler)
+  connect()
+  return () => {
+    aiHandlers.delete(handler)
     closeIfIdle()
   }
 }
