@@ -72,6 +72,9 @@
 | JPG 能否用自带预览图做缩略图 | `embeddedPreview.ts` 的 `readEmbeddedPreview`，读取失败用原图，小图解码失败由 `scan.ts` 改用原图重试；修改和拍摄钟点由 `captureTime.ts` 的 `tagDate` 取得，相差超过一分钟用原图；修图软件名单共用 `editDetection.ts` 的 `EDITING_SOFTWARE_RE` | 扫描 | 行为：`scan-embedded-preview.test.ts` |
 | 自带预览图算不算「预览较小」 | `server/src/services/raw.ts` 的 `isSmallPreview`，随 `/files` 接口给出 `small` | 查看器 | 行为：`raw.test.ts` |
 | 相册里有哪些照片 | `server/src/services/albums.ts` 的 `membershipSql` | 相册张数、内页、封面、散页、设置与收入确认页的照片列表 | 行为：`album-*.test.ts` |
+| 一次移到或移出能否撤销、哪几张能撤、目标原有几张、跳过原因 | `server/src/services/albumMoves.ts` 的 `evaluate`（逐张核对摘要，失效标记由 `albumMoveSchema.ts` 的触发器写入）。列表 `listMoveBatches` 和撤销 `undoSplit` 都调它，界面不自己判断 | 移动完成提示的「撤销」、「已移出」面板每行的按钮、张数、标签和说明 | 行为：`album-move-history.test.ts`、`album-moves.test.ts`、`scan-moved.test.ts` |
+| 手动移出是早期记录还是按次记录 | `server/src/services/albums.ts` 的 `RECORDED`（`listRemovedPhotos` 返回 `recorded`，`restoreEarlyRemoval` 只接受早期记录） | 「已移出」面板的「早期记录」分组和单张加回 | 行为：`album-move-history.test.ts` |
+| 「已移出 N 张」的 N | `server/src/services/albums.ts` 的 `summarize` 给出的 `manualRemovedCount`（这本相册的全部手动移出，含照片已不在图库的） | 内页「已移出」按钮；面板的「N 张已不在图库」用它减去列表总数 | — |
 | 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
 | 焦段、时段的分档 | `server/src/services/filterDefs.ts`（`focalBandKeyOf`、`lightSlotKeyOfHour`）；界面读照片接口随每张给出的 `focalMm`、`focalBand`、`lightSlot`（`photoLabels`），焦段浮层的柱子读分面结果里的 `band` | 筛选、分面、相册内页筛选与排布、焦段浮层 | 行为 + 防绕过：`photo-labels.test.ts` |
 | 焦段、时段区间的中文名称 | `filterDefs.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS`。界面和命令行只保留这份名称（不含分档判断）：`web/src/utils/albumFilter.ts` 的同名常量（条件块、排布标题要当场显示）、`server/cli/lib/format.mjs` 的 `FOCAL_LABEL`、`SLOT_LABEL`（命令行不引用 TS 源码） | 分面、条件块、相册内页、命令行 | 两端比对：`photo-labels.test.ts`（另有 `album-facets.test.ts` 比对界面那份的区间写法） |
