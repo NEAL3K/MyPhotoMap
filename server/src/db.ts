@@ -1,5 +1,6 @@
 import { upgradeMoveItems } from './services/albumMoves'
 import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
+import { prepareAi } from './services/ai/schema'
 import Database from 'better-sqlite3'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -686,6 +687,7 @@ export function prepareDB() {
   d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
 
   prepareMoveHistory(d, upgradeMoveItems)
+  prepareAi(d)
   watchRuleMatches(d, registerPhotoFunctions)
 
   // 内置预设：已存在就不动（用户改过的参数保留，「恢复默认」才回到代码里的默认值）

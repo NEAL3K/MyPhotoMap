@@ -1,0 +1,149 @@
+import { getDB } from '../../db'
+import { ApiError } from '../../utils/apiError'
+import { getRow, membershipSql, parseStoredFilter } from '../albums'
+import { FROM_PHOTOS } from '../photoQuery'
+import { libraryRootClause, resolveRootOpt } from '../libraryRoot'
+import { AiError, isAiTask, modelKey, parseModel } from './client'
+import type { AiCoverage, AiFailure, AiModel, AiPlan, AiScope, AiTask, OcrResult } from './contracts'
+import { fingerprint } from './schema'
+
+export type Job = AiPlan & { activeModel: AiModel | null; paused: boolean; error: AiFailure | null }
+export type Photo = { id: string; fingerprint: string; storageKey: string; previewKey: string | null; mimeType: string | null; fileSize: number; lastModified: string }
+type Clause = { where: string; params: unknown[] }
+type Stored = { photoId: string; payload: Buffer }
+const eligible = 'p.storageKey IS NOT NULL AND p.rawNoPreview IS NOT 1 AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.photoId=p.id)'
+
+export function taskOf(task: unknown): AiTask {
+  if (!isAiTask(task)) throw new ApiError(400, '识别类型无效')
+  return task
+}
+export function scopesOf(task: AiTask, input: unknown, allowEmpty = false): AiScope[] {
+  if (!Array.isArray(input) || (!allowEmpty && !input.length) || input.length > 100) throw new ApiError(400, '请选择识别范围，最多 100 项')
+  const scopes = new Map<string, AiScope>()
+  for (const s of input) {
+    let scope: AiScope
+    if (s?.kind === 'album' && Number.isSafeInteger(s.albumId) && s.albumId > 0) {
+      getRow(s.albumId)
+      scope = { kind: 'album', albumId: s.albumId }
+    } else if (s?.kind === 'library' && task !== 'ocr' && (s.root === null || (typeof s.root === 'string' && s.root.trim()))) {
+      const root = resolveRootOpt(s.root)!
+      const { sql, args } = libraryRootClause(root)
+      if (!getDB().prepare('SELECT 1 FROM photos p WHERE ' + sql + ' LIMIT 1').get(...args)) throw new ApiError(404, '图库不存在')
+      scope = { kind: 'library', root }
+    } else throw new ApiError(400, task === 'ocr' ? '请选择相册' : '识别范围无效')
+    scopes.set(JSON.stringify(scope), scope)
+  }
+  return [...scopes.values()]
+}
+
+export function loadJob(task: AiTask): Job {
+  const db = getDB()
+  const r = db.prepare('SELECT * FROM ai_jobs WHERE task=?').get(task) as
+    { mode: AiPlan['mode']; model: string; active: string; paused: number; error: AiFailure | null } | undefined
+  const scopes = db.prepare('SELECT scope FROM ai_scopes WHERE task=?').pluck().all(task) as string[]
+  return { task, scopes: scopes.map(s => JSON.parse(s)), mode: r?.mode ?? 'off',
+    model: r?.model ? JSON.parse(r.model) : null, activeModel: r?.active ? JSON.parse(r.active) : null,
+    paused: !!r?.paused, error: r?.error ?? null }
+}
+export function saveJob(j: Job) {
+  const db = getDB()
+  db.prepare('INSERT OR REPLACE INTO ai_jobs(task,mode,model,active,paused,error) VALUES (?,?,?,?,?,?)')
+    .run(j.task, j.mode, JSON.stringify(j.model), JSON.stringify(j.activeModel), Number(j.paused), j.error)
+  db.prepare('DELETE FROM ai_scopes WHERE task=?').run(j.task)
+  const add = db.prepare('INSERT INTO ai_scopes(task,scope) VALUES (?,?)')
+  for (const scope of j.scopes) add.run(j.task, JSON.stringify(scope))
+}
+export function planJob(plan: AiPlan): Job {
+  const task = taskOf(plan?.task)
+  const current = loadJob(task)
+  const { mode } = plan
+  if (mode === 'off') return { ...current, mode, paused: false, error: null, model: current.activeModel }
+  if (mode !== 'on-demand' && mode !== 'eager') throw new ApiError(400, '识别方式无效')
+  const scopes = scopesOf(task, plan.scopes, mode === 'on-demand')
+  const model = parseModel(plan.model)
+  if (task !== model.task || !model.ready) throw new AiError('model')
+  const activeModel = current.activeModel ?? model
+  if (mode !== 'eager' && modelKey(activeModel) !== modelKey(model)) {
+    throw new ApiError(409, '切换模型前，请选择范围并预先建立索引')
+  }
+  return { task, mode, scopes, model, activeModel, paused: false, error: null }
+}
+
+export function scopeSql(scopes?: AiScope[]): Clause {
+  if (!scopes) return { where: '1', params: [] }
+  if (!scopes.length) return { where: '0', params: [] }
+  const clauses = scopes.map(s => {
+    if (s.kind === 'album') return membershipSql(s.albumId, parseStoredFilter(getRow(s.albumId).filter))
+    const { sql, args } = libraryRootClause(s.root)
+    return { where: sql, params: args }
+  })
+  return { where: '(' + clauses.map(c => '(' + c.where + ')').join(' OR ') + ')', params: clauses.flatMap(c => c.params) }
+}
+
+// 模型、照片版本有效性、垃圾桶与动态相册成员共用同一选择条件。版本变更由 ai_version 同事务清除。
+function selection(task: AiTask, model: AiModel | null, scopes?: AiScope[]) {
+  const { where, params } = scopeSql(scopes)
+  return {
+    sql: `FROM ${FROM_PHOTOS} LEFT JOIN ai_results r ON r.task=? AND r.model=? AND r.photoId=p.id WHERE ${eligible} AND ${where}`,
+    params: [task, model && modelKey(model), ...params],
+  }
+}
+export function count(task: AiTask, model: AiModel | null, scopes: AiScope[]): AiCoverage {
+  const q = selection(task, model, scopes)
+  const c = getDB().prepare(`SELECT count(*) total, count(r.photoId)-count(r.error) analysed, count(r.error) failed ${q.sql}`)
+    .get(...q.params) as AiCoverage
+  return { ...c, pending: c.total - c.analysed - c.failed }
+}
+export function readableScopes(job: Job, scopes: AiScope[]) {
+  if (job.task !== 'ocr') return scopes
+  const selected = new Set(job.scopes.map(s => JSON.stringify(s)))
+  return scopes.filter(s => selected.has(JSON.stringify(s)))
+}
+
+export function photo(id: string, scopes?: AiScope[]) {
+  const s = scopeSql(scopes)
+  return getDB().prepare(`SELECT p.id,p.storageKey,p.previewKey,p.mimeType,p.fileSize,p.lastModified,${fingerprint('p')} fingerprint
+    FROM ${FROM_PHOTOS} WHERE p.id=? AND ${eligible} AND ${s.where}`).get(id, ...s.params) as Photo | undefined
+}
+/** 分页只取编号，不跨推理持有读事务。处理前和落库前再查当时的成员。 */
+export function pending(job: Job, after: string) {
+  const q = selection(job.task, job.model, job.scopes)
+  return getDB().prepare(`SELECT p.id ${q.sql} AND p.id>? AND r.photoId IS NULL ORDER BY p.id LIMIT 128`)
+    .pluck().all(...q.params, after) as string[]
+}
+export function writeResult(model: AiModel, p: Photo, payload: Buffer | null, error: AiFailure | null) {
+  getDB().prepare('INSERT OR REPLACE INTO ai_results(task,model,photoId,fingerprint,payload,error) VALUES (?,?,?,?,?,?)')
+    .run(model.task, modelKey(model), p.id, p.fingerprint, payload, error)
+}
+function* rows(job: Job, scopes?: AiScope[], id?: string) {
+  if (!job.activeModel) return
+  const q = selection(job.task, job.activeModel, scopes)
+  if (id !== undefined) q.params.push(id)
+  const query = getDB().prepare(`SELECT r.photoId,r.payload ${q.sql} AND r.payload IS NOT NULL ${id !== undefined ? 'AND p.id=?' : ''}`)
+  yield* query.iterate(...q.params) as Iterable<Stored>
+}
+export function* vectors(scopes?: AiScope[], id?: string) {
+  const job = loadJob('clip')
+  for (const { photoId, payload } of rows(job, scopes && scopesOf('clip', scopes, true), id)) {
+    if (payload.length !== job.activeModel!.dimension! * 4) throw new AiError('storage')
+    yield { photoId, vector: new Float32Array(Uint8Array.from(payload).buffer) }
+  }
+}
+export function* ocrRows(albumIds?: number[], id?: string) {
+  const job = loadJob('ocr')
+  const scopes = albumIds ? scopesOf('ocr', albumIds.map(albumId => ({ kind: 'album', albumId })), true) : job.scopes
+  for (const { photoId, payload } of rows(job, readableScopes(job, scopes), id)) {
+    yield { photoId, result: JSON.parse(payload.toString()) as OcrResult }
+  }
+}
+
+export function removeResults(job: Job, scopes: AiScope[]) {
+  const selected = scopeSql(scopes)
+  const keep = job.task === 'ocr' ? scopeSql(job.scopes) : scopeSql([])
+  const sql = `SELECT p.id FROM ${FROM_PHOTOS} WHERE ${selected.where} AND NOT ${keep.where}`
+  const args = [...selected.params, ...keep.params]
+  const db = getDB()
+  const ids = db.prepare(sql).pluck().all(...args) as string[]
+  db.prepare(`DELETE FROM ai_results WHERE task=? AND photoId IN (${sql})`).run(job.task, ...args)
+  return ids
+}
