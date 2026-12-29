@@ -117,7 +117,7 @@ export async function loadPickFolder() {
 export const linkWarning = () => ui('用硬链接加入，不多占空间。原图和选片夹里是同一份内容，直接改写任一处，另一处也会改变。')
 export const pickHelp = () => [
   pickFolder.value ? ui('放入 {0}，按原文件夹的层级分开存放。', toDisplayPath(pickFolder.value))
-    : pickFolder.value === null ? ui('放入每张原图所在文件夹下的 picked。') : '',
+    : pickFolder.value === null ? ui('放入每张原图所在文件夹下的 MyPhotoMap_picked。') : '',
   ui('选片夹须和原图在同一个磁盘。'),
   linkWarning(),
 ].filter(Boolean)

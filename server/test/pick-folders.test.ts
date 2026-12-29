@@ -103,3 +103,10 @@ test('多盘同名、旧位置和分支都能定位，搜索不改变简称', ()
   assert.equal(matches.photos.length, 1)
   assert.equal(matches.photos[0].pick.folder, 'D:/新稿/作品/2026/南岸')
 })
+
+test('新旧原图旁目录沿用上级简称，同一来源下两种目录仍可区分', () => {
+  const current = group('D:/旅行/山里/MyPhotoMap_picked', 'a')
+  assert.equal(pickTree([current], photos).photos[0].pick.label, '山里')
+  const tree = pickTree([current, group('D:/旅行/山里/picked', 'b')], photos)
+  assert.deepEqual(tree.photos.map(p => p.pick.label).sort(), ['山里 › MyPhotoMap_picked', '山里 › picked'])
+})

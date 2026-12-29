@@ -34,6 +34,8 @@ function photoCount(photos: PickNode['photos']) {
   return new Set(photos.map(p => p.id)).size
 }
 
+const besideFolder = (name: string) => /^(?:MyPhotoMap_)?picked$/i.test(name)
+
 export function pickTree(groups: PickGroup[], byId: ReadonlyMap<string, Photo>): PickNode {
   const root: PickNode = { key: '', label: '', children: [], photos: [], count: 0 }
   const nodes = new Map<string, PickNode>()
@@ -57,15 +59,16 @@ export function pickTree(groups: PickGroup[], byId: ReadonlyMap<string, Photo>):
   }
   for (const { paths, photos } of destinations) {
     const names = paths.map(name)
-    const beside = names.length > 1 && names.at(-1)?.toLowerCase() === 'picked'
+    const beside = names.length > 1 && besideFolder(names.at(-1)!)
     let first = names.length - 1
     let suffix = ''
     for (; first >= 0; first--) {
       suffix = names[first].toLowerCase() + '/' + suffix
       if (suffixes.get(suffix) === 1 && (!beside || first < names.length - 1)) break
     }
-    const showPicked = beside && suffixes.has(names[names.length - 2].toLowerCase() + '/')
-    const label = compact(names.slice(Math.max(0, first), beside ? -1 : undefined)) + (showPicked ? ' › picked' : '')
+    const showPicked = beside && (suffixes.has(names[names.length - 2].toLowerCase() + '/') ||
+      suffixes.has(names[names.length - 2].toLowerCase() + (names.at(-1)!.toLowerCase() === 'picked' ? '/myphotomap_picked/' : '/picked/')))
+    const label = compact(names.slice(Math.max(0, first), beside ? -1 : undefined)) + (showPicked ? ' › ' + names.at(-1) : '')
     for (const p of photos) p.pick.label = label
 
     // 仅在完整的来源目录后缀吻合时识别当时的指定根，不能用当前偏好代替旧位置。
@@ -97,7 +100,7 @@ export function pickTree(groups: PickGroup[], byId: ReadonlyMap<string, Photo>):
   // 先跳过全树共用的前缀。每条分支保留入口和最后一个有照片的目录，
   // 中间没有照片也没有分叉的镜像路径不占行。浏览键和打开位置仍用实际目录。
   const unary = (n: PickNode) => !n.photos.length && n.children.length === 1
-  const besideLeaf = (n: PickNode) => unary(n) && n.children[0].label.toLowerCase() === 'picked' && !!n.children[0].photos.length
+  const besideLeaf = (n: PickNode) => unary(n) && besideFolder(n.children[0].label) && !!n.children[0].photos.length
   while (unary(root)) {
     const next = root.children[0]
     if (next.photos.length || anchors.has(next.key)) break

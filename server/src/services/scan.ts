@@ -6,7 +6,7 @@ import { PATHS, IMAGE } from '../config'
 import { buildEditSignals, buildExif, buildSequenceSignals, extractExifData, detectMimeType, type NeededExif } from './exif'
 import { isUnrelatedFile } from '../utils/rawFile'
 import { pickStamp } from './pickWindows'
-import { movedPickTargets, pickScanFilter } from './picks'
+import { applyPickMoves, planPickMoves, pickScanFilter } from './picks'
 import { displaySize, isRawPath, listRawPictures, pairRawFiles, RAW_MIME, rawPlaceholder, type RawPicture } from './raw'
 import { readCaptureTime } from './captureTime'
 import { refreshCaptureTime } from './captureTimeUpgrade'
@@ -231,19 +231,28 @@ async function detectAndApplyMoves(
   scanRoot: string,
   unreadableDirs: Set<string>,
   rawPairs: Map<string, string>,
+  pickMoves: Awaited<ReturnType<typeof planPickMoves>>,
+  skipped: Set<string>,
 ): Promise<{ moved: number; movedFiles: string[] }> {
+  const noPairs = () => {
+    if (pickMoves.links.length) {
+      const saved = getDB().transaction(() => applyPickMoves(pickMoves, new Map()))()
+      for (const file of saved) skipped.add(file)
+    }
+    return { moved: 0, movedFiles: [] }
+  }
   const photoFiles: { file: string; storageKey: string }[] = []
   for (const file of allFiles) {
     const storageKey = normalizeKey(file)
     if (IMAGE.ALLOWED_EXT.test(storageKey)) photoFiles.push({ file, storageKey })
   }
-  if (photoFiles.length === 0) return { moved: 0, movedFiles: [] }
+  if (photoFiles.length === 0) return noPairs()
 
   const baseNorm = normalizeKey(baseAbs)
   const rows = queryPhotosUnderDir(baseNorm)
   const existingKeys = new Set(rows.map((r) => normalizeKey(r.storageKey)))
   const addedCandidates = photoFiles.filter((p) => !existingKeys.has(p.storageKey))
-  if (addedCandidates.length === 0) return { moved: 0, movedFiles: [] }
+  if (addedCandidates.length === 0) return noPairs()
 
   // 仅对库里没有 storageKey 的新照片文件补做 stat；单文件 stat 失败不参与配对，第二遍照常处理
   const addedByKey = new Map<string, { file: string; storageKey: string }[]>()
@@ -259,10 +268,10 @@ async function detectAndApplyMoves(
     if (list) list.push(cand)
     else addedByKey.set(key, [cand])
   }
-  if (addedByKey.size === 0) return { moved: 0, movedFiles: [] }
+  if (addedByKey.size === 0) return noPairs()
 
   const goneRows = filterDeletedPhotos(rows, baseNorm, unreadableDirs, 'Move detection')
-  if (goneRows.length === 0) return { moved: 0, movedFiles: [] }
+  if (goneRows.length === 0) return noPairs()
 
   const goneByKey = new Map<string, CleanupRow[]>()
   for (const r of goneRows) {
@@ -273,28 +282,16 @@ async function detectAndApplyMoves(
     else goneByKey.set(key, [r])
   }
 
-  // 整个目录移走时，原图旁的选片也可能成为同键的新文件。只检查一个旧记录、
-  // 两个新路径且原目录确认消失的情况；核实失败或仍有歧义时仍按原规则不配对。
-  const checks = []
-  for (const [key, gone] of goneByKey) {
-    const added = addedByKey.get(key)
-    if (gone.length !== 1 || added?.length !== 2) continue
-    const row = gone[0]
-    if (checkPhotoFileStatus(path.dirname(row.storageKey)) !== 'deleted') continue
-    const paths: [string, string] = [added[0].storageKey, added[1].storageKey]
-    checks.push({ id: row.id, previous: row.storageKey, added: paths })
-  }
-  const excluded = await movedPickTargets(checks)
-
   const pairs: { row: CleanupRow; file: string; storageKey: string }[] = []
   for (const [key, goneList] of goneByKey) {
     if (goneList.length !== 1) continue
-    const candidates = addedByKey.get(key)
-    const addedList = excluded.size ? candidates?.filter(p => !excluded.has(p.storageKey)) : candidates
+    const addedList = addedByKey.get(key)
     if (!addedList || addedList.length !== 1) continue
+    const source = pickMoves.sources.get(goneList[0].storageKey)
+    if (source !== undefined && source !== addedList[0].storageKey) continue
     pairs.push({ row: goneList[0], file: addedList[0].file, storageKey: addedList[0].storageKey })
   }
-  if (pairs.length === 0) return { moved: 0, movedFiles: [] }
+  if (pairs.length === 0) return noPairs()
 
   const db = getDB()
   try {
@@ -304,7 +301,7 @@ async function detectAndApplyMoves(
       scanRoot = @scanRoot,
       rawKey = @rawKey
       WHERE id = @id`)
-    db.transaction(() => {
+    const saved = db.transaction(() => {
       for (const { row, storageKey } of pairs) {
         const originalUrl = row.originalUrl?.startsWith('/preview/')
           ? row.originalUrl
@@ -325,7 +322,10 @@ async function detectAndApplyMoves(
         if (file !== row.rawKey || next !== rawPairs.get(storageKey)) return null
         return checkPhotoFileStatus(path.normalize(file)) === 'deleted' ? next : null
       })
+      return applyPickMoves(pickMoves, new Map(pairs.map(({ row, storageKey }) =>
+        [row.id, { main: storageKey, raw: rawPairs.get(storageKey) }])))
     })()
+    for (const file of saved) skipped.add(file)
     const movedFiles = pairs.map((p) => path.basename(p.file))
     console.log(`[Scan] Move detection: ${pairs.length} photo(s) matched and updated`)
     return { moved: pairs.length, movedFiles }
@@ -919,14 +919,36 @@ export async function scanOnce(
 
   const { skip, noMove } = await pickScanFilter(allFiles)
   if (skip.size) allFiles = allFiles.filter(f => !skip.has(normalizeKey(f)))
+  purgeDeletedPhotos() // 过了保留期的先清掉，这次扫描按新照片入库
+
+  // 没有选片目标需单独排除时，移动配对与正式收录共用 RAW 配对结果。
+  let combinedPairs: Map<string, string> | undefined
+  // 第一遍结束后、第二遍开始前：认出图库内挪过位置的照片并只改路径（保留 id 和手动数据）
+  if (!cancelled && shouldCancel?.()) cancelled = true
+  if (!cancelled) {
+    const baseAbs = path.resolve(scanRoot)
+    if (!isScanRootAccessible(baseAbs)) {
+      console.warn(`[Scan] Move detection skipped: scan root is inaccessible: ${baseAbs}`)
+    } else {
+      const plan = await planPickMoves(allFiles, scanRoot)
+      for (const link of plan.links) noMove.add(link.target)
+      const candidates = noMove.size ? allFiles.filter(f => !noMove.has(normalizeKey(f))) : allFiles
+      const rawPairs = pairRawFiles(candidates.map(f => normalizeKey(f)))
+      if (!noMove.size) combinedPairs = rawPairs
+      const saved = new Set<string>()
+      const moveResult = await detectAndApplyMoves(baseAbs, candidates, scanRoot, unreadableDirs, rawPairs, plan, saved)
+      if (saved.size) allFiles = allFiles.filter(f => !saved.has(normalizeKey(f)))
+      moved = moveResult.moved
+      movedFiles = moveResult.movedFiles
+    }
+  }
+
   // 同一文件夹里同名的 JPEG 和 RAW 是一张照片：配上的 RAW 跟着 JPEG 处理，不单独入库。
   // 每个文件夹要么整个列出来，要么完全没列出来，所以列到的文件配对是完整的；没列完就停止的扫描不会用到它
   const listed = new Set(allFiles.map((f) => normalizeKey(f)))
-  const pairs = pairRawFiles([...listed])
+  const pairs = combinedPairs ?? pairRawFiles([...listed])
   const pairedRaws = new Set(pairs.values())
   const files = allFiles.filter((f) => !pairedRaws.has(normalizeKey(f)))
-
-  purgeDeletedPhotos() // 过了保留期的先清掉，这次扫描按新照片入库
 
   const totalFiles = files.length
   let processedFiles = 0
@@ -943,22 +965,6 @@ export async function scanOnce(
       currentFile: file ? path.basename(file) : undefined,
       stage,
     })
-  }
-
-  // 本次扫描根目录（已在入口经 resolveScanRoot 统一）
-
-  // 第一遍结束后、第二遍开始前：认出图库内挪过位置的照片并只改路径（保留 id 和手动数据）
-  if (!cancelled && shouldCancel?.()) cancelled = true
-  if (!cancelled) {
-    const baseAbs = path.resolve(scanRoot)
-    if (!isScanRootAccessible(baseAbs)) {
-      console.warn(`[Scan] Move detection skipped: scan root is inaccessible: ${baseAbs}`)
-    } else {
-      const candidates = noMove.size ? allFiles.filter(f => !noMove.has(normalizeKey(f))) : allFiles
-      const moveResult = await detectAndApplyMoves(baseAbs, candidates, scanRoot, unreadableDirs, pairs)
-      moved = moveResult.moved
-      movedFiles = moveResult.movedFiles
-    }
   }
 
   // 第二遍：同时处理 threads 张，做完一张补一张

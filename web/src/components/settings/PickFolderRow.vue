@@ -49,7 +49,7 @@ const options = computed(() => [
   { value: 'beside', label: ui('原图旁') }, { value: 'folder', label: ui('指定文件夹') },
 ] as const)
 const help = computed(() => [
-  ui('原图旁：放入每张原图所在文件夹下的 picked'),
+  ui('原图旁：放入每张原图所在文件夹下的 MyPhotoMap_picked'),
   ui('指定文件夹：须和原图在同一个磁盘，按原文件夹的层级分开存放'),
   ui('只影响以后加入的照片，已加入的留在原处'),
   linkWarning(),

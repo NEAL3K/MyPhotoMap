@@ -244,7 +244,7 @@ describe('扫描移动检测', () => {
     assert.notEqual(rowByKey(newPath).id, oldId)
   })
 
-  it('原图旁的选片随文件夹移动：原片保留编号与手动数据，登记不改写，链接照常入库', { skip: process.platform !== 'win32' }, async () => {
+  it('原图旁的选片随文件夹移动：原片保留编号与手动数据，登记同步移动且不重复入库', { skip: process.platform !== 'win32' }, async () => {
     const lib = path.join(home.dir, 'picked-move')
     const old = path.join(lib, 'old'), next = path.join(lib, 'new')
     const file = path.join(old, 'a.jpg')
@@ -263,18 +263,17 @@ describe('扫描移动检测', () => {
     assert.equal((await pickDetails()).groups.length, 1)
     fs.renameSync(old, next)
     const result = await scanOnce(lib, undefined, 1)
-    assert.deepEqual([result.moved, result.added, result.cleaned, result.errors], [1, 1, 0, 0])
+    assert.deepEqual([result.moved, result.added, result.cleaned, result.errors], [1, 0, 0, 0])
     const again = await scanOnce(lib, undefined, 1)
     assert.deepEqual([again.moved, again.added, again.cleaned, again.errors], [0, 0, 0, 0])
-    const source = path.join(next, 'a.jpg'), copy = path.join(next, 'picked', 'a.jpg')
+    const source = path.join(next, 'a.jpg'), copy = path.join(next, 'MyPhotoMap_picked', 'a.jpg')
     const photo = rowByKey(source)
     assert.deepEqual([photo.id, photo.portfolioPick, photo.placeOverride], [row.id, 1, '山里'])
     assert.equal(db.prepare('SELECT photoId FROM album_photos WHERE albumId=?').pluck().get(album), row.id)
     assert.equal(db.prepare('SELECT coverPhotoId FROM albums WHERE id=?').pluck().get(album), row.id)
-    assert.notEqual(rowByKey(copy).id, row.id)
-    assert.equal(rowByKey(copy).portfolioPick, null)
-    assert.deepEqual(links(), before)
-    assert.deepEqual(await pickDetails(), { groups: [], hasRecords: true })
+    assert.equal(rowByKey(copy), undefined)
+    assert.deepEqual(links(), [{ ...before[0] as object, source: normalizeKey(source), target: normalizeKey(copy) }])
+    assert.equal((await pickDetails()).groups[0].items[0].id, row.id)
     for (const f of [source, copy]) {
       assert.deepEqual(fs.readFileSync(f), bytes)
       assert.equal(fs.statSync(f, { bigint: true }).ino, ino)
@@ -292,8 +291,8 @@ describe('扫描移动检测', () => {
     }
     await scanOnce(lib, undefined, 1)
     const rows = db.prepare('SELECT ' + pickColumns).all() as Parameters<typeof pickVersion>[0][]
-    fs.mkdirSync(path.join(old, 'picked'))
-    fs.linkSync(path.join(old, 'user.jpg'), path.join(old, 'picked', 'user.jpg'))
+    fs.mkdirSync(path.join(old, 'MyPhotoMap_picked'))
+    fs.linkSync(path.join(old, 'user.jpg'), path.join(old, 'MyPhotoMap_picked', 'user.jpg'))
     const pick = await putPicks({ mode: 'jpeg', photos: rows.map(row => ({ id: row.id, version: pickVersion(row) })) })
     assert.equal(pick.existing, 1)
     assert.equal(pick.added, cases.length - 1)
@@ -301,7 +300,7 @@ describe('扫描移动检测', () => {
     db.prepare('UPDATE pick_sources SET mainStamp=mainStamp || ? WHERE photoId=?').run('0', rowByKey(path.join(old, 'stamp.jpg')).id)
     fs.renameSync(old, next)
     // 把链接挪出图库，换成相同时间和大小的独立副本，原文件的链接数仍为二。
-    const copy = path.join(next, 'picked', 'copy.jpg')
+    const copy = path.join(next, 'MyPhotoMap_picked', 'copy.jpg')
     fs.renameSync(copy, path.join(home.dir, 'aside.jpg'))
     copyFileWithMtime(path.join(next, 'copy.jpg'), copy)
     fs.linkSync(path.join(next, 'extra.jpg'), path.join(home.dir, 'outside.jpg'))
@@ -311,8 +310,27 @@ describe('扫描移动检测', () => {
     for (const row of rows) assert.equal(rowById(row.id), undefined)
     for (const name of cases) {
       assert.ok(rowByKey(path.join(next, name + '.jpg')))
-      assert.ok(rowByKey(path.join(next, 'picked', name + '.jpg')))
+      assert.ok(rowByKey(path.join(next, 'MyPhotoMap_picked', name + '.jpg')))
     }
+  })
+
+  it('同名目录被换成用户新建的目录，移入相同硬链接也不隐藏', { skip: process.platform !== 'win32' }, async () => {
+    const lib = path.join(home.dir, 'replaced-directory')
+    const file = path.join(lib, 'source', 'a.jpg')
+    await makeJpeg(file)
+    await scanOnce(lib, undefined, 1)
+    const row = db.prepare('SELECT ' + pickColumns).get() as Parameters<typeof pickVersion>[0]
+    assert.equal((await putPicks({ mode:'jpeg', photos:[{ id: row.id, version: pickVersion(row) }] })).added, 1)
+    const dir = path.join(lib, 'source', 'MyPhotoMap_picked')
+    const other = path.join(home.dir, 'aside')
+    fs.renameSync(dir, other)
+    fs.mkdirSync(dir)
+    fs.renameSync(path.join(other, 'a.jpg'), path.join(dir, 'a.jpg'))
+    const after = await scanOnce(lib, undefined, 1)
+    assert.deepEqual([after.added, after.moved, after.removed], [1,0,0])
+    assert.equal(rowByKey(file).id, row.id)
+    assert.notEqual(rowByKey(path.join(dir, 'a.jpg')).id, row.id)
+    assert.deepEqual(await pickDetails(), { groups: [], hasRecords: true })
   })
 
   it('同名、同大小、同修改时间的副本（一消失两新增 / 两消失一新增）都不配对', async () => {

@@ -653,6 +653,10 @@ export function prepareDB() {
   })()
   upgradeCaptureTimes(d)
   upgradePickLinks(d)
+  // 旧登记下次核实后再补目录身份，不从同名目录推断归属。
+  const pickCols = new Set((d.prepare("PRAGMA table_info(pick_links)").all() as { name: string }[]).map(c => c.name))
+  for (const col of ['sourceDir', 'targetDir', 'folder', 'folderId'])
+    if (!pickCols.has(col)) d.exec(`ALTER TABLE pick_links ADD COLUMN ` + col + ' TEXT')
   // 列可能在上次中断前就已建好。补标与完成标记一起提交，保留扫描明确写入的 0 / 1。
   if (!existingCols.has('timeFromFile') || !d.prepare("SELECT 1 FROM settings WHERE key = 'fileTimesMarked'").get()) {
     d.transaction(() => {

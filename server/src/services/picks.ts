@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { stat } from 'node:fs/promises'
+import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { PATHS } from '../config'
 import { currentDatabaseId, getDB, getSetting, setSetting } from '../db'
@@ -23,11 +23,20 @@ export function pickVersion(p: Row) {
     p.fileSize, p.lastModified, p.mainStamp, p.rawStamp])).digest('hex')
 }
 
-// 选片夹的位置。没有设置时是每张原图所在文件夹下的 picked
+// 选片夹的位置。没有设置时是每张原图所在文件夹下的 MyPhotoMap_picked
+const besideName = 'MyPhotoMap_picked'
+const besideNames = new Set([besideName.toLowerCase(), 'picked'])
 const FOLDER_KEY = 'pickFolder'
 export const pickFolder = () => getSetting(FOLDER_KEY) || null
 
-/** 改选片夹的位置。只影响以后加入的照片，已有的文件和登记都不动 */
+function checkPickFolder(folder: string) {
+  const roots = getDB().prepare('SELECT DISTINCT scanRoot FROM photos WHERE scanRoot IS NOT NULL').pluck().all() as string[]
+  if (roots.some(root => isAncestorPath(folder, root))) throw new ApiError(400, '不能选择图库文件夹或它的上级文件夹')
+  const own = [PATHS.DATA_DIR, PATHS.THUMBS_BASE_PATH, PATHS.MINI_THUMBS_BASE_PATH, PATHS.PREVIEWS_BASE_PATH, PATHS.SCREEN_PREVIEWS_BASE_PATH]
+  if (own.some(dir => isAncestorPath(path.resolve(dir), folder))) throw new ApiError(400, '不能选择软件存放数据的文件夹')
+}
+
+/** 换存放位置不搬文件。重选已移动的同一目录时，核实后接回原登记。 */
 export async function setPickFolder(value: unknown) {
   if (value === null) {
     setSetting(FOLDER_KEY, '')
@@ -35,13 +44,15 @@ export async function setPickFolder(value: unknown) {
   }
   if (typeof value !== 'string' || !/^[a-z]:[\\/]/i.test(value.trim())) throw new ApiError(400, '请选择本机磁盘上的文件夹')
   const folder = resolveCanonicalPath(value)
-  const roots = getDB().prepare('SELECT DISTINCT scanRoot FROM photos WHERE scanRoot IS NOT NULL').pluck().all() as string[]
-  if (roots.some(root => isAncestorPath(folder, root))) throw new ApiError(400, '不能选择图库文件夹或它的上级文件夹')
-  const own = [PATHS.DATA_DIR, PATHS.THUMBS_BASE_PATH, PATHS.MINI_THUMBS_BASE_PATH, PATHS.PREVIEWS_BASE_PATH, PATHS.SCREEN_PREVIEWS_BASE_PATH]
-  if (own.some(dir => isAncestorPath(path.resolve(dir), folder))) throw new ApiError(400, '不能选择软件存放数据的文件夹')
+  checkPickFolder(folder)
   if (!safePickPath(folder) || !await usablePickFolder(folder).catch(() => false))
     throw new ApiError(400, '无法使用这个文件夹，请选择本机 NTFS 磁盘上的普通文件夹')
-  setSetting(FOLDER_KEY, folder)
+  // 用户明确重选了同一个已移动的根，允许核实旧登记的相对路径，不遍历图库外。
+  const plan = await planPickMoves([], undefined, folder)
+  getDB().transaction(() => {
+    applyPickMoves(plan, new Map())
+    setSetting(FOLDER_KEY, folder)
+  })()
   return folder
 }
 
@@ -50,12 +61,12 @@ export async function setPickFolder(value: unknown) {
 function placeOf(source: string, folder: string | null) {
   const dir = folder ?? path.posix.dirname(source)
   return {
-    target: folder ? `${folder}/${source.slice(3)}` : `${dir}/picked/${path.posix.basename(source)}`,
+    target: folder ? `${folder}/${source.slice(3)}` : `${dir}/${besideName}/${path.posix.basename(source)}`,
     keep: dir.split('/').length - 1,
   }
 }
 
-type Planned = { id: string; source: string; stamp: string; target: string; keep: number }
+type Planned = { existingOnly?: boolean; id: string; source: string; stamp: string; target: string; keep: number }
 type Problem = { id: string; name: string; reason: string }
 const nameOf = (file: string) => file.split('/').slice(-2).join('/')
 const identity = (stamp: string) => stamp.split(':').slice(0, 2).join(':')
@@ -70,6 +81,17 @@ export function planPicks(body: any) {
   const find = getDB().prepare(`SELECT p.id,p.storageKey,p.rawKey,p.scanRoot,p.fileSize,p.lastModified,
     s.mainStamp,s.rawStamp,EXISTS(SELECT 1 FROM trash WHERE photoId=p.id) AS trashed
     FROM photos p LEFT JOIN pick_sources s ON p.id=s.photoId WHERE p.id=?`)
+  const previous = getDB().prepare('SELECT * FROM pick_links WHERE source=? AND identity=? ORDER BY target')
+  function destination(source: string, stamp: string) {
+    const next = placeOf(source, folder)
+    // 目录搬过家，指定根下面的镜像仍是原来的层级。只复用已存在的链接，不在旧路径补建。
+    for (const row of previous.all(source, identity(stamp)) as Registered[]) {
+      if (row.target === next.target || !safePickPath(row.target) || !sameDestination(row, folder)) continue
+      const info = fileInfo(row.target)
+      if (info && pickStamp(info) === stamp) return { ...next, target: row.target, existingOnly: true }
+    }
+    return next
+  }
   const files: Planned[] = [], problems: Problem[] = []
   const seen = new Set<string>()
   for (const item of body.photos) {
@@ -89,7 +111,7 @@ export function planPicks(body: any) {
       fail('无法确认原片所在的文件夹')
       continue
     }
-    if (path.posix.basename(path.posix.dirname(main)).toLowerCase() === 'picked' || (folder && isPhotoInFolder(main, folder))) {
+    if (besideNames.has(path.posix.basename(path.posix.dirname(main)).toLowerCase()) || (folder && isPhotoInFolder(main, folder))) {
       fail('照片本来就在选片夹里')
       continue
     }
@@ -98,17 +120,56 @@ export function planPicks(body: any) {
     if (!p.mainStamp || (pair && !p.rawStamp)) { fail('请重新扫描图库，核实原片'); continue }
     // 只在没有配对文件时用现有格式。此后即使打开、创建失败也绝不改选另一份。
     const chosen: Planned[] = []
-    if (!pair || mode !== 'raw') chosen.push({ id, source: main, stamp: p.mainStamp, ...placeOf(main, folder) })
-    if (pair && mode !== 'jpeg') chosen.push({ id, source: pair, stamp: p.rawStamp!, ...placeOf(pair, folder) })
+    if (!pair || mode !== 'raw') chosen.push({ id, source: main, stamp: p.mainStamp, ...destination(main, p.mainStamp) })
+    if (pair && mode !== 'jpeg') chosen.push({ id, source: pair, stamp: p.rawStamp!, ...destination(pair, p.rawStamp!) })
     if (chosen.some(f => !safePickPath(f.target))) { fail('选片夹里的路径过长'); continue }
     files.push(...chosen)
   }
   return { files, problems }
 }
 
-type Registered = { source: string; target: string; identity: string; managed: number }
+type Registered = {
+  source: string; target: string; identity: string; managed: number
+  sourceDir?: string | null; targetDir?: string | null; folder?: string | null; folderId?: string | null
+}
+
+function fileInfo(file: string) {
+  try { return statSync(file, { bigint: true }) } catch { return null }
+}
+
+// 同盘改名/移动目录保留目录文件号。创建时间再防一次文件号复用。
+function directoryId(dir: string) {
+  const st = fileInfo(dir)
+  return st?.isDirectory() && st.ino ? [st.dev, st.ino, st.birthtimeNs].join(':') : null
+}
+
+function savedFolder(row: Registered) {
+  if (row.folder != null) return row.folder
+  // 升级前的两种去向只按完整路径结构还原。
+  const { source, target } = row
+  const parent = path.posix.dirname(target)
+  if (besideNames.has(path.posix.basename(parent).toLowerCase()) &&
+      path.posix.dirname(parent) === path.posix.dirname(source) &&
+      path.posix.basename(source) === path.posix.basename(target)) return ''
+  return target.endsWith(source.slice(2)) ? target.slice(0, -source.slice(2).length) : null
+}
+
+function sameDestination(row: Registered, folder: string | null) {
+  const root = savedFolder(row)
+  if (root == null) return false
+  if (!folder) return root === ''
+  return !!root && pathCompareKey(root) === pathCompareKey(folder) && isPhotoInFolder(row.target, folder)
+}
 async function verified<T extends Registered>(rows: T[]) {
   const valid: T[] = []
+  const seen = new Map<string, string | null>()
+  function matches(file: string, expected?: string | null) {
+    if (!expected) return true
+    const dir = path.posix.dirname(file)
+    if (!seen.has(dir)) seen.set(dir, directoryId(dir))
+    return seen.get(dir) === expected
+  }
+  rows = rows.filter(r => matches(r.source, r.sourceDir) && matches(r.target, r.targetDir))
   await windowsLinks(rows.map(r => ({ source: r.source, target: r.target, stamp: r.identity })), false, (i, state) => {
     if (state === 'same') valid.push(rows[i])
   })
@@ -216,43 +277,130 @@ export async function pickScanFilter(paths: string[]) {
   return { skip, noMove }
 }
 
-// 仅供扫描识别整目录移动。只从移动候选中扣除核实过的随行链接，
-// 不跳过第二遍入库，也不改变登记。用户预先建好的硬链接（managed=0）不能扣除。
-type MoveCheck = { id: string; previous: string; added: [string, string] }
-export async function movedPickTargets(candidates: MoveCheck[]) {
-  const excluded = new Set<string>()
-  if (process.platform !== 'win32' || !candidates.length) return excluded
-  const find = getDB().prepare(`SELECT l.identity, s.mainStamp FROM pick_links l
-    JOIN photos p ON p.storageKey=l.source JOIN pick_sources s ON s.photoId=p.id
-    WHERE p.id=? AND l.source=? AND l.target=? AND l.managed=1`)
-  const checks: Registered[] = []
-  for (const { id, previous, added } of candidates) {
-    const source = added.find(file => added.includes(placeOf(file, null).target))
-    if (!source || !safePickPath(source) || !safePickPath(previous) ||
-        path.posix.basename(path.posix.dirname(source)).toLowerCase() === 'picked') continue
-    const target = placeOf(source, null).target
-    if (!safePickPath(target)) continue
-    const row = find.get(id, previous, placeOf(previous, null).target) as { identity: string; mainStamp: string } | undefined
-    if (!row || identity(row.mainStamp) !== row.identity) continue
-    // 扫描时的完整身份也要吻合。还有其他硬链接时，不认定只有这一对。
-    const files = await Promise.all(added.map(file => stat(file, { bigint: true }).catch(() => null)))
-    if (!files.every(info => info?.nlink === 2n && pickStamp(info) === row.mainStamp)) continue
-    checks.push({ source, target, identity: row.identity, managed: 1 })
+type Move = Registered & { old: Registered; photoId: string; raw: boolean }
+type PickMoves = { links: Move[]; sources: Map<string, string | null> }
+
+function missing(file: string) {
+  try { statSync(file); return false } catch (e: any) { return e.code === 'ENOENT' }
+}
+
+// 只在第一遍列出的文件里找移动的目录。重选指定根时只检查登记的相对路径。
+// 目录身份区分同一份内容的两个文件名，文件身份再和加入时及上次扫描的记录交叉核对。
+export async function planPickMoves(files: string[], root?: string, chosen?: string): Promise<PickMoves> {
+  const plan: PickMoves = { links: [], sources: new Map() }
+  if (process.platform !== 'win32') return plan
+  const db = getDB()
+  const rows = db.prepare(`SELECT l.*, p.id, p.storageKey, p.rawKey, s.mainStamp, s.rawStamp
+    FROM pick_links l JOIN photos p ON l.source IN (p.storageKey,p.rawKey)
+    JOIN pick_sources s ON s.photoId=p.id WHERE l.managed=1`).all() as (Registered & Row)[]
+  if (!rows.length) return plan
+  const listing = new Map<string, string[]>()
+  const names = new Set(rows.map(r => path.posix.basename(r.source)))
+  for (const f of files) {
+    const name = path.basename(f)
+    if (!names.has(name)) continue
+    if (!listing.has(name)) listing.set(name, [])
+    listing.get(name)!.push(normalizeKey(f))
   }
-  try {
-    for (const link of await verified(checks)) excluded.add(link.target)
-  } catch { console.warn('[Scan] 未能核实随行选片链接，不参与移动配对') }
-  return excluded
+  const dirs = new Map<string, string | null>()
+  function dirId(dir: string) {
+    if (!dirs.has(dir)) dirs.set(dir, directoryId(dir))
+    return dirs.get(dir)
+  }
+  function locate(file: string, dir: string | null | undefined) {
+    const parent = path.posix.dirname(file)
+    if (!dir || dirId(parent) === dir) return file
+    if (!root || !isPhotoInFolder(file, root) || !missing(parent)) return null
+    const matches = listing.get(path.posix.basename(file))?.filter(f => dirId(path.posix.dirname(f)) === dir)
+    return matches?.length === 1 ? matches[0] : null
+  }
+  const checks: Move[] = []
+  const roots = new Map<string, boolean>()
+  const collision = db.prepare('SELECT 1 FROM pick_links WHERE source=? AND target=?')
+  for (const old of rows) {
+    if (!safePickPath(old.source) || !safePickPath(old.target)) continue
+    const raw = old.source === old.rawKey
+    const stamp = raw ? old.rawStamp : old.mainStamp
+    let folder = savedFolder(old)
+    if (folder == null || (chosen && (!folder || !old.folderId || old.folderId !== dirId(chosen)))) continue
+    const source = locate(old.source, old.sourceDir)
+    const target = chosen && folder && isPhotoInFolder(old.target, folder)
+      ? chosen + old.target.slice(folder.length) : locate(old.target, old.targetDir)
+    if (source === old.source && target === old.target && old.sourceDir && old.targetDir) continue
+    const sourceGone = !!root && isPhotoInFolder(old.source, root) && missing(old.source)
+    // 仅剩目标文件时也不能把选片认作原图。已经核实过原目录的记录只接受这个目录。
+    if (sourceGone && old.sourceDir) {
+      const next = source && fileInfo(source)
+      const main = source && next && pickStamp(next) === stamp
+        ? path.posix.dirname(source) + '/' + path.posix.basename(old.storageKey) : null
+      const prior = plan.sources.get(old.storageKey)
+      plan.sources.set(old.storageKey, prior === undefined || prior === main ? main : null)
+    }
+    if (!source || !target || !safePickPath(source) || !safePickPath(target) || source === target) continue
+    const changed = source !== old.source || target !== old.target
+    if (!stamp || identity(stamp) !== old.identity) continue
+    if (changed && (!old.sourceDir || !old.targetDir || collision.get(source, target))) continue
+    if (source !== old.source && !sourceGone) continue
+    if (target !== old.target) {
+      if (!missing(path.posix.dirname(old.target)) || dirId(path.posix.dirname(target)) !== old.targetDir) continue
+      if (folder) {
+        // 指定根和原片共同移动时，根以下镜像仍保留旧层级。
+        const suffix = old.target.slice(folder.length)
+        if (!isPhotoInFolder(old.target, folder) || !target.endsWith(suffix)) continue
+        const next = target.slice(0, -suffix.length)
+        if (!old.folderId || dirId(next) !== old.folderId || !missing(folder)) continue
+        if (!roots.has(next)) {
+          try { checkPickFolder(next); roots.set(next, true) }
+          catch { roots.set(next, false) }
+        }
+        if (!roots.get(next)) continue
+        folder = next
+      }
+    }
+    const info = fileInfo(source)
+    if (!info || pickStamp(info) !== stamp || (changed && info.nlink !== 2n)) continue
+    if (raw && changed) {
+      const main = fileInfo(path.posix.dirname(source) + '/' + path.posix.basename(old.storageKey))
+      if (!main || pickStamp(main) !== old.mainStamp) { plan.sources.set(old.storageKey, null); continue }
+    }
+    checks.push({ old, photoId: old.id, raw, source, target, folder, identity: old.identity, managed: 1 })
+  }
+  const indexed = indexedAmong(new Set(checks.map(r => pathCompareKey(r.target))))
+  try { plan.links = await verified(checks.filter(r => !indexed.has(pathCompareKey(r.target)))) }
+  catch { console.warn('[Scan] 未能核实选片位置，保留原登记') }
+  return plan
+}
+
+// 调用者在照片路径更新的同一事务内执行。未配对的照片不改登记，第二遍仍正常收录。
+export function applyPickMoves(plan: PickMoves, moves: Map<string, { main: string; raw?: string }>) {
+  const skip = new Set<string>()
+  if (!plan.links.length) return skip
+  const update = getDB().prepare(`UPDATE pick_links SET source=?,target=?,sourceDir=?,targetDir=?,folder=?,folderId=?
+    WHERE source=? AND target=? AND identity=? AND managed=1`)
+  for (const { old, photoId, raw, source, target, folder, identity } of plan.links) {
+    const pair = moves.get(photoId)
+    if (source !== old.source && (raw ? pair?.raw : pair?.main) !== source) continue
+    const from = directoryId(path.posix.dirname(source)), to = directoryId(path.posix.dirname(target))
+    if (!from || !to || (old.sourceDir && old.sourceDir !== from) || (old.targetDir && old.targetDir !== to)) continue
+    const result = update.run(source, target, from, to, folder, folder ? directoryId(folder) : null,
+      old.source, old.target, identity)
+    if (!result.changes) continue
+    if (old.folder && folder && folder !== old.folder && pickFolder() === old.folder)
+      setSetting(FOLDER_KEY, folder)
+    skip.add(target)
+  }
+  return skip
 }
 
 /** 图库换了位置：登记里的路径跟着换，已加入的标记和扫描去重才接得上。选片夹在图库里面时也一起换 */
 export function movePickPaths(moved: (file: string) => string | null) {
   const db = getDB()
   const rows = db.prepare('SELECT * FROM pick_links').all() as Registered[]
-  const put = db.prepare('UPDATE OR REPLACE pick_links SET source=?,target=? WHERE source=? AND target=?')
+  const put = db.prepare('UPDATE OR REPLACE pick_links SET source=?,target=?,folder=? WHERE source=? AND target=?')
   for (const r of rows) {
     const source = moved(r.source), target = moved(r.target)
-    if (source || target) put.run(source ?? r.source, target ?? r.target, r.source, r.target)
+    const folder = savedFolder(r)
+    if (source || target) put.run(source ?? r.source, target ?? r.target, folder ? moved(folder) ?? folder : folder, r.source, r.target)
   }
   const folder = pickFolder()
   const next = folder && moved(folder)
@@ -267,18 +415,25 @@ const reasons: Record<Exclude<LinkState,'new'|'same'>,string> = {
 export async function putPicks(body: unknown, signal?: AbortSignal) {
   if (hasActiveTask(['scan','delete'])) throw new ApiError(409, '扫描或删除结束后才能加入')
   const { files, problems } = planPicks(body)
-  const save = getDB().prepare(`INSERT INTO pick_links(source,target,identity,managed) VALUES(?,?,?,?)
+  const folder = pickFolder()
+  const save = getDB().prepare(`INSERT INTO pick_links(source,target,identity,managed,sourceDir,targetDir,folder,folderId)
+    VALUES(?,?,?,?,?,?,?,?)
     ON CONFLICT(source,target) DO UPDATE SET identity=excluded.identity,
-    managed=CASE WHEN identity=excluded.identity THEN MAX(managed,excluded.managed) ELSE excluded.managed END`)
+    sourceDir=excluded.sourceDir,targetDir=excluded.targetDir,folder=excluded.folder,folderId=excluded.folderId,
+    managed=CASE WHEN identity=excluded.identity
+      AND (sourceDir IS NULL OR sourceDir=excluded.sourceDir) AND (targetDir IS NULL OR targetDir=excluded.targetDir)
+      THEN MAX(managed,excluded.managed) ELSE excluded.managed END`)
   let added = 0, existing = 0
   try {
     // 已入库（包括垃圾桶）的同名目标即使暂时不可见，也不能借选片重新创建。
     const indexed = indexedAmong(new Set(files.map(f => pathCompareKey(f.target))))
-    const checks = files.map(f => ({ ...f, existingOnly: indexed.has(pathCompareKey(f.target)) }))
+    const checks = files.map(f => ({ ...f, existingOnly: f.existingOnly || indexed.has(pathCompareKey(f.target)) }))
     await windowsLinks(checks, true, (i, state) => {
       const { id, source, target, stamp } = files[i]
       if (state === 'new' || state === 'same') {
-        save.run(source, target, identity(stamp), Number(state === 'new'))
+        save.run(source, target, identity(stamp), Number(state === 'new'),
+          directoryId(path.posix.dirname(source)), directoryId(path.posix.dirname(target)),
+          folder ?? '', folder ? directoryId(folder) : null)
         if (state === 'new') added++
         else existing++
       } else problems.push({ id, name: nameOf(source), reason: reasons[state] })

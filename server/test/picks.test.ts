@@ -38,7 +38,7 @@ function choose(...names: string[]) {
   return { mode: 'raw', photos }
 }
 // 原图旁的去向
-const beside = (p: string) => file(p).replace(/[^/]+$/, 'picked/$&')
+const beside = (p: string) => file(p).replace(/[^/]+$/, 'MyPhotoMap_picked/$&')
 test('选片夹的格式看已核实的文件，不受当前偏好影响；画廊按照片去重', async () => {
   const { pickDetails, pickMode, pickFormat, picked, pickedLabel } = await import('../../web/src/composables/picks')
   const item = { id: 'one', key: 'a', raw: '001.ARW' }
@@ -91,15 +91,15 @@ test('只在同一卷的文件号也一致时认作同一文件，收到中止�
     if (i === 3) stop.abort()
   }, stop.signal))
   assert.deepEqual(seen, ['changed', 'changed', 'changed', 'new'])
-  assert.deepEqual(fs.readdirSync(file('abort/picked')), ['a.JPG'])
+  assert.deepEqual(fs.readdirSync(file('abort/MyPhotoMap_picked')), ['a.JPG'])
   assert.deepEqual(fs.readFileSync(source), image)
 })
 
 test('只放入选择的文件，重扫、重启和冲突后不覆盖、不改选、不吞掉已有照片', { skip: process.platform !== 'win32' }, async () => {
   prepareDB()
   for (const p of ['A/1.JPG','A/1.ARW','A/2.JPG','A/2.ARW','B/1.JPG','B/1.ARW','B/3.JPG','B/4.ARW',
-    'C/1.JPG','A/Picked/mine.JPG','D/1.JPG','D/1.ARW','D/picked/1.arw','E/2.JPG','F/3.JPG']) make(p)
-  const prior = file('E/picked/2.JPG')
+    'C/1.JPG','A/Picked/mine.JPG','D/1.JPG','D/1.ARW','D/MyPhotoMap_picked/1.arw','E/2.JPG','F/3.JPG']) make(p)
+  const prior = file('E/MyPhotoMap_picked/2.JPG')
   fs.mkdirSync(path.dirname(prior))
   fs.linkSync(file('E/2.JPG'),prior)
   fs.utimesSync(file('C/1.JPG'), 1700000000, 1700000000.0008)
@@ -128,7 +128,7 @@ test('只放入选择的文件，重扫、重启和冲突后不覆盖、不改�
   assert.match(oldScan.problems[0].reason,/重新扫描/)
   getDB().prepare('INSERT INTO trash(photoId,addedAt) VALUES(?,?)').run(cid,new Date().toISOString())
   assert.match((await putPicks(choose('C/1.JPG'))).problems[0].reason,/垃圾桶/)
-  assert(!fs.existsSync(file('C/picked')))
+  assert(!fs.existsSync(file('C/MyPhotoMap_picked')))
   assert.match(planPicks(choose('A/Picked/mine.JPG')).problems[0].reason,/选片夹/)
   for (const [mode,n,count] of [['raw',5,4],['jpeg',5,1],['both',8,4]] as const) {
     const {files} = planPicks({ ...request, mode })
@@ -141,15 +141,15 @@ test('只放入选择的文件，重扫、重启和冲突后不覆盖、不改�
   assert.deepEqual(await putPicks({...request,mode:'both'}),{added:0,existing:8,problems:[]})
   for (const {source,target} of planPicks({...request,mode:'both'}).files) {
     const s = fs.statSync(source,{bigint:true})
-    assert.equal(target,source.replace(/[^/]+$/,'picked/$&'))
+    assert.equal(target,source.replace(/[^/]+$/,'MyPhotoMap_picked/$&'))
     assert.equal(s.nlink,2n)
     assert.equal(pickStamp(s),pickStamp(fs.statSync(target,{bigint:true})))
     assert.deepEqual(fs.readFileSync(source), source.endsWith('.ARW') ? raw : image)
   }
-  assert(!fs.existsSync(file('C/picked')))
+  assert(!fs.existsSync(file('C/MyPhotoMap_picked')))
   const conflict = await putPicks(choose('D/1.JPG'))
   assert.match(conflict.problems[0].reason,/同名/)
-  assert(!fs.existsSync(file('D/picked/1.JPG')))
+  assert(!fs.existsSync(file('D/MyPhotoMap_picked/1.JPG')))
   const partial = await putPicks(choose('D/1.JPG','B/1.JPG'))
   assert.equal(partial.problems.length,1)
   assert.equal(partial.existing,1)
@@ -159,12 +159,20 @@ test('只放入选择的文件，重扫、重启和冲突后不覆盖、不改�
   getDB().prepare('UPDATE pick_links SET managed=1 WHERE source=?').run(file('E/2.JPG'))
   assert.equal((await pickScanFilter([prior])).skip.size,0)
   fs.mkdirSync(file('unused'))
-  fs.symlinkSync(file('unused'),file('F/picked'),'junction')
+  fs.symlinkSync(file('unused'),file('F/MyPhotoMap_picked'),'junction')
   assert.equal((await putPicks(choose('F/3.JPG'))).problems.length,1)
   assert.deepEqual(fs.readdirSync(file('unused')),[])
   const f = file('C/1.JPG')
   await windowsLinks([{source:f,target:beside('C/1.JPG'),stamp:'1:2:3:4'}],true,(_,s)=>assert.equal(s,'changed'))
-  assert(!fs.existsSync(file('C/picked')))
+  assert(!fs.existsSync(file('C/MyPhotoMap_picked')))
+  // 在临时库中模拟早期目录，保留自建文件夹里的其他文件。
+  for (const dir of ['A','B','E']) {
+    const old = file(dir + '/picked')
+    if (!fs.existsSync(old)) fs.mkdirSync(old)
+    const current = file(dir + '/MyPhotoMap_picked')
+    for (const entry of fs.readdirSync(current)) fs.renameSync(path.join(current, entry), path.join(old, entry))
+  }
+  getDB().prepare('UPDATE photos SET storageKey=? WHERE storageKey=?').run(file('E/picked/2.JPG'), prior)
   // 早期登记没有去向：升级后补成原图旁的 picked，标记和重扫去重照旧
   getDB().exec(`ALTER TABLE pick_links RENAME TO recent;
     CREATE TABLE pick_links (source TEXT PRIMARY KEY, identity TEXT NOT NULL, managed INTEGER NOT NULL);
@@ -173,6 +181,8 @@ test('只放入选择的文件，重扫、重启和冲突后不覆盖、不改�
   prepareDB()
   // 5 张选中的加上 E/2。两种格式都放入的只算一张
   assert.equal((await pickStatus()).length,6)
+  assert.equal((await putPicks(choose('A/1.JPG'))).existing, 1)
+  assert.equal(fs.readdirSync(file('A/MyPhotoMap_picked')).length, 0)
   const again = await scanOnce(lib,undefined,2)
   assert.deepEqual([again.added,again.moved,again.cleaned,again.errors],[0,0,0,0])
   assert.deepEqual(rows().map(p=>p.id).sort(),before)
@@ -232,7 +242,7 @@ test('指定同盘文件夹：按原层级分开存放，不覆盖、不越界�
   const both = { ...choose('A/Trip/1.JPG','B/Trip/1.JPG'), mode: 'both' }
   assert.deepEqual(await putPicks(both), { added: 3, existing: 0, problems: [] })
   assert.deepEqual(await putPicks(both), { added: 0, existing: 3, problems: [] })
-  assert(fs.existsSync(beside('A/Trip/1.JPG')) && !fs.existsSync(file('B/Trip/picked')))
+  assert(fs.existsSync(beside('A/Trip/1.JPG')) && !fs.existsSync(file('B/Trip/MyPhotoMap_picked')))
   for (const p of ['A/Trip/1.JPG','B/Trip/1.JPG','B/Trip/1.ARW'])
     assert.equal(fs.statSync(file(p)).ino, fs.statSync(inFolder(p)).ino, p)
   assert.equal((await pickStatus()).length, 2)
@@ -313,5 +323,62 @@ test('指定同盘文件夹：按原层级分开存放，不覆盖、不越界�
   assert.equal((await pickStatus()).length, 2)
   const after = await scanOnce(moved, undefined, 2)
   assert.deepEqual([after.added, after.moved, after.cleaned], [0, 0, 0])
+  const repeat = rows().filter(p => both.photos.some(q => q.id === p.id)).map(p => ({ id: p.id, version: pickVersion(p) }))
+  assert.deepEqual(await putPicks({ mode: 'both', photos: repeat }), { added: 0, existing: 3, problems: [] })
   assert.equal(await setPickFolder(null), null)
 })
+
+for (const scenario of ['原图旁', '原图旁移选片', '库外移原图', '库外移选片', '库内移原图', '库内移选片', '共同移动']) {
+  test('保留原图与选片登记：' + scenario, { skip: process.platform !== 'win32' }, async () => {
+    prepareDB()
+    const db = getDB()
+    db.exec('DELETE FROM pick_links; DELETE FROM photos')
+    const root = file(scenario), original = root + '/trip'
+    const outside = scenario.startsWith('库外')
+    const beside = scenario.startsWith('原图旁')
+    const moveSource = !scenario.endsWith('移选片')
+    const moveTarget = scenario.endsWith('移选片')
+    const folder = (outside ? home.dir.replaceAll('\\','/') + '/' + scenario : original) + '/selected'
+    for (const ext of ['JPG', 'ARW']) make(scenario + '/trip/album/a.' + ext)
+    if (!beside) fs.mkdirSync(folder, { recursive: true })
+    await scanOnce(root, undefined, 1)
+    await setPickFolder(beside ? null : folder)
+    const id = rows()[0].id
+    const now = new Date().toISOString()
+    const album = db.prepare('INSERT INTO albums(name,coverPhotoId,createdAt,updatedAt) VALUES(?,?,?,?)').run('旅行',id,now,now).lastInsertRowid
+    db.prepare('INSERT INTO album_photos(albumId,photoId,mode,addedAt) VALUES(?,?,1,?)').run(album,id,now)
+    db.prepare('UPDATE photos SET portfolioPick=1,placeOverride=? WHERE id=?').run('湖畔',id)
+    const add = () => putPicks({ mode: 'both', photos: [{ id, version: pickVersion(rows()[0]) }] })
+    assert.equal((await add()).added, 2)
+    const old = scenario === '共同移动' ? original : moveTarget ? (beside ? original + '/album/MyPhotoMap_picked' : folder) : original + '/album'
+    fs.renameSync(old, old + '2')
+    const next = (value: string) => value.startsWith(old + '/') || value === old ? old + '2' + value.slice(old.length) : value
+    const first = await scanOnce(root, undefined, 1)
+    assert.deepEqual([first.moved,first.added,first.removed,first.errors], [Number(moveSource),0,0,0])
+    if (outside && moveTarget) {
+      assert.equal((await pickDetails()).groups.length, 0)
+      assert.equal((await add()).problems.length, 2)
+      await setPickFolder(next(folder))
+    }
+    assert.equal(pickFolder(), beside ? null : next(folder))
+    const again = await scanOnce(root, undefined, 1)
+    assert.deepEqual([again.moved,again.added,again.removed,again.errors], [0,0,0,0])
+    const src = next(original + '/album/a.JPG')
+    assert.deepEqual(rows().map(p => [p.id,p.storageKey,p.rawKey]), [[id,src,src.replace('.JPG','.ARW')]])
+    assert.ok(db.prepare(`SELECT 1 FROM albums a JOIN album_photos ap ON ap.albumId=a.id
+      JOIN photos p ON ap.photoId=p.id WHERE a.id=? AND p.id=? AND a.coverPhotoId=p.id AND ap.mode=1
+      AND p.portfolioPick=1 AND p.placeOverride='湖畔'`).get(album,id))
+    const { groups } = await pickDetails()
+    assert.equal(groups.length, 1)
+    assert.deepEqual(groups[0].items.map(i => [i.id,i.jpg,i.raw]), [[id,'a.JPG','a.ARW']])
+    assert.deepEqual(await add(), { added:0, existing:2, problems:[] })
+    for (const [ext,bytes] of [['JPG',image],['ARW',raw]] as const) {
+      const file = src.replace('JPG',ext)
+      const target = groups[0].folder + '/a.' + ext
+      assert.equal(fs.statSync(file).nlink, 2)
+      assert.equal(fs.statSync(file,{bigint:true}).ino, fs.statSync(target,{bigint:true}).ino)
+      assert.deepEqual(fs.readFileSync(file),bytes)
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) FROM pick_links').pluck().get(),2)
+  })
+}
