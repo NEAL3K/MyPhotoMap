@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { getDB } from '../db'
+import { withAlbumFilterRewrites } from './albumMoves'
 import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { takenMs } from './days'
@@ -124,7 +125,7 @@ type SourceGroup = { id: number; lat: number; lng: number; startTime: string | n
 
 export function fillPlaces(items: FillItem[]): FillResult {
   const db = getDB()
-  return db.transaction(() => {
+  return withAlbumFilterRewrites(() => {
     const ids = items.flatMap((i) => i.photoIds)
     const rows = load(ids)
     const previous = ids.map((id) => stateOf(rows.get(id)!))
@@ -189,7 +190,7 @@ export function fillPlaces(items: FillItem[]): FillResult {
     previous[0].manualRevision = manualRevision(load(ids))
     rememberFill(previous, undo)
     return { updated, previous, albumsChanged }
-  })()
+  })
 }
 
 /** 撤销：按 fillPlaces 返回的 previous 原样放回 */
@@ -215,7 +216,7 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albums
       placeGroupId: x.placeGroupId ?? null,
     }
   })
-  return getDB().transaction(() => {
+  return withAlbumFilterRewrites(() => {
     const { undo, pending } = takeFill(raw)
     const ids = states.map((s) => s.id)
     const rows = load(ids)
@@ -235,7 +236,7 @@ export function restoreFills(raw: unknown): { updated: PhotoPlacePatch[]; albums
     const updated = placePatches(ids)
     const albumsChanged = restoreGroupFilters(undo, rows, states, updated, createdBy, pending)
     return { updated, albumsChanged }
-  })()
+  })
 }
 
 function readArea(raw: unknown): string | null {

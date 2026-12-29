@@ -2,6 +2,7 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import type Database from 'better-sqlite3'
 import { getOpenDB } from '../db'
+import { withAlbumFilterRewrites, rewriteAlbumFilter } from './albumMoves'
 import { normalizeKey } from '../utils/keys'
 import { folderCompareKey, normalizeFolderPath, resolveCanonicalPath, samePath, folderDisplayName } from '../utils/folderPath'
 import { isAncestorPath } from '../utils/scanRoot'
@@ -172,7 +173,7 @@ function remapFolderList(list: unknown, oldRoot: string, newRoot: string): { nex
 function remapFilterFolders(db: Database.Database, oldRoot: string, newRoot: string) {
   for (const table of ['albums', 'dismissed_suggestions'] as const) {
     const rows = db.prepare(`SELECT id, filter FROM ${table} WHERE filter IS NOT NULL`).all() as { id: number; filter: string }[]
-    const upd = db.prepare(`UPDATE ${table} SET filter = ? WHERE id = ?`)
+    const upd = db.prepare('UPDATE dismissed_suggestions SET filter = ? WHERE id = ?')
     for (const r of rows) {
       let f: any
       try {
@@ -183,7 +184,8 @@ function remapFilterFolders(db: Database.Database, oldRoot: string, newRoot: str
       const m = f && typeof f === 'object' ? remapFolderList(f.folders, oldRoot, newRoot) : null
       if (m?.changed) {
         f.folders = m.next
-        upd.run(JSON.stringify(f), r.id)
+        if (table === 'albums') rewriteAlbumFilter(r.id, JSON.stringify(f), false)
+        else upd.run(JSON.stringify(f), r.id)
       }
     }
   }
@@ -203,7 +205,7 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
 
   const { db, oldRoot, newRoot } = p
 
-  const run = db.transaction(() => {
+  const relocated = withAlbumFilterRewrites(() => {
     const rows = db
       .prepare('SELECT id, storageKey, originalUrl, rawKey FROM photos WHERE scanRoot = ?')
       .all(oldRoot) as PhotoPaths[]
@@ -241,7 +243,6 @@ export async function applyRelocate(oldRootIn: string, newRootIn: string): Promi
     if (people?.changed) setPeopleFolders(people.next)
     return rows.length
   })
-  const relocated = run()
 
   // 文件夹名称不同会影响「修图文件夹」判定，路径改了之后重算；占用统计也要重算
   try {

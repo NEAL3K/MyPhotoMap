@@ -43,8 +43,8 @@
     <AlbumSplitDialog v-if="splitAction && album" :album="album" :ids="pickedIds" :action="splitAction" :total="photos.length"
       @close="splitAction = null" @done="onSplitDone" />
 
-    <!-- 已移出照片侧栏：支持查看和一键放回 -->
-    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @restored="onRestored" />
+    <!-- 按次查看并撤销移出或移动 -->
+    <AlbumRemovedDrawer v-if="removedOpen && album" :album="album" @close="removedOpen = false" @undone="onUndone" />
 
     <AlbumToast :notice="notice" variant="album" />
 
@@ -89,7 +89,7 @@ import { ui, photoUnit, isEnglish } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../../stores/photos'
-import type { AlbumSummary } from '../../utils/albumsApi'
+import { undoAlbumMove, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
 import AlbumDescription from './AlbumDescription.vue'
@@ -134,7 +134,7 @@ function openMenu() {
 const splitting = ref(false)
 const picked = ref<ReadonlySet<string>>(new Set())
 const splitAction = ref<'move' | 'copy' | null>(null)
-const { notice, notify } = useNotice()
+const { notice, notify, clear } = useNotice()
 
 function startSplit() {
   anchorId = null
@@ -187,14 +187,34 @@ function openSplit(action: 'move' | 'copy') {
   if (pickedCount.value) splitAction.value = action
 }
 
-function onSplitDone(target: { name: string; isNew: boolean }, action: 'move' | 'copy', count: number) {
+function onSplitDone(source: number, action: 'move' | 'copy', result: SplitResult) {
+  if (source !== props.album?.id) return
   exitSplit()
-  notify(ui('已把 {0} 张照片{1}{2}「{3}」', count,
+  const { album, changed, created, undo } = result
+  const text = ui('已把 {0} 张照片{1}{2}「{3}」', changed,
     isEnglish.value ? action === 'move' ? 'Moved' : 'Copied' : action === 'move' ? '移到' : '复制到',
-    target.isNew ? isEnglish.value ? 'new album ' : '新相册' : '', target.name))
+    created ? isEnglish.value ? 'new album ' : '新相册' : '', album.name)
+  if (action !== 'move' || !undo) return notify(text)
+  notify(text, false, {
+    label: ui('撤销'),
+    async run() {
+      // 提示淡出时仍可能收到点击。只响应当前这一条，晚到的结果也不盖掉下一次操作。
+      if (notice.value?.id !== id) return
+      clear()
+      try {
+        const { restored, skipped, returnedIds } = await undoAlbumMove(source, undo)
+        if (!notice.value && source === props.album?.id) {
+          onUndone(skipped ? ui('已撤销 {0} 张，跳过 {1} 张。', restored, skipped) : ui('已撤销移动 {0} 张照片', restored), returnedIds)
+        }
+      } catch (e) {
+        if (!notice.value && source === props.album?.id) notify(ui('撤销失败：{0}', (e as Error).message), true)
+      }
+    },
+  })
+  const id = notice.value!.id
 }
 
-// ---- 已移出照片：放回后在照片墙上用琥珀色描边短暂提示重新收进来的照片 ----
+// ---- 仅给实际回到当前相册的照片短暂描边 ----
 const removedOpen = ref(false)
 const removedBtn = ref<HTMLElement | null>(null)
 let pendingPulse = new Set<string>()
@@ -206,15 +226,8 @@ function clearPendingPulse() {
   pendingPulse = new Set()
 }
 
-function onRestored(payload: { returnIds: string[]; clearedCount: number; hasFilter: boolean }) {
-  const { returnIds, clearedCount, hasFilter } = payload
-  if (!hasFilter || returnIds.length === clearedCount) {
-    notify(ui('已放回 {0} 张照片', clearedCount))
-  } else if (returnIds.length === 0) {
-    notify(ui('已清掉 {0} 条移出记录（不符合当前条件，不会回到相册）', clearedCount))
-  } else {
-    notify(ui('已清掉 {0} 条移出记录，{1} 张已回到相册', clearedCount, returnIds.length))
-  }
+function onUndone(text: string, returnIds: string[]) {
+  notify(text)
   clearPendingPulse()
   if (returnIds.length) {
     pendingPulse = new Set(returnIds)
@@ -225,10 +238,12 @@ function onRestored(payload: { returnIds: string[]; clearedCount: number; hasFil
 
 function tryPulseRestored() {
   if (!pendingPulse.size) return
-  const present = props.photos.filter((p) => pendingPulse.has(p.id)).map((p) => p.id)
+  const pending = pendingPulse
+  const present = props.photos.filter((p) => pending.has(p.id)).map((p) => p.id)
   if (!present.length) return
   nextTick(() => {
     requestAnimationFrame(() => {
+      if (pending !== pendingPulse) return
       canvasRef.value?.pulsePhotos(present)
       for (const id of present) pendingPulse.delete(id)
       if (!pendingPulse.size) clearPendingPulse()
@@ -241,6 +256,7 @@ watch(() => props.photos, () => {
 })
 
 watch(() => props.album?.id, () => {
+  clear()
   removedOpen.value = false
   clearPendingPulse()
 })
