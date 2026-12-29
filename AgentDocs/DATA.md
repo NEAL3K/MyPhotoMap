@@ -257,12 +257,13 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 
 **相册移动与移出的撤销记录**（`services/albumMoves.ts`、`albumMoveSchema.ts`，手册见 `docs/albums.md`「内页：已移出的照片」）
 
-- 写入。`split`（移到）和 `albums.ts` 的 `setManual` 经 `beginRemoval`（移出）在同一事务里写 `album_moves`，再由 `saveBatch` 写批次和逐张摘要。只记当时确实是成员的照片。`setManual` 的 upsert 不改已是 -1 的行，重复移出不覆盖原来的证据。时间戳取 `albumWriteTime()`，同一次启动内严格递增，两侧手动记录的 `addedAt` 与 `movedAt` 相同，据此认出这条手动记录仍是这次操作留下的。
-- 失效标记只增不减，改回原值也不复原。持久触发器在两侧 `album_photos` 的这张照片被 UPDATE 或 DELETE 时标 `member`，`photos` 的 id 或 `movePhotoVersion` 列变化、整行删除时标 `photo`，`album_moves` 行被改或删时标 `record`，任一侧相册 `filter` 变化标整次 `filter`，目标相册删除标整次 `target`。每个连接注册的临时触发器 `move_match` 在筛选用到的列变化且两侧之一的匹配结果变了时标 `match`。扫描在同图库内配对挪动只改 `storageKey` 等路径列，不触发失效。`scanRoot` 在版本列里，重新指定位置或扫描根往外扩都会让这些照片标 `photo`。
-- 撤销。`undoSplit` 在写事务里重新 `evaluate`，只还原通过核对的照片，用掉的 `album_moves` 和明细删除。一张都不通过时返回 409，不写入。界面只能提交服务端签发的整次凭据（`signAlbumChange`，密钥按连接随机生成，重启后旧凭据失效，`listMoveBatches` 重新签发）。
+- 写入。`split`（移到）和 `albums.ts` 的 `setManual` 经 `beginRemoval`（移出）在同一事务里写 `album_moves`，再由 `saveBatch` 写批次和逐张摘要。移到只记当时确实是成员的照片。移出记下所有当时不是 -1 的照片，包括命令行排除的非成员，撤销时这类只删掉 -1 行，`listMoveBatches` 用 `excludedIds` 标出。`setManual` 的 upsert 不改已是 -1 的行，重复移出不覆盖原来的证据。时间戳取 `albumWriteTime()`，同一次启动内严格递增，两侧手动记录的 `addedAt` 与 `movedAt` 相同，据此认出这条手动记录仍是这次操作留下的。
+- 失效标记只增不减，改回原值也不复原。持久触发器在两侧 `album_photos` 的这张照片被 UPDATE 或 DELETE 时标 `member`，`photos` 的 id 或 `movePhotoVersion` 列变化、整行删除时标 `photo`，`album_moves` 行被改或删时标 `record`，任一侧相册 `filter` 变化标整次 `filter`，目标相册删除标整次 `target`。每个连接注册的临时触发器 `move_match` 在筛选用到的列变化且两侧之一的匹配结果变了时标 `match`，匹配算不出来（条件损坏）也标。扫描在同图库内配对挪动只改 `storageKey` 等路径列，不触发失效。`scanRoot` 在版本列里，重新指定位置或扫描根往外扩都会让这些照片标 `photo`。
+- 系统同步条件。常用地点增删改（`favoritePlaces.ts` 的 `change`）、填地点和撤销填地点（`placeFill.ts`，经 `placeGroupFilters.ts` 的 `saveFilter`）、重新指定图库位置（`libraryRelocate.ts`）都包在 `withAlbumFilterRewrites` 里，相册条件只能经 `rewriteAlbumFilter` 改写。事务内 `move_match` 先把匹配变化记进 `collectMatchChanges` 的集合，不立即标记。结束前对改写涉及的批次，用改写前的两册条件原文重算旧摘要，与明细一致才换成新摘要并撤掉整次的 `filter` 标记，匹配结果变了的标 `match`，其余对不上的标 `record`。不涉及改写相册的批次，事务内匹配变过的照片一律标 `match`。已失效或缺明细的不补签，写入失败整体回滚。其他入口改 `albums.filter`（相册设置、命令行）仍由 `move_filter` 永久标整次 `filter`，新增改条件的系统入口必须走这两个函数。
+- 撤销。`undoSplit` 在写事务里重新 `evaluate`，只还原通过核对的照片，用掉的 `album_moves` 和明细删除。返回 `returnedIds`（实际回到原相册的，界面只给这些描边）和逐张 `skips`（原因不止一种时整次原因为 `mixed`）。目标相册已删除时返回 404，一张都不通过时返回 409，都不写入。原相册还原为 `fromPrevMode`，不再在条件不收时改记手动加入，因为条件和匹配已核实未变。界面只能提交服务端签发的整次凭据（`signAlbumChange`，密钥按连接随机生成，重启后旧凭据失效，`listMoveBatches` 重新签发）。
 - 列表。`listMoveBatches` 只列仍有照片保持这次移出状态（原相册 `mode = -1` 且 `addedAt = movedAt`）的批次，每页最多 20 次、约 1000 张，不拆开一次操作。
 - 早期记录。`listRemovedPhotos` 里 `recorded = false` 的手动移出（没有对应批次或明细），由 `restoreEarlyRemoval` 只改原相册，有条件时 `resetPhotos`，没有条件时 `addPhotos`，并按签名核对照片版本、条件和匹配结果。新版的移动即使明细损坏，也不会当成早期记录。
-- 旧库升级。`prepareMoveHistory` 给旧 `album_moves` 补 `batchId`（旧行留 NULL，不推断批次），建两张表和触发器。首次建明细表时 `upgradeMoveItems` 只给整次摘要仍能核实的批次补逐张摘要，核实不了的整次标 `record`。
+- 旧库升级。`prepareMoveHistory` 给旧 `album_moves` 补 `batchId`（主线旧行留 NULL，作为早期记录，不推断批次），建两张表和触发器。只有本功能开发期间的库有整次摘要而没有明细，首次建明细表时 `upgradeMoveItems` 只给两本相册都还在、条件能读、整次摘要和 `kept` 仍对得上的批次补逐张摘要，其余整次标 `record`，之后不会再补签，界面显示「移动记录不完整」。
 - `scan.ts` 的 `mergeRawRecord` 改 `album_moves.photoId` 会触发 `record`（两侧 `album_photos` 合并也会标 `member`），合并过的照片随之不能撤销。
 
 新增用户数据列时：不要放进扫描的 `UPDATE` 语句，不要让任何重算入口写它；决定「行被删后要不要保住」，要保住就别存在照片行上，改存单独的表（像 `album_photos` 那样，按 id 记）。
