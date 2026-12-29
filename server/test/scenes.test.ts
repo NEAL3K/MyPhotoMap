@@ -49,7 +49,7 @@ test('只处理指定的可用索引，支持多标签、拒识、等于阈值�
   index('other', vector(-1))
   index('later')
   index('unknown', vector(1), null)
-  index('different', vector(1), 'directml')
+  index('different', vector(1), 'unverified')
   index('failed')
   writeResult(model, photo('failed')!, null, 'image')
   const ids = ['positive', 'other', 'unknown', 'different', 'failed', 'missing']
@@ -85,9 +85,29 @@ test('只处理指定的可用索引，支持多标签、拒识、等于阈值�
   assert.deepEqual(calls.slice(8), ['new'])
 })
 
-test('文字推理设备未知、不同、结果损坏或切换中的模型均不会污染缓存', async () => {
+test('已验证的三种实际设备可交叉使用文字缓存，停服后仍保留每次推理的设备', async () => {
+  const ids = ['cpu', 'directml', 'cuda']
+  for (const device of ids) index(device, vector(1), device)
+  // 配置设备和上次执行器均不代表这批文字的执行器。
+  activate({ ...model, device: 'cpu', actualDevice: 'cuda' })
+  let n = 0
+  const mixed = { ...ai, encodeText: async () => vector(1, 0, ids[n++ % ids.length]) }
+  assert.equal(await classifyScenes(mixed, ['cpu']), 3)
+  assert.equal(n, 8)
+  const offline = { ...ai, encodeText: async () => { throw new Error('offline') } }
+  assert.equal(await classifyScenes(offline, ids), 6)
+  assert.equal(queryScenes(offline, ids).matches.length, 9)
+  const evidence = getDB().prepare(`
+    SELECT DISTINCT r.device FROM scene_scores s JOIN scene_rules r ON r.version=s.version
+    WHERE s.category='dog'
+  `).pluck().all()
+  assert.deepEqual(evidence, ['directml,cuda'])
+  assert.equal(await classifyScenes(offline, ids), 0)
+})
+
+test('文字推理设备未知、未经验证、结果损坏或切换中的模型均不会污染缓存', async () => {
   index('a')
-  for (const v of [vector(1, 0, null), vector(1, 0, 'cpu'), vector(0)]) {
+  for (const v of [vector(1, 0, null), vector(1, 0, 'unverified'), vector(0)]) {
     await assert.rejects(classifyScenes({ ...ai, encodeText: async () => v }, ['a']))
   }
   const next = { ...model, modelName: 'embeddinggemma-2-70-q8' }

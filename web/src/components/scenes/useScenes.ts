@@ -37,7 +37,7 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
     const s = state.value
     if (!s || !scope.value.length) return ''
     if (!s.indexed && !s.failed) return ui('请先建立搜图索引')
-    if (!s.supported || (s.indexed && !s.available)) return ui('试用仅支持用 CUDA 分析的 EmbeddingGemma 2 FP16 70 搜图结果')
+    if (!s.supported || (s.indexed && !s.available)) return ui('试用需要已验证设备上的 EmbeddingGemma 2 FP16 70 搜图结果')
     if (s.failed && !s.indexed) return ui('搜图分析失败 {0} 张', s.failed)
     if (!s.matches.length && !s.pending.length) return ui('没有匹配的照片')
     return ''

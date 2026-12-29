@@ -169,7 +169,7 @@ const CASES: Record<string, Case> = {
       const bytes = Buffer.from(new Float32Array(model.dimension!).fill(1).buffer)
       writeResult(model, photo(PHOTO)!, bytes, null, 'cuda')
       const save = getDB().prepare('INSERT OR REPLACE INTO scene_prompts VALUES (?,?,?)')
-      for (const r of rules) for (const text of r.prompts) save.run(textKey, text, bytes)
+      for (const r of rules) for (const text of r.prompts) save.run(textKey('cuda'), text, bytes)
       return { url: '/api/scenes/update', body: { ids: [PHOTO], confirm: true } }
     },
     bad: post('/api/scenes/update', { ids: [PHOTO] }),

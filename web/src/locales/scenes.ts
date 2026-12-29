@@ -21,7 +21,7 @@ export const sceneText = {
   '没有匹配的照片': 'No matching photos',
   '请先建立搜图索引': 'Create a search index first',
   '搜图分析失败 {0} 张': 'Indexing failed for {0} {0:photo|photos}',
-  '试用仅支持用 CUDA 分析的 EmbeddingGemma 2 FP16 70 搜图结果': 'Preview requires an EmbeddingGemma 2 FP16 70 search index created with CUDA',
+  '试用需要已验证设备上的 EmbeddingGemma 2 FP16 70 搜图结果': 'Preview requires an EmbeddingGemma 2 FP16 70 search index from a verified device',
   '搜图设置': 'Search settings',
   '当前版本未提供搜图设置': 'Search settings are unavailable in this build',
 } as const

@@ -3,7 +3,7 @@ import { ApiError } from '../../utils/apiError'
 import { AiError, deviceOf } from '../ai/client'
 import type { AiLibrary } from '../ai/contracts'
 import { selection } from '../ai/store'
-import { compatible, previewKey, previewModel, ruleKey, rules, score, textKey, unit, type Rule } from './rules'
+import { cacheDevices, compatible, previewKey, previewModel, ruleKey, rules, score, textKey, unit, verifiedDevice, type Rule } from './rules'
 
 type Library = Pick<AiLibrary, 'activeModel' | 'encodeText' | 'vector'>
 type Row = { photoId: string; indexed: number; failed: number; device: string | null; category: string
@@ -25,20 +25,29 @@ function inspect(library: Library, ids: string[], categories: Rule[]) {
     LEFT JOIN scene_scores s ON s.photoId=a.photoId AND s.category=c.value
     LEFT JOIN scene_exclusions e ON e.photoId=a.photoId AND e.category=c.value
   `).iterate(...q.params, JSON.stringify(ids), JSON.stringify(categories.map(r => r.id))) as Iterable<Row>
-  const byId = new Map(categories.map(r => [r.id, { rule: r, version: ruleKey(r) }]))
+  // 规则保存各条描述的实际设备。同一设备时仅记一次，兼容已有 CUDA 缓存。
+  const devices = getDB().prepare('SELECT DISTINCT device FROM scene_rules WHERE model=?').pluck().all(previewKey) as string[]
+  const byId = new Map(categories.map(rule => {
+    const versions = new Set<string>()
+    for (const key of devices) {
+      const list = key.split(',')
+      if ((list.length === 1 || list.length === rule.prompts.length) && list.every(verifiedDevice)) versions.add(ruleKey(rule, key))
+    }
+    return [rule.id, { rule, versions }]
+  }))
   const pending = new Map<string, Rule[]>()
   const matches: Match[] = []
   let available = 0, indexed = 0, failed = 0
   for (const row of rows) {
     const { photoId, category, excluded } = row
-    const { rule, version } = byId.get(category)!
-    const valid = supported && row.indexed && row.device === previewModel.device
+    const { rule, versions } = byId.get(category)!
+    const valid = supported && row.indexed && verifiedDevice(row.device)
     if (rule === categories[0]) {
       indexed += row.indexed
       failed += row.failed
       if (valid) available++
     }
-    const mean = valid && row.version === version ? row.score : null
+    const mean = valid && row.version && versions.has(row.version) ? row.score : null
     if (valid && mean === null) {
       if (!pending.has(photoId)) pending.set(photoId, [])
       pending.get(photoId)!.push(rule)
@@ -70,23 +79,27 @@ export function setExclusion(library: Library, ids: string[], category: unknown,
   })()
 }
 
-const encoding = new Map<string, Promise<Float64Array>>()
+type Text = { vector: Float64Array; device: string }
+const encoding = new Map<string, Promise<Text>>()
 async function promptVector(library: Library, prompt: string) {
   const db = getDB()
-  const cached = db.prepare('SELECT vector FROM scene_prompts WHERE identity=? AND prompt=?').pluck().get(textKey, prompt) as Buffer | undefined
-  if (cached && cached.length === previewModel.dimension! * 4) {
-    try { return unit(new Float32Array(Uint8Array.from(cached).buffer)) } catch { /* 缓存损坏时只补这一条 */ }
+  const read = db.prepare('SELECT vector FROM scene_prompts WHERE identity=? AND prompt=?').pluck()
+  for (const device of cacheDevices) {
+    const cached = read.get(textKey(device), prompt) as Buffer | undefined
+    if (!cached || cached.length !== previewModel.dimension! * 4) continue
+    try { return { vector: unit(new Float32Array(Uint8Array.from(cached).buffer)), device } } catch { /* 忽略损坏的缓存 */ }
   }
   const running = encoding.get(prompt)
   if (running) return running
   const request = (async () => {
     const text = await library.encodeText(prompt)
     if (!db.open || !compatible(library.activeModel('clip'))) throw new AiError('cancelled')
-    if (deviceOf(text) !== previewModel.device) throw new ApiError(409, '当前设备尚未验证场景分类')
+    const device = deviceOf(text)
+    if (!verifiedDevice(device)) throw new ApiError(409, '当前设备尚未验证场景分类')
     const normalized = unit(text)
     db.prepare('INSERT OR REPLACE INTO scene_prompts VALUES (?,?,?)')
-      .run(textKey, prompt, Buffer.from(text.buffer, text.byteOffset, text.byteLength))
-    return normalized
+      .run(textKey(device), prompt, Buffer.from(text.buffer, text.byteOffset, text.byteLength))
+    return { vector: normalized, device }
   })()
   encoding.set(prompt, request)
   try { return await request } finally { encoding.delete(prompt) }
@@ -99,7 +112,7 @@ export async function classifyScenes(library: Library, ids: string[], categories
   if (!supported) throw new ApiError(409, '当前搜图模型尚未验证场景分类')
   if (!pending.size) return 0
   const needed = new Set([...pending.values()].flat())
-  const prepared = new Map<Rule, Float64Array[]>()
+  const prepared = new Map<Rule, Text[]>()
   for (const rule of needed) {
     const vectors = []
     for (const prompt of rule.prompts) vectors.push(await promptVector(library, prompt))
@@ -111,20 +124,22 @@ export async function classifyScenes(library: Library, ids: string[], categories
     const save = db.prepare('INSERT OR REPLACE INTO scene_scores VALUES (?,?,?,?,?)')
     const versions = new Map<Rule, string>()
     for (const rule of needed) {
-      const version = ruleKey(rule)
+      const devices = prepared.get(rule)!.map(t => t.device)
+      const key = new Set(devices).size === 1 ? devices[0] : devices.join(',')
+      const version = ruleKey(rule, key)
       versions.set(rule, version)
-      saveRule.run(version, previewKey, previewModel.device, JSON.stringify(rule.prompts), rule.threshold)
+      saveRule.run(version, previewKey, key, JSON.stringify(rule.prompts), rule.threshold)
     }
     let changed = 0
     // 可能已换照片、清除索引或由另一窗口完成。重新检查，只使用此刻有效的向量和实际设备。
     for (const [id, missing] of inspect(library, [...pending.keys()], categories).pending) {
       const vector = library.vector(id)
-      if (!vector || deviceOf(vector) !== previewModel.device) continue
+      if (!vector || !verifiedDevice(deviceOf(vector))) continue
       const image = unit(vector)
       for (const rule of missing) {
         const texts = prepared.get(rule)
         if (!texts) continue
-        const { mean, evidence } = score(image, texts)
+        const { mean, evidence } = score(image, texts.map(t => t.vector))
         save.run(id, rule.id, versions.get(rule), mean, JSON.stringify(evidence))
         changed++
       }
