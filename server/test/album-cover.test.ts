@@ -70,6 +70,42 @@ describe('手动封面', () => {
     }
   })
 
+  it('自动封面取最早拍摄的成片，墙、内页和预览一致；没有成片时取最早一张，手选优先', () => {
+    const filter = { dateFrom: '2025-01-01', dateTo: '2025-01-02' }
+    const a = createAlbum({ name: 'a', filter })
+    // 三处取封面的地方必须相同：相册接口、墙上叠放的第一张、保存前的预览（含还没建的相册）
+    const cover = (selected: string | null = null) => {
+      const saved = updateAlbum(a.id, { coverPhotoId: selected })
+      const preview = previewCover({ albumId: a.id, filter, coverPhotoId: selected })
+      assert.deepEqual([saved.previewPhotoIds[0], preview.coverPhotoId, preview.photos[0].id], Array(3).fill(saved.coverPhotoId))
+      assert.equal(saved.coverSelectedId, selected)
+      return saved.coverPhotoId
+    }
+    assert.equal(cover(), 'p1')
+    try {
+      // 自动认出的和手动标记的都算；手动排除的不算
+      db.exec("UPDATE photos SET isEdited = 1 WHERE id IN ('p2', 'p3'); UPDATE photos SET portfolioPick = 1 WHERE id = 'p4'")
+      assert.equal(cover(), 'p2')
+      assert.equal(previewCover({ filter }).coverPhotoId, 'p2')
+      db.exec("UPDATE photos SET portfolioPick = -1 WHERE id = 'p2'")
+      assert.equal(cover(), 'p3')
+      assert.equal(cover('p1'), 'p1')
+      // 手选的移出后暂用成片，记录保留；放回后恢复
+      removePhotos(a.id, { ids: ['p1'] })
+      assert.equal(cover('p1'), 'p3')
+      addPhotos(a.id, { ids: ['p1'] })
+      assert.equal(getAlbum(a.id).coverPhotoId, 'p1')
+      // 成片都不在相册里：不越出成员范围去找
+      removePhotos(a.id, { ids: ['p3', 'p4'] })
+      assert.equal(cover(), 'p1')
+    } finally {
+      db.exec('UPDATE photos SET portfolioPick = NULL, isEdited = 0')
+    }
+    const empty = createAlbum({ name: 'b' })
+    assert.deepEqual([empty.coverPhotoId, empty.previewPhotoIds], [null, []])
+    assert.deepEqual(previewCover({ albumId: empty.id, filter: {} }), { coverPhotoId: null, reason: null, photos: [] })
+  })
+
   it('没有收纳范围的相册：预览列出手动加入的照片', () => {
     const a = createAlbum({ name: 'a' })
     addPhotos(a.id, { ids: ['p3', 'p1'] })

@@ -1,4 +1,4 @@
-import { createRingReveal, spotLit, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
+import { createRingReveal, createSpotFocus, spotLit, indexSpots, ringGroup, ringCardPosition, ringMotion, ringPresentation, chronological, RING_RADIUS, type Hit } from '../../web/src/utils/nightRing'
 import { mapPhotoList, reconcileSelection } from '../../web/src/utils/mapPhotoList'
 import { distanceMeters } from '../../web/src/utils/photoPoint'
 import test from 'node:test'
@@ -318,4 +318,38 @@ test('浏览器暂停帧回调时仍按时显示完整光圈，取消旧动画�
   t.mock.timers.tick(100)
   assert.equal(queue.size, 0)
   assert.equal(step(200), 1)
+})
+
+test('键盘从位置光点打开大图，退出后回到原光点，光点已移除时回到地图，鼠标打开时不动焦点', () => {
+  const focused: string[] = []
+  const element = (name: string) => ({ isConnected: true, focus: () => { focused.push(name) } })
+  const a = element('a'), b = element('b')
+  let free = true
+  let canvas: ReturnType<typeof element> | undefined = element('map')
+  const control = createSpotFocus(() => free, () => canvas as unknown as HTMLElement | undefined)
+  const view = (spot?: typeof a, during = () => {}) => {
+    focused.length = 0
+    control.opened(spot as unknown as HTMLElement)
+    during()
+    control.closed()
+    control.closed() // 只还原一次
+    return [...focused]
+  }
+  assert.deepEqual(view(a), ['a'])
+  assert.deepEqual(view(), [])
+  // 大图没有正常退出又从别处打开时，不回到上一次的光点
+  control.opened(a as unknown as HTMLElement)
+  assert.deepEqual(view(), [])
+  control.opened(a as unknown as HTMLElement)
+  assert.deepEqual(view(b), ['b'])
+  // 焦点已在别的控件或对话框里
+  free = false
+  assert.deepEqual(view(a), [])
+  a.isConnected = false
+  assert.deepEqual(view(a), [])
+  free = true
+  // 看图时光点被移除，回到地图。鼠标打开的不回地图，看图时已离开夜景或地图不可用也不动
+  assert.deepEqual(view(a), ['map'])
+  assert.deepEqual(view(), [])
+  assert.deepEqual(view(a, () => { canvas = undefined }), [])
 })
