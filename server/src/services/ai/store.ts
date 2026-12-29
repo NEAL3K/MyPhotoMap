@@ -73,7 +73,15 @@ export function scopeSql(scopes?: AiScope[]): Clause {
   if (!scopes) return { where: '1', params: [] }
   if (!scopes.length) return { where: '0', params: [] }
   const clauses = scopes.map(s => {
-    if (s.kind === 'album') return membershipSql(s.albumId, parseStoredFilter(getRow(s.albumId).filter))
+    if (s.kind === 'album') {
+      try {
+        return membershipSql(s.albumId, parseStoredFilter(getRow(s.albumId).filter))
+      } catch (e) {
+        // 新请求已由 scopesOf 校验。队列等待推理时相册可能被删除，旧范围只去掉这一本。
+        if (e instanceof ApiError && e.status === 404) return { where: '0', params: [] }
+        throw e
+      }
+    }
     const { sql, args } = libraryRootClause(s.root)
     return { where: sql, params: args }
   })

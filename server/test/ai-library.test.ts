@@ -311,3 +311,45 @@ test('切换范围与移除照片不让在途结果回写，重新连接数据�
     assert.equal(ai.vector('c'), null)
   } finally { release?.(); hold = undefined }
 })
+
+test('删除正在识别的相册丢弃这张结果，保留另一本的范围并继续', async () => {
+  const a = createAlbum({ name: 'a' }).id
+  const b = createAlbum({ name: 'b' }).id
+  addPhotos(a, { ids: ['a'] })
+  addPhotos(b, { ids: ['b'] })
+  const scopes = [a, b].map(albumId => ({ kind: 'album' as const, albumId }))
+  let release!: () => void
+  try {
+    hold = new Promise<void>(resolve => { release = resolve })
+    ai.configure({ task: 'ocr', mode: 'eager', scopes, model: ocr })
+    await until(() => calls.length === 1)
+    getDB().prepare('DELETE FROM albums WHERE id=?').run(a)
+    release()
+    hold = undefined
+    await until(() => ['idle', 'failed'].includes(status('ocr').status))
+    assert.equal(status('ocr').status, 'idle')
+    assert.deepEqual(status('ocr').scopes, [scopes[1]])
+    assert.equal(ai.ocr('a'), null)
+    assert.deepEqual(ai.ocr('b'), result)
+  } finally { release?.(); hold = undefined }
+})
+
+test('服务未就绪和重置期间拒绝新推理，不读取临时主库', async () => {
+  model = { ...clip, ready: false }
+  ai.configure({ task: 'clip', mode: 'eager', scopes: [scope], model: clip })
+  await until(() => status().status === 'failed')
+  assert.equal(status().error, 'model')
+  assert.equal(status().coverage.pending, 1)
+  assert.equal(calls.length, 0)
+  const release = suspendAi()
+  try {
+    assert.throws(() => ai.activeModel('clip'), { code: 'cancelled' })
+    assert.throws(() => [...ai.vectors()], { code: 'cancelled' })
+    assert.throws(() => ai.encodeText('test'), { code: 'cancelled' })
+    assert.throws(() => ai.clear('clip', [scope]), { code: 'cancelled' })
+  } finally { release() }
+  model = clip
+  resumeAi(true)
+  await until(() => status().status === 'idle')
+  assert.equal(calls.length, 1)
+})

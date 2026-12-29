@@ -232,7 +232,7 @@ export const aiLibrary: AiLibrary = {
     assertAiAvailable()
     return { ...connectionStatus(), tasks: aiTasks.map(t => status(loadJob(t))) }
   },
-  preview(plan) { return status(planJob(plan)) },
+  preview(plan) { assertAiAvailable(); return status(planJob(plan)) },
   configure(plan) {
     assertAiAvailable()
     const j = planJob(plan)
@@ -240,6 +240,7 @@ export const aiLibrary: AiLibrary = {
     return update(j, () => dropUnselected(j))
   },
   action(task, action) {
+    assertAiAvailable()
     const j = loadJob(taskOf(task))
     if (action === 'cancel') {
       j.mode = 'off'
@@ -256,6 +257,7 @@ export const aiLibrary: AiLibrary = {
     return update(j, action === 'retry' ? () => invalidate(j, true) : undefined)
   },
   clear(task, scopes) {
+    assertAiAvailable()
     const j = loadJob(taskOf(task))
     const targets = scopesOf(task, scopes)
     const selected = new Set(targets.map(s => JSON.stringify(s)))
@@ -267,11 +269,12 @@ export const aiLibrary: AiLibrary = {
     })
   },
   coverage(task, scopes) {
+    assertAiAvailable()
     const j = loadJob(taskOf(task))
     return count(task, j.activeModel, readableScopes(j, scopesOf(task, scopes, true)))
   },
-  activeModel(task) { return loadJob(taskOf(task)).activeModel },
-  vectors: scopes => vectors(scopes),
+  activeModel(task) { assertAiAvailable(); return loadJob(taskOf(task)).activeModel },
+  *vectors(scopes) { assertAiAvailable(); yield* vectors(scopes) },
   vector: localVector,
   async ensureVector(id) {
     const cached = localVector(id)
@@ -282,10 +285,12 @@ export const aiLibrary: AiLibrary = {
     return vector
   },
   encodeText(text) {
+    assertAiAvailable()
     if (typeof text !== 'string' || !text.trim() || text.length > 8192) throw new ApiError(400, '搜索文字无效')
     return encode(text)
   },
   encodeImage(bytes) {
+    assertAiAvailable()
     if (!Buffer.isBuffer(bytes) || !bytes.length) throw new AiError('image')
     return encode(bytes)
   },
@@ -306,11 +311,13 @@ export const aiLibrary: AiLibrary = {
     return result
   },
   ocrFailure(id) {
+    assertAiAvailable()
     const j = loadJob('ocr')
     const q = selection(j.task, j.activeModel)
     return getDB().prepare(`SELECT r.error ${q.sql} AND p.id=?`).pluck().get(...q.params, id) as AiFailure ?? null
   },
   clearOcr(id) {
+    assertAiAvailable()
     const j = loadJob('ocr')
     if (!photo(id)) throw new ApiError(404, '照片不存在')
     if (j.mode === 'eager' && photo(id, j.scopes)) j.paused = true
@@ -319,9 +326,10 @@ export const aiLibrary: AiLibrary = {
       hooks('ocr')?.clear?.([id])
     })
   },
-  ocrRows: ids => ocrRows(ids),
+  *ocrRows(ids) { assertAiAvailable(); yield* ocrRows(ids) },
   async ensureFaces(id) { await one('facial-recognition', id) },
   rebuildFaces() {
+    assertAiAvailable()
     const j = loadJob('facial-recognition')
     if (!j.model || j.mode !== 'eager' || !j.scopes.length) throw new ApiError(409, '请选择人物识别范围')
     hooks(j.task)?.validate?.(j)

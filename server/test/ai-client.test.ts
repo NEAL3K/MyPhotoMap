@@ -65,3 +65,23 @@ test('v1 服务探测、Immich ML v4.0.1 multipart 与失败隔离', async (t) =
   await assert.rejects(predict(service, 'clip', clip, 'redirect'), { code: 'protocol' })
   assert.equal(redirects, 0)
 })
+
+test('仅有 ping 的原版服务不自动降级，能力查询超时不会继续发送照片', async t => {
+  let hang = false
+  const received: string[] = []
+  const server = createServer((req, res) => {
+    received.push(req.url!)
+    if (req.url === '/ping') return res.end('pong')
+    if (!hang) res.writeHead(404).end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const addr = server.address()
+  assert(addr && typeof addr === 'object')
+  const service = { address: 'http://127.0.0.1:' + addr.port, key: randomUUID() }
+  await assert.rejects(capabilities(service), { code: 'protocol' })
+  hang = true
+  await assert.rejects(capabilities(service), { code: 'timeout' })
+  assert.deepEqual(received, ['/ping', '/v1/capabilities', '/ping', '/v1/capabilities'])
+})
