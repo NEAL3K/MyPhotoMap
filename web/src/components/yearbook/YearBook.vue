@@ -197,15 +197,9 @@ const portfolio = computed(() => {
   return { lead: [lead], rest }
 })
 const onWide = () => {
-  const index = current.value
   flow.value = !wide.matches
   transition?.cancel()
-  if (flow.value) {
-    // 切为纵向后，等照片墙按新宽度量出高度，再回到同一章。
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (flow.value) go(index, false)
-    }))
-  }
+  flowPosition = 0
 }
 const panel = ref<HTMLElement | null>(null)
 const strip = ref<HTMLElement | null>(null)
@@ -217,10 +211,12 @@ let transition: Animation | undefined
 function go(i: number, smooth = !isLow.value) {
   const el = strip.value
   if (!el || !pages.value.length) return
+  cancelRestore()
   target = Math.min(pages.value.length - 1, Math.max(0, i))
   if (flow.value) {
     // 中间隔着很多照片，直接到
     el.scrollTo({ top: (el.children[target] as HTMLElement).offsetTop - el.offsetTop, behavior: 'instant' as ScrollBehavior })
+    onScroll()
     return
   }
   // 直接定位目标页，避免快速换章时依次加载并滚过中间的照片。
@@ -241,12 +237,16 @@ const turn = (step: number) => go(target + step)
 
 function onScroll() {
   const el = strip.value
-  if (!el) return
+  if (!el || restoreFrame || el.clientWidth !== stripWidth || el.clientHeight !== stripHeight) return
   if (flow.value) {
     // 翻到哪页看屏幕上三分之一处；到底时算最后一页
     const line = el.scrollTop + el.offsetTop + el.clientHeight / 3
     const end = el.scrollTop + el.clientHeight >= el.scrollHeight - 2
-    current.value = end ? pages.value.length - 1 : Math.max(0, [...el.children].filter((c) => (c as HTMLElement).offsetTop <= line).length - 1)
+    const index = end ? pages.value.length - 1 : Math.max(0, [...el.children].filter((c) => (c as HTMLElement).offsetTop <= line).length - 1)
+    const page = el.children[index] as HTMLElement
+    const offset = el.scrollTop + el.offsetTop - page.offsetTop
+    flowPosition = offset <= 1 ? 0 : Math.min(1, (offset + el.clientHeight / 2) / page.offsetHeight)
+    current.value = target = index
     return
   }
   // 原生触摸滚动也同步翻页起点。使用小数宽度，避免多页后舍入误差累积。
@@ -285,17 +285,42 @@ watch(current, (i) => {
   if (el && item) el.scrollTo({ left: item.offsetLeft - (el.clientWidth - item.offsetWidth) / 2, behavior: isLow.value ? 'instant' as ScrollBehavior : 'smooth' })
 })
 let ro: ResizeObserver | null = null
-async function restore() {
-  await nextTick()
-  if (!flow.value) go(Math.max(0, pages.value.findIndex((p) => p.key === pageKey)), false)
+let stripWidth = 0
+let stripHeight = 0
+let flowPosition = 0
+let restoreFrame = 0
+function cancelRestore() {
+  cancelAnimationFrame(restoreFrame)
+  restoreFrame = 0
+}
+
+function restore() {
+  const el = strip.value
+  if (!el) return
+  cancelRestore()
+  stripWidth = el.clientWidth
+  stripHeight = el.clientHeight
+  const index = Math.max(0, pages.value.findIndex((p) => p.key === pageKey))
+  if (!flow.value) return go(index, false)
+  // 转屏时，先等前面各章的照片墙按新宽度排完，再把视野中心移回原章节的相同位置。
+  restoreFrame = requestAnimationFrame(() => { restoreFrame = requestAnimationFrame(align) })
+  function align() {
+    const page = el?.children[index] as HTMLElement | undefined
+    restoreFrame = 0
+    if (!el || !page || !flow.value) return
+    const offset = Math.max(0, flowPosition * page.offsetHeight - el.clientHeight / 2)
+    el.scrollTop = page.offsetTop - el.offsetTop + offset
+    onScroll()
+  }
 }
 watch(strip, (el) => {
   ro?.disconnect()
+  cancelRestore()
   if (!el) return
-  ro = new ResizeObserver(() => void restore())
+  ro = new ResizeObserver(restore)
   ro.observe(el)
 })
-watch([() => pages.value.map((p) => p.key).join(), flow], () => void restore())
+watch([() => pages.value.map((p) => p.key).join(), flow], restore, { flush: 'post' })
 
 // ---- 看单张 ----
 const viewing = ref<string | null>(null)
@@ -365,6 +390,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   transition?.cancel()
   ro?.disconnect()
+  cancelRestore()
   window.removeEventListener('keydown', onKey, true)
   wide.removeEventListener('change', onWide)
   unlock?.()
@@ -482,7 +508,13 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: clamp(20px, 3vw, 56px);
+}
+
+.yb-portfolio > :last-child {
+  height: 82%;
+  align-self: center;
 }
 
 /* ---- 再访：换地点 ---- */

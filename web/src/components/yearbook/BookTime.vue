@@ -30,6 +30,7 @@ const notes = computed(() => {
   const { sunset, hours } = props.book
   return [
     sunset.after ? ui('{0} 张可推算当地日落，其中 {1} 张拍在日落后', count(sunset.known), count(sunset.after)) : '',
+    crossesMidnight.value ? ui('比较早晚时，凌晨 4 点前算前一晚') : '',
     hours.fileTime ? ui('另有 {0} 张只有文件时间，未计入', count(hours.fileTime)) : '',
   ].filter(Boolean).join(' · ')
 })
@@ -38,6 +39,10 @@ function clock(id: string | null) {
   const at = id ? localWallTime(byId.value.get(id)?.dateTaken)?.toISOString() : null
   return at ? { time: at.slice(11, 16), day: dayText(at.slice(0, 10)) } : { time: '', day: '' }
 }
+const crossesMidnight = computed(() => {
+  const { early, late } = props.book.hours
+  return clock(late).time < clock(early).time
+})
 const prints = computed(() => {
   const { early, late } = props.book.hours
   const near = props.book.sunset.near
@@ -48,8 +53,7 @@ const prints = computed(() => {
     list.push({ id: near.id, caption: [text, `${b.time} · ${b.day}`] })
   }
   if (late !== early) {
-    const label = a.time && c.time && c.time < a.time ? ui('最晚 次日 {0}', c.time) : ui('最晚 {0}', c.time)
-    list.push({ id: late, caption: [label, c.day] })
+    list.push({ id: late, caption: [ui('最晚 {0}', c.time), c.day] })
   }
   return list
 })

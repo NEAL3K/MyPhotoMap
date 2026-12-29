@@ -2,7 +2,7 @@
   <h2 class="yb-title">{{ first ? ui('{0}mm 用得最多，{1} 张', first.mm, count(first.photos)) : ui('焦距') }}</h2>
   <p v-if="topOnce && topOnce !== first" class="yb-note">{{ ui('每组连拍只算一张时，{0}mm 最多', topOnce.mm) }}</p>
   <!-- 横向按焦距的倍数排（24 到 48 和 200 到 400 一样宽），高度是张数 -->
-  <div class="bf" role="img" :aria-label="summary">
+  <div ref="chart" class="bf" role="img" :aria-label="summary">
     <span v-for="c in bars" :key="c.mm" v-tooltip="c.label" class="bf-bar" :class="{ on: c.mm === first?.mm }" :style="{ left: `${c.x}%`, height: `${c.share * 100}%` }">
       <span v-if="ticks.has(c.mm)" class="bf-count">{{ count(c.photos) }}</span>
     </span>
@@ -12,14 +12,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ui } from '../../composables/uiText'
 import { count, leader, type YearBookData } from '../../utils/yearBook'
-import { VIEW } from './view'
 import BookWall from './BookWall.vue'
 
 const props = defineProps<{ book: YearBookData }>()
-const { flow } = inject(VIEW)!
+const chart = ref<HTMLElement | null>(null)
+const width = ref(0)
+const observer = new ResizeObserver(([entry]) => { width.value = entry.contentRect.width })
+onMounted(() => observer.observe(chart.value!))
+onBeforeUnmount(() => observer.disconnect())
 const focal = computed(() => props.book.focal)
 const first = computed(() => leader(focal.value.counts, (c) => c.photos))
 const topOnce = computed(() => leader(focal.value.counts, (c) => c.once))
@@ -36,11 +39,13 @@ const summary = computed(() => bars.value.map((c) => c.label).join(' · '))
 // 刻度只用实际拍过的焦距。相邻太密时，保留峰值和边界，再按张数补其余刻度。
 const ticks = computed(() => {
   const sorted = [...bars.value].sort((a, b) => b.photos - a.photos)
-  const out: number[] = []
-  for (const mm of [top.value.mm, min.value, max.value, ...sorted.map((b) => b.mm)]) {
-    if (out.every((t) => Math.abs(at(t) - at(mm)) >= (flow.value ? 17 : 7))) out.push(mm)
+  const kept: { x: number; radius: number; mm: number }[] = []
+  for (const bar of [sorted[0], bars.value[0], bars.value[bars.value.length - 1], ...sorted]) {
+    const x = bar.x * width.value / 100
+    const radius = 6 + 5 * Math.max(String(bar.mm).length, count(bar.photos).length)
+    if (kept.every((t) => Math.abs(t.x - x) >= t.radius + radius)) kept.push({ x, radius, mm: bar.mm })
   }
-  return new Set(out)
+  return new Set(kept.map((t) => t.mm))
 })
 const prints = computed(() => {
   const { short, long, most: used } = focal.value

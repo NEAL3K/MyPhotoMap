@@ -47,7 +47,7 @@ export const yearbookText = {
   '{0} 点：{1} 天': '{0}:00: {1} {1:day|days}',
   '最早 {0}': 'Earliest, {0}',
   '最晚 {0}': 'Latest, {0}',
-  '最晚 次日 {0}': 'Latest, {0} the next day',
+  '比较早晚时，凌晨 4 点前算前一晚': 'For earliest and latest shots, the day starts at 04:00',
   '日落前 {0} 分钟': '{0} min before sunset',
   '日落后 {0} 分钟': '{0} min after sunset',
   '正值日落': 'At sunset',
