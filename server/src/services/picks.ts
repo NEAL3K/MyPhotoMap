@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { PATHS } from '../config'
 import { getDB, getSetting, setSetting } from '../db'
@@ -7,7 +8,7 @@ import { isPhotoInFolder, pathCompareKey, resolveCanonicalPath } from '../utils/
 import { normalizeKey } from '../utils/keys'
 import { isAncestorPath } from '../utils/scanRoot'
 import { isJpegPath, isRawPath, stemKey } from './raw'
-import { safePickPath, usablePickFolder, windowsLinks, type LinkState } from './pickWindows'
+import { pickStamp, safePickPath, usablePickFolder, windowsLinks, type LinkState } from './pickWindows'
 import { hasActiveTask } from './tasks'
 
 type Row = {
@@ -213,6 +214,35 @@ export async function pickScanFilter(paths: string[]) {
     for (const r of await verified(checks)) skip.add(present.get(pathCompareKey(r.target))!)
   } catch { console.warn('[Scan] 未能核实选片链接，保留扫描结果') }
   return { skip, noMove }
+}
+
+// 仅供扫描识别整目录移动。只从移动候选中扣除核实过的随行链接，
+// 不跳过第二遍入库，也不改变登记。用户预先建好的硬链接（managed=0）不能扣除。
+type MoveCheck = { id: string; previous: string; added: [string, string] }
+export async function movedPickTargets(candidates: MoveCheck[]) {
+  const excluded = new Set<string>()
+  if (process.platform !== 'win32' || !candidates.length) return excluded
+  const find = getDB().prepare(`SELECT l.identity, s.mainStamp FROM pick_links l
+    JOIN photos p ON p.storageKey=l.source JOIN pick_sources s ON s.photoId=p.id
+    WHERE p.id=? AND l.source=? AND l.target=? AND l.managed=1`)
+  const checks: Registered[] = []
+  for (const { id, previous, added } of candidates) {
+    const source = added.find(file => added.includes(placeOf(file, null).target))
+    if (!source || !safePickPath(source) || !safePickPath(previous) ||
+        path.posix.basename(path.posix.dirname(source)).toLowerCase() === 'picked') continue
+    const target = placeOf(source, null).target
+    if (!safePickPath(target)) continue
+    const row = find.get(id, previous, placeOf(previous, null).target) as { identity: string; mainStamp: string } | undefined
+    if (!row || identity(row.mainStamp) !== row.identity) continue
+    // 扫描时的完整身份也要吻合。还有其他硬链接时，不认定只有这一对。
+    const files = await Promise.all(added.map(file => stat(file, { bigint: true }).catch(() => null)))
+    if (!files.every(info => info?.nlink === 2n && pickStamp(info) === row.mainStamp)) continue
+    checks.push({ source, target, identity: row.identity, managed: 1 })
+  }
+  try {
+    for (const link of await verified(checks)) excluded.add(link.target)
+  } catch { console.warn('[Scan] 未能核实随行选片链接，不参与移动配对') }
+  return excluded
 }
 
 /** 图库换了位置：登记里的路径跟着换，已加入的标记和扫描去重才接得上。选片夹在图库里面时也一起换 */

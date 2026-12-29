@@ -6,7 +6,7 @@ import { PATHS, IMAGE } from '../config'
 import { buildEditSignals, buildExif, buildSequenceSignals, extractExifData, detectMimeType, type NeededExif } from './exif'
 import { isUnrelatedFile } from '../utils/rawFile'
 import { pickStamp } from './pickWindows'
-import { pickScanFilter } from './picks'
+import { movedPickTargets, pickScanFilter } from './picks'
 import { displaySize, isRawPath, listRawPictures, pairRawFiles, RAW_MIME, rawPlaceholder, type RawPicture } from './raw'
 import { readCaptureTime } from './captureTime'
 import { refreshCaptureTime } from './captureTimeUpgrade'
@@ -264,10 +264,24 @@ async function detectAndApplyMoves(
     else goneByKey.set(key, [r])
   }
 
+  // 整个目录移走时，原图旁的选片也可能成为同键的新文件。只检查一个旧记录、
+  // 两个新路径且原目录确认消失的情况；核实失败或仍有歧义时仍按原规则不配对。
+  const checks = []
+  for (const [key, gone] of goneByKey) {
+    const added = addedByKey.get(key)
+    if (gone.length !== 1 || added?.length !== 2) continue
+    const row = gone[0]
+    if (checkPhotoFileStatus(path.dirname(row.storageKey)) !== 'deleted') continue
+    const paths: [string, string] = [added[0].storageKey, added[1].storageKey]
+    checks.push({ id: row.id, previous: row.storageKey, added: paths })
+  }
+  const excluded = await movedPickTargets(checks)
+
   const pairs: { row: CleanupRow; file: string; storageKey: string }[] = []
   for (const [key, goneList] of goneByKey) {
     if (goneList.length !== 1) continue
-    const addedList = addedByKey.get(key)
+    const candidates = addedByKey.get(key)
+    const addedList = excluded.size ? candidates?.filter(p => !excluded.has(p.storageKey)) : candidates
     if (!addedList || addedList.length !== 1) continue
     pairs.push({ row: goneList[0], file: addedList[0].file, storageKey: addedList[0].storageKey })
   }
