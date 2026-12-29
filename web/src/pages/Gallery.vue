@@ -34,13 +34,13 @@
           <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
           <div v-show="!scopeError" ref="toolbarRef" class="toolbar">
             <div class="summary">
-              <template v-if="!linkError">
-                <template v-if="finding">
-                  <b class="summary-n">{{ hasActiveFilter ? ui('筛选结果') : ui('整个画廊') }}</b> ·
-                  {{ finder.layer.value?.result?.capped
-                    ? ui('相关性最高的 {0} 张', displayPhotos.length) : ui('按相关性排序') }}
-                </template>
-                <template v-else-if="isEnglish">
+              <template v-if="finding && !linkError">
+                <b class="summary-n">{{ hasActiveFilter ? ui('筛选结果') : ui('整个画廊') }}</b> ·
+                {{ finder.layer.value?.result?.capped && displayPhotos.length
+                  ? ui('相关性最高的 {0} 张', displayPhotos.length) : ui('按相关性排序') }}
+              </template>
+              <template v-else-if="!linkError">
+                <template v-if="isEnglish">
                   <b v-if="hasActiveFilter" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
                 </template>
                 <template v-else-if="hasActiveFilter">
