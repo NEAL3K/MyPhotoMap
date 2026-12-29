@@ -11,7 +11,7 @@
         </header>
 
         <!-- 轨迹、校时和勾选随窗口保留，切到其他页签时不销毁。 -->
-        <GpxPane v-show="tab === 'gpx'" ref="gpx" :inert="confirmOpen" @changed="onTrackChanged" />
+        <GpxPane v-show="tab === 'gpx'" ref="gpx" :active="tab === 'gpx'" :inert="confirmOpen" @changed="onTrackChanged" />
         <div v-if="tab !== 'gpx'" class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen" @click="onMainClick">
           <!-- 左侧列表；窄屏时「全部」「未标地点」换成下拉选择 -->
           <aside class="pe-side">

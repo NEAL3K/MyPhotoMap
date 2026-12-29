@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GpxError, MAX_GPX_POINTS, matchTrack, parseGpx } from '../../web/src/utils/gpx'
+import { trackGeometry } from '../../web/src/components/gallery/gpx/trackLayers'
 import { alignClock, cameraKey, hasReliableTime, keepReady, matchPhoto, reviewPhotos, trackPhotos, type CameraClock } from '../../web/src/utils/gpxPhotos'
 import { timeMayBeFromName } from '../src/services/captureTime'
 import type { Photo } from '../../web/src/stores/photos'
@@ -15,6 +16,27 @@ const gpx = (...s: string[]) => `<?xml version="1.0" encoding="UTF-8"?>\n<gpx xm
 const at = (xml: string, s: number, limit = 2) => matchTrack(parseGpx(xml), T0 + s * 1000, limit * MIN)
 const why = (xml: string, s: number, limit?: number) => { const m = at(xml, s, limit); return m.ok ? 'ok' : m.why }
 const code = (c: string) => (e: unknown) => e instanceof GpxError && e.code === c
+
+describe('地图轨迹', () => {
+  it('分段、超时和异常速度处不连线，单点保留，图层没有时间和照片资料', () => {
+    const track = parseGpx(gpx(seg(pt(0), pt(30), pt(200), pt(210)), seg(pt(220), pt(221, 40))))
+    const data = trackGeometry(track, 2 * MIN)
+    const [ends, lines] = data.features
+    assert.ok(ends.geometry.type === 'MultiPoint' && lines.geometry.type === 'MultiLineString')
+    const points = [...track.order].map(i => [track.lng[i], track.lat[i]])
+    assert.deepEqual(ends.geometry.coordinates, points)
+    assert.deepEqual(lines.geometry.coordinates, [points.slice(0, 2), points.slice(2, 4)])
+    assert.ok(data.features.every(f => Object.keys(f.properties ?? {}).length === 0))
+    const longer = trackGeometry(track, 5 * MIN).features[1].geometry
+    assert.ok(longer.type === 'MultiLineString')
+    assert.deepEqual(longer.coordinates, [points.slice(0, 4)])
+  })
+  it('只有孤立记录点时不添加空折线', () => {
+    const track = parseGpx(gpx(seg(pt(60)), seg(pt(0))))
+    const data = trackGeometry(track, 2 * MIN)
+    assert.deepEqual(data.features.map(f => f.geometry.type), ['MultiPoint'])
+  })
+})
 
 describe('读取 GPX', () => {
   it('注释、CDATA、扩展数据、命名空间前缀、带偏移的时间都能读；扩展里的同名标签不当成轨迹点', () => {
@@ -92,9 +114,9 @@ describe('照片对时', () => {
     assert.equal(reason(file), 'time')
     assert.equal(reason(rows[1]), 'outside')
   })
-  it('可填的按校时后的时刻排列，同一时刻和跳过的照片次序不变', () => {
-    const rows = [photo({ id: 'zone', tzOffset: null }), photo({ id: 'b' }), photo({ id: 'a' }),
-      photo({ id: 'placed', locationName: '湖边' }), photo({ id: 'early', dateTaken: '2032-03-15T09:00:30.000' })]
+  it('可填的按校时后的时刻排列，其余缺位置的在已有地点之前，同一时刻保持原顺序', () => {
+    const rows = [photo({ id: 'placed', locationName: '湖边' }), photo({ id: 'zone', tzOffset: null }), photo({ id: 'b' }), photo({ id: 'a' }),
+      photo({ id: 'early', dateTaken: '2032-03-15T09:00:30.000' })]
     const review = (c: CameraClock) => reviewPhotos(rows, new Map(rows.map(p => [p.id, matchPhoto(p, track, p.id === 'zone' ? c : clock(), 2 * MIN)])))
     assert.deepEqual(review(clock()).ordered.map(p => p.id), ['early', 'b', 'a', 'zone', 'placed'])
     const adjusted = review(clock({ zone: '+08:00', seconds: 50 }))

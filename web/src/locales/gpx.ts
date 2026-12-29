@@ -15,6 +15,8 @@ export const gpxText = {
   '显示全部轨迹': 'Show entire track',
   '轨迹点': 'Track point',
   '可填': 'Ready',
+  '可推算': 'Estimated',
+  '记录间隔 {0} 秒，超出限制': '{0} s gap exceeds the limit',
   '已填': 'Set',
   '已有地点': 'Has a location',
   '中断': 'Gap',

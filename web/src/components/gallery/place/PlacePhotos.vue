@@ -13,9 +13,9 @@
     <div v-show="!expanded" ref="grid" class="pe-grid">
       <div v-for="(item, i) in photos" :key="item.id" class="pe-tile">
         <button type="button" class="pe-select-photo" :aria-label="item.disabled ? item.tip : isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`"
-          :aria-description="trackView && !item.disabled ? item.tip : item.note" :aria-disabled="item.disabled || undefined" :aria-pressed="item.disabled ? undefined : picked.has(item.id)"
+          :aria-description="trackView && !item.disabled ? item.tip : item.note" :aria-disabled="(item.disabled && !item.locatable) || undefined" :aria-pressed="item.disabled ? undefined : picked.has(item.id)"
           :class="{ located: trackView && wanted === item.id }" v-tooltip.bottom="item.tip"
-          @click="toggle(item.id, true)" @dblclick="open(item.id)">
+          @click="selectTile(item, $event)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
           <slot name="caption" :item="item"><span v-if="item.different" class="pe-thumb-name">{{ item.name || ui(UNNAMED_PLACE) }}</span></slot>
           <span v-if="picked.has(item.id) || (trackView && !item.disabled)" class="pe-check" aria-hidden="true">{{ picked.has(item.id) ? '✓' : '' }}</span>
@@ -80,6 +80,7 @@ export interface PlacePhoto {
   note?: string
   tip?: string
   disabled?: boolean
+  locatable?: boolean
 }
 
 const props = defineProps<{
@@ -88,11 +89,11 @@ const props = defineProps<{
   setKey: string | number
   /** 先看哪一张；不在这一组里就看第一张 */
   startId: string | null
-  /** 上方放的是轨迹示意图，不是地图 */
+  /** GPX 轨迹页签 */
   trackView?: boolean
 }>()
 const picked = defineModel<Set<string>>('picked', { required: true })
-const emit = defineEmits<{ (e: 'notice', text: string, error: boolean): void }>()
+const emit = defineEmits<{ (e: 'notice', text: string, error: boolean): void; (e: 'locate', id: string): void }>()
 
 const expanded = ref(false)
 const expandLabel = computed(() => (props.trackView ? (expanded.value ? ui('收起轨迹') : ui('展开轨迹')) : expanded.value ? ui('收起地图') : ui('展开地图')))
@@ -150,6 +151,13 @@ async function load(ids: string[]) {
 // ---- 勾选 ----
 const allPicked = computed(() => isAllSelected(new Set(order.value.keys()), picked.value))
 const toggleAll = () => { picked.value = toggleAllSelected(new Set(order.value.keys()), picked.value) }
+function selectTile(item: PlacePhoto, event: MouseEvent) {
+  if (item.locatable && !(event.target as Element).closest('.pe-check')) {
+    wanted.value = item.id
+    emit('locate', item.id)
+  }
+  toggle(item.id, true)
+}
 function toggle(id: string, focusPhoto = false) {
   if (byId.value.get(id)?.disabled) return
   if (focusPhoto) wanted.value = id
@@ -170,7 +178,7 @@ function reveal(id: string, focus = false) {
   button?.scrollIntoView({ block: 'nearest' })
 }
 
-// 从示意图定位照片，只移动焦点，不改勾选。
+// 从地图定位照片，只移动焦点，不改勾选。
 async function locate(id: string) {
   if (!order.value.has(id)) return
   expanded.value = false

@@ -35,9 +35,9 @@
         </nav>
       </aside>
 
-      <PlacePhotos ref="stage" :picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @update:picked="select" @notice="text => message = text">
+      <PlacePhotos ref="stage" :picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @update:picked="select" @locate="id => trackMap?.focusPhoto(id)" @notice="text => message = text">
         <div class="pe-map">
-          <TrackSketch v-model:anchor="anchor" :track="track" :spots="spots" :picked="picked" :camera-ids="cameraIds" :limit-ms="limitMs" :anchor-label="anchorLabel" @locate="locate" />
+          <TrackMap v-if="active" ref="trackMap" v-model:anchor="anchor" :track="track" :spots="spots" :picked="picked" :camera-ids="cameraIds" :limit-ms="limitMs" :anchor-label="anchorLabel" @locate="locate" />
         </div>
         <template #selection>
           <span class="gx-scope" v-tooltip.overflow="timeRange">{{ scope }}<span v-if="timeRange"> · {{ timeRange }}</span></span>
@@ -81,7 +81,7 @@
 
           <div v-if="references.length" class="gx-block">
             <h3 class="gx-row"><span>{{ ui('对准轨迹点') }}</span><span class="gx-num">{{ anchorLabel || ui('在轨迹上点选') }}</span></h3>
-            <div class="gx-align">
+            <div v-if="anchor !== null" class="gx-align">
               <img v-if="reference?.thumbnailUrl" :src="reference.thumbnailUrl" alt="" />
               <RowMenu class="gx-select" :choice-label="ui('参照照片')" :disabled="busy"
                 :items="references.map((p) => ({ id: p.id, label: stamp(p.dateTaken), checked: p.id === reference?.id, action: () => (referenceId = p.id) }))" />
@@ -129,7 +129,7 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { isEnglish, photoCountText, ui } from '../../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../../stores/photos'
-import { GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
+import { firstAt, GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
 import { readGpx } from '../../../utils/gpxFile'
 import { alignClock, cameraKey, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, zoneOf, type CameraClock, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
 import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from '../../../utils/localDay'
@@ -141,10 +141,12 @@ import ConfirmDialog from '../../album/ConfirmDialog.vue'
 import PlacePhotos, { type PlacePhoto } from '../place/PlacePhotos.vue'
 import SaveButton from '../place/SaveButton.vue'
 import { placeFailure } from '../place/placeText'
-import TrackSketch, { type Spot } from './TrackSketch.vue'
+import TrackMap, { type Spot } from './TrackMap.vue'
 import CameraMark from './CameraMark.vue'
 
+defineProps<{ active: boolean }>()
 const emit = defineEmits<{ (e: 'changed'): void }>()
+const trackMap = ref<InstanceType<typeof TrackMap> | null>(null)
 const MAX_SAVE = 5000 // 一次请求的大小有上限，撤销也要能一次放回
 const store = usePhotosStore()
 const stage = ref<InstanceType<typeof PlacePhotos> | null>(null)
@@ -303,14 +305,19 @@ function stamp(wall?: string | null) {
   const d = localWallTime(wall)
   return d ? clockText(d, manyDays.value) : ''
 }
-function resultText(id: string, m: PhotoMatch | null | undefined) {
-  if (m?.ok === false && m.why === 'placed' && savedIds.value.has(id)) return ui('已填')
+function resultText(p: Photo, m: PhotoMatch | null | undefined) {
+  if (m?.ok === false && m.why === 'placed' && savedIds.value.has(p.id)) return ui('已填')
+  if (m?.ok === false && m.why === 'gap' && track.value) {
+    const tr = track.value
+    const i = firstAt(tr, photoInstant(p, clockOf(p))!)
+    return ui('记录间隔 {0} 秒，超出限制', Math.ceil((tr.t[tr.order[i]] - tr.t[tr.order[i - 1]]) / 1000))
+  }
   if (!m) return ''
   if (m.ok === false) return ui(REASONS[m.why])
   return m.before || m.after ? ui('前 {0} 秒 · 后 {1} 秒', Math.round(m.before / 1000), Math.round(m.after / 1000)) : ui('记录点')
 }
 function photoLabel(p: Photo) {
-  return [p.title || p.id, p.cameraName, hasReliableTime(p) && stamp(p.dateTaken), resultText(p.id, results.value.get(p.id))].filter(Boolean).join(' · ')
+  return [p.title || p.id, p.cameraName, hasReliableTime(p) && stamp(p.dateTaken), resultText(p, results.value.get(p.id))].filter(Boolean).join(' · ')
 }
 const scope = computed(() => {
   if (store.loading) return ui('读取中…')
@@ -325,9 +332,9 @@ const timeRange = computed(() => {
   return ui('拍摄时间 {0}（{1} 张）', range, times.length)
 })
 const tiles = computed<PlacePhoto[]>(() => review.value.ordered.map((p) => {
-  const note = resultText(p.id, results.value.get(p.id))
+  const note = resultText(p, results.value.get(p.id))
   return { id: p.id, thumbnailUrl: p.thumbnailUrl ?? null, label: hasReliableTime(p) ? stamp(p.dateTaken) : '', name: note || stamp(p.dateTaken), note,
-    disabled: !readyIds.value.has(p.id), tip: photoLabel(p) }
+    disabled: !readyIds.value.has(p.id), locatable: readyIds.value.has(p.id) || !!photoPoint(p), tip: photoLabel(p) }
 }))
 
 // 轨迹的时间按照片的时区显示，方便和相机上的钟点对照
@@ -492,9 +499,10 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-main :deep(.pe-count-row .pe-link) { flex: none; }
 .gx-main :deep(.pe-link:disabled) { opacity: .55; cursor: default; }
 .gx-main :deep(.pe-select-photo[aria-disabled]) { cursor: default; }
+.gx-main :deep(.pe-select-photo .pe-check) { pointer-events: auto; }
 .gx-main :deep(.pe-select-photo[aria-pressed=false] .pe-check) { background: #0005; }
 .gx-main :deep(.pe-select-photo[aria-pressed=false] img) { opacity: .9; }
-.gx-main :deep(.pe-select-photo[aria-disabled] img) { opacity: .52; }
+.gx-main :deep(.pe-select-photo:not([aria-pressed]) img) { opacity: .62; }
 .gx-main :deep(.pe-select-photo[aria-pressed=true]) { box-shadow: 0 0 0 2px var(--pe-gold); }
 .gx-main :deep(.pe-select-photo.located:focus) { outline: 2px solid white; outline-offset: -3px; }
 .gx-camera svg, .gx-cap svg { display: inline-block; vertical-align: -.18em; margin-right: 4px; }
