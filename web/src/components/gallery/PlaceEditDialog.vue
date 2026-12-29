@@ -4,13 +4,13 @@
       <div v-if="show" class="pe-backdrop" v-on="dismiss">
       <div ref="rootRef" class="settings-dialog pe-root" role="dialog" aria-modal="true" :aria-label="ui('地点')" tabindex="-1" @keydown.stop @focusin="keys.remember">
         <header class="pe-top" :inert="confirmOpen">
-          <SegmentedControl :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @change="(t) => requestTab(t)" />
+          <SegmentedControl :inert="writesBlocked" :model-value="tab" :aria-label="ui('照片范围')" :options="TABS" @change="(t) => requestTab(t)" />
           <button type="button" class="pe-icon pe-close" :aria-label="ui('关闭')" @click="tryClose">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </header>
 
-        <div class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen" @click="onMainClick">
+        <div class="pe-main" :class="`tab-${tab}`" :inert="confirmOpen || writesBlocked" @click="onMainClick">
           <!-- 左侧列表；窄屏时「全部」「未标地点」换成下拉选择 -->
           <aside class="pe-side">
             <template v-if="tab === 'all'">
@@ -87,6 +87,10 @@
             @saved="onFavoriteSaved" @summary="value => liveSummary = value" />
         </div>
 
+        <!-- 复用画廊的重试操作，放进当前对话框的 Tab 顺序，避免被遮罩挡住。 -->
+        <div v-if="readNotice && !confirmOpen" class="pe-toast-host">
+          <AlbumToast class="pe-toast" :notice="readNotice" variant="gallery" />
+        </div>
         <div ref="mapHolder" hidden></div>
         <Teleport v-if="mapSeen && mapTarget" :to="mapTarget"><PlaceMap :view="mapSlot.view.value" @pan="p => mapSlot.center.value = p" /></Teleport>
 
@@ -97,7 +101,7 @@
     </Transition>
     <!-- 放在外面：从查看器打开时保存即关闭，撤销仍要能点 -->
     <div ref="toastHost" class="pe-toast-host" :inert="confirmOpen">
-      <AlbumToast class="pe-toast" :notice="notice" :variant="!show && currentId ? 'viewer' : 'gallery'" />
+      <AlbumToast v-if="!writesBlocked" class="pe-toast" :notice="notice" :variant="!show && currentId ? 'viewer' : 'gallery'" />
     </div>
   </Teleport>
 </template>
@@ -116,7 +120,8 @@ import { lockPageScroll } from '../settings/useScrollLock'
 import { changeText, type PlaceSelection, findSegment, photoAfterSave, visibleSegments } from './placeScope'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import AlbumToast from '../album/AlbumToast.vue'
-import { useNotice } from '../../composables/useNotice'
+import { useNotice, type Notice, type NoticeAction } from '../../composables/useNotice'
+import { usePlaceReceipts, usePlaceWrites } from './place/placeWrites'
 import { hasOwnGps, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import {
   createFavorite, updateFavorite, deleteFavorite, FAVORITE_RADIUS, fetchFavorites, fetchSuggestions, fetchUnplaced, placeLabel, restoreFill, restoreName, UNNAMED_PLACE,
@@ -135,6 +140,8 @@ import './place/placeDialog.css'
 
 const props = defineProps<{
   show: boolean
+  writesBlocked?: boolean
+  readNotice?: Notice | null
   // 从 PhotoViewer 打开时传入当前照片：默认选中它所在的组；从菜单打开时不传
   photo?: Photo | null
 }>()
@@ -153,7 +160,18 @@ const tab = ref<Tab>('all')
 const currentId = ref<string | null>(null)
 type Pane = { refreshGroup?: (g: PlaceGroup) => void; currentHand?: () => string | null | undefined; isDirty: () => boolean; isSaving: () => boolean; stage: { countRow: HTMLElement | null; handleKey: (e: KeyboardEvent) => boolean; toggleCurrent: () => void; focus: () => void; unzoom: () => boolean } | null }
 const paneRef = ref<Pane | null>(null)
-const { notice, notify, clear: clearNotice } = useNotice(undefined, 10_000)
+const writeSignal = usePlaceWrites()
+const receipt = usePlaceReceipts()
+const { notice, notify: showNotice, clear: clearNotice } = useNotice(undefined, 10_000, () => !!props.writesBlocked)
+watch(receipt, clearNotice, { flush: 'sync' })
+function notify(text: string, error = false, action?: NoticeAction) {
+  const signal = receipt()
+  if (signal?.aborted) return
+  // 提示在窗口外，淡出期间也不能执行已失效的撤销。
+  showNotice(text, error, action && { label: action.label, run: () => {
+    if (!props.writesBlocked && !signal?.aborted) action.run()
+  } })
+}
 const fail = (what: '撤销失败' | '移除失败' | '设置失败', e: unknown) => notify(placeFailure(what, e), true)
 /** 关闭后丢弃迟到的响应 */
 let openToken = 0
@@ -215,7 +233,7 @@ watchPostEffect((cleanup) => {
 })
 let unlockScroll: (() => void) | null = null
 const keys = dialogKeys(() => rootRef.value, () => {
-  if (!paneRef.value?.stage?.unzoom()) tryClose()
+  if (props.writesBlocked || !paneRef.value?.stage?.unzoom()) tryClose()
 })
 
 watch(() => props.show, (open) => {
@@ -228,10 +246,24 @@ watch(() => props.show, (open) => {
   } else if (unlockScroll) stopEditing()
 }, { immediate: true })
 
+// 暂停编辑前记住输入位置。重试成功后恢复，不能从上层确认框抢回焦点。
+let draftFocus: HTMLElement | null = null
+watch(() => props.writesBlocked, async (blocked) => {
+  const root = rootRef.value
+  if (!props.show || !root || confirmOpen.value) return
+  const active = document.activeElement
+  if (blocked) draftFocus = active instanceof HTMLElement && root.contains(active) ? active : null
+  await nextTick()
+  if (!props.show || root !== rootRef.value || confirmOpen.value || blocked !== props.writesBlocked) return
+  const target = !blocked && draftFocus && root.contains(draftFocus) ? draftFocus : root
+  target.focus({ preventScroll: true })
+})
+
 // 关闭时立即交还键盘和焦点，背景滚动条等遮罩完全消失后再恢复。
 function stopEditing() {
   window.removeEventListener('keydown', onWindowKeydown, true)
   openToken++
+  draftFocus = null
   confirmOpen.value = false
   keys.close()
 }
@@ -300,6 +332,8 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disa
 
 function onWindowKeydown(e: KeyboardEvent) {
   if (!props.show || confirmOpen.value) return
+  // 只读时仍由当前弹层处理 Esc 和 Tab，方向键、空格不再改变照片或勾选。
+  if (props.writesBlocked) return keys.onKey(e)
   const t = e.target as HTMLElement
   const inside = !!rootRef.value?.contains(t)
   // 按键不传给下面的查看器和画廊；焦点在里面的放行给控件自己（地图上的圆点要用方向键），由最外层的 @keydown.stop 拦下
@@ -348,7 +382,7 @@ let pendingAction: (() => void) | null = null
 
 /** 有未保存的修改时先问一声 */
 function guard(action: () => void) {
-  if (paneRef.value?.isSaving()) return
+  if (paneRef.value?.isSaving() && !receipt()?.aborted) return
   if (!paneRef.value?.isDirty()) return action()
   pendingAction = action
   confirmOpen.value = true
@@ -599,8 +633,8 @@ function onMoved(r: { previous: unknown[]; photoIds: string[]; groupId: number |
     label: ui('撤销'),
     run: () => {
       let id: number | null = null
-      void undo(async () => {
-        const result = await restoreFill(r.previous)
+      void undo(async (signal) => {
+        const result = await restoreFill(r.previous, signal)
         id = result.updated.find(p => p.id === selection.viewed)?.placeGroupId ?? null
       }, () => {
         tab.value = 'all'
@@ -630,7 +664,7 @@ function onNamed(r: { group: PlaceGroup; previous: unknown; selection: PlaceSele
   resume.value = r.selection
   notify(r.restoreMessage ?? ui('已保存'), false, {
     label: ui('撤销'),
-    run: () => void undo(() => restoreName(r.previous), () => {
+    run: () => void undo(signal => restoreName(r.previous, signal), () => {
       tab.value = 'all'
       onlyNamed.value = previousHand !== null
       void showGroup(r.group.id, previousHand, r.selection)
@@ -640,14 +674,17 @@ function onNamed(r: { group: PlaceGroup; previous: unknown; selection: PlaceSele
 }
 
 /** 撤销，再回到刚才那一组 */
-async function undo(restore: () => Promise<unknown>, back: () => void) {
+async function undo(restore: (signal?: AbortSignal) => Promise<unknown>, back: () => void) {
+  const signal = writeSignal()
+  if (signal?.aborted) return
   clearNotice()
   try {
-    await restore()
+    await restore(signal)
+    if (signal?.aborted) return
     notify(ui('已撤销'))
     if (props.show) guard(back)
   } catch (e) {
-    fail('撤销失败', e)
+    if (!signal?.aborted) fail('撤销失败', e)
   }
 }
 
@@ -767,7 +804,7 @@ async function showUnplaced(photoId: string | null) {
 function onFilled(r: { previous: unknown[]; photoIds: string[]; restoreMessage?: string }) {
   notify(r.restoreMessage ?? ui('已保存'), false, {
     label: ui('撤销'),
-    run: () => void undo(() => restoreFill(r.previous), () => {
+    run: () => void undo(signal => restoreFill(r.previous, signal), () => {
       tab.value = 'unplaced'
       keepId.value = r.photoIds[0]
       void showUnplaced(r.photoIds[0])
@@ -822,15 +859,17 @@ function requestFavorite(id: number) {
 }
 
 async function onFavoriteSaved(r: FavoriteChange) {
+  const signal = receipt()
   const old = favorite.value
   const id = r.favorite!.id
   await loadFavorites()
+  if (signal?.aborted) return
   showFavorite(id)
   notify(ui('已保存'), false, {
     label: ui('撤销'),
-    run: () => void undo(async () => {
-      if (old) await updateFavorite(id, old)
-      else await deleteFavorite(id)
+    run: () => void undo(async (signal) => {
+      if (old) await updateFavorite(id, old, signal)
+      else await deleteFavorite(id, signal)
       await loadFavorites()
     }, () => {
       tab.value = 'favorites'
@@ -840,11 +879,14 @@ async function onFavoriteSaved(r: FavoriteChange) {
 }
 async function removeFavorite(f: FavoritePlace) {
   if (removing.value || paneRef.value?.isSaving()) return
+  const signal = writeSignal()
   removing.value = true
   try {
-    const r = await deleteFavorite(f.id)
+    const r = await deleteFavorite(f.id, signal)
+    if (signal?.aborted) return
     const i = favorites.value.findIndex((x) => x.id === f.id)
     await loadFavorites()
+    if (signal?.aborted) return
     // 移除的不是正在看的那个：不打断正在改的
     if (favoriteId.value === f.id) showFavorite((favorites.value[i] ?? favorites.value[i - 1])?.id ?? null)
     const albums = r.albumsAffected.map((n) => isEnglish.value ? `“${n}”` : `「${n}」`).join(isEnglish.value ? ', ' : '')
@@ -853,13 +895,13 @@ async function removeFavorite(f: FavoritePlace) {
       : albums ? `已移除「${f.name}」，相册${albums}的地点条件不再匹配照片` : `已移除「${f.name}」`
     notify(removed, false, {
       label: ui('撤销'),
-      run: () => void undo(() => createFavorite(f).then(() => loadFavorites()), () => {
+      run: () => void undo(signal => createFavorite(f, signal).then(() => loadFavorites()), () => {
         tab.value = 'favorites'
         showFavorite(f.id)
       }),
     })
   } catch (e) {
-    fail('移除失败', e)
+    if (!signal?.aborted) fail('移除失败', e)
   } finally {
     removing.value = false
     // 按下的那个按钮没了
@@ -869,21 +911,25 @@ async function removeFavorite(f: FavoritePlace) {
 
 // 点地名旁的星：以那个位置为圆心设好，再到「常用地点」里改名、调范围
 function star(name: string, at: LatLng) {
+  const signal = writeSignal()
   guard(async () => {
+    if (props.writesBlocked || signal?.aborted) return
     try {
-      const { favorite: made } = await createFavorite({ name: name.slice(0, 30), lat: at.lat, lng: at.lng, radius: FAVORITE_RADIUS.default })
+      const { favorite: made } = await createFavorite({ name: name.slice(0, 30), lat: at.lat, lng: at.lng, radius: FAVORITE_RADIUS.default }, signal)
+      if (signal?.aborted) return
       await loadFavorites()
+      if (signal?.aborted) return
       tab.value = 'favorites'
       showFavorite(made!.id)
       selectName.value = true
       notify(ui('已设为常用地点'), false, {
         label: ui('撤销'),
-        run: () => void undo(() => deleteFavorite(made!.id).then(() => loadFavorites()), () => {
+        run: () => void undo(signal => deleteFavorite(made!.id, signal).then(() => loadFavorites()), () => {
           if (favoriteId.value === made!.id) showFavorite(favorites.value[0]?.id ?? null)
         }),
       })
     } catch (e) {
-      fail('设置失败', e)
+      if (!signal?.aborted) fail('设置失败', e)
     }
   })
 }

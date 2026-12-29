@@ -1,6 +1,7 @@
 import { upgradeMoveItems } from './services/albumMoves'
 import { prepareMoveHistory, watchRuleMatches } from './services/albumMoveSchema'
 import Database from 'better-sqlite3'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PATHS } from './config'
@@ -79,8 +80,21 @@ function registerPhotoFunctions(db: Database.Database) {
   )
 }
 
+// 地点组编号只在当前数据库内有效。用主文件身份区分重建和普通重读，
+// 不随照片增删、恢复确认提示或同库重连变化，也不把本机文件信息发给界面。
+let databaseId: string | undefined
+export function currentDatabaseId() {
+  if (!db) return undefined
+  if (!databaseId) {
+    const { dev, ino, birthtimeNs } = fs.statSync(PATHS.DB_PATH, { bigint: true })
+    databaseId = createHash('sha256').update([dev, ino, birthtimeNs].join(':')).digest('hex')
+  }
+  return databaseId
+}
+
 export function closeDB() {
   if (db) {
+    databaseId = undefined
     db.close()
     db = null
   }

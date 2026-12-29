@@ -632,7 +632,7 @@ describe('扫描移动检测', () => {
     assert.ok(rowByKey(newB))
   })
 
-  it('startScanTask 结果摘要包含 moved', async () => {
+  it('startScanTask 分开报告移动、照片移除和缩略图清理', async () => {
     const lib = path.join(home.dir, 'move-task-summary')
     const oldPath = path.join(lib, 'a', 't.jpg')
     const newPath = path.join(lib, 'b', 't.jpg')
@@ -647,6 +647,16 @@ describe('扫描移动检测', () => {
     assert.equal((done.result as any).moved, 1)
     assert.equal((done.result as any).added, 0)
     assert.equal((done.result as any).cleaned, 0)
+    assert.equal(done.result?.removed, 0)
+
+    fs.unlinkSync(path.join(PATHS.THUMBS_BASE_PATH, rowByKey(newPath).thumbnailKey))
+    fs.unlinkSync(newPath)
+    const next = startScanTask(lib, 1).task
+    for (let i = 0; i < 200 && getTask(next.id)!.status !== 'done'; i++) await wait(25)
+    const removed = getTask(next.id)!
+    assert.equal(removed.status, 'done')
+    assert.equal(removed.result?.removed, 1)
+    assert.equal(removed.result?.cleaned, 0)
   })
 })
 

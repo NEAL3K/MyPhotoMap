@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { currentDatabaseId } from '../db'
 import { requireToken } from '../middleware/auth'
 import { ApiError, route } from '../utils/apiError'
 import { addPhotos, createAlbum, deleteAlbum, getAlbum, getLoose, listAlbumPhotos, listLoosePhotos, listAlbums, membershipOf, previewCover, previewFilter, previewFilterPage, previewPhotos, removePhotos, resetPhotos, updateAlbum } from '../services/albums'
@@ -66,7 +67,12 @@ albumsRouter.get(
   }),
 )
 
-albumsRouter.post('/', requireToken, route((req, res) => res.status(201).json(createAlbum(req.body))))
+albumsRouter.post('/', requireToken, route((req, res) => {
+  // 与建册同步执行，防止断线、令牌重取或重置通知晚到时把旧地点组号写进新库。
+  const expected = req.header('X-PhotoMap-Database')
+  if (expected !== undefined && expected !== currentDatabaseId()) throw new ApiError(412, '数据库已更换，请重新选择地点组')
+  res.status(201).json(createAlbum(req.body))
+}))
 
 albumsRouter.get('/:id', route((req, res) => res.json(getAlbum(albumId(req.params.id)))))
 

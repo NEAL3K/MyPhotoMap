@@ -1,3 +1,4 @@
+import { watch } from 'vue'
 import { displayError } from '../locales/errors'
 import { ui } from '../composables/uiText'
 /** 相册接口的读取与修改封装，以及相册墙用到的文字格式化。修改类接口需要令牌（见下方 mutate） */
@@ -165,9 +166,10 @@ export function getToken(force = false): Promise<string> {
 }
 
 /** 带令牌的修改请求 */
-export async function mutate<T>(method: string, url: string, body: unknown): Promise<T> {
+export async function mutate<T>(method: string, url: string, body: unknown, check?: () => void): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const token = await getToken(attempt > 0)
+    check?.() // 等待令牌或重试期间也可能换库
     const res = await fetch(url, {
       method,
       headers: { 'Content-Type': 'application/json', 'X-PhotoMap-Token': token },
@@ -179,8 +181,20 @@ export async function mutate<T>(method: string, url: string, body: unknown): Pro
   }
 }
 
+/** 普通重读不打断建册。失效后即使重试成功，也不能再使用发起时的编号。 */
+export function albumPhotoGuard(store: { libraryRevision: number; writesInvalid: boolean }) {
+  const revision = store.libraryRevision
+  let failed = store.writesInvalid
+  const stop = watch(() => store.writesInvalid, value => { if (value) failed = true }, { flush: 'sync' })
+  const invalid = () => failed || revision !== store.libraryRevision
+  const check = () => {
+    if (invalid()) throw new Error(ui('无法确认照片仍在当前图库'))
+  }
+  return { check, invalid, stop }
+}
+
 /** 新建相册（只有名称，没有筛选条件：只含手动加入的照片） */
-export const createAlbum = (name: string) => mutate<AlbumSummary>('POST', '/api/albums', { name }).then(created)
+export const createAlbum = (name: string, check?: () => void) => mutate<AlbumSummary>('POST', '/api/albums', { name }, check).then(created)
 
 /** 新建成功：登记给相册墙，让它播新建动画（见 pendingAlbumCreate） */
 export function created<T extends { id: number }>(album: T): T {
@@ -195,17 +209,17 @@ export const updateAlbum = (id: number, patch: { name?: string; description?: st
 /** 删除相册：只删相册和它的手动记录，照片不动 */
 export const deleteAlbum = (id: number) => mutate<{ deleted: true; manualRecordsRemoved: number }>('DELETE', `/api/albums/${id}`, undefined)
 
-async function setMembers(albumId: number, path: 'photos' | 'photos/remove', ids: string[]): Promise<number> {
+async function setMembers(albumId: number, path: 'photos' | 'photos/remove', ids: string[], check?: () => void): Promise<number> {
   let changed = 0
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const r = await mutate<{ changed: number }>('POST', `/api/albums/${albumId}/${path}`, { ids: ids.slice(i, i + ID_CHUNK) })
+    const r = await mutate<{ changed: number }>('POST', `/api/albums/${albumId}/${path}`, { ids: ids.slice(i, i + ID_CHUNK) }, check)
     changed += r.changed
   }
   return changed
 }
 
 /** 手动加入：返回实际写入的张数（库里不存在的 id 被忽略） */
-export const addToAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos', ids)
+export const addToAlbum = (albumId: number, ids: string[], check?: () => void) => setMembers(albumId, 'photos', ids, check)
 
 /** 手动移出：一定不在相册里（筛选条件也拉不回来） */
 export const removeFromAlbum = (albumId: number, ids: string[]) => setMembers(albumId, 'photos/remove', ids)
