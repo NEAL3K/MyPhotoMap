@@ -47,7 +47,10 @@ const prints = computed(() => {
     const text = near.minutes < 0 ? ui('日落前 {0} 分钟', -near.minutes) : near.minutes > 0 ? ui('日落后 {0} 分钟', near.minutes) : ui('正值日落')
     list.push({ id: near.id, caption: [text, `${b.time} · ${b.day}`] })
   }
-  if (late !== early) list.push({ id: late, caption: [ui('最晚 {0}', c.time), c.day] })
+  if (late !== early) {
+    const label = a.time && c.time && c.time < a.time ? ui('最晚 次日 {0}', c.time) : ui('最晚 {0}', c.time)
+    list.push({ id: late, caption: [label, c.day] })
+  }
   return list
 })
 </script>

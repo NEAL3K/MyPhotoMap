@@ -41,7 +41,8 @@ export function wallLayout(ratios: number[], width: number, height: number | nul
     let area = 0
     rows.forEach((row, i) => {
       const h = heights[i] * scale
-      let x = 0
+      // 高度先用完时，各行按实际照片宽度居中，间距不随照片缩放。
+      let x = Math.max(0, (width - gap * (row.length - 1)) * (1 - scale) / 2)
       for (const r of row) {
         boxes.push({ x, y, w: r * h, h })
         area += r * h * h

@@ -28,7 +28,11 @@
               <div v-if="p.key === 'revisits' && book.revisits.length > 1" class="yb-tabs" role="group" :aria-label="ui('地点')">
                 <button v-for="(r, n) in book.revisits" :key="n" type="button" class="yb-chip" :aria-pressed="n === spot" @click="spot = n">{{ r.name }}</button>
               </div>
-              <BookWall :key="p.key === 'revisits' ? spot : p.key" :items="p.items ?? []" :list="p.list" :row="p.row" />
+              <div v-if="p.key === 'finals' && portfolio" class="yb-portfolio">
+                <BookWall :items="portfolio.lead" :list="p.list" middle />
+                <BookWall :items="portfolio.rest" :list="p.list" middle />
+              </div>
+              <BookWall v-else :key="p.key === 'revisits' ? spot : p.key" :items="p.items ?? []" :list="p.list" :row="p.row" />
             </template>
           </section>
         </div>
@@ -120,6 +124,7 @@ interface Page {
   list?: (p: Photo) => Photo[]
   row?: boolean
 }
+const calendarMonth = shallowRef<{ month: number } | null>(null)
 const spot = ref(0) // 再访页选中的地点
 
 const pages = computed<Page[]>(() => {
@@ -161,7 +166,11 @@ const pages = computed<Page[]>(() => {
   if (b.hours.known) out.push({ key: 'hours', label: ui('钟点'), view: BookTime })
   if ((b.bursts.longest?.ids.length ?? 0) > 2) out.push({ key: 'bursts', label: ui('连拍'), view: BookBurst })
   if (b.finalPicks.length > 3 && b.finals < b.photos) {
-    out.push({ key: 'finals', label: ui('成片'), title: ui('{0} 张照片里有 {1} 张成片', count(b.photos), count(b.finals)), items: b.finalPicks.map((id) => ({ id })) })
+    out.push({
+      key: 'finals', label: ui('成片'), title: ui('{0} 张照片里有 {1} 张成片', count(b.photos), count(b.finals)),
+      items: b.finalPicks.map((id) => ({ id })),
+      list: () => yearPhotos.value.filter((p) => p.isFinal === 1),
+    })
   }
   if (b.ends.length) {
     const thisYear = b.year === instantWallTime(new Date().toISOString())?.getUTCFullYear()
@@ -180,33 +189,56 @@ const pages = computed<Page[]>(() => {
 // ---- 翻页 ----
 const wide = window.matchMedia('(min-width: 860px) and (min-height: 540px)')
 const flow = ref(!wide.matches)
-const onWide = () => { flow.value = !wide.matches }
+// 成片候选已按拍摄时间排好。跨全年等距取七张，避免只展示上半年。
+const portfolio = computed(() => {
+  const ids = book.value?.finalPicks
+  if (flow.value || !ids || ids.length < 7) return null
+  const [lead, ...rest] = Array.from({ length: 7 }, (_, i) => ({ id: ids[Math.round(i * (ids.length - 1) / 6)] }))
+  return { lead: [lead], rest }
+})
+const onWide = () => {
+  const index = current.value
+  flow.value = !wide.matches
+  transition?.cancel()
+  if (flow.value) {
+    // 切为纵向后，等照片墙按新宽度量出高度，再回到同一章。
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (flow.value) go(index, false)
+    }))
+  }
+}
 const panel = ref<HTMLElement | null>(null)
 const strip = ref<HTMLElement | null>(null)
 const nav = ref<HTMLElement | null>(null)
 const current = ref(0)
 let target = 0
+let transition: Animation | undefined
 
 function go(i: number, smooth = !isLow.value) {
   const el = strip.value
-  if (!el) return
+  if (!el || !pages.value.length) return
   target = Math.min(pages.value.length - 1, Math.max(0, i))
   if (flow.value) {
     // 中间隔着很多照片，直接到
     el.scrollTo({ top: (el.children[target] as HTMLElement).offsetTop - el.offsetTop, behavior: 'instant' as ScrollBehavior })
     return
   }
-  // 差得远的直接到隔壁页再滑过去，中间的页不用一张张读图
-  if (smooth && Math.abs(target - current.value) > 1) {
-    el.scrollTo({ left: (target - Math.sign(target - current.value)) * el.clientWidth, behavior: 'instant' as ScrollBehavior })
-  }
-  el.scrollTo({ left: target * el.clientWidth, behavior: smooth ? 'smooth' : ('instant' as ScrollBehavior) })
+  // 直接定位目标页，避免快速换章时依次加载并滚过中间的照片。
+  const distance = target - current.value
+  transition?.cancel()
+  el.scrollTo({ left: (el.children[target] as HTMLElement).offsetLeft - el.offsetLeft, behavior: 'instant' })
+  current.value = target
+  if (!smooth || !distance) return
+  const adjacent = Math.abs(distance) === 1
+  transition = el.animate([
+    { opacity: adjacent ? 0.55 : 0.25, transform: `translateX(${Math.sign(distance) * (adjacent ? 44 : 12)}px)` },
+    { opacity: 1, transform: 'translateX(0)' },
+  ], { duration: adjacent ? 300 : 200, easing: 'cubic-bezier(.2,.7,.2,1)' })
 }
 
 // 按要去的那页算，连点几下不会丢
 const turn = (step: number) => go(target + step)
 
-let settle: ReturnType<typeof setTimeout> | undefined
 function onScroll() {
   const el = strip.value
   if (!el) return
@@ -217,9 +249,9 @@ function onScroll() {
     current.value = end ? pages.value.length - 1 : Math.max(0, [...el.children].filter((c) => (c as HTMLElement).offsetTop <= line).length - 1)
     return
   }
-  current.value = Math.round(el.scrollLeft / el.clientWidth)
-  clearTimeout(settle)
-  settle = setTimeout(() => { target = current.value }, 160)
+  // 原生触摸滚动也同步翻页起点。使用小数宽度，避免多页后舍入误差累积。
+  const w = el.getBoundingClientRect().width
+  if (w) current.value = target = Math.max(0, Math.min(pages.value.length - 1, Math.round(el.scrollLeft / w)))
 }
 
 // 滚轮拨一下翻一页。触控板松手后还会送来一串越来越小的惯性滚动，不能算成接着翻
@@ -228,6 +260,10 @@ let wheelSize = 0
 let turnedAt = 0
 function onWheel(e: WheelEvent) {
   if (flow.value || e.ctrlKey) return
+  const table = (e.target as HTMLElement).closest('.bg-tables')
+  if (table && table.scrollHeight > table.clientHeight && e.deltaY) {
+    if (e.deltaY < 0 ? table.scrollTop > 0 : table.scrollTop + table.clientHeight < table.scrollHeight - 1) return
+  }
   e.preventDefault()
   const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX
   const size = Math.abs(d)
@@ -266,12 +302,14 @@ const viewing = ref<string | null>(null)
 const viewList = shallowRef<Photo[]>([])
 const viewFrom = shallowRef<{ x: number; y: number; w: number; h: number } | null>(null)
 let viewed: HTMLElement | null = null
+let onReturn: ((id: string) => void) | undefined
 // 查看器开着时改了成片、地名，跟着用最新的照片数据
 watch(byId, (map) => { viewList.value = viewList.value.flatMap((p) => map.get(p.id) ?? []) })
 
 provide(VIEW, {
-  flow, byId, yearPhotos,
-  open(id, list, from) {
+  flow, byId, yearPhotos, calendarMonth,
+  open(id, list, from, onClose) {
+    onReturn = onClose
     const r = from.getBoundingClientRect()
     viewFrom.value = { x: r.left, y: r.top, w: r.width, h: r.height }
     viewList.value = list
@@ -282,7 +320,11 @@ provide(VIEW, {
 // 看完回到点开的那张；期间照片数据变过就重读统计
 watch([viewing, () => store.version], ([id], [before]) => {
   if (id !== null) return
-  if (before) void nextTick(() => viewed?.isConnected && viewed.focus({ preventScroll: true }))
+  if (before) {
+    onReturn?.(before)
+    onReturn = undefined
+    void nextTick(() => viewed?.isConnected && viewed.focus({ preventScroll: true }))
+  }
   void read()
 })
 
@@ -301,11 +343,14 @@ function onKey(e: KeyboardEvent) {
   keys.onKey(e)
   if (e.defaultPrevented || flow.value || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
   const el = e.target as HTMLElement
-  if (el.tagName === 'INPUT' || el.closest('.bc-grid')) return
+  if (el.tagName === 'INPUT' || (el.closest('.bc-grid') && e.key.startsWith('Arrow'))) return
   const to = { ArrowLeft: target - 1, PageUp: target - 1, ArrowRight: target + 1, PageDown: target + 1, Home: 0, End: pages.value.length - 1 }[e.key]
   if (to === undefined) return
   e.preventDefault()
-  if (!e.repeat) go(to)
+  if (e.repeat) return
+  go(to)
+  if (nav.value?.contains(el)) (nav.value.children[current.value] as HTMLElement)?.focus({ preventScroll: true })
+  else if (el.closest('.yb-page')) panel.value?.focus({ preventScroll: true })
 }
 
 let unlock: (() => void) | null = null
@@ -318,7 +363,7 @@ onMounted(() => {
   void read()
 })
 onBeforeUnmount(() => {
-  clearTimeout(settle)
+  transition?.cancel()
   ro?.disconnect()
   window.removeEventListener('keydown', onKey, true)
   wide.removeEventListener('change', onWide)
@@ -430,6 +475,14 @@ onBeforeUnmount(() => {
 
 .yb-flow .yb-sum {
   margin: 20px 0 28px;
+}
+
+.yb-portfolio {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 56px);
 }
 
 /* ---- 再访：换地点 ---- */

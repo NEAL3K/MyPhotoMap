@@ -67,7 +67,7 @@ html.dark .yb {
   transition: background-color 0.2s, color 0.2s;
 }
 
-.yb-chip:hover:not(:disabled) {
+.yb-chip:hover:where(:not(:disabled)) {
   background: var(--g-surface);
   color: var(--g-text);
 }

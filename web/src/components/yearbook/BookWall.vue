@@ -26,6 +26,7 @@ const props = defineProps<{
   items: { id: string | null; caption?: string[] }[]
   /** 点开后可以前后翻看的照片；不给就是这面墙上的几张 */
   list?: (p: Photo) => Photo[]
+  onReturn?: (id: string) => void
   /** 互相对照的几张排成一行，一样高 */
   row?: boolean
   /** 张数不必放全：少放几张能明显放大时，只放前几张（至少两张） */
@@ -72,7 +73,7 @@ function labelOf({ photo, caption }: { photo: Photo; caption: string[] }) {
 }
 
 function open(p: Photo, e: MouseEvent) {
-  view(p.id, props.list?.(p) ?? shown.value.map((it) => it.photo), e.currentTarget as HTMLElement)
+  view(p.id, props.list?.(p) ?? shown.value.map((it) => it.photo), e.currentTarget as HTMLElement, props.onReturn)
 }
 
 let ro: ResizeObserver | null = null
@@ -104,7 +105,7 @@ onBeforeUnmount(() => ro?.disconnect())
 }
 
 .bw-print:focus-visible {
-  outline: 2px solid var(--g-accent);
+  outline: 2px solid var(--g-text);
   outline-offset: 4px;
 }
 

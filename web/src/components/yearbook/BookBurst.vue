@@ -1,8 +1,8 @@
 <template>
   <h2 class="yb-title">{{ ui('最长一组连拍有 {0} 张，用时 {1} 秒', count(longest.ids.length), longest.seconds) }}</h2>
   <p class="yb-note">{{ ui('全年 {0} 组连拍，共 {1} 张。每组只算一张，全年是 {2} 张', count(book.bursts.groups), count(book.bursts.photos), count(book.once)) }}</p>
-  <div class="yb-split">
-    <BookWall :items="[{ id: longest.ids[at] }]" :list="() => frames" />
+  <div class="yb-split bb-layout">
+    <BookWall :items="[{ id: longest.ids[at] }]" :list="() => frames" :on-return="resume" middle />
     <!-- 从头到尾均匀取几帧，一眼看出动作怎么变；点一下大图换到那一帧 -->
     <div v-if="!flow" class="bb-sheet">
       <button v-for="i in sheet" :key="i" type="button" :class="{ on: i === nearest }" :aria-pressed="i === at" :aria-label="ui('第 {0} 张', i + 1)" @click="at = i">
@@ -32,6 +32,11 @@ const longest = computed(() => props.book.bursts.longest!)
 const at = ref(0)
 const frames = computed(() => longest.value.ids.flatMap((id) => byId.value.get(id) ?? []))
 
+function resume(id: string) {
+  const index = longest.value.ids.indexOf(id)
+  if (index >= 0) at.value = index
+}
+
 const sheet = computed(() => {
   const n = longest.value.ids.length
   const k = Math.min(n, 12)
@@ -46,13 +51,19 @@ function preload() {
 </script>
 
 <style scoped>
+.bb-layout {
+  gap: clamp(16px, 2.5vw, 40px);
+}
+
 .bb-sheet {
   flex: none;
-  width: 27%;
-  align-self: stretch;
+  width: 31%;
+  align-self: center;
+  aspect-ratio: 1;
+  max-height: 100%;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -63,6 +74,14 @@ function preload() {
   border: 0;
   background: none;
   cursor: pointer;
+}
+
+.bb-sheet :deep(.bi) {
+  background: none !important;
+}
+
+.bb-sheet :deep(.bi img) {
+  object-fit: contain;
 }
 
 .bb-sheet .on {

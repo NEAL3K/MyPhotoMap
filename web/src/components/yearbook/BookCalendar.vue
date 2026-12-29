@@ -20,9 +20,7 @@
         </template>
       </div>
       <button v-if="book.peakOnce" type="button" class="yb-note bc-once" @click="day = book.peakOnce.days[0]">
-        {{ book.peakOnce.days.length > 1
-          ? ui('每组连拍只算一张时，{0}等 {1} 天并列最多（{2} 张）', dayText(book.peakOnce.days[0]), book.peakOnce.days.length, count(book.peakOnce.photos))
-          : ui('每组连拍只算一张时，最多的是{0}（{1} 张）', dayText(book.peakOnce.days[0]), count(book.peakOnce.photos)) }}
+        {{ peakText[0] }}<span>{{ dayText(book.peakOnce.days[0]) }}</span>{{ peakText[1] }}
       </button>
     </div>
 
@@ -36,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, ref } from 'vue'
+import { computed, inject, nextTick, ref, watch } from 'vue'
 import { isEnglish, photoCountText, ui } from '../../composables/uiText'
 import { photoDayKey } from '../../utils/localDay'
 import { count, dayText, monthText, type YearBookData } from '../../utils/yearBook'
@@ -45,7 +43,7 @@ import BookImage from './BookImage.vue'
 import BookWall from './BookWall.vue'
 
 const props = defineProps<{ book: YearBookData }>()
-const { byId, yearPhotos } = inject(VIEW)!
+const { byId, yearPhotos, calendarMonth } = inject(VIEW)!
 
 const byDay = computed(() => new Map(props.book.calendar.map((d) => [d.day, d])))
 const day = ref(props.book.peak.days[0])
@@ -60,6 +58,16 @@ const detail = computed(() => {
     d.finals ? ui('成片 {0}', count(d.finals)) : '',
     d.from && d.to && d.from !== d.to ? `${d.from}–${d.to}` : (d.from ?? ''),
   ].filter(Boolean).join(' · ')
+})
+
+// 只突出可跳转的日期，保留两种语言各自的语序。
+const peakText = computed(() => {
+  const peak = props.book.peakOnce
+  if (!peak) return []
+  const text = peak.days.length > 1
+    ? ui('每组连拍只算一张时，{0}等 {1} 天并列最多（{2} 张）', '|', peak.days.length, count(peak.photos))
+    : ui('每组连拍只算一张时，最多的是{0}（{1} 张）', '|', count(peak.photos))
+  return text.split('|')
 })
 
 const weekdays = computed(() => [...(isEnglish.value ? 'MTWTFSS' : '一二三四五六日')])
@@ -81,6 +89,10 @@ function goMonth(m: number) {
   if (m === month.value) return
   day.value = props.book.calendar.filter((d) => Number(d.day.slice(5, 7)) === m).reduce((a, b) => (b.photos > a.photos ? b : a)).day
 }
+
+watch(calendarMonth, (choice) => {
+  if (choice) goMonth(choice.month)
+})
 
 // 焦点在日历里时，左右键到前后一个有照片的日子，上下键到上下最近一周的同一星期
 const gridEl = ref<HTMLElement | null>(null)
@@ -205,10 +217,14 @@ function onKey(e: KeyboardEvent) {
   font: inherit;
   font-size: 16px;
   text-align: left;
-  text-decoration: underline;
-  text-decoration-color: var(--g-border);
-  text-underline-offset: 5px;
   cursor: pointer;
+}
+
+.bc-once span {
+  text-decoration: underline;
+  color: var(--g-accent);
+  text-decoration-color: color-mix(in oklab, var(--g-accent) 55%, transparent);
+  text-underline-offset: 4px;
 }
 
 .bc-date {

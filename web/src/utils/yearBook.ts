@@ -26,7 +26,7 @@ export interface YearBookData extends YearTally {
   finalPicks: string[]
 }
 
-// 入口展开时先读一次，紧接着打开画册不用再等；照片数据变过（version）就重读
+// 同一年再次打开时复用统计，照片数据变过（version）就重读
 let last: { key: string; data: Promise<YearBookData> } | null = null
 export function loadYearBook(year: string, version: number): Promise<YearBookData> {
   const key = `${year}@${version}`

@@ -8,7 +8,7 @@
         </thead>
         <tbody>
           <tr v-for="g in t.rows" :key="g.name">
-            <th scope="row" :style="{ '--share': `${(g.photos / t.rows[0].photos) * 100}%` }">
+            <th scope="row" :style="{ '--share': `${(g.photos / maxPhotos) * 100}%` }">
               <span v-tooltip.overflow="g.name" class="bg-name">{{ g.name }}</span>
             </th>
             <td :class="{ top: g === t.most }">{{ count(g.photos) }}</td>
@@ -30,11 +30,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { photoCountText, ui } from '../../composables/uiText'
-import { count, leader, type YearBookData, type YearGear } from '../../utils/yearBook'
+import { count, leader, type YearBookData } from '../../utils/yearBook'
 import BookWall from './BookWall.vue'
 
 const props = defineProps<{ book: YearBookData }>()
 const ROWS = 5
+const maxPhotos = computed(() => Math.max(props.book.cameras[0]?.photos ?? 0, props.book.lenses[0]?.photos ?? 0, 1))
 
 const top = (by: 'photos' | 'finals' | 'once') => leader(main.value, (g) => g[by])
 // 只有一支镜头时比的是机身
@@ -56,10 +57,11 @@ const tables = computed(() =>
   [{ head: ui('机身'), list: props.book.cameras }, { head: ui('镜头'), list: props.book.lenses }]
     .filter((t) => t.list.length)
     .map(({ head, list }) => {
-      const rest = list.slice(ROWS)
+      const shown = list.length === ROWS + 1 ? list.length : ROWS
+      const rest = list.slice(shown)
       return {
         head,
-        rows: list.slice(0, ROWS),
+        rows: list.slice(0, shown),
         most: leader(list, (g) => g.photos),
         best: leader(list, (g) => g.finals),
         rest: { kinds: rest.length, photos: rest.reduce((n, g) => n + g.photos, 0), finals: rest.reduce((n, g) => n + g.finals, 0) },
@@ -82,6 +84,9 @@ const prints = computed(() => {
 .bg-tables {
   flex: none;
   width: min(44%, 640px);
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .bg-table {

@@ -1,12 +1,12 @@
 <template>
-  <h2 class="yb-title">{{ first ? ui('{0}拍得最多', monthText(first.month)) : ui('月份') }}</h2>
+  <h2 class="yb-title">{{ picked === first ? ui('{0}拍得最多', monthText(picked.month)) : monthText(picked.month) }}</h2>
   <p class="yb-note">{{ detail }}</p>
-  <BookWall :key="picked.month" :items="prints" :list="() => photosOf(picked.month)" some />
+  <BookWall :key="picked.month" :items="prints" :list="() => photosOf(picked.month)" some middle />
 
   <!-- 张数看上面的细柱（真实比例），照片在下面对齐成一排。窄屏分两行，只留细柱 -->
   <div class="bm" role="group" :aria-label="ui('月份')">
     <button v-for="m in book.months" :key="m.month" type="button" class="bm-col" :class="{ on: m === picked }"
-      :disabled="!m.photos" :aria-pressed="m === picked" :aria-label="ui('{0}：{1} 张', monthText(m.month), count(m.photos))" @click="month = m.month">
+      :disabled="!m.photos" :aria-pressed="m === picked" :aria-label="ui('{0}：{1} 张', monthText(m.month), count(m.photos))" @click="selectMonth(m.month)">
       <span class="bm-chart">
         <span class="bm-n">{{ count(m.photos) }}</span>
         <span class="bm-bar" :style="{ height: `${(m.photos / busiest.photos) * 100}%` }"></span>
@@ -19,7 +19,7 @@
 
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue'
-import { ui } from '../../composables/uiText'
+import { photoCountText, ui } from '../../composables/uiText'
 import { photoDayKey } from '../../utils/localDay'
 import { count, leader, monthText, type YearBookData } from '../../utils/yearBook'
 import { VIEW } from './view'
@@ -27,11 +27,15 @@ import BookImage from './BookImage.vue'
 import BookWall from './BookWall.vue'
 
 const props = defineProps<{ book: YearBookData }>()
-const { flow, byId, yearPhotos } = inject(VIEW)!
+const { flow, byId, yearPhotos, calendarMonth } = inject(VIEW)!
 
 const busiest = computed(() => props.book.months.reduce((a, b) => (b.photos > a.photos ? b : a)))
 const first = computed(() => leader(props.book.months, (m) => m.photos))
 const month = ref(busiest.value.month)
+function selectMonth(n: number) {
+  month.value = n
+  calendarMonth.value = { month: n }
+}
 const picked = computed(() => {
   const m = props.book.months[month.value - 1]
   return m.photos ? m : busiest.value
@@ -39,7 +43,7 @@ const picked = computed(() => {
 const detail = computed(() => {
   const m = picked.value
   return [
-    ui('{0}：{1} 张', monthText(m.month), count(m.photos)),
+    photoCountText(m.photos),
     m.finals ? ui('成片 {0}', count(m.finals)) : '',
     ui('拍摄 {0} 天', m.days),
   ].filter(Boolean).join(' · ')
@@ -106,8 +110,8 @@ const prints = computed(() => picked.value.picks.slice(0, flow.value ? 1 : undef
 
 .bm-bar {
   flex: none;
-  width: clamp(4px, 0.45vw, 8px);
-  min-height: 2px;
+  width: clamp(7px, 1.1vw, 18px);
+  min-height: 1px;
   background: color-mix(in oklab, var(--g-accent) 45%, transparent);
   transition: background-color 0.2s;
 }
