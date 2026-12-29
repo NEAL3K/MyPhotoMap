@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, beforeEach, describe, it } from 'node:test'
 import express from 'express'
 import { useTempHome } from './helpers'
+import { burstIndex, leader, loadYearBook } from '../../web/src/utils/yearBook'
 
 const home = useTempHome()
 
@@ -55,7 +56,7 @@ describe('年度画册的统计', () => {
     assert.deepEqual(b.peak, { days: ['2024-05-01'], photos: 5 })
     assert.deepEqual(b.peakOnce, { days: ['2024-06-01', '2024-06-09'], photos: 3 })
     assert.equal(b.once, 7)
-    assert.deepEqual(b.bursts, { groups: 1, photos: 5, longest: { ids: ['s1', 's2', 's3', 's4', 's5'], seconds: 4 } })
+    assert.deepEqual(b.bursts, { groups: 1, photos: 5, longest: { photos: 5, ids: ['s1', 's2', 's3', 's4', 's5'], seconds: 4 } })
     assert.deepEqual(b.lenses.map((l) => [l.name, l.photos, l.once]), [['B', 6, 6], ['A', 5, 1]])
   })
 
@@ -105,6 +106,40 @@ describe('年度画册的统计', () => {
   // ---- 配图 ----
   const pad = (n: number) => String(n).padStart(2, '0')
   const dayOf = (id: string) => (db.prepare('SELECT substr(dateTaken, 1, 10) AS d FROM photos WHERE id = ?').get(id) as { d: string }).d
+
+  it('短画册按全年张数判定，12 张全在垃圾桶和只剩一张时都不展开，13 张仍为完整版', () => {
+    for (let i = 1; i <= 12; i++) add({ id: String(i), at: `2024-05-${pad(i)}T12:00:00` })
+    assert.equal(yearBook(2024).all?.length, 12)
+    db.exec("INSERT INTO trash (photoId, addedAt) SELECT id, '2024-06-01T00:00:00.000Z' FROM photos")
+    const empty = yearBook(2024)
+    assert.deepEqual([empty.photos, empty.days, empty.cover, empty.all], [12, 12, null, []])
+    db.exec("DELETE FROM trash WHERE photoId = '1'")
+    const one = yearBook(2024)
+    assert.deepEqual([one.cover, one.all], ['1', ['1']])
+    add({ id: '13', at: '2024-05-13T12:00:00' })
+    assert.equal(yearBook(2024).all, null)
+  })
+
+  it('最长连拍按整组比较、计数和计时，首尾放进垃圾桶后仍选这组，只返回可看的帧', () => {
+    for (let i = 1; i <= 7; i++) add({ id: `s${i}`, at: `2024-05-01T10:00:0${i}`, burst: ['g', i] })
+    for (let i = 1; i <= 6; i++) add({ id: `t${i}`, at: `2024-05-02T10:00:0${i}`, burst: ['h', i] })
+    const before = yearBook(2024)
+    db.exec("INSERT INTO trash (photoId, addedAt) SELECT id, '2024-06-01T00:00:00.000Z' FROM photos WHERE id IN ('s1', 's7')")
+    const b = yearBook(2024)
+    assert.deepEqual([b.photos, b.once, b.bursts.groups, b.bursts.photos], [13, 2, 2, 13])
+    assert.deepEqual(b.bursts.longest, { photos: 7, ids: ['s2', 's3', 's4', 's5', 's6'], seconds: 6 })
+    db.exec('DELETE FROM trash')
+    assert.deepEqual(yearBook(2024), before)
+  })
+
+  it('跨时区时标题用当地拍摄日范围，首尾按实际先后，照片保留各自日期', () => {
+    add({ id: 'first', at: '2024-05-02T10:00:00', tz: '+14:00' })
+    add({ id: 'last', at: '2024-05-01T10:00:01', tz: '-10:00' })
+    const b = yearBook(2024)
+    assert.deepEqual([b.firstDay, b.lastDay], ['2024-05-01', '2024-05-02'])
+    assert.deepEqual(b.ends, ['first', 'last'])
+    assert.deepEqual(b.ends.map(dayOf), [b.lastDay, b.firstDay])
+  })
 
   it('月份配图：一天占了九成也按不同日期各取一张，兼顾全月，成片优先；结果和写入顺序无关', () => {
     const list: Input[] = []
@@ -174,5 +209,41 @@ describe('年度画册的统计', () => {
     } finally {
       server.close()
     }
+  })
+})
+
+describe('年度画册的界面', () => {
+  it('同年同版本复用请求，垃圾桶变动和恢复后都重读，迟到的请求不替换新缓存', async (t) => {
+    let finish!: (r: Response) => void
+    const delayed = new Promise<Response>((resolve) => { finish = resolve })
+    const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ cover: 'new' }))
+    request.mock.mockImplementationOnce(() => delayed)
+    const old = loadYearBook('2024', 1, 'empty')
+    assert.equal(loadYearBook('2024', 1, 'empty'), old)
+    const added = loadYearBook('2024', 1, 'added')
+    assert.equal((await added).cover, 'new')
+    const restored = loadYearBook('2024', 1, 'empty')
+    finish(Response.json({ cover: 'old' }))
+    await old
+    assert.equal(loadYearBook('2024', 1, 'empty'), restored)
+    assert.equal((await restored).cover, 'new')
+    assert.equal(request.mock.callCount(), 3)
+  })
+
+  it('连拍按照片编号返回，移走当前帧后优先下一张，末帧往前找，换组回到第一张', () => {
+    const ids = ['a', 'b', 'c', 'd']
+    assert.equal(burstIndex(['b', 'c', 'd'], ids, 2), 1)
+    assert.equal(burstIndex(ids, ['b', 'c', 'd'], 1), 2)
+    assert.equal(burstIndex(['a', 'b', 'd'], ids, 2), 2)
+    assert.equal(burstIndex(['a', 'b', 'c'], ids, 3), 2)
+    assert.equal(burstIndex(['e', 'f', 'g'], ids, 3), 0)
+  })
+
+  it('只有一台机身且没有成片时不标成片最多，有成片且独占第一时才标', () => {
+    const camera = { finals: 0 }
+    assert.equal(leader([camera], (g) => g.finals), null)
+    camera.finals = 1
+    assert.equal(leader([camera], (g) => g.finals), camera)
+    assert.equal(leader([camera, { finals: 1 }], (g) => g.finals), null)
   })
 })

@@ -54,6 +54,7 @@ export const yearbookText = {
   '{0} 张可推算当地日落，其中 {1} 张拍在日落后': 'Sunset is known for {0} {0:photo|photos}; {1} came after it',
   '另有 {0} 张只有文件时间，未计入': '{0} {0:photo|photos} with only a file date {0:is|are} not counted',
   '最长一组连拍有 {0} 张，用时 {1} 秒': 'The longest burst: {0} {0:photo|photos} in {1} s',
+  '（其中 {0} 张在垃圾桶里）': ' ({0} in Trash)',
   '第几张': 'Frame',
   '第 {0} 张': 'Frame {0}',
   '全年 {0} 组连拍，共 {1} 张。每组只算一张，全年是 {2} 张': '{0} {0:burst|bursts}, {1} photos. Counting each burst once, the year has {2} {2:photo|photos}',

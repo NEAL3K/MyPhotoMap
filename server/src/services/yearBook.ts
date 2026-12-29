@@ -66,8 +66,8 @@ export type YearBook = YearTally & {
   cover: string | null
   /** 第一张和最后一张 */
   ends: string[]
-  /** 照片不多时整年一页放完 */
-  all: string[]
+  /** 短画册里可看的全部照片，可能为空；完整版为 null */
+  all: string[] | null
   months: (YearTally & { month: number; picks: string[] })[]
   calendar: (YearTally & { day: string; picks: string[]; places: string[]; from: string | null; to: string | null })[]
   /** 张数最多的那天，并列时有几天给几天 */
@@ -85,7 +85,7 @@ export type YearBook = YearTally & {
   hours: { known: number; fileTime: number; days: number[]; early: string | null; late: string | null }
   /** 有坐标、相机记录了时区的照片才能和日落比 */
   sunset: { known: number; after: number; near: { id: string; minutes: number } | null }
-  bursts: { groups: number; photos: number; longest: { ids: string[]; seconds: number } | null }
+  bursts: { groups: number; photos: number; longest: { photos: number; ids: string[]; seconds: number } | null }
   finalPicks: string[]
 }
 
@@ -371,7 +371,7 @@ export function yearBook(yearInput: unknown): YearBook {
     lastDay: calendar[calendar.length - 1].day,
     cover: cover[0]?.id ?? null,
     ends: ids(ends),
-    all: few ? visible.map((s) => s.id) : [],
+    all: few ? ids(visible) : null,
     months,
     calendar,
     peak,
@@ -402,6 +402,7 @@ export function yearBook(yearInput: unknown): YearBook {
       groups: bursts.length,
       photos: bursts.reduce((n, g) => n + g.length, 0),
       longest: longest && {
+        photos: longest.length,
         ids: longest.filter((s) => !s.trashed).map((s) => s.id),
         seconds: Math.round((longest[longest.length - 1].ms - longest[0].ms) / 100) / 10,
       },

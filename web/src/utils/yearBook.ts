@@ -9,7 +9,7 @@ export interface YearBookData extends YearTally {
   lastDay: string
   cover: string | null
   ends: string[]
-  all: string[]
+  all: string[] | null
   months: (YearTally & { month: number; picks: string[] })[]
   calendar: (YearTally & { day: string; picks: string[]; places: string[]; from: string | null; to: string | null })[]
   peak: { days: string[]; photos: number }
@@ -22,14 +22,14 @@ export interface YearBookData extends YearTally {
   focal: { known: number; counts: { mm: number; photos: number; once: number }[]; short: string | null; long: string | null; most: string | null }
   hours: { known: number; fileTime: number; days: number[]; early: string | null; late: string | null }
   sunset: { known: number; after: number; near: { id: string; minutes: number } | null }
-  bursts: { groups: number; photos: number; longest: { ids: string[]; seconds: number } | null }
+  bursts: { groups: number; photos: number; longest: { photos: number; ids: string[]; seconds: number } | null }
   finalPicks: string[]
 }
 
-// 同一年再次打开时复用统计，照片数据变过（version）就重读
+// 放进垃圾桶和恢复只改变清单版本，不改变照片版本。重开画册时也要核对两者。
 let last: { key: string; data: Promise<YearBookData> } | null = null
-export function loadYearBook(year: string, version: number): Promise<YearBookData> {
-  const key = `${year}@${version}`
+export function loadYearBook(year: string, version: number, trashRev: string): Promise<YearBookData> {
+  const key = `${year}@${version}@${trashRev}`
   if (last?.key !== key) {
     const data = fetch(`/api/photos/year/${year}`).then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -41,11 +41,20 @@ export function loadYearBook(year: string, version: number): Promise<YearBookDat
   return last.data
 }
 
-/** 唯一的第一名；并列时为 null，界面就不说谁最多 */
+/** 唯一的第一名；并列或一张都没有时不说谁最多 */
 export function leader<T>(list: T[], valueOf: (x: T) => number): T | null {
   const top = Math.max(...list.map(valueOf))
+  if (top <= 0) return null
   const first = list.filter((x) => valueOf(x) === top)
   return first.length === 1 ? first[0] : null
+}
+
+/** 重选连拍后尽量停在同一张；它已移出时先找后面的，再往前找。换组从头开始。 */
+export function burstIndex(ids: string[], previous: string[], at: number): number {
+  const available = new Set(ids)
+  const id = previous.slice(at).find((x) => available.has(x))
+    ?? previous.slice(0, at).reverse().find((x) => available.has(x))
+  return id === undefined ? 0 : ids.indexOf(id)
 }
 
 export const count = (n: number) => n.toLocaleString('en-US')

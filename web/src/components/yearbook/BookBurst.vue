@@ -1,5 +1,5 @@
 <template>
-  <h2 class="yb-title">{{ ui('最长一组连拍有 {0} 张，用时 {1} 秒', count(longest.ids.length), longest.seconds) }}</h2>
+  <h2 class="yb-title">{{ title }}</h2>
   <p class="yb-note">{{ ui('全年 {0} 组连拍，共 {1} 张。每组只算一张，全年是 {2} 张', count(book.bursts.groups), count(book.bursts.photos), count(book.once)) }}</p>
   <div class="yb-split bb-layout">
     <BookWall :items="[{ id: longest.ids[at] }]" :list="() => frames" :on-return="resume" middle />
@@ -18,9 +18,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { ui } from '../../composables/uiText'
-import { count, type YearBookData } from '../../utils/yearBook'
+import { burstIndex, count, type YearBookData } from '../../utils/yearBook'
 import { VIEW } from './view'
 import BookImage from './BookImage.vue'
 import BookWall from './BookWall.vue'
@@ -29,8 +29,16 @@ const props = defineProps<{ book: YearBookData }>()
 const { byId, flow } = inject(VIEW)!
 
 const longest = computed(() => props.book.bursts.longest!)
+const title = computed(() => {
+  const { photos, ids, seconds } = longest.value
+  const text = ui('最长一组连拍有 {0} 张，用时 {1} 秒', count(photos), seconds)
+  return photos > ids.length ? text + ui('（其中 {0} 张在垃圾桶里）', count(photos - ids.length)) : text
+})
 const at = ref(0)
 const frames = computed(() => longest.value.ids.flatMap((id) => byId.value.get(id) ?? []))
+watch(() => longest.value.ids, (ids, previous) => {
+  at.value = burstIndex(ids, previous, at.value)
+})
 
 function resume(id: string) {
   const index = longest.value.ids.indexOf(id)

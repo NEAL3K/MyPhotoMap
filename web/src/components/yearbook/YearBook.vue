@@ -69,6 +69,7 @@ import { ui } from '../../composables/uiText'
 import { dialogKeys } from '../../composables/dialogKeys'
 import { useMotion } from '../../composables/motion'
 import { usePhotosStore, type Photo } from '../../stores/photos'
+import { useTrashStore } from '../../stores/trash'
 import { instantWallTime, photoDayKey, takenMs } from '../../utils/localDay'
 import { count, dayText, loadYearBook, type YearBookData } from '../../utils/yearBook'
 import { lockPageScroll } from '../settings/useScrollLock'
@@ -87,20 +88,22 @@ const props = defineProps<{ year: string }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const store = usePhotosStore()
+const trash = useTrashStore()
 const { isLow } = useMotion()
 
 // ---- 数据 ----
 const book = shallowRef<YearBookData | null>(null)
 const failed = ref(false)
+const revision = computed(() => [props.year, store.version, trash.rev] as const)
 async function read() {
   failed.value = false
-  const version = store.version
+  const current = revision.value
   try {
-    const data = await loadYearBook(props.year, version)
-    if (version === store.version) book.value = data
+    const data = await loadYearBook(...current)
+    if (current === revision.value) book.value = data
   } catch {
     // 已经打开着的画册重读失败时，留着原来的内容
-    failed.value = !book.value
+    if (current === revision.value) failed.value = !book.value
   }
 }
 
@@ -135,7 +138,7 @@ const pages = computed<Page[]>(() => {
     const day = photoDayKey(byId.value.get(id) ?? {})
     return day ? [dayText(day)] : []
   }
-  if (b.all.length) {
+  if (b.all !== null) {
     if (b.all.length > 1) out.push({ key: 'all', label: ui('全部照片'), items: b.all.map((id) => ({ id, caption: dated(id) })) })
     return out
   }
@@ -343,7 +346,7 @@ provide(VIEW, {
   },
 })
 // 看完回到点开的那张；期间照片数据变过就重读统计
-watch([viewing, () => store.version], ([id], [before]) => {
+watch([viewing, revision], ([id], [before]) => {
   if (id !== null) return
   if (before) {
     onReturn?.(before)
