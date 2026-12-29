@@ -49,8 +49,14 @@ export type AppEvent =
   | { type: 'task'; task: TaskInfo }
 
 const eventClients = new Set<WebSocket>()
+const listeners = new Set<(event: AppEvent) => void>()
+export function onAppEvent(listener: (event: AppEvent) => void) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
 
 export function broadcastEvent(event: AppEvent): void {
+  for (const listener of listeners) listener(event)
   const message = JSON.stringify(event)
   for (const ws of eventClients) {
     if (ws.readyState === WebSocket.OPEN) {

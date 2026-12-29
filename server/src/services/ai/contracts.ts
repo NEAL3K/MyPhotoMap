@@ -64,6 +64,8 @@ export interface AiLibrary {
   vector(photoId: string): Float32Array | null
   /** 先读本地，缺失时只处理指定照片。 */
   ensureVector(photoId: string): Promise<Float32Array>
+  ensureFaces(photoId: string): Promise<void>
+  rebuildFaces(): AiStatus
   encodeText(text: string): Promise<Float32Array>
   encodeImage(bytes: Buffer): Promise<Float32Array>
   ocr(photoId: string): OcrResult | null
@@ -73,7 +75,10 @@ export interface AiLibrary {
 }
 /** 由模块在服务启动前注册。事务内只写本地派生表，人工数据由模块单独管理。 */
 export interface AiModule<T extends AiTask> {
+  validate?(plan: AiPlan): void
+  /** 事务外异步准备，save 得到同一个 result 对象。 */
+  prepare?(model: AiModel, result: AiResults[T], picture: AiPicture): Promise<void>
   save?(photoId: string, model: AiModel, result: AiResults[T], picture: AiPicture, fingerprint: string): void
-  activate?(model: AiModel): void
+  activate?(model: AiModel, scopes: AiScope[], photoId?: string): void
   clear?(photoIds: readonly string[]): void
 }

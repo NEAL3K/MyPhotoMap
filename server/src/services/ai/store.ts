@@ -147,3 +147,13 @@ export function removeResults(job: Job, scopes: AiScope[]) {
   db.prepare(`DELETE FROM ai_results WHERE task=? AND photoId IN (${sql})`).run(job.task, ...args)
   return ids
 }
+
+export function completed(model: AiModel, photoId: string): boolean {
+  return !!getDB().prepare('SELECT 1 FROM ai_results WHERE task=? AND model=? AND photoId=? AND error IS NULL')
+    .get(model.task, modelKey(model), photoId)
+}
+export function invalidate(job: Job, failedOnly: boolean) {
+  const { where, params } = scopeSql(job.scopes)
+  getDB().prepare(`DELETE FROM ai_results WHERE task=? AND model=? ${failedOnly ? 'AND error IS NOT NULL' : ''}
+    AND photoId IN (SELECT p.id FROM ${FROM_PHOTOS} WHERE ${where})`).run(job.task, modelKey(job.model!), ...params)
+}
