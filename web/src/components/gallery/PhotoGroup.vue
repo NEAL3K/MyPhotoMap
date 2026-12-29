@@ -129,7 +129,7 @@ import { SEQ_LABELS } from '../../utils/sequenceLabels'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 import { monthOfDay } from './readingPosition'
 import {
-    gridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
+    gridWidth as pageGridWidth, estimateMasonry, estimatePackedRow, photoRatio, isLongPhoto,
     registerGroupEl, unregisterGroupEl, PACKED_LABEL_HEIGHT, LAYOUT_CSS_VARS,
 } from './groupMetrics'
 
@@ -137,6 +137,7 @@ import {
 // 卡片是单张照片，或一组连拍 / 包围曝光（只显示封面）
 const props = defineProps<{
     cards?: PhotoCard[]
+    contentWidth?: number
     pickFiles?: ReadonlyMap<string, PickItem>
     packedDays?: DayGroup[]
     collapsed: boolean
@@ -276,6 +277,9 @@ const collapsedPhotoCount = computed(() =>
     cardList.value.reduce((n, c) => n + (c.seq ? c.seq.members.length : 1), 0)
 )
 
+// 弹窗和底层画廊同时存在，弹窗按自己的正文宽度排版，不能参与页面的共享测量。
+const gridWidth = computed(() => props.contentWidth ?? pageGridWidth.value)
+
 // 估算瀑布流高度，作为占位高度与挂载后的 min-height，避免布局抖动
 const estimate = computed(() =>
     props.packedDays
@@ -379,7 +383,7 @@ function inMountRange(el: HTMLElement) {
 
 onMounted(() => {
     if (!containerRef.value) return
-    registerGroupEl(containerRef.value)
+    if (props.contentWidth === undefined) registerGroupEl(containerRef.value)
 
     mountObserver = new IntersectionObserver(
         (entries) => {

@@ -79,6 +79,7 @@
 </template>
 
 <script setup lang="ts">
+import { picksWindow } from '../../composables/settingsControl'
 import { ui, isEnglish } from '../../composables/uiText'
 /**
  * 已移出照片侧栏：分页拉取当前相册里所有手动移出（mode = -1）的照片，支持勾选 / 全选并一键放回。
@@ -227,6 +228,7 @@ function focusables(): HTMLElement[] {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (picksWindow.value) return
   if (e.key === 'Escape') {
     e.stopPropagation()
     e.preventDefault()

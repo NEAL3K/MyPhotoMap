@@ -82,6 +82,7 @@ import { ui, photoUnit, isEnglish } from '../../composables/uiText'
  * 只接收一组照片，不关心它们从哪来（相册接口、预览页按日期取的一段都可以）。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { picksWindow } from '../../composables/settingsControl'
 import { RouterLink, onBeforeRouteLeave, useRouter } from 'vue-router'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import type { AlbumSummary } from '../../utils/albumsApi'
@@ -242,6 +243,7 @@ watch(() => props.album?.id, () => {
 const router = useRouter()
 
 function onEscape(e: KeyboardEvent) {
+  if (picksWindow.value) return
   if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || viewerId.value) return
   // 焦点在输入框里：Esc 只让它失焦，不退出选择也不退页
   const t = e.target as HTMLElement | null

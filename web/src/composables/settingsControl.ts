@@ -9,6 +9,8 @@ export const settingsCategory = ref<CategoryId>('general')
 export const settingsFocus = ref<string | null>(null)
 export const settingsFocusNonce = ref(0)
 
+export const picksWindow = ref<'photos' | 'settings' | null>(null)
+
 export const libraryOpen = ref(false)
 export const libraryRoot = ref<string | undefined>(undefined)
 export const libraryStartAdd = ref(false)

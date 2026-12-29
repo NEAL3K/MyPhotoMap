@@ -68,18 +68,16 @@ import { ui } from '../../../composables/uiText'
 import { formatLimitMb, formatSize } from '../../../utils/fileSize'
 import { inject, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import HelpTip from '../HelpTip.vue'
-import { useRouter } from 'vue-router'
-import { settingsOpen } from '../../../composables/settingsControl'
+import { picksWindow, settingsOpen } from '../../../composables/settingsControl'
 import ResetModal from '../../ResetModal.vue'
 import ResidenceSetting from './ResidenceSetting.vue'
 import ScanThreadSlider from '../../library/ScanThreadSlider.vue'
 import SliderRow from '../../library/SliderRow.vue'
 import { useScanThreads } from '../../../composables/scanThreads'
 
-const router = useRouter()
 function openPicks() {
   settingsOpen.value = false
-  void router.push({ path: '/gallery/picks', query: { settings: '1' }, replace: router.currentRoute.value.path === '/gallery/picks' })
+  picksWindow.value = 'settings'
 }
 
 const showResetModal = ref(false)

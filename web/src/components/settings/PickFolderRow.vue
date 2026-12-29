@@ -20,7 +20,7 @@
   <div v-if="pickExample" class="example">
     <span class="desc">{{ ui('示例') }}</span>
     <div>{{ toDisplayPath(pickExample.source) }}</div>
-    <div>→ {{ toDisplayPath(pickExample.target) }}</div>
+    <div>→&nbsp;{{ toDisplayPath(pickExample.target) }}</div>
   </div>
   <Teleport to="body">
     <DialogShell v-if="picking" class="pick-shell" :title="ui('选择选片夹')" :width="620" :busy="busy" @close="picking = false">

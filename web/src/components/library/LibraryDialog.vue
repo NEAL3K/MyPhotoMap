@@ -2759,99 +2759,8 @@ onBeforeUnmount(() => {
 })
 </script>
 
+<style scoped src="./libraryWindow.css"></style>
 <style scoped>
-.lib-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 900;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
-  overscroll-behavior: contain;
-}
-
-.lib-container:focus {
-  outline: none;
-}
-
-.lib-container {
-  position: relative;
-  --sd-base: #f1eee6;
-  --sd-chrome-tint: transparent;
-  --sd-chrome-line: #e2ddd1;
-  --sd-chrome-text: var(--ui-text-muted);
-  --sd-chrome-strong: var(--ui-text-highlighted);
-  --sd-chrome-hover: #e4dfd3;
-  --sd-chrome-field: #faf8f3;
-  --sd-content: #faf8f3;
-
-  display: flex;
-  flex-direction: column;
-  width: min(1140px, 94vw);
-  height: min(820px, 92vh);
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid #d6d0c3;
-  background: var(--sd-base);
-  color: var(--ui-text);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
-}
-
-:global(html.dark .lib-container) {
-  --sd-base: #18181a;
-  --sd-chrome-tint: transparent;
-  --sd-chrome-line: rgba(255, 255, 255, 0.08);
-  --sd-chrome-text: #a1a1a8;
-  --sd-chrome-strong: #f4f4f5;
-  --sd-chrome-hover: rgba(255, 255, 255, 0.1);
-  --sd-chrome-field: rgba(255, 255, 255, 0.07);
-  --sd-content: #1f1f22;
-  border-color: var(--sd-chrome-line);
-}
-
-.lib-main {
-  --ui-bg: #faf8f3;
-  --ui-bg-accented: #ebe7dd;
-  --ui-border: #e6e1d6;
-  --ui-border-accented: #d6d0c3;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  background: var(--sd-content);
-}
-
-:global(html.dark .lib-main) {
-  --ui-bg: #1f1f22;
-  --ui-bg-accented: #2c2c30;
-  --ui-border: #333337;
-  --ui-border-accented: #3d3d42;
-}
-
-.lib-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  padding: 12px 14px 12px 24px;
-  border-bottom: 1px solid var(--sd-chrome-line);
-  background: var(--sd-chrome-tint);
-}
-
-.lib-top-title {
-  margin: 0;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-section);
-  font-weight: 400;
-  color: var(--sd-chrome-strong);
-}
-
-.lib-top-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 /* 视图切换分段滑块：两侧图标，选中侧由滑块托住（日间 / 夜间都跟顶栏同一套 chrome 配色） */
 .lib-seg {
   position: relative;
@@ -2921,26 +2830,6 @@ html[data-motion='low'] .lib-seg-btn {
   }
 }
 
-.lib-close {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--sd-chrome-text);
-  cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-.lib-close:hover:not(:disabled) {
-  background: var(--sd-chrome-hover);
-  color: var(--sd-chrome-strong);
-}
-
-.lib-close:focus-visible,
 .lib-item:focus-visible {
   outline: 2px solid var(--sd-chrome-text);
   outline-offset: 1px;
