@@ -58,6 +58,19 @@ export function photoInstant(p: GpxPhoto, clock?: CameraClock): number | null {
 export type SkipReason = 'placed' | 'time' | 'zone' | 'outside' | LinkProblem
 export type PhotoMatch = { ok: true; at: number; lat: number; lng: number; before: number; after: number } | { ok: false; why: SkipReason }
 
+/** 可填照片按校时后的实际时刻排列。相同时刻和跳过的照片保留原顺序，避免随校时来回换位。 */
+export function reviewPhotos(photos: Photo[], results: ReadonlyMap<string, PhotoMatch | null>) {
+  const ready: { p: Photo; m: Extract<PhotoMatch, { ok: true }> }[] = []
+  const skipped: Photo[] = []
+  for (const p of photos) {
+    const m = results.get(p.id)
+    if (m?.ok) ready.push({ p, m })
+    else skipped.push(p)
+  }
+  ready.sort((a, b) => a.m.at - b.m.at)
+  return { ready, ordered: [...ready.map(row => row.p), ...skipped] }
+}
+
 /** 还没选轨迹时，能对时的照片返回 null */
 export function matchPhoto(p: Photo, track: GpxTrack | null, clock: CameraClock | undefined, limitMs: number): PhotoMatch | null {
   if (!isUnplaced(p)) return { ok: false, why: 'placed' }

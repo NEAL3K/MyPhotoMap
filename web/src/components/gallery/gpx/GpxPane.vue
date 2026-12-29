@@ -21,32 +21,34 @@
           </div>
           <span class="gx-sub">{{ trackRange }}</span>
         </div>
-        <select v-if="camera" class="pe-select pe-narrow" :value="camera.key" :aria-label="ui('相机')" @change="cameraId = ($event.target as HTMLSelectElement).value">
+        <select v-if="camera" class="pe-select pe-narrow" :value="camera.key" :aria-label="ui('相机')" @change="chooseCamera(($event.target as HTMLSelectElement).value)">
           <option v-for="cam in cameras" :key="cam.key" :value="cam.key" :disabled="!cam.enabled">{{ cam.name }} · {{ photoCountText(cam.count) }}{{ cam.needsZone ? ' · ' + ui('缺少时区') : '' }}</option>
         </select>
         <nav class="pe-wide gx-list" :aria-label="ui('相机')">
           <h3 v-if="cameras.length">{{ ui('相机') }}</h3>
           <button v-for="cam in cameras" :key="cam.key" type="button" class="gx-camera" :aria-label="cam.name" :aria-pressed="camera?.key === cam.key"
-            :disabled="!cam.enabled" @click="cameraId = cam.key">
-            <span class="gx-ellipsis" v-tooltip.overflow="cam.name">{{ cam.name }}</span>
+            :disabled="!cam.enabled" @click="chooseCamera(cam.key)">
+            <span class="gx-ellipsis" v-tooltip.overflow="cam.name"><CameraMark v-if="camera?.key === cam.key && cameras.length > 1" />{{ cam.name }}</span>
             <span class="gx-num">{{ photoCountText(cam.count) }}</span>
             <small v-if="cam.needsZone">{{ ui('缺少时区') }}</small>
           </button>
         </nav>
       </aside>
 
-      <PlacePhotos ref="stage" v-model:picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @notice="text => message = text">
+      <PlacePhotos ref="stage" :picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @update:picked="select" @notice="text => message = text">
         <div class="pe-map">
-          <TrackSketch v-model:anchor="anchor" :track="track" :spots="spots" :limit-ms="limitMs" :anchor-label="anchorLabel" @locate="locate" />
+          <TrackSketch v-model:anchor="anchor" :track="track" :spots="spots" :picked="picked" :camera-ids="cameraIds" :limit-ms="limitMs" :anchor-label="anchorLabel" @locate="locate" />
         </div>
         <template #selection>
           <span class="gx-scope" v-tooltip.overflow="timeRange">{{ scope }}<span v-if="timeRange"> · {{ timeRange }}</span></span>
           <button class="pe-link" type="button" :aria-label="ui('全选可填')" :aria-description="ui('选中所有相机的可填照片')" v-tooltip="ui('选中所有相机的可填照片')"
-            :disabled="!ready.length" @click="picked = new Set(readyIds)">{{ ui('全选可填') }}</button>
-          <button class="pe-link" type="button" :aria-label="ui('清空')" :disabled="!picked.size" @click="picked = new Set()">{{ ui('清空') }}</button>
+            :disabled="!ready.length" @click="select(new Set(readyIds))">{{ ui('全选可填') }}</button>
+          <button class="pe-link" type="button" :aria-label="ui('清空')" :disabled="!picked.size && !removed" @click="select(new Set())">{{ ui('清空') }}</button>
         </template>
         <template #caption="{ item }">
-          <span class="pe-thumb-name gx-cap" :class="{ ok: !item.disabled || savedIds.has(item.id) }"><b>{{ item.label }}</b><span>{{ item.note }}</span></span>
+          <span class="pe-thumb-name gx-cap" :class="{ ok: !item.disabled || savedIds.has(item.id) }">
+            <b><CameraMark v-if="cameraIds.has(item.id)" />{{ item.label }}</b><span>{{ item.note }}</span>
+          </span>
         </template>
       </PlacePhotos>
 
@@ -59,7 +61,7 @@
               <span>{{ ui('时区') }}</span>
               <span class="gx-zones">
                 <span v-if="camera.zones">{{ camera.zones }}</span>
-                <RowMenu v-if="camera.missing" class="gx-select" :choice-label="`${camera.name} ${ui('时区')}`" :placeholder="ui('选择时区')" :disabled="busy"
+                <RowMenu v-if="camera.missing" class="gx-select" :choice-label="`${camera.name} ${ui('时区')}`" :placeholder="ui('选择时区')" :initial-focus-id="zoneStart" :disabled="busy"
                   :items="ZONES.map((z) => ({ id: z, label: `UTC${z}`, checked: z === camera.clock.zone, action: () => (camera.clock.zone = z) }))" />
               </span>
             </div>
@@ -98,6 +100,7 @@
               <span>{{ ui('已给 {0} 张照片填上位置', lastSave.ids.length) }}</span>
               <button type="button" class="pe-link" :aria-label="ui('撤销')" :disabled="busy" @click="undo">{{ ui('撤销') }}</button>
             </div>
+            <span v-if="removed" class="gx-removed">{{ ui('已取消勾选 {0} 张，请重新核对', removed) }}</span>
             <strong>{{ ui('可填 {0} 张 · 已选 {1} 张', ready.length, chosen.length) }}</strong>
           </div>
           <SaveButton :blocked="blocked" :saving="busy" :error="error" @save="confirm" />
@@ -105,9 +108,15 @@
       </section>
     </template>
 
-    <ConfirmDialog v-if="plan" :title="ui('给 {0} 张照片填上位置？', plan.items.length)" :confirm-label="ui('填上位置')" :busy-label="ui('保存中…')" :busy="busy" @cancel="plan = null" @confirm="save">
+    <ConfirmDialog v-if="plan" class="gx-confirm" :title="ui('给 {0} 张照片填上位置？', plan.rows.length)" :confirm-label="ui('填上位置')" :busy-label="ui('保存中…')" :busy="busy" @cancel="plan = null" @confirm="save">
       <p v-for="(line, i) in plan.clocks" :key="i">{{ line }}</p>
       <p>{{ ui('拍摄时间和原图不变。') }}</p>
+      <div class="gx-review" tabindex="0" role="group" :aria-label="ui('已选')">
+        <figure v-for="row in plan.rows" :key="row.expected.id">
+          <img v-if="row.thumbnail" :src="row.thumbnail" loading="lazy" decoding="async" alt="" />
+          <figcaption>{{ row.name }}</figcaption>
+        </figure>
+      </div>
     </ConfirmDialog>
   </div>
 </template>
@@ -122,8 +131,8 @@ import { isEnglish, photoCountText, ui } from '../../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../../stores/photos'
 import { GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
 import { readGpx } from '../../../utils/gpxFile'
-import { alignClock, cameraKey, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, zoneOf, type CameraClock, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
-import { instantWallTime, localWallTime, photoDayKey } from '../../../utils/localDay'
+import { alignClock, cameraKey, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, zoneOf, type CameraClock, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
+import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from '../../../utils/localDay'
 import { isUnplaced, photoPoint } from '../../../utils/photoPoint'
 import { fillPlaces, restoreFill, type FillExpect, type FillItem } from '../../../utils/placesApi'
 import SegmentedControl from '../../settings/SegmentedControl.vue'
@@ -133,6 +142,7 @@ import PlacePhotos, { type PlacePhoto } from '../place/PlacePhotos.vue'
 import SaveButton from '../place/SaveButton.vue'
 import { placeFailure } from '../place/placeText'
 import TrackSketch, { type Spot } from './TrackSketch.vue'
+import CameraMark from './CameraMark.vue'
 
 const emit = defineEmits<{ (e: 'changed'): void }>()
 const MAX_SAVE = 5000 // 一次请求的大小有上限，撤销也要能一次放回
@@ -166,7 +176,7 @@ async function onFile(e: Event) {
   const token = ++readToken
   track.value = null
   anchor.value = null
-  picked.value = new Set()
+  select(new Set())
   clocks.clear()
   cameraId.value = ''
   referenceIds.clear()
@@ -230,6 +240,12 @@ const cameras = computed(() => {
 })
 const cameraId = ref('')
 const camera = computed(() => cameras.value.find(c => c.key === cameraId.value && c.enabled))
+const cameraIds = computed(() => new Set(cameras.value.length > 1 ? photos.value.filter(p => cameraKey(p) === cameraId.value).map(p => p.id) : []))
+function chooseCamera(key: string) {
+  cameraId.value = key
+  const first = review.value.ordered.find(p => cameraKey(p) === key)
+  if (first) stage.value?.reveal(first.id)
+}
 watch(cameras, list => {
   if (!camera.value) cameraId.value = (list.find(c => c.needsZone) ?? list.find(c => c.enabled))?.key ?? ''
 })
@@ -252,14 +268,19 @@ const REASONS = {
 } as const satisfies Record<SkipReason, string>
 const limitMs = computed(() => limit.value * 60_000)
 const results = computed(() => new Map(photos.value.map((p) => [p.id, matchPhoto(p, track.value, clockOf(p), limitMs.value)])))
-const ready = computed(() => photos.value.flatMap((p) => {
-  const m = results.value.get(p.id)
-  return m?.ok ? [{ p, m }] : []
-}))
+const review = computed(() => reviewPhotos(photos.value, results.value))
+const ready = computed(() => review.value.ready)
 const readyIds = computed(() => new Set(ready.value.map(({ p }) => p.id)))
+const removed = ref(0)
+function select(ids: Set<string>) {
+  removed.value = 0
+  picked.value = ids
+}
 watch(readyIds, ids => {
   const next = keepReady(picked.value, ids)
-  if (next.size !== picked.value.size) picked.value = next
+  if (next.size === picked.value.size) return
+  if (!busy.value) removed.value += picked.value.size - next.size
+  picked.value = next
 })
 const chosen = computed(() => ready.value.filter(({ p }) => picked.value.has(p.id)))
 
@@ -303,7 +324,7 @@ const timeRange = computed(() => {
   const range = [stamp(times[0]), stamp(times[times.length - 1])].join(' – ')
   return ui('拍摄时间 {0}（{1} 张）', range, times.length)
 })
-const tiles = computed<PlacePhoto[]>(() => photos.value.map((p) => {
+const tiles = computed<PlacePhoto[]>(() => review.value.ordered.map((p) => {
   const note = resultText(p.id, results.value.get(p.id))
   return { id: p.id, thumbnailUrl: p.thumbnailUrl ?? null, label: hasReliableTime(p) ? stamp(p.dateTaken) : '', name: note || stamp(p.dateTaken), note,
     disabled: !readyIds.value.has(p.id), tip: photoLabel(p) }
@@ -313,6 +334,11 @@ const tiles = computed<PlacePhoto[]>(() => photos.value.map((p) => {
 const shownZone = computed(() => {
   const p = reference.value ?? photos.value.find((x) => hasReliableTime(x) && zoneOf(x, clockOf(x)))
   return (p && zoneOf(p, clockOf(p))) || '+00:00'
+})
+const zoneStart = computed(() => {
+  const offset = parseOffsetMinutes(shownZone.value)!
+  const distance = (zone: string) => Math.abs(parseOffsetMinutes(zone)! - offset)
+  return ZONES.reduce((best, zone) => distance(zone) < distance(best) ? zone : best)
 })
 const trackWall = (ms: number) => instantWallTime(new Date(ms).toISOString(), shownZone.value)!
 const trackRange = computed(() => {
@@ -334,7 +360,7 @@ const referenceId = computed({
   set: (id: string) => referenceIds.set(cameraId.value, id),
 })
 const reference = computed(() => references.value.find(p => p.id === referenceId.value) ?? references.value[0])
-watch(() => stage.value?.current?.id, id => {
+watch(() => stage.value?.wanted, id => {
   if (id && references.value.some(p => p.id === id)) referenceId.value = id
 })
 function locate(id: string) {
@@ -357,7 +383,8 @@ function align() {
 }
 
 // ---- 保存与撤销 ----
-type Plan = { items: FillItem[]; expected: FillExpect[]; clocks: string[] }
+type PlanRow = { item: FillItem; expected: FillExpect; name: string; thumbnail?: string }
+type Plan = { rows: PlanRow[]; clocks: string[] }
 const plan = shallowRef<Plan | null>(null)
 // 确认框在地点窗口内，移除后把焦点还给保存按钮，避免下一次 Tab 跳回页首。
 watch(plan, value => {
@@ -381,8 +408,12 @@ function confirm() {
   const selectedCameras = new Set(chosen.value.map(({ p }) => cameraKey(p)))
   const selectedZones = new Set(chosen.value.filter(({ p }) => !zoneOf(p)).map(({ p }) => cameraKey(p)))
   plan.value = {
-    items: chosen.value.map(({ p, m }) => ({ photoIds: [p.id], place: { name: null, lat: m.lat, lng: m.lng, city: null, country: null, groupId: null } })),
-    expected: chosen.value.map(({ p }) => ({ id: p.id, dateTaken: p.dateTaken!, tzOffset: p.tzOffset || null })),
+    rows: chosen.value.map(({ p, m }) => ({
+      item: { photoIds: [p.id], place: { name: null, lat: m.lat, lng: m.lng, city: null, country: null, groupId: null } },
+      expected: { id: p.id, dateTaken: p.dateTaken!, tzOffset: p.tzOffset || null },
+      name: p.storageKey?.split('/').pop() || p.title || p.id,
+      thumbnail: p.miniThumbnailUrl || p.thumbnailUrl,
+    })),
     clocks: cameras.value.filter(c => selectedCameras.has(c.key)).flatMap((c) => {
       const bits = [selectedZones.has(c.key) && c.clock.zone ? `UTC${c.clock.zone}` : '', c.clock.seconds
         ? ui(c.clock.fast ? '快' : '慢') + ' ' + UNITS.map((u, i) => [part(c.clock, i), ui(u.label)] as const).filter(([n]) => n).map(([n, u]) => `${n} ${u}`).join(' ') : ''].filter(Boolean)
@@ -402,10 +433,10 @@ async function save() {
   if (!now || busy.value || signature(chosen.value) !== planned) return
   busy.value = true
   try {
-    const r = await fillPlaces(now.items, now.expected)
-    const ids = now.items.flatMap((i) => i.photoIds)
+    const r = await fillPlaces(now.rows.map(row => row.item), now.rows.map(row => row.expected))
+    const ids = now.rows.map(row => row.expected.id)
     saves.value = [...saves.value, { ids, previous: r.previous, trackId: readToken }]
-    picked.value = new Set()
+    select(new Set())
     emit('changed')
   } catch (e) {
     message.value = placeFailure('保存失败', e)
@@ -424,7 +455,7 @@ async function undo() {
   try {
     await restoreFill(last.previous)
     saves.value = saves.value.slice(0, -1)
-    if (last.trackId === readToken) picked.value = keepReady(new Set([...picked.value, ...last.ids]), readyIds.value)
+    if (last.trackId === readToken) select(keepReady(new Set([...picked.value, ...last.ids]), readyIds.value))
     emit('changed')
   } catch (e) {
     message.value = placeFailure('撤销失败', e)
@@ -463,7 +494,10 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-main :deep(.pe-select-photo[aria-disabled]) { cursor: default; }
 .gx-main :deep(.pe-select-photo[aria-pressed=false] .pe-check) { background: #0005; }
 .gx-main :deep(.pe-select-photo[aria-pressed=false] img) { opacity: .9; }
-.gx-main :deep(.pe-select-photo.located) { outline: 2px solid var(--pe-gold); outline-offset: 1px; }
+.gx-main :deep(.pe-select-photo[aria-disabled] img) { opacity: .52; }
+.gx-main :deep(.pe-select-photo[aria-pressed=true]) { box-shadow: 0 0 0 2px var(--pe-gold); }
+.gx-main :deep(.pe-select-photo.located:focus) { outline: 2px solid white; outline-offset: -3px; }
+.gx-camera svg, .gx-cap svg { display: inline-block; vertical-align: -.18em; margin-right: 4px; }
 .gx-main :deep(button:focus-visible) { outline: 2px solid var(--ui-text-highlighted); outline-offset: -2px; }
 .gx-right { padding: 12px 6px 12px 12px; }
 .gx-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; display: flex; flex-direction: column; gap: 26px; padding-right: 2px; }
@@ -480,6 +514,7 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-zones { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-variant-numeric: tabular-nums; }
 .gx-select :deep(.rm-btn) { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 36px; padding: 0 10px; border-color: var(--ui-border-accented); background: var(--ui-bg); color: var(--ui-text-highlighted); font: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .gx-zones .gx-select { min-width: min(136px, 100%); }
+.gx-zones :deep(.rm-pop[popover]:not(:has(.help-tip-btn))) { max-height: min(320px, 50dvh - 36px); }
 .gx-zones .gx-select :deep(.rm-btn) { padding-inline: 6px; gap: 4px; }
 .gx-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .gx-parts { display: flex; gap: 4px; }
@@ -497,11 +532,18 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-align .gx-select :deep(.rm-btn) { padding-inline: 6px; gap: 2px; white-space: normal; }
 .gx-result { display: grid; gap: 4px; flex: none; padding-right: 8px; font-variant-numeric: tabular-nums; color: var(--ui-text-muted); }
 .gx-result strong { font-size: var(--sd-fs-section); font-weight: 600; color: var(--ui-text-highlighted); }
+.gx-removed { color: var(--pe-gold); }
 .gx-cap { display: grid; grid-template-columns: minmax(0, 1fr); border-radius: 0 0 6px 6px; inset-inline: 0; bottom: 0; padding: 3px 6px 4px; text-align: left; line-height: 1.35; font-variant-numeric: tabular-nums; }
 .gx-cap b { font-weight: 500; }
 .gx-cap span { overflow: hidden; white-space: normal; color: #ffd9b0; }
 .gx-cap.ok span { color: #b5f2df; }
 .gx-footer { display: grid; gap: 10px; }
+.gx-confirm :deep(.ds-body) { max-height: min(56dvh, 540px); scrollbar-gutter: stable; }
+.gx-review { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(94px, 100%), 1fr)); gap: 12px 8px; }
+.gx-review:focus-visible { outline: 2px solid var(--ui-text-muted); outline-offset: 2px; }
+.gx-review figure { margin: 0; min-width: 0; }
+.gx-review img { display: block; width: 100%; height: 94px; object-fit: contain; background: var(--ui-bg-accented); border-radius: 6px; }
+.gx-review figcaption { text-align: center; font-size: var(--sd-fs-cap); line-height: 1.35; margin-top: 4px; }
 @container (max-width: 570px) {
   .gx-scope span { display: none; }
 }
@@ -513,6 +555,8 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 }
 @media (min-width: 761px) and (max-width: 1100px) {
   .gx-main { grid-template-columns: 178px minmax(0, 1fr) 268px; }
+  .gx-camera { grid-template-columns: minmax(0, 1fr); }
+  .gx-camera .gx-num { font-size: var(--sd-fs-cap); color: var(--ui-text-muted); }
 }
 @media (max-width: 760px) {
   .gx-main { scroll-padding-bottom: 64px; }
@@ -526,7 +570,7 @@ html.dark .gx-empty svg { color: #6fcfc7; }
   .gx-right, .gx-result { display: contents; }
   .gx-footer { position: sticky; z-index: 3; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 8px 12px; background: var(--pe-panel); box-shadow: 0 -2px 6px #0001; }
   .gx-footer :deep(.pe-save-row) { position: static; width: 90px; }
-  .gx-footer :deep(.pe-err), .gx-saved { width: 100%; }
+  .gx-footer :deep(.pe-err), .gx-saved, .gx-removed { width: 100%; }
   .gx-result strong { font-size: var(--sd-fs-name); }
 }
 </style>

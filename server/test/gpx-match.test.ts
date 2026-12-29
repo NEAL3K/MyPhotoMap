@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { GpxError, MAX_GPX_POINTS, matchTrack, parseGpx } from '../../web/src/utils/gpx'
-import { alignClock, cameraKey, hasReliableTime, keepReady, matchPhoto, trackPhotos, type CameraClock } from '../../web/src/utils/gpxPhotos'
+import { alignClock, cameraKey, hasReliableTime, keepReady, matchPhoto, reviewPhotos, trackPhotos, type CameraClock } from '../../web/src/utils/gpxPhotos'
 import { timeMayBeFromName } from '../src/services/captureTime'
 import type { Photo } from '../../web/src/stores/photos'
 
@@ -91,6 +91,15 @@ describe('照片对时', () => {
     assert.deepEqual(trackPhotos(items, reversed).map(p => p.id), ['14', '15', '16', '17', 'file'])
     assert.equal(reason(file), 'time')
     assert.equal(reason(rows[1]), 'outside')
+  })
+  it('可填的按校时后的时刻排列，同一时刻和跳过的照片次序不变', () => {
+    const rows = [photo({ id: 'zone', tzOffset: null }), photo({ id: 'b' }), photo({ id: 'a' }),
+      photo({ id: 'placed', locationName: '湖边' }), photo({ id: 'early', dateTaken: '2032-03-15T09:00:30.000' })]
+    const review = (c: CameraClock) => reviewPhotos(rows, new Map(rows.map(p => [p.id, matchPhoto(p, track, p.id === 'zone' ? c : clock(), 2 * MIN)])))
+    assert.deepEqual(review(clock()).ordered.map(p => p.id), ['early', 'b', 'a', 'zone', 'placed'])
+    const adjusted = review(clock({ zone: '+08:00', seconds: 50 }))
+    assert.deepEqual(adjusted.ready.map(row => row.p.id), ['zone', 'early', 'b', 'a'])
+    assert.deepEqual(adjusted.ordered.map(p => p.id), ['zone', 'early', 'b', 'a', 'placed'])
   })
   it('校时不扩大勾选，失效后再恢复也要重新选', () => {
     const photos = [...'abcd'].map(id => photo({ id })).concat(photo({ id: 'e', tzOffset: null }), photo({ id: 'f', locationName: '湖边' }))

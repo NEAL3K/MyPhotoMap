@@ -13,7 +13,7 @@
     <div v-show="!expanded" ref="grid" class="pe-grid">
       <div v-for="(item, i) in photos" :key="item.id" class="pe-tile">
         <button type="button" class="pe-select-photo" :aria-label="item.disabled ? item.tip : isEnglish ? `Select photo ${i + 1}` : `选择第 ${i + 1} 张`"
-          :aria-description="item.note" :aria-disabled="item.disabled || undefined" :aria-pressed="item.disabled ? undefined : picked.has(item.id)"
+          :aria-description="trackView && !item.disabled ? item.tip : item.note" :aria-disabled="item.disabled || undefined" :aria-pressed="item.disabled ? undefined : picked.has(item.id)"
           :class="{ located: trackView && wanted === item.id }" v-tooltip.bottom="item.tip"
           @click="toggle(item.id, true)" @dblclick="open(item.id)">
           <img v-if="item.thumbnailUrl" :src="item.thumbnailUrl" alt="" loading="lazy" draggable="false" />
@@ -160,20 +160,29 @@ function toggle(id: string, focusPhoto = false) {
 
 const current = computed(() => props.photos[index.value])
 
+// 切换相机时只滚动照片区，保留相机按钮的焦点。
+function reveal(id: string, focus = false) {
+  const i = order.value.get(id)
+  const el = grid.value
+  if (i == null || !el || (!focus && el.scrollHeight <= el.clientHeight)) return
+  const button = el.children[i]?.querySelector<HTMLElement>('.pe-select-photo')
+  if (focus) button?.focus({ preventScroll: true })
+  button?.scrollIntoView({ block: 'nearest' })
+}
+
 // 从示意图定位照片，只移动焦点，不改勾选。
 async function locate(id: string) {
-  const i = order.value.get(id)
-  if (i == null) return
+  if (!order.value.has(id)) return
   expanded.value = false
   wanted.value = id
   await nextTick()
-  const button = grid.value?.children[i]?.querySelector<HTMLElement>('.pe-select-photo')
-  button?.focus({ preventScroll: true })
-  button?.scrollIntoView({ block: 'nearest' })
+  reveal(id, true)
 }
 
 defineExpose({
   locate,
+  reveal,
+  wanted,
   countRow,
   current,
   view: (id: string | null) => { wanted.value = id },

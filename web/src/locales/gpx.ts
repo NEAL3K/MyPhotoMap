@@ -35,6 +35,7 @@ export const gpxText = {
   '前后记录点最多相隔': 'Maximum gap between track points',
   '{0} 分钟': '{0} min',
   '可填 {0} 张 · 已选 {1} 张': '{0} ready · {1} selected',
+  '已取消勾选 {0} 张，请重新核对': '{0} {0:photo|photos} deselected. Review your selection.',
   '记录点': 'Track point',
   '前 {0} 秒 · 后 {1} 秒': '{0} s before · {1} s after',
   '没有可靠的拍摄时间': 'No reliable capture time',

@@ -5,11 +5,14 @@
       @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="drag = null" @keydown="onKey"></canvas>
     <p v-if="!track" class="ts-empty">{{ ui('尚未选择轨迹') }}</p>
     <template v-else>
-      <button v-for="pin in pins" :key="pin.spot.id" type="button" class="ts-pin" :class="'is-' + pin.spot.kind"
+      <button v-for="pin in pins" :key="pin.spot.id" type="button" class="ts-pin" :class="['is-' + pin.spot.kind, { 'is-picked': picked.has(pin.spot.id) }]"
         :style="{ left: pin.x + 'px', top: pin.y + 'px' }" :aria-label="ui('定位照片 {0}', pin.spot.label)"
-        v-tooltip="pin.spot.label" @click="emit('locate', pin.spot.id)">
+        :aria-description="picked.has(pin.spot.id) ? ui('已选') : undefined" v-tooltip="pin.spot.label" @click="emit('locate', pin.spot.id)">
         <img v-if="pin.spot.thumbnail" :src="pin.spot.thumbnail" alt="" draggable="false" />
+        <CameraMark v-if="cameraIds.has(pin.spot.id)" class="ts-camera" />
+        <span v-if="picked.has(pin.spot.id)" class="ts-check" aria-hidden="true">✓</span>
       </button>
+      <span v-if="bubble && anchorLabel" class="ts-time" :style="bubble" aria-hidden="true">{{ anchorLabel }}</span>
       <div class="ts-legend">
         <span v-for="k in legend" :key="k.key"><i :class="`is-${k.key}`"></i>{{ k.label }}</span>
       </div>
@@ -28,11 +31,14 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { ui } from '../../../composables/uiText'
 import { useColorMode } from '../../../composables/colorMode'
 import { linkProblem, type GpxTrack } from '../../../utils/gpx'
+import CameraMark from './CameraMark.vue'
 
 export type Spot = { id: string; label: string; thumbnail?: string; lat: number; lng: number; kind: 'match' | 'saved' | 'placed' }
 const props = defineProps<{
   track: GpxTrack | null
   spots: Spot[]
+  picked: Set<string>
+  cameraIds: Set<string>
   limitMs: number
   /** 点选的轨迹点显示什么时间 */
   anchorLabel: string
@@ -40,6 +46,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'locate', id: string): void }>()
 type Pin = { spot: Spot; x: number; y: number }
 const pins = shallowRef<Pin[]>([])
+const bubble = shallowRef<{ left: string; top: string } | null>(null)
 const anchor = defineModel<number | null>('anchor', { required: true })
 
 const canvas = ref<HTMLCanvasElement | null>(null)
@@ -62,12 +69,20 @@ const links = computed(() => {
   return out
 })
 const legend = computed(() => [
-  { key: 'match', label: ui('可填'), on: props.spots.some((s) => s.kind === 'match') },
+  { key: 'picked', label: ui('已选'), on: !!props.picked.size },
+  { key: 'match', label: ui('可填'), on: props.spots.some((s) => s.kind === 'match' && !props.picked.has(s.id)) },
   { key: 'saved', label: ui('已填'), on: props.spots.some((s) => s.kind === 'saved') },
   { key: 'placed', label: ui('已有地点'), on: props.spots.some((s) => s.kind === 'placed') },
   { key: 'gap', label: ui('中断'), on: links.value.includes(2) },
   { key: 'conflict', label: ui('有冲突'), on: links.value.includes(3) },
 ].filter((k) => k.on))
+
+// 缩略图先占位，圆点最后画，重叠时优先看到勾选的照片。只重画，不重置视野。
+const groups = computed(() => {
+  const out: Record<Spot['kind'] | 'picked', Spot[]> = { picked: [], match: [], saved: [], placed: [] }
+  for (const s of props.spots) out[props.picked.has(s.id) ? 'picked' : s.kind].push(s)
+  return out
+})
 
 function fit(all = false) {
   const { track, spots } = props
@@ -153,9 +168,15 @@ function draw() {
   }
   for (const s of spots) reserve(x(s.lng), y(s.lat))
   for (let i = 0; i < track.t.length; i++) reserve(x(track.lng[i]), y(track.lat[i]))
-  c.lineWidth = 1
-  c.strokeStyle = ink('--ui-text-muted')
-  for (const spot of spots) {
+  // 气泡在缩略图上层，夹在工具栏与图例之间。排缩略图时也给它留位。
+  const point = anchor.value === null ? null : { cx: x(track.lng[anchor.value]), cy: y(track.lat[anchor.value]) }
+  const edge = props.anchorLabel.includes(' ') ? 70 : 46
+  const left = point ? Math.max(edge, Math.min(w - edge, point.cx)) : 0
+  const top = point ? Math.max(46, Math.min(h - 62, point.cy > 90 ? point.cy - 44 : point.cy + 18)) : 0
+  bubble.value = point ? { left: left + 'px', top: top + 'px' } : null
+  const { picked, match, saved, placed } = groups.value
+  const gold = ink('--ts-picked'), muted = ink('--ui-text-muted')
+  for (const spot of [...picked, ...match, ...saved, ...placed]) {
     const cx = x(spot.lng), cy = y(spot.lat)
     if (labels.length >= 40) break
     if (cx < 0 || cy < 0 || cx > w || cy > h || !spot.thumbnail) continue
@@ -165,22 +186,30 @@ function draw() {
       if (i < 0 || i >= cols || j < 0 || j >= rows || occupied.has(key)) continue
       const px = (i + .5) * cell, py = (j + .5) * cell + 44
       if (Math.hypot(px - cx, py - cy) < 32) continue
+      if (point && Math.abs(px - left) < edge + 22 && Math.abs(py - top - 12) < 35) continue
       labels.push({ spot, x: px, y: py })
       occupied.add(key)
+      const selected = props.picked.has(spot.id)
+      c.lineWidth = selected ? 2 : 1
+      c.strokeStyle = selected ? gold : muted
       c.beginPath(); c.moveTo(cx, cy); c.lineTo(px, py); c.stroke()
       break
     }
   }
   pins.value = labels
-  for (const kind of ['placed', 'saved', 'match'] as const) for (const s of spots) if (s.kind === kind) dot(x(s.lng), y(s.lat), 5, ink(`--ts-${kind}`))
-  if (anchor.value !== null) {
-    const cx = x(track.lng[anchor.value]), cy = y(track.lat[anchor.value])
-    c.beginPath(); c.arc(cx, cy, 11, 0, Math.PI * 2); c.strokeStyle = ink('--ui-text-highlighted'); c.lineWidth = 2.5; c.stroke()
-    c.font = `600 13px ${style.fontFamily}`
-    const tw = c.measureText(props.anchorLabel).width + 14
-    const left = Math.min(Math.max(6, cx - tw / 2), w - tw - 6), top = cy > 46 ? cy - 42 : cy + 18
-    c.fillStyle = ink('--ui-text-highlighted'); c.beginPath(); c.roundRect(left, top, tw, 24, 6); c.fill()
-    c.fillStyle = ink('--ui-bg'); c.textBaseline = 'middle'; c.fillText(props.anchorLabel, left + 7, top + 12.5)
+  for (const kind of ['placed', 'saved', 'match'] as const) {
+    const color = ink(`--ts-${kind}`)
+    for (const s of groups.value[kind]) dot(x(s.lng), y(s.lat), 5, color)
+  }
+  for (const s of picked) {
+    const cx = x(s.lng), cy = y(s.lat)
+    dot(cx, cy, 8, gold)
+    c.beginPath(); c.moveTo(cx - 4, cy); c.lineTo(cx - 1, cy + 3); c.lineTo(cx + 4, cy - 3)
+    c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke()
+  }
+  if (point) {
+    const { cx, cy } = point
+    c.beginPath(); c.arc(cx, cy, 12, 0, Math.PI * 2); c.strokeStyle = ink('--ui-text-highlighted'); c.lineWidth = 2.5; c.stroke()
   }
   // 比例尺：取 1、2、5 开头的整数
   const span = 90 / view.scale, unit = 10 ** Math.floor(Math.log10(span)), meters = unit * (span / unit >= 5 ? 5 : span / unit >= 2 ? 2 : 1)
@@ -250,7 +279,7 @@ function onKey(e: KeyboardEvent) {
 
 watch(() => props.track, () => fit(), { flush: 'post' })
 watch(() => props.spots, () => (touched ? redraw() : fit()), { flush: 'post' })
-watch([links, anchor, () => props.anchorLabel, () => mode.value], redraw, { flush: 'post' })
+watch([links, anchor, () => props.picked, () => props.anchorLabel, () => mode.value], redraw, { flush: 'post' })
 
 let observer: ResizeObserver | null = null
 onMounted(() => {
@@ -265,7 +294,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.ts { position: relative; height: 100%; --ts-path: #007e79; --ts-conflict: #c2383d; --ts-match: #ff9f0a; --ts-saved: #128460; --ts-placed: #007aff; }
+.ts { position: relative; height: 100%; --ts-path: #007e79; --ts-conflict: #c2383d; --ts-match: #ff9f0a; --ts-saved: #128460; --ts-placed: #007aff; --ts-picked: #926916; }
 html.dark .ts { --ts-path: #6fcfc7; --ts-conflict: #ff8a80; }
 .ts-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .ts-canvas:active { cursor: grabbing; }
@@ -275,11 +304,19 @@ html.dark .ts { --ts-path: #6fcfc7; --ts-conflict: #ff8a80; }
 .ts-pin { position: absolute; transform: translate(-50%, -50%); width: 38px; height: 38px; border: 2px solid var(--ts-match); padding: 0; overflow: hidden; border-radius: 8px; box-shadow: 0 2px 6px #0004; cursor: pointer; }
 .ts-pin.is-saved { border-color: var(--ts-saved); }
 .ts-pin.is-placed { border-color: var(--ts-placed); }
+.ts-pin.is-picked { border-color: var(--ts-picked); box-shadow: 0 0 0 2px white, 0 2px 6px #0007; overflow: visible; }
+.ts-pin.is-picked img { border-radius: 6px; }
+.ts-camera { position: absolute; bottom: 0; left: 0; color: white; background: #000b; border-radius: 4px; }
+.ts-check, .ts-legend .is-picked { display: grid; place-items: center; background: var(--ts-picked); color: white; border-radius: 50%; font: bold 12px/1 sans-serif; }
+.ts-check { position: absolute; right: -5px; top: -5px; width: 17px; height: 17px; border: 1px solid white; }
+.ts-time { position: absolute; z-index: 3; transform: translateX(-50%); pointer-events: none; padding: 0 7px; border-radius: 6px; color: var(--ui-bg); background: var(--ui-text-highlighted); white-space: nowrap; font-size: 13px; font-weight: 600; line-height: 24px; font-variant-numeric: tabular-nums; }
 .ts-pin img { width: 100%; height: 100%; object-fit: cover; }
 .ts-legend { position: absolute; left: 10px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 2px 12px; max-width: 65%; font-size: var(--sd-fs-cap); color: var(--ui-text); pointer-events: none; }
 .ts-legend span { display: flex; align-items: center; gap: 5px; }
 .ts-legend i { width: 9px; height: 9px; border-radius: 50%; }
 .ts-legend .is-match { background: var(--ts-match); }
+.ts-legend .is-picked { width: 14px; height: 14px; }
+.ts-legend .is-picked::before { content: '✓'; }
 .ts-legend .is-saved { background: var(--ts-saved); }
 .ts-legend .is-placed { background: var(--ts-placed); }
 .ts-legend :is(.is-gap, .is-conflict) { width: 14px; height: 0; border-radius: 0; border-top: 2px dotted var(--ui-text-muted); }

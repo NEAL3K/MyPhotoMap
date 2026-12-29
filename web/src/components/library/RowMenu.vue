@@ -24,7 +24,7 @@
           <span v-else class="tip-host rm-item-host" v-tooltip.left="it.disabled ? it.disabledTip : ''">
             <button type="button" :role="choiceLabel ? 'menuitemradio' : 'menuitem'" :aria-checked="choiceLabel ? !!it.checked : undefined"
               :tabindex="choiceLabel ? -1 : undefined" class="rm-item"
-              :class="{ danger: it.danger, checked: it.checked }" :disabled="it.disabled"
+              :class="{ danger: it.danger, checked: it.checked, 'rm-start': initialFocusId != null && it.id === initialFocusId }" :disabled="it.disabled"
               :aria-label="it.group ? ui('{0}：{1}{2}', uiLabel(it.group), uiLabel(it.label ?? ''), it.checked ? ui('，当前') : '') : undefined"
               @click="pick(it)">
               <span class="rm-label">{{ uiLabel(it.label ?? '') }}</span>
@@ -70,6 +70,8 @@ const props = defineProps<{
   choiceLabel?: string
   /** 单选时还没有当前项，按钮上显示的文字 */
   placeholder?: string
+  /** 未选时菜单打开的位置，只移动焦点，不改变选择。 */
+  initialFocusId?: string
   upward?: boolean
   disabled?: boolean
 }>()
@@ -149,7 +151,10 @@ watch(open, async (v) => {
   if (!open.value) return
   if (props.choiceLabel && popRef.value) {
     popRef.value.showPopover?.()
-    popRef.value.querySelector<HTMLButtonElement>('.checked')?.focus({ preventScroll: true })
+    const pop = popRef.value
+    const target = pop.querySelector<HTMLButtonElement>('.checked') ?? pop.querySelector<HTMLButtonElement>('.rm-start:enabled')
+    target?.focus({ preventScroll: true })
+    if (props.initialFocusId != null && target) pop.scrollTop = target.offsetTop - (pop.clientHeight - target.offsetHeight) / 2
   }
   if (btnRef.value && popRef.value) stopFloat = autoUpdate(btnRef.value, popRef.value, place)
   if (props.choiceLabel) popRef.value?.querySelector('.checked')?.scrollIntoView({ block: 'nearest' })
