@@ -14,6 +14,11 @@ import { BUILTIN_PRESETS } from './services/presetParams'
 
 let db: Database.Database | null = null
 
+/** 只查看当前连接。重置期间不能为了核对连接而打开数据库文件。 */
+export function getOpenDB() {
+  return db?.open ? db : null
+}
+
 export function getDB() {
   if (!db) {
     const dbDir = path.dirname(PATHS.DB_PATH)
