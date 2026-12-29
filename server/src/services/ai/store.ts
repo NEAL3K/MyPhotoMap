@@ -3,14 +3,14 @@ import { ApiError } from '../../utils/apiError'
 import { getRow, membershipSql, parseStoredFilter } from '../albums'
 import { FROM_PHOTOS } from '../photoQuery'
 import { libraryRootClause, resolveRootOpt } from '../libraryRoot'
-import { AiError, isAiTask, modelKey, parseModel } from './client'
+import { AiError, isAiTask, modelKey, parseModel, withDevice } from './client'
 import type { AiCoverage, AiFailure, AiModel, AiPlan, AiScope, AiTask, OcrResult } from './contracts'
 import { fingerprint } from './schema'
 
 export type Job = AiPlan & { activeModel: AiModel | null; paused: boolean; error: AiFailure | null }
 export type Photo = { id: string; fingerprint: string; storageKey: string; previewKey: string | null; mimeType: string | null; fileSize: number; lastModified: string }
 type Clause = { where: string; params: unknown[] }
-type Stored = { photoId: string; payload: Buffer }
+type Stored = { photoId: string; payload: Buffer; device: string | null }
 const eligible = 'p.storageKey IS NOT NULL AND p.rawNoPreview IS NOT 1 AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.photoId=p.id)'
 
 export function taskOf(task: unknown): AiTask {
@@ -81,7 +81,7 @@ export function scopeSql(scopes?: AiScope[]): Clause {
 }
 
 // 模型、照片版本有效性、垃圾桶与动态相册成员共用同一选择条件。版本变更由 ai_version 同事务清除。
-function selection(task: AiTask, model: AiModel | null, scopes?: AiScope[]) {
+export function selection(task: AiTask, model: AiModel | null, scopes?: AiScope[]) {
   const { where, params } = scopeSql(scopes)
   return {
     sql: `FROM ${FROM_PHOTOS} LEFT JOIN ai_results r ON r.task=? AND r.model=? AND r.photoId=p.id WHERE ${eligible} AND ${where}`,
@@ -111,28 +111,28 @@ export function pending(job: Job, after: string) {
   return getDB().prepare(`SELECT p.id ${q.sql} AND p.id>? AND r.photoId IS NULL ORDER BY p.id LIMIT 128`)
     .pluck().all(...q.params, after) as string[]
 }
-export function writeResult(model: AiModel, p: Photo, payload: Buffer | null, error: AiFailure | null) {
-  getDB().prepare('INSERT OR REPLACE INTO ai_results(task,model,photoId,fingerprint,payload,error) VALUES (?,?,?,?,?,?)')
-    .run(model.task, modelKey(model), p.id, p.fingerprint, payload, error)
+export function writeResult(model: AiModel, p: Photo, payload: Buffer | null, error: AiFailure | null, device: string | null = null) {
+  getDB().prepare('INSERT OR REPLACE INTO ai_results(task,model,photoId,fingerprint,payload,error,device) VALUES (?,?,?,?,?,?,?)')
+    .run(model.task, modelKey(model), p.id, p.fingerprint, payload, error, device)
 }
 function* rows(job: Job, scopes?: AiScope[], id?: string) {
   if (!job.activeModel) return
   const q = selection(job.task, job.activeModel, scopes)
   if (id !== undefined) q.params.push(id)
-  const query = getDB().prepare(`SELECT r.photoId,r.payload ${q.sql} AND r.payload IS NOT NULL ${id !== undefined ? 'AND p.id=?' : ''}`)
+  const query = getDB().prepare(`SELECT r.photoId,r.payload,r.device ${q.sql} AND r.payload IS NOT NULL ${id !== undefined ? 'AND p.id=?' : ''}`)
   yield* query.iterate(...q.params) as Iterable<Stored>
 }
 export function* vectors(scopes?: AiScope[], id?: string) {
   const job = loadJob('clip')
-  for (const { photoId, payload } of rows(job, scopes && scopesOf('clip', scopes, true), id)) {
+  for (const { photoId, payload, device } of rows(job, scopes && scopesOf('clip', scopes, true), id)) {
     if (payload.length !== job.activeModel!.dimension! * 4) throw new AiError('storage')
-    yield { photoId, vector: new Float32Array(Uint8Array.from(payload).buffer) }
+    yield { photoId, vector: withDevice(new Float32Array(Uint8Array.from(payload).buffer), device) }
   }
 }
 export function* ocrRows(albumIds?: number[], id?: string) {
   const job = loadJob('ocr')
   const scopes = albumIds ? scopesOf('ocr', albumIds.map(albumId => ({ kind: 'album', albumId })), true) : job.scopes
-  for (const { photoId, payload } of rows(job, readableScopes(job, scopes), id)) {
+  for (const { photoId, payload } of rows(job, id === undefined ? readableScopes(job, scopes) : undefined, id)) {
     yield { photoId, result: JSON.parse(payload.toString()) as OcrResult }
   }
 }

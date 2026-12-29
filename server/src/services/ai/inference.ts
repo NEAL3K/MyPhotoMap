@@ -4,7 +4,7 @@ import { ApiError } from '../../utils/apiError'
 import { screenPreviewFileName } from '../../utils/cacheNames'
 import { analysisJpeg, analysisPicture } from '../faceTask'
 import { connection } from './connection'
-import { capabilities, modelKey, predict, AiError, type AiConnection } from './client'
+import { capabilities, modelKey, predict, AiError, deviceOf, type AiConnection } from './client'
 import type { AiModel, AiModule, AiPicture, AiResults, AiScope, AiTask } from './contracts'
 import { loadJob, photo, writeResult, type Photo } from './store'
 
@@ -84,7 +84,7 @@ export async function inferPhoto<T extends AiTask>(
       : task === 'ocr' ? Buffer.from(JSON.stringify(result)) : Buffer.alloc(0)
     getDB().transaction(() => {
       plugin?.save?.(p.id, model, result, pic, p.fingerprint)
-      writeResult(model, p, payload, null)
+      writeResult(model, p, payload, null, result instanceof Float32Array ? deviceOf(result) : null)
     })()
   }
   return result

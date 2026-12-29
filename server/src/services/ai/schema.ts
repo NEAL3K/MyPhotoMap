@@ -28,6 +28,9 @@ export function prepareAi(db: Database.Database) {
       DELETE FROM ai_scopes WHERE json_extract(scope,'$.albumId')=OLD.id;
     END;
   `)
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_results') WHERE name='device'").get()) {
+    db.exec('ALTER TABLE ai_results ADD COLUMN device TEXT')
+  }
 }
 
 export function changeAiRoot(db: Database.Database, root: string | null, next?: string) {

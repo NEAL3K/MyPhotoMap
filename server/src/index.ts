@@ -32,6 +32,7 @@ import { tasksRouter } from './routes/tasks'
 import { trashRouter } from './routes/trash'
 import { peopleRouter } from './routes/people'
 import { aiRouter } from './routes/ai'
+import { resumeAi, suspendAi, watchAi } from './services/ai'
 import { resumeFaceTask } from './services/faceTask'
 import { upgradeHistory } from './services/people'
 import { purgeDeletedPhotos } from './services/deletedPhotos'
@@ -83,6 +84,7 @@ let shuttingDown = false
 async function gracefulShutdown(reason: string): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
+  suspendAi()
   console.log(`[shutdown] 正在停止服务（${reason}）...`)
   const forceTimer = setTimeout(() => {
     removeRuntimeFile()
@@ -202,6 +204,7 @@ function purgeExpired(): void {
   }
 }
 if (!upgradeBlocked) {
+  watchAi()
   purgeExpired()
   setInterval(purgeExpired, 86_400_000).unref()
 }
@@ -215,6 +218,7 @@ httpServer.listen(APP.PORT, '127.0.0.1', () => {
   console.log(`WebSocket server ready on ws://localhost:${port}/ws/events`)
   if (staticWebMounted) console.log(`Static web mounted from ${PATHS.WEB_DIST_DIR}`)
   writeRuntimeFile(port)
+  if (!upgradeBlocked) resumeAi()
   if (!upgradeBlocked) void catchUpCaptureTimes().catch((e) => console.error('[upgrade] 补读拍摄时间失败：', e))
   if (!upgradeBlocked) void resumeFaceTask().catch((e) => console.error('[Faces] 接着分析人物失败：', e))
 })

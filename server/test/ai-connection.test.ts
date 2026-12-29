@@ -14,10 +14,11 @@ process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_AI_HOME = process.env.PHOTO
 const { aiRouter } = await import('../src/routes/ai')
 const { getToken } = await import('../src/services/runtime')
 const { connection } = await import('../src/services/ai/connection')
-const { closeUsageDB } = await import('../src/db')
+const { closeUsageDB, closeDB, prepareDB } = await import('../src/db')
+prepareDB()
 delete process.env.PHOTOMAP_AI_TOKEN
 const key = randomBytes(32).toString('base64url')
-test.after(() => { closeUsageDB(); fs.rmSync(dir, { recursive: true, force: true }) })
+test.after(() => { closeDB(); closeUsageDB(); fs.rmSync(dir, { recursive: true, force: true }) })
 
 async function listen(server: Server) {
   server.listen(0, '127.0.0.1')

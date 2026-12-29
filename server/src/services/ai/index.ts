@@ -1,0 +1,317 @@
+import { getDB } from '../../db'
+import { ApiError } from '../../utils/apiError'
+import { broadcastEvent, onAppEvent } from '../websocket'
+import { connectionStatus } from './connection'
+import { AiError, modelKey } from './client'
+import { aiTasks, type AiTask, type AiLibrary, type AiStatus, type AiFailure, type AiScope } from './contracts'
+import { check, encode, hooks, inferPhoto, serial, signalFor, stop } from './inference'
+import { completed, count, invalidate, loadJob, ocrRows, pending, photo, planJob, readableScopes,
+  removeResults, saveJob, scopesOf, selection, taskOf, vectors, writeResult, type Job } from './store'
+
+export * from './contracts'
+export { registerAiModule } from './inference'
+export { modelKey, deviceOf, AiError } from './client'
+
+const queued = new Set<AiTask>()
+let running: AiTask | undefined
+let suspended = false
+let progressTimer: NodeJS.Timeout | undefined
+let refreshTimer: NodeJS.Timeout | undefined
+
+function changed(progress = false) {
+  if (progress) {
+    progressTimer ??= setTimeout(() => changed(), 1000)
+    return
+  }
+  clearTimeout(progressTimer)
+  progressTimer = undefined
+  broadcastEvent({ type: 'ai-changed' })
+}
+function available() {
+  if (suspended) throw new AiError('cancelled')
+}
+function status(j: Job): AiStatus {
+  const { paused, ...plan } = j
+  const coverage = count(j.task, j.model, j.scopes)
+  const activeCoverage = switching(j) ? count(j.task, j.activeModel, j.scopes) : coverage
+  const state = paused ? 'paused' : j.error ? 'failed' : running === j.task ? 'running' : queued.has(j.task) ? 'queued'
+    : coverage.failed ? 'failed' : 'idle'
+  return { ...plan, status: state, coverage, activeCoverage }
+}
+function switching(j: Job) {
+  return !!(j.model && j.activeModel && modelKey(j.model) !== modelKey(j.activeModel))
+}
+
+function schedule(job: Job) {
+  if (suspended || job.mode !== 'eager' || !job.model || job.paused || job.error || !job.scopes.length) return
+  queued.add(job.task)
+  if (!running) setImmediate(() => void drain())
+}
+function update(j: Job): AiStatus {
+  available()
+  stop(j.task)
+  queued.delete(j.task)
+  getDB().transaction(() => saveJob(j))()
+  schedule(j)
+  changed()
+  return status(j)
+}
+function failure(error: unknown): AiFailure {
+  return error instanceof AiError ? error.code : 'storage'
+}
+function rememberFailure(task: AiTask, code: AiFailure) {
+  getDB().prepare('UPDATE ai_jobs SET error=? WHERE task=?').run(code, task)
+}
+
+async function batch(task: AiTask, signal: AbortSignal) {
+  const job = loadJob(task)
+  if (job.mode !== 'eager' || job.paused || job.error || !job.model) return
+  const model = job.model
+  const plugin = hooks(task)
+  plugin?.validate?.(job)
+  let after = ''
+  for (;;) {
+    check(signal)
+    const ids = pending(job, after)
+    if (!ids.length) break
+    for (const id of ids) {
+      after = id
+      await serial(signal, async () => {
+        if (completed(model, id)) return
+        const p = photo(id, job.scopes)
+        if (!p) return
+        try {
+          await inferPhoto(task, model, p, job.scopes, signal, true)
+        } catch (e) {
+          check(signal)
+          const code = failure(e)
+          if (code === 'cancelled') return
+          if (photo(id, job.scopes)?.fingerprint === p.fingerprint) writeResult(model, p, null, code)
+          if (code !== 'image') throw e
+        }
+        changed(true)
+      })
+    }
+  }
+  check(signal)
+  // 最后一张写入后再次查询当前范围。新增、删除、移动都可能和上述 await 交错。
+  const current = loadJob(task)
+  const c = count(task, model, current.scopes)
+  if (c.pending) { schedule(current); return }
+  if (!c.total || c.failed) return
+  getDB().transaction(() => {
+    plugin?.activate?.(model, current.scopes)
+    if (switching(current)) {
+      getDB().prepare('UPDATE ai_jobs SET active=model WHERE task=?').run(task)
+      // 先提交完整的新模型，旧的派生结果不再进入查询，也不触碰插件的人工整理数据。
+      getDB().prepare('DELETE FROM ai_results WHERE task=? AND model<>?').run(task, modelKey(model))
+    }
+  })()
+  if (switching(current)) stop(task)
+}
+
+async function drain() {
+  if (running || suspended) return
+  for (;;) {
+    const task = aiTasks.find(t => queued.has(t))
+    if (!task || suspended) return
+    queued.delete(task)
+    running = task
+    changed()
+    const signal = signalFor(task)
+    try {
+      await batch(task, signal)
+    } catch (e) {
+      if (!signal.aborted && !suspended) {
+        try { rememberFailure(task, failure(e)) } catch { /* 存储不可写时停止，不记录服务或照片原文 */ }
+      }
+    } finally {
+      running = undefined
+      changed()
+    }
+  }
+}
+
+export function resumeAi() {
+  if (suspended) return
+  for (const task of aiTasks) schedule(loadJob(task))
+}
+export function watchAi() {
+  return onAppEvent(event => {
+    if (suspended || !['albums-changed', 'photos-changed', 'trash-changed', 'libraries-changed'].includes(event.type)) return
+    clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(() => {
+      if (!suspended) { resumeAi(); changed() }
+    }, 300)
+    refreshTimer.unref()
+  })
+}
+export function suspendAi() {
+  suspended = true
+  clearTimeout(refreshTimer)
+  clearTimeout(progressTimer)
+  progressTimer = undefined
+  queued.clear()
+  for (const task of aiTasks) stop(task)
+  return () => { suspended = false }
+}
+export function connectionChanged() {
+  for (const task of aiTasks) stop(task)
+  resumeAi()
+  changed()
+}
+
+function localVector(id: string) {
+  for (const row of vectors(undefined, id)) return row.vector
+  return null
+}
+function localText(id: string) {
+  for (const row of ocrRows(undefined, id)) return row.result
+  return null
+}
+function one(task: AiTask, id: string, temporary = false) {
+  available()
+  if (!id || typeof id !== 'string') throw new ApiError(400, '照片编号无效')
+  const signal = signalFor(task)
+  return serial(signal, async () => {
+    const job = loadJob(task)
+    const model = job.activeModel
+    if (!model || job.mode === 'off' || job.paused || switching(job)) throw new AiError('model')
+    const scopes = task !== 'ocr' && job.scopes.length ? job.scopes : undefined
+    const p = photo(id, scopes)
+    if (!p) throw new ApiError(404, '照片不在识别范围内')
+    const plugin = hooks(task)
+    plugin?.validate?.(job)
+    if (!temporary && completed(model, id)) {
+      if (task === 'facial-recognition') plugin?.activate?.(model, job.scopes, id)
+      return
+    }
+    try {
+      const result = await inferPhoto(task, model, p, scopes, signal, !temporary)
+      check(signal)
+      if (!temporary) {
+        if (task === 'facial-recognition') plugin?.activate?.(model, job.scopes, id)
+        changed()
+      }
+      return result
+    } catch (e) {
+      check(signal)
+      if (!temporary && failure(e) !== 'cancelled' && photo(id, scopes)?.fingerprint === p.fingerprint) {
+        writeResult(model, p, null, failure(e))
+        changed()
+      }
+      throw e
+    }
+  })
+}
+function dropUnselected(j: Job) {
+  const keep = [j.model, j.activeModel].filter(m => m !== null).map(modelKey)
+  if (keep.length) getDB().prepare('DELETE FROM ai_results WHERE task=? AND model NOT IN (?,?)').run(j.task, keep[0], keep[1] ?? keep[0])
+}
+
+export const aiLibrary: AiLibrary = {
+  status() {
+    available()
+    return { ...connectionStatus(), tasks: aiTasks.map(t => status(loadJob(t))) }
+  },
+  preview(plan) { return status(planJob(plan)) },
+  configure(plan) {
+    available()
+    const j = planJob(plan)
+    if (j.mode !== 'off') hooks(j.task)?.validate?.(j)
+    dropUnselected(j)
+    return update(j)
+  },
+  action(task, action) {
+    const j = loadJob(taskOf(task))
+    if (action === 'cancel') {
+      j.mode = 'off'
+      j.model = j.activeModel
+      j.paused = false
+      j.error = null
+      dropUnselected(j)
+    } else if (action === 'pause') j.paused = true
+    else if (action === 'resume' || action === 'retry') {
+      if (!j.model || j.mode === 'off') throw new ApiError(409, '请先选择识别方式')
+      if (action === 'retry') invalidate(j, true)
+      j.paused = false
+      j.error = null
+    } else throw new ApiError(400, '识别操作无效')
+    return update(j)
+  },
+  clear(task, scopes) {
+    const j = loadJob(taskOf(task))
+    const targets = scopesOf(task, scopes)
+    const selected = new Set(targets.map(s => JSON.stringify(s)))
+    if (task === 'ocr') j.scopes = j.scopes.filter(s => !selected.has(JSON.stringify(s)))
+    else if (j.mode === 'eager') j.paused = true
+    return getDB().transaction(() => {
+      const ids = removeResults(j, targets)
+      hooks(task)?.clear?.(ids)
+      return update(j)
+    })()
+  },
+  coverage(task, scopes) {
+    const j = loadJob(taskOf(task))
+    return count(task, j.activeModel, readableScopes(j, scopesOf(task, scopes, true)))
+  },
+  activeModel(task) { return loadJob(taskOf(task)).activeModel },
+  vectors: scopes => vectors(scopes),
+  vector: localVector,
+  async ensureVector(id) {
+    const cached = localVector(id)
+    if (cached) return cached
+    await one('clip', id)
+    const vector = localVector(id)
+    if (!vector) throw new AiError('cancelled')
+    return vector
+  },
+  encodeText(text) {
+    if (typeof text !== 'string' || !text.trim() || text.length > 8192) throw new ApiError(400, '搜索文字无效')
+    return encode(text)
+  },
+  encodeImage(bytes) {
+    if (!Buffer.isBuffer(bytes) || !bytes.length) throw new AiError('image')
+    return encode(bytes)
+  },
+  ocr: localText,
+  async extractText(id) {
+    const cached = localText(id)
+    if (cached) return cached
+    const result = await one('ocr', id, true)
+    if (!result || !('text' in result)) throw new AiError('cancelled')
+    return result
+  },
+  async ensureOcr(id) {
+    const cached = localText(id)
+    if (cached) return cached
+    await one('ocr', id)
+    const result = localText(id)
+    if (!result) throw new AiError('cancelled')
+    return result
+  },
+  ocrFailure(id) {
+    const j = loadJob('ocr')
+    const q = selection(j.task, j.activeModel)
+    return getDB().prepare(`SELECT r.error ${q.sql} AND p.id=?`).pluck().get(...q.params, id) as AiFailure ?? null
+  },
+  clearOcr(id) {
+    const j = loadJob('ocr')
+    if (!photo(id)) throw new ApiError(404, '照片不存在')
+    if (j.mode === 'eager' && photo(id, j.scopes)) j.paused = true
+    getDB().transaction(() => {
+      getDB().prepare("DELETE FROM ai_results WHERE task='ocr' AND photoId=?").run(id)
+      hooks('ocr')?.clear?.([id])
+      update(j)
+    })()
+  },
+  ocrRows: ids => ocrRows(ids),
+  async ensureFaces(id) { await one('facial-recognition', id) },
+  rebuildFaces() {
+    const j = loadJob('facial-recognition')
+    if (!j.model || j.mode !== 'eager' || !j.scopes.length) throw new ApiError(409, '请选择人物识别范围')
+    hooks(j.task)?.validate?.(j)
+    invalidate(j, false)
+    return update({ ...j, paused: false, error: null })
+  },
+}

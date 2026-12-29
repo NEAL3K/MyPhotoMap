@@ -9,6 +9,7 @@ export type AiModel = {
   dimension: number | null
   normalization: string
   device: string
+  actualDevice?: string | null
   ready: boolean
 }
 export type AiCapabilities = { protocolVersion: 1; serviceVersion: string; features: AiTask[]; models: AiModel[] }
@@ -69,6 +70,9 @@ export interface AiLibrary {
   encodeText(text: string): Promise<Float32Array>
   encodeImage(bytes: Buffer): Promise<Float32Array>
   ocr(photoId: string): OcrResult | null
+  ensureOcr(photoId: string): Promise<OcrResult>
+  ocrFailure(photoId: string): AiFailure | null
+  clearOcr(photoId: string): void
   /** 临时提取只返回结果，不入库。 */
   extractText(photoId: string): Promise<OcrResult>
   ocrRows(albumIds: number[]): Iterable<{ photoId: string; result: OcrResult }>

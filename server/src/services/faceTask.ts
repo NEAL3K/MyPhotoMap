@@ -122,10 +122,10 @@ export async function analysisPicture(p: { id: string; storageKey: string; previ
   const source: Source = screen && fs.existsSync(screen) ? 'screen' : (p.mimeType === undefined || p.mimeType === 'image/heic') && fs.existsSync(heic) ? 'heic' : 'original'
   // 先读成 Buffer：sharp 在 Windows 上会占着文件，预览就删不掉了
   const input = source === 'original' ? await imageSource(p.storageKey) : await fs.promises.readFile(source === 'screen' ? (screen as string) : heic)
-  return analysisJpeg(input, source)
+  return analysisJpeg(typeof input === 'string' ? await fs.promises.readFile(input) : input, source)
 }
 
-export async function analysisJpeg(input: Buffer | string, source: Source): Promise<Picture> {
+export async function analysisJpeg(input: Buffer, source: Source): Promise<Picture> {
   const { data, info } = await sharp(input)
     .rotate()
     .resize(ANALYSIS_EDGE, ANALYSIS_EDGE, { fit: 'inside', withoutEnlargement: true })

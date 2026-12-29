@@ -3,7 +3,7 @@ import { requireToken } from '../middleware/auth'
 import { AiError, capabilities, listModels, manageModel } from '../services/ai/client'
 import { candidate, connection, saveConnection } from '../services/ai/connection'
 import { ApiError } from '../utils/apiError'
-import { broadcastEvent } from '../services/websocket'
+import { aiLibrary, connectionChanged } from '../services/ai'
 
 export const aiRouter = Router()
 aiRouter.use(requireToken)
@@ -25,10 +25,19 @@ aiRouter.put('/connection', handle(async req => {
   const service = await candidate(req.body ?? {}, true)
   const result = await capabilities(service)
   saveConnection(service, req.body?.auto === true)
-  broadcastEvent({ type: 'ai-changed' })
+  connectionChanged()
   return result
 }))
 aiRouter.get('/models', handle(async () => ({ models: await listModels(await connection()) })))
+aiRouter.get('/status', handle(() => aiLibrary.status()))
+aiRouter.post('/preview', handle(req => aiLibrary.preview(req.body)))
+aiRouter.put('/plan', handle(req => aiLibrary.configure(req.body)))
+aiRouter.post('/coverage', handle(req => aiLibrary.coverage(req.body?.task, req.body?.scopes)))
+aiRouter.post('/action', handle(req => aiLibrary.action(req.body?.task, req.body?.action)))
+aiRouter.post('/clear', handle(req => {
+  if (req.body?.confirm !== true) throw new ApiError(400, '请确认清除范围')
+  return aiLibrary.clear(req.body.task, req.body.scopes)
+}))
 for (const action of ['download', 'cancel'] as const) {
   aiRouter.post('/models/' + action, handle(async req => {
     await manageModel(await connection(), action, req.body)

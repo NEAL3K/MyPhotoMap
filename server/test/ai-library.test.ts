@@ -1,0 +1,248 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
+import sharp from 'sharp'
+import type { AiModel, AiTask, AiScope } from '../src/services/ai/contracts'
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-library-'))
+process.env.PHOTOMAP_DATA_DIR = process.env.PHOTOMAP_HOME = process.env.PHOTOMAP_AI_HOME = dir
+process.env.PHOTOMAP_AI_TOKEN = randomUUID()
+const { prepareDB, getDB, closeDB, closeUsageDB } = await import('../src/db')
+const { aiLibrary: ai, registerAiModule, resumeAi, suspendAi, deviceOf, watchAi } = await import('../src/services/ai')
+const { broadcastEvent } = await import('../src/services/websocket')
+const { addPhotos, createAlbum, removePhotos } = await import('../src/services/albums')
+const { changeAiRoot } = await import('../src/services/ai/schema')
+const clip: AiModel = { task: 'clip', modelName: 'test', dimension: 2, revision: '1', preprocessing: 'rgb', normalization: 'l2', device: 'cuda', ready: true }
+const ocr: AiModel = { ...clip, task: 'ocr', dimension: null, normalization: 'none' }
+const faces: AiModel = { ...clip, task: 'facial-recognition' }
+const result = { text: ['浮岚'], box: [0, 0, 1, 0, 1, 1, 0, 1], textScore: [1], boxScore: [1] }
+const calls: string[] = []
+let model = clip
+let invalid = false
+let hold: Promise<void> | undefined
+let meta: sharp.Metadata | undefined
+let captured: string | undefined
+const server = createServer(async (req, res) => {
+  if (req.url === '/ping') return res.end('pong')
+  if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ protocolVersion: 1, serviceVersion: '1',
+    features: ['clip', 'ocr', 'facial-recognition'], models: [model, ocr, faces] }))
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': req.headers['content-type']! } }).formData()
+  const task = Object.keys(JSON.parse(String(form.get('entries'))))[0]
+  const file = form.get('image') as File | null
+  if (file) {
+    meta = await sharp(Buffer.from(await file.arrayBuffer())).metadata()
+    captured = file.name
+  }
+  calls.push(task)
+  await hold
+  res.setHeader('X-PhotoMap-AI-Device', 'cpu')
+  res.end(JSON.stringify({ imageWidth: meta?.width, imageHeight: meta?.height, clip: invalid ? '[1]' : model === clip ? '[1,0]' : '[0,1]',
+    ocr: result, 'facial-recognition': [] }))
+})
+const root = path.join(dir, 'photos').replaceAll('\\', '/')
+const other = root + '-two'
+const scope: AiScope = { kind: 'library', root }
+const source = await sharp({ create: { width: 2000, height: 1000, channels: 3, background: 'red' } })
+  .jpeg().withMetadata({ orientation: 6 }).toBuffer()
+function insert(id: string, folder = root) {
+  fs.mkdirSync(folder, { recursive: true })
+  const file = folder + '/' + id + '.jpg'
+  fs.writeFileSync(file, source)
+  const stat = fs.statSync(file)
+  getDB().prepare('INSERT INTO photos(id,storageKey,scanRoot,fileSize,lastModified,mimeType,exif) VALUES (?,?,?,?,?,?,?)')
+    .run(id, file, folder, stat.size, stat.mtime.toISOString(), 'image/jpeg', JSON.stringify({ Orientation: 6 }))
+}
+const status = (task: AiTask = 'clip') => ai.status().tasks.find(t => t.task === task)!
+async function until(check: () => boolean) {
+  for (let i = 0; i < 500; i++) {
+    if (check()) return
+    await delay(10)
+  }
+  assert.fail('等待识别状态超时')
+}
+test.before(async () => {
+  prepareDB()
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const addr = server.address()
+  assert(addr && typeof addr === 'object')
+  process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:' + addr.port
+})
+test.beforeEach(() => {
+  suspendAi()()
+  getDB().exec('DELETE FROM photos; DELETE FROM albums; DELETE FROM ai_jobs; DELETE FROM ai_scopes')
+  calls.length = 0
+  invalid = false
+  model = clip
+  insert('a')
+  insert('b', other)
+})
+test.after(() => {
+  suspendAi()
+  server.closeAllConnections()
+  server.close()
+  closeDB()
+  closeUsageDB()
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('默认关闭、预览、并发按需只处理指定照片一次，方向与元数据、停服读取、删除与版本失效', async () => {
+  const plan = { task: 'clip', mode: 'on-demand', scopes: [scope], model: clip } as const
+  assert.equal(status().mode, 'off')
+  assert.equal(ai.preview(plan).coverage.total, 1)
+  assert.equal(calls.length, 0)
+  ai.configure(plan)
+  await assert.rejects(ai.ensureVector('b'), { status: 404 })
+  const [v] = await Promise.all([ai.ensureVector('a'), ai.ensureVector('a')])
+  assert.deepEqual(calls, ['clip'])
+  assert.equal(deviceOf(v), 'cpu')
+  assert.equal(deviceOf(await ai.encodeText('example')), 'cpu')
+  assert.equal(meta?.width, 960)
+  assert.equal(meta?.height, 1920)
+  assert(!meta?.exif && !meta?.icc && !meta?.orientation)
+  assert.equal(captured, 'image.jpg')
+  assert.deepEqual(fs.readFileSync(root + '/a.jpg'), source)
+  await ai.encodeImage(source)
+  assert.equal([...ai.vectors()].length, 1)
+  ai.configure({ ...plan, mode: 'off' })
+  const url = process.env.PHOTOMAP_AI_URL
+  process.env.PHOTOMAP_AI_URL = 'http://127.0.0.1:1'
+  try {
+    closeDB()
+    prepareDB()
+    assert.deepEqual(await ai.ensureVector('a'), v)
+    assert.equal(deviceOf(ai.vector('a')!), 'cpu')
+  } finally { process.env.PHOTOMAP_AI_URL = url }
+  getDB().prepare("UPDATE photos SET storageKey='moved.jpg',scanRoot=? WHERE id='a'").run(other)
+  changeAiRoot(getDB(), root, other)
+  assert.deepEqual(ai.vector('a'), v)
+  assert.equal(status().coverage.total, 2)
+  getDB().exec(`UPDATE photos SET exif='{"Orientation":3}' WHERE id='a'`)
+  assert.equal(ai.vector('a'), null)
+  assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 0)
+})
+
+test('同维度换模型先暂存，异常与取消保留旧版，重试后才切换，局部清除', async () => {
+  const scopes = [scope, { kind: 'library' as const, root: other }]
+  const plan = { task: 'clip' as const, mode: 'eager' as const, scopes, model: clip }
+  ai.configure(plan)
+  await until(() => status().status === 'idle')
+  assert.equal(status().coverage.analysed, 2)
+  const next = { ...clip, revision: '2' }
+  model = next
+  invalid = true
+  assert.equal(ai.preview({ ...plan, model }).coverage.pending, 2)
+  ai.configure({ ...plan, model })
+  await until(() => status().status === 'failed')
+  assert.equal(status().activeCoverage.analysed, 2)
+  assert.equal(status().coverage.failed, 1)
+  assert.equal(ai.activeModel('clip')?.revision, '1')
+  assert.deepEqual(ai.vector('a'), new Float32Array([1, 0]))
+  ai.action('clip', 'cancel')
+  assert.equal(ai.activeModel('clip')?.revision, '1')
+  ai.configure({ ...plan, model })
+  await until(() => status().status === 'failed')
+  invalid = false
+  ai.action('clip', 'retry')
+  await until(() => status().status === 'idle')
+  assert.deepEqual(ai.vector('a'), new Float32Array([0, 1]))
+  ai.clear('clip', [scope])
+  assert.equal(ai.vector('a'), null)
+  assert(ai.vector('b'))
+  getDB().exec("DELETE FROM photos WHERE id='b'")
+  assert.equal(ai.vector('b'), null)
+  assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 0)
+})
+
+test('单张提取不入搜索，保存与搜索分开，限制相册交集，清除一本不影响另一本', async () => {
+  const one = createAlbum({ name: 'one' }).id
+  const two = createAlbum({ name: 'two' }).id
+  const album = (albumId: number): AiScope => ({ kind: 'album', albumId })
+  addPhotos(one, { ids: ['a'] })
+  addPhotos(two, { ids: ['a', 'b'] })
+  const plan = { task: 'ocr' as const, model: ocr, mode: 'on-demand' as const, scopes: [] }
+  assert.throws(() => ai.configure({ ...plan, scopes: [scope] }))
+  ai.configure(plan)
+  assert.deepEqual(await ai.extractText('a'), result)
+  assert.equal(ai.ocr('a'), null)
+  assert.deepEqual(await ai.ensureOcr('b'), result)
+  assert.deepEqual([...ai.ocrRows([two])], [])
+  ai.configure({ ...plan, mode: 'eager', scopes: [album(one)] })
+  await until(() => status('ocr').status === 'idle')
+  assert.deepEqual([...ai.ocrRows([one, two])].map(r => r.photoId), ['a'])
+  assert.deepEqual([...ai.ocrRows([two])], [])
+  ai.configure({ ...plan, mode: 'eager', scopes: [album(one), album(two)] })
+  await until(() => status('ocr').status === 'idle')
+  ai.clear('ocr', [album(one)])
+  assert.deepEqual([...ai.ocrRows([one])], [])
+  assert.equal([...ai.ocrRows([two])].length, 2)
+  removePhotos(two, { ids: ['a'] })
+  assert.deepEqual([...ai.ocrRows([two])].map(r => r.photoId), ['b'])
+  ai.clearOcr('b')
+  assert.equal(ai.ocr('b'), null)
+  assert.equal(status('ocr').status, 'paused')
+})
+
+test('暂停中止在途请求，重启恢复，扫描事件只增量补齐，清除不回写', async () => {
+  const unwatch = watchAi()
+  let release!: () => void
+  try {
+    hold = new Promise<void>(resolve => { release = resolve })
+    ai.configure({ task: 'clip', mode: 'eager', scopes: [scope], model: clip })
+    await until(() => calls.length > 0)
+    ai.action('clip', 'pause')
+    release()
+    hold = undefined
+    await delay(20)
+    closeDB()
+    prepareDB()
+    resumeAi()
+    assert.equal(status().status, 'paused')
+    assert.equal(ai.vector('a'), null)
+    ai.action('clip', 'resume')
+    await until(() => status().status === 'idle')
+    assert(ai.vector('a'))
+    insert('c')
+    broadcastEvent({ type: 'albums-changed' })
+    await until(() => !!ai.vector('c'))
+    assert.equal(calls.length, 3)
+    insert('d')
+    hold = new Promise<void>(resolve => { release = resolve })
+    resumeAi()
+    await until(() => calls.length === 4)
+    ai.clear('clip', [scope])
+    release()
+    await delay(20)
+    assert.deepEqual([...ai.vectors()], [])
+  } finally { unwatch(); hold = undefined; release?.() }
+})
+
+test('人物模块独立注册，准备、落库、激活顺序与同模型重建', async () => {
+  const plan = { task: 'facial-recognition' as const, mode: 'eager' as const, scopes: [scope], model: faces }
+  assert.throws(() => ai.configure(plan))
+  const events: string[] = []
+  const unregister = registerAiModule('facial-recognition', {
+    async prepare() { events.push('prepare') },
+    save() { events.push('save') },
+    activate() { events.push('activate') },
+  })
+  try {
+    ai.configure(plan)
+    await until(() => status(plan.task).status === 'idle')
+    assert.deepEqual(events, ['prepare', 'save', 'activate'])
+    await ai.ensureFaces('a')
+    assert.equal(calls.length, 1)
+    ai.rebuildFaces()
+    await until(() => status(plan.task).status === 'idle')
+    assert.equal(calls.length, 2)
+    assert.equal(events.at(-1), 'activate')
+  } finally { unregister() }
+})

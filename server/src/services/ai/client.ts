@@ -14,10 +14,16 @@ export class AiError extends Error {
 }
 export type AiConnection = { address: string; key: string }
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 })
+const devices = new WeakMap<Float32Array, string>()
+export const deviceOf = (vector: Float32Array) => devices.get(vector) ?? null
+export function withDevice(vector: Float32Array, device: unknown) {
+  if (device === 'cpu' || device === 'cuda' || device === 'directml') devices.set(vector, device)
+  return vector
+}
 
 /** 直接使用本机套接字，不使用系统代理、不跟随重定向，从不转发服务原文。 */
 type Endpoint = '/ping' | '/v1/capabilities' | '/predict' | '/v1/models' | '/v1/models/download' | '/v1/models/cancel'
-async function request(service: AiConnection, path: Endpoint, signal?: AbortSignal, form?: FormData | ModelDownload): Promise<unknown> {
+async function request(service: AiConnection, path: Endpoint, signal?: AbortSignal, form?: FormData | ModelDownload, meta?: { device?: unknown }): Promise<unknown> {
   const url = new URL(path, normalizeFaceAddress(service.address))
   const headers: Record<string, string> = {}
   if (path !== '/ping') headers.Authorization = 'Bearer ' + cleanFaceKey(service.key)
@@ -40,6 +46,7 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
       agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     }, (res) => {
       const status = res.statusCode
+      if (meta) meta.device = res.headers['x-photomap-ai-device']
       const management = path === '/v1/models/download' || path === '/v1/models/cancel'
       const managedError = management && (status === 409 || status === 422 || status === 429)
       if (status !== 200 && !(management && status === 202) && !managedError) {
@@ -92,11 +99,12 @@ function label(value: unknown): string {
 }
 export function isAiTask(v: unknown): v is AiTask { return aiTasks.some(t => t === v) }
 export function parseModel(value: unknown): AiModel {
-  const { task, modelName, revision, preprocessing, dimension, normalization, device, ready } = record(value)
+  const { task, modelName, revision, preprocessing, dimension, normalization, device, ready, actualDevice } = record(value)
   valid(isAiTask(task) && typeof ready === 'boolean')
   valid(task === 'ocr' ? dimension === null : Number.isSafeInteger(dimension) && Number(dimension) > 0 && Number(dimension) <= 65536)
   return { task, modelName: label(modelName), revision: label(revision), preprocessing: label(preprocessing),
-    dimension: dimension as number | null, normalization: label(normalization), device: label(device), ready }
+    dimension: dimension as number | null, normalization: label(normalization), device: label(device), ready,
+    ...(actualDevice === undefined ? {} : { actualDevice: actualDevice === null ? null : label(actualDevice) }) }
 }
 
 /** 设备和驻留状态不改变模型身份。修改派生图或 entries 参数时同步更新本地版本。 */
@@ -151,10 +159,11 @@ export async function predict<T extends AiTask>(service: AiConnection, task: T, 
   form.append('entries', JSON.stringify({ [task]: entries }))
   if (text) form.append('text', input)
   else form.append('image', new Blob([new Uint8Array(input.jpeg)], { type: 'image/jpeg' }), 'image.jpg')
-  const response = record(await request(service, '/predict', signal, form))
+  const meta: { device?: unknown } = {}
+  const response = record(await request(service, '/predict', signal, form, meta))
   if (!text) valid(response.imageWidth === input.width && response.imageHeight === input.height)
   const result = response[task]
-  if (task === 'clip') return vector(result, model.dimension) as AiResults[T]
+  if (task === 'clip') return withDevice(vector(result, model.dimension), meta.device) as AiResults[T]
   if (task === 'ocr') return ocr(result) as AiResults[T]
   valid(Array.isArray(result))
   return result.map(v => {
