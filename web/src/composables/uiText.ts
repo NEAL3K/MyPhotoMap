@@ -167,6 +167,7 @@ export const translations = {
   '已保存': 'Saved',
   '撤销': 'Undo',
   '已撤销': 'Undone',
+  '已清除': 'Cleared',
   '已设为常用地点': 'Added to favorites',
   '查此处附近地点': 'Search nearby',
   '查找中…': 'Searching…',
@@ -459,6 +460,11 @@ export function filterLabel(n: number) {
 /** 中文和地名的「恢复自动」同字，英文要说明恢复的是封面 */
 export function coverResetLabel() {
   return isEnglish.value ? ui('恢复自动封面') : ui('恢复自动')
+}
+
+// 同一句中文，人物选择是待执行的动作，相册记录是已经完成的移动。
+export function albumMoveTitle(target: string) {
+  return isEnglish.value ? ui('已移到「{0}」', target) : ui('移到「{0}」', target)
 }
 
 export function trashLabel(n: number) {

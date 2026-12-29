@@ -27,6 +27,17 @@ const messages = new Map([
   ['不能选择图库文件夹或它的上级文件夹', 'A library folder or a folder above it cannot be used.'],
   ['不能选择软件存放数据的文件夹', 'The app data folder cannot be used.'],
   ['无法使用这个文件夹，请选择本机 NTFS 磁盘上的普通文件夹', 'This folder cannot be used. Choose a regular folder on a local NTFS drive.'],
+  ['无效的移出记录', 'Invalid removal record'],
+  ['移出记录已更改', 'Removal record changed'],
+  ['目标相册已删除', 'Destination album deleted'],
+  ['相册收纳条件已更改', 'Album criteria changed'],
+  ['相册里保存的筛选条件已损坏', 'The saved album criteria are corrupted.'],
+  ['照片与收纳条件的匹配结果已变化', 'Match with album criteria changed'],
+  ['照片已更改或移出图库', 'Photo changed or removed from the library'],
+  ['相册收录已更改', 'Album membership changed'],
+  ['照片有不同的变更', 'Photos changed in different ways'],
+  ['移动记录不完整', 'Incomplete move record'],
+  ['无效的移动记录', 'Invalid move record'],
   ['图库不存在', 'Library not found'],
   ['找不到新位置的文件夹', 'Folder not found at the new location'],
   ['这就是现在的位置，请选别的文件夹', 'This is the current location. Choose a different folder.'],
@@ -123,6 +134,7 @@ export function displayError(text: string): string {
     const detail = ui('无法确认「{0}」是否已放入 Windows 回收站。请先查看回收站，再重新扫描图库。', warning[2])
     return prefix + detail + (warning[3] ? ' Remaining files were not deleted.' : '')
   }
+  if (text.endsWith('，无法撤销这次移动')) return displayError(text.slice(0, -'，无法撤销这次移动'.length)) + '. Cannot undo this move.'
   const path = /^(?:请提供完整的绝对路径（例如：|請提供完整的絕對路徑（例如：)(.+)）$/u.exec(text)
   if (path) return 'Enter a full path, such as ' + path[1].replace(' 或 ', ' or ')
   return text.replace(/^相册名称不能超过 (\d+) 个字符$/, 'Album name cannot exceed $1 characters')
