@@ -55,6 +55,8 @@
 
 带定位的照片按拍摄位置显示在三维地球上。左下角可切换标准、卫星和夜景三种底图，也可单独开启 3D 地形。
 
+标准和卫星底图用气泡显示照片。鼠标移到气泡上即可预览，点击预览查看整组照片，或从选中的一张开始翻看。
+
 夜景用城市灯光显示照片分布。放大后，用跟随鼠标的光圈选中附近的拍摄地点，点击即可按时间翻看圈内照片。
 
 没有定位的照片可以参考同一天前后带定位的照片一键补上地点，也能按名字搜索或在地图上点选；定位不准的照片可在地图上纠正。常去的地方可以设为「家」这样的常用地点，范围内的新旧照片都用这个名字，原地名照样能搜到。手动补的位置只记在软件里，不改原图，见 [docs/place-names.md](docs/place-names.md)。
@@ -207,6 +209,7 @@ cd server && pnpm add -g link:.
 <summary>子系统文档与打包发布指南</summary>
 
 - [docs/gallery.md](docs/gallery.md) — 画廊：年月日分组、小日期并排、瀑布流、筛选与搜索
+- [docs/year-book.md](docs/year-book.md) — 年度画册：整年统计的口径、各章出现的条件、配图怎么选、翻页与看大图
 - [docs/trash.md](docs/trash.md) — 垃圾桶与删除照片：放进垃圾桶、恢复、删除到 Windows 回收站、删不了的情况与 30 天内找回
 - [docs/albums.md](docs/albums.md) — 相册：成员规则、筛选条件、相册墙、自动建议、常驻地与 `photomap` 命令行
 - [docs/library.md](docs/library.md) — 图库管理：扫描、移动配对、重新指定位置、缓存与高像素预览、放大瓦片、成片判定
@@ -214,7 +217,7 @@ cd server && pnpm add -g link:.
 - [docs/photo-sequences.md](docs/photo-sequences.md) — 连拍与包围曝光：各相机品牌判定规则与查看器内切换
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
-- [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图（含夜景灯光与光圈选片）与 3D 地形
+- [docs/globe-intro.md](docs/globe-intro.md) / [docs/globe-layers.md](docs/globe-layers.md) — 足迹页入场动画、底图（含气泡预览、夜景灯光与光圈选片）与 3D 地形
 - [docs/settings.md](docs/settings.md) — 设置中心：通用（含确认弹窗）、外观、快捷键、图库配置、API 密钥与额度
 - [docs/install.md](docs/install.md) — Windows 安装版：控制面板、增量更新、升级备份与发布流程
 - [packaging/README.md](packaging/README.md) — 打包脚本参数与控制面板启动参数

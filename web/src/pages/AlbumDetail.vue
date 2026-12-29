@@ -2,7 +2,7 @@
   <AlbumPageShell :ambient-image="ambientImage">
     <AlbumInterior v-if="state === 'ready' && !waitingForPhotos" :photos="photos" :title="title" :album="album" :start-split="startSplit" @deleted="onDeleted" />
 
-    <div v-else class="note">
+    <div v-else ref="noteEl" class="note">
       <template v-if="state === 'missing'">
         <p class="note-title">{{ ui('这本相册不存在了') }}</p>
         <RouterLink to="/albums" class="back">{{ ui('← 回到相册墙') }}</RouterLink>
@@ -34,6 +34,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AlbumPageShell from '../components/album/AlbumPageShell.vue'
 import AlbumInterior from '../components/album/AlbumInterior.vue'
 import { useAppEvents } from '../composables/appEvents'
+import { returnReaderFocus } from '../composables/readerFocus'
 import { usePhotosStore, type Photo } from '../stores/photos'
 import { AlbumNotFoundError, fetchAlbum, fetchMemberIds, type AlbumSummary } from '../utils/albumsApi'
 import { setPendingDelete } from '../utils/pendingAlbumDelete'
@@ -60,6 +61,8 @@ const album = ref<AlbumSummary | null>(null) // 散页为 null
 const memberIds = ref<string[]>([])
 const coverId = ref<string | null>(null)
 
+const noteEl = ref<HTMLElement | null>(null)
+
 let seq = 0
 let gone = false // 这本相册刚被删除、正在回相册墙：不再读取，免得闪出“相册不存在”
 async function load(initial = false) {
@@ -83,7 +86,10 @@ async function load(initial = false) {
   } catch (e: any) {
     if (mine !== seq) return
     if (e instanceof AlbumNotFoundError) {
-      state.value = 'missing'
+      // 正读着扉页时相册在别处被删：整个内页都换掉了，焦点交给「回到相册墙」
+      const close = () => { state.value = 'missing' }
+      if (document.querySelector('.album-reader')) returnReaderFocus(close, () => noteEl.value?.querySelector('a'), false)
+      else close()
     } else if (state.value !== 'ready') {
       // 已经显示着内容时，刷新失败就保持现状
       error.value = e?.message || String(e)
