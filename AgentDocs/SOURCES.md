@@ -39,6 +39,7 @@
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
   | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
+  | 加入选片夹（含中途失败）、改选片夹存放位置；扫描结束时库里有选片登记 | `picks-changed`（`routes/picks.ts`、`scan.ts`） | `web/src/composables/picks.ts` 的 `usePicked` 重新核对：画廊卡片标记、大图的加入按钮、选片夹窗口和设置示例；不带 `photos` 的 `photos-changed` 和重连同样重读 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处；足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
@@ -58,7 +59,9 @@
 | 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
 |---|---|---|---|
 | 是不是成片 | `photos.isFinal` 计算列；定义只在 `server/src/db.ts` 的 `FINAL_EXPR` | 相册、筛选、分面、建议、照片查询与统计、图库成片数、命令行、前端 | 防绕过：`server/test/final-rule.test.ts` |
-| 选片夹各级目录、张数和实际格式 | `server/src/services/picks.ts` 的 `pickDetails` 核实登记，同一目录按照片合并格式。`web/src/utils/pickFolders.ts` 的 `pickTree`、`filterPickTree` 用实际存放目录分层，`photoCount` 每级按照片 id 去重，`viewKey` 用登记键区分多处存放的同一张 | 选片夹目录、搜索、网格和大图 | 行为：`pick-folders.test.ts` |
+| 选片夹各级目录、张数和实际格式 | `server/src/services/picks.ts` 的 `pickDetails` 核实登记，同一目录按照片合并格式。`web/src/utils/pickFolders.ts` 的 `pickTree`、`filterPickTree` 用实际存放目录分层，`photoCount` 每级按照片 id 去重，`viewKey` 用登记键区分多处存放的同一张 | 选片夹目录、搜索、网格和大图；`web/src/composables/picks.ts` 的 `picked`、`pickedLabel` 由同一份 `pickDetails` 按照片 id 合并格式，供画廊卡片标记和大图的加入按钮 | 行为：`pick-folders.test.ts`、`picks.test.ts` |
+| 加入选片夹时放哪个文件、放到哪里、能不能加入 | `server/src/services/picks.ts` 的 `planPicks`（格式偏好与只有一种格式时的回退、各项拒绝原因）和 `placeOf`（原图旁 `picked` / 指定文件夹下的完整层级）。设置里的「示例」由 `pickFolderInfo` 调同一个 `placeOf` | 批量加入、大图单张加入、选片夹设置的示例 | 行为：`picks.test.ts` |
+| 选片格式偏好 | `web/src/composables/picks.ts` 的 `pickMode`、`rememberMode`（`localStorage` 的 `pick-mode`，默认 `raw`） | 批量加入弹框的初始值、选片夹设置、大图单张加入 | — |
 | 路径规范化与比较 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `normalizeFolderPath`、`pathCompareKey`、`samePath`；细则见 [DATA.md](DATA.md) 3.4 | 扫描、维护、图库设置、任务、文件夹筛选、图库窗口 | 两端比对：`path-compare.test.ts` |
 | 图库 / 文件夹显示名 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `folderDisplayName`（`libraryName`、`folderSelection.ts` 只是转出它）。添加图库时刚选中的文件夹、任务和照片信息里的根路径要当场显示，所以界面留一份 | 图库列表与提示、任务、文件夹筛选、相册条件、查看器 | 两端比对：`library-rules.test.ts` |
 | 传入的路径对应哪个图库根 | `server/src/services/libraryRoot.ts`（`resolveScanRoot`、`resolveExistingLibraryRoot`、`libraryRootClause`） | 扫描、查询、维护、移除、重新指定位置 | 行为：`path-compare.test.ts` |
