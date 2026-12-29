@@ -103,6 +103,8 @@ export const translations = {
   '没有 Mapbox 密钥，地图不显示': 'A Mapbox token is required to show the map',
   '去设置': 'Open settings',
   '照片': 'Photos',
+  '照片群组，{0}': 'Photo group, {0}',
+  '查看第 {0} 张照片': 'View photo {0}',
   '照片群组': 'Photo group',
   '照片加载失败，请重试': 'Could not load photos. Try again.',
   '照片位置加载失败': 'Could not load photo locations',
@@ -395,6 +397,11 @@ export function uiLabel(label: string) {
 export function filterLabel(n: number) {
   if (!n) return ui('筛选')
   return isEnglish.value ? `Filter, ${n} active` : `筛选，已设 ${n} 项条件`
+}
+
+/** 中文和地名的「恢复自动」同字，英文要说明恢复的是封面 */
+export function coverResetLabel() {
+  return isEnglish.value ? ui('恢复自动封面') : ui('恢复自动')
 }
 
 export function trashLabel(n: number) {

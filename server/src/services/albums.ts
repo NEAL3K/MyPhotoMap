@@ -35,7 +35,7 @@ export type AlbumSummary = {
   filter: PhotoFilter | null // null = 没有筛选条件
   sourcePresetIds: string[] | null // 确认建议时记下的来源预设；null = 手动建的、拆分复制的或老相册。只用来判断建议是否已收，接口不能直接改
   position: number | null
-  coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则取最早拍摄的成员；相册为空时 null
+  coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则自动选（见 pickCover）；相册为空时 null
   coverChosen: boolean // 封面是否是手动设定的
   coverSelectedId: string | null // 库里存的手动选择：照片暂时不在相册里时仍保留（此时 coverChosen 为 false），回到相册后恢复
   createdAt: string
@@ -110,14 +110,14 @@ function spread<T>(list: T[], k: number): T[] {
   return out
 }
 
-/** 实际封面（唯一定义处）：手动选的那张仍在 where 范围内就用它，否则取最早拍摄的一张；范围里没有照片时为 null */
+/** 实际封面（唯一定义处）：手动选的那张仍在 where 范围内就用它，否则取最早拍摄的成片，没有成片时取最早拍摄的一张；范围里没有照片时为 null */
 function pickCover(where: string, params: unknown[], selected: string | null): { cover: string | null; chosen: boolean } {
   const db = getDB()
   if (selected && db.prepare(`SELECT 1 FROM photos p WHERE ${where} AND p.id = ?`).get(...params, selected)) {
     return { cover: selected, chosen: true }
   }
   const first = db
-    .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT 1`)
+    .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY p.isFinal DESC, (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT 1`)
     .get(...params) as { id: string } | undefined
   return { cover: first?.id ?? null, chosen: false }
 }
