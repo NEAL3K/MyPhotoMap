@@ -9,6 +9,14 @@
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
                 </template>
                 <template #actions>
+                    <button v-if="findSimilar" class="pill-btn similar-btn" :aria-label="ui('找相似')"
+                        v-tooltip.bottom.dark="narrowQuery.matches ? ui('找相似') : ''" @click="emit('similar', photo.id)">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="10" cy="10" r="8" /><path d="m16 16 6 6M4 14l5-5 3 3 2-2 3 3" />
+                        </svg>
+                        <span>{{ ui('找相似') }}</span>
+                    </button>
                     <button v-if="people.available.value" class="pill-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn" @click="togglePeople">{{ ui('人物') }}</button>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
@@ -301,6 +309,7 @@ const props = defineProps<{
     groupSequences?: boolean
     // 仅从带筛选条件的画廊打开时提供
     galleryScope?: GalleryScope
+    findSimilar?: boolean
     readOnly?: boolean
     readNotice?: Notice | null
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框；不传则只淡入
@@ -314,6 +323,7 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: 'update:photoId', id: string | null): void
     (e: 'gallery-scope', scope: GalleryScope): void
+    (e: 'similar', id: string): void
     // 退出查看器（Esc / 点空白 / 关闭按钮）：带上最后停留的那张，在 update:photoId 置空之前发出，供使用方定位
     (e: 'exit', lastId: string): void
 }>()
@@ -537,6 +547,7 @@ const shortcutRows = computed(() => {
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
             if (r.id === 'viewer.scope' && !props.galleryScope) return []
+            if (r.id === 'viewer.similar' && !props.findSimilar) return []
             const a = getAction(r.id)
             const desc = isEnglish.value
                 ? [uiLabel(a.label), a.hint && uiLabel(a.hint)].filter(Boolean).join(' · ')
@@ -585,6 +596,10 @@ function onKeydown(e: KeyboardEvent) {
     else if (matches(e, 'viewer.scope')) {
         if (!props.galleryScope || albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
         emit('gallery-scope', props.galleryScope === 'all' ? 'results' : 'all')
+    }
+    else if (matches(e, 'viewer.similar')) {
+        if (!props.findSimilar || albumPickerOpen.value || shortcutsOpen.value || copyMenuOpen.value || e.repeat) return
+        emit('similar', photo.value.id)
     }
     else if (matches(e, 'viewer.trash')) {
         if (albumPickerOpen.value || e.repeat) return
@@ -1046,6 +1061,13 @@ const postProcess = computed(() => {
 .pill-btn.active {
     background: var(--v-btn-hover);
     color: var(--v-text);
+}
+.similar-btn { white-space: nowrap; }
+.similar-btn svg { display: none; }
+@media (max-width: 600px) {
+    .similar-btn { display: grid; place-items: center; min-width: var(--v-btn-size); padding: 0; }
+    .similar-btn span { display: none; }
+    .similar-btn svg { display: block; }
 }
 
 /* ---- 右下角：垃圾桶 ---- */

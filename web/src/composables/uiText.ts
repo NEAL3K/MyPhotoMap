@@ -6,6 +6,7 @@ import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
 import { peopleText } from '../locales/people'
 import { yearbookText } from '../locales/yearbook'
+import { findPhotosText } from '../locales/findPhotos'
 
 type UiLanguage = 'zh' | 'en'
 export type LanguageSetting = UiLanguage | 'system'
@@ -79,6 +80,7 @@ export const translations = {
   ...libText,
   ...trashText,
   ...yearbookText,
+  ...findPhotosText,
   ...settingsText,
   ...albumsText,
   ...filterText,

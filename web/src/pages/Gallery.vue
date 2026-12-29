@@ -15,7 +15,7 @@
     </div>
 
     <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
-    <GalleryQuickActions :show="toolbarAway && !scopeError" :filter-open="floating" :filter-count="activeDimCount"
+    <GalleryQuickActions :show="toolbarAway && !scopeError" :ranked="finding" :filter-open="floating" :filter-count="activeDimCount"
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending" :trash-count="trash.count"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
 
@@ -35,7 +35,12 @@
           <div v-show="!scopeError" ref="toolbarRef" class="toolbar">
             <div class="summary">
               <template v-if="!linkError">
-                <template v-if="isEnglish">
+                <template v-if="finding">
+                  <b class="summary-n">{{ hasActiveFilter ? ui('筛选结果') : ui('整个画廊') }}</b> ·
+                  {{ finder.layer.value?.result?.capped
+                    ? ui('相关性最高的 {0} 张', displayPhotos.length) : ui('按相关性排序') }}
+                </template>
+                <template v-else-if="isEnglish">
                   <b v-if="hasActiveFilter" class="summary-n">{{ displayPhotos.length }} of </b>{{ photoCountText(photos.length) }}
                 </template>
                 <template v-else-if="hasActiveFilter">
@@ -72,7 +77,7 @@
                 </svg>
                 {{ selectMode ? ui('退出选择') : ui('选择') }}
               </button>
-              <button class="pill" @click="toggleSortOrder">
+              <button v-if="!finding" class="pill" @click="toggleSortOrder">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"
                   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path v-if="sortAscending" d="M12 19V5M5 12l7-7 7 7" />
@@ -96,6 +101,9 @@
             </div>
           </div>
 
+          <FindPhotos v-if="!linkError && photos.length" :finder="finder" :photos="photos"
+            :filtered="hasActiveFilter" :has-photos-in-scope="!!scopePhotos.length" :disabled="readOnly" />
+
           <!-- 筛选栏（复用一句话条件组件 + 搜索建议）。滚下去后从固定图标打开时，同一个实例浮到顶部，
                原位置按原高度占着，照片不移动 -->
           <div v-if="!scopeError" class="filter-slot" :style="floating && reservedHeight ? { height: `${reservedHeight}px`, marginBottom: '14px' } : undefined">
@@ -106,7 +114,7 @@
                   :filter="activeFilter"
                   :facets="facets"
                   :facets-loading="facetsLoading"
-                  :facets-error="facetsError" :save-disabled="readOnly"
+                  :facets-error="facetsError" :save-disabled="readOnly" :hide-save="finding"
                   @change="onFilterChange"
                   @clear="clearFilter"
                   @close="closeFilterBar"
@@ -118,7 +126,7 @@
           </div>
 
           <!-- 拍摄热力图 -->
-          <PhotoHeatmap :groups="groupedPhotos" @open-book="bookYear = $event" />
+          <PhotoHeatmap v-if="!finding" :groups="groupedPhotos" @open-book="bookYear = $event" />
 
           <div v-if="linkError" class="zero">
             <p class="zero-line" role="alert">{{ linkError }}</p>
@@ -197,6 +205,9 @@
           <div ref="probeRef" class="grid-probe" aria-hidden="true"></div>
 
           <template v-if="gridReady">
+            <PhotoGroup v-if="finding && displayPhotos.length" :cards="rankedCards" :collapsed="false"
+              :select-mode="selectMode" :selected-keys="selectMode ? selected : EMPTY_KEYS"
+              @open="openViewer($event.id)" @select="onCardSelect" @menu="openCardMenu" />
             <template v-for="yearGroup in groupedPhotos" :key="yearGroup.year">
               <!-- 年份标题 -->
               <DateGroupHeader :id="`year-${yearGroup.year}`" :label="isEnglish ? yearGroup.year === '未知日期' ? ui('未知日期') : yearGroup.year : yearGroup.label" :count="yearGroup.photoCount"
@@ -240,7 +251,7 @@
     </main>
 
     <!-- 右侧时间轴定位条 -->
-    <TimelineNav :groups="groupedPhotos" />
+    <TimelineNav v-if="!finding" :groups="groupedPhotos" />
 
     <!-- 选择模式的批量操作条 -->
     <SelectionBar :select-mode="selectMode" :total="displayPhotos.length" :count="selectedPhotoIds.length" :disabled="readOnly"
@@ -272,7 +283,8 @@
       :photo-ids="pointPicker.ids" @close="pointPicker = null" @notice="notify" />
 
     <!-- 页内照片查看器 -->
-    <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" group-sequences
+    <PhotoViewer ref="viewer" v-model:photo-id="viewerPhotoId" :photos="viewerPhotos" :group-sequences="!finding"
+      :find-similar="!readOnly && !finder.progress.value && !linkError" @similar="finder.start({ kind: 'photo', photoId: $event })"
       :gallery-scope="galleryScope" :read-only="readOnly" :read-notice="readNotice" @gallery-scope="setGalleryScope" @exit="rememberExit" />
 
     <!-- 年度画册：盖在画廊上，按整年统计，不受筛选影响 -->
@@ -303,6 +315,8 @@ import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } f
 import PageTopBar from '../components/PageTopBar.vue'
 import DateGroupHeader from '../components/gallery/DateGroupHeader.vue'
 import GalleryFilterBar from '../components/gallery/GalleryFilterBar.vue'
+import FindPhotos from '../components/gallery/find/FindPhotos.vue'
+import { useFindPhotos } from '../components/gallery/find/useFindPhotos'
 import PhotoGroup from '../components/gallery/PhotoGroup.vue'
 import {
   gridWidth, columnCount, packSmallDays, registerGroupEl, unregisterGroupEl,
@@ -424,13 +438,15 @@ let facetsCtrl: AbortController | null = null
 let urlTimer: number | null = null
 
 // 无条件时直接透传 store.items（零开销，与原画廊性能完全一致）
-const displayPhotos = computed(() => {
+const scopePhotos = computed(() => {
   if (linkError.value) return []
   if (!hasActiveFilter.value) return photos.value
   const ids = matchedIds.value
   if (!ids) return []
   return photos.value.filter((p) => ids.has(p.id))
 })
+const displayPhotos = computed(() => finding.value ? finder.ranked.value : scopePhotos.value)
+const rankedCards = computed(() => displayPhotos.value.map(photo => ({ photo, seq: null })))
 
 // 第一次加条件、结果还没回来：这时没有可显示的照片，但不等于 0 张
 const awaitingFirstMatch = computed(
@@ -447,7 +463,7 @@ const showZeroResult = computed(
     !facetsLoading.value &&
     facets.value !== null &&
     matchedIds.value !== null &&
-    displayPhotos.value.length === 0,
+    scopePhotos.value.length === 0,
 )
 
 const zeroAdvice = computed(() => computeZeroAdvice(activeFilter.value, facets.value))
@@ -715,7 +731,7 @@ function toggleSortOrder() {
 }
 
 // 将当前展示的照片（无筛选时为全量）按日期分组
-const groupedPhotos = computed(() => groupPhotosByDate(displayPhotos.value, sortAscending.value))
+const groupedPhotos = computed(() => finding.value ? [] : groupPhotosByDate(displayPhotos.value, sortAscending.value))
 
 // 小日期并排：每个月按当前列数把连续的小日期装进共用的行；列数为 0（宽度未测量）时不并排。
 // 依赖列数而不是宽度，所以宽度变化但列数不变时不会重算
@@ -748,9 +764,57 @@ const viewer = ref<InstanceType<typeof PhotoViewer> | null>(null)
 const viewerPhotoId = ref<string | null>(null)
 const origin = ref<string | null>(null)
 const visited = new Set<string>()
+const finder = useFindPhotos({
+  database: () => store.databaseId,
+  filter: () => cleanFilter(activeFilter.value),
+  photos: () => scopePhotos.value,
+  viewing: () => !!viewerPhotoId.value,
+  version: () => store.version,
+  save: () => ({
+    filter: activeFilter.value, bar: barOpen.value, top: window.scrollY, viewer: viewerPhotoId.value,
+    origin: origin.value, visited: [...visited], card: openedCard,
+    selecting: selectMode.value, selected: selected.value, anchor: anchorKey,
+  }),
+  leave() {
+    returnToGrid.cancel()
+    restoredViewer = null
+    viewerPhotoId.value = null
+    if (hasActiveFilter.value) barOpen.value = true
+    exitSelectMode()
+  },
+  async restore(frame) {
+    const revision = store.libraryRevision
+    returnToGrid.cancel()
+    exitSelectMode()
+    if (filterSignature(activeFilter.value) !== filterSignature(frame.filter)) {
+      onFilterChange(frame.filter)
+      if (hasActiveFilter.value && !await queryMatches()) return
+    }
+    if (revision !== store.libraryRevision) return
+    barOpen.value = frame.bar
+    selectMode.value = frame.selecting
+    selected.value = new Set([...frame.selected].filter(id => cardPhotoIds.value.has(id)))
+    anchorKey = frame.anchor
+    openedCard = frame.card
+    await nextTick()
+    if (revision !== store.libraryRevision) return
+    window.scrollTo({ top: frame.top, behavior: 'instant' })
+    if (frame.viewer) {
+      origin.value = frame.origin
+      if (viewerPhotos.value.some(p => p.id === frame.viewer)) {
+        for (const id of frame.visited) visited.add(id)
+        restoredViewer = { id: frame.viewer, top: frame.top }
+        viewerPhotoId.value = frame.viewer
+        await nextTick()
+        window.scrollTo({ top: frame.top, behavior: 'instant' })
+      } else origin.value = null
+    }
+  },
+})
+const finding = finder.active
 const galleryScope = computed<GalleryScope | undefined>(() =>
-  hasActiveFilter.value ? (origin.value ? 'all' : 'results') : undefined)
-const gridOrder = computed(() => galleryViewerOrder(groupedPhotos.value, sortAscending.value))
+  !finding.value && hasActiveFilter.value ? (origin.value ? 'all' : 'results') : undefined)
+const gridOrder = computed(() => finding.value ? displayPhotos.value : galleryViewerOrder(groupedPhotos.value, sortAscending.value))
 // 只有第一次切到整个画廊才需要额外分组，反复切换时复用，照片或排序变动后自动失效。
 const wholeOrder = computed(() => galleryViewerOrder(groupPhotosByDate(photos.value, sortAscending.value), sortAscending.value))
 const viewerPhotos = computed(() => galleryScope.value === 'all' ? wholeOrder.value : gridOrder.value)
@@ -759,11 +823,13 @@ const YearBook = defineAsyncComponent(() => import('../components/yearbook/YearB
 const bookYear = ref<string | null>(null)
 
 let openedCard: string | null = null
+let restoredViewer: { id: string; top: number } | null = null
 function openViewer(id: string) {
   // 同条件重查期间卡片仍可打开，换条件或换库则同步撤下旧匹配。
   if (!cardPhotoIds.value.has(id)) return
   returnToGrid.cancel()
   openedCard = id
+  restoredViewer = null
   viewerPhotoId.value = id
 }
 
@@ -772,6 +838,12 @@ let scopeRequest = 0
 const returnToGrid = galleryReturn()
 let exitTop = 0
 function rememberExit(id: string) {
+  const restored = restoredViewer
+  restoredViewer = null
+  if (id === restored?.id) {
+    window.scrollTo({ top: restored.top, behavior: 'instant' })
+    return
+  }
   exitTop = window.scrollY
   returnToGrid.remember(id)
 }
@@ -791,6 +863,7 @@ function discardResults() {
 }
 watch(() => filterSignature(activeFilter.value), discardResults, { flush: 'sync' })
 watch(() => store.libraryRevision, () => {
+  finder.reset()
   discardResults()
   exitSelectMode()
   createOpen.value = false
@@ -861,6 +934,7 @@ const { isLow } = useMotion()
 // 照片 id → 它所在的卡片（以封面 id 为键）与年 / 月 / 日锚点
 const photoPlace = computed(() => {
   const map = new Map<string, { card: string; anchors: string[] }>()
+  if (finding.value) for (const p of displayPhotos.value) map.set(p.id, { card: p.id, anchors: [] })
   for (const y of groupedPhotos.value)
     for (const m of y.months)
       for (const d of m.days)
@@ -968,6 +1042,7 @@ let anchorKey: string | null = null
 // 卡片键 → 它代表的全部照片 id
 const cardPhotoIds = computed(() => {
   const map = new Map<string, string[]>()
+  if (finding.value) for (const p of displayPhotos.value) map.set(p.id, [p.id])
   for (const y of groupedPhotos.value)
     for (const m of y.months)
       for (const d of m.days)
@@ -977,6 +1052,7 @@ const cardPhotoIds = computed(() => {
 
 // 当前显示出来的卡片键，按显示顺序：折叠的年 / 月 / 日不算（并排行里的日期不能折叠，始终显示）。Shift+点击按它取范围
 const visibleCardKeys = computed(() => {
+  if (finding.value) return displayPhotos.value.map(p => p.id)
   const keys: string[] = []
   const take = (d: DayGroup) => { for (const c of d.cards) keys.push(c.photo.id) }
   for (const y of groupedPhotos.value) {
@@ -1151,9 +1227,8 @@ function onSelectKeydown(e: KeyboardEvent) {
   }
   const tag = (e.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
-  if (barOpen.value) {
-    filterBarRef.value?.handleGlobalEsc()
-  }
+  if (barOpen.value && filterBarRef.value?.handleGlobalEsc()) return
+  if (finding.value && !finder.confirm.value) void finder.back()
 }
 onMounted(() => {
   window.addEventListener('scroll', cancelOnScroll, { passive: true })
@@ -1238,7 +1313,7 @@ onUnmounted(() => {
 
 // 等第一次筛选结果时保持原样：本来显示着就留着，地图不用重建
 const showSidebar = computed<boolean>((shown) =>
-  isWide.value && (displayPhotos.value.length > 0 || (awaitingFirstMatch.value && !!shown)))
+  !finding.value && isWide.value && (displayPhotos.value.length > 0 || (awaitingFirstMatch.value && !!shown)))
 
 // 当前读到的位置（固定行的月 / 日、侧栏的当前月份与日期）：由滚动位置判定；数据、折叠、并排布局变化后重新判定
 const position = useReadingPosition(groupedPhotos, [collapsedIds, monthLayouts, gridReady])

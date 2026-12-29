@@ -1,0 +1,140 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import express from 'express'
+import type { AiModel } from '../src/services/ai/contracts'
+import { useTempHome } from './helpers'
+
+const home = useTempHome()
+const { prepareDB, currentDatabaseId, getDB } = await import('../src/db')
+const { aiLibrary, modelKey, AiError } = await import('../src/services/ai')
+const { saveJob, loadJob, photo, writeResult } = await import('../src/services/ai/store')
+const { rankPhotos } = await import('../src/services/ai/findPhotos')
+const { findPhotosRouter } = await import('../src/routes/findPhotos')
+const { getToken } = await import('../src/services/runtime')
+const { createAlbum } = await import('../src/services/albums')
+const model: AiModel = {
+  task: 'clip', modelName: 'test', revision: 'one', preprocessing: 'rgb',
+  dimension: 2, normalization: 'l2', device: 'cpu', ready: true,
+}
+const vector = (...values: number[]) => Float32Array.from(values)
+const put = (id: string, v: Float32Array, m = model) => writeResult(m, photo(id)!, Buffer.from(v.buffer), null)
+
+test('画廊只保留最相关的照片，同分按编号排序，拒绝异常向量', () => {
+  function* rows() {
+    for (let n = 0; n < 5000; n++) yield { photoId: String(n), vector: vector(1, 5000 - n) }
+  }
+  const { ids } = rankPhotos(rows(), vector(2, 0), 2)
+  assert.deepEqual(ids, Array.from({ length: 200 }, (_, i) => String(4999 - i)))
+  assert.deepEqual(rankPhotos(['b', 'a'].map(photoId => ({ photoId, vector: vector(1, 0) })), vector(1, 0), 2).ids, ['a', 'b'])
+  for (const bad of [vector(0, 0), vector(1), vector(0, Infinity), vector(NaN, 1)]) {
+    assert.throws(() => rankPhotos([{ photoId: 'a', vector: bad }], vector(1, 0), 2), { code: 'protocol' })
+    assert.throws(() => rankPhotos([], bad, 2), { code: 'protocol' })
+  }
+})
+
+test('按描述和参考图查找共用真实画廊筛选、版本与范围，只为用户确认的照片补齐', async t => {
+  prepareDB()
+  const db = getDB()
+  const app = express()
+  app.use(express.json())
+  app.use('/api/ai/find', findPhotosRouter)
+  const server = app.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => { server.closeAllConnections(); server.close(); await home.cleanup() })
+  const addr = server.address()
+  assert(addr && typeof addr === 'object')
+  const database = currentDatabaseId()!
+  const send = async (path: string, body: unknown, token = getToken(), id = database) => {
+    const file = Buffer.isBuffer(body)
+    const res = await fetch(`http://127.0.0.1:${addr.port}/api/ai/find/${path}`, {
+      method: 'POST', headers: { 'Content-Type': file ? 'application/octet-stream' : 'application/json',
+        'X-PhotoMap-Token': token, 'X-PhotoMap-Database': id },
+      body: file ? body : JSON.stringify(body),
+    })
+    return { status: res.status, ...await res.json() }
+  }
+  const query = (q: unknown, filter = {}) => send('query', { query: q, filter })
+  const text = { kind: 'text', text: '海边' }
+  assert.equal((await query(text)).code, 'unavailable')
+  assert.equal((await send('image', Buffer.from([1]), '')).status, 401)
+  assert.equal((await send('query', { query: text }, getToken(), 'different')).code, 'library')
+  assert.equal((await query({ kind: 'text', text: ' ' })).status, 400)
+  assert.equal((await query(text, { unknown: true })).status, 400)
+  assert.equal((await send('image', { path: 'a.jpg' })).status, 400)
+
+  const insert = db.prepare('INSERT INTO photos (id,storageKey,city,fileSize) VALUES (?,?,?,1)')
+  for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) insert.run(id, id + '.jpg', id === 'b' ? '山城' : '海城')
+  const job = { ...loadJob('clip'), mode: 'on-demand' as const, activeModel: model, model }
+  saveJob(job)
+  put('a', vector(1, 0))
+  put('b', vector(0, 1))
+  put('c', vector(3, 1))
+  put('d', vector(1, 0), { ...model, preprocessing: 'older' })
+  writeResult(model, photo('e')!, null, 'image')
+  put('f', vector(1, 0))
+  db.prepare("UPDATE photos SET fileSize=2 WHERE id='f'").run()
+  const encodes: string[] = []
+  const ensured: string[] = []
+  t.mock.method(aiLibrary, 'encodeText', async (value: string) => {
+    encodes.push(value)
+    if (value === 'offline') throw new AiError('offline')
+    return value === '海边' ? vector(1, 0) : vector(0, 1)
+  })
+  t.mock.method(aiLibrary, 'encodeImage', async () => { encodes.push('image'); return vector(0, 1) })
+  t.mock.method(aiLibrary, 'ensureVector', async (id: string) => {
+    ensured.push(id)
+    const v = vector(1, 1)
+    put(id, v)
+    return v
+  })
+  const cn = await query(text)
+  assert.deepEqual(cn.ids, ['a', 'c', 'b'])
+  assert.equal(cn.analysed, 3)
+  assert.equal(cn.failed, 1)
+  assert.equal(cn.fillable, 3)
+  assert.equal(cn.total, 6)
+  const en = await query({ kind: 'text', text: 'mountain' })
+  assert.deepEqual(en.ids, ['b', 'c', 'a'])
+  const filter = { cities: ['海城'] }
+  const saved = { kind: 'saved', key: en.key }
+  const filtered = await query(saved, filter)
+  assert.deepEqual(filtered.ids, ['c', 'a'])
+  assert.equal(filtered.total, 5)
+  assert.equal(filtered.analysed, 2)
+  assert.deepEqual(encodes, ['海边', 'mountain'])
+  assert.deepEqual(ensured, [])
+  const count = () => db.prepare('SELECT COUNT(*) FROM ai_results').pluck().get()
+  const before = count()
+  const upload = await send('image', Buffer.from([1]))
+  assert.deepEqual((await query({ kind: 'saved', key: upload.key })).ids, en.ids)
+  assert.equal(count(), before)
+  assert.equal((await query({ kind: 'text', text: 'offline' })).code, 'offline')
+  saveJob({ ...job, mode: 'off' })
+  assert.equal((await query(text)).code, 'disabled')
+  assert.deepEqual((await query({ kind: 'photo', photoId: 'a' })).ids, ['c', 'b'])
+  assert.deepEqual((await query(saved)).ids, en.ids)
+  assert.equal((await send('preview', { filter })).fillable, 0)
+  assert.deepEqual(ensured, [])
+  const album = createAlbum({ name: '山城', filter: { cities: ['山城'] } })
+  saveJob({ ...job, scopes: [{ kind: 'album', albumId: album.id }] })
+  assert.equal((await send('preview', { filter })).fillable, 0)
+  assert.equal((await query({ kind: 'photo', photoId: 'd' })).code, 'scope')
+  assert.equal((await send('fill', { ids: ['d'], filter, identity: modelKey(model), confirm: true, remaining: 1 })).added, 0)
+  assert.deepEqual(ensured, [])
+  saveJob(job)
+  assert.equal((await query({ kind: 'photo', photoId: 'd', saved: true })).code, 'reference')
+  assert.deepEqual((await query({ kind: 'photo', photoId: 'd' })).ids, ['c', 'a', 'b'])
+  assert.deepEqual(ensured, ['d'])
+  const fill = { ids: ['a', 'e', 'd', 'e', 'f'], filter: { fileNames: ['e.jpg'] }, identity: modelKey(model), remaining: 1 }
+  assert.equal((await send('fill', fill)).status, 400)
+  assert.equal((await send('fill', { ...fill, confirm: true })).added, 1)
+  assert.deepEqual(ensured, ['d', 'e'])
+  const next = { ...model, revision: 'two' }
+  saveJob({ ...job, activeModel: next, model: next })
+  assert.equal((await query(saved)).code, 'expired')
+  assert.equal((await send('fill', { ...fill, confirm: true })).code, 'model')
+  assert.equal((await send('preview', {})).analysed, 0)
+  t.mock.method(aiLibrary, 'encodeText', async () => { saveJob(job); return vector(1, 0) })
+  assert.equal((await query(text)).code, 'model')
+})
