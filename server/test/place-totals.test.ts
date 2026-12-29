@@ -53,6 +53,14 @@ test('选中几个图库时，跨图库的地点只算一次', async () => {
   }
 })
 
+test('关系图地名卡片沿用列表的地点统计，不能用自带 GPS 数量判断空态', () => {
+  const card = fs.readFileSync(path.resolve(import.meta.dirname, '../../web/src/components/library/LibraryGraphCard.vue'), 'utf8')
+  const branch = card.match(/if \(props\.nodeKey === 'geocode'\) \{([\s\S]*?)\n  \}/)?.[1]
+  assert.ok(branch)
+  assert.match(branch, /singleRow\.value\?\.desc/)
+  assert.doesNotMatch(branch, /gpsCount/)
+})
+
 test('界面不把各图库的地点数直接相加', () => {
   const dir = path.resolve(import.meta.dirname, '../../web/src')
   const files = (fs.readdirSync(dir, { recursive: true }) as string[]).filter((f) => /\.(ts|vue)$/.test(f))

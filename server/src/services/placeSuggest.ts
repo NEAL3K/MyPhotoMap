@@ -13,7 +13,7 @@ export const MAX_OFFSET = 2 * 3600 * 1000
 /** 没有推荐的照片按时间分段：相邻两张隔得比这更久就分开 */
 const SPLIT_GAP = 2 * 3600 * 1000
 
-/** 「未标地点」的唯一规则：没有坐标，也没有只写名字 */
+/** 没有坐标，也没有只写名字。查看器需即时判断，另一份在 web/src/utils/photoPoint.ts 的 isUnplaced。 */
 export const UNPLACED_SQL = (a = 'p') => `(${a}.geoLat IS NULL AND NULLIF(${a}.locationName, '') IS NULL)`
 
 export type PlaceSuggestion = {
@@ -60,40 +60,109 @@ function sameCamera(a: Row, b: Row): boolean {
   return !!a.model && a.model === b.model && a.make === b.make
 }
 
-/**
- * 参考照片比这张早或晚多少。同一台相机直接比它记录的钟点：时区有时是推断的，两张推断得不一样会差出几小时。
- * 有一张不知道时区也只能比钟点。其余按真实时刻
- */
-function offsetOf(p: Row, ref: Row): number | null {
-  const wall = sameCamera(p, ref) || !p.tzOffset || !ref.tzOffset
-  const a = takenMs(p.dateTaken, wall ? '+00:00' : p.tzOffset)
-  const b = takenMs(ref.dateTaken, wall ? '+00:00' : ref.tzOffset)
-  return a == null || b == null ? null : b - a
-}
-
-/** 同名的算同一个地点；没有地名的按地点组分 */
-const keyOf = (s: { name: string | null; groupId: number | null; photoId: string }) => (s.name ? `n:${s.name}` : s.groupId != null ? `g:${s.groupId}` : `p:${s.photoId}`)
-
+// 同名算同一地点，没有地名时按组分。方向相同时按照片 id 取第一张。
+const keyOf = (s: Ref | PlaceSuggestion) => s.name ? `n:${s.name}` : s.groupId != null ? `g:${s.groupId}` : `p:${'id' in s ? s.id : s.photoId}`
 const byTime = (a: PlaceSuggestion, b: PlaceSuggestion) => Math.abs(a.offsetMs) - Math.abs(b.offsetMs) || a.offsetMs - b.offsetMs || (a.photoId < b.photoId ? -1 : 1)
 
-/** 每个不同地点取时间最近的一张，近的在前 */
-function merge(list: Iterable<PlaceSuggestion>): PlaceSuggestion[] {
-  const best = new Map<string, PlaceSuggestion>()
-  for (const s of list) {
-    const key = keyOf(s)
-    const old = best.get(key)
-    if (!old || byTime(s, old) < 0) best.set(key, s)
+type Entry = { ref: Ref; at: number; key: string }
+type Window = { at: number; earlier: Entry[]; later: Entry[]; middle: number; byPlace: Map<string, Entry[]> }
+
+function lowerBound(entries: Entry[], at: number) {
+  let lo = 0, hi = entries.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (entries[mid].at < at) lo = mid + 1
+    else hi = mid
   }
-  return [...best.values()].sort(byTime)
+  return lo
 }
 
-function suggestFor(p: Row, dayRefs: Ref[]): PlaceSuggestion[] {
-  const all: PlaceSuggestion[] = []
-  for (const r of dayRefs) {
-    const offsetMs = offsetOf(p, r)
-    if (offsetMs != null && Math.abs(offsetMs) <= MAX_OFFSET) all.push({ photoId: r.id, groupId: r.groupId, name: r.name || null, country: r.country, city: r.city, lat: r.lat, lng: r.lng, offsetMs })
+// 未标照片按钟点递增，前后两侧的分界随之滑动。切换时区使真实时刻倒退时二分重定位。
+function timeWindow(entries: Entry[]) {
+  // 两侧都按靠近中点的顺序读，相同时刻总是先读编号小的，无需扫完所有并列项。
+  const byId = (a: Entry, b: Entry) => a.ref.id < b.ref.id ? -1 : 1
+  const later = entries.sort((a, b) => a.at - b.at || byId(a, b))
+  const earlier = [...entries].sort((a, b) => b.at - a.at || byId(a, b))
+  const byPlace = new Map<string, Entry[]>()
+  for (const e of entries) {
+    if (!byPlace.has(e.key)) byPlace.set(e.key, [])
+    byPlace.get(e.key)!.push(e)
   }
-  return merge(all)
+  let middle = 0
+  return (at: number): Window => {
+    if (middle && entries[middle - 1].at >= at) middle = lowerBound(entries, at)
+    while (middle < entries.length && entries[middle].at < at) middle++
+    return { at, earlier, later, middle, byPlace }
+  }
+}
+
+function daySuggestions(refs: Ref[]) {
+  // 同机或任一时区未知只比钟点，其余只比真实时刻。分桶保证同一桶对任意目标的比较方式一致。
+  const buckets = new Map<string, { camera: Ref; wall: Entry[]; instant: Entry[] }>()
+  for (const r of refs) {
+    const id = JSON.stringify([r.serial, r.make, r.model, !!r.tzOffset])
+    let bucket = buckets.get(id)
+    if (!bucket) {
+      bucket = { camera: r, wall: [], instant: [] }
+      buckets.set(id, bucket)
+    }
+    const key = keyOf(r)
+    const clock = takenMs(r.dateTaken, '+00:00')
+    if (clock != null) bucket.wall.push({ ref: r, at: clock, key })
+    const real = r.tzOffset ? takenMs(r.dateTaken, r.tzOffset) : null
+    if (real != null) bucket.instant.push({ ref: r, at: real, key })
+  }
+  const indexes = [...buckets.values()].map(b => ({
+    camera: b.camera, wall: timeWindow(b.wall), instant: timeWindow(b.instant),
+  }))
+  return (p: Row) => {
+    const clock = takenMs(p.dateTaken, '+00:00')
+    const real = p.tzOffset ? takenMs(p.dateTaken, p.tzOffset) : null
+    const windows: Window[] = []
+    for (const index of indexes) {
+      if (!p.tzOffset || !index.camera.tzOffset || sameCamera(p, index.camera)) {
+        if (clock != null) windows.push(index.wall(clock))
+      } else if (real != null) windows.push(index.instant(real))
+    }
+    return windows
+  }
+}
+
+function available({ at, byPlace }: Window, key: string) {
+  const list = byPlace.get(key)
+  return !!list && list[lowerBound(list, at - MAX_OFFSET)]?.at <= at + MAX_OFFSET
+}
+
+// 从每个时间窗的中点向两边找。先检查整段交集，再数不同地点，单张排第四的候选也可能入选。
+// 每个方向找到三个不同的共同地点就能停，后面的不可能进入整段前三。
+function nearest(segment: Window[][], limit = MAX_SUGGESTIONS) {
+  const common = new Map<string, boolean>()
+  const best = new Map<string, PlaceSuggestion>()
+  function visit(w: Window, entries: Entry[], start: number) {
+    const seen = new Set<string>()
+    for (let i = start; i < entries.length; i++) {
+      const { ref: r, at, key } = entries[i]
+      const offsetMs = at - w.at
+      if (Math.abs(offsetMs) > MAX_OFFSET) break
+      if (seen.has(key)) continue
+      if (!common.has(key)) {
+        common.set(key, segment.length === 1 || segment.every(list => list.some(v => available(v, key))))
+      }
+      if (!common.get(key)) continue
+      const s = { photoId: r.id, groupId: r.groupId, name: r.name || null, country: r.country, city: r.city, lat: r.lat, lng: r.lng, offsetMs }
+      const old = best.get(key)
+      if (!old || byTime(s, old) < 0) best.set(key, s)
+      seen.add(key)
+      if (seen.size === limit || seen.size === w.byPlace.size) break
+    }
+  }
+  for (const windows of segment) {
+    for (const w of windows) {
+      visit(w, w.earlier, w.earlier.length - w.middle)
+      visit(w, w.later, w.middle)
+    }
+  }
+  return [...best.values()].sort(byTime).slice(0, limit)
 }
 
 /** 一张照片的推荐：前后 2 小时内，按时间远近最多 3 个。自带 GPS 的照片没有推荐 */
@@ -101,7 +170,7 @@ export function suggestPlaces(photoId: string): PlaceSuggestion[] {
   const p = getDB()
     .prepare(`SELECT ${ROW_SQL} FROM photos p WHERE p.id = ? AND (p.latitude IS NULL OR p.longitude IS NULL) AND COALESCE(p.timeFromFile, 0) = 0`)
     .get(photoId) as Row | undefined
-  return p?.day ? suggestFor(p, refs(p.day)).slice(0, MAX_SUGGESTIONS) : []
+  return p?.day ? nearest([daySuggestions(refs(p.day))(p)]) : []
 }
 
 export type UnplacedGroup = {
@@ -124,36 +193,38 @@ export function listUnplaced(): UnplacedGroup[] {
     .prepare(`SELECT ${ROW_SQL}, COALESCE(p.timeFromFile, 0) AS fromFile FROM photos p WHERE ${UNPLACED_SQL()} ORDER BY day IS NULL, day DESC, p.dateTaken, p.id`)
     .all() as (Row & { fromFile: number })[]
   if (!photos.length) return []
+  const days = new Set(photos.filter(p => !p.fromFile).map(p => p.day))
   const byDay = new Map<string, Ref[]>()
   for (const r of refs()) {
-    if (!r.day) continue
+    if (!r.day || !days.has(r.day)) continue
     const list = byDay.get(r.day)
     if (list) list.push(r)
     else byDay.set(r.day, [r])
   }
 
   const out: UnplacedGroup[] = []
-  let cur: { group: UnplacedGroup; key: string | null; last: number | null; all: PlaceSuggestion[]; common: Set<string> } | null = null
+  let cur: { group: UnplacedGroup; key: string | null; last: number | null; segment: Window[][] } | null = null
+  let suggest: ReturnType<typeof daySuggestions> | undefined
   const close = () => {
-    if (cur) cur.group.suggestions = merge(cur.all.filter((s) => cur!.common.has(keyOf(s)))).slice(0, MAX_SUGGESTIONS)
+    if (cur?.key) cur.group.suggestions = nearest(cur.segment)
   }
-  for (const p of photos) {
-    const list = p.day && !p.fromFile ? suggestFor(p, byDay.get(p.day) ?? []) : []
-    const keys = new Set(list.map(keyOf))
-    const key = list[0] ? keyOf(list[0]) : null
+  for (const [index, p] of photos.entries()) {
+    if (!index || photos[index - 1].day !== p.day) suggest = p.day ? daySuggestions(byDay.get(p.day) ?? []) : undefined
+    const windows = !p.fromFile && suggest ? suggest(p) : []
+    const first = nearest([windows], 1)[0]
+    const key: string | null = first ? keyOf(first) : null
     const at = takenMs(p.dateTaken, '+00:00')
     const split = !cur || cur.group.day !== p.day || cur.key !== key || (key === null && at != null && cur.last != null && at - cur.last > SPLIT_GAP)
     if (split) {
       close()
-      cur = { group: { id: p.id, day: p.day, startTime: p.dateTaken, endTime: p.dateTaken, photoCount: 0, photos: [], suggestions: [] }, key, last: at, all: [], common: keys }
+      cur = { group: { id: p.id, day: p.day, startTime: p.dateTaken, endTime: p.dateTaken, photoCount: 0, photos: [], suggestions: [] }, key, last: at, segment: [] }
       out.push(cur.group)
     }
+    if (key) cur!.segment.push(windows)
     cur!.group.photos.push({ id: p.id, thumbnailUrl: p.thumbnailUrl, dateTaken: p.dateTaken })
     cur!.group.photoCount++
     cur!.group.endTime = p.dateTaken
     cur!.last = at
-    cur!.all.push(...list)
-    for (const k of cur!.common) if (!keys.has(k)) cur!.common.delete(k)
   }
   close()
   return out

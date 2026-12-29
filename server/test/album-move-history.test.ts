@@ -86,6 +86,25 @@ describe('已移出里的按次撤销', () => {
     assert.deepEqual(members(target), ['a', 'b', 'd', 'e', 'f'])
   })
 
+  it('地点组限定到照片时，改无关日期仍可撤销，离组后再回来只跳过该张', () => {
+    const db = getDB()
+    db.exec("UPDATE photos SET placeGroupId=1 WHERE id IN ('a','b','c')")
+    updateAlbum(target, { filter: { placeGroupIds: [1], placeGroupScopes: { 1: ['a', 'b'] } } })
+    move(['a', 'b', 'c'])
+    reopen()
+    getDB().exec(`
+      UPDATE photos SET dateTaken='2025-05-04T12:00:00' WHERE id='a';
+      UPDATE photos SET placeGroupId=2 WHERE id IN ('b','c');
+      UPDATE photos SET placeGroupId=1 WHERE id IN ('b','c');
+    `)
+    const [batch] = list()
+    assert.deepEqual(batch.safeIds, ['a', 'c'])
+    assert.deepEqual(batch.keptIds, ['a'])
+    assert.deepEqual(undoSplit(source, batch.undo), { restored: 2, skipped: 1 })
+    assert.deepEqual(members(target), ['a', 'b'])
+    assert.deepEqual(members(source), ['a', 'c', 'd', 'e', 'f'])
+  })
+
   it('单独放回又移到第三册，只保护该张，先前操作不能复活', () => {
     const old = move(['a', 'b'])
     addPhotos(source, { ids: ['a'] })

@@ -68,7 +68,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ui, photoCountText } from '../../composables/uiText'
+import { albumMoveTitle, ui, photoCountText } from '../../composables/uiText'
 import { displayError } from '../../locales/errors'
 import { useAppEvents } from '../../composables/appEvents'
 import { instantWallTime } from '../../utils/localDay'
@@ -132,7 +132,7 @@ let cursor: number | undefined
 function title(row: Row) {
   if (row.early) return ui('移出记录')
   const m = row.move!
-  return m.removal ? ui('已移出') : m.target ? ui('移到「{0}」', m.target) : ui('目标相册已删除')
+  return m.removal ? ui('已移出') : m.target ? albumMoveTitle(m.target) : ui('目标相册已删除')
 }
 function time(when: string) {
   return instantWallTime(when)?.toISOString().slice(0, 19).replace('T', ' ').replace(/-/g, '.') || ui('无日期')

@@ -37,7 +37,7 @@ export type AlbumSummary = {
   filter: PhotoFilter | null // null = 没有筛选条件
   sourcePresetIds: string[] | null // 确认建议时记下的来源预设；null = 手动建的、拆分复制的或老相册。只用来判断建议是否已收，接口不能直接改
   position: number | null
-  coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则取最早拍摄的成员；相册为空时 null
+  coverPhotoId: string | null // 实际封面：设定的封面仍是成员就用它，否则自动选（见 pickCover）；相册为空时 null
   coverChosen: boolean // 封面是否是手动设定的
   coverSelectedId: string | null // 库里存的手动选择：照片暂时不在相册里时仍保留（此时 coverChosen 为 false），回到相册后恢复
   createdAt: string
@@ -112,14 +112,14 @@ function spread<T>(list: T[], k: number): T[] {
   return out
 }
 
-/** 实际封面（唯一定义处）：手动选的那张仍在 where 范围内就用它，否则取最早拍摄的一张；范围里没有照片时为 null */
+/** 实际封面（唯一定义处）：手动选的那张仍在 where 范围内就用它，否则取最早拍摄的成片，没有成片时取最早拍摄的一张；范围里没有照片时为 null */
 function pickCover(where: string, params: unknown[], selected: string | null): { cover: string | null; chosen: boolean } {
   const db = getDB()
   if (selected && db.prepare(`SELECT 1 FROM photos p WHERE ${where} AND p.id = ?`).get(...params, selected)) {
     return { cover: selected, chosen: true }
   }
   const first = db
-    .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT 1`)
+    .prepare(`SELECT p.id FROM photos p WHERE ${where} ORDER BY p.isFinal DESC, (p.dateTaken IS NULL), ${TAKEN_SQL()} ASC, p.id ASC LIMIT 1`)
     .get(...params) as { id: string } | undefined
   return { cover: first?.id ?? null, chosen: false }
 }
@@ -300,7 +300,7 @@ export function deleteAlbum(id: number): { deleted: true; manualRecordsRemoved: 
   return db.transaction(() => {
     // 外键级联本身会删，这里先显式删一次，既不依赖 PRAGMA 又能报出条数
     const n = db.prepare('DELETE FROM album_photos WHERE albumId = ?').run(id).changes
-    db.prepare('DELETE FROM album_moves WHERE fromAlbumId = ?').run(id) // 以它为来源的移动记录；以它为目标的留着，放回时目标已不在就只恢复来源
+    db.prepare('DELETE FROM album_moves WHERE fromAlbumId = ?').run(id) // 删除以它为来源的记录。以它为目标的记录保留，按次撤销时整次停用
     db.prepare('DELETE FROM albums WHERE id = ?').run(id)
     return { deleted: true as const, manualRecordsRemoved: n }
   })()

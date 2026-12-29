@@ -96,6 +96,7 @@ const errors = new Map([
   ['这张照片没有地点组（没有坐标）', 'This photo has no coordinates or place group'],
   ['照片不属于同一地点组', 'The photos are not in the same place group'],
   ['照片已不在原地点组', 'The photo is no longer in this place group'],
+  ['照片的地点已修改，无法撤销', 'The photo’s location changed and this edit can no longer be undone.'],
   ['照片不存在', 'Photo not found'],
   ['地理编码失败', 'Could not look up the location'],
   ['获取失败', 'Could not load places'],
@@ -121,7 +122,7 @@ export function placeActionFailure(action: string, error: unknown, en: boolean) 
   return detail ? action + (en ? ': ' + detail : '：' + zh) : action
 }
 
-export function placeFailure(action: '保存失败' | '读取失败' | '读取照片失败' | '查找失败' | '搜索失败' | '获取失败' | '撤销失败' | '移除失败' | '设置失败', error: unknown) {
+export function placeFailure(action: '保存失败' | '读取失败' | '读取照片失败' | '查找失败' | '搜索失败' | '获取失败' | '确认失败' | '撤销失败' | '移除失败' | '设置失败', error: unknown) {
   if (action === '撤销失败') return placeActionFailure(ui(action), error, isEnglish.value)
   const message = errorMessage(error)
   if (!isEnglish.value) return `${ui(action)}：${message}`

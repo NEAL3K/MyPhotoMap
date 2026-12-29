@@ -77,7 +77,7 @@ export function prepareMoveHistory(db: Database.Database, upgrade: () => void) {
 
 // 只比较实际匹配结果。相同规则下换目录、修改日期等不改变收录时，不影响撤销。
 // 连接内的临时触发器复用查询规则，不把应用注册的函数写成旧版本也必须加载的库结构。
-const fields = ['dateTaken', 'country', 'city', 'locationName', 'placeOriginalName', 'placeGroupId',
+const fields = ['id', 'dateTaken', 'country', 'city', 'locationName', 'placeOriginalName', 'placeGroupId',
   'isFinal', 'exif', 'width', 'height', 'aspectRatio', 'storageKey', 'rawKey']
 export function watchRuleMatches(db: Database.Database, register: (db: Database.Database) => void) {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='album_move_items'").get()) return

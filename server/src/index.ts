@@ -30,6 +30,9 @@ import { thumbsRouter } from './routes/thumbs'
 import { heicRouter } from './routes/heic'
 import { tasksRouter } from './routes/tasks'
 import { trashRouter } from './routes/trash'
+import { peopleRouter } from './routes/people'
+import { resumeFaceTask } from './services/faceTask'
+import { upgradeHistory } from './services/people'
 import { purgeDeletedPhotos } from './services/deletedPhotos'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
 import { onTaskChange } from './services/tasks'
@@ -55,6 +58,7 @@ try {
     })()
   }
   migrateCacheNaming()
+  upgradeHistory()
 } catch (e) {
   if (!(e instanceof UpgradeBlockedError)) throw e
   upgradeBlocked = e.message
@@ -123,6 +127,7 @@ app.use('/api/thumbs', thumbsRouter)
 app.use('/api/heic', heicRouter)
 app.use('/api/tasks', tasksRouter)
 app.use('/api/trash', trashRouter)
+app.use('/api/people', peopleRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
 app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -208,6 +213,7 @@ httpServer.listen(APP.PORT, '127.0.0.1', () => {
   if (staticWebMounted) console.log(`Static web mounted from ${PATHS.WEB_DIST_DIR}`)
   writeRuntimeFile(port)
   if (!upgradeBlocked) void catchUpCaptureTimes().catch((e) => console.error('[upgrade] 补读拍摄时间失败：', e))
+  if (!upgradeBlocked) void resumeFaceTask().catch((e) => console.error('[Faces] 接着分析人物失败：', e))
 })
 
 // 控制程序以管道方式拉起后端时：父进程异常退出会关闭 stdin，后端随之优雅退出不留孤儿进程

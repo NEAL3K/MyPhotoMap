@@ -276,6 +276,45 @@ export function setSetting(key: string, value: string) {
     .run(key, value)
 }
 
+/**
+ * 早期预览版把自动分组记成 faces.groupId，要逐组确认才成为人物。现在每一组直接是一个还没起名的人物：
+ * 分组、特征、名字、确认和排除原样转过来，不重新分析，可撤销的操作也照样能撤
+ */
+function upgradeFaceGroups(d: Database.Database): void {
+  const columns = (table: string) => new Set((d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name))
+  if (!columns('faces').has('groupId')) return
+  d.transaction(() => {
+    if (!columns('people').has('hidden')) d.exec('ALTER TABLE people ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0')
+    // 从没起名的组里移出过的脸，不再归进现有的任何匿名组
+    d.exec('INSERT OR IGNORE INTO face_exclusions (markId, personId) SELECT m.id, p.id FROM face_marks m JOIN people p ON p.name IS NULL WHERE m.solo = 1')
+    d.exec('ALTER TABLE faces RENAME COLUMN suggestId TO personId')
+    const now = new Date().toISOString()
+    const people = new Map<number, number>()
+    for (const group of d.prepare('SELECT DISTINCT groupId FROM faces WHERE groupId IS NOT NULL ORDER BY groupId').pluck().all() as number[]) {
+      const id = Number(d.prepare('INSERT INTO people (name, createdAt) VALUES (NULL, ?)').run(now).lastInsertRowid)
+      d.prepare('UPDATE people SET rootId = id WHERE id = ?').run(id)
+      d.prepare('UPDATE faces SET personId = ? WHERE groupId = ?').run(id, group)
+      d.prepare(`INSERT OR IGNORE INTO face_exclusions (markId, personId)
+        SELECT m.id, ? FROM face_marks m WHERE m.solo = 1`).run(id)
+      people.set(group, id)
+    }
+    for (const op of d.prepare('SELECT id, before FROM people_ops').all() as { id: number; before: string }[]) {
+      const before = JSON.parse(op.before) as { faces: { id: number; markId: number | null; groupId: number | null; suggestId: number | null }[] }
+      const faces = before.faces.map((f) => ({ id: f.id, personId: f.suggestId ?? people.get(f.groupId ?? -1) ?? null }))
+      d.prepare('UPDATE people_ops SET before = ? WHERE id = ?').run(JSON.stringify({ ...before, faces }), op.id)
+    }
+    d.exec("ALTER TABLE faces DROP COLUMN groupId; ALTER TABLE face_marks DROP COLUMN solo; DELETE FROM settings WHERE key = 'faceGroupSeq'")
+  })()
+}
+
+/** 早先撤销用的数据和操作记录在同一行，只留 30 条。分开存，编号不变，原来能撤销的照样能撤 */
+function splitPeopleOps(d: Database.Database): void {
+  if (!(d.prepare('PRAGMA table_info(people_ops)').all() as { name: string }[]).some((c) => c.name === 'before')) return
+  d.transaction(() => {
+    d.exec('INSERT OR IGNORE INTO people_steps (opId, before) SELECT id, before FROM people_ops; ALTER TABLE people_ops DROP COLUMN before')
+  })()
+}
+
 export function prepareDB() {
   const d = getDB()
   // 旧库改存拍摄钟点之前先备份；备份不成就抛错，不做任何改动
@@ -443,6 +482,129 @@ export function prepareDB() {
     deletedAt TEXT NOT NULL
   );
 
+  -- 人物识别（services/people.ts）。people、face_marks、face_exclusions 是主人确认的，重新分析和清掉自动分组都不改；
+  -- face_scans、faces 由分析得出，可以整个重算。
+  -- 自动聚好的每一组脸就是一个人物，name 为 NULL 是还没起名。hidden 1 = 不在人物清单里显示。
+  -- 合并只写 mergedInto，不改脸的归属，撤销合并时各自回到原来的人；rootId 是合并后实际显示的那个人，由 mergedInto 推导
+  CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT,
+    mergedInto INTEGER,
+    mergedAt TEXT,
+    rootId INTEGER,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    createdAt TEXT NOT NULL
+  );
+
+  -- 归属已经定下来的每一张脸：位置是转正后画面的比例（0–1），位置为 NULL 表示只记到照片、不知道是哪张脸。
+  -- 主人移动、拆分、合并、起名、隐藏时，相关人物当时的脸都记在这里，自动分组不再改动它们。
+  -- 自带特征和头像，识别服务不在、分析结果清掉以后照样能看、能认。
+  -- fingerprint 是记下时原图的大小和修改时间；lost 1 = 原图变了，重新分析后对不上位置。
+  -- 不设照片外键：与 album_photos 一样，照片被移出图库后记录仍在
+  CREATE TABLE IF NOT EXISTS face_marks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    personId INTEGER,
+    x REAL, y REAL, w REAL, h REAL,
+    fingerprint TEXT,
+    model TEXT,
+    lost INTEGER NOT NULL DEFAULT 0,
+    confirmedAt TEXT,
+    embedding BLOB,
+    crop BLOB
+  );
+  CREATE INDEX IF NOT EXISTS idx_face_marks_photoId ON face_marks(photoId);
+  CREATE INDEX IF NOT EXISTS idx_face_marks_personId ON face_marks(personId);
+
+  -- 「不是这个人」
+  CREATE TABLE IF NOT EXISTS face_exclusions (
+    markId INTEGER NOT NULL REFERENCES face_marks(id) ON DELETE CASCADE,
+    personId INTEGER NOT NULL,
+    PRIMARY KEY (markId, personId)
+  );
+
+  -- 人物操作历史，一直留着，只有「清除人物」会清空。kind 为 undo / redo 的是撤销、重做本身，不改原来那条。
+  -- detail 是当时涉及谁、动了几张脸（JSON），操作时写定，之后改名、合并都不改它
+  CREATE TABLE IF NOT EXISTS people_ops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    createdAt TEXT NOT NULL,
+    detail TEXT
+  );
+  -- actId 这条撤销、重做或撤销合并，针对的是 opId 这一条
+  CREATE TABLE IF NOT EXISTS people_op_links (
+    actId INTEGER NOT NULL,
+    opId INTEGER NOT NULL,
+    PRIMARY KEY (actId, opId)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS idx_people_op_links_op ON people_op_links(opId);
+  -- 历史里的头像单独存一份：撤销后 face_marks 的行会删掉，重新识别会换掉 faces 的行
+  CREATE TABLE IF NOT EXISTS people_op_crops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    crop BLOB NOT NULL,
+    UNIQUE (photoId, hash)
+  );
+  -- 一次操作动了哪些脸
+  CREATE TABLE IF NOT EXISTS people_op_faces (
+    opId INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    cropId INTEGER NOT NULL,
+    PRIMARY KEY (opId, seq)
+  ) WITHOUT ROWID;
+
+  -- 撤销和重做用的数据，和历史分开：最近 30 步有效操作，加上撤销后还能重做的。
+  -- before 是操作前的样子，after 是撤销前的样子（JSON）；undoneBy 是撤销它的那条 people_ops，NULL 表示现在有效。
+  -- photos 是涉及的照片 id（JSON），旧记录里不确定的为 NULL
+  CREATE TABLE IF NOT EXISTS people_steps (
+    opId INTEGER PRIMARY KEY,
+    before TEXT NOT NULL,
+    after TEXT,
+    undoneBy INTEGER,
+    photos TEXT
+  );
+  -- 撤销时删掉的 face_marks 行，重做时放回去；有新的操作后清空
+  CREATE TABLE IF NOT EXISTS people_undone_marks (
+    id INTEGER PRIMARY KEY,
+    photoId TEXT NOT NULL,
+    personId INTEGER,
+    x REAL, y REAL, w REAL, h REAL,
+    fingerprint TEXT,
+    model TEXT,
+    lost INTEGER NOT NULL DEFAULT 0,
+    confirmedAt TEXT,
+    embedding BLOB,
+    crop BLOB
+  );
+
+  -- 哪些照片用哪个模型分析过。fingerprint 对不上说明原图变了，要重新分析；error 不为空的下次再试
+  CREATE TABLE IF NOT EXISTS face_scans (
+    photoId TEXT NOT NULL,
+    model TEXT NOT NULL,
+    fingerprint TEXT,
+    source TEXT, -- 送去分析的画面：screen 高像素预览 / heic HEIC 转换 / original 原图现缩
+    width INTEGER, height INTEGER, -- 送去的画面（已转正）的像素
+    error TEXT,
+    scannedAt TEXT NOT NULL,
+    PRIMARY KEY (photoId, model)
+  );
+
+  -- 找到的脸。特征只和同一个 model 的比。personId 是自动归入的人物，归属定下来的看 markId
+  CREATE TABLE IF NOT EXISTS faces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photoId TEXT NOT NULL,
+    model TEXT NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+    score REAL NOT NULL,
+    markId INTEGER,
+    personId INTEGER,
+    embedding BLOB NOT NULL,
+    crop BLOB
+  );
+  CREATE INDEX IF NOT EXISTS idx_faces_photo ON faces(photoId, model);
+  CREATE INDEX IF NOT EXISTS idx_faces_mark ON faces(markId);
+
   CREATE INDEX IF NOT EXISTS idx_deleted_files_photoId ON deleted_files(photoId);
   CREATE INDEX IF NOT EXISTS idx_photos_dateTaken ON photos(dateTaken);
   CREATE INDEX IF NOT EXISTS idx_photos_geopt ON photos(latitude, longitude);
@@ -473,7 +635,16 @@ export function prepareDB() {
     }
   })()
   upgradeCaptureTimes(d)
-  if (!existingCols.has('timeFromFile')) markFileTimes(d)
+  // 列可能在上次中断前就已建好。补标与完成标记一起提交，保留扫描明确写入的 0 / 1。
+  if (!existingCols.has('timeFromFile') || !d.prepare("SELECT 1 FROM settings WHERE key = 'fileTimesMarked'").get()) {
+    d.transaction(() => {
+      markFileTimes(d)
+      // 旧库丢失 GPS 时可能只保留了单张手动名。补回显示名，查看器和「未标地点」无需等扫描。
+      d.exec(`UPDATE photos SET locationName = placeOverride
+        WHERE geoLat IS NULL AND NULLIF(placeOverride, '') IS NOT NULL AND locationName IS NOT placeOverride`)
+      d.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('fileTimesMarked', '1')")
+    })()
+  }
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_placeGroupId ON photos(placeGroupId)')
   // 扫描按 rawKey 找回只剩 RAW 的照片
   d.exec('CREATE INDEX IF NOT EXISTS idx_photos_rawKey ON photos(rawKey)')
@@ -495,6 +666,10 @@ export function prepareDB() {
   // 旧库的 albums 补列：来源预设，老相册留空（保持原来「盖住任何预设的建议」的规则）
   const albumCols = new Set((d.prepare('PRAGMA table_info(albums)').all() as { name: string }[]).map((c) => c.name))
   if (!albumCols.has('sourcePresetIds')) d.exec('ALTER TABLE albums ADD COLUMN sourcePresetIds TEXT')
+  if (!(d.prepare('PRAGMA table_info(people_ops)').all() as { name: string }[]).some((c) => c.name === 'detail')) d.exec('ALTER TABLE people_ops ADD COLUMN detail TEXT')
+  upgradeFaceGroups(d)
+  splitPeopleOps(d)
+  d.exec('CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(personId)')
 
   prepareMoveHistory(d, upgradeMoveItems)
   watchRuleMatches(d, registerPhotoFunctions)
@@ -516,15 +691,13 @@ export function prepareDB() {
  */
 function markFileTimes(d: Database.Database): void {
   const rows = d
-    .prepare("SELECT id, dateTaken, lastModified FROM photos WHERE dateTaken IS NOT NULL AND lastModified IS NOT NULL AND (CASE WHEN json_valid(exif) THEN COALESCE(json_extract(exif, '$.Make'), json_extract(exif, '$.Model'), json_extract(exif, '$.ExposureTime')) END) IS NULL")
+    .prepare("SELECT id, dateTaken, lastModified FROM photos WHERE timeFromFile IS NULL AND dateTaken IS NOT NULL AND lastModified IS NOT NULL AND (CASE WHEN json_valid(exif) THEN COALESCE(json_extract(exif, '$.Make'), json_extract(exif, '$.Model'), json_extract(exif, '$.ExposureTime')) END) IS NULL")
     .all() as { id: string; dateTaken: string; lastModified: string }[]
   const mark = d.prepare('UPDATE photos SET timeFromFile = 1 WHERE id = ?')
-  d.transaction(() => {
-    for (const r of rows) {
-      const t = new Date(r.lastModified)
-      if (!Number.isNaN(t.getTime()) && wallFromDate(t) === r.dateTaken) mark.run(r.id)
-    }
-  })()
+  for (const r of rows) {
+    const t = new Date(r.lastModified)
+    if (!Number.isNaN(t.getTime()) && wallFromDate(t) === r.dateTaken) mark.run(r.id)
+  }
 }
 
 /**

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { useTempHome } from './helpers'
-import { decodeFilterQuery, encodeFilterQuery, mergeFilterIntoQuery } from '../../web/src/utils/galleryFilterUrl'
+import { decodeFilterQuery, encodeFilterQuery, InvalidPlaceScopeError, mergeFilterIntoQuery, readGalleryFilter } from '../../web/src/utils/galleryFilterUrl'
 import { applySearchSuggestion, buildSearchCandidates, matchSearchSuggestions } from '../../web/src/utils/gallerySearch'
 import { computeZeroAdvice, removeStaleValues } from '../../web/src/utils/galleryZeroAdvice'
 import { filterSignature } from '../../web/src/utils/filterSummary'
@@ -42,6 +42,43 @@ describe('画廊筛选网址编解码（galleryFilterUrl）', () => {
       { cities: ['北京'] },
     )
     assert.deepEqual(merged, { foo: 'bar', tags: ['a', 'b'], city: '北京' })
+  })
+
+  it('完整网址允许整组和受限组并存，未带 pgs 的旧网址仍选整组', () => {
+    const filter = { placeGroupIds: [5, 8], placeGroupScopes: { 5: ['a'] } }
+    const query = encodeFilterQuery(filter)
+    assert.deepEqual(decodeFilterQuery(query), filter)
+    assert.deepEqual(decodeFilterQuery({ pg: query.pg }), { placeGroupIds: [5, 8] })
+    assert.deepEqual(mergeFilterIntoQuery({ ...query, pgs: '{', other: '1' }, {}), { other: '1' })
+  })
+
+  it('多段焦距与地点组名单一起往返，任一范围损坏都不能扩大收录', () => {
+    const filter = {
+      placeGroupIds: [5], placeGroupScopes: { 5: ['a'] },
+      focalRanges: [{ min: 200, max: 250 }, { min: 600 }],
+    }
+    const query = encodeFilterQuery(filter)
+    assert.deepEqual(readGalleryFilter(query), filter)
+    assert.ok(readGalleryFilter({ ...query, pgs: '{' }) instanceof InvalidPlaceScopeError)
+    for (const damaged of [{ frange: ['200..250', '600..x'] }, { fmin: '200' }]) {
+      const result = readGalleryFilter({ ...query, ...damaged })
+      assert.ok(result instanceof Error && !(result instanceof InvalidPlaceScopeError))
+    }
+    assert.deepEqual(mergeFilterIntoQuery({ ...query, other: '1' }, {}), { other: '1' })
+  })
+
+  it('地点组范围损坏、重复或部分条目无效时中止整个网址，不能按剩余条件放宽', () => {
+    const valid = '{"5":["a"]}'
+    for (const pgs of [
+      null, '', ' ', valid.slice(0, -1), 'null', 'false', '"a"', '{}', '[]', '{"5":null}', '{"5":[]}',
+      '{"5":"a"}', '{"5":[""]}', '{"5":[" "]}', '{"5":["a",4]}', '{"5":["a"],"8":[]}',
+      '{"5":["a"],"8":false}', '{"5":["a"],"9":["c"]}', '{"05":["a"]}',
+      [valid, valid], [valid, ''], [null, valid], ['{', valid],
+    ]) {
+      assert.throws(() => decodeFilterQuery({ pg: ['5', '8'], pgs, city: '河畔' }), InvalidPlaceScopeError)
+    }
+    assert.throws(() => decodeFilterQuery({ pgs: valid }), InvalidPlaceScopeError)
+    assert.throws(() => decodeFilterQuery({ pg: '5', pgs: '{"5":[]}' }), InvalidPlaceScopeError)
   })
 
   it('解码时忽略非法日期、枚举、损坏 JSON，并互换写反的范围', () => {

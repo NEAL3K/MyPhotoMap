@@ -35,9 +35,10 @@ interface Slot {
   props: ClusterProps
   item: MarkerItem | null
   onMap: boolean
+  reset: () => void
 }
 
-export function createMarkerPool(onClick: (item: MarkerItem) => void) {
+export function createMarkerPool(bind: (button: HTMLButtonElement, read: () => MarkerItem | null) => () => void) {
   const active = new Map<string, Slot>()
   const free: Slot[] = []
   let occludedOpacity = 1 // 新建的槽位沿用当前值
@@ -52,12 +53,16 @@ export function createMarkerPool(onClick: (item: MarkerItem) => void) {
     // 标记落在画面中心（相机正下方）时，「到相机距离 < 到标记距离 × 0.9」会因舍入误差被误判为遮挡。
     // 3D 地形开启且近地倾斜浏览时才由 setOccludedOpacity 调低，让山体背面的气泡变虚
     const marker = new mapboxgl.Marker({ element: el, anchor: 'center', occludedOpacity })
-    const slot: Slot = { el, marker, app, props, item: null, onMap: false }
-    el.addEventListener('click', () => { if (slot.item) onClick(slot.item) })
+    // Mapbox 给标记外层加上图像语义，实际读屏入口是内层按钮。
+    el.removeAttribute('aria-label')
+    el.setAttribute('role', 'presentation')
+    const reset = bind(el.querySelector('button')!, () => slot.item)
+    const slot: Slot = { el, marker, app, props, item: null, onMap: false, reset }
     return slot
   }
 
   const fill = (slot: Slot, it: MarkerItem, zoom: number) => {
+    if (slot.item) slot.reset()
     slot.item = it
     slot.props.marker = it.marker
     slot.props.isCluster = it.isCluster
@@ -69,9 +74,8 @@ export function createMarkerPool(onClick: (item: MarkerItem) => void) {
     slot.el.style.zIndex = String(it.count)
   }
 
-  // 摘下的气泡可能正处于悬停预览中：元素离开文档后收不到 mouseleave，这里补发一次让预览按原逻辑关闭
   const release = (slot: Slot) => {
-    slot.el.querySelector('.hover-trigger')?.dispatchEvent(new MouseEvent('mouseleave'))
+    slot.reset()
     if (slot.onMap) { slot.marker.remove(); slot.onMap = false }
     slot.item = null
     free.push(slot)

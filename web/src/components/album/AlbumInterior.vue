@@ -1,16 +1,17 @@
 <template>
   <div class="album" :class="{ leaving }">
     <!-- 相册抬头：顶栏下方独立一行。最左是「← 相册」回相册墙，右侧是「排布」和「筛选」 -->
-    <header class="album-head">
+    <header class="album-head" :inert="reading">
       <RouterLink to="/albums" class="back-link" :aria-label="ui('返回相册墙')">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>
         <span>{{ ui('相册') }}</span>
       </RouterLink>
       <div class="head-main">
-        <h1 class="album-title">{{ title }}</h1>
-        <p v-if="!splitting" v-show="album?.description" v-tooltip.overflow="album?.description" class="album-sub">{{ album?.description }}</p>
+        <h1 ref="titleEl" class="album-title" tabindex="-1">{{ title }}</h1>
+        <AlbumDescription v-if="!splitting && album?.description?.trim()" :key="album.id"
+          ref="description" :open="reading" @update:open="$event ? (reading = true) : stopReading(false)" :text="album.description" />
         <!-- 拆分的选择状态：已选张数、两个动作和退出。Esc 也能退出 -->
-        <div v-else class="split-bar" role="toolbar" :aria-label="ui('拆分相册')">
+        <div v-if="splitting" class="split-bar" role="toolbar" :aria-label="ui('拆分相册')">
           <p class="split-count" aria-live="polite">{{ ui('拆分 · 已选') }} <b>{{ pickedCount }}</b> {{ photoUnit(pickedCount) }}</p>
           <span class="tip-host" v-tooltip="pickedCount ? '' : ui('先在下面勾选要拆出去的照片')">
             <button type="button" class="tool-btn" :disabled="!pickedCount" @click="openSplit('move')">{{ ui('移到相册…') }}</button>
@@ -27,7 +28,7 @@
           {{ ui('已移出 {0} 张', album.manualRemovedCount) }}
         </button>
         <AlbumLayoutMenu v-model="layoutMode" />
-        <AlbumFilterPopover v-model="filter" :facets="facets" :active-n="activeN" :matched="matchedCount"
+        <AlbumFilterPopover v-model="filter" :photos="photos" :facets="facets" :active-n="activeN" :matched="matchedCount"
           :total="photos.length" @clear="clearFilter" />
         <!-- 相册菜单（相册设置、删除相册）：只有真正的相册才有，预览页和散页没有 -->
         <button v-if="album" ref="moreBtn" type="button" class="more-btn" aria-haspopup="menu" :aria-label="ui('更多操作')" @click="openMenu">
@@ -48,14 +49,14 @@
     <AlbumToast :notice="notice" variant="album" />
 
     <!-- 全貌画布：看图时也不卸载，查看器盖在上面，退出后画布还在原处 -->
-    <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
+    <AlbumCanvas v-if="clusters.length" ref="canvasRef" class="canvas-layer" :inert="reading" :clusters="clusters" :only-edited="onlyEdited" :mode="layoutMode"
       :selecting="splitting" :selected="picked" @open="openPhoto" @pick="onPick" @pick-group="togglePickGroup" />
 
     <!-- 画布顶部渐隐：照片平移到抬头和导航下面时不和文字叠在一起 -->
     <div class="top-fade" aria-hidden="true"></div>
 
     <!-- 当前筛选下没有照片 -->
-    <div v-if="!clusters.length" class="empty">
+    <div v-if="!clusters.length" class="empty" :inert="reading">
       <template v-if="photos.length">
         <p class="empty-title">{{ activeN === 1 && onlyEdited ? ui('这本相册还没有成片') : ui('没有符合筛选的照片') }}</p>
         <div class="empty-actions">
@@ -64,6 +65,10 @@
       </template>
       <p v-else class="empty-title">{{ ui('这本相册还是空的') }}</p>
     </div>
+
+    <!-- 扉页：说明的全文盖住抬头和画布，下面的都停用，关上后原样露出来 -->
+    <AlbumReader v-if="reading && album?.description" :key="album.id" v-model:progress="readTo" :album="album" :title="title"
+      :text="album.description" :photo="coverPhoto" @close="closeReader" />
 
     <!-- 看大图：通用查看器，底部换成带齿孔和组间分隔的胶片条（按天排布时是换天日期，其余是分组简称） -->
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" :open-from="openFrom" @exit="onViewerExit">
@@ -87,8 +92,10 @@ import { usePhotosStore, type Photo } from '../../stores/photos'
 import { undoAlbumMove, type AlbumSummary, type SplitResult } from '../../utils/albumsApi'
 import AlbumActions from './AlbumActions.vue'
 import AlbumCanvas from './AlbumCanvas.vue'
+import AlbumDescription from './AlbumDescription.vue'
 import AlbumFilterPopover from './AlbumFilterPopover.vue'
 import AlbumLayoutMenu from './AlbumLayoutMenu.vue'
+import AlbumReader from './AlbumReader.vue'
 import AlbumRemovedDrawer from './AlbumRemovedDrawer.vue'
 import AlbumSplitDialog from './AlbumSplitDialog.vue'
 import AlbumToast from './AlbumToast.vue'
@@ -99,6 +106,7 @@ import { groupAlbumClusters } from '../../utils/albumDays'
 import { activeCount, applyFilter, computeFacets, emptyFilter, pruneFilter } from '../../utils/albumFilter'
 import { useViewerExit } from '../../composables/viewerExit'
 import { useMotion } from '../../composables/motion'
+import { returnReaderFocus } from '../../composables/readerFocus'
 import { useNotice } from '../../composables/useNotice'
 
 const props = defineProps<{
@@ -249,8 +257,28 @@ watch(() => props.album?.id, () => {
   clearPendingPulse()
 })
 
+// ---- 扉页：读说明全文 ----
+const description = ref<InstanceType<typeof AlbumDescription> | null>(null)
+const titleEl = ref<HTMLElement | null>(null)
+const reading = ref(false)
+const readTo = ref(0) // 读到哪里：看完照片再打开时接着读，换相册或改了说明从头读
+const coverPhoto = computed(() => props.photos.find((p) => p.id === props.album?.coverPhotoId))
+
+watch(() => [props.album?.id, props.album?.description], ([id], [oldId]) => {
+  readTo.value = 0
+  if (id !== oldId || !props.album?.description?.trim()) stopReading(false)
+})
+
+// 焦点回到「全文」；说明改短、清空或窗口变宽后它已经不在，就回到标题
+function stopReading(manual: boolean) {
+  if (!reading.value) return
+  returnReaderFocus(() => { reading.value = false }, () => description.value?.trigger ?? titleEl.value, manual)
+}
+
+const closeReader = () => stopReading(true)
+
 // Esc 一层一层关：菜单、对话框、弹层各自在捕获阶段先处理并拦下 Esc；查看器开着时 Esc 归它（它会依次还原缩放、关闭）。
-// 走到这里的是没有别的东西盖着的 Esc：先退出拆分的选择状态，再没有了才回相册墙（和点「← 相册」一样，带离开的过渡）
+// 再关上扉页或退出拆分，最后才回相册墙。
 const router = useRouter()
 
 function onEscape(e: KeyboardEvent) {
@@ -261,7 +289,8 @@ function onEscape(e: KeyboardEvent) {
     t.blur()
     return
   }
-  if (splitting.value) exitSplit()
+  if (reading.value) closeReader()
+  else if (splitting.value) exitSplit()
   else router.push('/albums')
 }
 
@@ -558,11 +587,16 @@ onBeforeRouteLeave(() => {
 
 /* 中间：标题、摘要按基线排成一行；撑满剩余宽度，把操作区推到右侧 */
 .head-main {
+  --read-width: 56px;
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: baseline;
   gap: 20px;
+}
+
+.head-main:lang(en) {
+  --read-width: 104px;
 }
 
 .album-title {
@@ -579,15 +613,20 @@ onBeforeRouteLeave(() => {
   text-overflow: ellipsis;
 }
 
-.album-sub {
-  margin: 0;
-  min-width: 0;
-  flex: 1 1 0; /* 占标题右边剩下的宽度，放不下就截断 */
-  font-size: 14px;
-  color: var(--p-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* 只在关上扉页、「全文」已不在时接住焦点 */
+.album-title:focus {
+  outline: none;
+}
+
+.album-title:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  border-radius: 3px;
+}
+
+/* 标题仍优先，极长时保留间距和「全文」的点击范围。 */
+.album-title:has(+ .album-sub) {
+  max-width: calc(100% - 20px - var(--read-width));
 }
 
 .text-btn {
@@ -659,7 +698,11 @@ onBeforeRouteLeave(() => {
     column-gap: 16px;
   }
 
-  .album-sub,
+  .album-title:has(+ .album-sub) {
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+
   .split-bar {
     flex-basis: 100%;
   }

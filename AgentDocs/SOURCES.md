@@ -23,7 +23,7 @@
   |---|---|---|
   | 相册的任何改动、照片的成片标记 | `albums-changed`（成片标记带 `photo`） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改那张的标记 |
   | 改地名、撤销改名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
-  | 填地点、纠偏、清除或撤销填地点；常用地点的增删改 | `photos-changed`（带 `rev`、`photos`，填地点类另带 `moved`；改动超过 500 张时不带 `photos`，整体重读）+ `suggestions-changed`；常用地点改名改到相册条件时另发 `albums-changed`（`routes/places.ts` 的 `announce`） | 照片 store 只改这几张或整体重读；建议抽屉；相册各处 |
+  | 填地点、纠偏、清除或撤销填地点，以及常用地点的增删改 | `photos-changed`（带 `rev`、`photos`，填地点类另带 `moved`，改动超过 500 张时不带 `photos`，整体重读）+ `suggestions-changed`。改到相册条件时另发 `albums-changed`（填地点类看 `albumsChanged`，常用地点看 `albumsRenamed`，都在 `routes/places.ts` 的 `announce`） | 照片 store 只改这几张或整体重读，建议抽屉和相册随之更新 |
   | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
   | 移除图库、更改图库位置、重置数据库 | `photos-changed` + `suggestions-changed` | 同上，加建议抽屉与预设管理 |
   | 清理迷你缩略图 / 占位图 / HEIC 转换 / 高像素预览 | `photos-changed`（统计算完另发 `storage-changed`） | 整体重读照片；图库窗口重读占用统计 |
@@ -34,10 +34,11 @@
   | 预设的任何改动 | `presets-changed` + `suggestions-changed` | 建议抽屉、预设管理 |
   | 确认、批量收入、合并建议 | `albums-changed` + `suggestions-changed` | 相册各处、建议抽屉 |
   | 忽略、取消忽略建议 | `suggestions-changed` | 建议抽屉 |
-  | 放进垃圾桶、恢复、改默认删除的文件类型、扫描清理垃圾桶或移动、更新照片 | `trash-changed` | 垃圾桶 store：画廊垃圾桶按钮的张数、卡片标记、查看器、垃圾桶页 |
+  | 放进垃圾桶、恢复、改默认删除的文件类型、扫描清理垃圾桶或移动、更新照片 | `trash-changed` | 垃圾桶 store：画廊垃圾桶按钮的张数、卡片标记、查看器、垃圾桶页；清单版本变化时年度画册重选配图 |
   | 删除照片（后台任务结束） | `task` + `trash-changed` + `photos-changed` + `albums-changed` + `suggestions-changed`（`services/trash.ts` 的 `settle`，删成与否都发） | 任务菜单、垃圾桶 store、整体重读照片、相册各处、建议 |
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
+  | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
   | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处；足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
@@ -61,7 +62,9 @@
 | 图库 / 文件夹显示名 | `server/src/utils/folderPath.ts`、`web/src/utils/folderPath.ts`（镜像）的 `folderDisplayName`（`libraryName`、`folderSelection.ts` 只是转出它）。添加图库时刚选中的文件夹、任务和照片信息里的根路径要当场显示，所以界面留一份 | 图库列表与提示、任务、文件夹筛选、相册条件、查看器 | 两端比对：`library-rules.test.ts` |
 | 传入的路径对应哪个图库根 | `server/src/services/libraryRoot.ts`（`resolveScanRoot`、`resolveExistingLibraryRoot`、`libraryRootClause`） | 扫描、查询、维护、移除、重新指定位置 | 行为：`path-compare.test.ts` |
 | 缓存文件名 | `server/src/utils/cacheNames.ts` | 扫描、补齐、移除图库、占用统计、预览 | 无 |
-| 一张照片按筛选条件是否匹配 | `server/src/services/photoFilter.ts` 的 `filterClauses`（按维度给出 SQL 条件；整个条件是 `filterToSql`）。第二份只有相册内页的临时筛选 `web/src/utils/albumFilter.ts` 的 `matchesFilter`：它只作用于已读进来的照片，每点一下要立刻反应，不能等请求；改匹配规则时两份一起改 | 相册、画廊、照片查询与统计、分面的选项张数、自动建议 | 行为与两端比对：`filter-single-source.test.ts`；另有 `folder-filter.test.ts`、`gallery-filter.test.ts`、`gear-filter.test.ts` |
+| 一张照片按筛选条件是否匹配 | `server/src/services/photoFilter.ts` 的 `filterClauses`（按维度给出 SQL 条件；整个条件是 `filterToSql`）。第二份只有相册内页的临时筛选 `web/src/utils/albumFilter.ts` 的 `matchesFilter`：它只作用于已读进来的照片，每点一下要立刻反应，不能等请求；改匹配规则时两份一起改 | 相册、画廊、照片查询与统计、分面的选项张数、自动建议 | 行为与两端比对：`filter-single-source.test.ts`；另有 `folder-filter.test.ts`、`gallery-filter.test.ts`、`gear-filter.test.ts`、`focal-ranges.test.ts` |
+| 地点组收录范围（`placeGroupScopes`）是否有效、怎么匹配 | `server/src/services/photoFilter.ts`：`validateFilter` 校验，`filterClauses` 只给有范围的组加「在名单里」或「不在排除名单里」，同一地点维度的国家、城市、地名不受它限制。网址和表单要在发请求前拦住损坏的范围，否则会退回收整个组，所以 `web/src/utils/filterSummary.ts` 的 `checkPlaceScopes` 留第二份校验，两边注释互指。`galleryFilterUrl.ts` 解析 `pgs` 时只调它 | 相册、已忽略的建议、画廊与网址、新建相册、分面的失效值、命令行 `--filter-json` | 行为与两端比对：`place-group-filters.test.ts`（同一组损坏范围两边都要拒绝） |
+| 纠偏后相册和已忽略建议的地点组条件怎么改 | `server/src/services/placeGroupFilters.ts` 的 `moveGroupFilters` 和 `restoreGroupFilters`，由 `placeFill.ts` 在保存和撤销事务中调用。`placeFillUndo.ts` 的 `rememberFill` 和 `takeFill` 管理本次改动的旧范围与一次性凭据。见 [DATA.md](DATA.md) 2.3 | 地点窗口保存、撤掉手填位置和撤销 | `place-group-filters.test.ts`、`place-fill.test.ts` |
 | 相机型号、镜头型号怎么从照片取（去首尾空格，纯空格算没有记录） | `server/src/services/filterDefs.ts` 的 `gearText`；SQL 里只经 `photoFilter.ts` 的 `CAMERA_SQL`、`LENS_SQL` 取，「未记录镜头」是 `NO_LENS_SQL`。数据库里的 EXIF 原值不改 | 筛选、分面、相册规则、相机与镜头显示名、统计、查询结果、命令行 | 行为：`filter-single-source.test.ts` |
 | 文件名是否匹配“文件名含”、搜索建议「文件名」一行的张数和例子（加上这一条后还剩几张；几个文件名条件要全部符合） | 匹配规则 `server/src/utils/fileName.ts` 的 `matchedFileName`（SQL 里是 `file_name_contains`），同名 JPG 和 RAW 的两个文件名都查；张数和例子 `server/src/services/photoQuery.ts` 的 `matchFileName`（走 `filterToSql`） | 筛选条件、分面计数、画廊搜索建议 | 行为：`filename-search.test.ts` |
 | 哪些文件是相机 RAW、一张照片有哪些文件（「JPG + RAW」「RAW」） | `server/src/utils/rawFile.ts` 的 `RAW_EXT`、`isRawPath`、`rawKindOf`（SQL 里是 `has_raw`）；界面读照片接口的 `fileKind`（`services/raw.ts` 的 `rawLabels`），不自己看后缀 | 扫描、配对、筛选、分面、命令行、画廊角标、查看器 | 行为：`raw.test.ts`、`raw-search.test.ts` |
@@ -75,8 +78,9 @@
 | 一次移到或移出能否撤销、哪几张能撤、目标原有几张、跳过原因 | `server/src/services/albumMoves.ts` 的 `evaluate`（逐张核对摘要，失效标记由 `albumMoveSchema.ts` 的触发器写入）。列表 `listMoveBatches` 和撤销 `undoSplit` 都调它，界面不自己判断 | 移动完成提示的「撤销」、「已移出」面板每行的按钮、张数、标签和说明 | 行为：`album-move-history.test.ts`、`album-moves.test.ts`、`scan-moved.test.ts` |
 | 手动移出是早期记录还是按次记录 | `server/src/services/albums.ts` 的 `RECORDED`（`listRemovedPhotos` 返回 `recorded`，`restoreEarlyRemoval` 只接受早期记录） | 「已移出」面板的「早期记录」分组和单张加回 | 行为：`album-move-history.test.ts` |
 | 「已移出 N 张」的 N | `server/src/services/albums.ts` 的 `summarize` 给出的 `manualRemovedCount`（这本相册的全部手动移出，含照片已不在图库的） | 内页「已移出」按钮；面板的「N 张已不在图库」用它减去列表总数 | — |
-| 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
-| 焦段、时段的分档 | `server/src/services/filterDefs.ts`（`focalBandKeyOf`、`lightSlotKeyOfHour`）；界面读照片接口随每张给出的 `focalMm`、`focalBand`、`lightSlot`（`photoLabels`），焦段浮层的柱子读分面结果里的 `band` | 筛选、分面、相册内页筛选与排布、焦段浮层 | 行为 + 防绕过：`photo-labels.test.ts` |
+| 相册实际用哪张封面、相纸叠放哪几张 | `server/src/services/albums.ts` 的 `pickCover`、`pickPreviewIds` | 相册墙与内页、说明扉页、散页（相册接口）、相册设置和收入确认页的封面预览（`previewCover`） | 行为：`album-cover.test.ts` |
+| 焦段、时段的分档 | `server/src/services/filterDefs.ts`（`focalBandKeyOf`、`lightSlotKeyOfHour`）。界面读照片接口随每张给出的 `focalMm`、`focalBand`、`lightSlot`（`photoLabels`） | 筛选、分面、相册内页筛选与排布 | 行为 + 防绕过：`photo-labels.test.ts` |
+| 超长焦快捷范围、多段焦距 | 分档起点是 `filterDefs.ts` 的 `SUPER_TELE_STARTS`，各档张数由 `albumFacets.ts` 算（`superTeleCounts`）；匹配是 `photoFilter.ts` 的 `filterClauses`（`focal_mm` 取整后比较，含端点），校验与去重是 `validateFilter` 里的 `checkFocalRanges`。界面要当场编辑草稿、校验网址、给相册内页本地计数，所以 `web/src/utils/focalRanges.ts` 留第二份：`SUPER_TELE`、五档的等价数值 `BAND_RANGES`（对应 `focalBandKeyOf`）、`parseFocalDraft`（校验、互换、去重），相册内页的计数在 `albumFilter.ts` 的 `computeFocalOptions`。命令行的 `--focal-range` 解析（`server/cli/lib/filters.mjs`）和摘要写法（`format.mjs` 的 `describeFilter`）各有一份，最后都交给 `validateFilter`。`albumFacets.ts` 按直方柱的中点（无上限时用下限）调用 `focalBandKeyOf` 得到 `band`。`web/src/components/album/filter/focalEditor.ts` 的 `isBinActive` 按生效的常用档与 `band` 一致或数值范围与柱相交来点亮 | 画廊、分面、相册规则与临时筛选、网址、命令行 | 前后端比对：`focal-ranges.test.ts`、`focal-editor.test.ts` |
 | 焦段、时段区间的中文名称 | `filterDefs.ts` 的 `FOCAL_BANDS`、`LIGHT_SLOTS`。界面和命令行只保留这份名称（不含分档判断）：`web/src/utils/albumFilter.ts` 的同名常量（条件块、排布标题要当场显示）、`server/cli/lib/format.mjs` 的 `FOCAL_LABEL`、`SLOT_LABEL`（命令行不引用 TS 源码） | 分面、条件块、相册内页、命令行 | 两端比对：`photo-labels.test.ts`（另有 `album-facets.test.ts` 比对界面那份的区间写法） |
 | 相机、镜头显示名 | `filterDefs.ts` 的 `cameraDisplayName`、`lensDisplayName`；界面读照片接口的 `cameraName`、`lensName`（`photoLabels`）。查看器的焦距读数显示的是 EXIF 原样字段 | 查看器、画廊月份侧栏、相册内页筛选与按镜头排布、器材浮层的镜头名 | 行为 + 防绕过：`photo-labels.test.ts` |
 | 相机品牌归类 | `filterDefs.ts` 的 `cameraBrandOfExif`（SQL 里是 `camera_brand`） | 筛选、分面 | 行为：`gear-filter.test.ts` |
@@ -99,8 +103,12 @@
 | 拍摄时间的显示 | 直接读钟点 `dateTaken`；界面经 `web/src/utils/localDay.ts` 的 `localWallTime`，各处只决定显示格式 | 画廊卡片、查看器、`/home`、同名地点组的时间说明 | 行为 + 防绕过：`capture-time.test.ts` |
 | 拍摄时间比较先后的时刻 | `server/src/services/days.ts` 的 `takenMs`（SQL 里是 `taken_ms`、`photoFilter.ts` 的 `TAKEN_SQL`）；界面镜像 `localDay.ts` 的 `takenMs` | 排序、地点分组、连拍分组、成片判定、建议 | 两端比对 + 防绕过：`capture-time.test.ts`、`capture-store.test.ts` |
 | 拍摄时间的小时（时段用） | `days.ts` 的 `hourOf`（SQL 里是 `light_slot`）；界面不算小时，读 `lightSlot` | 时段筛选、分面、照片接口 | 行为：`capture-time.test.ts`、`photo-labels.test.ts` |
-| 照片属于哪一天（钟点里的日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组、地图悬停卡片 | 两端比对：`capture-time.test.ts` |
-| 操作时间（移出、忽略、启动） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、命令行 | 行为：`capture-time.test.ts` |
+| 拍摄时间是当天第几分钟 | `days.ts` 的 `minuteOf` | 年度画册的最早、最晚和日落比较 | 行为：`year-book.test.ts` |
+| 照片属于哪一天（钟点里的日期） | `server/src/services/days.ts` 的 `dayKey`（SQL 里是 `local_day`）；界面当场分组用镜像 `localDay.ts` 的 `photoDayKey` | 画廊分组、相册、日期筛选与统计、图库日期范围、「地点」的年月分组 | 两端比对：`capture-time.test.ts` |
+| 年度画册的各项统计和选图（张数、成片、拍摄天数、月份、最多的一天、地点、再访、器材、焦距、钟点、连拍、首尾） | `server/src/services/yearBook.ts` 的 `yearBook` 给整年统计和配图，不受画廊筛选影响。垃圾桶照片计入张数和最长连拍用时，不作配图。`picker` 先分日期再分场景（`markScenes`），同组连拍只放一张（成片墙不够时可补同组），各页尽量不重复。地点按国家、城市、地名组合，器材按 `photoLabels` 的机身、镜头显示名分组；`photoQuery.ts` 的 `photoStats` 按单个地名或型号（`Model`、`LensModel`）分组，缺失值另计。`web/src/components/yearbook/` 用已加载的照片按年、月、日、地点（国家、城市、地名）或成片状态筛选各章大图列表，改归属规则时同步修改前后端。`web/src/utils/yearBook.ts` 按年份、照片版本和垃圾桶 `rev` 缓存，`leader` 仅在非零且独占第一时标「最多」 | 年度画册、画廊入口 | 行为：`year-book.test.ts` |
+| 年度画册里合并连拍后的张数（每组连拍在同一天内只算首张，包围曝光照常计数） | `yearBook.ts` 各项统计的 `once`；连拍组取 `photos.seqGroupId` | 年度画册的日历、器材、焦距、连拍 | 行为：`year-book.test.ts` |
+| 某地某天几点日落 | `server/src/utils/sunset.ts` 的 `sunsetMinute`，按 NOAA 公式在本机计算；只用于有坐标、时区不是推测的照片 | 年度画册的钟点 | 行为：`year-book.test.ts` |
+| 操作时间（移出、忽略、启动、人物操作） | 按本机时区：界面用 `localDay.ts` 的 `instantWallTime`，命令行用 `server/cli/lib/format.mjs` 的 `localDateTime` | 相册「移出于」、人物「操作历史」、命令行 | 行为：`capture-time.test.ts` |
 | 地点组是否待取地名（没查过，或上次请求出错） | `server/src/services/places.ts` 的 `PENDING_SQL`；地点组接口给出 `incomplete`，图库接口给出 `pendingGroups`，界面不自己判断 | 查询地名的目标与估算、地点对话框「未完成」、图库窗口的待取数 | 行为与防绕过：`filter-single-source.test.ts` |
 | 所选图库的地点数（总数、已有、待取） | 跨图库归属：`server/src/services/libraries.ts` 的 `placeBucketsByRoot`（随 `/api/libraries` 给出 `placeBuckets`）；所选范围的合计：`web/src/components/library/placeTotals.ts` 的 `placeTotals` | 关系图地名节点、地名卡片 | 行为与防绕过：`server/test/place-totals.test.ts` |
 | 地图服务失败的分类和提示 | `server/src/services/geoErrors.ts` 负责错误分类，保存密钥时用 `geo.ts` 的 `checkApiKey`。`groupGeocodeError` 按服务端的错误表区分密钥类型、IP 限制、账号、结算与服务状态，将已知原因转换为 `geocodeFailure` 标识，移除账号和错误码，无法识别时返回 `unknown`。`web/src/components/gallery/place/placeText.ts` 的 `lastLookupError` 按标识和界面语言生成提示，不显示原文。`lookupRefresh.ts` 在查询完成后重读当前库的列表和详情，不重复请求地图服务 | 查询任务停队、任务结果、地点对话框和保存密钥 | `geocode-errors.test.ts`、`place-lookup.test.ts` |
@@ -108,7 +116,7 @@
 | 常驻地是哪些城市 | `server/src/services/residence.ts` 的 `getResidence`（`residenceCities`） | 设置页、自动建议 | 无 |
 | 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
-| 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片 | 行为：`live-refresh.test.ts` |
+| 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片；说明扉页的封面（`AlbumReader.vue`，没有或读取失败时退回缩略图，不读原图） | 行为：`live-refresh.test.ts` |
 | 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
 | 改数据的接口各发哪些通知 | 各路由里的 `broadcastEvent`（`server/src/services/websocket.ts`）；登记表在 `server/test/route-notifications.test.ts` | 全部打开着的界面 | 行为 + 防绕过：`route-notifications.test.ts`、`library-events.test.ts` |
 | 清理缓存确认框里「清理之后会怎样」、高像素预览清理的标题 | `web/src/components/library/cleanupNotes.ts`（`cleanupNote`、`previewCleanupTitle`） | 单个图库、批量表、关系图卡片的清理确认框 | 行为：`cleanup-notes.test.ts` |
@@ -127,6 +135,7 @@
 | 画廊侧栏按日 / 按月算哪几天、位置、张数、器材和说明文字 | `web/src/components/gallery/sidebarStats.ts`（读到哪天取自上一行的 `browsingDay`；选的是日还是月在 `web/src/composables/sidebarRange.ts`） | `MonthSidebar.vue`、`SidebarMiniMap.vue` | 行为：`sidebar-stats.test.ts` |
 | 足迹的照片位置与自动更新 | `/api/photos/locations`，`web/src/utils/mapRefresh.ts` 合并扫描、查地名的进度和结束通知、整体改动、重连，按响应去重；查看器用 `mapPhotoList.ts` 的 `viewerAfterScan` 按编号核对已无位置的照片 | `MapGlobe.vue` 的气泡、夜景、查看器 | 行为：`map-refresh.test.ts`、`night-viewer.test.ts` |
 | 足迹「夜景」的一盏灯含哪些照片、地名和张数 | `web/src/utils/nightLights.ts` 的 `buildLights`（城市）、`buildSpots`（距中心 5 米内，按拍摄时间排列）、`lightLabel`，光圈用 `nightRing.ts` 的 `indexSpots`（半径 48 屏幕像素）、`createRingReveal`（鼠标点灯自然落地后展开 280 毫秒）、`spotLit`（光圈触及光点才提亮，选片仍用完整半径）、`ringGroup`（照片编号去重，按张数选地名，缩略图优先选位置接口返回的 isFinal 成片）、`chronological`（按拍摄时间排列）（位置和城市取自 `/api/photos/locations`；日本的区在这里归到所在的市，只用于灯光，不改照片的城市） | `MapGlobe.vue` | 行为：`night-lights.test.ts` |
+| 足迹标准和卫星底图的气泡预览：地名、代表缩略图、张数、翻看顺序和从哪张开始，以及何时显示 | `web/src/utils/mapBubblePreview.ts` 的 `sharedPlace`（单张和群组共用，取全组相同的最小一级，城市用 `nightLights.ts` 的 `lightCity`）、`bubbleGroup`（缩略图和张数用夜景的 `buildSpots`、`ringGroup`，不用它按张数选的地名）、`startPhoto`（从哪张开始）、`createBubblePreview`（显示、收起和镜头停下后补判）。翻看顺序用夜景的 `chronological`，预览里的序号和查看器读同一个列表。地名和成片标记按编号从 `/api/photos/locations` 的最新数据取 | `MapGlobe.vue`、`PhotoHoverPreview.vue` | 行为：`map-bubble-preview.test.ts` |
 | 画廊日期标签文字（日期 + 地点） | `web/src/utils/dayPlaceLabel.ts` 的 `dayPlaceLabel`、`withPlace` | 日标题、并排行标签、固定行 | 无 |
 | 标尺的刻度和指针位置 | `web/src/utils/rulerLayout.ts` 的 `rulerLayout` 按导航项数生成刻度，每栏 8 格，指针位置取各栏正中的长刻度 | `web/src/components/nav/RulerNav.vue` 的交互层、宇宙层和日间层 | 行为：`ruler-layout.test.ts` |
 | 现在显示日间还是夜间 | `web/src/composables/colorMode.ts`（`useColorMode().value`，样式读 `<html>` 的 `dark` 类）；「跟随系统」的判断在 `web/src/utils/dayNight.ts`（系统深浅色取 `prefers-color-scheme`），首屏脚本由同一函数生成（`web/vite.config.ts` 注入） | 全部页面与组件、地图底图、设置里的说明文字。例外：足迹的「夜景」底图始终用夜间光照（`web/src/utils/globeLayers.ts` 的 `lightPresetFor`），顶栏按深色背景处理（`MapGlobe.vue` 的 `onDarkBasemap`），夜景卡片固定深色 | 行为：`day-night.test.ts` |
@@ -138,6 +147,19 @@
 | 确认框是否已关掉（「以后不再显示」） | 保存在 `server/src/services/confirmSkip.ts`（`settings.skippedConfirms`，用 `confirmGeneration` 挡住全部恢复或重置前的旧请求）；界面只读 `web/src/composables/confirmSkip.ts`（`isSkipped`、`anySkipped`、`rememberConfirm`、`restoreConfirms`；刚打开、断线、读取失败时一律按未关掉）。图库窗口的确认框给不给勾选框、记在哪个标识下，由 `web/src/components/library/confirmPolicy.ts`（`libraryConfirmId`、`canSkipGeocode`、`recheckLibraries`）统一判定 | 所有带「以后不再显示」的确认框（清单见 `docs/settings.md`「确认弹窗」）、设置 → 通用 → 确认弹窗 | 行为：`confirm-skip.test.ts` |
 | 一次确认发起的后台任务是否全部成功（决定记不记住「以后不再显示」） | `web/src/composables/tasks.ts` 的 `trackConfirmedTasks`（任务 `done` 且 `finishText` 不是警告才算成功，已结束的任务按记下的结果算） | 重新生成、批量操作、删除照片的确认框 | 行为：`task-result-state.test.ts` |
 | 操作和任务结果提示（文字、失败与警告是否手动关闭） | 文字：`tasks.ts` 的 `finishText`；显示：`web/src/composables/useNotice.ts` 的 `showResult`、`results`，由 `SettingsCenter.vue` 在窗口底部渲染 | 后台任务结束、图库窗口各项操作、取消任务、放进垃圾桶 | 行为：`task-result-state.test.ts` |
+| 两张脸算不算相近、几张才成一个人物、放开的脸归给谁 | `server/src/services/faceGroup.ts`：`MIN_SIMILARITY`、`MIN_FACES`、`CANDIDATE_SIMILARITY`、`AMBIGUOUS_MARGIN`（和主人分开过的两个人差不多像时不归）。`FacePlacer` 和 `people.ts` 的 `matchReleased` 共用 `FaceIndex.place`，后者只匹配合照里没有冲突的已有人物 | 识别任务、重新分组、「可能遗漏」、移出与取消排除、撤销与重做 | 行为：`people.test.ts` |
+| 一个人物里的脸按什么顺序排、哪个人物最像 | `faceGroup.ts` 的 `alikeOrder`（长相相近的连在一起，占多数的在前）、`people.ts` 的 `similarPeople` | 人物窗口的「人脸」、「移到…」和「合并人物」的选择框 | 行为：`people.test.ts` |
+| 原图改过或重新识别后，哪张脸是原来整理过的那张 | `faceGroup.ts` 的 `matchMarks`（原图没变看位置，变了看特征） | 识别任务 | 行为：`people.test.ts` |
+| 一张脸是谁、人物有几张照片、封面 | 整理过的归属 `face_marks.personId`，没有时用自动的 `faces.personId`，再经 `people.rootId`（合并后的人），由 `server/src/services/people.ts` 的 `listPeople`、`personDetail`、`photoFaces` 给出；张数按照片算，只算图库里还在的 | 人物窗口、查看器 | 行为：`people.test.ts` |
+| 有几位人物、隐藏了几位、有没有零散人脸 | `people.ts` 的 `peopleCounts`（与 `listPeople`、`listLoose` 同一条件） | 人物窗口的菜单、查看器要不要显示「人物」 | 行为：`people.test.ts` |
+| 要合并的人物有没有同时出现在一张照片里 | `people.ts` 的 `sharedPhotos`，合并时后端用同一结果拦下 | 人物窗口合并前 | 行为：`people.test.ts` |
+| 人物识别开没开、范围、进度（已识别 / 总数）、有没有填过识别服务 | `server/src/services/faceTask.ts` 的 `peopleStatus`，与识别任务、重新识别及分组共用 `scopeSql` 的照片范围 | 人物窗口、设置 → 人物识别、识别任务 | 行为：`people.test.ts` |
+| 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 人物识别、识别任务 | 行为：`face-client.test.ts` |
+| 大图里脸框和人物面板写什么名字 | `web/src/components/people/useViewerPeople.ts` 的 `faceLabel` | 脸框、人物面板 | — |
+| 人物操作是不是正在提交 | `web/src/composables/people.ts`：`peopleBusy`（各处共用，`releasePeople` 读到新状态、连点停下后才放开） | 人物窗口、大图人物面板 | 行为：`people-undo.test.ts` |
+| 操作历史里每一条写什么、现在有没有撤销、和哪条撤销或重做对应 | `people.ts` 的 `listHistory`、`historyFaces`；内容由 `describe` 在操作时写定，是否已撤销由 `undoneSql` 按 `people_op_links` 判断 | 人物窗口的「操作历史」 | 行为：`people.test.ts` |
+| 能撤几步、下一次撤销和重做的是哪几条、能不能回到某一条之后 | `people.ts`：上限 `KEEP_OPS`，`lastOp`、`nextRedo`、`laterSteps` 只看 `people_steps`。提交时带上看到的最新编号 `historyHead`，期间有变化就拒绝（`assertHead`） | 「操作历史」的按钮、操作后提示里的「撤销」「重做」 | 行为：`people.test.ts`、`people-undo.test.ts` |
+| 回到某一条之后会撤掉哪些、涉及几位人物几张照片 | `people.ts` 的 `previewReturn`：照片按每一步操作时记下的合在一起去重，旧记录不确定时不给数字 | 回退前的确认框 | 行为：`people.test.ts` |
 | 正在运行的软件版本号 | `server/src/config.ts` 的 `APP.VERSION`（`resolveRuntimeConfig`），经 `/api/version` 给出 | 设置侧栏（`web/src/utils/serverVersion.ts`）、`/health`、推送、命令行帮助（软件没运行时才读 `server/package.json`） | 行为：`packaging-runtime.test.ts`、`server-version.test.ts` |
 
 测试文件都在 `server/test/`。
