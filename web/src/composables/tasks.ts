@@ -317,6 +317,7 @@ export async function cancelTask(id: string): Promise<void> {
 }
 
 const activeTasks = computed(() => tasks.value.filter(isActive))
+const compareTask = computed(() => activeTasks.value.find((t) => t.kind === 'compare'))
 
 /** 整体进度 0–1：把正在进行、已知总数的任务合起来算；没有已知总数时为 null（显示不定进度） */
 const overall = computed<number | null>(() => {
@@ -351,6 +352,7 @@ export function useTasks() {
   return {
     tasks,
     activeTasks,
+    compareTask,
     overall,
     etaSec,
     showCheck,

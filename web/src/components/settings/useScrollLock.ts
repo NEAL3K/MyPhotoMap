@@ -39,9 +39,13 @@ export function lockPageScroll(mode: ScrollLockMode = 'gutter'): () => void {
     if (hasScrollbar && mode === 'gutter') root.style.scrollbarGutter = 'stable'
     // innerWidth 和 clientWidth 都取整，缩放时会丢掉小数。用实际增加的宽度补偿。
     const before = hasScrollbar && mode === 'padding' ? root.getBoundingClientRect().width : null
+    // 两次测量之间画廊会暂时变宽，避免浏览器按重排后的照片位置滚动页面。
+    const anchor = root.style.overflowAnchor
+    if (before !== null) root.style.overflowAnchor = 'none'
     root.style.overflow = 'hidden'
     if (before !== null) {
       const sbw = root.getBoundingClientRect().width - before
+      root.style.overflowAnchor = anchor
       if (sbw > 0) {
         root.style.paddingRight = `${sbw}px`
         root.style.setProperty(LOCK_VAR, `${sbw}px`)

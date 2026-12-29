@@ -1,10 +1,10 @@
 <template>
   <div ref="root" class="layout-menu" @focusout="onFocusOut">
-    <button ref="trigger" type="button" class="tool-btn" :aria-expanded="open" @click="open = !open">
-      <span class="label">{{ label }}</span>
+    <button ref="trigger" type="button" class="act-btn tool-btn" :aria-label="label" :aria-expanded="open" @click="open = !open">
+      <span class="label" v-tooltip.overflow="label">{{ label }}</span>
       <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>
     </button>
-    <div v-if="open" class="menu" role="group" :aria-label="ui('文件夹')">
+    <div v-if="open" ref="menu" class="menu" role="group" :aria-label="ui('文件夹')">
       <p v-if="error" class="err" role="alert">{{ error }}</p>
       <FolderTreePopover v-else :filter="{ folders }" :folders="tree" :tip="tip" @change="emit('update:folders', $event.folders ?? [])" />
     </div>
@@ -12,8 +12,9 @@
 </template>
 
 <script setup lang="ts">
-/** 对照照片页选文件夹：与筛选栏的文件夹条件是同一棵树 */
+/** 对照照片窗口选文件夹：与筛选栏的文件夹条件是同一棵树 */
 import { computed, ref, watch } from 'vue'
+import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
 import { ui } from '../../composables/uiText'
 import { fetchFolders } from '../../utils/compareApi'
@@ -31,8 +32,28 @@ const label = computed(() => {
 
 const root = ref<HTMLElement | null>(null)
 const trigger = ref<HTMLButtonElement | null>(null)
+const menu = ref<HTMLElement | null>(null)
 const open = ref(false)
 usePopoverDismiss(open, root, trigger)
+
+// 单张结果的文件夹按钮可能在滚动区底部。按可用空间翻到上方，并让树本身缩短。
+watch(menu, (el, _, cleanup) => {
+  const button = trigger.value
+  if (!el || !button) return
+  cleanup(autoUpdate(button, el, async () => {
+    const { x, y } = await computePosition(button, el, {
+      strategy: 'fixed', placement: 'bottom-start',
+      middleware: [
+        offset(8), flip({ padding: 12 }),
+        size({ padding: 12, apply({ availableHeight }) {
+          el.style.setProperty('--fp-avail', availableHeight + 'px')
+        } }),
+        shift({ padding: 12, crossAxis: true }),
+      ],
+    })
+    Object.assign(el.style, { left: x + 'px', top: y + 'px', visibility: 'visible' })
+  }))
+}, { flush: 'post' })
 
 const tree = ref<LibraryFolderTree[]>([])
 const error = ref('')
@@ -53,32 +74,21 @@ function onFocusOut(event: FocusEvent) {
 
 <style scoped src="../toolbarMenu.css"></style>
 <style scoped>
-.tool-btn {
-  max-width: 100%;
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 18px;
-  font-family: inherit;
-  font-size: 15px;
-}
-
+.layout-menu { min-width: 0; flex-shrink: 1; }
+.layout-menu .tool-btn { max-width: 100%; height: var(--sd-ctl-h); border-radius: var(--sd-r-ctl); font-size: var(--sd-fs-name); color: var(--ui-text); }
 .label { overflow: hidden; text-overflow: ellipsis; }
+.chev { flex: none; }
 
 .menu {
+  visibility: hidden;
+  position: fixed;
   right: auto;
-  left: 0;
+  width: min(490px, calc(100vw - 24px));
   padding: 14px;
+  background: var(--p-bg);
 }
 
-.err { margin: 0; font-size: 14px; }
-
-@media (max-width: 1024px), (pointer: coarse) {
-  .tool-btn { height: 44px; border-radius: 22px; }
-}
-
-/* 窄屏时浮层与所在的一行同宽 */
-@media (max-width: 740px) {
-  .layout-menu { position: static; flex: 0 1 auto; min-width: 0; }
-  .menu { right: 0; }
-}
+.menu :deep(.fd) { --cl-h: clamp(48px, calc(var(--fp-avail, 100vh) - 230px), 300px); }
+.menu :deep(.cl) { scrollbar-gutter: stable; }
+.err { margin: 0; font-size: var(--sd-fs-body); }
 </style>

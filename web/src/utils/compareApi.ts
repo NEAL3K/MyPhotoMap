@@ -1,9 +1,9 @@
-/** 对照照片的接口，以及从别处发起「从这张照片查找」 */
-import type { Router } from 'vue-router'
+/** 对照照片的接口 */
 import type { TaskInfo } from '../composables/tasks'
 import { ui } from '../composables/uiText'
 import { displayError } from '../locales/errors'
 import type { Photo } from '../stores/photos'
+import { formatPhotoFileSize } from './fileSize'
 import { mutate } from './albumsApi'
 import type { LibraryFolderTree } from './suggestionsApi'
 import { folderDisplayName, isWindowsPath, normalizeFolderPath, parentFolder, pathCompareKey, samePath } from './folderPath'
@@ -47,20 +47,6 @@ export const startFind = (folders: string[], anchor: string | null) =>
 export const ignorePair = (pair: Omit<IgnoredPair, 'exact'>) => mutate('POST', '/api/compare/ignored', pair)
 export const restorePair = (a: string, b: string) => mutate('DELETE', '/api/compare/ignored', { a, b })
 
-// 刚从别处点了「查找」的那张：进到页面就开始。刷新、后退进来的不自动开始
-let asked: string | null = null
-export function findFrom(router: Router, id: string) {
-  const { path, query } = router.currentRoute.value
-  if (path === '/gallery/compare' && query.photo === id) return
-  asked = id
-  void router.push({ path: '/gallery/compare', query: { photo: id } })
-}
-export function takeAsked(id: string): boolean {
-  const hit = asked === id
-  asked = null
-  return hit
-}
-
 const folderKey = (p: string) => pathCompareKey(p).replace(/\/?$/, '/')
 /** 照片在不在这些文件夹里（含子文件夹） */
 export function inFolders(photo: Photo, folders: string[]): boolean {
@@ -89,8 +75,15 @@ export function folderLabel(photo: Photo): string {
   if (!fits) return dir
   return [folderDisplayName(root), ...dir.slice(root.length).split('/').filter(Boolean)].join(' / ')
 }
-export const sizeOf = (photo: Photo) => {
+const sizeOf = (photo: Photo) => {
   const w = photo.shotWidth || photo.width
   const h = photo.shotHeight || photo.height
   return w && h ? `${w} × ${h}` : ''
+}
+
+/** 同名 JPG + RAW 的 fileSize 只属于 JPG，文件名下和双图说明使用相同标注。 */
+export function compareDetails(photo: Photo): string {
+  const bytes = formatPhotoFileSize(photo.fileSize)
+  const label = bytes && photo.fileKind === 'jpg+raw' ? 'JPG ' + bytes : bytes
+  return [sizeOf(photo), label.replace(/ /g, '\u00a0')].filter(Boolean).join(' · ')
 }

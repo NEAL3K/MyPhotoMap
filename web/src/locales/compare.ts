@@ -1,5 +1,6 @@
 export const compareText = {
   '对照照片': 'Compare photos',
+  '关闭对照照片': 'Close photo comparison',
   '查找方式': 'How to search',
   '按组浏览': 'Browse groups',
   '从单张查找': 'Search from a photo',
@@ -25,7 +26,6 @@ export const compareText = {
   '换一张': 'Choose another',
   '对比': 'Compare',
   '显示更多': 'Show more',
-  '选择文件夹后，查找其中相同和相似的照片。': 'Select folders to find identical and similar photos in them.',
   '画面相似只核对最近拍摄的 {0} 张。': 'Similar photos covers the {0} most recent photos only.',
   '第 {0} 组': 'Group {0}',
   '第 {0} 对': 'Pair {0}',

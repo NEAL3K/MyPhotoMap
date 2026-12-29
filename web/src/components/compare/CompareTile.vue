@@ -6,7 +6,7 @@
     </span>
     <span class="name">{{ fileNameOf(photo) }}</span>
     <span class="sub">{{ folderLabel(photo) }}</span>
-    <span class="sub nums">{{ details }}</span>
+    <span class="sub nums">{{ compareDetails(photo) }}</span>
     <span v-for="a in aliases" :key="a.id" class="sub">{{ ui('同一文件的另一条路径') }}<span class="alias">{{ `${folderLabel(a)} / ${fileNameOf(a)}` }}</span></span>
   </button>
 </template>
@@ -16,12 +16,10 @@
 import { computed } from 'vue'
 import { ui } from '../../composables/uiText'
 import type { Photo } from '../../stores/photos'
-import { fileNameOf, folderLabel, sizeOf } from '../../utils/compareApi'
-import { formatPhotoFileSize } from '../../utils/fileSize'
+import { compareDetails, fileNameOf, folderLabel } from '../../utils/compareApi'
 
 const props = defineProps<{ photo: Photo; aliases: Photo[] }>()
 const emit = defineEmits<{ open: [] }>()
-const details = computed(() => [sizeOf(props.photo), formatPhotoFileSize(props.photo.fileSize)].filter(Boolean).join(' · '))
 const label = computed(() => `${ui('查看')} ${folderLabel(props.photo)} / ${fileNameOf(props.photo)}`)
 </script>
 
@@ -32,6 +30,7 @@ const label = computed(() => `${ui('查看')} ${folderLabel(props.photo)} / ${fi
   align-items: stretch;
   gap: 2px;
   width: 100%;
+  min-width: 0;
   padding: 0;
   border: none;
   border-radius: 10px;
@@ -50,7 +49,7 @@ const label = computed(() => `${ui('查看')} ${folderLabel(props.photo)} / ${fi
   margin-bottom: 6px;
   border-radius: 10px;
   overflow: hidden;
-  background: var(--g-border);
+  background: var(--ui-border);
 }
 
 .shot img { display: block; width: 100%; height: 100%; object-fit: contain; }

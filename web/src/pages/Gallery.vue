@@ -14,7 +14,7 @@
       <div class="sky-band-stars"></div>
     </div>
 
-    <!-- 工具栏滚出屏幕后固定在右上角的三个图标 -->
+    <!-- 工具栏滚出屏幕后固定在右上角的四个图标 -->
     <GalleryQuickActions :show="toolbarAway && !scopeError" :filter-open="floating" :filter-count="activeDimCount"
       :select-mode="selectMode" :select-disabled="displayPhotos.length === 0" :sort-ascending="sortAscending" :trash-count="trash.count"
       @filter="toggleFloatingFilter" @select="toggleSelectMode" @sort="toggleSortOrder" />
@@ -31,7 +31,7 @@
       <div class="gallery-layout" :class="{ wide: showSidebar }">
         <!-- 头部：工具栏、热力图、错误与空状态。窄屏下是不产生盒子的透传容器；宽屏下占网格中列，位置与原来完全一致 -->
         <div class="gallery-head">
-          <!-- 工具栏：左侧摘要，右侧筛选、选择、排序与刷新 -->
+          <!-- 工具栏：左侧摘要，右侧筛选、选择、排序、刷新与垃圾桶 -->
           <div v-show="!scopeError" ref="toolbarRef" class="toolbar">
             <div class="summary">
               <template v-if="!linkError">
@@ -89,10 +89,6 @@
                 </svg>
                 {{ loading ? ui('加载中…') : ui('刷新') }}
               </button>
-              <RouterLink to="/gallery/compare" class="pill">
-                <CompareIcon width="16" height="16" />
-                {{ ui('对照照片') }}
-              </RouterLink>
               <RouterLink to="/gallery/trash" class="pill trash-pill" v-tooltip.bottom="ui('垃圾桶')" :aria-label="trashLabel(trash.count)">
                 <TrashIcon width="16" height="16" />
                 <span v-if="trash.count" class="filter-dot" aria-hidden="true">{{ trash.count }}</span>
@@ -296,7 +292,6 @@ import { useTrashStore } from '../stores/trash'
 import SelectionBar from '../components/gallery/SelectionBar.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
 import { isSkipped, rememberConfirm, repeatedClick, type ConfirmChoice } from '../composables/confirmSkip'
-import CompareIcon from '../components/compare/CompareIcon.vue'
 import TrashIcon from '../components/trash/TrashIcon.vue'
 import { useColorMode } from '../composables/colorMode'
 import { groupPhotosByDate, type MonthGroup } from '../utils/groupPhotosByDate'
@@ -1264,7 +1259,7 @@ main {
   }
 }
 
-/* 很窄时固定行和三个图标并排放不下：固定行移到图标下面 */
+/* 很窄时固定行和四个图标并排放不下：固定行移到图标下面 */
 @media (max-width: 640px) {
   .gallery-page.nav-film,
   .gallery-page.nav-ruler,

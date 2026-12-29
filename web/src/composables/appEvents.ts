@@ -51,7 +51,7 @@ const storageHandlers = new Set<(e: StorageEvent) => void>()
 const libraryHandlers = new Set<(e: LibraryEvent) => void>()
 // 垃圾桶的变化只有垃圾桶自己的状态关心
 const trashHandlers = new Set<(e: TrashEvent) => void>()
-// 只有对照照片页关心
+// 只有对照照片窗口关心
 const compareHandlers = new Set<(e: CompareEvent) => void>()
 const hasSubscribers = () => compareHandlers.size > 0 || trashHandlers.size > 0 || handlers.size > 0 || taskHandlers.size > 0 || storageHandlers.size > 0 || libraryHandlers.size > 0
 let ws: WebSocket | null = null

@@ -1,7 +1,7 @@
 <template>
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
-            <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
+            <PhotoView v-if="photo" ref="viewRef" class="viewer" :tabindex="nested ? -1 : undefined" @focusin="nestedKeys.remember" :class="{ nested, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
                 :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :group-sequences="groupSequences" :open-from="openFrom"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #actions>
@@ -29,7 +29,7 @@
                     </button>
                 </template>
                 <template #icons-after>
-                    <button v-if="!review && !inTrash" class="icon-btn" v-tooltip.bottom.dark="ui('查找相同和相似照片')" :aria-label="ui('查找相同和相似照片')" @click="findSame">
+                    <button v-if="!review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('查找相同和相似照片')" :aria-label="ui('查找相同和相似照片')" @click="findSame">
                         <CompareIcon />
                     </button>
                     <button class="icon-btn" :class="{ active: infoOpen }"
@@ -240,7 +240,7 @@
 <script setup lang="ts">
 import { ui, isEnglish, uiLabel } from '../../composables/uiText'
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { dialogKeys } from '../../composables/dialogKeys'
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
 import PlaceEditDialog from './PlaceEditDialog.vue'
@@ -256,7 +256,7 @@ import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
-import { settingsOpen } from '../../composables/settingsControl'
+import { compareTarget, openCompare, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs, formatDateTime } from '../../utils/localDay'
@@ -276,12 +276,13 @@ import {
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import TrashIcon from '../trash/TrashIcon.vue'
 import CompareIcon from '../compare/CompareIcon.vue'
-import { findFrom } from '../../utils/compareApi'
 import UndoIcon from '../trash/UndoIcon.vue'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import { useMotion } from '../../composables/motion'
 
 const props = defineProps<{
+    // 从对照窗口打开基准照片，仍保留最下层正在看的大图
+    nested?: boolean
     review?: boolean
     reviewBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
@@ -387,12 +388,14 @@ function close() {
 }
 
 // 从这张照片查找相同和相似的
-const router = useRouter()
+const compareButton = ref<HTMLButtonElement>()
 function findSame() {
     const id = props.photoId
     if (!id || props.review || inTrash.value) return
-    close()
-    findFrom(router, id)
+    // 对照窗口里放大的就是查找基准，回到它已有的结果即可。
+    if (props.nested) return close()
+    compareButton.value?.focus({ preventScroll: true })
+    openCompare({ mode: 'single', photo: id, search: true })
 }
 
 // 宽度变化时照片平滑移到新位置；极窄屏卡片盖在图片上，照片不动
@@ -511,15 +514,29 @@ const shortcutRows = computed(() => {
     })
 })
 
+// 嵌套查看时，Tab 留在大图，收起后焦点还给对照窗口。Esc 仍由查看器逐层处理。
+const nestedKeys = dialogKeys(() => viewRef.value?.$el, close)
+watch(viewRef, (view, _, cleanup) => {
+    if (!props.nested || !view) return
+    nestedKeys.open()
+    view.$el.focus({ preventScroll: true })
+    cleanup(nestedKeys.close)
+}, { flush: 'post' })
+
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
-    if (!photo.value) return
+    if (!photo.value || (compareTarget.value && !props.nested)) return
+    if (props.nested) {
+        e.stopPropagation()
+        if (e.key === 'Tab') return nestedKeys.onKey(e)
+    }
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
     if (props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value) return
     // 输入框聚焦时不响应快捷键
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
     if (e.key === 'Escape') {
+        if (e.repeat || e.isComposing) return
         if (copyMenuOpen.value) closeCopyMenu()
         else if (shortcutsOpen.value) shortcutsOpen.value = false
         // 窄屏下信息卡片默认收起，打开后 Esc 先收起它；宽屏信息卡片常驻并排，不参与 Esc 顺序
@@ -579,11 +596,13 @@ function warmViewerFonts() {
 }
 
 onMounted(() => {
-    window.addEventListener('keydown', onKeydown)
+    if (props.nested) document.addEventListener('keydown', onKeydown)
+    else window.addEventListener('keydown', onKeydown)
     warmViewerFonts()
 })
 onUnmounted(() => {
-    window.removeEventListener('keydown', onKeydown)
+    if (props.nested) document.removeEventListener('keydown', onKeydown)
+    else window.removeEventListener('keydown', onKeydown)
     // 兜底：查看器开着时页面被切走（路由跳转等），不会再有 after-leave
     unlockScroll?.()
     unlockScroll = null
@@ -947,6 +966,11 @@ const postProcess = computed(() => {
     position: fixed;
     inset: 0;
     z-index: 1000;
+}
+
+.viewer.nested {
+    z-index: 1020;
+    outline: none;
 }
 
 .viewer.info-open {

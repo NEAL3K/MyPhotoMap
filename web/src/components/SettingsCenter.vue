@@ -2,7 +2,7 @@
   <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
     <div class="gear-wrap">
       <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
-        :aria-label="gearLabel" v-tooltip.bottom="ui('设置、图库与地点')" aria-haspopup="menu" :aria-expanded="menuOpen"
+        :aria-label="gearLabel" v-tooltip.bottom="menuLabel" aria-haspopup="menu" :aria-expanded="menuOpen"
         @click="toggleMenu">
         <svg v-if="ringState === 'check'" class="gear-check" viewBox="0 0 24 24" width="20" height="20" fill="none"
           stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -28,7 +28,7 @@
     </div>
 
     <Transition name="menu-pop">
-      <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" :aria-label="ui('设置与图库')">
+      <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" :aria-label="menuLabel">
         <div v-if="menuTasks.length" class="task-list">
           <p class="task-head">{{ ui('后台任务') }}</p>
           <div v-for="t in menuTasks" :key="t.id" class="task-row" :class="{ failed: t.status === 'failed' }"
@@ -51,12 +51,18 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">{{ ui('设置') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('compare')">{{ ui('对照照片') }}</button>
       </div>
     </Transition>
 
     <SettingsDialog v-model:show="settingsOpen" />
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
+    <Teleport to="body">
+      <Transition name="compare-fade">
+        <CompareDialog v-if="compareTarget" :initial="compareTarget" @close="compareTarget = null" />
+      </Transition>
+    </Teleport>
     <TaskCancelConfirm />
     <Teleport to="body">
       <div v-if="results.length" class="operation-results">
@@ -77,12 +83,14 @@ import { useRoute } from 'vue-router'
 import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
+import CompareDialog from './compare/CompareDialog.vue'
+import { compareFromLink } from './compare/compareNavigation'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openSettings, settingsOpen } from '../composables/settingsControl'
+import { compareTarget, openCompare, openCompareTask, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openSettings, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -95,7 +103,7 @@ const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 const menuKeys = dialogKeys(() => rootRef.value, () => { menuOpen.value = false })
 
-const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
+const { activeTasks, compareTask, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
 // 进度环：none 无任务；progress 有进度；wait 排队或总数未知；check 刚完成
 const RING_C = 2 * Math.PI * 21
@@ -104,15 +112,16 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
   return showCheck.value ? 'check' : 'none'
 })
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
+const menuLabel = computed(() => ui('设置、图库、地点与对照照片'))
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
-  if (!n) return ui('设置、图库与地点')
+  if (!n) return menuLabel.value
   if (isEnglish.value) {
     const pct = overall.value === null ? '' : `, ${Math.floor(overall.value * 100)}% overall`
-    return `${ui('设置、图库与地点')} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
+    return `${menuLabel.value} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
   }
   const pct = overall.value === null ? '' : `，整体 ${Math.floor(overall.value * 100)}%`
-  return `设置、图库与地点（${n} 个后台任务进行中${pct}）`
+  return `${menuLabel.value}（${n} 个后台任务进行中${pct}）`
 })
 
 // 菜单里的任务：进行中的 + 打开时还没看过的失败任务（打开后红点消失，下次打开不再列出）
@@ -131,16 +140,18 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places') {
+function pick(which: 'settings' | 'library' | 'places' | 'compare') {
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
+  else if (which === 'compare') openCompareTask(compareTask.value?.id)
   else openLibrary()
 }
 
-// 点任务这一行：打开图库管理，定位到任务对应的图库
+// 查找任务回到对照窗口，其他任务定位到对应的图库
 function openTask(t: TaskInfo) {
   menuOpen.value = false
+  if (t.kind === 'compare') return openCompareTask(t.id)
   openLibrary({ root: t.target ?? undefined })
 }
 
@@ -180,8 +191,12 @@ onBeforeUnmount(() => {
   offFinished?.()
 })
 
-// 浏览器后退、切到别的页面时，盖在上面的「地点」跟着关掉（和查看器一样）
-watch(() => route.path, () => { placesOpen.value = false })
+// 浏览器后退、切到别的页面时，盖在上面的窗口跟着关掉（和查看器一样）
+watch(() => route.path, () => {
+  placesOpen.value = false
+  compareTarget.value = null
+  if (route.redirectedFrom?.name === 'compare') openCompare(compareFromLink(route.redirectedFrom.query))
+}, { immediate: true })
 
 // 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
 const onMap = computed(() => route.path === '/map')
@@ -306,6 +321,7 @@ const onMap = computed(() => route.path === '/map')
 
 .menu-item {
   display: block;
+  white-space: nowrap;
   width: 100%;
   padding: 7px 12px;
   border: 0;

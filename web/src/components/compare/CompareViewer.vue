@@ -52,7 +52,7 @@
         <div v-for="s in shown" :key="s.photo.id" class="caption" :class="{ active: independent && active === s.side }">
           <p class="name"><span v-if="dual" class="side">{{ s.side ? ui('右') : ui('左') }}</span><span class="file">{{ fileNameOf(s.photo) }}</span><span v-if="layout === 'wipe' && badge(s.side)" class="mag">{{ badge(s.side) }}</span></p>
           <p class="folder">{{ folderLabel(s.photo) }}</p>
-          <p class="nums">{{ [sizeOf(s.photo), formatPhotoFileSize(s.photo.fileSize)].filter(Boolean).join(' · ') }}</p>
+          <p class="nums">{{ compareDetails(s.photo) }}</p>
           <p v-for="a in aliasesOf(s.photo.id)" :key="a.id" class="alias">{{ ui('同一文件的另一条路径') }} <span>{{ `${folderLabel(a)} / ${fileNameOf(a)}` }}</span></p>
           <dl v-if="infoOpen" class="info">
             <template v-for="[label, value] in infoOf(s.photo)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></template>
@@ -88,8 +88,7 @@ import { ui } from '../../composables/uiText'
 import type { Notice } from '../../composables/useNotice'
 import type { Photo } from '../../stores/photos'
 import type { CompareKind } from '../../utils/compareApi'
-import { fileNameOf, folderLabel, sizeOf } from '../../utils/compareApi'
-import { formatPhotoFileSize } from '../../utils/fileSize'
+import { compareDetails, fileNameOf, folderLabel } from '../../utils/compareApi'
 import { formatDateTime, localWallTime } from '../../utils/localDay'
 import AlbumToast from '../album/AlbumToast.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
@@ -345,6 +344,7 @@ const keys = dialogKeys(() => rootRef.value, () => {
   else emit('close')
 })
 function onKey(e: KeyboardEvent) {
+  e.stopPropagation()
   keys.onKey(e)
   if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
   const zoomed = frames.value.some((f) => f.z > 1)
@@ -374,12 +374,12 @@ let unlock = () => {}
 onMounted(async () => {
   keys.open()
   unlock = lockPageScroll('padding')
-  window.addEventListener('keydown', onKey)
+  document.addEventListener('keydown', onKey)
   await nextTick()
   rootRef.value?.focus({ preventScroll: true })
 })
 onUnmounted(() => {
-  window.removeEventListener('keydown', onKey)
+  document.removeEventListener('keydown', onKey)
   unlock()
   keys.close()
 })
@@ -396,7 +396,7 @@ if (props.first && sides.value[1].id === props.first) active.value = 1
   --v-gold: #f0d48a;
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: 1020;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

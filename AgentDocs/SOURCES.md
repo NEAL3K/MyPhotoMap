@@ -116,6 +116,8 @@
 | 哪些照片不参与各类缓存（某图库的某一项是否被批量补齐 / 重新生成跳过、原因） | `server/src/services/cacheSkip.ts`；后端各补齐入口经 `cacheRules.ts`（`cacheSkipReason`、`makeCacheAllowed`），图库列表和改设置接口随每个图库给出 `cacheSkip`，界面只读它 | 各 `*Backfill.ts`、批量表、关系图、清理确认框 | 行为：`cache-rules.test.ts`（含接口结果与后端执行比对） |
 | 图库缓存的总数、已有、还差、被跳过、单格状态文字（界面） | `web/src/components/library/libraryCachePlan.ts`（`batchPlan`、`kindPlanOf`、`libKindStatus`、`generatedCount`、`previewSplitOf`） | 关系图节点、卡片、补齐按钮、批量表 | 行为：`library-cache-plan.test.ts` |
 | 图库缓存的大小 | 硬盘占用：`server/src/services/libraryStorage.ts` 的 `getLibraryStorage`（占位图例外，取数据库里的字节数）；界面取数：`libraryCachePlan.ts` 的 `cacheBytesOf`、`previewSplitOf`（首次统计完成前，高像素预览回退数据库记的大小） | 接口、关系图、卡片、列表、清理菜单和确认框 | 行为：`library-storage.test.ts` |
+| 对照照片从哪里打开、打开哪一层、返回时恢复哪个位置 | `web/src/composables/settingsControl.ts` 的 `compareTarget` 和 `openCompareTask`，当前查找任务取自 `tasks.ts` 的 `compareTask`。旧链接解析、窗口内的逐层返回用 `web/src/components/compare/compareNavigation.ts` 的 `compareFromLink` 和 `useCompareNavigation` | 齿轮菜单、后台任务、查看器、对照照片窗口 | 行为：`compare-navigation.test.ts` |
+| 对照照片的尺寸与文件大小标注 | `web/src/utils/compareApi.ts` 的 `compareDetails`，大小用 `formatPhotoFileSize`。JPG + RAW 的 `fileSize` 只对应 JPG | 对照照片缩略图、双图说明 | 行为：`compare-navigation.test.ts` |
 | 文件大小、按需缓存上限的写法 | `web/src/utils/fileSize.ts`（查看器单张照片大小是其中单独的 `formatPhotoFileSize`） | 图库窗口、设置、任务结果、查看器 | 行为：`library-rules.test.ts` |
 | 图库列表里扫描中的占位行和行的顺序 | `server/src/services/libraries.ts` 的 `listLibraries`（占位行带 `pending`，和真实图库一起排序）；界面照返回的顺序显示，不另排序、不自己造行，只决定何时重读（`libraryRows.ts`） | 图库窗口侧栏 | 行为：`library-rows.test.ts` |
 | 图库缓存的已有张数、补齐不了的张数 | `libraryStorage.ts` 的后台统计（`CacheCounts`，看硬盘文件；占位图看数据库），经 `listLibraryMaintSummary` 给出；缩略图能从哪里生成在 `cacheRules.ts` 的 `thumbSource`。各类缓存的 `/status` 接口按同一规则现查硬盘 | 关系图节点、卡片、列表、批量表 | 行为：`cache-counts.test.ts`（含与 `/status` 接口比对） |
