@@ -30,7 +30,7 @@
         </button>
       </div>
     </div>
-    <dialog ref="dialog" class="pe-lightbox" :aria-label="ui('看大图')" @close="viewing = false">
+    <dialog ref="dialog" class="pe-lightbox" :aria-label="ui('看大图')" @close="finishViewing">
     <PhotoView v-if="viewing && photoId" :key="setKey" ref="viewRef" class="pe-view" tabindex="-1" role="group" :aria-label="isEnglish ? `Photo ${index + 1} of ${photos.length}` : `第 ${index + 1} 张，共 ${photos.length} 张`"
       :photos="views" :photo-id="photoId" :thumb-tip="(p) => byId.get(p.id)?.label ?? ''" @select="(id) => (wanted = id)" @notice="(text, error) => emit('notice', text, error)">
       <template #actions>
@@ -163,6 +163,13 @@ function activateTile(id: string) {
   located.value = wanted.value = id
   emit('locate', id)
 }
+function finishViewing() {
+  viewing.value = false
+  if (props.trackView && photoId.value && located.value !== photoId.value) {
+    activateTile(photoId.value)
+    reveal(photoId.value)
+  }
+}
 function toggle(id: string, focusPhoto = false) {
   if (byId.value.get(id)?.disabled) return
   if (focusPhoto) wanted.value = id
@@ -177,7 +184,7 @@ const current = computed(() => props.photos[index.value])
 function reveal(id: string, focus = false) {
   const i = order.value.get(id)
   const el = grid.value
-  if (i == null || !el || (!focus && el.scrollHeight <= el.clientHeight && id !== located.value)) return
+  if (i == null || !el || (!focus && el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth && id !== located.value)) return
   const button = el.children[i]?.querySelector<HTMLElement>('.pe-select-photo')
   if (focus) button?.focus({ preventScroll: true })
   button?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -200,6 +207,7 @@ async function locate(id: string) {
 }
 
 defineExpose({
+  viewPhoto: activateTile,
   locate,
   reveal,
   wanted,

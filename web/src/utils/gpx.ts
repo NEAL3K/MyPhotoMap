@@ -188,6 +188,18 @@ export function firstAt(track: GpxTrack, at: number): number {
   return lo
 }
 
+/** 拍照前后严格早于、晚于该时刻的原始记录。恰好命中时，同一毫秒的记录只属于中间一行。 */
+export function trackNeighbors(track: GpxTrack, at: number) {
+  const { order, t } = track
+  const i = firstAt(track, at)
+  const exact = t[order[i]] === at
+  return {
+    before: i > 0 ? order[i - 1] : null,
+    after: order[exact ? firstAt(track, at + 1) : i] ?? null,
+    exact,
+  }
+}
+
 function isBlocked({ blocked }: GpxTrack, from: number, to: number): boolean {
   let lo = 0, hi = blocked.length / 2
   while (lo < hi) {

@@ -35,9 +35,10 @@
         </nav>
       </aside>
 
-      <PlacePhotos ref="stage" :picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @update:picked="select" @locate="id => trackMap?.focusPhoto(id)" @notice="text => message = text">
+      <PlacePhotos ref="stage" :picked="picked" class="pe-fill" :inert="!!plan || busy" :photos="tiles" set-key="gpx" :start-id="null" track-view @update:picked="select" @locate="focusPhoto" @notice="text => message = text">
         <div class="pe-map">
-          <TrackMap v-if="active" ref="trackMap" v-model:anchor="anchor" :track="track" :spots="spots" :picked="picked" :camera-ids="cameraIds" :limit-ms="limitMs" :anchor-label="anchorLabel" :can-align="!!references.length" @locate="locate" />
+          <TrackMap v-if="active" ref="trackMap" v-model:anchor="anchor" :track="track" :spots="spots" :picked="picked" :camera-ids="cameraIds" :limit-ms="limitMs" :anchor-label="anchorLabel" :can-align="canAlign"
+            :record="record" :estimate="estimate" @locate="locate" />
         </div>
         <template #selection>
           <div class="gx-summary">
@@ -57,8 +58,25 @@
 
       <section class="pe-right gx-right" :inert="!!plan">
         <div class="gx-scroll">
-          <div v-if="camera" :key="camera.key" class="gx-block" role="group" :aria-label="camera.name">
-            <h3>{{ ui('相机时间') }}</h3>
+          <div v-if="timeline" ref="timelineEl" class="gx-block">
+            <h3 class="gx-row"><span>{{ ui('查看位置') }}</span><span v-if="timeline.at !== null" class="gx-sub">UTC{{ shownZone }}</span></h3>
+            <div class="gx-timeline">
+              <component :is="row.available ? 'button' : 'div'" v-for="row in timeline.rows" :key="row.kind"
+                class="gx-record" :type="row.available ? 'button' : undefined"
+                :aria-label="row.available ? row.time + ' · ' + row.label : undefined"
+                :aria-pressed="row.available ? anchor === null && record === row.index : undefined"
+                @click="showRow(row)">
+                <img v-if="row.kind === 'photo' && timeline.photo.thumbnailUrl" :src="timeline.photo.thumbnailUrl" alt="" />
+                <i v-else aria-hidden="true"></i>
+                <b>{{ row.time }}</b>
+                <span>{{ row.label }}</span>
+              </component>
+            </div>
+            <span v-if="timeline.original" class="gx-sub">{{ ui('原拍摄时间 {0}', timeline.original) }}</span>
+          </div>
+          <button v-if="canAdjust" type="button" class="act-btn gx-adjust" :aria-label="adjustLabel" :aria-expanded="adjusting" @click="toggleClock">{{ adjustLabel }}</button>
+          <div v-if="camera && canAdjust && adjusting" :key="camera.key" ref="controls" class="gx-block" role="group" :aria-label="camera.name">
+            <h3>{{ ui('校时仅用于本次匹配') }}</h3>
             <strong class="gx-ellipsis" v-tooltip.overflow="camera.name">{{ camera.name }}</strong>
             <div class="gx-field">
               <span>{{ ui('时区') }}</span>
@@ -82,15 +100,18 @@
             </div>
           </div>
 
-          <div v-if="references.length" ref="alignment" class="gx-block gx-sync" :class="{ pending: anchor !== null }">
-            <h3 class="gx-row"><span>{{ ui('用轨迹校时') }}</span><span class="gx-num" aria-live="polite">{{ anchorLabel || ui('在轨迹上点选') }}</span></h3>
-            <span v-if="anchor !== null" class="gx-hint">{{ ui('选择在此处拍摄的照片，点「对准」计算相机快慢。') }}</span>
-            <div v-if="anchor !== null" class="gx-align">
-              <img v-if="reference?.thumbnailUrl" :src="reference.thumbnailUrl" alt="" />
-              <RowMenu class="gx-select" :choice-label="ui('参照照片')" :disabled="busy"
-                :items="references.map((p) => ({ id: p.id, label: stamp(p.dateTaken), checked: p.id === reference?.id, action: () => (referenceId = p.id) }))" />
-              <button type="button" class="act-btn" :aria-label="ui('对准')" :disabled="busy || anchor === null" @click="align">{{ ui('对准') }}</button>
-            </div>
+          <div v-if="canAlign" ref="alignment" class="gx-block gx-sync" :class="{ pending: anchor !== null }">
+            <h3 class="gx-row"><span>{{ ui('用轨迹校时') }}</span><span class="gx-num">{{ anchorLabel || ui('在轨迹上点选') }}</span></h3>
+            <button v-if="record !== null && anchor === null && estimate" type="button" class="act-btn"
+              :aria-label="ui('用 {0} 核对快慢', recordTime(record))" @click="anchor = record">{{ ui('用 {0} 核对快慢', recordTime(record)) }}</button>
+            <template v-if="anchor !== null && timeline">
+              <div class="gx-align">
+                <img v-if="timeline.photo.thumbnailUrl" :src="timeline.photo.thumbnailUrl" alt="" />
+                <span>{{ stamp(timeline.photo.dateTaken) }}</span>
+              </div>
+              <span class="gx-hint" aria-live="polite">{{ proposedLabel }}</span>
+              <button v-if="proposal" type="button" class="act-btn" :aria-label="ui('应用到整台相机')" :disabled="busy" @click="align">{{ ui('应用到整台相机') }}</button>
+            </template>
           </div>
 
           <div class="gx-block">
@@ -133,7 +154,7 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { isEnglish, photoCountText, ui } from '../../../composables/uiText'
 import { usePhotosStore, type Photo } from '../../../stores/photos'
-import { firstAt, GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
+import { trackNeighbors, GpxError, type GpxErrorCode, type GpxTrack } from '../../../utils/gpx'
 import { readGpx } from '../../../utils/gpxFile'
 import { alignClock, cameraKey, hasReliableTime, keepReady, trackPhotos, matchPhoto, photoInstant, reviewPhotos, zoneOf, type CameraClock, type PhotoMatch, type SkipReason } from '../../../utils/gpxPhotos'
 import { instantWallTime, localWallTime, parseOffsetMinutes, photoDayKey } from '../../../utils/localDay'
@@ -189,7 +210,8 @@ async function onFile(e: Event) {
   select(new Set())
   clocks.clear()
   cameraId.value = ''
-  referenceIds.clear()
+  adjusting.value = false
+  record.value = null
   limit.value = 2
   message.value = ''
   fileError.value = null
@@ -254,7 +276,10 @@ const cameraIds = computed(() => new Set(cameras.value.length > 1 ? photos.value
 function chooseCamera(key: string) {
   cameraId.value = key
   const first = review.value.ordered.find(p => cameraKey(p) === key)
-  if (first) stage.value?.reveal(first.id)
+  if (first) {
+    stage.value?.viewPhoto(first.id)
+    stage.value?.reveal(first.id)
+  }
 }
 watch(cameras, list => {
   if (!camera.value) cameraId.value = (list.find(c => c.needsZone) ?? list.find(c => c.enabled))?.key ?? ''
@@ -321,8 +346,8 @@ function resultText(p: Photo, m: PhotoMatch | null | undefined) {
   if (m?.ok === false && m.why === 'placed' && savedIds.value.has(p.id)) return ui('已填')
   if (m?.ok === false && m.why === 'gap' && track.value) {
     const tr = track.value
-    const i = firstAt(tr, photoInstant(p, clockOf(p))!)
-    return ui('记录间隔 {0} 秒，超出限制', Math.ceil((tr.t[tr.order[i]] - tr.t[tr.order[i - 1]]) / 1000))
+    const { before, after } = trackNeighbors(tr, photoInstant(p, clockOf(p))!)
+    if (before !== null && after !== null) return ui('记录间隔 {0} 秒，超出限制', Math.ceil((tr.t[after] - tr.t[before]) / 1000))
   }
   if (!m) return ''
   if (m.ok === false) return ui(REASONS[m.why])
@@ -351,7 +376,11 @@ const tiles = computed<PlacePhoto[]>(() => review.value.ordered.map((p) => {
 
 // 轨迹的时间按照片的时区显示，方便和相机上的钟点对照
 const shownZone = computed(() => {
-  const p = reference.value ?? photos.value.find((x) => hasReliableTime(x) && zoneOf(x, clockOf(x)))
+  const current = viewed.value
+  const zone = current && zoneOf(current, clockOf(current))
+  if (zone) return zone
+  const p = photos.value.find(x => cameraKey(x) === cameraId.value && hasReliableTime(x) && zoneOf(x, clockOf(x)))
+    ?? photos.value.find(x => hasReliableTime(x) && zoneOf(x, clockOf(x)))
   return (p && zoneOf(p, clockOf(p))) || '+00:00'
 })
 const zoneStart = computed(() => {
@@ -360,50 +389,137 @@ const zoneStart = computed(() => {
   return ZONES.reduce((best, zone) => distance(zone) < distance(best) ? zone : best)
 })
 const trackWall = (ms: number) => instantWallTime(new Date(ms).toISOString(), shownZone.value)!
+const trackDay = (d: Date) => `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())}`
 const trackRange = computed(() => {
   const x = track.value
   if (!x) return ''
   const first = trackWall(x.t[x.order[0]]), last = trackWall(x.t[x.order[x.order.length - 1]])
-  const day = (d: Date) => `${d.getUTCFullYear()}/${pad(d.getUTCMonth() + 1)}/${pad(d.getUTCDate())}`
-  const end = day(first) === day(last) ? '' : day(last) + ' '
-  return `${day(first)}  ${clockText(first, false)} – ${end}${clockText(last, false)} UTC${shownZone.value}`
+  const end = trackDay(first) === trackDay(last) ? '' : trackDay(last) + ' '
+  return `${trackDay(first)}  ${clockText(first, false)} – ${end}${clockText(last, false)} UTC${shownZone.value}`
 })
 
-// ---- 对准：让参照照片正好落在点选的轨迹点上，算出这台相机快慢多少 ----
+// 三行只读同一张照片的匹配结果。查看记录与待确认的校时点分开保存。
+type TimelineRow = { kind: 'before' | 'photo' | 'after'; index: number | null; time: string; label: string; available: boolean }
+const viewed = computed(() => {
+  const id = stage.value?.wanted
+  return id ? photos.value.find(p => p.id === id) : undefined
+})
+const timelineEl = ref<HTMLElement | null>(null)
+const record = ref<number | null>(null)
 const anchor = ref<number | null>(null)
+const adjusting = ref(false)
+const controls = ref<HTMLElement | null>(null)
 const alignment = ref<HTMLElement | null>(null)
-watch(anchor, value => {
-  if (value !== null) alignment.value?.scrollIntoView({ block: 'nearest' })
-}, { flush: 'post' })
-const anchorLabel = computed(() => (track.value && anchor.value !== null ? clockText(trackWall(track.value.t[anchor.value]), manyDays.value) : ''))
-const references = computed(() => photos.value.filter(p => cameraKey(p) === camera.value?.key && photoInstant(p, clockOf(p)) != null))
-watch(references, list => { if (!list.length) anchor.value = null })
-const referenceIds = reactive(new Map<string, string>())
-const referenceId = computed({
-  get: () => referenceIds.get(cameraId.value),
-  set: (id: string) => referenceIds.set(cameraId.value, id),
+const adjustLabel = computed(() => ui(adjusting.value ? '收起校时' : '调整整台相机时间'))
+const showDay = computed(() => {
+  const t = track.value
+  return manyDays.value || !!t && trackDay(trackWall(t.t[t.order[0]])) !== trackDay(trackWall(t.t[t.order[t.order.length - 1]]))
 })
-const reference = computed(() => references.value.find(p => p.id === referenceId.value) ?? references.value[0])
-watch(() => stage.value?.wanted, id => {
-  if (id && references.value.some(p => p.id === id)) referenceId.value = id
-})
-function locate(id: string) {
-  const p = photos.value.find(p => p.id === id)
-  if (!p) return
-  const key = cameraKey(p)
-  if (cameras.value.some(c => c.key === key && c.enabled)) {
-    cameraId.value = key
-    referenceId.value = id
+const displayTime = (ms: number) => clockText(trackWall(ms), showDay.value)
+const recordTime = (i: number) => displayTime(track.value!.t[i])
+
+const timeline = computed(() => {
+  const photo = viewed.value, tr = track.value
+  if (!photo || !tr) return null
+  const clock = clockOf(photo)
+  const match = results.value.get(photo.id)
+  const at = match?.ok ? match.at : photoInstant(photo, clock)
+  const pair = at === null ? null : trackNeighbors(tr, at)
+  const side = (kind: 'before' | 'after'): TimelineRow => {
+    const index = pair?.[kind] ?? null
+    const earlier = kind === 'before'
+    if (at === null || index === null) {
+      const label = at === null ? ui('无法核对时间') : ui(earlier ? '没有更早的记录' : '没有更晚的记录')
+      return { kind, index, label, time: '—', available: false }
+    }
+    const seconds = Math.abs(tr.t[index] - at) / 1000
+    const label = ui(earlier ? '拍照前 {0} 秒' : '拍照后 {0} 秒', seconds < 1 ? '<1' : Math.round(seconds))
+    return { kind, index, label, time: recordTime(index), available: true }
   }
+  const original = hasReliableTime(photo) ? stamp(photo.dateTaken) : ''
+  const middle: TimelineRow = {
+    kind: 'photo', index: null, available: !!match?.ok || !!photoPoint(photo),
+    time: at === null ? original || '—' : displayTime(at),
+    label: match?.ok ? ui(pair?.exact ? '记录点' : '按时间估算') : resultText(photo, match),
+  }
+  return { photo, at, match, pair, original: clock?.seconds && at !== null ? original : '', rows: [side('before'), middle, side('after')] }
+})
+
+const estimate = computed<[number, number] | null>(() => {
+  const t = timeline.value, pair = t?.pair
+  return t?.match?.ok && pair && !pair.exact && pair.before !== null && pair.after !== null ? [pair.before, pair.after] : null
+})
+// 窄屏的时间轴在照片栏下方。把三行留在固定操作栏上方，同时露出地图中心。
+function revealTimeline() {
+  const el = timelineEl.value
+  if (!el) return
+  el.scrollIntoView({ block: window.matchMedia('(max-width: 760px)').matches ? 'end' : 'nearest' })
+}
+watch([timelineEl, () => viewed.value?.id], revealTimeline, { flush: 'post' })
+function showRow(row: TimelineRow) {
+  if (!row.available || !timeline.value) return
+  anchor.value = null
+  record.value = row.index
+  if (row.index === null) trackMap.value?.focusPhoto(timeline.value.photo.id, true)
+  else trackMap.value?.showRecord(row.index)
+  revealTimeline()
+}
+function resetReview() {
+  record.value = null
+  anchor.value = null
+}
+watch([() => viewed.value?.id, () => timeline.value?.at, () => timeline.value?.match?.ok, limit], resetReview)
+
+function followPhoto(id: string) {
+  resetReview()
+  const photo = photos.value.find(p => p.id === id)
+  if (!photo) return
+  const key = cameraKey(photo)
+  if (cameras.value.some(c => c.key === key && c.enabled)) cameraId.value = key
+}
+function focusPhoto(id: string) {
+  followPhoto(id)
+  trackMap.value?.focusPhoto(id)
+}
+function locate(id: string) {
+  followPhoto(id)
   void stage.value?.locate(id)
 }
+
+// 进入校时后仍需主动选原始记录、核对差值，并明确应用才能改整台相机的匹配时间。
+function toggleClock() {
+  adjusting.value = !adjusting.value
+  resetReview()
+}
+watch(controls, el => el?.scrollIntoView({ block: 'nearest' }), { flush: 'post' })
+// 只含已有地点的相机不可校时，查看它的照片时不展示上一台相机的设置。
+const canAdjust = computed(() => !!camera.value && (!viewed.value || camera.value.key === cameraKey(viewed.value)))
+const canAlign = computed(() => adjusting.value && canAdjust.value && !!timeline.value?.match?.ok)
+watch(anchor, value => {
+  if (value !== null) {
+    record.value = null
+    alignment.value?.scrollIntoView({ block: 'nearest' })
+  }
+}, { flush: 'post' })
+const anchorLabel = computed(() => (track.value && anchor.value !== null ? recordTime(anchor.value) : ''))
+const proposal = computed(() => {
+  const p = viewed.value
+  if (!canAlign.value || !p || !track.value || anchor.value === null || !camera.value) return null
+  return alignClock(p, camera.value.clock, track.value.t[anchor.value])
+})
+const proposedLabel = computed(() => {
+  const c = proposal.value
+  if (!c) return ui('相差超过 24 小时，无法对准')
+  if (!c.seconds) return ui('时间一致')
+  return ui(c.fast ? '相机快 {0}' : '相机慢 {0}', clockParts(c))
+})
+function clockParts(c: CameraClock) {
+  return UNITS.map((u, i) => [part(c, i), ui(u.label)] as const).filter(([n]) => n).map(([n, u]) => `${n} ${u}`).join(' ')
+}
 function align() {
-  const p = reference.value
-  if (!p || !track.value || anchor.value === null) return
-  const clock = clocks.get(cameraKey(p))!
-  const next = alignClock(p, clock, track.value.t[anchor.value])
-  message.value = next ? '' : ui('相差超过 24 小时，无法对准')
-  if (next) Object.assign(clock, next)
+  if (!camera.value || !proposal.value) return
+  Object.assign(camera.value.clock, proposal.value)
+  resetReview()
 }
 
 // ---- 保存与撤销 ----
@@ -450,7 +566,7 @@ function confirm() {
     })),
     clocks: cameras.value.filter(c => selectedCameras.has(c.key)).flatMap((c) => {
       const bits = [selectedZones.has(c.key) && c.clock.zone ? `UTC${c.clock.zone}` : '', c.clock.seconds
-        ? ui(c.clock.fast ? '快' : '慢') + ' ' + UNITS.map((u, i) => [part(c.clock, i), ui(u.label)] as const).filter(([n]) => n).map(([n, u]) => `${n} ${u}`).join(' ') : ''].filter(Boolean)
+        ? ui(c.clock.fast ? '快' : '慢') + ' ' + clockParts(c.clock) : ''].filter(Boolean)
       return bits.length ? [`${c.name}${isEnglish.value ? ': ' : '：'}${bits.join(isEnglish.value ? ', ' : '，')}`] : []
     }),
   }
@@ -548,8 +664,23 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-camera svg, .gx-cap svg { display: inline-block; vertical-align: -.18em; margin-right: 4px; }
 .gx-main :deep(button:focus-visible) { outline: 2px solid var(--ui-text-highlighted); outline-offset: -2px; }
 .gx-right { padding: 12px 6px 12px 12px; }
-.gx-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; display: flex; flex-direction: column; gap: 26px; padding-right: 2px; }
-.gx-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.gx-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; display: flex; flex-direction: column; gap: 18px; padding-right: 2px; }
+.gx-block { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.gx-timeline { display: grid; gap: 4px; position: relative; }
+.gx-timeline::before { content: ''; position: absolute; inset: 30px auto 30px 28px; width: 2px; background: var(--ui-border-accented); pointer-events: none; }
+.gx-record {
+  position: relative; display: grid; align-items: center; text-align: left; gap: 2px 10px; grid-template-columns: 40px minmax(0, 1fr);
+  background: transparent; color: inherit; font: inherit; border: 1px solid transparent; padding: 8px; border-radius: 9px;
+  font-variant-numeric: tabular-nums; line-height: 1.4;
+}
+.gx-record span { color: var(--ui-text-muted); font-size: var(--sd-fs-cap); }
+button.gx-record { cursor: pointer; }
+button.gx-record:hover { background: var(--pe-hover); }
+.gx-record[aria-pressed=true] { background: var(--pe-on); border-color: #488ee7; }
+.gx-record img, .gx-record i { grid-row: 1 / 3; justify-self: center; width: 40px; height: 40px; border-radius: 6px; object-fit: cover; }
+.gx-record i { width: 11px; height: 11px; background: #00857b; border: 2px solid var(--pe-panel); border-radius: 50%; }
+div.gx-record i { background: var(--ui-text-muted); }
+.gx-adjust, .gx-sync .act-btn { flex: none; min-height: 34px; height: auto; white-space: normal; }
 .gx-block > :deep(.seg) { width: 100%; }
 .gx-block > :deep(.seg .seg-btn) { flex: 1; padding-inline: 4px; white-space: nowrap; }
 .gx-main h3 { margin: 0; font-size: var(--sd-fs-body); font-weight: 600; color: var(--ui-text-muted); }
@@ -581,8 +712,6 @@ html.dark .gx-empty svg { color: #6fcfc7; }
 .gx-sync.pending .gx-num { padding: 2px 6px; border-radius: 6px; background: #006c64; color: white; }
 .gx-hint { color: var(--ui-text); line-height: 1.4; font-size: var(--sd-fs-cap); }
 .gx-align img { width: 48px; height: 36px; border-radius: 6px; object-fit: cover; }
-.gx-align .gx-select { flex: 1; min-width: 0; }
-.gx-align .gx-select :deep(.rm-btn) { padding-inline: 6px; gap: 2px; white-space: normal; }
 .gx-result { display: grid; gap: 4px; flex: none; padding-right: 8px; font-variant-numeric: tabular-nums; color: var(--ui-text-muted); }
 .gx-result strong { font-size: var(--sd-fs-section); font-weight: 600; color: var(--ui-text-highlighted); }
 .gx-removed { color: var(--pe-gold); }
@@ -612,12 +741,19 @@ html.dark .gx-empty svg { color: #6fcfc7; }
   .gx-camera .gx-num { font-size: var(--sd-fs-cap); color: var(--ui-text-muted); }
 }
 @media (max-width: 760px) {
-  .gx-main { scroll-padding-bottom: 64px; }
+  .gx-main { scroll-padding-bottom: 84px; }
   .gx-main :deep(.pe-mid) { height: auto; }
   .gx-main :deep(.pe-map-frame) { flex: none; height: 240px; }
   .gx-main :deep(.pe-map-frame.expanded) { height: min(440px, 62dvh); }
-  .gx-main :deep(.pe-grid) { flex: none; overflow: visible; }
+  .gx-main :deep(.pe-grid) {
+    flex: none; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 128px;
+    overflow: auto hidden; scrollbar-gutter: auto; scrollbar-width: thin;
+  }
   .gx-scroll { overflow: visible; gap: 16px; padding: 12px; }
+  .gx-record { min-height: 42px; padding-block: 4px; grid-template-columns: 40px auto 1fr; gap: 6px; }
+  .gx-record img, .gx-record i { grid-row: 1; }
+  .gx-record img { width: 32px; height: 32px; }
+  .gx-record span { text-align: right; }
   .gx-file { margin: 0; padding: 0; }
   .gx-file .gx-row { margin-top: 0; }
   .gx-right, .gx-result { display: contents; }
@@ -625,5 +761,11 @@ html.dark .gx-empty svg { color: #6fcfc7; }
   .gx-footer :deep(.pe-save-row) { position: static; width: 90px; }
   .gx-footer :deep(.pe-err), .gx-saved, .gx-removed { width: 100%; }
   .gx-result strong { font-size: var(--sd-fs-name); }
+}
+@media (max-width: 760px) and (max-height: 690px) {
+  .gx-main :deep(.pe-map-frame:not(.expanded)) { height: 178px; }
+  .gx-main :deep(.pe-grid) { grid-auto-columns: 110px; }
+  .gx-main :deep(.pe-count-row) { height: 36px; }
+  .gx-scroll { padding-top: 6px; }
 }
 </style>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { GpxError, MAX_GPX_POINTS, matchTrack, parseGpx } from '../../web/src/utils/gpx'
+import { GpxError, MAX_GPX_POINTS, matchTrack, parseGpx, trackNeighbors } from '../../web/src/utils/gpx'
 import { trackGeometry } from '../../web/src/components/gallery/gpx/trackLayers'
 import { alignClock, cameraKey, hasReliableTime, keepReady, matchPhoto, reviewPhotos, trackPhotos, type CameraClock } from '../../web/src/utils/gpxPhotos'
 import { timeMayBeFromName } from '../src/services/captureTime'
@@ -18,6 +18,43 @@ const why = (xml: string, s: number, limit?: number) => { const m = at(xml, s, l
 const code = (c: string) => (e: unknown) => e instanceof GpxError && e.code === c
 
 describe('地图轨迹', () => {
+  it('转弯只改变线形，逐点通过原坐标，不越出相邻点范围，不跨断段，也不改变估算', () => {
+    const track = parseGpx(gpx(
+      seg(pt(0, 10, 20), pt(30, 10.001, 20.0002), pt(60, 10.0011, 20.001), pt(90, 10.0008, 20.002)),
+      seg(pt(91), pt(100), pt(300), pt(330)),
+    ))
+    const raw = Array.from(track.order, i => [track.lng[i], track.lat[i]])
+    const match = () => matchTrack(track, T0 + 45_000, 2 * MIN)
+    const before = match()
+    const [points, line] = trackGeometry(track, 2 * MIN).features.map(f => f.geometry)
+    assert.ok(points.type === 'MultiPoint' && line.type === 'MultiLineString')
+    assert.deepEqual(points.coordinates, raw)
+    assert.deepEqual(line.coordinates.slice(1), [raw.slice(4, 6), raw.slice(6)])
+    const turn = line.coordinates[0]
+    assert.ok(turn.length > 4)
+    let j = 0
+    for (const p of turn) {
+      if (p[0] === raw[j][0] && p[1] === raw[j][1]) { j++; continue }
+      assert.ok(j > 0 && j < 4)
+      for (const k of [0, 1]) {
+        const a = raw[j - 1][k], b = raw[j][k]
+        assert.ok(p[k] >= Math.min(a, b) && p[k] <= Math.max(a, b))
+      }
+    }
+    assert.equal(j, 4)
+    assert.deepEqual(match(), before)
+    assert.deepEqual(match(), { ok: true, lat: 10.00105, lng: 20.0006, before: 15_000, after: 15_000 })
+    assert.deepEqual(trackNeighbors(track, T0 + 45_000), { before: 1, after: 2, exact: false })
+  })
+  it('长轨迹限制显示顶点总量，实测点仍全部保留', () => {
+    const n = 20_000
+    const t = parseGpx(gpx(seg(Array.from({ length: n }, (_, i) => pt(i, 10 + Math.sin(i) / 10000)).join(''))))
+    const [points, lines] = trackGeometry(t, 2 * MIN).features.map(f => f.geometry)
+    assert.ok(points.type === 'MultiPoint' && lines.type === 'MultiLineString')
+    assert.equal(points.coordinates.length, n)
+    assert.equal(lines.coordinates.length, 1)
+    assert.ok(lines.coordinates[0].length > n && lines.coordinates[0].length <= n + MAX_GPX_POINTS)
+  })
   it('分段、超时和异常速度处不连线，单点保留，图层没有时间和照片资料', () => {
     const track = parseGpx(gpx(seg(pt(0), pt(30), pt(200), pt(210)), seg(pt(220), pt(221, 40))))
     const data = trackGeometry(track, 2 * MIN)
@@ -65,6 +102,17 @@ describe('读取 GPX', () => {
 
 describe('按时间匹配', () => {
   const line = gpx(seg(pt(0), pt(60), pt(120), pt(420)))
+  it('时间轴按真实时刻找严格相邻记录，缺一侧留空，断点可查但不可估算', () => {
+    const t = parseGpx(gpx(seg(pt(420)), seg(pt(0), pt(60), pt(60), pt(120))))
+    const around = (s: number) => trackNeighbors(t, T0 + s * 1000)
+    assert.deepEqual(around(-1), { before: null, after: 1, exact: false })
+    assert.deepEqual(around(60), { before: 1, after: 4, exact: true })
+    assert.deepEqual(around(60.1), { before: 3, after: 4, exact: false })
+    assert.deepEqual(around(180), { before: 4, after: 0, exact: false })
+    assert.deepEqual(around(421), { before: 0, after: null, exact: false })
+    assert.deepEqual(matchTrack(t, T0 + 180_000, 2 * MIN), { ok: false, why: 'break' })
+    assert.equal(why(line, 180), 'gap')
+  })
   it('正好落在记录点上用记录点，之间按时间比例估算，并给出前后相隔', () => {
     assert.deepEqual(at(line, 60), { ok: true, lat: 10.0006, lng: 20.0006, before: 0, after: 0 })
     assert.deepEqual(at(line, 75), { ok: true, lat: 10.00075, lng: 20.00075, before: 15_000, after: 45_000 })

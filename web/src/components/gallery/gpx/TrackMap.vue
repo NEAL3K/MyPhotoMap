@@ -51,6 +51,8 @@ const props = defineProps<{
   cameraIds: Set<string>
   limitMs: number
   canAlign: boolean
+  record: number | null
+  estimate: [number, number] | null
   /** 点选的轨迹点显示什么时间 */
   anchorLabel: string
 }>()
@@ -123,18 +125,23 @@ function locate(id: string) {
   emit('locate', id)
 }
 
-function focusPhoto(id: string) {
+function look(lng: number, lat: number, zoom: number) {
+  const m = map.value
+  if (m) m.easeTo({ center: [lng, lat], zoom: Math.max(zoom, m.getZoom()), duration: document.documentElement.dataset.motion === 'low' ? 0 : 300 })
+}
+
+function focusPhoto(id: string, fromTimeline = false) {
   anchor.value = null
-  overlap.value = []
+  if (!fromTimeline || id !== focused.value) overlap.value = []
   below.value = false
   const spot = props.spots.find(s => s.id === id)
   focused.value = spot?.id ?? ''
-  const m = map.value
-  if (spot && m) {
-    m.easeTo({ center: [spot.lng, spot.lat], zoom: Math.max(15, m.getZoom()), duration: document.documentElement.dataset.motion === 'low' ? 0 : 350 })
-  }
+  if (spot) look(spot.lng, spot.lat, fromTimeline ? 16.8 : 15)
 }
-defineExpose({ focusPhoto })
+function showRecord(i: number) {
+  look(props.track.lng[i], props.track.lat[i], 16.8)
+}
+defineExpose({ focusPhoto, showRecord })
 
 function draw() {
   const el = canvas.value
@@ -153,6 +160,15 @@ function draw() {
   const m = map.value
   if (!m) return
   const project = (lng: number, lat: number) => m.project([lng, lat])
+  const projectRecord = (i: number) => project(track.lng[i], track.lat[i])
+  // 曲线仅供浏览。核对照片时用虚线标出实际参与估算的原始线段。
+  if (props.estimate && anchor.value === null) {
+    const [a, b] = props.estimate.map(projectRecord)
+    c.save()
+    c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y)
+    c.setLineDash([4, 4]); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke()
+    c.restore()
+  }
   const dot = (cx: number, cy: number, r: number, color: string) => {
     c.beginPath(); c.arc(cx, cy, r + 2, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill()
     c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = color; c.fill()
@@ -181,7 +197,12 @@ function draw() {
       }
     }
   }
-  if (active.value) {
+  if (props.record !== null && anchor.value === null) {
+    const { x, y } = projectRecord(props.record)
+    c.beginPath(); c.arc(x, y, 8, 0, Math.PI * 2)
+    c.strokeStyle = '#fff'; c.lineWidth = 5; c.stroke()
+    c.strokeStyle = '#1266e6'; c.lineWidth = 3; c.stroke()
+  } else if (active.value && anchor.value === null) {
     const { x, y } = project(active.value.lng, active.value.lat)
     if (x >= 0 && x <= w && y >= 0 && y <= h) {
       const pad = nearby.value.length > 1 ? 68 : 34
@@ -282,7 +303,8 @@ function ensureRoute() {
   if (m && !m.getSource('pm-gpx') && m.isStyleLoaded()) updateRoute()
 }
 watch(geometry, () => { if (map.value?.getSource('pm-gpx')) updateRoute() })
-watch([canvas, focused, overlap, anchor, () => props.spots, () => props.picked, () => props.anchorLabel, () => mode.value], draw, { flush: 'post' })
+watch([canvas, focused, overlap, anchor, () => props.spots, () => props.picked, () => props.anchorLabel,
+  () => props.record, () => props.estimate, () => mode.value], draw, { flush: 'post' })
 onBeforeUnmount(() => bind(null))
 </script>
 
