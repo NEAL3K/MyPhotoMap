@@ -824,17 +824,28 @@ function loadIndex(scope?: ReadonlySet<string>): FaceIndex {
     else add(photoNot, e.photoId, id)
   }
 
+  // 对不上的人工记录仍占一张照片。待复核时暂不把同图的新脸自动编入其他组。
+  const reviewing = new Set<string>()
+  for (const m of db.prepare(
+    `SELECT m.photoId, m.personId, m.lost FROM face_marks m WHERE m.personId IS NOT NULL AND m.x IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.markId=m.id AND f.model=?)`,
+  ).all(model) as { photoId: string; personId: number; lost: number }[]) {
+    if (m.lost) reviewing.add(m.photoId)
+    const owner = root(m.personId)
+    if (owner !== null) add(photoNot, m.photoId, owner)
+  }
+
   const nodes: FaceNode[] = faces.map((f) => {
     const person = root(f.personId)
     const own = f.markId === null ? undefined : not.get(f.markId)
     const all = photoNot.get(f.photoId)
-    const fixed = person !== null || (scope !== undefined && !scope.has(f.photoId))
+    const fixed = person !== null || reviewing.has(f.photoId) || (scope !== undefined && !scope.has(f.photoId))
     return { id: f.id, photoId: f.photoId, vec: vecs.get(f.id)!, owner: person ?? root(f.auto), fixed, not: own && all ? new Set([...own, ...all]) : (own ?? all ?? null) }
   })
   // 确认过、但这个模型下还没有对应的脸（还没重新分析到、位置对不上、分析结果清掉了）：仍用它的特征认人
   const loose = db.prepare(
     `SELECT m.id, m.photoId, m.personId, m.embedding FROM face_marks m
-     WHERE m.personId IS NOT NULL AND m.model = ? AND m.embedding IS NOT NULL AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.markId = m.id AND f.model = m.model)`,
+     WHERE m.personId IS NOT NULL AND m.lost = 0 AND m.model = ? AND m.embedding IS NOT NULL AND NOT EXISTS (SELECT 1 FROM faces f WHERE f.markId = m.id AND f.model = m.model)`,
   ).all(model) as { id: number; photoId: string; personId: number; embedding: Buffer }[]
   for (const m of loose) {
     const id = root(m.personId)
@@ -912,8 +923,8 @@ function targetsOf(op: Op, refs: unknown): Target[] {
   return [...new Set(refs)].map((ref) => {
     const m = typeof ref === 'string' ? refPattern.exec(ref) : null
     if (!m) throw new ApiError(400, '请先选择人脸')
-    const face = db.prepare(`SELECT id, photoId, markId, personId FROM faces WHERE ${m[1] === 'f' ? 'id = ?' : 'markId = ? AND model = ?'}`)
-      .get(...(m[1] === 'f' ? [Number(m[2])] : [Number(m[2]), model])) as { id: number; photoId: string; markId: number | null; personId: number | null } | undefined
+    const face = db.prepare(`SELECT id, photoId, markId, personId FROM faces WHERE ${m[1] === 'f' ? 'id' : 'markId'} = ? AND model = ?`)
+      .get(Number(m[2]), model) as { id: number; photoId: string; markId: number | null; personId: number | null } | undefined
     const markId = m[1] === 'm' ? Number(m[2]) : face?.markId
     if (markId) {
       const mark = db.prepare('SELECT id, photoId, personId FROM face_marks WHERE id = ?').get(markId) as { id: number; photoId: string; personId: number | null } | undefined
@@ -967,7 +978,7 @@ export function assignFaces(refs: unknown, to: Destination): Promise<OpResult> {
     const marks = ids.map(() => '?').join(',')
     const others = db.prepare(`SELECT id, x, lost FROM face_marks WHERE photoId = ? AND id <> ? AND personId IN (${marks})`)
     const allow = db.prepare(`DELETE FROM face_exclusions WHERE markId = ? AND personId IN (${marks})`)
-    const rivals = db.prepare(`SELECT id FROM faces WHERE photoId = ? AND markId IS NOT ? AND personId IN (${marks})`).pluck()
+    const rivals = db.prepare(`SELECT id FROM faces WHERE model = ? AND photoId = ? AND markId IS NOT ? AND personId IN (${marks})`).pluck()
     const now = new Date().toISOString()
     const sources = new Set<number>()
     let skipped = 0
@@ -975,7 +986,7 @@ export function assignFaces(refs: unknown, to: Destination): Promise<OpResult> {
     for (const t of targets) {
       const same = others.all(t.photoId, t.id, ...ids) as { id: number; x: number | null; lost: number }[]
       // 照片里已经有这个人：自动归入的也算，不把它挤走
-      if (same.some((o) => o.x !== null && !o.lost) || rivals.get(t.photoId, t.id, ...ids) !== undefined) {
+      if (same.some((o) => o.x !== null && !o.lost) || rivals.get(getFaceModel(), t.photoId, t.id, ...ids) !== undefined) {
         skipped++
         continue
       }
@@ -1439,8 +1450,11 @@ export function forgetVectors(): void {
 }
 
 /** 清掉自动分析、分组的结果；主人整理过的人物都留着 */
-export function clearAnalysis(): void {
-  getDB().exec('DELETE FROM faces; DELETE FROM face_scans')
+export function clearAnalysis(provider?: 'mt'): void {
+  const where = provider === 'mt' ? " WHERE model NOT LIKE 'ai:%' AND model NOT LIKE 'pending:ai:%'" : ''
+  getDB().transaction(() => {
+    getDB().exec(`DELETE FROM faces${where}; DELETE FROM face_scans${where}`)
+  })()
   forgetVectors()
   broadcastEvent({ type: 'people-changed' })
 }

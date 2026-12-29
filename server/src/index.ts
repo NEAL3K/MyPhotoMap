@@ -34,6 +34,7 @@ import { peopleRouter } from './routes/people'
 import { aiRouter } from './routes/ai'
 import { resumeAi, suspendAi, watchAi } from './services/ai'
 import { resumeFaceTask } from './services/faceTask'
+import { registerPeopleAi } from './services/peopleAi'
 import { upgradeHistory } from './services/people'
 import { purgeDeletedPhotos } from './services/deletedPhotos'
 import { initWebSocketServer, broadcastEvent } from './services/websocket'
@@ -61,6 +62,7 @@ try {
   }
   migrateCacheNaming()
   upgradeHistory()
+  registerPeopleAi()
 } catch (e) {
   if (!(e instanceof UpgradeBlockedError)) throw e
   upgradeBlocked = e.message

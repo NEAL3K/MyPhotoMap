@@ -15,7 +15,7 @@
               <span class="state" role="status" v-tooltip.overflow="failure">{{ failure }}</span>
               <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('重试') }}</button>
             </template>
-            <template v-else-if="!status.enabled">
+            <template v-else-if="!status.enabled && status.ai?.mode !== 'off'">
               <span class="state">{{ ui('识别已暂停') }}</span>
               <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('继续识别') }}</button>
             </template>
@@ -63,7 +63,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { dialogKeys } from '../../composables/dialogKeys'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
-import { refreshStatus, usePeople, usePeopleActions, usePeopleList } from '../../composables/people'
+import { manageFacePlan, refreshStatus, usePeople, usePeopleActions, usePeopleList } from '../../composables/people'
 import { openSettings, peopleTarget } from '../../composables/settingsControl'
 import { isActive, useTasks } from '../../composables/tasks'
 import { ui } from '../../composables/uiText'
@@ -99,7 +99,7 @@ const hidden = computed(() => known.value.filter((p) => p.hidden))
 const historyOpen = ref(false)
 
 // 还没识别过，也没有人物
-const fresh = computed(() => !!status.value && !status.value.enabled && !status.value.hasFaces && !status.value.counts.people)
+const fresh = computed(() => !!status.value && !status.value.ai && !status.value.enabled && !status.value.hasFaces && !status.value.counts.people)
 
 // ---- 正在看哪里：总览、一个人，或从菜单打开的零散人脸和已隐藏的人物 ----
 type Place = 'all' | 'loose' | 'hidden'
@@ -207,12 +207,19 @@ const openPhoto = (face: FaceItem, faces: FaceItem[]) => openIn(face.photoId, fa
 
 // ---- 识别的进度 ----
 const { tasks } = useTasks()
-const running = computed(() => tasks.value.find((t) => t.kind === 'faces' && isActive(t)))
+const running = computed(() => {
+  const s = status.value
+  if (!s?.ai) return tasks.value.find(t => t.kind === 'faces' && isActive(t))
+  return s.ai.status === 'running' || s.ai.status === 'queued'
+    ? { status: s.ai.status, processed: s.analysed + s.failed, total: s.total } : undefined
+})
 const progress = computed(() => {
   const t = running.value
   return !t || t.status === 'queued' ? ui('排队中') : t.total ? ui('正在识别 {0} / {1}', t.processed, t.total) : ui('准备中…')
 })
 const failure = computed(() => {
+  const ai = status.value?.ai
+  if (ai) return ai.status === 'failed' ? displayError(ai.error || ui('未知错误')) : ''
   const last = tasks.value.find((t) => t.kind === 'faces')
   return status.value?.enabled && last?.status === 'failed' ? displayError(last.error || ui('未知错误')) : ''
 })
@@ -230,7 +237,9 @@ async function act(work: () => Promise<unknown>): Promise<string> {
     busy.value = false
   }
 }
+const manage = () => manageFacePlan(text => notify(text, true))
 async function resume() {
+  if (status.value?.ai && !status.value.connected) return manage()
   if (!status.value?.connected) return openSettings('people', 'address')
   const failed = await act(() => startPeople())
   if (failed) notify(failed, true)
@@ -248,13 +257,14 @@ const menuItems = computed<RowMenuItem[]>(() => {
   if (s.counts.loose && place.value !== 'loose') items.push({ label: ui('零散人脸'), action: () => open('loose') })
   if (s.counts.hidden && place.value !== 'hidden') items.push({ label: ui('已隐藏的人物'), action: () => open('hidden') })
   if (items.length) items.push({ divider: true })
-  if (s.connected) items.push({ label: ui('识别范围'), action: () => { scoping.value = true } })
+  if (s.ai) items.push({ label: 'MyPhotoMap AI', action: manage })
+  else if (s.connected) items.push({ label: ui('识别范围'), action: () => { scoping.value = true } })
   if (running.value) items.push({ label: ui('暂停识别'), action: pause })
-  if (s.connected && s.hasFaces && !running.value) items.push({ label: ui('重新识别'), action: () => openAsk('again') })
+  if (s.connected && s.hasFaces && !running.value && (!s.ai || (s.ai.mode === 'eager' && !s.switching))) items.push({ label: ui('重新识别'), action: () => openAsk('again') })
   items.push({ label: ui('识别服务'), action: () => openSettings('people') })
   const names = !!s.head || known.value.some((p) => p.name)
-  if (s.hasFaces || names) items.push({ divider: true })
-  if (s.hasFaces) items.push({ label: ui('清除识别结果'), action: () => openAsk('faces') })
+  if ((s.hasFaces && !s.ai) || names) items.push({ divider: true })
+  if (s.hasFaces && !s.ai) items.push({ label: ui('清除识别结果'), action: () => openAsk('faces') })
   if (names) items.push({ label: ui('清除人物'), danger: true, action: () => openAsk('names') })
   return items
 })
@@ -268,7 +278,7 @@ function openAsk(what: Ask) {
 }
 const ask = computed(() =>
   asking.value === 'again'
-    ? { title: ui('重新识别所选范围？'), message: ui('名字和整理过的人物会保留。'), confirm: ui('重新识别'), run: analyseAgain }
+    ? { title: ui('重新识别所选范围？'), message: status.value?.ai ? ui('将重新识别所选范围内的 {0} 张照片。名字和整理过的人物会保留。', status.value.total) : ui('名字和整理过的人物会保留。'), confirm: ui('重新识别'), run: analyseAgain }
     : asking.value === 'faces'
       ? { title: ui('清除识别结果？'), message: ui('识别会暂停。名字和整理过的人物会保留。'), confirm: ui('清除'), run: () => clearPeople('faces') }
       : { title: ui('清除所有人物？'), message: ui('名字、所有整理和操作历史都会删除，人物重新自动分组，无法恢复。照片不受影响。'), confirm: ui('清除'), run: () => clearPeople('names') })

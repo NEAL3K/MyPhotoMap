@@ -7,7 +7,7 @@
           <button type="button" class="lost-photo" :aria-label="ui('查看照片')" @click="emit('open', f, lost)">
             <img :src="thumbOf(f.photoId)" alt="" loading="lazy" decoding="async" />
           </button>
-          <p>{{ f.lost ? ui('照片有变化，还有「{0}」吗？', f.lost) : ui('照片有变化，还有这个人吗？') }}</p>
+          <p>{{ f.lost ? ui('照片里有「{0}」吗？', f.lost) : ui('照片里有这个人吗？') }}</p>
           <button type="button" class="act-btn" :disabled="busy" @click="settle(f.ref, false)">{{ ui('没有') }}</button>
           <button type="button" class="act-btn" :disabled="busy" @click="settle(f.ref, true)">{{ ui('有') }}</button>
         </li>

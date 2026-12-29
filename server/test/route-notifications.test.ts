@@ -29,10 +29,16 @@ const { setPreviewMode } = await import('../src/services/librarySettings')
 const { fillPlaces } = await import('../src/services/placeFill')
 const { createFavorite } = await import('../src/services/favoritePlaces')
 const { getToken } = await import('../src/services/runtime')
+const { peopleModule, faceTask, faceModelKey } = await import('../src/services/peopleAi')
+const { registerAiModule } = await import('../src/services/ai')
+const { photo, saveJob, writeResult } = await import('../src/services/ai/store')
+const { stageFaces } = await import('../src/services/faceResults')
+const { model: faceModel } = await import('./people-fixture')
 const { saveFaceService } = await import('../src/services/faceClient')
 const { addPhotoPerson, assignFaces, mergePeople, renamePerson, undoOp } = await import('../src/services/people')
 
 prepareDB()
+registerAiModule(faceTask, peopleModule)
 
 const MOUNTS: Record<string, string> = {
   albumBackdrop: '/api/album-backdrop-tuning',
@@ -114,7 +120,7 @@ const newRoot = slash(path.join(home.dir, 'moved'))
 /** 每个请求前把数据摆回原样：两趟旅行、一次展会，都在同一个图库里 */
 function seed() {
   const db = getDB()
-  db.exec('DELETE FROM ai_jobs; DELETE FROM ai_scopes')
+  db.exec('DELETE FROM ai_jobs; DELETE FROM ai_scopes; DELETE FROM face_scans')
   db.exec('DELETE FROM album_photos; DELETE FROM album_moves; DELETE FROM albums; DELETE FROM photos; DELETE FROM place_groups; DELETE FROM favorite_places; DELETE FROM dismissed_suggestions; DELETE FROM face_marks; DELETE FROM faces; DELETE FROM people; DELETE FROM people_ops; DELETE FROM people_steps; DELETE FROM settings')
   const g = db.prepare('INSERT INTO place_groups (id, lat, lng, anchorLat, anchorLng, autoName) VALUES (?, ?, ?, ?, ?, ?)')
   g.run(1, 31.23, 121.47, 31.23, 121.47, '外滩')
@@ -306,6 +312,23 @@ const CASES: Record<string, Case> = {
 
   // 识别服务用一个只会回答 pass 的本机假服务
   'PUT /api/people/service': PEOPLE(() => ({ url: '/api/people/service', body: { address: faceUrl, key: 'k' } }), post('/api/people/service', { address: 'http://example.com', key: 'k' })),
+  'POST /api/people/provider': {
+    sends: ['ai-changed', 'people-changed'],
+    ok: () => {
+      saveFaceService({ address: faceUrl, key: 'k' })
+      saveJob({ task: faceTask, mode: 'on-demand', model: faceModel, activeModel: faceModel, scopes: [], paused: false, error: null })
+      return { url: '/api/people/provider', body: { provider: 'mt', confirm: true } }
+    },
+    bad: post('/api/people/provider', { provider: 'mt' }),
+  },
+  'POST /api/people/photos/:id/recognize': PEOPLE(() => {
+    // 已有完成记录、仍待激活的命中，不需要读取原图。
+    saveJob({ task: faceTask, mode: 'on-demand', model: faceModel, activeModel: faceModel, scopes: [], paused: false, error: null })
+    const p = photo(PHOTO)!
+    writeResult(faceModel, p, Buffer.alloc(0), null)
+    stageFaces(PHOTO, faceModelKey(faceModel), p.fingerprint, { width: 400, height: 220, source: 'original' }, [])
+    return { url: `/api/people/photos/${PHOTO}/recognize` }
+  }, post('/api/people/photos/missing/recognize')),
   'POST /api/people/start': PEOPLE(() => {
     saveFaceService({ address: faceUrl, key: 'k' })
     return { url: '/api/people/start', body: { folders: [`${root}/none`] } }

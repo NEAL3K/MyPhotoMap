@@ -3,6 +3,12 @@ import { fetchStatus, redoOp, returnToOp, undoOp, type OpResult, type PeopleStat
 import { subscribeAppEvents, subscribePeopleEvents } from './appEvents'
 import { ui } from './uiText'
 
+/** 由统一的 AI 设置面板接收，独立运行人物窗口时也给出明确反馈。 */
+export function manageFacePlan(unavailable: (message: string) => void) {
+  const event = new CustomEvent('mpm-open-ai-settings', { cancelable: true, detail: { task: 'facial-recognition' } })
+  if (window.dispatchEvent(event)) unavailable(ui('此版本暂不提供 AI 设置'))
+}
+
 /** 人物识别的状态和变化通知：人物窗口、大图和设置共用同一份 */
 export const peopleStatus = ref<PeopleStatus | null>(null)
 export const peopleError = ref('')

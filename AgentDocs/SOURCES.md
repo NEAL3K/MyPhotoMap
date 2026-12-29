@@ -158,12 +158,13 @@
 | 操作和任务结果提示（文字、失败与警告是否手动关闭） | 文字：`tasks.ts` 的 `finishText`；显示：`web/src/composables/useNotice.ts` 的 `showResult`、`results`，由 `SettingsCenter.vue` 在窗口底部渲染 | 后台任务结束、图库窗口各项操作、取消任务、放进垃圾桶 | 行为：`task-result-state.test.ts` |
 | 两张脸算不算相近、几张才成一个人物、放开的脸归给谁 | `server/src/services/faceGroup.ts`：`MIN_SIMILARITY`、`MIN_FACES`、`CANDIDATE_SIMILARITY`、`AMBIGUOUS_MARGIN`（和主人分开过的两个人差不多像时不归）。`FacePlacer` 和 `people.ts` 的 `matchReleased` 共用 `FaceIndex.place`，后者只匹配合照里没有冲突的已有人物 | 识别任务、重新分组、「可能遗漏」、移出与取消排除、撤销与重做 | 行为：`people.test.ts` |
 | 一个人物里的脸按什么顺序排、哪个人物最像 | `faceGroup.ts` 的 `alikeOrder`（长相相近的连在一起，占多数的在前）、`people.ts` 的 `similarPeople` | 人物窗口的「人脸」、「移到…」和「合并人物」的选择框 | 行为：`people.test.ts` |
-| 原图改过或重新识别后，哪张脸是原来整理过的那张 | `faceGroup.ts` 的 `matchMarks`（原图没变看位置，变了看特征） | 识别任务 | 行为：`people.test.ts` |
+| 原图改过或重新识别后，哪张脸是原来整理过的那张 | `faceGroup.ts` 的 `matchMarks`（原图没变看位置，变了只看同模型特征，多个对应留待复核）。`faceResults.ts` 的 `bind` 只在结果生效时接回人工记录 | 识别任务 | 行为：`people.test.ts` |
 | 一张脸是谁、人物有几张照片、封面 | 整理过的归属 `face_marks.personId`，没有时用自动的 `faces.personId`，再经 `people.rootId`（合并后的人），由 `server/src/services/people.ts` 的 `listPeople`、`personDetail`、`photoFaces` 给出；张数按照片算，只算图库里还在的 | 人物窗口、查看器 | 行为：`people.test.ts` |
 | 有几位人物、隐藏了几位、有没有零散人脸 | `people.ts` 的 `peopleCounts`（与 `listPeople`、`listLoose` 同一条件） | 人物窗口的菜单、查看器要不要显示「人物」 | 行为：`people.test.ts` |
 | 要合并的人物有没有同时出现在一张照片里 | `people.ts` 的 `sharedPhotos`，合并时后端用同一结果拦下 | 人物窗口合并前 | 行为：`people.test.ts` |
-| 人物识别开没开、范围、进度（已识别 / 总数）、有没有填过识别服务 | `server/src/services/faceTask.ts` 的 `peopleStatus`，与识别任务、重新识别及分组共用 `scopeSql` 的照片范围 | 人物窗口、设置 → 人物识别、识别任务 | 行为：`people.test.ts` |
-| 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 人物识别、识别任务 | 行为：`face-client.test.ts` |
+| 人物识别开没开、范围、进度（已识别 / 总数）、有没有填过识别服务 | `server/src/services/peopleAi.ts` 的 `recognitionStatus`，MT 读 `faceTask.ts` 的 `peopleStatus` 和 `scopeSql`，MyPhotoMap AI 读 `aiLibrary.status()` 的人物计划。`photoRecognition` 用同一范围判断单张能否按需识别。`checkCoverage` 在提交计划和激活前检查范围是否覆盖 MT 已有结果。`recognitionStatus().aiAvailable` 标明人物模块是否接入 | 人物窗口、设置 → 人物识别、识别任务 | 行为：`people.test.ts` |
+| 人物服务与生效模型 | `people.ts` 的 `getFaceModel` 只指向已生效的结果。MyPhotoMap AI 的模型检查与分区用 `peopleAi.ts` 的 `checkModel` 和 `faceModelKey`。同名 MT 特征不得用于新服务。人物计划的 `ai-changed` 同步通知 `people-changed` | 设置、人物窗口、大图、识别与重新分组 | 行为：`people-ai.test.ts`、`route-notifications.test.ts` |
+| MT 识别服务地址是否允许、密钥是否有效、当前模型 | `server/src/services/faceClient.ts`：`normalizeFaceAddress`（只允许本机地址，不跟随重定向）、`checkFaceService`；密钥只在后端，接口只返回有没有 | 设置 → 人物识别、识别任务 | 行为：`face-client.test.ts` |
 | 大图里脸框和人物面板写什么名字 | `web/src/components/people/useViewerPeople.ts` 的 `faceLabel` | 脸框、人物面板 | — |
 | 人物操作是不是正在提交 | `web/src/composables/people.ts`：`peopleBusy`（各处共用，`releasePeople` 读到新状态、连点停下后才放开） | 人物窗口、大图人物面板 | 行为：`people-undo.test.ts` |
 | 操作历史里每一条写什么、现在有没有撤销、和哪条撤销或重做对应 | `people.ts` 的 `listHistory`、`historyFaces`；内容由 `describe` 在操作时写定，是否已撤销由 `undoneSql` 按 `people_op_links` 判断 | 人物窗口的「操作历史」 | 行为：`people.test.ts` |
