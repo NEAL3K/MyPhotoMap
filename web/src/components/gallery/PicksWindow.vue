@@ -74,7 +74,7 @@
       <PickDirectory v-model:query="query" :root="tree" :selected="current.key" @choose="choose" />
       <template #footer><button class="ds-btn" @click="directories = false">{{ ui('关闭') }}</button></template>
     </DialogShell>
-    <DialogShell v-if="location" class="pick-shell" :title="location.label" :width="520" @close="locationKey = ''">
+    <DialogShell v-if="location" class="pick-shell location-shell" :title="location.label" :width="520" @close="locationKey = ''">
       <div ref="fullPath" class="full-path" dir="ltr">{{ toDisplayPath(location.folder) }}</div>
       <template #footer>
         <button class="ds-btn" @click="locationKey = ''">{{ ui('关闭') }}</button>
@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
 .lib-top-right { flex-shrink: 0; }
 .act-btn { min-height: 32px; }
 .count { color: var(--sd-chrome-text); font-size: var(--sd-fs-body); font-variant-numeric: tabular-nums; }
-.duplicates { cursor: pointer; background: none; border: none; border-radius: 6px; color: var(--sd-chrome-text); font: inherit; font-size: 14px; padding: 3px 6px; }
+.duplicates { cursor: pointer; text-align: left; background: none; border: none; border-radius: 6px; color: var(--sd-chrome-text); font: inherit; font-size: 14px; padding: 3px 6px; }
 .duplicates:hover, .duplicates[aria-pressed=true] { background: var(--sd-chrome-hover); color: var(--sd-chrome-strong); }
 .duplicates[aria-pressed=true] { text-decoration: underline; text-underline-offset: 3px; }
 .picks-content { display: flex; }
@@ -297,6 +297,11 @@ onBeforeUnmount(() => {
 .pill { min-height: 34px; white-space: nowrap; }
 .pane button:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
 .full-path { user-select: text; overflow-wrap: anywhere; }
+.location-shell :deep(.ds-foot) { flex-wrap: wrap; }
+@media (max-width: 380px) {
+  .location-shell :deep(.ds-foot) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .location-shell .primary { grid-column: 1 / -1; }
+}
 .pick-shell .settings-dialog { --sd-ctl-h: 36px; }
 .pill.browse, .pill.clear-query { display: none; }
 @media (min-width: 641px) {
