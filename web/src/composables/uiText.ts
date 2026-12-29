@@ -101,6 +101,8 @@ export const translations = {
   '没有 Mapbox 密钥，地图不显示': 'A Mapbox token is required to show the map',
   '去设置': 'Open settings',
   '照片': 'Photos',
+  '照片群组，{0}': 'Photo group, {0}',
+  '查看第 {0} 张照片': 'View photo {0}',
   '照片群组': 'Photo group',
   '照片加载失败，请重试': 'Could not load photos. Try again.',
   '照片位置加载失败': 'Could not load photo locations',
