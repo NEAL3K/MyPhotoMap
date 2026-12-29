@@ -4,6 +4,7 @@ import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
 import { albumsText } from '../locales/albums'
 import { filterText } from '../locales/filter'
+import { peopleText } from '../locales/people'
 import { yearbookText } from '../locales/yearbook'
 
 type UiLanguage = 'zh' | 'en'
@@ -81,6 +82,7 @@ export const translations = {
   ...settingsText,
   ...albumsText,
   ...filterText,
+  ...peopleText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',
   '相册': 'Albums',
@@ -88,7 +90,7 @@ export const translations = {
   '世界足迹': 'Photo Map',
   '时光画廊': 'Gallery',
   '垃圾桶': 'Trash',
-  '设置、图库与地点': 'Settings, libraries and places',
+  '设置、图库、地点与人物': 'Settings, libraries, places and people',
   '设置与图库': 'Settings and libraries',
   '设置': 'Settings',
   '图库': 'Libraries',

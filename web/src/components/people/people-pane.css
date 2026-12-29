@@ -1,0 +1,97 @@
+/* 人物窗口的几种内容共用：标题行固定，下面滚动；选中以后操作条浮在底部，内容不跳。尺寸、字号、配色沿用图库窗口（--sd-*、--ui-*） */
+.pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: var(--ui-text);
+}
+
+.pane-head {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  /* 有没有头像都一样高，换组时下面不跳 */
+  box-sizing: content-box;
+  min-height: 44px;
+  padding: 22px 36px 16px;
+}
+
+.pane-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-text-highlighted);
+  font-size: var(--sd-fs-title);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.pane-scroll {
+  flex: 1;
+  min-height: 0;
+  /* 顶上留出选中框的宽度；右边扣掉滚动条的位置，和标题行、操作条对齐 */
+  padding: 4px 26px 84px 36px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.pane-bar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 9px 10px 9px 18px;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 14px;
+  background: var(--ui-bg);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+  transform: translateX(-50%);
+}
+
+.pane-bar .muted {
+  margin-right: 6px;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--ui-text-muted);
+  font-size: var(--sd-fs-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  margin: 0;
+  padding: 80px 36px;
+  color: var(--ui-text-muted);
+  font-size: var(--sd-fs-name);
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .pane-head {
+    padding: 14px 16px 12px;
+  }
+  .pane-scroll {
+    padding: 4px 6px 120px 16px;
+  }
+}
