@@ -6,23 +6,30 @@ import { ApiError } from '../../utils/apiError'
 import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
 import { AiError, type AiConnection } from './client'
 import type { AiState } from './contracts'
+import { immichConnection, immichStatus } from './immich'
 
 const defaultAddress = 'http://127.0.0.1:5321'
 const tokenPath = () => process.env.PHOTOMAP_AI_HOME ? path.resolve(process.env.PHOTOMAP_AI_HOME, 'token.dpapi')
   : process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'MyPhotoMap-AI', 'token.dpapi')
 
-function saved() {
-  return getUsageDB().prepare("SELECT secret AS address,key FROM api_keys WHERE provider='local-ai' AND account='default'").get() as AiConnection | undefined
+function saved(): AiConnection | undefined {
+  const row = getUsageDB().prepare("SELECT secret AS address,key FROM api_keys WHERE provider='local-ai' AND account='default'").get() as
+    { address: string; key: string } | undefined
+  if (!row || row.key !== '') return row
+  // 空密钥只用于完整的兼容配置。绝不将其 JSON 当作 Bearer 或把普通地址当作免密配置。
+  try { return immichConnection(JSON.parse(row.address)) } catch { throw new AiError('protocol') }
 }
 export function connectionStatus(auto = false): Omit<AiState, 'tasks'> {
+  const immich = immichStatus()
   if (process.env.PHOTOMAP_AI_TOKEN) {
-    return { address: normalizeFaceAddress(process.env.PHOTOMAP_AI_URL || defaultAddress), source: 'env', configured: true }
+    return { address: normalizeFaceAddress(process.env.PHOTOMAP_AI_URL || defaultAddress), source: 'env', configured: true, immich }
   }
   const manual = !auto && saved()
-  if (manual) return { address: normalizeFaceAddress(manual.address), source: 'manual', configured: true }
+  if (manual) return { address: normalizeFaceAddress(manual.address), source: 'manual', configured: true,
+    immich: manual.protocol ? immichStatus(manual) : immich }
   const file = tokenPath()
   const configured = process.platform === 'win32' && !!file && fs.existsSync(file)
-  return { address: defaultAddress, source: configured ? 'auto' : 'none', configured }
+  return { address: defaultAddress, source: configured ? 'auto' : 'none', configured, immich }
 }
 
 // Windows 当前用户 DPAPI。只走匿名管道，命令行和异常不含明文或文件路径。
@@ -49,12 +56,17 @@ async function automaticKey(): Promise<string> {
 }
 
 export async function connection(auto = false): Promise<AiConnection> {
-  const { source, address } = connectionStatus(auto)
+  const { source, address, immich } = connectionStatus(auto)
   if (source === 'none') throw new AiError('offline')
+  if (immich.installedModels) return { protocol: immich.protocol, address, trustedOffline: true, installedModels: immich.installedModels }
   const key = source === 'auto' ? await automaticKey() : source === 'env' ? process.env.PHOTOMAP_AI_TOKEN : saved()?.key
   return { address, key: cleanFaceKey(key) }
 }
 export async function candidate(body: Record<string, unknown>, save: boolean): Promise<AiConnection> {
+  if ('protocol' in body || 'installedModels' in body || 'trustedOffline' in body) {
+    if (process.env.PHOTOMAP_AI_TOKEN) throw new ApiError(409, '识别服务由环境变量指定')
+    return immichConnection(body)
+  }
   if (body.auto === true) {
     if (body.address || body.key || (save && process.env.PHOTOMAP_AI_TOKEN)) throw new ApiError(409, '无法切换到自动连接')
     return connection(true)
@@ -67,5 +79,5 @@ export async function candidate(body: Record<string, unknown>, save: boolean): P
 export function saveConnection(service: AiConnection, auto: boolean) {
   if (auto) getUsageDB().prepare("DELETE FROM api_keys WHERE provider='local-ai'").run()
   else getUsageDB().prepare(`INSERT OR REPLACE INTO api_keys(provider,account,key,secret,updated_at)
-    VALUES ('local-ai','default',?,?,?)`).run(service.key, service.address, new Date().toISOString())
+    VALUES ('local-ai','default',?,?,?)`).run(service.key ?? '', service.protocol ? JSON.stringify(service) : service.address, new Date().toISOString())
 }

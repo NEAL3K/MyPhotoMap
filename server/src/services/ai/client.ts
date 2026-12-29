@@ -2,6 +2,7 @@ import http from 'node:http'
 import type { ModelDownload, ModelInfo } from './contracts'
 import { ApiError } from '../../utils/apiError'
 import { cleanFaceKey, normalizeFaceAddress } from '../faceClient'
+import { immichModel, immichProtocol, immichSample, selectedModels, type ImmichConnection } from './immich'
 import { aiTasks, type AiCapabilities, type AiModel, type AiFailure, type AiPicture, type AiResults, type AiTask, type OcrResult } from './contracts'
 
 const messages: Record<AiFailure, string> = {
@@ -12,7 +13,7 @@ const messages: Record<AiFailure, string> = {
 export class AiError extends Error {
   constructor(public code: AiFailure) { super(messages[code]) }
 }
-export type AiConnection = { address: string; key: string }
+export type AiConnection = { address: string; key: string; protocol?: never } | (ImmichConnection & { key?: never })
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 })
 const devices = new WeakMap<Float32Array, string>()
 export const deviceOf = (vector: Float32Array) => devices.get(vector) ?? null
@@ -26,7 +27,9 @@ type Endpoint = '/ping' | '/v1/capabilities' | '/predict' | '/v1/models' | '/v1/
 async function request(service: AiConnection, path: Endpoint, signal?: AbortSignal, form?: FormData | ModelDownload, meta?: { device?: unknown }): Promise<unknown> {
   const url = new URL(path, normalizeFaceAddress(service.address))
   const headers: Record<string, string> = {}
-  if (path !== '/ping') headers.Authorization = 'Bearer ' + cleanFaceKey(service.key)
+  if (service.protocol) {
+    if (path !== '/ping' && path !== '/predict') throw new ApiError(409, '此识别服务不支持模型管理')
+  } else if (path !== '/ping') headers.Authorization = 'Bearer ' + cleanFaceKey(service.key)
   let data: Buffer | undefined
   if (form instanceof FormData) {
     const body = new Response(form)
@@ -46,12 +49,13 @@ async function request(service: AiConnection, path: Endpoint, signal?: AbortSign
       agent, headers, method: form ? 'POST' : 'GET', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     }, (res) => {
       const status = res.statusCode
-      if (meta) meta.device = res.headers['x-photomap-ai-device']
+      if (meta && !service.protocol) meta.device = res.headers['x-photomap-ai-device']
       const management = path === '/v1/models/download' || path === '/v1/models/cancel'
       const managedError = management && (status === 409 || status === 422 || status === 429)
       if (status !== 200 && !(management && status === 202) && !managedError) {
         res.destroy()
-        return fail(status === 401 || status === 403 ? 'key' : form && [404, 409, 503].includes(status ?? 0) ? 'model' : 'protocol')
+        if (status === 401 || status === 403) return fail(service.protocol ? 'protocol' : 'key')
+        return fail(form && [404, 409, 503].includes(status ?? 0) ? 'model' : 'protocol')
       }
       let size = 0
       const chunks: Buffer[] = []
@@ -112,15 +116,33 @@ export function modelKey(m: AiModel): string {
   return JSON.stringify(['jpeg-v1', m.task, m.modelName, m.revision, m.preprocessing, m.dimension, m.normalization])
 }
 
-export async function capabilities(service: AiConnection, signal?: AbortSignal): Promise<AiCapabilities> {
+export async function capabilities(service: AiConnection, signal?: AbortSignal, task?: AiTask): Promise<AiCapabilities> {
   await request(service, '/ping', signal)
+  if (service.protocol) {
+    const models: AiModel[] = []
+    for (const mapping of selectedModels(service, task)) {
+      const picture = await immichSample()
+      if (mapping.task === 'clip') {
+        const image = await predict(service, 'clip', mapping, picture, signal)
+        const text = await predict(service, 'clip', mapping, '蓝色数字 12345', signal)
+        if (image.every((n, i) => n === text[i])) throw new AiError('model')
+        models.push(immichModel(service, mapping, [image, text]))
+      } else {
+        const result = await predict(service, 'ocr', mapping, picture, signal)
+        if (result.text.join('') !== '12345') throw new AiError('model')
+        models.push(immichModel(service, mapping, result))
+      }
+    }
+    if (!models.length) throw new AiError('model')
+    return { protocolVersion: service.protocol, serviceVersion: null, features: models.map(m => m.task), models }
+  }
   const { protocolVersion, serviceVersion, features, models } = record(await request(service, '/v1/capabilities', signal))
   valid(protocolVersion === 1 && Array.isArray(features) && Array.isArray(models))
   const parsed = models.map(parseModel)
   const seen = new Set<string>()
   for (const m of parsed) {
     const key = JSON.stringify([m.task, m.modelName])
-    valid(features.includes(m.task) && !seen.has(key))
+    valid(features.includes(m.task) && !seen.has(key) && !m.revision.startsWith(immichProtocol + ':'))
     seen.add(key)
   }
   return { protocolVersion, serviceVersion: label(serviceVersion), features: features.filter(isAiTask), models: parsed }
@@ -146,10 +168,13 @@ function ocr(value: unknown): OcrResult {
 }
 
 /** 按 Immich ML v4.0.1 machine-learning/immich_ml/main.py 的 entries 编码，图像仅用派生 JPEG。 */
-export async function predict<T extends AiTask>(service: AiConnection, task: T, model: AiModel, input: AiPicture | string, signal?: AbortSignal): Promise<AiResults[T]> {
+export async function predict<T extends AiTask>(service: AiConnection, task: T, model: Pick<AiModel, 'task' | 'modelName' | 'dimension'>, input: AiPicture | string, signal?: AbortSignal): Promise<AiResults[T]> {
   const { modelName } = model
   const text = typeof input === 'string'
   valid(task === model.task && (!text || task === 'clip'))
+  if (service.protocol && !selectedModels(service, task).some(m => m.modelName === modelName && m.dimension === model.dimension)) {
+    throw new AiError('model')
+  }
   const entries = task === 'clip' ? { [text ? 'textual' : 'visual']: { modelName } }
     : task === 'ocr' ? {
       detection: { modelName, options: { minScore: 0.5, maxResolution: 960 } },
@@ -163,8 +188,16 @@ export async function predict<T extends AiTask>(service: AiConnection, task: T, 
   const response = record(await request(service, '/predict', signal, form, meta))
   if (!text) valid(response.imageWidth === input.width && response.imageHeight === input.height)
   const result = response[task]
-  if (task === 'clip') return withDevice(vector(result, model.dimension), meta.device) as AiResults[T]
-  if (task === 'ocr') return ocr(result) as AiResults[T]
+  if (task === 'clip') {
+    const v = vector(result, model.dimension)
+    if (service.protocol) valid(Math.abs(Math.hypot(...v) - 1) < 0.01)
+    return withDevice(v, meta.device) as AiResults[T]
+  }
+  if (task === 'ocr') {
+    const parsed = ocr(result)
+    if (service.protocol) valid(parsed.text.every(t => t.trim()))
+    return parsed as AiResults[T]
+  }
   valid(Array.isArray(result))
   return result.map(v => {
     const face = record(v)
