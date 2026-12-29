@@ -2,7 +2,7 @@
   <DialogShell :title="ui('操作历史')" :width="600" class="history-shell" initial-focus=".ds-foot .ds-btn" @close="emit('close')">
     <div class="body">
       <!-- 不随清单滚动：连着撤几步时按钮一直在原处 -->
-      <div v-if="history?.total" class="bar">
+      <div v-if="history?.total" class="undo-bar">
         <span class="n">{{ ui('可撤销 {0} 步，最多 {1} 步', history.steps, history.limit) }}</span>
         <button v-if="history.redo" type="button" class="act" :disabled="locked" @click="act(() => redo(history!.redo!.id, history!.head))">{{ redoText(history.redo.ops) }}</button>
         <button v-if="history.undo" type="button" class="act primary" :disabled="locked" @click="act(() => undo(history!.undo!.id, history!.head))">{{ undoText([history.undo]) }}</button>
@@ -216,7 +216,7 @@ async function runReturn() {
   height: min(560px, 62vh);
 }
 
-.bar {
+.undo-bar {
   display: flex;
   flex: none;
   flex-wrap: wrap;
@@ -227,7 +227,7 @@ async function runReturn() {
   padding: 0 18px 12px 0;
 }
 
-.bar .n {
+.undo-bar .n {
   margin-right: auto;
   font-size: 15px;
 }
