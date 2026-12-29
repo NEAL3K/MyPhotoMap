@@ -283,7 +283,10 @@ function settle(): void {
       console.error(`[Trash] ${step.name} 失败：`, e)
     }
   }
-  for (const type of ['trash-changed', 'photos-changed', 'albums-changed', 'suggestions-changed'] as const) broadcastEvent({ type })
+  broadcastEvent({ type: 'trash-changed' })
+  broadcastEvent({ type: 'photos-changed', invalidated: true })
+  broadcastEvent({ type: 'albums-changed' })
+  broadcastEvent({ type: 'suggestions-changed' })
 }
 
 /** 删除：登记成后台任务，与扫描等读硬盘的任务排队，不会同时进行 */

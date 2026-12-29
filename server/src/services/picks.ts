@@ -2,7 +2,7 @@ import path from 'node:path'
 import { stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { PATHS } from '../config'
-import { getDB, getSetting, setSetting } from '../db'
+import { currentDatabaseId, getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { isPhotoInFolder, pathCompareKey, resolveCanonicalPath } from '../utils/folderPath'
 import { normalizeKey } from '../utils/keys'
@@ -19,7 +19,7 @@ export const pickColumns = 'p.*, s.mainStamp, s.rawStamp FROM photos p LEFT JOIN
 
 // 页面只回传照片 id 和版本。图库、配对或扫描到的文件身份改变，旧选择不能用于新照片。
 export function pickVersion(p: Row) {
-  return createHash('sha256').update(JSON.stringify([p.id, p.scanRoot, p.storageKey, p.rawKey,
+  return createHash('sha256').update(JSON.stringify([currentDatabaseId(), p.id, p.scanRoot, p.storageKey, p.rawKey,
     p.fileSize, p.lastModified, p.mainStamp, p.rawStamp])).digest('hex')
 }
 

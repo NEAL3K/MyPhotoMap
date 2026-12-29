@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
-import { getDB } from '../db'
+import { checkPlaceDatabase } from '../middleware/placeDatabase'
+import { currentDatabaseId, getDB } from '../db'
 import { pickColumns, pickVersion } from '../services/picks'
 import { setPlaceName, getPlaceGroup, PlaceError } from '../services/places'
 import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
@@ -46,7 +47,7 @@ photosRouter.get('/', (req, res) => {
     return res.json(withEditedIds(rows as { id: string }[]))
   }
   const rows = db.prepare(`SELECT ${pickColumns} ORDER BY ${TAKEN_SQL('p')} DESC, p.rowid DESC`).all()
-  res.json(withEditedIds(rows as { id: string }[]))
+  res.set('X-PhotoMap-Database', currentDatabaseId()!).json(withEditedIds(rows as { id: string }[]))
 })
 
 photosRouter.get('/locations', (_req, res) => {
@@ -115,7 +116,7 @@ photosRouter.put('/:id/portfolio', (req, res) => {
 })
 
 // 手动改地名：scope = selection 按勾选范围替换，photo 仅这张，group 整组，photos 指定的若干张（photoIds）；name 为 null / 空串 = 恢复自动
-photosRouter.put('/:id/place', (req, res) => {
+photosRouter.put('/:id/place', checkPlaceDatabase, (req, res) => {
   const { scope, name, photoIds } = req.body ?? {}
   if (scope !== 'photo' && scope !== 'group' && scope !== 'photos' && scope !== 'selection') return res.status(400).json({ error: 'scope 必须是 photo / group / photos / selection' })
   if ((scope === 'photos' || scope === 'selection') && (!Array.isArray(photoIds) || !photoIds.length || photoIds.some((x) => typeof x !== 'string'))) return res.status(400).json({ error: 'photoIds 必须是非空字符串数组' })

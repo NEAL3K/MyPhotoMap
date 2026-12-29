@@ -24,6 +24,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const photos = shallowRef(['a', 'b', 'c'].map(id => ({ id, thumbnailUrl: '/' + id + '.jpg' } as Photo)))
   const current = ref('b')
+  const readOnly = ref(false)
   const index = computed(() => photos.value.findIndex(p => p.id === current.value))
   const photo = computed(() => photos.value[index.value] ?? null)
   let viewer!: ReturnType<typeof useViewerTrash>
@@ -36,7 +37,7 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
     setup() {
       viewer = useViewerTrash({
         photo, index, photos: () => photos.value, select: id => { current.value = id },
-        review: () => false, isLow: ref(true), isZoomed: ref(false), frameRef: ref(null), notify() {},
+        readOnly: () => readOnly.value, review: () => false, isLow: ref(true), isZoomed: ref(false), frameRef: ref(null), notify() {},
       })
       return () => null
     },
@@ -47,6 +48,18 @@ test('夜景看图时前一张移出图库，确认放进垃圾桶的仍是当�
     Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() })
     try { app.unmount() } finally { Reflect.deleteProperty(globalThis, 'window') }
   })
+  viewer.ask()
+  assert.equal(viewer.asking.value, true)
+  // 重查期间撤下待确认的写操作，旧的确认回调或快捷键也不能提交。
+  readOnly.value = true
+  await nextTick()
+  assert.equal(viewer.asking.value, false)
+  viewer.ask()
+  await viewer.put(false)
+  assert.deepEqual(added, [])
+  assert.equal(viewer.asking.value, false)
+  readOnly.value = false
+  await nextTick()
   viewer.ask()
   assert.equal(viewer.asking.value, true)
   photos.value = remainingPhotos(photos.value, [{ id: 'c' }, { id: 'b' }])

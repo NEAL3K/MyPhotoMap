@@ -40,10 +40,12 @@ import PlacePicker from './PlacePicker.vue'
 import SaveButton from './SaveButton.vue'
 import { useMapPick } from './useMapPick'
 import { usePlaceMap } from './placeMap'
+import { usePlaceWrites } from './placeWrites'
 import { groupRestore, restoreButton, restoreFailure, restoreResult } from './restoreText'
 import { lastLookupError, placeFailure } from './placeText'
 import { readAfterLookup } from './lookupRefresh'
 
+const writeSignal = usePlaceWrites()
 const props = defineProps<{
   groupId: number
   resume: PlaceSelection | null
@@ -255,15 +257,17 @@ async function savePoint(point: LatLng | null) {
   const photoIds = [...picked.value]
   const c = draft.value
   const place = point && { ...point, name: c?.name ?? null, city: c?.city ?? null, country: c?.country ?? null, groupId: null }
+  const signal = writeSignal()
   saving.value = true
   failure.value = undefined
   try {
-    const { previous, updated } = await fillPlaces([{ photoIds, place }])
+    const { previous, updated } = await fillPlaces([{ photoIds, place }], signal)
+    if (signal?.aborted) return
     initial = state()
     const restoreMessage = before ? restoreResult(before, updated, isEnglish.value) : undefined
     emit('moved', { previous, photoIds, groupId: updated.find(p => p.id === photoIds[0])?.placeGroupId ?? null, restoreMessage })
   } catch (e: any) {
-    failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
+    if (!signal?.aborted) failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
   } finally {
     saving.value = false
   }
@@ -276,11 +280,13 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
   const photoIds = p.ids
   // 接口要一张照片来定位组
   const anchor = photos.value[0].id
+  const signal = writeSignal()
   saving.value = true
   failure.value = undefined
   try {
     const lookup = store.placeLookup
-    const { group: g, previous } = await store.setPlace(anchor, 'selection', to, photoIds)
+    const { group: g, previous } = await store.setPlace(anchor, 'selection', to, photoIds, signal)
+    if (signal?.aborted) return
     const selection = { photoIds, viewed: stage.value?.current?.id ?? null }
     if (mine === token) {
       show(g, selection)
@@ -292,7 +298,7 @@ async function apply(p: Exclude<NamePlan, { blocked: string }>, to: string | nul
     const restoreMessage = before ? restoreResult(before, g.photos ?? [], isEnglish.value) : undefined
     emit('saved', { group: g, previous, selection, restoreMessage })
   } catch (e: any) {
-    if (mine === token) failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
+    if (!signal?.aborted && mine === token) failure.value = before ? () => restoreFailure(before, isEnglish.value, e) : () => placeFailure('保存失败', e)
   } finally {
     if (mine === token) saving.value = false
   }

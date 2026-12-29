@@ -35,7 +35,7 @@ async function request<T>(method: string, url: string, body: unknown, ms: number
     }, ms)
   })
   try {
-    return await Promise.race([timeout, mutate<T>(method, '/api/picks' + url, body, controller.signal)])
+    return await Promise.race([timeout, mutate<T>(method, '/api/picks' + url, body, undefined, controller.signal)])
   } catch (e) {
     // 连接断开时浏览器给出的是英文原文
     throw e instanceof TypeError ? new Error('未收到响应，请检查选片夹后重试') : e

@@ -159,10 +159,17 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
 
 export { InvalidPlaceScopeError }
 
+// 组号和收录范围都只属于原库，后退时也不能把旧组号解释成新地点。
+export function withoutPlaceGroups(filter: PhotoFilter): PhotoFilter {
+  const { placeGroupIds, placeGroupScopes, ...rest } = filter
+  return rest
+}
+
 /** 画廊与离开草稿前的判断共用同一份解析结果类型；不能把损坏的范围当成空条件。 */
-export function readGalleryFilter(query: QueryRecord): PhotoFilter | InvalidPlaceScopeError | InvalidFocalRangeError {
+export function readGalleryFilter(query: QueryRecord, database?: string | null, source?: unknown): PhotoFilter | InvalidPlaceScopeError | InvalidFocalRangeError {
   try {
-    return decodeFilterQuery(query)
+    const filter = decodeFilterQuery(query)
+    return database && source && source !== database ? withoutPlaceGroups(filter) : filter
   } catch (e) {
     if (e instanceof InvalidPlaceScopeError || e instanceof InvalidFocalRangeError) return e
     throw e

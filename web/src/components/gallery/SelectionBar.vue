@@ -6,7 +6,7 @@
         <span class="sel-ghost" aria-hidden="true">{{ ui('已选 {0} 张', total) }}</span>
         <span>{{ ui('已选 {0} 张', count) }}</span>
       </span>
-      <button class="pill" :disabled="!total" @click="emit('all')">
+      <button class="pill" :disabled="disabled || !total" @click="emit('all')">
         <span class="sel-fixed">
           <span class="sel-ghost" aria-hidden="true">{{ ui('取消全选') }}</span>
           <span>{{ allSelected ? ui('取消全选') : ui('全选') }}</span>
@@ -19,7 +19,7 @@
 </template>
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
-defineProps<{ selectMode: boolean; total: number; count: number; allSelected: boolean }>()
+defineProps<{ selectMode: boolean; total: number; count: number; allSelected: boolean; disabled?: boolean }>()
 const emit = defineEmits<{ all: []; exit: [] }>()
 </script>
 <style scoped src="./selectionWidth.css"></style>
