@@ -2,11 +2,13 @@
   <Teleport to="body">
     <div class="settings-dialog lib-overlay picks-window" v-on="overlay">
       <div ref="panel" class="lib-container" role="dialog" aria-modal="true" :aria-label="ui('选片夹')"
-        tabindex="-1" :inert="!!viewerId || settings" @focusin="keys.remember" @keydown.stop>
+        tabindex="-1" :inert="!!viewerId || settings || directories || !!location" @focusin="keys.remember" @keydown.stop>
         <header class="lib-top">
           <div class="heading">
             <h2 class="lib-top-title">{{ ui('选片夹') }}</h2>
             <span v-if="ready" class="count">{{ photoCountText(total) }}</span>
+            <button v-if="multiple && repeated.size" class="duplicates" :aria-pressed="onlyRepeated"
+              @click="onlyRepeated = !onlyRepeated">{{ ui('{0}存于多处', photoCountText(repeated.size)) }}</button>
           </div>
           <div class="lib-top-right">
             <button ref="settingsButton" type="button" class="act-btn" :aria-label="ui('选片夹设置')" :aria-expanded="settings"
@@ -18,45 +20,69 @@
           </div>
         </header>
 
-        <div ref="content" class="lib-main gallery-theme picks-content">
-          <div v-if="pickError || store.error" class="empty" role="alert">
-            <p>{{ pickError ? ui('核实选片失败') : ui('照片加载失败，请重试') }}</p>
-            <button class="pill" @click="retry">{{ ui('重试') }}</button>
-          </div>
-          <p v-else-if="!ready" class="empty" role="status">{{ ui('加载中…') }}</p>
-          <div v-else-if="!total" class="empty">
-            <template v-if="pickDetails?.hasRecords">
-              <h2>{{ ui('暂时无法核实已加入的照片') }}</h2>
+        <div class="lib-main gallery-theme picks-content">
+          <PickDirectory v-model:query="query" v-if="multiple" class="sidebar" :root="tree" :selected="current.key" @choose="choose" />
+          <div class="pane">
+            <div v-if="pickError || store.error" class="empty" role="alert">
+              <p>{{ pickError ? ui('核实选片失败') : ui('照片加载失败，请重试') }}</p>
               <button class="pill" @click="retry">{{ ui('重试') }}</button>
-            </template>
-            <template v-else>
-              <h2>{{ ui('选片夹是空的') }}</h2>
-              <p>{{ ui('在画廊选择照片或打开大图，加入选片夹。') }}</p>
-            </template>
-          </div>
-          <template v-else>
-            <section v-for="group in groups" :key="group.folder" :data-folder="group.folder">
-              <div class="folder-head">
-                <h2 dir="ltr">{{ toDisplayPath(group.folder) }}</h2>
-                <div class="actions">
-                  <button class="pill" :disabled="!!opening" :aria-label="ui('打开文件夹') + ' ' + toDisplayPath(group.folder)"
-                    @click="reveal(group.first)">{{ ui('打开文件夹') }}</button>
-                  <button class="copy" :aria-label="ui('复制路径')" @click="copy(group.folder, $event)">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                      <rect x="9" y="9" width="11" height="11" rx="2" />
-                      <path d="M5 15V6a2 2 0 0 1 2-2h8" />
+            </div>
+            <p v-else-if="!ready" class="empty" role="status">{{ ui('加载中…') }}</p>
+            <div v-else-if="!total" class="empty">
+              <template v-if="pickDetails?.hasRecords">
+                <h2>{{ ui('暂时无法核实已加入的照片') }}</h2>
+                <button class="pill" @click="retry">{{ ui('重试') }}</button>
+              </template>
+              <template v-else>
+                <h2>{{ ui('选片夹是空的') }}</h2>
+                <p>{{ ui('在画廊选择照片或打开大图，加入选片夹。') }}</p>
+              </template>
+            </div>
+            <div v-else class="folder-head" :class="{ overview: !current.key }">
+              <button v-if="multiple" class="pill browse" aria-haspopup="dialog" @click="directories = true">{{ ui('目录') }}</button>
+              <nav class="trail" :aria-label="ui('存放目录')">
+                <template v-for="node in trail" :key="node.key">
+                  <button v-if="node !== current" @click="choose(node.key)">{{ node.label || ui('全部') }}</button>
+                  <h2 v-else v-tooltip.overflow="node.label">{{ node.label || ui('全部') }}</h2>
+                </template>
+              </nav>
+              <button v-if="query" class="pill clear-query" :aria-label="ui('清空') + ' ' + query" @click="query = ''">
+                <span>{{ query }}</span> ×
+              </button>
+              <button v-if="single" class="pill" aria-haspopup="dialog" @click="locationKey = single.key">{{ ui('查看存放位置') }}</button>
+            </div>
+            <div ref="content" class="grid-scroll">
+              <p v-if="multiple && !cards.length" class="empty">{{ ui('没有匹配的文件夹。') }}</p>
+              <PhotoGroup v-if="ready && cards.length" :key="current.key" :content-width="contentWidth" :cards="cards"
+                :grid-columns="columns" :collapsed="false" @open="open">
+                <template v-if="!single" #location="{ pick }">
+                  <button class="location" aria-haspopup="dialog" :aria-label="ui('查看存放位置') + ' ' + pick.label" @click="locationKey = pick.key">
+                    <span v-tooltip.overflow="pick.label">{{ pick.label }}</span>
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                      <path d="M6 3l5 5-5 5" />
                     </svg>
                   </button>
-                </div>
-              </div>
-              <PhotoGroup :content-width="contentWidth" :cards="group.cards" :collapsed="false" :pick-files="group.files" @open="open(group.folder, $event.id)" />
-            </section>
-          </template>
-          <AlbumToast :notice="notice" variant="gallery" />
+                </template>
+              </PhotoGroup>
+            </div>
+          </div>
         </div>
       </div>
     </div>
-    <PhotoViewer v-model:photo-id="viewerId" review :photos="current?.photos ?? []" :pick-group="current" />
+    <PhotoViewer v-model:photo-id="viewerId" review :photos="current.photos" />
+    <DialogShell v-if="directories" class="pick-shell" :title="ui('存放目录')" :width="420" @close="directories = false">
+      <PickDirectory v-model:query="query" :root="tree" :selected="current.key" @choose="choose" />
+      <template #footer><button class="ds-btn" @click="directories = false">{{ ui('关闭') }}</button></template>
+    </DialogShell>
+    <DialogShell v-if="location" class="pick-shell" :title="location.label" :width="520" @close="locationKey = ''">
+      <div ref="fullPath" class="full-path" dir="ltr">{{ toDisplayPath(location.folder) }}</div>
+      <template #footer>
+        <button class="ds-btn" @click="locationKey = ''">{{ ui('关闭') }}</button>
+        <button class="ds-btn" @click="copy(location.folder)">{{ ui('复制路径') }}</button>
+        <button class="ds-btn primary" :disabled="opening" @click="reveal(location)">{{ ui('打开文件夹') }}</button>
+      </template>
+    </DialogShell>
+    <div class="gallery-theme"><AlbumToast :notice="notice" variant="gallery" /></div>
     <DialogShell v-if="settings" class="pick-shell" :title="ui('选片夹设置')" :width="580" initial-focus=".seg-btn.active" @close="settings = false">
       <div class="settings-dialog"><PickFolderRow /></div>
       <template #footer>
@@ -82,7 +108,9 @@ import { photoCountText, ui } from '../../composables/uiText'
 import { pickDetails, pickError, refreshPicked, revealPick, usePicked, type PickItem } from '../../composables/picks'
 import { usePhotosStore } from '../../stores/photos'
 import { toDisplayPath } from '../../utils/libraryName'
-import { samePath } from '../../utils/folderPath'
+import PickDirectory from './PickDirectory.vue'
+import { pickTree, filterPickTree, multipleLocations, pickTrail, viewKey, type ViewPhoto } from '../../utils/pickFolders'
+import { columnCountFor } from './groupMetrics'
 import { copyText } from '../../utils/copyText'
 
 const store = usePhotosStore()
@@ -98,24 +126,41 @@ const opening = ref(false)
 const { galleryExitBehavior } = useViewerExit()
 const viewerId = ref<string | null>(null)
 let openedId = ''
-const folder = ref('')
+const selected = ref('')
+const directories = ref(false)
+const locationKey = ref('')
+const fullPath = ref<HTMLElement>()
 usePicked()
 
 const byId = computed(() => new Map(store.items.map(photo => [photo.id, photo])))
-const groups = computed(() => (pickDetails.value?.groups ?? []).flatMap(group => {
-  const files = new Map(group.items.map(item => [item.id, item]))
-  const photos = group.items.flatMap(item => byId.value.get(item.id) ?? [])
-  if (!photos.length) return []
-  return [{
-    folder: group.folder, files, photos, first: files.get(photos[0].id)!,
-    cards: photos.map(photo => ({ photo, seq: null })),
-  }]
-}))
-// 同一张照片在多个目录都能找到，窗口总数只算一张。大图在当前目录里翻页。
-const total = computed(() => new Set(groups.value.flatMap(g => g.photos.map(p => p.id))).size)
+const query = ref('')
+const onlyRepeated = ref(false)
+const all = computed(() => pickTree(pickDetails.value?.groups ?? [], byId.value))
+const total = computed(() => all.value.count)
+const repeated = computed(() => multipleLocations(all.value))
+const tree = computed(() => filterPickTree(all.value, query.value, onlyRepeated.value && repeated.value.size ? repeated.value : undefined))
 const ready = computed(() => !!pickDetails.value && !pickError.value && !store.loading && !store.error)
-const current = computed(() => groups.value.find(g => samePath(g.folder, folder.value)))
-
+const multiple = computed(() => ready.value && (all.value.children.length > 1 || !!all.value.children[0]?.children.length))
+const trail = computed(() => multiple.value ? pickTrail(tree.value, selected.value) : tree.value.children)
+const current = computed(() => trail.value.at(-1) ?? tree.value)
+const cards = computed(() => current.value.photos.map(photo => ({ photo, seq: null })))
+const single = computed(() => !current.value.children.length ? current.value.photos[0]?.pick : undefined)
+const location = computed(() => locationKey.value ? current.value.photos.find(p => p.pick.key === locationKey.value)?.pick : undefined)
+watch(location, value => { if (!value) locationKey.value = '' })
+// 少量照片优先大图；窄窗口仍留两列，避免一次只能看见一张。
+const columns = computed(() => {
+  if (contentWidth.value < 290 || cards.value.length === 1) return 1
+  return cards.value.length <= 4 ? 2 : Math.max(2, columnCountFor(contentWidth.value))
+})
+watch([query, onlyRepeated], () => {
+  selected.value = ''
+  if (content.value) content.value.scrollTop = 0
+})
+function choose(key: string) {
+  selected.value = key
+  directories.value = false
+  if (content.value) content.value.scrollTop = 0
+}
 function retry() {
   if (store.error) void store.fetchAll()
   refreshPicked()
@@ -132,18 +177,17 @@ async function reveal(item: PickItem) {
     opening.value = false
   }
 }
-async function copy(path: string, event: MouseEvent) {
-  const label = (event.currentTarget as HTMLElement).closest('.folder-head')?.querySelector('h2')
+async function copy(path: string) {
+  const label = fullPath.value
   const ok = await copyText(toDisplayPath(path))
   // 浏览器禁止写剪贴板时，选中完整路径，仍可用系统复制命令。
   if (!ok && label) window.getSelection()?.selectAllChildren(label)
   notify(ok ? ui('已复制') : ui('已选中路径，请手动复制'), !ok)
 }
 
-function open(path: string, id: string) {
-  folder.value = path
-  openedId = id
-  viewerId.value = id
+function open(photo: ViewPhoto) {
+  openedId = viewKey(photo)
+  viewerId.value = openedId
 }
 watch(viewerId, async (id, last) => {
   await nextTick()
@@ -151,10 +195,9 @@ watch(viewerId, async (id, last) => {
     if (!last) document.querySelector<HTMLElement>('.viewer .top-actions .icon-btn:last-child')?.focus({ preventScroll: true })
     return
   }
-  const section = content.value?.querySelector<HTMLElement>(`[data-folder="${CSS.escape(folder.value)}"]`)
   const follow = galleryExitBehavior.value === 'follow'
   const target = follow && last ? last : openedId
-  const card = section?.querySelector<HTMLElement>(`[data-pid="${CSS.escape(target)}"]`)
+  const card = content.value?.querySelector<HTMLElement>(`[data-pick="${CSS.escape(target)}"]`)
   if (card && follow && content.value) {
     const box = card.getBoundingClientRect()
     const viewport = content.value.getBoundingClientRect()
@@ -167,12 +210,18 @@ watch(viewerId, async (id, last) => {
 })
 
 function close() {
-  if (!viewerId.value && !settings.value) emit('close')
+  if (!viewerId.value && !settings.value && !directories.value && !location.value) emit('close')
 }
 const overlay = useOverlayDismiss(close)
 // 大图由 PhotoViewer 自己逐层处理 Esc，Tab 跟随当前窗口；设置和目录选择器由 DialogShell 接管。
 const keys = dialogKeys(() => viewerId.value ? document.querySelector<HTMLElement>('.viewer') : panel.value, close)
 function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && query.value && !viewerId.value && !settings.value && !directories.value && !location.value) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat && !e.isComposing) query.value = ''
+    return
+  }
   if (!viewerId.value || e.key === 'Tab') keys.onKey(e)
 }
 
@@ -216,36 +265,56 @@ onBeforeUnmount(() => {
 .lib-top-right { flex-shrink: 0; }
 .act-btn { min-height: 32px; }
 .count { color: var(--sd-chrome-text); font-size: var(--sd-fs-body); font-variant-numeric: tabular-nums; }
-.picks-content {
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  overscroll-behavior: contain;
-  padding: 0 24px 12px;
-  background: var(--sd-content);
-}
+.duplicates { cursor: pointer; background: none; border: none; border-radius: 6px; color: var(--sd-chrome-text); font: inherit; font-size: 14px; padding: 3px 6px; }
+.duplicates:hover, .duplicates[aria-pressed=true] { background: var(--sd-chrome-hover); color: var(--sd-chrome-strong); }
+.duplicates[aria-pressed=true] { text-decoration: underline; text-underline-offset: 3px; }
+.picks-content { display: flex; }
 .picks-content::before, .picks-content::after { display: none; }
+.sidebar {
+  flex: 0 0 clamp(176px, 22%, 252px);
+  min-width: 0;
+  padding: 16px 12px;
+  box-sizing: border-box;
+  border-right: 1px solid var(--sd-chrome-line);
+  background: var(--sd-base);
+}
+.pane { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.grid-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0 18px 12px; }
+.grid-scroll :deep(.photo-group) { padding-left: 0; }
 .empty { display: grid; align-content: center; justify-items: center; height: 100%; color: var(--g-text-muted); text-align: center; }
-section :deep(.photo-group) { padding-left: 0; }
-.pill { min-height: 34px; white-space: nowrap; }
-.picks-content button:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
-section { margin-top: 18px; }
-.picks-content h2 { margin: 0; font-size: 17px; font-weight: 500; color: var(--g-text); }
-.picks-content .empty h2 { font-size: 22px; }
+.empty h2 { font-size: 22px; color: var(--g-text); }
 .empty p, .empty .pill { margin: 8px 0; }
-.folder-head, .actions { display: flex; align-items: center; gap: 8px; }
-.folder-head { justify-content: space-between; }
-.folder-head h2 { overflow-wrap: anywhere; user-select: text; line-height: 1.5; }
-.actions { flex-shrink: 0; }
-.copy { display: grid; place-items: center; width: 34px; height: 34px; color: var(--g-text-muted); border: none; border-radius: 50%; background: none; cursor: pointer; }
-.copy:hover { background: var(--g-surface); color: var(--g-text); }
+.folder-head, .trail, .location { display: flex; align-items: center; min-width: 0; }
+.folder-head { justify-content: space-between; gap: 12px; padding: 12px 18px 0; min-height: 34px; }
+.trail { gap: 8px; }
+.trail h2, .trail button, .location span { margin: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.trail h2 { font-size: 18px; font-weight: 500; color: var(--g-text); }
+.location, .trail button { cursor: pointer; background: none; border: none; padding: 0; color: var(--g-text-muted); font: inherit; }
+.trail button::after { content: '›'; padding-left: 8px; }
+.location { align-self: flex-start; max-width: 100%; margin-top: calc(4px - var(--grid-gap)); line-height: 1.5; gap: 2px; font-size: 14px; }
+.location svg { flex: none; }
+.location:hover, .trail button:hover { color: var(--g-text); }
+.pill { min-height: 34px; white-space: nowrap; }
+.pane button:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; }
+.full-path { user-select: text; overflow-wrap: anywhere; }
 .pick-shell .settings-dialog { --sd-ctl-h: 36px; }
+.pill.browse, .pill.clear-query { display: none; }
+@media (min-width: 641px) {
+  .overview { display: none; }
+  .overview + .grid-scroll { padding-top: 8px; }
+}
 @media (max-width: 640px) {
-  .folder-head { flex-direction: column; align-items: flex-start; }
-  .folder-head h2 { font-size: 15px; }
+  .sidebar { display: none; }
+  .pill.browse { display: inline-flex; }
+  .pill.clear-query { display: flex; max-width: 26%; }
+  .pill.clear-query span { overflow: hidden; text-overflow: ellipsis; }
   .lib-top { padding-inline: 12px 8px; gap: 6px; }
   .heading { column-gap: 6px; }
   .lib-top-right { gap: 4px; }
-  .picks-content { padding-inline: 12px; }
+  .grid-scroll, .folder-head { padding-inline: 12px; }
+  .folder-head { gap: 6px; flex-wrap: wrap; }
+  .trail { flex: 1; min-width: 40px; }
+  .trail button { display: none; }
   .pill { padding-inline: 10px; }
 }
 </style>

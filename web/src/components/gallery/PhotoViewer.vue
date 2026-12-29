@@ -2,7 +2,7 @@
     <Teleport to="body">
         <Transition name="viewer" @after-leave="releaseScrollLock">
             <PhotoView v-if="photo" ref="viewRef" class="viewer" :class="{ nested, 'info-open': infoOpen, 'in-trash': inTrash && !review, returning }" role="dialog" aria-modal="true"
-                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="photo.id" :pick-files="pickGroup?.files" :group-sequences="groupSequences" :open-from="openFrom"
+                :aria-label="photo.title || ui('照片查看')" :photos="photos" :photo-id="viewKey(photo)" :thumb-tip="pick ? pickTip : undefined" :group-sequences="groupSequences" :open-from="openFrom"
                 @frame-pointer-down="onPhotoPointerDown" @select="select" @notice="notify" @click.capture="onViewerClickCapture">
                 <template #frame-overlay="{ raw }">
                     <FaceBoxes v-if="people.data.value && !raw" :faces="people.data.value.faces" :active="people.active.value" @pick="people.active.value = $event" />
@@ -258,7 +258,8 @@ import PhotoMiniMap from './PhotoMiniMap.vue'
 import AlbumPicker from '../album/AlbumPicker.vue'
 import AlbumToast from '../album/AlbumToast.vue'
 import PickIcon from './PickIcon.vue'
-import { addPicks, picked, pickedLabel, usePicked, pickName, type PickItem } from '../../composables/picks'
+import { addPicks, picked, pickedLabel, usePicked, pickName, pickCaption } from '../../composables/picks'
+import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import { displayError } from '../../locales/errors'
 import { useNotice } from '../../composables/useNotice'
 import { copyText } from '../../utils/copyText'
@@ -295,11 +296,10 @@ import { useViewerPeople } from '../people/useViewerPeople'
 
 const props = defineProps<{
     review?: boolean
-    pickGroup?: { folder: string; files: ReadonlyMap<string, PickItem> }
     reviewBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
-    // 当前查看的照片 id，为 null 时关闭
+    // 当前照片的浏览键（选片夹用登记键，其余用照片 id），为 null 时关闭
     photoId: string | null
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格。
     // 只有画廊这样传（它的列表把每组成员排在一起，且与画廊的正序 / 倒序一致）
@@ -320,11 +320,11 @@ const emit = defineEmits<{
 
 // 看图部分：图片加载、缩放、翻页、胶片条都在里面
 const viewRef = ref<InstanceType<typeof PhotoView> | null>(null)
-const index = computed(() => (props.photoId ? props.photos.findIndex((p) => p.id === props.photoId) : -1))
-const photo = computed<Photo | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
+const index = computed(() => (props.photoId ? props.photos.findIndex((p) => viewKey(p) === props.photoId) : -1))
+const photo = computed<ViewPhoto | null>(() => (index.value >= 0 ? props.photos[index.value] : null))
 // 正在看的这张从列表里没了（图库被移除、数据库重置）：退出看图，回到列表
 watch(photo, (next, prev) => {
-    if (!next && prev && props.photoId === prev.id) emit('update:photoId', null)
+    if (!next && prev && props.photoId === viewKey(prev)) emit('update:photoId', null)
 })
 
 // ---- 成片：标记 / 取消（自动识别的修图默认已是成片）----
@@ -657,7 +657,10 @@ function infoLabel(label: string) {
 
 type InfoRow = { label: string; value: string }
 
-const pick = computed(() => props.photoId ? props.pickGroup?.files.get(props.photoId) : undefined)
+const pick = computed(() => photo.value?.pick)
+function pickTip({ pick }: ViewPhoto) {
+    return pick ? pickCaption(pick) : ''
+}
 const fileName = computed(() => {
     const key = photo.value?.storageKey
     return key ? key.split('/').pop() || key : photo.value?.title || ''
@@ -747,7 +750,7 @@ const fileRows = computed(() => {
 // ---- 路径与复制 ----
 // storageKey 本身就是绝对路径；JPG 和同名 RAW 一定在同一个文件夹（见后端的配对规则）
 const folderKey = computed(() => {
-    if (props.pickGroup) return props.pickGroup.folder + '/'
+    if (pick.value) return pick.value.folder + '/'
     const key = photo.value?.storageKey ?? ''
     return key.slice(0, key.lastIndexOf('/') + 1)
 })
@@ -784,7 +787,7 @@ function resetCopy() {
     copied.value = false
     copyMenuOpen.value = false
 }
-watch(() => [photo.value?.id, infoOpen.value], resetCopy)
+watch(() => [props.photoId, infoOpen.value], resetCopy)
 
 function closeCopyMenu() {
     copyMenuOpen.value = false
@@ -817,13 +820,13 @@ function onCopyMenuKey(e: KeyboardEvent) {
 async function copyPath(path?: string) {
     if (!path) return
     if (copyMenuOpen.value) closeCopyMenu()
-    const id = photo.value?.id
+    const id = props.photoId
     const ok = await copyText(path)
     if (!ok) {
         notify(ui('复制路径失败'), true)
         return
     }
-    if (photo.value?.id !== id) return // 复制期间已经换了一张
+    if (props.photoId !== id) return // 复制期间已经换了一张
     copied.value = true
     clearTimeout(copiedTimer)
     copiedTimer = window.setTimeout(() => (copied.value = false), 1500)
@@ -988,7 +991,7 @@ const postProcess = computed(() => {
             if (!t) continue
             const sw = shortSoftware(t)
             const name = t.title || id
-            cards.push({ id, title: ui('查看成片'), sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
+            cards.push({ id: viewKey(t), title: ui('查看成片'), sub: sw ? `${name} · ${sw}` : name, thumbnailUrl: t.thumbnailUrl })
         }
         // 成片都不在当前列表里时没有卡片，整个区块不显示，避免只剩一个空标题
         return cards.length ? { basis: '', software: '', exportTime: '', exportDelay: '', cards } : null
@@ -996,7 +999,7 @@ const postProcess = computed(() => {
 
     if (p.originalPhotoId) {
         const t = linkTarget(p.originalPhotoId)
-        if (t) cards.push({ id: t.id, title: ui('查看原片'), sub: t.title || t.id, thumbnailUrl: t.thumbnailUrl })
+        if (t) cards.push({ id: viewKey(t), title: ui('查看原片'), sub: t.title || t.id, thumbnailUrl: t.thumbnailUrl })
     }
     let reasons: string[] = []
     try {

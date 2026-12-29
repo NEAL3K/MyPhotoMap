@@ -16,7 +16,7 @@
                     <div ref="frameRef" class="frame" @pointerdown="emit('frame-pointer-down', $event)" :class="{ 'has-ratio': frameStyle }" :style="frameStyle">
                         <div class="zoom-layer" :style="[transformStyle, { '--photo-scale': scale }]" @dblclick="onImageDblclick">
                             <img v-if="photo.thumbnailUrl && !rawOnly(photo)" class="img thumb-img" :src="photo.thumbnailUrl" alt="" decoding="async" draggable="false" />
-                            <img v-if="baseSrc && !baseFailed" :key="photo.id" class="img base-img"
+                            <img v-if="baseSrc && !baseFailed" :key="photoId" class="img base-img"
                                 :class="{ loaded: baseLoaded, instant: baseInstant }" :src="baseSrc" :alt="photo.title || ''" decoding="async" draggable="false"
                                 @load="onBaseLoad" @error="onBaseError" />
                             <!-- 放大时的瓦片：位置用占画框的百分比，随 zoom-layer 一起缩放，拖动和缩放时不需要逐帧更新 -->
@@ -113,11 +113,11 @@
             <slot name="filmstrip" :photo="photo" :index="index" :select="selectIndex">
                 <div ref="filmstripRef" class="filmstrip" @wheel="filmSmooth.onWheel" @scroll.passive="filmSmooth.onScroll"
                     @pointerdown.passive="filmSmooth.cancel" @touchstart.passive="filmSmooth.cancel">
-                    <template v-for="it in filmItems" :key="it.p.id">
+                    <template v-for="it in filmItems" :key="viewKey(it.p)">
                         <button class="film-thumb"
                             :class="{ active: it.active, stacked: !!it.run }"
                             :data-active="it.active || undefined" v-tooltip.top.dark="thumbTip ? thumbTip(it.p) : it.p.title"
-                            :tabindex="$slots.thumb && !it.active ? -1 : undefined" @click="select(it.p.id)">
+                            :tabindex="$slots.thumb && !it.active ? -1 : undefined" @click="select(viewKey(it.p))">
                             <img :src="it.p.thumbnailUrl" alt="" loading="lazy" />
                             <span v-if="it.run" class="film-count">{{ it.run.end - it.run.start + 1 }}</span>
                         </button>
@@ -144,7 +144,7 @@ import { usePanZoom } from './usePanZoom'
 import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
-import type { PickItem } from '../../composables/picks'
+import { viewKey, type ViewPhoto } from '../../utils/pickFolders'
 import type { Photo, SequenceKind } from '../../stores/photos'
 import { placeholderStyle } from '../../utils/thumbhash'
 import { useMotion } from '../../composables/motion'
@@ -155,7 +155,6 @@ import { matches } from '../../composables/shortcuts'
 const props = defineProps<{
     photos: Photo[]
     photoId: string
-    pickFiles?: ReadonlyMap<string, PickItem>
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格
     groupSequences?: boolean
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框
@@ -172,13 +171,13 @@ const emit = defineEmits<{
 
 const { isLow } = useMotion()
 
-const index = computed(() => props.photos.findIndex((p) => p.id === props.photoId))
-const photo = computed<Photo | null>(() => props.photos[index.value] ?? null)
+const index = computed(() => props.photos.findIndex((p) => viewKey(p) === props.photoId))
+const photo = computed<ViewPhoto | null>(() => props.photos[index.value] ?? null)
 // 背景从打开到关闭都固定用打开时那张照片的 thumbhash（回退平均色 / 深色底）；那张的数据还没读到时等它读到
 const lockedBgStyle = ref<CSSProperties | undefined>(undefined)
 const openedId = props.photoId
 watch(photo, (p) => {
-    if (!lockedBgStyle.value && p?.id === openedId) lockedBgStyle.value = placeholderStyle(p)
+    if (!lockedBgStyle.value && p && viewKey(p) === openedId) lockedBgStyle.value = placeholderStyle(p)
 }, { immediate: true })
 const hasPrev = computed(() => index.value > 0)
 const hasNext = computed(() => index.value >= 0 && index.value < props.photos.length - 1)
@@ -262,7 +261,7 @@ function select(id: string) {
 // 按 photos 里的下标切换（供 #filmstrip 插槽使用）
 function selectIndex(i: number) {
     const target = props.photos[i]
-    if (target) select(target.id)
+    if (target) select(viewKey(target))
 }
 
 function go(delta: number) {
@@ -323,10 +322,10 @@ watch(() => [photo.value?.id, photo.value?.fileKind] as const, async ([id, kind]
     }
 }, { immediate: true })
 // 只选了配对中的 RAW 时，预读、放大和切图都沿用 RAW 预览链路，不回退到 JPG。
-const pick = computed(() => props.pickFiles?.get(props.photoId))
+const pick = computed(() => photo.value?.pick)
 const canSwitch = computed(() => photo.value?.fileKind === 'jpg+raw' && (!pick.value || !!(pick.value.jpg && pick.value.raw)))
-function rawOnly(p?: Photo | null) {
-    const item = p && props.pickFiles?.get(p.id)
+function rawOnly(p?: ViewPhoto | null) {
+    const item = p?.pick
     return p?.fileKind === 'jpg+raw' && !!item?.raw && !item.jpg
 }
 const rawUrlOf = (id: string) => `/api/photos/${encodeURIComponent(id)}/raw`
@@ -383,7 +382,7 @@ const baseSrc = ref<string | null>(null)
 // 没命中（第一张、跳转、快翻）才保留从缩略图淡入到预览的过渡
 const baseInstant = ref(false)
 
-watch(() => [photo.value?.id, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
+watch(() => [props.photoId, props.photos, brokenPreviewId.value, photo.value?.fileKind] as const, ([curId], old) => {
     const p = photo.value
     // 换张默认看 JPG，选片夹仅加入 RAW 时直接看 RAW。
     if (curId !== old?.[0] || !canSwitch.value) rawOn.value = rawShown.value = rawOnly(p)
@@ -485,7 +484,7 @@ function onOriginalLoad(e: Event) {
     })
 }
 
-watch([() => photo.value?.id, () => rawOnly(photo.value)], ([id], [previous]) => {
+watch([() => props.photoId, () => rawOnly(photo.value)], ([id], [previous]) => {
     // 同一张由仅 RAW 补齐为两种格式时，仍保留当前 RAW 画面。
     if (id === previous && canSwitch.value && rawShown.value) return
     baseLoaded.value = false

@@ -24,11 +24,12 @@
             <!-- 瀑布流：分列（masonry-col） -->
             <div v-if="estimate" class="masonry">
                 <div v-for="(cells, ci) in columns" :key="ci" class="masonry-col">
-                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p), trashed: allInTrash(p, seq) }" v-for="{ p, long, seq, imgStyle, phStyle, pick } in cells" :key="p.id"
-                        :data-pid="p.id"
+                    <template v-for="{ p, long, seq, imgStyle, phStyle, pick } in cells" :key="pick?.key ?? p.id">
+                    <a class="card" :class="{ 'is-seq': !!seq, selected: selectMode && isSelected(p), trashed: allInTrash(p, seq) }"
+                        :data-pid="p.id" :data-pick="pick?.key"
                         :href="pick ? undefined : p.originalUrl" :target="pick ? undefined : '_blank'"
                         :role="pick ? 'button' : undefined" :tabindex="pick ? 0 : undefined"
-                        :aria-label="pick ? [pickName(pick), pickFormat(pick)].join(' · ') : undefined"
+                        :aria-label="pick ? pickCaption(pick) : undefined"
                         @keydown="onCardKey($event, p)"
                         rel="noreferrer" @click="onCardClick($event, p)" @auxclick="onCardAuxClick"
                         @mouseenter="onCardEnter(p)" @mouseleave="onCardLeave(p)"
@@ -86,6 +87,8 @@
                             </span>
                         </template>
                     </a>
+                    <slot v-if="pick" name="location" :pick="pick" />
+                    </template>
                 </div>
             </div>
         </div>
@@ -120,7 +123,8 @@ import type { Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
 import TrashIcon from '../trash/TrashIcon.vue'
 import PickIcon from './PickIcon.vue'
-import { picked, pickedLabel, pickName, pickFormat, type PickItem } from '../../composables/picks'
+import { picked, pickedLabel, pickName, pickFormat, pickCaption } from '../../composables/picks'
+import type { PickLocation, ViewPhoto } from '../../utils/pickFolders'
 import { localWallTime } from '../../utils/localDay'
 import { decodeThumbHash, parseAvgColor } from '../../utils/thumbhash'
 import { noteThumbReady } from '../../composables/irisTransition'
@@ -138,7 +142,7 @@ import {
 const props = defineProps<{
     cards?: PhotoCard[]
     contentWidth?: number
-    pickFiles?: ReadonlyMap<string, PickItem>
+    gridColumns?: number
     packedDays?: DayGroup[]
     collapsed: boolean
     // 选择模式：点击卡片是勾选而不是打开；selectedKeys 是已选卡片（以封面照片 id 为键）
@@ -173,8 +177,8 @@ function daySelectState(d: DayGroup): 'none' | 'some' | 'all' {
 
 // 普通左键点击在页内查看器中打开；Ctrl/Shift/中键等保留浏览器默认行为（新标签打开原图）。
 // 选择模式下任何点击都只勾选，不打开查看器、不跳转
-function onCardKey(e: KeyboardEvent, p: Photo) {
-    if (!props.pickFiles || (e.key !== 'Enter' && e.key !== ' ')) return
+function onCardKey(e: KeyboardEvent, p: ViewPhoto) {
+    if (!p.pick || (e.key !== 'Enter' && e.key !== ' ')) return
     e.preventDefault()
     if (!e.repeat) emit('open', p)
 }
@@ -284,7 +288,7 @@ const gridWidth = computed(() => props.contentWidth ?? pageGridWidth.value)
 const estimate = computed(() =>
     props.packedDays
         ? estimatePackedRow(props.packedDays, gridWidth.value)
-        : estimateMasonry(cardList.value, gridWidth.value)
+        : estimateMasonry(cardList.value, gridWidth.value, props.gridColumns)
 )
 
 // 并排行：各天的起始列（0 起），以及日期标签条的列网格（与瀑布流的列数、列宽、间距一致）
@@ -313,7 +317,7 @@ const labelsStyle = computed(() => {
 // long 表示被裁剪的长图
 interface Cell {
     p: Photo
-    pick?: PickItem
+    pick?: PickLocation
     long: boolean
     seq: PhotoCard['seq']
     imgStyle: Record<string, string | number>
@@ -324,9 +328,9 @@ const columns = computed<Cell[][]>(() => {
     if (!m) return []
     return m.items.map(col =>
         col.map(i => {
-            const p = photoList.value[i]
+            const p: ViewPhoto = photoList.value[i]
             return {
-                p, pick: props.pickFiles?.get(p.id), long: isLongPhoto(p), seq: cardList.value[i].seq,
+                p, pick: p.pick, long: isLongPhoto(p), seq: cardList.value[i].seq,
                 imgStyle: { aspectRatio: photoRatio(p) },
                 phStyle: thumbPlaceholder(p),
             }

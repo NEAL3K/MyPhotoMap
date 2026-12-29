@@ -68,6 +68,7 @@ export function pickFormat(item: PickFiles) {
   return item.jpg ? item.raw ? 'JPG + RAW' : 'JPG' : 'RAW'
 }
 export const pickName = (item: PickItem) => item.jpg && item.raw ? item.jpg.replace(/\.[^.]+$/, '') : item.jpg || item.raw!
+export const pickCaption = (pick: PickItem & { label: string }) => [pickName(pick), pickFormat(pick), pick.label].join(' · ')
 export type PickGroup = { folder: string; items: PickItem[] }
 type PickDetails = { groups: PickGroup[]; hasRecords: boolean }
 export const pickDetails = shallowRef<PickDetails>()

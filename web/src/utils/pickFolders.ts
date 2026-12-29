@@ -1,0 +1,156 @@
+import type { PickGroup, PickItem } from '../composables/picks'
+import type { Photo } from '../stores/photos'
+import { folderDisplayName, normalizeFolderPath, parentFolder, pathCompareKey } from './folderPath'
+
+export type PickLocation = PickItem & { folder: string; label: string }
+export type ViewPhoto = Photo & { pick?: PickLocation }
+// 同张照片可在两处存放，且两处格式不同。只用登记键区分浏览位置，照片接口仍用原 id。
+export const viewKey = (p: ViewPhoto) => p.pick?.key ?? p.id
+
+export interface PickNode {
+  key: string
+  label: string
+  children: PickNode[]
+  photos: (Photo & { pick: PickLocation })[]
+  count: number
+}
+
+function ancestors(folder: string) {
+  const paths: string[] = []
+  for (let p: string | null = normalizeFolderPath(folder); p; p = parentFolder(p)) paths.unshift(p)
+  return paths
+}
+
+function name(path: string) {
+  if (path.startsWith('//') && !parentFolder(path)) return path
+  return folderDisplayName(path).replace(/^([A-Z]:)\/$/, '$1')
+}
+
+function compact(names: string[]) {
+  return (names.length > 3 ? [names[0], '…', names.at(-1)] : names).join(' › ')
+}
+
+function photoCount(photos: PickNode['photos']) {
+  return new Set(photos.map(p => p.id)).size
+}
+
+export function pickTree(groups: PickGroup[], byId: ReadonlyMap<string, Photo>): PickNode {
+  const root: PickNode = { key: '', label: '', children: [], photos: [], count: 0 }
+  const nodes = new Map<string, PickNode>()
+  const destinations = groups.flatMap(({ folder, items }) => {
+    const photos = items.flatMap(item => {
+      const photo = byId.get(item.id)
+      return photo ? [{ ...photo, pick: { ...item, folder, label: '' } }] : []
+    })
+    return photos.length ? [{ paths: ancestors(folder), photos }] : []
+  })
+
+  // 按实际存放路径找最短可区分的后缀。末级 picked 用上一级作简称，仍保留真实节点和路径。
+  const suffixes = new Map<string, number>()
+  for (const { paths } of destinations) {
+    let suffix = ''
+    for (let i = paths.length - 1; i >= 0; i--) {
+      suffix = name(paths[i]).toLowerCase() + '/' + suffix
+      suffixes.set(suffix, (suffixes.get(suffix) ?? 0) + 1)
+    }
+  }
+  for (const { paths, photos } of destinations) {
+    const names = paths.map(name)
+    const beside = names.length > 1 && names.at(-1)?.toLowerCase() === 'picked'
+    let first = names.length - 1
+    let suffix = ''
+    for (; first >= 0; first--) {
+      suffix = names[first].toLowerCase() + '/' + suffix
+      if (suffixes.get(suffix) === 1 && (!beside || first < names.length - 1)) break
+    }
+    const showPicked = beside && suffixes.has(names[names.length - 2].toLowerCase() + '/')
+    const label = compact(names.slice(Math.max(0, first), beside ? -1 : undefined)) + (showPicked ? ' › picked' : '')
+    for (const p of photos) p.pick.label = label
+
+    let node = root
+    for (const path of paths) {
+      const key = pathCompareKey(path)
+      let next = nodes.get(key)
+      if (!next) {
+        next = { key, label: name(path), children: [], photos: [], count: 0 }
+        nodes.set(key, next)
+        node.children.push(next)
+      }
+      node = next
+    }
+    node.photos = photos
+  }
+  // 只压缩不直接存片的单支；有照片的父目录不能被下级覆盖。
+  const unary = (n: PickNode) => !n.photos.length && n.children.length === 1
+  while (root.children.length === 1 && !root.children[0].photos.length) root.children = root.children[0].children
+  function collect(node: PickNode) {
+    node.children = node.children.map(child => {
+      const labels = [child.label]
+      while (unary(child)) {
+        const next = child.children[0]
+        // 长路径保留最后一层供选择，如「旅行 › 2026」下的「山里」。
+        const endsInPicked = unary(next) && next.children[0].label.toLowerCase() === 'picked'
+        if (labels.length > 1 && next.label.toLowerCase() !== 'picked' && (next.photos.length || endsInPicked)) break
+        child = next
+        labels.push(child.label)
+      }
+      if (labels.length > 1 && labels.at(-1)?.toLowerCase() === 'picked') labels.pop()
+      child.label = compact(labels)
+      collect(child)
+      for (const photo of child.photos) node.photos.push(photo)
+      return child
+    })
+    node.count = photoCount(node.photos)
+  }
+  collect(root)
+  if (root.children.length === 1 && !root.children[0].children.length) root.children[0].label = root.photos[0].pick.label
+  return root
+}
+
+export function multipleLocations(root: PickNode) {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const { id } of root.photos) {
+    if (seen.has(id)) repeated.add(id)
+    seen.add(id)
+  }
+  return repeated
+}
+
+// 筛选保留原目录的层级、简称和登记键，避免只剩一个搜索结果时改变含义。
+export function filterPickTree(root: PickNode, query: string, ids?: ReadonlySet<string>) {
+  const terms = query.trim().toLowerCase().replace(/\\/g, '/').split(/\s+/).filter(Boolean)
+  if (!terms.length && !ids) return root
+  const matches = new Set(root.photos.filter(({ id, pick }) => {
+    if (ids && !ids.has(id)) return false
+    const path = normalizeFolderPath(pick.folder).toLowerCase()
+    return terms.every(term => path.includes(term))
+  }))
+  function filter(node: PickNode): PickNode {
+    const photos = node.photos.filter(p => matches.has(p))
+    const children = node.children.map(filter).filter(n => n.count)
+    return { ...node, photos, children, count: photoCount(photos) }
+  }
+  return filter(root)
+}
+
+export function folderRows(root: PickNode, collapsed: ReadonlySet<string>) {
+  const rows: { node: PickNode; depth: number; expanded: boolean }[] = []
+  function visit(node: PickNode, depth: number) {
+    const expanded = !collapsed.has(node.key)
+    rows.push({ node, depth, expanded })
+    if (expanded) for (const child of node.children) visit(child, depth + 1)
+  }
+  for (const child of root.children) visit(child, 0)
+  return rows
+}
+
+export function pickTrail(root: PickNode, key: string): PickNode[] {
+  const result = [root]
+  let node: PickNode | undefined = root
+  while (node && node.key !== key) {
+    node = node.children.find(child => key === child.key || key.startsWith(child.key.replace(/\/$/, '') + '/'))
+    if (node) result.push(node)
+  }
+  return node ? result : [root]
+}
