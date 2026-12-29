@@ -101,6 +101,7 @@ function connect() {
         for (const h of [...trashHandlers]) h({ type: 'reconnected' })
         for (const h of [...peopleHandlers]) h({ type: 'reconnected' })
         for (const h of [...aiHandlers]) h({ type: 'reconnected' })
+        window.dispatchEvent(new Event('mpm-ai-changed'))
       } else {
         if (typeof msg?.version === 'string' && msg.version) initialServerVersion = msg.version
         if (typeof msg?.buildId === 'string' && msg.buildId) initialServerBuildId = msg.buildId
@@ -119,6 +120,7 @@ function connect() {
       for (const h of [...trashHandlers]) h(msg as TrashEvent)
     } else if (msg?.type === 'ai-changed') {
       for (const h of [...aiHandlers]) h(msg as AiEvent)
+      window.dispatchEvent(new Event('mpm-ai-changed'))
     } else if (msg?.type === 'people-changed') {
       for (const h of [...peopleHandlers]) h(msg as PeopleEvent)
     } else if (msg?.type === 'storage-changed') {

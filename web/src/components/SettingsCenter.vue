@@ -2,7 +2,7 @@
   <div ref="rootRef" class="settings" :class="{ 'on-map': onMap }">
     <div class="gear-wrap">
       <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
-        :aria-label="gearLabel" v-tooltip.bottom="ui('设置、图库、地点与人物')" aria-haspopup="menu" :aria-expanded="menuOpen"
+        :aria-label="gearLabel" v-tooltip.bottom="ui('设置、图库、地点、人物与 AI 分析')" aria-haspopup="menu" :aria-expanded="menuOpen"
         @click="toggleMenu">
         <svg v-if="ringState === 'check'" class="gear-check" viewBox="0 0 24 24" width="20" height="20" fill="none"
           stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -52,6 +52,7 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('ai')">{{ ui('AI 分析') }}</button>
       </div>
     </Transition>
 
@@ -59,6 +60,7 @@
     <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
     <PlaceEditDialog v-model:show="placesOpen" />
     <Teleport to="body">
+      <AiDialog v-if="aiSettingsTask" v-model:task="aiSettingsTask" @close="aiSettingsTask = null" />
       <Transition name="people-fade">
         <PeopleDialog v-if="peopleOpen" @close="peopleOpen = false" />
       </Transition>
@@ -84,12 +86,13 @@ import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
 import LibraryDialog from './library/LibraryDialog.vue'
 import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
+import AiDialog from './ai/AiDialog.vue'
 import PeopleDialog from './people/PeopleDialog.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, settingsOpen } from '../composables/settingsControl'
+import { aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -113,13 +116,13 @@ const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
 const gearLabel = computed(() => {
   const n = activeTasks.value.length
-  if (!n) return ui('设置、图库、地点与人物')
+  if (!n) return ui('设置、图库、地点、人物与 AI 分析')
   if (isEnglish.value) {
     const pct = overall.value === null ? '' : `, ${Math.floor(overall.value * 100)}% overall`
-    return `${ui('设置、图库、地点与人物')} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
+    return `${ui('设置、图库、地点、人物与 AI 分析')} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
   }
   const pct = overall.value === null ? '' : `，整体 ${Math.floor(overall.value * 100)}%`
-  return `设置、图库、地点与人物（${n} 个后台任务进行中${pct}）`
+  return `设置、图库、地点、人物与 AI 分析（${n} 个后台任务进行中${pct}）`
 })
 
 // 菜单里的任务：进行中的 + 打开时还没看过的失败任务（打开后红点消失，下次打开不再列出）
@@ -138,10 +141,11 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places' | 'people') {
+function pick(which: 'settings' | 'library' | 'places' | 'people' | 'ai') {
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
+  else if (which === 'ai') openAiSettings()
   else if (which === 'people') openPeople()
   else openLibrary()
 }
@@ -165,10 +169,20 @@ function onDocKey(e: KeyboardEvent) {
   if (menuOpen.value && e.key === 'Escape') menuKeys.onKey(e)
 }
 
+// 其他功能可选接入。未安装此入口时，调用方仍能给出自己的提示。
+function onAiSettings(event: Event) {
+  const task = (event as CustomEvent).detail?.task
+  if (task !== 'clip' && task !== 'ocr' && task !== 'facial-recognition') return
+  event.preventDefault()
+  menuOpen.value = false
+  openAiSettings(task)
+}
+
 let offFinished: (() => void) | null = null
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointer)
   document.addEventListener('keydown', onDocKey)
+  window.addEventListener('mpm-open-ai-settings', onAiSettings)
   startTaskSync()
   // 扫描、地名或 thumbhash 任务结束（含取消）后，页面上已加载的照片重新读取，不需要刷新整个页面
   offFinished = onTaskFinished((t) => {
@@ -190,11 +204,12 @@ onBeforeUnmount(() => {
   menuKeys.close()
   document.removeEventListener('pointerdown', onDocPointer)
   document.removeEventListener('keydown', onDocKey)
+  window.removeEventListener('mpm-open-ai-settings', onAiSettings)
   offFinished?.()
 })
 
 // 浏览器后退、切到别的页面时，盖在上面的「地点」「人物」跟着关掉（和查看器一样）
-watch(() => route.path, () => { placesOpen.value = peopleOpen.value = false })
+watch(() => route.path, () => { placesOpen.value = peopleOpen.value = false; aiSettingsTask.value = null })
 
 // 地图页左下角被 Mapbox 标志占用，设置按钮需要上移
 const onMap = computed(() => route.path === '/map')

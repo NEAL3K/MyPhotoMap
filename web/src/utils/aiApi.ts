@@ -13,6 +13,7 @@ export type AiModel = ModelId & {
   dimension: number | null
   normalization: string
   device: string
+  actualDevice?: string | null
   ready: boolean
 }
 export type ModelFile = ModelId & {
@@ -26,7 +27,13 @@ export type ModelFile = ModelId & {
   status: 'missing' | 'downloading' | 'ready' | 'paused' | 'failed'
   error: string | null
 }
-export type AiCapabilities = { protocolVersion: 1; serviceVersion: string; features: AiTask[]; models: AiModel[] }
+export const immichProtocol = 'immich-ml-4.0.1'
+type ImmichSupport = { protocol: typeof immichProtocol; supportedModels: string[]; installedModels: string[] | null }
+export type ImmichConnection = { protocol: typeof immichProtocol; address: string; trustedOffline: true; installedModels: string[] }
+export type AiCapabilities = { features: AiTask[]; models: AiModel[] } & (
+  | { protocolVersion: 1; serviceVersion: string }
+  | { protocolVersion: typeof immichProtocol; serviceVersion: null }
+)
 export type AiPlan = { task: AiTask; mode: AiMode; scopes: AiScope[]; model: AiModel | null }
 export type AiStatus = AiPlan & {
   activeModel: AiModel | null
@@ -35,15 +42,20 @@ export type AiStatus = AiPlan & {
   coverage: AiCoverage
   activeCoverage: AiCoverage
 }
-export type AiState = { address: string; configured: boolean; tasks: AiStatus[] }
+export type AiState = { immich?: ImmichSupport; address: string; configured: boolean; source: 'auto' | 'env' | 'manual' | 'none'; tasks: AiStatus[] }
 type Check = () => void
 
 export const aiApi = {
   status: () => mutate<AiState>('GET', '/api/ai/status', undefined),
   check: () => mutate<AiCapabilities>('POST', '/api/ai/check', {}),
+  immich(save: boolean, { address, installedModels, trustedOffline }: ImmichConnection) {
+    const body = { protocol: immichProtocol, address, installedModels, trustedOffline }
+    return mutate<AiCapabilities>(save ? 'PUT' : 'POST', save ? '/api/ai/connection' : '/api/ai/check', body)
+  },
+  automatic: () => mutate<AiCapabilities>('PUT', '/api/ai/connection', { auto: true }),
   models: () => mutate<{ models: ModelFile[] }>('GET', '/api/ai/models', undefined),
   transfer(action: 'download' | 'cancel', { task, modelName, revision }: ModelId, accepted = false) {
-    return mutate<ModelFile>('POST', '/api/ai/models/' + action, { task, modelName, revision, accepted })
+    return mutate<{ ok: true }>('POST', '/api/ai/models/' + action, { task, modelName, revision, accepted })
   },
   preview: (plan: AiPlan) => mutate<AiStatus>('POST', '/api/ai/preview', plan),
   configure: (plan: AiPlan, check: Check) => mutate<AiStatus>('PUT', '/api/ai/plan', plan, check),

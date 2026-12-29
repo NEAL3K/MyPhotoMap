@@ -11,9 +11,12 @@ import { computed, ref } from 'vue'
  * - 只把改过的项存进 localStorage，读取时校验，无效值回退默认。
  */
 
-export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places'
+export type ShortcutScope = 'viewer' | 'suggest' | 'globe' | 'gallery' | 'album' | 'places' | 'ai'
 
 export type ShortcutId =
+  | 'ai.pause'
+  | 'ai.retry'
+  | 'ai.connect'
   | 'viewer.prev'
   | 'viewer.next'
   | 'viewer.focusZoom'
@@ -41,6 +44,9 @@ export interface ShortcutAction {
 }
 
 const ACTIONS: ShortcutAction[] = [
+  { id: 'ai.pause', scope: 'ai', label: '暂停或继续分析', defaultKey: 'p' },
+  { id: 'ai.retry', scope: 'ai', label: '重试分析', defaultKey: 'r' },
+  { id: 'ai.connect', scope: 'ai', label: '重新检测', defaultKey: 'c' },
   { id: 'viewer.prev', scope: 'viewer', label: '上一张', defaultKey: 'ArrowLeft' },
   { id: 'viewer.next', scope: 'viewer', label: '下一张', defaultKey: 'ArrowRight' },
   { id: 'viewer.focusZoom', scope: 'viewer', label: '放大到对焦点 / 还原', hint: '仅限有对焦点的照片', defaultKey: 'f' },
@@ -103,6 +109,16 @@ export const SCOPES: ShortcutScopeDef[] = [
       { type: 'fixed', keys: '空格', label: '勾选 / 取消勾选当前照片' },
       { type: 'fixed', keys: '回车', label: '搜索地名', hint: '焦点在搜索框里时' },
       { type: 'fixed', keys: 'Esc', label: '关闭 / 返回', hint: '先还原缩放，再关闭' },
+    ],
+  },
+  {
+    id: 'ai',
+    label: 'AI 分析',
+    rows: [
+      { type: 'action', id: 'ai.pause' },
+      { type: 'action', id: 'ai.retry' },
+      { type: 'action', id: 'ai.connect' },
+      { type: 'fixed', keys: 'Esc', label: '关闭 / 返回' },
     ],
   },
   {
