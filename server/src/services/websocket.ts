@@ -37,7 +37,7 @@ export type PhotoPlacePatch = {
 
 export type AppEvent =
   | { type: 'albums-changed'; albumId?: number; photo?: PhotoMark }
-  | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean }
+  | { type: 'photos-changed'; rev?: string; photos?: PhotoPlacePatch[]; moved?: boolean; invalidated?: boolean }
   | { type: 'libraries-changed' }
   | { type: 'presets-changed'; presetId?: string }
   | { type: 'suggestions-changed' }
@@ -64,7 +64,7 @@ export function broadcastEvent(event: AppEvent): void {
 
 /** 移除图库、更改图库位置、重置数据库成功后调用：照片整体变了，建议也跟着变 */
 export function broadcastLibraryChanged(): void {
-  broadcastEvent({ type: 'photos-changed' })
+  broadcastEvent({ type: 'photos-changed', invalidated: true })
   broadcastEvent({ type: 'suggestions-changed' })
 }
 

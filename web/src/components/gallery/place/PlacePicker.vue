@@ -55,6 +55,7 @@ import { placeFailure } from './placeText'
 import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue'
 import { foldChoices, pickerGroups, nameChoice, searchOptions, type SearchProvider, searchPlaces, webChoice, type FavoritePlace, type PlaceChoice } from '../../../utils/placesApi'
 import { useSearchPoint } from './placeMap'
+import { usePlaceWrites } from './placeWrites'
 import { parseCenter } from './coordinates'
 import RowMenu from '../../library/RowMenu.vue'
 import { STAR } from './star'
@@ -124,7 +125,10 @@ function choose(c: PlaceChoice) {
   emit('pick', c)
   finishCenter()
 }
+const writeSignal = usePlaceWrites()
 function outside(e: Event) {
+  // 暂停编辑时，焦点移到重试按钮或点遮罩都不代表结束坐标输入。
+  if (writeSignal()?.aborted) return
   const node = e.target as Node
   if (!form.value?.contains(node) && !listRef.value?.contains(node)) finishCenter()
 }

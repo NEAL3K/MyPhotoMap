@@ -23,9 +23,9 @@
   |---|---|---|
   | 相册的任何改动、照片的成片标记 | `albums-changed`（成片标记带 `photo`） | 相册墙、内页、已移出面板、选相册弹层、查看器里的相册数、建议；照片 store 只改那张的标记 |
   | 改地名、撤销改名 | `photos-changed`（带 `rev`、`photos`） | 照片 store 只改这几张 |
-  | 填地点、纠偏、清除或撤销填地点，以及常用地点的增删改 | `photos-changed`（带 `rev`、`photos`，填地点类另带 `moved`，改动超过 500 张时不带 `photos`，整体重读）+ `suggestions-changed`。改到相册条件时另发 `albums-changed`（填地点类看 `albumsChanged`，常用地点看 `albumsRenamed`，都在 `routes/places.ts` 的 `announce`） | 照片 store 只改这几张或整体重读，建议抽屉和相册随之更新 |
+  | 填地点、纠偏、清除或撤销填地点，增删改常用地点 | `routes/places.ts` 的 `announce` 发 `photos-changed` 和 `suggestions-changed`。前者始终带 `rev`，最多 500 张时带 `photos`，涉及重新分组时另带 `moved`。超过 500 张时只带 `rev`。改到相册条件时另发 `albums-changed`（填地点类看 `albumsChanged`，常用地点看 `albumsRenamed`） | 照片 store 按需更新或重读，建议抽屉和相册同步更新 |
   | 重新获取或清除地名、改成片文件夹 | `photos-changed` | 整体重读照片：画廊及筛选、相册内页、两个地图页、分组页、相册墙背景等 |
-  | 移除图库、更改图库位置、重置数据库 | `photos-changed` + `suggestions-changed` | 同上，加建议抽屉与预设管理 |
+  | 移除图库、更改图库位置、重置数据库 | `photos-changed`（带 `invalidated: true`）+ `suggestions-changed` | 同上，加建议抽屉与预设管理 |
   | 清理迷你缩略图 / 占位图 / HEIC 转换 / 高像素预览 | `photos-changed`（统计算完另发 `storage-changed`） | 整体重读照片；图库窗口重读占用统计 |
   | 切换高像素预览方式 | `libraries-changed` + `photos-changed` | 图库窗口、缓存上限栏；整体重读照片 |
   | 开关迷你缩略图 / 占位图 / HEIC 转换 / 地名 | `libraries-changed` | 图库窗口、缓存上限栏 |
@@ -39,7 +39,7 @@
   | 已删除照片的保留记录到期清除（启动时、每天） | `albums-changed`（清掉了才发；扫描开始前的清除随扫描的通知） | 相册各处 |
   | 关掉确认框、全部恢复、重置数据库 | `confirms-changed`（`routes/config.ts`、`routes/reset.ts`） | 各窗口重读关掉了哪些确认框（`appEvents.ts` 调 `loadConfirms`；断线时先按全部未关掉处理，重连后重读） |
   | 人物的任何改动（移动、拆分、移出、合并、隐藏、撤销、改名）、开始 / 暂停 / 重新识别、清除、识别服务设置 | `people-changed`（识别过程中也会发） | 人物窗口、查看器的人物面板、设置里的人物识别 |
-  | 后台任务（扫描、查地名、各类补齐、取消） | `task`；扫描、查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处；足迹按扫描和查地名任务重读位置 |
+  | 后台任务（扫描、查地名、各类补齐、取消） | `task`。扫描清理照片记录或合并同名 JPEG 和 RAW 时，`scan.ts` 用 `removed` 统计撤下的记录，`cleaned` 只统计清理的缩略图。即使合并后清理旧缓存失败，`removed > 0` 时仍发一次带 `invalidated: true` 的 `photos-changed`。扫描和查地名有改动时另发 `albums-changed`，统计算完发 `storage-changed` | 任务菜单、图库窗口、相册各处。`SettingsCenter.vue` 收到扫描完成通知时，若 `removed > 0` 就不重复读取照片。足迹按扫描和查地名任务重读位置 |
 
   - 操作成功才通知，失败不通知（重新查询地名例外：中途出错但已经写进一部分时照样通知）。
   - 新页面用现成的订阅方式（`web/src/composables/appEvents.ts`、`web/src/utils/suggestionsApi.ts`，照片数据直接用照片 store，垃圾桶用 `web/src/stores/trash.ts`），不要定时去查。垃圾桶 store 另在收到不带 `photos` 的 `photos-changed` 时重读，因为移除图库、重置会让垃圾桶里的照片消失而不发 `trash-changed`。
@@ -114,7 +114,11 @@
 | 某个城市算不算外地 | `server/src/services/residence.ts` 的 `isAwayCity`（没有城市、没有常驻地时无法判断） | 自动建议 | 行为：`filter-single-source.test.ts` |
 | 图库的高像素预览方式、已关闭的项 | `server/src/services/librarySettings.ts` 的 `getPreviewMode`、`getDisabledFeatures` | 补齐、按需生成、图库列表接口 | 行为：`cache-rules.test.ts`、`preview-default.test.ts` |
 | 给界面的高像素预览地址（含「已关闭」的图库怎么给） | `server/src/services/screenPreview.ts` 的 `photoPreviewUrl`（查询结果经 `photoQuery.ts` 的 `briefRows`，整行照片经 `withPreviewUrl`） | 照片、查询、相册、散页接口，放大瓦片；说明扉页的封面（`AlbumReader.vue`，没有或读取失败时退回缩略图，不读原图） | 行为：`live-refresh.test.ts` |
-| 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts` |
+| 画廊大图的翻看顺序与切回筛选结果的落点 | `web/src/utils/galleryViewer.ts` 的 `galleryViewerOrder`、`resultPhotoId`。两种范围都按 `groupPhotosByDate` 的卡片展开，整个画廊取画廊未筛选时的照片。选择和批量操作始终用原网格。退出定位由 `galleryReturn` 将最后看的照片交给最新查询 | 画廊、查看器及胶片条 | `gallery-viewer.test.ts` |
+| 整库刷新失败与画廊旧结果的可用范围 | `web/src/stores/photos.ts` 的 `loadFailed` 记录最新一次整库读取是否失败。`web/src/utils/photoSync.ts` 的 `transientReadError` 判断是否为临时故障。`Gallery.vue` 单独核对筛选条件和请求版本。图库失效通知、权限失效或重连后无法确认原图库时撤下旧照片 | 画廊、查看器、建册与批量操作 | `gallery-viewer.test.ts`、`live-refresh.test.ts` |
+| 画廊里的地点组、按组建册与大图地点写入所属的数据库 | `server/src/db.ts` 的 `currentDatabaseId` 取数据库主文件标识。整库照片响应通过 `X-PhotoMap-Database` 交给照片 store。画廊为带地点组的历史记录保留标识，建册和查看器地点写入时由服务端核对原库 | 画廊、建册窗口、查看器 | `gallery-database.test.ts`、`gallery-place-database.test.ts` |
+| 画廊重读时的地点保存、撤销与新建相册后加入照片 | `web/src/stores/photos.ts` 用 `refreshing` 表示正在重读，`writesInvalid` 表示读取失败或需要重新确认图库。`PhotoViewer.vue` 和 `place/placeWrites.ts` 还核对筛选读取状态与当前照片。`PlaceEditDialog.vue` 用 `useNotice` 暂停计时。`albumsApi.ts` 的 `albumPhotoGuard` 在建册后加入照片前检查写入状态与 `libraryRevision` | `PlaceEditDialog.vue`、`AlbumPicker.vue` | `gallery-viewer.test.ts`、`live-refresh.test.ts` |
+| 已读进来的照片怎样跟着改动更新 | `web/src/stores/photos.ts` 的 `startSync`（只在 `App.vue` 订阅一次；合并与写入在 `web/src/utils/photoSync.ts`）；服务端推送 `albums-changed`（带 `photo`）和 `photos-changed`（`server/src/services/websocket.ts`）。`pendingRevs` 暂存需要重读的地点改动编号，发起读取时移入 `seenRevs`，避免重复处理同一改动。后台任务结束后的重读另在 `SettingsCenter.vue` | 画廊、查看器、相册内页 | 行为：`photo-sync.test.ts`、`live-refresh.test.ts`、`library-events.test.ts`、`raw.test.ts` |
 | 改数据的接口各发哪些通知 | 各路由里的 `broadcastEvent`（`server/src/services/websocket.ts`）；登记表在 `server/test/route-notifications.test.ts` | 全部打开着的界面 | 行为 + 防绕过：`route-notifications.test.ts`、`library-events.test.ts` |
 | 清理缓存确认框里「清理之后会怎样」、高像素预览清理的标题 | `web/src/components/library/cleanupNotes.ts`（`cleanupNote`、`previewCleanupTitle`） | 单个图库、批量表、关系图卡片的清理确认框 | 行为：`cleanup-notes.test.ts` |
 | 别处改了设置时图库窗口怎样重读（本窗口正在写时推迟，丢掉过时的返回） | `web/src/utils/reloadGate.ts` | 图库窗口的图库列表 | 行为：`reload-gate.test.ts` |

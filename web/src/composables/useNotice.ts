@@ -1,14 +1,33 @@
 import { ui } from './uiText'
-import { onUnmounted, ref } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
 
 export type NoticeAction = { label: string; run: () => void }
 export type Notice = { id: number; text: string; error: boolean; action?: NoticeAction }
 
 /** 一条会自动消失的短提示（加入 / 移出相册后的反馈）；配合 AlbumToast 显示 */
-export function useNotice(ms = 3200, actionMs = ms * 2) {
+export function useNotice(ms = 3200, actionMs = ms * 2, paused?: () => boolean) {
   const notice = ref<Notice | null>(null)
   let seq = 0
-  let timer: number | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let remaining = 0
+  let started = 0
+
+  // 重读期间按钮不可用，保留剩余时间；已过期或被替换的操作不能再执行。
+  function resume() {
+    if (timer !== null || !notice.value) return
+    if (remaining <= 0) return clear()
+    started = performance.now()
+    timer = setTimeout(clear, remaining)
+  }
+  if (paused) watch(paused, (hold) => {
+    if (!notice.value?.action) return
+    if (!hold) return resume()
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+      remaining -= performance.now() - started
+    }
+  }, { flush: 'sync' })
 
   function clear() {
     if (timer != null) clearTimeout(timer)
@@ -17,15 +36,18 @@ export function useNotice(ms = 3200, actionMs = ms * 2) {
   }
 
   function notify(text: string, error = false, action?: NoticeAction) {
-    if (timer != null) clearTimeout(timer)
-    notice.value = { id: ++seq, text, error, action }
+    clear()
+    const id = ++seq
+    const button = action && { label: action.label, run: () => {
+      if (notice.value?.id === id && !paused?.()) action.run()
+    } }
+    notice.value = { id, text, error, action: button }
     // 错误、带按钮的多留一会儿，方便读完、来得及点
-    timer = window.setTimeout(clear, action ? actionMs : error ? ms * 2 : ms)
+    remaining = action ? actionMs : error ? ms * 2 : ms
+    if (!action || !paused?.()) resume()
   }
 
-  onUnmounted(() => {
-    if (timer != null) clearTimeout(timer)
-  })
+  onScopeDispose(clear)
 
   return { notice, notify, clear }
 }

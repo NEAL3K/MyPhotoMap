@@ -1,5 +1,5 @@
 <template>
-    <div class="photo-view" :class="{ 'has-source': !!photo?.fileKind, 'custom-strip': !!$slots.filmstrip }">
+    <div class="photo-view" :class="{ 'has-source': !!photo?.fileKind, 'has-scope': !!galleryScope, 'custom-strip': !!$slots.filmstrip }">
         <!-- 背景：打开查看器时固定为当前照片放大的 thumbhash（回退平均色 / 深色底），直到关闭都不再变动；去掉全屏 blur(48px) -->
         <div class="viewer-bg-wrap" aria-hidden="true">
             <div class="viewer-bg" :style="lockedBgStyle"></div>
@@ -63,14 +63,20 @@
             </button>
 
             <slot name="stage-actions" />
-            <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
-            <div v-if="photo.fileKind" class="source-bar">
+            <div v-if="photo.fileKind || galleryScope" class="source-bar">
+                <div v-if="galleryScope" class="source-seg scope" role="group" :aria-label="ui('翻看范围')">
+                    <button :class="{ active: galleryScope === 'results' }" :aria-pressed="galleryScope === 'results'"
+                        @click="emit('gallery-scope', 'results')">{{ ui('筛选结果') }}</button>
+                    <button :class="{ active: galleryScope === 'all' }" :aria-pressed="galleryScope === 'all'"
+                        @click="emit('gallery-scope', 'all')">{{ ui('整个画廊') }}</button>
+                </div>
+                <!-- 显示哪个文件：两个都有的可切换；只有 RAW 的只标明，不能切换 -->
                 <div v-if="photo.fileKind === 'jpg+raw'" class="source-seg" role="group" :aria-label="ui('显示的文件')">
                     <button :class="{ active: !rawOn }" :aria-pressed="!rawOn" @click="setRaw(false)">JPG</button>
                     <button :class="{ active: rawOn }" :aria-pressed="rawOn" @click="setRaw(true)">RAW</button>
                 </div>
-                <div v-else class="source-seg"><span class="active">RAW</span></div>
-                <span class="source-note" aria-live="polite">{{ rawNote }}</span>
+                <div v-else-if="photo.fileKind" class="source-seg"><span class="active">RAW</span></div>
+                <span v-if="photo.fileKind" class="source-note" aria-live="polite">{{ rawNote }}</span>
             </div>
 
             <div class="top-actions">
@@ -145,6 +151,7 @@ import { useImagePreload } from './useImagePreload'
 import { useTileLayer } from './useTileLayer'
 import { afterPaint } from './afterPaint'
 import type { Photo, SequenceKind } from '../../stores/photos'
+import type { GalleryScope } from '../../utils/galleryViewer'
 import { placeholderStyle } from '../../utils/thumbhash'
 import { useMotion } from '../../composables/motion'
 import { useSmoothHScroll } from '../../composables/useSmoothHScroll'
@@ -156,6 +163,7 @@ const props = defineProps<{
     photoId: string
     // 把列表里相邻、属于同一组连拍 / 包围曝光的照片当作一组：显示组内胶片条，主胶片条里一组只占一格
     groupSequences?: boolean
+    galleryScope?: GalleryScope
     // 打开时从这块屏幕区域（通常是被点的缩略图）平滑展开到画框
     openFrom?: { x: number; y: number; w: number; h: number } | null
     // 胶片条缩略图的悬停提示，不传时是照片标题
@@ -165,6 +173,7 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: 'frame-pointer-down', event: PointerEvent): void
     (e: 'select', id: string): void
+    (e: 'gallery-scope', scope: GalleryScope): void
     (e: 'notice', text: string, error: boolean): void
 }>()
 
@@ -222,8 +231,9 @@ const curRun = computed<SeqRun | null>(() => {
 
 // 组内胶片条展开 / 收起有高度过渡，收起期间内容要保留到过渡结束，所以记住最近一次所在的组与当前位置
 const shown = ref<{ run: SeqRun; pos: number } | null>(null)
-watch(() => [curRun.value, index.value] as const, ([r, i]) => {
+watch(() => [curRun.value, index.value, props.photos] as const, ([r, i, photos], old) => {
     if (r) shown.value = { run: r, pos: i - r.start + 1 }
+    else if (photos !== old?.[2]) shown.value = null // 旧组的下标不能套用到另一份列表
 }, { immediate: true })
 const shownRun = computed(() => shown.value?.run ?? null)
 const shownPos = computed(() => shown.value?.pos ?? 0)
@@ -401,8 +411,9 @@ watch(() => [photo.value?.id, props.photos, brokenPreviewId.value, photo.value?.
         return
     }
     const id = p.id
+    const list = props.photos
     preload.load(cur).then((src) => {
-        if (photo.value?.id !== id) return
+        if (photo.value?.id !== id || props.photos !== list) return
         baseSrc.value = src
         preload.load(next)
         preload.load(prev)
@@ -518,6 +529,10 @@ function oneToOneScale(frameWidth: number, ratio = window.devicePixelRatio) {
 const dpr = ref(window.devicePixelRatio)
 function onWindowResize() {
     dpr.value = window.devicePixelRatio
+    if (props.galleryScope) {
+        centerActive(filmstripRef.value, false, filmSmooth.scrollToX)
+        if (curRun.value) centerActive(seqStripRef.value, false, seqSmooth.scrollToX)
+    }
 }
 
 // 最大缩放：不小于 4 倍和对焦放大倍数，且原图可放大到 MAX_PIXEL_ZOOM
@@ -640,9 +655,9 @@ function centerActive(strip: HTMLElement | null, smooth: boolean, scrollToX: (x:
 }
 
 // 刚打开时直接定位到当前项，之后切换照片才平滑滚动
-watch(index, async (i, prev) => {
+watch(() => [index.value, props.galleryScope] as const, async ([i, scope], old) => {
     if (i < 0) return
-    const opening = prev === undefined || prev < 0
+    const opening = !old || old[0] < 0 || old[1] !== scope
     await nextTick()
     centerActive(filmstripRef.value, !opening && !isLow.value, filmSmooth.scrollToX)
 }, { immediate: true })
@@ -650,10 +665,10 @@ watch(index, async (i, prev) => {
 // ---- 组内胶片条：当前成员保持居中（逻辑同主胶片条）----
 const seqStripRef = ref<HTMLElement | null>(null)
 const seqSmooth = useSmoothHScroll(seqStripRef)
-watch(() => [index.value, curRun.value ? curRun.value.start : -1] as const, async ([i, start], old) => {
+watch(() => [index.value, curRun.value?.start ?? -1, props.galleryScope] as const, async ([i, start, scope], old) => {
     if (i < 0 || start < 0) return
     // 刚打开、或刚进入另一组时直接定位（此时条还在展开，平滑滚动没有意义）
-    const entering = !old || old[1] !== start
+    const entering = !old || old[1] !== start || old[2] !== scope
     await nextTick()
     centerActive(seqStripRef.value, !entering && !isLow.value, seqSmooth.scrollToX)
 }, { immediate: true })
@@ -747,7 +762,7 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
     --v-nav-size: 44px;
     --v-nav-edge: var(--v-card-gap);
     --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 16px);
-    /* 顶栏下面另占一行的高度：只有窄屏且照片有 RAW 时才有（JPG / RAW 按钮移到第二行） */
+    /* 顶栏放不下时，为范围和文件切换留出高度 */
     --v-source-h: 0px;
     --v-stage-pad-top: calc(var(--v-top-h) + var(--v-source-h) + var(--v-card-gap));
     --v-film-h: 84px;
@@ -1314,6 +1329,43 @@ defineExpose({ frameRef, files, isZoomed, resetZoom, handleKey, animateLayout })
         --v-nav-size: 38px;
         --v-nav-edge: 10px;
         --v-stage-pad-x: calc(var(--v-nav-edge) + var(--v-nav-size) + 8px);
+    }
+}
+
+@media (max-width: 960px) {
+    .photo-view.has-scope {
+        --v-source-h: calc(var(--v-btn-size) + 6px);
+    }
+
+    .has-scope .source-bar {
+        top: calc(var(--v-top-h) + 6px);
+    }
+}
+
+/* 为英文范围按钮和 RAW 预览尺寸留出空间，避免按钮文字折成两行。 */
+@media (max-width: 600px) {
+    .has-scope .counter {
+        position: absolute;
+        top: calc(var(--v-btn-size) + 6px);
+        right: 0;
+        line-height: var(--v-btn-size);
+        white-space: nowrap;
+    }
+
+    .photo-view.has-scope.has-source {
+        --v-source-h: calc(2 * (var(--v-btn-size) + 6px));
+    }
+
+    .has-scope.has-source .source-bar {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        row-gap: 6px;
+        height: auto;
+    }
+
+    .has-scope .scope {
+        grid-column: 1 / -1;
+        justify-self: start;
     }
 }
 

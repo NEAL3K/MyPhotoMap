@@ -4,12 +4,14 @@ import path from 'node:path'
 import { createServer } from 'node:http'
 import { after, before, beforeEach, describe, it } from 'node:test'
 import express from 'express'
+import sharp from 'sharp'
 import WebSocket from 'ws'
 import { useTempHome } from './helpers'
 
 /** 移除图库、更改位置、重置数据库成功后通知已打开的页面，失败时不通知（全部用临时数据） */
 const home = useTempHome()
 
+const { exiftool } = await import('exiftool-vendored')
 const { PATHS } = await import('../src/config')
 const { getDB, prepareDB } = await import('../src/db')
 const { initWebSocketServer } = await import('../src/services/websocket')
@@ -49,6 +51,7 @@ after(async () => {
   ws.close()
   server.closeAllConnections()
   server.close()
+  await exiftool.end()
   await home.cleanup()
 })
 
@@ -80,16 +83,48 @@ beforeEach(() => {
 })
 
 describe('扫描清理垃圾桶', () => {
+  it('只有缓存缺失时不作废照片；原图与缩略图都已不在时只发一次失效通知', async () => {
+    const { scanOnce } = await import('../src/services/scan')
+    const root = path.join(home.dir, 'samples')
+    fs.mkdirSync(root)
+    const file = path.join(root, 'blue.jpg')
+    await sharp({ create: { width: 120, height: 80, channels: 3, background: '#096aa2' } }).jpeg().toFile(file)
+    await scanOnce(root)
+    const thumbnail = () => getDB().prepare('SELECT thumbnailKey FROM photos WHERE storageKey = ?').pluck().get(slash(file)) as string
+    const dropThumbnail = () => fs.unlinkSync(path.join(PATHS.THUMBS_BASE_PATH, thumbnail()))
+    dropThumbnail()
+    events = []
+    const cache = await scanOnce(root)
+    await new Promise((r) => setTimeout(r, 60))
+    assert.equal(cache.cleaned, 0)
+    assert.equal(cache.removed, 0)
+    assert.ok(thumbnail())
+    assert.equal(events.some(e => e.type === 'photos-changed' && 'invalidated' in e), false)
+
+    dropThumbnail()
+    fs.unlinkSync(file)
+    events = []
+    const missing = await scanOnce(root)
+    await new Promise((r) => setTimeout(r, 60))
+    assert.equal(missing.cleaned, 0)
+    assert.equal(missing.removed, 1)
+    assert.equal(thumbnail(), undefined)
+    assert.deepEqual(events.filter(e => e.type === 'photos-changed'), [{ type: 'photos-changed', invalidated: true }])
+  })
+
   it('即使没有缩略图也通知所有窗口重读垃圾桶，批量清理只发一次', async () => {
     const { scanOnce } = await import('../src/services/scan')
     fs.mkdirSync(oldRoot, { recursive: true })
     const db = getDB()
     db.prepare('INSERT INTO trash (photoId, addedAt) SELECT id, ? FROM photos').run(new Date().toISOString())
     events = []
-    await scanOnce(oldRoot)
+    const batch = await scanOnce(oldRoot)
+    assert.equal(batch.removed, 3)
+    assert.equal(batch.cleaned, 0)
     await new Promise((r) => setTimeout(r, 60))
     assert.equal(db.prepare('SELECT COUNT(*) FROM trash').pluck().get(), 0)
     assert.equal(events.filter((e) => e.type === 'trash-changed').length, 1)
+    assert.deepEqual(events.filter(e => e.type === 'photos-changed'), [{ type: 'photos-changed', invalidated: true }])
   })
 })
 
