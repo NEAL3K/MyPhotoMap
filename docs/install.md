@@ -32,7 +32,7 @@
 
 首次打开时还没有图库，画廊会引导添加照片文件夹。地图和地名需要的密钥是选填的，在「设置 → 接口与额度」里填写，见 `settings.md` 第 6 节。安装版不读取 `.env`，避免误用别处的密钥。
 
-安装包不包含识别服务。想识别人物、按画面找图或搜索照片上的文字，要另外安装 MyPhotoMap AI，见 [local-ai.md](local-ai.md#2-准备-myphotomap-ai)。
+安装包不包含识别服务。想识别人物、用一句话或一张图片找照片、搜索照片上的文字，要另外安装 MyPhotoMap AI，见 [local-ai.md](local-ai.md#2-准备-myphotomap-ai)。
 
 ## 4. 控制面板
 
