@@ -1,9 +1,7 @@
 <template>
   <button type="button" class="ye" :aria-label="ui('打开 {0} 年度画册', year)" @click="emit('open')">
-    <span class="ye-pill">
-      <svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 3.2C8.2 1.9 5.4 1.4 1.8 1.6v11.2c3.6-.2 6.4.3 8.2 1.6 1.8-1.3 4.6-1.8 8.2-1.6V1.6C14.6 1.4 11.8 1.9 10 3.2zm0 0v11.2" /></svg>
-      {{ ui('年度画册') }}
-    </span>
+    <svg viewBox="0 0 20 16" aria-hidden="true"><path d="M10 3.2C8.2 1.9 5.4 1.4 1.8 1.6v11.2c3.6-.2 6.4.3 8.2 1.6 1.8-1.3 4.6-1.8 8.2-1.6V1.6C14.6 1.4 11.8 1.9 10 3.2zm0 0v11.2" /></svg>
+    <span>{{ ui('年度画册') }}</span>
   </button>
 </template>
 
@@ -16,65 +14,57 @@ const emit = defineEmits<{ (e: 'open'): void }>()
 
 <style scoped>
 .ye {
-  position: relative;
-  margin-left: 14px;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-family: var(--font-kaiti);
-  cursor: pointer;
-}
-
-/* 看起来和年份箭头一样高，点按范围上下各多出一些 */
-.ye::before {
-  content: '';
-  position: absolute;
-  inset: -6px 0;
-}
-
-.ye-pill {
-  box-sizing: border-box;
+  flex: none;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
-  height: 24px;
-  padding: 0 11px 0 9px;
-  border: 1px solid var(--g-border);
-  border-radius: 999px;
-  background: var(--g-surface);
+  min-width: 32px;
+  height: 32px;
+  margin-right: 10px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
   color: var(--g-text-muted);
+  font-family: var(--font-kaiti);
   font-size: 16px;
-  line-height: 1;
   white-space: nowrap;
-  transition: border-color 0.2s, color 0.2s;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
 }
 
-.ye-pill svg {
-  width: 16px;
-  height: 13px;
+.ye svg {
+  width: 19px;
+  height: 15px;
   fill: none;
-  stroke: var(--g-accent);
-  stroke-width: 1.3;
+  stroke: currentColor;
+  stroke-width: 1.4;
   stroke-linejoin: round;
 }
 
-@media (hover: hover) {
-  .ye:hover .ye-pill {
-    border-color: var(--g-accent);
-    color: var(--g-accent);
-  }
+.ye:hover {
+  background: color-mix(in srgb, var(--g-accent) 14%, transparent);
+  color: var(--g-accent);
 }
 
 .ye:focus-visible {
-  outline: none;
-}
-
-.ye:focus-visible .ye-pill {
   outline: 2px solid var(--g-accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
-html[data-motion='low'] .ye-pill {
+@media (max-width: 800px) {
+  .ye {
+    margin-right: 0;
+    padding: 0;
+  }
+
+  .ye span {
+    display: none;
+  }
+}
+
+html[data-motion='low'] .ye {
   transition: none;
 }
 </style>

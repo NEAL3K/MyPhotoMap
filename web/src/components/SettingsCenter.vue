@@ -1,7 +1,7 @@
 <template>
   <div ref="rootRef" class="settings">
     <div class="gear-wrap">
-      <button class="gear" :class="{ 'is-open': menuOpen, busy: ringState !== 'none' }" type="button"
+      <button class="gear" :class="{ 'is-open': menuOpen }" type="button"
         :aria-label="gearLabel" v-tooltip.bottom="menuLabel" aria-haspopup="menu" :aria-expanded="menuOpen"
         @click="toggleMenu">
         <svg v-if="ringState === 'check'" class="gear-check" viewBox="0 0 24 24" width="20" height="20" fill="none"
@@ -274,11 +274,17 @@ watch(() => route.path, () => {
 
 .settings {
   position: fixed;
-  /* 在左侧导航的底部居中 */
-  left: calc((var(--nav-w) - 38px) / 2);
-  bottom: 16px;
+  /* 顶部栏右端，见 nav/TopBar.vue；看大图锁定滚动时让出滚动条的宽度 */
+  top: calc((var(--bar-row) - 38px) / 2);
+  right: calc(14px + var(--scroll-lock-w, 0px));
   /* 高于页面内容（时间轴 100），低于模态框（1000） */
   z-index: 500;
+}
+
+@media (max-width: 800px) {
+  .settings {
+    right: calc(8px + var(--scroll-lock-w, 0px));
+  }
 }
 
 /* 齿轮和菜单用中性灰，不影响从菜单打开的窗口 */
@@ -306,22 +312,18 @@ watch(() => route.path, () => {
   height: 38px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid var(--ui-border-accented);
-  background: rgb(from var(--ui-bg) r g b / 0.72);
+  border: 0;
+  /* 和顶部栏同色，在栏里看不出底；没有顶部栏的首页靠它衬出图标 */
+  background: color-mix(in srgb, var(--gray-bg) 97%, var(--gray-text));
   color: var(--ui-text-toned);
   cursor: pointer;
-  opacity: 0.6;
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
-  transition: opacity 0.25s ease, background-color 0.25s ease, color 0.25s ease;
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
 .gear:hover,
 .gear.is-open,
 .gear:focus-visible {
-  opacity: 1;
-  background: rgb(from var(--ui-bg) r g b / 0.92);
+  background: color-mix(in srgb, var(--gray-bg) 90%, var(--gray-text));
   color: var(--ui-text-highlighted);
 }
 
@@ -335,8 +337,8 @@ watch(() => route.path, () => {
 
 .menu {
   position: absolute;
-  left: 0;
-  bottom: 46px;
+  right: 0;
+  top: 46px;
   min-width: 112px;
   max-height: calc(100dvh - 100px);
   overflow-y: auto;
@@ -379,7 +381,7 @@ watch(() => route.path, () => {
 .menu-pop-enter-from,
 .menu-pop-leave-to {
   opacity: 0;
-  transform: translateY(4px);
+  transform: translateY(-4px);
 }
 
 :global(html[data-motion='low'] .settings .menu-pop-enter-active),
@@ -403,12 +405,6 @@ watch(() => route.path, () => {
   transform: none;
 }
 
-/* 低动效下关闭毛玻璃，改用更不透明的背景 */
-:global(html[data-motion='low'] .settings .gear) {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  background: var(--ui-bg);
-}
 /* 焦点样式：只在键盘聚焦时出现 2px 描边，画在进度环外面一圈；鼠标点击不出现 */
 .gear:focus:not(:focus-visible) {
   outline: none;
@@ -417,11 +413,6 @@ watch(() => route.path, () => {
 .gear:focus-visible {
   outline: 2px solid var(--ui-text-muted);
   outline-offset: 5px;
-}
-
-/* 有任务时齿轮不再淡出，进度环才看得清 */
-.gear.busy {
-  opacity: 0.92;
 }
 
 /* 进度环：绕在齿轮外面，从 12 点方向开始 */

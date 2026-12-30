@@ -5,16 +5,16 @@ import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { rememberFocalFocus, repeatedRemoval } from '../../web/src/components/album/filter/focalEditor'
 
-test('损坏的焦段链接不展示张数，但为右侧工具保留左侧摘要容器', async () => {
+test('损坏的焦段链接不在日期行展示张数', async () => {
   const page = readFileSync(new URL('../../web/src/pages/Gallery.vue', import.meta.url), 'utf8')
-  const template = page.match(/<div[^>]*class="summary">[\s\S]*?<\/div>/)?.[0]
+  const template = page.match(/<GalleryPinnedHeader[^>]*>([\s\S]*?)<\/GalleryPinnedHeader>/)?.[1]
   assert.ok(template)
   const render = async (linkError: string) => renderToString(createSSRApp({
     template,
-    setup: () => ({ linkError, isEnglish: false, hasActiveFilter: false, photos: [1, 2] }),
+    setup: () => ({ linkError, isEnglish: false, narrowed: false, finding: false, scopeError: false, photos: [1, 2] }),
   }))
   assert.match(await render(''), /共 2 张/)
-  assert.equal((await render('无效')).replace(/<!--.*?-->/g, '').trim(), '<div class="summary"></div>')
+  assert.equal((await render('无效')).replace(/<!--.*?-->/g, '').trim(), '')
 })
 
 test('快速移除不同位置的行可以连续生效，原位连点只移除一次，键盘不受限', () => {

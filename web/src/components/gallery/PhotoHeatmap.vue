@@ -1,17 +1,6 @@
 <template>
     <!-- 拍摄热力图：类似 GitHub 贡献图，按年份展示每天的照片张数，点击格子跳转到该日 -->
-    <section v-if="years.length > 0" class="hm">
-        <div class="hm-head">
-            <HeatmapToggle v-model="expanded" />
-            <div class="hm-year-nav">
-                <button class="hm-nav-btn" :disabled="yearIdx <= 0" :aria-label="isEnglish ? 'Previous year' : '上一年'" @click="shiftYear(-1)">‹</button>
-                <span class="hm-year">{{ year }}</span>
-                <button class="hm-nav-btn" :disabled="yearIdx >= years.length - 1" :aria-label="isEnglish ? 'Next year' : '下一年'"
-                    @click="shiftYear(1)">›</button>
-            </div>
-            <YearEntry :year="year" @open="emit('open-book', year)" />
-        </div>
-
+    <section class="hm">
         <Transition name="hm-reveal">
             <div v-if="expanded" class="hm-reveal">
                 <div class="hm-body">
@@ -66,22 +55,15 @@
 import { isEnglish, monthName, photoCountText } from '../../composables/uiText'
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import type { YearGroup } from '../../utils/groupPhotosByDate'
-import YearEntry from '../yearbook/YearEntry.vue'
-import HeatmapToggle from './HeatmapToggle.vue'
 import { useDateJump } from './useDateJump'
 import { calendarDay } from './timeline'
 
 const props = defineProps<{
     groups: YearGroup[]
+    /** 日期行上的年份 */
+    year: string
+    expanded: boolean
 }>()
-
-const emit = defineEmits<{ (e: 'open-book', year: string): void }>()
-
-const storageKey = 'gallery.heatmap.expanded'
-const expanded = ref(false)
-try {
-    expanded.value = localStorage.getItem(storageKey) === 'true'
-} catch { /* 禁用本地存储时仍可展开 */ }
 
 interface Cell {
     date: string   // "2025-04-15"
@@ -103,46 +85,10 @@ const ROW_NAMES: Record<number, string> = { 0: '一', 2: '三', 4: '五' }
 const MAX_SCALE = 1.5         // 网格随可用宽度放大的上限
 
 // ---------- 数据 ----------
-/** 有照片的已知日期年份（升序） */
-const years = computed(() =>
-    props.groups
-        .filter(g => g.year !== '未知日期' && g.photoCount > 0)
-        .map(g => g.year)
-        .sort(),
-)
-
-const year = ref('')
-const yearIdx = computed(() => years.value.indexOf(year.value))
-
-// 年份列表变化（刷新/新增年份/筛选）：当前年不存在时跳到离当前年最近的有结果年份（同距离取较新的）
-watch(years, list => {
-    if (list.includes(year.value)) return
-    const cur = Number(year.value)
-    if (!cur || !list.length) {
-        year.value = list[list.length - 1] ?? ''
-        return
-    }
-    let best = list[list.length - 1]
-    let bestDist = Math.abs(Number(best) - cur)
-    for (let i = list.length - 2; i >= 0; i--) {
-        const d = Math.abs(Number(list[i]) - cur)
-        if (d < bestDist) {
-            bestDist = d
-            best = list[i]
-        }
-    }
-    year.value = best
-}, { immediate: true })
-
-function shiftYear(d: number) {
-    const next = years.value[yearIdx.value + d]
-    if (next) year.value = next
-}
-
 /** 当前年份每天的张数（fullDate → 张数） */
 const dayCounts = computed(() => {
     const map = new Map<string, number>()
-    const yg = props.groups.find(g => g.year === year.value)
+    const yg = props.groups.find(g => g.year === props.year)
     if (!yg) return map
     for (const mg of yg.months) {
         for (const dg of mg.days) map.set(dg.fullDate, dg.photos.length)
@@ -171,7 +117,7 @@ const pad2 = (n: number) => String(n).padStart(2, '0')
 
 /** 网格几何：1 月 1 日所在的行（周一为 0）、总列数、格子与月份标签 */
 const grid = computed(() => {
-    const y = Number(year.value)
+    const y = Number(props.year)
     const cells: Cell[] = []
     const monthLabels: { key: string; x: number; y: number; text: string }[] = []
     if (!y) return { cells, monthLabels, cols: 0 }
@@ -269,10 +215,9 @@ async function onHover(c: Cell) {
 // 网格放不下时默认让当年最近一个有照片的日子露出来；用户自己滚过之后不再改位置，直到这个日子变化（换年份、筛选）
 let userScrolled = false
 let savedLeft = 0
-watch(expanded, value => {
+watch(() => props.expanded, value => {
     hover.value = null
     if (!value) savedLeft = scrollRef.value?.scrollLeft ?? 0
-    try { localStorage.setItem(storageKey, String(value)) } catch { /* 只在本次浏览生效 */ }
 })
 
 function markUserScrolled() {
@@ -321,59 +266,9 @@ onBeforeUnmount(() => ro?.disconnect())
 <style scoped>
 .hm {
     max-width: 1400px;
-    margin: 12px auto 0;
+    margin: 0 auto;
     padding: 0 4px;
     user-select: none;
-}
-
-.hm-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-}
-
-.hm-year-nav {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-family: var(--font-kaiti);
-    font-size: 18px;
-    color: var(--g-text-muted);
-}
-
-.hm-year {
-    min-width: 2.6em;
-    text-align: center;
-    color: var(--g-accent);
-}
-
-.hm-nav-btn {
-    width: 32px;
-    height: 32px;
-    line-height: 1;
-    border-radius: 999px;
-    border: 1px solid var(--g-border);
-    background: var(--g-surface);
-    color: var(--g-text);
-    font-size: 16px;
-    cursor: pointer;
-    transition: border-color 0.2s, color 0.2s;
-}
-
-.hm-nav-btn:focus-visible {
-    outline: 2px solid var(--g-accent);
-    outline-offset: 2px;
-}
-
-.hm-nav-btn:hover:not(:disabled) {
-    border-color: var(--g-accent);
-    color: var(--g-accent);
-}
-
-.hm-nav-btn:disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
 }
 
 .hm-reveal {
@@ -395,7 +290,7 @@ onBeforeUnmount(() => ro?.disconnect())
 .hm-body {
     min-width: 0;
     min-height: 0;
-    margin-top: 8px;
+    padding: 6px 0 12px;
     display: flex;
     /* 很窄时网格可视区不足 360px，统计换到下面一行 */
     flex-wrap: wrap;

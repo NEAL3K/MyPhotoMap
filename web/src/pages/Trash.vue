@@ -1,6 +1,7 @@
 <template>
   <div class="trash-page gallery-theme">
     <SideNav />
+    <TopBar />
 
     <div class="sky-band-stars" aria-hidden="true"></div>
     <main>
@@ -75,6 +76,7 @@ import { displayError } from '../locales/errors'
 import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import SideNav from '../components/nav/SideNav.vue'
+import TopBar from '../components/nav/TopBar.vue'
 import '../components/gallery/galleryTheme.css'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'
@@ -260,7 +262,8 @@ onUnmounted(() => {
 <style scoped>
 .trash-page {
   min-height: 100vh;
-  padding-left: var(--nav-w);
+  box-sizing: border-box;
+  padding: var(--bar-h) 0 0 var(--nav-w);
   overflow-x: clip;
   --t-danger: #b4472c;
   --t-danger-text: #fff8f5;

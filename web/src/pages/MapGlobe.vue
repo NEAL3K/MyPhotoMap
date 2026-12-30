@@ -1,6 +1,7 @@
 <template>
   <div class="page" :inert="!!viewerId">
     <SideNav />
+    <TopBar />
     <main class="main">
       <!-- 与宇宙同色的铺底：加载密钥前及地图容器渐显过程中都不会露出页面底色 -->
       <div class="backdrop" aria-hidden="true"></div>
@@ -69,6 +70,7 @@ import {
 } from '../utils/globeIntro'
 import { OCCLUDED_OPACITY, loadLayers, occlusionWanted, saveLayers, type GlobeLayers } from '../utils/globeLayers'
 import SideNav from '../components/nav/SideNav.vue'
+import TopBar from '../components/nav/TopBar.vue'
 import GlobeIntroDebug from '../components/map/GlobeIntroDebug.vue'
 import GlobeLayerSwitch from '../components/map/GlobeLayerSwitch.vue'
 import MapLangSwitch from '../components/map/MapLangSwitch.vue'
@@ -1052,8 +1054,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .page { position: relative; height: 100vh; overflow: hidden; background: #0a1122; /* 与宇宙同色，入场渐显前后都不闪白 */ }
-/* 地图铺满导航右边。地图、光圈和光点都以这里的左上角为原点 */
-.main { position: absolute; inset: 0 0 0 var(--nav-w); }
+/* 地图铺满导航右边、顶部栏下面。地图、光圈和光点都以这里的左上角为原点 */
+.main { position: absolute; inset: var(--bar-h) 0 0 var(--nav-w); }
 .backdrop {
   position: absolute;
   inset: 0;

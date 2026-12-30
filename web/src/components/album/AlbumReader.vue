@@ -203,9 +203,10 @@ watch(() => props.text, () => {
   color: var(--copy);
 }
 
-/* 相册墙自己会滚动，扉页固定在窗口上，露出左侧导航 */
+/* 相册墙自己会滚动，扉页固定在窗口上，露出左侧导航和顶部栏 */
 .album-reader.over-wall {
   position: fixed;
+  top: var(--bar-h);
   left: var(--nav-w);
 }
 

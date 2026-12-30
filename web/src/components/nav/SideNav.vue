@@ -8,7 +8,7 @@
 </template>
 
 <script setup lang="ts">
-/** 画廊、相册、足迹共用的左侧导航。宽度是 styles.css 的 --nav-w，各页自己按它让出左边；底部留给设置按钮（SettingsCenter） */
+/** 画廊、相册、足迹共用的左侧导航。宽度是 styles.css 的 --nav-w，各页自己按它让出左边 */
 import { ui } from '../../composables/uiText'
 import { RouterLink, useRoute } from 'vue-router'
 
