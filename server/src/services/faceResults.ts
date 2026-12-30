@@ -27,6 +27,7 @@ export function stageFaces(photoId: string, model: string, fingerprint: string, 
 export function saveFaces(photoId: string, model: string, fingerprint: string, pic: Frame, found: FoundFace[]): number[] {
   return getDB().transaction(() => {
     const ids = store(photoId, model, fingerprint, pic, found)
+    getDB().prepare('DELETE FROM face_scans WHERE photoId=? AND model=? AND error IS NOT NULL').run(photoId, staged(model))
     bind(photoId, model, fingerprint)
     bumpFaces()
     return ids

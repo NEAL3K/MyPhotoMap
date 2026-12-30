@@ -2,7 +2,7 @@ import { getDB, getSetting, setSetting } from '../db'
 import { ApiError } from '../utils/apiError'
 import { AiError, modelKey } from './ai/client'
 import type { AiFailure, AiModel, AiModule, AiScope, FaceResult } from './ai/contracts'
-import { aiLibrary, registerAiModule } from './ai'
+import { aiLibrary, AiScopeError, registerAiModule } from './ai'
 import { analysisScopes, loadJob, photo, scopeSql, selection, type Job } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
 import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
@@ -33,7 +33,7 @@ function checkCoverage(scopes: AiScope[]) {
   const outside = getDB().prepare(`SELECT 1 ${q.sql} AND NOT COALESCE(${selected.where}, 0)
     AND EXISTS (SELECT 1 FROM face_scans s WHERE s.photoId=p.id AND s.model=? AND s.error IS NULL) LIMIT 1`)
     .get(...q.params, ...selected.params, getFaceModel())
-  if (outside) throw new ApiError(409, '切换服务前，请选中所有已用 MT Photos AI 识别的照片')
+  if (outside) throw new AiScopeError('切换服务前，请选中所有已用 MT Photos AI 识别的照片')
 }
 
 function onDemand(job: Job) {
@@ -64,6 +64,11 @@ export const peopleModule: AiModule<typeof faceTask> = {
     if (!found) throw new AiError('storage')
     stageFaces(photoId, faceModelKey(model), fingerprint, picture, found)
     prepared.delete(result)
+  },
+  canActivatePartial(model) {
+    // 初次识别或同一模型可只替换成功项。切换来源时旧人物仍依赖原来的整套结果。
+    const current = getFaceModel()
+    return !current || current === faceModelKey(model)
   },
   activate(model, _scopes, photoId) {
     checkModel(model)

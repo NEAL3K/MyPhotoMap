@@ -42,7 +42,7 @@
 | `people_op_faces`、`people_op_crops` | 一条操作动了哪些脸，和历史里用的头像。头像另存一份，同一张照片的同一张脸只存一次，撤销、重新识别以后仍能看 | 4.2 |
 | `people_steps` | 撤销和重做用的数据：最近 30 步有效操作的 `before`（操作前的样子）；撤销过的另有 `after`（撤销前的样子）和 `undoneBy`（撤销它的那条 `people_ops`），有新的操作后删掉 | 4.2 |
 | `people_undone_marks` | 撤销时删掉的 `face_marks` 行，重做时放回；有新的操作后清空 | 4.2 |
-| `face_scans` / `faces` | 哪些照片用哪个模型分析过；找到的脸、特征、头像，`faces.personId` 是自动归入的人物（可重算；有 `markId` 时以 `face_marks` 为准）。按 `model` 隔离，MT 为检测器/识别模型，MyPhotoMap AI 为 `ai:` 加完整 `modelKey`，两者不比较特征。`pending:` 前缀是尚未生效的暂存结果，`face_scans.needsGrouping` 是成功切换后待分组的照片，重启后继续 | 2.1、4.1 |
+| `face_scans` / `faces` | 哪些照片用哪个模型分析过；找到的脸、特征、头像，`faces.personId` 是自动归入的人物（可重算；有 `markId` 时以 `face_marks` 为准）。按 `model` 隔离，MT 为检测器/识别模型，MyPhotoMap AI 为 `ai:` 加完整 `modelKey`，两者不比较特征。`pending:` 前缀标记暂存结果，MT 单张失败也记在这里，重试成功后移除，`face_scans.needsGrouping` 是成功切换后待分组的照片，重启后继续 | 2.1、4.1 |
 | `settings` | 键值设置 | 3、4.2 |
 | `api-usage.sqlite3`（另一个文件） | `api_usage` 用量、`api_keys` 密钥；重置数据库不会清它 | 4.2 |
 
@@ -227,7 +227,7 @@ URL 里的 `?v=` 是内容哈希：内容变 URL 就变，浏览器才会放弃�
 | 缩略图、迷你缩略图、占位图、HEIC 转换图、高像素预览 | 文件 + 对应列 | 原图 | 各补齐任务（`*Backfill.ts`，`fill` 补缺 / `rebuild` 重做；是否允许按图库设置，见 `cacheRules.ts`）；图库对话框「空间与维护」的「补齐 / 全部重新生成」；`pnpm backfill-previews` |
 | EXIF、尺寸、拍摄参数 | `photos.exif`、`width` 等 | 原图；扫描只在文件大小或修改时间变了才重读 | `pnpm backfill-shooting-info`、`backfill-focus-point`、`backfill-sony-makernote`、`update-aspect-ratio` |
 | 缓存占用统计 | 内存快照 | 四个缓存目录第一层普通文件与 `photos` 引用关系（`scanStorage()`，HEIC 转换图仅认领 `mimeType = 'image/heic'`） | `libraryStorage.ts` 的 `invalidateLibraryStorage()`、`scheduleLibraryStorageRefresh()`（5 秒节流合并 + 800ms 防抖，供 `screenPreview.ts` 的 `doEnsure()` 在按需生成预览后调用）；`getOnDemandPreviewDisplayBytes()` 优先按快照汇总按需图库占用（快照为 null 回退查库），淘汰逻辑仍查库；清理残留缓存见 `cleanOrphanCache()` |
-| 找到的脸、特征、自动分组：`faces`、`face_scans` | 同名表 | 高像素预览（没有时用 HEIC 转换图或原图现缩）+ 本机识别服务 | MT 用 `faceTask.ts` 的 `startFaceTask()`、`analyseAgain()`，MyPhotoMap AI 由 `peopleAi.ts` 注册任务。`faceResults.ts` 的 `publishFaces` 在整批成功后替换结果并接回人工整理，`groupPublished` 完成分组；只重新分组用 `people.ts` 的 `regroupAll()`，不连识别服务。都不改 `people`、`face_marks` 的归属和 `face_exclusions`，只更新 `face_marks` 对上的位置和 `lost` |
+| 找到的脸、特征、自动分组：`faces`、`face_scans` | 同名表 | 高像素预览（没有时用 HEIC 转换图或原图现缩）+ 本机识别服务 | MT 用 `faceTask.ts` 的 `startFaceTask()`、`analyseAgain()`，MyPhotoMap AI 由 `peopleAi.ts` 注册任务。`faceResults.ts` 的 `publishFaces` 在同一模型下只替换成功项并接回人工整理，切换来源需整批成功，`groupPublished` 完成分组；只重新分组用 `people.ts` 的 `regroupAll()`，不连识别服务。都不改 `people`、`face_marks` 的归属和 `face_exclusions`，只更新 `face_marks` 对上的位置和 `lost` |
 | 相册成员、实际封面、散页、相纸预览、建议草稿、图库列表的统计 | **不落库**，每次查询实时算 | — | — |
 
 **判断「是不是成片」一律读 `isFinal`**（SQL、接口返回、前端、命令行相同）。`isEdited` 只表示自动识别结果，仅识别过程、原片配对、修图信息、连拍挑重复文件使用；`server/test/final-rule.test.ts` 限定了能读 `isEdited` / `portfolioPick` 的文件和次数。`PRAGMA table_info` 不列出计算列，判断它是否存在要用 `table_xinfo`。

@@ -72,16 +72,19 @@ function scopeSql(folders = getPeopleFolders()): { where: string; params: unknow
 const FINGERPRINT = fingerprint('p')
 // 已有 MT 数据沿用旧判断，不强制升级后重新识别。后续画面变更由 face_version 同步失效。
 const CURRENT = `s.fingerprint IN (${FINGERPRINT}, (COALESCE(p.fileSize,'') || ':' || COALESCE(p.lastModified,'')))`
+// 失败只记在暂存行，原有成功记录仍可供查看、对位。旧版把失败直接记在正式行。
+const SCANS = `FROM photos p LEFT JOIN face_scans s ON s.photoId=p.id AND s.model=?
+  LEFT JOIN face_scans retry ON retry.photoId=p.id AND retry.model=? AND retry.error IS NOT NULL`
+const FAILED = '(s.error IS NOT NULL OR retry.error IS NOT NULL)'
 
 type PhotoRow = { id: string; storageKey: string; previewKey: string | null; fingerprint: string }
 
-function pendingPhotos(model: string, s = scopeSql()): PhotoRow[] {
+function pendingPhotos(model: string, s = scopeSql(), rebuild = false): PhotoRow[] {
   return getDB().prepare(
-    `SELECT p.id, p.storageKey, p.previewKey, ${FINGERPRINT} AS fingerprint FROM photos p
-     LEFT JOIN face_scans s ON s.photoId = p.id AND s.model = ?
-     WHERE ${s.where} AND p.storageKey IS NOT NULL AND (s.photoId IS NULL OR s.error IS NOT NULL OR NOT (${CURRENT}))
+    `SELECT p.id, p.storageKey, p.previewKey, ${FINGERPRINT} AS fingerprint ${SCANS}
+     WHERE ${s.where} AND p.storageKey IS NOT NULL AND (s.photoId IS NULL OR ${FAILED} OR NOT (${CURRENT}))
      ORDER BY p.dateTaken DESC, p.id`,
-  ).all(model, ...s.params) as PhotoRow[]
+  ).all(rebuild ? staged(model) : model, staged(model), ...s.params) as PhotoRow[]
 }
 
 export type PeopleStatus = {
@@ -104,9 +107,9 @@ export function peopleStatus(): PeopleStatus {
   const model = getFaceModel()
   const s = scopeSql()
   const n = db.prepare(
-    `SELECT COUNT(*) AS total, COALESCE(SUM(s.error IS NULL AND (${CURRENT})), 0) AS analysed, COALESCE(SUM(s.error IS NOT NULL), 0) AS failed
-     FROM photos p LEFT JOIN face_scans s ON s.photoId = p.id AND s.model = ? WHERE ${s.where}`,
-  ).get(model, ...s.params) as { total: number; analysed: number; failed: number }
+    `SELECT COUNT(*) AS total, COALESCE(SUM(NOT ${FAILED} AND (${CURRENT})), 0) AS analysed,
+     COALESCE(SUM(${FAILED}), 0) AS failed ${SCANS} WHERE ${s.where}`,
+  ).get(model, staged(model), ...s.params) as { total: number; analysed: number; failed: number }
   return {
     enabled: isPeopleEnabled(),
     connected: getFaceService() !== null,
@@ -206,13 +209,14 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
       if (replace && (rebuild || previous !== model)) {
         // 明确要求重算时才丢弃未完成的 MT 批次。暂停或重启后复用同一批的进度。
         db.transaction(() => {
-          for (const table of ['faces', 'face_scans']) db.prepare(`DELETE FROM ${table} WHERE model=?`).run(staged(model))
+          db.prepare('DELETE FROM faces WHERE model=?').run(staged(model))
+          db.prepare('DELETE FROM face_scans WHERE model=? AND error IS NULL').run(staged(model))
           setSetting(KEY_REBUILD, model)
         })()
       }
       if (!replace) setFaceModel(model)
       const s = scopeSql()
-      const photos = pendingPhotos(replace ? staged(model) : model, s)
+      const photos = pendingPhotos(model, s, replace)
       // 分组会重试附近的旧脸。范围外的脸只供比对，不能跟着重分。
       const scope = new Set(getDB().prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[])
       const result = { total: photos.length, processed: 0, faces: 0, failed: 0, cancelled: false }
@@ -233,8 +237,9 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
         }
         if (o.error || !o.found || !o.pic) {
           result.failed++
-          if (!replace) db.prepare('INSERT OR REPLACE INTO face_scans (photoId, model, fingerprint, error, scannedAt) VALUES (?, ?, ?, ?, ?)')
-            .run(o.photo.id, model, o.photo.fingerprint, 'failed', new Date().toISOString())
+          db.prepare(`INSERT OR REPLACE INTO face_scans (photoId, model, fingerprint, error, scannedAt)
+            SELECT p.id, ?, ?, 'failed', ? FROM photos p WHERE p.id=? AND ${FINGERPRINT}=?`)
+            .run(staged(model), o.photo.fingerprint, new Date().toISOString(), o.photo.id, o.photo.fingerprint)
         } else if (o.model !== model) {
           fatal = new FaceServiceError('protocol', '识别服务换了模型，请重新开始')
           continue
@@ -252,13 +257,19 @@ export function startFaceTask(rebuild = false): TaskInfo | null {
       if (!replace) await group()
       if (fatal) throw fatal
       if (replace && !ctx.cancelled()) {
-        const selected = db.prepare(`SELECT p.id FROM photos p JOIN face_scans s ON s.photoId=p.id WHERE s.model=? AND s.fingerprint=${FINGERPRINT} AND ${s.where}`)
-          .pluck().all(staged(model), ...s.params) as string[]
-        if (result.failed || selected.length !== scope.size || selected.some(id => !scope.has(id))) throw new FaceServiceError('protocol', '重新识别失败，已保留原有结果')
+        const rows = db.prepare(`SELECT p.id, s.error FROM photos p JOIN face_scans s ON s.photoId=p.id
+          WHERE s.model=? AND s.fingerprint=${FINGERPRINT} AND ${s.where}`)
+          .all(staged(model), ...s.params) as { id: string; error: string | null }[]
+        const selected = rows.filter(r => !r.error).map(r => r.id)
+        // 只允许当前模型部分发布。换模型或范围发生变化，继续保留整批暂存结果。
+        const incomplete = new FaceServiceError('protocol', '重新识别失败，已保留原有结果')
+        if (rows.length !== scope.size || rows.some(r => !scope.has(r.id)) ||
+            (selected.length !== rows.length && model !== getFaceModel())) throw incomplete
         db.transaction(() => {
           if (selected.length) publishFaces(model, selected)
           setSetting(KEY_REBUILD, '')
         })()
+        if (result.failed && !selected.length) throw incomplete
       }
       // 在任务列表里取消等于暂停，否则下次扫描又会自己开始
       result.cancelled = ctx.cancelled()
