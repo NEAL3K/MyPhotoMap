@@ -52,7 +52,7 @@ export async function connection(auto = false): Promise<AiConnection> {
   const { source, address } = connectionStatus(auto)
   if (source === 'none') throw new AiError('offline')
   const key = source === 'auto' ? await automaticKey() : source === 'env' ? process.env.PHOTOMAP_AI_TOKEN : saved()?.key
-  return { address, key: cleanFaceKey(key) }
+  return { address, key: cleanFaceKey(key), ...(source === 'auto' ? { automatic: true } : {}) }
 }
 export async function candidate(body: Record<string, unknown>, save: boolean): Promise<AiConnection> {
   if (body.auto === true) {
