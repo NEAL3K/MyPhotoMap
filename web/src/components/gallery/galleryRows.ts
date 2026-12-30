@@ -17,9 +17,9 @@ const GAP = 3
 /** 共用的一行和下一行标签的间距（px） */
 const ROW_GAP = 2
 /** 日期标签那一行的高度（px） */
-const HEAD_HEIGHT = 36
+const HEAD_HEIGHT = 44
 /** 日期标签前面多出月份按钮时要加的宽度（px） */
-const MONTH_PREFIX = 74
+const MONTH_PREFIX = 88
 /** 一天最多占到一行的几成，才和相邻的几天共用一行 */
 const SHARED_WIDTH = 0.66
 /** 共用的一行可以比页面宽出多少、比所选行高高出多少，来让左右撑满 */
@@ -44,8 +44,8 @@ export function dayLabelWidth(day: DayGroup, english = false) {
     const [, month, date] = day.fullDate.split('-').map(Number)
     const place = dayPlaceLabel(day.photos)
     const digits = String(day.photos.length).length
-    return 26 + 11 * (english ? `Nov ${date}` : `${month}月${date}日`).length + (place ? 12 + textWidth(place, 15) : 0)
-        + (english ? 70 : 34) + 8 * digits
+    return 42 + 14 * (english ? `Nov ${date}` : `${month}月${date}日`).length + (place ? 12 + textWidth(place, 16) : 0)
+        + (english ? 80 : 38) + 9 * digits
 }
 
 export function rowMetrics(width: number, viewport: number, size: PhotoSize, labelWidth: RowMetrics['labelWidth'] = dayLabelWidth): RowMetrics {

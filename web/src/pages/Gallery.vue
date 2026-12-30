@@ -4,7 +4,8 @@
 
     <TopBar ref="topBar">
       <template #start>
-        <GalleryDate v-if="!narrow" :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed" @jump="goToDay" @fold="foldYear" />
+        <GalleryDate v-if="!narrow" :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
+          :select-mode="selectMode" :day-select-state="daySelectState" @jump="goToDay" @fold="foldYear" @select-day="selectDay" />
       </template>
       <template #search>
         <SearchBox v-model="finder.draft.value" :disabled="readOnly || !!linkError || !photos.length" :locked="!!finder.progress.value"
@@ -47,7 +48,8 @@
       :can-save="!finding && !scenes.selected" :save-disabled="readOnly" :total="rowTotal"
       @drop="onDropDim($event.dim, $event.value)" @drop-scene="scenes.clear" @clear="clearFilter" @save="createOpen = true">
       <template v-if="narrow" #date>
-        <GalleryDate :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed" @jump="goToDay" @fold="foldYear" />
+        <GalleryDate :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
+          :select-mode="selectMode" :day-select-state="daySelectState" @jump="goToDay" @fold="foldYear" @select-day="selectDay" />
       </template>
       <template v-if="!reviewing" #status>
         <div v-if="!finding && text.active.value" class="text-status"><GalleryTextStatus :text="text" @toggle="toggleUnsearched" /></div>

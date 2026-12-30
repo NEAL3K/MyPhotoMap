@@ -1,18 +1,14 @@
 <template>
     <div class="day-label">
-        <!-- 选择模式：点标签全选 / 取消当天，不再折叠，箭头换成与卡片一致的勾选圈 -->
+        <!-- 选择模式：点标签全选 / 取消当天，不再折叠，箭头换成照片上的勾选圈 -->
         <button :id="`day-${day.fullDate}`" type="button" class="day-btn" :class="{ collapsed: folded }"
             :aria-pressed="selectMode ? (selectState === 'some' ? 'mixed' : selectState === 'all') : undefined"
             :aria-expanded="selectMode ? undefined : !folded" :aria-label="label"
             @click="selectMode ? emit('select-day', day) : emit('toggle', `day-${day.fullDate}`)">
-            <span v-if="selectMode" class="day-mark" :class="selectState" aria-hidden="true">
-                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path v-if="selectState === 'some'" d="M4 8h8" />
-                    <path v-else d="M3 8.5l3.2 3.2L13 5" />
-                </svg>
+            <span class="lead">
+                <SelectionMark v-if="selectMode" class="mark" :selected="selectState === 'all'" :partial="selectState === 'some'" />
+                <svg v-else class="chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
             </span>
-            <svg v-else class="chevron" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
             <!-- 放不下时只省略地名，日期始终看得全 -->
             <span class="date">{{ date }}</span>
             <span v-if="place" class="place" v-tooltip.overflow="withPlace(date, place)"> · {{ place }}</span>
@@ -26,6 +22,7 @@
 import { computed } from 'vue'
 import { dayNumber, isEnglish, monthName, photoCountText, ui } from '../../composables/uiText'
 import type { DayGroup } from '../../utils/groupPhotosByDate'
+import SelectionMark from './SelectionMark.vue'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
 
 const props = defineProps<{
@@ -72,14 +69,14 @@ const label = computed(() => {
     display: flex;
     align-items: center;
     min-width: 0;
-    height: 30px;
-    padding: 0 7px;
+    height: 36px;
+    padding: 0 8px 0 4px;
     border: 0;
     border-radius: 7px;
     background: none;
     color: var(--g-text);
     font: inherit;
-    font-size: 16px;
+    font-size: 20px;
     cursor: pointer;
     transition: background-color 0.2s;
 }
@@ -93,9 +90,20 @@ const label = computed(() => {
     outline-offset: -2px;
 }
 
-.chevron {
+/* 箭头和勾选圈占一样宽，切换选择模式时文字不动 */
+.lead {
+    display: grid;
     flex-shrink: 0;
+    place-items: center;
+    width: 24px;
     margin-right: 6px;
+}
+
+.lead .mark {
+    position: static;
+}
+
+.chevron {
     fill: none;
     stroke: var(--g-text-muted);
     stroke-width: 2.5;
@@ -116,7 +124,7 @@ const label = computed(() => {
     min-width: 0;
     overflow: hidden;
     color: var(--g-text-muted);
-    font-size: 15px;
+    font-size: 16px;
     text-overflow: ellipsis;
     white-space: pre;
 }
@@ -125,42 +133,8 @@ const label = computed(() => {
     flex-shrink: 0;
     margin-left: 2px;
     color: var(--g-text-muted);
-    font-size: 14px;
+    font-size: 16px;
     font-variant-numeric: tabular-nums;
-}
-
-/* 勾选圈与卡片左上角的一致：未选空心、部分选中一横、全选实心 */
-.day-mark {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    margin-right: 5px;
-    box-sizing: border-box;
-    border: 1.5px solid var(--g-text-muted);
-    border-radius: 50%;
-    color: transparent;
-}
-
-.day-btn:hover .day-mark,
-.day-mark.some {
-    border-color: var(--g-accent);
-}
-
-.day-mark.some {
-    color: var(--g-accent);
-}
-
-.day-mark.all {
-    border-color: var(--g-accent);
-    background: var(--g-accent);
-    color: #fff;
-}
-
-html.dark .day-mark.all {
-    color: #05070f;
 }
 
 html[data-motion='low'] .day-btn,

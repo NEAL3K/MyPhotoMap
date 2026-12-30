@@ -4,12 +4,12 @@
         <div class="part">
             <button v-if="head.year" :id="`year-${head.year.year}`" type="button" class="head-btn" :class="{ collapsed: yearFolded }"
                 :aria-expanded="!yearFolded" :aria-label="toggleLabel('year', yearText, yearFolded)" @click="emit('toggle', `year-${head.year.year}`)">
-                <svg class="chevron" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+                <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
                 <span>{{ yearText }}</span>
             </button>
             <button v-if="head.month" :id="`month-${head.month.fullMonth}`" type="button" class="head-btn" :class="{ collapsed: monthFolded }"
                 :aria-expanded="!monthFolded" :aria-label="toggleLabel('month', monthText, monthFolded)" @click="emit('toggle', `month-${head.month.fullMonth}`)">
-                <svg class="chevron" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+                <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
                 <span>{{ monthText }}</span>
             </button>
             <!-- 折叠起来的年、月，未知日期：张数算它们自己的 -->
@@ -105,14 +105,14 @@ function dayProps(i: number) {
     flex-shrink: 0;
     align-items: center;
     gap: 6px;
-    height: 30px;
-    padding: 0 7px;
+    height: 36px;
+    padding: 0 8px;
     border: 0;
     border-radius: 7px;
     background: none;
     color: var(--g-text);
     font: inherit;
-    font-size: 18px;
+    font-size: 22px;
     -webkit-text-stroke: var(--heavy);
     cursor: pointer;
     transition: background-color 0.2s;
@@ -144,7 +144,7 @@ function dayProps(i: number) {
 .count {
     margin-left: 2px;
     color: var(--g-text-muted);
-    font-size: 14px;
+    font-size: 16px;
     font-variant-numeric: tabular-nums;
 }
 

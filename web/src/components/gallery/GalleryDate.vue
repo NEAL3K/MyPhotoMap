@@ -7,6 +7,11 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
     </button>
     <span class="n">{{ countText(now.count) }}</span>
+    <!-- 这一天单独起行、写在顶部栏时，列表里没有它的标签，在这里全选 -->
+    <button v-if="selectMode && now.day" type="button" class="pick-day" :aria-pressed="picked === 'some' ? 'mixed' : picked === 'all'"
+      :aria-label="pickLabel" v-tooltip.bottom="ui(picked === 'all' ? '取消全选' : '全选')" @click="emit('select-day', now.day)">
+      <SelectionMark class="mark" :selected="picked === 'all'" :partial="picked === 'some'" />
+    </button>
 
     <div v-if="open && shown" class="panel" role="dialog" :aria-label="ui('跳到某一天')">
       <div class="years" role="group" :aria-label="ui('年份')">
@@ -35,8 +40,9 @@ import { matches } from '../../composables/shortcuts'
 import { dayNumber, isEnglish, monthName, photoCountText, ui } from '../../composables/uiText'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
 import { dayPlaceLabel, withPlace } from '../../utils/dayPlaceLabel'
-import { UNKNOWN_YEAR, type YearGroup } from '../../utils/groupPhotosByDate'
+import { UNKNOWN_YEAR, type DayGroup, type YearGroup } from '../../utils/groupPhotosByDate'
 import PhotoHeatmap from './PhotoHeatmap.vue'
+import SelectionMark from './SelectionMark.vue'
 import YearStats from './YearStats.vue'
 import type { ReadingPosition } from './useReadingPosition'
 
@@ -45,8 +51,10 @@ const props = defineProps<{
   position: ReadingPosition
   groups: YearGroup[]
   isCollapsed: (id: string) => boolean
+  selectMode: boolean
+  daySelectState: (day: DayGroup) => 'none' | 'some' | 'all'
 }>()
-const emit = defineEmits<{ jump: [date: string]; fold: [year: string] }>()
+const emit = defineEmits<{ jump: [date: string]; fold: [year: string]; 'select-day': [day: DayGroup] }>()
 
 const yearText = (year: string) => (year === UNKNOWN_YEAR ? ui('未知日期') : year)
 const countText = (n: number) => (isEnglish.value ? photoCountText(n) : `${n} 张`)
@@ -65,6 +73,7 @@ const now = computed(() => {
   const place = day ? dayPlaceLabel(day.photos) : ''
   return {
     year: year.year,
+    day,
     date,
     place,
     count: day?.photos.length ?? month?.photoCount ?? year.photoCount,
@@ -72,17 +81,24 @@ const now = computed(() => {
   }
 })
 
+const picked = computed(() => (now.value?.day ? props.daySelectState(now.value.day) : 'none'))
+const pickLabel = computed(() => {
+  const at = now.value
+  if (!at) return ''
+  return isEnglish.value ? `${ui('全选')} day: ${at.text}, ${countText(at.count)}` : `全选这一天：${at.text}，${countText(at.count)}`
+})
+
 const root = ref<HTMLElement | null>(null)
 const btn = ref<HTMLElement | null>(null)
 const open = ref(false)
-const picked = ref('')
+const pickedYear = ref('')
 usePopoverDismiss(open, root, btn)
 watch(now, (at) => { if (!at) open.value = false })
 /** 面板里正在看的年份。筛选后没有这一年了就看最前面的 */
-const shown = computed(() => props.groups.find((y) => y.year === picked.value) ?? props.groups[0])
+const shown = computed(() => props.groups.find((y) => y.year === pickedYear.value) ?? props.groups[0])
 
 function toggle() {
-  picked.value = now.value?.year ?? ''
+  pickedYear.value = now.value?.year ?? ''
   open.value = !open.value
 }
 function close() {
@@ -90,7 +106,7 @@ function close() {
   btn.value?.focus({ preventScroll: true })
 }
 function pickYear(year: YearGroup) {
-  picked.value = year.year
+  pickedYear.value = year.year
   const day = year.months[0]?.days[0]
   if (day) emit('jump', day.fullDate)
 }
@@ -195,6 +211,23 @@ button:focus-visible {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.pick-day {
+  flex: none;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 9px;
+}
+
+.pick-day:hover {
+  background: color-mix(in srgb, var(--gray-text) 7%, transparent);
+}
+
+.pick-day .mark {
+  position: static;
 }
 
 .panel {
