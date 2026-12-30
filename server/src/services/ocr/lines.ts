@@ -24,11 +24,15 @@ type Edit = { fingerprint: string; anchor: string; replacement: string }
 type Version = { id: string; fingerprint: string }
 const anchorOf = (original: string, box: number[]) => digest([original, box])
 
+export function matchesLine(text: string, query: string) {
+  return !!query && searchKey(text).includes(query)
+}
+
 export function linesOf(result: OcrResult, query: string, edits = new Map<string, string>()) {
   return result.text.map((original, i) => {
     const box = result.box.slice(i * 8, i * 8 + 8)
     const text = edits.size ? edits.get(anchorOf(original, box)) ?? original : original
-    return { original, text, box, hit: !!query && searchKey(text).includes(query) }
+    return { original, text, box, hit: matchesLine(text, query) }
   })
 }
 

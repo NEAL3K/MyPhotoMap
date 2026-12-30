@@ -231,6 +231,19 @@ test('临时提取、按需保存、两本浮岚相册、离线订正、换模�
     aiLibrary.configure({ ...plan, scopes: [scope(a), scope(b)] })
   })
   assert.deepEqual(await search(b), ['b','shared'])
+  await t.test('计数和当前页都逐行按字面匹配，保留原文、行号与框', async () => {
+    const original = ['浮嵐茶館 50%_Off', '浮岚*茶单 50%_OFF']
+    put('b', original)
+    for (const query of ['%', '_', '*', '50%_off', ' 浮 嵐 * ']) {
+      const page = await gallery({ query, limit: 1 })
+      assert.equal(page.total, 1)
+      assert.equal(page.items[0].photoId, 'b')
+      assert.equal(page.items[0].lines.length, query.includes('*') ? 1 : 2)
+      assert.deepEqual(page.items[0].lines.at(-1), { index: 1, original: original[1], text: original[1], box: result.box.slice(8) })
+    }
+    assert.deepEqual(await galleryIds({ query: 'Off 浮岚' }), [])
+    put('b', ['浮岚茶馆', '浮岚茶单'])
+  })
   removePhotos(b, { ids: ['shared'] })
   assert.deepEqual(await search(b), ['b'])
   addPhotos(b, { ids: ['shared'] })
@@ -244,6 +257,10 @@ test('临时提取、按需保存、两本浮岚相册、离线订正、换模�
   const edited = await gallery({ query: '星嶼' })
   assert.deepEqual(edited.items, [{ photoId: 'a', lines: [{ index: 0, original: '浮嵐書店', text: '星屿书屋', box: result.box.slice(0, 8) }] }])
   assert.deepEqual(await galleryIds(), ['b', 'shared'])
+  const afterEdit = await gallery({ query: '浮嵐', offset: 1, limit: 1 })
+  assert.equal(afterEdit.total, 2)
+  assert.deepEqual(afterEdit.items.map((p: { photoId: string }) => p.photoId), ['shared'])
+  assert.deepEqual(await galleryIds({ query: '屋BOOK' }), [])
   assert.equal(corrected.lines[0].original, '浮嵐書店')
   await change(before.version, '过期', 409)
   await change(corrected.version, '  ', 400)
