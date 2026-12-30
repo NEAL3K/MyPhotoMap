@@ -46,7 +46,7 @@
                     </button>
                 </template>
                 <template #icons-after>
-                    <button v-if="!nested && !review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('查找相同和相似照片')" :aria-label="ui('查找相同和相似照片')" @click="findSame">
+                    <button v-if="!nested && !review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('找副本与相近照片')" :aria-label="ui('找副本与相近照片')" @click="findSame">
                         <CompareIcon />
                     </button>
                     <button class="icon-btn" :class="{ active: infoOpen && !peopleOn && !textOn }"
@@ -616,6 +616,7 @@ const shortcutRows = computed(() => {
     return scope.rows.flatMap((r, i) => {
         if (r.type === 'action') {
             if (r.id === 'viewer.scope' && !props.galleryScope) return []
+            if (r.id === 'viewer.compare' && props.nested) return []
             if (r.id === 'viewer.similar' && !props.findSimilar) return []
             const a = getAction(r.id)
             const desc = isEnglish.value

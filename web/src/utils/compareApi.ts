@@ -16,8 +16,9 @@ export type CompareRun = {
   folders: string[]
   anchor: string | null
   files: Record<string, { digest: string; aliases: string[] }>
-  exact: { ids: string[]; pairs: PairIds[] }[]
-  pairs: PairIds[]
+  exact: string[][]
+  similar: string[][]
+  excluded: PairIds[]
   unchecked: { id: string; reason: 'changed' | 'unreadable' }[]
   seen: { done: number; total: number; skipped: number } | null
   similarFailed: boolean

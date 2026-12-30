@@ -9,16 +9,14 @@
 import { getDB } from '../db'
 import { ApiError } from '../utils/apiError'
 import { createLimiter, mapInOrder } from '../utils/concurrency'
-import { ContentError, digestOf, findIdentical, readState, type SameFile, type Unchecked } from './fileContent'
+import { ContentError, digestOf, fingerprint, findIdentical, readState, type SameFile, type Unchecked } from './fileContent'
 import { filterToSql, validateFilter } from './photoFilter'
 import { BATCH_SIZE, embedImages, loadPixels, MODEL_ID, similarState, type Pixels, type SimilarState } from './similarModel'
-import { matchPairs, type IndexPair } from './similarPairs'
+import { matchPairs, similarGroups, type IndexPair } from './similarPairs'
 import { enqueueTask, hasActiveTask, type TaskContext, type TaskInfo } from './tasks'
 
 /** 画面相似一次最多核对这么多张（取最近拍的），多出的不看：第一次约每秒三张 */
 export const SIMILAR_LIMIT = 3000
-/** 逐对核对时一组最多展开这么多份，内容都一样，再多没有意义 */
-const GROUP_PAIR_FILES = 40
 const VECTOR_KEEP_DAYS = 90
 
 /** 模型的两个入口，测试里换成假的 */
@@ -303,9 +301,10 @@ export type CompareView = {
     anchor: string | null
     /** 照片 → 内容摘要、同一个文件的其他照片记录 */
     files: Record<string, { digest: string; aliases: string[] }>
-    /** 每组里还要核对的文件和照片对 */
-    exact: { ids: string[]; pairs: [string, string][] }[]
-    pairs: [string, string][]
+    /** 文件组和画面组只传成员。单张查找只列与基准直接匹配的结果。 */
+    exact: string[][]
+    similar: string[][]
+    excluded: [string, string][]
     unchecked: Unchecked[]
     seen: RunData['seen']
     similarFailed: boolean
@@ -315,14 +314,15 @@ export type CompareView = {
 const verifySlot = createLimiter(16)
 
 /** 这些照片现在还是不是当时的内容：在库里、不在垃圾桶、文件没变。返回还对得上的，变了的记进 changed */
-async function stillSame(digests: Record<string, string>): Promise<{ same: Set<string>; changed: Unchecked[] }> {
-  const same = new Set<string>()
+async function stillSame(digests: Record<string, string>): Promise<{ same: Map<string, string>; changed: Unchecked[] }> {
+  const same = new Map<string, string>()
   const changed: Unchecked[] = []
   await Promise.all(Object.entries(digests).map(([id, digest]) => verifySlot(async () => {
     const row = rowOf(id)
     if (!row) return
     try {
-      if ((await digestOf(row.path)) === digest) same.add(id)
+      const now = await fingerprint(row.path)
+      if (now.digest === digest) same.set(id, now.physical ?? row.path)
       else changed.push({ id, reason: 'changed' })
     } catch (e) {
       changed.push({ id, reason: e instanceof ContentError ? e.reason : 'unreadable' })
@@ -334,42 +334,74 @@ async function stillSame(digests: Record<string, string>): Promise<{ same: Set<s
 export async function compareView(mode: CompareMode, anchor?: string): Promise<CompareView> {
   const saved = getDB().prepare('SELECT data FROM compare_runs WHERE mode = ?').pluck().get(mode) as string | undefined
   const data = saved ? (JSON.parse(saved) as RunData) : null
-  const [similar, ignored] = await Promise.all([model.state(), ignoredPairs()])
-  const view: CompareView = { similar, similarLimit: SIMILAR_LIMIT, ignoredCount: ignored.length, run: null }
+  const [availability, ignored] = await Promise.all([model.state(), ignoredPairs()])
+  const view: CompareView = { similar: availability, similarLimit: SIMILAR_LIMIT, ignoredCount: ignored.length, run: null }
   if (!data || (mode === 'single' && data.anchor !== anchor)) return view
 
   const { same, changed } = await stillSame(data.digests)
-  const isIgnored = ignoredLookup()
   const files: NonNullable<CompareView['run']>['files'] = {}
-  const aliasesOf = new Map<string, string[]>()
-  const groups = data.exact.map((g) => g.flatMap((f) => {
-    // 从单张查找时，用那张照片自己代表它的文件
-    const ids = [f.id, ...f.aliases].filter((id) => same.has(id)).sort((x, y) => Number(y === data.anchor) - Number(x === data.anchor))
-    if (!ids.length) return []
-    aliasesOf.set(ids[0], ids.slice(1))
-    return [ids[0]]
-  }))
-  const names = (id: string) => [id, ...(aliasesOf.get(id) ?? [])]
-  // 同一个文件的几条路径里忽略过任何一条，这一对就算忽略
-  const visible = (a: string, b: string) => !names(a).some((x) => names(b).some((y) => isIgnored(x, data.digests[x], y, data.digests[y])))
-  const note = (id: string) => {
-    files[id] ??= { digest: data.digests[id], aliases: aliasesOf.get(id) ?? [] }
-    return id
+  // 已保存的结果可能来自旧版；同时核对当前文件编号，避免单张结果把硬链接列成多份。
+  const physical = new Map<string, string>()
+  const canonical = new Map<string, string>()
+  const ordered = [...same.keys()].sort((a, b) => Number(b === data.anchor) - Number(a === data.anchor) || a.localeCompare(b))
+  for (const id of ordered) {
+    const key = same.get(id)!
+    const other = physical.get(key)
+    if (other) files[other].aliases.push(id)
+    else {
+      physical.set(key, id)
+      files[id] = { digest: data.digests[id], aliases: [] }
+    }
+    canonical.set(id, other ?? id)
   }
 
-  const exact = groups.flatMap((ids) => {
-    if (data.anchor) ids.sort((x, y) => Number(y === data.anchor) - Number(x === data.anchor))
-    const pairs: [string, string][] = []
-    ids.slice(0, GROUP_PAIR_FILES).forEach((a, i, list) => {
-      if (data.anchor && a !== data.anchor) return
-      for (const b of list.slice(i + 1)) if (visible(a, b)) pairs.push([a, b])
+  const excluded: [string, string][] = []
+  const blocked = new Map<string, Set<string>>()
+  const block = (a: string, b: string) => {
+    if (!blocked.has(a)) blocked.set(a, new Set())
+    blocked.get(a)!.add(b)
+  }
+  for (const pair of ignored) {
+    const a = canonical.get(pair.a)
+    const b = canonical.get(pair.b)
+    if (!a || !b || a === b || blocked.get(a)?.has(b)) continue
+    block(a, b)
+    block(b, a)
+    excluded.push([a, b])
+  }
+  // 只隐藏已经没有任何可核对对象的成员，不为同一文件的 N 份副本生成 N × (N - 1) / 2 对。
+  const visible = (ids: string[]) => {
+    const members = new Set(ids)
+    if (data.anchor) {
+      const anchor = data.anchor
+      if (!members.has(anchor)) return []
+      const rest = ids.filter((id) => id !== anchor && !blocked.get(anchor)?.has(id))
+      return rest.length ? [anchor, ...rest] : []
+    }
+    return ids.filter((id) => {
+      const skip = blocked.get(id)
+      return ids.length > 1 && (!skip || skip.size < ids.length - 1 || ids.some((other) => id !== other && !skip.has(other)))
     })
-    if (!pairs.length) return []
-    const shown = new Set(pairs.flat())
-    return [{ ids: ids.filter((id, i) => shown.has(id) || (i >= GROUP_PAIR_FILES && !data.anchor)).map(note), pairs }]
-  })
-  const pairs = data.similar.flatMap(([a, b]): [string, string][] => (same.has(a) && same.has(b) && visible(a, b) ? [[note(a), note(b)]] : []))
-  if (data.anchor && same.has(data.anchor)) note(data.anchor)
+  }
+  const copies = new Map<string, string[]>()
+  const exact = data.exact.map((g) => {
+    const ids = [...new Set(g.flatMap((f) => [f.id, ...f.aliases].flatMap((id) => canonical.get(id) ?? [])))]
+    for (const id of ids) copies.set(id, ids)
+    return visible(ids)
+  }).filter((ids) => ids.length)
+  // 模型按内容只算一次。展示时把已逐字节核实的各份副本都还给这一组。
+  const edges: [string, string][] = []
+  for (const [left, right] of data.similar) {
+    const a = canonical.get(left)
+    const b = canonical.get(right)
+    if (a && b && a !== b) edges.push([a, b])
+  }
+  const similar = data.anchor
+    ? [visible([...new Set(edges.flat())])].filter((ids) => ids.length)
+    : similarGroups(edges).map((group) => {
+        const ids = visible([...new Set(group.flatMap((id) => copies.get(id) ?? id))])
+        return new Set(ids.map((id) => files[id].digest)).size > 1 ? ids : []
+      }).filter((ids) => ids.length)
 
   const listed = new Set<string>()
   const unchecked = [...data.unchecked, ...changed].filter((u) => {
@@ -377,7 +409,7 @@ export async function compareView(mode: CompareMode, anchor?: string): Promise<C
     listed.add(u.id)
     return true
   })
-  view.run = { at: data.at, folders: data.folders, anchor: data.anchor, files, exact, pairs, unchecked, seen: data.seen, similarFailed: data.similarFailed }
+  view.run = { at: data.at, folders: data.folders, anchor: data.anchor, files, exact, similar, excluded, unchecked, seen: data.seen, similarFailed: data.similarFailed }
   return view
 }
 

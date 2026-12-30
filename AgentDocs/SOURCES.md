@@ -144,6 +144,7 @@
 | 图库缓存的总数、已有、还差、被跳过、单格状态文字（界面） | `web/src/components/library/libraryCachePlan.ts`（`batchPlan`、`kindPlanOf`、`libKindStatus`、`generatedCount`、`previewSplitOf`） | 关系图节点、卡片、补齐按钮、批量表 | 行为：`library-cache-plan.test.ts` |
 | 图库缓存的大小 | 硬盘占用：`server/src/services/libraryStorage.ts` 的 `getLibraryStorage`（占位图例外，取数据库里的字节数）；界面取数：`libraryCachePlan.ts` 的 `cacheBytesOf`、`previewSplitOf`（首次统计完成前，高像素预览回退数据库记的大小） | 接口、关系图、卡片、列表、清理菜单和确认框 | 行为：`library-storage.test.ts` |
 | 对照照片从哪里打开、打开哪一层、返回时恢复哪个位置 | `web/src/composables/settingsControl.ts` 的 `compareTarget` 和 `openCompareTask`，当前查找任务取自 `tasks.ts` 的 `compareTask`。旧链接解析、窗口内的逐层返回用 `web/src/components/compare/compareNavigation.ts` 的 `compareFromLink` 和 `useCompareNavigation` | 齿轮菜单、后台任务、查看器、对照照片窗口 | 行为：`compare-navigation.test.ts` |
+| 重复与相似的分组、选图与忽略 | `server/src/services/compare.ts` 的 `compareView` 按核实的文件编号合并路径，用 `similarGroups` 只合并两两直接匹配的画面，`excluded` 只排除已忽略的两份文件。单张查找仅列与该照片直接匹配的结果。组内选择和换边用 `compareSelection.ts` 的 `selectPhoto`、`replaceSide` | 重复与相似窗口、双图查看器 | `compare.test.ts`、`compare-navigation.test.ts` |
 | 对照照片的尺寸与文件大小标注 | `web/src/utils/compareApi.ts` 的 `compareDetails`，大小用 `formatPhotoFileSize`。JPG + RAW 的 `fileSize` 只对应 JPG | 对照照片缩略图、双图说明 | 行为：`compare-navigation.test.ts` |
 | 文件大小、按需缓存上限的写法 | `web/src/utils/fileSize.ts`（查看器单张照片大小是其中单独的 `formatPhotoFileSize`） | 图库窗口、设置、任务结果、查看器 | 行为：`library-rules.test.ts` |
 | 图库列表里扫描中的占位行和行的顺序 | `server/src/services/libraries.ts` 的 `listLibraries`（占位行带 `pending`，和真实图库一起排序）；界面照返回的顺序显示，不另排序、不自己造行，只决定何时重读（`libraryRows.ts`） | 图库窗口侧栏 | 行为：`library-rows.test.ts` |

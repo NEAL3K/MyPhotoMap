@@ -1,12 +1,13 @@
 <template>
-  <button type="button" class="tile" :aria-label="label" @click="emit('open')">
+  <button type="button" class="tile" :aria-label="label" :aria-pressed="selected" @click="emit('open')">
     <span class="shot">
+      <span v-if="mark" class="tag mark">{{ mark }}</span>
       <img v-if="photo.thumbnailUrl" :src="photo.thumbnailUrl" alt="" loading="lazy" decoding="async" />
       <span v-if="photo.fileKind === 'jpg+raw'" class="tag">JPG + RAW</span>
     </span>
     <span class="name">{{ fileNameOf(photo) }}</span>
     <span class="sub">{{ folderLabel(photo) }}</span>
-    <span class="sub nums">{{ compareDetails(photo) }}</span>
+    <span v-if="!hideDetails" class="sub nums">{{ compareDetails(photo) }}</span>
     <span v-for="a in aliases" :key="a.id" class="sub">{{ ui('同一文件的另一条路径') }}<span class="alias">{{ `${folderLabel(a)} / ${fileNameOf(a)}` }}</span></span>
   </button>
 </template>
@@ -18,9 +19,9 @@ import { ui } from '../../composables/uiText'
 import type { Photo } from '../../stores/photos'
 import { compareDetails, fileNameOf, folderLabel } from '../../utils/compareApi'
 
-const props = defineProps<{ photo: Photo; aliases: Photo[] }>()
+const props = defineProps<{ photo: Photo; aliases: Photo[]; selected?: boolean; mark?: string; action?: string; hideDetails?: boolean }>()
 const emit = defineEmits<{ open: [] }>()
-const label = computed(() => `${ui('查看')} ${folderLabel(props.photo)} / ${fileNameOf(props.photo)}`)
+const label = computed(() => `${[props.action ?? ui('查看'), props.mark].filter(Boolean).join(' ')} ${folderLabel(props.photo)} / ${fileNameOf(props.photo)}`)
 </script>
 
 <style scoped>
@@ -65,6 +66,12 @@ const label = computed(() => `${ui('查看')} ${folderLabel(props.photo)} / ${fi
   font-size: 12px;
 }
 
+.tile:disabled { opacity: 0.55; cursor: default; }
+.tile:not(:disabled):hover .shot { outline: 2px solid var(--sg-accent); }
+.tile[aria-pressed=true] .shot { outline: 3px solid var(--sg-accent); }
+.tile[aria-pressed=true] .name { color: var(--sg-accent); }
+.mark { top: 7px; bottom: auto; right: 7px; left: auto; font-size: 14px; }
+.tile[aria-pressed=true] .mark { background: var(--sg-accent); color: var(--sd-content); }
 .name { font-size: 16px; overflow-wrap: anywhere; }
 .sub { color: var(--p-muted); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .nums { font-variant-numeric: tabular-nums; }

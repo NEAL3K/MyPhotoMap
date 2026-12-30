@@ -53,7 +53,7 @@
         <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
         <button type="button" class="menu-item" role="menuitem" @click="pick('ai')">{{ ui('AI 分析') }}</button>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('compare')">{{ ui('对照照片') }}</button>
+        <button type="button" class="menu-item" role="menuitem" @click="pick('compare')">{{ ui('重复与相似') }}</button>
       </div>
     </Transition>
 

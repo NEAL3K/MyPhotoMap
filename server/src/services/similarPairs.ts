@@ -71,3 +71,31 @@ export async function matchPairs(
   const picked = [...new Set(best.flat())].sort((x, y) => y.score - x.score || x.i - y.i || x.j - y.j).slice(0, MAX_PAIRS)
   return [...picked, ...kept].sort((x, y) => y.score - x.score || x.i - y.i || x.j - y.j)
 }
+
+/**
+ * 只把彼此直接命中的照片放在一组。按分数从高到低，先取尚未分组的一对，
+ * 再从两者共同的候选里扩充。按组浏览时同一张只归入一组，其余直接命中仍可从照片发起查找。
+ */
+export function similarGroups(edges: [string, string][]): string[][] {
+  const neighbors = new Map<string, Set<string>>()
+  const link = (a: string, b: string) => {
+    if (!neighbors.has(a)) neighbors.set(a, new Set())
+    neighbors.get(a)!.add(b)
+  }
+  for (const [a, b] of edges) {
+    link(a, b)
+    link(b, a)
+  }
+  const result: string[][] = []
+  const placed = new Set<string>()
+  for (const [a, b] of edges) {
+    if (placed.has(a) || placed.has(b)) continue
+    const group = [a, b]
+    for (const id of neighbors.get(a)!) {
+      if (!placed.has(id) && group.every((member) => neighbors.get(member)!.has(id))) group.push(id)
+    }
+    for (const member of group) placed.add(member)
+    result.push(group)
+  }
+  return result
+}

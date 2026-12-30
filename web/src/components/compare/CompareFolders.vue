@@ -16,7 +16,7 @@
 import { computed, ref, watch } from 'vue'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { usePopoverDismiss } from '../../composables/popoverDismiss'
-import { ui } from '../../composables/uiText'
+import { ui, isEnglish } from '../../composables/uiText'
 import { fetchFolders } from '../../utils/compareApi'
 import { folderDisplayName } from '../../utils/folderPath'
 import type { LibraryFolderTree } from '../../utils/suggestionsApi'
@@ -27,7 +27,7 @@ const emit = defineEmits<{ 'update:folders': [folders: string[]] }>()
 
 const label = computed(() => {
   const n = props.folders.length
-  return !n ? props.placeholder : n === 1 ? folderDisplayName(props.folders[0]) : ui('{0} 个文件夹', n)
+  return !n ? props.placeholder : n <= 2 ? props.folders.map((f) => folderDisplayName(f)).join(isEnglish.value ? ', ' : '、') : ui('{0} 个文件夹', n)
 })
 
 const root = ref<HTMLElement | null>(null)

@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div ref="rootRef" class="cv" role="dialog" aria-modal="true" tabindex="-1" :aria-label="ui('对照照片')" @focusin="keys.remember">
+    <div ref="rootRef" class="cv" role="dialog" aria-modal="true" tabindex="-1" :aria-label="ui('照片对比')" @focusin="keys.remember">
       <div class="top">
         <div class="views" role="group" :aria-label="ui('查看方式')">
           <button v-for="v in LAYOUTS" :key="v.id" type="button" :aria-pressed="layout === v.id" @click="setLayout(v.id)">{{ ui(v.label) }}</button>
@@ -62,15 +62,19 @@
 
       <p v-if="rawNote" class="raw-note">{{ ui('JPG 逐字节一致，不含 RAW。') }}</p>
       <div class="bottom">
-        <button v-if="total > 1" type="button" class="icon-btn" :disabled="position <= 0" :aria-label="ui('上一对')" @click="emit('go', -1)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
-        </button>
-        <span class="where">{{ kindText }} · {{ position + 1 }} / {{ total }}</span>
-        <button v-if="total > 1" type="button" class="icon-btn" :disabled="position >= total - 1" :aria-label="ui('下一对')" @click="emit('go', 1)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-        </button>
-        <button type="button" class="decide" :aria-disabled="busy" @click="decide">{{ ignored ? ui('移回待看') : ui('忽略这一对') }}</button>
+        <span class="where">{{ kindText }}</span>
+        <template v-for="side in SIDES" :key="side">
+          <button v-if="candidates[side].length" type="button" class="decide replace" :aria-expanded="replacing === side"
+            :disabled="busy" @click="toggleReplace(side)">{{ side ? ui('换右图') : ui('换左图') }}</button>
+        </template>
+        <button type="button" class="decide" :aria-disabled="busy" @click="decide">{{ ignored ? ui('找回') : ui('忽略这一对') }}</button>
       </div>
+      <section v-if="replacing !== null" ref="choices" class="choices" :aria-label="replacing ? ui('换右图') : ui('换左图')">
+        <button v-for="p in candidates[replacing]" :key="p.id" type="button" @click="replace(p.id)">
+          <img :src="p.thumbnailUrl" alt="" loading="lazy" />
+          <span>{{ fileNameOf(p) }}</span><span class="folder">{{ folderLabel(p) }}</span>
+        </button>
+      </section>
       <AlbumToast :notice="notice" variant="viewer" />
     </div>
   </Teleport>
@@ -79,9 +83,9 @@
 <script setup lang="ts">
 /**
  * 对照两张照片：并排、滑块、单张三种看法，同步或各自缩放移动。
- * 每一对的位置、左右、分割线、是否同步都记在 memory 里（使用方提供），忽略后回来还是原样。
+ * 换图前先指定一侧，备选项由当前组提供，键盘操作不切组。
  */
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { dialogKeys } from '../../composables/dialogKeys'
 import { matches } from '../../composables/shortcuts'
 import { ui } from '../../composables/uiText'
@@ -94,26 +98,21 @@ import AlbumToast from '../album/AlbumToast.vue'
 import { lockPageScroll } from '../settings/useScrollLock'
 import CompareFrame from './CompareFrame.vue'
 import { FIT, moveFrames, TOGGLE_ZOOM, zoomStep, type Frame, type Move } from './compareFrames'
-import type { PairState } from './pairState'
 
 type Layout = 'pair' | 'wipe' | 'single'
 type Side = 0 | 1
 
 const props = defineProps<{
   photos: [Photo, Photo]
-  /** 打开时先看哪一张（单张模式、放大时用） */
-  first?: string
   kind: CompareKind
-  position: number
-  total: number
+  candidates: Photo[][]
   /** 从「已忽略」里打开的 */
   ignored: boolean
   busy: boolean
-  memory: Map<string, PairState>
   aliases: (id: string) => Photo[]
   notice: Notice | null
 }>()
-const emit = defineEmits<{ close: []; go: [step: -1 | 1]; decide: [] }>()
+const emit = defineEmits<{ close: []; change: [side: Side, id?: string]; decide: [] }>()
 
 const LAYOUTS = [
   { id: 'pair', label: '并排' },
@@ -131,14 +130,36 @@ const eased = ref(false)
 const dual = computed(() => layout.value !== 'single')
 const aliasesOf = (id: string) => props.aliases(id)
 
-// ---- 每一对各自的状态 ----
-const pairKey = computed(() => props.photos.map((p) => p.id).sort().join('\n'))
-const state = computed<PairState>(() => {
-  let s = props.memory.get(pairKey.value)
-  if (!s) props.memory.set(pairKey.value, (s = reactive({ frames: [FIT, FIT], cut: 50, sync: true, swapped: false })))
-  return s
-})
-const sides = computed<[Photo, Photo]>(() => (state.value.swapped ? [props.photos[1], props.photos[0]] : props.photos))
+const SIDES = [0, 1] as const
+const sides = computed(() => props.photos)
+const state = ref<{ frames: Frame[]; cut: number; sync: boolean }>({ frames: [FIT, FIT], cut: 50, sync: true })
+const replacing = ref<Side | null>(null)
+const choices = ref<HTMLElement>()
+let trigger: HTMLElement | null = null
+async function toggleReplace(side: Side) {
+  if (replacing.value === side) return cancelReplace()
+  trigger = document.activeElement as HTMLElement
+  replacing.value = side
+  await nextTick()
+  choices.value?.querySelector('button')?.focus({ preventScroll: true })
+}
+function cancelReplace() {
+  replacing.value = null
+  if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+  else rootRef.value?.focus({ preventScroll: true })
+}
+function replace(id: string) {
+  const side = replacing.value
+  if (side === null || props.busy) return
+  emit('change', side, id)
+  cancelReplace()
+  state.value.frames[side] = state.value.sync ? state.value.frames[1 - side] : FIT
+  single.value = side
+  active.value = side
+  singleFrame.value = FIT
+  drag = null
+  railDrag.value = null
+}
 const shown = computed<{ photo: Photo; side: Side }[]>(() =>
   dual.value ? [{ photo: sides.value[0], side: 0 }, { photo: sides.value[1], side: 1 }] : [{ photo: sides.value[single.value], side: single.value as Side }])
 const frames = computed<Frame[]>(() => (dual.value ? state.value.frames : [singleFrame.value, singleFrame.value]))
@@ -153,13 +174,6 @@ const ratio = computed(() => {
   return Math.abs(a / b - 1) < 0.01 ? a : Math.sqrt(a * b)
 })
 
-watch(pairKey, () => {
-  singleFrame.value = FIT
-  active.value = 0
-  single.value = 0
-  drag = null
-  railDrag.value = null
-})
 watch(single, (s) => {
   singleFrame.value = FIT
   active.value = s as Side
@@ -174,7 +188,9 @@ function setLayout(next: Layout) {
 function swap() {
   if (!dual.value) return
   const s = state.value
-  s.swapped = !s.swapped
+  if (props.busy) return
+  if (replacing.value !== null) cancelReplace()
+  emit('change', 0)
   s.frames = [s.frames[1], s.frames[0]]
   active.value = active.value ? 0 : 1
 }
@@ -321,7 +337,7 @@ const zoomLabel = computed(() => {
   const what = large.value ? ui('还原') : ui('放大')
   return independent.value ? `${what} · ${sideName(active.value)}` : what
 })
-const kindText = computed(() => (props.kind === 'exact' ? ui('文件完全相同') : ui('画面相似')))
+const kindText = computed(() => (props.kind === 'exact' ? ui('文件完全相同') : ui('画面相近')))
 const rawNote = computed(() => props.kind === 'exact' && props.photos.some((p) => p.fileKind === 'jpg+raw'))
 const infoOf = (p: Photo): [string, string][] => [
   [ui('拍摄时间'), formatDateTime(localWallTime(p.dateTaken), p.dateTaken) || '—'],
@@ -329,7 +345,7 @@ const infoOf = (p: Photo): [string, string][] => [
 ]
 
 // ---- 忽略 / 移回 ----
-// 处理完会自动换到下一对，双击的第二下不能落到下一对上
+// 双击和键盘长按不重复提交
 let decidedAt = -Infinity
 function decide(e?: MouseEvent) {
   if (props.busy || (e && e.detail > 1) || performance.now() - decidedAt < 650) return
@@ -340,13 +356,14 @@ function decide(e?: MouseEvent) {
 // ---- 键盘与焦点 ----
 const rootRef = ref<HTMLElement | null>(null)
 const keys = dialogKeys(() => rootRef.value, () => {
-  if (frames.value.some((f) => f.z > 1)) resetZoom()
+  if (replacing.value !== null) cancelReplace()
+  else if (frames.value.some((f) => f.z > 1)) resetZoom()
   else emit('close')
 })
 function onKey(e: KeyboardEvent) {
   e.stopPropagation()
   keys.onKey(e)
-  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+  if (replacing.value !== null || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
   const zoomed = frames.value.some((f) => f.z > 1)
   const pan = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
   const held = !!drag || !!railDrag.value
@@ -360,7 +377,6 @@ function onKey(e: KeyboardEvent) {
   } else if (matches(e, 'compare.prev') || matches(e, 'compare.next')) {
     const by = matches(e, 'compare.prev') ? -1 : 1
     if (!dual.value) single.value = by < 0 ? 0 : 1
-    else if (!props.busy && props.position + by >= 0 && props.position + by < props.total) emit('go', by)
   } else if (e.repeat) return
   else if (matches(e, 'compare.zoom')) toggleZoom()
   else if (matches(e, 'compare.swap')) swap()
@@ -383,8 +399,6 @@ onUnmounted(() => {
   unlock()
   keys.close()
 })
-// 点进来的是哪张，单张看时就先看哪张
-if (props.first && sides.value[1].id === props.first) active.value = 1
 </script>
 
 <style scoped>
@@ -660,6 +674,45 @@ button:disabled { opacity: 0.35; cursor: default; }
 .bottom { justify-content: center; }
 .where { min-width: 11em; color: var(--v-muted); font-size: 15px; font-variant-numeric: tabular-nums; text-align: center; }
 .decide { margin-left: 12px; }
+
+.replace[aria-expanded=true] { color: var(--v-gold); border-color: currentColor; }
+.choices {
+  display: flex;
+  gap: 10px;
+  padding: 4px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  flex: none;
+}
+.choices button {
+  display: grid;
+  gap: 3px;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  flex: 0 0 132px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 14px;
+}
+.choices button:hover { color: var(--v-gold); }
+.choices span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choices img { display: block; width: 100%; height: 78px; object-fit: contain; border-radius: 6px; background: var(--v-btn); }
+.choices button:first-child { margin-left: auto; }
+.choices button:last-child { margin-right: auto; }
+@media (max-width: 620px) {
+  .bottom { flex-wrap: wrap; }
+  .bottom .where { flex-basis: 100%; }
+  .bottom .decide { padding: 0 9px; }
+  .choices button { flex-basis: 106px; }
+  .choices img { height: 60px; }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .choices { grid-area: 4 / 1 / 5 / -1; }
+  .choices img { height: 44px; }
+}
 
 /* ---- 触屏与小屏：可点区至少 44 像素，间隔 8 像素 ---- */
 @media (max-width: 1024px), (pointer: coarse) {

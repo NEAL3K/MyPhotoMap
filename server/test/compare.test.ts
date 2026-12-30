@@ -10,7 +10,7 @@ const home = useTempHome()
 const { closeDB, getDB, prepareDB } = await import('../src/db')
 const compare = await import('../src/services/compare')
 const { findIdentical, sameBytes, digestOf } = await import('../src/services/fileContent')
-const { matchPairs, MAX_PAIRS, TOP_PER_PHOTO } = await import('../src/services/similarPairs')
+const { matchPairs, similarGroups, MAX_PAIRS, TOP_PER_PHOTO } = await import('../src/services/similarPairs')
 const { similarState } = await import('../src/services/similarModel')
 const { cancelTask, getTask, hasActiveTask } = await import('../src/services/tasks')
 const { purgeDeletedPhotos } = await import('../src/services/deletedPhotos')
@@ -41,7 +41,16 @@ async function run(body: { folders?: string[]; anchor?: string }) {
 }
 const browse = async () => (await compare.compareView('browse'))
 const single = async (id: string) => (await compare.compareView('single', id))
-const sorted = (pairs: [string, string][]) => pairs.map((p) => [...p].sort().join('-')).sort()
+// 用可选成员和已忽略关系还原测试中明确列出的可选项，实际界面无需枚举。
+function available(result: NonNullable<import('../src/services/compare').CompareView['run']>, type: 'exact' | 'similar') {
+  const key = (a: string, b: string) => [a, b].sort().join('-')
+  const hidden = new Set(result.excluded.map(([a, b]) => key(a, b)))
+  return result[type].flatMap((ids) => ids.flatMap((id, i) =>
+    i && result.anchor ? [] : ids.slice(i + 1).flatMap((other) => {
+      const pair = key(id, other)
+      return hidden.has(pair) || (type === 'similar' && result.files[id].digest === result.files[other].digest) ? [] : [pair]
+    }))).sort()
+}
 
 // 假模型：向量按平均颜色算，颜色接近的就相似
 let embedded = 0
@@ -166,13 +175,13 @@ describe('查找', () => {
     await run({ folders: [file('one')] })
     const { run: r, similar } = await browse()
     assert.equal(similar, 'off')
-    assert.deepEqual(r!.exact.map((g) => g.ids), [['a', 'b']])
+    assert.deepEqual(r!.exact, [['a', 'b']])
     assert.equal(r!.seen, null)
     const now = fs.statSync(file('one/a.jpg'), { bigint: true })
     assert.deepEqual([now.mtimeNs, now.ctimeNs, now.size], [before.mtimeNs, before.ctimeNs, before.size])
   })
 
-  it('画面相似：内容相同的不重复列，向量只算一次，下次直接用', async () => {
+  it('画面相近：同一内容只算一次向量，组内仍可任选每份副本', async () => {
     compare.model.state = async () => 'ready'
     const red = await picture(200, 20, 20)
     put('a.png', red)
@@ -183,8 +192,8 @@ describe('查找', () => {
     for (const id of ['a', 'copy', 'b', 'blue', 'bad']) addPhoto(id, `${id}.png`)
     await run({ folders: [root] })
     const { run: r } = await browse()
-    assert.deepEqual(r!.exact.map((g) => [...g.ids].sort()), [['a', 'copy']])
-    assert.deepEqual(sorted(r!.pairs), ['a-b'])
+    assert.deepEqual(r!.exact.map((ids) => [...ids].sort()), [['a', 'copy']])
+    assert.deepEqual(available(r!, 'similar'), ['a-b', 'b-copy'])
     assert.deepEqual(r!.seen, { done: 4, total: 5, skipped: 0 })
     assert.deepEqual(r!.unchecked, [{ id: 'bad', reason: 'unreadable' }])
     assert.equal(embedded, 3)
@@ -202,8 +211,8 @@ describe('查找', () => {
     for (const [id, name] of [['a', 'one/a.png'], ['near', 'one/near.png'], ['copy', 'two/copy.png'], ['far', 'two/far.png']]) addPhoto(id, name)
     await run({ anchor: 'a', folders: [file('one')] })
     const { run: r } = await single('a')
-    assert.deepEqual(r!.exact[0].pairs, [['a', 'copy']])
-    assert.deepEqual(r!.pairs, [['a', 'near']])
+    assert.deepEqual(r!.exact, [['a', 'copy']])
+    assert.deepEqual(r!.similar, [['a', 'near']])
     assert.deepEqual(r!.seen, { done: 1, total: 1, skipped: 0 })
     assert.equal((await single('near')).run, null)
     assert.equal((await browse()).run, null)
@@ -242,7 +251,7 @@ describe('查找', () => {
     const { run: r } = await browse()
     assert.ok(r!.seen!.done >= 8 && r!.seen!.done < 24, String(r!.seen!.done))
     assert.equal(r!.seen!.total, 24)
-    assert.ok(r!.pairs.length > 0)
+    assert.ok(r!.similar.length > 0)
   })
 
   it('没有配置时说明是没启用，配置的文件夹不对时说明是哪个', async () => {
@@ -265,22 +274,22 @@ describe('忽略与移回', () => {
     const digests = (name: string) => sha(fs.readFileSync(file(`${name}.png`)))
     await compare.ignorePair({ a, b, digestA: digests(a), digestB: digests(b) })
   }
-  const exactPairs = async () => sorted((await browse()).run!.exact.flatMap((g) => g.pairs))
+  const exactPairs = async () => available((await browse()).run!, 'exact')
 
   it('只隐藏这一对，从任一端找都隐藏，移回后都回来', async () => {
     await seed()
     await ignore('b', 'a')
     assert.deepEqual(await exactPairs(), ['a-c', 'b-c'])
     await ignore('d', 'a')
-    assert.deepEqual((await browse()).run!.pairs, [])
+    assert.deepEqual(available((await browse()).run!, 'similar'), ['b-d', 'c-d'])
     for (const [anchor, rest] of [['a', []], ['d', ['b-d', 'c-d']], ['b', ['b-d']]] as const) {
       await run({ anchor, folders: [root] })
-      assert.deepEqual(sorted((await single(anchor)).run!.pairs), rest, anchor)
+      assert.deepEqual(available((await single(anchor)).run!, 'similar'), rest, anchor)
     }
     assert.deepEqual((await compare.ignoredPairs()).map((p) => [p.a, p.b, p.exact]), [['a', 'd', false], ['a', 'b', true]])
     compare.restorePair({ a: 'd', b: 'a' })
     compare.restorePair({ a: 'a', b: 'b' })
-    assert.deepEqual(sorted((await browse()).run!.pairs), ['a-d'])
+    assert.deepEqual(available((await browse()).run!, 'similar'), ['a-d', 'b-d', 'c-d'])
     assert.deepEqual(await exactPairs(), ['a-b', 'a-c', 'b-c'])
     assert.equal((await browse()).ignoredCount, 0)
     assert.throws(() => compare.restorePair({ a: 'a', b: 'b' }), /不在已忽略里/)
@@ -303,12 +312,12 @@ describe('忽略与移回', () => {
     fs.writeFileSync(file('d.png'), await picture(198, 22, 20, 90))
     let view = await browse()
     assert.equal(view.ignoredCount, 0)
-    assert.deepEqual(view.run!.pairs, [])
+    assert.deepEqual(view.run!.similar, [])
     assert.deepEqual(view.run!.unchecked, [{ id: 'd', reason: 'changed' }])
     await run({ folders: [root] })
     view = await browse()
     assert.deepEqual(view.run!.unchecked, [])
-    assert.deepEqual(sorted(view.run!.pairs), ['a-d'])
+    assert.deepEqual(available(view.run!, 'similar'), ['a-d', 'b-d', 'c-d'])
     fs.writeFileSync(file('d.png'), old)
     assert.equal((await browse()).ignoredCount, 1)
   })
@@ -349,11 +358,27 @@ describe('忽略与移回', () => {
     for (const id of ['a', 'link', 'b']) addPhoto(id, `${id}.png`)
     await run({ folders: [root] })
     const { run: r } = await browse()
-    assert.deepEqual(r!.exact.map((g) => g.pairs), [[['a', 'b']]])
+    assert.deepEqual(r!.exact, [['a', 'b']])
     assert.deepEqual(r!.files.a.aliases, ['link'])
     await ignore('a', 'b')
     assert.deepEqual((await browse()).run!.exact, [])
     await run({ anchor: 'link' })
     assert.deepEqual((await single('link')).run!.exact, [])
   })
+})
+
+it('相近照片只归入一个组，链式命中不能推断两端也相近', () => {
+  assert.deepEqual(similarGroups([['a', 'b'], ['b', 'c'], ['c', 'd']]), [['a', 'b'], ['c', 'd']])
+  assert.deepEqual(similarGroups([['a', 'b'], ['b', 'c'], ['a', 'c'], ['x', 'y']]), [['a', 'b', 'c'], ['x', 'y']])
+})
+
+it('超过 40 份的相同文件也能选择末尾两份', async () => {
+  for (let i = 0; i < 42; i++) {
+    put(i + '.jpg', 'pixels')
+    addPhoto(String(i), i + '.jpg')
+  }
+  await run({ folders: [root] })
+  const result = (await browse()).run!
+  assert.equal(result.exact[0].length, 42)
+  assert.deepEqual(result.excluded, [])
 })

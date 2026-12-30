@@ -383,10 +383,10 @@ export const kindName = (k: TaskKind) =>
               : k === 'delete'
                 ? ui('删除照片')
                 : k === 'compare'
-                  ? ui('查找相同和相似照片')
-                : k === 'faces'
-                  ? ui('识别人物')
-                  : ui('生成预览')
+                  ? ui('找副本与相近照片')
+                  : k === 'faces'
+                    ? ui('识别人物')
+                    : ui('生成预览')
 
 /** 路径太长时在中间省略：保留盘符（或最前面一段）和尽量多的末尾几级，同名文件夹也分得清 */
 export function shortenPath(display: string, max = 26): string {

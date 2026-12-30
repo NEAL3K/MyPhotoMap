@@ -52,16 +52,21 @@ async function hashFile(file: string, signal?: AbortSignal): Promise<string> {
 
 /** 文件现在的摘要。fresh：不用记下的，重新读一遍 */
 export async function digestOf(file: string, { fresh = false, signal }: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<string> {
-  const { stamp } = await readState(file)
+  return (await fingerprint(file, fresh, signal)).digest
+}
+
+/** 同一次读取取得文件编号和内容摘要，用于把同一份文件的各条路径合在一起。 */
+export async function fingerprint(file: string, fresh = false, signal?: AbortSignal) {
+  const { stamp, physical } = await readState(file)
   const db = getDB()
   if (!fresh) {
     const known = db.prepare('SELECT digest FROM file_digests WHERE path = ? AND stamp = ?').pluck().get(file, stamp) as string | undefined
-    if (known) return known
+    if (known) return { digest: known, physical }
   }
   const digest = await hashFile(file, signal)
   if ((await readState(file)).stamp !== stamp) throw new ContentError('changed')
   getDB().prepare('INSERT OR REPLACE INTO file_digests (path, stamp, digest) VALUES (?, ?, ?)').run(file, stamp, digest)
-  return digest
+  return { digest, physical }
 }
 
 /** 逐字节比较，一次各读一小段 */
