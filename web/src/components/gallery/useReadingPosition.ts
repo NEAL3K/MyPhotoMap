@@ -13,9 +13,10 @@ const BROWSING_GAP = 8
  * 日期标签的位置取自排版（layout），host 是照片区的元素，不在网页里的标签也算在内。
  * 日期行的位置与高度以它元素的实际样式为准（el 由日期行组件填入，第一个子元素是日期那一行，下面可能展开着热力图）。
  * 照片从它的下沿露出来，读到哪里也按下沿算；正滑进这条线的原标题在这里调淡，直接改样式，不经过画廊页的重新渲染。
+ * below 是日期行下面还固定着的内容（筛选条件）的高度，照片从它的下沿露出来。
  * 滚动按 rAF 节流，内容没变时不改动响应式状态。
  */
-export function useReadingPosition(groups: Ref<YearGroup[]>, layout: Ref<RowsLayout>, host: Ref<HTMLElement | null>) {
+export function useReadingPosition(groups: Ref<YearGroup[]>, layout: Ref<RowsLayout>, host: Ref<HTMLElement | null>, below: Ref<number>) {
     const el = shallowRef<HTMLElement | null>(null)
     /** 日期行连同展开的热力图的高度，画廊页按它让出位置 */
     const height = ref(36)
@@ -28,7 +29,7 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, layout: Ref<RowsLay
 
     /** 换日期的那一段在视口里的上下沿（px）：下沿是照片露出来的地方，高度等于日期那一行 */
     const rowHeight = () => (el.value?.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0
-    const pinBottom = () => (el.value ? el.value.offsetTop + el.value.offsetHeight : 0)
+    const pinBottom = () => (el.value ? el.value.offsetTop + el.value.offsetHeight + below.value : 0)
     const pinTop = () => pinBottom() - rowHeight()
 
     /** 调淡原标题；看不见时也不接受点击。键盘正聚焦着的保持可见 */
@@ -103,9 +104,9 @@ export function useReadingPosition(groups: Ref<YearGroup[]>, layout: Ref<RowsLay
     }
 
     // 数据、折叠、宽度、照片大小变化后重新判定
-    watch([layout, isLow], schedule, { flush: 'post' })
+    watch([layout, isLow, below], schedule, { flush: 'post' })
 
-    // 展开筛选条或热力图后重新判定阅读位置
+    // 展开热力图后重新判定阅读位置
     let resized: ResizeObserver | null = null
     watch(el, (bar) => {
         resized?.disconnect()

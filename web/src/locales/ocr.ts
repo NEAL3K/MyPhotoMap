@@ -41,6 +41,8 @@ export const ocrText = {
   '尚未选择文字搜索范围': 'No albums selected for text search',
   '选择相册': 'Choose albums',
   '输入照片上的文字': 'Enter text from a photo',
+  '查看尚未识别的照片': 'View unprocessed photos',
+  '返回搜索结果': 'Back to results',
   '已识别 {0} / {1} 张': '{0} / {1} processed',
   '{0} 张失败': '{0} failed',
   '{0} 张待识别': '{0} pending',

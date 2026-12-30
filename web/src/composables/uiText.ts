@@ -332,7 +332,6 @@ export const translations = {
   '时间倒序': 'Newest first',
   '加载中…': 'Loading…',
   '刷新': 'Refresh',
-  '收起筛选': 'Hide filters',
   '返回画廊': 'Back to gallery',
   '垃圾桶是空的': 'Trash is empty',
   '照片查看': 'Photo viewer',

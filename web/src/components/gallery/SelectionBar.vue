@@ -2,10 +2,12 @@
   <Transition name="sel-bar">
     <div v-if="selectMode" class="sel-bar" role="toolbar" :aria-label="ui('批量操作')">
       <!-- 张数与全选按钮的文字叠放一份隐藏的最长写法占位，数字或文字变化时操作条不左右移动 -->
-      <span class="sel-count sel-fixed">
-        <span class="sel-ghost" aria-hidden="true">{{ ui('已选 {0} 张', total) }}</span>
+      <span v-if="outside" class="sel-count" role="status">{{ ui('已选 {0} 张，其中 {1} 张不在结果中', count, outside) }}</span>
+      <span v-else class="sel-count sel-fixed">
+        <span class="sel-ghost" aria-hidden="true">{{ ui('已选 {0} 张', Math.max(total, count)) }}</span>
         <span>{{ ui('已选 {0} 张', count) }}</span>
       </span>
+      <button v-if="outside || reviewing" class="pill" :class="{ active: reviewing }" :aria-pressed="!!reviewing" @click="emit('review')">{{ ui('查看') }}</button>
       <button class="pill" :disabled="disabled || !total" @click="emit('all')">
         <span class="sel-fixed">
           <span class="sel-ghost" aria-hidden="true">{{ ui('取消全选') }}</span>
@@ -19,8 +21,14 @@
 </template>
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
-defineProps<{ selectMode: boolean; total: number; count: number; allSelected: boolean; disabled?: boolean }>()
-const emit = defineEmits<{ all: []; exit: [] }>()
+defineProps<{
+  selectMode: boolean; total: number; count: number; allSelected: boolean; disabled?: boolean
+  /** 已选的照片里有几张不在当前结果中 */
+  outside?: number
+  /** 正在只看已选的照片 */
+  reviewing?: boolean
+}>()
+const emit = defineEmits<{ all: []; exit: []; review: [] }>()
 </script>
 <style scoped src="./selectionWidth.css"></style>
 <style scoped>

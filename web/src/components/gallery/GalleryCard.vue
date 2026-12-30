@@ -31,7 +31,7 @@
                 <TrashIcon width="14" height="14" /><template v-if="seq">{{ trashed }}</template>
             </span>
             <!-- 选择模式：左上角的勾选圈（一组连拍 / 包围选中即选中全部成员） -->
-            <SelectionMark v-if="selectMode" :selected="!!selected" />
+            <SelectionMark v-if="selectMode" :selected="!!selected" :partial="partial" />
             <!-- 已加入选片夹；一组连拍 / 包围写其中有几张 -->
             <span v-if="!pick && pickedCount" class="trash-tag picked-tag" role="img"
                 v-tooltip="seq ? ui('{0} 张已加入选片夹', pickedCount) : pickedLabel(p.id)"
@@ -98,6 +98,8 @@ const props = defineProps<{
     // 选择模式：点击卡片是勾选而不是打开
     selectMode?: boolean
     selected?: boolean
+    // 一组连拍 / 包围里只选了其中几张
+    partial?: boolean
 }>()
 
 const emit = defineEmits<{

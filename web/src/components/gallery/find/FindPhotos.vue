@@ -7,7 +7,7 @@
         <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M7 2 1 8l6 6M1 8h14" />
         </svg>
-        {{ missing ? ui('返回搜索') : reference ? ui('返回大图') : backLabel ?? ui('返回画廊') }}
+        {{ missing || from === 'results' ? ui('返回搜索') : reference && !from ? ui('返回大图') : backLabel ?? ui('返回画廊') }}
       </button>
       <template v-if="missing">
         <template v-if="coverage">
@@ -22,7 +22,7 @@
       <template v-else-if="reference">
         <img v-if="reference.thumbnailUrl" :src="reference.thumbnailUrl" alt="" class="ref-photo" />
         <span>{{ ui('找相似') }}</span>
-        <span class="subtle">{{ ui('已排除参考图') }}</span>
+        <span class="subtle">{{ temporary ? ui('仅临时分析这张照片，不保存结果') : ui('已排除参考图') }}</span>
       </template>
       <img v-else-if="imageUrl" class="ref-photo" :src="imageUrl" alt="" />
       <div class="find-row status" role="status">
@@ -49,8 +49,7 @@
     <div v-if="error || noSettings" class="find-row problem" role="alert">
       <span v-if="error">{{ problemText(error) }}</span>
       <span v-if="error && ranked.length">{{ ui('仍显示上次结果') }}</span>
-      <button v-if="error === 'scope' && !busy" class="pill" :disabled="blocked" @click="finder.temporary">{{ ui('仅本次查找') }}</button>
-      <button v-else-if="error && !busy" class="pill" :disabled="blocked" @click="finder.retry">{{ ui('重试') }}</button>
+      <button v-if="error && !busy" class="pill" :disabled="blocked" @click="finder.retry">{{ ui('重试') }}</button>
       <span v-if="noSettings">{{ ui('此版本暂未提供搜图设置') }}</span>
     </div>
     <p v-else-if="missing && !busy && coverage && !coverage.groups[missing] && hasPhotosInScope" class="zero">
@@ -94,6 +93,9 @@ const reference = computed(() => {
   const source = layer.value?.source
   return source?.kind === 'photo' ? props.photos.find(p => p.id === source.photoId) : null
 })
+/** 从底部操作条找相似时，返回的是画廊或另一次查找的结果，而不是大图 */
+const from = computed(() => layer.value?.source.kind === 'photo' ? layer.value.source.from : undefined)
+const temporary = computed(() => layer.value?.source.kind === 'photo' && layer.value.source.temporary)
 const leaving = computed(() => !!props.backLabel && !missing.value && !reference.value)
 const imageUrl = ref('')
 const noSettings = ref(false)

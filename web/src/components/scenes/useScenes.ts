@@ -7,6 +7,8 @@ import { albumPhotoGuard } from '../../utils/albumsApi'
 import { changeExclusion, queryScenes, updateScenes, type Correction } from './scenes'
 
 type Notice = (text: string, error?: boolean, action?: NoticeAction) => void
+/** 看过的类别名称。重读分类期间条件标签仍写得出名称 */
+const names = shallowRef<Record<string, string>>({})
 type Question = { title: string; label: string; message?: string; ids: string[]; change?: Correction; photo?: Photo }
 
 export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: Notice) {
@@ -29,7 +31,7 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
     return { ...category, removed, kept: all.filter(m => !m.excluded) }
   }) ?? [])
   const current = computed(() => groups.value.find(g => g.id === selected.value))
-  const label = computed(() => uiLabel(current.value?.label ?? ''))
+  const label = computed(() => uiLabel(current.value?.label ?? names.value[selected.value] ?? ''))
   const action = computed(() => excluded.value ? ui('取消排除') : ui('不是{0}', label.value))
   const matches = computed(() => (excluded.value ? current.value?.removed : current.value?.kept) ?? [])
   const ids = computed(() => new Set(matches.value.map(m => m.photoId)))
@@ -166,6 +168,7 @@ export function useScenes(scope: Ref<Photo[]>, readOnly: Ref<boolean>, notify: N
       const next = await queryScenes(scope.value.map(p => p.id), () => run === epoch)
       if (run !== epoch) return
       state.value = next
+      if (next.categories.length) names.value = Object.fromEntries(next.categories.map(c => [c.id, c.label]))
       if (excluded.value && !current.value?.removed.length) excluded.value = false
     } catch (e) {
       if (run === epoch) error.value = ui('读取失败：{0}', (e as Error).message)

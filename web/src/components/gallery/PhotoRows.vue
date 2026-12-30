@@ -6,6 +6,7 @@
             @toggle="emit('toggle', $event)" @select-day="emit('select-day', $event)" />
         <GalleryCard v-for="cell in cells" :key="cell.card.photo.id" :card="cell.card" :box="cell"
             :select-mode="selectMode" :selected="selectMode && selectedKeys.has(cell.card.photo.id)"
+            :partial="selectMode && partialKeys.has(cell.card.photo.id)"
             @open="onOpen" @select="onSelect" @menu="onMenu" />
     </div>
 </template>
@@ -27,6 +28,8 @@ const props = defineProps<{
     selectMode: boolean
     /** 已选的卡片，以封面照片 id 为键 */
     selectedKeys: ReadonlySet<string>
+    /** 一组连拍 / 包围里只选了其中几张的卡片 */
+    partialKeys: ReadonlySet<string>
     daySelectState: (day: DayGroup) => 'none' | 'some' | 'all'
 }>()
 

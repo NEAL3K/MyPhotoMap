@@ -5,7 +5,7 @@ import { filterSignature } from '../../../utils/filterSummary'
 import { request, problem, type Coverage, type MissingGroup, type MissingPage, type Problem, type Results } from './api'
 
 const batch = 24
-type Source = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string; temporary?: boolean } | { kind: 'image'; file: File }
+type Source = { kind: 'text'; text: string } | { kind: 'photo'; photoId: string; temporary?: boolean; from?: 'grid' | 'results' } | { kind: 'image'; file: File }
   | { kind: 'missing'; group: MissingGroup; page: number }
 type Layer = { source: Source; result: Results | MissingPage | null; scope: string; shown: number }
 type Context<T> = {
@@ -126,7 +126,13 @@ export function useFindPhotos<T>(gallery: Context<T>) {
         const { key } = await request<{ key: string }>('image', database, source.file, signal)
         query = { kind: 'saved', key }
       } else query = source
-      const data = await request<Results>('query', database, { filter, query }, signal)
+      const data = await request<Results>('query', database, { filter, query }, signal).catch((e: unknown) => {
+        // 参考照片不在允许分析的范围里：临时分析这一张，不保存，也不改范围
+        if (signal.aborted || source.kind !== 'photo' || source.temporary || refresh || problem(e) !== 'scope') throw e
+        source = { ...source, temporary: true }
+        layer.value = { ...layer.value!, source }
+        return request<Results>('query', database, { filter, query: { kind: 'temporary', photoId: source.photoId, confirm: true } }, signal)
+      })
       if (!signal.aborted) {
         const shown = refresh && old?.scope === scope ? old.shown : batch
         layer.value = { source, result: data, scope, shown }
@@ -147,13 +153,6 @@ export function useFindPhotos<T>(gallery: Context<T>) {
           if (!signal.aborted) preview.value = c
         } catch { /* 保留实际查询的错误 */ }
       }
-    }
-  }
-
-  function temporary() {
-    const source = layer.value?.source
-    if (source?.kind === 'photo' && error.value === 'scope' && !busy.value) {
-      void run({ ...source, temporary: true })
     }
   }
 
@@ -243,7 +242,7 @@ export function useFindPhotos<T>(gallery: Context<T>) {
       }
     }
   }
-  return { active, layer, ranked, coverage, busy, error, draft, progress, confirm, start, back, reset, fill, temporary,
+  return { active, layer, ranked, coverage, busy, error, draft, progress, confirm, start, back, reset, fill,
     missing, page, capped, results, visible, more, showMore, reveal,
     inspect: (group: MissingGroup, page = 1) => start({ kind: 'missing', group, page }),
     stop: () => filling?.abort(), retry: () => layer.value && run(failedSource ?? layer.value.source) }

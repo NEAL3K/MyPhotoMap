@@ -1,11 +1,12 @@
 <template>
-  <span class="select-mark" :class="{ on: selected }" aria-hidden="true">
+  <span class="select-mark" :class="{ on: selected || partial }" aria-hidden="true">
     <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
-        stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 5" /></svg>
+        stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path :d="partial ? 'M4 8h8' : 'M3 8.5l3.2 3.2L13 5'" /></svg>
   </span>
 </template>
 <script setup lang="ts">
-defineProps<{ selected: boolean }>()
+/** partial：一组连拍 / 包围里只选了其中几张 */
+defineProps<{ selected: boolean; partial?: boolean }>()
 </script>
 <style scoped>
 .select-mark {
