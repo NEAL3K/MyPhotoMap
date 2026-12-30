@@ -255,6 +255,7 @@ import SideNav from '../components/nav/SideNav.vue'
 import TopBar from '../components/nav/TopBar.vue'
 import SearchBox from '../components/nav/SearchBox.vue'
 import { searchKind, type SearchKind } from '../components/nav/searchBox'
+import { remember } from '../components/nav/searchHistory'
 import { blockedReason } from '../components/nav/useSearchAi'
 // 全局样式。两个页面都用 <style src> 引它时，插件会误给其中一份加上组件作用域，压过画廊的灰底
 import '../components/gallery/galleryTheme.css'
@@ -1385,6 +1386,7 @@ function changeKind(kind: SearchKind) {
 function searchPictures(word: string) {
   if (blockedReason('clip')) return openSearchSetup('clip')
   searchKind.value = 'clip'
+  remember('clip', word)
   void submitSearch(word)
 }
 
