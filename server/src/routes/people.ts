@@ -4,11 +4,11 @@ import { checkFaceService, cleanFaceKey, FaceServiceError, getFaceAddress, getFa
 import { analyseAgain, clearFaces, pausePeople, resumeFaceTask, startPeople } from '../services/faceTask'
 import {
   addPhotoPerson, allowPerson, assignFaces, clearPeople, cropOf, hidePeople, historyFaces, historyHead, listCandidates, listHistory, listLoose, listPeople, mergePeople, personDetail,
-  photoFaces, previewReturn, redoOp, rejectFaces, renamePerson, returnTo, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
+  previewReturn, redoOp, rejectFaces, renamePerson, returnTo, settleMark, sharedPhotos, similarPeople, undoOp, unmergePerson, type Destination,
 } from '../services/people'
 import { aiLibrary } from '../services/ai'
 import { AiError } from '../services/ai/client'
-import { faceTask, managingAi, photoRecognition, recognitionStatus, useMtFaces } from '../services/peopleAi'
+import { faceTask, managingAi, photoRecognition, recognitionStatus, recognizePhoto, useMtFaces } from '../services/peopleAi'
 import { broadcastEvent } from '../services/websocket'
 import { ApiError, route } from '../utils/apiError'
 
@@ -58,9 +58,7 @@ peopleRouter.post('/provider', requireToken, guard(async (req, res) => {
   res.json(recognitionStatus())
 }))
 peopleRouter.post('/photos/:id/recognize', requireToken, guard(async (req, res) => {
-  if (recognitionStatus().ai?.mode !== 'on-demand') throw new ApiError(409, '请先开启按需识别')
-  await aiLibrary.ensureFaces(String(req.params.id))
-  res.json(photoFaces(String(req.params.id)))
+  res.json(await recognizePhoto(String(req.params.id)))
 }))
 
 // ---- 开始、暂停、重新分析、清理 ----

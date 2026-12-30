@@ -14,7 +14,9 @@ const { getDB, prepareDB, closeDB, closeUsageDB } = await import('../src/db')
 const { aiLibrary: ai, resumeAi, suspendAi } = await import('../src/services/ai')
 const { saveFaceService } = await import('../src/services/faceClient')
 const { clearFaces, setPeopleFolders, startPeople } = await import('../src/services/faceTask')
-const { registerPeopleAi, recognitionStatus, photoRecognition, useMtFaces } = await import('../src/services/peopleAi')
+const { registerPeopleAi, recognitionStatus, photoRecognition, recognizePhoto, peopleModule, useMtFaces } = await import('../src/services/peopleAi')
+const { addPhotos, createAlbum } = await import('../src/services/albums')
+const { removeLibrary } = await import('../src/services/libraries')
 const { findActiveTask } = await import('../src/services/tasks')
 const p = await import('../src/services/people')
 
@@ -209,4 +211,53 @@ test('MT 与本机服务切换、重启与重检保留人工整理，失败或�
   assert.equal(photo(0).analysed, false)
   assert.equal(photo(0).loose[0].lost, true)
   assert.equal(getDB().prepare("SELECT COUNT(*) FROM faces WHERE photoId='0'").pluck().get(), 0)
+
+  await t.test('移除最后一个按需范围不会扩大为全库，旧人物和历史仍可读', async () => {
+    const before = p.listHistory()
+    const albumId = createAlbum({ name: '单张' }).id
+    addPhotos(albumId, { ids: ['0'] })
+    const scopes = [{ kind: 'album' as const, albumId }]
+    ai.configure({ ...plan, mode: 'on-demand', scopes })
+    assert.equal(photoRecognition('0').canRecognize, true)
+    const previous = mock.state.calls
+    mock.state.hold = new Promise(resolve => { release = resolve })
+    try {
+      const pending = assert.rejects(recognizePhoto('0'))
+      await until(() => mock.state.calls === previous + 1)
+      getDB().prepare('DELETE FROM albums WHERE id=?').run(albumId)
+      release()
+      await pending
+    } finally { release(); mock.state.hold = undefined }
+    const blocked = async () => {
+      assert.ok(!photoRecognition('0').canRecognize)
+      await assert.rejects(recognizePhoto('0'))
+      assert.throws(() => peopleModule.activate!(model, scopes, '0'), { code: 'cancelled' })
+      assert.equal(mock.state.calls, previous + 1)
+      assert.equal(getDB().prepare("SELECT 1 FROM face_scans WHERE photoId='0'").get(), undefined)
+      assert.equal(getDB().prepare("SELECT 1 FROM ai_results WHERE photoId='0' AND task=?").get(model.task), undefined)
+      assert.equal(photo(0).loose[0].personId, a)
+      assert.equal(face(6).name, '乙')
+      assert.deepEqual(p.listHistory(), before)
+    }
+    await blocked()
+    restart()
+    await blocked()
+    // 移除另一图库时，未被选择的照片仍在本机。
+    getDB().exec("UPDATE photos SET scanRoot=NULL WHERE id='12'")
+    ai.configure({ ...plan, mode: 'on-demand', scopes: [{ kind: 'library', root: null }] })
+    assert.equal(removeLibrary(null)?.removedPhotos, 1)
+    await blocked()
+    ai.configure({ ...plan, mode: 'on-demand', scopes: [] })
+    await blocked()
+    // 用户明确开启不限范围的按需识别，才允许补单张。
+    ai.configure({ ...plan, mode: 'on-demand', scopes: [], unrestricted: true })
+    ai.action(model.task, 'pause')
+    assert.ok(!photoRecognition('0').canRecognize)
+    await assert.rejects(recognizePhoto('0'), { status: 409 })
+    ai.action(model.task, 'resume')
+    assert.equal(photoRecognition('0').canRecognize, true)
+    await recognizePhoto('0')
+    assert.equal(mock.state.calls, previous + 2)
+    assert.equal(who(0), a)
+  })
 })

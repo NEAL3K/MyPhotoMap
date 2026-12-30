@@ -3,7 +3,7 @@ import { ApiError } from '../utils/apiError'
 import { AiError, modelKey } from './ai/client'
 import type { AiFailure, AiModel, AiModule, AiScope, FaceResult } from './ai/contracts'
 import { aiLibrary, registerAiModule } from './ai'
-import { loadJob, scopeSql, selection } from './ai/store'
+import { analysisScopes, loadJob, photo, scopeSql, selection, type Job } from './ai/store'
 import { checkFaceService, getFaceService, normalizeEmbedding, PREFERRED_MODEL } from './faceClient'
 import { groupPublished, publishFaces, staged, stageFaces, type FoundFace } from './faceResults'
 import { hasFacePlan, pausePeople, peopleStatus, prepareFaces, usingLocalFaces } from './faceTask'
@@ -36,6 +36,11 @@ function checkCoverage(scopes: AiScope[]) {
   if (outside) throw new ApiError(409, '切换服务前，请选中所有已用 MT Photos AI 识别的照片')
 }
 
+function onDemand(job: Job) {
+  return job.mode === 'on-demand' && !job.paused && !!job.model && !!job.activeModel &&
+    modelKey(job.model) === modelKey(job.activeModel)
+}
+
 export const peopleModule: AiModule<typeof faceTask> = {
   validate(plan) {
     if (plan.mode === 'off') return
@@ -60,12 +65,18 @@ export const peopleModule: AiModule<typeof faceTask> = {
     stageFaces(photoId, faceModelKey(model), fingerprint, picture, found)
     prepared.delete(result)
   },
-  activate(model, scopes, photoId) {
+  activate(model, _scopes, photoId) {
     checkModel(model)
-    checkCoverage(scopes)
+    // 相册或图库在排队或识别期间可能已移除。缓存命中也要按当前计划复核。
+    const job = loadJob(faceTask)
+    if (job.paused || !job.model || modelKey(job.model) !== modelKey(model) ||
+        (photoId === undefined ? job.mode !== 'eager' : !onDemand(job))) throw new AiError('cancelled')
+    const scopes = analysisScopes(job)
+    if (photoId !== undefined && !photo(photoId, scopes)) throw new AiError('cancelled')
+    checkCoverage(job.scopes)
     const target = faceModelKey(model)
     const db = getDB()
-    const q = selection(faceTask, model, photoId === undefined ? scopes : undefined)
+    const q = selection(faceTask, model, scopes)
     // 重试、断电或改范围后只接收本轮版本仍有效的已完成记录。
     if (photoId !== undefined) q.params.push(photoId)
     const ids = db.prepare(`SELECT p.id ${q.sql} ${photoId === undefined ? '' : 'AND p.id=?'} AND r.error IS NULL
@@ -105,9 +116,17 @@ export function photoRecognition(id: string) {
   const result = photoFaces(id)
   const job = loadJob(faceTask)
   if (!job.model || job.mode === 'off' || result.analysed) return result
-  const q = selection(faceTask, job.model, job.scopes.length ? job.scopes : undefined)
+  const q = selection(faceTask, job.model, analysisScopes(job))
   const row = getDB().prepare(`SELECT r.error ${q.sql} AND p.id=?`).get(...q.params, id) as { error: AiFailure | null } | undefined
-  return { ...result, canRecognize: !!row && job.mode === 'on-demand' && !job.paused, error: row?.error && new AiError(row.error).message }
+  return { ...result, canRecognize: !!row && onDemand(job), error: row?.error && new AiError(row.error).message }
+}
+
+export async function recognizePhoto(id: string) {
+  const job = loadJob(faceTask)
+  if (!onDemand(job)) throw new ApiError(409, '请先开启按需识别')
+  if (!photo(id, analysisScopes(job))) throw new ApiError(404, '照片不在识别范围内')
+  await aiLibrary.ensureFaces(id)
+  return photoFaces(id)
 }
 
 export function recognitionStatus() {
