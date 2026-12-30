@@ -3127,6 +3127,12 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   background: var(--ui-bg-accented);
 }
 
+@media (max-width: 1699px) {
+  .lib-stat {
+    padding-inline: 12px;
+  }
+}
+
 .lib-stat-label {
   position: relative;
   z-index: 1;
@@ -3138,6 +3144,7 @@ html[data-motion='low'] .lib-slot.inserted .lib-thumb img {
   position: relative;
   z-index: 1;
   font-size: var(--stat, var(--sd-fs-section));
+  white-space: nowrap;
   color: var(--ui-text-highlighted);
 }
 

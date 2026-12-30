@@ -2,7 +2,7 @@
   <Teleport to="body">
     <Transition name="pe-fade" @after-leave="emit('closed')">
       <div v-if="show" class="pe-backdrop" v-on="overlay">
-        <div class="settings-dialog pe-root pe-window" role="dialog" aria-modal="true" :aria-label="label" tabindex="-1" @keydown.stop>
+        <div v-bind="$attrs" class="settings-dialog pe-window" role="dialog" aria-modal="true" :aria-label="label" @keydown.stop>
           <header class="pe-top" :inert="frozen">
             <slot name="center" />
             <button type="button" class="pe-icon pe-close" :aria-label="ui('关闭')" @click="emit('close')">
@@ -21,6 +21,7 @@
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import { ui } from '../../composables/uiText'
 
+defineOptions({ inheritAttrs: false })
 defineProps<{
   show: boolean
   label: string
