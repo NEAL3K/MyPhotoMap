@@ -1449,11 +1449,15 @@ export function forgetVectors(): void {
   bumpFaces()
 }
 
-/** 清掉这些照片的人脸识别结果，不分用哪个服务识别的。人工整理都留着 */
-export function clearAnalysis(photoIds: readonly string[]): void {
+/**
+ * 清掉这些照片的人脸识别结果。只清一种服务的，另一种的留着，换回去还能用；local 为 true 是 MyPhotoMap AI，否则是 MT Photos AI。
+ * 换服务期间人物页还显示原来那种的结果，所以正在显示的总会清掉。人工整理都留着
+ */
+export function clearAnalysis(photoIds: readonly string[], local = false): void {
   const ids = JSON.stringify(photoIds)
   getDB().transaction(() => {
-    for (const table of ['faces', 'face_scans']) getDB().prepare(`DELETE FROM ${table} WHERE photoId IN (SELECT value FROM json_each(?))`).run(ids)
+    for (const table of ['faces', 'face_scans']) getDB().prepare(`DELETE FROM ${table} WHERE photoId IN (SELECT value FROM json_each(?))
+      AND (model=? OR (model LIKE 'ai:%' OR model LIKE 'pending:ai:%')=?)`).run(ids, getFaceModel(), Number(local))
   })()
   forgetVectors()
   broadcastEvent({ type: 'people-changed' })

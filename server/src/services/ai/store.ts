@@ -187,13 +187,14 @@ export function ocrOf(id: string): OcrResult | null {
 export const hasResults = (task: AiTask, model: AiModel) =>
   !!getDB().prepare('SELECT 1 FROM ai_results WHERE task=? AND model=? AND payload IS NOT NULL LIMIT 1').get(task, modelKey(model))
 
-/** 去掉这些图库这一项的全部结果，返回涉及的照片 */
-export function removeResults(task: AiTask, roots: string[]) {
-  const db = getDB()
+/** 这些图库里的全部照片 */
+export function photosIn(roots: string[]) {
   const s = inRoots(roots)
-  const ids = db.prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[]
-  db.prepare('DELETE FROM ai_results WHERE task=? AND photoId IN (SELECT value FROM json_each(?))').run(task, JSON.stringify(ids))
-  return ids
+  return getDB().prepare(`SELECT p.id FROM photos p WHERE ${s.where}`).pluck().all(...s.params) as string[]
+}
+/** 去掉这些照片这一项的全部结果 */
+export function removeResults(task: AiTask, ids: string[]) {
+  getDB().prepare('DELETE FROM ai_results WHERE task=? AND photoId IN (SELECT value FROM json_each(?))').run(task, JSON.stringify(ids))
 }
 /** 只留正在用的和正要换成的模型 */
 export function dropUnselected(f: Feature) {

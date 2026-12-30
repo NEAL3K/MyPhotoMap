@@ -77,7 +77,7 @@ export const peopleModule: AiModule<typeof faceTask> = {
     })()
   },
   // 只清识别结果。名字、合并、拆分这些记在 people 和 face_marks 里，不动
-  clear: clearAnalysis,
+  clear: ids => clearAnalysis(ids, peopleProvider() === 'ai'),
 }
 
 export function registerPeopleAi() {

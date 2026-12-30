@@ -10,7 +10,7 @@ import { check, encode, inferPhoto, serial, signalFor, stop } from './inference'
 import { linkStatus, onLinkChange, refreshLink, relink, watchLink } from './link'
 import { canRun, external, moduleOf } from './modules'
 import { completed, count, countByRoot, dropUnselected, enabledRoots, hasResults, invalidate, isPaused, libraryRoots, loadFeature, losesPrevious,
-  markCleared, ocrOf, pending, photo, plan, removeResults, rootOf, rootsOf, saveFeature, savePaused, saveSwitches, selection, switches, switching,
+  markCleared, ocrOf, pending, photo, photosIn, plan, removeResults, rootOf, rootsOf, saveFeature, savePaused, saveSwitches, selection, switches, switching,
   taskOf, vectors, writeResult, type Feature } from './store'
 
 export * from './contracts'
@@ -492,7 +492,9 @@ export const aiLibrary: AiLibrary = {
     if (external(task)) moduleOf(task)?.externalAction?.('pause')
     apply(task, () => {
       saveSwitches(task, keys, false)
-      const ids = removeResults(task, keys)
+      const ids = photosIn(keys)
+      // 正在用别的服务时，这里的结果留着，换回来还能用
+      if (!external(task)) removeResults(task, ids)
       moduleOf(task)?.clear?.(ids)
     })
     if (external(task)) moduleOf(task)?.externalAction?.('switch')

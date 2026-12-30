@@ -206,9 +206,18 @@ test('MT 与本机服务按图库开关，来回切换、重启、清除都保�
     resumeAi(true)
     await delay(50)
     assert.equal(photo(0).analysed, false, '清除后不会自动重新识别')
+    // 另一种服务的结果还在，换过去马上能用
+    await usePeopleProvider('mt')
+    await settled()
+    assert.equal(photo(0).analysed, true)
+    assert.equal(face(0).box.x, 70 / 400)
+    ai.clear(task, [second])
+    assert.equal(photo(6).analysed, false)
+    await usePeopleProvider('ai')
     ai.setSwitch(task, [root], true)
     await until(() => library().state === 'done')
     await settled()
+    assert.equal(photo(6).analysed, true, '清除 MT 的结果时，这边的还在')
     check()
   })
 
