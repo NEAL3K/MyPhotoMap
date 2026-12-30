@@ -559,14 +559,16 @@ const wireStates = computed(() => computeWireStates(targetLibs.value))
 const { state: ai } = useAi()
 const aiRows = computed<AiRow[]>(() => targetLibs.value.flatMap((l) => {
   const on = new Set<AiTask>()
+  const saved = new Set<AiTask>()
   let known = false
   for (const task of AI_TASKS) {
     const f = featureOf(ai.value, task)
     const row = f && rowOf(f, l)
     if (row) known = true
     if (row?.enabled) on.add(task)
+    if (row?.saved) saved.add(task)
   }
-  return known ? [{ key: keyOf(l), root: l.root, on }] : []
+  return known ? [{ key: keyOf(l), root: l.root, on, saved }] : []
 }))
 const noModel = computed(() => new Set(ai.value?.features.filter(modelView).map((f) => f.task)))
 const aiWires = computed(() => aiWireStates(aiRows.value, props.mainLines))

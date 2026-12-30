@@ -120,7 +120,7 @@ export function mtLibraries() {
     const { total = 0, analysed = 0, failed = 0, usable = 0 } = counts.get(root) ?? {}
     const state = !enabled ? 'off' : total <= analysed + failed && !(task && runningRoot === root) ? 'done' : isPaused() ? 'paused'
       : !task || !connected ? 'waiting' : runningRoot === root ? 'running' : 'queued'
-    return { root: rootOf(root), enabled, state, total, analysed, failed, usable }
+    return { root: rootOf(root), enabled, saved: enabled, state, total, analysed, failed, usable }
   })
   return { ready: connected, error: lastError ? { code: null, message: lastError } : null, libraries }
 }

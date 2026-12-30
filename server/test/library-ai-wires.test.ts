@@ -6,7 +6,7 @@ import {
 } from '../../web/src/components/library/aiWires'
 import type { AiTask } from '../../web/src/utils/aiApi'
 
-const row = (key: string, ...on: AiTask[]): AiRow => ({ key, root: key.toUpperCase(), on: new Set(on) })
+const row = (key: string, ...on: AiTask[]): AiRow => ({ key, root: key.toUpperCase(), on: new Set(on), saved: new Set(on) })
 const none = new Set<AiTask>()
 const apply = (plan: AiPlan) => {
   assert.equal(plan.type, 'apply')
@@ -46,6 +46,19 @@ test('主线：单独连上不开启任何一项，关掉最后一项还在，�
     { task: 'ocr', roots: ['A', 'B'], enabled: true },
     { task: 'clip', roots: ['A'], enabled: true },
   ], '撤销只恢复原来开着的')
+})
+
+test('拉断主线时，还没有模型的项也存成关闭，撤销只恢复原来存为开启的', () => {
+  const rows: AiRow[] = [{ ...row('a', 'clip'), saved: new Set<AiTask>(['clip', 'ocr']) }, row('b')]
+  const { changes, undo } = apply(planAiWire({ from: 'ai' }, rows, { a: true, b: true }, new Set<AiTask>(['ocr', 'facial-recognition'])))
+  assert.deepEqual(changes, [
+    { task: 'clip', roots: ['A'], enabled: false },
+    { task: 'ocr', roots: ['A'], enabled: false },
+  ])
+  assert.deepEqual(undo, [
+    { task: 'ocr', roots: ['A'], enabled: true },
+    { task: 'clip', roots: ['A'], enabled: true },
+  ])
 })
 
 test('三项：只开一部分时画半圆，连上时只改没开的；没有模型时打开卡片', () => {

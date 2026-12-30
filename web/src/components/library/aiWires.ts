@@ -5,15 +5,15 @@ import type { AiTask } from '../../utils/aiApi'
  *
  * 「原图」到「智能识别」的主线只影响显示，记在浏览器里：
  * - 单独连上它不开启任何一项；开启任何一项它也跟着连上，关掉最后一项它还在
- * - 拉断它，三项一起关闭
+ * - 拉断它，三项一起关闭，还没有模型的也关，不然下载好以后会自己开始识别
  */
 
 export const AI_NODES = ['facial-recognition', 'clip', 'ocr'] as const satisfies AiTask[]
 export type AiNode = 'ai' | AiTask
 export const isAiNode = (k: string): k is AiNode => k === 'ai' || (AI_NODES as readonly string[]).includes(k)
 
-/** 一个图库：开了哪几项。key 是图库键 */
-export type AiRow = { key: string; root: string | null; on: ReadonlySet<AiTask> }
+/** 一个图库：开了哪几项。key 是图库键。saved 是存下来的开关，还没有模型的项画成没开，但开关可能是开的 */
+export type AiRow = { key: string; root: string | null; on: ReadonlySet<AiTask>; saved: ReadonlySet<AiTask> }
 /** 主线连着的图库 */
 export type MainLines = Record<string, true>
 export type AiChange = { task: AiTask; roots: (string | null)[]; enabled: boolean }
@@ -36,7 +36,7 @@ export function saveMainLines(lines: MainLines, storage: Pick<Storage, 'setItem'
   }
 }
 
-export function setLines(lines: MainLines, rows: AiRow[], on: boolean): MainLines {
+export function setLines(lines: MainLines, rows: Pick<AiRow, 'key'>[], on: boolean): MainLines {
   const next = { ...lines }
   for (const r of rows) {
     if (on) next[r.key] = true
@@ -45,7 +45,7 @@ export function setLines(lines: MainLines, rows: AiRow[], on: boolean): MainLine
   return next
 }
 /** 开了任何一项的图库，主线跟着连上。没有变化时返回原来的对象 */
-export function keepLines(lines: MainLines, rows: AiRow[]): MainLines {
+export function keepLines(lines: MainLines, rows: Pick<AiRow, 'key' | 'on'>[]): MainLines {
   const fresh = rows.filter((r) => r.on.size && !lines[r.key])
   return fresh.length ? setLines(lines, fresh, true) : lines
 }
@@ -81,8 +81,8 @@ export type AiPlan =
   | { type: 'open'; task: AiTask }
   | { type: 'apply'; changes: AiChange[]; undo: AiChange[]; lines: MainLines }
 
-const turn = (task: AiTask, rows: AiRow[], enabled: boolean): AiChange[] => {
-  const roots = rows.filter((r) => r.on.has(task) !== enabled).map((r) => r.root)
+const turn = (task: AiTask, rows: AiRow[], enabled: boolean, by: 'on' | 'saved' = 'on'): AiChange[] => {
+  const roots = rows.filter((r) => r[by].has(task) !== enabled).map((r) => r.root)
   return roots.length ? [{ task, roots, enabled }] : []
 }
 const flipped = (changes: AiChange[]) => changes.map((c) => ({ ...c, enabled: !c.enabled })).reverse()
@@ -93,7 +93,7 @@ export function planAiWire(wire: { from?: AiNode; to?: AiNode }, rows: AiRow[], 
   if (to && to !== 'ai' && noModel.has(to)) return { type: 'open', task: to }
   const changes = [
     ...(to && to !== 'ai' ? turn(to, rows, true) : []),
-    ...(from === 'ai' ? AI_NODES.flatMap((task) => turn(task, rows, false)) : from ? turn(from, rows, false) : []),
+    ...(from === 'ai' ? AI_NODES.flatMap((task) => turn(task, rows, false, 'saved')) : from ? turn(from, rows, false) : []),
   ]
   return { type: 'apply', changes, undo: flipped(changes), lines: setLines(lines, rows, from !== 'ai') }
 }

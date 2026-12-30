@@ -131,7 +131,7 @@ function featureState(task: AiTask): AiFeature {
     const state: AiLibraryState = none ? 'missing' : !enabled ? 'off' : !pending && f.model ? 'done' : isPaused() ? 'paused'
       : !link.connected || !f.model || code ? 'waiting' : away.has(root) ? 'away'
       : running?.task === task && running.root === rootOf(root) ? 'running' : 'queued'
-    return { root: rootOf(root), enabled, state, total, analysed, failed, usable: usable ? usable.get(root) ?? 0 : analysed }
+    return { root: rootOf(root), enabled, saved: on, state, total, analysed, failed, usable: usable ? usable.get(root) ?? 0 : analysed }
   })
   return { task, provider: connectionStatus().immich.installedModels ? 'immich' : 'ai', ready: !none && !!f.model,
     model: chosen && { modelName: chosen.modelName, revision: chosen.revision }, options, active: f.active && hasResults(task, f.active) ? f.active.modelName : null,

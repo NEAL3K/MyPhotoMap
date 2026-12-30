@@ -11,7 +11,7 @@ import { formatModelSize } from '../../web/src/utils/fileSize'
 const file: ModelFile = { task: 'clip', modelName: 'siglip2-b16-224-fp16', revision: 'one', source: 'example', license: 'test',
   requiresAcceptance: true, ready: false, downloadable: true, bytes: 785_300_000, downloadedBytes: 0, status: 'missing', error: null }
 const option: ModelOption = { ...file, usable: false }
-const library = { root: 'C:/a', enabled: true, state: 'done' as const, total: 9, analysed: 2, failed: 0, usable: 7 }
+const library = { root: 'C:/a', enabled: true, saved: true, state: 'done' as const, total: 9, analysed: 2, failed: 0, usable: 7 }
 const feature: AiFeature = { task: 'clip', provider: 'ai', model: { modelName: file.modelName, revision: 'one' }, ready: true,
   options: [{ ...option, revision: 'two' }, option], active: null, switching: false, error: null, libraries: [library, { ...library, root: null, usable: 3 }] }
 const state: AiState = { source: 'none', configured: false, address: '', connected: true, connecting: false, failure: null, paused: false, running: null, features: [feature] }

@@ -31,6 +31,8 @@ export type AiLibraryStatus = {
   root: string | null
   /** 开关。还没有模型时不算开启 */
   enabled: boolean
+  /** 存下来的开关。没有模型时也照实给出，以后有了模型按它决定识别不识别 */
+  saved: boolean
   state: AiLibraryState
   /** 能识别的照片，不含垃圾桶里的和没有画面的 RAW */
   total: number

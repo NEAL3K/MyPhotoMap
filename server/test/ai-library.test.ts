@@ -163,6 +163,18 @@ test('自动开启：没有模型不算开启，有了模型就识别全部图�
   assert.deepEqual(ai.ocr('b'), result)
 })
 
+test('没有模型时也能存下关闭，下载好以后不会自己开始识别', async () => {
+  await connect()
+  assert.deepEqual([library().enabled, library().saved], [false, true])
+  ai.setSwitch('clip', [root], false)
+  assert.equal(library().saved, false)
+  await connect(clip)
+  await settled()
+  assert.equal(library().state, 'off')
+  assert.equal(ai.vector('a'), null)
+  assert(ai.vector('b'))
+})
+
 test('手动关过的图库不会再被自动打开，换模型、重新连接、重启都一样', async () => {
   ai.setSwitch('clip', [root], false)
   await connect(clip)

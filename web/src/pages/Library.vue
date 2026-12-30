@@ -1997,9 +1997,9 @@ function setMainLines(next: MainLines) {
 }
 watch(aiNow, (s) => {
   if (!s) return
-  const on = new Map<string, AiRow>()
+  const on = new Map<string, Pick<AiRow, 'key' | 'on'>>()
   for (const f of s.features) for (const l of f.libraries) {
-    if (l.enabled) on.set(keyOf(l), { key: keyOf(l), root: l.root, on: new Set([f.task]) })
+    if (l.enabled) on.set(keyOf(l), { key: keyOf(l), on: new Set([f.task]) })
   }
   setMainLines(keepLines(mainLines.value, [...on.values()]))
 }, { immediate: true })

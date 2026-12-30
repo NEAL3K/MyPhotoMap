@@ -26,6 +26,8 @@ export type AiLibraryStatus = {
   root: string | null
   /** 开关。还没有模型时不算开启 */
   enabled: boolean
+  /** 存下来的开关。没有模型时也照实给出，以后有了模型按它决定识别不识别 */
+  saved: boolean
   state: AiLibraryState
   total: number
   /** 当前模型已经识别的。换模型期间从头数 */
