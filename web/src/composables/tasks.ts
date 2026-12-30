@@ -145,12 +145,7 @@ export function finishText(t: TaskInfo): { text: string; warn: boolean } | null 
     if (t.status !== 'done') return null
     return { text: ui('地名查询完成：{0}', geocodeSummary(r)), warn: n('failed') > 0 || !!r.reason }
   }
-  if (t.kind === 'compare') {
-    // 从单张查找很快，结果就在眼前，不再提示
-    if (r.mode === 'single') return null
-    if (t.status === 'cancelled') return { text: ui('查找已停止'), warn: false }
-    return t.status === 'done' ? { text: ui('相同和相似照片查找完成'), warn: false } : null
-  }
+  if (t.kind === 'compare') return null
   const problems: string[] = []
   if (n('failed') > 0) problems.push(ui('，{0} 张失败', n('failed')))
   if (n('missingSource') > 0) problems.push(ui('，{0} 张缺少原图', n('missingSource')))
@@ -383,7 +378,7 @@ export const kindName = (k: TaskKind) =>
               : k === 'delete'
                 ? ui('删除照片')
                 : k === 'compare'
-                  ? ui('找副本与相近照片')
+                  ? ui('更新重复与相似分组')
                   : k === 'faces'
                     ? ui('识别人物')
                     : ui('生成预览')

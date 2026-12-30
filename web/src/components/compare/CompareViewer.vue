@@ -1,27 +1,35 @@
 <template>
-  <Teleport to="body">
-    <div ref="rootRef" class="cv" role="dialog" aria-modal="true" tabindex="-1" :aria-label="ui('照片对比')" @focusin="keys.remember">
-      <div class="top">
-        <div class="views" role="group" :aria-label="ui('查看方式')">
-          <button v-for="v in LAYOUTS" :key="v.id" type="button" :aria-pressed="layout === v.id" @click="setLayout(v.id)">{{ ui(v.label) }}</button>
+  <section ref="rootRef" class="cv" tabindex="-1" :aria-label="ui('照片对比')" @focusin="keys.remember">
+      <header class="top">
+        <div class="lead">
+          <button type="button" class="icon-btn" :aria-label="ui('返回')" @click="emit('close')">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+          </button>
+          <h3>{{ title }}</h3>
+          <span v-if="members.length > 2" class="quiet">{{ photoCountText(members.length) }}</span>
+          <span v-if="ignored || copies" class="quiet">{{ kindText }}</span>
+          <HelpTip v-if="rawNote" :text="ui('JPG 逐字节一致，不含 RAW。')" />
         </div>
-        <button v-if="dual" type="button" class="sync" :aria-pressed="state.sync" @click="state.sync = !state.sync">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="state.sync ? ICONS.check : ICONS.unlink" /></svg>
-          {{ ui('同步缩放与移动') }}
-        </button>
-        <button v-if="dual" type="button" class="icon-btn swap" v-tooltip.bottom.dark="ui('交换左右')" :aria-label="ui('交换左右')" @click="swap">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4" /></svg>
-        </button>
-        <button type="button" class="icon-btn zoom" :aria-label="zoomLabel" :aria-pressed="large" @click="toggleZoom()">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path :d="large ? 'M20 20l-3.5-3.5M8 11h6' : 'M20 20l-3.5-3.5M8 11h6M11 8v6'" /></svg>
-        </button>
-        <button type="button" class="icon-btn info-btn" :aria-label="ui('照片信息')" :aria-expanded="infoOpen" @click="infoOpen = !infoOpen">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></svg>
-        </button>
-        <button type="button" class="icon-btn close" :aria-label="ui('关闭')" @click="emit('close')">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-        </button>
-      </div>
+        <SegmentedControl :model-value="layout" :options="LAYOUTS.map((v) => ({ value: v.id, label: ui(v.label) }))" :aria-label="ui('查看方式')" @update:model-value="setLayout" />
+        <div class="acts">
+          <template v-if="dual">
+            <button type="button" class="icon-btn" v-tooltip.bottom="ui('同步缩放与移动')" :aria-label="ui('同步缩放与移动')" :aria-pressed="state.sync" @click="state.sync = !state.sync">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="state.sync ? ICONS.link : ICONS.unlink" /></svg>
+            </button>
+            <button type="button" class="icon-btn" v-tooltip.bottom="ui('交换左右')" :aria-label="ui('交换左右')" @click="swap">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4" /></svg>
+            </button>
+          </template>
+          <button type="button" class="icon-btn" :aria-label="zoomLabel" :aria-pressed="large" @click="toggleZoom()">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path :d="large ? 'M20 20l-3.5-3.5M8 11h6' : 'M20 20l-3.5-3.5M8 11h6M11 8v6'" /></svg>
+          </button>
+          <button type="button" class="icon-btn" :aria-label="ui('照片信息')" :aria-expanded="infoOpen" @click="infoOpen = !infoOpen">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></svg>
+          </button>
+          <button type="button" class="act-btn" :aria-disabled="busy" @click="decide">{{ ignored ? ui('找回') : ui('忽略这一对') }}</button>
+          <button v-if="!ignored" type="button" class="act-btn" :class="{ gone: !hasNext }" @click="emit('next')">{{ ui('下一组') }}</button>
+        </div>
+      </header>
 
       <div class="body" :class="layout" :style="{ '--cut': `${state.cut}%`, '--ratio': ratio }">
         <div v-for="s in shown" :key="s.photo.id" class="stage" :class="`side-${s.side}`">
@@ -49,10 +57,9 @@
       </div>
 
       <div class="captions" :class="{ one: !dual }">
-        <div v-for="s in shown" :key="s.photo.id" class="caption" :class="{ active: independent && active === s.side }">
-          <p class="name"><span v-if="dual" class="side">{{ s.side ? ui('右') : ui('左') }}</span><span class="file">{{ fileNameOf(s.photo) }}</span><span v-if="layout === 'wipe' && badge(s.side)" class="mag">{{ badge(s.side) }}</span></p>
-          <p class="folder">{{ folderLabel(s.photo) }}</p>
-          <p class="nums">{{ compareDetails(s.photo) }}</p>
+        <div v-for="s in shown" :key="s.side" class="caption">
+          <p class="name"><span class="file">{{ fileNameOf(s.photo) }}</span><span class="folder">{{ folderLabel(s.photo) }}</span><span v-if="layout === 'wipe' && badge(s.side)" class="mag">{{ badge(s.side) }}</span></p>
+          <p class="nums"><template v-for="(fact, i) in facts[s.side]" :key="i"><template v-if="i"> · </template><span :class="{ differs: !facts[1 - s.side].includes(fact) }">{{ fact }}</span></template></p>
           <p v-for="a in aliasesOf(s.photo.id)" :key="a.id" class="alias">{{ ui('同一文件的另一条路径') }} <span>{{ `${folderLabel(a)} / ${fileNameOf(a)}` }}</span></p>
           <dl v-if="infoOpen" class="info">
             <template v-for="[label, value] in infoOf(s.photo)" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></template>
@@ -60,42 +67,33 @@
         </div>
       </div>
 
-      <p v-if="rawNote" class="raw-note">{{ ui('JPG 逐字节一致，不含 RAW。') }}</p>
-      <div class="bottom">
-        <span class="where">{{ kindText }}</span>
-        <template v-for="side in SIDES" :key="side">
-          <button v-if="candidates[side].length" type="button" class="decide replace" :aria-expanded="replacing === side"
-            :disabled="busy" @click="toggleReplace(side)">{{ side ? ui('换右图') : ui('换左图') }}</button>
-        </template>
-        <button type="button" class="decide" :aria-disabled="busy" @click="decide">{{ ignored ? ui('找回') : ui('忽略这一对') }}</button>
+      <!-- 三张以上时左右各一排，点哪边就换哪边 -->
+      <div v-if="members.length > 2" class="strips" :class="{ one: !dual }">
+        <div v-for="s in shown" :key="s.side" class="strip" role="group" :aria-label="s.side ? ui('换右图') : ui('换左图')">
+          <button v-for="p in members" :key="p.id" type="button" :aria-label="`${folderLabel(p)} / ${fileNameOf(p)}`" :aria-pressed="p.id === s.photo.id"
+            :disabled="blocked(p.id, sides[1 - s.side].id)" @click="choose(s.side, p.id)">
+            <img :src="p.thumbnailUrl" alt="" loading="lazy" draggable="false" />
+          </button>
+        </div>
       </div>
-      <section v-if="replacing !== null" ref="choices" class="choices" :aria-label="replacing ? ui('换右图') : ui('换左图')">
-        <button v-for="p in candidates[replacing]" :key="p.id" type="button" @click="replace(p.id)">
-          <img :src="p.thumbnailUrl" alt="" loading="lazy" />
-          <span>{{ fileNameOf(p) }}</span><span class="folder">{{ folderLabel(p) }}</span>
-        </button>
-      </section>
-      <AlbumToast :notice="notice" variant="viewer" />
-    </div>
-  </Teleport>
+  </section>
 </template>
 
 <script setup lang="ts">
 /**
  * 对照两张照片：并排、滑块、单张三种看法，同步或各自缩放移动。
- * 换图前先指定一侧，备选项由当前组提供，键盘操作不切组。
+ * 铺满所在的整页内容，不另盖一层；换图、换组由外面决定，这里只负责看。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { dialogKeys } from '../../composables/dialogKeys'
 import { matches } from '../../composables/shortcuts'
-import { ui } from '../../composables/uiText'
-import type { Notice } from '../../composables/useNotice'
+import { photoCountText, ui } from '../../composables/uiText'
 import type { Photo } from '../../stores/photos'
 import type { CompareKind } from '../../utils/compareApi'
-import { compareDetails, fileNameOf, folderLabel } from '../../utils/compareApi'
+import { compareFacts, fileNameOf, folderLabel } from '../../utils/compareApi'
 import { formatDateTime, localWallTime } from '../../utils/localDay'
-import AlbumToast from '../album/AlbumToast.vue'
-import { lockPageScroll } from '../settings/useScrollLock'
+import HelpTip from '../settings/HelpTip.vue'
+import SegmentedControl from '../settings/SegmentedControl.vue'
 import CompareFrame from './CompareFrame.vue'
 import { FIT, moveFrames, TOGGLE_ZOOM, zoomStep, type Frame, type Move } from './compareFrames'
 
@@ -105,21 +103,28 @@ type Side = 0 | 1
 const props = defineProps<{
   photos: [Photo, Photo]
   kind: CompareKind
-  candidates: Photo[][]
+  /** 这一组的日期 */
+  title: string
+  /** 这一组的全部照片，左右都从这里选 */
+  members: Photo[]
+  blocked: (a: string, b: string) => boolean
+  dayOf: (id: string) => string
+  hasNext: boolean
+  /** 相近的一组里，这两张其实是同一份文件 */
+  copies: boolean
   /** 从「已忽略」里打开的 */
   ignored: boolean
   busy: boolean
   aliases: (id: string) => Photo[]
-  notice: Notice | null
 }>()
-const emit = defineEmits<{ close: []; change: [side: Side, id?: string]; decide: [] }>()
+const emit = defineEmits<{ close: []; change: [side: Side, id?: string]; decide: []; next: [] }>()
 
 const LAYOUTS = [
   { id: 'pair', label: '并排' },
   { id: 'wipe', label: '滑块' },
   { id: 'single', label: '单张' },
 ] as const
-const ICONS = { check: 'M4 13l5 5L20 6', unlink: 'M8 7H6a5 5 0 0 0 0 10h2M16 7h2a5 5 0 0 1 0 10h-2M11 5l2 14' }
+const ICONS = { link: 'M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8', unlink: 'M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2' }
 
 const layout = ref<Layout>('pair')
 const infoOpen = ref(false)
@@ -133,32 +138,27 @@ const aliasesOf = (id: string) => props.aliases(id)
 const SIDES = [0, 1] as const
 const sides = computed(() => props.photos)
 const state = ref<{ frames: Frame[]; cut: number; sync: boolean }>({ frames: [FIT, FIT], cut: 50, sync: true })
-const replacing = ref<Side | null>(null)
-const choices = ref<HTMLElement>()
-let trigger: HTMLElement | null = null
-async function toggleReplace(side: Side) {
-  if (replacing.value === side) return cancelReplace()
-  trigger = document.activeElement as HTMLElement
-  replacing.value = side
-  await nextTick()
-  choices.value?.querySelector('button')?.focus({ preventScroll: true })
-}
-function cancelReplace() {
-  replacing.value = null
-  if (trigger?.isConnected) trigger.focus({ preventScroll: true })
-  else rootRef.value?.focus({ preventScroll: true })
-}
-function replace(id: string) {
-  const side = replacing.value
-  if (side === null || props.busy) return
-  emit('change', side, id)
-  cancelReplace()
-  state.value.frames[side] = state.value.sync ? state.value.frames[1 - side] : FIT
-  single.value = side
-  active.value = side
+// 只换一边时跟上另一边正在看的位置；两边都换了（换组）从头看起
+watch(() => sides.value.map((p) => p.id), (now, old) => {
+  const kept = SIDES.filter((i) => now[i] === old[i])
+  if (kept.length === 2 || (now[0] === old[1] && now[1] === old[0])) return
   singleFrame.value = FIT
   drag = null
   railDrag.value = null
+  if (kept.length) {
+    const side = kept[0] ? 0 : 1
+    state.value.frames[side] = state.value.sync ? state.value.frames[1 - side] : FIT
+  } else {
+    state.value.frames = [FIT, FIT]
+    state.value.cut = 50
+    single.value = active.value = 0
+  }
+})
+function choose(side: Side, id: string) {
+  if (props.busy || id === sides.value[side].id) return
+  if (id === sides.value[1 - side].id) exchange()
+  else emit('change', side, id)
+  active.value = side
 }
 const shown = computed<{ photo: Photo; side: Side }[]>(() =>
   dual.value ? [{ photo: sides.value[0], side: 0 }, { photo: sides.value[1], side: 1 }] : [{ photo: sides.value[single.value], side: single.value as Side }])
@@ -185,13 +185,14 @@ function setLayout(next: Layout) {
   singleFrame.value = FIT
   layout.value = next
 }
-function swap() {
-  if (!dual.value) return
+function exchange() {
   const s = state.value
-  if (props.busy) return
-  if (replacing.value !== null) cancelReplace()
   emit('change', 0)
   s.frames = [s.frames[1], s.frames[0]]
+}
+function swap() {
+  if (!dual.value || props.busy) return
+  exchange()
   active.value = active.value ? 0 : 1
 }
 
@@ -339,6 +340,7 @@ const zoomLabel = computed(() => {
 })
 const kindText = computed(() => (props.kind === 'exact' ? ui('文件完全相同') : ui('画面相近')))
 const rawNote = computed(() => props.kind === 'exact' && props.photos.some((p) => p.fileKind === 'jpg+raw'))
+const facts = computed(() => sides.value.map((p) => [...compareFacts(p), props.dayOf(p.id)]))
 const infoOf = (p: Photo): [string, string][] => [
   [ui('拍摄时间'), formatDateTime(localWallTime(p.dateTaken), p.dateTaken) || '—'],
   [ui('文件类型'), p.fileKind === 'jpg+raw' ? 'JPG + RAW' : (fileNameOf(p).split('.').pop() ?? '').toUpperCase()],
@@ -355,15 +357,15 @@ function decide(e?: MouseEvent) {
 
 // ---- 键盘与焦点 ----
 const rootRef = ref<HTMLElement | null>(null)
+watch(() => props.hasNext, (on) => { if (!on && document.activeElement?.closest('.acts .act-btn:last-child')) rootRef.value?.focus({ preventScroll: true }) }, { flush: 'pre' })
 const keys = dialogKeys(() => rootRef.value, () => {
-  if (replacing.value !== null) cancelReplace()
-  else if (frames.value.some((f) => f.z > 1)) resetZoom()
+  if (frames.value.some((f) => f.z > 1)) resetZoom()
   else emit('close')
 })
 function onKey(e: KeyboardEvent) {
   e.stopPropagation()
   keys.onKey(e)
-  if (replacing.value !== null || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
   const zoomed = frames.value.some((f) => f.z > 1)
   const pan = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
   const held = !!drag || !!railDrag.value
@@ -386,49 +388,51 @@ function onKey(e: KeyboardEvent) {
   e.preventDefault()
 }
 
-let unlock = () => {}
 onMounted(async () => {
   keys.open()
-  unlock = lockPageScroll('padding')
   document.addEventListener('keydown', onKey)
   await nextTick()
   rootRef.value?.focus({ preventScroll: true })
 })
 onUnmounted(() => {
   document.removeEventListener('keydown', onKey)
-  unlock()
   keys.close()
 })
 </script>
 
 <style scoped>
 .cv {
-  --v-text: #f5f1eb;
-  --v-muted: rgba(235, 226, 214, 0.68);
-  --v-btn: rgba(255, 255, 255, 0.1);
-  --v-btn-hover: rgba(255, 255, 255, 0.2);
-  --v-gold: #f0d48a;
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 1020;
+  z-index: 3;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: clamp(12px, 0.85vw, 20px) clamp(16px, 1.05vw, 24px);
-  background: #141311;
-  color: var(--v-text);
-  font-family: var(--font-kaiti);
+  background: var(--p-bg);
+  color: var(--p-text);
   outline: none;
 }
 
-.top,
-.bottom {
+.top {
   flex: none;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
+  gap: 16px;
+  box-sizing: border-box;
+  height: var(--bar-h);
+  padding: 0 24px;
+  background: var(--p-bar);
+  border-bottom: 1px solid var(--p-hair);
 }
+.lead,
+.acts { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.lead { gap: 10px; margin-left: -8px; }
+.acts { justify-content: flex-end; }
+h3 { margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.quiet { color: var(--p-muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+.acts .act-btn { flex: none; color: var(--p-text); }
+.acts .gone { visibility: hidden; }
 
 button {
   color: inherit;
@@ -440,72 +444,19 @@ button {
 button:focus-visible,
 .frame:focus-visible,
 .rail:focus-visible .grip {
-  outline: 2px solid var(--v-text);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
-
-.views {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 999px;
-  background: var(--v-btn);
-}
-
-.views button {
-  min-width: 56px;
-  height: 32px;
-  padding: 0 14px;
-  border: none;
-  border-radius: 999px;
-  background: none;
-  color: var(--v-muted);
-  font-size: 15px;
-}
-
-.views button:hover { color: var(--v-text); }
-
-.views button[aria-pressed='true'] {
-  background: var(--v-btn-hover);
-  color: var(--v-text);
-}
-
-.sync,
-.decide {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px;
-  border: 1px solid rgba(255, 245, 230, 0.2);
-  border-radius: 999px;
-  background: none;
-  font-size: 15px;
-  white-space: nowrap;
-}
-
-.sync { margin-right: auto; color: var(--v-muted); }
-.views:not(:has(+ .sync)) { margin-right: auto; }
-
-.sync[aria-pressed='true'] {
-  border-color: var(--v-gold);
-  color: var(--v-gold);
-}
-
-.sync:hover,
-.decide:hover { background: var(--v-btn); }
 
 svg {
   width: 20px;
   height: 20px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-
-.sync svg { width: 16px; height: 16px; }
 
 .icon-btn {
   flex: none;
@@ -515,15 +466,13 @@ svg {
   height: 36px;
   padding: 0;
   border: none;
-  border-radius: 50%;
-  background: var(--v-btn);
+  border-radius: 9px;
+  background: none;
 }
 
-.icon-btn:hover:not(:disabled),
+.icon-btn:hover { background: var(--p-hover); }
 .icon-btn[aria-pressed='true'],
-.icon-btn[aria-expanded='true'] { background: var(--v-btn-hover); }
-
-button:disabled { opacity: 0.35; cursor: default; }
+.icon-btn[aria-expanded='true'] { background: var(--sg-accent-soft); color: var(--sg-accent); }
 
 /* ---- 画面 ---- */
 .body {
@@ -531,7 +480,11 @@ button:disabled { opacity: 0.35; cursor: default; }
   flex: 1;
   min-height: 0;
   display: grid;
-  gap: 16px;
+  gap: 4px;
+  margin: 12px 24px 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--p-stage);
 }
 
 .body.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -545,8 +498,8 @@ button:disabled { opacity: 0.35; cursor: default; }
 }
 
 .frame.active {
-  outline: 2px solid var(--v-gold);
-  outline-offset: 2px;
+  outline: 2px solid var(--sg-accent);
+  outline-offset: -2px;
 }
 
 /* 滑块：两张叠在同一个画框里，各露出分割线的一边 */
@@ -604,7 +557,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 }
 
 .body.single { grid-template-rows: minmax(0, 1fr) auto; gap: 10px; }
-.turns { display: flex; justify-content: center; gap: 8px; }
+.turns { display: flex; justify-content: center; gap: 8px; padding: 2px 0 10px; }
 
 .thumb {
   width: 72px;
@@ -619,165 +572,104 @@ button:disabled { opacity: 0.35; cursor: default; }
 
 .thumb[aria-pressed='true'] {
   opacity: 1;
-  outline: 2px solid var(--v-text);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 1px;
 }
 
 .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
-/* ---- 说明 ---- */
-.captions {
+/* ---- 说明与换图 ---- */
+.captions,
+.strips {
   flex: none;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  text-align: center;
+  gap: 4px;
+  margin: 10px 24px 0;
 }
 
-.captions.one { grid-template-columns: minmax(0, 1fr); }
+.captions { padding-bottom: 14px; }
+.captions.one,
+.strips.one { grid-template-columns: minmax(0, 1fr); }
 
+.caption { min-width: 0; padding: 0 2px; }
 .caption p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
-.name { font-size: 16px; }
-.side { margin-right: 8px; color: var(--v-gold); font-size: 14px; }
-
-.caption.active .side {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--v-gold);
-  color: #222;
-}
-
-.mag { margin-left: 8px; color: var(--v-gold); font-size: 14px; font-variant-numeric: tabular-nums; }
+.name { display: flex; align-items: baseline; gap: 10px; font-size: 16px; }
+.name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file { flex: 0 1 auto; font-weight: 600; }
+.mag { flex: none; color: var(--sg-accent); font-size: 14px; font-variant-numeric: tabular-nums; }
 
 .folder,
 .nums,
-.alias { color: var(--v-muted); font-size: 14px; }
-
+.alias { color: var(--p-muted); font-size: 14px; }
+.folder { flex: 0 1 auto; }
 .nums { font-variant-numeric: tabular-nums; }
-.alias span { color: var(--v-text); }
+.nums .differs { color: color-mix(in srgb, var(--sg-accent) 70%, var(--p-text)); }
+.alias span { color: var(--p-text); }
 
 .info {
   display: grid;
-  grid-template-columns: auto auto;
-  justify-content: center;
+  grid-template-columns: auto 1fr;
   gap: 2px 14px;
   margin: 6px 0 0;
   font-size: 14px;
-  text-align: left;
 }
 
-.info dt { color: var(--v-muted); }
+.info dt { color: var(--p-muted); }
 .info dd { margin: 0; font-variant-numeric: tabular-nums; }
 
-.raw-note { margin: -4px 0; color: var(--v-muted); font-size: 14px; text-align: center; }
-
-.bottom { justify-content: center; }
-.where { min-width: 11em; color: var(--v-muted); font-size: 15px; font-variant-numeric: tabular-nums; text-align: center; }
-.decide { margin-left: 12px; }
-
-.replace[aria-expanded=true] { color: var(--v-gold); border-color: currentColor; }
-.choices {
+.strips { margin-top: 0; padding-bottom: 12px; }
+.strip {
   display: flex;
-  gap: 10px;
-  padding: 4px;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px;
   overflow-x: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+.strip button {
   flex: none;
-}
-.choices button {
-  display: grid;
-  gap: 3px;
-  background: none;
-  border: 0;
+  width: 92px;
+  height: 58px;
   padding: 0;
-  text-align: left;
-  flex: 0 0 132px;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-  font-size: 14px;
+  border: none;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--p-stage);
+  opacity: 0.62;
 }
-.choices button:hover { color: var(--v-gold); }
-.choices span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.choices img { display: block; width: 100%; height: 78px; object-fit: contain; border-radius: 6px; background: var(--v-btn); }
-.choices button:first-child { margin-left: auto; }
-.choices button:last-child { margin-right: auto; }
-@media (max-width: 620px) {
-  .bottom { flex-wrap: wrap; }
-  .bottom .where { flex-basis: 100%; }
-  .bottom .decide { padding: 0 9px; }
-  .choices button { flex-basis: 106px; }
-  .choices img { height: 60px; }
-}
-@media (max-height: 540px) and (orientation: landscape) {
-  .choices { grid-area: 4 / 1 / 5 / -1; }
-  .choices img { height: 44px; }
-}
+.strip img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.strip button:hover { opacity: 1; }
+.strip button[aria-pressed='true'] { opacity: 1; box-shadow: 0 0 0 2.5px var(--sg-accent); }
+.strip button:disabled { opacity: 0.18; cursor: default; }
 
-/* ---- 触屏与小屏：可点区至少 44 像素，间隔 8 像素 ---- */
+/* ---- 触屏与小屏：可点区至少 44 像素 ---- */
 @media (max-width: 1024px), (pointer: coarse) {
-  .views { padding: 0; }
-  .views button,
-  .sync,
-  .decide { min-width: 44px; height: 44px; }
   .icon-btn { width: 44px; height: 44px; }
-  .thumb { height: 48px; }
+}
+
+@media (max-width: 1100px) {
+  .top { height: auto; grid-template-columns: minmax(0, 1fr) auto; padding-block: 8px; gap: 8px; }
+  .lead { grid-area: 1 / 1; }
+  .acts { grid-area: 2 / 1 / 3 / 3; justify-content: flex-start; margin-left: -8px; }
 }
 
 @media (max-width: 620px) {
-  .cv { gap: 10px; padding: 10px 12px; }
-
-  /* 第一行：看法、信息、关闭；第二行：同步、交换、放大 */
-  .top {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 44px 44px;
-  }
-
-  .views,
-  .views:not(:has(+ .sync)) { grid-area: 1 / 1; margin: 0; }
-  .views { justify-self: start; }
-  .views button { padding: 0 10px; }
-  .info-btn { grid-area: 1 / 2; }
-  .close { grid-area: 1 / 3; }
-  .sync { grid-area: 2 / 1; justify-self: start; margin: 0; padding: 0 12px; }
-  .swap { grid-area: 2 / 2; }
-  .zoom { grid-area: 2 / 3; }
-
+  .top { padding-inline: 12px; }
+  .acts { flex-wrap: wrap; gap: 2px; }
   .body,
-  .captions { gap: 10px; }
-  .name { font-size: 14px; }
+  .captions,
+  .strips { margin-inline: 12px; }
+  .name { display: block; font-size: 14px; }
+  .name span { display: block; }
   .folder, .nums, .alias, .info { font-size: 13px; }
-  .info { grid-template-columns: minmax(0, 1fr); text-align: center; gap: 0; }
-  .where { min-width: 0; font-size: 14px; }
-  .decide { margin-left: 0; }
 }
 
-/* 手机横过来：说明放到画面右边，画面尽量高 */
+/* 手机横过来：说明收起，画面尽量高 */
 @media (max-height: 540px) and (orientation: landscape) {
-  .cv {
-    display: grid;
-    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(170px, 24%);
-    gap: 8px 14px;
-    padding: 8px 14px;
-  }
-
-  .top { grid-area: 1 / 1 / 2 / 3; }
-  .body { grid-area: 2 / 1 / 4 / 2; }
-
-  .captions,
-  .captions.one {
-    grid-area: 2 / 2;
-    grid-template-columns: minmax(0, 1fr);
-    align-content: safe center;
-    gap: 10px;
-    overflow-y: auto;
-  }
-
-  .raw-note { display: none; }
-  .bottom { grid-area: 3 / 2; flex-wrap: wrap; }
-  .where { min-width: 0; font-size: 13px; }
-  .bottom .where { order: -1; width: 100%; }
-  .name { font-size: 14px; }
-  .folder, .nums, .alias, .info { font-size: 12px; }
+  .captions { padding-bottom: 6px; margin-top: 4px; }
+  .nums, .alias { display: none; }
+  .strip button { width: 64px; height: 40px; }
 }
 </style>

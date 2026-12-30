@@ -1,207 +1,127 @@
 <template>
-  <div class="settings-dialog lib-overlay compare-overlay" v-on="overlay">
+  <div class="settings-dialog lib-overlay compare-overlay">
     <div ref="panel" class="lib-container" role="dialog" aria-modal="true" aria-labelledby="compare-heading" tabindex="-1" @focusin="keys.remember">
-      <header class="lib-top">
-        <button v-if="inner" type="button" class="lib-close back" :aria-label="ui('返回')" @click="back">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
-        </button>
-        <h2 id="compare-heading" class="lib-top-title">{{ mode === 'ignored' ? ui('已忽略') : mode === 'single' ? ui('副本与相近照片') : ui('重复与相似') }}</h2>
-        <button v-if="!inner" class="act-btn" type="button" data-return="choose" @click="enter({ mode: 'single' })">{{ ui('选照片找副本') }}</button>
-        <div class="lib-top-right">
-          <button v-if="mode !== 'ignored'" type="button" class="act-btn" data-return="ignored" @click="enter({ mode: 'ignored' })">
-            {{ ui('已忽略') }}<span v-if="view?.ignoredCount" class="n">{{ view.ignoredCount }}</span>
-          </button>
-          <button type="button" class="lib-close" :aria-label="ui('关闭重复与相似')" @click="emit('close')">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
-        </div>
-      </header>
       <p class="sr-only" role="status">{{ announced }}</p>
-      <div class="lib-main">
-        <div v-if="ready && !error && mode !== 'ignored' && !lead" class="tools">
-          <template v-if="mode === 'browse'">
-            <CompareFolders v-model:folders="browseFolders" :placeholder="ui('选择文件夹')" :tip="ui('勾选文件夹即包含其下子文件夹。')" />
-            <button v-if="!task && browseFolders.length" type="button" class="act-btn" :class="{ primary: !run }" :disabled="starting" @click="find">{{ run ? ui('重新查找') : ui('开始查找') }}</button>
-            <span v-if="browseFolders.length" class="sub">{{ scopeLabel }}</span>
-          </template>
-          <CompareFolders v-else v-model:folders="pickFolders" :placeholder="ui('全部文件夹')" />
-        </div>
-        <div v-if="task" class="progress" role="status">
-          <span>{{ progress }}</span>
-          <button type="button" class="act-btn" :disabled="task.cancelling" @click="askCancel(task)">{{ ui('停止') }}</button>
-        </div>
-        <main ref="scroll">
-          <p v-if="error" class="empty" role="alert">{{ error }}</p>
-          <template v-else-if="ready">
-            <!-- 已忽略 -->
-            <section v-if="mode === 'ignored'" ref="listRef">
-              <ul v-if="ignoredShown.length" class="ignored">
-                <li v-for="p in ignoredShown" :key="pairKey(p.ids)">
-                  <button type="button" class="peek" :aria-label="`${ui('重新核对')} ${p.ids.map(pathOf).join(' · ')}`" @click="openPair(p.exact ? 'exact' : 'similar', p.ids)">
-                    <span v-for="id in p.ids" :key="id" class="mini"><img :src="photoById.get(id)!.thumbnailUrl" alt="" loading="lazy" decoding="async" /></span>
-                  </button>
-                  <div class="about">
-                    <p class="sub">{{ kindName(p.exact ? 'exact' : 'similar') }}</p>
-                    <p v-for="id in p.ids" :key="id">{{ fileNameOf(photoById.get(id)!) }}<span class="sub">{{ folderLabel(photoById.get(id)!) }}</span></p>
-                  </div>
-                  <button type="button" class="act-btn" data-next @click="restore(p.ids, $event)">{{ ui('找回') }}</button>
-                </li>
-              </ul>
-              <p v-else-if="ignoredList" class="empty">{{ ui('没有已忽略的照片对') }}</p>
-            </section>
+      <!-- 对比时缩略图留在下面不动，返回还在原来的位置 -->
+      <div class="page" :inert="!!current">
+        <header class="bar">
+          <div class="lead">
+            <button v-if="mode === 'ignored'" type="button" class="lib-close back" :aria-label="ui('返回')" @click="back">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+            </button>
+            <h2 id="compare-heading">{{ mode === 'ignored' ? ui('已忽略') : ui('重复与相似') }}</h2>
+            <div v-if="mode === 'browse' && (run || task)" class="coverage">
+              <span role="status">{{ task ? `${ui('更新重复与相似分组')} · ${progressText(task, null)}` : coverage }}</span>
+              <progress v-if="task" :max="100" :value="percentOf(task) ?? undefined" aria-hidden="true"></progress>
+              <progress v-else-if="run" :max="run.total || 1" :value="kind === 'similar' ? run.analysed : run.checked" aria-hidden="true"></progress>
+              <button v-if="task" type="button" :aria-label="ui('停止')" :disabled="task.cancelling" @click="askCancel(task)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </button>
+            </div>
+          </div>
+          <div v-if="mode === 'browse'" class="kinds">
+            <SegmentedControl :model-value="kind" :options="KINDS.map((value) => ({ value, label: kindName(value) }))" :aria-label="ui('核对类型')" @update:model-value="showKind" />
+            <HelpTip :text="[ui('画面相近：可能是裁切、调色后的版本，也可能是不同的照片。'), ui('文件完全相同：JPG 逐字节一致，不含 RAW。'), ui('每组归入最近一张照片的拍摄月份，跨月的组不拆开。')]" />
+          </div>
+          <div class="end">
+            <button v-if="mode === 'browse'" type="button" class="act-btn" data-return="ignored" @click="enter({ mode: 'ignored' })">
+              {{ ui('已忽略') }}<span v-if="view?.ignoredCount" class="n">{{ view.ignoredCount }}</span>
+            </button>
+            <button type="button" class="lib-close" :aria-label="ui('关闭重复与相似')" @click="emit('close')">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+        </header>
 
-            <!-- 按组浏览 -->
-            <section v-else-if="mode === 'browse'" ref="listRef">
-              <div v-if="!run && !task" class="start">
-                <p v-if="!browseFolders.length">{{ ui('选择文件夹，查找相同文件和画面相近的照片。') }}</p>
-                <p v-if="view?.similar === 'ready' && scopeCount > view.similarLimit" class="sub">{{ ui('画面相似只核对最近拍摄的 {0} 张。', view.similarLimit) }}</p>
-                <SimilarSetup v-if="view && view.similar !== 'ready'" :state="view.similar" />
-              </div>
+        <div class="content">
+          <main ref="scroll" @scroll.passive="spy">
+            <p v-if="error" class="empty" role="alert">{{ error }}</p>
+            <template v-else-if="ready">
+              <!-- 已忽略 -->
+              <section v-if="mode === 'ignored'" ref="listRef">
+                <ul v-if="ignoredShown.length" class="ignored">
+                  <li v-for="p in ignoredShown" :key="pairKey(p.ids)">
+                    <button type="button" class="peek" :aria-label="`${ui('重新核对')} ${p.ids.map(pathOf).join(' · ')}`" @click="openPair(p.exact ? 'exact' : 'similar', p.ids)">
+                      <span v-for="id in p.ids" :key="id" class="mini"><img :src="photoById.get(id)!.thumbnailUrl" alt="" loading="lazy" decoding="async" /></span>
+                    </button>
+                    <div class="about">
+                      <p class="sub">{{ kindName(p.exact ? 'exact' : 'similar') }}</p>
+                      <p v-for="id in p.ids" :key="id">{{ fileNameOf(photoById.get(id)!) }}<span class="sub">{{ folderLabel(photoById.get(id)!) }}</span></p>
+                    </div>
+                    <button type="button" class="act-btn" data-next @click="restore(p.ids, $event)">{{ ui('找回') }}</button>
+                  </li>
+                </ul>
+                <p v-else-if="ignoredList" class="empty">{{ ui('没有已忽略的照片对') }}</p>
+              </section>
 
-              <template v-if="run">
-                <div class="groups">
-                  <aside :aria-label="ui('选择分组')">
-                    <section v-for="category in categories" :key="category.kind">
-                      <h3>{{ kindName(category.kind) }}</h3>
-                      <button v-for="(g, index) in category.groups" :key="g.key" type="button"
-                        :aria-pressed="active?.key === g.key" @click="selectGroup(g)">
-                        <img :src="photoById.get(g.ids[0])!.thumbnailUrl" loading="lazy" alt="" />
-                        <span>{{ ui('第 {0} 组', index + 1) }}</span>
-                        <span class="n">{{ photoCountText(g.ids.length) }}</span>
-                      </button>
-                      <p v-if="!category.groups.length" class="sub">
-                        {{ category.kind === 'similar' && !run.seen ? ui('未核对') : ui('没有待看的照片对') }}
-                      </p>
-                    </section>
-                  </aside>
-                  <section class="detail">
-                    <SimilarSetup v-if="view!.similar !== 'ready' && !run.seen" :state="view!.similar" />
-                    <p v-for="n in similarNotes" :key="n" class="note">{{ n }}</p>
-                    <template v-if="active">
-                      <div class="card-head">
-                        <h3>{{ kindName(active.kind) }} · {{ ui('第 {0} 组', active.index + 1) }}</h3>
-                        <template v-if="active.ids.length > 2">
-                          <span v-if="picks.length < 2" class="sub">{{ picks.length === 0 ? ui('先选左图，再选右图') : ui('选择右图') }}</span>
-                          <button v-if="picks.length" type="button" class="act-btn quiet" @click="picks = []">{{ ui('重选') }}</button>
-                        </template>
-                        <button type="button" class="act-btn primary" :disabled="!chosen" @click="compareChosen">
-                          {{ active.ids.length === 2 ? ui('对比两张') : ui('对比') }}
+              <!-- 按月看缩略图 -->
+              <template v-else>
+                <p v-if="anchorNote" class="note">{{ anchorNote }}</p>
+                <section v-for="month in months" :key="month.key" class="month" :data-month="month.key">
+                  <h3>{{ monthName(month.key) }}<span>{{ ui('{0} 组', month.groups.length) }}</span></h3>
+                  <div class="cards">
+                    <article v-for="g in month.groups" :key="g.key" class="card" :class="{ found: found === g.key }" :data-group="g.key" @click="openGroup(g)">
+                      <p>{{ g.date }}<span>{{ photoCountText(g.ids.length) }}</span></p>
+                      <div class="pics">
+                        <button v-for="id in g.ids" :key="id" type="button" :style="{ aspectRatio: ratioOf(id) }" :aria-label="`${ui('对比')} ${g.date} ${pathOf(id)}`" @click.stop="openGroup(g, id)">
+                          <img :src="photoById.get(id)!.thumbnailUrl" alt="" loading="lazy" decoding="async" draggable="false" />
+                          <span v-if="photoById.get(id)!.fileKind === 'jpg+raw'" class="raw">JPG + RAW</span>
+                          <span v-if="g.kind === 'exact'" class="where">{{ g.apart ? folderLabel(photoById.get(id)!) : fileNameOf(photoById.get(id)!) }}</span>
                         </button>
                       </div>
-                      <div class="tiles" :class="{ two: active.ids.length === 2, compact: active.kind === 'exact' && active.ids.length === 3 }">
-                        <CompareTile v-for="id in active.ids" :key="id" :photo="photoById.get(id)!" :aliases="aliasesOf(id)"
-                          :hide-details="active.kind === 'exact'" :mark="markOf(id)" :disabled="unavailable(id)" :selected="picks.includes(id)"
-                          :action="active.ids.length === 2 ? ui('对比') : ui('选择照片')" @open="pick(id)" />
-                      </div>
-                      <p v-if="active.kind === 'exact' && withRaw(active.ids)" class="note">{{ ui('JPG 逐字节一致，不含 RAW。') }}</p>
-                    </template>
-                    <p v-else-if="groups.length" class="empty small">{{ ui('选择分组') }}</p>
-                  </section>
-                </div>
+                    </article>
+                  </div>
+                </section>
+                <p v-if="!months.length" class="empty">{{ task ? ui('正在准备分组') : ui('暂无待核对的分组') }}</p>
                 <UncheckedList :items="uncheckedShown" />
               </template>
-            </section>
-
-            <!-- 从单张查找：先选一张 -->
-            <section v-else-if="!lead">
-              <p v-if="anchorId" class="note">{{ ui('照片不存在') }}</p>
-              <ul class="picker">
-                <li v-for="p in pickable.slice(0, pickLimit)" :key="p.id">
-                  <CompareTile :photo="p" :aliases="[]" :action="ui('找副本与相近照片')" :data-return="p.id" @open="findFrom(p.id)" />
-                </li>
-              </ul>
-              <div v-if="pickable.length > pickLimit" class="more"><button type="button" class="act-btn" @click="pickLimit += PICK_PAGE">{{ ui('显示更多') }}</button></div>
-            </section>
-
-            <!-- 从单张查找的结果 -->
-            <section v-else class="single">
-              <div class="lead">
-                <CompareTile :photo="lead" :aliases="aliasesOf(lead.id)" :mark="ui('基准照片')" @open="viewerId = lead.id" />
-                <div class="line">
-                  <button type="button" class="act-btn" data-return="choose" @click="chooseAnother">{{ ui('换一张') }}</button>
-                  <button v-if="!task && !anyRun && !trash.has(lead.id)" type="button" class="act-btn primary" :disabled="starting" @click="find">{{ ui('开始查找') }}</button>
-                </div>
-              </div>
-              <div class="results">
-                <p v-if="trash.has(lead.id)" class="note">{{ ui('在垃圾桶里') }}</p>
-                <template v-else>
-                  <div v-if="anyRun" class="found">
-                    <h3>{{ kindName('exact') }}<span class="sub">{{ ui('所有图库') }} · {{ photoCountText(exactMatches.length) }}</span></h3>
-                    <ul v-if="exactMatches.length" class="matches">
-                      <li v-for="id in exactMatches" :key="id">
-                        <CompareTile :photo="photoById.get(id)!" :aliases="aliasesOf(id)" :action="ui('对比')" @open="openPair('exact', [lead.id, id])" />
-                      </li>
-                    </ul>
-                    <p v-if="exactMatches.length && withRaw([lead.id, ...exactMatches])" class="note">{{ ui('JPG 逐字节一致，不含 RAW。') }}</p>
-                  </div>
-                  <div class="found">
-                    <h3>{{ kindName('similar') }}<span v-if="run?.seen" class="sub">{{ photoCountText(similarMatches.length) }}</span></h3>
-                    <SimilarSetup v-if="view && view.similar !== 'ready' && !run?.seen" :state="view.similar" />
-                    <div v-else class="line">
-                      <CompareFolders :folders="singleFolders" :placeholder="ui('选择文件夹')" :tip="ui('勾选文件夹即包含其下子文件夹。')" @update:folders="scope = $event" />
-                      <span v-if="singleFolders.length" class="sub">{{ scopeLabel }}</span>
-                      <button v-if="anyRun && !task && singleFolders.length" type="button" class="act-btn" :class="{ primary: !run }" :disabled="starting" @click="find">{{ run ? ui('重新查找') : ui('开始查找') }}</button>
-                    </div>
-                    <p v-for="n in similarNotes" :key="n" class="note">{{ n }}</p>
-                    <p v-if="similarMatches.length" class="note">{{ ui('可能是裁切、调色后的版本，也可能是不同的照片。') }}</p>
-                    <p v-if="run?.seen && !similarMatches.length && !run.similarFailed && run.seen.done === run.seen.total && !run.seen.skipped" class="note">{{ ui('所选文件夹内没有待核对的相近画面') }}</p>
-                    <ul v-if="similarMatches.length" class="matches">
-                      <li v-for="id in similarMatches" :key="id">
-                        <CompareTile :photo="photoById.get(id)!" :aliases="aliasesOf(id)" :action="ui('对比')" @open="openPair('similar', [lead.id, id])" />
-                      </li>
-                    </ul>
-                  </div>
-                  <UncheckedList :items="uncheckedShown" />
-                </template>
-              </div>
-            </section>
-          </template>
-        </main>
-        <AlbumToast v-if="!current" :notice="notice" variant="album" />
+            </template>
+          </main>
+          <nav v-if="mode === 'browse' && ready && months.length > 1" class="years" :aria-label="ui('按月跳转')">
+            <template v-for="y in years" :key="y.key">
+              <button type="button" :aria-current="y.key === here.slice(0, 4) ? 'true' : undefined" @click="jump(y.months[0])">{{ y.key ? ui('{0} 年', y.key) : ui('无拍摄日期') }}</button>
+              <template v-if="y.key && y.key === here.slice(0, 4)">
+                <button v-for="m in y.months" :key="m" type="button" class="m" :aria-current="m === here ? 'true' : undefined" @click="jump(m)">{{ monthText(Number(m.slice(5))) }}</button>
+              </template>
+            </template>
+          </nav>
+        </div>
       </div>
-    </div>
 
-    <PhotoViewer nested read-only v-model:photo-id="viewerId" :photos="lead ? [lead] : []" />
-    <CompareViewer v-if="current" :photos="[photoById.get(current.ids[0])!, photoById.get(current.ids[1])!]" :kind="comparisonKind"
-      :candidates="candidates" :ignored="mode === 'ignored'" :busy="busy" :aliases="aliasesOf" :notice="notice"
-      @close="current = null" @change="changePair" @decide="mode === 'ignored' ? restore(current.ids) : ignore(current.ids)" />
+      <CompareViewer v-if="current" :photos="[photoById.get(current.ids[0])!, photoById.get(current.ids[1])!]" :kind="comparisonKind"
+        :title="mode === 'ignored' ? ui('已忽略') : active?.date || ui('无拍摄日期')" :members="members" :blocked="blocked" :day-of="dayOf"
+        :has-next="!!nextGroup" :copies="current.kind === 'similar' && comparisonKind === 'exact'" :ignored="mode === 'ignored'" :busy="busy" :aliases="aliasesOf"
+        @close="leave" @change="changePair" @next="nextGroup && openGroup(nextGroup)" @decide="mode === 'ignored' ? restore(current.ids) : ignore(current.ids)" />
+      <AlbumToast :notice="notice" variant="album" />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-/**
- * 对照照片：找出内容完全相同的文件和画面相似的照片，两张放在一起核对。只看不改：不删除、不移动照片。
- * - 按组浏览：在选定的文件夹里查找，按组列出
- * - 从单张查找（?photo=）：相同文件在所有图库里找，画面相似在选定的文件夹里找，默认是照片所在的文件夹
- * - 已忽略（?view=ignored）：逐对移回待看
- */
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useCompareNavigation, type CompareTarget } from './compareNavigation'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { dialogKeys } from '../../composables/dialogKeys'
-import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import '../library/library-buttons.css'
 import AlbumToast from '../album/AlbumToast.vue'
-import CompareFolders from './CompareFolders.vue'
-import CompareTile from './CompareTile.vue'
 import CompareViewer from './CompareViewer.vue'
-import { selectPhoto, replaceSide } from './compareSelection'
-import SimilarSetup from './SimilarSetup.vue'
+import HelpTip from '../settings/HelpTip.vue'
+import SegmentedControl from '../settings/SegmentedControl.vue'
+import { firstPair, replaceSide } from './compareSelection'
 import UncheckedList from './UncheckedList.vue'
-import PhotoViewer from '../gallery/PhotoViewer.vue'
-import { rememberCompareTask } from '../../composables/settingsControl'
 import { subscribeCompareEvents } from '../../composables/appEvents'
-import { adoptTask, askCancel, onTaskFinished, progressText, useTasks } from '../../composables/tasks'
-import { photoCountText, ui } from '../../composables/uiText'
+import { askCancel, onTaskFinished, percentOf, progressText, useTasks } from '../../composables/tasks'
+import { isEnglish, photoCountText, ui } from '../../composables/uiText'
+import { monthTitle } from '../gallery/place/placeText'
+import { dayText, monthText } from '../../utils/yearBook'
 import { useNotice } from '../../composables/useNotice'
 import { usePhotosStore, type Photo } from '../../stores/photos'
 import { useTrashStore } from '../../stores/trash'
 import {
-  fetchCompare, fetchIgnored, fileNameOf, folderLabel, ignorePair, inFolders, ownFolder, restorePair, sameFolders, startFind,
+  fetchCompare, fetchIgnored, fileNameOf, folderLabel, ignorePair, restorePair,
   type CompareKind, type CompareView, type IgnoredPair, type PairIds,
 } from '../../utils/compareApi'
 
-const PICK_PAGE = 120
 
 const photos = usePhotosStore()
 const trash = useTrashStore()
@@ -210,22 +130,15 @@ const props = defineProps<{ initial: CompareTarget }>()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement>()
 const scroll = ref<HTMLElement>()
-const { visit, enter, back, chooseAnother } = useCompareNavigation(props.initial, () => ({
+const { visit, enter, back } = useCompareNavigation(props.initial, () => ({
   top: scroll.value?.scrollTop ?? 0,
   focus: (document.activeElement as HTMLElement)?.dataset.return,
 }), () => emit('close'))
 const target = computed(() => visit.value.target)
-const mode = computed(() => target.value.mode)
-const anchorId = computed(() => target.value.mode === 'single' ? target.value.photo ?? null : null)
-const inner = computed(() => mode.value !== 'browse')
-
-function findFrom(photo: string) {
-  enter({ mode: 'single', photo, search: true })
-}
+const mode = computed(() => target.value.mode === 'ignored' ? 'ignored' : 'browse')
+const initialPhoto = props.initial.mode === 'single' ? props.initial.photo : null
 
 const photoById = computed(() => new Map(photos.items.map((p) => [p.id, p])))
-const lead = computed(() => (anchorId.value && photoById.value.get(anchorId.value)) || null)
-const viewerId = ref<string | null>(null)
 const pathOf = (id: string) => {
   const p = photoById.value.get(id)!
   return `${folderLabel(p)} / ${fileNameOf(p)}`
@@ -243,144 +156,149 @@ let seq = 0
 async function load() {
   const mine = ++seq
   try {
-    const [next, ignored] = await Promise.all([fetchCompare(anchorId.value), mode.value === 'ignored' ? fetchIgnored() : null])
+    const [next, ignored] = await Promise.all([fetchCompare(), mode.value === 'ignored' ? fetchIgnored() : null])
     if (mine !== seq) return
+    if (view.value && next.database !== view.value.database) return emit('close')
     if (ignored) ignoredList.value = ignored
+    if (!busy.value) justIgnored.value = []
     view.value = next
     error.value = ''
-    findWanted()
   } catch (e) {
     if (mine === seq) error.value = (e as Error).message
   }
 }
 
-// ---- 范围 ----
-const browseChoice = ref<string[] | null>(null)
-const browseFolders = computed({
-  get: () => browseChoice.value ?? (mode.value === 'browse' ? view.value?.run?.folders : null) ?? [],
-  set: (v: string[]) => { browseChoice.value = v },
+const run = computed(() => view.value?.run ?? null)
+const { compareTask: task } = useTasks()
+const KINDS = ['similar', 'exact'] as const
+const kind = ref<CompareKind>('similar')
+const coverage = computed(() => {
+  const r = run.value
+  if (!r) return ''
+  if (kind.value === 'exact') return ui('已核对 {0} / {1} 份文件', r.checked.toLocaleString(), r.total.toLocaleString())
+  const n = ui('已核对 {0} / {1} 张', r.analysed.toLocaleString(), r.total.toLocaleString())
+  if (view.value?.mode === 'off') return ui('画面分析已关闭') + ' · ' + n
+  if (view.value?.paused) return ui('画面分析已暂停') + ' · ' + n
+  if (view.value?.failed) return ui('画面分析未完成') + ' · ' + n
+  return view.value?.mode === 'on-demand' ? ui('按需分析') + ' · ' + n : n
 })
-// 选定范围后，换照片仍沿用它
-const scope = ref<string[] | null>(null)
-const singleFolders = computed(() => {
-  const own = lead.value && ownFolder(lead.value)
-  return scope.value ?? view.value?.run?.folders ?? (own ? [own] : [])
-})
-const folders = computed(() => (mode.value === 'browse' ? browseFolders.value : singleFolders.value))
-const anyRun = computed(() => view.value?.run ?? null)
-/** 按现在的范围查出来的结果；范围改了就要重新查 */
-const run = computed(() => (anyRun.value && sameFolders(anyRun.value.folders, folders.value) ? anyRun.value : null))
-const usable = computed(() => photos.items.filter((p) => !trash.has(p.id)))
-// 范围选择器和文件夹树按照片记录计数；同一文件的多条路径只在结果里合并。
-const scopeCount = computed(() => usable.value.filter((p) => inFolders(p, folders.value)).length)
-const scopeLabel = computed(() => ui('{0} 条路径', scopeCount.value))
-
-const pickFolders = ref<string[]>([])
-const pickLimit = ref(PICK_PAGE)
-const pickable = computed(() => (pickFolders.value.length ? usable.value.filter((p) => inFolders(p, pickFolders.value)) : usable.value))
-watch(pickFolders, () => { pickLimit.value = PICK_PAGE })
-
-// ---- 查找 ----
-const { compareTask: task, etaSec } = useTasks()
-const progress = computed(() => (task.value ? progressText(task.value, etaSec.value[task.value.id]) : ''))
-const starting = ref(false)
-async function find() {
-  if (starting.value || task.value) return
-  starting.value = true
-  try {
-    const photo = anchorId.value
-    const started = await startFind(folders.value, photo)
-    rememberCompareTask(started.id, photo)
-    adoptTask(started)
-  } catch (e) {
-    notify(ui('查找失败：{0}', (e as Error).message), true)
-  } finally {
-    starting.value = false
-  }
-}
-// 从大图或选图列表进来的直接开始；前一次还没结束就等它结束
-const requestedPhoto = (next: CompareTarget) => next.mode === 'single' && next.search ? next.photo ?? null : null
-let wanted = requestedPhoto(props.initial)
-function findWanted() {
-  if (!wanted || task.value || !ready.value || error.value) return
-  const go = wanted === anchorId.value && lead.value && !view.value?.run && !trash.has(wanted)
-  wanted = null
-  if (go) void find()
-}
 
 // ---- 列表 ----
 const known = (ids: string[]) => ids.every((id) => photoById.value.has(id))
-const aliasesOf = (id: string): Photo[] => anyRun.value?.files[id]?.aliases.flatMap((a) => photoById.value.get(a) ?? []) ?? []
-const withRaw = (ids: string[]) => ids.some((id) => photoById.value.get(id)?.fileKind === 'jpg+raw')
+const aliasesOf = (id: string): Photo[] => run.value?.files[id]?.aliases.flatMap((a) => photoById.value.get(a) ?? []) ?? []
+const ratioOf = (id: string) => {
+  const p = photoById.value.get(id)!
+  return Math.min(3.2, Math.max(0.42, p.aspectRatio || (p.width && p.height ? p.width / p.height : 1.5)))
+}
+const fullDay = (s: string) => isEnglish.value ? `${dayText(s)}, ${s.slice(0, 4)}` : `${s.slice(0, 4)}年${dayText(s)}`
+const dayOf = (id: string) => {
+  const d = run.value?.files[id]?.captureDay
+  return d ? fullDay(d) : ui('无拍摄日期')
+}
 
-type Group = { kind: CompareKind; ids: string[]; key: string; index: number }
-const categories = computed(() => (['exact', 'similar'] as const).map((kind) => ({
-  kind,
-  groups: (run.value?.[kind] ?? []).filter(known).sort((a, b) => b.length - a.length).map((ids, index) => ({
-    kind, ids, index, key: kind + ':' + ids.join(','),
-  })),
-})))
+function dateSpan(first: string, last: string) {
+  if (!last) return ''
+  if (first === last) return dayText(last)
+  if (first.slice(0, 7) === last.slice(0, 7)) return `${dayText(first)} – ${Number(last.slice(8))}${isEnglish.value ? '' : '日'}`
+  const format = first.slice(0, 4) === last.slice(0, 4) ? dayText : fullDay
+  return `${format(first)} – ${format(last)}`
+}
+
+// 日期只排整组，组键和选图顺序仍取自后台返回的成员。
+function displayGroup(kind: CompareKind, ids: string[]) {
+  let first = ''
+  let last = ''
+  for (const id of ids) {
+    const d = run.value?.files[id]?.captureDay
+    if (!d) continue
+    if (!first || d < first) first = d
+    if (d > last) last = d
+  }
+  // 相同的文件画面看不出区别：文件夹各不相同就写文件夹，否则写文件名
+  const apart = new Set(ids.map((id) => folderLabel(photoById.value.get(id)!))).size === ids.length
+  return { kind, ids, key: kind + ':' + ids.join(','), last, date: dateSpan(first, last), apart }
+}
+type Group = ReturnType<typeof displayGroup>
+const categories = computed(() => KINDS.map(kind => {
+  const groups = (run.value?.[kind] ?? []).filter(known).map(ids => displayGroup(kind, ids))
+    .sort((a, b) => b.last.localeCompare(a.last) || b.ids.length - a.ids.length)
+  const months: { key: string; groups: Group[] }[] = []
+  for (const g of groups) {
+    const key = g.last.slice(0, 7)
+    if (months.at(-1)?.key !== key) months.push({ key, groups: [] })
+    months[months.length - 1].groups.push(g)
+  }
+  return { kind, groups, months }
+}))
 const groups = computed(() => ready.value ? categories.value.flatMap((c) => c.groups) : [])
-const groupKey = ref('')
-const active = computed(() => groups.value.find((g) => g.key === groupKey.value))
-const picks = ref<string[]>([])
-const excluded = computed(() => new Set(anyRun.value?.excluded.map(pairKey)))
+const category = computed(() => categories.value.find((c) => c.kind === kind.value)!)
+const months = computed(() => category.value.months)
+const monthName = (key: string) => (key ? monthTitle(key) : ui('无拍摄日期'))
+const excluded = computed(() => new Set([...(run.value?.excluded ?? []), ...justIgnored.value].map(pairKey)))
+/** 刚忽略、结果还没重新读到的照片对 */
+const justIgnored = ref<PairIds[]>([])
 const blocked = (a: string, b: string) => excluded.value.has(pairKey([a, b]))
-const chosen = computed<PairIds | null>(() => {
-  const ids = active.value?.ids.length === 2 ? active.value.ids : picks.value
-  return ids.length === 2 && !blocked(ids[0], ids[1]) ? [ids[0], ids[1]] : null
-})
-function selectGroup(g: Group) {
-  if (g.key === groupKey.value) return
-  groupKey.value = g.key
-  picks.value = []
-  if (scroll.value) scroll.value.scrollTop = 0
-}
-let lastRun = ''
-watch(groups, (next) => {
-  if (!ready.value || mode.value !== 'browse' || !run.value) return
-  if (run.value.at !== lastRun) {
-    lastRun = run.value.at
-    groupKey.value = next[0]?.key ?? ''
-    picks.value = []
-  } else if (!active.value) {
-    // 当前组已处理完时等待用户自行选组，不跳到别的组。
-    picks.value = []
-  } else if (picks.value.length === 2 && !chosen.value) picks.value = []
-})
-function markOf(id: string) {
-  if (picks.value.length === 1 && blocked(picks.value[0], id)) return ui('已忽略')
-  return picks.value[0] === id ? ui('左图') : picks.value[1] === id ? ui('右图') : ''
-}
-function unavailable(id: string) {
-  return picks.value.length === 2 ? !picks.value.includes(id) : picks.value.length === 1 && blocked(picks.value[0], id)
-}
-function pick(id: string) {
-  if (!active.value) return
-  if (active.value.ids.length === 2) return compareChosen()
-  picks.value = selectPhoto(picks.value, id, active.value.ids, blocked)
-}
-function compareChosen() {
-  if (active.value && chosen.value) openPair(active.value.kind, chosen.value)
+
+// 两类各自记住看到哪里
+const tops: Record<CompareKind, number> = { exact: 0, similar: 0 }
+async function showKind(next: CompareKind) {
+  if (next === kind.value) return
+  tops[kind.value] = scroll.value?.scrollTop ?? 0
+  kind.value = next
+  await nextTick()
+  if (scroll.value) scroll.value.scrollTop = tops[next]
+  spy()
 }
 
-// 副本覆盖所有图库；换选文件夹时只有相近画面的结果失效。
-const matches = (ids?: string[]) => ids?.filter((id) => id !== anchorId.value && photoById.value.has(id)) ?? []
-const exactMatches = computed(() => matches(anyRun.value?.exact[0]))
-const similarMatches = computed(() => matches(run.value?.similar[0]))
-
-const similarNotes = computed(() => {
-  const r = run.value
-  if (!r) return []
-  if (r.similarFailed) return [ui('画面相似没有核对完，请重新查找。')]
-  if (!r.seen) return view.value?.similar === 'ready' && r.folders.length ? [ui('上次查找时画面相似还没有启用，请重新查找。')] : []
-  const { done, total, skipped } = r.seen
-  return [
-    ...(done < total ? [ui('已核对 {0} / {1} 张', done, total)] : []),
-    ...(skipped ? [ui('只核对了最近拍摄的 {0} 张，另有 {1} 张未核对。可以缩小文件夹范围后再查找。', total, skipped)] : []),
-  ]
+// ---- 右侧按月跳转 ----
+const years = computed(() => {
+  const out: { key: string; months: string[] }[] = []
+  for (const { key } of months.value) {
+    const y = key.slice(0, 4)
+    if (out.at(-1)?.key !== y) out.push({ key: y, months: [] })
+    out[out.length - 1].months.push(key)
+  }
+  return out
 })
-const uncheckedShown = computed(() => ((mode.value === 'single' ? anyRun.value : run.value)?.unchecked ?? []).flatMap((u) =>
+const here = ref('')
+const monthEls = () => [...(scroll.value?.querySelectorAll<HTMLElement>('[data-month]') ?? [])]
+function spy() {
+  const box = scroll.value
+  if (!box || mode.value !== 'browse') return
+  const line = box.getBoundingClientRect().top + 60
+  const list = monthEls()
+  const now = list.filter((el) => el.getBoundingClientRect().top <= line).at(-1) ?? list[0]
+  here.value = now?.dataset.month ?? ''
+}
+function jump(key: string) {
+  const box = scroll.value
+  const el = monthEls().find((x) => x.dataset.month === key)
+  if (box && el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top
+}
+watch(months, () => void nextTick(spy))
+
+// 大图入口只定位已有分组，不提交分析，也不替用户选图。
+const cardOf = (key: string) => panel.value?.querySelector<HTMLElement>(`[data-group="${CSS.escape(key)}"]`)
+const found = ref('')
+const anchorGroup = computed(() => initialPhoto ? groups.value.find(g =>
+  g.ids.some(id => id === initialPhoto || run.value?.files[id]?.aliases.includes(initialPhoto))) : undefined)
+const anchorNote = computed(() => initialPhoto && !anchorGroup.value ? ui('当前照片暂无待核对的分组') : '')
+let placed = false
+watch(groups, async () => {
+  if (placed || !ready.value || !run.value) return
+  placed = true
+  const at = anchorGroup.value
+  // 先打开有结果的一类
+  kind.value = at?.kind ?? categories.value.find((c) => c.groups.length)?.kind ?? 'similar'
+  await nextTick()
+  if (at) {
+    found.value = at.key
+    cardOf(at.key)?.scrollIntoView({ block: 'center' })
+  }
+  spy()
+})
+
+const uncheckedShown = computed(() => (run.value?.unchecked ?? []).flatMap(u =>
   photoById.value.has(u.id) ? [{ id: u.id, path: pathOf(u.id), reason: u.reason }] : []))
 const ignoredShown = computed(() => (ignoredList.value ?? []).flatMap((p) => {
   const ids: PairIds = [p.a, p.b]
@@ -394,41 +312,55 @@ const comparisonKind = computed(() => {
   const pair = current.value!
   const [a, b] = pair.ids
   // 同组中可能有多份已核实的副本，实际对比时以这两个文件的关系为准。
-  return pair.kind === 'similar' && anyRun.value?.exact.some((ids) => ids.includes(a) && ids.includes(b)) ? 'exact' : pair.kind
+  return pair.kind === 'similar' && run.value?.exact.some((ids) => ids.includes(a) && ids.includes(b)) ? 'exact' : pair.kind
 })
-function openPair(kind: CompareKind, ids: PairIds) {
-  const members = mode.value === 'browse' ? active.value!.ids
-    : mode.value === 'single' ? [anchorId.value!, ...(kind === 'exact' ? exactMatches.value : similarMatches.value)] : ids
+let opener: HTMLElement | null = null
+function openPair(kind: CompareKind, ids: PairIds, members: string[] = ids) {
+  if (!current.value) opener = document.activeElement as HTMLElement
   current.value = { kind, ids, members }
 }
-const candidates = computed(() => {
+/** 点哪张，哪张先放左边 */
+let openedKey = ''
+function openGroup(g: Group, lead?: string) {
+  const ids = firstPair(g.ids, blocked, lead)
+  if (!current.value) openedKey = g.key
+  if (ids) openPair(g.kind, ids, g.ids)
+}
+const active = computed(() => {
   const pair = current.value
-  if (!pair) return [[], []]
-  return ([0, 1] as const).map((side) => {
-    // 单张查找只知道与发起照片的关系，不推断候选之间也相似。
-    if (mode.value === 'single' && pair.ids[side] === anchorId.value) return []
-    return pair.members.flatMap((id) => {
-      const photo = photoById.value.get(id)
-      return photo && anyRun.value?.files[id] && !pair.ids.includes(id) && !blocked(pair.ids[1 - side], id) ? [photo] : []
-    })
-  })
+  return pair ? category.value.groups.find((g) => pair.ids.every((id) => g.ids.includes(id))) : undefined
 })
+const nextGroup = computed(() => active.value && category.value.groups[category.value.groups.indexOf(active.value) + 1])
+const members = computed(() => (current.value?.members ?? []).flatMap((id) => photoById.value.get(id) ?? []))
 function changePair(side: 0 | 1, id?: string) {
   const pair = current.value
   if (!pair || busy.value) return
-  if (id && !candidates.value[side].some((p) => p.id === id)) return
-  const ids: PairIds = id ? replaceSide(pair.ids, side, id) : [pair.ids[1], pair.ids[0]]
-  pair.ids = ids
-  if (mode.value === 'browse' && pair.members.length > 2) picks.value = ids
+  if (id && (!pair.members.includes(id) || blocked(pair.ids[1 - side], id))) return
+  pair.ids = id ? replaceSide(pair.ids, side, id) : [pair.ids[1], pair.ids[0]]
 }
-// 其它窗口可能忽略或移回这一对。只退出当前对比，绝不自动翻到下一组。
+/** 回到缩略图，原来看到哪里还在哪里。换过组才让最后看的那组露出来 */
+async function leave() {
+  const key = active.value?.key
+  current.value = null
+  await nextTick()
+  opener?.focus({ preventScroll: true })
+  if (mode.value !== 'browse' || !key) return
+  found.value = key
+  const card = cardOf(key)
+  if (!card || key === openedKey) return
+  card.scrollIntoView({ block: 'nearest' })
+  card.querySelector('button')?.focus({ preventScroll: true })
+}
+// 其它窗口可能忽略或移回这一对。只退出当前对比；自己点忽略时由 ignore 决定接着看哪一对。
 watch([view, ignoredList, photoById], () => {
   const pair = current.value
-  if (!pair) return
-  const valid = mode.value === 'ignored'
-    ? ignoredShown.value.some((p) => pairKey(p.ids) === pairKey(pair.ids))
-    : !blocked(...pair.ids) && anyRun.value?.[pair.kind].some((ids) => pair.ids.every((id) => ids.includes(id)))
-  if (!valid || !known(pair.ids)) current.value = null
+  if (!pair || busy.value) return
+  if (mode.value === 'browse') {
+    const group = run.value?.[pair.kind].find((ids) => pair.ids.every((id) => ids.includes(id)))
+    if (!group || blocked(...pair.ids)) current.value = null
+    else pair.members = group
+  } else if (!ignoredShown.value.some((p) => pairKey(p.ids) === pairKey(pair.ids))) current.value = null
+  if (!known(pair.ids)) current.value = null
 }, { flush: 'sync' })
 
 // ---- 忽略与移回 ----
@@ -465,29 +397,40 @@ async function decide(run: () => Promise<unknown>, done: () => void, text: strin
 }
 
 function ignore(ids: PairIds) {
-  const files = anyRun.value?.files
+  const files = run.value?.files
   const [a, b] = ids
-  if (!files?.[a] || !files[b]) return
-  void decide(() => ignorePair({ a, b, digestA: files[a].digest, digestB: files[b].digest }), () => {
-    current.value = null
-    picks.value = []
-    notify(ui('已忽略这一对'))
+  const database = view.value?.database
+  if (!database || !files?.[a] || !files[b]) return
+  // 保存期间结果可能已经重新读到，这一组会先从列表里消失，所以先记下来
+  const group = active.value
+  const next = nextGroup.value
+  void decide(() => ignorePair({ database, a, b, digestA: files[a].digest, digestB: files[b].digest }), () => {
+    justIgnored.value.push(ids)
+    // 这一组还有没看的就接着看，没有了到下一组
+    const rest = group && firstPair(group.ids, blocked)
+    if (group && rest) openPair(group.kind, rest, group.ids)
+    else if (next) openGroup(next)
+    else current.value = null
+    notify(ui('已忽略这一对'), false, { label: ui('找回'), run: () => restore(ids) })
     void load()
   }, ui('已忽略'), (m) => ui('忽略失败：{0}', m))
 }
 function restore(ids: PairIds, e?: MouseEvent) {
-  void decide(() => restorePair(...ids), () => {
-    current.value = null
+  const database = view.value?.database
+  if (!database) return
+  void decide(() => restorePair(database, ...ids), () => {
+    if (mode.value === 'ignored') current.value = null
+    justIgnored.value = justIgnored.value.filter((p) => pairKey(p) !== pairKey(ids))
     ignoredList.value = (ignoredList.value ?? []).filter((p) => pairKey([p.a, p.b]) !== pairKey(ids))
+    notify(ui('已找回'))
     void load()
   }, ui('已找回'), (m) => ui('找回失败：{0}', m), e)
 }
 
 // ---- 跟着变化重新读取 ----
-const overlay = useOverlayDismiss(() => emit('close'))
 const keys = dialogKeys(() => panel.value, back)
 function onKey(e: KeyboardEvent) {
-  if (viewerId.value || current.value) return
+  if (current.value) return
   keys.onKey(e)
   if (panel.value?.contains(e.target as Node)) e.stopPropagation()
 }
@@ -507,19 +450,15 @@ onMounted(async () => {
   try {
     await Promise.all([photos.items.length ? null : photos.load(), trash.loaded ? null : trash.load(), load()])
     photosRead.value = true
-    findWanted()
   } catch (e) {
     error.value = ui('读取失败：{0}', (e as Error).message)
   }
 })
 watch([() => photos.version, () => trash.rev], () => { if (ready.value) void load() })
 watch(visit, async (page) => {
-  const { target: next, restore: previous } = page
-  wanted = requestedPhoto(next)
+  const { restore: previous } = page
   panel.value?.focus({ preventScroll: true })
   if (scroll.value) scroll.value.scrollTop = 0
-  // 切到另一张照片时，只显示它自己的查找结果。
-  if (view.value) view.value = { ...view.value, run: null }
   ignoredList.value = null
   await load()
   if (!previous || visit.value !== page) return
@@ -530,7 +469,6 @@ watch(visit, async (page) => {
   }
 })
 onBeforeUnmount(() => {
-  wanted = null
   seq++
   for (const stop of stops) stop()
   document.removeEventListener('keydown', onKey)
@@ -541,109 +479,148 @@ onBeforeUnmount(() => {
 
 <style scoped src="../library/libraryWindow.css"></style>
 <style scoped>
-/* 在原来的大图上方，低于对照查看、设置、地点和确认框。 */
+/* 整页：铺满能用的区域。在原来的大图上方，低于设置、地点和确认框。 */
 .compare-overlay {
   z-index: 1010;
+  background: none;
   --sd-ctl-h: 36px;
 }
-
-.lib-top { gap: 8px; justify-content: flex-start; }
-.lib-top-title, .act-btn { white-space: nowrap; }
-.lib-top-right { margin-left: auto; }
-.lib-close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.back { margin-left: -8px; }
-.n { margin-left: 6px; font-variant-numeric: tabular-nums; }
-.compare-overlay :deep(.seg-btn) { height: calc(var(--sd-ctl-h) - 4px); }
-
-.lib-main {
+.lib-container {
+  --bar-h: 62px;
+  --p-bg: var(--sd-content);
+  --p-bar: var(--sd-base);
+  --p-stage: #e9e4d9;
   --p-text: var(--ui-text-highlighted);
   --p-muted: var(--ui-text-muted);
-  --p-bg: var(--sd-content);
-  --p-line: var(--ui-border-accented);
-  --inset: 24px;
-  position: relative;
-  display: flex;
-  flex-direction: column;
+  --p-hair: var(--sd-chrome-line);
+  --p-hover: color-mix(in srgb, var(--p-text) 7%, transparent);
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--p-bg);
+}
+/* 和画廊的夜间配色一致 */
+html.dark .compare-overlay .lib-container {
+  --sd-base: #222;
+  --sd-content: #1c1c1c;
+  --p-stage: #141414;
+  --p-text: #ededed;
+  --p-muted: #b0b0b0;
+  --ui-bg-accented: #2b2b2b;
+  --ui-border: #323232;
+  --ui-border-accented: #444;
 }
 
+.page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bar {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  box-sizing: border-box;
+  height: var(--bar-h);
+  padding: 0 24px;
+  background: var(--p-bar);
+  border-bottom: 1px solid var(--p-hair);
+  white-space: nowrap;
+}
+.lead, .end { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.end { justify-content: flex-end; margin-right: -8px; }
+h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.act-btn { white-space: nowrap; color: var(--p-text); }
+.lib-close svg { width: 20px; height: 20px; }
+.lib-close { width: 36px; height: 36px; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.back { margin-left: -8px; color: var(--p-text); }
+.n { margin-left: 6px; color: var(--p-muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.kinds { position: relative; }
+.kinds :deep(.seg-btn) { height: calc(var(--sd-ctl-h) - 4px); }
+.kinds :deep(.help-tip-btn) { position: absolute; left: calc(100% + 4px); top: calc(50% - 10px); width: 20px; height: 20px; font-size: 13px; }
+
+.coverage {
+  position: relative;
+  flex: 0 1 290px;
+  min-width: 0;
+  box-sizing: border-box;
+  display: grid;
+  gap: 5px;
+  margin-left: 14px;
+  padding-right: 32px;
+  color: var(--p-muted);
+  font-size: 14px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.coverage span { overflow: hidden; text-overflow: ellipsis; }
+.coverage progress { appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: 9px; overflow: hidden; background: color-mix(in srgb, var(--p-text) 14%, transparent); }
+.coverage progress::-webkit-progress-bar { background: none; }
+.coverage progress::-webkit-progress-value { background: var(--sg-accent); }
+.coverage button { position: absolute; right: 0; top: calc(50% - 14px); display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: inherit; cursor: pointer; }
+.coverage button:hover { background: var(--p-hover); color: var(--p-text); }
+.coverage svg { width: 16px; height: 16px; }
+
+.content { flex: 1; min-height: 0; display: flex; }
 main {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding: 20px var(--inset) 32px;
+  padding: 0 24px 40px;
+  background: var(--p-bg);
+  color: var(--p-text);
 }
-
-.tools, .line, .progress {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.tools, .progress { padding: 16px var(--inset) 0; }
-.progress { font-variant-numeric: tabular-nums; font-size: var(--sd-fs-body); }
 button:focus-visible { outline: 2px solid var(--sg-accent); outline-offset: 2px; }
+
+/* ---- 按月看缩略图 ---- */
+.month h3 {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 -10px;
+  padding: 14px 10px 8px;
+  background: var(--p-bg);
+  font-size: 20px;
+  font-weight: 600;
+}
+.month h3 span, .card p span { color: var(--p-muted); font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.cards { display: flex; flex-wrap: wrap; gap: 18px 30px; padding-bottom: 26px; }
+.card { max-width: 100%; box-sizing: border-box; margin: 0 -8px; padding: 6px 8px 8px; border-radius: 9px; cursor: pointer; transition: background-color 0.2s ease; }
+.card:hover { background: color-mix(in srgb, var(--p-text) 5%, transparent); }
+.card.found { background: var(--sg-accent-soft); }
+.card p { display: flex; align-items: baseline; gap: 10px; margin: 0 0 6px 1px; font-size: 16px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.card p span { font-size: 15px; }
+.pics { display: flex; flex-wrap: wrap; gap: 3px; }
+.pics button { position: relative; height: var(--tile, 140px); max-width: 100%; padding: 0; border: 0; border-radius: 3px; overflow: hidden; background: var(--p-stage); color: inherit; font: inherit; cursor: pointer; }
+.pics img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pics button:hover img { filter: brightness(1.07); }
+.raw { position: absolute; top: 7px; right: 7px; padding: 2px 8px; border-radius: 99px; background: #0009; color: #fff; font-size: 12px; }
+.where { position: absolute; inset: auto 0 0; box-sizing: border-box; padding: 20px 9px 6px; background: linear-gradient(#0000, #000c); color: #fff; font-size: 13px; line-height: 1.3; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.years { flex: none; width: 112px; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding: 16px 14px 16px 0; overflow-y: auto; scrollbar-width: none; background: var(--p-bg); }
+.years button { flex: none; height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--p-muted); font: inherit; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
+.years button:hover { background: var(--p-hover); color: var(--p-text); }
+.years [aria-current] { color: color-mix(in srgb, var(--sg-accent) 70%, var(--p-text)); }
 
 .sub { color: var(--p-muted); font-size: var(--sd-fs-body); }
 .note { margin: 12px 0 0; color: var(--p-muted); font-size: var(--sd-fs-body); line-height: 1.6; }
 
-.start { max-width: 640px; font-size: var(--sd-fs-name); line-height: 1.7; }
-.start p { margin: 0 0 6px; }
-
 ul,
 ol { margin: 0; padding: 0; list-style: none; }
 
-.groups { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 26px; }
-aside { min-width: 0; position: sticky; top: 0; max-height: min(570px, 60vh); overflow-y: auto; scrollbar-gutter: stable; align-self: start; }
-aside section + section { margin-top: 22px; }
-aside h3 { margin: 0 0 8px 8px; color: var(--p-muted); font-size: var(--sd-fs-body); font-weight: 400; }
-aside button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  width: 100%;
-  border: none;
-  border-radius: var(--sd-r-ctl);
-  background: none;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--sd-fs-name);
-}
-aside button img { width: 52px; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 5px; }
-aside button .n { margin-left: auto; font-size: var(--sd-fs-body); }
-aside button:hover { background: var(--ui-bg-accented); }
-aside button[aria-pressed=true] { background: color-mix(in srgb, var(--sg-accent) 14%, transparent); color: var(--sg-accent); }
-.detail { min-width: 0; }
-.card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  position: sticky;
-  top: -20px;
-  background: var(--p-bg);
-  z-index: 1;
-  padding: 8px 0;
-  margin-bottom: 8px;
-}
-.card-head h3, .found h3 { margin: 0 auto 0 0; font-size: var(--sd-fs-section); font-weight: 600; }
-h3 .sub { margin-left: 10px; font-weight: 400; }
-.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 14px; align-items: start; }
-.tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-
-.more { display: flex; justify-content: center; margin-top: 28px; }
-
 .empty { margin: 0; padding: 22vh 0; color: var(--p-muted); font-size: var(--sd-fs-name); text-align: center; }
-.empty.small { padding: 12vh 0; }
 
 .ignored {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
   gap: 22px 32px;
-  padding-top: 10px;
+  padding-top: 20px;
 }
 
 .ignored li { display: flex; align-items: center; gap: 14px; }
@@ -666,26 +643,6 @@ h3 .sub { margin-left: 10px; font-weight: 400; }
 .about p { margin: 0; font-size: var(--sd-fs-body); line-height: 1.5; overflow-wrap: anywhere; }
 .about p .sub { margin-left: 8px; }
 
-.picker {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 8px;
-}
-
-.single { display: grid; grid-template-columns: minmax(0, 32%) minmax(0, 1fr); gap: 40px; align-items: start; }
-.lead { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; }
-.results { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 34px; }
-.found h3 { margin-bottom: 12px; }
-
-.matches {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
-  gap: 24px 16px;
-}
-
-.matches li { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.line + .matches { padding-top: 16px; }
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -696,45 +653,32 @@ h3 .sub { margin-left: 10px; font-weight: 400; }
   white-space: nowrap;
 }
 
+@media (min-width: 1700px) {
+  .month { --tile: 180px; }
+}
+
 @media (max-width: 1024px), (pointer: coarse) {
   .compare-overlay { --sd-ctl-h: 44px; }
   .lib-close { width: 44px; height: 44px; }
 }
 
+@media (max-width: 1000px) {
+  .bar { height: auto; grid-template-columns: minmax(0, 1fr) auto; padding-block: 8px; gap: 8px; }
+  .kinds { grid-area: 2 / 1; justify-self: start; }
+}
+
 @media (max-width: 740px) {
-  .lib-top { flex-wrap: wrap; padding: 8px 10px 8px 16px; gap: 4px; }
-  .lib-top-right { gap: 4px; }
-  .lib-top > .act-btn { font-size: var(--sd-fs-body); }
-  .lib-main { --inset: 14px; }
-  .lib-top:lang(en) .lib-top-title { white-space: normal; flex: 1; }
-  .lib-top:lang(en) > .act-btn { order: 2; flex-basis: 100%; }
-  .act-btn { padding-inline: 8px; }
-  .groups { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  aside { position: static; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; overflow-y: auto; max-height: 168px; scrollbar-gutter: stable; }
-  aside section + section { margin-top: 0; }
-  aside button { padding: 5px; gap: 5px; font-size: 14px; min-height: 40px; }
-  aside button img { width: 34px; }
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; }
-  .tiles.compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .tiles.compact :deep(.name), .tiles.compact :deep(.sub) { font-size: 13px; }
-  .card-head .sub { order: 2; flex-basis: 100%; }
-  .card-head h3 { font-size: var(--sd-fs-name); }
-  .single { grid-template-columns: minmax(0, 1fr); gap: 26px; }
-  .lead { position: static; }
-  .lead :deep(.tile) { display: grid; grid-template-columns: 38% 1fr; gap: 2px 10px; }
-  .lead :deep(.shot) { grid-row: span 3; align-self: start; margin: 0; }
-  .lead :deep(.sub:has(.alias)) { grid-column: 1 / -1; }
-  .matches { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 10px; }
-  .matches .act-btn { max-width: 100%; white-space: normal; }
+  .bar, main { padding-inline: 14px; }
+  .lead { flex-wrap: wrap; }
+  .coverage { flex-basis: 100%; margin-left: 0; }
+  .years { display: none; }
+  .month { --tile: 104px; }
   .ignored li { display: grid; grid-template-columns: 40% 1fr; gap: 8px 12px; }
   .ignored .act-btn { grid-column: 2; justify-self: start; }
   .peek { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .compare-fade-enter-active, .compare-fade-leave-active { transition: opacity 0.2s ease; }
-.compare-fade-enter-active > .lib-container, .compare-fade-leave-active > .lib-container { transition: transform 0.2s ease; }
 .compare-fade-enter-from, .compare-fade-leave-to { opacity: 0; }
-.compare-fade-enter-from > .lib-container, .compare-fade-leave-to > .lib-container { transform: scale(0.96) translateY(8px); }
-html[data-motion='low'] .compare-overlay, html[data-motion='low'] .lib-container { transition: none; }
+html[data-motion='low'] .compare-overlay, html[data-motion='low'] .card { transition: none; }
 </style>

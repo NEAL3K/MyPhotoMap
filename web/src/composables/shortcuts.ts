@@ -68,7 +68,7 @@ const ACTIONS: ShortcutAction[] = [
   { id: 'viewer.similar', scope: 'viewer', label: '找相似', hint: '仅限画廊大图', defaultKey: 's' },
   { id: 'viewer.trash', scope: 'viewer', label: '放进垃圾桶', defaultKey: 'Delete' },
   { id: 'viewer.undoTrash', scope: 'viewer', label: '撤销放进垃圾桶', defaultKey: 'z' },
-  { id: 'viewer.compare', scope: 'viewer', label: '找副本与相近照片', defaultKey: 'c' },
+  { id: 'viewer.compare', scope: 'viewer', label: '查看重复与相似分组', defaultKey: 'c' },
   { id: 'compare.prev', scope: 'compare', label: '查看左图', hint: '单张时切换照片，放大后平移', defaultKey: 'ArrowLeft' },
   { id: 'compare.next', scope: 'compare', label: '查看右图', hint: '单张时切换照片，放大后平移', defaultKey: 'ArrowRight' },
   { id: 'compare.zoom', scope: 'compare', label: '放大 / 还原', defaultKey: 'f' },

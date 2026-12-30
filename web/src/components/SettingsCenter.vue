@@ -101,7 +101,7 @@ import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { compareTarget, openCompare, openCompareTask, aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, picksWindow, settingsOpen } from '../composables/settingsControl'
+import { compareTarget, openCompare, aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, picksWindow, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -114,7 +114,7 @@ const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 const menuKeys = dialogKeys(() => rootRef.value, () => { menuOpen.value = false })
 
-const { activeTasks, compareTask, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
+const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
 // 进度环：none 无任务；progress 有进度；wait 排队或总数未知；check 刚完成
 const RING_C = 2 * Math.PI * 21
@@ -155,7 +155,7 @@ function pick(which: 'settings' | 'library' | 'places' | 'people' | 'picks' | 'a
   menuOpen.value = false
   if (which === 'settings') openSettings()
   else if (which === 'places') placesOpen.value = true
-  else if (which === 'compare') openCompareTask(compareTask.value?.id)
+  else if (which === 'compare') openCompare()
   else if (which === 'ai') openAiSettings()
   else if (which === 'people') openPeople()
   else if (which === 'picks') picksWindow.value = 'photos'
@@ -165,7 +165,7 @@ function pick(which: 'settings' | 'library' | 'places' | 'people' | 'picks' | 'a
 // 点任务这一行：打开图库管理，定位到任务对应的图库；识别人物的打开人物
 function openTask(t: TaskInfo) {
   menuOpen.value = false
-  if (t.kind === 'compare') return openCompareTask(t.id)
+  if (t.kind === 'compare') return openCompare()
   if (t.kind === 'faces') openPeople()
   else openLibrary({ root: t.target ?? undefined })
 }
@@ -221,17 +221,12 @@ onBeforeUnmount(() => {
   offFinished?.()
 })
 
-// 浏览器后退、切到别的页面时，盖在上面的窗口跟着关掉（和查看器一样）
-watch(() => route.path, () => {
-  placesOpen.value = peopleOpen.value = false
-  aiSettingsTask.value = null
-  compareTarget.value = null
-  if (route.redirectedFrom?.name === 'compare') openCompare(compareFromLink(route.redirectedFrom.query))
 // 保留旧书签；从菜单打开时不改地址，切换页面则关闭覆盖在上面的窗口。
 watch(() => route.path, () => {
   placesOpen.value = peopleOpen.value = false
   aiSettingsTask.value = null
   const from = route.redirectedFrom
+  compareTarget.value = from?.name === 'compare' ? compareFromLink(from.query) : null
   picksWindow.value = from?.path === '/gallery/picks' ? (from.query.settings === '1' ? 'settings' : 'photos') : null
 }, { immediate: true })
 

@@ -46,7 +46,7 @@
                     </button>
                 </template>
                 <template #icons-after>
-                    <button v-if="!nested && !review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('找副本与相近照片')" :aria-label="ui('找副本与相近照片')" @click="findSame">
+                    <button v-if="!nested && !review && !inTrash" ref="compareButton" class="icon-btn" v-tooltip.bottom.dark="ui('查看重复与相似分组')" :aria-label="ui('查看重复与相似分组')" @click="findSame">
                         <CompareIcon />
                     </button>
                     <button v-if="!review" :disabled="readOnly" class="icon-btn" :class="{ active: inPicks }" v-tooltip.bottom.dark="inPicks ? pickedLabel(photo.id) : ui('加入选片夹')"
@@ -529,7 +529,7 @@ function findSame() {
     if (!id || props.review || inTrash.value) return
     if (props.nested) return
     compareButton.value?.focus({ preventScroll: true })
-    openCompare({ mode: 'single', photo: id, search: true })
+    openCompare({ mode: 'single', photo: id })
 }
 
 // 宽度变化时照片平滑移到新位置；极窄屏卡片盖在图片上，照片不动

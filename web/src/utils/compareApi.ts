@@ -1,33 +1,30 @@
 /** 对照照片的接口 */
-import type { TaskInfo } from '../composables/tasks'
 import { ui } from '../composables/uiText'
 import { displayError } from '../locales/errors'
 import type { Photo } from '../stores/photos'
 import { formatPhotoFileSize } from './fileSize'
 import { mutate } from './albumsApi'
-import type { LibraryFolderTree } from './suggestionsApi'
-import { folderDisplayName, isWindowsPath, normalizeFolderPath, parentFolder, pathCompareKey, samePath } from './folderPath'
+import { folderDisplayName, isWindowsPath, normalizeFolderPath, pathCompareKey } from './folderPath'
 
 export type PairIds = [string, string]
 export type CompareKind = 'exact' | 'similar'
 
 export type CompareRun = {
   at: string
-  folders: string[]
-  anchor: string | null
-  files: Record<string, { digest: string; aliases: string[] }>
+  checked: number
+  total: number
+  analysed: number
+  files: Record<string, { digest: string; aliases: string[]; captureDay: string | null }>
   exact: string[][]
   similar: string[][]
   excluded: PairIds[]
   unchecked: { id: string; reason: 'changed' | 'unreadable' }[]
-  seen: { done: number; total: number; skipped: number } | null
-  similarFailed: boolean
 }
 export type CompareView = {
-  /** 画面相似能不能用：没有配置、模型文件夹不对、运行组件文件夹不对、可以用 */
-  similar: 'off' | 'model' | 'runtime' | 'ready'
-  /** 画面相似一次最多核对几张 */
-  similarLimit: number
+  database: string
+  mode: 'off' | 'on-demand' | 'eager'
+  paused: boolean
+  failed: boolean
   ignoredCount: number
   run: CompareRun | null
 }
@@ -40,33 +37,12 @@ async function read<T>(url: string): Promise<T> {
   return body as T
 }
 
-export const fetchCompare = (photo: string | null) => read<CompareView>(`/api/compare${photo ? `?photo=${encodeURIComponent(photo)}` : ''}`)
+export const fetchCompare = () => read<CompareView>('/api/compare')
 export const fetchIgnored = () => read<{ pairs: IgnoredPair[] }>('/api/compare/ignored').then((r) => r.pairs)
-export const fetchFolders = () => read<{ libraries: LibraryFolderTree[] }>('/api/libraries/folders').then((r) => r.libraries)
-export const startFind = (folders: string[], anchor: string | null) =>
-  mutate<{ task: TaskInfo }>('POST', '/api/compare', { folders, ...(anchor ? { anchor } : {}) }).then((r) => r.task)
-export const ignorePair = (pair: Omit<IgnoredPair, 'exact'>) => mutate('POST', '/api/compare/ignored', pair)
-export const restorePair = (a: string, b: string) => mutate('DELETE', '/api/compare/ignored', { a, b })
+export const ignorePair = (pair: Omit<IgnoredPair, 'exact'> & { database: string }) => mutate('POST', '/api/compare/ignored', pair)
+export const restorePair = (database: string, a: string, b: string) => mutate('DELETE', '/api/compare/ignored', { database, a, b })
 
 const folderKey = (p: string) => pathCompareKey(p).replace(/\/?$/, '/')
-/** 照片在不在这些文件夹里（含子文件夹） */
-export function inFolders(photo: Photo, folders: string[]): boolean {
-  if (!photo.storageKey) return false
-  const file = pathCompareKey(photo.storageKey)
-  return folders.some((f) => file.startsWith(folderKey(f)))
-}
-/** 两次选的是不是同一批文件夹，不管先后 */
-export function sameFolders(a: string[], b: string[]): boolean {
-  const keys = (list: string[]) => list.map(pathCompareKey).sort().join('\n')
-  return keys(a) === keys(b)
-}
-
-/** 照片所在的文件夹。直接放在图库根目录的不算：那等于选了整个图库 */
-export function ownFolder(photo: Photo): string | null {
-  const dir = parentFolder(photo.storageKey ?? '')
-  return dir && !samePath(dir, photo.scanRoot) ? dir : null
-}
-
 export const fileNameOf = (photo: Photo) => photo.storageKey?.split('/').pop() || photo.title || ''
 /** 照片所在的文件夹：从图库名往下写，如「相机 / 2026 / 05」 */
 export function folderLabel(photo: Photo): string {
@@ -83,8 +59,9 @@ const sizeOf = (photo: Photo) => {
 }
 
 /** 同名 JPG + RAW 的 fileSize 只属于 JPG，文件名下和双图说明使用相同标注。 */
-export function compareDetails(photo: Photo): string {
+export function compareFacts(photo: Photo): string[] {
   const bytes = formatPhotoFileSize(photo.fileSize)
   const label = bytes && photo.fileKind === 'jpg+raw' ? 'JPG ' + bytes : bytes
-  return [sizeOf(photo), label.replace(/ /g, '\u00a0')].filter(Boolean).join(' · ')
+  return [sizeOf(photo), label.replace(/ /g, '\u00a0')].filter(Boolean)
 }
+export const compareDetails = (photo: Photo) => compareFacts(photo).join(' · ')

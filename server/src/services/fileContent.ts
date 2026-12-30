@@ -65,7 +65,9 @@ export async function fingerprint(file: string, fresh = false, signal?: AbortSig
   }
   const digest = await hashFile(file, signal)
   if ((await readState(file)).stamp !== stamp) throw new ContentError('changed')
-  getDB().prepare('INSERT OR REPLACE INTO file_digests (path, stamp, digest) VALUES (?, ?, ?)').run(file, stamp, digest)
+  signal?.throwIfAborted()
+  if (!db.open || db !== getDB()) throw new ContentError('changed')
+  db.prepare('INSERT OR REPLACE INTO file_digests (path, stamp, digest) VALUES (?, ?, ?)').run(file, stamp, digest)
   return { digest, physical }
 }
 
