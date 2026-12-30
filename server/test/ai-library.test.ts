@@ -119,7 +119,7 @@ test.beforeEach(async () => {
   device = 'cpu'
   invalid = false
   refuse = []
-  Object.assign(pace, { retry: 30_000, retryMax: 600_000 })
+  Object.assign(pace, { retry: 30_000, retryMax: 600_000, away: 30_000 })
   insert('a')
   insert('b', other)
 })
@@ -354,6 +354,20 @@ test('失败按图库计数，只重试失败的；图库文件夹不在时先�
   assert.equal(calls.length, 3)
   assert.deepEqual(numbers(), { total: 2, analysed: 2, failed: 0 })
   assert(ai.vector('b'))
+})
+
+test('离线的图库接回来以后自动接着识别', async () => {
+  pace.away = 30
+  fs.renameSync(other, other + '-away')
+  try {
+    await connect(clip)
+    await until(() => !ai.state().running && library(other).state === 'away')
+    await delay(100)
+    assert.equal(library(other).state, 'away')
+  } finally { fs.renameSync(other + '-away', other) }
+  await settled()
+  assert(ai.vector('b'))
+  assert.deepEqual(numbers(other), { total: 1, analysed: 1, failed: 0 })
 })
 
 test('清除按图库按功能，清除后算手动关过，在途结果不回写', async () => {

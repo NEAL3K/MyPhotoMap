@@ -25,8 +25,8 @@ const recommended = ['embeddinggemma-2-70-fp16', 'embeddinggemma-2-70-q8', 'sigl
 /** 不是照片的问题。连上服务、模型能用以后自动接着识别 */
 const waiting: AiFailure[] = ['offline', 'key', 'model', 'timeout', 'location_missing']
 
-/** 临时出错后隔多久再试，接连出错时每次加倍，直到 retryMax。测试里会调短 */
-export const pace = { retry: 30_000, retryMax: 600_000 }
+/** retry：临时出错后隔多久再试，接连出错时每次加倍，直到 retryMax。away：隔多久看一次离线的图库。测试里会调短 */
+export const pace = { retry: 30_000, retryMax: 600_000, away: 30_000 }
 /** 同一张照片让服务超时或断开几次后记为失败 */
 const STUCK_TIMES = 3
 /** 接连几张都得不到有效结果时，当作服务的问题停下 */
@@ -43,6 +43,7 @@ let running: { task: AiTask; root: string | null } | undefined
 let suspended = false
 let progressTimer: NodeJS.Timeout | undefined
 let refreshTimer: NodeJS.Timeout | undefined
+let awayTimer: NodeJS.Timeout | undefined
 
 export function aiChanged(progress = false) {
   if (progress) {
@@ -174,6 +175,24 @@ async function isAway(root: string) {
   else away.delete(root)
   return away.has(root)
 }
+/** 有图库离线时，隔一会儿看文件夹回来没有，回来了就接着识别 */
+function watchAway() {
+  if (awayTimer || suspended || !away.size) return
+  awayTimer = setTimeout(async () => {
+    const roots = [...away]
+    await Promise.all(roots.map(isAway))
+    awayTimer = undefined
+    if (suspended) return
+    const known = libraryRoots()
+    for (const root of roots) if (!known.includes(root)) away.delete(root)
+    if (roots.some(root => !away.has(root))) {
+      for (const task of order) schedule(task)
+      aiChanged()
+    }
+    watchAway()
+  }, pace.away)
+  awayTimer.unref()
+}
 /** 已经识别好的先换上去。换模型、换服务期间要等全部识别完 */
 function publish(task: AiTask) {
   if (external(task)) return
@@ -303,6 +322,7 @@ async function drain() {
       if (!suspended) {
         // 中途停下时，已经识别好的人物也要能看到
         try { publish(task) } catch { /* 下次识别时再换上 */ }
+        watchAway()
       }
       aiChanged()
     }
@@ -348,6 +368,8 @@ export function suspendAi() {
   suspended = true
   clearTimeout(refreshTimer)
   stopRetries()
+  clearTimeout(awayTimer)
+  awayTimer = undefined
   clearTimeout(progressTimer)
   progressTimer = undefined
   queued.clear()
