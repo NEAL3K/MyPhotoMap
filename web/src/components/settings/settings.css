@@ -126,7 +126,7 @@ html.dark .settings-dialog .seg-thumb {
   background: transparent;
   color: var(--ui-text-muted);
   font-family: var(--sd-font);
-  font-size: var(--sd-fs-name);
+  font-size: var(--pf-btn, var(--sd-fs-name));
   line-height: 1;
   cursor: pointer;
   transition: color 0.2s ease;
@@ -162,7 +162,7 @@ html.dark .settings-dialog .seg-thumb {
   background: transparent;
   color: var(--ui-text-muted);
   font-family: var(--sd-font);
-  font-size: var(--sd-fs-name);
+  font-size: var(--pf-btn, var(--sd-fs-name));
   line-height: 1;
   cursor: pointer;
   transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;

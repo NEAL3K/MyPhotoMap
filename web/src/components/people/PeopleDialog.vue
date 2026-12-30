@@ -1,6 +1,6 @@
 <template>
-  <!-- 外框、左侧列表、按钮都和图库窗口（LibraryDialog）一致；lib-overlay 让里面的按钮用同一套样式 -->
-  <div class="settings-dialog lib-overlay people-overlay" v-on="overlay">
+  <!-- 外框、左侧列表、按钮都和图库窗口（LibraryDialog）一致；btn-scope 让里面的按钮用同一套样式 -->
+  <div class="settings-dialog btn-scope people-overlay" v-on="overlay">
     <div ref="panelRef" class="panel" role="dialog" aria-modal="true" :aria-label="ui('人物')" tabindex="-1" @focusin="keys.remember">
       <header class="top">
         <button v-if="inner" type="button" class="top-btn back" :aria-label="ui('返回')" @click="back">
@@ -64,7 +64,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { dialogKeys } from '../../composables/dialogKeys'
 import { useOverlayDismiss } from '../../composables/overlayDismiss'
 import { manageFacePlan, refreshStatus, usePeople, usePeopleActions, usePeopleList } from '../../composables/people'
-import { openSettings, peopleTarget } from '../../composables/settingsControl'
+import { openSettings, personWindow } from '../../composables/settingsControl'
 import { isActive, useTasks } from '../../composables/tasks'
 import { ui } from '../../composables/uiText'
 import { useNotice } from '../../composables/useNotice'
@@ -187,10 +187,10 @@ function viewShared(photoId: string, ids: string[]) {
 }
 
 // 指定了人物（大图里点「查看照片」）：从这里打开的大图先退掉，再切到这个人
-watch(peopleTarget, (to) => {
-  if (!to) return
+watch(personWindow, (id) => {
+  if (id === null) return
   viewer.id = null
-  show(to.id)
+  show(id)
 })
 // ---- 大图 ----
 const photos = usePhotosStore()
@@ -304,7 +304,7 @@ watch(() => !!viewer.id, (open) => {
   unlockScroll = lockPageScroll('padding')
 })
 
-if (peopleTarget.value) show(peopleTarget.value.id)
+if (personWindow.value !== null) show(personWindow.value)
 onMounted(() => {
   void load()
   // 地图、相册这些页面没有读过全部照片

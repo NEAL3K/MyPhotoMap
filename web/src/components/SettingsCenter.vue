@@ -1,32 +1,33 @@
 <template>
   <div ref="rootRef" class="settings">
-    <button class="item gear" type="button" :aria-label="gearLabel" v-tooltip.right="menuOpen ? '' : menuLabel"
-      aria-haspopup="menu" :aria-expanded="menuOpen" @click="toggleMenu">
-      <span class="gear-icon">
-        <svg v-if="ringState === 'check'" class="gear-check" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M5 12.5l4.5 4.5L19 7.5" />
-        </svg>
-        <svg v-else class="gear-cog" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="3" />
-          <path
-            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-        </svg>
-        <!-- 进度环：有任务时绕在齿轮外面；多个任务显示整体进度；不定进度时转圈（低动效下不转） -->
-        <svg v-if="ringState !== 'none'" class="gr" :class="[`gr-${ringState}`]" viewBox="0 0 46 46" aria-hidden="true">
-          <circle class="gr-track" cx="23" cy="23" r="21" />
-          <circle v-if="ringState === 'progress'" class="gr-arc" cx="23" cy="23" r="21" :stroke-dasharray="ringDash" />
-          <circle v-else-if="ringState === 'wait'" class="gr-arc gr-wait" cx="23" cy="23" r="21"
+    <!-- 有任务、刚完成或有没看过的失败时才出现；在「设置」上面，「设置」的位置不动 -->
+    <button v-if="ringState !== 'none' || failedUnseen.length || menuOpen" class="item job" type="button" :aria-label="jobLabel"
+      aria-haspopup="menu" :aria-expanded="menuOpen" :disabled="!menuOpen && !activeTasks.length && !failedUnseen.length" @click="toggleMenu">
+      <span class="job-icon">
+        <svg class="gr" :class="[`gr-${ringState}`]" viewBox="0 0 30 30" aria-hidden="true">
+          <circle class="gr-track" cx="15" cy="15" r="12.5" />
+          <circle v-if="ringState === 'progress'" class="gr-arc" cx="15" cy="15" r="12.5" :stroke-dasharray="ringDash" />
+          <circle v-else-if="ringState === 'wait'" class="gr-arc gr-wait" cx="15" cy="15" r="12.5"
             :stroke-dasharray="`${RING_C * 0.25} ${RING_C}`" />
-          <circle v-else class="gr-arc gr-ok" cx="23" cy="23" r="21" />
+          <circle v-else-if="ringState === 'check'" class="gr-arc gr-ok" cx="15" cy="15" r="12.5" />
         </svg>
+        <svg v-if="ringState === 'check'" class="job-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12.5l3.5 3.5L17 9" /></svg>
         <span v-if="failedUnseen.length && ringState !== 'check'" class="fail-dot"></span>
       </span>
+      <span>{{ jobText }}</span>
+    </button>
+    <button class="item gear" type="button" :aria-label="ui('设置')" aria-haspopup="dialog" @click="openGear">
+      <svg class="gear-cog" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path
+          d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
       <span>{{ ui('设置') }}</span>
     </button>
 
     <Transition name="menu-pop">
-      <div v-if="menuOpen" class="menu" :class="{ wide: menuTasks.length }" role="menu" :aria-label="menuLabel">
-        <div v-if="menuTasks.length" class="task-list">
+      <div v-if="menuOpen" class="menu" role="menu" :aria-label="ui('后台任务')">
+        <div class="task-list">
           <p class="task-head">{{ ui('后台任务') }}</p>
           <div v-for="t in menuTasks" :key="t.id" class="task-row" :class="{ failed: t.status === 'failed' }"
             role="menuitem" tabindex="0" @click="openTask(t)" @keydown.enter.prevent="openTask(t)">
@@ -45,23 +46,15 @@
             </button>
           </div>
         </div>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('settings')">{{ ui('设置') }}</button>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('library')">{{ ui('图库') }}</button>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('places')">{{ ui('地点') }}</button>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('people')">{{ ui('人物') }}</button>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('picks')">{{ ui('选片夹') }}</button>
-        <button type="button" class="menu-item" role="menuitem" @click="pick('ai')">{{ ui('AI 分析') }}</button>
       </div>
     </Transition>
 
     <SettingsDialog v-model:show="settingsOpen" />
-    <LibraryDialog v-model:show="libraryOpen" :initial-root="libraryRoot" :start-add="libraryStartAdd" />
-    <PlaceEditDialog v-model:show="placesOpen" />
-    <PicksWindow v-if="picksWindow" :start-settings="picksWindow === 'settings'" @close="picksWindow = null" />
     <Teleport to="body">
       <AiDialog v-if="aiSettingsTask" v-model:task="aiSettingsTask" @close="aiSettingsTask = null" />
+      <!-- 只从大图里打开：盖在照片上，关掉回到这张照片 -->
       <Transition name="people-fade">
-        <PeopleDialog v-if="peopleOpen" @close="peopleOpen = false" />
+        <PeopleDialog v-if="personWindow !== null" @close="personWindow = null" />
       </Transition>
     </Teleport>
     <TaskCancelConfirm />
@@ -83,16 +76,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { dialogKeys } from '../composables/dialogKeys'
 import SettingsDialog from './settings/SettingsDialog.vue'
-import LibraryDialog from './library/LibraryDialog.vue'
-import PicksWindow from './gallery/PicksWindow.vue'
-import PlaceEditDialog from './gallery/PlaceEditDialog.vue'
 import AiDialog from './ai/AiDialog.vue'
 import PeopleDialog from './people/PeopleDialog.vue'
 import { results } from '../composables/useNotice'
 import AlbumToast from './album/AlbumToast.vue'
 import TaskCancelConfirm from './tasks/TaskCancelConfirm.vue'
 import { usePhotosStore } from '../stores/photos'
-import { aiSettingsTask, openAiSettings, libraryOpen, libraryRoot, libraryStartAdd, openLibrary, openPeople, openSettings, peopleOpen, picksWindow, settingsOpen } from '../composables/settingsControl'
+import { aiSettingsTask, openAiSettings, openLibrary, openPeople, openSettings, personWindow, settingsOpen } from '../composables/settingsControl'
 import {
   askCancel, markFailedSeen, onTaskFinished, percentOf, progressText, startTaskSync, taskTitle, taskTitleShort, useTasks,
   type TaskInfo,
@@ -100,7 +90,6 @@ import {
 
 const route = useRoute()
 const photos = usePhotosStore()
-const placesOpen = ref(false)
 const menuOpen = ref(false)
 const rootRef = ref<HTMLElement>()
 const menuKeys = dialogKeys(() => rootRef.value, () => { menuOpen.value = false })
@@ -108,22 +97,20 @@ const menuKeys = dialogKeys(() => rootRef.value, () => { menuOpen.value = false 
 const { activeTasks, overall, etaSec, showCheck, failedUnseen, tasks } = useTasks()
 
 // 进度环：none 无任务；progress 有进度；wait 排队或总数未知；check 刚完成
-const RING_C = 2 * Math.PI * 21
+const RING_C = 2 * Math.PI * 12.5
 const ringState = computed<'none' | 'progress' | 'wait' | 'check'>(() => {
   if (activeTasks.value.length) return overall.value === null ? 'wait' : 'progress'
   return showCheck.value ? 'check' : 'none'
 })
 const ringDash = computed(() => `${RING_C * (overall.value ?? 0)} ${RING_C}`)
-const menuLabel = computed(() => ui('设置、图库、地点、人物、选片夹与 AI 分析'))
-const gearLabel = computed(() => {
+const jobText = computed(() => ringState.value === 'progress' ? `${Math.floor((overall.value ?? 0) * 100)}%`
+  : ringState.value === 'wait' ? ui('排队中') : ringState.value === 'check' ? ui('已完成') : ui('任务失败'))
+const jobLabel = computed(() => {
   const n = activeTasks.value.length
-  if (!n) return menuLabel.value
-  if (isEnglish.value) {
-    const pct = overall.value === null ? '' : `, ${Math.floor(overall.value * 100)}% overall`
-    return `${menuLabel.value} (${n} background ${n === 1 ? 'task' : 'tasks'} running${pct})`
-  }
-  const pct = overall.value === null ? '' : `，整体 ${Math.floor(overall.value * 100)}%`
-  return `${menuLabel.value}（${n} 个后台任务进行中${pct}）`
+  if (!n) return `${ui('后台任务')}${isEnglish.value ? ': ' : '：'}${jobText.value}`
+  const pct = overall.value === null ? '' : Math.floor(overall.value * 100)
+  if (isEnglish.value) return `${n} background ${n === 1 ? 'task' : 'tasks'} running${pct === '' ? '' : `, ${pct}% overall`}`
+  return `${n} 个后台任务进行中${pct === '' ? '' : `，整体 ${pct}%`}`
 })
 
 // 菜单里的任务：进行中的 + 打开时还没看过的失败任务（打开后红点消失，下次打开不再列出）
@@ -142,26 +129,20 @@ watch(menuOpen, (v) => {
   markFailedSeen()
 })
 
-function pick(which: 'settings' | 'library' | 'places' | 'people' | 'picks' | 'ai') {
+// 列表里最后一个任务也结束了，就收起来
+watch(() => menuTasks.value.length, (n) => { if (!n) menuOpen.value = false })
+
+function openGear() {
   menuOpen.value = false
-  if (which === 'settings') openSettings()
-  else if (which === 'places') placesOpen.value = true
-  else if (which === 'ai') openAiSettings()
-  else if (which === 'people') openPeople()
-  else if (which === 'picks') picksWindow.value = 'photos'
-  else openLibrary()
+  openSettings()
 }
 
-// 点任务这一行：打开图库管理，定位到任务对应的图库；识别人物的打开人物
+// 点任务这一行：去图库页，定位到任务对应的图库；识别人物的去人物页
 function openTask(t: TaskInfo) {
   menuOpen.value = false
   if (t.kind === 'faces') openPeople()
   else openLibrary({ root: t.target ?? undefined })
 }
-
-watch(libraryOpen, (v) => {
-  if (!v) libraryStartAdd.value = false
-})
 
 // 点菜单外或按 Esc 关闭菜单
 function onDocPointer(e: PointerEvent) {
@@ -210,13 +191,12 @@ onBeforeUnmount(() => {
   offFinished?.()
 })
 
-// 保留旧书签；从菜单打开时不改地址，切换页面则关闭覆盖在上面的窗口。
+// 切换页面时关掉盖在上面的窗口
 watch(() => route.path, () => {
-  placesOpen.value = peopleOpen.value = false
+  personWindow.value = null
   aiSettingsTask.value = null
-  const from = route.redirectedFrom
-  picksWindow.value = from?.path === '/gallery/picks' ? (from.query.settings === '1' ? 'settings' : 'photos') : null
-}, { immediate: true })
+  menuOpen.value = false
+})
 </script>
 
 <style scoped src="./nav/navItem.css"></style>
@@ -282,8 +262,8 @@ watch(() => route.path, () => {
   z-index: 500;
 }
 
-/* 菜单用中性灰，不影响从菜单打开的窗口 */
-.gear,
+/* 进度和任务列表用中性灰，不影响从这里打开的窗口 */
+.job,
 .menu {
   --ui-bg: var(--gray-panel);
   --ui-bg-accented: var(--gray-hover);
@@ -294,6 +274,7 @@ watch(() => route.path, () => {
   --ui-text-dimmed: var(--gray-muted);
 }
 
+.job,
 .gear {
   width: 100%;
   padding: 0;
@@ -304,15 +285,26 @@ watch(() => route.path, () => {
   cursor: pointer;
 }
 
-.gear:hover,
-.gear[aria-expanded='true'] {
+.job {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.job:disabled {
+  cursor: default;
+}
+
+.job:hover:enabled,
+.job[aria-expanded='true'],
+.gear:hover {
   background: color-mix(in srgb, var(--gray-bg) 91%, var(--gray-text));
   color: var(--gray-text);
 }
 
-.gear-icon {
+.job-icon {
   position: relative;
   display: grid;
+  place-items: center;
 }
 
 .gear-cog {
@@ -328,38 +320,17 @@ watch(() => route.path, () => {
   /* 从按钮右边展开，底边对齐 */
   bottom: 0;
   left: calc(100% + 6px);
-  min-width: 112px;
+  width: 290px;
+  box-sizing: border-box;
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
-  padding: 4px;
+  padding: 8px 4px 4px;
   border-radius: 10px;
   border: 1px solid var(--ui-border-accented);
   background: rgb(from var(--ui-bg) r g b / 0.92);
   backdrop-filter: blur(10px) saturate(140%);
   -webkit-backdrop-filter: blur(10px) saturate(140%);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
-}
-
-.menu-item {
-  white-space: nowrap;
-  display: block;
-  width: 100%;
-  padding: 7px 12px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--ui-text-toned);
-  font-family: var(--font-kaiti);
-  font-size: 16px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.menu-item:hover,
-.menu-item:focus-visible {
-  background: var(--ui-bg-accented);
-  color: var(--ui-text-highlighted);
-  outline: none;
 }
 
 .menu-pop-enter-active,
@@ -393,14 +364,11 @@ watch(() => route.path, () => {
   transform: none;
 }
 
-/* 进度环：绕在齿轮外面，从 12 点方向开始 */
-.gear .gr {
-  position: absolute;
-  inset: -6px;
-  width: auto;
-  height: auto;
+/* 进度环从 12 点方向开始 */
+.job .gr {
+  width: 30px;
+  height: 30px;
   overflow: visible;
-  pointer-events: none;
   transform: rotate(-90deg);
 }
 
@@ -448,16 +416,19 @@ watch(() => route.path, () => {
   animation: none;
 }
 
-.gear-check {
+.job .job-check {
+  position: absolute;
+  width: 22px;
+  height: 22px;
   stroke-width: 2.2;
   color: #4a9a78;
 }
 
-:global(html.dark .settings .gear-check) {
+:global(html.dark .settings .job .job-check) {
   color: #5bb38e;
 }
 
-/* 失败：齿轮右上角的小红点，在菜单里看过后消失 */
+/* 失败：圆环右上角的小红点，在任务列表里看过后消失 */
 .fail-dot {
   position: absolute;
   top: -3px;
@@ -477,12 +448,7 @@ watch(() => route.path, () => {
   }
 }
 
-/* 菜单里的任务列表：靠留白和字体层级分组，不加分隔线 */
-.menu.wide {
-  width: 290px;
-  padding-top: 8px;
-}
-
+/* 任务列表：靠留白和字体层级分组，不加分隔线 */
 .task-head {
   margin: 0 0 4px;
   padding: 0 8px;
@@ -491,10 +457,6 @@ watch(() => route.path, () => {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.07em;
-}
-
-.task-list {
-  margin-bottom: 10px;
 }
 
 .task-row {

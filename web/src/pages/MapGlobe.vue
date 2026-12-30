@@ -1,6 +1,5 @@
 <template>
   <div class="page" :inert="!!viewerId">
-    <SideNav />
     <main class="main">
       <!-- 与宇宙同色的铺底：加载密钥前及地图容器渐显过程中都不会露出页面底色 -->
       <div class="backdrop" aria-hidden="true"></div>
@@ -68,7 +67,6 @@ import {
   startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
 } from '../utils/globeIntro'
 import { OCCLUDED_OPACITY, loadLayers, occlusionWanted, saveLayers, type GlobeLayers } from '../utils/globeLayers'
-import SideNav from '../components/nav/SideNav.vue'
 import GlobeIntroDebug from '../components/map/GlobeIntroDebug.vue'
 import GlobeLayerSwitch from '../components/map/GlobeLayerSwitch.vue'
 import MapLangSwitch from '../components/map/MapLangSwitch.vue'

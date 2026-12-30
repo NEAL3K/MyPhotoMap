@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div class="settings-dialog lib-overlay picks-window" v-on="overlay">
+    <div class="settings-dialog btn-scope picks-window" v-on="overlay">
       <div ref="panel" class="lib-container" role="dialog" aria-modal="true" :aria-label="ui('选片夹')"
         tabindex="-1" :inert="!!viewerId || settings || directories || !!location" @focusin="keys.remember" @keydown.stop>
         <header class="lib-top">

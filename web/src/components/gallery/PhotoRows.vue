@@ -7,38 +7,52 @@
         <div v-for="row in parts" :key="row.kind + row.part.key" class="part-row" :style="{ top: `${row.top}px`, height: `${row.height}px` }">
             <slot name="part" :row="row" />
         </div>
-        <GalleryCard v-for="cell in cells" :key="(cell.part ?? '') + cell.card.photo.id" :data-part="cell.part" :card="cell.card" :box="cell"
-            :select-mode="selectMode" :selected="selectMode && selectedKeys.has(cell.card.photo.id)"
-            :partial="selectMode && partialKeys.has(cell.card.photo.id)"
-            @open="emit('open', $event, cell.part)" @select="onSelect" @menu="onMenu" />
+        <template v-for="cell in cells" :key="(cell.part ?? '') + cell.card.photo.id">
+            <slot name="cell" :cell="cell">
+                <GalleryCard :data-part="cell.part" :card="cell.card" :box="cell"
+                    :select-mode="selectMode" :selected="selectMode && selectedKeys.has(cell.card.photo.id)"
+                    :partial="selectMode && partialKeys.has(cell.card.photo.id)"
+                    @open="emit('open', $event, cell.part)" @select="onSelect" @menu="onMenu" />
+            </slot>
+        </template>
     </div>
 </template>
 
 <script setup lang="ts">
-/** 画廊的照片区：等高行和日期标签，综合搜索时是每段的标题。位置来自 useGalleryRows */
+/** 等高行的照片区和日期标签、每段的标题。画廊的位置来自 useGalleryRows，在框里滚动的来自 useScrollRows */
 import { computed } from 'vue'
 import type { Photo } from '../../stores/photos'
 import type { DayGroup } from '../../utils/groupPhotosByDate'
 import GalleryCard from './GalleryCard.vue'
 import RowHead from './RowHead.vue'
-import { blocksWithin, firstBelow, type PartRow } from './galleryRows'
+import { blocksWithin, firstBelow, type Cell, type PartRow } from './galleryRows'
 import type { GalleryRows } from './useGalleryRows'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     // 传整个对象而不是解开后的值：滚动时只重渲染照片区，不带动整个画廊页
-    rows: GalleryRows
-    isCollapsed: (id: string) => boolean
-    selectMode: boolean
+    rows: Pick<GalleryRows, 'host' | 'layout' | 'range'>
+    isCollapsed?: (id: string) => boolean
+    selectMode?: boolean
     /** 已选的卡片，以封面照片 id 为键 */
-    selectedKeys: ReadonlySet<string>
+    selectedKeys?: ReadonlySet<string>
     /** 一组连拍 / 包围里只选了其中几张的卡片 */
-    partialKeys: ReadonlySet<string>
-    daySelectState: (day: DayGroup) => 'none' | 'some' | 'all'
-}>()
+    partialKeys?: ReadonlySet<string>
+    daySelectState?: (day: DayGroup) => 'none' | 'some' | 'all'
+}>(), {
+    isCollapsed: () => false,
+    selectMode: false,
+    selectedKeys: () => new Set<string>(),
+    partialKeys: () => new Set<string>(),
+    daySelectState: (): 'none' => 'none',
+})
 
-defineSlots<{ part?: (props: { row: PartRow }) => unknown }>()
+defineSlots<{
+    part?: (props: { row: PartRow }) => unknown
+    /** 换掉默认的照片卡片，按 cell 的 left、top、width、height 绝对定位 */
+    cell?: (props: { cell: Cell }) => unknown
+}>()
 const emit = defineEmits<{
-    /** part：从综合搜索的哪一段打开的 */
+    /** part：从哪一段打开的 */
     open: [photo: Photo, part?: string]
     select: [photo: Photo, shift: boolean]
     menu: [photo: Photo, event: MouseEvent]

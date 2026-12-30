@@ -284,7 +284,7 @@ import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
-import { peopleOpen, settingsOpen } from '../../composables/settingsControl'
+import { personWindow, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs } from '../../utils/localDay'
@@ -647,7 +647,7 @@ function onKeydown(e: KeyboardEvent) {
     if (!photo.value) return
     if (props.nested) e.stopPropagation()
     // 人物窗口盖在这张大图上面，按键归它
-    else if (peopleOpen.value) return
+    else if (personWindow.value !== null) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
     if (textPanel.value?.modal || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
     if (ignoreViewerKey(e)) return

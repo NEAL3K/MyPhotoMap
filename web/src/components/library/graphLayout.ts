@@ -1,7 +1,32 @@
+/** 关系图的排版，以及图库页里的平滑滚动。 */
+
+/** 三列方块之外还留着的行数。5.5～7.5 行给「智能识别」和它下面的三项 */
+const ROWS = 8
+
 /**
- * 关系图「展开卡片」时的布局辅助：把用户正在操作的东西留在视野里，滚动只在必要时发生，并且是平滑的。
- * 约定见 AgentDocs/UI.md「展开内容不能把用户正在操作的东西挤出视野」。
+ * 按能用的宽和高（px）算出方块的位置。宽了三列拉开，方块只略微变宽；高了行距变大。
+ * 字号由样式定，不随这里放大，所以方块的高度只有两档。
  */
+export function graphGeometry(width: number, room: number, big: boolean) {
+  const scale = big ? 1.45 : 1.15
+  const kx = Math.max(0.8, Math.min(scale, width / 806))
+  const spare = Math.max(0, width / kx - 806)
+  const x = (base: number, grow: number) => Math.round((base + spare * grow) * kx)
+  const pitch = Math.min(74 * scale, Math.max(54 * scale, room / ROWS))
+  const col = (left: number, w: number, h: number) => ({ x: left, w, h, r: left + w })
+  const boxH = Math.round(50 * scale)
+  return {
+    /** 圆点、锁、小标签这些的放大倍数 */
+    mark: big ? 1.35 : 1,
+    width: Math.max(width, Math.round(806 * kx)),
+    height: Math.round(pitch * ROWS),
+    orig: { ...col(x(8, 0), x(158, 0.08), Math.round(69 * scale)), cy: pitch * 3.75 },
+    col2: col(x(282, 0.42), x(210, 0.1), boxH),
+    col3: col(x(616, 0.92), x(188, 0.08), boxH),
+    /** 第几行的中线，可以是半行 */
+    row: (n: number) => pitch * n,
+  }
+}
 
 let cancelCurrent: (() => void) | null = null
 

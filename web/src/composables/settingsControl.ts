@@ -1,5 +1,5 @@
 /**
- * 全局设置、图库、人物对话框的打开/定位状态，供任意页面跳转到指定分类、字段或「添加图库」向导。
+ * 全局设置、AI 分析窗口的打开/定位状态，以及去人物、选片夹、图库页的入口，供任意页面跳转到指定分类、字段或「添加图库」向导。
  */
 import { ref } from 'vue'
 import type { AiTask } from '../utils/aiApi'
@@ -9,12 +9,6 @@ export const settingsOpen = ref(false)
 export const settingsCategory = ref<CategoryId>('general')
 export const settingsFocus = ref<string | null>(null)
 export const settingsFocusNonce = ref(0)
-
-export const picksWindow = ref<'photos' | 'settings' | null>(null)
-
-export const libraryOpen = ref(false)
-export const libraryRoot = ref<string | undefined>(undefined)
-export const libraryStartAdd = ref(false)
 
 export const aiSettingsTask = ref<AiTask | null>(null)
 export function openAiSettings(task: AiTask = 'clip') {
@@ -26,15 +20,33 @@ export function openSearchSetup(task: AiTask) {
   openAiSettings(task)
 }
 
-export const peopleOpen = ref(false)
-/** 要看的人物；每次都是新对象，窗口已经开着时再指定同一个人也会切过去 */
-export const peopleTarget = ref<{ id: number } | null>(null)
-
-/** 打开人物窗口；带上 personId 直接看这个人 */
-export function openPeople(personId?: number) {
-  peopleTarget.value = personId === undefined ? null : { id: personId }
-  peopleOpen.value = true
+/**
+ * 人物、选片夹、地点、图库是页面。路由在 router.ts 里登记进来，这里不直接引用它，
+ * 用到这个文件的组件和测试就不会连带加载所有页面。
+ */
+let navigate: (to: { path: string; query?: Record<string, string> }) => void = () => {}
+export function setNavigator(fn: typeof navigate) {
+  navigate = fn
 }
+
+/** 去某一页。盖在上面的设置、AI 分析窗口一起关掉，本来就在那一页时也能看见它 */
+function goPage(path: string, query?: Record<string, string>) {
+  settingsOpen.value = false
+  aiSettingsTask.value = null
+  navigate({ path, query })
+}
+
+export const openPeople = () => goPage('/people')
+export const openPicks = (settings = false) => goPage('/picks', settings ? { settings: '1' } : undefined)
+export function openLibrary(options?: { root?: string; startAdd?: boolean }) {
+  const query: Record<string, string> = {}
+  if (options?.root) query.root = options.root
+  if (options?.startAdd) query.add = '1'
+  goPage('/library', query)
+}
+
+/** 看大图时查看某个人：仍是盖在照片上的窗口，关掉回到这张照片 */
+export const personWindow = ref<number | null>(null)
 
 export function openSettings(category?: CategoryId, focus?: string) {
   settingsCategory.value = category ?? 'general'
@@ -49,10 +61,4 @@ export function openSettings(category?: CategoryId, focus?: string) {
 
 export function clearSettingsFocus() {
   settingsFocus.value = null
-}
-
-export function openLibrary(options?: { root?: string; startAdd?: boolean }) {
-  libraryRoot.value = options?.root
-  libraryStartAdd.value = Boolean(options?.startAdd)
-  libraryOpen.value = true
 }

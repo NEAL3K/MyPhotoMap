@@ -1,7 +1,7 @@
 <template>
   <div class="row">
     <span class="row-label">{{ ui('人物') }}</span>
-    <button type="button" class="act-btn" @click="open">{{ ui('打开') }}</button>
+    <button type="button" class="act-btn" @click="openPeople()">{{ ui('打开') }}</button>
   </div>
   <div class="row">
     <span class="row-label">MyPhotoMap AI</span>
@@ -40,7 +40,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { manageFacePlan, refreshStatus, usePeople } from '../../../composables/people'
-import { clearSettingsFocus, openPeople, settingsFocus, settingsOpen } from '../../../composables/settingsControl'
+import { clearSettingsFocus, openPeople, settingsFocus } from '../../../composables/settingsControl'
 import { ui } from '../../../composables/uiText'
 import { fetchService, saveService, testService, useMtFaces, type FaceServiceInfo } from '../../../utils/peopleApi'
 import ConfirmDialog from '../../album/ConfirmDialog.vue'
@@ -91,11 +91,6 @@ async function switchToMt() {
   } finally {
     busy.value = null
   }
-}
-
-function open() {
-  settingsOpen.value = false
-  openPeople()
 }
 
 async function run(what: 'test' | 'save', work: () => Promise<string>) {

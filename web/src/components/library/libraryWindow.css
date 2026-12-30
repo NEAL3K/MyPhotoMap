@@ -1,5 +1,5 @@
 /* 图库与选片夹共用的窗口、标题栏和关闭按钮。 */
-.lib-overlay {
+.btn-scope {
   position: fixed;
   inset: 0;
   z-index: 900;
