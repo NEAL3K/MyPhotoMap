@@ -1,15 +1,15 @@
 <template>
   <section class="lmp" :aria-label="ui('空间与维护')">
-    <h4 class="lmp-title">{{ ui('空间与维护') }}</h4>
+    <MaintHead :bytes="totalCacheBytes" :ready="cacheReady" />
 
     <!-- 点击选中某段时，该段与对应行提亮，其他缓存段与缓存行压暗；悬停只略微提亮该段本身 -->
-    <LibraryStorageBar :items="barItems" :total-bytes="totalCacheBytes" :cache-ready="cacheReady" :wait-text="waitText"
+    <LibraryStorageBar class="lmp-bar" :items="barItems" :cache-ready="cacheReady" :wait-text="waitText"
       :selected-key="selectedKey" :lit-key="selectedKey" @select="toggleSelect" />
 
-    <!-- 分组列表：靠留白和小号次要色标题区分，不加多余分隔线；行本身不可点，不做悬停高亮 -->
+    <!-- 三组并排成三个框。要整行放的框写在后面，加上 lmp-grp wide -->
     <div class="lmp-groups">
-      <div v-for="(grp, gi) in groups" :key="grp.title" class="lmp-grp" :class="{ first: gi === 0 }">
-        <h5 class="lmp-grp-title">{{ grp.title }}</h5>
+      <div v-for="grp in groups" :key="grp.title" class="lmp-grp">
+        <h3 class="lmp-grp-title">{{ grp.title }}</h3>
         <div v-for="row in grp.rows" :key="row.key" class="lmp-op">
           <div class="lmp-row" :class="[row.tone, rowClass(row.key)]">
             <span class="lmp-sw" :class="{ dot: row.isDot, ok: row.state === 'ok', warn: row.state === 'warn' }" aria-hidden="true"></span>
@@ -19,23 +19,17 @@
               <HelpTip v-if="row.help" :text="row.help" />
             </span>
             <span class="lmp-desc">
-              <svg v-if="row.state === 'ok' && !row.task" class="lmp-ok-ico" viewBox="0 0 24 24"
-                width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4"
-                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
               <span>{{ row.desc }}</span>
+              <svg v-if="row.state === 'ok' && !row.task" class="lmp-ok-ico" viewBox="0 0 24 24"
+                fill="none" stroke="currentColor" stroke-width="2.4"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
               <slot v-if="row.key === 'scan'" name="scan-desc" :row="row" />
             </span>
             <span class="lmp-size">{{ row.sizeText }}</span>
-            <div class="lmp-act" :class="{ 'is-end': !row.menu?.length }">
-              <span v-if="row.primary" class="tip-host" v-tooltip="row.primary.disabled ? row.primary.tip : ''">
-                <button type="button" class="act-btn lmp-btn" :disabled="row.primary.disabled"
-                  @click="row.primary.action()">{{ row.primary.label }}</button>
-              </span>
-            </div>
-            <RowMenu v-if="row.menu?.length" :items="row.menu" />
+            <RowMenu v-if="menuOf(row).length" class="lmp-menu" :items="menuOf(row)" />
           </div>
 
-          <LibraryTaskBar v-if="row.task" :task="row.task" />
+          <LibraryTaskBar v-if="row.task" :task="row.task" class="lmp-task" />
           <slot v-if="row.key === 'scan'" name="scan-extra" :row="row" />
         </div>
       </div>
@@ -47,6 +41,7 @@
 import { ui } from '../../composables/uiText'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import HelpTip from '../settings/HelpTip.vue'
+import MaintHead from './MaintHead.vue'
 import LibraryStorageBar, { type StorageBarItem } from './LibraryStorageBar.vue'
 import LibraryTaskBar from './LibraryTaskBar.vue'
 import RowMenu, { type RowMenuItem } from './RowMenu.vue'
@@ -85,6 +80,13 @@ const props = defineProps<{
   resetKey?: string | null
 }>()
 
+/** 主要操作（重新扫描、补齐）放在三个点的第一项 */
+function menuOf({ primary, menu = [] }: MaintRowSpec): RowMenuItem[] {
+  if (!primary) return menu
+  const { label, disabled, tip, action } = primary
+  return [{ label, disabled, disabledTip: tip, action }, ...(menu.length ? [{ divider: true }, ...menu] : [])]
+}
+
 const BAR_KEYS: CacheSpaceKey[] = ['thumb', 'mini-thumb', 'thumbhash', 'heic', 'preview']
 const BAR_KEY_SET = new Set<SpaceKey>(BAR_KEYS)
 
@@ -100,7 +102,7 @@ function toggleSelect(k: CacheSpaceKey) {
 
 // 点别处取消选中；在容量条或按钮上按下、拖到别处松开不算
 function isElsewhere(e: Event) {
-  return e.target instanceof Element && !e.target.closest('.lsb-seg, .lmp-btn, .rm-btn, .rm-pop')
+  return e.target instanceof Element && !e.target.closest('.lsb-seg, .rm-btn, .rm-pop')
 }
 const press = outsidePress<Event>(isElsewhere)
 
@@ -141,52 +143,57 @@ function rowClass(k: SpaceKey) {
 
 <style scoped src="./spaceTones.css"></style>
 <style scoped>
-.lmp {
-  margin-top: 32px;
+.lmp-bar {
+  --lsb-h: 30px;
 }
 
-.lmp-title {
-  margin: 0 0 10px;
-  font-family: var(--sd-font);
-  font-size: var(--sd-fs-body);
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  color: var(--ui-text-muted);
-}
-
-/* 分组与维护行：遵守 UI.md，组间纯留白、标题为小号次要色 */
+/* 三个框，再宽也是三列，窄了变成两列、一列 */
 .lmp-groups {
-  margin-top: 18px;
+  --min-w: 300px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(min(var(--min-w), 100%), (100% - 40px) / 3), 1fr));
+  gap: 20px;
+  margin-top: 20px;
+}
+
+@media (min-width: 1700px) {
+  .lmp-groups {
+    --min-w: 425px;
+  }
 }
 
 .lmp-grp {
-  margin-top: 26px;
+  min-width: 0;
+  padding: 18px 14px 16px 22px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--ui-bg-accented) 55%, var(--ui-bg));
 }
 
-.lmp-grp.first {
-  margin-top: 0;
+html.dark .lmp-grp {
+  background: #232323;
 }
 
 .lmp-grp-title {
-  margin: 0 0 6px 8px;
+  margin: 0 0 14px;
   font-family: var(--sd-font);
   font-size: var(--sd-fs-cap);
-  font-weight: 600;
-  letter-spacing: 0.07em;
+  font-weight: 400;
+  letter-spacing: 0.05em;
   color: var(--ui-text-muted);
 }
 
 .lmp-op + .lmp-op {
-  margin-top: 2px;
+  margin-top: 13px;
 }
 
 .lmp-row {
   display: grid;
-  grid-template-columns: 10px 228px 1fr auto auto 32px;
+  grid-template-columns: 13px minmax(0, 1fr) auto 32px;
   align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 6px 4px 6px 8px;
+  column-gap: 15px;
+  min-height: 52px;
+  margin: 0 -8px;
+  padding: 5px 8px;
   border-radius: var(--sd-r-ctl);
   transition: background-color 0.15s ease, opacity 0.15s ease;
 }
@@ -201,18 +208,17 @@ function rowClass(k: SpaceKey) {
 }
 
 .lmp-sw {
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   border-radius: 3px;
   background: var(--sc, #888);
-  flex-shrink: 0;
 }
 
 .lmp-sw.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+  width: 10px;
+  height: 10px;
   margin: 0 1px;
+  border-radius: 50%;
   background: var(--ui-text-muted);
 }
 
@@ -225,9 +231,9 @@ function rowClass(k: SpaceKey) {
 }
 
 .lmp-name {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
@@ -237,81 +243,58 @@ function rowClass(k: SpaceKey) {
 
 .lmp-tag {
   flex-shrink: 0;
-  padding: 0 6px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 1px solid var(--ui-border-accented);
-  font-size: 11px;
+  font-size: var(--pf-sub, 11px);
   line-height: 1.5;
   color: var(--ui-text-muted);
-  white-space: nowrap;
 }
 
 .lmp-desc {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: 2 / 2;
   align-items: center;
-  gap: 5px;
+  gap: 0 10px;
   min-width: 0;
   font-size: var(--sd-fs-cap);
   color: var(--ui-text-muted);
-  line-height: 1.4;
+  line-height: 1.5;
+}
+
+/* 勾跟在文字后面，不单独掉到下一行 */
+.lmp-desc:has(> .lmp-ok-ico) {
+  flex-wrap: nowrap;
+  column-gap: 6px;
 }
 
 .lmp-ok-ico {
+  width: 1.05em;
+  height: 1.05em;
   flex-shrink: 0;
   color: var(--sd-ok);
 }
 
 .lmp-size {
-  min-width: 64px;
-  text-align: right;
-  font-size: var(--sd-fs-cap);
+  grid-area: 1 / 3 / 3;
+  font-size: var(--pf-btn, var(--sd-fs-cap));
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-highlighted);
   white-space: nowrap;
 }
 
-/* 按钮列定宽下限要装得下四个字的按钮，否则各行的大小列对不齐 */
-.lmp-act {
-  --act-w: 84px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-width: var(--act-w);
+.lmp-menu {
+  grid-area: 1 / 4 / 3;
 }
 
-/* 没有「更多操作」的行：按钮连菜单那一列一起占，靠到行的右边；宽度含列间距，大小列位置不变 */
-.lmp-act.is-end {
-  grid-column: span 2;
-  min-width: calc(var(--act-w) + 10px + 32px);
-}
-
-.lmp-btn {
-  height: 28px;
-  padding: 0 11px;
-  font-size: var(--sd-fs-body);
-  white-space: nowrap;
+.lmp-task {
+  margin-left: 28px;
 }
 
 .lmp-name:lang(en) {
   white-space: normal;
   flex-wrap: wrap;
-}
-
-@media (max-width: 720px) {
-  .lmp-row {
-    grid-template-columns: 10px 1fr auto 32px;
-  }
-  .lmp-desc {
-    grid-column: 2 / 4;
-    grid-row: 2;
-  }
-  .lmp-act,
-  .lmp-act.is-end {
-    min-width: 0;
-    grid-column: 2 / 5;
-    grid-row: 3;
-    justify-content: flex-start;
-  }
 }
 
 html[data-motion='low'] .lmp-row {

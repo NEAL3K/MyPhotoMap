@@ -9,23 +9,18 @@
       <div class="vignette"></div>
       <div class="dots"></div>
     </div>
-    <PageTopBar title="" :map-theme="mapTheme" lang="zh" :show-lang="false" variant="page" />
-    <!-- 滚动页：内容滑到导航条下面时渐隐，免得和刻度 / 文字叠在一起 -->
-    <div v-if="scroll" class="top-fade" aria-hidden="true"></div>
     <slot />
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 相册相关页面（相册墙、相册内页）共用的页面外壳：暖纸 / 炭黑配色 + 顶栏。
+ * 相册相关页面（相册墙、相册内页）共用的页面外壳：暖纸 / 炭黑配色，左边让出导航。
  * scroll：页面自己纵向滚动（相册墙），背景是缩略图走马灯；
  * 否则一屏放下、由内容自己管理（相册内页的画布），背景是看片台，ambientImage 给封面缩略图时加一层封面微光。
  */
-import { computed, onMounted, ref, watch } from 'vue'
-import PageTopBar from '../PageTopBar.vue'
+import { onMounted, ref, watch } from 'vue'
 import AlbumWallBackdrop from './AlbumWallBackdrop.vue'
-import { useColorMode } from '../../composables/colorMode'
 
 const props = defineProps<{ scroll?: boolean; ambientImage?: string }>()
 
@@ -62,7 +57,6 @@ watch(() => props.ambientImage, (url) => {
   img.src = url
 }, { immediate: true })
 
-const { value: currentMode } = useColorMode()
 /** 实测本机滚动条宽度写到 --scrollbar-w，供不滚动的相册内页抬头和相册墙对齐（见 styles.css 的 --page-inset） */
 function measureScrollbar() {
   const probe = document.createElement('div')
@@ -73,8 +67,6 @@ function measureScrollbar() {
   document.documentElement.style.setProperty('--scrollbar-w', `${w}px`)
 }
 onMounted(measureScrollbar)
-
-const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ? 'night' : 'day'))
 </script>
 
 <style scoped>
@@ -84,14 +76,12 @@ const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ?
   --p-text: #1a1814;
   --p-muted: #7a7366;
   --p-line: rgba(26, 24, 20, 0.16);
-  --g-bar-bg: rgba(243, 240, 234, 0.8);
-  --g-bar-bg-solid: rgba(243, 240, 234, 0.97);
-  --g-border: rgba(26, 24, 20, 0.1);
 
   position: relative;
   /* 自成层叠上下文：背景层（z-index -1）画在底色之上、页面内容之下 */
   isolation: isolate;
   height: 100vh;
+  padding-left: var(--nav-w);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -136,7 +126,7 @@ const mapTheme = computed<'day' | 'night'>(() => (currentMode.value === 'dark' ?
    点阵在抬头下方才淡入，和抬头的渐隐同步 */
 .light-table {
   position: absolute;
-  inset: 0;
+  inset: 0 0 0 var(--nav-w);
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
@@ -176,22 +166,12 @@ html:not(.dark) .light-table {
   background-image: radial-gradient(circle, var(--lt-dot) 1px, transparent 1.4px);
   background-size: 28px 28px;
   background-position: center 0;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 120px, #000 190px);
-  mask-image: linear-gradient(to bottom, transparent 120px, #000 190px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 52px, #000 122px);
+  mask-image: linear-gradient(to bottom, transparent 52px, #000 122px);
 }
 
 html[data-motion='low'] .ambient {
   transition: none;
-}
-
-.top-fade {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  height: 76px;
-  margin-bottom: -76px;
-  background: linear-gradient(var(--p-bg) 55%, transparent);
-  pointer-events: none;
 }
 
 /* 夜间：暖炭黑 */
@@ -200,8 +180,5 @@ html[data-motion='low'] .ambient {
   --p-text: #ece8df;
   --p-muted: #8f897c;
   --p-line: rgba(236, 232, 223, 0.18);
-  --g-bar-bg: rgba(14, 14, 13, 0.7);
-  --g-bar-bg-solid: rgba(14, 14, 13, 0.97);
-  --g-border: rgba(236, 232, 223, 0.08);
 }
 </style>

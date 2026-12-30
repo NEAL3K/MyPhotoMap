@@ -37,7 +37,8 @@ function matchingLines(payload: Buffer, key: string, edits?: string) {
 // POST /api/ocr/gallery，databaseId 由路由校验；filter、order、offset、limit 与 /api/photos/query 相同。
 // matches 只给命中行（index 为原结果中的零起始行号）；unsearched 只给编号和原因，无须传词。
 // coverage.total 是画廊筛选后的照片数，外层 total 是所选视图分页前的照片数。
-export function galleryText(body: Record<string, unknown>) {
+// matchesOnly 给综合搜索用：只看能搜的照片，不排序，不统计其余照片的 coverage，图库大时省下近一半时间。
+export function galleryText(body: Record<string, unknown>, matchesOnly = false) {
   const { view = 'matches', query = '' } = body
   const fields = ['databaseId', 'query', 'filter', 'order', 'offset', 'limit', 'view']
   if (Object.keys(body).some(k => !fields.includes(k)) || (view !== 'matches' && view !== 'unsearched')) {
@@ -48,7 +49,7 @@ export function galleryText(body: Record<string, unknown>) {
   const filter = filterToSql(validateFilter(body.filter))
   const { order, limit, offset = 0 } = validatePage(body)
   if (!Number.isSafeInteger(offset)) throw new ApiError(400, 'offset 必须是不小于 0 的整数')
-  const sort = view === 'unsearched' || search ? orderLimitSql({ order }).sql : ''
+  const sort = !matchesOnly && (view === 'unsearched' || search) ? orderLimitSql({ order }).sql : ''
 
   const db = getDB()
   return db.transaction(() => {
@@ -73,8 +74,8 @@ export function galleryText(body: Record<string, unknown>) {
         AND p.id IN (SELECT id FROM gallery WHERE selected=1)
       ), classified AS (
         SELECT id, 1 AS allowed, resultId, edits FROM available
-        UNION ALL
-        SELECT id, CASE WHEN selected THEN 0 END, NULL, NULL FROM gallery WHERE id NOT IN (SELECT id FROM available)
+        ${matchesOnly ? 'WHERE resultId IS NOT NULL' : `UNION ALL
+        SELECT id, CASE WHEN selected THEN 0 END, NULL, NULL FROM gallery WHERE id NOT IN (SELECT id FROM available)`}
       )
       SELECT p.id AS photoId, c.allowed,
         r.error IS NOT NULL AS failed, r.payload IS NOT NULL AS saved ${text}

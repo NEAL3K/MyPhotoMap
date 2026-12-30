@@ -1,36 +1,27 @@
 <template>
-  <section ref="rootRef" class="cv" tabindex="-1" :aria-label="ui('照片对比')" @focusin="keys.remember">
-      <header class="top">
-        <div class="lead">
-          <button type="button" class="icon-btn" :aria-label="ui('返回')" @click="emit('close')">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
-          </button>
-          <h3>{{ title }}</h3>
-          <span v-if="members.length > 2" class="quiet">{{ photoCountText(members.length) }}</span>
-          <span v-if="ignored || copies" class="quiet">{{ kindText }}</span>
-          <HelpTip v-if="rawNote" :text="ui('JPG 逐字节一致，不含 RAW。')" />
-        </div>
-        <SegmentedControl :model-value="layout" :options="LAYOUTS.map((v) => ({ value: v.id, label: ui(v.label) }))" :aria-label="ui('查看方式')" @update:model-value="setLayout" />
-        <div class="acts">
-          <template v-if="dual">
-            <button type="button" class="icon-btn" v-tooltip.bottom="ui('同步缩放与移动')" :aria-label="ui('同步缩放与移动')" :aria-pressed="state.sync" @click="state.sync = !state.sync">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="state.sync ? ICONS.link : ICONS.unlink" /></svg>
-            </button>
-            <button type="button" class="icon-btn" v-tooltip.bottom="ui('交换左右')" :aria-label="ui('交换左右')" @click="swap">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4" /></svg>
-            </button>
-          </template>
-          <button type="button" class="icon-btn" :aria-label="zoomLabel" :aria-pressed="large" @click="toggleZoom()">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path :d="large ? 'M20 20l-3.5-3.5M8 11h6' : 'M20 20l-3.5-3.5M8 11h6M11 8v6'" /></svg>
-          </button>
-          <button type="button" class="icon-btn" :aria-label="ui('照片信息')" :aria-expanded="infoOpen" @click="infoOpen = !infoOpen">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.01" /></svg>
-          </button>
-          <button type="button" class="act-btn" :aria-disabled="busy" @click="decide">{{ ignored ? ui('找回') : ui('忽略这一对') }}</button>
-          <button v-if="!ignored" type="button" class="act-btn" :class="{ gone: !hasNext }" @click="emit('next')">{{ ui('下一组') }}</button>
-        </div>
-      </header>
+  <ToolPage ref="pageRef" class="cv" tabindex="-1" :label="ui('照片对比')" @focusin="keys.remember">
+    <template #start>
+      <BarButton icon="back" :aria-label="ui('返回')" @click="emit('close')" />
+      <h2>{{ title }}</h2>
+      <span v-if="members.length > 2" class="quiet">{{ photoCountText(members.length) }}</span>
+      <span v-if="ignored || copies" class="quiet">{{ kindText }}</span>
+      <HelpTip v-if="rawNote" :text="ui('JPG 逐字节一致，不含 RAW。')" />
+    </template>
+    <template #center>
+      <PageTabs :model-value="layout" :options="LAYOUTS.map((v) => ({ value: v.id, label: ui(v.label) }))" :aria-label="ui('查看方式')" @update:model-value="setLayout" />
+    </template>
+    <template #end>
+      <template v-if="dual">
+        <BarButton :icon="state.sync ? 'link' : 'unlink'" v-tooltip.bottom="ui('同步缩放与移动')" :aria-label="ui('同步缩放与移动')" :aria-pressed="state.sync" @click="state.sync = !state.sync" />
+        <BarButton icon="swap" v-tooltip.bottom="ui('交换左右')" :aria-label="ui('交换左右')" @click="swap" />
+      </template>
+      <BarButton :icon="large ? 'zoomOut' : 'zoomIn'" v-tooltip.bottom="zoomLabel" :aria-label="zoomLabel" :aria-pressed="large" @click="toggleZoom()" />
+      <BarButton icon="info" v-tooltip.bottom="ui('照片信息')" :aria-label="ui('照片信息')" :aria-expanded="infoOpen" @click="infoOpen = !infoOpen" />
+      <button type="button" class="act-btn" :aria-disabled="busy" @click="decide">{{ ignored ? ui('找回') : ui('忽略这一对') }}</button>
+      <button v-if="!ignored" type="button" class="act-btn next" :class="{ gone: !hasNext }" @click="emit('next')">{{ ui('下一组') }}</button>
+    </template>
 
+    <div class="view">
       <div class="body" :class="layout" :style="{ '--cut': `${state.cut}%`, '--ratio': ratio }">
         <div v-for="s in shown" :key="s.photo.id" class="stage" :class="`side-${s.side}`">
           <CompareFrame :ref="(c) => setFrame(s.side, c)" :photo="s.photo" :frame="frames[s.side]" :ratio="ratio" :eased="eased" :badge="layout === 'pair' ? badge(s.side) : ''"
@@ -76,13 +67,14 @@
           </button>
         </div>
       </div>
-  </section>
+    </div>
+  </ToolPage>
 </template>
 
 <script setup lang="ts">
 /**
  * 对照两张照片：并排、滑块、单张三种看法，同步或各自缩放移动。
- * 铺满所在的整页内容，不另盖一层；换图、换组由外面决定，这里只负责看。
+ * 盖住下面那一页的内容，左侧导航照常能点；换图、换组由外面决定，这里只负责看。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { dialogKeys } from '../../composables/dialogKeys'
@@ -93,7 +85,9 @@ import type { CompareKind } from '../../utils/compareApi'
 import { compareFacts, fileNameOf, folderLabel } from '../../utils/compareApi'
 import { formatDateTime, localWallTime } from '../../utils/localDay'
 import HelpTip from '../settings/HelpTip.vue'
-import SegmentedControl from '../settings/SegmentedControl.vue'
+import BarButton from '../page/BarButton.vue'
+import PageTabs from '../page/PageTabs.vue'
+import ToolPage from '../page/ToolPage.vue'
 import CompareFrame from './CompareFrame.vue'
 import { FIT, moveFrames, TOGGLE_ZOOM, zoomStep, type Frame, type Move } from './compareFrames'
 
@@ -116,6 +110,8 @@ const props = defineProps<{
   ignored: boolean
   busy: boolean
   aliases: (id: string) => Photo[]
+  /** 从大图里打开的，盖在照片上 */
+  windowed?: boolean
 }>()
 const emit = defineEmits<{ close: []; change: [side: Side, id?: string]; decide: []; next: [] }>()
 
@@ -124,7 +120,6 @@ const LAYOUTS = [
   { id: 'wipe', label: '滑块' },
   { id: 'single', label: '单张' },
 ] as const
-const ICONS = { link: 'M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8', unlink: 'M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2' }
 
 const layout = ref<Layout>('pair')
 const infoOpen = ref(false)
@@ -356,15 +351,18 @@ function decide(e?: MouseEvent) {
 }
 
 // ---- 键盘与焦点 ----
-const rootRef = ref<HTMLElement | null>(null)
-watch(() => props.hasNext, (on) => { if (!on && document.activeElement?.closest('.acts .act-btn:last-child')) rootRef.value?.focus({ preventScroll: true }) }, { flush: 'pre' })
-const keys = dialogKeys(() => rootRef.value, () => {
+const pageRef = ref<InstanceType<typeof ToolPage> | null>(null)
+const root = () => pageRef.value?.$el as HTMLElement | undefined
+watch(() => props.hasNext, (on) => { if (!on && document.activeElement?.closest('.next')) root()?.focus({ preventScroll: true }) }, { flush: 'pre' })
+const keys = dialogKeys(root, () => {
   if (frames.value.some((f) => f.z > 1)) resetZoom()
   else emit('close')
 })
 function onKey(e: KeyboardEvent) {
+  // 整页时设置、确认框可能盖在上面；Tab 照常走到左侧导航
+  if (!props.windowed && document.querySelector('[aria-modal="true"]')) return
   e.stopPropagation()
-  keys.onKey(e)
+  if (props.windowed || e.key !== 'Tab') keys.onKey(e)
   if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
   const zoomed = frames.value.some((f) => f.z > 1)
   const pan = { ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
@@ -392,7 +390,7 @@ onMounted(async () => {
   keys.open()
   document.addEventListener('keydown', onKey)
   await nextTick()
-  rootRef.value?.focus({ preventScroll: true })
+  root()?.focus({ preventScroll: true })
 })
 onUnmounted(() => {
   document.removeEventListener('keydown', onKey)
@@ -401,54 +399,37 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.cv {
-  position: absolute;
-  inset: 0;
+/* 盖在缩略图那一页上，位置和它完全一样 */
+.cv.tool-page.settings-dialog {
+  position: fixed;
+  inset: 0 0 0 var(--nav-w);
   z-index: 3;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  background: var(--p-bg);
-  color: var(--p-text);
+  height: auto;
+  margin-left: 0;
   outline: none;
 }
 
-.top {
-  flex: none;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 16px;
-  box-sizing: border-box;
-  height: var(--bar-h);
-  padding: 0 24px;
-  background: var(--p-bar);
-  border-bottom: 1px solid var(--p-hair);
-}
-.lead,
-.acts { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
-.lead { gap: 10px; margin-left: -8px; }
-.acts { justify-content: flex-end; }
-h3 { margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.quiet { color: var(--p-muted); font-size: 15px; font-variant-numeric: tabular-nums; }
-.acts .act-btn { flex: none; color: var(--p-text); }
-.acts .gone { visibility: hidden; }
+.view { display: flex; flex-direction: column; height: 100%; color: var(--p-text); }
+h2 { margin: 0; overflow: hidden; color: var(--p-text); font-size: var(--pf-main, 17px); font-weight: 400; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.quiet { flex: none; color: var(--p-muted); font-size: var(--pf-sub, 15px); font-variant-numeric: tabular-nums; }
+.act-btn { flex: none; white-space: nowrap; }
+.gone { visibility: hidden; }
 
-button {
+.view button {
   color: inherit;
   font: inherit;
   cursor: pointer;
   touch-action: manipulation;
 }
 
-button:focus-visible,
+.view button:focus-visible,
 .frame:focus-visible,
 .rail:focus-visible .grip {
   outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
-svg {
+.grip svg {
   width: 20px;
   height: 20px;
   fill: none;
@@ -457,22 +438,6 @@ svg {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-
-.icon-btn {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: none;
-  border-radius: 9px;
-  background: none;
-}
-
-.icon-btn:hover { background: var(--p-hover); }
-.icon-btn[aria-pressed='true'],
-.icon-btn[aria-expanded='true'] { background: var(--sg-accent-soft); color: var(--sg-accent); }
 
 /* ---- 画面 ---- */
 .body {
@@ -594,17 +559,17 @@ svg {
 
 .caption { min-width: 0; padding: 0 2px; }
 .caption p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
-.name { display: flex; align-items: baseline; gap: 10px; font-size: 16px; }
+.name { display: flex; align-items: baseline; gap: 10px; font-size: var(--pf-btn, 16px); }
 .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file { flex: 0 1 auto; font-weight: 600; }
-.mag { flex: none; color: var(--sg-accent); font-size: 14px; font-variant-numeric: tabular-nums; }
+.mag { flex: none; color: var(--sg-accent); font-size: var(--pf-sub, 14px); font-variant-numeric: tabular-nums; }
 
 .folder,
 .nums,
-.alias { color: var(--p-muted); font-size: 14px; }
+.alias { color: var(--p-muted); font-size: var(--pf-sub, 14px); }
 .folder { flex: 0 1 auto; }
 .nums { font-variant-numeric: tabular-nums; }
-.nums .differs { color: color-mix(in srgb, var(--sg-accent) 70%, var(--p-text)); }
+.nums .differs { color: var(--gold); }
 .alias span { color: var(--p-text); }
 
 .info {
@@ -612,7 +577,7 @@ svg {
   grid-template-columns: auto 1fr;
   gap: 2px 14px;
   margin: 6px 0 0;
-  font-size: 14px;
+  font-size: var(--pf-sub, 14px);
 }
 
 .info dt { color: var(--p-muted); }
@@ -644,20 +609,18 @@ svg {
 .strip button[aria-pressed='true'] { opacity: 1; box-shadow: 0 0 0 2.5px var(--sg-accent); }
 .strip button:disabled { opacity: 0.18; cursor: default; }
 
-/* ---- 触屏与小屏：可点区至少 44 像素 ---- */
-@media (max-width: 1024px), (pointer: coarse) {
-  .icon-btn { width: 44px; height: 44px; }
+@media (min-width: 1700px) {
+  .strip button { width: 122px; height: 76px; }
 }
 
-@media (max-width: 1100px) {
-  .top { height: auto; grid-template-columns: minmax(0, 1fr) auto; padding-block: 8px; gap: 8px; }
-  .lead { grid-area: 1 / 1; }
-  .acts { grid-area: 2 / 1 / 3 / 3; justify-content: flex-start; margin-left: -8px; }
+/* 放不下时操作单独一行 */
+@media (max-width: 800px) {
+  .cv { --bar-h: 142px; }
+  .cv :deep(.page-bar) { grid-template: 40px 40px 44px / minmax(0, 1fr); }
+  .cv :deep(.end) { grid-area: 3 / 1; justify-content: center; gap: 2px; }
 }
 
 @media (max-width: 620px) {
-  .top { padding-inline: 12px; }
-  .acts { flex-wrap: wrap; gap: 2px; }
   .body,
   .captions,
   .strips { margin-inline: 12px; }

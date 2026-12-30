@@ -593,7 +593,7 @@ watch(columns, () => {
   --bd-spot: rgba(214, 162, 84, 0.065);
 
   position: fixed;
-  inset: 0;
+  inset: 0 0 0 var(--nav-w);
   z-index: -1; /* 外壳是独立层叠上下文：画在外壳底色之上、页面内容之下 */
   overflow: hidden;
   pointer-events: none;
@@ -610,7 +610,7 @@ html:not(.dark) .backdrop {
   to { opacity: 1; }
 }
 
-/* 纵向：导航与标题区（上部约四分之一）完全隐去，往下渐显，最底部再收一点 */
+/* 纵向：标题区（上部约四分之一）完全隐去，往下渐显，最底部再收一点 */
 .fade-y {
   position: absolute;
   inset: 0;
@@ -620,7 +620,7 @@ html:not(.dark) .backdrop {
   mask-image: linear-gradient(to bottom, transparent 0%, transparent calc(var(--bd-top-fade, 34%) * 0.35), rgba(0, 0, 0, 0.4) calc(var(--bd-top-fade, 34%) * 0.65), #000 var(--bd-top-fade, 34%), #000 82%, rgba(0, 0, 0, var(--bd-bottom-end, 0.5)) 100%);
 }
 
-/* 横向舞台：默认严格居中且铺满视口宽度，支持水平位置偏移与显示宽度调节；横向渐隐左右严格对称，中间浓度可调 */
+/* 横向舞台：默认严格居中且铺满导航右边的宽度，支持水平位置偏移与显示宽度调节；横向渐隐左右严格对称，中间浓度可调 */
 .stage {
   position: absolute;
   top: 0;

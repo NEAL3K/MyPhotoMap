@@ -14,16 +14,9 @@
   </div>
   <div class="row">
     <div class="row-text">
-      <span class="row-label">{{ ui('夜空') }}</span><HelpTip :text="ui('仅在画廊的夜间模式下生效')" />
+      <span class="row-label">{{ ui('夜空') }}</span><HelpTip :text="ui('仅在垃圾桶的夜间模式下生效')" />
     </div>
     <SegmentedControl :aria-label="ui('夜空背景')" :options="skyOptions" :model-value="sky" @update:model-value="setSky" />
-  </div>
-  <div class="row">
-    <div class="row-text">
-      <span class="row-label">{{ ui('导航') }}</span>
-    </div>
-    <SegmentedControl :aria-label="ui('导航风格')" :options="navOptions" :model-value="navStyle"
-      @update:model-value="setNavStyle" />
   </div>
 </template>
 
@@ -35,17 +28,10 @@ import { useMotion, type MotionLevel } from '../../../composables/motion'
 import { useColorMode } from '../../../composables/colorMode'
 import type { DayNightSetting } from '../../../utils/dayNight'
 import { useNightSky, type NightSky } from '../../../composables/nightSky'
-import { useNavStyle, type NavStyle } from '../../../composables/navStyle'
 
 const { level, setLevel } = useMotion()
 const { sky, setSky } = useNightSky()
-const { navStyle, setNavStyle } = useNavStyle()
 const { setting: dayNight, locked, setDayNight } = useColorMode()
-const navOptions: { value: NavStyle; label: string }[] = [
-  { value: 'ruler', get label() { return ui('标尺') } },
-  { value: 'film', get label() { return ui('胶片') } },
-  { value: 'classic', get label() { return ui('经典') } },
-]
 
 const options: { value: MotionLevel; label: string }[] = [
   { value: 'high', get label() { return ui('高') } },

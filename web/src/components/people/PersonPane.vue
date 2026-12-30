@@ -2,39 +2,44 @@
   <section class="pane">
     <p v-if="!person && error" class="empty" role="alert">{{ error }}</p>
     <template v-else-if="person">
-      <header class="pane-head">
-        <PersonAvatar :cover="person.cover" :name="person.name" />
-        <form v-if="naming" class="rename" @submit.prevent="saveName">
-          <input ref="nameRef" v-model="draft" class="name-input" type="text" maxlength="40" :aria-label="ui('名字')" autocomplete="off" spellcheck="false"
-            :disabled="busy" @keydown.esc="cancelName" />
-          <button type="button" class="act-btn quiet" :disabled="busy" @click="naming = false">{{ ui('取消') }}</button>
-          <button type="submit" class="act-btn primary" :disabled="busy || (!draft.trim() && !person.name)">{{ ui('保存') }}</button>
-        </form>
-        <template v-else>
-          <h3 class="pane-title">
-            <button type="button" class="name-btn" :class="{ blank: !person.name }" :aria-label="person.name ? `${person.name} ${ui('改名')}` : undefined" @click="startName">
-              {{ person.name ?? ui('添加名字') }}
-            </button>
-          </h3>
-          <span class="muted">{{ ui('{0} 张', person.photoCount) }}</span>
-          <div class="pane-end">
+      <!-- 整页时这几样放进顶上一条，窗口里单独一行 -->
+      <header class="pane-head" :class="{ lifted: bar }">
+        <Teleport :to="bar?.start" :disabled="!bar?.start">
+          <div class="who">
+            <PersonAvatar :cover="person.cover" :name="person.name" />
+            <form v-if="naming" class="rename" @submit.prevent="saveName">
+              <input ref="nameRef" v-model="draft" class="name-input" type="text" maxlength="40" :aria-label="ui('名字')" autocomplete="off" spellcheck="false"
+                :disabled="busy" @keydown.esc="cancelName" />
+              <button type="button" class="act-btn quiet" :disabled="busy" @click="naming = false">{{ ui('取消') }}</button>
+              <button type="submit" class="act-btn primary" :disabled="busy || (!draft.trim() && !person.name)">{{ ui('保存') }}</button>
+            </form>
+            <template v-else>
+              <h3 class="pane-title">
+                <button type="button" class="name-btn" :class="{ blank: !person.name }" :aria-label="person.name ? `${person.name} ${ui('改名')}` : undefined" @click="startName">
+                  {{ person.name ?? ui('添加名字') }}
+                </button>
+              </h3>
+              <span class="muted">{{ ui('{0} 张', person.photoCount) }}</span>
+            </template>
+          </div>
+        </Teleport>
+        <Teleport :to="bar?.end" :disabled="!bar?.end">
+          <div v-if="!naming" class="pane-end">
             <button v-if="others.length" type="button" class="act-btn" @click="openPick('merge')">{{ ui('合并人物') }}</button>
             <button type="button" class="act-btn" :disabled="busy" @click="hide">{{ person.hidden ? ui('取消隐藏') : ui('隐藏') }}</button>
           </div>
-        </template>
-        <div class="views">
-          <SegmentedControl v-model="view" :aria-label="person.name ?? ui('未命名')" :options="views" />
-        </div>
+        </Teleport>
+        <Teleport :to="bar?.center" :disabled="!bar?.center">
+          <component :is="bar ? PageTabs : SegmentedControl" v-model="view" class="views" :aria-label="person.name ?? ui('未命名')" :options="views" />
+        </Teleport>
       </header>
 
       <div ref="scrollRef" class="pane-scroll" @scroll.passive="keepScroll">
-        <ul v-if="view === 'photos'" class="photos">
-          <li v-for="p in photos" :key="p.id">
-            <button type="button" class="photo" :aria-label="`${ui('查看')} ${p.title ?? ''}`" @click="emit('view', p.id, person.photoIds)">
-              <img :src="p.thumbnailUrl" alt="" loading="lazy" decoding="async" />
-            </button>
-          </li>
-        </ul>
+        <PhotoRows v-if="view === 'photos'" :rows="rows">
+          <template #cell="{ cell }">
+            <RowPhoto :cell="cell" :aria-label="`${ui('查看')} ${cell.card.photo.title ?? ''}`" @click="emit('view', cell.card.photo.id, person.photoIds)" />
+          </template>
+        </PhotoRows>
         <ul v-else-if="view === 'merged'" class="merged">
           <li v-for="m in person.merged" :key="m.id">
             <PersonAvatar :cover="m.cover" :name="m.name" />
@@ -85,6 +90,10 @@ import {
   type Destination, type FaceItem, type PersonSummary,
 } from '../../utils/peopleApi'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
+import PhotoRows from '../gallery/PhotoRows.vue'
+import RowPhoto from '../gallery/RowPhoto.vue'
+import { useScrollRows } from '../gallery/useScrollRows'
+import PageTabs from '../page/PageTabs.vue'
 import SegmentedControl from '../settings/SegmentedControl.vue'
 import FaceGrid from './FaceGrid.vue'
 import PersonAvatar from './PersonAvatar.vue'
@@ -92,7 +101,13 @@ import PersonPick from './PersonPick.vue'
 import { useKeptScroll } from './useKeptScroll'
 
 /** 单个人物：把混进来的脸拆成新人物、移给别人，补回漏掉的，合并，看照片 */
-const props = defineProps<{ id: number; people: PersonSummary[]; notify: Notify }>()
+const props = defineProps<{
+  id: number
+  people: PersonSummary[]
+  notify: Notify
+  /** 顶上一条里的三处位置；窗口里没有 */
+  bar: { start: HTMLElement | null; center: HTMLElement | null; end: HTMLElement | null } | null
+}>()
 const emit = defineEmits<{
   /** 打开一张照片，在这些照片里翻页 */
   (e: 'view', photoId: string, ids: string[]): void
@@ -133,6 +148,8 @@ const wantMissed = ref(false)
 const candidates = usePeopleList(() => (wantMissed.value ? fetchCandidates(props.id) : null))
 
 const photos = computed(() => person.value?.photoIds.flatMap((p) => photoById.value.get(p) ?? []) ?? [])
+const parts = computed(() => [{ key: 'all', cards: photos.value.map((photo) => ({ photo, seq: null })) }])
+const rows = useScrollRows({ scroller: scrollRef, parts, target: 235, head: 0 })
 const faces = computed(() => (view.value === 'missed' ? candidates.data.value ?? [] : view.value === 'faces' ? person.value?.faces ?? [] : []))
 const selected = ref(new Set<string>())
 const picked = computed(() => faces.value.map((f) => f.ref).filter((r) => selected.value.has(r)))
@@ -222,8 +239,41 @@ const unmerge = (id: number) => run(() => unmergePerson(id), ui('已撤销合并
   min-height: 56px;
 }
 
+.pane-head.lifted {
+  display: none;
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
 .pane-title {
   margin-left: -8px;
+}
+
+/* 在顶上一条里 */
+.page-bar .who {
+  --avatar: 40px;
+}
+
+.page-bar .who .pane-title {
+  font-size: calc(var(--pf-main, 18px) * 1.1);
+}
+
+.page-bar .views {
+  --tab-w: 0;
+}
+
+.lifted + .pane-scroll {
+  padding-top: 16px;
+}
+
+.page-bar .pane-end {
+  flex: none;
+  margin: 0 14px 0 0;
 }
 
 .name-btn {
@@ -278,9 +328,16 @@ const unmerge = (id: number) => run(() => unmergePerson(id), ui('已撤销合并
   border-color: var(--sg-accent);
 }
 
-.views {
+/* 窗口里切换在第二行 */
+.pane-head::after {
+  content: '';
+  order: 1;
   width: 100%;
-  margin-top: 4px;
+  margin-top: -4px;
+}
+
+.pane-head > .views {
+  order: 2;
 }
 
 .merged {
@@ -305,39 +362,6 @@ const unmerge = (id: number) => run(() => unmergePerson(id), ui('已撤销合并
   margin-left: auto;
 }
 
-.photos {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.photo {
-  display: block;
-  width: 100%;
-  aspect-ratio: 3 / 2;
-  padding: 0;
-  overflow: hidden;
-  border: none;
-  border-radius: 10px;
-  background: var(--ui-bg-accented);
-  cursor: pointer;
-}
-
-.photo img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.photo:focus-visible {
-  outline: 2px solid var(--sg-accent);
-  outline-offset: 2px;
-}
-
 .name-btn:focus-visible {
   outline: 2px solid var(--sg-accent);
   outline-offset: -2px;
@@ -349,12 +373,5 @@ const unmerge = (id: number) => run(() => unmergePerson(id), ui('已撤销合并
   justify-content: center;
   gap: 18px;
   padding: 8px 0;
-}
-
-@media (max-width: 760px) {
-  .photos {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
 }
 </style>

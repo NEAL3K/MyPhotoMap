@@ -175,7 +175,7 @@ function findDeletedPhotos(baseAbs: string, unreadableDirs: Set<string>, failedR
 
 /**
  * 同名 JPEG 和 RAW 原来各有一条记录（如分别放在两个文件夹，后来挪到一起）时合成一条：
- * 留 JPEG 的 id，RAW 那条的相册、封面、移动记录、成片标记、手动地名、手动填的地点和确认过的人物并过来；两条都有时以 JPEG 的为准
+ * 留 JPEG 的 id，RAW 那条的相册、相册封面、图库封面、移动记录、成片标记、手动地名、手动填的地点和确认过的人物并过来；两条都有时以 JPEG 的为准
  */
 function mergeRawRecord(jpegId: string, rawId: string): void {
   const db = getDB()
@@ -194,6 +194,8 @@ function mergeRawRecord(jpegId: string, rawId: string): void {
     db.prepare('DELETE FROM album_photos WHERE photoId = ?').run(rawId)
     db.prepare('UPDATE album_moves SET photoId = ? WHERE photoId = ?').run(jpegId, rawId)
     db.prepare('UPDATE albums SET coverPhotoId = ? WHERE coverPhotoId = ?').run(jpegId, rawId)
+    // 图库封面：一张照片只占一格，JPEG 自己选过时用它的，RAW 那格随外键清掉
+    db.prepare('UPDATE library_covers SET photoId = ? WHERE photoId = ? AND NOT EXISTS (SELECT 1 FROM library_covers WHERE photoId = ?)').run(jpegId, rawId, jpegId)
     // 垃圾桶里的选择不并过来：放进去的是 RAW 那一条，不能让 JPG 跟着被删
     db.prepare('DELETE FROM trash WHERE photoId = ?').run(rawId)
     // 忽略的照片对也不并：当时对照的是 RAW 文件，和 JPG 不是同一份内容

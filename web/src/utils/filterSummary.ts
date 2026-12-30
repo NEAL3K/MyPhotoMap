@@ -1,5 +1,5 @@
 import { ui, uiLabel, isEnglish } from '../composables/uiText'
-import { FOCAL_BANDS, LIGHT_SLOTS } from './albumFilter'
+import { FOCAL_BANDS, LIGHT_SLOTS, ORIENTATION_LABELS } from './albumFilter'
 import { rangeLabel } from './focalRanges'
 import { folderDisplayName } from './folderSelection'
 import { placeGroupLabel } from './placeSelection'
@@ -7,9 +7,9 @@ import { normalizeLegacyGear } from './gearSelection'
 import type { AlbumFacetsResult, DateRange, FacetDimKey, PhotoFilter } from './suggestionsApi'
 
 /** 一句话条件块的维度（器材合成一个块，含相机与镜头两列） */
-export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'raw' | 'name'
+export type SentenceDim = 'folder' | 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'raw' | 'name' | 'path'
 
-export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw', 'name']
+export const DIM_ORDER: SentenceDim[] = ['folder', 'date', 'place', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw', 'name', 'path']
 
 export const DIM_LABELS: Record<SentenceDim, string> = {
   get folder() { return ui('文件夹') },
@@ -22,12 +22,7 @@ export const DIM_LABELS: Record<SentenceDim, string> = {
   get edited() { return ui('成片') },
   raw: 'RAW',
   get name() { return ui('文件名') },
-}
-
-export const ORIENTATION_LABELS: Record<string, string> = {
-  get landscape() { return ui('横构图') },
-  get portrait() { return ui('竖构图') },
-  get square() { return ui('方构图') },
+  get path() { return ui('文件名和文件夹') },
 }
 
 export class InvalidPlaceScopeError extends Error {
@@ -93,6 +88,7 @@ export function cleanFilter(f: PhotoFilter | null | undefined, options?: { prune
   if (f.edited === true || f.edited === false) out.edited = f.edited
   if (f.hasRaw) out.hasRaw = true
   if (f.fileNames?.length) out.fileNames = [...f.fileNames]
+  if (f.pathNames?.length) out.pathNames = [...f.pathNames]
   return out
 }
 
@@ -151,6 +147,8 @@ export function hasDim(f: PhotoFilter, dim: SentenceDim): boolean {
       return !!f.hasRaw
     case 'name':
       return !!f.fileNames?.length
+    case 'path':
+      return !!f.pathNames?.length
   }
 }
 
@@ -188,15 +186,18 @@ export function removeDim(f: PhotoFilter, dim: SentenceDim | FacetDimKey): Photo
     delete next.hasRaw
   } else if (dim === 'name') {
     delete next.fileNames
+  } else if (dim === 'path') {
+    delete next.pathNames
   }
   return next
 }
 
-/** 去掉放宽建议里的一项：文件名带 value 时只去掉那一个文件名条件，其余按整个维度去掉 */
+/** 去掉放宽建议里的一项：name、path 带 value 时只去掉那一个文字，其余按整个维度去掉 */
 export function removeCondition(f: PhotoFilter, dim: SentenceDim | FacetDimKey, value?: string): PhotoFilter {
-  if (dim !== 'name' || value === undefined) return removeDim(f, dim)
+  if ((dim !== 'name' && dim !== 'path') || value === undefined) return removeDim(f, dim)
   const next = cleanFilter(f)
-  next.fileNames = next.fileNames?.filter((x) => x !== value)
+  const field = dim === 'name' ? 'fileNames' : 'pathNames'
+  next[field] = next[field]?.filter((x) => x !== value)
   return cleanFilter(next)
 }
 
@@ -253,12 +254,12 @@ function daysInMonth(y: number, m: number): number {
   return new Date(Date.UTC(y, m, 0)).getUTCDate()
 }
 
-/** 整月 / 整年（含跨月、跨年的完整整月）说成「2026 年全年」「2026 年 7 月」，不到整月的返回 null */
+/** 整月 / 整年（含跨月、跨年的完整整月）说成「2026 年」「2026 年 7 月」，不到整月的返回 null */
 function fmtWholePeriod(r: DateRange): string | null {
   const [y1, m1, d1] = r.from.split('-').map(Number)
   const [y2, m2, d2] = r.to.split('-').map(Number)
   if (d1 !== 1 || d2 !== daysInMonth(y2, m2)) return null
-  if (m1 === 1 && m2 === 12) return y1 === y2 ? ui('{0} 年全年', y1) : ui('{0}–{1} 年', y1, y2)
+  if (m1 === 1 && m2 === 12) return y1 === y2 ? ui('{0} 年', y1) : ui('{0}–{1} 年', y1, y2)
   if (y1 === y2) return m1 === m2 ? ui('{0} 年 {1} 月', y1, m1) : ui('{0} 年 {1}–{2} 月', y1, m1, m2)
   return ui('{0} 年 {1} 月–{2} 年 {3} 月', y1, m1, y2, m2)
 }
@@ -367,6 +368,18 @@ export function formatOrientationChip(f: PhotoFilter): string {
 /** 一个文件名条件的说法；条件块、0 张建议等共用 */
 export function formatNameChip(name: string): string {
   return ui('文件名含 {0}', name)
+}
+
+export function formatPathChip(name: string): string {
+  return ui('文件名或文件夹含 {0}', name)
+}
+
+/** 按文字包含来找的条件，一个文字一项 */
+export function nameConditions(f: PhotoFilter): { key: string; dim: 'name' | 'path'; label: string; value: string }[] {
+  return [
+    ...(f.fileNames ?? []).map((value) => ({ key: `name:${value}`, dim: 'name' as const, label: formatNameChip(value), value })),
+    ...(f.pathNames ?? []).map((value) => ({ key: `path:${value}`, dim: 'path' as const, label: formatPathChip(value), value })),
+  ]
 }
 
 export function formatFolderChip(f: PhotoFilter): string {

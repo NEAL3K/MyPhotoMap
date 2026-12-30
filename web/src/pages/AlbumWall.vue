@@ -402,7 +402,7 @@ function scheduleFx(album: AlbumSummary) {
   }
   const r = card.getBoundingClientRect()
   let wait = 900
-  if (r.top < 100 || r.bottom > window.innerHeight - 20) {
+  if (r.top < 20 || r.bottom > window.innerHeight - 20) {
     card.scrollIntoView({ block: 'center' })
     wait = 700 // 滚入视口的卡片播简短版入场
   }
@@ -509,7 +509,7 @@ async function playNew() {
     // 排在最前的新相册不在视口里就先滚过去
     const r = cards[0].el.getBoundingClientRect()
     let scrolled: Promise<void> | undefined
-    if (r.top < 100 || r.bottom > window.innerHeight - 20) {
+    if (r.top < 20 || r.bottom > window.innerHeight - 20) {
       if (smooth) {
         // 墙已经在眼前（比如建议面板开着、背后的墙）：平滑滚过去，其间让位的相册先停在旧位置，到位后再滑开。
         // FLIP 量的是版面位移，和滚动无关，所以现在就可以量，不用等滚完
@@ -659,8 +659,7 @@ const summary = computed(() => {
   box-sizing: border-box;
   max-width: var(--page-max); /* 和相册内页抬头共用同一套容器宽度，见 styles.css */
   margin: 0 auto;
-  /* 顶部让出固定的导航条 */
-  padding: 92px var(--page-pad) 80px;
+  padding: 24px var(--page-pad) 80px;
 }
 
 :global(.dark .wall) {
@@ -866,7 +865,7 @@ html[data-motion='low'] .wall-toast-fade-leave-active {
 
 .label {
   position: sticky;
-  top: 92px; /* 吸附在导航条下面 */
+  top: 0;
   align-self: start;
   padding-top: 24px;
   font-size: 44px;
@@ -987,7 +986,7 @@ html[data-motion='low'] .card.enter-born {
 /* ---- 窄屏：年份移到这一段上方，卡片列更窄 ---- */
 @media (max-width: 720px) {
   .wall {
-    padding-top: 84px;
+    padding-top: 16px;
     padding-bottom: 60px;
   }
   .sec {

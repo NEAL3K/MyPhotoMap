@@ -1,5 +1,5 @@
 <template>
-  <div class="dh" @pointerup="endDrag" @pointercancel="endDrag">
+  <div class="dh heat-cells" @pointerup="endDrag" @pointercancel="endDrag">
     <div class="dh-top">
       <div class="dh-quick">
         <button type="button" class="dh-pill" @click="pickRecent(30)">{{ ui('最近 30 天') }}</button>
@@ -59,7 +59,7 @@
             class="dh-year-pick"
             :class="{ all: isAllSelected(y.selectableDays) }"
             :disabled="!y.selectableDays.length"
-            @click="toggleBatch(y.selectableDays)"
+            @click="toggleYear(y)"
           >
             {{ isAllSelected(y.selectableDays) ? ui('取消全年') : ui('选整年') }}
           </button>
@@ -88,7 +88,7 @@
                 :key="cell.day"
                 type="button"
                 class="dh-cell"
-                :class="[`lvl-${cell.level}`, { sel: isSelected(cell.day), zero: cell.count === 0 }]"
+                :class="[`l${heatLevel(cell.count)}`, { sel: isSelected(cell.day), zero: cell.count === 0 }]"
                 :disabled="cell.count === 0"
                 :aria-label="cellTooltip(cell)"
                 :aria-pressed="isSelected(cell.day)"
@@ -106,11 +106,7 @@
 
     <div v-if="!customMode" class="dh-foot">
       <span class="dh-tip">{{ ui('单击选日 · Shift+单击选区间 · 拖动连选 · 点月份或年份整选') }}</span>
-      <span class="dh-legend" aria-hidden="true">
-        <span>{{ ui('少') }}</span>
-        <i class="lvl-1"></i><i class="lvl-2"></i><i class="lvl-3"></i><i class="lvl-4"></i>
-        <span>{{ ui('多') }}</span>
-      </span>
+      <HelpTip :label="ui('颜色说明')"><HeatLegend still /></HelpTip>
     </div>
   </div>
 </template>
@@ -119,12 +115,16 @@
 import { ui, isEnglish } from '../../../composables/uiText'
 /**
  * 日期编辑浮层：按年分组的日历热力图 + 顶部快捷项（最近 30 天、今年、自定义起止）。
- * 每天按照片数分 4 档深浅着色，当前条件下 0 张的日子变灰不可点。
+ * 每天按张数着色，分档和颜色同画廊的热力图（heatLevels.ts、heatCells.css），超过 500 张用最亮的一档，不呼吸。当前条件下 0 张的日子变灰不可点。
  * 支持单击、Shift+点击区间、按住拖动连续刷选，点月份选整月，点年份选整年。
  */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import '../../gallery/heatCells.css'
+import { heatLevel } from '../../gallery/heatLevels'
+import HeatLegend from '../../gallery/HeatLegend.vue'
+import HelpTip from '../../settings/HelpTip.vue'
 import type { DateRange, DayFacet, PhotoFilter } from '../../../utils/suggestionsApi'
-import { getFilterDateRanges, isDaySelected, mergeDateRanges, setDaysInRanges, toggleDayInRanges } from '../../../utils/filterSummary'
+import { getFilterDateRanges, isDaySelected, mergeDateRanges, nextIsoDay, setDaysInRanges, toggleDayInRanges } from '../../../utils/filterSummary'
 
 const props = defineProps<{
   filter: PhotoFilter
@@ -165,23 +165,7 @@ const dayMap = computed(() => {
   return m
 })
 
-const maxCount = computed(() => {
-  let mx = 0
-  for (const d of props.dates) if (d.count > mx) mx = d.count
-  return mx
-})
-
-function levelOf(count: number): number {
-  if (count <= 0) return 0
-  const mx = maxCount.value || 1
-  const r = Math.log1p(count) / Math.log1p(mx)
-  if (r <= 0.25) return 1
-  if (r <= 0.5) return 2
-  if (r <= 0.75) return 3
-  return 4
-}
-
-type Cell = { day: string; dayNum: number; count: number; topCity: string | null; level: number }
+type Cell = { day: string; dayNum: number; count: number; topCity: string | null }
 type MonthBlock = { key: string; month: number; leadBlanks: number; totalCount: number; cells: Cell[]; selectableDays: string[] }
 type YearBlock = { year: number; totalCount: number; months: MonthBlock[]; selectableDays: string[] }
 
@@ -217,7 +201,6 @@ const years = computed<YearBlock[]>(() => {
         dayNum: d,
         count,
         topCity: info?.topCity ?? null,
-        level: levelOf(count),
       })
     }
     // 只展示该月内排除本维度后有照片（或有已选日期）的月份，避免满屏空白
@@ -289,6 +272,13 @@ function clearDate() {
 function toggleBatch(days: string[]) {
   if (!days.length) return
   commitRanges(setDaysInRanges(activeRanges.value, days, !isAllSelected(days)))
+}
+
+/** 选整年记成 1 月 1 日到 12 月 31 日，和「今年」一样，条件里只写年份 */
+function toggleYear(y: { year: number; selectableDays: string[] }) {
+  const days: string[] = []
+  for (let day = `${y.year}-01-01`; day <= `${y.year}-12-31`; day = nextIsoDay(day)) days.push(day)
+  commitRanges(setDaysInRanges(activeRanges.value, days, !isAllSelected(y.selectableDays)))
 }
 
 // ---- 单击 / Shift+点击 / 拖动刷选 ----
@@ -588,6 +578,7 @@ html.dark .dh-err {
 .dh-month {
   min-width: 0;
   display: grid;
+  align-content: start;
   gap: 6px;
 }
 
@@ -628,7 +619,7 @@ html.dark .dh-err {
 .dh-weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
+  gap: 5px;
   font-size: 10px;
   color: color-mix(in srgb, var(--p-muted) 78%, transparent);
   text-align: center;
@@ -637,7 +628,7 @@ html.dark .dh-err {
 .dh-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
+  gap: 5px;
 }
 
 .dh-blank {
@@ -653,14 +644,13 @@ html.dark .dh-err {
   justify-content: center;
   padding: 0;
   aspect-ratio: 1;
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--p-text);
   background: color-mix(in srgb, var(--p-text) 4%, transparent);
   border: none;
   border-radius: 4px;
   cursor: pointer;
-  overflow: hidden;
   transition: transform 0.1s, background-color 0.12s;
 }
 
@@ -670,36 +660,26 @@ html.dark .dh-err {
   cursor: default;
 }
 
-.dh-cell.lvl-1,
-.dh-legend i.lvl-1 {
-  background: color-mix(in srgb, var(--sg-accent) 12%, transparent);
-}
+.dh-cell.l1 { background: var(--heat-1); }
+.dh-cell.l2 { background: var(--heat-2); }
+.dh-cell.l3 { background: var(--heat-3); }
+.dh-cell.l4 { background: var(--heat-4); }
+.dh-cell.l5 { background: var(--heat-5); }
+.dh-cell.l6 { background: var(--heat-glow); }
 
-.dh-cell.lvl-2,
-.dh-legend i.lvl-2 {
-  background: color-mix(in srgb, var(--sg-accent) 24%, transparent);
-}
+/* 日期数字：日间颜色深的几档用浅字，夜间每档都亮，用深字 */
+.dh-cell:is(.l1, .l2, .l3) { color: #2a2008; }
+.dh-cell:is(.l4, .l5, .l6) { color: #fffaf0; }
+html.dark .dh-cell:not(.zero) { color: #16140a; }
 
-.dh-cell.lvl-3,
-.dh-legend i.lvl-3 {
-  background: color-mix(in srgb, var(--sg-accent) 38%, transparent);
-}
-
-.dh-cell.lvl-4,
-.dh-legend i.lvl-4 {
-  background: color-mix(in srgb, var(--sg-accent) 52%, transparent);
-}
-
-/* 选中态：实心强调色 + 反白字，与“照片多（半透明同色）”一眼分开 */
+/* 选中：外面一圈，和热力图里「正在看的那一天」一样，不盖住这天的颜色 */
 .dh-cell.sel {
-  background: color-mix(in srgb, var(--sg-accent) 78%, #1a1610);
-  color: #fffaf0;
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--sg-accent) 45%, transparent);
+  outline: 1.5px solid #303030;
+  outline-offset: 1px;
 }
 
 html.dark .dh-cell.sel {
-  background: var(--sg-accent);
-  color: #1a1610;
+  outline-color: #fff;
 }
 
 .dh-cell:hover:not(:disabled) {
@@ -723,21 +703,6 @@ html.dark .dh-cell.sel {
   margin: 0;
   font-size: 12px;
   color: var(--p-muted);
-}
-
-.dh-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 11px;
-  color: var(--p-muted);
-}
-
-.dh-legend i {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
 }
 
 html[data-motion='low'] .dh-pill,

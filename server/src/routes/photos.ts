@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Router, type Request, type Response } from 'express'
+import { requireToken } from '../middleware/auth'
 import { checkPlaceDatabase } from '../middleware/placeDatabase'
 import { currentDatabaseId, getDB } from '../db'
 import { pickColumns, pickVersion } from '../services/picks'
@@ -8,7 +9,9 @@ import { DAY_SQL, TAKEN_SQL, validateFilter } from '../services/photoFilter'
 import { generateScreenPreview, planScreenPreview, withPreviewUrl, ensureScreenPreview, recordPreviewViewedByPhotoId } from '../services/screenPreview'
 import { imageSource, isRawPath, loadRawImage, photoFiles, rawLabels, RAW_MIME } from '../services/raw'
 import { photoLabels } from '../services/filterDefs'
+import { timeMayBeFromName } from '../services/captureTime'
 import { acquireTileSource, releaseTileSource, renderTile, TileError, tileKey } from '../services/tiles'
+import { searchPhotos } from '../services/gallerySearch'
 import { matchFileName, photoStats, queryPhotoIds, queryPhotos, validatePage, STATS_BY, type StatsBy } from '../services/photoQuery'
 import { yearBook } from '../services/yearBook'
 import { ApiError, route } from '../utils/apiError'
@@ -34,7 +37,10 @@ function withEditedIds<T extends { id: string }>(rows: T[]): (T & { editedPhotoI
   const map = editedIdsByOriginal()
   return rows.map((r) => {
     const { mainStamp, rawStamp, ...photo } = r as any
-    return { ...withPreviewUrl(photo), ...photoLabels(photo), ...rawLabels(photo), pickVersion: pickVersion(r as any), editedPhotoIds: map.get(r.id) ?? [] }
+    return {
+      ...withPreviewUrl(photo), ...photoLabels(photo), ...rawLabels(photo),
+      timeMayBeFromName: timeMayBeFromName(photo), pickVersion: pickVersion(r as any), editedPhotoIds: map.get(r.id) ?? [],
+    }
   }) as any
 }
 
@@ -80,6 +86,18 @@ photosRouter.post(
     const body = req.body ?? {}
     if (typeof body.text !== 'string') throw new ApiError(400, 'text 必须是字符串')
     res.json(matchFileName(validateFilter(body.filter), body.text))
+  }),
+)
+
+// 综合搜索：{ query, databaseId }，返回 { names, texts }。会查照片里的字，所以同 /api/ocr 一样要带令牌、不缓存，并确认还是同一个图库
+photosRouter.post(
+  '/search',
+  requireToken,
+  route((req, res) => {
+    const { query, databaseId } = req.body ?? {}
+    if (typeof query !== 'string' || !query.trim()) throw new ApiError(400, '请输入要找的文字')
+    if (!databaseId || databaseId !== currentDatabaseId()) throw new ApiError(409, '无法确认照片仍在当前图库')
+    res.set('Cache-Control', 'no-store').json(searchPhotos(query))
   }),
 )
 

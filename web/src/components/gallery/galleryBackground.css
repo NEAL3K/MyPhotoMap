@@ -1,0 +1,22 @@
+/* 只给画廊和「年度画册」页换底色，其他使用 gallery-theme 的页面沿用原主题。
+   灰色变量自己分日夜。夜间选择器也写上，才压得过 .dark .gallery-theme，与加载先后无关 */
+.gray-page,
+html.dark .gray-page {
+  --g-bg: var(--gray-bg);
+  --g-bg-image: none;
+  --g-panel: var(--gray-panel);
+  --g-panel-solid: var(--gray-panel);
+  --g-text: var(--gray-text);
+  --g-text-muted: var(--gray-muted);
+  --g-surface: rgb(0 0 0 / 6%);
+  --g-border: var(--gray-line);
+}
+
+html.dark .gray-page {
+  --g-surface: rgb(255 255 255 / 7%);
+}
+
+.gray-page::before, .gray-page::after,
+.gray-page .top-cover::before, .gray-page .top-cover::after {
+  content: none;
+}

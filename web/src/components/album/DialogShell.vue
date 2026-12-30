@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
 .ds-title {
   margin: 0;
   padding: 22px 28px 0;
-  font-size: 20px;
+  font-size: var(--pf-main, 20px);
   font-weight: 600;
 }
 
@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   min-height: 34px;
   padding: 0 16px;
-  font-size: 14px;
+  font-size: var(--pf-btn, 14px);
   color: var(--p-text);
   background: transparent;
   border: 1px solid var(--p-line);

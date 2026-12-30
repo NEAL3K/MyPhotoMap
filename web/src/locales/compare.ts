@@ -17,7 +17,6 @@ export const compareText = {
   '画面分析已暂停': 'Image analysis paused',
   '画面分析未完成': 'Image analysis incomplete',
   '重复与相似': 'Duplicates and similar photos',
-  '关闭重复与相似': 'Close photo comparison',
   '照片对比': 'Compare photos',
   '副本与相近照片': 'Copies and similar photos',
   '选照片找副本': 'Find copies of a photo',

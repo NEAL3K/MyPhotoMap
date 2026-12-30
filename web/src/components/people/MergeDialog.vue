@@ -75,7 +75,7 @@ const photos = computed(() => {
   border-radius: 10px;
   background: none;
   color: var(--p-text);
-  font-size: 16px;
+  font-size: var(--pf-main, 16px);
   cursor: pointer;
 }
 
@@ -134,7 +134,7 @@ const photos = computed(() => {
 .error {
   margin: 10px 0 0;
   color: #b4472c;
-  font-size: 14px;
+  font-size: var(--pf-sub, 14px);
 }
 
 html.dark .error {

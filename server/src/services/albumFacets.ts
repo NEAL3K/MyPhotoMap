@@ -30,7 +30,7 @@ import { CAMERA_SQL, HAS_RAW_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterTo
  * 一次轻量查询（各项是否符合各成一列）+ 位掩码单次线性扫描，算出每个维度「排除自身条件」后的候选值与张数，
  * 并在 total === 0 时直接得出「去掉哪个维度能恢复最多照片」。
  *
- * 维度掩码共 10 位（不同维度 AND，同一维度内部 OR）：
+ * 维度掩码共 11 位（不同维度 AND，同一维度内部 OR）：
  * - DATE (dateFrom / dateTo / dateRanges)
  * - PLACE (countries / cities / placeNames / placeGroupIds 互为 OR)
  * - GEAR (cameraBrands / cameras / cameraLenses 互为 OR，再与旧条件 lenses 取 AND)
@@ -41,6 +41,7 @@ import { CAMERA_SQL, HAS_RAW_SQL, LENS_SQL, NO_LENS_SQL, filterClauses, filterTo
  * - FOLDER (folders 前缀边界匹配)
  * - RAW (hasRaw)
  * - NAME (fileNames，几个要全部符合；放宽建议里每个单独算一项)
+ * - PATH (pathNames，同上)
  */
 
 const BIT_DATE = 1 << 0
@@ -53,6 +54,7 @@ const BIT_EDITED = 1 << 6
 const BIT_FOLDER = 1 << 7
 const BIT_NAME = 1 << 8
 const BIT_RAW = 1 << 9
+const BIT_PATH = 1 << 10
 
 export type FacetDimKey = FilterDim
 
@@ -67,6 +69,7 @@ const DIM_META: { bit: number; key: FacetDimKey; label: string }[] = [
   { bit: BIT_FOLDER, key: 'folder', label: '文件夹' },
   { bit: BIT_RAW, key: 'raw', label: 'RAW' },
   { bit: BIT_NAME, key: 'name', label: '文件名' },
+  { bit: BIT_PATH, key: 'path', label: '文件名和文件夹' },
 ]
 
 export type DayFacet = {
@@ -155,6 +158,7 @@ export type StaleFilterField =
   | 'orientations'
   | 'hasRaw'
   | 'fileNames'
+  | 'pathNames'
 
 export type StaleFilterValue = {
   dim: FacetDimKey
@@ -262,10 +266,11 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     return name ? { label: name } : { label: `地点组 #${id}`, unnamed: true }
   }
 
-  // 每项条件一列。放宽建议按「项」计数：一个维度是一项（值为它的位），每个文件名条件单独是一项（值为 -(序号+1)）
+  // 每项条件一列。放宽建议按「项」计数：一个维度是一项（值为它的位），fileNames、pathNames 里每个单独是一项（值为 -(序号+1)）
   const clauses = filterClauses(f)
   let nameNo = 0
-  const items = clauses.map((c) => (c.dim === 'name' ? -++nameNo : DIM_META.find((d) => d.key === c.dim)!.bit))
+  const bits = clauses.map((c) => DIM_META.find((d) => d.key === c.dim)!.bit)
+  const items = clauses.map((c, i) => (c.value === undefined ? bits[i] : -++nameNo))
 
   // 一次读取全部照片的轻量列；EXIF 字段由 SQLite json_extract 提取为标量，避免搬运整段 JSON
   const rows = db
@@ -385,10 +390,8 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     let failedNames: number[] | null = null
     for (let j = 0; j < items.length; j++) {
       if (r[`m${j}`]) continue
-      if (items[j] < 0) {
-        ;(failedNames ??= []).push(items[j])
-        fail |= BIT_NAME
-      } else fail |= items[j]
+      if (items[j] < 0) (failedNames ??= []).push(items[j])
+      fail |= bits[j]
     }
 
     // 全库候选值登记（保证 0 张的候选项也作为灰色不可选项留在浮层里）
@@ -452,10 +455,10 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
     } else {
       // 记下恰好一项、两项不满足的照片，供 0 张时算「去掉哪一项 / 哪两项才有」
       const missed = failedNames ?? []
-      let bits = fail & ~BIT_NAME
-      while (bits && missed.length <= 2) {
-        missed.push(bits & -bits)
-        bits &= bits - 1
+      let rest = fail & ~(BIT_NAME | BIT_PATH)
+      while (rest && missed.length <= 2) {
+        missed.push(rest & -rest)
+        rest &= rest - 1
       }
       if (missed.length === 1) onlyFailed.set(missed[0], (onlyFailed.get(missed[0]) ?? 0) + 1)
       else if (missed.length === 2) {
@@ -642,14 +645,16 @@ export function computeAlbumFacets(rawFilter: unknown): AlbumFacetsResult {
       if (gone({ orientations: [k] })) staleValues.push({ dim: 'orientation', field: 'orientations', value: k, label: ORIENTATIONS.find((o) => o.key === k)?.label ?? k })
     }
     if (f.hasRaw && gone({ hasRaw: true })) staleValues.push({ dim: 'raw', field: 'hasRaw', value: 'raw', label: 'RAW' })
-    for (const v of f.fileNames ?? []) {
-      if (gone({ fileNames: [v] })) staleValues.push({ dim: 'name', field: 'fileNames', value: v, label: `文件名含 ${v}` })
-    }
+    const names = [
+      ...(f.fileNames ?? []).map((value) => ({ dim: 'name' as const, field: 'fileNames' as const, label: `文件名含 ${value}`, value })),
+      ...(f.pathNames ?? []).map((value) => ({ dim: 'path' as const, field: 'pathNames' as const, label: `文件名或文件夹含 ${value}`, value })),
+    ]
+    for (const n of names) if (gone({ [n.field]: [n.value] })) staleValues.push(n)
 
     // 2. 去掉某一项后能恢复的照片数（按张数降序）
     const dims: { id: number; dim: FacetDimKey; label: string; value?: string }[] = [
-      ...DIM_META.filter((d) => d.bit !== BIT_NAME).map((d) => ({ id: d.bit, dim: d.key, label: d.label })),
-      ...(f.fileNames ?? []).map((v, j) => ({ id: -(j + 1), dim: 'name' as const, label: `文件名含 ${v}`, value: v })),
+      ...DIM_META.filter((d) => d.bit !== BIT_NAME && d.bit !== BIT_PATH).map((d) => ({ id: d.bit, dim: d.key, label: d.label })),
+      ...names.map(({ dim, label, value }, j) => ({ id: -(j + 1), dim, label, value })),
     ]
     for (const { id, ...item } of dims) {
       const c = onlyFailed.get(id) ?? 0

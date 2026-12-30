@@ -1,26 +1,27 @@
 <template>
-  <div ref="sentenceEl" class="sf-sentence" :class="`is-${variant}`" role="group" :aria-label="ariaLabel || ui('筛选条件')">
+  <div ref="sentenceEl" :class="fields ? 'sf-fields' : ['sf-sentence', `is-${variant}`]" role="group" :aria-label="ariaLabel || ui('筛选条件')">
+    <!-- 画廊的筛选弹窗：一项一格，平时只写「不限」或已选内容 -->
+    <template v-if="fields">
+      <div v-for="field in fields" :key="field.dim" class="sf-field">
+        <span aria-hidden="true">{{ field.label }}</span>
+        <button :ref="(el) => setChipRef(field.dim, el)" type="button" class="sf-value" :class="{ 'is-set': field.text }"
+          aria-haspopup="dialog" :aria-expanded="openDim === field.dim" :aria-label="ui('{0}：{1}', field.label, field.text || ui('不限'))"
+          @click="onChipClick(field.dim)">
+          <span class="sf-value-txt" v-tooltip.overflow="field.text">{{ field.text || ui('不限') }}</span>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+        </button>
+      </div>
+      <!-- 场景与物品不用展开，直接选 -->
+      <div v-if="$slots.scene" class="sf-field is-wide">
+        <span aria-hidden="true">{{ ui('场景与物品') }}</span>
+        <slot name="scene" />
+      </div>
+    </template>
+    <template v-else>
     <span v-for="slot in SENTENCE_SLOTS" :key="slot.dim" class="sf-seg" :data-fx="`slot:${slot.dim}`">
       <span v-if="connectorOf(slot.dim, slot.before)" class="sf-conn">{{ connectorOf(slot.dim, slot.before) }}</span>
 
-      <span
-        v-if="slot.dim === 'edited' && isEditedDisabled"
-        class="tip-host sf-chip-wrap is-empty is-disabled"
-        v-tooltip="ui('当前条件下没有成片')"
-      >
-        <button
-          :ref="(el) => setChipRef(slot.dim, el)"
-          type="button"
-          class="sf-chip is-empty is-toggle is-disabled"
-          disabled
-          :aria-label="ui('当前条件下没有成片')"
-        >
-          <span class="sf-plus" aria-hidden="true">+</span>
-          <span class="sf-chip-txt">{{ DIM_LABELS.edited }}</span>
-        </button>
-      </span>
-
-      <span v-else class="sf-chip-wrap" :class="{ open: openDim === slot.dim, 'is-empty': !filled(slot.dim), 'is-focal': slot.dim === 'focal' }">
+      <span class="sf-chip-wrap" :class="{ open: openDim === slot.dim, 'is-empty': !filled(slot.dim), 'is-focal': slot.dim === 'focal' }">
         <button
           :ref="(el) => setChipRef(slot.dim, el)"
           type="button"
@@ -50,7 +51,7 @@
         </button>
       </span>
 
-      <!-- RAW 和文件名条件没有固定空位（只能从画廊搜索框加），有几个显示几个，排在句尾「照片」之前 -->
+      <!-- RAW 和文件名条件没有固定空位（只能从画廊加），有几个显示几个，排在句尾「照片」之前 -->
       <template v-if="slot.dim === 'edited'">
         <span v-for="c in extraChips" :key="c.key" class="sf-chip-wrap sf-name">
           <button
@@ -79,19 +80,20 @@
     </span>
 
     <slot name="tail" />
+    </template>
 
     <!-- 原地编辑浮层（Teleport 到 body，避免被对话框或筛选栏裁剪） -->
     <Teleport to="body">
       <Transition name="fp-pop">
         <div
-          v-if="openDim && openDim !== 'edited'"
+          v-if="openDim && (fields || openDim !== 'edited')"
           ref="popoverEl"
           class="fp-panel"
-          :class="{ 'fp-focal': openDim === 'focal' }"
-          @focusin="focalDialog && focalKeys.remember($event)"
+          :class="{ 'fp-focal': openDim === 'focal', 'fp-bar': variant !== 'dialog' }"
+          @focusin="layered && layerKeys.remember($event)"
           :style="popoverStyle"
           role="dialog"
-          :aria-label="ui('编辑{0}', DIM_LABELS[openDim])"
+          :aria-label="ui('编辑{0}', dimLabel(openDim))"
         >
           <p v-if="facetsError" class="fp-err">{{ facetsError }}</p>
           <FolderTreePopover
@@ -141,6 +143,10 @@
             :options="facets?.orientations ?? []"
             @change="applyNextFilter"
           />
+          <ChoicePopover v-else-if="openDim === 'edited'" :label="dimLabel(openDim)" :value="filter.edited" :options="editedOptions"
+            @choose="applyNextFilter({ ...filter, edited: $event })" />
+          <ChoicePopover v-else-if="openDim === 'raw'" :label="dimLabel(openDim)" :value="filter.hasRaw || undefined" :options="rawOptions"
+            @choose="applyNextFilter({ ...filter, hasRaw: $event || undefined })" />
           <span v-if="facetsLoading" class="fp-loading" aria-hidden="true">{{ ui('更新计数…') }}</span>
         </div>
       </Transition>
@@ -151,15 +157,16 @@
 <script setup lang="ts">
 import { ui, isEnglish } from '../../../composables/uiText'
 /**
- * 共用的「一句话」条件组件：新建相册、相册设置、建议确认（经 AlbumFields）与画廊筛选栏共用。
+ * 共用的条件组件：新建相册、相册设置、建议确认（经 AlbumFields）排成一句话，画廊的筛选弹窗排成一项一格。
  * - 所有空位固定显示、留在原位，加条件不换版式。
  * - 点条件块弹出 Teleport 到 body 的维度浮层（文件夹树、日期热力图、地点两列浏览、器材两列浏览、焦段直方图、时段直方图、构图）；
  *   浮层候选项使用服务端分面计数（排除自身维度），0 张变灰不可选。
- * - 句尾提供 #tail 插槽（画廊在此接入搜索框）。
+ * - 「场景与物品」不属于相册条件，只有筛选弹窗有这一格，内容由 #scene 插槽提供。
  */
 import { computePosition, offset, shift, size, type Placement } from '@floating-ui/dom'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { dialogKeys } from '../../../composables/dialogKeys'
+import { conditionText } from '../../../utils/galleryConditions'
 import { playFlip, snapshotRects } from '../../../utils/flipMove'
 import {
   DIM_LABELS,
@@ -170,17 +177,18 @@ import {
   formatFocalChip,
   formatFolderChip,
   formatGearChip,
-  formatNameChip,
   formatOrientationChip,
   formatPlaceChip,
   formatSlotChip,
   hasDim,
+  nameConditions,
   removeCondition,
   removeDim,
   type SentenceDim,
 } from '../../../utils/filterSummary'
 import type { AlbumFacetsResult, PhotoFilter } from '../../../utils/suggestionsApi'
 import DateHeatmapPopover from './DateHeatmapPopover.vue'
+import ChoicePopover from './ChoicePopover.vue'
 import FocalPopover from './FocalPopover.vue'
 import FolderTreePopover from './FolderTreePopover.vue'
 import GearPopover from './GearPopover.vue'
@@ -199,12 +207,10 @@ const props = withDefaults(defineProps<{
   suggestedPlacesText?: string
   /** 打开地点浮层时默认切到哪个标签页 */
   placeDefaultTab?: 'tree' | 'groups'
-  /** 画廊开启：当前条件下没有成片时，「成片」块灰掉不可点 */
-  disableEmptyEdited?: boolean
   /** 条件变更时是否播放 FLIP 位移（对话框保持 true；画廊固定版式传 false） */
   flip?: boolean
-  /** 样式形态：dialog（AlbumFields 独立卡片）或 bar（嵌入画廊筛选栏） */
-  variant?: 'dialog' | 'bar'
+  /** 样式形态：dialog（AlbumFields 里的一句话）或 fields（画廊的筛选弹窗） */
+  variant?: 'dialog' | 'fields'
   ariaLabel?: string
 }>(), {
   facetsLoading: false,
@@ -212,12 +218,10 @@ const props = withDefaults(defineProps<{
   dateConnector: '收进',
   flip: true,
   variant: 'dialog',
-  disableEmptyEdited: false,
 })
 
 const emit = defineEmits<{
   (e: 'change', next: PhotoFilter): void
-  (e: 'open-dim', dim: SentenceDim | null): void
   (e: 'request-facets'): void
 }>()
 
@@ -235,9 +239,19 @@ function connectorOf(dim: SentenceDim, fallback: string): string {
 
 const filled = (dim: SentenceDim) => hasDim(props.filter, dim)
 
-const isEditedDisabled = computed(() =>
-  props.disableEmptyEdited && !filled('edited') && !!props.facets && props.facets.edited.yes === 0,
-)
+const FIELD_DIMS: SentenceDim[] = ['date', 'place', 'folder', 'gear', 'focal', 'slot', 'orientation', 'edited', 'raw']
+const dimLabel = (dim: SentenceDim) => dim === 'raw' ? ui('格式') : DIM_LABELS[dim]
+const fields = computed(() => props.variant !== 'fields' ? null
+  : FIELD_DIMS.map((dim) => ({ dim, label: dimLabel(dim), text: conditionText(props.filter, dim, props.facets) })))
+const editedOptions = computed(() => [
+  { value: undefined, label: ui('不限') },
+  { value: true, label: ui('只看成片'), count: props.facets?.edited.yes },
+  { value: false, label: ui('只看非成片'), count: props.facets?.edited.no },
+])
+const rawOptions = computed(() => [
+  { value: undefined, label: ui('不限') },
+  { value: true, label: ui('有 RAW'), count: props.facets?.raw },
+])
 
 function chipAria(dim: SentenceDim): string {
   if (dim === 'edited') return filled(dim) ? ui('只看成片，点击或按退格移除') : ui('添加成片条件')
@@ -258,7 +272,8 @@ function chipText(dim: SentenceDim): string {
     case 'orientation': return formatOrientationChip(f)
     case 'edited': return ui('成片')
     case 'raw': return DIM_LABELS.raw
-    case 'name': return (f.fileNames ?? []).map(formatNameChip).join('、')
+    case 'name':
+    case 'path': return nameConditions(f).filter((c) => c.dim === dim).map((c) => c.label).join('、')
   }
 }
 
@@ -278,11 +293,11 @@ function onRemoveDim(dim: SentenceDim) {
   applyNextFilter(removeDim(props.filter, dim))
 }
 
-/** 没有固定空位的条件块：只能移除，不能点开编辑。value 仅文件名，是那一个文字 */
-type ExtraChip = { key: string; dim: 'raw' | 'name'; label: string; value?: string }
+/** 没有固定空位的条件块：只能移除，不能点开编辑。value 仅 name、path，是那一个文字 */
+type ExtraChip = { key: string; dim: 'raw' | 'name' | 'path'; label: string; value?: string }
 const extraChips = computed<ExtraChip[]>(() => [
   ...(filled('raw') ? [{ key: 'raw', dim: 'raw' as const, label: DIM_LABELS.raw }] : []),
-  ...(props.filter.fileNames ?? []).map((x) => ({ key: `name:${x}`, dim: 'name' as const, label: formatNameChip(x), value: x })),
+  ...nameConditions(props.filter),
 ])
 
 function removeExtra(c: ExtraChip) {
@@ -305,15 +320,13 @@ let anchorRect: { x: number; y: number; width: number; height: number } | null =
 let lockedPlacement: Placement | null = null
 let popoverRo: ResizeObserver | null = null
 
-watch(openDim, (v) => emit('open-dim', v))
-
-// 焦距输入框通过 Teleport 挂在相册对话框外，需作为上层接收 Tab 和 Esc。
-const focalDialog = computed(() => props.variant === 'dialog' && openDim.value === 'focal')
-const focalKeys = dialogKeys(() => popoverEl.value, () => closePopover(true))
-watch(focalDialog, (open, _, onCleanup) => {
+// 浮层通过 Teleport 挂在对话框外，需作为上层接收 Tab 和 Esc。相册对话框里只有焦段有输入框要这样处理。
+const layered = computed(() => !!openDim.value && (props.variant === 'fields' || openDim.value === 'focal'))
+const layerKeys = dialogKeys(() => popoverEl.value, () => closePopover(true))
+watch(layered, (open, _, onCleanup) => {
   if (!open) return
-  focalKeys.open()
-  onCleanup(focalKeys.close)
+  layerKeys.open()
+  onCleanup(layerKeys.close)
 }, { flush: 'sync' })
 
 function readAnchorRect() {
@@ -390,8 +403,7 @@ function closePopover(restoreFocus = false) {
 }
 
 function onChipClick(dim: SentenceDim) {
-  if (dim === 'edited') {
-    if (isEditedDisabled.value) return
+  if (dim === 'edited' && !fields.value) {
     if (filled('edited')) onRemoveDim('edited')
     else applyNextFilter({ ...props.filter, edited: true })
     return
@@ -411,8 +423,8 @@ function onChipKey(e: KeyboardEvent, dim: SentenceDim) {
 }
 
 function onGlobalKey(e: KeyboardEvent) {
-  if (focalDialog.value) {
-    if (e.keyCode !== 229) focalKeys.onKey(e)
+  if (layered.value) {
+    if (e.keyCode !== 229) layerKeys.onKey(e)
     return
   }
   if (e.key === 'Escape' && openDim.value && !e.isComposing && e.keyCode !== 229) {
@@ -429,7 +441,7 @@ function onGlobalPointerDown(e: PointerEvent) {
   if (!t) return
   if (popoverEl.value?.contains(t)) return
   if (anchorEl?.contains(t)) return
-  if (t instanceof Element && t.closest('.app-tooltip')) return
+  if (t instanceof Element && t.closest('.app-tooltip, .cd-shell')) return // 浮层里打开的确认框也不算外面
   closePopover(false)
 }
 
@@ -482,13 +494,76 @@ html.dark .sf-sentence.is-dialog {
   background: rgba(255, 255, 255, 0.035);
 }
 
-.sf-sentence.is-bar {
-  /* 画廊筛选栏第一行：只放一句话条件，窄窗口下自然换行；第二行由搜索框独立占据 */
-  min-height: 30px;
-  row-gap: 8px;
-  column-gap: 6px;
-  line-height: 30px;
+/* 筛选弹窗：一项一格 */
+.sf-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 18px;
+}
+
+.sf-field {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  color: var(--p-muted);
   font-size: 15px;
+}
+
+/* 场景与物品单独占最后一行 */
+.sf-field.is-wide {
+  grid-column: 1 / -1;
+}
+
+.sf-value {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--p-line);
+  border-radius: 9px;
+  background: var(--sf-field, color-mix(in srgb, var(--p-text) 6%, transparent));
+  color: var(--p-text);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.sf-value:hover,
+.sf-value[aria-expanded='true'] {
+  border-color: color-mix(in srgb, var(--p-text) 35%, transparent);
+}
+
+.sf-value.is-set {
+  border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  color: var(--gold);
+}
+
+.sf-value:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.sf-value-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sf-value svg {
+  flex: none;
+  color: var(--p-muted);
+}
+
+@media (max-width: 800px) {
+  .sf-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .sf-seg {
@@ -508,11 +583,6 @@ html.dark .sf-sentence.is-dialog {
 
 .sf-tail {
   margin-left: 1px;
-}
-
-.sf-sentence.is-bar .sf-conn,
-.sf-sentence.is-bar .sf-tail {
-  font-size: 14px;
 }
 
 /* 条件块：浅底圆角，无边框和分隔线 */
@@ -537,12 +607,6 @@ html.dark .sf-sentence.is-dialog {
   transition: background-color 0.15s;
 }
 
-.sf-sentence.is-bar .sf-chip {
-  min-height: 28px;
-  padding: 0 11px;
-  font-size: 14px;
-}
-
 /* 空位：虚线外框的占位块，填上值后在原位变成实心条件块 */
 .sf-chip.is-empty {
   font-weight: 400;
@@ -557,11 +621,6 @@ html.dark .sf-sentence.is-dialog {
 .sf-chip-wrap.open .sf-chip.is-empty {
   color: var(--p-text);
   background: color-mix(in srgb, var(--p-text) 6%, transparent);
-}
-
-.sf-chip.is-disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 .sf-plus {
@@ -669,6 +728,23 @@ html.dark .fp-panel {
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.62);
 }
 
+/* 从画廊的筛选弹窗展开的，跟随画廊的中性灰 */
+.fp-panel.fp-bar {
+  --p-bg: var(--gray-panel);
+  --p-text: var(--gray-text);
+  --p-muted: var(--gray-muted);
+  --p-line: var(--gray-line);
+
+  background: var(--gray-panel);
+}
+
+html.dark .fp-panel.fp-bar {
+  --p-bg: var(--gray-panel);
+  --p-text: var(--gray-text);
+  --p-muted: var(--gray-muted);
+  --p-line: var(--gray-line);
+}
+
 .fp-err {
   margin: 0;
   font-size: 13px;
@@ -700,6 +776,7 @@ html.dark .fp-err {
   transform: translateY(-4px);
 }
 
+html[data-motion='low'] .sf-value,
 html[data-motion='low'] .sf-chip,
 html[data-motion='low'] .sf-chip-x,
 html[data-motion='low'] .fp-pop-enter-active,

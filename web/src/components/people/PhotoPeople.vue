@@ -11,7 +11,7 @@
           </button>
           <div v-if="f.ref === p.active.value" class="acts">
             <template v-if="f.personId">
-              <button type="button" class="act" @click="openPeople(f.personId)">{{ ui('查看人物') }}</button>
+              <button type="button" class="act" @click="personWindow = f.personId">{{ ui('查看人物') }}</button>
               <button type="button" class="act" :disabled="busy" @click="p.openPick(f)">{{ ui('移到…') }}</button>
               <button type="button" class="act" :disabled="busy" @click="p.split(f)">{{ ui('拆成新人物') }}</button>
               <button type="button" class="act" :disabled="busy" @click="p.reject(f)">{{ ui('移出') }}</button>
@@ -52,7 +52,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { openPeople } from '../../composables/settingsControl'
+import { personWindow } from '../../composables/settingsControl'
 import { ui } from '../../composables/uiText'
 import { displayError } from '../../locales/errors'
 import PersonAvatar from './PersonAvatar.vue'

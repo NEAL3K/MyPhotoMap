@@ -87,6 +87,7 @@ export function describeFilter(f) {
   if (f.folders?.length) parts.push(`文件夹 ${f.folders.join('、')}`)
   if (f.hasRaw) parts.push('有 RAW')
   if (f.fileNames?.length) parts.push(...f.fileNames.map((n) => `文件名含 ${n}`))
+  if (f.pathNames?.length) parts.push(...f.pathNames.map((n) => `文件名或文件夹含 ${n}`))
   return parts.join('，')
 }
 

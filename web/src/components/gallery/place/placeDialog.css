@@ -1,4 +1,4 @@
-/* 三个标签共用同一个窗口，尺寸只随视口改变。 */
+/* 「地点」：整页和从大图打开的窗口共用。整页的外框是 ToolPage，窗口的是 PlaceWindow。 */
 .pe-backdrop {
   position: fixed;
   inset: 0;
@@ -9,9 +9,7 @@
 }
 
 
-.pe-root {
-  /* 挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
-  font-family: var(--font-kaiti);
+.pe-window {
   position: relative;
   width: min(1560px, 94vw);
   height: min(948px, 92dvh);
@@ -20,8 +18,13 @@
   box-shadow: 0 24px 80px rgb(0 0 0 / 32%);
   display: flex;
   flex-direction: column;
-  outline: none;
   overscroll-behavior: contain;
+}
+
+.pe-root {
+  /* 窗口挂在 body 下，继承不到画廊页的字体，这里同样默认楷体 */
+  font-family: var(--font-kaiti);
+  outline: none;
   background: var(--pe-panel);
   color: var(--ui-text);
   font-size: var(--sd-fs-body);
@@ -50,6 +53,19 @@ html.dark .pe-root {
   --ui-border-accented: #46464b;
 }
 
+/* 整页时用四页共用的中性灰，边框和字色由 ToolPage 给 */
+html .pe-root.tool-page {
+  --pe-side: var(--page-side);
+  --pe-panel: var(--gray-bg);
+  --pe-hover: #ececec;
+  --pe-on: #dedede;
+}
+
+html.dark .pe-root.tool-page {
+  --pe-hover: #292929;
+  --pe-on: #383838;
+}
+
 .pe-top {
   position: relative;
   display: flex;
@@ -72,10 +88,18 @@ html.dark .pe-root {
 .pe-main {
   display: grid;
   flex: 1 1 auto;
-  /* 三个标签页的左栏同宽 */
-  grid-template-columns: clamp(224px, 20%, 310px) minmax(0, 1fr) clamp(272px, 22%, 348px);
+  /* 各页签的左栏同宽 */
+  grid-template-columns: clamp(250px, 20%, 310px) minmax(0, 1fr) clamp(272px, 22%, 348px);
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
+}
+
+.tool-page .pe-main {
+  height: 100%;
+}
+
+.tool-page .pe-side {
+  border-right: 1px solid var(--page-line);
 }
 
 /* ---- 通用小件 ---- */
@@ -116,7 +140,7 @@ html.dark .pe-root {
   border-radius: 6px;
   background: none;
   color: var(--ui-text-muted);
-  font-size: var(--sd-fs-body);
+  font-size: var(--pf-btn, var(--sd-fs-body));
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
@@ -195,7 +219,7 @@ html.dark .pe-root {
   outline: none;
   background: transparent;
   color: var(--ui-text-highlighted);
-  font-size: var(--sd-fs-body);
+  font-size: var(--pf-btn, var(--sd-fs-body));
 }
 
 .pe-search input::placeholder {
@@ -241,6 +265,7 @@ html.dark .pe-root {
   gap: 8px;
   min-height: 32px;
   padding: 0 10px;
+  font-size: var(--pf-btn, var(--sd-fs-body));
   cursor: pointer;
 }
 
@@ -344,7 +369,7 @@ html.dark .pe-root {
 
 .pe-gname {
   color: var(--ui-text-highlighted);
-  font-size: var(--sd-fs-body);
+  font-size: var(--pf-main, var(--sd-fs-body));
   font-weight: 600;
 }
 
@@ -454,11 +479,10 @@ html.dark .pe-root {
 .pe-mid {
   container-type: inline-size;
   position: relative;
-  background: var(--pe-panel);
-  display: flex;
-  flex-direction: column;
+  overflow: hidden;
   min-width: 0;
   min-height: 0;
+  background: var(--pe-panel);
 }
 
 .pe-root .pe-mid .pe-view {
@@ -609,7 +633,7 @@ html.dark .pe-root {
   gap: 10px;
   height: var(--v-seq-h);
   padding: 0 14px;
-  font-size: var(--sd-fs-body);
+  font-size: var(--pf-btn, var(--sd-fs-body));
   font-variant-numeric: tabular-nums;
 
 }
@@ -646,7 +670,7 @@ html.dark .pe-root {
   border-radius: 0 0 4px 4px;
   background: rgb(0 0 0 / 72%);
   color: #fff;
-  font-size: var(--sd-fs-cap);
+  font-size: var(--pf-badge, var(--sd-fs-cap));
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -736,7 +760,7 @@ html.dark .pe-root {
   border-radius: 7px;
   background: transparent;
   color: var(--ui-text);
-  font-size: var(--sd-fs-body);
+  font-size: var(--pf-main, var(--sd-fs-body));
   text-align: left;
   cursor: pointer;
 }
@@ -793,18 +817,10 @@ html.dark .pe-root {
 
 .pe-map {
   position: relative;
-  flex: none;
-  height: clamp(138px, 34dvh, 360px);
+  height: 100%;
   overflow: hidden;
-  border-radius: 10px;
   background: var(--ui-bg-accented);
   color: var(--ui-text-muted);
-}
-
-.pe-map.is-full {
-  flex: 1 1 auto;
-  height: auto;
-  margin: 12px;
 }
 
 .pe-root .pe-input {
@@ -932,15 +948,19 @@ html.dark .pe-root {
 }
 
 /* 实心主按钮（与图库对话框一致） */
-.pe-root .act-btn.primary {
+.pe-root.pe-root .act-btn.primary {
   border: 0;
   background: var(--ui-text-highlighted);
   color: var(--ui-bg);
 }
 
-.pe-root .act-btn.primary:hover:not(:disabled, [aria-disabled='true']) {
+.pe-root.pe-root.pe-root .act-btn.primary:hover {
   background: var(--ui-text-highlighted);
   color: var(--ui-bg);
+  filter: none;
+}
+
+.pe-root.pe-root .act-btn.primary:hover:not(:disabled, [aria-disabled='true']) {
   opacity: 0.88;
 }
 
@@ -1093,6 +1113,17 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
 
   .pe-top .seg-btn {
     min-width: 0;
+    padding-inline: clamp(4px, 6vw - 15px, 12px);
+    font-size: var(--sd-fs-body);
+    min-height: 32px;
+  }
+
+  .pe-top .seg {
+    height: 36px;
+  }
+
+  .pe-close {
+    right: 4px;
   }
 
   .pe-main {
@@ -1129,7 +1160,7 @@ html.dark .pe-toast { --g-float-bg: #2c2c30; --g-text: #f4f4f5; }
   }
 
   .pe-mid {
-    height: clamp(380px, 52dvh, 560px);
+    height: clamp(460px, 68dvh, 640px);
   }
 
   .pe-mid.is-map {
@@ -1167,51 +1198,153 @@ html[data-motion='low'] .pe-root .pe-icon {
   transition: none;
 }
 
-/* 地图和网格共用中栏，地图保留同一实例。 */
+/* ---- 地图铺满中间，照片像帘子一样盖在下半部。拖动时只改上沿的位置 --y ---- */
 .pe-map-frame {
-  position: relative;
-  flex: 0 0 43%;
-  margin: 12px 6px 0;
-}
-.pe-fill .pe-map-frame { flex-basis: 49%; }
-.pe-map-frame.expanded { flex: 1; margin-bottom: 12px; }
-.pe-map-frame .pe-map { height: 100%; }
-.pe-map-action {
   position: absolute;
-  z-index: 2;
-  padding: 0 12px;
-  min-height: 34px;
-  border: none;
-  border-radius: 9px;
-  color: var(--ui-text-highlighted);
+  inset: 0;
+}
+
+.pe-map-only {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
   background: var(--pe-panel);
-  box-shadow: 0 1px 6px #0003;
+  color: var(--ui-text-highlighted);
+  box-shadow: 0 1px 6px #0005;
   cursor: pointer;
 }
-.pe-expand { right: 10px; top: 10px; }
-.pe-near { bottom: 28px; left: 50%; transform: translateX(-50%); white-space: nowrap; }
-.pe-mid > .pe-count-row { height: 44px; }
+
+.pe-map-only:hover {
+  background: var(--pe-on);
+}
+
+.pe-map-only svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 正在查的那一块地图中间偏下 */
+.pe-near {
+  position: absolute;
+  left: 50%;
+  top: var(--y);
+  z-index: 2;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--pe-panel);
+  color: var(--ui-text-highlighted);
+  font-family: var(--font-kaiti);
+  font-size: var(--pf-btn, 14px);
+  white-space: nowrap;
+  box-shadow: 0 1px 6px #0003;
+  transform: translate(-50%, calc(-100% - 28px));
+  cursor: pointer;
+}
+
+.pe-map-only:focus-visible,
+.pe-near:focus-visible {
+  outline: 2px solid var(--ui-text-highlighted);
+  outline-offset: -2px;
+}
+
+/* 地图的标志和版权信息跟着帘子的上沿，始终看得见 */
+.pe-mid:not(.is-map) :is(.mapboxgl-ctrl-bottom-left, .mapboxgl-ctrl-bottom-right) {
+  top: var(--y);
+  bottom: auto;
+  transform: translateY(-100%);
+}
+
+.pe-curtain {
+  position: absolute;
+  inset: var(--y) 0 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px 14px 0 0;
+  background: var(--pe-panel);
+  box-shadow: 0 -6px 18px #0005;
+}
+
+.pe-bar {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: 18px;
+  outline: none;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+/* 好按：上下各多出一点 */
+.pe-bar::before {
+  content: '';
+  position: absolute;
+  inset: -10px 0 -4px;
+}
+
+.pe-bar i {
+  width: 56px;
+  height: 5px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ui-text-highlighted) 38%, transparent);
+  transition: width 0.15s ease, background-color 0.15s ease;
+}
+
+.pe-bar:is(:hover, :focus-visible) i,
+.pe-mid.dragging .pe-bar i {
+  width: 88px;
+  background: var(--sg-accent);
+}
+
+.pe-mid.glide :is(.pe-curtain, .pe-near, .ts-legend, .mapboxgl-ctrl-bottom-left, .mapboxgl-ctrl-bottom-right) {
+  transition: top 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html[data-motion='low'] .pe-mid.glide :is(.pe-curtain, .pe-near, .ts-legend, .mapboxgl-ctrl-bottom-left, .mapboxgl-ctrl-bottom-right),
+html[data-motion='low'] .pe-bar i {
+  transition: none;
+}
+
+.pe-curtain > .pe-count-row {
+  gap: 16px;
+  height: 50px;
+  padding: 0 16px 6px;
+}
+
 .pe-grid {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  padding: 0 6px 12px;
-  align-content: start;
+  padding: 0 4px 0 14px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
 }
-@container (min-width: 540px) { .pe-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@container (min-width: 730px) { .pe-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-.pe-tile { position: relative; aspect-ratio: 1; }
+
+.pe-tile { position: absolute; }
 .pe-select-photo, .pe-zoom {
   position: absolute;
   border: 0;
   padding: 0;
   background: #171719;
   color: white;
-  border-radius: 8px;
+  border-radius: var(--card-radius, 3px);
   cursor: pointer;
   overflow: hidden;
 }
@@ -1268,3 +1401,102 @@ html[data-motion='low'] .pe-root .pe-icon {
 }
 .pe-gname-line { display: flex; align-items: center; gap: 5px; }
 .pe-change { flex: none; max-width: 60%; line-height: 1.2; font-size: var(--sd-fs-cap); color: var(--pe-gold); }
+
+/* 宽窗口的整页：两边按放大后的字号加宽 */
+@media (min-width: 1700px) {
+  .tool-page .pe-main {
+    grid-template-columns: 388px minmax(0, 1fr) 465px;
+  }
+
+  .tool-page .pe-side {
+    gap: 12px;
+    padding: 15px 7px 0 15px;
+  }
+
+  .tool-page .pe-right {
+    gap: 12px;
+    padding: 15px;
+  }
+
+  .tool-page :is(.pe-search, .pe-select, .pe-input) {
+    height: 45px;
+  }
+
+  .tool-page .pe-search input {
+    padding: 0 13px;
+  }
+
+  .tool-page .pe-only {
+    gap: 10px;
+    min-height: 40px;
+    padding: 0 12px;
+  }
+
+  .tool-page .pe-only input {
+    width: 20px;
+    height: 20px;
+  }
+
+  .tool-page .pe-gsec {
+    contain-intrinsic-size: auto calc(var(--rows) * 103px + 58px);
+  }
+
+  .tool-page .pe-gsec-title {
+    padding-inline: 13px;
+  }
+
+  .tool-page .pe-gitem {
+    gap: 17px;
+    padding: 11px 13px;
+  }
+
+  .tool-page .pe-gitem + .pe-gitem {
+    margin-top: 6px;
+  }
+
+  .tool-page .pe-gthumb {
+    width: 75px;
+    height: 75px;
+  }
+
+  .tool-page .pe-cand {
+    min-height: 43px;
+    padding: 5px 5px 5px 13px;
+  }
+
+  .tool-page .pe-cand-row .pe-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .tool-page .pe-cand-row .pe-icon,
+  .tool-page .pe-star-gap {
+    width: 42px;
+  }
+
+  .tool-page .pe-original button:first-child {
+    height: 40px;
+  }
+
+  .tool-page :is(.pe-originals > span, .pe-center-title) {
+    line-height: 40px;
+  }
+
+  .tool-page .pe-center input {
+    font-size: var(--pf-btn);
+  }
+
+  .tool-page .pe-save {
+    min-height: 48px;
+    font-size: var(--pf-btn);
+  }
+
+  .tool-page .pe-save-mode .rm-btn {
+    height: 48px;
+  }
+
+  .tool-page .pe-check {
+    width: 22px;
+    height: 22px;
+  }
+}

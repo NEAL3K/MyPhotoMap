@@ -34,6 +34,7 @@ export const FILTER_QUERY_KEYS = [
   'edited',
   'raw',
   'file',
+  'name',
 ] as const
 
 const FOCAL_BAND_SET = new Set<FocalBandKey>(['ultra', 'wide', 'standard', 'mid-tele', 'tele'])
@@ -154,6 +155,7 @@ export function encodeFilterQuery(filter: PhotoFilter | null | undefined): Recor
   else if (f.edited === false) q.edited = '0'
   if (f.hasRaw) q.raw = '1'
   putList('file', f.fileNames)
+  putList('name', f.pathNames)
   return q
 }
 
@@ -269,9 +271,11 @@ export function decodeFilterQuery(query: QueryRecord): PhotoFilter {
   if (toStrings(query.raw)[0] === '1') f.hasRaw = true
 
   // 超过服务端长度上限的值忽略；只差大小写的算同一项（与服务端一致）
-  const names = toStrings(query.file).filter((x) => x.length <= 255)
-  const fileNames = names.filter((x, i) => names.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i)
-  if (fileNames.length) f.fileNames = fileNames
+  for (const [key, field] of [['file', 'fileNames'], ['name', 'pathNames']] as const) {
+    const all = toStrings(query[key]).filter((x) => x.length <= 255)
+    const names = all.filter((x, i) => all.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i)
+    if (names.length) f[field] = names
+  }
 
   return f
 }

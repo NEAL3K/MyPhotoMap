@@ -89,6 +89,8 @@ export type PhotoFilter = {
   hasRaw?: true
   /** 文件名包含的文字（含扩展名，不分大小写，多个之间为「并且」） */
   fileNames?: string[]
+  /** 文件名或所在文件夹的名字包含的文字（文件夹从图库自己的那一层算起），其余同 fileNames */
+  pathNames?: string[]
 }
 
 export type Draft = {
@@ -182,8 +184,8 @@ export type BriefPhoto = {
   localDay: string | null
 }
 
-export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'raw' | 'name'
-/** value 仅文件名：要去掉的是哪一个文件名条件 */
+export type FacetDimKey = 'date' | 'place' | 'gear' | 'focal' | 'slot' | 'orientation' | 'edited' | 'folder' | 'raw' | 'name' | 'path'
+/** value 仅 name、path：要去掉的是哪一个文字 */
 export type ZeroHint = { dim: FacetDimKey; label: string; count: number; value?: string }
 export type ZeroPairHint = { dims: [FacetDimKey, FacetDimKey]; labels: [string, string]; count: number; values?: [string | undefined, string | undefined] }
 export type StaleFilterField =
@@ -204,6 +206,7 @@ export type StaleFilterField =
   | 'orientations'
   | 'hasRaw'
   | 'fileNames'
+  | 'pathNames'
 export type StaleFilterValue = {
   dim: FacetDimKey
   field: StaleFilterField

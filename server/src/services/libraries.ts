@@ -12,13 +12,14 @@ import { recomputeSequenceGroups } from './sequenceGroups'
 import { assignPlaceGroups, resolvePhotos, geocodePendingGroups, newGeocodeState, queueOf, PENDING_SQL, type GeocodeQueue } from './places'
 import type { GeoError } from './geoErrors'
 import { getApiUsage } from './apiUsage'
-import { getLibraryStorage, getMissingThumbIds, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
+import { getLibraryStorage, invalidateLibraryStorage, type CacheCounts } from './libraryStorage'
 import { keyOf as libraryKeyOf, deleteLibrarySettings, getLastScanAt, getLibrarySettingsState, type LibrarySettingsState } from './librarySettings'
 import { resolveExistingLibraryRoot } from './libraryRoot'
+import { libraryCovers, type LibraryCover } from './libraryCovers'
 import { deleteScanErrors, getScanErrorCount } from './scanErrors'
 import { enqueueTask, listTasks, type TaskInfo } from './tasks'
 import { previewEligibleSql } from './screenPreview'
-import { DAY_SQL, TAKEN_SQL } from './photoFilter'
+import { DAY_SQL } from './photoFilter'
 import { usesAmap } from './region'
 import { folderDisplayName, samePath } from '../utils/folderPath'
 
@@ -40,7 +41,7 @@ export type LibraryInfo = LibrarySettingsState & {
   placeBuckets: PlaceBucket[]
   lastScanAt: string | null
   scanErrorCount: number
-  covers: { id: string; thumbnailUrl: string }[]
+  covers: LibraryCover[]
   /** 正在扫描（或排队）、还没有照片入库的新图库：只有占位，张数都是 0 */
   pending: boolean
 }
@@ -75,33 +76,6 @@ function placeBucketsByRoot(): Map<string | null, PlaceBucket[]> {
     for (const root of roots) byRoot.set(root, [...(byRoot.get(root) ?? []), b])
   }
   return byRoot
-}
-
-// 贪心挑 4 张尽量不相似的成片（日、地点组都不同优先）
-function pickDiverse(cands: any[]): { id: string; thumbnailUrl: string }[] {
-  const day = (c: any) => (c.dateTaken ? String(c.dateTaken).slice(0, 10) : '')
-  const picked: any[] = []
-  const used = new Set<any>()
-  const take = (c: any) => {
-    picked.push(c)
-    used.add(c)
-  }
-  // 地点组为 NULL 视为各不相同
-  const sameGroup = (a: any, b: any) => a.placeGroupId != null && a.placeGroupId === b.placeGroupId
-  for (const c of cands) {
-    if (picked.length >= 4) break
-    if (picked.every((p) => day(p) !== day(c) && !sameGroup(p, c))) take(c)
-  }
-  for (const c of cands) {
-    if (picked.length >= 4) break
-    if (used.has(c)) continue
-    if (picked.every((p) => day(p) !== day(c) || !sameGroup(p, c))) take(c)
-  }
-  for (const c of cands) {
-    if (picked.length >= 4) break
-    if (!used.has(c)) take(c)
-  }
-  return picked.map((c) => ({ id: c.id, thumbnailUrl: c.thumbnailUrl }))
 }
 
 export type RemoveLibraryResult = {
@@ -248,49 +222,7 @@ export async function listLibraries(): Promise<LibraryInfo[]> {
     FROM photos GROUP BY scanRoot
   `).all() as any[]
 
-  // 缩略图文件不在的照片做封面会是裂图
-  const noThumb = JSON.stringify(getMissingThumbIds())
-
-  const coverRows = db.prepare(`
-    SELECT scanRoot AS root, id, thumbnailUrl FROM (
-      SELECT scanRoot, id, thumbnailUrl,
-        ROW_NUMBER() OVER (
-          PARTITION BY scanRoot
-          ORDER BY (dateTaken IS NULL), ${TAKEN_SQL('photos')} DESC, id
-        ) AS rn
-      FROM photos WHERE id NOT IN (SELECT value FROM json_each(?))
-    ) WHERE rn <= 4 ORDER BY root, rn
-  `).all(noThumb) as any[]
-
-  const coverMap = new Map<string | null, { id: string; thumbnailUrl: string }[]>()
-  for (const r of coverRows) {
-    const list = coverMap.get(r.root) ?? []
-    list.push({ id: r.id, thumbnailUrl: r.thumbnailUrl })
-    coverMap.set(r.root, list)
-  }
-
-  // 成片候选：每库按时间取前 200 张，成片不少于 4 张时贪心挑不相似的 4 张
-  const editedRows = db.prepare(`
-    SELECT scanRoot AS root, id, thumbnailUrl, dateTaken, placeGroupId FROM (
-      SELECT scanRoot, id, thumbnailUrl, dateTaken, placeGroupId,
-        ROW_NUMBER() OVER (
-          PARTITION BY scanRoot
-          ORDER BY (dateTaken IS NULL), ${TAKEN_SQL('photos')} DESC, id
-        ) AS rn
-      FROM photos WHERE isFinal = 1 AND id NOT IN (SELECT value FROM json_each(?))
-    ) WHERE rn <= 200 ORDER BY root, rn
-  `).all(noThumb) as any[]
-  const editedMap = new Map<string | null, any[]>()
-  for (const r of editedRows) {
-    const l = editedMap.get(r.root) ?? []
-    l.push(r)
-    editedMap.set(r.root, l)
-  }
-  for (const [root, cands] of editedMap) {
-    if (cands.length < 4) continue
-    coverMap.set(root, pickDiverse(cands))
-  }
-
+  const coverMap = libraryCovers(stats.map((s) => s.root ?? null))
   const bucketMap = placeBucketsByRoot()
 
   const list: LibraryInfo[] = await Promise.all(stats.map(async (s) => {

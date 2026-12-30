@@ -1,5 +1,5 @@
 <template>
-  <div class="settings-dialog lib-overlay ai-overlay" v-on="overlay">
+  <div class="settings-dialog btn-scope ai-overlay" v-on="overlay">
     <div ref="panel" class="ai-panel" role="dialog" aria-modal="true" :aria-label="ui('AI 分析')" tabindex="-1" @focusin="keys.remember" @keydown="shortcut">
       <header>
         <h2>{{ ui('AI 分析') }}</h2>
@@ -28,7 +28,7 @@
             <span v-if="faces?.switching" class="ai-muted">{{ ui('分析完成后切换') }}</span>
             <span v-else-if="(!faces || faces.mt) && people?.total" class="ai-muted">{{ ui('已分析 {0} / {1} 张', people.analysed, people.total) }}</span>
             <button type="button" class="act-btn" :aria-label="ui('识别服务')" @click="close(); openSettings('people', 'address')">{{ ui('识别服务') }}</button>
-            <button type="button" class="act-btn" :aria-label="ui('打开人物')" @click="close(); openPeople()">{{ ui('打开人物') }}</button>
+            <button type="button" class="act-btn" :aria-label="ui('打开人物')" @click="openPeople()">{{ ui('打开人物') }}</button>
           </div>
           <template v-if="task !== 'facial-recognition' || faces">
             <p v-if="statusError" class="ai-error" role="alert">{{ statusError }}</p>

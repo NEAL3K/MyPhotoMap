@@ -1,6 +1,5 @@
 <template>
   <div class="page" :inert="!!viewerId">
-    <PageTopBar v-model:mapTheme="mapTheme" v-model:lang="lang" :title="ui('世界足迹')" :cosmos="onDarkBasemap || !token" :day-clip-path="dayClip" />
     <main class="main">
       <!-- 与宇宙同色的铺底：加载密钥前及地图容器渐显过程中都不会露出页面底色 -->
       <div class="backdrop" aria-hidden="true"></div>
@@ -26,6 +25,7 @@
         :style="{ left: `${hovered.x}px`, top: `${hovered.y}px` }">{{ lightLabel(hovered.light) }}</div>
     </main>
     <PhotoViewer v-model:photo-id="viewerId" :photos="viewerPhotos" />
+    <MapLangSwitch v-if="token" v-model="lang" />
     <GlobeLayerSwitch v-if="token" v-model:basemap="layers.basemap" v-model:terrain3d="layers.terrain3d" />
     <GlobeIntroDebug v-if="token" v-model="introParams" v-model:layers="layers" :low-motion="motionLow" @replay="replayIntro" @reset="resetIntroParams" />
   </div>
@@ -46,7 +46,6 @@ import { mapPhotoList, reconcileSelection, viewerAfterScan } from '../utils/mapP
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useMapCommon } from '../composables/useMapCommon'
-import { useNavStyle } from '../composables/navStyle'
 import { bubbleMarker, photosToMarkers, type PhotoMarker } from '../utils/clustering'
 import { clusterByGrid, type ScreenNode } from '../utils/screenCluster'
 import { bubbleGroup, createBubblePreview, sharedPlace, startPhoto, type Bubble } from '../utils/mapBubblePreview'
@@ -57,7 +56,6 @@ import {
   NIGHT_RELIEF_SOURCE, NIGHT_RELIEF_SOURCE_ID,
   buildLights, lightLabel, lightsGeoJSON, lightsOpacity, lightsShare, type NightLight,
 } from '../utils/nightLights'
-import { computeNavDayClip } from '../utils/globeEdge'
 import { useMotion } from '../composables/motion'
 import { useMapboxToken } from '../composables/mapboxToken'
 import { useMapWithToken } from '../composables/useMapWithToken'
@@ -69,9 +67,9 @@ import {
   startIntroTargetSession, zoomForGlobeRatio, type IntroParams, type IntroTarget, type IntroTargetSession,
 } from '../utils/globeIntro'
 import { OCCLUDED_OPACITY, loadLayers, occlusionWanted, saveLayers, type GlobeLayers } from '../utils/globeLayers'
-import PageTopBar from '../components/PageTopBar.vue'
 import GlobeIntroDebug from '../components/map/GlobeIntroDebug.vue'
 import GlobeLayerSwitch from '../components/map/GlobeLayerSwitch.vue'
+import MapLangSwitch from '../components/map/MapLangSwitch.vue'
 import MapNoKeyState from '../components/map/MapNoKeyState.vue'
 
 const mapEl = ref<HTMLDivElement | null>(null)
@@ -83,12 +81,10 @@ let bubbles: PhotoMarker[] = []
 // 每张照片在单位球上的坐标，用于判断它是否在地球背面
 let markersEcef = new Float64Array(0)
 const { colorMode, mapTheme, lang, applyStyle, applyFog, applyTerrain, switchBasemap, setupMapWatchers, createMapboxMap } = useMapCommon()
-const { navStyle } = useNavStyle()
 
 const CLUSTER_PX = 50 // 两个气泡中心在屏幕上小于这个距离就合并
 const VIEW_BUFFER = 120 // 视口四周多算的缓冲，拖动时边缘的气泡不会突然冒出来
 const GLOBE_MAX_ZOOM = 6 // 达到这个缩放后 Globe 已过渡成平面，不再有背面
-const NAV_HEIGHT = 76 // 顶栏（曝光标尺）高度，与 RulerNav 一致
 const DEG = Math.PI / 180
 const INTERRUPT_EVENTS = ['pointerdown', 'mousedown', 'touchstart', 'wheel'] as const // 这些操作一发生就打断入场
 
@@ -126,7 +122,8 @@ const moveWithThemeLocked = (move: (m: mapboxgl.Map) => void, keyboard = false) 
     if (mapTheme.value !== themeAtStart) applyStyle(m)
     // moveend 的常规监听已按最新指针位置选好完整的光圈。
     if (reveal.pending) {
-      if (!ring.value || document.elementFromPoint(ring.value.x, ring.value.y) !== m.getCanvas()) {
+      const { left, top } = m.getCanvas().getBoundingClientRect()
+      if (!ring.value || document.elementFromPoint(left + ring.value.x, top + ring.value.y) !== m.getCanvas()) {
         reveal.cancel()
         clearHover()
       } else reveal.land()
@@ -236,8 +233,6 @@ let lastViewed: string | null = null
 // 切底图是整体换样式；换样式（以及切语言重建地图）会丢掉地形与雾效，所以 style.load 后统一按当前状态重新挂上。
 
 const layers = ref<GlobeLayers>(loadLayers())
-// 卫星影像和夜景整体偏暗，顶栏不再跟着地球边缘分日间深色 / 宇宙浅色两层，日夜都用浅色字
-const onDarkBasemap = computed(() => layers.value.basemap !== 'standard')
 const onNight = computed(() => layers.value.basemap === 'night')
 watch(layers, (l) => saveLayers(l), { deep: true })
 
@@ -485,10 +480,10 @@ function clearHover() {
 }
 const card = computed(() => {
   const { x, y, group, touch } = ring.value!
-  return {
-    ...ringCardPosition({ x, y }, innerWidth, innerHeight, NAV_HEIGHT),
-    ...spotCard(group), touch,
-  }
+  // 光圈用地图里的坐标，卡片挂在 body 上，要加上地图左边的导航宽度
+  const { left, top, width, height } = map!.getCanvas().getBoundingClientRect()
+  const at = ringCardPosition({ x, y }, width, height)
+  return { ...at, x: left + at.x, y: top + at.y, ...spotCard(group), touch }
 })
 const near = (m: mapboxgl.Map) => lightsShare(m.getZoom(), motionLow.value) < 0.5
 function visibleHits(m: mapboxgl.Map): Hit[] {
@@ -496,11 +491,12 @@ function visibleHits(m: mapboxgl.Map): Hit[] {
   const behind = makeBehindTest(m)
   const camera = layers.value.terrain3d && m.getPitch() > 0
     ? m.getFreeCameraOptions().position?.toLngLat() : null
+  const { clientWidth: W, clientHeight: H } = m.getCanvas()
   const hits: Hit[] = []
   for (const light of spot ? spots : lights) {
     if (behind?.(...toEcef(...light.lngLat))) continue
     const p = m.project(light.lngLat)
-    if (!(p.x >= 0 && p.x < innerWidth && p.y >= 0 && p.y < innerHeight)) continue
+    if (!(p.x >= 0 && p.x < W && p.y >= 0 && p.y < H)) continue
     // 与 Mapbox Marker 相同，从屏幕反投影到最近地表，排除山后的点。
     if (camera && camera.distanceTo(m.unproject(p)) < camera.distanceTo(mapboxgl.LngLat.convert(light.lngLat)) * 0.9) continue
     hits.push({ light, x: p.x, y: p.y, spot })
@@ -635,32 +631,6 @@ function activate(hit: Hit, event?: MouseEvent) {
     }
   }, keyboard)
 }
-
-// —— 日间顶栏随地球边缘局部遮罩 ——
-
-// 只有日间 + 曝光标尺 + 标准底图需要；夜间、卫星和夜景底图（顶栏统一用宇宙配色）与其它顶栏不算
-const clipWanted = () => !!token.value && mapTheme.value === 'day' && navStyle.value === 'ruler' && !onDarkBasemap.value
-// 地图未就绪时默认初始视角（zoom 1.5）顶栏全在宇宙里
-const dayClip = ref<string | null>(clipWanted() ? 'inset(100%)' : null)
-let clipDirty = true
-
-const updateClip = () => {
-  clipDirty = false
-  if (!map || !clipWanted()) { dayClip.value = clipWanted() ? 'inset(100%)' : null; return }
-  const next = computeNavDayClip(map, { width: map.getCanvas().clientWidth, height: NAV_HEIGHT })
-  if (next !== dayClip.value) dayClip.value = next
-}
-// 相机任何变化（拖动 / 缩放 / 倾斜 / 旋转 / 投影过渡）都会触发 move；只标脏，
-// 在地图自己的 render 帧里统一算一次：每帧最多一次，且与地图画面同帧，不落后一帧
-const markClip = () => { clipDirty = true }
-const flushClip = () => { if (clipDirty && clipWanted()) updateClip() }
-
-watch([token, mapTheme, navStyle, onDarkBasemap], () => {
-  if (!clipWanted()) { dayClip.value = null; return }
-  clipDirty = true
-  if (map) map.triggerRepaint()
-  else updateClip()
-})
 
 // —— 入场动画 ——
 //
@@ -803,7 +773,6 @@ const onMapReady = async (m: mapboxgl.Map) => {
   applyTerrain(m, layers.value)
   mountLights(m)
   syncOcclusion()
-  updateClip()
   const loaded = loadLocations().then(() => { if (map === m) computeAndUpdate() })
   if (introPhase !== 'waiting' || !targetSession) { await loaded; return }
   const target = await pickIntroTarget(targetSession)
@@ -820,12 +789,6 @@ const bindMap = (m: mapboxgl.Map) => {
   m.on('moveend', onCameraStop)
   m.on('moveend', refreshQueue.settled)
   m.on('moveend', prepareKeyboard)
-  m.on('move', markClip)
-  m.on('zoom', markClip)
-  m.on('pitch', markClip)
-  m.on('rotate', markClip)
-  m.on('resize', markClip)
-  m.on('render', flushClip)
   m.on('dragstart', cancelIntro)
   // Mapbox 在同一次 touchstart 分发中识别双击。气泡自己处理第二次点按，
   // 仅跳过这次双击识别，不拦截地图拖动、双指缩放或浏览器生成的 click。
@@ -860,7 +823,8 @@ const bindMap = (m: mapboxgl.Map) => {
     touch = false
     if (!onNight.value) return
     if (e.buttons && document.elementFromPoint(e.clientX, e.clientY) !== canvas) return clearHover()
-    pointAt({ x: e.clientX, y: e.clientY })
+    const { left, top } = canvas.getBoundingClientRect()
+    pointAt({ x: e.clientX - left, y: e.clientY - top })
   })
   canvas.addEventListener('pointerleave', () => { if (!touch) clearHover() })
   canvas.addEventListener('pointercancel', () => { if (!touch) clearHover() })
@@ -1026,7 +990,7 @@ const initMap = (tok: string) => {
   map = createMapboxMap(mapboxgl, mapEl.value, lang.value, { basemap: layers.value.basemap })
   bindMap(map)
 
-  // 由于容器改为 position: fixed + 100vh，初始化后主动触发一次尺寸同步
+  // 容器是绝对定位，初始化后主动触发一次尺寸同步
   try { requestAnimationFrame(() => { try { map?.resize() } catch {} }) } catch {}
 
   // 与地图样式加载并行解析目标位置，样式就绪时通常已经有结果
@@ -1085,25 +1049,24 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.page { min-height: 100%; background: #0a1122; /* 与宇宙同色，入场渐显前后都不闪白 */ }
-.main { padding-top: 64px; background: transparent; /* 让文本内容不被固定顶栏遮住，且不遮盖地图 */ }
+.page { position: relative; height: 100vh; overflow: hidden; background: #0a1122; /* 与宇宙同色，入场渐显前后都不闪白 */ }
+/* 地图铺满导航右边。地图、光圈和光点都以这里的左上角为原点 */
+.main { position: absolute; inset: 0 0 0 var(--nav-w); }
 .backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 0;
   background: #0a1122;
 }
 .map {
-  position: fixed;
-  inset: 0; /* top:0; right:0; bottom:0; left:0; */
-  width: 100%;
-  height: 100vh; /* 地图铺满整个视口，确保顶栏背后有内容可被模糊 */
+  position: absolute;
+  inset: 0;
   z-index: 0;
 }
 /* 入场期间气泡先隐藏，镜头落稳后柔和浮现；作用在气泡外壳的子元素上，不与 Mapbox 自己设置的遮挡透明度冲突 */
 .map :deep(.map-marker > *) { transition: opacity 0.8s ease; }
 .light-ring {
-  position: fixed; top: 0; left: 0; pointer-events: none;
+  position: absolute; top: 0; left: 0; pointer-events: none;
   border-radius: 50%;
   /* 局部提高底图对比度并偏暖，沿用原有道路，不重绘瓦片。亮点另在上方绘制。 */
   backdrop-filter: brightness(1.8) contrast(1.15) sepia(55%);
@@ -1120,12 +1083,12 @@ onBeforeUnmount(() => {
 html[data-motion='low'] .light-ring { transition: none; }
 @media (prefers-reduced-motion: reduce) { .light-ring { transition: none; } }
 .lit-spot {
-  pointer-events: none; position: fixed; width: 4px; height: 4px; transform: translate(-50%, -50%);
+  pointer-events: none; position: absolute; width: 4px; height: 4px; transform: translate(-50%, -50%);
   border-radius: 50%; background: #fff8dc; box-shadow: 0 0 5px 2px #ffd482, 0 0 12px 4px #ffa23288;
 }
-.spot-key { position: fixed; transform: translate(-50%, -50%); width: 16px; height: 16px; border: none; border-radius: 50%; background: transparent; pointer-events: none; }
+.spot-key { position: absolute; transform: translate(-50%, -50%); width: 16px; height: 16px; border: none; border-radius: 50%; background: transparent; pointer-events: none; }
 .spot-key:focus-visible { outline: 2px solid white; }
-.light-tip { transform: translate(-50%, calc(-100% - 14px)); animation: none; white-space: nowrap; }
+.light-tip { position: absolute; transform: translate(-50%, calc(-100% - 14px)); animation: none; white-space: nowrap; }
 .map.markers-hidden :deep(.map-marker > *) { opacity: 0; transition: none; }
 .map.markers-hidden :deep(.map-marker) { pointer-events: none !important; visibility: hidden; }
 html[data-motion='low'] .map :deep(.map-marker > *) { transition: none; }

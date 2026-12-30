@@ -1,6 +1,6 @@
 <template>
   <section class="pe-mid is-map">
-    <div ref="mapHost" class="pe-map is-full"></div>
+    <div ref="mapHost" class="pe-map"></div>
   </section>
 
   <section class="pe-right pe-favorite">
@@ -206,13 +206,14 @@ usePlaceMap(mapHost, () => {
   const d = draft.value
   if (!d) {
     const at = home.value ?? props.groups[0]
-    return at ? { key: 'fav:none', point: { lat: at.lat, lng: at.lng }, pin: false, draggable: false } : null
+    return at ? { key: 'fav:none', point: { lat: at.lat, lng: at.lng }, pin: false, draggable: false, bare: true } : null
   }
   return {
     key: `fav:${props.favorite?.id ?? 'new'}:${serial.value}`,
     point: { lat: d.lat, lng: d.lng },
     radius: d.radius,
     draggable: true,
+    bare: true,
     dots: points.value,
     original: props.favorite && (props.favorite.lat !== d.lat || props.favorite.lng !== d.lng) ? props.favorite : undefined,
     onMove: (p) => { if (draft.value) Object.assign(draft.value, p) },

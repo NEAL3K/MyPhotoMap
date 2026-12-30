@@ -5,6 +5,7 @@ import { cleanOrphanCache, getLibraryStorage, invalidateLibraryStorage, OrphanCl
 import { FEATURE_KEYS, getLibrarySettingsState, setFeatureDisabled, setFeaturesDisabledBatch, setPreviewMode, setPreviewModesBatch, type FeatureKey, type PreviewMode } from '../services/librarySettings'
 import { libraryScopeKey } from '../services/libraryRoot'
 import { estimateOnDemandEviction, evictOnDemandPreviews } from '../services/screenPreview'
+import { clearLibraryCovers, COVER_LAYOUTS, COVER_SLOTS, getCoverLayout, pinLibraryCover, setCoverLayout, type CoverLayout } from '../services/libraryCovers'
 import { requireToken } from '../middleware/auth'
 import { broadcastEvent, broadcastLibraryChanged } from '../services/websocket'
 import { listScanErrors, revealScanError } from '../services/scanErrors'
@@ -33,7 +34,7 @@ function parseGeocodeBody(body: any): { root: string | null; mode: GeocodeMode }
 // 列出所有图库及统计
 librariesRouter.get('/', async (_req, res) => {
   try {
-    res.json({ libraries: await listLibraries() })
+    res.json({ libraries: await listLibraries(), coverLayout: getCoverLayout() })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }
@@ -67,6 +68,49 @@ librariesRouter.get('/maint-summary', (_req, res) => {
   try {
     const items = listLibraryMaintSummary()
     res.json({ items, countedAt: getLibraryStorage().snapshot?.startedAt ?? null })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 封面选一张照片，放进某一格（slot 从 0 开始，0 是大的那张）
+librariesRouter.put('/cover', requireToken, (req, res) => {
+  const p = parseRoot(req.body)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  const { slot, photoId } = req.body
+  if (!Number.isInteger(slot) || slot < 0 || slot >= COVER_SLOTS || typeof photoId !== 'string' || !photoId) {
+    return res.status(400).json({ error: '缺少 slot 或 photoId' })
+  }
+  try {
+    if (!pinLibraryCover(p.root, slot, photoId)) return res.status(404).json({ error: '这张照片不在这个图库里' })
+    res.json({ ok: true })
+    broadcastEvent({ type: 'libraries-changed' })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 封面改回自动挑选：去掉这个图库选过的全部照片
+librariesRouter.delete('/cover', requireToken, (req, res) => {
+  const p = parseRoot(req.body)
+  if ('error' in p) return res.status(400).json({ error: p.error })
+  try {
+    clearLibraryCovers(p.root)
+    res.json({ ok: true })
+    broadcastEvent({ type: 'libraries-changed' })
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || String(e) })
+  }
+})
+
+// 封面的排法，所有图库共用
+librariesRouter.put('/cover-layout', requireToken, (req, res) => {
+  const layout = req.body?.layout as CoverLayout
+  if (!COVER_LAYOUTS.includes(layout)) return res.status(400).json({ error: `layout 必须是 ${COVER_LAYOUTS.join('、')} 之一` })
+  try {
+    setCoverLayout(layout)
+    res.json({ ok: true, layout })
+    broadcastEvent({ type: 'libraries-changed' })
   } catch (e: any) {
     res.status(500).json({ error: e?.message || String(e) })
   }

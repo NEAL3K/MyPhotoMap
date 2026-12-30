@@ -85,11 +85,11 @@ defineExpose({
 }
 
 .people {
-  --avatar: 112px;
+  --avatar: var(--people-avatar, 112px);
   --g-accent: var(--sg-accent);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 14px 8px;
+  grid-template-columns: repeat(auto-fill, minmax(var(--people-cell, 136px), 1fr));
+  gap: var(--people-gap, 14px 8px);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -149,7 +149,7 @@ defineExpose({
 .mark {
   position: absolute;
   top: 4px;
-  left: calc(50% - 64px);
+  left: calc(50% - var(--people-avatar, 112px) / 2 - 8px);
   width: 40px;
   height: 40px;
   padding: 0;

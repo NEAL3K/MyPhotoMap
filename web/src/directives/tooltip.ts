@@ -100,6 +100,8 @@ function applyContent(host: HTMLElement) {
   if (!st || !bubble) return
   bubble.textContent = st.text
   bubble.classList.toggle('tooltip-dark', st.dark)
+  // 人物、选片夹、地点、图库页里的提示跟着页面的字号
+  bubble.classList.toggle('page-text', !!host.closest('.page-text'))
 }
 
 async function show(host: HTMLElement) {

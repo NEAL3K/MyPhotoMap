@@ -11,7 +11,7 @@ import { dayKey, takenMs, wallFromDate } from './services/days'
 import { backupBeforeUpgrade, upgradeCaptureTimes } from './services/captureTimeUpgrade'
 import { cameraBrandOfExif, focalBandKeyOf, gearText, lightSlotOf, orientationOf, parseFocalMmFromValue } from './services/filterDefs'
 import { matchesFolderPrefix, pathCompareKey } from './utils/folderPath'
-import { matchedFileName } from './utils/fileName'
+import { matchedFileName, matchesNameOrFolder } from './utils/fileName'
 import { rawKindOf } from './utils/rawFile'
 import { distanceMeters } from './utils/gcj02'
 import { BUILTIN_PRESETS } from './services/presetParams'
@@ -73,6 +73,11 @@ function registerPhotoFunctions(db: Database.Database) {
       ? 1
       : 0,
   )
+  // 文件名或所在文件夹的名字里有这几个字（规则在 utils/fileName.ts）
+  db.function('name_or_folder_contains', { deterministic: true }, (storageKey: unknown, rawKey: unknown, scanRoot: unknown, needle: unknown) => {
+    const text = (v: unknown) => (typeof v === 'string' ? v : null)
+    return typeof needle === 'string' && matchesNameOrFolder(text(storageKey), text(rawKey), text(scanRoot), needle) ? 1 : 0
+  })
   // 有没有 RAW 文件（规则在 utils/rawFile.ts，与照片上的标记同一份）
   db.function('has_raw', { deterministic: true }, (storageKey: unknown, rawKey: unknown) =>
     rawKindOf(typeof storageKey === 'string' ? storageKey : null, typeof rawKey === 'string' ? rawKey : null) ? 1 : 0,
@@ -485,6 +490,15 @@ export function prepareDB() {
     dismissedAt TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_dismissed_suggestions_presetId ON dismissed_suggestions(presetId);
+
+  -- 主人给图库封面选的照片（services/libraryCovers.ts）。library 是图库级设置的键，slot 从 0 开始；没有行的格子自动挑
+  CREATE TABLE IF NOT EXISTS library_covers (
+    library TEXT NOT NULL,
+    slot INTEGER NOT NULL,
+    photoId TEXT NOT NULL REFERENCES photos(id) ON UPDATE CASCADE ON DELETE CASCADE,
+    PRIMARY KEY (library, slot)
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_covers_photoId ON library_covers(photoId);
 
   -- 软件里的垃圾桶：放进来的照片，文件还没动。error 是上次没删成的原因（services/recycleBin.ts 的 RecycleFailure）
   CREATE TABLE IF NOT EXISTS trash (

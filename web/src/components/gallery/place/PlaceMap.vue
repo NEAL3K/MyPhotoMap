@@ -18,7 +18,7 @@ import MiniMapNoKey from '../../map/MiniMapNoKey.vue'
 import { distanceMeters } from '../../../utils/photoPoint'
 import { FAVORITE_RADIUS, type LatLng } from '../../../utils/placesApi'
 import { renderedPoi } from './mapPick'
-import type { PlaceMapView } from './placeMap'
+import { fitVisible, mapPadding, type PlaceMapView } from './placeMap'
 
 const props = defineProps<{ view: PlaceMapView | null }>()
 
@@ -153,10 +153,13 @@ function create(tok: string) {
   })
   // 换标签页时地图大小跟着变，正在进行的移动会停在半路；没手动移过就重新对准
   ro = new ResizeObserver(() => {
+    m.jumpTo({ padding: mapPadding(m, props.view) })
     try { m.resize() } catch { /* 忽略 */ }
     if (!panned) aim(false)
   })
   ro.observe(mapEl.value)
+  m.jumpTo({ padding: mapPadding(m, v) })
+  v.onMap?.(m)
   aim(false)
   draw()
 }
@@ -199,6 +202,7 @@ function drawLights(m: mapboxgl.Map, v: PlaceMapView) {
 }
 
 function destroy() {
+  props.view?.onMap?.(null)
   clearLights()
   ro?.disconnect()
   ro = null
@@ -217,18 +221,29 @@ useMapWithToken(source, create, destroy)
 /** 视野对准：有范围圆时让圆占满大部分画面 */
 function aim(animate: boolean) {
   const v = props.view
-  if (!map || !v) return
+  if (!map || !v || v.onMap) return
   panned = false
   const duration = animate && document.documentElement.dataset.motion !== 'low' ? 600 : 0
+  const padding = mapPadding(map, v)
   if (v.radius == null) {
-    map.easeTo({ center: [v.point.lng, v.point.lat], zoom: ZOOM, duration })
+    map.easeTo({ center: [v.point.lng, v.point.lat], zoom: ZOOM, padding, duration })
     return
   }
   const r = v.radius * 1.35
   const [east] = eastOf(v.point, r)
   const dLat = r / METERS_PER_DEGREE
-  map.fitBounds([[2 * v.point.lng - east, v.point.lat - dLat], [east, v.point.lat + dLat]], { duration, padding: 16 })
+  map.jumpTo({ padding })
+  fitVisible(map, [{ lng: 2 * v.point.lng - east, lat: v.point.lat - dLat }, { lng: east, lat: v.point.lat + dLat }], { margin: 16, maxZoom: map.getMaxZoom(), duration })
 }
+
+// 照片拉到新的位置停下以后，只换地图的中心算在哪里，画面一点不动
+watch(() => map && props.view && mapPadding(map, props.view).bottom, (bottom) => {
+  if (!map || bottom == null || bottom === map.getPadding().bottom) return
+  const box = map.getContainer()
+  if (!box.clientHeight) return
+  const center = map.unproject([box.clientWidth / 2, (box.clientHeight - bottom) / 2])
+  map.jumpTo({ center, padding: { top: 0, left: 0, right: 0, bottom } })
+})
 
 function draw() {
   const v = props.view
@@ -265,10 +280,17 @@ function draw() {
 
 watch(isEnglish, () => draw())
 watch(() => props.view, (v, old) => {
+  if (old?.onMap !== v?.onMap) old?.onMap?.(null)
   if (!v) return
   // 读到密钥时还没有要显示的地点：等有了再创建
   if (!map && token.value) return create(token.value)
   draw()
+  if (v.onMap) {
+    if (v.onMap === old?.onMap) return
+    map?.jumpTo({ padding: mapPadding(map, v) })
+    v.onMap(map)
+    return
+  }
   if (v.key !== old?.key) return aim(!!old)
   const target = v.markers?.find(s => s.active)
   if (!map || !target) return
@@ -276,13 +298,9 @@ watch(() => props.view, (v, old) => {
   if (previous?.lat === target.lat && previous.lng === target.lng) return
   const { x, y } = map.project([target.lng, target.lat])
   const canvas = map.getContainer()
-  if (x < 80 || x > canvas.clientWidth - 80 || y < 30 || y > canvas.clientHeight - 60) {
+  if (x < 80 || x > canvas.clientWidth - 80 || y < 30 || y > canvas.clientHeight - (map.getPadding().bottom ?? 0) - 60) {
     panned = false
-    const bounds = new mapboxgl.LngLatBounds().extend([v.point.lng, v.point.lat]).extend([target.lng, target.lat])
-    map.fitBounds(bounds, {
-      padding: { top: 52, bottom: 56, left: 76, right: 76 }, maxZoom: map.getZoom(),
-      duration: document.documentElement.dataset.motion === 'low' ? 0 : 450,
-    })
+    fitVisible(map, [v.point, target], { margin: 76, maxZoom: map.getZoom(), duration: document.documentElement.dataset.motion === 'low' ? 0 : 450 })
   }
 }, { flush: 'post' })
 </script>
@@ -385,7 +403,7 @@ html:not([data-motion='low']) .pm :deep(.pm-pin.is-draggable.is-dragging svg) {
   background: rgba(20, 20, 22, 0.78);
   color: #fff;
   font-family: var(--font-kaiti);
-  font-size: 13px;
+  font-size: var(--pf-badge, 13px);
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
   white-space: nowrap;

@@ -19,8 +19,6 @@
                         <span>{{ ui('找相似') }}</span>
                     </button>
                     <button v-if="!review && !inTrash" class="pill-btn" :class="{ active: textOn }" :aria-pressed="textOn" @click="toggleText">{{ ui('取文字') }}</button>
-                    <button v-if="sceneLabel" class="pill-btn" :aria-label="sceneLabel" :aria-expanded="sceneBusy"
-                        :disabled="readOnly" @click="openScene">{{ sceneLabel }}</button>
                     <button v-if="people.available.value" class="pill-btn" :class="{ active: peopleOn }" :aria-pressed="peopleOn" @click="togglePeople">{{ ui('人物') }}</button>
                     <!-- 相册：弹出选择器，勾选 / 取消勾选即时加入 / 移出当前这一张（连拍组里只影响当前这张） -->
                     <div class="album-anchor">
@@ -131,6 +129,8 @@
                     <PhotoPeople v-else-if="peopleOn" :people="people" />
                     <div v-show="!peopleOn && !textOn" ref="sidebarScrollRef" class="sidebar-scroll" @scroll.passive="updateScrollFade">
                         <h2 class="sidebar-title">{{ heading }}</h2>
+
+                        <PhotoScenes :scenes="photoScenes" :read-only="readOnly" />
 
                         <section class="info-group">
                             <h3 class="group-title">{{ ui('基本信息') }}</h3>
@@ -260,7 +260,7 @@
     <AlbumToast :notice="readOnly && notice?.action ? null : notice" variant="viewer" />
 
     <!-- 修改地点对话框 -->
-    <PlaceEditDialog v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
+    <PlaceView v-model:show="placeDialogOpen" :photo="photo" :writes-blocked="readOnly" :read-notice="readNotice" />
 </template>
 
 <script setup lang="ts">
@@ -270,7 +270,7 @@ import { dialogKeys } from '../../composables/dialogKeys'
 import PhotoView from './PhotoView.vue'
 import type { Photo } from '../../stores/photos'
 import type { GalleryScope } from '../../utils/galleryViewer'
-import PlaceEditDialog from './PlaceEditDialog.vue'
+import PlaceView from './PlaceView.vue'
 import { provideViewerPlaceWrites } from './place/placeWrites'
 import { isFilled, isUnplaced, photoPoint } from '../../utils/photoPoint'
 import { fetchSuggestions, fillPlaces, offsetText, restoreFill, suggestionPlace, UNNAMED_PLACE, type PlaceSuggestion } from '../../utils/placesApi'
@@ -288,7 +288,7 @@ import { useAppEvents } from '../../composables/appEvents'
 import { lockPageScroll } from '../settings/useScrollLock'
 import { fetchMembership } from '../../utils/albumsApi'
 import { usePhotosStore } from '../../stores/photos'
-import { peopleOpen, compareTarget, openCompare, settingsOpen } from '../../composables/settingsControl'
+import { compareWindow, personWindow, settingsOpen } from '../../composables/settingsControl'
 import { libraryName, toDisplayPath } from '../../utils/libraryName'
 import { formatPhotoFileSize } from '../../utils/fileSize'
 import { instantWallTime, localWallTime, takenMs, formatDateTime } from '../../utils/localDay'
@@ -312,17 +312,21 @@ import UndoIcon from '../trash/UndoIcon.vue'
 import { useViewerTrash } from '../trash/useViewerTrash'
 import { useMotion } from '../../composables/motion'
 import TextBoxes from '../ocr/TextBoxes.vue'
+import PhotoScenes from '../scenes/PhotoScenes.vue'
+import { usePhotoScenes } from '../scenes/usePhotoScenes'
 import PhotoText from '../ocr/PhotoText.vue'
 import FaceBoxes from '../people/FaceBoxes.vue'
 import PersonPick from '../people/PersonPick.vue'
+import { providePageText } from '../page/pageText'
 import PhotoPeople from '../people/PhotoPeople.vue'
 import { useViewerPeople } from '../people/useViewerPeople'
+
+// 大图有自己的字号，从人物、选片夹、地点页打开时不跟着放大
+providePageText(false)
 
 const props = defineProps<{
     review?: boolean
     reviewBusy?: boolean
-    sceneLabel?: string
-    sceneBusy?: boolean
     // 查看器内切换的照片顺序（与画廊当前排序一致）
     photos: Photo[]
     // 当前照片的浏览键（选片夹用登记键，其余用照片 id），为 null 时关闭
@@ -345,7 +349,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    (e: 'scene', id: string): void
+    // 去掉或恢复了一张照片的场景标签
+    (e: 'scenes-changed'): void
     (e: 'update:photoId', id: string | null): void
     (e: 'gallery-scope', scope: GalleryScope): void
     (e: 'similar', id: string): void
@@ -453,6 +458,12 @@ const people = useViewerPeople(computed(() => photo.value?.id ?? null), () => pr
 const peopleOn = people.on
 const picking = people.picking
 const textOn = ref(false)
+const photoScenes = usePhotoScenes({
+    photoId: () => (!props.review && infoOpen.value && !peopleOn.value && !textOn.value ? photo.value?.id ?? null : null),
+    readOnly: () => !!props.readOnly,
+    notify,
+    changed: () => emit('scenes-changed'),
+})
 const extractId = ref<string | null>(null)
 function afterText(next: () => void) {
     if (textPanel.value) textPanel.value.leave(next)
@@ -463,13 +474,6 @@ function startSimilar() {
     if (!id) return
     afterText(() => {
         if (props.findSimilar && photo.value?.id === id) emit('similar', id)
-    })
-}
-function openScene() {
-    const id = photo.value?.id
-    if (!id) return
-    afterText(() => {
-        if (props.sceneLabel && !props.readOnly && photo.value?.id === id) emit('scene', id)
     })
 }
 function toggleText() {
@@ -529,7 +533,7 @@ function findSame() {
     if (!id || props.review || inTrash.value) return
     if (props.nested) return
     compareButton.value?.focus({ preventScroll: true })
-    openCompare({ mode: 'single', photo: id })
+    compareWindow.value = id
 }
 
 // 宽度变化时照片平滑移到新位置；极窄屏卡片盖在图片上，照片不动
@@ -669,13 +673,15 @@ watch(viewRef, (view, _, cleanup) => {
 
 // ---- 键盘操作 ----
 function onKeydown(e: KeyboardEvent) {
-    if (!photo.value || ((peopleOpen.value || compareTarget.value) && !props.nested)) return
+    if (!photo.value) return
     if (props.nested) {
         e.stopPropagation()
         if (e.key === 'Tab') return nestedKeys.onKey(e)
     }
+    // 人物、重复与相似盖在这张大图上面，按键归它们
+    else if (personWindow.value !== null || compareWindow.value !== null) return
     // 修改地点或设置对话框打开时不响应任何快捷键（对话框自身已拦截，这里兜底）
-    if (textPanel.value?.modal || props.sceneBusy || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
+    if (textPanel.value?.modal || props.reviewBusy || placeDialogOpen.value || settingsOpen.value || askingTrash.value || picking.value) return
     if (ignoreViewerKey(e)) return
     if (e.key === 'Escape') {
         if (e.repeat || e.isComposing) return

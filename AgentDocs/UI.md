@@ -12,7 +12,7 @@
 4. 无障碍
 5. 分组与层级：靠留白和字体，不加线
 6. 字体与命名
-7. 暗色顶栏的可读性
+7. 整页的框架与字号
 8. 深色、低动效等 `<html>` 状态在组件样式里怎么写
 9. 滚动与展开：滚动条位置预留、展开内容不挤走操作对象
 10. 同一个数只算一次：节点、卡片、按钮、表格共用一个来源
@@ -80,7 +80,7 @@
 ```
 
 - 页面里只有一个共用气泡，挂在 body 下，同一时间最多显示一个。指令只负责什么时候显示、显示什么、在哪一侧；定位交给 floating-ui：默认在目标上方，空间不够自动翻转，贴近视口边缘自动平移。
-- 「?」（`web/src/components/settings/HelpTip.vue`）保留自己的组件：它需要点击切换、按 Esc 只收起提示而不关闭对话框；外观与通用气泡共用同一份 `.app-tooltip` 样式。它不只用在设置里，图库窗口（`LibraryDialog.vue`、`LibraryMaintPanel.vue`、`ScanThreadSlider.vue`）和预设条件（`PresetParamsFields.vue`）也用。用在别处时注意两点：写在 `<label>` 外面，否则点它会改动勾选或聚焦输入框；所在的面板自己监听 Esc 时，先判断页面里有没有 `.help-tip-bubble`，有就不处理（写法见 `SuggestionsDrawer.vue`、`PresetManagerModal.vue` 的 `onKey`）。
+- 「?」（`web/src/components/settings/HelpTip.vue`）保留自己的组件：它需要点击切换、按 Esc 只收起提示而不关闭对话框；外观与通用气泡共用同一份 `.app-tooltip` 样式。它不只用在设置里，图库页（`Library.vue`、`LibraryMaintPanel.vue`、`ScanThreadSlider.vue`）和预设条件（`PresetParamsFields.vue`）也用。用在别处时注意两点：写在 `<label>` 外面，否则点它会改动勾选或聚焦输入框；所在的面板自己监听 Esc 时，先判断页面里有没有 `.help-tip-bubble`，有就不处理（写法见 `SuggestionsDrawer.vue`、`PresetManagerModal.vue` 的 `onKey`）。
 
 **触发与收起**
 
@@ -97,13 +97,13 @@
 
 **位置与外观**
 
-- 默认在上方；`.bottom` / `.left` / `.right` 指定其他方向，放不下会翻转。贴着顶部的按钮（查看器右上角工具栏）和地点对话框里的缩略图用 `.bottom`。
+- 默认在上方；`.bottom` / `.left` / `.right` 指定其他方向，放不下会翻转。贴着顶部的按钮（查看器右上角工具栏）和地点页里的照片用 `.bottom`。
 - 日间是浅色面板气泡，夜间是近黑色气泡，统一用楷体。`.dark` 固定使用夜间外观，用于始终深色的查看器。
 - 低动效模式下关闭淡入与背景模糊。气泡层级（2000）高于查看器与各对话框。
 
 **disabled 按钮**
 
-disabled 的按钮收不到悬停事件，提示要挂在外面一层：用 `<span class="tip-host" v-tooltip="…">` 包住按钮（`.tip-host` 在 `styles.css`，是 `inline-flex`）。例子见相册建议抽屉的「合并」按钮、图库对话框里的更新 / 刷新按钮。这也是「按钮为什么不能点」类提示的标准写法。如果键盘和读屏用户也需要知道原因（`disabled` 的按钮不能用 Tab 聚焦），改用 `aria-disabled` 加 `aria-description`，提示直接挂在按钮上，点击和回车在处理函数里挡下；例子见地点对话框的「保存」。
+disabled 的按钮收不到悬停事件，提示要挂在外面一层：用 `<span class="tip-host" v-tooltip="…">` 包住按钮（`.tip-host` 在 `styles.css`，是 `inline-flex`）。例子见相册建议抽屉的「合并」按钮、图库页里的更新 / 刷新按钮。这也是「按钮为什么不能点」类提示的标准写法。如果键盘和读屏用户也需要知道原因（`disabled` 的按钮不能用 Tab 聚焦），改用 `aria-disabled` 加 `aria-description`，提示直接挂在按钮上，点击和回车在处理函数里挡下；例子见地点页的「保存」。
 
 **限制**：滚动时提示是收起而不是跟随元素移动。
 
@@ -134,7 +134,7 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
 快捷键在以下情况一律不响应（参考 `PhotoViewer.vue` 的 `onKeydown` 里 P 键的处理）：
 
 - 焦点在输入框或文本框里；
-- 有对话框或选择器打开（如修改地点对话框、相册选择器）；
+- 有对话框或选择器打开（如大图里打开的地点窗口、相册选择器）；
 - 带 Ctrl / Meta / Alt（`matches` 已排除）；
 - 按住不放产生的重复按键（`e.repeat`，开关不会来回跳）。
 
@@ -184,17 +184,16 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
 
 ---
 
-## 7. 暗色顶栏的可读性
+## 7. 整页的框架与字号
 
-顶栏的曝光标尺在浅色字的场合（夜间的画廊、相册和足迹，日间的足迹卫星底图和夜景底图，以及日间标准底图中地球未覆盖的宇宙部分）一律使用同一套加强样式，目的是叠在影像、星空、亮色地图上仍然看得清：
+人物、选片夹、地点、图库四页共用 `web/src/components/page/`：
 
-- **主次不变**：当前页仍是暖白，加琥珀指针；未选中的页面名、刻度线比原来更实，但始终低于当前页，有清楚的主次；
-- **极轻的暗色晕边**：文字、正负号、竖刻度、指针外垫一圈很轻的暗色，与日间深墨色字外的浅色晕边对称；浅色线条叠在亮色地图上不会发白发虚；
-- **语言按钮**：深色半透明底，未选中的语言比原来更实；
-- **日间的深墨色字不受影响**：日间画廊、相册的标尺，以及足迹页日间标准图里被地球盖住的那一部分，仍是日间配色；日间足迹页只有标准底图的标尺是双层的（宇宙部分浅色加强、地球部分深墨色；卫星和夜景底图整条用浅色字），两层沿地球边缘互补裁剪，语言按钮在双层模式下始终是日间的浅底深字；
-- **新的深色顶栏页面不用另外处理**：只要用曝光标尺顶栏、背景是深色，自动套用这套样式；胶片条与经典顶栏没有处理。
-
-足迹页的图层与顶栏的关系见 [globe-layers.md](../docs/globe-layers.md)。
+- **`ToolPage.vue`**：左侧导航右边占满，顶上一条和画廊的顶部栏同高同色。左边（`start`）放返回和名字，正中间（`center`）放这一页的切换，用 `PageTabs.vue`；右边（`end`）放操作，图标按钮用 `BarButton.vue`。不写页面标题，`label` 只给读屏用。
+- **字号只在 `pageText.css` 定**：窗口宽 1700px 以上时用 `--pf-name`、`--pf-main`、`--pf-btn`、`--pf-sub`、`--pf-badge`，窄一些时不定义，组件里写 `var(--pf-sub, 13px)`，退回原来的字号。不要在组件里另写宽屏字号。
+- **挂到 `body` 上的菜单、小窗口、问号**不在页面里，读不到上面的变量：用 `pageText.ts` 的 `usePageText()` 取 class 加上去。从页面里打开的大图有自己的字号，用 `providePageText(false)` 关掉。
+- **整页和窗口共用内容**：人物和地点从大图打开时仍是盖在照片上的窗口。内容写在 `PeopleView.vue`、`PlaceView.vue`，外壳换成 `PeopleWindow.vue`、`PlaceWindow.vue`，不写两份。
+- **成批显示的照片用等高行**：排版只在 `galleryRows.ts`，能滚动的框用 `useScrollRows.ts` 加 `PhotoRows.vue`。不要再写网格或瀑布流。
+- **层级**：左侧导航 20，画廊的顶部栏 30，「设置」平时 40，任务列表打开时 500，对话框和查看器都在它们上面。新的弹层要盖住左侧导航时，别低于 40。
 
 ---
 
@@ -214,7 +213,7 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
 
 内容高度会变化的滚动容器**必须预留滚动条位置**，不能让滚动条出现或消失时把内容整体挤窄、导致画面左右缩动（例如展开折叠卡片、切换标签页、列表项增减、弹出浮层内列表变长等场景）。
 
-- **推荐写法**：在设置了 `overflow-y: auto`（或 `overflow: auto`）的滚动容器上加 `scrollbar-gutter: stable;`。可参考 `AlbumPageShell.vue`、`AlbumSplitDialog.vue`、`SuggestionsDrawer.vue`、`PlaceEditDialog.vue`、`LibraryDialog.vue`、`LibraryBatchTable.vue` 和 `LibraryGraphView.vue`。
+- **推荐写法**：在设置了 `overflow-y: auto`（或 `overflow: auto`）的滚动容器上加 `scrollbar-gutter: stable;`。可参考 `AlbumPageShell.vue`、`AlbumSplitDialog.vue`、`SuggestionsDrawer.vue`、`PlaceView.vue`、`Library.vue`、`LibraryBatchTable.vue` 和 `LibraryGraphView.vue`。
   - 覆盖式滚动条（如 macOS 默认）下 `scrollbar-gutter: stable` 占宽为 0，不影响视觉；Windows 等常驻滚动条环境下会自动保留一条稳定槽位。
   - 若有不滚动的页面需要和带滚动条槽的页面左右边缘对齐，可配合 `styles.css` 里的 `--scrollbar-w`（由 `AlbumPageShell.vue` 实测写入）；需要锁住背景页面滚动时见 `web/src/components/settings/useScrollLock.ts`。
 - **自测方法**：让容器内容从短变长（触发出现滚动条）、再从长变短（滚动条消失），在切换前后观察或用浏览器脚本比对内容区 `getBoundingClientRect().left` 与 `width`，确认没有横向位移（差值为 0）。对话框内若有多层视图（如左侧列表、右侧详情、弹窗与下拉浮层内的滚动列表），都要逐个验证。
@@ -305,10 +304,10 @@ Esc（关闭 / 返回，带逐层收起的逻辑）、回车（把建议直接�
   - **不给，每次都确认**：删掉的东西在软件里撤销不了（相册、照片记录、整个图库、数据库），或会丢掉用户没保存的输入。重置数据库这一级再加强制勾选。
   - **可以给**：操作能重做、能撤销，确认框只是复述刚点的操作和数量，例如重新生成、清理会再生成的缓存、取消任务、放进垃圾桶、删除到 Windows 回收站。
   - **按操作记，不按界面记**：同一个操作的几个入口（如批量表和关系图卡片的清理）共用一个标识；范围不同的操作（单个图库和全部图库）分开。不要每个界面各存一份。
-  - **例外情形不给勾选框**：平时可以关掉，但某些情形后果和平时不同（原图文件夹离线、那一项缓存已关闭、地名额度不够），这些情形不传 `skipId`，已关掉的也照样弹出。图库窗口的判定统一写在 `web/src/components/library/confirmPolicy.ts`，不在各入口另写条件。
+  - **例外情形不给勾选框**：平时可以关掉，但某些情形后果和平时不同（原图文件夹离线、那一项缓存已关闭、地名额度不够），这些情形不传 `skipId`，已关掉的也照样弹出。图库页的判定统一写在 `web/src/components/library/confirmPolicy.ts`，不在各入口另写条件。
 - **接入「以后不再显示」的步骤**：
   1. 在 `web/src/composables/confirmSkip.ts` 的 `IDS` 里登记一个标识。标识存进数据库，登记后不要改名；服务端只校验格式，不用改。
-  2. 打开前用 `isSkipped(id)` 判断，已关掉就直接执行，并用 `repeatedClick(id)` 挡住连点。图库窗口里的确认一律走 `LibraryDialog.vue` 的 `requestConfirm`，它负责例外判定、执行前按最新列表复核图库（移除时核对张数，其他操作只核对图库是否仍在、在线状态和相关设置），以及直接执行。
+  2. 打开前用 `isSkipped(id)` 判断，已关掉就直接执行，并用 `repeatedClick(id)` 挡住连点。图库页里的确认一律走 `Library.vue` 的 `requestConfirm`，它负责例外判定、执行前按最新列表复核图库（移除时核对张数，其他操作只核对图库是否仍在、在线状态和相关设置），以及直接执行。
   3. 给 `ConfirmDialog` 传 `skip-id`。`confirm` 事件只在勾选时带回包含标识和恢复版本的 ConfirmChoice，没勾选时是 `undefined`。
   4. 操作真正成功后才调用 `rememberConfirm(choice)`；发起后台任务的改用 `tasks.ts` 的 `trackConfirmedTasks(任务 id 列表, choice)`，整批任务都成功结束才记住。取消、失败、部分失败都不记。
   5. 结果用 `web/src/composables/useNotice.ts` 的 `showResult` 显示在窗口底部，失败传 `error`，提示保留到手动关闭。

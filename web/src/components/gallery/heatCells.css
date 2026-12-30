@@ -1,0 +1,63 @@
+/* 热力图的格子，画廊和「年度画册」的热力图、筛选的日期日历和图例共用。分档见 heatLevels.ts，外层写 .heat-cells。
+   颜色直接写在这里，不借用页面的变量：图例的气泡挂在 body 上，日历也会在相册里打开 */
+.heat-cells {
+  --heat-1: #ecc663;
+  --heat-2: #daa63a;
+  --heat-3: #c28923;
+  --heat-4: #a66c17;
+  --heat-5: #854f15;
+  --heat-glow: #7a4310;
+  --heat-halo-near: rgb(222 150 30 / 70%);
+  --heat-halo-far: rgb(222 150 30 / 38%);
+}
+
+html.dark .heat-cells {
+  /* 与画廊夜间的 --g-accent 同色 */
+  --heat-base: #f0e68c;
+  --heat-1: color-mix(in srgb, var(--heat-base) 47%, transparent);
+  --heat-2: color-mix(in srgb, var(--heat-base) 59%, transparent);
+  --heat-3: color-mix(in srgb, var(--heat-base) 71%, transparent);
+  --heat-4: color-mix(in srgb, var(--heat-base) 85%, transparent);
+  --heat-5: var(--heat-base);
+  --heat-glow: #fff2a8;
+  --heat-halo-near: #f7e98ad0;
+  --heat-halo-far: #f7e98a70;
+}
+
+.heat-cell { fill: var(--g-surface); }
+.heat-cell.l1 { fill: var(--heat-1); }
+.heat-cell.l2 { fill: var(--heat-2); }
+.heat-cell.l3 { fill: var(--heat-3); }
+.heat-cell.l4 { fill: var(--heat-4); }
+.heat-cell.l5 { fill: var(--heat-5); }
+
+/* 超过 500 张：底下一格始终和 101–200 张的日子一样，上面最亮的一层连着光晕慢慢隐去，再慢慢亮起来 */
+.heat-cell.l6 { fill: var(--heat-4); }
+
+/* --s 是一个来回的秒数，--i 是星期几，相邻几天的节奏因此错开 */
+.heat-glow {
+  fill: var(--heat-glow);
+  filter: drop-shadow(0 0 1.6px var(--heat-halo-near)) drop-shadow(0 0 4px var(--heat-halo-far));
+  pointer-events: none;
+  animation: heat-breathe var(--s) ease-in-out infinite;
+  animation-delay: calc(var(--i, 0) * var(--s) * -0.14);
+}
+
+.heat-cells.resting .heat-glow {
+  animation-play-state: paused;
+}
+
+html[data-motion='low'] .heat-glow {
+  animation: none;
+  opacity: 0.75;
+}
+
+.heat-glow.still {
+  animation: none;
+  filter: none;
+}
+
+@keyframes heat-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.1; }
+}

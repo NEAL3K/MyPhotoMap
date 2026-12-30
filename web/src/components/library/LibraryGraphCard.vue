@@ -969,8 +969,7 @@ function taskPctText(t: TaskInfo) {
 <style scoped>
 .lgc {
   --lib-danger-fs: var(--sd-fs-body);
-  margin-top: 10px;
-  padding: 12px 16px;
+  padding: 14px 18px 16px;
   border-radius: 12px;
   border: 1px solid var(--ui-border-accented);
   background: var(--ui-bg);
@@ -978,7 +977,7 @@ function taskPctText(t: TaskInfo) {
 }
 
 html.dark .lgc {
-  background: #252529;
+  background: #27272a;
   border-color: #3a3a41;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 }
@@ -1085,7 +1084,7 @@ html.dark .lgc {
 }
 
 .lgc-pv-name {
-  width: 36px;
+  min-width: 36px;
   flex-shrink: 0;
   font-weight: 500;
   color: var(--ui-text-highlighted);
@@ -1120,7 +1119,7 @@ html.dark .lgc {
 .lgc-pv-chev {
   flex-shrink: 0;
   color: var(--ui-text-muted);
-  font-size: 14px;
+  font-size: var(--pf-main, 14px);
   line-height: 1;
 }
 
@@ -1151,7 +1150,7 @@ html.dark .lgc {
   padding: 1px 7px;
   border-radius: 999px;
   border: 1px solid var(--ui-border-accented);
-  font-size: 11px;
+  font-size: var(--pf-sub, 11px);
   line-height: 1.5;
   color: var(--ui-text-muted);
   white-space: nowrap;
@@ -1270,9 +1269,8 @@ html.dark .lgc {
 }
 
 .lgc-btn {
-  height: 30px;
-  padding: 0 12px;
-  font-size: var(--sd-fs-body);
+  height: var(--sd-ctl-h, 30px);
+  padding: 0 14px;
   white-space: nowrap;
 }
 
@@ -1424,7 +1422,7 @@ html[data-motion='low'] .lgc-detail-caret {
 
 .lgc-warn-tag {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--pf-sub, 11px);
   color: var(--sd-warn);
 }
 
@@ -1465,7 +1463,7 @@ html[data-motion='low'] .lgc-detail-caret {
   background: transparent;
   color: var(--ui-text-muted);
   font-family: var(--sd-font);
-  font-size: 11px;
+  font-size: var(--pf-sub, 11px);
   cursor: pointer;
 }
 
@@ -1482,14 +1480,14 @@ html[data-motion='low'] .lgc-detail-caret {
 }
 
 .lgc-mini-pill button {
-  height: 21px;
+  height: calc(var(--pf-sub, 11px) + 10px);
   padding: 0 8px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--ui-text-muted);
   font-family: var(--sd-font);
-  font-size: 11px;
+  font-size: var(--pf-sub, 11px);
   white-space: nowrap;
   cursor: pointer;
 }

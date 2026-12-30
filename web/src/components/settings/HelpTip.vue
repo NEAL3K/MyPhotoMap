@@ -1,21 +1,29 @@
 <template>
-  <button ref="btnRef" type="button" class="help-tip-btn" :aria-label="ui('说明')" :aria-describedby="visible ? id : undefined"
-    @mouseenter="onEnter" @mouseleave="hide" @focus="show" @blur="hide"
+  <button ref="btnRef" type="button" class="help-tip-btn" :class="{ rich: $slots.default }" :aria-label="label ?? ui('说明')" :aria-describedby="visible ? id : undefined"
+    :aria-expanded="clickOnly ? visible : undefined"
+    @mouseenter="!clickOnly && onEnter()" @mouseleave="!clickOnly && hide()" @focus="!clickOnly && show()" @blur="hide"
     @pointerdown="shownBefore = visible" @click.prevent="toggle">?</button>
   <Teleport to="body" :disabled="inline">
-    <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" role="tooltip" :style="styles">
-      <p v-for="(line, i) in lines" :key="i">{{ line }}</p>
+    <div v-if="visible" :id="id" ref="tipRef" class="help-tip-bubble app-tooltip is-on" :class="[pageText, { rich: $slots.default }]" role="tooltip" :style="styles">
+      <slot><p v-for="(line, i) in lines" :key="i">{{ line }}</p></slot>
     </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
 import { ui } from '../../composables/uiText'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue'
+import { usePageText } from '../page/pageText'
 import { computePosition, flip, shift, offset, autoUpdate } from '@floating-ui/dom'
 
-const props = defineProps<{ text: string | string[]; inline?: boolean }>()
-const lines = computed(() => (Array.isArray(props.text) ? props.text : [props.text]))
+/**
+ * 小问号，停上去或键盘选中时显示说明，clickOnly 时只有点按才显示。说明是文字用 text，要放别的内容写在默认插槽里。
+ * 气泡默认挂在 body 上，插槽里的内容用不到页面或面板自己定义的颜色变量
+ */
+const props = defineProps<{ text?: string | string[]; label?: string; inline?: boolean; clickOnly?: boolean }>()
+const slots = useSlots()
+const pageText = usePageText()
+const lines = computed(() => [props.text ?? []].flat())
 
 let uid = 0
 const id = `help-tip-${Date.now().toString(36)}-${++uid}-${Math.random().toString(36).slice(2, 6)}`
@@ -59,7 +67,7 @@ async function update() {
   if (!btnRef.value || !tipRef.value) return
   const { x, y } = await computePosition(btnRef.value, tipRef.value, {
     strategy: 'fixed',
-    placement: 'top',
+    placement: slots.default ? 'bottom' : 'top',
     middleware: [offset(8), flip(), shift({ padding: 8 })],
   })
   styles.value = { left: `${x}px`, top: `${y}px` }
@@ -109,6 +117,29 @@ onBeforeUnmount(() => {
   color: var(--ui-text-highlighted, var(--ui-text));
   border-color: var(--ui-text-muted);
   outline: none;
+}
+
+/* 放内容的问号跟在一行统计后面，气泡也按内容放宽 */
+.help-tip-btn.rich {
+  width: 21px;
+  height: 21px;
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+  color: inherit;
+  font-size: 13px;
+}
+
+@media (min-width: 1700px) {
+  .page-text .help-tip-btn {
+    width: 20px;
+    height: 20px;
+    margin-left: 9px;
+    font-size: 14px;
+  }
+}
+
+.help-tip-bubble.rich {
+  max-width: calc(100vw - 16px);
+  padding: 14px 18px;
 }
 
 /* 气泡外观（颜色、边框、字体、阴影、层级）由全局的 .app-tooltip 提供，与 v-tooltip 共用 */

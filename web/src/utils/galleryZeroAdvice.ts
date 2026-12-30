@@ -15,6 +15,7 @@ import {
   formatFolderChip,
   formatGearChip,
   formatNameChip,
+  formatPathChip,
   formatOrientationChip,
   formatPlaceChip,
   formatSlotChip,
@@ -53,6 +54,7 @@ export function dimValueLabel(dim: FacetDimKey, filter: PhotoFilter, facets: Alb
     case 'edited': return filter.edited === false ? ui('非成片') : filter.edited === true ? ui('成片') : ''
     case 'raw': return DIM_LABELS.raw
     case 'name': return formatNameChip(value ?? (filter.fileNames ?? []).join(isEnglish.value ? ', ' : '、'))
+    case 'path': return formatPathChip(value ?? (filter.pathNames ?? []).join(isEnglish.value ? ', ' : '、'))
   }
 }
 
@@ -68,6 +70,7 @@ function staleLabel(item: StaleFilterValue) {
     case 'dateFrom': return formatDateChip({ dateFrom: value })
     case 'dateTo': return formatDateChip({ dateTo: value })
     case 'fileNames': return formatNameChip(value)
+    case 'pathNames': return formatPathChip(value)
     case 'cameraLenses': return item.subValue === '' ? value + ' · ' + ui('未记录镜头') : item.label
     case 'orientations':
     case 'timeSlots':
@@ -192,8 +195,9 @@ export function removeStaleValues(filter: PhotoFilter, staleValues: StaleFilterV
         delete next.hasRaw
         break
       case 'fileNames':
-        next.fileNames = next.fileNames?.filter((x) => x !== s.value)
-        if (!next.fileNames?.length) delete next.fileNames
+      case 'pathNames':
+        next[s.field] = next[s.field]?.filter((x) => x !== s.value)
+        if (!next[s.field]?.length) delete next[s.field]
         break
       case 'dateFrom':
         delete next.dateFrom

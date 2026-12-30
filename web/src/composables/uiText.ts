@@ -10,6 +10,7 @@ import { sceneText } from '../locales/scenes'
 import { peopleText } from '../locales/people'
 import { ocrText } from '../locales/ocr'
 import { yearbookText } from '../locales/yearbook'
+import { gpxText } from '../locales/gpx'
 import { findPhotosText } from '../locales/findPhotos'
 
 type UiLanguage = 'zh' | 'en'
@@ -93,14 +94,12 @@ export const translations = {
   ...compareText,
   ...sceneText,
   ...peopleText,
+  ...gpxText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',
   '相册': 'Albums',
   '足迹': 'Map',
-  '世界足迹': 'Photo Map',
-  '时光画廊': 'Gallery',
   '垃圾桶': 'Trash',
-  '设置、图库、地点、人物、选片夹、AI 分析、重复与相似': 'Settings, libraries, places, people, picks, AI analysis and duplicates',
   '设置与图库': 'Settings and libraries',
   '设置': 'Settings',
   '图库': 'Libraries',
@@ -204,8 +203,9 @@ export const translations = {
   '先填写名字': 'Enter a name first',
   '没有修改': 'No changes',
   '读取照片失败': 'Could not load photos',
-  '收起地图': 'Collapse map',
-  '展开地图': 'Expand map',
+  '显示照片': 'Show photos',
+  '地图占满中间': 'Map only',
+  '照片区高度': 'Photo area height',
   '取消全选': 'Deselect all',
   '全选': 'Select all',
   '看大图': 'View photo',
@@ -281,7 +281,6 @@ export const translations = {
   '添加一个放照片的文件夹，就能开始。': 'Add a folder of photos to get started.',
   '添加图库': 'Add library',
   '筛选': 'Filter',
-  '选择多张照片，加入选片夹或管理相册': 'Select photos to add to the picks folder or manage albums',
   '选片夹': 'Picks folder',
   '加入选片夹': 'Add to picks folder',
   '已加入选片夹': 'Added to picks folder',
@@ -326,10 +325,20 @@ export const translations = {
   '选择': 'Select',
   '退出选择': 'Exit selection',
   '时间正序': 'Oldest first',
+  '照片大小': 'Photo size',
+  '小': 'S',
+  '中': 'M',
+  '大': 'L',
+  '时间轴': 'Timeline',
+  '跳到某一天': 'Jump to a day',
+  '跳到某一天，现在是{0}': 'Jump to a day, now at {0}',
+  '年份': 'Year',
+  '全部 {0} 张': '{0} {0:photo|photos}',
+  '{0} 年拍摄热力图': 'Photo heatmap for {0}',
+  '展开 / 收起拍摄热力图': 'Show / hide photo heatmap',
   '时间倒序': 'Newest first',
   '加载中…': 'Loading…',
   '刷新': 'Refresh',
-  '收起筛选': 'Hide filters',
   '返回画廊': 'Back to gallery',
   '垃圾桶是空的': 'Trash is empty',
   '照片查看': 'Photo viewer',
@@ -422,7 +431,6 @@ export const translations = {
   '处理中…': 'Working…',
   '折叠': 'Collapse',
   '展开': 'Expand',
-  '日': 'Day',
   '月': 'Month',
   '未知': 'Unknown',
   '筛选失败': 'Filter failed',
@@ -433,7 +441,6 @@ export const translations = {
   '未能更新筛选结果，暂时只能浏览': 'Could not refresh results. Browsing only.',
   '更新筛选结果失败，请重试': 'Could not update filtered results. Try again.',
   '读取可选条件失败': 'Could not load filter options',
-  '画廊工具': 'Gallery tools',
 }
 
 // 只在固定文案里解析占位符，替换后的用户文字不再参与匹配。
