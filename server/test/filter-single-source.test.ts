@@ -202,10 +202,13 @@ describe('相机型号、镜头型号首尾的空格不算数', () => {
 })
 
 describe('相册内页的临时筛选和画廊判得一样', () => {
-  it('焦段、地点、日期、时段逐项比对', async () => {
+  it('焦段、地点、日期、时段、构图、有没有 RAW 逐项比对', async () => {
     const { getDB } = await import('../src/db')
     const { photoLabels } = await import('../src/services/filterDefs')
-    const photos = (getDB().prepare('SELECT * FROM photos ORDER BY id').all() as any[]).map((r) => ({ ...r, ...photoLabels(r) }))
+    const { rawLabels } = await import('../src/services/raw')
+    // 同时有 JPG 和 RAW 的
+    getDB().prepare("UPDATE photos SET rawKey = '/lib/a2/DSC_a2.ARW' WHERE id = 'a2'").run()
+    const photos = (getDB().prepare('SELECT * FROM photos ORDER BY id').all() as any[]).map((r) => ({ ...r, ...photoLabels(r), ...rawLabels(r) }))
     const same = (web: Partial<ReturnType<typeof emptyFilter>>, server: PhotoFilter) =>
       assert.deepEqual(
         applyFilter(photos, { ...emptyFilter(), ...web }).map((p) => p.id).sort(),
@@ -221,6 +224,12 @@ describe('相册内页的临时筛选和画廊判得一样', () => {
     for (const p of f.places.filter((x) => x.key === x.key.trim())) same({ places: [p.key] }, { placeNames: [p.key] })
     for (const d of f.days.filter((x) => /^\d/.test(x.key))) same({ days: [d.key] }, { dateRanges: [{ from: d.key, to: d.key }] })
     for (const s of f.slots) same({ slots: [s.key] }, { timeSlots: [s.key as 'dawn'] })
+    assert.deepEqual(f.orientations.map((o) => [o.key, o.count]), [['landscape', 2], ['portrait', 1], ['square', 1]])
+    for (const o of f.orientations) same({ orientations: [o.key as 'square'] }, { orientations: [o.key as 'square'] })
+    same({ orientations: ['portrait', 'square'] }, { orientations: ['portrait', 'square'] })
+    assert.equal(f.raw, 2)
+    same({ hasRaw: true }, { hasRaw: true })
+    same({ orientations: ['landscape'], hasRaw: true }, { orientations: ['landscape'], hasRaw: true })
     same({ focalBands: ['wide'], places: ['涩谷'], slots: ['dawn'] }, { focalBands: ['wide'], placeNames: ['涩谷'], timeSlots: ['dawn'] })
   })
 })

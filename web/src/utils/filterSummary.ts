@@ -1,5 +1,5 @@
 import { ui, uiLabel, isEnglish } from '../composables/uiText'
-import { FOCAL_BANDS, LIGHT_SLOTS } from './albumFilter'
+import { FOCAL_BANDS, LIGHT_SLOTS, ORIENTATION_LABELS } from './albumFilter'
 import { rangeLabel } from './focalRanges'
 import { folderDisplayName } from './folderSelection'
 import { placeGroupLabel } from './placeSelection'
@@ -22,12 +22,6 @@ export const DIM_LABELS: Record<SentenceDim, string> = {
   get edited() { return ui('成片') },
   raw: 'RAW',
   get name() { return ui('文件名') },
-}
-
-export const ORIENTATION_LABELS: Record<string, string> = {
-  get landscape() { return ui('横构图') },
-  get portrait() { return ui('竖构图') },
-  get square() { return ui('方构图') },
 }
 
 export class InvalidPlaceScopeError extends Error {

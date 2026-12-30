@@ -45,7 +45,7 @@ describe('焦段、时段、相机和镜头名称由服务端给出', () => {
     assert.deepEqual(names({ Model: 'X100' }), ['X100', null])
     assert.deepEqual(names({ Make: 'SONY', LensModel: 'LUMIX   ' }), ['SONY', 'LUMIX'])
     assert.deepEqual(names({}), [null, null])
-    assert.deepEqual(defs.photoLabels({ exif: 'not json' }), { focalMm: null, focalBand: null, lightSlot: null, cameraName: null, lensName: null })
+    assert.deepEqual(defs.photoLabels({ exif: 'not json' }), { focalMm: null, focalBand: null, lightSlot: null, orientation: null, cameraName: null, lensName: null })
   })
 
   it('区间的中文名称：界面、命令行与服务端一致', () => {

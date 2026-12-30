@@ -3,17 +3,18 @@ import type { Photo } from '../stores/photos'
 import type { AlbumFilter, AlbumFacets, FacetOption } from '../components/album/types'
 import { photoDayKey } from './localDay'
 import { inFocalRange, SUPER_TELE } from './focalRanges'
+import type { OrientationKey } from './suggestionsApi'
 
 /**
  * 相册内页的精细筛选：只在前端对已加载的照片做，不改相册成员。
- * 六个维度（相机、镜头、焦段、地点、日期、光线时段）之间取交集，同一维度内多选取并集；
+ * 各个维度（相机、镜头、焦段、地点、日期、光线时段、构图、有没有 RAW）之间取交集，同一维度内多选取并集；
  * 候选项全部从本相册的照片汇总，只列出实际出现的。
  */
 
 export const UNKNOWN_DAY = '未知日期'
 
-// ---------- 焦段、时段的名称 ----------
-// 每张照片属于哪个区间由服务端算好（photo.focalBand / lightSlot），这里只有区间的名称和顺序。
+// ---------- 焦段、时段、构图的名称 ----------
+// 每张照片属于哪一类由服务端算好（photo.focalBand / lightSlot / orientation），这里只有区间的名称和顺序。
 // 条件块、排布标题要当场显示，不能等请求，所以名称留了这一份；另一份在 server/src/services/filterDefs.ts（测试比对）
 
 export interface FocalBand {
@@ -45,6 +46,12 @@ export const LIGHT_SLOTS: LightSlot[] = [
   { key: 'night', label: '夜晚', range: '20–05' },
 ]
 
+export const ORIENTATION_LABELS: Record<OrientationKey, string> = {
+  get landscape() { return ui('横构图') },
+  get portrait() { return ui('竖构图') },
+  get square() { return ui('方构图') },
+}
+
 // ---------- 单张照片的各维度取值 ----------
 
 /** 地点：照片的最终地名（服务端按 placeName.ts 写好）；没有返回 null */
@@ -59,7 +66,7 @@ const dayOf = (p: Photo) => photoDayKey(p) ?? UNKNOWN_DAY
 // ---------- 筛选条件 ----------
 
 export function emptyFilter(): AlbumFilter {
-  return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [], onlyEdited: false }
+  return { cameras: [], lenses: [], focalBands: [], focalMin: null, focalMax: null, places: [], days: [], slots: [], orientations: [], hasRaw: false, onlyEdited: false }
 }
 
 const hasFocalRange = (f: AlbumFilter) => !!f.focalRanges?.length || f.focalMin != null || f.focalMax != null
@@ -73,6 +80,8 @@ export function activeCount(f: AlbumFilter): number {
     (f.places.length ? 1 : 0) +
     (f.days.length ? 1 : 0) +
     (f.slots.length ? 1 : 0) +
+    (f.orientations.length ? 1 : 0) +
+    (f.hasRaw ? 1 : 0) +
     (f.onlyEdited ? 1 : 0)
   )
 }
@@ -115,6 +124,10 @@ export function matchesFilter(p: Photo, f: AlbumFilter): boolean {
   if (f.slots.length) {
     if (!p.lightSlot || !f.slots.includes(p.lightSlot)) return false
   }
+  if (f.orientations.length) {
+    if (!p.orientation || !f.orientations.includes(p.orientation)) return false
+  }
+  if (f.hasRaw && !p.fileKind) return false
   return true
 }
 
@@ -164,6 +177,7 @@ export function computeFocalOptions(photos: Photo[], f?: AlbumFilter) {
 export function computeFacets(photos: Photo[]): AlbumFacets {
   const { bandCount, focalRange } = computeFocalOptions(photos)
   const slotCount = countBy(photos, p => p.lightSlot ?? null)
+  const orientationCount = countBy(photos, p => p.orientation ?? null)
   const days = countBy(photos, dayOf)
   return {
     cameras: byCount(countBy(photos, cameraOf)),
@@ -176,6 +190,9 @@ export function computeFacets(photos: Photo[]): AlbumFacets {
       .sort((a, b) => (a[0] === UNKNOWN_DAY ? 1 : b[0] === UNKNOWN_DAY ? -1 : a[0].localeCompare(b[0])))
       .map(([key, count]) => ({ key, label: key === UNKNOWN_DAY ? ui('未知日期') : key.slice(5).replace('-', '.'), hint: key === UNKNOWN_DAY ? undefined : key.slice(0, 4), count })),
     slots: LIGHT_SLOTS.filter((s) => slotCount.has(s.key)).map((s) => ({ key: s.key, label: uiLabel(s.label), hint: s.range, count: slotCount.get(s.key)! })),
+    orientations: (Object.keys(ORIENTATION_LABELS) as OrientationKey[]).filter((k) => orientationCount.has(k))
+      .map((key) => ({ key, label: ORIENTATION_LABELS[key], count: orientationCount.get(key)! })),
+    raw: photos.filter((p) => p.fileKind).length,
   }
 }
 
@@ -193,9 +210,12 @@ export function pruneFilter(f: AlbumFilter, facets: AlbumFacets): AlbumFilter {
     places: keep(f.places, facets.places),
     days: keep(f.days, facets.days),
     slots: keep(f.slots, facets.slots),
+    orientations: keep(f.orientations, facets.orientations),
+    hasRaw: f.hasRaw && facets.raw > 0,
   }
   const same =
     next.cameras === f.cameras && next.lenses === f.lenses && next.focalBands === f.focalBands &&
-    next.places === f.places && next.days === f.days && next.slots === f.slots
+    next.places === f.places && next.days === f.days && next.slots === f.slots &&
+    next.orientations === f.orientations && next.hasRaw === f.hasRaw
   return same ? f : next
 }
