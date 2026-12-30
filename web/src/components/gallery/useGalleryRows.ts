@@ -1,0 +1,136 @@
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
+import type { PhotoCard, YearGroup } from '../../utils/groupPhotosByDate'
+import { nextRange, type CardRange } from './cardWindow'
+import { dateRows, EMPTY_LAYOUT, firstBelow, flatRows, rowMetrics, type Cell, type PhotoSize, type RowsLayout } from './galleryRows'
+import { monthOfDay } from './readingPosition'
+
+const SIZE_KEY = 'gallery.photo-size'
+function savedSize(): PhotoSize {
+    try {
+        const v = localStorage.getItem(SIZE_KEY)
+        if (v === 's' || v === 'm' || v === 'l') return v
+    } catch { /* 本地存储不可用时用默认值 */ }
+    return 'm'
+}
+/** 照片大小，记住上次选的 */
+const size = ref(savedSize())
+watch(size, (v) => {
+    try { localStorage.setItem(SIZE_KEY, v) } catch { /* 只在本次浏览生效 */ }
+})
+
+/** 照片区的宽度（px），0 表示还没量过。离开画廊再回来时，第一次渲染就能排好 */
+const width = ref(0)
+
+/** 在屏幕上的位置 */
+export interface ScreenBox {
+    top: number
+    height: number
+}
+
+/**
+ * 画廊照片区的排版和滚动：算出每张照片的位置，决定哪些放进网页，并在排版变化时保持正在看的照片不动。
+ * 位置全部来自算好的排版，不在网页里的照片和日期也能定位。
+ */
+export function useGalleryRows(source: {
+    /** 按日期分组。按相关性排序时用 cards */
+    groups: Ref<YearGroup[]>
+    cards: Ref<PhotoCard[] | null>
+    isCollapsed: (id: string) => boolean
+    /** 照片从屏幕上的哪条线开始露出来（日期行的下沿） */
+    line: () => number
+}) {
+    /** 照片区的元素，由 PhotoRows 填入 */
+    const host = shallowRef<HTMLElement | null>(null)
+    const viewport = ref(window.innerWidth)
+
+    const layout = computed<RowsLayout>(() => {
+        if (!width.value) return EMPTY_LAYOUT
+        const m = rowMetrics(width.value, viewport.value, size.value)
+        return source.cards.value ? flatRows(source.cards.value, m) : dateRows(source.groups.value, m, source.isCollapsed)
+    })
+    const cells = computed(() => {
+        const map = new Map<string, Cell>()
+        for (const row of layout.value.rows) for (const cell of row.cells) map.set(cell.card.photo.id, cell)
+        return map
+    })
+
+    const hostTop = () => host.value?.getBoundingClientRect().top ?? 0
+
+    /** 放进网页的范围。滚动当帧更新，跳到远处时不会晚一帧 */
+    const range = shallowRef<CardRange>([0, 0])
+    function updateRange() {
+        if (host.value) range.value = nextRange(range.value, hostTop(), window.innerHeight, layout.value.height)
+    }
+
+    const scrollBy = (top: number) => window.scrollBy({ top, behavior: 'instant' as ScrollBehavior })
+
+    // ---- 排版变化时停在哪里 ----
+    let settle: (() => void) | null = null
+    /** 下一次排版变化后由 fn 决定滚到哪里。不设时保持屏幕上第一行照片不动 */
+    function settleWith(fn: () => void) {
+        settle = fn
+    }
+    /** 屏幕上第一行照片：露出来的那条线落在它的哪个位置 */
+    let held: { id: string; offset: number } | null = null
+    watch(layout, (_, prev) => {
+        held = null
+        if (settle || window.scrollY <= 1) return
+        const y = source.line() - hostTop()
+        const row = prev.rows[firstBelow(prev.rows, y)]
+        // 线在这一行里时按比例算，行高变了也还停在照片的同一处
+        if (row) held = { id: row.cells[0].card.photo.id, offset: y > row.top ? (y - row.top) / row.height : y - row.top }
+    }, { flush: 'pre' })
+    watch(layout, () => {
+        const cell = held && cells.value.get(held.id)
+        if (settle) settle()
+        else if (held && cell) {
+            const y = cell.top + (held.offset > 0 ? held.offset * cell.height : held.offset)
+            const delta = hostTop() + y - source.line()
+            if (Math.abs(delta) > 0.5) scrollBy(delta)
+        }
+        settle = held = null
+        updateRange()
+    }, { flush: 'post' })
+
+    // ---- 定位 ----
+    /** 日期标签在屏幕上的顶端。所在的月或年折叠了，就用月或年的 */
+    function dateTop(date: string): number | null {
+        const month = monthOfDay(date)
+        return idTop(`day-${date}`) ?? idTop(`month-${month}`) ?? idTop(`year-${monthOfDay(month)}`)
+    }
+    function idTop(id: string): number | null {
+        const top = layout.value.tops.get(id)
+        return top === undefined ? null : hostTop() + top
+    }
+    /** 照片在屏幕上的位置，不在网页里也能算。折叠了则为 null */
+    function cardBox(id: string): ScreenBox | null {
+        const cell = cells.value.get(id)
+        return cell ? { top: hostTop() + cell.top, height: cell.height } : null
+    }
+
+    function measure() {
+        viewport.value = window.innerWidth
+        const w = host.value?.getBoundingClientRect().width ?? 0
+        if (w > 0 && Math.abs(w - width.value) > 0.01) width.value = w
+    }
+    let observer: ResizeObserver | null = null
+    onMounted(() => {
+        measure()
+        window.addEventListener('scroll', updateRange, { passive: true })
+        window.addEventListener('resize', updateRange, { passive: true })
+        // 首次渲染已经用了上次的宽度时，排版不会再变，这里补一次
+        void nextTick(updateRange)
+        if (!host.value) return
+        observer = new ResizeObserver(measure)
+        observer.observe(host.value)
+    })
+    onBeforeUnmount(() => {
+        window.removeEventListener('scroll', updateRange)
+        window.removeEventListener('resize', updateRange)
+        observer?.disconnect()
+    })
+
+    return { host, layout, range, size, settleWith, dateTop, idTop, cardBox, scrollBy }
+}
+
+export type GalleryRows = ReturnType<typeof useGalleryRows>

@@ -38,7 +38,7 @@ const scale = computed(() => timelineScale(props.groups
     .filter(y => y.year !== '未知日期')
     .flatMap(y => y.months.flatMap(m => m.days.map(d => d.fullDate)))))
 
-// 与固定行、月份侧栏共用阅读位置。并排行取第一天，停在折叠标题时取该组第一天。
+// 与日期行共用阅读位置。几天共用一行时取第一天，停在折叠起来的年、月上时取该组第一天。
 const reading = computed(() => {
     const { browsingDay, browsingMonth } = props.position
     if (browsingDay.value) return browsingDay.value

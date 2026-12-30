@@ -1,0 +1,93 @@
+<template>
+    <!-- 高度按全部照片算，滚动条的长度不变；里面只放屏幕附近的几行，每张按算好的位置绝对定位 -->
+    <div :ref="setRoot" class="photo-rows" :style="{ height: `${layout.height}px` }">
+        <RowHead v-for="{ head, i } in heads" :key="layout.marks[i].kind + layout.marks[i].key + (layout.marks[i].day ?? '')" :data-head="i"
+            :head="head" :is-collapsed="isCollapsed" :select-mode="selectMode" :day-select-state="daySelectState"
+            @toggle="emit('toggle', $event)" @select-day="emit('select-day', $event)" />
+        <GalleryCard v-for="cell in cells" :key="cell.card.photo.id" :card="cell.card" :box="cell"
+            :select-mode="selectMode" :selected="selectMode && selectedKeys.has(cell.card.photo.id)"
+            @open="onOpen" @select="onSelect" @menu="onMenu" />
+    </div>
+</template>
+
+<script setup lang="ts">
+/** 画廊的照片区：等高行和日期标签。位置来自 useGalleryRows */
+import { computed } from 'vue'
+import type { Photo } from '../../stores/photos'
+import type { DayGroup } from '../../utils/groupPhotosByDate'
+import GalleryCard from './GalleryCard.vue'
+import RowHead from './RowHead.vue'
+import { blocksWithin, firstBelow } from './galleryRows'
+import type { GalleryRows } from './useGalleryRows'
+
+const props = defineProps<{
+    // 传整个对象而不是解开后的值：滚动时只重渲染照片区，不带动整个画廊页
+    rows: GalleryRows
+    isCollapsed: (id: string) => boolean
+    selectMode: boolean
+    /** 已选的卡片，以封面照片 id 为键 */
+    selectedKeys: ReadonlySet<string>
+    daySelectState: (day: DayGroup) => 'none' | 'some' | 'all'
+}>()
+
+const emit = defineEmits<{
+    open: [photo: Photo]
+    select: [photo: Photo, shift: boolean]
+    menu: [photo: Photo, event: MouseEvent]
+    toggle: [id: string]
+    'select-day': [day: DayGroup]
+}>()
+
+const setRoot = (el: unknown) => { props.rows.host.value = el as HTMLElement | null }
+
+const layout = computed(() => props.rows.layout.value)
+const cells = computed(() => blocksWithin(layout.value.rows, props.rows.range.value).flatMap((row) => row.cells))
+const heads = computed(() => {
+    const range = props.rows.range.value
+    const start = firstBelow(layout.value.heads, range[0])
+    return blocksWithin(layout.value.heads, range).map((head, k) => ({ head, i: start + k }))
+})
+
+// 固定的函数，滚动时不会让没变的卡片跟着重渲染
+const onOpen = (photo: Photo) => emit('open', photo)
+const onSelect = (photo: Photo, shift: boolean) => emit('select', photo, shift)
+const onMenu = (photo: Photo, event: MouseEvent) => emit('menu', photo, event)
+</script>
+
+<style scoped>
+.photo-rows {
+    --card-radius: 3px;
+    --card-shadow: none;
+    --card-caption-pad: 22px 6px 5px;
+    position: relative;
+    /* 排版变化后停在哪里由 useGalleryRows 决定，不让浏览器的滚动锚定插手 */
+    overflow-anchor: none;
+}
+
+.photo-rows :deep(.card) {
+    position: absolute;
+}
+
+/* 照片挨得近，选中和聚焦的描边画在照片里面 */
+.photo-rows :deep(.card.selected .card-inner),
+.photo-rows :deep(.card:focus-visible .card-inner) {
+    box-shadow: none;
+    outline: 2px solid var(--g-accent);
+    outline-offset: -2px;
+}
+
+.photo-rows :deep(.card:focus-visible) {
+    outline: none;
+}
+
+@media (max-width: 849px) {
+    .photo-rows {
+        --card-radius: 2px;
+        --stack-step: 2px;
+    }
+
+    .photo-rows :deep(.title) {
+        font-size: 12px;
+    }
+}
+</style>
