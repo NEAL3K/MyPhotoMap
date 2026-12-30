@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue'
+import { aiText } from '../locales/ai'
 import { libText } from '../locales/lib'
 import { trashText } from '../locales/trash'
 import { settingsText } from '../locales/settings'
@@ -76,6 +77,7 @@ export const translations = {
   '作品胶片': 'Portfolio filmstrip',
   '向下滚动查看画廊': 'Scroll down to view the gallery',
   '加载照片中...': 'Loading photos...',
+  ...aiText,
   ...libText,
   ...trashText,
   ...yearbookText,
@@ -90,7 +92,7 @@ export const translations = {
   '世界足迹': 'Photo Map',
   '时光画廊': 'Gallery',
   '垃圾桶': 'Trash',
-  '设置、图库、地点与人物': 'Settings, libraries, places and people',
+  '设置、图库、地点、人物与 AI 分析': 'Settings, libraries, places, people and AI analysis',
   '设置与图库': 'Settings and libraries',
   '设置': 'Settings',
   '图库': 'Libraries',
