@@ -87,7 +87,7 @@ export async function inferPhoto<T extends AiTask>(
       : task === 'ocr' ? Buffer.from(JSON.stringify(result)) : Buffer.alloc(0)
     getDB().transaction(() => {
       plugin?.save?.(p.id, model, result, pic, p.fingerprint)
-      writeResult(model, p, payload, null, result instanceof Float32Array ? deviceOf(result) : null)
+      writeResult(model, p, payload, null, deviceOf(result))
     })()
   }
   return result

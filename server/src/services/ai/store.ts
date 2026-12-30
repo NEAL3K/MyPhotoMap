@@ -149,8 +149,8 @@ export function* vectors(scopes?: AiScope[], id?: string) {
 export function* ocrRows(albumIds?: number[], id?: string) {
   const job = loadJob('ocr')
   const scopes = albumIds ? scopesOf('ocr', albumIds.map(albumId => ({ kind: 'album', albumId })), true) : job.scopes
-  for (const { photoId, payload } of rows(job, id === undefined ? readableScopes(job, scopes) : undefined, id)) {
-    yield { photoId, result: JSON.parse(payload.toString()) as OcrResult }
+  for (const { photoId, payload, device } of rows(job, id === undefined ? readableScopes(job, scopes) : undefined, id)) {
+    yield { photoId, result: withDevice(JSON.parse(payload.toString()) as OcrResult, device) }
   }
 }
 

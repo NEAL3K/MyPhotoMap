@@ -26,6 +26,7 @@ const faces: AiModel = { ...clip, task: 'facial-recognition' }
 const result = { text: ['浮岚'], box: [0, 0, 1, 0, 1, 1, 0, 1], textScore: [1], boxScore: [1] }
 const calls: string[] = []
 let model = clip
+let device: string | undefined
 let invalid = false
 let hold: Promise<void> | undefined
 let meta: sharp.Metadata | undefined
@@ -45,7 +46,7 @@ const server = createServer(async (req, res) => {
   }
   calls.push(task)
   await hold
-  res.setHeader('X-PhotoMap-AI-Device', 'cpu')
+  if (device) res.setHeader('X-PhotoMap-AI-Device', device)
   res.end(JSON.stringify({ imageWidth: meta?.width, imageHeight: meta?.height, clip: invalid ? '[1]' : model === clip ? '[1,0]' : '[0,1]',
     ocr: result, 'facial-recognition': [] }))
 })
@@ -82,6 +83,7 @@ test.beforeEach(() => {
   suspendAi()()
   getDB().exec('DELETE FROM photos; DELETE FROM albums; DELETE FROM ai_jobs; DELETE FROM ai_scopes')
   calls.length = 0
+  device = 'cpu'
   invalid = false
   model = clip
   insert('a')
@@ -130,6 +132,29 @@ test('默认关闭、预览、并发按需只处理指定照片一次，方向�
   getDB().exec(`UPDATE photos SET exif='{"Orientation":3}' WHERE id='a'`)
   assert.equal(ai.vector('a'), null)
   assert.equal(getDB().prepare('SELECT count(*) FROM ai_results').pluck().get(), 0)
+})
+
+test('人物和文字只记录本次响应头的执行设备，缺失或无效时不采用配置设备', async () => {
+  const task = 'facial-recognition'
+  const unregister = registerAiModule(task, { save() {} })
+  try {
+    ai.configure({ task, mode: 'on-demand', scopes: [], model: faces })
+    ai.configure({ task: 'ocr', mode: 'on-demand', scopes: [], model: ocr })
+    await ai.ensureFaces('a')
+    device = 'directml'
+    await ai.ensureOcr('a')
+    device = undefined
+    await ai.ensureFaces('b')
+    device = 'unknown'
+    await ai.ensureOcr('b')
+    const rows = getDB().prepare('SELECT task,photoId,device FROM ai_results ORDER BY photoId,task').all()
+    assert.deepEqual(rows, [
+      { task, photoId: 'a', device: 'cpu' }, { task: 'ocr', photoId: 'a', device: 'directml' },
+      { task, photoId: 'b', device: null }, { task: 'ocr', photoId: 'b', device: null },
+    ])
+    assert.equal(deviceOf(ai.ocr('a')!), 'directml')
+    assert.equal(deviceOf(ai.ocr('b')!), null)
+  } finally { unregister() }
 })
 
 test('删除最后一个按需相册后，不能对相册外照片新建索引', async () => {

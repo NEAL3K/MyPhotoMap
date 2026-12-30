@@ -16,11 +16,11 @@ export class AiError extends Error {
 }
 export type AiConnection = { address: string; key: string }
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2 })
-const devices = new WeakMap<Float32Array, string>()
-export const deviceOf = (vector: Float32Array) => devices.get(vector) ?? null
-export function withDevice(vector: Float32Array, device: unknown) {
-  if (device === 'cpu' || device === 'cuda' || device === 'directml') devices.set(vector, device)
-  return vector
+const devices = new WeakMap<AiResults[AiTask], string>()
+export const deviceOf = (result: AiResults[AiTask]) => devices.get(result) ?? null
+export function withDevice<T extends AiResults[AiTask]>(result: T, device: unknown) {
+  if (device === 'cpu' || device === 'cuda' || device === 'directml') devices.set(result, device)
+  return result
 }
 
 /** 直接使用本机套接字，不使用系统代理、不跟随重定向，从不转发服务原文。 */
@@ -166,14 +166,15 @@ export async function predict<T extends AiTask>(service: AiConnection, task: T, 
   if (!text) valid(response.imageWidth === input.width && response.imageHeight === input.height)
   const result = response[task]
   if (task === 'clip') return withDevice(vector(result, model.dimension), meta.device) as AiResults[T]
-  if (task === 'ocr') return ocr(result) as AiResults[T]
+  if (task === 'ocr') return withDevice(ocr(result), meta.device) as AiResults[T]
   valid(Array.isArray(result))
-  return result.map(v => {
+  const faces = result.map(v => {
     const face = record(v)
     const { x1, y1, x2, y2 } = record(face.boundingBox)
     valid([x1, y1, x2, y2].every(Number.isFinite) && Number(x2) > Number(x1) && Number(y2) > Number(y1) && score(face.score))
     return { boundingBox: { x1, y1, x2, y2 }, score: face.score, embedding: vector(face.embedding, model.dimension) }
   }) as AiResults[T]
+  return withDevice(faces, meta.device)
 }
 
 function modelIdentity(v: ModelDownload) {
