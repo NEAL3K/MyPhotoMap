@@ -15,6 +15,7 @@ MyPhotoMap 自己的代码按 [MIT 许可证](LICENSE) 发布。下面这些内�
 
 | 组件 | 用途 | 许可 | 要注意什么 |
 |---|---|---|---|
+| [opencc-js](https://github.com/nk2028/opencc-js) | 照片文字检索时繁体转简体 | 程序 MIT，[opencc-data](https://github.com/nk2028/opencc-data) 词典 Apache-2.0 | 保留依赖包中的 LICENSE、LICENSES 和 THIRD_PARTY_LICENSES.md |
 | [mapbox-gl](https://github.com/mapbox/mapbox-gl-js) | 地图 | [Mapbox 专有许可](https://github.com/mapbox/mapbox-gl-js/blob/main/LICENSE.txt) | 不是开源许可。使用时需要自己的 Mapbox 账号和密钥，并遵守 Mapbox 的服务条款 |
 | [gsap](https://gsap.com) | 动画 | [GSAP Standard License](https://gsap.com/standard-license) | 可免费使用，但不是开源许可，对用途有限制 |
 | [ExifTool](https://exiftool.org)（经 exiftool-vendored 引入，Windows 版自带 Perl） | 读取照片信息 | 与 Perl 相同：GPL 或 Artistic License 二选一 | 安装包里带有它 |

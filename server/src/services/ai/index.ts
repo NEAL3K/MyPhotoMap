@@ -5,12 +5,17 @@ import { connectionStatus } from './connection'
 import { AiError, modelKey } from './client'
 import { aiTasks, type AiTask, type AiLibrary, type AiStatus, type AiFailure } from './contracts'
 import { check, encode, hooks, inferPhoto, serial, signalFor, stop } from './inference'
-import { analysisScopes, completed, count, invalidate, loadJob, ocrRows, pending, photo, planJob, readableScopes,
+import { analysisScopes, blockingFailure, completed, count, invalidate, loadJob, ocrRows, pending, photo, planJob, readableScopes,
   removeResults, saveJob, scopesOf, selection, taskOf, vectors, writeResult, type Job } from './store'
 
 export * from './contracts'
 export { registerAiModule } from './inference'
 export { modelKey, deviceOf, AiError } from './client'
+
+/** 同步配置保留原提示，排队后范围失效则停止，等待重新选择。 */
+export class AiScopeError extends ApiError {
+  constructor(message: string) { super(409, message) }
+}
 
 const queued = new Set<AiTask>()
 let running: AiTask | undefined
@@ -36,9 +41,11 @@ function status(j: Job): AiStatus {
   const activeCoverage = switching(j) ? count(j.task, j.activeModel, j.scopes) : coverage
   const state = j.mode === 'off' ? 'idle' : paused ? 'paused' : j.error ? 'failed' : running === j.task ? 'running' : queued.has(j.task) ? 'queued'
     : coverage.failed ? 'failed' : 'idle'
-  return { ...plan, status: state, coverage, activeCoverage }
+  // 单张失败可提示重试，不写任务级 error，以免阻止后续新增照片。
+  const error = j.error ?? (state === 'failed' ? blockingFailure(j)?.error : null) ?? null
+  return { ...plan, error, status: state, coverage, activeCoverage }
 }
-function switching(j: Job) {
+export function switching(j: Job) {
   return !!(j.model && j.activeModel && modelKey(j.model) !== modelKey(j.activeModel))
 }
 
@@ -63,6 +70,7 @@ function update(j: Job, beforeSave?: () => void): AiStatus {
   return next
 }
 function failure(error: unknown): AiFailure {
+  if (error instanceof AiScopeError) return 'cancelled'
   return error instanceof AiError ? error.code : 'storage'
 }
 function rememberFailure(task: AiTask, code: AiFailure) {
@@ -91,6 +99,7 @@ async function batch(task: AiTask, signal: AbortSignal) {
           await inferPhoto(task, model, p, scopes, signal, true)
         } catch (e) {
           check(signal)
+          if (e instanceof AiScopeError) throw e
           const code = failure(e)
           if (code === 'cancelled') return
           // 连接中断不是照片损坏。整批停止，保留该张为待处理，继续时无需把成功项重跑一遍。
@@ -107,12 +116,18 @@ async function batch(task: AiTask, signal: AbortSignal) {
   const current = loadJob(task)
   const c = count(task, model, current.scopes)
   if (c.pending) { schedule(current); return }
-  if (!c.total || c.failed) return
+  if (!c.analysed) return
   getDB().transaction(() => {
+    if (c.failed) {
+      const failed = blockingFailure(current)
+      if (failed?.error !== 'image' || failed.hasPrevious) return
+      const allowed = plugin?.canActivatePartial?.(model, current.scopes)
+      if (allowed === false || (task === 'facial-recognition' && !allowed)) return
+    }
     plugin?.activate?.(model, current.scopes)
     if (switching(current)) {
       getDB().prepare('UPDATE ai_jobs SET active=model WHERE task=?').run(task)
-      // 先提交完整的新模型，旧的派生结果不再进入查询，也不触碰插件的人工整理数据。
+      // 旧的派生结果不再进入查询，不触碰插件的人工整理数据。
       getDB().prepare('DELETE FROM ai_results WHERE task=? AND model<>?').run(task, modelKey(model))
     }
   })()

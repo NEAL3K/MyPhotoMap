@@ -111,6 +111,15 @@ export function count(task: AiTask, model: AiModel | null, scopes: AiScope[]): A
     .get(...q.params) as AiCoverage
   return { ...c, pending: c.total - c.analysed - c.failed }
 }
+/** 先报告任务级错误，再查不可读照片中是否有仍能使用的旧结果。只看本次授权的照片。 */
+export function blockingFailure(j: Job) {
+  const q = selection(j.task, j.model, j.scopes)
+  return getDB().prepare(`SELECT r.error, EXISTS (
+    SELECT 1 FROM ai_results old WHERE old.task=r.task AND old.photoId=p.id AND old.model=? AND old.payload IS NOT NULL
+  ) AS hasPrevious ${q.sql} AND r.error IS NOT NULL
+    ORDER BY r.error <> 'image' DESC, hasPrevious DESC LIMIT 1`)
+    .get(j.activeModel && modelKey(j.activeModel), ...q.params) as { error: AiFailure; hasPrevious: number } | undefined
+}
 export function readableScopes(job: Job, scopes: AiScope[]) {
   if (job.task !== 'ocr') return scopes
   const selected = new Set(job.scopes.map(s => JSON.stringify(s)))

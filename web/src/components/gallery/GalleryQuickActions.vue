@@ -18,7 +18,7 @@
           <path v-if="selectMode" d="M8.5 12.3l2.5 2.5 4.5-5" />
         </svg>
       </button>
-      <button type="button" class="qa-btn" v-tooltip.bottom="sortAscending ? ui('时间正序') : ui('时间倒序')"
+      <button v-if="!ranked" type="button" class="qa-btn" v-tooltip.bottom="sortAscending ? ui('时间正序') : ui('时间倒序')"
         :aria-label="sortAscending ? ui('时间正序') : ui('时间倒序')" @click="emit('sort')">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path v-if="sortAscending" d="M12 19V5M5 12l7-7 7 7" />
@@ -46,6 +46,7 @@ defineProps<{
   selectMode: boolean
   selectDisabled: boolean
   sortAscending: boolean
+  ranked?: boolean
   trashCount: number
 }>()
 

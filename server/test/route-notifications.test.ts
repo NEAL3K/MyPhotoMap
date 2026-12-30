@@ -37,6 +37,7 @@ prepareDB()
 const MOUNTS: Record<string, string> = {
   albumBackdrop: '/api/album-backdrop-tuning',
   miniThumbs: '/api/mini-thumbs',
+  findPhotos: '/api/ai/find',
 }
 const app = express()
 app.use(express.json())
@@ -60,6 +61,12 @@ for (const file of fs.readdirSync(routesDir).filter((f) => f.endsWith('.ts'))) {
 /** 不用通知的接口和原因 */
 const SILENT: Record<string, string> = {
   'POST /api/scenes/query': '只读取画廊范围内的场景分类与排除',
+  'POST /api/ocr/photo': '只查本机识别结果和订正',
+  'POST /api/ocr/albums': '只列出文字搜索范围内的相册',
+  'POST /api/ocr/gallery': '只查画廊条件下的已授权文字或未搜索照片编号',
+  'POST /api/ocr/search': '只查询所选相册',
+  'POST /api/ocr/extract': '临时提取，不保存',
+  'POST /api/ocr/save': '按需识别由核心写入时通知，复用结果不通知；实际推理及通知见 ocr.test.ts',
   'POST /api/ai/check': '只验证连接，不保存地址和凭据',
   'POST /api/ai/preview': '只预览识别范围和已有结果',
   'POST /api/ai/coverage': '只读取当前范围的识别进度',
@@ -72,6 +79,11 @@ const SILENT: Record<string, string> = {
   'POST /api/presets/preview': '只读：按参数试算',
   'POST /api/suggestions/query': '只读：读取建议',
   'POST /api/photos/query': '只读：按条件查询',
+  'POST /api/ai/find/preview': '只读：画廊筛选范围的搜图覆盖',
+  'POST /api/ai/find/missing': '只读：分页查看缺少搜图分析的照片',
+  'POST /api/ai/find/query': '本地排序；仅缺少参考图时由 ensureVector 保存并通知 ai-changed',
+  'POST /api/ai/find/image': '只返回临时查询编号，不入库',
+  'POST /api/ai/find/fill': '确认后逐张调用 ensureVector，由图库分析模块通知 ai-changed',
   'POST /api/photos/filename-match': '只读：搜索建议的文件名张数',
   'POST /api/photos/stats': '只读：分组统计',
   'DELETE /api/photos/:id/tiles': '只释放内存里的放大用整图',
@@ -159,6 +171,16 @@ const aiModel = { task: 'clip', modelName: 'sample', revision: '1', dimension: 2
 const aiChange = (action: string, body: unknown): Case => ({
   sends: ['ai-changed'], ok: post('/api/ai/' + action, body), bad: post('/api/ai/' + action, {}),
 })
+async function savedText() {
+  const { saveJob, writeResult } = await import('../src/services/ai/store')
+  const { aiLibrary } = await import('../src/services/ai')
+  const { readText, requirePhoto } = await import('../src/services/ocr/lines')
+  const model = { ...aiModel, task: 'ocr' as const, dimension: null, normalization: 'none' }
+  saveJob({ task: 'ocr', model, mode: 'on-demand', scopes: [], paused: false, error: null, activeModel: model })
+  const p = requirePhoto(PHOTO)
+  writeResult(model, p, Buffer.from(JSON.stringify({ text: ['车站'], box: [0,0,1,0,1,1,0,1], boxScore: [1], textScore: [1] })), null)
+  return { photoId: PHOTO, version: readText(aiLibrary, p).version }
+}
 const CASES: Record<string, Case> = {
   'POST /api/scenes/update': {
     sends: ['ai-changed'],
@@ -181,6 +203,16 @@ const CASES: Record<string, Case> = {
       return { url: '/api/scenes/exclusion', body: { ids: [PHOTO], category: 'food', excluded: false } }
     },
     bad: post('/api/scenes/exclusion', { ids: [PHOTO], category: 'food', excluded: true }),
+  },
+  'PUT /api/ocr/line': {
+    sends: ['ai-changed'],
+    ok: async () => ({ url: '/api/ocr/line', body: { ...await savedText(), index: 0, value: '车票' } }),
+    bad: post('/api/ocr/line', {}),
+  },
+  'POST /api/ocr/clear': {
+    sends: ['ai-changed'],
+    ok: async () => ({ url: '/api/ocr/clear', body: { ...await savedText(), confirm: true } }),
+    bad: post('/api/ocr/clear', {}),
   },
   'PUT /api/ai/connection': {
     sends: ['ai-changed'],

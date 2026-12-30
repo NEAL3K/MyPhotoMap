@@ -32,7 +32,9 @@ import { heicRouter } from './routes/heic'
 import { tasksRouter } from './routes/tasks'
 import { trashRouter } from './routes/trash'
 import { peopleRouter } from './routes/people'
+import { ocrRouter } from './routes/ocr'
 import { aiRouter } from './routes/ai'
+import { findPhotosRouter } from './routes/findPhotos'
 import { resumeAi, suspendAi, watchAi } from './services/ai'
 import { resumeFaceTask } from './services/faceTask'
 import { upgradeHistory } from './services/people'
@@ -134,12 +136,14 @@ app.use('/api/tasks', tasksRouter)
 app.use('/api/trash', trashRouter)
 app.use('/api/people', peopleRouter)
 app.use('/api/ai', aiRouter)
+app.use('/api/ai/find', findPhotosRouter)
+app.use('/api/ocr', ocrRouter)
 
 // API 的请求体解析错误（如 JSON 格式不对）也按 { error } 返回
 app.use('/api', (err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (res.headersSent) return next(err)
   const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 500
-  if (req.path.startsWith('/ai/')) return res.status(status).json({ error: '识别请求格式无效' })
+  if (req.path.startsWith('/ai/') || req.path.startsWith('/ocr/')) return res.status(status).json({ error: '识别请求格式无效' })
   res.status(status).json({ error: status === 500 ? '服务器内部错误' : '请求格式不正确：' + (err?.message ?? '') })
 })
 
