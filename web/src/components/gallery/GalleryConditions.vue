@@ -92,7 +92,7 @@ const XIcon = () => h('svg', {
 }
 
 .line :deep(.pill) {
-  height: 30px;
+  height: 32px;
   padding: 0 12px;
 }
 
@@ -101,7 +101,7 @@ const XIcon = () => h('svg', {
   align-items: center;
   gap: 6px;
   box-sizing: border-box;
-  height: 30px;
+  height: 32px;
   padding: 0 9px 0 12px;
   border: 1px solid var(--g-border);
   border-radius: 99px;
@@ -132,7 +132,7 @@ html.dark .chip {
 }
 
 .act {
-  height: 30px;
+  height: 32px;
   padding: 0 9px;
   border: 0;
   border-radius: 8px;

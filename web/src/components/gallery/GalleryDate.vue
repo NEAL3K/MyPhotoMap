@@ -10,7 +10,7 @@
     <!-- 写在顶部栏的这一天可能没有标签，或已经滚过去了，在这里全选 -->
     <button v-if="selectMode && now.day" type="button" class="pick-day" :aria-pressed="picked === 'some' ? 'mixed' : picked === 'all'"
       :aria-label="pickLabel" v-tooltip.bottom="ui(picked === 'all' ? '取消全选' : '全选')" @click="emit('select-day', now.day)">
-      <SelectionMark class="mark" :selected="picked === 'all'" :partial="picked === 'some'" />
+      <SelectionMark plain :selected="picked === 'all'" :partial="picked === 'some'" />
     </button>
 
     <div v-if="open && shown" class="panel" role="dialog" :aria-label="ui('跳到某一天')">
@@ -175,7 +175,7 @@ button:focus-visible {
 }
 
 .d {
-  font-size: 18px;
+  font-size: 20px;
   -webkit-text-stroke: var(--heavy);
 }
 
@@ -209,7 +209,7 @@ button:focus-visible {
 .n {
   flex: none;
   color: var(--gray-muted);
-  font-size: 14px;
+  font-size: 16px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -225,10 +225,6 @@ button:focus-visible {
 
 .pick-day:hover {
   background: color-mix(in srgb, var(--gray-text) 7%, transparent);
-}
-
-.pick-day .mark {
-  position: static;
 }
 
 .panel {
@@ -289,6 +285,7 @@ html.dark .panel {
 
 .years .all {
   margin-left: auto;
+  font-size: 14px;
 }
 
 .years .fold {

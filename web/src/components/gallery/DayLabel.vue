@@ -6,7 +6,7 @@
             :aria-expanded="selectMode ? undefined : !folded" :aria-label="label"
             @click="selectMode ? emit('select-day', day) : emit('toggle', `day-${day.fullDate}`)">
             <span class="lead">
-                <SelectionMark v-if="selectMode" class="mark" :selected="selectState === 'all'" :partial="selectState === 'some'" />
+                <SelectionMark v-if="selectMode" plain :selected="selectState === 'all'" :partial="selectState === 'some'" />
                 <svg v-else class="chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
             </span>
             <!-- 放不下时只省略地名，日期始终看得全 -->
@@ -97,10 +97,6 @@ const label = computed(() => {
     place-items: center;
     width: 24px;
     margin-right: 6px;
-}
-
-.lead .mark {
-    position: static;
 }
 
 .chevron {
