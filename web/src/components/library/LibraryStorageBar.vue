@@ -1,9 +1,8 @@
 <template>
-  <!-- 空间条：只画缓存，各段按真实字节比例占满整条，左上方写缓存总大小。列表视图和关系图视图共用；
+  <!-- 空间条：只画缓存，各段按真实字节比例占满整条。列表视图和关系图视图共用；
        点了哪一段、悬停哪一段只通知外层，由外层决定做什么、哪一段提亮。
        首次统计完成前各类大小不全，不画分段，只显示等待文字。 -->
   <div class="lsb" :class="{ slim }">
-    <div class="lsb-tot">{{ ui('缓存') }} <b>{{ cacheReady ? formatBytes(totalBytes) : '—' }}</b></div>
     <div class="lsb-bar">
       <template v-if="cacheReady && segments.length">
         <button v-for="s in segments" :key="s.key" type="button" class="lsb-seg"
@@ -30,7 +29,6 @@ export type StorageBarItem = { key: CacheSpaceKey; label: string; tone: string; 
 
 const props = defineProps<{
   items: StorageBarItem[]
-  totalBytes: number
   cacheReady: boolean
   waitText: string
   /** 点击选中的段 */
@@ -62,22 +60,10 @@ function segClass(k: CacheSpaceKey) {
 
 <style scoped src="./spaceTones.css"></style>
 <style scoped>
-.lsb-tot {
-  margin-bottom: 6px;
-  font-size: var(--sd-fs-cap);
-  color: var(--ui-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.lsb-tot b {
-  font-weight: 600;
-  color: var(--ui-text-highlighted);
-}
-
 .lsb-bar {
   display: flex;
   align-items: stretch;
-  height: 24px;
+  height: var(--lsb-h, 24px);
   gap: 3px;
 }
 
@@ -92,12 +78,11 @@ function segClass(k: CacheSpaceKey) {
 }
 
 .slim .lsb-bar {
-  height: 12px;
+  height: 15px;
 }
 
-.slim .lsb-empty {
-  font-size: 10px;
-  line-height: 1;
+.slim .lsb-bar:has(.lsb-empty) {
+  height: 24px;
 }
 
 .lsb-seg {

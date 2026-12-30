@@ -15,7 +15,7 @@
     </button>
     <!-- 选择菜单在表单内保留焦点关系，用顶层浮窗避开滚动区域的裁切。 -->
     <Teleport to="body" :disabled="!!choiceLabel">
-      <div v-if="open" ref="popRef" class="settings-dialog rm-pop" role="menu" :aria-label="choiceLabel"
+      <div v-if="open" ref="popRef" class="settings-dialog rm-pop" :class="pageText" role="menu" :aria-label="choiceLabel"
         :popover="choiceLabel ? 'manual' : undefined" @click.stop>
         <template v-for="(it, idx) in items" :key="it.id ?? idx">
           <div v-if="it.divider" class="rm-sep" role="separator"></div>
@@ -24,7 +24,7 @@
           <span v-else class="tip-host rm-item-host" v-tooltip.left="it.disabled ? it.disabledTip : ''">
             <button type="button" :role="choiceLabel ? 'menuitemradio' : 'menuitem'" :aria-checked="choiceLabel ? !!it.checked : undefined"
               :tabindex="choiceLabel ? -1 : undefined" class="rm-item"
-              :class="{ danger: it.danger, checked: it.checked }" :disabled="it.disabled"
+              :class="{ danger: it.danger, checked: it.checked, 'rm-start': initialFocusId != null && it.id === initialFocusId }" :disabled="it.disabled"
               :aria-label="it.group ? ui('{0}：{1}{2}', uiLabel(it.group), uiLabel(it.label ?? ''), it.checked ? ui('，当前') : '') : undefined"
               @click="pick(it)">
               <span class="rm-label">{{ uiLabel(it.label ?? '') }}</span>
@@ -45,6 +45,7 @@
 import { ui, uiLabel, isEnglish } from '../../composables/uiText'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import HelpTip from '../settings/HelpTip.vue'
+import { usePageText } from '../page/pageText'
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom'
 
 export type RowMenuItem = {
@@ -68,15 +69,20 @@ const props = defineProps<{
   items: RowMenuItem[]
   /** 单选时按钮显示当前项，菜单里用方向键移动，确认后再切换。 */
   choiceLabel?: string
+  /** 单选时还没有当前项，按钮上显示的文字 */
+  placeholder?: string
+  /** 未选时菜单打开的位置，只移动焦点，不改变选择。 */
+  initialFocusId?: string
   upward?: boolean
   disabled?: boolean
 }>()
 
+const pageText = usePageText()
 const btnRef = ref<HTMLButtonElement>()
 const popRef = ref<HTMLElement>()
 const open = ref(false)
 
-const current = computed(() => props.items.find(it => it.checked)?.label)
+const current = computed(() => props.items.find(it => it.checked)?.label ?? props.placeholder ?? '')
 
 function onChoiceKey(e: KeyboardEvent) {
   if (!props.choiceLabel || props.disabled) return
@@ -107,6 +113,7 @@ function onChoiceKey(e: KeyboardEvent) {
   const i = buttons.findIndex(b => b === active || b.parentElement === row)
   const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (i + step + buttons.length) % buttons.length
   buttons[next]?.focus({ preventScroll: true })
+  buttons[next]?.scrollIntoView({ block: 'nearest' })
 }
 
 function toggle() {
@@ -146,9 +153,13 @@ watch(open, async (v) => {
   if (!open.value) return
   if (props.choiceLabel && popRef.value) {
     popRef.value.showPopover?.()
-    popRef.value.querySelector<HTMLButtonElement>('.checked')?.focus({ preventScroll: true })
+    const pop = popRef.value
+    const target = pop.querySelector<HTMLButtonElement>('.checked') ?? pop.querySelector<HTMLButtonElement>('.rm-start:enabled')
+    target?.focus({ preventScroll: true })
+    if (props.initialFocusId != null && target) pop.scrollTop = target.offsetTop - (pop.clientHeight - target.offsetHeight) / 2
   }
   if (btnRef.value && popRef.value) stopFloat = autoUpdate(btnRef.value, popRef.value, place)
+  if (props.choiceLabel) popRef.value?.querySelector('.checked')?.scrollIntoView({ block: 'nearest' })
 })
 
 function onDocPointer(e: PointerEvent) {
@@ -227,7 +238,7 @@ html[data-motion='low'] .rm-btn {
   position: fixed;
   z-index: 1200;
   min-width: 176px;
-  max-width: 260px;
+  max-width: 320px;
   padding: 4px;
   border-radius: 10px;
   border: 1px solid #d6d0c3;
@@ -248,6 +259,13 @@ html.dark .rm-pop {
   inset: auto;
   margin: 0;
   min-width: 124px;
+}
+
+/* 选项多时在菜单里滚动；带说明的菜单不滚，否则说明会被裁掉 */
+.rm-pop[popover]:not(:has(.help-tip-btn)) {
+  max-height: min(320px, calc(100vh - 20px));
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .rm-item-host {
@@ -273,14 +291,14 @@ html.dark .rm-pop {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  min-height: 32px;
+  min-height: calc(var(--pf-btn, 13px) + 19px);
   padding: 4px 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: inherit;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--pf-btn, 13px);
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
@@ -328,14 +346,14 @@ html.dark .rm-item.danger:hover:not(:disabled) {
 
 .rm-heading {
   padding: 6px 10px 2px;
-  font-size: 12px;
+  font-size: var(--pf-sub, 12px);
   line-height: 1.4;
   color: var(--ui-text-muted);
 }
 
 .rm-hint {
   padding: 2px 10px 6px;
-  font-size: 12px;
+  font-size: var(--pf-sub, 12px);
   line-height: 1.4;
   color: var(--ui-text-muted);
 }

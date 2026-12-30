@@ -39,7 +39,7 @@ button.list-adding .list-placeholder {
   display: grid;
   flex-shrink: 0;
   place-items: center;
-  height: 52px;
+  height: var(--list-add-h, 52px);
   margin-top: 4px;
   padding: 0;
   border: 1px dashed color-mix(in srgb, var(--sd-chrome-text, var(--ui-text-muted)) 50%, transparent);

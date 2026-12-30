@@ -7,7 +7,7 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
-        <h3 class="lbt-title">{{ ui('全部图库 · {0} 个', libs.length) }}</h3>
+        <h2 class="lbt-title">{{ ui('全部图库 · {0} 个', libs.length) }}</h2>
       </div>
     </div>
 
@@ -264,14 +264,15 @@ const removeTip = computed(() => (props.blockingTask ? ui('有扫描或地名任
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 28px 12px;
+  padding: 26px 36px 14px;
+  min-height: 34px;
   flex-shrink: 0;
 }
 
 .lbt-title-wrap {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
 }
 
 .lbt-back {
@@ -310,7 +311,7 @@ const removeTip = computed(() => (props.blockingTask ? ui('有扫描或地名任
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 0 28px 20px;
+  padding: 0 28px 20px 36px;
 }
 
 .lbt-table {
@@ -353,6 +354,7 @@ const removeTip = computed(() => (props.blockingTask ? ui('有扫描或地名任
 }
 
 .col-num {
+  font-size: var(--pf-btn, var(--sd-fs-body));
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -427,7 +429,7 @@ const removeTip = computed(() => (props.blockingTask ? ui('有扫描或地名任
 
 .lbt-lib-name {
   font-family: var(--sd-font);
-  font-size: var(--sd-fs-body);
+  font-size: var(--pf-main, var(--sd-fs-body));
 }
 
 .lbt-lib-meta {
@@ -441,7 +443,7 @@ const removeTip = computed(() => (props.blockingTask ? ui('有扫描或地名任
 
 .lbt-off-tag {
   margin-left: 6px;
-  font-size: 11px;
+  font-size: var(--pf-sub, 11px);
   color: var(--ui-text-muted);
 }
 
@@ -454,8 +456,8 @@ const removeTip = computed(() => (props.blockingTask ? ui('有扫描或地名任
 }
 
 .lbt-pill button {
-  height: 24px;
-  padding: 0 10px;
+  height: calc(var(--pf-sub, 12px) + 13px);
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -500,8 +502,8 @@ html.dark .lbt-pill button.on {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-  margin: 0 28px 18px;
-  padding: 9px 12px;
+  margin: 0 36px 22px;
+  padding: 9px 16px;
   border-radius: 10px;
   background: var(--ui-bg-accented);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);

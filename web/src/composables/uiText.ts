@@ -9,6 +9,7 @@ import { sceneText } from '../locales/scenes'
 import { peopleText } from '../locales/people'
 import { ocrText } from '../locales/ocr'
 import { yearbookText } from '../locales/yearbook'
+import { gpxText } from '../locales/gpx'
 import { findPhotosText } from '../locales/findPhotos'
 
 type UiLanguage = 'zh' | 'en'
@@ -91,6 +92,7 @@ export const translations = {
   ...filterText,
   ...sceneText,
   ...peopleText,
+  ...gpxText,
   '主导航': 'Main navigation',
   '画廊': 'Gallery',
   '相册': 'Albums',

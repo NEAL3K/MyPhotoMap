@@ -5,6 +5,7 @@ import { ApiError } from '../utils/apiError'
 import { distanceMeters } from '../utils/gcj02'
 import { takenMs } from './days'
 import { assertCoords } from './favoritePlaces'
+import { UNPLACED_SQL } from './placeSuggest'
 import { assignPlaceGroups, geocodeOf, MAX_NAME_LENGTH, placePatches, resolvePhotos, setGeocode } from './places'
 import { moveGroupFilters, restoreGroupFilters } from './placeGroupFilters'
 import { rememberFill, takeFill } from './placeFillUndo'
@@ -95,6 +96,32 @@ export function validateFill(raw: unknown): FillItem[] {
   })
 }
 
+/** 界面算位置时照片的拍摄时间；写入前要求照片仍然没有地点、时间也没变 */
+export type FillExpect = { id: string; dateTaken: string; tzOffset: string | null; tzInferred: number | null }
+
+/** items 里的每张照片都要有一条，缺了或多了都拒绝。没传返回 undefined（不核对） */
+export function validateExpect(raw: unknown, items: FillItem[]): FillExpect[] | undefined {
+  if (raw === undefined) return undefined
+  const wanted = new Set(items.flatMap((i) => i.photoIds))
+  if (!Array.isArray(raw) || raw.length !== wanted.size) throw new ApiError(400, 'expected 必须与照片一一对应')
+  return raw.map((x) => {
+    if (!wanted.delete(x?.id) || typeof x.dateTaken !== 'string' || (x.tzOffset !== null && typeof x.tzOffset !== 'string')
+      || ![null, 0, 1].includes(x.tzInferred)) throw new ApiError(400, 'expected 必须与照片一一对应')
+    return { id: x.id, dateTaken: x.dateTaken, tzOffset: x.tzOffset, tzInferred: x.tzInferred }
+  })
+}
+
+// 预览之后别处填了地点、重新扫描改了时间，或同一次保存又提交了一遍：整批不写
+function assertUnchanged(expected: FillExpect[]) {
+  const same = getDB()
+    .prepare(`SELECT COUNT(*) FROM json_each(?) j JOIN photos p ON p.id = json_extract(j.value, '$.id')
+      WHERE ${UNPLACED_SQL()} AND p.dateTaken = json_extract(j.value, '$.dateTaken') AND p.tzOffset IS json_extract(j.value, '$.tzOffset')
+        AND p.tzInferred IS json_extract(j.value, '$.tzInferred')
+        AND COALESCE(p.timeFromFile, 0) = 0 AND COALESCE(p.timePending, 0) = 0`)
+    .pluck().get(JSON.stringify(expected))
+  if (same !== expected.length) throw new ApiError(409, '照片的地点或拍摄时间已改变')
+}
+
 type PhotoRow = FillState & { latitude: number | null; longitude: number | null; dateTaken: string | null; tzOffset: string | null }
 
 function load(ids: string[]): Map<string, PhotoRow> {
@@ -123,11 +150,12 @@ function write(states: FillState[]) {
 
 type SourceGroup = { id: number; lat: number; lng: number; startTime: string | null; endTime: string | null; city: string | null; country: string | null }
 
-export function fillPlaces(items: FillItem[]): FillResult {
+export function fillPlaces(items: FillItem[], expected?: FillExpect[]): FillResult {
   const db = getDB()
   return withAlbumFilterRewrites(() => {
     const ids = items.flatMap((i) => i.photoIds)
     const rows = load(ids)
+    if (expected) assertUnchanged(expected)
     const previous = ids.map((id) => stateOf(rows.get(id)!))
     const cloneFrom = new Map<string, number>()
     const favorites = new Map<string, string>()

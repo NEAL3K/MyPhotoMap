@@ -491,6 +491,15 @@ export function prepareDB() {
   );
   CREATE INDEX IF NOT EXISTS idx_dismissed_suggestions_presetId ON dismissed_suggestions(presetId);
 
+  -- 主人给图库封面选的照片（services/libraryCovers.ts）。library 是图库级设置的键，slot 从 0 开始；没有行的格子自动挑
+  CREATE TABLE IF NOT EXISTS library_covers (
+    library TEXT NOT NULL,
+    slot INTEGER NOT NULL,
+    photoId TEXT NOT NULL REFERENCES photos(id) ON UPDATE CASCADE ON DELETE CASCADE,
+    PRIMARY KEY (library, slot)
+  );
+  CREATE INDEX IF NOT EXISTS idx_library_covers_photoId ON library_covers(photoId);
+
   -- 软件里的垃圾桶：放进来的照片，文件还没动。error 是上次没删成的原因（services/recycleBin.ts 的 RecycleFailure）
   CREATE TABLE IF NOT EXISTS trash (
     photoId TEXT PRIMARY KEY,

@@ -118,7 +118,6 @@
 </template>
 
 <script setup lang="ts">
-import { picksWindow } from '../../composables/settingsControl'
 import { ui, isEnglish, uiLabel } from '../../composables/uiText'
 /**
  * 「管理预设」：列出全部预设（内置「多日旅行」「展会活动」与自定义），可启用 / 停用。
@@ -349,7 +348,6 @@ const dialogRef = ref<HTMLElement>()
 
 /** Esc：先收起确认条，再关闭（有未保存的修改时先问） */
 function onKey(e: KeyboardEvent) {
-  if (picksWindow.value) return
   if (e.key !== 'Escape') return
   if (document.querySelector('.help-tip-bubble')) return // 条件说明开着：这次 Esc 只收起它（HelpTip 自己处理）
   e.preventDefault()

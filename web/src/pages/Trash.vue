@@ -1,7 +1,5 @@
 <template>
   <div class="trash-page gallery-theme">
-    <SideNav />
-
     <div class="sky-band-stars" aria-hidden="true"></div>
     <main>
       <header ref="toolbar" class="head">
@@ -74,7 +72,6 @@ import { displayError } from '../locales/errors'
 /** 垃圾桶审核页：单张、选中、全部共用当前的文件选择和确认清单 */
 import { computed, watch, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import SideNav from '../components/nav/SideNav.vue'
 import '../components/gallery/galleryTheme.css'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
 import ConfirmDialog from '../components/album/ConfirmDialog.vue'

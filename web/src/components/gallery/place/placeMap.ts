@@ -1,5 +1,6 @@
 import { inject, onBeforeUnmount, provide, shallowRef, watchEffect, type InjectionKey, type Ref, type ShallowRef } from 'vue'
 import type { LatLng } from '../../../utils/placesApi'
+import type { Map as MapboxMap } from 'mapbox-gl'
 
 /**
  * 「地点」界面里的地图：Mapbox 按创建次数计费，所以整个界面只建一个，
@@ -12,6 +13,8 @@ export interface PlaceMapView {
   draggable: boolean
   /** false = 只显示地图，不画图钉 */
   pin?: boolean
+  /** 自行管理视野和本地图层；切换页签或销毁地图前解除绑定。 */
+  onMap?: (map: MapboxMap | null) => void
   /** 米；有值时画出圆和调节半径的圆点 */
   radius?: number
   dots?: (LatLng & { excluded?: boolean; dim?: boolean })[]

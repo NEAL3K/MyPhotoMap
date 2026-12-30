@@ -1,7 +1,5 @@
 <template>
   <div class="gallery-page gray-page gallery-theme" :style="{ '--cond-h': `${conditionsHeight}px` }">
-    <SideNav />
-
     <TopBar ref="topBar">
       <template #start>
         <GalleryDate v-if="!narrow" :position="position" :groups="groupedPhotos" :is-collapsed="isCollapsed"
@@ -204,7 +202,7 @@
     <ConfirmDialog v-if="pendingIds" :title="ui('把 {0} 张照片放进垃圾桶？', pendingIds.length)" :confirm-label="ui('放进垃圾桶')"
       :message="pendingOutside ? ui('其中 {0} 张不在当前结果中。', pendingOutside) : undefined"
       danger :skip-id="pendingOutside ? undefined : 'trash.put'" @confirm="movePhotos(pendingIds, false, $event)" @cancel="pendingIds = null" />
-    <AlbumToast v-if="!picksWindow && !viewer?.placeDialogOpen" :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" :style="!viewerPhotoId && selectionHeight ? { bottom: selectionHeight + 36 + 'px' } : undefined" />
+    <AlbumToast v-if="!viewer?.placeDialogOpen" :notice="readNotice ?? notice" :variant="viewerPhotoId ? 'viewer' : 'gallery'" :style="!viewerPhotoId && selectionHeight ? { bottom: selectionHeight + 36 + 'px' } : undefined" />
 
     <!-- 卡片右键菜单，以及从菜单里打开的选相册浮层 -->
     <AlbumMenu v-if="cardMenu" :key="cardMenu.id" :items="cardMenu.items" :x="cardMenu.x" :y="cardMenu.y"
@@ -251,7 +249,6 @@ import TrashIcon from '../components/trash/TrashIcon.vue'
 import { groupPhotosByDate } from '../utils/groupPhotosByDate'
 import { transientReadError } from '../utils/photoSync'
 import { galleryReturn, galleryViewerOrder, resultPhotoId, type GalleryScope } from '../utils/galleryViewer'
-import SideNav from '../components/nav/SideNav.vue'
 import TopBar from '../components/nav/TopBar.vue'
 import SearchBox from '../components/nav/SearchBox.vue'
 import { searchKind, type SearchKind } from '../components/nav/searchBox'
@@ -275,7 +272,7 @@ import type { PhotoSize } from '../components/gallery/galleryRows'
 import GalleryEmptyState from '../components/gallery/GalleryEmptyState.vue'
 import TimelineNav from '../components/gallery/TimelineNav.vue'
 import PhotoViewer from '../components/gallery/PhotoViewer.vue'
-import { openRecognition, picksWindow } from '../composables/settingsControl'
+import { openPicks as goPicks, openRecognition } from '../composables/settingsControl'
 import PickDialog from '../components/gallery/PickDialog.vue'
 import { useReadingPosition } from '../components/gallery/useReadingPosition'
 import { monthOfDay } from '../components/gallery/readingPosition'
@@ -973,9 +970,8 @@ function openPicks() {
 function onPicksAdded() {
   pickOpen.value = false
   notify(ui('已加入选片夹'), false, { label: ui('查看'), run: () => {
-    pickButton.value?.focus({ preventScroll: true })
     clearNotice()
-    picksWindow.value = 'photos'
+    goPicks()
   } })
 }
 // 操作条随窗口宽度和语言换行，底部留出它的高度，不遮住最后一排照片
@@ -1171,7 +1167,7 @@ function noteViewerOpen(e: KeyboardEvent) {
   if (e.key === 'Escape') viewerWasOpen = !!viewerPhotoId.value
 }
 function onSelectKeydown(e: KeyboardEvent) {
-  if (picksWindow.value || scenes.asking || filterOpen.value) return
+  if (scenes.asking || filterOpen.value) return
   if (e.key !== 'Escape' || e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || viewerWasOpen || createOpen.value) return
   // 右键菜单和选相册浮层更早在捕获阶段拦下
   if (selectMode.value) {
