@@ -1,68 +1,66 @@
 <template>
-  <!-- 外框、左侧列表、按钮都和图库窗口（LibraryDialog）一致；btn-scope 让里面的按钮用同一套样式 -->
-  <div class="settings-dialog btn-scope people-overlay" v-on="overlay">
-    <div ref="panelRef" class="panel" role="dialog" aria-modal="true" :aria-label="ui('人物')" tabindex="-1" @focusin="keys.remember">
-      <header class="top">
-        <button v-if="inner" type="button" class="top-btn back" :aria-label="ui('返回')" @click="back">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
-        </button>
-        <h2 class="top-title">{{ titles[personId === null ? place : 'all']() }}</h2>
-        <input v-if="!inner && someNamed" v-model="query" class="find" type="search" :placeholder="ui('查找人物')" :aria-label="ui('查找人物')" autocomplete="off" spellcheck="false" @keydown.esc="clearQuery" />
-        <div class="top-end">
-          <template v-if="status && !fresh">
-            <span v-if="running" class="state" role="status">{{ progress }}</span>
-            <template v-else-if="failure">
-              <span class="state" role="status" v-tooltip.overflow="failure">{{ failure }}</span>
-              <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('重试') }}</button>
-            </template>
-            <template v-else-if="!status.enabled && status.ai?.mode !== 'off'">
-              <span class="state">{{ ui('识别已暂停') }}</span>
-              <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('继续识别') }}</button>
-            </template>
-          </template>
-          <button v-if="status && !fresh" type="button" class="act-btn" @click="historyOpen = true">{{ ui('操作历史') }}</button>
-          <RowMenu v-if="status && !fresh" :items="menuItems" />
-          <button type="button" class="top-btn" :aria-label="ui('关闭人物')" @click="emit('close')">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
-        </div>
-      </header>
+  <component :is="windowed ? PeopleWindow : ToolPage" ref="shellRef" class="people-view" :class="{ paged: !windowed }" :label="ui('人物')" @close="emit('close')" @escape="onEsc">
+    <template #start>
+      <BarButton v-if="inner" class="back" icon="back" :aria-label="ui('返回')" @click="back" />
+      <h2 v-if="title" class="top-title">{{ title }}</h2>
+      <div ref="startRef" class="slot"></div>
+    </template>
+    <template #center>
+      <input v-if="!inner && someNamed" v-model="query" class="find" type="search" :placeholder="ui('查找人物')" :aria-label="ui('查找人物')" autocomplete="off" spellcheck="false" @keydown.esc="clearQuery" />
+      <div ref="centerRef" class="slot"></div>
+    </template>
+    <template #end>
+      <template v-if="status && !fresh">
+        <span v-if="running" class="state" role="status">{{ progress }}</span>
+        <template v-else-if="failure">
+          <span class="state" role="status" v-tooltip.overflow="failure">{{ failure }}</span>
+          <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('重试') }}</button>
+        </template>
+        <template v-else-if="!status.enabled && status.ai?.mode !== 'off'">
+          <span class="state">{{ ui('识别已暂停') }}</span>
+          <button type="button" class="act-btn" :disabled="busy" @click="resume">{{ ui('继续识别') }}</button>
+        </template>
+      </template>
+      <div ref="endRef" class="slot"></div>
+      <template v-if="status && !fresh">
+        <button type="button" class="act-btn" @click="historyOpen = true">{{ ui('操作历史') }}</button>
+        <RowMenu :items="menuItems" />
+      </template>
+    </template>
 
-      <p v-if="error && !status" class="landing" role="alert">{{ error }}</p>
+    <p v-if="error && !status" class="landing" role="alert">{{ error }}</p>
 
-      <!-- 第一次用：先连上识别服务，再选范围 -->
-      <div v-else-if="fresh" class="landing">
-        <p class="landing-title">{{ ui('按人物查看照片') }}</p>
-        <button v-if="status!.connected" type="button" class="act-btn primary" @click="scoping = true">{{ ui('选择识别范围') }}</button>
-        <button v-else type="button" class="act-btn primary" @click="openSettings('people', 'address')">{{ ui('连接识别服务') }}</button>
-      </div>
-
-      <main v-else-if="status" class="main">
-        <!-- 总览一直留着：看完一个人回来，停在原来的位置 -->
-        <PeopleGrid v-if="people" v-show="!inner" ref="allRef" :people="visible" :query="query" :empty="ui('没有人物')" :notify="notify" @person="show" @merge="startMerge" />
-        <p v-else-if="peopleError" class="landing" role="alert">{{ peopleError }}</p>
-        <PeopleGrid v-if="place === 'hidden'" v-show="personId === null" ref="hiddenRef" :people="hidden" query="" hidden :empty="ui('没有已隐藏的人物')" :notify="notify" @person="show" @merge="startMerge" />
-        <LoosePane v-else-if="place === 'loose' && personId === null" ref="looseRef" :people="known" :notify="notify" @open="openPhoto" />
-        <PersonPane v-if="personId !== null" :id="personId" :key="personId" ref="personRef" :people="known" :notify="notify" @view="openIn" @open="openPhoto" @person="show" @merge="startMerge" @gone="toList" />
-      </main>
-
-      <AlbumToast :notice="notice" variant="album" />
+    <!-- 第一次用：先连上识别服务，再选范围 -->
+    <div v-else-if="fresh" class="landing">
+      <p class="landing-title">{{ ui('按人物查看照片') }}</p>
+      <button v-if="status!.connected" type="button" class="act-btn primary" @click="scoping = true">{{ ui('选择识别范围') }}</button>
+      <button v-else type="button" class="act-btn primary" @click="openSettings('people', 'address')">{{ ui('连接识别服务') }}</button>
     </div>
 
-    <PhotoViewer v-model:photo-id="viewer.id" :photos="viewerPhotos" :face-ref="viewer.ref" nested />
+    <div v-else-if="status" class="main">
+      <!-- 总览一直留着：看完一个人回来，停在原来的位置 -->
+      <PeopleGrid v-if="people" v-show="!inner" ref="allRef" :people="visible" :query="query" :empty="ui('没有人物')" :notify="notify" @person="show" @merge="startMerge" />
+      <p v-else-if="peopleError" class="landing" role="alert">{{ peopleError }}</p>
+      <PeopleGrid v-if="place === 'hidden'" v-show="personId === null" ref="hiddenRef" :people="hidden" query="" hidden :empty="ui('没有已隐藏的人物')" :notify="notify" @person="show" @merge="startMerge" />
+      <LoosePane v-else-if="place === 'loose' && personId === null" ref="looseRef" :people="known" :notify="notify" @open="openPhoto" />
+      <PersonPane v-if="personId !== null && people" :id="personId" :key="personId" ref="personRef" :bar="bar" :people="known" :notify="notify" @view="openIn" @open="openPhoto" @person="show($event, true)" @merge="startMerge" @gone="toList(true)" />
+    </div>
+
+    <AlbumToast :notice="notice" variant="album" />
+
+    <PhotoViewer v-model:photo-id="viewer.id" :photos="viewerPhotos" :face-ref="viewer.ref" :nested="windowed" />
 
     <PeopleHistory v-if="historyOpen" :notify="notify" @close="historyOpen = false" />
     <MergeDialog v-if="merging" :people="merging.people" :shared="merging.shared" :initial="merging.into" :busy="busy" :error="mergeError" @merge="merge(merging.people, $event)" @view="viewShared" @close="merging = null" />
     <PeopleScope v-if="scoping" :selected="status?.folders ?? []" @close="scoping = false" />
     <ConfirmDialog v-if="asking" :title="ask.title" :message="ask.message" :confirm-label="ask.confirm" :danger="asking === 'names'" :busy="busy" :error="askError"
       @confirm="runAsk" @cancel="asking = null" />
-  </div>
+  </component>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { dialogKeys } from '../../composables/dialogKeys'
-import { useOverlayDismiss } from '../../composables/overlayDismiss'
+import { useRoute, useRouter } from 'vue-router'
 import { manageFacePlan, refreshStatus, usePeople, usePeopleActions, usePeopleList } from '../../composables/people'
 import { openSettings, personWindow } from '../../composables/settingsControl'
 import { isActive, useTasks } from '../../composables/tasks'
@@ -75,17 +73,18 @@ import AlbumToast from '../album/AlbumToast.vue'
 import ConfirmDialog from '../album/ConfirmDialog.vue'
 import PhotoViewer from '../gallery/PhotoViewer.vue'
 import RowMenu, { type RowMenuItem } from '../library/RowMenu.vue'
-import { lockPageScroll } from '../settings/useScrollLock'
+import BarButton from '../page/BarButton.vue'
+import ToolPage from '../page/ToolPage.vue'
 import LoosePane from './LoosePane.vue'
 import MergeDialog from './MergeDialog.vue'
 import PeopleGrid from './PeopleGrid.vue'
 import PeopleScope from './PeopleScope.vue'
 import PeopleHistory from './PeopleHistory.vue'
+import PeopleWindow from './PeopleWindow.vue'
 import PersonPane from './PersonPane.vue'
-import '../settings/settings.css'
-import '../library/library-buttons.css'
 
-/** 人物窗口：打开就是自动聚好的人物，点一位看他的脸和照片。盖在当前页面上，关闭后页面原样还在 */
+/** 人物：打开就是自动聚好的人物，点一位看这个人的脸和照片。平时是整页，从大图里打开时（windowed）是盖在照片上的窗口 */
+const props = defineProps<{ windowed?: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const { status, error } = usePeople()
@@ -104,9 +103,36 @@ const fresh = computed(() => !!status.value && !status.value.ai && !status.value
 // ---- 正在看哪里：总览、一个人，或从菜单打开的零散人脸和已隐藏的人物 ----
 type Place = 'all' | 'loose' | 'hidden'
 const titles: Record<Place, () => string> = { all: () => ui('人物'), loose: () => ui('零散人脸'), hidden: () => ui('已隐藏的人物') }
-const place = ref<Place>('all')
-const personId = ref<number | null>(null)
+const route = useRoute()
+const router = useRouter()
+// 整页时在地址里，刷新、前进和后退都对；窗口盖在别的页面上，自己记
+const local = reactive({ place: 'all' as Place, person: null as number | null })
+const place = computed<Place>(() => props.windowed ? local.place : route.query.view === 'loose' || route.query.view === 'hidden' ? route.query.view : 'all')
+const personId = computed(() => props.windowed ? local.person : route.params.id ? Number(route.params.id) : null)
 const inner = computed(() => !fresh.value && (personId.value !== null || place.value !== 'all'))
+const title = computed(() => {
+  if (props.windowed) return titles[personId.value === null ? place.value : 'all']()
+  if (personId.value !== null || fresh.value) return ''
+  return place.value !== 'all' ? titles[place.value]() : people.value && visible.value.length ? ui('{0} 人', visible.value.length.toLocaleString()) : ''
+})
+// 看一个人时，头像、名字、切换和操作放进顶上这几处；窗口里仍在下面单独一行
+const startRef = ref<HTMLElement | null>(null)
+const centerRef = ref<HTMLElement | null>(null)
+const endRef = ref<HTMLElement | null>(null)
+const bar = computed(() => props.windowed ? null : { start: startRef.value, center: centerRef.value, end: endRef.value })
+
+function go(to: { place: Place; person: number | null }, replace = false) {
+  if (props.windowed) {
+    Object.assign(local, to)
+    return
+  }
+  const path = to.person === null ? '/people' : `/people/${to.person}`
+  const target = router.resolve({ path, query: to.place === 'all' ? {} : { view: to.place } })
+  if (replace) void router.replace(target)
+  // 上一页就是要回的地方：退回去，不多留一条记录
+  else if (window.history.state?.back === target.fullPath) router.back()
+  else void router.push(target)
+}
 
 const query = ref('')
 const someNamed = computed(() => visible.value.some((p) => p.name))
@@ -123,27 +149,21 @@ const hiddenRef = ref<Grid | null>(null)
 const looseRef = ref<InstanceType<typeof LoosePane> | null>(null)
 const personRef = ref<InstanceType<typeof PersonPane> | null>(null)
 
-function show(id: number) {
-  personId.value = id
-}
-function open(where: Place) {
-  personId.value = null
-  place.value = where
-}
-/** 从一个人回到打开他的地方 */
-function toList() {
-  const id = personId.value
-  personId.value = null
-  void nextTick(() => id !== null && (place.value === 'hidden' ? hiddenRef.value : allRef.value)?.focus(id))
-}
+const show = (id: number, replace = false) => go({ place: place.value, person: id }, replace)
+const open = (where: Place) => go({ place: where, person: null })
+const toList = (replace = false) => go({ place: place.value, person: null }, replace)
 function back() {
   if (personId.value !== null) toList()
   else open('all')
 }
-/** Esc：先取消选择，再返回，最后关闭 */
+// 从一个人回来，焦点回到这个人
+watch(personId, (now, was) => {
+  if (now === null && was !== null) void nextTick(() => (place.value === 'hidden' ? hiddenRef.value : allRef.value)?.focus(was))
+})
+/** Esc：先取消选择；窗口里再返回，最后关闭 */
 function onEsc() {
   const view = personId.value !== null ? personRef.value : place.value === 'loose' ? looseRef.value : place.value === 'hidden' ? hiddenRef.value : allRef.value
-  if (view?.clear()) return
+  if (view?.clear() || !props.windowed) return
   if (inner.value) back()
   else emit('close')
 }
@@ -188,7 +208,7 @@ function viewShared(photoId: string, ids: string[]) {
 
 // 指定了人物（大图里点「查看照片」）：从这里打开的大图先退掉，再切到这个人
 watch(personWindow, (id) => {
-  if (id === null) return
+  if (id === null || !props.windowed) return
   viewer.id = null
   show(id)
 })
@@ -288,120 +308,58 @@ async function runAsk() {
   if (!askError.value) asking.value = null
 }
 
-// ---- 窗口：焦点、Esc、锁住下面的页面 ----
-const panelRef = ref<HTMLElement | null>(null)
-const overlay = useOverlayDismiss(() => emit('close'))
-const keys = dialogKeys(() => panelRef.value, onEsc)
 function onKeydown(e: KeyboardEvent) {
-  // 大图盖在上面时按键归大图
-  if (!viewer.id) keys.onKey(e)
+  // 有窗口或大图盖在上面时按键归它们
+  if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !document.querySelector('[aria-modal="true"]')) onEsc()
 }
-let unlockScroll = lockPageScroll()
-// 大图要铺满整个窗口，不留滚动条的空白：打开前换成大图的锁法
-watch(() => !!viewer.id, (open) => {
-  if (!open) return
-  unlockScroll()
-  unlockScroll = lockPageScroll('padding')
-})
 
-if (personWindow.value !== null) show(personWindow.value)
+if (props.windowed) local.person = personWindow.value
 onMounted(() => {
   void load()
-  // 地图、相册这些页面没有读过全部照片
+  // 刷新后直接到这一页，或从地图、相册过来，还没有读过全部照片
   if (!photos.items.length) void photos.load().catch((e) => notify(ui('读取失败：{0}', (e as Error).message), true))
-  keys.open()
-  document.addEventListener('keydown', onKeydown)
-  panelRef.value?.focus({ preventScroll: true })
+  if (!props.windowed) document.addEventListener('keydown', onKeydown)
 })
-onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKeydown)
-  unlockScroll()
-  keys.close()
-})
+onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 </script>
 
 <style scoped>
-/* 高于大图（1000）：从大图里也能打开；低于设置（1050）、地点（1100）和确认框 */
-.people-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1010;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.4);
-  overscroll-behavior: contain;
+/* 整页时头像放大，窗口里用原来的大小 */
+.paged {
+  --people-avatar: 128px;
+  --people-cell: 156px;
+  --people-gap: 24px 8px;
 }
 
-.panel {
-  --sd-base: #f1eee6;
-  --sd-chrome-line: #e2ddd1;
-  --sd-chrome-text: var(--ui-text-muted);
-  --sd-chrome-strong: var(--ui-text-highlighted);
-  --sd-chrome-hover: #e4dfd3;
-  --sd-content: #faf8f3;
-  --ui-bg: #faf8f3;
-  --ui-bg-accented: #ebe7dd;
-  --ui-border: #e6e1d6;
-  --ui-border-accented: #d6d0c3;
-  /* 操作结果的提示 */
-  --p-bg: var(--sd-content);
-  --p-text: var(--ui-text-highlighted);
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: min(1140px, 94vw);
-  height: min(820px, 92vh);
-  overflow: hidden;
-  border: 1px solid #d6d0c3;
-  border-radius: 16px;
-  background: var(--sd-base);
-  color: var(--ui-text);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+@media (min-width: 1700px) {
+  .paged {
+    --people-avatar: 148px;
+    --people-cell: 180px;
+  }
 }
 
-html.dark .panel {
-  --sd-base: #18181a;
-  --sd-chrome-line: rgba(255, 255, 255, 0.08);
-  --sd-chrome-text: #a1a1a8;
-  --sd-chrome-strong: #f4f4f5;
-  --sd-chrome-hover: rgba(255, 255, 255, 0.1);
-  --sd-content: #1f1f22;
-  --ui-bg: #1f1f22;
-  --ui-bg-accented: #2c2c30;
-  --ui-border: #333337;
-  --ui-border-accented: #3d3d42;
-  border-color: var(--sd-chrome-line);
+.slot {
+  display: contents;
 }
 
-.panel:focus {
-  outline: none;
-}
-
-.top {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 14px 12px 24px;
-  border-bottom: 1px solid var(--sd-chrome-line);
+.back {
+  margin-right: 2px;
 }
 
 .top-title {
   margin: 0;
+  overflow: hidden;
   color: var(--sd-chrome-strong);
   font-size: var(--sd-fs-section);
   font-weight: 400;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.top-end {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
+.paged .top-title:first-child {
+  margin-left: 10px;
+  color: var(--sd-chrome-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .state {
@@ -413,52 +371,8 @@ html.dark .panel {
   white-space: nowrap;
 }
 
-.top .act-btn {
+.act-btn {
   flex-shrink: 0;
-}
-
-.top-btn {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--sd-chrome-text);
-  cursor: pointer;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-.top-btn.back {
-  margin-left: -12px;
-}
-
-.top-btn svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.top-btn:hover:not(:disabled) {
-  background: var(--sd-chrome-hover);
-  color: var(--sd-chrome-strong);
-}
-
-.top-btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.top-btn:focus-visible {
-  outline: 2px solid var(--sd-chrome-text);
-  outline-offset: 1px;
 }
 
 .landing {
@@ -484,7 +398,6 @@ html.dark .panel {
   width: 220px;
   min-width: 0;
   height: 34px;
-  margin-left: 12px;
   padding: 0 12px;
   border: 1px solid var(--ui-border-accented);
   border-radius: 8px;
@@ -492,6 +405,11 @@ html.dark .panel {
   color: var(--sd-chrome-strong);
   font-family: var(--sd-font);
   font-size: var(--sd-fs-name);
+}
+
+.paged .find {
+  width: min(420px, 40vw);
+  height: 40px;
 }
 
 .find:focus {
@@ -503,63 +421,6 @@ html.dark .panel {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  background: var(--sd-content);
-}
-
-/* 让开底部的操作条 */
-.panel > :deep(.album-toast) {
-  position: absolute;
-  bottom: 84px;
-}
-
-@media (max-width: 760px) {
-  /* 放不下时查找框单独一行 */
-  .top {
-    flex-wrap: wrap;
-    padding: 8px 10px 8px 16px;
-  }
-  .find {
-    order: 1;
-    width: calc(100% - 6px);
-    margin-left: 0;
-  }
-  .top-end {
-    flex: 0 1 auto;
-    margin-left: auto;
-  }
-}
-
-html[data-motion='low'] .top-btn {
-  transition: none;
-}
-</style>
-
-<!-- 进出场的 class 由外层的 Transition 加在根元素上 -->
-<style>
-.people-fade-enter-active,
-.people-fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.people-fade-enter-active > .panel,
-.people-fade-leave-active > .panel {
-  transition: transform 0.2s ease;
-}
-
-.people-fade-enter-from,
-.people-fade-leave-to {
-  opacity: 0;
-}
-
-.people-fade-enter-from > .panel,
-.people-fade-leave-to > .panel {
-  transform: scale(0.96) translateY(8px);
-}
-
-html[data-motion='low'] .people-fade-enter-active,
-html[data-motion='low'] .people-fade-leave-active,
-html[data-motion='low'] .people-fade-enter-active > .panel,
-html[data-motion='low'] .people-fade-leave-active > .panel {
-  transition: none;
+  height: 100%;
 }
 </style>

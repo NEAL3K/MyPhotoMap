@@ -77,7 +77,7 @@ function timeOf(p: { dateTaken?: string }) {
 </script>
 
 <script setup lang="ts">
-/** 一张照片的卡片，画廊的等高行和选片夹窗口共用。一组连拍 / 包围曝光只显示封面 */
+/** 一张照片的卡片，画廊和选片夹的等高行共用。一组连拍 / 包围曝光只显示封面 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ui } from '../../composables/uiText'
 import type { Photo } from '../../stores/photos'
@@ -335,7 +335,7 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
     padding: 2px 8px;
     border-radius: 999px;
     font-family: var(--font-kaiti);
-    font-size: 11px;
+    font-size: var(--pf-badge, 11px);
     line-height: 1.6;
     letter-spacing: 1px;
     white-space: nowrap;
@@ -470,7 +470,6 @@ const placeholder = computed<Record<string, string> | undefined>(() => {
 
 .card[role="button"] { cursor: pointer; }
 .card[role="button"]:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 3px; }
-.card .pick-caption { opacity: 1; transform: none; pointer-events: auto; }
 
 /* ---- 选择模式 ---- */
 .card.selecting {

@@ -312,8 +312,12 @@ import { usePhotoScenes } from '../scenes/usePhotoScenes'
 import PhotoText from '../ocr/PhotoText.vue'
 import FaceBoxes from '../people/FaceBoxes.vue'
 import PersonPick from '../people/PersonPick.vue'
+import { providePageText } from '../page/pageText'
 import PhotoPeople from '../people/PhotoPeople.vue'
 import { useViewerPeople } from '../people/useViewerPeople'
+
+// 大图有自己的字号，从人物、选片夹、地点页打开时不跟着放大
+providePageText(false)
 
 const props = defineProps<{
     review?: boolean

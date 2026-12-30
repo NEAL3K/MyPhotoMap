@@ -73,7 +73,7 @@ async function start() {
 .error {
   margin: 10px 0 0;
   color: #b4472c;
-  font-size: 14px;
+  font-size: var(--pf-sub, 14px);
 }
 
 html.dark .error {
