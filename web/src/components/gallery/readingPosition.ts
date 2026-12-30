@@ -1,5 +1,5 @@
 /**
- * 画廊「现在读到哪」的判断（纯函数，不碰 DOM）。固定行与宽屏月份侧栏都从这里取。
+ * 画廊「现在读到哪」的判断（纯函数，不碰 DOM）。日期行与宽屏月份侧栏都从这里取。
  *
  * 标记是页面上按显示顺序排列的分组标题：年 / 月 / 日标题，以及并排行的日期标签条。
  * 它们的顶边随顺序递增，所以用二分查找，滚动时只需要量十来个元素。
@@ -12,9 +12,11 @@ export interface Mark {
     day?: string
 }
 
-/** 固定行上显示的内容 */
+/** 日期行读到的位置 */
 export interface PinContent {
-    /** 月份（fullMonth）；null 表示不显示固定行 */
+    /** 停在年标题上时的年份：年份折叠了，或还没到它的第一个月 */
+    year?: string
+    /** 月份（fullMonth）；null 表示停在年标题上，或还没滚过任何标题 */
     month: string | null
     /** 日期（fullDate）；null 表示只显示年月 */
     day: string | null
@@ -25,8 +27,6 @@ export interface Pinned extends PinContent {
     next: PinContent | null
     /** 换到下一个内容的进度（0..1），按下一个标题进入固定行的距离算 */
     progress: number
-    /** true：整行一起换（下一个是月或年标题，或固定行原来没显示）；false：只换日期与张数 */
-    whole: boolean
 }
 
 const NONE: PinContent = { month: null, day: null }
@@ -58,9 +58,8 @@ export function enterProgress(nextTop: number, pinTop: number, barHeight: number
     return Math.min(1, d / barHeight)
 }
 
-/** 停在某个标记上时固定行的内容；停在年标题上（年份折叠，或还没到它的第一个月）时不显示 */
 function contentOf(mark: Mark): PinContent {
-    if (mark.kind === 'year') return NONE
+    if (mark.kind === 'year') return { year: mark.key, ...NONE }
     if (mark.kind === 'day') return { month: monthOfDay(mark.key), day: mark.key }
     return { month: mark.key, day: null }
 }
@@ -76,10 +75,8 @@ export function pinnedAt(
     const i = lastAtOrAbove(count, topOf, pinTop)
     const current = i < 0 ? NONE : contentOf(markAt(i))
     const progress = i + 1 < count ? enterProgress(topOf(i + 1), pinTop, barHeight) : 0
-    if (!progress) return { ...current, next: null, progress: 0, whole: false }
-    const mark = markAt(i + 1)
-    const whole = mark.kind === 'month' || mark.kind === 'year' || !current.month
-    return { ...current, next: contentOf(mark), progress, whole }
+    if (!progress) return { ...current, next: null, progress: 0 }
+    return { ...current, next: contentOf(markAt(i + 1)), progress }
 }
 
 /*
@@ -88,17 +85,7 @@ export function pinnedAt(
 export const leaveFade = (p: number) => Math.max(0, 1 - p / 0.45)
 export const enterFade = (p: number) => Math.max(0, (p - 0.45) / 0.55)
 
-/**
- * 固定行背后的背景盖层有多不透明：0 = 没有固定行（顶部是原来的样子），1 = 照片在固定行下沿收住。
- * 固定行出现、消失时按换内容的进度过渡
- */
-export function coverAmount(p: Pinned): number {
-    const from = p.month ? 1 : 0
-    const to = p.next ? (p.next.month ? 1 : 0) : from
-    return from + (to - from) * p.progress
-}
-
-/** 标题上方的内距：被盖层切掉这么多还看不出缺字 */
+/** 标题上方的内距：被固定行切掉这么多还看不出缺字 */
 const HEADER_INSET = 6
 
 /** 滑进固定行的原标题的不透明度：在收住线及以下完全可见，文字被切到之前已经消失 */

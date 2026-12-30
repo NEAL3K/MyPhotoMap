@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { coverAmount, enterFade, enterProgress, headerOpacity, lastAtOrAbove, leaveFade, monthOfDay, pinnedAt, type Mark } from '../../web/src/components/gallery/readingPosition'
+import { enterFade, enterProgress, headerOpacity, lastAtOrAbove, leaveFade, monthOfDay, pinnedAt, type Mark } from '../../web/src/components/gallery/readingPosition'
 import { withPlace } from '../../web/src/utils/dayPlaceLabel'
 
 const PIN = 80
@@ -23,36 +23,33 @@ const at = (scroll: number) =>
 /** 让第 i 个标记的顶边落在视口 top 处的滚动距离 */
 const to = (i: number, top = PIN) => page[i][2] - top
 
-const still = (month: string | null, day: string | null) => ({ month, day, next: null, progress: 0, whole: false })
+const still = (month: string | null, day: string | null, year?: string) => ({ ...(year && { year }), month, day, next: null, progress: 0 })
 
-test('月标题滚到固定行位置之前不显示固定行；停在年标题上也不显示', () => {
+test('还没滚过任何标题时没有内容；停在年标题上时是那一年', () => {
   assert.deepEqual(at(0), still(null, null))
-  assert.deepEqual(at(to(0)), still(null, null))
-  assert.deepEqual(at(to(6)), still(null, null))
+  assert.deepEqual(at(to(0)), still(null, null, '2026'))
+  assert.deepEqual(at(to(6)), still(null, null, '2025'))
   assert.deepEqual(at(to(1)), still('2026-11', null))
 })
 
-test('第一个月标题进入固定行时整行换进来', () => {
+test('第一个月标题滑进日期行时，从那一年换到那个月', () => {
   const s = at(to(1, PIN + BAR / 2))
-  assert.deepEqual(s, { month: null, day: null, next: { month: '2026-11', day: null }, progress: 0.5, whole: true })
-  assert.equal(coverAmount(s), 0.5)
+  assert.deepEqual(s, { year: '2026', month: null, day: null, next: { month: '2026-11', day: null }, progress: 0.5 })
 })
 
-test('滑到下一天只换日期；下一个是月或年标题时整行换', () => {
+test('滑到下一天、下一个月的进度', () => {
   assert.deepEqual(at(to(3, PIN + BAR)), still('2026-11', '2026-11-03'))
   assert.deepEqual(at(to(3, PIN + BAR - 11)), {
-    month: '2026-11', day: '2026-11-03', next: { month: '2026-11', day: '2026-11-02' }, progress: 0.25, whole: false,
+    month: '2026-11', day: '2026-11-03', next: { month: '2026-11', day: '2026-11-02' }, progress: 0.25,
   })
   assert.deepEqual(at(to(3)), still('2026-11', '2026-11-02'))
   const toMonth = at(to(5, PIN + 22))
-  assert.deepEqual(toMonth, { month: '2026-11', day: null, next: { month: '2026-10', day: null }, progress: 0.5, whole: true })
-  assert.equal(coverAmount(toMonth), 1)
+  assert.deepEqual(toMonth, { month: '2026-11', day: null, next: { month: '2026-10', day: null }, progress: 0.5 })
 })
 
-test('换到年标题时固定行消失，背景盖层同步退掉', () => {
+test('换到年标题时带上那一年', () => {
   const s = at(to(6, PIN + 11))
-  assert.deepEqual(s, { month: '2026-10', day: null, next: { month: null, day: null }, progress: 0.75, whole: true })
-  assert.equal(coverAmount(s), 0.25)
+  assert.deepEqual(s, { month: '2026-10', day: null, next: { year: '2025', month: null, day: null }, progress: 0.75 })
 })
 
 test('并排行的小日期只显示年月', () => {

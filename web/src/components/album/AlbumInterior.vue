@@ -777,7 +777,7 @@ button.back-link { background: transparent; border: 0; font-family: inherit; }
     right: 0;
     width: auto;
     max-width: none;
-    max-height: calc(100vh - var(--album-head-bottom) - 24px);
+    max-height: calc(100vh - var(--bar-h) - var(--album-head-bottom) - 24px);
   }
 }
 

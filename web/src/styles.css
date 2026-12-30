@@ -84,9 +84,12 @@
   --ui-border-inverted: #1f2937;
 
   /*
-    左侧导航（nav/SideNav.vue）的宽度。用到这个导航的页面各自让出左边，齿轮按它居中。
+    左侧导航（nav/SideNav.vue）的宽度和顶部固定栏（nav/TopBar.vue）的高度。用到它们的页面各自让出左边和上边。
+    齿轮（SettingsCenter.vue）固定在顶部栏右端，--bar-row 是它所在那一行的高度：窄窗口里工具和搜索框分两行。
   */
   --nav-w: 84px;
+  --bar-row: 62px;
+  --bar-h: var(--bar-row);
 
   /*
     页面内容容器：相册墙的内容区和相册内页的抬头共用，左右边缘对齐。
@@ -109,6 +112,8 @@
 @media (max-width: 800px) {
   :root {
     --nav-w: 48px;
+    --bar-row: 46px;
+    --bar-h: 96px;
   }
 }
 
@@ -118,7 +123,7 @@
   }
 }
 
-/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的左侧导航和齿轮菜单 */
+/* 中性灰：画廊的底色、浮动按钮和筛选栏，以及各页共用的左侧导航、顶部栏和齿轮菜单 */
 :root {
   --gray-bg: #f4f4f4;
   --gray-panel: #fff;

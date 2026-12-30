@@ -277,7 +277,6 @@ export const translations = {
   '添加一个放照片的文件夹，就能开始。': 'Add a folder of photos to get started.',
   '添加图库': 'Add library',
   '筛选': 'Filter',
-  '选择多张照片，批量加入或移出相册': 'Select photos to add to or remove from albums',
   '选择': 'Select',
   '退出选择': 'Exit selection',
   '时间正序': 'Oldest first',
@@ -392,7 +391,6 @@ export const translations = {
   '未能更新筛选结果，暂时只能浏览': 'Could not refresh results. Browsing only.',
   '更新筛选结果失败，请重试': 'Could not update filtered results. Try again.',
   '读取可选条件失败': 'Could not load filter options',
-  '画廊工具': 'Gallery tools',
 }
 
 // 只在固定文案里解析占位符，替换后的用户文字不再参与匹配。
