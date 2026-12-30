@@ -16,12 +16,14 @@
 
 ### 时间轴画廊与多维筛选
 
-按年、月、日排开全部照片，配合年度拍摄热力图与侧边时间轴快速跳转到任意一天。
+按年、月、日排开全部照片，照片保持原比例，一行左右撑满，大小有三档。点顶部的日期打开年度拍摄热力图，或用右侧时间轴，快速跳转到任意一天。
 
 - **连拍与包围曝光叠放**：自动将连续拍下的一串照片合为一叠，点开再逐张挑选（目前已支持索尼、iPhone 及佳能部分模式，更多品牌持续适配中）。
 - **选片夹**：在画廊批量勾选或在大图里按 T，把选中的照片放进原图旁的 `MyPhotoMap_picked` 或同一磁盘的指定文件夹，默认优先 RAW。用硬链接，不多占空间，再按存放目录集中核对，见 [docs/picks.md](docs/picks.md)。
 - **先标记、后删除**：挑片时把废片放进软件的垃圾桶，文件不动、随时可恢复；核对后再选择删 JPG、RAW 或两者，放进 Windows 回收站。
-- **摄影级条件筛选**：按日期、地点、文件夹、相机、镜头、焦段、早晚时段、横竖构图、成片状态、有没有 RAW 或文件名组合筛选，结果可直接存为相册。
+- **一个搜索框**：按文件名、文件夹名和照片里的文字一起找；连接本机识别服务后，还能用一句话描述画面，或拿一张图片找相似的。
+- **年度画册**：每年一本，把这一年的拍摄时间、地点、器材和成片编成可以翻看的小册子，见 [docs/year-book.md](docs/year-book.md)。
+- **摄影级条件筛选**：按日期、地点、文件夹、相机、镜头、焦段、早晚时段、横竖构图、成片状态、有没有 RAW 组合筛选，结果可直接存为相册。
 
 ![画廊：年度拍摄热力图，照片按年、月、日排开，连拍叠成一叠](docs/images/gallery.webp)
 
@@ -103,11 +105,11 @@
 
 | 服务商 | 用途 | 推荐场景 | 申请入口 |
 |---|---|---|---|
-| **Mapbox** | 显示三维足迹、画廊侧栏和查看器中的小地图；查询中国大陆以外的城市与区域名 | 核心推荐 | [mapbox.com](https://www.mapbox.com) |
+| **Mapbox** | 显示三维足迹、地点页的地图和查看器中的小地图；查询中国大陆以外的城市与区域名 | 核心推荐 | [mapbox.com](https://www.mapbox.com) |
 | **高德地图** | 查询中国大陆的城市、街道和景点名（申请类型选「Web 服务」） | 国内拍照推荐 | [lbs.amap.com](https://lbs.amap.com) |
 | **Google Places** | 补全中国大陆以外的具体景点名（需开启 `Places API (New)`） | 海外拍照可选 | [console.cloud.google.com](https://console.cloud.google.com) |
 
-- **配置入口**：点击界面左下角 **齿轮图标 → 设置 → 接口与额度**，填入密钥并点击 **「保存」**（保存时会自动测试连通性）。
+- **配置入口**：点击界面左下角 **设置 → 接口与额度**，填入密钥并点击 **「保存」**（保存时会自动测试连通性）。
 - **额度保护**：软件会在本机统计接口调用次数并在达到上限后自动停查；为彻底避免超额计费，建议同时在各服务商后台设置用量上限（免费额度与计费规则以官网为准）。
 
 ---
@@ -216,14 +218,14 @@ cd server && pnpm add -g link:.
 <details>
 <summary>子系统文档与打包发布指南</summary>
 
-- [docs/gallery.md](docs/gallery.md) — 画廊：年月日分组、小日期并排、瀑布流、筛选与搜索
-- [docs/year-book.md](docs/year-book.md) — 年度画册：整年统计的口径、各章出现的条件、配图怎么选、翻页与看大图
+- [docs/gallery.md](docs/gallery.md) — 画廊：年月日分组、日期面板与热力图、等高行排版、筛选、搜索与搜索历史
+- [docs/year-book.md](docs/year-book.md) — 年度画册：每年一行的总览、整年统计的口径、各章出现的条件、配图怎么选、翻页与看大图
 - [docs/picks.md](docs/picks.md) — 选片夹：存放位置、格式偏好、批量和单张加入、按存放目录核对、硬链接的影响与适用范围
 - [docs/trash.md](docs/trash.md) — 垃圾桶与删除照片：放进垃圾桶、恢复、删除到 Windows 回收站、删不了的情况与 30 天内找回
 - [docs/albums.md](docs/albums.md) — 相册：成员规则、筛选条件、相册墙、自动建议、常驻地与 `photomap` 命令行
 - [docs/people.md](docs/people.md) — 人物：连接本机识别服务、自动分组、拆分与合并、大图里更正、操作历史与清除
-- [docs/library.md](docs/library.md) — 图库管理：扫描、移动配对、重新指定位置、缓存与高像素预览、放大瓦片、成片判定
-- [docs/place-names.md](docs/place-names.md) — 地点命名：地点组、高德 / Mapbox / Google 数据源、API 限额、地点窗口、无 GPS 照片补地点、常用地点、地图纠偏与回填命令
+- [docs/library.md](docs/library.md) — 图库管理：封面、扫描、移动配对、重新指定位置、缓存与高像素预览、放大瓦片、成片判定
+- [docs/place-names.md](docs/place-names.md) — 地点命名：地点组、高德 / Mapbox / Google 数据源、API 限额、地点页、无 GPS 照片补地点、常用地点、地图纠偏与回填命令
 - [docs/photo-sequences.md](docs/photo-sequences.md) — 连拍与包围曝光：各相机品牌判定规则与查看器内切换
 - [docs/raw-photos.md](docs/raw-photos.md) — 相机 RAW：支持的格式、同名 JPG 和 RAW 的配对、预览图的显示与搜索
 - [docs/shooting-info.md](docs/shooting-info.md) — 拍摄参数：EXIF / MakerNote 提取与展示规则
