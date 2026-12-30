@@ -157,7 +157,7 @@ const askError = ref('')
 const askText: Record<Ask, () => string> = {
   mt: () => ui('会关闭 MyPhotoMap AI 的人物识别，恢复 MT Photos AI 已有的结果。你起的名字和手动整理过的内容都保留。'),
   people: () => ui('照片会用 MyPhotoMap AI 重新识别人物。识别完之前，原来的结果还能用。你起的名字和手动整理过的内容都保留。'),
-  clip: () => ui('照片会用 MyPhotoMap AI 的模型重新识别。识别完之前，原来的结果还能用。'),
+  clip: () => ui('照片会用 MyPhotoMap AI 的模型重新识别。识别完之前，不能以文搜图和以图搜图，已经识别的文字和找相似还能用。'),
 }
 function ask(what: Ask) {
   askError.value = ''
