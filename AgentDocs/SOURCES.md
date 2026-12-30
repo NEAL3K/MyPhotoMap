@@ -58,6 +58,7 @@
 | 数据 / 判断 | 唯一来源 | 谁在用 | 自动检查 |
 |---|---|---|---|
 | 本机识别任务状态、模型切换、已保存结果 | `server/src/services/ai/index.ts` 的 `aiLibrary`；单次执行设备从 `client.ts` 的 `deviceOf` 读取，缺失返回 null | `/api/ai`、各识别模块；进度与结果变化发 `ai-changed` | 行为：`server/test/ai-library.test.ts` |
+| 新分析允许的范围 | `server/src/services/ai/store.ts` 的 `analysisScopes(loadJob(task))`，仅不限范围的非文字按需返回 `undefined`。空数组不允许新分析。单张取字和明确保存该张文字独立于相册搜索范围 | 补齐、单张分析、队列处理和结果提交前复查，另查开关、暂停及模型切换 | 行为：`server/test/ai-library.test.ts` |
 | 识别范围、照片版本与已识别张数 | `server/src/services/ai/store.ts` 的 `scopeSql`、`selection` 和 `count`，相册沿用 `membershipSql`，画面版本见 `schema.ts` 的 `fingerprint` | 队列、预览、进度、向量与文字查询 | 行为：`server/test/ai-library.test.ts` |
 | 本机识别服务的连接来源、地址与认证 | `server/src/services/ai/connection.ts` 的 `connectionStatus` 和 `connection` | 连接、模型管理、推理 | 行为：`server/test/ai-connection.test.ts` |
 | 识别模型各组件的下载来源 | `server/src/services/ai/client.ts` 的 `listModels` 和 `displaySources`，角色来自 `contracts.ts` 的 `modelSourceRoles`。多来源仅供展示，缺省沿用 `source` | 模型清单 | 行为：`server/test/ai-connection.test.ts` |

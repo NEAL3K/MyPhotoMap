@@ -23,7 +23,11 @@ export type AiFailure = 'offline' | 'key' | 'protocol' | 'model' | 'timeout' | '
 export type AiScope = { kind: 'library'; root: string | null } | { kind: 'album'; albumId: number }
 export type AiMode = 'off' | 'on-demand' | 'eager'
 export type AiCoverage = { total: number; analysed: number; failed: number; pending: number }
-export type AiPlan = { task: AiTask; mode: AiMode; scopes: AiScope[]; model: AiModel | null }
+export type AiPlan = {
+  task: AiTask; mode: AiMode; scopes: AiScope[]; model: AiModel | null
+  /** 曾指定范围后，改为不限范围的按需须明确传 true。仅用于提交计划，不从状态回填。 */
+  unrestricted?: true
+}
 export type AiStatus = AiPlan & {
   activeModel: AiModel | null
   status: 'idle' | 'running' | 'queued' | 'paused' | 'failed'
