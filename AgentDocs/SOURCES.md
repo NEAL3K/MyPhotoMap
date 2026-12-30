@@ -60,9 +60,10 @@
 |---|---|---|---|
 | 本机识别任务状态、模型切换、已保存结果 | `server/src/services/ai/index.ts` 的 `aiLibrary`。向量、文字和人物的单次执行设备由 `client.ts` 的 `deviceOf` 读取，仅信任本次响应头 `X-PhotoMap-AI-Device`，缺失或无效返回 null | `/api/ai`、各识别模块，进度与结果变化发 `ai-changed` | 行为：`server/test/ai-library.test.ts` |
 | 新分析允许的范围 | `server/src/services/ai/store.ts` 的 `analysisScopes(loadJob(task))`，仅不限范围的非文字按需返回 `undefined`。空数组不允许新分析。单张取字和明确保存该张文字独立于相册搜索范围 | 补齐、单张分析、队列处理和结果提交前复查，另查开关、暂停及模型切换 | 行为：`server/test/ai-library.test.ts` |
+| 识别部分成功时能否激活 | `server/src/services/ai/index.ts` 的 `batch` 和 `store.ts` 的 `blockingFailure`。已无待办且有成功项，仅可跳过没有旧可用记录的单张读取失败，人物还需 `canActivatePartial` 许可 | 换模型、增量发布、失败原因与重试 | 行为：`server/test/ai-library.test.ts` |
 | AI 分析窗口的范围、方式、状态和模型选项 | `web/src/components/ai/analysis.ts` 的 `scopeRows`、`taskText`、`taskActions`、`modelOptions`。`modelSources` 只展示 `/api/ai/models` 的多来源 `sources`，缺失或不支持时沿用 `source`，不影响许可确认。张数取后端预览和进度，不能累加相册。选模型时用 `identity` 当场对照后端 `modelKey`，不按设备分索引。只有服务能力确认可用才允许启动。人物入口由 `peoplePlan` 读取 `/api/people/status` 的 `aiAvailable`、`provider`、`switching` 和 `hasFaces`，已有 MT 结果时只允许预先切换，覆盖范围由后端复核 | 齿轮菜单的 AI 分析窗口，其他入口派发可取消的 `mpm-open-ai-settings`，由 `SettingsCenter.vue` 受理后阻止默认操作 | 行为与前后端对照：`server/test/ai-settings.test.ts` |
 | 识别范围、照片版本与已识别张数 | `server/src/services/ai/store.ts` 的 `scopeSql`、`selection` 和 `count`，相册沿用 `membershipSql`，画面版本见 `schema.ts` 的 `fingerprint` | 队列、预览、进度、向量与文字查询 | 行为：`server/test/ai-library.test.ts` |
-| 本机识别服务的连接来源、地址与认证 | `server/src/services/ai/connection.ts` 的 `connectionStatus` 和 `connection` | 连接、模型管理、推理 | 行为：`server/test/ai-connection.test.ts` |
+| 本机识别服务的连接来源、地址与认证 | `server/src/services/ai/connection.ts` 的 `connectionStatus` 和 `connection`。Windows 自动连接由 `peer.ts` 的 `createAccountAgent` 核对当前连接的对端进程所属账户，无法核对不发请求 | 连接、模型管理、推理 | 行为：`server/test/ai-connection.test.ts` |
 | 识别模型各组件的下载来源 | `server/src/services/ai/client.ts` 的 `listModels` 和 `displaySources`，角色来自 `contracts.ts` 的 `modelSourceRoles`。多来源仅供展示，缺省沿用 `source` | 模型清单 | 行为：`server/test/ai-connection.test.ts` |
 | 本机识别服务的能力、模型兼容性和推理格式 | `server/src/services/ai/client.ts` 的 `capabilities`、`modelKey`、`predict`，地址和密钥沿用 `faceClient.ts` 的校验 | 搜图、文字和人脸模块 | 行为：`server/test/ai-client.test.ts` |
 | 是不是成片 | `photos.isFinal` 计算列；定义只在 `server/src/db.ts` 的 `FINAL_EXPR` | 相册、筛选、分面、建议、照片查询与统计、图库成片数、命令行、前端 | 防绕过：`server/test/final-rule.test.ts` |
